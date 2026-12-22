@@ -349,6 +349,7 @@ class SceneAccelerationStructureService
     uint32_t m_HeldChannelCount = 0;  // claims on the pool; see AcquireTlasChannel
     uint64_t m_UnclaimedFrames  = 0;  // consecutive BeginFrames with no claim
     bool m_BlasBecameReadyThisFrame = false;
+    bool m_PendingBlasCompactionRefresh = false;
     bool m_BlasUpdatedInPlaceThisFrame = false;
     // gpuMeshIndex values already written into m_MeshGeometryBuffer — avoids
     // re-uploading every Ready mesh's row every frame.

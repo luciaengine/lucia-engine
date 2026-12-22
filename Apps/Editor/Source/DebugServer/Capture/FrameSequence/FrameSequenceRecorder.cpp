@@ -1,4 +1,5 @@
 #include "DebugServer/Capture/FrameSequence/FrameSequenceRecorder.h"
+#include "DebugServer/Capture/WindowPrintCapture.h"
 
 #include "Core/Engine.h"
 #include "DebugServer/Capture/ScreenshotUtils.h"
@@ -181,6 +182,7 @@ json FrameSequenceRecorder::Start(const json& params)
                                      error.message());
 
     m_Target = target == "window" ? RecordingTarget::Window : RecordingTarget::Viewport;
+    m_AllowWindowCapture = (m_Target == RecordingTarget::Window) && params.value("allowWindowCapture", false);
     m_Directory = std::move(directory);
     m_Format = format == "raw" ? Editor::FrameFileFormat::Raw : Editor::FrameFileFormat::Png;
     m_FrameWidth = 0;
@@ -264,6 +266,24 @@ void FrameSequenceRecorder::CaptureThisFrame()
     auto* frame = window.rg2Capture.frame;
     if (!device || !frame || window.rg2Capture.frameIndex != frame->FrameIndex())
         return;
+    if (m_Target == RecordingTarget::Window && m_AllowWindowCapture && window.window &&
+        HasHostedNativeSubviews(window.window.get()))
+    {
+        const auto index = m_Recording->OnFramePresented(window.rg2Capture.frameIndex, MsSinceStart());
+        if (!index)
+            return;
+        Rendering::ViewReadbackResult readback;
+        if (!CaptureWindowClientAreaRGBA8(window.window.get(), readback.pixels, readback.width, readback.height))
+        {
+            m_Recording->OnReadbackLost(*index);
+            return;
+        }
+        readback.format = kRecordedFormat;
+        m_Recording->OnReadbackFinished(*index, readback.width, readback.height);
+        SubmitEncode(PendingReadback{*index, nullptr}, std::move(readback));
+        return;
+    }
+
     const auto recorded = FindRecordedTexture(window, *frame);
     if (!recorded)
         return;

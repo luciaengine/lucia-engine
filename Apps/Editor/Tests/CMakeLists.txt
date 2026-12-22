@@ -575,7 +575,9 @@ add_executable(TripoStudioTests
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Connection/McpHttpSession.cpp
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Connection/TripoConnection.cpp
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Connection/TripoOAuth.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Import/TripoImageUpload.cpp
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Import/TripoModelImport.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Workflow/TripoCanvasModelProvider.cpp
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/TripoToolRequests.cpp)
 target_include_directories(TripoStudioTests PRIVATE
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor)

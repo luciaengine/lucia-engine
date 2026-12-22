@@ -2438,6 +2438,7 @@ bool VulkanDevice::SelectPhysicalDevice()
 bool VulkanDevice::CreateLogicalDevice()
 {
     m_RayQueryEnabledAtInit = false;
+    m_CooperativeMatrix16x16FP16EnabledAtInit = false;
     m_ShaderInterpolationFunctionsEnabledAtInit = false;
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     FlatSet<uint32_t> uniqueQueueFamilies;
@@ -2535,18 +2536,23 @@ bool VulkanDevice::CreateLogicalDevice()
     supported13.pNext = &indexingSupported;
     vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &features2);
 
-    // Query Vulkan 1.2 feature support (timelineSemaphore, hostQueryReset, etc.)
+    // Query Vulkan 1.1 & 1.2 feature support (storageBuffer16BitAccess, timelineSemaphore, etc.)
+    VkPhysicalDeviceVulkan11Features supported11{};
+    supported11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     VkPhysicalDeviceVulkan12Features supported12{};
     supported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     VkPhysicalDeviceFeatures2 tmpQry{};
     tmpQry.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     tmpQry.pNext = &supported12;
+    supported12.pNext = &supported11;
     if (m_DeviceProperties.apiVersion >= VK_API_VERSION_1_2)
     {
         vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &tmpQry);
     }
 
-    // Enable required Vulkan 1.2/1.3 features (guarded by support)
+    // Enable required Vulkan 1.1/1.2/1.3 features (guarded by support)
+    VkPhysicalDeviceVulkan11Features enabled11{};
+    enabled11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     VkPhysicalDeviceVulkan12Features enabled12{};
     enabled12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
 #ifdef GE_HAS_FSR
@@ -2960,6 +2966,87 @@ bool VulkanDevice::CreateLogicalDevice()
                          rayQueryExtsAvailable ? "present" : "missing",
                          supported12.bufferDeviceAddress == VK_TRUE ? "supported" : "unsupported");
 
+    // VK_KHR_cooperative_matrix: hardware subgroup matrix multiply-add (e.g. RDNA 3/4 WMMA,
+    // NVIDIA Tensor Cores) for 16x16x16 FP16*FP16 + FP32 -> FP32 compute neural networks.
+    // Requires Vulkan 1.2 shaderFloat16 + vulkanMemoryModel + vulkanMemoryModelDeviceScope.
+    // Set GE_VK_DISABLE_COOP_MATRIX=1 to force the scalar FP32 fallback for A/B testing.
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatrixFeatures{};
+    coopMatrixFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    const bool disableCoopMatrix =
+        GameEngine::Platform::EnvironmentSwitchEnabled("GE_VK_DISABLE_COOP_MATRIX", false);
+    if (!disableCoopMatrix && !captureCompatDevice &&
+        m_DeviceProperties.apiVersion >= VK_API_VERSION_1_2 &&
+        CheckExtensionSupport(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) &&
+        supported11.storageBuffer16BitAccess == VK_TRUE &&
+        supported12.shaderFloat16 == VK_TRUE &&
+        supported12.vulkanMemoryModel == VK_TRUE &&
+        supported12.vulkanMemoryModelDeviceScope == VK_TRUE)
+    {
+        VkPhysicalDeviceCooperativeMatrixFeaturesKHR supportedCoopMatrix{};
+        supportedCoopMatrix.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+        VkPhysicalDeviceFeatures2 coopQry{};
+        coopQry.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        coopQry.pNext = &supportedCoopMatrix;
+        vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &coopQry);
+
+        VkPhysicalDeviceCooperativeMatrixPropertiesKHR coopProps{};
+        coopProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+        VkPhysicalDeviceProperties2 coopProps2{};
+        coopProps2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        coopProps2.pNext = &coopProps;
+        vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &coopProps2);
+
+        auto fpGetCoopProps = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
+            vkGetInstanceProcAddr(m_Instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
+        bool has16x16Fp16Fp32 = false;
+        if (supportedCoopMatrix.cooperativeMatrix == VK_TRUE &&
+            (coopProps.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0u &&
+            fpGetCoopProps != nullptr)
+        {
+            uint32_t propCount = 0;
+            if (fpGetCoopProps(m_PhysicalDevice, &propCount, nullptr) == VK_SUCCESS && propCount > 0)
+            {
+                std::vector<VkCooperativeMatrixPropertiesKHR> matrices(propCount);
+                for (auto& m : matrices)
+                    m.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+                if (fpGetCoopProps(m_PhysicalDevice, &propCount, matrices.data()) == VK_SUCCESS)
+                {
+                    for (const auto& m : matrices)
+                    {
+                        if (m.MSize == 16u && m.NSize == 16u && m.KSize == 16u &&
+                            m.AType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                            m.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                            m.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                            m.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                            m.scope == VK_SCOPE_SUBGROUP_KHR)
+                        {
+                            has16x16Fp16Fp32 = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (has16x16Fp16Fp32)
+        {
+            enabled11.storageBuffer16BitAccess = VK_TRUE;
+            enabled11.pNext = enabled13.pNext;
+            enabled13.pNext = &enabled11;
+            enabled12.shaderFloat16 = VK_TRUE;
+            enabled12.vulkanMemoryModel = VK_TRUE;
+            enabled12.vulkanMemoryModelDeviceScope = VK_TRUE;
+            coopMatrixFeatures.cooperativeMatrix = VK_TRUE;
+            coopMatrixFeatures.pNext = enabled13.pNext;
+            enabled13.pNext = &coopMatrixFeatures;
+            m_CooperativeMatrix16x16FP16EnabledAtInit = true;
+        }
+    }
+    LogStartupReportLine(m_StatesStartupReportAtInfo,
+                         "VulkanDevice: cooperative matrix 16x16x16 FP16->FP32 {}",
+                         m_CooperativeMatrix16x16FP16EnabledAtInit ? "enabled" : "unavailable");
+#endif
+
     // VK_EXT_extended_dynamic_state3 (depthClampEnable): collapses cascade
     // pancaking variants into one dynamic state call when supported.
     const bool dynamicRasterStateDisabled =
@@ -3072,6 +3159,12 @@ bool VulkanDevice::CreateLogicalDevice()
         deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
         deviceExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     }
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+    if (m_CooperativeMatrix16x16FP16EnabledAtInit)
+    {
+        deviceExtensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+    }
+#endif
     // GPU execution breadcrumbs. Enabled whenever present, even though emission
     // is opt-in: enabling the extension costs nothing until a checkpoint is
     // actually recorded, and having it enabled is what lets a device-lost
@@ -3289,6 +3382,7 @@ bool VulkanDevice::CreateLogicalDevice()
         // Descriptor buffers remain disabled.
         m_DescriptorBufferExtensionEnabledOnDevice = false;
         m_RayQueryEnabledAtInit = false;
+        m_CooperativeMatrix16x16FP16EnabledAtInit = false;
         m_MaximalReconvergenceEnabledAtInit = false;
         m_SwapchainColorSpaceExtEnabled = false;
         m_HdrMetadataExtEnabled = false;
@@ -3849,6 +3943,7 @@ void VulkanDevice::QueryDeviceCapabilities()
     // structures + ray query were actually enabled on the logical device
     // (see CreateLogicalDevice; false on the fallback creation paths).
     m_Capabilities.supportsRayQuery = m_RayQueryEnabledAtInit;
+    m_Capabilities.supportsCooperativeMatrix16x16FP16 = m_CooperativeMatrix16x16FP16EnabledAtInit;
     m_Capabilities.supportsFragmentDemote = m_FragmentDemoteEnabledAtInit;
 
     // Subgroup quad and ballot operations in fragment shaders (a pixel quad shares the soft shadow search). The
@@ -11952,6 +12047,58 @@ void VulkanDevice::UnregisterVmaImageLocked(void* allocation)
 
 static TextureFormat FromVkFormat(VkFormat f); // defined below; used here for the VRAM list
 
+bool VulkanDevice::DescribeCountedTextureLocked(
+    TextureHandle handle,
+    const VulkanTexture& texture,
+    DebugResourceInfo& out) const
+{
+    if (texture.image == VK_NULL_HANDLE)
+        return false;
+
+    uint64_t bytes = 0;
+#ifdef RENDERING_HAS_VMA
+    if (texture.allocation == nullptr)
+        return false;
+    const auto it = m_VmaImageAllocs.find(texture.allocation);
+    if (it != m_VmaImageAllocs.end())
+    {
+        bytes = it->second.Bytes;
+    }
+    else if (m_VmaAllocator)
+    {
+        VmaAllocationInfo info{};
+        vmaGetAllocationInfo(AsVmaAllocator(m_VmaAllocator), texture.allocation, &info);
+        bytes = static_cast<uint64_t>(info.size);
+    }
+    else
+    {
+        return false;
+    }
+#else
+    return false;
+#endif
+
+    out.Type = DebugResourceInfo::Kind::Texture;
+    out.Texture = handle;
+    out.Name = texture.debugName.empty() ? "(unnamed texture)" : texture.debugName;
+    out.Bytes = bytes;
+    out.Width = texture.extent.width;
+    out.Height = texture.extent.height;
+    out.Format = FromVkFormat(texture.format);
+    out.MipLevels = texture.mipLevels;
+    out.ArrayLayers = texture.arrayLayers;
+    out.SampleCount = texture.sampleCount;
+    out.Usage = texture.usage;
+    return true;
+}
+
+bool VulkanDevice::DebugDescribeTexture(TextureHandle texture, DebugResourceInfo& out) const
+{
+    std::lock_guard<std::mutex> lock(m_ResourceTrackingMutex);
+    const VulkanTexture* vkTexture = GetVulkanTextureConst(texture);
+    return vkTexture != nullptr && DescribeCountedTextureLocked(texture, *vkTexture, out);
+}
+
 void VulkanDevice::DebugEnumerateResources(
     const std::function<void(const DebugResourceInfo&)>& fn) const
 {
@@ -11983,17 +12130,12 @@ void VulkanDevice::DebugEnumerateResources(
     }
     for (TextureHandle handle : m_LiveTextures)
     {
-        const VulkanTexture* texture = GetVulkanTexture(handle);
-        if (!texture || texture->image == VK_NULL_HANDLE)
+        const VulkanTexture* texture = GetVulkanTextureConst(handle);
+        if (!texture)
             continue;
         DebugResourceInfo info;
-        info.Type = DebugResourceInfo::Kind::Texture;
-        info.Name = texture->debugName.empty() ? "(unnamed texture)" : texture->debugName;
-        info.Bytes = allocBytes(texture->allocation, 0);
-        info.Width = texture->extent.width;
-        info.Height = texture->extent.height;
-        info.Format = FromVkFormat(texture->format);
-        fn(info);
+        if (DescribeCountedTextureLocked(handle, *texture, info))
+            fn(info);
     }
 }
 

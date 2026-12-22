@@ -403,3 +403,52 @@ TEST_F(WaterRippleScriptApiTest, ScriptApiInjectsSplashesSamplesHeightAndReports
     EXPECT_FLOAT_EQ(Ocean::Script::SampleHeight(*world, Mathematics::WorldPosition(50.0, 1.0, 50.0)), 0.0f);
     EXPECT_FALSE(Ocean::Script::InjectSplash(*world, Mathematics::WorldPosition(50.0, 1.0, 50.0), 0.45f, 0.16f));
 }
+
+TEST(WaterRippleSystemTests, WaterRippleSpeedZeroFreezesPoolAndFastSpeedAdvancesMore)
+{
+    Engine::Renderer::RenderServices services;
+    ECS::World world;
+    WaterRippleSystem system(&services);
+
+    const ECS::EntityHandle weatherEntity = world.CreateEntity();
+    Components::WeatherManager weather{};
+    weather.Condition = Components::WeatherCondition::Storm;
+    weather.Rain = 1.0f;
+    weather.Hail = 0.0f;
+    world.AddComponentImmediate(weatherEntity, weather);
+
+    const ECS::EntityHandle poolEntity = world.CreateEntity();
+    Components::WaterRipplePool pool{};
+    pool.HalfExtents = {2.0f, 2.0f};
+    pool.Resolution = 64u;
+    pool.ReactToRain = true;
+    pool.RainDropRate = 40.0f;
+    pool.RainSplashStrength = 0.08f;
+    pool.RainSplashRadius = 0.16f;
+    Components::WorldTransform xf{};
+    xf.Position = {0.0, 1.0, 0.0};
+    world.AddComponentImmediate(poolEntity, pool);
+    world.AddComponentImmediate(poolEntity, xf);
+
+    Engine::Renderer::PostProcessSettings frozenPp{};
+    frozenPp.WaterRippleSpeed = 0.0f;
+    frozenPp.WaterDropSize = 1.0f;
+    services.SetWorldPostProcessSettings(world.GetWorldId(), frozenPp);
+
+    system.Update(world, 1.0f / 30.0f);
+    auto* feature = services.GetFeature<WaterRippleFeature>();
+    ASSERT_NE(feature, nullptr);
+    const uint64_t revFrozen0 = feature->GetRevision(world.GetWorldId(), poolEntity.Bits());
+    for (int step = 0; step < 10; ++step)
+        system.Update(world, 1.0f / 30.0f);
+    EXPECT_EQ(feature->GetRevision(world.GetWorldId(), poolEntity.Bits()), revFrozen0);
+
+    // Non-zero speed advances and drops accumulate ripples.
+    Engine::Renderer::PostProcessSettings fastPp{};
+    fastPp.WaterRippleSpeed = 2.0f;
+    fastPp.WaterDropSize = 1.5f;
+    services.SetWorldPostProcessSettings(world.GetWorldId(), fastPp);
+    for (int step = 0; step < 10; ++step)
+        system.Update(world, 1.0f / 30.0f);
+    EXPECT_GT(feature->GetRevision(world.GetWorldId(), poolEntity.Bits()), revFrozen0);
+}

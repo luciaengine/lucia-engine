@@ -386,6 +386,7 @@ void SceneViewController::DeclareOverlaysRG(RenderGraph::RGFrame& frame, RenderG
         collector.AddGizmo(&m_HoverGizmo);
         collector.AddGizmo(&m_SelectionGizmo);
         collector.AddGizmo(&m_NavDebugGizmo);
+        collector.AddGizmo(&m_ScriptDebugDrawGizmo);
         collector.AddGizmo(&m_ComponentGizmos);
         collector.AddGizmo(&m_ReflectionProbeGizmo);
         collector.AddGizmo(&m_DDGIVolumeGizmo);

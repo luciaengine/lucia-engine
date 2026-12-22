@@ -184,11 +184,11 @@ resolves: neither release changes the link, so the two options stay the fix.
 
 ### directxtex and directx-headers — the BC encoder on macOS hosts
 
-The registry lists DirectXTex (`may2026`) and DirectX-Headers (`v1.619.5`) for
+The registry lists DirectXTex (`dec2026`, `2026-12-14`) and DirectX-Headers (`v1.619.5`) for
 Windows and Linux only. Without these overlays a macOS configure has no BC
 encoder, and every texture the Editor or an export cooks resolves to
 uncompressed RGBA8. These overlays are the baseline registry's ports (registry
-trees `e9f89c9f75ab81ba10bf86dca60c5f202f881690` and
+trees `d5e2c367954119d421327e75acbf94f1d9034dc5` and
 `ae5de268690a6a9216cf835574d1da1b5ffacf87`) with three edits: `supports` gains
 `osx` in both, DirectXTex's `directx-headers` dependency gains `osx`, and both
 declare `port-version` 1. Off Windows, DirectXTex builds against
@@ -197,8 +197,8 @@ BC, so a macOS host cooks the same BC artifacts as the other desktop hosts.
 When the registry adds `osx` to both ports, delete these overlays.
 
 **A baseline bump checks these two ports.** vcpkg always takes an overlay over
-the registry, so these overlays keep macOS on DirectXTex `2026-05-07` and
-DirectX-Headers `1.619.5` after any bump of the `baseline` in
+the registry, so these overlays keep macOS on DirectXTex `2026-12-14` and
+DirectX-Headers `1.721.2` after any bump of the `baseline` in
 `vcpkg-configuration.json`, while Windows and Linux move to the new registry
 versions. Nothing reports that: the freshness guard compares the install with
 the overlay, not with the registry. DirectXMath is not overlaid, so it moves

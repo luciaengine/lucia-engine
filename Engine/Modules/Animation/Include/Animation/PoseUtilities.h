@@ -10,6 +10,7 @@ namespace GameEngine::Animation
 {
 
 struct AnimationPose;
+struct AnimationUpdateReport;
 
 // World-space bone positions and rotations computed from a local-space pose.
 struct WorldSpacePose
@@ -48,6 +49,16 @@ Mathematics::Vector3 WorldToLocalPosition(
     const Mathematics::Vector3& worldPosition,
     const Mathematics::Vector3& parentWorldPosition,
     const Mathematics::Quaternion& parentWorldRotation);
+
+// Validate every bone transform in candidate (finite TRS and non-degenerate quaternion).
+// When valid, updates lastValidPose and returns true. When invalid, preserves lastValidPose
+// (or initializes an identity pose if its bone count differs), fills outReport with InvalidPose
+// and MotionHistoryReset = true, and returns false.
+// Adapted from RaySynapse stage recovery (MIT, georgevibing/raysynapse).
+bool ValidateAndRecoverPose(
+    const AnimationPose& candidate,
+    AnimationPose& lastValidPose,
+    AnimationUpdateReport* outReport = nullptr);
 
 } // namespace PoseUtilities
 

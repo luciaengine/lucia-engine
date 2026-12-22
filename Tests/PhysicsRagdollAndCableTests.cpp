@@ -153,6 +153,51 @@ TEST_F(PhysicsRagdollAndCableTests, CableChainSagsCleanlyBetweenPinnedAnchors)
     EXPECT_EQ(world->GetCableChainCount(), 0u);
 }
 
+TEST_F(PhysicsRagdollAndCableTests, CreateCableChainsMultipleWithWorkerThreadsRemainValid)
+{
+    PhysicsWorldSettings settings;
+    settings.numThreads = 2;
+    settings.maxBodies = settings.maxBodyPairs = settings.maxContactConstraints = 1024;
+    settings.tempAllocatorBytes = 16u * 1024u * 1024u;
+    settings.gravity = Vector3{0.0f, -9.81f, 0.0f};
+    PhysicsWorld threadedWorld(settings, nullptr);
+
+    std::vector<CableChainHandle> chains;
+    for (int i = 0; i < 8; ++i)
+    {
+        CableChainSettings cs;
+        cs.anchorStart = WorldPosition{static_cast<float64>(i) * 2.0, 4.0, 0.0};
+        cs.anchorEnd   = WorldPosition{static_cast<float64>(i) * 2.0 + 1.5, 4.0, 0.0};
+        cs.linkCount = 6u;
+        cs.linkRadius = 0.06f;
+        cs.totalMass = 2.0f;
+        cs.pinStart = true;
+        cs.pinEnd = true;
+        const CableChainHandle h = threadedWorld.CreateCableChain(cs);
+        ASSERT_TRUE(h.IsValid());
+        chains.push_back(h);
+    }
+
+    for (int step = 0; step < 30; ++step)
+    {
+        threadedWorld.Step(1.0f / 60.0f);
+    }
+
+    for (const CableChainHandle h : chains)
+    {
+        EXPECT_TRUE(threadedWorld.IsCableChainValid(h));
+        std::vector<WorldPosition> pos;
+        ASSERT_TRUE(threadedWorld.GetCableChainPositions(h, pos));
+        EXPECT_EQ(pos.size(), 6u);
+        for (const WorldPosition& p : pos)
+        {
+            EXPECT_TRUE(std::isfinite(p.X) && std::isfinite(p.Y) && std::isfinite(p.Z));
+        }
+        threadedWorld.DestroyCableChain(h);
+    }
+    EXPECT_EQ(threadedWorld.GetCableChainCount(), 0u);
+}
+
 } // namespace
 
 int main(int argc, char** argv)

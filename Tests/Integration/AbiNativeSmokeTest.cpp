@@ -140,6 +140,33 @@ TEST(ScriptingAbi, GameUiExportsAreSafeWithNoHost)
 	EXPECT_EQ(GE_UIElement_RegisterEvent(1, "", &AbiTestNoopEventCb, nullptr, &token), GE_Result_InvalidArg);
 	EXPECT_EQ(GE_UIElement_UnregisterEvent(1, "UI.NotAnEvent", 1), GE_Result_InvalidArg);
 
+	// Dynamic UI tree / visibility / localization exports fail safely with no host and zero out-params.
+	uint64_t childId = 99;
+	EXPECT_EQ(GE_UIElement_AppendChildByTag(1, "label", "lbl", &childId), GE_Result_NotFound);
+	EXPECT_EQ(childId, 0ull);
+	childId = 99;
+	EXPECT_EQ(GE_UIElement_AppendChildByTag(1, "", "lbl", &childId), GE_Result_InvalidArg);
+	EXPECT_EQ(childId, 0ull);
+	childId = 99;
+	EXPECT_EQ(GE_UIElement_AppendXml(1, "<label id='x' />", &childId), GE_Result_NotFound);
+	EXPECT_EQ(childId, 0ull);
+	EXPECT_EQ(GE_UIElement_RemoveFromParent(1), GE_Result_NotFound);
+	EXPECT_EQ(GE_UIElement_ClearChildren(1), GE_Result_NotFound);
+	int32_t childCount = 7;
+	EXPECT_EQ(GE_UIElement_GetChildCount(1, &childCount), GE_Result_NotFound);
+	EXPECT_EQ(childCount, 0);
+	childId = 99;
+	EXPECT_EQ(GE_UIElement_GetChildAt(1, 0, &childId), GE_Result_NotFound);
+	EXPECT_EQ(childId, 0ull);
+	childId = 99;
+	EXPECT_EQ(GE_UIElement_FindDescendant(1, "x", &childId), GE_Result_NotFound);
+	EXPECT_EQ(childId, 0ull);
+	EXPECT_EQ(GE_UIElement_SetVisible(1, 0), GE_Result_NotFound);
+	int32_t vis = 1;
+	EXPECT_EQ(GE_UIElement_GetVisible(1, &vis), GE_Result_NotFound);
+	EXPECT_EQ(vis, 0);
+	EXPECT_EQ(GE_UIElement_BindLocalization(1, 12345u, "fallback"), GE_Result_NotFound);
+
 	// With no host, no instance id resolves — including one that was live in an earlier
 	// session, since ids are never reused.
 	EXPECT_EQ(GE_UIElement_SetWidthPercent(1, 50.0f), GE_Result_NotFound);

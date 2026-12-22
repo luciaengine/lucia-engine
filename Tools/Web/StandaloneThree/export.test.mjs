@@ -206,3 +206,23 @@ test('refuses albedo outside Assets before publishing', async () => {
         await assert.rejects(access(output), { code: 'ENOENT' });
     });
 });
+
+test('bundles lucia:allweather and ships ALLWEATHERJS-LICENSE.txt', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        const gamePath = join(project, 'Assets', 'Scripts', 'game.mjs');
+        const original = await readFile(gamePath, 'utf8');
+        await writeFile(
+            gamePath,
+            `import { createLuciaAllWeather } from 'lucia:allweather';\n` +
+            `export function startGame(context) {\n` +
+            `  globalThis.__aw = createLuciaAllWeather;\n` +
+            `  return (${original.match(/export\s+function\s+startGame\s*\([^)]*\)\s*\{[\s\S]*\}/)?.[0] ? 'origStart' : '() => {}'})(context);\n` +
+            `}\n` +
+            original.replace(/export\s+function\s+startGame/, 'function origStart'),
+        );
+        runExport();
+        assert.deepEqual((await readdir(output)).sort(), ['ALLWEATHERJS-LICENSE.txt', 'THREE-LICENSE.txt', 'game.js', 'index.html']);
+        const script = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(script, /awRainSkin/);
+    });
+});

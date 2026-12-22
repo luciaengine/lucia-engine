@@ -42,6 +42,15 @@ class AssetOpenerRegistry
     ///         with the operating system's default application.
     bool Open(const std::filesystem::path& path) const;
 
+    /// True when a registered opener handles `path`'s extension.
+    bool CanOpen(const std::filesystem::path& path) const;
+
+    /// True when an opener with `openerId` is registered.
+    bool HasOpener(std::string_view openerId) const;
+
+    /// Opens `path` using the specific opener registered under `openerId` when it handles the extension.
+    bool OpenWith(std::string_view openerId, const std::filesystem::path& path) const;
+
   private:
     friend class EditorModuleRegistries;
 

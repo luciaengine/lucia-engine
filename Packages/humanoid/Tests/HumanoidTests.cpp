@@ -7,6 +7,7 @@
 #include "Assets/AnimationClip.h"
 #include "RigTools.h"
 #include "PosePresets.h"
+#include "HumanoidNavigation.h"
 #include "Authoring.h"
 #include "CharacterDocument.h"
 #include "StarterRig.h"
@@ -689,6 +690,42 @@ TEST(Humanoid, NeutralFaceUsesEyeSpaceAndLeavesNeckFixed)
     shape.Weights.fill(1.f);
     EXPECT_EQ(shape.Apply({0, 146, 3}), glm::vec3(0, 146, 3));
     EXPECT_EQ(shape.Apply({-6, 158, 11}).x, -shape.Apply({6, 158, 11}).x);
+}
+
+TEST(Humanoid, HeadFaceFrameDetectsBipedEyeRigAndDeformsFaceOnly)
+{
+    using namespace GameEngine::Humanoid;
+    CharacterDocument doc;
+    doc.Model = {
+        {"meshes", nlohmann::json::array({{{"name", "Body"}}})},
+        {"skins", nlohmann::json::array({{{"joints", nlohmann::json::array({0, 1, 2})}}})},
+        {"nodes", nlohmann::json::array({
+            {{"name", "Head"}, {"translation", {0.0, 0.8926, 0.0}}, {"children", {1, 2}}},
+            {{"name", "L_Eye"}, {"translation", {0.043, 0.0312, -0.0215}}},
+            {{"name", "R_Eye"}, {"translation", {0.043, 0.0312, 0.0215}}}
+        })}
+    };
+
+    const auto detected = CharacterPreview::DetectHeadFaceFrame(doc);
+    ASSERT_TRUE(detected.has_value());
+    // Vertices are X-mirrored relative to raw glTF, so +X facing becomes -X in model space.
+    EXPECT_NEAR(detected->Forward.x, -1.f, 1e-4f);
+    EXPECT_NEAR(detected->UnitsPerCm, 0.043f / 6.4f, 1e-5f);
+
+    HeadFaceFrame frame = *detected;
+    frame.Shape.Weights[1] = 1.f; // Jaw width
+    frame.Shape.Weights[3] = 1.f; // Nose length
+
+    const glm::vec3 noseTip = frame.Eyes + frame.Forward * (4.f * frame.UnitsPerCm) - frame.Up * (2.8f * frame.UnitsPerCm);
+    const glm::vec3 movedNose = frame.Apply(noseTip);
+    EXPECT_GT(glm::dot(movedNose - noseTip, frame.Forward), 1e-4f);
+
+    const glm::vec3 jawPoint = frame.Eyes + frame.Right * (5.f * frame.UnitsPerCm) - frame.Up * (6.f * frame.UnitsPerCm);
+    const glm::vec3 movedJaw = frame.Apply(jawPoint);
+    EXPECT_GT(glm::length(movedJaw - jawPoint), 1e-4f);
+
+    const glm::vec3 torsoPoint(0.f, 0.50f, 0.f);
+    EXPECT_EQ(frame.Apply(torsoPoint), torsoPoint);
 }
 
 TEST(Humanoid, HairSidecarUsesTheHairToggleAndSurvivesFaceEdits)
@@ -2860,6 +2897,498 @@ TEST(Humanoid, FittedTrouserLegFollowsAnimatedSkinWhileWindStillMovesFabric)
         }
     }
     EXPECT_GT(movement,.0001f);
+}
+
+TEST(Humanoid, RebuildPanelsKeepsAnimationSamplerAccessorsInBounds)
+{
+    StarterSettings walkSettings;
+    walkSettings.Action = Motion::Walk;
+    auto doc = MakeStarterRig(walkSettings);
+    ASSERT_TRUE(doc.Model.contains("animations"));
+    ASSERT_FALSE(doc.Model["animations"].empty());
+
+    StarterSettings idleSettings = walkSettings;
+    idleSettings.Action = Motion::Idle;
+    RebuildPanels(doc, idleSettings);
+
+    const size_t accessorCount = doc.Model["accessors"].size();
+    for (const auto& anim : doc.Model["animations"])
+    {
+        for (const auto& sampler : anim["samplers"])
+        {
+            EXPECT_LT(sampler["input"].get<size_t>(), accessorCount);
+            EXPECT_LT(sampler["output"].get<size_t>(), accessorCount);
+        }
+    }
+}
+
+TEST(Humanoid, SceneViewNavigationParityMatchesCameraGestures)
+{
+    using namespace Navigation;
+    Settings settings;
+    settings.LookSensitivity = 0.2f;
+    settings.InvertY = false;
+    settings.FastMoveMultiplier = 3.f;
+    settings.ScrollWheelDollyEnabled = true;
+    settings.ScrollWheelDollyReversed = false;
+
+    CameraState state;
+    SceneViewCameraGesture gesture;
+
+    // Right-drag orbits with sensitivity & invertY
+    gesture.BeginPress(Input::kMouseButton_Right, {100.f, 100.f}, false, false, false, false);
+    EXPECT_TRUE(gesture.IsLooking());
+    ApplyOrbitDelta(state, {50.f, 25.f}, settings);
+    EXPECT_FLOAT_EQ(state.Yaw, 10.f);
+    EXPECT_FLOAT_EQ(state.Pitch, 5.f);
+
+    // Fly WASD + QE + Shift fast multiplier while RMB held
+    FlyInput fly;
+    fly.Forward = true;
+    fly.Right = true;
+    fly.Up = true;
+    fly.Faster = true;
+    EXPECT_TRUE(ApplyFlyStep(state, fly, 0.25f, settings));
+    EXPECT_GT(state.Zoom, 1.f);
+    EXPECT_LT(state.Pan.x, 0.f);
+    EXPECT_GT(state.Pan.y, 0.f);
+    gesture.EndPress(Input::kMouseButton_Right);
+
+    // Alt + LMB orbits; Alt + Cmd/Ctrl + LMB pans; Space + LMB pans; Alt + RMB dollies
+    gesture.BeginPress(Input::kMouseButton_Left, {0.f, 0.f}, true, false, false, false);
+    EXPECT_TRUE(gesture.AltOrbiting);
+    gesture.EndPress(Input::kMouseButton_Left);
+
+    gesture.BeginPress(Input::kMouseButton_Left, {0.f, 0.f}, true, true, false, false);
+    EXPECT_TRUE(gesture.Panning);
+    gesture.EndPress(Input::kMouseButton_Left);
+
+    gesture.BeginPress(Input::kMouseButton_Left, {0.f, 0.f}, false, false, false, true);
+    EXPECT_TRUE(gesture.Panning);
+    gesture.EndPress(Input::kMouseButton_Left);
+
+    gesture.BeginPress(Input::kMouseButton_Right, {0.f, 0.f}, true, false, false, false);
+    EXPECT_TRUE(gesture.Dollying);
+    const float preDolly = state.Zoom;
+    ApplyDollyDelta(state, 50.f);
+    EXPECT_GT(state.Zoom, preDolly);
+    gesture.EndPress(Input::kMouseButton_Right);
+
+    // Scroll honors reversed and disabled settings
+    const float z0 = state.Zoom;
+    EXPECT_TRUE(ApplyScrollZoom(state, 1.f, settings));
+    EXPECT_GT(state.Zoom, z0);
+    settings.ScrollWheelDollyReversed = true;
+    const float z1 = state.Zoom;
+    EXPECT_TRUE(ApplyScrollZoom(state, 1.f, settings));
+    EXPECT_LT(state.Zoom, z1);
+    settings.ScrollWheelDollyEnabled = false;
+    const float z2 = state.Zoom;
+    EXPECT_FALSE(ApplyScrollZoom(state, 1.f, settings));
+    EXPECT_FLOAT_EQ(state.Zoom, z2);
+
+    // F and Shift+F frame region vs full character
+    ApplyFrame(state, true);
+    EXPECT_EQ(state.Frame, "Body");
+    EXPECT_FLOAT_EQ(state.Zoom, 1.f);
+    EXPECT_FLOAT_EQ(state.Pan.x, 0.f);
+    ApplyFrame(state, false);
+    EXPECT_TRUE(state.Frame.empty());
+}
+
+TEST(Humanoid, PreviewSamplesNormalMetallicRoughnessOcclusionAndEmissiveMaps)
+{
+    auto makeSolidPng = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+        std::vector<uint8_t> pixels;
+        for (int i = 0; i < 16; ++i)
+        {
+            pixels.push_back(r);
+            pixels.push_back(g);
+            pixels.push_back(b);
+            pixels.push_back(a);
+        }
+        return Image::EncodePng(pixels, 4, 4);
+    };
+
+    auto buildQuadGlb = [&](const std::vector<std::vector<uint8_t>>& images,
+                            nlohmann::json matExtra,
+                            const nlohmann::json& pbrExtra) {
+        CharacterDocument doc;
+        const float pos[] = {-0.5f, -0.5f, 0.f,  0.5f, -0.5f, 0.f,  0.5f, 0.5f, 0.f,  -0.5f, 0.5f, 0.f};
+        const float nrm[] = {0.f, 0.f, 1.f,      0.f, 0.f, 1.f,     0.f, 0.f, 1.f,    0.f, 0.f, 1.f};
+        const float uv[]  = {0.f, 0.f,           1.f, 0.f,          1.f, 1.f,         0.f, 1.f};
+        const uint16_t idx[] = {0, 1, 2, 0, 2, 3};
+
+        std::string bin;
+        auto append = [&](const void* ptr, size_t n) {
+            const size_t offset = bin.size();
+            bin.append(reinterpret_cast<const char*>(ptr), n);
+            while (bin.size() % 4 != 0)
+                bin.push_back('\0');
+            return std::pair<size_t, size_t>{offset, n};
+        };
+
+        auto bvPos = append(pos, sizeof(pos));
+        auto bvNrm = append(nrm, sizeof(nrm));
+        auto bvUv  = append(uv, sizeof(uv));
+        auto bvIdx = append(idx, sizeof(idx));
+
+        nlohmann::json bufferViews = nlohmann::json::array({
+            {{"buffer", 0}, {"byteOffset", bvPos.first}, {"byteLength", bvPos.second}, {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", bvNrm.first}, {"byteLength", bvNrm.second}, {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", bvUv.first},  {"byteLength", bvUv.second},  {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", bvIdx.first}, {"byteLength", bvIdx.second}, {"target", 34963}}
+        });
+        nlohmann::json jsonImages = nlohmann::json::array();
+        nlohmann::json jsonTextures = nlohmann::json::array();
+        for (size_t i = 0; i < images.size(); ++i)
+        {
+            auto bv = append(images[i].data(), images[i].size());
+            const size_t bvIndex = bufferViews.size();
+            bufferViews.push_back({{"buffer", 0}, {"byteOffset", bv.first}, {"byteLength", bv.second}});
+            jsonImages.push_back({{"bufferView", bvIndex}, {"mimeType", "image/png"}});
+            jsonTextures.push_back({{"source", i}});
+        }
+
+        nlohmann::json pbr = {{"baseColorTexture", {{"index", 0}}},
+                              {"metallicFactor", 1.0},
+                              {"roughnessFactor", 1.0}};
+        for (const auto& [k, v] : pbrExtra.items())
+            pbr[k] = v;
+        nlohmann::json mat = {{"name", "TestPbr"}, {"pbrMetallicRoughness", pbr}};
+        for (const auto& [k, v] : matExtra.items())
+            mat[k] = v;
+
+        doc.Model = {
+            {"asset", {{"version", "2.0"}}},
+            {"scene", 0},
+            {"scenes", {{{"nodes", {0}}}}},
+            {"nodes", {{{"mesh", 0}}}},
+            {"buffers", {{{"byteLength", bin.size()}}}},
+            {"bufferViews", bufferViews},
+            {"accessors", {
+                {{"bufferView", 0}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}, {"min", {-0.5, -0.5, 0.0}}, {"max", {0.5, 0.5, 0.0}}},
+                {{"bufferView", 1}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}},
+                {{"bufferView", 2}, {"componentType", 5126}, {"count", 4}, {"type", "VEC2"}},
+                {{"bufferView", 3}, {"componentType", 5123}, {"count", 6}, {"type", "SCALAR"}}
+            }},
+            {"images", jsonImages},
+            {"textures", jsonTextures},
+            {"materials", {mat}},
+            {"meshes", {{{"name", "Quad"}, {"primitives", {{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}, {"material", 0}}}}}}}
+        };
+
+        const uint32_t binLen = static_cast<uint32_t>(bin.size());
+        const uint32_t binType = 0x004E4942u;
+        doc.Binary.resize(8 + bin.size());
+        std::memcpy(doc.Binary.data(), &binLen, 4);
+        std::memcpy(doc.Binary.data() + 4, &binType, 4);
+        std::memcpy(doc.Binary.data() + 8, bin.data(), bin.size());
+        return doc;
+    };
+
+    auto centerRgb = [](CharacterDocument& doc) {
+        CharacterPreview view;
+        view.Starter = false;
+        view.Width = 64;
+        view.Height = 64;
+        EXPECT_TRUE(view.Load(doc));
+        StarterSettings s;
+        const auto& px = view.Render(doc, s, "Body");
+        const size_t k = (32 * 64 + 32) * 4;
+        return glm::ivec3(px[k], px[k + 1], px[k + 2]);
+    };
+
+    const auto basePng = makeSolidPng(180, 180, 180);
+    const auto flatNrm = makeSolidPng(128, 128, 255);
+    const auto tiltedNrm = makeSolidPng(255, 128, 140);
+    const auto roughMr = makeSolidPng(0, 240, 0);
+    const auto metalMr = makeSolidPng(0, 40, 255);
+    const auto brightAo = makeSolidPng(255, 255, 255);
+    const auto darkAo = makeSolidPng(20, 20, 20);
+    const auto zeroEmissive = makeSolidPng(0, 0, 0);
+    const auto redEmissive = makeSolidPng(255, 20, 20);
+
+    // 1. Normal map changes shading
+    auto docFlatNrm = buildQuadGlb({basePng, flatNrm}, {{"normalTexture", {{"index", 1}}}}, {});
+    auto docTiltNrm = buildQuadGlb({basePng, tiltedNrm}, {{"normalTexture", {{"index", 1}}}}, {});
+    EXPECT_NE(centerRgb(docFlatNrm), centerRgb(docTiltNrm));
+
+    // 2. MetallicRoughness map changes shading
+    auto docRough = buildQuadGlb({basePng, roughMr}, {}, {{"metallicRoughnessTexture", {{"index", 1}}}});
+    auto docMetal = buildQuadGlb({basePng, metalMr}, {}, {{"metallicRoughnessTexture", {{"index", 1}}}});
+    EXPECT_NE(centerRgb(docRough), centerRgb(docMetal));
+
+    // 3. Occlusion map darkens ambient
+    auto docBrightAo = buildQuadGlb({basePng, brightAo}, {{"occlusionTexture", {{"index", 1}}}}, {});
+    auto docDarkAo   = buildQuadGlb({basePng, darkAo},   {{"occlusionTexture", {{"index", 1}}}}, {});
+    const auto cBright = centerRgb(docBrightAo);
+    const auto cDark = centerRgb(docDarkAo);
+    EXPECT_GT(cBright.r + cBright.g + cBright.b, cDark.r + cDark.g + cDark.b);
+
+    // 4. Emissive map adds glow
+    auto docNoGlow  = buildQuadGlb({basePng, zeroEmissive}, {{"emissiveTexture", {{"index", 1}}}, {"emissiveFactor", {1.0, 1.0, 1.0}}}, {});
+    auto docRedGlow = buildQuadGlb({basePng, redEmissive},  {{"emissiveTexture", {{"index", 1}}}, {"emissiveFactor", {1.0, 1.0, 1.0}}}, {});
+    EXPECT_GT(centerRgb(docRedGlow).r, centerRgb(docNoGlow).r + 40);
+}
+
+TEST(Humanoid, FaceFeaturesRoundTripShippedPresetsAndTeethEyelashRender)
+{
+    auto doc = MakeStarterRig();
+    FaceFeatures ff;
+    ff.ShowTeeth = true;
+    ff.Preview = TeethPreviewMode::Inspect;
+    ff.JawOpen = 0.6f;
+    ff.WornDown = 0.35f;
+    ff.CentralGap = 0.55f;
+    ff.UpperArchWidth = 0.7f;
+    ff.GumExposure = 0.4f;
+    ff.ShowEyelashes = true;
+    ff.LashLength = 0.85f;
+    ff.LashCurl = 0.75f;
+    ff.NeckLength = 0.5f;
+    ff.Regions = {0.2f, -0.1f, 0.3f, 0.4f, -0.2f, 0.1f};
+    ff.Write(doc.Model);
+
+    const auto loaded = FaceFeatures::Read(doc.Model);
+    EXPECT_TRUE(loaded.ShowTeeth);
+    EXPECT_NEAR(loaded.JawOpen, 0.6f, 1e-4f);
+    EXPECT_NEAR(loaded.WornDown, 0.35f, 1e-4f);
+    EXPECT_NEAR(loaded.CentralGap, 0.55f, 1e-4f);
+    EXPECT_NEAR(loaded.LashLength, 0.85f, 1e-4f);
+    EXPECT_NEAR(loaded.NeckLength, 0.5f, 1e-4f);
+    EXPECT_NEAR(loaded.Regions[3], 0.4f, 1e-4f);
+
+    // Non-destructive expression offsets
+    FaceFeatures smilePreview = loaded;
+    smilePreview.JawOpen = 0.1f;
+    smilePreview.Preview = TeethPreviewMode::Smile;
+    const auto es = smilePreview.EffectiveExpression();
+    EXPECT_GT(es.JawOpen, smilePreview.JawOpen);
+    EXPECT_NEAR(smilePreview.JawOpen, 0.1f, 1e-4f);
+    smilePreview.Preview = TeethPreviewMode::Laugh;
+    EXPECT_GT(smilePreview.EffectiveExpression().JawOpen, es.JawOpen);
+
+    // Shipped presets
+    const auto presets = ShippedFacePresets();
+    ASSERT_EQ(presets.size(), 4u);
+    EXPECT_STREQ(presets[0].Name, "Neutral");
+    EXPECT_STREQ(presets[1].Name, "Anime");
+    EXPECT_STREQ(presets[2].Name, "Sora");
+    EXPECT_STREQ(presets[3].Name, "Lexi");
+
+    // Teeth arch diagram responds to CentralGap / WornDown
+    const auto diagA = RenderTeethArchDiagram(loaded, 220, 120);
+    ASSERT_EQ(diagA.size(), size_t(220 * 120 * 4));
+    FaceFeatures noGap = loaded;
+    noGap.CentralGap = 0.f;
+    noGap.WornDown = 0.f;
+    const auto diagB = RenderTeethArchDiagram(noGap, 220, 120);
+    EXPECT_NE(diagA, diagB);
+
+    // Face measurements increase with neck length & head scale
+    const auto mBase = ComputeFaceMeasurements(doc, noGap);
+    FaceFeatures larger = noGap;
+    larger.HeadScale = 0.6f;
+    larger.NeckLength = 0.8f;
+    const auto mLarger = ComputeFaceMeasurements(doc, larger);
+    EXPECT_GT(mBase.IpdMm, 50.f);
+    EXPECT_GT(mLarger.FaceWidthMm, mBase.FaceWidthMm);
+    EXPECT_GT(mLarger.NeckLengthMm, mBase.NeckLengthMm);
+
+    // Live render reflects teeth (ShowTeeth / CentralGap) and eyelashes (ShowEyelashes)
+    StarterSettings s;
+    CharacterPreview view;
+    view.Width = 128;
+    view.Height = 128;
+    ASSERT_TRUE(view.Load(doc));
+    view.Frame = "Mouth";
+
+    FaceFeatures noTeeth = loaded;
+    noTeeth.ShowTeeth = false;
+    noTeeth.Write(doc.Model);
+    const auto pxNoTeeth = view.Render(doc, s, "Face");
+
+    loaded.Write(doc.Model);
+    const auto pxTeeth = view.Render(doc, s, "Face");
+    EXPECT_NE(pxNoTeeth, pxTeeth);
+
+    view.Frame = "Eyes";
+    FaceFeatures noLashes = loaded;
+    noLashes.ShowEyelashes = false;
+    noLashes.Write(doc.Model);
+    const auto pxNoLashes = view.Render(doc, s, "Face");
+
+    loaded.Write(doc.Model);
+    const auto pxLashes = view.Render(doc, s, "Face");
+    EXPECT_NE(pxNoLashes, pxLashes);
+}
+
+TEST(Humanoid, FootFeaturesRoundTripQuickShapesToeOutlineAndRender)
+{
+    auto doc = MakeStarterRig();
+    FootFeatures f;
+    f.ToeOffsetsMm = {0.f, 10.f, 3.f, -10.f, -22.f};
+    f.ArchHeight = 0.72f;
+    f.InstepHeight = 0.68f;
+    f.ForefootWidth = 0.66f;
+    f.ToeSpread = 0.45f;
+    f.ToeCurl = 0.30f;
+    f.AnklePitch = 12.f;
+    f.Write(doc.Model);
+
+    const auto loaded = FootFeatures::Read(doc.Model);
+    EXPECT_NEAR(loaded.ToeOffsetsMm[1], 10.f, 1e-4f);
+    EXPECT_NEAR(loaded.ToeOffsetsMm[4], -22.f, 1e-4f);
+    EXPECT_NEAR(loaded.ArchHeight, 0.72f, 1e-4f);
+    EXPECT_NEAR(loaded.ToeCurl, 0.30f, 1e-4f);
+    EXPECT_NEAR(loaded.AnklePitch, 12.f, 1e-4f);
+
+    // Quick shapes & toe outline presets
+    FootFeatures q = loaded;
+    ApplyFootQuickShape(q, 0); // Slender
+    EXPECT_LT(q.ForefootWidth, 0.35f);
+    ApplyFootQuickShape(q, 1); // Curled
+    EXPECT_GT(q.ToeCurl, 0.5f);
+    ApplyToeOutlinePreset(q, 2); // Level front
+    EXPECT_NEAR(q.ToeOffsetsMm[1], 0.f, 1e-4f);
+
+    // Shipped presets
+    const auto presets = ShippedFootPresets();
+    ASSERT_EQ(presets.size(), 4u);
+    EXPECT_STREQ(presets[0].Name, "Defined instep");
+
+    // Diagram responds to toe offsets
+    const auto diagA = RenderToeOutlineDiagram(loaded, 240, 124);
+    ASSERT_EQ(diagA.size(), size_t(240 * 124 * 4));
+    const auto diagB = RenderToeOutlineDiagram(q, 240, 124);
+    EXPECT_NE(diagA, diagB);
+
+    // Measurements
+    const auto mA = ComputeFootMeasurements(doc, loaded);
+    EXPECT_GT(mA.LengthMm, 230.f);
+    EXPECT_GT(mA.EuSize, 34.f);
+    const auto mB = ComputeFootMeasurements(doc, q);
+    EXPECT_LT(mB.ForefootWidthMm, mA.ForefootWidthMm);
+
+    // Live render reflects toe offset change
+    StarterSettings s;
+    CharacterPreview view;
+    view.Width = 128;
+    view.Height = 128;
+    ASSERT_TRUE(view.Load(doc));
+    view.Frame = "Feet";
+    loaded.Write(doc.Model);
+    const auto pxA = view.Render(doc, s, "Feet");
+    q.Write(doc.Model);
+    const auto pxB = view.Render(doc, s, "Feet");
+    EXPECT_NE(pxA, pxB);
+}
+
+TEST(Humanoid, GarmentCatalogPullPinTestsAndHeightRulerRender)
+{
+    const auto catalog = BuiltinGarmentCatalog();
+    ASSERT_EQ(catalog.size(), 8u);
+    for (const auto& item : catalog)
+    {
+        EXPECT_NE(std::string(item.Id), "");
+        EXPECT_NE(std::string(item.Name), "");
+        const auto thumb = RenderCatalogGarmentThumbnail(item, 64, 64);
+        ASSERT_EQ(thumb.size(), size_t(64 * 64 * 4));
+        // Ensure thumbnail has visible shading variation (not blank).
+        uint8_t lo = 255, hi = 0;
+        for (size_t i = 0; i < thumb.size(); i += 4)
+        {
+            lo = std::min(lo, thumb[i]);
+            hi = std::max(hi, thumb[i]);
+        }
+        EXPECT_GT(hi - lo, 25);
+    }
+
+    // ApplyCatalogGarment on Starter enables Skirt and persists metadata
+    StarterSettings s;
+    auto doc = MakeStarterRig(s);
+    FabricInspection fabric;
+    const auto* skirt = FindCatalogGarment("knife_pleated_skirt");
+    ASSERT_NE(skirt, nullptr);
+    ApplyCatalogGarment(doc, s, fabric, *skirt, true);
+    EXPECT_TRUE(s.Skirt);
+    EXPECT_EQ(fabric.Selected, 4);
+    EXPECT_TRUE(fabric.Visible[4]);
+    EXPECT_EQ(doc.Model["asset"]["extras"]["activeGarmentCatalog"], "knife_pleated_skirt");
+
+    // ApplyCatalogGarment on non-Starter stores reversible tint
+    CharacterDocument imported;
+    imported.Model = nlohmann::json::object();
+    const auto* jacket = FindCatalogGarment("onyx_moto_jacket");
+    ASSERT_NE(jacket, nullptr);
+    ApplyCatalogGarment(imported, s, fabric, *jacket, false);
+    ASSERT_TRUE(imported.Model["asset"]["extras"].contains("activeGarmentTint"));
+    EXPECT_EQ(imported.Model["asset"]["extras"]["activeGarmentCatalog"], "onyx_moto_jacket");
+
+    // GarmentTestState Pull + Pin round-trip, deformation, and Clear
+    GarmentTestState tests;
+    tests.Pins.push_back({1, glm::vec3(0.f, 1.1f, 0.1f), glm::vec3(0.15f, 1.15f, 0.2f), 0.25f, false});
+    tests.Pins.push_back({1, glm::vec3(0.f, 1.1f, 0.1f), glm::vec3(0.f, 1.1f, 0.1f), 0.10f, true});
+    tests.Write(doc.Model);
+    const auto roundTrip = GarmentTestState::Read(doc.Model);
+    ASSERT_EQ(roundTrip.Pins.size(), 2u);
+    EXPECT_FALSE(roundTrip.Pins[0].Pinned);
+    EXPECT_TRUE(roundTrip.Pins[1].Pinned);
+
+    const glm::vec3 sampleFree(0.1f, 1.1f, 0.1f);
+    const glm::vec3 movedFree = roundTrip.Apply(sampleFree, 1);
+    EXPECT_GT(glm::distance(movedFree, sampleFree), 0.05f);
+    const glm::vec3 samplePinned(0.f, 1.1f, 0.1f);
+    const glm::vec3 movedPinned = roundTrip.Apply(samplePinned, 1);
+    EXPECT_LT(glm::distance(movedPinned, samplePinned), glm::distance(movedFree, sampleFree));
+
+    GarmentTestState::Clear(doc.Model);
+    EXPECT_TRUE(GarmentTestState::Read(doc.Model).Pins.empty());
+
+    // Height ruler draws right-edge pixels on Clothing when enabled, omits when disabled
+    CharacterPreview view;
+    view.Width = 240;
+    view.Height = 200;
+    ASSERT_TRUE(view.Load(doc));
+    view.Frame = "Body";
+    view.ShowHeightRuler = true;
+    const auto withRuler = view.Render(doc, s, "Clothing");
+    view.ShowHeightRuler = false;
+    const auto noRuler = view.Render(doc, s, "Clothing");
+    size_t rightEdgeDiffs = 0;
+    size_t leftEdgeDiffs = 0;
+    for (int y = 0; y < 200; ++y)
+    {
+        for (int x = 240 - 72; x < 240; ++x)
+        {
+            const size_t k = size_t((y * 240 + x) * 4);
+            if (withRuler[k] != noRuler[k] || withRuler[k + 1] != noRuler[k + 1] ||
+                withRuler[k + 2] != noRuler[k + 2])
+                ++rightEdgeDiffs;
+        }
+        for (int x = 0; x < 32; ++x)
+        {
+            const size_t k = size_t((y * 240 + x) * 4);
+            if (withRuler[k] != noRuler[k] || withRuler[k + 1] != noRuler[k + 1] ||
+                withRuler[k + 2] != noRuler[k + 2])
+                ++leftEdgeDiffs;
+        }
+    }
+    EXPECT_GT(rightEdgeDiffs, 80u);
+    EXPECT_EQ(leftEdgeDiffs, 0u);
+
+    // Skeleton garment mask leaves head/hands/feet untinted and selects matching torso/leg joints
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("Head", 1), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("NeckTwist01", 1), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Hand", 1), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Hand", 4), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Foot", 4), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("Spine02", 1), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Upperarm", 1), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Thigh", 4), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("R_Calf", 4), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Thigh", 1), 0.f);
 }
 
 }

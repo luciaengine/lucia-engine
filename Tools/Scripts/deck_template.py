@@ -5,12 +5,17 @@ A runtime is sealed with the fingerprint of the engine sources it was compiled
 from. The editor build stamps the fingerprint of the sources the editor was
 compiled from next to the editor (`stamp`), and the editor accepts a cached
 runtime only when the two match (`verify --identity`), so the check needs no
-engine checkout at export time."""
+engine checkout at export time.
+
+A game the Docker build packages also needs its asset manifest completed
+(`manifest`), because that package starts from the project's asset database."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
+import uuid
 
 from publish_game import ReleaseError, binary_target, digest, read_json, write_json
 
@@ -91,15 +96,55 @@ def verify(identity, package):
             raise ReleaseError(f"Deck runtime changed after compilation: {name}")
 
 
+# The asset types of the files game.config names by path.
+MANIFEST_TYPES = {".rendergraph": "RenderPipeline", ".scene": "Scene"}
+MANIFEST_GUID_NAMESPACE = uuid.UUID("5b0e7f3c-2d4a-4e8b-9a61-3c7d2f1e8a40")
+
+
+def complete_manifest(package):
+    """Add the files game.config names to Assets/.assetmanifest; return the added paths.
+
+    A packaged Player sees only the assets its manifest lists. The Docker package copies
+    the project's AssetDatabase.assetdb as that manifest, which does not list the engine's
+    render pipeline the build stages beside it (an editor export collects it). game.config
+    names both files by path, so a GUID derived from the path is a stable identity."""
+    assets = package / "Assets"
+    manifest = assets / ".assetmanifest"
+    lines = manifest.read_text(encoding="utf-8").splitlines() if manifest.is_file() else [
+        json.dumps({"format": "assetdb", "version": 2}, separators=(",", ":"))]
+    paths = {}
+    for line in lines:
+        row = json.loads(line) if line.strip() and not line.startswith("#") else {}
+        if row.get("deleted"):
+            paths.pop(row.get("guid"), None)
+        elif "guid" in row and "path" in row:
+            paths[row["guid"]] = row["path"].casefold()
+    listed = set(paths.values())
+    config = read_json(package / "game.config")
+    added = []
+    for key in ("renderPipeline", "startupScene"):
+        path = config.get(key) or ""
+        asset_type = MANIFEST_TYPES.get(Path(path).suffix.lower())
+        if not asset_type or path.casefold() in listed or not (assets / path).is_file():
+            continue
+        guid = str(uuid.uuid5(MANIFEST_GUID_NAMESPACE, path))
+        lines.append(json.dumps({"guid": guid, "path": path, "type": asset_type}, separators=(",", ":")))
+        listed.add(path.casefold())
+        added.append(path)
+    if added or not manifest.is_file():
+        manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return added
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["fingerprint", "stamp", "seal", "verify"])
+    parser.add_argument("action", choices=["fingerprint", "stamp", "seal", "verify", "manifest"])
     parser.add_argument("--repo", type=Path, help="engine checkout (fingerprint, stamp, seal)")
-    parser.add_argument("--package", type=Path)
+    parser.add_argument("--package", type=Path, help="runtime or game package (seal, verify, manifest)")
     parser.add_argument("--identity", help="expected source fingerprint (seal, verify)")
     parser.add_argument("--output", type=Path, help="stamp file (stamp)")
     args = parser.parse_args()
-    if args.action != "verify" and args.repo is None:
+    if args.action not in ("verify", "manifest") and args.repo is None:
         parser.error(f"{args.action} requires --repo")
     if args.action == "stamp" and args.output is None:
         parser.error("stamp requires --output")
@@ -110,6 +155,9 @@ def main():
             stamp(args.repo, args.output)
         elif args.action == "seal":
             seal(args.repo, args.package, args.identity)
+        elif args.action == "manifest":
+            for path in complete_manifest(args.package):
+                print(f"Listed {path} in Assets/.assetmanifest")
         else:
             verify(args.identity, args.package)
         return 0

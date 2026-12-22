@@ -4,6 +4,7 @@
 #include "Components/Transform.h"
 #include "Components/Weather/WeatherManager.h"
 #include "ECS/ECSTemplates.h"
+#include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Weather/RainShelter.h"
 #include "Engine/Weather/WeatherSystem.h"
@@ -273,7 +274,11 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
         return !seenSplashers.Contains(key);
     });
 
-    if (anyRainReactive && deltaTime > 0.0f)
+    const Engine::Renderer::PostProcessSettings& pp = m_Services->GetWorldPostProcessSettings(world.GetWorldId());
+    const float rippleSpeed = std::clamp(pp.WaterRippleSpeed, 0.0f, 4.0f);
+    const float dropSizeScale = std::clamp(pp.WaterDropSize, 0.25f, 2.0f);
+
+    if (anyRainReactive && deltaTime > 0.0f && rippleSpeed > 0.0f)
     {
         float rainIntensity = 0.0f;
         if (const ECS::EntityHandle mgrEntity = Engine::WeatherSystem::FindManager(world); mgrEntity.IsValid())
@@ -285,7 +290,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
         if (rainIntensity > 0.01f)
         {
             const Engine::RainShelterField& shelter = Engine::CollectRainShelters(world);
-            const float stepDt = std::min(deltaTime, 0.1f);
+            const float stepDt = std::min(deltaTime * rippleSpeed, 0.2f);
             for (const auto& rc : rainPools)
             {
                 auto& rs = m_PoolRainState.GetOrInsert(rc.EntityBits);
@@ -315,7 +320,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
                     imp.ToX = dropX;
                     imp.ToZ = dropZ;
                     imp.WorldY = rc.WaterY;
-                    imp.RadiusMeters = rc.SplashRadius;
+                    imp.RadiusMeters = rc.SplashRadius * dropSizeScale;
                     imp.Strength = -rc.SplashStrength * (0.65f + 0.7f * rainIntensity);
                     imp.IsTrail = false;
                     impulses.push_back(imp);
@@ -324,7 +329,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
         }
     }
 
-    feature->SyncPools(*m_Services, world.GetWorldId(), pools, impulses, deltaTime);
+    feature->SyncPools(*m_Services, world.GetWorldId(), pools, impulses, deltaTime * rippleSpeed);
 }
 
 } // namespace GameEngine::Ocean

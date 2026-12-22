@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Authoring.h"
+#include "HumanoidNavigation.h"
 #include "NativeScripting/UserModuleHandle.h"
 #include "Editor/SceneViewTools.h"
 #include "Editor/PanelColorPicker.h"
@@ -28,14 +29,21 @@ public:
 
     HumanoidPanel();
     ~HumanoidPanel() override;
+    std::string_view SceneWorkspaceName() const override { return "Humanoid Edit"; }
     UIElement* SceneBottomToolbar() override { return m_Show ? m_Bottom.get() : nullptr; }
     UIElement* SceneViewportOverlay() override { return m_Show ? m_Stage.get() : nullptr; }
     void UpdateSceneTools(float delta) override;
     void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
     void SetOpenColorPickerWindow(OpenColorPickerWindowFn open) override { m_OpenPicker = std::move(open); }
+    /// Loads a GLB or .humanoid project file directly; returns empty on success or an error message.
+    std::string OpenFile(const std::filesystem::path& path, bool project = false);
+    size_t GetSkinCount() const;
+    std::vector<std::string> GetAnimationNames() const;
 
 private:
     void BindTools();
+    void ApplyNavOverlayMode(bool floating, bool save);
+    void BindNavOverlayDrag();
     void ResetPreview(bool keepFace = false);
     void OpenDna();
     void SaveDna();
@@ -65,7 +73,21 @@ private:
     float m_SmoothStrength = .4f;
     void LoadDrawing();
     void AddDigits(UIElement& fields);
+    void AddFeetWorkspace(UIElement& fields);
+    void UpdateToeOutlineTexture();
+    void EnsureShippedFootThumbnails();
     void AddFaces(UIElement& fields);
+    void AddFaceWorkspace(UIElement& fields);
+    void AddFaceShapeTab(UIElement& fields);
+    void AddFaceFeaturesTab(UIElement& fields);
+    void AddFaceOtherTabs(UIElement& fields);
+    void UpdateTeethDiagramTexture();
+    void EnsureShippedFaceThumbnails();
+    void EnsureGarmentCatalogThumbnails();
+    UIElement* AddPreviewCard(UIElement& grid, const std::string& resourceName, const std::string& label,
+                              std::function<void()> onClick, bool twoCol = false, bool selected = false,
+                              const std::string& rightBadge = {}, const std::string& imagePath = {});
+    bool MatchesControlFilter(std::string_view label) const;
     void AddPattern(UIElement& fields);
     void AddImportedPattern(UIElement& fields);
     int m_SeamTarget = -1;
@@ -114,8 +136,50 @@ private:
     std::unique_ptr<UIElement> m_Bottom, m_Stage;
     Rendering::TextureHandle m_Texture{};
     std::string m_TextureName;
+    Rendering::TextureHandle m_TeethTexture{};
+    std::string m_TeethTextureName;
+    std::array<Rendering::TextureHandle, 4> m_ShippedFaceThumbs{};
+    std::array<std::string, 4> m_ShippedFaceThumbNames{};
+    int m_FaceTab = 0;        // Shape, Precision, Transform, Sculpt, Blend, Features, Expression, Measure
+    int m_FaceFeatureTab = 0; // Teeth, Eyelashes
+    int m_FaceRegion = 0;     // Skeleton, Tissue, Brow shape, Eyes & lids, Brows, Lips
+    bool m_IncludeSavedLighting = false;
+    std::string m_ControlFilter;
+    std::array<float, 4> m_FaceBlendWeights{1.f, 0.f, 0.f, 0.f};
+    int m_TeethDragHandle = -1;
+    float m_TeethDragStart = 0.f;
+    float m_TeethDragValue = 0.f;
+    int m_FeetTab = 0; // Shape, Pose, Measure
+    Rendering::TextureHandle m_ToeOutlineTexture{};
+    std::string m_ToeOutlineTextureName;
+    std::array<Rendering::TextureHandle, 4> m_ShippedFootThumbs{};
+    std::array<std::string, 4> m_ShippedFootThumbNames{};
+    std::array<Rendering::TextureHandle, 8> m_GarmentCatalogThumbs{};
+    std::array<std::string, 8> m_GarmentCatalogThumbNames{};
+    std::string m_FaceThumbModelKey;
+    int m_ClothingView = 0; // 0 = Outfit, 1 = Library
+    GarmentToolMode m_GarmentTool = GarmentToolMode::Select;
+    bool m_GarmentPulling = false;
+    int m_ActivePullPin = -1;
+    int m_ToeDragIndex = -1;
+    float m_ToeDragStartY = 0.f;
+    float m_ToeDragStartMm = 0.f;
     bool m_Show = true, m_Dirty = true, m_Play = false, m_Turn = false, m_Mirror = false, m_ViewSettings = false;
     bool m_Dragging = false, m_Panning = false, m_Find = false, m_Expanded = false;
+    bool m_FloatingNav = false;
+    struct NavOverlayDragState
+    {
+        bool Pressed = false;
+        bool Active = false;
+        bool SuppressClick = false;
+        float StartMouseX = 0.0f;
+        float StartMouseY = 0.0f;
+        float StartOverlayX = 0.0f;
+        float StartOverlayY = 0.0f;
+    } m_NavOverlayDrag;
+    bool m_SpacePanHold = false, m_SpacePanDragged = false;
+    SceneViewCameraGesture m_CameraGesture;
+    Navigation::Settings m_NavSettings;
     float m_Brush = .055f, m_Elapsed = 0;
     glm::vec2 m_Start{}, m_Last{};
     std::optional<glm::vec3> m_Hit;

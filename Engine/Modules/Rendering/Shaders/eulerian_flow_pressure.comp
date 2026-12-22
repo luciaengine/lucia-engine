@@ -1,0 +1,41 @@
+#version 450
+
+// Jacobi pressure solve iteration for the 3D Eulerian flow solver.
+// Adapted from RaySynapse engine/device/shaders/flow.slang (MIT, georgevibing/raysynapse).
+
+#include "Includes/eulerian_flow_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
+
+layout(std430, set = 0, binding = 5) readonly buffer PressureIn { vec2 values[]; } uPressureIn;
+layout(std430, set = 0, binding = 6) writeonly buffer PressureOut { vec2 values[]; } uPressureOut;
+
+float PressureNeighbor(uint i, float center)
+{
+    vec2 p = uPressureIn.values[i];
+    return p.y == kFlowSolidMarker ? center : p.x;
+}
+
+void main()
+{
+    uvec3 c = gl_GlobalInvocationID;
+    uvec3 n = uvec3(uDomain.grid.xyz);
+    if (any(greaterThanEqual(c, n)))
+        return;
+
+    uint i = FlowCellIndex(c);
+    uint dy = n.x;
+    uint dz = n.x * n.y;
+    vec2 p = uPressureIn.values[i];
+    if (p.y != kFlowSolidMarker)
+    {
+        float s = c.x > 0u ? PressureNeighbor(i - 1u, p.x) : p.x;
+        s += c.y > 0u ? PressureNeighbor(i - dy, p.x) : p.x;
+        s += c.z > 0u ? PressureNeighbor(i - dz, p.x) : p.x;
+        s += c.x + 1u < n.x ? PressureNeighbor(i + 1u, p.x) : p.x;
+        s += c.y + 1u < n.y ? PressureNeighbor(i + dy, p.x) : p.x;
+        s += c.z + 1u < n.z ? PressureNeighbor(i + dz, p.x) : p.x;
+        p.x = (s - p.y) / 6.0;
+    }
+    uPressureOut.values[i] = p;
+}

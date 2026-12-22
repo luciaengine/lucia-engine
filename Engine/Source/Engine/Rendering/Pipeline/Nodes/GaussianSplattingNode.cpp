@@ -551,6 +551,7 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
                 p.UsePipeline(histPipeId);
                 p.Read(projBuf, RenderGraph::RGBufferRead::Storage);
                 p.Read(inBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(histBuf, RenderGraph::RGBufferRead::Storage);
                 p.Write(histBuf, RenderGraph::RGBufferWrite::Storage);
             },
             [projBuf, inBuf, histBuf, projBytes, sortedBytes, histBytes, numGroups, radixPc,
@@ -581,6 +582,7 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
             [&](RenderGraph::RGPassBuilder& p)
             {
                 p.UsePipeline(scanPipeId);
+                p.Read(histBuf, RenderGraph::RGBufferRead::Storage);
                 p.Write(histBuf, RenderGraph::RGBufferWrite::Storage);
             },
             [histBuf, histBytes, scanPc, scanPipeId, scanSet0](RenderGraph::RGContext& ctx)

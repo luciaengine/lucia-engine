@@ -729,6 +729,15 @@ vec4 textureLod(GE_MaterialTexture t, vec2 uv, float lod)
 #endif
 #include GE_SURFACE_SHADER_PATH
 
+// AllWeatherJS wet dielectric film and capillary microdroplets on exposed PBR surfaces.
+// Custom water surfaces define GE_SURFACE_HAS_CUSTOM_WATER to skip double application.
+#if defined(LIGHTING_MODEL_STANDARD_PBR) && defined(GE_SHADES_SCENE_COLOUR) && !defined(GE_USER_PARTICLE_LIT) \
+    && !defined(GE_SCENECOLOR_GRAB) && !defined(GE_SURFACE_HAS_CUSTOM_WATER)
+#define GE_APPLY_ALLWEATHER_RAIN_SKIN
+#include "../Includes/water_weather.glsl"
+#include "../Includes/allweather_rain_skin.glsl"
+#endif
+
 // The sun shadow of the direct light (shadow_sampling.glsl). A surface that samples it itself defines
 // GE_SURFACE_SUN_SHADOW and its own GE_SurfaceSunShadow, so the fragment samples the cascade once.
 #if defined(HAS_SHADOWS) && !defined(GE_SURFACE_SUN_SHADOW)
@@ -827,6 +836,15 @@ void main()
 #endif
 #if defined(HAS_SHADOWS) && defined(GE_READS_PREPASS_RECEIVER_MASK)
     ge_prepassReceiverDepthGradient = vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z));
+#endif
+#ifdef GE_APPLY_ALLWEATHER_RAIN_SKIN
+    // Hoist position and custom rain-chart UV derivatives ahead of any alpha-test or crossfade discard for WGSL/Tint conformance.
+    vec3 awPosDx = dFdx(vPosRel);
+    vec3 awPosDy = dFdy(vPosRel);
+  #ifdef GE_SURFACE_RAIN_CHART
+    vec2 awUv0Dx = dFdx(vUV0);
+    vec2 awUv0Dy = dFdy(vUV0);
+  #endif
 #endif
 #ifdef GE_SURFACE_UV_FOOTPRINT
     // The footprint, taken before any branch: WGSL admits derivatives only in uniform control flow,
@@ -1507,6 +1525,43 @@ void main()
     finalColor += so.baseColor * so.ao * ambientMultiplier *
         GE_SurfaceDiffuseIrradiance(vec3(0.0), Light.uAmbient.xyz * Light.uAmbient.w);
   #endif
+#endif
+
+#ifdef GE_APPLY_ALLWEATHER_RAIN_SKIN
+    // Uniform branch on world weather state keeps screen derivatives valid across quads.
+    if (Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
+    {
+        float awExposure = GE_SurfaceRainExposure(vPosWS + so.normalWS * 0.05, 0.16);
+        float awFacing = smoothstep(-0.35, 0.15, so.normalWS.y);
+        float awWetness = clamp(Light.uClimate.y * awExposure * awFacing, 0.0, 1.0);
+        vec3 awSunDir = dot(Light.uLightDirWorld.xyz, Light.uLightDirWorld.xyz) > 0.0
+                            ? normalize(-Light.uLightDirWorld.xyz)
+                            : vec3(0.0, 1.0, 0.0);
+        vec3 awSunRad = max(Light.uLightColorWorld.rgb, vec3(0.0)) * Light.uLightDirWorld.w * awExposure;
+  #ifdef GE_IBL_ENABLED
+        vec3 awSkyRad = max(GE_SampleEnvironmentIrradiance(vec3(0.0, 1.0, 0.0), 0.0), vec3(0.02));
+  #else
+        vec3 awSkyRad = max(Light.uAmbient.rgb * Light.uAmbient.w, vec3(0.02));
+  #endif
+        float awSurfaceSize = (Light.uRainElevation.z > 0.001) ? clamp(Light.uRainElevation.z, 0.25, 6.0) : 1.0;
+        float awSurfaceSharpness = (Light.uRainElevation.w > 0.5) ? clamp(Light.uRainElevation.w - 1.0, 0.0, 1.0) : 0.6;
+        float awDropScale = max(Light.uWeatherWindCount.y, 0.25) * awSurfaceSize;
+  #ifdef GE_SURFACE_RAIN_CHART
+        vec2 awChart;
+        vec2 awChartDx;
+        vec2 awChartDy;
+        vec4 awChartBounds;
+        GE_SurfaceRainChart(si, awUv0Dx, awUv0Dy, awDropScale, awChart, awChartDx, awChartDy, awChartBounds);
+        finalColor = awRainSkinWithGrads(
+            finalColor, awChartDx, awChartDy, awPosDx, awPosDy, so.normalWS, V,
+            vec3(0.0, 1.0, 0.0), awSunDir, awSunRad, awSkyRad, awWetness, awChart,
+            awSurfaceSharpness, awChartBounds);
+  #else
+        finalColor = GE_ApplyAllWeatherSurfaceRainWithGrads(
+            finalColor, vPosRel, awPosDx, awPosDy, so.normalWS, V, awSunDir, awSunRad, awSkyRad,
+            awWetness, awDropScale, awSurfaceSharpness);
+  #endif
+    }
 #endif
 
     // Emissive contribution. Under an exposure weight below 1 the emission is divided by part of the

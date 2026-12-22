@@ -1,6 +1,8 @@
+diff --git a/Editroom/App/EditroomApp.swift b/Editroom/App/EditroomApp.swift
+index 48e3f28..25184e7 100644
 --- a/Editroom/App/EditroomApp.swift
 +++ b/Editroom/App/EditroomApp.swift
-@@ -26,14 +26,14 @@
+@@ -26,14 +26,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
      /// After that macOS remembers whatever size the person leaves it at.
      private func fillScreenOnFirstLaunch() {
          let key = "filledScreenOnFirstLaunch"
@@ -18,17 +20,17 @@
              if let token { NotificationCenter.default.removeObserver(token) }
          }
          token = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { note in
-@@ -196,7 +196,9 @@
+@@ -196,7 +196,9 @@ enum AboutPanel {
      }
  }
-
+ 
 +#if !LUCIA_HOSTED
  @main
 +#endif
  struct EditroomApp: App {
      @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
      @StateObject private var workspace = Workspace.shared
-@@ -215,7 +217,7 @@
+@@ -215,7 +217,7 @@ struct EditroomApp: App {
      /// The app used to be called Cut and Play. Its settings and its Application Support folder
      /// (recovery file, converted and reversed media) move over once, the first time Editroom runs.
      private static func carryOverFromCutAndPlay() {
@@ -37,7 +39,7 @@
          if let id = Bundle.main.bundleIdentifier,
             defaults.persistentDomain(forName: id)?.isEmpty ?? true,
             let old = defaults.persistentDomain(forName: "com.wonderassembly.CutAndPlay"), !old.isEmpty {
-@@ -245,115 +247,24 @@
+@@ -245,116 +247,24 @@ struct EditroomApp: App {
                  Button("Check for Updates…") { Updates.shared.check() }
              }
              CommandGroup(replacing: .newItem) {
@@ -148,6 +150,7 @@
 -                Toggle("Sticky Edges", isOn: bind(\.sticky)).keyboardShortcut(keys.menu(.sticky))
 -                Toggle("Skimming", isOn: bind(\.skimming)).keyboardShortcut(keys.menu(.skimming))
 -                Toggle("Audio Scrubbing", isOn: bind(\.audioScrub)).keyboardShortcut(keys.menu(.audioScrubbing))
+-                Toggle("Video Scopes", isOn: bind(\.showScopes))
 +                commandItems.view
              }
              CommandGroup(before: .windowArrangement) {
@@ -159,10 +162,10 @@
                  Divider()
              }
          }
-@@ -362,8 +273,7 @@
+@@ -363,8 +273,7 @@ struct EditroomApp: App {
          }
      }
-
+ 
 -    private func bind(_ key: ReferenceWritableKeyPath<EditorModel, Bool>) -> Binding<Bool> {
 -        let model = model
 -        return Binding(get: { model[keyPath: key] }, set: { model[keyPath: key] = $0 })
@@ -170,9 +173,12 @@
 +        EditroomCommandItems(workspace: workspace, closeTitle: "Close", close: workspace.closeActive)
      }
  }
+diff --git a/Editroom/App/EditroomCommandItems.swift b/Editroom/App/EditroomCommandItems.swift
+new file mode 100644
+index 0000000..5e57559
 --- /dev/null
 +++ b/Editroom/App/EditroomCommandItems.swift
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,131 @@
 +import SwiftUI
 +
 +/// The same editing commands are available in the app menus and the hosted workspace.
@@ -289,6 +295,7 @@
 +        Toggle("Sticky Edges", isOn: bind(\.sticky)).keyboardShortcut(keys.menu(.sticky))
 +        Toggle("Skimming", isOn: bind(\.skimming)).keyboardShortcut(keys.menu(.skimming))
 +        Toggle("Audio Scrubbing", isOn: bind(\.audioScrub)).keyboardShortcut(keys.menu(.audioScrubbing))
++        Toggle("Video Scopes", isOn: bind(\.showScopes))
 +    }
 +
 +    @ViewBuilder var tabs: some View {
@@ -303,6 +310,9 @@
 +        return Binding(get: { model[keyPath: key] }, set: { model[keyPath: key] = $0 })
 +    }
 +}
+diff --git a/Editroom/App/EditroomDefaults.swift b/Editroom/App/EditroomDefaults.swift
+new file mode 100644
+index 0000000..0dceb89
 --- /dev/null
 +++ b/Editroom/App/EditroomDefaults.swift
 @@ -0,0 +1,54 @@
@@ -360,6 +370,9 @@
 +let editroomDefaults = UserDefaults.standard
 +let editroomRecoveryFolder = "Editroom/Recovery"
 +#endif
+diff --git a/Editroom/App/LuciaWorkspace.swift b/Editroom/App/LuciaWorkspace.swift
+new file mode 100644
+index 0000000..3adee38
 --- /dev/null
 +++ b/Editroom/App/LuciaWorkspace.swift
 @@ -0,0 +1,364 @@
@@ -727,9 +740,11 @@
 +
 +var luciaWorkspaceResourceBundle: Bundle { WorkspaceResources.bundle }
 +#endif
+diff --git a/Editroom/App/SelfTest.swift b/Editroom/App/SelfTest.swift
+index 5f88fe1..f0f8616 100644
 --- a/Editroom/App/SelfTest.swift
 +++ b/Editroom/App/SelfTest.swift
-@@ -2713,7 +2713,7 @@
+@@ -2769,7 +2769,7 @@ enum SelfTest {
          // Speech language: one this Mac can't hear is said (by name), not guessed at in English; one it can is used;
          // Automatic is the Mac's. The setting is put back as it was.
          if Transcripts.available {
@@ -738,7 +753,7 @@
              let before = defaults.string(forKey: Transcripts.languageKey)
              defaults.set("vi_VN", forKey: Transcripts.languageKey)
              let vi = await Transcripts.resolve()
-@@ -3398,7 +3398,7 @@
+@@ -3728,7 +3728,7 @@ enum SelfTest {
                  let launcher = out.appendingPathComponent("server/editroom-mcp")
                  let script = (try? String(contentsOf: launcher, encoding: .utf8)) ?? ""
                  let claudeOK = manifest["name"] as? String == "editroom" && manifest["manifest_version"] as? String == "0.3"
@@ -747,7 +762,7 @@
                      && script.contains("--mcp") && fm.isExecutableFile(atPath: launcher.path)
                      && fm.fileExists(atPath: out.appendingPathComponent("icon.png").path)
                  // The launcher really reaches the server (which answers on this thread, so wait elsewhere). With Claude
-@@ -3682,9 +3682,12 @@
+@@ -4019,9 +4019,12 @@ enum SelfTest {
              p.clips += [t1, t2]
              // Sharp in the middle of each file, soft at the ends.
              func analysis() -> ClipAnalysis {
@@ -763,10 +778,10 @@
              }
              let music = MusicAnalysis(duration: 60, bpm: 120, beats: stride(from: 0.0, to: 60, by: 0.5).map { $0 }, barPhase: 0,
                                        energy: Array(repeating: 0.5, count: 120))
-@@ -3978,11 +3981,11 @@
+@@ -4316,11 +4319,11 @@ enum SelfTest {
          // Shortcuts: key presses find their action; changing one takes it from whatever had it; resetting
          // brings the defaults back. The person's own shortcuts are put back afterwards.
-         do {
+         func testShortcuts() {
 -            let saved = UserDefaults.standard.data(forKey: "shortcuts")
 +            let saved = editroomDefaults.data(forKey: "shortcuts")
              defer {
@@ -778,11 +793,13 @@
              let keys = ShortcutStore()
              func press(_ chars: String, code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> KeyCombo? {
                  NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+diff --git a/Editroom/App/Shortcuts.swift b/Editroom/App/Shortcuts.swift
+index c5831fc..1677e6c 100644
 --- a/Editroom/App/Shortcuts.swift
 +++ b/Editroom/App/Shortcuts.swift
-@@ -196,8 +196,20 @@
+@@ -196,8 +196,20 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
      }
-
+ 
      var defaults: [KeyCombo] {
 +        #if LUCIA_HOSTED
          switch self {
@@ -802,16 +819,16 @@
          case .new: [.cmd("n"), .cmd("t")]
          case .open: [.cmd("o")]
          case .save: [.cmd("s")]
-@@ -265,7 +277,7 @@
+@@ -265,7 +277,7 @@ final class ShortcutStore: ObservableObject {
      @Published var recording: ShortcutAction?
-
+ 
      init() {
 -        if let data = UserDefaults.standard.data(forKey: Self.key),
 +        if let data = editroomDefaults.data(forKey: Self.key),
             let saved = try? JSONDecoder().decode([String: [KeyCombo]].self, from: data) {
              for (k, v) in saved { if let a = ShortcutAction(rawValue: k) { changed[a] = v } }
          }
-@@ -326,9 +338,9 @@
+@@ -326,9 +338,9 @@ final class ShortcutStore: ObservableObject {
          var out: [String: [KeyCombo]] = [:]
          for (k, v) in changed { out[k.rawValue] = v }
          if out.isEmpty {
@@ -823,9 +840,11 @@
          }
      }
  }
+diff --git a/Editroom/App/UpdateDriver.swift b/Editroom/App/UpdateDriver.swift
+index 1d1b4e5..c74d3b2 100644
 --- a/Editroom/App/UpdateDriver.swift
 +++ b/Editroom/App/UpdateDriver.swift
-@@ -236,7 +236,7 @@
+@@ -236,7 +236,7 @@ import Sparkle
  final class UpdaterDelegate: NSObject, SPUUpdaterDelegate {
      func feedURLString(for updater: SPUUpdater) -> String? {
          #if DEBUG
@@ -834,9 +853,11 @@
          #else
          return nil
          #endif
+diff --git a/Editroom/App/Updates.swift b/Editroom/App/Updates.swift
+index 61f87b3..f6d5e72 100644
 --- a/Editroom/App/Updates.swift
 +++ b/Editroom/App/Updates.swift
-@@ -27,7 +27,7 @@
+@@ -27,7 +27,7 @@ final class Updates: ObservableObject {
          u.publisher(for: \.canCheckForUpdates).receive(on: RunLoop.main).assign(to: &$canCheck)
          #if DEBUG
          // Trying an update against a local feed: check straight away.
@@ -844,10 +865,12 @@
 +        if editroomDefaults.string(forKey: "UpdateFeedURL") != nil { u.checkForUpdates() }
          #endif
      }
-
+ 
+diff --git a/Editroom/Engine/CompositionBuilder.swift b/Editroom/Engine/CompositionBuilder.swift
+index 40d04d5..5f248f9 100644
 --- a/Editroom/Engine/CompositionBuilder.swift
 +++ b/Editroom/Engine/CompositionBuilder.swift
-@@ -40,7 +40,7 @@
+@@ -40,7 +40,7 @@ enum BaseVideo {
      /// each keep their own file, and could leave the track of the one let go, which can't be read. The base video then
      /// silently dropped out of the composition, and exports stopped at the last clip (a title or solid at the end cut).
      private static let loading = Task<Loaded?, Never> {
@@ -856,11 +879,10 @@
          let a = AVURLAsset(url: url)
          guard let t = try? await a.loadTracks(withMediaType: .video).first,
                let r = try? await t.load(.timeRange) else { return nil }
-@@ -740,4 +740,12 @@
-         return image
+@@ -741,3 +741,11 @@ enum TextRenderer {
      }
-
-+}
+ 
+ }
 +
 +private var mediaResourceBundle: Bundle {
 +    #if LUCIA_HOSTED
@@ -868,7 +890,9 @@
 +    #else
 +    return .main
 +    #endif
- }
++}
+diff --git a/Editroom/Engine/MediaStore.swift b/Editroom/Engine/MediaStore.swift
+index b43b9d0..785fc98 100644
 --- a/Editroom/Engine/MediaStore.swift
 +++ b/Editroom/Engine/MediaStore.swift
 @@ -1,3 +1,4 @@
@@ -876,15 +900,15 @@
  import AVFoundation
  import AppKit
  import UniformTypeIdentifiers
-@@ -106,6 +107,7 @@
+@@ -106,6 +107,7 @@ final class MediaStore: ObservableObject {
      var onReverseReady: (() -> Void)?
-
+ 
      /// Called (coalesced) when thumbnails or waveforms arrive so the timeline can redraw.
 +    let filmstripUpdates = PassthroughSubject<Void, Never>()
      var onVisualUpdate: (() -> Void)?
      private var visualUpdateScheduled = false
-
-@@ -115,6 +117,7 @@
+ 
+@@ -115,6 +117,7 @@ final class MediaStore: ObservableObject {
          DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
              MainActor.assumeIsolated {
                  self?.visualUpdateScheduled = false
@@ -892,7 +916,7 @@
                  self?.onVisualUpdate?()
              }
          }
-@@ -771,7 +774,7 @@
+@@ -771,7 +774,7 @@ enum FFmpeg {
      /// Editroom's own (a small LGPL build in the app, Contents/MacOS/ffmpeg); one installed on the
      /// Mac only if that's missing.
      static var binary: String? {
@@ -901,7 +925,7 @@
              + ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"])
              .first { FileManager.default.isExecutableFile(atPath: $0) }
      }
-@@ -846,3 +849,11 @@
+@@ -846,3 +849,11 @@ enum FFmpeg {
          }
      }
  }
@@ -913,9 +937,11 @@
 +    return .main
 +    #endif
 +}
+diff --git a/Editroom/Engine/SceneTags.swift b/Editroom/Engine/SceneTags.swift
+index 7537823..03b2faa 100644
 --- a/Editroom/Engine/SceneTags.swift
 +++ b/Editroom/Engine/SceneTags.swift
-@@ -316,7 +316,7 @@
+@@ -316,7 +316,7 @@ final class SceneTagStore: ObservableObject {
      /// Up to a dozen keywords for a frame from Apple's on-device model (macOS 27 with Apple Intelligence
      /// that can see images); nil where it can't.
      nonisolated static func describe(_ image: CGImage) async -> [String]? {
@@ -924,20 +950,24 @@
          if #available(macOS 27.0, *) {
              let model = SystemLanguageModel.default
              guard model.isAvailable, model.capabilities.contains(.vision) else { return nil }
+diff --git a/Editroom/Engine/Transcripts.swift b/Editroom/Engine/Transcripts.swift
+index 634def6..18341ff 100644
 --- a/Editroom/Engine/Transcripts.swift
 +++ b/Editroom/Engine/Transcripts.swift
-@@ -114,7 +114,7 @@
-
+@@ -114,7 +114,7 @@ final class Transcripts: ObservableObject {
+ 
      /// The speech language Settings › General picked ("" for Automatic: the Mac's own).
      nonisolated static let languageKey = "speechLanguage"
 -    nonisolated static var chosenLanguage: String { UserDefaults.standard.string(forKey: languageKey) ?? "" }
 +    nonisolated static var chosenLanguage: String { editroomDefaults.string(forKey: languageKey) ?? "" }
-
+ 
      /// The language transcripts are being made in (its identifier), once worked out; saved transcripts in another
      /// are made again.
+diff --git a/Editroom/MCP/AgentConnect.swift b/Editroom/MCP/AgentConnect.swift
+index 0cb6d0e..b00061f 100644
 --- a/Editroom/MCP/AgentConnect.swift
 +++ b/Editroom/MCP/AgentConnect.swift
-@@ -67,7 +67,15 @@
+@@ -67,7 +67,15 @@ final class AgentConnect: ObservableObject {
      static let claudeBundleID = "com.anthropic.claudefordesktop"
      static let chatgptBundleIDs = ["com.openai.codex", "com.openai.chat"]
      static let antigravityBundleID = "com.google.antigravity"
@@ -950,10 +980,10 @@
 +    static let executablePath = Bundle.main.executableURL?.path ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
      static let editroomBundleID = Bundle.main.bundleIdentifier ?? "com.wonderassembly.Editroom"
 +    #endif
-
+ 
      private var watch: Timer?
-
-@@ -108,8 +116,8 @@
+ 
+@@ -108,8 +116,8 @@ final class AgentConnect: ObservableObject {
      /// Disconnected in Editroom: the Claude app's extension may still be installed, but Editroom
      /// won't answer it (or use Claude for Magic through it) until it's connected again.
      var claudeAppOff: Bool {
@@ -962,9 +992,9 @@
 +        get { editroomDefaults.bool(forKey: "claudeAppDisconnected") }
 +        set { editroomDefaults.set(newValue, forKey: "claudeAppDisconnected") }
      }
-
+ 
      // MARK: Connect
-@@ -124,7 +132,7 @@
+@@ -124,7 +132,7 @@ final class AgentConnect: ObservableObject {
                      // Installed already (and only turned off here): nothing more to do.
                      if !claudeExtensionInstalled { try connectClaude() }
                  case .chatgpt: try connectCodex()
@@ -973,7 +1003,7 @@
                  case .antigravity: try setAntigravity(on: true)
                  }
                  if app == .claude, openInClaude, !claudeExtensionInstalled {
-@@ -148,7 +156,7 @@
+@@ -148,7 +156,7 @@ final class AgentConnect: ObservableObject {
                      // Claude keeps its own list of extensions; Editroom stops answering this one.
                      claudeAppOff = true
                  case .chatgpt: try disconnectCodex()
@@ -982,9 +1012,9 @@
                  case .antigravity: try setAntigravity(on: false)
                  }
                  states[app] = status(of: app)
-@@ -194,15 +202,26 @@
+@@ -194,13 +202,24 @@ final class AgentConnect: ObservableObject {
      // MARK: The program each app starts
-
+ 
      private var supportFolder: URL {
 +        #if LUCIA_HOSTED
 +        home.appendingPathComponent("Library/Application Support/Editroom/Lucia Agents", isDirectory: true)
@@ -992,33 +1022,31 @@
          home.appendingPathComponent("Library/Application Support/Editroom/Agents", isDirectory: true)
 +        #endif
      }
-
+ 
      /// A small script that starts Editroom's connection program, finding Editroom even if it has moved.
      /// `from` tells Editroom which app is calling (so a disconnected one can be turned away).
      static func launcherScript(from: String = "") -> String {
 -        let binary = Bundle.main.executableURL?.path ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
 +        #if LUCIA_HOSTED
-         return """
-         #!/bin/sh
++        return """
++        #!/bin/sh
 +        exec \(shellQuote(executablePath)) --mcp\(from.isEmpty ? "" : " --from \(from)")
 +
 +        """
 +        #else
 +        let binary = executablePath
-+        return """
-+        #!/bin/sh
+         return """
+         #!/bin/sh
          # Starts Editroom's connection for AI apps (Claude, ChatGPT's Codex).
-         app=\(shellQuote(binary))
-         if [ ! -x "$app" ]; then
-@@ -213,6 +232,7 @@
+@@ -213,6 +232,7 @@ final class AgentConnect: ObservableObject {
          exec "$app" --mcp\(from.isEmpty ? "" : " --from \(from)")
-
+ 
          """
 +        #endif
      }
-
+ 
      private static func shellQuote(_ s: String) -> String {
-@@ -242,7 +262,7 @@
+@@ -242,7 +262,7 @@ final class AgentConnect: ObservableObject {
          for item in (try? fm.contentsOfDirectory(at: extensions, includingPropertiesForKeys: nil)) ?? [] {
              if let data = try? Data(contentsOf: item.appendingPathComponent("manifest.json")),
                 let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1027,13 +1055,13 @@
                  launchers.append((item.appendingPathComponent("server/editroom-mcp"), "claude-app"))
              }
          }
-@@ -265,16 +285,16 @@
+@@ -265,16 +285,16 @@ final class AgentConnect: ObservableObject {
          return (all, all["mcpServers"] as? [String: Any] ?? [:])
      }
-
+ 
 -    var antigravityConnected: Bool { antigravityServers().servers["editroom"] != nil }
 +    var antigravityConnected: Bool { antigravityServers().servers[Self.serverName] != nil }
-
+ 
      /// Adds or takes out Editroom's entry; every other server, and anything else in the file, stays as it was.
      func setAntigravity(on: Bool) throws {
          var (all, servers) = antigravityServers()
@@ -1047,7 +1075,7 @@
          }
          all["mcpServers"] = servers
          try FileManager.default.createDirectory(at: antigravityConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
-@@ -295,13 +315,13 @@
+@@ -295,13 +315,13 @@ final class AgentConnect: ObservableObject {
              let manifest = item.appendingPathComponent("manifest.json")
              if let data = try? Data(contentsOf: manifest),
                 let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1062,8 +1090,8 @@
 +           (json["mcpServers"] as? [String: Any])?[Self.serverName] != nil { return true }
          return false
      }
-
-@@ -319,19 +339,26 @@
+ 
+@@ -319,19 +339,26 @@ final class AgentConnect: ObservableObject {
             let png = Self.resized(rep, to: 256).representation(using: .png, properties: [:]) {
              try png.write(to: stage.appendingPathComponent("icon.png"))
          }
@@ -1095,16 +1123,16 @@
              "author": ["name": "Editroom"],
              "server": [
                  "type": "binary",
-@@ -391,7 +418,7 @@
-
+@@ -391,7 +418,7 @@ final class AgentConnect: ObservableObject {
+ 
      var codexHome: URL { home.appendingPathComponent(".codex", isDirectory: true) }
      private var codexConfig: URL { codexHome.appendingPathComponent("config.toml") }
 -    private static let codexHeader = "[mcp_servers.editroom]"
 +    private static let codexHeader = "[mcp_servers.\(serverName)]"
-
+ 
      var codexConnected: Bool {
          guard let text = try? String(contentsOf: codexConfig, encoding: .utf8) else { return false }
-@@ -406,7 +433,7 @@
+@@ -406,7 +433,7 @@ final class AgentConnect: ObservableObject {
          for line in text.components(separatedBy: "\n") {
              let t = line.trimmingCharacters(in: .whitespaces)
              if t.hasPrefix("[") {
@@ -1113,15 +1141,18 @@
              }
              if !skipping { out.append(line) }
          }
-@@ -453,7 +480,7 @@
+@@ -453,7 +480,7 @@ final class AgentConnect: ObservableObject {
          let file = home.appendingPathComponent(".claude.json")
          guard let data = try? Data(contentsOf: file),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
 -        return (json["mcpServers"] as? [String: Any])?["editroom"] != nil
 +        return (json["mcpServers"] as? [String: Any])?[Self.serverName] != nil
      }
-
+ 
      /// The `codex` program: the one the ChatGPT app ships, or one installed on its own.
+diff --git a/Editroom/MCP/LuciaAgentMain.swift b/Editroom/MCP/LuciaAgentMain.swift
+new file mode 100644
+index 0000000..860c226
 --- /dev/null
 +++ b/Editroom/MCP/LuciaAgentMain.swift
 @@ -0,0 +1,11 @@
@@ -1136,15 +1167,20 @@
 +    }
 +}
 +#endif
+diff --git a/Editroom/MCP/LuciaAgentPort.swift b/Editroom/MCP/LuciaAgentPort.swift
+new file mode 100644
+index 0000000..8f4f56b
 --- /dev/null
 +++ b/Editroom/MCP/LuciaAgentPort.swift
 @@ -0,0 +1,3 @@
 +#if LUCIA_HOSTED || LUCIA_AGENT_HELPER
 +let luciaEditroomAgentPort: UInt16 = 47921
 +#endif
+diff --git a/Editroom/MCP/MCPBridge.swift b/Editroom/MCP/MCPBridge.swift
+index 1afe76f..2d3de15 100644
 --- a/Editroom/MCP/MCPBridge.swift
 +++ b/Editroom/MCP/MCPBridge.swift
-@@ -7,10 +7,17 @@
+@@ -7,10 +7,17 @@ import Foundation
  /// starting up or idling (a new chat, the app opening, its checks now and then) doesn't open Editroom;
  /// the first tool it uses opens it. Nothing else is ever written to stdout.
  enum MCPBridge {
@@ -1163,10 +1199,10 @@
          var session: String?
          var launched = false
          // Which app started this (from its launcher), so Editroom can turn away a disconnected one.
-@@ -44,15 +51,16 @@
+@@ -44,15 +51,16 @@ enum MCPBridge {
          /// it knows which agent this is (its name on the cursor).
          var heldHello: Data?
-
+ 
 +        func unavailable(_ status: Int) -> Bool { status == 0 || (app == nil && status == 403) }
 +
          func launchApp() {
@@ -1182,8 +1218,8 @@
 +            NSWorkspace.shared.openApplication(at: app, configuration: config) { _, _ in opened.signal() }
              _ = opened.wait(timeout: .now() + 10)
          }
-
-@@ -65,16 +73,19 @@
+ 
+@@ -65,16 +73,19 @@ enum MCPBridge {
              var reply: Data?
              // Anything but using a tool: Editroom's own answer if it's open; with it closed, answered here (what
              // it would say, or that it doesn't do that), and Editroom isn't opened.
@@ -1207,7 +1243,7 @@
                          reply = try? JSONSerialization.data(withJSONObject: answer)
                      }
                  } else {
-@@ -86,33 +97,32 @@
+@@ -86,33 +97,32 @@ enum MCPBridge {
                  }
                  continue
              }
@@ -1248,6 +1284,9 @@
                  reply = try? JSONSerialization.data(withJSONObject: err)
              }
              if let reply, id != nil, var out = String(data: reply, encoding: .utf8) {
+diff --git a/Editroom/MCP/MCPHandshake.swift b/Editroom/MCP/MCPHandshake.swift
+new file mode 100644
+index 0000000..0c3290a
 --- /dev/null
 +++ b/Editroom/MCP/MCPHandshake.swift
 @@ -0,0 +1,36 @@
@@ -1287,9 +1326,11 @@
 +        }
 +    }
 +}
+diff --git a/Editroom/MCP/MCPServer.swift b/Editroom/MCP/MCPServer.swift
+index 459533d..3ebb79f 100644
 --- a/Editroom/MCP/MCPServer.swift
 +++ b/Editroom/MCP/MCPServer.swift
-@@ -13,7 +13,11 @@
+@@ -13,7 +13,11 @@ import Network
  @MainActor
  final class MCPServer: ObservableObject {
      static let shared = MCPServer()
@@ -1299,11 +1340,11 @@
      nonisolated static let port: UInt16 = 47920
 +    #endif
      nonisolated static var endpoint: String { "http://127.0.0.1:\(port)/mcp" }
-
+ 
      struct Client: Identifiable {
-@@ -25,18 +29,25 @@
-     @Published private(set) var running = false
-     @Published private(set) var problem: String?
+@@ -27,18 +31,25 @@ final class MCPServer: ObservableObject {
+     /// The project each agent is working in, by session: tools work on the tab in front, which the person can change.
+     fileprivate var places: [String: MCPPlace] = [:]
      @Published private(set) var clients: [String: Client] = [:]
 -    @Published var enabled = UserDefaults.standard.object(forKey: "agentsEnabled") as? Bool ?? true {
 +    @Published var enabled = editroomDefaults.object(forKey: "agentsEnabled") as? Bool ?? MCPServer.agentsEnabledByDefault {
@@ -1316,7 +1357,7 @@
 +            else if !enabled { stop() }
          }
      }
-
+ 
 +    #if LUCIA_HOSTED
 +    private static let agentsEnabledByDefault = false
 +    #else
@@ -1331,10 +1372,10 @@
      /// The handshake's instructions and tool list, for answering a hello while the window is busy.
      nonisolated static let handshakeParts = MCPLocked<(instructions: String, tools: [[String: Any]])?>(nil)
      /// How long the window has to take a request before it's answered without it: the hello and other
-@@ -58,8 +69,15 @@
+@@ -60,8 +71,15 @@ final class MCPServer: ObservableObject {
          if enabled { start() }
      }
-
+ 
 +    func detach() {
 +        model = nil
 +        clients.removeAll()
@@ -1347,8 +1388,8 @@
 +        Self.handshakeParts.value = (MCPToolCatalog.instructions, MCPToolCatalog.definitions)
          listen(on: Self.port)
      }
-
-@@ -72,8 +90,9 @@
+ 
+@@ -74,8 +92,9 @@ final class MCPServer: ObservableObject {
          do {
              let l = try NWListener(using: params, on: port)
              l.newConnectionHandler = { conn in MCPServer.accept(conn) }
@@ -1359,27 +1400,30 @@
                      switch state {
                      case .ready:
                          let s = MCPServer.shared
-@@ -323,7 +342,7 @@
+@@ -356,7 +375,7 @@ enum MCPHandler {
      /// The handshake, ping and the tool list: needing nothing from the editor, so the bridge answers them
      /// the same way while Editroom is closed (and doesn't open it just for an agent saying hello).
      static func handshake(_ req: [String: Any]) -> [String: Any]? {
 -        reply(to: req, instructions: MCPTools.instructions, tools: MCPTools.definitions)
 +        reply(to: req, instructions: MCPToolCatalog.instructions, tools: MCPToolCatalog.definitions)
      }
-
+ 
      /// The handshake's answers, from what it says about Editroom (also used off the main thread).
-@@ -362,7 +381,7 @@
+@@ -395,7 +414,7 @@ enum MCPHandler {
      nonisolated static func opensEditroom(_ method: String) -> Bool { method == "tools/call" }
-
+ 
      static func handle(_ req: [String: Any], client: MCPServer.Client?, draft token: String? = nil) async -> [String: Any] {
 -        if let reply = handshake(req) { return reply }
 +        if let reply = MCPHandshake.reply(req) { return reply }
          let id = req["id"]
          let params = req["params"] as? [String: Any] ?? [:]
          func ok(_ result: [String: Any]) -> [String: Any] { ["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result] }
+diff --git a/Editroom/MCP/MCPToolCatalog.swift b/Editroom/MCP/MCPToolCatalog.swift
+new file mode 100644
+index 0000000..d643ba8
 --- /dev/null
 +++ b/Editroom/MCP/MCPToolCatalog.swift
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,226 @@
 +import Foundation
 +
 +/// The tool descriptions used by both the editor and its connection helper.
@@ -1393,7 +1437,8 @@
 +    look_at_media shows you a clip or photo, and get_frame shows you the cut; search_media finds shots by what they \
 +    show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
 +    back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
-+    auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
++    new_project, open_project and save_project (with a path) start, open and save projects, each in its own tab; the \
++    other tools always work on the tab in front, and are refused if the person has changed tabs since your last call. auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
 +    loudness target).
 +    """
 +
@@ -1433,14 +1478,14 @@
 +                 ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
 +                 required: ["asset_id", "notes"]),
 +            tool("get_frame", "Get frame", "A picture of the cut at a time (default: the playhead), 640 pixels on its longer side.", ["time": num("Seconds.")], readOnly: true),
-+            tool("add_clip", "Add clip", "Drags a library item onto the timeline. A video with sound brings its audio, linked.",
++            tool("add_clip", "Add clip", "Drags a library item onto the timeline. A video with sound brings its audio, linked, on an audio track that's free there (a new one if none is). What's underneath on that track is overwritten; the result lists any clips that were.",
 +                 ["asset_id": str("A library item's id."), "start": num("Where on the timeline (default: the end of the track)."),
 +                  "track": str("V1, V2… for video and photos; A1, A2… for audio (default V1 or A1)."),
 +                  "source_start": num("Where in the file to start (default 0)."), "duration": num("How long (default: the rest of the file; 5 for a photo).")],
 +                 required: ["asset_id"]),
-+            tool("add_title", "Add title", "Adds a text title, typed in.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
-+            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
-+            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
++            tool("add_title", "Add title", "Adds a text title, typed in. What's underneath on that track is overwritten; the result lists any clips that were.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
++            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind. What's underneath on that track is overwritten; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
++            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge. An edge pulled out over another clip overwrites it; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
 +            tool("set_speed", "Set speed", "Speeds a clip (and its linked sound) up or slows it down, keeping the same part of the file: 4 plays four times as fast and a quarter as long (a timelapse), 0.5 is slow motion. Clips after it on the track move to stay butted up.",
 +                 ["clip_id": str("A clip's id."), "speed": num("0.05...100; 1 is normal.")], required: ["clip_id", "speed"]),
 +            tool("set_speed_ramp", "Set speed ramp", "A speed ramp on a clip (and its linked sound): it plays at `around` speed, eases into `speed` for the part of the file from `from` to `to`, then eases back. For a slow-motion moment (speed 0.25, around 1), fast-normal-fast B-roll (speed 1, around 4), or ramping into a cut (`to` left out, `speed` 4: it eases up toward the clip's end). Times are seconds in the file, like source_start. The clip's length changes; clips after it on the track move to stay butted up. remove: true takes a clip's ramp away.",
@@ -1501,11 +1546,15 @@
 +            tool("playback", "Playback", "Play, pause or move the playhead.", ["action": ["type": "string", "enum": ["play", "pause", "seek"]], "time": num("For seek.")], required: ["action"]),
 +            tool("history", "Undo or redo", "Undoes or redoes the last change (each tool call is one change).", ["action": ["type": "string", "enum": ["undo", "redo"]]], required: ["action"]),
 +            tool("auto_edit", "Auto edit", "Builds a whole cut from the library on its own: best moments, cut to the beat of a song if there is one, titled. Replaces what's on the timeline (one undo brings it back)."),
-+            tool("save_project", "Save project", "Saves the project to its file. A project that's never been saved has to be saved by the person."),
++            tool("new_project", "New project", "Starts an empty project, in a tab of its own (or the tab in front, if that's empty). What was open stays open in its tab. Every tool then works on the new one. Give a path to save it there straight away.",
++                 ["path": str("Where to save it, like ~/Movies/My Film.room. The folder has to exist, and there can't be a file there already. Without one it's Untitled until it's saved.")]),
++            tool("open_project", "Open project", "Opens an Editroom project file (.room) in a tab, or brings its tab to the front if it's open already, and answers once it's ready to edit. What was open stays open in its tab. Every tool then works on this one. Says which of its media can't be found.",
++                 ["path": str("The project file's path.")], required: ["path"]),
++            tool("save_project", "Save project", "Saves the project to its file. With a path, saves it there and carries on in that file, as Save As does; a project that's never been saved needs one.",
++                 ["path": str("Where to save it, like ~/Movies/My Film.room (default: the file it's in). The folder has to exist."),
++                  "overwrite": ["type": "boolean", "description": "Replace another project already at that path. Only if the person asked for it (default false)."]]),
 +        ] + moreDefinitions
 +    }
-+
-+    // MARK: Calls
 +
 +    static var moreDefinitions: [[String: Any]] {
 +        [
@@ -1587,23 +1636,25 @@
 +                 required: ["clip_id"]),
 +            tool("reverse_clip", "Reverse", "Plays a clip (and its linked sound) backwards; again plays it forwards.", ["clip_id": str("A clip's id.")], required: ["clip_id"]),
 +            tool("detach_audio", "Detach audio", "Unlinks a video from its sound, so each can be moved, trimmed or deleted on its own.", ["clip_id": str("The video's or its sound's id.")], required: ["clip_id"]),
-+            tool("duplicate_clip", "Duplicate clip", "Copies a clip (and anything linked to it) to another time.",
++            tool("duplicate_clip", "Duplicate clip", "Copies a clip (and anything linked to it) to another time. What's underneath on that track is overwritten; the result lists any clips that were.",
 +                 ["clip_id": str("A clip's id."), "start": num("Where the copy starts (default: straight after the clip).")], required: ["clip_id"]),
 +            tool("set_track", "Set track", "A track's label, switches and level.",
 +                 ["track": str("V1, V2… or A1, A2…"), "label": str("The track's label, shown in its header next to V1/A1 (empty clears it)."),
 +                  "hidden": ["type": "boolean", "description": "Video tracks."], "muted": ["type": "boolean", "description": "Audio tracks."],
 +                  "solo": ["type": "boolean", "description": "Audio tracks."], "locked": ["type": "boolean"], "gain_db": num("Audio tracks, -60...12.")],
 +                 required: ["track"]),
-+            tool("add_solid", "Add solid", "Adds a solid color (a background, a flash, a color card).",
++            tool("add_solid", "Add solid", "Adds a solid color (a background, a flash, a color card). What's underneath on that track is overwritten; the result lists any clips that were.",
 +                 ["color": str("Hex, like #000000 (default black)."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there).")]),
 +            tool("set_solid_color", "Solid color", "Changes a solid's color.", ["clip_id": str("A solid's id."), "color": str("Hex, like #1A1A1A.")], required: ["clip_id", "color"]),
 +        ]
 +    }
 +
 +}
+diff --git a/Editroom/MCP/MCPTools.swift b/Editroom/MCP/MCPTools.swift
+index c6e889b..586d7ee 100644
 --- a/Editroom/MCP/MCPTools.swift
 +++ b/Editroom/MCP/MCPTools.swift
-@@ -10,35 +10,10 @@
+@@ -10,36 +10,10 @@ struct MCPToolError: Error {
  /// cursor (dragging from the library, trimming edges, working the grade panel) and is one undo step.
  @MainActor
  enum MCPTools {
@@ -1616,14 +1667,15 @@
 -    look_at_media shows you a clip or photo, and get_frame shows you the cut; search_media finds shots by what they \
 -    show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
 -    back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
--    auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
+-    new_project, open_project and save_project (with a path) start, open and save projects, each in its own tab; the \
+-    other tools always work on the tab in front, and are refused if the person has changed tabs since your last call. auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
 -    loudness target).
 -    """
 -
      static func failure(_ message: String) -> [String: Any] {
          ["content": [["type": "text", "text": message]], "isError": true]
      }
-
+ 
 -    // MARK: Definitions
 -
 -    private static func tool(_ name: String, _ title: String, _ description: String, _ props: [String: Any] = [:],
@@ -1639,12 +1691,10 @@
      /// What an export with a loudness target came out at, measured from the file.
      static func loudnessJSON(_ r: LoudnessMeter.Result, target: Double?) -> [String: Any] {
          var d: [String: Any] = ["loudness_lufs": NSDecimalNumber(string: String(format: "%.1f", r.lufs)),
-@@ -47,105 +22,7 @@
-             d["note"] = String(format: "The target was %.0f LUFS; the sound is too quiet or too short to reach it.", target)
-         }
+@@ -50,108 +24,6 @@ enum MCPTools {
          return d
--    }
--
+     }
+ 
 -    private static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
 -    private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
 -
@@ -1669,14 +1719,14 @@
 -                 ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
 -                 required: ["asset_id", "notes"]),
 -            tool("get_frame", "Get frame", "A picture of the cut at a time (default: the playhead), 640 pixels on its longer side.", ["time": num("Seconds.")], readOnly: true),
--            tool("add_clip", "Add clip", "Drags a library item onto the timeline. A video with sound brings its audio, linked.",
+-            tool("add_clip", "Add clip", "Drags a library item onto the timeline. A video with sound brings its audio, linked, on an audio track that's free there (a new one if none is). What's underneath on that track is overwritten; the result lists any clips that were.",
 -                 ["asset_id": str("A library item's id."), "start": num("Where on the timeline (default: the end of the track)."),
 -                  "track": str("V1, V2… for video and photos; A1, A2… for audio (default V1 or A1)."),
 -                  "source_start": num("Where in the file to start (default 0)."), "duration": num("How long (default: the rest of the file; 5 for a photo).")],
 -                 required: ["asset_id"]),
--            tool("add_title", "Add title", "Adds a text title, typed in.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
--            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
--            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
+-            tool("add_title", "Add title", "Adds a text title, typed in. What's underneath on that track is overwritten; the result lists any clips that were.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
+-            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind. What's underneath on that track is overwritten; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
+-            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge. An edge pulled out over another clip overwrites it; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
 -            tool("set_speed", "Set speed", "Speeds a clip (and its linked sound) up or slows it down, keeping the same part of the file: 4 plays four times as fast and a quarter as long (a timelapse), 0.5 is slow motion. Clips after it on the track move to stay butted up.",
 -                 ["clip_id": str("A clip's id."), "speed": num("0.05...100; 1 is normal.")], required: ["clip_id", "speed"]),
 -            tool("set_speed_ramp", "Set speed ramp", "A speed ramp on a clip (and its linked sound): it plays at `around` speed, eases into `speed` for the part of the file from `from` to `to`, then eases back. For a slow-motion moment (speed 0.25, around 1), fast-normal-fast B-roll (speed 1, around 4), or ramping into a cut (`to` left out, `speed` 4: it eases up toward the clip's end). Times are seconds in the file, like source_start. The clip's length changes; clips after it on the track move to stay butted up. remove: true takes a clip's ramp away.",
@@ -1737,17 +1787,22 @@
 -            tool("playback", "Playback", "Play, pause or move the playhead.", ["action": ["type": "string", "enum": ["play", "pause", "seek"]], "time": num("For seek.")], required: ["action"]),
 -            tool("history", "Undo or redo", "Undoes or redoes the last change (each tool call is one change).", ["action": ["type": "string", "enum": ["undo", "redo"]]], required: ["action"]),
 -            tool("auto_edit", "Auto edit", "Builds a whole cut from the library on its own: best moments, cut to the beat of a song if there is one, titled. Replaces what's on the timeline (one undo brings it back)."),
--            tool("save_project", "Save project", "Saves the project to its file. A project that's never been saved has to be saved by the person."),
+-            tool("new_project", "New project", "Starts an empty project, in a tab of its own (or the tab in front, if that's empty). What was open stays open in its tab. Every tool then works on the new one. Give a path to save it there straight away.",
+-                 ["path": str("Where to save it, like ~/Movies/My Film.room. The folder has to exist, and there can't be a file there already. Without one it's Untitled until it's saved.")]),
+-            tool("open_project", "Open project", "Opens an Editroom project file (.room) in a tab, or brings its tab to the front if it's open already, and answers once it's ready to edit. What was open stays open in its tab. Every tool then works on this one. Says which of its media can't be found.",
+-                 ["path": str("The project file's path.")], required: ["path"]),
+-            tool("save_project", "Save project", "Saves the project to its file. With a path, saves it there and carries on in that file, as Save As does; a project that's never been saved needs one.",
+-                 ["path": str("Where to save it, like ~/Movies/My Film.room (default: the file it's in). The folder has to exist."),
+-                  "overwrite": ["type": "boolean", "description": "Replace another project already at that path. Only if the person asked for it (default false)."]]),
 -        ] + moreDefinitions
-     }
+-    }
 -
--    // MARK: Calls
-
+     // MARK: Calls
+ 
      static func call(_ name: String, _ args: [String: Any], model: EditorModel, client: MCPServer.Client?,
-                      draft: MCPDraft? = nil) async throws -> [[String: Any]] {
-@@ -1019,99 +896,6 @@
+@@ -1166,99 +1038,6 @@ enum MCPTools {
  // MARK: - Delivering, finding, marking, framing, and the rest
-
+ 
  extension MCPTools {
 -    static var moreDefinitions: [[String: Any]] {
 -        [
@@ -1829,14 +1884,14 @@
 -                 required: ["clip_id"]),
 -            tool("reverse_clip", "Reverse", "Plays a clip (and its linked sound) backwards; again plays it forwards.", ["clip_id": str("A clip's id.")], required: ["clip_id"]),
 -            tool("detach_audio", "Detach audio", "Unlinks a video from its sound, so each can be moved, trimmed or deleted on its own.", ["clip_id": str("The video's or its sound's id.")], required: ["clip_id"]),
--            tool("duplicate_clip", "Duplicate clip", "Copies a clip (and anything linked to it) to another time.",
+-            tool("duplicate_clip", "Duplicate clip", "Copies a clip (and anything linked to it) to another time. What's underneath on that track is overwritten; the result lists any clips that were.",
 -                 ["clip_id": str("A clip's id."), "start": num("Where the copy starts (default: straight after the clip).")], required: ["clip_id"]),
 -            tool("set_track", "Set track", "A track's label, switches and level.",
 -                 ["track": str("V1, V2… or A1, A2…"), "label": str("The track's label, shown in its header next to V1/A1 (empty clears it)."),
 -                  "hidden": ["type": "boolean", "description": "Video tracks."], "muted": ["type": "boolean", "description": "Audio tracks."],
 -                  "solo": ["type": "boolean", "description": "Audio tracks."], "locked": ["type": "boolean"], "gain_db": num("Audio tracks, -60...12.")],
 -                 required: ["track"]),
--            tool("add_solid", "Add solid", "Adds a solid color (a background, a flash, a color card).",
+-            tool("add_solid", "Add solid", "Adds a solid color (a background, a flash, a color card). What's underneath on that track is overwritten; the result lists any clips that were.",
 -                 ["color": str("Hex, like #000000 (default black)."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there).")]),
 -            tool("set_solid_color", "Solid color", "Changes a solid's color.", ["clip_id": str("A solid's id."), "color": str("Hex, like #1A1A1A.")], required: ["clip_id", "color"]),
 -        ]
@@ -1845,18 +1900,20 @@
      static func hex(_ c: RGBA) -> String {
          String(format: "#%02X%02X%02X", Int((c.r * 255).rounded()), Int((c.g * 255).rounded()), Int((c.b * 255).rounded()))
      }
-@@ -1125,7 +909,7 @@
-
+@@ -1272,7 +1051,7 @@ extension MCPTools {
+ 
      private static func double(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) }
-
+ 
 -    /// The tools above; nil for a name that isn't one of them.
 +    /// Returns nil for a name outside these editing commands.
      static func callMore(_ name: String, _ args: [String: Any], model: EditorModel, who: String, draft: MCPDraft?) async throws -> [[String: Any]]? {
          func now() -> Project { draft?.project ?? model.project }
          func text(_ s: String) -> [[String: Any]] { [["type": "text", "text": s]] }
+diff --git a/Editroom/Magic/MagicAgent.swift b/Editroom/Magic/MagicAgent.swift
+index 46e6944..d48541e 100644
 --- a/Editroom/Magic/MagicAgent.swift
 +++ b/Editroom/Magic/MagicAgent.swift
-@@ -69,8 +69,8 @@
+@@ -69,8 +69,8 @@ final class MagicAgent: ObservableObject {
      /// The popover's tab, remembered.
      /// The prompt being typed in the Magic box, kept while it's closed and cleared when it's sent.
      @Published var prompt = ""
@@ -1867,7 +1924,7 @@
      }
      /// The tabs the Magic popover shows (Settings › Magic), in their usual order, at least one. Until they're
      /// chosen, the AIs on this Mac and Local.
-@@ -195,13 +195,13 @@
+@@ -196,13 +196,13 @@ final class MagicAgent: ObservableObject {
      /// The chosen model: the one picked last time if it's still offered, or the first.
      func model(for kind: Kind) -> String {
          let options = models(for: kind)
@@ -1875,7 +1932,7 @@
 +        let saved = editroomDefaults.string(forKey: "magicModel.\(kind.rawValue)") ?? ""
          return options.contains { $0.id == saved } ? saved : options.first?.id ?? ""
      }
-
+ 
      func effort(for kind: Kind) -> String {
          let option = models(for: kind).first { $0.id == model(for: kind) }
 -        let saved = UserDefaults.standard.string(forKey: "magicEffort.\(kind.rawValue)") ?? ""
@@ -1883,8 +1940,8 @@
          if let option, option.efforts.contains(saved) { return saved }
          return option?.defaultEffort ?? ""
      }
-@@ -213,8 +213,8 @@
-
+@@ -214,8 +214,8 @@ final class MagicAgent: ObservableObject {
+ 
      func setModel(_ id: String, effort: String, for kind: Kind) {
          objectWillChange.send()
 -        UserDefaults.standard.set(id, forKey: "magicModel.\(kind.rawValue)")
@@ -1892,32 +1949,36 @@
 +        editroomDefaults.set(id, forKey: "magicModel.\(kind.rawValue)")
 +        editroomDefaults.set(effort, forKey: "magicEffort.\(kind.rawValue)")
      }
-
-     /// "Opus 5.5 · Low"
+ 
+     /// "Opus 5.6 · Low"
+diff --git a/Editroom/Magic/MagicShow.swift b/Editroom/Magic/MagicShow.swift
+index 3c005a5..748cac0 100644
 --- a/Editroom/Magic/MagicShow.swift
 +++ b/Editroom/Magic/MagicShow.swift
-@@ -100,7 +100,7 @@
+@@ -100,7 +100,7 @@ final class MagicShow: NSObject {
      static private(set) var runID = 0
-
+ 
      /// Whether Magic is shown at work (the cursors, scans and sketch), from Settings > Magic.
 -    static var animated: Bool { UserDefaults.standard.object(forKey: "magicShowWork") as? Bool ?? true }
 +    static var animated: Bool { editroomDefaults.object(forKey: "magicShowWork") as? Bool ?? true }
-
+ 
      /// The edit made at once, without the show: one undo step, the timeline fitted to it.
      static func applyAtOnce(model: EditorModel, plan: MagicPlan) {
+diff --git a/Editroom/Model/EditorModel.swift b/Editroom/Model/EditorModel.swift
+index b553ad7..5d0f8ec 100644
 --- a/Editroom/Model/EditorModel.swift
 +++ b/Editroom/Model/EditorModel.swift
-@@ -6,12 +6,32 @@
-
+@@ -6,12 +6,32 @@ import UniformTypeIdentifiers
+ 
  enum Tool { case move, cut }
-
+ 
 -enum DragPayload: Equatable {
 +enum DragPayload: Codable, Equatable {
      case asset(UUID)
      case solid
      case text
  }
-
+ 
 +/// The pasteboard contract between the SwiftUI Media bin and the AppKit timeline.
 +enum TimelineMediaDrag {
 +    static let pasteboardType = NSPasteboard.PasteboardType("com.luciaengine.editroom.timeline-media")
@@ -1941,7 +2002,7 @@
  /// Zoom and scroll of the timeline. Kept separate so scrolling doesn't invalidate the whole UI.
  @MainActor
  final class TimelineViewState: ObservableObject {
-@@ -64,6 +84,7 @@
+@@ -64,6 +84,7 @@ final class EditorModel: ObservableObject {
              }
          }
      }
@@ -1949,7 +2010,7 @@
      @Published var selection: Set<UUID> = [] {
          didSet {
              if !selection.isEmpty, !captionSelection.isEmpty || captionsFocused { captionSelection = []; captionsFocused = false }
-@@ -116,25 +137,26 @@
+@@ -116,27 +137,28 @@ final class EditorModel: ObservableObject {
      @Published var tool: Tool = .move
      /// The track whose name is being typed in its header (the headers' column is wide meanwhile).
      @Published var namingTrack: UUID?
@@ -1971,6 +2032,8 @@
 +    @Published var thumbnails = editroomDefaults.object(forKey: "thumbnails") as? Bool ?? true {
 +        didSet { editroomDefaults.set(thumbnails, forKey: "thumbnails") }
      }
+     /// The video scopes beside the viewer's picture.
+     @Published var showScopes = false
      /// Where the viewer is skimmed to, if anywhere.
      private(set) var skimTime: Double?
      /// Audio scrubbing: hear short snippets while dragging the playhead or skimming. Off unless turned on.
@@ -1982,7 +2045,7 @@
              if audioScrub {
                  scrubber.warmUp()
                  scrubber.prepare(project: project, media: media)
-@@ -155,8 +177,8 @@
+@@ -157,8 +179,8 @@ final class EditorModel: ObservableObject {
      }
      /// Sticky edges: clips touching a clip that changes length move with it, closing or opening up
      /// the space instead of leaving a gap or overlapping.
@@ -1993,7 +2056,7 @@
      }
      nonisolated(unsafe) private var gateActive = false
      @Published private(set) var isPlaying = false {
-@@ -171,11 +193,28 @@
+@@ -173,11 +195,28 @@ final class EditorModel: ObservableObject {
      @Published var showExport = false
      @Published var showAgents = false
      /// Playback starts over from the beginning when it reaches the end.
@@ -2023,17 +2086,17 @@
 +    #endif
      @Published private(set) var importCount = 0
      @Published var importError: String?
-
-@@ -189,8 +228,6 @@
-
+ 
+@@ -192,8 +231,6 @@ final class EditorModel: ObservableObject {
+ 
      private(set) var playhead: Double = 0
      var tickHandlers: [() -> Void] = []
 -    /// Set while something is being dragged out of the library.
 -    var dragPayload: DragPayload?
-
+ 
      private var undoStack: [Project] = []
      private var redoStack: [Project] = []
-@@ -228,6 +265,7 @@
+@@ -231,6 +268,7 @@ final class EditorModel: ObservableObject {
              self.isPlaying = false
              self.playhead = self.project.duration
          }
@@ -2041,7 +2104,7 @@
          NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { [weak self] note in
              MainActor.assumeIsolated {
                  // Leaving macOS full screen while the viewer had it: back to the editor.
-@@ -237,6 +275,7 @@
+@@ -240,6 +278,7 @@ final class EditorModel: ObservableObject {
                  }
              }
          }
@@ -2049,7 +2112,7 @@
          // Back from another app: any media saved over there is opened again.
          NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
              MainActor.assumeIsolated {
-@@ -692,7 +731,7 @@
+@@ -695,7 +734,7 @@ final class EditorModel: ObservableObject {
      /// Unsaved work on an untitled project is kept here, and reopened on the next launch (one for each tab).
      var recoveryURL: URL {
          let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -2058,8 +2121,8 @@
          try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
          // Test launches (`--open`, `--selftest`) keep theirs apart, so they never touch a real tab's.
          let args = CommandLine.arguments
-@@ -707,10 +746,10 @@
-
+@@ -710,10 +749,10 @@ final class EditorModel: ObservableObject {
+ 
      /// What to reopen at launch: a project file's path, or "untitled" for the recovery copy.
      private var lastSession: String? {
 -        get { UserDefaults.standard.string(forKey: slotKey("lastSession")) }
@@ -2070,8 +2133,8 @@
 +            editroomDefaults.set(newValue, forKey: slotKey("lastSession"))
          }
      }
-
-@@ -726,13 +765,13 @@
+ 
+@@ -729,13 +768,13 @@ final class EditorModel: ObservableObject {
      /// Settings > General > Auto-save. On (the default), a saved project is written in place as you edit.
      /// Off, the project file changes only on Save; edits still go to the recovery copy, so a crash loses nothing.
      static let autosaveKey = "autosave"
@@ -2087,9 +2150,9 @@
 +            editroomDefaults.set(newValue, forKey: slotKey("recoveryFor"))
          }
      }
-
-@@ -943,7 +982,7 @@
-
+ 
+@@ -952,7 +991,7 @@ final class EditorModel: ObservableObject {
+ 
      /// Brought to the front again: the settings shared by all tabs are read again and the player is rebuilt.
      func resume() {
 -        let d = UserDefaults.standard
@@ -2097,8 +2160,8 @@
          if let v = d.object(forKey: "skimming") as? Bool, v != skimming { skimming = v }
          if let v = d.object(forKey: "thumbnails") as? Bool, v != thumbnails { thumbnails = v }
          if d.bool(forKey: "stickyEdges") != sticky { sticky = d.bool(forKey: "stickyEdges") }
-@@ -1188,9 +1227,25 @@
-
+@@ -1197,9 +1236,25 @@ final class EditorModel: ObservableObject {
+ 
      /// Shows just the viewer, full screen, or goes back to the editor.
      func toggleViewerFullScreen() {
 +        #if LUCIA_HOSTED
@@ -2123,10 +2186,10 @@
          // The viewer is rebuilt in its new place; give it a frame to show while paused.
          if !isPlaying {
              DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-@@ -1286,7 +1341,50 @@
+@@ -1295,7 +1350,50 @@ final class EditorModel: ObservableObject {
          mutate { p in p.inPoint = nil; p.outPoint = nil }
      }
-
+ 
 +    #if LUCIA_HOSTED
 +    private var reviewShuttle: Task<Void, Never>?
 +
@@ -2173,10 +2236,10 @@
 +        #endif
          isPlaying ? pause() : play()
      }
-
-@@ -1314,9 +1412,12 @@
+ 
+@@ -1323,9 +1421,12 @@ final class EditorModel: ObservableObject {
      static let playFromSkimmerKey = "playFromSkimmer"
-
+ 
      func play() {
 +        #if LUCIA_HOSTED
 +        stopReviewShuttle()
@@ -2188,9 +2251,9 @@
                  playhead = s
              } else {
                  // The viewer was showing the skimmed frame: back to the playhead to play from there.
-@@ -1353,6 +1454,9 @@
+@@ -1362,6 +1463,9 @@ final class EditorModel: ObservableObject {
      }
-
+ 
      func pause() {
 +        #if LUCIA_HOSTED
 +        stopReviewShuttle()
@@ -2198,9 +2261,9 @@
          guard isPlaying else { return }
          startOnTick = false
          engine.pause()
-@@ -1372,6 +1476,9 @@
+@@ -1381,6 +1485,9 @@ final class EditorModel: ObservableObject {
      }
-
+ 
      func seek(to time: Double) {
 +        #if LUCIA_HOSTED
 +        stopReviewShuttle()
@@ -2208,7 +2271,7 @@
          sourcePreview.clear()
          skimTime = nil
          settleWork?.cancel()
-@@ -1389,6 +1496,9 @@
+@@ -1398,6 +1505,9 @@ final class EditorModel: ObservableObject {
      /// Only moving drags use the proxy. A click and the end of a drag go directly
      /// to the exact player frame without first presenting a different picture.
      func scrub(to time: Double) {
@@ -2218,8 +2281,8 @@
          sourcePreview.clear()
          skimTime = nil
          if isPlaying {
-@@ -3240,8 +3350,8 @@
-
+@@ -3249,8 +3359,8 @@ final class EditorModel: ObservableObject {
+ 
      /// Before the project is closed (another opened, a new one, or quitting). With Auto-save on, a saved project
      /// is already on disk; untitled work asks before it's thrown away. With it off, any unsaved changes ask to be saved.
 -    func confirmDiscard(quitting: Bool = false) -> Bool {
@@ -2229,7 +2292,7 @@
              // Quitting keeps untitled work in the recovery copy, which reopens next time.
              guard !quitting, isDirty, !project.clips.isEmpty else { return true }
              if fileURL != nil { autosaveNow(); return true }
-@@ -3255,10 +3365,12 @@
+@@ -3264,10 +3374,12 @@ final class EditorModel: ObservableObject {
              return true
          }
          commitLive()
@@ -2245,7 +2308,7 @@
          alert.addButton(withTitle: "Save")
          alert.addButton(withTitle: "Cancel")
          let dont = alert.addButton(withTitle: "Don't Save")
-@@ -3269,7 +3381,7 @@
+@@ -3278,7 +3390,7 @@ final class EditorModel: ObservableObject {
              save()
              return !isDirty
          case .alertThirdButtonReturn:
@@ -2254,6 +2317,9 @@
              return true
          default:
              return false
+diff --git a/Editroom/Model/Marker.swift b/Editroom/Model/Marker.swift
+new file mode 100644
+index 0000000..744d135
 --- /dev/null
 +++ b/Editroom/Model/Marker.swift
 @@ -0,0 +1,31 @@
@@ -2288,13 +2354,14 @@
 +    var transcript: String?
 +    var tint: Tint = .yellow
 +}
+diff --git a/Editroom/Model/Project.swift b/Editroom/Model/Project.swift
+index e9b4f61..209022e 100644
 --- a/Editroom/Model/Project.swift
 +++ b/Editroom/Model/Project.swift
-@@ -638,28 +638,7 @@
-     /// the folder is next looked at.
+@@ -639,27 +639,6 @@ struct Project: Codable, Equatable {
      var hiddenMedia: [String]?
  }
--
+ 
 -struct Marker: Codable, Hashable, Identifiable {
 -    enum Tint: String, Codable, CaseIterable {
 -        case white, yellow, green, blue, purple, red
@@ -2309,7 +2376,7 @@
 -            }
 -        }
 -    }
-
+-
 -    var id = UUID()
 -    var time: Double
 -    var name: String
@@ -2318,11 +2385,11 @@
 -
  extension Project {
      static let minClip = 1.0 / 60.0
-
-@@ -774,25 +753,18 @@
+ 
+@@ -774,25 +753,18 @@ extension Project {
          return set.sorted()
      }
-
+ 
 -    /// Allowed delta range for dragging a clip edge.
 -    func trimLimits(_ c: Clip, left: Bool, excluding ids: Set<UUID>) -> ClosedRange<Double> {
 -        let others = clips.filter { $0.trackID == c.trackID && !ids.contains($0.id) && $0.id != c.id }
@@ -2349,14 +2416,12 @@
 +        let hi = sourceLimit(c).map { c.timelineSpan(from: c.sourceStart, to: $0) - c.duration } ?? .infinity
 +        return lo...max(lo, hi)
      }
-
+ 
      /// First track of a kind (bottom-up for video, top-down for audio) that is empty across a range.
-@@ -1235,6 +1207,37 @@
-             }
-         }
+@@ -1237,6 +1209,37 @@ extension Project {
          return plan
-+    }
-+
+     }
+ 
 +    /// Reorder a contiguous selection between cuts. Never overwrite another track.
 +    func magneticMove(_ grabbed: Clip, selection: Set<UUID>, cursor: Double) -> [UUID: Clip] {
 +        let row = clips.filter { $0.trackID == grabbed.trackID }.sorted { $0.start < $1.start }
@@ -2386,21 +2451,25 @@
 +            moved[clip.id] = clip
 +        }
 +        return fits(moved) ? moved : [:]
-     }
-
++    }
++
      // MARK: Gaps
-@@ -1338,7 +1341,7 @@
+ 
+     /// The empty stretch on a track around a time: from the end of the clip before (or the start of
+@@ -1338,7 +1341,7 @@ enum TimeStyle: String, CaseIterable, Identifiable {
      case timecode, simple
      var id: Self { self }
      static let key = "timeStyle"
 -    static var current: TimeStyle { UserDefaults.standard.string(forKey: key).flatMap(TimeStyle.init(rawValue:)) ?? .timecode }
 +    static var current: TimeStyle { editroomDefaults.string(forKey: key).flatMap(TimeStyle.init(rawValue:)) ?? .timecode }
  }
-
+ 
  enum Timecode {
+diff --git a/Editroom/Model/Workspace.swift b/Editroom/Model/Workspace.swift
+index ced34c9..c0f2e3b 100644
 --- a/Editroom/Model/Workspace.swift
 +++ b/Editroom/Model/Workspace.swift
-@@ -21,9 +21,9 @@
+@@ -21,9 +21,9 @@ final class Workspace: ObservableObject {
      private init() {
          let args = CommandLine.arguments
          persists = !args.contains("--open") && !args.contains("--selftest")
@@ -2412,8 +2481,8 @@
          let models = slots.enumerated().map { EditorModel(slot: $0.element, background: $0.offset != front, atLaunch: true) }
          tabs = models
          active = models[front]
-@@ -39,8 +39,8 @@
-
+@@ -39,8 +39,8 @@ final class Workspace: ObservableObject {
+ 
      private func remember() {
          guard persists else { return }
 -        UserDefaults.standard.set(tabs.map(\.slot), forKey: Self.tabsKey)
@@ -2421,11 +2490,11 @@
 +        editroomDefaults.set(tabs.map(\.slot), forKey: Self.tabsKey)
 +        editroomDefaults.set(active.slot, forKey: Self.activeKey)
      }
-
+ 
      // MARK: Switching
-@@ -164,10 +164,10 @@
+@@ -199,10 +199,10 @@ final class Workspace: ObservableObject {
      // MARK: Quitting
-
+ 
      /// Each tab with unsaved changes that need saving asks, in front, before Editroom quits.
 -    func confirmQuit() -> Bool {
 +    func confirmQuit(forceSavePrompt: Bool = false) -> Bool {
@@ -2437,17 +2506,19 @@
          }
          return true
      }
+diff --git a/Editroom/UI/ContentView.swift b/Editroom/UI/ContentView.swift
+index 4b03a11..1ceb60f 100644
 --- a/Editroom/UI/ContentView.swift
 +++ b/Editroom/UI/ContentView.swift
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,7 @@ struct ContentView: View {
      @ObservedObject private var magic = MagicState.shared
      private var locked: Bool { magic.stage != nil }
      @Environment(\.openSettings) private var openSettings
 +    var openHostedSettings: (() -> Void)? = nil
      /// A new theme rebuilds the editor's views, so every colour is read again.
      @ObservedObject private var themes = ThemeStore.shared
-
-@@ -16,7 +17,11 @@
+ 
+@@ -16,7 +17,11 @@ struct ContentView: View {
          GeometryReader { geo in
              let frame = geo.frame(in: .global)
              if model.viewerOnly {
@@ -2459,7 +2530,7 @@
              } else {
              VStack(spacing: 0) {
                  HStack(spacing: 0) {
-@@ -75,8 +80,9 @@
+@@ -75,8 +80,9 @@ struct ContentView: View {
              // (`--settings-tab shortcuts|magic|updates`, testing: that tab instead.)
              let args = CommandLine.arguments
              let tab = args.firstIndex(of: "--settings-tab").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "magic"
@@ -2471,7 +2542,7 @@
              model.showAgents = false
          }
          .alert("Import", isPresented: Binding(get: { model.importError != nil }, set: { if !$0 { model.importError = nil } })) {
-@@ -85,8 +91,10 @@
+@@ -85,8 +91,10 @@ struct ContentView: View {
              Text(model.importError ?? "")
          }
          .onAppear {
@@ -2482,9 +2553,9 @@
          }
      }
  }
-@@ -264,12 +272,7 @@
+@@ -264,12 +272,7 @@ enum KeyCommands {
          }
-
+ 
          if e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
 -            if model.viewerOnly { model.toggleViewerFullScreen(); return true }
 -            model.selection = []
@@ -2496,10 +2567,10 @@
              return true
          }
          guard let combo, let action = keys.action(for: combo) else { return false }
-@@ -279,6 +282,39 @@
+@@ -279,6 +282,39 @@ enum KeyCommands {
          return true
      }
-
+ 
 +    #if LUCIA_HOSTED
 +    static func handleHostedPlayback(_ event: NSEvent, model: EditorModel, window: NSWindow) -> Bool {
 +        guard event.window === window, ShortcutStore.shared.recording == nil,
@@ -2536,7 +2607,7 @@
      static func perform(_ a: ShortcutAction, _ model: EditorModel) {
          switch a {
          case .new: model.newProject()
-@@ -287,7 +323,12 @@
+@@ -287,7 +323,12 @@ enum KeyCommands {
          case .saveAs: model.saveAs()
          case .importMedia: model.showImportPanel()
          case .export: model.showExport = true
@@ -2550,9 +2621,11 @@
          case .previousTab: Workspace.shared.selectPrevious()
          case .nextTab: Workspace.shared.selectNext()
          case .undo: model.undo()
+diff --git a/Editroom/UI/EditroomAlert.swift b/Editroom/UI/EditroomAlert.swift
+index 6171d1d..4a7e12c 100644
 --- a/Editroom/UI/EditroomAlert.swift
 +++ b/Editroom/UI/EditroomAlert.swift
-@@ -6,6 +6,9 @@
+@@ -6,6 +6,9 @@ import AppKit
  final class EditroomAlert: NSAlert {
      @discardableResult
      override func runModal() -> NSApplication.ModalResponse {
@@ -2562,17 +2635,19 @@
          // Clicks and keys still waiting from before it opened (made while an import kept the app busy, or the
          // click that brought Editroom to the front) were meant for the window behind it: let go of, rather than
          // turned away with macOS's beep once the alert is up.
-@@ -36,6 +39,7 @@
+@@ -36,6 +39,7 @@ final class EditroomAlert: NSAlert {
          let response = NSApp.runModal(for: window)
          window.orderOut(nil)
          return response
 +        #endif
      }
-
+ 
      @objc private func stopModal(_ sender: NSButton) {
+diff --git a/Editroom/UI/InspectorView.swift b/Editroom/UI/InspectorView.swift
+index 1c62317..51f38e0 100644
 --- a/Editroom/UI/InspectorView.swift
 +++ b/Editroom/UI/InspectorView.swift
-@@ -1551,7 +1551,7 @@
+@@ -1551,7 +1551,7 @@ extension NSCursor {
  enum InspectorSectionState {
      static func key(_ title: String) -> String { "inspector.collapsed.\(title)" }
      /// Opened, for a section that's about to appear (an effect just added).
@@ -2581,26 +2656,26 @@
      @MainActor static func discardFocus() {
          NotificationCenter.default.post(name: .inspectorDiscardFocus, object: nil)
          NSApp.keyWindow?.makeFirstResponder(nil)
-@@ -1586,7 +1586,7 @@
+@@ -1586,7 +1586,7 @@ private struct InspectorSection<Content: View>: View {
          self.status = status
          self.content = content()
          key = "inspector.collapsed.\(title)"
 -        _collapsed = State(initialValue: UserDefaults.standard.object(forKey: "inspector.collapsed.\(title)") as? Bool ?? collapsedByDefault)
 +        _collapsed = State(initialValue: editroomDefaults.object(forKey: "inspector.collapsed.\(title)") as? Bool ?? collapsedByDefault)
      }
-
+ 
      var body: some View {
-@@ -1648,7 +1648,7 @@
-
+@@ -1648,7 +1648,7 @@ private struct InspectorSection<Content: View>: View {
+ 
      private func toggle() {
          withAnimation(.easeOut(duration: 0.08)) { collapsed.toggle() }
 -        UserDefaults.standard.set(collapsed, forKey: key)
 +        editroomDefaults.set(collapsed, forKey: key)
      }
  }
-
-@@ -1738,10 +1738,19 @@
-
+ 
+@@ -1738,10 +1738,19 @@ struct ThinSlider: View {
+ 
      var body: some View {
          GeometryReader { geo in
 +            #if LUCIA_HOSTED
@@ -2619,7 +2694,7 @@
                  Capsule().fill(Theme.ink.opacity(0.12)).frame(height: 2)
                  Capsule().fill(Theme.text).frame(width: x + knob / 2, height: 2)
                  Circle()
-@@ -1750,6 +1759,7 @@
+@@ -1750,6 +1759,7 @@ struct ThinSlider: View {
                      .overlay(Circle().strokeBorder(Theme.panel, lineWidth: 3).padding(-3))
                      .scaleEffect(dragging || hovering ? 1.12 : 1)
                      .offset(x: x)
@@ -2627,9 +2702,11 @@
              }
              .frame(height: geo.size.height)
              .contentShape(Rectangle())
+diff --git a/Editroom/UI/LibraryView.swift b/Editroom/UI/LibraryView.swift
+index a95d60a..0de4441 100644
 --- a/Editroom/UI/LibraryView.swift
 +++ b/Editroom/UI/LibraryView.swift
-@@ -130,11 +130,10 @@
+@@ -130,11 +130,10 @@ struct LibraryView: View {
                                          .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                  }
                                  ForEach(shown) { asset in
@@ -2642,7 +2719,7 @@
                                  }
                                  // Files another app is still writing (Photos): where they'll land.
                                  if folder == nil && !searching {
-@@ -154,12 +153,11 @@
+@@ -154,12 +153,11 @@ struct LibraryView: View {
                                          .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                  }
                                  ForEach(shown) { asset in
@@ -2656,7 +2733,7 @@
                                  }
                                  if folder == nil && !searching {
                                      ForEach(model.incomingFiles, id: \.self) { id in
-@@ -390,7 +388,7 @@
+@@ -390,7 +388,7 @@ private struct AddButton: View {
              .background(MagicAnchor(key: payload == .text ? "addText" : "addSolid"))
              .onDrag {
                  model.dragPayload = payload
@@ -2665,7 +2742,7 @@
              }
              .help(help)
      }
-@@ -400,22 +398,37 @@
+@@ -400,22 +398,37 @@ private struct AddButton: View {
  private struct AssetActions: ViewModifier {
      let model: EditorModel
      let asset: MediaAsset
@@ -2674,7 +2751,7 @@
      let picked: Bool
      let pickedCount: Int
      let matchesSequence: Bool
-
+ 
 +    private func dragPayloads() -> [DragPayload] {
 +        let ids = picked && pickedCount > 1
 +            ? model.project.assets.map(\.id).filter { model.mediaSelection.contains($0) }
@@ -2684,8 +2761,6 @@
 +
      func body(content: Content) -> some View {
          content
--            .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
--            .onDrag {
 +            #if LUCIA_HOSTED
 +            .overlay(HostedMediaDragSource(
 +                thumbnail: { model.media.posters[asset.id] }, payloads: dragPayloads,
@@ -2695,7 +2770,8 @@
 +                    model.addAtPlayhead(.asset(asset.id))
 +                }))
 +            #else
-+            .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
+             .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
+-            .onDrag {
 +            .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
 +            .onDrag({
                  model.dragPayload = .asset(asset.id)
@@ -2711,15 +2787,10 @@
              .contextMenu {
                  if offline {
                      Button("Locate…") { model.locate(asset.id) }
-@@ -440,15 +453,123 @@
-                     Button("Delete \(pickedCount) Items") { model.deleteSelected() }
-                 } else {
-                     Button("Delete") { model.removeAssets([asset.id]) }
-+                }
-+            }
-+    }
-+}
-+
+@@ -445,10 +458,118 @@ private struct AssetActions: ViewModifier {
+     }
+ }
+ 
 +#if LUCIA_HOSTED
 +/// A hosted media item tracks its own pointer and passes its preview to the visible timeline.
 +private struct HostedMediaDragSource: NSViewRepresentable {
@@ -2784,7 +2855,7 @@
 +                    preview.alphaValue = 0.82
 +                    container.addSubview(preview, positioned: .above, relativeTo: nil)
 +                    ghost = preview
-                 }
++                }
 +            }
 +
 +            let point = container.convert(pointer, from: nil)
@@ -2797,7 +2868,7 @@
 +            } else {
 +                target?.cancelHostedMediaDrop()
 +                target = nil
-             }
++            }
 +        }
 +
 +        override func mouseUp(with event: NSEvent) {
@@ -2822,9 +2893,9 @@
 +            ghost?.removeFromSuperview()
 +            ghost = nil
 +        }
-     }
- }
-
++    }
++}
++
 +#endif
 +
  private struct AssetRow: View {
@@ -2835,7 +2906,7 @@
      /// Where it says what's being searched for.
      var snippet: (before: String, match: String, after: String)?
      /// The folder it's in, for search results from other folders.
-@@ -513,7 +634,7 @@
+@@ -513,7 +634,7 @@ private struct AssetRow: View {
          .onHover { hovering = $0 }
          .animation(.easeOut(duration: 0.12), value: hovering)
          .help(details)
@@ -2844,7 +2915,7 @@
                                 matchesSequence: matchesSequence))
      }
  }
-@@ -531,6 +652,7 @@
+@@ -531,6 +652,7 @@ private struct AssetTile: View {
      let model: EditorModel
      let media: MediaStore
      let asset: MediaAsset
@@ -2852,7 +2923,7 @@
      var snippet: (before: String, match: String, after: String)?
      var place: String?
      let offline: Bool
-@@ -574,7 +696,7 @@
+@@ -574,7 +696,7 @@ private struct AssetTile: View {
          .contentShape(Rectangle())
          .onHover { hovering = $0 }
          .animation(.easeOut(duration: 0.12), value: hovering)
@@ -2861,11 +2932,13 @@
                                 matchesSequence: matchesSequence))
      }
  }
+diff --git a/Editroom/UI/PreviewView.swift b/Editroom/UI/PreviewView.swift
+index 8e2373b..e382f53 100644
 --- a/Editroom/UI/PreviewView.swift
 +++ b/Editroom/UI/PreviewView.swift
-@@ -108,7 +108,10 @@
+@@ -110,7 +110,10 @@ struct PreviewView: View {
      }
-
+ 
      /// The one visual clip in the selection, which dragging in the viewer moves.
 +    @State private var scrubOrigin: Double?
 +
@@ -2874,32 +2947,32 @@
          let visual = model.selection.compactMap { model.project.clip($0) }.filter { $0.kind != .audio }
          return visual.count == 1 ? visual[0] : nil
      }
-@@ -132,6 +135,10 @@
-                 let w = zoom.map { CGFloat(Double(model.project.width) * $0) / scale } ?? fit
-                 let h = w / aspect
-                 let viewer = picture(w: w, h: h)
-+                    .contentShape(Rectangle())
-+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
-+                        if !model.project.clips.isEmpty { model.toggleViewerFullScreen() }
-+                    })
-                 if w <= geo.size.width + 0.5 && h <= geo.size.height + 0.5 {
-                     viewer.background(MagicAnchor(key: "viewer")).position(x: geo.size.width / 2, y: geo.size.height / 2)
-                 } else {
-@@ -143,12 +150,25 @@
-                     .background(MagicAnchor(key: "viewer"))
+@@ -135,6 +138,10 @@ struct PreviewView: View {
+                     let w = zoom.map { CGFloat(Double(model.project.width) * $0) / scale } ?? fit
+                     let h = w / aspect
+                     let viewer = picture(w: w, h: h)
++                        .contentShape(Rectangle())
++                        .simultaneousGesture(TapGesture(count: 2).onEnded {
++                            if !model.project.clips.isEmpty { model.toggleViewerFullScreen() }
++                        })
+                     if w <= geo.size.width + 0.5 && h <= geo.size.height + 0.5 {
+                         viewer.background(MagicAnchor(key: "viewer")).position(x: geo.size.width / 2, y: geo.size.height / 2)
+                     } else {
+@@ -150,11 +157,24 @@ struct PreviewView: View {
+                     VideoScopesPanel(scopes: model.scopes, hdr: model.project.hdr == true)
                  }
              }
 -            .padding(.horizontal, 16)
 -            .padding(.top, 16)
 +            .padding(.horizontal, model.viewerOnly ? 0 : 16)
 +            .padding(.top, model.viewerOnly ? 0 : 16)
-
+ 
              // The bar takes the whole space under the picture, so its controls sit in the middle of it.
 -            TransportBar(model: model, clock: model.clock, meters: model.meters, zoom: $zoom)
 +            if !model.viewerOnly {
 +                TransportBar(model: model, clock: model.clock, meters: model.meters, zoom: $zoom)
 +            }
-         }
++        }
 +        .overlay(alignment: .bottom) {
 +            #if LUCIA_HOSTED
 +            if model.viewerOnly && model.viewerControls {
@@ -2910,11 +2983,10 @@
 +                }
 +            }
 +            #endif
-+        }
+         }
          .background(model.viewerOnly ? Color.black : Theme.bg)
      }
-
-@@ -179,6 +199,14 @@
+@@ -186,6 +206,14 @@ struct PreviewView: View {
                  .gesture(
                      DragGesture(minimumDistance: 2, coordinateSpace: .named("viewer"))
                          .onChanged { v in
@@ -2929,7 +3001,7 @@
                              // Picked captions: all of them move together, as they share one place.
                              if target == nil, model.captionsFocused || !model.captionSelection.isEmpty, let style = model.project.captions?.style {
                                  if moveStart == nil { moveStart = (style.across, style.y) }
-@@ -244,6 +272,11 @@
+@@ -251,6 +279,11 @@ struct PreviewView: View {
                              }
                          }
                          .onEnded { _ in
@@ -2941,7 +3013,7 @@
                              moveStart = nil
                              moveEditStart = (false, false)
                              model.commitLive()
-@@ -625,3 +658,279 @@
+@@ -638,3 +671,279 @@ private struct PlayButton: View {
          .help("Play / Pause (Space)")
      }
  }
@@ -3221,11 +3293,13 @@
 +    }
 +}
 +#endif
+diff --git a/Editroom/UI/SettingsView.swift b/Editroom/UI/SettingsView.swift
+index 4bf713a..6c5f154 100644
 --- a/Editroom/UI/SettingsView.swift
 +++ b/Editroom/UI/SettingsView.swift
-@@ -690,7 +690,15 @@
+@@ -690,7 +690,15 @@ private struct OwnAgentRow: View {
      @State private var copied = false
-
+ 
      private var prompt: String {
 -        let launcher = Bundle.main.executablePath ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
 +        let launcher = AgentConnect.executablePath
@@ -3240,16 +3314,16 @@
          return """
          Connect to Editroom, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
          Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens Editroom when needed), \
-@@ -698,6 +706,7 @@
+@@ -698,6 +706,7 @@ private struct OwnAgentRow: View {
          (or use the entry if it's already there). Until its tools appear in a new session, call the address directly. \
          Then call get_project and list_media, and follow the instructions Editroom sends when you connect.
          """
 +        #endif
      }
-
+ 
      var body: some View {
-@@ -877,14 +886,25 @@
-
+@@ -877,14 +886,25 @@ private struct AIRow: View {
+ 
  /// Which version this is, and checking for new ones (Updates).
  private struct UpdateSettings: View {
 -    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development" }
@@ -3270,13 +3344,13 @@
          guard let d = updates.lastCheck else { return "Never" }
          return d.formatted(date: .abbreviated, time: .shortened)
      }
-
+ 
 +    #endif
 +
      var body: some View {
          ScrollView {
            VStack(alignment: .leading, spacing: 0) {
-@@ -893,6 +913,11 @@
+@@ -893,6 +913,11 @@ private struct UpdateSettings: View {
                  Card(title: "Software Update") {
                      VStack(alignment: .leading, spacing: 12) {
                          Row(name: "Installed version", value: "\(version) (\(build))")
@@ -3288,7 +3362,7 @@
                          Row(name: "Last checked", value: checked)
                          Divider().overlay(Theme.stroke)
                          Toggle("Check for updates automatically", isOn: Binding(get: { updates.automatic }, set: { updates.automatic = $0 }))
-@@ -908,6 +933,7 @@
+@@ -908,6 +933,7 @@ private struct UpdateSettings: View {
                                  .font(.system(size: 11))
                                  .foregroundStyle(Theme.textFaint)
                          }
@@ -3296,9 +3370,11 @@
                      }
                  }
                  Card(title: "Release Notes") {
+diff --git a/Editroom/UI/TabStrip.swift b/Editroom/UI/TabStrip.swift
+index 520f9b3..75fd57a 100644
 --- a/Editroom/UI/TabStrip.swift
 +++ b/Editroom/UI/TabStrip.swift
-@@ -276,6 +276,7 @@
+@@ -276,6 +276,7 @@ private struct TabCloseButton: View {
          }
          .buttonStyle(.plain)
          .onHover { hovering = $0 }
@@ -3306,7 +3382,7 @@
          .help("Close Tab (\(ShortcutStore.shared.combos(.closeTab).first?.display ?? "⌘W"))")
      }
  }
-@@ -295,6 +296,7 @@
+@@ -295,6 +296,7 @@ private struct NewTabButton: View {
          }
          .buttonStyle(.plain)
          .onHover { hovering = $0 }
@@ -3314,15 +3390,17 @@
          .help("New Tab (\(ShortcutStore.shared.combos(.new).first?.display ?? "⌘N"))")
      }
  }
+diff --git a/Editroom/UI/Theme.swift b/Editroom/UI/Theme.swift
+index 5b284f3..dc8747d 100644
 --- a/Editroom/UI/Theme.swift
 +++ b/Editroom/UI/Theme.swift
-@@ -50,10 +50,17 @@
+@@ -50,10 +50,17 @@ enum AppTheme: String, CaseIterable, Identifiable {
      }
-
+ 
      /// macOS is set to dark (or is dark right now, on its own Auto).
 -    static var macOSIsDark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
 +    static var macOSIsDark: Bool { editroomDefaults.string(forKey: "AppleInterfaceStyle") == "Dark" }
-
+ 
      static let key = "appearance"
 -    static var saved: AppTheme { UserDefaults.standard.string(forKey: key).flatMap(AppTheme.init(rawValue:)) ?? .dark }
 +    static var saved: AppTheme {
@@ -3334,9 +3412,9 @@
 +        return editroomDefaults.string(forKey: key).flatMap(AppTheme.init(rawValue:)) ?? defaultTheme
 +    }
  }
-
+ 
  /// Every colour a theme sets. Chrome tints (hovers, strokes, quiet fills) are `ink` at low opacity:
-@@ -221,7 +228,7 @@
+@@ -221,7 +228,7 @@ final class ThemeStore: ObservableObject {
      @Published var theme: AppTheme = AppTheme.saved {
          didSet {
              guard theme != oldValue else { return }
@@ -3345,7 +3423,7 @@
              resolve()
          }
      }
-@@ -231,7 +238,7 @@
+@@ -231,7 +238,7 @@ final class ThemeStore: ObservableObject {
      @Published var timeStyle: TimeStyle = TimeStyle.current {
          didSet {
              guard timeStyle != oldValue else { return }
@@ -3354,8 +3432,8 @@
              TimelineCanvas.current?.needsDisplay = true
          }
      }
-@@ -257,10 +264,12 @@
-
+@@ -257,10 +264,12 @@ final class ThemeStore: ObservableObject {
+ 
      /// The windows' own colours, and light or dark for what macOS draws.
      func apply() {
 +        #if !LUCIA_HOSTED
@@ -3367,9 +3445,11 @@
          TimelineCanvas.current?.needsDisplay = true
      }
  }
+diff --git a/Editroom/UI/TimelineCanvas.swift b/Editroom/UI/TimelineCanvas.swift
+index 2dbadba..ca7c197 100644
 --- a/Editroom/UI/TimelineCanvas.swift
 +++ b/Editroom/UI/TimelineCanvas.swift
-@@ -107,6 +107,8 @@
+@@ -107,6 +107,8 @@ final class TimelineCanvas: NSView {
      private var drag = Drag.none
      private var overrides: [UUID: Clip] = [:]
      private var ghosts: [Clip] = []
@@ -3378,7 +3458,7 @@
      /// Files being dragged in from Finder: their name, shown on the drop's outline (it has no library item yet,
      /// which would otherwise read "Missing").
      private var fileGhostLabel: String?
-@@ -166,7 +168,7 @@
+@@ -166,7 +168,7 @@ final class TimelineCanvas: NSView {
          playheadView.wantsLayer = true
          playheadView.layerContentsRedrawPolicy = .onSetNeedsDisplay
          addSubview(playheadView)
@@ -3387,8 +3467,8 @@
          addTrackingArea(NSTrackingArea(rect: .zero,
                                         options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                         owner: self))
-@@ -206,6 +208,37 @@
-
+@@ -206,6 +208,37 @@ final class TimelineCanvas: NSView {
+ 
      override var isFlipped: Bool { true }
      override var acceptsFirstResponder: Bool { true }
 +
@@ -3423,17 +3503,17 @@
 +    }
 +    #endif
      override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
+ 
      override func setFrameSize(_ newSize: NSSize) {
-@@ -788,6 +821,7 @@
-
+@@ -788,6 +821,7 @@ final class TimelineCanvas: NSView {
+ 
      override func mouseUp(with event: NSEvent) {
          stopAutoscroll()
 +        magneticGhosts.removeAll(keepingCapacity: true)
          let finished = drag
          drag = .none
          switch finished {
-@@ -864,6 +898,19 @@
+@@ -864,6 +898,19 @@ final class TimelineCanvas: NSView {
          (duplicating ? NSCursor.dragCopy : NSCursor.closedHand).set()
          let project = model.project
          let ids = Set(originals.map(\.id))
@@ -3453,7 +3533,7 @@
          let minStart = originals.map(\.start).min() ?? 0
          var dt = max(time(atX: p.x) - startTime, -minStart)
          var candidates: [Double] = []
-@@ -973,7 +1020,7 @@
+@@ -973,7 +1020,7 @@ final class TimelineCanvas: NSView {
          }
          var lo = -Double.infinity, hi = Double.infinity
          for c in originals {
@@ -3462,10 +3542,10 @@
              lo = max(lo, range.lowerBound)
              hi = min(hi, range.upperBound)
          }
-@@ -1319,28 +1366,23 @@
-
+@@ -1319,28 +1366,23 @@ final class TimelineCanvas: NSView {
+ 
      // MARK: Drag & drop
-
+ 
 -    /// What's being dragged in from the Media panel: one item, or several picked ones, which land end to end.
 -    private func payloads(from sender: NSDraggingInfo) -> [DragPayload] {
 -        if let s = sender.draggingPasteboard.string(forType: .string), s.hasPrefix("editroom:") {
@@ -3481,7 +3561,7 @@
      private func fileURLs(from sender: NSDraggingInfo) -> [URL] {
          (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
      }
-
+ 
      private func updateDrop(_ sender: NSDraggingInfo) -> NSDragOperation {
 -        let p = convert(sender.draggingLocation, from: nil)
 -        let hasFiles = sender.draggingPasteboard.types?.contains(.fileURL) ?? false
@@ -3493,7 +3573,7 @@
 +            clearDrop()
 +            return []
 +        }
-
+ 
 +        return previewMediaDrop(at: convert(sender.draggingLocation, from: nil), payloads: payloads,
 +                                files: hasFiles ? fileURLs(from: sender) : [])
 +    }
@@ -3502,7 +3582,7 @@
          let project = model.project
          let vTracks = project.videoTracks, aTracks = project.audioTracks
          guard !vTracks.isEmpty, !aTracks.isEmpty else { return [] }
-@@ -1393,7 +1435,6 @@
+@@ -1393,7 +1435,6 @@ final class TimelineCanvas: NSView {
              }
          } else {
              ghosts = [Clip(trackID: overAudio ? aTrack : vTrack, kind: overAudio ? .audio : .video, start: start, duration: duration)]
@@ -3510,10 +3590,10 @@
              fileGhostLabel = files.first.map { f in
                  let name = f.deletingPathExtension().lastPathComponent
                  return files.count > 1 ? "\(name) + \(files.count - 1) more" : name
-@@ -1404,6 +1445,43 @@
+@@ -1404,6 +1445,43 @@ final class TimelineCanvas: NSView {
          return .copy
      }
-
+ 
 +    #if LUCIA_HOSTED
 +    func updateHostedMediaDrop(_ payloads: [DragPayload], at locationInWindow: CGPoint) -> Bool {
 +        let point = convert(locationInWindow, from: nil)
@@ -3554,9 +3634,9 @@
      private func clearDrop() {
          ghosts = []
          fileGhostLabel = nil
-@@ -1418,25 +1496,12 @@
+@@ -1418,25 +1496,12 @@ final class TimelineCanvas: NSView {
      override func draggingEnded(_ sender: NSDraggingInfo) { clearDrop() }
-
+ 
      override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
 -        _ = updateDrop(sender)
 -        guard let info = dropInfo else { return false }
@@ -3582,12 +3662,10 @@
              return true
          }
          guard !pending.isEmpty else { return false }
-@@ -1446,6 +1511,22 @@
-         model.clearMediaPicks()
-         window?.makeFirstResponder(self)
+@@ -1448,6 +1513,22 @@ final class TimelineCanvas: NSView {
          return true
-+    }
-+
+     }
+ 
 +    private func importFiles(_ urls: [URL], at info: (video: UUID, audio: UUID, start: Double)) {
 +        let model = self.model
 +        model.importFiles(urls) { assets in
@@ -3602,13 +3680,15 @@
 +            // Only the new timeline clips are picked, so Delete takes them off the timeline, not out of Media.
 +            model.clearMediaPicks()
 +        }
-     }
-
++    }
++
      // MARK: Drawing
-@@ -1627,6 +1708,20 @@
+ 
+     private static let labelAttrs: [NSAttributedString.Key: Any] = [
+@@ -1627,6 +1708,20 @@ final class TimelineCanvas: NSView {
              }
          }
-
+ 
 +        // Lift the selection slightly so its destination is visible underneath.
 +        if !magneticGhosts.isEmpty {
 +            ctx.saveGState()
@@ -3626,9 +3706,11 @@
          // Snap guide
          if let s = snapLine {
              // A white line with a dot at each end of the clips it joins.
+diff --git a/Editroom/UI/TimelinePanel.swift b/Editroom/UI/TimelinePanel.swift
+index 0971724..eabdff0 100644
 --- a/Editroom/UI/TimelinePanel.swift
 +++ b/Editroom/UI/TimelinePanel.swift
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,7 @@ struct TimelineToolbar: View {
              }
              Spacer()
              ToggleChip(title: "Strip", on: model.thumbnails, help: "Filmstrip: pictures in clips. Off shows clips as flat color by type") { model.thumbnails.toggle() }
@@ -3636,9 +3718,11 @@
              ToggleChip(title: "Snap", on: model.snapping, help: "Snapping (S)") { model.snapping.toggle() }
              ToggleChip(title: "Sticky", on: model.sticky, help: "Sticky Edges (R): clips touching a clip that changes length move with it") { model.sticky.toggle() }
              ToggleChip(title: "Skim", on: model.skimming, help: "Skimming (K): hover the timeline to preview frames") { model.skimming.toggle() }
+diff --git a/Editroom/UI/ViewerScreen.swift b/Editroom/UI/ViewerScreen.swift
+index 0ca6a4e..36ee85e 100644
 --- a/Editroom/UI/ViewerScreen.swift
 +++ b/Editroom/UI/ViewerScreen.swift
-@@ -82,3 +82,73 @@
+@@ -82,3 +82,116 @@ private final class CoverView: NSView {
          path.fill()
      }
  }
@@ -3652,6 +3736,7 @@
 +final class HostedViewerWindow: NSWindow {
 +    private weak var model: EditorModel?
 +    private var priorPresentation: NSApplication.PresentationOptions = []
++    private var preciseScrollRemainder: CGFloat = 0
 +
 +    init(screen: NSScreen, model: EditorModel) {
 +        self.model = model
@@ -3707,14 +3792,58 @@
 +                model?.toggleViewerFullScreen()
 +                return
 +            }
++        } else if event.type == .scrollWheel, handleScrollWheel(event) {
++            return
 +        }
 +        super.sendEvent(event)
 +    }
++
++    private func handleScrollWheel(_ event: NSEvent) -> Bool {
++        guard let model, model.reviewID == nil, !(firstResponder is NSText),
++              !model.project.clips.isEmpty else { return false }
++        if event.momentumPhase != [] { return true }
++        if event.phase == .began || event.phase == .cancelled || event.phase == .ended {
++            preciseScrollRemainder = 0
++        }
++
++        let dx = event.scrollingDeltaX
++        let dy = event.scrollingDeltaY
++        let delta: CGFloat
++        if abs(dx) > abs(dy) {
++            delta = -dx
++        } else {
++            delta = event.isDirectionInvertedFromDevice ? -dy : dy
++        }
++        guard delta != 0 else { return true }
++
++        let frames: Int
++        if !event.hasPreciseScrollingDeltas {
++            preciseScrollRemainder = 0
++            frames = delta > 0 ? 1 : -1
++        } else {
++            let stepThreshold: CGFloat = 18
++            if (preciseScrollRemainder > 0 && delta < 0) || (preciseScrollRemainder < 0 && delta > 0) {
++                preciseScrollRemainder = 0
++            }
++            preciseScrollRemainder += delta
++            let steps = Int((preciseScrollRemainder / stepThreshold).rounded(.towardZero))
++            guard steps != 0 else { return true }
++            preciseScrollRemainder -= CGFloat(steps) * stepThreshold
++            frames = steps
++        }
++
++        let last = max(0, model.project.duration - 1 / model.project.fps)
++        let target = min(last, max(0, model.playhead + Double(frames) / model.project.fps))
++        model.seek(to: target)
++        return true
++    }
 +}
 +#endif
+diff --git a/Editroom/UI/WindowDrops.swift b/Editroom/UI/WindowDrops.swift
+index 0559e58..b930d54 100644
 --- a/Editroom/UI/WindowDrops.swift
 +++ b/Editroom/UI/WindowDrops.swift
-@@ -11,7 +11,6 @@
+@@ -11,7 +11,6 @@ struct WindowDropCatcher: NSViewRepresentable {
      func makeNSView(context: Context) -> Catcher {
          let v = Catcher()
          v.model = model

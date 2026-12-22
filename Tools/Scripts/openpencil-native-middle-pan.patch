@@ -1,13 +1,18 @@
+diff --git a/packages/vue/src/canvas/useCanvasInput.ts b/packages/vue/src/canvas/useCanvasInput.ts
+index e247ecc..e656c74 100644
 --- a/packages/vue/src/canvas/useCanvasInput.ts
 +++ b/packages/vue/src/canvas/useCanvasInput.ts
-@@ -59,4 +59,6 @@
+@@ -59,6 +59,8 @@ export function useCanvasInput(
+   zoomSpeed: () => number = () => 1
  ) {
    const drag = ref<DragState | null>(null)
 +  const usesNativeMiddlePan = typeof window !== 'undefined' && 'luciaNativeMiddlePan' in window
 +  let nativeMiddlePanActive = false
    const frameScheduler = getRenderScheduler(editor)
    let pendingMove: MouseEvent | null = null
-@@ -254,4 +256,8 @@
+ 
+@@ -266,6 +268,10 @@ export function useCanvasInput(
+   }
  
    function onMouseDown(e: MouseEvent) {
 +    if (usesNativeMiddlePan && e.isTrusted && e.button === 1) {
@@ -16,42 +21,52 @@
 +    }
      onActivate?.()
      if (!isEnabled()) return
-@@ -294,5 +300,5 @@
+     // A canvas that only pans, as a preview's does, leaves its controls to the islands above it.
+@@ -319,7 +325,7 @@ export function useCanvasInput(
+   }
  
    function onMouseMove(e: MouseEvent) {
 -    if (!isEnabled()) return
 +    if (!isEnabled() || (nativeMiddlePanActive && e.isTrusted)) return
      pointerInside.value = true
      const current = drag.value
-@@ -382,4 +388,5 @@
+     // Once a free move starts, only the latest position can be drawn in the next frame.
+@@ -405,6 +411,7 @@ export function useCanvasInput(
+   }
  
    function cancelPointerInteraction() {
 +    nativeMiddlePanActive = false
      frameScheduler.cancel(flushPendingMove)
      pendingMove = null
-@@ -394,4 +401,5 @@
+     const d = drag.value
+@@ -417,12 +424,13 @@ export function useCanvasInput(
+   }
  
    function onPointerDown(e: PointerEvent) {
 +    if (usesNativeMiddlePan && e.isTrusted && e.button === 1) return
      if (e.pointerType !== 'mouse' || (e.button !== 0 && e.button !== 1)) return
      canvasRef.value?.setPointerCapture(e.pointerId)
-@@ -399,5 +407,5 @@
+   }
  
    function onPointerUp(e: PointerEvent) {
 -    if (e.pointerType !== 'mouse') return
 +    if (e.pointerType !== 'mouse' || (e.button === 1 && nativeMiddlePanActive)) return
      onMouseUp()
      if (canvasRef.value?.hasPointerCapture(e.pointerId)) {
-@@ -407,5 +415,5 @@
+       canvasRef.value.releasePointerCapture(e.pointerId)
+@@ -430,7 +438,7 @@ export function useCanvasInput(
+   }
  
    function onPointerCancel(e: PointerEvent) {
 -    if (e.pointerType !== 'mouse') return
 +    if (e.pointerType !== 'mouse' || nativeMiddlePanActive) return
      cancelPointerInteraction()
      if (canvasRef.value?.hasPointerCapture(e.pointerId)) {
-@@ -414,4 +422,36 @@
-   }
+       canvasRef.value.releasePointerCapture(e.pointerId)
+@@ -439,13 +447,47 @@ export function useCanvasInput(
  
+   // Keys reach this canvas only while its tab is in front.
+   const activeWindow = useActiveWindow()
 +  // AppKit forwards absolute positions before WebKit's gesture handling. The
 +  // native view uses screen points while this canvas uses CSS pixels.
 +  function onNativeMiddlePan(event: Event) {
@@ -86,17 +101,20 @@
 +  if (usesNativeMiddlePan) useEventListener(window, 'lucia-middle-pan', onNativeMiddlePan)
    useEventListener(canvasRef, 'pointerdown', onPointerDown)
    useEventListener(canvasRef, 'pointerup', onPointerUp)
-@@ -420,5 +460,7 @@
+   useEventListener(canvasRef, 'pointercancel', onPointerCancel)
+   useEventListener(canvasRef, 'dblclick', onDblClick)
    useEventListener(canvasRef, 'mousedown', onMouseDown)
    useEventListener(canvasRef, 'mousemove', onMouseMove)
 -  useEventListener(canvasRef, 'mouseup', onMouseUp)
 +  useEventListener(canvasRef, 'mouseup', (event) => {
 +    if (!(nativeMiddlePanActive && event.button === 1)) onMouseUp()
 +  })
-   useEventListener(window, 'keydown', (event) => {
+   useEventListener(activeWindow, 'keydown', (event: KeyboardEvent) => {
      if (guideInput.deleteSelected(event)) return
-@@ -479,6 +521,6 @@
-     window,
+     updateModifier(event.code, true)
+@@ -523,8 +565,8 @@ export function useCanvasInput(
+   useEventListener(
+     activeWindow,
      'mouseup',
 -    () => {
 -      if (drag.value) onMouseUp()
@@ -104,3 +122,4 @@
 +      if (drag.value && !(nativeMiddlePanActive && event.button === 1)) onMouseUp()
      },
      { capture: true }
+   )

@@ -1,0 +1,108 @@
+---
+title: Localization and dynamic UI from scripts
+description: Load JSON localization catalogs, switch locales at runtime, build dynamic UI trees in C#, and bind labels for automatic locale updates.
+---
+
+Scripts can update player-facing text and interface layouts at runtime through the `Localization` script API and the dynamic tree methods on `Ui.Element` and `Ui.Label`. For native C++ tree construction, see [Build dynamic UI trees](ui-element-builder.mdx).
+
+## Runtime localization
+
+`Localization` reads and updates the active gameplay UI localization catalog, or an engine fallback catalog when no UI host is active.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Localization/LocalizationScriptApi.h"
+bool LoadJson(std::string_view utf8Json);
+bool SetLocale(std::string_view locale);
+std::string GetLocale();
+bool SetSystemLocale();
+std::string Resolve(StringId key, std::string_view fallback);
+std::string ResolveKey(std::string_view key, std::string_view fallback);
+std::string GetLanguageDisplayName(std::string_view locale);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="GameEngine.Scripting.Bindings"
+public static bool LoadJson(string utf8Json);
+public static bool SetLocale(string locale);
+public static string GetLocale();
+public static bool SetSystemLocale();
+public static string Resolve(StringId key, string fallback);
+public static string ResolveKey(string key, string fallback);
+public static string GetLanguageDisplayName(string locale);
+```
+
+::::
+:::::
+
+`LoadJson` expects a top-level JSON object keyed by BCP-47 locale tag, with string key-value maps inside each locale:
+
+```json title="Runtime localization catalog JSON format"
+{
+  "en": {
+    "hud.play": "Play",
+    "hud.quit": "Quit"
+  },
+  "nl": {
+    "hud.play": "Spelen",
+    "hud.quit": "Afsluiten"
+  }
+}
+```
+
+A failed `LoadJson` call preserves the previous catalog and returns `false`. An invalid locale tag passed to `SetLocale` leaves the active locale unchanged and returns `false`. `SetSystemLocale` reads the operating system preference and returns `false` if unavailable.
+
+```csharp title="Load a catalog, switch locale, and resolve a key"
+using GameEngine.Scripting;
+
+if (Localization.LoadJson(jsonText) && Localization.SetLocale("nl"))
+{
+    string label = Localization.ResolveKey("hud.play", "Play");
+    string displayName = Localization.GetLanguageDisplayName("nl"); // "Dutch"
+}
+```
+
+### Localization thread rules
+
+`GetLanguageDisplayName` may be called from any thread. All other `Localization` calls must run on the main thread.
+
+## Dynamic UI trees in C#
+
+`Ui.Element` provides methods for modifying live element trees from scripts (ABI version 4.2), and `Ui.Label` provides localization binding so bound labels refresh automatically whenever `Localization.SetLocale` changes the active locale.
+
+```csharp title="GameEngine.Scripting.ABI"
+// On Ui.Element:
+public bool SetVisible(bool visible);
+public bool IsVisible { get; }
+public Element? AppendChild(string tagName, string? id = null);
+public Element? AppendXml(string xml);
+public bool RemoveFromParent();
+public bool ClearChildren();
+public int ChildCount { get; }
+public Element? GetChild(int index);
+public Element? FindDescendant(string id);
+
+// On Ui.Label:
+public bool BindLocalization(ulong keyHash, string fallback = "");
+public bool BindLocalization(string key, string fallback = "");
+```
+
+`RemoveFromParent` and `ClearChildren` are safe to call during event dispatch. `AppendChild` creates any registered control tag and returns `null` if the tag is missing or empty. `AppendXml` parses a UXML snippet into a subtree, appends its root as a child, and returns the root wrapper.
+
+```csharp title="Populate an inventory row and bind a localized heading"
+using GameEngine.Scripting;
+
+if (Ui.FindElement("inventory-list") is Ui.Element list)
+{
+    list.ClearChildren();
+    Ui.Element? row = list.AppendXml("<panel class=\"item-row\"><label id=\"title\" /></panel>");
+    if (row?.FindDescendant("title") is Ui.Label title)
+        title.BindLocalization("item.potion", "Health Potion");
+
+    Ui.Element? badge = row?.AppendChild("label", "count-badge");
+    badge?.SetVisible(true);
+}
+```

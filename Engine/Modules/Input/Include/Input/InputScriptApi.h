@@ -284,6 +284,38 @@ enum class GamepadRuntimeState : std::uint8_t
     Failed,
 };
 
+/// Lifecycle phase of a touch contact.
+// @ge-script
+enum class TouchPhase : std::uint8_t
+{
+    /// Finger touched the screen this frame.
+    Began = 0,
+    /// Finger moved since the previous frame.
+    Moved = 1,
+    /// Finger stayed in place.
+    Stationary = 2,
+    /// Finger lifted cleanly.
+    Ended = 3,
+    /// System canceled the touch tracking.
+    Canceled = 4,
+};
+
+/// Active touch contact in play-surface coordinates.
+// @ge-script
+struct TouchPoint
+{
+    /// Stable identifier for this touch contact while it stays down.
+    std::int32_t id = 0;
+    /// Current contact position in play-surface units.
+    Mathematics::Vector2 position;
+    /// Movement since the previous frame in play-surface units.
+    Mathematics::Vector2 delta;
+    /// Current lifecycle phase.
+    TouchPhase phase = TouchPhase::Began;
+    /// Normalized contact pressure (0..1; 1 when unsupported).
+    float pressure = 1.0f;
+};
+
 } // namespace GameEngine::Input
 
 namespace GameEngine::Input::Script
@@ -429,5 +461,26 @@ void PopContext(InputSystem& input, StringId context);
 /// Turns a context's actions on or off.
 // @ge-script @ge-context @ge-engine-thread
 void SetContextEnabled(InputSystem& input, StringId context, bool enabled);
+
+/// Requests gamepad rumble intensity (0..1, clamped). When durationSeconds is positive, rumble stops
+/// automatically after that time; 0 holds until StopGamepadRumble is called.
+// @ge-script @ge-context @ge-engine-thread
+void SetGamepadRumble(InputSystem& input, float intensity, float durationSeconds = 0.0f);
+
+/// Stops any active gamepad rumble request immediately.
+// @ge-script @ge-context @ge-engine-thread
+void StopGamepadRumble(InputSystem& input);
+
+/// Returns the current requested gamepad rumble intensity (0..1).
+// @ge-script @ge-context @ge-engine-thread
+float GetGamepadRumbleIntensity(InputSystem& input);
+
+/// Returns the number of active touch contacts currently tracked.
+// @ge-script @ge-context @ge-engine-thread
+std::int32_t GetTouchCount(InputSystem& input);
+
+/// Reads the active touch contact at index (0..GetTouchCount()-1). False when out of range.
+// @ge-script @ge-script-try @ge-context @ge-engine-thread
+bool TryGetTouch(InputSystem& input, std::int32_t index, TouchPoint& touch);
 
 } // namespace GameEngine::Input::Script

@@ -234,22 +234,47 @@ def _write_depot_vdf(scripts_dir: Path, spec: PlatformSpec, depot_id: int, conte
         '  "FileExclusion" "*.profraw"',
         '  "FileExclusion" ".DS_Store"',
     ]
+    executable_paths: set[str] = set()
     if spec.key == "linux-x64":
+        executable_paths.update(
+            {
+                "Apps/Editor/Editor",
+                "Apps/Editor/Editor.bin",
+                "Apps/Player/Player",
+            }
+        )
+    elif spec.key.startswith("macos-"):
+        executable_paths.update(
+            {
+                "Editor.app/Contents/MacOS/Editor",
+                "Player.app/Contents/MacOS/Player",
+            }
+        )
+    if spec.key == "linux-x64" or spec.key.startswith("macos-"):
+        for root, _, files in os.walk(content_dir):
+            root_path = Path(root)
+            for fname in files:
+                fpath = root_path / fname
+                if fpath.is_symlink() or not fpath.is_file():
+                    continue
+                rel = fpath.relative_to(content_dir).as_posix()
+                mode = fpath.stat().st_mode
+                parts = rel.split("/")
+                is_bundle_bin = (
+                    spec.key.startswith("macos-")
+                    and len(parts) >= 4
+                    and parts[-3] == "Contents"
+                    and parts[-2] == "MacOS"
+                    and not fname.endswith((".dylib", ".so", ".json", ".txt", ".xml", ".css", ".png", ".svg", ".plist"))
+                )
+                if (mode & 0o111) != 0 or is_bundle_bin:
+                    executable_paths.add(rel)
+    for rel_path in sorted(executable_paths):
         lines.extend(
             [
                 '  "FileProperties"',
                 "  {",
-                '    "LocalPath" "Apps/Editor/Editor"',
-                '    "Attributes" "executable"',
-                "  }",
-                '  "FileProperties"',
-                "  {",
-                '    "LocalPath" "Apps/Editor/Editor.bin"',
-                '    "Attributes" "executable"',
-                "  }",
-                '  "FileProperties"',
-                "  {",
-                '    "LocalPath" "Apps/Player/Player"',
+                f'    "LocalPath" "{_vdf_escape(rel_path)}"',
                 '    "Attributes" "executable"',
                 "  }",
             ]

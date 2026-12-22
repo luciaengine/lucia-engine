@@ -707,6 +707,7 @@ class VulkanDevice : public IDevice
     size_t DebugGetTextureBytes() const override;
     size_t DebugGetBufferBytes() const override;
     void DebugEnumerateResources(const std::function<void(const DebugResourceInfo&)>& fn) const override;
+    bool DebugDescribeTexture(TextureHandle texture, DebugResourceInfo& out) const override;
     size_t DebugGetRetiredWindowTargetSemaphoreCount() const { return m_RetiredWindowTargetSemaphores.size(); }
     size_t DebugGetPendingWindowTargetRetirementCount() const { return m_PendingWindowTargetRetirements.size(); }
     uint64_t DebugGetWindowTargetRetirementForcedIdleCount() const { return m_WindowTargetRetirementForcedIdleCount; }
@@ -836,6 +837,7 @@ class VulkanDevice : public IDevice
     void UnregisterVmaBufferLocked(void* allocation);
     void RegisterVmaImageLocked(void* allocation, VkImage image, uint64_t bytes);
     void UnregisterVmaImageLocked(void* allocation);
+    bool DescribeCountedTextureLocked(TextureHandle handle, const VulkanTexture& texture, DebugResourceInfo& out) const;
     // Best-effort sync timing for stall diagnosis (written on render thread).
     IDevice::FrameSyncTimings m_LastFrameSyncTimings{};
 
@@ -2289,6 +2291,7 @@ class VulkanDevice : public IDevice
     // supportsRayQuery. Stays false on both vkCreateDevice fallback paths —
     // they drop optional extensions, so RT silently stays unavailable.
     bool m_RayQueryEnabledAtInit = false;
+    bool m_CooperativeMatrix16x16FP16EnabledAtInit = false;
     bool m_FragmentDemoteEnabledAtInit = false;
     bool m_DisableRayQueryRequested = false;
     // VK_KHR_shader_maximal_reconvergence with its shaderMaximalReconvergence feature enabled at device creation.

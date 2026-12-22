@@ -59,6 +59,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Standalone Three.js dependencies
+        working-directory: Apps/WebLibrary/ts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - name: Prepare private .NET 10 runtime
         shell: pwsh
         run: |
@@ -133,6 +139,12 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Standalone Three.js dependencies
+        working-directory: Apps/WebLibrary/ts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - name: Prepare private .NET 10 runtime
         run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform linux-x64 --output "$RUNNER_TEMP/lucia-dotnet-linux"
       - name: Configure and build Release (Steam)
@@ -163,11 +175,14 @@ jobs:
             --linux-x64 "$raw" \
             --require-bundled-dotnet \
             --desc "Lucia Engine Steam ($SOURCE_COMMIT)"
+          tar -czf "$RUNNER_TEMP/lucia-steam-stage/steam-depot-linux-x64.tar.gz" \
+            -C "$RUNNER_TEMP/lucia-steam-stage/content/linux-x64" .
       - uses: actions/upload-artifact@v4
         with:
           name: steam-depot-linux-x64
-          path: ${{ runner.temp }}/lucia-steam-stage/content/linux-x64
+          path: ${{ runner.temp }}/lucia-steam-stage/steam-depot-linux-x64.tar.gz
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
   macos:
@@ -205,6 +220,12 @@ jobs:
           xcodebuild -version
       - name: Install build dependencies
         run: brew install ninja pkg-config molten-vk autoconf autoconf-archive automake libtool
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Standalone Three.js dependencies
+        working-directory: Apps/WebLibrary/ts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - name: Prepare private .NET 10 runtime
         run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform ${{ matrix.rid }} --output "$RUNNER_TEMP/lucia-dotnet-mac"
       - name: Configure and build Release (Steam)
@@ -239,11 +260,14 @@ jobs:
             --${{ matrix.depot_key }} "$raw" \
             --require-bundled-dotnet \
             --desc "Lucia Engine Steam ($SOURCE_COMMIT)"
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/lucia-steam-stage/steam-depot-${{ matrix.depot_key }}.tar.gz" \
+            -C "$RUNNER_TEMP/lucia-steam-stage/content/${{ matrix.depot_key }}" .
       - uses: actions/upload-artifact@v4
         with:
           name: steam-depot-${{ matrix.depot_key }}
-          path: ${{ runner.temp }}/lucia-steam-stage/content/${{ matrix.depot_key }}
+          path: ${{ runner.temp }}/lucia-steam-stage/steam-depot-${{ matrix.depot_key }}.tar.gz
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
   publish-steam:
@@ -262,15 +286,24 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: steam-depot-linux-x64
-          path: ${{ runner.temp }}/raw-depots/linux-x64
+          path: ${{ runner.temp }}/depot-archives/linux-x64
       - uses: actions/download-artifact@v4
         with:
           name: steam-depot-macos-arm64
-          path: ${{ runner.temp }}/raw-depots/macos-arm64
+          path: ${{ runner.temp }}/depot-archives/macos-arm64
       - uses: actions/download-artifact@v4
         with:
           name: steam-depot-macos-x64
-          path: ${{ runner.temp }}/raw-depots/macos-x64
+          path: ${{ runner.temp }}/depot-archives/macos-x64
+      - name: Extract POSIX depot archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in linux-x64 macos-arm64 macos-x64; do
+            mkdir -p "$RUNNER_TEMP/raw-depots/$key"
+            tar -xzpf "$RUNNER_TEMP/depot-archives/$key/steam-depot-$key.tar.gz" \
+              -C "$RUNNER_TEMP/raw-depots/$key"
+          done
       - name: Generate combined SteamPipe VDFs
         shell: bash
         env:

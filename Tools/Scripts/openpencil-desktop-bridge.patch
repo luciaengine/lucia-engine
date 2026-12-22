@@ -1,6 +1,11 @@
+diff --git a/src/app/document/io/lucia.ts b/src/app/document/io/lucia.ts
+index 3c0f559..25335db 100644
 --- a/src/app/document/io/lucia.ts
 +++ b/src/app/document/io/lucia.ts
-@@ -4,0 +5,48 @@
+@@ -2,12 +2,58 @@ type LuciaSaveBridge = {
+   postMessage(data: { filename: string; contents: string }): Promise<string | null>
+ }
+ 
 +type CloseChoice = 'save' | 'discard' | 'cancel'
 +type NativeMessage = { id: number; value?: unknown; error?: string }
 +type LuciaWindow = Window & {
@@ -49,7 +54,7 @@
 +  })
 +}
 +
-@@ -6,5 +54,3 @@
+ export function luciaSaveBridge(): LuciaSaveBridge | undefined {
 -  if (window.location.origin !== 'lucia-app://editor') return undefined
 -  const host = window as Window & {
 -    webkit?: { messageHandlers?: { luciaSaveDocument?: LuciaSaveBridge } }
@@ -58,7 +63,13 @@
 +  const host = luciaWebView2()
 +  if (host) return { postMessage: (data) => sendWebView2(host, 'save', data) }
 +  return luciaWebKit()?.luciaSaveDocument
-@@ -31,8 +77,5 @@
+ }
+ 
+ export async function saveThroughLucia(
+@@ -28,13 +74,10 @@ export async function saveThroughLucia(
+   return bridge.postMessage({ filename, contents })
+ }
+ 
 -export function luciaClosePrompt(): ((name: string) => Promise<'save' | 'discard' | 'cancel'>) | undefined {
 -  if (typeof window === 'undefined' || window.location.origin !== 'lucia-app://editor') return undefined
 -  const host = window as Window & {
@@ -72,13 +83,27 @@
 +  const host = luciaWebView2()
 +  if (host) return (name) => sendWebView2(host, 'confirm', name)
 +  const handler = luciaWebKit()?.luciaChooseDocumentClose
+   return handler && ((name) => handler.postMessage(name))
+ }
+diff --git a/src/router.ts b/src/router.ts
+index c8a7d61..8dcd68b 100644
 --- a/src/router.ts
 +++ b/src/router.ts
-@@ -1 +1 @@
+@@ -1,5 +1,5 @@
+ import { once } from 'es-toolkit'
 -import { createRouter, createWebHistory } from 'vue-router'
 +import { createRouter, createWebHashHistory, createWebHistory } from 'vue-router'
-@@ -8 +8,3 @@
+ 
+ import { homeLocation } from '@/app/home/location'
+ 
+@@ -18,7 +18,9 @@ const WorkspaceView = () => editorViews().then((views) => views.WorkspaceView)
+ const EmbedView = () => import('./views/embed/EmbedView.vue')
+ 
+ const router = createRouter({
 -  history: createWebHistory(),
 +  history: window.location.origin === 'https://lucia-editor.invalid'
 +    ? createWebHashHistory()
 +    : createWebHistory(),
+   routes: [
+     // A Cloud document inside another site's page, read-only, without the editor around it. A
+     // build without Cloud has none, and bundles none of the embed.

@@ -2095,3 +2095,53 @@ TEST(WebGpuDeviceSmoke, CombinedImageSamplerSpirvPackagesBuildAndSampleOnNativeW
     device->DestroyTexture(sourceTexture);
     device->Shutdown();
 }
+
+TEST(WebGpuDeviceSmoke, DebugDescribeTextureMatchesTotalAndClearsOnDestroy)
+{
+    auto device = CreateWebGpuDevice();
+    ASSERT_NE(device, nullptr);
+
+    TextureDesc desc{};
+    desc.width = 128;
+    desc.height = 64;
+    desc.mipLevels = 4;
+    desc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    desc.debugName = "WebGpuDescribeTextureTest";
+
+    const size_t before = device->DebugGetTextureBytes();
+    const TextureHandle texture = device->CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+
+    DebugResourceInfo row{};
+    ASSERT_TRUE(device->DebugDescribeTexture(texture, row));
+    EXPECT_EQ(row.Type, DebugResourceInfo::Kind::Texture);
+    EXPECT_EQ(row.Texture, texture);
+    EXPECT_EQ(row.Name, "WebGpuDescribeTextureTest");
+    EXPECT_EQ(row.Width, 128u);
+    EXPECT_EQ(row.Height, 64u);
+    EXPECT_EQ(row.MipLevels, 4u);
+    EXPECT_EQ(row.ArrayLayers, 1u);
+    EXPECT_EQ(row.SampleCount, 1u);
+    EXPECT_EQ(row.Format, TextureFormat::RGBA8_UNORM);
+    EXPECT_GT(row.Bytes, 0u);
+    EXPECT_EQ(device->DebugGetTextureBytes() - before, row.Bytes);
+
+    bool foundInEnum = false;
+    device->DebugEnumerateResources([&](const DebugResourceInfo& info) {
+        if (info.Type == DebugResourceInfo::Kind::Texture && info.Texture == texture)
+        {
+            foundInEnum = true;
+            EXPECT_EQ(info.Bytes, row.Bytes);
+            EXPECT_EQ(info.MipLevels, 4u);
+        }
+    });
+    EXPECT_TRUE(foundInEnum);
+
+    device->DestroyTexture(texture);
+    DebugResourceInfo afterRow{};
+    EXPECT_FALSE(device->DebugDescribeTexture(texture, afterRow));
+    EXPECT_EQ(device->DebugGetTextureBytes(), before);
+
+    device->Shutdown();
+}

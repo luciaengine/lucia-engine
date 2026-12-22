@@ -92,6 +92,13 @@ public:
         outResults.clear();
         return false;
     }
+    bool SphereOverlap(const SphereOverlapQuery&, std::vector<OverlapResult>& outResults, uint32) const override
+    {
+        outResults.clear();
+        return false;
+    }
+    bool SphereCast(const SphereCastQuery&, RayCastResult&) const override { return false; }
+    bool CapsuleCast(const CapsuleCastQuery&, RayCastResult&) const override { return false; }
 
     void SetContactModifyCallback(ContactModifyCallback, void*) override {}
     void SetBodyContactFlags(BodyHandle, uint32) override {}
@@ -409,6 +416,26 @@ bool PhysicsWorld::BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapR
         return false;
     }
     return m_Backend->BoxOverlap(query, outResults, maxResults);
+}
+
+bool PhysicsWorld::SphereOverlap(const SphereOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults) const
+{
+    if (!m_Backend)
+    {
+        outResults.clear();
+        return false;
+    }
+    return m_Backend->SphereOverlap(query, outResults, maxResults);
+}
+
+bool PhysicsWorld::SphereCast(const SphereCastQuery& query, RayCastResult& outResult) const
+{
+    return m_Backend ? m_Backend->SphereCast(query, outResult) : false;
+}
+
+bool PhysicsWorld::CapsuleCast(const CapsuleCastQuery& query, RayCastResult& outResult) const
+{
+    return m_Backend ? m_Backend->CapsuleCast(query, outResult) : false;
 }
 
 ConstraintHandle PhysicsWorld::CreateConstraint(const ConstraintDefinition& definition)

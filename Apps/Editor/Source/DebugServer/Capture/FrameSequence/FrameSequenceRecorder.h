@@ -86,6 +86,7 @@ class FrameSequenceRecorder : public std::enable_shared_from_this<FrameSequenceR
     EditorApplication& m_App;
     std::optional<Editor::FrameSequenceRecording> m_Recording;
     RecordingTarget m_Target = RecordingTarget::Viewport;
+    bool m_AllowWindowCapture = false;
     Editor::FrameFileFormat m_Format = Editor::FrameFileFormat::Png;
     // The size of the last frame read back, for the stop reply. frames.csv gives each frame's size.
     uint32_t m_FrameWidth = 0;

@@ -808,9 +808,16 @@ bool ImportGarment(CharacterDocument& doc, const StarterSettings& settings, int 
 
 void RebuildPanels(CharacterDocument& doc, const StarterSettings& settings)
 {
+    const auto oldName =
+        (doc.Model.contains("animations") && doc.Model["animations"].is_array() &&
+         !doc.Model["animations"].empty() && doc.Model["animations"][0].contains("name"))
+            ? doc.Model["animations"][0]["name"]
+            : Json{};
     auto base = BuildRig(settings,nullptr,HasBeltMaterial(doc.Model),&doc.Model);
-    for (const char* key : {"buffers","bufferViews","accessors"})
+    for (const char* key : {"buffers","bufferViews","accessors","animations"})
         doc.Model[key] = std::move(base.Model[key]);
+    if (!oldName.is_null() && doc.Model["animations"].is_array() && !doc.Model["animations"].empty())
+        doc.Model["animations"][0]["name"] = oldName;
     for (size_t i = 0; i < base.Model["meshes"].size(); ++i)
         doc.Model["meshes"][i]["primitives"] = std::move(base.Model["meshes"][i]["primitives"]);
     doc.Binary = std::move(base.Binary);

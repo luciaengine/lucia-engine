@@ -39,7 +39,7 @@ Welcome to the Game Engine documentation! This directory contains comprehensive 
 ### Developer Documentation
 - **[Documentation hub (HTML)](index.html)** - Entry point for static docs and GitHub Pages
 - **[`CodingStyle.md`](../CodingStyle.md)** - Naming, headers, comments, C++20 idioms
-- **[Scripting](Scripting/README.md)** - C# scripting, the ABI, hot reload, the compile server
+- **[Scripting](scripting/README.md)** - C# scripting, the ABI, hot reload, the compile server
 - **[Unity Import](Assets/unity-import.html)** - Converting the scenes of a Unity package into engine scenes from the Assets panel, and where the converter comes from
 - **[Model Extras](Assets/model-extras.html)** - Reading the custom data a glTF file attaches to its scenes, nodes, meshes, materials and animations from a script
 - **[glTF Clip Schema](Animation/gltf-clip-schema.html)** - Declaring a clip's loop, speed, root motion bone, translation mode and events in a glTF animation's extras
@@ -86,7 +86,7 @@ The Game Engine consists of several key components:
 
 ### Development Support
 - Read [`CodingStyle.md`](../CodingStyle.md) for coding standards
-- Read [Scripting](Scripting/README.md) for scripting and hot-reload issues
+- Read [Scripting](scripting/README.md) for scripting and hot-reload issues
 - Review architecture documents for system design
 
 ### Contributing
@@ -126,4 +126,4 @@ Most older status-snapshot or "completion" documents have been removed in favor 
 
 ## License
 
-[License information here]
+Lucia Engine is available under the [MIT License](../LICENSE). See [third-party notices](../THIRD_PARTY_NOTICES.md) for attribution and preserved license notices.

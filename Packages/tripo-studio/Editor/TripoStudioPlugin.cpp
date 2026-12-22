@@ -2,6 +2,7 @@
 
 #include "Connection/TripoConnection.h"
 #include "TripoToolRequests.h"
+#include "Workflow/TripoCanvasModelProvider.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/MeshUVUnwrap.h"
@@ -9,6 +10,7 @@
 #include "Assets/RuntimeAssetMetadata.h"
 #include "Core/Engine.h"
 #include "DebugServer/DebugServerReply.h"
+#include "Editor/Registries/EditorModelGeneratorRegistry.h"
 #include "Logger/Logger.h"
 
 #include <atomic>
@@ -43,17 +45,17 @@ std::function<nlohmann::json()> RequestWork(std::string_view method, const nlohm
         return [&connection, parameters, assetRoot = EngineCore::GetInstance().GetResolvedAssetRoot()] {
             return TripoToolRequests::ImportModel(connection, parameters, assetRoot);
         };
+    if (method == "tripo_upload_image")
+        return [&connection, parameters, assetRoot = EngineCore::GetInstance().GetResolvedAssetRoot()] {
+            return TripoToolRequests::UploadImage(connection, parameters, assetRoot);
+        };
     return {};
 }
 
-// Registers the model an import wrote, so the Assets panel and the importers see it at once.
-// Runs on the main thread, as the asset registry's other editor writers do.
-void RegisterImportedModel(const nlohmann::json& result)
+// Registers the model file in the asset database and enables automatic UV unwrapping when available.
+void RegisterModelAsset(const std::filesystem::path& path)
 {
-    if (Editor::IsRefusal(result) || !result.contains("path"))
-        return;
     EngineCore& engine = EngineCore::GetInstance();
-    const std::filesystem::path path = engine.GetResolvedAssetRoot() / result["path"].get<std::string>();
     AssetRegistry& registry = engine.GetAssetManager().GetRegistry();
     if (!registry.RegisterAsset(path))
     {
@@ -62,6 +64,15 @@ void RegisterImportedModel(const nlohmann::json& result)
     }
     if (HasMeshUVUnwrapProvider())
         registry.SetMetaValue(path, kModelUnwrapUVsMetaKey, ModelAssetSettings::UnwrapModeToMeta(ModelUVUnwrapMode::Auto));
+}
+
+// Registers the model an import wrote, so the Assets panel and the importers see it at once.
+// Runs on the main thread, as the asset registry's other editor writers do.
+void RegisterImportedModel(const nlohmann::json& result)
+{
+    if (Editor::IsRefusal(result) || !result.contains("path"))
+        return;
+    RegisterModelAsset(EngineCore::GetInstance().GetResolvedAssetRoot() / result["path"].get<std::string>());
 }
 } // namespace
 
@@ -74,10 +85,17 @@ const Plugins::PluginDescriptor& TripoStudioPlugin::GetDescriptor() const
 void TripoStudioPlugin::OnEditorAttach(const Editor::EditorHostServices&)
 {
     TripoConnection::Get().Attach();
+    m_ModelProvider = std::make_shared<TripoCanvasModelProvider>(TripoConnection::Get(), RegisterModelAsset);
+    Editor::EditorModelGeneratorRegistry::Get().RegisterProvider(m_ModelProvider);
 }
 
 void TripoStudioPlugin::OnEditorShutdown()
 {
+    if (m_ModelProvider)
+    {
+        Editor::EditorModelGeneratorRegistry::Get().UnregisterProvider(m_ModelProvider.get());
+        m_ModelProvider.reset();
+    }
     TripoConnection::Get().Detach();
 }
 

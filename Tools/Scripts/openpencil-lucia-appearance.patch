@@ -1,15 +1,17 @@
+diff --git a/src/boot.ts b/src/boot.ts
+index 0d23343..882f57f 100644
 --- a/src/boot.ts
 +++ b/src/boot.ts
-@@ -7,6 +7,8 @@
- import { createRetainedScopePlugin } from '@open-pencil/vue/lifecycle/retention'
-
+@@ -6,6 +6,8 @@ import { messageStores } from '@open-pencil/vue/i18n'
+ import { createOpenOverlaysPlugin } from '@open-pencil/vue/lifecycle/overlays'
+ 
  import './app.css'
 +import './lucia-editor-palette.css'
 +import './lucia-editor-appearance.css'
+ import { createRetainedScopePlugin } from '@open-pencil/vue/lifecycle/retention'
+ 
  import { recordRuntimeError } from '@/app/diagnostics'
- import { installNativeFigArchives } from '@/app/document/io/native-fig'
- import { preloadCanvasKit } from '@/app/editor/canvas/canvaskit'
-@@ -29,6 +31,12 @@
+@@ -29,6 +31,12 @@ import router from './router'
   * evaluates the app bundle and can still show the gate's guidance.
   */
  export async function boot(): Promise<void> {
@@ -22,11 +24,13 @@
    registerInterfaceFont()
    if (IS_TAURI) {
      installNativeFigArchives()
+diff --git a/src/components/PropertiesPanel.vue b/src/components/PropertiesPanel.vue
+index 68a888e..ad4eee0 100644
 --- a/src/components/PropertiesPanel.vue
 +++ b/src/components/PropertiesPanel.vue
-@@ -101,6 +101,7 @@
+@@ -128,6 +128,7 @@ const problemCount = computed(() => {
        </TabsList>
-
+ 
        <TabsContent
 +        data-test-id="properties-design-inspector"
          value="design"

@@ -1,0 +1,80 @@
+---
+title: Debug draw from scripts
+description: Draw thread-safe 3D wireframe lines, rays, boxes, spheres, and cross markers from C# or native C++ scripts for gameplay diagnostics.
+---
+
+`DebugDraw` draws lightweight 3D wireframe primitives for hitboxes, rays, AI sight cones, and spatial queries. Every call accepts exact `WorldPosition` coordinates in meters and renders through the editor Scene View gizmo layer.
+
+## API signatures
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Rendering/DebugDrawScriptApi.h"
+void DrawLine(Mathematics::WorldPosition from, Mathematics::WorldPosition to, ColorLinear color,
+              float durationSeconds = 0.0f, bool depthTest = true);
+void DrawRay(Mathematics::WorldPosition origin, Mathematics::Vector3 direction, ColorLinear color,
+             float durationSeconds = 0.0f, bool depthTest = true);
+void DrawBox(Mathematics::WorldPosition center, Mathematics::Vector3 halfExtents, ColorLinear color,
+             float durationSeconds = 0.0f, bool depthTest = true);
+void DrawSphere(Mathematics::WorldPosition center, float radius, ColorLinear color,
+                float durationSeconds = 0.0f, std::int32_t segments = 16, bool depthTest = true);
+void DrawCross(Mathematics::WorldPosition center, float size, ColorLinear color,
+               float durationSeconds = 0.0f, bool depthTest = true);
+void Clear();
+std::uint32_t GetLineCount();
+```
+
+::::
+::::tab[C#]
+
+```csharp title="GameEngine.Scripting.Bindings"
+public static void DrawLine(WorldPosition from, WorldPosition to, ColorLinear color,
+                            float durationSeconds = 0f, bool depthTest = true);
+public static void DrawRay(WorldPosition origin, Vector3 direction, ColorLinear color,
+                           float durationSeconds = 0f, bool depthTest = true);
+public static void DrawBox(WorldPosition center, Vector3 halfExtents, ColorLinear color,
+                           float durationSeconds = 0f, bool depthTest = true);
+public static void DrawSphere(WorldPosition center, float radius, ColorLinear color,
+                              float durationSeconds = 0f, int segments = 16, bool depthTest = true);
+public static void DrawCross(WorldPosition center, float size, ColorLinear color,
+                             float durationSeconds = 0f, bool depthTest = true);
+public static void Clear();
+public static uint GetLineCount();
+```
+
+::::
+:::::
+
+## Lifetime and depth test
+
+- Set `durationSeconds` to `0` to keep the primitive for a single frame.
+- Set `durationSeconds` to a positive value to keep the primitive visible for that many seconds.
+- Set `depthTest` to `true` to hide occluded segments behind world geometry, or `false` to draw on top of the scene.
+- `DrawSphere` draws three orthogonal great circles with the given `segments` count.
+- `Clear` removes all queued debug lines immediately. `GetLineCount` reports how many lines are currently queued.
+
+## Example
+
+```csharp title="Visualize a physics raycast and impact normal"
+using System.Numerics;
+using GameEngine.Scripting;
+
+var hitColor = new ColorLinear { R = 0.2f, G = 1f, B = 0.3f, A = 1f };
+var missColor = new ColorLinear { R = 1f, G = 0.2f, B = 0.2f, A = 1f };
+
+if (Physics.RayCast(origin, forward, out RayHit hit, maxDistance: 40f))
+{
+    DebugDraw.DrawLine(origin, hit.Point, hitColor, durationSeconds: 0.5f);
+    DebugDraw.DrawRay(hit.Point, hit.Normal * 0.5f, hitColor, durationSeconds: 0.5f, depthTest: false);
+    DebugDraw.DrawSphere(hit.Point, radius: 0.15f, hitColor, durationSeconds: 0.5f);
+}
+else
+{
+    DebugDraw.DrawRay(origin, forward * 40f, missColor, durationSeconds: 0.5f);
+}
+```
+
+## Thread rule
+
+Every function on `DebugDraw` is thread-safe and may be called from any thread, including parallel ECS jobs and background tasks.

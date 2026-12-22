@@ -3,6 +3,7 @@
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Camera/CameraDerivation.h"
 #include "Rendering/Camera/CameraOptics.h"
 #include "TileMapECS/TileMapPixelGrid.h"
@@ -305,6 +306,10 @@ void ApplyActiveCameraAspect(RenderServices& rs,
     lens.P2 = activeCamera.params.LensP2;
     lens.PrincipalOffsetX = activeCamera.params.LensPrincipalOffsetX;
     lens.PrincipalOffsetY = activeCamera.params.LensPrincipalOffsetY;
+    lens.FisheyeEnabled = activeCamera.params.Perspective && activeCamera.params.FisheyeEnabled;
+    lens.FisheyeModel = static_cast<Rendering::FisheyeProjection>(activeCamera.params.FisheyeProjection);
+    lens.FisheyeStrength = Math::Clamp01(activeCamera.params.FisheyeStrength);
+    lens.FisheyeCircular = activeCamera.params.FisheyeCircular;
 
     StereoCameraParams stereo{};
     stereo.Enabled = activeCamera.params.StereoEnabled;
@@ -409,6 +414,10 @@ void ApplyStereoRigViews(RenderServices& rs,
         lens.P2 = activeCamera.params.LensP2;
         lens.PrincipalOffsetX = activeCamera.params.LensPrincipalOffsetX;
         lens.PrincipalOffsetY = activeCamera.params.LensPrincipalOffsetY;
+        lens.FisheyeEnabled = activeCamera.params.Perspective && activeCamera.params.FisheyeEnabled;
+        lens.FisheyeModel = static_cast<Rendering::FisheyeProjection>(activeCamera.params.FisheyeProjection);
+        lens.FisheyeStrength = Math::Clamp01(activeCamera.params.FisheyeStrength);
+        lens.FisheyeCircular = activeCamera.params.FisheyeCircular;
 
         StereoCameraParams stereo{};
         stereo.Enabled = activeCamera.params.StereoEnabled;

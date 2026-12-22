@@ -53,6 +53,11 @@ bool RunMobileBuild(const BuildSettings& settings, BuildPipeline& pipeline,
     inputs.SigningTeam = ReadSetting(store, platform, "signingTeam");
     inputs.DeviceUDID = ReadSetting(store, platform, "deviceUDID");
     inputs.Version = ReadSetting(store, platform, "version", "1.0");
+    inputs.PackageFormat = ReadSetting(store, platform, "packageFormat", platform == "Android" ? "apk" : "app");
+    inputs.Orientation = ReadSetting(store, platform, "orientation", "Landscape");
+    inputs.VersionCode = ReadSetting(store, platform, "versionCode", "1");
+    inputs.AndroidKeystore = ReadSetting(store, platform, "androidKeystore");
+    inputs.AndroidKeystoreAlias = ReadSetting(store, platform, "androidKeystoreAlias");
     progress(BuildProgress{BuildProgress::Stage::PreparingProject, 0.05f, "Building " + platform + "..."});
     std::filesystem::path contentRoot;
     if (!pipeline.PrepareMobileContent(settings, contentRoot, error))
@@ -94,6 +99,23 @@ SettingsFieldDescriptor MakeField(const std::string& platform, const std::string
     return field;
 }
 
+SettingsFieldDescriptor MakeDropdownField(const std::string& platform, const std::string& leaf,
+                                          const std::string& label, const std::string& tooltip,
+                                          std::vector<std::string> options, const std::string& fallback)
+{
+    const std::string key = BuildPlatformPrefKey(platform, leaf);
+    SettingsFieldDescriptor field;
+    field.Label = label;
+    field.Tooltip = tooltip;
+    SettingsFieldDescriptor::DropdownField control;
+    control.Options = std::move(options);
+    control.DefaultValue = fallback;
+    control.Get = [key, fallback] { return LoadBuildStringSetting(key, fallback); };
+    control.Set = [key](const std::string& value) { SaveBuildStringSetting(key, value); };
+    field.Control = std::move(control);
+    return field;
+}
+
 void RegisterPlatform(const std::string& platform)
 {
     SettingsCategoryDescriptor category;
@@ -105,16 +127,22 @@ void RegisterPlatform(const std::string& platform)
     category.Description = "Build the engine Player with the native Android or iOS toolchain. "
                            "No project launcher is needed. iOS requires macOS and Xcode.";
     category.DescriptionAlwaysVisible = true;
-    category.SearchKeywords = "mobile android ios sdk ndk signing player";
+    category.SearchKeywords = "mobile android ios sdk ndk signing player aab ipa keystore orientation";
     category.Fields.push_back(MakeField(platform, "engineRoot", "Engine checkout", "Engine source used to compile the mobile Player.", GE_MOBILE_ENGINE_SOURCE_ROOT));
     category.Fields.push_back(MakeField(platform, "applicationIdentifier", "Application identifier", "Unique reverse-domain identifier. Empty uses a stable project-specific identifier."));
+    category.Fields.push_back(MakeField(platform, "versionCode", "Build number", "Positive integer build number (Android versionCode / iOS CFBundleVersion).", "1"));
+    category.Fields.push_back(MakeDropdownField(platform, "orientation", "Screen orientation", "Supported screen orientation in the packaged Player.", {"Landscape", "Portrait", "Auto"}, "Landscape"));
     if (platform == "Android")
     {
+        category.Fields.push_back(MakeDropdownField(platform, "packageFormat", "Package format", "apk for direct install or aab for Google Play App Bundle.", {"apk", "aab"}, "apk"));
         category.Fields.push_back(MakeField(platform, "androidSDK", "Android SDK", "Installed Android SDK directory."));
         category.Fields.push_back(MakeField(platform, "androidNDK", "Android NDK", "Installed Android NDK directory."));
+        category.Fields.push_back(MakeField(platform, "androidKeystore", "Release keystore", "Path to a release JKS or PKCS12 keystore. Leave empty to sign with the debug keystore. Set GE_ANDROID_KEYSTORE_PASS and optionally GE_ANDROID_KEY_PASS in the environment."));
+        category.Fields.push_back(MakeField(platform, "androidKeystoreAlias", "Keystore alias", "Key alias inside the release keystore."));
     }
     else
     {
+        category.Fields.push_back(MakeDropdownField(platform, "packageFormat", "Package format", "app bundle for Xcode or device install, or ipa archive for distribution.", {"app", "ipa"}, "app"));
         category.Fields.push_back(MakeField(platform, "signingTeam", "Signing team", "Apple development team ID. Leave empty for an unsigned build."));
         category.Fields.push_back(MakeField(platform, "deviceUDID", "Device UDID", "Device registered for development signing. Pair with Signing team."));
     }

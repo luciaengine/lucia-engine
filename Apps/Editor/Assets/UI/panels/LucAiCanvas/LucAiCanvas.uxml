@@ -23,6 +23,9 @@
       <Button id="LucAiAddVideo" class="small secondary lucai-toolbar-button" text="Generate Video" tooltip="Add a MiniMax H3 video task">
         <UIElement class="lucai-icon lucai-icon-video" />
       </Button>
+      <Button id="LucAiAddModel" class="small secondary lucai-toolbar-button" text="Generate 3D" tooltip="Add a Tripo Studio 3D model task">
+        <UIElement class="lucai-icon lucai-icon-model" />
+      </Button>
       <Dropdown id="LucAiLayout" class="lucai-layout-picker" tooltip="Board layout. Custom restores manual positions." />
       <Button id="LucAiGroup" class="small secondary icon-button lucai-toolbar-button" tooltip="Group the selected nodes in a frame">
         <UIElement class="lucai-icon lucai-icon-group" />
@@ -55,7 +58,7 @@
       <Button id="LucAiRerun" class="small secondary lucai-toolbar-button hidden" text="Rerun selected" tooltip="Generate a new take for the selected output">
         <UIElement class="lucai-icon lucai-icon-rerun" />
       </Button>
-      <Button id="LucAiRun" class="small secondary lucai-toolbar-button lucai-run" text="Run" tooltip="Run all image and video generation tasks">
+      <Button id="LucAiRun" class="small secondary lucai-toolbar-button lucai-run" text="Run" tooltip="Run all image, video, and 3D generation tasks">
         <UIElement class="lucai-icon lucai-icon-play" />
       </Button>
       <Button id="LucAiPause" class="small secondary lucai-toolbar-button hidden" text="Pause" tooltip="Pause the queue after the current task" />
@@ -184,6 +187,18 @@
                 <Dropdown id="LucAiVideoRatio" />
               </UIElement>
               <Label id="LucAiVideoAdaptive" class="inspector-field-label hidden" text="Aspect ratio follows the first frame" />
+            </UIElement>
+            <UIElement id="LucAiModelGroup" class="lucai-detail-group hidden">
+              <Label class="inspector-field-label" text="3D backend" />
+              <Label id="LucAiModelBackendStatus" class="inspector-field-label" text="Tripo Studio" />
+              <Label class="inspector-field-label" text="Topology" />
+              <Dropdown id="LucAiModelTopology" tooltip="Choose standard detail or optimized low-poly topology" />
+              <Label class="inspector-field-label" text="Rigging" />
+              <Dropdown id="LucAiModelRigging" tooltip="Optionally auto-rig the generated model on Tripo Studio" />
+              <Label class="inspector-field-label" text="Animation" />
+              <Dropdown id="LucAiModelAnimation" tooltip="Optionally apply a Tripo Studio animation preset (auto-rigs the model)" />
+              <Label class="inspector-field-label" text="Format" />
+              <Dropdown id="LucAiModelFormat" tooltip="Export format imported into Assets/Tripo" />
             </UIElement>
           </UIElement>
         </UIElement>

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,7 @@ private:
     bool m_Inline = false;
     WeakRef<UIElement> m_PreviewImage;
     WeakRef<Button> m_PreviewPlay;
+    std::optional<BackgroundImageSource> m_PreviousPreviewBg;
     void ReleasePreview();
     std::string m_Title;
     std::string m_VideoPath;

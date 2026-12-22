@@ -70,6 +70,8 @@ TEST(PreExposureSourceContract, EveryWriterStoresItsRadianceAtThePreExposure)
         "Engine/Modules/Rendering/Shaders/Ocean/ocean_spray_gpu.frag",
         "Engine/Modules/Rendering/Shaders/lens_flare.frag",
         "Engine/Modules/Rendering/Shaders/sun_glare.frag",
+        "Engine/Modules/Rendering/Shaders/rain_streaks.frag",
+        "Engine/Modules/Rendering/Shaders/weather_particles.frag",
         "Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_composite.comp",
     };
     for (const char* path : writers)

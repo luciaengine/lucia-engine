@@ -301,3 +301,26 @@ TEST(GrassSurfaceCutoffSourceTest, TexturedGrassSurfaceRelaxesAlphaCutoffAtCoars
     ASSERT_NE(albedoBranch, std::string::npos);
     EXPECT_LT(ddxSite, albedoBranch);
 }
+
+TEST(GrassSurfaceRainChartSourceTest, GrassSurfaceProvidesBladeAttachedRainChart)
+{
+    const std::filesystem::path surfacePath =
+        std::filesystem::path(TERRAIN_GRASS_SHADER_SOURCE_DIR) / "terrain_grass_surface.glsl";
+    std::ifstream in(surfacePath);
+    ASSERT_TRUE(in.is_open()) << "missing shader source at " << surfacePath;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string src = ss.str();
+
+    EXPECT_NE(src.find("#define GE_SURFACE_RAIN_CHART"), std::string::npos);
+    const std::size_t fnPos = src.find("void GE_SurfaceRainChart(");
+    ASSERT_NE(fnPos, std::string::npos);
+    const std::string fnBody = src.substr(fnPos);
+    EXPECT_NE(fnBody.find("sIn.uv0"), std::string::npos);
+    EXPECT_NE(fnBody.find("vGrassFoot.y"), std::string::npos);
+    EXPECT_NE(fnBody.find("uv0Dx"), std::string::npos);
+    EXPECT_NE(fnBody.find("uv0Dy"), std::string::npos);
+    EXPECT_NE(fnBody.find("chartBounds"), std::string::npos);
+    EXPECT_EQ(fnBody.find("dFdx("), std::string::npos);
+    EXPECT_EQ(fnBody.find("dFdy("), std::string::npos);
+}

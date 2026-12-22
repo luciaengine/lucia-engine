@@ -1289,3 +1289,121 @@ TEST(NetworkSessionTest, ExistingEntityReceivesOwnershipAndArchetypeChanges)
     EXPECT_EQ(received->ArchetypeHash, record.ArchetypeHash);
     EXPECT_TRUE(received->AlwaysRelevant);
 }
+
+TEST(SteamLobbyTest, HostAndJoinSteamLobbyKeepLobbyManagerAlive)
+{
+    MockSteamState mock{};
+    g_MockSteam = &mock;
+    const SteamApiTable table = MakeMockSteamTable();
+
+    SteamClient client;
+    ASSERT_TRUE(client.InitializeWithTableForTesting(table, 480u));
+
+    {
+        NetworkSession host;
+        ASSERT_TRUE(host.HostSteamLobby(client, "HostRoom", 4u, SteamLobbyVisibility::FriendsOnly, 7u));
+        ASSERT_NE(host.SteamLobby(), nullptr);
+        EXPECT_TRUE(host.IsRunning());
+        EXPECT_TRUE(host.SteamLobby()->IsInLobby());
+        host.Stop();
+        EXPECT_EQ(host.SteamLobby(), nullptr);
+    }
+
+    {
+        NetworkSession joiner;
+        ASSERT_TRUE(joiner.JoinSteamLobby(client, 9123ull));
+        ASSERT_NE(joiner.SteamLobby(), nullptr);
+        EXPECT_TRUE(joiner.SteamLobby()->IsInLobby());
+        EXPECT_TRUE(joiner.IsRunning());
+        joiner.Stop();
+        EXPECT_EQ(joiner.SteamLobby(), nullptr);
+    }
+
+    client.Shutdown();
+    g_MockSteam = nullptr;
+}
+
+TEST(SteamTransportTest, ConnectionStatusCallbackUsesGameNetworkingSocketsAbi)
+{
+    MockSteamState mock{};
+    g_MockSteam = &mock;
+    const SteamApiTable table = MakeMockSteamTable();
+
+    SteamClient client;
+    ASSERT_TRUE(client.InitializeWithTableForTesting(table, 480u));
+
+    auto transport = CreateSteamTransport(client, true);
+    ASSERT_TRUE(transport->Listen(7u));
+
+    // Official Valve GameNetworkingSockets SteamNetConnectionStatusChangedCallback_t layout.
+    constexpr size_t kInfoOffset =
+#ifdef _WIN32
+        8u;
+    constexpr size_t kPayloadSize = 712u;
+#else
+        4u;
+    constexpr size_t kPayloadSize = 704u;
+#endif
+    std::vector<uint8_t> payload(kPayloadSize, 0u);
+    const SteamNetConnection conn = 777u;
+    const int32 stateConnecting = 1;
+    std::memcpy(payload.data(), &conn, sizeof(conn));
+    std::memcpy(payload.data() + kInfoOffset + 176u, &stateConnecting, sizeof(stateConnecting));
+    mock.PendingCallbacks.emplace_back(1221, std::move(payload));
+    client.PumpCallbacks();
+
+    NetEvent ev;
+    ASSERT_TRUE(transport->Poll(ev));
+    EXPECT_EQ(NetEventType::Connected, ev.Type);
+
+    client.Shutdown();
+    g_MockSteam = nullptr;
+}
+
+TEST(SteamClientTest, UnregisterAndReentrancyDuringPumpCallbacksAreSafe)
+{
+    MockSteamState mock{};
+    g_MockSteam = &mock;
+    const SteamApiTable table = MakeMockSteamTable();
+
+    SteamClient client;
+    ASSERT_TRUE(client.InitializeWithTableForTesting(table, 480u));
+
+    int destroyedHits = 0;
+    {
+        SteamLobbyManager tempLobby(client);
+        tempLobby.SetOnJoinRequested([&](uint64, uint64) { ++destroyedHits; });
+    }
+    {
+        auto tempTransport = CreateSteamTransport(client, true);
+        ASSERT_TRUE(tempTransport->Listen(9u));
+    }
+
+    // Pumping after owners are destroyed must not touch freed listeners.
+    SteamGameLobbyJoinRequestedPayload joinReq{42ull, 76561198000000999ull};
+    std::vector<uint8_t> joinBytes(sizeof(joinReq));
+    std::memcpy(joinBytes.data(), &joinReq, sizeof(joinReq));
+    mock.PendingCallbacks.emplace_back(kSteamCallbackGameLobbyJoinRequested, std::move(joinBytes));
+    mock.PendingCallbacks.emplace_back(1221, std::vector<uint8_t>(712u, 0u));
+    client.PumpCallbacks();
+    EXPECT_EQ(0, destroyedHits);
+
+    // Unregistering another listener from inside a callback prevents it from running.
+    int secondHits = 0;
+    uint64 secondId = 0ull;
+    const uint64 firstId = client.RegisterCallbackListener(888, [&](const SteamCallbackEvent&) {
+        client.UnregisterCallbackListener(secondId);
+    });
+    secondId = client.RegisterCallbackListener(888, [&](const SteamCallbackEvent&) {
+        ++secondHits;
+    });
+    EXPECT_NE(firstId, 0ull);
+    EXPECT_NE(secondId, 0ull);
+    mock.PendingCallbacks.emplace_back(888, std::vector<uint8_t>{1u});
+    client.PumpCallbacks();
+    EXPECT_EQ(0, secondHits);
+
+    client.UnregisterCallbackListener(firstId);
+    client.Shutdown();
+    g_MockSteam = nullptr;
+}

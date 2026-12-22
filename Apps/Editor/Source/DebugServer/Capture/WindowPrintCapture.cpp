@@ -128,9 +128,14 @@ bool CaptureWindowClientAreaRGBA8(Platform::Window* window,
     return ok;
 }
 
+bool HasHostedNativeSubviews(Platform::Window* /*window*/)
+{
+    return false;
+}
+
 } // namespace GameEngine
 
-#else // !_WIN32
+#elif !defined(__APPLE__) // Linux / other non-Apple, non-Windows platforms
 
 namespace GameEngine
 {
@@ -147,6 +152,11 @@ bool CaptureWindowClientAreaRGBA8(Platform::Window* /*window*/,
     outRgba8.clear();
     outWidth = 0;
     outHeight = 0;
+    return false;
+}
+
+bool HasHostedNativeSubviews(Platform::Window* /*window*/)
+{
     return false;
 }
 

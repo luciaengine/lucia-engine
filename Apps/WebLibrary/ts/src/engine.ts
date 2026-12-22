@@ -2,14 +2,25 @@
 // call contract, the release check, the default world, the frame loop with the hidden-tab
 // rule, resize tracking and disposal.
 
-import type { Engine as EngineApi, EngineOptions, EngineStatic, ThreadsOption } from '../opengine.js';
+import type {
+    Engine as EngineApi,
+    EngineOptions,
+    EngineStatic,
+    HdrOutputModeOption,
+    HdrOutputStatus,
+    QualityTier,
+    QualityTierState,
+    ResolvedQualityTier,
+    ThreadsOption,
+} from '../opengine.js';
 import type { Abi, CoreBindingModule, CoreBuild } from './abi.js';
 import { Bridge } from './bridge.js';
 import { kCoreWasmBytes, kPackageVersion, kReflectionFingerprint } from './build-stamp.js';
 import { bindComponentTokens, Camera, Light, SkyEnvironment } from './components.js';
 import { OpenEngineError } from './errors.js';
-import { browserHost, type Host } from './host.js';
+import { browserHost, type Host, type WebGpuProbeResult } from './host.js';
 import { downloadTracker, type TrackDownload } from './progress.js';
+import { QualityTierController } from './quality.js';
 import { checkRelease } from './reflection.js';
 import { SceneImpl, type SceneHost } from './scene.js';
 import { SkyViewImpl } from './sky-view.js';
@@ -67,13 +78,65 @@ export class EngineImpl implements EngineApi, SceneHost {
     private m_PendingPoll: { kind: 'raf' | 'timer'; handle: number } | null = null;
     private readonly m_Unsubscribe: Array<() => void> = [];
     private readonly m_MaxDrawingBufferPixels: number;
+    private readonly m_HasExplicitMaxPixels: boolean;
+    private readonly m_QualityController: QualityTierController | null;
+    private readonly m_SoftwareAdapter: boolean;
+    readonly quality: QualityTierState;
+    readonly hdr: HdrOutputStatus;
 
-    constructor(bridge: Bridge, host: Host, canvas: HTMLCanvasElement, maxDrawingBufferPixels?: number) {
+    constructor(
+        bridge: Bridge,
+        host: Host,
+        canvas: HTMLCanvasElement,
+        maxDrawingBufferPixels?: number,
+        options?: { quality?: QualityTier; hdr?: HdrOutputModeOption; probe?: WebGpuProbeResult },
+    ) {
         this.bridge = bridge;
         this.m_Host = host;
         this.m_Canvas = canvas;
+        this.m_HasExplicitMaxPixels = maxDrawingBufferPixels !== undefined;
         this.m_MaxDrawingBufferPixels =
             maxDrawingBufferPixels ?? (host.isMobile() ? kMobileDrawingBufferPixels : Number.POSITIVE_INFINITY);
+        this.m_SoftwareAdapter = options?.probe?.softwareAdapter === true;
+        this.m_QualityController = options?.quality
+            ? new QualityTierController(options.quality, {
+                isMobile: host.isMobile(),
+                softwareAdapter: this.m_SoftwareAdapter,
+            })
+            : null;
+        const self = this;
+        this.quality = {
+            get mode(): QualityTier {
+                return self.m_QualityController?.mode ?? 'high';
+            },
+            get active(): ResolvedQualityTier {
+                return self.m_QualityController?.active ?? (host.isMobile() ? 'low' : 'high');
+            },
+            setTier(tier: QualityTier): ResolvedQualityTier {
+                if (!self.m_QualityController) {
+                    return tier === 'auto' ? (host.isMobile() ? 'low' : 'high') : tier;
+                }
+                const next = self.m_QualityController.setTier(tier, {
+                    isMobile: host.isMobile(),
+                    softwareAdapter: self.m_SoftwareAdapter,
+                });
+                self.applyQualityTier();
+                return next;
+            },
+        };
+        const requestedHdr = options?.hdr ?? 'off';
+        const hdrAvailable = options?.probe?.hdrDisplay === true;
+        const hdrActive = requestedHdr === 'available' && hdrAvailable;
+        this.hdr = Object.freeze({
+            requested: requestedHdr,
+            available: hdrAvailable,
+            active: hdrActive,
+            reason: requestedHdr === 'off'
+                ? 'HDR display output is off by default.'
+                : hdrAvailable
+                    ? 'The browser reports a high dynamic range display.'
+                    : 'The browser reports a standard dynamic range display.',
+        });
         this.scene = new SceneImpl(this);
     }
 
@@ -130,11 +193,27 @@ export class EngineImpl implements EngineApi, SceneHost {
     resize(): void {
         const width = this.m_Canvas.clientWidth;
         const height = this.m_Canvas.clientHeight;
-        const devicePixelRatio = this.m_Host.devicePixelRatio();
-        const fitting = Math.sqrt(this.m_MaxDrawingBufferPixels / Math.max(1, width * height));
+        const preset = this.m_QualityController?.preset;
+        const devicePixelRatio = preset
+            ? Math.min(this.m_Host.devicePixelRatio(), preset.maxDpr)
+            : this.m_Host.devicePixelRatio();
+        const pixelCap = this.m_HasExplicitMaxPixels || !preset
+            ? this.m_MaxDrawingBufferPixels
+            : preset.maxPixels;
+        const fitting = Math.sqrt(pixelCap / Math.max(1, width * height));
         const ratio = Math.min(devicePixelRatio, fitting);
         const code = this.bridge.abi.ge_resize(width, height, ratio);
         this.bridge.check(code, 'engine.resize');
+    }
+
+    private applyQualityTier(): void {
+        if (!this.m_QualityController) return;
+        this.resize();
+        try {
+            this.scene.camera.set(Camera, { renderScale: this.m_QualityController.preset.renderScale });
+        } catch {
+            // Camera may not be created or may have been disposed during teardown.
+        }
     }
 
     async dispose(): Promise<void> {
@@ -174,7 +253,12 @@ export class EngineImpl implements EngineApi, SceneHost {
         if (!this.m_Running) return;
         this.m_PendingFrame = this.scheduleCallback((t) => this.frame(t));
         const dt = this.m_LastFrameMs === null ? 0 : (timeMs - this.m_LastFrameMs) / 1000;
+        const frameMs = this.m_LastFrameMs === null ? 0 : (timeMs - this.m_LastFrameMs);
         this.m_LastFrameMs = timeMs;
+        if (this.m_QualityController && frameMs > 0) {
+            const stepped = this.m_QualityController.recordFrameMs(frameMs);
+            if (stepped !== null) this.applyQualityTier();
+        }
         for (const callback of [...this.m_FrameCallbacks]) {
             try {
                 callback(dt);
@@ -246,7 +330,14 @@ function checkCanvasShown(canvas: HTMLCanvasElement): void {
 /** Engine.create with its browser services, loader and release stamp supplied. */
 export async function createEngine(options: EngineOptions, host: Host, loadCore: CoreLoader, stamp: ReleaseStamp): Promise<EngineImpl> {
     checkDrawingBufferCap(options.maxDrawingBufferPixels);
-    if (!host.hasWebGPU()) {
+    let probe: WebGpuProbeResult | undefined;
+    if (host.probeWebGPU) {
+        probe = await host.probeWebGPU();
+        if (!probe.supported) {
+            const message = `${probe.reason ?? 'This browser has no WebGPU.'} ${probe.fix ?? 'Use a current Chrome or Edge, or Safari or Firefox with WebGPU enabled.'}`.trim();
+            throw new OpenEngineError('NoWebGPU', message);
+        }
+    } else if (!host.hasWebGPU()) {
         throw new OpenEngineError('NoWebGPU', 'This browser has no WebGPU. Use a current Chrome or Edge, or Safari or Firefox with WebGPU enabled.');
     }
     const { build, reason } = selectBuild(options.threads ?? 'auto', host.crossOriginIsolated());
@@ -259,7 +350,11 @@ export async function createEngine(options: EngineOptions, host: Host, loadCore:
     const json = bridge.loadReflection();
     checkRelease(json, bridge.reflection.engineVersion, stamp);
     bindComponentTokens(bridge.reflection);
-    const engine = new EngineImpl(bridge, host, options.canvas, options.maxDrawingBufferPixels);
+    const engine = new EngineImpl(bridge, host, options.canvas, options.maxDrawingBufferPixels, {
+        quality: options.quality,
+        hdr: options.hdr,
+        probe,
+    });
     try {
         engine.createDefaultWorld();
         engine.attach();

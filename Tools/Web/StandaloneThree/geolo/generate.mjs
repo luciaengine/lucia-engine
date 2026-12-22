@@ -107,7 +107,25 @@ function projectPatch(patch) {
     if (Math.abs(basis.determinant()) < 1e-12) throw Error('Moss patch has a singular transform');
     const current = mirror(new Vector3(...patch.position));
     const target = project(current, q.from, q.to).point;
-    if (!patch.model) return { position: mirror(target).toArray(), model: null };
+    if (!patch.model) {
+        if (!Array.isArray(patch.tufts)) return { position: mirror(target).toArray(), model: null };
+        const tufts = patch.tufts.map((tuft) => {
+            const point = mirror(new Vector3(...tuft.position).applyMatrix3(basis)).add(current);
+            const mapped = project(point, q.from, q.to);
+            const outBasis = new Array(9);
+            const orientation = new Matrix3().fromArray(tuft.basis);
+            for (let j = 0; j < 3; ++j) {
+                const axis = new Vector3().fromArray(orientation.elements, 3 * j).applyMatrix3(basis);
+                mirror(mirror(axis).applyQuaternion(mapped.rotation)).applyMatrix3(inverse).toArray(outBasis, 3 * j);
+            }
+            return {
+                ...tuft,
+                position: mirror(mapped.point.sub(target)).applyMatrix3(inverse).toArray(),
+                basis: outBasis,
+            };
+        });
+        return { position: mirror(target).toArray(), model: null, tufts };
+    }
     const edited = readModel(patch.model);
     let bind = edited.doc.asset.extras?.geoloBind;
     if (bind) {

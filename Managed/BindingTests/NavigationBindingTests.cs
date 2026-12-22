@@ -109,6 +109,24 @@ namespace GameEngine.ManagedBindingTests
             AgentStatus strayStatus = stray.Navigation.GetStatus();
             Assert.That(strayStatus.State, Is.EqualTo(AgentState.Waiting));
             Assert.That(strayStatus.Reason, Is.EqualTo(StatusReason.NoSurface));
+
+            // Standalone spatial queries on the baked navigation grid.
+            var surfaceEntity = Entity.FromBits(surface);
+            Assert.That(surfaceEntity.Navigation.IsPointNavigable(new WorldPosition { X = 2.5, Y = 0.0, Z = 2.5 }, 0.5f), Is.True);
+            Assert.That(surfaceEntity.Navigation.SamplePosition(new WorldPosition { X = 2.5, Y = 0.5, Z = 2.5 }, out WorldPosition sampled, 5.0f), Is.True);
+            Assert.That(sampled.X, Is.EqualTo(2.5).Within(2.0));
+
+            Span<NavPathPoint> path = stackalloc NavPathPoint[64];
+            int count = surfaceEntity.Navigation.FindPath(
+                new WorldPosition { X = 1.5, Y = 0.0, Z = 1.5 },
+                new WorldPosition { X = 14.5, Y = 0.0, Z = 14.5 },
+                path,
+                0.5f);
+            Assert.That(count, Is.GreaterThan(0));
+            Assert.That(surfaceEntity.Navigation.Raycast(
+                new WorldPosition { X = 1.5, Y = 0.0, Z = 1.5 },
+                new WorldPosition { X = 5.5, Y = 0.0, Z = 1.5 },
+                out WorldPosition _), Is.False);
         }
     }
 }

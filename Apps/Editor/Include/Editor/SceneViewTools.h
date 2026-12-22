@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 namespace GameEngine
 {
 class UIElement;
@@ -14,6 +16,7 @@ class ISceneViewTools
 public:
     virtual ~ISceneViewTools() = default;
     virtual int SceneToolPriority() const { return 0; }
+    virtual std::string_view SceneWorkspaceName() const { return {}; }
     virtual UIElement* SceneBottomToolbar() = 0;
     /// A SceneViewHoverPill named SceneExtensionPill shows its text at the bottom center of its parent.
     virtual UIElement* SceneViewportOverlay() { return nullptr; }

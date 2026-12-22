@@ -63,6 +63,11 @@ bool AnimationPlayer::Queue(const std::string& animationName)
 
 void AnimationPlayer::Seek(float32 timeSeconds)
 {
+    if (!std::isfinite(timeSeconds))
+    {
+        m_MotionHistoryReset = true;
+        return;
+    }
     const float32 time = std::max(0.0f, timeSeconds);
     m_Current.TimeSeconds = m_Current.HasSection
         ? std::clamp(time, m_Current.SectionStartSeconds, m_Current.SectionEndSeconds)
@@ -84,6 +89,7 @@ void AnimationPlayer::Stop()
 {
     m_Playing = false;
     m_Paused = false;
+    m_MotionHistoryReset = false;
     m_QueuedName.clear();
     m_Current = {};
     m_Previous = {};
@@ -91,13 +97,59 @@ void AnimationPlayer::Stop()
     m_BlendDurationSeconds = 0.0f;
 }
 
-void AnimationPlayer::Update(float32 deltaSeconds, float32 currentDurationSeconds)
+bool AnimationPlayer::ConsumeMotionHistoryReset()
 {
-    if (!m_Playing || m_Paused)
-        return;
+    const bool reset = m_MotionHistoryReset;
+    m_MotionHistoryReset = false;
+    return reset;
+}
 
-    const float32 dt = std::max(0.0f, deltaSeconds);
-    m_Current.TimeSeconds += dt * m_Current.Speed;
+AnimationUpdateReport AnimationPlayer::Update(float32 deltaSeconds, float32 currentDurationSeconds)
+{
+    AnimationUpdateReport report{};
+    if (!m_Playing || m_Paused)
+        return report;
+
+    if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0f)
+    {
+        report.Status = AnimationUpdateStatus::InvalidTime;
+        report.AffectedCount = 1;
+        return report;
+    }
+
+    if (!std::isfinite(currentDurationSeconds) || currentDurationSeconds < 0.0f)
+    {
+        report.Status = AnimationUpdateStatus::InvalidDuration;
+        report.AffectedCount = 1;
+        return report;
+    }
+
+    if (!std::isfinite(m_Current.Speed) || !std::isfinite(m_Current.TimeSeconds))
+    {
+        m_Current.TimeSeconds = m_Current.HasSection && std::isfinite(m_Current.SectionStartSeconds)
+            ? std::max(0.0f, m_Current.SectionStartSeconds)
+            : 0.0f;
+        if (!std::isfinite(m_Current.Speed))
+            m_Current.Speed = 1.0f;
+        m_MotionHistoryReset = true;
+        report.Status = AnimationUpdateStatus::InvalidPose;
+        report.AffectedCount = 1;
+        report.MotionHistoryReset = true;
+        return report;
+    }
+
+    const float32 dt = deltaSeconds;
+    const float32 nextTime = m_Current.TimeSeconds + dt * m_Current.Speed;
+    if (!std::isfinite(nextTime))
+    {
+        m_MotionHistoryReset = true;
+        report.Status = AnimationUpdateStatus::InvalidPose;
+        report.AffectedCount = 1;
+        report.MotionHistoryReset = true;
+        return report;
+    }
+
+    m_Current.TimeSeconds = nextTime;
     if (IsBlending())
         m_BlendElapsedSeconds = std::min(m_BlendDurationSeconds, m_BlendElapsedSeconds + dt);
 
@@ -105,10 +157,10 @@ void AnimationPlayer::Update(float32 deltaSeconds, float32 currentDurationSecond
     const float32 end = m_Current.HasSection ? m_Current.SectionEndSeconds : currentDurationSeconds;
     const float32 duration = std::max(0.0f, end - start);
     if (!m_Current.HasSection && duration <= 0.0f)
-        return;
+        return report;
 
     if (m_Current.TimeSeconds < end)
-        return;
+        return report;
 
     if (!m_QueuedName.empty())
     {
@@ -120,7 +172,7 @@ void AnimationPlayer::Update(float32 deltaSeconds, float32 currentDurationSecond
             m_Current.TimeSeconds = end;
             const float32 blendSeconds = next.DefaultBlendSeconds;
             Start(std::move(next), blendSeconds);
-            return;
+            return report;
         }
     }
 
@@ -134,6 +186,7 @@ void AnimationPlayer::Update(float32 deltaSeconds, float32 currentDurationSecond
         m_BlendElapsedSeconds = m_BlendDurationSeconds;
         m_Playing = false;
     }
+    return report;
 }
 
 float32 AnimationPlayer::GetBlendWeight() const

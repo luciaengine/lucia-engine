@@ -5,6 +5,7 @@
 #include "Editor/Entities/EditorECSHelpers.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
 #include <algorithm>
 
 namespace GameEngine
@@ -22,15 +23,34 @@ void RegisterRainSettingsEffectInspector()
         const auto e = ctx.Entity;
         auto* n = ctx.ChangeNotifications;
         auto* undo = ctx.Undo;
+        AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Rain", rain->RainIntensity, w, e, n, undo,
+            "Change Rain",
+            [](Rain& u, float v) { u.RainIntensity = Math::Clamp01(v); },
+            0.0f, "Intensity of falling rain streaks, drips, and splashes in the scene (independent of camera lens droplets).", {}, 0.0f, 1.0f);
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Lens Rain", rain->LensRainIntensity, w, e, n, undo,
             "Change Lens Rain",
             [](Rain& u, float v) { u.LensRainIntensity = Math::Clamp01(v); },
-            0.0f, "Coverage of rain droplets on the camera lens.", {}, 0.0f, 1.0f);
+            0.0f, "Coverage of rain droplets on the camera lens (independent of falling scene rain).", {}, 0.0f, 1.0f);
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Water Drop Size", rain->WaterDropSize, w, e, n, undo,
             "Change Water Drop Size",
             [](Rain& u, float v) { u.WaterDropSize = std::clamp(v, 0.25f, 2.0f); },
             1.0f, "Shared size multiplier for rain, splashes and water beads. Each material can add its own size offset.",
             {}, 0.25f, 2.0f);
+        AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Surface Drop Size", rain->SurfaceDropSize, w, e, n, undo,
+            "Change Surface Drop Size",
+            [](Rain& u, float v) { u.SurfaceDropSize = std::clamp(v, 0.25f, 6.0f); },
+            1.0f, "Size multiplier for water droplets beading on exposed wet surfaces.", {}, 0.25f, 6.0f);
+        AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Surface Drop Sharpness", rain->SurfaceDropSharpness, w, e, n, undo,
+            "Change Surface Drop Sharpness",
+            [](Rain& u, float v) { u.SurfaceDropSharpness = Math::Clamp01(v); },
+            0.6f, "Edge crispness and optical contrast of water droplets beading on wet surfaces.", {}, 0.0f, 1.0f);
+        AddToggleRow(ctx.Parent, "Scale with Camera Lens", rain->LensRainScaleWithCamera,
+            [w, e, n, undo](bool value)
+            {
+                CommitComponentWithUndo<Rain>(w, e, n, undo, "Change Rain Scale with Camera Lens",
+                    [value](Rain& u) { u.LensRainScaleWithCamera = value; });
+            },
+            "Scale lens raindrop size relative to the camera's focal length and film/sensor height. Turn off to ignore camera optics.");
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Falling Rain Size Offset", rain->FallingRainSizeOffset, w, e, n, undo,
             "Change Falling Rain Size Offset",
             [](Rain& u, float v) { u.FallingRainSizeOffset = std::clamp(v, -1.75f, 1.75f); },

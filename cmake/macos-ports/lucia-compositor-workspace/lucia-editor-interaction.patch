@@ -1,6 +1,24 @@
+--- a/Compositor/ContentView.swift
++++ b/Compositor/ContentView.swift
+@@ -166,6 +166,7 @@ struct ContentView: View {
+             }
+         }
+         .onAppear { applicationDelegate?.showEditor = { openWindow(id: "editor") } }
++        #if !LUCIA_HOSTED
+         // Canvas Only (F): the canvas runs up under where the title bar was, so no gray strip is left across the top.
+         // The toolbar itself is hidden and shown by the window (see `toggleCanvasOnly`), which lays its buttons out
+         // again properly; hidden here instead, it came back with the tabs over the window buttons.
+@@ -219,6 +220,7 @@ struct ContentView: View {
+             }
+             .sharedBackgroundVisibility(.hidden)
+         }
++        #endif
+     }
+ 
+     var body: some View {
 --- a/Compositor/Rendering/EditorCanvas.swift
 +++ b/Compositor/Rendering/EditorCanvas.swift
-@@ -2386,7 +2386,14 @@
+@@ -2485,7 +2485,14 @@ final class CanvasView: NSView {
      override func scrollWheel(with event: NSEvent) {
          guard transformDrag == nil, cropDrag == nil, !guideDragging, session.brushStroke == nil, session.warpStroke == nil else { return }
          guard session.document != nil else { return }
@@ -16,7 +34,7 @@
              session.zoom(to: session.viewport.zoom * Self.wheelZoomFactor(deltaY: event.scrollingDeltaY,
                                                                           inverted: event.isDirectionInvertedFromDevice),
                           anchor: convert(event.locationInWindow, from: nil))
-@@ -2397,7 +2404,7 @@
+@@ -2496,7 +2503,7 @@ final class CanvasView: NSView {
              redrawRulers()
          }
      }
@@ -25,21 +43,3 @@
      /// Photoshop and every other editor, whichever way macOS's natural scrolling is set. That setting flips the deltas,
      /// so they're turned back to the way the wheel or fingers actually moved; read as they came, the zoom went backwards
      /// for anyone with natural scrolling off.
---- a/Compositor/ContentView.swift
-+++ b/Compositor/ContentView.swift
-@@ -201,6 +201,7 @@
-         }
-         .onAppear { applicationDelegate?.showEditor = { openWindow(id: "editor") } }
-         .preferredColorScheme(.dark)
-+        #if !LUCIA_HOSTED
-         // Canvas Only (F): the canvas runs up under where the title bar was, so no gray strip is left across the top.
-         // The toolbar itself is hidden and shown by the window (see `toggleCanvasOnly`), which lays its buttons out
-         // again properly; hidden here instead, it came back with the tabs over the window buttons.
-@@ -249,6 +250,7 @@
-                 .padding(.horizontal, 4)
-             }
-         }
-+        #endif
-     }
- 
-     var body: some View {

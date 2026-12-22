@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a crash, regression, rendering artifact, or unexpected behavior in Lucia Engine.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the defect clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps needed to trigger the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual behavior
+      description: Describe what you expected to happen and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform and architecture
+      options:
+        - Windows x64
+        - macOS Apple Silicon (arm64)
+        - macOS Intel (x64)
+        - Linux x64
+        - Steam Deck / SteamOS
+        - Web / WebGPU
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Build type and commit SHA or weekly tag
+      description: For example, `DebugFast @ b6c275c27` or `weekly-2026.12.22`.
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver version
+      description: Optional. Required for rendering or device-loss reports.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, crash output, or screenshots
+      description: Paste relevant log lines, stack traces, or attach screenshots. Do not attach private or restricted console material.

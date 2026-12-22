@@ -165,6 +165,10 @@ class NetworkSession
     const SteamLobbyManager* SteamLobby() const { return m_SteamLobby.get(); }
 
   private:
+    bool ConnectInternal(const NetworkSessionConfig& config, SteamClient* steamClient,
+                         bool keepSteamLobby);
+    void StopInternal(const char* reason, bool keepSteamLobby);
+
     struct PeerState
     {
         ConnectionId Connection = kInvalidConnectionId;

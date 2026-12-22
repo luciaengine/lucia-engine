@@ -191,6 +191,9 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/WorldDistanceField.cpp
 	Source/Engine/Rendering/GroundFogSimulation.cpp
 	Source/Engine/Rendering/WeatherContactField.cpp
+	Source/Engine/Rendering/RaindropFxSimulator.cpp
+	Source/Engine/Weather/RainRunoffSimulator.cpp
+	Source/Engine/Rendering/RainWindowFieldFeature.cpp
 	Source/Engine/Rendering/TexturePaintService.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
 	Source/Engine/Rendering/RetargetFullPass.cpp
@@ -332,6 +335,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
     Include/Components/Rendering/PostProcessEffects/LocalExposureEffect.h
+    Include/Components/Rendering/PostProcessEffects/NeuralLookEffect.h
     Include/Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h
     Include/Components/Rendering/PostProcessEffects/PathTracingEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
@@ -679,12 +683,14 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/PathTracingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LensDistortionNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/CameraRainNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LocalExposureNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/NeuralLookNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.cpp
@@ -1182,6 +1188,8 @@ target_sources(Engine PRIVATE
     Source/Engine/Rendering/Camera.cpp
     Source/Engine/Rendering/CameraAspectRatio.cpp
     Source/Engine/Rendering/GameCameraScriptApi.cpp
+    Source/Engine/Localization/LocalizationScriptApi.cpp
+    Source/Engine/Assets/AssetsScriptApi.cpp
 )
 
 if(GE_MOBILE)
@@ -2853,6 +2861,8 @@ endif()
                 Tests/HeightFogRenderingTests.cpp
                 Tests/BloomExposureUnitsContractTests.cpp
                 Tests/PreExposureSourceContractTests.cpp
+                Tests/RaindropFxSimulatorTests.cpp
+                Tests/RainRunoffSimulatorTests.cpp
                 Tests/PreExposureReaderTests.cpp
                 Tests/HzbScreenTraceTests.cpp
                 Tests/VolumetricCloudsWorldCouplingTests.cpp

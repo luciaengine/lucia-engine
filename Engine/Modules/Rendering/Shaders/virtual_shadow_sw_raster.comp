@@ -180,6 +180,8 @@ void main()
         vec2 triMax = max(v0.xy, max(v1.xy, v2.xy));
         if (max(triMax.x - triMin.x, triMax.y - triMin.y) > maxSpanTexels)
             continue;
+        if (triMax.x < 0.0 || triMax.y < 0.0 || triMin.x >= float(pageTexels) || triMin.y >= float(pageTexels))
+            continue;
 
         int x0 = clamp(int(floor(triMin.x)), 0, int(pageTexels) - 1);
         int y0 = clamp(int(floor(triMin.y)), 0, int(pageTexels) - 1);

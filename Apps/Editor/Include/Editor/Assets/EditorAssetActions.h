@@ -12,6 +12,9 @@ class UIElement;
 namespace GameEngine::Editor
 {
 
+/// Let the stylesheet choose background-size when a thumbnail arrives.
+inline constexpr const char* kThumbnailCssSizeClass = "thumbnail-css-size";
+
 /// The class ShowThumbnail gives an element while its picture is not ready (a material or model
 /// whose thumbnail is still rendering, an image being downscaled): the surface styles it as
 /// loading. Removed when the picture is shown.

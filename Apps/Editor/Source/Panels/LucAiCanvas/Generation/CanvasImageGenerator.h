@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Editor/Registries/EditorModelGeneratorRegistry.h"
+
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -26,6 +28,7 @@ struct GenerationResult
     std::filesystem::path File;
     std::string Error;
     PendingVideo Pending{};
+    Editor::PendingModelGeneration PendingModel{};
 };
 
 /// Resolve a project-relative asset path, including any symlinks.
@@ -63,4 +66,13 @@ GenerationResult UpscaleCanvasMedia(const GenerationTask& task, const std::files
 GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                           const std::atomic<bool>& cancel);
 GenerationResult SaveCanvasVideo(std::string_view bytes, const std::filesystem::path& projectRoot);
+
+std::string ModelBackendDisplayName();
+/// Empty when a 3D model generator provider is registered and available.
+std::string ModelBackendConfigurationError();
+GenerationResult GenerateCanvasModel(const GenerationTask& task, const std::filesystem::path& projectRoot,
+                                     const std::atomic<bool>& cancel);
+GenerationResult CheckCanvasModel(Editor::PendingModelGeneration pending, const std::filesystem::path& projectRoot,
+                                  const std::atomic<bool>& cancel);
+void RegisterImportedCanvasModel(const std::filesystem::path& absolutePath);
 } // namespace GameEngine::Editor::LucAi

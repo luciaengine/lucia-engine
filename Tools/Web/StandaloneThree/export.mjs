@@ -81,6 +81,7 @@ async function exportGame(args) {
     const { build } = require('esbuild');
     const joltModule = scene.simulation?.physics && require.resolve('jolt-physics/wasm-compat');
     const threeLicense = await readFile(join(packageDir, 'node_modules/three/LICENSE'), 'utf8');
+    let usesAllWeather = false;
     const bundled = await build({
         entryPoints: [fileURLToPath(new URL('./browser.mjs', import.meta.url))],
         nodePaths: [join(packageDir, 'node_modules')],
@@ -94,6 +95,15 @@ async function exportGame(args) {
                     path: path === 'three' ? join(packageDir, 'node_modules/three/build/three.module.js') : require.resolve(path),
                 }));
                 context.onResolve({ filter: /^lucia:game$/ }, () => ({ path: entry }));
+                context.onResolve({ filter: /^lucia:allweather$/ }, () => {
+                    usesAllWeather = true;
+                    return { path: fileURLToPath(new URL('../../../Packages/allweather/web/index.mjs', import.meta.url)) };
+                });
+                context.onResolve({ filter: /^allweatherjs\/(precipitation|precipitation-core|runoff|rain-skin)$/ }, ({ path }) => {
+                    usesAllWeather = true;
+                    const mod = path.slice('allweatherjs/'.length);
+                    return { path: fileURLToPath(new URL('../../../Packages/allweather/upstream/' + mod + '.js', import.meta.url)) };
+                });
                 context.onResolve({ filter: /^lucia:session$/ }, () => ({
                     path: fileURLToPath(new URL('./session.mjs', import.meta.url)),
                 }));
@@ -135,6 +145,11 @@ async function exportGame(args) {
         await writeFile(join(stage, 'game.js'), bundled.outputFiles[0].contents);
         await writeFile(join(stage, 'THREE-LICENSE.txt'), threeLicense);
         const files = ['game.js', 'THREE-LICENSE.txt', 'index.html'];
+        if (usesAllWeather) {
+            const awLicense = await readFile(new URL('../../../Packages/allweather/Licenses/LICENSE.txt', import.meta.url), 'utf8');
+            await writeFile(join(stage, 'ALLWEATHERJS-LICENSE.txt'), awLicense);
+            files.push('ALLWEATHERJS-LICENSE.txt');
+        }
         for (const [kind, name] of [['physics', 'JOLT-LICENSE.txt'], ['navigation', 'RECAST-LICENSE.txt']]) {
             if (!scene.simulation?.[kind]) continue;
             const license = await readFile(new URL('./' + name, import.meta.url), 'utf8');

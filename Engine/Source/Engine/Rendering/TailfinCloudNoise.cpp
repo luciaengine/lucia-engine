@@ -399,13 +399,13 @@ std::vector<uint8_t> BuildDetailNoiseBytes()
                 const float warped = TrilinearSample3D(
                     billows,
                     N,
-                    1.0f + (static_cast<float>(x) + 4.8f * curlX) * invN,
-                    1.0f + (static_cast<float>(y) + 4.8f * curlY) * invN,
-                    1.0f + (static_cast<float>(z) + 4.8f * curlZ) * invN);
+                    1.0f + (static_cast<float>(x) + 1.45f * curlX) * invN,
+                    1.0f + (static_cast<float>(y) + 1.45f * curlY) * invN,
+                    1.0f + (static_cast<float>(z) + 1.45f * curlZ) * invN);
                 data[base + 0u] = FloatToByte(warped);
-                data[base + 1u] = FloatToByte(0.5f + curlX * 1.65f);
-                data[base + 2u] = FloatToByte(0.5f + curlY * 1.65f);
-                data[base + 3u] = FloatToByte(0.5f + curlZ * 1.65f);
+                data[base + 1u] = FloatToByte(0.5f + curlX * 1.15f);
+                data[base + 2u] = FloatToByte(0.5f + curlY * 1.15f);
+                data[base + 3u] = FloatToByte(0.5f + curlZ * 1.15f);
             }
         }
     }

@@ -91,6 +91,8 @@ public:
     McpAnswer Call(std::string_view method, const nlohmann::json& params);
     /// The server's instructions, from the session's start.
     std::string Instructions() const;
+    /// The configured Tripo Studio MCP endpoint URL.
+    const std::string& ServerUrl() const { return m_System.ServerUrl; }
 
     /// Stops the connection when the package detaches: cancels a sign-in and drops the channel
     /// after its started jobs. Attach starts it again.

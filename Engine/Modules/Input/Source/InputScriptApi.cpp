@@ -180,4 +180,29 @@ void SetContextEnabled(InputSystem& input, StringId context, bool enabled)
     input.SetContextEnabled(context, enabled);
 }
 
+void SetGamepadRumble(InputSystem& input, float intensity, float durationSeconds)
+{
+    input.SetGamepadRumble(intensity, durationSeconds);
+}
+
+void StopGamepadRumble(InputSystem& input)
+{
+    input.StopGamepadRumble();
+}
+
+float GetGamepadRumbleIntensity(InputSystem& input)
+{
+    return input.GetGamepadRumbleIntensity();
+}
+
+std::int32_t GetTouchCount(InputSystem& input)
+{
+    return input.GetTouchCount();
+}
+
+bool TryGetTouch(InputSystem& input, std::int32_t index, TouchPoint& touch)
+{
+    return input.TryGetTouch(index, touch);
+}
+
 } // namespace GameEngine::Input::Script

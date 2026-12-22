@@ -23,12 +23,27 @@
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
+#include "GaussianSplatting/SplatCloud.h"
+#include "Types/StringUtils.h"
+#include "Types/Types.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <optional>
+#include <string>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#elif defined(__linux__)
+#include <fstream>
+#include <iterator>
+#elif defined(_WIN32)
+#include <intrin.h>
+#endif
 
 namespace GameEngine::Editor
 {
@@ -37,6 +52,62 @@ namespace
 
 constexpr std::uint64_t kHighPolyThresholdTriangles = 5000;
 constexpr std::size_t kMaxTopHeavyMeshes = 3;
+constexpr std::uint64_t kSkinnedBonePaletteMinBytes = 16384ull;
+
+const std::string& ReadHostCpuBrand()
+{
+    static const std::string cached = []() -> std::string {
+#if defined(__APPLE__)
+        std::size_t size = 0;
+        if (sysctlbyname("machdep.cpu.brand_string", nullptr, &size, nullptr, 0) == 0 && size > 0)
+        {
+            std::string value(size, '\0');
+            if (sysctlbyname("machdep.cpu.brand_string", value.data(), &size, nullptr, 0) == 0)
+            {
+                while (!value.empty() && value.back() == '\0')
+                    value.pop_back();
+                return value;
+            }
+        }
+#elif defined(__linux__)
+        std::ifstream cpuinfo("/proc/cpuinfo");
+        if (cpuinfo)
+        {
+            const std::string content((std::istreambuf_iterator<char>(cpuinfo)),
+                                      std::istreambuf_iterator<char>());
+            for (const std::string_view line : Split(content, '\n'))
+            {
+                if (line.starts_with("model name"))
+                {
+                    const std::size_t colon = line.find(':');
+                    if (colon != std::string_view::npos)
+                    {
+                        const std::string_view value = TrimWhitespaceView(line.substr(colon + 1));
+                        if (!value.empty())
+                            return std::string(value);
+                    }
+                }
+            }
+        }
+#elif defined(_WIN32)
+        int info[4] = {};
+        __cpuid(info, static_cast<int>(0x80000000u));
+        if (static_cast<unsigned int>(info[0]) >= 0x80000004u)
+        {
+            char brand[49]{};
+            __cpuid(info, static_cast<int>(0x80000002u));
+            std::memcpy(brand + 0, info, sizeof(info));
+            __cpuid(info, static_cast<int>(0x80000003u));
+            std::memcpy(brand + 16, info, sizeof(info));
+            __cpuid(info, static_cast<int>(0x80000004u));
+            std::memcpy(brand + 32, info, sizeof(info));
+            return std::string(brand);
+        }
+#endif
+        return {};
+    }();
+    return cached;
+}
 
 std::uint32_t ReadMetricUInt32(const Debug::DebugMetrics& metrics, std::string_view name)
 {
@@ -46,20 +117,29 @@ std::uint32_t ReadMetricUInt32(const Debug::DebugMetrics& metrics, std::string_v
     return static_cast<std::uint32_t>(value);
 }
 
-std::uint64_t ReadMetricUInt64(const Debug::DebugMetrics& metrics, std::string_view name)
-{
-    float value = 0.0f;
-    if (!metrics.GetLatest(name, value) || value <= 0.0f)
-        return 0;
-    return static_cast<std::uint64_t>(value);
-}
-
 float ReadMetricFloat(const Debug::DebugMetrics& metrics, std::string_view name)
 {
     float value = 0.0f;
     if (!metrics.GetLatest(name, value) || value < 0.0f)
         return 0.0f;
     return value;
+}
+
+std::uint64_t SumMeshGpuEntryBytes(const Rendering::MeshGPUEntry& entry)
+{
+    std::uint64_t total =
+        entry.coreSubAlloc.Size +
+        entry.tangentSubAlloc.Size +
+        entry.colorSubAlloc.Size +
+        entry.uv1SubAlloc.Size +
+        entry.jointsSubAlloc.Size +
+        entry.weightsSubAlloc.Size +
+        entry.joints1SubAlloc.Size +
+        entry.weights1SubAlloc.Size +
+        entry.indexSubAlloc.Size;
+    for (const auto& alloc : entry.extraUvSubAlloc)
+        total += alloc.Size;
+    return total;
 }
 
 std::string ResolveEntityDisplayName(const ECS::World& world, ECS::EntityHandle entity)
@@ -80,30 +160,28 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
     sample.Scope = scope;
 
     const auto& metrics = Debug::DebugMetrics::Get();
-    sample.DrawCalls = ReadMetricUInt32(metrics, "Render/DrawCalls");
-    sample.RenderPasses = ReadMetricUInt32(metrics, "Render/Passes");
-    sample.RenderBarriers = ReadMetricUInt32(metrics, "Render/Barriers");
-    sample.VramTotalBytes = ReadMetricUInt64(metrics, "Memory/VRAM");
-    sample.VramTextureBytes = ReadMetricUInt64(metrics, "Memory/VRAM/Textures");
-    sample.VramBufferBytes = ReadMetricUInt64(metrics, "Memory/VRAM/Buffers");
+    // Whole-Editor VRAM, Render/Passes, Render/Barriers, multi-view Render/DrawCalls,
+    // and raw Time/GpuMs include Editor UI, gizmos, previews, and duplicate viewports;
+    // compute scene-scoped values below and read filtered graph stats from host services.
     sample.PhysicsBodyCount = ReadMetricUInt32(metrics, "Physics/Bodies");
     sample.HostFrameMs = ReadMetricFloat(metrics, "Time/FrameMs");
     sample.HostRenderCpuMs = ReadMetricFloat(metrics, "Time/Render");
     sample.HostPhysicsMs = ReadMetricFloat(metrics, "Time/Physics");
-    if (scope == BudgetScope::WholeScene)
-    {
-        sample.LiveGpu.TotalGpuMs = ReadMetricFloat(metrics, "Time/GpuMs");
-        if (sample.LiveGpu.TotalGpuMs > 0.01f)
-            sample.LiveGpu.HasValidTimings = true;
-    }
+    sample.HostRelativeCpuThroughput = EstimateHostRelativeCpuThroughput(ReadHostCpuBrand());
 
     EngineCore& engine = EngineCore::GetInstance();
     if (!engine.IsInitialized())
+    {
+        sample.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(sample);
         return sample;
+    }
 
     ECS::World* world = engine.GetPrimaryWorld();
     if (!world)
+    {
+        sample.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(sample);
         return sample;
+    }
 
     sample.EntityCount = static_cast<std::uint32_t>(world->GetEntityCount());
 
@@ -138,10 +216,13 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
     const Rendering::MeshGPURegistry* meshRegistry =
         renderServices ? &renderServices->GetMeshGPURegistry() : nullptr;
 
+    std::uint64_t sceneMeshBufferBytes = 0;
+    std::uint64_t sceneTextureBytes = 0;
+    FastHashSet<std::uint32_t> countedMeshHandles;
     std::vector<HeavyMeshEntry> meshEntries;
 
     world->Query<ECS::Read<Components::MeshRenderer>>().Each(
-        [&sample, &meshEntries, meshRegistry, world, filterCamera, worldPaused, visibleLayers](
+        [&sample, &meshEntries, &sceneMeshBufferBytes, &countedMeshHandles, meshRegistry, world, filterCamera, worldPaused, visibleLayers](
             ECS::EntityHandle entity, const Components::MeshRenderer& meshRenderer) {
             if (worldPaused)
                 return;
@@ -159,6 +240,9 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
                 meshRegistry->Find(Rendering::MeshGPUHandle(meshRenderer.meshGpuHandleId));
             if (!gpuEntry)
                 return;
+
+            if (countedMeshHandles.insert(meshRenderer.meshGpuHandleId).second)
+                sceneMeshBufferBytes += SumMeshGpuEntryBytes(*gpuEntry);
 
             const std::uint32_t indexCount =
                 gpuEntry->lodIndexCount[0] > 0 ? gpuEntry->lodIndexCount[0] : gpuEntry->indexCount;
@@ -184,12 +268,40 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
     sample.TopHeavyMeshes = std::move(meshEntries);
 
     world->Query<ECS::Read<Components::SkinnedMeshRenderer>>().Each(
-        [&sample, worldPaused](ECS::EntityHandle, const Components::SkinnedMeshRenderer& skinnedMesh) {
+        [&sample, &sceneMeshBufferBytes, &countedMeshHandles, meshRegistry, world, worldPaused](
+            ECS::EntityHandle entity, const Components::SkinnedMeshRenderer& skinnedMesh) {
             if (worldPaused)
                 return;
             ++sample.SkinnedMeshCount;
             if (skinnedMesh.castShadows)
                 ++sample.ShadowCastingMeshCount;
+
+            const auto* meshRenderer = world->GetComponent<Components::MeshRenderer>(entity);
+            const std::uint32_t meshHandleId =
+                (meshRenderer && meshRenderer->meshGpuHandleId != 0)
+                    ? meshRenderer->meshGpuHandleId
+                    : skinnedMesh.meshId;
+            if (meshRegistry && meshHandleId != 0)
+            {
+                if (const Rendering::MeshGPUEntry* gpuEntry =
+                        meshRegistry->Find(Rendering::MeshGPUHandle(meshHandleId)))
+                {
+                    if (countedMeshHandles.insert(meshHandleId).second)
+                        sceneMeshBufferBytes += SumMeshGpuEntryBytes(*gpuEntry);
+                    sceneMeshBufferBytes +=
+                        gpuEntry->coreSubAlloc.Size +
+                        gpuEntry->tangentSubAlloc.Size +
+                        kSkinnedBonePaletteMinBytes;
+                    if (!meshRenderer)
+                    {
+                        const std::uint32_t indexCount =
+                            gpuEntry->lodIndexCount[0] > 0 ? gpuEntry->lodIndexCount[0] : gpuEntry->indexCount;
+                        sample.EstimatedSceneTriangles += static_cast<std::uint64_t>(indexCount / 3u);
+                    }
+                    return;
+                }
+            }
+            sceneMeshBufferBytes += kSkinnedBonePaletteMinBytes;
         });
 
     world->Query<ECS::Read<Components::Light>>().Each(
@@ -298,6 +410,55 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
         else if (cam.AntiAliasing != 0u || cam.MSAASamples == 1u)
             sample.ProjectMsaaSamples = 1;
     }
+
+    if (renderServices)
+    {
+        Rendering::ViewId chosenViewId{0};
+        for (const Rendering::ViewDesc& view : renderServices->Views().GetViews())
+        {
+            if (!view.Participates())
+                continue;
+            if (scope == BudgetScope::GameView)
+            {
+                if (view.purpose == Rendering::ViewPurpose::Game)
+                {
+                    chosenViewId = view.id;
+                    break;
+                }
+            }
+            else
+            {
+                if (view.purpose == Rendering::ViewPurpose::Game)
+                {
+                    chosenViewId = view.id;
+                    break;
+                }
+                if (chosenViewId == 0 && view.purpose == Rendering::ViewPurpose::EditorScene)
+                    chosenViewId = view.id;
+            }
+        }
+        if (chosenViewId != 0)
+            sample.DrawCalls = static_cast<std::uint32_t>(renderServices->GetEntityBatchKeys(chosenViewId).size());
+
+        renderServices->Textures().DebugEnumerateResidentTextures(
+            [&sceneTextureBytes](const Engine::Renderer::ResidentTextureInfo& info) {
+                sceneTextureBytes += info.Texture.Bytes + info.Companion.Bytes;
+            });
+
+        const auto splatSubs = renderServices->GetWorldGaussianSplats(world->GetWorldId());
+        for (const auto& sub : splatSubs)
+        {
+            if (sub.Cloud && !sub.Cloud->Empty())
+            {
+                const std::uint32_t effectiveSh = std::min(sub.MaxShDegree, sub.Cloud->ShDegree);
+                sceneMeshBufferBytes += EstimateGaussianSplatGpuBufferBytes(sub.Cloud->Size(), effectiveSh);
+            }
+        }
+    }
+
+    sample.VramTextureBytes = sceneTextureBytes;
+    sample.VramBufferBytes = sceneMeshBufferBytes;
+    sample.VramTotalBytes = sceneTextureBytes + sceneMeshBufferBytes + EstimatePlayerRenderTargetVramBytes(sample);
 
     return sample;
 }

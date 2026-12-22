@@ -225,3 +225,31 @@ TEST(CameraProjection, RangesRefuseFarBelowNearWithOneErrorAndTheDefaults)
     cam.params.FarZ = 100.0f;
     EXPECT_FLOAT_EQ(cam.ToCameraRanges().Near, defaults.NearZ);
 }
+
+TEST(CameraProjection, FisheyeExpandsRenderFovSafelyAndPreservesReverseZ)
+{
+    Camera cam{};
+    cam.params.Perspective = true;
+    cam.params.FovY = 60.0f;
+    cam.params.NearZ = 0.1f;
+    cam.params.FarZ = 500.0f;
+    const Matrix4x4 normalProj = cam.ComputeProjectionMatrix(kAspect);
+
+    cam.params.FisheyeEnabled = true;
+    cam.params.FisheyeStrength = 0.0f;
+    const Matrix4x4 zeroStrengthProj = cam.ComputeProjectionMatrix(kAspect);
+    EXPECT_FLOAT_EQ(zeroStrengthProj[1][1], normalProj[1][1]);
+
+    cam.params.FisheyeStrength = 1.0f;
+    cam.params.FisheyeCircular = false;
+    const Matrix4x4 fullFrameProj = cam.ComputeProjectionMatrix(kAspect);
+    EXPECT_LT(fullFrameProj[1][1], normalProj[1][1]);
+    EXPECT_NEAR(NdcDepthFromViewZ(fullFrameProj, cam.params.NearZ), 1.0f, 1e-5f);
+    EXPECT_NEAR(NdcDepthFromViewZ(fullFrameProj, cam.params.FarZ), 0.0f, 1e-5f);
+
+    cam.params.FisheyeCircular = true;
+    const Matrix4x4 circularProj = cam.ComputeProjectionMatrix(kAspect);
+    EXPECT_LT(circularProj[1][1], fullFrameProj[1][1]);
+    EXPECT_NEAR(NdcDepthFromViewZ(circularProj, cam.params.NearZ), 1.0f, 1e-5f);
+    EXPECT_NEAR(NdcDepthFromViewZ(circularProj, cam.params.FarZ), 0.0f, 1e-5f);
+}

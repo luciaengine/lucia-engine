@@ -185,4 +185,78 @@ TEST(CameraOpticsAndWorldUITests, WorldSpaceUIPanelDimensionsAndRaycast)
     EXPECT_TRUE(backAccepted.BackFacing);
 }
 
+TEST(CameraOpticsAndWorldUITests, FisheyeDisabledOrZeroStrengthIsIdentity)
+{
+    Rendering::LensDistortionParams disabled{};
+    disabled.FisheyeEnabled = false;
+    disabled.FisheyeStrength = 1.0f;
+    EXPECT_FALSE(Rendering::HasActiveOpticsDistortion(disabled));
+
+    const Mathematics::Vector2 uv(0.23f, 0.77f);
+    EXPECT_EQ(Rendering::DistortScreenUv(uv, 16.0f / 9.0f, 0.8f, disabled), uv);
+    EXPECT_EQ(Rendering::UndistortScreenUv(uv, 16.0f / 9.0f, 0.8f, disabled), uv);
+
+    Rendering::LensDistortionParams zero{};
+    zero.FisheyeEnabled = true;
+    zero.FisheyeStrength = 0.0f;
+    EXPECT_FALSE(Rendering::HasActiveOpticsDistortion(zero));
+    EXPECT_EQ(Rendering::DistortScreenUv(uv, 16.0f / 9.0f, 0.8f, zero), uv);
+    EXPECT_EQ(Rendering::UndistortScreenUv(uv, 16.0f / 9.0f, 0.8f, zero), uv);
+}
+
+TEST(CameraOpticsAndWorldUITests, FisheyeProjectionsRoundTripAndCurveMonotonically)
+{
+    constexpr float32 kAspect = 16.0f / 9.0f;
+    const float32 kTanHalfFov = std::tan(Mathematics::ToRadians(50.0f));
+    const Rendering::FisheyeProjection models[] = {
+        Rendering::FisheyeProjection::Equidistant,
+        Rendering::FisheyeProjection::Equisolid,
+        Rendering::FisheyeProjection::Stereographic,
+        Rendering::FisheyeProjection::Orthographic,
+    };
+
+    for (const auto model : models)
+    {
+        for (const bool circular : {false, true})
+        {
+            for (const float32 strength : {0.5f, 1.0f})
+            {
+                Rendering::LensDistortionParams params{};
+                params.FisheyeEnabled = true;
+                params.FisheyeModel = model;
+                params.FisheyeStrength = strength;
+                params.FisheyeCircular = circular;
+                EXPECT_TRUE(Rendering::HasActiveOpticsDistortion(params));
+
+                const Mathematics::Vector2 center(0.5f, 0.5f);
+                const Mathematics::Vector2 centerOut =
+                    Rendering::UndistortScreenUv(center, kAspect, kTanHalfFov, params);
+                EXPECT_NEAR(centerOut.x, 0.5f, 1.0e-5f);
+                EXPECT_NEAR(centerOut.y, 0.5f, 1.0e-5f);
+
+                const Mathematics::Vector2 sampleUv = circular
+                    ? Mathematics::Vector2(0.5f + 0.22f, 0.5f - 0.18f)
+                    : Mathematics::Vector2(0.85f, 0.20f);
+                const Mathematics::Vector2 rectUv =
+                    Rendering::UndistortScreenUv(sampleUv, kAspect, kTanHalfFov, params);
+                const Mathematics::Vector2 recoveredUv =
+                    Rendering::DistortScreenUv(rectUv, kAspect, kTanHalfFov, params);
+                EXPECT_NEAR(recoveredUv.x, sampleUv.x, 1.0e-3f);
+                EXPECT_NEAR(recoveredUv.y, sampleUv.y, 1.0e-3f);
+
+                if (!circular)
+                {
+                    // Full-frame fisheye keeps viewport corners inside [0, 1]^2 (zero black borders).
+                    const Mathematics::Vector2 cornerSrc =
+                        Rendering::UndistortScreenUv(Mathematics::Vector2(1.0f, 1.0f), kAspect, kTanHalfFov, params);
+                    EXPECT_GE(cornerSrc.x, -1.0e-3f);
+                    EXPECT_LE(cornerSrc.x, 1.001f);
+                    EXPECT_GE(cornerSrc.y, -1.0e-3f);
+                    EXPECT_LE(cornerSrc.y, 1.001f);
+                }
+            }
+        }
+    }
+}
+
 } // namespace

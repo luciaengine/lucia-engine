@@ -31,6 +31,10 @@ SteamLobbyManager::SteamLobbyManager(SteamClient& client) : m_Client(client)
 
 SteamLobbyManager::~SteamLobbyManager()
 {
+    for (const uint64 listenerId : m_ListenerIds)
+        m_Client.UnregisterCallbackListener(listenerId);
+    m_ListenerIds.clear();
+    m_CallbacksRegistered = false;
     LeaveLobby();
 }
 
@@ -40,41 +44,41 @@ void SteamLobbyManager::RegisterCallbacks()
         return;
     m_CallbacksRegistered = true;
 
-    m_Client.RegisterCallbackListener(
+    m_ListenerIds.push_back(m_Client.RegisterCallbackListener(
         kSteamCallbackLobbyCreated,
         [this](const SteamCallbackEvent& ev)
         {
             SteamLobbyCreatedPayload payload{};
             if (ReadPayload(ev.Payload, payload))
                 HandleLobbyCreated(payload);
-        });
+        }));
 
-    m_Client.RegisterCallbackListener(
+    m_ListenerIds.push_back(m_Client.RegisterCallbackListener(
         kSteamCallbackLobbyEnter,
         [this](const SteamCallbackEvent& ev)
         {
             SteamLobbyEnterPayload payload{};
             if (ReadPayload(ev.Payload, payload))
                 HandleLobbyEnter(payload);
-        });
+        }));
 
-    m_Client.RegisterCallbackListener(
+    m_ListenerIds.push_back(m_Client.RegisterCallbackListener(
         kSteamCallbackGameLobbyJoinRequested,
         [this](const SteamCallbackEvent& ev)
         {
             SteamGameLobbyJoinRequestedPayload payload{};
             if (ReadPayload(ev.Payload, payload))
                 HandleJoinRequested(payload);
-        });
+        }));
 
-    m_Client.RegisterCallbackListener(
+    m_ListenerIds.push_back(m_Client.RegisterCallbackListener(
         kSteamCallbackApiCallCompleted,
         [this](const SteamCallbackEvent& ev)
         {
             SteamApiCallCompletedPayload payload{};
             if (ReadPayload(ev.Payload, payload))
                 HandleApiCallCompleted(payload);
-        });
+        }));
 }
 
 bool SteamLobbyManager::CreateLobby(std::string_view name, uint32 maxMembers,

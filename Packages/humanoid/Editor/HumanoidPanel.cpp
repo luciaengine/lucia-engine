@@ -15,6 +15,9 @@
 #endif
 
 #include "Assets/AssetManager.h"
+#include "Editor/Settings/SceneViewSettings.h"
+#include "Editor/Settings/SettingsStore.h"
+#include "EditorInputActions.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Image/Decode.h"
@@ -116,9 +119,23 @@ void Caption(UIElement& fields, const std::string& text)
 
 }
 
+bool HumanoidPanel::MatchesControlFilter(std::string_view label) const
+{
+    if (m_ControlFilter.empty())
+        return true;
+    auto lower = [](std::string_view s) {
+        std::string out(s);
+        std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return out;
+    };
+    return lower(label).find(lower(m_ControlFilter)) != std::string::npos;
+}
+
 void HumanoidPanel::Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change,
              float low, float high, std::string_view icon)
 {
+    if (!MatchesControlFilter(name))
+        return;
     auto apply = [this, change, name](float value) {
         if (m_ViewSettings)
             change(value);
@@ -226,6 +243,11 @@ void HumanoidPanel::OnLayoutBound()
     {
         if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
             button->SetOnClick([this, page](UIEvent&) {
+                if (m_NavOverlayDrag.SuppressClick)
+                {
+                    m_NavOverlayDrag.SuppressClick = false;
+                    return;
+                }
                 m_ViewSettings = false;
                 m_View.Frame.clear();
                 m_View.Pan = {};
@@ -611,12 +633,23 @@ void HumanoidPanel::Open(bool project)
                                            project ? "*.humanoid" : "*.glb");
     if (path.empty())
         return;
+    (void)OpenFile(path, project);
+}
+
+std::string HumanoidPanel::OpenFile(const std::filesystem::path& path, bool project)
+{
     std::string bytes, error;
     if (!ReadFileTextShared(path, bytes))
-        return Status("Could not read the file.");
+    {
+        Status("Could not read the file.");
+        return "Could not read the file.";
+    }
     CharacterDocument doc;
     if (!doc.Open(bytes, error))
-        return Status(error);
+    {
+        Status(error);
+        return error;
+    }
     CharacterPreview references;
     FabricInspection outfit;
     float exposure = 1, yaw = 0, pitch = 0, zoom = 1;
@@ -631,7 +664,10 @@ void HumanoidPanel::Open(bool project)
             auto& extras = doc.Model.at("asset").at("extras");
             const auto& data = extras.at("luciaProject");
             if (data.at("version") != 1)
-                return Status("Unsupported project version.");
+            {
+                Status("Unsupported project version.");
+                return "Unsupported project version.";
+            }
             data.at("visible").get_to(outfit.Visible);
             data.at("clips").get_to(clips);
             hair = data.at("hair").get<bool>();
@@ -645,12 +681,16 @@ void HumanoidPanel::Open(bool project)
             for (int i = 0; i < 2; ++i)
                 gaze[i] = std::clamp(data.at("gaze").at(i).get<float>(), -1.f, 1.f);
             if (data.contains("drawings") && !references.LoadDrawings(data["drawings"]))
-                return Status("Invalid drawing set. Current character kept.");
+            {
+                Status("Invalid drawing set. Current character kept.");
+                return "Invalid drawing set. Current character kept.";
+            }
             extras.erase("luciaProject");
         }
         catch (const Json::exception&)
         {
-            return Status("Incomplete project. Current character kept.");
+            Status("Incomplete project. Current character kept.");
+            return "Incomplete project. Current character kept.";
         }
     }
     m_Document = std::move(doc);
@@ -659,6 +699,15 @@ void HumanoidPanel::Open(bool project)
     m_Page = "Body";
     m_Name = PathToUtf8(path.stem());
     ResetPreview();
+    if (m_View.ImportedFace)
+    {
+        auto& extras = m_Document.Model["asset"]["extras"];
+        if (!extras.is_object())
+            extras = Json::object();
+        if (!extras.contains("luciaFace") || !extras["luciaFace"].is_array() ||
+            extras["luciaFace"].size() != FaceShape::Labels.size())
+            extras["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+    }
     m_Clips = clips;
     m_View.Fabric = outfit;
     m_View.Drawings = std::move(references.Drawings);
@@ -683,6 +732,24 @@ void HumanoidPanel::Open(bool project)
     m_View.Pitch = pitch;
     m_View.Zoom = zoom;
     Refresh();
+    return {};
+}
+
+size_t HumanoidPanel::GetSkinCount() const
+{
+    const auto it = m_Document.Model.find("skins");
+    return (it != m_Document.Model.end() && it->is_array()) ? it->size() : 0;
+}
+
+std::vector<std::string> HumanoidPanel::GetAnimationNames() const
+{
+    std::vector<std::string> names;
+    const auto it = m_Document.Model.find("animations");
+    if (it == m_Document.Model.end() || !it->is_array())
+        return names;
+    for (size_t i = 0; i < it->size(); ++i)
+        names.push_back((*it)[i].value("name", "Unnamed clip " + std::to_string(i + 1)));
+    return names;
 }
 
 void HumanoidPanel::Save(bool create)
@@ -740,6 +807,23 @@ Button* ToolButton(UIElement& row, const char* style, const std::string& text, s
 {
     auto button = std::make_unique<Button>();
     button->AddClass(style);
+    button->SetText(text);
+    button->SetOnClick([action = std::move(action)](UIEvent&) { action(); });
+    auto* raw = button.get();
+    row.AddChild(std::move(button));
+    return raw;
+}
+
+Button* ToolIconButton(UIElement& row, const char* style, const char* iconClass, const std::string& text,
+                       std::function<void()> action)
+{
+    auto button = std::make_unique<Button>();
+    button->AddClass(style);
+    button->AddClass("humanoid-option-with-icon");
+    auto icon = std::make_unique<UIElement>();
+    icon->AddClass("humanoid-option-icon");
+    icon->AddClass(iconClass);
+    button->InsertChild(0, std::move(icon));
     button->SetText(text);
     button->SetOnClick([action = std::move(action)](UIEvent&) { action(); });
     auto* raw = button.get();
@@ -859,6 +943,397 @@ void HumanoidPanel::LoadDrawing()
     Refresh();
 }
 
+void HumanoidPanel::UpdateToeOutlineTexture()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    if (m_ToeOutlineTextureName.empty())
+        m_ToeOutlineTextureName = "humanoid-toe-" + GUID::Generate().ToString();
+    const auto f = FootFeatures::Read(m_Document.Model);
+    constexpr int kW = 280, kH = 124;
+    const auto pixels = RenderToeOutlineDiagram(f, kW, kH);
+    const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), static_cast<uint32>(kW), static_cast<uint32>(kH)};
+    std::string reason;
+    const auto texture = services->Textures().CreateTextureFromMips(
+        Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidToeOutline", reason);
+    if (!texture.IsValid())
+        return;
+    ui->SetExternalTexture(m_ToeOutlineTextureName, texture, kW, kH, UI::UITextureSpace::SrgbAuthored());
+    if (m_ToeOutlineTexture.IsValid())
+        services->Textures().DiscardTextureDeferred(m_ToeOutlineTexture);
+    m_ToeOutlineTexture = texture;
+}
+
+UIElement* HumanoidPanel::AddPreviewCard(UIElement& grid, const std::string& resourceName, const std::string& label,
+                                          std::function<void()> onClick, bool twoCol, bool selected,
+                                          const std::string& rightBadge, const std::string& imagePath)
+{
+    auto card = std::make_unique<UIElement>();
+    card->AddClass("humanoid-card");
+    card->AddClass(twoCol ? "humanoid-card-2" : "humanoid-card-3");
+    if (selected)
+        card->AddClass("humanoid-on");
+    card->SetTooltip(label);
+
+    auto thumb = std::make_unique<UIElement>();
+    thumb->AddClass("humanoid-card-thumb");
+    if (!resourceName.empty())
+    {
+        UI::Layout::SetBackgroundResourceName(*thumb, resourceName);
+        thumb->Style().Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Cover});
+    }
+    else if (!imagePath.empty())
+    {
+        UI::Layout::SetBackgroundPath(*thumb, imagePath);
+        thumb->Style().Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Cover});
+    }
+    auto frame = std::make_unique<UIElement>();
+    frame->AddClass("humanoid-card-frame");
+    thumb->AddChild(std::move(frame));
+    card->AddChild(std::move(thumb));
+
+    auto caption = std::make_unique<UIElement>();
+    caption->AddClass("humanoid-card-caption");
+    auto text = std::make_unique<Label>();
+    text->AddClass("humanoid-card-label");
+    text->SetText(label);
+    caption->AddChild(std::move(text));
+    if (!rightBadge.empty())
+    {
+        auto plus = std::make_unique<Label>();
+        plus->AddClass("humanoid-card-plus");
+        plus->SetText(rightBadge);
+        caption->AddChild(std::move(plus));
+    }
+    card->AddChild(std::move(caption));
+
+    auto* raw = card.get();
+    card->RegisterEventHandler(kEventMouseDown, [onClick = std::move(onClick)](UIEvent& e) {
+        if (e.Button != Input::kMouseButton_Left)
+            return;
+        if (onClick)
+            onClick();
+        e.Stop();
+    });
+    grid.AddChild(std::move(card));
+    return raw;
+}
+
+void HumanoidPanel::EnsureGarmentCatalogThumbnails()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    const auto catalog = BuiltinGarmentCatalog();
+    for (size_t i = 0; i < catalog.size(); ++i)
+    {
+        if (m_GarmentCatalogThumbs[i].IsValid())
+            continue;
+        m_GarmentCatalogThumbNames[i] = "humanoid-garment-cat-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
+        const auto pixels = RenderCatalogGarmentThumbnail(catalog[i], 216, 104);
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 216u, 104u};
+        std::string reason;
+        const auto tex = services->Textures().CreateTextureFromMips(
+            Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidGarmentThumb", reason);
+        if (!tex.IsValid())
+            continue;
+        ui->SetExternalTexture(m_GarmentCatalogThumbNames[i], tex, 216, 104, UI::UITextureSpace::SrgbAuthored());
+        m_GarmentCatalogThumbs[i] = tex;
+    }
+}
+
+void HumanoidPanel::EnsureShippedFootThumbnails()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    const auto presets = ShippedFootPresets();
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        if (m_ShippedFootThumbs[i].IsValid())
+            continue;
+        m_ShippedFootThumbNames[i] = "humanoid-foot-preset-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
+        auto doc = MakeStarterRig();
+        StarterSettings st;
+        ApplyShippedFootPreset(doc, presets[i], true);
+        CharacterPreview preview;
+        preview.Width = 112;
+        preview.Height = 76;
+        preview.Frame = "Feet";
+        preview.Yaw = 28.f;
+        preview.Pitch = 16.f;
+        if (!preview.Load(doc))
+            continue;
+        const auto& pixels = preview.Render(doc, st, "Feet");
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 112u, 76u};
+        std::string reason;
+        const auto tex = services->Textures().CreateTextureFromMips(
+            Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidFootThumb", reason);
+        if (!tex.IsValid())
+            continue;
+        ui->SetExternalTexture(m_ShippedFootThumbNames[i], tex, 112, 76, UI::UITextureSpace::SrgbAuthored());
+        m_ShippedFootThumbs[i] = tex;
+    }
+}
+
+void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
+{
+    auto& topActions = ToolRow(fields);
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-reset", "Reset feet", [this] {
+        m_History.Begin(m_Undo, "Reset feet");
+        FootFeatures def;
+        def.Write(m_Document.Model);
+        m_History.Commit();
+        m_Dirty = true;
+        Refresh();
+    });
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-save", "Save", [this] {
+        if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
+            btn->TriggerClick();
+    });
+
+    auto& tabs = ToolRow(fields, "inspector-subtab-row");
+    constexpr const char* kFeetTabs[] = {"Shape", "Pose", "Measure"};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto* b = ToolButton(tabs, "segmented-button", kFeetTabs[i], [this, i] {
+            m_FeetTab = i;
+            Refresh();
+        });
+        b->SetId("HFeetTab_" + std::string(kFeetTabs[i]));
+        if (m_FeetTab == i)
+            b->AddClass("segmented-button-selected");
+    }
+
+    auto filter = std::make_unique<SearchFieldWithFilter>();
+    filter->AddClass("humanoid-filter-field");
+    filter->SetId("FeetControlFilter");
+    filter->SetPlaceholder("Filter controls");
+    filter->SetValue(m_ControlFilter);
+    auto onFilter = [this](const std::string& val) {
+        if (m_ControlFilter == val)
+            return;
+        m_ControlFilter = val;
+        PostAction([this] { Refresh(); });
+    };
+    filter->SetOnQueryChanging(onFilter);
+    filter->SetOnQueryChanged(onFilter);
+    fields.AddChild(std::move(filter));
+
+    auto f = FootFeatures::Read(m_Document.Model);
+    if (m_FeetTab == 0) // Shape
+    {
+        auto& idSec = Section(fields, "Foot identity", "humanoid-symbol-feet");
+        EnsureShippedFootThumbnails();
+        const auto presets = ShippedFootPresets();
+        auto& pGrid = ToolRow(idSec);
+        pGrid.AddClass("humanoid-card-grid");
+        for (size_t i = 0; i < presets.size(); ++i)
+        {
+            const auto preset = presets[i];
+            AddPreviewCard(
+                pGrid,
+                m_ShippedFootThumbs[i].IsValid() ? m_ShippedFootThumbNames[i] : std::string{},
+                preset.Name,
+                [this, preset] {
+                    m_History.Begin(m_Undo, std::string("Apply foot preset ") + preset.Name);
+                    ApplyShippedFootPreset(m_Document, preset, FootFeatures::Read(m_Document.Model).IncludeToePose);
+                    m_History.Commit();
+                    m_Dirty = true;
+                    Refresh();
+                },
+                false, false);
+        }
+        auto* incRow = InspectorUI::AddRow(&idSec);
+        InspectorUI::AddLabel(incRow, "Include toe pose");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(incRow), f.IncludeToePose)
+            ->SetOnValueChanged([this](bool on) {
+                auto cur = FootFeatures::Read(m_Document.Model);
+                cur.IncludeToePose = on;
+                cur.Write(m_Document.Model);
+            });
+
+        auto& quickSec = Section(fields, "Quick shapes");
+        auto& qRow = ToolRow(quickSec, "inspector-subtab-row");
+        constexpr const char* kQuick[] = {"Slender", "Curled", "Rounded"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = ToolButton(qRow, "segmented-button", kQuick[i], [this, i] {
+                auto cur = FootFeatures::Read(m_Document.Model);
+                m_History.Begin(m_Undo, std::string("Foot quick shape ") + kQuick[i]);
+                ApplyFootQuickShape(cur, i);
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+            const bool active =
+                (i == 0 && f.ForefootWidth <= 0.30f && f.ToeCurl < 0.25f) ||
+                (i == 1 && f.ToeCurl >= 0.45f) ||
+                (i == 2 && f.ForefootWidth >= 0.65f && f.ToeCurl < 0.25f);
+            if (active)
+                b->AddClass("segmented-button-selected");
+        }
+
+        auto& toeSec = Section(fields, "Toe outline");
+        auto& preRow = ToolRow(toeSec, "inspector-subtab-row");
+        constexpr const char* kToePre[] = {"Tapered", "Second leads", "Level front"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = ToolButton(preRow, "segmented-button", kToePre[i], [this, i] {
+                auto cur = FootFeatures::Read(m_Document.Model);
+                m_History.Begin(m_Undo, std::string("Toe outline ") + kToePre[i]);
+                ApplyToeOutlinePreset(cur, i);
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+            b->SetId("HToePreset_" + std::to_string(i));
+            const float t1 = f.ToeOffsetsMm[1], t2 = f.ToeOffsetsMm[2];
+            const bool active =
+                (i == 0 && t1 < -2.f && t2 < -8.f) ||
+                (i == 1 && t1 > 4.f) ||
+                (i == 2 && std::abs(t1) <= 2.5f && std::abs(t2 + 2.f) <= 3.f);
+            if (active)
+                b->AddClass("segmented-button-selected");
+        }
+
+        UpdateToeOutlineTexture();
+        auto pad = std::make_unique<UIElement>();
+        pad->SetId("ToeOutlinePad");
+        pad->AddClass("humanoid-toe-pad");
+        if (!m_ToeOutlineTextureName.empty())
+            UI::Layout::SetBackgroundResourceName(*pad, m_ToeOutlineTextureName);
+        UIElement* padRaw = pad.get();
+        toeSec.AddChild(std::move(pad));
+        auto& readouts = ToolRow(toeSec, "humanoid-toe-readouts");
+        std::array<Label*, 5> mmLabels{};
+        for (int i = 0; i < 5; ++i)
+        {
+            auto lbl = std::make_unique<Label>();
+            lbl->SetText(i == 0 ? "Big" : std::format("{:+.1f}", f.ToeOffsetsMm[i]));
+            lbl->AddClass("humanoid-toe-mm");
+            mmLabels[i] = lbl.get();
+            readouts.AddChild(std::move(lbl));
+        }
+        for (int i = 1; i < 5; ++i)
+        {
+            auto dot = std::make_unique<UIElement>();
+            dot->AddClass("humanoid-teeth-handle");
+            dot->SetTooltip("Toe " + std::to_string(i + 1) + " offset (drag up/down in mm)");
+            dot->Style()
+                .Set(Style::PositionLeft, StyleLength::Percent((0.12f + 0.19f * i) * 100.f - 2.5f))
+                .Set(Style::PositionTop, StyleLength::Percent(ToeOutlineNormY(f.ToeOffsetsMm[i]) * 100.f - 5.5f));
+            UIElement* dotRaw = dot.get();
+            Label* lblRaw = mmLabels[i];
+            dot->RegisterEventHandler(kEventMouseDown, [this, i, dotRaw](UIEvent& e) {
+                if (e.Button != 0)
+                    return;
+                m_ToeDragIndex = i;
+                m_ToeDragStartY = e.Y;
+                m_ToeDragStartMm = FootFeatures::Read(m_Document.Model).ToeOffsetsMm[i];
+                dotRaw->AddClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->CaptureMouse(dotRaw);
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseMove, [this, i, padRaw, dotRaw, lblRaw](UIEvent& e) {
+                if (m_ToeDragIndex != i)
+                    return;
+                const float h = std::max(40.f, padRaw->GetLayoutHeight());
+                const float dMm = -((e.Y - m_ToeDragStartY) / h) * (35.f / 0.36f);
+                const float nextMm = std::clamp(m_ToeDragStartMm + dMm, -35.f, 25.f);
+                auto cur = FootFeatures::Read(m_Document.Model);
+                cur.ToeOffsetsMm[i] = nextMm;
+                cur.Write(m_Document.Model);
+                dotRaw->Style().Set(Style::PositionTop, StyleLength::Percent(ToeOutlineNormY(nextMm) * 100.f - 5.5f));
+                if (lblRaw)
+                    lblRaw->SetText(std::format("{:+.1f}", nextMm));
+                UpdateToeOutlineTexture();
+                m_Dirty = true;
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseUp, [this, i, dotRaw](UIEvent& e) {
+                if (m_ToeDragIndex != i)
+                    return;
+                m_ToeDragIndex = -1;
+                dotRaw->RemoveClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->ReleaseMouseCapture();
+                m_History.Commit();
+                e.Stop();
+            });
+            padRaw->AddChild(std::move(dot));
+        }
+        Caption(toeSec, "Drag each tip. Values in mm from the big toe.");
+
+        auto& shapeSec = Section(fields, "Foot shape");
+        Control(shapeSec, "Arch height", f.ArchHeight, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ArchHeight = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(shapeSec, "Instep height", f.InstepHeight, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.InstepHeight = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(shapeSec, "Forefoot width", f.ForefootWidth, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ForefootWidth = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(shapeSec, "Toe spread", f.ToeSpread, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ToeSpread = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+
+        if (m_Settings.Detailed)
+            AddDigits(fields);
+        AddMorphs(Section(fields, "Feet"));
+        AddMaterials(fields);
+    }
+    else if (m_FeetTab == 1) // Pose
+    {
+        auto& sec = Section(fields, "Foot & toe pose");
+        Control(sec, "Toe curl", f.ToeCurl, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ToeCurl = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(sec, "Toe spread", f.ToeSpread, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ToeSpread = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(sec, "Ankle pitch", f.AnklePitch, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.AnklePitch = v;
+            cur.Write(m_Document.Model);
+        }, -30.f, 30.f, "feet");
+        AddMorphs(Section(fields, "Feet"));
+    }
+    else // Measure
+    {
+        auto& sec = Section(fields, "Foot measurements");
+        const auto m = ComputeFootMeasurements(m_Document, f);
+        InspectorUI::AddReadoutRow(&sec, "Foot length", "", std::format("{:.1f} mm", m.LengthMm), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "Forefoot width", "", std::format("{:.1f} mm", m.ForefootWidthMm), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "Instep height", "", std::format("{:.1f} mm", m.InstepHeightMm), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "EU size", "", std::format("{:.1f}", m.EuSize), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "US size", "", std::format("{:.1f}", m.UsSize), nullptr);
+        for (int i = 1; i < 5; ++i)
+            InspectorUI::AddReadoutRow(&sec, "Toe " + std::to_string(i + 1) + " offset", "",
+                                       std::format("{:+.1f} mm", m.ToeOffsetsMm[i]), nullptr);
+    }
+}
+
 void HumanoidPanel::AddDigits(UIElement& fields)
 {
     const bool hands = m_Page == "Hands";
@@ -905,7 +1380,7 @@ void HumanoidPanel::AddDigits(UIElement& fields)
     auto& actions = ToolRow(section);
     const auto folder = FaceFolder(false).parent_path() / (hands ? "Hands" : "Feet");
     const auto page = m_Page;
-    ToolButton(actions, "humanoid-option", "Save preset…", [this,folder,page] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save preset…", [this,folder,page] {
         std::error_code error;
         std::filesystem::create_directories(folder, error);
         const auto path = Platform::SaveFile(folder, "Digit preset", "*.json");
@@ -922,7 +1397,7 @@ void HumanoidPanel::AddDigits(UIElement& fields)
         if (!FileSystem::ReplaceFileContents(path, preset.dump()))
             Status("Could not save this preset.");
     });
-    ToolButton(actions, "humanoid-option", "Load preset…", [this,folder,page] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Load preset…", [this,folder,page] {
         const auto path = Platform::SelectFile(folder, "Digit preset", "*.json");
         if (path.empty())
             return;
@@ -1018,17 +1493,839 @@ void HumanoidPanel::AddDigits(UIElement& fields)
     }
 }
 
+void HumanoidPanel::UpdateTeethDiagramTexture()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    if (m_TeethTextureName.empty())
+        m_TeethTextureName = "humanoid-teeth-" + GUID::Generate().ToString();
+    const auto ff = FaceFeatures::Read(m_Document.Model);
+    constexpr int kW = 280, kH = 148;
+    const auto pixels = RenderTeethArchDiagram(ff, kW, kH);
+    const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), static_cast<uint32>(kW), static_cast<uint32>(kH)};
+    std::string reason;
+    const auto texture = services->Textures().CreateTextureFromMips(
+        Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidTeeth", reason);
+    if (!texture.IsValid())
+        return;
+    ui->SetExternalTexture(m_TeethTextureName, texture, kW, kH, UI::UITextureSpace::SrgbAuthored());
+    if (m_TeethTexture.IsValid())
+        services->Textures().DiscardTextureDeferred(m_TeethTexture);
+    m_TeethTexture = texture;
+}
+
+void HumanoidPanel::EnsureShippedFaceThumbnails()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    const std::string modelKey = m_Starter ? std::string("starter") : (m_Name + ":" + std::to_string(m_View.MeshCount()));
+    if (m_FaceThumbModelKey != modelKey)
+    {
+        for (size_t i = 0; i < m_ShippedFaceThumbs.size(); ++i)
+        {
+            if (!m_ShippedFaceThumbNames[i].empty())
+            {
+                ui->RemoveExternalTexture(m_ShippedFaceThumbNames[i]);
+                m_ShippedFaceThumbNames[i].clear();
+            }
+            if (m_ShippedFaceThumbs[i].IsValid())
+            {
+                services->Textures().DiscardTextureDeferred(m_ShippedFaceThumbs[i]);
+                m_ShippedFaceThumbs[i] = {};
+            }
+        }
+        m_FaceThumbModelKey = modelKey;
+    }
+    const auto presets = ShippedFacePresets();
+    const bool useActiveImported = !m_Starter && m_View.ImportedFace && !m_View.Face;
+    const int savedW = m_View.Width, savedH = m_View.Height;
+    const float savedExp = m_View.Exposure, savedYaw = m_View.Yaw, savedPitch = m_View.Pitch, savedZoom = m_View.Zoom;
+    const glm::vec2 savedPan = m_View.Pan;
+    const std::string savedFrame = m_View.Frame;
+    Json savedModel;
+    if (useActiveImported)
+        savedModel = m_Document.Model;
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        if (m_ShippedFaceThumbs[i].IsValid())
+            continue;
+        m_ShippedFaceThumbNames[i] = "humanoid-face-preset-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
+        uint32 thumbW = 112u, thumbH = 76u;
+        std::vector<uint8> pixels;
+        if (useActiveImported)
+        {
+            thumbW = 80u;
+            thumbH = 56u;
+            m_Document.Model = savedModel;
+            float exp = 1.f;
+            ApplyShippedFacePreset(m_Document, presets[i], true, exp);
+            m_View.Width = int(thumbW);
+            m_View.Height = int(thumbH);
+            m_View.Exposure = exp;
+            m_View.Yaw = 0.f;
+            m_View.Pitch = 0.f;
+            m_View.Zoom = 1.f;
+            m_View.Pan = {};
+            m_View.Frame = "Face";
+            pixels = m_View.Render(m_Document, m_Settings, "Face");
+        }
+        else
+        {
+            auto doc = MakeStarterRig();
+            StarterSettings st;
+            float exp = 1.f;
+            ApplyShippedFacePreset(doc, presets[i], true, exp);
+            CharacterPreview preview;
+            preview.Width = int(thumbW);
+            preview.Height = int(thumbH);
+            preview.Exposure = exp;
+            preview.Frame = "Face";
+            if (!preview.Load(doc))
+                continue;
+            pixels = preview.Render(doc, st, "Face");
+        }
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), thumbW, thumbH};
+        std::string reason;
+        const auto tex = services->Textures().CreateTextureFromMips(
+            Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidFaceThumb", reason);
+        if (!tex.IsValid())
+            continue;
+        ui->SetExternalTexture(m_ShippedFaceThumbNames[i], tex, int(thumbW), int(thumbH), UI::UITextureSpace::SrgbAuthored());
+        m_ShippedFaceThumbs[i] = tex;
+    }
+    if (useActiveImported)
+    {
+        m_Document.Model = std::move(savedModel);
+        m_View.Width = savedW;
+        m_View.Height = savedH;
+        m_View.Exposure = savedExp;
+        m_View.Yaw = savedYaw;
+        m_View.Pitch = savedPitch;
+        m_View.Zoom = savedZoom;
+        m_View.Pan = savedPan;
+        m_View.Frame = savedFrame;
+    }
+}
+
+void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
+{
+    // Top reset/save header row
+    auto& topActions = ToolRow(fields);
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-reset", "Reset face", [this] {
+        m_History.Begin(m_Undo, "Reset face");
+        FaceFeatures neutral;
+        neutral.Write(m_Document.Model);
+        if (m_View.Face && m_Document.Model.contains("face"))
+            m_Document.Model["face"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        else if (!m_Starter && m_View.ImportedFace)
+            m_Document.Model["asset"]["extras"]["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        else if (m_Starter)
+        {
+            for (auto& mesh : m_Document.Model["meshes"])
+                if (IsFacePart(Name(mesh, "")) && mesh.contains("weights"))
+                    mesh["weights"] = std::vector<float>(mesh["weights"].size(), 0.f);
+        }
+        m_History.Commit();
+        Refresh();
+    });
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-save", "Save", [this] {
+        if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
+            btn->TriggerClick();
+    });
+
+    // 2x4 subtab grid matching upstream Face workflow
+    constexpr const char* kFaceTabs[] = {
+        "Shape", "Precision", "Transform", "Sculpt", "Blend", "Features", "Expression", "Measure"};
+    auto& grid = ToolRow(fields, "humanoid-subtab-grid");
+    for (int i = 0; i < 8; ++i)
+    {
+        auto* btn = ToolButton(grid, "segmented-button humanoid-subtab-btn", kFaceTabs[i], [this, i] {
+            m_FaceTab = i;
+            if (i == 5 && m_FaceFeatureTab == 0 && m_Starter)
+                m_View.Frame = "Mouth";
+            else if (i != 5 && m_View.Frame == "Mouth")
+                m_View.Frame = "Face";
+            Refresh();
+        });
+        btn->SetId("HFaceTab_" + std::string(kFaceTabs[i]));
+        if (m_FaceTab == i)
+            btn->AddClass("segmented-button-selected");
+    }
+
+    // Filter controls input (available across Face subtabs)
+    auto filter = std::make_unique<SearchFieldWithFilter>();
+    filter->AddClass("humanoid-filter-field");
+    filter->SetId("FaceControlFilter");
+    filter->SetPlaceholder("Filter controls");
+    filter->SetValue(m_ControlFilter);
+    auto onFilter = [this](const std::string& val) {
+        if (m_ControlFilter == val)
+            return;
+        m_ControlFilter = val;
+        PostAction([this] { Refresh(); });
+    };
+    filter->SetOnQueryChanging(onFilter);
+    filter->SetOnQueryChanged(onFilter);
+    fields.AddChild(std::move(filter));
+
+    if (m_FaceTab == 0)
+        AddFaceShapeTab(fields);
+    else if (m_FaceTab == 5)
+        AddFaceFeaturesTab(fields);
+    else
+        AddFaceOtherTabs(fields);
+}
+
+void HumanoidPanel::AddFaceShapeTab(UIElement& fields)
+{
+    if (m_View.Face || m_Starter || m_View.ImportedFace)
+    {
+        auto& library = Section(fields, "Face presets", "humanoid-symbol-face");
+        auto& actions = ToolRow(library);
+        const auto folder = FaceFolder(bool(m_View.Face));
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Import face…", [this, folder] {
+            auto path = Platform::SelectFile(folder, "Humanoid face", "*.json");
+            if (!path.empty())
+                ApplyFace(path);
+        });
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save current", [this, folder] {
+            Json shape;
+            if (m_View.Face)
+                shape = m_Document.Model.at("face");
+            else if (m_Starter)
+            {
+                for (const auto& mesh : m_Document.Model["meshes"])
+                    if (IsFacePart(Name(mesh, "")) && mesh.contains("weights"))
+                        shape[Name(mesh, "")] = mesh["weights"];
+            }
+            else if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
+                     m_Document.Model["asset"].contains("extras") && m_Document.Model["asset"]["extras"].is_object())
+                shape = m_Document.Model["asset"]["extras"].value("luciaFace", Json::array());
+            Json data{{"type", m_View.Face ? "dna-face-1" : "starter-face-1"}, {"shape", shape},
+                      {"exposure", m_View.Exposure}, {"gaze", {m_View.Gaze.x, m_View.Gaze.y}}};
+            std::error_code error;
+            std::filesystem::create_directories(folder, error);
+            const auto key = GUID::Generate().ToString();
+            if (error || !FileSystem::ReplaceFileContents(folder / (key + ".json"), data.dump()))
+                return Status("Could not write the local face preset.");
+            const auto& pixels = m_View.Render(m_Document, m_Settings, "Face");
+            (void)Image::WritePngFile(folder / (key + ".png"), pixels, m_View.Width, m_View.Height);
+            Refresh();
+        });
+
+        EnsureShippedFaceThumbnails();
+        const auto presets = ShippedFacePresets();
+        auto& presetGrid = ToolRow(library);
+        presetGrid.AddClass("humanoid-card-grid");
+        for (size_t i = 0; i < presets.size(); ++i)
+        {
+            const auto preset = presets[i];
+            AddPreviewCard(
+                presetGrid,
+                m_ShippedFaceThumbs[i].IsValid() ? m_ShippedFaceThumbNames[i] : std::string{},
+                preset.Name,
+                [this, preset] {
+                    m_History.Begin(m_Undo, std::string("Apply face preset ") + preset.Name);
+                    ApplyShippedFacePreset(m_Document, preset, m_IncludeSavedLighting, m_View.Exposure);
+                    m_History.Commit();
+                    m_Dirty = true;
+                    Refresh();
+                },
+                false, false);
+        }
+        std::error_code error;
+        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+        {
+            const auto path = it->path();
+            if (path.extension() != ".json" || !it->is_regular_file(error))
+                continue;
+            const auto key = PathToUtf8(path.stem());
+            auto image = path;
+            image.replace_extension(".png");
+            AddPreviewCard(
+                presetGrid,
+                std::string{},
+                "#" + key.substr(0, 4),
+                [this, path] { ApplyFace(path); },
+                false, false, {},
+                std::filesystem::is_regular_file(image, error) ? PathToUtf8(image) : std::string{});
+        }
+
+        auto* lightRow = InspectorUI::AddRow(&library);
+        InspectorUI::AddLabel(lightRow, "Include saved lighting");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(lightRow), m_IncludeSavedLighting)
+            ->SetOnValueChanged([this](bool on) { m_IncludeSavedLighting = on; });
+    }
+
+    auto ff = FaceFeatures::Read(m_Document.Model);
+    auto& balance = Section(fields, "Face balance", "humanoid-symbol-face");
+    auto* balRow = InspectorUI::AddRow(&balance);
+    InspectorUI::AddLabel(balRow, "Face balance");
+    InspectorUI::AddToggle(InspectorUI::AddFieldContainer(balRow), ff.FaceBalance)
+        ->SetOnValueChanged([this](bool on) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.FaceBalance = on;
+            m_History.Begin(m_Undo, "Toggle face balance");
+            cur.Write(m_Document.Model);
+            m_History.Commit();
+            m_Dirty = true;
+        });
+    auto& regGrid = ToolRow(balance, "humanoid-region-grid");
+    for (int i = 0; i < 6; ++i)
+    {
+        auto* btn = ToolButton(regGrid, "humanoid-region-btn", FaceFeatures::RegionLabels[i], [this, i] {
+            m_FaceRegion = i;
+            Refresh();
+        });
+        if (m_FaceRegion == i)
+            btn->AddClass("humanoid-on");
+    }
+    Control(balance, FaceFeatures::RegionLabels[m_FaceRegion], ff.Regions[m_FaceRegion], [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.Regions[m_FaceRegion] = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+    Control(balance, "Surface smoothing", ff.SurfaceSmoothing, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.SurfaceSmoothing = v;
+        cur.Write(m_Document.Model);
+    }, 0.f, 1.f, "Face");
+
+    auto& neck = Section(fields, "Neck fit");
+    Control(neck, "Neck length", ff.NeckLength, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.NeckLength = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+    Control(neck, "Neck width", ff.NeckWidth, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.NeckWidth = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+
+    auto& headParams = Section(fields, "Head parameters");
+    Control(headParams, "Head scale", ff.HeadScale, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.HeadScale = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+
+    if (m_View.Face)
+    {
+        auto& section = Section(fields, "Face");
+        for (size_t i = 0; i < FaceShape::Labels.size(); ++i)
+            Control(section, FaceShape::Labels[i], m_Document.Model.at("face")[i].get<float>(),
+                    [this, i](float value) { m_Document.Model["face"][i] = value; }, -1.f, 1.f, "Face");
+    }
+    else if (!m_Starter && m_View.ImportedFace)
+    {
+        auto& extras = m_Document.Model["asset"]["extras"];
+        if (!extras.is_object())
+            extras = Json::object();
+        if (!extras.contains("luciaFace") || !extras["luciaFace"].is_array() ||
+            extras["luciaFace"].size() != FaceShape::Labels.size())
+            extras["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        auto& section = Section(fields, "Face");
+        for (size_t i = 0; i < FaceShape::Labels.size(); ++i)
+        {
+            const float value = extras["luciaFace"][i].is_number() ? extras["luciaFace"][i].get<float>() : 0.f;
+            Control(section, FaceShape::Labels[i], value,
+                    [this, i](float v) { m_Document.Model["asset"]["extras"]["luciaFace"][i] = v; },
+                    -1.f, 1.f, "Face");
+        }
+        AddMaterials(fields);
+    }
+    else
+    {
+        AddMorphs(Section(fields, "Face"));
+        AddMaterials(fields);
+    }
+}
+
+void HumanoidPanel::AddFaceFeaturesTab(UIElement& fields)
+{
+    auto& sub = ToolRow(fields, "inspector-subtab-row");
+    for (int i = 0; i < 2; ++i)
+    {
+        auto* btn = ToolButton(sub, "segmented-button", i == 0 ? "Teeth" : "Eyelashes", [this, i] {
+            m_FaceFeatureTab = i;
+            if (m_Starter)
+                m_View.Frame = i == 0 ? "Mouth" : "Eyes";
+            m_Dirty = true;
+            Refresh();
+        });
+        btn->SetId(i == 0 ? "HFaceFeatureTeeth" : "HFaceFeatureEyelashes");
+        if (m_FaceFeatureTab == i)
+            btn->AddClass("segmented-button-selected");
+    }
+
+    auto ff = FaceFeatures::Read(m_Document.Model);
+    auto addColorSwatches = [&](UIElement& section, const std::string& label, std::array<float, 3> curCol,
+                                const std::vector<uint32>& palette, std::function<void(std::array<float, 3>)> apply) {
+        auto* row = InspectorUI::AddRow(&section);
+        InspectorUI::AddLabel(row, label);
+        auto& strip = ToolRow(section);
+        for (const uint32 shade : palette)
+        {
+            auto chip = std::make_unique<Button>();
+            chip->AddClass("humanoid-chip");
+            chip->Style().Set(Style::BackgroundColor, shade);
+            const auto curRgb = InspectorUI::HdrColorToPickerState(
+                ColorLinear(curCol[0], curCol[1], curCol[2], 1.f), 1.f).Argb;
+            if ((shade & 0xffffffu) == (curRgb & 0xffffffu))
+                chip->AddClass("chosen");
+            chip->SetOnClick([this, shade, apply](UIEvent&) {
+                const auto rgb = InspectorUI::PickerStateToHdrColor(shade, 1.f, 1.f);
+                m_History.Begin(m_Undo, "Change feature color");
+                apply({rgb.r, rgb.g, rgb.b});
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+            strip.AddChild(std::move(chip));
+        }
+    };
+
+    if (m_FaceFeatureTab == 0)
+    {
+        auto& teethSec = Section(fields, "Teeth", "humanoid-symbol-face");
+        auto* showRow = InspectorUI::AddRow(&teethSec);
+        InspectorUI::AddLabel(showRow, "Show teeth");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(showRow), ff.ShowTeeth)
+            ->SetOnValueChanged([this](bool on) {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.ShowTeeth = on;
+                m_History.Begin(m_Undo, "Toggle teeth");
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+            });
+        InspectorUI::AddActionButton(&teethSec, "humanoid-template", "Focus mouth", [this] {
+            m_View.Frame = "Mouth";
+            m_View.Yaw = 0.f;
+            m_View.Pitch = 0.f;
+            m_View.Pan = {};
+            m_View.Zoom = 1.f;
+            m_Dirty = true;
+            UpdateButtons();
+        });
+
+        auto& modes = ToolRow(teethSec, "inspector-subtab-row");
+        constexpr const char* kPreviewNames[] = {"Inspect", "Smile", "Laugh"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = ToolButton(modes, "segmented-button", kPreviewNames[i], [this, i] {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.Preview = static_cast<TeethPreviewMode>(i);
+                cur.Write(m_Document.Model);
+                m_Dirty = true;
+                Refresh();
+            });
+            b->SetId("HExprMode_" + std::to_string(i));
+            if (static_cast<int>(ff.Preview) == i)
+                b->AddClass("segmented-button-selected");
+        }
+
+        Control(teethSec, "Jaw open", ff.JawOpen, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.JawOpen = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+
+        // Interactive Teeth Arch Diagram
+        UpdateTeethDiagramTexture();
+        auto pad = std::make_unique<UIElement>();
+        pad->SetId("TeethArchPad");
+        pad->AddClass("humanoid-teeth-pad");
+        if (!m_TeethTextureName.empty())
+            UI::Layout::SetBackgroundResourceName(*pad, m_TeethTextureName);
+        UIElement* padRaw = pad.get();
+        const auto handles = TeethHandles();
+        for (int hi = 0; hi < static_cast<int>(handles.size()); ++hi)
+        {
+            const auto spec = handles[hi];
+            auto dot = std::make_unique<UIElement>();
+            dot->AddClass("humanoid-teeth-handle");
+            dot->SetTooltip(std::string(spec.Label) + (spec.Horizontal ? " (drag left/right)" : " (drag up/down)"));
+            dot->Style()
+                .Set(Style::PositionLeft, StyleLength::Percent(spec.NormX * 100.f - 2.5f))
+                .Set(Style::PositionTop, StyleLength::Percent(spec.NormY * 100.f - 4.7f));
+            UIElement* dotRaw = dot.get();
+            dot->RegisterEventHandler(kEventMouseDown, [this, hi, spec, dotRaw](UIEvent& e) {
+                if (e.Button != 0)
+                    return;
+                m_TeethDragHandle = hi;
+                m_TeethDragStart = spec.Horizontal ? e.X : e.Y;
+                m_TeethDragValue = spec.Get(FaceFeatures::Read(m_Document.Model));
+                dotRaw->AddClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->CaptureMouse(dotRaw);
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseMove, [this, hi, spec, padRaw](UIEvent& e) {
+                if (m_TeethDragHandle != hi)
+                    return;
+                const float span = std::max(40.f, spec.Horizontal ? padRaw->GetLayoutWidth() * 0.45f : padRaw->GetLayoutHeight() * 0.55f);
+                const float delta = ((spec.Horizontal ? e.X : e.Y) - m_TeethDragStart) / span;
+                const float next = std::clamp(m_TeethDragValue + (spec.Horizontal ? delta : -delta), 0.f, 1.f);
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                spec.Set(cur, next);
+                cur.Write(m_Document.Model);
+                UpdateTeethDiagramTexture();
+                m_Dirty = true;
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseUp, [this, hi, dotRaw](UIEvent& e) {
+                if (m_TeethDragHandle != hi)
+                    return;
+                m_TeethDragHandle = -1;
+                dotRaw->RemoveClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->ReleaseMouseCapture();
+                m_History.Commit();
+                e.Stop();
+            });
+            pad->AddChild(std::move(dot));
+        }
+        teethSec.AddChild(std::move(pad));
+
+        Control(teethSec, "Worn down", ff.WornDown, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.WornDown = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+        Control(teethSec, "Central gap", ff.CentralGap, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CentralGap = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+
+        auto& smileSec = Section(fields, "Smile style");
+        Caption(smileSec, "Smile and Laugh preview your settings without changing the saved pose.");
+        Control(smileSec, "Gum exposure", ff.GumExposure, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.GumExposure = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+        Control(smileSec, "Smile width", ff.SmileWidth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.SmileWidth = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(smileSec, "Corner lift", ff.CornerLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CornerLift = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(smileSec, "Lower teeth", ff.LowerTeeth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LowerTeeth = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+        Control(smileSec, "Asymmetry", ff.Asymmetry, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.Asymmetry = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(smileSec, "Lip thinning", ff.LipThinning, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LipThinning = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(smileSec, "Cheek lift", ff.CheekLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CheekLift = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+
+        auto& matSec = Section(fields, "Teeth material");
+        Control(matSec, "Roughness", ff.TeethRoughness, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.TeethRoughness = v;
+            cur.Write(m_Document.Model);
+        }, 0.05f, 1.f, "Face");
+        addColorSwatches(matSec, "Enamel tint", ff.TeethColor,
+                         {0xfffaf7ef, 0xfff3ebd8, 0xffe8dcc0, 0xffd9c8a4, 0xffc6b38e, 0xffffffff, 0xffe6e6ea, 0xffb8a890},
+                         [this](std::array<float, 3> c) {
+                             auto cur = FaceFeatures::Read(m_Document.Model);
+                             cur.TeethColor = c;
+                             cur.Write(m_Document.Model);
+                             UpdateTeethDiagramTexture();
+                         });
+    }
+    else
+    {
+        auto& lashSec = Section(fields, "Eyelashes", "humanoid-symbol-eyes");
+        auto* showRow = InspectorUI::AddRow(&lashSec);
+        InspectorUI::AddLabel(showRow, "Show eyelashes");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(showRow), ff.ShowEyelashes)
+            ->SetOnValueChanged([this](bool on) {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.ShowEyelashes = on;
+                m_History.Begin(m_Undo, "Toggle eyelashes");
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+            });
+        Control(lashSec, "Length", ff.LashLength, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashLength = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Curl", ff.LashCurl, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashCurl = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Density", ff.LashDensity, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashDensity = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Thickness", ff.LashThickness, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashThickness = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Lower lashes", ff.LowerLashes, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LowerLashes = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        addColorSwatches(lashSec, "Lash color", ff.LashColor,
+                         {0xff141212, 0xff261b15, 0xff3d281c, 0xff5a3c24, 0xff7e5430, 0xff2f3542, 0xff592836, 0xff1e2d4f},
+                         [this](std::array<float, 3> c) {
+                             auto cur = FaceFeatures::Read(m_Document.Model);
+                             cur.LashColor = c;
+                             cur.Write(m_Document.Model);
+                         });
+    }
+}
+
+void HumanoidPanel::AddFaceOtherTabs(UIElement& fields)
+{
+    auto ff = FaceFeatures::Read(m_Document.Model);
+    if (m_FaceTab == 1) // Precision
+    {
+        auto& sec = Section(fields, "Precision controls");
+        auto* mirRow = InspectorUI::AddRow(&sec);
+        InspectorUI::AddLabel(mirRow, "Mirror edits");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(mirRow), m_Mirror)
+            ->SetOnValueChanged([this](bool on) { m_Mirror = on; });
+        for (int i = 0; i < 6; ++i)
+            Control(sec, FaceFeatures::RegionLabels[i], ff.Regions[i], [this, i](float v) {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.Regions[i] = v;
+                cur.Write(m_Document.Model);
+            }, -0.25f, 0.25f, "Face");
+        Control(sec, "Jaw open (fine)", ff.JawOpen, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.JawOpen = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 0.35f, "Face");
+    }
+    else if (m_FaceTab == 2) // Transform
+    {
+        auto& sec = Section(fields, "Head & neck transform");
+        Control(sec, "Head scale", ff.HeadScale, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadScale = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Head pitch", ff.HeadPitch, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadPitch = v;
+            cur.Write(m_Document.Model);
+        }, -25.f, 25.f, "Face");
+        Control(sec, "Head yaw", ff.HeadYaw, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadYaw = v;
+            cur.Write(m_Document.Model);
+        }, -35.f, 35.f, "Face");
+        Control(sec, "Head roll", ff.HeadRoll, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadRoll = v;
+            cur.Write(m_Document.Model);
+        }, -25.f, 25.f, "Face");
+        Control(sec, "Neck length", ff.NeckLength, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.NeckLength = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Neck width", ff.NeckWidth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.NeckWidth = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+    }
+    else if (m_FaceTab == 3) // Sculpt
+    {
+        auto& sec = Section(fields, "Direct sculpting");
+        auto* markRow = InspectorUI::AddRow(&sec);
+        InspectorUI::AddLabel(markRow, "Show markers");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(markRow), m_View.Markers)
+            ->SetOnValueChanged([this](bool on) { m_View.Markers = on; m_Dirty = true; UpdateButtons(); });
+        auto* mirRow = InspectorUI::AddRow(&sec);
+        InspectorUI::AddLabel(mirRow, "Mirror strokes");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(mirRow), m_Mirror)
+            ->SetOnValueChanged([this](bool on) { m_Mirror = on; });
+        Control(sec, "Brush radius", m_Brush, [this](float v) { m_Brush = v; }, .005f, .25f, "Face");
+        Control(sec, "Surface smoothing", ff.SurfaceSmoothing, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.SurfaceSmoothing = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        InspectorUI::AddActionButton(&sec, "humanoid-template", "Reset sculpt strokes", [this] {
+            m_History.Begin(m_Undo, "Reset sculpt");
+            if (m_Document.Model.contains("asset") && m_Document.Model["asset"].contains("extras"))
+                m_Document.Model["asset"]["extras"].erase("luciaSculpt");
+            m_History.Commit();
+            m_Dirty = true;
+            Refresh();
+        });
+    }
+    else if (m_FaceTab == 4) // Blend
+    {
+        auto& sec = Section(fields, "Preset blend");
+        const auto presets = ShippedFacePresets();
+        for (size_t i = 0; i < presets.size(); ++i)
+            Control(sec, presets[i].Name, m_FaceBlendWeights[i], [this, i](float v) {
+                m_FaceBlendWeights[i] = v;
+            }, 0.f, 1.f, "Face");
+        auto& row = ToolRow(sec);
+        ToolButton(row, "humanoid-option", "Apply blend", [this, presets] {
+            float total = 0.f;
+            for (float w : m_FaceBlendWeights)
+                total += w;
+            if (total <= 1e-4f)
+                return;
+            ShippedFacePreset mix;
+            mix.Name = "Blend";
+            mix.SkinColor = {0, 0, 0};
+            mix.LipsColor = {0, 0, 0};
+            mix.IrisColor = {0, 0, 0};
+            mix.Exposure = 0.f;
+            for (size_t i = 0; i < presets.size(); ++i)
+            {
+                const float k = m_FaceBlendWeights[i] / total;
+                mix.FaceWidth += k * presets[i].FaceWidth;
+                mix.Jaw += k * presets[i].Jaw;
+                mix.NoseLength += k * presets[i].NoseLength;
+                mix.MouthWidth += k * presets[i].MouthWidth;
+                mix.Smile += k * presets[i].Smile;
+                mix.BrowLift += k * presets[i].BrowLift;
+                mix.IrisScale += k * presets[i].IrisScale;
+                mix.Exposure += k * presets[i].Exposure;
+                for (int c = 0; c < 3; ++c)
+                {
+                    mix.SkinColor[c] += k * presets[i].SkinColor[c];
+                    mix.LipsColor[c] += k * presets[i].LipsColor[c];
+                    mix.IrisColor[c] += k * presets[i].IrisColor[c];
+                }
+                for (size_t r = 0; r < 6; ++r)
+                    mix.Features.Regions[r] += k * presets[i].Features.Regions[r];
+            }
+            m_History.Begin(m_Undo, "Apply face blend");
+            ApplyShippedFacePreset(m_Document, mix, m_IncludeSavedLighting, m_View.Exposure);
+            m_History.Commit();
+            m_Dirty = true;
+            Refresh();
+        });
+        ToolIconButton(row, "humanoid-option", "humanoid-icon-reset", "Reset blend", [this] {
+            m_FaceBlendWeights = {1.f, 0.f, 0.f, 0.f};
+            Refresh();
+        });
+    }
+    else if (m_FaceTab == 6) // Expression
+    {
+        auto& sec = Section(fields, "Expression");
+        auto& modes = ToolRow(sec, "inspector-subtab-row");
+        constexpr const char* kPreviewNames[] = {"Inspect", "Smile", "Laugh"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = ToolButton(modes, "segmented-button", kPreviewNames[i], [this, i] {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.Preview = static_cast<TeethPreviewMode>(i);
+                cur.Write(m_Document.Model);
+                m_Dirty = true;
+                Refresh();
+            });
+            b->SetId("HExprMode_" + std::to_string(i));
+            if (static_cast<int>(ff.Preview) == i)
+                b->AddClass("segmented-button-selected");
+        }
+        Control(sec, "Jaw open", ff.JawOpen, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.JawOpen = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(sec, "Smile width", ff.SmileWidth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.SmileWidth = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Corner lift", ff.CornerLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CornerLift = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Gum exposure", ff.GumExposure, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.GumExposure = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(sec, "Asymmetry", ff.Asymmetry, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.Asymmetry = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Lip thinning", ff.LipThinning, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LipThinning = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(sec, "Cheek lift", ff.CheekLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CheekLift = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+    }
+    else if (m_FaceTab == 7) // Measure
+    {
+        auto& sec = Section(fields, "Face measurements");
+        const auto m = ComputeFaceMeasurements(m_Document, ff);
+        auto readout = [&](const char* label, float mm) {
+            InspectorUI::AddReadoutRow(&sec, label, "", std::format("{:.1f} mm", mm), nullptr);
+        };
+        readout("Inter-pupillary distance", m.IpdMm);
+        readout("Face width", m.FaceWidthMm);
+        readout("Nose length", m.NoseLengthMm);
+        readout("Jaw width", m.JawWidthMm);
+        readout("Mouth width", m.MouthWidthMm);
+        readout("Head height", m.HeadHeightMm);
+        readout("Neck length", m.NeckLengthMm);
+    }
+}
+
 void HumanoidPanel::AddFaces(UIElement& fields)
 {
     auto& library = Section(fields, "Faces", "humanoid-symbol-face");
     auto& actions = ToolRow(library);
     const auto folder = FaceFolder(bool(m_View.Face));
-    ToolButton(actions, "humanoid-option", "Import face…", [this, folder] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Import face…", [this, folder] {
         auto path = Platform::SelectFile(folder, "Humanoid face", "*.json");
         if (!path.empty())
             ApplyFace(path);
     });
-    ToolButton(actions, "humanoid-option", "Save current", [this, folder] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save current", [this, folder] {
         Json shape;
         if (m_View.Face)
             shape = m_Document.Model.at("face");
@@ -1636,11 +2933,275 @@ void HumanoidPanel::AddClothControls(UIElement& fields)
 
 void HumanoidPanel::AddOutfit(UIElement& fields)
 {
-    auto& outfit = Section(fields, "Outfit", "humanoid-symbol-clothing");
+    auto& topActions = ToolRow(fields);
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-reset", "Reset to starting point", [this] {
+        m_History.Begin(m_Undo, "Reset clothing tests");
+        GarmentTestState::Clear(m_Document.Model);
+        if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
+            m_Document.Model["asset"].contains("extras") && m_Document.Model["asset"]["extras"].is_object())
+        {
+            auto& extras = m_Document.Model["asset"]["extras"];
+            extras.erase("activeGarmentCatalog");
+            extras.erase("activeGarmentTint");
+        }
+        m_View.SimulateCloth = false;
+        m_Flow = false;
+        m_History.Commit();
+        m_Dirty = true;
+        Refresh();
+    });
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-save", "Save", [this] {
+        if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
+            btn->TriggerClick();
+    });
+
+    auto& topTabs = ToolRow(fields, "inspector-subtab-row");
+    for (int i = 0; i < 2; ++i)
+    {
+        constexpr const char* kTop[] = {"Outfit", "Library"};
+        auto* b = ToolButton(topTabs, "segmented-button", kTop[i], [this, i] {
+            m_ClothingView = i;
+            if (i == 1)
+                m_OutfitTab = 3;
+            else if (m_OutfitTab == 3)
+                m_OutfitTab = 0;
+            Refresh();
+        });
+        b->SetId(std::string("HClothingTab_") + kTop[i]);
+        if (m_ClothingView == i)
+            b->AddClass("segmented-button-selected");
+    }
+
+    auto filter = std::make_unique<SearchFieldWithFilter>();
+    filter->AddClass("humanoid-filter-field");
+    filter->SetId("ClothingControlFilter");
+    filter->SetPlaceholder("Filter controls");
+    filter->SetValue(m_ControlFilter);
+    auto onFilter = [this](const std::string& val) {
+        if (m_ControlFilter == val)
+            return;
+        m_ControlFilter = val;
+        PostAction([this] { Refresh(); });
+    };
+    filter->SetOnQueryChanging(onFilter);
+    filter->SetOnQueryChanged(onFilter);
+    fields.AddChild(std::move(filter));
+
     auto& fabric = m_View.Fabric;
     const int count = m_Settings.Skirt ? 5 : 4;
     if (fabric.Selected >= count)
         fabric.Selected = 0;
+
+    if (m_ClothingView == 1 || m_OutfitTab == 3)
+    {
+        m_ClothingView = 1;
+        m_OutfitTab = 3;
+        EnsureGarmentCatalogThumbnails();
+        const auto catalog = BuiltinGarmentCatalog();
+        std::string activeId;
+        if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
+            m_Document.Model["asset"].contains("extras") && m_Document.Model["asset"]["extras"].is_object())
+            activeId = m_Document.Model["asset"]["extras"].value("activeGarmentCatalog", std::string{});
+
+        auto& grid = ToolRow(fields);
+        grid.AddClass("humanoid-card-grid");
+        for (size_t i = 0; i < catalog.size(); ++i)
+        {
+            const auto item = catalog[i];
+            if (!MatchesControlFilter(item.Name) && !MatchesControlFilter(item.Region))
+                continue;
+            AddPreviewCard(
+                grid,
+                m_GarmentCatalogThumbs[i].IsValid() ? m_GarmentCatalogThumbNames[i] : std::string{},
+                item.Name,
+                [this, item] {
+                    m_History.Begin(m_Undo, std::string("Apply garment ") + item.Name);
+                    ApplyCatalogGarment(m_Document, m_Settings, m_View.Fabric, item, m_Starter);
+                    m_History.Commit();
+                    if (m_Starter)
+                        m_View.Load(m_Document);
+                    m_Dirty = true;
+                    Refresh();
+                },
+                true, activeId == item.Id, "+");
+        }
+
+        const CatalogGarment* activeItem = activeId.empty() ? nullptr : FindCatalogGarment(activeId);
+        auto& info = Section(fields, "Garment", "humanoid-symbol-clothing");
+        if (activeItem)
+        {
+            InspectorUI::AddReadoutRow(&info, "Name", "Selected garment", activeItem->Name, nullptr);
+            InspectorUI::AddReadoutRow(&info, "Region", "Body region", activeItem->Region, nullptr);
+            InspectorUI::AddReadoutRow(&info, "Fabric", "Material profile",
+                                       Tailoring::Fabrics[std::clamp(activeItem->FabricIndex, 0, int(Tailoring::Fabrics.size()) - 1)].Name,
+                                       nullptr);
+            const auto hex = std::format("#{:02x}{:02x}{:02x}",
+                                         int(std::lround(std::clamp(activeItem->Color[0], 0.f, 1.f) * 255.f)),
+                                         int(std::lround(std::clamp(activeItem->Color[1], 0.f, 1.f) * 255.f)),
+                                         int(std::lround(std::clamp(activeItem->Color[2], 0.f, 1.f) * 255.f)));
+            InspectorUI::AddReadoutRow(&info, "Color", "Primary dye", hex, nullptr);
+            const int slot = std::clamp(activeItem->Slot, 0, 4);
+            auto* visRow = InspectorUI::AddRow(&info);
+            InspectorUI::AddLabel(visRow, "Visible");
+            InspectorUI::AddToggle(InspectorUI::AddFieldContainer(visRow), m_View.Fabric.Visible[slot])
+                ->SetOnValueChanged([this, slot](bool on) {
+                    m_View.Fabric.Visible[slot] = on;
+                    m_Dirty = true;
+                    Refresh();
+                });
+        }
+        else
+        {
+            Caption(info, "Select a garment card above to apply its fit, fabric, and dye.");
+        }
+
+        if (!m_Starter)
+            return;
+
+        auto& library = Section(fields, "Custom garment assets", "humanoid-symbol-clothing");
+        InspectorUI::AddActionButton(&library, "humanoid-template",
+            m_Settings.Skirt ? "Remove pleated skirt" : "Add pleated skirt", [this] {
+                m_History.Begin(m_Undo, "Change skirt");
+                SetSkirt(m_Document, m_Settings, !m_Settings.Skirt);
+                m_View.Fabric.Selected = m_Settings.Skirt ? 4 : 0;
+                m_View.Fabric.Visible[4] = true;
+                m_History.Commit();
+                m_View.Load(m_Document);
+                Refresh();
+            })->SetId("ChangeSkirt");
+        const auto id = fabric.Selected;
+        const auto& extras = m_Document.Model["asset"]["extras"];
+        const bool imported = extras.contains("garmentGeometry") &&
+                              extras["garmentGeometry"].contains(FabricInspection::Names[fabric.Selected]);
+        auto& geometry = ToolRow(library);
+        auto loadGarment = [this, id](const std::filesystem::path& path) {
+            if (path.empty())
+                return;
+            std::string bytes;
+            if (!ReadFileTextShared(path, bytes) || bytes.empty())
+                return Status("Could not read the garment.");
+            m_History.Begin(m_Undo, "Import garment mesh");
+            const bool ok = ImportGarment(m_Document, m_Settings, id, bytes);
+            m_History.Commit();
+            if (!ok)
+                return Status("Choose a triangulated garment in meters with baked transforms.");
+            m_View.Fabric.Visible[id] = true;
+            m_View.Load(m_Document);
+            Refresh();
+        };
+        ToolIconButton(geometry, "humanoid-option", "humanoid-icon-open", "Import garment GLB…", [loadGarment] {
+            loadGarment(Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Garment", "*.glb"));
+        });
+        if (imported)
+            ToolButton(geometry, "humanoid-option", "Restore draft", [this, id] {
+                m_History.Begin(m_Undo, "Restore garment draft");
+                ImportGarment(m_Document, m_Settings, id, {});
+                m_History.Commit();
+                m_View.Load(m_Document);
+                Refresh();
+            });
+        Caption(library, "Import a garment fitted to the starter T-pose in meters. The layer supplies dye and fabric.");
+        const auto assets = EngineCore::GetInstance().GetResolvedAssetRoot() / "Garments";
+        std::error_code scanError;
+        for (std::filesystem::directory_iterator it(assets, scanError), end; !scanError && it != end; it.increment(scanError))
+        {
+            const auto path = it->path();
+            if (LowerCaseExtension(path) == ".glb" && it->is_regular_file(scanError))
+                InspectorUI::AddActionButton(&library, "humanoid-template", "Import " + PathToUtf8(path.stem()),
+                    [loadGarment, path] { loadGarment(path); });
+        }
+        const auto folder = FaceFolder(false).parent_path() / "Garments";
+        auto& actions = ToolRow(library);
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save design…", [this, id, folder] {
+            std::error_code error;
+            std::filesystem::create_directories(folder, error);
+            auto path = Platform::SaveFile(folder, "Garment", "*.json");
+            if (path.empty())
+                return;
+            Json data{{"garment", id}};
+            Tailoring::Read(m_Document.Model).Store(data);
+            auto& materials = m_Document.Model["materials"];
+            for (const auto& material : materials)
+                if (Name(material, "") == GarmentMaterial(materials, id))
+                    data["dye"] = material["pbrMetallicRoughness"]["baseColorFactor"];
+            if (!FileSystem::ReplaceFileContents(path, data.dump()))
+                Status("Could not save garment.");
+        });
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Load design…", [this, id, folder] {
+            const auto path = Platform::SelectFile(folder, "Garment", "*.json");
+            if (path.empty())
+                return;
+            std::string bytes;
+            if (!ReadFileTextShared(path, bytes) || bytes.size() > 65536)
+                return Status("Could not read garment.");
+            auto data = Json::parse(bytes, nullptr, false);
+            if (!data.is_object() || data["garment"] != id || !data["dye"].is_array() || data["dye"].size() != 4 ||
+                !std::ranges::all_of(data["dye"], [](const Json& n) { return n.is_number() && n >= 0 && n <= 1; }))
+                return Status("Choose a design for the selected garment.");
+            const auto saved = Tailoring::Read(data);
+            Json check;
+            saved.Store(check);
+            if (check["asset"] != data["asset"])
+                return Status("Invalid garment measurements.");
+            auto current = Tailoring::Read(m_Document.Model);
+            current.Panels[id] = saved.Panels[id];
+            current.Cuts[id] = saved.Cuts[id];
+            current.Pieces[id] = saved.Pieces[id];
+            current.Join[id] = saved.Join[id];
+            current.ClearSeams(id);
+            for (const auto& seam : saved.Seams)
+                if (seam.A.Garment == id && seam.B.Garment == id)
+                    current.Sew(seam.A, seam.B, seam.Reverse);
+            current.Material[id] = saved.Material[id];
+            current.Linked[id] = saved.Linked[id];
+            current.Seam[id] = saved.Seam[id];
+            m_History.Begin(m_Undo, "Load garment");
+            current.Store(m_Document.Model);
+            RebuildPanels(m_Document, m_Settings);
+            m_View.Load(m_Document);
+            auto& materials = m_Document.Model["materials"];
+            for (auto& material : materials)
+                if (Name(material, "") == GarmentMaterial(materials, id))
+                {
+                    auto& pbr = material["pbrMetallicRoughness"];
+                    pbr["baseColorFactor"] = data["dye"];
+                    pbr["roughnessFactor"] = Tailoring::Fabrics[current.Material[id]].Roughness;
+                }
+            m_History.Commit();
+            Refresh();
+        });
+        Caption(library, "Designs store patterns, fabric and dye. Save a project to keep imported geometry.");
+        return;
+    }
+
+    if (!m_Starter)
+    {
+        auto& sim = Section(fields, "Viewport garment tests", "humanoid-symbol-clothing");
+        Control(sim, "Cloth wind", m_View.ClothWind, [this](float v) { m_View.ClothWind = v; }, 0.f, 2.f);
+        auto& testRow = ToolRow(sim);
+        ToolIconButton(testRow, "humanoid-option", "humanoid-icon-play",
+                       m_View.SimulateCloth ? "Stop simulation" : "Simulate cloth", [this] {
+            m_View.SimulateCloth = !m_View.SimulateCloth;
+            m_Flow = m_View.SimulateCloth;
+            m_Dirty = true;
+            UpdateButtons();
+            Refresh();
+        });
+        ToolIconButton(testRow, "humanoid-option", "humanoid-icon-reset", "Reset all tests", [this] {
+            m_History.Begin(m_Undo, "Reset all garment tests");
+            GarmentTestState::Clear(m_Document.Model);
+            m_History.Commit();
+            m_Dirty = true;
+            Refresh();
+        });
+        const auto tests = GarmentTestState::Read(m_Document.Model);
+        InspectorUI::AddReadoutRow(&sim, "Active tests", "Pull and pin anchors",
+                                   std::to_string(tests.Pins.size()), nullptr);
+        Caption(sim, "Use Pull or Pin in the viewport bar to test fabric drape, or switch to Library to style garments.");
+        return;
+    }
+
+    auto& outfit = Section(fields, "Outfit", "humanoid-symbol-clothing");
     const auto fit = Tailoring::Read(m_Document.Model);
     for (int i : fit.Order)
     {
@@ -1682,16 +3243,16 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             eye->AddClass("humanoid-visible");
     }
     auto& layers = ToolRow(outfit);
-    for (int direction : {-1,1})
+    for (int direction : {-1, 1})
     {
-        auto* button = ToolButton(layers, "humanoid-option", direction < 0 ? "Move up" : "Move down", [this,direction] {
+        auto* button = ToolButton(layers, "humanoid-option", direction < 0 ? "Move up" : "Move down", [this, direction] {
             auto pattern = Tailoring::Read(m_Document.Model);
             const int pos = pattern.Layer(m_View.Fabric.Selected);
             const int next = pos + direction;
             if (next < 0 || next >= (m_Settings.Skirt ? 5 : 4))
                 return;
             m_History.Begin(m_Undo, "Reorder outfit");
-            std::swap(pattern.Order[pos],pattern.Order[next]);
+            std::swap(pattern.Order[pos], pattern.Order[next]);
             if (pattern.Spacing == 0)
                 pattern.Spacing = .002f;
             pattern.Store(m_Document.Model);
@@ -1702,130 +3263,16 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         button->SetEnabled(next >= 0 && next < count);
     }
     auto& tools = ToolRow(fields, "inspector-subtab-row");
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 3; ++i)
     {
-        constexpr const char* pages[] = {"Fit", "Pattern", "Simulation", "Library"};
-        auto* button = ToolButton(tools, "segmented-button", pages[i], [this,i] { m_OutfitTab = i; Refresh(); });
+        constexpr const char* pages[] = {"Fit", "Pattern", "Simulation"};
+        auto* button = ToolButton(tools, "segmented-button", pages[i], [this, i] { m_OutfitTab = i; Refresh(); });
         if (m_OutfitTab == i)
             button->AddClass("segmented-button-selected");
     }
     const auto& extras = m_Document.Model["asset"]["extras"];
     const bool imported = extras.contains("garmentGeometry") &&
                           extras["garmentGeometry"].contains(FabricInspection::Names[fabric.Selected]);
-    if (m_OutfitTab == 3)
-    {
-        auto& library = Section(fields, "Garment library", "humanoid-symbol-clothing");
-        InspectorUI::AddActionButton(&library, "humanoid-template",
-            m_Settings.Skirt ? "Remove pleated skirt" : "Add pleated skirt", [this] {
-                m_History.Begin(m_Undo, "Change skirt");
-                SetSkirt(m_Document, m_Settings, !m_Settings.Skirt);
-                m_View.Fabric.Selected = m_Settings.Skirt ? 4 : 0;
-                m_View.Fabric.Visible[4] = true;
-                m_History.Commit();
-                m_View.Load(m_Document);
-                Refresh();
-            })->SetId("ChangeSkirt");
-        const auto id = fabric.Selected;
-        auto& geometry = ToolRow(library);
-        auto loadGarment = [this,id](const std::filesystem::path& path) {
-            if (path.empty())
-                return;
-            std::string bytes;
-            if (!ReadFileTextShared(path,bytes) || bytes.empty())
-                return Status("Could not read the garment.");
-            m_History.Begin(m_Undo,"Import garment mesh");
-            const bool ok = ImportGarment(m_Document,m_Settings,id,bytes);
-            m_History.Commit();
-            if (!ok)
-                return Status("Choose a triangulated garment in meters with baked transforms.");
-            m_View.Fabric.Visible[id] = true;
-            m_View.Load(m_Document);
-            Refresh();
-        };
-        ToolButton(geometry,"humanoid-option","Import garment GLB…",[loadGarment] {
-            loadGarment(Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(),"Garment","*.glb"));
-        });
-        if (imported)
-            ToolButton(geometry,"humanoid-option","Restore draft",[this,id] {
-                m_History.Begin(m_Undo,"Restore garment draft");
-                ImportGarment(m_Document,m_Settings,id,{});
-                m_History.Commit();
-                m_View.Load(m_Document);
-                Refresh();
-            });
-        Caption(library,"Import a garment fitted to the starter T-pose in meters. The layer supplies dye and fabric.");
-        const auto assets = EngineCore::GetInstance().GetResolvedAssetRoot() / "Garments";
-        std::error_code scanError;
-        for (std::filesystem::directory_iterator it(assets,scanError),end; !scanError && it != end; it.increment(scanError))
-        {
-            const auto path = it->path();
-            if (LowerCaseExtension(path) == ".glb" && it->is_regular_file(scanError))
-                InspectorUI::AddActionButton(&library,"humanoid-template","Import " + PathToUtf8(path.stem()),
-                    [loadGarment,path] { loadGarment(path); });
-        }
-        const auto folder = FaceFolder(false).parent_path() / "Garments";
-        auto& actions = ToolRow(library);
-        ToolButton(actions, "humanoid-option", "Save design…", [this,id,folder] {
-            std::error_code error;
-            std::filesystem::create_directories(folder,error);
-            auto path = Platform::SaveFile(folder, "Garment", "*.json");
-            if (path.empty())
-                return;
-            Json data{{"garment",id}};
-            Tailoring::Read(m_Document.Model).Store(data);
-            auto& materials = m_Document.Model["materials"];
-            for (const auto& material : materials)
-                if (Name(material,"") == GarmentMaterial(materials,id))
-                    data["dye"] = material["pbrMetallicRoughness"]["baseColorFactor"];
-            if (!FileSystem::ReplaceFileContents(path, data.dump()))
-                Status("Could not save garment.");
-        });
-        ToolButton(actions, "humanoid-option", "Load design…", [this,id,folder] {
-            const auto path = Platform::SelectFile(folder, "Garment", "*.json");
-            if (path.empty())
-                return;
-            std::string bytes;
-            if (!ReadFileTextShared(path,bytes) || bytes.size() > 65536)
-                return Status("Could not read garment.");
-            auto data = Json::parse(bytes,nullptr,false);
-            if (!data.is_object() || data["garment"] != id || !data["dye"].is_array() || data["dye"].size() != 4 ||
-                !std::ranges::all_of(data["dye"], [](const Json& n) { return n.is_number() && n >= 0 && n <= 1; }))
-                return Status("Choose a design for the selected garment.");
-            const auto saved = Tailoring::Read(data);
-            Json check;
-            saved.Store(check);
-            if (check["asset"] != data["asset"])
-                return Status("Invalid garment measurements.");
-            auto current = Tailoring::Read(m_Document.Model);
-            current.Panels[id] = saved.Panels[id];
-            current.Cuts[id] = saved.Cuts[id];
-            current.Pieces[id] = saved.Pieces[id];
-            current.Join[id] = saved.Join[id];
-            current.ClearSeams(id);
-            for (const auto& seam : saved.Seams)
-                if (seam.A.Garment == id && seam.B.Garment == id)
-                    current.Sew(seam.A,seam.B,seam.Reverse);
-            current.Material[id] = saved.Material[id];
-            current.Linked[id] = saved.Linked[id];
-            current.Seam[id] = saved.Seam[id];
-            m_History.Begin(m_Undo,"Load garment");
-            current.Store(m_Document.Model);
-            RebuildPanels(m_Document,m_Settings);
-            m_View.Load(m_Document);
-            auto& materials = m_Document.Model["materials"];
-            for (auto& material : materials)
-                if (Name(material,"") == GarmentMaterial(materials,id))
-                {
-                    auto& pbr = material["pbrMetallicRoughness"];
-                    pbr["baseColorFactor"] = data["dye"];
-                    pbr["roughnessFactor"] = Tailoring::Fabrics[current.Material[id]].Roughness;
-                }
-            m_History.Commit();
-            Refresh();
-        });
-        Caption(library, "Designs store patterns, fabric and dye. Save a project to keep imported geometry.");
-        return;
-    }
     if (m_OutfitTab == 1 && imported)
         return AddImportedPattern(fields);
     if (m_OutfitTab == 1)
@@ -1914,7 +3361,7 @@ void HumanoidPanel::AddGroomBrushes(UIElement& fields)
         color.Value->RegisterEventHandler(kEventMouseDown, open);
     }
     auto& actions = ToolRow(brushes);
-    ToolButton(actions, "humanoid-option", "Load style…", [this] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Load style…", [this] {
         auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Groom edits", "*.json");
         if (path.empty())
             return;
@@ -1931,7 +3378,7 @@ void HumanoidPanel::AddGroomBrushes(UIElement& fields)
         m_History.Commit();
         Refresh();
     });
-    ToolButton(actions, "humanoid-option", "Save style…", [this] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save style…", [this] {
         const auto path = Platform::SaveFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Groom edits", "*.json");
         if (path.empty())
             return;
@@ -2071,8 +3518,10 @@ void HumanoidPanel::Refresh()
         Status("Save to Assets, then drag the model into a scene.");
     if (m_Output)
         return AddOutput(*fields);
-    if (!m_ViewSettings && m_Page == "Face" && (m_View.Face || m_Starter))
-        AddFaces(*fields);
+    if (!m_ViewSettings && m_Page == "Face")
+        return AddFaceWorkspace(*fields);
+    if (!m_ViewSettings && m_Page == "Feet")
+        return AddFeetWorkspace(*fields);
     if (m_ViewSettings)
     {
         auto& view = Section(*fields, "View settings");
@@ -2088,7 +3537,21 @@ void HumanoidPanel::Refresh()
             m_View.Zoom = 1;
             Refresh();
         });
-        Caption(view, m_View.Face ? "Drag to orbit. Right-drag to pan. Scroll to zoom." : "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+        auto* rulerRow = InspectorUI::AddRow(&view);
+        InspectorUI::AddLabel(rulerRow, "Height ruler");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(rulerRow), m_View.ShowHeightRuler)
+            ->SetOnValueChanged([this](bool on) {
+                m_View.ShowHeightRuler = on;
+                auto prefs = Editor::OpenEditorPreferences();
+                std::string err;
+                (void)prefs.Load(&err);
+                prefs.SetBool("humanoid.showHeightRuler", on);
+                (void)prefs.Save(&err);
+                m_Dirty = true;
+                UpdateButtons();
+            });
+        Caption(view, m_View.Face ? "Right-drag + WASD to move. Alt+drag to orbit. Space+drag to pan. Scroll to zoom. F to frame."
+                                  : "Right-drag + WASD to move. Alt+drag to orbit. Space+drag to pan. Scroll to zoom. F to frame. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
         if (!m_View.Face)
         {
             auto& bar = ToolRow(view,"inspector-subtab-row");
@@ -2282,13 +3745,35 @@ void HumanoidPanel::Refresh()
         AddAnimation(*fields);
     else if (m_Page == "Dynamics")
         AddDynamics(*fields);
+    else if (!m_View.Face && !m_Starter && m_Page == "Face" && m_View.ImportedFace)
+    {
+        auto& extras = m_Document.Model["asset"]["extras"];
+        if (!extras.is_object())
+            extras = Json::object();
+        if (!extras.contains("luciaFace") || !extras["luciaFace"].is_array() ||
+            extras["luciaFace"].size() != FaceShape::Labels.size())
+            extras["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        auto& section = Section(*fields, "Face");
+        for (size_t i = 0; i < FaceShape::Labels.size(); ++i)
+        {
+            const float value = extras["luciaFace"][i].is_number() ? extras["luciaFace"][i].get<float>() : 0.f;
+            Control(section, FaceShape::Labels[i], value,
+                    [this, i](float v) { m_Document.Model["asset"]["extras"]["luciaFace"][i] = v; },
+                    -1.f, 1.f, "Face");
+        }
+        InspectorUI::AddActionButton(&section, "humanoid-template", "Reset face", [this] {
+            m_Document.Model["asset"]["extras"]["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+            Refresh();
+        });
+        AddMaterials(*fields);
+    }
     else
     {
-        if (m_Page == "Clothing" && m_Starter)
+        if (m_Page == "Clothing")
         {
-            Status("Visibility and fabric inspection apply to the preview.");
+            Status("Visibility, catalog styling, Pull/Pin tests, and fabric inspection apply to the preview.");
             AddOutfit(*fields);
-            if (m_OutfitTab)
+            if (!m_Starter || m_OutfitTab)
                 return;
         }
         if (m_Page == "Style")
@@ -2847,7 +4332,8 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
         else if (m_Page != "Style" && m_Page != PageFor(title) &&
             !(title == "Nails" && (m_Page == "Hands" || m_Page == "Feet")) &&
             !(m_Page == "Clothing" && title == "Jacket") &&
-            !(m_Page == "Face" && title == "Skin"))
+            !(m_Page == "Face" && title == "Skin") &&
+            !(!m_Starter && m_Page == "Face" && materials.size() == 1))
             continue;
         auto& section = Section(fields, title);
         const auto pbr = material.value("pbrMetallicRoughness", Json::object());
@@ -2986,8 +4472,40 @@ HumanoidPanel::~HumanoidPanel()
         UI::DispatchDestructionDetach(m_Bottom.get());
     if (auto* ui = GetOwnerManager(); ui && !m_TextureName.empty())
         ui->RemoveExternalTexture(m_TextureName);
-    if (auto* services = EngineCore::GetInstance().GetRenderServices(); services && m_Texture.IsValid())
-        services->Textures().DiscardTextureDeferred(m_Texture);
+    if (auto* ui = GetOwnerManager(); ui && !m_TeethTextureName.empty())
+        ui->RemoveExternalTexture(m_TeethTextureName);
+    if (auto* ui = GetOwnerManager(); ui && !m_ToeOutlineTextureName.empty())
+        ui->RemoveExternalTexture(m_ToeOutlineTextureName);
+    if (auto* ui = GetOwnerManager())
+    {
+        for (const auto& name : m_ShippedFaceThumbNames)
+            if (!name.empty())
+                ui->RemoveExternalTexture(name);
+        for (const auto& name : m_ShippedFootThumbNames)
+            if (!name.empty())
+                ui->RemoveExternalTexture(name);
+        for (const auto& name : m_GarmentCatalogThumbNames)
+            if (!name.empty())
+                ui->RemoveExternalTexture(name);
+    }
+    if (auto* services = EngineCore::GetInstance().GetRenderServices())
+    {
+        if (m_Texture.IsValid())
+            services->Textures().DiscardTextureDeferred(m_Texture);
+        if (m_TeethTexture.IsValid())
+            services->Textures().DiscardTextureDeferred(m_TeethTexture);
+        if (m_ToeOutlineTexture.IsValid())
+            services->Textures().DiscardTextureDeferred(m_ToeOutlineTexture);
+        for (auto& tex : m_ShippedFaceThumbs)
+            if (tex.IsValid())
+                services->Textures().DiscardTextureDeferred(tex);
+        for (auto& tex : m_ShippedFootThumbs)
+            if (tex.IsValid())
+                services->Textures().DiscardTextureDeferred(tex);
+        for (auto& tex : m_GarmentCatalogThumbs)
+            if (tex.IsValid())
+                services->Textures().DiscardTextureDeferred(tex);
+    }
 }
 
 void HumanoidPanel::ResetPreview(bool keepFace)
@@ -3028,6 +4546,158 @@ void HumanoidPanel::ResetPreview(bool keepFace)
         Status("Could not load preview geometry.");
 }
 
+void HumanoidPanel::ApplyNavOverlayMode(bool floating, bool save)
+{
+    m_FloatingNav = floating;
+    m_NavOverlayDrag = {};
+    if (m_Stage)
+    {
+        auto* sidebar = m_Stage->FindById("HumanoidSidebar"_sid);
+        auto* scroll = m_Stage->FindById("HumanoidSidebarScroll"_sid);
+        auto* overlay = m_Stage->FindById("HumanoidNavOverlay"_sid);
+        auto* nav = m_Stage->FindById("HumanoidNavigation"_sid);
+        if (floating)
+        {
+            if (sidebar && !sidebar->HasClass("hidden"))
+                sidebar->AddClass("hidden");
+            if (overlay && overlay->HasClass("hidden"))
+                overlay->RemoveClass("hidden");
+            if (overlay)
+            {
+                const bool borderless = Editor::SceneViewSettings::Get().GetToolOverlayBorderless();
+                if (borderless && !overlay->HasClass("borderless"))
+                    overlay->AddClass("borderless");
+                else if (!borderless && overlay->HasClass("borderless"))
+                    overlay->RemoveClass("borderless");
+            }
+            if (nav && overlay && nav->GetParent() && nav->GetParent() != overlay)
+            {
+                if (auto owned = nav->GetParent()->TakeChild(nav))
+                    overlay->AddChild(std::move(owned));
+            }
+        }
+        else
+        {
+            if (sidebar && sidebar->HasClass("hidden"))
+                sidebar->RemoveClass("hidden");
+            if (overlay && !overlay->HasClass("hidden"))
+                overlay->AddClass("hidden");
+            if (nav && scroll && overlay && nav->GetParent() == overlay)
+            {
+                if (auto owned = overlay->TakeChild(nav))
+                    scroll->AddChild(std::move(owned));
+            }
+        }
+    }
+    if (save)
+    {
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        prefs.SetBool("humanoid.navOverlay.visible", floating);
+        (void)prefs.Save(&err);
+    }
+    m_Dirty = true;
+}
+
+void HumanoidPanel::BindNavOverlayDrag()
+{
+    if (!m_Stage)
+        return;
+    auto* overlay = m_Stage->FindById("HumanoidNavOverlay"_sid);
+    if (!overlay || overlay->HasClass("humanoid-drag-bound"))
+        return;
+    overlay->AddClass("humanoid-drag-bound");
+    overlay->RegisterEventHandler(kEventMouseDown, [](UIEvent& e) { e.Stop(); });
+    overlay->RegisterEventHandler(kEventScroll, [](UIEvent& e) { e.Stop(); });
+
+    auto* presetsBtn = m_Stage->FindById("HumanoidPresets"_sid);
+    if (!presetsBtn)
+        return;
+    presetsBtn->RegisterEventHandler(kEventMouseDown, [this, overlay](UIEvent& e) {
+        if (!m_FloatingNav || e.Button != 0)
+            return;
+        m_NavOverlayDrag.Pressed = true;
+        m_NavOverlayDrag.Active = false;
+        m_NavOverlayDrag.SuppressClick = false;
+        m_NavOverlayDrag.StartMouseX = e.X;
+        m_NavOverlayDrag.StartMouseY = e.Y;
+        m_NavOverlayDrag.StartOverlayX = overlay->GetLayoutX();
+        m_NavOverlayDrag.StartOverlayY = overlay->GetLayoutY();
+    });
+    presetsBtn->RegisterEventHandler(kEventMouseMove, [this, overlay](UIEvent& e) {
+        if (!m_FloatingNav || !m_NavOverlayDrag.Pressed)
+            return;
+        const float dx = e.X - m_NavOverlayDrag.StartMouseX;
+        const float dy = e.Y - m_NavOverlayDrag.StartMouseY;
+        if (!m_NavOverlayDrag.Active)
+        {
+            constexpr float kDragThresholdPx = 5.0f;
+            if ((dx * dx + dy * dy) < (kDragThresholdPx * kDragThresholdPx))
+                return;
+            m_NavOverlayDrag.Active = true;
+            m_NavOverlayDrag.SuppressClick = true;
+        }
+        float newX = m_NavOverlayDrag.StartOverlayX + dx;
+        float newY = m_NavOverlayDrag.StartOverlayY + dy;
+        if (UIElement* host = overlay->GetParent())
+        {
+            newX -= host->GetLayoutX();
+            newY -= host->GetLayoutY();
+            const float vh = host->GetLayoutHeight();
+            if (vh > 0.0f)
+            {
+                const float cursorYLocal = e.Y - host->GetLayoutY();
+                const bool isHorizontal = overlay->HasClass("horizontal");
+                bool wantHorizontal = isHorizontal;
+                if (!isHorizontal && cursorYLocal > vh * 0.80f)
+                    wantHorizontal = true;
+                else if (isHorizontal && cursorYLocal < vh * 0.75f)
+                    wantHorizontal = false;
+                if (wantHorizontal != isHorizontal)
+                {
+                    if (wantHorizontal)
+                        overlay->AddClass("horizontal");
+                    else
+                        overlay->RemoveClass("horizontal");
+                }
+            }
+            const float vw = host->GetLayoutWidth();
+            const float ovw = overlay->GetLayoutWidth();
+            const float ovh = overlay->GetLayoutHeight();
+            newX = std::clamp(newX, 0.0f, std::max(0.0f, vw - ovw));
+            newY = std::clamp(newY, 0.0f, std::max(0.0f, vh - ovh));
+        }
+        overlay->Style()
+            .Set(Style::Position, PositionType::Absolute)
+            .Set(Style::PositionLeft, StyleLength::Px(newX))
+            .Set(Style::PositionTop, StyleLength::Px(newY));
+        overlay->RequestRelayout();
+        e.Stop();
+    });
+    presetsBtn->RegisterEventHandler(kEventMouseUp, [this, overlay](UIEvent& e) {
+        if (!m_FloatingNav || e.Button != 0)
+            return;
+        const bool wasDragActive = m_NavOverlayDrag.Active;
+        m_NavOverlayDrag.Pressed = false;
+        m_NavOverlayDrag.Active = false;
+        if (!wasDragActive)
+            return;
+        UIElement* host = overlay->GetParent();
+        if (!host)
+            return;
+        const float localX = overlay->GetLayoutX() - host->GetLayoutX();
+        const float localY = overlay->GetLayoutY() - host->GetLayoutY();
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        prefs.SetDouble("humanoid.navOverlay.x", static_cast<double>(localX));
+        prefs.SetDouble("humanoid.navOverlay.y", static_cast<double>(localY));
+        prefs.SetBool("humanoid.navOverlay.horizontal", overlay->HasClass("horizontal"));
+        (void)prefs.Save(&err);
+    });
+}
+
 void HumanoidPanel::UpdateButtons()
 {
     if (!m_Bottom || !m_Stage)
@@ -3047,6 +4717,19 @@ void HumanoidPanel::UpdateButtons()
     toggle(*m_Stage, "HMirror"_sid, m_Mirror);
     toggle(*m_Bottom, "HFind"_sid, m_Find);
     toggle(*m_Stage, "HExpand"_sid, m_Expanded);
+    toggle(*m_Stage, "HRuler"_sid, m_View.ShowHeightRuler);
+    toggle(*m_Stage, "HOverlay"_sid, m_FloatingNav);
+    if (auto* garmentBar = m_Stage->FindById("HumanoidGarmentBar"_sid))
+    {
+        if (m_Page == "Clothing")
+            garmentBar->RemoveClass("hidden");
+        else
+            garmentBar->AddClass("hidden");
+    }
+    toggle(*m_Stage, "HGarmentSelect"_sid, m_GarmentTool == GarmentToolMode::Select);
+    toggle(*m_Stage, "HGarmentPull"_sid, m_GarmentTool == GarmentToolMode::Pull);
+    toggle(*m_Stage, "HGarmentPin"_sid, m_GarmentTool == GarmentToolMode::Pin);
+    toggle(*m_Stage, "HGarmentSimulate"_sid, m_View.SimulateCloth);
     toggle(*m_Bottom, "HClay"_sid, m_View.Clay);
     toggle(*m_Bottom, "HWire"_sid, m_View.Wire);
     toggle(*m_Bottom, "HRig"_sid, m_View.Rig);
@@ -3062,8 +4745,8 @@ void HumanoidPanel::UpdateButtons()
         }
     };
     if (auto* pill = m_Stage->FindById<Label>("SceneExtensionPill"_sid).Get())
-        pill->SetText(m_View.Face ? "Drag to orbit · Scroll to zoom · Right-drag to pan" :
-                                   "Drag to orbit · Scroll to zoom · Markers sculpt");
+        pill->SetText(m_View.Face ? "Right-drag + WASD to move · Alt+drag to orbit · Space+drag to pan · F to frame"
+                                  : "Right-drag + WASD to move · Alt+drag to orbit · Space+drag to pan · Markers sculpt");
     show("HPlay"_sid, m_Starter || m_Player);
     show("HRig"_sid, !m_View.Face);
     show("HFind"_sid, !m_View.Face);
@@ -3179,6 +4862,82 @@ void HumanoidPanel::BindTools()
         }
         m_View.Zoom = m_Expanded ? m_View.Zoom * 1.25f : m_View.Zoom / 1.25f;
     });
+    bind("HRuler"_sid, [this] {
+        m_View.ShowHeightRuler = !m_View.ShowHeightRuler;
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        prefs.SetBool("humanoid.showHeightRuler", m_View.ShowHeightRuler);
+        (void)prefs.Save(&err);
+        Status(m_View.ShowHeightRuler ? "Height ruler shown." : "Height ruler hidden.");
+    });
+    bind("HOverlay"_sid, [this] {
+        const bool next = !m_FloatingNav;
+        PostAction([this, next] {
+            ApplyNavOverlayMode(next, true);
+            UpdateButtons();
+        });
+    });
+    bind("HGarmentSelect"_sid, [this] {
+        m_GarmentTool = GarmentToolMode::Select;
+        Status("Select mode: drag to orbit or inspect garments.");
+    });
+    bind("HGarmentPull"_sid, [this] {
+        m_GarmentTool = GarmentToolMode::Pull;
+        Status("Pull mode: drag garment surface to test fabric stretch.");
+    });
+    bind("HGarmentPin"_sid, [this] {
+        m_GarmentTool = GarmentToolMode::Pin;
+        Status("Pin mode: click garment surface to place an anchor pin.");
+    });
+    bind("HGarmentSimulate"_sid, [this] {
+        m_View.SimulateCloth = !m_View.SimulateCloth;
+        m_Flow = m_View.SimulateCloth;
+        Status(m_View.SimulateCloth ? "Cloth simulation enabled." : "Cloth simulation paused.");
+        if (m_Page == "Clothing")
+            Refresh();
+    });
+    bind("HGarmentResetTests"_sid, [this] {
+        m_History.Begin(m_Undo, "Reset all garment tests");
+        GarmentTestState::Clear(m_Document.Model);
+        m_History.Commit();
+        m_ActivePullPin = -1;
+        m_GarmentPulling = false;
+        Status("Cleared all garment pull and pin tests.");
+        Refresh();
+    });
+    {
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        bool savedFloating = false;
+        (void)prefs.TryGetBool("humanoid.navOverlay.visible", savedFloating);
+        bool savedRuler = true;
+        if (prefs.TryGetBool("humanoid.showHeightRuler", savedRuler))
+            m_View.ShowHeightRuler = savedRuler;
+        bool savedHorizontal = false;
+        (void)prefs.TryGetBool("humanoid.navOverlay.horizontal", savedHorizontal);
+        double savedX = 0.0;
+        double savedY = 0.0;
+        const bool hasX = prefs.TryGetDouble("humanoid.navOverlay.x", savedX);
+        const bool hasY = prefs.TryGetDouble("humanoid.navOverlay.y", savedY);
+        if (auto* overlay = m_Stage->FindById("HumanoidNavOverlay"_sid))
+        {
+            if (savedHorizontal && !overlay->HasClass("horizontal"))
+                overlay->AddClass("horizontal");
+            else if (!savedHorizontal && overlay->HasClass("horizontal"))
+                overlay->RemoveClass("horizontal");
+            if (hasX && hasY)
+            {
+                overlay->Style()
+                    .Set(Style::Position, PositionType::Absolute)
+                    .Set(Style::PositionLeft, StyleLength::Px(static_cast<float>(savedX)))
+                    .Set(Style::PositionTop, StyleLength::Px(static_cast<float>(savedY)));
+            }
+        }
+        ApplyNavOverlayMode(savedFloating, false);
+        BindNavOverlayDrag();
+    }
     bind("HRefs"_sid, [this] {
         if (m_View.Reference)
         {
@@ -3213,7 +4972,26 @@ void HumanoidPanel::BindTools()
         return;
     image->AddClass("humanoid-bound");
     image->SetFocusable(true);
-    image->RegisterEventHandler(kEventKeyDown,[this](UIEvent& e) {
+    {
+        auto& settings = Editor::SceneViewSettings::Get();
+        settings.Load();
+        m_NavSettings.LookSensitivity = settings.GetLookSensitivity();
+        m_NavSettings.InvertY = settings.GetInvertY();
+        m_NavSettings.FastMoveMultiplier = settings.GetFastMoveMultiplier();
+        m_NavSettings.ScrollWheelDollyEnabled = settings.GetScrollWheelDollyEnabled();
+        m_NavSettings.ScrollWheelDollyReversed = settings.GetScrollWheelDollyReversed();
+    }
+    auto syncNavToView = [this](const Navigation::CameraState& s) {
+        m_View.Yaw = s.Yaw;
+        m_View.Pitch = s.Pitch;
+        m_View.Pan = s.Pan;
+        m_View.Zoom = s.Zoom;
+        m_View.Frame = s.Frame;
+    };
+    auto viewToNav = [this]() -> Navigation::CameraState {
+        return {m_View.Yaw, m_View.Pitch, m_View.Pan, m_View.Zoom, m_View.Frame};
+    };
+    image->RegisterEventHandler(kEventKeyDown,[this, syncNavToView, viewToNav](UIEvent& e) {
         if (e.Key == Input::kKeyCode_Escape && m_Hit)
         {
             auto& extras = m_Document.Model["asset"]["extras"];
@@ -3231,17 +5009,49 @@ void HumanoidPanel::BindTools()
             m_Play = m_View.Playback.Active = false;
             m_View.Phase = 0;
         }
-        else if (e.Key == Input::kKeyCode_Space && (m_Starter || m_Player) && !m_Dragging)
+        else if (e.Key == Input::kKeyCode_Space && !m_CameraGesture.IsLooking())
         {
-            m_Play = !m_Play;
-            if (m_Player)
-                m_View.Playback.Active = true;
+            if (!m_SpacePanHold)
+            {
+                m_SpacePanHold = true;
+                m_SpacePanDragged = false;
+            }
+        }
+        else if (e.Key == Input::kKeyCode_F && !m_CameraGesture.IsInteracting())
+        {
+            const bool onlyShift = (e.Mods & Input::kModShift) != 0 &&
+                                   (e.Mods & (Input::kModControl | Input::kModAlt | Input::kModSuper)) == 0;
+            if (onlyShift || e.Mods == 0)
+            {
+                auto nav = viewToNav();
+                Navigation::ApplyFrame(nav, onlyShift);
+                syncNavToView(nav);
+            }
+            else
+                return;
         }
         else
             return;
         e.Stop();
         UpdateButtons();
         m_Dirty = true;
+    });
+    image->RegisterEventHandler(kEventKeyUp, [this](UIEvent& e) {
+        if (e.Key != Input::kKeyCode_Space)
+            return;
+        const bool wasHolding = m_SpacePanHold;
+        const bool dragged = m_SpacePanDragged;
+        m_SpacePanHold = false;
+        m_SpacePanDragged = false;
+        if (wasHolding && !dragged && (m_Starter || m_Player) && !m_Dragging)
+        {
+            m_Play = !m_Play;
+            if (m_Player)
+                m_View.Playback.Active = true;
+            UpdateButtons();
+            m_Dirty = true;
+        }
+        e.Stop();
     });
     auto point = [this, image](UIEvent& e) {
         const auto bounds = image->GetWindowRect();
@@ -3250,15 +5060,28 @@ void HumanoidPanel::BindTools()
         return glm::vec2((e.WindowX - bounds.X - bounds.Width / 2) / scale + m_View.Width / 2,
                          (e.WindowY - bounds.Y - bounds.Height / 2) / scale + m_View.Height / 2);
     };
-    image->RegisterEventHandler(kEventScroll, [this](UIEvent& e) {
-        m_View.Zoom = std::clamp(m_View.Zoom * (e.ScrollY > 0 ? 1.1f : .91f), .25f, 12.f);
+    image->RegisterEventHandler(kEventScroll, [this, syncNavToView, viewToNav](UIEvent& e) {
+        auto nav = viewToNav();
+        if (!Navigation::ApplyScrollZoom(nav, e.ScrollY, m_NavSettings))
+            return;
+        syncNavToView(nav);
         m_Dirty = true;
         UpdateButtons();
         e.Stop();
     });
     image->RegisterEventHandler(kEventMouseDown, [this, image, point](UIEvent& e) {
+        if (e.Target != image)
+            return;
+        if (auto* ui = image->GetOwnerManager())
+            ui->FocusElement(image);
         m_Start = m_Last = point(e);
-        if (m_ViewSettings && m_Starter && m_View.PinIndex >= 0 && e.Button == 0)
+        const bool alt = (e.Mods & Input::kModAlt) != 0;
+        const bool primary = Input::IsPrimaryShortcutModifier(e.Mods);
+        m_CameraGesture.BeginPress(e.Button, Mathematics::Vector2(e.WindowX, e.WindowY), alt, primary, false,
+                                   m_SpacePanHold);
+        if (m_SpacePanHold && e.Button == Input::kMouseButton_Left)
+            m_SpacePanDragged = true;
+        if (m_ViewSettings && m_Starter && m_View.PinIndex >= 0 && m_CameraGesture.ToolDrag)
         {
             if (m_View.PinDrawing(m_Start))
                 Refresh();
@@ -3267,7 +5090,7 @@ void HumanoidPanel::BindTools()
             e.Stop();
             return;
         }
-        if (m_Find)
+        if (m_Find && m_CameraGesture.ToolDrag)
         {
             if (auto part = m_View.Part(int(m_Start.x), int(m_Start.y)))
             {
@@ -3282,9 +5105,9 @@ void HumanoidPanel::BindTools()
             return;
         }
         m_Dragging = true;
-        m_Panning = e.Button != 0;
+        m_Panning = m_CameraGesture.Panning;
         m_Hit.reset();
-        if (!m_Panning && m_View.Face && m_Page == "Hair" && m_View.Hair && !m_Output && !m_ViewSettings &&
+        if (m_CameraGesture.ToolDrag && m_View.Face && m_Page == "Hair" && m_View.Hair && !m_Output && !m_ViewSettings &&
             m_BrushMode != StrandGroom::Brush::Orbit)
         {
             m_Painting = true;
@@ -3292,7 +5115,7 @@ void HumanoidPanel::BindTools()
             m_View.Scalp.Paint(m_Start, m_GroomRadius, m_BrushMode, {}, m_Accent);
             m_Dirty = true;
         }
-        if (m_Starter && m_Page == "Pose" && m_View.Skeleton && !m_Panning)
+        if (m_CameraGesture.ToolDrag && m_Starter && m_Page == "Pose" && m_View.Skeleton)
         {
             for (const auto& joint : m_View.Joints)
             {
@@ -3309,7 +5132,44 @@ void HumanoidPanel::BindTools()
                 break;
             }
         }
-        if (!m_JointDrag && !m_Painting && !m_View.Face && m_View.Markers && !m_Panning)
+        if (m_CameraGesture.ToolDrag && m_Page == "Clothing" && m_GarmentTool != GarmentToolMode::Select)
+        {
+            if (auto hit = m_View.Pick(int(m_Start.x), int(m_Start.y)))
+            {
+                m_History.Begin(m_Undo, m_GarmentTool == GarmentToolMode::Pin ? "Pin garment" : "Pull garment");
+                auto tests = GarmentTestState::Read(m_Document.Model);
+                if (tests.Pins.size() < 32)
+                {
+                    GarmentPin pin;
+                    pin.Garment = m_Starter ? m_View.Fabric.Selected : -1;
+                    pin.RestPos = *hit;
+                    pin.TargetPos = *hit;
+                    pin.Radius = m_Starter ? 0.16f : 0.18f;
+                    pin.Pinned = (m_GarmentTool == GarmentToolMode::Pin);
+                    tests.Pins.push_back(pin);
+                    tests.Write(m_Document.Model);
+                    if (m_GarmentTool == GarmentToolMode::Pull)
+                    {
+                        m_GarmentPulling = true;
+                        m_ActivePullPin = int(tests.Pins.size()) - 1;
+                    }
+                    else
+                    {
+                        m_History.Commit();
+                        Refresh();
+                    }
+                    m_Dirty = true;
+                    e.Capture(image);
+                    e.Stop();
+                    return;
+                }
+                else
+                {
+                    Status("Pin limit reached. Click Reset all tests.");
+                }
+            }
+        }
+        if (m_CameraGesture.ToolDrag && !m_JointDrag && !m_Painting && !m_View.Face && m_View.Markers)
         {
             m_Hit = m_View.Pick(int(m_Start.x), int(m_Start.y));
             if (m_Hit && Strokes(m_Document).size() >= 128)
@@ -3332,7 +5192,7 @@ void HumanoidPanel::BindTools()
         e.Capture(image);
         e.Stop();
     });
-    image->RegisterEventHandler(kEventMouseMove, [this, point](UIEvent& e) {
+    image->RegisterEventHandler(kEventMouseMove, [this, point, syncNavToView, viewToNav](UIEvent& e) {
         const glm::vec2 p = point(e);
         if (!m_Dragging && m_EyeMode == 2)
         {
@@ -3352,7 +5212,24 @@ void HumanoidPanel::BindTools()
             }
             return;
         }
-        if (m_Painting)
+        const bool alt = (e.Mods & Input::kModAlt) != 0;
+        const bool primary = Input::IsPrimaryShortcutModifier(e.Mods);
+        const bool shift = (e.Mods & Input::kModShift) != 0;
+        m_CameraGesture.UpdateModifiers(alt, primary, false, m_SpacePanHold);
+        m_Panning = m_CameraGesture.Panning;
+        if (m_GarmentPulling && m_ActivePullPin >= 0)
+        {
+            auto tests = GarmentTestState::Read(m_Document.Model);
+            if (m_ActivePullPin < int(tests.Pins.size()))
+            {
+                const auto disp = (p - m_Start) / std::max(1.f, m_View.Scale);
+                glm::vec3 delta(disp.x, -disp.y, shift ? -disp.y : 0.f);
+                delta = glm::inverse(m_View.Rotation()) * delta;
+                tests.Pins[m_ActivePullPin].TargetPos = tests.Pins[m_ActivePullPin].RestPos + delta;
+                tests.Write(m_Document.Model);
+            }
+        }
+        else if (m_Painting)
         {
             const auto v = 100.f * (p - m_Last) / m_View.Scale;
             m_View.Scalp.Paint(p, m_GroomRadius, m_BrushMode,
@@ -3379,7 +5256,7 @@ void HumanoidPanel::BindTools()
         {
             const auto displacement = (p - m_Start) / m_View.Scale;
             glm::vec3 delta(displacement.x, -displacement.y, 0);
-            if ((e.Mods & Input::kModShift) != 0)
+            if (shift)
                 delta = {0, 0, -displacement.y};
             else if (m_Page == "Hands" || m_Page == "Feet")
                 delta = {delta.x, 0, delta.y};
@@ -3405,18 +5282,39 @@ void HumanoidPanel::BindTools()
                 stroke[5] = delta.z;
             }
         }
-        else if (m_Panning)
-            m_View.Pan += p - m_Last;
+        else if (m_CameraGesture.Panning)
+        {
+            auto nav = viewToNav();
+            Navigation::ApplyPanDelta(nav, p - m_Last, shift, m_View.Perspective);
+            syncNavToView(nav);
+        }
+        else if (m_CameraGesture.Dollying)
+        {
+            auto nav = viewToNav();
+            Navigation::ApplyDollyDelta(nav, p.x - m_Last.x);
+            syncNavToView(nav);
+            UpdateButtons();
+        }
         else
         {
-            m_View.Yaw = std::remainder(m_View.Yaw + (p.x - m_Last.x) * .55f, 360.f);
-            m_View.Pitch = std::clamp(m_View.Pitch + (p.y - m_Last.y) * .55f, -90.f, 90.f);
+            auto nav = viewToNav();
+            Navigation::ApplyOrbitDelta(nav, p - m_Last, m_NavSettings);
+            syncNavToView(nav);
         }
         m_Last = p;
         m_Dirty = true;
         e.Stop();
     });
-    auto finish = [this](UIEvent&) {
+    auto finish = [this](UIEvent& e) {
+        m_CameraGesture.EndPress(e.Button);
+        m_Panning = m_CameraGesture.Panning;
+        if (m_GarmentPulling)
+        {
+            m_GarmentPulling = false;
+            m_ActivePullPin = -1;
+            m_History.Commit();
+            Refresh();
+        }
         if (m_Painting)
         {
             m_Painting = false;
@@ -3479,6 +5377,38 @@ void HumanoidPanel::UpdateSceneTools(float delta)
         return;
     if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight()))
         m_Dirty = true;
+    if (m_CameraGesture.IsLooking())
+    {
+        if (auto* input = EngineCore::GetInstance().GetInputSystem())
+        {
+            Navigation::FlyInput fly;
+            fly.Forward = input->IsActionActive(EditorInput::kSceneViewMoveForward) ||
+                          input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_W));
+            fly.Backward = input->IsActionActive(EditorInput::kSceneViewMoveBackward) ||
+                           input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_S));
+            fly.Left = input->IsActionActive(EditorInput::kSceneViewMoveLeft) ||
+                       input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_A));
+            fly.Right = input->IsActionActive(EditorInput::kSceneViewMoveRight) ||
+                        input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_D));
+            fly.Up = input->IsActionActive(EditorInput::kSceneViewMoveUp) ||
+                     input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_E));
+            fly.Down = input->IsActionActive(EditorInput::kSceneViewMoveDown) ||
+                       input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_Q));
+            fly.Faster = input->IsActionActive(EditorInput::kSceneViewMoveFaster) ||
+                         input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_LeftShift)) ||
+                         input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_RightShift));
+            Navigation::CameraState nav{m_View.Yaw, m_View.Pitch, m_View.Pan, m_View.Zoom, m_View.Frame};
+            if (Navigation::ApplyFlyStep(nav, fly, delta, m_NavSettings))
+            {
+                const bool zoomChanged = nav.Zoom != m_View.Zoom;
+                m_View.Pan = nav.Pan;
+                m_View.Zoom = nav.Zoom;
+                if (zoomChanged)
+                    UpdateButtons();
+                m_Dirty = true;
+            }
+        }
+    }
     const bool simulate = m_View.Face && m_View.Hair && m_View.Scalp.Simulate;
     if (m_Play || m_Turn || simulate || m_EyeMode == 1 || m_Flow)
     {

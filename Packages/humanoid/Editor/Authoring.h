@@ -4,7 +4,10 @@
 #include "CharacterOutput.h"
 #include "../Native/DnaProvider.h"
 #include "FaceShape.h"
+#include "FaceFeatures.h"
+#include "FootFeatures.h"
 #include "FabricInspection.h"
+#include "GarmentCatalog.h"
 #include "Tailoring.h"
 #include "../Native/LayerContact.h"
 #include "DrawingFit.h"
@@ -133,31 +136,71 @@ class CharacterPreview
     using Json = nlohmann::json;
     std::unique_ptr<ModelAsset> m_Model;
     std::vector<size_t> m_MeshIds;
+    struct MaterialMaps
+    {
+        size_t BaseColor = SIZE_MAX;
+        size_t Normal = SIZE_MAX;
+        size_t MetallicRoughness = SIZE_MAX;
+        size_t Occlusion = SIZE_MAX;
+        size_t Emissive = SIZE_MAX;
+        float NormalScale = 1.f;
+        float OcclusionStrength = 1.f;
+        float MetallicFactor = 1.f;
+        float RoughnessFactor = 1.f;
+        glm::vec3 EmissiveFactor{0.f};
+    };
+
     std::vector<Image::Image8> m_BaseColors;
-    std::vector<size_t> m_ColorIndices;
+    std::vector<MaterialMaps> m_MaterialMaps;
+
+    static glm::vec4 SampleImage(const Image::Image8& img, glm::vec2 uv)
+    {
+        const auto pos = glm::fract(uv) * glm::vec2(img.Width, img.Height) - .5f;
+        const auto base = glm::floor(pos);
+        const auto weight = pos - base;
+        const size_t x = base.x < 0 ? img.Width - 1 : size_t(base.x);
+        const size_t y = base.y < 0 ? img.Height - 1 : size_t(base.y);
+        const size_t nextX = (x + 1) % img.Width;
+        const size_t nextY = (y + 1) % img.Height;
+        auto texel = [&](size_t col, size_t row) {
+            return glm::vec4(glm::make_vec4(img.Pixels.data() + (row * img.Width + col) * 4));
+        };
+        return glm::mix(glm::mix(texel(x, y), texel(nextX, y), weight.x),
+                        glm::mix(texel(x, nextY), texel(nextX, nextY), weight.x), weight.y);
+    }
 
     struct Surface
     {
         const Image::Image8* Image = nullptr;
+        const Image::Image8* NormalMap = nullptr;
+        const Image::Image8* MetallicRoughnessMap = nullptr;
+        const Image::Image8* OcclusionMap = nullptr;
+        const Image::Image8* EmissiveMap = nullptr;
+        float NormalScale = 1.f;
+        float OcclusionStrength = 1.f;
+        float MetallicFactor = 1.f;
+        float RoughnessFactor = 1.f;
+        glm::vec3 EmissiveFactor{0.f};
         float Cutoff = 0.f;
         glm::vec2 UV[3]{};
+        glm::vec3 Normal[3]{};
+        glm::vec3 Tangent{};
+        glm::vec3 Bitangent{};
+        bool HasTangentFrame = false;
         glm::vec3 Tongue{};
+        glm::vec3 DyeColor{0.f};
+        float DyeStrength = 0.f;
+        glm::vec3 DyeMask{1.f};
+
+        bool HasPbrMaps() const
+        {
+            return NormalMap || MetallicRoughnessMap || OcclusionMap || EmissiveMap;
+        }
 
         // Repeat across UV seams and filter the mask with the color.
         glm::vec4 Sample(glm::vec2 uv) const
         {
-            const auto pos = glm::fract(uv) * glm::vec2(Image->Width, Image->Height) - .5f;
-            const auto base = glm::floor(pos);
-            const auto weight = pos - base;
-            const size_t x = base.x < 0 ? Image->Width - 1 : size_t(base.x);
-            const size_t y = base.y < 0 ? Image->Height - 1 : size_t(base.y);
-            const size_t nextX = (x + 1) % Image->Width;
-            const size_t nextY = (y + 1) % Image->Height;
-            auto texel = [&](size_t col, size_t row) {
-                return glm::vec4(glm::make_vec4(Image->Pixels.data() + (row * Image->Width + col) * 4));
-            };
-            return glm::mix(glm::mix(texel(x, y), texel(nextX, y), weight.x),
-                            glm::mix(texel(x, nextY), texel(nextX, nextY), weight.x), weight.y);
+            return SampleImage(*Image, uv);
         }
     };
     std::vector<float> m_Depth;
@@ -166,10 +209,57 @@ class CharacterPreview
     std::vector<glm::vec3> m_Points;
     std::vector<uint8> m_Pixels;
     glm::vec3 m_Center{};
+    glm::vec3 m_Min{}, m_Max{};
     float m_Span = 2.f;
 
+    static glm::vec3 LinearToSrgb(glm::vec3 c)
+    {
+        c = glm::max(c, glm::vec3(0.f));
+        return glm::vec3(
+            c.r <= .0031308f ? 12.92f * c.r : 1.055f * std::pow(c.r, 1.f / 2.4f) - .055f,
+            c.g <= .0031308f ? 12.92f * c.g : 1.055f * std::pow(c.g, 1.f / 2.4f) - .055f,
+            c.b <= .0031308f ? 12.92f * c.b : 1.055f * std::pow(c.b, 1.f / 2.4f) - .055f);
+    }
+
+    static glm::vec3 SrgbToLinear(glm::vec3 c)
+    {
+        c = glm::clamp(c, 0.f, 1.f);
+        return c * c;
+    }
+
+    static glm::vec3 EvalGgxLight(glm::vec3 N, glm::vec3 V, glm::vec3 L, glm::vec3 lightColor,
+                                  glm::vec3 albedo, float metallic, float roughness, glm::vec3 f0)
+    {
+        const float nDotL = std::max(glm::dot(N, L), 0.f);
+        if (nDotL <= 0.f)
+            return glm::vec3(0.f);
+        const float nDotV = std::max(glm::dot(N, V), 1e-4f);
+        const glm::vec3 H = glm::normalize(V + L);
+        const float nDotH = std::max(glm::dot(N, H), 0.f);
+        const float hDotV = std::max(glm::dot(H, V), 0.f);
+
+        const float a = roughness * roughness;
+        const float a2 = a * a;
+        const float denom = nDotH * nDotH * (a2 - 1.f) + 1.f;
+        const float D = a2 / std::max(3.14159265f * denom * denom, 1e-6f);
+
+        const float k = ((roughness + 1.f) * (roughness + 1.f)) * .125f;
+        const float gV = nDotV / (nDotV * (1.f - k) + k);
+        const float gL = nDotL / (nDotL * (1.f - k) + k);
+        const float G = gV * gL;
+
+        const float fresnelPow = std::pow(std::max(1.f - hDotV, 0.f), 5.f);
+        const glm::vec3 F = f0 + (glm::vec3(1.f) - f0) * fresnelPow;
+
+        const glm::vec3 spec = (D * G * F) / std::max(4.f * nDotV * nDotL, 1e-4f);
+        const glm::vec3 kD = (glm::vec3(1.f) - F) * (1.f - metallic);
+        const glm::vec3 diff = kD * albedo * (1.f / 3.14159265f);
+        return (diff + spec) * lightColor * nDotL;
+    }
+
     void Triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 color,
-                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light, const Surface& surface)
+                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light, const Surface& surface,
+                  bool pbrShading = false, glm::vec3 linearTint = glm::vec3(1.f))
     {
         const auto normal = glm::cross(b - a, c - a);
         if (!std::isfinite(normal.z) || std::abs(normal.z) < .001f)
@@ -178,6 +268,10 @@ class CharacterPreview
         const int x1 = static_cast<int>(std::clamp(std::max({a.x, b.x, c.x}), -1.f, float(Width - 1)));
         const int y0 = static_cast<int>(std::clamp(std::min({a.y, b.y, c.y}), 0.f, float(Height)));
         const int y1 = static_cast<int>(std::clamp(std::max({a.y, b.y, c.y}), -1.f, float(Height - 1)));
+        const glm::vec3 keyDir = glm::normalize(glm::vec3(-.34f, .55f, .76f));
+        const glm::vec3 fillDir = glm::normalize(glm::vec3(.55f, .25f, .50f));
+        const glm::vec3 rimDir = glm::normalize(glm::vec3(.0f, .42f, -.90f));
+        const glm::vec3 viewDir(0.f, 0.f, 1.f);
         color = 255.f * glm::sqrt(glm::clamp(color, 0.f, 1.f));
         for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x)
@@ -189,21 +283,134 @@ class CharacterPreview
                 const float z = u * a.z + v * b.z + w * c.z;
                 if (std::min({u, v, w}) < 0 || z <= m_Depth[k])
                     continue;
-                auto pixel = color;
-                if (surface.Image)
+                glm::vec2 uv{};
+                bool hasUv = false;
+                glm::vec4 sample(255.f);
+                if (surface.Image || pbrShading)
                 {
-                    const auto uv = u * surface.UV[0] + v * surface.UV[1] + w * surface.UV[2];
+                    uv = u * surface.UV[0] + v * surface.UV[1] + w * surface.UV[2];
                     if (!std::isfinite(uv.x) || !std::isfinite(uv.y))
                         continue;
-                    const auto sample = surface.Sample(uv);
+                    hasUv = true;
+                }
+                if (surface.Image)
+                {
+                    sample = surface.Sample(uv);
                     if (sample.a < surface.Cutoff)
                         continue;
-                    if (!Clay)
-                        pixel *= glm::vec3(sample) / 255.f;
                 }
                 m_Depth[k] = z;
                 m_Parts[k] = m_Current;
                 m_Points[k] = u * p + v * q + w * r;
+                const bool edge = Wire && std::min({u, v, w}) < .085f;
+                if (edge)
+                {
+                    m_Pixels[k * 4 + 0] = m_Pixels[k * 4 + 1] = m_Pixels[k * 4 + 2] = 30;
+                    m_Pixels[k * 4 + 3] = 255;
+                    continue;
+                }
+                if (pbrShading && hasUv)
+                {
+                    const glm::vec3 baseSrgb = surface.Image ? glm::vec3(sample) / 255.f : glm::vec3(.62f);
+                    glm::vec3 albedo = SrgbToLinear(baseSrgb) * linearTint;
+                    const float triMask = std::clamp(
+                        u * surface.DyeMask.x + v * surface.DyeMask.y + w * surface.DyeMask.z, 0.f, 1.f);
+                    const float effDye = surface.DyeStrength * triMask;
+                    if (effDye > 1e-4f)
+                    {
+                        // Preserve warm skin & hair chroma (hair draped over shoulders, neck/wrist skin).
+                        const float warmChroma = (baseSrgb.r > baseSrgb.g && baseSrgb.g > baseSrgb.b)
+                                                     ? (baseSrgb.r - baseSrgb.b)
+                                                     : 0.f;
+                        const float skinHairKeep = 1.f - glm::smoothstep(0.055f, 0.13f, warmChroma);
+                        const float wDye = effDye * skinHairKeep;
+                        if (wDye > 1e-4f)
+                        {
+                            const float luma = std::max(.22f, glm::dot(baseSrgb, glm::vec3(.299f, .587f, .114f)));
+                            const glm::vec3 dyed = SrgbToLinear(glm::clamp(surface.DyeColor * (.50f + .85f * luma), 0.f, 1.f));
+                            albedo = glm::mix(albedo, dyed, wDye);
+                        }
+                    }
+
+                    glm::vec3 N = u * surface.Normal[0] + v * surface.Normal[1] + w * surface.Normal[2];
+                    const float nLen = glm::length(N);
+                    N = nLen > 1e-5f ? N / nLen : glm::vec3(0.f, 0.f, 1.f);
+                    if (glm::dot(N, viewDir) < 0.f)
+                        N = -N;
+                    if (surface.NormalMap && surface.HasTangentFrame)
+                    {
+                        const glm::vec3 raw = glm::vec3(SampleImage(*surface.NormalMap, uv)) * (2.f / 255.f) - 1.f;
+                        const glm::vec3 ts(raw.x * surface.NormalScale, raw.y * surface.NormalScale,
+                                           std::max(raw.z, 1e-4f));
+                        glm::vec3 T = surface.Tangent - N * glm::dot(surface.Tangent, N);
+                        const float tLen = glm::length(T);
+                        if (tLen > 1e-5f)
+                        {
+                            T /= tLen;
+                            const glm::vec3 crossNt = glm::cross(N, T);
+                            const float handed = glm::dot(crossNt, surface.Bitangent) < 0.f ? -1.f : 1.f;
+                            const glm::vec3 B = crossNt * handed;
+                            const glm::vec3 perturbed = T * ts.x + B * ts.y + N * ts.z;
+                            const float pLen = glm::length(perturbed);
+                            if (pLen > 1e-5f)
+                                N = perturbed / pLen;
+                        }
+                    }
+
+                    float roughness = surface.RoughnessFactor;
+                    float metallic = surface.MetallicFactor;
+                    if (surface.MetallicRoughnessMap)
+                    {
+                        const glm::vec4 mr = SampleImage(*surface.MetallicRoughnessMap, uv);
+                        roughness *= mr.g / 255.f;
+                        metallic *= mr.b / 255.f;
+                    }
+                    roughness = std::clamp(roughness, .04f, 1.f);
+                    metallic = std::clamp(metallic, 0.f, 1.f);
+
+                    float ao = 1.f;
+                    if (surface.OcclusionMap)
+                    {
+                        const float occ = SampleImage(*surface.OcclusionMap, uv).r / 255.f;
+                        ao = glm::mix(1.f, occ, std::clamp(surface.OcclusionStrength, 0.f, 1.f));
+                    }
+
+                    const glm::vec3 f0 = glm::mix(glm::vec3(.04f), albedo, metallic);
+                    glm::vec3 lit(0.f);
+                    lit += EvalGgxLight(N, viewDir, keyDir, glm::vec3(2.35f, 2.28f, 2.18f), albedo, metallic, roughness, f0);
+                    lit += EvalGgxLight(N, viewDir, fillDir, glm::vec3(.88f, .94f, 1.05f), albedo, metallic, roughness, f0);
+                    lit += EvalGgxLight(N, viewDir, rimDir, glm::vec3(.52f, .56f, .64f), albedo, metallic, roughness, f0);
+
+                    const float hemi = .5f * N.y + .5f;
+                    const glm::vec3 ambient = glm::mix(glm::vec3(.13f, .14f, .17f), glm::vec3(.34f, .36f, .40f), hemi);
+                    lit += albedo * (1.f - metallic) * ambient * ao;
+                    // Subtle metallic environment reflection fallback so metals read cleanly.
+                    if (metallic > .02f)
+                    {
+                        const glm::vec3 R = glm::reflect(-viewDir, N);
+                        const float envHemi = .5f * R.y + .5f;
+                        const glm::vec3 env = glm::mix(glm::vec3(.18f, .20f, .24f), glm::vec3(.78f, .82f, .90f), envHemi);
+                        lit += f0 * metallic * env * (1.f - .65f * roughness) * ao;
+                    }
+
+                    if (surface.EmissiveMap)
+                        lit += SrgbToLinear(glm::vec3(SampleImage(*surface.EmissiveMap, uv)) / 255.f) *
+                               surface.EmissiveFactor;
+                    else if (glm::dot(surface.EmissiveFactor, surface.EmissiveFactor) > 1e-6f)
+                        lit += surface.EmissiveFactor;
+
+                    lit *= Exposure;
+                    // Soft Reinhard highlight roll-off to keep skin and white fabrics crisp.
+                    lit = lit / (glm::vec3(1.f) + lit * .35f);
+                    const glm::vec3 srgb = LinearToSrgb(glm::clamp(lit, 0.f, 1.f)) * 255.f;
+                    for (int channel = 0; channel < 3; ++channel)
+                        m_Pixels[k * 4 + channel] = static_cast<uint8>(std::clamp(srgb[channel], 0.f, 255.f));
+                    m_Pixels[k * 4 + 3] = 255;
+                    continue;
+                }
+                auto pixel = color;
+                if (surface.Image && !Clay)
+                    pixel *= glm::vec3(sample) / 255.f;
                 if (Face && m_Current == 1 && !Clay)
                 {
                     const float forward = 100.f * m_Points[k].z - Face->Eyes.z;
@@ -221,14 +428,14 @@ class CharacterPreview
                                         glm::vec3(.46f * Gaze.x, -.32f * Gaze.y, 0);
                     const float radius = glm::length(glm::vec2(offset));
                     const auto eye = m_Current - 2;
-                    const auto uv = glm::vec2(offset.x, -offset.y);
+                    const auto eyeUv = glm::vec2(offset.x, -offset.y);
                     if (Sclera[eye].Valid)
-                        pixel = glm::vec3(Surface{&Sclera[eye]}.Sample(.5f + uv / 3.6f)) * Exposure;
+                        pixel = glm::vec3(SampleImage(Sclera[eye], .5f + eyeUv / 3.6f)) * Exposure;
                     if (offset.z > 0 && radius < .59f)
                     {
                         if (Iris[eye].Valid)
                         {
-                            const auto texel = Surface{&Iris[eye]}.Sample(.5f + uv / 1.22f);
+                            const auto texel = SampleImage(Iris[eye], .5f + eyeUv / 1.22f);
                             pixel = glm::vec3(texel) * glm::vec3(1.13f, .85f, .65f) * Exposure;
                             pixel *= 1.f - .72f * glm::smoothstep(.48f, .59f, radius);
                         }
@@ -238,12 +445,11 @@ class CharacterPreview
                             pixel = glm::vec3(241);
                     }
                 }
-                const bool edge = Wire && std::min({u, v, w}) < .085f;
                 float brightness = u * light.x + v * light.y + w * light.z;
                 if (Illustrated)
                     brightness = brightness < .75f ? .62f : brightness < .92f ? .87f : 1.f;
                 for (int channel = 0; channel < 3; ++channel)
-                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(std::clamp(pixel[channel] * brightness, 0.f, 255.f));
+                    m_Pixels[k * 4 + channel] = static_cast<uint8>(std::clamp(pixel[channel] * brightness, 0.f, 255.f));
                 m_Pixels[k * 4 + 3] = 255;
             }
     }
@@ -278,9 +484,43 @@ public:
     std::array<DrapedCloth,5> Cloth;
     std::vector<std::vector<glm::vec3>> PreviousCloth;
     std::vector<glm::mat4> ClothToBind;
-    bool SimulateCloth = false, RuntimeCloth = false;
+    bool SimulateCloth = false, RuntimeCloth = false, ShowHeightRuler = true;
     float ClothPhase = 0, ClothWind = .65f;
     bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
+
+    /// Returns [0..1] garment-region influence for an anatomical joint name and garment slot.
+    static float JointGarmentMaskWeight(std::string_view jointName, int slot)
+    {
+        const std::string n = ToLowerAscii(jointName);
+        auto has = [&](std::string_view tok) { return n.find(tok) != std::string::npos; };
+        if (has("head") || has("neck") || has("facial") || has("eye") || has("jaw") ||
+            has("hand") || has("wrist") || has("finger") || has("thumb") || has("index") ||
+            has("mid") || has("ring") || has("pinky") || has("foot") || has("toe") ||
+            has("ankle") || has("root"))
+            return 0.f;
+        if (slot == 0 || slot == 1)
+        {
+            if (has("pelvis") || has("hip") || has("thigh") || has("upleg") ||
+                has("calf") || has("shin") || has("knee") || has("leg"))
+                return 0.f;
+            if (has("spine") || has("chest") || has("torso") || has("clavicle") ||
+                has("shoulder") || has("upperarm") || has("arm") || has("forearm") ||
+                has("elbow") || has("waist"))
+                return 1.f;
+            return 0.f;
+        }
+        if (slot == 2)
+        {
+            if (has("waist") || has("pelvis") || has("hip"))
+                return 1.f;
+            return 0.f;
+        }
+        // Lower-body slots (pants / tights / skirt)
+        if (has("thigh") || has("upleg") || has("calf") || has("shin") ||
+            has("knee") || has("leg") || has("pelvis") || has("hip"))
+            return 1.f;
+        return 0.f;
+    }
     float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
     bool Starter = true;
     bool Hair = true, Clothing = true, Clay = false, Rig = false, Perspective = true;
@@ -453,6 +693,7 @@ public:
     }
 
     std::optional<FaceShape> Face;
+    std::optional<HeadFaceFrame> ImportedFace;
     std::array<glm::vec3, 2> EyeCenters{};
 
     std::array<Image::Image8, 2> Iris, Sclera;
@@ -610,8 +851,10 @@ public:
                 for (int axis = 0; axis < 3; ++axis)
                     v.Position[axis] *= 100.f;
             const size_t material = mesh.MaterialIndex;
-            m_ColorIndices.push_back(material < cards.m_ColorIndices.size()
-                ? firstImage + cards.m_ColorIndices[material] : m_BaseColors.size());
+            MaterialMaps maps;
+            if (material < cards.m_MaterialMaps.size() && cards.m_MaterialMaps[material].BaseColor < cards.m_BaseColors.size())
+                maps.BaseColor = firstImage + cards.m_MaterialMaps[material].BaseColor;
+            m_MaterialMaps.push_back(maps);
             m_MeshIds.push_back(doc.Model["meshes"].size());
             doc.Model["meshes"].push_back({{"name", "Hair"}});
             m_Model->GetMeshesMutable().push_back(std::move(mesh));
@@ -674,6 +917,60 @@ public:
         return true;
     }
 
+    static std::optional<HeadFaceFrame> DetectHeadFaceFrame(const CharacterDocument& doc)
+    {
+        const auto& model = doc.Model;
+        if (!model.contains("nodes") || !model["nodes"].is_array())
+            return std::nullopt;
+        PreviewRig rig;
+        rig.Evaluate(doc, nullptr, 0.f);
+        if (rig.World.empty())
+            return std::nullopt;
+
+        const auto& nodes = model["nodes"];
+        std::optional<size_t> leftIdx, rightIdx, headIdx;
+        for (size_t i = 0; i < nodes.size() && i < rig.World.size(); ++i)
+        {
+            const std::string name = ToLowerAscii(nodes[i].value("name", std::string()));
+            if (name == "l_eye" || name == "left_eye" || name == "eye_l" || name == "lefteye" ||
+                name == "mixamorig:lefteye")
+                leftIdx = i;
+            else if (name == "r_eye" || name == "right_eye" || name == "eye_r" || name == "righteye" ||
+                     name == "mixamorig:righteye")
+                rightIdx = i;
+            else if (name == "head" || name == "mixamorig:head")
+                headIdx = i;
+        }
+        if (!leftIdx || !rightIdx)
+            return std::nullopt;
+
+        // Express eye and head positions in the same X-mirrored space as loaded GLB vertices.
+        glm::mat4 mirror(1.f);
+        mirror[0][0] = -1.f;
+        const glm::vec3 leftEye = glm::vec3(mirror * rig.World[*leftIdx][3]);
+        const glm::vec3 rightEye = glm::vec3(mirror * rig.World[*rightIdx][3]);
+        const float interocular = glm::length(rightEye - leftEye);
+        if (interocular <= 1e-4f)
+            return std::nullopt;
+
+        HeadFaceFrame frame;
+        frame.Eyes = (leftEye + rightEye) * 0.5f;
+        frame.Up = glm::vec3(0.f, 1.f, 0.f);
+        const glm::vec3 horiz(rightEye.x - leftEye.x, 0.f, rightEye.z - leftEye.z);
+        frame.Right = glm::length(horiz) > 1e-5f ? glm::normalize(horiz) : glm::normalize(rightEye - leftEye);
+        frame.Forward = glm::normalize(glm::cross(frame.Up, frame.Right));
+        if (headIdx)
+        {
+            const glm::vec3 headPos = glm::vec3(mirror * rig.World[*headIdx][3]);
+            if (glm::dot(frame.Forward, frame.Eyes - headPos) < 0.f)
+                frame.Forward = -frame.Forward;
+        }
+        frame.UnitsPerCm = interocular / 6.4f;
+        frame.Shape.Eyes = glm::vec3(0.f);
+        frame.Shape.Scale = 1.f;
+        return frame;
+    }
+
     bool Load(const CharacterDocument& doc)
     {
         auto model = std::make_unique<ModelAsset>(GUID::Generate(), "Preview.glb");
@@ -681,23 +978,83 @@ public:
         if (!model->LoadFromData({reinterpret_cast<const uint8*>(data.data()), data.size()}))
             return false;
         PreviousCloth.clear();
+        ImportedFace.reset();
+        if (!Starter && !Face)
+            ImportedFace = DetectHeadFaceFrame(doc);
         m_Model = std::move(model);
         const auto& images = m_Model->GetEmbeddedImages();
         m_BaseColors.clear();
         m_BaseColors.resize(images.size());
-        m_ColorIndices.assign(m_Model->GetMaterialCount(), images.size());
+        m_MaterialMaps.assign(m_Model->GetMaterialCount(), MaterialMaps{});
+        auto decodeEmbedded = [&](std::string_view ref, const char* label) -> size_t {
+            if (!IsEmbeddedTextureRef(ref))
+                return SIZE_MAX;
+            const auto index = ParseUnsigned(ref.substr(kEmbeddedTexturePrefixLen));
+            if (!index || *index >= images.size())
+                return SIZE_MAX;
+            if (!m_BaseColors[*index].Valid)
+                m_BaseColors[*index] = Image::Decode8(images[*index].Data, label, Image::DecodeChannels::Rgba);
+            return m_BaseColors[*index].Valid ? *index : SIZE_MAX;
+        };
+        auto decodeGltfTexture = [&](const Json& texInfo, const char* label) -> size_t {
+            if (!texInfo.is_object() || !texInfo.contains("index") || !texInfo["index"].is_number_integer())
+                return SIZE_MAX;
+            const size_t texIdx = texInfo["index"].get<size_t>();
+            if (!doc.Model.contains("textures") || !doc.Model["textures"].is_array() ||
+                texIdx >= doc.Model["textures"].size())
+                return SIZE_MAX;
+            const auto& tex = doc.Model["textures"][texIdx];
+            if (!tex.is_object() || !tex.contains("source") || !tex["source"].is_number_integer())
+                return SIZE_MAX;
+            const size_t imgIdx = tex["source"].get<size_t>();
+            if (imgIdx >= images.size())
+                return SIZE_MAX;
+            if (!m_BaseColors[imgIdx].Valid)
+                m_BaseColors[imgIdx] = Image::Decode8(images[imgIdx].Data, label, Image::DecodeChannels::Rgba);
+            return m_BaseColors[imgIdx].Valid ? imgIdx : SIZE_MAX;
+        };
         for (uint32 i = 0; i < m_Model->GetMaterialCount(); ++i)
         {
             const auto& material = m_Model->GetMaterial(i);
-            const std::string_view ref = material.DiffuseTexture;
-            if (!IsEmbeddedTextureRef(ref))
-                continue;
-            const auto index = ParseUnsigned(ref.substr(kEmbeddedTexturePrefixLen));
-            if (!index || *index >= images.size())
-                continue;
-            m_ColorIndices[i] = *index;
-            if (!m_BaseColors[*index].Valid)
-                m_BaseColors[*index] = Image::Decode8(images[*index].Data, "Humanoid base color", Image::DecodeChannels::Rgba);
+            auto& maps = m_MaterialMaps[i];
+            maps.BaseColor = decodeEmbedded(material.DiffuseTexture, "Humanoid base color");
+            maps.Normal = decodeEmbedded(material.NormalTexture, "Humanoid normal");
+            maps.MetallicRoughness = decodeEmbedded(material.RoughnessTexture, "Humanoid metallic roughness");
+            if (maps.MetallicRoughness == SIZE_MAX)
+                maps.MetallicRoughness = decodeEmbedded(material.MetallicTexture, "Humanoid metallic roughness");
+            maps.Occlusion = decodeEmbedded(material.OcclusionTexture, "Humanoid occlusion");
+            maps.Emissive = decodeEmbedded(material.EmissiveTexture, "Humanoid emissive");
+            if (doc.Model.contains("materials") && i < doc.Model["materials"].size())
+            {
+                const auto& mat = doc.Model["materials"][i];
+                if (maps.Normal == SIZE_MAX && mat.contains("normalTexture"))
+                    maps.Normal = decodeGltfTexture(mat["normalTexture"], "Humanoid normal");
+                if (maps.Occlusion == SIZE_MAX && mat.contains("occlusionTexture"))
+                    maps.Occlusion = decodeGltfTexture(mat["occlusionTexture"], "Humanoid occlusion");
+                if (maps.Emissive == SIZE_MAX && mat.contains("emissiveTexture"))
+                    maps.Emissive = decodeGltfTexture(mat["emissiveTexture"], "Humanoid emissive");
+                if (mat.contains("normalTexture") && mat["normalTexture"].is_object())
+                    maps.NormalScale = mat["normalTexture"].value("scale", 1.f);
+                if (mat.contains("occlusionTexture") && mat["occlusionTexture"].is_object())
+                    maps.OcclusionStrength = mat["occlusionTexture"].value("strength", 1.f);
+                if (mat.contains("pbrMetallicRoughness") && mat["pbrMetallicRoughness"].is_object())
+                {
+                    const auto& pbr = mat["pbrMetallicRoughness"];
+                    if (maps.BaseColor == SIZE_MAX && pbr.contains("baseColorTexture"))
+                        maps.BaseColor = decodeGltfTexture(pbr["baseColorTexture"], "Humanoid base color");
+                    if (maps.MetallicRoughness == SIZE_MAX && pbr.contains("metallicRoughnessTexture"))
+                        maps.MetallicRoughness = decodeGltfTexture(pbr["metallicRoughnessTexture"], "Humanoid metallic roughness");
+                    maps.MetallicFactor = pbr.value("metallicFactor", 1.f);
+                    maps.RoughnessFactor = pbr.value("roughnessFactor", 1.f);
+                }
+                if (mat.contains("emissiveFactor") && mat["emissiveFactor"].is_array() &&
+                    mat["emissiveFactor"].size() == 3)
+                {
+                    maps.EmissiveFactor = {mat["emissiveFactor"][0].get<float>(),
+                                           mat["emissiveFactor"][1].get<float>(),
+                                           mat["emissiveFactor"][2].get<float>()};
+                }
+            }
         }
         m_MeshIds.clear();
         for (size_t i = 0; i < doc.Model["meshes"].size(); ++i)
@@ -710,6 +1067,8 @@ public:
                 low = glm::min(low, glm::make_vec3(vertex.Position));
                 high = glm::max(high, glm::make_vec3(vertex.Position));
             }
+        m_Min = low;
+        m_Max = high;
         m_Center = (low + high) * .5f;
         m_Span = std::max({high.y - low.y, .54f * (high.x - low.x), .001f}) * 1.12f;
         return true;
@@ -920,26 +1279,80 @@ public:
                      Starter && !output && Reference && DrawingIndex == 2 && ProfileArms);
         glm::vec3 center = m_Center;
         float span = m_Span;
+        const float modelH = std::max(.1f, m_Max.y - m_Min.y);
         if (!Starter && (page == "Face" || page == "Eyes" || page == "Hair") && span > .7f)
         {
             center.y += span * .38f;
             span *= .29f;
         }
+        if (!Starter && page == "Mouth" && ImportedFace)
+        {
+            center = ImportedFace->Eyes - ImportedFace->Up * (ImportedFace->UnitsPerCm * 5.8f) +
+                     ImportedFace->Forward * (ImportedFace->UnitsPerCm * 2.5f);
+            span = std::max(.05f, ImportedFace->UnitsPerCm * 14.f);
+        }
+        if (!Starter && page == "Feet" && modelH > .7f)
+        {
+            center = {m_Center.x, m_Min.y + .08f * modelH, m_Center.z + .04f * modelH};
+            span = .30f * modelH;
+        }
         if (Starter)
         {
-            if (page == "Face" || page == "Hair" || page == "Eyes")
+            if (page == "Face" || page == "Hair" || page == "Eyes" || page == "Mouth")
             {
-                center = {0, 1.56f, 0};
+                center = page == "Mouth" ? glm::vec3(0, 1.49f, .145f) : glm::vec3(0, 1.56f, 0);
                 if (!rig.Palettes.empty() && rig.Palettes.front().size() > 4)
                     center = glm::vec3(rig.Palettes.front()[4] * glm::vec4(center, 1));
-                span = page == "Eyes" ? .22f : .54f;
+                span = page == "Mouth" ? .15f : page == "Eyes" ? .22f : .54f;
             }
             if (page == "Hands" || page == "Feet")
             {
-                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .08f, .06f);
-                span = page == "Hands" ? .21f : .48f;
+                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .08f, .08f);
+                span = page == "Hands" ? .21f : .42f;
             }
         }
+        const FaceFeatures ff = FaceFeatures::Read(doc.Model);
+        const FootFeatures footFeat = FootFeatures::Read(doc.Model);
+        const GarmentTestState garmentTests = GarmentTestState::Read(doc.Model);
+        bool hasActiveGarmentTint = false;
+        glm::vec3 activeGarmentColor(1.f);
+        int activeGarmentSlot = -1;
+        if (!Starter && doc.Model.contains("asset") && doc.Model["asset"].is_object() &&
+            doc.Model["asset"].contains("extras") && doc.Model["asset"]["extras"].is_object())
+        {
+            const auto& extras = doc.Model["asset"]["extras"];
+            if (extras.contains("activeGarmentTint") && extras["activeGarmentTint"].is_array() &&
+                extras["activeGarmentTint"].size() >= 4 &&
+                std::ranges::all_of(extras["activeGarmentTint"], [](const Json& v) { return v.is_number(); }))
+            {
+                hasActiveGarmentTint = true;
+                activeGarmentColor = {extras["activeGarmentTint"][0].get<float>(),
+                                      extras["activeGarmentTint"][1].get<float>(),
+                                      extras["activeGarmentTint"][2].get<float>()};
+                activeGarmentSlot = std::clamp(int(extras["activeGarmentTint"][3].get<float>()), 0, 4);
+            }
+        }
+        const auto expr = ff.EffectiveExpression();
+        const float headScaleMul = 1.f + .15f * ff.HeadScale;
+        const glm::vec3 headPivot(0.f, 1.45f, 0.f);
+        const glm::mat3 headTurn =
+            glm::mat3(glm::angleAxis(glm::radians(ff.HeadYaw), glm::vec3(0, 1, 0)) *
+                      glm::angleAxis(glm::radians(ff.HeadPitch), glm::vec3(1, 0, 0)) *
+                      glm::angleAxis(glm::radians(ff.HeadRoll), glm::vec3(0, 0, 1)));
+        const bool hasHeadXform = std::abs(ff.HeadScale) > 1e-4f || std::abs(ff.HeadYaw) > 1e-4f ||
+                                  std::abs(ff.HeadPitch) > 1e-4f || std::abs(ff.HeadRoll) > 1e-4f;
+        const bool hasImportedFaceFeat = !Starter && ImportedFace &&
+            (hasHeadXform || std::abs(ff.NeckLength) > 1e-4f || std::abs(ff.NeckWidth) > 1e-4f ||
+             std::abs(ff.CheekLift) > 1e-4f || std::abs(expr.JawOpen) > 1e-4f ||
+             std::abs(expr.SmileWidth) > 1e-4f || std::abs(expr.CornerLift) > 1e-4f ||
+             std::any_of(ff.Regions.begin(), ff.Regions.end(), [](float v) { return std::abs(v) > 1e-4f; }));
+        const auto isHeadPart = [](const std::string& n) {
+            return n == "Face" || n == "Nose" || n == "Mouth" || n == "Crown" || n == "Fringe" ||
+                   n.find("hair") != std::string::npos || n.find("eye") != std::string::npos ||
+                   n.find("iris") != std::string::npos || n.find("pupil") != std::string::npos ||
+                   n.find("glint") != std::string::npos || n.find("brow") != std::string::npos ||
+                   n.find("ear") != std::string::npos;
+        };
         Scale = Zoom * std::min(Height, Width) / span;
         const auto turn = Rotation();
         const auto project = [&](glm::vec3 pos) {
@@ -959,6 +1372,20 @@ public:
         const auto& model = doc.Model;
         if (Face)
             model.at("face").get_to(Face->Weights);
+        if (ImportedFace)
+        {
+            ImportedFace->Shape.Weights.fill(0.f);
+            if (model.contains("asset") && model["asset"].is_object() &&
+                model["asset"].contains("extras") && model["asset"]["extras"].is_object() &&
+                model["asset"]["extras"].contains("luciaFace") &&
+                model["asset"]["extras"]["luciaFace"].is_array())
+            {
+                const auto& weights = model["asset"]["extras"]["luciaFace"];
+                for (size_t wi = 0; wi < FaceShape::Labels.size() && wi < weights.size(); ++wi)
+                    if (weights[wi].is_number())
+                        ImportedFace->Shape.Weights[wi] = weights[wi].get<float>();
+            }
+        }
         if (Rig || (Skeleton && page == "Pose"))
             for (const auto& [a, b] : rig.Bones)
             {
@@ -1040,46 +1467,71 @@ public:
                 }
             }
             Surface surface;
-            if (!Clay && !Rig && mesh.MaterialIndex < m_Model->GetMaterialCount())
+            auto imageAt = [&](size_t idx) -> const Image::Image8* {
+                return idx < m_BaseColors.size() && m_BaseColors[idx].Valid ? &m_BaseColors[idx] : nullptr;
+            };
+            if (!Clay && !Rig && mesh.MaterialIndex < m_Model->GetMaterialCount() &&
+                mesh.MaterialIndex < m_MaterialMaps.size())
             {
                 const auto& material = m_Model->GetMaterial(mesh.MaterialIndex);
-                const auto index = m_ColorIndices[mesh.MaterialIndex];
-                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
-                    surface.Image = &m_BaseColors[index];
+                const auto& maps = m_MaterialMaps[mesh.MaterialIndex];
+                surface.Image = imageAt(maps.BaseColor);
+                surface.NormalMap = imageAt(maps.Normal);
+                surface.MetallicRoughnessMap = imageAt(maps.MetallicRoughness);
+                surface.OcclusionMap = imageAt(maps.Occlusion);
+                surface.EmissiveMap = imageAt(maps.Emissive);
+                surface.NormalScale = maps.NormalScale;
+                surface.OcclusionStrength = maps.OcclusionStrength;
+                surface.MetallicFactor = maps.MetallicFactor;
+                surface.RoughnessFactor = maps.RoughnessFactor;
+                surface.EmissiveFactor = maps.EmissiveFactor;
                 if (material.AlphaMode == AlphaMode::Mask)
                     surface.Cutoff = material.AlphaCutoff * 255.f;
             }
             if (Face && i == 0 && !Clay && m_BaseColors.front().Valid)
                 surface.Image = &m_BaseColors.front();
-            if (Face && i >= 4)
+            if (Face && i >= 4 && (i - 4) < m_MaterialMaps.size())
             {
-                const auto index = m_ColorIndices[i - 4];
-                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
+                if (const auto* img = imageAt(m_MaterialMaps[i - 4].BaseColor))
                 {
-                    surface.Image = &m_BaseColors[index];
+                    surface.Image = img;
                     surface.Cutoff = 80.f;
                 }
             }
             glm::vec3 tint(surface.Image ? 1.f : .62f);
+            glm::vec3 linearFactor(1.f);
             const auto slot = Starter && (inspectFeet || !Clothing) && foot && !detail.Nail ? 0u : mesh.MaterialIndex;
             if (model.contains("materials") && slot < model["materials"].size())
             {
                 const auto& mat = model["materials"][slot];
-                if (mat.contains("pbrMetallicRoughness"))
+                if (mat.contains("pbrMetallicRoughness") && mat["pbrMetallicRoughness"].is_object())
                 {
                     const auto& pbr = mat["pbrMetallicRoughness"];
                     if (pbr.contains("baseColorFactor") && pbr["baseColorFactor"].size() == 4)
+                    {
                         tint = glm::make_vec3(pbr["baseColorFactor"].get<std::vector<float>>().data());
+                        linearFactor = tint;
+                    }
+                    surface.RoughnessFactor = pbr.value("roughnessFactor", surface.RoughnessFactor);
+                    surface.MetallicFactor = pbr.value("metallicFactor", surface.MetallicFactor);
                     tint *= 1.08f - .16f * pbr.value("roughnessFactor", 1.f);
                 }
+                if (mat.contains("emissiveFactor") && mat["emissiveFactor"].is_array() &&
+                    mat["emissiveFactor"].size() == 3)
+                {
+                    surface.EmissiveFactor = {mat["emissiveFactor"][0].get<float>(),
+                                              mat["emissiveFactor"][1].get<float>(),
+                                              mat["emissiveFactor"][2].get<float>()};
+                }
             }
+            const bool pbrShading = surface.HasPbrMaps() && !Clay && !Rig && !Illustrated && !Face;
             if (Clay || Rig || (!Clothing && Starter && (name == "Jacket" || name == "Pants" || name == "Waist")))
                 tint = glm::vec3(.62f);
             if (detail.Palm && !Clay && !Rig)
                 tint *= glm::mix(glm::vec3(1), glm::vec3(1.16f,.86f,.79f),detail.Values[2]);
             tint *= Rig ? .3f : Exposure;
-            std::vector<glm::vec3> points, projected;
-            std::vector<float> lighting;
+            std::vector<glm::vec3> points, projected, viewNormals;
+            std::vector<float> lighting, dyeWeights;
             if (output)
                 output->Begin(name);
             std::vector<glm::vec3> contacts;
@@ -1087,23 +1539,224 @@ public:
                 ? &PreviousCloth[i] : nullptr;
             points.reserve(vertices.size());
             projected.reserve(vertices.size());
+            viewNormals.reserve(vertices.size());
             lighting.reserve(vertices.size());
+            std::vector<float> skinJointDye;
+            const bool computeDyeWeights = !Starter && hasActiveGarmentTint && !Clay && !Rig && activeGarmentSlot >= 0;
+            if (computeDyeWeights)
+            {
+                dyeWeights.assign(vertices.size(), 0.f);
+                if (mesh.IsSkinned() && m_MeshIds[i] < rig.MeshSkins.size() &&
+                    model.contains("skins") && model["skins"].is_array() && model.contains("nodes") && model["nodes"].is_array())
+                {
+                    const size_t skinIdx = rig.MeshSkins[m_MeshIds[i]];
+                    if (skinIdx < model["skins"].size() && model["skins"][skinIdx].contains("joints") &&
+                        model["skins"][skinIdx]["joints"].is_array())
+                    {
+                        const auto& joints = model["skins"][skinIdx]["joints"];
+                        skinJointDye.assign(joints.size(), 0.f);
+                        for (size_t ji = 0; ji < joints.size(); ++ji)
+                        {
+                            if (!joints[ji].is_number_unsigned())
+                                continue;
+                            const size_t nodeIdx = joints[ji].get<size_t>();
+                            if (nodeIdx < model["nodes"].size() && model["nodes"][nodeIdx].contains("name") &&
+                                model["nodes"][nodeIdx]["name"].is_string())
+                            {
+                                skinJointDye[ji] = JointGarmentMaskWeight(
+                                    model["nodes"][nodeIdx]["name"].get<std::string>(), activeGarmentSlot);
+                            }
+                        }
+                    }
+                }
+            }
             for (size_t v = 0; v < vertices.size(); ++v)
             {
                 auto p = detail.Apply(glm::make_vec3(vertices[v].Position));
+                if (ImportedFace)
+                {
+                    p = ImportedFace->Apply(p);
+                    if (hasImportedFaceFeat)
+                    {
+                        const float unit = std::max(0.001f, ImportedFace->UnitsPerCm);
+                        const glm::vec3 rel = (p - ImportedFace->Eyes) / unit;
+                        const float headMask = 1.f - glm::smoothstep(10.f, 22.f, glm::length(rel));
+                        if (headMask > 1e-4f)
+                        {
+                            const float rx = glm::dot(rel, ImportedFace->Right);
+                            const float ry = glm::dot(rel, ImportedFace->Up);
+                            const float rz = glm::dot(rel, ImportedFace->Forward);
+                            const float jawMask = glm::smoothstep(-2.f, -9.f, ry) * headMask;
+                            const float cheekMask = std::max(0.f, 1.f - std::abs(ry + 3.2f) / 4.2f) *
+                                                    glm::smoothstep(1.2f, 5.2f, std::abs(rx)) * headMask;
+                            const float mouthMask = std::max(0.f, 1.f - std::abs(ry + 6.4f) / 2.8f) *
+                                                    (1.f - glm::smoothstep(2.5f, 5.5f, std::abs(rx))) *
+                                                    glm::smoothstep(0.f, 4.f, rz) * headMask;
+                            const float browMask = std::max(0.f, 1.f - std::abs(ry - 2.2f) / 2.5f) *
+                                                   (1.f - glm::smoothstep(4.f, 7.5f, std::abs(rx))) *
+                                                   glm::smoothstep(0.f, 3.5f, rz) * headMask;
+                            p += ImportedFace->Right * (rx * unit * (.10f * ff.Regions[0] * jawMask +
+                                                                     .06f * ff.Regions[1] * cheekMask +
+                                                                     .16f * expr.SmileWidth * mouthMask));
+                            p += ImportedFace->Up * (unit * (-1.6f * expr.JawOpen * jawMask +
+                                                             .9f * expr.CornerLift * mouthMask * std::abs(rx) * .25f +
+                                                             .7f * ff.CheekLift * cheekMask +
+                                                             .65f * (ff.Regions[2] + ff.Regions[4]) * browMask));
+                            p += ImportedFace->Forward * (unit * (.9f * ff.Regions[1] * cheekMask +
+                                                                  .6f * ff.CheekLift * cheekMask));
+                            if (hasHeadXform)
+                            {
+                                const glm::vec3 pivot = ImportedFace->Eyes - ImportedFace->Up * (unit * 10.f);
+                                const glm::vec3 turned = pivot + headTurn * ((p - pivot) * headScaleMul);
+                                p = glm::mix(p, turned, glm::smoothstep(16.f, 10.f, glm::length(rel)));
+                            }
+                        }
+                        const float neckMask = std::max(0.f, 1.f - std::abs(glm::dot(rel, ImportedFace->Up) + 15.f) / 6.f) *
+                                               (1.f - glm::smoothstep(5.f, 10.f, std::abs(glm::dot(rel, ImportedFace->Right))));
+                        if (neckMask > 1e-4f)
+                        {
+                            p += ImportedFace->Up * (unit * 2.2f * ff.NeckLength * neckMask);
+                            p += ImportedFace->Right * (glm::dot(rel, ImportedFace->Right) * unit * .20f * ff.NeckWidth * neckMask);
+                        }
+                    }
+                }
+                if (!Starter && modelH > .7f && p.y < m_Min.y + .12f * modelH)
+                {
+                    const float side = p.x >= m_Center.x ? 1.f : -1.f;
+                    const float fz = glm::clamp((p.z - (m_Center.z - .05f * modelH)) / (.16f * modelH), 0.f, 1.f);
+                    const float footCenterX = m_Center.x + side * .06f * modelH;
+                    p.x = footCenterX + (p.x - footCenterX) * (1.f + .26f * (footFeat.ForefootWidth - .5f) * fz);
+                    const float instep = std::max(0.f, 1.f - std::abs(fz - .42f) / .35f);
+                    if (p.y > m_Min.y + .04f * modelH)
+                        p.y += .015f * modelH * (footFeat.InstepHeight - .45f) * instep;
+                    else
+                        p.y += .010f * modelH * (footFeat.ArchHeight - .35f) * instep;
+                    if (fz > .62f)
+                    {
+                        const float toeT = (fz - .62f) / .38f;
+                        const float localX = std::abs(p.x - footCenterX) / std::max(.01f, .055f * modelH);
+                        const int idx = std::clamp(int(localX * 4.5f), 0, 4);
+                        if (idx > 0)
+                            p.z += footFeat.ToeOffsetsMm[idx] * .001f * (modelH / 1.70f) * toeT;
+                        p.x += side * float(idx - 1.5f) * .004f * footFeat.ToeSpread * toeT;
+                        p.y -= .010f * modelH * footFeat.ToeCurl * toeT;
+                    }
+                    if (std::abs(footFeat.AnklePitch) > 1e-3f)
+                    {
+                        const glm::vec3 pivot(footCenterX, m_Min.y + .08f * modelH, m_Center.z);
+                        const glm::mat3 pitchRot(glm::angleAxis(glm::radians(footFeat.AnklePitch), glm::vec3(1, 0, 0)));
+                        p = pivot + pitchRot * (p - pivot);
+                    }
+                }
+                if (!Starter)
+                {
+                    if (!garmentTests.Pins.empty())
+                        p = garmentTests.Apply(p, -1);
+                    if (SimulateCloth && p.y >= m_Min.y + .34f * modelH && p.y <= m_Min.y + .78f * modelH)
+                    {
+                        const float wave = std::sin(ClothPhase + p.y * 9.f + p.x * 6.f) * .007f * ClothWind;
+                        const float hemWeight = 1.f - glm::smoothstep(.34f, .78f, (p.y - m_Min.y) / modelH);
+                        p.x += wave * (.35f + .65f * hemWeight);
+                        p.z += std::cos(ClothPhase * .8f + p.x * 11.f) * .006f * ClothWind * hemWeight;
+                    }
+                }
                 if (Starter && (inspectFeet || !Clothing) && name.ends_with("foot"))
                     p = detail.BareFoot(p);
+                if (Starter && foot)
+                {
+                    const float side = p.x >= 0.f ? 1.f : -1.f;
+                    const float centerX = side * .11f;
+                    if (name.ends_with("foot"))
+                    {
+                        const float u = glm::clamp((p.z - .02f) / .18f, 0.f, 1.f);
+                        p.x = centerX + (p.x - centerX) * (1.f + .26f * (footFeat.ForefootWidth - .5f) * u);
+                        const float instep = std::max(0.f, 1.f - std::abs(u - .42f) / .35f);
+                        if (p.y > .06f)
+                            p.y += .024f * (footFeat.InstepHeight - .45f) * instep;
+                        else
+                            p.y += .016f * (footFeat.ArchHeight - .35f) * instep;
+                    }
+                    else
+                    {
+                        const auto toePos = name.find("toe ");
+                        if (toePos != std::string::npos && toePos + 4 < name.size())
+                        {
+                            const int idx = std::clamp(int(name[toePos + 4] - '1'), 0, 4);
+                            if (idx > 0)
+                                p.z += footFeat.ToeOffsetsMm[idx] * .001f;
+                            const float fan = float(idx - 1.5f) * .0065f * footFeat.ToeSpread;
+                            p.x += side * fan;
+                            p.y -= .018f * footFeat.ToeCurl * (idx == 0 ? .85f : 1.f);
+                            p.z -= .012f * footFeat.ToeCurl;
+                        }
+                    }
+                    if (std::abs(footFeat.AnklePitch) > 1e-3f)
+                    {
+                        const glm::vec3 pivot(centerX, .12f, 0.f);
+                        const glm::mat3 pitchRot(glm::angleAxis(glm::radians(footFeat.AnklePitch), glm::vec3(1, 0, 0)));
+                        p = pivot + pitchRot * (p - pivot);
+                    }
+                }
                 if (Face && i == 0)
                     Head[v] = p;
                 if (Face)
                     p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
                 if (Starter && (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint")))
                     p += glm::vec3(.011f * Gaze.x, -.006f * Gaze.y, -.002f * glm::dot(Gaze, Gaze));
+                if (Starter)
+                {
+                    if (name == "Face")
+                    {
+                        const float sideX = std::abs(p.x);
+                        const float jaw = glm::clamp((1.53f - p.y) / .14f, 0.f, 1.f);
+                        const float cheek = std::max(0.f, 1.f - std::abs(p.y - 1.54f) / .06f) * glm::smoothstep(.02f, .09f, sideX);
+                        p.x *= 1.f + .09f * ff.Regions[0] * (0.4f + 0.6f * jaw) + .05f * ff.Regions[1] * cheek;
+                        p.z += .012f * ff.Regions[1] * cheek + .010f * ff.CheekLift * cheek;
+                        p.y -= .016f * expr.JawOpen * jaw * jaw * glm::smoothstep(-.02f, .06f, p.z);
+                        p.y += .008f * ff.CheekLift * cheek;
+                    }
+                    else if (name == "Mouth")
+                    {
+                        const float u = std::clamp(p.x / .04f, -1.f, 1.f);
+                        const float upper = p.y >= 1.49f ? 1.f : -1.f;
+                        p.x *= 1.f + .22f * expr.SmileWidth + .14f * ff.Regions[5];
+                        p.y += (.014f * expr.CornerLift + .008f * ff.Asymmetry * (u >= 0.f ? 1.f : -1.f)) * u * u;
+                        p.y += upper * (.012f * expr.JawOpen + .004f * ff.GumExposure * std::max(0.f, upper));
+                        p.y -= upper * .003f * ff.LipThinning;
+                        p.z += .002f * expr.JawOpen * (1.f - u * u);
+                    }
+                    else if (name == "Neck")
+                    {
+                        const float t = glm::clamp((p.y - 1.33f) / .14f, 0.f, 1.f);
+                        p.y += .028f * ff.NeckLength * t;
+                        p.x *= 1.f + .22f * ff.NeckWidth;
+                        p.z *= 1.f + .22f * ff.NeckWidth;
+                    }
+                    else if (name.find("brow") != std::string::npos)
+                    {
+                        p.y += .010f * ff.Regions[2] + .006f * ff.Regions[4];
+                    }
+                    else if (name.find("eye") != std::string::npos)
+                    {
+                        const float eyeS = 1.f + .16f * ff.Regions[3];
+                        const float ey = 1.577f, ex = p.x >= 0.f ? .063f : -.063f;
+                        p.x = ex + (p.x - ex) * eyeS;
+                        p.y = ey + (p.y - ey) * eyeS;
+                    }
+                    if (isHeadPart(name))
+                    {
+                        p.y += .028f * ff.NeckLength;
+                        if (hasHeadXform)
+                            p = headPivot + headTurn * ((p - headPivot) * headScaleMul);
+                    }
+                }
                 if (garment >= 0)
                 {
                     p = pattern.Fit(garment, p);
                     if (SimulateCloth)
                         p = Cloth[garment].Sample(p, ClothPhase);
+                    if (!garmentTests.Pins.empty())
+                        p = garmentTests.Apply(p, garment);
                 }
                 points.push_back(p);
                 auto normal = glm::make_vec3(vertices[v].Normal);
@@ -1149,10 +1802,40 @@ public:
                 normal = turn * normal;
                 if (Starter && (page == "Hands" || page == "Feet"))
                     normal = {normal.x, normal.z, normal.y};
+                const float vnLen = glm::length(normal);
+                viewNormals.push_back(vnLen > 1e-6f ? normal / vnLen : glm::vec3(0.f, 0.f, 1.f));
                 const float diffuse = glm::dot(normal, glm::vec3(-.34f, .55f, .76f));
                 lighting.push_back(std::sqrt(.32f + .68f * std::clamp(diffuse, 0.f, 1.f)));
                 if (output && contacts.empty())
                     output->Vertex(p, glm::make_vec2(vertices[v].TexCoords));
+                if (computeDyeWeights)
+                {
+                    if (!skinJointDye.empty())
+                    {
+                        float rawW = 0.f;
+                        auto acc = [&](const auto& joints, const auto& factors) {
+                            for (size_t j = v * 4; j < v * 4 + 4; ++j)
+                                if (factors[j] > 0.f && joints[j] < skinJointDye.size())
+                                    rawW += factors[j] * skinJointDye[joints[j]];
+                        };
+                        acc(mesh.Joints0, mesh.Weights0);
+                        if (mesh.HasSkinning1())
+                            acc(mesh.Joints1, mesh.Weights1);
+                        dyeWeights[v] = glm::smoothstep(0.15f, 0.70f, std::clamp(rawW, 0.f, 1.f));
+                    }
+                    else
+                    {
+                        const float ny = (p.y - m_Min.y) / modelH;
+                        const float horiz = glm::length(glm::vec2(p.x - m_Center.x, p.z - m_Center.z));
+                        const float radialKeep = 1.f - glm::smoothstep(.16f * modelH, .23f * modelH, horiz);
+                        if (activeGarmentSlot == 0 || activeGarmentSlot == 1)
+                            dyeWeights[v] = glm::smoothstep(.50f, .57f, ny) * (1.f - glm::smoothstep(.76f, .83f, ny));
+                        else if (activeGarmentSlot == 2)
+                            dyeWeights[v] = glm::smoothstep(.45f, .50f, ny) * (1.f - glm::smoothstep(.55f, .60f, ny)) * radialKeep;
+                        else
+                            dyeWeights[v] = glm::smoothstep(.11f, .18f, ny) * (1.f - glm::smoothstep(.50f, .57f, ny)) * radialKeep;
+                    }
+                }
                 projected.push_back(project(p));
             }
             if (detail.Nail && ((page == "Hands" && !detail.Toe) || (page == "Feet" && detail.Toe)))
@@ -1219,11 +1902,33 @@ public:
                 const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
                 if (std::max({a, b, c}) >= points.size())
                     continue;
-                if (surface.Image)
+                if (surface.Image || pbrShading)
                 {
                     surface.UV[0] = glm::make_vec2(vertices[a].TexCoords);
                     surface.UV[1] = glm::make_vec2(vertices[b].TexCoords);
                     surface.UV[2] = glm::make_vec2(vertices[c].TexCoords);
+                }
+                if (pbrShading)
+                {
+                    surface.Normal[0] = viewNormals[a];
+                    surface.Normal[1] = viewNormals[b];
+                    surface.Normal[2] = viewNormals[c];
+                    surface.HasTangentFrame = false;
+                    if (surface.NormalMap)
+                    {
+                        const glm::vec3 e1 = turn * (points[b] - points[a]);
+                        const glm::vec3 e2 = turn * (points[c] - points[a]);
+                        const glm::vec2 d1 = surface.UV[1] - surface.UV[0];
+                        const glm::vec2 d2 = surface.UV[2] - surface.UV[0];
+                        const float det = d1.x * d2.y - d2.x * d1.y;
+                        if (std::abs(det) > 1e-10f)
+                        {
+                            const float inv = 1.f / det;
+                            surface.Tangent = (e1 * d2.y - e2 * d1.y) * inv;
+                            surface.Bitangent = (e2 * d1.x - e1 * d2.x) * inv;
+                            surface.HasTangentFrame = true;
+                        }
+                    }
                 }
                 if (Face && (i == 2 || i == 3))
                 {
@@ -1235,13 +1940,22 @@ public:
                     surface.Tongue = {Playback.Pose[i][a].Tongue, Playback.Pose[i][b].Tongue,
                                       Playback.Pose[i][c].Tongue};
                 auto shade = tint;
+                auto triLinear = linearFactor;
+                surface.DyeStrength = 0.f;
+                surface.DyeMask = glm::vec3(1.f);
                 if (page == "Clothing" && garment == Fabric.Selected)
                 {
                     auto rest = [&](size_t k) { return glm::make_vec3(mesh.Vertices[k].Position); };
                     shade = Fabric.Inspect({rest(a), rest(b), rest(c)}, {points[a], points[b], points[c]}, tint);
                 }
+                else if (!Starter && hasActiveGarmentTint && !Clay && !Rig && activeGarmentSlot >= 0)
+                {
+                    surface.DyeColor = activeGarmentColor;
+                    surface.DyeStrength = 0.74f;
+                    surface.DyeMask = {dyeWeights[a], dyeWeights[b], dyeWeights[c]};
+                }
                 Triangle(projected[a], projected[b], projected[c], shade, points[a], points[b], points[c],
-                         {lighting[a], lighting[b], lighting[c]}, surface);
+                         {lighting[a], lighting[b], lighting[c]}, surface, pbrShading, triLinear);
             }
         }
         if (!output)
@@ -1254,6 +1968,138 @@ public:
         }
         if (output)
             return m_Pixels;
+        // Procedural 3D teeth arch and eyelash fans for Starter rigs.
+        if (Starter && !Rig && !output)
+        {
+            const bool showOral = ff.ShowTeeth && (expr.JawOpen > 0.01f || page == "Mouth");
+            const glm::mat4 headXform =
+                (!rig.Palettes.empty() && rig.Palettes.front().size() > 4)
+                    ? rig.Palettes.front()[4]
+                    : glm::mat4(1.f);
+            auto xformHeadPoint = [&](glm::vec3 p) {
+                p.y += .028f * ff.NeckLength;
+                if (hasHeadXform)
+                    p = headPivot + headTurn * ((p - headPivot) * headScaleMul);
+                return glm::vec3(headXform * glm::vec4(p, 1.f));
+            };
+            auto emitQuad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d,
+                                glm::vec3 baseCol, float rough, float clayShade = .62f) {
+                const glm::vec3 wa = xformHeadPoint(a), wb = xformHeadPoint(b);
+                const glm::vec3 wc = xformHeadPoint(c), wd = xformHeadPoint(d);
+                const glm::vec3 n = glm::normalize(glm::cross(wb - wa, wc - wa) + glm::vec3(0.f, 0.f, 1e-6f));
+                const float diff = glm::dot(turn * n, glm::vec3(-.34f, .55f, .76f));
+                const float shadeL = std::sqrt(.34f + .66f * std::clamp(std::abs(diff), 0.f, 1.f));
+                const glm::vec3 tint = (Clay ? glm::vec3(clayShade) : baseCol * (1.08f - .16f * rough)) * Exposure;
+                Surface blank;
+                const glm::vec3 pa = project(wa), pb = project(wb), pc = project(wc), pd = project(wd);
+                Triangle(pa, pb, pc, tint, wa, wb, wc, {shadeL, shadeL, shadeL}, blank, false, tint);
+                Triangle(pa, pc, pd, tint, wa, wc, wd, {shadeL, shadeL, shadeL}, blank, false, tint);
+            };
+            if (showOral && page != "Feet" && page != "Hands")
+            {
+                const float jawDrop = .018f * expr.JawOpen + (page == "Mouth" ? .008f : 0.f);
+                const float mouthY = 1.49f;
+                const float mouthZ = .158f + .004f * expr.JawOpen;
+                const float archW = .028f + .008f * ff.UpperArchWidth + .004f * ff.MolarWidth;
+                const float gap = .0038f * ff.CentralGap;
+                const float wear = 1.f - .42f * ff.WornDown;
+                const glm::vec3 gumCol(.72f, .34f, .34f);
+                const glm::vec3 cavityCol(.13f, .05f, .06f);
+                const glm::vec3 toothCol(ff.TeethColor[0], ff.TeethColor[1], ff.TeethColor[2]);
+
+                // Dark inner oral cavity backing
+                emitQuad({-archW * 1.05f, mouthY + .018f, mouthZ - .011f},
+                         { archW * 1.05f, mouthY + .018f, mouthZ - .011f},
+                         { archW * 1.05f, mouthY - .018f - jawDrop, mouthZ - .011f},
+                         {-archW * 1.05f, mouthY - .018f - jawDrop, mouthZ - .011f},
+                         cavityCol, .95f, .16f);
+
+                // Upper & lower gum bands
+                const float gumH = .0055f + .0045f * ff.GumExposure;
+                constexpr int kArchSegs = 10;
+                for (int s = 0; s < kArchSegs; ++s)
+                {
+                    const float u0 = -1.f + 2.f * s / kArchSegs;
+                    const float u1 = -1.f + 2.f * (s + 1) / kArchSegs;
+                    const float x0 = u0 * archW, x1 = u1 * archW;
+                    const float z0 = mouthZ - .007f * u0 * u0;
+                    const float z1 = mouthZ - .007f * u1 * u1;
+                    // Upper gum
+                    emitQuad({x0, mouthY + .008f + gumH, z0}, {x1, mouthY + .008f + gumH, z1},
+                             {x1, mouthY + .006f, z1}, {x0, mouthY + .006f, z0}, gumCol, .48f, .44f);
+                    // Lower gum
+                    emitQuad({x0, mouthY - .005f - jawDrop, z0}, {x1, mouthY - .005f - jawDrop, z1},
+                             {x1, mouthY - .007f - jawDrop - gumH, z1},
+                             {x0, mouthY - .007f - jawDrop - gumH, z0}, gumCol, .48f, .44f);
+                }
+
+                // 10 upper teeth + 10 lower teeth around curved arch
+                constexpr int kHalf = 5;
+                for (int side : {-1, 1})
+                {
+                    for (int ti = 0; ti < kHalf; ++ti)
+                    {
+                        const float slot = (archW - gap * .5f) / kHalf;
+                        const float tx0 = side * (gap * .5f + ti * slot + slot * .07f);
+                        const float tx1 = side * (gap * .5f + (ti + 1) * slot - slot * .07f);
+                        const float xl = std::min(tx0, tx1), xr = std::max(tx0, tx1);
+                        const float un0 = xl / archW, un1 = xr / archW;
+                        const float tz0 = mouthZ + .002f - .007f * un0 * un0;
+                        const float tz1 = mouthZ + .002f - .007f * un1 * un1;
+                        const bool canine = (ti == 2);
+                        const float uH = (.0065f + .0045f * ff.UpperIncisorHeight) * wear *
+                                         (canine ? (1.f + .16f * ff.CanineProminence) : 1.f);
+                        const float lH = (.0052f + .0038f * ff.LowerArchHeight) * wear *
+                                         (canine ? (1.f + .12f * ff.CanineProminence) : 1.f);
+                        const float uTop = mouthY + .007f + .002f * ff.GumExposure;
+                        emitQuad({xl, uTop, tz0}, {xr, uTop, tz1},
+                                 {xr, uTop - uH, tz1}, {xl, uTop - uH, tz0}, toothCol, ff.TeethRoughness, .86f);
+                        const float lBot = mouthY - .006f - jawDrop + .002f * ff.LowerTeeth;
+                        emitQuad({xl, lBot + lH, tz0}, {xr, lBot + lH, tz1},
+                                 {xr, lBot, tz1}, {xl, lBot, tz0}, toothCol, ff.TeethRoughness, .86f);
+                    }
+                }
+            }
+            if (ff.ShowEyelashes && page != "Feet" && page != "Hands")
+            {
+                const int lashCount = std::max(4, static_cast<int>(5 + 11 * ff.LashDensity));
+                const float lashLen = .004f + .012f * ff.LashLength;
+                const float curlUp = .002f + .009f * ff.LashCurl;
+                const float halfW = .0006f + .0012f * ff.LashThickness;
+                const float eyeS = 1.f + .16f * ff.Regions[3];
+                const glm::vec3 lashCol(ff.LashColor[0], ff.LashColor[1], ff.LashColor[2]);
+                for (float side : {-1.f, 1.f})
+                {
+                    const glm::vec3 eyeC(side * .063f, 1.577f, .148f);
+                    for (int li = 0; li < lashCount; ++li)
+                    {
+                        const float t = lashCount > 1 ? float(li) / (lashCount - 1) : .5f;
+                        const float a = (t - .5f) * 1.9f;
+                        const glm::vec3 root = eyeC + glm::vec3(side * .026f * std::sin(a * .75f),
+                                                                .020f * std::cos(a * .55f),
+                                                                .011f * std::cos(a * .5f)) * eyeS;
+                        const glm::vec3 tip = root + glm::vec3(side * lashLen * .38f * t,
+                                                               curlUp,
+                                                               lashLen * .9f);
+                        emitQuad(root + glm::vec3(-halfW, 0, 0), root + glm::vec3(halfW, 0, 0),
+                                 tip + glm::vec3(halfW * .25f, 0, 0), tip + glm::vec3(-halfW * .25f, 0, 0),
+                                 lashCol, .65f);
+                        if (ff.LowerLashes > .05f && (li % 2 == 0))
+                        {
+                            const glm::vec3 lRoot = eyeC + glm::vec3(side * .024f * std::sin(a * .7f),
+                                                                     -.019f * std::cos(a * .55f),
+                                                                     .010f * std::cos(a * .5f)) * eyeS;
+                            const glm::vec3 lTip = lRoot + glm::vec3(side * lashLen * .2f * t,
+                                                                     -.005f * ff.LowerLashes,
+                                                                     lashLen * .55f * ff.LowerLashes);
+                            emitQuad(lRoot + glm::vec3(-halfW * .7f, 0, 0), lRoot + glm::vec3(halfW * .7f, 0, 0),
+                                     lTip + glm::vec3(halfW * .2f, 0, 0), lTip + glm::vec3(-halfW * .2f, 0, 0),
+                                     lashCol, .7f);
+                        }
+                    }
+                }
+            }
+        }
         if (Face && Hair)
         {
             // Bind to the rig first, then apply the same continuous shape field
@@ -1367,6 +2213,132 @@ public:
                 }
         for (const auto& landmark : Landmarks)
             dot(landmark.first, 4);
+        // Garment Pull / Pin visual overlays during Clothing authoring
+        if (!output && page == "Clothing" && !garmentTests.Pins.empty())
+        {
+            auto coloredDot = [&](glm::vec2 pos, int radius, uint8_t cr, uint8_t cg, uint8_t cb) {
+                if (!(pos.x >= 0 && pos.y >= 0 && pos.x < Width && pos.y < Height))
+                    return;
+                for (int dy = -radius; dy <= radius; ++dy)
+                    for (int dx = -radius; dx <= radius; ++dx)
+                    {
+                        const int x = int(pos.x) + dx, y = int(pos.y) + dy;
+                        const int d = dx * dx + dy * dy;
+                        if (x < 0 || y < 0 || x >= Width || y >= Height || d > radius * radius)
+                            continue;
+                        const int k = (y * Width + x) * 4;
+                        const bool border = d > (radius - 1) * (radius - 1);
+                        m_Pixels[k] = border ? 255 : cr;
+                        m_Pixels[k + 1] = border ? 255 : cg;
+                        m_Pixels[k + 2] = border ? 255 : cb;
+                        m_Pixels[k + 3] = 255;
+                    }
+            };
+            for (const auto& pin : garmentTests.Pins)
+            {
+                const glm::vec3 pRest = project(pin.RestPos);
+                const glm::vec3 pTarg = project(pin.TargetPos);
+                if (!pin.Pinned)
+                {
+                    const float len = std::clamp(glm::distance(glm::vec2(pRest), glm::vec2(pTarg)), 1.f, 512.f);
+                    for (int s = 0; s <= int(len); ++s)
+                    {
+                        const glm::vec2 q = glm::mix(glm::vec2(pRest), glm::vec2(pTarg), s / len);
+                        coloredDot(q, 1, 90, 195, 255);
+                    }
+                    coloredDot(pRest, 3, 180, 210, 255);
+                    coloredDot(pTarg, 5, 64, 175, 255);
+                }
+                else
+                {
+                    coloredDot(pRest, 5, 255, 110, 64);
+                }
+            }
+        }
+        // World-scaled cm height ruler along the right viewport edge
+        if (ShowHeightRuler && !output && Width >= 120 && Height >= 100 &&
+            page != "Hands" && page != "Mouth" && page != "Face" && page != "Eyes" && page != "Hair")
+        {
+            static constexpr uint8_t kGlyphs[10][9] = {
+                {0b011110, 0b100001, 0b100001, 0b100001, 0b100001, 0b100001, 0b100001, 0b100001, 0b011110}, // 0
+                {0b001100, 0b010100, 0b000100, 0b000100, 0b000100, 0b000100, 0b000100, 0b000100, 0b011110}, // 1
+                {0b011110, 0b100001, 0b000001, 0b000010, 0b000100, 0b001000, 0b010000, 0b100000, 0b111111}, // 2
+                {0b011110, 0b100001, 0b000001, 0b000001, 0b001110, 0b000001, 0b000001, 0b100001, 0b011110}, // 3
+                {0b000010, 0b000110, 0b001010, 0b010010, 0b100010, 0b111111, 0b000010, 0b000010, 0b000010}, // 4
+                {0b111111, 0b100000, 0b100000, 0b111110, 0b000001, 0b000001, 0b000001, 0b100001, 0b011110}, // 5
+                {0b001110, 0b010000, 0b100000, 0b111110, 0b100001, 0b100001, 0b100001, 0b100001, 0b011110}, // 6
+                {0b111111, 0b000001, 0b000010, 0b000100, 0b000100, 0b001000, 0b001000, 0b001000, 0b001000}, // 7
+                {0b011110, 0b100001, 0b100001, 0b100001, 0b011110, 0b100001, 0b100001, 0b100001, 0b011110}, // 8
+                {0b011110, 0b100001, 0b100001, 0b100001, 0b011111, 0b000001, 0b000001, 0b000010, 0b011100}, // 9
+            };
+            auto blendPx = [&](int x, int y, uint8_t r, uint8_t g, uint8_t b, float a) {
+                if (x < 0 || y < 0 || x >= Width || y >= Height)
+                    return;
+                const int k = (y * Width + x) * 4;
+                m_Pixels[k] = uint8_t(m_Pixels[k] * (1.f - a) + r * a);
+                m_Pixels[k + 1] = uint8_t(m_Pixels[k + 1] * (1.f - a) + g * a);
+                m_Pixels[k + 2] = uint8_t(m_Pixels[k + 2] * (1.f - a) + b * a);
+                m_Pixels[k + 3] = 255;
+            };
+            auto drawNumber = [&](int x, int cy, int value) {
+                const std::string s = std::to_string(value);
+                const int oy = cy - 4;
+                // Pass 1: subtle 1px dark drop shadow (+1,+1)
+                int ox = x;
+                for (char ch : s)
+                {
+                    if (ch < '0' || ch > '9')
+                        continue;
+                    const auto& g = kGlyphs[ch - '0'];
+                    for (int row = 0; row < 9; ++row)
+                        for (int col = 0; col < 6; ++col)
+                            if (g[row] & (1 << (5 - col)))
+                                blendPx(ox + col + 1, oy + row + 1, 14, 16, 20, 0.68f);
+                    ox += 8;
+                }
+                // Pass 2: crisp 6x9 sans-serif foreground digits
+                ox = x;
+                for (char ch : s)
+                {
+                    if (ch < '0' || ch > '9')
+                        continue;
+                    const auto& g = kGlyphs[ch - '0'];
+                    for (int row = 0; row < 9; ++row)
+                        for (int col = 0; col < 6; ++col)
+                            if (g[row] & (1 << (5 - col)))
+                                blendPx(ox + col, oy + row, 230, 236, 244, 0.90f);
+                    ox += 8;
+                }
+            };
+            const float baseY = Starter ? 0.f : m_Min.y;
+            const float refH = Starter ? 1.70f : modelH;
+            const float cmPerUnit = (refH < .8f || refH > 2.4f) ? (168.f / refH) : 100.f;
+            const int stepCm = (page == "Feet") ? 2 : 5;
+            const int labelCm = (page == "Feet") ? 10 : 20;
+            const int maxCm = (page == "Feet") ? 40 : 190;
+            // Subtle vertical spine line along the right edge
+            const int spineX = Width - 7;
+            for (int y = 12; y < Height - 12; ++y)
+                blendPx(spineX, y, 210, 218, 228, 0.30f);
+            for (int cm = 0; cm <= maxCm; cm += stepCm)
+            {
+                const float worldY = baseY + float(cm) / cmPerUnit;
+                const int sy = int(std::lround(project(glm::vec3(center.x, worldY, center.z)).y));
+                if (sy < 12 || sy >= Height - 12)
+                    continue;
+                const bool major = (cm % labelCm == 0);
+                const bool medium = (cm % (labelCm / 2) == 0);
+                const int tickLen = major ? 14 : medium ? 9 : 5;
+                const float alpha = major ? 0.82f : medium ? 0.50f : 0.28f;
+                for (int x = spineX - tickLen; x <= spineX; ++x)
+                    blendPx(x, sy, 230, 236, 244, alpha);
+                if (major && sy >= 16 && sy < Height - 16)
+                {
+                    const int textW = int(std::to_string(cm).size()) * 8 - 2;
+                    drawNumber(spineX - 18 - textW, sy, cm);
+                }
+            }
+        }
         return m_Pixels;
     }
 };

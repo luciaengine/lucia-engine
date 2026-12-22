@@ -4,6 +4,7 @@
 #include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 #include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "AssetCore/GUID.h"
+#include "Assets/ExtendedImageDecoders.h"
 #include "Engine/Build/CancellableShellProcess.h"
 #include "FileSystem/FileIdentity.h"
 #include "FileSystem/FileSystem.h"
@@ -166,9 +167,13 @@ bool ValidReferenceImage(const std::filesystem::path& file, std::span<const uint
 {
     const auto mime = ImageMime(file);
     const auto format = Image::ReadImageFileFormat(data);
+    if (mime == "image/webp" && format == Image::ImageFileFormat::Webp)
+    {
+        const auto webp = DecodeWebpImage(data);
+        return webp.Valid && webp.Width > 0u && webp.Height > 0u && webp.Width <= 8192u && webp.Height <= 8192u;
+    }
     if ((mime != "image/png" || format != Image::ImageFileFormat::Png) &&
-        (mime != "image/jpeg" || format != Image::ImageFileFormat::Jpeg) &&
-        (mime != "image/webp" || format != Image::ImageFileFormat::Webp))
+        (mime != "image/jpeg" || format != Image::ImageFileFormat::Jpeg))
         return false;
     const auto info = Image::ReadImageHeader(data);
     return info.Valid && info.WithinDecoderLimits && info.Width <= 8192 && info.Height <= 8192;
@@ -561,6 +566,16 @@ void CanvasBoardCollaboration::UpdateReferences(const std::filesystem::path& pro
     });
     if (!m_ReferenceJob.IsValid())
         state.CheckAfter = now + 5s;
+}
+
+void CanvasBoardCollaboration::ShareImportedBoard(const Graph::Model& graph)
+{
+    for (const auto& take : GeneratedMedia(graph))
+        m_LocalTakes.Insert(take);
+    for (const auto& ref : ReferenceImages(graph))
+        m_LocalReferences.Insert(ref);
+    m_NextMedia = {};
+    m_NextReferenceCheck = {};
 }
 
 void CanvasBoardCollaboration::StartMediaTransfer(const Connection& connection, const std::filesystem::path& localFile,

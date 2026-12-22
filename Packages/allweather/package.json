@@ -1,0 +1,8 @@
+{
+  "name": "allweather",
+  "version": "0.1.0",
+  "displayName": "AllWeatherJS Rain & Surface Runoff",
+  "description": "Updatable AllWeatherJS package providing surface wet films and microdroplets, leaf/edge runoff drips, camera-relative precipitation with groundAt/roofAt callbacks, and wind-coupled slant for both native Lucia shaders and standalone Three.js exports.",
+  "enabledByDefault": true,
+  "assets": ""
+}

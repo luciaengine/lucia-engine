@@ -453,6 +453,135 @@ HttpClient::HttpResponse HttpClient::PostJsonStream(
     return PerformJsonPost(url, headers, jsonBody, options, &onChunk);
 }
 
+HttpClient::HttpResponse HttpClient::PutBytes(
+    const std::string& url,
+    const FlatMap<std::string, std::string>& headers,
+    const std::string& contentType,
+    std::string_view body,
+    const PostOptions& options)
+{
+    InitializeCurl();
+
+    HttpResponse response;
+    response.error = GameEngine::ValidateHeaders(url, headers);
+    if (!response.error.empty())
+        return response;
+    if (options.Timeout.count() <= 0)
+    {
+        response.error = "PostOptions::Timeout must be positive; leave it at its default or set a duration";
+        return response;
+    }
+    if (IsCancelled(options.Cancellation))
+    {
+        response.cancelled = true;
+        response.error = "Request cancelled";
+        return response;
+    }
+
+    const std::unique_ptr<CURL, CurlEasyDeleter> handle(curl_easy_init());
+    CURL* curl = handle.get();
+    if (!curl)
+    {
+        response.error = "Failed to initialize curl";
+        return response;
+    }
+
+    JsonPostTransfer transfer;
+    transfer.Curl = curl;
+    transfer.Body = &response.body;
+    transfer.OnChunk = nullptr;
+    transfer.Cancellation = options.Cancellation;
+    transfer.MaxBytes = options.MaxResponseBytes;
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.empty() ? "" : body.data());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(body.size()));
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, JsonPostWriteCallback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &transfer);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, HeaderCallback);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &response.headers);
+    if (options.Cancellation)
+    {
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, CancellationProgressCallback);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, options.Cancellation);
+    }
+
+    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(options.MaxResponseBytes));
+
+    // Suppress libcurl's automatic "Expect: 100-continue" so signed storage PUTs proceed immediately.
+    curl_slist* rawHeaderList = curl_slist_append(nullptr, "Expect:");
+    if (!rawHeaderList)
+    {
+        response.error = "Failed to allocate the request headers";
+        return response;
+    }
+    const bool hasContentType = std::ranges::any_of(headers, [](const auto& entry) {
+        std::string lower;
+        lower.reserve(entry.first.size());
+        for (char c : entry.first)
+            lower.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        return lower == "content-type";
+    });
+    if (!contentType.empty() && !hasContentType)
+    {
+        const std::string ctHeader = "Content-Type: " + contentType;
+        rawHeaderList = curl_slist_append(rawHeaderList, ctHeader.c_str());
+    }
+    for (const auto& [key, value] : headers)
+    {
+        const std::string header = key + ": " + value;
+        rawHeaderList = curl_slist_append(rawHeaderList, header.c_str());
+    }
+    const std::unique_ptr<curl_slist, CurlHeaderListDeleter> headerList(rawHeaderList);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList.get());
+
+    ApplyCommonTransportOptions(curl);
+    if (GameEngine::IsLoopbackUrl(url))
+        curl_easy_setopt(curl, CURLOPT_PROXY, "");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+
+    const long long timeoutMs = std::min<long long>(options.Timeout.count(), std::numeric_limits<long>::max());
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(timeoutMs));
+
+    const CURLcode res = curl_easy_perform(curl);
+    if (res == CURLE_OK)
+    {
+        long httpCode = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+        response.statusCode = static_cast<int>(httpCode);
+        response.success = (httpCode >= 200 && httpCode < 300);
+    }
+    else
+    {
+        response.body.clear();
+        if (IsCancelled(options.Cancellation))
+        {
+            response.cancelled = true;
+            response.error = "Request cancelled";
+        }
+        else if (transfer.Overflowed || res == CURLE_FILESIZE_EXCEEDED)
+        {
+            response.overflowed = true;
+            response.error = "Response exceeded the size limit (" + std::to_string(options.MaxResponseBytes) +
+                             " bytes); raise PostOptions::MaxResponseBytes if the endpoint legitimately "
+                             "returns more";
+        }
+        else if (res == CURLE_OPERATION_TIMEDOUT)
+        {
+            response.error = "Request timed out after " + std::to_string(options.Timeout.count()) +
+                             " ms; raise PostOptions::Timeout if the endpoint legitimately takes longer";
+        }
+        else
+        {
+            response.error = curl_easy_strerror(res);
+        }
+    }
+
+    return response;
+}
+
 HttpClient::HttpResponse HttpClient::Get(
     const std::string& url,
     const std::unordered_map<std::string, std::string>& headers,

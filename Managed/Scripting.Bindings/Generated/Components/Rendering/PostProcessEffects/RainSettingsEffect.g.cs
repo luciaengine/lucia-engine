@@ -11,7 +11,7 @@ using System.Runtime.InteropServices;
 
 namespace GameEngine.Scripting
 {
-    [StructLayout(LayoutKind.Explicit, Size = 20)]
+    [StructLayout(LayoutKind.Explicit, Size = 36)]
     [BuiltInComponent("GameEngine::Components::RainSettingsEffect")]
     public partial struct RainSettingsEffect : IComponent
     {
@@ -27,15 +27,27 @@ namespace GameEngine.Scripting
         public bool Enabled;
 
         [FieldOffset(4)]
-        public float LensRainIntensity;
+        public float RainIntensity;
 
         [FieldOffset(8)]
-        public float WaterDropSize;
+        public float LensRainIntensity;
 
         [FieldOffset(12)]
-        public float FallingRainSizeOffset;
+        public float WaterDropSize;
 
         [FieldOffset(16)]
+        public bool LensRainScaleWithCamera;
+
+        [FieldOffset(20)]
+        public float FallingRainSizeOffset;
+
+        [FieldOffset(24)]
         public float WaterRippleSpeed;
+
+        [FieldOffset(28)]
+        public float SurfaceDropSize;
+
+        [FieldOffset(32)]
+        public float SurfaceDropSharpness;
     }
 }

@@ -363,6 +363,8 @@ void SyncSceneTools(UIElement& scene, DockingManager& docking, float delta)
     MountSceneTools(scene.FindById("SceneExtensionToolbar"_sid), tools ? tools->SceneBottomToolbar() : nullptr);
     auto* overlay = tools ? tools->SceneViewportOverlay() : nullptr;
     MountSceneTools(scene.FindById("SceneExtensionOverlay"_sid), overlay);
+    if (auto* sceneView = dynamic_cast<SceneViewPanel*>(&scene))
+        sceneView->SetViewportOverlayWorkspace(overlay ? tools->SceneWorkspaceName() : std::string_view{});
     if (overlay)
     {
         if (auto* pill = overlay->FindById<SceneViewHoverPill>("SceneExtensionPill"_sid).Get())
@@ -1891,41 +1893,124 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
     };
     perfBudgetServices.ReadLiveGpuPassTimings = [this](Editor::BudgetScope scope, Editor::LiveGpuPassTimings& outTimings) {
         outTimings = {};
-        Rendering::RenderGraph::RGFrame* frame =
-            (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->RenderGraphStream.Frame.get() : nullptr;
+        if (m_Windows.empty() || !m_Windows[0])
+            return;
+        EditorWindowContext* mainCtx = m_Windows[0].get();
+        Rendering::RenderGraph::RGFrame* frame = mainCtx->RenderGraphStream.Frame.get();
         if (!frame)
             return;
+
         const Rendering::RenderGraph::RGFrame::RGProfilingSnapshot profiling = frame->LastFrameProfiling();
+        const auto& graph = frame->Graph();
 
-        Rendering::ViewId gameViewId{0};
-        if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->gameView)
-            gameViewId = m_Windows[0]->gameView->GetViewId();
-        const std::uint32_t gameViewRawId = static_cast<std::uint32_t>(gameViewId);
-        const std::string hashTag = gameViewRawId != 0 ? std::format("#{}]", gameViewRawId) : std::string();
-        const std::string bracketTag = gameViewRawId != 0 ? std::format("[{}]", gameViewRawId) : std::string();
+        const std::uint32_t gameViewRawId =
+            mainCtx->gameView ? static_cast<std::uint32_t>(mainCtx->gameView->GetViewId()) : 0u;
+        const std::uint32_t sceneViewRawId =
+            mainCtx->scene ? static_cast<std::uint32_t>(mainCtx->scene->GetViewId()) : 0u;
 
-        const auto isExplicitGameViewPass = [&hashTag, &bracketTag](std::string_view name) -> bool {
-            if (ContainsIgnoreCase(name, "Game View"))
-                return true;
-            if (!hashTag.empty() && (ContainsIgnoreCase(name, hashTag) || ContainsIgnoreCase(name, bracketTag)))
-                return true;
-            return false;
-        };
-
-        if (scope == Editor::BudgetScope::GameView)
+        bool hasGameViewWorldPass = false;
+        if (gameViewRawId != 0)
         {
-            bool foundGameViewPass = false;
             for (const Rendering::RenderGraph::RGFrame::RGPassTiming& pass : profiling.Passes)
             {
-                if (pass.SpanCounted && pass.GpuSpanMs > 0.0 && isExplicitGameViewPass(pass.Name))
+                if (pass.SpanCounted && pass.GpuSpanMs > 0.0 &&
+                    Editor::IsPassForTargetWorldView(pass.Name, gameViewRawId, true) &&
+                    (ContainsIgnoreCase(pass.Name, "Game View") ||
+                     ContainsIgnoreCase(pass.Name, std::format("#{}]", gameViewRawId)) ||
+                     ContainsIgnoreCase(pass.Name, std::format("[{}]", gameViewRawId)) ||
+                     ContainsIgnoreCase(pass.Name, std::format(".View{}", gameViewRawId))))
                 {
-                    foundGameViewPass = true;
+                    hasGameViewWorldPass = true;
                     break;
                 }
             }
-            if (!foundGameViewPass)
-                return;
+            if (!hasGameViewWorldPass)
+            {
+                for (Rendering::RenderGraph::RGPassId passId : graph.ScheduledOrder())
+                {
+                    const char* passName = graph.PassName(passId);
+                    if (passName && Editor::IsPassForTargetWorldView(passName, gameViewRawId, true) &&
+                        (ContainsIgnoreCase(passName, "Game View") ||
+                         ContainsIgnoreCase(passName, std::format("#{}]", gameViewRawId)) ||
+                         ContainsIgnoreCase(passName, std::format("[{}]", gameViewRawId)) ||
+                         ContainsIgnoreCase(passName, std::format(".View{}", gameViewRawId))))
+                    {
+                        hasGameViewWorldPass = true;
+                        break;
+                    }
+                }
+            }
         }
+
+        if (scope == Editor::BudgetScope::GameView && !hasGameViewWorldPass)
+            return;
+
+        const bool targetIsGameView = (scope == Editor::BudgetScope::GameView) || hasGameViewWorldPass;
+        const std::uint32_t targetViewRawId = targetIsGameView ? gameViewRawId : sceneViewRawId;
+
+        if (mainCtx->renderCtx)
+        {
+            if (Rendering::IDevice* dev = mainCtx->renderCtx->GetDevice())
+            {
+                const std::string hardwareDesc = dev->GetHardwareDescription();
+                outTimings.HostRelativeGpuThroughput = Editor::EstimateHostRelativeGpuThroughput(hardwareDesc);
+                outTimings.HostArchitecture = Editor::EstimateHostGpuArchitecture(hardwareDesc);
+                outTimings.HostBucketThroughputs = Editor::EstimateHostGpuThroughputs(hardwareDesc);
+                outTimings.HasHostHardwareProfile = !hardwareDesc.empty();
+            }
+        }
+
+        uint32_t hostVpW = 0;
+        uint32_t hostVpH = 0;
+        if (mainCtx->ui)
+        {
+            if (targetIsGameView)
+            {
+                if (GameViewPanel* gvPanel = mainCtx->mountedViewPanels.GameView(mainCtx->ui.get()))
+                {
+                    Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                        mainCtx->ui.get(), gvPanel->GetViewportElement(), hostVpW, hostVpH);
+                }
+            }
+            else if (SceneViewPanel* svPanel = mainCtx->mountedViewPanels.SceneView(mainCtx->ui.get()))
+            {
+                Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                    mainCtx->ui.get(), svPanel->GetViewportElement(), hostVpW, hostVpH);
+            }
+        }
+        if ((hostVpW < 2 || hostVpH < 2) && !targetIsGameView && mainCtx->scene)
+        {
+            hostVpW = mainCtx->scene->GetLastPresentedWidth();
+            hostVpH = mainCtx->scene->GetLastPresentedHeight();
+        }
+        if (hostVpW >= 2 && hostVpH >= 2)
+        {
+            outTimings.HostViewportWidth = hostVpW;
+            outTimings.HostViewportHeight = hostVpH;
+        }
+
+        const std::size_t passCount = graph.PassCount();
+        std::vector<std::uint8_t> includedPasses(passCount, 0);
+        std::uint32_t filteredPasses = 0;
+        for (Rendering::RenderGraph::RGPassId passId : graph.ScheduledOrder())
+        {
+            if (passId >= passCount)
+                continue;
+            const char* passName = graph.PassName(passId);
+            if (!passName || !Editor::IsPassForTargetWorldView(passName, targetViewRawId, targetIsGameView))
+                continue;
+            includedPasses[passId] = 1;
+            ++filteredPasses;
+        }
+        std::uint32_t filteredBarriers = 0;
+        for (const auto& batch : graph.BarrierBatches())
+        {
+            if (batch.Pass < passCount && includedPasses[batch.Pass] != 0)
+                filteredBarriers += batch.Count;
+        }
+        outTimings.HasFilteredGraphStats = true;
+        outTimings.FilteredRenderPasses = filteredPasses;
+        outTimings.FilteredRenderBarriers = filteredBarriers;
 
         float geomMs = 0.0f;
         float shadowLightMs = 0.0f;
@@ -1937,17 +2022,8 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             if (!pass.SpanCounted || pass.GpuSpanMs <= 0.0)
                 continue;
             const std::string_view name(pass.Name);
-            if (scope == Editor::BudgetScope::GameView && !isExplicitGameViewPass(name))
-            {
-                if (ContainsIgnoreCase(name, "Scene View") || ContainsIgnoreCase(name, "EditorUI") ||
-                    ContainsIgnoreCase(name, "UI.") || ContainsIgnoreCase(name, "Gizmo") ||
-                    ContainsIgnoreCase(name, "Grid") || ContainsIgnoreCase(name, "Thumbnail") ||
-                    ContainsIgnoreCase(name, "Preview") || ContainsIgnoreCase(name, "FinalComposite") ||
-                    name.find('[') != std::string_view::npos)
-                {
-                    continue;
-                }
-            }
+            if (!Editor::IsPassForTargetWorldView(name, targetViewRawId, targetIsGameView))
+                continue;
             const float spanMs = static_cast<float>(pass.GpuSpanMs);
             totalMs += spanMs;
             if (ContainsIgnoreCase(name, "shadow") || ContainsIgnoreCase(name, "light") ||
@@ -1977,7 +2053,7 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         if (totalMs > 0.01f)
         {
             outTimings.HasValidTimings = true;
-            outTimings.FilteredToGameView = (scope == Editor::BudgetScope::GameView);
+            outTimings.FilteredToGameView = targetIsGameView;
             outTimings.TotalGpuMs = totalMs;
             outTimings.GeometryMs = geomMs;
             outTimings.ShadowsLightingMs = shadowLightMs;
@@ -7315,7 +7391,7 @@ void EditorApplication::Update(float64 deltaTime)
     // Drive scene document UX (Ctrl+S save/save-as, dirty prompt, scene open requests).
     if (m_SceneEditor)
     {
-        if (!m_UndoRedo || !m_UndoRedo->HasOpenCompound())
+        if ((!m_UndoRedo || !m_UndoRedo->HasOpenCompound()) && !IsPlayModeBlockingSceneWrites())
             Editor::SettleMossBakes(0, false);
         m_SceneEditor->Update(GetInputSystem());
         m_SceneEditor->TickAutoSave(static_cast<float>(deltaTime), IsPlayModeBlockingSceneWrites());

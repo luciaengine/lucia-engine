@@ -692,4 +692,141 @@ TEST(LucAiCanvasTests, LocalH3RoundsTheContentWithoutRestoringBlackBars)
     EXPECT_NEAR(static_cast<double>(framing.ContentWidth) / framing.ContentHeight, 1001.0 / 641.0, 0.005);
 }
 
+TEST(LucAiCanvasTests, PlansGenerate3DWithPromptOnlyImageOnlyOrUpstreamImageAndDefaults)
+{
+    auto graph = Workflow();
+    auto model = Node("heroine-3d", kGenerate3D, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+        {kModelPort, Graph::PortDirection::Out, "model", {}, {}}
+    });
+    model.Parameters["title"] = "Fantasy Heroine";
+    model.Parameters[kModelTopology] = "Low-Poly";
+    model.Parameters[kModelRigging] = "None";
+    model.Parameters[kModelAnimation] = "Walk";
+    model.Parameters[kModelFormat] = "FBX";
+    graph.Nodes.push_back(std::move(model));
+
+    // No prompt and no reference image is refused.
+    EXPECT_FALSE(PlanRun(graph, "heroine-3d").Error.empty());
+
+    // Image-only is valid for Generate3D, and selecting an animation automatically enables Auto-Rig.
+    graph.Links.push_back({"ref-3d", "reference-input", kImagePort, "heroine-3d", kReferencePort, {}});
+    const auto imageOnly = PlanRun(graph, "heroine-3d");
+    ASSERT_TRUE(imageOnly.Error.empty()) << imageOnly.Error;
+    ASSERT_EQ(imageOnly.Tasks.size(), 1u);
+    EXPECT_TRUE(imageOnly.Tasks[0].Model);
+    EXPECT_EQ(imageOnly.Tasks[0].Reference, "Assets/Reference.png");
+    EXPECT_EQ(imageOnly.Tasks[0].TaskName, "Fantasy Heroine");
+    EXPECT_EQ(imageOnly.Tasks[0].ModelTopology, "Low-Poly");
+    EXPECT_EQ(imageOnly.Tasks[0].ModelRigging, "Auto-Rig");
+    EXPECT_EQ(imageOnly.Tasks[0].ModelAnimation, "Walk");
+    EXPECT_EQ(imageOnly.Tasks[0].ModelFormat, "FBX");
+
+    // Prompt-only is valid for Generate3D and falls back to supported defaults for unknown values.
+    graph.Links.pop_back();
+    graph.Links.push_back({"prompt-3d", "prompt-input", kPromptPort, "heroine-3d", kPromptPort, {}});
+    graph.FindNode("heroine-3d")->Parameters[kModelTopology] = "Invalid";
+    graph.FindNode("heroine-3d")->Parameters[kModelRigging] = "Invalid";
+    graph.FindNode("heroine-3d")->Parameters[kModelAnimation] = "Invalid";
+    graph.FindNode("heroine-3d")->Parameters[kModelFormat] = "OBJ";
+    const auto promptOnly = PlanRun(graph, "heroine-3d");
+    ASSERT_TRUE(promptOnly.Error.empty()) << promptOnly.Error;
+    EXPECT_EQ(promptOnly.Tasks[0].ModelTopology, "Standard");
+    EXPECT_EQ(promptOnly.Tasks[0].ModelRigging, "None");
+    EXPECT_EQ(promptOnly.Tasks[0].ModelAnimation, "None");
+    EXPECT_EQ(promptOnly.Tasks[0].ModelFormat, "GLB");
+
+    // Chained after GenerateImage runs upstream image first.
+    graph.Links.push_back({"base-3d", "base", kImagePort, "heroine-3d", kReferencePort, {}});
+    const auto fullRun = PlanRun(graph);
+    ASSERT_TRUE(fullRun.Error.empty()) << fullRun.Error;
+    const auto baseIt = std::ranges::find(fullRun.Tasks, "base", &GenerationTask::NodeId);
+    const auto modelIt = std::ranges::find(fullRun.Tasks, "heroine-3d", &GenerationTask::NodeId);
+    ASSERT_NE(baseIt, fullRun.Tasks.end());
+    ASSERT_NE(modelIt, fullRun.Tasks.end());
+    EXPECT_LT(baseIt, modelIt);
+    EXPECT_EQ(modelIt->UpstreamImageId, "base");
+}
+
+TEST(LucAiCanvasTests, GenerateCanvasModelDispatchesThroughRegisteredProviderAndHandlesCancel)
+{
+    struct FakeModelProvider final : public IModelGeneratorProvider
+    {
+        bool Registered = false;
+        std::string DisplayName() const override { return "Fake Tripo"; }
+        std::string CheckAvailability() const override { return {}; }
+        ModelGenerationResult StartGeneration(const ModelGenerationRequest& request, const std::atomic<bool>&) override
+        {
+            PendingModelGeneration pending;
+            pending.TaskId = "fake-task-1";
+            pending.Stage = "Generate";
+            pending.OutputName = request.OutputName;
+            pending.StatusDetail = "Running (50%)…";
+            return {.Pending = std::move(pending)};
+        }
+        ModelGenerationResult PollGeneration(PendingModelGeneration pending, const std::filesystem::path&,
+                                             const std::filesystem::path&, const std::atomic<bool>&) override
+        {
+            EXPECT_EQ(pending.TaskId, "fake-task-1");
+            return {.RelativeFile = "Assets/Tripo/Heroine.glb"};
+        }
+        void RegisterImportedAsset(const std::filesystem::path&) override { Registered = true; }
+    };
+
+    auto& registry = EditorModelGeneratorRegistry::Get();
+    auto fake = std::make_shared<FakeModelProvider>();
+    registry.RegisterProvider(fake);
+
+    EXPECT_TRUE(ModelBackendConfigurationError().empty());
+    EXPECT_EQ(ModelBackendDisplayName(), "Fake Tripo");
+
+    GenerationTask task;
+    task.Model = true;
+    task.Prompt = "Fantasy heroine";
+    task.TaskName = "Heroine";
+    std::atomic<bool> cancel{false};
+    const auto started = GenerateCanvasModel(task, "/tmp/proj", cancel);
+    ASSERT_TRUE(started.Error.empty()) << started.Error;
+    EXPECT_EQ(started.PendingModel.TaskId, "fake-task-1");
+
+    const auto polled = CheckCanvasModel(started.PendingModel, "/tmp/proj", cancel);
+    ASSERT_TRUE(polled.Error.empty()) << polled.Error;
+    EXPECT_EQ(polled.File, "Assets/Tripo/Heroine.glb");
+    RegisterImportedCanvasModel("/tmp/proj/Assets/Tripo/Heroine.glb");
+    EXPECT_TRUE(fake->Registered);
+
+    cancel.store(true);
+    const auto stopped = CheckCanvasModel(started.PendingModel, "/tmp/proj", cancel);
+    EXPECT_FALSE(stopped.Error.empty());
+
+    registry.UnregisterProvider(fake.get());
+    EXPECT_FALSE(ModelBackendConfigurationError().empty());
+}
+
+TEST(LucAiCanvasTests, PortableBoardPreservesGenerate3DNodeAndModelPath)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("portable-3d"));
+    const auto source = temp.Path() / "source";
+    const auto destination = temp.Path() / "destination";
+    const auto portable = temp.Path() / "board3d.graph";
+    std::filesystem::create_directories(source / "Assets");
+    std::filesystem::create_directories(destination / "Assets");
+
+    auto board = Workflow();
+    const auto png = Base64Decode(kPngImage);
+    ASSERT_TRUE(png);
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(source / "Assets/Reference.png",
+        std::string(png->begin(), png->end())));
+    auto model = Node("heroine-3d", kGenerate3D, {});
+    RecordOutputTake(model, "Assets/Tripo/Heroine.glb");
+    board.Nodes.push_back(std::move(model));
+
+    ASSERT_EQ(ExportCanvasBoard(board, source, portable), "");
+    Graph::Model restored;
+    ASSERT_EQ(ImportCanvasBoard(portable, destination, restored), "");
+    ASSERT_NE(restored.FindNode("heroine-3d"), nullptr);
+    EXPECT_EQ(OutputParameter(*restored.FindNode("heroine-3d")), "Assets/Tripo/Heroine.glb");
+}
+
 } // namespace GameEngine::Editor::LucAi

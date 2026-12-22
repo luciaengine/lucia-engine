@@ -5,7 +5,9 @@
 #include "Assets/AssetManager.h"
 #include "Assets/LodAssetSettings.h"
 #include "Components/Hierarchy.h"
+#include "Components/Name.h"
 #include "Components/Rendering/DecalProjector.h"
+#include "Components/Rendering/InstanceColor.h"
 #include "Components/Rendering/MeshGPUData.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
@@ -117,6 +119,35 @@ void Regenerate(const InspectorContext& ctx, int target)
             if (std::filesystem::equivalent(model.parent_path(), assets / "Models/Moss/Surfaces", ec))
                 patch["model"] = PathToUtf8(model);
         }
+        if (patch["model"].is_null())
+        {
+            nlohmann::json tufts = nlohmann::json::array();
+            world->Query<ECS::Read<Components::Parent>, ECS::Read<Components::InstanceColor>,
+                         ECS::Read<Components::Transform>, ECS::Read<Components::Name>,
+                         ECS::Read<Components::MeshRenderer>>()
+                .Each([&](ECS::EntityHandle, const Components::Parent& childParent,
+                          const Components::InstanceColor& tint, const Components::Transform& childPose,
+                          const Components::Name& name, const Components::MeshRenderer& childMesh) {
+                    if (childParent.Entity != entity || name.View() != "Moss tuft" ||
+                        childMesh.modelAssetGuid.ToGuid().IsNull())
+                        return;
+                    std::error_code tuftEc;
+                    const auto tuftPath = ModelPath(childMesh.modelAssetGuid.ToGuid());
+                    if (!std::filesystem::equivalent(tuftPath.parent_path(), assets / "Models/Moss/Surfaces", tuftEc))
+                        return;
+                    nlohmann::json basisArr = nlohmann::json::array();
+                    for (int idx = 0; idx < 9; ++idx)
+                        basisArr.push_back(childPose.Basis.GetGLM()[idx / 3][idx % 3]);
+                    tufts.push_back({
+                        {"model", PathToUtf8(tuftPath.filename())},
+                        {"position", {childPose.Position.X, childPose.Position.Y, childPose.Position.Z}},
+                        {"basis", std::move(basisArr)},
+                        {"color", {tint.Color.r, tint.Color.g, tint.Color.b}},
+                    });
+                });
+            if (!tufts.empty())
+                patch["tufts"] = std::move(tufts);
+        }
         patches.push_back(std::move(patch));
         changes.push_back({entity, {}, {}});
     };
@@ -165,6 +196,14 @@ void Regenerate(const InspectorContext& ctx, int target)
         if (!p.at("model").is_null())
             changes[i].Model = registerModel(p.at("model").get<std::string>());
     }
+    // Pre-build and validate all tuft edits before mutating the boulder or any patch entity.
+    std::vector<std::unique_ptr<Editor::IEditorCommand>> tuftEdits(changes.size());
+    for (size_t i = 0; i < changes.size(); ++i)
+    {
+        if (outputs[i].contains("tufts"))
+            tuftEdits[i] = Editor::MakeMossTuftEdit(*world, changes[i].Entity, assets / "Models/Moss/Surfaces",
+                                                    outputs[i].at("tufts"), ctx.ChangeNotifications);
+    }
     const char* label = "Change boulder resolution";
     const Editor::CompoundScope compound(ctx.Undo, label);
     auto assign = [&](ECS::EntityHandle entity, const GUID& guid, const Mathematics::WorldPosition* pos)
@@ -196,11 +235,10 @@ void Regenerate(const InspectorContext& ctx, int target)
     {
         const auto& item = changes[i];
         assign(item.Entity, item.Model, &item.Position);
-        if (outputs[i].contains("tufts"))
+        if (tuftEdits[i])
         {
-            auto edit = Editor::MakeMossTuftEdit(*world, item.Entity, assets / "Models/Moss/Surfaces", outputs[i].at("tufts"), ctx.ChangeNotifications);
-            if (ctx.Undo) ctx.Undo->Execute(std::move(edit));
-            else edit->Do();
+            if (ctx.Undo) ctx.Undo->Execute(std::move(tuftEdits[i]));
+            else tuftEdits[i]->Do();
         }
     }
 }

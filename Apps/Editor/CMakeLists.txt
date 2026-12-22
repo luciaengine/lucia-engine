@@ -588,6 +588,7 @@ set(EDITOR_SOURCES
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
+	Source/Panels/LucAiCanvas/Generation/CanvasModelGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
 	Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
@@ -635,6 +636,7 @@ set(EDITOR_SOURCES
 	Source/SceneView/SceneViewTransformTool.cpp
 	Source/SceneView/SceneViewSelectionTool.cpp
 	Source/SceneView/NavDebugGizmo.cpp
+	Source/SceneView/ScriptDebugDrawGizmo.cpp
 	Source/SceneView/PostProcessVolumeGizmo.cpp
 	Source/SceneView/Gizmos/NavigationSurfaceGizmo.cpp
 	Source/SceneView/Gizmos/ParticleEmitterGizmo.cpp
@@ -1250,6 +1252,7 @@ set(EDITOR_SDK_SOURCES
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
 	Source/Editor/Registries/EditorAssistantBridge.cpp
+	Source/Editor/Registries/EditorModelGeneratorRegistry.cpp
 	# The debug-server reply format: package debug methods refuse with it too.
 	Source/DebugServer/DebugServerReply.cpp
 	Source/Editor/Registries/EditorPluginRegistry.cpp
@@ -2273,8 +2276,10 @@ if(MSVC)
 endif()
 
 # CoreGraphics for native shift-key detection at startup (before GLFW poll)
+# and AppKit for single-window capture of hosted native views (Editroom/Compositor).
 if(APPLE)
-    target_link_libraries(Editor PRIVATE "-framework CoreGraphics")
+    target_sources(Editor PRIVATE Source/DebugServer/Capture/WindowPrintCapture_mac.mm)
+    target_link_libraries(Editor PRIVATE "-framework CoreGraphics" "-framework AppKit")
 endif()
 
 # Winsock2 for EditorDebugServer (MCP debug server)

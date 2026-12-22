@@ -1,0 +1,32 @@
+---
+title: RaySynapse adoption notes
+description: Provenance, file map, and verification commands for techniques and tooling adapted from RaySynapse.
+---
+
+This change adapts six self-contained components and patterns from RaySynapse (`georgevibing/raysynapse`, commit `d1572622bc64f60a27dc20725aca8b873c279552`, MIT license). The verbatim upstream license lives in `Licenses/RaySynapse.txt` and is referenced from `THIRD_PARTY_NOTICES.md`.
+
+## Map of adapted areas
+
+| Area | Files | Upstream reference |
+| --- | --- | --- |
+| Animation clock and pose recovery | `Engine/Modules/Animation/Include/Animation/AnimationPlayer.h`, `Source/AnimationPlayer.cpp`, `Include/Animation/PoseUtilities.h`, `Source/PoseUtilities.cpp` | `docs/stage-recovery.md` |
+| Automatic limb capsule fitting and body shade | `Engine/Modules/Animation/Include/Animation/LimbCapsuleFitter.h`, `Source/LimbCapsuleFitter.cpp`, `Engine/Modules/Rendering/Include/Rendering/Core/BodyShadeGrid.h`, `Source/Core/BodyShadeGrid.cpp`, `Shaders/Includes/body_shade.glsl`, `Shaders/body_shade_eval.comp` | `engine/animation/limbs.cpp`, `engine/render/body-shade.hpp`, `engine/device/shaders/body-shade.slang` |
+| Single-source render option matrix | `Engine/Modules/Rendering/Include/Rendering/Core/RenderOptionMatrix.def`, `Include/Rendering/Core/RenderOptionMatrix.h`, `Source/Core/RenderOptionMatrix.cpp`, `Tools/Scripts/generate_render_option_matrix.py`, `docs/rendering/render-option-matrix.mdx` | `engine/device/raster-options.def` |
+| 3D Eulerian flow solver | `Engine/Modules/Rendering/Include/Rendering/Core/EulerianFlowSolver.h`, `Source/Core/EulerianFlowSolver.cpp`, `Shaders/Includes/eulerian_flow_common.glsl`, `Shaders/eulerian_flow_*.comp` | `engine/device/flow.hpp`, `engine/device/shaders/flow.slang` |
+| WebGPU HDR surface and adaptive quality tiers | `Engine/Modules/Rendering/Source/WebGPU/WebGpuSwapchain.{h,cpp}`, `WebGpuDevice.{h,cpp}`, `Apps/WebLibrary/ts/src/quality.ts`, `host.ts`, `engine.ts`, `opengine.d.ts` | `docs/hdr-display.md`, `docs/reach.md`, `docs/devices.md` |
+| MCP error codes, offline recipes, managed `AGENTS.md` | `mcp/src/error-catalog.ts`, `mcp/src/recipes.ts`, `mcp/src/managed-agents.ts`, `mcp/src/tools/recipes.ts`, `mcp/src/registry.ts`, `mcp/src/cli/output.ts` | `docs/errors.md`, `docs/recipes/`, `docs/agents.md` |
+
+## Verification commands
+
+```bash title="Run focused C++ suites, generator check, WebLibrary tests, and MCP checks"
+cmake --build --preset macos-arm64-ninja-sccache --target \
+  AnimationPlayerTests AnimationCoreTests LimbCapsuleFitterTests \
+  BodyShadeGridTests RenderOptionMatrixTests EulerianFlowSolverTests \
+  ShaderVariantKeyTests -j 8
+python3 Tools/Scripts/generate_render_option_matrix.py --check
+node Apps/WebLibrary/ts/test/run-tests.mjs
+node Apps/WebLibrary/ts/test/check-declarations.mjs
+node Tests/Mcp/ipc-method-drift.mjs
+node Tests/Mcp/batch-stdin-check.mjs
+node Tests/Mcp/agent-ergonomics-check.mjs
+```

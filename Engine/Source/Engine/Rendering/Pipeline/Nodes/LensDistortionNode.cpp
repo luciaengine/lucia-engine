@@ -3,9 +3,12 @@
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
-#include "Rendering/Common/Utils.h"
+#include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
+#include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <nlohmann/json.hpp>
 
@@ -33,14 +36,18 @@ struct LensDistortionPushConstantsCPU
     float AspectRatio = 16.0f / 9.0f;
     float TanHalfFovY = 0.57735027f;
     uint32_t Enabled = 0u;
+    uint32_t FisheyeEnabled = 0u;
+    uint32_t FisheyeModel = 0u;
+    float FisheyeStrength = 0.0f;
+    uint32_t FisheyeCircular = 0u;
+    float Pad0 = 0.0f;
+    float Pad1 = 0.0f;
 };
-static_assert(sizeof(LensDistortionPushConstantsCPU) == 40, "Must match LensDistortionPC in lens_distortion.frag");
+static_assert(sizeof(LensDistortionPushConstantsCPU) == 64, "Must match LensDistortionPC in lens_distortion.frag");
 
 bool HasNonTrivialDistortion(const LensDistortionParams& p)
 {
-    return p.Enabled &&
-           (p.K1 != 0.0f || p.K2 != 0.0f || p.K3 != 0.0f || p.P1 != 0.0f || p.P2 != 0.0f ||
-            p.PrincipalOffsetX != 0.0f || p.PrincipalOffsetY != 0.0f);
+    return HasActiveOpticsDistortion(p);
 }
 
 } // namespace
@@ -74,6 +81,11 @@ bool LensDistortionNode::Initialize(std::string nodeId, std::string nodeJson, st
         m_Params.P2 = j.value("p2", 0.0f);
         m_Params.PrincipalOffsetX = j.value("principalOffsetX", 0.0f);
         m_Params.PrincipalOffsetY = j.value("principalOffsetY", 0.0f);
+        m_Params.FisheyeEnabled = j.value("fisheyeEnabled", false);
+        m_Params.FisheyeModel = static_cast<FisheyeProjection>(
+            std::min<uint32_t>(j.value("fisheyeModel", 0u), static_cast<uint32_t>(FisheyeProjection::Orthographic)));
+        m_Params.FisheyeStrength = Math::Clamp01(j.value("fisheyeStrength", 1.0f));
+        m_Params.FisheyeCircular = j.value("fisheyeCircular", false);
     }
     catch (const std::exception& e)
     {
@@ -86,18 +98,33 @@ bool LensDistortionNode::Initialize(std::string nodeId, std::string nodeJson, st
 
 void LensDistortionNode::EnsureResources(IDevice* device)
 {
-    if (!device || m_LoadAttempted)
+    if (!device)
+        return;
+    if (m_Device != device)
+    {
+        m_Device = device;
+        m_Pipeline = {};
+        m_Sampler = {};
+        m_LoadAttempted = false;
+    }
+    if (m_LoadAttempted)
         return;
     m_LoadAttempted = true;
-    m_Device = device;
 
-    if (device->PreferredShaderSource() != ShaderSourceKind::SpirV)
+    ShaderPackage pkg{};
+    std::string err;
+    if (!LoadShaderPkg("Shaders/lens_distortion.shaderpkg", device->PreferredShaderSource(), pkg, &err))
+    {
+        Logger::Log::Warning("LensDistortionNode: failed to load Shaders/lens_distortion.shaderpkg: {}", err);
         return;
-
-    std::vector<uint8_t> vs = Utils::TryLoadShaderFile("Shaders/fullscreen_noinput.vert.spv");
-    std::vector<uint8_t> fs = Utils::TryLoadShaderFile("Shaders/lens_distortion.frag.spv");
-    if (vs.empty() || fs.empty())
+    }
+    const auto itVs = pkg.stageBytes.find("vs");
+    const auto itFs = pkg.stageBytes.find("fs");
+    if (itVs == pkg.stageBytes.end() || itVs->second.empty() ||
+        itFs == pkg.stageBytes.end() || itFs->second.empty())
+    {
         return;
+    }
 
     DescriptorSetLayoutDesc set0{};
     set0.debugName = "LensDistortion.Set0";
@@ -111,18 +138,18 @@ void LensDistortionNode::EnsureResources(IDevice* device)
     set0.bindings = {sceneTex};
     m_Set0.layout = set0;
 
-    GraphicsPipelineDesc gd{};
-    gd.Kind = GraphicsPipelineKind::VertexFragment;
-    gd.VertexShader = std::make_shared<const std::vector<uint8_t>>(std::move(vs));
-    gd.PixelShader = std::make_shared<const std::vector<uint8_t>>(std::move(fs));
-    gd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(set0));
-    gd.Rasterization.cullMode = CullModeFlagBits::None;
-    gd.DepthStencil.depthTestEnable = false;
-    gd.DepthStencil.depthWriteEnable = false;
-    gd.PushConstants.Size = sizeof(LensDistortionPushConstantsCPU);
-    gd.PushConstants.StageMask = kShaderStageFragment;
-    gd.DebugName = "LensDistortion";
-    m_Pipeline = device->InternGraphicsPipeline(std::move(gd));
+    PipelineDesc pipe{};
+    pipe.type = PipelineType::Graphics;
+    pipe.vertexShader = itVs->second;
+    pipe.pixelShader = itFs->second;
+    pipe.descriptorSetLayouts.push_back(set0);
+    pipe.rasterizationSamples = 1;
+    pipe.EnableDepthTest(false);
+    pipe.SetCullingMode(CullModeFlagBits::None);
+    pipe.AddDynamicState(DynamicState::Viewport);
+    pipe.AddDynamicState(DynamicState::Scissor);
+    pipe.debugName = "LensDistortion_Pipe";
+    m_Pipeline = PipelineDescTranslator::InternGraphics(*device, pipe);
 
     if (!m_Sampler.IsValid())
         m_Sampler = device->CreateSampler(SamplerDesc::MaterialLinearClamp("LensDistortion.LinearClamp"));
@@ -142,7 +169,7 @@ void LensDistortionNode::DeclareForView(ViewDeclare& d)
 
     LensDistortionParams activeParams = m_Params;
     if (const auto* camLens = d.Services.Views().FindCameraLensDistortion(d.View.cameraId);
-        camLens && camLens->Enabled)
+        camLens && HasActiveOpticsDistortion(*camLens))
     {
         activeParams = *camLens;
     }
@@ -185,7 +212,11 @@ void LensDistortionNode::DeclareForView(ViewDeclare& d)
         if (p11 > 1.0e-4f)
             pc.TanHalfFovY = 1.0f / p11;
     }
-    pc.Enabled = 1u;
+    pc.Enabled = activeParams.Enabled ? 1u : 0u;
+    pc.FisheyeEnabled = activeParams.FisheyeEnabled ? 1u : 0u;
+    pc.FisheyeModel = static_cast<uint32_t>(activeParams.FisheyeModel);
+    pc.FisheyeStrength = Math::Clamp01(activeParams.FisheyeStrength);
+    pc.FisheyeCircular = activeParams.FisheyeCircular ? 1u : 0u;
 
     const GraphicsPipelineId pipeId = m_Pipeline;
     const DescriptorSetDesc set0Desc = m_Set0;
@@ -236,7 +267,7 @@ void LensDistortionNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         return;
     LensDistortionParams activeParams = m_Params;
     if (const auto* camLens = ahead.Services.Views().FindCameraLensDistortion(ahead.View.cameraId);
-        camLens && camLens->Enabled)
+        camLens && HasActiveOpticsDistortion(*camLens))
     {
         activeParams = *camLens;
     }

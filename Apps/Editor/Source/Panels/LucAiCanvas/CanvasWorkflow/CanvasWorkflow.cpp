@@ -130,9 +130,17 @@ LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWi
             ((width - contentWidth) / 2) & ~1, ((height - contentHeight) / 2) & ~1, frames};
 }
 
+float VideoPreviewAspect(const Graph::Node& node)
+{
+    const auto ratio = Parameter(node, kRatio);
+    const auto it = std::ranges::find(kLocalVideoPresets, ratio, &VideoPreset::Ratio);
+    const auto& preset = it == kLocalVideoPresets.end() ? kLocalVideoPresets.front() : *it;
+    return static_cast<float>(preset.RatioWidth) / preset.RatioHeight;
+}
+
 bool IsGenerator(const Graph::Node& node)
 {
-    return node.TypeId == kGenerate || node.TypeId == kGenerateVideo;
+    return node.TypeId == kGenerate || node.TypeId == kGenerateVideo || node.TypeId == kGenerate3D;
 }
 
 int LocalDurationLimit(const GenerationTask& task, int sourceWidth, int sourceHeight)
@@ -280,7 +288,7 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
             group = groups.end() - 1;
         }
         const bool input = node.TypeId == kPrompt || node.TypeId == kNote;
-        group->Rows[input ? 0 : node.TypeId == kGenerateVideo ? 2 : 1].push_back(&node);
+        group->Rows[input ? 0 : (node.TypeId == kGenerateVideo || node.TypeId == kGenerate3D) ? 2 : 1].push_back(&node);
     }
     if (restoring)
         data.erase(kBoardLayout);
@@ -360,7 +368,7 @@ std::vector<std::string> CheckedGroupTakes(const Graph::Model& graph, const std:
     std::vector<std::string> files;
     for (const auto& node : graph.Nodes)
     {
-        if (frame.empty() || !IsGenerator(node) || Parameter(node, kFrame) != frame)
+        if (frame.empty() || !IsGenerator(node) || node.TypeId == kGenerate3D || Parameter(node, kFrame) != frame)
             continue;
         for (const auto& file : OutputTakes(node))
         {
@@ -403,7 +411,9 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
         const auto& sources = inputs.GetOrInsert(node.Id);
         GenerationTask task;
         task.NodeId = node.Id;
+        task.TaskName = Parameter(node, "title");
         task.Video = node.TypeId == kGenerateVideo;
+        task.Model = node.TypeId == kGenerate3D;
         const auto upscale = Parameter(node, kAutoUpscale);
         for (const auto& preset : kUpscalers)
         {
@@ -412,7 +422,28 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
         }
         if (sources.Prompt)
             task.Prompt = Parameter(*sources.Prompt, kText);
-        if (TrimWhitespaceView(task.Prompt).empty())
+        if (task.Model)
+        {
+            if (TrimWhitespaceView(task.Prompt).empty() && !sources.Image)
+                return {{}, selectedOutput.empty() ? "Connect a prompt or a reference image to every 3D generation task." :
+                                                      "Connect a prompt or a reference image to the selected 3D generation task."};
+            task.ModelTopology = Parameter(node, kModelTopology);
+            if (std::ranges::find(kModelTopologies, task.ModelTopology) == kModelTopologies.end())
+                task.ModelTopology = kModelTopologies.front();
+            task.ModelRigging = Parameter(node, kModelRigging);
+            if (std::ranges::find(kModelRiggings, task.ModelRigging) == kModelRiggings.end())
+                task.ModelRigging = kModelRiggings.front();
+            task.ModelAnimation = Parameter(node, kModelAnimation);
+            if (std::ranges::find(kModelAnimations, task.ModelAnimation) == kModelAnimations.end())
+                task.ModelAnimation = kModelAnimations.front();
+            // Rigged animation requires a skeleton, so automatically enable Auto-Rig.
+            if (task.ModelAnimation != "None")
+                task.ModelRigging = "Auto-Rig";
+            task.ModelFormat = Parameter(node, kModelFormat);
+            if (std::ranges::find(kModelFormats, task.ModelFormat) == kModelFormats.end())
+                task.ModelFormat = kModelFormats.front();
+        }
+        else if (TrimWhitespaceView(task.Prompt).empty())
             return {{}, selectedOutput.empty() ? "Connect a prompt with text to every generation task." :
                                                   "Connect a prompt with text to the selected generation task."};
 
@@ -434,7 +465,7 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
             }
             task.Duration = VideoDuration(node);
         }
-        else if (task.AspectRatio.empty())
+        else if (!task.Model && task.AspectRatio.empty())
             task.AspectRatio = kDefaultRatio;
         if (sources.Image && sources.Image->TypeId == kGenerate)
         {

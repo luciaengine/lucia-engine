@@ -228,15 +228,14 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     const float32 windTimeSeconds =
         rs.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
     float32 rainIntensity = 0.0f;
-    if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
+    const Engine::Renderer::PostProcessSettings& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+    if (pp.RainSettingsActive != 0)
+    {
+        rainIntensity = Math::Clamp01(pp.RainIntensity);
+    }
+    else if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
     {
         rainIntensity = Math::Clamp01(ww->Climate.x);
-    }
-    else
-    {
-        const Engine::Renderer::PostProcessSettings& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
-        if (pp.RainSettingsActive != 0)
-            rainIntensity = Math::Clamp01(pp.LensRainIntensity);
     }
     const RenderGraph::RGPass windPass = d.Frame.AddPass(
         d.PassName("Wind").c_str(), phase,

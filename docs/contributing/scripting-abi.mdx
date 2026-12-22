@@ -135,7 +135,7 @@ binding.Log?.Invoke((int)GE_LogLevel.Info, (nint)pUtf8, (uint)len);
 The native library exposes a bootstrap entry that returns a typed table of function pointers:
 
 - `GE_GetInterface(uint32_t abiVersion, const void** outTable, uint32_t* outSizeBytes)`; an incompatible version returns `GE_Result_Fail` and a null table.
-- The ABI version is `(major << 16) | minor` (`GE_ABI_VERSION_ENCODE`). `GE_ScriptingGetAbiVersion` reports it, and the current version is 4.1 (`GE_ABI_VERSION_CURRENT`).
+- The ABI version is `(major << 16) | minor` (`GE_ABI_VERSION_ENCODE`). `GE_ScriptingGetAbiVersion` reports it, and the current version is 4.2 (`GE_ABI_VERSION_CURRENT`).
 - The current table is `GE_Interface_v1`: `sizeBytes`, `abiVersion`, then `Log`, `RegisterManagedCallback`, `NotifyCompilationEvent`, `NotifyReloadEvent`, `GetManagedCallback`, `SubscribeDiagnostics`, `UnsubscribeDiagnostics`, `GetAssetCount`, `ScriptsDomainSwap`, `ScriptsDomainUnload`, `ECS_GetWorldHandle`, and `ECS_GetEntityCount`.
 
 Managed code loads the native library once by absolute path (`NativeLibrary.Load`), gets the bootstrap export (`NativeLibrary.GetExport`), requests the table for its ABI version, validates `sizeBytes`, and routes calls through the table. The table carries the ABI handshake that a direct `[DllImport]` call skips.
@@ -229,3 +229,15 @@ sequenceDiagram
     ABI-->>Native: GE_Result_Fail
   end
 ```
+
+## Building bindings for other languages
+
+The engine exposes a language-agnostic C ABI so external or community language bindings (for example Rust, Zig, or C libraries) can target Lucia Engine without adding another runtime host to the core repository.
+
+- **API manifests.** `ComponentScanner` generates one JSON description per script module under `Engine/Scripting/engine-api/<Module>.json` when you build the `UpdateEngineApi` target. Each manifest lists every enum, explicit-layout POD struct with byte sizes and field offsets, function signature, thread rule, and 64-bit schema hash.
+- **Module function tables.** Each module exports a C bootstrap entry point named `GE_<Module>_GetInterface(uint64_t expectedHash, const void** outTable, uint32_t* outSizeBytes)` from `GameEngine.Native`.
+- **Table layout.** The returned pointer addresses a 16-byte header (`uint32_t sizeBytes`, `uint32_t format == 1`, `uint64_t tableHash`) followed by `N` cdecl function pointers in the exact order listed in `<Module>.json`. `Managed/Scripting.Bindings/BindingTable.cs` shows the reference loader.
+- **Startup validation.** Pass the manifest hash into `GE_<Module>_GetInterface` and confirm that `format`, `tableHash`, and `sizeBytes` match `16 + N * sizeof(void*)` before calling any function pointer.
+- **Core runtime and UI exports.** Runtime lifecycle, domain management, ECS bootstrap, and UI tree exports live in `Engine/Include/Scripting/ScriptingABI.h` behind `GE_GetInterface` and `GE_ABI_VERSION_CURRENT` (currently `4.2`).
+
+External bindings can generate idiomatic wrappers directly from `Engine/Scripting/engine-api/*.json` and fail fast on any ABI drift during initialization.

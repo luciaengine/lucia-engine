@@ -10,6 +10,8 @@
 
 #include "AbiMainThread.h"
 #include "AbiTextOut.h"
+#include "Assets/AssetManager.h"
+#include "Audio/AudioSystem.h"
 #include "DllEngineBootstrap.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "Scripting/ScriptingABI.h"
@@ -59,6 +61,20 @@ inline Physics::PhysicsWorld* ScriptContext<Physics::PhysicsWorld>(EngineCore& e
 {
     (void)engine;
     return PhysicsECS::PhysicsWorldService::TryGet();
+}
+
+/// The engine's audio system, or null when audio is disabled or failed to initialize.
+template <>
+inline Audio::AudioSystem* ScriptContext<Audio::AudioSystem>(EngineCore& engine)
+{
+    return engine.GetAudioSystem();
+}
+
+/// The engine's asset manager, or null when the host did not initialize one.
+template <>
+inline AssetManager* ScriptContext<AssetManager>(EngineCore& engine)
+{
+    return engine.TryGetAssetManager();
 }
 
 /// The thread rule a refused call broke, for the last error and the log.

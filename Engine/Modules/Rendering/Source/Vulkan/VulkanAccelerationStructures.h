@@ -107,6 +107,7 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
         uint64_t BuildSize            = 0;  // maximum build/update scratch
         VkBuildAccelerationStructureFlagsKHR BuildFlags = 0;
         uint32_t CompactionQueryIndex = UINT32_MAX;
+        bool CompactionQueryRecorded  = false;
         bool Compacted                = false;
         bool Live                     = false;
     };
@@ -115,6 +116,12 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
     {
         VkAccelerationStructureKHR As = VK_NULL_HANDLE;
         BufferHandle Storage{};
+        uint64_t FrameStamp = 0;
+    };
+
+    struct PendingQueryRecycle
+    {
+        uint32_t QueryIndex = 0;
         uint64_t FrameStamp = 0;
     };
 
@@ -139,6 +146,7 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
                                      std::span<const uint32_t> queryIndices) const;
     bool EnsureScratchCapacity(uint64_t bytes);
     void DeferDestroy(VkAccelerationStructureKHR as, BufferHandle storage);
+    void DeferRecycleCompactionQuery(uint32_t queryIndex);
 
     VulkanDevice& m_Device;
     bool m_Functional = false;
@@ -193,6 +201,7 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
     // the in-flight margin. The clock is CollectGarbage calls (one per
     // scheduled frame), not device frames — coarser but strictly safe.
     std::vector<PendingDestroy> m_PendingDestroy;
+    std::vector<PendingQueryRecycle> m_PendingQueryRecycle;
     uint64_t m_FrameClock = 0;
 };
 

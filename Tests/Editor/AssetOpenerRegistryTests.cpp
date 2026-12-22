@@ -101,6 +101,39 @@ TEST(AssetOpenerRegistryTests, ARegistrationWithTheSameIdReplacesTheOpenerInPlac
     EXPECT_EQ(reached, "new");
 }
 
+TEST(AssetOpenerRegistryTests, CanOpenHasOpenerAndOpenWithTargetSpecificOpener)
+{
+    AssetOpenerRegistry registry;
+    std::string reached;
+    registry.Register({"animation",
+                       [](std::string_view ext) { return ext == ".glb" || ext == ".fbx"; },
+                       [&reached](const std::filesystem::path&) { reached = "animation"; return true; }});
+    registry.Register({"humanoid.glb",
+                       [](std::string_view ext) { return ext == ".glb"; },
+                       [&reached](const std::filesystem::path&) { reached = "humanoid.glb"; return true; }});
+
+    EXPECT_TRUE(registry.CanOpen("Assets/Characters/Hero.GLB"));
+    EXPECT_FALSE(registry.CanOpen("Assets/Characters/Hero.humanoid"));
+    EXPECT_FALSE(registry.CanOpen(""));
+
+    EXPECT_TRUE(registry.HasOpener("animation"));
+    EXPECT_TRUE(registry.HasOpener("humanoid.glb"));
+    EXPECT_FALSE(registry.HasOpener("missing"));
+    EXPECT_FALSE(registry.HasOpener(""));
+
+    EXPECT_TRUE(registry.Open("Assets/Characters/Hero.glb"));
+    EXPECT_EQ(reached, "animation");
+
+    reached.clear();
+    EXPECT_TRUE(registry.OpenWith("humanoid.glb", "Assets/Characters/Hero.GLB"));
+    EXPECT_EQ(reached, "humanoid.glb");
+
+    reached.clear();
+    EXPECT_FALSE(registry.OpenWith("humanoid.glb", "Assets/Characters/Hero.fbx"));
+    EXPECT_TRUE(reached.empty());
+    EXPECT_FALSE(registry.OpenWith("missing", "Assets/Characters/Hero.glb"));
+}
+
 TEST_F(BuiltInAssetOpenersTest, MaterialsOpenInTheInspector)
 {
     EXPECT_EQ(OpenTarget("a.material"), "Inspector");

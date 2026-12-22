@@ -1,0 +1,49 @@
+#version 450
+
+// Pressure gradient projection kernel for the 3D Eulerian flow solver.
+// Adapted from RaySynapse engine/device/shaders/flow.slang (MIT, georgevibing/raysynapse).
+
+#include "Includes/eulerian_flow_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
+
+layout(std430, set = 0, binding = 1) readonly buffer VelocityIn { vec4 values[]; } uVelocityIn;
+layout(std430, set = 0, binding = 2) readonly buffer FieldIn { vec4 values[]; } uFieldIn;
+layout(std430, set = 0, binding = 3) writeonly buffer VelocityOut { vec4 values[]; } uVelocityOut;
+layout(std430, set = 0, binding = 4) writeonly buffer FieldOut { vec4 values[]; } uFieldOut;
+layout(std430, set = 0, binding = 5) readonly buffer PressureIn { vec2 values[]; } uPressureIn;
+
+float ProjectFace(uint j, float v, float p)
+{
+    vec2 next = uPressureIn.values[j];
+    return next.y == kFlowSolidMarker ? 0.0 : (v + p - next.x);
+}
+
+void main()
+{
+    uvec3 c = gl_GlobalInvocationID;
+    uvec3 n = uvec3(uDomain.grid.xyz);
+    if (any(greaterThanEqual(c, n)))
+        return;
+
+    uint i = FlowCellIndex(c);
+    uint dy = n.x;
+    uint dz = n.x * n.y;
+    vec2 p = uPressureIn.values[i];
+    vec4 v = uVelocityIn.values[i];
+    if (p.y != kFlowSolidMarker)
+    {
+        v.x = c.x + 1u < n.x ? ProjectFace(i + 1u, v.x, p.x) : (v.x + p.x);
+        v.y = c.y + 1u < n.y ? ProjectFace(i + dy, v.y, p.x) : (v.y + p.x);
+        v.z = c.z + 1u < n.z ? ProjectFace(i + dz, v.z, p.x) : (v.z + p.x);
+        float limit = uDomain.boundary.w;
+        if (limit > 0.0)
+            v.xyz *= min(1.0, limit / max(0.001, length(v.xyz)));
+    }
+    else
+    {
+        v = vec4(0.0);
+    }
+    uVelocityOut.values[i] = v;
+    uFieldOut.values[i] = uFieldIn.values[i];
+}

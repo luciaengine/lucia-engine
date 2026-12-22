@@ -4454,6 +4454,25 @@ class CameraSchema final : public ISceneComponentSchema
         outLines.push_back(std::string("Camera.autoExposureSpeedDown = ") + FormatFloat(c->AutoExposureSpeedDown));
         outLines.push_back(std::string("Camera.autoExposureMeter = ") + ExposureMeterName(c->AutoExposureMeter));
         outLines.push_back(std::string("Camera.autoExposureCompensationCurve = ") + FormatCurveKeys(c->AutoExposureCompensationCurve));
+        if (c->FisheyeEnabled ||
+            c->FisheyeProjection != Components::CameraFisheyeProjection::Equidistant ||
+            c->FisheyeStrength != 1.0f ||
+            c->FisheyeCircular)
+        {
+            const char* projName = "Equidistant";
+            switch (c->FisheyeProjection)
+            {
+            case Components::CameraFisheyeProjection::Equisolid: projName = "Equisolid"; break;
+            case Components::CameraFisheyeProjection::Stereographic: projName = "Stereographic"; break;
+            case Components::CameraFisheyeProjection::Orthographic: projName = "Orthographic"; break;
+            case Components::CameraFisheyeProjection::Equidistant:
+            default: break;
+            }
+            outLines.push_back(std::string("Camera.fisheyeEnabled = ") + (c->FisheyeEnabled ? "true" : "false"));
+            outLines.push_back(std::string("Camera.fisheyeProjection = ") + projName);
+            outLines.push_back(std::string("Camera.fisheyeStrength = ") + FormatFloat(c->FisheyeStrength));
+            outLines.push_back(std::string("Camera.fisheyeCircular = ") + (c->FisheyeCircular ? "true" : "false"));
+        }
     }
 
     bool ApplyProperty(ECS::World& world,
@@ -4702,6 +4721,39 @@ class CameraSchema final : public ISceneComponentSchema
         else if (property == "autoexposurecompensationcurve")
         {
             c.AutoExposureCompensationCurve = SanitisedExposureCompensationCurve(ParseCurveKeys(value));
+        }
+        else if (property == "fisheyeenabled")
+        {
+            if (!ParseBool(value, c.FisheyeEnabled, outError))
+                return false;
+        }
+        else if (property == "fisheyeprojection")
+        {
+            const std::string lower = ToLowerAscii(value);
+            if (lower == "equidistant" || lower == "0")
+                c.FisheyeProjection = Components::CameraFisheyeProjection::Equidistant;
+            else if (lower == "equisolid" || lower == "1")
+                c.FisheyeProjection = Components::CameraFisheyeProjection::Equisolid;
+            else if (lower == "stereographic" || lower == "2")
+                c.FisheyeProjection = Components::CameraFisheyeProjection::Stereographic;
+            else if (lower == "orthographic" || lower == "3")
+                c.FisheyeProjection = Components::CameraFisheyeProjection::Orthographic;
+            else
+            {
+                if (outError)
+                    *outError = "Camera.fisheyeProjection must be Equidistant/Equisolid/Stereographic/Orthographic (or 0..3)";
+                return false;
+            }
+        }
+        else if (property == "fisheyestrength")
+        {
+            if (!ParseClampedFloat(value, c.FisheyeStrength, 0.0f, 1.0f, outError))
+                return false;
+        }
+        else if (property == "fisheyecircular")
+        {
+            if (!ParseBool(value, c.FisheyeCircular, outError))
+                return false;
         }
         else
         {

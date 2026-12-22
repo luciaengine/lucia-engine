@@ -39,5 +39,13 @@ layout(push_constant) uniform RainStreakPC
     int cellCountZ;
     float waterDropSize;
     float fallingRainSizeOffset;
+    float dofFocusDistance;
+    float dofApertureMeters;
+    float dofMaxRadiusPx;
+    float dofEnabled;
+    float _pad0;
+    float _pad1;
+    float _pad2;
+    float _pad3;
 } pc;
 #endif

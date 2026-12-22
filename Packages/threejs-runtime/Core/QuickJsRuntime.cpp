@@ -2642,6 +2642,9 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
     if (clean == "three/tsl" && !m_Config.ThreeRoot.empty())
     {
 #ifdef GE_THREEJS_HAS_WGPU
+        const std::filesystem::path realTsl = (m_Config.ThreeRoot / "build" / "three.tsl.js").lexically_normal();
+        if (std::filesystem::exists(realTsl))
+            return realTsl.string();
         const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
         if (std::filesystem::exists(realWebGpu))
             return realWebGpu.string();
@@ -3290,7 +3293,8 @@ bool QuickJsRuntime::EvaluateScript(std::string_view source, const char* filenam
         outError = "QuickJsRuntime not initialized.";
         return false;
     }
-    JSValue result = JS_Eval(m_Context, source.data(), source.size(), filename ? filename : "<eval>", JS_EVAL_TYPE_GLOBAL);
+    const std::string src(source);
+    JSValue result = JS_Eval(m_Context, src.c_str(), src.size(), filename ? filename : "<eval>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(result))
     {
         outError = ConsumeException();

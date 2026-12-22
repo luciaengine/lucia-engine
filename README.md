@@ -29,10 +29,22 @@ Build scenes in the Scene View, organize entities in the Hierarchy, edit compone
 
 - **Renderer**: native Metal and Vulkan backends with GPU-driven rendering: a render graph with automatic barriers and resource aliasing, clustered Forward+ lighting, cascaded shadow maps, schema-driven materials with composed shader variants, physical light units with an HDR pipeline, instanced draw batching, camera-relative rendering for planet-scale coordinates, reverse-Z depth.
 - **ECS**: archetype-based with chunked SoA storage: cache-coherent iteration, chunk-level change tracking, parallel queries, deferred commands, generational handles.
-- **C# scripting**: CoreCLR (.NET 10) embedded in the engine. Save a script and it recompiles through a resident Roslyn compile server and hot-swaps into the running process, with no restart.
+- **C# scripting**: CoreCLR (.NET 10) embedded in the engine. Save a script and it recompiles through a resident Roslyn compile server and hot-swaps into the running process, with no restart. Gameplay APIs cover `Audio`, `Assets`, `DebugDraw`, `Localization`, `Physics` queries/forces, `Input` rumble/touch, `GameCamera` raycasting/projection, `Navigation`, and dynamic UI trees.
 - **Assets**: GUID-based identity, parsers for glTF, KTX, audio, scenes, materials and animations, dependency-graph hot reload, async priority streaming.
-- **World systems**: Jolt physics, Recast/Detour navigation, GPU-adaptive CBT terrain for large worlds, skeletal animation with humanoid retargeting.
+- **World systems**: Jolt, Box3D, and Box2D physics backends, Recast/Detour navigation, GPU-adaptive CBT terrain for large worlds, skeletal animation with humanoid retargeting.
 - **AI-assisted development**: a bundled MCP server lets AI agents drive the running editor: query scenes and ECS state, read logs, take screenshots, inspect the render graph, trigger GPU captures, run tests. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
+
+## Platform support
+
+| Platform | Deliverables | Graphics backend | Build preset / workflow |
+| --- | --- | --- | --- |
+| Windows x64 | Editor and Player | Vulkan (primary) | Weekly release, `vs2026-x64-local` |
+| macOS (Apple Silicon and Intel) | Editor and Player | Native Metal, Vulkan via MoltenVK | Weekly release, `macos-arm64-ninja` / `macos-x64-ninja` |
+| Linux x64 | Editor and Player | Vulkan (X11 / XWayland) | Weekly release, `linux-x64-local` |
+| Steam Deck / SteamOS | Player (Steam Runtime 4) | Vulkan | Weekly release, `Tools/Scripts/build-steamdeck-docker.sh` |
+| Android (`arm64-v8a`) | Player (`.apk` / `.aab`, C++ and C# NativeAOT) | Vulkan | Editor Build panel (`Tools/Mobile/build_player.py`, NDK r29+) |
+| iOS (`arm64`) | Player (`.app` / `.ipa`, C++ and C# NativeAOT) | Native Metal | Editor Build panel on macOS (`Tools/Mobile/build_player.py`, Xcode) |
+| Web | Managed Web Editor and WebAssembly Player | WebGPU | `wasm-release` |
 
 ## Build
 
@@ -110,7 +122,7 @@ build/                Build trees, one per preset (gitignored)
 
 APIs and file formats may change between releases.
 
-The engine is yours as much as ours: open issues, send pull requests, and help shape it. [CONTRIBUTING.md](CONTRIBUTING.md) and [CodingStyle.md](CodingStyle.md) say how.
+The engine is yours as much as ours: open issues, send pull requests, and help shape it. [CONTRIBUTING.md](CONTRIBUTING.md) and [CodingStyle.md](CodingStyle.md) say how. See our [Code of Conduct](CODE_OF_CONDUCT.md), [Security Policy](SECURITY.md), and [Changelog](CHANGELOG.md).
 
 Join us on Discord: https://discord.gg/rEKf7nUgM4
 

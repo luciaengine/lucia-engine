@@ -1,4 +1,4 @@
-set(GE_RENDERDOC_COMMIT "050034a0faa37d606ce1b8cf677dba4bc36984ea")
+set(GE_RENDERDOC_COMMIT "b0e1370309f7d7bf986a73830446ca39d9b8c1fd")
 
 vcpkg_download_distfile(GE_RENDERDOC_LICENSE
     URLS "https://raw.githubusercontent.com/baldurk/renderdoc/${GE_RENDERDOC_COMMIT}/LICENSE.md"
@@ -20,8 +20,8 @@ file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/RENDERDOC_APP_API_UPSTREAM.jso
 {
   "name": "RenderDoc in-application API",
   "repository": "https://github.com/baldurk/renderdoc.git",
-  "tag": "v1.44",
-  "commit": "050034a0faa37d606ce1b8cf677dba4bc36984ea",
+  "tag": "v1.47",
+  "commit": "b0e1370309f7d7bf986a73830446ca39d9b8c1fd",
   "license": "MIT",
   "files": [
     "renderdoc/api/app/renderdoc_app.h",

@@ -5,6 +5,7 @@
 
 #include "Logger/Logger.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 
@@ -287,18 +288,40 @@ void SteamClient::PumpCallbacks()
             ev.Payload.assign(msg.ParamData, msg.ParamData + msg.ParamSize);
         m_Table.ManualDispatchFreeLastCallback(m_Pipe);
 
-        for (const auto& [filterId, fn] : m_Listeners)
+        // Snapshot listeners so callbacks can safely register, unregister, or destroy owners.
+        const std::vector<CallbackListenerEntry> snapshot = m_Listeners;
+        for (const CallbackListenerEntry& entry : snapshot)
         {
-            if (filterId == 0 || filterId == ev.CallbackId)
-                fn(ev);
+            if (entry.CallbackId != 0 && entry.CallbackId != ev.CallbackId)
+                continue;
+            const bool stillRegistered =
+                std::any_of(m_Listeners.begin(), m_Listeners.end(),
+                            [id = entry.Id](const CallbackListenerEntry& cur) {
+                                return cur.Id == id;
+                            });
+            if (stillRegistered && entry.Callback)
+                entry.Callback(ev);
         }
     }
 }
 
-void SteamClient::RegisterCallbackListener(int32 callbackId, SteamCallbackListener listener)
+uint64 SteamClient::RegisterCallbackListener(int32 callbackId, SteamCallbackListener listener)
 {
-    if (listener)
-        m_Listeners.emplace_back(callbackId, std::move(listener));
+    if (!listener)
+        return 0ull;
+    const uint64 id = m_NextListenerId++;
+    m_Listeners.push_back(CallbackListenerEntry{id, callbackId, std::move(listener)});
+    return id;
+}
+
+void SteamClient::UnregisterCallbackListener(uint64 listenerId)
+{
+    if (listenerId == 0ull)
+        return;
+    std::erase_if(m_Listeners,
+                  [listenerId](const CallbackListenerEntry& entry) {
+                      return entry.Id == listenerId;
+                  });
 }
 
 void SteamClient::ClearCallbackListeners()

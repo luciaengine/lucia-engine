@@ -40,4 +40,30 @@ struct FaceShape
         return point + Scale * delta;
     }
 };
+
+/// Oriented eye-midpoint frame in model space for applying FaceShape edits to
+/// rigged imported characters regardless of facing direction or scale.
+struct HeadFaceFrame
+{
+    FaceShape Shape;
+    glm::vec3 Eyes{};
+    glm::vec3 Right{1.f, 0.f, 0.f};
+    glm::vec3 Up{0.f, 1.f, 0.f};
+    glm::vec3 Forward{0.f, 0.f, 1.f};
+    float UnitsPerCm = 0.01f;
+
+    glm::vec3 Apply(glm::vec3 point) const
+    {
+        if (UnitsPerCm <= 1e-6f)
+            return point;
+        const glm::vec3 rel = point - Eyes;
+        const glm::vec3 cm{glm::dot(rel, Right) / UnitsPerCm,
+                           glm::dot(rel, Up) / UnitsPerCm,
+                           glm::dot(rel, Forward) / UnitsPerCm};
+        if (cm.y < -15.f || cm.y > 14.f || std::abs(cm.x) > 13.f || cm.z < -12.f || cm.z > 14.f)
+            return point;
+        const glm::vec3 moved = Shape.Apply(cm) - cm;
+        return point + (moved.x * Right + moved.y * Up + moved.z * Forward) * UnitsPerCm;
+    }
+};
 }

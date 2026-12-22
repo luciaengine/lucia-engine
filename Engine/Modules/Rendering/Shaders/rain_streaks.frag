@@ -1,9 +1,11 @@
 #version 450
 #include "Includes/rain_streak_params.glsl"
 layout(location = 0) noperspective in vec2 vCoord;
-layout(location = 1) flat in vec4 vShape;
+layout(location = 1) flat in vec4 vShape;  // x = radiusPx, y = streakPx, z = opacity, w = viewDist
 // Relative to the render origin, the frame of ge_cameraPosRel and of the LightBuffer's posRange.
 layout(location = 2) flat in vec3 vPositionRel;
+layout(location = 3) flat in vec4 vEffect; // x = blurPx, y = kind (0=streak, 1=jet, 2=ring), z = phase01, w = energyScale
+layout(location = 4) noperspective in float vFragViewDist;
 layout(location = 0) out vec4 oColor;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 1) uniform sampler2D uDepth;
@@ -13,6 +15,8 @@ layout(set = 0, binding = 5) uniform samplerCube ge_irradianceCube;
 #include "Includes/env_data_ubo.glsl"
 #include "Includes/sky_light.glsl"
 #include "Includes/view_origin.glsl"
+#define GE_EXPOSURE_HISTORY_BINDING 7
+#include "Includes/exposure_history.glsl"
 struct RainLocalLight
 {
 #include "Includes/light_packed_fields.glsl"
@@ -23,6 +27,8 @@ layout(set = 0, binding = 4, std430) readonly buffer LightBuffer
     RainLocalLight localLights[];
 };
 
+float Bell(float x) { return exp(-x * x); }
+
 float Phase(vec3 direction, vec3 toEye)
 {
     // Broad side response and a brighter lobe looking towards the light.
@@ -30,42 +36,18 @@ float Phase(vec3 direction, vec3 toEye)
     return 0.12 + 0.88 * pow(max(cosTheta, 0.0), 6.0);
 }
 
-void main()
+vec3 ComputeDropRadiance(vec3 toEye)
 {
-    float along = vCoord.y - clamp(vCoord.y, 0.0, vShape.y);
-    float r = length(vec2(vCoord.x, along));
-    float filterRadius = max(vShape.x, 0.65);
-    float coverage = exp2(-2.5 * r * r / (filterRadius * filterRadius));
-    // Widen subpixel drops for filtering, conserving their integrated coverage.
-    float alpha = coverage * min(vShape.x / filterRadius, 1.0) * vShape.z;
-    if (alpha < 0.002)
-        discard;
-    vec2 uv = gl_FragCoord.xy / vec2(textureSize(uSceneColor, 0));
-    vec2 depthUv = uv + ViewParams.ge_taaJitter.xy * vec2(0.5, -0.5);
-    float depth = texture(uDepth, depthUv).r;
-    vec2 ndc = vec2(depthUv.x * 2.0 - 1.0, 1.0 - depthUv.y * 2.0);
-    vec4 sceneView = ViewParams.ge_invProj * vec4(ndc, depth, 1.0);
-    float sceneDistance = abs(sceneView.z / max(abs(sceneView.w), 1e-7));
-    // Reverse-Z far (zero) is sky. Feather intersections with opaque geometry.
-    if (depth > 0.000001)
-        alpha *= smoothstep(0.0, 0.12, sceneDistance - vShape.w);
-    if (alpha < 0.002)
-        discard;
-    vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
-    vec3 radiance = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.25;
-    // A droplet gathers light over a broad solid angle. The convolved sky cube
-    // supplies that fill in scene HDR units, before the camera's exposure.
+    vec3 radiance = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.45;
     vec3 skyDirection = normalize(vec3(toEye.x, max(toEye.y, 0.35), toEye.z));
     vec3 positionWS = vPositionRel + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
-    radiance += max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDirection, 0.0), vec3(0.0)) * 0.65;
+    radiance += max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDirection, 0.0), vec3(0.0)) * 1.4;
     if (RainLights.direction.w > 0.0)
         radiance += max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w *
-                    Phase(RainLights.direction.xyz, toEye) * 0.05;
+                    Phase(RainLights.direction.xyz, toEye) * 0.08;
     for (int i = 0; i < min(int(RainLights.secondaryCount.x), 3); ++i)
         radiance += max(RainLights.secondaryColors[i].rgb, vec3(0.0)) *
-                    Phase(RainLights.secondaryDirs[i].xyz, toEye) * 0.05;
-    // Small weather fields need only a bounded punctual-light walk. This makes
-    // droplets passing the streetlamps pick up their actual colour and range.
+                    Phase(RainLights.secondaryDirs[i].xyz, toEye) * 0.08;
     for (uint i = 0u; i < min(lightHeader.x, 32u); ++i)
     {
         RainLocalLight light = localLights[i];
@@ -80,19 +62,112 @@ void main()
             attenuation *= smoothstep(light.spotParams.x, light.areaParams.w,
                                        dot(normalize(fromLight), light.dirIntensity.xyz));
         radiance += max(light.colorAreaWidth.rgb * light.dirIntensity.w, vec3(0.0)) *
-                    attenuation * Phase(fromLight, toEye) * 0.05;
+                    attenuation * Phase(fromLight, toEye) * 0.08;
     }
-    // Most streaks only scatter light. Close drops retain a restrained lens cue.
-    float lens = 1.0 - smoothstep(1.0, 3.0, vShape.w);
-    if (lens > 0.0)
+    return radiance * GE_PreExposure();
+}
+
+void main()
+{
+    float blurPx = vEffect.x;
+    float kind = vEffect.y;
+    float alpha = 0.0;
+    float filterRadius = max(vShape.x, 0.45);
+    float tone = 1.0;
+
+    if (kind > 1.5)
     {
-        vec2 bend = vec2(clamp(vCoord.x / filterRadius, -1.0, 1.0), 0.0) /
-                    vec2(textureSize(uSceneColor, 0));
-        vec3 refracted = textureLod(uSceneColor, clamp(uv + bend, vec2(0.0), vec2(1.0)), 0.0).rgb;
-        vec3 background = textureLod(uSceneColor, uv, 0.0).rgb;
-        radiance += max(refracted - background, vec3(0.0)) * lens;
+        // Expanding ground-aligned splash ring (AllWeatherJS ring wave formula).
+        float x = vCoord.x;
+        float y = vCoord.y;
+        float r = length(vec2(x, y));
+        float a = atan(y, x);
+        float wave = r + 0.011 * cos(a * 5.0) + 0.007 * sin(a * 9.0);
+        float soft = 1.0 / (1.0 + 0.18 * blurPx);
+        float crest = Bell((wave - 0.82) * 24.0 * soft);
+        float trough = Bell((wave - 0.72) * 15.0 * soft);
+        float inner = Bell((wave - 0.46) * 18.0 * soft);
+        float ringAlpha = (crest + 0.59 * trough + 0.26 * inner) * (0.77 + 0.23 * cos(2.0 * a + 0.8));
+        tone = 1.0 - 0.55 * trough;
+        alpha = clamp(ringAlpha, 0.0, 1.0) * vShape.z * soft * smoothstep(0.0, 0.15, vEffect.z);
     }
-    // Additive, premultiplied coverage: dark droplets become transparent and
-    // never paint a grey gradient over the pavement. Preserve destination alpha.
+    else if (kind > 0.5)
+    {
+        // Multi-jet ballistic splash crown (AllWeatherJS splash particleMap formula).
+        float x = vCoord.x;
+        float y = vCoord.y;
+        float soft = 1.0 / (1.0 + 0.2 * blurPx);
+        float jets = 0.0;
+        for (int n = -2; n <= 2; ++n)
+        {
+            float fn = float(n);
+            float h = 0.46 + 0.35 * sin(8.9 * fn + 4.0);
+            float ridge = fn * (0.18 + 0.09 * y);
+            jets += Bell((x - ridge) * 16.0 * soft) * (Bell((y - h) * 9.0 * soft) + 0.73 * Bell((y - h + 0.42) * 3.0 * soft));
+        }
+        jets += 0.5 * Bell(x * 2.0 * soft) * Bell((y + 0.7) * 5.5 * soft);
+        alpha = clamp(jets, 0.0, 1.0) * vShape.z * mix(1.0, 0.65, smoothstep(1.0, 8.0, blurPx));
+    }
+    else
+    {
+        // Falling rain streak with smooth transition into AllWeatherJS optical DoF profile.
+        float isStreak = step(1.5, vShape.y);
+        float t = clamp(vCoord.y / max(vShape.y, 1.0), 0.0, 1.0) * isStreak;
+        float along = vCoord.y - clamp(vCoord.y, 0.0, vShape.y);
+        float r = length(vec2(vCoord.x, along));
+        filterRadius = max(vShape.x, 0.45) * mix(1.0, 0.72, t);
+        float sharpCov = exp2(-2.5 * r * r / (filterRadius * filterRadius));
+        float xNorm = clamp(vCoord.x / max(filterRadius, 0.45), -1.5, 1.5);
+        float optCov = Bell(xNorm * (2.14 + t * 0.61)) * pow(max(sin(3.14159265 * t), 0.0), 0.82) * (1.0 - 0.39 * t);
+        float opticalBlend = smoothstep(0.25, 2.5, blurPx) * isStreak;
+        float coverage = mix(sharpCov, optCov, opticalBlend);
+
+        float longFade = mix(1.0, smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.55, 1.0, t)), isStreak);
+        float shimmerPhase = fract(vPositionRel.x * 13.7 + vPositionRel.z * 7.3) * 6.2831853;
+        float shimmer = mix(1.0, 0.78 + 0.22 * sin(t * 15.0 + shimmerPhase), step(4.0, vShape.y));
+        float blurScale = 1.0 / (1.0 + vShape.y * 0.004);
+        alpha = coverage * min(vShape.x / max(filterRadius, 0.45), 1.0) * vShape.z *
+                mix(longFade, 1.0, opticalBlend) * shimmer * blurScale * vEffect.w;
+    }
+
+    if (alpha < 0.002)
+        discard;
+
+    vec2 uv = gl_FragCoord.xy / vec2(textureSize(uSceneColor, 0));
+    vec2 depthUv = uv + ViewParams.ge_taaJitter.xy * vec2(0.5, -0.5);
+    float depth = texture(uDepth, depthUv).r;
+    vec2 ndc = vec2(depthUv.x * 2.0 - 1.0, 1.0 - depthUv.y * 2.0);
+    vec4 sceneView = ViewParams.ge_invProj * vec4(ndc, depth, 1.0);
+    float sceneDistance = abs(sceneView.z / max(abs(sceneView.w), 1e-7));
+    // Reverse-Z far (zero) is sky. Feather intersections with opaque geometry.
+    // Splash rings use per-fragment view depth so they never bleed through foreground
+    // spheres or the underside of canopies.
+    if (depth > 0.000001)
+    {
+        float testDist = kind > 1.5 ? vFragViewDist : vShape.w;
+        float lo = kind > 1.5 ? -0.025 : 0.0;
+        float hi = kind > 1.5 ? 0.055 : 0.12;
+        alpha *= smoothstep(lo, hi, sceneDistance - testDist);
+    }
+    if (alpha < 0.002)
+        discard;
+
+    vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
+    vec3 radiance = ComputeDropRadiance(toEye) * tone;
+
+    // Most streaks only scatter light. Close sharp drops retain a restrained lens cue.
+    if (kind < 0.5)
+    {
+        float lens = (1.0 - smoothstep(1.0, 3.0, vShape.w)) * (1.0 - smoothstep(1.0, 4.0, blurPx));
+        if (lens > 0.0)
+        {
+            vec2 bend = vec2(clamp(vCoord.x / filterRadius, -1.0, 1.0), 0.0) /
+                        vec2(textureSize(uSceneColor, 0));
+            vec3 refracted = textureLod(uSceneColor, clamp(uv + bend, vec2(0.0), vec2(1.0)), 0.0).rgb;
+            vec3 background = textureLod(uSceneColor, uv, 0.0).rgb;
+            radiance += max(refracted - background, vec3(0.0)) * lens * 0.5;
+        }
+    }
+    // Additive, premultiplied coverage; preserve destination alpha.
     oColor = vec4(max(radiance, vec3(0.0)) * alpha, 0.0);
 }

@@ -57,6 +57,7 @@
 #include "Components/Rendering/PostProcessEffects/FastBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/LocalExposureEffect.h"
+#include "Components/Rendering/PostProcessEffects/NeuralLookEffect.h"
 #include "Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h"
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
@@ -375,6 +376,14 @@ constexpr EffectFieldIO kLocalExposureIO[]{
     {.FieldName = "MiddleGrey", .HasClamp = true, .ClampMin = Components::LocalExposureEffect::kMiddleGreyMin, .ClampMax = Components::LocalExposureEffect::kMiddleGreyMax},
 };
 
+constexpr EffectFieldIO kNeuralLookIO[]{
+    {.FieldName = "Intensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kIntensityMax},
+    {.FieldName = "ToneIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kToneIntensityMax},
+    {.FieldName = "StructureIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kStructureIntensityMax},
+    {.FieldName = "HaloGuard", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kHaloGuardMax},
+    {.FieldName = "SkinProtection", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kSkinProtectionMax},
+};
+
 constexpr EffectFieldIO kSubsurfaceScatteringIO[]{
     {.FieldName = "ScatterScale", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::SubsurfaceScatteringEffect::kScatterScaleMax},
     {.FieldName = "MeanFreePathR", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMeanFreePathMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMeanFreePathMax},
@@ -387,18 +396,26 @@ constexpr EffectFieldIO kSubsurfaceScatteringIO[]{
 };
 
 constexpr EffectFieldIO kRainSettingsIO[]{
+    {.FieldName = "RainIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
     {.FieldName = "LensRainIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
     {.FieldName = "WaterDropSize", .HasClamp = true, .ClampMin = 0.25f, .ClampMax = 2.0f},
+    {.FieldName = "LensRainScaleWithCamera"},
     {.FieldName = "FallingRainSizeOffset", .HasClamp = true, .ClampMin = -1.75f, .ClampMax = 1.75f},
     {.FieldName = "WaterRippleSpeed", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 4.0f},
+    {.FieldName = "SurfaceDropSize", .HasClamp = true, .ClampMin = 0.25f, .ClampMax = 6.0f},
+    {.FieldName = "SurfaceDropSharpness", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
 };
 
 constexpr EffectSettingsField kRainSettingsSettings[]{
     PP_BLEND_IN(RainSettingsActive, Rain),
+    PP_SETTING_IN("rainIntensity", RainIntensity, Rain),
     PP_SETTING_IN("lensRainIntensity", LensRainIntensity, Rain),
     PP_SETTING_IN("waterDropSize", WaterDropSize, Rain),
+    PP_SETTING_IN("lensRainScaleWithCamera", LensRainScaleWithCamera, Rain),
     PP_SETTING_IN("fallingRainSizeOffset", FallingRainSizeOffset, Rain),
     PP_SETTING_IN("waterRippleSpeed", WaterRippleSpeed, Rain),
+    PP_SETTING_IN("surfaceDropSize", SurfaceDropSize, Rain),
+    PP_SETTING_IN("surfaceDropSharpness", SurfaceDropSharpness, Rain),
 };
 
 constexpr EffectFieldIO kHeatDistortionIO[]{
@@ -915,6 +932,14 @@ constexpr EffectSettingsField kLocalExposureSettings[]{
     PP_SETTING("localExposureMiddleGrey", LocalExposureMiddleGrey),
 };
 
+constexpr EffectSettingsField kNeuralLookSettings[]{
+    PP_SETTING("neuralLookIntensity", NeuralLookIntensity),
+    PP_SETTING("neuralLookToneIntensity", NeuralLookToneIntensity),
+    PP_SETTING("neuralLookStructureIntensity", NeuralLookStructureIntensity),
+    PP_SETTING("neuralLookHaloGuard", NeuralLookHaloGuard),
+    PP_SETTING("neuralLookSkinProtection", NeuralLookSkinProtection),
+};
+
 constexpr EffectSettingsField kSubsurfaceScatteringSettings[]{
     PP_SETTING("subsurfaceScatterScale", SubsurfaceScatterScale),
     PP_SETTING("subsurfaceMeanFreePathR", SubsurfaceMeanFreePathR),
@@ -1246,6 +1271,9 @@ constexpr EffectSettingsGate kMotionBlurGates[]{
 };
 constexpr EffectSettingsGate kLocalExposureGates[]{
     {"localExposureActive", [](const PPS& s) { return s.IsLocalExposureActive(); }},
+};
+constexpr EffectSettingsGate kNeuralLookGates[]{
+    {"neuralLookActive", [](const PPS& s) { return s.IsNeuralLookActive(); }},
 };
 constexpr EffectSettingsGate kSubsurfaceScatteringGates[]{
     {"subsurfaceScatteringActive", [](const PPS& s) { return s.IsSubsurfaceScatteringActive(); }},
@@ -1768,6 +1796,39 @@ void RegisterBuiltInPostProcessEffectDescriptors()
         },
     });
     Registry::Register({
+        .Type = RegisterEffectComponent<NeuralLookEffect>(),
+        .ComponentName = "NeuralLookEffect",
+        .DisplayName = "Neural Look",
+        .Description = "Real-time WMMA neural relighting and edge-preserving micro-detail enhancement",
+        .IconPath = "Icons/PostFX/LocalExposure.svg",
+        .FieldIO = kNeuralLookIO,
+        .SettingsFields = kNeuralLookSettings,
+        .Gates = kNeuralLookGates,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* nl = world.GetComponent<GameEngine::Components::NeuralLookEffect>(entity);
+                nl && nl->Enabled)
+            {
+                out.Settings.NeuralLookIntensity =
+                    std::clamp(nl->Intensity, 0.0f, GameEngine::Components::NeuralLookEffect::kIntensityMax);
+                out.Settings.NeuralLookToneIntensity =
+                    std::clamp(nl->ToneIntensity, 0.0f, GameEngine::Components::NeuralLookEffect::kToneIntensityMax);
+                out.Settings.NeuralLookStructureIntensity =
+                    std::clamp(nl->StructureIntensity, 0.0f,
+                               GameEngine::Components::NeuralLookEffect::kStructureIntensityMax);
+                out.Settings.NeuralLookHaloGuard =
+                    std::clamp(nl->HaloGuard, 0.0f, GameEngine::Components::NeuralLookEffect::kHaloGuardMax);
+                out.Settings.NeuralLookSkinProtection =
+                    std::clamp(nl->SkinProtection, 0.0f,
+                               GameEngine::Components::NeuralLookEffect::kSkinProtectionMax);
+            }
+        },
+    });
+    Registry::Register({
         .Type = RegisterEffectComponent<SubsurfaceScatteringEffect>(),
         .ComponentName = "SubsurfaceScatteringEffect",
         .DisplayName = "Subsurface Scattering",
@@ -1835,10 +1896,14 @@ void RegisterBuiltInPostProcessEffectDescriptors()
             if (auto* rain = world.GetComponent<RainSettingsEffect>(entity); rain && rain->Enabled)
             {
                 out.Settings.RainSettingsActive = 1;
+                out.Settings.RainIntensity = Math::Clamp01(rain->RainIntensity);
                 out.Settings.LensRainIntensity = Math::Clamp01(rain->LensRainIntensity);
                 out.Settings.WaterDropSize = std::clamp(rain->WaterDropSize, 0.25f, 2.0f);
+                out.Settings.LensRainScaleWithCamera = rain->LensRainScaleWithCamera ? 1 : 0;
                 out.Settings.FallingRainSizeOffset = std::clamp(rain->FallingRainSizeOffset, -1.75f, 1.75f);
                 out.Settings.WaterRippleSpeed = std::clamp(rain->WaterRippleSpeed, 0.0f, 4.0f);
+                out.Settings.SurfaceDropSize = std::clamp(rain->SurfaceDropSize, 0.25f, 6.0f);
+                out.Settings.SurfaceDropSharpness = Math::Clamp01(rain->SurfaceDropSharpness);
             }
         },
     });

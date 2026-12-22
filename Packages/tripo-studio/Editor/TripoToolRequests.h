@@ -24,5 +24,8 @@ public:
     /// tripo_import_model: TripoModelImport into `assetRoot`.
     static nlohmann::json ImportModel(TripoConnection& connection, const nlohmann::json& params,
                                       const std::filesystem::path& assetRoot);
+    /// tripo_upload_image: TripoImageUpload from a project-relative path under `assetRoot`.
+    static nlohmann::json UploadImage(TripoConnection& connection, const nlohmann::json& params,
+                                      const std::filesystem::path& assetRoot);
 };
 } // namespace GameEngine::TripoStudio

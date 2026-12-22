@@ -954,3 +954,27 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
     return o;
 }
+
+#ifdef GE_SHADES_SCENE_COLOUR
+// Anchor surface rain beads to blade-local coordinates (meters along length/width)
+// so droplets move and bend with the grass blade instead of sliding through world space.
+#define GE_SURFACE_RAIN_CHART
+void GE_SurfaceRainChart(SurfaceInput sIn, vec2 uv0Dx, vec2 uv0Dy, float dropScale,
+                         out vec2 chart, out vec2 su, out vec2 sv, out vec4 chartBounds)
+{
+    int terrainIdx = int(GrassUnpackTerrainIndex(sIn.custom0.w));
+    TerrainParamsEntry tp = terrains[terrainIdx];
+    float bladeHeight = max(vGrassFoot.y, 0.05);
+    float bladeWidth = max(tp.GrassBladeWidth, 0.015);
+    if ((tp.GrassEnabled & 4u) != 0u)
+        bladeHeight = bladeWidth;
+    float scale = max(dropScale, 0.25);
+    vec2 metricPerUv = vec2(bladeHeight, bladeWidth) / scale;
+    float r = sIn.custom0.y;
+    vec2 bladeSeed = vec2(grassHash11(r * 17.3 + 1.7), grassHash11(r * 31.1 + 9.3)) * 3.7;
+    chart = sIn.uv0 * metricPerUv + bladeSeed;
+    su = uv0Dx * metricPerUv;
+    sv = uv0Dy * metricPerUv;
+    chartBounds = vec4(bladeSeed, bladeSeed + metricPerUv);
+}
+#endif

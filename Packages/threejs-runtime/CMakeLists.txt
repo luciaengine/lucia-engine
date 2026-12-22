@@ -97,7 +97,7 @@ else()
             qjs
             nlohmann_json::nlohmann_json)
 endif()
-if(APPLE)
+if(APPLE AND NOT IOS)
     find_library(GE_OPENGL_FRAMEWORK OpenGL REQUIRED)
     find_library(GE_IMAGEIO_FRAMEWORK ImageIO REQUIRED)
     find_library(GE_COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)

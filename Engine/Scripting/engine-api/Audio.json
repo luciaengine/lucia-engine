@@ -1,0 +1,721 @@
+{
+  "format": 1,
+  "name": "Audio",
+  "hash": "0xdb1cb32422f21df3",
+  "constants": [],
+  "enums": [
+    {
+      "id": "Audio.AudioAttenuation",
+      "name": "AudioAttenuation",
+      "cpp": "GameEngine::Audio::Script::AudioAttenuation",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 23,
+      "doc": "Distance attenuation curve for a spatialized voice; 2D voices ignore it.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "None",
+          "value": 0
+        },
+        {
+          "name": "Inverse",
+          "value": 1
+        },
+        {
+          "name": "Linear",
+          "value": 2
+        },
+        {
+          "name": "Exponential",
+          "value": 3
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "functions": [
+    {
+      "id": "Audio.GetAliveVoiceCount",
+      "name": "GetAliveVoiceCount",
+      "cpp": "GameEngine::Audio::Script::GetAliveVoiceCount",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 183,
+      "doc": "Returns the number of currently alive voices (pending, playing, or paused).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "UInt32"
+      },
+      "params": []
+    },
+    {
+      "id": "Audio.GetBusMeterLevel",
+      "name": "GetBusMeterLevel",
+      "cpp": "GameEngine::Audio::Script::GetBusMeterLevel",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 163,
+      "doc": "Returns the current peak/meter level (0..1) of an audio mixer bus for VU meters.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "bus",
+          "kind": "UInt16"
+        }
+      ]
+    },
+    {
+      "id": "Audio.GetBusVolume",
+      "name": "GetBusVolume",
+      "cpp": "GameEngine::Audio::Script::GetBusVolume",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 159,
+      "doc": "Returns the linear volume (0..1) of an audio mixer bus.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "bus",
+          "kind": "UInt16"
+        }
+      ]
+    },
+    {
+      "id": "Audio.GetOutputLatencyMs",
+      "name": "GetOutputLatencyMs",
+      "cpp": "GameEngine::Audio::Script::GetOutputLatencyMs",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 187,
+      "doc": "Returns approximate hardware output buffer latency in milliseconds (0 if unavailable).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": []
+    },
+    {
+      "id": "Audio.GetReverb",
+      "name": "GetReverb",
+      "cpp": "GameEngine::Audio::Script::GetReverb",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 179,
+      "doc": "Returns the current master stereo reverb parameters.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Record",
+        "type": "Audio.ReverbParameters"
+      },
+      "params": []
+    },
+    {
+      "id": "Audio.GetVoiceLowPassCutoffHz",
+      "name": "GetVoiceLowPassCutoffHz",
+      "cpp": "GameEngine::Audio::Script::GetVoiceLowPassCutoffHz",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 151,
+      "doc": "Returns a live voice's low-pass cutoff in Hz (20000 Hz by default or for an invalid voice).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.GetVoicePan",
+      "name": "GetVoicePan",
+      "cpp": "GameEngine::Audio::Script::GetVoicePan",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 143,
+      "doc": "Returns a live voice's stereo pan, or 0 for an invalid or finished voice.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.GetVoicePitch",
+      "name": "GetVoicePitch",
+      "cpp": "GameEngine::Audio::Script::GetVoicePitch",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 135,
+      "doc": "Returns a live voice's playback rate multiplier, or 0 for an invalid or finished voice.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.GetVoiceVolume",
+      "name": "GetVoiceVolume",
+      "cpp": "GameEngine::Audio::Script::GetVoiceVolume",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 127,
+      "doc": "Returns a live voice's linear gain, or 0 for an invalid or finished voice.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.IsAlive",
+      "name": "IsAlive",
+      "cpp": "GameEngine::Audio::Script::IsAlive",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 106,
+      "doc": "True while the voice slot is still alive (pending, playing, or paused).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.IsMasterMuted",
+      "name": "IsMasterMuted",
+      "cpp": "GameEngine::Audio::Script::IsMasterMuted",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 171,
+      "doc": "True while master output is muted.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": []
+    },
+    {
+      "id": "Audio.IsPaused",
+      "name": "IsPaused",
+      "cpp": "GameEngine::Audio::Script::IsPaused",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 114,
+      "doc": "True while the voice is paused.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.IsPlaying",
+      "name": "IsPlaying",
+      "cpp": "GameEngine::Audio::Script::IsPlaying",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 110,
+      "doc": "True while the voice is actively playing (false while pending or paused).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.Pause",
+      "name": "Pause",
+      "cpp": "GameEngine::Audio::Script::Pause",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 98,
+      "doc": "Pauses a voice while preserving its playback position.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.Play2D",
+      "name": "Play2D",
+      "cpp": "GameEngine::Audio::Script::Play2D",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 81,
+      "doc": "Starts playing a non-spatialized (2D) audio clip asset and returns its voice handle.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Record",
+        "type": "Audio.AudioVoice"
+      },
+      "params": [
+        {
+          "name": "clipGuid",
+          "kind": "AssetGuid"
+        },
+        {
+          "name": "options",
+          "kind": "Record",
+          "type": "Audio.AudioPlayOptions",
+          "default": "{}"
+        }
+      ]
+    },
+    {
+      "id": "Audio.Play3D",
+      "name": "Play3D",
+      "cpp": "GameEngine::Audio::Script::Play3D",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 85,
+      "doc": "Starts playing a spatialized (3D) audio clip asset at position (meters) and velocity (meters per second).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Record",
+        "type": "Audio.AudioVoice"
+      },
+      "params": [
+        {
+          "name": "clipGuid",
+          "kind": "AssetGuid"
+        },
+        {
+          "name": "position",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "velocity",
+          "kind": "Vec3"
+        },
+        {
+          "name": "options",
+          "kind": "Record",
+          "type": "Audio.AudioPlayOptions",
+          "default": "{}"
+        },
+        {
+          "name": "worldId",
+          "kind": "UInt16",
+          "default": "0"
+        }
+      ]
+    },
+    {
+      "id": "Audio.Resume",
+      "name": "Resume",
+      "cpp": "GameEngine::Audio::Script::Resume",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 102,
+      "doc": "Resumes a paused voice from its paused position.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetBusVolume",
+      "name": "SetBusVolume",
+      "cpp": "GameEngine::Audio::Script::SetBusVolume",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 155,
+      "doc": "Sets the linear volume (0..1, clamped) of an audio mixer bus.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "bus",
+          "kind": "UInt16"
+        },
+        {
+          "name": "linearVolume",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetMasterMuted",
+      "name": "SetMasterMuted",
+      "cpp": "GameEngine::Audio::Script::SetMasterMuted",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 167,
+      "doc": "Mutes or unmutes speaker output without stopping voices or changing bus volumes.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "muted",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetReverb",
+      "name": "SetReverb",
+      "cpp": "GameEngine::Audio::Script::SetReverb",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 175,
+      "doc": "Sets live master stereo reverb parameters.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "parameters",
+          "kind": "Record",
+          "type": "Audio.ReverbParameters"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetVoice3D",
+      "name": "SetVoice3D",
+      "cpp": "GameEngine::Audio::Script::SetVoice3D",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 118,
+      "doc": "Updates the world-space position (meters) and velocity (meters per second) of a 3D voice.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        },
+        {
+          "name": "position",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "velocity",
+          "kind": "Vec3"
+        },
+        {
+          "name": "worldId",
+          "kind": "UInt16",
+          "default": "0"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetVoiceLowPassCutoffHz",
+      "name": "SetVoiceLowPassCutoffHz",
+      "cpp": "GameEngine::Audio::Script::SetVoiceLowPassCutoffHz",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 147,
+      "doc": "Sets a live voice's acoustic occlusion low-pass cutoff in Hz (clamped to 150..20000).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        },
+        {
+          "name": "cutoffHz",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetVoicePan",
+      "name": "SetVoicePan",
+      "cpp": "GameEngine::Audio::Script::SetVoicePan",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 139,
+      "doc": "Sets a live 2D voice's stereo pan from -1 (left) to 1 (right). Ignored for 3D voices.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        },
+        {
+          "name": "pan",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetVoicePitch",
+      "name": "SetVoicePitch",
+      "cpp": "GameEngine::Audio::Script::SetVoicePitch",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 131,
+      "doc": "Sets a live voice's playback rate multiplier (1 is normal speed; non-positive values are ignored).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        },
+        {
+          "name": "pitch",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "Audio.SetVoiceVolume",
+      "name": "SetVoiceVolume",
+      "cpp": "GameEngine::Audio::Script::SetVoiceVolume",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 123,
+      "doc": "Sets a live voice's linear gain (negative values clamp to 0).",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        },
+        {
+          "name": "linearVolume",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "Audio.Stop",
+      "name": "Stop",
+      "cpp": "GameEngine::Audio::Script::Stop",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 90,
+      "doc": "Stops a voice immediately. An invalid or finished voice handle is ignored.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "voice",
+          "kind": "Record",
+          "type": "Audio.AudioVoice"
+        }
+      ]
+    },
+    {
+      "id": "Audio.StopAll",
+      "name": "StopAll",
+      "cpp": "GameEngine::Audio::Script::StopAll",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 94,
+      "doc": "Stops all currently alive voices.",
+      "thread": "main",
+      "context": "AudioSystem",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": []
+    }
+  ],
+  "handles": [],
+  "records": [
+    {
+      "id": "Audio.AudioPlayOptions",
+      "name": "AudioPlayOptions",
+      "cpp": "GameEngine::Audio::Script::AudioPlayOptions",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 45,
+      "doc": "Options used when starting a 2D or 3D voice.",
+      "size": 32,
+      "align": 4,
+      "fields": [
+        {
+          "name": "volume",
+          "kind": "Float",
+          "offset": 0,
+          "default": "1"
+        },
+        {
+          "name": "pitch",
+          "kind": "Float",
+          "offset": 4,
+          "default": "1"
+        },
+        {
+          "name": "pan",
+          "kind": "Float",
+          "offset": 8,
+          "default": "0"
+        },
+        {
+          "name": "loop",
+          "kind": "Bool",
+          "offset": 12,
+          "default": "false"
+        },
+        {
+          "name": "bus",
+          "kind": "UInt16",
+          "offset": 14,
+          "default": "0"
+        },
+        {
+          "name": "attenuation",
+          "kind": "Enum",
+          "type": "Audio.AudioAttenuation",
+          "offset": 16,
+          "default": "Inverse"
+        },
+        {
+          "name": "minDistance",
+          "kind": "Float",
+          "offset": 20,
+          "default": "1"
+        },
+        {
+          "name": "maxDistance",
+          "kind": "Float",
+          "offset": 24,
+          "default": "10000"
+        },
+        {
+          "name": "rolloff",
+          "kind": "Float",
+          "offset": 28,
+          "default": "1"
+        }
+      ]
+    },
+    {
+      "id": "Audio.AudioVoice",
+      "name": "AudioVoice",
+      "cpp": "GameEngine::Audio::Script::AudioVoice",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 37,
+      "doc": "Handle to a playing or pending audio voice. A value of 0 names no voice.",
+      "size": 8,
+      "align": 8,
+      "fields": [
+        {
+          "name": "id",
+          "kind": "UInt64",
+          "offset": 0,
+          "default": "0"
+        }
+      ]
+    },
+    {
+      "id": "Audio.ReverbParameters",
+      "name": "ReverbParameters",
+      "cpp": "GameEngine::Audio::Script::ReverbParameters",
+      "header": "Audio/AudioScriptApi.h",
+      "line": 69,
+      "doc": "Live master stereo reverb parameters.",
+      "size": 12,
+      "align": 4,
+      "fields": [
+        {
+          "name": "roomSize",
+          "kind": "Float",
+          "offset": 0,
+          "default": "0.5"
+        },
+        {
+          "name": "damping",
+          "kind": "Float",
+          "offset": 4,
+          "default": "0.5"
+        },
+        {
+          "name": "wetMix",
+          "kind": "Float",
+          "offset": 8,
+          "default": "0"
+        }
+      ]
+    }
+  ]
+}

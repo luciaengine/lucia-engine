@@ -1,6 +1,9 @@
+diff --git a/src/components/LayerTree/LayerTree.vue b/src/components/LayerTree/LayerTree.vue
+index 865f2fa..6f0a3ef 100644
 --- a/src/components/LayerTree/LayerTree.vue
 +++ b/src/components/LayerTree/LayerTree.vue
-@@ -61,5 +61,7 @@
+@@ -62,7 +62,9 @@ const bundledInLucia =
+   location?.origin === 'https://lucia-editor.invalid'
  const storedIconSize = useLocalStorage('lucia-layer-tree-icon-size', 0)
  const iconOverride = computed(() =>
 -  bundledInLucia && storedIconSize.value > 0 ? Math.min(64, Math.round(storedIconSize.value)) : null
@@ -8,21 +11,27 @@
 +    ? Math.max(16, Math.min(64, Math.round(storedIconSize.value || 20)))
 +    : null
  )
- const { rowHeight, iconSize, indent, nameStart, buttons, badge, badgeTextSize, issueMark } =
-@@ -79,5 +81,5 @@
+ const {
+   rowHeight,
+@@ -90,7 +92,7 @@ function resizeLayerIcons(event: WheelEvent) {
+   const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? viewport.value?.clientHeight ?? 1 : 1
    const current = storedIconSize.value > 0 ? storedIconSize.value : iconSize.value
    // Match the Hierarchy's one icon pixel per forty wheel pixels.
 -  storedIconSize.value = Math.max(12, Math.min(64, current - event.deltaY * unit / 40))
 +  storedIconSize.value = Math.max(16, Math.min(64, current - event.deltaY * unit / 40))
  }
  
-@@ -301,4 +303,5 @@
-           v-bind="attrs"
+ /** How far the rows are scrolled, for the pinned top-level row. */
+@@ -324,6 +326,7 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+         <div
+           v-bind="$attrs"
            class="relative flex min-h-0 flex-1 flex-col overflow-hidden px-1"
 +          :class="{ 'lucia-layer-tree': bundledInLucia }"
            :style="{ '--lucia-layer-icon-size': bundledInLucia ? `${iconSize}px` : undefined }"
+           :data-overflow-end="overflowEnd || undefined"
            @wheel="resizeLayerIcons"
-@@ -389,8 +392,13 @@
+@@ -413,10 +416,15 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+             @rename-start="renamePinned"
            />
            <div v-if="bundledInLucia" class="flex h-8 shrink-0 items-center gap-2 border-t border-border px-2">
 -            <span class="shrink-0 text-xs text-muted">Icon size</span>
@@ -38,7 +47,9 @@
 +              :min="16"
                :max="64"
                :step="1"
-@@ -416,2 +424,48 @@
+               class="relative flex h-6 min-w-0 flex-1 touch-none items-center"
+@@ -440,3 +448,49 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+     </AppContextMenuRoot>
    </LayerTreeRoot>
  </template>
 +
@@ -87,9 +98,12 @@
 +  opacity: 1;
 +}
 +</style>
+diff --git a/src/components/LayerTree/geometry.ts b/src/components/LayerTree/geometry.ts
+index 0f18ad5..8748325 100644
 --- a/src/components/LayerTree/geometry.ts
 +++ b/src/components/LayerTree/geometry.ts
-@@ -28,10 +28,15 @@
+@@ -36,9 +36,14 @@ export const layerRowPartSizes: Record<string, string> = {
+ /** The layer tree's row geometry in pixels at the current interface size. */
  export function useLayerTreeGeometry(iconOverride = inject(iconSizeKey, null)) {
    const iconSize = computed(() => iconOverride?.value ?? remToPx(ICON_SIZE_REM))
 +  const bundled = computed(() => iconOverride?.value != null)
@@ -102,8 +116,19 @@
 +      return iconSize.value + Math.max(0, iconSize.value - 20) * (4 / 44)
 +    }),
      indent: computed(() => remToPx(INDENT_REM)),
-     nameStart: computed(() => remToPx(NAME_START_REM - ICON_SIZE_REM) + iconSize.value),
--    buttons: computed(() => remToPx(BUTTONS_REM)),
-+    buttons: computed(() => bundled.value ? remToPx(BUTTONS_REM) + 8 : remToPx(BUTTONS_REM)),
+     nameStart: computed(() =>
+       remToPx(rowPartRem['--layer-row-disclosure'] + 2 * rowPartRem['--layer-row-gap']) +
+@@ -48,9 +53,10 @@ export function useLayerTreeGeometry(iconOverride = inject(iconSizeKey, null)) {
+     rowEnd: computed(() => remToPx(2 * rowPartRem['--layer-row-gap'])),
+     trailingGap: computed(() => remToPx(rowPartRem['--layer-row-gap'])),
+     issueMark: computed(() => remToPx(rowPartRem['--layer-row-issue-mark'])),
+-    buttons: computed(() =>
+-      remToPx(2 * rowPartRem['--layer-row-action'] + rowPartRem['--layer-row-action-gap'])
+-    ),
++    buttons: computed(() => {
++      const base = remToPx(2 * rowPartRem['--layer-row-action'] + rowPartRem['--layer-row-action-gap'])
++      return bundled.value ? base + 8 : base
++    }),
      /** Space a variable mode badge takes besides its text. */
-     badge: computed(() => remToPx(BADGE_GAP_REM + BADGE_PADDING_REM) + BADGE_BORDER_PX),
+     badge: computed(
+       () =>

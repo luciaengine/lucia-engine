@@ -1989,6 +1989,7 @@ EditorDebugServer::DeferredPollFn BeginScreenshotCapture(EditorApplication& app,
     // one unasked turns a rendering failure into evidence the caller trusts.
     // The response states which one it is in `method`.
     const bool allowWindowCapture = params.value("allowWindowCapture", false);
+    const bool preferWindowCapture = params.value("preferWindowCapture", false);
 
     // Validate target.
     if (target != "window" && target != "viewport" && target != "panel"
@@ -2304,7 +2305,7 @@ EditorDebugServer::DeferredPollFn BeginScreenshotCapture(EditorApplication& app,
             sourceSpaceHolder,
             assetPreviewPathHolder, frameIndexHolder, encodeFilterStateHolder, encodeHolder, target,
             panelId, elementId, rectX, rectY, rectW, rectH, coords, dither, deband,
-            offerWindowCaptureHint, requestId, windowId](json& outResult) -> bool
+            allowWindowCapture, preferWindowCapture, offerWindowCaptureHint, requestId, windowId](json& outResult) -> bool
     {
         auto reportFailure = [&](const std::string& reason,
                                  bool offerWindowCapture = false) -> bool
@@ -2422,6 +2423,13 @@ EditorDebugServer::DeferredPollFn BeginScreenshotCapture(EditorApplication& app,
             }
             return true;
         };
+
+        if (allowWindowCapture && target != "asset_preview" && target != "viewport" && !*ticketHolder &&
+            (preferWindowCapture || (liveWindow->window && HasHostedNativeSubviews(liveWindow->window.get()))))
+        {
+            return windowCapture(preferWindowCapture ? "caller requested window capture"
+                                                     : "hosted native view present");
+        }
 
         Rendering::ViewReadbackResult result;
         bool readbackReady = false;

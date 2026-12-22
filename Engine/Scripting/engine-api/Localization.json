@@ -1,0 +1,136 @@
+{
+  "format": 1,
+  "name": "Localization",
+  "hash": "0x436b93a48e0d06a9",
+  "constants": [],
+  "enums": [],
+  "events": [],
+  "functions": [
+    {
+      "id": "Localization.GetLanguageDisplayName",
+      "name": "GetLanguageDisplayName",
+      "cpp": "GameEngine::Localization::Script::GetLanguageDisplayName",
+      "header": "Localization/LocalizationScriptApi.h",
+      "line": 45,
+      "doc": "Returns the English display name of a BCP-47 locale tag (for example \"Dutch\" for \"nl\"), or the tag itself if unknown.",
+      "thread": "any",
+      "returns": {
+        "kind": "String"
+      },
+      "params": [
+        {
+          "name": "locale",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "Localization.GetLocale",
+      "name": "GetLocale",
+      "cpp": "GameEngine::Localization::Script::GetLocale",
+      "header": "Localization/LocalizationScriptApi.h",
+      "line": 28,
+      "doc": "Returns the active locale tag (empty if none is set).",
+      "thread": "main",
+      "returns": {
+        "kind": "String"
+      },
+      "params": []
+    },
+    {
+      "id": "Localization.LoadJson",
+      "name": "LoadJson",
+      "cpp": "GameEngine::Localization::Script::LoadJson",
+      "header": "Localization/LocalizationScriptApi.h",
+      "line": 19,
+      "doc": "Loads a UTF-8 JSON locale table into the active localization catalog. Failed loads preserve the previous catalog and return false.",
+      "thread": "main",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "utf8Json",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "Localization.Resolve",
+      "name": "Resolve",
+      "cpp": "GameEngine::Localization::Script::Resolve",
+      "header": "Localization/LocalizationScriptApi.h",
+      "line": 36,
+      "doc": "Looks up the localized string for key hash, returning fallback if missing or on format error.",
+      "thread": "main",
+      "returns": {
+        "kind": "String"
+      },
+      "params": [
+        {
+          "name": "key",
+          "kind": "StringId"
+        },
+        {
+          "name": "fallback",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "Localization.ResolveKey",
+      "name": "ResolveKey",
+      "cpp": "GameEngine::Localization::Script::ResolveKey",
+      "header": "Localization/LocalizationScriptApi.h",
+      "line": 40,
+      "doc": "Looks up the localized string for key name, returning fallback if missing or on format error.",
+      "thread": "main",
+      "returns": {
+        "kind": "String"
+      },
+      "params": [
+        {
+          "name": "key",
+          "kind": "String"
+        },
+        {
+          "name": "fallback",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "Localization.SetLocale",
+      "name": "SetLocale",
+      "cpp": "GameEngine::Localization::Script::SetLocale",
+      "header": "Localization/LocalizationScriptApi.h",
+      "line": 24,
+      "doc": "Switches the active locale using a BCP-47 tag (for example \"en\", \"fr\", \"pt-BR\"). Invalid tags fail without changing the locale and return false.",
+      "thread": "main",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "locale",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "Localization.SetSystemLocale",
+      "name": "SetSystemLocale",
+      "cpp": "GameEngine::Localization::Script::SetSystemLocale",
+      "header": "Localization/LocalizationScriptApi.h",
+      "line": 32,
+      "doc": "Sets the active locale from the operating system preference. Returns false if unavailable.",
+      "thread": "main",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": []
+    }
+  ],
+  "handles": [],
+  "records": []
+}

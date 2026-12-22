@@ -16,6 +16,7 @@
 #include "SceneView/SelectionTool.h"
 #include "SceneView/TransformTool.h"
 #include "SceneView/NavDebugGizmo.h"
+#include "SceneView/ScriptDebugDrawGizmo.h"
 #include "SceneView/NavGridBrushTool.h"
 #include "SceneView/ComponentGizmos.h"
 #include "SceneView/Gizmos/DDGIVolumeGizmo.h"
@@ -776,6 +777,7 @@ class SceneViewController
     Editor::SceneTools::SelectionGizmo m_SelectionGizmo;
     Editor::SceneTools::HoverGizmo m_HoverGizmo;
     Editor::SceneTools::NavDebugGizmo m_NavDebugGizmo;
+    Editor::SceneTools::ScriptDebugDrawGizmo m_ScriptDebugDrawGizmo;
     Editor::SceneTools::ComponentGizmos m_ComponentGizmos;
     Editor::SceneTools::ReflectionProbeGizmo m_ReflectionProbeGizmo;
     Editor::SceneTools::DDGIVolumeGizmo m_DDGIVolumeGizmo;

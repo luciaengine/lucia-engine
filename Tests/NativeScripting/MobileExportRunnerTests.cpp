@@ -142,6 +142,40 @@ TEST_F(MobileExportRunnerTests, IOSValidatesAppBundleAndHost)
     }
 }
 
+TEST_F(MobileExportRunnerTests, AndroidAcceptsAabAndForwardsStoreSettings)
+{
+    Inputs.PackageFormat = "aab";
+    Inputs.Orientation = "Portrait";
+    Inputs.VersionCode = "7";
+    Inputs.AndroidKeystore = Root / "release.keystore";
+    Inputs.AndroidKeystoreAlias = "release-key";
+    Script("assert r['packageFormat'] == 'aab'\n"
+           "assert r['orientation'] == 'Portrait'\n"
+           "assert r['versionCode'] == '7'\n"
+           "assert r['toolchain']['androidKeystoreAlias'] == 'release-key'\n"
+           "assert r['toolchain']['androidKeystore'].endswith('release.keystore')\n"
+           "(out/'game.aab').write_bytes(b'bundle')\n" + Receipt("r['requestId']", "game.aab"));
+    EXPECT_TRUE(Run()) << Error;
+}
+
+TEST_F(MobileExportRunnerTests, IOSAcceptsIpaArtifact)
+{
+    Settings.platformName = "iOS";
+    Inputs.PackageFormat = "ipa";
+    Script("(out/'Game.ipa').write_bytes(b'ipa-data')\n" + Receipt("r['requestId']", "Game.ipa"));
+    if (CurrentBuildHost() == BuildHost::Mac)
+    {
+        EXPECT_TRUE(Run()) << Error;
+        Script("(out/'Game.ipa').write_bytes(b'')\n" + Receipt("r['requestId']", "Game.ipa"));
+        EXPECT_FALSE(Run());
+    }
+    else
+    {
+        EXPECT_FALSE(Run());
+        EXPECT_NE(Error.find("Mac"), std::string::npos);
+    }
+}
+
 TEST_F(MobileExportRunnerTests, CancelledBeforeStartNeedsNoLauncher)
 {
     Pipeline.RequestCancel();

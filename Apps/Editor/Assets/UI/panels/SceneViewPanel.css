@@ -753,6 +753,22 @@ button.tool-overlay-icon,
 .scene-extension-overlay.hidden {
     display: none;
 }
+.scene-extension-overlay-active .sceneview-scene-only {
+    display: none;
+}
+.scene-extension-notice-layer {
+    z-index: 110;
+    position: absolute;
+    top: 12px;
+    left: 16px;
+    right: 16px;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+}
+.scene-extension-notice-layer.hidden {
+    display: none;
+}
 .scene-extension-mount {
     flex-grow: 1;
     flex-basis: 0px;

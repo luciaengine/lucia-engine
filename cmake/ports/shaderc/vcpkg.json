@@ -1,6 +1,6 @@
 {
   "name": "shaderc",
-  "version": "2026.4",
+  "version": "2026.5",
   "description": "A collection of tools, libraries and tests for shader compilation.",
   "homepage": "https://github.com/google/shaderc",
   "license": "Apache-2.0",

@@ -117,6 +117,16 @@ class PathTracingService
                                const PathTracingOutdoorDesc& outdoor = {}, bool hasHeightFog = false);
     void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
     void SetOutdoorOverride(const PathTracingOutdoorDesc* outdoorDesc);
+    size_t GetDeformEntryCount() const { return m_DeformEntries.Size(); }
+    size_t GetReadyDeformEntryCount() const
+    {
+        size_t ready = 0;
+        m_DeformEntries.ForEach([&ready](uint64_t, const DeformEntry& e) {
+            if (e.Ready)
+                ++ready;
+        });
+        return ready;
+    }
 
     Rendering::RenderGraph::RGTexture DeclareViewPass(
         RenderServices& services,
@@ -271,6 +281,7 @@ class PathTracingService
     uint32_t m_LastInstanceCount = 0;
     uint64_t m_LastSceneEpoch = 0;
     bool m_HaveSceneEpoch = false;
+    MaterialRegistryStamp m_LastMaterialStamp{};
     uint64_t m_BuiltInstanceHash = 0;
     uint64_t m_PendingTlasHash = 0;
     bool m_BuiltTlasOpaque = false;
@@ -405,6 +416,7 @@ class PathTracingService
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_ReportedGltfBindlessMissing = false;
     bool m_HasTransmissiveMaterials = false;
+    bool m_HasSubsurfaceMaterials = false;
     Mathematics::Vector4 m_TransmissionBounds{};
 };
 

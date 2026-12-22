@@ -18,6 +18,7 @@
 // @property float rainFieldMinZ "Rain Field Min Z (m)" default=-10000 range=-10000,10000
 // @property float rainFieldMaxZ "Rain Field Max Z (m)" default=10000 range=-10000,10000
 // @property float waterNormalStrength "Water Normal Strength" default=0.035 range=0,0.15
+#define GE_SURFACE_HAS_CUSTOM_WATER
 // @property float waterNormalScale "Water Normal Size (m)" default=0.6 range=0.1,3
 // @property float rippleStrength "Ripple Strength" default=0.4 range=0,0.8
 // @property float grainStrength "Ground Grain" default=0.3 range=0,1
@@ -118,7 +119,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.metallic = 0.0;
     o.roughness = mix(Props.groundRoughness, Props.waterRoughness, puddle);
     o.specularIor = mix(1.5, 1.333, puddle);
-    vec4 rain = PuddleRain(worldPos, worldRel, Light.uTimeParams.x, dropSize, sIn.positionWS.y);
+    vec4 rain = PuddleRain(worldPos, worldRel, waterTime, dropSize, sIn.positionWS.y);
     vec2 microNormal = GE_WaterRippleNormal(worldRel, weather.xz, waterTime,
                                            Props.waterNormalScale * dropSize);
     vec2 poolSlope = GE_SampleWaterRipplePoolSlope(sIn.positionWS);

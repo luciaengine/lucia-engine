@@ -379,7 +379,13 @@ bool NetworkSession::StartHost(const NetworkSessionConfig& config, SteamClient* 
 
 bool NetworkSession::Connect(const NetworkSessionConfig& config, SteamClient* steamClient)
 {
-    Stop("Reconnecting client");
+    return ConnectInternal(config, steamClient, false);
+}
+
+bool NetworkSession::ConnectInternal(const NetworkSessionConfig& config, SteamClient* steamClient,
+                                     bool keepSteamLobby)
+{
+    StopInternal("Reconnecting client", keepSteamLobby);
 
     NetworkSessionConfig clientConfig = config;
     clientConfig.Role = NetworkRole::Client;
@@ -425,7 +431,6 @@ bool NetworkSession::HostSteamLobby(SteamClient& steamClient, std::string_view l
     if (!steamClient.IsInitialized())
         return false;
 
-    m_SteamLobby = std::make_unique<SteamLobbyManager>(steamClient);
     NetworkSessionConfig cfg{};
     cfg.Role = NetworkRole::Host;
     cfg.Transport = NetworkTransportKind::SteamP2P;
@@ -435,11 +440,9 @@ bool NetworkSession::HostSteamLobby(SteamClient& steamClient, std::string_view l
     cfg.Conditioner = conditioner;
 
     if (!StartHost(cfg, &steamClient))
-    {
-        m_SteamLobby.reset();
         return false;
-    }
 
+    m_SteamLobby = std::make_unique<SteamLobbyManager>(steamClient);
     if (!m_SteamLobby->CreateLobby(lobbyName, maxMembers, visibility, virtualPort))
     {
         Stop("Steam CreateLobby failed");
@@ -456,6 +459,7 @@ bool NetworkSession::JoinSteamLobby(SteamClient& steamClient, uint64 lobbyId,
     if (!steamClient.IsInitialized() || lobbyId == 0ull)
         return false;
 
+    Stop("Joining Steam lobby");
     m_SteamLobby = std::make_unique<SteamLobbyManager>(steamClient);
     if (!m_SteamLobby->JoinLobby(lobbyId))
     {
@@ -476,7 +480,7 @@ bool NetworkSession::JoinSteamLobby(SteamClient& steamClient, uint64 lobbyId,
             cfg.Transport = NetworkTransportKind::SteamP2P;
             cfg.ConnectAddress = p2pAddr;
             cfg.Conditioner = conditioner;
-            (void)Connect(cfg, &steamClient);
+            (void)ConnectInternal(cfg, &steamClient, true);
         });
 
     m_SteamLobby->Update();
@@ -490,13 +494,18 @@ bool NetworkSession::JoinSteamLobby(SteamClient& steamClient, uint64 lobbyId,
             cfg.Transport = NetworkTransportKind::SteamP2P;
             cfg.ConnectAddress = p2pAddr;
             cfg.Conditioner = conditioner;
-            (void)Connect(cfg, &steamClient);
+            (void)ConnectInternal(cfg, &steamClient, true);
         }
     }
     return true;
 }
 
 void NetworkSession::Stop(const char* reason)
+{
+    StopInternal(reason, false);
+}
+
+void NetworkSession::StopInternal(const char* reason, bool keepSteamLobby)
 {
     if (m_Transport)
     {
@@ -510,7 +519,7 @@ void NetworkSession::Stop(const char* reason)
         }
     }
 
-    if (m_SteamLobby)
+    if (!keepSteamLobby && m_SteamLobby)
     {
         m_SteamLobby->LeaveLobby();
         m_SteamLobby.reset();

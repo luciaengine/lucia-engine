@@ -49,6 +49,13 @@ vec2 ViewportUvToNdc(vec2 uv)
     return vec2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
 }
 
+float FetchDepth(vec2 uv)
+{
+    ivec2 sz = max(textureSize(uDepth, 0), ivec2(1));
+    ivec2 px = ivec2(clamp(uv * vec2(sz), vec2(0.0), vec2(sz) - vec2(1.0)));
+    return texelFetch(uDepth, px, 0).r;
+}
+
 // Converts a render-origin-relative position into Tailfin weather coordinates.
 vec3 ToWeatherSpace(vec3 rayPosRel, float originY)
 {
@@ -98,7 +105,7 @@ vec4 EvalLocalLight(vec3 pWeather,
         return broad;
 
     float start = lightJitter - 0.5;
-    vec3 localSun = pWeather + lightDir * (start * 24.0 + 55.0);
+    vec3 localSun = pWeather + lightDir * (start * 4.0 + 55.0);
     float sunDensity = TailfinSampleCascade(uNearField, uFarField, localSun, blend, nearCenter, farCenter,
                                             CloudParams.cascadeBaseY, CloudParams.cascadeHeightY).a *
                        CloudParams.cloudDensityMult;
@@ -211,7 +218,7 @@ void main()
     vec2 uvCoord = clamp(vUV + vec2(CloudParams.subpixelX, CloudParams.subpixelY) * invMarchRes,
                          vec2(0.0001), vec2(0.9999));
 
-    float rawDepth = textureLod(uDepth, uvCoord, 0.0).r;
+    float rawDepth = FetchDepth(uvCoord);
     bool sky = IsBackgroundDepth(rawDepth);
     vec2 ndc = ViewportUvToNdc(uvCoord);
     vec4 pV = ViewParams.ge_invProj * vec4(ndc, sky ? 0.5 : rawDepth, 1.0);
@@ -255,8 +262,8 @@ void main()
         vec4 sequence = fract(ranks + vec4(0.618034, 0.414214, 0.754878, 0.56984) * CloudParams.temporalFrame);
         float jitter = sequence.r;
         float lightJitter = sequence.g;
-        float strideScale = sequence.b * 0.088 + 0.956;
-        float skipScale = sequence.a * 0.19 + 0.905;
+        float strideScale = sequence.b * 0.025 + 0.9875;
+        float skipScale = sequence.a * 0.04 + 0.98;
 
         float cosTheta = dot(rdWorld, lightDir);
         vec3 phase = TailfinCloudPhase(cosTheta, CloudParams.phaseForward, CloudParams.phaseBack);
@@ -295,9 +302,9 @@ void main()
                 break;
 
             float footprint = t * pixelAngle;
-            float fineStep = clamp(max(footprint * (3.8 * stepScale), t * (0.014 * stepScale)),
-                                   38.0 * stepScale, 320.0 * stepScale) * strideScale;
-            float curStep = min(maxCoarseStep, fineStep * min(4.1, emptyRun * 0.8 + 1.0));
+            float fineStep = clamp(max(footprint * (2.6 * stepScale), t * (0.011 * stepScale)),
+                                   18.0 * stepScale, 320.0 * stepScale) * strideScale;
+            float curStep = min(maxCoarseStep, fineStep * min(1.65, emptyRun * 0.35 + 1.0));
             float stepLen = min(curStep, tEnd - t);
             float tSample = t + stepLen * jitter;
 
@@ -310,13 +317,13 @@ void main()
             if (field.r < 0.268)
             {
                 float empty = 1.0 - smoothstep(0.051, 0.268, field.r);
-                float skip = min(maxCoarseStep, max(curStep, (empty * 920.0 + 220.0) * stepScale));
+                float skip = min(maxCoarseStep, max(fineStep, (empty * 680.0 + 70.0) * stepScale));
                 emptyRun = 2.0;
                 t += skip * skipScale;
             }
             else
             {
-                float detailLod = max(footprint, fineStep * 0.18) / detailLodScale;
+                float detailLod = max(footprint * 1.85, curStep * 0.65) / detailLodScale;
                 float distFade = 1.0 - smoothstep(76000.0, 114000.0, tSample);
                 float featherSpan = mix(15.0, 154.0, smoothstep(250.0, 2450.0, sceneDist));
                 float depthFeather = sky ? 1.0 : smoothstep(0.0, featherSpan, sceneDist - tSample);
@@ -328,7 +335,7 @@ void main()
 
                 if (dens > 0.000047)
                 {
-                    float pathLength = mix(stepLen, min(stepLen, fineStep), jitter);
+                    float pathLength = stepLen;
                     emptyRun = 0.0;
 
                     vec4 light = EvalLocalLight(parcel, blend, tSample, lightJitter, dens, field, lightDir);
@@ -357,13 +364,21 @@ void main()
                 }
                 else
                 {
-                    emptyRun += 1.0;
+                    emptyRun = min(emptyRun + 0.5, 2.0);
                 }
                 t += curStep;
             }
         }
 
-        finalT = transmittance;
+        float closedT = (transmittance <= transCutoff)
+                            ? 0.0
+                            : clamp((transmittance - transCutoff) / max(1.0 - transCutoff, 1e-4), 0.0, 1.0);
+        if (transmittance < 0.9999)
+        {
+            float closureGain = (1.0 - closedT) / max(1.0 - transmittance, 1e-4);
+            accumLight *= min(closureGain, 1.12);
+        }
+        finalT = closedT;
         if (hitWeightSum > 0.002)
         {
             float rawHit = clamp(hitDistSum / hitWeightSum, 6.0, GE_CLOUD_MAX_DIST);
@@ -393,5 +408,5 @@ void main()
         finalT *= air.a;
     }
 
-    oClouds = vec4(accumLight, finalT);
+    oClouds = vec4(min(max(accumLight, vec3(0.0)), vec3(60000.0)), clamp(finalT, 0.0, 1.0));
 }

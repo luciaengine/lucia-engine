@@ -280,3 +280,34 @@ near surface material use the [MIT license](Tools/Web/StandaloneThree/moss/upstr
 ### Editroom
 
 [Editroom](https://github.com/robbietilton/Editroom), copyright 2026 Wonder Assembly LLC. The [MIT license](Licenses/Editroom.txt) covers the bundled macOS editor and its local patches.
+
+## RaySynapse
+
+Lucia Engine adapts automatic bone-attached capsule fitting and ground-grid body shading,
+the 3D Eulerian flow solver layout/schedule and advection/projection kernels, the
+single-source render option matrix pattern, WebGPU pre-download capability probing and
+adaptive quality tier stepping, and structured animation update recovery from
+[RaySynapse](https://github.com/georgevibing/raysynapse/tree/d1572622bc64f60a27dc20725aca8b873c279552).
+Copyright (c) 2026 georgevibing and contributors.
+See the [MIT license and copyright notice](Licenses/RaySynapse.txt).
+
+## Raindrop FX
+
+Lucia Engine adapts the droplet physics simulation (collision coalescing, stick-slip
+meandering, velocity-driven stretching, trail-bead shedding, and wiped condensation mist)
+and metaball liquid-field blending from
+[SardineFish/raindrop-fx](https://github.com/SardineFish/raindrop-fx).
+Copyright (c) 2021 SardineFish.
+See the [MIT license and copyright notice](Licenses/RaindropFx.txt).
+
+## AllWeatherJS
+
+Lucia Engine vendors the core precipitation, leaf/edge runoff, and surface-film modules in
+`Packages/allweather/upstream/` and adapts the wet-surface dielectric film and microdroplet
+shading (`awRainSkin` / `awBeadLight`), surface runoff and side-drip simulator
+(`SurfaceRunoffSimulator`), optical depth-of-field rain streak/drip defocus, and ground
+splash rings/jets from
+[maxliebscher/AllWeatherJS](https://github.com/maxliebscher/AllWeatherJS/tree/4876307de96e7be156c8932195aa4bba9bb71f4f).
+Copyright (c) 2026 Max Liebscher and AllWeatherJS contributors.
+See the [MIT license and copyright notice](Licenses/AllWeatherJS.txt) and
+[upstream sync instructions](Packages/allweather/UPSTREAM.md).

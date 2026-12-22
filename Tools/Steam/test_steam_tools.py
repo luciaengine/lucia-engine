@@ -118,6 +118,12 @@ class SteamToolsTests(unittest.TestCase):
             linux_vdf = (out / "scripts" / "depot_linux-x64.vdf").read_text(encoding="utf-8")
             self.assertIn('"Attributes" "executable"', linux_vdf)
 
+            for mac_key in ("macos-arm64", "macos-x64"):
+                mac_vdf = (out / "scripts" / f"depot_{mac_key}.vdf").read_text(encoding="utf-8")
+                self.assertIn('"LocalPath" "Editor.app/Contents/MacOS/Editor"', mac_vdf)
+                self.assertIn('"LocalPath" "Player.app/Contents/MacOS/Player"', mac_vdf)
+                self.assertIn('"Attributes" "executable"', mac_vdf)
+
             loaded_manifest = json.loads((out / "steam-manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(loaded_manifest["depots"]["macos-arm64"]["depot_id"], 1002)
 

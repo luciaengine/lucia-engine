@@ -8,6 +8,7 @@
 #include "Mathematics/WorldPosition.h"
 
 #include <cstdint>
+#include <span>
 
 namespace GameEngine::ECS
 {
@@ -110,5 +111,37 @@ bool RequestBake(ECS::World& world, ECS::EntityHandle surface);
 // @ge-script @ge-context
 bool MarkDirty(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition min,
                Mathematics::WorldPosition max);
+
+/// One waypoint along a solved navigation path, in exact world meters.
+// @ge-script
+struct NavPathPoint
+{
+    /// World-space waypoint position in meters.
+    Mathematics::WorldPosition position;
+};
+
+/// Projects point onto the nearest navigable location on the NavigationSurface within searchRadius (meters).
+/// When surface is Entity.None, uses the sole NavigationSurface in the world. False when no point is found.
+// @ge-script @ge-script-try @ge-context
+bool SamplePosition(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition point,
+                    Mathematics::WorldPosition& outPoint, float searchRadius = 5.0f);
+
+/// True when point lies on or within radius (meters) of navigable ground on the NavigationSurface.
+/// When surface is Entity.None, uses the sole NavigationSurface in the world.
+// @ge-script @ge-context
+bool IsPointNavigable(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition point,
+                      float radius = 0.5f);
+
+/// Casts a line along the NavigationSurface from start to end. Returns true and sets hitPoint when an
+/// obstacle or surface boundary blocks the segment; false when the segment is clear or unavailable.
+// @ge-script @ge-script-try @ge-context
+bool Raycast(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition start,
+             Mathematics::WorldPosition end, Mathematics::WorldPosition& hitPoint);
+
+/// Solves a synchronous path from start to end on the NavigationSurface and writes waypoints into the span.
+/// Returns the total number of waypoints (which may exceed the span length); 0 when no route exists.
+// @ge-script @ge-context
+std::int32_t FindPath(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition start,
+                      Mathematics::WorldPosition end, std::span<NavPathPoint> waypoints, float agentRadius = 0.5f);
 
 } // namespace GameEngine::Navigation

@@ -52,6 +52,33 @@ struct BoxOverlapQuery
     CollisionFilter filter{};
 };
 
+struct SphereOverlapQuery
+{
+    WorldPosition center{};
+    float32 radius = 0.5f;
+    CollisionFilter filter{};
+};
+
+struct SphereCastQuery
+{
+    WorldPosition origin{};
+    float32 radius = 0.5f;
+    Vector3 direction{0.0f, 0.0f, 1.0f};
+    float32 maxDistance = 1000.0f;
+    CollisionFilter filter{};
+};
+
+struct CapsuleCastQuery
+{
+    WorldPosition origin{};
+    float32 radius = 0.5f;
+    float32 halfHeight = 0.5f;
+    Quaternion rotation = Quaternion::Identity();
+    Vector3 direction{0.0f, 0.0f, 1.0f};
+    float32 maxDistance = 1000.0f;
+    CollisionFilter filter{};
+};
+
 struct OverlapResult
 {
     BodyHandle body{};

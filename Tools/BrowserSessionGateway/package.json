@@ -4,5 +4,5 @@
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": { "test": "node --test Tests/*.test.mjs" },
-  "dependencies": { "ws": "8.23.3" }
+  "dependencies": { "ws": "8.23.4" }
 }

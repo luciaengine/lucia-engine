@@ -110,6 +110,29 @@ enum class BudgetScope : std::uint8_t
     GameView = 1,
 };
 
+enum class GpuArchitectureClass : std::uint8_t
+{
+    DesktopImmediate = 0,
+    HandheldImmediate = 1,
+    AppleTbdr = 2,
+    MobileTbdr = 3,
+    WebGpu = 4,
+};
+
+struct GpuBucketThroughputs
+{
+    float Geometry = 1.0f;
+    float ShadowsLighting = 1.0f;
+    float DrawPasses = 1.0f;
+    float PostReflections = 1.0f;
+};
+
+struct ResolutionScalingSlopes
+{
+    float PixelBoundSlope = 0.75f;
+    float ShadingSlope = 0.45f;
+};
+
 struct LiveGpuPassTimings
 {
     bool HasValidTimings = false;
@@ -119,6 +142,15 @@ struct LiveGpuPassTimings
     float ShadowsLightingMs = 0.0f;
     float DrawPassesMs = 0.0f;
     float PostReflectionsMs = 0.0f;
+    float HostRelativeGpuThroughput = 1.0f;
+    bool HasHostHardwareProfile = false;
+    GpuArchitectureClass HostArchitecture = GpuArchitectureClass::DesktopImmediate;
+    GpuBucketThroughputs HostBucketThroughputs{};
+    std::uint32_t HostViewportWidth = 0;
+    std::uint32_t HostViewportHeight = 0;
+    bool HasFilteredGraphStats = false;
+    std::uint32_t FilteredRenderPasses = 0;
+    std::uint32_t FilteredRenderBarriers = 0;
 };
 
 enum class BudgetSeverity : std::uint8_t
@@ -203,6 +235,7 @@ struct PerformanceBudgetSample
     float HostFrameMs = 0.0f;
     float HostRenderCpuMs = 0.0f;
     float HostPhysicsMs = 0.0f;
+    float HostRelativeCpuThroughput = 1.0f;
     LiveGpuPassTimings LiveGpu;
 
     BudgetScope Scope = BudgetScope::WholeScene;
@@ -263,6 +296,7 @@ struct PerformanceBudgetReport
     bool UsedLiveGpuTimings = false;
     bool UsedGameViewGpuTimings = false;
     float HostLiveGpuMs = 0.0f;
+    float LiveGpuBlendWeight = 0.0f;
     BudgetScope Scope = BudgetScope::WholeScene;
     bool UsedGameCamera = false;
     std::string GameCameraName;
@@ -288,6 +322,25 @@ TargetUpscaling ParseUpscalingId(std::string_view id);
 std::string_view BudgetScopeId(BudgetScope scope);
 BudgetScope ParseBudgetScopeId(std::string_view id);
 int ClampTargetFps(int fps);
+
+bool IsEditorOverheadRenderPass(std::string_view passName);
+bool IsPassForTargetWorldView(std::string_view passName,
+                              std::uint32_t targetViewId,
+                              bool targetIsGameView);
+GpuArchitectureClass PlatformGpuArchitecture(TargetPlatform platform);
+ResolutionScalingSlopes ResolutionSlopesForArchitecture(GpuArchitectureClass architecture);
+GpuBucketThroughputs TargetPlatformBucketThroughputs(TargetPlatform platform);
+GpuArchitectureClass EstimateHostGpuArchitecture(std::string_view hardwareDescription);
+float EstimateHostRelativeGpuThroughput(std::string_view hardwareDescription);
+GpuBucketThroughputs EstimateHostGpuThroughputs(std::string_view hardwareDescription);
+float ComputeLiveGpuBlendWeight(GpuArchitectureClass hostArch,
+                                float hostThroughput,
+                                GpuArchitectureClass targetArch,
+                                float targetThroughput);
+float TargetPlatformRelativeCpuThroughput(TargetPlatform platform);
+float EstimateHostRelativeCpuThroughput(std::string_view cpuBrand);
+std::uint64_t EstimateGaussianSplatGpuBufferBytes(std::size_t splatCount, std::uint32_t shDegree);
+std::uint64_t EstimatePlayerRenderTargetVramBytes(const PerformanceBudgetSample& sample);
 
 PerformanceBudgetReport EvaluatePerformanceBudget(
     TargetPlatform platform,

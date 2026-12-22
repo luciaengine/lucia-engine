@@ -22,6 +22,11 @@ struct MobileExportInputs
     std::string SigningTeam;
     std::string DeviceUDID;
     std::string Version = "1.0";
+    std::string PackageFormat;
+    std::string Orientation = "Landscape";
+    std::string VersionCode = "1";
+    std::filesystem::path AndroidKeystore;
+    std::string AndroidKeystoreAlias;
 };
 
 /// Builds the engine-owned Player and packages prepared content without project launchers.

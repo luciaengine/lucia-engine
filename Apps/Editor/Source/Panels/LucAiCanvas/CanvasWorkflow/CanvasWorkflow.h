@@ -17,10 +17,12 @@ inline constexpr char kPrompt[] = "Prompt";
 inline constexpr char kReference[] = "ReferenceImage";
 inline constexpr char kGenerate[] = "GenerateImage";
 inline constexpr char kGenerateVideo[] = "GenerateVideo";
+inline constexpr char kGenerate3D[] = "Generate3D";
 inline constexpr char kPromptPort[] = "prompt";
 inline constexpr char kReferencePort[] = "reference";
 inline constexpr char kImagePort[] = "image";
 inline constexpr char kVideoPort[] = "video";
+inline constexpr char kModelPort[] = "model";
 inline constexpr char kText[] = "text";
 inline constexpr char kTextHeight[] = "textHeight";
 inline constexpr float kDefaultTextHeight = 88.0f;
@@ -45,6 +47,14 @@ inline constexpr char kLocalVideoBackend[] = "MiniMax H3 Local";
 inline constexpr char kVideoResolution[] = "resolution";
 inline constexpr char kVideoDuration[] = "duration";
 inline constexpr char kDefaultVideoRatio[] = "16:9";
+inline constexpr char kModelTopology[] = "modelTopology";
+inline constexpr char kModelRigging[] = "modelRigging";
+inline constexpr char kModelAnimation[] = "modelAnimation";
+inline constexpr char kModelFormat[] = "modelFormat";
+inline constexpr std::array<std::string_view, 2> kModelTopologies{"Standard", "Low-Poly"};
+inline constexpr std::array<std::string_view, 2> kModelRiggings{"None", "Auto-Rig"};
+inline constexpr std::array<std::string_view, 5> kModelAnimations{"None", "Idle", "Walk", "Run", "Jump"};
+inline constexpr std::array<std::string_view, 2> kModelFormats{"GLB", "FBX"};
 inline constexpr std::array<std::string_view, 6> kVideoRatios{
     kDefaultVideoRatio, "21:9", "4:3", "1:1", "3:4", "9:16"};
 inline constexpr std::array<std::string_view, 3> kVideoResolutions{"768P", "480P", "2K"};
@@ -76,6 +86,12 @@ struct GenerationTask
     std::string AspectRatio;
     bool Video = false;
     bool LocalVideo = false;
+    bool Model = false;
+    std::string TaskName;
+    std::string ModelTopology;
+    std::string ModelRigging;
+    std::string ModelAnimation;
+    std::string ModelFormat;
     std::string Resolution;
     int Duration = kDefaultVideoDuration;
     bool Upscale = false;
@@ -113,6 +129,7 @@ int LocalDurationLimit(const GenerationTask& task, int sourceWidth = 0, int sour
 /// Choose a local model canvas and the undistorted region inside it.
 LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
 
+float VideoPreviewAspect(const Graph::Node& node);
 bool IsGenerator(const Graph::Node& node);
 int VideoDuration(const Graph::Node& node);
 std::string Parameter(const Graph::Node& node, std::string_view key);

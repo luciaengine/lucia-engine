@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "GameCamera",
-  "hash": "0xb35545104cfb7401",
+  "hash": "0x4c287919c4295864",
   "constants": [],
   "enums": [],
   "events": [],
@@ -11,7 +11,7 @@
       "name": "ScreenPointToRay",
       "cpp": "GameEngine::Rendering::Script::ScreenPointToRay",
       "header": "Rendering/GameCameraScriptApi.h",
-      "line": 35,
+      "line": 47,
       "doc": "The ray through a point of the play surface for the active game camera: give it the position from Input.GetMousePosition, in the same units, to get the ray under the cursor. The ray starts on the camera's near plane and goes away from the camera. The same point of the picture gives the same ray in the editor's Game View and in the Player. False when the world has no camera, when the point is in the black bars of a camera with an aspect ratio preset or outside the surface, before the host has the surface, and for an orthographic pixel-perfect camera.",
       "thread": "engine",
       "try": true,
@@ -31,10 +31,69 @@
           "out": true
         }
       ]
+    },
+    {
+      "id": "GameCamera.WorldToScreenPoint",
+      "name": "WorldToScreenPoint",
+      "cpp": "GameEngine::Rendering::Script::WorldToScreenPoint",
+      "header": "Rendering/GameCameraScriptApi.h",
+      "line": 54,
+      "doc": "Projects a world-space point (meters) into play-surface coordinates matching Input.GetMousePosition. False when the world has no active camera, before the host sets a play surface, for an orthographic pixel-perfect camera, or for a non-finite world point. When the point lies behind the camera, returns true with inFront set to false.",
+      "thread": "engine",
+      "try": true,
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "worldPoint",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "screenPoint",
+          "kind": "Record",
+          "type": "GameCamera.ScreenPoint",
+          "out": true
+        }
+      ]
     }
   ],
   "handles": [],
   "records": [
+    {
+      "id": "GameCamera.ScreenPoint",
+      "name": "ScreenPoint",
+      "cpp": "GameEngine::Rendering::Script::ScreenPoint",
+      "header": "Rendering/GameCameraScriptApi.h",
+      "line": 30,
+      "doc": "A projected point on the play surface in the same units as Input.GetMousePosition.",
+      "size": 16,
+      "align": 4,
+      "fields": [
+        {
+          "name": "position",
+          "kind": "Vec2",
+          "offset": 0,
+          "default": [
+            "0",
+            "0"
+          ]
+        },
+        {
+          "name": "depth",
+          "kind": "Float",
+          "offset": 8,
+          "default": "0"
+        },
+        {
+          "name": "inFront",
+          "kind": "Bool",
+          "offset": 12,
+          "default": "false"
+        }
+      ]
+    },
     {
       "id": "GameCamera.WorldRay",
       "name": "WorldRay",

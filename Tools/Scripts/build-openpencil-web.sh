@@ -13,8 +13,8 @@ if [[ -e "$output" ]]; then
     exit 2
 fi
 
-version=0.17.0
-bun_version=1.3.14
+version=0.18.0
+bun_version=1.4.4
 platform="$(uname -s)-$(uname -m)"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -30,7 +30,7 @@ if [[ "$(bun --version 2>/dev/null || true)" != "$bun_version" ]] || ! command -
     (
         cd "$scratch"
         shasum -a 256 -c <<'SUMS'
-d8b96221828ad6f97ac7ac0ab7e95872341af763001e8803e8267652c2652620  bun.zip
+c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510  bun.zip
 SUMS
         /usr/bin/ditto -x -k bun.zip .
     )
@@ -65,8 +65,8 @@ curl -fLsS --retry 2 "https://registry.npmjs.org/@open-pencil/html-engine/-/html
 (
     cd "$scratch"
     shasum -a 256 -c <<'SUMS'
-cdd2f9cbfb277c7ec3bad076836461631b2a31966b56a6fe41cc37db4254ec43  source.tar.gz
-34d72bdebf4af59ec3452f49b5a7fdcade48c471a023419413b38dce1fff0309  html-engine.tgz
+13862b1045c2ab5f9c2fa9a4663670b5d946022a71720cfeebf568bb1eb0586d  source.tar.gz
+c9ecee3e09dec4113b9739ddc5de06257845656d8f9df97a9f5b1559a1561e96  html-engine.tgz
 SUMS
     mkdir source
     tar -xf source.tar.gz -C source --strip-components 1
@@ -76,7 +76,6 @@ SUMS
     patch -p1 < "$script_directory/openpencil-share-style.patch"
     patch -p1 < "$script_directory/openpencil-quit-prompt.patch"
     patch -p1 < "$script_directory/openpencil-desktop-bridge.patch"
-    patch -p1 < "$script_directory/openpencil-selection-preview.patch"
     patch -p1 < "$script_directory/openpencil-marquee-performance.patch"
     patch -p1 < "$script_directory/openpencil-marquee-bounds.patch"
     patch -p1 < "$script_directory/openpencil-bulk-move.patch"
@@ -110,7 +109,7 @@ SUMS
     tar -xf ../html-engine.tgz -C packages/html-engine --strip-components 1 \
         package/wasm/html-engine.wasm package/wasm/html-engine.wasm.sha256 package/wasm/THIRD-PARTY-NOTICES.md
     (cd packages/html-engine && bun scripts/wasm.ts --check)
-    bun run build:packages
+    NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=6144" bun run build:packages
     VITE_OPENPENCIL_CLOUD=off bun x vite build
     cp LICENSE dist/LICENSE
 )

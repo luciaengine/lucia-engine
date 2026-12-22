@@ -3,6 +3,7 @@
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
@@ -47,8 +48,16 @@ struct RainStreakPushConstants
     int32_t cellCountZ = 25;
     float waterDropSize = 1.0f;
     float fallingRainSizeOffset = 0.0f;
+    float dofFocusDistance = 10.0f;
+    float dofApertureMeters = 0.0f;
+    float dofMaxRadiusPx = 0.0f;
+    float dofEnabled = 0.0f;
+    float pad0 = 0.0f;
+    float pad1 = 0.0f;
+    float pad2 = 0.0f;
+    float pad3 = 0.0f;
 };
-static_assert(sizeof(RainStreakPushConstants) == 64, "RainStreakPushConstants must match rain_streak_params.glsl");
+static_assert(sizeof(RainStreakPushConstants) == 96, "RainStreakPushConstants must match rain_streak_params.glsl");
 
 struct WeatherParticlePushConstants
 {
@@ -58,10 +67,18 @@ struct WeatherParticlePushConstants
     float dropScale = 1.0f;
     float shutterSeconds = 0.016f;
     float fadeDistance = 28.0f;
+    float dofFocusDistance = 10.0f;
+    float dofApertureMeters = 0.0f;
+    float dofMaxRadiusPx = 0.0f;
+    float dofEnabled = 0.0f;
     float pad0 = 0.0f;
     float pad1 = 0.0f;
+    float pad2 = 0.0f;
+    float pad3 = 0.0f;
+    float pad4 = 0.0f;
+    float pad5 = 0.0f;
 };
-static_assert(sizeof(WeatherParticlePushConstants) == 32, "WeatherParticlePushConstants must match weather_particles.vert");
+static_assert(sizeof(WeatherParticlePushConstants) == 64, "WeatherParticlePushConstants must match weather_particles.vert");
 } // namespace
 
 bool RainStreaksNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
@@ -146,8 +163,10 @@ bool RainStreaksNode::EnsurePipeline(IDevice& device)
         {4u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},          // LightBuffer
         {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},   // ge_irradianceCube
         {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},          // EnvData
+        {7u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},          // ExposureHistory
     };
     m_Set0Layout.bindings[4].storageReadOnly = true;
+    m_Set0Layout.bindings[7].storageReadOnly = true;
     m_Set0Layout.bindings[5].imageDim = 4; // samplerCube
     m_Set0Layout.bindings[0].imageFilterableFloat = true;
     m_Set0Layout.bindings[1].imageFilterableFloat = true;
@@ -216,8 +235,10 @@ bool RainStreaksNode::EnsureParticlePipeline(IDevice& device)
         {4u, DescriptorType::StorageBuffer, 1u, kShaderStageVertex},            // WeatherParticlesSSBO
         {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},   // ge_irradianceCube
         {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},          // EnvData
+        {7u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},          // ExposureHistory
     };
     m_ParticleSet0Layout.bindings[4].storageReadOnly = true;
+    m_ParticleSet0Layout.bindings[7].storageReadOnly = true;
     m_ParticleSet0Layout.bindings[5].imageDim = 4;
     m_ParticleSet0Layout.bindings[0].imageFilterableFloat = true;
     m_ParticleSet0Layout.bindings[1].imageFilterableFloat = true;
@@ -256,11 +277,13 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
     const auto* wc = ahead.Services.GetFeature<WeatherContactFeature>();
     const bool hasWeatherContacts = wc && wc->HasWorldData(ahead.View.worldId);
-    if ((pp.RainSettingsActive == 0 || pp.LensRainIntensity <= 0.0f) && !hasWeatherContacts)
+    const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
+    const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
+    if (!drawStreaks && !hasWeatherContacts)
         return;
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
     {
-        if (pp.RainSettingsActive != 0 && pp.LensRainIntensity > 0.0f && EnsurePipeline(*device))
+        if (drawStreaks && EnsurePipeline(*device))
             device->RequestGraphicsPipeline(m_PipelineId, *key);
         if (hasWeatherContacts && EnsureParticlePipeline(*device))
             device->RequestGraphicsPipeline(m_ParticlePipelineId, *key);
@@ -282,9 +305,11 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
         if (device && camera)
         {
             const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
-            float rainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
-            if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
-                rainIntensity = std::max(rainIntensity, Math::Clamp01(ww->Climate.x));
+            float rainIntensity = 0.0f;
+            if (pp.RainSettingsActive != 0)
+                rainIntensity = Math::Clamp01(pp.RainIntensity);
+            else if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
+                rainIntensity = Math::Clamp01(ww->Climate.x);
             const float dt = (m_DeltaTimeSeconds > 0.0001f && m_DeltaTimeSeconds < 0.25f)
                                  ? m_DeltaTimeSeconds
                                  : (1.0f / 60.0f);
@@ -299,7 +324,8 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
             d.PublishTexture(m_OutputRef, inputTex);
     };
 
-    const bool drawStreaks = (pp.RainSettingsActive != 0 && pp.LensRainIntensity > 0.0f);
+    const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
+    const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
     {
@@ -334,7 +360,8 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
 
     const BufferHandle envDataBuf = ibl->UploadEnvData(device, d.View.worldId);
     const TextureHandle irradianceCube = ibl->GetIrradianceCube();
-    if (!envDataBuf.IsValid() || !irradianceCube.IsValid())
+    const PipelineBufferBindingRG exposure = ResolveViewExposureHistory(d);
+    if (!envDataBuf.IsValid() || !irradianceCube.IsValid() || !exposure.IsValid())
     {
         passthrough();
         return;
@@ -387,29 +414,48 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
             });
     }
 
-    const int32_t camCellX = static_cast<int32_t>(std::floor(camera->cameraPos.x));
-    const int32_t camCellZ = static_cast<int32_t>(std::floor(camera->cameraPos.z));
-    constexpr int32_t kCellRadius = 16;
+    constexpr float kRainCellSize = 0.60f;
+    const int32_t camCellX = static_cast<int32_t>(std::floor(camera->Eye.X / kRainCellSize));
+    const int32_t camCellZ = static_cast<int32_t>(std::floor(camera->Eye.Z / kRainCellSize));
+    constexpr int32_t kCellRadius = 22;
     const float dt = (m_DeltaTimeSeconds > 0.0001f && m_DeltaTimeSeconds < 0.25f)
                          ? m_DeltaTimeSeconds
                          : (1.0f / 60.0f);
     RainStreakPushConstants pc{};
     pc.shaderAnimationTime = rs.GetShaderAnimationTimeSeconds();
     pc.frameDeltaTime = dt;
-    pc.rainIntensity = Math::Clamp01(pp.LensRainIntensity);
-    pc.rainSpeed = 14.0f;
-    pc.fallHeight = 18.0f;
-    pc.groundHeight = camera->cameraPos.y - 6.0f;
-    pc.dropDiameter = 0.0025f;
-    pc.shutterSeconds = 0.016f;
-    pc.opacity = 0.75f;
-    pc.fadeDistance = 24.0f;
+    pc.rainIntensity = streakRainIntensity;
+    pc.rainSpeed = 0.95f;
+    pc.fallHeight = 20.0f;
+    pc.groundHeight = static_cast<float>(camera->Eye.Y) - 6.0f;
+    pc.dropDiameter = 0.0022f;
+    pc.shutterSeconds = 0.024f;
+    pc.opacity = 0.72f;
+    pc.fadeDistance = 28.0f;
     pc.cellMinX = camCellX - kCellRadius;
     pc.cellMinZ = camCellZ - kCellRadius;
     pc.cellCountX = kCellRadius * 2 + 1;
     pc.cellCountZ = kCellRadius * 2 + 1;
     pc.waterDropSize = pp.WaterDropSize;
     pc.fallingRainSizeOffset = pp.FallingRainSizeOffset;
+    if (pp.IsDofActive())
+    {
+        pc.dofFocusDistance = std::max(pp.DofFocusDistance, 0.1f);
+        pc.dofApertureMeters = (std::max(pp.DofFocalLengthMm, 1.0f) * 0.001f) / std::max(pp.DofAperture, 0.5f);
+        pc.dofMaxRadiusPx = std::clamp(pp.DofMaxRadius, 0.0f, 64.0f);
+        pc.dofEnabled = 1.0f;
+    }
+    else if (pp.IsFastBlurActive())
+    {
+        pc.dofFocusDistance = std::max(pp.FastBlurFocusDistance, 0.1f);
+        pc.dofMaxRadiusPx = std::clamp(pp.FastBlurMaxRadius, 0.0f, 64.0f);
+        pc.dofApertureMeters = std::clamp(pc.dofMaxRadiusPx * 0.0025f / std::max(pp.FastBlurFocusRange, 0.5f), 0.005f, 0.15f);
+        pc.dofEnabled = 1.0f;
+    }
+    else
+    {
+        pc.dofEnabled = 0.0f;
+    }
 
     const SamplerHandle linearClamp = rs.Textures().GetSampler(SamplerPreset::LinearClamp);
     const SamplerHandle pointClamp = rs.Textures().GetSampler(SamplerPreset::PointClamp);
@@ -434,9 +480,11 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(viewParams.Graph, RenderGraph::RGBufferRead::Uniform);
                 if (lightBuffer.Graph.IsValid())
                     p.Read(lightBuffer.Graph, RenderGraph::RGBufferRead::Storage);
+                if (exposure.Graph.IsValid())
+                    p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
-             linearClamp, pointClamp, cubeSampler, pc, instanceCount,
+             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -455,13 +503,14 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                 dev->UpdateStorageBufferBinding(ds, 4u, lightBuffer.Buffer, lightBuffer.Offset, lightBuffer.Size);
                 dev->UpdateCombinedImageSamplerBinding(ds, 5u, irradianceCube, cubeSampler);
                 dev->UpdateBufferBinding(ds, 6u, envDataBuf, 0u, ImageBasedLightingFeature::kEnvDataBytes);
+                dev->UpdateStorageBufferBinding(ds, 7u, exposure.Buffer, exposure.Offset, exposure.Size);
 
                 cl->SetPipeline(pipe);
                 cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
                 cl->SetScissor(0, 0, static_cast<int32_t>(vpW), static_cast<int32_t>(vpH));
                 cl->BindDescriptorSet(0u, ds, pipe);
                 cl->SetPushConstants(pc);
-                cl->Draw(12u, instanceCount);
+                cl->Draw(36u, instanceCount);
             });
     }
 
@@ -485,9 +534,11 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(wcBuffers.drips, RenderGraph::RGBufferRead::Storage);
                 if (wcBuffers.hasSplashes && wcBuffers.splashes.IsValid())
                     p.Read(wcBuffers.splashes, RenderGraph::RGBufferRead::Storage);
+                if (exposure.Graph.IsValid())
+                    p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, rainLightsUpload, envDataBuf, irradianceCube,
-             linearClamp, pointClamp, cubeSampler, wcBuffers, dropScale,
+             exposure, linearClamp, pointClamp, cubeSampler, wcBuffers, dropScale, pc,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -511,6 +562,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     dev->UpdateStorageBufferBinding(ds, 4u, buf, 0u, 0u);
                     dev->UpdateCombinedImageSamplerBinding(ds, 5u, irradianceCube, cubeSampler);
                     dev->UpdateBufferBinding(ds, 6u, envDataBuf, 0u, ImageBasedLightingFeature::kEnvDataBytes);
+                    dev->UpdateStorageBufferBinding(ds, 7u, exposure.Buffer, exposure.Offset, exposure.Size);
 
                     WeatherParticlePushConstants ppc{};
                     ppc.particleCount = count;
@@ -519,6 +571,10 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     ppc.dropScale = dropScale;
                     ppc.shutterSeconds = 0.016f;
                     ppc.fadeDistance = 28.0f;
+                    ppc.dofFocusDistance = pc.dofFocusDistance;
+                    ppc.dofApertureMeters = pc.dofApertureMeters;
+                    ppc.dofMaxRadiusPx = pc.dofMaxRadiusPx;
+                    ppc.dofEnabled = pc.dofEnabled;
 
                     cl->BindDescriptorSet(0u, ds, pipe);
                     cl->SetPushConstants(ppc);

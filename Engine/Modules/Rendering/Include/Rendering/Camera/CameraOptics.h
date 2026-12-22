@@ -11,7 +11,15 @@ namespace GameEngine
 namespace Rendering
 {
 
-// OpenCV Brown-Conrady optical lens distortion parameters.
+enum class FisheyeProjection : uint32
+{
+    Equidistant = 0,
+    Equisolid = 1,
+    Stereographic = 2,
+    Orthographic = 3,
+};
+
+// OpenCV Brown-Conrady optical lens distortion and fisheye parameters.
 struct LensDistortionParams
 {
     bool Enabled = false;
@@ -23,7 +31,15 @@ struct LensDistortionParams
     // Normalized principal point shift in screen UV space around (0.5, 0.5).
     float32 PrincipalOffsetX = 0.0f;
     float32 PrincipalOffsetY = 0.0f;
+    // Optical fisheye projection parameters.
+    bool FisheyeEnabled = false;
+    FisheyeProjection FisheyeModel = FisheyeProjection::Equidistant;
+    float32 FisheyeStrength = 1.0f;
+    bool FisheyeCircular = false;
 };
+
+/// True when either Brown-Conrady distortion or fisheye projection has a non-identity effect.
+bool HasActiveOpticsDistortion(const LensDistortionParams& params);
 
 struct StereoCameraParams
 {

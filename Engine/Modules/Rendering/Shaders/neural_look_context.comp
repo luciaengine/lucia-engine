@@ -1,0 +1,124 @@
+#version 460
+// Quarter-resolution multi-scale context pass for NeuralLook.
+// Computes a 48x48 full-res pixel receptive field via a 16-tap depth-aware
+// bilateral Vogel disk:
+//   RGB = wide-radius depth-aware log-RGB illumination (drives skin SSS bleed & bounce)
+//   A   = multi-scale contact shadow / cavity AO [0..1] (depth horizon + normal convergence)
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std140, set = 0, binding = 0) uniform NeuralLookContextParams
+{
+    uvec4 dims;  // fullWidth, fullHeight, ctxWidth, ctxHeight
+    vec4  extra; // manualExposure, useAutoExposure, hasNormalRoughness, pad
+};
+
+layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 2) uniform sampler2D uDepth;
+layout(set = 0, binding = 3) uniform sampler2D uNormalRoughness;
+#define GE_EXPOSURE_HISTORY_BINDING 4
+#include "Includes/exposure_history.glsl"
+
+layout(rgba16f, set = 0, binding = 5) writeonly uniform image2D uContextOut;
+
+// 16-tap Vogel disk (normalized offsets in [-1, 1], golden-angle spiral).
+const vec2 kVogelDisk[16] = vec2[16](
+    vec2( 0.1768,  0.0000), vec2(-0.2266,  0.2073), vec2( 0.0348, -0.3937), vec2( 0.3054,  0.3547),
+    vec2(-0.5257, -0.0569), vec2( 0.4253, -0.4090), vec2(-0.0258,  0.6370), vec2(-0.5060, -0.4614),
+    vec2( 0.7284,  0.0117), vec2(-0.5262,  0.5625), vec2(-0.0049, -0.8099), vec2( 0.6258,  0.5762),
+    vec2(-0.8806, -0.0956), vec2( 0.6290, -0.6806), vec2( 0.0937,  0.9469), vec2(-0.7798, -0.5988)
+);
+
+void main()
+{
+    uint cx = gl_GlobalInvocationID.x;
+    uint cy = gl_GlobalInvocationID.y;
+    if (cx >= dims.z || cy >= dims.w)
+        return;
+
+    vec2 invFull = 1.0 / vec2(max(dims.x, 1u), max(dims.y, 1u));
+    vec2 centerPx = (vec2(cx, cy) + 0.5) * (vec2(dims.x, dims.y) / vec2(dims.z, dims.w));
+    vec2 centerUv = centerPx * invFull;
+
+    float exposure = max(
+        GE_ResolveExposureScale(extra.x, int(extra.y > 0.5), uExposure.exposureScale) / GE_PreExposure(),
+        1e-4);
+
+    float dC = textureLod(uDepth, centerUv, 0.0).r;
+    vec3 hdrC = max(textureLod(uSceneColor, centerUv, 0.0).rgb, vec3(0.0));
+    vec3 logC = log2(vec3(1.0) + hdrC * exposure);
+
+    if (dC <= 1e-6 || dC >= 0.999999)
+    {
+        imageStore(uContextOut, ivec2(cx, cy), vec4(logC, 0.0));
+        return;
+    }
+
+    vec3 nrmC = vec3(0.0, 0.0, 1.0);
+    if (extra.z > 0.5)
+    {
+        vec3 rawN = textureLod(uNormalRoughness, centerUv, 0.0).xyz * 2.0 - 1.0;
+        float nLen = length(rawN);
+        if (nLen > 1e-3)
+            nrmC = rawN / nLen;
+    }
+
+    // Scale bilateral radius with resolution (~24 full-res pixels at 800p, ~48 at 4K).
+    float radiusPx = clamp(float(dims.y) * 0.032, 14.0, 56.0);
+
+    vec3 sumLog = logC * 1.25;
+    float sumW = 1.25;
+    float aoAccum = 0.0;
+    float aoCount = 0.0;
+
+    for (uint i = 0u; i < 16u; ++i)
+    {
+        vec2 offPx = kVogelDisk[i] * radiusPx;
+        vec2 sUv = clamp((centerPx + offPx) * invFull, vec2(0.001), vec2(0.999));
+        float dS = textureLod(uDepth, sUv, 0.0).r;
+        if (dS <= 1e-6 || dS >= 0.999999)
+            continue;
+
+        // Relative reverse-Z depth difference (scale-invariant across near/far distances).
+        float relDz = (dS - dC) / max(dC, 1e-4);
+        float absRelDz = abs(relDz);
+
+        // Bilateral weight for subsurface light bleed (keeps silhouettes sharp, bleeds across skin).
+        float rNorm = length(kVogelDisk[i]);
+        float wSpatial = exp(-rNorm * rNorm * 2.2);
+        float wDepth = exp(-absRelDz * 28.0);
+        float w = wSpatial * wDepth;
+
+        vec3 hdrS = max(textureLod(uSceneColor, sUv, 0.0).rgb, vec3(0.0));
+        vec3 logS = log2(vec3(1.0) + hdrS * exposure);
+        sumLog += logS * w;
+        sumW += w;
+
+        // Multi-scale contact shadow / cavity occlusion:
+        // In reverse-Z, dS > dC means the neighbor is closer to the camera (occluding center).
+        // Require a tighter depth window and normal convergence so convex silhouettes never darken.
+        float depthOcc = smoothstep(0.004, 0.035, relDz) * (1.0 - smoothstep(0.055, 0.14, relDz));
+
+        // Normal-difference concavity cue (folds, nostrils, eyelids, lips, ears).
+        float normOcc = 0.0;
+        if (extra.z > 0.5 && absRelDz < 0.045)
+        {
+            vec3 rawNS = textureLod(uNormalRoughness, sUv, 0.0).xyz * 2.0 - 1.0;
+            float nsLen = length(rawNS);
+            if (nsLen > 1e-3)
+            {
+                vec3 nrmS = rawNS / nsLen;
+                float nDiff = clamp(1.0 - dot(nrmC, nrmS), 0.0, 1.0);
+                // Only count as cavity occlusion when neighbor is closer (concave crease).
+                normOcc = nDiff * smoothstep(0.001, 0.02, relDz) * 0.75;
+            }
+        }
+
+        aoAccum += clamp(depthOcc * 0.55 + normOcc, 0.0, 1.0) * (1.15 - 0.35 * rNorm);
+        aoCount += 1.0;
+    }
+
+    vec3 wideLog = sumLog / max(sumW, 1e-4);
+    float contactAO = (aoCount > 0.5) ? clamp((aoAccum / aoCount) * 1.65, 0.0, 1.0) : 0.0;
+    imageStore(uContextOut, ivec2(cx, cy), vec4(wideLog, contactAO));
+}

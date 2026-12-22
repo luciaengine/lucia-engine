@@ -2966,8 +2966,99 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
             uint8_t* raw = JS_GetArrayBuffer(ctx, &backingSz, ab);
             const size_t elemSz = std::max<size_t>(1u, bpe);
             const size_t dstByteOffset = dstElemOffset * elemSz;
-            if (raw && dstByteOffset < bl && bo + bl <= backingSz)
-                glReadPixels(x, y, w, h, fmt, NormalizeGlType(type), raw + bo + dstByteOffset);
+            if (w <= 0 || h <= 0) {
+                JS_FreeValue(ctx, ab);
+                return JS_UNDEFINED;
+            }
+            size_t comps = 0;
+            switch (fmt) {
+            case GL_RED:
+            case GL_RED_INTEGER:
+            case GL_ALPHA:
+            case 0x1909u: // GL_LUMINANCE
+            case GL_DEPTH_COMPONENT:
+                comps = 1u;
+                break;
+            case GL_RG:
+            case GL_RG_INTEGER:
+            case 0x190Au: // GL_LUMINANCE_ALPHA
+            case GL_DEPTH_STENCIL:
+                comps = 2u;
+                break;
+            case GL_RGB:
+            case GL_RGB_INTEGER:
+                comps = 3u;
+                break;
+            case GL_RGBA:
+            case GL_RGBA_INTEGER:
+                comps = 4u;
+                break;
+            default:
+                comps = 0u;
+                break;
+            }
+            size_t bpp = 0;
+            const uint32_t normType = NormalizeGlType(type);
+            switch (normType) {
+            case GL_BYTE:
+            case GL_UNSIGNED_BYTE:
+                bpp = comps * 1u;
+                break;
+            case GL_SHORT:
+            case GL_UNSIGNED_SHORT:
+            case GL_HALF_FLOAT:
+                bpp = comps * 2u;
+                break;
+            case GL_INT:
+            case GL_UNSIGNED_INT:
+            case GL_FLOAT:
+                bpp = comps * 4u;
+                break;
+            case GL_UNSIGNED_SHORT_5_6_5:
+            case GL_UNSIGNED_SHORT_4_4_4_4:
+            case GL_UNSIGNED_SHORT_5_5_5_1:
+                bpp = 2u;
+                break;
+            case GL_UNSIGNED_INT_2_10_10_10_REV:
+            case GL_UNSIGNED_INT_10F_11F_11F_REV:
+            case GL_UNSIGNED_INT_5_9_9_9_REV:
+            case GL_UNSIGNED_INT_24_8:
+                bpp = 4u;
+                break;
+            case GL_FLOAT_32_UNSIGNED_INT_24_8_REV:
+                bpp = 8u;
+                break;
+            default:
+                bpp = 0u;
+                break;
+            }
+            GLint packAlign = 4;
+            GLint packRowLen = 0;
+            glGetIntegerv(GL_PACK_ALIGNMENT, &packAlign);
+            glGetIntegerv(GL_PACK_ROW_LENGTH, &packRowLen);
+            const size_t align = static_cast<size_t>(packAlign > 0 ? packAlign : 1);
+            const size_t rowWidthPx = (packRowLen > 0) ? static_cast<size_t>(packRowLen) : static_cast<size_t>(w);
+            const size_t wU = static_cast<size_t>(w);
+            const size_t hU = static_cast<size_t>(h);
+            bool fits = false;
+            size_t requiredBytes = 0;
+            if (bpp > 0u && rowWidthPx <= std::numeric_limits<size_t>::max() / bpp &&
+                wU <= std::numeric_limits<size_t>::max() / bpp) {
+                const size_t rowBytes = wU * bpp;
+                const size_t strideUnaligned = rowWidthPx * bpp;
+                const size_t rem = strideUnaligned % align;
+                const size_t pad = (rem == 0u) ? 0u : (align - rem);
+                if (strideUnaligned <= std::numeric_limits<size_t>::max() - pad) {
+                    const size_t alignedStride = strideUnaligned + pad;
+                    if (hU - 1u <= (std::numeric_limits<size_t>::max() - rowBytes) / std::max<size_t>(1u, alignedStride)) {
+                        requiredBytes = (hU - 1u) * alignedStride + rowBytes;
+                        fits = (bo <= backingSz && bl <= backingSz - bo &&
+                                dstByteOffset <= bl && requiredBytes <= bl - dstByteOffset);
+                    }
+                }
+            }
+            if (raw && fits)
+                glReadPixels(x, y, w, h, fmt, normType, raw + bo + dstByteOffset);
             JS_FreeValue(ctx, ab);
         } else {
             JSValue exc = JS_GetException(ctx);

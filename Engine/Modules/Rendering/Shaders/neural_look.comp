@@ -1,0 +1,342 @@
+#version 460
+// Native Lucia real-time multi-scale neural relighting & micro-detail pass.
+// Fused 2-layer residual network: Conv3x3(16->16) + SiLU + Conv1x1(16->7)
+// executed in a single compute dispatch over 16x8 spatial tiles (128 pixels)
+// with an 18x10 shared-memory halo and a single workgroup barrier.
+// Combines full-res G-buffers with a quarter-res 48px bilateral context map
+// (subsurface light bleed + multi-scale contact AO) and view-space Fresnel/specular cues.
+
+#ifdef GE_USE_COOP_MATRIX
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#endif
+
+layout(local_size_x = 128) in;
+
+layout(std140, set = 0, binding = 0) uniform NeuralLookParams
+{
+    uvec4 dims;    // width, height, tilesX, hasNormalRoughness
+    vec4  tuning;  // intensity, toneIntensity, structureIntensity, haloGuard
+    vec4  extra;   // skinProtection, manualExposure, useAutoExposure, hasContext
+    vec4  viewDir; // camera world-space view direction toward eye (xyz), pad (w)
+};
+
+layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 2) uniform sampler2D uDepth;
+layout(set = 0, binding = 3) uniform sampler2D uNormalRoughness;
+#define GE_EXPOSURE_HISTORY_BINDING 4
+#include "Includes/exposure_history.glsl"
+
+// Packed FP16 network weights:
+//   Layer 1 Conv3x3: 9 * 16 * 16 = 2304 halfs (offset 0)
+//   Layer 1 Bias:    16 halfs                 (offset 2304)
+//   Layer 2 Conv1x1: 16 * 16 = 256 halfs      (offset 2320)
+//   Layer 2 Bias:    16 halfs                 (offset 2576)
+//   Total:           2592 halfs = 5184 bytes (648 f16vec4 / 1296 uint32)
+#ifdef GE_USE_COOP_MATRIX
+layout(std430, set = 0, binding = 5) readonly buffer NeuralWeights { f16vec4 weights[]; };
+#else
+layout(std430, set = 0, binding = 5) readonly buffer NeuralWeights { uint weights[]; };
+#endif
+
+layout(rgba16f, set = 0, binding = 6) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 7) uniform sampler2D uContext;
+
+const uint kL1BiasHalf = 2304u;
+const uint kL2WeightHalf = 2320u;
+const uint kL2BiasHalf = 2576u;
+
+float Luminance(vec3 c)
+{
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+float SkinIndicator(vec3 rgb)
+{
+    float s = max(rgb.r + rgb.g + rgb.b, 1e-4);
+    vec3 n = rgb / s;
+    float rBand = smoothstep(0.35, 0.44, n.r) * (1.0 - smoothstep(0.56, 0.68, n.r));
+    float gBand = smoothstep(0.24, 0.30, n.g) * (1.0 - smoothstep(0.37, 0.44, n.g));
+    float bBand = 1.0 - smoothstep(0.26, 0.34, n.b);
+    return clamp(rBand * gBand * bBand, 0.0, 1.0);
+}
+
+float SiLU(float x)
+{
+    return x / (1.0 + exp(-clamp(x, -12.0, 12.0)));
+}
+
+#ifdef GE_USE_COOP_MATRIX
+// Total LDS = 6.48 KB -> maximum wave occupancy on RDNA 2/3; single workgroup barrier.
+shared float16_t haloFeat[180 * 16]; // 5,760 B: 18x10 halo x 16 input features
+#else
+shared float haloFeat[180 * 16];
+#endif
+
+shared float haloDepth[180];         //   720 B
+
+#ifndef GE_USE_COOP_MATRIX
+vec4 ReadWeight4(uint halfOffset)
+{
+    uint word = halfOffset / 2u;
+    return vec4(unpackHalf2x16(weights[word]), unpackHalf2x16(weights[word + 1u]));
+}
+#endif
+
+void WriteOutputPixel(uint px, uint py, uint lx, uint ly, vec3 toneRes, vec3 structRes, float conf, float exposure)
+{
+    uint centerHalo = (ly + 1u) * 18u + (lx + 1u);
+    float dC = haloDepth[centerHalo];
+    // Mask out sky/background pixels (reverse-Z far plane = 0.0, standard far = 1.0).
+    float fgMask = (dC > 1e-6 && dC < 0.999999) ? 1.0 : 0.0;
+
+    // Silhouette halo guard: attenuate high-frequency structure across depth jumps.
+    float maxDz = 0.0;
+    maxDz = max(maxDz, abs(haloDepth[centerHalo - 1u] - dC));
+    maxDz = max(maxDz, abs(haloDepth[centerHalo + 1u] - dC));
+    maxDz = max(maxDz, abs(haloDepth[centerHalo - 18u] - dC));
+    maxDz = max(maxDz, abs(haloDepth[centerHalo + 18u] - dC));
+    float edgeWeight = 1.0 - tuning.w * smoothstep(0.002, 0.02, maxDz);
+
+    // Skin protection: soften high-frequency structure on skin while keeping tonal relighting.
+    float skin = float(haloFeat[centerHalo * 16u + 9u]);
+    float skinScale = 1.0 - extra.x * 0.65 * skin;
+
+    vec4 src = texelFetch(uSceneColor, ivec2(px, py), 0);
+    vec3 exposed = max(src.rgb, vec3(0.0)) * exposure;
+    vec3 logRgb = log2(vec3(1.0) + exposed);
+
+    vec3 delta = clamp(toneRes * tuning.y, vec3(-0.85), vec3(0.75))
+               + clamp(structRes * tuning.z * edgeWeight * skinScale, vec3(-0.45), vec3(0.45));
+    vec3 outLog = max(logRgb + delta * tuning.x * conf * fgMask, vec3(0.0));
+    vec3 outHdr = max((exp2(outLog) - vec3(1.0)) / exposure, vec3(0.0));
+    imageStore(uOutput, ivec2(px, py), vec4(outHdr, src.a));
+}
+
+void main()
+{
+    uint lane = gl_LocalInvocationIndex;
+    uint width = dims.x;
+    uint height = dims.y;
+    uint tilesX = dims.z;
+    uint tileX = (gl_WorkGroupID.x % tilesX) * 16u;
+    uint tileY = (gl_WorkGroupID.x / tilesX) * 8u;
+
+    vec2 invDims = 1.0 / vec2(max(width, 1u), max(height, 1u));
+    // viewDir from NeuralLookNode points toward the eye; flip sign so dot(nrm, V) > 0 on front-facing surfaces.
+    vec3 V = normalize(length(viewDir.xyz) > 1e-3 ? -viewDir.xyz : vec3(0.0, 0.0, -1.0));
+    // Studio key-aligned half-vector for tight dual-lobe skin specular micro-highlights.
+    vec3 H = normalize(V + normalize(vec3(-0.35, 0.48, -0.78)));
+
+    // Convert pre-exposed scene radiance into adapted linear space using Lucia's
+    // exposure history (avoids double-applying manual/auto EV on pre-exposed HDR).
+    float exposure = max(
+        GE_ResolveExposureScale(extra.y, int(extra.z > 0.5), uExposure.exposureScale) / GE_PreExposure(),
+        1e-4);
+
+    // 1. Extract 16 multi-scale physical features across the 18x10 spatial halo (180 pixels).
+    for (uint pix = lane; pix < 180u; pix += 128u)
+    {
+        uint hx = pix % 18u;
+        uint hy = pix / 18u;
+        ivec2 p = clamp(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                        ivec2(0), ivec2(int(width) - 1, int(height) - 1));
+        vec3 hdr = max(texelFetch(uSceneColor, p, 0).rgb, vec3(0.0));
+        vec3 exposed = hdr * exposure;
+        vec3 logRgb = log2(vec3(1.0) + exposed);
+        float lum = Luminance(logRgb);
+        float depth = texelFetch(uDepth, p, 0).r;
+        haloDepth[pix] = depth;
+
+        vec3 nrm = vec3(0.0, 0.0, 1.0);
+        float rough = 0.5;
+        if (dims.w != 0u)
+        {
+            vec4 nr = texelFetch(uNormalRoughness, p, 0);
+            vec3 rawN = nr.xyz * 2.0 - 1.0;
+            float nLen = length(rawN);
+            if (nLen > 1e-3)
+                nrm = rawN / nLen;
+            rough = clamp(nr.a, 0.0, 1.0);
+        }
+
+        // Bilinear sample of the quarter-res 48px bilateral context (wide log-RGB + contact AO).
+        vec4 ctx = vec4(logRgb, 0.0);
+        if (extra.w > 0.5)
+        {
+            vec2 uv = (vec2(p) + 0.5) * invDims;
+            ctx = textureLod(uContext, uv, 0.0);
+        }
+
+        // Positive subsurface light-bleed delta across shadow terminators (zero on flat lit skin).
+        vec3 sssBleed = clamp(ctx.rgb - logRgb, vec3(0.0), vec3(1.5));
+        float skin = SkinIndicator(exposed / (vec3(1.0) + exposed));
+
+        // View-angle Fresnel peach-fuzz rim sheen + tight dual-lobe micro-specular highlight cue.
+        float ndotv = clamp(dot(nrm, V), 0.0, 1.0);
+        // Attenuate contactAO on grazing silhouettes so convex edges against the sky stay clean.
+        float dL = texelFetch(uDepth, clamp(p + ivec2(-3, 0), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float dR = texelFetch(uDepth, clamp(p + ivec2( 3, 0), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float dU = texelFetch(uDepth, clamp(p + ivec2( 0,-3), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float dD = texelFetch(uDepth, clamp(p + ivec2( 0, 3), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float interiorMask = (min(min(dL, dR), min(dU, dD)) > 1e-6) ? 1.0 : 0.0;
+        float contactAO = clamp(ctx.a, 0.0, 1.0) * smoothstep(0.32, 0.72, ndotv) * interiorMask;
+        float fresnel = pow(1.0 - ndotv, 4.0) * smoothstep(0.06, 0.35, lum) * 0.65;
+        float ndoth = clamp(dot(nrm, H), 0.0, 1.0);
+        float specCue = pow(ndoth, 36.0) * (1.0 - rough) * smoothstep(0.18, 0.65, lum) * 0.85;
+
+        uint fBase = pix * 16u;
+#ifdef GE_USE_COOP_MATRIX
+        haloFeat[fBase + 0u]  = float16_t(clamp(logRgb.r, 0.0, 16.0));
+        haloFeat[fBase + 1u]  = float16_t(clamp(logRgb.g, 0.0, 16.0));
+        haloFeat[fBase + 2u]  = float16_t(clamp(logRgb.b, 0.0, 16.0));
+        haloFeat[fBase + 3u]  = float16_t(clamp(lum, 0.0, 16.0));
+        haloFeat[fBase + 4u]  = float16_t(nrm.x);
+        haloFeat[fBase + 5u]  = float16_t(nrm.y);
+        haloFeat[fBase + 6u]  = float16_t(nrm.z);
+        haloFeat[fBase + 7u]  = float16_t(rough);
+        haloFeat[fBase + 8u]  = float16_t(contactAO);
+        haloFeat[fBase + 9u]  = float16_t(skin);
+        haloFeat[fBase + 10u] = float16_t(sssBleed.r);
+        haloFeat[fBase + 11u] = float16_t(sssBleed.g);
+        haloFeat[fBase + 12u] = float16_t(sssBleed.b);
+        haloFeat[fBase + 13u] = float16_t(fresnel);
+        haloFeat[fBase + 14u] = float16_t(specCue);
+        haloFeat[fBase + 15u] = float16_t(1.0);
+#else
+        haloFeat[fBase + 0u]  = clamp(logRgb.r, 0.0, 16.0);
+        haloFeat[fBase + 1u]  = clamp(logRgb.g, 0.0, 16.0);
+        haloFeat[fBase + 2u]  = clamp(logRgb.b, 0.0, 16.0);
+        haloFeat[fBase + 3u]  = clamp(lum, 0.0, 16.0);
+        haloFeat[fBase + 4u]  = nrm.x;
+        haloFeat[fBase + 5u]  = nrm.y;
+        haloFeat[fBase + 6u]  = nrm.z;
+        haloFeat[fBase + 7u]  = rough;
+        haloFeat[fBase + 8u]  = contactAO;
+        haloFeat[fBase + 9u]  = skin;
+        haloFeat[fBase + 10u] = sssBleed.r;
+        haloFeat[fBase + 11u] = sssBleed.g;
+        haloFeat[fBase + 12u] = sssBleed.b;
+        haloFeat[fBase + 13u] = fresnel;
+        haloFeat[fBase + 14u] = specCue;
+        haloFeat[fBase + 15u] = 1.0;
+#endif
+    }
+    barrier();
+
+    // 2. Fused Layer 1 Conv3x3 (16->16) + SiLU + Layer 2 Conv1x1 (16->7) in registers.
+    uint lx = lane & 15u;
+    uint ly = lane >> 4u;
+    uint px = tileX + lx;
+    uint py = tileY + ly;
+
+#ifdef GE_USE_COOP_MATRIX
+    f16vec4 h0 = weights[kL1BiasHalf / 4u + 0u];
+    f16vec4 h1 = weights[kL1BiasHalf / 4u + 1u];
+    f16vec4 h2 = weights[kL1BiasHalf / 4u + 2u];
+    f16vec4 h3 = weights[kL1BiasHalf / 4u + 3u];
+
+    for (uint tap = 0u; tap < 9u; ++tap)
+    {
+        uint dx = tap % 3u;
+        uint dy = tap / 3u;
+        uint fBase = ((ly + dy) * 18u + (lx + dx)) * 16u;
+        uint wTap = tap * 64u;
+        for (uint k = 0u; k < 16u; ++k)
+        {
+            float16_t fv = haloFeat[fBase + k];
+            uint wOff = wTap + k * 4u;
+            h0 = fma(f16vec4(fv), weights[wOff + 0u], h0);
+            h1 = fma(f16vec4(fv), weights[wOff + 1u], h1);
+            h2 = fma(f16vec4(fv), weights[wOff + 2u], h2);
+            h3 = fma(f16vec4(fv), weights[wOff + 3u], h3);
+        }
+    }
+
+    vec4 hf0 = vec4(h0);
+    vec4 hf1 = vec4(h1);
+    vec4 hf2 = vec4(h2);
+    vec4 hf3 = vec4(h3);
+    hf0 = hf0 / (vec4(1.0) + exp(-clamp(hf0, vec4(-12.0), vec4(12.0))));
+    hf1 = hf1 / (vec4(1.0) + exp(-clamp(hf1, vec4(-12.0), vec4(12.0))));
+    hf2 = hf2 / (vec4(1.0) + exp(-clamp(hf2, vec4(-12.0), vec4(12.0))));
+    hf3 = hf3 / (vec4(1.0) + exp(-clamp(hf3, vec4(-12.0), vec4(12.0))));
+
+    if (px < width && py < height)
+    {
+        f16vec4 o0 = weights[kL2BiasHalf / 4u + 0u];
+        f16vec4 o1 = weights[kL2BiasHalf / 4u + 1u];
+        const uint w2Base = kL2WeightHalf / 4u;
+        f16vec4 hv[4] = f16vec4[4](f16vec4(hf0), f16vec4(hf1), f16vec4(hf2), f16vec4(hf3));
+        for (uint g = 0u; g < 4u; ++g)
+        {
+            uint k0 = g * 4u;
+            o0 = fma(f16vec4(hv[g].x), weights[w2Base + (k0 + 0u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].x), weights[w2Base + (k0 + 0u) * 4u + 1u], o1);
+            o0 = fma(f16vec4(hv[g].y), weights[w2Base + (k0 + 1u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].y), weights[w2Base + (k0 + 1u) * 4u + 1u], o1);
+            o0 = fma(f16vec4(hv[g].z), weights[w2Base + (k0 + 2u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].z), weights[w2Base + (k0 + 2u) * 4u + 1u], o1);
+            o0 = fma(f16vec4(hv[g].w), weights[w2Base + (k0 + 3u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].w), weights[w2Base + (k0 + 3u) * 4u + 1u], o1);
+        }
+        vec3 toneRes = vec3(o0.xyz);
+        vec3 structRes = vec3(float(o0.w), float(o1.x), float(o1.y));
+        float conf = clamp(0.5 + 0.5 * tanh(float(o1.z)), 0.0, 1.0);
+        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure);
+    }
+#else
+    float hAcc[16];
+    for (uint c = 0u; c < 16u; c += 4u)
+    {
+        vec4 b1 = ReadWeight4(kL1BiasHalf + c);
+        hAcc[c + 0u] = b1.x;
+        hAcc[c + 1u] = b1.y;
+        hAcc[c + 2u] = b1.z;
+        hAcc[c + 3u] = b1.w;
+    }
+    for (uint tap = 0u; tap < 9u; ++tap)
+    {
+        uint dx = tap % 3u;
+        uint dy = tap / 3u;
+        uint fBase = ((ly + dy) * 18u + (lx + dx)) * 16u;
+        for (uint k = 0u; k < 16u; ++k)
+        {
+            float fv = haloFeat[fBase + k];
+            uint wOff = (tap * 16u + k) * 16u;
+            for (uint c = 0u; c < 16u; c += 4u)
+            {
+                vec4 wv = ReadWeight4(wOff + c);
+                hAcc[c + 0u] += fv * wv.x;
+                hAcc[c + 1u] += fv * wv.y;
+                hAcc[c + 2u] += fv * wv.z;
+                hAcc[c + 3u] += fv * wv.w;
+            }
+        }
+    }
+    for (uint c = 0u; c < 16u; ++c)
+        hAcc[c] = SiLU(hAcc[c]);
+
+    if (px < width && py < height)
+    {
+        float oAcc[8];
+        vec4 b2a = ReadWeight4(kL2BiasHalf);
+        vec4 b2b = ReadWeight4(kL2BiasHalf + 4u);
+        oAcc[0] = b2a.x; oAcc[1] = b2a.y; oAcc[2] = b2a.z; oAcc[3] = b2a.w;
+        oAcc[4] = b2b.x; oAcc[5] = b2b.y; oAcc[6] = b2b.z; oAcc[7] = b2b.w;
+        for (uint k = 0u; k < 16u; ++k)
+        {
+            float hv = hAcc[k];
+            uint wOff = kL2WeightHalf + k * 16u;
+            vec4 wa = ReadWeight4(wOff);
+            vec4 wb = ReadWeight4(wOff + 4u);
+            oAcc[0] += hv * wa.x; oAcc[1] += hv * wa.y; oAcc[2] += hv * wa.z; oAcc[3] += hv * wa.w;
+            oAcc[4] += hv * wb.x; oAcc[5] += hv * wb.y; oAcc[6] += hv * wb.z; oAcc[7] += hv * wb.w;
+        }
+        vec3 toneRes = vec3(oAcc[0], oAcc[1], oAcc[2]);
+        vec3 structRes = vec3(oAcc[3], oAcc[4], oAcc[5]);
+        float conf = clamp(0.5 + 0.5 * tanh(oAcc[6]), 0.0, 1.0);
+        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure);
+    }
+#endif
+}

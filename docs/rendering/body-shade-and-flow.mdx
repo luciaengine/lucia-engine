@@ -1,0 +1,54 @@
+---
+title: Body shade and Eulerian flow solver
+description: Fit bone-attached capsules for ground-grid occlusion and plan 3D Eulerian grid transport steps.
+---
+
+## Automatic limb capsule fitting and body shade
+
+Characters in baked light or deep shadow can look detached from the ground. `FitLimbCapsules` wraps a skinned mesh in up to 16 bone-attached capsules. `BuildBodyShadeGrid` packs posed world capsules into a compact XZ lookup bitmask grid for soft ambient occlusion without a shadow map.
+
+### Fit and pack capsules
+
+```cpp title="Engine/Modules/Animation/Include/Animation/LimbCapsuleFitter.h"
+std::vector<Animation::FittedLimbCapsule> limbs;
+Animation::FitLimbCapsules(skeleton, restPositions, influences, triangleIndices, 15, limbs);
+
+std::vector<Animation::WorldLimbCapsule> posed;
+Animation::AppendPosedLimbCapsules(limbs, boneWorldMatrices, modelMatrix, bodyId, posed);
+```
+
+Convert posed capsules to `Rendering::BodyShadeCapsule` and pack them with `Rendering::BuildBodyShadeGrid`. The packed `Words` buffer matches `Engine/Modules/Rendering/Shaders/Includes/body_shade.glsl` and `Engine/Modules/Rendering/Shaders/body_shade_eval.comp`.
+
+Limits:
+
+| Limit | Value |
+| --- | --- |
+| Maximum capsules per body | 16 |
+| Maximum bodies per grid | 64 |
+| Default XZ grid axis cap | 64 cells |
+
+`EvaluateBodyShadeCpu` mirrors the shader formulas for deterministic CPU tests and probes. Pass `excludeBodyId` to suppress self-shadowing on a character's own surface.
+
+## 3D Eulerian flow solver
+
+`EulerianFlowSolver` validates parameters, computes buffer sizes, and emits a non-aliasing ping-pong dispatch schedule for a compact 3D grid transport solver. It carries four passive scalar channels and a velocity field with optional solid obstacle cells (`velocity.w < -1.5`).
+
+```cpp title="Engine/Modules/Rendering/Include/Rendering/Core/EulerianFlowSolver.h"
+Rendering::EulerianFlowParams params{};
+params.GridAndCellSize = Mathematics::Vector4(32.0f, 32.0f, 32.0f, 0.1f);
+params.OriginAndDeltaTime = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.016f);
+params.InflowAndSpeedLimit = Mathematics::Vector4(0.0f, 0.5f, 0.0f, 4.0f);
+params.Options = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+
+const auto layout = Rendering::ComputeEulerianFlowLayout(params);
+const auto schedule = Rendering::BuildEulerianFlowSchedule(8);
+```
+
+The four compute shaders live in `Engine/Modules/Rendering/Shaders/`:
+
+- `eulerian_flow_advect.comp`
+- `eulerian_flow_divergence.comp`
+- `eulerian_flow_pressure.comp`
+- `eulerian_flow_project.comp`
+
+`StepEulerianFlowCpu` mirrors the compute kernels for small-grid tests.

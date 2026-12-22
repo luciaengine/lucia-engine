@@ -300,6 +300,16 @@ class InputSystem : public IRawInputSink
     // reads it to tell the player that a runtime is missing rather than show a dead pad.
     GamepadRuntimeState GetGamepadRuntimeState() const;
 
+    // --- Gamepad haptics & touch state ---
+    void SetGamepadRumble(float intensity, float durationSeconds = 0.0f);
+    void StopGamepadRumble();
+    float GetGamepadRumbleIntensity() const;
+
+    void SetTouchPoint(std::int32_t id, Mathematics::Vector2 position, TouchPhase phase, float pressure = 1.0f);
+    void ClearTouches();
+    std::int32_t GetTouchCount() const;
+    bool TryGetTouch(std::int32_t index, TouchPoint& outTouch) const;
+
     // --- Action registration & mapping ---
     void RegisterAction(const ContextId& context, const ActionDesc& desc);
     // Match the current keyboard bindings of one action in an enabled context.

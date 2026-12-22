@@ -95,36 +95,42 @@ namespace GameEngine.Scripting
     {
         public const uint AllLayers = 4294967295u;
 
-        private static readonly BindingTable s_Table = BindingTable.Acquire("Physics", 0x5E92E05A4E3321CAUL, 29);
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_AddImpulse = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[0];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int> s_AddImpulseAtPosition = (delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int>)s_Table[1];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_AddRagdollImpulse = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[2];
-        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int> s_BoxOverlap = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int>)s_Table[3];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetAngularVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[4];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetDesiredVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[5];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetLinearVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[6];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int*, int> s_GetVehicleGear = (delegate* unmanaged[Cdecl]<ulong, int*, int>)s_Table[7];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, float*, int> s_GetVehicleRpm = (delegate* unmanaged[Cdecl]<ulong, float*, int>)s_Table[8];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, float*, int> s_GetVehicleSpeedMps = (delegate* unmanaged[Cdecl]<ulong, float*, int>)s_Table[9];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, byte*, int> s_IsGrounded = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)s_Table[10];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, uint, byte, int> s_PinClothVertex = (delegate* unmanaged[Cdecl]<ulong, uint, byte, int>)s_Table[11];
-        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int> s_RayCast = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int>)s_Table[12];
-        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int> s_RayCastAll = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int>)s_Table[13];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetAngularVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[14];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetClothWind = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[15];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, byte, int> s_SetConstraintEnabled = (delegate* unmanaged[Cdecl]<ulong, byte, int>)s_Table[16];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetDesiredVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[17];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetLinearVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[18];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, byte, int> s_SetRagdollActive = (delegate* unmanaged[Cdecl]<ulong, byte, int>)s_Table[19];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, float, float, float, float, int> s_SetVehicleControls = (delegate* unmanaged[Cdecl]<ulong, float, float, float, float, int>)s_Table[20];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[21];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[22];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[23];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[24];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[25];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[26];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[27];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[28];
+        private static readonly BindingTable s_Table = BindingTable.Acquire("Physics", 0x3CF9CEA5FD70F97DUL, 35);
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_AddForce = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[0];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int> s_AddForceAtPosition = (delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int>)s_Table[1];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_AddImpulse = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[2];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int> s_AddImpulseAtPosition = (delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int>)s_Table[3];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_AddRagdollImpulse = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[4];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_AddTorque = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[5];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int> s_BoxOverlap = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int>)s_Table[6];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, float, float, Quaternion*, Vector3*, RayHit*, float, uint, byte, byte*, int> s_CapsuleCast = (delegate* unmanaged[Cdecl]<WorldPosition*, float, float, Quaternion*, Vector3*, RayHit*, float, uint, byte, byte*, int>)s_Table[7];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetAngularVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[8];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetDesiredVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[9];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetLinearVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[10];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int*, int> s_GetVehicleGear = (delegate* unmanaged[Cdecl]<ulong, int*, int>)s_Table[11];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, float*, int> s_GetVehicleRpm = (delegate* unmanaged[Cdecl]<ulong, float*, int>)s_Table[12];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, float*, int> s_GetVehicleSpeedMps = (delegate* unmanaged[Cdecl]<ulong, float*, int>)s_Table[13];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, byte*, int> s_IsGrounded = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)s_Table[14];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, uint, byte, int> s_PinClothVertex = (delegate* unmanaged[Cdecl]<ulong, uint, byte, int>)s_Table[15];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int> s_RayCast = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int>)s_Table[16];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int> s_RayCastAll = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int>)s_Table[17];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetAngularVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[18];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetClothWind = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[19];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, byte, int> s_SetConstraintEnabled = (delegate* unmanaged[Cdecl]<ulong, byte, int>)s_Table[20];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetDesiredVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[21];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetLinearVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[22];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, byte, int> s_SetRagdollActive = (delegate* unmanaged[Cdecl]<ulong, byte, int>)s_Table[23];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, float, float, float, float, int> s_SetVehicleControls = (delegate* unmanaged[Cdecl]<ulong, float, float, float, float, int>)s_Table[24];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, float, Vector3*, RayHit*, float, uint, byte, byte*, int> s_SphereCast = (delegate* unmanaged[Cdecl]<WorldPosition*, float, Vector3*, RayHit*, float, uint, byte, byte*, int>)s_Table[25];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, float, Entity*, int, uint, byte, int*, int> s_SphereOverlap = (delegate* unmanaged[Cdecl]<WorldPosition*, float, Entity*, int, uint, byte, int*, int>)s_Table[26];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[27];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[28];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[29];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[30];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[31];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[32];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[33];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[34];
 
         /// <summary>
         /// Writes the entity of every body that overlaps a box into bodies, in no fixed order. The box is centered at center, extends halfExtents from it along each of its axes (in meters, each above 0), and is turned by rotation. Returns the number of bodies in the box. When that is more than bodies holds, the ones that fit are written: call again with a larger buffer to get all of them. A buffer of length 0 asks the number only. 0 outside play mode. Only bodies on a layer of layerMask are found; triggers are found unless ignoreTriggers is true.
@@ -139,6 +145,21 @@ namespace GameEngine.Scripting
             if (code != 0 && code != BindingErrors.NotInitialized)
                 BindingErrors.Throw(code, "Physics.BoxOverlap");
             return result;
+        }
+
+        /// <summary>
+        /// Sweeps a capsule (radius in meters above 0, cylinder halfHeight in meters 0 or above, oriented by rotation) from origin along direction up to maxDistance, returning the nearest body hit.
+        /// </summary>
+        /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+        public static bool CapsuleCast(WorldPosition origin, float radius, float halfHeight, Quaternion rotation, Vector3 direction, out RayHit hit, float maxDistance = 1000f, uint layerMask = Physics.AllLayers, bool ignoreTriggers = false)
+        {
+            RayHit hitValue = default;
+            byte result = default;
+            int code = s_CapsuleCast(&origin, radius, halfHeight, &rotation, &direction, &hitValue, maxDistance, layerMask, ignoreTriggers ? (byte)1 : (byte)0, &result);
+            if (code != 0 && code != BindingErrors.NotInitialized)
+                BindingErrors.Throw(code, "Physics.CapsuleCast");
+            hit = hitValue;
+            return result != 0;
         }
 
         /// <summary>
@@ -168,6 +189,36 @@ namespace GameEngine.Scripting
                 code = s_RayCastAll(&origin, &direction, hitsPointer, hits.Length, maxDistance, layerMask, ignoreTriggers ? (byte)1 : (byte)0, &result);
             if (code != 0 && code != BindingErrors.NotInitialized)
                 BindingErrors.Throw(code, "Physics.RayCastAll");
+            return result;
+        }
+
+        /// <summary>
+        /// Sweeps a sphere of the given radius (in meters, above 0) from origin along direction up to maxDistance, returning the nearest body hit. False when it hits nothing, outside play mode, or for invalid inputs.
+        /// </summary>
+        /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+        public static bool SphereCast(WorldPosition origin, float radius, Vector3 direction, out RayHit hit, float maxDistance = 1000f, uint layerMask = Physics.AllLayers, bool ignoreTriggers = false)
+        {
+            RayHit hitValue = default;
+            byte result = default;
+            int code = s_SphereCast(&origin, radius, &direction, &hitValue, maxDistance, layerMask, ignoreTriggers ? (byte)1 : (byte)0, &result);
+            if (code != 0 && code != BindingErrors.NotInitialized)
+                BindingErrors.Throw(code, "Physics.SphereCast");
+            hit = hitValue;
+            return result != 0;
+        }
+
+        /// <summary>
+        /// Writes the entity of every body that overlaps a sphere into bodies, in no fixed order. The sphere is centered at center with the given radius in meters (above 0). Returns the number of bodies in the sphere. A buffer of length 0 asks the number only. 0 outside play mode.
+        /// </summary>
+        /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+        public static int SphereOverlap(WorldPosition center, float radius, Span<Entity> bodies, uint layerMask = Physics.AllLayers, bool ignoreTriggers = false)
+        {
+            int result = default;
+            int code;
+            fixed (Entity* bodiesPointer = bodies)
+                code = s_SphereOverlap(&center, radius, bodiesPointer, bodies.Length, layerMask, ignoreTriggers ? (byte)1 : (byte)0, &result);
+            if (code != 0 && code != BindingErrors.NotInitialized)
+                BindingErrors.Throw(code, "Physics.SphereOverlap");
             return result;
         }
 
@@ -365,6 +416,28 @@ namespace GameEngine.Scripting
             public Entity Entity => m_Entity;
 
             /// <summary>
+            /// Applies a continuous force (in newtons) at the body's center of mass during the next physics step.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public void AddForce(Vector3 force)
+            {
+                int code = s_AddForce(m_Entity.Bits, &force);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.AddForce");
+            }
+
+            /// <summary>
+            /// Applies a continuous force (in newtons) at a world-space point during the next physics step, producing torque.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public void AddForceAtPosition(Vector3 force, WorldPosition position)
+            {
+                int code = s_AddForceAtPosition(m_Entity.Bits, &force, &position);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.AddForceAtPosition");
+            }
+
+            /// <summary>
             /// Applies an impulse at the body's center of mass: its velocity changes at once by impulse / mass.
             /// </summary>
             /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
@@ -395,6 +468,17 @@ namespace GameEngine.Scripting
                 int code = s_AddRagdollImpulse(m_Entity.Bits, &impulse);
                 if (code != 0 && code != BindingErrors.NotInitialized)
                     BindingErrors.Throw(code, "Physics.AddRagdollImpulse");
+            }
+
+            /// <summary>
+            /// Applies a continuous torque (in newton meters) during the next physics step.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public void AddTorque(Vector3 torque)
+            {
+                int code = s_AddTorque(m_Entity.Bits, &torque);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.AddTorque");
             }
 
             /// <summary>

@@ -27,7 +27,13 @@
 // Include JobSystem implementation details locally (avoid exposing in Engine.h)
 #include "JobSystem/JobChannel.h"
 #include "JobSystem/WorkStealingThreadPool.h"
+#include "Input/InputSystem.h"
+#include "Localization/LocalizationCatalog.h"
 #include "Platform/Capabilities.h"
+#include "Rendering/DebugDrawService.h"
+#if !defined(GE_MOBILE) && !defined(__EMSCRIPTEN__)
+#include "Platform/ControllerFeedback.h"
+#endif
 
 
 // Asset type includes
@@ -1208,6 +1214,14 @@ Audio::AudioSystem* EngineCore::GetAudioSystem()
     return m_AudioSystem.get();
 }
 
+std::shared_ptr<Localization::LocalizationCatalog> EngineCore::GetLocalizationCatalog()
+{
+    std::lock_guard<std::mutex> lock(m_LocalizationMutex);
+    if (!m_LocalizationCatalog)
+        m_LocalizationCatalog = std::make_shared<Localization::LocalizationCatalog>();
+    return m_LocalizationCatalog;
+}
+
 void EngineCore::Shutdown()
 {
     if (!IsInitialized())
@@ -1258,6 +1272,13 @@ void EngineCore::ShutdownStartedServices(Teardown reason)
     // Native script manager: before AssetManager so its file-watch subscriptions
     // tear down while the watching service is still alive.
     m_ModulePurgeSubscription.Reset();
+#if !defined(GE_MOBILE) && !defined(__EMSCRIPTEN__)
+    m_ControllerFeedback.reset();
+#endif
+    {
+        std::lock_guard<std::mutex> lock(m_LocalizationMutex);
+        m_LocalizationCatalog.reset();
+    }
     if (m_NativeScriptManager)
     {
         m_NativeScriptManager->Shutdown();
@@ -1402,6 +1423,21 @@ void EngineCore::Update(float64 deltaTime)
     {
         m_AudioSystem->Update(static_cast<float>(deltaTime));
     }
+
+    // Expire timed 3D script debug draw lines once per frame.
+    Rendering::DebugDrawService::Advance(static_cast<float>(deltaTime));
+
+#if !defined(GE_MOBILE) && !defined(__EMSCRIPTEN__)
+    // Forward requested gamepad rumble intensity to connected desktop controllers.
+    if (Input::InputSystem* runtimeInput = GetRuntimeInput())
+    {
+        const float rumble = runtimeInput->GetGamepadRumbleIntensity();
+        if (rumble > 0.0f && !m_ControllerFeedback)
+            m_ControllerFeedback = MakeUnique<Platform::ControllerFeedback>();
+        if (m_ControllerFeedback)
+            m_ControllerFeedback->Update(rumble, runtimeInput->IsWindowFocused());
+    }
+#endif
 
     // For engine-managed worlds, ensure deferred ECS commands are flushed
     // once per frame before any systems run so that frame N's systems see a

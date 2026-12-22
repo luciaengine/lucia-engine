@@ -1,0 +1,93 @@
+---
+title: Runtime assets from scripts
+description: Resolve project-relative asset paths to GUIDs, poll asset residency status, and trigger asynchronous load and unload requests from C# or C++ scripts.
+---
+
+`Assets` exposes runtime lookup and asynchronous streaming controls backed by `AssetManager`. Scripts resolve project-relative paths to `AssetGuid` values, check whether an asset exists or is resident in memory, and start or release async loads without blocking the frame.
+
+## Status values and API
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="AssetCore/AssetsScriptApi.h"
+enum class AssetLoadStatus : std::uint8_t
+{
+    NotFound = 0,
+    Unloaded = 1,
+    Loading = 2,
+    Loaded = 3,
+    Failed = 4,
+};
+
+GUID ResolvePath(AssetManager& assets, std::string_view assetPath);
+std::string GetPath(AssetManager& assets, GUID assetGuid);
+bool Exists(AssetManager& assets, GUID assetGuid);
+bool RequestLoad(AssetManager& assets, GUID assetGuid);
+AssetLoadStatus GetStatus(AssetManager& assets, GUID assetGuid);
+bool IsLoaded(AssetManager& assets, GUID assetGuid);
+bool Unload(AssetManager& assets, GUID assetGuid);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="GameEngine.Scripting.Bindings"
+public enum AssetLoadStatus : byte
+{
+    NotFound = 0,
+    Unloaded = 1,
+    Loading = 2,
+    Loaded = 3,
+    Failed = 4,
+}
+
+public static AssetGuid ResolvePath(string assetPath);
+public static string GetPath(AssetGuid assetGuid);
+public static bool Exists(AssetGuid assetGuid);
+public static bool RequestLoad(AssetGuid assetGuid);
+public static AssetLoadStatus GetStatus(AssetGuid assetGuid);
+public static bool IsLoaded(AssetGuid assetGuid);
+public static bool Unload(AssetGuid assetGuid);
+```
+
+::::
+:::::
+
+## Async preload example
+
+```csharp title="Resolve, preload, poll, and unload an asset"
+using GameEngine;
+using GameEngine.Scripting;
+
+AssetGuid guid = Assets.ResolvePath("Audio/Music/MainTheme.ogg");
+if (guid == AssetGuid.None || !Assets.Exists(guid))
+    return;
+
+if (Assets.GetStatus(guid) == AssetLoadStatus.Unloaded)
+    Assets.RequestLoad(guid);
+
+// On a later frame:
+if (Assets.IsLoaded(guid))
+{
+    Audio.Play2D(guid, new AudioPlayOptions { Loop = true });
+}
+else if (Assets.GetStatus(guid) == AssetLoadStatus.Failed)
+{
+    // Handle a missing or invalid asset file.
+}
+
+// When leaving the level:
+Assets.Unload(guid);
+```
+
+`Unload` cancels any in-flight load request before releasing the asset. Both `RequestLoad` and `Unload` return `false` when the GUID is not registered.
+
+## Thread rules
+
+| Call | Allowed threads |
+| --- | --- |
+| `ResolvePath`, `GetPath`, `Exists`, `GetStatus`, `IsLoaded` | Main thread or any engine-scheduled system |
+| `RequestLoad`, `Unload` | Main thread only, outside a job |
+
+Calling these methods from an unmanaged background thread throws `EngineCallException`.

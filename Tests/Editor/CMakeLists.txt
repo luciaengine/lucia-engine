@@ -1565,14 +1565,16 @@ find_package(GTest REQUIRED)
 
 add_executable(LucAiCanvasTests
 	LucAiCanvasTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorModelGeneratorRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasModelGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
 )
-target_include_directories(LucAiCanvasTests PRIVATE ${CMAKE_SOURCE_DIR}/Apps/Editor/Source)
+target_include_directories(LucAiCanvasTests PRIVATE ${CMAKE_SOURCE_DIR}/Apps/Editor/Source ${CMAKE_SOURCE_DIR}/Apps/Editor/Include)
 target_link_libraries(LucAiCanvasTests PRIVATE Engine GTest::gtest_main)
 target_compile_features(LucAiCanvasTests PRIVATE cxx_std_20)
 ge_set_output_tests(LucAiCanvasTests)

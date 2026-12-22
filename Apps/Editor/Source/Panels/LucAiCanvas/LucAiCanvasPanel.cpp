@@ -65,6 +65,10 @@ const std::vector<std::string> kVideoRatioOptions(kVideoRatios.begin(), kVideoRa
 const std::vector<std::string> kVideoResolutionOptions(kVideoResolutions.begin(), kVideoResolutions.end());
 const std::vector<std::string> kLocalVideoResolutionOptions{"768P", "480P", "Max"};
 const std::vector<std::string> kVideoBackends{kCloudVideoBackend, kLocalVideoBackend};
+const std::vector<std::string> kModelTopologyOptions(kModelTopologies.begin(), kModelTopologies.end());
+const std::vector<std::string> kModelRiggingOptions(kModelRiggings.begin(), kModelRiggings.end());
+const std::vector<std::string> kModelAnimationOptions(kModelAnimations.begin(), kModelAnimations.end());
+const std::vector<std::string> kModelFormatOptions(kModelFormats.begin(), kModelFormats.end());
 
 using Graph::PortDirection;
 
@@ -87,6 +91,11 @@ void RegisterNodeTypes()
             {.Id = kPromptPort, .Direction = PortDirection::In, .DataType = "prompt", .DisplayName = "Prompt"},
             {.Id = kReferencePort, .Direction = PortDirection::In, .DataType = "image", .DisplayName = "First frame"},
             {.Id = kVideoPort, .Direction = PortDirection::Out, .DataType = "video", .DisplayName = "Video"}}, .IconStem = "video"});
+    registry.Register(kGraphKind, {.TypeId = kGenerate3D, .DisplayName = "Generate 3D", .Category = "3D",
+        .Ports = {
+            {.Id = kPromptPort, .Direction = PortDirection::In, .DataType = "prompt", .DisplayName = "Prompt"},
+            {.Id = kReferencePort, .Direction = PortDirection::In, .DataType = "image", .DisplayName = "Reference"},
+            {.Id = kModelPort, .Direction = PortDirection::Out, .DataType = "model", .DisplayName = "Model"}}, .IconStem = "3d"});
 }
 
 const bool s_Registered = [] {
@@ -128,7 +137,7 @@ std::string InputsSummary(const Graph::Model& graph, const Graph::Node& node)
             detail += label + NodeName(*source);
         }
     }
-    return detail.empty() ? "Connect a prompt in Graph view" : detail;
+    return detail.empty() ? (node.TypeId == kGenerate3D ? "Connect a prompt or reference image" : "Connect a prompt in Graph view") : detail;
 }
 
 void Show(UIElement* element, bool visible)
@@ -147,12 +156,14 @@ const char* TaskIcon(const Graph::Node& node)
         return "lucai-icon-prompt";
     if (node.TypeId == kReference)
         return "lucai-icon-image";
+    if (node.TypeId == kGenerate3D)
+        return "lucai-icon-model";
     return node.TypeId == kGenerateVideo ? "lucai-icon-video" : "lucai-icon-generate";
 }
 
 const char* TaskStateClass(std::string_view state)
 {
-    if (state == "Done" || state == "Image saved" || state == "Video saved" || state == "Ready")
+    if (state == "Done" || state == "Image saved" || state == "Video saved" || state == "Model saved" || state == "Ready")
         return "state-done";
     if (state == "Running")
         return "state-busy";
@@ -650,6 +661,7 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiAddReference"_sid, [this] { AddNode(kReference); });
     bind("LucAiAddGenerator"_sid, [this] { AddNode(kGenerate); });
     bind("LucAiAddVideo"_sid, [this] { AddNode(kGenerateVideo); });
+    bind("LucAiAddModel"_sid, [this] { AddNode(kGenerate3D); });
     bind("LucAiExport"_sid, [this] { ExportBoard(); });
     bind("LucAiImport"_sid, [this] { ChooseBoardToImport(); });
     bind("LucAiSave"_sid, [this] { SaveWorkflow(); });
@@ -665,7 +677,7 @@ void LucAiCanvasPanel::BindLayout()
             return;
         m_PauseQueue = !m_PauseQueue;
         RefreshRunControls();
-        if (!m_PauseQueue && !m_Job.IsValid() && m_PendingVideo.Id.empty())
+        if (!m_PauseQueue && !m_Job.IsValid() && m_PendingVideo.Id.empty() && m_PendingModel.TaskId.empty() && m_PendingModel.ExportId.empty())
             StartNextTask();
         else
             SetStatus(m_PauseQueue ? "Pausing after this task…" : "Queue resumed.");
@@ -755,6 +767,10 @@ void LucAiCanvasPanel::BindLayout()
     bindOptions("LucAiLocalVideoResolution"_sid, kVideoResolution, kLocalVideoResolutionOptions);
     bindOptions("LucAiVideoRatio"_sid, kRatio, kVideoRatioOptions);
     bindOptions("LucAiVideoResolution"_sid, kVideoResolution, kVideoResolutionOptions);
+    bindOptions("LucAiModelTopology"_sid, kModelTopology, kModelTopologyOptions);
+    bindOptions("LucAiModelRigging"_sid, kModelRigging, kModelRiggingOptions);
+    bindOptions("LucAiModelAnimation"_sid, kModelAnimation, kModelAnimationOptions);
+    bindOptions("LucAiModelFormat"_sid, kModelFormat, kModelFormatOptions);
     std::vector<std::string> durations;
     for (int seconds = kMinVideoDuration; seconds <= kMaxVideoDuration; ++seconds)
         durations.push_back(std::to_string(seconds));
@@ -843,7 +859,7 @@ void LucAiCanvasPanel::LoadWorkflow()
     if (!m_WorkflowReadable)
         SetStatus("Could not read the project’s saved AI Board workflow.");
     else
-        SetStatus("Connect a Prompt to an image or video task, then run the workflow.");
+        SetStatus("Connect a Prompt or Reference Image to an image, video, or 3D task, then run the workflow.");
 }
 
 bool LucAiCanvasPanel::SaveWorkflow()
@@ -944,6 +960,8 @@ void LucAiCanvasPanel::ImportBoard(const std::filesystem::path& file)
     const auto viewport = imported.Viewport;
     edit.Preview([this, &imported] { ApplyBoardModel(std::move(imported)); });
     edit.Commit();
+    if (m_Collaboration)
+        m_Collaboration->ShareImportedBoard(m_Graph);
     if (auto* canvas = m_Canvas.Get())
         canvas->SetPanZoom(viewport.PanX, viewport.PanY, viewport.Zoom);
     if (SaveWorkflow())
@@ -1131,7 +1149,8 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
                 for (const auto& file : CheckedGroupTakes(m_Graph, id))
                 {
                     const auto path = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file));
-                    if (path.empty())
+                    std::error_code fileError;
+                    if (path.empty() || !std::filesystem::is_regular_file(path, fileError))
                     {
                         SetStatus("A checked take is missing. Restore or uncheck it before importing.");
                         return;
@@ -1431,9 +1450,11 @@ void LucAiCanvasPanel::OnWireDrop(const GraphCanvas::WireDrop& drop)
     {
         const bool generates = choice.TypeId == kGenerate;
         const bool generatesVideo = choice.TypeId == kGenerateVideo;
-        const auto* icon = generatesVideo ? "editor:Icons/film.svg" : generates ? "editor:Icons/sparkles.svg" :
+        const bool generatesModel = choice.TypeId == kGenerate3D;
+        const auto* icon = generatesModel ? "editor:Icons/Cube.svg" : generatesVideo ? "editor:Icons/film.svg" :
+            generates ? "editor:Icons/sparkles.svg" :
             choice.TypeId == kPrompt ? "editor:Icons/document.svg" : "editor:Icons/image.svg";
-        const auto tint = (generates || generatesVideo) ? "--menu-icon-violet"_sid :
+        const auto tint = (generates || generatesVideo || generatesModel) ? "--menu-icon-violet"_sid :
             choice.TypeId == kPrompt ? "--menu-icon-blue"_sid : "--menu-icon-teal"_sid;
         items.push_back({choice.DisplayName, icon, tint, [this, drop, choice] {
             if (auto* activeCanvas = m_Canvas.Get(); activeCanvas && !m_Cancel)
@@ -1461,6 +1482,7 @@ void LucAiCanvasPanel::OpenCreateMenu(Mathematics::Vector2 position, const std::
         {"Add Reference Image", "editor:Icons/image.svg", "--menu-icon-teal"_sid, [this, location] { AddNode(kReference, location); }},
         {"Add Generate Image", "editor:Icons/sparkles.svg", "--menu-icon-violet"_sid, [this, location] { AddNode(kGenerate, location); }},
         {"Add Generate Video", "editor:Icons/film.svg", "--menu-icon-violet"_sid, [this, location] { AddNode(kGenerateVideo, location); }},
+        {"Add Generate 3D", "editor:Icons/Cube.svg", "--menu-icon-violet"_sid, [this, location] { AddNode(kGenerate3D, location); }},
         {"Add Note", "editor:Icons/comment.svg", "--menu-icon-gold"_sid, [this, location] { AddNode(kNote, location); }},
         {}
     };
@@ -1471,15 +1493,26 @@ void LucAiCanvasPanel::OpenCreateMenu(Mathematics::Vector2 position, const std::
         std::error_code error;
         if (!file.empty() && std::filesystem::is_regular_file(file, error))
         {
-            for (size_t i = 0; i < kUpscalers.size(); ++i)
+            if (node->TypeId == kGenerate3D)
             {
-                items.push_back({std::string("Upscale · ") + kUpscalers[i].Label, "editor:Icons/expand.svg",
-                    "--menu-icon-violet"_sid, [this, nodeId, i] { StartUpscale(nodeId, i); }});
+                items.push_back({"Open in Asset View", "editor:Icons/Cube.svg", "--menu-icon-violet"_sid,
+                    [this] { OpenPreview(); }});
+                if (const auto& reveal = GetEditorAssetActions().ShowInFileManager)
+                    items.push_back({ShowInFileManagerLabel(), "editor:Icons/folder.svg", "--menu-icon-teal"_sid,
+                        [reveal, file] { reveal(file); }});
             }
-            EditorPanelDescriptor descriptor;
-            if (EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor))
-                items.push_back({"Open in Editroom", "editor:Icons/film.svg", "--menu-icon-teal"_sid,
-                    [file] { MediaWorkspacePanel::OpenInEditroom({file}); }});
+            else
+            {
+                for (size_t i = 0; i < kUpscalers.size(); ++i)
+                {
+                    items.push_back({std::string("Upscale · ") + kUpscalers[i].Label, "editor:Icons/expand.svg",
+                        "--menu-icon-violet"_sid, [this, nodeId, i] { StartUpscale(nodeId, i); }});
+                }
+                EditorPanelDescriptor descriptor;
+                if (EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor))
+                    items.push_back({"Open in Editroom", "editor:Icons/film.svg", "--menu-icon-teal"_sid,
+                        [file] { MediaWorkspacePanel::OpenInEditroom({file}); }});
+            }
             items.push_back({});
         }
     }
@@ -1731,6 +1764,7 @@ void LucAiCanvasPanel::RefreshList()
         {
             detail = status && !status->Detail.empty() ? status->Detail : InputsSummary(m_Graph, node);
             label = status ? status->Label : Parameter(node, kResult).empty() ? "Pending" :
+                node.TypeId == kGenerate3D ? "Model saved" :
                 node.TypeId == kGenerateVideo ? "Video saved" : "Image saved";
         }
         else
@@ -2022,10 +2056,12 @@ void LucAiCanvasPanel::RefreshSelection()
     const bool asset = node && node->TypeId == kAsset;
     const bool generate = node && IsGenerator(*node);
     const auto takes = generate ? OutputTakes(*node) : std::vector<std::string>{};
+    const bool video = node && node->TypeId == kGenerateVideo;
+    const bool model = node && node->TypeId == kGenerate3D;
     if (auto* compare = FindById<Button>("LucAiCompareTakes"_sid).Get())
     {
-        Show(compare, takes.size() > 1);
-        if (takes.size() > 1)
+        Show(compare, !model && takes.size() > 1);
+        if (!model && takes.size() > 1)
             compare->SetText("Compare takes (" + std::to_string(takes.size()) + ")");
     }
     if (m_Comparing)
@@ -2044,7 +2080,7 @@ void LucAiCanvasPanel::RefreshSelection()
         else
             SelectView(m_ListExpanded);
     }
-    Show(FindById("LucAiRerun"_sid), generate && !m_Cancel);
+    Show(FindById("LucAiRerun"_sid), generate && !m_Cancel && !m_BoardReadOnly);
     Show(FindById("LucAiTaskSection"_sid), node != nullptr);
 
     for (const auto& task : m_Graph.Nodes)
@@ -2058,9 +2094,9 @@ void LucAiCanvasPanel::RefreshSelection()
     Show(FindById("LucAiReferenceGroup"_sid), reference || asset);
     Show(FindById("LucAiChooseReference"_sid), reference);
     Show(FindById("LucAiRevealAsset"_sid), asset);
-    const bool video = node && node->TypeId == kGenerateVideo;
-    Show(FindById("LucAiGenerationGroup"_sid), generate && !video);
+    Show(FindById("LucAiGenerationGroup"_sid), generate && !video && !model);
     Show(FindById("LucAiVideoGroup"_sid), video);
+    Show(FindById("LucAiModelGroup"_sid), model);
     Show(FindById("LucAiDelete"_sid), node != nullptr || (m_Canvas.Get() && !m_Canvas.Get()->GetSelectedLinkId().empty()));
     if (node)
     {
@@ -2080,7 +2116,7 @@ void LucAiCanvasPanel::RefreshSelection()
         SetLabel(FindById<Label>("LucAiReferenceName"_sid).Get(), file.empty() ? "Choose an image under Assets." : file);
     }
     RefreshReferenceVersions(reference ? node : nullptr);
-    if (generate && !video)
+    if (generate && !video && !model)
     {
         if (auto ratio = FindById<Dropdown>("LucAiRatio"_sid).Get())
         {
@@ -2088,6 +2124,23 @@ void LucAiCanvasPanel::RefreshSelection()
             const auto option = std::ranges::find(kRatios, value);
             ratio->SetSelectedIndexWithoutNotify(option == kRatios.end() ? 0 : static_cast<int>(option - kRatios.begin()));
         }
+    }
+    if (model)
+    {
+        const auto error = ModelBackendConfigurationError();
+        SetLabel(FindById<Label>("LucAiModelBackendStatus"_sid).Get(),
+                 error.empty() ? ModelBackendDisplayName() + " · Ready" : error);
+        const auto selectOption = [this, node](StringId id, const char* key, const std::vector<std::string>& options) {
+            if (auto* dropdown = FindById<Dropdown>(id).Get())
+            {
+                const auto option = std::ranges::find(options, Parameter(*node, key));
+                dropdown->SetSelectedIndexWithoutNotify(option == options.end() ? 0 : static_cast<int>(option - options.begin()));
+            }
+        };
+        selectOption("LucAiModelTopology"_sid, kModelTopology, kModelTopologyOptions);
+        selectOption("LucAiModelRigging"_sid, kModelRigging, kModelRiggingOptions);
+        selectOption("LucAiModelAnimation"_sid, kModelAnimation, kModelAnimationOptions);
+        selectOption("LucAiModelFormat"_sid, kModelFormat, kModelFormatOptions);
     }
     if (video)
     {
@@ -2149,13 +2202,14 @@ void LucAiCanvasPanel::RefreshSelection()
         open->SetText(video ? "Play in Asset View" : "Open in Asset View");
     auto* previewIcon = FindById("LucAiPreviewIcon"_sid);
     SetClass(previewIcon, "lucai-icon-play", video);
-    SetClass(previewIcon, "lucai-icon-image", !video);
+    SetClass(previewIcon, "lucai-icon-model", model);
+    SetClass(previewIcon, "lucai-icon-image", !video && !model);
     const auto preview = SelectedOutput();
 #if !defined(__EMSCRIPTEN__)
     EditorPanelDescriptor descriptor;
-    Show(FindById("LucAiEditroom"_sid), !preview.empty() && EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor));
-    Show(FindById("LucAiUpscaler"_sid), node && (reference || generate) && !preview.empty() && !m_Cancel);
-    Show(FindById("LucAiUpscale"_sid), node && (node->TypeId == kReference || generate) && !preview.empty() && !m_Cancel);
+    Show(FindById("LucAiEditroom"_sid), !model && !preview.empty() && EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor));
+    Show(FindById("LucAiUpscaler"_sid), node && !model && (reference || generate) && !preview.empty() && !m_Cancel && !m_BoardReadOnly);
+    Show(FindById("LucAiUpscale"_sid), node && !model && (node->TypeId == kReference || generate) && !preview.empty() && !m_Cancel && !m_BoardReadOnly);
 #endif
     Show(FindById("LucAiTransport"_sid), video && !preview.empty());
     Show(FindById("LucAiPreviewGroup"_sid), !preview.empty());
@@ -2236,6 +2290,14 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
                 title = "Change sampling steps";
             else if (key == kVideoDuration)
                 title = "Change video duration";
+            else if (key == kModelTopology)
+                title = "Change 3D topology";
+            else if (key == kModelRigging)
+                title = "Change 3D rigging";
+            else if (key == kModelAnimation)
+                title = "Change 3D animation";
+            else if (key == kModelFormat)
+                title = "Change 3D export format";
             Edit(title, apply);
         }
     }
@@ -2319,9 +2381,11 @@ void LucAiCanvasPanel::RefreshRunControls()
     const StringId editControls[] = {
         "LucAiGraphHost"_sid, "LucAiTaskName"_sid, "LucAiPrompt"_sid, "LucAiChooseReference"_sid, "LucAiRatio"_sid,
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid,
-        "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid,
+        "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid, "LucAiAddModel"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
-        "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid
+        "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid,
+        "LucAiModelTopology"_sid, "LucAiModelRigging"_sid, "LucAiModelAnimation"_sid, "LucAiModelFormat"_sid,
+        "LucAiUpscaler"_sid, "LucAiUpscale"_sid
     };
     for (const auto id : editControls)
     {
@@ -2342,7 +2406,7 @@ void LucAiCanvasPanel::RefreshRunControls()
 
 void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake, const std::string& frame)
 {
-    if (m_Cancel)
+    if (m_Cancel || m_BoardReadOnly)
         return;
     if (m_ProjectRoot.empty() || !m_WorkflowReadable)
     {
@@ -2372,6 +2436,15 @@ void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake, const std::
             SetStatus(m_Collaboration ? "Reference image unavailable. Wait for the shared image or choose a local copy." :
                                        "Reference image unavailable. Choose a project image or restore the upstream take.");
             return;
+        }
+        if (task.Model)
+        {
+            if (const auto error = ModelBackendConfigurationError(); !error.empty())
+            {
+                SetStatus(error);
+                return;
+            }
+            continue;
         }
         if (task.LocalVideo)
         {
@@ -2405,7 +2478,7 @@ void LucAiCanvasPanel::StartUpscale(const std::string& id, size_t preset)
     if (preset >= kUpscalers.size())
         return;
     const auto* source = m_Graph.FindNode(id);
-    if (!source || m_Cancel || !SaveWorkflow())
+    if (!source || m_Cancel || m_BoardReadOnly || !SaveWorkflow())
         return;
     GenerationTask task;
     task.NodeId = id;
@@ -2445,13 +2518,14 @@ void LucAiCanvasPanel::StopRun()
     if (!m_Cancel)
         return;
     m_Cancel->store(true);
-    if (!m_Job.IsValid() && m_PendingVideo.Id.empty())
+    if (!m_Job.IsValid() && m_PendingVideo.Id.empty() && m_PendingModel.TaskId.empty() && m_PendingModel.ExportId.empty())
     {
         FinishRun();
         return;
     }
     const auto& task = m_Tasks[m_NextTask];
-    SetStatus(task.Video && !task.LocalVideo ? "Stopping locally. MiniMax may continue generating online…" :
+    SetStatus(task.Model ? "Stopping locally. Tripo Studio may continue generating online…" :
+              task.Video && !task.LocalVideo ? "Stopping locally. MiniMax may continue generating online…" :
                                                "Stopping generation…");
 }
 
@@ -2484,6 +2558,8 @@ void LucAiCanvasPanel::StartNextTask()
         m_Job = m_Channel->Submit([task = std::move(task), root = m_ProjectRoot, cancel = m_Cancel] {
             if (task.Upscale)
                 return UpscaleCanvasMedia(task, root, *cancel);
+            if (task.Model)
+                return GenerateCanvasModel(task, root, *cancel);
             if (task.LocalVideo)
                 return GenerateLocalCanvasVideo(task, root, *cancel);
             return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, *cancel);
@@ -2496,7 +2572,10 @@ void LucAiCanvasPanel::StartNextTask()
             continue;
         }
         m_TaskStatus.InsertOrAssign(id, {"Running", {}});
-        SetStatus(m_Tasks[m_NextTask].Upscale ? std::string("Upscaling with ") + m_Tasks[m_NextTask].Upscaler.Label + "…" : std::string(m_Tasks[m_NextTask].Video ? "Generating video " : "Generating image ") + std::to_string(m_NextTask + 1) + " of " + std::to_string(m_Tasks.size()) + "…");
+        SetStatus(m_Tasks[m_NextTask].Upscale ? std::string("Upscaling with ") + m_Tasks[m_NextTask].Upscaler.Label + "…" :
+                  std::string(m_Tasks[m_NextTask].Model ? "Generating 3D model " :
+                              m_Tasks[m_NextTask].Video ? "Generating video " : "Generating image ") +
+                  std::to_string(m_NextTask + 1) + " of " + std::to_string(m_Tasks.size()) + "…");
         m_ListDirty = true;
         RefreshRunControls();
         return;
@@ -2518,11 +2597,31 @@ void LucAiCanvasPanel::FinishTask()
         m_PendingVideo = std::move(result.Pending);
         return;
     }
+    if ((!result.PendingModel.TaskId.empty() || !result.PendingModel.ExportId.empty()) && !m_Cancel->load())
+    {
+        m_Job = {};
+        m_PendingModel = std::move(result.PendingModel);
+        if (!m_PendingModel.StatusDetail.empty())
+        {
+            m_TaskStatus.InsertOrAssign(id, {"Running", m_PendingModel.StatusDetail});
+            SetStatus(m_PendingModel.StatusDetail);
+            m_ListDirty = true;
+        }
+        return;
+    }
     if (!result.File.empty())
     {
-        if (m_Collaboration)
-            m_Collaboration->ShareGeneratedTake(result.File);
-        if (!m_Tasks[m_NextTask].Video)
+        if (m_Tasks[m_NextTask].Model)
+            RegisterImportedCanvasModel(ResolveCanvasAsset(m_ProjectRoot, result.File));
+        if (m_Collaboration && !m_Tasks[m_NextTask].Model)
+        {
+            const auto* targetNode = m_Graph.FindNode(id);
+            if (targetNode && targetNode->TypeId == kReference)
+                m_Collaboration->ShareReference(result.File);
+            else
+                m_Collaboration->ShareGeneratedTake(result.File);
+        }
+        if (!m_Tasks[m_NextTask].Video && !m_Tasks[m_NextTask].Model)
             m_RunImages.InsertOrAssign(id, result.File);
         if (auto* node = m_Graph.FindNode(id))
         {
@@ -2583,12 +2682,15 @@ void LucAiCanvasPanel::FinishRun()
     for (; m_NextTask < m_Tasks.size(); ++m_NextTask)
         m_TaskStatus.InsertOrAssign(m_Tasks[m_NextTask].NodeId, {"Stopped", {}});
     m_PendingVideo = {};
+    m_PendingModel = {};
     m_Cancel.reset();
 
     const bool saved = m_Succeeded == 0 || SaveWorkflow();
     std::string summary = stopped ? "Stopped. " : "";
     if (stopped && std::ranges::any_of(m_Tasks, [](const GenerationTask& task) { return task.Video && !task.LocalVideo; }))
         summary += "Submitted video tasks may continue on MiniMax. ";
+    if (stopped && std::ranges::any_of(m_Tasks, [](const GenerationTask& task) { return task.Model; }))
+        summary += "Submitted 3D tasks may continue on Tripo Studio. ";
     summary += std::to_string(m_Succeeded) + " of " + std::to_string(m_Tasks.size()) + " outputs saved.";
     if (!saved)
         summary += " Could not save the workflow.";
@@ -2633,6 +2735,20 @@ void LucAiCanvasPanel::Update()
             m_Job = m_Channel->Submit([video = std::exchange(m_PendingVideo, PendingVideo{}),
                                        root = m_ProjectRoot, cancel = m_Cancel]() mutable {
                 return CheckCanvasVideo(std::move(video), root, *cancel);
+            });
+            if (!m_Job.IsValid())
+                FinishTask();
+        }
+    }
+    if (!m_PendingModel.TaskId.empty() || !m_PendingModel.ExportId.empty())
+    {
+        if (m_Cancel->load())
+            FinishRun();
+        else if (std::chrono::steady_clock::now() >= m_PendingModel.NextQuery)
+        {
+            m_Job = m_Channel->Submit([model = std::exchange(m_PendingModel, PendingModelGeneration{}),
+                                       root = m_ProjectRoot, cancel = m_Cancel]() mutable {
+                return CheckCanvasModel(std::move(model), root, *cancel);
             });
             if (!m_Job.IsValid())
                 FinishTask();

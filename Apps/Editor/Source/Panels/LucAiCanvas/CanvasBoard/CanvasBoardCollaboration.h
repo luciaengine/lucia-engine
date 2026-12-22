@@ -28,6 +28,7 @@ public:
                 const Graph::Model& current, bool stable, const Apply& apply, const MediaReady& mediaReady);
     void ShareGeneratedTake(const std::filesystem::path& path);
     void ShareReference(const std::filesystem::path& path);
+    void ShareImportedBoard(const Graph::Model& graph);
     struct ReferenceVersion
     {
         std::string Id;

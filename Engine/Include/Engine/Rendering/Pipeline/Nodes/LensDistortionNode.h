@@ -10,9 +10,9 @@
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
 
-// Per-view OpenCV Brown-Conrady optical lens distortion post-process pass.
-// Loads Shaders/fullscreen_noinput.vert.spv + Shaders/lens_distortion.frag.spv
-// and stitches through at zero cost whenever distortion is disabled.
+// Per-view OpenCV Brown-Conrady optical lens distortion and fisheye post-process pass.
+// Loads Shaders/lens_distortion.shaderpkg across Vulkan, Metal, and WebGPU
+// and stitches through at zero cost whenever distortion and fisheye are disabled.
 class LensDistortionNode final : public IRenderPipelineNode
 {
   public:

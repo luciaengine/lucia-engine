@@ -307,7 +307,9 @@ bool TextureAsset::Load() {
             if (extension == ".exr")
             {
                 const DecodedHdrImage hdr = DecodeExrImage(spanBytes);
-                if (!hdr.Valid)
+                if (!hdr.Valid || hdr.Width == 0u || hdr.Height == 0u || hdr.Channels == 0u ||
+                    hdr.Pixels.size() !=
+                        static_cast<size_t>(hdr.Width) * static_cast<size_t>(hdr.Height) * hdr.Channels)
                 {
                     Logger::Log::Error("TextureAsset: EXR decode failed for '{}': {}", GetPath().string(), hdr.Error);
                     success = false;
@@ -328,7 +330,9 @@ bool TextureAsset::Load() {
             else
             {
                 const DecodedLdrImage ldr = DecodeWebpImage(spanBytes);
-                if (!ldr.Valid)
+                if (!ldr.Valid || ldr.Width == 0u || ldr.Height == 0u || ldr.Channels == 0u ||
+                    ldr.Pixels.size() !=
+                        static_cast<size_t>(ldr.Width) * static_cast<size_t>(ldr.Height) * ldr.Channels)
                 {
                     Logger::Log::Error("TextureAsset: WebP decode failed for '{}': {}", GetPath().string(), ldr.Error);
                     success = false;
@@ -408,7 +412,9 @@ bool TextureAsset::LoadFromData(std::span<const uint8> data) {
     }
     case TextureBytesDecoder::Exr: {
         const DecodedHdrImage hdr = DecodeExrImage(data);
-        if (!hdr.Valid)
+        if (!hdr.Valid || hdr.Width == 0u || hdr.Height == 0u || hdr.Channels == 0u ||
+            hdr.Pixels.size() !=
+                static_cast<size_t>(hdr.Width) * static_cast<size_t>(hdr.Height) * hdr.Channels)
         {
             Logger::Log::Error("TextureAsset: EXR decode failed for '{}': {}", GetName(), hdr.Error);
             success = false;
@@ -429,7 +435,9 @@ bool TextureAsset::LoadFromData(std::span<const uint8> data) {
     }
     case TextureBytesDecoder::Webp: {
         const DecodedLdrImage ldr = DecodeWebpImage(data);
-        if (!ldr.Valid)
+        if (!ldr.Valid || ldr.Width == 0u || ldr.Height == 0u || ldr.Channels == 0u ||
+            ldr.Pixels.size() !=
+                static_cast<size_t>(ldr.Width) * static_cast<size_t>(ldr.Height) * ldr.Channels)
         {
             Logger::Log::Error("TextureAsset: WebP decode failed for '{}': {}", GetName(), ldr.Error);
             success = false;

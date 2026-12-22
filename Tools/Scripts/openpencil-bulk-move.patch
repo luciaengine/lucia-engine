@@ -1,6 +1,8 @@
+diff --git a/packages/vue/src/controls/constraints/use.ts b/packages/vue/src/controls/constraints/use.ts
+index a9e99a1..075d5a6 100644
 --- a/packages/vue/src/controls/constraints/use.ts
 +++ b/packages/vue/src/controls/constraints/use.ts
-@@ -34,7 +34,9 @@
+@@ -34,7 +34,9 @@ export function useConstraints() {
      )
    })
    const layerIds = computed(() => new Set(layers.value.map((layer) => layer.id)))
@@ -11,6 +13,8 @@
      if (layerIds.value.has(id)) revision.value++
    })
    const horizontal = computed<ConstraintValue>(
+diff --git a/packages/vue/src/editor/selection-state/nodes.ts b/packages/vue/src/editor/selection-state/nodes.ts
+index f860f2c..c0f85ad 100644
 --- a/packages/vue/src/editor/selection-state/nodes.ts
 +++ b/packages/vue/src/editor/selection-state/nodes.ts
 @@ -1,5 +1,5 @@
@@ -18,9 +22,9 @@
 -import { computed, shallowReactive, shallowRef } from 'vue'
 +import { computed, effectScope, shallowReactive, shallowRef } from 'vue'
  import type { ComputedRef, Ref } from 'vue'
-
+ 
  import type { Editor } from '@open-pencil/core'
-@@ -51,7 +51,12 @@
+@@ -51,7 +51,12 @@ export function createSelectedNodeState(
    function updatePreview(id: string, changes: Partial<SceneNode>) {
      if (!editor.state.selectedIds.has(id)) return
      const selected = byId.value.get(id)
@@ -32,12 +36,12 @@
 +      Object.assign(selected, structuredClone(changes))
 +    }
    }
-
+ 
    const dispose = watchImmediate(
-@@ -74,8 +79,41 @@
+@@ -74,8 +79,41 @@ export function createSelectedNodeState(
    return { nodes, node, dispose }
  }
-
+ 
 +interface SharedSelection {
 +  state: SelectedNodeState
 +  users: number
@@ -79,13 +83,14 @@
 +  tryOnScopeDispose(dispose)
 +  return { ...shared.state, dispose }
  }
+diff --git a/packages/vue/tests/editor/selection-state/nodes.test.ts b/packages/vue/tests/editor/selection-state/nodes.test.ts
+index 9fce895..1e7664b 100644
 --- a/packages/vue/tests/editor/selection-state/nodes.test.ts
 +++ b/packages/vue/tests/editor/selection-state/nodes.test.ts
-@@ -251,7 +251,36 @@
-       fixture.dispose()
+@@ -252,6 +252,35 @@ describe('selected-node preview projections', () => {
      }
    })
-+
+ 
 +  test('shares live projections until the last consumer disposes', () => {
 +    const fixture = setup()
 +    const { editor, first, second } = fixture
@@ -97,7 +102,7 @@
 +      const secondConsumer = secondScope.run(() => useSelectedNodeState(editor))!
 +      expect(firstConsumer.nodes.value).toBe(secondConsumer.nodes.value)
 +      const projected = secondConsumer.nodes.value.find((node) => node.id === second.id)!
-
++
 +      firstScope.stop()
 +      editor.graph.updateNodePositionPreview(second.id, 120, 35)
 +      expect(projected.x).toBe(120)

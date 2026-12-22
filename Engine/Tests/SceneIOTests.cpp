@@ -3563,6 +3563,60 @@ TEST(SceneIO, SaveThenLoad_RoundTripCameraExposure)
     EXPECT_FLOAT_EQ(c2->Iso, 400.0f);
 }
 
+TEST(SceneIO, CameraFisheyeRoundTripAndClamp)
+{
+    const auto scenePath = MakeTempPath("camera_fisheye.scene");
+    ECS::World w1;
+    const ECS::EntityHandle e = w1.CreateEntity();
+    ASSERT_TRUE(e.IsValid());
+    w1.AddComponentImmediate(e, Components::SceneEntityTag{{'f', 'i', 's', 'h', '\0'}});
+    Components::Camera c{};
+    c.FisheyeEnabled = true;
+    c.FisheyeProjection = Components::CameraFisheyeProjection::Stereographic;
+    c.FisheyeStrength = 0.72f;
+    c.FisheyeCircular = true;
+    w1.AddComponentImmediate(e, c);
+    ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
+
+    ECS::World w2;
+    ASSERT_TRUE(Scene::ReadSceneInto(w2, scenePath, Scene::SceneReadOptions{}));
+    const auto e2 = FindByTag(w2, "fish");
+    ASSERT_TRUE(e2.IsValid());
+    const auto* c2 = w2.GetComponent<Components::Camera>(e2);
+    ASSERT_NE(c2, nullptr);
+    EXPECT_TRUE(c2->FisheyeEnabled);
+    EXPECT_EQ(c2->FisheyeProjection, Components::CameraFisheyeProjection::Stereographic);
+    EXPECT_FLOAT_EQ(c2->FisheyeStrength, 0.72f);
+    EXPECT_TRUE(c2->FisheyeCircular);
+
+    const auto clampedPath = MakeTempPath("camera_fisheye_clamp.scene");
+    const std::string clampedText =
+        "[scene name=\"Clamp\" version=1]\n"
+        "[entity id=\"a\"]\n"
+        "SceneEntityTag.tag = a\n"
+        "Camera.fisheyeEnabled = true\n"
+        "Camera.fisheyeProjection = Orthographic\n"
+        "Camera.fisheyeStrength = 5.0\n"
+        "Camera.fisheyeCircular = false\n"
+        "[entity id=\"b\"]\n"
+        "SceneEntityTag.tag = b\n"
+        "Camera.fisheyeEnabled = true\n"
+        "Camera.fisheyeProjection = equisolid\n"
+        "Camera.fisheyeStrength = -2.0\n";
+    ASSERT_TRUE(WriteFile(clampedPath, clampedText));
+    ECS::World w3;
+    ASSERT_TRUE(Scene::ReadSceneInto(w3, clampedPath, Scene::SceneReadOptions{}));
+    const auto* ca = w3.GetComponent<Components::Camera>(FindByTag(w3, "a"));
+    const auto* cb = w3.GetComponent<Components::Camera>(FindByTag(w3, "b"));
+    ASSERT_NE(ca, nullptr);
+    ASSERT_NE(cb, nullptr);
+    EXPECT_EQ(ca->FisheyeProjection, Components::CameraFisheyeProjection::Orthographic);
+    EXPECT_FLOAT_EQ(ca->FisheyeStrength, 1.0f);
+    EXPECT_FALSE(ca->FisheyeCircular);
+    EXPECT_EQ(cb->FisheyeProjection, Components::CameraFisheyeProjection::Equisolid);
+    EXPECT_FLOAT_EQ(cb->FisheyeStrength, 0.0f);
+}
+
 TEST(SceneIO, Load_CameraSensorPresetAlsoSetsSensorHeight)
 {
     const auto scenePath = MakeTempPath("camera_sensor_preset.scene");
@@ -17539,9 +17593,13 @@ TEST(SceneIO, RainSettingsRoundTripAndClamp)
     ASSERT_TRUE(WriteFile(scenePath,
         "[scene name=\"Weather\" version=1]\n"
         "[entity id=\"rain\"]\n"
+        "RainSettingsEffect.rainIntensity = 0.4\n"
+        "RainSettingsEffect.lensRainIntensity = 0.85\n"
         "RainSettingsEffect.waterDropSize = 1.7\n"
         "RainSettingsEffect.fallingRainSizeOffset = -0.3\n"
         "RainSettingsEffect.waterRippleSpeed = 2.5\n"
+        "RainSettingsEffect.surfaceDropSize = 2.5\n"
+        "RainSettingsEffect.surfaceDropSharpness = 0.8\n"
         "WindVolume.rainAmount = 0.25\n"));
     ASSERT_TRUE(Scene::ReadSceneInto(world, scenePath, Scene::SceneReadOptions{}));
     const auto entity = FindByTag(world, "rain");
@@ -17554,26 +17612,41 @@ TEST(SceneIO, RainSettingsRoundTripAndClamp)
     const auto e = FindByTag(loaded, "rain");
     const auto* rain = loaded.GetComponent<Components::RainSettingsEffect>(e);
     ASSERT_NE(rain, nullptr);
+    EXPECT_FLOAT_EQ(rain->RainIntensity, 0.4f);
+    EXPECT_FLOAT_EQ(rain->LensRainIntensity, 0.85f);
     EXPECT_FLOAT_EQ(rain->WaterDropSize, 1.7f);
+    EXPECT_TRUE(rain->LensRainScaleWithCamera);
     EXPECT_FLOAT_EQ(rain->FallingRainSizeOffset, -0.3f);
     EXPECT_FLOAT_EQ(rain->WaterRippleSpeed, 2.5f);
+    EXPECT_FLOAT_EQ(rain->SurfaceDropSize, 2.5f);
+    EXPECT_FLOAT_EQ(rain->SurfaceDropSharpness, 0.8f);
     const auto* wind = loaded.GetComponent<Components::WindVolume>(e);
     ASSERT_NE(wind, nullptr);
     EXPECT_FLOAT_EQ(wind->RainAmount, 0.25f);
     ASSERT_TRUE(WriteFile(scenePath,
         "[scene name=\"Weather\" version=1]\n"
         "[entity id=\"rain\"]\n"
+        "RainSettingsEffect.rainIntensity = -2\n"
+        "RainSettingsEffect.lensRainIntensity = 3.5\n"
         "RainSettingsEffect.waterDropSize = -8\n"
+        "RainSettingsEffect.lensRainScaleWithCamera = false\n"
         "RainSettingsEffect.fallingRainSizeOffset = 8\n"
         "RainSettingsEffect.waterRippleSpeed = 8\n"
+        "RainSettingsEffect.surfaceDropSize = 12\n"
+        "RainSettingsEffect.surfaceDropSharpness = -1\n"
         "WindVolume.rainAmount = -8\n"));
     ASSERT_TRUE(Scene::ReadSceneInto(loaded, scenePath, Scene::SceneReadOptions{}));
     const auto c = FindByTag(loaded, "rain");
     const auto* clamped = loaded.GetComponent<Components::RainSettingsEffect>(c);
     ASSERT_NE(clamped, nullptr);
+    EXPECT_FLOAT_EQ(clamped->RainIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(clamped->LensRainIntensity, 1.0f);
     EXPECT_FLOAT_EQ(clamped->WaterDropSize, 0.25f);
+    EXPECT_FALSE(clamped->LensRainScaleWithCamera);
     EXPECT_FLOAT_EQ(clamped->FallingRainSizeOffset, 1.75f);
     EXPECT_FLOAT_EQ(clamped->WaterRippleSpeed, 4.0f);
+    EXPECT_FLOAT_EQ(clamped->SurfaceDropSize, 6.0f);
+    EXPECT_FLOAT_EQ(clamped->SurfaceDropSharpness, 0.0f);
     ASSERT_NE(loaded.GetComponent<Components::WindVolume>(c), nullptr);
     EXPECT_FLOAT_EQ(loaded.GetComponent<Components::WindVolume>(c)->RainAmount, 0.0f);
 }
@@ -17970,13 +18043,24 @@ TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
         ASSERT_TRUE(res);
         EXPECT_TRUE(res.Degradation.skips.empty());
 
+        const auto sun = FindByTag(stormWorld, "sun");
+        const auto camera = FindByTag(stormWorld, "camera");
         const auto sky = FindByTag(stormWorld, "sky");
         const auto post = FindByTag(stormWorld, "post");
         const auto weather = FindByTag(stormWorld, "weather");
         const auto ddgi = FindByTag(stormWorld, "ddgi");
         const auto terrain = FindByTag(stormWorld, "terrain");
         const auto ocean = FindByTag(stormWorld, "ocean");
-        ASSERT_TRUE(sky.IsValid() && post.IsValid() && weather.IsValid() && ddgi.IsValid() && terrain.IsValid() && ocean.IsValid());
+        ASSERT_TRUE(sun.IsValid() && camera.IsValid() && sky.IsValid() && post.IsValid() && weather.IsValid() && ddgi.IsValid() && terrain.IsValid() && ocean.IsValid());
+
+        const auto* sunLight = stormWorld.GetComponent<Components::Light>(sun);
+        ASSERT_NE(sunLight, nullptr);
+        EXPECT_EQ(sunLight->IntensityUnit, Components::LightUnit::Lux);
+        EXPECT_GE(sunLight->Intensity, 50000.0f);
+
+        const auto* cam = stormWorld.GetComponent<Components::Camera>(camera);
+        ASSERT_NE(cam, nullptr);
+        EXPECT_EQ(cam->ExposureControl, Components::ExposureMode::Auto);
 
         EXPECT_TRUE(stormWorld.GetComponent<Components::VolumetricClouds>(post)->Enabled);
         EXPECT_TRUE(stormWorld.GetComponent<Components::ContrastAdaptiveSharpenEffect>(post)->Enabled);

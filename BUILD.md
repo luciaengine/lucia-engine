@@ -125,7 +125,6 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 | **Microsoft GameInput runtime** | Runtime requirement for gamepads on Windows. Without it the editor and the Player run with gamepads off and log the fix. | `winget install Microsoft.GameInput` |
 | **Vulkan SDK** *(recommended)* | Not needed to compile. Supplies the validation layers Debug builds enable, and `spirv-val`. | [vulkan.lunarg.com](https://vulkan.lunarg.com/) |
 | **Node.js 20 or newer** *(optional)* | Builds the `McpServer` and `GameEngineCli` targets; without it configure omits both, and `node mcp/ge.mjs` and `publish_game.py build` cannot drive the editor. | [nodejs.org](https://nodejs.org/) |
-| **Rust toolchain** | vcpkg builds the sculta port, the polyhedral modeling CLI and its MCP server, during configure; cargo must be on PATH. | [rustup.rs](https://rustup.rs/) |
 | **Python 3.10 or newer** *(optional)* | Runs `Tools/Scripts/publish_game.py` and `build_deck.py`. Without it, `GamePublishingTests` is not registered. | [python.org](https://www.python.org/downloads/) |
 
 ### macOS
@@ -138,7 +137,6 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 | **Dependency build tools** | Used by vcpkg ports on a fresh build. | `brew install pkg-config autoconf autoconf-archive automake libtool` |
 | **.NET 10 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. Not needed with `-DENABLE_SCRIPTING=OFF`. | `brew install --cask dotnet-sdk@10` (the unversioned `dotnet-sdk` cask is the newest major version), or [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/10.0) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. `GameEngineCli` needs the nodejs.org installer: Homebrew's `node` uses a shared libnode, which cannot build a single executable. With both installed, configure with `-DGE_NODE_EXECUTABLE=/usr/local/bin/node`. | [nodejs.org](https://nodejs.org/), or `brew install node` without `GameEngineCli` |
-| **Rust toolchain** | vcpkg builds the sculta port, the polyhedral modeling CLI and its MCP server, during configure; cargo must be on PATH. | [rustup.rs](https://rustup.rs/), or `brew install rust` |
 | **sccache** *(optional)* | Compiler cache for the `macos-arm64-ninja-sccache` preset: a fresh worktree reuses objects other trees compiled. Run `./Tools/Scripts/sccache-worktrees.sh` after `git worktree add`. | `brew install sccache` |
 | **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also used by the macOS editor's Steam Deck export. The `python3` that ships with Xcode is 3.9, which is too old; use Homebrew Python. | `brew install python` |
 
@@ -150,7 +148,6 @@ Homebrew installs into `/opt/homebrew` on Apple Silicon; add `eval "$(/opt/homeb
 xcode-select -p && cmake --version && ninja --version && pkg-config --version && dotnet --list-sdks
 python3 --version
 node --version    # optional
-cargo --version
 ```
 
 ### Linux
@@ -163,7 +160,6 @@ cargo --version
 | **Vulkan driver and tools** | Runtime requirement, plus the validation layers. | `sudo apt install mesa-vulkan-drivers vulkan-tools vulkan-validationlayers` |
 | **.NET 10 SDK** | C# scripting host and managed assemblies. | [Linux installation guide](https://learn.microsoft.com/en-us/dotnet/core/install/linux) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. | your distribution's `nodejs` package, or [nodejs.org](https://nodejs.org/) |
-| **Rust toolchain** | vcpkg builds the sculta port, the polyhedral modeling CLI and its MCP server, during configure; cargo must be on PATH. | your distribution's `cargo` package, or [rustup.rs](https://rustup.rs/) |
 | **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also runs the publishing scripts. | your distribution's `python3` package |
 
 If a port needs another system package, the vcpkg configure error prints the install command. `vcpkg.json` builds the Vulkan loader with X11 and Wayland surface support; GLFW is built for X11, so a Wayland session needs XWayland. For a pure Wayland session, add the `wayland` feature to `glfw3` in `vcpkg.json` and install your distribution's Wayland development packages.
@@ -215,6 +211,8 @@ From a Mac, `./Tools/Scripts/build-steamdeck-docker.sh` produces the same build 
 ## C# gameplay on mobile
 
 Open **Build** in the macOS Editor and select **Android** or **iOS**. Install the .NET 10 SDK for projects with C# gameplay. The first export needs NuGet access to restore the ARM64 NativeAOT runtime. The export can include C++ and C# in the same game. Packaged scripts run as native code, with hot reload available during development in the Editor.
+
+In **Project Settings > Build > Android / iOS > Mobile build**, you can choose the package format (`.apk` or Google Play `.aab` targeting Android API 35; `.app` or distribution `.ipa` on iOS), screen orientation (`Landscape`, `Portrait`, or `Auto`), and build number (`versionCode` / `CFBundleVersion`). For Android release signing, set **Release keystore** and **Keystore alias** in Project Settings and provide passwords through `GE_ANDROID_KEYSTORE_PASS` (and optionally `GE_ANDROID_KEY_PASS`) in the environment. Building `.aab` requires `bundletool` on `PATH` or `GE_BUNDLETOOL_JAR`.
 
 ## Build configurations
 

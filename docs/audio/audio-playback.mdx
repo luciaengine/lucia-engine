@@ -46,9 +46,17 @@ audio->Play3D(explosionClipGuid, /*world*/ 0, explosionTransform.GetPosition(), 
 ::::
 ::::tab[C#]
 
-:::caution[C# binding pending]
-No managed call plays a clip and returns its voice yet; tracked as [OpenEngine issue #25](https://github.com/Game-Crafters-Guild/OpenEngine/issues/25). The native calls are `Audio::AudioSystem::Play2D` and `Play3D`. A script plays a clip through an `AudioEmitter` component instead: the clip starts when the component has a `ClipGuid` and `Loop` or `PlayOnStart` is set, and it stops when the script removes the component or clears `ClipGuid`.
-:::
+```csharp title="Play a looping track and a one-shot in the world"
+using System.Numerics;
+using GameEngine.Scripting;
+
+var music = new AudioPlayOptions { Loop = true };
+AudioVoice track = Audio.Play2D(musicClipGuid, music);
+
+Audio.Play3D(explosionClipGuid, explosionTransform.Position, Vector3.Zero);
+```
+
+You can also drive playback from an `AudioEmitter` component on an entity:
 
 ```csharp title="Play a looping track on an entity"
 var music = new AudioEmitter { ClipGuid = musicClip, Loop = true };
@@ -99,9 +107,45 @@ audio->Resume(track); // continues from where it paused
 ::::
 ::::tab[C#]
 
-:::caution[C# binding pending]
-No managed call sets the pan, pauses or resumes a voice, or reads a voice's state yet; tracked as [OpenEngine issue #25](https://github.com/Game-Crafters-Guild/OpenEngine/issues/25). The native calls are the `Audio::AudioSystem` members above. The `Volume` and `Pitch` of an `AudioEmitter` component reach its playing voice, so a script changes them on the component.
-:::
+```csharp title="GameEngine.Scripting.Bindings"
+public static void SetVoiceVolume(AudioVoice voice, float linearVolume); // negative values clamp to 0
+public static void SetVoicePitch(AudioVoice voice, float pitch);         // rate multiplier; non-positive values are ignored
+public static void SetVoicePan(AudioVoice voice, float pan);             // -1 left to 1 right; 2D voices only
+public static void SetVoiceLowPassCutoffHz(AudioVoice voice, float cutoffHz); // clamped to 150..20000 Hz
+public static float GetVoiceVolume(AudioVoice voice);
+public static float GetVoicePitch(AudioVoice voice);
+public static float GetVoicePan(AudioVoice voice);
+public static float GetVoiceLowPassCutoffHz(AudioVoice voice);
+
+public static void SetVoice3D(AudioVoice voice, WorldPosition position, Vector3 velocity, ushort worldId = 0);
+public static void Pause(AudioVoice voice);
+public static void Resume(AudioVoice voice);
+public static void Stop(AudioVoice voice);
+public static void StopAll();
+public static bool IsAlive(AudioVoice voice);
+public static bool IsPlaying(AudioVoice voice);
+public static bool IsPaused(AudioVoice voice);
+
+public static void SetBusVolume(ushort bus, float linearVolume);
+public static float GetBusVolume(ushort bus);
+public static float GetBusMeterLevel(ushort bus);
+public static void SetReverb(ReverbParameters parameters);
+public static ReverbParameters GetReverb();
+public static uint GetAliveVoiceCount();
+public static float GetOutputLatencyMs();
+```
+
+```csharp title="An engine drone that follows the throttle, and music that pauses during a boost"
+// Each frame:
+Audio.SetVoicePitch(drone, 0.8f + 0.8f * throttle);
+Audio.SetVoiceVolume(drone, 0.4f + 0.6f * throttle);
+
+// When the boost starts and ends:
+Audio.Pause(track);
+Audio.Resume(track);
+```
+
+You can also update `Volume` and `Pitch` directly on an `AudioEmitter` component:
 
 ```csharp title="An engine drone that follows the throttle"
 // Throttle is a component of the game's own.
@@ -151,9 +195,18 @@ audio->Play3D(engineClipGuid, /*world*/ 0, engineTransform.GetPosition(), /*velo
 ::::
 ::::tab[C#]
 
-:::caution[C# binding pending]
-No managed call sets the falloff of a voice yet; tracked as [OpenEngine issue #25](https://github.com/Game-Crafters-Guild/OpenEngine/issues/25). The native types and calls are above. The `Attenuation`, `MinDistance`, `MaxDistance`, and `Rolloff` of an `AudioEmitter` component reach its playing voice, so a script changes them on the component.
-:::
+```csharp title="Full volume within 50 units when starting a 3D voice"
+var opts = new AudioPlayOptions
+{
+    Attenuation = AudioAttenuation.Inverse,
+    MinDistance = 50.0f,
+    MaxDistance = 10000.0f,
+    Rolloff = 1.0f,
+};
+Audio.Play3D(engineClipGuid, engineTransform.Position, Vector3.Zero, opts);
+```
+
+To change distance falloff on an already playing voice from C#, edit the `AudioEmitter` component fields (`Attenuation`, `MinDistance`, `MaxDistance`, and `Rolloff`). Native code can also call `AudioSystem::SetFalloff`.
 
 ```csharp title="Full volume within 50 units of the emitter"
 AudioEmitter emitter = ComponentType<AudioEmitter>.Get(in world, entity);

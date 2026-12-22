@@ -91,7 +91,9 @@ bool PointInTriangle2D(const Vector2& p, const Vector2& a, const Vector2& b, con
     const float32 c1 = Cross2D(a, b, p);
     const float32 c2 = Cross2D(b, c, p);
     const float32 c3 = Cross2D(c, a, p);
-    return c1 >= -1.0e-6f && c2 >= -1.0e-6f && c3 >= -1.0e-6f;
+    const bool allPos = c1 >= -1.0e-6f && c2 >= -1.0e-6f && c3 >= -1.0e-6f;
+    const bool allNeg = c1 <= 1.0e-6f && c2 <= 1.0e-6f && c3 <= 1.0e-6f;
+    return allPos || allNeg;
 }
 
 bool SegmentsIntersect2D(const Vector2& p1, const Vector2& p2, const Vector2& q1, const Vector2& q2)
@@ -550,62 +552,91 @@ Mesh WeldVertices(const Mesh& mesh, float32 positionEpsilon, bool ignoreAttribut
                   return a.index < b.index;
               });
 
+    struct CellCoord
+    {
+        int64_t x = 0;
+        int64_t y = 0;
+        int64_t z = 0;
+        bool operator<(const CellCoord& o) const
+        {
+            if (x != o.x) return x < o.x;
+            if (y != o.y) return y < o.y;
+            return z < o.z;
+        }
+    };
+
+    std::vector<CellCoord> uniqueCells;
+    uniqueCells.reserve(sortedVerts.size());
     std::vector<uint32> vertToCell(mesh.Vertices.size());
-    uint32 cellCount = 0;
     for (size_t idx = 0; idx < sortedVerts.size(); ++idx)
     {
-        if (idx > 0)
-        {
-            const QuantizedCellVertex& prev = sortedVerts[idx - 1];
-            const QuantizedCellVertex& cur = sortedVerts[idx];
-            if (prev.x != cur.x || prev.y != cur.y || prev.z != cur.z)
-                ++cellCount;
-        }
-        vertToCell[sortedVerts[idx].index] = cellCount;
+        const QuantizedCellVertex& cur = sortedVerts[idx];
+        const CellCoord coord{cur.x, cur.y, cur.z};
+        if (uniqueCells.empty() || uniqueCells.back() < coord)
+            uniqueCells.push_back(coord);
+        vertToCell[cur.index] = static_cast<uint32>(uniqueCells.size() - 1u);
     }
-    ++cellCount;
 
-    std::vector<std::vector<uint32>> buckets(cellCount);
+    std::vector<std::vector<uint32>> buckets(uniqueCells.size());
     std::vector<uint32> remap(mesh.Vertices.size());
 
     for (size_t i = 0; i < mesh.Vertices.size(); ++i)
     {
         const Vertex& v = mesh.Vertices[i];
+        const CellCoord home = uniqueCells[vertToCell[i]];
         uint32 found = UINT32_MAX;
-        auto& list = buckets[vertToCell[i]];
-        for (uint32 candidate : list)
+        for (int64_t dz = -1; dz <= 1 && found == UINT32_MAX; ++dz)
         {
-            const Vertex& c = out.Vertices[candidate];
-            const float32 dx = v.Position[0] - c.Position[0];
-            const float32 dy = v.Position[1] - c.Position[1];
-            const float32 dz = v.Position[2] - c.Position[2];
-            if (dx * dx + dy * dy + dz * dz > epsSq)
-                continue;
-            if (!ignoreAttributes)
+            for (int64_t dy = -1; dy <= 1 && found == UINT32_MAX; ++dy)
             {
-                const float32 ndot = Vector3::Dot(VertexNorm(v), VertexNorm(c));
-                const float32 du = v.TexCoords[0] - c.TexCoords[0];
-                const float32 dv = v.TexCoords[1] - c.TexCoords[1];
-                if (ndot < 0.99f || (du * du + dv * dv) > 1.0e-6f)
-                    continue;
+                for (int64_t dx = -1; dx <= 1 && found == UINT32_MAX; ++dx)
+                {
+                    const CellCoord probe{home.x + dx, home.y + dy, home.z + dz};
+                    const auto it = std::lower_bound(uniqueCells.begin(), uniqueCells.end(), probe);
+                    if (it == uniqueCells.end() || probe < *it)
+                        continue;
+                    const size_t cellIdx = static_cast<size_t>(it - uniqueCells.begin());
+                    for (uint32 candidate : buckets[cellIdx])
+                    {
+                        const Vertex& c = out.Vertices[candidate];
+                        const float32 dpx = v.Position[0] - c.Position[0];
+                        const float32 dpy = v.Position[1] - c.Position[1];
+                        const float32 dpz = v.Position[2] - c.Position[2];
+                        if (dpx * dpx + dpy * dpy + dpz * dpz > epsSq)
+                            continue;
+                        if (!ignoreAttributes)
+                        {
+                            const float32 ndot = Vector3::Dot(VertexNorm(v), VertexNorm(c));
+                            const float32 du = v.TexCoords[0] - c.TexCoords[0];
+                            const float32 dv = v.TexCoords[1] - c.TexCoords[1];
+                            if (ndot < 0.99f || (du * du + dv * dv) > 1.0e-6f)
+                                continue;
+                        }
+                        found = candidate;
+                        break;
+                    }
+                }
             }
-            found = candidate;
-            break;
         }
         if (found == UINT32_MAX)
         {
             found = static_cast<uint32>(out.Vertices.size());
             out.Vertices.push_back(v);
-            list.push_back(found);
+            buckets[vertToCell[i]].push_back(found);
         }
         remap[i] = found;
     }
 
     for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3)
     {
-        const uint32 a = remap[mesh.Indices[i]];
-        const uint32 b = remap[mesh.Indices[i + 1]];
-        const uint32 c = remap[mesh.Indices[i + 2]];
+        const uint32 i0 = mesh.Indices[i];
+        const uint32 i1 = mesh.Indices[i + 1];
+        const uint32 i2 = mesh.Indices[i + 2];
+        if (i0 >= remap.size() || i1 >= remap.size() || i2 >= remap.size())
+            continue;
+        const uint32 a = remap[i0];
+        const uint32 b = remap[i1];
+        const uint32 c = remap[i2];
         if (a != b && b != c && a != c)
         {
             out.Indices.push_back(a);
@@ -1374,9 +1405,14 @@ MeshDistanceFieldGrid BakeMeshDistanceField(const Mesh& mesh, uint32 resolution,
 
                 for (size_t t = 0; t + 2 < mesh.Indices.size(); t += 3)
                 {
-                    const Vector3& a = VertexPos(mesh.Vertices[mesh.Indices[t]]);
-                    const Vector3& b = VertexPos(mesh.Vertices[mesh.Indices[t + 1]]);
-                    const Vector3& c = VertexPos(mesh.Vertices[mesh.Indices[t + 2]]);
+                    const uint32 i0 = mesh.Indices[t];
+                    const uint32 i1 = mesh.Indices[t + 1];
+                    const uint32 i2 = mesh.Indices[t + 2];
+                    if (i0 >= mesh.Vertices.size() || i1 >= mesh.Vertices.size() || i2 >= mesh.Vertices.size())
+                        continue;
+                    const Vector3& a = VertexPos(mesh.Vertices[i0]);
+                    const Vector3& b = VertexPos(mesh.Vertices[i1]);
+                    const Vector3& c = VertexPos(mesh.Vertices[i2]);
                     minDistSq = std::min(minDistSq, PointTriangleDistSq(p, a, b, c));
                     for (int d = 0; d < 3; ++d)
                     {

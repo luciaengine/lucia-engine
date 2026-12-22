@@ -119,6 +119,9 @@ public:
     virtual bool RayCast(const RayCastQuery& query, RayCastResult& outResult) const = 0;
     virtual bool RayCastAll(const RayCastQuery& query, std::vector<RayCastResult>& outResults, uint32 maxResults) const = 0;
     virtual bool BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults) const = 0;
+    virtual bool SphereOverlap(const SphereOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults) const = 0;
+    virtual bool SphereCast(const SphereCastQuery& query, RayCastResult& outResult) const = 0;
+    virtual bool CapsuleCast(const CapsuleCastQuery& query, RayCastResult& outResult) const = 0;
 
     // Constraints
     virtual ConstraintHandle CreateConstraint(const ConstraintDefinition& definition) { (void)definition; return {}; }

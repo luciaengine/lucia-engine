@@ -219,6 +219,7 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "fog_glow_prefilter": {"vs": "fullscreen_noinput.vert", "fs": "fog_glow_prefilter.frag"},
     "hdr_color_fx": {"vs": "fullscreen_noinput.vert", "fs": "hdr_color_fx.frag"},
     "heat_distortion": {"vs": "fullscreen_noinput.vert", "fs": "heat_distortion.frag"},
+    "lens_distortion": {"vs": "fullscreen_noinput.vert", "fs": "lens_distortion.frag"},
     "post_fx_ldr_stack": {"vs": "fullscreen_noinput.vert", "fs": "post_fx_ldr_stack.frag"},
     "vhs": {"vs": "fullscreen_noinput.vert", "fs": "vhs.frag"},
     "vhs_chroma_bands": {"vs": "fullscreen_noinput.vert", "fs": "vhs_chroma_bands.frag"},

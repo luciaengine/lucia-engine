@@ -17,6 +17,7 @@ struct PreviewRig
     std::vector<size_t> MeshSkins;
     std::vector<std::pair<glm::vec3, glm::vec3>> Bones;
     std::vector<size_t> BoneNodes;
+    std::vector<glm::mat4> World;
 
     static glm::mat4 Local(const nlohmann::json& node, size_t i, const StarterSettings* settings, float phase)
     {
@@ -88,6 +89,7 @@ struct PreviewRig
                     if (child.is_number_integer() && child.get<size_t>() < count && parents[child.get<size_t>()] == i)
                         order.push_back(child.get<size_t>());
         }
+        World = world;
         // The GLB loader mirrors X on vertices. These transforms come from
         // raw glTF, so express their inputs and outputs in the same frame.
         glm::mat4 mirror(1);

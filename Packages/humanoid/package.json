@@ -5,6 +5,7 @@
   "version": "0.1.0",
   "description": "Create a rigged character or customize a GLB locally. Adjust shape keys and materials, then use the character in a scene.",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/screenshot.jpg",
   "assets": "Assets/",
   "modules": [
     { "name": "HumanoidHair", "kind": "Runtime", "lang": "Cpp", "root": "Native/", "prebuilt": "Binaries/Runtime/" },

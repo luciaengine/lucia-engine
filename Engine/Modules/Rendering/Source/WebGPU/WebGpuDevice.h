@@ -279,6 +279,9 @@ class WebGpuDevice : public IDevice
     TextureHandle GetSwapchainImage(uint32_t index) const override;
     TextureHandle GetCurrentSwapchainImageHandle() override;
     TextureFormat GetSwapchainTextureFormat() const override;
+    HdrOutputState GetHdrOutputState() const override;
+    bool SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata = nullptr,
+                          HdrSwapchainBitDepth bitDepth = HdrSwapchainBitDepth::Bit10) override;
 
     // GPU timestamp queries; null when the adapter has no timestamp queries.
     IQueryPool* GetQueryPool() override { return m_QueryPool.get(); }
@@ -298,6 +301,7 @@ class WebGpuDevice : public IDevice
     size_t DebugGetBufferBytes() const override;
     size_t DebugGetTextureBytes() const override;
     void DebugEnumerateResources(const std::function<void(const DebugResourceInfo&)>& fn) const override;
+    bool DebugDescribeTexture(TextureHandle texture, DebugResourceInfo& out) const override;
     bool IsTextureHandleLive(TextureHandle texture) const override;
     bool IsPipelineAlive(PipelineHandle pipeline) const override;
     bool IsTextureFormatSupported(TextureFormat format, uint32_t usageFlags) const override;

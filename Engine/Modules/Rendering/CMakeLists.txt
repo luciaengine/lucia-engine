@@ -873,6 +873,36 @@ if(GLSLC_EXECUTABLE)
         endif()
     endforeach()
 
+    set(_PT_RDNN_SRC "")
+    foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+        if(EXISTS "${_shader_dir}/path_trace_rdnn.comp")
+            set(_PT_RDNN_SRC "${_shader_dir}/path_trace_rdnn.comp")
+            break()
+        endif()
+    endforeach()
+    if(_PT_RDNN_SRC)
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_rdnn_coopmat.comp.spv
+            SOURCE ${_PT_RDNN_SRC}
+            DEFINES -DGE_USE_COOP_MATRIX
+            COMMENT "Compiling cooperative-matrix RayDenoiser shader (vulkan1.3)")
+    endif()
+
+    set(_NEURAL_LOOK_SRC "")
+    foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+        if(EXISTS "${_shader_dir}/neural_look.comp")
+            set(_NEURAL_LOOK_SRC "${_shader_dir}/neural_look.comp")
+            break()
+        endif()
+    endforeach()
+    if(_NEURAL_LOOK_SRC)
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/neural_look_coopmat.comp.spv
+            SOURCE ${_NEURAL_LOOK_SRC}
+            DEFINES -DGE_USE_COOP_MATRIX
+            COMMENT "Compiling cooperative-matrix NeuralLook shader (vulkan1.3)")
+    endif()
+
     if(EXISTS "${GE_AMBIENT_OCCLUSION_SHADER_DIR}/rtao_trace.comp")
         ge_compile_shader(VULKAN13
             OUTPUT ${SHADER_OUTPUT_DIR}/rtao_trace.comp.spv
@@ -966,9 +996,14 @@ set_property(GLOBAL PROPERTY GE_SHADER_SPV_OUTPUTS "${GE_ALL_SHADER_SPV_OUTPUTS}
 set(RENDERING_CORE_SOURCES
 	    # Core interfaces
 	    Source/Core/Device.cpp
+	    Source/DebugDrawScriptApi.cpp
+	    Source/DebugDrawService.cpp
 	    Source/Core/DescriptorSetCache.cpp
 	    Source/Core/DrawProducerRegistry.cpp
 	    Source/Core/RendererProfile.cpp
+	    Source/Core/RenderOptionMatrix.cpp
+	    Source/Core/BodyShadeGrid.cpp
+	    Source/Core/EulerianFlowSolver.cpp
 	    Source/Core/CommandList.cpp
 	    # The compat-profile flag the resolved RendererProfile sets. Core rather
 	    # than part of the Materials block below: ShaderVariantKey reads it in
@@ -1848,6 +1883,11 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(reactive_mask_generate reactive_mask_generate.comp)
     _ge_add_shaderpkg_compute(visbuffer_decal visbuffer_decal.comp)
     _ge_add_shaderpkg_compute(hair_simulate hair_simulate.comp)
+    _ge_add_shaderpkg_compute(body_shade_eval body_shade_eval.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_advect eulerian_flow_advect.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_divergence eulerian_flow_divergence.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_pressure eulerian_flow_pressure.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_project eulerian_flow_project.comp)
     _ge_add_shaderpkg_compute(hair_shade hair_shade.comp)
     _ge_add_shaderpkg_compute(hair_opacity hair_opacity.comp)
     _ge_add_shaderpkg_compute(froxel_inject_lights froxel_inject_lights.comp)
@@ -1887,7 +1927,11 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(cas fullscreen_noinput.vert cas.frag)
     _ge_add_shaderpkg_graphics(fast_blur_dof fullscreen_noinput.vert fast_blur_dof.frag)
     _ge_add_shaderpkg_graphics(heat_distortion fullscreen_noinput.vert heat_distortion.frag)
+    _ge_add_shaderpkg_graphics(lens_distortion fullscreen_noinput.vert lens_distortion.frag)
     _ge_add_shaderpkg_graphics(camera_rain fullscreen_noinput.vert camera_rain.frag)
+    _ge_add_shaderpkg_graphics(camera_rain_field camera_rain_field.vert camera_rain_field.frag)
+    _ge_add_shaderpkg_graphics(camera_rain_wipe fullscreen_noinput.vert camera_rain_wipe.frag)
+    _ge_add_shaderpkg_graphics(camera_rain_composite fullscreen_noinput.vert camera_rain_composite.frag)
     _ge_add_shaderpkg_graphics(rain_streaks rain_streaks.vert rain_streaks.frag)
     _ge_add_shaderpkg_graphics(weather_particles weather_particles.vert weather_particles.frag)
     _ge_add_shaderpkg_graphics(lightning_bolt lightning_bolt.vert lightning_bolt.frag)
@@ -2047,6 +2091,10 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_wf_resolve path_trace_wf_resolve.comp)
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn path_trace_rdnn.comp)
+    _ge_add_shaderpkg_compute(path_trace_rdnn_coopmat path_trace_rdnn_coopmat.comp)
+    _ge_add_shaderpkg_compute(neural_look_context neural_look_context.comp)
+    _ge_add_shaderpkg_compute(neural_look neural_look.comp)
+    _ge_add_shaderpkg_compute(neural_look_coopmat neural_look_coopmat.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
     _ge_add_shaderpkg_compute(pt_deform_positions pt_deform_positions.comp)
@@ -3394,6 +3442,36 @@ if(GTest_FOUND)
             FOLDER "Rendering/Tests"
         )
         add_test(NAME ShaderCapabilityDetectorTests COMMAND $<TARGET_FILE:ShaderCapabilityDetectorTests>)
+
+        add_executable(BodyShadeGridTests Tests/BodyShadeGridTests.cpp)
+        target_link_libraries(BodyShadeGridTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        rendering_test_shader_paths(BodyShadeGridTests)
+        set_target_properties(BodyShadeGridTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME BodyShadeGridTests COMMAND $<TARGET_FILE:BodyShadeGridTests>)
+
+        add_executable(RenderOptionMatrixTests Tests/RenderOptionMatrixTests.cpp)
+        target_link_libraries(RenderOptionMatrixTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        rendering_test_shader_paths(RenderOptionMatrixTests)
+        set_target_properties(RenderOptionMatrixTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME RenderOptionMatrixTests COMMAND $<TARGET_FILE:RenderOptionMatrixTests>)
+
+        add_executable(EulerianFlowSolverTests Tests/EulerianFlowSolverTests.cpp)
+        target_link_libraries(EulerianFlowSolverTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        rendering_test_shader_paths(EulerianFlowSolverTests)
+        set_target_properties(EulerianFlowSolverTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME EulerianFlowSolverTests COMMAND $<TARGET_FILE:EulerianFlowSolverTests>)
 
     # Push constants unit tests
     add_executable(RenderingPushConstantsTests Tests/PushConstantsTests.cpp)

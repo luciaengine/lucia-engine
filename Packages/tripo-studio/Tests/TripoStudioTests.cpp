@@ -1,17 +1,22 @@
 #include "Connection/McpHttpSession.h"
 #include "Connection/TripoConnection.h"
 #include "Connection/TripoOAuth.h"
+#include "Import/TripoImageUpload.h"
 #include "Import/TripoModelImport.h"
 #include "TripoToolRequests.h"
+#include "Workflow/TripoCanvasModelProvider.h"
 
 #include "DebugServer/DebugServerReply.h"
 #include "Platform/HttpClient.h"
 #include "LoopbackServer.h"
 
+#include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -95,6 +100,13 @@ public:
     std::string NegotiatedProtocolVersion = "2025-06-18";
     bool RejectInitializeProtocolHeader = false;
     std::vector<std::string> ProtectedResourceScopes = {"mcp"};
+    bool AdvertiseWorkflowTools = false;
+    bool UseUnsafeUploadUrl = false;
+    int TaskPollsBeforeSuccess = 1;
+    std::string LastUploadedBody;
+    std::string LastUploadedHead;
+    std::vector<std::string> CalledTools;
+    std::unordered_map<std::string, nlohmann::json> LastArgumentsByTool;
 
 private:
     void Respond(LoopbackServer& server, SocketHandle client)
@@ -105,6 +117,13 @@ private:
             m_Requests.push_back(request);
         }
         const std::string origin = server.Url("");
+        if (request.Path == "/upload/ref-1" && request.Method == "PUT")
+        {
+            std::lock_guard lock(m_Mutex);
+            LastUploadedHead = request.Head;
+            LastUploadedBody = request.Body;
+            return Reply(client, 200, "application/json", "{}");
+        }
         if (request.Path == "/.well-known/oauth-protected-resource/mcp")
             return Reply(client, 200, "application/json",
                          nlohmann::json{{"resource", origin + "/mcp"},
@@ -183,18 +202,74 @@ private:
             return Reply(client, 202, "application/json", "");
         if (method == "tools/list")
         {
+            nlohmann::json tools = {
+                {{"name", "tripo_get_model_task"},
+                 {"description", "Read a task"},
+                 {"inputSchema", {{"type", "object"}, {"properties", {{"task_id", {{"type", "string"}}}}}}},
+                 {"annotations", {{"readOnlyHint", true}}}},
+                {{"name", "tripo_text_to_model"},
+                 {"description", "Generate"},
+                 {"inputSchema", {{"type", "object"}, {"properties", {{"prompt", {{"type", "string"}}}}}}}}};
+            if (AdvertiseWorkflowTools)
+            {
+                tools.push_back({{"name", "tripo_create_image_upload_grant"},
+                                 {"description", "Create upload URL"},
+                                 {"inputSchema", {{"type", "object"},
+                                                  {"additionalProperties", false},
+                                                  {"properties", {{"content_type", {{"type", "string"}}},
+                                                                  {"size_bytes", {{"type", "integer"}}}}}}}});
+                tools.push_back({{"name", "tripo_upload_image"},
+                                 {"description", "ChatGPT upload variant"},
+                                 {"inputSchema", {{"type", "object"}, {"properties", nlohmann::json::object()}}}});
+                tools.push_back({{"name", "tripo_image_to_model"},
+                                 {"description", "Image to 3D"},
+                                 {"inputSchema", {{"type", "object"},
+                                                  {"additionalProperties", false},
+                                                  {"properties", {{"idempotency_key", {{"type", "string"}}},
+                                                                  {"family", {{"type", "string"}}},
+                                                                  {"model_version", {{"type", "string"}}},
+                                                                  {"texture", {{"type", "boolean"}}},
+                                                                  {"pbr", {{"type", "boolean"}}},
+                                                                  {"face_limit", {{"type", "integer"}}},
+                                                                  {"image_key", {{"type", "string"}}}}}}}});
+                tools.push_back({{"name", "tripo_smart_low_poly_model"},
+                                 {"description", "Low poly"},
+                                 {"inputSchema", {{"type", "object"},
+                                                  {"additionalProperties", false},
+                                                  {"properties", {{"idempotency_key", {{"type", "string"}}},
+                                                                  {"source_model_id", {{"type", "string"}}},
+                                                                  {"quad", {{"type", "boolean"}}},
+                                                                  {"do_bake", {{"type", "boolean"}}}}}}}});
+                tools.push_back({{"name", "tripo_rig_model"},
+                                 {"description", "Auto rig"},
+                                 {"inputSchema", {{"type", "object"},
+                                                  {"additionalProperties", false},
+                                                  {"properties", {{"idempotency_key", {{"type", "string"}}},
+                                                                  {"source_model_id", {{"type", "string"}}},
+                                                                  {"topology", {{"type", "string"}}}}}}}});
+                tools.push_back({{"name", "tripo_retarget_model"},
+                                 {"description", "Retarget motion"},
+                                 {"inputSchema", {{"type", "object"},
+                                                  {"additionalProperties", false},
+                                                  {"properties", {{"idempotency_key", {{"type", "string"}}},
+                                                                  {"source_model_id", {{"type", "string"}}},
+                                                                  {"motion_source", {{"type", "string"}}},
+                                                                  {"motion_id", {{"type", "string"}}}}}}}});
+                tools.push_back({{"name", "tripo_export_model"},
+                                 {"description", "Export"},
+                                 {"inputSchema", {{"type", "object"},
+                                                  {"additionalProperties", false},
+                                                  {"properties", {{"idempotency_key", {{"type", "string"}}},
+                                                                  {"source_model_id", {{"type", "string"}}},
+                                                                  {"format", {{"type", "string"}}},
+                                                                  {"name", {{"type", "string"}}},
+                                                                  {"texture_packaging", {{"type", "string"}}},
+                                                                  {"animations", {{"type", "array"}}}}}}}});
+            }
             const nlohmann::json answer = {
                 {"jsonrpc", "2.0"},
                 {"id", message["id"]},
-                {"result",
-                 {{"tools",
-                   {{{"name", "tripo_get_model_task"},
-                     {"description", "Read a task"},
-                     {"inputSchema", {{"type", "object"}}},
-                     {"annotations", {{"readOnlyHint", true}}}},
-                    {{"name", "tripo_text_to_model"},
-                     {"description", "Generate"},
-                     {"inputSchema", {{"type", "object"}}}}}}}}};
+                {"result", {{"tools", std::move(tools)}}}};
             // Tripo may answer as an event stream; the answer follows an unrelated notification.
             return Reply(client, 200, "text/event-stream",
                          "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n"
@@ -203,15 +278,55 @@ private:
         if (method == "tools/call")
         {
             const std::string name = message["params"].value("name", std::string());
+            const nlohmann::json args = message["params"].value("arguments", nlohmann::json::object());
+            CalledTools.push_back(name);
+            LastArgumentsByTool[name] = args;
             nlohmann::json content = {{"task_id", "task-1"}};
+            bool isError = false;
             if (name == "tripo_get_model_asset")
                 content = {{"model", {{"model_url", ModelUrl}}}};
+            else if (name == "tripo_get_model_export")
+                content = {{"export", {{"download_url", ModelUrl}}}};
+            else if (name == "tripo_create_image_upload_grant")
+            {
+                if (args.contains("filename") || args.contains("file_name"))
+                {
+                    content = {{"error", "filename is forbidden"}};
+                    isError = true;
+                }
+                else
+                {
+                    content = {{"upload_grant",
+                                {{"upload_url", UseUnsafeUploadUrl ? "http://evil.example/upload/ref-1" : m_Server.Url("/upload/ref-1")},
+                                 {"object_key", "obj-image-42"},
+                                 {"required_headers", {{"X-Upload-Sig", "sig-1"}, {"Content-Type", "image/png"}}}}}};
+                }
+            }
+            else if (name == "tripo_get_model_task")
+            {
+                const std::string taskId = args.value("task_id", std::string());
+                const int poll = ++m_TaskPolls;
+                if (poll < TaskPollsBeforeSuccess)
+                    content = {{"status", "submit"}, {"progress", 45}};
+                else if (taskId == "task-export")
+                    content = {{"status", "success"}, {"export_id", "exp-7"}};
+                else
+                    content = {{"status", "success"}, {"model_ids", {"model-" + taskId}}};
+            }
+            else if (name == "tripo_smart_low_poly_model")
+                content = {{"task_id", "task-lowpoly"}};
+            else if (name == "tripo_rig_model")
+                content = {{"task_id", "task-rig"}};
+            else if (name == "tripo_retarget_model")
+                content = {{"task_id", "task-anim"}};
+            else if (name == "tripo_export_model")
+                content = {{"task_id", "task-export"}};
             return Reply(client, 200, "application/json",
                          nlohmann::json{{"jsonrpc", "2.0"},
                                         {"id", message["id"]},
                                         {"result",
                                          {{"content", {{{"type", "text"}, {"text", content.dump()}}}},
-                                          {"isError", false}}}}
+                                          {"isError", isError}}}}
                              .dump());
         }
         Reply(client, 200, "application/json",
@@ -223,6 +338,7 @@ private:
     std::string m_AcceptedToken = "none";
     int m_IssuedTokens = 0;
     int m_Sessions = 0;
+    int m_TaskPolls = 0;
     bool m_SessionEnded = false;
     LoopbackServer m_Server;
 };
@@ -603,5 +719,236 @@ TEST(TripoStudioOAuth, DiscoverDoesNotDuplicateOfflineAccessScope)
     ASSERT_NE(first, std::string::npos) << endpoints.Value.Scope;
     EXPECT_EQ(endpoints.Value.Scope.find("offline_access", first + 1), std::string::npos)
         << "offline_access duplicated in scope: " << endpoints.Value.Scope;
+}
+
+TEST(TripoStudioMcp, NonStringErrorJsonFieldsDoNotThrow)
+{
+    LoopbackServer errorServer([](LoopbackServer&, SocketHandle client) {
+        Reply(client, 400, "application/json",
+              R"({"error":{"message":null},"message":123,"detail":["bad"]})");
+    });
+    McpHttpSession session(errorServer.Url("/mcp"));
+    const McpAnswer err = session.Request("tools/list", nlohmann::json::object(), "tok", nullptr);
+    EXPECT_FALSE(err.Ok());
+    EXPECT_NE(err.Error.find("HTTP 400"), std::string::npos) << err.Error;
+}
+
+TEST(TripoStudioUpload, UploadsValidatedImageWithoutSendingBearerToken)
+{
+    FakeTripo tripo;
+    tripo.AdvertiseWorkflowTools = true;
+    FakeSystem system;
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+    connection.SignIn();
+
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "TripoStudioUploadTest";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path imagePath = dir / "heroine.png";
+    const std::string pngBytes("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDRtest", 20);
+    {
+        std::ofstream out(imagePath, std::ios::binary);
+        out.write(pngBytes.data(), static_cast<std::streamsize>(pngBytes.size()));
+    }
+
+    const nlohmann::json listed = TripoToolRequests::ListTools(connection);
+    ASSERT_FALSE(Editor::IsRefusal(listed));
+    std::atomic<bool> cancel{false};
+    const ImageUploadResult uploaded = TripoImageUpload::Run(connection, imagePath, listed["tools"], cancel);
+    EXPECT_TRUE(uploaded.Error.empty()) << uploaded.Error;
+    EXPECT_EQ(uploaded.ReferenceKey, "object_key");
+    EXPECT_EQ(uploaded.ReferenceValue, "obj-image-42");
+    EXPECT_NE(std::find(tripo.CalledTools.begin(), tripo.CalledTools.end(), "tripo_create_image_upload_grant"),
+              tripo.CalledTools.end());
+    EXPECT_FALSE(tripo.LastArgumentsByTool["tripo_create_image_upload_grant"].contains("filename"));
+    EXPECT_EQ(tripo.LastUploadedBody, pngBytes);
+    EXPECT_EQ(tripo.LastUploadedHead.find("Authorization:"), std::string::npos)
+        << "OAuth bearer token must never travel to signed upload URL:\n"
+        << tripo.LastUploadedHead;
+    EXPECT_NE(tripo.LastUploadedHead.find("X-Upload-Sig: sig-1"), std::string::npos);
+
+    tripo.UseUnsafeUploadUrl = true;
+    const ImageUploadResult refused = TripoImageUpload::Run(connection, imagePath, listed["tools"], cancel);
+    EXPECT_NE(refused.Error.find("non-HTTPS"), std::string::npos) << refused.Error;
+    std::filesystem::remove_all(dir);
+}
+
+TEST(TripoStudioUpload, IsAllowedUploadUrlEnforcesHttpsOutsideLoopbackTests)
+{
+    EXPECT_TRUE(TripoImageUpload::IsAllowedUploadUrl("https://uploads.tripo3d.ai/put?sig=1", "https://msapi.tripo3d.ai/mcp"));
+    EXPECT_FALSE(TripoImageUpload::IsAllowedUploadUrl("http://uploads.tripo3d.ai/put", "https://msapi.tripo3d.ai/mcp"));
+    EXPECT_FALSE(TripoImageUpload::IsAllowedUploadUrl("http://127.0.0.1:9000/put", "https://msapi.tripo3d.ai/mcp"));
+    EXPECT_TRUE(TripoImageUpload::IsAllowedUploadUrl("http://127.0.0.1:9000/put", "http://127.0.0.1:9001/mcp"));
+}
+
+TEST(TripoStudioWorkflow, ProviderRunsImageToModelLowPolyRigAndExportPipeline)
+{
+    FakeTripo tripo;
+    tripo.AdvertiseWorkflowTools = true;
+    tripo.TaskPollsBeforeSuccess = 2;
+    tripo.ModelUrl = "http://127.0.0.1:1/heroine.fbx";
+    FakeSystem system;
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+    connection.SignIn();
+
+    const std::filesystem::path project = std::filesystem::temp_directory_path() / "TripoStudioWorkflowTest";
+    std::filesystem::remove_all(project);
+    std::filesystem::create_directories(project / "Assets");
+    const std::filesystem::path imagePath = project / "Assets/heroine.png";
+    const std::string pngBytes("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDRtest", 20);
+    {
+        std::ofstream out(imagePath, std::ios::binary);
+        out.write(pngBytes.data(), static_cast<std::streamsize>(pngBytes.size()));
+    }
+
+    TripoCanvasModelProvider provider(connection);
+    std::atomic<bool> cancel{false};
+    Editor::ModelGenerationRequest request;
+    request.Prompt = "AAA fantasy heroine";
+    request.ReferenceImage = imagePath;
+    request.ProjectRoot = project;
+    request.AssetRoot = project / "Assets";
+    request.OutputName = "Heroine";
+    request.Topology = "Low-Poly";
+    request.Rigging = "Auto-Rig";
+    request.Animation = "Walk";
+    request.Format = "FBX";
+
+    auto started = provider.StartGeneration(request, cancel);
+    ASSERT_TRUE(started.Error.empty()) << started.Error;
+    EXPECT_EQ(started.Pending.TaskId, "task-1");
+    EXPECT_EQ(started.Pending.Stage, "Generate");
+
+    // First poll returns running with progress.
+    auto running = provider.PollGeneration(started.Pending, project, project / "Assets", cancel);
+    ASSERT_TRUE(running.Error.empty()) << running.Error;
+    EXPECT_NE(running.Pending.StatusDetail.find("45%"), std::string::npos) << running.Pending.StatusDetail;
+
+    // Second poll succeeds and advances to LowPoly.
+    auto lowPoly = provider.PollGeneration(running.Pending, project, project / "Assets", cancel);
+    ASSERT_TRUE(lowPoly.Error.empty()) << lowPoly.Error;
+    EXPECT_EQ(lowPoly.Pending.Stage, "LowPoly");
+    EXPECT_EQ(lowPoly.Pending.TaskId, "task-lowpoly");
+
+    // Next poll succeeds LowPoly and advances to Rig.
+    auto rig = provider.PollGeneration(lowPoly.Pending, project, project / "Assets", cancel);
+    ASSERT_TRUE(rig.Error.empty()) << rig.Error;
+    EXPECT_EQ(rig.Pending.Stage, "Rig");
+    EXPECT_EQ(rig.Pending.TaskId, "task-rig");
+
+    // Next poll succeeds Rig and advances to Animate.
+    auto anim = provider.PollGeneration(rig.Pending, project, project / "Assets", cancel);
+    ASSERT_TRUE(anim.Error.empty()) << anim.Error;
+    EXPECT_EQ(anim.Pending.Stage, "Animate");
+    EXPECT_EQ(anim.Pending.TaskId, "task-anim");
+
+    // Next poll succeeds Animate and advances to Export.
+    auto exported = provider.PollGeneration(anim.Pending, project, project / "Assets", cancel);
+    ASSERT_TRUE(exported.Error.empty()) << exported.Error;
+    EXPECT_EQ(exported.Pending.Stage, "Export");
+    EXPECT_EQ(exported.Pending.TaskId, "task-export");
+
+    // Final poll finishes Export and calls tripo_get_model_export (refused here because fake URL is non-HTTPS).
+    auto finished = provider.PollGeneration(exported.Pending, project, project / "Assets", cancel);
+    EXPECT_NE(finished.Error.find("not an https link"), std::string::npos) << finished.Error;
+    EXPECT_NE(std::find(tripo.CalledTools.begin(), tripo.CalledTools.end(), "tripo_image_to_model"),
+              tripo.CalledTools.end());
+    EXPECT_NE(std::find(tripo.CalledTools.begin(), tripo.CalledTools.end(), "tripo_get_model_export"),
+              tripo.CalledTools.end());
+
+    const auto& genArgs = tripo.LastArgumentsByTool["tripo_image_to_model"];
+    EXPECT_FALSE(genArgs.value("idempotency_key", std::string()).empty());
+    EXPECT_EQ(genArgs.value("family", std::string()), "hd");
+    EXPECT_EQ(genArgs.value("image_key", std::string()), "obj-image-42");
+    EXPECT_FALSE(genArgs.contains("face_limit")) << "Low-Poly path relies on smart low-poly afterwards";
+
+    const auto& lpArgs = tripo.LastArgumentsByTool["tripo_smart_low_poly_model"];
+    EXPECT_FALSE(lpArgs.value("idempotency_key", std::string()).empty());
+    EXPECT_EQ(lpArgs.value("source_model_id", std::string()), "model-task-1");
+    EXPECT_EQ(lpArgs.value("quad", true), false);
+    EXPECT_EQ(lpArgs.value("do_bake", false), true);
+
+    const auto& rigArgs = tripo.LastArgumentsByTool["tripo_rig_model"];
+    EXPECT_FALSE(rigArgs.value("idempotency_key", std::string()).empty());
+    EXPECT_EQ(rigArgs.value("source_model_id", std::string()), "model-task-lowpoly");
+    EXPECT_EQ(rigArgs.value("topology", std::string()), "biped");
+
+    const auto& animArgs = tripo.LastArgumentsByTool["tripo_retarget_model"];
+    EXPECT_FALSE(animArgs.value("idempotency_key", std::string()).empty());
+    EXPECT_EQ(animArgs.value("source_model_id", std::string()), "model-task-rig");
+    EXPECT_EQ(animArgs.value("motion_source", std::string()), "preset");
+    EXPECT_EQ(animArgs.value("motion_id", std::string()), "preset:biped:walk");
+
+    const auto& expArgs = tripo.LastArgumentsByTool["tripo_export_model"];
+    EXPECT_FALSE(expArgs.value("idempotency_key", std::string()).empty());
+    EXPECT_EQ(expArgs.value("source_model_id", std::string()), "model-task-rig");
+    EXPECT_EQ(expArgs.value("format", std::string()), "fbx");
+    EXPECT_EQ(expArgs.value("name", std::string()), "Heroine");
+    EXPECT_EQ(expArgs.value("texture_packaging", std::string()), "embedded");
+    EXPECT_EQ(expArgs.value("animations", nlohmann::json::array()), nlohmann::json::array({"task-anim"}));
+    std::filesystem::remove_all(project);
+}
+
+TEST(TripoStudioWorkflow, GlbExportRunsWithoutTexturePackagingAndCapsRigFaceLimit)
+{
+    FakeTripo tripo;
+    tripo.AdvertiseWorkflowTools = true;
+    tripo.TaskPollsBeforeSuccess = 1;
+    tripo.ModelUrl = "http://127.0.0.1:1/heroine.glb";
+    FakeSystem system;
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+    connection.SignIn();
+
+    const std::filesystem::path project = std::filesystem::temp_directory_path() / "TripoStudioWorkflowGlbTest";
+    std::filesystem::remove_all(project);
+    std::filesystem::create_directories(project / "Assets");
+    const std::filesystem::path imagePath = project / "Assets/heroine.png";
+    const std::string pngBytes("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDRtest", 20);
+    {
+        std::ofstream out(imagePath, std::ios::binary);
+        out.write(pngBytes.data(), static_cast<std::streamsize>(pngBytes.size()));
+    }
+
+    TripoCanvasModelProvider provider(connection);
+    std::atomic<bool> cancel{false};
+    Editor::ModelGenerationRequest request;
+    request.ReferenceImage = imagePath;
+    request.ProjectRoot = project;
+    request.AssetRoot = project / "Assets";
+    request.OutputName = "Fantasy Heroine 3D";
+    request.Topology = "Standard";
+    request.Rigging = "Auto-Rig";
+    request.Animation = "Walk";
+    request.Format = "GLB";
+
+    auto started = provider.StartGeneration(request, cancel);
+    ASSERT_TRUE(started.Error.empty()) << started.Error;
+    EXPECT_EQ(tripo.LastArgumentsByTool["tripo_image_to_model"].value("face_limit", 0), 100000);
+
+    auto rig = provider.PollGeneration(started.Pending, project, project / "Assets", cancel);
+    ASSERT_EQ(rig.Pending.Stage, "Rig");
+    auto anim = provider.PollGeneration(rig.Pending, project, project / "Assets", cancel);
+    ASSERT_EQ(anim.Pending.Stage, "Animate");
+    auto exported = provider.PollGeneration(anim.Pending, project, project / "Assets", cancel);
+    ASSERT_EQ(exported.Pending.Stage, "Export");
+
+    const auto& expArgs = tripo.LastArgumentsByTool["tripo_export_model"];
+    EXPECT_EQ(expArgs.value("format", std::string()), "glb");
+    EXPECT_FALSE(expArgs.contains("texture_packaging")) << "GLB exports must omit texture_packaging";
+    EXPECT_EQ(expArgs.value("animations", nlohmann::json::array()), nlohmann::json::array({"task-anim"}));
+    std::filesystem::remove_all(project);
+}
+
+TEST(TripoStudioWorkflow, ProviderRefusesSignedOutAccountWithSettingsGuidance)
+{
+    FakeTripo tripo;
+    FakeSystem system;
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+    TripoCanvasModelProvider provider(connection);
+    std::atomic<bool> cancel{false};
+    Editor::ModelGenerationRequest request;
+    request.Prompt = "Wooden chair";
+    const auto started = provider.StartGeneration(request, cancel);
+    EXPECT_NE(started.Error.find("Settings > Tripo Studio"), std::string::npos) << started.Error;
 }
 } // namespace GameEngine::TripoStudio

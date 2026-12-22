@@ -1009,7 +1009,7 @@ bool GameUIHost::TryUnprojectHudPixelToWorldRay(float px, float py, Mathematics:
     const Rendering::LensDistortionParams* camLens =
         m_WorldSpaceRenderServices->Views().FindCameraLensDistortion(
             static_cast<Rendering::CameraId>(m_WorldRayCameraId));
-    const Rendering::LensDistortionParams lens = (camLens && camLens->Enabled)
+    const Rendering::LensDistortionParams lens = (camLens && Rendering::HasActiveOpticsDistortion(*camLens))
                                                      ? *camLens
                                                      : Rendering::LensDistortionParams{};
     const Mathematics::Matrix4x4 invView = Mathematics::Inverse(cam->viewRel);
