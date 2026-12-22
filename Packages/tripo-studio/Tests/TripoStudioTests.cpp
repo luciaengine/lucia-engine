@@ -604,4 +604,16 @@ TEST(TripoStudioOAuth, DiscoverDoesNotDuplicateOfflineAccessScope)
     EXPECT_EQ(endpoints.Value.Scope.find("offline_access", first + 1), std::string::npos)
         << "offline_access duplicated in scope: " << endpoints.Value.Scope;
 }
+
+TEST(TripoStudioMcp, NonStringErrorJsonFieldsDoNotThrow)
+{
+    LoopbackServer errorServer([](LoopbackServer&, SocketHandle client) {
+        Reply(client, 400, "application/json",
+              R"({"error":{"message":null},"message":123,"detail":["bad"]})");
+    });
+    McpHttpSession session(errorServer.Url("/mcp"));
+    const McpAnswer err = session.Request("tools/list", nlohmann::json::object(), "tok", nullptr);
+    EXPECT_FALSE(err.Ok());
+    EXPECT_NE(err.Error.find("HTTP 400"), std::string::npos) << err.Error;
+}
 } // namespace GameEngine::TripoStudio

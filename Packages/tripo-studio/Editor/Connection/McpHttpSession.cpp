@@ -29,9 +29,17 @@ std::string Header(const HttpClient::HttpResponse& response, std::string_view na
     return {};
 }
 
+std::string JsonString(const nlohmann::json& obj, const char* key)
+{
+    if (!obj.is_object())
+        return {};
+    const auto it = obj.find(key);
+    return (it != obj.end() && it->is_string()) ? it->get<std::string>() : std::string();
+}
+
 std::string RpcError(const nlohmann::json& error)
 {
-    const std::string message = error.is_object() ? error.value("message", std::string()) : std::string();
+    const std::string message = JsonString(error, "message");
     return message.empty() ? "Tripo returned an error without a message." : "Tripo: " + message;
 }
 
@@ -46,13 +54,13 @@ std::string HttpErrorDetail(const HttpClient::HttpResponse& response)
         {
             if (errIt->is_object())
             {
-                const std::string msg = errIt->value("message", std::string());
+                const std::string msg = JsonString(*errIt, "message");
                 if (!msg.empty())
                     return msg;
             }
             else if (errIt->is_string())
             {
-                const std::string desc = body.value("error_description", std::string());
+                const std::string desc = JsonString(body, "error_description");
                 if (!desc.empty())
                     return desc;
                 if (!errIt->get_ref<const std::string&>().empty())
@@ -61,7 +69,7 @@ std::string HttpErrorDetail(const HttpClient::HttpResponse& response)
         }
         for (const char* key : {"message", "detail"})
         {
-            const std::string val = body.value(key, std::string());
+            const std::string val = JsonString(body, key);
             if (!val.empty())
                 return val;
         }
@@ -173,9 +181,8 @@ McpAnswer McpHttpSession::Open(const std::string& accessToken, const std::atomic
         return {.Error = RpcError(opened.Message["error"])};
 
     const nlohmann::json& result = opened.Message["result"];
-    m_Instructions = result.is_object() ? result.value("instructions", std::string()) : std::string();
-    std::string negotiatedVersion =
-        result.is_object() ? result.value("protocolVersion", std::string()) : std::string();
+    m_Instructions = JsonString(result, "instructions");
+    std::string negotiatedVersion = JsonString(result, "protocolVersion");
     m_ProtocolVersion = negotiatedVersion.empty() ? std::string(kProtocolVersion) : std::move(negotiatedVersion);
     m_SessionId = opened.SessionId;
     const nlohmann::json initialized = {{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}};

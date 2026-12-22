@@ -35,7 +35,7 @@ const stamps = input.stamps.map((stamp) => {
     });
     return { ...stamp, position: local.applyMatrix3(host).toArray(), face: to.face };
 });
-writeFileSync(requestFile, JSON.stringify({ position, indices, stamps }));
+writeFileSync(requestFile, JSON.stringify({ position, indices, stamps, instanceData: input.instanceData }));
 execFileSync(process.execPath, [
     fileURLToPath(new URL('../moss/paint.mjs', import.meta.url)),
     requestFile,

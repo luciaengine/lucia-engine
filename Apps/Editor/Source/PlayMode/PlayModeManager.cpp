@@ -33,6 +33,7 @@
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "TerrainECS/TerrainService.h"
 #include "MarkupECS/MarkupService.h"
+#include "SceneView/Moss/MossBakeQueue.h"
 #include "Scene/PrefabAuthoring.h"
 #include "Scripting/CoreCLRHost.h"
 #include "Scripting/ManagedSystemBridge.h"
@@ -512,6 +513,10 @@ void PlayModeManager::EnterPlayMode()
     // does not carry them; the exit restore puts them back as they were.
     if (auto* markups = MarkupECS::MarkupService::TryGet(); markups && m_World)
         m_EnteredMarkupNotes = std::make_unique<MarkupECS::MarkupWorldNotes>(markups->CaptureWorld(*m_World));
+
+    // Settle pending background moss bakes before snapshotting the world for Play Mode.
+    if (m_World)
+        Editor::SettleMossBakes(m_World->GetWorldId(), true);
 
     // V1 world isolation: same world snapshot/restore.
     m_EnteredSnapshot = CaptureSnapshot();

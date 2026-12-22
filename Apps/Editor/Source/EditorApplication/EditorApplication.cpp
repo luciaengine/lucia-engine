@@ -7315,7 +7315,7 @@ void EditorApplication::Update(float64 deltaTime)
     // Drive scene document UX (Ctrl+S save/save-as, dirty prompt, scene open requests).
     if (m_SceneEditor)
     {
-        if (!m_UndoRedo || !m_UndoRedo->HasOpenCompound())
+        if ((!m_UndoRedo || !m_UndoRedo->HasOpenCompound()) && !IsPlayModeBlockingSceneWrites())
             Editor::SettleMossBakes(0, false);
         m_SceneEditor->Update(GetInputSystem());
         m_SceneEditor->TickAutoSave(static_cast<float>(deltaTime), IsPlayModeBlockingSceneWrites());

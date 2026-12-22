@@ -242,7 +242,13 @@ void VideoPlayerModal::BuildUI()
 void VideoPlayerModal::ReleasePreview()
 {
     if (auto* image = m_PreviewImage.Get())
-        image->Style().Reset(Style::BackgroundImage);
+    {
+        if (m_PreviousPreviewBg.has_value())
+            image->Style().Set(Style::BackgroundImage, *m_PreviousPreviewBg);
+        else
+            image->Style().Reset(Style::BackgroundImage);
+    }
+    m_PreviousPreviewBg.reset();
     if (auto* play = m_PreviewPlay.Get())
         play->SetText("Play");
     m_PreviewImage = {};
@@ -270,7 +276,9 @@ void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button
         m_Open = m_Inline = true;
         m_PreviewImage = MakeWeakRef(image);
         m_PreviewPlay = MakeWeakRef(play);
-        image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
+        m_PreviousPreviewBg = image ? image->Style().Get(Style::BackgroundImage) : std::nullopt;
+        if (image)
+            image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
     }
     else if (restart || m_Player.GetCurrentTime() >= m_Player.GetDuration() - 0.05f)
     {

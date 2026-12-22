@@ -944,6 +944,8 @@ void LucAiCanvasPanel::ImportBoard(const std::filesystem::path& file)
     const auto viewport = imported.Viewport;
     edit.Preview([this, &imported] { ApplyBoardModel(std::move(imported)); });
     edit.Commit();
+    if (m_Collaboration)
+        m_Collaboration->ShareImportedBoard(m_Graph);
     if (auto* canvas = m_Canvas.Get())
         canvas->SetPanZoom(viewport.PanX, viewport.PanY, viewport.Zoom);
     if (SaveWorkflow())
@@ -1131,7 +1133,8 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
                 for (const auto& file : CheckedGroupTakes(m_Graph, id))
                 {
                     const auto path = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file));
-                    if (path.empty())
+                    std::error_code fileError;
+                    if (path.empty() || !std::filesystem::is_regular_file(path, fileError))
                     {
                         SetStatus("A checked take is missing. Restore or uncheck it before importing.");
                         return;
@@ -2044,7 +2047,7 @@ void LucAiCanvasPanel::RefreshSelection()
         else
             SelectView(m_ListExpanded);
     }
-    Show(FindById("LucAiRerun"_sid), generate && !m_Cancel);
+    Show(FindById("LucAiRerun"_sid), generate && !m_Cancel && !m_BoardReadOnly);
     Show(FindById("LucAiTaskSection"_sid), node != nullptr);
 
     for (const auto& task : m_Graph.Nodes)
@@ -2154,8 +2157,8 @@ void LucAiCanvasPanel::RefreshSelection()
 #if !defined(__EMSCRIPTEN__)
     EditorPanelDescriptor descriptor;
     Show(FindById("LucAiEditroom"_sid), !preview.empty() && EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor));
-    Show(FindById("LucAiUpscaler"_sid), node && (reference || generate) && !preview.empty() && !m_Cancel);
-    Show(FindById("LucAiUpscale"_sid), node && (node->TypeId == kReference || generate) && !preview.empty() && !m_Cancel);
+    Show(FindById("LucAiUpscaler"_sid), node && (reference || generate) && !preview.empty() && !m_Cancel && !m_BoardReadOnly);
+    Show(FindById("LucAiUpscale"_sid), node && (node->TypeId == kReference || generate) && !preview.empty() && !m_Cancel && !m_BoardReadOnly);
 #endif
     Show(FindById("LucAiTransport"_sid), video && !preview.empty());
     Show(FindById("LucAiPreviewGroup"_sid), !preview.empty());
@@ -2321,7 +2324,8 @@ void LucAiCanvasPanel::RefreshRunControls()
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid,
         "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
-        "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid
+        "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid,
+        "LucAiUpscaler"_sid, "LucAiUpscale"_sid
     };
     for (const auto id : editControls)
     {
@@ -2342,7 +2346,7 @@ void LucAiCanvasPanel::RefreshRunControls()
 
 void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake, const std::string& frame)
 {
-    if (m_Cancel)
+    if (m_Cancel || m_BoardReadOnly)
         return;
     if (m_ProjectRoot.empty() || !m_WorkflowReadable)
     {
@@ -2405,7 +2409,7 @@ void LucAiCanvasPanel::StartUpscale(const std::string& id, size_t preset)
     if (preset >= kUpscalers.size())
         return;
     const auto* source = m_Graph.FindNode(id);
-    if (!source || m_Cancel || !SaveWorkflow())
+    if (!source || m_Cancel || m_BoardReadOnly || !SaveWorkflow())
         return;
     GenerationTask task;
     task.NodeId = id;
@@ -2521,7 +2525,13 @@ void LucAiCanvasPanel::FinishTask()
     if (!result.File.empty())
     {
         if (m_Collaboration)
-            m_Collaboration->ShareGeneratedTake(result.File);
+        {
+            const auto* targetNode = m_Graph.FindNode(id);
+            if (targetNode && targetNode->TypeId == kReference)
+                m_Collaboration->ShareReference(result.File);
+            else
+                m_Collaboration->ShareGeneratedTake(result.File);
+        }
         if (!m_Tasks[m_NextTask].Video)
             m_RunImages.InsertOrAssign(id, result.File);
         if (auto* node = m_Graph.FindNode(id))
