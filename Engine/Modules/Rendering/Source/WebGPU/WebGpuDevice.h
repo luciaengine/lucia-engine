@@ -279,6 +279,9 @@ class WebGpuDevice : public IDevice
     TextureHandle GetSwapchainImage(uint32_t index) const override;
     TextureHandle GetCurrentSwapchainImageHandle() override;
     TextureFormat GetSwapchainTextureFormat() const override;
+    HdrOutputState GetHdrOutputState() const override;
+    bool SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata = nullptr,
+                          HdrSwapchainBitDepth bitDepth = HdrSwapchainBitDepth::Bit10) override;
 
     // GPU timestamp queries; null when the adapter has no timestamp queries.
     IQueryPool* GetQueryPool() override { return m_QueryPool.get(); }

@@ -1212,6 +1212,32 @@ TextureFormat WebGpuDevice::GetSwapchainTextureFormat() const
     return swapchain != nullptr ? swapchain->GetFormat() : TextureFormat::Unknown;
 }
 
+HdrOutputState WebGpuDevice::GetHdrOutputState() const
+{
+    HdrOutputState state{};
+    const WebGpuSwapchain* swapchain = GetSwapchain(m_ActiveWindowTarget);
+    if (swapchain == nullptr)
+    {
+        state.display.diagnosticHints.push_back("No active WebGPU swapchain.");
+        return state;
+    }
+    state.display = swapchain->GetHdrDisplayInfo();
+    state.requestedMode = state.display.requestedMode;
+    state.activeMode = state.display.resolvedMode;
+    state.enabled = IsHdrOutputModeActive(state.activeMode);
+    state.swapchainBitDepth = state.display.swapchainBitDepth;
+    return state;
+}
+
+bool WebGpuDevice::SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* /*metadata*/,
+                                    HdrSwapchainBitDepth /*bitDepth*/)
+{
+    WebGpuSwapchain* swapchain = GetSwapchain(m_ActiveWindowTarget);
+    if (swapchain == nullptr)
+        return false;
+    return swapchain->SetHdrMode(*this, mode);
+}
+
 void WebGpuDevice::SetVsync(bool vsync)
 {
     m_Desc.vsync = vsync;

@@ -35,20 +35,27 @@ bool WebGpuSwapchain::Initialize(WebGpuDevice& device, void* glfwWindow, uint32_
     WGPUSurfaceCapabilities caps{};
     if (wgpuSurfaceGetCapabilities(m_Surface, device.m_Adapter, &caps) == WGPUStatus_Success)
     {
+        m_SupportsRgba16Float = false;
         for (size_t i = 0; i < caps.formatCount; ++i)
         {
             if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm)
             {
-                m_Format = WGPUTextureFormat_BGRA8Unorm;
-                m_ViewFormat = WGPUTextureFormat_BGRA8UnormSrgb;
-                break;
+                m_SdrFormat = WGPUTextureFormat_BGRA8Unorm;
+                m_SdrViewFormat = WGPUTextureFormat_BGRA8UnormSrgb;
             }
-            if (caps.formats[i] == WGPUTextureFormat_RGBA8Unorm)
+            else if (caps.formats[i] == WGPUTextureFormat_RGBA8Unorm &&
+                     m_SdrFormat != WGPUTextureFormat_BGRA8Unorm)
             {
-                m_Format = WGPUTextureFormat_RGBA8Unorm;
-                m_ViewFormat = WGPUTextureFormat_RGBA8UnormSrgb;
+                m_SdrFormat = WGPUTextureFormat_RGBA8Unorm;
+                m_SdrViewFormat = WGPUTextureFormat_RGBA8UnormSrgb;
+            }
+            else if (caps.formats[i] == WGPUTextureFormat_RGBA16Float)
+            {
+                m_SupportsRgba16Float = true;
             }
         }
+        m_Format = m_SdrFormat;
+        m_ViewFormat = m_SdrViewFormat;
         // Uncapped present mode: prefer Mailbox, fall back to Immediate — the
         // surface advertises a subset (macOS/Metal: [Fifo, Immediate]) and
         // wgpu-native ABORTS on a mode outside it. Fifo is always supported.
@@ -105,7 +112,90 @@ void WebGpuSwapchain::Configure(WebGpuDevice& device)
     config.alphaMode = WGPUCompositeAlphaMode_Auto;
     config.presentMode = m_Vsync ? WGPUPresentMode_Fifo : m_UncappedPresentMode;
 
+#if defined(WGPU_SURFACE_COLOR_MANAGEMENT_INIT)
+    WGPUSurfaceColorManagement colorMgmt = WGPU_SURFACE_COLOR_MANAGEMENT_INIT;
+    if (IsHdrOutputModeActive(m_ActiveHdrMode) && m_Format == WGPUTextureFormat_RGBA16Float)
+    {
+        colorMgmt.colorSpace = WGPUPredefinedColorSpace_SRGB;
+        colorMgmt.toneMappingMode = WGPUToneMappingMode_Extended;
+        config.nextInChain = &colorMgmt.chain;
+    }
+#endif
+
     wgpuSurfaceConfigure(m_Surface, &config);
+}
+
+bool WebGpuSwapchain::SetHdrMode(WebGpuDevice& device, HdrOutputMode mode)
+{
+    m_RequestedHdrMode = mode;
+    const bool wantsExtended = (mode == HdrOutputMode::Auto || mode == HdrOutputMode::ScRGB);
+    if (mode == HdrOutputMode::Off)
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_Format = m_SdrFormat;
+        m_ViewFormat = m_SdrViewFormat;
+        m_HdrStatusReason = "HDR display output is off.";
+    }
+    else if (!wantsExtended)
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_Format = m_SdrFormat;
+        m_ViewFormat = m_SdrViewFormat;
+        m_HdrStatusReason = "WebGPU swapchain supports extended scRGB (RGBA16Float) HDR only; falling back to SDR.";
+    }
+    else if (!m_SupportsRgba16Float)
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_Format = m_SdrFormat;
+        m_ViewFormat = m_SdrViewFormat;
+        m_HdrStatusReason = "The WebGPU surface does not advertise RGBA16Float; falling back to SDR.";
+    }
+    else
+    {
+#if defined(WGPU_SURFACE_COLOR_MANAGEMENT_INIT)
+        m_ActiveHdrMode = HdrOutputMode::ScRGB;
+        m_Format = WGPUTextureFormat_RGBA16Float;
+        m_ViewFormat = WGPUTextureFormat_RGBA16Float;
+        m_HdrStatusReason = "Active extended RGBA16Float WebGPU surface.";
+#else
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_Format = m_SdrFormat;
+        m_ViewFormat = m_SdrViewFormat;
+        m_HdrStatusReason = "WebGPU headers lack WGPUSurfaceColorManagement; falling back to SDR.";
+#endif
+    }
+
+    ReleaseCurrent(device);
+    Configure(device);
+
+    std::lock_guard<std::recursive_mutex> lock(device.m_ResourceMutex);
+    if (WebGpuTexture* slot = device.m_Textures.Get(ToGeneric(m_SlotTexture)))
+    {
+        slot->format = m_ViewFormat;
+    }
+    return IsHdrOutputModeActive(m_ActiveHdrMode);
+}
+
+HdrDisplayInfo WebGpuSwapchain::GetHdrDisplayInfo() const
+{
+    HdrDisplayInfo info{};
+    info.id = "webgpu-primary";
+    info.name = "WebGPU Surface";
+    info.activeMonitor = true;
+    info.hdrAvailable = m_SupportsRgba16Float;
+    info.hdrActive = IsHdrOutputModeActive(m_ActiveHdrMode);
+    info.supportsScRGB = m_SupportsRgba16Float;
+    info.swapchainFormat = GetFormat();
+    info.nativeFormat = static_cast<uint32_t>(m_Format);
+    info.swapchainBitDepth = (m_Format == WGPUTextureFormat_RGBA16Float)
+        ? HdrSwapchainBitDepth::Float16
+        : HdrSwapchainBitDepth::Bit10;
+    info.width = m_Width;
+    info.height = m_Height;
+    info.requestedMode = m_RequestedHdrMode;
+    info.resolvedMode = m_ActiveHdrMode;
+    info.diagnosticHints.push_back(m_HdrStatusReason);
+    return info;
 }
 
 void WebGpuSwapchain::Shutdown(WebGpuDevice& device)
