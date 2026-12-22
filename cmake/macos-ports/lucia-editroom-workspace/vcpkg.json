@@ -1,6 +1,7 @@
 {
   "name": "lucia-editroom-workspace",
   "version": "1.5.1",
+  "port-version": 1,
   "description": "Editroom native workspace for the Lucia Editor",
   "homepage": "https://github.com/robbietilton/Editroom",
   "license": "MIT",

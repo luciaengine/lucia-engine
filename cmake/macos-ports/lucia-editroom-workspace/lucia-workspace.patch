@@ -3719,10 +3719,10 @@ index 0971724..eabdff0 100644
              ToggleChip(title: "Sticky", on: model.sticky, help: "Sticky Edges (R): clips touching a clip that changes length move with it") { model.sticky.toggle() }
              ToggleChip(title: "Skim", on: model.skimming, help: "Skimming (K): hover the timeline to preview frames") { model.skimming.toggle() }
 diff --git a/Editroom/UI/ViewerScreen.swift b/Editroom/UI/ViewerScreen.swift
-index 0ca6a4e..e16383f 100644
+index 0ca6a4e..36ee85e 100644
 --- a/Editroom/UI/ViewerScreen.swift
 +++ b/Editroom/UI/ViewerScreen.swift
-@@ -82,3 +82,73 @@ private final class CoverView: NSView {
+@@ -82,3 +82,116 @@ private final class CoverView: NSView {
          path.fill()
      }
  }
@@ -3736,6 +3736,7 @@ index 0ca6a4e..e16383f 100644
 +final class HostedViewerWindow: NSWindow {
 +    private weak var model: EditorModel?
 +    private var priorPresentation: NSApplication.PresentationOptions = []
++    private var preciseScrollRemainder: CGFloat = 0
 +
 +    init(screen: NSScreen, model: EditorModel) {
 +        self.model = model
@@ -3791,8 +3792,50 @@ index 0ca6a4e..e16383f 100644
 +                model?.toggleViewerFullScreen()
 +                return
 +            }
++        } else if event.type == .scrollWheel, handleScrollWheel(event) {
++            return
 +        }
 +        super.sendEvent(event)
++    }
++
++    private func handleScrollWheel(_ event: NSEvent) -> Bool {
++        guard let model, model.reviewID == nil, !(firstResponder is NSText),
++              !model.project.clips.isEmpty else { return false }
++        if event.momentumPhase != [] { return true }
++        if event.phase == .began || event.phase == .cancelled || event.phase == .ended {
++            preciseScrollRemainder = 0
++        }
++
++        let dx = event.scrollingDeltaX
++        let dy = event.scrollingDeltaY
++        let delta: CGFloat
++        if abs(dx) > abs(dy) {
++            delta = -dx
++        } else {
++            delta = event.isDirectionInvertedFromDevice ? -dy : dy
++        }
++        guard delta != 0 else { return true }
++
++        let frames: Int
++        if !event.hasPreciseScrollingDeltas {
++            preciseScrollRemainder = 0
++            frames = delta > 0 ? 1 : -1
++        } else {
++            let stepThreshold: CGFloat = 18
++            if (preciseScrollRemainder > 0 && delta < 0) || (preciseScrollRemainder < 0 && delta > 0) {
++                preciseScrollRemainder = 0
++            }
++            preciseScrollRemainder += delta
++            let steps = Int((preciseScrollRemainder / stepThreshold).rounded(.towardZero))
++            guard steps != 0 else { return true }
++            preciseScrollRemainder -= CGFloat(steps) * stepThreshold
++            frames = steps
++        }
++
++        let last = max(0, model.project.duration - 1 / model.project.fps)
++        let target = min(last, max(0, model.playhead + Double(frames) / model.project.fps))
++        model.seek(to: target)
++        return true
 +    }
 +}
 +#endif
