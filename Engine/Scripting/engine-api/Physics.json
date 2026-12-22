@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Physics",
-  "hash": "0x5e92e05a4e3321ca",
+  "hash": "0x3cf9cea5fd70f97d",
   "constants": [
     {
       "id": "Physics.kAllLayers",
@@ -19,7 +19,7 @@
       "id": "Physics.ContactBegin",
       "name": "ContactBegin",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 144,
+      "line": 179,
       "doc": "Calls the handler when a solid body of the entity starts to touch another.",
       "scope": {
         "kind": "Entity"
@@ -33,7 +33,7 @@
       "id": "Physics.ContactEnd",
       "name": "ContactEnd",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 152,
+      "line": 187,
       "doc": "Calls the handler when a solid body of the entity stops touching another.",
       "scope": {
         "kind": "Entity"
@@ -47,7 +47,7 @@
       "id": "Physics.TriggerEnter",
       "name": "TriggerEnter",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 160,
+      "line": 195,
       "doc": "Calls the handler when a body enters a trigger, for the trigger's entity and for the body's.",
       "scope": {
         "kind": "Entity"
@@ -61,7 +61,7 @@
       "id": "Physics.TriggerExit",
       "name": "TriggerExit",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 168,
+      "line": 203,
       "doc": "Calls the handler when a body leaves a trigger, for the trigger's entity and for the body's.",
       "scope": {
         "kind": "Entity"
@@ -74,11 +74,61 @@
   ],
   "functions": [
     {
+      "id": "Physics.AddForce",
+      "name": "AddForce",
+      "cpp": "GameEngine::PhysicsECS::Script::AddForce",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 124,
+      "doc": "Applies a continuous force (in newtons) at the body's center of mass during the next physics step.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "force",
+          "kind": "Vec3"
+        }
+      ]
+    },
+    {
+      "id": "Physics.AddForceAtPosition",
+      "name": "AddForceAtPosition",
+      "cpp": "GameEngine::PhysicsECS::Script::AddForceAtPosition",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 128,
+      "doc": "Applies a continuous force (in newtons) at a world-space point during the next physics step, producing torque.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "force",
+          "kind": "Vec3"
+        },
+        {
+          "name": "position",
+          "kind": "WorldPosition"
+        }
+      ]
+    },
+    {
       "id": "Physics.AddImpulse",
       "name": "AddImpulse",
       "cpp": "GameEngine::PhysicsECS::Script::AddImpulse",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 122,
+      "line": 157,
       "doc": "Applies an impulse at the body's center of mass: its velocity changes at once by impulse / mass.",
       "thread": "main",
       "context": "ECS::World",
@@ -101,7 +151,7 @@
       "name": "AddImpulseAtPosition",
       "cpp": "GameEngine::PhysicsECS::Script::AddImpulseAtPosition",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 126,
+      "line": 161,
       "doc": "Applies an impulse at a point in world space, which also spins the body.",
       "thread": "main",
       "context": "ECS::World",
@@ -128,7 +178,7 @@
       "name": "AddRagdollImpulse",
       "cpp": "GameEngine::PhysicsECS::Script::AddRagdollImpulse",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 209,
+      "line": 244,
       "doc": "Applies a world-space impulse to an entity's PhysicsRagdoll / PhysicsBody.",
       "thread": "main",
       "context": "ECS::World",
@@ -142,6 +192,29 @@
         },
         {
           "name": "impulse",
+          "kind": "Vec3"
+        }
+      ]
+    },
+    {
+      "id": "Physics.AddTorque",
+      "name": "AddTorque",
+      "cpp": "GameEngine::PhysicsECS::Script::AddTorque",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 133,
+      "doc": "Applies a continuous torque (in newton meters) during the next physics step.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "torque",
           "kind": "Vec3"
         }
       ]
@@ -193,11 +266,69 @@
       ]
     },
     {
+      "id": "Physics.CapsuleCast",
+      "name": "CapsuleCast",
+      "cpp": "GameEngine::PhysicsECS::Script::CapsuleCast",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 118,
+      "doc": "Sweeps a capsule (radius in meters above 0, cylinder halfHeight in meters 0 or above, oriented by rotation) from origin along direction up to maxDistance, returning the nearest body hit.",
+      "thread": "main",
+      "try": true,
+      "context": "Physics::PhysicsWorld",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "origin",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "radius",
+          "kind": "Float"
+        },
+        {
+          "name": "halfHeight",
+          "kind": "Float"
+        },
+        {
+          "name": "rotation",
+          "kind": "Quat"
+        },
+        {
+          "name": "direction",
+          "kind": "Vec3"
+        },
+        {
+          "name": "hit",
+          "kind": "Record",
+          "type": "Physics.RayHit",
+          "out": true
+        },
+        {
+          "name": "maxDistance",
+          "kind": "Float",
+          "default": "1000"
+        },
+        {
+          "name": "layerMask",
+          "kind": "UInt32",
+          "default": "4294967295",
+          "defaultConstant": "Physics.kAllLayers"
+        },
+        {
+          "name": "ignoreTriggers",
+          "kind": "Bool",
+          "default": "false"
+        }
+      ]
+    },
+    {
       "id": "Physics.GetAngularVelocity",
       "name": "GetAngularVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::GetAngularVelocity",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 112,
+      "line": 147,
       "doc": "The angular velocity of the entity's body, in radians per second about each axis.",
       "thread": "main",
       "context": "ECS::World",
@@ -216,7 +347,7 @@
       "name": "GetDesiredVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::GetDesiredVelocity",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 132,
+      "line": 167,
       "doc": "The velocity the entity's CharacterController moves at: X and Z replace the motion every physics step, and a Y above 0 is a jump at that speed. Zero for an entity with no CharacterController.",
       "thread": "main",
       "context": "ECS::World",
@@ -235,7 +366,7 @@
       "name": "GetLinearVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::GetLinearVelocity",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 102,
+      "line": 137,
       "doc": "The velocity of the entity's body. Zero for an entity with no PhysicsBody, and outside play mode.",
       "thread": "main",
       "context": "ECS::World",
@@ -254,7 +385,7 @@
       "name": "GetVehicleGear",
       "cpp": "GameEngine::PhysicsECS::Script::GetVehicleGear",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 205,
+      "line": 240,
       "doc": "Returns the current transmission gear of an entity's WheeledVehicle, or 0.",
       "thread": "main",
       "context": "ECS::World",
@@ -273,7 +404,7 @@
       "name": "GetVehicleRpm",
       "cpp": "GameEngine::PhysicsECS::Script::GetVehicleRpm",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 201,
+      "line": 236,
       "doc": "Returns the current engine RPM of an entity's WheeledVehicle, or 0.",
       "thread": "main",
       "context": "ECS::World",
@@ -292,7 +423,7 @@
       "name": "GetVehicleSpeedMps",
       "cpp": "GameEngine::PhysicsECS::Script::GetVehicleSpeedMps",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 185,
+      "line": 220,
       "doc": "Returns the current forward speed in meters per second of an entity's WheeledVehicle, or 0.",
       "thread": "main",
       "context": "ECS::World",
@@ -311,7 +442,7 @@
       "name": "IsGrounded",
       "cpp": "GameEngine::PhysicsECS::Script::IsGrounded",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 140,
+      "line": 175,
       "doc": "True while the entity's CharacterController stands on ground.",
       "thread": "main",
       "context": "ECS::World",
@@ -330,7 +461,7 @@
       "name": "PinClothVertex",
       "cpp": "GameEngine::PhysicsECS::Script::PinClothVertex",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 197,
+      "line": 232,
       "doc": "Pins or unpins a single vertex on an entity's ClothSurface simulation mesh.",
       "thread": "main",
       "context": "ECS::World",
@@ -451,7 +582,7 @@
       "name": "SetAngularVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::SetAngularVelocity",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 118,
+      "line": 153,
       "doc": "Sets the angular velocity of the entity's body, in radians per second about each axis. A kinematic body follows its Transform: the call is ignored and logs a warning once per entity. Rotate its Transform instead.",
       "thread": "main",
       "context": "ECS::World",
@@ -474,7 +605,7 @@
       "name": "SetClothWind",
       "cpp": "GameEngine::PhysicsECS::Script::SetClothWind",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 213,
+      "line": 248,
       "doc": "Sets the world-space aerodynamic wind velocity acting on an entity's ClothSurface.",
       "thread": "main",
       "context": "ECS::World",
@@ -497,7 +628,7 @@
       "name": "SetConstraintEnabled",
       "cpp": "GameEngine::PhysicsECS::Script::SetConstraintEnabled",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 189,
+      "line": 224,
       "doc": "Enables or disables the active Jolt constraint on an entity's PhysicsConstraint component.",
       "thread": "main",
       "context": "ECS::World",
@@ -520,7 +651,7 @@
       "name": "SetDesiredVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::SetDesiredVelocity",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 136,
+      "line": 171,
       "doc": "Sets the velocity the entity's CharacterController moves at.",
       "thread": "main",
       "context": "ECS::World",
@@ -543,7 +674,7 @@
       "name": "SetLinearVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::SetLinearVelocity",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 108,
+      "line": 143,
       "doc": "Sets the velocity of the entity's body. Does nothing for an entity with no PhysicsBody, for a static body, and outside play mode. A kinematic body follows its Transform: the call is ignored and logs a warning once per entity. Move its Transform instead.",
       "thread": "main",
       "context": "ECS::World",
@@ -566,7 +697,7 @@
       "name": "SetRagdollActive",
       "cpp": "GameEngine::PhysicsECS::Script::SetRagdollActive",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 193,
+      "line": 228,
       "doc": "Toggles active simulation of an entity's PhysicsRagdoll component.",
       "thread": "main",
       "context": "ECS::World",
@@ -589,7 +720,7 @@
       "name": "SetVehicleControls",
       "cpp": "GameEngine::PhysicsECS::Script::SetVehicleControls",
       "header": "PhysicsECS/PhysicsScriptApi.h",
-      "line": 176,
+      "line": 211,
       "doc": "Sets throttle, steer, brake, and handbrake inputs on an entity's WheeledVehicle component.",
       "thread": "main",
       "context": "ECS::World",
@@ -617,6 +748,98 @@
           "name": "handBrake",
           "kind": "Float",
           "default": "0"
+        }
+      ]
+    },
+    {
+      "id": "Physics.SphereCast",
+      "name": "SphereCast",
+      "cpp": "GameEngine::PhysicsECS::Script::SphereCast",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 111,
+      "doc": "Sweeps a sphere of the given radius (in meters, above 0) from origin along direction up to maxDistance, returning the nearest body hit. False when it hits nothing, outside play mode, or for invalid inputs.",
+      "thread": "main",
+      "try": true,
+      "context": "Physics::PhysicsWorld",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "origin",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "radius",
+          "kind": "Float"
+        },
+        {
+          "name": "direction",
+          "kind": "Vec3"
+        },
+        {
+          "name": "hit",
+          "kind": "Record",
+          "type": "Physics.RayHit",
+          "out": true
+        },
+        {
+          "name": "maxDistance",
+          "kind": "Float",
+          "default": "1000"
+        },
+        {
+          "name": "layerMask",
+          "kind": "UInt32",
+          "default": "4294967295",
+          "defaultConstant": "Physics.kAllLayers"
+        },
+        {
+          "name": "ignoreTriggers",
+          "kind": "Bool",
+          "default": "false"
+        }
+      ]
+    },
+    {
+      "id": "Physics.SphereOverlap",
+      "name": "SphereOverlap",
+      "cpp": "GameEngine::PhysicsECS::Script::SphereOverlap",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 104,
+      "doc": "Writes the entity of every body that overlaps a sphere into bodies, in no fixed order. The sphere is centered at center with the given radius in meters (above 0). Returns the number of bodies in the sphere. A buffer of length 0 asks the number only. 0 outside play mode.",
+      "thread": "main",
+      "context": "Physics::PhysicsWorld",
+      "returns": {
+        "kind": "Int32"
+      },
+      "params": [
+        {
+          "name": "center",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "radius",
+          "kind": "Float"
+        },
+        {
+          "name": "bodies",
+          "kind": "Span",
+          "element": {
+            "kind": "Entity"
+          },
+          "out": true
+        },
+        {
+          "name": "layerMask",
+          "kind": "UInt32",
+          "default": "4294967295",
+          "defaultConstant": "Physics.kAllLayers"
+        },
+        {
+          "name": "ignoreTriggers",
+          "kind": "Bool",
+          "default": "false"
         }
       ]
     }

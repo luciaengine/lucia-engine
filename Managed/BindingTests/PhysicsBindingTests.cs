@@ -404,6 +404,26 @@ namespace GameEngine.ManagedBindingTests
                                   $"RayCast loop {loop[kRayCastRounds / 2]:F2} ns/query");
         }
 
+        /// <summary>SphereOverlap, SphereCast, CapsuleCast, AddForce, AddForceAtPosition, and AddTorque execute safely.</summary>
+        [Test]
+        public void SweepsSphereOverlapAndForcesWork()
+        {
+            Span<Entity> bodies = stackalloc Entity[8];
+            var origin = new WorldPosition { X = 0, Y = 0, Z = 0 };
+            var high = new WorldPosition { X = 0, Y = 100, Z = 0 };
+            int count = Physics.SphereOverlap(origin, 5f, bodies);
+            Assert.That(count, Is.GreaterThanOrEqualTo(0));
+            Assert.That(Physics.SphereOverlap(origin, 0f, bodies), Is.EqualTo(0));
+
+            Assert.That(Physics.SphereCast(high, 0.5f, Vector3.UnitY, out RayHit hit, 5f), Is.False);
+            Assert.That(Physics.CapsuleCast(high, 0.5f, 0.5f, Quaternion.Identity, Vector3.UnitY, out hit, 5f), Is.False);
+
+            Entity none = Entity.None;
+            none.Physics.AddForce(new Vector3(0, 10, 0));
+            none.Physics.AddForceAtPosition(new Vector3(0, 10, 0), origin);
+            none.Physics.AddTorque(new Vector3(0, 1, 0));
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static WeakReference SubscribeFromCollectibleContext(Entity box, out int subscribed)
         {

@@ -176,6 +176,84 @@ std::int32_t BoxOverlap(Physics::PhysicsWorld& physics, Mathematics::WorldPositi
     return WriteScriptResults(results, bodies, [](const Physics::OverlapResult& result) { return ToScript(result); });
 }
 
+std::int32_t SphereOverlap(Physics::PhysicsWorld& physics, Mathematics::WorldPosition center, float radius,
+                           std::span<ECS::EntityHandle> bodies, std::uint32_t layerMask, bool ignoreTriggers)
+{
+    Physics::SphereOverlapQuery query;
+    query.center = center;
+    query.radius = radius;
+    query.filter.layerMask = layerMask;
+    query.filter.ignoreSensors = ignoreTriggers;
+    std::vector<Physics::OverlapResult>& results = ScriptResultScratch<Physics::OverlapResult>();
+    physics.SphereOverlap(query, results, std::numeric_limits<std::uint32_t>::max());
+    return WriteScriptResults(results, bodies, [](const Physics::OverlapResult& result) { return ToScript(result); });
+}
+
+bool SphereCast(Physics::PhysicsWorld& physics, Mathematics::WorldPosition origin, float radius,
+                Mathematics::Vector3 direction, RayHit& hit, float maxDistance,
+                std::uint32_t layerMask, bool ignoreTriggers)
+{
+    hit = RayHit{};
+    Mathematics::Vector3 unitDirection;
+    if (!Mathematics::TryNormalizeRayCast(origin, direction, maxDistance, unitDirection))
+        return false;
+    Physics::SphereCastQuery query;
+    query.origin = origin;
+    query.radius = radius;
+    query.direction = unitDirection;
+    query.maxDistance = maxDistance;
+    query.filter.layerMask = layerMask;
+    query.filter.ignoreSensors = ignoreTriggers;
+    Physics::RayCastResult result;
+    if (!physics.SphereCast(query, result))
+        return false;
+    hit = ToScript(result);
+    return true;
+}
+
+bool CapsuleCast(Physics::PhysicsWorld& physics, Mathematics::WorldPosition origin, float radius, float halfHeight,
+                 Mathematics::Quaternion rotation, Mathematics::Vector3 direction, RayHit& hit,
+                 float maxDistance, std::uint32_t layerMask, bool ignoreTriggers)
+{
+    hit = RayHit{};
+    Mathematics::Vector3 unitDirection;
+    if (!Mathematics::TryNormalizeRayCast(origin, direction, maxDistance, unitDirection))
+        return false;
+    Physics::CapsuleCastQuery query;
+    query.origin = origin;
+    query.radius = radius;
+    query.halfHeight = halfHeight;
+    query.rotation = rotation;
+    query.direction = unitDirection;
+    query.maxDistance = maxDistance;
+    query.filter.layerMask = layerMask;
+    query.filter.ignoreSensors = ignoreTriggers;
+    Physics::RayCastResult result;
+    if (!physics.CapsuleCast(query, result))
+        return false;
+    hit = ToScript(result);
+    return true;
+}
+
+void AddForce(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 force)
+{
+    if (const BodyRef body = FindBody(world, entity); body.World != nullptr)
+        body.World->AddForce(body.Body, force);
+}
+
+void AddForceAtPosition(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 force,
+                        Mathematics::WorldPosition position)
+{
+    if (const BodyRef body = FindBody(world, entity); body.World != nullptr)
+        body.World->AddForceAtPosition(body.Body, force, position);
+}
+
+void AddTorque(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 torque)
+{
+    if (const BodyRef body = FindBody(world, entity); body.World != nullptr)
+        body.World->AddTorque(body.Body, torque);
+}
+
 Mathematics::Vector3 GetLinearVelocity(ECS::World& world, ECS::EntityHandle entity)
 {
     const BodyRef body = FindBody(world, entity);

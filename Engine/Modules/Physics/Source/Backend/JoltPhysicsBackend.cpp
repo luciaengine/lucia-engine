@@ -38,6 +38,7 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
@@ -2316,6 +2317,209 @@ bool JoltPhysicsBackend::BoxOverlap(const BoxOverlapQuery& query, std::vector<Ov
     }
 
     return !outResults.empty();
+}
+
+bool JoltPhysicsBackend::SphereOverlap(const SphereOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults) const
+{
+    outResults.clear();
+    if (!m_Impl || !m_Impl->initialized || maxResults == 0)
+        return false;
+    const WorldPosition& c = query.center;
+    if (!std::isfinite(c.X) || !std::isfinite(c.Y) || !std::isfinite(c.Z) ||
+        !std::isfinite(query.radius) || query.radius <= 0.0f)
+        return false;
+
+    ActiveQueryScope queryScope(m_Impl->activeQueryCount);
+    class QueryLayerFilter final : public JPH::ObjectLayerFilter
+    {
+    public:
+        explicit QueryLayerFilter(const CollisionFilter& filter) : m_Filter(filter) {}
+        bool ShouldCollide(JPH::ObjectLayer layer) const override { return m_Filter.PassesLayer(layer); }
+    private:
+        const CollisionFilter& m_Filter;
+    } layerFilter(query.filter);
+
+    class QueryBodyFilter final : public JPH::BodyFilter
+    {
+    public:
+        explicit QueryBodyFilter(bool ignoreSensors) : m_IgnoreSensors(ignoreSensors) {}
+        bool ShouldCollideLocked(const JPH::Body& body) const override
+        {
+            return !m_IgnoreSensors || !body.IsSensor();
+        }
+    private:
+        bool m_IgnoreSensors;
+    } bodyFilter(query.filter.ignoreSensors);
+
+    class OverlapCollector final : public JPH::CollideShapeCollector
+    {
+    public:
+        struct Hit { JPH::BodyID body; uint64 userData; };
+        std::vector<Hit> hits;
+        OverlapCollector(uint32 max, JPH::RVec3Arg center, std::span<const std::shared_ptr<const HeightFieldRing>> rings)
+            : m_MaxCount(max), m_Center(center), m_Bounds(rings)
+        {
+        }
+        void OnBody(const JPH::Body& body) override
+        {
+            m_UserData = static_cast<uint64>(body.GetUserData());
+            m_Bounds.SetBody(body);
+        }
+        void AddHit(const JPH::CollideShapeResult& hit) override
+        {
+            if (ShouldEarlyOut() || !m_Bounds.Includes(m_Center + JPH::RVec3(hit.mContactPointOn2)) ||
+                std::any_of(hits.begin(), hits.end(), [&](const Hit& old) { return old.body == hit.mBodyID2; }))
+                return;
+            hits.push_back({hit.mBodyID2, m_UserData});
+            if (hits.size() >= m_MaxCount)
+                ForceEarlyOut();
+        }
+    private:
+        uint32 m_MaxCount;
+        JPH::RVec3 m_Center;
+        HeightFieldQueryBounds m_Bounds;
+        uint64 m_UserData = 0;
+    };
+
+    const JPH::SphereShape sphere(query.radius);
+    const JPH::RVec3 center = ToJoltPos(c);
+    JPH::CollideShapeSettings settings;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    OverlapCollector collector(maxResults, center, m_Impl->heightFieldRingByBody);
+    m_Impl->physicsSystem.GetNarrowPhaseQuery().CollideShape(
+        &sphere, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sTranslation(center),
+        settings, center, collector, {}, layerFilter, bodyFilter);
+
+    outResults.reserve(collector.hits.size());
+    for (const auto& hit : collector.hits)
+    {
+        OverlapResult result;
+        const uint32_t key = hit.body.GetIndexAndSequenceNumber();
+        auto it = m_Impl->bodyHandleByBodyIdKey.find(key);
+        if (it != m_Impl->bodyHandleByBodyIdKey.end())
+            result.body = BodyHandle(it->second);
+        result.userData = hit.userData;
+        outResults.push_back(result);
+    }
+    return !outResults.empty();
+}
+
+namespace
+{
+template <typename HandleMap>
+bool CastJoltShape(const JPH::PhysicsSystem& physicsSystem,
+                   const HandleMap& bodyHandles,
+                   const JPH::Shape& shape,
+                   const WorldPosition& origin,
+                   const JPH::Quat& rotation,
+                   const Vector3& direction,
+                   float32 maxDistance,
+                   const CollisionFilter& filter,
+                   RayCastResult& outResult)
+{
+    outResult = {};
+    if (!std::isfinite(origin.X) || !std::isfinite(origin.Y) || !std::isfinite(origin.Z) ||
+        !std::isfinite(direction.x) || !std::isfinite(direction.y) || !std::isfinite(direction.z) ||
+        !std::isfinite(maxDistance) || maxDistance <= 0.0f)
+        return false;
+    const float32 lenSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
+    if (!std::isfinite(lenSq) || lenSq <= 0.0f)
+        return false;
+
+    const float32 invLen = 1.0f / std::sqrt(lenSq);
+    const JPH::Vec3 unitDir(direction.x * invLen, direction.y * invLen, direction.z * invLen);
+    const JPH::RVec3 start = ToJoltPos(origin);
+    const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
+        &shape, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sRotationTranslation(rotation, start), unitDir * maxDistance);
+
+    JPH::ShapeCastSettings settings;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
+    settings.mBackFaceModeConvex = JPH::EBackFaceMode::CollideWithBackFaces;
+
+    class QueryLayerFilter final : public JPH::ObjectLayerFilter
+    {
+    public:
+        explicit QueryLayerFilter(const CollisionFilter& f) : m_Filter(f) {}
+        bool ShouldCollide(JPH::ObjectLayer layer) const override { return m_Filter.PassesLayer(layer); }
+    private:
+        const CollisionFilter& m_Filter;
+    } layerFilter(filter);
+
+    class QueryBodyFilter final : public JPH::BodyFilter
+    {
+    public:
+        explicit QueryBodyFilter(bool ignoreSensors) : m_IgnoreSensors(ignoreSensors) {}
+        bool ShouldCollideLocked(const JPH::Body& body) const override { return !m_IgnoreSensors || !body.IsSensor(); }
+    private:
+        bool m_IgnoreSensors;
+    } bodyFilter(filter.ignoreSensors);
+
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    physicsSystem.GetNarrowPhaseQuery().CastShape(shapeCast, settings, start, collector, {}, layerFilter, bodyFilter);
+    if (!collector.HadHit())
+        return false;
+
+    const JPH::ShapeCastResult& hit = collector.mHit;
+    const auto it = bodyHandles.find(hit.mBodyID2.GetIndexAndSequenceNumber());
+    if (it != bodyHandles.end())
+        outResult.body = BodyHandle(it->second);
+    outResult.hitPoint = FromJoltPos(start + JPH::RVec3(hit.mContactPointOn2));
+    outResult.distance = maxDistance * static_cast<float32>(hit.mFraction);
+    const float32 axisLenSq = hit.mPenetrationAxis.LengthSq();
+    if (axisLenSq > 1e-12f)
+    {
+        const JPH::Vec3 normal = -hit.mPenetrationAxis / std::sqrt(axisLenSq);
+        outResult.hitNormal = Vector3(normal.GetX(), normal.GetY(), normal.GetZ());
+    }
+    else
+    {
+        outResult.hitNormal = Vector3(-unitDir.GetX(), -unitDir.GetY(), -unitDir.GetZ());
+    }
+
+    JPH::BodyLockRead lock(physicsSystem.GetBodyLockInterface(), hit.mBodyID2);
+    if (lock.Succeeded())
+        outResult.userData = static_cast<uint64>(lock.GetBody().GetUserData());
+    return true;
+}
+} // namespace
+
+bool JoltPhysicsBackend::SphereCast(const SphereCastQuery& query, RayCastResult& outResult) const
+{
+    outResult = {};
+    if (!m_Impl || !m_Impl->initialized || !std::isfinite(query.radius) || query.radius <= 0.0f)
+        return false;
+    ActiveQueryScope queryScope(m_Impl->activeQueryCount);
+    const JPH::SphereShape sphere(query.radius);
+    return CastJoltShape(m_Impl->physicsSystem, m_Impl->bodyHandleByBodyIdKey, sphere,
+                         query.origin, JPH::Quat::sIdentity(), query.direction, query.maxDistance,
+                         query.filter, outResult);
+}
+
+bool JoltPhysicsBackend::CapsuleCast(const CapsuleCastQuery& query, RayCastResult& outResult) const
+{
+    outResult = {};
+    if (!m_Impl || !m_Impl->initialized || !std::isfinite(query.radius) || query.radius <= 0.0f ||
+        !std::isfinite(query.halfHeight) || query.halfHeight < 0.0f)
+        return false;
+    const auto& q = query.rotation.GetGLM();
+    const double lengthSq = double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w;
+    if (!std::isfinite(lengthSq) || lengthSq <= 0.0)
+        return false;
+    const double invLen = 1.0 / std::sqrt(lengthSq);
+    const JPH::Quat rotation(static_cast<float>(q.x * invLen), static_cast<float>(q.y * invLen),
+                             static_cast<float>(q.z * invLen), static_cast<float>(q.w * invLen));
+    ActiveQueryScope queryScope(m_Impl->activeQueryCount);
+    if (query.halfHeight <= 1e-4f)
+    {
+        const JPH::SphereShape sphere(query.radius);
+        return CastJoltShape(m_Impl->physicsSystem, m_Impl->bodyHandleByBodyIdKey, sphere,
+                             query.origin, rotation, query.direction, query.maxDistance,
+                             query.filter, outResult);
+    }
+    const JPH::CapsuleShape capsule(query.halfHeight, query.radius);
+    return CastJoltShape(m_Impl->physicsSystem, m_Impl->bodyHandleByBodyIdKey, capsule,
+                         query.origin, rotation, query.direction, query.maxDistance,
+                         query.filter, outResult);
 }
 
 void JoltPhysicsBackend::SetContactModifyCallback(ContactModifyCallback callback, void* context)

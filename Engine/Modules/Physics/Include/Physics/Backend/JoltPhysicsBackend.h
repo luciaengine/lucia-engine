@@ -68,6 +68,9 @@ public:
     bool RayCast(const RayCastQuery& query, RayCastResult& outResult) const override;
     bool RayCastAll(const RayCastQuery& query, std::vector<RayCastResult>& outResults, uint32 maxResults) const override;
     bool BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults) const override;
+    bool SphereOverlap(const SphereOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults) const override;
+    bool SphereCast(const SphereCastQuery& query, RayCastResult& outResult) const override;
+    bool CapsuleCast(const CapsuleCastQuery& query, RayCastResult& outResult) const override;
 
     ConstraintHandle CreateConstraint(const ConstraintDefinition& definition) override;
     void DestroyConstraint(ConstraintHandle constraint) override;

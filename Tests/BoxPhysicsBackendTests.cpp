@@ -322,6 +322,83 @@ TEST(BoxPhysicsScene, UnspecifiedSceneInheritsProjectChoiceAndStartsWithBox3D)
     SetProjectPhysicsBackend(PhysicsBackend::ProjectDefault);
 }
 
+TEST_P(BoxPhysicsBackendTests, SphereOverlapAndShapeCastsWorkAcrossBackends)
+{
+    PhysicsWorldSettings settings;
+    settings.backend = GetParam();
+    settings.gravity = {};
+    PhysicsWorld world(settings, nullptr);
+
+    const ShapeHandle boxShape = world.CreateShape(BoxShapeDef{{1.0f, 1.0f, 1.0f}});
+    ASSERT_TRUE(boxShape.IsValid());
+
+    BodySettings solid;
+    solid.shape = boxShape;
+    solid.motionType = MotionType::Static;
+    solid.position = {5.0, 0.0, 0.0};
+    solid.userData = 101;
+    const BodyHandle solidBody = world.CreateBody(solid);
+    ASSERT_TRUE(solidBody.IsValid());
+
+    BodySettings sensor = solid;
+    sensor.position = {2.5, 0.0, 0.0};
+    sensor.isSensor = true;
+    sensor.userData = 202;
+    const BodyHandle sensorBody = world.CreateBody(sensor);
+    ASSERT_TRUE(sensorBody.IsValid());
+
+    world.OptimizeBroadphase();
+
+    // SphereOverlap hits sensor when included, skips when ignoreSensors=true.
+    std::vector<OverlapResult> overlaps;
+    SphereOverlapQuery overlap;
+    overlap.center = {2.5, 0.0, 0.0};
+    overlap.radius = 0.5f;
+    ASSERT_TRUE(world.SphereOverlap(overlap, overlaps, 16));
+    EXPECT_EQ(overlaps.size(), 1u);
+    EXPECT_EQ(overlaps[0].userData, 202u);
+
+    overlap.filter.ignoreSensors = true;
+    EXPECT_FALSE(world.SphereOverlap(overlap, overlaps, 16));
+
+    // Invalid radius returns false cleanly.
+    overlap.radius = 0.0f;
+    overlap.filter.ignoreSensors = false;
+    EXPECT_FALSE(world.SphereOverlap(overlap, overlaps, 16));
+
+    // SphereCast along +X skips sensor when ignoreSensors=true and hits solid wall.
+    SphereCastQuery sphereCast;
+    sphereCast.origin = {0.0, 0.0, 0.0};
+    sphereCast.radius = 0.4f;
+    sphereCast.direction = {1.0f, 0.0f, 0.0f};
+    sphereCast.maxDistance = 10.0f;
+    sphereCast.filter.ignoreSensors = true;
+    RayCastResult hit;
+    ASSERT_TRUE(world.SphereCast(sphereCast, hit));
+    EXPECT_EQ(hit.userData, 101u);
+    EXPECT_NEAR(hit.distance, 3.6f, 0.1f);
+
+    // CapsuleCast along +X hits solid wall.
+    CapsuleCastQuery capsuleCast;
+    capsuleCast.origin = {0.0, 0.0, 0.0};
+    capsuleCast.radius = 0.3f;
+    capsuleCast.halfHeight = 0.5f;
+    capsuleCast.rotation = Quaternion::Identity();
+    capsuleCast.direction = {1.0f, 0.0f, 0.0f};
+    capsuleCast.maxDistance = 10.0f;
+    capsuleCast.filter.ignoreSensors = true;
+    hit = {};
+    ASSERT_TRUE(world.CapsuleCast(capsuleCast, hit));
+    EXPECT_EQ(hit.userData, 101u);
+    EXPECT_NEAR(hit.distance, 3.7f, 0.1f);
+
+    // Invalid negative radius fails cleanly.
+    sphereCast.radius = -1.0f;
+    EXPECT_FALSE(world.SphereCast(sphereCast, hit));
+    capsuleCast.halfHeight = -1.0f;
+    EXPECT_FALSE(world.CapsuleCast(capsuleCast, hit));
+}
+
 constexpr PhysicsBackend kBackends[] = {
 #if GE_PHYSICS_HAS_BOX2D
     PhysicsBackend::Box2D,

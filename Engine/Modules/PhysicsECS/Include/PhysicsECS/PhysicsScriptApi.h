@@ -97,6 +97,41 @@ std::int32_t BoxOverlap(Physics::PhysicsWorld& physics, Mathematics::WorldPositi
                         Mathematics::Vector3 halfExtents, Mathematics::Quaternion rotation, std::span<ECS::EntityHandle> bodies,
                         std::uint32_t layerMask = kAllLayers, bool ignoreTriggers = false);
 
+/// Writes the entity of every body that overlaps a sphere into bodies, in no fixed order. The sphere is
+/// centered at center with the given radius in meters (above 0). Returns the number of bodies in the
+/// sphere. A buffer of length 0 asks the number only. 0 outside play mode.
+// @ge-script @ge-context
+std::int32_t SphereOverlap(Physics::PhysicsWorld& physics, Mathematics::WorldPosition center, float radius,
+                           std::span<ECS::EntityHandle> bodies, std::uint32_t layerMask = kAllLayers,
+                           bool ignoreTriggers = false);
+
+/// Sweeps a sphere of the given radius (in meters, above 0) from origin along direction up to maxDistance,
+/// returning the nearest body hit. False when it hits nothing, outside play mode, or for invalid inputs.
+// @ge-script @ge-script-try @ge-context
+bool SphereCast(Physics::PhysicsWorld& physics, Mathematics::WorldPosition origin, float radius,
+                Mathematics::Vector3 direction, RayHit& hit, float maxDistance = 1000.0f,
+                std::uint32_t layerMask = kAllLayers, bool ignoreTriggers = false);
+
+/// Sweeps a capsule (radius in meters above 0, cylinder halfHeight in meters 0 or above, oriented by rotation)
+/// from origin along direction up to maxDistance, returning the nearest body hit.
+// @ge-script @ge-script-try @ge-context
+bool CapsuleCast(Physics::PhysicsWorld& physics, Mathematics::WorldPosition origin, float radius, float halfHeight,
+                 Mathematics::Quaternion rotation, Mathematics::Vector3 direction, RayHit& hit,
+                 float maxDistance = 1000.0f, std::uint32_t layerMask = kAllLayers, bool ignoreTriggers = false);
+
+/// Applies a continuous force (in newtons) at the body's center of mass during the next physics step.
+// @ge-script @ge-context
+void AddForce(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 force);
+
+/// Applies a continuous force (in newtons) at a world-space point during the next physics step, producing torque.
+// @ge-script @ge-context
+void AddForceAtPosition(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 force,
+                        Mathematics::WorldPosition position);
+
+/// Applies a continuous torque (in newton meters) during the next physics step.
+// @ge-script @ge-context
+void AddTorque(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 torque);
+
 /// The velocity of the entity's body. Zero for an entity with no PhysicsBody, and outside play mode.
 // @ge-script @ge-context
 Mathematics::Vector3 GetLinearVelocity(ECS::World& world, ECS::EntityHandle entity);

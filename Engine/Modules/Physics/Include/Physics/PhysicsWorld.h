@@ -159,6 +159,9 @@ public:
     /// `maxResults` 0 asks for none: false with an empty list, as BoxOverlap. True when any is hit.
     bool RayCastAll(const RayCastQuery& query, std::vector<RayCastResult>& outResults, uint32 maxResults = 64) const;
     bool BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults = 64) const;
+    bool SphereOverlap(const SphereOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults = 64) const;
+    bool SphereCast(const SphereCastQuery& query, RayCastResult& outResult) const;
+    bool CapsuleCast(const CapsuleCastQuery& query, RayCastResult& outResult) const;
 
     // ---------------------------------------------------------------------
     // Constraints

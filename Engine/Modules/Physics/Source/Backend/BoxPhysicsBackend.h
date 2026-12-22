@@ -376,6 +376,59 @@ public:
         Native::Overlap(m_World, query, collect);
         return !hits.empty();
     }
+    bool SphereOverlap(const SphereOverlapQuery& query, std::vector<OverlapResult>& hits, uint32 limit) const override
+    {
+        hits.clear();
+        if (!limit || !std::isfinite(query.radius) || query.radius <= 0.0f)
+            return false;
+        auto collect = [&query, &hits, limit](Shape shape) {
+            const auto* body = Owner(shape);
+            if (body && !(query.filter.ignoreSensors && body->sensor) &&
+                std::none_of(hits.begin(), hits.end(), [body](const auto& hit) { return hit.body == body->contact.body; }))
+                hits.push_back({body->contact.body, body->contact.userData});
+            return hits.size() < limit;
+        };
+        Native::OverlapSphere(m_World, query, collect);
+        return !hits.empty();
+    }
+    bool SphereCast(const SphereCastQuery& query, RayCastResult& out) const override
+    {
+        out = {};
+        if (!std::isfinite(query.radius) || query.radius <= 0.0f)
+            return false;
+        const auto translation = query.direction.NormalizeOrZero() * query.maxDistance;
+        if (!(query.maxDistance > 0) || Native::ProjectedLength(translation) <= 0)
+            return false;
+        auto closest = [&query, &out](Shape shape, auto point, auto normal, float fraction) {
+            const auto* body = Owner(shape);
+            if (!body || (query.filter.ignoreSensors && body->sensor))
+                return -1.f;
+            out = {body->contact.body, Native::UnpackPosition(point, body->depth), Native::UnpackVector(normal),
+                   fraction * query.maxDistance, body->contact.userData};
+            return fraction;
+        };
+        Native::CastSphere(m_World, query, translation, closest);
+        return out.HasHit();
+    }
+    bool CapsuleCast(const CapsuleCastQuery& query, RayCastResult& out) const override
+    {
+        out = {};
+        if (!std::isfinite(query.radius) || query.radius <= 0.0f || !std::isfinite(query.halfHeight) || query.halfHeight < 0.0f)
+            return false;
+        const auto translation = query.direction.NormalizeOrZero() * query.maxDistance;
+        if (!(query.maxDistance > 0) || Native::ProjectedLength(translation) <= 0)
+            return false;
+        auto closest = [&query, &out](Shape shape, auto point, auto normal, float fraction) {
+            const auto* body = Owner(shape);
+            if (!body || (query.filter.ignoreSensors && body->sensor))
+                return -1.f;
+            out = {body->contact.body, Native::UnpackPosition(point, body->depth), Native::UnpackVector(normal),
+                   fraction * query.maxDistance, body->contact.userData};
+            return fraction;
+        };
+        Native::CastCapsule(m_World, query, translation, closest);
+        return out.HasHit();
+    }
     void SetBodyContactFlags(BodyHandle handle, uint32 flags) override
     {
         if (auto* body = Find(handle))

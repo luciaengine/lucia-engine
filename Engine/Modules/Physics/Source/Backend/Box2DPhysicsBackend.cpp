@@ -166,6 +166,41 @@ struct Box2D
         auto hit = [](Shape shape, void* context) { return (*static_cast<Callback*>(context))(shape); };
         b2World_OverlapShape(world, Position(query.center), &proxy, filter, hit, &callback);
     }
+    template<class Callback>
+    static void OverlapSphere(WorldId world, const SphereOverlapQuery& query, Callback& callback)
+    {
+        auto filter = b2DefaultQueryFilter();
+        filter.maskBits = query.filter.layerMask;
+        const b2Vec2 center{0.0f, 0.0f};
+        const b2ShapeProxy proxy = b2MakeProxy(&center, 1, query.radius);
+        auto hit = [](Shape shape, void* context) { return (*static_cast<Callback*>(context))(shape); };
+        b2World_OverlapShape(world, Position(query.center), &proxy, filter, hit, &callback);
+    }
+    template<class Callback>
+    static void CastSphere(WorldId world, const SphereCastQuery& query, const Vector3& translation, Callback& callback)
+    {
+        auto filter = b2DefaultQueryFilter();
+        filter.maskBits = query.filter.layerMask;
+        const b2Vec2 center{0.0f, 0.0f};
+        const b2ShapeProxy proxy = b2MakeProxy(&center, 1, query.radius);
+        auto hit = [](Shape shape, b2Pos point, b2Vec2 normal, float fraction, void* context) {
+            return (*static_cast<Callback*>(context))(shape, point, normal, fraction);
+        };
+        b2World_CastShape(world, Position(query.origin), &proxy, Vector(translation), filter, hit, &callback);
+    }
+    template<class Callback>
+    static void CastCapsule(WorldId world, const CapsuleCastQuery& query, const Vector3& translation, Callback& callback)
+    {
+        auto filter = b2DefaultQueryFilter();
+        filter.maskBits = query.filter.layerMask;
+        const Vector3 extent = query.rotation.Rotate(Vector3(0.0f, query.halfHeight, 0.0f));
+        const b2Vec2 points[2] = {Vector(Vector3(-extent.x, -extent.y, -extent.z)), Vector(extent)};
+        const b2ShapeProxy proxy = b2MakeProxy(points, query.halfHeight > 1e-4f ? 2 : 1, query.radius);
+        auto hit = [](Shape shape, b2Pos point, b2Vec2 normal, float fraction, void* context) {
+            return (*static_cast<Callback*>(context))(shape, point, normal, fraction);
+        };
+        b2World_CastShape(world, Position(query.origin), &proxy, Vector(translation), filter, hit, &callback);
+    }
     static void ReadContact(ContactId id, const auto& body, ContactEvent& event)
     {
         const auto data = b2Contact_GetData(id);
