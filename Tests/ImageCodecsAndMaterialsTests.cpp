@@ -170,4 +170,216 @@ TEST(ImageCodecsAndMaterialsTests, AlphaHashAndNewSurfaceShadersExist)
     }
 }
 
+namespace
+{
+
+void WriteLe32Local(std::vector<uint8>& dst, size_t offset, uint32 v)
+{
+    dst[offset + 0] = static_cast<uint8>(v & 0xFFu);
+    dst[offset + 1] = static_cast<uint8>((v >> 8u) & 0xFFu);
+    dst[offset + 2] = static_cast<uint8>((v >> 16u) & 0xFFu);
+    dst[offset + 3] = static_cast<uint8>((v >> 24u) & 0xFFu);
+}
+
+void WriteLe64Local(std::vector<uint8>& dst, size_t offset, uint64 v)
+{
+    WriteLe32Local(dst, offset, static_cast<uint32>(v & 0xFFFFFFFFull));
+    WriteLe32Local(dst, offset + 4u, static_cast<uint32>(v >> 32u));
+}
+
+size_t FindExrOffsetTable(const std::vector<uint8>& exr)
+{
+    size_t pos = 8u; // magic (4) + version/flags (4)
+    while (pos < exr.size())
+    {
+        if (exr[pos] == 0u)
+        {
+            return pos + 1u;
+        }
+        while (pos < exr.size() && exr[pos] != 0u) ++pos; // attr name
+        ++pos;
+        while (pos < exr.size() && exr[pos] != 0u) ++pos; // attr type
+        ++pos;
+        const uint32 size = static_cast<uint32>(exr[pos]) |
+                            (static_cast<uint32>(exr[pos + 1]) << 8u) |
+                            (static_cast<uint32>(exr[pos + 2]) << 16u) |
+                            (static_cast<uint32>(exr[pos + 3]) << 24u);
+        pos += 4u + size;
+    }
+    return exr.size();
+}
+
+struct LsbBitWriterLocal
+{
+    std::vector<uint8> Bytes;
+    uint64 Buf = 0;
+    int Count = 0;
+
+    void WriteBits(uint32 value, int nBits)
+    {
+        Buf |= (static_cast<uint64>(value) << Count);
+        Count += nBits;
+        while (Count >= 8)
+        {
+            Bytes.push_back(static_cast<uint8>(Buf & 0xFFu));
+            Buf >>= 8;
+            Count -= 8;
+        }
+    }
+
+    void Flush()
+    {
+        if (Count > 0)
+        {
+            Bytes.push_back(static_cast<uint8>(Buf & 0xFFu));
+            Buf = 0;
+            Count = 0;
+        }
+    }
+};
+
+} // namespace
+
+TEST(ImageCodecsAndMaterialsTests, ExrRejectsOverflowOffsetOutOfRangeYAndShortUncompressedChunk)
+{
+    const uint32 w = 4;
+    const uint32 h = 2;
+    const std::vector<float32> hdr(w * h * 4u, 0.5f);
+    const std::vector<uint8> base = EncodeExrImage(w, h, hdr, ExrCompression::None, false);
+    ASSERT_FALSE(base.empty());
+    ASSERT_TRUE(DecodeExrImage(base).Valid);
+
+    const size_t tablePos = FindExrOffsetTable(base);
+    ASSERT_LT(tablePos + 8u, base.size());
+    const uint64 block0Off = static_cast<uint64>(base[tablePos]) |
+                             (static_cast<uint64>(base[tablePos + 1]) << 8u) |
+                             (static_cast<uint64>(base[tablePos + 2]) << 16u) |
+                             (static_cast<uint64>(base[tablePos + 3]) << 24u) |
+                             (static_cast<uint64>(base[tablePos + 4]) << 32u) |
+                             (static_cast<uint64>(base[tablePos + 5]) << 40u) |
+                             (static_cast<uint64>(base[tablePos + 6]) << 48u) |
+                             (static_cast<uint64>(base[tablePos + 7]) << 56u);
+
+    {
+        std::vector<uint8> bad = base;
+        WriteLe64Local(bad, tablePos, UINT64_MAX - 3ull);
+        EXPECT_FALSE(DecodeExrImage(bad).Valid);
+    }
+    {
+        std::vector<uint8> bad = base;
+        WriteLe32Local(bad, static_cast<size_t>(block0Off), static_cast<uint32>(h + 10u));
+        EXPECT_FALSE(DecodeExrImage(bad).Valid);
+    }
+    {
+        std::vector<uint8> bad = base;
+        WriteLe32Local(bad, static_cast<size_t>(block0Off), static_cast<uint32>(-5));
+        EXPECT_FALSE(DecodeExrImage(bad).Valid);
+    }
+    {
+        std::vector<uint8> bad = base;
+        WriteLe32Local(bad, static_cast<size_t>(block0Off) + 4u, 4u);
+        EXPECT_FALSE(DecodeExrImage(bad).Valid);
+    }
+}
+
+TEST(ImageCodecsAndMaterialsTests, WebpRejectsVp8xVp8lDimensionMismatchAndPreservesSimpleTwoSymbolOrder)
+{
+    // 1. VP8X canvas 4x4 wrapping a 2x2 VP8L bitstream must be rejected.
+    {
+        const std::vector<uint8> rgba(2u * 2u * 4u, 128u);
+        const std::vector<uint8> valid = EncodeWebpLosslessImage(2u, 2u, rgba);
+        ASSERT_GT(valid.size(), 12u);
+        const std::vector<uint8> vp8lChunk(valid.begin() + 12, valid.end());
+
+        std::vector<uint8> bad;
+        auto pushTag = [&](const char t[4]) { bad.insert(bad.end(), t, t + 4); };
+        auto pushLe32 = [&](uint32 v) {
+            bad.push_back(static_cast<uint8>(v & 0xFFu));
+            bad.push_back(static_cast<uint8>((v >> 8u) & 0xFFu));
+            bad.push_back(static_cast<uint8>((v >> 16u) & 0xFFu));
+            bad.push_back(static_cast<uint8>((v >> 24u) & 0xFFu));
+        };
+        pushTag("RIFF");
+        pushLe32(static_cast<uint32>(4u + 18u + vp8lChunk.size()));
+        pushTag("WEBP");
+        pushTag("VP8X");
+        pushLe32(10u);
+        bad.push_back(0x10u); // alpha flag
+        bad.push_back(0u);
+        bad.push_back(0u);
+        bad.push_back(0u);
+        // canvas width - 1 = 3 (24-bit LE)
+        bad.push_back(3u);
+        bad.push_back(0u);
+        bad.push_back(0u);
+        // canvas height - 1 = 3 (24-bit LE)
+        bad.push_back(3u);
+        bad.push_back(0u);
+        bad.push_back(0u);
+        bad.insert(bad.end(), vp8lChunk.begin(), vp8lChunk.end());
+
+        EXPECT_FALSE(DecodeWebpImage(bad).Valid);
+    }
+
+    // 2. VP8L simple 2-symbol Huffman code with sym0=200 > sym1=50 (RFC 9649 §4.2.2).
+    {
+        LsbBitWriterLocal bw;
+        bw.WriteBits(0x2Fu, 8); // VP8L signature
+        bw.WriteBits(1u, 14);   // width - 1 = 1 -> width 2
+        bw.WriteBits(0u, 14);   // height - 1 = 0 -> height 1
+        bw.WriteBits(0u, 1);    // alpha_is_used
+        bw.WriteBits(0u, 3);    // version = 0
+        bw.WriteBits(0u, 1);    // no transforms
+        bw.WriteBits(0u, 1);    // no color cache
+        bw.WriteBits(0u, 1);    // no meta Huffman codes
+
+        // Green tree: simple code, 2 symbols, first is 8 bits: sym0=200 (code 0), sym1=50 (code 1).
+        bw.WriteBits(1u, 1);
+        bw.WriteBits(1u, 1);
+        bw.WriteBits(1u, 1);
+        bw.WriteBits(200u, 8);
+        bw.WriteBits(50u, 8);
+
+        // Red = 10, Blue = 20, Alpha = 255, Distance = 0 (each simple 1-symbol 8-bit).
+        for (const uint32 sym : {10u, 20u, 255u, 0u})
+        {
+            bw.WriteBits(1u, 1);
+            bw.WriteBits(0u, 1);
+            bw.WriteBits(1u, 1);
+            bw.WriteBits(sym, 8);
+        }
+
+        // Pixel 0: green code 0 -> 200; Pixel 1: green code 1 -> 50.
+        bw.WriteBits(0u, 1);
+        bw.WriteBits(1u, 1);
+        bw.Flush();
+
+        const std::vector<uint8>& vp8lPayload = bw.Bytes;
+        const bool pad = (vp8lPayload.size() & 1u) != 0u;
+        std::vector<uint8> webp;
+        auto pushTag = [&](const char t[4]) { webp.insert(webp.end(), t, t + 4); };
+        auto pushLe32 = [&](uint32 v) {
+            webp.push_back(static_cast<uint8>(v & 0xFFu));
+            webp.push_back(static_cast<uint8>((v >> 8u) & 0xFFu));
+            webp.push_back(static_cast<uint8>((v >> 16u) & 0xFFu));
+            webp.push_back(static_cast<uint8>((v >> 24u) & 0xFFu));
+        };
+        pushTag("RIFF");
+        pushLe32(static_cast<uint32>(4u + 8u + vp8lPayload.size() + (pad ? 1u : 0u)));
+        pushTag("WEBP");
+        pushTag("VP8L");
+        pushLe32(static_cast<uint32>(vp8lPayload.size()));
+        webp.insert(webp.end(), vp8lPayload.begin(), vp8lPayload.end());
+        if (pad) webp.push_back(0u);
+
+        const DecodedLdrImage img = DecodeWebpImage(webp);
+        ASSERT_TRUE(img.Valid) << img.Error;
+        ASSERT_EQ(img.Width, 2u);
+        ASSERT_EQ(img.Height, 1u);
+        ASSERT_EQ(img.Pixels.size(), 8u);
+        EXPECT_EQ(img.Pixels[1], 200u);
+        EXPECT_EQ(img.Pixels[5], 50u);
+    }
+}
+
 } // namespace

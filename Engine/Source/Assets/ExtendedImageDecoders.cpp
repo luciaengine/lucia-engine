@@ -317,10 +317,36 @@ struct HuffmanCode
     std::vector<uint16> Codes;
     std::vector<uint8> Lengths;
     bool IsSingle = false;
+    bool IsTwoSymbol = false;
     uint16 SingleSymbol = 0;
+    uint16 TwoSymbols[2] = {0, 0};
+
+    void BuildSimpleOne(uint16 symbol)
+    {
+        Counts.clear();
+        Symbols.clear();
+        Codes.clear();
+        Lengths.clear();
+        IsSingle = true;
+        IsTwoSymbol = false;
+        SingleSymbol = symbol;
+    }
+
+    void BuildSimpleTwo(uint16 sym0, uint16 sym1)
+    {
+        Counts.clear();
+        Symbols.clear();
+        Codes.clear();
+        Lengths.clear();
+        IsSingle = false;
+        IsTwoSymbol = true;
+        TwoSymbols[0] = sym0;
+        TwoSymbols[1] = sym1;
+    }
 
     bool Build(const std::vector<int>& codeLengths)
     {
+        IsTwoSymbol = false;
         Lengths.assign(codeLengths.size(), 0);
         int nonZeroCount = 0;
         uint16 lastNonZeroSym = 0;
@@ -387,6 +413,15 @@ struct HuffmanCode
         {
             return SingleSymbol;
         }
+        if (IsTwoSymbol)
+        {
+            const uint32 bit = br.ReadBits(1);
+            if (br.HasError())
+            {
+                return 0;
+            }
+            return TwoSymbols[bit & 1u];
+        }
         int code = 0;
         size_t offset = 0;
         for (int len = 1; len <= kMaxBits; ++len)
@@ -425,20 +460,23 @@ bool ReadHuffmanCode(LsbBitReader& br, int alphabetSize, HuffmanCode& out)
         const int numSymbols = static_cast<int>(br.ReadBits(1)) + 1;
         const uint32 isFirst8Bits = br.ReadBits(1);
         const uint16 sym0 = static_cast<uint16>(br.ReadBits(isFirst8Bits ? 8 : 1));
-        std::vector<int> lengths(static_cast<size_t>(alphabetSize), 0);
-        if (sym0 < alphabetSize)
+        if (br.HasError() || sym0 >= alphabetSize)
         {
-            lengths[sym0] = 1;
+            return false;
         }
-        if (numSymbols == 2)
+        if (numSymbols == 1)
         {
-            const uint16 sym1 = static_cast<uint16>(br.ReadBits(8));
-            if (sym1 < alphabetSize)
-            {
-                lengths[sym1] = 1;
-            }
+            out.BuildSimpleOne(sym0);
+            return true;
         }
-        return out.Build(lengths);
+        const uint16 sym1 = static_cast<uint16>(br.ReadBits(8));
+        if (br.HasError() || sym1 >= alphabetSize)
+        {
+            return false;
+        }
+        // RFC 9649 §4.2.2: simple 2-symbol codes assign code 0 to sym0 and code 1 to sym1.
+        out.BuildSimpleTwo(sym0, sym1);
+        return true;
     }
 
     const int numCodeLengthCodes = static_cast<int>(br.ReadBits(4)) + 4;
@@ -1136,25 +1174,39 @@ DecodedHdrImage DecodeExrImage(std::span<const uint8> bytes, uint64 maxPixels)
     for (uint32 b = 0; b < blockCount; ++b)
     {
         const uint64 off = offsets[b];
-        if (off + 8u > bytes.size())
+        if (off > bytes.size() || bytes.size() - off < 8u)
         {
             result.Error = "Invalid EXR scanline block offset";
             return result;
         }
         const int32 yCoord = static_cast<int32>(ReadLe32(bytes.data() + off));
         const uint32 packedSize = ReadLe32(bytes.data() + off + 4u);
-        if (off + 8u + packedSize > bytes.size())
+        if (bytes.size() - off - 8u < static_cast<size_t>(packedSize))
         {
             result.Error = "Truncated EXR scanline chunk";
             return result;
         }
+        if (yCoord < yMin || yCoord > yMax)
+        {
+            result.Error = "Invalid EXR scanline block Y coordinate";
+            return result;
+        }
 
-        const uint32 startRow = static_cast<uint32>(std::max(0, yCoord - yMin));
+        const uint32 startRow = static_cast<uint32>(static_cast<int64>(yCoord) - yMin);
         const uint32 rowsInBlock = std::min(linesPerBlock, height - startRow);
         const size_t rawSize = static_cast<size_t>(rowsInBlock) * static_cast<size_t>(width) * scanlineChannelBytes;
         const std::span<const uint8> packed(bytes.data() + off + 8u, packedSize);
 
-        if (compression == 0u || packedSize == rawSize)
+        if (compression == 0u)
+        {
+            if (packedSize != rawSize)
+            {
+                result.Error = "Invalid uncompressed EXR scanline chunk size";
+                return result;
+            }
+            rawBlock.assign(packed.begin(), packed.end());
+        }
+        else if (packedSize == rawSize)
         {
             rawBlock.assign(packed.begin(), packed.end());
         }
@@ -1177,6 +1229,11 @@ DecodedHdrImage DecodeExrImage(std::span<const uint8> bytes, uint64 maxPixels)
                 return result;
             }
             ExrDeinterleaveAndUnpredict(inflated.data(), inflated.size(), rawBlock);
+        }
+        if (rawBlock.size() < rawSize)
+        {
+            result.Error = "Truncated EXR decoded scanline block";
+            return result;
         }
 
         auto readScalar = [&](const uint8* ptr, uint32 pixelType) -> float32
@@ -1453,6 +1510,13 @@ DecodedLdrImage DecodeWebpImage(std::span<const uint8> bytes, uint64 maxPixels)
         return result;
     }
 
+    if ((canvasW > 0 && canvasW != static_cast<uint32>(width)) ||
+        (canvasH > 0 && canvasH != static_cast<uint32>(height)))
+    {
+        result.Error = "WebP VP8X canvas dimensions do not match VP8L bitstream dimensions";
+        return result;
+    }
+
     std::vector<uint32> argb;
     if (!DecodeVp8lImageData(br, width, height, true, argb))
     {
@@ -1460,8 +1524,8 @@ DecodedLdrImage DecodeWebpImage(std::span<const uint8> bytes, uint64 maxPixels)
         return result;
     }
 
-    result.Width = (canvasW > 0) ? canvasW : static_cast<uint32>(width);
-    result.Height = (canvasH > 0) ? canvasH : static_cast<uint32>(height);
+    result.Width = static_cast<uint32>(width);
+    result.Height = static_cast<uint32>(height);
     result.Channels = 4u;
     result.Pixels.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
     for (size_t i = 0; i < argb.size(); ++i)

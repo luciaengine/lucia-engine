@@ -3835,16 +3835,12 @@ CableChainHandle JoltPhysicsBackend::CreateCableChain(const CableChainSettings& 
         dcs.mLimitsSpringSettings.mFrequency = settings.springFrequencyHz;
         dcs.mLimitsSpringSettings.mDamping = settings.springDamping;
 
-        JPH::BodyLockWrite lockA(m_Impl->physicsSystem.GetBodyLockInterface(), bA);
-        JPH::BodyLockWrite lockB(m_Impl->physicsSystem.GetBodyLockInterface(), bB);
-        if (lockA.Succeeded() && lockB.Succeeded())
+        JPH::Ref<JPH::TwoBodyConstraint> c =
+            CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, dcs, bA, bB);
+        if (c)
         {
-            JPH::Ref<JPH::TwoBodyConstraint> c = dcs.Create(lockA.GetBody(), lockB.GetBody());
-            if (c)
-            {
-                m_Impl->physicsSystem.AddConstraint(c.GetPtr());
-                slot.constraints.push_back(c);
-            }
+            m_Impl->physicsSystem.AddConstraint(c.GetPtr());
+            slot.constraints.push_back(c);
         }
     }
 
