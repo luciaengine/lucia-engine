@@ -989,6 +989,9 @@ UIElement* HumanoidPanel::AddPreviewCard(UIElement& grid, const std::string& res
         UI::Layout::SetBackgroundPath(*thumb, imagePath);
         thumb->Style().Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Cover});
     }
+    auto frame = std::make_unique<UIElement>();
+    frame->AddClass("humanoid-card-frame");
+    thumb->AddChild(std::move(frame));
     card->AddChild(std::move(thumb));
 
     auto caption = std::make_unique<UIElement>();
@@ -2936,7 +2939,11 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         GarmentTestState::Clear(m_Document.Model);
         if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
             m_Document.Model["asset"].contains("extras") && m_Document.Model["asset"]["extras"].is_object())
-            m_Document.Model["asset"]["extras"].erase("activeGarmentCatalog");
+        {
+            auto& extras = m_Document.Model["asset"]["extras"];
+            extras.erase("activeGarmentCatalog");
+            extras.erase("activeGarmentTint");
+        }
         m_View.SimulateCloth = false;
         m_Flow = false;
         m_History.Commit();

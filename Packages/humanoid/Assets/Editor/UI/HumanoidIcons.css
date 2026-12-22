@@ -608,6 +608,7 @@
     flex-grow: 1;
 }
 .humanoid-card-thumb {
+    position: relative;
     width: 100%;
     height: 76px;
     border-radius: 6px;
@@ -616,18 +617,28 @@
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
-    border-width: 1.5px;
+    border-width: 0;
     border-color: transparent;
 }
 .humanoid-card-2 .humanoid-card-thumb {
     height: 98px;
 }
-.humanoid-card:hover .humanoid-card-thumb {
+.humanoid-card-frame {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    border-radius: 6px;
     border-width: 1.5px;
+    border-color: transparent;
+    background-color: transparent;
+    pointer-events: none;
+}
+.humanoid-card:hover .humanoid-card-frame {
     border-color: rgba(255, 255, 255, 0.34);
 }
-.humanoid-card.humanoid-on .humanoid-card-thumb {
-    border-width: 1.5px;
+.humanoid-card.humanoid-on .humanoid-card-frame {
     border-color: var(--ui_color_accent);
 }
 .humanoid-card-caption {
