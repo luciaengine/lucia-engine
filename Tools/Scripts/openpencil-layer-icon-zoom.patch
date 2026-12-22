@@ -1,56 +1,27 @@
---- a/src/components/LayerTree/geometry.ts
-+++ b/src/components/LayerTree/geometry.ts
-@@ -1,3 +1,3 @@
--import { computed } from 'vue'
-+import { computed, inject, provide, type InjectionKey, type Ref } from 'vue'
- 
- import { remToPx } from '@/app/shell/root-font-size'
-@@ -6,4 +6,10 @@
- // It is in rem so the rows follow the interface size; scroll math and the virtualizer take pixels.
- const ROW_HEIGHT_REM = 1.5
-+const ICON_SIZE_REM = 0.75
-+const iconSizeKey: InjectionKey<Readonly<Ref<number | null>>> = Symbol('layer-tree-icon-size')
-+
-+export function provideLayerTreeIconSize(size: Readonly<Ref<number | null>>) {
-+  provide(iconSizeKey, size)
-+}
- const INDENT_REM = 1
- // Mirrors the `layer-tree` theme: a name follows the disclosure (w-4), a gap (gap-1), the icon
-@@ -20,9 +26,11 @@
- 
- /** The layer tree's row geometry in pixels at the current interface size. */
--export function useLayerTreeGeometry() {
-+export function useLayerTreeGeometry(iconOverride = inject(iconSizeKey, null)) {
-+  const iconSize = computed(() => iconOverride?.value ?? remToPx(ICON_SIZE_REM))
-   return {
--    rowHeight: computed(() => remToPx(ROW_HEIGHT_REM)),
-+    iconSize,
-+    rowHeight: computed(() => Math.max(remToPx(ROW_HEIGHT_REM), iconSize.value + 4)),
-     indent: computed(() => remToPx(INDENT_REM)),
--    nameStart: computed(() => remToPx(NAME_START_REM)),
-+    nameStart: computed(() => remToPx(NAME_START_REM - ICON_SIZE_REM) + iconSize.value),
-     buttons: computed(() => remToPx(BUTTONS_REM)),
-     /** Space a variable mode badge takes besides its text. */
+diff --git a/src/components/LayerTree/LayerTree.vue b/src/components/LayerTree/LayerTree.vue
+index d9cb1b8..4baf36e 100644
 --- a/src/components/LayerTree/LayerTree.vue
 +++ b/src/components/LayerTree/LayerTree.vue
-@@ -1,4 +1,4 @@
+@@ -1,5 +1,5 @@
  <script setup lang="ts">
 -import { useElementSize, useScroll } from '@vueuse/core'
 +import { useElementSize, useLocalStorage, useScroll } from '@vueuse/core'
+ import { isEqual } from 'es-toolkit'
  import { TreeItem, TreeVirtualizer, ContextMenuPortal } from 'reka-ui'
  import { tv } from 'tailwind-variants'
-@@ -25,5 +25,5 @@
+@@ -26,7 +26,7 @@ import AppContextMenuTrigger from '@/components/ui/menu/AppContextMenuTrigger.vu
+ import layerTreeTheme from '@/theme/layer-tree'
  
  import CanvasMenu from '../canvas/CanvasMenu.vue'
 -import { useLayerTreeGeometry } from './geometry'
 +import { provideLayerTreeIconSize, useLayerTreeGeometry } from './geometry'
  import LayerTreeNodeRow from './LayerTreeNodeRow.vue'
  import LayerTreeRenameRow from './LayerTreeRenameRow.vue'
-@@ -53,6 +53,15 @@
+ import LayerTreeStickyRow from './LayerTreeStickyRow.vue'
+@@ -54,8 +54,17 @@ defineOptions({ inheritAttrs: false })
+ 
  const { ui } = defineProps<{ ui?: LayerTreeUI }>()
  
--const { rowHeight, indent, nameStart, buttons, badge, badgeTextSize, issueMark } =
--  useLayerTreeGeometry()
 +const location = globalThis.location
 +const bundledInLucia =
 +  (location?.protocol === 'lucia-app:' && location.hostname === 'editor') ||
@@ -59,12 +30,21 @@
 +const iconOverride = computed(() =>
 +  bundledInLucia && storedIconSize.value > 0 ? Math.min(64, Math.round(storedIconSize.value)) : null
 +)
-+const { rowHeight, iconSize, indent, nameStart, buttons, badge, badgeTextSize, issueMark } =
-+  useLayerTreeGeometry(iconOverride)
+ const {
+   rowHeight,
++  iconSize,
+   indent,
+   nameStart,
+   rowEnd,
+@@ -65,11 +74,23 @@ const {
+   badge,
+   nameFadeWidth,
+   badgeTextSize
+-} = useLayerTreeGeometry()
++} = useLayerTreeGeometry(iconOverride)
 +provideLayerTreeIconSize(iconOverride)
- const attrs = useAttrs()
  const styles = tv(layerTreeTheme)()
-@@ -60,4 +69,15 @@
+ provideLayerTreeUI(() => ui)
  const store = useEditorStore()
  const viewport = useTemplateRef<HTMLElement>('viewport')
 +const mac = /Mac/.test(globalThis.navigator?.platform ?? '')
@@ -80,26 +60,81 @@
 +
  /** How far the rows are scrolled, for the pinned top-level row. */
  const { y: scrollTop } = useScroll(viewport)
-@@ -279,4 +299,6 @@
-           v-bind="attrs"
+ const { width: viewportWidth } = useElementSize(viewport)
+@@ -301,7 +322,9 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+         <div
+           v-bind="$attrs"
            class="relative min-h-0 flex-1 overflow-hidden px-1"
 +          :style="{ '--lucia-layer-icon-size': bundledInLucia ? `${iconSize}px` : undefined }"
+           :data-overflow-end="overflowEnd || undefined"
 +          @wheel="resizeLayerIcons"
            @focusin="scope.actions.setFocused(true)"
            @focusout="onFocusOut($event, scope.actions)"
+         >
+diff --git a/src/components/LayerTree/geometry.ts b/src/components/LayerTree/geometry.ts
+index c5451af..0f18ad5 100644
+--- a/src/components/LayerTree/geometry.ts
++++ b/src/components/LayerTree/geometry.ts
+@@ -1,10 +1,16 @@
+-import { computed } from 'vue'
++import { computed, inject, provide, type InjectionKey, type Ref } from 'vue'
+ 
+ import { remToPx } from '@/app/shell/root-font-size'
+ 
+ // Virtualized offsets, both display/rename rows and the drop indicator must use the same geometry.
+ // It is in rem so the rows follow the interface size; scroll math and the virtualizer take pixels.
+ const ROW_HEIGHT_REM = 1.5
++const ICON_SIZE_REM = 0.75
++const iconSizeKey: InjectionKey<Readonly<Ref<number | null>>> = Symbol('layer-tree-icon-size')
++
++export function provideLayerTreeIconSize(size: Readonly<Ref<number | null>>) {
++  provide(iconSizeKey, size)
++}
+ const INDENT_REM = 1
+ 
+ const rowPartRem = {
+@@ -28,16 +34,15 @@ export const layerRowPartSizes: Record<string, string> = {
+ }
+ 
+ /** The layer tree's row geometry in pixels at the current interface size. */
+-export function useLayerTreeGeometry() {
++export function useLayerTreeGeometry(iconOverride = inject(iconSizeKey, null)) {
++  const iconSize = computed(() => iconOverride?.value ?? remToPx(ICON_SIZE_REM))
+   return {
+-    rowHeight: computed(() => remToPx(ROW_HEIGHT_REM)),
++    iconSize,
++    rowHeight: computed(() => Math.max(remToPx(ROW_HEIGHT_REM), iconSize.value + 4)),
+     indent: computed(() => remToPx(INDENT_REM)),
+     nameStart: computed(() =>
+-      remToPx(
+-        rowPartRem['--layer-row-disclosure'] +
+-          rowPartRem['--layer-row-icon'] +
+-          2 * rowPartRem['--layer-row-gap']
+-      )
++      remToPx(rowPartRem['--layer-row-disclosure'] + 2 * rowPartRem['--layer-row-gap']) +
++      iconSize.value
+     ),
+     /** After the trailing block's last part: its end padding and the row's gap before it. */
+     rowEnd: computed(() => remToPx(2 * rowPartRem['--layer-row-gap'])),
+diff --git a/src/theme/layer-tree.ts b/src/theme/layer-tree.ts
+index efff811..b3d20cb 100644
 --- a/src/theme/layer-tree.ts
 +++ b/src/theme/layer-tree.ts
-@@ -12,5 +12,5 @@
-       'flex w-4 shrink-0 cursor-pointer items-center justify-center text-current transition-transform',
-     disclosurePlaceholder: 'w-4 shrink-0',
--    icon: 'size-3 shrink-0',
+@@ -12,7 +12,7 @@ const layerTreeTheme = {
+     disclosure:
+       'flex w-(--layer-row-disclosure) shrink-0 cursor-pointer items-center justify-center text-current transition-transform',
+     disclosurePlaceholder: 'w-(--layer-row-disclosure) shrink-0',
+-    icon: 'size-(--layer-row-icon) shrink-0',
 +    icon: 'size-[var(--lucia-layer-icon-size,0.75rem)] shrink-0',
-     label: 'flex min-w-0 flex-1 items-center gap-1.5',
-     // The issue mark and buttons stay at the panel's edge however far the rows scroll sideways.
-@@ -25,5 +25,5 @@
+     label: 'flex min-w-0 flex-1 items-center gap-(--layer-row-badge-gap)',
+     name: 'min-w-0 overflow-hidden whitespace-nowrap ltr:data-cut:mask-r-from-[calc(100%-var(--layer-row-name-fade))] rtl:data-cut:mask-l-from-[calc(100%-var(--layer-row-name-fade))]',
+     modeBadge: [
+@@ -37,7 +37,7 @@ const layerTreeTheme = {
+     actionIcon: 'size-3',
      dropIndicator: 'pointer-events-none absolute bg-accent',
      renameRow: 'group/row relative flex w-full items-center pe-1 text-2xs text-surface',
 -    renameIcon: 'size-3 shrink-0 opacity-70',
 +    renameIcon: 'size-[var(--lucia-layer-icon-size,0.75rem)] shrink-0 opacity-70',
      renameInput:
        'min-w-0 flex-1 rounded border border-accent bg-input px-1 py-0 text-2xs text-surface outline-none'
+   },

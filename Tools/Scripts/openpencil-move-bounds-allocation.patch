@@ -1,10 +1,11 @@
+diff --git a/packages/scene-graph/src/coordinate.ts b/packages/scene-graph/src/coordinate.ts
+index fe8a75d6..bd9b513a 100644
 --- a/packages/scene-graph/src/coordinate.ts
 +++ b/packages/scene-graph/src/coordinate.ts
-@@ -3,9 +3,13 @@
- import { FITTED_CONTAINER_TYPES } from './node-defaults'
+@@ -10,7 +10,11 @@ import { FITTED_CONTAINER_TYPES } from './node-defaults'
  import type { Rect, Vector } from './primitives'
  import type { SceneNode } from './types'
-
+ 
 -export function getWorldMatrix(node: SceneNode, graph: Pick<SceneGraph, 'getNode'>): Mat3 {
 +export function getWorldMatrix(
 +  node: SceneNode,
@@ -13,40 +14,36 @@
 +): Mat3 {
    const chain: SceneNode[] = []
    let current: SceneNode | undefined = node
-
-   while (current) {
-@@ -16,9 +20,9 @@
-
+ 
+@@ -23,7 +27,7 @@ export function getWorldMatrix(node: SceneNode, graph: Pick<SceneGraph, 'getNode
    let matrix = Matrix.identity()
-
+ 
    for (const n of chain) {
 -    const local = getNodeLocalMatrix(n)
 +    const local = getNodeLocalMatrix(n, n === node ? position : n)
      matrix = Matrix.multiply(matrix, local)
    }
-
-   return matrix
-@@ -43,10 +47,14 @@
- function cornersOf(node: Pick<SceneNode, 'width' | 'height'>): number[] {
-   return [0, 0, node.width, 0, node.width, node.height, 0, node.height]
+ 
+@@ -34,8 +38,12 @@ function localBox(node: Pick<SceneNode, 'width' | 'height'>): Rect {
+   return { x: 0, y: 0, width: node.width, height: node.height }
  }
-
+ 
 -export function getAxisAlignedWorldBounds(node: SceneNode, graph: Pick<SceneGraph, 'getNode'>) {
--  return boundsOfPoints(Matrix.mapPoints(getWorldMatrix(node, graph), cornersOf(node)))
+-  return visualBoundsToRect(transformedRectBounds(getWorldMatrix(node, graph), localBox(node)))
 +export function getAxisAlignedWorldBounds(
 +  node: SceneNode,
 +  graph: Pick<SceneGraph, 'getNode'>,
 +  position: Vector = node
 +) {
-+  return boundsOfPoints(Matrix.mapPoints(getWorldMatrix(node, graph, position), cornersOf(node)))
++  return visualBoundsToRect(transformedRectBounds(getWorldMatrix(node, graph, position), localBox(node)))
  }
-
+ 
  /** World matrix of a parent; the document root and a missing parent are the identity. */
- export function getParentWorldMatrix(
+diff --git a/packages/scene-graph/tests/world-bounds.test.ts b/packages/scene-graph/tests/world-bounds.test.ts
+index 896558da..1b7cca7e 100644
 --- a/packages/scene-graph/tests/world-bounds.test.ts
 +++ b/packages/scene-graph/tests/world-bounds.test.ts
-@@ -47,8 +47,15 @@
-     expect(bounds.x).toBeCloseTo(250, 10)
+@@ -48,6 +48,13 @@ describe('axis-aligned world bounds', () => {
      expect(bounds.y).toBeCloseTo(120, 10)
      expect(bounds.width).toBeCloseTo(20, 10)
      expect(bounds.height).toBeCloseTo(40, 10)
@@ -59,12 +56,12 @@
 +    expect(child.y).toBe(30)
    })
  })
-
- describe('axis-aligned bounds in a parent', () => {
+ 
+diff --git a/packages/vue/src/shared/input/move/snap.ts b/packages/vue/src/shared/input/move/snap.ts
+index efc9af42..c114a8c1 100644
 --- a/packages/vue/src/shared/input/move/snap.ts
 +++ b/packages/vue/src/shared/input/move/snap.ts
-@@ -15,9 +15,9 @@
-   const boxes = []
+@@ -16,7 +16,7 @@ function movingSelectionBounds(drag: DragMove, dx: number, dy: number, editor: E
    for (const [id, original] of drag.originals) {
      const node = editor.graph.getNode(id)
      if (!node) continue
@@ -73,14 +70,14 @@
    }
    if (boxes.length === 0) return null
    const bounds = computeBounds(boxes)
-   return { ...bounds, x: bounds.x + dx, y: bounds.y + dy }
+diff --git a/packages/vue/tests/shared/input/move/threshold.test.ts b/packages/vue/tests/shared/input/move/threshold.test.ts
+index ec0a36c4..b3603e7e 100644
 --- a/packages/vue/tests/shared/input/move/threshold.test.ts
 +++ b/packages/vue/tests/shared/input/move/threshold.test.ts
-@@ -88,8 +88,24 @@
-       editor.dispose()
+@@ -89,6 +89,22 @@ describe('selection move drag threshold', () => {
      }
    })
-
+ 
 +  test('uses geometry alone to place moving layers for snapping', () => {
 +    const { editor, drag, nodeId } = setupMoveDrag()
 +    const node = editor.graph.getNode(nodeId)!
@@ -99,5 +96,4 @@
 +
    test('Control bypasses object and pixel snapping during movement', () => {
      const { editor, drag, nodeId } = setupMoveDrag()
-
-     handleMoveMove(drag, 16.25, 27.75, 110, 200, editor, { ctrlKey: true })
+ 

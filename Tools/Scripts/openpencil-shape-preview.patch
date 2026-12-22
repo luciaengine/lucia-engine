@@ -1,14 +1,16 @@
+diff --git a/packages/vue/src/shared/input/draw.ts b/packages/vue/src/shared/input/draw.ts
+index 7258faf..7976012 100644
 --- a/packages/vue/src/shared/input/draw.ts
 +++ b/packages/vue/src/shared/input/draw.ts
-@@ -138,6 +138,7 @@
+@@ -138,6 +138,7 @@ function createDraw(
    const graph = editor.graph
    const preview = editor.beginNodePreview('Draw dimensions')
    let finished = false
 +  let lastGeometry: Partial<SceneNode> | undefined
-
+ 
    function cancel() {
      if (finished) return
-@@ -194,7 +195,13 @@
+@@ -194,7 +195,13 @@ function createDraw(
      snap,
      nodeId,
      update: (changes) => {
