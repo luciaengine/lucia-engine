@@ -873,6 +873,21 @@ if(GLSLC_EXECUTABLE)
         endif()
     endforeach()
 
+    set(_PT_RDNN_SRC "")
+    foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+        if(EXISTS "${_shader_dir}/path_trace_rdnn.comp")
+            set(_PT_RDNN_SRC "${_shader_dir}/path_trace_rdnn.comp")
+            break()
+        endif()
+    endforeach()
+    if(_PT_RDNN_SRC)
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_rdnn_coopmat.comp.spv
+            SOURCE ${_PT_RDNN_SRC}
+            DEFINES -DGE_USE_COOP_MATRIX
+            COMMENT "Compiling cooperative-matrix RayDenoiser shader (vulkan1.3)")
+    endif()
+
     if(EXISTS "${GE_AMBIENT_OCCLUSION_SHADER_DIR}/rtao_trace.comp")
         ge_compile_shader(VULKAN13
             OUTPUT ${SHADER_OUTPUT_DIR}/rtao_trace.comp.spv
@@ -2057,6 +2072,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_wf_resolve path_trace_wf_resolve.comp)
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn path_trace_rdnn.comp)
+    _ge_add_shaderpkg_compute(path_trace_rdnn_coopmat path_trace_rdnn_coopmat.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
     _ge_add_shaderpkg_compute(pt_deform_positions pt_deform_positions.comp)

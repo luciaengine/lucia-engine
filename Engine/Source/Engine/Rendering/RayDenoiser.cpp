@@ -179,7 +179,11 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
         std::memcpy(mapped, kRayDenoiserWeights, kModelSize);
         m_Device->FlushMappedRange(m_NetworkWeights, 0, kModelSize);
         m_Device->UnmapBuffer(m_NetworkWeights);
-        Logger::Log::Info("PathTracing: running RayDenoiser net8rq (16 layers) at {}x{}", width, height);
+        const char* wmmaEnv = std::getenv("GE_PT_NEURAL_WMMA");
+        const bool usingWmma = m_Device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
+                               !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
+        Logger::Log::Info("PathTracing: running RayDenoiser net8rq (16 layers, {}) at {}x{}",
+                          usingWmma ? "WMMA 16x16 FP16" : "FP32", width, height);
     }
 
     const uint32_t pixels = width * height;

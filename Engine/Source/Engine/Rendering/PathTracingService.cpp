@@ -1154,8 +1154,21 @@ void PathTracingService::LoadShaders()
         }
     }
     if (const char* neural = std::getenv("GE_PT_NEURAL_DENOISE"); neural && std::strcmp(neural, "1") == 0)
-        loadCompute("Shaders/path_trace_rdnn.shaderpkg", "PathTracing.RayDenoiser", m_NetworkPipeline,
-                    m_NetworkMeta, m_NetworkSet0Layout);
+    {
+        const char* wmmaEnv = std::getenv("GE_PT_NEURAL_WMMA");
+        const bool useWmma = m_Device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
+                             !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
+        if (useWmma)
+        {
+            loadCompute("Shaders/path_trace_rdnn_coopmat.shaderpkg", "PathTracing.RayDenoiser.WMMA",
+                        m_NetworkPipeline, m_NetworkMeta, m_NetworkSet0Layout);
+        }
+        if (!m_NetworkPipeline.IsValid())
+        {
+            loadCompute("Shaders/path_trace_rdnn.shaderpkg", "PathTracing.RayDenoiser", m_NetworkPipeline,
+                        m_NetworkMeta, m_NetworkSet0Layout);
+        }
+    }
     loadCompute("Shaders/path_trace_env_cdf.shaderpkg", "PathTracing.EnvCdf", m_EnvCdfPipeline, m_EnvCdfMeta,
                 m_EnvCdfSet0Layout);
     loadCompute("Shaders/path_trace_cache_decay.shaderpkg", "PathTracing.CacheDecay", m_CacheDecayPipeline,

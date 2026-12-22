@@ -1,7 +1,15 @@
 #version 460
 // Adapted from RayEngine Conv3x3.hlsl and Frame.hlsl. Copyright 2026 Tyler Ray
 // and RayEngine contributors. Apache-2.0, see Licenses/RayEngine.
-// Lucia uses tiled FP32 arithmetic, packed FP16 features and GPU light calibration.
+// Lucia uses tiled FP32 arithmetic (or VK_KHR_cooperative_matrix 16x16x16 FP16->FP32
+// WMMA when GE_USE_COOP_MATRIX is defined), packed FP16 features and GPU light calibration.
+
+#ifdef GE_USE_COOP_MATRIX
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
 
 #include "Includes/path_trace_guide.glsl"
 
@@ -58,6 +66,11 @@ vec4 Feature(ivec2 p, ivec2 size, uint c)
 
 shared vec4 features[128];
 shared vec4 kernels[64];
+#ifdef GE_USE_COOP_MATRIX
+shared float16_t coopFeat[512];   // 32 spatial rows x 16 input channels (row-major)
+shared float16_t coopWeight[256]; // 16 input channels x 16 output channels (row-major)
+shared float coopOut[512];        // 32 spatial rows x 16 output channels (row-major)
+#endif
 
 // A workgroup multiplies 32 spatial rows by 16 output channels. Each lane
 // accumulates two rows of four channels, reusing each block across all taps.
@@ -70,9 +83,116 @@ void Convolve()
     uint outStart = gl_WorkGroupID.y * 16u;
     uint outCol = outStart + (lane % 4u) * 4u;
     uint bias = (weights.y + outCol) / 2u;
-    vec4 a = vec4(unpackHalf2x16(model[bias]), unpackHalf2x16(model[bias + 1u]));
-    vec4 b = a;
+    vec4 biasVec = vec4(unpackHalf2x16(model[bias]), unpackHalf2x16(model[bias + 1u]));
     uint channels = layer.z + extra.x;
+
+#ifdef GE_USE_COOP_MATRIX
+    // Broadcast the 16-channel bias across all 32 spatial rows in shared memory.
+    {
+        uint row = lane / 4u;
+        uint col = (lane % 4u) * 4u;
+        uint base0 = row * 16u + col;
+        uint base1 = (row + 16u) * 16u + col;
+        coopOut[base0 + 0u] = biasVec.x;
+        coopOut[base0 + 1u] = biasVec.y;
+        coopOut[base0 + 2u] = biasVec.z;
+        coopOut[base0 + 3u] = biasVec.w;
+        coopOut[base1 + 0u] = biasVec.x;
+        coopOut[base1 + 1u] = biasVec.y;
+        coopOut[base1 + 2u] = biasVec.z;
+        coopOut[base1 + 3u] = biasVec.w;
+    }
+    barrier();
+
+    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0;
+    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1;
+    if (gl_NumSubgroups >= 2u)
+    {
+        if (gl_SubgroupID < 2u)
+            coopMatLoad(acc0, coopOut, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+    }
+    else
+    {
+        coopMatLoad(acc0, coopOut, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+        coopMatLoad(acc1, coopOut, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+    }
+
+    for (uint tap = 0u; tap < 9u; ++tap)
+    {
+        ivec2 shift = ivec2(int(tap % 3u), int(tap / 3u)) - 1;
+        for (uint k = 0u; k < channels; k += 16u)
+        {
+            uint wRow = lane / 4u;
+            uint wCol = (lane % 4u) * 4u;
+            uint at = (weights.x + (tap * channels + k + wRow) * layer.w + outStart + wCol) / 2u;
+            vec2 wh0 = unpackHalf2x16(model[at]);
+            vec2 wh1 = unpackHalf2x16(model[at + 1u]);
+            uint wDst = wRow * 16u + wCol;
+            coopWeight[wDst + 0u] = float16_t(wh0.x);
+            coopWeight[wDst + 1u] = float16_t(wh0.y);
+            coopWeight[wDst + 2u] = float16_t(wh1.x);
+            coopWeight[wDst + 3u] = float16_t(wh1.y);
+
+            for (uint i = lane; i < 128u; i += 64u)
+            {
+                uint pixel = block + i / 4u;
+                ivec2 p = ivec2(int(pixel) % size.x, int(pixel) / size.x);
+                vec4 fv = Feature(p + shift, size, k + (i % 4u) * 4u);
+                uint fDst = i * 4u;
+                coopFeat[fDst + 0u] = float16_t(fv.x);
+                coopFeat[fDst + 1u] = float16_t(fv.y);
+                coopFeat[fDst + 2u] = float16_t(fv.z);
+                coopFeat[fDst + 3u] = float16_t(fv.w);
+            }
+            barrier();
+
+            if (gl_NumSubgroups >= 2u)
+            {
+                if (gl_SubgroupID < 2u)
+                {
+                    coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA;
+                    coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matB;
+                    coopMatLoad(matA, coopFeat, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    coopMatLoad(matB, coopWeight, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    acc0 = coopMatMulAdd(matA, matB, acc0);
+                }
+            }
+            else
+            {
+                coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA0;
+                coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA1;
+                coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matB;
+                coopMatLoad(matA0, coopFeat, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                coopMatLoad(matA1, coopFeat, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                coopMatLoad(matB, coopWeight, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                acc0 = coopMatMulAdd(matA0, matB, acc0);
+                acc1 = coopMatMulAdd(matA1, matB, acc1);
+            }
+            barrier();
+        }
+    }
+
+    if (gl_NumSubgroups >= 2u)
+    {
+        if (gl_SubgroupID < 2u)
+            coopMatStore(acc0, coopOut, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+    }
+    else
+    {
+        coopMatStore(acc0, coopOut, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+        coopMatStore(acc1, coopOut, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+    }
+    barrier();
+
+    uint row = lane / 4u;
+    uint col = (lane % 4u) * 4u;
+    uint base0 = row * 16u + col;
+    uint base1 = (row + 16u) * 16u + col;
+    vec4 a = vec4(coopOut[base0 + 0u], coopOut[base0 + 1u], coopOut[base0 + 2u], coopOut[base0 + 3u]);
+    vec4 b = vec4(coopOut[base1 + 0u], coopOut[base1 + 1u], coopOut[base1 + 2u], coopOut[base1 + 3u]);
+#else
+    vec4 a = biasVec;
+    vec4 b = a;
     for (uint tap = 0u; tap < 9u; ++tap)
     {
         ivec2 shift = ivec2(int(tap % 3u), int(tap / 3u)) - 1;
@@ -101,6 +221,7 @@ void Convolve()
             barrier();
         }
     }
+#endif
     uint pixel = block + lane / 4u;
     if (pixel < pixels)
         WriteFour((pixel * layer.w + outCol) / 2u, layer.w == 16u ? a : max(a, vec4(0.0)));
