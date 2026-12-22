@@ -17970,13 +17970,24 @@ TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
         ASSERT_TRUE(res);
         EXPECT_TRUE(res.Degradation.skips.empty());
 
+        const auto sun = FindByTag(stormWorld, "sun");
+        const auto camera = FindByTag(stormWorld, "camera");
         const auto sky = FindByTag(stormWorld, "sky");
         const auto post = FindByTag(stormWorld, "post");
         const auto weather = FindByTag(stormWorld, "weather");
         const auto ddgi = FindByTag(stormWorld, "ddgi");
         const auto terrain = FindByTag(stormWorld, "terrain");
         const auto ocean = FindByTag(stormWorld, "ocean");
-        ASSERT_TRUE(sky.IsValid() && post.IsValid() && weather.IsValid() && ddgi.IsValid() && terrain.IsValid() && ocean.IsValid());
+        ASSERT_TRUE(sun.IsValid() && camera.IsValid() && sky.IsValid() && post.IsValid() && weather.IsValid() && ddgi.IsValid() && terrain.IsValid() && ocean.IsValid());
+
+        const auto* sunLight = stormWorld.GetComponent<Components::Light>(sun);
+        ASSERT_NE(sunLight, nullptr);
+        EXPECT_EQ(sunLight->IntensityUnit, Components::LightUnit::Lux);
+        EXPECT_GE(sunLight->Intensity, 50000.0f);
+
+        const auto* cam = stormWorld.GetComponent<Components::Camera>(camera);
+        ASSERT_NE(cam, nullptr);
+        EXPECT_EQ(cam->ExposureControl, Components::ExposureMode::Auto);
 
         EXPECT_TRUE(stormWorld.GetComponent<Components::VolumetricClouds>(post)->Enabled);
         EXPECT_TRUE(stormWorld.GetComponent<Components::ContrastAdaptiveSharpenEffect>(post)->Enabled);
