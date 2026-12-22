@@ -208,7 +208,7 @@ GE_API uint32_t GE_CDECL GE_ScriptingGetAbiVersion(void);
 // 4.0 removes the GE_Input_* exports and GE_InputActionState: scripts reach Input through its generated
 // table (GE_Input_GetInterface). It adds GE_GetLastScriptError.
 // 4.1 adds GE_Result_Busy, which GE_SwapPreloadedContext returns while another swap runs — additive, minor bump.
-static const uint32_t GE_ABI_VERSION_CURRENT = GE_ABI_VERSION_ENCODE(4u, 1u);
+static const uint32_t GE_ABI_VERSION_CURRENT = GE_ABI_VERSION_ENCODE(4u, 2u);
 
 // Forward declarations for function pointer types used in the interface
 typedef GE_Result (GE_CDECL *GE_Log_Fn)(GE_LogLevel level, const char* msg, uint32_t msgLen);
@@ -506,6 +506,21 @@ GE_API GE_Result GE_CDECL GE_UIElement_SetZIndex(uint64_t instanceId, int32_t zI
 // clips its children does not shrink it. A tooltip, a menu or a drag anchors to this.
 // A null out-parameter is InvalidArg; a handle that no longer resolves is NotFound.
 GE_API GE_Result GE_CDECL GE_UIElement_GetRect(uint64_t instanceId, float* x, float* y, float* width, float* height);
+
+// Dynamic UI tree manipulation & visibility / localization binding (added in ABI 4.2).
+GE_API GE_Result GE_CDECL GE_UIElement_AppendChildByTag(uint64_t parentId, const char* tagName,
+                                                        const char* idOrNull, uint64_t* outChildId);
+GE_API GE_Result GE_CDECL GE_UIElement_AppendXml(uint64_t parentId, const char* xmlUtf8,
+                                                 uint64_t* outRootChildId);
+GE_API GE_Result GE_CDECL GE_UIElement_RemoveFromParent(uint64_t instanceId);
+GE_API GE_Result GE_CDECL GE_UIElement_ClearChildren(uint64_t parentId);
+GE_API GE_Result GE_CDECL GE_UIElement_GetChildCount(uint64_t parentId, int32_t* outCount);
+GE_API GE_Result GE_CDECL GE_UIElement_GetChildAt(uint64_t parentId, int32_t index, uint64_t* outChildId);
+GE_API GE_Result GE_CDECL GE_UIElement_FindDescendant(uint64_t parentId, const char* id, uint64_t* outChildId);
+GE_API GE_Result GE_CDECL GE_UIElement_SetVisible(uint64_t instanceId, int32_t visible);
+GE_API GE_Result GE_CDECL GE_UIElement_GetVisible(uint64_t instanceId, int32_t* outVisible);
+GE_API GE_Result GE_CDECL GE_UIElement_BindLocalization(uint64_t instanceId, uint64_t keyHash,
+                                                        const char* fallbackUtf8);
 
 // -------- Element TYPES defined outside C++ --------
 // The lifecycle layer: who may define element types, which tags they own, and what happens

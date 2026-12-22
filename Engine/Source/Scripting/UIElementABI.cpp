@@ -37,6 +37,9 @@
 #include "UI/Controls/Label.h"
 #include "UI/Controls/MarkdownText.h"
 #include "UI/Controls/ScrollView.h"
+#include "Types/StringId.h"
+#include "Types/StringUtils.h"
+#include "UI/Parsers/XMLParser.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/StyleDeclaration.h"
 #include "UI/StyleProperties.h"
@@ -50,6 +53,7 @@
 #include <string_view>
 #include <typeinfo>
 #include <utility>
+#include <vector>
 
 #include "Logger/Logger.h"
 
@@ -544,6 +548,254 @@ GE_API GE_Result GE_CDECL GE_UIElement_GetRect(uint64_t instanceId, float* x, fl
         *y = rect.Y;
         *width = rect.Width;
         *height = rect.Height;
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_AppendChildByTag(uint64_t parentId, const char* tagName,
+                                                        const char* idOrNull, uint64_t* outChildId)
+{
+    if (outChildId)
+        *outChildId = 0;
+    if (!tagName || !*tagName || !outChildId)
+        return GE_Result_InvalidArg;
+
+    try
+    {
+        GameEngine::UIElement* parent = ResolveElement(parentId);
+        if (!parent)
+            return GE_Result_NotFound;
+
+        const std::string tagLower = GameEngine::ToLowerAscii(tagName);
+        std::unique_ptr<GameEngine::UIElement> child =
+            GameEngine::UIRegistration::ElementFactoryRegistry::Instance().Create(tagLower);
+        if (!child)
+            return GE_Result_NotFound;
+
+        if (idOrNull && *idOrNull)
+            child->SetId(idOrNull);
+
+        const uint64_t childId = child->GetInstanceId();
+        parent->AddChild(std::move(child));
+        *outChildId = childId;
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_AppendXml(uint64_t parentId, const char* xmlUtf8,
+                                                 uint64_t* outRootChildId)
+{
+    if (outRootChildId)
+        *outRootChildId = 0;
+    if (!xmlUtf8 || !*xmlUtf8 || !outRootChildId)
+        return GE_Result_InvalidArg;
+
+    try
+    {
+        GameEngine::UIElement* parent = ResolveElement(parentId);
+        if (!parent)
+            return GE_Result_NotFound;
+
+        std::unique_ptr<GameEngine::UIElement> root;
+        if (!GameEngine::UIParsing::XMLParser::ParseLayoutFromString(xmlUtf8, root, "<script-ui>") || !root)
+            return GE_Result_InvalidArg;
+
+        const uint64_t rootId = root->GetInstanceId();
+        parent->AddChild(std::move(root));
+        *outRootChildId = rootId;
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_RemoveFromParent(uint64_t instanceId)
+{
+    try
+    {
+        GameEngine::UIElement* el = ResolveElement(instanceId);
+        if (!el)
+            return GE_Result_NotFound;
+
+        GameEngine::UIElement* parent = el->GetParent();
+        if (!parent)
+            return GE_Result_NotFound;
+
+        parent->RemoveChild(el);
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_ClearChildren(uint64_t parentId)
+{
+    try
+    {
+        GameEngine::UIElement* parent = ResolveElement(parentId);
+        if (!parent)
+            return GE_Result_NotFound;
+
+        // Snapshot before calling RemoveChild: removal may defer during event dispatch.
+        std::vector<GameEngine::UIElement*> snapshot;
+        const auto& children = parent->GetChildren();
+        snapshot.reserve(children.size());
+        for (const auto& child : children)
+        {
+            if (child)
+                snapshot.push_back(child.get());
+        }
+        for (GameEngine::UIElement* child : snapshot)
+            parent->RemoveChild(child);
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_GetChildCount(uint64_t parentId, int32_t* outCount)
+{
+    if (outCount)
+        *outCount = 0;
+    if (!outCount)
+        return GE_Result_InvalidArg;
+
+    try
+    {
+        GameEngine::UIElement* parent = ResolveElement(parentId);
+        if (!parent)
+            return GE_Result_NotFound;
+
+        *outCount = static_cast<int32_t>(parent->GetChildren().size());
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_GetChildAt(uint64_t parentId, int32_t index, uint64_t* outChildId)
+{
+    if (outChildId)
+        *outChildId = 0;
+    if (!outChildId || index < 0)
+        return GE_Result_InvalidArg;
+
+    try
+    {
+        GameEngine::UIElement* parent = ResolveElement(parentId);
+        if (!parent)
+            return GE_Result_NotFound;
+
+        const auto& children = parent->GetChildren();
+        const auto idx = static_cast<size_t>(index);
+        if (idx >= children.size() || !children[idx])
+            return GE_Result_NotFound;
+
+        *outChildId = children[idx]->GetInstanceId();
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_FindDescendant(uint64_t parentId, const char* id, uint64_t* outChildId)
+{
+    if (outChildId)
+        *outChildId = 0;
+    if (!id || !*id || !outChildId)
+        return GE_Result_InvalidArg;
+
+    try
+    {
+        GameEngine::UIElement* parent = ResolveElement(parentId);
+        if (!parent)
+            return GE_Result_NotFound;
+
+        GameEngine::UIElement* found = parent->FindById(GameEngine::HashStringId(id));
+        if (!found)
+            return GE_Result_NotFound;
+
+        *outChildId = found->GetInstanceId();
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_SetVisible(uint64_t instanceId, int32_t visible)
+{
+    try
+    {
+        GameEngine::UIElement* el = ResolveElement(instanceId);
+        if (!el)
+            return GE_Result_NotFound;
+
+        el->Style().Set(GameEngine::Style::Visibility, visible != 0);
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_GetVisible(uint64_t instanceId, int32_t* outVisible)
+{
+    if (outVisible)
+        *outVisible = 0;
+    if (!outVisible)
+        return GE_Result_InvalidArg;
+
+    try
+    {
+        GameEngine::UIElement* el = ResolveElement(instanceId);
+        if (!el)
+            return GE_Result_NotFound;
+
+        *outVisible = el->Style().Get(GameEngine::Style::Visibility).value_or(true) ? 1 : 0;
+        return GE_Result_Ok;
+    }
+    catch (...)
+    {
+        return GE_Result_Fail;
+    }
+}
+
+GE_API GE_Result GE_CDECL GE_UIElement_BindLocalization(uint64_t instanceId, uint64_t keyHash,
+                                                        const char* fallbackUtf8)
+{
+    try
+    {
+        GameEngine::UIElement* el = ResolveElement(instanceId);
+        if (!el)
+            return GE_Result_NotFound;
+
+        auto* label = dynamic_cast<GameEngine::Label*>(el);
+        if (!label)
+            return GE_Result_InvalidArg;
+
+        label->BindLocalization(static_cast<GameEngine::StringId>(keyHash),
+                                fallbackUtf8 ? std::string(fallbackUtf8) : std::string());
         return GE_Result_Ok;
     }
     catch (...)

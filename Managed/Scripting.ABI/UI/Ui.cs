@@ -118,6 +118,41 @@ namespace GameEngine.Scripting
         private static extern int GE_UIElement_SetZIndex(ulong instanceId, int zIndex);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_AppendChildByTag(ulong parentId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string tagName,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string? idOrNull, out ulong outChildId);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_AppendXml(ulong parentId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string xmlUtf8, out ulong outRootChildId);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_RemoveFromParent(ulong instanceId);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_ClearChildren(ulong parentId);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_GetChildCount(ulong parentId, out int outCount);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_GetChildAt(ulong parentId, int index, out ulong outChildId);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_FindDescendant(ulong parentId,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string id, out ulong outChildId);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_SetVisible(ulong instanceId, int visible);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_GetVisible(ulong instanceId, out int outVisible);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int GE_UIElement_BindLocalization(ulong instanceId, ulong keyHash,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string fallbackUtf8);
+
+        [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_UIElement_GetRect(ulong instanceId, out float x, out float y,
             out float width, out float height);
 

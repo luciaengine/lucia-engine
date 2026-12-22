@@ -1532,3 +1532,57 @@ TEST(GameUIElementHandleTests, APointQueryOverOpenScreenFindsNothing)
 
     EXPECT_EQ(GameUI::FindPointerTargetAt(Mathematics::Vector2(rect.Right() - 1.0f, rect.Bottom() - 1.0f)), document);
 }
+
+TEST(GameUIElementHandleTests, DynamicTreeCreationVisibilityAndClearChildrenWork)
+{
+    auto dev = MakeHeadlessDevice();
+    if (!dev)
+        GTEST_SKIP() << "Device init failed";
+    UIRegistration::RegisterBuiltInControls();
+
+    constexpr const char* kEmptyHud = "<uielement id='root' />\n";
+    HudFixture hud(dev.get(), "gameui_dynamic_tree", kEmptyHud);
+    ASSERT_TRUE(hud.Ok);
+
+    uint64_t rootId = 0;
+    ASSERT_EQ(GE_GameUI_FindElement(hud.Entity, "root", &rootId), GE_Result_Ok);
+    ASSERT_NE(rootId, 0u);
+
+    uint64_t lblId = 0;
+    ASSERT_EQ(GE_UIElement_AppendChildByTag(rootId, "label", "dyn-label", &lblId), GE_Result_Ok);
+    ASSERT_NE(lblId, 0u);
+    EXPECT_EQ(GE_UIElement_SetLabelText(lblId, "Hello Dynamic"), GE_Result_Ok);
+    EXPECT_EQ(GE_UIElement_BindLocalization(lblId, 0x1234u, "Localized Fallback"), GE_Result_Ok);
+
+    uint64_t xmlId = 0;
+    ASSERT_EQ(GE_UIElement_AppendXml(rootId, "<uielement id='row'><label id='row-text' /></uielement>", &xmlId),
+              GE_Result_Ok);
+    ASSERT_NE(xmlId, 0u);
+
+    uint64_t nestedId = 0;
+    ASSERT_EQ(GE_UIElement_FindDescendant(rootId, "row-text", &nestedId), GE_Result_Ok);
+    EXPECT_NE(nestedId, 0u);
+
+    int32_t count = 0;
+    ASSERT_EQ(GE_UIElement_GetChildCount(rootId, &count), GE_Result_Ok);
+    EXPECT_EQ(count, 2);
+
+    uint64_t firstChild = 0;
+    ASSERT_EQ(GE_UIElement_GetChildAt(rootId, 0, &firstChild), GE_Result_Ok);
+    EXPECT_EQ(firstChild, lblId);
+
+    int32_t vis = 0;
+    ASSERT_EQ(GE_UIElement_GetVisible(lblId, &vis), GE_Result_Ok);
+    EXPECT_EQ(vis, 1);
+    ASSERT_EQ(GE_UIElement_SetVisible(lblId, 0), GE_Result_Ok);
+    ASSERT_EQ(GE_UIElement_GetVisible(lblId, &vis), GE_Result_Ok);
+    EXPECT_EQ(vis, 0);
+
+    ASSERT_EQ(GE_UIElement_RemoveFromParent(lblId), GE_Result_Ok);
+    ASSERT_EQ(GE_UIElement_GetChildCount(rootId, &count), GE_Result_Ok);
+    EXPECT_EQ(count, 1);
+
+    ASSERT_EQ(GE_UIElement_ClearChildren(rootId), GE_Result_Ok);
+    ASSERT_EQ(GE_UIElement_GetChildCount(rootId, &count), GE_Result_Ok);
+    EXPECT_EQ(count, 0);
+}

@@ -188,6 +188,7 @@ Engine/Source/Engine/Rendering/PathTracingService.cpp:raw_array:13  # GPU upload
 Engine/Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp:manual_barrier:1  # GaussianSplattingNode transitions GPU sort indirect buffer before radix sort pass
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
+Engine/Source/Scripting/UIElementABI.cpp:files_assembling_ui:1  # dynamic UI ABI forwards runtime script AppendChildByTag/AppendXml calls to ElementFactoryRegistry and XMLParser
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:create_texture:2  # a render target outlives every frame, as a material binds its stable handle; one site makes the target, one its per-mip views
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:destroy_resource:2  # a render target outlives every frame, as a material binds its stable handle; one site frees the target, one its per-mip views
 Engine/Source/Engine/Rendering/RayDenoiser.cpp:create_buffer:1  # PathTracingService owns the immutable network weights shared across views and graph frames until device shutdown

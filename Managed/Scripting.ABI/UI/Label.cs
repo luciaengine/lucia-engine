@@ -29,6 +29,14 @@ namespace GameEngine.Scripting
             /// </summary>
             public bool SetText(string text)
                 => GE_UIElement_SetLabelText(InstanceId, text ?? string.Empty) == 0;
+
+            /// <summary>Binds this label to a localization key hash with a fallback string.</summary>
+            public bool BindLocalization(ulong keyHash, string fallback = "")
+                => GE_UIElement_BindLocalization(InstanceId, keyHash, fallback ?? string.Empty) == 0;
+
+            /// <summary>Binds this label to a localization string key with a fallback string.</summary>
+            public bool BindLocalization(string key, string fallback = "")
+                => GE_UIElement_BindLocalization(InstanceId, GameEngine.Interop.StringIds.Hash(key ?? string.Empty), fallback ?? string.Empty) == 0;
         }
     }
 }

@@ -145,6 +145,60 @@ namespace GameEngine.Scripting
             public bool RemoveClass(string className)
                 => GE_UIElement_SetClass(InstanceId, className ?? string.Empty, 0) == 0;
 
+            /// <summary>Shows or hides this element via its style visibility property.</summary>
+            public bool SetVisible(bool visible)
+                => GE_UIElement_SetVisible(InstanceId, visible ? 1 : 0) == 0;
+
+            /// <summary>True when this element is visible (or defaults to visible when unset).</summary>
+            public bool IsVisible => GE_UIElement_GetVisible(InstanceId, out int visible) == 0 && visible != 0;
+
+            /// <summary>Creates a registered UI control by tag name, appends it as a child, and returns its wrapper.</summary>
+            public Element? AppendChild(string tagName, string? id = null)
+            {
+                if (string.IsNullOrEmpty(tagName))
+                    return null;
+                return GE_UIElement_AppendChildByTag(InstanceId, tagName, id, out ulong childId) == 0
+                    ? ElementRegistry.Resolve(childId)
+                    : null;
+            }
+
+            /// <summary>Parses a UXML snippet into a subtree, appends its root as a child, and returns its wrapper.</summary>
+            public Element? AppendXml(string xml)
+            {
+                if (string.IsNullOrEmpty(xml))
+                    return null;
+                return GE_UIElement_AppendXml(InstanceId, xml, out ulong rootChildId) == 0
+                    ? ElementRegistry.Resolve(rootChildId)
+                    : null;
+            }
+
+            /// <summary>Removes this element from its parent. Safe to call during event dispatch.</summary>
+            public bool RemoveFromParent()
+                => GE_UIElement_RemoveFromParent(InstanceId) == 0;
+
+            /// <summary>Removes all direct children of this element. Safe to call during event dispatch.</summary>
+            public bool ClearChildren()
+                => GE_UIElement_ClearChildren(InstanceId) == 0;
+
+            /// <summary>Number of direct children currently attached to this element.</summary>
+            public int ChildCount => GE_UIElement_GetChildCount(InstanceId, out int count) == 0 ? count : 0;
+
+            /// <summary>Returns the direct child at <paramref name="index"/>, or null if out of range.</summary>
+            public Element? GetChild(int index)
+                => GE_UIElement_GetChildAt(InstanceId, index, out ulong childId) == 0
+                    ? ElementRegistry.Resolve(childId)
+                    : null;
+
+            /// <summary>Finds a descendant element with the given string id inside this subtree.</summary>
+            public Element? FindDescendant(string id)
+            {
+                if (string.IsNullOrEmpty(id))
+                    return null;
+                return GE_UIElement_FindDescendant(InstanceId, id, out ulong childId) == 0
+                    ? ElementRegistry.Resolve(childId)
+                    : null;
+            }
+
             /// <summary>Set a bar/fill element's width as a percentage (0..100).</summary>
             public bool SetWidthPercent(float percent)
                 => GE_UIElement_SetWidthPercent(InstanceId, percent) == 0;
