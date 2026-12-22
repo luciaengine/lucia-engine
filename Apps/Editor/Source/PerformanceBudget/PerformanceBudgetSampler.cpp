@@ -24,13 +24,26 @@
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
+#include "GaussianSplatting/SplatCloud.h"
+#include "Types/StringUtils.h"
 #include "Types/Types.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <optional>
+#include <string>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#elif defined(__linux__)
+#include <fstream>
+#include <iterator>
+#elif defined(_WIN32)
+#include <intrin.h>
+#endif
 
 namespace GameEngine::Editor
 {
@@ -39,6 +52,62 @@ namespace
 
 constexpr std::uint64_t kHighPolyThresholdTriangles = 5000;
 constexpr std::size_t kMaxTopHeavyMeshes = 3;
+constexpr std::uint64_t kSkinnedBonePaletteMinBytes = 16384ull;
+
+const std::string& ReadHostCpuBrand()
+{
+    static const std::string cached = []() -> std::string {
+#if defined(__APPLE__)
+        std::size_t size = 0;
+        if (sysctlbyname("machdep.cpu.brand_string", nullptr, &size, nullptr, 0) == 0 && size > 0)
+        {
+            std::string value(size, '\0');
+            if (sysctlbyname("machdep.cpu.brand_string", value.data(), &size, nullptr, 0) == 0)
+            {
+                while (!value.empty() && value.back() == '\0')
+                    value.pop_back();
+                return value;
+            }
+        }
+#elif defined(__linux__)
+        std::ifstream cpuinfo("/proc/cpuinfo");
+        if (cpuinfo)
+        {
+            const std::string content((std::istreambuf_iterator<char>(cpuinfo)),
+                                      std::istreambuf_iterator<char>());
+            for (const std::string_view line : Split(content, '\n'))
+            {
+                if (line.starts_with("model name"))
+                {
+                    const std::size_t colon = line.find(':');
+                    if (colon != std::string_view::npos)
+                    {
+                        const std::string_view value = TrimWhitespaceView(line.substr(colon + 1));
+                        if (!value.empty())
+                            return std::string(value);
+                    }
+                }
+            }
+        }
+#elif defined(_WIN32)
+        int info[4] = {};
+        __cpuid(info, static_cast<int>(0x80000000u));
+        if (static_cast<unsigned int>(info[0]) >= 0x80000004u)
+        {
+            char brand[49]{};
+            __cpuid(info, static_cast<int>(0x80000002u));
+            std::memcpy(brand + 0, info, sizeof(info));
+            __cpuid(info, static_cast<int>(0x80000003u));
+            std::memcpy(brand + 16, info, sizeof(info));
+            __cpuid(info, static_cast<int>(0x80000004u));
+            std::memcpy(brand + 32, info, sizeof(info));
+            return std::string(brand);
+        }
+#endif
+        return {};
+    }();
+    return cached;
+}
 
 std::uint32_t ReadMetricUInt32(const Debug::DebugMetrics& metrics, std::string_view name)
 {
@@ -98,6 +167,7 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
     sample.HostFrameMs = ReadMetricFloat(metrics, "Time/FrameMs");
     sample.HostRenderCpuMs = ReadMetricFloat(metrics, "Time/Render");
     sample.HostPhysicsMs = ReadMetricFloat(metrics, "Time/Physics");
+    sample.HostRelativeCpuThroughput = EstimateHostRelativeCpuThroughput(ReadHostCpuBrand());
 
     EngineCore& engine = EngineCore::GetInstance();
     if (!engine.IsInitialized())
@@ -198,12 +268,40 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
     sample.TopHeavyMeshes = std::move(meshEntries);
 
     world->Query<ECS::Read<Components::SkinnedMeshRenderer>>().Each(
-        [&sample, worldPaused](ECS::EntityHandle, const Components::SkinnedMeshRenderer& skinnedMesh) {
+        [&sample, &sceneMeshBufferBytes, &countedMeshHandles, meshRegistry, world, worldPaused](
+            ECS::EntityHandle entity, const Components::SkinnedMeshRenderer& skinnedMesh) {
             if (worldPaused)
                 return;
             ++sample.SkinnedMeshCount;
             if (skinnedMesh.castShadows)
                 ++sample.ShadowCastingMeshCount;
+
+            const auto* meshRenderer = world->GetComponent<Components::MeshRenderer>(entity);
+            const std::uint32_t meshHandleId =
+                (meshRenderer && meshRenderer->meshGpuHandleId != 0)
+                    ? meshRenderer->meshGpuHandleId
+                    : skinnedMesh.meshId;
+            if (meshRegistry && meshHandleId != 0)
+            {
+                if (const Rendering::MeshGPUEntry* gpuEntry =
+                        meshRegistry->Find(Rendering::MeshGPUHandle(meshHandleId)))
+                {
+                    if (countedMeshHandles.insert(meshHandleId).second)
+                        sceneMeshBufferBytes += SumMeshGpuEntryBytes(*gpuEntry);
+                    sceneMeshBufferBytes +=
+                        gpuEntry->coreSubAlloc.Size +
+                        gpuEntry->tangentSubAlloc.Size +
+                        kSkinnedBonePaletteMinBytes;
+                    if (!meshRenderer)
+                    {
+                        const std::uint32_t indexCount =
+                            gpuEntry->lodIndexCount[0] > 0 ? gpuEntry->lodIndexCount[0] : gpuEntry->indexCount;
+                        sample.EstimatedSceneTriangles += static_cast<std::uint64_t>(indexCount / 3u);
+                    }
+                    return;
+                }
+            }
+            sceneMeshBufferBytes += kSkinnedBonePaletteMinBytes;
         });
 
     world->Query<ECS::Read<Components::Light>>().Each(
@@ -346,6 +444,16 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
             [&sceneTextureBytes](const Engine::Renderer::ResidentTextureInfo& info) {
                 sceneTextureBytes += info.Texture.Bytes + info.Companion.Bytes;
             });
+
+        const auto splatSubs = renderServices->GetWorldGaussianSplats(world->GetWorldId());
+        for (const auto& sub : splatSubs)
+        {
+            if (sub.Cloud && !sub.Cloud->Empty())
+            {
+                const std::uint32_t effectiveSh = std::min(sub.MaxShDegree, sub.Cloud->ShDegree);
+                sceneMeshBufferBytes += EstimateGaussianSplatGpuBufferBytes(sub.Cloud->Size(), effectiveSh);
+            }
+        }
     }
 
     sample.VramTextureBytes = sceneTextureBytes;

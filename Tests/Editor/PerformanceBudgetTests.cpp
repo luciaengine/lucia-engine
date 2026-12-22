@@ -3,6 +3,7 @@
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Components/Transform.h"
 #include "Core/DebugMetrics.h"
 #include "Core/Engine.h"
@@ -11,6 +12,8 @@
 #include "ECS/World.h"
 #include "Editor/Registries/EditorAssistantBridge.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "GaussianSplatting/SplatCloud.h"
 #include "PerformanceBudget/PerformanceBudgetModel.h"
 #include "PerformanceBudget/PerformanceBudgetPanel.h"
 #include "PerformanceBudget/PerformanceBudgetSampler.h"
@@ -33,6 +36,7 @@
 #include "UI/UiDispatcher.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -1572,6 +1576,145 @@ TEST(PerformanceBudgetModelTests, PerBucketThroughputsAndAdaptiveBlendWeightHand
                 << " from host " << host
                 << ": " << report.EstimatedFrameMs << " ms vs " << report.BudgetMs << " ms";
         }
+    }
+}
+
+TEST_F(PerformanceBudgetUiTests, OverviewPanelDisclaimerShowsAdaptiveLiveBlendPercentage)
+{
+    PerformanceBudgetHostServices services;
+    services.ReadLiveGpuPassTimings = [](BudgetScope, LiveGpuPassTimings& outTimings) {
+        outTimings.HasValidTimings = true;
+        outTimings.HasHostHardwareProfile = true;
+        outTimings.HostArchitecture = GpuArchitectureClass::AppleTbdr;
+        outTimings.HostRelativeGpuThroughput = 8.50f;
+        outTimings.HostBucketThroughputs = EstimateHostGpuThroughputs("Apple M5 Ultra");
+        outTimings.TotalGpuMs = 2.0f;
+        outTimings.GeometryMs = 0.8f;
+        outTimings.DrawPassesMs = 0.6f;
+        outTimings.PostReflectionsMs = 0.6f;
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::None);
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::SteamDeck);
+    PerformanceBudgetState::Get().CommitTargetFps(60);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+    manager.SetRoot(std::move(panelOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    Label* disclaimer = nullptr;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        disclaimer = dynamic_cast<Label*>(panel->FindById("PerfBudgetDisclaimer"_sid));
+        if (disclaimer && disclaimer->GetText().find("Blended") != std::string::npos)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_NE(disclaimer, nullptr);
+    const std::string deckText = disclaimer->GetText();
+    EXPECT_NE(deckText.find("Blended 20/80"), std::string::npos) << deckText;
+    EXPECT_EQ(deckText.find("50/50"), std::string::npos) << deckText;
+    EXPECT_NE(deckText.find("live GPU pass timings"), std::string::npos) << deckText;
+
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::AppleSilicon_M5);
+    manager.GetDispatcher()->Drain();
+    const PerformanceBudgetReport m5Report = PerformanceBudgetState::Get().GetReport();
+    EXPECT_GT(m5Report.LiveGpuBlendWeight, 0.35f);
+    const int expectedLivePct = static_cast<int>(std::lround(m5Report.LiveGpuBlendWeight * 100.0f));
+    const std::string expectedToken =
+        std::format("Blended {}/{}", expectedLivePct, 100 - expectedLivePct);
+    const std::string m5Text = disclaimer->GetText();
+    EXPECT_NE(m5Text.find(expectedToken), std::string::npos) << m5Text;
+}
+
+TEST(PerformanceBudgetModelTests, HostCpuNormalizationScalesPhysicsFromFastHostToSlowerTargets)
+{
+    const float m5Cpu = EstimateHostRelativeCpuThroughput("Apple M5 Ultra");
+    const float machineCpu = EstimateHostRelativeCpuThroughput("AMD Custom CPU 1772");
+    const float deckCpu = EstimateHostRelativeCpuThroughput("AMD Custom APU 0932");
+    EXPECT_GT(m5Cpu, machineCpu);
+    EXPECT_GT(machineCpu, deckCpu);
+    EXPECT_FLOAT_EQ(deckCpu, 1.0f);
+
+    EXPECT_GT(TargetPlatformRelativeCpuThroughput(TargetPlatform::SteamMachine),
+              TargetPlatformRelativeCpuThroughput(TargetPlatform::SteamDeck));
+    EXPECT_GT(TargetPlatformRelativeCpuThroughput(TargetPlatform::SteamDeck),
+              TargetPlatformRelativeCpuThroughput(TargetPlatform::Web));
+
+    EXPECT_EQ(EstimateHostGpuArchitecture("AMD Custom GPU 0932 (RADV VANGOGH)"),
+              GpuArchitectureClass::HandheldImmediate);
+    EXPECT_FLOAT_EQ(EstimateHostRelativeGpuThroughput("AMD Custom GPU 0932"), 1.0f);
+
+    const auto findSimMs = [](const PerformanceBudgetReport& report) -> float {
+        for (const CostCategoryBreakdown& cat : report.Categories)
+        {
+            if (cat.Name == "Simulation & Physics")
+                return cat.EstimatedMs;
+        }
+        return -1.0f;
+    };
+
+    PerformanceBudgetSample sample;
+    sample.HostPhysicsMs = 2.0f;
+    sample.HostRelativeCpuThroughput = 1.0f;
+    const float deckUnnormalized =
+        findSimMs(EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, sample));
+
+    sample.HostRelativeCpuThroughput = m5Cpu;
+    const float deckFromM5 =
+        findSimMs(EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, sample));
+    const float webFromM5 =
+        findSimMs(EvaluatePerformanceBudget(TargetPlatform::Web, 60, sample));
+    const float machineFromM5 =
+        findSimMs(EvaluatePerformanceBudget(TargetPlatform::SteamMachine, 60, sample));
+
+    EXPECT_GT(deckFromM5, deckUnnormalized);
+    EXPECT_GT(webFromM5, deckFromM5);
+    EXPECT_GT(deckFromM5, machineFromM5);
+}
+
+TEST_F(PerformanceBudgetUiTests, SamplerAccountsForSkinnedMeshAndGaussianSplatGpuBuffers)
+{
+    EXPECT_EQ(EstimateGaussianSplatGpuBufferBytes(100000u, 0u), 12800000ull);
+    EXPECT_EQ(EstimateGaussianSplatGpuBufferBytes(100000u, 3u), 30800000ull);
+
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    ASSERT_NE(world, nullptr);
+
+    const PerformanceBudgetSample baseline =
+        PerformanceBudgetSampler::CaptureLiveSample(BudgetScope::WholeScene);
+
+    ECS::Entity skinned = world->Create();
+    skinned.Set(Components::SkinnedMeshRenderer{});
+    world->ProcessCommands();
+
+    const PerformanceBudgetSample withSkinned =
+        PerformanceBudgetSampler::CaptureLiveSample(BudgetScope::WholeScene);
+    EXPECT_EQ(withSkinned.SkinnedMeshCount, baseline.SkinnedMeshCount + 1u);
+    EXPECT_GT(withSkinned.VramBufferBytes, baseline.VramBufferBytes);
+
+    if (auto* renderServices = EngineCore::GetInstance().GetRenderServices())
+    {
+        auto cloud = std::make_shared<GaussianSplatting::SplatCloud>();
+        cloud->ShDegree = 3u;
+        cloud->Splats.resize(10000u);
+        Engine::Renderer::GaussianSplatSubmission sub{};
+        sub.Cloud = cloud;
+        sub.MaxShDegree = 3u;
+        const std::uint64_t expectedSplatBytes = EstimateGaussianSplatGpuBufferBytes(10000u, 3u);
+
+        renderServices->SubmitGaussianSplats(world->GetWorldId(), std::move(sub));
+        const PerformanceBudgetSample withSplat =
+            PerformanceBudgetSampler::CaptureLiveSample(BudgetScope::WholeScene);
+        EXPECT_GE(withSplat.VramBufferBytes, withSkinned.VramBufferBytes + expectedSplatBytes);
+        renderServices->BeginWorldDrawFrame();
     }
 }
 
