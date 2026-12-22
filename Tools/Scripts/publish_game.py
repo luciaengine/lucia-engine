@@ -541,7 +541,7 @@ with log.open('w') as output:
 text = log.read_text(errors='replace')
 print('Log: ' + str(log))
 print(text[-16000:])
-if 'Player: Initialized successfully' not in text or 'Runtime: Loaded scene' not in text:
+if 'Player: Initialized successfully' not in text or 'Player: startup scene ready' not in text:
     raise SystemExit('Smoke failed: expected initialization and startup scene markers were not observed')
 if process.returncode not in (0, -signal.SIGTERM):
     raise SystemExit('Player exited unexpectedly: ' + str(process.returncode))

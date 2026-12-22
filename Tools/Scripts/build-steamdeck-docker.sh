@@ -481,6 +481,7 @@ out = Path(os.environ["GE_GAME_CONFIG_OUT"])
 out.write_text(json.dumps(cfg, indent=4) + "\n", encoding="utf-8")
 PY
 echo "Wrote game.config (scene='\$startup_scene', pipeline='\$render_pipeline')"
+python3 /src/Tools/Scripts/deck_template.py manifest --package "$dist_dir/steamdeck-player"
 
 cp /src/Tools/Scripts/steamdeck-launch.sh "$dist_dir/steamdeck-player/launch.sh"
 chmod +x "$dist_dir/steamdeck-player/Player" "$dist_dir/steamdeck-player/launch.sh"
