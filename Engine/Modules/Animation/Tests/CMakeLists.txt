@@ -69,6 +69,15 @@ ge_set_output_tests(AnimationPlayerTests)
 ge_stage_runtime_dependencies(AnimationPlayerTests)
 gtest_add_tests(TARGET AnimationPlayerTests)
 
+add_executable(LimbCapsuleFitterTests
+    LimbCapsuleFitterTests.cpp
+)
+target_compile_features(LimbCapsuleFitterTests PUBLIC cxx_std_20)
+target_link_libraries(LimbCapsuleFitterTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(LimbCapsuleFitterTests)
+ge_stage_runtime_dependencies(LimbCapsuleFitterTests)
+gtest_discover_tests(LimbCapsuleFitterTests)
+
 add_executable(TweenServiceTests
     TweenServiceTests.cpp
 )
