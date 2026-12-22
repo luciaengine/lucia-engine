@@ -83,7 +83,7 @@ vec4 ReadWeight4(uint halfOffset)
 }
 #endif
 
-void WriteOutputPixel(uint px, uint py, uint lx, uint ly, vec3 toneRes, vec3 structRes, float conf, float exposure)
+void WriteOutputPixel(uint px, uint py, uint lx, uint ly, vec3 toneRes, vec3 structRes, float conf, float exposure, vec3 keyDir, vec3 halfVec)
 {
     uint centerHalo = (ly + 1u) * 18u + (lx + 1u);
     float dC = haloDepth[centerHalo];
@@ -96,21 +96,76 @@ void WriteOutputPixel(uint px, uint py, uint lx, uint ly, vec3 toneRes, vec3 str
     maxDz = max(maxDz, abs(haloDepth[centerHalo + 1u] - dC));
     maxDz = max(maxDz, abs(haloDepth[centerHalo - 18u] - dC));
     maxDz = max(maxDz, abs(haloDepth[centerHalo + 18u] - dC));
-    float edgeWeight = 1.0 - tuning.w * smoothstep(0.002, 0.02, maxDz);
+    float relMaxDz = maxDz / max(dC, 1e-4);
+    float edgeWeight = 1.0 - tuning.w * smoothstep(0.0015, 0.012, relMaxDz);
 
-    // Skin protection: soften high-frequency structure on skin while keeping tonal relighting.
-    float skin = float(haloFeat[centerHalo * 16u + 9u]);
-    float skinScale = 1.0 - extra.x * 0.65 * skin;
+    // Geometry-anchored dual-band 3D normal-map micro-relief (1px fine + 3px pore/ridge band).
+    uint fC = centerHalo * 16u;
+    uint fL = (centerHalo - 1u) * 16u;
+    uint fR = (centerHalo + 1u) * 16u;
+    uint fU = (centerHalo - 18u) * 16u;
+    uint fD = (centerHalo + 18u) * 16u;
+    vec3 nC = vec3(float(haloFeat[fC + 4u]), float(haloFeat[fC + 5u]), float(haloFeat[fC + 6u]));
+    vec3 nAvg1 = 0.25 * (
+        vec3(float(haloFeat[fL + 4u]), float(haloFeat[fL + 5u]), float(haloFeat[fL + 6u])) +
+        vec3(float(haloFeat[fR + 4u]), float(haloFeat[fR + 5u]), float(haloFeat[fR + 6u])) +
+        vec3(float(haloFeat[fU + 4u]), float(haloFeat[fU + 5u]), float(haloFeat[fU + 6u])) +
+        vec3(float(haloFeat[fD + 4u]), float(haloFeat[fD + 5u]), float(haloFeat[fD + 6u])));
 
-    vec4 src = texelFetch(uSceneColor, ivec2(px, py), 0);
+    ivec2 ip = ivec2(px, py);
+    ivec2 maxP = ivec2(int(dims.x) - 1, int(dims.y) - 1);
+    vec4 src = texelFetch(uSceneColor, ip, 0);
     vec3 exposed = max(src.rgb, vec3(0.0)) * exposure;
     vec3 logRgb = log2(vec3(1.0) + exposed);
 
-    vec3 delta = clamp(toneRes * tuning.y, vec3(-0.85), vec3(0.75))
-               + clamp(structRes * tuning.z * edgeWeight * skinScale, vec3(-0.45), vec3(0.45));
+    // Medium-scale (3px) pore/stubble/lip-ridge band with depth-edge check.
+    ivec2 pL3 = clamp(ip + ivec2(-3, 0), ivec2(0), maxP);
+    ivec2 pR3 = clamp(ip + ivec2( 3, 0), ivec2(0), maxP);
+    ivec2 pU3 = clamp(ip + ivec2( 0,-3), ivec2(0), maxP);
+    ivec2 pD3 = clamp(ip + ivec2( 0, 3), ivec2(0), maxP);
+    float d3Min = min(min(texelFetch(uDepth, pL3, 0).r, texelFetch(uDepth, pR3, 0).r),
+                      min(texelFetch(uDepth, pU3, 0).r, texelFetch(uDepth, pD3, 0).r));
+    float d3Max = max(max(texelFetch(uDepth, pL3, 0).r, texelFetch(uDepth, pR3, 0).r),
+                      max(texelFetch(uDepth, pU3, 0).r, texelFetch(uDepth, pD3, 0).r));
+    float band3Weight = (d3Min > 1e-6) ? (1.0 - smoothstep(0.004, 0.025, (d3Max - d3Min) / max(dC, 1e-4))) : 0.0;
+
+    vec3 logAvg3 = 0.25 * (
+        log2(vec3(1.0) + max(texelFetch(uSceneColor, pL3, 0).rgb, vec3(0.0)) * exposure) +
+        log2(vec3(1.0) + max(texelFetch(uSceneColor, pR3, 0).rgb, vec3(0.0)) * exposure) +
+        log2(vec3(1.0) + max(texelFetch(uSceneColor, pU3, 0).rgb, vec3(0.0)) * exposure) +
+        log2(vec3(1.0) + max(texelFetch(uSceneColor, pD3, 0).rgb, vec3(0.0)) * exposure));
+    vec3 poreDetail = (logRgb - logAvg3) * 0.65 * band3Weight;
+
+    vec3 nAvg3 = nC;
+    if (dims.w != 0u && band3Weight > 0.01)
+    {
+        nAvg3 = 0.25 * (
+            (texelFetch(uNormalRoughness, pL3, 0).xyz * 2.0 - 1.0) +
+            (texelFetch(uNormalRoughness, pR3, 0).xyz * 2.0 - 1.0) +
+            (texelFetch(uNormalRoughness, pU3, 0).xyz * 2.0 - 1.0) +
+            (texelFetch(uNormalRoughness, pD3, 0).xyz * 2.0 - 1.0));
+    }
+    vec3 microNrm = (nC - nAvg1) * 0.85 + (nC - nAvg3) * 0.95 * band3Weight;
+    float rough = float(haloFeat[fC + 7u]);
+    float lum = float(haloFeat[fC + 3u]);
+
+    // Directional pore/crease micro-shading + pinpoint micro-specular glints on normal relief.
+    float microShade = dot(microNrm, keyDir) * smoothstep(0.03, 0.28, lum);
+    float microSpec = max(dot(microNrm, halfVec), 0.0) * (1.0 - rough) * smoothstep(0.08, 0.50, lum);
+    vec3 microRelief = vec3(microShade * 0.70 + microSpec * 1.15) * edgeWeight * tuning.z;
+
+    // Smart skin protection: softly attenuate color high-pass on skin while keeping 100% of 3D normal relief.
+    float skin = float(haloFeat[fC + 9u]);
+    float skinScale = 1.0 - extra.x * 0.22 * skin;
+
+    vec3 colorStruct = 0.60 * tanh(((structRes + poreDetail) * tuning.z * edgeWeight * skinScale) / 0.60);
+    // Attenuate negative tone residuals on silhouette depth edges to prevent dark outlines.
+    vec3 safeTone = mix(max(toneRes, vec3(-0.08)), toneRes, edgeWeight * band3Weight);
+    vec3 delta = clamp(safeTone * tuning.y, vec3(-0.75), vec3(0.75))
+               + clamp(colorStruct + microRelief, vec3(-0.70), vec3(0.70));
     vec3 outLog = max(logRgb + delta * tuning.x * conf * fgMask, vec3(0.0));
     vec3 outHdr = max((exp2(outLog) - vec3(1.0)) / exposure, vec3(0.0));
-    imageStore(uOutput, ivec2(px, py), vec4(outHdr, src.a));
+    imageStore(uOutput, ip, vec4(outHdr, src.a));
 }
 
 void main()
@@ -125,8 +180,9 @@ void main()
     vec2 invDims = 1.0 / vec2(max(width, 1u), max(height, 1u));
     // viewDir from NeuralLookNode points toward the eye; flip sign so dot(nrm, V) > 0 on front-facing surfaces.
     vec3 V = normalize(length(viewDir.xyz) > 1e-3 ? -viewDir.xyz : vec3(0.0, 0.0, -1.0));
+    vec3 keyDir = normalize(vec3(-0.35, 0.48, -0.78));
     // Studio key-aligned half-vector for tight dual-lobe skin specular micro-highlights.
-    vec3 H = normalize(V + normalize(vec3(-0.35, 0.48, -0.78)));
+    vec3 H = normalize(V + keyDir);
 
     // Convert pre-exposed scene radiance into adapted linear space using Lucia's
     // exposure history (avoids double-applying manual/auto EV on pre-exposed HDR).
@@ -283,7 +339,7 @@ void main()
         vec3 toneRes = vec3(o0.xyz);
         vec3 structRes = vec3(float(o0.w), float(o1.x), float(o1.y));
         float conf = clamp(0.5 + 0.5 * tanh(float(o1.z)), 0.0, 1.0);
-        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure);
+        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure, keyDir, H);
     }
 #else
     float hAcc[16];
@@ -336,7 +392,7 @@ void main()
         vec3 toneRes = vec3(oAcc[0], oAcc[1], oAcc[2]);
         vec3 structRes = vec3(oAcc[3], oAcc[4], oAcc[5]);
         float conf = clamp(0.5 + 0.5 * tanh(oAcc[6]), 0.0, 1.0);
-        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure);
+        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure, keyDir, H);
     }
 #endif
 }

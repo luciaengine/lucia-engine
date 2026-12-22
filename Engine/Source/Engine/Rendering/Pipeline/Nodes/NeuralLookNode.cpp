@@ -134,8 +134,8 @@ std::vector<uint16_t> BuildDefaultWeights()
     for (uint32_t c = 0u; c < 3u; ++c)
     {
         // Crisp edge-preserving micro-detail (reconstruct signed high-pass from +/- SiLU)
-        setL2(3u + c, 3u + c, 1.05f);
-        setL2(6u + c, 3u + c, -1.05f);
+        setL2(3u + c, 3u + c, 1.45f);
+        setL2(6u + c, 3u + c, -1.45f);
     }
 
     // 1. Multi-scale contact shadows / cavity AO (deep, cool-neutral crevices — never muddy yellow)
@@ -164,9 +164,9 @@ std::vector<uint16_t> BuildDefaultWeights()
     setL2(13u, 2u, 0.45f);
 
     // 6. Fine 3x3 normal concavity micro-occlusion (nostrils, eyelids, lip line, ear folds)
-    setL2(14u, 0u, -0.14f);
-    setL2(14u, 1u, -0.13f);
-    setL2(14u, 2u, -0.11f);
+    setL2(14u, 0u, -0.18f);
+    setL2(14u, 1u, -0.16f);
+    setL2(14u, 2u, -0.14f);
 
     // High confidence baseline (tanh(2.5) ~ 0.99 -> conf ~ 0.99)
     w[kL2BiasOffset + 6u] = 2.5f;
