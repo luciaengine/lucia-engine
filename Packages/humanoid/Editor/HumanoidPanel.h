@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Authoring.h"
+#include "HumanoidNavigation.h"
 #include "NativeScripting/UserModuleHandle.h"
 #include "Editor/SceneViewTools.h"
 #include "Editor/PanelColorPicker.h"
@@ -28,6 +29,7 @@ public:
 
     HumanoidPanel();
     ~HumanoidPanel() override;
+    std::string_view SceneWorkspaceName() const override { return "Humanoid Edit"; }
     UIElement* SceneBottomToolbar() override { return m_Show ? m_Bottom.get() : nullptr; }
     UIElement* SceneViewportOverlay() override { return m_Show ? m_Stage.get() : nullptr; }
     void UpdateSceneTools(float delta) override;
@@ -120,6 +122,9 @@ private:
     std::string m_TextureName;
     bool m_Show = true, m_Dirty = true, m_Play = false, m_Turn = false, m_Mirror = false, m_ViewSettings = false;
     bool m_Dragging = false, m_Panning = false, m_Find = false, m_Expanded = false;
+    bool m_SpacePanHold = false, m_SpacePanDragged = false;
+    SceneViewCameraGesture m_CameraGesture;
+    Navigation::Settings m_NavSettings;
     float m_Brush = .055f, m_Elapsed = 0;
     glm::vec2 m_Start{}, m_Last{};
     std::optional<glm::vec3> m_Hit;

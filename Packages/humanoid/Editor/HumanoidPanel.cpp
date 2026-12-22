@@ -15,6 +15,8 @@
 #endif
 
 #include "Assets/AssetManager.h"
+#include "Editor/Settings/SceneViewSettings.h"
+#include "EditorInputActions.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Image/Decode.h"
@@ -2133,7 +2135,8 @@ void HumanoidPanel::Refresh()
             m_View.Zoom = 1;
             Refresh();
         });
-        Caption(view, m_View.Face ? "Drag to orbit. Right-drag to pan. Scroll to zoom." : "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+        Caption(view, m_View.Face ? "Right-drag + WASD to move. Alt+drag to orbit. Space+drag to pan. Scroll to zoom. F to frame."
+                                  : "Right-drag + WASD to move. Alt+drag to orbit. Space+drag to pan. Scroll to zoom. F to frame. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
         if (!m_View.Face)
         {
             auto& bar = ToolRow(view,"inspector-subtab-row");
@@ -3130,8 +3133,8 @@ void HumanoidPanel::UpdateButtons()
         }
     };
     if (auto* pill = m_Stage->FindById<Label>("SceneExtensionPill"_sid).Get())
-        pill->SetText(m_View.Face ? "Drag to orbit · Scroll to zoom · Right-drag to pan" :
-                                   "Drag to orbit · Scroll to zoom · Markers sculpt");
+        pill->SetText(m_View.Face ? "Right-drag + WASD to move · Alt+drag to orbit · Space+drag to pan · F to frame"
+                                  : "Right-drag + WASD to move · Alt+drag to orbit · Space+drag to pan · Markers sculpt");
     show("HPlay"_sid, m_Starter || m_Player);
     show("HRig"_sid, !m_View.Face);
     show("HFind"_sid, !m_View.Face);
@@ -3281,7 +3284,26 @@ void HumanoidPanel::BindTools()
         return;
     image->AddClass("humanoid-bound");
     image->SetFocusable(true);
-    image->RegisterEventHandler(kEventKeyDown,[this](UIEvent& e) {
+    {
+        auto& settings = Editor::SceneViewSettings::Get();
+        settings.Load();
+        m_NavSettings.LookSensitivity = settings.GetLookSensitivity();
+        m_NavSettings.InvertY = settings.GetInvertY();
+        m_NavSettings.FastMoveMultiplier = settings.GetFastMoveMultiplier();
+        m_NavSettings.ScrollWheelDollyEnabled = settings.GetScrollWheelDollyEnabled();
+        m_NavSettings.ScrollWheelDollyReversed = settings.GetScrollWheelDollyReversed();
+    }
+    auto syncNavToView = [this](const Navigation::CameraState& s) {
+        m_View.Yaw = s.Yaw;
+        m_View.Pitch = s.Pitch;
+        m_View.Pan = s.Pan;
+        m_View.Zoom = s.Zoom;
+        m_View.Frame = s.Frame;
+    };
+    auto viewToNav = [this]() -> Navigation::CameraState {
+        return {m_View.Yaw, m_View.Pitch, m_View.Pan, m_View.Zoom, m_View.Frame};
+    };
+    image->RegisterEventHandler(kEventKeyDown,[this, syncNavToView, viewToNav](UIEvent& e) {
         if (e.Key == Input::kKeyCode_Escape && m_Hit)
         {
             auto& extras = m_Document.Model["asset"]["extras"];
@@ -3299,17 +3321,49 @@ void HumanoidPanel::BindTools()
             m_Play = m_View.Playback.Active = false;
             m_View.Phase = 0;
         }
-        else if (e.Key == Input::kKeyCode_Space && (m_Starter || m_Player) && !m_Dragging)
+        else if (e.Key == Input::kKeyCode_Space && !m_CameraGesture.IsLooking())
         {
-            m_Play = !m_Play;
-            if (m_Player)
-                m_View.Playback.Active = true;
+            if (!m_SpacePanHold)
+            {
+                m_SpacePanHold = true;
+                m_SpacePanDragged = false;
+            }
+        }
+        else if (e.Key == Input::kKeyCode_F && !m_CameraGesture.IsInteracting())
+        {
+            const bool onlyShift = (e.Mods & Input::kModShift) != 0 &&
+                                   (e.Mods & (Input::kModControl | Input::kModAlt | Input::kModSuper)) == 0;
+            if (onlyShift || e.Mods == 0)
+            {
+                auto nav = viewToNav();
+                Navigation::ApplyFrame(nav, onlyShift);
+                syncNavToView(nav);
+            }
+            else
+                return;
         }
         else
             return;
         e.Stop();
         UpdateButtons();
         m_Dirty = true;
+    });
+    image->RegisterEventHandler(kEventKeyUp, [this](UIEvent& e) {
+        if (e.Key != Input::kKeyCode_Space)
+            return;
+        const bool wasHolding = m_SpacePanHold;
+        const bool dragged = m_SpacePanDragged;
+        m_SpacePanHold = false;
+        m_SpacePanDragged = false;
+        if (wasHolding && !dragged && (m_Starter || m_Player) && !m_Dragging)
+        {
+            m_Play = !m_Play;
+            if (m_Player)
+                m_View.Playback.Active = true;
+            UpdateButtons();
+            m_Dirty = true;
+        }
+        e.Stop();
     });
     auto point = [this, image](UIEvent& e) {
         const auto bounds = image->GetWindowRect();
@@ -3318,15 +3372,26 @@ void HumanoidPanel::BindTools()
         return glm::vec2((e.WindowX - bounds.X - bounds.Width / 2) / scale + m_View.Width / 2,
                          (e.WindowY - bounds.Y - bounds.Height / 2) / scale + m_View.Height / 2);
     };
-    image->RegisterEventHandler(kEventScroll, [this](UIEvent& e) {
-        m_View.Zoom = std::clamp(m_View.Zoom * (e.ScrollY > 0 ? 1.1f : .91f), .25f, 12.f);
+    image->RegisterEventHandler(kEventScroll, [this, syncNavToView, viewToNav](UIEvent& e) {
+        auto nav = viewToNav();
+        if (!Navigation::ApplyScrollZoom(nav, e.ScrollY, m_NavSettings))
+            return;
+        syncNavToView(nav);
         m_Dirty = true;
         UpdateButtons();
         e.Stop();
     });
     image->RegisterEventHandler(kEventMouseDown, [this, image, point](UIEvent& e) {
+        if (auto* ui = image->GetOwnerManager())
+            ui->FocusElement(image);
         m_Start = m_Last = point(e);
-        if (m_ViewSettings && m_Starter && m_View.PinIndex >= 0 && e.Button == 0)
+        const bool alt = (e.Mods & Input::kModAlt) != 0;
+        const bool primary = Input::IsPrimaryShortcutModifier(e.Mods);
+        m_CameraGesture.BeginPress(e.Button, Mathematics::Vector2(e.WindowX, e.WindowY), alt, primary, false,
+                                   m_SpacePanHold);
+        if (m_SpacePanHold && e.Button == Input::kMouseButton_Left)
+            m_SpacePanDragged = true;
+        if (m_ViewSettings && m_Starter && m_View.PinIndex >= 0 && m_CameraGesture.ToolDrag)
         {
             if (m_View.PinDrawing(m_Start))
                 Refresh();
@@ -3335,7 +3400,7 @@ void HumanoidPanel::BindTools()
             e.Stop();
             return;
         }
-        if (m_Find)
+        if (m_Find && m_CameraGesture.ToolDrag)
         {
             if (auto part = m_View.Part(int(m_Start.x), int(m_Start.y)))
             {
@@ -3350,9 +3415,9 @@ void HumanoidPanel::BindTools()
             return;
         }
         m_Dragging = true;
-        m_Panning = e.Button != 0;
+        m_Panning = m_CameraGesture.Panning;
         m_Hit.reset();
-        if (!m_Panning && m_View.Face && m_Page == "Hair" && m_View.Hair && !m_Output && !m_ViewSettings &&
+        if (m_CameraGesture.ToolDrag && m_View.Face && m_Page == "Hair" && m_View.Hair && !m_Output && !m_ViewSettings &&
             m_BrushMode != StrandGroom::Brush::Orbit)
         {
             m_Painting = true;
@@ -3360,7 +3425,7 @@ void HumanoidPanel::BindTools()
             m_View.Scalp.Paint(m_Start, m_GroomRadius, m_BrushMode, {}, m_Accent);
             m_Dirty = true;
         }
-        if (m_Starter && m_Page == "Pose" && m_View.Skeleton && !m_Panning)
+        if (m_CameraGesture.ToolDrag && m_Starter && m_Page == "Pose" && m_View.Skeleton)
         {
             for (const auto& joint : m_View.Joints)
             {
@@ -3377,7 +3442,7 @@ void HumanoidPanel::BindTools()
                 break;
             }
         }
-        if (!m_JointDrag && !m_Painting && !m_View.Face && m_View.Markers && !m_Panning)
+        if (m_CameraGesture.ToolDrag && !m_JointDrag && !m_Painting && !m_View.Face && m_View.Markers)
         {
             m_Hit = m_View.Pick(int(m_Start.x), int(m_Start.y));
             if (m_Hit && Strokes(m_Document).size() >= 128)
@@ -3400,7 +3465,7 @@ void HumanoidPanel::BindTools()
         e.Capture(image);
         e.Stop();
     });
-    image->RegisterEventHandler(kEventMouseMove, [this, point](UIEvent& e) {
+    image->RegisterEventHandler(kEventMouseMove, [this, point, syncNavToView, viewToNav](UIEvent& e) {
         const glm::vec2 p = point(e);
         if (!m_Dragging && m_EyeMode == 2)
         {
@@ -3420,6 +3485,11 @@ void HumanoidPanel::BindTools()
             }
             return;
         }
+        const bool alt = (e.Mods & Input::kModAlt) != 0;
+        const bool primary = Input::IsPrimaryShortcutModifier(e.Mods);
+        const bool shift = (e.Mods & Input::kModShift) != 0;
+        m_CameraGesture.UpdateModifiers(alt, primary, false, m_SpacePanHold);
+        m_Panning = m_CameraGesture.Panning;
         if (m_Painting)
         {
             const auto v = 100.f * (p - m_Last) / m_View.Scale;
@@ -3447,7 +3517,7 @@ void HumanoidPanel::BindTools()
         {
             const auto displacement = (p - m_Start) / m_View.Scale;
             glm::vec3 delta(displacement.x, -displacement.y, 0);
-            if ((e.Mods & Input::kModShift) != 0)
+            if (shift)
                 delta = {0, 0, -displacement.y};
             else if (m_Page == "Hands" || m_Page == "Feet")
                 delta = {delta.x, 0, delta.y};
@@ -3473,18 +3543,32 @@ void HumanoidPanel::BindTools()
                 stroke[5] = delta.z;
             }
         }
-        else if (m_Panning)
-            m_View.Pan += p - m_Last;
+        else if (m_CameraGesture.Panning)
+        {
+            auto nav = viewToNav();
+            Navigation::ApplyPanDelta(nav, p - m_Last, shift, m_View.Perspective);
+            syncNavToView(nav);
+        }
+        else if (m_CameraGesture.Dollying)
+        {
+            auto nav = viewToNav();
+            Navigation::ApplyDollyDelta(nav, p.x - m_Last.x);
+            syncNavToView(nav);
+            UpdateButtons();
+        }
         else
         {
-            m_View.Yaw = std::remainder(m_View.Yaw + (p.x - m_Last.x) * .55f, 360.f);
-            m_View.Pitch = std::clamp(m_View.Pitch + (p.y - m_Last.y) * .55f, -90.f, 90.f);
+            auto nav = viewToNav();
+            Navigation::ApplyOrbitDelta(nav, p - m_Last, m_NavSettings);
+            syncNavToView(nav);
         }
         m_Last = p;
         m_Dirty = true;
         e.Stop();
     });
-    auto finish = [this](UIEvent&) {
+    auto finish = [this](UIEvent& e) {
+        m_CameraGesture.EndPress(e.Button);
+        m_Panning = m_CameraGesture.Panning;
         if (m_Painting)
         {
             m_Painting = false;
@@ -3547,6 +3631,38 @@ void HumanoidPanel::UpdateSceneTools(float delta)
         return;
     if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight()))
         m_Dirty = true;
+    if (m_CameraGesture.IsLooking())
+    {
+        if (auto* input = EngineCore::GetInstance().GetInputSystem())
+        {
+            Navigation::FlyInput fly;
+            fly.Forward = input->IsActionActive(EditorInput::kSceneViewMoveForward) ||
+                          input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_W));
+            fly.Backward = input->IsActionActive(EditorInput::kSceneViewMoveBackward) ||
+                           input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_S));
+            fly.Left = input->IsActionActive(EditorInput::kSceneViewMoveLeft) ||
+                       input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_A));
+            fly.Right = input->IsActionActive(EditorInput::kSceneViewMoveRight) ||
+                        input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_D));
+            fly.Up = input->IsActionActive(EditorInput::kSceneViewMoveUp) ||
+                     input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_E));
+            fly.Down = input->IsActionActive(EditorInput::kSceneViewMoveDown) ||
+                       input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_Q));
+            fly.Faster = input->IsActionActive(EditorInput::kSceneViewMoveFaster) ||
+                         input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_LeftShift)) ||
+                         input->IsKeyDown(static_cast<Input::KeyCode>(Input::kKeyCode_RightShift));
+            Navigation::CameraState nav{m_View.Yaw, m_View.Pitch, m_View.Pan, m_View.Zoom, m_View.Frame};
+            if (Navigation::ApplyFlyStep(nav, fly, delta, m_NavSettings))
+            {
+                const bool zoomChanged = nav.Zoom != m_View.Zoom;
+                m_View.Pan = nav.Pan;
+                m_View.Zoom = nav.Zoom;
+                if (zoomChanged)
+                    UpdateButtons();
+                m_Dirty = true;
+            }
+        }
+    }
     const bool simulate = m_View.Face && m_View.Hair && m_View.Scalp.Simulate;
     if (m_Play || m_Turn || simulate || m_EyeMode == 1 || m_Flow)
     {

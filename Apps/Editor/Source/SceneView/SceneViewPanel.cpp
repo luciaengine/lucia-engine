@@ -29,6 +29,7 @@
 #include "UI/Controls/SceneViewToolbar.h"
 #include "SceneView/TransformTool.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/InspectorNotice.h"
 #include "UI/Controls/Widgets/CameraBookmarksWidget.h"
 #include "UI/Controls/Widgets/SceneView/SceneViewMeasureOverlay.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
@@ -1022,6 +1023,11 @@ void SceneViewPanel::BindToolbarWidgets()
 
 void SceneViewPanel::SetMeasureToolEnabled(bool enabled)
 {
+    if (enabled && IsViewportOverlayActive())
+    {
+        WarnToolUnavailableInOverlay("Measure");
+        return;
+    }
     if (m_MeasureToolEnabled == enabled)
         return;
 
@@ -1034,7 +1040,76 @@ void SceneViewPanel::SetMeasureToolEnabled(bool enabled)
 
 void SceneViewPanel::ToggleMeasureTool()
 {
+    if (!m_MeasureToolEnabled && IsViewportOverlayActive())
+    {
+        WarnToolUnavailableInOverlay("Measure");
+        return;
+    }
     SetMeasureToolEnabled(!m_MeasureToolEnabled);
+}
+
+void SceneViewPanel::SetViewportOverlayWorkspace(std::string_view workspaceName)
+{
+    const bool wasActive = !m_ViewportOverlayWorkspace.empty();
+    const bool isActive = !workspaceName.empty();
+    if (m_ViewportOverlayWorkspace != workspaceName)
+    {
+        m_ViewportOverlayWorkspace.assign(workspaceName);
+        if (isActive && !wasActive)
+        {
+            if (m_MeasureToolEnabled)
+                SetMeasureToolEnabled(false);
+            if (m_Controller && !m_Controller->GetActiveRegisteredToolId().empty())
+            {
+                m_Controller->SetActiveTool(SceneViewController::ToolKind::Transform);
+                UpdateToolOverlayModeButtons();
+            }
+        }
+        else if (!isActive)
+        {
+            m_OverlayNoticeUntil = {};
+        }
+    }
+
+    if (UIElement* layer = FindById("SceneExtensionNoticeLayer"_sid))
+    {
+        const bool show = isActive && std::chrono::steady_clock::now() < m_OverlayNoticeUntil;
+        if (show)
+            layer->RemoveClass("hidden");
+        else
+            layer->AddClass("hidden");
+    }
+}
+
+void SceneViewPanel::WarnToolUnavailableInOverlay(std::string_view toolName)
+{
+    if (!IsViewportOverlayActive())
+        return;
+    UIElement* layer = FindById("SceneExtensionNoticeLayer"_sid);
+    if (!layer)
+        return;
+
+    const std::string label = toolName.empty() ? std::string("This tool") : std::string(toolName);
+    const std::string message = label + " cannot be used in " + m_ViewportOverlayWorkspace +
+                                ". Close " + m_ViewportOverlayWorkspace + " preview to use Scene View tools.";
+
+    EditorUI::InspectorNotice* notice = m_OverlayNotice.Get();
+    if (!notice)
+    {
+        auto created =
+            std::make_unique<EditorUI::InspectorNotice>(message, EditorUI::InspectorNotice::Kind::Warning);
+        created->AddClass("inspector-notice-opaque");
+        created->SetId("SceneExtensionToolWarning");
+        m_OverlayNotice = UIElement::MakeWeakRef(created.get());
+        notice = created.get();
+        layer->AddChild(std::move(created));
+    }
+    else
+    {
+        notice->SetText(message);
+    }
+    m_OverlayNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    layer->RemoveClass("hidden");
 }
 
 void SceneViewPanel::UpdateMeasureToolButtons()
@@ -1430,6 +1505,11 @@ void SceneViewPanel::WireToolOverlay()
         btn->SetTooltip("Select (Q)");
         btn->SetTooltipPlacement(UIElement::TooltipPlacement::Right);
         btn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+            if (IsViewportOverlayActive())
+            {
+                WarnToolUnavailableInOverlay("Select");
+                return;
+            }
             if (m_Controller)
             {
                 if (m_MeasureToolEnabled)
@@ -1443,12 +1523,12 @@ void SceneViewPanel::WireToolOverlay()
     using Mode = Editor::SceneTools::TransformMode;
 
     // Wire mode buttons (translate / rotate / scale)
-    static const struct { const char* id; Mode mode; const char* tooltip; } kModeButtons[] = {
-        {"SelectModeBtn",    Mode::Select,    "Select (Q) — drag to move toolbar. Right-click for options."},
-        {"TranslateModeBtn", Mode::Translate, "Translate (W)"},
-        {"RotateModeBtn",    Mode::Rotate,    "Rotate (E)"},
-        {"ScaleModeBtn",     Mode::Scale,     "Scale (R)"},
-        {"UniversalModeBtn",     Mode::Universal,     "Universal Transform (T)"},
+    static const struct { const char* id; Mode mode; const char* tooltip; const char* label; } kModeButtons[] = {
+        {"SelectModeBtn",    Mode::Select,    "Select (Q) — drag to move toolbar. Right-click for options.", "Select"},
+        {"TranslateModeBtn", Mode::Translate, "Translate (W)", "Translate"},
+        {"RotateModeBtn",    Mode::Rotate,    "Rotate (E)", "Rotate"},
+        {"ScaleModeBtn",     Mode::Scale,     "Scale (R)", "Scale"},
+        {"UniversalModeBtn",     Mode::Universal,     "Universal Transform (T)", "Universal Transform"},
     };
 
     for (const auto& entry : kModeButtons)
@@ -1457,11 +1537,16 @@ void SceneViewPanel::WireToolOverlay()
         {
             btn->SetTooltip(entry.tooltip);
             btn->SetTooltipPlacement(UIElement::TooltipPlacement::Right);
-            btn->RegisterEventHandler(kEventButtonClick, [this, mode = entry.mode](UIEvent&) {
+            btn->RegisterEventHandler(kEventButtonClick, [this, mode = entry.mode, label = entry.label](UIEvent&) {
                 // Swallow the click that would otherwise fire at the end of a
                 // drag-to-reposition gesture on the Select button.
                 if (m_ToolOverlayDrag.active)
                     return;
+                if (IsViewportOverlayActive())
+                {
+                    WarnToolUnavailableInOverlay(label);
+                    return;
+                }
                 if (m_Controller)
                 {
                     if (m_MeasureToolEnabled)
@@ -1651,12 +1736,12 @@ void SceneViewPanel::WireToolOverlay()
     }
 
     // Wire inline toolbar mode buttons (mirrors of overlay buttons)
-    static const struct { const char* id; Mode mode; const char* tooltip; } kInlineButtons[] = {
-        {"InlineSelectBtn",    Mode::Select,    "Select (Q) — right-click for options."},
-        {"InlineTranslateBtn", Mode::Translate, "Translate (W)"},
-        {"InlineRotateBtn",    Mode::Rotate,    "Rotate (E)"},
-        {"InlineScaleBtn",     Mode::Scale,     "Scale (R)"},
-        {"InlineUniversalBtn",     Mode::Universal,     "Universal Transform (T)"},
+    static const struct { const char* id; Mode mode; const char* tooltip; const char* label; } kInlineButtons[] = {
+        {"InlineSelectBtn",    Mode::Select,    "Select (Q) — right-click for options.", "Select"},
+        {"InlineTranslateBtn", Mode::Translate, "Translate (W)", "Translate"},
+        {"InlineRotateBtn",    Mode::Rotate,    "Rotate (E)", "Rotate"},
+        {"InlineScaleBtn",     Mode::Scale,     "Scale (R)", "Scale"},
+        {"InlineUniversalBtn",     Mode::Universal,     "Universal Transform (T)", "Universal Transform"},
     };
 
     for (const auto& entry : kInlineButtons)
@@ -1664,7 +1749,12 @@ void SceneViewPanel::WireToolOverlay()
         if (auto* btn = dynamic_cast<Button*>(FindById(HashStringId(entry.id))))
         {
             btn->SetTooltip(entry.tooltip);
-            btn->RegisterEventHandler(kEventButtonClick, [this, mode = entry.mode](UIEvent&) {
+            btn->RegisterEventHandler(kEventButtonClick, [this, mode = entry.mode, label = entry.label](UIEvent&) {
+                if (IsViewportOverlayActive())
+                {
+                    WarnToolUnavailableInOverlay(label);
+                    return;
+                }
                 if (m_Controller)
                 {
                     if (m_MeasureToolEnabled)
@@ -2080,6 +2170,33 @@ void SceneViewPanel::PopulateRegisteredToolStripEntries()
 
 void SceneViewPanel::ToggleRegisteredTool(const std::string& id)
 {
+    if (IsViewportOverlayActive())
+    {
+        std::string toolName;
+        if (id == "mossPaint")
+            toolName = "Moss Paint";
+        else
+        {
+            for (size_t i = 0; i < id.size(); ++i)
+            {
+                const char c = id[i];
+                if (i == 0)
+                    toolName.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+                else if (c == '_' || c == '-')
+                    toolName.push_back(' ');
+                else if (std::isupper(static_cast<unsigned char>(c)) && i > 0 &&
+                         std::islower(static_cast<unsigned char>(id[i - 1])))
+                {
+                    toolName.push_back(' ');
+                    toolName.push_back(c);
+                }
+                else
+                    toolName.push_back(c);
+            }
+        }
+        WarnToolUnavailableInOverlay(toolName);
+        return;
+    }
     if (!m_Controller || !Editor::RegisteredToolRefusal(Editor::SceneViewToolStripRegistry::Get(), id, &m_Controller->GetWorld()).empty())
         return;
     if (m_MeasureToolEnabled)

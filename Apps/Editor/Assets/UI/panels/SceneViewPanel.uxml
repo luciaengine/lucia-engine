@@ -58,6 +58,7 @@
     <UIElement id="SceneExtensionOverlay" class="scene-extension-overlay hidden">
       <Mount class="scene-extension-mount" />
     </UIElement>
+    <UIElement id="SceneExtensionNoticeLayer" class="scene-extension-notice-layer hidden" />
   </UIElement>
   <UIElement id="MossBrushToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden" />
   <UIElement id="SceneExtensionToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden">

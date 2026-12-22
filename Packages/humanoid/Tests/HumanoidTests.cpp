@@ -7,6 +7,7 @@
 #include "Assets/AnimationClip.h"
 #include "RigTools.h"
 #include "PosePresets.h"
+#include "HumanoidNavigation.h"
 #include "Authoring.h"
 #include "CharacterDocument.h"
 #include "StarterRig.h"
@@ -2919,6 +2920,80 @@ TEST(Humanoid, RebuildPanelsKeepsAnimationSamplerAccessorsInBounds)
             EXPECT_LT(sampler["output"].get<size_t>(), accessorCount);
         }
     }
+}
+
+TEST(Humanoid, SceneViewNavigationParityMatchesCameraGestures)
+{
+    using namespace Navigation;
+    Settings settings;
+    settings.LookSensitivity = 0.2f;
+    settings.InvertY = false;
+    settings.FastMoveMultiplier = 3.f;
+    settings.ScrollWheelDollyEnabled = true;
+    settings.ScrollWheelDollyReversed = false;
+
+    CameraState state;
+    SceneViewCameraGesture gesture;
+
+    // Right-drag orbits with sensitivity & invertY
+    gesture.BeginPress(Input::kMouseButton_Right, {100.f, 100.f}, false, false, false, false);
+    EXPECT_TRUE(gesture.IsLooking());
+    ApplyOrbitDelta(state, {50.f, 25.f}, settings);
+    EXPECT_FLOAT_EQ(state.Yaw, 10.f);
+    EXPECT_FLOAT_EQ(state.Pitch, 5.f);
+
+    // Fly WASD + QE + Shift fast multiplier while RMB held
+    FlyInput fly;
+    fly.Forward = true;
+    fly.Right = true;
+    fly.Up = true;
+    fly.Faster = true;
+    EXPECT_TRUE(ApplyFlyStep(state, fly, 0.25f, settings));
+    EXPECT_GT(state.Zoom, 1.f);
+    EXPECT_LT(state.Pan.x, 0.f);
+    EXPECT_GT(state.Pan.y, 0.f);
+    gesture.EndPress(Input::kMouseButton_Right);
+
+    // Alt + LMB orbits; Alt + Cmd/Ctrl + LMB pans; Space + LMB pans; Alt + RMB dollies
+    gesture.BeginPress(Input::kMouseButton_Left, {0.f, 0.f}, true, false, false, false);
+    EXPECT_TRUE(gesture.AltOrbiting);
+    gesture.EndPress(Input::kMouseButton_Left);
+
+    gesture.BeginPress(Input::kMouseButton_Left, {0.f, 0.f}, true, true, false, false);
+    EXPECT_TRUE(gesture.Panning);
+    gesture.EndPress(Input::kMouseButton_Left);
+
+    gesture.BeginPress(Input::kMouseButton_Left, {0.f, 0.f}, false, false, false, true);
+    EXPECT_TRUE(gesture.Panning);
+    gesture.EndPress(Input::kMouseButton_Left);
+
+    gesture.BeginPress(Input::kMouseButton_Right, {0.f, 0.f}, true, false, false, false);
+    EXPECT_TRUE(gesture.Dollying);
+    const float preDolly = state.Zoom;
+    ApplyDollyDelta(state, 50.f);
+    EXPECT_GT(state.Zoom, preDolly);
+    gesture.EndPress(Input::kMouseButton_Right);
+
+    // Scroll honors reversed and disabled settings
+    const float z0 = state.Zoom;
+    EXPECT_TRUE(ApplyScrollZoom(state, 1.f, settings));
+    EXPECT_GT(state.Zoom, z0);
+    settings.ScrollWheelDollyReversed = true;
+    const float z1 = state.Zoom;
+    EXPECT_TRUE(ApplyScrollZoom(state, 1.f, settings));
+    EXPECT_LT(state.Zoom, z1);
+    settings.ScrollWheelDollyEnabled = false;
+    const float z2 = state.Zoom;
+    EXPECT_FALSE(ApplyScrollZoom(state, 1.f, settings));
+    EXPECT_FLOAT_EQ(state.Zoom, z2);
+
+    // F and Shift+F frame region vs full character
+    ApplyFrame(state, true);
+    EXPECT_EQ(state.Frame, "Body");
+    EXPECT_FLOAT_EQ(state.Zoom, 1.f);
+    EXPECT_FLOAT_EQ(state.Pan.x, 0.f);
+    ApplyFrame(state, false);
+    EXPECT_TRUE(state.Frame.empty());
 }
 
 }

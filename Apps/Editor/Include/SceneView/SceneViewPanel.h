@@ -11,6 +11,7 @@
 #include "UI/Controls/Widgets/SceneView/SceneViewMeasureOverlay.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <filesystem>
@@ -28,6 +29,7 @@ class INativeContextMenu;
 namespace Platform { class Window; }
 namespace Mathematics { struct Ray3D; }
 class UIElement;
+namespace EditorUI { class InspectorNotice; }
 class Label;
 class SceneCameraSettingsPopup;
 class SceneViewController;
@@ -96,6 +98,12 @@ public:
 
     // Move keyboard focus to the active scene viewport (Unity-style scene view shortcuts).
     void FocusSceneViewViewport();
+
+    // Workspace overlay guard: while an extension overlay covers the Scene View (e.g. Humanoid Edit),
+    // Scene View tools such as Moss Painting refuse activation and show a warning banner on top.
+    void SetViewportOverlayWorkspace(std::string_view workspaceName);
+    bool IsViewportOverlayActive() const { return !m_ViewportOverlayWorkspace.empty(); }
+    void WarnToolUnavailableInOverlay(std::string_view toolName);
 
     // used by bookmark widget
     UIElement* GetPreviewPopup() const { return m_BookmarkPreviewPopup; }
@@ -387,6 +395,9 @@ private:
     Editor::RegisteredToolStrip m_FloatingToolStrip; // the floating strip's registered entries
     Editor::RegisteredToolStrip m_PinnedToolStrip;
     Editor::RegisteredToolStrip m_InlineToolStrip;   // the inline mirror's registered entries
+    std::string m_ViewportOverlayWorkspace;
+    std::chrono::steady_clock::time_point m_OverlayNoticeUntil{};
+    UIElement::WeakRef<EditorUI::InspectorNotice> m_OverlayNotice;
 
     // Drag-to-reposition state for the FPS/perf overlay label in the viewport.
     // Activated by pressing LMB on the label and dragging past a small pixel

@@ -363,6 +363,8 @@ void SyncSceneTools(UIElement& scene, DockingManager& docking, float delta)
     MountSceneTools(scene.FindById("SceneExtensionToolbar"_sid), tools ? tools->SceneBottomToolbar() : nullptr);
     auto* overlay = tools ? tools->SceneViewportOverlay() : nullptr;
     MountSceneTools(scene.FindById("SceneExtensionOverlay"_sid), overlay);
+    if (auto* sceneView = dynamic_cast<SceneViewPanel*>(&scene))
+        sceneView->SetViewportOverlayWorkspace(overlay ? tools->SceneWorkspaceName() : std::string_view{});
     if (overlay)
     {
         if (auto* pill = overlay->FindById<SceneViewHoverPill>("SceneExtensionPill"_sid).Get())
