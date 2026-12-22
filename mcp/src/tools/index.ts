@@ -12,6 +12,7 @@ import { tools as lightmaps } from "./lightmaps.js";
 import { tools as lifecycle } from "./lifecycle.js";
 import { tools as markups } from "./markups.js";
 import { tools as profiling } from "./profiling.js";
+import { tools as recipes } from "./recipes.js";
 import { tools as renderGraph } from "./render-graph.js";
 import { tools as renderSettings } from "./render-settings.js";
 import { tools as scene } from "./scene.js";
@@ -47,6 +48,7 @@ export const allTools: readonly ToolDef[] = Object.freeze([
   ...ecsAuthoring,
   ...lifecycle,
   ...debugMethods,
+  ...recipes,
 ]);
 
 const byName = new Map(allTools.map(t => [t.name, t]));
