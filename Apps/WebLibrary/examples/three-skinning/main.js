@@ -64,7 +64,8 @@ new GLTFLoader().load(kFoxUrl, (gltf) => {
     fox.traverse((object) => { object.castShadow = true; });
     scene.add(fox);
     mixer = new THREE.AnimationMixer(fox);
-    mixer.clipAction(THREE.AnimationClip.findByName(gltf.animations, 'Run')).play();
+    const runClip = THREE.AnimationClip.findByName(gltf.animations, 'Run');
+    if (runClip) mixer.clipAction(runClip).play();
 });
 
 window.addEventListener('resize', () => {

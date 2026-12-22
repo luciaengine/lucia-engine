@@ -2642,6 +2642,9 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
     if (clean == "three/tsl" && !m_Config.ThreeRoot.empty())
     {
 #ifdef GE_THREEJS_HAS_WGPU
+        const std::filesystem::path realTsl = (m_Config.ThreeRoot / "build" / "three.tsl.js").lexically_normal();
+        if (std::filesystem::exists(realTsl))
+            return realTsl.string();
         const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
         if (std::filesystem::exists(realWebGpu))
             return realWebGpu.string();

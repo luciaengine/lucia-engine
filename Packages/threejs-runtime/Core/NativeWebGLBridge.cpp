@@ -380,10 +380,14 @@ const char* kWebGLShimScript = R"JS(
                 node.matrixAutoUpdate = binding.autoUpdate;
                 node.matrixWorldAutoUpdate = binding.worldAutoUpdate;
                 authoredPoseBindings.delete(node);
+                node.matrixWorldNeedsUpdate = true;
                 node.updateWorldMatrix(false, false);
                 return true;
             }
-            if (parentPoseChanged) node.updateWorldMatrix(false, false);
+            if (parentPoseChanged) {
+                node.matrixWorldNeedsUpdate = true;
+                node.updateWorldMatrix(false, false);
+            }
             return parentPoseChanged;
         }
 
@@ -405,7 +409,10 @@ const char* kWebGLShimScript = R"JS(
                 binding.warnedId = id;
             }
             if (!binding.lastHostPose || (parentWorld && parentWorld.determinant() === 0)) {
-                if (parentPoseChanged) node.updateWorldMatrix(false, false);
+                if (parentPoseChanged) {
+                    node.matrixWorldNeedsUpdate = true;
+                    node.updateWorldMatrix(false, false);
+                }
                 return parentPoseChanged;
             }
         } else {
@@ -415,6 +422,7 @@ const char* kWebGLShimScript = R"JS(
         node.matrixWorldAutoUpdate = true;
         node.matrix.fromArray(binding.lastHostPose);
         if (parentWorld) node.matrix.premultiply(binding.parentInverse.copy(parentWorld).invert());
+        node.matrixWorldNeedsUpdate = true;
         node.updateWorldMatrix(false, false);
         return true;
     }
