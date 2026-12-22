@@ -1,5 +1,23 @@
+diff --git a/packages/vue/src/canvas/transform/pan.ts b/packages/vue/src/canvas/transform/pan.ts
+index 457e09b..476ab6d 100644
+--- a/packages/vue/src/canvas/transform/pan.ts
++++ b/packages/vue/src/canvas/transform/pan.ts
+@@ -3,9 +3,8 @@ import type { Editor } from '@open-pencil/core'
+ import type { DragPan } from '#vue/shared/input/types'
+ 
+ export function handlePanMove(editor: Editor, d: DragPan, event: MouseEvent) {
+-  const dx = event.clientX - d.startScreenX
+-  const dy = event.clientY - d.startScreenY
+-  editor.state.panX = d.startPanX + dx
+-  editor.state.panY = d.startPanY + dy
+-  editor.requestRepaint()
++  const dx = d.startPanX + event.clientX - d.startScreenX - editor.state.panX
++  const dy = d.startPanY + event.clientY - d.startScreenY - editor.state.panY
++  if (dx === 0 && dy === 0) return
++  editor.pan(dx, dy)
+ }
 diff --git a/packages/vue/src/canvas/useCanvasInput.ts b/packages/vue/src/canvas/useCanvasInput.ts
-index 03f6645..e247ecc 100644
+index 37bd9ab..f592366 100644
 --- a/packages/vue/src/canvas/useCanvasInput.ts
 +++ b/packages/vue/src/canvas/useCanvasInput.ts
 @@ -276,7 +276,7 @@ export function useCanvasInput(
@@ -11,7 +29,45 @@ index 03f6645..e247ecc 100644
      editor.setMeasurementMode('off')
      const openValueEdit = valueEdit.edit.value
      if (openValueEdit) valueEdit.commit(openValueEdit.value)
-@@ -417,7 +417,7 @@ export function useCanvasInput(
+@@ -339,25 +339,30 @@ export function useCanvasInput(
+   }
+ 
+   function applyMouseMove(e: MouseEvent) {
+-    const coords = getCoords(e)
+-    lastPointer.value = { cx: coords.cx, cy: coords.cy, sx: coords.sx, sy: coords.sy }
++    const current = drag.value
++    if (current?.type === 'pan') {
++      panNavigation.move()
++      transform.handlePanMove(current, e)
++    }
++    const position = getCoords(e)
++    lastPointer.value = { cx: position.cx, cy: position.cy, sx: position.sx, sy: position.sy }
+     // After where the pointer is, which measuring reads.
+     reconcileModifiers(e)
+     if (onCursorMove) {
+-      onCursorMove(coords.cx, coords.cy)
++      onCursorMove(position.cx, position.cy)
+     }
+ 
+     if (profile().pointer === 'pan' && !drag.value) return
+ 
+     if (!drag.value) {
+-      const { cx, cy, sx, sy } = coords
++      const { cx, cy, sx, sy } = position
+       updateNodeEditHover(editor, cx, cy)
+       editor.setShapeHandleHover(shapeHandleHoverAt(sx, sy, e.altKey))
+-      hoverCanvasTool({ event: e, ...coords }, toolContext)
++      hoverCanvasTool({ event: e, ...position }, toolContext)
+     }
+ 
+-    if (drag.value?.type === 'pan') panNavigation.move()
+-    if (drag.value) moveCanvasDrag(drag.value, e, () => coords, dragMoveContext)
++    if (current?.type === 'pan') return
++    if (drag.value) moveCanvasDrag(drag.value, e, () => position, dragMoveContext)
+   }
+ 
+   function onMouseUp() {
+@@ -417,7 +422,7 @@ export function useCanvasInput(
    }
  
    function onPointerDown(e: PointerEvent) {
@@ -21,7 +77,7 @@ index 03f6645..e247ecc 100644
    }
  
 diff --git a/packages/vue/src/shared/input/wheel.ts b/packages/vue/src/shared/input/wheel.ts
-index 1481f63..d1e6cc7 100644
+index 1481f63..a201058 100644
 --- a/packages/vue/src/shared/input/wheel.ts
 +++ b/packages/vue/src/shared/input/wheel.ts
 @@ -1,11 +1,11 @@
@@ -38,23 +94,42 @@ index 1481f63..d1e6cc7 100644
  
  const WHEEL_DELTA_LINE = 1
  const WHEEL_DELTA_PAGE = 2
-@@ -218,6 +218,7 @@ export function setupWheelPanZoom(
+@@ -218,6 +218,8 @@ export function setupWheelPanZoom(
  
    const wheelStep = createWheelSteps(currentWheelPlatform(), zoomSpeed)
    const { navigate, scheduleSettle } = useNavigationSettle(editor)
++  let wheelInputAt = 0
 +  const scheduler = getRenderScheduler(editor)
  
    function flushWheel() {
      emitNavigationTrace('wheel:flush', {
-@@ -243,7 +244,6 @@ export function setupWheelPanZoom(
+@@ -227,6 +229,7 @@ export function setupWheelPanZoom(
+       zoom: wheelAccum.hasZoom
+     })
+     editor.setHoveredNode(null)
++    navigate(wheelAccum.hasZoom ? 'zoom' : 'pan', wheelInputAt)
+     if (wheelAccum.hasZoom) {
+       editor.setZoomAroundPoint(
+         editor.state.zoom * wheelAccum.zoomScale,
+@@ -243,8 +246,6 @@ export function setupWheelPanZoom(
      scheduleSettle()
    }
  
 -  const wheelScheduler = createRafScheduler(flushWheel)
- 
+-
    function onWheel(event: WheelEvent) {
      const canvas = canvasRef.value
-@@ -274,7 +274,7 @@ export function setupWheelPanZoom(
+     if (!canvas) return
+@@ -262,7 +263,7 @@ export function setupWheelPanZoom(
+     })
+ 
+     const step = wheelStep(event)
+-    navigate(step.kind, performance.now())
++    wheelInputAt = performance.now()
+ 
+     if (step.kind === 'zoom') {
+       const rect = canvas.getBoundingClientRect()
+@@ -274,7 +275,7 @@ export function setupWheelPanZoom(
        wheelAccum.deltaX -= step.dx
        wheelAccum.deltaY -= step.dy
      }
@@ -63,10 +138,72 @@ index 1481f63..d1e6cc7 100644
    }
  
    useEventListener(
-@@ -286,4 +286,6 @@ export function setupWheelPanZoom(
+@@ -286,4 +287,6 @@ export function setupWheelPanZoom(
      },
      { passive: false }
    )
 +
 +  tryOnScopeDispose(() => scheduler.cancel(flushWheel))
  }
+diff --git a/packages/vue/tests/canvas/surface/render-loop.test.ts b/packages/vue/tests/canvas/surface/render-loop.test.ts
+index 10ea6b5..eae02de 100644
+--- a/packages/vue/tests/canvas/surface/render-loop.test.ts
++++ b/packages/vue/tests/canvas/surface/render-loop.test.ts
+@@ -1,8 +1,10 @@
+ import { describe, expect, test } from 'bun:test'
++import { effectScope, ref } from 'vue'
+ 
+ import type { Editor, EditorEvents } from '@open-pencil/core'
+ 
+ import { createCanvasRenderLoop, getRenderScheduler } from '#vue/canvas/surface/render-loop'
++import { setupWheelPanZoom } from '#vue/shared/input/wheel'
+ 
+ type EditorEventName = keyof EditorEvents
+ 
+@@ -337,6 +339,46 @@ describe('canvas render loop', () => {
+     }
+   })
+ 
++  test('draws accumulated wheel panning in the first available frame', () => {
++    const scheduler = createFrameScheduler()
++    const scope = effectScope()
++    try {
++      const { editor, emit } = createEditor()
++      const canvas = new EventTarget() as HTMLCanvasElement
++      const frames: number[] = []
++      let y = 0
++      editor.pan = (_, dy) => {
++        y += dy
++        emit('repaint:requested')
++      }
++      editor.setHoveredNode = () => {}
++      editor.state.navigation = { phase: 'idle', generation: 0, lastInputAt: 0 }
++      editor.setNavigationPhase = (phase) => { editor.state.navigation.phase = phase }
++      editor.requestRepaint = () => emit('repaint:requested')
++      scope.run(() => setupWheelPanZoom(ref(canvas), editor))
++      createCanvasRenderLoop(editor, () => frames.push(y), { layer: 'scene' })
++
++      for (const deltaY of [4, 6, 10]) {
++        canvas.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), {
++          deltaX: 0,
++          deltaY,
++          deltaMode: 0,
++          ctrlKey: false,
++          metaKey: false,
++          shiftKey: false
++        }))
++      }
++
++      expect(scheduler.pendingCount).toBe(1)
++      scheduler.flush()
++      expect(frames).toEqual([-40])
++      expect(scheduler.pendingCount).toBe(0)
++    } finally {
++      scope.stop()
++      scheduler.restore()
++    }
++  })
++
+   test('cancels pending renders when paused', () => {
+     const scheduler = createFrameScheduler()
+     try {
