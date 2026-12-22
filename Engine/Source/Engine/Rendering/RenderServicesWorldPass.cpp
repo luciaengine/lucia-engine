@@ -1695,6 +1695,16 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
 
 bool RenderServices::HasTransmissionInView(ViewId viewId)
 {
+    const auto forwardCommands = GetForwardCommands(viewId);
+    for (const auto& cmd : forwardCommands)
+    {
+        if (cmd.Material &&
+            Rendering::HasKeyword(cmd.Material->GetVariantKey().materialKeywords,
+                                  Rendering::MaterialKeyword::Transmission))
+        {
+            return true;
+        }
+    }
     const uint64_t frame = m_Device ? m_Device->GetFrameIndex() : 0;
     if (const auto* pv = m_ViewRegistry.FindPerView(viewId); pv && pv->TransmissionMemo.first == frame)
         return pv->TransmissionMemo.second;
@@ -2323,11 +2333,20 @@ class RenderServices::WorldPassPreparation
 
     void PrepareContributors(bool blendPhase)
     {
-        if (m_Scope == WorldPassDrawScope::TransmissiveOnly)
-            return;
         for (const auto& command : m_Data->Commands)
-            if (IsBlendedContributor(command) == blendPhase)
-                PrepareContributor(command);
+        {
+            if (IsBlendedContributor(command) != blendPhase)
+                continue;
+            const bool isTransmissive =
+                command.Material &&
+                Rendering::HasKeyword(command.Material->GetVariantKey().materialKeywords,
+                                      Rendering::MaterialKeyword::Transmission);
+            if (m_Scope == WorldPassDrawScope::OpaqueOnly && isTransmissive)
+                continue;
+            if (m_Scope == WorldPassDrawScope::TransmissiveOnly && !isTransmissive)
+                continue;
+            PrepareContributor(command);
+        }
     }
 
     RenderServices& m_Services;

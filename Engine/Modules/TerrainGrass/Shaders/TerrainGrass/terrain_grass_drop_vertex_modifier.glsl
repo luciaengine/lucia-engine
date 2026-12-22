@@ -217,5 +217,5 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     v.position = worldCenter + worldOffset + originWorld;
     v.normal = beadNormal;
     v.uv0 = vec2(unitP.x * 0.5 + 0.5, unitP.y * 0.5 + 0.5);
-    v.custom0 = vec4(max(leafCol, vec3(0.0)), isPendant);
+    v.custom0 = vec4(max(leafCol, vec3(0.0)), radius);
 }

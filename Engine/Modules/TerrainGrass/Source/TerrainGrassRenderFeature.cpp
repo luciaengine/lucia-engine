@@ -390,12 +390,17 @@ public:
         doc.vertexModifier = "TerrainGrass/terrain_grass_drop_vertex_modifier.glsl";
         doc.alphaMode = MaterialAlphaMode::Opaque;
         doc.doubleSided = false;
-        doc.properties["roughness"] = 0.05f;
+        doc.properties["roughness"] = 0.012f;
+        doc.properties["transmission"] = 1.0f;
+        doc.properties["ior"] = 1.333f;
 
         m_DropMaterial = m_RenderServices.Materials().RegisterMaterialFromDocument(
             kTerrainGrassDropMaterialGuid, doc,
             Rendering::MaterialKeyword::Instanced | Rendering::MaterialKeyword::IBL |
-                Rendering::MaterialKeyword::ProceduralVertexOutput,
+                Rendering::MaterialKeyword::ProceduralVertexOutput |
+                Rendering::MaterialKeyword::Transmission |
+                Rendering::MaterialKeyword::TransmissionThick |
+                Rendering::MaterialKeyword::SceneColorGrab,
             Engine::Renderer::MaterialSystem::BaseCompileMode::Async);
         if (!m_DropMaterial)
         {
@@ -418,6 +423,7 @@ public:
             Rendering::GraphicsPipelineDesc gd = *base;
             gd.VertexBindings = {{0, sizeof(DropVertex), 0}};
             gd.VertexAttributes = {{0, 0, Rendering::Format::R32G32B32A32_FLOAT, 0}};
+            gd.DepthStencil.depthWriteEnable = false;
             m_DropPipelineId = device.InternGraphicsPipeline(std::move(gd));
             m_DropPipelineMaterialVersion = material.GetVersion();
         }
@@ -548,7 +554,15 @@ public:
         {
             const Rendering::GraphicsPipelineId dropPipelineId = ResolveDropColorPipeline(*m_DropMaterial, *device);
             if (dropPipelineId.IsValid())
-                (void)WarmBladePipeline(*m_DropMaterial, dropPipelineId, viewId, worldColorFormats);
+            {
+                Rendering::PipelineFormatKey transmissiveFormats = worldColorFormats;
+                if (transmissiveFormats.RasterizationSamples > 1u)
+                {
+                    transmissiveFormats.RasterizationSamples = 1u;
+                    transmissiveFormats.DepthFormat = Rendering::TextureFormat{};
+                }
+                (void)WarmBladePipeline(*m_DropMaterial, dropPipelineId, viewId, transmissiveFormats);
+            }
         }
     }
 
@@ -838,12 +852,19 @@ public:
             {
                 const Rendering::GraphicsPipelineId dropPipelineId =
                     ResolveDropColorPipeline(*m_DropMaterial, *device);
-                const bool dropWarm = !dropPipelineId.IsValid()
-                                          ? false
-                                          : (worldFormats.ColorCount == 0 ||
-                                             WarmBladePipeline(*m_DropMaterial, dropPipelineId, ctx.ViewId, worldFormats));
-                if (dropWarm)
+                if (dropPipelineId.IsValid())
                 {
+                    if (worldFormats.ColorCount != 0)
+                    {
+                        Rendering::PipelineFormatKey transmissiveFormats = worldFormats;
+                        if (transmissiveFormats.RasterizationSamples > 1u)
+                        {
+                            transmissiveFormats.RasterizationSamples = 1u;
+                            transmissiveFormats.DepthFormat = Rendering::TextureFormat{};
+                        }
+                        (void)WarmBladePipeline(*m_DropMaterial, dropPipelineId, ctx.ViewId, transmissiveFormats);
+                    }
+
                     scratch.DropBuffers = scratch.Shared;
                     scratch.DropBuffers.push_back({HashStringId("TerrainGrassInstances"), instances, 0u,
                         static_cast<uint64>(plan.Capacity) * sizeof(GrassBladeInstanceGPU)});
@@ -859,7 +880,7 @@ public:
                     dropCmd.InternedPipeline = dropPipelineId;
                     dropCmd.Material = m_DropMaterial;
                     dropCmd.VertexFlags = kBladeColourVertexFlags;
-                    dropCmd.PassKeywords = passKeywords;
+                    dropCmd.PassKeywords = passKeywords | Rendering::MaterialKeyword::SceneColorGrab;
                     dropCmd.Geometry.AltGeom = {
                         m_Feature.GetDropVB(),
                         m_Feature.GetDropIB(),
@@ -881,7 +902,7 @@ public:
                     dropCmd.Bindings = dropBindings;
 
                     m_RenderServices.EmitForwardCommand(
-                        ctx.ViewId, dropCmd, Engine::Renderer::ForwardDrawDepth::ColourPass, nullptr);
+                        ctx.ViewId, dropCmd, Engine::Renderer::ForwardDrawDepth::None, nullptr);
                 }
             }
         }
