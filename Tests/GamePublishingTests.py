@@ -301,6 +301,40 @@ class PublishingTests(unittest.TestCase):
         deck_template.stamp(not_a_checkout, stamp_file)
         self.assertEqual(stamp_file.read_text(encoding="utf-8"), "")
 
+    def manifest_rows(self):
+        text = (self.source / "Assets/.assetmanifest").read_text(encoding="utf-8")
+        rows = [json.loads(line) for line in text.splitlines() if line.strip() and not line.startswith("#")]
+        return {row["path"]: row for row in rows if "path" in row}
+
+    def test_docker_package_manifest_lists_what_game_config_names(self):
+        scene_guid = "85dc98d2-9d86-4a50-b183-109a0b59c2f8"
+        (self.source / "Assets/.assetmanifest").write_text(
+            '{"format":"assetdb","version":2}\n'
+            '{"guid":"' + scene_guid + '","path":"Scenes/Start.scene","type":"Scene"}\n', encoding="utf-8")
+        self.assertEqual(deck_template.complete_manifest(self.source), ["RenderPipelines/Game.rendergraph"])
+        rows = self.manifest_rows()
+        self.assertEqual(rows["Scenes/Start.scene"]["guid"], scene_guid)
+        self.assertEqual(rows["RenderPipelines/Game.rendergraph"]["type"], "RenderPipeline")
+        pipeline_guid = rows["RenderPipelines/Game.rendergraph"]["guid"]
+        self.assertEqual(deck_template.complete_manifest(self.source), [])
+        self.assertEqual(self.manifest_rows()["RenderPipelines/Game.rendergraph"]["guid"], pipeline_guid)
+
+    def test_docker_package_without_a_project_database_gets_a_manifest(self):
+        (self.source / "Assets/.assetmanifest").unlink()
+        self.assertEqual(deck_template.complete_manifest(self.source),
+                         ["RenderPipelines/Game.rendergraph", "Scenes/Start.scene"])
+        self.assertEqual(self.manifest_rows()["Scenes/Start.scene"]["type"], "Scene")
+        self.prepare()
+
+    def test_docker_package_build_completes_its_manifest(self):
+        script = Path(pub.__file__).parent / "build-steamdeck-docker.sh"
+        if not script.is_file():
+            self.skipTest("Source shell script is not part of this remote unit-test bundle")
+        text = script.read_text(encoding="utf-8")
+        call = text.find("/src/Tools/Scripts/deck_template.py manifest")
+        self.assertNotEqual(call, -1)
+        self.assertLess(text.find("Wrote game.config"), call)
+
     def test_promotion_failure_restores_both_old_outputs(self):
         candidate, output = self.root / "candidate", self.root / "output"
         for root, data in ((candidate, b"new"), (output, b"old")):
