@@ -2536,18 +2536,23 @@ bool VulkanDevice::CreateLogicalDevice()
     supported13.pNext = &indexingSupported;
     vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &features2);
 
-    // Query Vulkan 1.2 feature support (timelineSemaphore, hostQueryReset, etc.)
+    // Query Vulkan 1.1 & 1.2 feature support (storageBuffer16BitAccess, timelineSemaphore, etc.)
+    VkPhysicalDeviceVulkan11Features supported11{};
+    supported11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     VkPhysicalDeviceVulkan12Features supported12{};
     supported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     VkPhysicalDeviceFeatures2 tmpQry{};
     tmpQry.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     tmpQry.pNext = &supported12;
+    supported12.pNext = &supported11;
     if (m_DeviceProperties.apiVersion >= VK_API_VERSION_1_2)
     {
         vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &tmpQry);
     }
 
-    // Enable required Vulkan 1.2/1.3 features (guarded by support)
+    // Enable required Vulkan 1.1/1.2/1.3 features (guarded by support)
+    VkPhysicalDeviceVulkan11Features enabled11{};
+    enabled11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     VkPhysicalDeviceVulkan12Features enabled12{};
     enabled12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
 #ifdef GE_HAS_FSR
@@ -2973,6 +2978,7 @@ bool VulkanDevice::CreateLogicalDevice()
     if (!disableCoopMatrix && !captureCompatDevice &&
         m_DeviceProperties.apiVersion >= VK_API_VERSION_1_2 &&
         CheckExtensionSupport(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) &&
+        supported11.storageBuffer16BitAccess == VK_TRUE &&
         supported12.shaderFloat16 == VK_TRUE &&
         supported12.vulkanMemoryModel == VK_TRUE &&
         supported12.vulkanMemoryModelDeviceScope == VK_TRUE)
@@ -3024,6 +3030,9 @@ bool VulkanDevice::CreateLogicalDevice()
         }
         if (has16x16Fp16Fp32)
         {
+            enabled11.storageBuffer16BitAccess = VK_TRUE;
+            enabled11.pNext = enabled13.pNext;
+            enabled13.pNext = &enabled11;
             enabled12.shaderFloat16 = VK_TRUE;
             enabled12.vulkanMemoryModel = VK_TRUE;
             enabled12.vulkanMemoryModelDeviceScope = VK_TRUE;
