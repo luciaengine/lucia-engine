@@ -212,6 +212,8 @@ From a Mac, `./Tools/Scripts/build-steamdeck-docker.sh` produces the same build 
 
 Open **Build** in the macOS Editor and select **Android** or **iOS**. Install the .NET 10 SDK for projects with C# gameplay. The first export needs NuGet access to restore the ARM64 NativeAOT runtime. The export can include C++ and C# in the same game. Packaged scripts run as native code, with hot reload available during development in the Editor.
 
+In **Project Settings > Build > Android / iOS > Mobile build**, you can choose the package format (`.apk` or Google Play `.aab` targeting Android API 35; `.app` or distribution `.ipa` on iOS), screen orientation (`Landscape`, `Portrait`, or `Auto`), and build number (`versionCode` / `CFBundleVersion`). For Android release signing, set **Release keystore** and **Keystore alias** in Project Settings and provide passwords through `GE_ANDROID_KEYSTORE_PASS` (and optionally `GE_ANDROID_KEY_PASS`) in the environment. Building `.aab` requires `bundletool` on `PATH` or `GE_BUNDLETOOL_JAR`.
+
 ## Build configurations
 
 - **Debug**: `/Od /Zi /MDd /RTC1`, iterator debugging, every libc++ hardening check (debug mode; a failed check is logged before the abort), static analysis as warnings, Vulkan validation layers on. The slowest (10 to 30 fps in the editor is expected); use it when you want every check firing.

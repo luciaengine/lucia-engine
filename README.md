@@ -42,6 +42,8 @@ Build scenes in the Scene View, organize entities in the Hierarchy, edit compone
 | macOS (Apple Silicon and Intel) | Editor and Player | Native Metal, Vulkan via MoltenVK | Weekly release, `macos-arm64-ninja` / `macos-x64-ninja` |
 | Linux x64 | Editor and Player | Vulkan (X11 / XWayland) | Weekly release, `linux-x64-local` |
 | Steam Deck / SteamOS | Player (Steam Runtime 4) | Vulkan | Weekly release, `Tools/Scripts/build-steamdeck-docker.sh` |
+| Android (`arm64-v8a`) | Player (`.apk` / `.aab`, C++ and C# NativeAOT) | Vulkan | Editor Build panel (`Tools/Mobile/build_player.py`, NDK r29+) |
+| iOS (`arm64`) | Player (`.app` / `.ipa`, C++ and C# NativeAOT) | Native Metal | Editor Build panel on macOS (`Tools/Mobile/build_player.py`, Xcode) |
 | Web | Managed Web Editor and WebAssembly Player | WebGPU | `wasm-release` |
 
 ## Build

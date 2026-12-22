@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - name: Run CleanupGate
         run: python3 Tools/CleanupGate/cleanup_gate.py
+      - name: Run mobile packaging unit tests
+        run: python3 -m unittest discover -s Tools/Mobile -p 'test_*.py' -v
 
   linux:
     name: linux-x64-local DebugFast build and ctest
