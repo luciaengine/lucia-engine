@@ -164,7 +164,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
         Rendering::BufferDesc desc{};
         desc.size = kModelSize;
         desc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
-        desc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+        desc.memoryUsage = Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred;
         desc.debugName = "PathTracing.RayDenoiser.Net8rq";
         m_NetworkWeights = m_Device->CreateBuffer(desc);
         if (!m_NetworkWeights.IsValid())
