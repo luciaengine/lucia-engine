@@ -9,6 +9,7 @@
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/PostProcessEffects/AtmosphericCloudLayer.h"
+#include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricClouds.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
 #include "Engine/Weather/WeatherSystem.h"
@@ -347,4 +348,35 @@ TEST(WeatherManager, WeatherDrivesOceanWindSpeed)
 
     EXPECT_GT(stormWind, calmWind);
     EXPECT_LE(stormWind, 40.0f);
+}
+
+TEST(WeatherManager, SteadyWeatherDoesNotOverwriteManualLensRainEdit)
+{
+    ECS::World world;
+    Components::WeatherManager manager{};
+    manager.Condition = Components::WeatherCondition::Storm;
+    manager.TransitionSeconds = 0.0f;
+    auto managerEntity = world.Create(manager);
+
+    auto receiverEntity = world.Create(
+        Components::WeatherReceiver{},
+        Components::RainSettingsEffect{});
+
+    Engine::WeatherSystem system;
+    system.Update(world, 0.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 1.0f);
+
+    // Manual edit while weather stays Storm must persist.
+    receiverEntity.GetForWrite<Components::RainSettingsEffect>()->LensRainIntensity = 0.0f;
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.0f);
+
+    // Changing weather condition resumes driving LensRainIntensity.
+    managerEntity.GetForWrite<Components::WeatherManager>()->Condition = Components::WeatherCondition::Clear;
+    system.Update(world, 0.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.0f);
+
+    managerEntity.GetForWrite<Components::WeatherManager>()->Condition = Components::WeatherCondition::Rain;
+    system.Update(world, 0.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 1.0f);
 }

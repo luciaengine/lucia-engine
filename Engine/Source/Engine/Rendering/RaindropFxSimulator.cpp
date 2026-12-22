@@ -112,6 +112,7 @@ void RaindropFxSimulator::Reset()
     m_SpawnAccum = 0.0f;
     m_WindowWetness = 0.85f;
     m_OpticalScale = 1.0f;
+    m_DropSizeScale = 1.0f;
 }
 
 void RaindropFxSimulator::Seed(uint32_t seed)
@@ -229,13 +230,13 @@ void RaindropFxSimulator::TrySpawnWindowDrops(float dt, float intensity, float d
         return;
     const float spawnRate = (12.0f + 58.0f * clampedIntensity);
     m_SpawnAccum += dt * spawnRate;
-    const float sizeScale = std::clamp(dropSizeScale, 0.25f, 2.0f);
+    (void)dropSizeScale;
 
     while (m_SpawnAccum >= 1.0f && m_Particles.size() < kMaxWindowDrops)
     {
         m_SpawnAccum -= 1.0f;
         const bool isHero = NextRand() < 0.28f;
-        const float radius = (isHero ? RandRange(0.011f, 0.016f) : RandRange(0.0065f, 0.012f)) * sizeScale;
+        const float radius = isHero ? RandRange(0.011f, 0.016f) : RandRange(0.0065f, 0.012f);
         RaindropFxParticle d{};
         d.Position = {NextRand(), RandRange(-0.02f, 0.96f)};
         d.Density = 1.0f;
@@ -278,7 +279,7 @@ void RaindropFxSimulator::ResolveWindowCollisions()
             continue;
         const int gx = std::clamp(static_cast<int>(std::floor(Wrap01(a.Position.x) * kWindowGridX)), 0, static_cast<int>(kWindowGridX) - 1);
         const int gy = std::clamp(static_cast<int>(std::floor(a.Position.y * kWindowGridY)), 0, static_cast<int>(kWindowGridY) - 1);
-        const float ra = MergeDistance(a, 1.0f);
+        const float ra = MergeDistance(a, m_DropSizeScale);
 
         for (int oy = -1; oy <= 1; ++oy)
         {
@@ -306,7 +307,7 @@ void RaindropFxSimulator::ResolveWindowCollisions()
                     else if (dx < -0.5f)
                         dx += 1.0f;
                     const float dy = a.Position.y - b.Position.y;
-                    const float threshold = ra + MergeDistance(b, 1.0f);
+                    const float threshold = ra + MergeDistance(b, m_DropSizeScale);
                     if (dx * dx + dy * dy < threshold * threshold)
                     {
                         if (a.Mass >= b.Mass)
@@ -344,12 +345,15 @@ void RaindropFxSimulator::StepWindow(float dt, float intensity, float speedScale
     if (clampedDt <= 0.0f)
         return;
 
-    const float speed = std::clamp(speedScale, 0.1f, 3.0f);
-    const float stepDt = clampedDt * speed;
-    m_TotalTime += stepDt;
+    const float speed = std::clamp(speedScale, 0.0f, 4.0f);
     m_WindowWetness = Math::Clamp01(intensity);
+    m_DropSizeScale = std::clamp(dropSizeScale, 0.25f, 2.0f);
+    const float stepDt = clampedDt * speed;
+    if (stepDt <= 0.0f)
+        return;
+    m_TotalTime += stepDt;
 
-    TrySpawnWindowDrops(stepDt, intensity, dropSizeScale);
+    TrySpawnWindowDrops(stepDt, intensity, m_DropSizeScale);
 
     constexpr float kGravity = 2.2f;
     constexpr float kMaxResistMass = 0.0135f * 0.0135f * 3.0f;
@@ -497,7 +501,8 @@ void RaindropFxSimulator::BakeWindowFieldRGBA8(std::vector<uint8_t>& outRgba, ui
         if (d.Destroyed)
             continue;
         const Mathematics::Vector2 sz = ParticleSize(d);
-        splatWrapped(Wrap01(d.Position.x), Wrap01(d.Position.y), sz.x * 1.45f, sz.y * 1.60f, 1.0f);
+        splatWrapped(Wrap01(d.Position.x), Wrap01(d.Position.y),
+                     sz.x * 1.45f * m_DropSizeScale, sz.y * 1.60f * m_DropSizeScale, 1.0f);
     }
 
     // Slowly re-condense fog on the glass where rain intensity is active.
@@ -517,7 +522,7 @@ void RaindropFxSimulator::BakeWindowFieldRGBA8(std::vector<uint8_t>& outRgba, ui
         const uint32_t by = static_cast<uint32_t>(std::clamp(static_cast<int>(b.Y * height), 0, static_cast<int>(height) - 1));
         if (m_Mist[size_t(by) * width + bx] < 0.28f)
             continue;
-        splatWrapped(b.X, b.Y, b.Radius, b.Radius * 1.08f, 0.62f);
+        splatWrapped(b.X, b.Y, b.Radius * m_DropSizeScale, b.Radius * 1.08f * m_DropSizeScale, 0.62f);
     }
 
     outRgba.resize(pixelCount * 4u);
@@ -550,7 +555,6 @@ void RaindropFxSimulator::TrySpawnLensDrops(float dt, const CameraLensMotionInpu
     const float speedBoost = 1.0f + std::clamp(in.ForwardSpeed / 20.0f, 0.0f, 0.85f);
     const float spawnRate = (22.0f + 78.0f * clampedIntensity) * pitchExposure * speedBoost;
     m_SpawnAccum += dt * spawnRate;
-    const float sizeScale = std::clamp(in.DropSizeScale, 0.25f, 2.0f);
 
     while (m_SpawnAccum >= 1.0f && m_Particles.size() < kMaxLensDrops)
     {
@@ -575,7 +579,7 @@ void RaindropFxSimulator::TrySpawnLensDrops(float dt, const CameraLensMotionInpu
 
         const bool isHero = NextRand() < (0.24f + 0.16f * std::min(radial, 1.0f) + 0.22f * upFactor);
         const float skySizeBoost = 1.0f + 0.14f * upFactor;
-        const float radius = (isHero ? RandRange(0.0060f, 0.0094f) : RandRange(0.0036f, 0.0064f)) * sizeScale * skySizeBoost;
+        const float radius = (isHero ? RandRange(0.0060f, 0.0094f) : RandRange(0.0036f, 0.0064f)) * skySizeBoost;
         RaindropFxParticle d{};
         d.Position = {px, py};
         d.Density = 1.0f;
@@ -658,7 +662,8 @@ void RaindropFxSimulator::ResolveCameraLensCollisions(float aspectRatio)
             continue;
         const int gx = std::clamp(static_cast<int>(std::floor((a.Position.x / aspect) * kLensGridX)), 0, static_cast<int>(kLensGridX) - 1);
         const int gy = std::clamp(static_cast<int>(std::floor(a.Position.y * kLensGridY)), 0, static_cast<int>(kLensGridY) - 1);
-        const float ra = MergeDistance(a, m_OpticalScale);
+        const float combinedScale = m_OpticalScale * m_DropSizeScale;
+        const float ra = MergeDistance(a, combinedScale);
 
         for (int oy = -1; oy <= 1; ++oy)
         {
@@ -684,7 +689,7 @@ void RaindropFxSimulator::ResolveCameraLensCollisions(float aspectRatio)
 
                     const float dx = a.Position.x - b.Position.x;
                     const float dy = a.Position.y - b.Position.y;
-                    const float threshold = ra + MergeDistance(b, m_OpticalScale);
+                    const float threshold = ra + MergeDistance(b, combinedScale);
                     if (dx * dx + dy * dy < threshold * threshold)
                     {
                         if (a.Mass >= b.Mass)
@@ -717,6 +722,7 @@ void RaindropFxSimulator::StepCameraLens(float dt, const CameraLensMotionInput& 
 
     m_TotalTime += clampedDt;
     m_OpticalScale = std::clamp(in.OpticalScale, 0.25f, 3.5f);
+    m_DropSizeScale = std::clamp(in.DropSizeScale, 0.25f, 2.0f);
     const float aspect = std::max(in.AspectRatio, 0.5f);
     const Mathematics::Vector2 center{aspect * 0.5f, 0.5f};
 
@@ -871,8 +877,9 @@ void RaindropFxSimulator::PackGpuLensDrops(std::vector<GpuLensRaindrop>& outDrop
         if (d.Destroyed || outDrops.size() >= maxCount)
             continue;
         const Mathematics::Vector2 sz = ParticleSize(d);
-        const float scaledX = sz.x * m_OpticalScale;
-        const float scaledY = sz.y * m_OpticalScale;
+        const float combinedScale = m_OpticalScale * m_DropSizeScale;
+        const float scaledX = sz.x * combinedScale;
+        const float scaledY = sz.y * combinedScale;
         const float baseRadius = std::max(scaledX, 0.001f);
         const float speed = Length2D(d.Velocity);
         const Mathematics::Vector2 dir = (speed >= 0.015f)

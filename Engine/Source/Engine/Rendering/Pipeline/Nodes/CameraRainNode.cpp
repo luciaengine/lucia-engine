@@ -289,6 +289,13 @@ void CameraRainNode::DeclareForView(ViewDeclare& d)
     const float intensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
     if (!device || !inputTex.IsValid() || intensity <= 0.001f)
     {
+        if (auto* existing = m_Views.Find(static_cast<uint32_t>(d.View.id)))
+        {
+            existing->Sim.Reset();
+            existing->WipeInitialized = false;
+            existing->HasPrevCamera = false;
+            existing->HasPrevVel = false;
+        }
         passthrough();
         return;
     }
@@ -341,10 +348,11 @@ void CameraRainNode::DeclareForView(ViewDeclare& d)
         anamorphicSqueeze = std::clamp(pp.DofAnamorphicSqueeze, 1.0f, 4.0f);
     }
     const float opticalScale = lensOptics.OpticalScale;
+    const float userDropScale = std::clamp(pp.WaterDropSize, 0.25f, 2.0f);
     CameraLensMotionInput motion{};
     motion.AspectRatio = aspect;
     motion.Intensity = intensity;
-    motion.DropSizeScale = pp.WaterDropSize;
+    motion.DropSizeScale = userDropScale;
     motion.OpticalScale = opticalScale;
     float motionSpeed = 0.0f;
 
@@ -598,7 +606,7 @@ void CameraRainNode::DeclareForView(ViewDeclare& d)
         gravDirX,
         gravDirY,
         motion.PitchUp,
-        lensOptics.OpticalScale,
+        lensOptics.OpticalScale * userDropScale,
         lensOptics.Defocus,
         lensOptics.OpacityRetention,
         lensOptics.MicroSprayVisibility,

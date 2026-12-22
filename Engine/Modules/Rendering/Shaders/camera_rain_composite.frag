@@ -82,7 +82,7 @@ vec3 FineMicroSpray(vec2 uv, float aspect, float intensity, float wipe, float up
     vec2 centered = (vUV - 0.5) * vec2(aspect, 1.0) * 2.0;
     float edgeBias = mix(mix(0.35, 0.90, upExpose), 1.0, smoothstep(0.14, 1.12, length(centered)));
     float chance = clamp(smoothstep(0.10, 0.92, intensity) * edgeBias * (1.0 + 0.45 * upExpose), 0.0, 1.0);
-    float s = clamp(opticalScale, 0.40, 3.0);
+    float s = clamp(opticalScale, 0.20, 4.5);
 
     vec3 l0 = MicroSprayLayer(uv, 0.027 * s, 7.3, chance * 0.44, 0.070, 0.135, wipe);
     vec3 l1 = MicroSprayLayer(uv, 0.016 * s, 29.1, chance * 0.42, 0.068, 0.130, wipe);

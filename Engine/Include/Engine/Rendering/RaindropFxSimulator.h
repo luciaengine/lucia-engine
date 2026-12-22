@@ -150,6 +150,7 @@ private:
     float m_SpawnAccum = 0.0f;
     float m_WindowWetness = 0.85f;
     float m_OpticalScale = 1.0f;
+    float m_DropSizeScale = 1.0f;
     Mathematics::Vector2 m_LastGravityDir{0.0f, 1.0f};
 };
 

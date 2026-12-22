@@ -42,8 +42,10 @@ bool RainWindowFieldFeature::DeclareFrame(Rendering::RenderGraph::RGFrame& frame
         state.TextureName = "RainWindowField.W" + std::to_string(worldId);
         state.Sim.Seed(static_cast<uint32_t>(Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, worldId)));
         // Pre-warm briefly so windows show mature rivulets and mist immediately on open.
+        // Drop size scaling is applied live in rain_window.glsl UV tiling to avoid double-scaling.
+        (void)dropSize;
         for (int i = 0; i < 90; ++i)
-            state.Sim.StepWindow(1.0f / 60.0f, std::max(rainIntensity, 0.5f), std::max(rippleSpeed, 0.6f), dropSize);
+            state.Sim.StepWindow(1.0f / 60.0f, std::max(rainIntensity, 0.5f), std::max(rippleSpeed, 0.6f), 1.0f);
         state.Sim.BakeWindowFieldRGBA8(state.PendingRgba, kWindowFieldSize, kWindowFieldSize, 1.0f / 60.0f);
         ++state.Revision;
         state.LastStepTime = nowSeconds;
@@ -55,10 +57,13 @@ bool RainWindowFieldFeature::DeclareFrame(Rendering::RenderGraph::RGFrame& frame
         {
             const float dt = (rawDelta > 0.0) ? std::clamp(static_cast<float>(rawDelta), 0.0f, 0.05f) : (1.0f / 60.0f);
             state.LastStepTime = nowSeconds;
-            const float speedScale = std::clamp(rippleSpeed > 0.01f ? rippleSpeed : 1.0f, 0.1f, 3.0f);
-            state.Sim.StepWindow(dt, rainIntensity, speedScale, dropSize);
-            state.Sim.BakeWindowFieldRGBA8(state.PendingRgba, kWindowFieldSize, kWindowFieldSize, dt);
-            ++state.Revision;
+            const float speedScale = std::clamp(rippleSpeed, 0.0f, 4.0f);
+            if (speedScale > 0.0001f)
+            {
+                state.Sim.StepWindow(dt, rainIntensity, speedScale, 1.0f);
+                state.Sim.BakeWindowFieldRGBA8(state.PendingRgba, kWindowFieldSize, kWindowFieldSize, dt * speedScale);
+                ++state.Revision;
+            }
         }
     }
 

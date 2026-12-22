@@ -261,11 +261,18 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
     const auto* wc = ahead.Services.GetFeature<WeatherContactFeature>();
     const bool hasWeatherContacts = wc && wc->HasWorldData(ahead.View.worldId);
-    if ((pp.RainSettingsActive == 0 || pp.LensRainIntensity <= 0.0f) && !hasWeatherContacts)
+    float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
+    if (pp.RainSettingsActive != 0)
+    {
+        if (const auto* ww = ahead.Services.FindWorldWeatherWind(ahead.View.worldId); ww && ww->Climate.w > 0.5f)
+            streakRainIntensity = std::max(streakRainIntensity, Math::Clamp01(ww->Climate.x));
+    }
+    const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
+    if (!drawStreaks && !hasWeatherContacts)
         return;
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
     {
-        if (pp.RainSettingsActive != 0 && pp.LensRainIntensity > 0.0f && EnsurePipeline(*device))
+        if (drawStreaks && EnsurePipeline(*device))
             device->RequestGraphicsPipeline(m_PipelineId, *key);
         if (hasWeatherContacts && EnsureParticlePipeline(*device))
             device->RequestGraphicsPipeline(m_ParticlePipelineId, *key);
@@ -304,7 +311,13 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
             d.PublishTexture(m_OutputRef, inputTex);
     };
 
-    const bool drawStreaks = (pp.RainSettingsActive != 0 && pp.LensRainIntensity > 0.0f);
+    float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
+    if (pp.RainSettingsActive != 0)
+    {
+        if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
+            streakRainIntensity = std::max(streakRainIntensity, Math::Clamp01(ww->Climate.x));
+    }
+    const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
     {
@@ -403,7 +416,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     RainStreakPushConstants pc{};
     pc.shaderAnimationTime = rs.GetShaderAnimationTimeSeconds();
     pc.frameDeltaTime = dt;
-    pc.rainIntensity = Math::Clamp01(pp.LensRainIntensity);
+    pc.rainIntensity = streakRainIntensity;
     pc.rainSpeed = 0.95f;
     pc.fallHeight = 20.0f;
     pc.groundHeight = static_cast<float>(camera->Eye.Y) - 6.0f;

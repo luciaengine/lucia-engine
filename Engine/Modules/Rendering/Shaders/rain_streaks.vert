@@ -42,7 +42,12 @@ void main()
         impact.center = (id + 0.10 + 0.80 * subJitter) * GE_RAIN_CELL_SIZE;
     }
     float height = max(pc.fallHeight, 0.01);
-    float exposure = clamp(pc.shutterSeconds, 0.0, 0.05);
+    float dropScale = GE_WaterDropScale(pc.waterDropSize, pc.fallingRainSizeOffset);
+    float lengthScale = (dropScale < 1.0)
+                            ? mix(0.65, 1.0, (dropScale - 0.25) / 0.75)
+                            : mix(1.0, 1.35, dropScale - 1.0);
+    float diameterScale = dropScale * mix(1.0, 2.5, clamp(dropScale - 1.0, 0.0, 1.0));
+    float exposure = clamp(pc.shutterSeconds, 0.0, 0.05) * lengthScale;
     float landingHeight;
     if (!GE_RainSurfaceHeight(impact.center, landingHeight))
         landingHeight = pc.groundHeight;
@@ -108,7 +113,7 @@ void main()
     streakPixels = min(streakPixels, 180.0);
     vec2 side = vec2(-axis.y, axis.x);
     float diameter = clamp(pc.dropDiameter, 0.0005, 0.006) *
-                     GE_WaterDropScale(pc.waterDropSize, pc.fallingRainSizeOffset) * mix(0.7, 1.3, GE_RainHash(layerSeed + cycle));
+                     diameterScale * mix(0.7, 1.3, GE_RainHash(layerSeed + cycle));
     if (splash)
         diameter *= 2.0;
     float radius = diameter * abs(ViewParams.ge_proj[1][1]) * screen.y * 0.25 / tipClip.w;

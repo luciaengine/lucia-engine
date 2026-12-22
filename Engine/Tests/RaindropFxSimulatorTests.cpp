@@ -422,3 +422,63 @@ TEST(RaindropFxSimulatorTests, LensRainRealOpticsRespondsToApertureFocusDistance
     EXPECT_GT(ultraWide.WideCornerStretch, wide.WideCornerStretch);
     EXPECT_NEAR(normal.WideCornerStretch, 0.0f, 1e-4f);
 }
+
+TEST(RaindropFxSimulatorTests, LensDropSizeScaleResizesExistingDropsImmediately)
+{
+    GameEngine::Engine::Renderer::RaindropFxSimulator sim;
+    sim.Seed(777u);
+    GameEngine::Engine::Renderer::RaindropFxParticle p{};
+    p.Position = {0.8f, 0.5f};
+    p.Mass = 0.008f * 0.008f;
+    p.Density = 1.0f;
+    p.Spread = {0.0f, 0.0f};
+    p.Resistance = 10.0f;
+    p.NextRandomTime = 100.0f;
+    sim.AddParticle(p);
+
+    GameEngine::Engine::Renderer::CameraLensMotionInput in{};
+    in.Intensity = 0.0f;
+    in.OpticalScale = 1.0f;
+    in.DropSizeScale = 1.0f;
+    sim.StepCameraLens(1.0f / 60.0f, in);
+    std::vector<GameEngine::Engine::Renderer::GpuLensRaindrop> gpuDefault;
+    sim.PackGpuLensDrops(gpuDefault, 8u);
+    ASSERT_EQ(gpuDefault.size(), 1u);
+
+    in.DropSizeScale = 0.25f;
+    sim.StepCameraLens(1.0f / 60.0f, in);
+    std::vector<GameEngine::Engine::Renderer::GpuLensRaindrop> gpuSmall;
+    sim.PackGpuLensDrops(gpuSmall, 8u);
+    ASSERT_EQ(gpuSmall.size(), 1u);
+
+    in.DropSizeScale = 2.0f;
+    sim.StepCameraLens(1.0f / 60.0f, in);
+    std::vector<GameEngine::Engine::Renderer::GpuLensRaindrop> gpuLarge;
+    sim.PackGpuLensDrops(gpuLarge, 8u);
+    ASSERT_EQ(gpuLarge.size(), 1u);
+
+    EXPECT_LT(gpuSmall[0].RadiusX, gpuDefault[0].RadiusX * 0.30f);
+    EXPECT_GT(gpuLarge[0].RadiusX, gpuDefault[0].RadiusX * 1.90f);
+}
+
+TEST(RaindropFxSimulatorTests, WindowZeroSpeedFreezesSimulationAndPreservesDrops)
+{
+    GameEngine::Engine::Renderer::RaindropFxSimulator sim;
+    sim.Seed(321u);
+    for (int i = 0; i < 30; ++i)
+        sim.StepWindow(1.0f / 60.0f, 0.9f, 1.0f, 1.0f);
+    ASSERT_FALSE(sim.Particles().empty());
+
+    const auto before = sim.Particles();
+    for (int i = 0; i < 10; ++i)
+        sim.StepWindow(1.0f / 60.0f, 0.9f, 0.0f, 1.0f);
+    const auto& after = sim.Particles();
+
+    ASSERT_EQ(after.size(), before.size());
+    for (size_t i = 0u; i < before.size(); ++i)
+    {
+        EXPECT_FLOAT_EQ(after[i].Position.x, before[i].Position.x);
+        EXPECT_FLOAT_EQ(after[i].Position.y, before[i].Position.y);
+        EXPECT_FLOAT_EQ(after[i].Age, before[i].Age);
+    }
+}

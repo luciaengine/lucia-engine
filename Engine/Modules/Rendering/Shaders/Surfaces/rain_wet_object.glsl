@@ -60,7 +60,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         {
             float cell = floor(p.y / segment) + float(neighbor);
             vec2 beadId = id + vec2(0.0, cell * 17.0);
-            GE_RunoffMotion motion = GE_SampleRunoff(beadId, Light.uTimeParams.x, rate * Props.rainSpeed);
+            GE_RunoffMotion motion = GE_SampleRunoff(beadId, waterTime, rate * Props.rainSpeed);
             float enabled = GE_RainActive(beadId, motion.cycle, Props.runoffDensity * weather.w) *
                             smoothstep(0.0, 0.04, motion.age) * (1.0 - smoothstep(0.96, 1.0, motion.age));
             float aboveHead = p.y - (cell + 1.0 - motion.travel) * segment;

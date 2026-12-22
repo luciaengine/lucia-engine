@@ -118,7 +118,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.metallic = 0.0;
     o.roughness = mix(Props.groundRoughness, Props.waterRoughness, puddle);
     o.specularIor = mix(1.5, 1.333, puddle);
-    vec4 rain = PuddleRain(worldPos, worldRel, Light.uTimeParams.x, dropSize, sIn.positionWS.y);
+    vec4 rain = PuddleRain(worldPos, worldRel, waterTime, dropSize, sIn.positionWS.y);
     vec2 microNormal = GE_WaterRippleNormal(worldRel, weather.xz, waterTime,
                                            Props.waterNormalScale * dropSize);
     vec2 poolSlope = GE_SampleWaterRipplePoolSlope(sIn.positionWS);

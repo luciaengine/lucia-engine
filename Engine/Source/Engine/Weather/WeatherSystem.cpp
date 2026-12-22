@@ -99,7 +99,8 @@ void SetField(ECS::World& world, ECS::EntityHandle entity, Value Component::*fie
         world.GetComponentForWrite<Component>(entity)->*field = value;
 }
 
-void Drive(ECS::World& world, ECS::EntityHandle entity, const WeatherManager& weather, const WeatherReceiver& receiver)
+void Drive(ECS::World& world, ECS::EntityHandle entity, const WeatherManager& weather, const WeatherReceiver& receiver,
+           bool driveRainIntensity)
 {
     SetField(world, entity, &SkyEnvironment::TimeOfDayHours, static_cast<float>(weather.TimeOfDayHours));
     SetField(world, entity, &SkyEnvironment::DayOfYear, weather.DayOfYear);
@@ -107,7 +108,8 @@ void Drive(ECS::World& world, ECS::EntityHandle entity, const WeatherManager& we
     SetField(world, entity, &SkyEnvironment::AnimateTimeOfDay, false);
     SetField(world, entity, &HeightFogEffect::Intensity, weather.Fog);
     SetField(world, entity, &VolumetricFogEffect::Intensity, weather.Fog);
-    SetField(world, entity, &RainSettingsEffect::LensRainIntensity, weather.Rain);
+    if (driveRainIntensity)
+        SetField(world, entity, &RainSettingsEffect::LensRainIntensity, weather.Rain);
     SetField(world, entity, &VolumetricClouds::DensityMultiplier, weather.CloudCover);
     // Morph the volumetric cloud deck from fair-weather cumulus to thick low dark storm clouds.
     const float cover = Math::Clamp01(weather.CloudCover);
@@ -182,9 +184,13 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
         {
             UpdateSurface(world, target, transform, surface, shelters, weather, seconds);
         });
+    const uint64_t worldId = world.GetWorldId();
+    const float* prevRain = m_LastDrivenRain.Find(worldId);
+    const bool rainChanged = !prevRain || std::abs(*prevRain - weather.Rain) > 1e-5f;
+    m_LastDrivenRain.InsertOrAssign(worldId, weather.Rain);
     world.Query<ECS::Read<Components::WeatherReceiver>>().Each(
-        [&world, &weather](ECS::EntityHandle target, const Components::WeatherReceiver& receiver) {
-            Drive(world, target, weather, receiver);
+        [&world, &weather, rainChanged](ECS::EntityHandle target, const Components::WeatherReceiver& receiver) {
+            Drive(world, target, weather, receiver, rainChanged);
         });
 
     float stormIntensity = 0.0f;

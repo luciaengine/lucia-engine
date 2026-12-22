@@ -67,7 +67,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             float cell = floor(vertical) + float(neighbor);
             vec2 id = vec2(lane + float(laneNeighbor), cell);
             float seed = GE_RainHash(id + 17.0);
-            GE_RunoffMotion motion = GE_SampleRunoff(id, Light.uTimeParams.x,
+            GE_RunoffMotion motion = GE_SampleRunoff(id, waterTime,
                                                      Props.rainSpeed * mix(0.18, 0.36, seed));
             vec2 q = vec2(horizontal * 13.0 - id.x - (0.15 + seed * 0.7),
                           vertical - (cell + 1.0 - motion.travel));
