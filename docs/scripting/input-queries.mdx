@@ -9,7 +9,7 @@ description: Read input and bind actions through the Input module's script-facin
 
 Register an action with `RegisterAction`, then bind a key, mouse button, mouse axis, gamepad button, or gamepad axis. Keyboard and mouse-button bindings accept required and forbidden `ModifierFlags`. `PushContext`, `PopContext`, and `SetContextEnabled` control which registered actions are live. `GetActionState` returns pressed, just-pressed, just-released, and axis-value fields. `ClearBindings` and `RemoveAction` update an existing action's setup.
 
-The generated managed input surface is supplied with the managed bindings port. Native game code can use these APIs directly.
+`GameEngine.Scripting.Input` provides the matching managed C# calls, and native game code can call the `Input::Script` functions directly.
 
 ## Pointer lock
 
@@ -20,3 +20,102 @@ The Player grants a request while its window is focused. The editor grants it wh
 Locked moves, button presses, and wheel events go to gameplay. Button releases still reach every stage that could have received a press. Locked movement bypasses the Game View coordinate mapping so editor UI scale does not change camera sensitivity. `GetMouseDelta` restarts when the lock changes to omit the cursor repositioning jump.
 
 The browser and mobile hosts do not grant this lock. The request stays pending until withdrawn.
+
+## Gamepad rumble
+
+Request haptic vibration on the active gamepad with `SetGamepadRumble`. Intensity is clamped to the range 0 to 1. A positive `durationSeconds` stops the rumble automatically after that duration. A value of `0` holds the requested intensity until `StopGamepadRumble` runs.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Input/InputScriptApi.h"
+void SetGamepadRumble(InputSystem& input, float intensity, float durationSeconds = 0.0f);
+void StopGamepadRumble(InputSystem& input);
+float GetGamepadRumbleIntensity(InputSystem& input);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="GameEngine.Scripting.Bindings"
+public static void SetGamepadRumble(float intensity, float durationSeconds = 0f);
+public static void StopGamepadRumble();
+public static float GetGamepadRumbleIntensity();
+```
+
+::::
+:::::
+
+```csharp title="Pulse rumble on hit and stop on pause"
+Input.SetGamepadRumble(intensity: 0.7f, durationSeconds: 0.25f);
+float active = Input.GetGamepadRumbleIntensity();
+Input.StopGamepadRumble();
+```
+
+## Touch input
+
+Read active touch contacts in play-surface coordinates with `GetTouchCount` and `TryGetTouch`. Each `TouchPoint` holds a stable `Id` while the finger stays down, its current `Position`, frame `Delta`, lifecycle `Phase`, and normalized `Pressure` (1 when unsupported).
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Input/InputScriptApi.h"
+enum class TouchPhase : std::uint8_t
+{
+    Began = 0,
+    Moved = 1,
+    Stationary = 2,
+    Ended = 3,
+    Canceled = 4,
+};
+
+struct TouchPoint
+{
+    std::int32_t id = 0;
+    Mathematics::Vector2 position;
+    Mathematics::Vector2 delta;
+    TouchPhase phase = TouchPhase::Began;
+    float pressure = 1.0f;
+};
+
+std::int32_t GetTouchCount(InputSystem& input);
+bool TryGetTouch(InputSystem& input, std::int32_t index, TouchPoint& touch);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="GameEngine.Scripting.Bindings"
+public enum TouchPhase : byte
+{
+    Began = 0,
+    Moved = 1,
+    Stationary = 2,
+    Ended = 3,
+    Canceled = 4,
+}
+
+public struct TouchPoint
+{
+    public int Id;
+    public Vector2 Position;
+    public Vector2 Delta;
+    public TouchPhase Phase;
+    public float Pressure;
+}
+
+public static int GetTouchCount();
+public static bool TryGetTouch(int index, out TouchPoint touch);
+```
+
+::::
+:::::
+
+```csharp title="Inspect all active touches"
+int count = Input.GetTouchCount();
+for (int i = 0; i < count; i++)
+{
+    if (Input.TryGetTouch(i, out TouchPoint touch) && touch.Phase == TouchPhase.Began)
+        HandleTap(touch.Id, touch.Position);
+}
+```

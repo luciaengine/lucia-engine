@@ -104,6 +104,48 @@ if (Scene.RayCast(ray.Origin, ray.Direction, out SceneHit hit))
 
 The native example turns on `IncludeBoundsFallback`, so a mesh still preparing its picking data is selected by its box. The C# call makes the picking data of such a mesh on the first ray and hits its surface (see [The picking data of a mesh, and the cost](scene-raycast.mdx#the-picking-data-of-a-mesh-and-the-cost)). The entity it hits is the one that draws the surface, which in a model or a prefab is a child. To select bodies with a collider instead, cast the ray with `Physics.RayCast`.
 
+## Project a world point to the screen
+
+`GameCamera.WorldToScreenPoint` performs the inverse projection. Give it a `WorldPosition` in meters to receive a `ScreenPoint` in the same play-surface units as `Input.GetMousePosition`.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Rendering/GameCameraScriptApi.h"
+struct ScreenPoint
+{
+    Mathematics::Vector2 position;
+    float depth = 0.0f;
+    bool inFront = false;
+};
+
+bool WorldToScreenPoint(ECS::World& world, Mathematics::WorldPosition worldPoint, ScreenPoint& screenPoint);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="GameEngine.Scripting.Bindings"
+public struct ScreenPoint
+{
+    public Vector2 Position;
+    public float Depth;
+    public bool InFront;
+}
+
+public static bool WorldToScreenPoint(WorldPosition worldPoint, out ScreenPoint screenPoint);
+```
+
+::::
+:::::
+
+The call returns `false` when the world has no active camera, before the host sets a play surface, for an orthographic pixel-perfect camera, or for a non-finite world point. When the point lies behind the camera, the call returns `true` with `InFront` set to `false` so HUD markers can hide or clamp the indicator.
+
+```csharp title="Place a HUD marker over a world target"
+if (GameCamera.WorldToScreenPoint(targetPosition, out ScreenPoint screen) && screen.InFront)
+    PlaceHudMarker(screen.Position);
+```
+
 ## Thread rule
 
 Call it on the main thread or from a system the engine runs. It reads the live world.

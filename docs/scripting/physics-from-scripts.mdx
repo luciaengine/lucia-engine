@@ -1,6 +1,6 @@
 ---
 title: Physics from scripts
-description: Cast a ray, find every body along a ray or in a box, move a body, drive a character controller, and receive contact and trigger events from a C# script, with the thread and hot reload rules.
+description: Cast a ray or shape, find every body along a ray or inside a box or sphere, apply impulses and forces, drive a character controller, and receive contact and trigger events from a C# script, with the thread and hot reload rules.
 sidebar:
   order: 12
 ---
@@ -102,6 +102,54 @@ for (int i = 0; i < Math.Min(count, bodies.Length); i++)
 
 A `stackalloc` buffer costs nothing to allocate. For a buffer that can grow, keep an array in a field and make it larger when `count` is more than its length.
 
+## Sphere overlap and shape casts
+
+`SphereOverlap`, `SphereCast`, and `CapsuleCast` work across the Jolt, Box3D, and Box2D physics backends. On Box2D, queries project onto the XY plane.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="PhysicsECS/PhysicsScriptApi.h"
+std::int32_t SphereOverlap(Physics::PhysicsWorld& physics, Mathematics::WorldPosition center, float radius,
+                           std::span<ECS::EntityHandle> bodies, std::uint32_t layerMask = kAllLayers,
+                           bool ignoreTriggers = false);
+bool SphereCast(Physics::PhysicsWorld& physics, Mathematics::WorldPosition origin, float radius,
+                Mathematics::Vector3 direction, RayHit& hit, float maxDistance = 1000.0f,
+                std::uint32_t layerMask = kAllLayers, bool ignoreTriggers = false);
+bool CapsuleCast(Physics::PhysicsWorld& physics, Mathematics::WorldPosition origin, float radius, float halfHeight,
+                 Mathematics::Quaternion rotation, Mathematics::Vector3 direction, RayHit& hit,
+                 float maxDistance = 1000.0f, std::uint32_t layerMask = kAllLayers, bool ignoreTriggers = false);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="GameEngine.Scripting.Bindings"
+public static int SphereOverlap(WorldPosition center, float radius, Span<Entity> bodies,
+                                uint layerMask = Physics.AllLayers, bool ignoreTriggers = false);
+public static bool SphereCast(WorldPosition origin, float radius, Vector3 direction, out RayHit hit,
+                              float maxDistance = 1000f, uint layerMask = Physics.AllLayers, bool ignoreTriggers = false);
+public static bool CapsuleCast(WorldPosition origin, float radius, float halfHeight, Quaternion rotation,
+                               Vector3 direction, out RayHit hit, float maxDistance = 1000f,
+                               uint layerMask = Physics.AllLayers, bool ignoreTriggers = false);
+```
+
+::::
+:::::
+
+`SphereOverlap` follows the same buffer sizing rule as `BoxOverlap`. Pass an empty span to query only the count. `SphereCast` sweeps a sphere of `radius` meters (above 0) along `direction` up to `maxDistance`. `CapsuleCast` sweeps a capsule of `radius` meters (above 0) and cylinder `halfHeight` meters (0 or above), oriented by `rotation`.
+
+```csharp title="Check blast radius and sweep a capsule forward"
+Span<Entity> inBlast = stackalloc Entity[16];
+int blastCount = Physics.SphereOverlap(explosionCenter, radius: 6f, inBlast);
+
+if (Physics.SphereCast(muzzle, radius: 0.25f, forward, out RayHit sphereHit, maxDistance: 30f))
+    SpawnImpact(sphereHit.Point, sphereHit.Normal);
+
+if (Physics.CapsuleCast(feetOrigin, radius: 0.4f, halfHeight: 0.6f, Quaternion.Identity, forward, out RayHit stepHit, maxDistance: 2f))
+    HandleObstacle(stepHit.Entity, stepHit.Point);
+```
+
 ## Move a body
 
 The view of an entity reads and changes the velocity of the entity's `PhysicsBody`. For an entity with no body, a getter returns zero and a setter does nothing.
@@ -112,6 +160,9 @@ The view of an entity reads and changes the velocity of the entity's `PhysicsBod
 | `GetAngularVelocity()`, `SetAngularVelocity(v)` | The body's spin, in radians per second about each axis. On a kinematic body the setter is ignored with a warning. |
 | `AddImpulse(impulse)` | Changes the velocity at once by `impulse / mass`, at the center of mass. |
 | `AddImpulseAtPosition(impulse, position)` | The same at a point in world space (a `WorldPosition`), which also spins the body. |
+| `AddForce(force)` | Applies a continuous force in newtons at the center of mass during the next physics step. |
+| `AddForceAtPosition(force, position)` | Applies a continuous force in newtons at a world-space point (`WorldPosition`) during the next physics step, producing torque. |
+| `AddTorque(torque)` | Applies a continuous torque in newton meters during the next physics step. |
 
 ```csharp title="Kick a ball"
 ball.Physics.AddImpulse(new Vector3(0f, 2f, 5f));
@@ -200,10 +251,6 @@ A subscription of an entity that is destroyed stays until play mode stops, and i
 
 | Call | Who may call |
 |---|---|
-| `RayCast`, `RayCastAll`, `BoxOverlap`, every call of the view, and `+=` and `-=` on an event | the main thread, outside a job |
+| `RayCast`, `RayCastAll`, `BoxOverlap`, `SphereOverlap`, `SphereCast`, `CapsuleCast`, every call of the view, and `+=` and `-=` on an event | the main thread, outside a job |
 
 A call from another thread, such as `Task.Run`, a timer or a job, throws `EngineCallException`. [The main thread from a thread of your own](main-thread-post.mdx) tells how to reach the main thread from there.
-
-## What scripts cannot do yet
-
-Shape casts have no script call, because the physics world has no shape cast.
