@@ -407,9 +407,9 @@ struct Tailoring
                 (1.f + glm::mix(pair[1].Length, pair[0].Length, front));
             const float w = seam.Strength * (1.f - glm::smoothstep(0.f, .25f, std::abs(u - seam.Source)));
             point.y += (y - source) * w;
-            const float width = .5f * (target[0].Waist + target[1].Waist);
-            point.x *= glm::mix(1.f, (1.f + width) * Width[seam.To] / Width[id], w);
-            point.z *= glm::mix(1.f, (1.f + width) * Depth[seam.To] / Depth[id], w);
+            const float waistWidth = .5f * (target[0].Waist + target[1].Waist);
+            point.x *= glm::mix(1.f, (1.f + waistWidth) * Width[seam.To] / Width[id], w);
+            point.z *= glm::mix(1.f, (1.f + waistWidth) * Depth[seam.To] / Depth[id], w);
         }
         return point;
     }

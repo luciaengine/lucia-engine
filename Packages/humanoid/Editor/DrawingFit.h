@@ -92,8 +92,8 @@ struct DrawingFit
         const Silhouette outline(image,first,last);
         for (int y = first; y <= last; ++y)
             for (int x = 0; x < int(image.Width); ++x)
-                if (outline.Inside(x,y) && (outline.Inside(x-1,y) || outline.Inside(x+1,y) ||
-                    outline.Inside(x,y-1) || outline.Inside(x,y+1)))
+                if (outline.Inside(float(x),float(y)) && (outline.Inside(float(x-1),float(y)) || outline.Inside(float(x+1),float(y)) ||
+                    outline.Inside(float(x),float(y-1)) || outline.Inside(float(x),float(y+1))))
                 {
                     auto& row = rows[y];
                     row.Left = std::min(row.Left,x);
@@ -120,11 +120,11 @@ struct DrawingFit
         {
             const int middle = (skull.Left+skull.Right)/2;
             const int y = bottom-int(.9f/unit);
-            if (outline.Inside(middle,y))
+            if (outline.Inside(float(middle),float(y)))
             {
                 int left = middle, right = middle;
-                while (outline.Inside(left-1,y)) --left;
-                while (outline.Inside(right+1,y)) ++right;
+                while (outline.Inside(float(left-1),float(y))) --left;
+                while (outline.Inside(float(right+1),float(y))) ++right;
                 center = .5f*(left+right);
             }
         }
@@ -132,11 +132,11 @@ struct DrawingFit
         auto radius = [&](float height) {
             const auto row = at(height);
             const int y = bottom-int(height/unit);
-            if (!outline.Inside(center,y))
+            if (!outline.Inside(center,float(y)))
                 return .5f * unit * (row.Right-row.Left+1);
             int left = int(center), right = left;
-            while (outline.Inside(left-1,y)) --left;
-            while (outline.Inside(right+1,y)) ++right;
+            while (outline.Inside(float(left-1),float(y))) --left;
+            while (outline.Inside(float(right+1),float(y))) ++right;
             return .5f*unit*(right-left+1);
         };
         auto shape = [&](Measurement& dimension, float y, float front, float depth, float dx, float dz) {

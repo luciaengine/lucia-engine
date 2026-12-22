@@ -215,3 +215,201 @@ jobs:
             ${{ runner.temp }}/ctest-report.xml
             ${{ runner.temp }}/editor-ctest-report.xml
           retention-days: 7
+
+  windows:
+    name: MSVC Ninja DebugFast build and ctest
+    runs-on: windows-latest
+    # Non-blocking until the job is green once: the Windows runner image,
+    # the Visual Studio edition on it and a Vulkan device are unverified here.
+    continue-on-error: true
+    timeout-minutes: 360
+    env:
+      PRESET: ninja-x64-sccache
+      SCCACHE_CACHE_SIZE: 4G
+      # Keep the counters through long link and staging steps. The build stops the server.
+      SCCACHE_IDLE_TIMEOUT: "0"
+      VCPKG_MAX_CONCURRENCY: '4'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Ninja uses the compiler launcher. The preset embeds MSVC debug data
+      # in each object so a cached compile does not depend on a shared PDB.
+      - name: Locate MSVC and install sccache
+        shell: pwsh
+        run: |
+          $vswhere = "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 tools are missing' }
+          "VSDEVCMD=$vs\Common7\Tools\VsDevCmd.bat" >> $env:GITHUB_ENV
+          $name = 'sccache-v0.21.0-x86_64-pc-windows-msvc'
+          $zip = "$env:RUNNER_TEMP\sccache.zip"
+          Invoke-WebRequest "https://github.com/mozilla/sccache/releases/download/v0.21.0/$name.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '1a2b19e68170ce500784a9d252c2a63eeca37fe5649bccb6a6bc681072241a34') {
+            throw 'Unexpected sccache archive digest'
+          }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\$name" >> $env:GITHUB_PATH
+          "SCCACHE_DIR=$env:RUNNER_TEMP\sccache" >> $env:GITHUB_ENV
+
+      # The engine hosts .NET 10; configure stops and names the fix without it.
+      - name: Install the .NET 10 SDK when the image lacks one
+        shell: pwsh
+        run: |
+          if ((dotnet --list-sdks 2>$null) -match '^10\.') { exit 0 }
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0
+          "$env:USERPROFILE\.dotnet" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      # The sculta port builds with cargo during configure; the Windows image
+      # leaves cargo off PATH, so install the toolchain when it is missing.
+      - name: Install the Rust toolchain when the image lacks one
+        shell: pwsh
+        run: |
+          $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+          if (-not $cargo) {
+            Invoke-WebRequest -Uri 'https://win.rustup.rs/x86_64' -OutFile "$env:RUNNER_TEMP\rustup-init.exe"
+            & "$env:RUNNER_TEMP\rustup-init.exe" -y --profile minimal --default-toolchain stable
+            $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+          }
+          if ($cargo) {
+            Split-Path $cargo.Source | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            "CARGO_BIN_DIR=$(Split-Path $cargo.Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host "cargo: $($cargo.Source)"
+            # The sculta port's cmake process inherits neither PATH nor
+            # GITHUB_ENV, so the directory travels in a file under the shared
+            # downloads root (VcpkgPin.cmake resolves the same root).
+            $downloads = if ($env:VCPKG_DOWNLOADS) { $env:VCPKG_DOWNLOADS } else { "$env:LOCALAPPDATA\vcpkg\downloads" }
+            New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+            Set-Content -Path "$downloads\cargo-bin-dir.txt" -Value (Split-Path $cargo.Source) -Encoding utf8 -NoNewline
+          }
+
+      # The vcpkg binary cache, keyed like the Linux job's. Vcpkg reads
+      # VCPKG_DEFAULT_BINARY_CACHE as the "default" source the presets enable;
+      # the runner context exists in steps, not in job env, so the path lives
+      # here and in the steps that run vcpkg.
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: windows-archives-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Restore sccache
+        id: sccache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\sccache
+          key: windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
+            windows-sccache-${{ runner.os }}-
+
+      - name: Use Node with test isolation support
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install pinned Three.js test dependencies
+        working-directory: Apps/WebLibrary/ts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Configure
+        id: configure
+        shell: cmd
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
+        run: |
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          cmake --preset %PRESET% -DBUILD_TESTING=ON -DRENDERING_ENABLE_GPU_CULLING=OFF || exit /b 1
+          if exist dependencies\vcpkg\buildtrees rmdir /s /q dependencies\vcpkg\buildtrees
+          if exist dependencies\vcpkg\packages rmdir /s /q dependencies\vcpkg\packages
+
+      - name: Save vcpkg binary cache
+        if: "!cancelled() && steps.vcpkg-cache.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
+
+      # A complete test build evicts the engine objects from the 4 GiB cache.
+      # Save the engine dependencies before compiling the test executables.
+      - name: Build Engine
+        shell: cmd
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
+        run: |
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          rem Let Ninja report independent errors in one run and cache successful compiles.
+          cmake --build --preset %PRESET% --target Engine --parallel 4 -- -k 0
+          set "buildExit=%ERRORLEVEL%"
+          sccache --show-stats
+          sccache --stop-server
+          exit /b %buildExit%
+
+      - name: Save sccache
+        if: "!cancelled() && steps.configure.outcome == 'success'"
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\sccache
+          key: windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Builds the whole tree with the tests on. The build preset pins the
+      # DebugFast configuration; parallelism stays at 4 for the runner's
+      # 16 GB of memory.
+      - name: Build the whole tree
+        id: build
+        shell: cmd
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
+        run: |
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          rem Let Ninja report independent errors in one run and cache successful compiles.
+          cmake --build --preset %PRESET% --parallel 4 -- -k 0
+          set "buildExit=%ERRORLEVEL%"
+          sccache --show-stats
+          sccache --stop-server
+          exit /b %buildExit%
+
+      - name: Install software graphics drivers for the hosted runner
+        shell: pwsh
+        run: |
+          $archive = "$env:RUNNER_TEMP\mesa.7z"
+          $mesa = "$env:RUNNER_TEMP\mesa"
+          Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') {
+            throw 'Unexpected Mesa archive digest'
+          }
+          7z x $archive "-o$mesa" 'x64/*' -y
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = (Resolve-Path "$mesa\x64\lvp_icd.x86_64.json").Path
+          "VK_DRIVER_FILES=$driver" >> $env:GITHUB_ENV
+          "VK_ICD_FILENAMES=$driver" >> $env:GITHUB_ENV
+          "$mesa\x64" >> $env:GITHUB_PATH
+          # Windows resolves system OpenGL before PATH. Bind only the staged tests to Mesa.
+          Copy-Item "$mesa\x64\opengl32.dll" "build\$env:PRESET\bin\DebugFast\Tests\"
+
+      - name: Run ctest
+        shell: cmd
+        env:
+          LP_NUM_THREADS: '2'
+        run: |
+          rem Compile probes need MSVC headers and libraries in the test process.
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          ctest --test-dir "build/%PRESET%" -C DebugFast --output-on-failure --output-junit "%RUNNER_TEMP%\ctest-report.xml" --timeout 300 -j 2
+
+      - name: Upload the test report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-ctest-report
+          path: ${{ runner.temp }}\ctest-report.xml
+          retention-days: 7

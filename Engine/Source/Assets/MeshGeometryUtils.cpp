@@ -1177,12 +1177,12 @@ Mesh ClipMeshDecal(const Mesh& target, const Matrix4x4& projectorWorldToLocal, c
                 continue;
             struct Influence
             {
-                uint32 joint;
+                uint16 joint;
                 float32 weight;
             };
             std::array<Influence, 24> influences{};
             size_t influenceCount = 0;
-            auto addInfluence = [&](uint32 joint, float32 weight)
+            auto addInfluence = [&](uint16 joint, float32 weight)
             {
                 if (weight <= 1.0e-7f)
                     return;

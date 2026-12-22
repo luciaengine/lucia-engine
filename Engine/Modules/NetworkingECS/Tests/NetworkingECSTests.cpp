@@ -1,6 +1,6 @@
 #include "Components/Transform.h"
 #include "ECS/Systems.h"
-#include "ECS/World.h"
+#include "ECS/ECSTemplates.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"

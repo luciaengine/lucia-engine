@@ -74,6 +74,11 @@ if(GE_THREEJS_WGPU_INCLUDE_DIR AND GE_THREEJS_WGPU_LIBRARY)
     target_compile_definitions(ThreeJsRuntimeCore PUBLIC GE_THREEJS_HAS_WGPU=1)
     target_include_directories(ThreeJsRuntimeCore PUBLIC "${GE_THREEJS_WGPU_INCLUDE_DIR}")
     target_link_libraries(ThreeJsRuntimeCore PUBLIC "${GE_THREEJS_WGPU_LIBRARY}")
+    if(WIN32)
+        # wgpu-native is a static Rust library whose std runtime imports NT
+        # file/pipe entry points, user-profile lookup, and Winsock directly.
+        target_link_libraries(ThreeJsRuntimeCore PUBLIC ntdll userenv ws2_32)
+    endif()
 endif()
 if(_ge_use_jsc)
     target_sources(ThreeJsRuntimeCore PRIVATE

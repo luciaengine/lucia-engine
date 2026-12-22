@@ -53,42 +53,43 @@ static_assert(sizeof(PageTextureDesc) == 32, "PageTextureDesc is the ABI's 32-by
 
 /// Every call checks its arguments and handles first, then that `renderServices` is not null (the
 /// renderer ge_create brings up), and fails with the last error naming `call`.
-class GE_API PageTextures
+class PageTextures
 {
 public:
     explicit PageTextures(uint32_t namespaceId = 0) : m_NamespaceId(namespaceId) {}
 
     /// Uploads `pixels` as a new texture; 0, with the last error naming `call`, on failure.
-    uint32_t Create(Engine::Renderer::RenderServices* renderServices, const PageTextureDesc& desc, const uint8_t* pixels,
-                    uint32_t byteCount, std::string_view call);
+    GE_API uint32_t Create(Engine::Renderer::RenderServices* renderServices, const PageTextureDesc& desc,
+                           const uint8_t* pixels, uint32_t byteCount, std::string_view call);
     /// Writes new pixels of the same size. A texture without mips is written in place; one with mips
     /// is uploaded again as a new GPU texture, and `outReplaced` is set so the caller binds it again.
-    bool Update(Engine::Renderer::RenderServices* renderServices, uint32_t handle, const uint8_t* pixels,
-                uint32_t byteCount, std::string_view call, bool& outReplaced);
+    GE_API bool Update(Engine::Renderer::RenderServices* renderServices, uint32_t handle, const uint8_t* pixels,
+                       uint32_t byteCount, std::string_view call, bool& outReplaced);
     /// Makes a render target in `targets` with its texture, unwritten; 0, with the last error naming `call`, on failure.
-    uint32_t CreateRenderTarget(Engine::Renderer::RenderServices* renderServices,
-                                Engine::Renderer::RenderTargetTextures* targets, const PageTextureDesc& desc,
-                                std::string_view call);
+    GE_API uint32_t CreateRenderTarget(Engine::Renderer::RenderServices* renderServices,
+                                       Engine::Renderer::RenderTargetTextures* targets, const PageTextureDesc& desc,
+                                       std::string_view call);
     /// Gives a render target a new texture at the new size; the caller binds it again.
-    bool ResizeRenderTarget(Engine::Renderer::RenderServices* renderServices,
-                            Engine::Renderer::RenderTargetTextures* targets, uint32_t handle, uint32_t width,
-                            uint32_t height, std::string_view call);
+    GE_API bool ResizeRenderTarget(Engine::Renderer::RenderServices* renderServices,
+                                   Engine::Renderer::RenderTargetTextures* targets, uint32_t handle, uint32_t width,
+                                   uint32_t height, std::string_view call);
     /// Withdraws the texture's GUID, then releases the GPU texture once no frame in flight samples it.
     /// Unbind its material slots first. `targets` owns the render targets.
-    bool Destroy(Engine::Renderer::RenderServices* renderServices, Engine::Renderer::RenderTargetTextures* targets,
-                 uint32_t handle, std::string_view call);
+    GE_API bool Destroy(Engine::Renderer::RenderServices* renderServices,
+                        Engine::Renderer::RenderTargetTextures* targets, uint32_t handle, std::string_view call);
     /// The GPU texture of a live handle; an invalid handle, with the last error naming `call`, otherwise.
-    Rendering::TextureHandle GpuTexture(uint32_t handle, std::string_view call) const;
+    GE_API Rendering::TextureHandle GpuTexture(uint32_t handle, std::string_view call) const;
     /// The render target of a live render-target handle; an invalid handle, with the last error naming `call`,
     /// otherwise.
-    Engine::Renderer::RenderTargetTextureHandle RenderTarget(uint32_t handle, std::string_view call) const;
+    GE_API Engine::Renderer::RenderTargetTextureHandle RenderTarget(uint32_t handle, std::string_view call) const;
     size_t TextureCount() const { return m_Textures.Size(); }
 
     /// Releases every live texture and render target while the renderer is still alive.
-    void DestroyAll(Engine::Renderer::RenderServices* renderServices, Engine::Renderer::RenderTargetTextures* targets);
+    GE_API void DestroyAll(Engine::Renderer::RenderServices* renderServices,
+                           Engine::Renderer::RenderTargetTextures* targets);
 
     /// Forgets every handle. The renderer that owned the textures is already gone.
-    void Clear();
+    GE_API void Clear();
 
 private:
     struct Entry

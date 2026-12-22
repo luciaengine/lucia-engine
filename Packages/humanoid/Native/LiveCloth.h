@@ -513,9 +513,9 @@ public:
                 const auto beforeLayers = p;
                 if (contacts.Layer > 0)
                 {
-                    const auto n = contacts.Body.Outward(m_Anchors[i]);
-                    p = contacts.ClearLayer(p,n,gap*1.6f);
-                    p = contacts.ClearLayer(p,-n,gap*1.6f);
+                    const auto layerNormal = contacts.Body.Outward(m_Anchors[i]);
+                    p = contacts.ClearLayer(p,layerNormal,gap*1.6f);
+                    p = contacts.ClearLayer(p,-layerNormal,gap*1.6f);
                 }
                 p = contacts.Separate(p,gap*1.5f);
                 if (beforeLayers != p)

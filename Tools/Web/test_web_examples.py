@@ -261,7 +261,7 @@ class WorkerSmokeAndBrowserGateTests(unittest.TestCase):
             sys.path.insert(0, toolsDir)
         import browser_gate
 
-        brave = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+        brave = str(Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"))
         env = {k: v for k, v in os.environ.items() if k != "GE_CHROME"}
         with mock.patch.dict(os.environ, env, clear=True), \
              mock.patch.object(browser_gate.sys, "platform", "darwin"), \

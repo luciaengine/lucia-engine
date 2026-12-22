@@ -4945,6 +4945,23 @@ class HeldCollisionAsset final : public DataAsset<OceanFFTCollisionAsset>
     std::shared_future<void> m_Gate;
 };
 
+namespace
+{
+// Updates until the ocean has taken every load it asked for, and gives false after five seconds.
+bool UpdateUntilLoadsAreTaken(OceanExtractionSystem& system, ECS::World& world, const OceanRenderFeature& feature)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do
+    {
+        system.Update(world, 1.0f / 60.0f);
+        if (feature.GetInputStats().AssetLoadsInFlight == 0u)
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+} // namespace
+
 // The collision data's load is held in its decode. The updates that ask for it do not wait: the provider has no
 // collision data and one load is in flight. The update after the release gives the provider the loaded data. A
 // watchdog releases the gate after 3 s, so an update that waits for the load fails its time check.
@@ -5010,7 +5027,7 @@ TEST_F(OceanSettingsFileNoticeTest, ACollisionLoadHeldInItsDecodeDoesNotHoldTheU
     releaseOnce();
     watchdog.join();
     EXPECT_NE(assets.LoadAssetAsync(guid).get(), nullptr);
-    system.Update(world, 1.0f / 60.0f);
+    EXPECT_TRUE(UpdateUntilLoadsAreTaken(system, world, *feature));
     const std::shared_ptr<const OceanFFTCollisionAsset> loaded = provider.GetBakedFFTAsset();
     ASSERT_NE(loaded, nullptr);
     EXPECT_TRUE(loaded->IsCompatible(desc.SpectrumHash));
@@ -5057,20 +5074,6 @@ TEST_F(OceanSettingsFileNoticeTest, AnAssetOfAnotherTypeInAnOceanFieldLogsOneWar
 
 namespace
 {
-// Updates until the ocean has taken every load it asked for, and gives false after five seconds.
-bool UpdateUntilLoadsAreTaken(OceanExtractionSystem& system, ECS::World& world, const OceanRenderFeature& feature)
-{
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    do
-    {
-        system.Update(world, 1.0f / 60.0f);
-        if (feature.GetInputStats().AssetLoadsInFlight == 0u)
-            return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    } while (std::chrono::steady_clock::now() < deadline);
-    return false;
-}
-
 // A wave spectrum file with a 3 m/s wind, and `notes` more keys that the ocean does not read.
 std::string WaveSpectrumJson(int notes)
 {

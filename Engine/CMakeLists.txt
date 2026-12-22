@@ -1581,6 +1581,25 @@ foreach(_ge_mod IN LISTS GE_ENGINE_MODULES)
     target_compile_definitions(Engine INTERFACE
         $<TARGET_PROPERTY:${_ge_mod},INTERFACE_COMPILE_DEFINITIONS>)
 endforeach()
+
+# OBJECT/STATIC modules spliced into Engine.dll compile with Engine's export macro
+# so GE_API symbols resolve as dllexport rather than dllimport on Windows.
+# Deferred until root configure finishes because some GE_ENGINE_MODULES
+# (GameEngineRendering, UI, Text, etc.) are added after Engine/ in CMakeLists.txt.
+function(ge_mark_engine_modules_build_dll)
+    foreach(_ge_mod IN LISTS ARGN)
+        if(TARGET "${_ge_mod}")
+            get_target_property(_ge_mod_type "${_ge_mod}" TYPE)
+            if(NOT _ge_mod_type STREQUAL "INTERFACE_LIBRARY")
+                target_compile_definitions("${_ge_mod}" PRIVATE GAMEENGINE_BUILD_DLL)
+            endif()
+        endif()
+    endforeach()
+endfunction()
+if(NOT GE_WASM AND NOT GE_MOBILE)
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL ge_mark_engine_modules_build_dll ${GE_ENGINE_MODULES})")
+endif()
 # Engine holds the process's allocation counter (the Memory module's), and links Memory
 # privately, so it carries Memory's link-interface marker itself (cmake/AllocationHook.cmake).
 set_target_properties(Engine PROPERTIES INTERFACE_GE_ALLOCATION_COUNTER_LINKED ON)

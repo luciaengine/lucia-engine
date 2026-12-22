@@ -305,7 +305,7 @@ VirtualMaterialTrilinearSample VirtualMaterialPageTableRing::ResolveTrilinearPai
     const float32 clamped = std::clamp(mipLod, 0.0f, maxMip);
     const uint8 fineMip = static_cast<uint8>(std::floor(clamped));
     const uint8 coarseMip =
-        static_cast<uint8>(std::min<uint32>(fineMip + 1u, bundle->Mips.size() - 1u));
+        static_cast<uint8>(std::min<uint32>(fineMip + 1u, static_cast<uint32>(bundle->Mips.size() - 1u)));
 
     out.Fine = ResolvePhysicalSample(bundleId, u, v, fineMip, versionFrame);
     out.Coarse = ResolvePhysicalSample(bundleId, u, v, coarseMip, versionFrame);

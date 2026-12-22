@@ -2773,8 +2773,8 @@ void HumanoidPanel::AddPattern(UIElement& fields)
             if (c.A.Garment != id && c.B.Garment != id)
                 continue;
             Caption(edges,std::format("{} {} ↔ {} {}",label(c.A),c.A.Index+1,label(c.B),c.B.Index+1));
-            auto& row = ToolRow(edges);
-            ToolButton(row,"humanoid-option","Unsew",[sew,i] { sew(int(i)); });
+            auto& edgeRow = ToolRow(edges);
+            ToolButton(edgeRow,"humanoid-option","Unsew",[sew,i] { sew(int(i)); });
         }
     }
     auto& stitches = Section(fields, "Stitch to garment");

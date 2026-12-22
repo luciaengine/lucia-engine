@@ -133,9 +133,12 @@ TEST(DisjointSetsTests, ResetRejectsAnUnrepresentableItemAndPreservesExistingJoi
 TEST(DisjointSetsTests, LargestRepresentableItemCanReachAllocation)
 {
     constexpr std::size_t kValidCount = std::size_t{UINT32_MAX} + 1;
+    // MSVC may pad large vector allocations for alignment. Deny the first allocation
+    // during Reset regardless of padding, before it can commit 16 GiB.
+    DisjointSets sets;
     GameEngine::Memory::Testing::ScopedAllocationFault fault{
-        kValidCount * sizeof(uint32), 1, GameEngine::Memory::Testing::FaultRepeat::Once};
-    EXPECT_THROW((void)DisjointSets(kValidCount), std::bad_alloc);
+        0, 1, GameEngine::Memory::Testing::FaultRepeat::Once};
+    EXPECT_THROW(sets.Reset(kValidCount), std::bad_alloc);
     EXPECT_TRUE(fault.Fired());
 }
 #endif
