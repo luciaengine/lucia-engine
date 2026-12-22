@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discord Community
+    url: https://discord.gg/rEKf7nUgM4
+    about: Ask questions, share projects, and discuss larger design ideas before opening a PR.
+  - name: Documentation
+    url: https://github.com/luciaengine/lucia-engine/tree/main/docs
+    about: Read user guides, scripting references, and build instructions.

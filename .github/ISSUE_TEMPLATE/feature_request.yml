@@ -1,0 +1,40 @@
+name: Feature request
+description: Propose a new capability or workflow improvement for Lucia Engine.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: Describe the problem or limitation this request addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior or workflow
+      description: Explain how the feature should work from a user or script author perspective.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Subsystem area
+      options:
+        - Rendering
+        - Scripting (C# / C++)
+        - Physics
+        - Editor UI
+        - Audio
+        - Navigation & AI
+        - Assets & Import
+        - Web / Publishing
+        - Build & CI
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or alternatives considered
+      description: Add screenshots, links, API examples, or tradeoffs you considered.
