@@ -35,13 +35,21 @@ constexpr size_t kL1BiasOffset = 2304u;
 constexpr size_t kL2WeightOffset = 2320u;
 constexpr size_t kL2BiasOffset = 2576u;
 
+struct alignas(16) NeuralLookContextParamsUBO
+{
+    uint32_t FullWidth, FullHeight, CtxWidth, CtxHeight;
+    float ManualExposure, UseAutoExposure, HasNormalRoughness, Padding;
+};
+static_assert(sizeof(NeuralLookContextParamsUBO) == 32);
+
 struct alignas(16) NeuralLookParamsUBO
 {
     uint32_t Width, Height, TilesX, HasNormalRoughness;
     float Intensity, ToneIntensity, StructureIntensity, HaloGuard;
-    float SkinProtection, ManualExposure, UseAutoExposure, Padding;
+    float SkinProtection, ManualExposure, UseAutoExposure, HasContext;
+    float ViewDirX, ViewDirY, ViewDirZ, ViewDirPad;
 };
-static_assert(sizeof(NeuralLookParamsUBO) == 48);
+static_assert(sizeof(NeuralLookParamsUBO) == 64);
 
 uint16_t FloatToHalf(float value)
 {
@@ -65,11 +73,13 @@ uint16_t FloatToHalf(float value)
     return static_cast<uint16_t>(sign | hExp | (hMant & 0x03FFu));
 }
 
-// Build calibrated default FP16 weights for the 2-layer residual network:
-//   Layer 1 (Conv3x3 16->16): extracts local bounce RGB, high-pass detail RGB,
-//   normal/sky fill cues, and luminance contrast.
-//   Layer 2 (Conv1x1 16->16): projects into tone residual (0..2), structure
-//   residual (3..5), and adaptive confidence logit (6).
+// Build calibrated default FP16 weights for the multi-scale 2-layer residual network.
+// Neutral-hue relighting (zero global orange/yellow tint):
+//   - Multi-scale contact shadows / cavity AO from 48px quarter-res context (inCh 8)
+//   - True blood-red subsurface scattering ONLY across shadow terminators (inCh 10..12)
+//   - View-angle Fresnel peach-fuzz rim sheen (inCh 13)
+//   - Dual-lobe wet/oil micro-specular highlights (inCh 14)
+//   - Edge-preserving 3x3 high-pass micro-detail (pores, brows, stubble)
 // Can be overridden at runtime with any trained 5184-byte weight file via
 // GE_NEURAL_LOOK_WEIGHTS=<path>.
 std::vector<uint16_t> BuildDefaultWeights()
@@ -84,7 +94,7 @@ std::vector<uint16_t> BuildDefaultWeights()
         w[kL2WeightOffset + inCh * 16u + outCh] = v;
     };
 
-    // 3x3 Gaussian weights for local bounce / tonal smoothing (sum = 1.0)
+    // 3x3 Gaussian weights (sum = 1.0)
     constexpr std::array<float, 9> kGauss = {
         0.0625f, 0.125f, 0.0625f,
         0.125f,  0.25f,  0.125f,
@@ -105,55 +115,59 @@ std::vector<uint16_t> BuildDefaultWeights()
             setL1(tap, c, 3u + c, kDetail[tap]);    // hidden 3..5: high-pass detail RGB (positive)
             setL1(tap, c, 6u + c, -kDetail[tap]);   // hidden 6..8: high-pass detail RGB (negative)
         }
-        setL1(tap, 3u, 9u, kGauss[tap]);            // hidden 9: local mean luminance
+        setL1(tap, 8u, 9u, kGauss[tap]);            // hidden 9: smooth 48px contact AO
+        setL1(tap, 10u, 10u, kGauss[tap] * 1.4f);   // hidden 10: smooth positive SSS terminator bleed (R)
     }
-    // Center-tap surface cues: sky-facing normal bounce, grazing rim, smoothness, normal-curvature crevice AO, skin
-    setL1(4u, 5u, 10u, 0.65f);  // +N.y sky fill
-    setL1(4u, 5u, 11u, -0.55f); // -N.y ground bounce
-    setL1(4u, 7u, 12u, -0.6f);  // smoothness (1 - roughness)
-    w[kL1BiasOffset + 12u] = 0.6f;
-    // Hidden 13: 3x3 world-normal concavity cue (crevice/contact-shadow darkening around eyes/nose/lips/ears)
-    setL1(3u, 4u, 13u,  0.45f); // +N.x left
-    setL1(5u, 4u, 13u, -0.45f); // -N.x right
-    setL1(1u, 5u, 13u,  0.45f); // +N.y top
-    setL1(7u, 5u, 13u, -0.45f); // -N.y bottom
-    setL1(4u, 9u, 14u, 1.0f);   // skin cue
+
+    // Center-tap physical relighting cues (neutral-hue, no global color wash)
+    setL1(4u, 5u, 11u, 0.8f);   // hidden 11: +N.y cool sky fill
+    setL1(4u, 13u, 12u, 1.5f);  // hidden 12: view-angle Fresnel peach-fuzz rim sheen
+    setL1(4u, 14u, 13u, 1.8f);  // hidden 13: dual-lobe micro-specular highlight cue
+    // Hidden 14: 3x3 world-normal concavity cue (fine anatomical crease darkening)
+    setL1(3u, 4u, 14u,  0.65f); // +N.x left
+    setL1(5u, 4u, 14u, -0.65f); // -N.x right
+    setL1(1u, 5u, 14u,  0.65f); // +N.y top
+    setL1(7u, 5u, 14u, -0.65f); // -N.y bottom
     setL1(4u, 15u, 15u, 1.0f);  // constant bias carrier
 
-    // Layer 2: project hidden features to Tone residual (0..2), Structure residual (3..5), Confidence (6).
-    // Calibrated to be exposure-neutral on flat midtones while adding filmic shadow depth,
-    // normal-driven sky/ground color separation, warm skin subsurface richness, and crisp micro-detail.
+    // Layer 2: Tone residual (0..2), Structure residual (3..5), Confidence (6).
     for (uint32_t c = 0u; c < 3u; ++c)
     {
-        // Local color contrast + gentle S-curve deepening of shadow crevices
-        setL2(c, c, 0.18f);
-        setL2(9u, c, -0.22f);
-        // Edge-preserving micro-detail (reconstruct signed high-pass from positive & negative SiLU channels)
-        setL2(3u + c, 3u + c, 0.85f);
-        setL2(6u + c, 3u + c, -0.85f);
+        // Crisp edge-preserving micro-detail (reconstruct signed high-pass from +/- SiLU)
+        setL2(3u + c, 3u + c, 1.05f);
+        setL2(6u + c, 3u + c, -1.05f);
     }
-    // Luminance-neutral sky-fill cool tint on upward normals, warm ground bounce on downward normals
-    setL2(10u, 0u, -0.04f);
-    setL2(10u, 1u, 0.005f);
-    setL2(10u, 2u, 0.065f);
-    setL2(11u, 0u, 0.055f);
-    setL2(11u, 1u, 0.01f);
-    setL2(11u, 2u, -0.05f);
-    // Subtle specular crispness on smooth surfaces (offset against bias for zero flat-roughness shift)
-    setL2(12u, 0u, 0.03f);
-    setL2(12u, 1u, 0.03f);
-    setL2(12u, 2u, 0.03f);
-    w[kL2BiasOffset + 0u] = -0.015f;
-    w[kL2BiasOffset + 1u] = -0.015f;
-    w[kL2BiasOffset + 2u] = -0.015f;
-    // Normal-curvature crevice micro-occlusion (subtle contact-shadow depth in concave folds)
-    setL2(13u, 0u, -0.07f);
-    setL2(13u, 1u, -0.075f);
-    setL2(13u, 2u, -0.08f);
-    // Luminance-neutral warm subsurface richness on skin tones
-    setL2(14u, 0u, 0.055f);
-    setL2(14u, 1u, 0.005f);
-    setL2(14u, 2u, -0.045f);
+
+    // 1. Multi-scale contact shadows / cavity AO (deep, cool-neutral crevices — never muddy yellow)
+    setL2(9u, 0u, -0.62f);
+    setL2(9u, 1u, -0.58f);
+    setL2(9u, 2u, -0.48f);
+
+    // 2. True blood-red subsurface scattering ONLY across shadow terminators (zero tint on lit skin)
+    setL2(10u, 0u, 0.62f);
+    setL2(10u, 1u, 0.22f);
+    setL2(10u, 2u, 0.08f);
+
+    // 3. Subtle cool sky fill on upward normals
+    setL2(11u, 0u, -0.015f);
+    setL2(11u, 1u,  0.010f);
+    setL2(11u, 2u,  0.045f);
+
+    // 4. Neutral-warm Fresnel peach-fuzz grazing rim sheen
+    setL2(12u, 0u, 0.24f);
+    setL2(12u, 1u, 0.22f);
+    setL2(12u, 2u, 0.20f);
+
+    // 5. Crisp neutral dual-lobe micro-specular glints (nose tip, brow, cheekbones, lips)
+    setL2(13u, 0u, 0.48f);
+    setL2(13u, 1u, 0.46f);
+    setL2(13u, 2u, 0.45f);
+
+    // 6. Fine 3x3 normal concavity micro-occlusion (nostrils, eyelids, lip line, ear folds)
+    setL2(14u, 0u, -0.14f);
+    setL2(14u, 1u, -0.13f);
+    setL2(14u, 2u, -0.11f);
+
     // High confidence baseline (tanh(2.5) ~ 0.99 -> conf ~ 0.99)
     w[kL2BiasOffset + 6u] = 2.5f;
 
@@ -209,6 +223,8 @@ void NeuralLookNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     if (!settings.IsNeuralLookActive())
         return;
     LoadResources(device);
+    if (m_ContextPipeline.IsValid())
+        device->RequestComputePipeline(m_ContextPipeline);
     if (m_Ready && m_Pipeline.IsValid())
         device->RequestComputePipeline(m_Pipeline);
 }
@@ -220,10 +236,11 @@ void NeuralLookNode::LoadResources(IDevice* device)
     m_LoadAttempted = true;
 
     const char* wmmaEnv = std::getenv("GE_NEURAL_LOOK_WMMA");
-    const bool wantWmma = device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
+    const bool wantFp16 = device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
                           !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
 
-    auto tryLoad = [&](const char* pkgPath, const char* debugName) -> bool
+    auto loadCompute = [&](const char* pkgPath, const char* debugName, ComputePipelineId& outPipe,
+                           std::unique_ptr<ShaderMeta>& outMeta, DescriptorSetLayoutDesc& outLayout) -> bool
     {
         ShaderPackage pkg{};
         std::string error;
@@ -235,7 +252,7 @@ void NeuralLookNode::LoadResources(IDevice* device)
         const auto cs = pkg.stageBytes.find("cs");
         if (cs == pkg.stageBytes.end() || cs->second.empty())
             return false;
-        m_Meta = std::make_unique<ShaderMeta>(std::move(pkg.meta));
+        outMeta = std::make_unique<ShaderMeta>(std::move(pkg.meta));
         ComputePipelineDesc desc{};
         desc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(cs->second));
         desc.DebugName = debugName;
@@ -248,24 +265,29 @@ void NeuralLookNode::LoadResources(IDevice* device)
                 if (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture)
                     binding.imageFilterableFloat = true;
             }
-            m_Set0Layout = layout;
+            outLayout = layout;
         };
-        if (!MaterialHelper::ApplyShaderMetaToComputeDesc(*device, *m_Meta, desc, MaterialBuilder::MergeMode::Auto,
+        if (!MaterialHelper::ApplyShaderMetaToComputeDesc(*device, *outMeta, desc, MaterialBuilder::MergeMode::Auto,
                                                           {true, 128}, patchLayout, &error))
         {
             LOG_WARNING("NeuralLookNode: layout build failed for {}: {}", pkgPath, error);
-            m_Meta.reset();
+            outMeta.reset();
             return false;
         }
-        m_Pipeline = device->InternComputePipeline(std::move(desc));
-        return m_Pipeline.IsValid();
+        outPipe = device->InternComputePipeline(std::move(desc));
+        return outPipe.IsValid();
     };
 
-    if (wantWmma && tryLoad("Shaders/neural_look_coopmat.shaderpkg", "NeuralLook.WMMA"))
+    // Quarter-res bilateral context pass (optional graceful degradation if missing)
+    loadCompute("Shaders/neural_look_context.shaderpkg", "NeuralLook.Context", m_ContextPipeline, m_ContextMeta,
+                m_ContextSet0Layout);
+
+    if (wantFp16 && loadCompute("Shaders/neural_look_coopmat.shaderpkg", "NeuralLook.FP16", m_Pipeline, m_Meta,
+                                m_Set0Layout))
     {
         m_UsingWmma = true;
     }
-    else if (!tryLoad("Shaders/neural_look.shaderpkg", "NeuralLook.FP32"))
+    else if (!loadCompute("Shaders/neural_look.shaderpkg", "NeuralLook.FP32", m_Pipeline, m_Meta, m_Set0Layout))
     {
         return;
     }
@@ -315,12 +337,15 @@ void NeuralLookNode::LoadResources(IDevice* device)
     device->UnmapBuffer(m_WeightsBuffer);
 
     m_PointSampler = device->CreateSampler(SamplerDesc::PointClamp("NeuralLook.PointClamp"));
-    m_Ready = m_Pipeline.IsValid() && m_WeightsBuffer.IsValid() && m_PointSampler.IsValid();
+    m_LinearSampler = device->CreateSampler(SamplerDesc::MaterialLinearClamp("NeuralLook.LinearClamp"));
+    m_Ready = m_Pipeline.IsValid() && m_WeightsBuffer.IsValid() && m_PointSampler.IsValid() &&
+              m_LinearSampler.IsValid();
     if (m_Ready)
     {
-        Logger::Log::Info("NeuralLookNode: initialized ({}, {} weights)",
-                          m_UsingWmma ? "WMMA 16x16 FP16" : "FP32",
-                          loadedCustom ? "custom" : "built-in");
+        Logger::Log::Info("NeuralLookNode: initialized ({}, {} weights, context={})",
+                          m_UsingWmma ? "Packed-FP16 16x8" : "FP32 16x8",
+                          loadedCustom ? "custom" : "built-in",
+                          m_ContextPipeline.IsValid() ? "quarter-res" : "off");
     }
 }
 
@@ -361,6 +386,106 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    // Derive world-space view direction (toward camera eye) from the view matrix.
+    float viewDirX = 0.0f;
+    float viewDirY = 0.0f;
+    float viewDirZ = -1.0f;
+    if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
+    {
+        const float* m = cam->viewRel.Data();
+        const float fx = -m[2];
+        const float fy = -m[6];
+        const float fz = -m[10];
+        const float len = std::sqrt(fx * fx + fy * fy + fz * fz);
+        if (len > 1e-4f)
+        {
+            viewDirX = fx / len;
+            viewDirY = fy / len;
+            viewDirZ = fz / len;
+        }
+    }
+
+    const RenderGraph::RGTexture normalInput = normalRoughness.IsValid() ? normalRoughness : source;
+    RenderGraph::RGTexture contextTex{};
+    bool hasContext = false;
+
+    if (m_ContextPipeline.IsValid() && m_ContextMeta)
+    {
+        const uint32_t ctxW = std::max(1u, (width + 3u) / 4u);
+        const uint32_t ctxH = std::max(1u, (height + 3u) / 4u);
+        TextureDesc ctxDesc{};
+        ctxDesc.width = ctxW;
+        ctxDesc.height = ctxH;
+        ctxDesc.mipLevels = 1u;
+        ctxDesc.arrayLayers = 1u;
+        ctxDesc.sampleCount = 1u;
+        ctxDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        ctxDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+        ctxDesc.debugName = "NeuralLook.Context";
+        contextTex = d.Frame.CreateTexture("NeuralLook.Context", ctxDesc);
+
+        auto ctxUpload = d.Frame.AllocUpload<NeuralLookContextParamsUBO>();
+        if (contextTex.IsValid() && ctxUpload.Valid())
+        {
+            *ctxUpload.Ptr = NeuralLookContextParamsUBO{
+                width,
+                height,
+                ctxW,
+                ctxH,
+                settings.Exposure,
+                settings.IsAutoExposureActive() ? 1.0f : 0.0f,
+                normalRoughness.IsValid() ? 1.0f : 0.0f,
+                0.0f,
+            };
+            const uint32_t gx = (ctxW + 7u) / 8u;
+            const uint32_t gy = (ctxH + 7u) / 8u;
+            d.Frame.AddComputePass(
+                d.PassName("NeuralLook.Context").c_str(), PassPhase::kPostProcess,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    p.UsePipeline(m_ContextPipeline);
+                    p.Read(source, RenderGraph::RGTextureRead::Sampled);
+                    p.Read(depth, RenderGraph::RGTextureRead::Sampled);
+                    if (normalRoughness.IsValid())
+                        p.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
+                    p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
+                    p.Write(contextTex, RenderGraph::RGTextureWrite::Storage);
+                },
+                [this, source, depth, normalInput, contextTex, exposure, ctxUpload, gx, gy](RenderGraph::RGContext& ctx)
+                {
+                    IDevice* dev = ctx.GetDevice();
+                    CommandList* cl = ctx.Cmd;
+                    if (!dev || !cl)
+                        return;
+                    DescriptorSetDesc dsDesc{};
+                    dsDesc.layout = m_ContextSet0Layout;
+                    dsDesc.transient = true;
+                    dsDesc.debugName = "NeuralLook.Context.Set0";
+                    const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+                    if (!ds.IsValid())
+                        return;
+
+                    NamedDescriptorWriter wd(dev, ds, *m_ContextMeta, 0u);
+                    wd.AddUniformBuffer("NeuralLookContextParams", ctxUpload.Buffer, ctxUpload.Offset,
+                                        sizeof(NeuralLookContextParamsUBO));
+                    wd.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(source), m_LinearSampler);
+                    wd.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), m_PointSampler);
+                    wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalInput), m_PointSampler);
+                    wd.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
+                    wd.Flush();
+                    Detail::BindStorageImageByName(dev, ds, *m_ContextMeta, "uContextOut", ctx.GetTexture(contextTex));
+
+                    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_ContextPipeline);
+                    if (!pipe.IsValid())
+                        return;
+                    cl->SetPipeline(pipe);
+                    cl->BindDescriptorSet(0u, ds, pipe);
+                    cl->Dispatch(gx, gy, 1u);
+                });
+            hasContext = true;
+        }
+    }
+
     const uint32_t tilesX = (width + 15u) / 16u;
     const uint32_t tilesY = (height + 7u) / 8u;
     const uint32_t groups = tilesX * tilesY;
@@ -383,10 +508,14 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
         Math::Clamp01(settings.NeuralLookSkinProtection),
         settings.Exposure,
         settings.IsAutoExposureActive() ? 1.0f : 0.0f,
+        hasContext ? 1.0f : 0.0f,
+        viewDirX,
+        viewDirY,
+        viewDirZ,
         0.0f,
     };
 
-    const RenderGraph::RGTexture normalInput = normalRoughness.IsValid() ? normalRoughness : source;
+    const RenderGraph::RGTexture contextInput = hasContext ? contextTex : source;
     d.Frame.AddComputePass(
         d.PassName("NeuralLook").c_str(), PassPhase::kPostProcess,
         [&](RenderGraph::RGPassBuilder& p)
@@ -396,10 +525,12 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
             p.Read(depth, RenderGraph::RGTextureRead::Sampled);
             if (normalRoughness.IsValid())
                 p.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
+            if (hasContext)
+                p.Read(contextTex, RenderGraph::RGTextureRead::Sampled);
             p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             p.Write(output, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, source, depth, normalInput, output, exposure, upload, groups](RenderGraph::RGContext& ctx)
+        [this, source, depth, normalInput, contextInput, output, exposure, upload, groups](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -420,6 +551,7 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
             wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalInput), m_PointSampler);
             wd.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
             wd.AddStorageBuffer("NeuralWeights", m_WeightsBuffer, 0, kWeightBytes);
+            wd.AddCombinedImageSampler("uContext", ctx.GetTexture(contextInput), m_LinearSampler);
             wd.Flush();
             Detail::BindStorageImageByName(dev, ds, *m_Meta, "uOutput", ctx.GetTexture(output));
 

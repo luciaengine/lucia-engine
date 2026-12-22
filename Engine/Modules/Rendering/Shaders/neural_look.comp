@@ -1,10 +1,10 @@
 #version 460
-// Native Lucia real-time neural relighting & micro-detail enhancement pass.
-// Fused 2-layer residual network: Conv3x3(16->16) + SiLU + Conv1x1(16->16)
+// Native Lucia real-time multi-scale neural relighting & micro-detail pass.
+// Fused 2-layer residual network: Conv3x3(16->16) + SiLU + Conv1x1(16->7)
 // executed in a single compute dispatch over 16x8 spatial tiles (128 pixels)
 // with an 18x10 shared-memory halo and a single workgroup barrier.
-// Uses VK_KHR_cooperative_matrix (16x16x16 FP16->FP32 WMMA) with 2-row ILP
-// when GE_USE_COOP_MATRIX is defined, and scalar FP32 otherwise.
+// Combines full-res G-buffers with a quarter-res 48px bilateral context map
+// (subsurface light bleed + multi-scale contact AO) and view-space Fresnel/specular cues.
 
 #ifdef GE_USE_COOP_MATRIX
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
@@ -17,7 +17,8 @@ layout(std140, set = 0, binding = 0) uniform NeuralLookParams
 {
     uvec4 dims;    // width, height, tilesX, hasNormalRoughness
     vec4  tuning;  // intensity, toneIntensity, structureIntensity, haloGuard
-    vec4  extra;   // skinProtection, manualExposure, useAutoExposure, pad
+    vec4  extra;   // skinProtection, manualExposure, useAutoExposure, hasContext
+    vec4  viewDir; // camera world-space view direction toward eye (xyz), pad (w)
 };
 
 layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
@@ -39,6 +40,7 @@ layout(std430, set = 0, binding = 5) readonly buffer NeuralWeights { uint weight
 #endif
 
 layout(rgba16f, set = 0, binding = 6) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 7) uniform sampler2D uContext;
 
 const uint kL1BiasHalf = 2304u;
 const uint kL2WeightHalf = 2320u;
@@ -65,15 +67,13 @@ float SiLU(float x)
 }
 
 #ifdef GE_USE_COOP_MATRIX
-// Total LDS = 6.48 KB -> maximum wave occupancy on RDNA 3; single workgroup barrier.
-// Packed FP16 (f16vec4 -> v_pk_fma_f16) with scalar-broadcast weight reads from L1 cache
-// outperforms WMMA for this compact 16-channel network by avoiding LDS staging round-trips.
-shared float16_t haloFeat[180 * 16];    // 5,760 B: 18x10 halo x 16 input features
+// Total LDS = 6.48 KB -> maximum wave occupancy on RDNA 2/3; single workgroup barrier.
+shared float16_t haloFeat[180 * 16]; // 5,760 B: 18x10 halo x 16 input features
 #else
 shared float haloFeat[180 * 16];
 #endif
 
-shared float haloDepth[180];            //   720 B
+shared float haloDepth[180];         //   720 B
 
 #ifndef GE_USE_COOP_MATRIX
 vec4 ReadWeight4(uint halfOffset)
@@ -100,13 +100,13 @@ void WriteOutputPixel(uint px, uint py, uint lx, uint ly, vec3 toneRes, vec3 str
 
     // Skin protection: soften high-frequency structure on skin while keeping tonal relighting.
     float skin = float(haloFeat[centerHalo * 16u + 9u]);
-    float skinScale = 1.0 - extra.x * 0.7 * skin;
+    float skinScale = 1.0 - extra.x * 0.65 * skin;
 
     vec4 src = texelFetch(uSceneColor, ivec2(px, py), 0);
     vec3 exposed = max(src.rgb, vec3(0.0)) * exposure;
     vec3 logRgb = log2(vec3(1.0) + exposed);
 
-    vec3 delta = clamp(toneRes * tuning.y, vec3(-0.55), vec3(0.55))
+    vec3 delta = clamp(toneRes * tuning.y, vec3(-0.85), vec3(0.75))
                + clamp(structRes * tuning.z * edgeWeight * skinScale, vec3(-0.45), vec3(0.45));
     vec3 outLog = max(logRgb + delta * tuning.x * conf * fgMask, vec3(0.0));
     vec3 outHdr = max((exp2(outLog) - vec3(1.0)) / exposure, vec3(0.0));
@@ -122,13 +122,19 @@ void main()
     uint tileX = (gl_WorkGroupID.x % tilesX) * 16u;
     uint tileY = (gl_WorkGroupID.x / tilesX) * 8u;
 
+    vec2 invDims = 1.0 / vec2(max(width, 1u), max(height, 1u));
+    // viewDir from NeuralLookNode points toward the eye; flip sign so dot(nrm, V) > 0 on front-facing surfaces.
+    vec3 V = normalize(length(viewDir.xyz) > 1e-3 ? -viewDir.xyz : vec3(0.0, 0.0, -1.0));
+    // Studio key-aligned half-vector for tight dual-lobe skin specular micro-highlights.
+    vec3 H = normalize(V + normalize(vec3(-0.35, 0.48, -0.78)));
+
     // Convert pre-exposed scene radiance into adapted linear space using Lucia's
     // exposure history (avoids double-applying manual/auto EV on pre-exposed HDR).
     float exposure = max(
         GE_ResolveExposureScale(extra.y, int(extra.z > 0.5), uExposure.exposureScale) / GE_PreExposure(),
         1e-4);
 
-    // 1. Extract 16 input features per pixel across the 18x10 spatial halo (180 pixels).
+    // 1. Extract 16 multi-scale physical features across the 18x10 spatial halo (180 pixels).
     for (uint pix = lane; pix < 180u; pix += 128u)
     {
         uint hx = pix % 18u;
@@ -154,8 +160,30 @@ void main()
             rough = clamp(nr.a, 0.0, 1.0);
         }
 
+        // Bilinear sample of the quarter-res 48px bilateral context (wide log-RGB + contact AO).
+        vec4 ctx = vec4(logRgb, 0.0);
+        if (extra.w > 0.5)
+        {
+            vec2 uv = (vec2(p) + 0.5) * invDims;
+            ctx = textureLod(uContext, uv, 0.0);
+        }
+
+        // Positive subsurface light-bleed delta across shadow terminators (zero on flat lit skin).
+        vec3 sssBleed = clamp(ctx.rgb - logRgb, vec3(0.0), vec3(1.5));
         float skin = SkinIndicator(exposed / (vec3(1.0) + exposed));
-        vec3 chroma = logRgb / max(lum + 0.05, 0.05);
+
+        // View-angle Fresnel peach-fuzz rim sheen + tight dual-lobe micro-specular highlight cue.
+        float ndotv = clamp(dot(nrm, V), 0.0, 1.0);
+        // Attenuate contactAO on grazing silhouettes so convex edges against the sky stay clean.
+        float dL = texelFetch(uDepth, clamp(p + ivec2(-3, 0), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float dR = texelFetch(uDepth, clamp(p + ivec2( 3, 0), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float dU = texelFetch(uDepth, clamp(p + ivec2( 0,-3), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float dD = texelFetch(uDepth, clamp(p + ivec2( 0, 3), ivec2(0), ivec2(int(width) - 1, int(height) - 1)), 0).r;
+        float interiorMask = (min(min(dL, dR), min(dU, dD)) > 1e-6) ? 1.0 : 0.0;
+        float contactAO = clamp(ctx.a, 0.0, 1.0) * smoothstep(0.32, 0.72, ndotv) * interiorMask;
+        float fresnel = pow(1.0 - ndotv, 4.0) * smoothstep(0.06, 0.35, lum) * 0.65;
+        float ndoth = clamp(dot(nrm, H), 0.0, 1.0);
+        float specCue = pow(ndoth, 36.0) * (1.0 - rough) * smoothstep(0.18, 0.65, lum) * 0.85;
 
         uint fBase = pix * 16u;
 #ifdef GE_USE_COOP_MATRIX
@@ -167,13 +195,13 @@ void main()
         haloFeat[fBase + 5u]  = float16_t(nrm.y);
         haloFeat[fBase + 6u]  = float16_t(nrm.z);
         haloFeat[fBase + 7u]  = float16_t(rough);
-        haloFeat[fBase + 8u]  = float16_t(clamp(depth, 0.0, 1.0));
+        haloFeat[fBase + 8u]  = float16_t(contactAO);
         haloFeat[fBase + 9u]  = float16_t(skin);
-        haloFeat[fBase + 10u] = float16_t(clamp(chroma.r, 0.0, 4.0));
-        haloFeat[fBase + 11u] = float16_t(clamp(chroma.g, 0.0, 4.0));
-        haloFeat[fBase + 12u] = float16_t(clamp(chroma.b, 0.0, 4.0));
-        haloFeat[fBase + 13u] = float16_t(tuning.y);
-        haloFeat[fBase + 14u] = float16_t(tuning.z);
+        haloFeat[fBase + 10u] = float16_t(sssBleed.r);
+        haloFeat[fBase + 11u] = float16_t(sssBleed.g);
+        haloFeat[fBase + 12u] = float16_t(sssBleed.b);
+        haloFeat[fBase + 13u] = float16_t(fresnel);
+        haloFeat[fBase + 14u] = float16_t(specCue);
         haloFeat[fBase + 15u] = float16_t(1.0);
 #else
         haloFeat[fBase + 0u]  = clamp(logRgb.r, 0.0, 16.0);
@@ -184,17 +212,16 @@ void main()
         haloFeat[fBase + 5u]  = nrm.y;
         haloFeat[fBase + 6u]  = nrm.z;
         haloFeat[fBase + 7u]  = rough;
-        haloFeat[fBase + 8u]  = clamp(depth, 0.0, 1.0);
+        haloFeat[fBase + 8u]  = contactAO;
         haloFeat[fBase + 9u]  = skin;
-        haloFeat[fBase + 10u] = clamp(chroma.r, 0.0, 4.0);
-        haloFeat[fBase + 11u] = clamp(chroma.g, 0.0, 4.0);
-        haloFeat[fBase + 12u] = clamp(chroma.b, 0.0, 4.0);
-        haloFeat[fBase + 13u] = tuning.y;
-        haloFeat[fBase + 14u] = tuning.z;
+        haloFeat[fBase + 10u] = sssBleed.r;
+        haloFeat[fBase + 11u] = sssBleed.g;
+        haloFeat[fBase + 12u] = sssBleed.b;
+        haloFeat[fBase + 13u] = fresnel;
+        haloFeat[fBase + 14u] = specCue;
         haloFeat[fBase + 15u] = 1.0;
 #endif
     }
-
     barrier();
 
     // 2. Fused Layer 1 Conv3x3 (16->16) + SiLU + Layer 2 Conv1x1 (16->7) in registers.

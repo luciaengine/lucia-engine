@@ -91,15 +91,34 @@ def train(pairs_dir: Path, out_path: Path, epochs: int, lr: float) -> None:
         x_log = np.log2(1.0 + x_lin)
         y_log = np.log2(1.0 + y_lin)
         lum = 0.2126 * x_log[..., 0:1] + 0.7152 * x_log[..., 1:2] + 0.0722 * x_log[..., 2:3]
-        chroma = x_log / np.maximum(lum + 0.05, 0.05)
         h, w, _ = x_log.shape
+        # Approximate quarter-res wide context blur for sssBleed when G-buffer context is absent.
+        x_t = torch.from_numpy(x_log.transpose(2, 0, 1)).unsqueeze(0)
+        q = torch.nn.functional.avg_pool2d(x_t, kernel_size=4, stride=4, ceil_mode=True)
+        q = torch.nn.functional.avg_pool2d(q, kernel_size=5, stride=1, padding=2)
+        wide = torch.nn.functional.interpolate(q, size=(h, w), mode="bilinear", align_corners=False)
+        wide_np = wide.squeeze(0).numpy().transpose(1, 2, 0)
+        sss_bleed = np.clip(wide_np - x_log, 0.0, 2.0)
+
+        # Skin indicator matching neural_look.comp
+        tm = x_lin / (1.0 + x_lin)
+        s = np.maximum(tm.sum(axis=-1, keepdims=True), 1e-4)
+        n = tm / s
+        def smoothstep(e0, e1, v):
+            t = np.clip((v - e0) / (e1 - e0), 0.0, 1.0)
+            return t * t * (3.0 - 2.0 * t)
+        skin = (smoothstep(0.35, 0.44, n[..., 0]) * (1.0 - smoothstep(0.56, 0.68, n[..., 0])) *
+                smoothstep(0.24, 0.30, n[..., 1]) * (1.0 - smoothstep(0.37, 0.44, n[..., 1])) *
+                (1.0 - smoothstep(0.26, 0.34, n[..., 2])))
+
         feat = np.zeros((h, w, 16), dtype=np.float32)
         feat[..., 0:3] = x_log
         feat[..., 3:4] = lum
         feat[..., 6] = 1.0  # default normal Z
         feat[..., 7] = 0.5  # default roughness
-        feat[..., 10:13] = np.clip(chroma, 0.0, 4.0)
-        feat[..., 13:16] = 1.0
+        feat[..., 9] = skin
+        feat[..., 10:13] = sss_bleed
+        feat[..., 15] = 1.0
         samples.append((
             torch.from_numpy(feat.transpose(2, 0, 1)).unsqueeze(0),
             torch.from_numpy(x_log.transpose(2, 0, 1)).unsqueeze(0),
