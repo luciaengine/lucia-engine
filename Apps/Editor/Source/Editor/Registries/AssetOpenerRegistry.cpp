@@ -51,6 +51,41 @@ bool AssetOpenerRegistry::Open(const std::filesystem::path& path) const
     return false;
 }
 
+bool AssetOpenerRegistry::CanOpen(const std::filesystem::path& path) const
+{
+    if (path.empty())
+        return false;
+    const std::string extension = LowerCaseExtension(path);
+    for (const Entry& entry : m_Openers)
+    {
+        if (entry.Descriptor.HandlesExtension(extension))
+            return true;
+    }
+    return false;
+}
+
+bool AssetOpenerRegistry::HasOpener(std::string_view openerId) const
+{
+    if (openerId.empty())
+        return false;
+    return std::any_of(m_Openers.begin(), m_Openers.end(), [openerId](const Entry& entry)
+                       { return entry.Descriptor.OpenerId == openerId; });
+}
+
+bool AssetOpenerRegistry::OpenWith(std::string_view openerId, const std::filesystem::path& path) const
+{
+    if (openerId.empty() || path.empty())
+        return false;
+    const auto it = std::find_if(m_Openers.begin(), m_Openers.end(), [openerId](const Entry& entry)
+                                 { return entry.Descriptor.OpenerId == openerId; });
+    if (it == m_Openers.end())
+        return false;
+    const std::string extension = LowerCaseExtension(path);
+    if (!it->Descriptor.HandlesExtension(extension))
+        return false;
+    return it->Descriptor.Open(path);
+}
+
 std::size_t AssetOpenerRegistry::PurgeModuleRegistrations(std::string_view moduleId, std::uint64_t generation)
 {
     if (moduleId.empty())

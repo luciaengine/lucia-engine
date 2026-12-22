@@ -11,11 +11,15 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "DebugServer/DebugServerReply.h"
+#include "Editor/Registries/AssetOpenerRegistry.h"
+#include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "EditorChangeNotifications.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
+#include "Logger/Logger.h"
 #include "PluginAPI/EnginePlugin.h"
 #include "Types/PathUtils.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -111,36 +115,7 @@ void AddMorph(const InspectorContext& context, uint32 index, const std::string& 
     InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, initial);
 }
 
-void InspectMorphs(const InspectorContext& context)
-{
-    if (!context.World || !context.Parent)
-        return;
-    if (context.Entities.size() > 1)
-    {
-        auto hint = std::make_unique<Label>();
-        hint->SetText("Select one mesh to edit its shape keys.");
-        context.Parent->AddChild(std::move(hint));
-        return;
-    }
-    const auto* weights = context.World->GetComponent<Weights>(context.Entity);
-    const auto* renderer = context.World->GetComponent<Components::MeshRenderer>(context.Entity);
-    if (!weights || !renderer)
-        return;
-    auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(renderer->modelAssetGuid.ToGuid());
-    auto* model = dynamic_cast<ModelAsset*>(asset.get());
-    const Mesh* mesh = model && renderer->meshId < model->GetMeshCount() ? &model->GetMesh(renderer->meshId) : nullptr;
-    const bool hair = mesh && HairChannels::Matches(mesh->MorphTargets);
-    const auto count = hair ? uint32(HairChannels::Left) : Weights::kMaxWeights;
-    for (uint32 i = 0; i < std::min(weights->weightCount, count); ++i)
-    {
-        std::string name = mesh && i < mesh->MorphTargets.size() ? mesh->MorphTargets[i].Name : "";
-        if (name.empty())
-            name = "Target " + std::to_string(i + 1);
-        const float initial = mesh && i < mesh->MorphTargetDefaultWeights.size() ? mesh->MorphTargetDefaultWeights[i] : 0.f;
-        AddMorph(context, i, name, weights->weights[i], initial, mesh ? mesh->Name : name,
-                 hair && i == HairChannels::Wind ? -1.f : 0.f);
-    }
-}
+void InspectMorphs(const InspectorContext& context);
 
 class HumanoidEditorPlugin final : public Editor::IEditorPlugin
 {
@@ -156,7 +131,47 @@ public:
         InspectorRegistry::Get().RegisterComponentInspector<Weights>(InspectMorphs);
     }
 
-    void SetPanel(UIElement::WeakRef<HumanoidPanel> panel) { m_Panel = std::move(panel); }
+    void SetPanel(UIElement::WeakRef<HumanoidPanel> panel)
+    {
+        m_Panel = std::move(panel);
+        if (!m_PendingOpenPath.empty())
+        {
+            if (auto* current = m_Panel.Get())
+            {
+                const std::filesystem::path pending = std::move(m_PendingOpenPath);
+                m_PendingOpenPath.clear();
+                const bool isProject = LowerCaseExtension(pending) == ".humanoid";
+                const std::string err = current->OpenFile(pending, isProject);
+                if (!err.empty())
+                    Logger::Log::Warning("Humanoid: could not open '{}': {}", PathToUtf8(pending), err);
+            }
+        }
+    }
+
+    bool OpenInPanel(const std::filesystem::path& path)
+    {
+        if (path.empty())
+            return false;
+        const std::string ext = LowerCaseExtension(path);
+        if (ext != ".humanoid" && ext != ".glb")
+            return false;
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(path, error) || error)
+            return false;
+        Editor::EditorPanelRegistry::Get().OpenPanel("Humanoid");
+        if (auto* panel = m_Panel.Get())
+        {
+            const std::string err = panel->OpenFile(path, ext == ".humanoid");
+            if (!err.empty())
+            {
+                Logger::Log::Warning("Humanoid: could not open '{}': {}", PathToUtf8(path), err);
+                return false;
+            }
+            return true;
+        }
+        m_PendingOpenPath = path;
+        return true;
+    }
 
     bool TryInvokeCommand(std::string_view method, const nlohmann::json& parameters,
                           nlohmann::json& result) override
@@ -205,9 +220,53 @@ public:
 
 private:
     UIElement::WeakRef<HumanoidPanel> m_Panel;
+    std::filesystem::path m_PendingOpenPath;
 };
 
 HumanoidEditorPlugin s_Plugin;
+
+void InspectMorphs(const InspectorContext& context)
+{
+    if (!context.World || !context.Parent)
+        return;
+    if (context.Entities.size() > 1)
+    {
+        auto hint = std::make_unique<Label>();
+        hint->SetText("Select one mesh to edit its shape keys.");
+        context.Parent->AddChild(std::move(hint));
+        return;
+    }
+    const auto* weights = context.World->GetComponent<Weights>(context.Entity);
+    const auto* renderer = context.World->GetComponent<Components::MeshRenderer>(context.Entity);
+    if (!weights || !renderer)
+        return;
+    auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(renderer->modelAssetGuid.ToGuid());
+    auto* model = dynamic_cast<ModelAsset*>(asset.get());
+    const Mesh* mesh = model && renderer->meshId < model->GetMeshCount() ? &model->GetMesh(renderer->meshId) : nullptr;
+    const bool hair = mesh && HairChannels::Matches(mesh->MorphTargets);
+    const auto count = hair ? uint32(HairChannels::Left) : Weights::kMaxWeights;
+    for (uint32 i = 0; i < std::min(weights->weightCount, count); ++i)
+    {
+        std::string name = mesh && i < mesh->MorphTargets.size() ? mesh->MorphTargets[i].Name : "";
+        if (name.empty())
+            name = "Target " + std::to_string(i + 1);
+        const float initial = mesh && i < mesh->MorphTargetDefaultWeights.size() ? mesh->MorphTargetDefaultWeights[i] : 0.f;
+        AddMorph(context, i, name, weights->weights[i], initial, mesh ? mesh->Name : name,
+                 hair && i == HairChannels::Wind ? -1.f : 0.f);
+    }
+    if (model)
+    {
+        const std::filesystem::path modelPath = model->GetPath();
+        const std::string ext = LowerCaseExtension(modelPath);
+        if (ext == ".glb" || ext == ".humanoid")
+        {
+            InspectorUI::AddActionButton(
+                context.Parent, "humanoid-open-row", "Open in Humanoid",
+                [modelPath] { (void)s_Plugin.OpenInPanel(modelPath); },
+                "Open this character model in the Humanoid panel.");
+        }
+    }
+}
 
 struct Registrar
 {
@@ -228,6 +287,24 @@ struct Registrar
             return created;
         };
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::AssetOpenerRegistry::Get().Register(
+            {"humanoid.project",
+             [](std::string_view ext) { return ext == ".humanoid"; },
+             [](const std::filesystem::path& path) { return s_Plugin.OpenInPanel(path); }});
+        Editor::AssetOpenerRegistry::Get().Register(
+            {"humanoid.glb",
+             [](std::string_view ext) { return ext == ".glb"; },
+             [](const std::filesystem::path& path) { return s_Plugin.OpenInPanel(path); }});
+        Editor::EditorMenuRegistry::Get().RegisterAssetFileMenuItem(
+            {"Open in Humanoid",
+             10,
+             {},
+             [](const std::filesystem::path& file)
+             {
+                 const std::string ext = LowerCaseExtension(file);
+                 return ext == ".humanoid" || ext == ".glb";
+             },
+             [](const std::filesystem::path& file) { (void)s_Plugin.OpenInPanel(file); }});
         Editor::EditorPluginRegistry::Get().RegisterPlugin(s_Plugin);
     }
 };

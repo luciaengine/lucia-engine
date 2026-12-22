@@ -13,6 +13,7 @@
 #include "Assets/MeshUVUnwrap.h"
 #include "AssetCore/AssetEvents.h"
 #include "Core/Engine.h"
+#include "Editor/Registries/AssetOpenerRegistry.h"
 #include "Editor/Settings/FbxImportSettings.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/MeshLODThresholds.h"
@@ -1234,6 +1235,15 @@ void BuildRigTab(UIElement* root,
                   { EditModelRig(*model, assetPath, undo, requestInspectorRefresh, openAsset); },
                   [assetPath, undo, requestInspectorRefresh]
                   { UseAutomaticModelRig(assetPath, undo, requestInspectorRefresh); }));
+
+    if (LowerCaseExtension(assetPath) == ".glb" &&
+        Editor::AssetOpenerRegistry::Get().HasOpener("humanoid.glb"))
+    {
+        AddButton(
+            root, "Open in Humanoid",
+            [assetPath] { (void)Editor::AssetOpenerRegistry::Get().OpenWith("humanoid.glb", assetPath); },
+            "Open this rigged GLB in the Humanoid character editor.");
+    }
 }
 
 // The impostor stage of the model: one baked card for all its parts, far away.

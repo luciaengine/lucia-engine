@@ -34,6 +34,7 @@
 #include <type_traits>
 
 #include "Editor/EditorTreeTitleIconVars.h"
+#include "Editor/Registries/AssetOpenerRegistry.h"
 #include "Editor/Hierarchy/HierarchyEntity/HierarchyEntityIcon.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
@@ -3238,6 +3239,20 @@ void InspectorPanel::ShowSelectedAssets(const std::vector<std::filesystem::path>
     {
         BuildSimpleTopHeader(selectedPath.filename().string(), ClassifyAssetHeaderKind(selectedPath));
         ApplyAssetIconToHeader(m_HeaderIconHost, selectedPath);
+        if (Editor::AssetOpenerRegistry::Get().CanOpen(selectedPath))
+        {
+            InspectorUI::AddTextBlock(m_ContentRoot, selectedPath.filename().string(), "inspector-text");
+            InspectorUI::AddActionButton(
+                m_ContentRoot, "inspector-asset-open-row", "Open",
+                [openAsset = m_OpenAsset, selectedPath] {
+                    if (openAsset)
+                        openAsset(selectedPath);
+                    else
+                        (void)Editor::AssetOpenerRegistry::Get().Open(selectedPath);
+                },
+                "Open this file in its editor.");
+            return;
+        }
         auto label = std::make_unique<Label>();
         label->AddClass("inspector-text");
         label->SetText("Not a registered asset:\n" + selectedPath.string());
