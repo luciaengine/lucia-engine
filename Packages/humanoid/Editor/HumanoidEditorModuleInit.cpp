@@ -10,16 +10,19 @@
 #include "ECS/World.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "DebugServer/DebugServerReply.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "EditorChangeNotifications.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "PluginAPI/EnginePlugin.h"
+#include "Types/PathUtils.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 
 namespace GameEngine::Humanoid
@@ -152,6 +155,56 @@ public:
     {
         InspectorRegistry::Get().RegisterComponentInspector<Weights>(InspectMorphs);
     }
+
+    void SetPanel(UIElement::WeakRef<HumanoidPanel> panel) { m_Panel = std::move(panel); }
+
+    bool TryInvokeCommand(std::string_view method, const nlohmann::json& parameters,
+                          nlohmann::json& result) override
+    {
+        if (method != "humanoid_open_glb")
+            return false;
+        auto* panel = m_Panel.Get();
+        if (!panel)
+        {
+            result = Editor::RefuseRequest("Open the Humanoid panel first.");
+            return true;
+        }
+        const std::string requested = parameters.is_object() ? parameters.value("path", std::string()) : std::string();
+        if (requested.empty())
+        {
+            result = Editor::RefuseRequest("Provide path: a GLB file inside Assets/.");
+            return true;
+        }
+        const std::filesystem::path assetRoot = EngineCore::GetInstance().GetResolvedAssetRoot();
+        std::error_code error;
+        const std::filesystem::path canonicalRoot = std::filesystem::weakly_canonical(assetRoot, error);
+        std::filesystem::path input = PathFromUtf8(requested);
+        if (!input.is_absolute() && requested.starts_with("Assets/"))
+            input = input.lexically_relative("Assets");
+        const std::filesystem::path resolved =
+            input.is_absolute() ? std::filesystem::weakly_canonical(input, error)
+                                : std::filesystem::weakly_canonical(canonicalRoot / input, error);
+        if (error || RelativePathUnderRoot(resolved, canonicalRoot).empty())
+        {
+            result = Editor::RefuseRequest("path must resolve to a file inside the project's Assets folder.");
+            return true;
+        }
+        const bool isProject = LowerCaseExtension(resolved) == ".humanoid";
+        const std::string err = panel->OpenFile(resolved, isProject);
+        if (!err.empty())
+        {
+            result = Editor::RefuseRequest(err);
+            return true;
+        }
+        result = {{"opened", true},
+                  {"path", PathToUtf8(RelativePathUnderRoot(resolved, canonicalRoot))},
+                  {"skins", panel->GetSkinCount()},
+                  {"animations", panel->GetAnimationNames()}};
+        return true;
+    }
+
+private:
+    UIElement::WeakRef<HumanoidPanel> m_Panel;
 };
 
 HumanoidEditorPlugin s_Plugin;
@@ -169,7 +222,11 @@ struct Registrar
         panel.LayoutAssetPath = HumanoidPanel::kLayout;
         panel.StyleAssetPath = HumanoidPanel::kStyle;
         panel.ShowOnTopToolbarByDefault = true;
-        panel.Factory = [] { return std::make_unique<HumanoidPanel>(); };
+        panel.Factory = [] {
+            auto created = std::make_unique<HumanoidPanel>();
+            s_Plugin.SetPanel(UIElement::MakeWeakRef(created.get()));
+            return created;
+        };
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
         Editor::EditorPluginRegistry::Get().RegisterPlugin(s_Plugin);
     }

@@ -588,6 +588,7 @@ set(EDITOR_SOURCES
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
+	Source/Panels/LucAiCanvas/Generation/CanvasModelGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
 	Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
@@ -1251,6 +1252,7 @@ set(EDITOR_SDK_SOURCES
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
 	Source/Editor/Registries/EditorAssistantBridge.cpp
+	Source/Editor/Registries/EditorModelGeneratorRegistry.cpp
 	# The debug-server reply format: package debug methods refuse with it too.
 	Source/DebugServer/DebugServerReply.cpp
 	Source/Editor/Registries/EditorPluginRegistry.cpp

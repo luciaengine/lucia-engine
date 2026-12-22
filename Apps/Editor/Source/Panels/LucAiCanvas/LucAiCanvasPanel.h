@@ -184,6 +184,7 @@ private:
     JobSystem::TaskHandle m_Job;
     std::shared_ptr<std::atomic<bool>> m_Cancel;
     PendingVideo m_PendingVideo;
+    PendingModelGeneration m_PendingModel;
     std::vector<GenerationTask> m_Tasks;
     FlatMap<std::string, TaskStatus> m_TaskStatus;
     FlatMap<std::string, std::filesystem::path> m_RunImages;

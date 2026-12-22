@@ -611,12 +611,23 @@ void HumanoidPanel::Open(bool project)
                                            project ? "*.humanoid" : "*.glb");
     if (path.empty())
         return;
+    (void)OpenFile(path, project);
+}
+
+std::string HumanoidPanel::OpenFile(const std::filesystem::path& path, bool project)
+{
     std::string bytes, error;
     if (!ReadFileTextShared(path, bytes))
-        return Status("Could not read the file.");
+    {
+        Status("Could not read the file.");
+        return "Could not read the file.";
+    }
     CharacterDocument doc;
     if (!doc.Open(bytes, error))
-        return Status(error);
+    {
+        Status(error);
+        return error;
+    }
     CharacterPreview references;
     FabricInspection outfit;
     float exposure = 1, yaw = 0, pitch = 0, zoom = 1;
@@ -631,7 +642,10 @@ void HumanoidPanel::Open(bool project)
             auto& extras = doc.Model.at("asset").at("extras");
             const auto& data = extras.at("luciaProject");
             if (data.at("version") != 1)
-                return Status("Unsupported project version.");
+            {
+                Status("Unsupported project version.");
+                return "Unsupported project version.";
+            }
             data.at("visible").get_to(outfit.Visible);
             data.at("clips").get_to(clips);
             hair = data.at("hair").get<bool>();
@@ -645,12 +659,16 @@ void HumanoidPanel::Open(bool project)
             for (int i = 0; i < 2; ++i)
                 gaze[i] = std::clamp(data.at("gaze").at(i).get<float>(), -1.f, 1.f);
             if (data.contains("drawings") && !references.LoadDrawings(data["drawings"]))
-                return Status("Invalid drawing set. Current character kept.");
+            {
+                Status("Invalid drawing set. Current character kept.");
+                return "Invalid drawing set. Current character kept.";
+            }
             extras.erase("luciaProject");
         }
         catch (const Json::exception&)
         {
-            return Status("Incomplete project. Current character kept.");
+            Status("Incomplete project. Current character kept.");
+            return "Incomplete project. Current character kept.";
         }
     }
     m_Document = std::move(doc);
@@ -683,6 +701,24 @@ void HumanoidPanel::Open(bool project)
     m_View.Pitch = pitch;
     m_View.Zoom = zoom;
     Refresh();
+    return {};
+}
+
+size_t HumanoidPanel::GetSkinCount() const
+{
+    const auto it = m_Document.Model.find("skins");
+    return (it != m_Document.Model.end() && it->is_array()) ? it->size() : 0;
+}
+
+std::vector<std::string> HumanoidPanel::GetAnimationNames() const
+{
+    std::vector<std::string> names;
+    const auto it = m_Document.Model.find("animations");
+    if (it == m_Document.Model.end() || !it->is_array())
+        return names;
+    for (size_t i = 0; i < it->size(); ++i)
+        names.push_back((*it)[i].value("name", "Unnamed clip " + std::to_string(i + 1)));
+    return names;
 }
 
 void HumanoidPanel::Save(bool create)

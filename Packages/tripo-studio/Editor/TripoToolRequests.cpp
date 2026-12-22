@@ -1,11 +1,14 @@
 #include "TripoToolRequests.h"
 
 #include "Connection/TripoConnection.h"
+#include "Import/TripoImageUpload.h"
 #include "Import/TripoModelImport.h"
 
 #include "DebugServer/DebugServerReply.h"
+#include "Types/PathUtils.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include <nlohmann/json.hpp>
 
@@ -134,5 +137,32 @@ nlohmann::json TripoToolRequests::ImportModel(TripoConnection& connection, const
     if (!imported.Error.empty())
         return Editor::RefuseRequest(imported.Error);
     return {{"path", imported.Path}, {"format", imported.Format}};
+}
+
+nlohmann::json TripoToolRequests::UploadImage(TripoConnection& connection, const nlohmann::json& params,
+                                              const std::filesystem::path& assetRoot)
+{
+    if (assetRoot.empty())
+        return Editor::RefuseRequest("Open a project before uploading an image to Tripo Studio.");
+    const std::string relative = params.is_object() ? params.value("path", std::string()) : std::string();
+    if (relative.empty())
+        return Editor::RefuseRequest("Give path: a PNG, JPEG, or WebP file inside Assets/.");
+    std::error_code error;
+    const std::filesystem::path canonicalRoot = std::filesystem::weakly_canonical(assetRoot, error);
+    const std::filesystem::path requested = PathFromUtf8(relative);
+    const std::filesystem::path full =
+        requested.is_absolute() ? std::filesystem::weakly_canonical(requested, error)
+                                : std::filesystem::weakly_canonical(canonicalRoot / requested, error);
+    if (error || RelativePathUnderRoot(full, canonicalRoot).empty())
+        return Editor::RefuseRequest("path must point to an image inside the project's Assets folder.");
+
+    const nlohmann::json listed = ListTools(connection);
+    if (Editor::IsRefusal(listed))
+        return listed;
+    std::atomic<bool> cancel{false};
+    const ImageUploadResult uploaded = TripoImageUpload::Run(connection, full, listed["tools"], cancel);
+    if (!uploaded.Error.empty())
+        return Editor::RefuseRequest(uploaded.Error);
+    return {{"key", uploaded.ReferenceKey}, {"value", uploaded.ReferenceValue}};
 }
 } // namespace GameEngine::TripoStudio

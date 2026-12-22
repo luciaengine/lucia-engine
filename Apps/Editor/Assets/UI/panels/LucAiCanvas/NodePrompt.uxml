@@ -1,1 +1,3 @@
-<TextArea class="lucai-node-prompt" />
+<ScrollView class="lucai-node-prompt-scroll">
+  <TextArea id="PromptField" class="lucai-node-prompt" />
+</ScrollView>

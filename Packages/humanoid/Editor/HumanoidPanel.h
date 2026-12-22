@@ -33,6 +33,10 @@ public:
     void UpdateSceneTools(float delta) override;
     void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
     void SetOpenColorPickerWindow(OpenColorPickerWindowFn open) override { m_OpenPicker = std::move(open); }
+    /// Loads a GLB or .humanoid project file directly; returns empty on success or an error message.
+    std::string OpenFile(const std::filesystem::path& path, bool project = false);
+    size_t GetSkinCount() const;
+    std::vector<std::string> GetAnimationNames() const;
 
 private:
     void BindTools();

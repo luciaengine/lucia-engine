@@ -61,6 +61,15 @@ HttpClient::HttpResponse HttpClient::PostJsonStream(const std::string&,
     return Unsupported("PostJsonStream");
 }
 
+HttpClient::HttpResponse HttpClient::PutBytes(const std::string&,
+                                              const std::unordered_map<std::string, std::string>&,
+                                              const std::string&,
+                                              std::string_view,
+                                              const PostOptions&)
+{
+    return Unsupported("PutBytes");
+}
+
 HttpClient::HttpResponse HttpClient::Get(const std::string&,
                                          const std::unordered_map<std::string, std::string>&,
                                          const GetOptions&)
@@ -333,6 +342,41 @@ HttpClient::HttpResponse HttpClient::PostJsonStream(
         return response;
     }
     return PerformJsonPost(url, headers, jsonBody, options, &onChunk);
+}
+
+HttpClient::HttpResponse HttpClient::PutBytes(
+    const std::string& url,
+    const std::unordered_map<std::string, std::string>& headers,
+    const std::string& contentType,
+    std::string_view body,
+    const PostOptions& options)
+{
+    if (options.Timeout.count() <= 0)
+    {
+        HttpResponse response;
+        response.error = "PostOptions::Timeout must be positive; leave it at its default or set a duration";
+        return response;
+    }
+    if (IsCancelled(options.Cancellation))
+        return Cancelled();
+
+    const std::string bodyCopy(body);
+    constexpr std::string_view kSizeLimitAdvice =
+        "; raise PostOptions::MaxResponseBytes if the endpoint legitimately returns more";
+    HttpResponse response = Perform("PUT", url, headers, &bodyCopy,
+                                    contentType.empty() ? nullptr : contentType.c_str(),
+                                    options.MaxResponseBytes, kSizeLimitAdvice);
+    if (IsCancelled(options.Cancellation))
+        return Cancelled();
+    if (response.body.size() > options.MaxResponseBytes)
+    {
+        response.success = false;
+        response.overflowed = true;
+        response.body.clear();
+        response.error = "Response exceeded the size limit (" + std::to_string(options.MaxResponseBytes) +
+                         " bytes)" + std::string(kSizeLimitAdvice);
+    }
+    return response;
 }
 
 HttpClient::HttpResponse HttpClient::PostForm(

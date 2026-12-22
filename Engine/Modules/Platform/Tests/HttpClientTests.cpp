@@ -435,5 +435,53 @@ TEST(HttpClientTests, PostFormWithACredentialReturnsARedirectInsteadOfFollowingI
     EXPECT_EQ(server.RequestCount(), 1);
 }
 
+TEST(HttpClientTests, PutBytesSendsBinaryBodyContentTypeAndCustomHeaders)
+{
+    const std::string binaryPayload("\x89PNG\r\n\x1a\n\x00\x01\x02", 11);
+    std::string received;
+    LoopbackServer server([&](LoopbackServer& self, SocketHandle client) {
+        received = self.LastRequest();
+        LoopbackServer::Send(client, OkHead(2) + "{}");
+    });
+
+    const HttpClient::HttpResponse response = HttpClient::PutBytes(
+        server.Url("/upload"), {{"X-Upload-Token", "tok-123"}}, "image/png", binaryPayload, {});
+
+    EXPECT_TRUE(response.success) << response.error;
+    EXPECT_EQ(response.statusCode, 200);
+    EXPECT_TRUE(received.starts_with("PUT /upload HTTP/1.1\r\n")) << received;
+    const std::string lowerHead = ToLowerAscii(received.substr(0, received.find("\r\n\r\n")));
+    EXPECT_NE(lowerHead.find("content-type: image/png"), std::string::npos) << lowerHead;
+    EXPECT_NE(lowerHead.find("x-upload-token: tok-123"), std::string::npos) << lowerHead;
+    const size_t bodyStart = received.find("\r\n\r\n");
+    ASSERT_NE(bodyStart, std::string::npos);
+    EXPECT_EQ(received.substr(bodyStart + 4), binaryPayload);
+}
+
+TEST(HttpClientTests, PutBytesReturnsRedirectAndValidatesHeadersAndCancellation)
+{
+    LoopbackServer server([](LoopbackServer& self, SocketHandle client) {
+        LoopbackServer::Send(client, RedirectTo(self.Url("/elsewhere")));
+    });
+
+    const HttpClient::HttpResponse badHeader =
+        HttpClient::PutBytes(server.Url(), {{"X-Test", "bad\r\nX-Injected: 1"}}, "image/png", "abc", {});
+    EXPECT_FALSE(badHeader.success);
+    EXPECT_EQ(server.RequestCount(), 0);
+
+    std::atomic<bool> cancelled{true};
+    const HttpClient::HttpResponse stopped =
+        HttpClient::PutBytes(server.Url(), {}, "image/png", "abc", {.Cancellation = &cancelled});
+    EXPECT_TRUE(stopped.cancelled);
+    EXPECT_FALSE(stopped.success);
+    EXPECT_EQ(server.RequestCount(), 0);
+
+    const HttpClient::HttpResponse redirected =
+        HttpClient::PutBytes(server.Url(), {{"X-Custom", "secret"}}, "image/png", "abc", {});
+    EXPECT_EQ(redirected.statusCode, 302) << redirected.error;
+    EXPECT_FALSE(redirected.success);
+    EXPECT_EQ(server.RequestCount(), 1);
+}
+
 } // namespace
 } // namespace GameEngine

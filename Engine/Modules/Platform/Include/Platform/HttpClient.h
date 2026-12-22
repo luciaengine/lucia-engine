@@ -115,6 +115,16 @@ public:
                                        const PostOptions& options,
                                        const ChunkCallback& onChunk);
 
+    /// PUT request with a raw binary body (e.g. a signed object-storage upload grant).
+    /// Redirects are not followed: the 3xx response is returned as is, so custom headers
+    /// never travel to wherever a redirect points. Same URL, header, timeout, size-cap
+    /// and cancellation rules as PostJson.
+    static HttpResponse PutBytes(const std::string& url,
+                                 const std::unordered_map<std::string, std::string>& headers,
+                                 const std::string& contentType,
+                                 std::string_view body,
+                                 const PostOptions& options);
+
     struct GetOptions
     {
         /// Above 0, the transfer stops (success false) once the body passes
