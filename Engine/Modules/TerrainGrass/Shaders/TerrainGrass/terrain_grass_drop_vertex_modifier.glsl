@@ -47,8 +47,8 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
         return;
     }
 
-    const float kDropFadeStart = 3.0;
-    const float kDropMaxDist = 4.5;
+    const float kDropFadeStart = 2.2;
+    const float kDropMaxDist = 3.6;
     vec3 originWorld = GE_RenderOriginWorld();
     vec3 eyeRel = GE_CameraEyeRel();
     vec3 approxRoot = vec3(blade.WorldX, blade.RootY, blade.WorldZ) - originWorld;
@@ -148,7 +148,19 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
 
     float isPendant = (slot == 1) ? 1.0 : 0.0;
     bool atTip = (slot == 1) && (h0 > 0.52);
-    float tBead = (slot == 1) ? (atTip ? 0.985 : mix(0.45, 0.85, h0)) : mix(0.30, 0.86, h0);
+    float time = GrassDraw.AnimationTimeSeconds;
+    float creep = 0.0;
+    float tBead = 0.0;
+    if (slot == 1)
+    {
+        tBead = atTip ? 0.985 : mix(0.45, 0.85, h0);
+    }
+    else
+    {
+        float period0 = mix(5.5, 11.0, hash11(r * 47.3 + 2.1));
+        creep = fract(time / period0 + hash11(r * 29.7 + 1.1));
+        tBead = clamp(mix(0.30, 0.86, h0) - 0.16 * wetness * smoothstep(0.35, 1.0, creep), 0.12, 0.94);
+    }
     float sideFrac = (slot == 1) ? (atTip ? 0.0 : (h1 < 0.5 ? -1.0 : 1.0)) : ((h1 - 0.5) * 1.15);
 
     float halfWidth = GrassBladeHalfWidth(bladeWidth, bladeHeight, tp.GrassBladeTaperStart, tBead);
@@ -188,24 +200,68 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     vec3 worldCenter;
     vec3 worldOffset;
     vec3 beadNormal;
+    float outRadius = radius;
     if (slot == 1)
     {
-        // Hanging teardrop protruding off the blade edge or tip, aligned to world gravity.
-        float time = GrassDraw.AnimationTimeSeconds;
+        // Continuous upstream AllWeatherJS lifecycle (src/runoff.js + demo/woodland/sprig.js):
+        // hang & swell on edge/tip (stretch 1.27 -> 1.88), detach seamlessly without snap,
+        // free-fall under gravity g = 9.81 m/s^2 with wind drift & velocity stretch, reset at ground.
+        float period = mix(2.0, 4.6, hash11(r * 59.3 + 4.7)) / mix(0.65, 1.45, wetness);
+        float phase0 = hash11(r * 73.1 + 8.9);
+        float cycle = fract(time / period + phase0);
         float wobble = sin(time * 2.8 + r * 31.0) * 0.08 * bladeWind.Gate;
-        vec3 hangOut = atTip ? spineDir * 0.45 : acrossDir * (sideFrac * 0.45);
-        worldCenter = bvCenter.Position + (hangOut + vec3(wobble, -0.95, 0.0)) * radius;
-        float taper = mix(0.45, 1.0, smoothstep(1.0, -0.35, unitP.y));
-        vec3 shaped = vec3(unitP.x * taper, unitP.y * 1.38, unitP.z * taper);
-        worldOffset = shaped * radius;
-        beadNormal = normalize(vec3(unitP.x / max(taper, 0.2), unitP.y / 1.38, unitP.z / max(taper, 0.2)));
+        vec3 hangOut = atTip ? spineDir * 0.38 : acrossDir * (sideFrac * 0.38);
+
+        if (cycle < 0.72)
+        {
+            float hang01 = cycle / 0.72;
+            float grow = smoothstep(0.0, 0.12, hang01) * mix(0.40, 1.0, pow(hang01, 0.75));
+            float stretch = 1.27 + 0.61 * smoothstep(0.45, 1.0, hang01);
+            float rCur = radius * grow;
+            float eqR = rCur / pow(stretch, 1.0 / 3.0);
+            worldCenter = bvCenter.Position + hangOut * rCur + vec3(wobble * rCur, 0.14 * rCur - eqR * stretch, 0.0);
+            float taper = mix(0.42, 1.0, smoothstep(1.0, -0.35, unitP.y));
+            worldOffset = vec3(unitP.x * taper, unitP.y * stretch, unitP.z * taper) * eqR;
+            beadNormal = normalize(vec3(unitP.x / max(taper, 0.2), unitP.y / stretch, unitP.z / max(taper, 0.2)));
+            outRadius = rCur;
+        }
+        else
+        {
+            float tFall = (cycle - 0.72) * period;
+            float eqR0 = radius / pow(1.88, 1.0 / 3.0);
+            vec3 releasePos = bvCenter.Position + hangOut * radius + vec3(wobble * radius, 0.14 * radius - eqR0 * 1.88, 0.0);
+            vec2 windDrift = bladeWind.Lean * 0.75;
+            vec3 vel = vec3(windDrift.x, -0.18 - 9.81 * tFall, windDrift.y);
+            vec3 fallDisp = vec3(windDrift.x * tFall, -0.18 * tFall - 0.5 * 9.81 * tFall * tFall, windDrift.y * tFall);
+            worldCenter = releasePos + fallDisp;
+            if (worldCenter.y <= root.y + 0.015)
+            {
+                grassCollapseDrop(v);
+                return;
+            }
+            float tail = clamp(1.0 - tFall / 0.045, 0.0, 1.0);
+            float speed = length(vel);
+            float stretch = 1.0 + min(1.1, 0.08 * speed * speed) + 0.88 * tail;
+            float eqR = radius / pow(stretch, 1.0 / 3.0);
+            vec3 fallUp = normalize(-vel);
+            vec3 fRight = normalize(cross(abs(fallUp.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0), fallUp));
+            vec3 fFwd = cross(fallUp, fRight);
+            float neck = mix(1.0, mix(0.42, 1.0, smoothstep(1.0, -0.35, unitP.y)), tail);
+            vec3 localOff = vec3(unitP.x * neck, unitP.y * stretch, unitP.z * neck);
+            worldOffset = (fRight * localOff.x + fallUp * localOff.y + fFwd * localOff.z) * eqR;
+            vec3 localN = normalize(vec3(unitP.x / max(neck, 0.2), unitP.y / stretch, unitP.z / max(neck, 0.2)));
+            beadNormal = normalize(fRight * localN.x + fallUp * localN.y + fFwd * localN.z);
+            outRadius = radius;
+        }
     }
     else
     {
-        // Sessile 3D bead lifted 0.58 * radius off the blade face (matching AllWeatherJS sprig.js).
-        worldCenter = bvCenter.Position + faceN * (0.58 * radius);
-        worldOffset = (basisRight * unitP.x + spineDir * unitP.y + faceN * (unitP.z * 0.85)) * radius;
+        // Sessile 3D bead lifted 0.58 * radius off the blade face with slow gravity creep & swell.
+        float rCur = radius * mix(0.65, 1.0, smoothstep(0.0, 0.25, creep)) * (1.0 - smoothstep(0.92, 1.0, creep));
+        worldCenter = bvCenter.Position + faceN * (0.58 * rCur);
+        worldOffset = (basisRight * unitP.x + spineDir * unitP.y + faceN * (unitP.z * 0.85)) * rCur;
         beadNormal = normalize(basisRight * unitP.x + spineDir * unitP.y + faceN * (unitP.z / 0.85));
+        outRadius = rCur;
     }
 
     vec3 rootCol = grassDropColorFromArgb(tp.GrassRootColor);
@@ -217,5 +273,5 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     v.position = worldCenter + worldOffset + originWorld;
     v.normal = beadNormal;
     v.uv0 = vec2(unitP.x * 0.5 + 0.5, unitP.y * 0.5 + 0.5);
-    v.custom0 = vec4(max(leafCol, vec3(0.0)), radius);
+    v.custom0 = vec4(max(leafCol, vec3(0.0)), outRadius);
 }

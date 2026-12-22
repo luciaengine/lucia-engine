@@ -2366,30 +2366,34 @@ void TerrainGrassRenderFeature::CreateDropBeadMesh()
     m_DropIB = {};
     m_DropIndexCount = 0;
 
-    constexpr uint32 kSegX = 10u;
-    constexpr uint32 kSegY = 6u;
+    // Slot 0 (sessile face bead): 8x5 (54 verts, 240 indices).
+    // Slot 1 (macro hanging/falling teardrop): 12x7 (104 verts, 504 indices).
     constexpr uint32 kSlots = 2u;
+    constexpr uint32 kSegXPerSlot[kSlots] = {8u, 12u};
+    constexpr uint32 kSegYPerSlot[kSlots] = {5u, 7u};
     constexpr float kPi = 3.14159265358979323846f;
     constexpr float kTwoPi = 6.28318530717958647692f;
 
     std::vector<DropVertex> vertices;
     std::vector<uint32> indices;
-    vertices.reserve(kSlots * (kSegX + 1u) * (kSegY + 1u));
-    indices.reserve(kSlots * kSegX * kSegY * 6u);
+    vertices.reserve(158u);
+    indices.reserve(744u);
 
     for (uint32 slot = 0; slot < kSlots; ++slot)
     {
+        const uint32 segX = kSegXPerSlot[slot];
+        const uint32 segY = kSegYPerSlot[slot];
         const uint32 baseVertex = static_cast<uint32>(vertices.size());
         const float slotF = static_cast<float>(slot);
-        for (uint32 iy = 0; iy <= kSegY; ++iy)
+        for (uint32 iy = 0; iy <= segY; ++iy)
         {
-            const float v = static_cast<float>(iy) / static_cast<float>(kSegY);
+            const float v = static_cast<float>(iy) / static_cast<float>(segY);
             const float phi = v * kPi;
             const float sinPhi = std::sin(phi);
             const float cosPhi = std::cos(phi);
-            for (uint32 ix = 0; ix <= kSegX; ++ix)
+            for (uint32 ix = 0; ix <= segX; ++ix)
             {
-                const float u = static_cast<float>(ix) / static_cast<float>(kSegX);
+                const float u = static_cast<float>(ix) / static_cast<float>(segX);
                 const float theta = u * kTwoPi;
                 const float x = sinPhi * std::cos(theta);
                 const float y = cosPhi;
@@ -2397,10 +2401,10 @@ void TerrainGrassRenderFeature::CreateDropBeadMesh()
                 vertices.push_back(DropVertex{x, y, z, slotF});
             }
         }
-        const uint32 stride = kSegX + 1u;
-        for (uint32 iy = 0; iy < kSegY; ++iy)
+        const uint32 stride = segX + 1u;
+        for (uint32 iy = 0; iy < segY; ++iy)
         {
-            for (uint32 ix = 0; ix < kSegX; ++ix)
+            for (uint32 ix = 0; ix < segX; ++ix)
             {
                 const uint32 i00 = baseVertex + iy * stride + ix;
                 const uint32 i01 = i00 + 1u;

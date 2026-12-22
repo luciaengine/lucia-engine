@@ -340,6 +340,9 @@ TEST(GrassDropBeadSourceTest, DropShadersReuseBladeMathAndRefractiveBeadOptics)
 
     EXPECT_NE(vertSrc.find("GrassBuildBladeVertex("), std::string::npos);
     EXPECT_NE(vertSrc.find("GrassDraw.RainWetness"), std::string::npos);
+    EXPECT_NE(vertSrc.find("AnimationTimeSeconds"), std::string::npos);
+    EXPECT_NE(vertSrc.find("9.81"), std::string::npos);
+    EXPECT_NE(vertSrc.find("root.y"), std::string::npos);
     EXPECT_NE(surfSrc.find("#define GE_SURFACE_HAS_CUSTOM_WATER"), std::string::npos);
     EXPECT_NE(surfSrc.find("o.transmissionWeight"), std::string::npos);
     EXPECT_NE(surfSrc.find("o.specularIor"), std::string::npos);
