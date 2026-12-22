@@ -301,6 +301,7 @@ class WebGpuDevice : public IDevice
     size_t DebugGetBufferBytes() const override;
     size_t DebugGetTextureBytes() const override;
     void DebugEnumerateResources(const std::function<void(const DebugResourceInfo&)>& fn) const override;
+    bool DebugDescribeTexture(TextureHandle texture, DebugResourceInfo& out) const override;
     bool IsTextureHandleLive(TextureHandle texture) const override;
     bool IsPipelineAlive(PipelineHandle pipeline) const override;
     bool IsTextureFormatSupported(TextureFormat format, uint32_t usageFlags) const override;

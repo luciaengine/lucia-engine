@@ -3148,8 +3148,8 @@ class IDevice
     }
 
     // Debug: the list's row for one texture, with the same bytes and skip rule as the
-    // list. Returns false when the handle is not a live texture, or the backend does not
-    // implement it (only Metal does).
+    // list. Returns false when the handle is not a live counted texture, or the backend
+    // does not implement it (implemented on Metal, Vulkan, and WebGPU).
     virtual bool DebugDescribeTexture(TextureHandle texture, DebugResourceInfo& out) const
     {
         (void)texture;

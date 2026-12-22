@@ -12047,6 +12047,58 @@ void VulkanDevice::UnregisterVmaImageLocked(void* allocation)
 
 static TextureFormat FromVkFormat(VkFormat f); // defined below; used here for the VRAM list
 
+bool VulkanDevice::DescribeCountedTextureLocked(
+    TextureHandle handle,
+    const VulkanTexture& texture,
+    DebugResourceInfo& out) const
+{
+    if (texture.image == VK_NULL_HANDLE)
+        return false;
+
+    uint64_t bytes = 0;
+#ifdef RENDERING_HAS_VMA
+    if (texture.allocation == nullptr)
+        return false;
+    const auto it = m_VmaImageAllocs.find(texture.allocation);
+    if (it != m_VmaImageAllocs.end())
+    {
+        bytes = it->second.Bytes;
+    }
+    else if (m_VmaAllocator)
+    {
+        VmaAllocationInfo info{};
+        vmaGetAllocationInfo(AsVmaAllocator(m_VmaAllocator), texture.allocation, &info);
+        bytes = static_cast<uint64_t>(info.size);
+    }
+    else
+    {
+        return false;
+    }
+#else
+    return false;
+#endif
+
+    out.Type = DebugResourceInfo::Kind::Texture;
+    out.Texture = handle;
+    out.Name = texture.debugName.empty() ? "(unnamed texture)" : texture.debugName;
+    out.Bytes = bytes;
+    out.Width = texture.extent.width;
+    out.Height = texture.extent.height;
+    out.Format = FromVkFormat(texture.format);
+    out.MipLevels = texture.mipLevels;
+    out.ArrayLayers = texture.arrayLayers;
+    out.SampleCount = texture.sampleCount;
+    out.Usage = texture.usage;
+    return true;
+}
+
+bool VulkanDevice::DebugDescribeTexture(TextureHandle texture, DebugResourceInfo& out) const
+{
+    std::lock_guard<std::mutex> lock(m_ResourceTrackingMutex);
+    const VulkanTexture* vkTexture = GetVulkanTextureConst(texture);
+    return vkTexture != nullptr && DescribeCountedTextureLocked(texture, *vkTexture, out);
+}
+
 void VulkanDevice::DebugEnumerateResources(
     const std::function<void(const DebugResourceInfo&)>& fn) const
 {
@@ -12078,17 +12130,12 @@ void VulkanDevice::DebugEnumerateResources(
     }
     for (TextureHandle handle : m_LiveTextures)
     {
-        const VulkanTexture* texture = GetVulkanTexture(handle);
-        if (!texture || texture->image == VK_NULL_HANDLE)
+        const VulkanTexture* texture = GetVulkanTextureConst(handle);
+        if (!texture)
             continue;
         DebugResourceInfo info;
-        info.Type = DebugResourceInfo::Kind::Texture;
-        info.Name = texture->debugName.empty() ? "(unnamed texture)" : texture->debugName;
-        info.Bytes = allocBytes(texture->allocation, 0);
-        info.Width = texture->extent.width;
-        info.Height = texture->extent.height;
-        info.Format = FromVkFormat(texture->format);
-        fn(info);
+        if (DescribeCountedTextureLocked(handle, *texture, info))
+            fn(info);
     }
 }
 

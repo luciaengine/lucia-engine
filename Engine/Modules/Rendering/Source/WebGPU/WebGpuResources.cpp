@@ -929,6 +929,34 @@ size_t WebGpuDevice::DebugGetAllocatedBytes() const
     return DebugGetBufferBytes() + DebugGetTextureBytes();
 }
 
+static bool DescribeCountedWebGpuTexture(
+    TextureHandle handle,
+    const WebGpuTexture& t,
+    DebugResourceInfo& out)
+{
+    if (t.isSurfaceSlot || t.texture == nullptr)
+        return false;
+    out.Type = DebugResourceInfo::Kind::Texture;
+    out.Texture = handle;
+    out.Name = t.debugName.empty() ? "(unnamed texture)" : t.debugName;
+    out.Bytes = PackedTextureBytes(t);
+    out.Width = t.width;
+    out.Height = t.height;
+    out.Format = WebGpu::FromWgpuTextureFormat(t.format);
+    out.MipLevels = t.mipLevels;
+    out.ArrayLayers = t.arrayLayers;
+    out.SampleCount = t.sampleCount;
+    out.Usage = static_cast<TextureUsage>(t.usage);
+    return true;
+}
+
+bool WebGpuDevice::DebugDescribeTexture(TextureHandle texture, DebugResourceInfo& out) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    const WebGpuTexture* entry = m_Textures.Get(ToGeneric(texture));
+    return entry != nullptr && DescribeCountedWebGpuTexture(texture, *entry, out);
+}
+
 void WebGpuDevice::DebugEnumerateResources(
     const std::function<void(const DebugResourceInfo&)>& fn) const
 {
@@ -944,17 +972,10 @@ void WebGpuDevice::DebugEnumerateResources(
         info.Bytes = b.size;
         fn(info);
     });
-    m_Textures.ForEach([&](auto, const WebGpuTexture& t) {
-        if (t.isSurfaceSlot || t.texture == nullptr)
-            return;
+    m_Textures.ForEach([&](Handle handle, const WebGpuTexture& t) {
         DebugResourceInfo info;
-        info.Type = DebugResourceInfo::Kind::Texture;
-        info.Name = t.debugName.empty() ? "(unnamed texture)" : t.debugName;
-        info.Bytes = PackedTextureBytes(t);
-        info.Width = t.width;
-        info.Height = t.height;
-        info.Format = WebGpu::FromWgpuTextureFormat(t.format);
-        fn(info);
+        if (DescribeCountedWebGpuTexture(FromGeneric<TextureTag>(handle), t, info))
+            fn(info);
     });
 }
 

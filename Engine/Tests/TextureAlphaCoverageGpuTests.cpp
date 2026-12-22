@@ -2843,3 +2843,82 @@ TEST_F(ResidentTextureListOnMetal, TheListAndTheRemainderSumToTheDeviceTotal)
 
     m_Device->DestroyTexture(parked);
 }
+
+TEST_F(TextureCoverageGPU, VulkanDebugDescribeTextureMatchesTotalAndClearsOnDestroy)
+{
+    DeviceDesc devDesc{};
+    devDesc.preferredAPI = GraphicsAPI::Vulkan;
+    devDesc.enableSwapchain = false;
+    std::unique_ptr<IDevice> device = DeviceFactory::CreateDevice(devDesc);
+    if (!device || !device->Initialize(devDesc) || device->GetAPI() != GraphicsAPI::Vulkan)
+    {
+        if (device)
+            device->Shutdown();
+        GTEST_SKIP() << "No Vulkan device available";
+    }
+
+    TextureDesc desc{};
+    desc.width = 512;
+    desc.height = 512;
+    desc.mipLevels = 10;
+    desc.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    desc.debugName = "VulkanDescribeTextureTest";
+
+    const size_t before = device->DebugGetTextureBytes();
+    const TextureHandle texture = device->CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+
+    DebugResourceInfo row{};
+    ASSERT_TRUE(device->DebugDescribeTexture(texture, row));
+    EXPECT_EQ(row.Type, DebugResourceInfo::Kind::Texture);
+    EXPECT_EQ(row.Texture, texture);
+    EXPECT_EQ(row.Name, "VulkanDescribeTextureTest");
+    EXPECT_EQ(row.Width, 512u);
+    EXPECT_EQ(row.Height, 512u);
+    EXPECT_EQ(row.MipLevels, 10u);
+    EXPECT_EQ(row.ArrayLayers, 1u);
+    EXPECT_EQ(row.SampleCount, 1u);
+    EXPECT_EQ(row.Format, Rendering::TextureFormat::RGBA8_UNORM);
+    EXPECT_GT(row.Bytes, 0u);
+    EXPECT_EQ(device->DebugGetTextureBytes() - before, row.Bytes);
+
+    bool foundInEnum = false;
+    device->DebugEnumerateResources([&](const DebugResourceInfo& info) {
+        if (info.Type == DebugResourceInfo::Kind::Texture && info.Texture == texture)
+        {
+            foundInEnum = true;
+            EXPECT_EQ(info.Bytes, row.Bytes);
+            EXPECT_EQ(info.MipLevels, 10u);
+        }
+    });
+    EXPECT_TRUE(foundInEnum);
+
+    const IDevice::ResourcePoolStats baseline = device->GetResourcePoolStats();
+    device->DestroyTexture(texture);
+    // Drain Vulkan deferred texture retirement so the allocation is freed.
+    for (int i = 0; i < 16; ++i)
+    {
+        if (device->BeginFrame())
+        {
+            auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+            if (cl)
+            {
+                cl->Begin();
+                cl->End();
+                std::vector<CommandList*> lists{cl.get()};
+                device->ExecuteCommandLists(lists);
+            }
+            device->Present();
+        }
+        if (device->GetResourcePoolStats().deferredTextures <= baseline.deferredTextures)
+            break;
+    }
+    device->WaitForIdle();
+
+    DebugResourceInfo afterRow{};
+    EXPECT_FALSE(device->DebugDescribeTexture(texture, afterRow));
+    EXPECT_EQ(device->DebugGetTextureBytes(), before);
+
+    device->Shutdown();
+}
