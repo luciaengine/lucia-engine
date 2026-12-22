@@ -290,3 +290,12 @@ adaptive quality tier stepping, and structured animation update recovery from
 [RaySynapse](https://github.com/georgevibing/raysynapse/tree/d1572622bc64f60a27dc20725aca8b873c279552).
 Copyright (c) 2026 georgevibing and contributors.
 See the [MIT license and copyright notice](Licenses/RaySynapse.txt).
+
+## Raindrop FX
+
+Lucia Engine adapts the droplet physics simulation (collision coalescing, stick-slip
+meandering, velocity-driven stretching, trail-bead shedding, and wiped condensation mist)
+and metaball liquid-field blending from
+[SardineFish/raindrop-fx](https://github.com/SardineFish/raindrop-fx).
+Copyright (c) 2021 SardineFish.
+See the [MIT license and copyright notice](Licenses/RaindropFx.txt).

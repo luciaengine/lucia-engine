@@ -13,6 +13,8 @@ layout(set = 0, binding = 5) uniform samplerCube ge_irradianceCube;
 #include "Includes/env_data_ubo.glsl"
 #include "Includes/sky_light.glsl"
 #include "Includes/view_origin.glsl"
+#define GE_EXPOSURE_HISTORY_BINDING 7
+#include "Includes/exposure_history.glsl"
 struct RainLocalLight
 {
 #include "Includes/light_packed_fields.glsl"
@@ -32,12 +34,20 @@ float Phase(vec3 direction, vec3 toEye)
 
 void main()
 {
+    float isStreak = step(1.5, vShape.y);
+    float t = clamp(vCoord.y / max(vShape.y, 1.0), 0.0, 1.0) * isStreak;
     float along = vCoord.y - clamp(vCoord.y, 0.0, vShape.y);
     float r = length(vec2(vCoord.x, along));
-    float filterRadius = max(vShape.x, 0.65);
+    float filterRadius = max(vShape.x, 0.45) * mix(1.0, 0.72, t);
     float coverage = exp2(-2.5 * r * r / (filterRadius * filterRadius));
+    // Soft leading tip, tapered trailing tail, and Garg-Nayar drop oscillation shimmer.
+    float longFade = mix(1.0, smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.55, 1.0, t)), isStreak);
+    float shimmerPhase = fract(vPositionRel.x * 13.7 + vPositionRel.z * 7.3) * 6.2831853;
+    float shimmer = mix(1.0, 0.78 + 0.22 * sin(t * 15.0 + shimmerPhase), step(4.0, vShape.y));
+    float blurScale = 1.0 / (1.0 + vShape.y * 0.004);
     // Widen subpixel drops for filtering, conserving their integrated coverage.
-    float alpha = coverage * min(vShape.x / filterRadius, 1.0) * vShape.z;
+    float alpha = coverage * min(vShape.x / max(filterRadius, 0.45), 1.0) * vShape.z *
+                  longFade * shimmer * blurScale;
     if (alpha < 0.002)
         discard;
     vec2 uv = gl_FragCoord.xy / vec2(textureSize(uSceneColor, 0));
@@ -52,18 +62,18 @@ void main()
     if (alpha < 0.002)
         discard;
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
-    vec3 radiance = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.25;
+    vec3 radiance = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.45;
     // A droplet gathers light over a broad solid angle. The convolved sky cube
     // supplies that fill in scene HDR units, before the camera's exposure.
     vec3 skyDirection = normalize(vec3(toEye.x, max(toEye.y, 0.35), toEye.z));
     vec3 positionWS = vPositionRel + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
-    radiance += max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDirection, 0.0), vec3(0.0)) * 0.65;
+    radiance += max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDirection, 0.0), vec3(0.0)) * 1.4;
     if (RainLights.direction.w > 0.0)
         radiance += max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w *
-                    Phase(RainLights.direction.xyz, toEye) * 0.05;
+                    Phase(RainLights.direction.xyz, toEye) * 0.08;
     for (int i = 0; i < min(int(RainLights.secondaryCount.x), 3); ++i)
         radiance += max(RainLights.secondaryColors[i].rgb, vec3(0.0)) *
-                    Phase(RainLights.secondaryDirs[i].xyz, toEye) * 0.05;
+                    Phase(RainLights.secondaryDirs[i].xyz, toEye) * 0.08;
     // Small weather fields need only a bounded punctual-light walk. This makes
     // droplets passing the streetlamps pick up their actual colour and range.
     for (uint i = 0u; i < min(lightHeader.x, 32u); ++i)
@@ -80,8 +90,9 @@ void main()
             attenuation *= smoothstep(light.spotParams.x, light.areaParams.w,
                                        dot(normalize(fromLight), light.dirIntensity.xyz));
         radiance += max(light.colorAreaWidth.rgb * light.dirIntensity.w, vec3(0.0)) *
-                    attenuation * Phase(fromLight, toEye) * 0.05;
+                    attenuation * Phase(fromLight, toEye) * 0.08;
     }
+    radiance *= GE_PreExposure();
     // Most streaks only scatter light. Close drops retain a restrained lens cue.
     float lens = 1.0 - smoothstep(1.0, 3.0, vShape.w);
     if (lens > 0.0)
@@ -90,7 +101,7 @@ void main()
                     vec2(textureSize(uSceneColor, 0));
         vec3 refracted = textureLod(uSceneColor, clamp(uv + bend, vec2(0.0), vec2(1.0)), 0.0).rgb;
         vec3 background = textureLod(uSceneColor, uv, 0.0).rgb;
-        radiance += max(refracted - background, vec3(0.0)) * lens;
+        radiance += max(refracted - background, vec3(0.0)) * lens * 0.5;
     }
     // Additive, premultiplied coverage: dark droplets become transparent and
     // never paint a grey gradient over the pavement. Preserve destination alpha.

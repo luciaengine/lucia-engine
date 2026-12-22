@@ -12,6 +12,7 @@ struct RainSettingsEffect
     static constexpr bool KeepsOwnEnabledField = true;
     float32 LensRainIntensity = 0.0f;
     float32 WaterDropSize = 1.0f;
+    bool LensRainScaleWithCamera = true;
     float32 FallingRainSizeOffset = 0.0f;
     float32 WaterRippleSpeed = 1.0f;
 };

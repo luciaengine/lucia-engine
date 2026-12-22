@@ -17555,6 +17555,7 @@ TEST(SceneIO, RainSettingsRoundTripAndClamp)
     const auto* rain = loaded.GetComponent<Components::RainSettingsEffect>(e);
     ASSERT_NE(rain, nullptr);
     EXPECT_FLOAT_EQ(rain->WaterDropSize, 1.7f);
+    EXPECT_TRUE(rain->LensRainScaleWithCamera);
     EXPECT_FLOAT_EQ(rain->FallingRainSizeOffset, -0.3f);
     EXPECT_FLOAT_EQ(rain->WaterRippleSpeed, 2.5f);
     const auto* wind = loaded.GetComponent<Components::WindVolume>(e);
@@ -17564,6 +17565,7 @@ TEST(SceneIO, RainSettingsRoundTripAndClamp)
         "[scene name=\"Weather\" version=1]\n"
         "[entity id=\"rain\"]\n"
         "RainSettingsEffect.waterDropSize = -8\n"
+        "RainSettingsEffect.lensRainScaleWithCamera = false\n"
         "RainSettingsEffect.fallingRainSizeOffset = 8\n"
         "RainSettingsEffect.waterRippleSpeed = 8\n"
         "WindVolume.rainAmount = -8\n"));
@@ -17572,6 +17574,7 @@ TEST(SceneIO, RainSettingsRoundTripAndClamp)
     const auto* clamped = loaded.GetComponent<Components::RainSettingsEffect>(c);
     ASSERT_NE(clamped, nullptr);
     EXPECT_FLOAT_EQ(clamped->WaterDropSize, 0.25f);
+    EXPECT_FALSE(clamped->LensRainScaleWithCamera);
     EXPECT_FLOAT_EQ(clamped->FallingRainSizeOffset, 1.75f);
     EXPECT_FLOAT_EQ(clamped->WaterRippleSpeed, 4.0f);
     ASSERT_NE(loaded.GetComponent<Components::WindVolume>(c), nullptr);
