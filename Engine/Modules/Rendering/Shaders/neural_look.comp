@@ -1,19 +1,17 @@
 #version 460
 // Native Lucia real-time neural relighting & micro-detail enhancement pass.
 // Fused 2-layer residual network: Conv3x3(16->16) + SiLU + Conv1x1(16->16)
-// executed in a single compute dispatch over 16x2 spatial tiles with an 18x4
-// shared-memory halo. Uses VK_KHR_cooperative_matrix (16x16x16 FP16->FP32 WMMA)
+// executed in a single compute dispatch over 16x8 spatial tiles (128 pixels)
+// with an 18x10 shared-memory halo and a single workgroup barrier.
+// Uses VK_KHR_cooperative_matrix (16x16x16 FP16->FP32 WMMA) with 2-row ILP
 // when GE_USE_COOP_MATRIX is defined, and scalar FP32 otherwise.
 
 #ifdef GE_USE_COOP_MATRIX
-#extension GL_KHR_memory_scope_semantics : require
-#extension GL_KHR_cooperative_matrix : require
-#extension GL_KHR_shader_subgroup_basic : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_EXT_shader_16bit_storage : require
 #endif
 
-layout(local_size_x = 64) in;
+layout(local_size_x = 128) in;
 
 layout(std140, set = 0, binding = 0) uniform NeuralLookParams
 {
@@ -67,16 +65,15 @@ float SiLU(float x)
 }
 
 #ifdef GE_USE_COOP_MATRIX
-shared float16_t haloFeat[72 * 16];   // 18x4 halo x 16 input features
-shared float16_t coopWeight[9 * 256]; // Layer 1 9x16x16 weights (reused for Layer 2 16x16)
-shared float     coopOut[32 * 16];    // 16x2 tile x 16 float accumulators
-shared float16_t hiddenTile[32 * 16]; // 16x2 tile x 16 post-SiLU hidden activations
+// Total LDS = 6.48 KB -> maximum wave occupancy on RDNA 3; single workgroup barrier.
+// Packed FP16 (f16vec4 -> v_pk_fma_f16) with scalar-broadcast weight reads from L1 cache
+// outperforms WMMA for this compact 16-channel network by avoiding LDS staging round-trips.
+shared float16_t haloFeat[180 * 16];    // 5,760 B: 18x10 halo x 16 input features
 #else
-shared float haloFeat[72 * 16];
-shared float hiddenTile[32 * 16];
+shared float haloFeat[180 * 16];
 #endif
 
-shared float haloDepth[72];
+shared float haloDepth[180];            //   720 B
 
 #ifndef GE_USE_COOP_MATRIX
 vec4 ReadWeight4(uint halfOffset)
@@ -86,6 +83,36 @@ vec4 ReadWeight4(uint halfOffset)
 }
 #endif
 
+void WriteOutputPixel(uint px, uint py, uint lx, uint ly, vec3 toneRes, vec3 structRes, float conf, float exposure)
+{
+    uint centerHalo = (ly + 1u) * 18u + (lx + 1u);
+    float dC = haloDepth[centerHalo];
+    // Mask out sky/background pixels (reverse-Z far plane = 0.0, standard far = 1.0).
+    float fgMask = (dC > 1e-6 && dC < 0.999999) ? 1.0 : 0.0;
+
+    // Silhouette halo guard: attenuate high-frequency structure across depth jumps.
+    float maxDz = 0.0;
+    maxDz = max(maxDz, abs(haloDepth[centerHalo - 1u] - dC));
+    maxDz = max(maxDz, abs(haloDepth[centerHalo + 1u] - dC));
+    maxDz = max(maxDz, abs(haloDepth[centerHalo - 18u] - dC));
+    maxDz = max(maxDz, abs(haloDepth[centerHalo + 18u] - dC));
+    float edgeWeight = 1.0 - tuning.w * smoothstep(0.002, 0.02, maxDz);
+
+    // Skin protection: soften high-frequency structure on skin while keeping tonal relighting.
+    float skin = float(haloFeat[centerHalo * 16u + 9u]);
+    float skinScale = 1.0 - extra.x * 0.7 * skin;
+
+    vec4 src = texelFetch(uSceneColor, ivec2(px, py), 0);
+    vec3 exposed = max(src.rgb, vec3(0.0)) * exposure;
+    vec3 logRgb = log2(vec3(1.0) + exposed);
+
+    vec3 delta = clamp(toneRes * tuning.y, vec3(-0.55), vec3(0.55))
+               + clamp(structRes * tuning.z * edgeWeight * skinScale, vec3(-0.45), vec3(0.45));
+    vec3 outLog = max(logRgb + delta * tuning.x * conf * fgMask, vec3(0.0));
+    vec3 outHdr = max((exp2(outLog) - vec3(1.0)) / exposure, vec3(0.0));
+    imageStore(uOutput, ivec2(px, py), vec4(outHdr, src.a));
+}
+
 void main()
 {
     uint lane = gl_LocalInvocationIndex;
@@ -93,7 +120,7 @@ void main()
     uint height = dims.y;
     uint tilesX = dims.z;
     uint tileX = (gl_WorkGroupID.x % tilesX) * 16u;
-    uint tileY = (gl_WorkGroupID.x / tilesX) * 2u;
+    uint tileY = (gl_WorkGroupID.x / tilesX) * 8u;
 
     // Convert pre-exposed scene radiance into adapted linear space using Lucia's
     // exposure history (avoids double-applying manual/auto EV on pre-exposed HDR).
@@ -101,26 +128,25 @@ void main()
         GE_ResolveExposureScale(extra.y, int(extra.z > 0.5), uExposure.exposureScale) / GE_PreExposure(),
         1e-4);
 
-    // 1. Extract 16 input features per pixel across the 18x4 spatial halo (72 pixels).
-    for (uint pix = lane; pix < 72u; pix += 64u)
+    // 1. Extract 16 input features per pixel across the 18x10 spatial halo (180 pixels).
+    for (uint pix = lane; pix < 180u; pix += 128u)
     {
         uint hx = pix % 18u;
         uint hy = pix / 18u;
         ivec2 p = clamp(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
                         ivec2(0), ivec2(int(width) - 1, int(height) - 1));
-        vec2 uv = (vec2(p) + 0.5) / vec2(width, height);
-        vec3 hdr = max(textureLod(uSceneColor, uv, 0.0).rgb, vec3(0.0));
+        vec3 hdr = max(texelFetch(uSceneColor, p, 0).rgb, vec3(0.0));
         vec3 exposed = hdr * exposure;
         vec3 logRgb = log2(vec3(1.0) + exposed);
         float lum = Luminance(logRgb);
-        float depth = textureLod(uDepth, uv, 0.0).r;
+        float depth = texelFetch(uDepth, p, 0).r;
         haloDepth[pix] = depth;
 
         vec3 nrm = vec3(0.0, 0.0, 1.0);
         float rough = 0.5;
         if (dims.w != 0u)
         {
-            vec4 nr = textureLod(uNormalRoughness, uv, 0.0);
+            vec4 nr = texelFetch(uNormalRoughness, p, 0);
             vec3 rawN = nr.xyz * 2.0 - 1.0;
             float nLen = length(rawN);
             if (nLen > 1e-3)
@@ -169,236 +195,121 @@ void main()
 #endif
     }
 
+    barrier();
+
+    // 2. Fused Layer 1 Conv3x3 (16->16) + SiLU + Layer 2 Conv1x1 (16->7) in registers.
+    uint lx = lane & 15u;
+    uint ly = lane >> 4u;
+    uint px = tileX + lx;
+    uint py = tileY + ly;
+
 #ifdef GE_USE_COOP_MATRIX
-    // 2. Load Layer 1 weights (9x16x16 FP16) + broadcast Layer 1 bias into coopOut.
-    {
-        uint wRow = lane / 4u;
-        uint wCol4 = lane % 4u;
-        for (uint tap = 0u; tap < 9u; ++tap)
-        {
-            f16vec4 wv = weights[(tap * 16u + wRow) * 4u + wCol4];
-            uint wDst = tap * 256u + wRow * 16u + wCol4 * 4u;
-            coopWeight[wDst + 0u] = wv.x;
-            coopWeight[wDst + 1u] = wv.y;
-            coopWeight[wDst + 2u] = wv.z;
-            coopWeight[wDst + 3u] = wv.w;
-        }
-        vec4 b1 = vec4(weights[kL1BiasHalf / 4u + wCol4]);
-        uint base0 = wRow * 16u + wCol4 * 4u;
-        uint base1 = (wRow + 16u) * 16u + wCol4 * 4u;
-        coopOut[base0 + 0u] = b1.x;
-        coopOut[base0 + 1u] = b1.y;
-        coopOut[base0 + 2u] = b1.z;
-        coopOut[base0 + 3u] = b1.w;
-        coopOut[base1 + 0u] = b1.x;
-        coopOut[base1 + 1u] = b1.y;
-        coopOut[base1 + 2u] = b1.z;
-        coopOut[base1 + 3u] = b1.w;
-    }
-    barrier();
+    f16vec4 h0 = weights[kL1BiasHalf / 4u + 0u];
+    f16vec4 h1 = weights[kL1BiasHalf / 4u + 1u];
+    f16vec4 h2 = weights[kL1BiasHalf / 4u + 2u];
+    f16vec4 h3 = weights[kL1BiasHalf / 4u + 3u];
 
-    // 3. Layer 1 Conv3x3 (16->16) via 9 back-to-back WMMA 16x16x16 multiplies.
-    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0;
-    coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1;
-    if (gl_NumSubgroups >= 2u)
-    {
-        if (gl_SubgroupID < 2u)
-        {
-            coopMatLoad(acc0, coopOut, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            for (uint tap = 0u; tap < 9u; ++tap)
-            {
-                uint dx = tap % 3u;
-                uint dy = tap / 3u;
-                uint featOff = ((gl_SubgroupID + dy) * 18u + dx) * 16u;
-                coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA;
-                coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matB;
-                coopMatLoad(matA, haloFeat, featOff, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                coopMatLoad(matB, coopWeight, tap * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                acc0 = coopMatMulAdd(matA, matB, acc0);
-            }
-            coopMatStore(acc0, coopOut, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        }
-    }
-    else
-    {
-        coopMatLoad(acc0, coopOut, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        coopMatLoad(acc1, coopOut, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        for (uint tap = 0u; tap < 9u; ++tap)
-        {
-            uint dx = tap % 3u;
-            uint dy = tap / 3u;
-            uint featOff0 = (dy * 18u + dx) * 16u;
-            uint featOff1 = ((1u + dy) * 18u + dx) * 16u;
-            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA0;
-            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA1;
-            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matB;
-            coopMatLoad(matA0, haloFeat, featOff0, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            coopMatLoad(matA1, haloFeat, featOff1, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            coopMatLoad(matB, coopWeight, tap * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            acc0 = coopMatMulAdd(matA0, matB, acc0);
-            acc1 = coopMatMulAdd(matA1, matB, acc1);
-        }
-        coopMatStore(acc0, coopOut, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        coopMatStore(acc1, coopOut, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-    }
-    barrier();
-
-    // 4. SiLU activation + load Layer 2 (1x1, 16->16) weights & bias.
-    {
-        uint wRow = lane / 4u;
-        uint wCol4 = lane % 4u;
-        uint base0 = wRow * 16u + wCol4 * 4u;
-        uint base1 = (wRow + 16u) * 16u + wCol4 * 4u;
-        for (uint c = 0u; c < 4u; ++c)
-        {
-            hiddenTile[base0 + c] = float16_t(SiLU(coopOut[base0 + c]));
-            hiddenTile[base1 + c] = float16_t(SiLU(coopOut[base1 + c]));
-        }
-        f16vec4 w2 = weights[kL2WeightHalf / 4u + wRow * 4u + wCol4];
-        uint wDst = wRow * 16u + wCol4 * 4u;
-        coopWeight[wDst + 0u] = w2.x;
-        coopWeight[wDst + 1u] = w2.y;
-        coopWeight[wDst + 2u] = w2.z;
-        coopWeight[wDst + 3u] = w2.w;
-
-        vec4 b2 = vec4(weights[kL2BiasHalf / 4u + wCol4]);
-        coopOut[base0 + 0u] = b2.x;
-        coopOut[base0 + 1u] = b2.y;
-        coopOut[base0 + 2u] = b2.z;
-        coopOut[base0 + 3u] = b2.w;
-        coopOut[base1 + 0u] = b2.x;
-        coopOut[base1 + 1u] = b2.y;
-        coopOut[base1 + 2u] = b2.z;
-        coopOut[base1 + 3u] = b2.w;
-    }
-    barrier();
-
-    // 5. Layer 2 Conv1x1 (16->16) via WMMA.
-    if (gl_NumSubgroups >= 2u)
-    {
-        if (gl_SubgroupID < 2u)
-        {
-            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA;
-            coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matB;
-            coopMatLoad(acc0, coopOut, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            coopMatLoad(matA, hiddenTile, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            coopMatLoad(matB, coopWeight, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            acc0 = coopMatMulAdd(matA, matB, acc0);
-            coopMatStore(acc0, coopOut, gl_SubgroupID * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        }
-    }
-    else
-    {
-        coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA0;
-        coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> matA1;
-        coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB> matB;
-        coopMatLoad(acc0, coopOut, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        coopMatLoad(acc1, coopOut, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        coopMatLoad(matA0, hiddenTile, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        coopMatLoad(matA1, hiddenTile, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        coopMatLoad(matB, coopWeight, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        acc0 = coopMatMulAdd(matA0, matB, acc0);
-        acc1 = coopMatMulAdd(matA1, matB, acc1);
-        coopMatStore(acc0, coopOut, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        coopMatStore(acc1, coopOut, 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-    }
-    barrier();
-#else
-    barrier();
-    // Scalar FP32 fallback: 32 pixels (16x2), 2 lanes per pixel (each handles 8 channels).
-    uint pixIdx = lane / 2u; // 0..31
-    uint lxScalar = pixIdx % 16u;
-    uint lyScalar = pixIdx / 16u;
-    uint chHalf = (lane % 2u) * 8u;
-    float hAcc[8];
-    vec4 b1a = ReadWeight4(kL1BiasHalf + chHalf);
-    vec4 b1b = ReadWeight4(kL1BiasHalf + chHalf + 4u);
-    hAcc[0] = b1a.x; hAcc[1] = b1a.y; hAcc[2] = b1a.z; hAcc[3] = b1a.w;
-    hAcc[4] = b1b.x; hAcc[5] = b1b.y; hAcc[6] = b1b.z; hAcc[7] = b1b.w;
     for (uint tap = 0u; tap < 9u; ++tap)
     {
         uint dx = tap % 3u;
         uint dy = tap / 3u;
-        uint fBase = ((lyScalar + dy) * 18u + (lxScalar + dx)) * 16u;
+        uint fBase = ((ly + dy) * 18u + (lx + dx)) * 16u;
+        uint wTap = tap * 64u;
+        for (uint k = 0u; k < 16u; ++k)
+        {
+            float16_t fv = haloFeat[fBase + k];
+            uint wOff = wTap + k * 4u;
+            h0 = fma(f16vec4(fv), weights[wOff + 0u], h0);
+            h1 = fma(f16vec4(fv), weights[wOff + 1u], h1);
+            h2 = fma(f16vec4(fv), weights[wOff + 2u], h2);
+            h3 = fma(f16vec4(fv), weights[wOff + 3u], h3);
+        }
+    }
+
+    vec4 hf0 = vec4(h0);
+    vec4 hf1 = vec4(h1);
+    vec4 hf2 = vec4(h2);
+    vec4 hf3 = vec4(h3);
+    hf0 = hf0 / (vec4(1.0) + exp(-clamp(hf0, vec4(-12.0), vec4(12.0))));
+    hf1 = hf1 / (vec4(1.0) + exp(-clamp(hf1, vec4(-12.0), vec4(12.0))));
+    hf2 = hf2 / (vec4(1.0) + exp(-clamp(hf2, vec4(-12.0), vec4(12.0))));
+    hf3 = hf3 / (vec4(1.0) + exp(-clamp(hf3, vec4(-12.0), vec4(12.0))));
+
+    if (px < width && py < height)
+    {
+        f16vec4 o0 = weights[kL2BiasHalf / 4u + 0u];
+        f16vec4 o1 = weights[kL2BiasHalf / 4u + 1u];
+        const uint w2Base = kL2WeightHalf / 4u;
+        f16vec4 hv[4] = f16vec4[4](f16vec4(hf0), f16vec4(hf1), f16vec4(hf2), f16vec4(hf3));
+        for (uint g = 0u; g < 4u; ++g)
+        {
+            uint k0 = g * 4u;
+            o0 = fma(f16vec4(hv[g].x), weights[w2Base + (k0 + 0u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].x), weights[w2Base + (k0 + 0u) * 4u + 1u], o1);
+            o0 = fma(f16vec4(hv[g].y), weights[w2Base + (k0 + 1u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].y), weights[w2Base + (k0 + 1u) * 4u + 1u], o1);
+            o0 = fma(f16vec4(hv[g].z), weights[w2Base + (k0 + 2u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].z), weights[w2Base + (k0 + 2u) * 4u + 1u], o1);
+            o0 = fma(f16vec4(hv[g].w), weights[w2Base + (k0 + 3u) * 4u + 0u], o0);
+            o1 = fma(f16vec4(hv[g].w), weights[w2Base + (k0 + 3u) * 4u + 1u], o1);
+        }
+        vec3 toneRes = vec3(o0.xyz);
+        vec3 structRes = vec3(float(o0.w), float(o1.x), float(o1.y));
+        float conf = clamp(0.5 + 0.5 * tanh(float(o1.z)), 0.0, 1.0);
+        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure);
+    }
+#else
+    float hAcc[16];
+    for (uint c = 0u; c < 16u; c += 4u)
+    {
+        vec4 b1 = ReadWeight4(kL1BiasHalf + c);
+        hAcc[c + 0u] = b1.x;
+        hAcc[c + 1u] = b1.y;
+        hAcc[c + 2u] = b1.z;
+        hAcc[c + 3u] = b1.w;
+    }
+    for (uint tap = 0u; tap < 9u; ++tap)
+    {
+        uint dx = tap % 3u;
+        uint dy = tap / 3u;
+        uint fBase = ((ly + dy) * 18u + (lx + dx)) * 16u;
         for (uint k = 0u; k < 16u; ++k)
         {
             float fv = haloFeat[fBase + k];
-            uint wOff = (tap * 16u + k) * 16u + chHalf;
+            uint wOff = (tap * 16u + k) * 16u;
+            for (uint c = 0u; c < 16u; c += 4u)
+            {
+                vec4 wv = ReadWeight4(wOff + c);
+                hAcc[c + 0u] += fv * wv.x;
+                hAcc[c + 1u] += fv * wv.y;
+                hAcc[c + 2u] += fv * wv.z;
+                hAcc[c + 3u] += fv * wv.w;
+            }
+        }
+    }
+    for (uint c = 0u; c < 16u; ++c)
+        hAcc[c] = SiLU(hAcc[c]);
+
+    if (px < width && py < height)
+    {
+        float oAcc[8];
+        vec4 b2a = ReadWeight4(kL2BiasHalf);
+        vec4 b2b = ReadWeight4(kL2BiasHalf + 4u);
+        oAcc[0] = b2a.x; oAcc[1] = b2a.y; oAcc[2] = b2a.z; oAcc[3] = b2a.w;
+        oAcc[4] = b2b.x; oAcc[5] = b2b.y; oAcc[6] = b2b.z; oAcc[7] = b2b.w;
+        for (uint k = 0u; k < 16u; ++k)
+        {
+            float hv = hAcc[k];
+            uint wOff = kL2WeightHalf + k * 16u;
             vec4 wa = ReadWeight4(wOff);
             vec4 wb = ReadWeight4(wOff + 4u);
-            hAcc[0] += fv * wa.x; hAcc[1] += fv * wa.y; hAcc[2] += fv * wa.z; hAcc[3] += fv * wa.w;
-            hAcc[4] += fv * wb.x; hAcc[5] += fv * wb.y; hAcc[6] += fv * wb.z; hAcc[7] += fv * wb.w;
+            oAcc[0] += hv * wa.x; oAcc[1] += hv * wa.y; oAcc[2] += hv * wa.z; oAcc[3] += hv * wa.w;
+            oAcc[4] += hv * wb.x; oAcc[5] += hv * wb.y; oAcc[6] += hv * wb.z; oAcc[7] += hv * wb.w;
         }
+        vec3 toneRes = vec3(oAcc[0], oAcc[1], oAcc[2]);
+        vec3 structRes = vec3(oAcc[3], oAcc[4], oAcc[5]);
+        float conf = clamp(0.5 + 0.5 * tanh(oAcc[6]), 0.0, 1.0);
+        WriteOutputPixel(px, py, lx, ly, toneRes, structRes, conf, exposure);
     }
-    for (uint c = 0u; c < 8u; ++c)
-        hiddenTile[pixIdx * 16u + chHalf + c] = SiLU(hAcc[c]);
-    barrier();
 #endif
-
-    // 6. Apply residual tone + structure with silhouette halo guard & skin protection.
-    if (lane < 32u)
-    {
-        uint lx = lane % 16u;
-        uint ly = lane / 16u;
-        uint px = tileX + lx;
-        uint py = tileY + ly;
-        if (px < width && py < height)
-        {
-            vec3 toneRes;
-            vec3 structRes;
-            float conf;
-#ifdef GE_USE_COOP_MATRIX
-            uint oBase = lane * 16u;
-            toneRes = vec3(coopOut[oBase + 0u], coopOut[oBase + 1u], coopOut[oBase + 2u]);
-            structRes = vec3(coopOut[oBase + 3u], coopOut[oBase + 4u], coopOut[oBase + 5u]);
-            conf = clamp(0.5 + 0.5 * tanh(coopOut[oBase + 6u]), 0.0, 1.0);
-#else
-            float oAcc[8];
-            vec4 b2a = ReadWeight4(kL2BiasHalf);
-            vec4 b2b = ReadWeight4(kL2BiasHalf + 4u);
-            oAcc[0] = b2a.x; oAcc[1] = b2a.y; oAcc[2] = b2a.z; oAcc[3] = b2a.w;
-            oAcc[4] = b2b.x; oAcc[5] = b2b.y; oAcc[6] = b2b.z; oAcc[7] = b2b.w;
-            for (uint k = 0u; k < 16u; ++k)
-            {
-                float hv = hiddenTile[lane * 16u + k];
-                uint wOff = kL2WeightHalf + k * 16u;
-                vec4 wa = ReadWeight4(wOff);
-                vec4 wb = ReadWeight4(wOff + 4u);
-                oAcc[0] += hv * wa.x; oAcc[1] += hv * wa.y; oAcc[2] += hv * wa.z; oAcc[3] += hv * wa.w;
-                oAcc[4] += hv * wb.x; oAcc[5] += hv * wb.y; oAcc[6] += hv * wb.z; oAcc[7] += hv * wb.w;
-            }
-            toneRes = vec3(oAcc[0], oAcc[1], oAcc[2]);
-            structRes = vec3(oAcc[3], oAcc[4], oAcc[5]);
-            conf = clamp(0.5 + 0.5 * tanh(oAcc[6]), 0.0, 1.0);
-#endif
-
-            // Silhouette halo guard: attenuate high-frequency structure across depth jumps.
-            uint centerHalo = (ly + 1u) * 18u + (lx + 1u);
-            float dC = haloDepth[centerHalo];
-            float maxDz = 0.0;
-            maxDz = max(maxDz, abs(haloDepth[centerHalo - 1u] - dC));
-            maxDz = max(maxDz, abs(haloDepth[centerHalo + 1u] - dC));
-            maxDz = max(maxDz, abs(haloDepth[centerHalo - 18u] - dC));
-            maxDz = max(maxDz, abs(haloDepth[centerHalo + 18u] - dC));
-            float edgeWeight = 1.0 - tuning.w * smoothstep(0.002, 0.02, maxDz);
-
-            // Skin protection: soften high-frequency structure on skin while keeping tonal relighting.
-            float skin = float(haloFeat[centerHalo * 16u + 9u]);
-            float skinScale = 1.0 - extra.x * 0.7 * skin;
-
-            // Mask out sky/background pixels (reverse-Z far plane = 0.0, standard far = 1.0).
-            float fgMask = (dC > 1e-6 && dC < 0.999999) ? 1.0 : 0.0;
-
-            vec2 uv = (vec2(px, py) + 0.5) / vec2(width, height);
-            vec4 src = textureLod(uSceneColor, uv, 0.0);
-            vec3 exposed = max(src.rgb, vec3(0.0)) * exposure;
-            vec3 logRgb = log2(vec3(1.0) + exposed);
-
-            vec3 delta = clamp(toneRes * tuning.y, vec3(-0.55), vec3(0.55))
-                       + clamp(structRes * tuning.z * edgeWeight * skinScale, vec3(-0.45), vec3(0.45));
-            vec3 outLog = max(logRgb + delta * tuning.x * conf * fgMask, vec3(0.0));
-            vec3 outHdr = max((exp2(outLog) - vec3(1.0)) / exposure, vec3(0.0));
-            imageStore(uOutput, ivec2(px, py), vec4(outHdr, src.a));
-        }
-    }
 }

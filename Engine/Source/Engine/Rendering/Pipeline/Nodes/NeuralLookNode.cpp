@@ -107,12 +107,16 @@ std::vector<uint16_t> BuildDefaultWeights()
         }
         setL1(tap, 3u, 9u, kGauss[tap]);            // hidden 9: local mean luminance
     }
-    // Center-tap surface cues: sky-facing normal bounce, grazing rim, shadow lift, chroma
+    // Center-tap surface cues: sky-facing normal bounce, grazing rim, smoothness, normal-curvature crevice AO, skin
     setL1(4u, 5u, 10u, 0.65f);  // +N.y sky fill
     setL1(4u, 5u, 11u, -0.55f); // -N.y ground bounce
     setL1(4u, 7u, 12u, -0.6f);  // smoothness (1 - roughness)
     w[kL1BiasOffset + 12u] = 0.6f;
-    setL1(4u, 3u, 13u, 1.0f);   // center luminance
+    // Hidden 13: 3x3 world-normal concavity cue (crevice/contact-shadow darkening around eyes/nose/lips/ears)
+    setL1(3u, 4u, 13u,  0.45f); // +N.x left
+    setL1(5u, 4u, 13u, -0.45f); // -N.x right
+    setL1(1u, 5u, 13u,  0.45f); // +N.y top
+    setL1(7u, 5u, 13u, -0.45f); // -N.y bottom
     setL1(4u, 9u, 14u, 1.0f);   // skin cue
     setL1(4u, 15u, 15u, 1.0f);  // constant bias carrier
 
@@ -142,6 +146,10 @@ std::vector<uint16_t> BuildDefaultWeights()
     w[kL2BiasOffset + 0u] = -0.015f;
     w[kL2BiasOffset + 1u] = -0.015f;
     w[kL2BiasOffset + 2u] = -0.015f;
+    // Normal-curvature crevice micro-occlusion (subtle contact-shadow depth in concave folds)
+    setL2(13u, 0u, -0.07f);
+    setL2(13u, 1u, -0.075f);
+    setL2(13u, 2u, -0.08f);
     // Luminance-neutral warm subsurface richness on skin tones
     setL2(14u, 0u, 0.055f);
     setL2(14u, 1u, 0.005f);
@@ -290,7 +298,7 @@ void NeuralLookNode::LoadResources(IDevice* device)
     BufferDesc bufDesc{};
     bufDesc.size = kWeightBytes;
     bufDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
-    bufDesc.memoryUsage = BufferMemoryUsage::Upload;
+    bufDesc.memoryUsage = BufferMemoryUsage::UploadDeviceLocalPreferred;
     bufDesc.debugName = "NeuralLook.Weights";
     m_WeightsBuffer = device->CreateBuffer(bufDesc);
     if (!m_WeightsBuffer.IsValid())
@@ -354,7 +362,7 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
     }
 
     const uint32_t tilesX = (width + 15u) / 16u;
-    const uint32_t tilesY = (height + 1u) / 2u;
+    const uint32_t tilesY = (height + 7u) / 8u;
     const uint32_t groups = tilesX * tilesY;
 
     auto upload = d.Frame.AllocUpload<NeuralLookParamsUBO>();
