@@ -133,31 +133,68 @@ class CharacterPreview
     using Json = nlohmann::json;
     std::unique_ptr<ModelAsset> m_Model;
     std::vector<size_t> m_MeshIds;
+    struct MaterialMaps
+    {
+        size_t BaseColor = SIZE_MAX;
+        size_t Normal = SIZE_MAX;
+        size_t MetallicRoughness = SIZE_MAX;
+        size_t Occlusion = SIZE_MAX;
+        size_t Emissive = SIZE_MAX;
+        float NormalScale = 1.f;
+        float OcclusionStrength = 1.f;
+        float MetallicFactor = 1.f;
+        float RoughnessFactor = 1.f;
+        glm::vec3 EmissiveFactor{0.f};
+    };
+
     std::vector<Image::Image8> m_BaseColors;
-    std::vector<size_t> m_ColorIndices;
+    std::vector<MaterialMaps> m_MaterialMaps;
+
+    static glm::vec4 SampleImage(const Image::Image8& img, glm::vec2 uv)
+    {
+        const auto pos = glm::fract(uv) * glm::vec2(img.Width, img.Height) - .5f;
+        const auto base = glm::floor(pos);
+        const auto weight = pos - base;
+        const size_t x = base.x < 0 ? img.Width - 1 : size_t(base.x);
+        const size_t y = base.y < 0 ? img.Height - 1 : size_t(base.y);
+        const size_t nextX = (x + 1) % img.Width;
+        const size_t nextY = (y + 1) % img.Height;
+        auto texel = [&](size_t col, size_t row) {
+            return glm::vec4(glm::make_vec4(img.Pixels.data() + (row * img.Width + col) * 4));
+        };
+        return glm::mix(glm::mix(texel(x, y), texel(nextX, y), weight.x),
+                        glm::mix(texel(x, nextY), texel(nextX, nextY), weight.x), weight.y);
+    }
 
     struct Surface
     {
         const Image::Image8* Image = nullptr;
+        const Image::Image8* NormalMap = nullptr;
+        const Image::Image8* MetallicRoughnessMap = nullptr;
+        const Image::Image8* OcclusionMap = nullptr;
+        const Image::Image8* EmissiveMap = nullptr;
+        float NormalScale = 1.f;
+        float OcclusionStrength = 1.f;
+        float MetallicFactor = 1.f;
+        float RoughnessFactor = 1.f;
+        glm::vec3 EmissiveFactor{0.f};
         float Cutoff = 0.f;
         glm::vec2 UV[3]{};
+        glm::vec3 Normal[3]{};
+        glm::vec3 Tangent{};
+        glm::vec3 Bitangent{};
+        bool HasTangentFrame = false;
         glm::vec3 Tongue{};
+
+        bool HasPbrMaps() const
+        {
+            return NormalMap || MetallicRoughnessMap || OcclusionMap || EmissiveMap;
+        }
 
         // Repeat across UV seams and filter the mask with the color.
         glm::vec4 Sample(glm::vec2 uv) const
         {
-            const auto pos = glm::fract(uv) * glm::vec2(Image->Width, Image->Height) - .5f;
-            const auto base = glm::floor(pos);
-            const auto weight = pos - base;
-            const size_t x = base.x < 0 ? Image->Width - 1 : size_t(base.x);
-            const size_t y = base.y < 0 ? Image->Height - 1 : size_t(base.y);
-            const size_t nextX = (x + 1) % Image->Width;
-            const size_t nextY = (y + 1) % Image->Height;
-            auto texel = [&](size_t col, size_t row) {
-                return glm::vec4(glm::make_vec4(Image->Pixels.data() + (row * Image->Width + col) * 4));
-            };
-            return glm::mix(glm::mix(texel(x, y), texel(nextX, y), weight.x),
-                            glm::mix(texel(x, nextY), texel(nextX, nextY), weight.x), weight.y);
+            return SampleImage(*Image, uv);
         }
     };
     std::vector<float> m_Depth;
@@ -168,8 +205,54 @@ class CharacterPreview
     glm::vec3 m_Center{};
     float m_Span = 2.f;
 
+    static glm::vec3 LinearToSrgb(glm::vec3 c)
+    {
+        c = glm::max(c, glm::vec3(0.f));
+        return glm::vec3(
+            c.r <= .0031308f ? 12.92f * c.r : 1.055f * std::pow(c.r, 1.f / 2.4f) - .055f,
+            c.g <= .0031308f ? 12.92f * c.g : 1.055f * std::pow(c.g, 1.f / 2.4f) - .055f,
+            c.b <= .0031308f ? 12.92f * c.b : 1.055f * std::pow(c.b, 1.f / 2.4f) - .055f);
+    }
+
+    static glm::vec3 SrgbToLinear(glm::vec3 c)
+    {
+        c = glm::clamp(c, 0.f, 1.f);
+        return c * c;
+    }
+
+    static glm::vec3 EvalGgxLight(glm::vec3 N, glm::vec3 V, glm::vec3 L, glm::vec3 lightColor,
+                                  glm::vec3 albedo, float metallic, float roughness, glm::vec3 f0)
+    {
+        const float nDotL = std::max(glm::dot(N, L), 0.f);
+        if (nDotL <= 0.f)
+            return glm::vec3(0.f);
+        const float nDotV = std::max(glm::dot(N, V), 1e-4f);
+        const glm::vec3 H = glm::normalize(V + L);
+        const float nDotH = std::max(glm::dot(N, H), 0.f);
+        const float hDotV = std::max(glm::dot(H, V), 0.f);
+
+        const float a = roughness * roughness;
+        const float a2 = a * a;
+        const float denom = nDotH * nDotH * (a2 - 1.f) + 1.f;
+        const float D = a2 / std::max(3.14159265f * denom * denom, 1e-6f);
+
+        const float k = ((roughness + 1.f) * (roughness + 1.f)) * .125f;
+        const float gV = nDotV / (nDotV * (1.f - k) + k);
+        const float gL = nDotL / (nDotL * (1.f - k) + k);
+        const float G = gV * gL;
+
+        const float fresnelPow = std::pow(std::max(1.f - hDotV, 0.f), 5.f);
+        const glm::vec3 F = f0 + (glm::vec3(1.f) - f0) * fresnelPow;
+
+        const glm::vec3 spec = (D * G * F) / std::max(4.f * nDotV * nDotL, 1e-4f);
+        const glm::vec3 kD = (glm::vec3(1.f) - F) * (1.f - metallic);
+        const glm::vec3 diff = kD * albedo * (1.f / 3.14159265f);
+        return (diff + spec) * lightColor * nDotL;
+    }
+
     void Triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 color,
-                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light, const Surface& surface)
+                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light, const Surface& surface,
+                  bool pbrShading = false, glm::vec3 linearTint = glm::vec3(1.f))
     {
         const auto normal = glm::cross(b - a, c - a);
         if (!std::isfinite(normal.z) || std::abs(normal.z) < .001f)
@@ -178,6 +261,10 @@ class CharacterPreview
         const int x1 = static_cast<int>(std::clamp(std::max({a.x, b.x, c.x}), -1.f, float(Width - 1)));
         const int y0 = static_cast<int>(std::clamp(std::min({a.y, b.y, c.y}), 0.f, float(Height)));
         const int y1 = static_cast<int>(std::clamp(std::max({a.y, b.y, c.y}), -1.f, float(Height - 1)));
+        const glm::vec3 keyDir = glm::normalize(glm::vec3(-.34f, .55f, .76f));
+        const glm::vec3 fillDir = glm::normalize(glm::vec3(.55f, .25f, .50f));
+        const glm::vec3 rimDir = glm::normalize(glm::vec3(.0f, .42f, -.90f));
+        const glm::vec3 viewDir(0.f, 0.f, 1.f);
         color = 255.f * glm::sqrt(glm::clamp(color, 0.f, 1.f));
         for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x)
@@ -189,21 +276,116 @@ class CharacterPreview
                 const float z = u * a.z + v * b.z + w * c.z;
                 if (std::min({u, v, w}) < 0 || z <= m_Depth[k])
                     continue;
-                auto pixel = color;
-                if (surface.Image)
+                glm::vec2 uv{};
+                bool hasUv = false;
+                glm::vec4 sample(255.f);
+                if (surface.Image || pbrShading)
                 {
-                    const auto uv = u * surface.UV[0] + v * surface.UV[1] + w * surface.UV[2];
+                    uv = u * surface.UV[0] + v * surface.UV[1] + w * surface.UV[2];
                     if (!std::isfinite(uv.x) || !std::isfinite(uv.y))
                         continue;
-                    const auto sample = surface.Sample(uv);
+                    hasUv = true;
+                }
+                if (surface.Image)
+                {
+                    sample = surface.Sample(uv);
                     if (sample.a < surface.Cutoff)
                         continue;
-                    if (!Clay)
-                        pixel *= glm::vec3(sample) / 255.f;
                 }
                 m_Depth[k] = z;
                 m_Parts[k] = m_Current;
                 m_Points[k] = u * p + v * q + w * r;
+                const bool edge = Wire && std::min({u, v, w}) < .085f;
+                if (edge)
+                {
+                    m_Pixels[k * 4 + 0] = m_Pixels[k * 4 + 1] = m_Pixels[k * 4 + 2] = 30;
+                    m_Pixels[k * 4 + 3] = 255;
+                    continue;
+                }
+                if (pbrShading && hasUv)
+                {
+                    const glm::vec3 baseSrgb = surface.Image ? glm::vec3(sample) / 255.f : glm::vec3(.62f);
+                    const glm::vec3 albedo = SrgbToLinear(baseSrgb) * linearTint;
+
+                    glm::vec3 N = u * surface.Normal[0] + v * surface.Normal[1] + w * surface.Normal[2];
+                    const float nLen = glm::length(N);
+                    N = nLen > 1e-5f ? N / nLen : glm::vec3(0.f, 0.f, 1.f);
+                    if (glm::dot(N, viewDir) < 0.f)
+                        N = -N;
+                    if (surface.NormalMap && surface.HasTangentFrame)
+                    {
+                        const glm::vec3 raw = glm::vec3(SampleImage(*surface.NormalMap, uv)) * (2.f / 255.f) - 1.f;
+                        const glm::vec3 ts(raw.x * surface.NormalScale, raw.y * surface.NormalScale,
+                                           std::max(raw.z, 1e-4f));
+                        glm::vec3 T = surface.Tangent - N * glm::dot(surface.Tangent, N);
+                        const float tLen = glm::length(T);
+                        if (tLen > 1e-5f)
+                        {
+                            T /= tLen;
+                            const glm::vec3 crossNt = glm::cross(N, T);
+                            const float handed = glm::dot(crossNt, surface.Bitangent) < 0.f ? -1.f : 1.f;
+                            const glm::vec3 B = crossNt * handed;
+                            const glm::vec3 perturbed = T * ts.x + B * ts.y + N * ts.z;
+                            const float pLen = glm::length(perturbed);
+                            if (pLen > 1e-5f)
+                                N = perturbed / pLen;
+                        }
+                    }
+
+                    float roughness = surface.RoughnessFactor;
+                    float metallic = surface.MetallicFactor;
+                    if (surface.MetallicRoughnessMap)
+                    {
+                        const glm::vec4 mr = SampleImage(*surface.MetallicRoughnessMap, uv);
+                        roughness *= mr.g / 255.f;
+                        metallic *= mr.b / 255.f;
+                    }
+                    roughness = std::clamp(roughness, .04f, 1.f);
+                    metallic = std::clamp(metallic, 0.f, 1.f);
+
+                    float ao = 1.f;
+                    if (surface.OcclusionMap)
+                    {
+                        const float occ = SampleImage(*surface.OcclusionMap, uv).r / 255.f;
+                        ao = glm::mix(1.f, occ, std::clamp(surface.OcclusionStrength, 0.f, 1.f));
+                    }
+
+                    const glm::vec3 f0 = glm::mix(glm::vec3(.04f), albedo, metallic);
+                    glm::vec3 lit(0.f);
+                    lit += EvalGgxLight(N, viewDir, keyDir, glm::vec3(2.35f, 2.28f, 2.18f), albedo, metallic, roughness, f0);
+                    lit += EvalGgxLight(N, viewDir, fillDir, glm::vec3(.88f, .94f, 1.05f), albedo, metallic, roughness, f0);
+                    lit += EvalGgxLight(N, viewDir, rimDir, glm::vec3(.52f, .56f, .64f), albedo, metallic, roughness, f0);
+
+                    const float hemi = .5f * N.y + .5f;
+                    const glm::vec3 ambient = glm::mix(glm::vec3(.13f, .14f, .17f), glm::vec3(.34f, .36f, .40f), hemi);
+                    lit += albedo * (1.f - metallic) * ambient * ao;
+                    // Subtle metallic environment reflection fallback so metals read cleanly.
+                    if (metallic > .02f)
+                    {
+                        const glm::vec3 R = glm::reflect(-viewDir, N);
+                        const float envHemi = .5f * R.y + .5f;
+                        const glm::vec3 env = glm::mix(glm::vec3(.18f, .20f, .24f), glm::vec3(.78f, .82f, .90f), envHemi);
+                        lit += f0 * metallic * env * (1.f - .65f * roughness) * ao;
+                    }
+
+                    if (surface.EmissiveMap)
+                        lit += SrgbToLinear(glm::vec3(SampleImage(*surface.EmissiveMap, uv)) / 255.f) *
+                               surface.EmissiveFactor;
+                    else if (glm::dot(surface.EmissiveFactor, surface.EmissiveFactor) > 1e-6f)
+                        lit += surface.EmissiveFactor;
+
+                    lit *= Exposure;
+                    // Soft Reinhard highlight roll-off to keep skin and white fabrics crisp.
+                    lit = lit / (glm::vec3(1.f) + lit * .35f);
+                    const glm::vec3 srgb = LinearToSrgb(glm::clamp(lit, 0.f, 1.f)) * 255.f;
+                    for (int channel = 0; channel < 3; ++channel)
+                        m_Pixels[k * 4 + channel] = static_cast<uint8>(std::clamp(srgb[channel], 0.f, 255.f));
+                    m_Pixels[k * 4 + 3] = 255;
+                    continue;
+                }
+                auto pixel = color;
+                if (surface.Image && !Clay)
+                    pixel *= glm::vec3(sample) / 255.f;
                 if (Face && m_Current == 1 && !Clay)
                 {
                     const float forward = 100.f * m_Points[k].z - Face->Eyes.z;
@@ -221,14 +403,14 @@ class CharacterPreview
                                         glm::vec3(.46f * Gaze.x, -.32f * Gaze.y, 0);
                     const float radius = glm::length(glm::vec2(offset));
                     const auto eye = m_Current - 2;
-                    const auto uv = glm::vec2(offset.x, -offset.y);
+                    const auto eyeUv = glm::vec2(offset.x, -offset.y);
                     if (Sclera[eye].Valid)
-                        pixel = glm::vec3(Surface{&Sclera[eye]}.Sample(.5f + uv / 3.6f)) * Exposure;
+                        pixel = glm::vec3(SampleImage(Sclera[eye], .5f + eyeUv / 3.6f)) * Exposure;
                     if (offset.z > 0 && radius < .59f)
                     {
                         if (Iris[eye].Valid)
                         {
-                            const auto texel = Surface{&Iris[eye]}.Sample(.5f + uv / 1.22f);
+                            const auto texel = SampleImage(Iris[eye], .5f + eyeUv / 1.22f);
                             pixel = glm::vec3(texel) * glm::vec3(1.13f, .85f, .65f) * Exposure;
                             pixel *= 1.f - .72f * glm::smoothstep(.48f, .59f, radius);
                         }
@@ -238,12 +420,11 @@ class CharacterPreview
                             pixel = glm::vec3(241);
                     }
                 }
-                const bool edge = Wire && std::min({u, v, w}) < .085f;
                 float brightness = u * light.x + v * light.y + w * light.z;
                 if (Illustrated)
                     brightness = brightness < .75f ? .62f : brightness < .92f ? .87f : 1.f;
                 for (int channel = 0; channel < 3; ++channel)
-                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(std::clamp(pixel[channel] * brightness, 0.f, 255.f));
+                    m_Pixels[k * 4 + channel] = static_cast<uint8>(std::clamp(pixel[channel] * brightness, 0.f, 255.f));
                 m_Pixels[k * 4 + 3] = 255;
             }
     }
@@ -611,8 +792,10 @@ public:
                 for (int axis = 0; axis < 3; ++axis)
                     v.Position[axis] *= 100.f;
             const size_t material = mesh.MaterialIndex;
-            m_ColorIndices.push_back(material < cards.m_ColorIndices.size()
-                ? firstImage + cards.m_ColorIndices[material] : m_BaseColors.size());
+            MaterialMaps maps;
+            if (material < cards.m_MaterialMaps.size() && cards.m_MaterialMaps[material].BaseColor < cards.m_BaseColors.size())
+                maps.BaseColor = firstImage + cards.m_MaterialMaps[material].BaseColor;
+            m_MaterialMaps.push_back(maps);
             m_MeshIds.push_back(doc.Model["meshes"].size());
             doc.Model["meshes"].push_back({{"name", "Hair"}});
             m_Model->GetMeshesMutable().push_back(std::move(mesh));
@@ -743,19 +926,76 @@ public:
         const auto& images = m_Model->GetEmbeddedImages();
         m_BaseColors.clear();
         m_BaseColors.resize(images.size());
-        m_ColorIndices.assign(m_Model->GetMaterialCount(), images.size());
+        m_MaterialMaps.assign(m_Model->GetMaterialCount(), MaterialMaps{});
+        auto decodeEmbedded = [&](std::string_view ref, const char* label) -> size_t {
+            if (!IsEmbeddedTextureRef(ref))
+                return SIZE_MAX;
+            const auto index = ParseUnsigned(ref.substr(kEmbeddedTexturePrefixLen));
+            if (!index || *index >= images.size())
+                return SIZE_MAX;
+            if (!m_BaseColors[*index].Valid)
+                m_BaseColors[*index] = Image::Decode8(images[*index].Data, label, Image::DecodeChannels::Rgba);
+            return m_BaseColors[*index].Valid ? *index : SIZE_MAX;
+        };
+        auto decodeGltfTexture = [&](const Json& texInfo, const char* label) -> size_t {
+            if (!texInfo.is_object() || !texInfo.contains("index") || !texInfo["index"].is_number_integer())
+                return SIZE_MAX;
+            const size_t texIdx = texInfo["index"].get<size_t>();
+            if (!doc.Model.contains("textures") || !doc.Model["textures"].is_array() ||
+                texIdx >= doc.Model["textures"].size())
+                return SIZE_MAX;
+            const auto& tex = doc.Model["textures"][texIdx];
+            if (!tex.is_object() || !tex.contains("source") || !tex["source"].is_number_integer())
+                return SIZE_MAX;
+            const size_t imgIdx = tex["source"].get<size_t>();
+            if (imgIdx >= images.size())
+                return SIZE_MAX;
+            if (!m_BaseColors[imgIdx].Valid)
+                m_BaseColors[imgIdx] = Image::Decode8(images[imgIdx].Data, label, Image::DecodeChannels::Rgba);
+            return m_BaseColors[imgIdx].Valid ? imgIdx : SIZE_MAX;
+        };
         for (uint32 i = 0; i < m_Model->GetMaterialCount(); ++i)
         {
             const auto& material = m_Model->GetMaterial(i);
-            const std::string_view ref = material.DiffuseTexture;
-            if (!IsEmbeddedTextureRef(ref))
-                continue;
-            const auto index = ParseUnsigned(ref.substr(kEmbeddedTexturePrefixLen));
-            if (!index || *index >= images.size())
-                continue;
-            m_ColorIndices[i] = *index;
-            if (!m_BaseColors[*index].Valid)
-                m_BaseColors[*index] = Image::Decode8(images[*index].Data, "Humanoid base color", Image::DecodeChannels::Rgba);
+            auto& maps = m_MaterialMaps[i];
+            maps.BaseColor = decodeEmbedded(material.DiffuseTexture, "Humanoid base color");
+            maps.Normal = decodeEmbedded(material.NormalTexture, "Humanoid normal");
+            maps.MetallicRoughness = decodeEmbedded(material.RoughnessTexture, "Humanoid metallic roughness");
+            if (maps.MetallicRoughness == SIZE_MAX)
+                maps.MetallicRoughness = decodeEmbedded(material.MetallicTexture, "Humanoid metallic roughness");
+            maps.Occlusion = decodeEmbedded(material.OcclusionTexture, "Humanoid occlusion");
+            maps.Emissive = decodeEmbedded(material.EmissiveTexture, "Humanoid emissive");
+            if (doc.Model.contains("materials") && i < doc.Model["materials"].size())
+            {
+                const auto& mat = doc.Model["materials"][i];
+                if (maps.Normal == SIZE_MAX && mat.contains("normalTexture"))
+                    maps.Normal = decodeGltfTexture(mat["normalTexture"], "Humanoid normal");
+                if (maps.Occlusion == SIZE_MAX && mat.contains("occlusionTexture"))
+                    maps.Occlusion = decodeGltfTexture(mat["occlusionTexture"], "Humanoid occlusion");
+                if (maps.Emissive == SIZE_MAX && mat.contains("emissiveTexture"))
+                    maps.Emissive = decodeGltfTexture(mat["emissiveTexture"], "Humanoid emissive");
+                if (mat.contains("normalTexture") && mat["normalTexture"].is_object())
+                    maps.NormalScale = mat["normalTexture"].value("scale", 1.f);
+                if (mat.contains("occlusionTexture") && mat["occlusionTexture"].is_object())
+                    maps.OcclusionStrength = mat["occlusionTexture"].value("strength", 1.f);
+                if (mat.contains("pbrMetallicRoughness") && mat["pbrMetallicRoughness"].is_object())
+                {
+                    const auto& pbr = mat["pbrMetallicRoughness"];
+                    if (maps.BaseColor == SIZE_MAX && pbr.contains("baseColorTexture"))
+                        maps.BaseColor = decodeGltfTexture(pbr["baseColorTexture"], "Humanoid base color");
+                    if (maps.MetallicRoughness == SIZE_MAX && pbr.contains("metallicRoughnessTexture"))
+                        maps.MetallicRoughness = decodeGltfTexture(pbr["metallicRoughnessTexture"], "Humanoid metallic roughness");
+                    maps.MetallicFactor = pbr.value("metallicFactor", 1.f);
+                    maps.RoughnessFactor = pbr.value("roughnessFactor", 1.f);
+                }
+                if (mat.contains("emissiveFactor") && mat["emissiveFactor"].is_array() &&
+                    mat["emissiveFactor"].size() == 3)
+                {
+                    maps.EmissiveFactor = {mat["emissiveFactor"][0].get<float>(),
+                                           mat["emissiveFactor"][1].get<float>(),
+                                           mat["emissiveFactor"][2].get<float>()};
+                }
+            }
         }
         m_MeshIds.clear();
         for (size_t i = 0; i < doc.Model["meshes"].size(); ++i)
@@ -1112,45 +1352,70 @@ public:
                 }
             }
             Surface surface;
-            if (!Clay && !Rig && mesh.MaterialIndex < m_Model->GetMaterialCount())
+            auto imageAt = [&](size_t idx) -> const Image::Image8* {
+                return idx < m_BaseColors.size() && m_BaseColors[idx].Valid ? &m_BaseColors[idx] : nullptr;
+            };
+            if (!Clay && !Rig && mesh.MaterialIndex < m_Model->GetMaterialCount() &&
+                mesh.MaterialIndex < m_MaterialMaps.size())
             {
                 const auto& material = m_Model->GetMaterial(mesh.MaterialIndex);
-                const auto index = m_ColorIndices[mesh.MaterialIndex];
-                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
-                    surface.Image = &m_BaseColors[index];
+                const auto& maps = m_MaterialMaps[mesh.MaterialIndex];
+                surface.Image = imageAt(maps.BaseColor);
+                surface.NormalMap = imageAt(maps.Normal);
+                surface.MetallicRoughnessMap = imageAt(maps.MetallicRoughness);
+                surface.OcclusionMap = imageAt(maps.Occlusion);
+                surface.EmissiveMap = imageAt(maps.Emissive);
+                surface.NormalScale = maps.NormalScale;
+                surface.OcclusionStrength = maps.OcclusionStrength;
+                surface.MetallicFactor = maps.MetallicFactor;
+                surface.RoughnessFactor = maps.RoughnessFactor;
+                surface.EmissiveFactor = maps.EmissiveFactor;
                 if (material.AlphaMode == AlphaMode::Mask)
                     surface.Cutoff = material.AlphaCutoff * 255.f;
             }
             if (Face && i == 0 && !Clay && m_BaseColors.front().Valid)
                 surface.Image = &m_BaseColors.front();
-            if (Face && i >= 4)
+            if (Face && i >= 4 && (i - 4) < m_MaterialMaps.size())
             {
-                const auto index = m_ColorIndices[i - 4];
-                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
+                if (const auto* img = imageAt(m_MaterialMaps[i - 4].BaseColor))
                 {
-                    surface.Image = &m_BaseColors[index];
+                    surface.Image = img;
                     surface.Cutoff = 80.f;
                 }
             }
             glm::vec3 tint(surface.Image ? 1.f : .62f);
+            glm::vec3 linearFactor(1.f);
             const auto slot = Starter && (inspectFeet || !Clothing) && foot && !detail.Nail ? 0u : mesh.MaterialIndex;
             if (model.contains("materials") && slot < model["materials"].size())
             {
                 const auto& mat = model["materials"][slot];
-                if (mat.contains("pbrMetallicRoughness"))
+                if (mat.contains("pbrMetallicRoughness") && mat["pbrMetallicRoughness"].is_object())
                 {
                     const auto& pbr = mat["pbrMetallicRoughness"];
                     if (pbr.contains("baseColorFactor") && pbr["baseColorFactor"].size() == 4)
+                    {
                         tint = glm::make_vec3(pbr["baseColorFactor"].get<std::vector<float>>().data());
+                        linearFactor = tint;
+                    }
+                    surface.RoughnessFactor = pbr.value("roughnessFactor", surface.RoughnessFactor);
+                    surface.MetallicFactor = pbr.value("metallicFactor", surface.MetallicFactor);
                     tint *= 1.08f - .16f * pbr.value("roughnessFactor", 1.f);
                 }
+                if (mat.contains("emissiveFactor") && mat["emissiveFactor"].is_array() &&
+                    mat["emissiveFactor"].size() == 3)
+                {
+                    surface.EmissiveFactor = {mat["emissiveFactor"][0].get<float>(),
+                                              mat["emissiveFactor"][1].get<float>(),
+                                              mat["emissiveFactor"][2].get<float>()};
+                }
             }
+            const bool pbrShading = surface.HasPbrMaps() && !Clay && !Rig && !Illustrated && !Face;
             if (Clay || Rig || (!Clothing && Starter && (name == "Jacket" || name == "Pants" || name == "Waist")))
                 tint = glm::vec3(.62f);
             if (detail.Palm && !Clay && !Rig)
                 tint *= glm::mix(glm::vec3(1), glm::vec3(1.16f,.86f,.79f),detail.Values[2]);
             tint *= Rig ? .3f : Exposure;
-            std::vector<glm::vec3> points, projected;
+            std::vector<glm::vec3> points, projected, viewNormals;
             std::vector<float> lighting;
             if (output)
                 output->Begin(name);
@@ -1159,6 +1424,7 @@ public:
                 ? &PreviousCloth[i] : nullptr;
             points.reserve(vertices.size());
             projected.reserve(vertices.size());
+            viewNormals.reserve(vertices.size());
             lighting.reserve(vertices.size());
             for (size_t v = 0; v < vertices.size(); ++v)
             {
@@ -1223,6 +1489,8 @@ public:
                 normal = turn * normal;
                 if (Starter && (page == "Hands" || page == "Feet"))
                     normal = {normal.x, normal.z, normal.y};
+                const float vnLen = glm::length(normal);
+                viewNormals.push_back(vnLen > 1e-6f ? normal / vnLen : glm::vec3(0.f, 0.f, 1.f));
                 const float diffuse = glm::dot(normal, glm::vec3(-.34f, .55f, .76f));
                 lighting.push_back(std::sqrt(.32f + .68f * std::clamp(diffuse, 0.f, 1.f)));
                 if (output && contacts.empty())
@@ -1293,11 +1561,33 @@ public:
                 const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
                 if (std::max({a, b, c}) >= points.size())
                     continue;
-                if (surface.Image)
+                if (surface.Image || pbrShading)
                 {
                     surface.UV[0] = glm::make_vec2(vertices[a].TexCoords);
                     surface.UV[1] = glm::make_vec2(vertices[b].TexCoords);
                     surface.UV[2] = glm::make_vec2(vertices[c].TexCoords);
+                }
+                if (pbrShading)
+                {
+                    surface.Normal[0] = viewNormals[a];
+                    surface.Normal[1] = viewNormals[b];
+                    surface.Normal[2] = viewNormals[c];
+                    surface.HasTangentFrame = false;
+                    if (surface.NormalMap)
+                    {
+                        const glm::vec3 e1 = turn * (points[b] - points[a]);
+                        const glm::vec3 e2 = turn * (points[c] - points[a]);
+                        const glm::vec2 d1 = surface.UV[1] - surface.UV[0];
+                        const glm::vec2 d2 = surface.UV[2] - surface.UV[0];
+                        const float det = d1.x * d2.y - d2.x * d1.y;
+                        if (std::abs(det) > 1e-10f)
+                        {
+                            const float inv = 1.f / det;
+                            surface.Tangent = (e1 * d2.y - e2 * d1.y) * inv;
+                            surface.Bitangent = (e2 * d1.x - e1 * d2.x) * inv;
+                            surface.HasTangentFrame = true;
+                        }
+                    }
                 }
                 if (Face && (i == 2 || i == 3))
                 {
@@ -1315,7 +1605,7 @@ public:
                     shade = Fabric.Inspect({rest(a), rest(b), rest(c)}, {points[a], points[b], points[c]}, tint);
                 }
                 Triangle(projected[a], projected[b], projected[c], shade, points[a], points[b], points[c],
-                         {lighting[a], lighting[b], lighting[c]}, surface);
+                         {lighting[a], lighting[b], lighting[c]}, surface, pbrShading, linearFactor);
             }
         }
         if (!output)

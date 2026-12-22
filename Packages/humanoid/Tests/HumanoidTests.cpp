@@ -2996,4 +2996,140 @@ TEST(Humanoid, SceneViewNavigationParityMatchesCameraGestures)
     EXPECT_TRUE(state.Frame.empty());
 }
 
+TEST(Humanoid, PreviewSamplesNormalMetallicRoughnessOcclusionAndEmissiveMaps)
+{
+    auto makeSolidPng = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+        std::vector<uint8_t> pixels;
+        for (int i = 0; i < 16; ++i)
+        {
+            pixels.push_back(r);
+            pixels.push_back(g);
+            pixels.push_back(b);
+            pixels.push_back(a);
+        }
+        return Image::EncodePng(pixels, 4, 4);
+    };
+
+    auto buildQuadGlb = [&](const std::vector<std::vector<uint8_t>>& images,
+                            nlohmann::json matExtra,
+                            const nlohmann::json& pbrExtra) {
+        CharacterDocument doc;
+        const float pos[] = {-0.5f, -0.5f, 0.f,  0.5f, -0.5f, 0.f,  0.5f, 0.5f, 0.f,  -0.5f, 0.5f, 0.f};
+        const float nrm[] = {0.f, 0.f, 1.f,      0.f, 0.f, 1.f,     0.f, 0.f, 1.f,    0.f, 0.f, 1.f};
+        const float uv[]  = {0.f, 0.f,           1.f, 0.f,          1.f, 1.f,         0.f, 1.f};
+        const uint16_t idx[] = {0, 1, 2, 0, 2, 3};
+
+        std::string bin;
+        auto append = [&](const void* ptr, size_t n) {
+            const size_t offset = bin.size();
+            bin.append(reinterpret_cast<const char*>(ptr), n);
+            while (bin.size() % 4 != 0)
+                bin.push_back('\0');
+            return std::pair<size_t, size_t>{offset, n};
+        };
+
+        auto bvPos = append(pos, sizeof(pos));
+        auto bvNrm = append(nrm, sizeof(nrm));
+        auto bvUv  = append(uv, sizeof(uv));
+        auto bvIdx = append(idx, sizeof(idx));
+
+        nlohmann::json bufferViews = nlohmann::json::array({
+            {{"buffer", 0}, {"byteOffset", bvPos.first}, {"byteLength", bvPos.second}, {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", bvNrm.first}, {"byteLength", bvNrm.second}, {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", bvUv.first},  {"byteLength", bvUv.second},  {"target", 34962}},
+            {{"buffer", 0}, {"byteOffset", bvIdx.first}, {"byteLength", bvIdx.second}, {"target", 34963}}
+        });
+        nlohmann::json jsonImages = nlohmann::json::array();
+        nlohmann::json jsonTextures = nlohmann::json::array();
+        for (size_t i = 0; i < images.size(); ++i)
+        {
+            auto bv = append(images[i].data(), images[i].size());
+            const size_t bvIndex = bufferViews.size();
+            bufferViews.push_back({{"buffer", 0}, {"byteOffset", bv.first}, {"byteLength", bv.second}});
+            jsonImages.push_back({{"bufferView", bvIndex}, {"mimeType", "image/png"}});
+            jsonTextures.push_back({{"source", i}});
+        }
+
+        nlohmann::json pbr = {{"baseColorTexture", {{"index", 0}}},
+                              {"metallicFactor", 1.0},
+                              {"roughnessFactor", 1.0}};
+        for (const auto& [k, v] : pbrExtra.items())
+            pbr[k] = v;
+        nlohmann::json mat = {{"name", "TestPbr"}, {"pbrMetallicRoughness", pbr}};
+        for (const auto& [k, v] : matExtra.items())
+            mat[k] = v;
+
+        doc.Model = {
+            {"asset", {{"version", "2.0"}}},
+            {"scene", 0},
+            {"scenes", {{{"nodes", {0}}}}},
+            {"nodes", {{{"mesh", 0}}}},
+            {"buffers", {{{"byteLength", bin.size()}}}},
+            {"bufferViews", bufferViews},
+            {"accessors", {
+                {{"bufferView", 0}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}, {"min", {-0.5, -0.5, 0.0}}, {"max", {0.5, 0.5, 0.0}}},
+                {{"bufferView", 1}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}},
+                {{"bufferView", 2}, {"componentType", 5126}, {"count", 4}, {"type", "VEC2"}},
+                {{"bufferView", 3}, {"componentType", 5123}, {"count", 6}, {"type", "SCALAR"}}
+            }},
+            {"images", jsonImages},
+            {"textures", jsonTextures},
+            {"materials", {mat}},
+            {"meshes", {{{"name", "Quad"}, {"primitives", {{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}, {"material", 0}}}}}}}
+        };
+
+        const uint32_t binLen = static_cast<uint32_t>(bin.size());
+        const uint32_t binType = 0x004E4942u;
+        doc.Binary.resize(8 + bin.size());
+        std::memcpy(doc.Binary.data(), &binLen, 4);
+        std::memcpy(doc.Binary.data() + 4, &binType, 4);
+        std::memcpy(doc.Binary.data() + 8, bin.data(), bin.size());
+        return doc;
+    };
+
+    auto centerRgb = [](CharacterDocument& doc) {
+        CharacterPreview view;
+        view.Starter = false;
+        view.Width = 64;
+        view.Height = 64;
+        EXPECT_TRUE(view.Load(doc));
+        StarterSettings s;
+        const auto& px = view.Render(doc, s, "Body");
+        const size_t k = (32 * 64 + 32) * 4;
+        return glm::ivec3(px[k], px[k + 1], px[k + 2]);
+    };
+
+    const auto basePng = makeSolidPng(180, 180, 180);
+    const auto flatNrm = makeSolidPng(128, 128, 255);
+    const auto tiltedNrm = makeSolidPng(255, 128, 140);
+    const auto roughMr = makeSolidPng(0, 240, 0);
+    const auto metalMr = makeSolidPng(0, 40, 255);
+    const auto brightAo = makeSolidPng(255, 255, 255);
+    const auto darkAo = makeSolidPng(20, 20, 20);
+    const auto zeroEmissive = makeSolidPng(0, 0, 0);
+    const auto redEmissive = makeSolidPng(255, 20, 20);
+
+    // 1. Normal map changes shading
+    auto docFlatNrm = buildQuadGlb({basePng, flatNrm}, {{"normalTexture", {{"index", 1}}}}, {});
+    auto docTiltNrm = buildQuadGlb({basePng, tiltedNrm}, {{"normalTexture", {{"index", 1}}}}, {});
+    EXPECT_NE(centerRgb(docFlatNrm), centerRgb(docTiltNrm));
+
+    // 2. MetallicRoughness map changes shading
+    auto docRough = buildQuadGlb({basePng, roughMr}, {}, {{"metallicRoughnessTexture", {{"index", 1}}}});
+    auto docMetal = buildQuadGlb({basePng, metalMr}, {}, {{"metallicRoughnessTexture", {{"index", 1}}}});
+    EXPECT_NE(centerRgb(docRough), centerRgb(docMetal));
+
+    // 3. Occlusion map darkens ambient
+    auto docBrightAo = buildQuadGlb({basePng, brightAo}, {{"occlusionTexture", {{"index", 1}}}}, {});
+    auto docDarkAo   = buildQuadGlb({basePng, darkAo},   {{"occlusionTexture", {{"index", 1}}}}, {});
+    const auto cBright = centerRgb(docBrightAo);
+    const auto cDark = centerRgb(docDarkAo);
+    EXPECT_GT(cBright.r + cBright.g + cBright.b, cDark.r + cDark.g + cDark.b);
+
+    // 4. Emissive map adds glow
+    auto docNoGlow  = buildQuadGlb({basePng, zeroEmissive}, {{"emissiveTexture", {{"index", 1}}}, {"emissiveFactor", {1.0, 1.0, 1.0}}}, {});
+    auto docRedGlow = buildQuadGlb({basePng, redEmissive},  {{"emissiveTexture", {{"index", 1}}}, {"emissiveFactor", {1.0, 1.0, 1.0}}}, {});
+    EXPECT_GT(centerRgb(docRedGlow).r, centerRgb(docNoGlow).r + 40);
+}
+
 }
