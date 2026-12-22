@@ -1590,7 +1590,7 @@ float EstimateHostRelativeGpuThroughput(std::string_view hardwareDescription)
     const bool isMax = ContainsIgnoreCase(hardwareDescription, "Max");
     const bool isPro = ContainsIgnoreCase(hardwareDescription, "Pro");
     if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M5"))
-        return isUltra ? 8.00f : (isMax ? 6.00f : (isPro ? 4.20f : 2.80f));
+        return isUltra ? 8.50f : (isMax ? 6.00f : (isPro ? 4.20f : 2.80f));
     if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M4"))
         return isUltra ? 7.20f : (isMax ? 5.20f : (isPro ? 3.60f : 2.30f));
     if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M3"))
@@ -1679,7 +1679,8 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         ? static_cast<double>(report.InternalWidth) * static_cast<double>(report.InternalHeight)
         : nativePixels;
     const float pixelScale = std::clamp(static_cast<float>(internalPixels / nativePixels), 0.15f, 10.0f);
-    const float pixelBoundFactor = 0.25f + 0.75f * pixelScale;
+    // Calibrated against 1280x800 / 1920x1080 / 2560x1547 Release Metal 4 captures (screen-space b=0.703).
+    const float pixelBoundFactor = 0.30f + 0.70f * pixelScale;
     const float shadingFactor = 0.55f + 0.45f * pixelScale;
 
     // 1. Geometry & Meshes
@@ -1818,7 +1819,7 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
                                       static_cast<double>(sample.LiveGpu.HostViewportHeight);
             const float hostToTargetPixelScale =
                 std::clamp(static_cast<float>(internalPixels / hostPixels), 0.10f, 10.0f);
-            livePixelBoundFactor = 0.25f + 0.75f * hostToTargetPixelScale;
+            livePixelBoundFactor = 0.30f + 0.70f * hostToTargetPixelScale;
             liveShadingFactor = 0.55f + 0.45f * hostToTargetPixelScale;
         }
 

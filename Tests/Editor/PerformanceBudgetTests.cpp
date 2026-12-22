@@ -1309,6 +1309,14 @@ TEST(PerformanceBudgetModelTests, HostGpuNormalizationAndViewportScalingAcrossAl
     EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M4 Pro"), EstimateHostRelativeGpuThroughput("Apple M4 Max"));
     EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M4 Max"), EstimateHostRelativeGpuThroughput("Apple M4 Ultra"));
 
+    // Calibrated against Release 1080p Forest/OpenWorld runs (M5 Ultra vs Steam Machine RADV: 2.21x-2.65x).
+    const PlatformProfile* steamMachine = FindPlatformProfile(TargetPlatform::SteamMachine);
+    ASSERT_NE(steamMachine, nullptr);
+    const float m5UltraToSteamMachine =
+        EstimateHostRelativeGpuThroughput("Apple M5 Ultra") / steamMachine->RelativeGpuThroughput;
+    EXPECT_GE(m5UltraToSteamMachine, 2.1f);
+    EXPECT_LE(m5UltraToSteamMachine, 2.8f);
+
     // NVIDIA RTX monotonicity (including RTX 5090 above the old 8.0 clamp).
     EXPECT_LT(EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 3060"),
               EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 4070"));
