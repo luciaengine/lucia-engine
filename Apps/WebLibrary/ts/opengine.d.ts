@@ -350,6 +350,34 @@ export interface EngineOptions {
      * files' sizes, so these phases always have a total).
      */
     onProgress?: (progress: LoadProgress) => void;
+    /** Optional adaptive quality tier preset (`'auto'` steps down under sustained slow frames). */
+    quality?: QualityTier;
+    /** Optional HDR canvas preference (`'off'` by default; `'available'` enables reporting when supported). */
+    hdr?: HdrOutputModeOption;
+}
+
+/** Adaptive quality tier choice for `EngineOptions.quality`. */
+export type QualityTier = 'auto' | 'low' | 'medium' | 'high';
+
+/** Concrete quality tier selected directly or by `'auto'`. */
+export type ResolvedQualityTier = 'low' | 'medium' | 'high';
+
+/** Live quality tier state exposed on `Engine.quality`. */
+export interface QualityTierState {
+    readonly mode: QualityTier;
+    readonly active: ResolvedQualityTier;
+    setTier(tier: QualityTier): ResolvedQualityTier;
+}
+
+/** Requested HDR output behavior for `EngineOptions.hdr`. */
+export type HdrOutputModeOption = 'off' | 'available';
+
+/** Reported HDR display state exposed on `Engine.hdr`. */
+export interface HdrOutputStatus {
+    readonly requested: HdrOutputModeOption;
+    readonly available: boolean;
+    readonly active: boolean;
+    readonly reason: string;
 }
 
 /** What a download is fetching: the engine pack, the engine module, or a model. */
@@ -383,6 +411,8 @@ export interface LoadOptions {
 /** The running engine. */
 export interface Engine {
     readonly scene: Scene;
+    readonly quality: QualityTierState;
+    readonly hdr: HdrOutputStatus;
     /**
      * Starts ticking: once per animation frame while the tab is visible, every 33 ms while it
      * is hidden.

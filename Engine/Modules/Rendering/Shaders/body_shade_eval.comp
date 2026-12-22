@@ -1,0 +1,130 @@
+#version 450
+
+// Evaluates soft ground-grid capsule occlusion over a list of world-space query points.
+// Adapted from RaySynapse (MIT, georgevibing/raysynapse commit d1572622bc64f60a27dc20725aca8b873c279552).
+
+#include "Includes/body_shade.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct BodyShadeQuery
+{
+    vec4 positionAndExcludeId; // xyz = world position, w = uintBitsToFloat(excludeBodyId)
+    vec4 normalAndPad;         // xyz = world normal
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer BodyShadeGridBuffer
+{
+    uint words[];
+} uGrid;
+
+layout(std430, set = 0, binding = 1) readonly buffer QueryBuffer
+{
+    BodyShadeQuery queries[];
+} uQueries;
+
+layout(std430, set = 0, binding = 2) writeonly buffer ResultBuffer
+{
+    float occlusion[];
+} uResults;
+
+vec3 ReadGridVec3(uint offset)
+{
+    return vec3(
+        uintBitsToFloat(uGrid.words[offset + 0u]),
+        uintBitsToFloat(uGrid.words[offset + 1u]),
+        uintBitsToFloat(uGrid.words[offset + 2u]));
+}
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uQueries.queries.length())
+        return;
+
+    uint bodyCount = uGrid.words[0u];
+    float strength = uintBitsToFloat(uGrid.words[6u]);
+    if (bodyCount == 0u || strength <= 0.0)
+    {
+        uResults.occlusion[idx] = 1.0;
+        return;
+    }
+
+    vec3 p = uQueries.queries[idx].positionAndExcludeId.xyz;
+    uint excludeBodyId = floatBitsToUint(uQueries.queries[idx].positionAndExcludeId.w);
+    vec3 n = normalize(uQueries.queries[idx].normalAndPad.xyz);
+
+    uint strideWords = uGrid.words[1u];
+    uint gridW = uGrid.words[2u];
+    uint gridH = uGrid.words[3u];
+    float originX = uintBitsToFloat(uGrid.words[4u]);
+    uint gridOffset = uGrid.words[5u];
+    float invReach = uintBitsToFloat(uGrid.words[7u]);
+    float originZ = uintBitsToFloat(uGrid.words[8u]);
+    float invCellSize = uintBitsToFloat(uGrid.words[9u]);
+
+    float gx = (p.x - originX) * invCellSize;
+    float gz = (p.z - originZ) * invCellSize;
+    if (gx < 0.0 || gz < 0.0 || gx >= float(gridW) || gz >= float(gridH))
+    {
+        uResults.occlusion[idx] = 1.0;
+        return;
+    }
+
+    uint cellX = uint(gx);
+    uint cellZ = uint(gz);
+    uint cellBase = gridOffset + (cellX + cellZ * gridW) * strideWords;
+
+    float open = 1.0;
+    for (uint wordIdx = 0u; wordIdx < strideWords; ++wordIdx)
+    {
+        uint bits = uGrid.words[cellBase + wordIdx];
+        while (bits != 0u)
+        {
+            int bit = findLSB(bits);
+            bits &= bits - 1u;
+            uint bodyIdx = wordIdx * 32u + uint(bit);
+            uint bodyOff = kBodyShadeHeaderWords + bodyIdx * kBodyShadeBodyWords;
+            uint bodyId = uGrid.words[bodyOff + 12u];
+            if (bodyId == excludeBodyId)
+                continue;
+
+            vec3 a = ReadGridVec3(bodyOff + 0u);
+            float tight = uintBitsToFloat(uGrid.words[bodyOff + 3u]);
+            vec3 b = ReadGridVec3(bodyOff + 4u);
+            float thick = uintBitsToFloat(uGrid.words[bodyOff + 7u]);
+            uint firstPart = uGrid.words[bodyOff + 8u];
+            uint endPart = uGrid.words[bodyOff + 9u];
+            float farStart = uintBitsToFloat(uGrid.words[bodyOff + 10u]);
+            float farInvSpan = uintBitsToFloat(uGrid.words[bodyOff + 11u]);
+
+            float away = BodyShadeSegmentDistance(a, b, p);
+            float x = clamp((away - tight) * invReach, 0.0, 1.0);
+            if (x >= 1.0)
+                continue;
+            float oneMinus = 1.0 - x * x;
+            float weight = strength * oneMinus * oneMinus;
+            float farBlend = clamp((away - farStart) * farInvSpan, 0.0, 1.0);
+
+            float partsOpen = 1.0;
+            if (farBlend < 1.0)
+            {
+                for (uint part = firstPart; part < endPart; part += kBodyShadeCapsuleWords)
+                {
+                    vec3 pa = ReadGridVec3(part + 0u);
+                    float pr = uintBitsToFloat(uGrid.words[part + 3u]);
+                    vec3 pb = ReadGridVec3(part + 4u);
+                    partsOpen *= 1.0 - weight * BodyShadeHiddenSky(pa, pb, pr, p, n);
+                }
+            }
+            if (farBlend > 0.0)
+            {
+                float proxyOpen = 1.0 - weight * BodyShadeHiddenSky(a, b, thick, p, n);
+                partsOpen = mix(partsOpen, proxyOpen, farBlend);
+            }
+            open *= partsOpen;
+        }
+    }
+
+    uResults.occlusion[idx] = open;
+}

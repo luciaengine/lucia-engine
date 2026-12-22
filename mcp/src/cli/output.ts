@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { resolveErrorCatalogEntry } from "../error-catalog.js";
 import { cliNextCall } from "../next-call.js";
 import { ipcConfig } from "../config.js";
 import { formatEndpoint } from "../ipc-client.js";
@@ -91,13 +92,23 @@ export function renderOutput(tool: string, out: ToolOutput, opts: RenderOptions,
 export function renderError(tool: string, err: unknown, opts: RenderOptions, editor: string | null = null): number {
   const code: ToolErrorCode = err instanceof ToolError ? err.code : "TOOL_FAILED";
   const message = (err as any)?.message ?? String(err);
+  const catalog = resolveErrorCatalogEntry(code, err instanceof ToolError ? err.meta : undefined);
 
   if (opts.json) {
-    console.log(JSON.stringify({ ok: false, tool, code, error: message, editor }));
+    console.log(JSON.stringify({
+      ok: false,
+      tool,
+      code,
+      catalogCode: catalog.catalogCode,
+      stage: catalog.stage,
+      fix: catalog.fix,
+      error: message,
+      editor,
+    }));
     return exitCodeFor(code);
   }
 
-  console.error(message);
+  console.error(`[${catalog.catalogCode}] ${message}`);
   if (editor) console.error(`[editor ${editor}]`);
   if (code === "EDITOR_UNREACHABLE") {
     const cfg = ipcConfig();

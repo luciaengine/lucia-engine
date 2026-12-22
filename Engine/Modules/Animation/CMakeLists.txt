@@ -32,6 +32,7 @@ set(ANIMATION_SOURCES
     Source/Humanoid/HumanoidRigEdit.cpp
     Source/KHRHumanoid/KHRHumanoidImporter.cpp
     Source/KHRHumanoid/KHRHumanoidShared.cpp
+    Source/LimbCapsuleFitter.cpp
     Source/MontageInstance.cpp
     Source/OpStackNode.cpp
     Source/OpStackRegistration.cpp

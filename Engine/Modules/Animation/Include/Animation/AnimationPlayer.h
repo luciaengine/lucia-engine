@@ -4,12 +4,48 @@
 #include "AssetCore/GUID.h"
 #include "Types/Types.h"
 
+#include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace GameEngine
 {
 namespace Animation
 {
+
+enum class AnimationUpdateStatus : uint8
+{
+    Ok = 0,
+    InvalidTime,
+    InvalidDuration,
+    InvalidPose
+};
+
+struct AnimationUpdateReport
+{
+    AnimationUpdateStatus Status = AnimationUpdateStatus::Ok;
+    uint32 AffectedCount = 0;
+    uint32 FirstAffectedIndex = 0;
+    bool MotionHistoryReset = false;
+
+    explicit operator bool() const { return Status == AnimationUpdateStatus::Ok; }
+
+    std::string_view Message() const
+    {
+        switch (Status)
+        {
+        case AnimationUpdateStatus::Ok:
+            return "Ok";
+        case AnimationUpdateStatus::InvalidTime:
+            return "Invalid animation delta time; clock was not advanced";
+        case AnimationUpdateStatus::InvalidDuration:
+            return "Invalid clip duration; clock was not advanced";
+        case AnimationUpdateStatus::InvalidPose:
+            return "Invalid animation pose or playback state; kept last valid pose";
+        }
+        return "Unknown animation update status";
+    }
+};
 
 struct AnimationPlayerActive
 {
@@ -39,7 +75,8 @@ public:
     void Pause();
     void Resume();
     void Stop();
-    void Update(float32 deltaSeconds, float32 currentDurationSeconds = 0.0f);
+    AnimationUpdateReport Update(float32 deltaSeconds, float32 currentDurationSeconds = 0.0f);
+    bool ConsumeMotionHistoryReset();
 
     bool IsPlaying() const { return m_Playing; }
     bool IsPaused() const { return m_Paused; }
@@ -61,6 +98,7 @@ private:
     float32 m_BlendDurationSeconds = 0.0f;
     bool m_Playing = false;
     bool m_Paused = false;
+    bool m_MotionHistoryReset = false;
 };
 
 } // namespace Animation

@@ -1,0 +1,39 @@
+---
+title: Animation update recovery
+description: Guard animation playback clocks and skeletal poses against invalid inputs with structured reports.
+---
+
+`AnimationPlayer::Update` returns an `AnimationUpdateReport` instead of advancing silently on invalid inputs. Existing callers that ignore the return value continue to compile.
+
+## Check playback clock updates
+
+```cpp title="Engine/Modules/Animation/Include/Animation/AnimationPlayer.h"
+const Animation::AnimationUpdateReport report = player.Update(deltaSeconds, clipDuration);
+if (!report)
+{
+    if (report.MotionHistoryReset)
+    {
+        // Reset temporal motion vectors for this character instance.
+    }
+}
+```
+
+| Status | Cause | Behavior |
+| --- | --- | --- |
+| `Ok` | Inputs and state are valid | Advances playback time normally |
+| `InvalidTime` | `deltaSeconds` is negative, `NaN`, or infinite | Leaves playback time and blend state unchanged |
+| `InvalidDuration` | `currentDurationSeconds` is negative, `NaN`, or infinite | Leaves playback time and blend state unchanged |
+| `InvalidPose` | Current time or speed is non-finite | Clamps time, restores speed to `1.0`, sets `MotionHistoryReset` |
+
+`AnimationPlayer::Seek` ignores non-finite values and sets the motion-history reset flag, readable once with `ConsumeMotionHistoryReset`.
+
+## Validate and recover poses
+
+Use `PoseUtilities::ValidateAndRecoverPose` before building skin palettes to ensure every bone has finite translation, finite scale, and a non-degenerate rotation quaternion.
+
+```cpp title="Engine/Modules/Animation/Include/Animation/PoseUtilities.h"
+Animation::AnimationUpdateReport report{};
+const bool valid = Animation::PoseUtilities::ValidateAndRecoverPose(candidatePose, lastValidPose, &report);
+```
+
+When `candidatePose` is valid, the helper copies it into `lastValidPose` and returns `true`. When any bone is invalid, it preserves `lastValidPose` (or initializes an identity pose if no matching prior pose exists), records `FirstAffectedIndex` and `AffectedCount`, sets `MotionHistoryReset` to `true`, and returns `false`.

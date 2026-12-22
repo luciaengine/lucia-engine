@@ -971,6 +971,9 @@ set(RENDERING_CORE_SOURCES
 	    Source/Core/DescriptorSetCache.cpp
 	    Source/Core/DrawProducerRegistry.cpp
 	    Source/Core/RendererProfile.cpp
+	    Source/Core/RenderOptionMatrix.cpp
+	    Source/Core/BodyShadeGrid.cpp
+	    Source/Core/EulerianFlowSolver.cpp
 	    Source/Core/CommandList.cpp
 	    # The compat-profile flag the resolved RendererProfile sets. Core rather
 	    # than part of the Materials block below: ShaderVariantKey reads it in
@@ -1850,6 +1853,11 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(reactive_mask_generate reactive_mask_generate.comp)
     _ge_add_shaderpkg_compute(visbuffer_decal visbuffer_decal.comp)
     _ge_add_shaderpkg_compute(hair_simulate hair_simulate.comp)
+    _ge_add_shaderpkg_compute(body_shade_eval body_shade_eval.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_advect eulerian_flow_advect.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_divergence eulerian_flow_divergence.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_pressure eulerian_flow_pressure.comp)
+    _ge_add_shaderpkg_compute(eulerian_flow_project eulerian_flow_project.comp)
     _ge_add_shaderpkg_compute(hair_shade hair_shade.comp)
     _ge_add_shaderpkg_compute(hair_opacity hair_opacity.comp)
     _ge_add_shaderpkg_compute(froxel_inject_lights froxel_inject_lights.comp)
@@ -3396,6 +3404,36 @@ if(GTest_FOUND)
             FOLDER "Rendering/Tests"
         )
         add_test(NAME ShaderCapabilityDetectorTests COMMAND $<TARGET_FILE:ShaderCapabilityDetectorTests>)
+
+        add_executable(BodyShadeGridTests Tests/BodyShadeGridTests.cpp)
+        target_link_libraries(BodyShadeGridTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        rendering_test_shader_paths(BodyShadeGridTests)
+        set_target_properties(BodyShadeGridTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME BodyShadeGridTests COMMAND $<TARGET_FILE:BodyShadeGridTests>)
+
+        add_executable(RenderOptionMatrixTests Tests/RenderOptionMatrixTests.cpp)
+        target_link_libraries(RenderOptionMatrixTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        rendering_test_shader_paths(RenderOptionMatrixTests)
+        set_target_properties(RenderOptionMatrixTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME RenderOptionMatrixTests COMMAND $<TARGET_FILE:RenderOptionMatrixTests>)
+
+        add_executable(EulerianFlowSolverTests Tests/EulerianFlowSolverTests.cpp)
+        target_link_libraries(EulerianFlowSolverTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        rendering_test_shader_paths(EulerianFlowSolverTests)
+        set_target_properties(EulerianFlowSolverTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME EulerianFlowSolverTests COMMAND $<TARGET_FILE:EulerianFlowSolverTests>)
 
     # Push constants unit tests
     add_executable(RenderingPushConstantsTests Tests/PushConstantsTests.cpp)

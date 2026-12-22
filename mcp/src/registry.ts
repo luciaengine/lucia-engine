@@ -80,10 +80,19 @@ export type ToolErrorCode =
   /** The caller's arguments are wrong; caught before dispatch. */
   | "BAD_ARGUMENT";
 
+export interface ToolErrorMeta {
+  readonly catalogCode?: string;
+  readonly stage?: string;
+  readonly fix?: string;
+}
+
 export class ToolError extends Error {
-  constructor(message: string, readonly code: ToolErrorCode = "TOOL_FAILED") {
+  readonly meta?: ToolErrorMeta;
+
+  constructor(message: string, readonly code: ToolErrorCode = "TOOL_FAILED", meta?: ToolErrorMeta) {
     super(message);
     this.name = "ToolError";
+    this.meta = meta;
   }
 }
 

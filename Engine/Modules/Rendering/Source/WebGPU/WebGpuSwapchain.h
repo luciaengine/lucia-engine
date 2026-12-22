@@ -4,6 +4,8 @@
 
 #include <webgpu/webgpu.h>
 
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -39,6 +41,9 @@ class WebGpuSwapchain
 
     bool Resize(WebGpuDevice& device, uint32_t width, uint32_t height);
     void SetVsync(WebGpuDevice& device, bool vsync);
+    bool SetHdrMode(WebGpuDevice& device, HdrOutputMode mode);
+    HdrDisplayInfo GetHdrDisplayInfo() const;
+    std::string_view GetHdrStatusReason() const { return m_HdrStatusReason; }
 
     // Acquires the frame's surface texture and repoints the slot at it.
     bool Acquire(WebGpuDevice& device);
@@ -93,6 +98,12 @@ class WebGpuSwapchain
     WGPUPresentMode m_UncappedPresentMode = WGPUPresentMode_Fifo;
     WGPUTextureFormat m_Format = WGPUTextureFormat_BGRA8Unorm;
     WGPUTextureFormat m_ViewFormat = WGPUTextureFormat_BGRA8UnormSrgb;
+    WGPUTextureFormat m_SdrFormat = WGPUTextureFormat_BGRA8Unorm;
+    WGPUTextureFormat m_SdrViewFormat = WGPUTextureFormat_BGRA8UnormSrgb;
+    bool m_SupportsRgba16Float = false;
+    HdrOutputMode m_RequestedHdrMode = HdrOutputMode::Off;
+    HdrOutputMode m_ActiveHdrMode = HdrOutputMode::Off;
+    std::string m_HdrStatusReason = "HDR display output is off.";
 };
 
 } // namespace GameEngine::Rendering

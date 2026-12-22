@@ -280,3 +280,13 @@ near surface material use the [MIT license](Tools/Web/StandaloneThree/moss/upstr
 ### Editroom
 
 [Editroom](https://github.com/robbietilton/Editroom), copyright 2026 Wonder Assembly LLC. The [MIT license](Licenses/Editroom.txt) covers the bundled macOS editor and its local patches.
+
+## RaySynapse
+
+Lucia Engine adapts automatic bone-attached capsule fitting and ground-grid body shading,
+the 3D Eulerian flow solver layout/schedule and advection/projection kernels, the
+single-source render option matrix pattern, WebGPU pre-download capability probing and
+adaptive quality tier stepping, and structured animation update recovery from
+[RaySynapse](https://github.com/georgevibing/raysynapse/tree/d1572622bc64f60a27dc20725aca8b873c279552).
+Copyright (c) 2026 georgevibing and contributors.
+See the [MIT license and copyright notice](Licenses/RaySynapse.txt).
