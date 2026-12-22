@@ -693,7 +693,8 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
         [&](RenderGraph::RGPassBuilder& p)
         {
             p.UsePipeline(m_Programs[PrepareArgs].Pipeline);
-                p.Write(indirectArgs, RenderGraph::RGBufferWrite::Storage);
+            p.Read(indirectArgs, RenderGraph::RGBufferRead::Storage);
+            p.Write(indirectArgs, RenderGraph::RGBufferWrite::Storage);
             },
         [=, this](RenderGraph::RGContext& ctx)
         {

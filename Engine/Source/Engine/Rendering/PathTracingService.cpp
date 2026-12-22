@@ -686,6 +686,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_MaterialFlags.clear();
     m_MaterialFlagsStamp = {};
     m_HasTransmissiveMaterials = false;
+    m_HasSubsurfaceMaterials = false;
     m_RetiredInstanceBuffers.clear();
     m_ViewBuffers.Clear(); // Old device already freed device resources
     m_TracePipeline = {};
@@ -810,6 +811,7 @@ void PathTracingService::TickInactive()
     m_MaterialFlags.clear();
     m_MaterialFlagsStamp = {};
     m_HasTransmissiveMaterials = false;
+    m_HasSubsurfaceMaterials = false;
     if (!m_TlasSlot.IsValid())
         return;
 
@@ -825,6 +827,7 @@ void PathTracingService::TickInactive()
     m_TlasBuildExecuted.reset();
     m_HaveSceneEpoch = false;
     m_LastSceneEpoch = 0;
+    m_LastMaterialStamp = {};
     m_InstanceScratch.clear();
     m_InstanceScratch.shrink_to_fit();
     ReleaseViewBuffers();
@@ -840,6 +843,7 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
     m_MaterialFlags.clear();
     m_MaterialFlagsStamp = {};
     m_HasTransmissiveMaterials = false;
+    m_HasSubsurfaceMaterials = false;
 
     Rendering::MeshGPURegistry* registry = m_MeshRegistry;
     if (!materials || !registry)
@@ -1005,6 +1009,7 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
         m_MaterialFlags.clear();
         m_MaterialFlagsStamp = {};
         m_HasTransmissiveMaterials = false;
+        m_HasSubsurfaceMaterials = false;
         return;
     }
     const MaterialRegistryStamp stamp = materials->GetRegistryStamp();
@@ -1013,6 +1018,7 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
     m_MaterialFlagsStamp = stamp;
     m_MaterialFlags.clear();
     m_HasTransmissiveMaterials = false;
+    m_HasSubsurfaceMaterials = false;
     materials->Registry().ForEach([this](const GUID&, const Material& mat) {
         const uint32_t slot = mat.GetGpuSceneMaterialIndex();
         if (slot == Material::kInvalidSSBOIndex)
@@ -1036,7 +1042,10 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
         if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Iridescence))
             flags |= (1u << 5);
         if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Subsurface))
+        {
             flags |= (1u << 6);
+            m_HasSubsurfaceMaterials = true;
+        }
         const auto& surface = mat.GetCompileSpec().surfaceShaderPath;
         if (surface == "Surfaces/standard_pbr_gltf.glsl")
         {
@@ -1711,14 +1720,19 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
     const bool deformActive = !deformBuilds->empty() || !deformTlasRows.empty();
     const bool anyBecameReady = m_SceneAS->BlasBecameReadyThisFrame();
     const bool anyBlasUpdatedInPlace = m_SceneAS->AnyBlasUpdatedInPlaceThisFrame();
-    const bool dynamicGeometryActive = anyBlasUpdatedInPlace || hasSkinnedInstances || hasTimeVaryingDeform;
+    const bool dynamicGeometryActive =
+        anyBlasUpdatedInPlace || hasSkinnedInstances || hasTimeVaryingDeform || !deformBuilds->empty();
     std::shared_ptr<SceneAccelerationStructureService::BuildConfirmToken> blasConfirmToken;
     std::vector<SceneAccelerationStructureService::PendingBlasBuild> builds =
         m_SceneAS->CollectPendingBuilds(blasConfirmToken);
 
-    const bool epochChanged = !m_HaveSceneEpoch || sceneEpoch != m_LastSceneEpoch;
+    const MaterialRegistryStamp materialStamp =
+        materials ? materials->GetRegistryStamp() : MaterialRegistryStamp{};
+    const bool materialChanged = !(materialStamp == m_LastMaterialStamp);
+    const bool epochChanged = !m_HaveSceneEpoch || sceneEpoch != m_LastSceneEpoch || materialChanged;
     m_HaveSceneEpoch = true;
     m_LastSceneEpoch = sceneEpoch;
+    m_LastMaterialStamp = materialStamp;
     const bool hadExtra =
         m_ActiveInstanceBuffer.IsValid() && m_ActiveInstanceBuffer.id != m_GpuScene->GetInstanceBuffer().id;
     const bool needRefresh = epochChanged || anyBecameReady || !m_TlasContentValid || skinnedActive ||
@@ -3088,9 +3102,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         const RG::RGBuffer wfQueuesRG = frame.ImportExternalBuffer(wfQueuesName, vb->WfQueuesBuf, vb->WfQueuesBytes);
 
         const uint32_t effectiveMaxBounces = (useRadianceCache && maxBounces == 2u) ? 3u : maxBounces;
-        const uint32_t wfBounceCap = (m_HasTransmissiveMaterials || effectiveOutdoor.HasWater)
-                                         ? std::max(effectiveMaxBounces, 4u)
-                                         : effectiveMaxBounces;
+        const uint32_t wfBounceCap =
+            (m_HasTransmissiveMaterials || m_HasSubsurfaceMaterials || effectiveOutdoor.HasWater)
+                ? std::max(effectiveMaxBounces, 4u)
+                : effectiveMaxBounces;
 
         auto addPrepPass = [&](const char* name, WfPushConstants push) {
             frame.AddComputePass(
@@ -3949,6 +3964,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                 ctx.Cmd->SetPushConstants(params);
                                 ctx.Cmd->Dispatch(gpGx, gpGy, 1u);
                             });
+                        frame.MarkPersistentTextureInitialized(nextForecast);
                     }
                     else if (!outHasRt)
                     {

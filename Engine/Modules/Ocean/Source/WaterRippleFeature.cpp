@@ -531,7 +531,7 @@ void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDe
         [bindings, colorTarget, depthTarget, hasDepth, pipeId](RenderGraph::RGPassBuilder& p) {
             p.UsePipeline(pipeId);
             for (const auto& b : bindings)
-                p.Read(b.Texture, RenderGraph::RGTextureRead::Sampled);
+                p.Read(b.Texture, RenderGraph::RGTextureRead::SampledVertex);
             p.AttachColor(0u, colorTarget,
                           {.Load = RenderGraph::RGLoadOp::Load, .Store = RenderGraph::RGStoreOp::Store});
             if (hasDepth)

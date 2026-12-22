@@ -281,6 +281,7 @@ class PathTracingService
     uint32_t m_LastInstanceCount = 0;
     uint64_t m_LastSceneEpoch = 0;
     bool m_HaveSceneEpoch = false;
+    MaterialRegistryStamp m_LastMaterialStamp{};
     uint64_t m_BuiltInstanceHash = 0;
     uint64_t m_PendingTlasHash = 0;
     bool m_BuiltTlasOpaque = false;
@@ -415,6 +416,7 @@ class PathTracingService
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_ReportedGltfBindlessMissing = false;
     bool m_HasTransmissiveMaterials = false;
+    bool m_HasSubsurfaceMaterials = false;
     Mathematics::Vector4 m_TransmissionBounds{};
 };
 

@@ -568,6 +568,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 p.Read(cullStateBuf, RenderGraph::RGBufferRead::Storage);
                 p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
                 p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
+                p.Read(visBufferBuf, RenderGraph::RGBufferRead::Storage);
                 p.Write(visBufferBuf, RenderGraph::RGBufferWrite::Storage);
             },
             [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)
@@ -592,6 +593,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 p.Read(cullStateBuf, RenderGraph::RGBufferRead::Storage);
                 p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
                 p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
+                p.Read(visBufferBuf, RenderGraph::RGBufferRead::Storage);
                 p.Write(visBufferBuf, RenderGraph::RGBufferWrite::Storage);
             },
             [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)

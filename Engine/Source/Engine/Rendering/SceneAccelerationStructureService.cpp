@@ -263,6 +263,7 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
                 // Drop stale BLAS and rebuild cleanly when topology or update mode changed.
                 m_Backend->DestroyBlas(existing->second.Handle);
                 m_BlasByMeshIndex.erase(existing);
+                m_MeshGeometryPublished.erase(entry.gpuMeshIndex);
                 ++m_RebuiltStaleBlas;
             }
             if (created >= kMaxBlasBuildsPerFrame)
@@ -788,16 +789,22 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
 
     auto batch = std::make_shared<std::vector<Rendering::BlasBuildRequest>>();
     batch->reserve(pendingBuilds.size() + pendingRefits.size());
+    std::vector<Rendering::AccelerationStructureHandle> queuedHandles;
+    queuedHandles.reserve(pendingBuilds.size());
     for (const PendingBlasBuild& b : pendingBuilds)
-        batch->push_back(Rendering::BlasBuildRequest{b.Handle, b.Geometry, false});
+    {
+        batch->push_back(Rendering::BlasBuildRequest{b.Handle, b.Geometry, b.PreferUpdate});
+        queuedHandles.push_back(b.Handle);
+    }
     for (uint32_t dynMeshIdx : pendingRefits)
     {
         auto it = m_BlasByMeshIndex.find(dynMeshIdx);
-        if (it != m_BlasByMeshIndex.end() && it->second.Ready && it->second.Handle.IsValid() &&
-            m_Backend->ReserveBlasScratch(it->second.Handle))
-        {
+        if (it == m_BlasByMeshIndex.end() || !it->second.Ready || !it->second.Handle.IsValid())
+            continue;
+        if (std::find(queuedHandles.begin(), queuedHandles.end(), it->second.Handle) != queuedHandles.end())
+            continue;
+        if (m_Backend->ReserveBlasScratch(it->second.Handle))
             batch->push_back(Rendering::BlasBuildRequest{it->second.Handle, it->second.Geometry, true});
-        }
     }
 
     const std::vector<Rendering::GPUInstance>& instances = m_GpuScene->GetInstances();
@@ -895,7 +902,8 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
     bool doTlasBuild = false;
     if (instanceCount > 0u)
     {
-        if (instanceCount > ioInstanceCapacity || !ioInstanceBuffer.IsValid())
+        // Always retire and allocate fresh upload buffers per build so in-flight GPU frames
+        // and multi-view passes in the same frame never overwrite offset 0 while read.
         {
             RetireBufferDeferred(ioInstanceBuffer);
             const size_t newCap = std::max<size_t>(instanceCount, 64u);
@@ -909,7 +917,6 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
             ioInstanceBuffer = m_Device->CreateBuffer(idesc);
             ioInstanceCapacity = ioInstanceBuffer.IsValid() ? newCap : 0u;
         }
-        if (instanceCount > ioMaterialCapacity || !ioMaterialBuffer.IsValid())
         {
             RetireBufferDeferred(ioMaterialBuffer);
             const size_t newCap = std::max<size_t>(instanceCount, 64u);

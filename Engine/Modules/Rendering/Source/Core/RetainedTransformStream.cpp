@@ -159,6 +159,7 @@ bool RetainedTransformStream::DeclareScatterPass(RenderGraph::RGFrame& frame, Re
         [this, instancesBuf](RenderGraph::RGPassBuilder& p)
         {
             p.UsePipeline(m_PipeId);
+            p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
             p.Write(instancesBuf, RenderGraph::RGBufferWrite::Storage);
         },
         [this, instancesBuf, upload, recordCount, instanceCapacity](RenderGraph::RGContext& ctx)

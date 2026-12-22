@@ -1013,7 +1013,7 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         [&](RenderGraph::RGPassBuilder& p)
         {
             p.UsePipeline(pipeId);
-            p.Read(atlasRG, RenderGraph::RGTextureRead::Sampled);
+            p.Read(atlasRG, RenderGraph::RGTextureRead::SampledVertex);
             p.Read(sceneColorReadRG, RenderGraph::RGTextureRead::Sampled);
             p.Read(depthFallbackRG, RenderGraph::RGTextureRead::Sampled);
             p.Read(planarReadRG, RenderGraph::RGTextureRead::Sampled);
@@ -1021,7 +1021,7 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
             for (const auto& item : drawItems)
             {
                 if (item.RippleRG.IsValid())
-                    p.Read(item.RippleRG, RenderGraph::RGTextureRead::Sampled);
+                    p.Read(item.RippleRG, RenderGraph::RGTextureRead::SampledVertex);
             }
             if (hasSunShadows)
             {
@@ -1182,7 +1182,7 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
                         p.UsePipeline(uwPipeId);
                         p.Read(underwaterGrabRG, RenderGraph::RGTextureRead::Sampled);
                         p.Read(depthFallbackRG, RenderGraph::RGTextureRead::Sampled);
-                        p.Read(atlasRG, RenderGraph::RGTextureRead::Sampled);
+                        p.Read(atlasRG, RenderGraph::RGTextureRead::SampledVertex);
                         if (exposureHistory.Graph.IsValid())
                             p.Read(exposureHistory.Graph, RenderGraph::RGBufferRead::Storage);
                         p.AttachColor(0u, colorTarget,
