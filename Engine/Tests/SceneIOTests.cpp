@@ -3563,6 +3563,60 @@ TEST(SceneIO, SaveThenLoad_RoundTripCameraExposure)
     EXPECT_FLOAT_EQ(c2->Iso, 400.0f);
 }
 
+TEST(SceneIO, CameraFisheyeRoundTripAndClamp)
+{
+    const auto scenePath = MakeTempPath("camera_fisheye.scene");
+    ECS::World w1;
+    const ECS::EntityHandle e = w1.CreateEntity();
+    ASSERT_TRUE(e.IsValid());
+    w1.AddComponentImmediate(e, Components::SceneEntityTag{{'f', 'i', 's', 'h', '\0'}});
+    Components::Camera c{};
+    c.FisheyeEnabled = true;
+    c.FisheyeProjection = Components::CameraFisheyeProjection::Stereographic;
+    c.FisheyeStrength = 0.72f;
+    c.FisheyeCircular = true;
+    w1.AddComponentImmediate(e, c);
+    ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
+
+    ECS::World w2;
+    ASSERT_TRUE(Scene::ReadSceneInto(w2, scenePath, Scene::SceneReadOptions{}));
+    const auto e2 = FindByTag(w2, "fish");
+    ASSERT_TRUE(e2.IsValid());
+    const auto* c2 = w2.GetComponent<Components::Camera>(e2);
+    ASSERT_NE(c2, nullptr);
+    EXPECT_TRUE(c2->FisheyeEnabled);
+    EXPECT_EQ(c2->FisheyeProjection, Components::CameraFisheyeProjection::Stereographic);
+    EXPECT_FLOAT_EQ(c2->FisheyeStrength, 0.72f);
+    EXPECT_TRUE(c2->FisheyeCircular);
+
+    const auto clampedPath = MakeTempPath("camera_fisheye_clamp.scene");
+    const std::string clampedText =
+        "[scene name=\"Clamp\" version=1]\n"
+        "[entity id=\"a\"]\n"
+        "SceneEntityTag.tag = a\n"
+        "Camera.fisheyeEnabled = true\n"
+        "Camera.fisheyeProjection = Orthographic\n"
+        "Camera.fisheyeStrength = 5.0\n"
+        "Camera.fisheyeCircular = false\n"
+        "[entity id=\"b\"]\n"
+        "SceneEntityTag.tag = b\n"
+        "Camera.fisheyeEnabled = true\n"
+        "Camera.fisheyeProjection = equisolid\n"
+        "Camera.fisheyeStrength = -2.0\n";
+    ASSERT_TRUE(WriteFile(clampedPath, clampedText));
+    ECS::World w3;
+    ASSERT_TRUE(Scene::ReadSceneInto(w3, clampedPath, Scene::SceneReadOptions{}));
+    const auto* ca = w3.GetComponent<Components::Camera>(FindByTag(w3, "a"));
+    const auto* cb = w3.GetComponent<Components::Camera>(FindByTag(w3, "b"));
+    ASSERT_NE(ca, nullptr);
+    ASSERT_NE(cb, nullptr);
+    EXPECT_EQ(ca->FisheyeProjection, Components::CameraFisheyeProjection::Orthographic);
+    EXPECT_FLOAT_EQ(ca->FisheyeStrength, 1.0f);
+    EXPECT_FALSE(ca->FisheyeCircular);
+    EXPECT_EQ(cb->FisheyeProjection, Components::CameraFisheyeProjection::Equisolid);
+    EXPECT_FLOAT_EQ(cb->FisheyeStrength, 0.0f);
+}
+
 TEST(SceneIO, Load_CameraSensorPresetAlsoSetsSensorHeight)
 {
     const auto scenePath = MakeTempPath("camera_sensor_preset.scene");

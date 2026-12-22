@@ -773,10 +773,12 @@ void RaindropFxSimulator::StepCameraLens(float dt, const CameraLensMotionInput& 
 
         Mathematics::Vector2 accel{gravAccel.x + whipAccel.x + lateralAccel.x + windAccel.x,
                                    gravAccel.y + whipAccel.y + lateralAccel.y + windAccel.y};
-        // Subtle convex front-element curvature gently encourages rim drops toward the edge.
-        if (radialDist > 0.35f)
+        // Convex front-element curvature gently encourages rim drops toward the edge;
+        // bulbous fisheye lenses increase radial shedding toward the perimeter.
+        const float fisheyeDome = Math::Clamp01(in.FisheyeStrength);
+        if (radialDist > 0.25f)
         {
-            const float rimSlope = 0.06f * radialDist;
+            const float rimSlope = (0.06f + 0.16f * fisheyeDome) * radialDist;
             accel.x += radialDir.x * rimSlope;
             accel.y += radialDir.y * rimSlope;
         }

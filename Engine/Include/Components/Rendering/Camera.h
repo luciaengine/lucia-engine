@@ -7,6 +7,7 @@
 #include "Components/Rendering/PostProcessVolume.h" // ExposureMode (exposure is a camera/sensor property)
 #include "Mathematics/Angle.h"
 #include "Mathematics/Curve.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,27 @@ constexpr float32 CameraSensorPresetHeightMm(CameraSensorPreset preset)
     case CameraSensorPreset::Custom:           break;
     }
     return 24.0f;
+}
+
+enum class CameraFisheyeProjection : uint32 {
+    Equidistant = 0,   // r = f * theta (linear angle-to-radius)
+    Equisolid = 1,     // r = 2 * f * sin(theta / 2) (equal solid angle)
+    Stereographic = 2, // r = 2 * f * tan(theta / 2) (conformal)
+    Orthographic = 3,  // r = f * sin(theta) (extreme spherical globe)
+};
+
+inline float32 ComputeFisheyeRenderFovYDeg(float32 authoredFovYDeg,
+                                           float32 strength,
+                                           bool circular)
+{
+    const float32 safeFov = std::clamp(authoredFovYDeg, 0.1f, 179.0f);
+    const float32 s = Math::Clamp01(strength);
+    if (s <= 1.0e-4f)
+        return safeFov;
+    const float32 targetFov = circular
+        ? std::min(std::clamp(safeFov, 120.0f, 179.0f) + 20.0f * s, 148.0f)
+        : std::min(safeFov + 35.0f * s, 145.0f);
+    return Math::Lerp(safeFov, targetFov, s);
 }
 
 inline float32 CameraFocalLengthMmFromVerticalFov(float32 fovYDegrees,
@@ -214,6 +236,12 @@ struct Camera {
     float32 LensP2 {0.0f};
     float32 LensPrincipalOffsetX {0.0f};
     float32 LensPrincipalOffsetY {0.0f};
+
+    // Optical fisheye lens projection (perspective cameras).
+    bool FisheyeEnabled {false};
+    CameraFisheyeProjection FisheyeProjection {CameraFisheyeProjection::Equidistant};
+    float32 FisheyeStrength {1.0f};
+    bool FisheyeCircular {false};
 
     // Stereoscopic camera rig settings (asymmetric off-axis frustums).
     bool StereoEnabled {false};

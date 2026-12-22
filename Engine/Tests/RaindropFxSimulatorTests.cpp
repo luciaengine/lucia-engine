@@ -482,3 +482,32 @@ TEST(RaindropFxSimulatorTests, WindowZeroSpeedFreezesSimulationAndPreservesDrops
         EXPECT_FLOAT_EQ(after[i].Age, before[i].Age);
     }
 }
+
+TEST(RaindropFxSimulatorTests, FisheyeCurvedDomeIncreasesRadialShedding)
+{
+    auto runDrop = [](float fisheyeStrength) {
+        GameEngine::Engine::Renderer::RaindropFxSimulator sim;
+        sim.Seed(55u);
+        GameEngine::Engine::Renderer::RaindropFxParticle p{};
+        p.Position = {1.35f, 0.5f};
+        p.Mass = 0.010f * 0.010f;
+        p.Density = 1.0f;
+        p.Resistance = 0.0f;
+        p.NextRandomTime = 100.0f;
+        sim.AddParticle(p);
+
+        GameEngine::Engine::Renderer::CameraLensMotionInput in{};
+        in.AspectRatio = 16.0f / 9.0f;
+        in.GravityScreen = {0.0f, 0.0f};
+        in.Intensity = 0.0f;
+        in.FisheyeStrength = fisheyeStrength;
+        for (int i = 0; i < 20; ++i)
+            sim.StepCameraLens(1.0f / 60.0f, in);
+        EXPECT_EQ(sim.Particles().size(), 1u);
+        return sim.Particles().front().Position.x;
+    };
+
+    const float flatX = runDrop(0.0f);
+    const float fisheyeX = runDrop(1.0f);
+    EXPECT_GT(fisheyeX, flatX);
+}

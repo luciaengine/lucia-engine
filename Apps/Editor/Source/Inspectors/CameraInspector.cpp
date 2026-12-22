@@ -55,6 +55,13 @@ static constexpr EnumEntry<Components::CameraSensorPreset> kSensorPresets[] = {
     {Components::CameraSensorPreset::ArriAlexa65,      "ARRI Alexa 65"},
 };
 
+static constexpr EnumEntry<Components::CameraFisheyeProjection> kFisheyeProjections[] = {
+    {Components::CameraFisheyeProjection::Equidistant,   "Equidistant"},
+    {Components::CameraFisheyeProjection::Equisolid,     "Equisolid"},
+    {Components::CameraFisheyeProjection::Stereographic, "Stereographic"},
+    {Components::CameraFisheyeProjection::Orthographic,  "Orthographic"},
+};
+
 static constexpr EnumEntry<Components::ExposureMode> kExposureModes[] = {
     {Components::ExposureMode::Fixed,    "Fixed (linear)",    "dropdown-icon--exposure-fixed"},
     {Components::ExposureMode::Manual,   "Manual (EV100)",    "dropdown-icon--exposure-manual"},
@@ -862,6 +869,37 @@ void RegisterCameraInspector()
                 if (const auto* camera = w->GetComponent<Components::Camera>(e))
                     ShowFocalLength(*focalLengthFieldSlot, camera->FovY, gateHeightField->GetValue());
             });
+
+        if (cam->Perspective)
+        {
+            AddToggleRow(ctx.Parent, "Fisheye", cam->FisheyeEnabled,
+                [commitBool, notifyInspectorRebuild](bool v) {
+                    commitBool("Toggle Camera Fisheye", v,
+                        [](Components::Camera& u, bool value) { u.FisheyeEnabled = value; });
+                    notifyInspectorRebuild();
+                },
+                "Enable optical fisheye lens projection for wide curved field of view.");
+            if (cam->FisheyeEnabled)
+            {
+                auto* projField = InspectorUI::AddEnumRow(
+                    ctx.Parent, "Fisheye Projection", kFisheyeProjections, cam->FisheyeProjection,
+                    "Fisheye mapping curve: Equidistant (linear angle), Equisolid (equal area), Stereographic (conformal), or Orthographic (globe).");
+                projField->SetOnValueChanged([w, e, n, undo, extras](Components::CameraFisheyeProjection v) {
+                    CommitComponentsWithUndo<Components::Camera>(w, e, extras, n, undo, "Change Camera Fisheye Projection",
+                        [v](Components::Camera& u) { u.FisheyeProjection = v; });
+                });
+                AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Fisheye Strength", cam->FisheyeStrength, w, e, n, undo,
+                    "Change Camera Fisheye Strength",
+                    [](Components::Camera& u, float v) { u.FisheyeStrength = Math::Clamp01(v); },
+                    1.0f, "Blend between rectilinear projection (0) and full fisheye distortion (1).", extras, 0.0f, 1.0f);
+                AddToggleRow(ctx.Parent, "Circular Fisheye", cam->FisheyeCircular,
+                    [commitBool](bool v) {
+                        commitBool("Toggle Circular Fisheye", v,
+                            [](Components::Camera& u, bool value) { u.FisheyeCircular = value; });
+                    },
+                    "Crop the image into a circular fisheye disc instead of filling the full frame.");
+            }
+        }
 
         AddToggleRow(ctx.Parent, "Lens Distortion", cam->LensDistortionEnabled,
             [commitBool](bool v) {

@@ -34,7 +34,15 @@ namespace GameEngine.Scripting
         ArriAlexa65 = 18,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 852)]
+    public enum CameraFisheyeProjection : uint
+    {
+        Equidistant = 0,
+        Equisolid = 1,
+        Stereographic = 2,
+        Orthographic = 3,
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 864)]
     [BuiltInComponent("GameEngine::Components::Camera")]
     public partial struct Camera : IComponent
     {
@@ -227,12 +235,31 @@ namespace GameEngine.Scripting
         public float LensPrincipalOffsetY;
 
         [FieldOffset(840)]
-        public bool StereoEnabled;
+        public bool FisheyeEnabled;
 
         [FieldOffset(844)]
-        public float StereoIpdMeters;
+        private CameraFisheyeProjection m_FisheyeProjection;
+        public CameraFisheyeProjection FisheyeProjection
+        {
+            readonly get => m_FisheyeProjection;
+            set => m_FisheyeProjection = (uint)value <= 3u
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "Camera.FisheyeProjection is Equidistant, Equisolid, Stereographic or Orthographic.");
+        }
 
         [FieldOffset(848)]
+        public float FisheyeStrength;
+
+        [FieldOffset(852)]
+        public bool FisheyeCircular;
+
+        [FieldOffset(853)]
+        public bool StereoEnabled;
+
+        [FieldOffset(856)]
+        public float StereoIpdMeters;
+
+        [FieldOffset(860)]
         public float StereoConvergenceMeters;
     }
 }

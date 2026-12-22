@@ -1,6 +1,7 @@
 #include "Rendering/Camera/CameraOptics.h"
 
 #include "Mathematics/Angle.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/MatrixOps.h"
 
 #include <algorithm>
@@ -19,6 +20,63 @@ bool IsIdentityDistortion(const LensDistortionParams& params)
     return !params.Enabled ||
            (params.K1 == 0.0f && params.K2 == 0.0f && params.K3 == 0.0f &&
             params.P1 == 0.0f && params.P2 == 0.0f);
+}
+
+bool HasActiveFisheye(const LensDistortionParams& params)
+{
+    return params.FisheyeEnabled && params.FisheyeStrength > 1.0e-4f;
+}
+
+float32 FisheyeRadiusFromAngle(float32 theta, FisheyeProjection model)
+{
+    switch (model)
+    {
+    case FisheyeProjection::Equisolid:
+        return 2.0f * std::sin(0.5f * theta);
+    case FisheyeProjection::Stereographic:
+        return 2.0f * std::tan(0.5f * theta);
+    case FisheyeProjection::Orthographic:
+        return std::sin(theta);
+    case FisheyeProjection::Equidistant:
+    default:
+        return theta;
+    }
+}
+
+float32 FisheyeAngleFromRadius(float32 q, FisheyeProjection model)
+{
+    switch (model)
+    {
+    case FisheyeProjection::Equisolid:
+        return 2.0f * std::asin(std::clamp(0.5f * q, 0.0f, 0.9999f));
+    case FisheyeProjection::Stereographic:
+        return 2.0f * std::atan(std::max(0.5f * q, 0.0f));
+    case FisheyeProjection::Orthographic:
+        return std::asin(std::clamp(q, 0.0f, 0.9999f));
+    case FisheyeProjection::Equidistant:
+    default:
+        return std::clamp(q, 0.0f, 1.56f);
+    }
+}
+
+float32 FisheyeRefRadius(float32 safeAspect, bool circular)
+{
+    return circular ? std::min(1.0f, safeAspect) : std::sqrt(safeAspect * safeAspect + 1.0f);
+}
+
+float32 EvalFisheyeNormalizedRadius(float32 rOut,
+                                    float32 rRef,
+                                    float32 safeTan,
+                                    float32 gMax,
+                                    FisheyeProjection model,
+                                    bool circular,
+                                    float32 strength)
+{
+    const float32 clampedR = circular ? std::min(rOut, rRef) : rOut;
+    const float32 q = (clampedR / std::max(rRef, 1.0e-5f)) * gMax;
+    const float32 theta = FisheyeAngleFromRadius(q, model);
+    const float32 rSrc = std::tan(std::min(theta, 1.56f));
+    return Math::Lerp(rOut * safeTan, rSrc, strength);
 }
 
 void EvaluateDistortionAndJacobian(float32 x,
@@ -50,6 +108,16 @@ void EvaluateDistortionAndJacobian(float32 x,
 }
 
 } // namespace
+
+bool HasActiveOpticsDistortion(const LensDistortionParams& params)
+{
+    const bool hasBrownConrady =
+        params.Enabled &&
+        (params.K1 != 0.0f || params.K2 != 0.0f || params.K3 != 0.0f ||
+         params.P1 != 0.0f || params.P2 != 0.0f ||
+         params.PrincipalOffsetX != 0.0f || params.PrincipalOffsetY != 0.0f);
+    return hasBrownConrady || HasActiveFisheye(params);
+}
 
 Mathematics::Vector2 DistortNormalizedPoint(const Mathematics::Vector2& undistorted,
                                             const LensDistortionParams& params)
@@ -128,7 +196,7 @@ Mathematics::Vector2 DistortScreenUv(const Mathematics::Vector2& uv,
                                      float32 tanHalfFovY,
                                      const LensDistortionParams& params)
 {
-    if (!params.Enabled)
+    if (!params.Enabled && !HasActiveFisheye(params))
     {
         return uv;
     }
@@ -140,11 +208,63 @@ Mathematics::Vector2 DistortScreenUv(const Mathematics::Vector2& uv,
 
     const float32 nx = (uv.x - cx) * 2.0f * safeTan * safeAspect;
     const float32 ny = (uv.y - cy) * 2.0f * safeTan;
-    const Mathematics::Vector2 d = DistortNormalizedPoint(Mathematics::Vector2(nx, ny), params);
+    // UndistortScreenUv applies fisheye first (output UV -> rectilinear norm), then Brown-Conrady undistort.
+    // Its exact inverse DistortScreenUv applies Brown-Conrady forward first, then fisheye forward.
+    const Mathematics::Vector2 d =
+        params.Enabled ? DistortNormalizedPoint(Mathematics::Vector2(nx, ny), params)
+                       : Mathematics::Vector2(nx, ny);
 
-    const float32 outU = cx + d.x / (2.0f * safeTan * safeAspect);
-    const float32 outV = cy + d.y / (2.0f * safeTan);
-    return Mathematics::Vector2(outU, outV);
+    if (!HasActiveFisheye(params))
+    {
+        const float32 outU = cx + d.x / (2.0f * safeTan * safeAspect);
+        const float32 outV = cy + d.y / (2.0f * safeTan);
+        return Mathematics::Vector2(outU, outV);
+    }
+
+    const float32 s = Math::Clamp01(params.FisheyeStrength);
+    const float32 rRect = std::sqrt(d.x * d.x + d.y * d.y);
+    if (rRect <= 1.0e-6f)
+    {
+        return Mathematics::Vector2(cx, cy);
+    }
+
+    const float32 rRef = FisheyeRefRadius(safeAspect, params.FisheyeCircular);
+    const float32 alphaRef = std::atan(safeTan * rRef);
+    const float32 gMax = std::max(FisheyeRadiusFromAngle(alphaRef, params.FisheyeModel), 1.0e-5f);
+
+    float32 rOut = 0.0f;
+    if (s >= 0.9999f)
+    {
+        const float32 theta = std::atan(rRect);
+        rOut = (FisheyeRadiusFromAngle(theta, params.FisheyeModel) / gMax) * rRef;
+    }
+    else
+    {
+        // Monotonic 1D bisection on f(r) = lerp(r * tanFov, tan(angle(r)), s) == rRect.
+        float32 lo = 0.0f;
+        float32 hi = rRef * (params.FisheyeCircular ? 1.0f : 4.0f);
+        while (!params.FisheyeCircular && hi < 64.0f &&
+               EvalFisheyeNormalizedRadius(hi, rRef, safeTan, gMax, params.FisheyeModel, false, s) < rRect)
+        {
+            hi *= 2.0f;
+        }
+        for (uint32 iter = 0; iter < 24u; ++iter)
+        {
+            const float32 mid = 0.5f * (lo + hi);
+            const float32 val =
+                EvalFisheyeNormalizedRadius(mid, rRef, safeTan, gMax, params.FisheyeModel, params.FisheyeCircular, s);
+            if (val < rRect)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        rOut = 0.5f * (lo + hi);
+    }
+
+    const float32 invR = rOut / rRect;
+    const float32 px = d.x * invR;
+    const float32 py = d.y * invR;
+    return Mathematics::Vector2(cx + px / (2.0f * safeAspect), cy + py * 0.5f);
 }
 
 Mathematics::Vector2 UndistortScreenUv(const Mathematics::Vector2& distortedUv,
@@ -154,7 +274,7 @@ Mathematics::Vector2 UndistortScreenUv(const Mathematics::Vector2& distortedUv,
                                        uint32 maxIterations,
                                        float32 tolerance)
 {
-    if (!params.Enabled)
+    if (!params.Enabled && !HasActiveFisheye(params))
     {
         return distortedUv;
     }
@@ -164,10 +284,32 @@ Mathematics::Vector2 UndistortScreenUv(const Mathematics::Vector2& distortedUv,
     const float32 cx = 0.5f + params.PrincipalOffsetX;
     const float32 cy = 0.5f + params.PrincipalOffsetY;
 
-    const float32 nxd = (distortedUv.x - cx) * 2.0f * safeTan * safeAspect;
-    const float32 nyd = (distortedUv.y - cy) * 2.0f * safeTan;
+    const float32 px = (distortedUv.x - cx) * 2.0f * safeAspect;
+    const float32 py = (distortedUv.y - cy) * 2.0f;
+    Mathematics::Vector2 norm(px * safeTan, py * safeTan);
+
+    if (HasActiveFisheye(params))
+    {
+        const float32 s = Math::Clamp01(params.FisheyeStrength);
+        const float32 r = std::sqrt(px * px + py * py);
+        if (r > 1.0e-6f)
+        {
+            const float32 rRef = FisheyeRefRadius(safeAspect, params.FisheyeCircular);
+            const float32 alphaRef = std::atan(safeTan * rRef);
+            const float32 gMax = std::max(FisheyeRadiusFromAngle(alphaRef, params.FisheyeModel), 1.0e-5f);
+            const float32 rNorm =
+                EvalFisheyeNormalizedRadius(r, rRef, safeTan, gMax, params.FisheyeModel, params.FisheyeCircular, s);
+            const float32 scale = rNorm / r;
+            norm = Mathematics::Vector2(px * scale, py * scale);
+        }
+        else
+        {
+            norm = Mathematics::Vector2(0.0f, 0.0f);
+        }
+    }
+
     const Mathematics::Vector2 u =
-        UndistortNormalizedPoint(Mathematics::Vector2(nxd, nyd), params, maxIterations, tolerance);
+        params.Enabled ? UndistortNormalizedPoint(norm, params, maxIterations, tolerance) : norm;
 
     const float32 outU = cx + u.x / (2.0f * safeTan * safeAspect);
     const float32 outV = cy + u.y / (2.0f * safeTan);

@@ -3278,7 +3278,7 @@ Editor::SceneTools::ScenePointerCamera SceneViewController::PointerCamera() cons
     if (m_RenderServices && m_CameraId != 0)
     {
         if (const auto* lens = m_RenderServices->Views().FindCameraLensDistortion(m_CameraId);
-            lens && lens->Enabled)
+            lens && Rendering::HasActiveOpticsDistortion(*lens))
         {
             camera.LensDistortion = *lens;
         }

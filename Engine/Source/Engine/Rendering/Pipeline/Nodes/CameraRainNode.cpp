@@ -7,6 +7,7 @@
 #include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
+#include "Rendering/Camera/CameraOptics.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -328,16 +329,59 @@ void CameraRainNode::DeclareForView(ViewDeclare& d)
         state.Sim.Seed(static_cast<uint32_t>(Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, viewKey + 1u)));
     }
 
+    const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
+    const LensDistortionParams* camLens = rs.Views().FindCameraLensDistortion(d.View.cameraId);
+
     CameraLensRainOptics lensOptics{};
     float apertureBlades = 7.0f;
     float apertureRoundness = 1.0f;
     float effRoundness = 1.0f;
     float apertureRotRad = 0.0f;
     float anamorphicSqueeze = 1.0f;
+    float fisheyeStrength = 0.0f;
+    float fisheyeScaleComp = 1.0f;
     if (pp.LensRainScaleWithCamera != 0)
     {
+        float effectiveFocalMm = pp.DofFocalLengthMm;
+        if (camLens && camLens->FisheyeEnabled && camLens->FisheyeStrength > 1.0e-4f)
+        {
+            fisheyeStrength = Math::Clamp01(camLens->FisheyeStrength);
+            if (camera)
+            {
+                const float p11 = std::abs(camera->proj[1][1]);
+                if (p11 > 1.0e-4f)
+                {
+                    const float tanHalfFovY = 1.0f / p11;
+                    // Derive true fisheye effective focal length from the widened render projection.
+                    effectiveFocalMm = std::max(0.5f * pp.DofSensorHeightMm / tanHalfFovY, 1.0f);
+
+                    // Compensate center magnification introduced by LensDistortion fisheye warp so
+                    // drops stay sharp and proportional while retaining a subtle bulbous dome bulge.
+                    const float rRef = camLens->FisheyeCircular
+                        ? std::min(1.0f, aspect)
+                        : std::sqrt(aspect * aspect + 1.0f);
+                    const float alphaRef = std::atan(tanHalfFovY * rRef);
+                    float gMax = alphaRef;
+                    switch (camLens->FisheyeModel)
+                    {
+                    case FisheyeProjection::Equisolid:     gMax = 2.0f * std::sin(0.5f * alphaRef); break;
+                    case FisheyeProjection::Stereographic: gMax = 2.0f * std::tan(0.5f * alphaRef); break;
+                    case FisheyeProjection::Orthographic:  gMax = std::sin(alphaRef); break;
+                    case FisheyeProjection::Equidistant:
+                    default:                               gMax = alphaRef; break;
+                    }
+                    const float fishSlope = gMax / std::max(rRef * tanHalfFovY, 1.0e-4f);
+                    const float centerSampleRate = Math::Lerp(1.0f, fishSlope, fisheyeStrength);
+                    const float centerMag = 1.0f / std::max(centerSampleRate, 0.25f);
+                    fisheyeScaleComp = 1.0f / std::clamp(std::sqrt(centerMag), 1.0f, 1.75f);
+                }
+            }
+        }
         lensOptics = ComputeCameraLensRainOptics(
-            pp.DofFocalLengthMm, pp.DofSensorHeightMm, pp.DofAperture, pp.DofFocusDistance);
+            effectiveFocalMm, pp.DofSensorHeightMm, pp.DofAperture, pp.DofFocusDistance);
+        // Fisheye compresses corners rather than stretching them rectilinearly.
+        lensOptics.WideCornerStretch *= (1.0f - fisheyeStrength);
+        lensOptics.OpticalScale *= fisheyeScaleComp;
         apertureBlades = static_cast<float>(std::clamp(pp.DofApertureBladeCount, 3, 12));
         apertureRoundness = Math::Clamp01(pp.DofApertureRoundness);
         const float stoppedDown = Math::Clamp01((pp.DofAperture - 3.5f) / 7.5f);
@@ -354,9 +398,10 @@ void CameraRainNode::DeclareForView(ViewDeclare& d)
     motion.Intensity = intensity;
     motion.DropSizeScale = userDropScale;
     motion.OpticalScale = opticalScale;
+    motion.FisheyeStrength = fisheyeStrength;
     float motionSpeed = 0.0f;
 
-    if (const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId))
+    if (camera)
     {
         // glm::lookAtLH stores right, up, forward (+Z) as the first three rows of viewRel.
         const auto& m = camera->viewRel.GetGLM();
@@ -447,6 +492,14 @@ void CameraRainNode::DeclareForView(ViewDeclare& d)
                 Mathematics::Vector3::Dot(windWS, camRight),
                 -Mathematics::Vector3::Dot(windWS, camUp),
             };
+        }
+
+        if (anamorphicSqueeze > 1.01f)
+        {
+            const float invSqueeze = 1.0f / anamorphicSqueeze;
+            motion.LateralVel.x *= invSqueeze;
+            motion.RotationalKick.x *= invSqueeze;
+            motion.WorldWindScreen.x *= invSqueeze;
         }
     }
 

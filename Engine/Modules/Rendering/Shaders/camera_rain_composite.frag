@@ -168,7 +168,7 @@ void main()
 
     // Outward dome -> negative UV shift samples across drop center for true convex inverting lenslet refraction.
     float refrScale = pc.refraction * mix(0.012, 0.048, dropMask * rimSignal + (1.0 - dropMask) * 0.12) * mix(1.0, 0.65, defocus);
-    vec2 refrShift = dome * refrScale * vec2(1.0 / aspect, 1.0);
+    vec2 refrShift = dome * refrScale * vec2(squeezeY / aspect, 1.0);
     vec2 refrUv = clamp(vUV - refrShift, minUv, maxUv);
 
     // Crisp jewel-like interior on wide/macro focus; 12-tap aperture-shaped bokeh blur + chromatic fringe when defocused.
@@ -228,6 +228,14 @@ void main()
     dropColor = mix(dropColor, envGlow, fresnel * mix(0.28, 0.14, defocus));
     dropColor += envGlow * (caustic * mix(0.35, 1.0, clamp(refrLuma + 0.25, 0.0, 1.0)));
     dropColor += mix(vec3(1.0), envGlow, 0.35) * (spec * mix(0.14, 0.36, clamp(refrLuma + 0.15, 0.0, 1.0)));
+    float anamorphicAmt = smoothstep(1.05, 2.0, clamp(pc.anamorphicSqueeze, 1.0, 4.0));
+    if (anamorphicAmt > 0.01)
+    {
+        float horizBand = exp(-dome.y * dome.y * 18.0) * (1.0 - abs(dome.x) * 0.35);
+        float glint = pow(max(spec, 0.0), 0.7) * horizBand * anamorphicAmt * 0.22 * (1.0 - bokehMode * 0.45);
+        vec3 anamorphicTint = mix(envGlow, vec3(0.55, 0.78, 1.0), 0.35);
+        dropColor += anamorphicTint * glint;
+    }
 
     oColor = vec4(mix(bgColor, dropColor, totalMask), 1.0);
 }

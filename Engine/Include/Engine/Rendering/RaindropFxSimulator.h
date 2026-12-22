@@ -62,6 +62,8 @@ struct CameraLensMotionInput
     float DropSizeScale = 1.0f;
     // Optical magnification multiplier from camera focal length and film/sensor height.
     float OpticalScale = 1.0f;
+    // Fisheye front-element dome curvature in [0, 1] for radial shedding.
+    float FisheyeStrength = 0.0f;
 };
 
 struct CameraLensRainOptics

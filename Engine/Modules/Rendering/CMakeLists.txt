@@ -1927,6 +1927,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(cas fullscreen_noinput.vert cas.frag)
     _ge_add_shaderpkg_graphics(fast_blur_dof fullscreen_noinput.vert fast_blur_dof.frag)
     _ge_add_shaderpkg_graphics(heat_distortion fullscreen_noinput.vert heat_distortion.frag)
+    _ge_add_shaderpkg_graphics(lens_distortion fullscreen_noinput.vert lens_distortion.frag)
     _ge_add_shaderpkg_graphics(camera_rain fullscreen_noinput.vert camera_rain.frag)
     _ge_add_shaderpkg_graphics(camera_rain_field camera_rain_field.vert camera_rain_field.frag)
     _ge_add_shaderpkg_graphics(camera_rain_wipe fullscreen_noinput.vert camera_rain_wipe.frag)
