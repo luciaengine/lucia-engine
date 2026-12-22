@@ -635,6 +635,7 @@ set(EDITOR_SOURCES
 	Source/SceneView/SceneViewTransformTool.cpp
 	Source/SceneView/SceneViewSelectionTool.cpp
 	Source/SceneView/NavDebugGizmo.cpp
+	Source/SceneView/ScriptDebugDrawGizmo.cpp
 	Source/SceneView/PostProcessVolumeGizmo.cpp
 	Source/SceneView/Gizmos/NavigationSurfaceGizmo.cpp
 	Source/SceneView/Gizmos/ParticleEmitterGizmo.cpp

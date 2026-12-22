@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Navigation",
-  "hash": "0x0ea1cdcabbc21084",
+  "hash": "0x49ad9a5f03d956b1",
   "constants": [],
   "enums": [
     {
@@ -9,7 +9,7 @@
       "name": "AgentState",
       "cpp": "GameEngine::Navigation::AgentState",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 22,
+      "line": 23,
       "doc": "Where an agent's order stands.",
       "underlying": "UInt8",
       "values": [
@@ -40,7 +40,7 @@
       "name": "StatusReason",
       "cpp": "GameEngine::Navigation::StatusReason",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 42,
+      "line": 43,
       "doc": "Why an agent waits or failed. None while it walks, has arrived or has no order, and while its order waits only for its path.",
       "underlying": "UInt8",
       "values": [
@@ -82,7 +82,7 @@
       "name": "ClearDestination",
       "cpp": "GameEngine::Navigation::ClearDestination",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 92,
+      "line": 93,
       "doc": "Stops the entity's NavigationAgent where it stands and drops its order: the agent is Idle.",
       "thread": "main",
       "context": "ECS::World",
@@ -97,11 +97,52 @@
       ]
     },
     {
+      "id": "Navigation.FindPath",
+      "name": "FindPath",
+      "cpp": "GameEngine::Navigation::FindPath",
+      "header": "PathfindingECS/NavigationScriptApi.h",
+      "line": 144,
+      "doc": "Solves a synchronous path from start to end on the NavigationSurface and writes waypoints into the span. Returns the total number of waypoints (which may exceed the span length); 0 when no route exists.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Int32"
+      },
+      "params": [
+        {
+          "name": "surface",
+          "kind": "Entity"
+        },
+        {
+          "name": "start",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "end",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "waypoints",
+          "kind": "Span",
+          "element": {
+            "kind": "Record",
+            "type": "Navigation.NavPathPoint"
+          },
+          "out": true
+        },
+        {
+          "name": "agentRadius",
+          "kind": "Float",
+          "default": "0.5"
+        }
+      ]
+    },
+    {
       "id": "Navigation.GetStatus",
       "name": "GetStatus",
       "cpp": "GameEngine::Navigation::GetStatus",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 98,
+      "line": 99,
       "doc": "The order of the entity's NavigationAgent. Idle, with Reason None, when it has no order or the entity has no agent. Read it each frame: an order is solved on a later frame than the one that gave it.",
       "thread": "main",
       "context": "ECS::World",
@@ -117,11 +158,39 @@
       ]
     },
     {
+      "id": "Navigation.IsPointNavigable",
+      "name": "IsPointNavigable",
+      "cpp": "GameEngine::Navigation::IsPointNavigable",
+      "header": "PathfindingECS/NavigationScriptApi.h",
+      "line": 132,
+      "doc": "True when point lies on or within radius (meters) of navigable ground on the NavigationSurface. When surface is Entity.None, uses the sole NavigationSurface in the world.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "surface",
+          "kind": "Entity"
+        },
+        {
+          "name": "point",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "radius",
+          "kind": "Float",
+          "default": "0.5"
+        }
+      ]
+    },
+    {
       "id": "Navigation.MarkDirty",
       "name": "MarkDirty",
       "cpp": "GameEngine::Navigation::MarkDirty",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 111,
+      "line": 112,
       "doc": "Rebakes the tiles under the box from `min` to `max` (exact world positions, any corner order; X and Z only) for geometry that a game placed or moved. Terrain and carving obstacles need no call. A few tiles rebake each frame; the old tiles serve until then. Returns false unless the entity has a Mesh-mode NavigationSurface.",
       "thread": "main",
       "context": "ECS::World",
@@ -144,11 +213,44 @@
       ]
     },
     {
+      "id": "Navigation.Raycast",
+      "name": "Raycast",
+      "cpp": "GameEngine::Navigation::Raycast",
+      "header": "PathfindingECS/NavigationScriptApi.h",
+      "line": 138,
+      "doc": "Casts a line along the NavigationSurface from start to end. Returns true and sets hitPoint when an obstacle or surface boundary blocks the segment; false when the segment is clear or unavailable.",
+      "thread": "main",
+      "try": true,
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "surface",
+          "kind": "Entity"
+        },
+        {
+          "name": "start",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "end",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "hitPoint",
+          "kind": "WorldPosition",
+          "out": true
+        }
+      ]
+    },
+    {
       "id": "Navigation.RequestBake",
       "name": "RequestBake",
       "cpp": "GameEngine::Navigation::RequestBake",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 105,
+      "line": 106,
       "doc": "Asks the entity's NavigationSurface to bake again from the current terrain, static collider shapes and mesh renderers. The bake starts on the next frame; a mesh keeps its current tiles until each new one is built. Returns false when the entity has no NavigationSurface.",
       "thread": "main",
       "context": "ECS::World",
@@ -163,11 +265,45 @@
       ]
     },
     {
+      "id": "Navigation.SamplePosition",
+      "name": "SamplePosition",
+      "cpp": "GameEngine::Navigation::SamplePosition",
+      "header": "PathfindingECS/NavigationScriptApi.h",
+      "line": 126,
+      "doc": "Projects point onto the nearest navigable location on the NavigationSurface within searchRadius (meters). When surface is Entity.None, uses the sole NavigationSurface in the world. False when no point is found.",
+      "thread": "main",
+      "try": true,
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "surface",
+          "kind": "Entity"
+        },
+        {
+          "name": "point",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "outPoint",
+          "kind": "WorldPosition",
+          "out": true
+        },
+        {
+          "name": "searchRadius",
+          "kind": "Float",
+          "default": "5"
+        }
+      ]
+    },
+    {
       "id": "Navigation.SetDestination",
       "name": "SetDestination",
       "cpp": "GameEngine::Navigation::SetDestination",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 88,
+      "line": 89,
       "doc": "Orders the entity's NavigationAgent to walk to `worldPoint` (an exact world position), in place of any order it has. The agent walks on the surface its Surface names, or on the only surface in the scene when Surface is empty. The order is always stored: GetStatus says, on this frame and later ones, whether it waits, walks, arrived or failed, and why. The destination moves onto the walkable ground under or beside it; when there is none within 5 m above or below and twice the agent's Radius across, the order fails with DestinationOffSurface. Returns false only when the entity has no NavigationAgent.",
       "thread": "main",
       "context": "ECS::World",
@@ -193,7 +329,7 @@
       "name": "AgentStatus",
       "cpp": "GameEngine::Navigation::AgentStatus",
       "header": "PathfindingECS/NavigationScriptApi.h",
-      "line": 67,
+      "line": 68,
       "doc": "An agent's order: where it stands, why it waits or failed, whether its path ends short of the destination, and how many surface tiles it waits for.",
       "size": 8,
       "align": 4,
@@ -223,6 +359,28 @@
           "kind": "UInt32",
           "offset": 4,
           "default": "0"
+        }
+      ]
+    },
+    {
+      "id": "Navigation.NavPathPoint",
+      "name": "NavPathPoint",
+      "cpp": "GameEngine::Navigation::NavPathPoint",
+      "header": "PathfindingECS/NavigationScriptApi.h",
+      "line": 117,
+      "doc": "One waypoint along a solved navigation path, in exact world meters.",
+      "size": 24,
+      "align": 8,
+      "fields": [
+        {
+          "name": "position",
+          "kind": "WorldPosition",
+          "offset": 0,
+          "default": [
+            "0",
+            "0",
+            "0"
+          ]
         }
       ]
     }

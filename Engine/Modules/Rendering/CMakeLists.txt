@@ -966,6 +966,8 @@ set_property(GLOBAL PROPERTY GE_SHADER_SPV_OUTPUTS "${GE_ALL_SHADER_SPV_OUTPUTS}
 set(RENDERING_CORE_SOURCES
 	    # Core interfaces
 	    Source/Core/Device.cpp
+	    Source/DebugDrawScriptApi.cpp
+	    Source/DebugDrawService.cpp
 	    Source/Core/DescriptorSetCache.cpp
 	    Source/Core/DrawProducerRegistry.cpp
 	    Source/Core/RendererProfile.cpp

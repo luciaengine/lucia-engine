@@ -27,8 +27,10 @@ using GameEngine::Mathematics::Vector2;
 using GameEngine::Mathematics::Vector3;
 using GameEngine::Mathematics::Vector4;
 using GameEngine::Mathematics::WorldPosition;
+using GameEngine::Rendering::Script::ScreenPoint;
 using GameEngine::Rendering::Script::ScreenPointToRay;
 using GameEngine::Rendering::Script::WorldRay;
+using GameEngine::Rendering::Script::WorldToScreenPoint;
 
 constexpr float kDirectionTolerance = 1e-5f;
 constexpr double kOriginTolerance = 1e-4;
@@ -213,4 +215,30 @@ TEST_F(GameCameraRayTest, TheRayStartsAtTheNearPlaneOfACameraFarFromTheWorldOrig
     EXPECT_NEAR(ray.origin.X, eye.X, kOriginTolerance);
     EXPECT_NEAR(ray.origin.Y, eye.Y, kOriginTolerance);
     EXPECT_NEAR(ray.origin.Z, eye.Z + 0.5, kOriginTolerance);
+}
+
+TEST_F(GameCameraRayTest, WorldToScreenPointRoundTripsWithScreenPointToRay)
+{
+    const WorldPosition eye{10.0, 3.0, -5.0};
+    Camera camera{};
+    camera.NearZ = 0.2f;
+    camera.FarZ = 500.0f;
+    m_World.CreateHandle(camera, Transform::FromTRS(eye, Quaternion::Identity(), Vector3(1.0f, 1.0f, 1.0f)));
+
+    m_Input.SetPlaySurface(Vector2(1600.0f, 900.0f), 1.0f);
+    const Vector2 expectedPixel(520.0f, 310.0f);
+    WorldRay ray;
+    ASSERT_TRUE(ScreenPointToRay(m_World, expectedPixel, ray));
+
+    const WorldPosition target = ray.origin + ray.direction * 25.0f;
+    ScreenPoint projected;
+    ASSERT_TRUE(WorldToScreenPoint(m_World, target, projected));
+    EXPECT_TRUE(projected.inFront);
+    EXPECT_NEAR(projected.position.x, expectedPixel.x, 0.5f);
+    EXPECT_NEAR(projected.position.y, expectedPixel.y, 0.5f);
+
+    const WorldPosition behind{eye.X, eye.Y, eye.Z - 5.0};
+    ScreenPoint behindPt;
+    ASSERT_TRUE(WorldToScreenPoint(m_World, behind, behindPt));
+    EXPECT_FALSE(behindPt.inFront);
 }

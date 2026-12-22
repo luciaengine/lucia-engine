@@ -30,6 +30,7 @@
 #include "Input/InputSystem.h"
 #include "Localization/LocalizationCatalog.h"
 #include "Platform/Capabilities.h"
+#include "Rendering/DebugDrawService.h"
 #if !defined(GE_MOBILE) && !defined(__EMSCRIPTEN__)
 #include "Platform/ControllerFeedback.h"
 #endif
@@ -1423,6 +1424,8 @@ void EngineCore::Update(float64 deltaTime)
         m_AudioSystem->Update(static_cast<float>(deltaTime));
     }
 
+    // Expire timed 3D script debug draw lines once per frame.
+    Rendering::DebugDrawService::Advance(static_cast<float>(deltaTime));
 
 #if !defined(GE_MOBILE) && !defined(__EMSCRIPTEN__)
     // Forward requested gamepad rumble intensity to connected desktop controllers.

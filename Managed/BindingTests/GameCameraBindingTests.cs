@@ -16,6 +16,7 @@ namespace GameEngine.ManagedBindingTests
         public void ScreenPointToRayAnswersFalseWithNoHost()
         {
             Assert.That(GameCamera.ScreenPointToRay(new Vector2(10f, 20f), out WorldRay _), Is.False);
+            Assert.That(GameCamera.WorldToScreenPoint(new WorldPosition { X = 0, Y = 0, Z = 10 }, out ScreenPoint _), Is.False);
         }
     }
 }

@@ -75,4 +75,59 @@ bool ScreenPointToRay(ECS::World& world, Mathematics::Vector2 point, WorldRay& r
     return true;
 }
 
+bool WorldToScreenPoint(ECS::World& world, Mathematics::WorldPosition worldPoint, ScreenPoint& screenPoint)
+{
+    screenPoint = ScreenPoint{};
+    if (!std::isfinite(worldPoint.X) || !std::isfinite(worldPoint.Y) || !std::isfinite(worldPoint.Z))
+        return false;
+
+    const Input::InputSystem* input = EngineCore::GetInstance().GetRuntimeInput();
+    if (!input)
+        return false;
+    const float pixelsPerUnit = input->GetPlaySurfacePixelsPerUnit();
+    const Mathematics::Vector2 surface = input->GetPlaySurfaceSize();
+    const auto pixelWidth = static_cast<uint32>(std::lround(surface.x * pixelsPerUnit));
+    const auto pixelHeight = static_cast<uint32>(std::lround(surface.y * pixelsPerUnit));
+    if (pixelWidth == 0 || pixelHeight == 0 || pixelsPerUnit <= 0.0f)
+        return false;
+
+    const std::optional<Engine::Renderer::Camera> camera = Engine::Renderer::FindActiveCamera(world);
+    if (!camera || (camera->params.PixelPerfect && !camera->params.Perspective))
+        return false;
+
+    const Engine::Renderer::CameraAspectResolution aspect =
+        Engine::Renderer::ResolveCameraAspect(camera->params, pixelWidth, pixelHeight);
+    const Mathematics::RectInt picture = ResolveDrawnPicture(aspect.letterbox, pixelWidth, pixelHeight);
+    if (picture.Width <= 0 || picture.Height <= 0)
+        return false;
+
+    // Subtract the eye in double precision so projection remains accurate far from the origin.
+    const Mathematics::WorldPosition eye = camera->Eye();
+    const double relX = worldPoint.X - eye.X;
+    const double relY = worldPoint.Y - eye.Y;
+    const double relZ = worldPoint.Z - eye.Z;
+    Mathematics::Matrix4x4 rotation = camera->WorldTransform();
+    rotation[3] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    const Mathematics::Matrix4x4 viewRot = Mathematics::Inverse(rotation);
+    const glm::vec4 viewPos =
+        viewRot.GetGLM() * glm::vec4(static_cast<float>(relX), static_cast<float>(relY), static_cast<float>(relZ), 1.0f);
+    const glm::vec4 clip = camera->ComputeProjectionMatrix(aspect.projectionAspect).GetGLM() * viewPos;
+
+    screenPoint.inFront = clip.w > 1e-6f;
+    if (!screenPoint.inFront)
+    {
+        screenPoint.depth = clip.z;
+        return true;
+    }
+
+    const float ndcX = clip.x / clip.w;
+    const float ndcY = clip.y / clip.w;
+    const float ndcZ = clip.z / clip.w;
+    const float pixelX = static_cast<float>(picture.X) + (ndcX * 0.5f + 0.5f) * static_cast<float>(picture.Width);
+    const float pixelY = static_cast<float>(picture.Y) + (0.5f - ndcY * 0.5f) * static_cast<float>(picture.Height);
+    screenPoint.position = Mathematics::Vector2(pixelX / pixelsPerUnit, pixelY / pixelsPerUnit);
+    screenPoint.depth = ndcZ;
+    return true;
+}
+
 } // namespace GameEngine::Rendering::Script

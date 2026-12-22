@@ -25,6 +25,18 @@ struct WorldRay
     Mathematics::Vector3 direction{0.0f, 0.0f, 1.0f};
 };
 
+/// A projected point on the play surface in the same units as Input.GetMousePosition.
+// @ge-script
+struct ScreenPoint
+{
+    /// Horizontal and vertical position on the play surface.
+    Mathematics::Vector2 position;
+    /// Normalized clip-space depth (0..1 for points inside the frustum depth range).
+    float depth = 0.0f;
+    /// True when the world point lies in front of the active camera.
+    bool inFront = false;
+};
+
 /// The ray through a point of the play surface for the active game camera: give it the position from
 /// Input.GetMousePosition, in the same units, to get the ray under the cursor. The ray starts on the
 /// camera's near plane and goes away from the camera. The same point of the picture gives the same ray
@@ -33,5 +45,12 @@ struct WorldRay
 /// has the surface, and for an orthographic pixel-perfect camera.
 // @ge-script @ge-script-try @ge-context @ge-engine-thread
 bool ScreenPointToRay(ECS::World& world, Mathematics::Vector2 point, WorldRay& ray);
+
+/// Projects a world-space point (meters) into play-surface coordinates matching Input.GetMousePosition.
+/// False when the world has no active camera, before the host sets a play surface, for an orthographic
+/// pixel-perfect camera, or for a non-finite world point. When the point lies behind the camera, returns
+/// true with inFront set to false.
+// @ge-script @ge-script-try @ge-context @ge-engine-thread
+bool WorldToScreenPoint(ECS::World& world, Mathematics::WorldPosition worldPoint, ScreenPoint& screenPoint);
 
 } // namespace GameEngine::Rendering::Script

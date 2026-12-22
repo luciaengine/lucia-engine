@@ -11,6 +11,27 @@ using System.Runtime.InteropServices;
 namespace GameEngine.Scripting
 {
     /// <summary>
+    /// A projected point on the play surface in the same units as Input.GetMousePosition.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    public struct ScreenPoint
+    {
+        /// <summary>
+        /// Creates the record with the default of every field.
+        /// </summary>
+        public ScreenPoint()
+        {
+        }
+
+        [FieldOffset(0)]
+        public Vector2 Position;
+        [FieldOffset(8)]
+        public float Depth;
+        [FieldOffset(12)]
+        public bool InFront;
+    }
+
+    /// <summary>
     /// A ray in world space: it starts at origin, in meters, and goes along direction, which has length 1.
     /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 40)]
@@ -34,8 +55,9 @@ namespace GameEngine.Scripting
     /// </summary>
     public static unsafe partial class GameCamera
     {
-        private static readonly BindingTable s_Table = BindingTable.Acquire("GameCamera", 0xB35545104CFB7401UL, 1);
+        private static readonly BindingTable s_Table = BindingTable.Acquire("GameCamera", 0x4C287919C4295864UL, 2);
         private static readonly delegate* unmanaged[Cdecl]<Vector2*, WorldRay*, byte*, int> s_ScreenPointToRay = (delegate* unmanaged[Cdecl]<Vector2*, WorldRay*, byte*, int>)s_Table[0];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, ScreenPoint*, byte*, int> s_WorldToScreenPoint = (delegate* unmanaged[Cdecl]<WorldPosition*, ScreenPoint*, byte*, int>)s_Table[1];
 
         /// <summary>
         /// The ray through a point of the play surface for the active game camera: give it the position from Input.GetMousePosition, in the same units, to get the ray under the cursor. The ray starts on the camera's near plane and goes away from the camera. The same point of the picture gives the same ray in the editor's Game View and in the Player. False when the world has no camera, when the point is in the black bars of a camera with an aspect ratio preset or outside the surface, before the host has the surface, and for an orthographic pixel-perfect camera.
@@ -49,6 +71,21 @@ namespace GameEngine.Scripting
             if (code != 0 && code != BindingErrors.NotInitialized)
                 BindingErrors.Throw(code, "GameCamera.ScreenPointToRay");
             ray = rayValue;
+            return result != 0;
+        }
+
+        /// <summary>
+        /// Projects a world-space point (meters) into play-surface coordinates matching Input.GetMousePosition. False when the world has no active camera, before the host sets a play surface, for an orthographic pixel-perfect camera, or for a non-finite world point. When the point lies behind the camera, returns true with inFront set to false.
+        /// </summary>
+        /// <remarks>Call it on the main thread or from a system the engine runs. A call from a thread the engine does not run (Task.Run, a timer) throws EngineCallException.</remarks>
+        public static bool WorldToScreenPoint(WorldPosition worldPoint, out ScreenPoint screenPoint)
+        {
+            ScreenPoint screenPointValue = default;
+            byte result = default;
+            int code = s_WorldToScreenPoint(&worldPoint, &screenPointValue, &result);
+            if (code != 0 && code != BindingErrors.NotInitialized)
+                BindingErrors.Throw(code, "GameCamera.WorldToScreenPoint");
+            screenPoint = screenPointValue;
             return result != 0;
         }
     }

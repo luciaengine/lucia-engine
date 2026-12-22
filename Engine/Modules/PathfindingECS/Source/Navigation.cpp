@@ -17,7 +17,9 @@
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldBounds.h"
 #include "Pathfinding/DetourNavMap.h"
+#include "Pathfinding/INavigationMap.h"
 #include "Pathfinding/NavSurfaceFile.h"
+#include "Pathfinding/PathBuffer.h"
 #include "Types/FlatSet.h"
 #include "Types/FormatNumber.h"
 #include "Types/StringUtils.h"
@@ -291,6 +293,109 @@ bool WriteBakedSurface(ECS::World& world, ECS::EntityHandle surface, std::vector
     if (!mesh || !mesh->IsBuilt())
         return false;
     return Pathfinding::WriteNavSurface(PathfindingECS::MakeNavigationBakedData(*component, *mesh), out);
+}
+
+namespace
+{
+
+struct ResolvedNavMap
+{
+    Pathfinding::NavigationWorld* World = nullptr;
+    Pathfinding::NavMapHandle Handle{};
+    Pathfinding::INavigationMap* Map = nullptr;
+};
+
+ResolvedNavMap ResolveQueryMap(ECS::World& world, ECS::EntityHandle surface)
+{
+    Pathfinding::NavigationWorld* navWorld = PathfindingECS::NavigationService::TryGet();
+    if (!navWorld || navWorld->HasActivePathJobs())
+        return {};
+
+    const NavigationSurface* component = nullptr;
+    if (surface.IsValid())
+    {
+        component = world.GetComponent<NavigationSurface>(surface);
+    }
+    else
+    {
+        std::size_t count = 0;
+        world.Query<ECS::Read<NavigationSurface>>().Each([&](ECS::EntityHandle, const NavigationSurface& candidate) {
+            ++count;
+            component = &candidate;
+        });
+        if (count != 1)
+            component = nullptr;
+    }
+
+    if (!component)
+        return {};
+    const Pathfinding::NavMapHandle handle = PathfindingECS::ResolveNavigationSurfaceMap(world, *component);
+    Pathfinding::INavigationMap* map = navWorld->GetMap(handle);
+    if (!map)
+        return {};
+    return {navWorld, handle, map};
+}
+
+} // namespace
+
+bool SamplePosition(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition point,
+                    Mathematics::WorldPosition& outPoint, float searchRadius)
+{
+    outPoint = {};
+    if (searchRadius <= 0.0f)
+        return false;
+    const ResolvedNavMap resolved = ResolveQueryMap(world, surface);
+    if (!resolved.Map)
+        return false;
+    return resolved.Map->GetClosestNavigablePoint(point, searchRadius, outPoint);
+}
+
+bool IsPointNavigable(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition point,
+                      float radius)
+{
+    if (radius < 0.0f)
+        return false;
+    const ResolvedNavMap resolved = ResolveQueryMap(world, surface);
+    if (!resolved.Map)
+        return false;
+    return resolved.Map->IsPointNavigable(point, radius);
+}
+
+bool Raycast(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition start,
+             Mathematics::WorldPosition end, Mathematics::WorldPosition& hitPoint)
+{
+    hitPoint = {};
+    const ResolvedNavMap resolved = ResolveQueryMap(world, surface);
+    if (!resolved.Map)
+        return false;
+    return resolved.Map->Raycast(start, end, hitPoint);
+}
+
+std::int32_t FindPath(ECS::World& world, ECS::EntityHandle surface, Mathematics::WorldPosition start,
+                      Mathematics::WorldPosition end, std::span<NavPathPoint> waypoints, float agentRadius)
+{
+    const ResolvedNavMap resolved = ResolveQueryMap(world, surface);
+    if (!resolved.World)
+        return 0;
+
+    Pathfinding::PathRequest request;
+    request.Start = start;
+    request.End = end;
+    request.AgentRadius = agentRadius > 0.0f ? agentRadius : 0.5f;
+    request.SmoothPath = true;
+
+    Pathfinding::PathHandle handle;
+    const Pathfinding::PathStatus status = resolved.World->FindPath(resolved.Handle, request, handle);
+    if (status == Pathfinding::PathStatus::Failed || !handle.IsValid())
+        return 0;
+
+    Pathfinding::PathBuffer& buffer = resolved.World->GetPathBuffer();
+    const uint32 total = buffer.GetPointCount(handle);
+    const uint32 toCopy = std::min<uint32>(total, static_cast<uint32>(waypoints.size()));
+    for (uint32 i = 0; i < toCopy; ++i)
+        waypoints[i].position = buffer.GetPoint(handle, i);
+    buffer.FreePath(handle);
+    return static_cast<std::int32_t>(total);
 }
 
 } // namespace GameEngine::Navigation

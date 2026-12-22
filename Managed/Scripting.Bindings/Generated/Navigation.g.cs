@@ -60,16 +60,37 @@ namespace GameEngine.Scripting
     }
 
     /// <summary>
+    /// One waypoint along a solved navigation path, in exact world meters.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    public struct NavPathPoint
+    {
+        /// <summary>
+        /// Creates the record with the default of every field.
+        /// </summary>
+        public NavPathPoint()
+        {
+        }
+
+        [FieldOffset(0)]
+        public WorldPosition Position;
+    }
+
+    /// <summary>
     /// The Navigation script API.
     /// </summary>
     public static unsafe partial class Navigation
     {
-        private static readonly BindingTable s_Table = BindingTable.Acquire("Navigation", 0x0EA1CDCABBC21084UL, 5);
+        private static readonly BindingTable s_Table = BindingTable.Acquire("Navigation", 0x49AD9A5F03D956B1UL, 9);
         private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_ClearDestination = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[0];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, AgentStatus*, int> s_GetStatus = (delegate* unmanaged[Cdecl]<ulong, AgentStatus*, int>)s_Table[1];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, byte*, int> s_MarkDirty = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, byte*, int>)s_Table[2];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, byte*, int> s_RequestBake = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)s_Table[3];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, byte*, int> s_SetDestination = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, byte*, int>)s_Table[4];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, NavPathPoint*, int, float, int*, int> s_FindPath = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, NavPathPoint*, int, float, int*, int>)s_Table[1];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, AgentStatus*, int> s_GetStatus = (delegate* unmanaged[Cdecl]<ulong, AgentStatus*, int>)s_Table[2];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, float, byte*, int> s_IsPointNavigable = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, float, byte*, int>)s_Table[3];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, byte*, int> s_MarkDirty = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, byte*, int>)s_Table[4];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, WorldPosition*, byte*, int> s_Raycast = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, WorldPosition*, byte*, int>)s_Table[5];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, byte*, int> s_RequestBake = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)s_Table[6];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, float, byte*, int> s_SamplePosition = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, WorldPosition*, float, byte*, int>)s_Table[7];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, WorldPosition*, byte*, int> s_SetDestination = (delegate* unmanaged[Cdecl]<ulong, WorldPosition*, byte*, int>)s_Table[8];
 
         /// <summary>
         /// The Navigation script API of one entity: `entity.Navigation`.
@@ -100,6 +121,21 @@ namespace GameEngine.Scripting
             }
 
             /// <summary>
+            /// Solves a synchronous path from start to end on the NavigationSurface and writes waypoints into the span. Returns the total number of waypoints (which may exceed the span length); 0 when no route exists.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public int FindPath(WorldPosition start, WorldPosition end, Span<NavPathPoint> waypoints, float agentRadius = 0.5f)
+            {
+                int result = default;
+                int code;
+                fixed (NavPathPoint* waypointsPointer = waypoints)
+                    code = s_FindPath(m_Entity.Bits, &start, &end, waypointsPointer, waypoints.Length, agentRadius, &result);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Navigation.FindPath");
+                return result;
+            }
+
+            /// <summary>
             /// The order of the entity's NavigationAgent. Idle, with Reason None, when it has no order or the entity has no agent. Read it each frame: an order is solved on a later frame than the one that gave it.
             /// </summary>
             /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
@@ -110,6 +146,19 @@ namespace GameEngine.Scripting
                 if (code != 0 && code != BindingErrors.NotInitialized)
                     BindingErrors.Throw(code, "Navigation.GetStatus");
                 return result;
+            }
+
+            /// <summary>
+            /// True when point lies on or within radius (meters) of navigable ground on the NavigationSurface. When surface is Entity.None, uses the sole NavigationSurface in the world.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public bool IsPointNavigable(WorldPosition point, float radius = 0.5f)
+            {
+                byte result = default;
+                int code = s_IsPointNavigable(m_Entity.Bits, &point, radius, &result);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Navigation.IsPointNavigable");
+                return result != 0;
             }
 
             /// <summary>
@@ -126,6 +175,21 @@ namespace GameEngine.Scripting
             }
 
             /// <summary>
+            /// Casts a line along the NavigationSurface from start to end. Returns true and sets hitPoint when an obstacle or surface boundary blocks the segment; false when the segment is clear or unavailable.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public bool Raycast(WorldPosition start, WorldPosition end, out WorldPosition hitPoint)
+            {
+                WorldPosition hitPointValue = default;
+                byte result = default;
+                int code = s_Raycast(m_Entity.Bits, &start, &end, &hitPointValue, &result);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Navigation.Raycast");
+                hitPoint = hitPointValue;
+                return result != 0;
+            }
+
+            /// <summary>
             /// Asks the entity's NavigationSurface to bake again from the current terrain, static collider shapes and mesh renderers. The bake starts on the next frame; a mesh keeps its current tiles until each new one is built. Returns false when the entity has no NavigationSurface.
             /// </summary>
             /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
@@ -135,6 +199,21 @@ namespace GameEngine.Scripting
                 int code = s_RequestBake(m_Entity.Bits, &result);
                 if (code != 0 && code != BindingErrors.NotInitialized)
                     BindingErrors.Throw(code, "Navigation.RequestBake");
+                return result != 0;
+            }
+
+            /// <summary>
+            /// Projects point onto the nearest navigable location on the NavigationSurface within searchRadius (meters). When surface is Entity.None, uses the sole NavigationSurface in the world. False when no point is found.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public bool SamplePosition(WorldPosition point, out WorldPosition outPoint, float searchRadius = 5f)
+            {
+                WorldPosition outPointValue = default;
+                byte result = default;
+                int code = s_SamplePosition(m_Entity.Bits, &point, &outPointValue, searchRadius, &result);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Navigation.SamplePosition");
+                outPoint = outPointValue;
                 return result != 0;
             }
 
