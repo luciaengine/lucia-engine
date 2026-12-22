@@ -179,7 +179,11 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
         std::memcpy(mapped, kRayDenoiserWeights, kModelSize);
         m_Device->FlushMappedRange(m_NetworkWeights, 0, kModelSize);
         m_Device->UnmapBuffer(m_NetworkWeights);
-        Logger::Log::Info("PathTracing: running RayDenoiser net8rq (16 layers) at {}x{}", width, height);
+        const char* wmmaEnv = std::getenv("GE_PT_NEURAL_WMMA");
+        const bool usingWmma = m_Device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
+                               !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
+        Logger::Log::Info("PathTracing: running RayDenoiser net8rq (16 layers, {}) at {}x{}",
+                          usingWmma ? "WMMA 16x16 FP16" : "FP32", width, height);
     }
 
     const uint32_t pixels = width * height;
@@ -196,6 +200,9 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
     std::array<Tensor, std::size(kLayers) + 1> tensors{};
     params.OutputChannels = 32;
     tensors[0] = passes.Dispatch(Pack, exposure, exposure, padded * 64, static_cast<uint32_t>(padded / 64));
+    const char* wmmaEnv = std::getenv("GE_PT_NEURAL_WMMA");
+    const bool usingWmma = m_Device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
+                           !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
     size_t index = 1;
     for (const Layer& layer : kLayers)
     {
@@ -211,9 +218,14 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
         params.Bias = (kDataOffset + layer.BiasOffset) / 2;
         params.Mode = layer.Mode;
         params.SkipMode = layer.SkipMode;
-        const uint32_t count = static_cast<uint32_t>(padded) >> (2 * layer.Level);
+        const uint32_t levelW = paddedW >> layer.Level;
+        const uint32_t levelH = paddedH >> layer.Level;
+        const uint32_t count = levelW * levelH;
+        const uint32_t groups = usingWmma
+            ? ((levelW + 15u) / 16u) * ((levelH + 1u) / 2u)
+            : (count + 31u) / 32u;
         tensors[index++] = passes.Dispatch(Convolve, a, b, count * layer.Channels * 2u,
-                                           (count + 31u) / 32u, layer.Channels / 16u);
+                                           groups, layer.Channels / 16u);
     }
     const Tensor estimate = tensors.back();
     const Tensor partial = passes.Dispatch(Measure, estimate, exposure, kGroups * 32, kGroups);
