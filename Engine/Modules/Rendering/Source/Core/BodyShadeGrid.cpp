@@ -26,11 +26,6 @@ constexpr uint32 kBodyWords = 16u;
 constexpr uint32 kCapsuleWords = 8u;
 constexpr float kMinRadius = 1e-3f;
 
-glm::vec3 ToGlm(const Mathematics::Vector3& v)
-{
-    return glm::vec3(v.x, v.y, v.z);
-}
-
 glm::vec3 ReadVec3(const std::vector<uint32>& words, size_t offset)
 {
     return glm::vec3(
@@ -140,8 +135,8 @@ BodyShadeGridData BuildBodyShadeGrid(
         while (i < capsules.size() && capsules[i].BodyId == bodyId)
         {
             const BodyShadeCapsule& c = capsules[i++];
-            const glm::vec3 a = ToGlm(c.EndA);
-            const glm::vec3 b = ToGlm(c.EndB);
+            const glm::vec3 a = static_cast<glm::vec3>(c.EndA);
+            const glm::vec3 b = static_cast<glm::vec3>(c.EndB);
             if (!std::isfinite(glm::dot(a, a)) || !std::isfinite(glm::dot(b, b)) || !std::isfinite(c.Radius))
                 continue;
             if (added < kBodyShadeMaxCapsulesPerBody)
@@ -162,8 +157,8 @@ BodyShadeGridData BuildBodyShadeGrid(
         glm::mat3 spread(0.0f);
         for (const BodyShadeCapsule& c : parts)
         {
-            const glm::vec3 da = ToGlm(c.EndA) - mean;
-            const glm::vec3 db = ToGlm(c.EndB) - mean;
+            const glm::vec3 da = static_cast<glm::vec3>(c.EndA) - mean;
+            const glm::vec3 db = static_cast<glm::vec3>(c.EndB) - mean;
             spread += glm::outerProduct(da, da) + glm::outerProduct(db, db);
         }
         glm::vec3 axis(0.0f, 1.0f, 0.0f);
@@ -183,7 +178,7 @@ BodyShadeGridData BuildBodyShadeGrid(
         float wide = 0.0f;
         for (const BodyShadeCapsule& c : parts)
         {
-            for (const glm::vec3 p : {ToGlm(c.EndA), ToGlm(c.EndB)})
+            for (const glm::vec3 p : {static_cast<glm::vec3>(c.EndA), static_cast<glm::vec3>(c.EndB)})
             {
                 const float along = glm::dot(p - mean, axis);
                 bottom = std::min(bottom, along - c.Radius);
@@ -204,8 +199,8 @@ BodyShadeGridData BuildBodyShadeGrid(
         {
             body.TightRadius = std::max(
                 body.TightRadius,
-                c.Radius + std::max(SegmentDistance(body.EndA, body.EndB, ToGlm(c.EndA)),
-                                    SegmentDistance(body.EndA, body.EndB, ToGlm(c.EndB))));
+                c.Radius + std::max(SegmentDistance(body.EndA, body.EndB, static_cast<glm::vec3>(c.EndA)),
+                                    SegmentDistance(body.EndA, body.EndB, static_cast<glm::vec3>(c.EndB))));
         }
         body.FarStart = std::max(1.5f * (half + body.TightRadius), 0.1f);
 
@@ -220,7 +215,7 @@ BodyShadeGridData BuildBodyShadeGrid(
             const glm::vec3 samplePos = mid + dir * (1.25f * body.FarStart);
             float open = 1.0f;
             for (const BodyShadeCapsule& c : parts)
-                open *= 1.0f - HiddenSkyFactor(ToGlm(c.EndA), ToGlm(c.EndB), c.Radius, samplePos, -dir);
+                open *= 1.0f - HiddenSkyFactor(static_cast<glm::vec3>(c.EndA), static_cast<glm::vec3>(c.EndB), c.Radius, samplePos, -dir);
             sumAll += 1.0f - open;
             sumOne += HiddenSkyFactor(body.EndA, body.EndB, body.TightRadius, samplePos, -dir);
         }
@@ -352,8 +347,8 @@ float32 EvaluateBodyShadeCpu(
     if (grid.Words.size() < kHeaderWords || grid.BodyCount == 0u || grid.Strength <= 0.0f)
         return 1.0f;
 
-    const glm::vec3 p = ToGlm(worldPos);
-    const glm::vec3 n = glm::normalize(ToGlm(worldNormal));
+    const glm::vec3 p = static_cast<glm::vec3>(worldPos);
+    const glm::vec3 n = glm::normalize(static_cast<glm::vec3>(worldNormal));
     const float gx = (p.x - grid.OriginX) * grid.InvCellSize;
     const float gz = (p.z - grid.OriginZ) * grid.InvCellSize;
     if (gx < 0.0f || gz < 0.0f || gx >= static_cast<float>(grid.GridWidth) || gz >= static_cast<float>(grid.GridHeight))

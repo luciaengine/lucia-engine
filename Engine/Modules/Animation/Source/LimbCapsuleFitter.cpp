@@ -1,15 +1,14 @@
 #include "Animation/LimbCapsuleFitter.h"
 
 #include "Animation/Skeleton/SkeletonData.h"
+#include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 
 #include <glm/glm.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <map>
-#include <set>
-#include <tuple>
 #include <utility>
 
 // Adapted from RaySynapse engine/animation/limbs.cpp
@@ -34,11 +33,6 @@ struct CapsuleFit
     float Radius = kMinCapsuleRadius;
     float SquaredMiss = 0.0f;
 };
-
-glm::vec3 ToGlm(const Mathematics::Vector3& v)
-{
-    return glm::vec3(v.x, v.y, v.z);
-}
 
 Mathematics::Vector3 FromGlm(const glm::vec3& v)
 {
@@ -198,7 +192,7 @@ struct BoneGroup
     glm::vec3 Center{0.0f};
     uint32 OwnerBone = 0;
     size_t OwnerCount = 0;
-    std::set<size_t> Links;
+    FlatSet<size_t> Links;
 };
 
 void SettleGroup(BoneGroup& group)
@@ -234,29 +228,30 @@ float ComputeBendPenalty(const BoneGroup& a, const BoneGroup& b)
     return sum;
 }
 
-void UnlinkGroup(std::vector<BoneGroup>& groups, size_t index, std::set<size_t>& outLinks)
+void UnlinkGroup(std::vector<BoneGroup>& groups, size_t index, FlatSet<size_t>& outLinks)
 {
     outLinks = std::exchange(groups[index].Links, {});
     for (size_t other : outLinks)
-        groups[other].Links.erase(index);
+        groups[other].Links.Erase(index);
 }
 
 void LinkGroups(std::vector<BoneGroup>& groups, size_t a, size_t b)
 {
     if (a == b)
         return;
-    groups[a].Links.insert(b);
-    groups[b].Links.insert(a);
+    groups[a].Links.Insert(b);
+    groups[b].Links.Insert(a);
 }
 
-void BridgeGroups(std::vector<BoneGroup>& groups, std::set<size_t> open)
+void BridgeGroups(std::vector<BoneGroup>& groups, FlatSet<size_t> open)
 {
-    if (open.empty())
+    if (open.Empty())
         return;
     std::vector<size_t> connected;
-    connected.push_back(*open.begin());
-    open.erase(open.begin());
-    while (!open.empty())
+    const size_t seed = *open.begin();
+    connected.push_back(seed);
+    open.Erase(seed);
+    while (!open.Empty())
     {
         float bestDist = std::numeric_limits<float>::max();
         size_t from = connected[0];
@@ -276,7 +271,7 @@ void BridgeGroups(std::vector<BoneGroup>& groups, std::set<size_t> open)
         }
         LinkGroups(groups, from, to);
         connected.push_back(to);
-        open.erase(to);
+        open.Erase(to);
     }
 }
 
@@ -291,7 +286,7 @@ void JoinGroups(std::vector<BoneGroup>& groups, size_t to, size_t from, size_t& 
         dst.OwnerBone = src.OwnerBone;
     }
     src.Points.clear();
-    std::set<size_t> srcLinks;
+    FlatSet<size_t> srcLinks;
     UnlinkGroup(groups, from, srcLinks);
     for (size_t other : srcLinks)
     {
@@ -300,6 +295,28 @@ void JoinGroups(std::vector<BoneGroup>& groups, size_t to, size_t from, size_t& 
     }
     SettleGroup(dst);
     --activeCount;
+}
+
+struct VoxelSample
+{
+    uint32 Owner = 0;
+    int X = 0;
+    int Y = 0;
+    int Z = 0;
+    glm::vec3 Position{0.0f};
+};
+
+bool VoxelSampleLess(const VoxelSample& a, const VoxelSample& b)
+{
+    if (a.Owner != b.Owner) return a.Owner < b.Owner;
+    if (a.X != b.X) return a.X < b.X;
+    if (a.Y != b.Y) return a.Y < b.Y;
+    return a.Z < b.Z;
+}
+
+bool VoxelSampleSameCell(const VoxelSample& a, const VoxelSample& b)
+{
+    return a.Owner == b.Owner && a.X == b.X && a.Y == b.Y && a.Z == b.Z;
 }
 
 } // namespace
@@ -347,7 +364,7 @@ bool FitLimbCapsules(
     vertices.reserve(restPositions.size());
     for (size_t i = 0; i < restPositions.size(); ++i)
     {
-        const glm::vec3 p = ToGlm(restPositions[i]);
+        const glm::vec3 p = static_cast<glm::vec3>(restPositions[i]);
         if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
         {
             SetError(outError, "Vertex positions must be finite");
@@ -361,7 +378,7 @@ bool FitLimbCapsules(
     const float diag = glm::length(boundsMax - boundsMin);
     const float cellSize = std::max(diag / 100.0f, kMinCellSize);
     std::vector<std::vector<glm::vec3>> bonePoints(boneCount);
-    std::set<std::tuple<uint32, int, int, int>> occupiedCells;
+    std::vector<VoxelSample> samples;
 
     for (size_t i = 0; i < triangleIndices.size(); i += 3u)
     {
@@ -384,13 +401,16 @@ bool FitLimbCapsules(
                 const glm::vec3 p = bx * a.second + by * b.second + bz * c.second;
                 const uint32 owner = (bx >= by && bx >= bz) ? a.first : (by >= bz ? b.first : c.first);
                 const glm::ivec3 cell((p - boundsMin) / cellSize);
-                if (occupiedCells.insert({owner, cell.x, cell.y, cell.z}).second)
-                    bonePoints[owner].push_back(p);
+                samples.push_back(VoxelSample{owner, cell.x, cell.y, cell.z, p});
             }
         }
     }
+    std::sort(samples.begin(), samples.end(), VoxelSampleLess);
+    const auto uniqueEnd = std::unique(samples.begin(), samples.end(), VoxelSampleSameCell);
+    for (auto it = samples.begin(); it != uniqueEnd; ++it)
+        bonePoints[it->Owner].push_back(it->Position);
 
-    // Fold tiny leaf joints (e.g. twist or correction bones) into their parent when one capsule fits well.
+    // Merge leaf joints (such as twist or correction bones) into their parent when one capsule fits.
     {
         std::vector<int> childCounts(boneCount, 0);
         for (uint32 i = 0; i < boneCount; ++i)
@@ -451,7 +471,7 @@ bool FitLimbCapsules(
     {
         if (!groups[i].Points.empty())
             continue;
-        std::set<size_t> links;
+        FlatSet<size_t> links;
         UnlinkGroup(groups, i, links);
         auto emptyNeighbor = std::find_if(links.begin(), links.end(), [&](size_t idx) { return groups[idx].Points.empty(); });
         if (emptyNeighbor == links.end())
@@ -498,7 +518,7 @@ bool FitLimbCapsules(
         for (size_t i = 0; i < groups.size(); ++i)
         {
             if (!groups[i].Points.empty() && groups[i].Points.size() * 200u < totalPoints &&
-                !groups[i].Links.empty() &&
+                !groups[i].Links.Empty() &&
                 (smallest == groups.size() || groups[i].Points.size() < groups[smallest].Points.size()))
             {
                 smallest = i;
@@ -515,7 +535,8 @@ bool FitLimbCapsules(
     }
 
     // Greedily merge the adjacent pair with the lowest normalized fit + bend error.
-    std::map<std::pair<size_t, size_t>, float> pairCost;
+    FlatMap<std::pair<size_t, size_t>, float> pairCost;
+    std::vector<std::pair<size_t, size_t>> stalePairs;
     while (activeCount > maxCapsules)
     {
         float bestCost = std::numeric_limits<float>::max();
@@ -529,18 +550,26 @@ bool FitLimbCapsules(
             {
                 if (other <= i || groups[other].Points.empty())
                     continue;
-                auto [it, inserted] = pairCost.try_emplace({i, other}, 0.0f);
-                if (inserted)
+                const std::pair<size_t, size_t> key{i, other};
+                float* existing = pairCost.Find(key);
+                float cost = 0.0f;
+                if (existing != nullptr)
+                {
+                    cost = *existing;
+                }
+                else
                 {
                     const float combinedMiss = FitCapsuleToPoints(groups[i].Points, groups[other].Points).SquaredMiss;
                     const float delta = combinedMiss - groups[i].Fit.SquaredMiss - groups[other].Fit.SquaredMiss;
-                    const float minRadius = std::max(std::min(groups[i].Fit.Radius, groups[other].Fit.Radius), kMinCapsuleRadius);
-                    it->second = (delta + ComputeBendPenalty(groups[i], groups[other])) / minRadius;
+                    const float smallerRadius = std::min(groups[i].Fit.Radius, groups[other].Fit.Radius);
+                    const float minRadius = std::max(smallerRadius, kMinCapsuleRadius);
+                    cost = (delta + ComputeBendPenalty(groups[i], groups[other])) / minRadius;
+                    pairCost.InsertOrAssign(key, cost);
                 }
-                if (!foundPair || it->second < bestCost)
+                if (!foundPair || cost < bestCost)
                 {
-                    bestCost = it->second;
-                    bestPair = it->first;
+                    bestCost = cost;
+                    bestPair = key;
                     foundPair = true;
                 }
             }
@@ -548,10 +577,15 @@ bool FitLimbCapsules(
         if (!foundPair)
             break;
         JoinGroups(groups, bestPair.first, bestPair.second, activeCount);
-        std::erase_if(pairCost, [&](const auto& entry) {
+        stalePairs.clear();
+        for (const auto& entry : pairCost)
+        {
             const auto [a, b] = entry.first;
-            return a == bestPair.first || b == bestPair.first || a == bestPair.second || b == bestPair.second;
-        });
+            if (a == bestPair.first || b == bestPair.first || a == bestPair.second || b == bestPair.second)
+                stalePairs.push_back(entry.first);
+        }
+        for (const auto& key : stalePairs)
+            pairCost.Erase(key);
     }
 
     for (const BoneGroup& g : groups)
@@ -591,8 +625,8 @@ bool AppendPosedLimbCapsules(
     {
         const glm::mat4 world = modelGlm * boneWorldMatrices[limb.BoneIndex].GetGLM();
         WorldLimbCapsule cap{};
-        cap.EndA = FromGlm(glm::vec3(world * glm::vec4(ToGlm(limb.EndA), 1.0f)));
-        cap.EndB = FromGlm(glm::vec3(world * glm::vec4(ToGlm(limb.EndB), 1.0f)));
+        cap.EndA = FromGlm(glm::vec3(world * glm::vec4(static_cast<glm::vec3>(limb.EndA), 1.0f)));
+        cap.EndB = FromGlm(glm::vec3(world * glm::vec4(static_cast<glm::vec3>(limb.EndB), 1.0f)));
         cap.Radius = std::max(limb.Radius * clampedScale, kMinCapsuleRadius);
         cap.BodyId = bodyId;
         outCapsules.push_back(cap);

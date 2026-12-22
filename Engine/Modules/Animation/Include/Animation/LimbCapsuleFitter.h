@@ -5,6 +5,7 @@
 
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "Types/Types.h"
 
 #include <cstdint>
@@ -34,7 +35,7 @@ struct FittedLimbCapsule
 struct SkinnedVertexInfluence
 {
     uint32 BoneIndices[4]{0, 0, 0, 0};
-    float32 Weights[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 Weights;
 };
 
 // A posed capsule in world space, tagged with the body id it belongs to.

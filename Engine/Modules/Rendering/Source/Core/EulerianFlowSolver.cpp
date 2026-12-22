@@ -50,7 +50,11 @@ Mathematics::Vector4 MaxVec4(const Mathematics::Vector4& a, const Mathematics::V
 
 Mathematics::Vector4 LerpVec4(const Mathematics::Vector4& a, const Mathematics::Vector4& b, float t)
 {
-    return a + (b - a) * t;
+    return Mathematics::Vector4(
+        Math::Lerp(a.x, b.x, t),
+        Math::Lerp(a.y, b.y, t),
+        Math::Lerp(a.z, b.z, t),
+        Math::Lerp(a.w, b.w, t));
 }
 
 Mathematics::Vector4 SampleTransport(

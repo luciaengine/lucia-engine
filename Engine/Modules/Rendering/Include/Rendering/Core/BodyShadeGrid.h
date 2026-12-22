@@ -34,19 +34,8 @@ struct BodyShadeGridConfig
     uint32 MaxGridAxisCells = 64u;
 };
 
-// Packed GPU buffer layout (matches Shaders/Includes/body_shade.glsl):
-//   Header (16 uint words):
-//     [0] bodyCount, [1] strideWords, [2] gridWidth, [3] gridHeight,
-//     [4] originX (f32), [5] gridOffsetWords, [6] strength (f32), [7] invReach (f32),
-//     [8] originZ (f32), [9] invCellSize (f32), [10] capsulesOffsetWords, [11] capsuleCount,
-//     [12..15] reserved (0)
-//   Bodies (bodyCount * 16 words):
-//     [0..2] endA, [3] tightRadius, [4..6] endB, [7] thickRadius,
-//     [8] firstCapsuleWord, [9] endCapsuleWord, [10] farStart, [11] farInvSpan,
-//     [12] bodyId, [13..15] reserved (0)
-//   Capsules (capsuleCount * 8 words):
-//     [0..2] endA, [3] radius, [4..6] endB, [7] bodyId
-//   Grid (gridWidth * gridHeight * strideWords words): bitmask of bodies covering each XZ cell.
+// Packed GPU buffer matching Shaders/Includes/body_shade.glsl:
+// 16-word header, 16-word body entries, 8-word capsules, and XZ bitmask grid.
 struct BodyShadeGridData
 {
     std::vector<uint32> Words;
