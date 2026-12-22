@@ -220,3 +220,42 @@ TEST(InputScriptApiTests, DescribedRecordLayoutsAreTheCompilers)
     EXPECT_EQ(DescribedOffset(state, "justReleased"), offsetof(ActionState, justReleased));
     EXPECT_EQ(DescribedOffset(state, "value"), offsetof(ActionState, value));
 }
+
+TEST(InputScriptApiTests, GamepadRumbleClampsAndTimesOutAndTouchLifecycleWorks)
+{
+    InputSystem input;
+    EXPECT_FLOAT_EQ(Script::GetGamepadRumbleIntensity(input), 0.0f);
+
+    Script::SetGamepadRumble(input, 2.5f, 0.1f);
+    EXPECT_FLOAT_EQ(Script::GetGamepadRumbleIntensity(input), 1.0f);
+    input.Update(0.05f);
+    EXPECT_FLOAT_EQ(Script::GetGamepadRumbleIntensity(input), 1.0f);
+    input.Update(0.06f);
+    EXPECT_FLOAT_EQ(Script::GetGamepadRumbleIntensity(input), 0.0f);
+
+    Script::SetGamepadRumble(input, 0.4f, 0.0f);
+    input.Update(1.0f);
+    EXPECT_FLOAT_EQ(Script::GetGamepadRumbleIntensity(input), 0.4f);
+    Script::StopGamepadRumble(input);
+    EXPECT_FLOAT_EQ(Script::GetGamepadRumbleIntensity(input), 0.0f);
+
+    EXPECT_EQ(Script::GetTouchCount(input), 0);
+    TouchPoint tp;
+    EXPECT_FALSE(Script::TryGetTouch(input, 0, tp));
+
+    input.SetTouchPoint(7, {10.0f, 20.0f}, TouchPhase::Began, 0.8f);
+    EXPECT_EQ(Script::GetTouchCount(input), 1);
+    ASSERT_TRUE(Script::TryGetTouch(input, 0, tp));
+    EXPECT_EQ(tp.id, 7);
+    EXPECT_EQ(tp.phase, TouchPhase::Began);
+    EXPECT_FLOAT_EQ(tp.pressure, 0.8f);
+
+    input.SetTouchPoint(7, {15.0f, 24.0f}, TouchPhase::Moved, 0.9f);
+    ASSERT_TRUE(Script::TryGetTouch(input, 0, tp));
+    EXPECT_FLOAT_EQ(tp.delta.x, 5.0f);
+    EXPECT_FLOAT_EQ(tp.delta.y, 4.0f);
+
+    input.SetTouchPoint(7, {15.0f, 24.0f}, TouchPhase::Ended, 0.0f);
+    input.Update(0.016f);
+    EXPECT_EQ(Script::GetTouchCount(input), 0);
+}

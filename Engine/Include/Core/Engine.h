@@ -99,6 +99,14 @@ namespace Audio
 {
 class AudioSystem;
 }
+namespace Localization
+{
+class LocalizationCatalog;
+}
+namespace Platform
+{
+class ControllerFeedback;
+}
 } // namespace GameEngine
 
 namespace GameEngine
@@ -277,6 +285,11 @@ class EngineCore
      * Resolves async init on first call if still pending.
      */
     Audio::AudioSystem* GetAudioSystem();
+
+    /**
+     * @brief Get or lazily create the engine-wide fallback LocalizationCatalog.
+     */
+    std::shared_ptr<Localization::LocalizationCatalog> GetLocalizationCatalog();
 
     /**
      * @brief Get primary ECS world (opaque to external systems for now)
@@ -563,6 +576,13 @@ class EngineCore
     bool m_AudioInitDeferred = false;
     // Serializes the one-time join of the audio init.
     std::mutex m_AudioInitMutex;
+
+    // Fallback localization catalog shared by scripts when no UIManager provides one.
+    std::shared_ptr<Localization::LocalizationCatalog> m_LocalizationCatalog;
+    std::mutex m_LocalizationMutex;
+
+    // Desktop controller rumble feedback driven from EngineCore::Update.
+    UniquePtr<Platform::ControllerFeedback> m_ControllerFeedback;
 
     // ECS primary world (Phase 1 façade target)
     UniquePtr<ECS::World> m_PrimaryWorld;

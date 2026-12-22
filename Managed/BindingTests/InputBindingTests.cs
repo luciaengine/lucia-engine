@@ -140,5 +140,20 @@ namespace GameEngine.ManagedBindingTests
             Assert.That(error!.Message, Does.StartWith(function + ": `"));
             Assert.That(error.Message, Does.Contain("is 0, which names no id"));
         }
+
+        /// <summary>Gamepad rumble and touch polling calls execute cleanly through GameEngine.Native.</summary>
+        [Test]
+        public void RumbleAndTouchApisExecuteCleanly()
+        {
+            Input.SetGamepadRumble(0.5f, 0.1f);
+            float intensity = Input.GetGamepadRumbleIntensity();
+            Assert.That(intensity, Is.InRange(0f, 1f));
+            Input.StopGamepadRumble();
+            Assert.That(Input.GetGamepadRumbleIntensity(), Is.EqualTo(0f));
+
+            int count = Input.GetTouchCount();
+            Assert.That(count, Is.GreaterThanOrEqualTo(0));
+            Assert.That(Input.TryGetTouch(count + 1, out TouchPoint _), Is.False);
+        }
     }
 }

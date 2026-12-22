@@ -2,8 +2,10 @@
 #include "Input/KeyCodes.h"
 #include "Input/GamepadCodes.h"
 #include "Input/Gamepad/GamepadPoller.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -141,6 +143,15 @@ public:
     };
     GamepadState m_Gamepads[kMaxGamepads] = {};
 
+    // Timed gamepad rumble request (consumed by host ControllerFeedback pump).
+    float m_RumbleIntensity = 0.0f;
+    float m_RumbleRemainingSeconds = 0.0f;
+    bool m_RumbleTimed = false;
+
+    // Active touch contacts (up to 10 simultaneous fingers).
+    static constexpr std::size_t kMaxTouchPoints = 10;
+    std::vector<TouchPoint> m_Touches;
+
     int m_CurrentMods = 0;
 
     // Contexts and stack (higher index = higher priority).
@@ -257,11 +268,33 @@ InputSystem::InputSystem(SinkRole role)
 
 InputSystem::~InputSystem() = default;
 
-void InputSystem::Update(float /*deltaTime*/) {
+void InputSystem::Update(float deltaTime) {
     // Frame boundary for poll claims: polls made from here until the next Update
     // belong to this frame, and the events that arrive before that next Update
     // see them as the current frame's claims.
     ++m_Impl->m_Frame;
+
+    // Advance timed gamepad rumble.
+    if (m_Impl->m_RumbleTimed && deltaTime > 0.0f) {
+        m_Impl->m_RumbleRemainingSeconds -= deltaTime;
+        if (m_Impl->m_RumbleRemainingSeconds <= 0.0f) {
+            m_Impl->m_RumbleIntensity = 0.0f;
+            m_Impl->m_RumbleRemainingSeconds = 0.0f;
+            m_Impl->m_RumbleTimed = false;
+        }
+    }
+
+    // Reap touch contacts that ended or were canceled on the previous frame.
+    if (!m_Impl->m_Touches.empty()) {
+        std::erase_if(m_Impl->m_Touches, [](const TouchPoint& tp) {
+            return tp.phase == TouchPhase::Ended || tp.phase == TouchPhase::Canceled;
+        });
+        for (TouchPoint& tp : m_Impl->m_Touches) {
+            tp.delta = {};
+            if (tp.phase == TouchPhase::Began || tp.phase == TouchPhase::Moved)
+                tp.phase = TouchPhase::Stationary;
+        }
+    }
 
     // Recompute action states from current key state.
     m_Impl->UpdateActionsFromKeys();
@@ -1099,6 +1132,83 @@ void InputSystem::Impl::UpdateActionsFromKeys() {
                 st.value = value;
         }
     }
+}
+
+void InputSystem::SetGamepadRumble(float intensity, float durationSeconds)
+{
+    if (!std::isfinite(intensity) || intensity <= 0.0f)
+    {
+        StopGamepadRumble();
+        return;
+    }
+    m_Impl->m_RumbleIntensity = Math::Clamp01(intensity);
+    if (std::isfinite(durationSeconds) && durationSeconds > 0.0f)
+    {
+        m_Impl->m_RumbleRemainingSeconds = durationSeconds;
+        m_Impl->m_RumbleTimed = true;
+    }
+    else
+    {
+        m_Impl->m_RumbleRemainingSeconds = 0.0f;
+        m_Impl->m_RumbleTimed = false;
+    }
+}
+
+void InputSystem::StopGamepadRumble()
+{
+    m_Impl->m_RumbleIntensity = 0.0f;
+    m_Impl->m_RumbleRemainingSeconds = 0.0f;
+    m_Impl->m_RumbleTimed = false;
+}
+
+float InputSystem::GetGamepadRumbleIntensity() const
+{
+    return m_Impl->m_RumbleIntensity;
+}
+
+void InputSystem::SetTouchPoint(std::int32_t id, Mathematics::Vector2 position, TouchPhase phase, float pressure)
+{
+    const float clampedPressure = std::isfinite(pressure) ? Math::Clamp01(pressure) : 1.0f;
+    auto& touches = m_Impl->m_Touches;
+    for (TouchPoint& tp : touches)
+    {
+        if (tp.id == id)
+        {
+            tp.delta = position - tp.position;
+            tp.position = position;
+            tp.phase = phase;
+            tp.pressure = clampedPressure;
+            return;
+        }
+    }
+    if (touches.size() >= Impl::kMaxTouchPoints)
+        return;
+    TouchPoint tp;
+    tp.id = id;
+    tp.position = position;
+    tp.delta = {};
+    tp.phase = phase;
+    tp.pressure = clampedPressure;
+    touches.push_back(tp);
+}
+
+void InputSystem::ClearTouches()
+{
+    m_Impl->m_Touches.clear();
+}
+
+std::int32_t InputSystem::GetTouchCount() const
+{
+    return static_cast<std::int32_t>(m_Impl->m_Touches.size());
+}
+
+bool InputSystem::TryGetTouch(std::int32_t index, TouchPoint& outTouch) const
+{
+    outTouch = {};
+    if (index < 0 || static_cast<std::size_t>(index) >= m_Impl->m_Touches.size())
+        return false;
+    outTouch = m_Impl->m_Touches[static_cast<std::size_t>(index)];
+    return true;
 }
 
 } // namespace Input
