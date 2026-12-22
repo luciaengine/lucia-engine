@@ -56,14 +56,17 @@ float Luma(vec3 c)
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-float KarisScale(vec3 rgb)
+vec3 KarisEncode(vec3 rgb, float invNorm)
 {
-    return 1.0 / (Luma(rgb) * 0.35 + 1.0);
+    vec3 c = max(rgb, vec3(0.0)) * invNorm;
+    return c / (1.0 + Luma(c));
 }
 
-vec3 InvKarisRgb(vec3 scaled)
+vec3 KarisDecode(vec3 encoded, float norm)
 {
-    return scaled / max(0.05, 1.0 - Luma(scaled) * 0.35);
+    vec3 clamped = max(encoded, vec3(0.0));
+    float denom = max(1e-4, 1.0 - Luma(clamped));
+    return (clamped / denom) * norm;
 }
 
 vec3 ClipHistoryToAABB(vec3 history, vec3 boxMin, vec3 boxMax)
@@ -103,6 +106,13 @@ vec2 ViewportUvToNdc(vec2 uv)
     return vec2(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0);
 }
 
+float FetchDepth(vec2 uv)
+{
+    ivec2 sz = max(textureSize(uDepth, 0), ivec2(1));
+    ivec2 px = ivec2(clamp(uv * vec2(sz), vec2(0.0), vec2(sz) - vec2(1.0)));
+    return texelFetch(uDepth, px, 0).r;
+}
+
 float LinearDistFromDepth(vec2 uv, float depthVal)
 {
     if (IsBackgroundDepth(depthVal))
@@ -122,14 +132,23 @@ void main()
     vec2 rawPixel = vUV * marchSize - vec2(CloudParams.subpixelX, CloudParams.subpixelY);
     vec2 center = floor(rawPixel) + 0.5;
 
-    float centerDepth = GE_TAP_LOD0(uDepth, vUV).r;
+    float centerDepth = FetchDepth(vUV);
     float centerDist = LinearDistFromDepth(vUV, centerDepth);
+    float cloudNearestDist = min(240.0, max(100.0, CloudParams.cloudBase - 360.0));
+    if (!IsBackgroundDepth(centerDepth) && centerDist < cloudNearestDist)
+    {
+        oResolved = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    vec2 marchJitterUV = vec2(CloudParams.subpixelX, CloudParams.subpixelY) * invMarch;
     float centerLogDist = log2(centerDist + 1.0);
     float fgBypass = smoothstep(4.6, 6.0, centerLogDist);
     float userHistory = clamp(CloudParams.historyWeight, 0.0, 0.98);
     float smoothBoost = clamp((userHistory - 0.85) / 0.13, 0.0, 1.0);
+    float karisNorm = max(CloudParams.sunIntensity * 0.25, 1.0);
+    float invKarisNorm = 1.0 / karisNorm;
     float temporalReady = (pc.cloudsHistoryValid > 0.5 ? 1.0 : 0.0) * (1.0 - CloudParams.motionFactor * 0.6);
-    float sharpness = mix(1.15, 2.25, temporalReady) * mix(1.0, 0.72, smoothBoost);
+    float sharpness = mix(0.35, 0.95, temporalReady) * mix(1.0, 0.65, smoothBoost);
 
     vec3 m1 = vec3(0.0);
     vec3 m2 = vec3(0.0);
@@ -150,8 +169,9 @@ void main()
             vec2 tapCenter = center + vec2(float(ox), float(oy));
             vec2 tapUV = clamp(tapCenter * invMarch, vec2(0.0001), vec2(0.9999));
             vec4 tap = GE_TAP_LOD0(uMarch, tapUV);
-            float tapDepth = GE_TAP_LOD0(uDepth, tapUV).r;
-            float tapDist = LinearDistFromDepth(tapUV, tapDepth);
+            vec2 tapDepthUV = clamp(tapUV + marchJitterUV, vec2(0.0001), vec2(0.9999));
+            float tapDepth = FetchDepth(tapDepthUV);
+            float tapDist = LinearDistFromDepth(tapDepthUV, tapDepth);
             float tapLogD = log2(tapDist + 1.0);
 
             float diff = abs(centerLogDist - tapLogD);
@@ -164,7 +184,7 @@ void main()
             spatialAccum += tap * w;
             spatialWeight += w;
 
-            vec3 tapY = RgbToYCoCg(tap.rgb * KarisScale(tap.rgb));
+            vec3 tapY = RgbToYCoCg(KarisEncode(tap.rgb, invKarisNorm));
             m1 += tapY * valid;
             m2 += tapY * tapY * valid;
             m1T += tap.a * valid;
@@ -187,7 +207,32 @@ void main()
     float stdT = sqrt(max(0.0, m2T / count - meanT * meanT) + 1e-6);
     vec4 denoisedCurr = (spatialWeight > 0.00008)
                             ? (spatialAccum / max(spatialWeight, 0.00008))
-                            : vec4(0.0, 0.0, 0.0, 1.0);
+                            : (pc.cloudsHistoryValid > 0.5
+                                   ? SampleCatmullRom5(uHistory, vUV, resolveSize)
+                                   : vec4(0.0, 0.0, 0.0, 1.0));
+    float depthEdgeSpan = maxLogD - minLogD;
+    float nearEdgeMask = 1.0 - smoothstep(5.8, 9.2, minLogD);
+    float isFgDepthEdge = smoothstep(0.32, 1.0, depthEdgeSpan) * nearEdgeMask;
+
+    float edgeNoise = smoothstep(0.012, 0.12, stdT);
+    float wideBlend = clamp(max(edgeNoise * 0.72, CloudParams.motionFactor * 0.55) * (1.0 - isFgDepthEdge), 0.0, 0.75);
+    if (wideBlend > 0.01)
+    {
+        const vec2 kWideOffsets[4] = vec2[4](vec2(-2.0, 0.0), vec2(2.0, 0.0), vec2(0.0, -2.0), vec2(0.0, 2.0));
+        vec4 wideAccum = denoisedCurr * 1.5;
+        float wideW = 1.5;
+        for (int i = 0; i < 4; ++i)
+        {
+            vec2 tapUV = clamp((center + kWideOffsets[i]) * invMarch, vec2(0.0001), vec2(0.9999));
+            vec2 tapDepthUV = clamp(tapUV + marchJitterUV, vec2(0.0001), vec2(0.9999));
+            float tapDepth = FetchDepth(tapDepthUV);
+            float tapLogD = log2(LinearDistFromDepth(tapDepthUV, tapDepth) + 1.0);
+            float depthSim = exp(-4.6 * abs(centerLogDist - tapLogD));
+            wideAccum += GE_TAP_LOD0(uMarch, tapUV) * depthSim;
+            wideW += depthSim;
+        }
+        denoisedCurr = mix(denoisedCurr, wideAccum / max(wideW, 1e-4), wideBlend);
+    }
     vec4 result = denoisedCurr;
 
     if (validWeight > 0.85 && pc.cloudsHistoryValid > 0.5 && fgBypass > 0.0)
@@ -220,26 +265,23 @@ void main()
             if (all(greaterThan(prevUV, guard)) && all(lessThan(prevUV, vec2(1.0) - guard)))
             {
                 vec3 stdY = sqrt(varY + vec3(1e-7));
-                float depthEdgeSpan = maxLogD - minLogD;
-                float nearEdgeMask = 1.0 - smoothstep(5.8, 9.2, minLogD);
-                float isFgDepthEdge = smoothstep(0.32, 1.0, depthEdgeSpan) * nearEdgeMask;
 
                 float flashRelax = clamp(CloudParams.lightningIntensity, 0.0, 1.0);
                 float imcLiveMotion = CloudParams.localInCloud * 0.18;
                 float screenMotionPx = length((prevUV - vUV) * resolveSize);
-                float pixelMotion = smoothstep(0.5, 6.0, screenMotionPx);
+                float pixelMotion = smoothstep(1.2, 7.0, screenMotionPx);
                 float motion = max(max(CloudParams.motionFactor, imcLiveMotion), pixelMotion);
 
-                float stillGamma = mix(1.65, 2.35, smoothBoost);
-                float motionGamma = mix(0.75, 1.15, smoothBoost);
+                float stillGamma = mix(2.0, 2.75, smoothBoost);
+                float motionGamma = mix(1.15, 1.65, smoothBoost);
                 float gamma = mix(stillGamma, motionGamma, max(max(isFgDepthEdge, flashRelax * 0.55), motion));
                 vec3 boxMinY = meanY - stdY * gamma;
                 vec3 boxMaxY = meanY + stdY * gamma;
 
                 vec4 prev = SampleCatmullRom5(uHistory, prevUV, resolveSize);
-                vec3 prevY = RgbToYCoCg(prev.rgb * KarisScale(prev.rgb));
+                vec3 prevY = RgbToYCoCg(KarisEncode(prev.rgb, invKarisNorm));
                 vec3 clippedY = ClipHistoryToAABB(prevY, boxMinY, boxMaxY);
-                vec3 clippedRgb = max(vec3(0.0), InvKarisRgb(YCoCgToRgb(clippedY)));
+                vec3 clippedRgb = max(vec3(0.0), KarisDecode(YCoCgToRgb(clippedY), karisNorm));
 
                 float tMinBound = max(minT, meanT - stdT * gamma);
                 float tMaxBound = min(maxT, meanT + stdT * gamma);
@@ -248,8 +290,8 @@ void main()
 
                 vec2 pixelDelta = center - rawPixel;
                 float confidence = smoothstep(0.02, 0.42, dot(pixelDelta, pixelDelta));
-                float stillAlpha = (userHistory <= 0.0001) ? 0.0 : clamp(userHistory + confidence * 0.04, 0.0, 0.97);
-                float movingAlpha = mix(0.16, 0.42, smoothBoost) * clamp(userHistory / 0.85, 0.0, 1.0);
+                float stillAlpha = (userHistory <= 0.0001) ? 0.0 : clamp(max(userHistory, 0.90) + confidence * 0.05, 0.0, 0.96);
+                float movingAlpha = mix(0.45, 0.68, smoothBoost) * clamp(userHistory / 0.85, 0.0, 1.0);
                 float baseAlpha = mix(stillAlpha, movingAlpha, motion);
                 float edgeAlpha = baseAlpha * mix(1.0, 0.26, isFgDepthEdge);
                 float temporalAlpha = edgeAlpha * fgBypass * (1.0 - flashRelax * 0.41);
@@ -260,5 +302,5 @@ void main()
         }
     }
 
-    oResolved = result;
+    oResolved = vec4(min(max(result.rgb, vec3(0.0)), vec3(60000.0)), clamp(result.a, 0.0, 1.0));
 }
