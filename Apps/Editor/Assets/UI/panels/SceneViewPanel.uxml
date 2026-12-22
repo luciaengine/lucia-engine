@@ -1,5 +1,5 @@
 <UIElement class="sceneview-panel">
-  <SceneViewToolbar id="SceneViewToolbar" class="sceneview-toolbar">
+  <SceneViewToolbar id="SceneViewToolbar" class="sceneview-toolbar sceneview-scene-only">
     <CameraBookmarksWidget id="CameraBookmarks"/>
     <!-- Inline tool mode buttons (visible when overlay is hidden) -->
     <UIElement id="InlineToolButtons" class="sceneview-toolbar-buttons inline-tool-buttons">
@@ -34,7 +34,7 @@
     <!-- The perspective pane shows the main scene image: engine("scene_main") in theme/scene-view.css -->
     <SceneViewport id="SceneViewViewport" slot="perspective" class="scene-viewport scene-viewport-slot scene-viewport-perspective active-viewport">
       <!-- Floating tool overlay: left edge of the viewport, centered on its height; slides up to keep one inset above the FPS label, pins at the top inset when it cannot -->
-      <SceneViewToolOverlay id="SceneToolOverlay" class="scene-tool-overlay">
+      <SceneViewToolOverlay id="SceneToolOverlay" class="scene-tool-overlay sceneview-scene-only">
         <Button id="SelectModeBtn" class="scene-tool-btn select-tool-icon" />
         <Button id="TranslateModeBtn" class="scene-tool-btn translate-tool-icon icon-active" />
         <Button id="RotateModeBtn" class="scene-tool-btn rotate-tool-icon" />
@@ -60,11 +60,11 @@
     </UIElement>
     <UIElement id="SceneExtensionNoticeLayer" class="scene-extension-notice-layer hidden" />
   </UIElement>
-  <UIElement id="MossBrushToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden" />
+  <UIElement id="MossBrushToolbar" class="sceneview-toolbar sceneview-bottom-toolbar sceneview-scene-only hidden" />
   <UIElement id="SceneExtensionToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden">
     <Mount class="scene-extension-mount" />
   </UIElement>
-  <UIElement id="ScenePerformanceBudgetToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden">
+  <UIElement id="ScenePerformanceBudgetToolbar" class="sceneview-toolbar sceneview-bottom-toolbar sceneview-scene-only hidden">
     <ScenePerformanceBudgetWidget id="ScenePerformanceBudget" />
   </UIElement>
 </UIElement>

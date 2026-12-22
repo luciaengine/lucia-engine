@@ -753,6 +753,9 @@ button.tool-overlay-icon,
 .scene-extension-overlay.hidden {
     display: none;
 }
+.scene-extension-overlay-active .sceneview-scene-only {
+    display: none;
+}
 .scene-extension-notice-layer {
     z-index: 110;
     position: absolute;

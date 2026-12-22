@@ -1071,6 +1071,12 @@ void SceneViewPanel::SetViewportOverlayWorkspace(std::string_view workspaceName)
         }
     }
 
+    const bool hasOverlayClass = HasClass("scene-extension-overlay-active");
+    if (isActive && !hasOverlayClass)
+        AddClass("scene-extension-overlay-active");
+    else if (!isActive && hasOverlayClass)
+        RemoveClass("scene-extension-overlay-active");
+
     if (UIElement* layer = FindById("SceneExtensionNoticeLayer"_sid))
     {
         const bool show = isActive && std::chrono::steady_clock::now() < m_OverlayNoticeUntil;
