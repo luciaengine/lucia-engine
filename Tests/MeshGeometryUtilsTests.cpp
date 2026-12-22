@@ -303,4 +303,71 @@ TEST(MeshGeometryUtilsTests, AllExpandedProceduralPrimitivesAreValidOutwardMeshe
     VerifyValidOutwardMesh(PrimitiveGenerator::GenerateExtrudedMesh(shapeOuter, 0.5f, shapeHole));
 }
 
+TEST(MeshGeometryUtilsTests, TriangulatePolygon2DWithCwHoleBridgeHandlesReflexVertex)
+{
+    // Outer CCW polygon with an inward reflex spike R=(1.0, -0.2) inside CW triangle (M=(0,0), I=(2,0), P=(2,-2)).
+    const std::vector<Vector2> outerWithSpike = {
+        {-2.0f, -2.0f},
+        { 2.0f, -2.0f},
+        { 1.0f, -0.2f},
+        { 2.0f,  2.0f},
+        {-2.0f,  2.0f},
+    };
+    const std::vector<std::vector<Vector2>> holes = {
+        {{-0.5f, -0.5f}, {0.0f, 0.0f}, {-0.5f, 0.5f}, {-1.0f, 0.0f}},
+    };
+
+    const std::vector<uint32> tris = MeshGeometryUtils::TriangulatePolygon2D(outerWithSpike, holes);
+    ASSERT_FALSE(tris.empty());
+    ASSERT_EQ(tris.size() % 3u, 0u);
+
+    std::vector<Vector2> all = outerWithSpike;
+    for (const auto& h : holes)
+        all.insert(all.end(), h.begin(), h.end());
+
+    auto signedArea = [](const std::vector<Vector2>& r) {
+        double a = 0.0;
+        for (size_t i = 0; i < r.size(); ++i)
+        {
+            const Vector2& p = r[i];
+            const Vector2& q = r[(i + 1) % r.size()];
+            a += double(p.x) * q.y - double(q.x) * p.y;
+        }
+        return 0.5 * a;
+    };
+    const double expected = std::abs(signedArea(outerWithSpike)) - std::abs(signedArea(holes[0]));
+    double got = 0.0;
+    for (size_t i = 0; i < tris.size(); i += 3)
+    {
+        const Vector2& a = all[tris[i + 0]];
+        const Vector2& b = all[tris[i + 1]];
+        const Vector2& c = all[tris[i + 2]];
+        got += 0.5 * std::abs(double(b.x - a.x) * (c.y - a.y) - double(b.y - a.y) * (c.x - a.x));
+    }
+    EXPECT_NEAR(got, expected, 1.0e-3);
+}
+
+TEST(MeshGeometryUtilsTests, WeldVerticesCrossesCellBoundaryAndBoundsChecksIndices)
+{
+    Mesh m;
+    Vertex v0{};
+    v0.Position[0] = 0.00049f;
+    v0.Normal[2] = 1.0f;
+    Vertex v1{};
+    v1.Position[0] = 0.00051f; // dist 0.00002 < 0.001, straddles 0.5 * 0.001 cell boundary
+    v1.Normal[2] = 1.0f;
+    Vertex v2{};
+    v2.Position[1] = 1.0f;
+    v2.Normal[2] = 1.0f;
+    m.Vertices = {v0, v1, v2};
+    m.Indices = {0u, 1u, 2u, 0u, 999u, 2u}; // includes out-of-range index 999
+
+    const Mesh welded = MeshGeometryUtils::WeldVertices(m, 0.001f, true);
+    EXPECT_EQ(welded.Vertices.size(), 2u);
+    EXPECT_TRUE(welded.Indices.empty());
+
+    const MeshDistanceFieldGrid sdf = MeshGeometryUtils::BakeMeshDistanceField(m, 4u, 0.1f);
+    EXPECT_EQ(sdf.DimX, 4u);
+}
+
 } // namespace

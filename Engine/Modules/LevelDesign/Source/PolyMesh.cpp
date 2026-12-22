@@ -223,9 +223,14 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     if (!r.Read(magic) || magic != kPolyMeshMagic || !r.Read(version) || version != kPolyMeshVersion)
         return false;
 
+    auto canRead = [&](uint32 count, size_t minBytesPerElem) -> bool {
+        const size_t remaining = (r.Offset() <= bytes.size()) ? (bytes.size() - r.Offset()) : 0u;
+        return static_cast<size_t>(count) <= remaining / minBytesPerElem;
+    };
+
     PolyMesh parsed;
     uint32 posCount = 0;
-    if (!r.Read(posCount))
+    if (!r.Read(posCount) || !canRead(posCount, 12u))
         return false;
     parsed.Positions.resize(posCount);
     for (auto& p : parsed.Positions)
@@ -235,7 +240,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     }
 
     uint32 cornerCount = 0;
-    if (!r.Read(cornerCount))
+    if (!r.Read(cornerCount) || !canRead(cornerCount, 4u))
         return false;
     parsed.Corners.resize(cornerCount);
     for (uint32& c : parsed.Corners)
@@ -245,7 +250,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     }
 
     uint32 faceCount = 0;
-    if (!r.Read(faceCount))
+    if (!r.Read(faceCount) || !canRead(faceCount, 37u))
         return false;
     parsed.Faces.resize(faceCount);
     for (PolyFace& f : parsed.Faces)
@@ -263,7 +268,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     }
 
     uint32 matCount = 0;
-    if (!r.Read(matCount))
+    if (!r.Read(matCount) || !canRead(matCount, 4u))
         return false;
     parsed.Materials.resize(matCount);
     for (std::string& m : parsed.Materials)
@@ -273,7 +278,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     }
 
     uint32 uv0Count = 0;
-    if (!r.Read(uv0Count))
+    if (!r.Read(uv0Count) || !canRead(uv0Count, 8u))
         return false;
     parsed.CornerUvs.resize(uv0Count);
     for (auto& uv : parsed.CornerUvs)
@@ -283,7 +288,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     }
 
     uint32 uv1Count = 0;
-    if (!r.Read(uv1Count))
+    if (!r.Read(uv1Count) || !canRead(uv1Count, 8u))
         return false;
     parsed.CornerUv1.resize(uv1Count);
     for (auto& uv : parsed.CornerUv1)
@@ -293,7 +298,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     }
 
     uint32 colorCount = 0;
-    if (!r.Read(colorCount))
+    if (!r.Read(colorCount) || !canRead(colorCount, 4u))
         return false;
     parsed.VertexColors.resize(colorCount);
     for (uint32& c : parsed.VertexColors)

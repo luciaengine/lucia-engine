@@ -260,3 +260,48 @@ TEST(LevelDesignConversionTest, ConvertsAndSplitsBuiltLevelMeshByMaterialSlot)
             EXPECT_LT(idx, static_cast<uint32>(m.Vertices.size()));
     }
 }
+
+TEST(LevelDesignCutTest, FlushCoplanarSubtractDoesNotEmitUncutOrReversedCapFaces)
+{
+    // Target box [0,2] x [0,1] x [0,1]; cutter box [1,2] x [0,1] x [0,1] (flush on +X, +-Y, +-Z).
+    const PolyMesh target = MakeBox({2.0f, 1.0f, 1.0f});
+    CutVolume vol;
+    vol.Op = CutOp::Subtract;
+    vol.Shape = CutShape::Box;
+    vol.Center = {0.5f, 0.0f, 0.0f};
+    vol.HalfExtents = {0.5f, 0.5f, 0.5f};
+    const PolyMesh cut = ApplyMeshCut(target, vol);
+    const BuiltLevelMesh built = BuildLevelMesh(cut);
+    ASSERT_GT(built.TriangleCount(), 0u);
+
+    // Every vertex must stay within x <= 0.001 (the uncut right half x > 0 must not remain).
+    for (const auto& p : cut.Positions)
+        EXPECT_LE(p.x, 1.0e-3f);
+    // Surface area of remaining unit cube [ -1, 0 ] x [ -0.5, 0.5 ] x [ -0.5, 0.5 ] == 6.0.
+    double area = 0.0;
+    for (size_t i = 0; i + 2 < built.Indices.size(); i += 3)
+    {
+        const auto a = built.Vertices[built.Indices[i + 0]].Position;
+        const auto b = built.Vertices[built.Indices[i + 1]].Position;
+        const auto c = built.Vertices[built.Indices[i + 2]].Position;
+        area += 0.5 * Mathematics::Vector3::Cross(b - a, c - a).Length();
+    }
+    EXPECT_NEAR(area, 6.0, 0.05);
+}
+
+TEST(PolyMeshSerializationTest, DeserializeBinaryRejectsOversizedCountsWithoutAllocating)
+{
+    // Build a valid header, then overwrite posCount with 0xFFFFFFFFu.
+    const PolyMesh box = MakeBox({1.0f, 1.0f, 1.0f});
+    const std::vector<uint8> valid = box.SerializeBinary();
+    ASSERT_GE(valid.size(), 12u);
+
+    std::vector<uint8> bad(valid.begin(), valid.begin() + 12);
+    bad[8] = 0xFFu;
+    bad[9] = 0xFFu;
+    bad[10] = 0xFFu;
+    bad[11] = 0xFFu;
+
+    PolyMesh out;
+    EXPECT_FALSE(out.DeserializeBinary(bad));
+}

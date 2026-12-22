@@ -78,8 +78,19 @@ float32 FragArea(const std::vector<PolyVert>& verts)
     return sum.Length() * 0.5f;
 }
 
+enum class CoplanarPolicy : uint8
+{
+    Discard = 0,
+    ToFront,
+    ToBack,
+    SameFacingBack,
+};
+
+Plane FragPlane(const PolyFrag& frag);
+
 void SplitFragByPlane(const PolyFrag& frag, const Plane& plane,
-                      std::vector<PolyVert>& outFront, std::vector<PolyVert>& outBack)
+                      std::vector<PolyVert>& outFront, std::vector<PolyVert>& outBack,
+                      CoplanarPolicy coplanar = CoplanarPolicy::ToFront)
 {
     outFront.clear();
     outBack.clear();
@@ -88,8 +99,37 @@ void SplitFragByPlane(const PolyFrag& frag, const Plane& plane,
         return;
 
     std::vector<float32> dists(n);
+    bool allOnPlane = true;
     for (size_t i = 0u; i < n; ++i)
+    {
         dists[i] = Mathematics::Vector3::Dot(plane.Normal, frag.Verts[i].Pos) - plane.D;
+        if (std::fabs(dists[i]) > kPlaneEps)
+            allOnPlane = false;
+    }
+
+    if (allOnPlane)
+    {
+        switch (coplanar)
+        {
+        case CoplanarPolicy::Discard:
+            return;
+        case CoplanarPolicy::ToFront:
+            outFront = frag.Verts;
+            return;
+        case CoplanarPolicy::ToBack:
+            outBack = frag.Verts;
+            return;
+        case CoplanarPolicy::SameFacingBack:
+        {
+            const Plane fp = FragPlane(frag);
+            if (Mathematics::Vector3::Dot(fp.Normal, plane.Normal) >= 0.0f)
+                outBack = frag.Verts;
+            else
+                outFront = frag.Verts;
+            return;
+        }
+        }
+    }
 
     for (size_t i = 0u; i < n; ++i)
     {
@@ -190,7 +230,7 @@ std::unique_ptr<BspNode> BuildBsp(std::vector<PolyFrag> frags, bool leafValue, u
     {
         std::vector<PolyVert> fVerts;
         std::vector<PolyVert> bVerts;
-        SplitFragByPlane(frags[i], node->Split, fVerts, bVerts);
+        SplitFragByPlane(frags[i], node->Split, fVerts, bVerts, CoplanarPolicy::Discard);
         if (FragArea(fVerts) > 1.0e-7f)
         {
             PolyFrag pf = frags[i];
@@ -224,7 +264,7 @@ void FilterFragAgainstBsp(const BspNode* node, const PolyFrag& frag, bool keepIn
 
     std::vector<PolyVert> fVerts;
     std::vector<PolyVert> bVerts;
-    SplitFragByPlane(frag, node->Split, fVerts, bVerts);
+    SplitFragByPlane(frag, node->Split, fVerts, bVerts, CoplanarPolicy::ToFront);
     if (FragArea(fVerts) > 1.0e-7f)
     {
         PolyFrag pf = frag;
@@ -358,7 +398,7 @@ PolyMesh ApplyMeshCut(const PolyMesh& target, const CutVolume& volume)
         {
             std::vector<PolyVert> front;
             std::vector<PolyVert> back;
-            SplitFragByPlane(rem, p, front, back);
+            SplitFragByPlane(rem, p, front, back, CoplanarPolicy::SameFacingBack);
             if (volume.Op == CutOp::Subtract && FragArea(front) > 1.0e-7f)
             {
                 PolyFrag outFrag = rem;
