@@ -42,6 +42,7 @@ struct ModelAssetSettings
     // large foliage and props seen from far; off for everything else.
     bool Impostor = false;
     bool CutLeafGeometry = false;
+    bool FlipUVs = false;
     ModelUVUnwrapMode UnwrapUVs = ModelUVUnwrapMode::Off;
     uint32 UnwrapResolution = 1024;
     uint32 UnwrapMarginPixels = 4;
@@ -62,6 +63,7 @@ struct ModelAssetSettings
     static constexpr const char* kRigKindKey = kModelRigKindMetaKey;
     static constexpr const char* kImpostorKey = kModelImpostorMetaKey;
     static constexpr const char* kHumanoidRigKey = kModelHumanoidRigMetaKey;
+    static constexpr const char* kFlipUVsKey = kModelFlipUVsMetaKey;
     static constexpr const char* kUnwrapUVsKey = kModelUnwrapUVsMetaKey;
     static constexpr const char* kUnwrapResolutionKey = kModelUnwrapResolutionMetaKey;
     static constexpr const char* kUnwrapMarginPixelsKey = kModelUnwrapMarginPixelsMetaKey;

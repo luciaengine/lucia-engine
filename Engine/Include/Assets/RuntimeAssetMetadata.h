@@ -35,6 +35,7 @@ namespace GameEngine
     ENTRY(kModelImpostorMetaKey, Model, "assets.model.impostor") \
     ENTRY(kModelImpostorScreenHeightMetaKey, Model, "assets.model.impostorScreenHeightPercent") \
     ENTRY(kModelCutLeafGeometryMetaKey, Model, "assets.model.cutLeafGeometry") \
+    ENTRY(kModelFlipUVsMetaKey, Model, "assets.model.flipUVs") \
     ENTRY(kModelUnwrapUVsMetaKey, Model, "assets.model.unwrapUVs") \
     ENTRY(kModelUnwrapResolutionMetaKey, Model, "assets.model.unwrapResolution") \
     ENTRY(kModelUnwrapMarginPixelsMetaKey, Model, "assets.model.unwrapMarginPixels") \

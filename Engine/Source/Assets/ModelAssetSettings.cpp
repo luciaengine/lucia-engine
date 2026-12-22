@@ -84,6 +84,8 @@ ModelAssetSettings ModelAssetSettings::Load(const AssetRegistry& registry,
         ParseRigKindMeta(value, settings.RigKind);
     if (registry.TryGetMetaValue(assetPath, kModelCutLeafGeometryMetaKey, value))
         settings.CutLeafGeometry = value == "true";
+    if (registry.TryGetMetaValue(assetPath, kFlipUVsKey, value))
+        settings.FlipUVs = value == "true" || value == "1";
     if (registry.TryGetMetaValue(assetPath, kUnwrapUVsKey, value))
         ParseUnwrapModeMeta(value, settings.UnwrapUVs);
     if (registry.TryGetMetaValue(assetPath, kUnwrapResolutionKey, value))

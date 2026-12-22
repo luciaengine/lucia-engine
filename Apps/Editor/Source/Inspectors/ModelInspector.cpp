@@ -1078,6 +1078,18 @@ void BuildModelTab(UIElement* root,
         },
         "Reimport eligible static, alpha-masked foliage as opaque geometry shaped by its texture. "
         "This can add many triangles. Skinned meshes and authored LOD chains keep their original geometry.");
+    InspectorDrag::AddToggleRow(root, "Flip UVs (V)", settings.FlipUVs,
+        [assetPath, requestInspectorRefresh](bool enabled) {
+            auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+            if (registry.SetMetaValue(assetPath, kModelFlipUVsMetaKey, enabled ? "true" : "false"))
+            {
+                ReloadModel(assetPath);
+                if (requestInspectorRefresh)
+                    requestInspectorRefresh();
+            }
+        },
+        "Invert texture V coordinates (v = 1 - v) and tangent handedness on import. "
+        "Enable for meshes authored with bottom-left UV origin whose textures map upside down.");
     if (HasMeshUVUnwrapProvider() || settings.UnwrapUVs != ModelUVUnwrapMode::Off)
     {
         constexpr EnumEntry<ModelUVUnwrapMode> kUnwrapModes[] = {
