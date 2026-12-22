@@ -309,3 +309,102 @@ TEST(SceneViewToolOverlayPlacementTests, ViewportOverlayClassHidesSceneOnlyToolb
     EXPECT_GT(extRaw->GetLayoutHeight(), 0.0f);
     EXPECT_FLOAT_EQ(viewportRaw->GetLayoutHeight(), initialViewportHeight);
 }
+
+TEST(SceneViewToolOverlayPlacementTests, HumanoidFloatingNavOverlayHidesSidebarExpandsImageAndFlipsHorizontal)
+{
+    const std::string humanoidIconsCss =
+        (std::filesystem::path(GE_EDITOR_SOURCE_DIR).parent_path().parent_path() /
+         "Packages/humanoid/Assets/Editor/UI/HumanoidIcons.css")
+            .string();
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ViewportW = kViewportWidth;
+    fixture.ViewportH = ViewportHeightAt(kOwnerUiScale);
+    fixture.ExtraSheets = {"Assets/UI/theme/scene-view.css", "Assets/UI/theme/views.css",
+                           GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/Button.css",
+                           "Assets/UI/panels/SceneViewPanel.css", humanoidIconsCss};
+
+    auto stage = std::make_unique<UIElement>();
+    stage->SetId("HumanoidStage");
+    stage->AddClass("humanoid-stage");
+    stage->Style().Set(Style::Width, StyleLength::Percent(100.0f)).Set(Style::Height, StyleLength::Percent(100.0f));
+
+    auto viewRow = std::make_unique<UIElement>();
+    viewRow->AddClass("humanoid-view-row");
+
+    auto sidebar = std::make_unique<UIElement>();
+    sidebar->SetId("HumanoidSidebar");
+    sidebar->AddClass("humanoid-sidebar");
+
+    auto nav = std::make_unique<UIElement>();
+    nav->SetId("HumanoidNavigation");
+    nav->AddClass("humanoid-navigation");
+    for (int i = 0; i < 12; ++i)
+    {
+        auto btn = std::make_unique<UIElement>();
+        btn->AddClass("button");
+        btn->AddClass("humanoid-page");
+        nav->AddChild(std::move(btn));
+    }
+
+    auto image = std::make_unique<UIElement>();
+    image->SetId("HImage");
+    image->AddClass("humanoid-image");
+
+    auto overlay = std::make_unique<SceneViewToolOverlay>();
+    overlay->SetId("HumanoidNavOverlay");
+    overlay->AddClass("scene-tool-overlay");
+    overlay->AddClass("humanoid-nav-overlay");
+    overlay->AddClass("hidden");
+
+    auto* stageRaw = stage.get();
+    auto* sidebarRaw = sidebar.get();
+    auto* navRaw = nav.get();
+    auto* imageRaw = image.get();
+    auto* overlayRaw = overlay.get();
+
+    sidebar->AddChild(std::move(nav));
+    image->AddChild(std::move(overlay));
+    viewRow->AddChild(std::move(sidebar));
+    viewRow->AddChild(std::move(image));
+    stage->AddChild(std::move(viewRow));
+
+    if (!fixture.Build(std::move(stage)))
+    {
+        if (fixture.Diagnostic == kNoDevice)
+            GTEST_SKIP() << kNoDevice;
+        FAIL() << fixture.Diagnostic;
+    }
+    auto settle = [&]() {
+        for (int i = 0; i < kSettleFrames; ++i)
+            fixture.Ui->Update(kFrameSeconds, /*interactive=*/true);
+    };
+
+    settle();
+    const float stageWidth = stageRaw->GetLayoutWidth();
+    const float initialImageWidth = imageRaw->GetLayoutWidth();
+    ASSERT_GT(stageWidth, 0.0f);
+    ASSERT_GT(initialImageWidth, 0.0f);
+    EXPECT_NE(sidebarRaw->GetResolvedStyle().Layout.DisplayMode, GameEngine::DisplayMode::None);
+    EXPECT_GT(sidebarRaw->GetLayoutWidth(), 0.0f);
+    EXPECT_EQ(overlayRaw->GetResolvedStyle().Layout.DisplayMode, GameEngine::DisplayMode::None);
+    EXPECT_LT(initialImageWidth, stageWidth);
+
+    // Switch to floating overlay mode
+    sidebarRaw->AddClass("hidden");
+    overlayRaw->RemoveClass("hidden");
+    auto ownedNav = sidebarRaw->TakeChild(navRaw);
+    overlayRaw->AddChild(std::move(ownedNav));
+    settle();
+
+    EXPECT_EQ(sidebarRaw->GetResolvedStyle().Layout.DisplayMode, GameEngine::DisplayMode::None);
+    EXPECT_NE(overlayRaw->GetResolvedStyle().Layout.DisplayMode, GameEngine::DisplayMode::None);
+    EXPECT_NEAR(overlayRaw->GetLayoutX() - imageRaw->GetLayoutX(), kViewportInsetPx, kPositionTolerancePx);
+    EXPECT_GT(overlayRaw->GetLayoutHeight(), overlayRaw->GetLayoutWidth());
+    EXPECT_GT(imageRaw->GetLayoutWidth(), initialImageWidth);
+
+    // Flip to horizontal layout
+    overlayRaw->AddClass("horizontal");
+    settle();
+    EXPECT_GT(overlayRaw->GetLayoutWidth(), overlayRaw->GetLayoutHeight());
+}

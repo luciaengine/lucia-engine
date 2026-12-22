@@ -42,6 +42,8 @@ public:
 
 private:
     void BindTools();
+    void ApplyNavOverlayMode(bool floating, bool save);
+    void BindNavOverlayDrag();
     void ResetPreview(bool keepFace = false);
     void OpenDna();
     void SaveDna();
@@ -122,6 +124,17 @@ private:
     std::string m_TextureName;
     bool m_Show = true, m_Dirty = true, m_Play = false, m_Turn = false, m_Mirror = false, m_ViewSettings = false;
     bool m_Dragging = false, m_Panning = false, m_Find = false, m_Expanded = false;
+    bool m_FloatingNav = false;
+    struct NavOverlayDragState
+    {
+        bool Pressed = false;
+        bool Active = false;
+        bool SuppressClick = false;
+        float StartMouseX = 0.0f;
+        float StartMouseY = 0.0f;
+        float StartOverlayX = 0.0f;
+        float StartOverlayY = 0.0f;
+    } m_NavOverlayDrag;
     bool m_SpacePanHold = false, m_SpacePanDragged = false;
     SceneViewCameraGesture m_CameraGesture;
     Navigation::Settings m_NavSettings;

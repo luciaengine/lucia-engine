@@ -16,6 +16,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Editor/Settings/SceneViewSettings.h"
+#include "Editor/Settings/SettingsStore.h"
 #include "EditorInputActions.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
@@ -228,6 +229,11 @@ void HumanoidPanel::OnLayoutBound()
     {
         if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
             button->SetOnClick([this, page](UIEvent&) {
+                if (m_NavOverlayDrag.SuppressClick)
+                {
+                    m_NavOverlayDrag.SuppressClick = false;
+                    return;
+                }
                 m_ViewSettings = false;
                 m_View.Frame.clear();
                 m_View.Pan = {};
@@ -3099,6 +3105,158 @@ void HumanoidPanel::ResetPreview(bool keepFace)
         Status("Could not load preview geometry.");
 }
 
+void HumanoidPanel::ApplyNavOverlayMode(bool floating, bool save)
+{
+    m_FloatingNav = floating;
+    m_NavOverlayDrag = {};
+    if (m_Stage)
+    {
+        auto* sidebar = m_Stage->FindById("HumanoidSidebar"_sid);
+        auto* scroll = m_Stage->FindById("HumanoidSidebarScroll"_sid);
+        auto* overlay = m_Stage->FindById("HumanoidNavOverlay"_sid);
+        auto* nav = m_Stage->FindById("HumanoidNavigation"_sid);
+        if (floating)
+        {
+            if (sidebar && !sidebar->HasClass("hidden"))
+                sidebar->AddClass("hidden");
+            if (overlay && overlay->HasClass("hidden"))
+                overlay->RemoveClass("hidden");
+            if (overlay)
+            {
+                const bool borderless = Editor::SceneViewSettings::Get().GetToolOverlayBorderless();
+                if (borderless && !overlay->HasClass("borderless"))
+                    overlay->AddClass("borderless");
+                else if (!borderless && overlay->HasClass("borderless"))
+                    overlay->RemoveClass("borderless");
+            }
+            if (nav && overlay && nav->GetParent() && nav->GetParent() != overlay)
+            {
+                if (auto owned = nav->GetParent()->TakeChild(nav))
+                    overlay->AddChild(std::move(owned));
+            }
+        }
+        else
+        {
+            if (sidebar && sidebar->HasClass("hidden"))
+                sidebar->RemoveClass("hidden");
+            if (overlay && !overlay->HasClass("hidden"))
+                overlay->AddClass("hidden");
+            if (nav && scroll && overlay && nav->GetParent() == overlay)
+            {
+                if (auto owned = overlay->TakeChild(nav))
+                    scroll->AddChild(std::move(owned));
+            }
+        }
+    }
+    if (save)
+    {
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        prefs.SetBool("humanoid.navOverlay.visible", floating);
+        (void)prefs.Save(&err);
+    }
+    m_Dirty = true;
+}
+
+void HumanoidPanel::BindNavOverlayDrag()
+{
+    if (!m_Stage)
+        return;
+    auto* overlay = m_Stage->FindById("HumanoidNavOverlay"_sid);
+    if (!overlay || overlay->HasClass("humanoid-drag-bound"))
+        return;
+    overlay->AddClass("humanoid-drag-bound");
+    overlay->RegisterEventHandler(kEventMouseDown, [](UIEvent& e) { e.Stop(); });
+    overlay->RegisterEventHandler(kEventScroll, [](UIEvent& e) { e.Stop(); });
+
+    auto* presetsBtn = m_Stage->FindById("HumanoidPresets"_sid);
+    if (!presetsBtn)
+        return;
+    presetsBtn->RegisterEventHandler(kEventMouseDown, [this, overlay](UIEvent& e) {
+        if (!m_FloatingNav || e.Button != 0)
+            return;
+        m_NavOverlayDrag.Pressed = true;
+        m_NavOverlayDrag.Active = false;
+        m_NavOverlayDrag.SuppressClick = false;
+        m_NavOverlayDrag.StartMouseX = e.X;
+        m_NavOverlayDrag.StartMouseY = e.Y;
+        m_NavOverlayDrag.StartOverlayX = overlay->GetLayoutX();
+        m_NavOverlayDrag.StartOverlayY = overlay->GetLayoutY();
+    });
+    presetsBtn->RegisterEventHandler(kEventMouseMove, [this, overlay](UIEvent& e) {
+        if (!m_FloatingNav || !m_NavOverlayDrag.Pressed)
+            return;
+        const float dx = e.X - m_NavOverlayDrag.StartMouseX;
+        const float dy = e.Y - m_NavOverlayDrag.StartMouseY;
+        if (!m_NavOverlayDrag.Active)
+        {
+            constexpr float kDragThresholdPx = 5.0f;
+            if ((dx * dx + dy * dy) < (kDragThresholdPx * kDragThresholdPx))
+                return;
+            m_NavOverlayDrag.Active = true;
+            m_NavOverlayDrag.SuppressClick = true;
+        }
+        float newX = m_NavOverlayDrag.StartOverlayX + dx;
+        float newY = m_NavOverlayDrag.StartOverlayY + dy;
+        if (UIElement* host = overlay->GetParent())
+        {
+            newX -= host->GetLayoutX();
+            newY -= host->GetLayoutY();
+            const float vh = host->GetLayoutHeight();
+            if (vh > 0.0f)
+            {
+                const float cursorYLocal = e.Y - host->GetLayoutY();
+                const bool isHorizontal = overlay->HasClass("horizontal");
+                bool wantHorizontal = isHorizontal;
+                if (!isHorizontal && cursorYLocal > vh * 0.80f)
+                    wantHorizontal = true;
+                else if (isHorizontal && cursorYLocal < vh * 0.75f)
+                    wantHorizontal = false;
+                if (wantHorizontal != isHorizontal)
+                {
+                    if (wantHorizontal)
+                        overlay->AddClass("horizontal");
+                    else
+                        overlay->RemoveClass("horizontal");
+                }
+            }
+            const float vw = host->GetLayoutWidth();
+            const float ovw = overlay->GetLayoutWidth();
+            const float ovh = overlay->GetLayoutHeight();
+            newX = std::clamp(newX, 0.0f, std::max(0.0f, vw - ovw));
+            newY = std::clamp(newY, 0.0f, std::max(0.0f, vh - ovh));
+        }
+        overlay->Style()
+            .Set(Style::Position, PositionType::Absolute)
+            .Set(Style::PositionLeft, StyleLength::Px(newX))
+            .Set(Style::PositionTop, StyleLength::Px(newY));
+        overlay->RequestRelayout();
+        e.Stop();
+    });
+    presetsBtn->RegisterEventHandler(kEventMouseUp, [this, overlay](UIEvent& e) {
+        if (!m_FloatingNav || e.Button != 0)
+            return;
+        const bool wasDragActive = m_NavOverlayDrag.Active;
+        m_NavOverlayDrag.Pressed = false;
+        m_NavOverlayDrag.Active = false;
+        if (!wasDragActive)
+            return;
+        UIElement* host = overlay->GetParent();
+        if (!host)
+            return;
+        const float localX = overlay->GetLayoutX() - host->GetLayoutX();
+        const float localY = overlay->GetLayoutY() - host->GetLayoutY();
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        prefs.SetDouble("humanoid.navOverlay.x", static_cast<double>(localX));
+        prefs.SetDouble("humanoid.navOverlay.y", static_cast<double>(localY));
+        prefs.SetBool("humanoid.navOverlay.horizontal", overlay->HasClass("horizontal"));
+        (void)prefs.Save(&err);
+    });
+}
+
 void HumanoidPanel::UpdateButtons()
 {
     if (!m_Bottom || !m_Stage)
@@ -3118,6 +3276,7 @@ void HumanoidPanel::UpdateButtons()
     toggle(*m_Stage, "HMirror"_sid, m_Mirror);
     toggle(*m_Bottom, "HFind"_sid, m_Find);
     toggle(*m_Stage, "HExpand"_sid, m_Expanded);
+    toggle(*m_Stage, "HOverlay"_sid, m_FloatingNav);
     toggle(*m_Bottom, "HClay"_sid, m_View.Clay);
     toggle(*m_Bottom, "HWire"_sid, m_View.Wire);
     toggle(*m_Bottom, "HRig"_sid, m_View.Rig);
@@ -3250,6 +3409,42 @@ void HumanoidPanel::BindTools()
         }
         m_View.Zoom = m_Expanded ? m_View.Zoom * 1.25f : m_View.Zoom / 1.25f;
     });
+    bind("HOverlay"_sid, [this] {
+        const bool next = !m_FloatingNav;
+        PostAction([this, next] {
+            ApplyNavOverlayMode(next, true);
+            UpdateButtons();
+        });
+    });
+    {
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        bool savedFloating = false;
+        (void)prefs.TryGetBool("humanoid.navOverlay.visible", savedFloating);
+        bool savedHorizontal = false;
+        (void)prefs.TryGetBool("humanoid.navOverlay.horizontal", savedHorizontal);
+        double savedX = 0.0;
+        double savedY = 0.0;
+        const bool hasX = prefs.TryGetDouble("humanoid.navOverlay.x", savedX);
+        const bool hasY = prefs.TryGetDouble("humanoid.navOverlay.y", savedY);
+        if (auto* overlay = m_Stage->FindById("HumanoidNavOverlay"_sid))
+        {
+            if (savedHorizontal && !overlay->HasClass("horizontal"))
+                overlay->AddClass("horizontal");
+            else if (!savedHorizontal && overlay->HasClass("horizontal"))
+                overlay->RemoveClass("horizontal");
+            if (hasX && hasY)
+            {
+                overlay->Style()
+                    .Set(Style::Position, PositionType::Absolute)
+                    .Set(Style::PositionLeft, StyleLength::Px(static_cast<float>(savedX)))
+                    .Set(Style::PositionTop, StyleLength::Px(static_cast<float>(savedY)));
+            }
+        }
+        ApplyNavOverlayMode(savedFloating, false);
+        BindNavOverlayDrag();
+    }
     bind("HRefs"_sid, [this] {
         if (m_View.Reference)
         {
@@ -3382,6 +3577,8 @@ void HumanoidPanel::BindTools()
         e.Stop();
     });
     image->RegisterEventHandler(kEventMouseDown, [this, image, point](UIEvent& e) {
+        if (e.Target != image)
+            return;
         if (auto* ui = image->GetOwnerManager())
             ui->FocusElement(image);
         m_Start = m_Last = point(e);

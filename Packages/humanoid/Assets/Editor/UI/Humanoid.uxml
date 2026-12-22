@@ -32,11 +32,12 @@
         <Button class="small secondary humanoid-scene-tool humanoid-tool-mirror humanoid-icon-only" id="HMirror" tooltip="Mirror strokes across the center plane" />
         <Button class="small secondary humanoid-scene-tool humanoid-tool-capture humanoid-icon-only" id="HCapture" tooltip="Save a PNG to Assets" />
         <Button class="small secondary humanoid-scene-tool humanoid-tool-expand humanoid-icon-only" id="HExpand" tooltip="Toggle compact view" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-overlay humanoid-icon-only" id="HOverlay" tooltip="Toggle Floating Category Toolbar" />
       </UIElement>
       <UIElement class="humanoid-view-row">
-        <UIElement class="humanoid-sidebar">
-          <ScrollView>
-            <UIElement class="humanoid-navigation">
+        <UIElement id="HumanoidSidebar" class="humanoid-sidebar">
+          <ScrollView id="HumanoidSidebarScroll">
+            <UIElement id="HumanoidNavigation" class="humanoid-navigation">
               <Button id="HumanoidPresets" class="humanoid-page humanoid-symbol-presets" tooltip="Presets" />
               <Button id="HumanoidBody" class="humanoid-page humanoid-symbol-body" tooltip="Body" />
               <Button id="HumanoidFace" class="humanoid-page humanoid-symbol-face" tooltip="Face" />
@@ -53,6 +54,7 @@
           </ScrollView>
         </UIElement>
         <UIElement id="HImage" class="humanoid-image">
+          <SceneViewToolOverlay id="HumanoidNavOverlay" class="scene-tool-overlay humanoid-nav-overlay hidden" />
           <SceneViewHoverPill id="SceneExtensionPill" class="scene-view-hover-pill" text="Drag to orbit · Scroll to zoom · Markers sculpt" />
         </UIElement>
       </UIElement>

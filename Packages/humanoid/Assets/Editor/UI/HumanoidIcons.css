@@ -203,6 +203,9 @@
     border-color: transparent;
 }
 .humanoid-image {
+    display: flex;
+    flex-direction: row;
+    position: relative;
     flex-grow: 1;
     flex-basis: 0px;
     min-height: 0;
@@ -285,6 +288,9 @@
 .humanoid-tool-expand {
     background-image: url("editor:Icons/expand.svg");
 }
+.humanoid-tool-overlay {
+    background-image: url("editor:Icons/layout-left.svg");
+}
 .humanoid-tool-find {
     background-image: url("editor:Icons/search.svg");
 }
@@ -335,6 +341,43 @@
     max-width: 46px;
     flex-shrink: 0;
     min-height: 0;
+}
+.humanoid-sidebar.hidden {
+    display: none;
+}
+.humanoid-nav-overlay {
+    position: absolute;
+    left: 14px;
+    align-self: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    background-color: rgba(30, 30, 30, 0.85);
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.28);
+    z-index: 100;
+}
+.humanoid-nav-overlay.hidden {
+    display: none;
+}
+.humanoid-nav-overlay.horizontal {
+    flex-direction: row;
+}
+.humanoid-nav-overlay.borderless {
+    border-width: 0;
+}
+.humanoid-nav-overlay .humanoid-navigation {
+    min-height: 0;
+    padding: 0;
+    gap: 2px;
+    flex-direction: column;
+    align-items: center;
+}
+.humanoid-nav-overlay.horizontal .humanoid-navigation {
+    flex-direction: row;
 }
 .humanoid-navigation {
     min-height: 100%;
@@ -393,4 +436,38 @@
 .humanoid-bar .button.secondary {
     border-width: 0px;
     border-color: transparent;
+}
+.humanoid-nav-overlay .button.humanoid-page {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+    border-width: 0;
+    border-color: transparent;
+    border-radius: var(--ui_radius_sm);
+    background-color: transparent;
+    background-size: 18px 18px;
+    background-repeat: no-repeat;
+    background-position: center;
+    opacity: 0.50;
+}
+.humanoid-nav-overlay .button.humanoid-page:hover,
+.humanoid-nav-overlay .button.humanoid-page:active {
+    background-color: rgba(255, 255, 255, 0.28);
+    border-color: transparent;
+    opacity: 0.85;
+}
+.humanoid-nav-overlay .button.humanoid-page.humanoid-page-current {
+    background-color: var(--ui_color_scene_tool_active, var(--ui_color_accent_blue));
+    background-image-tint: var(--ui_color_text_bright);
+    border-color: transparent;
+    opacity: 0.50;
+}
+.humanoid-nav-overlay .button.humanoid-page.humanoid-page-current:hover,
+.humanoid-nav-overlay .button.humanoid-page.humanoid-page-current:active {
+    background-color: var(--ui_color_scene_tool_active_hover, var(--ui_color_accent_blue_hover));
+    background-image-tint: var(--ui_color_text_bright);
+    border-color: transparent;
+    opacity: 1.0;
 }
