@@ -170,6 +170,7 @@ void VulkanAccelerationStructures::ReleaseForDeviceRebuild()
         m_CompactionQueryPool = VK_NULL_HANDLE;
     }
     m_FreeCompactionQueries.clear();
+    m_PendingQueryRecycle.clear();
     m_CompactedBlasCount = 0;
 
     if (m_Scratch.IsValid())
@@ -333,12 +334,6 @@ AccelerationStructureHandle VulkanAccelerationStructures::CreateBlas(
     slot.StorageBytes  = sizes.accelerationStructureSize;
     slot.BuildSize     = std::max(sizes.buildScratchSize, sizes.updateScratchSize);
     slot.BuildFlags    = build.flags;
-    if ((build.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR) &&
-        !m_FreeCompactionQueries.empty())
-    {
-        slot.CompactionQueryIndex = m_FreeCompactionQueries.back();
-        m_FreeCompactionQueries.pop_back();
-    }
     slot.Live          = true;
     m_Blas.push_back(slot);
     ++m_LiveBlasCount;
@@ -447,12 +442,23 @@ void VulkanAccelerationStructures::RecordBlasBuild(CommandList& cmd,
     VkCommandBuffer vkCmd = static_cast<VulkanCommandList&>(cmd).GetVkCommandBuffer();
     m_FpCmdBuild(vkCmd, 1, &build, &rangePtr);
 
-    const BlasSlot& slot = m_Blas[blas.id - 1];
-    if (slot.CompactionQueryIndex != UINT32_MAX && !slot.Compacted)
+    BlasSlot& slot = m_Blas[blas.id - 1];
+    if ((slot.BuildFlags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR) &&
+        !slot.Compacted && !slot.CompactionQueryRecorded &&
+        m_CompactionQueryPool != VK_NULL_HANDLE && m_FpCmdWriteProperties)
     {
-        const VkAccelerationStructureKHR asArr[1] = {slot.As};
-        const uint32_t qArr[1] = {slot.CompactionQueryIndex};
-        RecordCompactionSizeQueries(vkCmd, asArr, qArr);
+        if (slot.CompactionQueryIndex == UINT32_MAX && !m_FreeCompactionQueries.empty())
+        {
+            slot.CompactionQueryIndex = m_FreeCompactionQueries.back();
+            m_FreeCompactionQueries.pop_back();
+        }
+        if (slot.CompactionQueryIndex != UINT32_MAX)
+        {
+            const VkAccelerationStructureKHR asArr[1] = {slot.As};
+            const uint32_t qArr[1] = {slot.CompactionQueryIndex};
+            RecordCompactionSizeQueries(vkCmd, asArr, qArr);
+            slot.CompactionQueryRecorded = true;
+        }
     }
 }
 
@@ -484,11 +490,22 @@ void VulkanAccelerationStructures::RecordBlasBuildBatch(
         hasRebuild |= builds[count].mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
         if (builds[count].mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
         {
-            const BlasSlot& slot = m_Blas[request.Handle.id - 1];
-            if (slot.CompactionQueryIndex != UINT32_MAX && !slot.Compacted)
+            BlasSlot& slot = m_Blas[request.Handle.id - 1];
+            if ((slot.BuildFlags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR) &&
+                !slot.Compacted && !slot.CompactionQueryRecorded &&
+                m_CompactionQueryPool != VK_NULL_HANDLE && m_FpCmdWriteProperties)
             {
-                queryAs.push_back(slot.As);
-                queryIndices.push_back(slot.CompactionQueryIndex);
+                if (slot.CompactionQueryIndex == UINT32_MAX && !m_FreeCompactionQueries.empty())
+                {
+                    slot.CompactionQueryIndex = m_FreeCompactionQueries.back();
+                    m_FreeCompactionQueries.pop_back();
+                }
+                if (slot.CompactionQueryIndex != UINT32_MAX)
+                {
+                    queryAs.push_back(slot.As);
+                    queryIndices.push_back(slot.CompactionQueryIndex);
+                    slot.CompactionQueryRecorded = true;
+                }
             }
         }
         ranges[count++] = &input.Range;
@@ -518,7 +535,8 @@ void VulkanAccelerationStructures::PreparePendingCompactions(std::vector<BlasCom
     VkDevice vk = m_Device.GetVkDevice();
     for (BlasSlot& slot : m_Blas)
     {
-        if (!slot.Live || slot.Compacted || slot.CompactionQueryIndex == UINT32_MAX || slot.As == VK_NULL_HANDLE)
+        if (!slot.Live || slot.Compacted || !slot.CompactionQueryRecorded ||
+            slot.CompactionQueryIndex == UINT32_MAX || slot.As == VK_NULL_HANDLE)
             continue;
 
         uint64_t compactedSize = 0u;
@@ -528,8 +546,9 @@ void VulkanAccelerationStructures::PreparePendingCompactions(std::vector<BlasCom
         if (res == VK_NOT_READY)
             continue;
 
-        m_FreeCompactionQueries.push_back(slot.CompactionQueryIndex);
-        slot.CompactionQueryIndex = UINT32_MAX;
+        DeferRecycleCompactionQuery(slot.CompactionQueryIndex);
+        slot.CompactionQueryIndex    = UINT32_MAX;
+        slot.CompactionQueryRecorded = false;
         if (res != VK_SUCCESS || compactedSize == 0u || compactedSize >= slot.StorageBytes)
             continue;
 
@@ -625,6 +644,12 @@ void VulkanAccelerationStructures::DeferDestroy(VkAccelerationStructureKHR as,
     m_PendingDestroy.push_back(PendingDestroy{as, storage, m_FrameClock});
 }
 
+void VulkanAccelerationStructures::DeferRecycleCompactionQuery(uint32_t queryIndex)
+{
+    if (queryIndex != UINT32_MAX)
+        m_PendingQueryRecycle.push_back(PendingQueryRecycle{queryIndex, m_FrameClock});
+}
+
 void VulkanAccelerationStructures::DestroyBlas(AccelerationStructureHandle blas)
 {
     if (!blas.IsValid() || blas.id > m_Blas.size())
@@ -632,8 +657,7 @@ void VulkanAccelerationStructures::DestroyBlas(AccelerationStructureHandle blas)
     BlasSlot& slot = m_Blas[blas.id - 1];
     if (!slot.Live)
         return;
-    if (slot.CompactionQueryIndex != UINT32_MAX)
-        m_FreeCompactionQueries.push_back(slot.CompactionQueryIndex);
+    DeferRecycleCompactionQuery(slot.CompactionQueryIndex);
     DeferDestroy(slot.As, slot.Storage);
     m_TotalBlasBytes -= slot.StorageBytes;
     --m_LiveBlasCount;
@@ -648,8 +672,7 @@ uint64_t VulkanAccelerationStructures::ReleaseAllStructures()
     {
         if (!slot.Live)
             continue;
-        if (slot.CompactionQueryIndex != UINT32_MAX)
-            m_FreeCompactionQueries.push_back(slot.CompactionQueryIndex);
+        DeferRecycleCompactionQuery(slot.CompactionQueryIndex);
         DeferDestroy(slot.As, slot.Storage);
         releasedBytes += slot.StorageBytes;
     }
@@ -915,6 +938,15 @@ void VulkanAccelerationStructures::CollectGarbage()
                           m_FpDestroy(m_Device.GetVkDevice(), p.As, nullptr);
                       if (p.Storage.IsValid())
                           m_Device.DestroyBuffer(p.Storage);
+                      return true;
+                  });
+
+    std::erase_if(m_PendingQueryRecycle,
+                  [this](const PendingQueryRecycle& q)
+                  {
+                      if (m_FrameClock - q.FrameStamp <= kDestroyMarginFrames)
+                          return false;
+                      m_FreeCompactionQueries.push_back(q.QueryIndex);
                       return true;
                   });
 }

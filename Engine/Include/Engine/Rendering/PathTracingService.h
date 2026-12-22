@@ -117,6 +117,16 @@ class PathTracingService
                                const PathTracingOutdoorDesc& outdoor = {}, bool hasHeightFog = false);
     void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
     void SetOutdoorOverride(const PathTracingOutdoorDesc* outdoorDesc);
+    size_t GetDeformEntryCount() const { return m_DeformEntries.Size(); }
+    size_t GetReadyDeformEntryCount() const
+    {
+        size_t ready = 0;
+        m_DeformEntries.ForEach([&ready](uint64_t, const DeformEntry& e) {
+            if (e.Ready)
+                ++ready;
+        });
+        return ready;
+    }
 
     Rendering::RenderGraph::RGTexture DeclareViewPass(
         RenderServices& services,

@@ -1350,7 +1350,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         const StringId kHeightDispParamsId = HashStringId("heightDisplacementParams");
         const StringId kHeightFreqId = HashStringId("heightFrequency");
 
-        std::vector<DeformEntry*> touchedDeformEntries;
+        std::vector<uint64_t> touchedDeformKeys;
         for (uint32_t i = 0; i < instances.size(); ++i)
         {
             const Rendering::GPUInstance& inst = instances[i];
@@ -1580,14 +1580,17 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             const auto outRg = frame.ImportExternalBuffer("PathTracing.DeformedPositions", d.Out, d.OutBytes);
             deformOutHandles.push_back(outRg);
             deformBuilds->push_back(PendingDeformBuild{entry->Blas, entry->Geometry, outRg, entry->Ready});
-            touchedDeformEntries.push_back(entry);
+            touchedDeformKeys.push_back(key);
         }
 
         if (!deformDispatches->empty())
         {
             deformConfirmToken = std::make_shared<std::atomic<bool>>(false);
-            for (DeformEntry* e : touchedDeformEntries)
-                e->PendingConfirm = deformConfirmToken;
+            for (uint64_t k : touchedDeformKeys)
+            {
+                if (DeformEntry* e = m_DeformEntries.Find(k))
+                    e->PendingConfirm = deformConfirmToken;
+            }
 
             const Rendering::ComputePipelineId deformPipe = m_DeformPipeline;
             const Rendering::DescriptorSetLayoutDesc deformLayout = m_DeformSet0Layout;

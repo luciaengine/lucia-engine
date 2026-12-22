@@ -56312,3 +56312,112 @@ TEST(RenderPipelineDeclareTests, PathTracingFailedEncodeRestoresFullResolutionAn
     }
 }
 #endif
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceMultipleDeformedInstancesDoNotInvalidateEntries)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_multi_deform_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        MaterialDocument windDoc{};
+        windDoc.materialName = "PT.MultiDeform.Wind";
+        windDoc.lightingModel = "StandardPBR";
+        windDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        windDoc.vertexModifier = "VertexModifiers/foliage_wind.glsl";
+        windDoc.properties["baseColor"] = std::vector<float>{0.5f, 0.8f, 0.2f, 1.0f};
+        windDoc.properties["roughness"] = 0.5f;
+        windDoc.properties["foliageWindHeight"] = std::vector<float>{0.0f, 2.0f};
+        windDoc.properties["foliageWindMotion"] = std::vector<float>{0.5f, 0.0f};
+        Material* windMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), windDoc);
+        ASSERT_NE(windMat, nullptr);
+
+        // Register 8 distinct vertex-deformed instances so FlatMap m_DeformEntries reallocates
+        // multiple times inside a single PathTracingService::Schedule() loop.
+        constexpr uint32_t kDeformInstances = 8u;
+        for (uint32_t i = 0; i < kDeformInstances; ++i)
+        {
+            Mesh m{};
+            m.Name = "PTMultiDeform_" + std::to_string(i);
+            const float x0 = static_cast<float>(i) * 2.0f;
+            const Mathematics::Vector3 pts[3] = {{x0, 0.0f, 0.0f}, {x0 + 1.0f, 0.0f, 0.0f}, {x0 + 0.5f, 1.5f, 0.0f}};
+            for (const auto& pt : pts)
+            {
+                Vertex v{};
+                v.Position[0] = pt.x;
+                v.Position[1] = pt.y;
+                v.Position[2] = pt.z;
+                v.Normal[2] = -1.0f;
+                m.Vertices.push_back(v);
+            }
+            m.Indices = {0u, 1u, 2u};
+            const MeshGPUHandle h = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, m, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(h);
+            ASSERT_NE(entry, nullptr);
+
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = windMat->GetGpuSceneMaterialIndex();
+            inst.boundingRadius = 2.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        }
+
+        WeatherWindGPU weatherWind{};
+        weatherWind.Count[0] = 1.0f;
+        weatherWind.Volumes[0].VelocityWeight[0] = 12.0f;
+        weatherWind.Volumes[0].VelocityWeight[3] = 1.0f;
+        weatherWind.Volumes[0].Gust[1] = 0.25f;
+        weatherWind.Volumes[0].Gust[2] = 10.0f;
+        weatherWind.Volumes[0].Gust[3] = 1.0f;
+        weatherWind.Volumes[0].Mode[1] = 1.0f;
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+
+        auto runSchedule = [&](uint64_t frameIdx) {
+            rs.Materials().BeginFrame();
+            rs.Materials().FinalizeFrameBuffers();
+            rs.GetGPUScene()->BeginFrame();
+            rs.GetGPUScene()->FlushGPUBuffers();
+            scene->BeginFrame();
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIdx);
+            const PathTracingDeformInputs deformInputs{static_cast<float>(frameIdx) * 0.1f, &weatherWind};
+            ptService.Schedule(frame, rs.GetGPUScene()->GetContentEpoch(), &rs.Materials(), {}, 0u, &deformInputs);
+            frame.Execute();
+            device->WaitForIdle();
+            return true;
+        };
+
+        ASSERT_TRUE(runSchedule(1u));
+        ASSERT_TRUE(runSchedule(2u));
+        // Frame 2 confirms frame 1's deformConfirmToken. With FlatMap pointer invalidation on frame 1,
+        // earlier entries' PendingConfirm was written to freed/reallocated storage and never confirms.
+        EXPECT_EQ(ptService.GetDeformEntryCount(), kDeformInstances);
+        EXPECT_EQ(ptService.GetReadyDeformEntryCount(), kDeformInstances);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}

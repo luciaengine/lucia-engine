@@ -446,7 +446,8 @@ void SceneAccelerationStructureService::BeginFrame()
     RetireMeshGeometryBuffers();
 
     ++m_ClaimFrame;  // new frame: every MeshBlas::ClaimedFrame is now stale automatically
-    m_BlasBecameReadyThisFrame = ConfirmExecutedBuilds();
+    m_BlasBecameReadyThisFrame = ConfirmExecutedBuilds() || m_PendingBlasCompactionRefresh;
+    m_PendingBlasCompactionRefresh = false;
 
     if (m_HeldChannelCount > 0)
     {
@@ -529,7 +530,8 @@ void SceneAccelerationStructureService::OnDeviceRebuilt()
     m_SkippedDegenerate        = 0;
     m_RebuiltStaleBlas         = 0;
     m_WarnedDegenerate         = false;
-    m_BlasBecameReadyThisFrame = false;
+    m_BlasBecameReadyThisFrame     = false;
+    m_PendingBlasCompactionRefresh = false;
     m_MeshGeometryBuffer       = {};
     m_MeshGeometryMapped       = nullptr;
     m_MeshGeometryCapacity     = 0;
@@ -778,6 +780,10 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
             if (blas.Ready && blas.Handle.IsValid())
                 blas.Address = m_Backend->GetBlasDeviceAddress(blas.Handle);
         }
+        // Notify cached TLAS consumers (PathTracing, RTShadowMask, DDGI) on both this
+        // frame and the next BeginFrame so none keep tracing the deferred-destroy old BLAS.
+        m_BlasBecameReadyThisFrame     = true;
+        m_PendingBlasCompactionRefresh = true;
     }
 
     auto batch = std::make_shared<std::vector<Rendering::BlasBuildRequest>>();
