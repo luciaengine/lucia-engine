@@ -507,7 +507,8 @@ void NativeWorkerManager::RunWorkerThread(const std::shared_ptr<WorkerSlot>& slo
             std::string ferr;
             if (!e->Manager->m_FetchFn(urlStr, bytes, ferr))
                 return JS_ThrowTypeError(c, "importScripts failed to load '%s'", urlStr.c_str());
-            JSValue res = JS_Eval(c, reinterpret_cast<const char*>(bytes.data()), bytes.size(), urlStr.c_str(), JS_EVAL_TYPE_GLOBAL);
+            const std::string scriptSrc(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            JSValue res = JS_Eval(c, scriptSrc.c_str(), scriptSrc.size(), urlStr.c_str(), JS_EVAL_TYPE_GLOBAL);
             if (JS_IsException(res))
                 return res;
             JS_FreeValue(c, res);

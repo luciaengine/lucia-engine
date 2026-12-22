@@ -554,6 +554,8 @@ struct NativeWebGpuBridge::Impl
     size_t CompiledShaderCount = 0;
     std::unordered_map<uint32_t, WGPUBuffer> Buffers;
     std::unordered_map<uint32_t, std::pair<uint64_t, uint32_t>> BufferMeta; // size, usage
+    std::unordered_map<uint32_t, uint64_t> BufferMapMode;
+    std::unordered_map<uint32_t, std::vector<JSValue>> MappedWriteBuffers;
     std::unordered_map<uint32_t, WGPUTexture> Textures;
     std::unordered_map<uint32_t, WGPUTextureView> TextureViews;
     std::unordered_map<uint32_t, WGPUSampler> Samplers;
@@ -1194,6 +1196,8 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         const uint32_t id = b->m_Impl->NextId++;
         b->m_Impl->Buffers[id] = buf;
         b->m_Impl->BufferMeta[id] = {desc.size, static_cast<uint32_t>(desc.usage)};
+        if (desc.mappedAtCreation != 0u)
+            b->m_Impl->BufferMapMode[id] = static_cast<uint64_t>(WGPUMapMode_Write);
         return MakeGpuHandle(ctx, id);
     }, 1);
 
@@ -1201,6 +1205,14 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
         if (b && b->m_Impl && argc >= 1) {
             const uint32_t id = ExtractGpuId(ctx, argv[0]);
+            if (auto mit = b->m_Impl->MappedWriteBuffers.find(id); mit != b->m_Impl->MappedWriteBuffers.end()) {
+                for (JSValue& ab : mit->second) {
+                    JS_DetachArrayBuffer(ctx, ab);
+                    JS_FreeValue(ctx, ab);
+                }
+                b->m_Impl->MappedWriteBuffers.erase(mit);
+            }
+            b->m_Impl->BufferMapMode.erase(id);
             if (auto it = b->m_Impl->Buffers.find(id); it != b->m_Impl->Buffers.end()) {
                 if (it->second) wgpuBufferRelease(it->second);
                 b->m_Impl->Buffers.erase(it);
@@ -1223,15 +1235,33 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         const uint64_t safeOff = static_cast<uint64_t>(std::max<int64_t>(0, off));
         const uint64_t maxAvail = (safeOff < total) ? (total - safeOff) : 0ull;
         const size_t useSz = static_cast<size_t>(sz >= 0 ? std::min<uint64_t>(static_cast<uint64_t>(sz), maxAvail) : maxAvail);
+        const uint64_t mapMode = b->m_Impl->BufferMapMode.count(id) ? b->m_Impl->BufferMapMode[id] : 0ull;
+        if ((mapMode & WGPUMapMode_Read) != 0ull && (mapMode & WGPUMapMode_Write) == 0ull) {
+            const void* ptr = wgpuBufferGetConstMappedRange(it->second, static_cast<size_t>(safeOff), useSz);
+            if (!ptr) return JS_NULL;
+            return JS_NewArrayBufferCopy(ctx, static_cast<const uint8_t*>(ptr), useSz);
+        }
         void* ptr = wgpuBufferGetMappedRange(it->second, static_cast<size_t>(safeOff), useSz);
         if (!ptr) return JS_NULL;
-        return JS_NewArrayBuffer(ctx, static_cast<uint8_t*>(ptr), useSz, 0, nullptr, nullptr, false);
+        JSValue ab = JS_NewArrayBuffer(ctx, static_cast<uint8_t*>(ptr), useSz, 0, nullptr, nullptr, false);
+        if (!JS_IsException(ab))
+            b->m_Impl->MappedWriteBuffers[id].push_back(JS_DupValue(ctx, ab));
+        return ab;
     }, 3);
 
     addC("__luciaWgpuBufferUnmap", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
         if (b && b->m_Impl && argc >= 1) {
-            auto it = b->m_Impl->Buffers.find(ExtractGpuId(ctx, argv[0]));
+            const uint32_t id = ExtractGpuId(ctx, argv[0]);
+            if (auto mit = b->m_Impl->MappedWriteBuffers.find(id); mit != b->m_Impl->MappedWriteBuffers.end()) {
+                for (JSValue& ab : mit->second) {
+                    JS_DetachArrayBuffer(ctx, ab);
+                    JS_FreeValue(ctx, ab);
+                }
+                b->m_Impl->MappedWriteBuffers.erase(mit);
+            }
+            b->m_Impl->BufferMapMode.erase(id);
+            auto it = b->m_Impl->Buffers.find(id);
             if (it != b->m_Impl->Buffers.end()) wgpuBufferUnmap(it->second);
         }
         return JS_UNDEFINED;
@@ -1260,7 +1290,10 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         };
         wgpuBufferMapAsync(it->second, static_cast<WGPUMapMode>(mode), static_cast<size_t>(safeOff), useSz, mci);
         wgpuDevicePoll(b->m_Impl->Device, 1, nullptr);
-        return JS_NewBool(ctx, st.Done && st.St == WGPUMapAsyncStatus_Success);
+        const bool ok = st.Done && st.St == WGPUMapAsyncStatus_Success;
+        if (ok)
+            b->m_Impl->BufferMapMode[id] = static_cast<uint64_t>(mode);
+        return JS_NewBool(ctx, ok);
     }, 4);
 
     addC("__luciaWgpuCreateTexture", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
@@ -3130,6 +3163,16 @@ void NativeWebGpuBridge::Shutdown()
                 wgpuBufferRelease(slot.Buffer);
             slot = {};
         }
+        for (auto& [id, list] : m_Impl->MappedWriteBuffers) {
+            for (JSValue& ab : list) {
+                if (m_Context) {
+                    JS_DetachArrayBuffer(m_Context, ab);
+                    JS_FreeValue(m_Context, ab);
+                }
+            }
+        }
+        m_Impl->MappedWriteBuffers.clear();
+        m_Impl->BufferMapMode.clear();
         for (auto& [id, b] : m_Impl->Buffers) if (b) wgpuBufferRelease(b);
         if (m_Impl->CanvasTexture) wgpuTextureRelease(m_Impl->CanvasTexture);
         if (m_Impl->Queue) wgpuQueueRelease(m_Impl->Queue);

@@ -662,8 +662,27 @@ JSValue JS_NewArrayBufferCopy(JSContext* ctx, const uint8_t* buf, size_t len)
     return JscWrapOwned(ctx, ab);
 }
 
-void JS_DetachArrayBuffer(JSContext* /*ctx*/, JSValueConst /*obj*/)
+void JS_DetachArrayBuffer(JSContext* ctx, JSValueConst obj)
 {
+    if (!ctx || !JS_IsObject(obj))
+        return;
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue abCtor = JS_GetPropertyStr(ctx, g, "ArrayBuffer");
+    JSValue proto = JS_GetPropertyStr(ctx, abCtor, "prototype");
+    JSValue transfer = JS_GetPropertyStr(ctx, proto, "transfer");
+    if (JS_IsFunction(ctx, transfer))
+    {
+        JSValue zero = JS_NewInt32(ctx, 0);
+        JSValue res = JS_Call(ctx, transfer, obj, 1, &zero);
+        JS_FreeValue(ctx, zero);
+        JS_FreeValue(ctx, res);
+    }
+    JS_FreeValue(ctx, transfer);
+    JS_FreeValue(ctx, proto);
+    JS_FreeValue(ctx, abCtor);
+    JS_FreeValue(ctx, g);
+    if (ctx->pendingException)
+        JscSetPendingException(ctx, nullptr);
 }
 
 JSValue JS_NewTypedArray(JSContext* ctx, int argc, JSValueConst* argv, JSTypedArrayEnum arrayType)
@@ -694,7 +713,28 @@ JSValue JS_NewTypedArray(JSContext* ctx, int argc, JSValueConst* argv, JSTypedAr
                 {
                     const size_t total = JSObjectGetArrayBufferByteLength(ctx->jsc, abObj, &exc);
                     const size_t offU = static_cast<size_t>(std::max<int64_t>(0, offset));
-                    const size_t elemSz = (arrayType == JS_TYPED_ARRAY_FLOAT32) ? 4u : 1u;
+                    size_t elemSz = 1u;
+                    switch (arrayType)
+                    {
+                    case JS_TYPED_ARRAY_INT16:
+                    case JS_TYPED_ARRAY_UINT16:
+                    case JS_TYPED_ARRAY_FLOAT16:
+                        elemSz = 2u;
+                        break;
+                    case JS_TYPED_ARRAY_INT32:
+                    case JS_TYPED_ARRAY_UINT32:
+                    case JS_TYPED_ARRAY_FLOAT32:
+                        elemSz = 4u;
+                        break;
+                    case JS_TYPED_ARRAY_BIG_INT64:
+                    case JS_TYPED_ARRAY_BIG_UINT64:
+                    case JS_TYPED_ARRAY_FLOAT64:
+                        elemSz = 8u;
+                        break;
+                    default:
+                        elemSz = 1u;
+                        break;
+                    }
                     byteLen = (total > offU) ? ((total - offU) / elemSz) : 0u;
                 }
                 arr = JSObjectMakeTypedArrayWithArrayBufferAndOffset(

@@ -3671,18 +3671,15 @@ bool BrowserShims::StepFrame(QuickJsRuntime& runtime, std::string& outError)
             remainingTimers.push_back(entry);
     }
     m_Timers = std::move(remainingTimers);
-    for (TimerEntry& entry : dueTimers)
+    for (size_t i = 0; i < dueTimers.size(); ++i)
     {
+        TimerEntry& entry = dueTimers[i];
         JSValue res = JS_Call(m_Context, entry.Callback, JS_UNDEFINED, 0, nullptr);
         if (JS_IsException(res))
         {
             outError = runtime.ConsumeException();
-            JS_FreeValue(m_Context, entry.Callback);
-            for (const TimerEntry& rest : dueTimers)
-            {
-                if (rest.Id > entry.Id)
-                    JS_FreeValue(m_Context, rest.Callback);
-            }
+            for (size_t j = i; j < dueTimers.size(); ++j)
+                JS_FreeValue(m_Context, dueTimers[j].Callback);
             return false;
         }
         JS_FreeValue(m_Context, res);

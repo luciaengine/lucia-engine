@@ -3290,7 +3290,8 @@ bool QuickJsRuntime::EvaluateScript(std::string_view source, const char* filenam
         outError = "QuickJsRuntime not initialized.";
         return false;
     }
-    JSValue result = JS_Eval(m_Context, source.data(), source.size(), filename ? filename : "<eval>", JS_EVAL_TYPE_GLOBAL);
+    const std::string src(source);
+    JSValue result = JS_Eval(m_Context, src.c_str(), src.size(), filename ? filename : "<eval>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(result))
     {
         outError = ConsumeException();

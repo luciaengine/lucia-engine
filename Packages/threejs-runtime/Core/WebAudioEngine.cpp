@@ -28,9 +28,9 @@ float SampleBufferChannel(const std::vector<float>& channelData, double pos, uin
     const uint32_t len = static_cast<uint32_t>(channelData.size());
     if (len == 0)
         return 0.0f;
+    const uint32_t ls = loop ? std::min(loopStartSample, len - 1) : 0u;
     if (loop)
     {
-        const uint32_t ls = std::min(loopStartSample, len - 1);
         const uint32_t le = (loopEndSample > ls && loopEndSample <= len) ? loopEndSample : len;
         const double loopLen = static_cast<double>(le - ls);
         const double ld = static_cast<double>(le);
@@ -52,7 +52,7 @@ float SampleBufferChannel(const std::vector<float>& channelData, double pos, uin
     if (pos < 0.0 || pos >= static_cast<double>(len))
         return 0.0f;
     const uint32_t i0 = static_cast<uint32_t>(pos);
-    const uint32_t i1 = (i0 + 1 < len) ? (i0 + 1) : (loop ? loopStartSample : i0);
+    const uint32_t i1 = (i0 + 1 < len) ? (i0 + 1) : (loop ? ls : i0);
     const float frac = static_cast<float>(pos - static_cast<double>(i0));
     return channelData[i0] * (1.0f - frac) + channelData[i1] * frac;
 }

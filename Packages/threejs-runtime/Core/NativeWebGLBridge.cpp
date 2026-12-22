@@ -192,14 +192,15 @@ void InvertNormalMat4ColMajor(const float* m, float* out)
         return;
     }
     det = 1.0 / det;
+    // Write transpose(inverse(M3)) into column-major out (a holds M3^T, so adj(a) transposed is (M^-1)^T).
     out[0] = static_cast<float>(b01 * det);
-    out[1] = static_cast<float>((-a22 * a01 + a02 * a21) * det);
-    out[2] = static_cast<float>((a12 * a01 - a02 * a11) * det);
-    out[4] = static_cast<float>(b11 * det);
+    out[4] = static_cast<float>((-a22 * a01 + a02 * a21) * det);
+    out[8] = static_cast<float>((a12 * a01 - a02 * a11) * det);
+    out[1] = static_cast<float>(b11 * det);
     out[5] = static_cast<float>((a22 * a00 - a02 * a20) * det);
-    out[6] = static_cast<float>((-a12 * a00 + a02 * a10) * det);
-    out[8] = static_cast<float>(b21 * det);
-    out[9] = static_cast<float>((-a21 * a00 + a01 * a20) * det);
+    out[9] = static_cast<float>((-a12 * a00 + a02 * a10) * det);
+    out[2] = static_cast<float>(b21 * det);
+    out[6] = static_cast<float>((-a21 * a00 + a01 * a20) * det);
     out[10] = static_cast<float>((a11 * a00 - a01 * a10) * det);
     out[15] = 1.0f;
 }
@@ -2793,10 +2794,10 @@ JSValue NativeWebGLBridge::JsSubmitPathTraceFrame(JSContext* ctx, JSValueConst /
         const float det = a00 * c00 + a01 * c01 + a02 * c02;
         const float inv = (std::fabs(det) > 1e-10f) ? (1.0f / det) : 1.0f;
         for (int i = 0; i < 16; ++i) n[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-        // NormalMatrix = transpose(inverse(M3)) -> row i col j of cof is cofactor(i, j), so col i has (c0i, c1i, c2i)
-        n[0] = c00 * inv; n[1] = c01 * inv; n[2] = c02 * inv;
-        n[4] = c10 * inv; n[5] = c11 * inv; n[6] = c12 * inv;
-        n[8] = c20 * inv; n[9] = c21 * inv; n[10] = c22 * inv;
+        // NormalMatrix = transpose(inverse(M3)) = cof(M3) / det -> col j holds (c0j, c1j, c2j).
+        n[0] = c00 * inv; n[1] = c10 * inv; n[2] = c20 * inv;
+        n[4] = c01 * inv; n[5] = c11 * inv; n[6] = c21 * inv;
+        n[8] = c02 * inv; n[9] = c12 * inv; n[10] = c22 * inv;
     };
 
     JSValue instArr = JS_GetPropertyStr(ctx, obj, "instances");

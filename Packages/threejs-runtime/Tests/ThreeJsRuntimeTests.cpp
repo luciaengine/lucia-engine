@@ -9087,3 +9087,78 @@ globalThis.drawFollower(7, -3);
     EXPECT_TRUE(world.IsValid(host));
     EXPECT_TRUE(world.IsValid(parent));
 }
+
+TEST(ThreeJsRuntimeTests, JscCompatTypedArrayOffsetsAndDetachArrayBuffer)
+{
+    QuickJsRuntime runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Initialize(ModuleLoaderConfig{}, error)) << error;
+    JSContext* ctx = runtime.Context();
+    ASSERT_NE(ctx, nullptr);
+
+    // 1. JS_NewTypedArray with byte offset and omitted length computes element count using elemSz.
+    std::vector<uint8_t> raw(24u, 0u);
+    const double val = 42.5;
+    std::memcpy(raw.data() + 8u, &val, sizeof(val));
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue ab = JS_NewArrayBufferCopy(ctx, raw.data(), raw.size());
+    JSValue off = JS_NewInt32(ctx, 8);
+    JSValue f64Args[2] = {ab, off};
+    JSValue f64 = JS_NewTypedArray(ctx, 2, f64Args, JS_TYPED_ARRAY_FLOAT64);
+    EXPECT_FALSE(JS_IsException(f64)) << runtime.ConsumeException();
+    JS_SetPropertyStr(ctx, g, "__testF64", f64);
+
+    JSValue u16Args[2] = {JS_DupValue(ctx, ab), JS_NewInt32(ctx, 8)};
+    JSValue u16 = JS_NewTypedArray(ctx, 2, u16Args, JS_TYPED_ARRAY_UINT16);
+    EXPECT_FALSE(JS_IsException(u16)) << runtime.ConsumeException();
+    JS_SetPropertyStr(ctx, g, "__testU16", u16);
+
+    // Read view lengths before detaching the backing ArrayBuffer.
+    EXPECT_TRUE(runtime.EvaluateScript(
+        "globalThis.__f64Len = __testF64.length; globalThis.__u16Len = __testU16.length;"
+        "globalThis.__f64Val = __testF64[0];",
+        "<jsc-compat-before-detach>", error))
+        << error;
+
+    // 2. JS_DetachArrayBuffer detaches the backing ArrayBuffer (byteLength becomes 0).
+    JS_SetPropertyStr(ctx, g, "__testAb", JS_DupValue(ctx, ab));
+    JS_DetachArrayBuffer(ctx, ab);
+    EXPECT_TRUE(runtime.EvaluateScript(
+        "globalThis.__abLen = __testAb.byteLength; globalThis.__f64DetachedLen = __testF64.length;",
+        "<jsc-compat-after-detach>", error))
+        << error;
+
+    JSValue f64Len = JS_GetPropertyStr(ctx, g, "__f64Len");
+    JSValue u16Len = JS_GetPropertyStr(ctx, g, "__u16Len");
+    JSValue f64Val = JS_GetPropertyStr(ctx, g, "__f64Val");
+    JSValue abLen = JS_GetPropertyStr(ctx, g, "__abLen");
+    JSValue f64DetachedLen = JS_GetPropertyStr(ctx, g, "__f64DetachedLen");
+    int32_t f64LenVal = -1, u16LenVal = -1, abLenVal = -1, f64DetachedLenVal = -1;
+    double f64First = 0.0;
+    JS_ToInt32(ctx, &f64LenVal, f64Len);
+    JS_ToInt32(ctx, &u16LenVal, u16Len);
+    JS_ToFloat64(ctx, &f64First, f64Val);
+    JS_ToInt32(ctx, &abLenVal, abLen);
+    JS_ToInt32(ctx, &f64DetachedLenVal, f64DetachedLen);
+    JS_FreeValue(ctx, f64Len);
+    JS_FreeValue(ctx, u16Len);
+    JS_FreeValue(ctx, f64Val);
+    JS_FreeValue(ctx, abLen);
+    JS_FreeValue(ctx, f64DetachedLen);
+    JS_FreeValue(ctx, g);
+    JS_FreeValue(ctx, off);
+    JS_FreeValue(ctx, u16Args[0]);
+    JS_FreeValue(ctx, u16Args[1]);
+    JS_FreeValue(ctx, ab);
+
+    EXPECT_EQ(f64LenVal, 2);
+    EXPECT_EQ(u16LenVal, 8);
+    EXPECT_DOUBLE_EQ(f64First, 42.5);
+    EXPECT_EQ(abLenVal, 0);
+    EXPECT_EQ(f64DetachedLenVal, 0);
+
+    // 3. EvaluateScript handles non-NUL-terminated string_view slices cleanly.
+    const std::string backing = "globalThis.__sliceOk = 123; @@@INVALID@@@";
+    const std::string_view slice(backing.data(), 28u);
+    ASSERT_TRUE(runtime.EvaluateScript(slice, "<slice-test>", error)) << error;
+}
