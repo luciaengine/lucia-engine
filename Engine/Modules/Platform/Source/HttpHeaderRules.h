@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Types/FlatMap.h"
+
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -28,6 +30,7 @@ namespace GameEngine
 /// phrased with the fix. The message never repeats a header value: a refused
 /// value may be a key.
 std::string ValidateHeaders(std::string_view url, const std::unordered_map<std::string, std::string>& headers);
+std::string ValidateHeaders(std::string_view url, const FlatMap<std::string, std::string>& headers);
 
 /// True when `name` is a credential header (the list ValidateHeaders checks), compared without case.
 bool IsCredentialHeader(std::string_view name);

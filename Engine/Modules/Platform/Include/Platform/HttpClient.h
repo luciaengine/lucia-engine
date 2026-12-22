@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Types/FlatMap.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -120,7 +122,7 @@ public:
     /// never travel to wherever a redirect points. Same URL, header, timeout, size-cap
     /// and cancellation rules as PostJson.
     static HttpResponse PutBytes(const std::string& url,
-                                 const std::unordered_map<std::string, std::string>& headers,
+                                 const FlatMap<std::string, std::string>& headers,
                                  const std::string& contentType,
                                  std::string_view body,
                                  const PostOptions& options);

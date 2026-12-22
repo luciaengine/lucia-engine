@@ -455,7 +455,7 @@ HttpClient::HttpResponse HttpClient::PostJsonStream(
 
 HttpClient::HttpResponse HttpClient::PutBytes(
     const std::string& url,
-    const std::unordered_map<std::string, std::string>& headers,
+    const FlatMap<std::string, std::string>& headers,
     const std::string& contentType,
     std::string_view body,
     const PostOptions& options)

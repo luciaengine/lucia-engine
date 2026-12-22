@@ -7,12 +7,12 @@
 #include "Image/ImageHeader.h"
 #include "Platform/HttpClient.h"
 #include "Types/ByteBuffer.h"
+#include "Types/FlatMap.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <chrono>
-#include <unordered_map>
 
 #include <nlohmann/json.hpp>
 
@@ -123,7 +123,7 @@ nlohmann::json BuildUploadArguments(const nlohmann::json& tool,
 
 bool FindHeadersRecursive(const nlohmann::json& value,
                           const char* targetKey,
-                          std::unordered_map<std::string, std::string>& outHeaders)
+                          FlatMap<std::string, std::string>& outHeaders)
 {
     if (value.is_object())
     {
@@ -131,7 +131,7 @@ bool FindHeadersRecursive(const nlohmann::json& value,
         {
             for (const auto& [name, headerValue] : it->items())
                 if (headerValue.is_string())
-                    outHeaders[name] = headerValue.get<std::string>();
+                    outHeaders.InsertOrAssign(name, headerValue.get<std::string>());
             return true;
         }
         for (const auto& [name, child] : value.items())
@@ -147,9 +147,9 @@ bool FindHeadersRecursive(const nlohmann::json& value,
     return false;
 }
 
-std::unordered_map<std::string, std::string> ExtractUploadHeaders(const nlohmann::json& payload)
+FlatMap<std::string, std::string> ExtractUploadHeaders(const nlohmann::json& payload)
 {
-    std::unordered_map<std::string, std::string> headers;
+    FlatMap<std::string, std::string> headers;
     for (const char* key : {"required_headers", "headers", "upload_headers", "put_headers"})
     {
         if (FindHeadersRecursive(payload, key, headers))

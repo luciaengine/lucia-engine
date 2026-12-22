@@ -444,8 +444,10 @@ TEST(HttpClientTests, PutBytesSendsBinaryBodyContentTypeAndCustomHeaders)
         LoopbackServer::Send(client, OkHead(2) + "{}");
     });
 
+    FlatMap<std::string, std::string> uploadHeaders;
+    uploadHeaders.InsertOrAssign("X-Upload-Token", "tok-123");
     const HttpClient::HttpResponse response = HttpClient::PutBytes(
-        server.Url("/upload"), {{"X-Upload-Token", "tok-123"}}, "image/png", binaryPayload, {});
+        server.Url("/upload"), uploadHeaders, "image/png", binaryPayload, {});
 
     EXPECT_TRUE(response.success) << response.error;
     EXPECT_EQ(response.statusCode, 200);
@@ -464,8 +466,10 @@ TEST(HttpClientTests, PutBytesReturnsRedirectAndValidatesHeadersAndCancellation)
         LoopbackServer::Send(client, RedirectTo(self.Url("/elsewhere")));
     });
 
+    FlatMap<std::string, std::string> badHeaders;
+    badHeaders.InsertOrAssign("X-Test", "bad\r\nX-Injected: 1");
     const HttpClient::HttpResponse badHeader =
-        HttpClient::PutBytes(server.Url(), {{"X-Test", "bad\r\nX-Injected: 1"}}, "image/png", "abc", {});
+        HttpClient::PutBytes(server.Url(), badHeaders, "image/png", "abc", {});
     EXPECT_FALSE(badHeader.success);
     EXPECT_EQ(server.RequestCount(), 0);
 
@@ -476,8 +480,10 @@ TEST(HttpClientTests, PutBytesReturnsRedirectAndValidatesHeadersAndCancellation)
     EXPECT_FALSE(stopped.success);
     EXPECT_EQ(server.RequestCount(), 0);
 
+    FlatMap<std::string, std::string> customHeaders;
+    customHeaders.InsertOrAssign("X-Custom", "secret");
     const HttpClient::HttpResponse redirected =
-        HttpClient::PutBytes(server.Url(), {{"X-Custom", "secret"}}, "image/png", "abc", {});
+        HttpClient::PutBytes(server.Url(), customHeaders, "image/png", "abc", {});
     EXPECT_EQ(redirected.statusCode, 302) << redirected.error;
     EXPECT_FALSE(redirected.success);
     EXPECT_EQ(server.RequestCount(), 1);

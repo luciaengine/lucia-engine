@@ -121,6 +121,30 @@ bool IsSameOrigin(std::string_view firstUrl, std::string_view secondUrl)
            EqualsIgnoreCase(UrlAuthority(firstUrl), UrlAuthority(secondUrl));
 }
 
+namespace
+{
+std::string ValidateHeaderEntry(std::string_view url, std::string_view name, std::string_view value)
+{
+    if (!IsToken(name))
+    {
+        return "An HTTP header name is empty or holds a character outside the HTTP token set (letters, "
+               "digits and !#$%&'*+-.^_`|~); remove spaces, separators and control characters from it";
+    }
+    if (value.find_first_of(kLineBreakingCharacters) != std::string_view::npos)
+    {
+        return "The value of HTTP header '" + std::string(name) +
+               "' contains CR, LF or NUL; remove the line break from the value";
+    }
+    if (IsCredentialHeader(name) && !StartsWithIgnoreCase(url, "https://") && !IsLoopbackUrl(url))
+    {
+        return "HTTP header '" + std::string(name) +
+               "' carries a credential and is sent only over https or to a loopback host; use an "
+               "https:// URL";
+    }
+    return {};
+}
+} // namespace
+
 std::string ValidateHeaders(std::string_view url, const std::unordered_map<std::string, std::string>& headers)
 {
     if (HasUnsafeUrlCharacter(url))
@@ -128,22 +152,21 @@ std::string ValidateHeaders(std::string_view url, const std::unordered_map<std::
 
     for (const auto& [name, value] : headers)
     {
-        if (!IsToken(name))
-        {
-            return "An HTTP header name is empty or holds a character outside the HTTP token set (letters, "
-                   "digits and !#$%&'*+-.^_`|~); remove spaces, separators and control characters from it";
-        }
-        if (value.find_first_of(kLineBreakingCharacters) != std::string::npos)
-        {
-            return "The value of HTTP header '" + name +
-                   "' contains CR, LF or NUL; remove the line break from the value";
-        }
-        if (IsCredentialHeader(name) && !StartsWithIgnoreCase(url, "https://") && !IsLoopbackUrl(url))
-        {
-            return "HTTP header '" + name +
-                   "' carries a credential and is sent only over https or to a loopback host; use an "
-                   "https:// URL";
-        }
+        if (std::string err = ValidateHeaderEntry(url, name, value); !err.empty())
+            return err;
+    }
+    return {};
+}
+
+std::string ValidateHeaders(std::string_view url, const FlatMap<std::string, std::string>& headers)
+{
+    if (HasUnsafeUrlCharacter(url))
+        return "The URL contains a space, a control character or NUL; percent-encode it";
+
+    for (const auto& [name, value] : headers)
+    {
+        if (std::string err = ValidateHeaderEntry(url, name, value); !err.empty())
+            return err;
     }
     return {};
 }

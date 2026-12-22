@@ -62,7 +62,7 @@ HttpClient::HttpResponse HttpClient::PostJsonStream(const std::string&,
 }
 
 HttpClient::HttpResponse HttpClient::PutBytes(const std::string&,
-                                              const std::unordered_map<std::string, std::string>&,
+                                              const FlatMap<std::string, std::string>&,
                                               const std::string&,
                                               std::string_view,
                                               const PostOptions&)
@@ -138,9 +138,10 @@ void ParseResponseHeaders(const std::string& text,
 // Cross-origin servers must grant CORS (Access-Control-Allow-Origin): under the
 // COOP/COEP isolation a threaded build runs with, an unapproved response is
 // surfaced as a network error with status 0.
+template <typename HeaderMap>
 HttpClient::HttpResponse Perform(const char* method,
                                  const std::string& url,
-                                 const std::unordered_map<std::string, std::string>& headers,
+                                 const HeaderMap& headers,
                                  const std::string* body,
                                  const char* contentType,
                                  size_t maxBodyBytes,
@@ -173,7 +174,7 @@ HttpClient::HttpResponse Perform(const char* method,
     // owns the strings for the duration of the (synchronous) call.
     std::vector<std::string> headerStorage;
     std::vector<const char*> headerPointers;
-    headerStorage.reserve(headers.size() * 2 + 2);
+    headerStorage.reserve(static_cast<size_t>(std::distance(headers.begin(), headers.end())) * 2u + 2u);
     if (contentType)
     {
         headerStorage.emplace_back("Content-Type");
@@ -346,7 +347,7 @@ HttpClient::HttpResponse HttpClient::PostJsonStream(
 
 HttpClient::HttpResponse HttpClient::PutBytes(
     const std::string& url,
-    const std::unordered_map<std::string, std::string>& headers,
+    const FlatMap<std::string, std::string>& headers,
     const std::string& contentType,
     std::string_view body,
     const PostOptions& options)
