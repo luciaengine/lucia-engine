@@ -4,6 +4,7 @@
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
+#include "Core/DebugMetrics.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
@@ -140,6 +141,7 @@ protected:
         EditorPanelRegistry::Get().SetPanelOpener({});
         EditorPanelRegistry::Get().SetPanelCloser({});
         EditorAssistantBridge::Get().SetPromptHandler({});
+        Debug::DebugMetrics::Get().ClearAll();
         PerformanceBudgetState::Get().ResetForTesting();
         EngineCore::GetInstance().Shutdown();
         std::error_code error;
@@ -1239,6 +1241,214 @@ TEST(PerformanceBudgetModelTests, DesktopTiersNvidiaAndAmdConfigsOrderMonotonica
         previousAmdMs = report.EstimatedFrameMs;
         EXPECT_EQ(hasWarning(report, "Path Tracing"), gpu == TargetPlatform::Desktop_AmdRx6600);
         EXPECT_FALSE(hasWarning(report, "Ray-Traced Directional Shadows"));
+    }
+}
+
+TEST(PerformanceBudgetModelTests, EditorOverheadPassFilterExcludesEditorAndOtherViews)
+{
+    const char* excludedEditorPasses[] = {
+        "EditorUI.Render",
+        "UI.Composite",
+        "SV.Gizmos_Overlay",
+        "SV.Gizmos_Composite",
+        "SV.MarkupGlow",
+        "Editor.ExternalSceneOverlayDepthClear",
+        "Thumbnail.Asset",
+        "Preview.Material",
+        "FinalComposite",
+        "GameView.NoCameraClearRG",
+        "ViewPresentationSnapshot.Scene",
+        "SceneGrid.Draw",
+    };
+    for (const char* passName : excludedEditorPasses)
+    {
+        EXPECT_TRUE(IsEditorOverheadRenderPass(passName)) << passName;
+        EXPECT_FALSE(IsPassForTargetWorldView(passName, 1u, true)) << passName;
+        EXPECT_FALSE(IsPassForTargetWorldView(passName, 1u, false)) << passName;
+    }
+
+    // Real world passes (including LightGrid / ClusterGrid) must never be excluded.
+    const char* includedWorldPasses[] = {
+        "ShadowMap.Cascade0",
+        "GBuffer [#1]",
+        "PathTracing.RayGen.View1",
+        "Lighting.Deferred",
+        "LightGrid.Build",
+        "ClusterGrid.Cull",
+        "PostProcess.Bloom",
+    };
+    for (const char* passName : includedWorldPasses)
+    {
+        EXPECT_FALSE(IsEditorOverheadRenderPass(passName)) << passName;
+        EXPECT_TRUE(IsPassForTargetWorldView(passName, 1u, true)) << passName;
+        EXPECT_TRUE(IsPassForTargetWorldView(passName, 1u, false)) << passName;
+    }
+
+    // View-tag and view-name isolation.
+    EXPECT_FALSE(IsPassForTargetWorldView("GBuffer [#2]", 1u, true));
+    EXPECT_FALSE(IsPassForTargetWorldView("PathTracing.RayGen.View2", 1u, true));
+    EXPECT_TRUE(IsPassForTargetWorldView("GBuffer [#2]", 2u, true));
+    EXPECT_FALSE(IsPassForTargetWorldView("Scene View.Opaque", 1u, true));
+    EXPECT_TRUE(IsPassForTargetWorldView("Scene View.Opaque", 1u, false));
+    EXPECT_FALSE(IsPassForTargetWorldView("Game View.Opaque", 1u, false));
+    EXPECT_TRUE(IsPassForTargetWorldView("Game View.Opaque", 1u, true));
+}
+
+TEST(PerformanceBudgetModelTests, HostGpuNormalizationAndViewportScalingAcrossAllDevices)
+{
+    EXPECT_FLOAT_EQ(EstimateHostRelativeGpuThroughput(""), 1.0f);
+    EXPECT_FLOAT_EQ(EstimateHostRelativeGpuThroughput("Unknown Virtual Adapter"), 1.0f);
+    EXPECT_FLOAT_EQ(EstimateHostRelativeGpuThroughput("AMD Custom GPU 0405 (VanGogh)"), 1.0f);
+
+    // Apple Silicon M1–M5 base/Pro/Max/Ultra monotonicity.
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M1"), EstimateHostRelativeGpuThroughput("Apple M2"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M2"), EstimateHostRelativeGpuThroughput("Apple M3"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M3"), EstimateHostRelativeGpuThroughput("Apple M4"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M4"), EstimateHostRelativeGpuThroughput("Apple M5"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M4"), EstimateHostRelativeGpuThroughput("Apple M4 Pro"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M4 Pro"), EstimateHostRelativeGpuThroughput("Apple M4 Max"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("Apple M4 Max"), EstimateHostRelativeGpuThroughput("Apple M4 Ultra"));
+
+    // NVIDIA RTX monotonicity (including RTX 5090 above the old 8.0 clamp).
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 3060"),
+              EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 4070"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 4070"),
+              EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 5070 Ti"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 5070 Ti"),
+              EstimateHostRelativeGpuThroughput("NVIDIA GeForce RTX 5090"));
+
+    // AMD RX monotonicity.
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("AMD Radeon RX 6600"),
+              EstimateHostRelativeGpuThroughput("AMD Radeon RX 7800 XT"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("AMD Radeon RX 7800 XT"),
+              EstimateHostRelativeGpuThroughput("AMD Radeon RX 9070 XT"));
+    EXPECT_LT(EstimateHostRelativeGpuThroughput("AMD Radeon RX 9070 XT"),
+              EstimateHostRelativeGpuThroughput("AMD Radeon RX 7900 XTX"));
+
+    // Live GPU timing scales by host throughput and host-vs-target viewport pixel ratio.
+    PerformanceBudgetSample lightLive;
+    lightLive.MeshRendererCount = 3;
+    lightLive.ShadowCastingMeshCount = 3;
+    lightLive.ActiveLightCount = 1;
+    lightLive.DirectionalShadowCascades = 4;
+    lightLive.PostProcessVolumeCount = 1;
+    lightLive.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(lightLive);
+    lightLive.LiveGpu.HasValidTimings = true;
+    lightLive.LiveGpu.HostRelativeGpuThroughput = 4.5f;
+    lightLive.LiveGpu.HostViewportWidth = 2800;
+    lightLive.LiveGpu.HostViewportHeight = 1600;
+    lightLive.LiveGpu.TotalGpuMs = 1.2f;
+    lightLive.LiveGpu.GeometryMs = 0.3f;
+    lightLive.LiveGpu.ShadowsLightingMs = 0.4f;
+    lightLive.LiveGpu.DrawPassesMs = 0.25f;
+    lightLive.LiveGpu.PostReflectionsMs = 0.25f;
+
+    const PerformanceBudgetReport deck800p = EvaluatePerformanceBudget(
+        TargetPlatform::SteamDeck, 60, lightLive, TargetResolution::P800);
+    const PerformanceBudgetReport deck4k = EvaluatePerformanceBudget(
+        TargetPlatform::SteamDeck, 60, lightLive, TargetResolution::P2160);
+    EXPECT_LT(deck800p.EstimatedFrameMs, deck4k.EstimatedFrameMs);
+
+    const PerformanceBudgetReport rtx5070Ti = EvaluatePerformanceBudget(
+        TargetPlatform::Desktop_NvidiaRtx5070Ti, 60, lightLive, TargetResolution::P2160);
+    const PerformanceBudgetReport rtx5090 = EvaluatePerformanceBudget(
+        TargetPlatform::Desktop_NvidiaRtx5090, 60, lightLive, TargetResolution::P2160);
+    EXPECT_LT(rtx5090.EstimatedFrameMs, rtx5070Ti.EstimatedFrameMs);
+
+    // Faster host GPU means a given 1.2 ms host measurement projects to a higher target time.
+    PerformanceBudgetSample slowHost = lightLive;
+    slowHost.LiveGpu.HostRelativeGpuThroughput = 1.0f;
+    const PerformanceBudgetReport deckFromSlowHost = EvaluatePerformanceBudget(
+        TargetPlatform::SteamDeck, 60, slowHost, TargetResolution::P800);
+    EXPECT_GT(deck800p.EstimatedFrameMs, deckFromSlowHost.EstimatedFrameMs);
+
+    // Empty scene and default new scene must fit under 60 FPS across all 35 target platforms.
+    PerformanceBudgetSample emptyScene;
+    emptyScene.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(emptyScene);
+
+    PerformanceBudgetSample defaultScene;
+    defaultScene.MeshRendererCount = 3;
+    defaultScene.ShadowCastingMeshCount = 3;
+    defaultScene.ActiveLightCount = 1;
+    defaultScene.ShadowCastingLightCount = 1;
+    defaultScene.DirectionalShadowCascades = 4;
+    defaultScene.PostProcessVolumeCount = 1;
+    defaultScene.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(defaultScene);
+
+    for (int id = 1; id <= static_cast<int>(TargetPlatform::Desktop_AmdRx7900Xtx); ++id)
+    {
+        const auto platform = static_cast<TargetPlatform>(id);
+        const PlatformProfile* profile = FindPlatformProfile(platform);
+        ASSERT_NE(profile, nullptr) << "Missing profile for enum value " << id;
+
+        const PerformanceBudgetReport emptyReport = EvaluatePerformanceBudget(platform, 60, emptyScene);
+        EXPECT_FALSE(emptyReport.IsOverBudget)
+            << "Empty scene over budget on " << profile->DisplayName
+            << ": " << emptyReport.EstimatedFrameMs << " ms vs " << emptyReport.BudgetMs << " ms";
+
+        const PerformanceBudgetReport defaultReport = EvaluatePerformanceBudget(platform, 60, defaultScene);
+        EXPECT_FALSE(defaultReport.IsOverBudget)
+            << "Default scene over budget on " << profile->DisplayName
+            << ": " << defaultReport.EstimatedFrameMs << " ms vs " << defaultReport.BudgetMs << " ms";
+    }
+}
+
+TEST_F(PerformanceBudgetUiTests, LiveCaptureIgnoresWholeEditorDebugMetricsAcrossAllDevices)
+{
+    auto& metrics = Debug::DebugMetrics::Get();
+    metrics.ClearAll();
+    constexpr float kFiveGiB = static_cast<float>(5ull * 1024ull * 1024ull * 1024ull);
+    constexpr float kThreeGiB = static_cast<float>(3ull * 1024ull * 1024ull * 1024ull);
+    constexpr float kTwoGiB = static_cast<float>(2ull * 1024ull * 1024ull * 1024ull);
+    metrics.PushSample("Memory/VRAM", kFiveGiB);
+    metrics.PushSample("Memory/VRAM/Textures", kThreeGiB);
+    metrics.PushSample("Memory/VRAM/Buffers", kTwoGiB);
+    metrics.PushSample("Render/Passes", 140.0f);
+    metrics.PushSample("Render/Barriers", 360.0f);
+    metrics.PushSample("Render/DrawCalls", 450.0f);
+    metrics.PushSample("Time/GpuMs", 24.0f);
+
+    const PerformanceBudgetSample directSample =
+        PerformanceBudgetSampler::CaptureLiveSample(BudgetScope::WholeScene);
+    EXPECT_LT(directSample.VramTotalBytes, 256ull * 1024ull * 1024ull);
+    EXPECT_EQ(directSample.RenderPasses, 0u);
+    EXPECT_EQ(directSample.RenderBarriers, 0u);
+    EXPECT_EQ(directSample.DrawCalls, 0u);
+    EXPECT_FALSE(directSample.LiveGpu.HasValidTimings);
+
+    PerformanceBudgetHostServices services;
+    services.ReadLiveGpuPassTimings = [](BudgetScope, LiveGpuPassTimings& outTimings) {
+        outTimings = {};
+        outTimings.HasFilteredGraphStats = true;
+        outTimings.FilteredRenderPasses = 14u;
+        outTimings.FilteredRenderBarriers = 24u;
+        outTimings.HasValidTimings = true;
+        outTimings.HostRelativeGpuThroughput = 4.5f;
+        outTimings.HostViewportWidth = 2560u;
+        outTimings.HostViewportHeight = 1440u;
+        outTimings.TotalGpuMs = 1.0f;
+        outTimings.GeometryMs = 0.25f;
+        outTimings.ShadowsLightingMs = 0.35f;
+        outTimings.DrawPassesMs = 0.20f;
+        outTimings.PostReflectionsMs = 0.20f;
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+    PerformanceBudgetState::Get().RefreshFromEngine();
+
+    const PerformanceBudgetSample sample = PerformanceBudgetState::Get().GetSample();
+    EXPECT_LT(sample.VramTotalBytes, 256ull * 1024ull * 1024ull);
+    EXPECT_EQ(sample.RenderPasses, 14u);
+    EXPECT_EQ(sample.RenderBarriers, 24u);
+
+    for (int id = 1; id <= static_cast<int>(TargetPlatform::Desktop_AmdRx7900Xtx); ++id)
+    {
+        const auto platform = static_cast<TargetPlatform>(id);
+        const PlatformProfile* profile = FindPlatformProfile(platform);
+        ASSERT_NE(profile, nullptr) << "Missing profile for enum value " << id;
+        const PerformanceBudgetReport report = EvaluatePerformanceBudget(platform, 60, sample);
+        EXPECT_FALSE(report.IsOverBudget)
+            << "Empty scene over budget on " << profile->DisplayName
+            << ": " << report.EstimatedFrameMs << " ms vs " << report.BudgetMs << " ms";
     }
 }
 

@@ -1,7 +1,10 @@
 #include "PerformanceBudget/PerformanceBudgetModel.h"
 
+#include "Types/StringUtils.h"
+
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <format>
 
@@ -1235,6 +1238,88 @@ CostCategoryBreakdown MakeCategory(std::string name,
     return breakdown;
 }
 
+bool IsAsciiAlphaNum(char c)
+{
+    return std::isalnum(static_cast<unsigned char>(c)) != 0;
+}
+
+bool IsAsciiDigit(char c)
+{
+    return std::isdigit(static_cast<unsigned char>(c)) != 0;
+}
+
+bool EqualsIgnoreCaseAt(std::string_view haystack, std::size_t pos, std::string_view needle)
+{
+    if (pos + needle.size() > haystack.size())
+        return false;
+    for (std::size_t i = 0; i < needle.size(); ++i)
+    {
+        if (ToLowerAsciiChar(haystack[pos + i]) != ToLowerAsciiChar(needle[i]))
+            return false;
+    }
+    return true;
+}
+
+bool ContainsTokenPrefixIgnoreCase(std::string_view haystack, std::string_view token)
+{
+    if (token.empty() || token.size() > haystack.size())
+        return false;
+    for (std::size_t i = 0; i + token.size() <= haystack.size(); ++i)
+    {
+        const bool boundaryBefore = (i == 0) || !IsAsciiAlphaNum(haystack[i - 1]);
+        if (boundaryBefore && EqualsIgnoreCaseAt(haystack, i, token))
+            return true;
+    }
+    return false;
+}
+
+bool TryParseUnsigned(std::string_view text, std::size_t& pos, std::uint32_t& outValue)
+{
+    if (pos >= text.size() || !IsAsciiDigit(text[pos]))
+        return false;
+    std::uint64_t value = 0;
+    while (pos < text.size() && IsAsciiDigit(text[pos]))
+    {
+        value = value * 10u + static_cast<std::uint64_t>(text[pos] - '0');
+        if (value > 0xFFFFFFFFull)
+            return false;
+        ++pos;
+    }
+    outValue = static_cast<std::uint32_t>(value);
+    return true;
+}
+
+bool TryParseViewIdTag(std::string_view passName, std::uint32_t& outViewId)
+{
+    // Match "[#123]" or "[123]".
+    for (std::size_t i = 0; i < passName.size(); ++i)
+    {
+        if (passName[i] == '[')
+        {
+            std::size_t pos = i + 1;
+            if (pos < passName.size() && passName[pos] == '#')
+                ++pos;
+            std::uint32_t parsed = 0;
+            if (TryParseUnsigned(passName, pos, parsed) && pos < passName.size() && passName[pos] == ']')
+            {
+                outViewId = parsed;
+                return true;
+            }
+        }
+        else if (passName[i] == '.' && EqualsIgnoreCaseAt(passName, i, ".View"))
+        {
+            std::size_t pos = i + 5;
+            std::uint32_t parsed = 0;
+            if (TryParseUnsigned(passName, pos, parsed) && (pos == passName.size() || !IsAsciiDigit(passName[pos])))
+            {
+                outViewId = parsed;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 const PlatformProfile* FindPlatformProfile(TargetPlatform platform)
@@ -1387,6 +1472,164 @@ BudgetScope ParseBudgetScopeId(std::string_view id)
 int ClampTargetFps(int fps)
 {
     return std::clamp(fps, kMinTargetFps, kMaxTargetFps);
+}
+
+bool IsEditorOverheadRenderPass(std::string_view passName)
+{
+    if (passName.empty())
+        return false;
+
+    static constexpr std::array<std::string_view, 16> kExcludedSubstrings = {{
+        "EditorUI",
+        "Editor.",
+        "ImGui",
+        "Gizmo",
+        "SceneGrid",
+        "EditorGrid",
+        "Thumbnail",
+        "Preview",
+        "FinalComposite",
+        "Picking",
+        "Selection",
+        "Outline",
+        "DebugOverlay",
+        "SwapchainBlit",
+        "Markup",
+        "NoCameraClear",
+    }};
+    for (std::string_view pattern : kExcludedSubstrings)
+    {
+        if (ContainsIgnoreCase(passName, pattern))
+            return true;
+    }
+
+    if (ContainsIgnoreCase(passName, "ViewPresentationSnapshot"))
+        return true;
+
+    return ContainsTokenPrefixIgnoreCase(passName, "UI.") ||
+           ContainsTokenPrefixIgnoreCase(passName, "SV.");
+}
+
+bool IsPassForTargetWorldView(std::string_view passName,
+                              std::uint32_t targetViewId,
+                              bool targetIsGameView)
+{
+    if (IsEditorOverheadRenderPass(passName))
+        return false;
+
+    std::uint32_t parsedViewId = 0;
+    if (targetViewId != 0 && TryParseViewIdTag(passName, parsedViewId) && parsedViewId != targetViewId)
+        return false;
+
+    const bool hasSceneView = ContainsIgnoreCase(passName, "Scene View");
+    const bool hasGameView = ContainsIgnoreCase(passName, "Game View");
+    if (targetIsGameView && hasSceneView && !hasGameView)
+        return false;
+    if (!targetIsGameView && hasGameView && !hasSceneView)
+        return false;
+
+    return true;
+}
+
+float EstimateHostRelativeGpuThroughput(std::string_view hardwareDescription)
+{
+    if (hardwareDescription.empty())
+        return 1.0f;
+
+    // NVIDIA GeForce / RTX / GTX
+    if (ContainsIgnoreCase(hardwareDescription, "5090")) return 12.50f;
+    if (ContainsIgnoreCase(hardwareDescription, "5080")) return 9.50f;
+    if (ContainsIgnoreCase(hardwareDescription, "5070 Ti") ||
+        ContainsIgnoreCase(hardwareDescription, "5070Ti")) return 7.20f;
+    if (ContainsIgnoreCase(hardwareDescription, "5070")) return 5.80f;
+    if (ContainsIgnoreCase(hardwareDescription, "4090")) return 10.00f;
+    if (ContainsIgnoreCase(hardwareDescription, "4080")) return 7.80f;
+    if (ContainsIgnoreCase(hardwareDescription, "4070 Ti") ||
+        ContainsIgnoreCase(hardwareDescription, "4070Ti")) return 6.40f;
+    if (ContainsIgnoreCase(hardwareDescription, "4070")) return 5.40f;
+    if (ContainsIgnoreCase(hardwareDescription, "4060 Ti") ||
+        ContainsIgnoreCase(hardwareDescription, "4060Ti")) return 3.80f;
+    if (ContainsIgnoreCase(hardwareDescription, "4060")) return 3.00f;
+    if (ContainsIgnoreCase(hardwareDescription, "3090")) return 5.80f;
+    if (ContainsIgnoreCase(hardwareDescription, "3080")) return 5.00f;
+    if (ContainsIgnoreCase(hardwareDescription, "3070")) return 3.80f;
+    if (ContainsIgnoreCase(hardwareDescription, "3060")) return 2.95f;
+    if (ContainsIgnoreCase(hardwareDescription, "RTX")) return 4.00f;
+    if (ContainsIgnoreCase(hardwareDescription, "GTX")) return 1.50f;
+
+    // AMD Steam Deck / Radeon RX
+    if (ContainsIgnoreCase(hardwareDescription, "VanGogh") ||
+        ContainsIgnoreCase(hardwareDescription, "Van Gogh") ||
+        ContainsIgnoreCase(hardwareDescription, "Steam Deck") ||
+        ContainsIgnoreCase(hardwareDescription, "Custom GPU 0405") ||
+        ContainsIgnoreCase(hardwareDescription, "Sephiroth"))
+    {
+        return 1.00f;
+    }
+    if (ContainsIgnoreCase(hardwareDescription, "9070 XT") ||
+        ContainsIgnoreCase(hardwareDescription, "9070XT")) return 6.90f;
+    if (ContainsIgnoreCase(hardwareDescription, "9070")) return 5.60f;
+    if (ContainsIgnoreCase(hardwareDescription, "7900 XTX") ||
+        ContainsIgnoreCase(hardwareDescription, "7900XTX")) return 7.60f;
+    if (ContainsIgnoreCase(hardwareDescription, "7900 XT") ||
+        ContainsIgnoreCase(hardwareDescription, "7900XT")) return 6.50f;
+    if (ContainsIgnoreCase(hardwareDescription, "7800 XT") ||
+        ContainsIgnoreCase(hardwareDescription, "7800XT")) return 5.10f;
+    if (ContainsIgnoreCase(hardwareDescription, "7700 XT") ||
+        ContainsIgnoreCase(hardwareDescription, "7700XT")) return 4.20f;
+    if (ContainsIgnoreCase(hardwareDescription, "7600")) return 3.20f;
+    if (ContainsIgnoreCase(hardwareDescription, "6900")) return 5.00f;
+    if (ContainsIgnoreCase(hardwareDescription, "6800")) return 4.30f;
+    if (ContainsIgnoreCase(hardwareDescription, "6700")) return 3.60f;
+    if (ContainsIgnoreCase(hardwareDescription, "6600")) return 2.95f;
+    if (ContainsIgnoreCase(hardwareDescription, "RX ")) return 3.50f;
+    if (ContainsIgnoreCase(hardwareDescription, "Radeon")) return 1.50f;
+
+    // Apple Silicon M1–M5
+    const bool isUltra = ContainsIgnoreCase(hardwareDescription, "Ultra");
+    const bool isMax = ContainsIgnoreCase(hardwareDescription, "Max");
+    const bool isPro = ContainsIgnoreCase(hardwareDescription, "Pro");
+    if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M5"))
+        return isUltra ? 8.00f : (isMax ? 6.00f : (isPro ? 4.20f : 2.80f));
+    if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M4"))
+        return isUltra ? 7.20f : (isMax ? 5.20f : (isPro ? 3.60f : 2.30f));
+    if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M3"))
+        return isUltra ? 6.20f : (isMax ? 4.50f : (isPro ? 3.10f : 1.90f));
+    if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M2"))
+        return isUltra ? 5.00f : (isMax ? 3.60f : (isPro ? 2.40f : 1.50f));
+    if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "M1"))
+        return isUltra ? 4.00f : (isMax ? 2.90f : (isPro ? 1.90f : 1.20f));
+    if (ContainsIgnoreCase(hardwareDescription, "Apple"))
+        return 2.00f;
+
+    // Intel Arc / integrated
+    if (ContainsIgnoreCase(hardwareDescription, "B580")) return 3.60f;
+    if (ContainsIgnoreCase(hardwareDescription, "A770")) return 3.20f;
+    if (ContainsIgnoreCase(hardwareDescription, "A750")) return 2.80f;
+    if (ContainsTokenPrefixIgnoreCase(hardwareDescription, "Arc")) return 2.00f;
+    if (ContainsIgnoreCase(hardwareDescription, "Iris") ||
+        ContainsIgnoreCase(hardwareDescription, "UHD"))
+    {
+        return 0.80f;
+    }
+
+    return 1.00f;
+}
+
+std::uint64_t EstimatePlayerRenderTargetVramBytes(const PerformanceBudgetSample& sample)
+{
+    constexpr std::uint64_t kMiB = 1024ull * 1024ull;
+    const bool isEmptyScene =
+        sample.MeshRendererCount == 0 && sample.SkinnedMeshCount == 0 && sample.PostProcessVolumeCount == 0;
+    std::uint64_t mib = isEmptyScene ? 32ull : 64ull;
+    if (sample.PostProcessVolumeCount > 0)
+        mib += 16ull;
+    mib += 12ull * static_cast<std::uint64_t>(sample.DirectionalShadowCascades);
+    mib += 6ull * static_cast<std::uint64_t>(sample.PunctualShadowLightCount);
+    mib += 32ull * static_cast<std::uint64_t>(sample.DdgiVolumeCount);
+    mib += 16ull * static_cast<std::uint64_t>(sample.PlanarReflectionCount);
+    mib += 8ull * static_cast<std::uint64_t>(sample.ReflectionProbeCount);
+    return mib * kMiB;
 }
 
 PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
@@ -1558,10 +1801,27 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         sample.ReflectionProbeCount,
         sample.ForestStandCount);
 
-    // Blend live GPU pass timings (50% static heuristic + 50% throughput-scaled live GPU spans)
+    // Blend live GPU pass timings (50% static heuristic + 50% host-normalized live GPU spans)
     if (sample.LiveGpu.HasValidTimings)
     {
-        const float throughputInv = 1.0f / std::clamp(profile->RelativeGpuThroughput, 0.25f, 8.0f);
+        const float hostThroughput = std::clamp(
+            sample.LiveGpu.HostRelativeGpuThroughput > 0.0f ? sample.LiveGpu.HostRelativeGpuThroughput : 1.0f,
+            0.25f, 16.0f);
+        const float targetThroughput = std::clamp(profile->RelativeGpuThroughput, 0.25f, 16.0f);
+        const float throughputScale = hostThroughput / targetThroughput;
+
+        float livePixelBoundFactor = pixelBoundFactor;
+        float liveShadingFactor = shadingFactor;
+        if (sample.LiveGpu.HostViewportWidth > 0 && sample.LiveGpu.HostViewportHeight > 0)
+        {
+            const double hostPixels = static_cast<double>(sample.LiveGpu.HostViewportWidth) *
+                                      static_cast<double>(sample.LiveGpu.HostViewportHeight);
+            const float hostToTargetPixelScale =
+                std::clamp(static_cast<float>(internalPixels / hostPixels), 0.10f, 10.0f);
+            livePixelBoundFactor = 0.25f + 0.75f * hostToTargetPixelScale;
+            liveShadingFactor = 0.55f + 0.45f * hostToTargetPixelScale;
+        }
+
         const float bucketSum = sample.LiveGpu.GeometryMs + sample.LiveGpu.ShadowsLightingMs +
                                 sample.LiveGpu.DrawPassesMs + sample.LiveGpu.PostReflectionsMs;
         if (bucketSum > 0.01f)
@@ -1569,21 +1829,21 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             report.UsedLiveGpuTimings = true;
             report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs > 0.0f ? sample.LiveGpu.TotalGpuMs : bucketSum;
             if (sample.LiveGpu.GeometryMs > 0.0f)
-                geometryMs = 0.5f * geometryMs + 0.5f * (sample.LiveGpu.GeometryMs * throughputInv * shadingFactor);
+                geometryMs = 0.5f * geometryMs + 0.5f * (sample.LiveGpu.GeometryMs * throughputScale * liveShadingFactor);
             if (sample.LiveGpu.ShadowsLightingMs > 0.0f)
             {
                 shadowsLightingMs = 0.5f * shadowsLightingMs +
-                    0.5f * (sample.LiveGpu.ShadowsLightingMs * throughputInv * shadingFactor);
+                    0.5f * (sample.LiveGpu.ShadowsLightingMs * throughputScale * liveShadingFactor);
             }
             if (sample.LiveGpu.DrawPassesMs > 0.0f)
             {
                 drawPassesMs = 0.5f * drawPassesMs +
-                    0.5f * (sample.LiveGpu.DrawPassesMs * throughputInv * pixelBoundFactor);
+                    0.5f * (sample.LiveGpu.DrawPassesMs * throughputScale * livePixelBoundFactor);
             }
             if (sample.LiveGpu.PostReflectionsMs > 0.0f)
             {
                 postReflMs = 0.5f * postReflMs +
-                    0.5f * (sample.LiveGpu.PostReflectionsMs * throughputInv * pixelBoundFactor);
+                    0.5f * (sample.LiveGpu.PostReflectionsMs * throughputScale * livePixelBoundFactor);
             }
         }
         else if (sample.LiveGpu.TotalGpuMs > 0.01f)
@@ -1591,7 +1851,7 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             report.UsedLiveGpuTimings = true;
             report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs;
             const float gpuStaticSum = std::max(0.01f, geometryMs + shadowsLightingMs + drawPassesMs + postReflMs);
-            const float scaledTotal = sample.LiveGpu.TotalGpuMs * throughputInv * pixelBoundFactor;
+            const float scaledTotal = sample.LiveGpu.TotalGpuMs * throughputScale * livePixelBoundFactor;
             geometryMs = 0.5f * geometryMs + 0.5f * (scaledTotal * (geometryMs / gpuStaticSum));
             shadowsLightingMs = 0.5f * shadowsLightingMs + 0.5f * (scaledTotal * (shadowsLightingMs / gpuStaticSum));
             drawPassesMs = 0.5f * drawPassesMs + 0.5f * (scaledTotal * (drawPassesMs / gpuStaticSum));

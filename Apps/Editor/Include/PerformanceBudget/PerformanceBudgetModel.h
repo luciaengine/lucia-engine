@@ -119,6 +119,12 @@ struct LiveGpuPassTimings
     float ShadowsLightingMs = 0.0f;
     float DrawPassesMs = 0.0f;
     float PostReflectionsMs = 0.0f;
+    float HostRelativeGpuThroughput = 1.0f;
+    std::uint32_t HostViewportWidth = 0;
+    std::uint32_t HostViewportHeight = 0;
+    bool HasFilteredGraphStats = false;
+    std::uint32_t FilteredRenderPasses = 0;
+    std::uint32_t FilteredRenderBarriers = 0;
 };
 
 enum class BudgetSeverity : std::uint8_t
@@ -288,6 +294,13 @@ TargetUpscaling ParseUpscalingId(std::string_view id);
 std::string_view BudgetScopeId(BudgetScope scope);
 BudgetScope ParseBudgetScopeId(std::string_view id);
 int ClampTargetFps(int fps);
+
+bool IsEditorOverheadRenderPass(std::string_view passName);
+bool IsPassForTargetWorldView(std::string_view passName,
+                              std::uint32_t targetViewId,
+                              bool targetIsGameView);
+float EstimateHostRelativeGpuThroughput(std::string_view hardwareDescription);
+std::uint64_t EstimatePlayerRenderTargetVramBytes(const PerformanceBudgetSample& sample);
 
 PerformanceBudgetReport EvaluatePerformanceBudget(
     TargetPlatform platform,

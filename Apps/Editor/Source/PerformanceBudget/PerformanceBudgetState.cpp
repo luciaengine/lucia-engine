@@ -421,7 +421,14 @@ PerformanceBudgetSample PerformanceBudgetState::CaptureWithHostTimings() const
 {
     PerformanceBudgetSample sample = PerformanceBudgetSampler::CaptureLiveSample(m_Scope);
     if (m_HostServices.ReadLiveGpuPassTimings)
+    {
         m_HostServices.ReadLiveGpuPassTimings(m_Scope, sample.LiveGpu);
+        if (sample.LiveGpu.HasFilteredGraphStats)
+        {
+            sample.RenderPasses = sample.LiveGpu.FilteredRenderPasses;
+            sample.RenderBarriers = sample.LiveGpu.FilteredRenderBarriers;
+        }
+    }
     return sample;
 }
 
