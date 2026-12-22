@@ -291,6 +291,9 @@
 .humanoid-tool-overlay {
     background-image: url("editor:Icons/layout-left.svg");
 }
+.humanoid-tool-ruler {
+    background-image: url("editor:Icons/Ruler.svg");
+}
 .humanoid-tool-find {
     background-image: url("editor:Icons/search.svg");
 }
@@ -575,4 +578,118 @@
     color: var(--ui_color_text_secondary);
     text-align: center;
     width: 19%;
+}
+.humanoid-card-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+    margin-bottom: 4px;
+}
+.humanoid-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 0;
+    background-color: transparent;
+    border-width: 0;
+    border-color: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.humanoid-card-3 {
+    width: 31%;
+    min-width: 68px;
+    flex-grow: 1;
+}
+.humanoid-card-2 {
+    width: 47%;
+    min-width: 96px;
+    flex-grow: 1;
+}
+.humanoid-card-thumb {
+    width: 100%;
+    height: 76px;
+    border-radius: 6px;
+    overflow: hidden;
+    background-color: transparent;
+    background-size: 100% 100%;
+    background-position: center;
+    background-repeat: no-repeat;
+    border-width: 0;
+    border-color: transparent;
+}
+.humanoid-card-2 .humanoid-card-thumb {
+    height: 98px;
+}
+.humanoid-card:hover .humanoid-card-thumb {
+    border-width: 1.5px;
+    border-color: rgba(255, 255, 255, 0.34);
+}
+.humanoid-card.humanoid-on .humanoid-card-thumb {
+    border-width: 1.5px;
+    border-color: var(--ui_color_accent);
+}
+.humanoid-card-caption {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 3px;
+    padding: 0 2px;
+    min-height: 15px;
+    background-color: transparent;
+}
+.humanoid-card-label {
+    font-size: 11px;
+    color: var(--ui_color_text_primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    text-align: center;
+}
+.humanoid-card-2 .humanoid-card-label {
+    text-align: left;
+}
+.humanoid-card-plus {
+    font-size: 12px;
+    color: var(--ui_color_text_secondary);
+    flex-shrink: 0;
+    padding-left: 2px;
+}
+.humanoid-garment-bar {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    padding: 4px;
+    background-color: rgba(26, 26, 30, 0.88);
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.16);
+    z-index: 90;
+}
+.humanoid-garment-bar.hidden {
+    display: none;
+}
+.button.humanoid-garment-btn {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 11px;
+    border-width: 0;
+    border-color: transparent;
+    background-color: transparent;
+    color: var(--ui_color_text_primary);
+}
+.button.humanoid-garment-btn:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+.button.humanoid-garment-btn.humanoid-on {
+    background-color: var(--ui_color_accent_translucent);
+    color: var(--ui_color_text_bright);
 }

@@ -83,6 +83,10 @@ private:
     void AddFaceOtherTabs(UIElement& fields);
     void UpdateTeethDiagramTexture();
     void EnsureShippedFaceThumbnails();
+    void EnsureGarmentCatalogThumbnails();
+    UIElement* AddPreviewCard(UIElement& grid, const std::string& resourceName, const std::string& label,
+                              std::function<void()> onClick, bool twoCol = false, bool selected = false,
+                              const std::string& rightBadge = {}, const std::string& imagePath = {});
     bool MatchesControlFilter(std::string_view label) const;
     void AddPattern(UIElement& fields);
     void AddImportedPattern(UIElement& fields);
@@ -150,6 +154,13 @@ private:
     std::string m_ToeOutlineTextureName;
     std::array<Rendering::TextureHandle, 4> m_ShippedFootThumbs{};
     std::array<std::string, 4> m_ShippedFootThumbNames{};
+    std::array<Rendering::TextureHandle, 8> m_GarmentCatalogThumbs{};
+    std::array<std::string, 8> m_GarmentCatalogThumbNames{};
+    std::string m_FaceThumbModelKey;
+    int m_ClothingView = 0; // 0 = Outfit, 1 = Library
+    GarmentToolMode m_GarmentTool = GarmentToolMode::Select;
+    bool m_GarmentPulling = false;
+    int m_ActivePullPin = -1;
     int m_ToeDragIndex = -1;
     float m_ToeDragStartY = 0.f;
     float m_ToeDragStartMm = 0.f;

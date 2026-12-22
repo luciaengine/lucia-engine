@@ -949,6 +949,76 @@ void HumanoidPanel::UpdateToeOutlineTexture()
     m_ToeOutlineTexture = texture;
 }
 
+UIElement* HumanoidPanel::AddPreviewCard(UIElement& grid, const std::string& resourceName, const std::string& label,
+                                          std::function<void()> onClick, bool twoCol, bool selected,
+                                          const std::string& rightBadge, const std::string& imagePath)
+{
+    auto card = std::make_unique<UIElement>();
+    card->AddClass("humanoid-card");
+    card->AddClass(twoCol ? "humanoid-card-2" : "humanoid-card-3");
+    if (selected)
+        card->AddClass("humanoid-on");
+    card->SetTooltip(label);
+
+    auto thumb = std::make_unique<UIElement>();
+    thumb->AddClass("humanoid-card-thumb");
+    if (!resourceName.empty())
+        UI::Layout::SetBackgroundResourceName(*thumb, resourceName);
+    else if (!imagePath.empty())
+        UI::Layout::SetBackgroundPath(*thumb, imagePath);
+    card->AddChild(std::move(thumb));
+
+    auto caption = std::make_unique<UIElement>();
+    caption->AddClass("humanoid-card-caption");
+    auto text = std::make_unique<Label>();
+    text->AddClass("humanoid-card-label");
+    text->SetText(label);
+    caption->AddChild(std::move(text));
+    if (!rightBadge.empty())
+    {
+        auto plus = std::make_unique<Label>();
+        plus->AddClass("humanoid-card-plus");
+        plus->SetText(rightBadge);
+        caption->AddChild(std::move(plus));
+    }
+    card->AddChild(std::move(caption));
+
+    auto* raw = card.get();
+    card->RegisterEventHandler(kEventMouseDown, [onClick = std::move(onClick)](UIEvent& e) {
+        if (e.Button != Input::kMouseButton_Left)
+            return;
+        if (onClick)
+            onClick();
+        e.Stop();
+    });
+    grid.AddChild(std::move(card));
+    return raw;
+}
+
+void HumanoidPanel::EnsureGarmentCatalogThumbnails()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    const auto catalog = BuiltinGarmentCatalog();
+    for (size_t i = 0; i < catalog.size(); ++i)
+    {
+        if (m_GarmentCatalogThumbs[i].IsValid())
+            continue;
+        m_GarmentCatalogThumbNames[i] = "humanoid-garment-cat-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
+        const auto pixels = RenderCatalogGarmentThumbnail(catalog[i], 192, 104);
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 192u, 104u};
+        std::string reason;
+        const auto tex = services->Textures().CreateTextureFromMips(
+            Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidGarmentThumb", reason);
+        if (!tex.IsValid())
+            continue;
+        ui->SetExternalTexture(m_GarmentCatalogThumbNames[i], tex, 192, 104, UI::UITextureSpace::SrgbAuthored());
+        m_GarmentCatalogThumbs[i] = tex;
+    }
+}
+
 void HumanoidPanel::EnsureShippedFootThumbnails()
 {
     auto* services = EngineCore::GetInstance().GetRenderServices();
@@ -965,21 +1035,21 @@ void HumanoidPanel::EnsureShippedFootThumbnails()
         StarterSettings st;
         ApplyShippedFootPreset(doc, presets[i], true);
         CharacterPreview preview;
-        preview.Width = 96;
-        preview.Height = 96;
+        preview.Width = 112;
+        preview.Height = 76;
         preview.Frame = "Feet";
         preview.Yaw = 28.f;
         preview.Pitch = 16.f;
         if (!preview.Load(doc))
             continue;
         const auto& pixels = preview.Render(doc, st, "Feet");
-        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 96u, 96u};
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 112u, 76u};
         std::string reason;
         const auto tex = services->Textures().CreateTextureFromMips(
             Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidFootThumb", reason);
         if (!tex.IsValid())
             continue;
-        ui->SetExternalTexture(m_ShippedFootThumbNames[i], tex, 96, 96, UI::UITextureSpace::SrgbAuthored());
+        ui->SetExternalTexture(m_ShippedFootThumbNames[i], tex, 112, 76, UI::UITextureSpace::SrgbAuthored());
         m_ShippedFootThumbs[i] = tex;
     }
 }
@@ -1035,19 +1105,22 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
         EnsureShippedFootThumbnails();
         const auto presets = ShippedFootPresets();
         auto& pGrid = ToolRow(idSec);
-        pGrid.AddClass("humanoid-grid");
+        pGrid.AddClass("humanoid-card-grid");
         for (size_t i = 0; i < presets.size(); ++i)
         {
             const auto preset = presets[i];
-            auto* tile = ToolButton(pGrid, "humanoid-face-tile", preset.Name, [this, preset] {
-                m_History.Begin(m_Undo, std::string("Apply foot preset ") + preset.Name);
-                ApplyShippedFootPreset(m_Document, preset, FootFeatures::Read(m_Document.Model).IncludeToePose);
-                m_History.Commit();
-                m_Dirty = true;
-                Refresh();
-            });
-            if (m_ShippedFootThumbs[i].IsValid())
-                UI::Layout::SetBackgroundResourceName(*tile, m_ShippedFootThumbNames[i]);
+            AddPreviewCard(
+                pGrid,
+                m_ShippedFootThumbs[i].IsValid() ? m_ShippedFootThumbNames[i] : std::string{},
+                preset.Name,
+                [this, preset] {
+                    m_History.Begin(m_Undo, std::string("Apply foot preset ") + preset.Name);
+                    ApplyShippedFootPreset(m_Document, preset, FootFeatures::Read(m_Document.Model).IncludeToePose);
+                    m_History.Commit();
+                    m_Dirty = true;
+                    Refresh();
+                },
+                false, false);
         }
         auto* incRow = InspectorUI::AddRow(&idSec);
         InspectorUI::AddLabel(incRow, "Include toe pose");
@@ -1059,10 +1132,11 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
             });
 
         auto& quickSec = Section(fields, "Quick shapes");
-        auto& qRow = ToolRow(quickSec);
+        auto& qRow = ToolRow(quickSec, "inspector-subtab-row");
         constexpr const char* kQuick[] = {"Slender", "Curled", "Rounded"};
         for (int i = 0; i < 3; ++i)
-            ToolButton(qRow, "humanoid-option", kQuick[i], [this, i] {
+        {
+            auto* b = ToolButton(qRow, "segmented-button", kQuick[i], [this, i] {
                 auto cur = FootFeatures::Read(m_Document.Model);
                 m_History.Begin(m_Undo, std::string("Foot quick shape ") + kQuick[i]);
                 ApplyFootQuickShape(cur, i);
@@ -1071,13 +1145,20 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
                 m_Dirty = true;
                 Refresh();
             });
+            const bool active =
+                (i == 0 && f.ForefootWidth <= 0.30f && f.ToeCurl < 0.25f) ||
+                (i == 1 && f.ToeCurl >= 0.45f) ||
+                (i == 2 && f.ForefootWidth >= 0.65f && f.ToeCurl < 0.25f);
+            if (active)
+                b->AddClass("segmented-button-selected");
+        }
 
         auto& toeSec = Section(fields, "Toe outline");
-        auto& preRow = ToolRow(toeSec);
+        auto& preRow = ToolRow(toeSec, "inspector-subtab-row");
         constexpr const char* kToePre[] = {"Tapered", "Second leads", "Level front"};
         for (int i = 0; i < 3; ++i)
         {
-            auto* b = ToolButton(preRow, "humanoid-option", kToePre[i], [this, i] {
+            auto* b = ToolButton(preRow, "segmented-button", kToePre[i], [this, i] {
                 auto cur = FootFeatures::Read(m_Document.Model);
                 m_History.Begin(m_Undo, std::string("Toe outline ") + kToePre[i]);
                 ApplyToeOutlinePreset(cur, i);
@@ -1087,6 +1168,13 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
                 Refresh();
             });
             b->SetId("HToePreset_" + std::to_string(i));
+            const float t1 = f.ToeOffsetsMm[1], t2 = f.ToeOffsetsMm[2];
+            const bool active =
+                (i == 0 && t1 < -2.f && t2 < -8.f) ||
+                (i == 1 && t1 > 4.f) ||
+                (i == 2 && std::abs(t1) <= 2.5f && std::abs(t2 + 2.f) <= 3.f);
+            if (active)
+                b->AddClass("segmented-button-selected");
         }
 
         UpdateToeOutlineTexture();
@@ -1408,32 +1496,92 @@ void HumanoidPanel::EnsureShippedFaceThumbnails()
     auto* ui = GetOwnerManager();
     if (!services || !ui)
         return;
+    const std::string modelKey = m_Starter ? std::string("starter") : (m_Name + ":" + std::to_string(m_View.MeshCount()));
+    if (m_FaceThumbModelKey != modelKey)
+    {
+        for (size_t i = 0; i < m_ShippedFaceThumbs.size(); ++i)
+        {
+            if (!m_ShippedFaceThumbNames[i].empty())
+            {
+                ui->RemoveExternalTexture(m_ShippedFaceThumbNames[i]);
+                m_ShippedFaceThumbNames[i].clear();
+            }
+            if (m_ShippedFaceThumbs[i].IsValid())
+            {
+                services->Textures().DiscardTextureDeferred(m_ShippedFaceThumbs[i]);
+                m_ShippedFaceThumbs[i] = {};
+            }
+        }
+        m_FaceThumbModelKey = modelKey;
+    }
     const auto presets = ShippedFacePresets();
+    const bool useActiveImported = !m_Starter && m_View.ImportedFace && !m_View.Face;
+    const int savedW = m_View.Width, savedH = m_View.Height;
+    const float savedExp = m_View.Exposure, savedYaw = m_View.Yaw, savedPitch = m_View.Pitch, savedZoom = m_View.Zoom;
+    const glm::vec2 savedPan = m_View.Pan;
+    const std::string savedFrame = m_View.Frame;
+    Json savedModel;
+    if (useActiveImported)
+        savedModel = m_Document.Model;
     for (size_t i = 0; i < presets.size(); ++i)
     {
         if (m_ShippedFaceThumbs[i].IsValid())
             continue;
         m_ShippedFaceThumbNames[i] = "humanoid-face-preset-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
-        auto doc = MakeStarterRig();
-        StarterSettings st;
-        float exp = 1.f;
-        ApplyShippedFacePreset(doc, presets[i], true, exp);
-        CharacterPreview preview;
-        preview.Width = 96;
-        preview.Height = 96;
-        preview.Exposure = exp;
-        preview.Frame = "Face";
-        if (!preview.Load(doc))
-            continue;
-        const auto& pixels = preview.Render(doc, st, "Face");
-        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 96u, 96u};
+        uint32 thumbW = 112u, thumbH = 76u;
+        std::vector<uint8> pixels;
+        if (useActiveImported)
+        {
+            thumbW = 80u;
+            thumbH = 56u;
+            m_Document.Model = savedModel;
+            float exp = 1.f;
+            ApplyShippedFacePreset(m_Document, presets[i], true, exp);
+            m_View.Width = int(thumbW);
+            m_View.Height = int(thumbH);
+            m_View.Exposure = exp;
+            m_View.Yaw = 0.f;
+            m_View.Pitch = 0.f;
+            m_View.Zoom = 1.f;
+            m_View.Pan = {};
+            m_View.Frame = "Face";
+            pixels = m_View.Render(m_Document, m_Settings, "Face");
+        }
+        else
+        {
+            auto doc = MakeStarterRig();
+            StarterSettings st;
+            float exp = 1.f;
+            ApplyShippedFacePreset(doc, presets[i], true, exp);
+            CharacterPreview preview;
+            preview.Width = int(thumbW);
+            preview.Height = int(thumbH);
+            preview.Exposure = exp;
+            preview.Frame = "Face";
+            if (!preview.Load(doc))
+                continue;
+            pixels = preview.Render(doc, st, "Face");
+        }
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), thumbW, thumbH};
         std::string reason;
         const auto tex = services->Textures().CreateTextureFromMips(
             Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidFaceThumb", reason);
         if (!tex.IsValid())
             continue;
-        ui->SetExternalTexture(m_ShippedFaceThumbNames[i], tex, 96, 96, UI::UITextureSpace::SrgbAuthored());
+        ui->SetExternalTexture(m_ShippedFaceThumbNames[i], tex, int(thumbW), int(thumbH), UI::UITextureSpace::SrgbAuthored());
         m_ShippedFaceThumbs[i] = tex;
+    }
+    if (useActiveImported)
+    {
+        m_Document.Model = std::move(savedModel);
+        m_View.Width = savedW;
+        m_View.Height = savedH;
+        m_View.Exposure = savedExp;
+        m_View.Yaw = savedYaw;
+        m_View.Pitch = savedPitch;
+        m_View.Zoom = savedZoom;
+        m_View.Pan = savedPan;
+        m_View.Frame = savedFrame;
     }
 }
 
@@ -1508,7 +1656,7 @@ void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
 
 void HumanoidPanel::AddFaceShapeTab(UIElement& fields)
 {
-    if (m_View.Face || m_Starter)
+    if (m_View.Face || m_Starter || m_View.ImportedFace)
     {
         auto& library = Section(fields, "Face presets", "humanoid-symbol-face");
         auto& actions = ToolRow(library);
@@ -1522,10 +1670,15 @@ void HumanoidPanel::AddFaceShapeTab(UIElement& fields)
             Json shape;
             if (m_View.Face)
                 shape = m_Document.Model.at("face");
-            else
+            else if (m_Starter)
+            {
                 for (const auto& mesh : m_Document.Model["meshes"])
                     if (IsFacePart(Name(mesh, "")) && mesh.contains("weights"))
                         shape[Name(mesh, "")] = mesh["weights"];
+            }
+            else if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
+                     m_Document.Model["asset"].contains("extras") && m_Document.Model["asset"]["extras"].is_object())
+                shape = m_Document.Model["asset"]["extras"].value("luciaFace", Json::array());
             Json data{{"type", m_View.Face ? "dna-face-1" : "starter-face-1"}, {"shape", shape},
                       {"exposure", m_View.Exposure}, {"gaze", {m_View.Gaze.x, m_View.Gaze.y}}};
             std::error_code error;
@@ -1541,19 +1694,22 @@ void HumanoidPanel::AddFaceShapeTab(UIElement& fields)
         EnsureShippedFaceThumbnails();
         const auto presets = ShippedFacePresets();
         auto& presetGrid = ToolRow(library);
-        presetGrid.AddClass("humanoid-grid");
+        presetGrid.AddClass("humanoid-card-grid");
         for (size_t i = 0; i < presets.size(); ++i)
         {
             const auto preset = presets[i];
-            auto* tile = ToolButton(presetGrid, "humanoid-face-tile", preset.Name, [this, preset] {
-                m_History.Begin(m_Undo, std::string("Apply face preset ") + preset.Name);
-                ApplyShippedFacePreset(m_Document, preset, m_IncludeSavedLighting, m_View.Exposure);
-                m_History.Commit();
-                m_Dirty = true;
-                Refresh();
-            });
-            if (m_ShippedFaceThumbs[i].IsValid())
-                UI::Layout::SetBackgroundResourceName(*tile, m_ShippedFaceThumbNames[i]);
+            AddPreviewCard(
+                presetGrid,
+                m_ShippedFaceThumbs[i].IsValid() ? m_ShippedFaceThumbNames[i] : std::string{},
+                preset.Name,
+                [this, preset] {
+                    m_History.Begin(m_Undo, std::string("Apply face preset ") + preset.Name);
+                    ApplyShippedFacePreset(m_Document, preset, m_IncludeSavedLighting, m_View.Exposure);
+                    m_History.Commit();
+                    m_Dirty = true;
+                    Refresh();
+                },
+                false, false);
         }
         std::error_code error;
         for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
@@ -1562,12 +1718,15 @@ void HumanoidPanel::AddFaceShapeTab(UIElement& fields)
             if (path.extension() != ".json" || !it->is_regular_file(error))
                 continue;
             const auto key = PathToUtf8(path.stem());
-            auto* tile = ToolButton(presetGrid, "humanoid-face-tile", "#" + key.substr(0, 4),
-                [this, path] { ApplyFace(path); });
             auto image = path;
             image.replace_extension(".png");
-            if (std::filesystem::is_regular_file(image, error))
-                UI::Layout::SetBackgroundPath(*tile, PathToUtf8(image));
+            AddPreviewCard(
+                presetGrid,
+                std::string{},
+                "#" + key.substr(0, 4),
+                [this, path] { ApplyFace(path); },
+                false, false, {},
+                std::filesystem::is_regular_file(image, error) ? PathToUtf8(image) : std::string{});
         }
 
         auto* lightRow = InspectorUI::AddRow(&library);
@@ -1740,6 +1899,7 @@ void HumanoidPanel::AddFaceFeaturesTab(UIElement& fields)
                 m_Dirty = true;
                 Refresh();
             });
+            b->SetId("HExprMode_" + std::to_string(i));
             if (static_cast<int>(ff.Preview) == i)
                 b->AddClass("segmented-button-selected");
         }
@@ -2072,6 +2232,7 @@ void HumanoidPanel::AddFaceOtherTabs(UIElement& fields)
                 m_Dirty = true;
                 Refresh();
             });
+            b->SetId("HExprMode_" + std::to_string(i));
             if (static_cast<int>(ff.Preview) == i)
                 b->AddClass("segmented-button-selected");
         }
@@ -2746,11 +2907,270 @@ void HumanoidPanel::AddClothControls(UIElement& fields)
 
 void HumanoidPanel::AddOutfit(UIElement& fields)
 {
-    auto& outfit = Section(fields, "Outfit", "humanoid-symbol-clothing");
+    auto& topActions = ToolRow(fields);
+    ToolButton(topActions, "humanoid-option", "Reset to starting point", [this] {
+        m_History.Begin(m_Undo, "Reset clothing tests");
+        GarmentTestState::Clear(m_Document.Model);
+        if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
+            m_Document.Model["asset"].contains("extras") && m_Document.Model["asset"]["extras"].is_object())
+            m_Document.Model["asset"]["extras"].erase("activeGarmentCatalog");
+        m_View.SimulateCloth = false;
+        m_Flow = false;
+        m_History.Commit();
+        m_Dirty = true;
+        Refresh();
+    });
+    ToolButton(topActions, "humanoid-option", "Save", [this] {
+        if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
+            btn->TriggerClick();
+    });
+
+    auto& topTabs = ToolRow(fields, "inspector-subtab-row");
+    for (int i = 0; i < 2; ++i)
+    {
+        constexpr const char* kTop[] = {"Outfit", "Library"};
+        auto* b = ToolButton(topTabs, "segmented-button", kTop[i], [this, i] {
+            m_ClothingView = i;
+            if (i == 1)
+                m_OutfitTab = 3;
+            else if (m_OutfitTab == 3)
+                m_OutfitTab = 0;
+            Refresh();
+        });
+        b->SetId(std::string("HClothingTab_") + kTop[i]);
+        if (m_ClothingView == i)
+            b->AddClass("segmented-button-selected");
+    }
+
+    auto filter = std::make_unique<SearchFieldWithFilter>();
+    filter->AddClass("humanoid-filter-field");
+    filter->SetId("ClothingControlFilter");
+    filter->SetPlaceholder("Filter controls");
+    filter->SetValue(m_ControlFilter);
+    auto onFilter = [this](const std::string& val) {
+        if (m_ControlFilter == val)
+            return;
+        m_ControlFilter = val;
+        PostAction([this] { Refresh(); });
+    };
+    filter->SetOnQueryChanging(onFilter);
+    filter->SetOnQueryChanged(onFilter);
+    fields.AddChild(std::move(filter));
+
     auto& fabric = m_View.Fabric;
     const int count = m_Settings.Skirt ? 5 : 4;
     if (fabric.Selected >= count)
         fabric.Selected = 0;
+
+    if (m_ClothingView == 1 || m_OutfitTab == 3)
+    {
+        m_ClothingView = 1;
+        m_OutfitTab = 3;
+        EnsureGarmentCatalogThumbnails();
+        const auto catalog = BuiltinGarmentCatalog();
+        std::string activeId;
+        if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
+            m_Document.Model["asset"].contains("extras") && m_Document.Model["asset"]["extras"].is_object())
+            activeId = m_Document.Model["asset"]["extras"].value("activeGarmentCatalog", std::string{});
+
+        auto& grid = ToolRow(fields);
+        grid.AddClass("humanoid-card-grid");
+        for (size_t i = 0; i < catalog.size(); ++i)
+        {
+            const auto item = catalog[i];
+            if (!MatchesControlFilter(item.Name) && !MatchesControlFilter(item.Region))
+                continue;
+            AddPreviewCard(
+                grid,
+                m_GarmentCatalogThumbs[i].IsValid() ? m_GarmentCatalogThumbNames[i] : std::string{},
+                item.Name,
+                [this, item] {
+                    m_History.Begin(m_Undo, std::string("Apply garment ") + item.Name);
+                    ApplyCatalogGarment(m_Document, m_Settings, m_View.Fabric, item, m_Starter);
+                    m_History.Commit();
+                    if (m_Starter)
+                        m_View.Load(m_Document);
+                    m_Dirty = true;
+                    Refresh();
+                },
+                true, activeId == item.Id, "+");
+        }
+
+        const CatalogGarment* activeItem = activeId.empty() ? nullptr : FindCatalogGarment(activeId);
+        auto& info = Section(fields, "Garment", "humanoid-symbol-clothing");
+        if (activeItem)
+        {
+            InspectorUI::AddReadoutRow(&info, "Name", "Selected garment", activeItem->Name, nullptr);
+            InspectorUI::AddReadoutRow(&info, "Region", "Body region", activeItem->Region, nullptr);
+            InspectorUI::AddReadoutRow(&info, "Fabric", "Material profile",
+                                       Tailoring::Fabrics[std::clamp(activeItem->FabricIndex, 0, int(Tailoring::Fabrics.size()) - 1)].Name,
+                                       nullptr);
+            const auto hex = std::format("#{:02x}{:02x}{:02x}",
+                                         int(std::lround(std::clamp(activeItem->Color[0], 0.f, 1.f) * 255.f)),
+                                         int(std::lround(std::clamp(activeItem->Color[1], 0.f, 1.f) * 255.f)),
+                                         int(std::lround(std::clamp(activeItem->Color[2], 0.f, 1.f) * 255.f)));
+            InspectorUI::AddReadoutRow(&info, "Color", "Primary dye", hex, nullptr);
+            const int slot = std::clamp(activeItem->Slot, 0, 4);
+            auto* visRow = InspectorUI::AddRow(&info);
+            InspectorUI::AddLabel(visRow, "Visible");
+            InspectorUI::AddToggle(InspectorUI::AddFieldContainer(visRow), m_View.Fabric.Visible[slot])
+                ->SetOnValueChanged([this, slot](bool on) {
+                    m_View.Fabric.Visible[slot] = on;
+                    m_Dirty = true;
+                    Refresh();
+                });
+        }
+        else
+        {
+            Caption(info, "Select a garment card above to apply its fit, fabric, and dye.");
+        }
+
+        if (!m_Starter)
+            return;
+
+        auto& library = Section(fields, "Custom garment assets", "humanoid-symbol-clothing");
+        InspectorUI::AddActionButton(&library, "humanoid-template",
+            m_Settings.Skirt ? "Remove pleated skirt" : "Add pleated skirt", [this] {
+                m_History.Begin(m_Undo, "Change skirt");
+                SetSkirt(m_Document, m_Settings, !m_Settings.Skirt);
+                m_View.Fabric.Selected = m_Settings.Skirt ? 4 : 0;
+                m_View.Fabric.Visible[4] = true;
+                m_History.Commit();
+                m_View.Load(m_Document);
+                Refresh();
+            })->SetId("ChangeSkirt");
+        const auto id = fabric.Selected;
+        const auto& extras = m_Document.Model["asset"]["extras"];
+        const bool imported = extras.contains("garmentGeometry") &&
+                              extras["garmentGeometry"].contains(FabricInspection::Names[fabric.Selected]);
+        auto& geometry = ToolRow(library);
+        auto loadGarment = [this, id](const std::filesystem::path& path) {
+            if (path.empty())
+                return;
+            std::string bytes;
+            if (!ReadFileTextShared(path, bytes) || bytes.empty())
+                return Status("Could not read the garment.");
+            m_History.Begin(m_Undo, "Import garment mesh");
+            const bool ok = ImportGarment(m_Document, m_Settings, id, bytes);
+            m_History.Commit();
+            if (!ok)
+                return Status("Choose a triangulated garment in meters with baked transforms.");
+            m_View.Fabric.Visible[id] = true;
+            m_View.Load(m_Document);
+            Refresh();
+        };
+        ToolButton(geometry, "humanoid-option", "Import garment GLB…", [loadGarment] {
+            loadGarment(Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Garment", "*.glb"));
+        });
+        if (imported)
+            ToolButton(geometry, "humanoid-option", "Restore draft", [this, id] {
+                m_History.Begin(m_Undo, "Restore garment draft");
+                ImportGarment(m_Document, m_Settings, id, {});
+                m_History.Commit();
+                m_View.Load(m_Document);
+                Refresh();
+            });
+        Caption(library, "Import a garment fitted to the starter T-pose in meters. The layer supplies dye and fabric.");
+        const auto assets = EngineCore::GetInstance().GetResolvedAssetRoot() / "Garments";
+        std::error_code scanError;
+        for (std::filesystem::directory_iterator it(assets, scanError), end; !scanError && it != end; it.increment(scanError))
+        {
+            const auto path = it->path();
+            if (LowerCaseExtension(path) == ".glb" && it->is_regular_file(scanError))
+                InspectorUI::AddActionButton(&library, "humanoid-template", "Import " + PathToUtf8(path.stem()),
+                    [loadGarment, path] { loadGarment(path); });
+        }
+        const auto folder = FaceFolder(false).parent_path() / "Garments";
+        auto& actions = ToolRow(library);
+        ToolButton(actions, "humanoid-option", "Save design…", [this, id, folder] {
+            std::error_code error;
+            std::filesystem::create_directories(folder, error);
+            auto path = Platform::SaveFile(folder, "Garment", "*.json");
+            if (path.empty())
+                return;
+            Json data{{"garment", id}};
+            Tailoring::Read(m_Document.Model).Store(data);
+            auto& materials = m_Document.Model["materials"];
+            for (const auto& material : materials)
+                if (Name(material, "") == GarmentMaterial(materials, id))
+                    data["dye"] = material["pbrMetallicRoughness"]["baseColorFactor"];
+            if (!FileSystem::ReplaceFileContents(path, data.dump()))
+                Status("Could not save garment.");
+        });
+        ToolButton(actions, "humanoid-option", "Load design…", [this, id, folder] {
+            const auto path = Platform::SelectFile(folder, "Garment", "*.json");
+            if (path.empty())
+                return;
+            std::string bytes;
+            if (!ReadFileTextShared(path, bytes) || bytes.size() > 65536)
+                return Status("Could not read garment.");
+            auto data = Json::parse(bytes, nullptr, false);
+            if (!data.is_object() || data["garment"] != id || !data["dye"].is_array() || data["dye"].size() != 4 ||
+                !std::ranges::all_of(data["dye"], [](const Json& n) { return n.is_number() && n >= 0 && n <= 1; }))
+                return Status("Choose a design for the selected garment.");
+            const auto saved = Tailoring::Read(data);
+            Json check;
+            saved.Store(check);
+            if (check["asset"] != data["asset"])
+                return Status("Invalid garment measurements.");
+            auto current = Tailoring::Read(m_Document.Model);
+            current.Panels[id] = saved.Panels[id];
+            current.Cuts[id] = saved.Cuts[id];
+            current.Pieces[id] = saved.Pieces[id];
+            current.Join[id] = saved.Join[id];
+            current.ClearSeams(id);
+            for (const auto& seam : saved.Seams)
+                if (seam.A.Garment == id && seam.B.Garment == id)
+                    current.Sew(seam.A, seam.B, seam.Reverse);
+            current.Material[id] = saved.Material[id];
+            current.Linked[id] = saved.Linked[id];
+            current.Seam[id] = saved.Seam[id];
+            m_History.Begin(m_Undo, "Load garment");
+            current.Store(m_Document.Model);
+            RebuildPanels(m_Document, m_Settings);
+            m_View.Load(m_Document);
+            auto& materials = m_Document.Model["materials"];
+            for (auto& material : materials)
+                if (Name(material, "") == GarmentMaterial(materials, id))
+                {
+                    auto& pbr = material["pbrMetallicRoughness"];
+                    pbr["baseColorFactor"] = data["dye"];
+                    pbr["roughnessFactor"] = Tailoring::Fabrics[current.Material[id]].Roughness;
+                }
+            m_History.Commit();
+            Refresh();
+        });
+        Caption(library, "Designs store patterns, fabric and dye. Save a project to keep imported geometry.");
+        return;
+    }
+
+    if (!m_Starter)
+    {
+        auto& sim = Section(fields, "Viewport garment tests", "humanoid-symbol-clothing");
+        Control(sim, "Cloth wind", m_View.ClothWind, [this](float v) { m_View.ClothWind = v; }, 0.f, 2.f);
+        auto& testRow = ToolRow(sim);
+        ToolButton(testRow, "humanoid-option", m_View.SimulateCloth ? "Stop simulation" : "Simulate cloth", [this] {
+            m_View.SimulateCloth = !m_View.SimulateCloth;
+            m_Flow = m_View.SimulateCloth;
+            m_Dirty = true;
+            UpdateButtons();
+            Refresh();
+        });
+        ToolButton(testRow, "humanoid-option", "Reset all tests", [this] {
+            m_History.Begin(m_Undo, "Reset all garment tests");
+            GarmentTestState::Clear(m_Document.Model);
+            m_History.Commit();
+            m_Dirty = true;
+            Refresh();
+        });
+        const auto tests = GarmentTestState::Read(m_Document.Model);
+        InspectorUI::AddReadoutRow(&sim, "Active tests", "Pull and pin anchors",
+                                   std::to_string(tests.Pins.size()), nullptr);
+        Caption(sim, "Use Pull or Pin in the viewport bar to test fabric drape, or switch to Library to style garments.");
+        return;
+    }
+
+    auto& outfit = Section(fields, "Outfit", "humanoid-symbol-clothing");
     const auto fit = Tailoring::Read(m_Document.Model);
     for (int i : fit.Order)
     {
@@ -2792,16 +3212,16 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             eye->AddClass("humanoid-visible");
     }
     auto& layers = ToolRow(outfit);
-    for (int direction : {-1,1})
+    for (int direction : {-1, 1})
     {
-        auto* button = ToolButton(layers, "humanoid-option", direction < 0 ? "Move up" : "Move down", [this,direction] {
+        auto* button = ToolButton(layers, "humanoid-option", direction < 0 ? "Move up" : "Move down", [this, direction] {
             auto pattern = Tailoring::Read(m_Document.Model);
             const int pos = pattern.Layer(m_View.Fabric.Selected);
             const int next = pos + direction;
             if (next < 0 || next >= (m_Settings.Skirt ? 5 : 4))
                 return;
             m_History.Begin(m_Undo, "Reorder outfit");
-            std::swap(pattern.Order[pos],pattern.Order[next]);
+            std::swap(pattern.Order[pos], pattern.Order[next]);
             if (pattern.Spacing == 0)
                 pattern.Spacing = .002f;
             pattern.Store(m_Document.Model);
@@ -2812,130 +3232,16 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         button->SetEnabled(next >= 0 && next < count);
     }
     auto& tools = ToolRow(fields, "inspector-subtab-row");
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 3; ++i)
     {
-        constexpr const char* pages[] = {"Fit", "Pattern", "Simulation", "Library"};
-        auto* button = ToolButton(tools, "segmented-button", pages[i], [this,i] { m_OutfitTab = i; Refresh(); });
+        constexpr const char* pages[] = {"Fit", "Pattern", "Simulation"};
+        auto* button = ToolButton(tools, "segmented-button", pages[i], [this, i] { m_OutfitTab = i; Refresh(); });
         if (m_OutfitTab == i)
             button->AddClass("segmented-button-selected");
     }
     const auto& extras = m_Document.Model["asset"]["extras"];
     const bool imported = extras.contains("garmentGeometry") &&
                           extras["garmentGeometry"].contains(FabricInspection::Names[fabric.Selected]);
-    if (m_OutfitTab == 3)
-    {
-        auto& library = Section(fields, "Garment library", "humanoid-symbol-clothing");
-        InspectorUI::AddActionButton(&library, "humanoid-template",
-            m_Settings.Skirt ? "Remove pleated skirt" : "Add pleated skirt", [this] {
-                m_History.Begin(m_Undo, "Change skirt");
-                SetSkirt(m_Document, m_Settings, !m_Settings.Skirt);
-                m_View.Fabric.Selected = m_Settings.Skirt ? 4 : 0;
-                m_View.Fabric.Visible[4] = true;
-                m_History.Commit();
-                m_View.Load(m_Document);
-                Refresh();
-            })->SetId("ChangeSkirt");
-        const auto id = fabric.Selected;
-        auto& geometry = ToolRow(library);
-        auto loadGarment = [this,id](const std::filesystem::path& path) {
-            if (path.empty())
-                return;
-            std::string bytes;
-            if (!ReadFileTextShared(path,bytes) || bytes.empty())
-                return Status("Could not read the garment.");
-            m_History.Begin(m_Undo,"Import garment mesh");
-            const bool ok = ImportGarment(m_Document,m_Settings,id,bytes);
-            m_History.Commit();
-            if (!ok)
-                return Status("Choose a triangulated garment in meters with baked transforms.");
-            m_View.Fabric.Visible[id] = true;
-            m_View.Load(m_Document);
-            Refresh();
-        };
-        ToolButton(geometry,"humanoid-option","Import garment GLB…",[loadGarment] {
-            loadGarment(Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(),"Garment","*.glb"));
-        });
-        if (imported)
-            ToolButton(geometry,"humanoid-option","Restore draft",[this,id] {
-                m_History.Begin(m_Undo,"Restore garment draft");
-                ImportGarment(m_Document,m_Settings,id,{});
-                m_History.Commit();
-                m_View.Load(m_Document);
-                Refresh();
-            });
-        Caption(library,"Import a garment fitted to the starter T-pose in meters. The layer supplies dye and fabric.");
-        const auto assets = EngineCore::GetInstance().GetResolvedAssetRoot() / "Garments";
-        std::error_code scanError;
-        for (std::filesystem::directory_iterator it(assets,scanError),end; !scanError && it != end; it.increment(scanError))
-        {
-            const auto path = it->path();
-            if (LowerCaseExtension(path) == ".glb" && it->is_regular_file(scanError))
-                InspectorUI::AddActionButton(&library,"humanoid-template","Import " + PathToUtf8(path.stem()),
-                    [loadGarment,path] { loadGarment(path); });
-        }
-        const auto folder = FaceFolder(false).parent_path() / "Garments";
-        auto& actions = ToolRow(library);
-        ToolButton(actions, "humanoid-option", "Save design…", [this,id,folder] {
-            std::error_code error;
-            std::filesystem::create_directories(folder,error);
-            auto path = Platform::SaveFile(folder, "Garment", "*.json");
-            if (path.empty())
-                return;
-            Json data{{"garment",id}};
-            Tailoring::Read(m_Document.Model).Store(data);
-            auto& materials = m_Document.Model["materials"];
-            for (const auto& material : materials)
-                if (Name(material,"") == GarmentMaterial(materials,id))
-                    data["dye"] = material["pbrMetallicRoughness"]["baseColorFactor"];
-            if (!FileSystem::ReplaceFileContents(path, data.dump()))
-                Status("Could not save garment.");
-        });
-        ToolButton(actions, "humanoid-option", "Load design…", [this,id,folder] {
-            const auto path = Platform::SelectFile(folder, "Garment", "*.json");
-            if (path.empty())
-                return;
-            std::string bytes;
-            if (!ReadFileTextShared(path,bytes) || bytes.size() > 65536)
-                return Status("Could not read garment.");
-            auto data = Json::parse(bytes,nullptr,false);
-            if (!data.is_object() || data["garment"] != id || !data["dye"].is_array() || data["dye"].size() != 4 ||
-                !std::ranges::all_of(data["dye"], [](const Json& n) { return n.is_number() && n >= 0 && n <= 1; }))
-                return Status("Choose a design for the selected garment.");
-            const auto saved = Tailoring::Read(data);
-            Json check;
-            saved.Store(check);
-            if (check["asset"] != data["asset"])
-                return Status("Invalid garment measurements.");
-            auto current = Tailoring::Read(m_Document.Model);
-            current.Panels[id] = saved.Panels[id];
-            current.Cuts[id] = saved.Cuts[id];
-            current.Pieces[id] = saved.Pieces[id];
-            current.Join[id] = saved.Join[id];
-            current.ClearSeams(id);
-            for (const auto& seam : saved.Seams)
-                if (seam.A.Garment == id && seam.B.Garment == id)
-                    current.Sew(seam.A,seam.B,seam.Reverse);
-            current.Material[id] = saved.Material[id];
-            current.Linked[id] = saved.Linked[id];
-            current.Seam[id] = saved.Seam[id];
-            m_History.Begin(m_Undo,"Load garment");
-            current.Store(m_Document.Model);
-            RebuildPanels(m_Document,m_Settings);
-            m_View.Load(m_Document);
-            auto& materials = m_Document.Model["materials"];
-            for (auto& material : materials)
-                if (Name(material,"") == GarmentMaterial(materials,id))
-                {
-                    auto& pbr = material["pbrMetallicRoughness"];
-                    pbr["baseColorFactor"] = data["dye"];
-                    pbr["roughnessFactor"] = Tailoring::Fabrics[current.Material[id]].Roughness;
-                }
-            m_History.Commit();
-            Refresh();
-        });
-        Caption(library, "Designs store patterns, fabric and dye. Save a project to keep imported geometry.");
-        return;
-    }
     if (m_OutfitTab == 1 && imported)
         return AddImportedPattern(fields);
     if (m_OutfitTab == 1)
@@ -3183,7 +3489,7 @@ void HumanoidPanel::Refresh()
         return AddOutput(*fields);
     if (!m_ViewSettings && m_Page == "Face")
         return AddFaceWorkspace(*fields);
-    if (!m_ViewSettings && m_Page == "Feet" && m_Starter)
+    if (!m_ViewSettings && m_Page == "Feet")
         return AddFeetWorkspace(*fields);
     if (m_ViewSettings)
     {
@@ -3200,6 +3506,19 @@ void HumanoidPanel::Refresh()
             m_View.Zoom = 1;
             Refresh();
         });
+        auto* rulerRow = InspectorUI::AddRow(&view);
+        InspectorUI::AddLabel(rulerRow, "Height ruler");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(rulerRow), m_View.ShowHeightRuler)
+            ->SetOnValueChanged([this](bool on) {
+                m_View.ShowHeightRuler = on;
+                auto prefs = Editor::OpenEditorPreferences();
+                std::string err;
+                (void)prefs.Load(&err);
+                prefs.SetBool("humanoid.showHeightRuler", on);
+                (void)prefs.Save(&err);
+                m_Dirty = true;
+                UpdateButtons();
+            });
         Caption(view, m_View.Face ? "Right-drag + WASD to move. Alt+drag to orbit. Space+drag to pan. Scroll to zoom. F to frame."
                                   : "Right-drag + WASD to move. Alt+drag to orbit. Space+drag to pan. Scroll to zoom. F to frame. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
         if (!m_View.Face)
@@ -3419,11 +3738,11 @@ void HumanoidPanel::Refresh()
     }
     else
     {
-        if (m_Page == "Clothing" && m_Starter)
+        if (m_Page == "Clothing")
         {
-            Status("Visibility and fabric inspection apply to the preview.");
+            Status("Visibility, catalog styling, Pull/Pin tests, and fabric inspection apply to the preview.");
             AddOutfit(*fields);
-            if (m_OutfitTab)
+            if (!m_Starter || m_OutfitTab)
                 return;
         }
         if (m_Page == "Style")
@@ -4134,6 +4453,9 @@ HumanoidPanel::~HumanoidPanel()
         for (const auto& name : m_ShippedFootThumbNames)
             if (!name.empty())
                 ui->RemoveExternalTexture(name);
+        for (const auto& name : m_GarmentCatalogThumbNames)
+            if (!name.empty())
+                ui->RemoveExternalTexture(name);
     }
     if (auto* services = EngineCore::GetInstance().GetRenderServices())
     {
@@ -4147,6 +4469,9 @@ HumanoidPanel::~HumanoidPanel()
             if (tex.IsValid())
                 services->Textures().DiscardTextureDeferred(tex);
         for (auto& tex : m_ShippedFootThumbs)
+            if (tex.IsValid())
+                services->Textures().DiscardTextureDeferred(tex);
+        for (auto& tex : m_GarmentCatalogThumbs)
             if (tex.IsValid())
                 services->Textures().DiscardTextureDeferred(tex);
     }
@@ -4361,7 +4686,19 @@ void HumanoidPanel::UpdateButtons()
     toggle(*m_Stage, "HMirror"_sid, m_Mirror);
     toggle(*m_Bottom, "HFind"_sid, m_Find);
     toggle(*m_Stage, "HExpand"_sid, m_Expanded);
+    toggle(*m_Stage, "HRuler"_sid, m_View.ShowHeightRuler);
     toggle(*m_Stage, "HOverlay"_sid, m_FloatingNav);
+    if (auto* garmentBar = m_Stage->FindById("HumanoidGarmentBar"_sid))
+    {
+        if (m_Page == "Clothing")
+            garmentBar->RemoveClass("hidden");
+        else
+            garmentBar->AddClass("hidden");
+    }
+    toggle(*m_Stage, "HGarmentSelect"_sid, m_GarmentTool == GarmentToolMode::Select);
+    toggle(*m_Stage, "HGarmentPull"_sid, m_GarmentTool == GarmentToolMode::Pull);
+    toggle(*m_Stage, "HGarmentPin"_sid, m_GarmentTool == GarmentToolMode::Pin);
+    toggle(*m_Stage, "HGarmentSimulate"_sid, m_View.SimulateCloth);
     toggle(*m_Bottom, "HClay"_sid, m_View.Clay);
     toggle(*m_Bottom, "HWire"_sid, m_View.Wire);
     toggle(*m_Bottom, "HRig"_sid, m_View.Rig);
@@ -4494,6 +4831,15 @@ void HumanoidPanel::BindTools()
         }
         m_View.Zoom = m_Expanded ? m_View.Zoom * 1.25f : m_View.Zoom / 1.25f;
     });
+    bind("HRuler"_sid, [this] {
+        m_View.ShowHeightRuler = !m_View.ShowHeightRuler;
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        prefs.SetBool("humanoid.showHeightRuler", m_View.ShowHeightRuler);
+        (void)prefs.Save(&err);
+        Status(m_View.ShowHeightRuler ? "Height ruler shown." : "Height ruler hidden.");
+    });
     bind("HOverlay"_sid, [this] {
         const bool next = !m_FloatingNav;
         PostAction([this, next] {
@@ -4501,12 +4847,43 @@ void HumanoidPanel::BindTools()
             UpdateButtons();
         });
     });
+    bind("HGarmentSelect"_sid, [this] {
+        m_GarmentTool = GarmentToolMode::Select;
+        Status("Select mode: drag to orbit or inspect garments.");
+    });
+    bind("HGarmentPull"_sid, [this] {
+        m_GarmentTool = GarmentToolMode::Pull;
+        Status("Pull mode: drag garment surface to test fabric stretch.");
+    });
+    bind("HGarmentPin"_sid, [this] {
+        m_GarmentTool = GarmentToolMode::Pin;
+        Status("Pin mode: click garment surface to place an anchor pin.");
+    });
+    bind("HGarmentSimulate"_sid, [this] {
+        m_View.SimulateCloth = !m_View.SimulateCloth;
+        m_Flow = m_View.SimulateCloth;
+        Status(m_View.SimulateCloth ? "Cloth simulation enabled." : "Cloth simulation paused.");
+        if (m_Page == "Clothing")
+            Refresh();
+    });
+    bind("HGarmentResetTests"_sid, [this] {
+        m_History.Begin(m_Undo, "Reset all garment tests");
+        GarmentTestState::Clear(m_Document.Model);
+        m_History.Commit();
+        m_ActivePullPin = -1;
+        m_GarmentPulling = false;
+        Status("Cleared all garment pull and pin tests.");
+        Refresh();
+    });
     {
         auto prefs = Editor::OpenEditorPreferences();
         std::string err;
         (void)prefs.Load(&err);
         bool savedFloating = false;
         (void)prefs.TryGetBool("humanoid.navOverlay.visible", savedFloating);
+        bool savedRuler = true;
+        if (prefs.TryGetBool("humanoid.showHeightRuler", savedRuler))
+            m_View.ShowHeightRuler = savedRuler;
         bool savedHorizontal = false;
         (void)prefs.TryGetBool("humanoid.navOverlay.horizontal", savedHorizontal);
         double savedX = 0.0;
@@ -4724,6 +5101,43 @@ void HumanoidPanel::BindTools()
                 break;
             }
         }
+        if (m_CameraGesture.ToolDrag && m_Page == "Clothing" && m_GarmentTool != GarmentToolMode::Select)
+        {
+            if (auto hit = m_View.Pick(int(m_Start.x), int(m_Start.y)))
+            {
+                m_History.Begin(m_Undo, m_GarmentTool == GarmentToolMode::Pin ? "Pin garment" : "Pull garment");
+                auto tests = GarmentTestState::Read(m_Document.Model);
+                if (tests.Pins.size() < 32)
+                {
+                    GarmentPin pin;
+                    pin.Garment = m_Starter ? m_View.Fabric.Selected : -1;
+                    pin.RestPos = *hit;
+                    pin.TargetPos = *hit;
+                    pin.Radius = m_Starter ? 0.16f : 0.18f;
+                    pin.Pinned = (m_GarmentTool == GarmentToolMode::Pin);
+                    tests.Pins.push_back(pin);
+                    tests.Write(m_Document.Model);
+                    if (m_GarmentTool == GarmentToolMode::Pull)
+                    {
+                        m_GarmentPulling = true;
+                        m_ActivePullPin = int(tests.Pins.size()) - 1;
+                    }
+                    else
+                    {
+                        m_History.Commit();
+                        Refresh();
+                    }
+                    m_Dirty = true;
+                    e.Capture(image);
+                    e.Stop();
+                    return;
+                }
+                else
+                {
+                    Status("Pin limit reached. Click Reset all tests.");
+                }
+            }
+        }
         if (m_CameraGesture.ToolDrag && !m_JointDrag && !m_Painting && !m_View.Face && m_View.Markers)
         {
             m_Hit = m_View.Pick(int(m_Start.x), int(m_Start.y));
@@ -4772,7 +5186,19 @@ void HumanoidPanel::BindTools()
         const bool shift = (e.Mods & Input::kModShift) != 0;
         m_CameraGesture.UpdateModifiers(alt, primary, false, m_SpacePanHold);
         m_Panning = m_CameraGesture.Panning;
-        if (m_Painting)
+        if (m_GarmentPulling && m_ActivePullPin >= 0)
+        {
+            auto tests = GarmentTestState::Read(m_Document.Model);
+            if (m_ActivePullPin < int(tests.Pins.size()))
+            {
+                const auto disp = (p - m_Start) / std::max(1.f, m_View.Scale);
+                glm::vec3 delta(disp.x, -disp.y, shift ? -disp.y : 0.f);
+                delta = glm::inverse(m_View.Rotation()) * delta;
+                tests.Pins[m_ActivePullPin].TargetPos = tests.Pins[m_ActivePullPin].RestPos + delta;
+                tests.Write(m_Document.Model);
+            }
+        }
+        else if (m_Painting)
         {
             const auto v = 100.f * (p - m_Last) / m_View.Scale;
             m_View.Scalp.Paint(p, m_GroomRadius, m_BrushMode,
@@ -4851,6 +5277,13 @@ void HumanoidPanel::BindTools()
     auto finish = [this](UIEvent& e) {
         m_CameraGesture.EndPress(e.Button);
         m_Panning = m_CameraGesture.Panning;
+        if (m_GarmentPulling)
+        {
+            m_GarmentPulling = false;
+            m_ActivePullPin = -1;
+            m_History.Commit();
+            Refresh();
+        }
         if (m_Painting)
         {
             m_Painting = false;

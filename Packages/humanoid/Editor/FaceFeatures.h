@@ -374,6 +374,23 @@ inline void ApplyShippedFacePreset(CharacterDocument& doc, const ShippedFacePres
         model["face"][3] = preset.NoseLength;
         model["face"][5] = preset.MouthWidth;
     }
+    if (model.contains("asset") && model["asset"].is_object())
+    {
+        auto& extras = model["asset"]["extras"];
+        if (!extras.is_object())
+            extras = nlohmann::json::object();
+        // Also populate imported-face weights when present so non-Starter models respond to presets.
+        if (!model.contains("face") && (!model.contains("meshes") || model["meshes"].size() <= 4 ||
+            !model["meshes"][0].contains("weights")))
+        {
+            std::vector<float> lf(10, 0.f);
+            lf[0] = std::clamp(preset.FaceWidth, -1.f, 1.f);
+            lf[1] = std::clamp(preset.Jaw, -1.f, 1.f);
+            lf[3] = std::clamp(preset.NoseLength, -1.f, 1.f);
+            lf[5] = std::clamp(preset.MouthWidth, -1.f, 1.f);
+            extras["luciaFace"] = lf;
+        }
+    }
     preset.Features.Write(model);
     if (includeLighting)
         exposure = preset.Exposure;

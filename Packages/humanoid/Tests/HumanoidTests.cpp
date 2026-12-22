@@ -3285,4 +3285,98 @@ TEST(Humanoid, FootFeaturesRoundTripQuickShapesToeOutlineAndRender)
     EXPECT_NE(pxA, pxB);
 }
 
+TEST(Humanoid, GarmentCatalogPullPinTestsAndHeightRulerRender)
+{
+    const auto catalog = BuiltinGarmentCatalog();
+    ASSERT_EQ(catalog.size(), 8u);
+    for (const auto& item : catalog)
+    {
+        EXPECT_NE(std::string(item.Id), "");
+        EXPECT_NE(std::string(item.Name), "");
+        const auto thumb = RenderCatalogGarmentThumbnail(item, 64, 64);
+        ASSERT_EQ(thumb.size(), size_t(64 * 64 * 4));
+        // Ensure thumbnail has visible shading variation (not blank).
+        uint8_t lo = 255, hi = 0;
+        for (size_t i = 0; i < thumb.size(); i += 4)
+        {
+            lo = std::min(lo, thumb[i]);
+            hi = std::max(hi, thumb[i]);
+        }
+        EXPECT_GT(hi - lo, 25);
+    }
+
+    // ApplyCatalogGarment on Starter enables Skirt and persists metadata
+    StarterSettings s;
+    auto doc = MakeStarterRig(s);
+    FabricInspection fabric;
+    const auto* skirt = FindCatalogGarment("knife_pleated_skirt");
+    ASSERT_NE(skirt, nullptr);
+    ApplyCatalogGarment(doc, s, fabric, *skirt, true);
+    EXPECT_TRUE(s.Skirt);
+    EXPECT_EQ(fabric.Selected, 4);
+    EXPECT_TRUE(fabric.Visible[4]);
+    EXPECT_EQ(doc.Model["asset"]["extras"]["activeGarmentCatalog"], "knife_pleated_skirt");
+
+    // ApplyCatalogGarment on non-Starter stores reversible tint
+    CharacterDocument imported;
+    imported.Model = nlohmann::json::object();
+    const auto* jacket = FindCatalogGarment("onyx_moto_jacket");
+    ASSERT_NE(jacket, nullptr);
+    ApplyCatalogGarment(imported, s, fabric, *jacket, false);
+    ASSERT_TRUE(imported.Model["asset"]["extras"].contains("activeGarmentTint"));
+    EXPECT_EQ(imported.Model["asset"]["extras"]["activeGarmentCatalog"], "onyx_moto_jacket");
+
+    // GarmentTestState Pull + Pin round-trip, deformation, and Clear
+    GarmentTestState tests;
+    tests.Pins.push_back({1, glm::vec3(0.f, 1.1f, 0.1f), glm::vec3(0.15f, 1.15f, 0.2f), 0.25f, false});
+    tests.Pins.push_back({1, glm::vec3(0.f, 1.1f, 0.1f), glm::vec3(0.f, 1.1f, 0.1f), 0.10f, true});
+    tests.Write(doc.Model);
+    const auto roundTrip = GarmentTestState::Read(doc.Model);
+    ASSERT_EQ(roundTrip.Pins.size(), 2u);
+    EXPECT_FALSE(roundTrip.Pins[0].Pinned);
+    EXPECT_TRUE(roundTrip.Pins[1].Pinned);
+
+    const glm::vec3 sampleFree(0.1f, 1.1f, 0.1f);
+    const glm::vec3 movedFree = roundTrip.Apply(sampleFree, 1);
+    EXPECT_GT(glm::distance(movedFree, sampleFree), 0.05f);
+    const glm::vec3 samplePinned(0.f, 1.1f, 0.1f);
+    const glm::vec3 movedPinned = roundTrip.Apply(samplePinned, 1);
+    EXPECT_LT(glm::distance(movedPinned, samplePinned), glm::distance(movedFree, sampleFree));
+
+    GarmentTestState::Clear(doc.Model);
+    EXPECT_TRUE(GarmentTestState::Read(doc.Model).Pins.empty());
+
+    // Height ruler draws right-edge pixels on Clothing when enabled, omits when disabled
+    CharacterPreview view;
+    view.Width = 240;
+    view.Height = 200;
+    ASSERT_TRUE(view.Load(doc));
+    view.Frame = "Body";
+    view.ShowHeightRuler = true;
+    const auto withRuler = view.Render(doc, s, "Clothing");
+    view.ShowHeightRuler = false;
+    const auto noRuler = view.Render(doc, s, "Clothing");
+    size_t rightEdgeDiffs = 0;
+    size_t leftEdgeDiffs = 0;
+    for (int y = 0; y < 200; ++y)
+    {
+        for (int x = 240 - 48; x < 240; ++x)
+        {
+            const size_t k = size_t((y * 240 + x) * 4);
+            if (withRuler[k] != noRuler[k] || withRuler[k + 1] != noRuler[k + 1] ||
+                withRuler[k + 2] != noRuler[k + 2])
+                ++rightEdgeDiffs;
+        }
+        for (int x = 0; x < 32; ++x)
+        {
+            const size_t k = size_t((y * 240 + x) * 4);
+            if (withRuler[k] != noRuler[k] || withRuler[k + 1] != noRuler[k + 1] ||
+                withRuler[k + 2] != noRuler[k + 2])
+                ++leftEdgeDiffs;
+        }
+    }
+    EXPECT_GT(rightEdgeDiffs, 80u);
+    EXPECT_EQ(leftEdgeDiffs, 0u);
+}
+
 }

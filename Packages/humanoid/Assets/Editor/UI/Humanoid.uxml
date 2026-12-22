@@ -32,6 +32,7 @@
         <Button class="small secondary humanoid-scene-tool humanoid-tool-mirror humanoid-icon-only" id="HMirror" tooltip="Mirror strokes across the center plane" />
         <Button class="small secondary humanoid-scene-tool humanoid-tool-capture humanoid-icon-only" id="HCapture" tooltip="Save a PNG to Assets" />
         <Button class="small secondary humanoid-scene-tool humanoid-tool-expand humanoid-icon-only" id="HExpand" tooltip="Toggle compact view" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-ruler humanoid-icon-only" id="HRuler" tooltip="Toggle height ruler" />
         <Button class="small secondary humanoid-scene-tool humanoid-tool-overlay humanoid-icon-only" id="HOverlay" tooltip="Toggle Floating Category Toolbar" />
       </UIElement>
       <UIElement class="humanoid-view-row">
@@ -54,6 +55,13 @@
           </ScrollView>
         </UIElement>
         <UIElement id="HImage" class="humanoid-image">
+          <UIElement id="HumanoidGarmentBar" class="humanoid-garment-bar hidden">
+            <Button id="HGarmentSelect" class="small secondary humanoid-garment-btn" text="Select" tooltip="Select garments" />
+            <Button id="HGarmentPull" class="small secondary humanoid-garment-btn" text="Pull" tooltip="Drag fabric in viewport to test stretch" />
+            <Button id="HGarmentPin" class="small secondary humanoid-garment-btn" text="Pin" tooltip="Click fabric to pin an anchor point" />
+            <Button id="HGarmentSimulate" class="small secondary humanoid-garment-btn" text="Simulate" tooltip="Toggle live cloth simulation" />
+            <Button id="HGarmentResetTests" class="small secondary humanoid-garment-btn" text="Reset all tests" tooltip="Clear all pull and pin tests" />
+          </UIElement>
           <SceneViewToolOverlay id="HumanoidNavOverlay" class="scene-tool-overlay humanoid-nav-overlay hidden" />
           <SceneViewHoverPill id="SceneExtensionPill" class="scene-view-hover-pill" text="Drag to orbit · Scroll to zoom · Markers sculpt" />
         </UIElement>
