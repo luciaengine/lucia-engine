@@ -74,6 +74,7 @@ struct CameraLensRainOptics
     float MicroSprayVisibility = 1.0f; // Small droplets dissolve faster than large drops
     float VeilHaze = 0.0f;             // Subtle front-element veiling glare under heavy defocus
     float CatsEyeStrength = 0.0f;      // Off-axis corner optical vignetting at wide apertures
+    float WideCornerStretch = 0.0f;    // Off-axis rectilinear drop magnification below ~22 mm eq.
 };
 
 // Computes physically grounded front-element optics from camera focal length (mm),

@@ -40,7 +40,7 @@ struct CameraRainFieldPC
     float apertureRotRad = 0.0f;
     float anamorphicSqueeze = 1.0f;
     float catsEyeStrength = 0.0f;
-    float pad0 = 0.0f;
+    float wideCornerStretch = 0.0f;
     float pad1 = 0.0f;
 };
 static_assert(sizeof(CameraRainFieldPC) == 48, "CameraRainFieldPC must match camera_rain_field.vert");
@@ -518,7 +518,7 @@ void CameraRainNode::DeclareForView(ViewDeclare& d)
         apertureRotRad,
         anamorphicSqueeze,
         lensOptics.CatsEyeStrength,
-        0.0f,
+        lensOptics.WideCornerStretch,
         0.0f,
     };
     d.Frame.AddPass(

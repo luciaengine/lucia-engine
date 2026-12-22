@@ -25,7 +25,7 @@ layout(push_constant) uniform CameraRainFieldPC
     float apertureRotRad;
     float anamorphicSqueeze;
     float catsEyeStrength;
-    float pad0;
+    float wideCornerStretch;
     float pad1;
 } pc;
 
@@ -61,10 +61,13 @@ void main()
     dir = (dirLen > 1e-4) ? (dir / dirLen) : vec2(0.0, 1.0);
     vec2 perp = vec2(-dir.y, dir.x);
 
+    vec2 centerUv = vec2(drop.posAndRadii.x / aspect, drop.posAndRadii.y);
+    vec2 fromCenter = (centerUv - vec2(0.5)) * 2.0;
+    float cornerScale = 1.0 + clamp(pc.wideCornerStretch, 0.0, 0.75) * clamp(dot(fromCenter, fromCenter) * 0.55, 0.0, 1.0);
     float squeeze = clamp(pc.anamorphicSqueeze, 1.0, 4.0);
     float rCoc = clamp(pc.cocRadius, 0.0, 0.095);
-    float rxDrop = max(drop.posAndRadii.z, 1e-4);
-    float ryDrop = max(drop.posAndRadii.w, 1e-4);
+    float rxDrop = max(drop.posAndRadii.z, 1e-4) * cornerScale;
+    float ryDrop = max(drop.posAndRadii.w, 1e-4) * cornerScale;
     float rCocX = rCoc / squeeze;
     float rxEff = sqrt(rxDrop * rxDrop + rCocX * rCocX);
     float ryEff = sqrt(ryDrop * ryDrop + rCoc * rCoc);
@@ -97,7 +100,6 @@ void main()
     vec2 offsetScreen = vec2(local.x * rxEff, local.y * ryEff);
     vec2 offset = mix(offsetDrop, offsetScreen, smoothstep(0.15, 0.65, blurFrac));
     vec2 pos = drop.posAndRadii.xy + offset;
-    vec2 centerUv = vec2(drop.posAndRadii.x / aspect, drop.posAndRadii.y);
     vec2 uv = vec2(pos.x / aspect, pos.y);
     // Lucia's viewport uses +Y up in NDC (matching fullscreen_noinput.vert): uv.y=0 is top (+1), uv.y=1 is bottom (-1).
     vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);

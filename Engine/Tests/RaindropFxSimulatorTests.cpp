@@ -236,9 +236,13 @@ TEST(RaindropFxSimulatorTests, CameraLensOpticalScaleRespondsToFocalLengthAndFil
     EXPECT_NEAR(base, 1.0f, 1e-3f);
 
     const float tele = ComputeCameraLensRainOpticalScale(85.0f, 24.0f);
-    const float wide = ComputeCameraLensRainOpticalScale(14.0f, 24.0f);
+    const float wide = ComputeCameraLensRainOpticalScale(16.0f, 24.0f);
+    const float ultraWide10 = ComputeCameraLensRainOpticalScale(10.0f, 24.0f);
+    const float ultraWide8 = ComputeCameraLensRainOpticalScale(8.0f, 24.0f);
     EXPECT_GT(tele, base);
     EXPECT_LT(wide, base);
+    EXPECT_GT(ultraWide10, wide);
+    EXPECT_GT(ultraWide8, base);
 
     const float largeFilm = ComputeCameraLensRainOpticalScale(35.0f, 48.0f);
     const float fullFrame = ComputeCameraLensRainOpticalScale(35.0f, 24.0f);
@@ -411,4 +415,10 @@ TEST(RaindropFxSimulatorTests, LensRainRealOpticsRespondsToApertureFocusDistance
     EXPECT_NEAR(focusGlass.CocRadius, 0.0f, 1e-4f);
     EXPECT_NEAR(focusGlass.OpacityRetention, 1.0f, 1e-4f);
     EXPECT_LT(focusGlass.Defocus, focusFar.Defocus);
+
+    // Ultra-wide rectilinear corner stretch grows below ~22 mm eq. and disappears on normal/telephoto lenses.
+    const auto ultraWide = ComputeCameraLensRainOptics(12.0f, 24.0f, 8.0f, 10.0f);
+    const auto normal = ComputeCameraLensRainOptics(35.0f, 24.0f, 8.0f, 10.0f);
+    EXPECT_GT(ultraWide.WideCornerStretch, wide.WideCornerStretch);
+    EXPECT_NEAR(normal.WideCornerStretch, 0.0f, 1e-4f);
 }

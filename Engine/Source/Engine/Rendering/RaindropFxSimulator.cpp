@@ -56,7 +56,11 @@ float ComputeCameraLensRainOpticalScale(float focalLengthMm, float sensorHeightM
     const float safeFocal = std::max(focalLengthMm, 1.0f);
     const float safeSensor = std::max(sensorHeightMm, 1.0f);
     const float ratio = (safeFocal / safeSensor) / kRefFocalOverSensor;
-    return std::clamp(std::pow(ratio, 0.72f), 0.40f, 3.0f);
+    const float teleTerm = std::pow(ratio, 0.72f);
+    const float ultraWideProximity = std::max(0.95f / std::max(ratio, 0.12f) - 1.0f, 0.0f);
+    const float ultraWideBoost =
+        0.62f * ultraWideProximity * ultraWideProximity / (0.30f + ultraWideProximity);
+    return std::clamp(teleTerm + ultraWideBoost, 0.40f, 3.0f);
 }
 
 CameraLensRainOptics ComputeCameraLensRainOptics(float focalLengthMm,
@@ -86,6 +90,8 @@ CameraLensRainOptics ComputeCameraLensRainOptics(float focalLengthMm,
     out.VeilHaze = std::clamp(out.Defocus * 0.24f * Math::SmoothStep(0.08f, 1.4f, cocExcess), 0.0f, 0.24f);
     const float wideOpen = 1.0f - Math::SmoothStep(1.8f, 6.5f, safeAperture);
     out.CatsEyeStrength = wideOpen * Math::SmoothStep(0.03f, 0.42f, cocExcess) * 0.55f;
+    const float eqFocalMm = (safeFocal / safeSensor) * 24.0f;
+    out.WideCornerStretch = (1.0f - Math::SmoothStep(10.0f, 22.0f, eqFocalMm)) * 0.55f;
     return out;
 }
 

@@ -14,7 +14,7 @@ layout(push_constant) uniform CameraRainFieldPC
     float apertureRotRad;
     float anamorphicSqueeze;
     float catsEyeStrength;
-    float pad0;
+    float wideCornerStretch;
     float pad1;
 } pc;
 
