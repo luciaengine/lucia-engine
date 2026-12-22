@@ -75,7 +75,8 @@ public:
     // animation clock, into the slot's wind records. Runs every frame, also when placement is elided.
     void DispatchBladeWindForView(Rendering::RenderGraph::RGContext& ctx, Engine::Renderer::RenderServices& rs,
                                   TerrainECS::TerrainRenderFeature& terrainFeature, Rendering::ViewId viewId,
-                                  uint32 frameIndex, float32 timeSeconds, float32 rainIntensity = 0.0f);
+                                  uint32 frameIndex, float32 timeSeconds, float32 rainIntensity = 0.0f,
+                                  float32 rainWetness = 0.0f, float32 dropScale = 1.0f);
     // True while the wind records of this (view, frame slot) hold what their allocation held.
     bool BladeWindNeedsZero(Rendering::ViewId viewId, uint32 frameIndex) const;
     // Fills the wind records of this (view, frame slot) with zero: a blade with a zero record has no wind.
@@ -105,12 +106,17 @@ public:
 
     Rendering::BufferHandle GetBladeVB() const { return m_BladeVB; }
     Rendering::BufferHandle GetBladeIB() const { return m_BladeIB; }
+    Rendering::BufferHandle GetDropVB() const { return m_DropVB; }
+    Rendering::BufferHandle GetDropIB() const { return m_DropIB; }
+    uint32 GetDropIndexCount() const { return m_DropIndexCount; }
     const BladeLodMesh& GetBladeLod(uint32 lod) const { return m_BladeLods[lod % kGrassLodCount]; }
     Rendering::BufferHandle GetInstanceBuffer(Rendering::ViewId viewId, uint32 frameIndex) const;
     // One GrassBladeWindGPU per instance slot, written by DispatchBladeWindForView.
     Rendering::BufferHandle GetBladeWindBuffer(Rendering::ViewId viewId, uint32 frameIndex) const;
     Rendering::BufferHandle GetIndirectArgsBuffer(Rendering::ViewId viewId, uint32 frameIndex) const;
+    static constexpr uint64 kDropIndirectCommandOffset = sizeof(GrassIndirectBlockGPU);
     Rendering::BufferHandle GetIndirectCountBuffer(Rendering::ViewId viewId, uint32 frameIndex) const;
+    float32 GetLastRainWetness(Rendering::ViewId viewId, uint32 frameIndex) const;
     uint32 GetInstanceCapacity(Rendering::ViewId viewId, uint32 frameIndex) const;
     // The draw-side twin of the placement dispatch's fit scale. The vertex stage derives the far
     // LOD band from it, so the band ends where the field ends rather than where it was authored.
@@ -208,8 +214,10 @@ public:
     // same scale out of GrassPlaceParamsGPU::CameraPos[3]; this is the draw's copy of it.
     struct alignas(16) GrassDrawParamsGPU
     {
-        float RangeFitScale = 1.0f; // plan.Params.FarRadius / summary.MaxRange; 1 = fit did nothing
-        float _Pad[3] = {};
+        float RangeFitScale = 1.0f;        // plan.Params.FarRadius / summary.MaxRange; 1 = fit did nothing
+        float RainWetness = 0.0f;          // effective surface wetness [0..1]
+        float DropScale = 1.0f;            // water drop size * surface drop size
+        float AnimationTimeSeconds = 0.0f; // deformation clock for subtle drop drip wobble
     };
     static_assert(sizeof(GrassDrawParamsGPU) == 16);
 
@@ -238,6 +246,7 @@ private:
 
     void EnsureBladeSegments(uint32 bladeSegments);
     void CreateBladeMesh(uint32 bladeSegments);
+    void CreateDropBeadMesh();
     bool EnsureComputePipeline(Engine::Renderer::RenderServices& rs);
     // Compiles the three placement programs and interns their pipelines, once.
     bool InternComputePipelines(Engine::Renderer::RenderServices& rs);
@@ -284,6 +293,9 @@ private:
 
     Rendering::BufferHandle m_BladeVB;
     Rendering::BufferHandle m_BladeIB;
+    Rendering::BufferHandle m_DropVB;
+    Rendering::BufferHandle m_DropIB;
+    uint32 m_DropIndexCount = 0;
     std::array<BladeLodMesh, kGrassLodCount> m_BladeLods{};
     uint32 m_BladeSegments = 0;
 
@@ -408,6 +420,10 @@ private:
         IndirectConstants SeededConstants{};
         // True after the WindZero pass filled the wind records with zero. Until then they hold what the allocation held.
         bool BladeWindZeroed = false;
+        float32 LastRangeFitScale = 1.0f;
+        float32 LastRainWetness = 0.0f;
+        float32 LastDropScale = 1.0f;
+        float32 LastAnimationTimeSeconds = 0.0f;
     };
 #ifdef _MSC_VER
 #pragma warning(pop)

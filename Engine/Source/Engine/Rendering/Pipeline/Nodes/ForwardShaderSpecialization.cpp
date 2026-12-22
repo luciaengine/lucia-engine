@@ -69,6 +69,7 @@ bool IsBuiltInHexSafeSurface(std::string_view surfacePath)
         "CBT/cbt_surface.glsl",
         "Ocean/ocean_surface.glsl",
         "TerrainGrass/terrain_grass_surface.glsl",
+        "TerrainGrass/terrain_grass_drop_surface.glsl",
     };
     for (const auto candidate : kSafeSurfaces)
     {

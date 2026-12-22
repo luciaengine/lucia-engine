@@ -1,8 +1,10 @@
 // Adapted from maxliebscher/AllWeatherJS (MIT License, Copyright (c) 2026 Max Liebscher and AllWeatherJS contributors).
-// Source: https://github.com/maxliebscher/AllWeatherJS/tree/4876307de96e7be156c8932195aa4bba9bb71f4f/src/rain-skin.js
+// Sources:
+//   https://github.com/maxliebscher/AllWeatherJS/tree/4876307de96e7be156c8932195aa4bba9bb71f4f/src/rain-skin.js
+//   https://github.com/maxliebscher/AllWeatherJS/tree/4876307de96e7be156c8932195aa4bba9bb71f4f/demo/woodland/light.js
 //
-// Wet dielectric film and attached capillary microdroplets for exposed surfaces.
-// The angular bead response (awBeadLight) is shared with pendant/falling drips.
+// Wet dielectric film, capillary microdroplets, and closed-form 2-interface spherical Snell
+// bead optics shared across exposed surfaces, 3D grass beads, and pendant/falling drips.
 #ifndef GE_ALLWEATHER_RAIN_SKIN_GLSL
 #define GE_ALLWEATHER_RAIN_SKIN_GLSL
 
@@ -87,6 +89,79 @@ struct AWBeadEval
     float caustic;    // focused lens caustic on surface [0..1]
 };
 
+vec3 awSampleBeadEnv(vec3 dirWS, float lod, vec3 up, vec3 light, vec3 sun, vec3 sky, vec3 ground)
+{
+#if defined(GE_IBL_ENABLED) && defined(LIGHTING_MODEL_STANDARD_PBR)
+    vec3 env = max(GE_SampleEnvironmentPrefilter(dirWS, lod, 0.0), vec3(0.0));
+    float y = dot(dirWS, up);
+    float above = smoothstep(-0.08, 0.28, y);
+    vec3 lowerEnv = ground * mix(0.28, 0.72, smoothstep(-0.85, -0.05, y));
+    return mix(lowerEnv, env, above);
+#else
+    float y = dot(dirWS, up);
+    float skyMask = smoothstep(-0.08, 0.22, y);
+    float zenith = smoothstep(0.05, 0.85, y);
+    vec3 skyCol = sky * (0.55 + 0.95 * zenith);
+    vec3 horizonCol = sky * 1.15;
+    vec3 groundCol = ground * 0.35;
+    vec3 env = mix(groundCol, mix(horizonCol, skyCol, zenith), skyMask);
+    float sunDot = clamp(dot(dirWS, light), 0.0, 1.0);
+    env += sun * (0.35 * pow(sunDot, 32.0));
+    return env;
+#endif
+}
+
+// Exact closed-form 2-interface spherical Snell refraction (air -> water n=1.333 -> air)
+// matching AllWeatherJS demo/woodland/light.js (bead shader).
+vec3 awSphereRefract(vec3 view, vec3 n)
+{
+    float mu = clamp(dot(n, view), 0.0, 1.0);
+    float bend = sqrt(0.4375 + 0.5625 * mu * mu);
+    vec3 ray = -0.75 * view + n * (0.75 * mu - bend);
+    vec3 outlet = normalize(n + 2.0 * bend * ray);
+    return normalize(1.333333 * ray + (mu - 1.333333 * bend) * outlet);
+}
+
+// Shared optical bead shading matching AllWeatherJS demo/woodland/light.js:158-174.
+// freeShare controls how much of the droplet hangs free in air (1.0 for pendant/falling
+// drops and hanging rim beads, 0.25 for sessile surface beads).
+vec3 awShadeRefractiveBead(vec3 base, vec3 n, vec3 view, vec3 up,
+                           vec3 light, vec3 sun, vec3 sky,
+                           float freeShare, float sharpness)
+{
+    float mu = clamp(dot(n, view), 0.0, 1.0);
+    vec3 r = reflect(-view, n);
+    vec3 through = awSphereRefract(view, n);
+    float fresnel = awFresnel(mu);
+    vec3 reflEnv = awSampleBeadEnv(r, 0.0, up, light, sun, sky, base);
+    vec3 refrEnv = awSampleBeadEnv(through, 0.15, up, light, sun, sky, base);
+
+    float refrUp = dot(through, up);
+    float skyFocus = smoothstep(0.08, 0.78, refrUp);
+    float freeW = clamp(freeShare, 0.0, 1.0);
+
+    // Darkened green refracted interior in the upper core + focused inverted sky crescent in the lower curve.
+    vec3 darkCore = base * mix(0.22, 0.68, smoothstep(-0.65, 0.25, refrUp));
+    vec3 causticBand = refrEnv * (mix(0.10, 0.24, freeW) * skyFocus * skyFocus + mix(0.03, 0.06, freeW) * skyFocus);
+    // Subtle dark internal-refraction meniscus just inside the grazing Fresnel rim.
+    float tirRing = mix(0.28, 1.0, smoothstep(0.12, 0.58, mu));
+    vec3 under = (darkCore + causticBand) * tirRing;
+    // Sessile beads transmit the wet surface right through the center.
+    under = mix(under, base * 0.58 + causticBand * 0.85, (1.0 - freeW) * smoothstep(0.55, 0.95, mu));
+
+    // Physical Fresnel reflection of the live sky/cloud cubemap (peaks sharply at grazing angles).
+    float reflAtten = mix(0.35, 0.85, smoothstep(-0.10, 0.40, dot(r, up)));
+    vec3 rgb = mix(under, reflEnv * reflAtten, fresnel);
+
+    // Tight upper-sky catchlight and razor-sharp pinpoint sun glint.
+    float arch = pow(max(0.0, dot(r, up)), 24.0);
+    float skyCatch = pow(max(0.0, dot(r, normalize(vec3(-0.35, 0.82, 0.45)))), 64.0);
+    rgb += sky * (0.14 * arch + 0.45 * skyCatch);
+    float specPow = mix(160.0, 320.0, clamp(sharpness, 0.0, 1.0));
+    rgb += sun * (0.95 * pow(max(0.0, dot(r, light)), specPow));
+    return rgb;
+}
+
 // Analytic 3D ray-ellipsoid capillary bead inside a bounded surface cell.
 // Excludes droplets whose footprint or cast shadow would cross chartBounds.
 AWBeadEval awVolumeCap(vec2 coord, float width, float water, float sharpness,
@@ -100,15 +175,15 @@ AWBeadEval awVolumeCap(vec2 coord, float width, float water, float sharpness,
     res.shadow = 0.0;
     res.caustic = 0.0;
 
-    const float domeH = 0.68;
+    const float domeH = 0.85;
     vec2 cellOrigin = floor(coord);
     vec3 seed = awCell(cellOrigin);
-    vec2 centerOffset = vec2(0.5) + (seed.xy - vec2(0.5)) * (0.44 - 0.20 * seed.z);
-    float size = (0.052 + 0.128 * seed.z * seed.z * seed.z) * (0.45 + 0.55 * sqrt(water));
+    vec2 centerOffset = vec2(0.5) + (seed.xy - vec2(0.5)) * (0.40 - 0.18 * seed.z);
+    float size = (0.050 + 0.120 * seed.z * seed.z * seed.z) * (0.45 + 0.55 * sqrt(water));
 
     // Drop any bead whose 3D footprint or shadow would clip across a surface edge/tip.
     vec2 cellCenter = cellOrigin + centerOffset;
-    float edgeMargin = size * 1.45;
+    float edgeMargin = size * 1.58;
     if (cellCenter.x - edgeMargin < boundsScaled.x || cellCenter.x + edgeMargin > boundsScaled.z ||
         cellCenter.y - edgeMargin < boundsScaled.y || cellCenter.y + edgeMargin > boundsScaled.w)
         return res;
@@ -199,7 +274,7 @@ vec3 awRainSkinWithGrads(vec3 rgb, vec2 su, vec2 sv, vec3 pu, vec3 pv,
     b *= (dot(ay, b) < 0.0 ? -1.0 : 1.0);
 
     vec3 viewTS = vec3(dot(view, t), dot(view, b), max(dot(view, face), 0.12));
-    vec3 vRay = normalize(vec3(viewTS.xy * 0.85, max(viewTS.z, 0.58)));
+    vec3 vRay = normalize(vec3(viewTS.xy * 0.88, max(viewTS.z, 0.64)));
     vec3 lightTS = vec3(dot(light, t), dot(light, b), max(dot(light, face), 0.15));
 
     AWBeadEval cap = awVolumeCap(chart * 119.0, width * 119.0, water, sharp,
@@ -220,33 +295,20 @@ vec3 awRainSkinWithGrads(vec3 rgb, vec2 su, vec2 sv, vec3 pu, vec3 pv,
     float surfWeight = smoothstep(0.03, 0.24, cosV);
     float castShadow = max(cap.shadow, fine.shadow) * surfWeight;
     float castCaustic = max(cap.caustic, fine.caustic) * surfWeight;
-    vec3 groundedCoat = coat * (1.0 - 0.30 * castShadow)
-                      + (coat * 0.55 + sun * 0.06) * castCaustic;
+    vec3 groundedCoat = coat * (1.0 - 0.44 * castShadow)
+                      + (coat * 0.85 + sky * 0.16 + sun * 0.10) * castCaustic;
 
     AWBeadEval win = (fine.mask > cap.mask) ? fine : cap;
     if (win.mask <= 0.0001)
         return groundedCoat;
 
     vec3 curved = normalize(t * win.normalLocal.x + b * win.normalLocal.y + face * win.normalLocal.z);
-    float facing = clamp(dot(curved, view), 0.0, 1.0);
-    vec3 refl = reflect(-view, curved);
-    float zenith = dot(refl, up);
-    float fromSun = clamp(dot(refl, light), 0.0, 1.0);
-    float fresnel = awFresnel(facing);
-    float bright = smoothstep(0.02, 0.68, zenith);
-    float arch = pow(max(0.0, zenith), 6.0);
-    float focus = pow(max(0.0, -zenith), 5.0) * (1.0 - fresnel);
-    float specPow = mix(140.0, 260.0, sharp);
-    float highlight = pow(fromSun, specPow);
-    // Clear refractive body preserves the underlying leaf/surface hue and adds a bright lower caustic lobe.
-    vec3 interior = coat * (0.58 + 0.46 * facing + 1.55 * focus) + sky * (0.14 * focus);
-    vec3 mirror = sky * (0.08 + bright * 1.15 + arch * 3.0);
-    vec3 bead = mix(interior, mirror, fresnel) + sky * (0.30 * arch) +
-                sun * (mix(0.85, 1.25, sharp) * highlight + 0.045 * bright * fromSun);
-    // Subtle thin meniscus darkening only right at the flat contact perimeter, never across the dome top.
-    float baseMeniscus = smoothstep(0.76, 0.99, win.baseRadius) *
-                         (1.0 - smoothstep(0.0, 0.38, win.domeZ)) * (0.24 * sharp);
-    bead *= (1.0 - baseMeniscus);
+    vec3 bead = awShadeRefractiveBead(coat, curved, view, up, light, sun, sky, 0.25, sharp);
+
+    // Crisp narrow TIR/contact rim right at the base silhouette so every bead pops in 3D.
+    float rimLine = smoothstep(0.74, 0.98, win.baseRadius) *
+                    (1.0 - smoothstep(0.0, 0.45, win.domeZ)) * mix(0.25, 0.52, sharp);
+    bead *= (1.0 - rimLine);
     return mix(groundedCoat, bead, win.mask * surfWeight);
 }
 

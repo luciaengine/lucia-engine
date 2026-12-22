@@ -324,3 +324,23 @@ TEST(GrassSurfaceRainChartSourceTest, GrassSurfaceProvidesBladeAttachedRainChart
     EXPECT_EQ(fnBody.find("dFdx("), std::string::npos);
     EXPECT_EQ(fnBody.find("dFdy("), std::string::npos);
 }
+
+TEST(GrassDropBeadSourceTest, DropShadersReuseBladeMathAndRefractiveBeadOptics)
+{
+    const auto readFile = [](const std::filesystem::path& path) {
+        std::ifstream in(path);
+        EXPECT_TRUE(in.is_open()) << "missing shader source at " << path;
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+    const std::filesystem::path shaderDir(TERRAIN_GRASS_SHADER_SOURCE_DIR);
+    const std::string vertSrc = readFile(shaderDir / "terrain_grass_drop_vertex_modifier.glsl");
+    const std::string surfSrc = readFile(shaderDir / "terrain_grass_drop_surface.glsl");
+
+    EXPECT_NE(vertSrc.find("GrassBuildBladeVertex("), std::string::npos);
+    EXPECT_NE(vertSrc.find("GrassDraw.RainWetness"), std::string::npos);
+    EXPECT_NE(surfSrc.find("#define GE_SURFACE_HAS_CUSTOM_WATER"), std::string::npos);
+    EXPECT_NE(surfSrc.find("awShadeRefractiveBead("), std::string::npos);
+    EXPECT_NE(surfSrc.find("GE_SurfaceRainExposure("), std::string::npos);
+}

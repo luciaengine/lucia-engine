@@ -10,6 +10,7 @@
 // colour per blade, which the surface blends the blade's base into (#4206), resolved by the
 // placement compute and read from the blade instance. The compat profile resolves that colour per
 // fragment in the surface and carries the wind gate alone.
+#if !defined(GE_GRASS_VERTEX_HELPERS_ONLY)
 #if defined(GE_COMPAT_PROFILE)
 layout(location = 3) flat out float vGrassWindStrength;
 #else
@@ -22,6 +23,7 @@ layout(location = 3) flat out vec4 vGrassBlade; // x = wind gate, yzw = root gro
 layout(location = 4) flat out vec3 vGrassFoot;
 
 layout(location = 0) in vec2 aBlade; // x = side -1..1, y = height fraction 0..1
+#endif // !GE_GRASS_VERTEX_HELPERS_ONLY
 
 struct TerrainParamsEntry
 {
@@ -141,10 +143,10 @@ layout(std430, set = 2, binding = 3) readonly buffer TerrainGrassInstances
 // at the field boundary. Carries an INSTANCE name, so reflection reports it as `GrassDraw`.
 layout(std140, set = 2, binding = 7) uniform GrassDrawParamsBuffer
 {
-    float RangeFitScale; // plan.Params.FarRadius / summary.MaxRange; 1 = the fit changed nothing
-    float _Pad0;
-    float _Pad1;
-    float _Pad2;
+    float RangeFitScale;        // plan.Params.FarRadius / summary.MaxRange; 1 = the fit changed nothing
+    float RainWetness;          // effective surface wetness [0..1]
+    float DropScale;            // water drop size * surface drop size
+    float AnimationTimeSeconds; // deformation clock for subtle drop drip wobble
 } GrassDraw;
 
 // Full profile only: this stage's taps go through GE_BTEX, and the compat half of that header
@@ -399,6 +401,7 @@ vec3 tangentPlaneDir(vec3 dir, vec3 normalWS)
     return normalize(cross(abs(normalWS.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), normalWS));
 }
 
+#if !defined(GE_GRASS_VERTEX_HELPERS_ONLY)
 void ModifyVertex(inout VertexOutput v, InstanceData inst)
 {
     uint instanceIdx = uint(gl_InstanceIndex);
@@ -574,3 +577,4 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
                      GrassPackTerrainNormal(terrainNormal),
                      GrassPackTerrainAndClump(terrainIdx, GrassClumpCodeFromFlags(blade.Flags)));
 }
+#endif // !GE_GRASS_VERTEX_HELPERS_ONLY

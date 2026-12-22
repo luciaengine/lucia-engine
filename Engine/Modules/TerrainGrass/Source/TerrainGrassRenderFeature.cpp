@@ -79,11 +79,20 @@ static const GUID kTerrainGrassMaterialGuid = GUID::Derive(GUID{}, "terrain_gras
 static const GUID kTerrainGrassOpaqueMaterialGuid = GUID::Derive(GUID{}, "terrain_grass/opaque_material");
 static const GUID kTerrainGrassDitherMaterialGuid = GUID::Derive(GUID{}, "terrain_grass/dither_material");
 static const GUID kTerrainGrassA2CMaterialGuid = GUID::Derive(GUID{}, "terrain_grass/a2c_material");
+static const GUID kTerrainGrassDropMaterialGuid = GUID::Derive(GUID{}, "terrain_grass/drop_beads_material");
 
 struct BladeVertex
 {
     float Side = 0.0f;
     float T = 0.0f;
+};
+
+struct DropVertex
+{
+    float X = 0.0f;
+    float Y = 0.0f;
+    float Z = 0.0f;
+    float Slot = 0.0f;
 };
 
 // The blade draws' layout as VertexAttributeFlags: none of the mesh streams. The blade vertex (BladeVertex)
@@ -364,6 +373,57 @@ public:
         return true;
     }
 
+    bool EnsureDropMaterial()
+    {
+        if (m_DropMaterial)
+            return true;
+
+        auto& registry = m_RenderServices.Materials().Registry();
+        m_DropMaterial = registry.Find(kTerrainGrassDropMaterialGuid);
+        if (m_DropMaterial)
+            return true;
+
+        MaterialDocument doc{};
+        doc.materialName = "Terrain/GrassDropBeads";
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = "TerrainGrass/terrain_grass_drop_surface.glsl";
+        doc.vertexModifier = "TerrainGrass/terrain_grass_drop_vertex_modifier.glsl";
+        doc.alphaMode = MaterialAlphaMode::Opaque;
+        doc.doubleSided = false;
+        doc.properties["roughness"] = 0.05f;
+
+        m_DropMaterial = m_RenderServices.Materials().RegisterMaterialFromDocument(
+            kTerrainGrassDropMaterialGuid, doc,
+            Rendering::MaterialKeyword::Instanced | Rendering::MaterialKeyword::IBL |
+                Rendering::MaterialKeyword::ProceduralVertexOutput,
+            Engine::Renderer::MaterialSystem::BaseCompileMode::Async);
+        if (!m_DropMaterial)
+        {
+            Logger::Log::Error("TerrainGrass: failed to register material 'Terrain/GrassDropBeads'");
+            return false;
+        }
+        Logger::Log::Info("TerrainGrass: material 'Terrain/GrassDropBeads' registered; its pipeline builds on a worker");
+        return true;
+    }
+
+    Rendering::GraphicsPipelineId ResolveDropColorPipeline(Engine::Renderer::Material& material,
+                                                           Rendering::IDevice& device)
+    {
+        if (!m_DropPipelineId.IsValid() || m_DropPipelineMaterialVersion != material.GetVersion())
+        {
+            const auto* base = device.LookupGraphicsPipeline(material.GetGraphicsPipelineId());
+            if (!base)
+                return {};
+
+            Rendering::GraphicsPipelineDesc gd = *base;
+            gd.VertexBindings = {{0, sizeof(DropVertex), 0}};
+            gd.VertexAttributes = {{0, 0, Rendering::Format::R32G32B32A32_FLOAT, 0}};
+            m_DropPipelineId = device.InternGraphicsPipeline(std::move(gd));
+            m_DropPipelineMaterialVersion = material.GetVersion();
+        }
+        return m_DropPipelineId;
+    }
+
     // The pinned pipeline of a mode's camera-prepass head. The blade's vertex modifier fetches the instance it
     // places from set 2, so the head is vertex-modified: the material's published depth variant (its fragment
     // stage as `head` asks) re-interned with the colour pipeline's own vertex input, as the colour pipeline is
@@ -483,6 +543,13 @@ public:
         if (!pipelineId.IsValid())
             return;
         (void)WarmBladePipeline(*material, pipelineId, viewId, worldColorFormats);
+
+        if (!m_RenderServices.GetProfile().IsCompat() && EnsureDropMaterial() && m_DropMaterial)
+        {
+            const Rendering::GraphicsPipelineId dropPipelineId = ResolveDropColorPipeline(*m_DropMaterial, *device);
+            if (dropPipelineId.IsValid())
+                (void)WarmBladePipeline(*m_DropMaterial, dropPipelineId, viewId, worldColorFormats);
+        }
     }
 
     void EmitForwardCommands(Engine::Renderer::ForwardEmitContext& ctx)
@@ -761,6 +828,64 @@ public:
             scratch.DrawsPrepassHeads |= drawsHeads;
         }
 
+        // Instanced 3D sphere and hanging edge/tip teardrop beads attached to nearby grass blades.
+        if (!compatProfile && plan.Capacity > 0 &&
+            m_Feature.GetLastRainWetness(ctx.ViewId, ctx.FrameIndex) > 0.01f &&
+            m_Feature.GetDropVB().IsValid() && m_Feature.GetDropIB().IsValid() &&
+            m_Feature.GetDropIndexCount() > 0u)
+        {
+            if (EnsureDropMaterial() && m_DropMaterial)
+            {
+                const Rendering::GraphicsPipelineId dropPipelineId =
+                    ResolveDropColorPipeline(*m_DropMaterial, *device);
+                const bool dropWarm = !dropPipelineId.IsValid()
+                                          ? false
+                                          : (worldFormats.ColorCount == 0 ||
+                                             WarmBladePipeline(*m_DropMaterial, dropPipelineId, ctx.ViewId, worldFormats));
+                if (dropWarm)
+                {
+                    scratch.DropBuffers = scratch.Shared;
+                    scratch.DropBuffers.push_back({HashStringId("TerrainGrassInstances"), instances, 0u,
+                        static_cast<uint64>(plan.Capacity) * sizeof(GrassBladeInstanceGPU)});
+                    scratch.DropBuffers.push_back({HashStringId("TerrainGrassBladeWind"), bladeWind, 0u,
+                        static_cast<uint64>(plan.Capacity) * sizeof(GrassBladeWindGPU)});
+
+                    Engine::Renderer::DrawBindings dropBindings{};
+                    dropBindings.Buffers = scratch.DropBuffers;
+                    dropBindings.Textures = scratch.Textures;
+
+                    Engine::Renderer::DrawCommand dropCmd{};
+                    dropCmd.Producer = m_DrawProducer;
+                    dropCmd.InternedPipeline = dropPipelineId;
+                    dropCmd.Material = m_DropMaterial;
+                    dropCmd.VertexFlags = kBladeColourVertexFlags;
+                    dropCmd.PassKeywords = passKeywords;
+                    dropCmd.Geometry.AltGeom = {
+                        m_Feature.GetDropVB(),
+                        m_Feature.GetDropIB(),
+                        Rendering::IndexType::Uint32
+                    };
+                    dropCmd.IndexCount = m_Feature.GetDropIndexCount();
+                    dropCmd.InstanceCount = 0;
+                    dropCmd.FirstIndex = 0;
+                    dropCmd.FirstInstance = 0;
+                    dropCmd.VertexOffset = 0;
+                    dropCmd.UseIndirect = true;
+                    dropCmd.IndirectCommandBuffer = argsBuffer;
+                    dropCmd.IndirectCountIsConstant = true;
+                    dropCmd.IndirectCountBuffer = countBuffer;
+                    dropCmd.IndirectMaxDrawCount = 1;
+                    dropCmd.IndirectStride = sizeof(GrassIndirectDrawGPU);
+                    dropCmd.IndirectCommandOffset = TerrainGrassRenderFeature::kDropIndirectCommandOffset;
+                    dropCmd.IndirectCountOffset = 0;
+                    dropCmd.Bindings = dropBindings;
+
+                    m_RenderServices.EmitForwardCommand(
+                        ctx.ViewId, dropCmd, Engine::Renderer::ForwardDrawDepth::ColourPass, nullptr);
+                }
+            }
+        }
+
         {
             static bool logged = false;
             if (kDbg && once(logged))
@@ -776,6 +901,7 @@ private:
     {
         std::vector<Engine::Renderer::DrawBindings::BufferEntry> Shared;
         std::vector<Engine::Renderer::DrawBindings::BufferEntry> LodBuffers[kGrassLodCount];
+        std::vector<Engine::Renderer::DrawBindings::BufferEntry> DropBuffers;
         std::vector<Engine::Renderer::DrawBindings::TextureEntry> Textures;
         // This frame's draws carry their prepass heads (DrawsPrepassHeads).
         bool DrawsPrepassHeads = false;
@@ -791,6 +917,9 @@ private:
     Engine::Renderer::Material* m_Materials[kGrassDrawModeCount] = {};
     Rendering::GraphicsPipelineId m_PipelineIds[kGrassDrawModeCount] = {};
     uint32 m_PipelineMaterialVersions[kGrassDrawModeCount] = {};
+    Engine::Renderer::Material* m_DropMaterial = nullptr;
+    Rendering::GraphicsPipelineId m_DropPipelineId{};
+    uint32 m_DropPipelineMaterialVersion = 0;
     // Each mode's prepass head pipeline, with the depth variant and the colour pipeline it was derived from: a
     // republished variant or a re-interned colour pipeline has a new id, which re-derives the head.
     struct PinnedPrepassHead
@@ -837,6 +966,7 @@ bool TerrainGrassRenderFeature::Initialize(Rendering::IDevice* device)
 
     m_Device = device;
     CreateBladeMesh(5u);
+    CreateDropBeadMesh();
 
     // Written at creation, not merely allocated: a slot no placement has ensured yet reads as "no row
     // draws from pages" rather than as uninitialized upload memory.
@@ -932,6 +1062,14 @@ Rendering::BufferHandle TerrainGrassRenderFeature::GetIndirectArgsBuffer(Renderi
     if (!scratch)
         return {};
     return scratch->Frames[frameIndex].IndirectArgs;
+}
+
+float32 TerrainGrassRenderFeature::GetLastRainWetness(Rendering::ViewId viewId, uint32 frameIndex) const
+{
+    const auto* scratch = m_PlacementScratch.Find(viewId);
+    if (!scratch)
+        return 0.0f;
+    return scratch->Frames[frameIndex].LastRainWetness;
 }
 
 Rendering::BufferHandle TerrainGrassRenderFeature::GetIndirectCountBuffer(Rendering::ViewId viewId,
@@ -1238,7 +1376,7 @@ TerrainGrassRenderFeature::PlacementBuffers* TerrainGrassRenderFeature::EnsurePl
     }
 
     Rendering::BufferDesc argsDesc{};
-    argsDesc.size = sizeof(GrassIndirectBlockGPU);
+    argsDesc.size = sizeof(GrassIndirectBlockGPU) + sizeof(GrassIndirectDrawGPU);
     argsDesc.usage = static_cast<uint32>(Rendering::BufferUsage::Storage)
         | static_cast<uint32>(Rendering::BufferUsage::Indirect)
         | static_cast<uint32>(Rendering::BufferUsage::TransferDst)
@@ -1292,8 +1430,9 @@ TerrainGrassRenderFeature::PlacementBuffers* TerrainGrassRenderFeature::EnsurePl
         !buffers.IndirectCount.IsValid() || !buffers.PlaceParamsUBO.IsValid() ||
         !buffers.DrawParamsUBO.IsValid() || !buffers.WindParamsUBO.IsValid() || !buffers.CellPlan.IsValid())
     {
-        for (auto handle : {buffers.Instances, buffers.BladeWind, buffers.IndirectArgs, buffers.IndirectCount,
-                            buffers.PlaceParamsUBO, buffers.DrawParamsUBO, buffers.WindParamsUBO, buffers.CellPlan})
+        for (auto handle : {buffers.Instances, buffers.BladeWind, buffers.IndirectArgs,
+                            buffers.IndirectCount, buffers.PlaceParamsUBO, buffers.DrawParamsUBO,
+                            buffers.WindParamsUBO, buffers.CellPlan})
         {
             if (handle.IsValid())
                 m_Device->DestroyBuffer(handle);
@@ -1343,6 +1482,17 @@ void TerrainGrassRenderFeature::EnsureIndirectConstants(Rendering::CommandList& 
     cmd.FillBuffer(buffers.IndirectArgs, offsetof(GrassIndirectBlockGPU, WindGroupCountX), sizeof(uint32), 0u);
     cmd.FillBuffer(buffers.IndirectArgs, offsetof(GrassIndirectBlockGPU, WindGroupCountY), sizeof(uint32), 1u);
     cmd.FillBuffer(buffers.IndirectArgs, offsetof(GrassIndirectBlockGPU, WindGroupCountZ), sizeof(uint32), 1u);
+    // Trailing indirect record for instanced 3D grass droplets; InstanceCount is copied from LOD 0 after plan.
+    cmd.FillBuffer(buffers.IndirectArgs, kDropIndirectCommandOffset + offsetof(GrassIndirectDrawGPU, IndexCount),
+                   sizeof(uint32), m_DropIndexCount);
+    cmd.FillBuffer(buffers.IndirectArgs, kDropIndirectCommandOffset + offsetof(GrassIndirectDrawGPU, InstanceCount),
+                   sizeof(uint32), 0u);
+    cmd.FillBuffer(buffers.IndirectArgs, kDropIndirectCommandOffset + offsetof(GrassIndirectDrawGPU, FirstIndex),
+                   sizeof(uint32), 0u);
+    cmd.FillBuffer(buffers.IndirectArgs, kDropIndirectCommandOffset + offsetof(GrassIndirectDrawGPU, VertexOffset),
+                   sizeof(uint32), 0u);
+    cmd.FillBuffer(buffers.IndirectArgs, kDropIndirectCommandOffset + offsetof(GrassIndirectDrawGPU, FirstInstance),
+                   sizeof(uint32), 0u);
     // Each LOD's draw reads its command count from here, and a record is exactly one command.
     cmd.FillBuffer(buffers.IndirectCount, 0, sizeof(uint32), 1u);
 
@@ -1653,7 +1803,8 @@ void TerrainGrassRenderFeature::DispatchBladeWindForView(Rendering::RenderGraph:
                                                          Engine::Renderer::RenderServices& rs,
                                                          TerrainECS::TerrainRenderFeature& terrainFeature,
                                                          Rendering::ViewId viewId, uint32 frameIndex,
-                                                         float32 timeSeconds, float32 rainIntensity)
+                                                         float32 timeSeconds, float32 rainIntensity,
+                                                         float32 rainWetness, float32 dropScale)
 {
     Rendering::CommandList* cmd = ctx.Cmd;
     Rendering::IDevice* device = ctx.GetDevice();
@@ -1687,6 +1838,16 @@ void TerrainGrassRenderFeature::DispatchBladeWindForView(Rendering::RenderGraph:
     params.TimeSeconds = timeSeconds;
     params.RainIntensity = Math::Clamp01(rainIntensity);
     m_Device->UpdateBuffer(buffers->WindParamsUBO, 0, sizeof(params), &params);
+
+    buffers->LastRainWetness = Math::Clamp01(rainWetness);
+    buffers->LastDropScale = std::max(dropScale, 0.25f);
+    buffers->LastAnimationTimeSeconds = timeSeconds;
+    GrassDrawParamsGPU drawParams{};
+    drawParams.RangeFitScale = buffers->LastRangeFitScale;
+    drawParams.RainWetness = buffers->LastRainWetness;
+    drawParams.DropScale = buffers->LastDropScale;
+    drawParams.AnimationTimeSeconds = buffers->LastAnimationTimeSeconds;
+    m_Device->UpdateBuffer(buffers->DrawParamsUBO, 0, sizeof(drawParams), &drawParams);
 
     Rendering::DescriptorSetDesc dsDesc{};
     dsDesc.layout = MakeGrassWindDescriptorSetLayout();
@@ -1849,8 +2010,12 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
 
     // The draw's copy of the same fit scale, written from the same plan in the same place, so the
     // two stages cannot be given different ideas of where the field ends.
+    buffers->LastRangeFitScale = place.CameraPos[3] > 0.0f ? place.CameraPos[3] : 1.0f;
     GrassDrawParamsGPU draw{};
-    draw.RangeFitScale = place.CameraPos[3] > 0.0f ? place.CameraPos[3] : 1.0f;
+    draw.RangeFitScale = buffers->LastRangeFitScale;
+    draw.RainWetness = buffers->LastRainWetness;
+    draw.DropScale = buffers->LastDropScale;
+    draw.AnimationTimeSeconds = buffers->LastAnimationTimeSeconds;
     m_Device->UpdateBuffer(buffers->DrawParamsUBO, 0, sizeof(draw), &draw);
 
     const bool compat = rs.GetProfile().IsCompat();
@@ -1966,11 +2131,13 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
     cmd->Barrier(Rendering::ResourceBarrier::CreateMemoryBarrier(
         static_cast<uint64>(Rendering::PipelineStageMask::ComputeShader),
         static_cast<uint64>(Rendering::PipelineStageMask::ComputeShader)
-            | static_cast<uint64>(Rendering::PipelineStageMask::DrawIndirect),
+            | static_cast<uint64>(Rendering::PipelineStageMask::DrawIndirect)
+            | static_cast<uint64>(Rendering::PipelineStageMask::Transfer),
         static_cast<uint64>(Rendering::ResourceAccessMask::ShaderWrite),
         static_cast<uint64>(Rendering::ResourceAccessMask::ShaderRead)
             | static_cast<uint64>(Rendering::ResourceAccessMask::ShaderWrite)
-            | static_cast<uint64>(Rendering::ResourceAccessMask::IndirectCommandRead)));
+            | static_cast<uint64>(Rendering::ResourceAccessMask::IndirectCommandRead)
+            | static_cast<uint64>(Rendering::ResourceAccessMask::TransferRead)));
     cmd->SetPipeline(m_ComputePipeline);
     cmd->BindDescriptorSet(0, ds, m_ComputePipeline);
     if (bindlessSet.IsValid())
@@ -1980,6 +2147,10 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
         cmd->Dispatch(plan.CellCount, 1, 1);
     else
         cmd->DispatchIndirect(buffers->IndirectArgs, offsetof(GrassIndirectBlockGPU, PlaceGroupCountX));
+    // Mirror LOD 0 InstanceCount into the trailing 3D grass droplet indirect command.
+    cmd->CopyBuffer(buffers->IndirectArgs, buffers->IndirectArgs, sizeof(uint32),
+                    offsetof(GrassIndirectDrawGPU, InstanceCount),
+                    kDropIndirectCommandOffset + offsetof(GrassIndirectDrawGPU, InstanceCount));
     cmd->Barrier(MakeGrassPlaceReadyBarrier());
     buffers->OccludedPlacementRecorded = place.UseOcclusion != 0u;
 }
@@ -2100,10 +2271,11 @@ void TerrainGrassRenderFeature::CreateBladeMesh(uint32 bladeSegments)
         Components::kMinTerrainGrassBladeSegments,
         Components::kMaxTerrainGrassBladeSegments);
 
-    if (m_BladeVB.IsValid())
-        m_Device->DestroyBuffer(m_BladeVB);
-    if (m_BladeIB.IsValid())
-        m_Device->DestroyBuffer(m_BladeIB);
+    for (auto handle : {m_BladeVB, m_BladeIB})
+    {
+        if (handle.IsValid())
+            m_Device->DestroyBuffer(handle);
+    }
     m_BladeVB = {};
     m_BladeIB = {};
     m_BladeLods = {};
@@ -2157,6 +2329,78 @@ void TerrainGrassRenderFeature::CreateBladeMesh(uint32 bladeSegments)
     m_BladeIB = Rendering::CreateIndexBuffer(m_Device, indices.data(),
         indices.size() * sizeof(uint32), "TerrainGrass_BladeIB");
     m_BladeSegments = bladeSegments;
+}
+
+void TerrainGrassRenderFeature::CreateDropBeadMesh()
+{
+    if (!m_Device)
+        return;
+
+    for (auto handle : {m_DropVB, m_DropIB})
+    {
+        if (handle.IsValid())
+            m_Device->DestroyBuffer(handle);
+    }
+    m_DropVB = {};
+    m_DropIB = {};
+    m_DropIndexCount = 0;
+
+    constexpr uint32 kSegX = 10u;
+    constexpr uint32 kSegY = 6u;
+    constexpr uint32 kSlots = 2u;
+    constexpr float kPi = 3.14159265358979323846f;
+    constexpr float kTwoPi = 6.28318530717958647692f;
+
+    std::vector<DropVertex> vertices;
+    std::vector<uint32> indices;
+    vertices.reserve(kSlots * (kSegX + 1u) * (kSegY + 1u));
+    indices.reserve(kSlots * kSegX * kSegY * 6u);
+
+    for (uint32 slot = 0; slot < kSlots; ++slot)
+    {
+        const uint32 baseVertex = static_cast<uint32>(vertices.size());
+        const float slotF = static_cast<float>(slot);
+        for (uint32 iy = 0; iy <= kSegY; ++iy)
+        {
+            const float v = static_cast<float>(iy) / static_cast<float>(kSegY);
+            const float phi = v * kPi;
+            const float sinPhi = std::sin(phi);
+            const float cosPhi = std::cos(phi);
+            for (uint32 ix = 0; ix <= kSegX; ++ix)
+            {
+                const float u = static_cast<float>(ix) / static_cast<float>(kSegX);
+                const float theta = u * kTwoPi;
+                const float x = sinPhi * std::cos(theta);
+                const float y = cosPhi;
+                const float z = sinPhi * std::sin(theta);
+                vertices.push_back(DropVertex{x, y, z, slotF});
+            }
+        }
+        const uint32 stride = kSegX + 1u;
+        for (uint32 iy = 0; iy < kSegY; ++iy)
+        {
+            for (uint32 ix = 0; ix < kSegX; ++ix)
+            {
+                const uint32 i00 = baseVertex + iy * stride + ix;
+                const uint32 i01 = i00 + 1u;
+                const uint32 i10 = i00 + stride;
+                const uint32 i11 = i10 + 1u;
+                // Right-handed outward CCW winding (d/dtheta x d/dphi points outward).
+                indices.push_back(i00);
+                indices.push_back(i01);
+                indices.push_back(i10);
+                indices.push_back(i01);
+                indices.push_back(i11);
+                indices.push_back(i10);
+            }
+        }
+    }
+
+    m_DropVB = Rendering::CreateVertexBuffer(m_Device, vertices.data(),
+        vertices.size() * sizeof(DropVertex), "TerrainGrass_DropVB");
+    m_DropIB = Rendering::CreateIndexBuffer(m_Device, indices.data(),
+        indices.size() * sizeof(uint32), "TerrainGrass_DropIB");
+    m_DropIndexCount = static_cast<uint32>(indices.size());
 }
 
 void TerrainGrassRenderFeature::DeferBufferDestroy(Rendering::BufferHandle buf)
@@ -2276,13 +2520,17 @@ void TerrainGrassRenderFeature::DestroyGpuResources()
     }
     m_DeferredDestroys.clear();
 
-    if (m_BladeVB.IsValid())
-        m_Device->DestroyBuffer(m_BladeVB);
-    if (m_BladeIB.IsValid())
-        m_Device->DestroyBuffer(m_BladeIB);
+    for (auto handle : {m_BladeVB, m_BladeIB, m_DropVB, m_DropIB})
+    {
+        if (handle.IsValid())
+            m_Device->DestroyBuffer(handle);
+    }
 
     m_BladeVB = {};
     m_BladeIB = {};
+    m_DropVB = {};
+    m_DropIB = {};
+    m_DropIndexCount = 0;
     m_BladeLods = {};
 
     for (auto& ubo : m_SurfaceParamsUBO)

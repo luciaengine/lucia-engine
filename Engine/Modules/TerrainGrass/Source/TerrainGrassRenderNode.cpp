@@ -228,14 +228,22 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     const float32 windTimeSeconds =
         rs.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
     float32 rainIntensity = 0.0f;
+    float32 rainWetness = 0.0f;
+    float32 dropScale = 1.0f;
     const Engine::Renderer::PostProcessSettings& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+    if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
+    {
+        rainIntensity = Math::Clamp01(ww->Climate.x);
+        rainWetness = Math::Clamp01(ww->Climate.y);
+        dropScale = std::max(ww->Count[1], 0.25f);
+    }
     if (pp.RainSettingsActive != 0)
     {
         rainIntensity = Math::Clamp01(pp.RainIntensity);
-    }
-    else if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
-    {
-        rainIntensity = Math::Clamp01(ww->Climate.x);
+        rainWetness = std::max(rainWetness, rainIntensity);
+        const float32 waterDrop = std::clamp(pp.WaterDropSize, 0.25f, 2.0f);
+        const float32 surfaceDrop = (pp.SurfaceDropSize > 0.001f) ? std::clamp(pp.SurfaceDropSize, 0.25f, 6.0f) : 1.0f;
+        dropScale = std::max(waterDrop * surfaceDrop, 0.25f);
     }
     const RenderGraph::RGPass windPass = d.Frame.AddPass(
         d.PassName("Wind").c_str(), phase,
@@ -247,10 +255,10 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
             p.Write(bladeWindRG, RenderGraph::RGBufferWrite::Storage);
         },
         [grassPtr = &grass, rsPtr = &rs, terrainFeature, viewId, frameIndex,
-         windTimeSeconds, rainIntensity](RenderGraph::RGContext& ctx)
+         windTimeSeconds, rainIntensity, rainWetness, dropScale](RenderGraph::RGContext& ctx)
         {
             grassPtr->DispatchBladeWindForView(ctx, *rsPtr, *terrainFeature, viewId, frameIndex,
-                                               windTimeSeconds, rainIntensity);
+                                               windTimeSeconds, rainIntensity, rainWetness, dropScale);
         });
     if (uploadPass != RenderGraph::kInvalidId)
         d.Frame.AddOrderingEdge(RenderGraph::RGPass{uploadPass}, windPass);

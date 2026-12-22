@@ -81,14 +81,15 @@ void main()
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
     float rClamped = min(d, 0.99);
     float nz = sqrt(max(1.0 - rClamped * rClamped, 0.08));
-    vec2 lensN = q / max(nz, 0.25);
 
     vec3 camRight = normalize(vec3(ViewParams.ge_viewRel[0][0], ViewParams.ge_viewRel[1][0], ViewParams.ge_viewRel[2][0]));
     vec3 camUp = normalize(vec3(ViewParams.ge_viewRel[0][1], ViewParams.ge_viewRel[1][1], ViewParams.ge_viewRel[2][1]));
     vec3 beadN = normalize(toEye * nz + camRight * q.x * 0.85 + camUp * q.y * 0.85);
 
-    // Subtle background refraction through the curved droplet.
-    vec2 refrUv = clamp(uv - lensN * 4.5 / screen, vec2(0.0), vec2(1.0));
+    // Exact 2-interface spherical Snell refraction projected into camera XY for the live scene backdrop.
+    vec3 through = awSphereRefract(toEye, beadN);
+    vec2 refrOffset = vec2(dot(through, camRight), -dot(through, camUp));
+    vec2 refrUv = clamp(uv + refrOffset * (radius * 0.65) / screen, vec2(0.0), vec2(1.0));
     vec3 bg = textureLod(uSceneColor, uv, 0.0).rgb;
     vec3 refracted = textureLod(uSceneColor, refrUv, 0.0).rgb;
 
@@ -100,10 +101,10 @@ void main()
                       : vec3(0.0, 1.0, 0.0);
     vec3 sunRad = max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w * 0.35;
 
-    // Shared AllWeatherJS bead lighting (Fresnel mirror + transmitted inverted sky lobe + sun glint).
+    // Shared AllWeatherJS 2-interface spherical Snell bead lighting (freeShare = 1.0 in air).
     float preExp = max(GE_PreExposure(), 1e-6);
-    vec3 beadRadiance = awBeadLight(max(bg / preExp, vec3(0.0)), beadN, toEye, vec3(0.0, 1.0, 0.0),
-                                    sunDir, sunRad, skyRad) * preExp;
+    vec3 beadRadiance = awShadeRefractiveBead(max(refracted / preExp, vec3(0.0)), beadN, toEye,
+                                              vec3(0.0, 1.0, 0.0), sunDir, sunRad, skyRad, 1.0, 0.75) * preExp;
     vec3 radiance = max(refracted - bg, vec3(0.0)) * 0.7 + beadRadiance * 0.55;
     oColor = vec4(max(radiance, vec3(0.0)) * alpha, 0.0);
 }
