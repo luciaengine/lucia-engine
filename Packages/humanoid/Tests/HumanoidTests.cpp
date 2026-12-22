@@ -2862,4 +2862,27 @@ TEST(Humanoid, FittedTrouserLegFollowsAnimatedSkinWhileWindStillMovesFabric)
     EXPECT_GT(movement,.0001f);
 }
 
+TEST(Humanoid, RebuildPanelsKeepsAnimationSamplerAccessorsInBounds)
+{
+    StarterSettings walkSettings;
+    walkSettings.Action = Motion::Walk;
+    auto doc = MakeStarterRig(walkSettings);
+    ASSERT_TRUE(doc.Model.contains("animations"));
+    ASSERT_FALSE(doc.Model["animations"].empty());
+
+    StarterSettings idleSettings = walkSettings;
+    idleSettings.Action = Motion::Idle;
+    RebuildPanels(doc, idleSettings);
+
+    const size_t accessorCount = doc.Model["accessors"].size();
+    for (const auto& anim : doc.Model["animations"])
+    {
+        for (const auto& sampler : anim["samplers"])
+        {
+            EXPECT_LT(sampler["input"].get<size_t>(), accessorCount);
+            EXPECT_LT(sampler["output"].get<size_t>(), accessorCount);
+        }
+    }
+}
+
 }

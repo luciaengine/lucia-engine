@@ -335,7 +335,9 @@ void BoneSpringSolver::Solve(
     PoseUtilities::ComputeWorldSpace(pose, parentIndices, m_ScratchAnimWorld);
     ResolveColliders(m_ScratchAnimWorld);
 
-    if (deltaTime <= kMinEpsilon)
+    if (m_ScratchWorldScales.size() < boneCount)
+        m_ScratchWorldScales.resize(boneCount, Mathematics::Vector3(1.0f, 1.0f, 1.0f));
+    if (!std::isfinite(deltaTime) || deltaTime <= kMinEpsilon)
     {
         for (uint32_t si = 0u; si < static_cast<uint32_t>(m_Configs.size()); ++si)
         {
@@ -373,17 +375,21 @@ void BoneSpringSolver::Solve(
             const int32_t parentIdx = parentIndices[boneIdx];
             Mathematics::Vector3 bonePos = (boneIdx < pose.Positions.size()) ? pose.Positions[boneIdx] : Mathematics::Vector3(0.0f, 0.0f, 0.0f);
             const Mathematics::Quaternion localRot = (boneIdx < pose.Rotations.size()) ? pose.Rotations[boneIdx] : Mathematics::Quaternion::Identity();
+            const Mathematics::Vector3 localScale = (boneIdx < pose.Scales.size()) ? pose.Scales[boneIdx] : Mathematics::Vector3(1.0f, 1.0f, 1.0f);
             Mathematics::Quaternion animWorldRot = localRot;
+            Mathematics::Vector3 worldScale = localScale;
 
             if (parentIdx >= 0 && static_cast<uint32_t>(parentIdx) < boneCount)
             {
                 const uint32_t p = static_cast<uint32_t>(parentIdx);
                 const Mathematics::Vector3 localPos = (boneIdx < pose.Positions.size()) ? pose.Positions[boneIdx] : Mathematics::Vector3(0.0f, 0.0f, 0.0f);
-                const Mathematics::Vector3 localScale = (boneIdx < pose.Scales.size()) ? pose.Scales[boneIdx] : Mathematics::Vector3(1.0f, 1.0f, 1.0f);
-                bonePos = m_ScratchSolvedWorld.Positions[p] + m_ScratchSolvedWorld.Rotations[p].Rotate(ComponentMultiply(localPos, localScale));
+                const Mathematics::Vector3& parentScale = m_ScratchWorldScales[p];
+                bonePos = m_ScratchSolvedWorld.Positions[p] + m_ScratchSolvedWorld.Rotations[p].Rotate(ComponentMultiply(localPos, parentScale));
                 animWorldRot = (m_ScratchSolvedWorld.Rotations[p] * localRot).Normalized();
+                worldScale = ComponentMultiply(parentScale, localScale);
             }
 
+            m_ScratchWorldScales[boneIdx] = worldScale;
             m_ScratchSolvedWorld.Positions[boneIdx] = bonePos;
             const int32_t springIdx = m_BoneToSpring[boneIdx];
             if (springIdx >= 0)
@@ -406,7 +412,7 @@ void BoneSpringSolver::Solve(
     for (uint32_t si = 0u; si < static_cast<uint32_t>(m_Configs.size()); ++si)
     {
         const uint32_t boneIdx = m_Configs[si].BoneIndex;
-        if (boneIdx >= boneCount)
+        if (boneIdx >= boneCount || m_BoneToSpring[boneIdx] != static_cast<int32_t>(si))
             continue;
 
         const int32_t parentIdx = parentIndices[boneIdx];

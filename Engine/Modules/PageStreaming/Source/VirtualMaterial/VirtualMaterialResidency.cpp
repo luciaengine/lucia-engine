@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <tuple>
 
 namespace GameEngine::PageStreaming
@@ -561,10 +562,24 @@ bool VirtualMaterialResidencyManager::AdmitBundle(const VirtualMaterialBundleHea
 
     m_TotalTailBytes = nextTailTotal;
     m_TotalConventionalBytes = nextConvTotal;
-    m_PageTables.ConfigureBundle(header);
     m_Plan = candidate;
     if (poolResized)
+    {
+        m_PendingDemand.Clear();
+        m_LiveMappings.Clear();
+        for (auto& [id, bState] : m_Bundles)
+        {
+            (void)id;
+            bState.TailResident = false;
+            bState.TailLayer = kNoPage;
+            m_PageTables.ConfigureBundle(bState.Header);
+        }
         m_SlotPool.Initialize(m_Plan.PhysicalLayers, m_Budget.FramesInFlight);
+    }
+    else
+    {
+        m_PageTables.ConfigureBundle(header);
+    }
     return true;
 }
 
@@ -794,14 +809,30 @@ std::vector<VirtualMaterialLoadRequest> VirtualMaterialResidencyManager::BeginFr
     for (const auto& [k, d] : m_PendingDemand)
         candidates.push_back(RankedDemand{k, d});
 
-    std::sort(candidates.begin(), candidates.end(), [](const RankedDemand& a, const RankedDemand& b) {
+    auto coverageBucket = [](float32 v) -> int64 {
+        if (!std::isfinite(v))
+            return v > 0.0f ? std::numeric_limits<int64>::max() : std::numeric_limits<int64>::min();
+        const double scaled = std::floor(static_cast<double>(v) * 1.0e5);
+        if (scaled >= static_cast<double>(std::numeric_limits<int64>::max()))
+            return std::numeric_limits<int64>::max();
+        if (scaled <= static_cast<double>(std::numeric_limits<int64>::min()))
+            return std::numeric_limits<int64>::min();
+        return static_cast<int64>(scaled);
+    };
+    std::sort(candidates.begin(), candidates.end(), [&](const RankedDemand& a, const RankedDemand& b) {
         if (a.Info.IsCoarseAncestor != b.Info.IsCoarseAncestor)
             return a.Info.IsCoarseAncestor > b.Info.IsCoarseAncestor;
         if (a.Key.MipLevel != b.Key.MipLevel)
             return a.Key.MipLevel > b.Key.MipLevel; // coarser first
-        if (std::fabs(a.Info.ProjectedCoverage - b.Info.ProjectedCoverage) > 1.0e-5f)
-            return a.Info.ProjectedCoverage > b.Info.ProjectedCoverage;
-        if (a.Info.DistanceSq != b.Info.DistanceSq)
+        const int64 covA = coverageBucket(a.Info.ProjectedCoverage);
+        const int64 covB = coverageBucket(b.Info.ProjectedCoverage);
+        if (covA != covB)
+            return covA > covB;
+        const bool nanA = std::isnan(a.Info.DistanceSq);
+        const bool nanB = std::isnan(b.Info.DistanceSq);
+        if (nanA != nanB)
+            return !nanA;
+        if (!nanA && a.Info.DistanceSq != b.Info.DistanceSq)
             return a.Info.DistanceSq < b.Info.DistanceSq;
         return a.Key < b.Key;
     });

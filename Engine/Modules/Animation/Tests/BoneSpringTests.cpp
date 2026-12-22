@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -382,4 +383,77 @@ TEST(BoneSpringTests, BoneSpringNodeRoundTripsThroughAnimationGraphSerializer)
     EXPECT_EQ(rtSpring->GetSolver().GetColliders()[0].Type, BoneSpringCollider::Shape::Sphere);
     EXPECT_EQ(rtSpring->GetSolver().GetColliders()[1].Type, BoneSpringCollider::Shape::Capsule);
     EXPECT_FLOAT_EQ(rtSpring->GetSolver().GetColliders()[1].Radius, 0.08f);
+}
+
+TEST(BoneSpringTests, NonFiniteDtChildScaleAndDuplicateBoneConfigAreSafe)
+{
+    AnimationPose restPose;
+    std::vector<int32_t> parents;
+    BuildVerticalChain(restPose, parents);
+    // Child bone's own scale must not shift its world position in parent space.
+    restPose.Scales[1] = Vector3(5.0f, 5.0f, 5.0f);
+
+    BoneSpringConfig cfg{};
+    cfg.BoneIndex = 1u;
+    cfg.TipOffset = Vector3(0.0f, -0.3f, 0.0f);
+    cfg.Stiffness = 30.0f;
+    cfg.Damping = 4.0f;
+    cfg.GravityScale = 1.0f;
+
+    BoneSpringEnvironment env{};
+    env.Gravity = Vector3(0.0f, -9.81f, 0.0f);
+
+    // 1. Non-finite dt must not poison tip state or rotations.
+    {
+        BoneSpringSolver solver;
+        solver.Configure({&cfg, 1u});
+        AnimationPose pose;
+        pose.CopyFrom(restPose);
+        solver.Solve(pose, parents, std::numeric_limits<float>::quiet_NaN(), env);
+        solver.Solve(pose, parents, 1.0f / 60.0f, env);
+        EXPECT_TRUE(std::isfinite(solver.GetStates()[0].TipPosition.x));
+        EXPECT_TRUE(std::isfinite(solver.GetStates()[0].TipPosition.y));
+        EXPECT_TRUE(std::isfinite(solver.GetStates()[0].TipPosition.z));
+        EXPECT_TRUE(std::isfinite(pose.Rotations[1].GetGLM().w));
+    }
+
+    // 2. Child local scale must not displace bone root (expected root y = 1.0 - 0.3 = 0.7).
+    {
+        BoneSpringSolver solver;
+        solver.Configure({&cfg, 1u});
+        AnimationPose pose;
+        pose.CopyFrom(restPose);
+        solver.Solve(pose, parents, 1.0f / 60.0f, env);
+        EXPECT_NEAR(solver.GetStates()[0].LastRootPosition.y, 0.7f, 1.0e-4f);
+    }
+
+    // 3. Duplicate BoneIndex configs must not overwrite the solved bone rotation with Identity.
+    {
+        AnimationPose windPose;
+        std::vector<int32_t> windParents;
+        BuildVerticalChain(windPose, windParents);
+        BoneSpringConfig dup[2] = {cfg, cfg};
+        BoneSpringEnvironment windEnv = env;
+        windEnv.WindVelocity = Vector3(8.0f, 0.0f, 0.0f);
+
+        BoneSpringSolver singleSolver;
+        singleSolver.Configure({&cfg, 1u});
+        AnimationPose singlePose;
+        singlePose.CopyFrom(windPose);
+
+        BoneSpringSolver dupSolver;
+        dupSolver.Configure(dup);
+        AnimationPose dupPose;
+        dupPose.CopyFrom(windPose);
+
+        for (int i = 0; i < 10; ++i)
+        {
+            singlePose.CopyFrom(windPose);
+            dupPose.CopyFrom(windPose);
+            singleSolver.Solve(singlePose, windParents, 1.0f / 60.0f, windEnv);
+            dupSolver.Solve(dupPose, windParents, 1.0f / 60.0f, windEnv);
+        }
+        EXPECT_NEAR(dupPose.Rotations[1].GetGLM().z, singlePose.Rotations[1].GetGLM().z, 1.0e-4f);
+        EXPECT_NEAR(dupPose.Rotations[1].GetGLM().w, singlePose.Rotations[1].GetGLM().w, 1.0e-4f);
+    }
 }

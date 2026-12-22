@@ -111,6 +111,7 @@ private:
     // Persistent scratch buffers sized once to avoid heap allocations during steady-state Solve calls.
     WorldSpacePose m_ScratchAnimWorld;
     WorldSpacePose m_ScratchSolvedWorld;
+    std::vector<Mathematics::Vector3> m_ScratchWorldScales;
     std::vector<uint32_t> m_BoneOrder;
     std::vector<int32_t> m_BoneToSpring;
     std::vector<uint32_t> m_ScratchDepths;

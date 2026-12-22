@@ -779,3 +779,69 @@ TEST(VirtualMaterialResidencyTest, PackFrameTableWordsWithDirectoryV3EncodesLaye
     ASSERT_TRUE(mgr.PageTables().PackFrameTableWordsWithDirectory(v2Words, v2Ranges, 1u, 0u, 0.0f));
     EXPECT_EQ(kVirtualMaterialDirectoryMagicV2, v2Words[0]);
 }
+
+TEST(VirtualMaterialResidencyTest, BeginFrameSortIsStrictWeakOrderAndAdmitResizeClearsState)
+{
+    std::string err;
+    CookedVirtualMaterialBundle b1, b2;
+    ASSERT_TRUE(CookVirtualMaterialBundle(MakePatternInput(1u, 512u, 512u, VirtualMaterialEncoding::Rgba8),
+                                          b1, err))
+        << err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(MakePatternInput(2u, 512u, 512u, VirtualMaterialEncoding::Rgba8),
+                                          b2, err))
+        << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = VirtualMaterialEncoding::Rgba8;
+    budget.MaterialTextureBudgetBytes = 64ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 32u;
+    budget.MinUsableLayers = 2u;
+    budget.MaxReadsPerFrame = 8u;
+    budget.FramesInFlight = 2u;
+
+    VirtualMaterialResidencyManager mgr(budget);
+    ASSERT_TRUE(mgr.AdmitBundle(b1.Header));
+    ASSERT_TRUE(mgr.MarkTailResident(1u, 1u));
+
+    // Submit coverages forming a non-transitive epsilon cycle if |a-b| > 1e-5 is used.
+    mgr.SubmitUvDemand(1u, 0.1f, 0.1f, 0.2f, 0.2f, 0u, 1.2e-5f, 100.0f);
+    mgr.SubmitUvDemand(1u, 0.5f, 0.1f, 0.6f, 0.2f, 0u, 0.6e-5f, 50.0f);
+    mgr.SubmitUvDemand(1u, 0.8f, 0.1f, 0.9f, 0.2f, 0u, 0.0f, 1.0f);
+    const auto reqs = mgr.BeginFrame(1u);
+    ASSERT_FALSE(reqs.empty());
+    for (const auto& r : reqs)
+        ASSERT_TRUE(mgr.CompleteUpload(r.Key, r.SlotGeneration));
+    mgr.EndFramePublish(1u);
+    EXPECT_GT(mgr.ResidentFinePageCount(), 0u);
+
+    // Admit b2 with conventionalDuplicateBytes chosen to shrink PhysicalLayers and force pool resize.
+    VirtualMaterialPoolBudget tightBudget;
+    tightBudget.Encoding = VirtualMaterialEncoding::Rgba8;
+    const uint64 pageBytes = VirtualMaterialPagePayloadBytes(VirtualMaterialEncoding::Rgba8);
+    tightBudget.UploadStagingBytes = 0u;
+    tightBudget.AlignmentOverheadBytes = 0u;
+    tightBudget.MaterialTextureBudgetBytes = pageBytes * 16ull;
+    tightBudget.ProfileLayerCap = 32u;
+    tightBudget.MinUsableLayers = 2u;
+    tightBudget.MaxReadsPerFrame = 4u;
+    tightBudget.FramesInFlight = 2u;
+
+    VirtualMaterialResidencyManager resizeMgr(tightBudget);
+    ASSERT_TRUE(resizeMgr.AdmitBundle(b1.Header));
+    ASSERT_TRUE(resizeMgr.MarkTailResident(1u, 1u));
+    resizeMgr.SubmitUvDemand(1u, 0.1f, 0.1f, 0.2f, 0.2f, 0u, 1.0f, 1.0f);
+    const auto r1 = resizeMgr.BeginFrame(1u);
+    ASSERT_FALSE(r1.empty());
+    for (const auto& r : r1)
+        ASSERT_TRUE(resizeMgr.CompleteUpload(r.Key, r.SlotGeneration));
+    resizeMgr.EndFramePublish(1u);
+    ASSERT_GT(resizeMgr.ResidentFinePageCount(), 0u);
+
+    const uint32 layersBefore = resizeMgr.PoolPlan().PhysicalLayers;
+    ASSERT_GT(layersBefore, 4u);
+    ASSERT_TRUE(resizeMgr.AdmitBundle(b2.Header, pageBytes * 6ull));
+    ASSERT_NE(resizeMgr.PoolPlan().PhysicalLayers, layersBefore);
+    EXPECT_EQ(resizeMgr.ResidentFinePageCount(), 0u);
+    EXPECT_EQ(resizeMgr.QueuedDemandCount(), 0u);
+    EXPECT_FALSE(resizeMgr.IsBundleVirtualReady(1u));
+}

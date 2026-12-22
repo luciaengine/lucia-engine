@@ -412,7 +412,8 @@ public:
         Geometry geometry;
         glm::vec3 previous{};
         Image::Image8 atlas;
-        atlas.Width = static_cast<uint32_t>(std::min<size_t>(3200, groom.Count()));
+        const size_t budget = brows ? 650 : 3200;
+        atlas.Width = static_cast<uint32_t>(std::min<size_t>(budget, groom.Count()));
         atlas.Height = 1;
         atlas.Channels = 4;
         if (brows)
