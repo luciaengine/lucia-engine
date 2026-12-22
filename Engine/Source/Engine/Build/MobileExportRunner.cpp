@@ -38,9 +38,11 @@ bool ValidateArtifact(const fs::path& output, const nlohmann::json& receipt,
     const fs::path artifact = fs::weakly_canonical(output / relative);
     if (RelativePathUnderRoot(artifact, output).empty())
         return false;
-    if (settings.platformName == "Android" || artifact.extension() == ".ipa")
-        return artifact.extension() == (settings.platformName == "Android" ? ".apk" : ".ipa")
+    if (settings.platformName == "Android")
+        return (artifact.extension() == ".apk" || artifact.extension() == ".aab")
             && fs::is_regular_file(artifact) && fs::file_size(artifact) > 0;
+    if (artifact.extension() == ".ipa")
+        return fs::is_regular_file(artifact) && fs::file_size(artifact) > 0;
     return artifact.extension() == ".app" && fs::is_directory(artifact)
         && fs::is_regular_file(artifact / "Info.plist");
 }
@@ -106,9 +108,11 @@ bool RunMobileBuildTool(const BuildSettings& settings, BuildPipeline& pipeline,
             {"nativeSourcesPath", (output / "mobile-native-sources.json").string()},
             {"buildCache", inputs.BuildCache.string()}, {"hostGlslc", inputs.HostGlslc.string()},
             {"artifactName", artifactName}, {"applicationIdentifier", inputs.ApplicationIdentifier}, {"version", inputs.Version},
+            {"packageFormat", inputs.PackageFormat}, {"orientation", inputs.Orientation}, {"versionCode", inputs.VersionCode},
             {"resultPath", resultPath.string()},
             {"toolchain", {{"engineRoot", inputs.EngineRoot.string()},
                            {"androidSDK", inputs.AndroidSDK.string()}, {"androidNDK", inputs.AndroidNDK.string()},
+                           {"androidKeystore", inputs.AndroidKeystore.string()}, {"androidKeystoreAlias", inputs.AndroidKeystoreAlias},
                            {"signingTeam", inputs.SigningTeam}, {"deviceUDID", inputs.DeviceUDID}}}};
         std::ofstream stream(requestPath);
         stream << request.dump(2) << '\n';
@@ -130,7 +134,7 @@ bool RunMobileBuildTool(const BuildSettings& settings, BuildPipeline& pipeline,
         nlohmann::json receipt;
         receiptStream >> receipt;
         if (!ValidateArtifact(output, receipt, requestId, settings))
-            throw std::runtime_error("Engine mobile build did not produce a matching APK, IPA, or app bundle receipt.");
+            throw std::runtime_error("Engine mobile build did not produce a matching APK, AAB, IPA, or app bundle receipt.");
         return true;
     }
     catch (const std::exception& exception)

@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -228,8 +229,91 @@ def require_android_player_configuration(native, llvm, expected):
                            f'Rebuild the native Player in {expected} before packaging.')
 
 
+def resolve_orientation(request, platform):
+    raw = (request.get('orientation') or 'Landscape').strip()
+    if raw not in ('Landscape', 'Portrait', 'Auto'):
+        raise RuntimeError(f'Unsupported screen orientation: {raw}. Choose Landscape, Portrait, or Auto.')
+    if platform == 'Android':
+        return {'Landscape': 'sensorLandscape', 'Portrait': 'sensorPortrait', 'Auto': 'fullSensor'}[raw]
+    return {
+        'Landscape': ['UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
+        'Portrait': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown'],
+        'Auto': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft',
+                 'UIInterfaceOrientationLandscapeRight', 'UIInterfaceOrientationPortraitUpsideDown'],
+    }[raw]
+
+
+def resolve_version_code(request):
+    raw = str(request.get('versionCode', '1') or '1').strip()
+    if not re.fullmatch(r'\d+', raw) or int(raw) < 1:
+        raise RuntimeError('Build number (versionCode) must be a positive integer.')
+    return int(raw)
+
+
+def resolve_android_signing(chain):
+    keystore_str = (chain.get('androidKeystore') or '').strip()
+    if keystore_str:
+        keystore = Path(keystore_str)
+        if not keystore.is_file():
+            raise RuntimeError(f'Android release keystore not found: {keystore}')
+        alias = (chain.get('androidKeystoreAlias') or '').strip()
+        if not alias:
+            raise RuntimeError('Set Keystore alias when using an Android release keystore.')
+        store_pass = os.environ.get('GE_ANDROID_KEYSTORE_PASS', '')
+        if not store_pass:
+            raise RuntimeError('Set GE_ANDROID_KEYSTORE_PASS in the environment to sign with an Android release keystore.')
+        key_pass = os.environ.get('GE_ANDROID_KEY_PASS') or store_pass
+        return keystore, alias, store_pass, key_pass
+    key = Path.home() / '.android/debug.keystore'
+    key.parent.mkdir(parents=True, exist_ok=True)
+    if not key.exists():
+        run(tool_path('keytool'), '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android',
+            '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-validity', '3650', '-dname', 'CN=Android Debug')
+    return key, 'androiddebugkey', 'android', 'android'
+
+
+def locate_bundletool(sdk):
+    env_jar = (os.environ.get('GE_BUNDLETOOL_JAR') or '').strip()
+    if env_jar and Path(env_jar).is_file():
+        return [tool_path('java'), '-jar', env_jar]
+    found = shutil.which('bundletool')
+    if found:
+        return [found]
+    candidate = sdk / 'bundletool/bundletool.jar'
+    if candidate.is_file():
+        return [tool_path('java'), '-jar', str(candidate)]
+    raise RuntimeError('Install bundletool on PATH or set GE_BUNDLETOOL_JAR to build an Android App Bundle (.aab).')
+
+
+def write_android_payload_entries(archive, request, cache, ndk, scratch, native, managed_library, dex, is_aab=False):
+    archive.write(dex / 'classes.dex', 'dex/classes.dex' if is_aab else 'classes.dex')
+    archive.write(native, 'lib/arm64-v8a/libmain.so')
+    if managed_library is not None:
+        archive.write(managed_library, f'lib/arm64-v8a/{managed_library.name}')
+    cpp = next((ndk / 'toolchains/llvm/prebuilt').glob('*/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so'))
+    archive.write(cpp, 'lib/arm64-v8a/libc++_shared.so')
+    content = Path(request['contentRoot'])
+    legacy_programs = sorted((cache / 'Shaders/CBTLegacy').glob('cbt_kernels_legacy_*.comp.spv'))
+    if not legacy_programs:
+        raise RuntimeError('Android Player build is missing the legacy Vulkan terrain shaders.')
+    packaged_legacy_paths = {f'Assets/Shaders/CBT/{program.name}' for program in legacy_programs}
+    for source in sorted(content.rglob('*')):
+        relative = source.relative_to(content).as_posix()
+        if source.is_file() and relative not in packaged_legacy_paths:
+            archive.write(source, 'assets/game/' + relative)
+    for program in legacy_programs:
+        archive.write(program, f'assets/game/Assets/Shaders/CBT/{program.name}')
+    archive.write(scratch / 'SDL-LICENSE.txt', 'assets/game/ThirdParty/SDL-LICENSE.txt')
+    for source in (Path(__file__).parent / 'Demo').iterdir():
+        if source.is_file():
+            archive.write(source, 'assets/game/PlayerDemo/' + source.name)
+
+
 def android_package(request, cache, installed, scratch, identifier, name, managed_library):
     chain = request['toolchain']
+    package_format = (request.get('packageFormat') or 'apk').strip().lower()
+    if package_format not in ('apk', 'aab'):
+        raise RuntimeError(f'Unsupported Android package format: {package_format}. Choose apk or aab.')
     sdk = android_sdk(chain)
     ndk = Path(chain['androidNDK']) if chain.get('androidNDK') else latest_directory(sdk / 'ndk')
     llvm = latest_directory(ndk / 'toolchains/llvm/prebuilt') / 'bin'
@@ -252,62 +336,88 @@ def android_package(request, cache, installed, scratch, identifier, name, manage
         run(tools / ('aapt2.exe' if os.name == 'nt' else 'aapt2'), 'compile', '--dir', scratch / 'res', '-o', resource_zip)
         resources = [resource_zip]
         icon_attribute = 'android:icon="@mipmap/icon"'
+    version_code = resolve_version_code(request)
+    orientation = resolve_orientation(request, 'Android')
     manifest = scratch / 'AndroidManifest.xml'
     from xml.sax.saxutils import escape
     manifest.write_text(f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-        package="{identifier}" android:versionCode="1" android:versionName="{escape(request['version'], {'"': '&quot;'})}">
-        <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="32"/>
+        package="{identifier}" android:versionCode="{version_code}" android:versionName="{escape(request['version'], {'"': '&quot;'})}">
+        <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
         <uses-feature android:name="android.hardware.vulkan.level" android:required="true" android:version="1"/>
         <uses-permission android:name="android.permission.INTERNET"/>
         <uses-permission android:name="android.permission.VIBRATE"/>
         <application android:label="{escape(json.loads(Path(request['gameConfigPath']).read_text()).get('gameName', name), {'"': '&quot;'})}" android:hasCode="true" android:debuggable="{str(request['configuration'] != 'Release').lower()}" android:extractNativeLibs="true" {icon_attribute}>
         <activity android:name="org.openengine.player.PlayerActivity" android:exported="true"
           android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
-          android:screenOrientation="sensorLandscape">
+          android:screenOrientation="{orientation}">
           <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity></application></manifest>''')
     classes, dex = scratch / 'classes', scratch / 'dex'
     classes.mkdir(); dex.mkdir()
     run(tool_path('javac'), '--release', '8', '-classpath', android_jar, '-d', classes, *java)
     run(tool_path('java'), '-cp', tools / 'lib/d8.jar', 'com.android.tools.r8.D8', '--min-api', '28', '--lib', android_jar, '--output', dex, *classes.rglob('*.class'))
-    unsigned = scratch / 'unsigned.apk'
-    run(tools / ('aapt2.exe' if os.name == 'nt' else 'aapt2'), 'link', '-o', unsigned, '-I', android_jar, '--manifest', manifest, *resources)
     run(llvm / ('llvm-strip.exe' if os.name == 'nt' else 'llvm-strip'), '--strip-debug', native)
+    keystore, key_alias, store_pass, key_pass = resolve_android_signing(chain)
+    aapt2 = tools / ('aapt2.exe' if os.name == 'nt' else 'aapt2')
+    if package_format == 'aab':
+        proto_apk = scratch / 'proto.apk'
+        run(aapt2, 'link', '--proto-format', '-o', proto_apk, '-I', android_jar, '--manifest', manifest, *resources)
+        base_zip = scratch / 'base.zip'
+        with zipfile.ZipFile(proto_apk, 'r') as proto, zipfile.ZipFile(base_zip, 'w', compression=zipfile.ZIP_DEFLATED) as base:
+            for item in proto.infolist():
+                data = proto.read(item.filename)
+                if item.filename == 'AndroidManifest.xml':
+                    base.writestr('manifest/AndroidManifest.xml', data)
+                else:
+                    base.writestr(item.filename, data)
+            write_android_payload_entries(base, request, cache, ndk, scratch, native, managed_library, dex, is_aab=True)
+        artifact = Path(request['outputDirectory']) / f'{name}.aab'
+        if artifact.exists():
+            artifact.unlink()
+        run(*locate_bundletool(sdk), 'build-bundle', f'--modules={base_zip}', f'--output={artifact}')
+        run(tool_path('jarsigner'), '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256',
+            '-keystore', keystore, '-storepass', store_pass, '-keypass', key_pass, artifact, key_alias)
+        return artifact
+    unsigned = scratch / 'unsigned.apk'
+    run(aapt2, 'link', '-o', unsigned, '-I', android_jar, '--manifest', manifest, *resources)
     with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
-        apk.write(dex / 'classes.dex', 'classes.dex')
-        apk.write(native, 'lib/arm64-v8a/libmain.so')
-        if managed_library is not None:
-            apk.write(managed_library, f'lib/arm64-v8a/{managed_library.name}')
-        cpp = next((ndk / 'toolchains/llvm/prebuilt').glob('*/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so'))
-        apk.write(cpp, 'lib/arm64-v8a/libc++_shared.so')
-        content = Path(request['contentRoot'])
-        legacy_programs = sorted((cache / 'Shaders/CBTLegacy').glob('cbt_kernels_legacy_*.comp.spv'))
-        if not legacy_programs:
-            raise RuntimeError('Android Player build is missing the legacy Vulkan terrain shaders.')
-        packaged_legacy_paths = {f'Assets/Shaders/CBT/{program.name}' for program in legacy_programs}
-        for source in sorted(content.rglob('*')):
-            relative = source.relative_to(content).as_posix()
-            if source.is_file() and relative not in packaged_legacy_paths:
-                apk.write(source, 'assets/game/' + relative)
-        for program in legacy_programs:
-            apk.write(program, f'assets/game/Assets/Shaders/CBT/{program.name}')
-        apk.write(scratch / 'SDL-LICENSE.txt', 'assets/game/ThirdParty/SDL-LICENSE.txt')
-        for source in (Path(__file__).parent / 'Demo').iterdir():
-            if source.is_file(): apk.write(source, 'assets/game/PlayerDemo/' + source.name)
+        write_android_payload_entries(apk, request, cache, ndk, scratch, native, managed_library, dex)
     aligned = scratch / 'aligned.apk'
     run(tools / ('zipalign.exe' if os.name == 'nt' else 'zipalign'), '-f', '4', unsigned, aligned)
-    key = Path.home() / '.android/debug.keystore'
-    key.parent.mkdir(parents=True, exist_ok=True)
-    if not key.exists():
-        run(tool_path('keytool'), '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android',
-            '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-validity', '3650', '-dname', 'CN=Android Debug')
     artifact = Path(request['outputDirectory']) / f'{name}.apk'
-    run(tool_path('java'), '-jar', tools / 'lib/apksigner.jar', 'sign', '--ks', key, '--ks-pass', 'pass:android', '--out', artifact, aligned)
+    run(tool_path('java'), '-jar', tools / 'lib/apksigner.jar', 'sign',
+        '--ks', keystore, '--ks-key-alias', key_alias,
+        '--ks-pass', f'pass:{store_pass}', '--key-pass', f'pass:{key_pass}',
+        '--out', artifact, aligned)
     run(tool_path('java'), '-jar', tools / 'lib/apksigner.jar', 'verify', '--verbose', artifact)
     return artifact
 
 
+def write_ipa_archive(app_dir, ipa_path):
+    with zipfile.ZipFile(ipa_path, 'w', compression=zipfile.ZIP_DEFLATED) as ipa:
+        for root, dirs, files in os.walk(app_dir, followlinks=False):
+            root_path = Path(root)
+            for entry_name in sorted(dirs + files):
+                entry = root_path / entry_name
+                arcname = f'Payload/{app_dir.name}/{entry.relative_to(app_dir).as_posix()}'
+                st = os.lstat(entry)
+                if stat.S_ISLNK(st.st_mode):
+                    info = zipfile.ZipInfo(arcname)
+                    info.create_system = 3
+                    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    ipa.writestr(info, os.readlink(entry))
+                elif stat.S_ISREG(st.st_mode):
+                    info = zipfile.ZipInfo(arcname)
+                    info.create_system = 3
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (st.st_mode & 0xFFFF) << 16
+                    ipa.writestr(info, entry.read_bytes())
+
+
 def ios_package(request, cache, scratch, identifier, name):
+    package_format = (request.get('packageFormat') or 'app').strip().lower()
+    if package_format not in ('app', 'ipa'):
+        raise RuntimeError(f'Unsupported iOS package format: {package_format}. Choose app or ipa.')
     candidates = [cache / 'bin' / request['configuration'] / 'Player.app']
     candidates = [candidate for candidate in candidates if candidate.is_dir()]
     if not candidates:
@@ -321,9 +431,9 @@ def ios_package(request, cache, scratch, identifier, name):
     info = plistlib.loads(info_path.read_bytes())
     run('xcrun', 'strip', '-S', app / info['CFBundleExecutable'])
     info.update(CFBundleIdentifier=identifier, CFBundleName=name, CFBundleDisplayName=json.loads(Path(request['gameConfigPath']).read_text()).get('gameName', name),
-                CFBundleShortVersionString=request['version'], CFBundleVersion='1',
+                CFBundleShortVersionString=request['version'], CFBundleVersion=str(resolve_version_code(request)),
                 UILaunchScreen={}, UIRequiresFullScreen=True,
-                UISupportedInterfaceOrientations=['UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'])
+                UISupportedInterfaceOrientations=resolve_orientation(request, 'iOS'))
     icons = Path(request.get('iconsRoot', '')) / 'iOS'
     if icons.is_dir():
         for icon in icons.glob('*.png'): shutil.copyfile(icon, app / icon.name)
@@ -342,6 +452,12 @@ def ios_package(request, cache, scratch, identifier, name):
         entitlements.write_bytes(data[start:end + len(b'</plist>')])
         run('codesign', '--force', '--sign', identity, '--entitlements', entitlements, '--generate-entitlement-der', app)
         run('codesign', '--verify', '--deep', '--strict', app)
+    if package_format == 'ipa':
+        artifact = Path(request['outputDirectory']) / f'{name}.ipa'
+        if artifact.exists():
+            artifact.unlink()
+        write_ipa_archive(app, artifact)
+        return artifact
     artifact = Path(request['outputDirectory']) / app.name
     if artifact.exists():
         shutil.rmtree(artifact)
