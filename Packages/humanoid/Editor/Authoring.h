@@ -190,6 +190,7 @@ class CharacterPreview
         glm::vec3 Tongue{};
         glm::vec3 DyeColor{0.f};
         float DyeStrength = 0.f;
+        glm::vec3 DyeMask{1.f};
 
         bool HasPbrMaps() const
         {
@@ -312,11 +313,23 @@ class CharacterPreview
                 {
                     const glm::vec3 baseSrgb = surface.Image ? glm::vec3(sample) / 255.f : glm::vec3(.62f);
                     glm::vec3 albedo = SrgbToLinear(baseSrgb) * linearTint;
-                    if (surface.DyeStrength > 1e-4f)
+                    const float triMask = std::clamp(
+                        u * surface.DyeMask.x + v * surface.DyeMask.y + w * surface.DyeMask.z, 0.f, 1.f);
+                    const float effDye = surface.DyeStrength * triMask;
+                    if (effDye > 1e-4f)
                     {
-                        const float luma = std::max(.22f, glm::dot(baseSrgb, glm::vec3(.299f, .587f, .114f)));
-                        const glm::vec3 dyed = SrgbToLinear(glm::clamp(surface.DyeColor * (.50f + .85f * luma), 0.f, 1.f));
-                        albedo = glm::mix(albedo, dyed, surface.DyeStrength);
+                        // Preserve warm skin & hair chroma (hair draped over shoulders, neck/wrist skin).
+                        const float warmChroma = (baseSrgb.r > baseSrgb.g && baseSrgb.g > baseSrgb.b)
+                                                     ? (baseSrgb.r - baseSrgb.b)
+                                                     : 0.f;
+                        const float skinHairKeep = 1.f - glm::smoothstep(0.055f, 0.13f, warmChroma);
+                        const float wDye = effDye * skinHairKeep;
+                        if (wDye > 1e-4f)
+                        {
+                            const float luma = std::max(.22f, glm::dot(baseSrgb, glm::vec3(.299f, .587f, .114f)));
+                            const glm::vec3 dyed = SrgbToLinear(glm::clamp(surface.DyeColor * (.50f + .85f * luma), 0.f, 1.f));
+                            albedo = glm::mix(albedo, dyed, wDye);
+                        }
                     }
 
                     glm::vec3 N = u * surface.Normal[0] + v * surface.Normal[1] + w * surface.Normal[2];
@@ -474,6 +487,40 @@ public:
     bool SimulateCloth = false, RuntimeCloth = false, ShowHeightRuler = true;
     float ClothPhase = 0, ClothWind = .65f;
     bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
+
+    /// Returns [0..1] garment-region influence for an anatomical joint name and garment slot.
+    static float JointGarmentMaskWeight(std::string_view jointName, int slot)
+    {
+        const std::string n = ToLowerAscii(jointName);
+        auto has = [&](std::string_view tok) { return n.find(tok) != std::string::npos; };
+        if (has("head") || has("neck") || has("facial") || has("eye") || has("jaw") ||
+            has("hand") || has("wrist") || has("finger") || has("thumb") || has("index") ||
+            has("mid") || has("ring") || has("pinky") || has("foot") || has("toe") ||
+            has("ankle") || has("root"))
+            return 0.f;
+        if (slot == 0 || slot == 1)
+        {
+            if (has("pelvis") || has("hip") || has("thigh") || has("upleg") ||
+                has("calf") || has("shin") || has("knee") || has("leg"))
+                return 0.f;
+            if (has("spine") || has("chest") || has("torso") || has("clavicle") ||
+                has("shoulder") || has("upperarm") || has("arm") || has("forearm") ||
+                has("elbow") || has("waist"))
+                return 1.f;
+            return 0.f;
+        }
+        if (slot == 2)
+        {
+            if (has("waist") || has("pelvis") || has("hip"))
+                return 1.f;
+            return 0.f;
+        }
+        // Lower-body slots (pants / tights / skirt)
+        if (has("thigh") || has("upleg") || has("calf") || has("shin") ||
+            has("knee") || has("leg") || has("pelvis") || has("hip"))
+            return 1.f;
+        return 0.f;
+    }
     float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
     bool Starter = true;
     bool Hair = true, Clothing = true, Clay = false, Rig = false, Perspective = true;
@@ -1484,7 +1531,7 @@ public:
                 tint *= glm::mix(glm::vec3(1), glm::vec3(1.16f,.86f,.79f),detail.Values[2]);
             tint *= Rig ? .3f : Exposure;
             std::vector<glm::vec3> points, projected, viewNormals;
-            std::vector<float> lighting;
+            std::vector<float> lighting, dyeWeights;
             if (output)
                 output->Begin(name);
             std::vector<glm::vec3> contacts;
@@ -1494,6 +1541,35 @@ public:
             projected.reserve(vertices.size());
             viewNormals.reserve(vertices.size());
             lighting.reserve(vertices.size());
+            std::vector<float> skinJointDye;
+            const bool computeDyeWeights = !Starter && hasActiveGarmentTint && !Clay && !Rig && activeGarmentSlot >= 0;
+            if (computeDyeWeights)
+            {
+                dyeWeights.assign(vertices.size(), 0.f);
+                if (mesh.IsSkinned() && m_MeshIds[i] < rig.MeshSkins.size() &&
+                    model.contains("skins") && model["skins"].is_array() && model.contains("nodes") && model["nodes"].is_array())
+                {
+                    const size_t skinIdx = rig.MeshSkins[m_MeshIds[i]];
+                    if (skinIdx < model["skins"].size() && model["skins"][skinIdx].contains("joints") &&
+                        model["skins"][skinIdx]["joints"].is_array())
+                    {
+                        const auto& joints = model["skins"][skinIdx]["joints"];
+                        skinJointDye.assign(joints.size(), 0.f);
+                        for (size_t ji = 0; ji < joints.size(); ++ji)
+                        {
+                            if (!joints[ji].is_number_unsigned())
+                                continue;
+                            const size_t nodeIdx = joints[ji].get<size_t>();
+                            if (nodeIdx < model["nodes"].size() && model["nodes"][nodeIdx].contains("name") &&
+                                model["nodes"][nodeIdx]["name"].is_string())
+                            {
+                                skinJointDye[ji] = JointGarmentMaskWeight(
+                                    model["nodes"][nodeIdx]["name"].get<std::string>(), activeGarmentSlot);
+                            }
+                        }
+                    }
+                }
+            }
             for (size_t v = 0; v < vertices.size(); ++v)
             {
                 auto p = detail.Apply(glm::make_vec3(vertices[v].Position));
@@ -1732,6 +1808,34 @@ public:
                 lighting.push_back(std::sqrt(.32f + .68f * std::clamp(diffuse, 0.f, 1.f)));
                 if (output && contacts.empty())
                     output->Vertex(p, glm::make_vec2(vertices[v].TexCoords));
+                if (computeDyeWeights)
+                {
+                    if (!skinJointDye.empty())
+                    {
+                        float rawW = 0.f;
+                        auto acc = [&](const auto& joints, const auto& factors) {
+                            for (size_t j = v * 4; j < v * 4 + 4; ++j)
+                                if (factors[j] > 0.f && joints[j] < skinJointDye.size())
+                                    rawW += factors[j] * skinJointDye[joints[j]];
+                        };
+                        acc(mesh.Joints0, mesh.Weights0);
+                        if (mesh.HasSkinning1())
+                            acc(mesh.Joints1, mesh.Weights1);
+                        dyeWeights[v] = glm::smoothstep(0.15f, 0.70f, std::clamp(rawW, 0.f, 1.f));
+                    }
+                    else
+                    {
+                        const float ny = (p.y - m_Min.y) / modelH;
+                        const float horiz = glm::length(glm::vec2(p.x - m_Center.x, p.z - m_Center.z));
+                        const float radialKeep = 1.f - glm::smoothstep(.16f * modelH, .23f * modelH, horiz);
+                        if (activeGarmentSlot == 0 || activeGarmentSlot == 1)
+                            dyeWeights[v] = glm::smoothstep(.50f, .57f, ny) * (1.f - glm::smoothstep(.76f, .83f, ny));
+                        else if (activeGarmentSlot == 2)
+                            dyeWeights[v] = glm::smoothstep(.45f, .50f, ny) * (1.f - glm::smoothstep(.55f, .60f, ny)) * radialKeep;
+                        else
+                            dyeWeights[v] = glm::smoothstep(.11f, .18f, ny) * (1.f - glm::smoothstep(.50f, .57f, ny)) * radialKeep;
+                    }
+                }
                 projected.push_back(project(p));
             }
             if (detail.Nail && ((page == "Hands" && !detail.Toe) || (page == "Feet" && detail.Toe)))
@@ -1838,6 +1942,7 @@ public:
                 auto shade = tint;
                 auto triLinear = linearFactor;
                 surface.DyeStrength = 0.f;
+                surface.DyeMask = glm::vec3(1.f);
                 if (page == "Clothing" && garment == Fabric.Selected)
                 {
                     auto rest = [&](size_t k) { return glm::make_vec3(mesh.Vertices[k].Position); };
@@ -1845,20 +1950,9 @@ public:
                 }
                 else if (!Starter && hasActiveGarmentTint && !Clay && !Rig && activeGarmentSlot >= 0)
                 {
-                    const float avgY = ((points[a].y + points[b].y + points[c].y) * (1.f / 3.f) - m_Min.y) / modelH;
-                    const float avgX = (points[a].x + points[b].x + points[c].x) * (1.f / 3.f);
-                    bool inBand = false;
-                    if (activeGarmentSlot == 0 || activeGarmentSlot == 1)
-                        inBand = (avgY >= .56f && avgY <= .80f);
-                    else if (activeGarmentSlot == 2)
-                        inBand = (avgY >= .48f && avgY <= .58f) && (std::abs(avgX - m_Center.x) < .19f * modelH);
-                    else
-                        inBand = (avgY >= .14f && avgY <= .55f) && (std::abs(avgX - m_Center.x) < .19f * modelH);
-                    if (inBand)
-                    {
-                        surface.DyeColor = activeGarmentColor;
-                        surface.DyeStrength = 0.72f;
-                    }
+                    surface.DyeColor = activeGarmentColor;
+                    surface.DyeStrength = 0.74f;
+                    surface.DyeMask = {dyeWeights[a], dyeWeights[b], dyeWeights[c]};
                 }
                 Triangle(projected[a], projected[b], projected[c], shade, points[a], points[b], points[c],
                          {lighting[a], lighting[b], lighting[c]}, surface, pbrShading, triLinear);

@@ -3377,6 +3377,18 @@ TEST(Humanoid, GarmentCatalogPullPinTestsAndHeightRulerRender)
     }
     EXPECT_GT(rightEdgeDiffs, 80u);
     EXPECT_EQ(leftEdgeDiffs, 0u);
+
+    // Skeleton garment mask leaves head/hands/feet untinted and selects matching torso/leg joints
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("Head", 1), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("NeckTwist01", 1), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Hand", 1), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Hand", 4), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Foot", 4), 0.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("Spine02", 1), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Upperarm", 1), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Thigh", 4), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("R_Calf", 4), 1.f);
+    EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Thigh", 1), 0.f);
 }
 
 }
