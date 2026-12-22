@@ -2276,8 +2276,10 @@ if(MSVC)
 endif()
 
 # CoreGraphics for native shift-key detection at startup (before GLFW poll)
+# and AppKit for single-window capture of hosted native views (Editroom/Compositor).
 if(APPLE)
-    target_link_libraries(Editor PRIVATE "-framework CoreGraphics")
+    target_sources(Editor PRIVATE Source/DebugServer/Capture/WindowPrintCapture_mac.mm)
+    target_link_libraries(Editor PRIVATE "-framework CoreGraphics" "-framework AppKit")
 endif()
 
 # Winsock2 for EditorDebugServer (MCP debug server)
