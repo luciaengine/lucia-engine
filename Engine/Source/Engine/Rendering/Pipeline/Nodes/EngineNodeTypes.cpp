@@ -7,6 +7,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/NeuralLookNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.h"
@@ -171,6 +172,12 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "exposureBuffer", "output"},
                                          .PublishKeys = {{"output", "HDRLocalExposure"}}});
+
+    (void)registry.RegisterNode<NeuralLookNode>(
+        "NeuralLook",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "normalRoughness", "exposureBuffer", "output"},
+                                         .PublishKeys = {{"output", "HDRNeuralLook"}}});
 
     (void)registry.RegisterNode<SubsurfaceScatteringNode>(
         "SubsurfaceScattering",

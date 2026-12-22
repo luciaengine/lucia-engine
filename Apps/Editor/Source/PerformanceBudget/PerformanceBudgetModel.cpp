@@ -1603,6 +1603,7 @@ GpuArchitectureClass EstimateHostGpuArchitecture(std::string_view hardwareDescri
         ContainsIgnoreCase(hardwareDescription, "Van Gogh") ||
         ContainsIgnoreCase(hardwareDescription, "Steam Deck") ||
         ContainsIgnoreCase(hardwareDescription, "Custom GPU 0405") ||
+        ContainsIgnoreCase(hardwareDescription, "Custom GPU 0932") ||
         ContainsIgnoreCase(hardwareDescription, "Sephiroth"))
     {
         return GpuArchitectureClass::HandheldImmediate;
@@ -1660,6 +1661,7 @@ float EstimateHostRelativeGpuThroughput(std::string_view hardwareDescription)
         ContainsIgnoreCase(hardwareDescription, "Van Gogh") ||
         ContainsIgnoreCase(hardwareDescription, "Steam Deck") ||
         ContainsIgnoreCase(hardwareDescription, "Custom GPU 0405") ||
+        ContainsIgnoreCase(hardwareDescription, "Custom GPU 0932") ||
         ContainsIgnoreCase(hardwareDescription, "Sephiroth"))
     {
         return 1.00f;
@@ -1808,6 +1810,115 @@ float ComputeLiveGpuBlendWeight(GpuArchitectureClass hostArch,
     const float ratio = std::max(h / t, t / h);
     const float archPenalty = (hostArch == targetArch) ? 0.0f : 0.10f;
     return std::clamp(0.65f - 0.14f * std::log2(ratio) - archPenalty, 0.20f, 0.65f);
+}
+
+float TargetPlatformRelativeCpuThroughput(TargetPlatform platform)
+{
+    const PlatformProfile* profile = FindPlatformProfile(platform);
+    if (!profile)
+        return 1.0f;
+    const PlatformProfile& deck = kProfiles[0];
+    const float physRatio = profile->PhysicsBodyPerHundredMs > 0.0f
+        ? (deck.PhysicsBodyPerHundredMs / profile->PhysicsBodyPerHundredMs)
+        : 1.0f;
+    const float entRatio = profile->EntityPerThousandMs > 0.0f
+        ? (deck.EntityPerThousandMs / profile->EntityPerThousandMs)
+        : 1.0f;
+    return std::clamp(0.5f * physRatio + 0.5f * entRatio, 0.35f, 4.0f);
+}
+
+float EstimateHostRelativeCpuThroughput(std::string_view cpuBrand)
+{
+    if (cpuBrand.empty())
+        return 1.0f;
+
+    // Handheld APUs (Steam Deck LCD/OLED anchor = 1.00)
+    if (ContainsIgnoreCase(cpuBrand, "VanGogh") ||
+        ContainsIgnoreCase(cpuBrand, "Van Gogh") ||
+        ContainsIgnoreCase(cpuBrand, "Custom APU 0405") ||
+        ContainsIgnoreCase(cpuBrand, "Custom APU 0932") ||
+        ContainsIgnoreCase(cpuBrand, "Sephiroth") ||
+        ContainsIgnoreCase(cpuBrand, "Aerith") ||
+        ContainsIgnoreCase(cpuBrand, "Steam Deck"))
+    {
+        return 1.00f;
+    }
+
+    // Steam Machine (AMD Zen 4 custom APU)
+    if (ContainsIgnoreCase(cpuBrand, "Custom CPU 1772"))
+        return 2.25f;
+
+    // Apple Silicon M1–M5
+    const bool isUltra = ContainsIgnoreCase(cpuBrand, "Ultra");
+    const bool isMax = ContainsIgnoreCase(cpuBrand, "Max");
+    const bool isPro = ContainsIgnoreCase(cpuBrand, "Pro");
+    if (ContainsTokenPrefixIgnoreCase(cpuBrand, "M5"))
+        return isUltra ? 3.30f : (isMax ? 3.10f : (isPro ? 2.95f : 2.85f));
+    if (ContainsTokenPrefixIgnoreCase(cpuBrand, "M4"))
+        return isUltra ? 2.95f : (isMax ? 2.75f : (isPro ? 2.65f : 2.55f));
+    if (ContainsTokenPrefixIgnoreCase(cpuBrand, "M3"))
+        return isUltra ? 2.55f : (isMax ? 2.45f : (isPro ? 2.30f : 2.20f));
+    if (ContainsTokenPrefixIgnoreCase(cpuBrand, "M2"))
+        return isUltra ? 2.15f : (isMax ? 2.05f : (isPro ? 1.95f : 1.85f));
+    if (ContainsTokenPrefixIgnoreCase(cpuBrand, "M1"))
+        return isUltra ? 1.90f : (isMax ? 1.80f : (isPro ? 1.70f : 1.60f));
+    if (ContainsIgnoreCase(cpuBrand, "Apple"))
+        return 2.00f;
+
+    // AMD Ryzen 9000 / 7000 / 5000
+    if (ContainsIgnoreCase(cpuBrand, "9950")) return 3.00f;
+    if (ContainsIgnoreCase(cpuBrand, "9900")) return 2.85f;
+    if (ContainsIgnoreCase(cpuBrand, "9800")) return 2.85f;
+    if (ContainsIgnoreCase(cpuBrand, "9700")) return 2.75f;
+    if (ContainsIgnoreCase(cpuBrand, "9600")) return 2.65f;
+    if (ContainsIgnoreCase(cpuBrand, "7950")) return 2.65f;
+    if (ContainsIgnoreCase(cpuBrand, "7900")) return 2.55f;
+    if (ContainsIgnoreCase(cpuBrand, "7800")) return 2.50f;
+    if (ContainsIgnoreCase(cpuBrand, "7700")) return 2.40f;
+    if (ContainsIgnoreCase(cpuBrand, "7600")) return 2.30f;
+    if (ContainsIgnoreCase(cpuBrand, "5950")) return 2.05f;
+    if (ContainsIgnoreCase(cpuBrand, "5900")) return 2.00f;
+    if (ContainsIgnoreCase(cpuBrand, "5800")) return 1.95f;
+    if (ContainsIgnoreCase(cpuBrand, "5700")) return 1.90f;
+    if (ContainsIgnoreCase(cpuBrand, "5600")) return 1.85f;
+    if (ContainsIgnoreCase(cpuBrand, "Ryzen")) return 1.80f;
+
+    // Intel Core Ultra / 12th–14th gen / Xeon
+    if (ContainsIgnoreCase(cpuBrand, "Ultra 9")) return 2.55f;
+    if (ContainsIgnoreCase(cpuBrand, "Ultra 7")) return 2.30f;
+    if (ContainsIgnoreCase(cpuBrand, "Ultra 5")) return 1.95f;
+    if (ContainsIgnoreCase(cpuBrand, "14900")) return 2.70f;
+    if (ContainsIgnoreCase(cpuBrand, "14700")) return 2.55f;
+    if (ContainsIgnoreCase(cpuBrand, "14600")) return 2.40f;
+    if (ContainsIgnoreCase(cpuBrand, "13900")) return 2.60f;
+    if (ContainsIgnoreCase(cpuBrand, "13700")) return 2.45f;
+    if (ContainsIgnoreCase(cpuBrand, "13600")) return 2.30f;
+    if (ContainsIgnoreCase(cpuBrand, "12900")) return 2.30f;
+    if (ContainsIgnoreCase(cpuBrand, "12700")) return 2.20f;
+    if (ContainsIgnoreCase(cpuBrand, "12600")) return 2.05f;
+    if (ContainsIgnoreCase(cpuBrand, "i9")) return 2.10f;
+    if (ContainsIgnoreCase(cpuBrand, "i7")) return 1.85f;
+    if (ContainsIgnoreCase(cpuBrand, "i5")) return 1.55f;
+    if (ContainsIgnoreCase(cpuBrand, "Xeon")) return 2.00f;
+
+    return 1.00f;
+}
+
+std::uint64_t EstimateGaussianSplatGpuBufferBytes(std::size_t splatCount, std::uint32_t shDegree)
+{
+    if (splatCount == 0)
+        return 0;
+    // Matches GaussianSplattingNode.cpp: GaussianRawGPU (64 B) + ProjectedSplatGPU (48 B)
+    // + radix sort keys/values ping-pong (16 B) = 128 B base per splat.
+    constexpr std::uint64_t kBaseBytesPerSplat = 128ull;
+    std::uint64_t shRestBytes = 0ull;
+    if (shDegree >= 3u)
+        shRestBytes = 180ull; // 15 coeffs * 3 RGB * 4 B
+    else if (shDegree == 2u)
+        shRestBytes = 96ull;  // 8 coeffs * 3 RGB * 4 B
+    else if (shDegree == 1u)
+        shRestBytes = 36ull;  // 3 coeffs * 3 RGB * 4 B
+    return static_cast<std::uint64_t>(splatCount) * (kBaseBytesPerSplat + shRestBytes);
 }
 
 std::uint64_t EstimatePlayerRenderTargetVramBytes(const PerformanceBudgetSample& sample)
@@ -2045,6 +2156,7 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         if (bucketSum > 0.01f)
         {
             report.UsedLiveGpuTimings = true;
+            report.LiveGpuBlendWeight = liveWeight;
             report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs > 0.0f ? sample.LiveGpu.TotalGpuMs : bucketSum;
             if (sample.LiveGpu.GeometryMs > 0.0f)
             {
@@ -2070,6 +2182,7 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         else if (sample.LiveGpu.TotalGpuMs > 0.01f)
         {
             report.UsedLiveGpuTimings = true;
+            report.LiveGpuBlendWeight = liveWeight;
             report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs;
             const float gpuStaticSum = std::max(0.01f, geometryMs + shadowsLightingMs + drawPassesMs + postReflMs);
             const float scaledTotal = sample.LiveGpu.TotalGpuMs * livePixelBoundFactor;
@@ -2102,13 +2215,18 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         : "Keep material textures compressed and enable mip streaming on large environment assets.";
 
     // 6. Simulation & Physics
-    const bool isMobileOrWeb = (platform == TargetPlatform::SteamDeck || IsIosPlatform(platform) ||
-                                IsAndroidPlatform(platform) || platform == TargetPlatform::Web);
-    const float physicsScale = isMobileOrWeb ? 1.35f : 1.0f;
+    const float hostCpu = std::clamp(
+        sample.HostRelativeCpuThroughput > 0.0f ? sample.HostRelativeCpuThroughput : 1.0f,
+        0.35f, 4.0f);
+    const float targetCpu = TargetPlatformRelativeCpuThroughput(platform);
+    const float cpuScale = std::clamp(hostCpu / targetCpu, 0.25f, 6.0f);
+    // HostRenderCpuMs ("Time/Render") includes the whole Editor render loop (UI, gizmos,
+    // previews, multi-viewport) and is intentionally excluded; scene CPU submission cost
+    // is modeled from scene-scoped effectiveDrawCalls and EntityCount.
     const float simulationMs =
         (static_cast<float>(sample.PhysicsBodyCount) / 100.0f) * profile->PhysicsBodyPerHundredMs +
         (static_cast<float>(sample.EntityCount) / 1000.0f) * profile->EntityPerThousandMs +
-        sample.HostPhysicsMs * 0.5f * physicsScale;
+        sample.HostPhysicsMs * 0.5f * cpuScale;
     const std::string simMetrics = std::format(
         "{} entities · {} physics bodies",
         sample.EntityCount,

@@ -332,6 +332,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
     Include/Components/Rendering/PostProcessEffects/LocalExposureEffect.h
+    Include/Components/Rendering/PostProcessEffects/NeuralLookEffect.h
     Include/Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h
     Include/Components/Rendering/PostProcessEffects/PathTracingEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
@@ -685,6 +686,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LocalExposureNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/NeuralLookNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.cpp

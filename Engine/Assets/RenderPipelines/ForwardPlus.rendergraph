@@ -417,8 +417,17 @@
     },
     {
       "enabled": true,
-      "id": "SubsurfaceScattering",
+      "id": "NeuralLook",
       "input": "HDRPathTrace",
+      "depth": "View.DepthResolved",
+      "normalRoughness": "View.WorldNormalRoughness",
+      "output": "HDRNeuralLook",
+      "type": "NeuralLook"
+    },
+    {
+      "enabled": true,
+      "id": "SubsurfaceScattering",
+      "input": "HDRNeuralLook",
       "depth": "View.DepthResolved",
       "output": "HDRSubsurface",
       "type": "SubsurfaceScattering"
@@ -3256,6 +3265,20 @@
       ]
     },
     "HDRPathTrace": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRNeuralLook": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

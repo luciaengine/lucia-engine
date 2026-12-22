@@ -235,6 +235,7 @@ struct PerformanceBudgetSample
     float HostFrameMs = 0.0f;
     float HostRenderCpuMs = 0.0f;
     float HostPhysicsMs = 0.0f;
+    float HostRelativeCpuThroughput = 1.0f;
     LiveGpuPassTimings LiveGpu;
 
     BudgetScope Scope = BudgetScope::WholeScene;
@@ -295,6 +296,7 @@ struct PerformanceBudgetReport
     bool UsedLiveGpuTimings = false;
     bool UsedGameViewGpuTimings = false;
     float HostLiveGpuMs = 0.0f;
+    float LiveGpuBlendWeight = 0.0f;
     BudgetScope Scope = BudgetScope::WholeScene;
     bool UsedGameCamera = false;
     std::string GameCameraName;
@@ -335,6 +337,9 @@ float ComputeLiveGpuBlendWeight(GpuArchitectureClass hostArch,
                                 float hostThroughput,
                                 GpuArchitectureClass targetArch,
                                 float targetThroughput);
+float TargetPlatformRelativeCpuThroughput(TargetPlatform platform);
+float EstimateHostRelativeCpuThroughput(std::string_view cpuBrand);
+std::uint64_t EstimateGaussianSplatGpuBufferBytes(std::size_t splatCount, std::uint32_t shDegree);
 std::uint64_t EstimatePlayerRenderTargetVramBytes(const PerformanceBudgetSample& sample);
 
 PerformanceBudgetReport EvaluatePerformanceBudget(

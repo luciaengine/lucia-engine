@@ -695,6 +695,13 @@ struct PostProcessSettings
     float32 LocalExposureBlurredLuminanceBlend = 0.6f;
     float32 LocalExposureMiddleGrey = 0.18f;
 
+    // Real-time GPU neural relighting and detail pass (NeuralLookEffect / NeuralLookNode).
+    float32 NeuralLookIntensity = 0.0f;
+    float32 NeuralLookToneIntensity = 1.0f;
+    float32 NeuralLookStructureIntensity = 0.75f;
+    float32 NeuralLookHaloGuard = 0.70f;
+    float32 NeuralLookSkinProtection = 0.65f;
+
     // Separable Burley screen-space subsurface scattering (SubsurfaceScatteringEffect / Node).
     float32 SubsurfaceScatterScale = 0.0f;
     float32 SubsurfaceMeanFreePathR = 0.012f;
@@ -745,6 +752,7 @@ struct PostProcessSettings
     bool IsDofActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsMotionBlurActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsLocalExposureActive(float32 epsilon = 1.0f / 1024.0f) const;
+    bool IsNeuralLookActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsSubsurfaceScatteringActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeatDistortionActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeightFogActive(float32 epsilon = 1.0f / 1024.0f) const;

@@ -4,6 +4,7 @@
 #include "Editor/Registries/EditorAssistantBridge.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "EditorPanelIds.h"
+#include "Mathematics/Interpolation.h"
 #include "PerformanceBudget/PerformanceBudgetState.h"
 #include "Platform/Clipboard.h"
 #include "Types/StringId.h"
@@ -509,6 +510,12 @@ void PerformanceBudgetPanel::Refresh()
 
     if (Label* disclaimer = m_Disclaimer.Get())
     {
+        const float blendWeight = report.LiveGpuBlendWeight > 0.0f
+            ? Math::Clamp01(report.LiveGpuBlendWeight)
+            : 0.50f;
+        const int livePct = static_cast<int>(std::lround(blendWeight * 100.0f));
+        const int staticPct = 100 - livePct;
+
         if (report.Scope == BudgetScope::GameView)
         {
             if (report.UsedGameViewGpuTimings)
@@ -516,7 +523,9 @@ void PerformanceBudgetPanel::Refresh()
                 const std::string camLabel =
                     report.GameCameraName.empty() ? std::string("Active Camera") : report.GameCameraName;
                 disclaimer->SetText(std::format(
-                    "Blended 50/50 from Game View camera '{}' ({:.2f} ms live Game View GPU).",
+                    "Blended {}/{} (live/static) from Game View camera '{}' ({:.2f} ms live Game View GPU).",
+                    livePct,
+                    staticPct,
                     camLabel,
                     report.HostLiveGpuMs));
             }
@@ -534,7 +543,9 @@ void PerformanceBudgetPanel::Refresh()
         else if (report.UsedLiveGpuTimings)
         {
             disclaimer->SetText(std::format(
-                "Blended 50/50 from whole-scene complexity estimates and scaled live GPU pass timings ({:.2f} ms host).",
+                "Blended {}/{} (live/static) from whole-scene complexity estimates and scaled live GPU pass timings ({:.2f} ms host).",
+                livePct,
+                staticPct,
                 report.HostLiveGpuMs));
         }
         else
