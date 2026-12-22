@@ -4,6 +4,7 @@ import copy
 import io
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import struct
@@ -334,6 +335,16 @@ class PublishingTests(unittest.TestCase):
         call = text.find("/src/Tools/Scripts/deck_template.py manifest")
         self.assertNotEqual(call, -1)
         self.assertLess(text.find("Wrote game.config"), call)
+
+    def test_smoke_markers_are_lines_the_player_logs(self):
+        markers = re.findall(r"'([^']+)' not in text", pub.REMOTE_SMOKE)
+        self.assertEqual(len(markers), 2)
+        player_sources = Path(__file__).resolve().parents[1] / "Apps/Player/Source"
+        if not player_sources.is_dir():
+            self.skipTest("Player sources are not part of this remote unit-test bundle")
+        logged = "".join(path.read_text(encoding="utf-8") for path in sorted(player_sources.glob("*.cpp")))
+        for marker in markers:
+            self.assertTrue('"' + marker in logged, marker + " is not a line the Player logs")
 
     def test_promotion_failure_restores_both_old_outputs(self):
         candidate, output = self.root / "candidate", self.root / "output"
