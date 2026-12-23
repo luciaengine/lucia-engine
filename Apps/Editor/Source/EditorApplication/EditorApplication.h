@@ -196,6 +196,7 @@ class EditorApplication : public Application
     bool TryInterceptQuitForUnsavedChanges();
     bool m_WorkspaceQuitPending = false;
     void ResetLayoutToDefault();
+    void ShowProjectPicker();
     /// Show or activate the named panel in the main editor window.
     /// preferredLeafId optionally hints which existing leaf the new tab should join.
     void OpenPanel(const std::string& panelId, const std::string& preferredLeafId = {});

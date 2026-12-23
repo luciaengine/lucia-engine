@@ -5330,19 +5330,7 @@ bool EditorApplication::Initialize()
                                     m_SceneEditor->RequestRevertScene();
                             });
                         };
-                        toolbarCb.onProjectFolderClicked = [this]() {
-                            if (m_ProjectPickerModal)
-                            {
-                                auto& engine = EngineCore::GetInstance();
-                                std::filesystem::path currentWorkspace = engine.GetWorkspaceRoot();
-                                if (!currentWorkspace.empty())
-                                    m_ProjectPickerModal->SetPath(currentWorkspace);
-                                m_ProjectPickerModal->Show();
-                                // The toolbar opens the picker over a usable editor
-                                // session, so the user must always be able to dismiss it.
-                                m_ProjectPickerModal->SetShowButtons(true);
-                            }
-                        };
+                        toolbarCb.onProjectFolderClicked = [this]() { ShowProjectPicker(); };
                         toolbarCb.onFullscreenToggleClicked = [this]() {
                             if (!m_PlayMode)
                                 return;
@@ -9778,6 +9766,20 @@ void EditorApplication::ShowTabContextMenu(const std::string& panelId, float x, 
     });
 
     menu->Show(window, static_cast<int>(x), static_cast<int>(y));
+}
+
+void EditorApplication::ShowProjectPicker()
+{
+    if (!m_ProjectPickerModal)
+        return;
+    auto& engine = EngineCore::GetInstance();
+    std::filesystem::path currentWorkspace = engine.GetWorkspaceRoot();
+    if (!currentWorkspace.empty())
+        m_ProjectPickerModal->SetPath(currentWorkspace);
+    m_ProjectPickerModal->Show();
+    // The menu and toolbar open the picker over a usable editor session,
+    // so the user must always be able to dismiss it.
+    m_ProjectPickerModal->SetShowButtons(true);
 }
 
 void EditorApplication::ResetLayoutToDefault()

@@ -72,6 +72,7 @@ class EditorToolbar
     EditorPanelManager* m_PanelManager = nullptr; // non-owning, owned by EditorApplication
     Platform::Window* m_Window = nullptr;
     UIElement::WeakRef<EditorTitleBar> m_TitleBar;
+    ScopedSubscription m_OpenProjectItem;
     ScopedSubscription m_ExitItem;
     // Rebuilds the menus so their shortcut text follows a changed binding.
     EventSubscription m_ShortcutBindingsSaved;

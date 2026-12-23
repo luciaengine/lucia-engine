@@ -94,11 +94,12 @@ TEST(EditorMenuBarBuilderTests, WindowComesAfterTheContributedMenus)
 TEST(EditorMenuBarBuilderTests, FileCommandsGetTheirActionIcons)
 {
     RecordingToolbar toolbar;
-    const std::array<EditorMenuPathItem, 4> commands{{
+    const std::array<EditorMenuPathItem, 5> commands{{
         {"File/New Scene", 1, ""},
         {"File/Open Scene...", 2, ""},
         {"File/Save Scene", 3, ""},
         {"File/Save Scene As...", 4, ""},
+        {"File/Open Project...", 5, ""},
     }};
     EditorMenuBarBuilder(toolbar, [](std::string_view) -> uint32_t { return 0xFF77B9FF; })
         .Build(commands, [](uint32_t) {}, [](uint32_t) { return 0u; });
@@ -108,6 +109,7 @@ TEST(EditorMenuBarBuilderTests, FileCommandsGetTheirActionIcons)
     EXPECT_EQ(toolbar.Icons[1].Title, "editor:Icons/folder_open.svg");
     EXPECT_EQ(toolbar.Icons[2].Title, "editor:Icons/save.svg");
     EXPECT_EQ(toolbar.Icons[3].Title, toolbar.Icons[2].Title);
+    EXPECT_EQ(toolbar.Icons[4].Title, "editor:Icons/folder_open.svg");
     EXPECT_EQ(toolbar.Icons[0].ParentMenuId, 0xFF77B9FFu);
 }
 

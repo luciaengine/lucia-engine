@@ -98,9 +98,14 @@ bool EditorToolbar::Install(Platform::Window* window, EditorApplication* app, Ed
     if (preferences.Load())
         (void)preferences.TryGetBool(kLuciaToolbarVisiblePreference, m_LuciaToolbarVisible);
 #endif
+    m_OpenProjectItem = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
+        .Path = "File/Open Project...",
+        .Priority = 4,
+        .Action = [app]() { app->ShowProjectPicker(); },
+        .SeparatorBefore = true});
     m_ExitItem = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
         .Path = "File/Exit",
-        .Priority = 4,
+        .Priority = 5,
         .Action = [app]() {
             if (!app->TryInterceptQuitForUnsavedChanges())
                 app->RequestExit();
@@ -170,6 +175,7 @@ void EditorToolbar::Uninstall()
     if (auto* titleBar = m_TitleBar.Get())
         titleBar->Bind(nullptr, nullptr);
     m_TitleBar = {};
+    m_OpenProjectItem.Reset();
     m_ExitItem.Reset();
     m_ShortcutBindingsSaved.Reset();
     m_HistoryChanged.Reset();

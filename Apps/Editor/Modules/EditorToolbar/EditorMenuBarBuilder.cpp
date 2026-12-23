@@ -17,7 +17,7 @@ const char* MenuCommandIcon(std::string_view path)
 {
     if (path == "File/New Scene")
         return EditorIcons::kScene;
-    if (path == "File/Open Scene...")
+    if (path == "File/Open Scene..." || path == "File/Open Project...")
         return EditorIcons::kFolderOpen;
     if (path == "File/Save Scene" || path == "File/Save Scene As...")
         return EditorIcons::kSave;
