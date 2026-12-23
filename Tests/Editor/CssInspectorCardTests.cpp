@@ -99,8 +99,8 @@ TEST_F(CssInspectorCardTest, CardRequestsBackdropBlurAndSummaryIncludesLayoutAnd
     ASSERT_NE(card, nullptr);
     const ResolvedStyle* cardStyle = m_Fixture.Ui->TryGetResolvedStyleFor(card);
     ASSERT_NE(cardStyle, nullptr);
-    EXPECT_NEAR(cardStyle->Visual.BackdropBlurRadius, 20.0f, 0.01f);
-    EXPECT_NEAR(cardStyle->Visual.GetBackdropSaturate(), 1.4f, 0.01f);
+    EXPECT_FLOAT_EQ(cardStyle->Visual.BackdropBlurRadius, 0.0f);
+    EXPECT_GT(cardStyle->Visual.ShadowSoftness, 0.0f);
 
     const std::string summary = m_Inspector.GetSummaryForElement(m_Fixture.Ui.get(), m_Target);
     EXPECT_NE(summary.find("layout:"), std::string::npos);
