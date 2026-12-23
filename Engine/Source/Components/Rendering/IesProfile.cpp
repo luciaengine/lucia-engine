@@ -271,6 +271,59 @@ bool IesProfile::Parse(std::string_view text, IesProfile& out, std::string& outE
     }
 
     NumericReader reader(numericText);
+    float tiltMultiplier = 1.0f;
+    if (tiltInclude)
+    {
+        int tiltFunction = 0;
+        int tiltCount = 0;
+        if (!reader.NextInt(tiltFunction) || !reader.NextInt(tiltCount))
+        {
+            outError = "IES TILT=INCLUDE data is missing its tilt function or tilt angle count.";
+            return false;
+        }
+        if (tiltFunction < 1 || tiltFunction > 3)
+        {
+            outError = "IES tilt function must be 1, 2, or 3.";
+            return false;
+        }
+        if (tiltCount < 1 || tiltCount > 360)
+        {
+            outError = "IES tilt angle count must be between 1 and 360.";
+            return false;
+        }
+        std::vector<float> tiltAngles(static_cast<size_t>(tiltCount));
+        std::vector<float> tiltMultipliers(static_cast<size_t>(tiltCount));
+        for (int i = 0; i < tiltCount; ++i)
+        {
+            if (!reader.NextFloat(tiltAngles[static_cast<size_t>(i)]))
+            {
+                outError = "IES tilt angle table is malformed.";
+                return false;
+            }
+            const float angle = tiltAngles[static_cast<size_t>(i)];
+            if (angle < -180.0f || angle > 180.0f)
+            {
+                outError = "IES tilt angles must be between -180 and 180 degrees.";
+                return false;
+            }
+            if (i > 0 && !(angle > tiltAngles[static_cast<size_t>(i - 1)]))
+            {
+                outError = "IES tilt angles must be strictly increasing.";
+                return false;
+            }
+        }
+        for (int i = 0; i < tiltCount; ++i)
+        {
+            if (!reader.NextFloat(tiltMultipliers[static_cast<size_t>(i)]) ||
+                tiltMultipliers[static_cast<size_t>(i)] < 0.0f)
+            {
+                outError = "IES tilt multipliers must be non-negative finite numbers.";
+                return false;
+            }
+        }
+        tiltMultiplier = TiltMultiplierAtZero(tiltAngles, tiltMultipliers);
+    }
+
     int numLamps = 0;
     float lumensPerLamp = 0.0f;
     float candelaMultiplier = 0.0f;
@@ -406,59 +459,6 @@ bool IesProfile::Parse(std::string_view text, IesProfile& out, std::string& outE
             return false;
         }
         candela[i] = value;
-    }
-
-    float tiltMultiplier = 1.0f;
-    if (tiltInclude)
-    {
-        int tiltFunction = 0;
-        int tiltCount = 0;
-        if (!reader.NextInt(tiltFunction) || !reader.NextInt(tiltCount))
-        {
-            outError = "IES TILT=INCLUDE data is missing its tilt function or tilt angle count.";
-            return false;
-        }
-        if (tiltFunction < 1 || tiltFunction > 3)
-        {
-            outError = "IES tilt function must be 1, 2, or 3.";
-            return false;
-        }
-        if (tiltCount < 1 || tiltCount > 360)
-        {
-            outError = "IES tilt angle count must be between 1 and 360.";
-            return false;
-        }
-        std::vector<float> tiltAngles(static_cast<size_t>(tiltCount));
-        std::vector<float> tiltMultipliers(static_cast<size_t>(tiltCount));
-        for (int i = 0; i < tiltCount; ++i)
-        {
-            if (!reader.NextFloat(tiltAngles[static_cast<size_t>(i)]))
-            {
-                outError = "IES tilt angle table is malformed.";
-                return false;
-            }
-            const float angle = tiltAngles[static_cast<size_t>(i)];
-            if (angle < -180.0f || angle > 180.0f)
-            {
-                outError = "IES tilt angles must be between -180 and 180 degrees.";
-                return false;
-            }
-            if (i > 0 && !(angle > tiltAngles[static_cast<size_t>(i - 1)]))
-            {
-                outError = "IES tilt angles must be strictly increasing.";
-                return false;
-            }
-        }
-        for (int i = 0; i < tiltCount; ++i)
-        {
-            if (!reader.NextFloat(tiltMultipliers[static_cast<size_t>(i)]) ||
-                tiltMultipliers[static_cast<size_t>(i)] < 0.0f)
-            {
-                outError = "IES tilt multipliers must be non-negative finite numbers.";
-                return false;
-            }
-        }
-        tiltMultiplier = TiltMultiplierAtZero(tiltAngles, tiltMultipliers);
     }
 
     if (!reader.AtEnd())

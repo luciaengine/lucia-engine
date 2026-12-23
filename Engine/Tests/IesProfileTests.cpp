@@ -22,12 +22,15 @@ constexpr float kFourPi = 12.56637061f;
 
 std::string MakeIes(const std::string& tag, int photometricType, const std::vector<float>& vertical,
                     const std::vector<float>& horizontal, const std::vector<float>& candela, float multiplier = 1.0f,
-                    const std::string& tilt = "TILT=NONE", const std::string& trailing = "")
+                    const std::string& tilt = "TILT=NONE", const std::string& trailing = "",
+                    const std::string& tiltBlock = "")
 {
     std::ostringstream out;
     if (!tag.empty())
         out << tag << "\n";
     out << "[TEST] synthetic LM-63 profile\n[MANUFAC] IesProfileTests\n" << tilt << "\n";
+    if (!tiltBlock.empty())
+        out << tiltBlock;
     out << "1 1000 " << multiplier << " " << vertical.size() << " " << horizontal.size() << " " << photometricType
         << " 2 0 0 0 1 0 100\n";
     for (float value : vertical)
@@ -148,11 +151,51 @@ TEST(IesProfile, ParsesEmbeddedTiltTableAtZeroDegrees)
     IesProfile profile;
     std::string error;
     ASSERT_TRUE(ParseText(MakeIes("[IESNA:LM-63-2002]", 1, {0.0f, 90.0f}, {0.0f, 90.0f},
-                                  {10.0f, 20.0f, 30.0f, 40.0f}, 1.0f, "TILT=INCLUDE", "1 3 0 45 90 2.0 1.0 0.5\n"),
+                                  {10.0f, 20.0f, 30.0f, 40.0f}, 1.0f, "TILT=INCLUDE", "",
+                                  "1\n3\n0 45 90\n2.0 1.0 0.5\n"),
                           profile, &error))
         << error;
     EXPECT_FLOAT_EQ(profile.PeakCandela(), 80.0f);
     EXPECT_FLOAT_EQ(profile.Sample(90.0f, 90.0f), 1.0f);
+}
+
+TEST(IesProfile, ParsesLm63TiltIncludeBeforePhotometricHeader)
+{
+    // Valid IESNA LM-63-2002 file with TILT=INCLUDE: geometry, count, angles, and
+    // multiplying factors appear immediately after TILT=INCLUDE, before numLamps.
+    const std::string validLm63 =
+        "IESNA:LM-63-2002\n"
+        "[TEST] LM-63 TILT=INCLUDE ordering\n"
+        "[MANUFAC] IesProfileTests\n"
+        "TILT=INCLUDE\n"
+        "2\n"
+        "4\n"
+        "-15 15 45 90\n"
+        "0.8 1.6 1.0 0.5\n"
+        "1 1000 2.5 2 2 1 2 0 0 0\n"
+        "1 1 100\n"
+        "0 90\n"
+        "0 90\n"
+        "10 20\n"
+        "30 40\n";
+
+    IesProfile profile;
+    std::string error;
+    ASSERT_TRUE(ParseText(validLm63, profile, &error)) << error;
+    // At 0 degrees, linear interpolation between (-15, 0.8) and (15, 1.6) yields 1.2.
+    // Peak candela = 40 * 2.5 * 1.2 = 120.
+    EXPECT_FLOAT_EQ(profile.PeakCandela(), 120.0f);
+    EXPECT_FLOAT_EQ(profile.Sample(0.0f, 0.0f), 0.25f);
+    EXPECT_FLOAT_EQ(profile.Sample(90.0f, 0.0f), 0.5f);
+    EXPECT_FLOAT_EQ(profile.Sample(0.0f, 90.0f), 0.75f);
+    EXPECT_FLOAT_EQ(profile.Sample(90.0f, 90.0f), 1.0f);
+
+    // Placing the tilt table after the candela table is invalid in LM-63 and must be rejected.
+    IesProfile invalidProfile;
+    std::string invalidError;
+    EXPECT_FALSE(ParseText(MakeIes("[IESNA:LM-63-2002]", 1, {0.0f, 90.0f}, {0.0f, 90.0f},
+                                   {10.0f, 20.0f, 30.0f, 40.0f}, 1.0f, "TILT=INCLUDE", "1 3 0 45 90 2.0 1.0 0.5\n"),
+                           invalidProfile, &invalidError));
 }
 
 TEST(IesProfile, BilinearInterpolationAndVerticalBounds)
