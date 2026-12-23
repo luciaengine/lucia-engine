@@ -1,0 +1,47 @@
+<!-- ThreeJsDemoModal (Packages/threejs-runtime/Editor/ThreeJsDemoModal.h): preflight check,
+     optional Three.js installation, cancellation, and launch dialog for Tools/Three.js/Run Demo. -->
+<UIElement class="modal-backdrop">
+  <UIElement id="threejs-demo-window" class="modal-window modal-window-shadow modal-window-bounded modal-window-560">
+    <UIElement class="modal-header">
+      <Label id="threejs-demo-title" class="modal-title modal-title-compact" text="Run Three.js Demo" />
+    </UIElement>
+    <ScrollView id="threejs-demo-scroll" class="modal-content-scroll">
+      <UIElement id="threejs-demo-content" class="modal-content modal-content-column">
+        <Label id="threejs-demo-intro" class="modal-message threejs-demo-wrap" text="Checks the demo script, the three npm package, and the @openengine/web runtime before starting the session." />
+        <UIElement class="threejs-demo-checks">
+          <UIElement class="threejs-demo-row">
+            <UIElement class="threejs-demo-row-header">
+              <Label class="threejs-demo-row-title" text="Demo script" />
+              <Label id="threejs-check-script-status" class="threejs-demo-badge" text="Missing" />
+              <Button id="threejs-demo-choose-script" class="secondary small" text="Choose Script..." />
+            </UIElement>
+            <Label id="threejs-check-script-detail" class="threejs-demo-detail" />
+          </UIElement>
+          <UIElement class="threejs-demo-row">
+            <UIElement class="threejs-demo-row-header">
+              <Label class="threejs-demo-row-title" text="Three.js package" />
+              <Label id="threejs-check-three-status" class="threejs-demo-badge" text="Missing" />
+            </UIElement>
+            <Label id="threejs-check-three-detail" class="threejs-demo-detail" />
+          </UIElement>
+          <UIElement class="threejs-demo-row">
+            <UIElement class="threejs-demo-row-header">
+              <Label class="threejs-demo-row-title" text="@openengine/web runtime" />
+              <Label id="threejs-check-web-status" class="threejs-demo-badge" text="Missing" />
+            </UIElement>
+            <Label id="threejs-check-web-detail" class="threejs-demo-detail" />
+          </UIElement>
+        </UIElement>
+        <Label id="threejs-demo-status" class="threejs-demo-status hidden" />
+        <Label id="threejs-demo-log" class="threejs-demo-log hidden" />
+      </UIElement>
+    </ScrollView>
+    <UIElement class="modal-footer">
+      <Button id="threejs-demo-recheck" class="secondary" text="Recheck" />
+      <Button id="threejs-demo-install" class="secondary hidden" text="Install Three.js" />
+      <UIElement class="modal-footer-spacer" />
+      <Button id="threejs-demo-cancel" class="secondary" text="Cancel" />
+      <Button id="threejs-demo-run" class="primary" text="Run Demo" />
+    </UIElement>
+  </UIElement>
+</UIElement>

@@ -1,3 +1,4 @@
+#include "ThreeJsDemoModal.h"
 #include "ThreeJsEditorPlugin.h"
 
 #include "Components/Name.h"
@@ -2060,10 +2061,33 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
         const auto lock = alive.lock();
         if (!lock || !*lock || !m_Attached)
             return;
-        std::filesystem::path demoPath;
+        std::filesystem::path sourceRoot;
 #ifdef GE_THREEJS_SOURCE_ROOT
-        demoPath = std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Apps" / "WebLibrary" / "examples" / "three" / "main.js";
+        sourceRoot = std::filesystem::path(GE_THREEJS_SOURCE_ROOT);
 #endif
+        if (m_DemoModal)
+        {
+            const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+            m_DemoModal->Show(
+                sourceRoot,
+                projectRoot,
+                [this, alive](const std::filesystem::path& script,
+                              const std::filesystem::path& threeRoot,
+                              const std::filesystem::path& webRoot,
+                              std::string& outError) -> bool
+                {
+                    const auto innerLock = alive.lock();
+                    if (!innerLock || !*innerLock || !m_Attached)
+                    {
+                        outError = "Three.js editor plugin is no longer attached.";
+                        return false;
+                    }
+                    return StartSession(script, threeRoot, webRoot, 1280, 720, 1.0, outError);
+                });
+            return;
+        }
+        const std::filesystem::path demoPath =
+            sourceRoot.empty() ? std::filesystem::path{} : (sourceRoot / "Apps" / "WebLibrary" / "examples" / "three" / "main.js");
         std::error_code ec;
         if (demoPath.empty() || !std::filesystem::is_regular_file(demoPath, ec))
         {

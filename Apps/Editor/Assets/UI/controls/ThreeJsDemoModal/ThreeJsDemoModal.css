@@ -1,0 +1,81 @@
+/* Styles for ThreeJsDemoModal. One selector per rule; font sizes stay at or above 12px. */
+
+.threejs-demo-wrap {
+	overflow-wrap: break-word;
+}
+
+.threejs-demo-checks {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.threejs-demo-row {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 10px;
+	border-radius: 6px;
+	border-width: 1px;
+	border-color: var(--ui_color_border);
+	background-color: var(--ui_color_bg_field);
+}
+
+.threejs-demo-row-header {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+}
+
+.threejs-demo-row-title {
+	flex-grow: 1;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--ui_color_text);
+}
+
+.threejs-demo-badge {
+	padding: 2px 8px;
+	border-radius: 4px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--ui_color_text);
+	background-color: var(--ui_color_bg_toolbar);
+}
+
+.threejs-demo-badge-ready {
+	color: var(--ui_color_accent_green);
+}
+
+.threejs-demo-badge-missing {
+	color: var(--ui_color_error_text);
+}
+
+.threejs-demo-detail {
+	font-size: 12px;
+	color: var(--ui_color_text_dim);
+	overflow-wrap: break-word;
+}
+
+.threejs-demo-status {
+	font-size: 12px;
+	color: var(--ui_color_text);
+	overflow-wrap: break-word;
+}
+
+.threejs-demo-status-error {
+	color: var(--ui_color_error_text);
+}
+
+.threejs-demo-log {
+	padding: 8px 10px;
+	border-radius: 4px;
+	border-width: 1px;
+	border-color: var(--ui_color_border);
+	background-color: var(--ui_color_bg_field);
+	color: var(--ui_color_text_dim);
+	font-size: 12px;
+	white-space: pre;
+	overflow-wrap: break-word;
+}

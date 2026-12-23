@@ -16,6 +16,7 @@
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/AssetOpenerRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
+#include "Editor/ThreeJsDemoModal.h"
 #include "Editor/ThreeJsEditorPlugin.h"
 #include "InspectorRegistry.h"
 #include "Input/InputSystem.h"
@@ -9162,3 +9163,109 @@ TEST(ThreeJsRuntimeTests, JscCompatTypedArrayOffsetsAndDetachArrayBuffer)
     const std::string_view slice(backing.data(), 28u);
     ASSERT_TRUE(runtime.EvaluateScript(slice, "<slice-test>", error)) << error;
 }
+
+#ifdef GE_THREEJS_HAS_EDITOR_SDK
+namespace
+{
+void WriteStubFile(const std::filesystem::path& path)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path);
+    out << "export {};\n";
+}
+} // namespace
+
+TEST(ThreeJsDemoModalTests, MissingRequirementsProduceInstallPlan)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "threejs_demo_modal_missing_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path sourceRoot = tempRoot / "source";
+    const std::filesystem::path projectRoot = tempRoot / "project";
+    std::filesystem::create_directories(projectRoot);
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "package.json");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "tsconfig.build.json");
+
+    const auto preflight = GameEngine::ThreeJsRuntime::InspectThreeJsDemoRequirements(sourceRoot, projectRoot);
+    EXPECT_FALSE(preflight.HasDemoScript);
+    EXPECT_FALSE(preflight.HasThree);
+    EXPECT_FALSE(preflight.HasWebLibrary);
+    EXPECT_FALSE(preflight.IsReady());
+    EXPECT_TRUE(preflight.UsesRepoWebLibrary);
+    EXPECT_TRUE(preflight.CanBuildWebLibrary);
+
+    const auto plan = GameEngine::ThreeJsRuntime::BuildThreeJsInstallPlan(preflight);
+    ASSERT_EQ(plan.size(), 2u);
+    EXPECT_NE(plan[0].Command.find("npm install"), std::string::npos);
+    EXPECT_NE(plan[1].Command.find("tsc -p tsconfig.build.json"), std::string::npos);
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
+TEST(ThreeJsDemoModalTests, CompleteRequirementsAreReadyWithNoInstallPlan)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "threejs_demo_modal_ready_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path sourceRoot = tempRoot / "source";
+    const std::filesystem::path projectRoot = tempRoot / "project";
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "examples" / "three" / "main.js");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "node_modules" / "three" / "build" / "three.module.js");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "dist" / "src" / "index.js");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "package.json");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "tsconfig.build.json");
+
+    const auto preflight = GameEngine::ThreeJsRuntime::InspectThreeJsDemoRequirements(sourceRoot, projectRoot);
+    EXPECT_TRUE(preflight.HasDemoScript);
+    EXPECT_TRUE(preflight.HasThree);
+    EXPECT_TRUE(preflight.HasWebLibrary);
+    EXPECT_TRUE(preflight.IsReady());
+    EXPECT_TRUE(GameEngine::ThreeJsRuntime::BuildThreeJsInstallPlan(preflight).empty());
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
+TEST(ThreeJsDemoModalTests, CustomScriptWithProjectDependenciesWorksWithoutSourceRoot)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "threejs_demo_modal_custom_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path projectRoot = tempRoot / "project";
+    const std::filesystem::path customScript = projectRoot / "demo.mjs";
+    WriteStubFile(customScript);
+    WriteStubFile(projectRoot / "node_modules" / "three" / "build" / "three.module.js");
+    WriteStubFile(projectRoot / "node_modules" / "@openengine" / "web" / "dist" / "src" / "index.js");
+
+    const auto preflight =
+        GameEngine::ThreeJsRuntime::InspectThreeJsDemoRequirements({}, projectRoot, customScript);
+    EXPECT_TRUE(preflight.IsReady());
+    EXPECT_EQ(preflight.DemoScriptPath, customScript.lexically_normal());
+    EXPECT_TRUE(GameEngine::ThreeJsRuntime::BuildThreeJsInstallPlan(preflight).empty());
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
+TEST(ThreeJsDemoModalTests, MissingRuntimeOnlySchedulesBuildStep)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "threejs_demo_modal_build_only_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path sourceRoot = tempRoot / "source";
+    const std::filesystem::path projectRoot = tempRoot / "project";
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "examples" / "three" / "main.js");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "node_modules" / "three" / "build" / "three.module.js");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "package.json");
+    WriteStubFile(sourceRoot / "Apps" / "WebLibrary" / "ts" / "tsconfig.build.json");
+
+    const auto preflight = GameEngine::ThreeJsRuntime::InspectThreeJsDemoRequirements(sourceRoot, projectRoot);
+    EXPECT_TRUE(preflight.HasDemoScript);
+    EXPECT_TRUE(preflight.HasThree);
+    EXPECT_FALSE(preflight.HasWebLibrary);
+    EXPECT_FALSE(preflight.IsReady());
+    const auto plan = GameEngine::ThreeJsRuntime::BuildThreeJsInstallPlan(preflight);
+    ASSERT_EQ(plan.size(), 1u);
+    EXPECT_NE(plan[0].Command.find("tsc -p tsconfig.build.json"), std::string::npos);
+    std::filesystem::remove_all(tempRoot, ec);
+}
+#endif

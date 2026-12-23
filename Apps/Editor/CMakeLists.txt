@@ -2116,6 +2116,7 @@ if(TARGET ThreeJsRuntimeCore)
 	target_compile_definitions(GePkgModule_ThreeJsEditor PRIVATE GE_THREEJS_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 	if(TARGET ThreeJsRuntimeTests)
 		target_sources(ThreeJsRuntimeTests PRIVATE
+			${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Editor/ThreeJsDemoModal.cpp
 			${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Editor/ThreeJsEditorPlugin.cpp)
 		target_include_directories(ThreeJsRuntimeTests PRIVATE
 			${CMAKE_SOURCE_DIR}/Apps/Editor/Include)

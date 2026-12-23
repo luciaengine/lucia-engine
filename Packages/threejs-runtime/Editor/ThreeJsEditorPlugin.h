@@ -32,6 +32,7 @@ class RGFrame;
 namespace GameEngine::ThreeJsRuntime
 {
 
+class ThreeJsDemoModal;
 class ThreeJsSession;
 struct WebGLPathTracingSettings;
 
@@ -52,6 +53,7 @@ public:
     bool ContributesSelectionMask() const override { return true; }
     void CollectSelectionMaskParts(ECS::World& world, ECS::EntityHandle entity,
                                    std::vector<Editor::SelectionMaskPart>& outParts) override;
+    void SetDemoModal(ThreeJsDemoModal* modal) { m_DemoModal = modal; }
 
 private:
     bool StartSession(const std::filesystem::path& entryScript, const std::filesystem::path& explicitThree,
@@ -94,6 +96,7 @@ private:
     ScopedSubscription m_RunDemoMenuItem;
     ScopedSubscription m_StopMenuItem;
     ScopedSubscription m_TogglePathTracingMenuItem;
+    ThreeJsDemoModal* m_DemoModal = nullptr;
     uint64_t m_RenderGraphTick = 0;
 
     uint32_t m_LastViewportW = 0;
