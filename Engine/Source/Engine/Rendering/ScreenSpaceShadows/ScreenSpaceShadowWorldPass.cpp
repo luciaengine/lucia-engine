@@ -2,6 +2,8 @@
 
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/WorldDistanceField.h"
+#include "Mathematics/MatrixOps.h"
 #include <optional>
 
 namespace GameEngine::Engine::Renderer
@@ -63,5 +65,44 @@ Rendering::MaterialKeyword ContributeScreenSpaceShadows(
             towardLight->v, view.Settings.ScreenSpaceShadowThickness, &filter);
     }
     return mask.IsValid() ? keywords | MaterialKeyword::ScreenSpaceShadows : keywords;
+}
+
+bool TakesDistanceFieldShadowMask(RenderServices& services, uint64_t worldId, const ResolvedShadowSettings& settings,
+                                  bool transmissiveOnly, Rendering::MaterialKeyword keywords)
+{
+    if (!settings.DistanceFieldShadows || transmissiveOnly ||
+        !Rendering::HasKeyword(keywords, Rendering::MaterialKeyword::Shadows) ||
+        !TowardShadowCastingPrimaryDirectional(services.GetWorldLights(worldId)).has_value())
+        return false;
+    auto* wdf = services.GetFeature<WorldDistanceFieldFeature>();
+    return wdf && wdf->HasWorldData(worldId);
+}
+
+Rendering::MaterialKeyword ContributeDistanceFieldShadows(
+    RenderServices& services, Rendering::RenderGraph::RGFrame& frame,
+    const ScreenSpaceShadowView& view, Rendering::RenderGraph::RGTexture& mask,
+    Rendering::MaterialKeyword keywords)
+{
+    using Rendering::MaterialKeyword;
+    if (!TakesDistanceFieldShadowMask(services, view.WorldId, view.Settings, view.TransmissiveOnly, keywords))
+        return keywords;
+    if (!view.CanDeclare || !view.Depth.IsValid() || !view.Camera || !services.GetDevice())
+        return keywords;
+    const auto towardLight = TowardShadowCastingPrimaryDirectional(services.GetWorldLights(view.WorldId));
+    auto* wdf = services.GetFeature<WorldDistanceFieldFeature>();
+    if (!towardLight || !wdf)
+        return keywords;
+
+    const Mathematics::Vector3 focusPos{view.Camera->cameraPos.x, view.Camera->cameraPos.y, view.Camera->cameraPos.z};
+    const Mathematics::Vector3 sunDir =
+        Mathematics::Vector3{towardLight->v[0], towardLight->v[1], towardLight->v[2]}.NormalizeOr({0.0f, 1.0f, 0.0f});
+    const Mathematics::Matrix4x4 invViewProj = Mathematics::Inverse(view.Camera->viewProj);
+    const Rendering::RenderGraph::RGTexture combinedMask = wdf->DeclareSunShadowMask(
+        frame, *services.GetDevice(), view.WorldId, view.ViewId, focusPos, invViewProj, sunDir,
+        view.Settings.DistanceFieldShadowSoftness, view.Settings.DistanceFieldShadowMaxDistance, view.Depth, mask);
+    if (!combinedMask.IsValid())
+        return keywords;
+    mask = combinedMask;
+    return keywords | MaterialKeyword::ScreenSpaceShadows;
 }
 } // namespace GameEngine::Engine::Renderer

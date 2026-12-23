@@ -641,6 +641,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/PlanarReflectionMath.cpp
 	Source/Engine/Rendering/ContactShadowFeature.cpp
 	Source/Engine/Rendering/Systems/ContactShadowSystem.cpp
+	Source/Engine/Rendering/Systems/WorldDistanceFieldSystem.cpp
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.cpp

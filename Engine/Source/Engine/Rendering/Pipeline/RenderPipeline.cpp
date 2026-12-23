@@ -3728,7 +3728,8 @@ void RenderPipelineInstance::RecordPausedViewWarmKeys(Rendering::RenderGraph::RG
         *m_WorldRenderPassKeywords, Nodes::ReadWorldPassViewState(m_Rs, view, *m_WorldRenderPassKeywords,
                                                                    m_HeightFogParamsBeforeWorldRender));
     if (m_DepthPrepassBeforeWorldRender &&
-        TakesScreenSpaceShadowMask(m_Rs, view.worldId, m_Rs.GetWorldShadowSettings(view.worldId), false, keywords))
+        (TakesScreenSpaceShadowMask(m_Rs, view.worldId, m_Rs.GetWorldShadowSettings(view.worldId), false, keywords) ||
+         TakesDistanceFieldShadowMask(m_Rs, view.worldId, m_Rs.GetWorldShadowSettings(view.worldId), false, keywords)))
         keywords = keywords | Rendering::MaterialKeyword::ScreenSpaceShadows;
     perView.DeclaredWorldPassKeywords = keywords;
 }

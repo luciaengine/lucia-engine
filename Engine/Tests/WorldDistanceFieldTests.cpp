@@ -1,6 +1,15 @@
 #include <gtest/gtest.h>
 
+#include "Components/Rendering/GaussianSplatRenderer.h"
+#include "Components/Rendering/LocalBounds.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECSModules/Rendering/Systems/WorldDistanceFieldSystem.h"
+#include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/WorldDistanceField.h"
+#include "GaussianSplatting/SplatCloud.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/PassPhase.h"
@@ -144,6 +153,34 @@ std::vector<Mathematics::Vector4> ReadbackRgba16fTexture(IDevice& device, RG::RG
             HalfToFloat(raw[i * 4u + 2u]),
             HalfToFloat(raw[i * 4u + 3u]));
     }
+    return out;
+}
+
+std::vector<uint32_t> ReadbackR32UintTexture(IDevice& device, RG::RGFrame& frame,
+                                             const RG::RGTexture rgTex, const uint32 width, const uint32 height)
+{
+    const TextureHandle phys = frame.PhysicalTexture(rgTex);
+    const size_t bytes = static_cast<size_t>(width) * height * sizeof(uint32_t);
+    BufferDesc rbDesc{};
+    rbDesc.size = bytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle rb = device.CreateBuffer(rbDesc);
+
+    auto cmd = device.CreateCommandList(IDevice::QueueType::Graphics);
+    cmd->Begin();
+    cmd->Barrier(ResourceBarrier::CreateTextureBarrier(phys, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cmd->CopyTextureToBuffer(phys, rb, width, height, 0u, 0u, 0u, 0u);
+    cmd->Barrier(ResourceBarrier::CreateTextureBarrier(phys, ResourceState::CopySource, ResourceState::UnorderedAccess));
+    cmd->End();
+    device.ExecuteCommandLists({cmd.get()});
+    device.WaitForIdle();
+
+    std::vector<uint32_t> out(static_cast<size_t>(width) * height);
+    void* p = device.MapBuffer(rb);
+    std::memcpy(out.data(), p, bytes);
+    device.UnmapBuffer(rb);
+    device.DestroyBuffer(rb);
     return out;
 }
 
@@ -469,4 +506,262 @@ TEST(WorldDistanceFieldTest, WorldDistanceFieldFeatureDeclaresClipmapAndDfaoThro
     feature.Shutdown();
     device->DestroyTexture(depthTex);
     device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, GpuSunShadowReconstructsDepthNormalsOnTiltedSurfaceWithoutNormalMap)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    WorldDistanceFieldPass pass;
+    ASSERT_TRUE(pass.Initialize(*device));
+
+    constexpr uint32 kRes = 32u;
+    constexpr float kMaxDist = 12.0f;
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    const auto cascades = ComputeWdfCascades({0.0f, 2.0f, 0.0f}, 0.25f, kRes, 2u);
+    // Blocker sits above and slightly -X of the tilted slope; without normal reconstruction,
+    // a hardcoded +Y normal would bias straight into the slope instead of off the tilted surface.
+    const std::vector<WdfPrimitiveGPU> primitives{
+        MakeWdfSphere({-0.5f, 3.0f, 0.5f}, 1.5f),
+    };
+
+    std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    for (uint32 y = 0u; y < kHeight; ++y)
+    {
+        for (uint32 x = 0u; x < kWidth; ++x)
+        {
+            // Gently tilted plane in X so reconstructed normal has a non-zero X component.
+            depthPixels[y * kWidth + x] = 0.22f + 0.01f * static_cast<float>(x);
+        }
+    }
+    depthPixels[3u * kWidth + 0u] = 0.0f; // sky pixel
+
+    // Zero-length sentinel normal triggers depth-based normal reconstruction.
+    std::vector<Mathematics::Vector4> normalPixels(kWidth * kHeight, Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    const TextureHandle normalTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32G32B32A32_FLOAT,
+                                                             normalPixels.data(), normalPixels.size() * sizeof(Mathematics::Vector4));
+    ASSERT_TRUE(depthTex.IsValid() && normalTex.IsValid());
+
+    const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
+    const size_t dfBytes = cascades.size() * kRes * kRes * kRes * sizeof(float);
+    BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst), BufferMemoryUsage::DeviceLocal};
+    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
+    const BufferHandle casBuf = device->CreateBuffer(casDesc);
+    const BufferHandle dfBuf = device->CreateBuffer(dfDesc);
+    ASSERT_TRUE(casBuf.IsValid() && dfBuf.IsValid());
+
+    WdfSunShadowParamsGPU sunParams{};
+    sunParams.invViewProj = MakePlanarOrthoInverseViewProj(4.0f);
+    sunParams.sunDirAndTanAngle = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.25f);
+    sunParams.params = Mathematics::Vector4(static_cast<float>(kRes), static_cast<float>(cascades.size()), kMaxDist, 6.0f);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+
+    const RG::RGBuffer casRG = frame.ImportExternalBuffer("TiltSun.Cascades", casBuf, casBytes);
+    const RG::RGBuffer dfRG = frame.ImportExternalBuffer("TiltSun.Buffer", dfBuf, dfBytes);
+    const RG::RGTexture depthRG = frame.ImportExternalTexture("TiltSun.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    const RG::RGTexture normalRG = frame.ImportExternalTexture("TiltSun.Normal", normalTex, ResourceState::ShaderResource, TextureFormat::R32G32B32A32_FLOAT);
+    TextureDesc outDesc{};
+    outDesc.width = kWidth;
+    outDesc.height = kHeight;
+    outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    outDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource | TextureUsage::TransferSrc);
+    const RG::RGTexture outShadowRG = frame.CreateTexture("TiltSun.Output", outDesc);
+    frame.RequireTransferUsage(outShadowRG, TextureUsage::TransferSrc);
+
+    ASSERT_TRUE(pass.DeclareUpdate(frame, cascades, primitives, kRes, kMaxDist, casRG, dfRG));
+    ASSERT_TRUE(pass.DeclareSunFarShadow(frame, casRG, dfRG, depthRG, normalRG, sunParams, kWidth, kHeight, outShadowRG));
+    frame.MarkOutput(outShadowRG);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto results = ReadbackRgba16fTexture(*device, frame, outShadowRG, kWidth, kHeight);
+    EXPECT_NEAR(results[3u * kWidth + 0u].x, 1.0f, 1e-2f); // sky
+    EXPECT_LT(results[3u * kWidth + 3u].x, 0.15f);         // umbra under sphere
+    EXPECT_GT(results[3u * kWidth + 7u].x, 0.90f);         // open slope lit
+
+    pass.Shutdown();
+    device->DestroyBuffer(dfBuf);
+    device->DestroyBuffer(casBuf);
+    device->DestroyTexture(normalTex);
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, GpuDeclareSunShadowMaskPacksReceiverAndCombinesExistingMask)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    if (!device->IsTextureFormatSupported(
+            TextureFormat::R32_UINT,
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)))
+        GTEST_SKIP() << "R32_UINT storage image unsupported";
+
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    constexpr uint64_t kWorldId = 19u;
+
+    std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    depthPixels[3u * kWidth + 0u] = 0.0f; // sky pixel
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    ASSERT_TRUE(depthTex.IsValid());
+
+    // Pre-existing contact shadow mask occludes pixel (7, 3) to 64/255 while leaving others lit.
+    auto packDepth = [](float d, uint32_t v) -> uint32_t {
+        uint32_t bits = 0u;
+        std::memcpy(&bits, &d, sizeof(bits));
+        return (bits & 0xffffff00u) | (v & 255u);
+    };
+    std::vector<uint32_t> existingPixels(kWidth * kHeight, packDepth(0.25f, 255u));
+    existingPixels[3u * kWidth + 7u] = packDepth(0.25f, 64u);
+    const TextureHandle existingTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_UINT,
+                                                               existingPixels.data(), existingPixels.size() * sizeof(uint32_t));
+    ASSERT_TRUE(existingTex.IsValid());
+
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 32u;
+    cfg.cascadeCount = 2u;
+    cfg.baseVoxelSize = 0.25f;
+    cfg.maxDistance = 12.0f;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfSphere({-0.5f, 3.0f, 0.5f}, 1.5f)}, cfg);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    // First pass: standalone mask (no existing contact shadow mask).
+    frame.BeginFrame(0);
+    const RG::RGTexture depthRG0 =
+        frame.ImportExternalTexture("WdfMask0.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    const RG::RGTexture maskRG0 = feature.DeclareSunShadowMask(
+        frame, *device, kWorldId, 0u, {0.0f, 2.0f, 0.0f}, MakePlanarOrthoInverseViewProj(4.0f),
+        {0.0f, 1.0f, 0.0f}, 0.25f, 6.0f, depthRG0);
+    ASSERT_TRUE(maskRG0.IsValid());
+    frame.RequireTransferUsage(maskRG0, TextureUsage::TransferSrc);
+    frame.MarkOutput(maskRG0);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto standalone = ReadbackR32UintTexture(*device, frame, maskRG0, kWidth, kHeight);
+    EXPECT_EQ(standalone[3u * kWidth + 0u], 0u); // sky packed as 0
+    uint32_t expectedDepthTop = 0u;
+    const float groundDepth = 0.25f;
+    std::memcpy(&expectedDepthTop, &groundDepth, sizeof(expectedDepthTop));
+    expectedDepthTop &= 0xffffff00u;
+    EXPECT_EQ(standalone[3u * kWidth + 3u] & 0xffffff00u, expectedDepthTop);
+    EXPECT_LT(standalone[3u * kWidth + 3u] & 255u, 32u);  // umbra under sphere
+    EXPECT_GT(standalone[3u * kWidth + 7u] & 255u, 240u); // open ground lit
+
+    // Second pass: combine with existing R32_UINT mask via min.
+    frame.BeginFrame(1);
+    const RG::RGTexture depthRG1 =
+        frame.ImportExternalTexture("WdfMask1.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    const RG::RGTexture existingRG1 =
+        frame.ImportExternalTexture("WdfMask1.Existing", existingTex, ResourceState::ShaderResource, TextureFormat::R32_UINT);
+    const RG::RGTexture maskRG1 = feature.DeclareSunShadowMask(
+        frame, *device, kWorldId, 1u, {0.0f, 2.0f, 0.0f}, MakePlanarOrthoInverseViewProj(4.0f),
+        {0.0f, 1.0f, 0.0f}, 0.25f, 6.0f, depthRG1, existingRG1);
+    ASSERT_TRUE(maskRG1.IsValid());
+    frame.RequireTransferUsage(maskRG1, TextureUsage::TransferSrc);
+    frame.MarkOutput(maskRG1);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto combined = ReadbackR32UintTexture(*device, frame, maskRG1, kWidth, kHeight);
+    EXPECT_LT(combined[3u * kWidth + 3u] & 255u, 32u);    // WDF umbra preserved
+    EXPECT_EQ(combined[3u * kWidth + 7u] & 255u, 64u);    // existing contact shadow preserved via min
+
+    feature.Shutdown();
+    device->DestroyTexture(existingTex);
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, WorldDistanceFieldSystemExtractsMeshesAndSplatsOnlyEligibleCasters)
+{
+    ECS::World world;
+
+    // Regular shadow-casting mesh -> included as box.
+    const ECS::EntityHandle meshEnt = world.CreateEntity();
+    Components::WorldTransform meshWt{};
+    meshWt.Position = Mathematics::WorldPosition(3.0, 2.0, -1.0);
+    Components::MeshRenderer mr{};
+    mr.shadowCasting = Components::ShadowCasting::On;
+    Components::LocalBounds bounds{};
+    bounds.Box.center = {0.0f, 0.0f, 0.0f};
+    bounds.Box.halfExtents = {1.0f, 2.0f, 1.0f};
+    bounds.CastShadows = true;
+    world.AddComponentImmediate(meshEnt, meshWt);
+    world.AddComponentImmediate(meshEnt, mr);
+    world.AddComponentImmediate(meshEnt, bounds);
+
+    // ShadowsOnly proxy box -> skipped.
+    const ECS::EntityHandle proxyEnt = world.CreateEntity();
+    Components::MeshRenderer proxyMr = mr;
+    proxyMr.shadowCasting = Components::ShadowCasting::ShadowsOnly;
+    world.AddComponentImmediate(proxyEnt, meshWt);
+    world.AddComponentImmediate(proxyEnt, proxyMr);
+    world.AddComponentImmediate(proxyEnt, bounds);
+
+    // Huge flat ground plane -> skipped to prevent self-shadowing.
+    const ECS::EntityHandle groundEnt = world.CreateEntity();
+    Components::LocalBounds groundBounds{};
+    groundBounds.Box.center = {0.0f, 0.0f, 0.0f};
+    groundBounds.Box.halfExtents = {50.0f, 0.02f, 50.0f};
+    groundBounds.CastShadows = true;
+    world.AddComponentImmediate(groundEnt, Components::WorldTransform{});
+    world.AddComponentImmediate(groundEnt, mr);
+    world.AddComponentImmediate(groundEnt, groundBounds);
+
+    // Gaussian splat column -> extracted as smooth capsule/sphere primitives.
+    const ECS::EntityHandle splatEnt = world.CreateEntity();
+    Components::GaussianSplatRenderer splat{};
+    splat.Visible = true;
+    Components::WorldTransform splatWt{};
+    splatWt.Position = Mathematics::WorldPosition(-4.0, 0.0, 2.0);
+    world.AddComponentImmediate(splatEnt, splat);
+    world.AddComponentImmediate(splatEnt, splatWt);
+
+    auto cloud = std::make_shared<GaussianSplatting::SplatCloud>();
+    for (int iy = 0; iy < 6; ++iy)
+    {
+        GaussianSplatting::SplatGaussian s{};
+        s.Position = {0.0f, 0.35f + 0.3f * static_cast<float>(iy), 0.0f};
+        s.Scale = {0.2f, 0.2f, 0.2f};
+        s.Opacity = 0.9f;
+        cloud->Splats.push_back(s);
+    }
+    GaussianSplatExtractionSystem::SetEntityCloudOverride(world.GetWorldId(), splatEnt.Bits(), cloud, nullptr);
+
+    const std::vector<WdfPrimitiveGPU> prims = WorldDistanceFieldSystem::ExtractWorldPrimitives(world);
+    GaussianSplatExtractionSystem::ClearEntityRegionTable(world.GetWorldId(), splatEnt.Bits());
+
+    ASSERT_GE(prims.size(), 2u);
+    bool sawMeshBox = false;
+    bool sawSmoothSplat = false;
+    for (const WdfPrimitiveGPU& p : prims)
+    {
+        if (std::abs(p.centerAndType.x - 3.0f) < 1e-3f && std::abs(p.centerAndType.y - 2.0f) < 1e-3f)
+            sawMeshBox = true;
+        if (std::abs(p.centerAndType.x - (-4.0f)) < 0.5f && p.blendAndFlags.x > 0.0f)
+            sawSmoothSplat = true;
+    }
+    EXPECT_TRUE(sawMeshBox);
+    EXPECT_TRUE(sawSmoothSplat);
+    // Only the mesh box + splat primitive(s), never the ShadowsOnly proxy or flat ground plane.
+    for (const WdfPrimitiveGPU& p : prims)
+        EXPECT_LT(p.extentAndParam.x, 20.0f);
 }

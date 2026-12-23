@@ -40,6 +40,51 @@ vec3 reconstructWorldPos(vec2 uv, float reverseZDepth) {
     return wp.xyz / wp.w;
 }
 
+vec3 reconstructNeighborWorldPos(ivec2 px, ivec2 size, out float rawDepth) {
+    ivec2 clamped = clamp(px, ivec2(0), size - ivec2(1));
+    vec2 uv = (vec2(clamped) + 0.5) / vec2(size);
+    rawDepth = textureLod(uDepthTex, uv, 0.0).r;
+    if (rawDepth <= 1e-6)
+        return vec3(0.0);
+    return reconstructWorldPos(uv, rawDepth);
+}
+
+vec3 reconstructNormalFromDepth(ivec2 px, ivec2 size, vec2 uv, vec3 centerPos) {
+    float dR = 0.0, dL = 0.0, dD = 0.0, dU = 0.0;
+    vec3 posR = reconstructNeighborWorldPos(px + ivec2(1, 0), size, dR);
+    vec3 posL = reconstructNeighborWorldPos(px + ivec2(-1, 0), size, dL);
+    vec3 posD = reconstructNeighborWorldPos(px + ivec2(0, 1), size, dD);
+    vec3 posU = reconstructNeighborWorldPos(px + ivec2(0, -1), size, dU);
+
+    vec3 ddx = vec3(1.0, 0.0, 0.0);
+    if (dR > 1e-6 && dL > 1e-6)
+        ddx = (length(posR - centerPos) < length(centerPos - posL)) ? (posR - centerPos) : (centerPos - posL);
+    else if (dR > 1e-6)
+        ddx = posR - centerPos;
+    else if (dL > 1e-6)
+        ddx = centerPos - posL;
+
+    vec3 ddy = vec3(0.0, 1.0, 0.0);
+    if (dD > 1e-6 && dU > 1e-6)
+        ddy = (length(posD - centerPos) < length(centerPos - posU)) ? (posD - centerPos) : (centerPos - posU);
+    else if (dD > 1e-6)
+        ddy = posD - centerPos;
+    else if (dU > 1e-6)
+        ddy = centerPos - posU;
+
+    vec3 n = cross(ddy, ddx);
+    float lenSq = dot(n, n);
+    if (lenSq <= 1e-10)
+        n = vec3(0.0, 1.0, 0.0);
+    else
+        n *= inversesqrt(lenSq);
+
+    vec3 toCamera = reconstructWorldPos(uv, 1.0) - centerPos;
+    if (dot(n, toCamera) < 0.0)
+        n = -n;
+    return n;
+}
+
 void main() {
     ivec2 outSize = imageSize(uOutShadow);
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
@@ -53,7 +98,11 @@ void main() {
         return;
     }
 
-    vec3 normal = normalize(textureLod(uNormalTex, uv, 0.0).xyz);
+    vec3 worldPos = reconstructWorldPos(uv, depth);
+    vec3 nSample = textureLod(uNormalTex, uv, 0.0).xyz;
+    vec3 normal = (dot(nSample, nSample) > 0.25)
+                      ? normalize(nSample)
+                      : reconstructNormalFromDepth(gid, outSize, uv, worldPos);
     vec3 sunDir = normalize(sunParams.sunDirAndTanAngle.xyz);
     float tanAngle = sunParams.sunDirAndTanAngle.w;
 
@@ -62,12 +111,14 @@ void main() {
     float sdfMaxDist = sunParams.params.z;
     float maxTraceDist = max(sunParams.params.w, 1.0);
 
-    vec3 worldPos = reconstructWorldPos(uv, depth);
     float baseDist = 0.0;
     float baseVoxel = 0.25;
     ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
 
-    vec3 origin = worldPos + normal * (1.75 * baseVoxel);
+    float normalBias = (baseDist >= 0.25 * baseVoxel)
+                           ? min(0.5 * baseVoxel, 0.15)
+                           : (1.25 * baseVoxel);
+    vec3 origin = worldPos + normal * normalBias;
     float vis = ge_TraceWorldDFShadow(origin, sunDir, 0.5 * baseVoxel, maxTraceDist,
                                       tanAngle, cascadeCount, res, sdfMaxDist);
 

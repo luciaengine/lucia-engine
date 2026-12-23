@@ -35,6 +35,9 @@ struct ResolvedShadowSettings {
     float32 NormalBias        = 0.5f;
     bool ScreenSpaceShadows = false;
     float32 ScreenSpaceShadowThickness = 0.005f;
+    bool DistanceFieldShadows = false;
+    float32 DistanceFieldShadowSoftness = 0.06f;
+    float32 DistanceFieldShadowMaxDistance = 48.0f;
 };
 
 } // namespace Renderer

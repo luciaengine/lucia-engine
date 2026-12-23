@@ -2033,6 +2033,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(world_df_update world_df_update.comp)
     _ge_add_shaderpkg_compute(dfao dfao.comp)
     _ge_add_shaderpkg_compute(sun_far_shadow sun_far_shadow.comp)
+    _ge_add_shaderpkg_compute(world_df_shadow_combine world_df_shadow_combine.comp)
     _ge_add_shaderpkg_compute(ground_fog_sim ground_fog_sim.comp)
     _ge_add_shaderpkg_compute(ground_fog_march ground_fog_march.comp)
     _ge_add_shaderpkg_compute(ground_fog_filter ground_fog_filter.comp)

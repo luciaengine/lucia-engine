@@ -32,4 +32,15 @@ Rendering::MaterialKeyword ContributeScreenSpaceShadows(
     RenderServices& services, Rendering::RenderGraph::RGFrame& frame,
     const ScreenSpaceShadowView& view, std::unique_ptr<ScreenSpaceShadowPasses>& passes,
     Rendering::RenderGraph::RGTexture& mask, Rendering::MaterialKeyword keywords);
+
+// Whether a world pass with `keywords` can sample a World Distance Field directional shadow mask:
+// settings request it, the pass draws more than transmissive surfaces, Shadows is enabled, the
+// world has a shadow-casting primary directional light, and WorldDistanceFieldFeature has data.
+bool TakesDistanceFieldShadowMask(RenderServices& services, uint64_t worldId, const ResolvedShadowSettings& settings,
+                                  bool transmissiveOnly, Rendering::MaterialKeyword keywords);
+
+Rendering::MaterialKeyword ContributeDistanceFieldShadows(
+    RenderServices& services, Rendering::RenderGraph::RGFrame& frame,
+    const ScreenSpaceShadowView& view, Rendering::RenderGraph::RGTexture& mask,
+    Rendering::MaterialKeyword keywords);
 } // namespace GameEngine::Engine::Renderer

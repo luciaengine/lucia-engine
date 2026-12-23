@@ -120,7 +120,8 @@ bool ViewNeedsDepthResolved(ViewDeclare& d)
         return true;
     if (d.Services.HasRTShadowMask())
         return true;
-    if (d.Services.GetWorldShadowSettings(d.View.worldId).ScreenSpaceShadows)
+    if (d.Services.GetWorldShadowSettings(d.View.worldId).ScreenSpaceShadows ||
+        d.Services.GetWorldShadowSettings(d.View.worldId).DistanceFieldShadows)
         return true;
     if (d.Services.HasVirtualShadowInputs(d.Frame, d.View.id))
         return true;

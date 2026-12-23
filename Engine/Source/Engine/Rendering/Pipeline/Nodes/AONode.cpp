@@ -196,7 +196,8 @@ void AONode::DeclareForView(ViewDeclare& d)
     if (!aoActive && !hasContactShadow)
     {
         if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
-            wdf && wdf->HasWorldData(d.View.worldId))
+            wdf && wdf->HasWorldData(d.View.worldId) &&
+            !d.Services.GetWorldShadowSettings(d.View.worldId).DistanceFieldShadows)
         {
             const auto earlyDepth = d.ViewOccluderDepthResolved.IsValid()
                                         ? d.ViewOccluderDepthResolved
@@ -233,7 +234,8 @@ void AONode::DeclareForView(ViewDeclare& d)
     if (w == 0 || h == 0)
         return;
     if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
-        wdf && wdf->HasWorldData(d.View.worldId))
+        wdf && wdf->HasWorldData(d.View.worldId) &&
+        !d.Services.GetWorldShadowSettings(d.View.worldId).DistanceFieldShadows)
     {
         IDevice* dev = d.Services.GetDevice();
         const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId);

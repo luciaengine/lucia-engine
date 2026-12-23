@@ -17,6 +17,7 @@
 #include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -464,6 +465,12 @@ void WorldRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         ahead.Services.Views().GetViewDeclaredWorldPassKeywords(ahead.View.id);
     if (keywords && HasKeyword(*keywords, MaterialKeyword::ScreenSpaceShadows))
         ahead.Services.RequestScreenSpaceShadowPipelines();
+    if (ahead.Services.GetWorldShadowSettings(ahead.View.worldId).DistanceFieldShadows)
+    {
+        if (auto* wdf = ahead.Services.GetFeature<Engine::Renderer::WorldDistanceFieldFeature>())
+            if (IDevice* device = ahead.Services.GetDevice())
+                wdf->RequestPipelines(*device);
+    }
     if (HasKeyword(m_PassKeywords, MaterialKeyword::IBL))
     {
         if (auto* ddgi = ahead.Services.GetFeature<Engine::Renderer::DDGIProbeFeature>();

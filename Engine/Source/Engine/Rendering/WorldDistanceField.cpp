@@ -1,7 +1,9 @@
 #include "Engine/Rendering/WorldDistanceField.h"
 
 #include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
+#include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
@@ -128,12 +130,18 @@ void WorldDistanceFieldPass::Shutdown()
 {
     if (m_Device && m_LinearSampler.IsValid())
         m_Device->DestroySampler(m_LinearSampler);
+    if (m_Device && m_PointSampler.IsValid())
+        m_Device->DestroySampler(m_PointSampler);
     m_LinearSampler = {};
+    m_PointSampler = {};
     m_UpdatePipe = {};
     m_DfaoPipe = {};
     m_SunShadowPipe = {};
+    m_CombinePipe = {};
     m_UpdateLayout = {};
     m_TraceLayout = {};
+    m_CombineLayout = {};
+    m_CombineMeta.reset();
     m_Device = nullptr;
     m_Initialized = false;
 }
@@ -152,7 +160,8 @@ bool WorldDistanceFieldPass::Initialize(IDevice& device)
     sd.addressModeW = 2u;
     sd.debugName = "WorldDistanceField.LinearClamp";
     m_LinearSampler = device.CreateSampler(sd);
-    if (!m_LinearSampler.IsValid())
+    m_PointSampler = device.CreateSampler(SamplerDesc::PointClamp("WorldDistanceField.PointClamp"));
+    if (!m_LinearSampler.IsValid() || !m_PointSampler.IsValid())
     {
         Shutdown();
         return false;
@@ -219,10 +228,46 @@ bool WorldDistanceFieldPass::Initialize(IDevice& device)
     sunDesc.debugName = "WorldDFSunFarShadow";
     m_SunShadowPipe = PipelineDescTranslator::InternCompute(device, sunDesc);
 
+    ShaderPackage combinePkg{};
+    std::string combineErr;
+    if (LoadShaderPkg("Shaders/world_df_shadow_combine.shaderpkg", device.PreferredShaderSource(), combinePkg, &combineErr))
+    {
+        const auto it = combinePkg.stageBytes.find("cs");
+        if (it != combinePkg.stageBytes.end() && !it->second.empty())
+        {
+            m_CombineMeta = std::make_unique<ShaderMeta>(std::move(combinePkg.meta));
+            ComputePipelineDesc combineDesc{};
+            combineDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
+            combineDesc.DebugName = "WorldDFShadowCombine";
+            auto captureLayout = [this](uint32_t set, DescriptorSetLayoutDesc& layout)
+            {
+                if (set == 0u)
+                    m_CombineLayout = layout;
+            };
+            if (MaterialHelper::ApplyShaderMetaToComputeDesc(device, *m_CombineMeta, combineDesc,
+                                                             MaterialBuilder::MergeMode::Auto,
+                                                             {true, 128u}, captureLayout, &combineErr))
+            {
+                m_CombinePipe = device.InternComputePipeline(std::move(combineDesc));
+            }
+        }
+    }
+
     m_Initialized = m_UpdatePipe.IsValid() && m_DfaoPipe.IsValid() && m_SunShadowPipe.IsValid();
     if (!m_Initialized)
         Shutdown();
     return m_Initialized;
+}
+
+void WorldDistanceFieldPass::RequestPipelines(IDevice& device)
+{
+    if (!m_Initialized && !Initialize(device))
+        return;
+    device.RequestComputePipeline(m_UpdatePipe);
+    device.RequestComputePipeline(m_DfaoPipe);
+    device.RequestComputePipeline(m_SunShadowPipe);
+    if (m_CombinePipe.IsValid())
+        device.RequestComputePipeline(m_CombinePipe);
 }
 
 bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
@@ -461,8 +506,9 @@ RenderGraph::RGTexture CreateFallbackNormalTex(RenderGraph::RGFrame& frame, uint
     const auto upload = frame.AllocUpload(sizeof(Mathematics::Vector4), 16u);
     if (!upload.Valid())
         return {};
-    const Mathematics::Vector4 upNormal{0.0f, 1.0f, 0.0f, 0.0f};
-    std::memcpy(upload.Ptr, &upNormal, sizeof(upNormal));
+    // Zero-length normal signals sun_far_shadow.comp and dfao.comp to reconstruct geometric normals from depth.
+    const Mathematics::Vector4 zeroSentinel{0.0f, 0.0f, 0.0f, 0.0f};
+    std::memcpy(upload.Ptr, &zeroSentinel, sizeof(zeroSentinel));
 
     TextureDesc td{};
     td.width = 1u;
@@ -489,7 +535,109 @@ RenderGraph::RGTexture CreateFallbackNormalTex(RenderGraph::RGFrame& frame, uint
         });
     return tex;
 }
+
+RenderGraph::RGTexture CreateDummyMaskTex(RenderGraph::RGFrame& frame)
+{
+    const auto upload = frame.AllocUpload(sizeof(uint32_t), 16u);
+    if (!upload.Valid())
+        return {};
+    const uint32_t zero = 0u;
+    std::memcpy(upload.Ptr, &zero, sizeof(zero));
+
+    TextureDesc td{};
+    td.width = 1u;
+    td.height = 1u;
+    td.mipLevels = 1u;
+    td.arrayLayers = 1u;
+    td.format = static_cast<uint32_t>(TextureFormat::R32_UINT);
+    td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    td.debugName = "WorldDF.DummyMask";
+    const RenderGraph::RGTexture tex = frame.CreateTexture("WorldDF.DummyMask", td);
+    if (!tex.IsValid())
+        return {};
+
+    frame.AddPass(
+        "WorldDF.DummyMaskUpload", PassPhase::kEarlySetup,
+        [tex](RenderGraph::RGPassBuilder& p) { p.Write(tex, RenderGraph::RGTextureWrite::CopyDst); },
+        [upload, tex](RenderGraph::RGContext& ctx)
+        {
+            if (ctx.Cmd)
+                ctx.Cmd->CopyBufferToTextureSubresource(upload.Buffer, ctx.GetTexture(tex), 0u, 0u, 1u, 1u,
+                                                       upload.Offset, sizeof(uint32_t), 1u, 0u, 0u, 0u,
+                                                       ResourceState::CopyDest);
+        });
+    return tex;
+}
 } // namespace
+
+bool WorldDistanceFieldPass::DeclareCombineShadowMask(RenderGraph::RGFrame& frame,
+                                                      const RenderGraph::RGTexture depthTex,
+                                                      const RenderGraph::RGTexture wdfShadowTex,
+                                                      const RenderGraph::RGTexture existingMaskTex,
+                                                      const uint32 outWidth,
+                                                      const uint32 outHeight,
+                                                      const RenderGraph::RGTexture outMaskTex)
+{
+    if (!m_Initialized || !m_Device || !m_CombinePipe.IsValid() || !m_CombineMeta ||
+        !depthTex.IsValid() || !wdfShadowTex.IsValid() || !outMaskTex.IsValid() ||
+        outWidth == 0u || outHeight == 0u)
+        return false;
+
+    const bool hasExisting = existingMaskTex.IsValid();
+    const RenderGraph::RGTexture boundExisting = hasExisting ? existingMaskTex : CreateDummyMaskTex(frame);
+    if (!boundExisting.IsValid())
+        return false;
+
+    const RenderGraph::RGPass pass = frame.AddComputePass(
+        "WorldDF.CombineShadowMask",
+        PassPhase::kDefault,
+        [this, depthTex, wdfShadowTex, boundExisting, outMaskTex](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_CombinePipe);
+            builder.Read(depthTex, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Read(wdfShadowTex, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Read(boundExisting, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Write(outMaskTex, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, depthTex, wdfShadowTex, boundExisting, outMaskTex, hasExisting, outWidth, outHeight](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd || !m_CombineMeta)
+                return;
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_CombinePipe);
+            const TextureHandle dTex = ctx.GetTexture(depthTex);
+            const TextureHandle wTex = ctx.GetTexture(wdfShadowTex);
+            const TextureHandle eTex = ctx.GetTexture(boundExisting);
+            const TextureHandle oTex = ctx.GetTexture(outMaskTex);
+            if (!pipe.IsValid() || !dTex.IsValid() || !wTex.IsValid() || !eTex.IsValid() || !oTex.IsValid())
+                return;
+
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = m_CombineLayout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "WorldDFShadowCombine.DS0";
+            const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            NamedDescriptorWriter wd(m_Device, ds, *m_CombineMeta, 0u);
+            wd.AddCombinedImageSampler("uDepth", dTex, m_PointSampler);
+            wd.AddCombinedImageSampler("uWdfShadow", wTex, m_LinearSampler);
+            wd.AddCombinedImageSampler("uExistingMask", eTex, m_PointSampler);
+            uint32_t outSlot = 0u;
+            DescriptorType outType{};
+            if (!TryGetSet0BindingByName(*m_CombineMeta, "uOutMask", outSlot, outType))
+                return;
+            m_Device->UpdateStorageImageBinding(ds, outSlot, oTex);
+            wd.Flush();
+
+            const CombinePushConstants pc{hasExisting ? 1u : 0u, 0u, 0u, 0u};
+            ctx.Cmd->SetPipeline(pipe);
+            ctx.Cmd->SetPushConstants(pc);
+            ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+            ctx.Cmd->Dispatch((outWidth + 7u) / 8u, (outHeight + 7u) / 8u, 1u);
+        });
+    return pass.IsValid();
+}
 
 WorldDistanceFieldFeature::~WorldDistanceFieldFeature()
 {
@@ -635,6 +783,118 @@ bool WorldDistanceFieldFeature::DeclareFrame(RenderGraph::RGFrame& frame,
 
     ++m_DispatchedFrameCount;
     return true;
+}
+
+void WorldDistanceFieldFeature::RequestPipelines(IDevice& device)
+{
+    if (m_Device != &device)
+        OnDeviceRebuilt(&device);
+    m_Pass.RequestPipelines(device);
+}
+
+RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareSunShadowMask(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    const uint64_t worldId,
+    const uint32_t viewId,
+    const Mathematics::Vector3& focusPos,
+    const Mathematics::Matrix4x4& invViewProj,
+    const Mathematics::Vector3& sunDir,
+    const float sunTanAngle,
+    const float maxTraceDistance,
+    const RenderGraph::RGTexture depthTex,
+    const RenderGraph::RGTexture existingMaskTex,
+    const RenderGraph::RGTexture normalTex)
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || entry->primitives.empty() || !depthTex.IsValid())
+        return {};
+
+    const auto source = frame.Graph().ResourceDesc(depthTex.Id);
+    if (source.Width == 0u || source.Height == 0u || source.SampleCount > 1u)
+        return {};
+    if (!device.IsTextureFormatSupported(
+            TextureFormat::R32_UINT,
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)))
+        return {};
+
+    if (m_Device != &device)
+        OnDeviceRebuilt(&device);
+    if (!m_Pass.IsInitialized() && !m_Pass.Initialize(device))
+        return {};
+
+    const WorldDistanceFieldConfig& cfg = entry->config;
+    const float effectiveMaxTrace = std::clamp(maxTraceDistance, 4.0f, 256.0f);
+    const float effectiveBaseVoxel =
+        cfg.baseVoxelSize > 0.0f ? cfg.baseVoxelSize : std::clamp(effectiveMaxTrace / 192.0f, 0.20f, 0.50f);
+    const std::vector<WdfCascadeGPU> cascades =
+        ComputeWdfCascades(focusPos, effectiveBaseVoxel, cfg.resolution, cfg.cascadeCount);
+    if (cascades.empty())
+        return {};
+
+    const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
+    const size_t res = static_cast<size_t>(cfg.resolution);
+    const size_t dfBytes = cascades.size() * res * res * res * sizeof(float);
+
+    BufferDesc casDesc{casBytes,
+                       static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                       BufferMemoryUsage::DeviceLocal};
+    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
+
+    const std::string casName = "WorldDF.MaskCascades." + std::to_string(worldId) + ".V" + std::to_string(viewId);
+    const std::string dfName = "WorldDF.MaskBuffer." + std::to_string(worldId) + ".V" + std::to_string(viewId);
+    const RenderGraph::RGBuffer casRG = frame.CreateBuffer(casName.c_str(), casDesc);
+    const RenderGraph::RGBuffer dfRG = frame.CreateBuffer(dfName.c_str(), dfDesc);
+    if (!casRG.IsValid() || !dfRG.IsValid())
+        return {};
+
+    RenderGraph::RGTexture effectiveNormal = normalTex;
+    if (!effectiveNormal.IsValid())
+        effectiveNormal = CreateFallbackNormalTex(frame, viewId);
+    if (!effectiveNormal.IsValid())
+        return {};
+
+    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG))
+        return {};
+
+    TextureDesc sunDesc{};
+    sunDesc.width = source.Width;
+    sunDesc.height = source.Height;
+    sunDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    sunDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+    const std::string sunName = "WorldDF.SunShadow." + std::to_string(viewId);
+    const RenderGraph::RGTexture sunRG = frame.CreateTexture(sunName.c_str(), sunDesc);
+    if (!sunRG.IsValid())
+        return {};
+
+    WdfSunShadowParamsGPU sunParams{};
+    sunParams.invViewProj = invViewProj;
+    sunParams.sunDirAndTanAngle = Mathematics::Vector4(sunDir.x, sunDir.y, sunDir.z, std::clamp(sunTanAngle, 0.005f, 0.5f));
+    sunParams.params = Mathematics::Vector4(static_cast<float>(cfg.resolution),
+                                            static_cast<float>(cascades.size()),
+                                            cfg.maxDistance,
+                                            effectiveMaxTrace);
+    if (!m_Pass.DeclareSunFarShadow(frame, casRG, dfRG, depthTex, effectiveNormal, sunParams,
+                                    source.Width, source.Height, sunRG))
+        return {};
+
+    const std::string maskName = "WorldDF.SunShadowMask.View" + std::to_string(viewId);
+    TextureDesc maskDesc{};
+    maskDesc.width = source.Width;
+    maskDesc.height = source.Height;
+    maskDesc.depth = maskDesc.mipLevels = maskDesc.arrayLayers = maskDesc.sampleCount = 1u;
+    maskDesc.format = static_cast<uint32_t>(TextureFormat::R32_UINT);
+    maskDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+    maskDesc.debugName = maskName.c_str();
+    const RenderGraph::RGTexture maskRG = frame.ImportPersistentTexture(maskName.c_str(), maskDesc);
+    if (!maskRG.IsValid() || !frame.PhysicalTexture(maskRG).IsValid())
+        return {};
+
+    if (!m_Pass.DeclareCombineShadowMask(frame, depthTex, sunRG, existingMaskTex, source.Width, source.Height, maskRG))
+        return {};
+
+    ++m_DispatchedFrameCount;
+    return maskRG;
 }
 
 } // namespace GameEngine::Engine::Renderer

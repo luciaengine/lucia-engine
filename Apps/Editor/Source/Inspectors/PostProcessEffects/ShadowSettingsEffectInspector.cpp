@@ -188,6 +188,25 @@ void RegisterShadowSettingsEffectInspector()
             "from the camera: 0.005 is about 5 cm at 10 m. Higher values fill gaps but thicken silhouettes.",
             {}, 0.0001f, 0.05f);
 
+        AddToggleRow(ctx.Parent, "Distance Field Shadows", effect->DistanceFieldShadows,
+            [w, e, n, undo](bool enabled)
+            {
+                CommitComponentWithUndo<Shadow>(w, e, n, undo, "Toggle Distance Field Shadows",
+                    [enabled](Shadow& shadow) { shadow.DistanceFieldShadows = enabled; });
+            },
+            "Trace soft-penumbra directional shadows against the World Distance Field clipmap "
+            "(automatic scene mesh bounds and smooth Gaussian splat clusters).");
+        AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "DF Shadow Softness",
+            effect->DistanceFieldShadowSoftness, w, e, n, undo, "Change DF Shadow Softness",
+            [](Shadow& u, float v) { u.DistanceFieldShadowSoftness = std::clamp(v, 0.005f, 0.5f); },
+            0.06f, "Sun angular radius tangent controlling how rapidly SDF shadow penumbras soften "
+            "with distance from the occluder.", {}, 0.005f, 0.5f);
+        AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "DF Shadow Max Distance",
+            effect->DistanceFieldShadowMaxDistance, w, e, n, undo, "Change DF Shadow Max Distance",
+            [](Shadow& u, float v) { u.DistanceFieldShadowMaxDistance = std::clamp(v, 4.0f, 256.0f); },
+            48.0f, "Maximum world-space distance in meters for World Distance Field shadow tracing.",
+            {}, 4.0f, 256.0f);
+
         AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Max Shadow Distance",
             effect->MaxShadowDistance, w, e, n, undo, "Change Max Shadow Distance",
             [](Shadow& u, float v) { u.MaxShadowDistance = std::max(0.01f, v); },

@@ -527,6 +527,8 @@ constexpr EffectFieldIO kShadowSettingsIO[]{
     {.FieldName = "DepthBias", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 0.01f},
     {.FieldName = "NormalBias", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 5.0f},
     {.FieldName = "ScreenSpaceShadowThickness", .HasClamp = true, .ClampMin = 0.0001f, .ClampMax = 0.05f},
+    {.FieldName = "DistanceFieldShadowSoftness", .HasClamp = true, .ClampMin = 0.005f, .ClampMax = 0.5f},
+    {.FieldName = "DistanceFieldShadowMaxDistance", .HasClamp = true, .ClampMin = 4.0f, .ClampMax = 256.0f},
 };
 
 constexpr EffectFieldIO kPathTracingIO[]{
@@ -2303,6 +2305,11 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.ShadowSettings.ScreenSpaceShadows = shadow->ScreenSpaceShadows;
                 out.ShadowSettings.ScreenSpaceShadowThickness =
                     std::clamp(shadow->ScreenSpaceShadowThickness, 0.0001f, 0.05f);
+                out.ShadowSettings.DistanceFieldShadows = shadow->DistanceFieldShadows;
+                out.ShadowSettings.DistanceFieldShadowSoftness =
+                    std::clamp(shadow->DistanceFieldShadowSoftness, 0.005f, 0.5f);
+                out.ShadowSettings.DistanceFieldShadowMaxDistance =
+                    std::clamp(shadow->DistanceFieldShadowMaxDistance, 4.0f, 256.0f);
                 // MaxShadowDistance must stay positive so the cascade fit's
                 // min(cameraFar, MaxShadowDistance) can't collapse the range.
                 out.ShadowSettings.MaxShadowDistance = std::max(shadow->MaxShadowDistance, 0.01f);

@@ -2851,6 +2851,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
         scope == WorldPassDrawScope::TransmissiveOnly, vfr.RTShadowMask.IsValid()};
     passKeywords = ContributeScreenSpaceShadows(
         *this, frame, contactView, m_ScreenSpaceShadows, vfr.ScreenSpaceShadowMask, passKeywords);
+    passKeywords = ContributeDistanceFieldShadows(
+        *this, frame, contactView, vfr.ScreenSpaceShadowMask, passKeywords);
     passKeywords = ContributeVirtualShadows(vfr.VirtualShadows, passKeywords);
     passKeywords = ContributeVirtualMaterials(vfr.VirtualMaterials, passKeywords);
     const ViewLetterbox letterbox = m_ViewRegistry.GetViewLetterbox(viewId);

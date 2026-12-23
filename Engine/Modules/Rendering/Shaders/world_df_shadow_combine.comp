@@ -1,0 +1,49 @@
+#version 460
+
+// Packs World Distance Field directional visibility and prepass depth into the
+// R32_UINT prepass-receiver mask format expected by GE_ScreenSpaceShadow.
+// Optionally combines with an existing screen-space contact shadow mask via min.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(set = 0, binding = 1) uniform sampler2D uWdfShadow;
+layout(set = 0, binding = 2) uniform usampler2D uExistingMask;
+layout(set = 0, binding = 3, r32ui) uniform writeonly uimage2D uOutMask;
+
+layout(push_constant) uniform PushConstants
+{
+    uint hasExistingMask;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} pc;
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOutMask);
+    if (any(greaterThanEqual(px, size)))
+        return;
+
+    float depth = texelFetch(uDepth, px, 0).r;
+    if (depth <= 1e-6)
+    {
+        imageStore(uOutMask, px, uvec4(0u));
+        return;
+    }
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(size);
+    float vis = clamp(textureLod(uWdfShadow, uv, 0.0).r, 0.0, 1.0);
+    uint visByte = uint(round(vis * 255.0));
+
+    if (pc.hasExistingMask != 0u)
+    {
+        uint existing = texelFetch(uExistingMask, px, 0).r;
+        if ((existing & 0xffffff00u) != 0u)
+            visByte = min(visByte, existing & 255u);
+    }
+
+    uint packed = (floatBitsToUint(depth) & 0xffffff00u) | (visByte & 255u);
+    imageStore(uOutMask, px, uvec4(packed));
+}

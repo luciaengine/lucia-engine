@@ -4534,6 +4534,9 @@ TEST(SceneIO, SaveThenLoad_RoundTripShadowSettingsEffect)
     shadow.NormalBias = 0.5f;
     shadow.ScreenSpaceShadows = true;
     shadow.ScreenSpaceShadowThickness = 0.012f;
+    shadow.DistanceFieldShadows = true;
+    shadow.DistanceFieldShadowSoftness = 0.14f;
+    shadow.DistanceFieldShadowMaxDistance = 72.0f;
     w1.AddComponentImmediate(e, shadow);
     ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
 
@@ -4553,6 +4556,9 @@ TEST(SceneIO, SaveThenLoad_RoundTripShadowSettingsEffect)
     EXPECT_FLOAT_EQ(s2->NormalBias, 0.5f);
     EXPECT_TRUE(s2->ScreenSpaceShadows);
     EXPECT_FLOAT_EQ(s2->ScreenSpaceShadowThickness, 0.012f);
+    EXPECT_TRUE(s2->DistanceFieldShadows);
+    EXPECT_FLOAT_EQ(s2->DistanceFieldShadowSoftness, 0.14f);
+    EXPECT_FLOAT_EQ(s2->DistanceFieldShadowMaxDistance, 72.0f);
 }
 
 // A scene predating ShadowSettingsEffect.mode (no mode line) loads to Cascades,

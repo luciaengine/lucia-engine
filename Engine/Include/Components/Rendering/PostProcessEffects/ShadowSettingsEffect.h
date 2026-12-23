@@ -115,6 +115,13 @@ struct ShadowSettingsEffect {
     // ten metres. Scale-free by construction, so one value holds from a prop
     // on a table to a building.
     float32 ScreenSpaceShadowThickness {0.005f};
+    // Optional soft-penumbra directional shadows traced against the World
+    // Distance Field clipmap (analytical scene primitives and splat clusters).
+    bool DistanceFieldShadows {false};
+    // Sun angular radius tangent controlling soft-penumbra spread with distance.
+    float32 DistanceFieldShadowSoftness {0.06f};
+    // Maximum world-space trace distance in meters for distance field shadows.
+    float32 DistanceFieldShadowMaxDistance {48.0f};
     // Directional foliage shadows use the rest pose beyond this distance in meters. Zero preserves sway.
     float32 FoliageShadowSwayDistance {0.0f};
 };

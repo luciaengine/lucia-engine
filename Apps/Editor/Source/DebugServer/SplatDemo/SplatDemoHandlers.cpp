@@ -5,6 +5,8 @@
 #include "Components/Rendering/GaussianSplatRenderer.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
+#include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "DebugServer/DebugServerReply.h"
@@ -352,6 +354,75 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     const size_t shadowProxies =
                         SyncSplatShadowProxies(*world, EngineCore::GetInstance().GetRenderServices(), entity);
                     return {{"shadowProxies", shadowProxies}};
+                }
+
+                if (op == "set_sdf_shadows")
+                {
+                    const bool enabled = ctx.params.value("enabled", true);
+                    const float32 softness = std::clamp(ctx.params.value("softness", 0.06f), 0.005f, 0.5f);
+                    const float32 maxDistance = std::clamp(ctx.params.value("max_distance", 48.0f), 4.0f, 256.0f);
+                    const bool removeProxies = ctx.params.value("remove_proxies", enabled);
+
+                    constexpr std::string_view kVolumeName = "SplatDemo_ShadowVolume";
+                    ECS::EntityHandle volEntity{};
+                    world->Query<ECS::Read<Components::Name>>()
+                        .Each([&](ECS::EntityHandle e, const Components::Name& name)
+                        {
+                            if (name.View() == kVolumeName)
+                                volEntity = e;
+                        });
+                    if (!volEntity.IsValid())
+                    {
+                        volEntity = world->CreateEntity();
+                        world->AddComponentImmediate(volEntity, Components::MakeName(std::string(kVolumeName)));
+                    }
+                    if (!world->HasComponent<Components::Transform>(volEntity))
+                        world->AddComponentImmediate(volEntity, Components::Transform{});
+                    if (!world->HasComponent<Components::WorldTransform>(volEntity))
+                        world->AddComponentImmediate(volEntity, Components::WorldTransform{});
+                    if (!world->HasComponent<Components::PostProcessVolume>(volEntity))
+                    {
+                        Components::PostProcessVolume vol{};
+                        vol.IsGlobal = true;
+                        vol.Priority = 100;
+                        vol.Weight = 1.0f;
+                        world->AddComponentImmediate(volEntity, vol);
+                    }
+                    Components::ShadowSettingsEffect shadow{};
+                    if (const auto* existing = world->GetComponent<Components::ShadowSettingsEffect>(volEntity))
+                        shadow = *existing;
+                    shadow.Enabled = true;
+                    shadow.DistanceFieldShadows = enabled;
+                    shadow.DistanceFieldShadowSoftness = softness;
+                    shadow.DistanceFieldShadowMaxDistance = maxDistance;
+                    if (world->HasComponent<Components::ShadowSettingsEffect>(volEntity))
+                        *world->GetComponentForWrite<Components::ShadowSettingsEffect>(volEntity) = shadow;
+                    else
+                        world->AddComponentImmediate(volEntity, shadow);
+
+                    size_t removedProxies = 0u;
+                    if (removeProxies)
+                    {
+                        std::vector<ECS::EntityHandle> oldProxies;
+                        world->Query<ECS::Read<Components::Parent>, ECS::Read<Components::Name>>()
+                            .Each([&](ECS::EntityHandle child,
+                                      const Components::Parent& parent,
+                                      const Components::Name& name)
+                            {
+                                if (parent.Entity == entity && name.View().starts_with("SplatShadowProxy_"))
+                                    oldProxies.push_back(child);
+                            });
+                        for (ECS::EntityHandle oldChild : oldProxies)
+                        {
+                            world->DestroyEntity(oldChild);
+                            ++removedProxies;
+                        }
+                    }
+
+                    return {{"enabled", enabled},
+                            {"softness", softness},
+                            {"maxDistance", maxDistance},
+                            {"removedProxies", removedProxies}};
                 }
 
                 return RefuseRequest("Unknown splat_region_demo op: " + op);

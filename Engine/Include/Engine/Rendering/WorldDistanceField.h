@@ -7,11 +7,13 @@
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Materials/Shader/ShaderMeta.h"
 #include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -122,6 +124,16 @@ public:
                              uint32 outHeight,
                              Rendering::RenderGraph::RGTexture outShadow);
 
+    bool DeclareCombineShadowMask(Rendering::RenderGraph::RGFrame& frame,
+                                  Rendering::RenderGraph::RGTexture depthTex,
+                                  Rendering::RenderGraph::RGTexture wdfShadowTex,
+                                  Rendering::RenderGraph::RGTexture existingMaskTex,
+                                  uint32 outWidth,
+                                  uint32 outHeight,
+                                  Rendering::RenderGraph::RGTexture outMaskTex);
+
+    void RequestPipelines(Rendering::IDevice& device);
+
 private:
     struct UpdatePushConstants
     {
@@ -132,13 +144,26 @@ private:
     };
     static_assert(sizeof(UpdatePushConstants) == 16);
 
+    struct CombinePushConstants
+    {
+        uint32 HasExistingMask = 0u;
+        uint32 Pad0 = 0u;
+        uint32 Pad1 = 0u;
+        uint32 Pad2 = 0u;
+    };
+    static_assert(sizeof(CombinePushConstants) == 16);
+
     Rendering::IDevice* m_Device = nullptr;
     Rendering::SamplerHandle m_LinearSampler{};
+    Rendering::SamplerHandle m_PointSampler{};
     Rendering::DescriptorSetLayoutDesc m_UpdateLayout{};
     Rendering::DescriptorSetLayoutDesc m_TraceLayout{};
+    Rendering::DescriptorSetLayoutDesc m_CombineLayout{};
+    std::unique_ptr<Rendering::ShaderMeta> m_CombineMeta;
     Rendering::ComputePipelineId m_UpdatePipe{};
     Rendering::ComputePipelineId m_DfaoPipe{};
     Rendering::ComputePipelineId m_SunShadowPipe{};
+    Rendering::ComputePipelineId m_CombinePipe{};
     bool m_Initialized = false;
 };
 
@@ -181,6 +206,25 @@ public:
                       uint32_t height,
                       Rendering::RenderGraph::RGTexture* outDfao = nullptr,
                       Rendering::RenderGraph::RGTexture* outFarShadow = nullptr);
+
+    /// Traces soft directional shadows against this world's distance field and packs
+    /// them into the persistent R32_UINT prepass-receiver mask format (optionally
+    /// combining via min with `existingMaskTex`).
+    Rendering::RenderGraph::RGTexture DeclareSunShadowMask(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        uint64_t worldId,
+        uint32_t viewId,
+        const Mathematics::Vector3& focusPos,
+        const Mathematics::Matrix4x4& invViewProj,
+        const Mathematics::Vector3& sunDir,
+        float sunTanAngle,
+        float maxTraceDistance,
+        Rendering::RenderGraph::RGTexture depthTex,
+        Rendering::RenderGraph::RGTexture existingMaskTex = {},
+        Rendering::RenderGraph::RGTexture normalTex = {});
+
+    void RequestPipelines(Rendering::IDevice& device);
 
     uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
     void Shutdown();
