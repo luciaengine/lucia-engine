@@ -49,13 +49,21 @@
       "public": true,
       "global": false,
       "createdOrder": 5
+    },
+    {
+      "name": "FortressCaptured",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": false,
+      "createdOrder": 6
     }
   ],
   "nodes": [
     {
       "id": "entry",
       "typeId": "Entry",
-      "positionX": -720.0,
+      "positionX": -880.0,
       "positionY": 0.0,
       "pins": [
         {
@@ -69,7 +77,7 @@
     {
       "id": "seq_root",
       "typeId": "Sequence",
-      "positionX": -480.0,
+      "positionX": -640.0,
       "positionY": 0.0,
       "pins": [
         {
@@ -101,14 +109,20 @@
           "direction": "out",
           "dataType": "flow",
           "displayName": "Out 4"
+        },
+        {
+          "id": "out4",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out 5"
         }
       ]
     },
     {
       "id": "dt",
       "typeId": "GetDeltaTime",
-      "positionX": -480.0,
-      "positionY": 420.0,
+      "positionX": -640.0,
+      "positionY": 480.0,
       "pins": [
         {
           "id": "deltaTime",
@@ -136,10 +150,104 @@
       }
     },
     {
+      "id": "k_pos",
+      "typeId": "GetPosition",
+      "positionX": 40.0,
+      "positionY": 560.0,
+      "pins": [
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Position"
+        }
+      ],
+      "parameters": {
+        "entity": "Blue Knight"
+      }
+    },
+    {
+      "id": "a_pos",
+      "typeId": "GetPosition",
+      "positionX": 40.0,
+      "positionY": 680.0,
+      "pins": [
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Position"
+        }
+      ],
+      "parameters": {
+        "entity": "Blue Archer"
+      }
+    },
+    {
+      "id": "ptr",
+      "typeId": "GetPointerWorldPos",
+      "positionX": -360.0,
+      "positionY": 180.0,
+      "pins": [
+        {
+          "id": "planeOffset",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Plane Offset"
+        },
+        {
+          "id": "position",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "leftClick",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Left Click"
+        },
+        {
+          "id": "rightClick",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Right Click"
+        },
+        {
+          "id": "leftDown",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Left Down"
+        },
+        {
+          "id": "rightDown",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Right Down"
+        }
+      ],
+      "parameters": {
+        "planeAxis": "XY",
+        "planeOffset": "-0.1"
+      }
+    },
+    {
       "id": "seq_keys",
       "typeId": "Sequence",
-      "positionX": -200.0,
-      "positionY": -480.0,
+      "positionX": -360.0,
+      "positionY": -540.0,
       "pins": [
         {
           "id": "in",
@@ -170,8 +278,8 @@
     {
       "id": "key_1",
       "typeId": "IsKeyPressed",
-      "positionX": 40.0,
-      "positionY": -640.0,
+      "positionX": -100.0,
+      "positionY": -720.0,
       "pins": [
         {
           "id": "key",
@@ -194,8 +302,8 @@
     {
       "id": "gp_sel_1",
       "typeId": "IsGamepadButton",
-      "positionX": 40.0,
-      "positionY": -580.0,
+      "positionX": -100.0,
+      "positionY": -660.0,
       "pins": [
         {
           "id": "gamepad",
@@ -219,8 +327,8 @@
     {
       "id": "or_sel_1",
       "typeId": "BoolOperator",
-      "positionX": 280.0,
-      "positionY": -620.0,
+      "positionX": 140.0,
+      "positionY": -700.0,
       "pins": [
         {
           "id": "a",
@@ -250,8 +358,8 @@
     {
       "id": "br_key_1",
       "typeId": "Branch",
-      "positionX": 500.0,
-      "positionY": -680.0,
+      "positionX": 360.0,
+      "positionY": -760.0,
       "pins": [
         {
           "id": "in",
@@ -282,8 +390,8 @@
     {
       "id": "set_sel_1",
       "typeId": "SetVariable",
-      "positionX": 740.0,
-      "positionY": -680.0,
+      "positionX": 600.0,
+      "positionY": -760.0,
       "pins": [
         {
           "id": "in",
@@ -312,8 +420,8 @@
     {
       "id": "sfx_sel_1",
       "typeId": "PlaySound",
-      "positionX": 1000.0,
-      "positionY": -680.0,
+      "positionX": 860.0,
+      "positionY": -760.0,
       "pins": [
         {
           "id": "in",
@@ -378,8 +486,8 @@
     {
       "id": "log_sel_1",
       "typeId": "Log",
-      "positionX": 1260.0,
-      "positionY": -680.0,
+      "positionX": 1120.0,
+      "positionY": -760.0,
       "pins": [
         {
           "id": "in",
@@ -407,8 +515,8 @@
     {
       "id": "key_2",
       "typeId": "IsKeyPressed",
-      "positionX": 40.0,
-      "positionY": -470.0,
+      "positionX": -100.0,
+      "positionY": -550.0,
       "pins": [
         {
           "id": "key",
@@ -431,8 +539,8 @@
     {
       "id": "gp_sel_2",
       "typeId": "IsGamepadButton",
-      "positionX": 40.0,
-      "positionY": -410.0,
+      "positionX": -100.0,
+      "positionY": -490.0,
       "pins": [
         {
           "id": "gamepad",
@@ -456,8 +564,8 @@
     {
       "id": "or_sel_2",
       "typeId": "BoolOperator",
-      "positionX": 280.0,
-      "positionY": -450.0,
+      "positionX": 140.0,
+      "positionY": -530.0,
       "pins": [
         {
           "id": "a",
@@ -487,8 +595,8 @@
     {
       "id": "br_key_2",
       "typeId": "Branch",
-      "positionX": 500.0,
-      "positionY": -510.0,
+      "positionX": 360.0,
+      "positionY": -590.0,
       "pins": [
         {
           "id": "in",
@@ -519,8 +627,8 @@
     {
       "id": "set_sel_2",
       "typeId": "SetVariable",
-      "positionX": 740.0,
-      "positionY": -510.0,
+      "positionX": 600.0,
+      "positionY": -590.0,
       "pins": [
         {
           "id": "in",
@@ -549,8 +657,8 @@
     {
       "id": "sfx_sel_2",
       "typeId": "PlaySound",
-      "positionX": 1000.0,
-      "positionY": -510.0,
+      "positionX": 860.0,
+      "positionY": -590.0,
       "pins": [
         {
           "id": "in",
@@ -615,8 +723,8 @@
     {
       "id": "log_sel_2",
       "typeId": "Log",
-      "positionX": 1260.0,
-      "positionY": -510.0,
+      "positionX": 1120.0,
+      "positionY": -590.0,
       "pins": [
         {
           "id": "in",
@@ -644,8 +752,8 @@
     {
       "id": "key_3",
       "typeId": "IsKeyPressed",
-      "positionX": 40.0,
-      "positionY": -300.0,
+      "positionX": -100.0,
+      "positionY": -380.0,
       "pins": [
         {
           "id": "key",
@@ -668,8 +776,8 @@
     {
       "id": "gp_sel_3",
       "typeId": "IsGamepadButton",
-      "positionX": 40.0,
-      "positionY": -240.0,
+      "positionX": -100.0,
+      "positionY": -320.0,
       "pins": [
         {
           "id": "gamepad",
@@ -693,8 +801,8 @@
     {
       "id": "or_sel_3",
       "typeId": "BoolOperator",
-      "positionX": 280.0,
-      "positionY": -280.0,
+      "positionX": 140.0,
+      "positionY": -360.0,
       "pins": [
         {
           "id": "a",
@@ -724,8 +832,8 @@
     {
       "id": "br_key_3",
       "typeId": "Branch",
-      "positionX": 500.0,
-      "positionY": -340.0,
+      "positionX": 360.0,
+      "positionY": -420.0,
       "pins": [
         {
           "id": "in",
@@ -756,8 +864,8 @@
     {
       "id": "set_sel_3",
       "typeId": "SetVariable",
-      "positionX": 740.0,
-      "positionY": -340.0,
+      "positionX": 600.0,
+      "positionY": -420.0,
       "pins": [
         {
           "id": "in",
@@ -786,8 +894,8 @@
     {
       "id": "sfx_sel_3",
       "typeId": "PlaySound",
-      "positionX": 1000.0,
-      "positionY": -340.0,
+      "positionX": 860.0,
+      "positionY": -420.0,
       "pins": [
         {
           "id": "in",
@@ -852,8 +960,8 @@
     {
       "id": "log_sel_3",
       "typeId": "Log",
-      "positionX": 1260.0,
-      "positionY": -340.0,
+      "positionX": 1120.0,
+      "positionY": -420.0,
       "pins": [
         {
           "id": "in",
@@ -881,7 +989,7 @@
     {
       "id": "seq_input",
       "typeId": "Sequence",
-      "positionX": -200.0,
+      "positionX": -360.0,
       "positionY": 0.0,
       "pins": [
         {
@@ -907,8 +1015,8 @@
     {
       "id": "gp_lx",
       "typeId": "GetGamepadAxis",
-      "positionX": 40.0,
-      "positionY": -140.0,
+      "positionX": -100.0,
+      "positionY": -160.0,
       "pins": [
         {
           "id": "gamepad",
@@ -931,8 +1039,8 @@
     {
       "id": "gp_ly",
       "typeId": "GetGamepadAxis",
-      "positionX": 40.0,
-      "positionY": -60.0,
+      "positionX": -100.0,
+      "positionY": -80.0,
       "pins": [
         {
           "id": "gamepad",
@@ -955,8 +1063,8 @@
     {
       "id": "gp_dir",
       "typeId": "MakeVector3",
-      "positionX": 280.0,
-      "positionY": -120.0,
+      "positionX": 140.0,
+      "positionY": -140.0,
       "pins": [
         {
           "id": "x",
@@ -992,8 +1100,8 @@
     {
       "id": "gp_speed",
       "typeId": "FloatOperator",
-      "positionX": 280.0,
-      "positionY": -20.0,
+      "positionX": 140.0,
+      "positionY": -40.0,
       "pins": [
         {
           "id": "a",
@@ -1023,8 +1131,8 @@
     {
       "id": "gp_delta",
       "typeId": "Vector3Scale",
-      "positionX": 500.0,
-      "positionY": -100.0,
+      "positionX": 360.0,
+      "positionY": -120.0,
       "pins": [
         {
           "id": "vector",
@@ -1053,8 +1161,8 @@
     {
       "id": "move_flag_gp",
       "typeId": "Translate",
-      "positionX": 740.0,
-      "positionY": -100.0,
+      "positionX": 600.0,
+      "positionY": -120.0,
       "pins": [
         {
           "id": "in",
@@ -1087,87 +1195,429 @@
       }
     },
     {
-      "id": "ptr",
-      "typeId": "GetPointerWorldPos",
-      "positionX": -200.0,
-      "positionY": 180.0,
+      "id": "br_lclick",
+      "typeId": "Branch",
+      "positionX": -100.0,
+      "positionY": 120.0,
       "pins": [
         {
-          "id": "planeOffset",
+          "id": "in",
           "direction": "in",
-          "dataType": "float",
-          "displayName": "Plane Offset"
+          "dataType": "flow",
+          "displayName": "In"
         },
         {
-          "id": "position",
-          "direction": "out",
-          "dataType": "float3",
-          "displayName": "Position"
-        },
-        {
-          "id": "leftClick",
-          "direction": "out",
+          "id": "condition",
+          "direction": "in",
           "dataType": "bool",
-          "displayName": "Left Click"
+          "displayName": "Condition"
         },
         {
-          "id": "rightClick",
+          "id": "true",
           "direction": "out",
-          "dataType": "bool",
-          "displayName": "Right Click"
+          "dataType": "flow",
+          "displayName": "True"
         },
         {
-          "id": "leftDown",
+          "id": "false",
           "direction": "out",
-          "dataType": "bool",
-          "displayName": "Left Down"
-        },
-        {
-          "id": "rightDown",
-          "direction": "out",
-          "dataType": "bool",
-          "displayName": "Right Down"
+          "dataType": "flow",
+          "displayName": "False"
         }
-      ],
-      "parameters": {
-        "planeAxis": "XY",
-        "planeOffset": "-0.1"
-      }
+      ]
     },
     {
-      "id": "any_click",
-      "typeId": "BoolOperator",
-      "positionX": 40.0,
-      "positionY": 180.0,
+      "id": "dist_pk",
+      "typeId": "Vector3Distance",
+      "positionX": 140.0,
+      "positionY": 20.0,
       "pins": [
         {
           "id": "a",
           "direction": "in",
-          "dataType": "bool",
+          "dataType": "float3",
           "displayName": "A"
         },
         {
           "id": "b",
           "direction": "in",
-          "dataType": "bool",
+          "dataType": "float3",
           "displayName": "B"
         },
         {
           "id": "result",
           "direction": "out",
-          "dataType": "bool",
+          "dataType": "float",
           "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "dist_pa",
+      "typeId": "Vector3Distance",
+      "positionX": 140.0,
+      "positionY": 110.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "cmp_pk",
+      "typeId": "CompareFloat",
+      "positionX": 360.0,
+      "positionY": 40.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
         }
       ],
       "parameters": {
-        "operation": "or"
+        "a": "0",
+        "b": "0.95",
+        "comparison": "less"
       }
     },
     {
-      "id": "br_click",
-      "typeId": "Branch",
-      "positionX": 280.0,
+      "id": "set_pk",
+      "typeId": "SetVariable",
+      "positionX": 600.0,
+      "positionY": 0.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "SelectedUnit",
+        "value": "1"
+      }
+    },
+    {
+      "id": "sfx_pk",
+      "typeId": "PlaySound",
+      "positionX": 860.0,
+      "positionY": 0.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "clipGuid",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Clip"
+        },
+        {
+          "id": "volume",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Volume"
+        },
+        {
+          "id": "pitch",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Pitch"
+        },
+        {
+          "id": "loop",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Loop"
+        },
+        {
+          "id": "spatialized",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "3D"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "clipGuid": "Audio/select.wav",
+        "volume": "0.55",
+        "pitch": "1",
+        "loop": "false",
+        "spatialized": "false",
+        "position": "0, 0, 0",
+        "worldId": "0",
+        "bus": "2"
+      }
+    },
+    {
+      "id": "cmp_pa",
+      "typeId": "CompareFloat",
+      "positionX": 600.0,
       "positionY": 120.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0.95",
+        "comparison": "less"
+      }
+    },
+    {
+      "id": "set_pa",
+      "typeId": "SetVariable",
+      "positionX": 860.0,
+      "positionY": 120.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "SelectedUnit",
+        "value": "2"
+      }
+    },
+    {
+      "id": "sfx_pa",
+      "typeId": "PlaySound",
+      "positionX": 1120.0,
+      "positionY": 120.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "clipGuid",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Clip"
+        },
+        {
+          "id": "volume",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Volume"
+        },
+        {
+          "id": "pitch",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Pitch"
+        },
+        {
+          "id": "loop",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Loop"
+        },
+        {
+          "id": "spatialized",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "3D"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "clipGuid": "Audio/select.wav",
+        "volume": "0.55",
+        "pitch": "1",
+        "loop": "false",
+        "spatialized": "false",
+        "position": "0, 0, 0",
+        "worldId": "0",
+        "bus": "2"
+      }
+    },
+    {
+      "id": "br_rclick",
+      "typeId": "Branch",
+      "positionX": 140.0,
+      "positionY": 260.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "condition",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Condition"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ]
+    },
+    {
+      "id": "gp_order",
+      "typeId": "IsGamepadButton",
+      "positionX": 140.0,
+      "positionY": 360.0,
+      "pins": [
+        {
+          "id": "gamepad",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "Gamepad"
+        },
+        {
+          "id": "active",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Active"
+        }
+      ],
+      "parameters": {
+        "gamepad": "0",
+        "button": "A",
+        "mode": "pressed"
+      }
+    },
+    {
+      "id": "br_gp_order",
+      "typeId": "Branch",
+      "positionX": 360.0,
+      "positionY": 300.0,
       "pins": [
         {
           "id": "in",
@@ -1198,8 +1648,8 @@
     {
       "id": "set_flag_mouse",
       "typeId": "SetPosition",
-      "positionX": 500.0,
-      "positionY": 100.0,
+      "positionX": 860.0,
+      "positionY": 240.0,
       "pins": [
         {
           "id": "in",
@@ -1232,67 +1682,10 @@
       }
     },
     {
-      "id": "gp_order",
-      "typeId": "IsGamepadButton",
-      "positionX": 280.0,
-      "positionY": 260.0,
-      "pins": [
-        {
-          "id": "gamepad",
-          "direction": "in",
-          "dataType": "int",
-          "displayName": "Gamepad"
-        },
-        {
-          "id": "active",
-          "direction": "out",
-          "dataType": "bool",
-          "displayName": "Active"
-        }
-      ],
-      "parameters": {
-        "gamepad": "0",
-        "button": "A",
-        "mode": "pressed"
-      }
-    },
-    {
-      "id": "br_gp_order",
-      "typeId": "Branch",
-      "positionX": 500.0,
-      "positionY": 240.0,
-      "pins": [
-        {
-          "id": "in",
-          "direction": "in",
-          "dataType": "flow",
-          "displayName": "In"
-        },
-        {
-          "id": "condition",
-          "direction": "in",
-          "dataType": "bool",
-          "displayName": "Condition"
-        },
-        {
-          "id": "true",
-          "direction": "out",
-          "dataType": "flow",
-          "displayName": "True"
-        },
-        {
-          "id": "false",
-          "direction": "out",
-          "dataType": "flow",
-          "displayName": "False"
-        }
-      ]
-    },
-    {
       "id": "sfx_order",
       "typeId": "PlaySound",
-      "positionX": 740.0,
-      "positionY": 120.0,
+      "positionX": 1120.0,
+      "positionY": 240.0,
       "pins": [
         {
           "id": "in",
@@ -1357,8 +1750,8 @@
     {
       "id": "flag_pos",
       "typeId": "GetPosition",
-      "positionX": 740.0,
-      "positionY": 240.0,
+      "positionX": 1120.0,
+      "positionY": 360.0,
       "pins": [
         {
           "id": "entity",
@@ -1380,8 +1773,8 @@
     {
       "id": "seq_orders",
       "typeId": "Sequence",
-      "positionX": 1000.0,
-      "positionY": 120.0,
+      "positionX": 1380.0,
+      "positionY": 240.0,
       "pins": [
         {
           "id": "in",
@@ -1406,8 +1799,8 @@
     {
       "id": "cmp_k_ord",
       "typeId": "CompareInt",
-      "positionX": 1260.0,
-      "positionY": 40.0,
+      "positionX": 1640.0,
+      "positionY": 160.0,
       "pins": [
         {
           "id": "in",
@@ -1449,8 +1842,8 @@
     {
       "id": "set_kt",
       "typeId": "SetVariable",
-      "positionX": 1520.0,
-      "positionY": 40.0,
+      "positionX": 1900.0,
+      "positionY": 160.0,
       "pins": [
         {
           "id": "in",
@@ -1479,8 +1872,8 @@
     {
       "id": "cmp_a_ord",
       "typeId": "CompareInt",
-      "positionX": 1260.0,
-      "positionY": 200.0,
+      "positionX": 1640.0,
+      "positionY": 320.0,
       "pins": [
         {
           "id": "in",
@@ -1522,8 +1915,8 @@
     {
       "id": "archer_off",
       "typeId": "Vector3Operator",
-      "positionX": 1260.0,
-      "positionY": 360.0,
+      "positionX": 1640.0,
+      "positionY": 440.0,
       "pins": [
         {
           "id": "a",
@@ -1553,8 +1946,8 @@
     {
       "id": "set_at",
       "typeId": "SetVariable",
-      "positionX": 1520.0,
-      "positionY": 200.0,
+      "positionX": 1900.0,
+      "positionY": 320.0,
       "pins": [
         {
           "id": "in",
@@ -1583,8 +1976,8 @@
     {
       "id": "seq_sim",
       "typeId": "Sequence",
-      "positionX": -200.0,
-      "positionY": 540.0,
+      "positionX": -360.0,
+      "positionY": 560.0,
       "pins": [
         {
           "id": "in",
@@ -1603,20 +1996,14 @@
           "direction": "out",
           "dataType": "flow",
           "displayName": "Out 2"
-        },
-        {
-          "id": "out2",
-          "direction": "out",
-          "dataType": "flow",
-          "displayName": "Out 3"
         }
       ]
     },
     {
       "id": "get_kt",
       "typeId": "GetVariable",
-      "positionX": 40.0,
-      "positionY": 480.0,
+      "positionX": -100.0,
+      "positionY": 500.0,
       "pins": [
         {
           "id": "out",
@@ -1633,7 +2020,7 @@
       "id": "move_k",
       "typeId": "MoveToward",
       "positionX": 280.0,
-      "positionY": 420.0,
+      "positionY": 480.0,
       "pins": [
         {
           "id": "in",
@@ -1688,8 +2075,8 @@
     {
       "id": "get_at",
       "typeId": "GetVariable",
-      "positionX": 40.0,
-      "positionY": 620.0,
+      "positionX": -100.0,
+      "positionY": 640.0,
       "pins": [
         {
           "id": "out",
@@ -1706,7 +2093,7 @@
       "id": "move_a",
       "typeId": "MoveToward",
       "positionX": 280.0,
-      "positionY": 580.0,
+      "positionY": 640.0,
       "pins": [
         {
           "id": "in",
@@ -1761,8 +2148,8 @@
     {
       "id": "seq_move",
       "typeId": "Sequence",
-      "positionX": 40.0,
-      "positionY": 400.0,
+      "positionX": -100.0,
+      "positionY": 420.0,
       "pins": [
         {
           "id": "in",
@@ -1785,56 +2172,10 @@
       ]
     },
     {
-      "id": "k_pos",
-      "typeId": "GetPosition",
-      "positionX": 560.0,
-      "positionY": 520.0,
-      "pins": [
-        {
-          "id": "entity",
-          "direction": "in",
-          "dataType": "entity",
-          "displayName": "Entity"
-        },
-        {
-          "id": "position",
-          "direction": "out",
-          "dataType": "float3",
-          "displayName": "Position"
-        }
-      ],
-      "parameters": {
-        "entity": "Blue Knight"
-      }
-    },
-    {
-      "id": "a_pos",
-      "typeId": "GetPosition",
-      "positionX": 560.0,
-      "positionY": 640.0,
-      "pins": [
-        {
-          "id": "entity",
-          "direction": "in",
-          "dataType": "entity",
-          "displayName": "Entity"
-        },
-        {
-          "id": "position",
-          "direction": "out",
-          "dataType": "float3",
-          "displayName": "Position"
-        }
-      ],
-      "parameters": {
-        "entity": "Blue Archer"
-      }
-    },
-    {
       "id": "cmp_ring",
       "typeId": "CompareInt",
-      "positionX": 560.0,
-      "positionY": 400.0,
+      "positionX": 600.0,
+      "positionY": 520.0,
       "pins": [
         {
           "id": "in",
@@ -1876,8 +2217,8 @@
     {
       "id": "ring_a",
       "typeId": "SetPosition",
-      "positionX": 820.0,
-      "positionY": 380.0,
+      "positionX": 860.0,
+      "positionY": 480.0,
       "pins": [
         {
           "id": "in",
@@ -1912,8 +2253,8 @@
     {
       "id": "ring_k",
       "typeId": "SetPosition",
-      "positionX": 820.0,
-      "positionY": 500.0,
+      "positionX": 860.0,
+      "positionY": 600.0,
       "pins": [
         {
           "id": "in",
@@ -1948,8 +2289,8 @@
     {
       "id": "seq_world",
       "typeId": "Sequence",
-      "positionX": -200.0,
-      "positionY": 860.0,
+      "positionX": -360.0,
+      "positionY": 940.0,
       "pins": [
         {
           "id": "in",
@@ -1968,14 +2309,20 @@
           "direction": "out",
           "dataType": "flow",
           "displayName": "Out 2"
+        },
+        {
+          "id": "out2",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out 3"
         }
       ]
     },
     {
       "id": "mine_pos",
       "typeId": "GetPosition",
-      "positionX": 40.0,
-      "positionY": 820.0,
+      "positionX": -100.0,
+      "positionY": 860.0,
       "pins": [
         {
           "id": "entity",
@@ -1995,9 +2342,9 @@
       }
     },
     {
-      "id": "dist_mine",
+      "id": "dist_mine_k",
       "typeId": "Vector3Distance",
-      "positionX": 280.0,
+      "positionX": 140.0,
       "positionY": 820.0,
       "pins": [
         {
@@ -2021,10 +2368,67 @@
       ]
     },
     {
+      "id": "dist_mine_a",
+      "typeId": "Vector3Distance",
+      "positionX": 140.0,
+      "positionY": 910.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "dist_mine",
+      "typeId": "FloatOperator",
+      "positionX": 360.0,
+      "positionY": 860.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "operation": "min"
+      }
+    },
+    {
       "id": "cmp_mine",
       "typeId": "CompareFloat",
-      "positionX": 520.0,
-      "positionY": 800.0,
+      "positionX": 600.0,
+      "positionY": 840.0,
       "pins": [
         {
           "id": "in",
@@ -2066,8 +2470,8 @@
     {
       "id": "get_gold",
       "typeId": "GetVariable",
-      "positionX": 520.0,
-      "positionY": 940.0,
+      "positionX": 600.0,
+      "positionY": 970.0,
       "pins": [
         {
           "id": "out",
@@ -2083,8 +2487,8 @@
     {
       "id": "gold_gain",
       "typeId": "FloatOperator",
-      "positionX": 520.0,
-      "positionY": 1020.0,
+      "positionX": 600.0,
+      "positionY": 1050.0,
       "pins": [
         {
           "id": "a",
@@ -2114,8 +2518,8 @@
     {
       "id": "gold_sum",
       "typeId": "FloatOperator",
-      "positionX": 760.0,
-      "positionY": 960.0,
+      "positionX": 840.0,
+      "positionY": 990.0,
       "pins": [
         {
           "id": "a",
@@ -2145,8 +2549,8 @@
     {
       "id": "set_gold",
       "typeId": "SetVariable",
-      "positionX": 780.0,
-      "positionY": 800.0,
+      "positionX": 860.0,
+      "positionY": 840.0,
       "pins": [
         {
           "id": "in",
@@ -2175,8 +2579,8 @@
     {
       "id": "get_gt",
       "typeId": "GetVariable",
-      "positionX": 780.0,
-      "positionY": 1040.0,
+      "positionX": 860.0,
+      "positionY": 1070.0,
       "pins": [
         {
           "id": "out",
@@ -2192,8 +2596,8 @@
     {
       "id": "gt_dec",
       "typeId": "FloatOperator",
-      "positionX": 1020.0,
-      "positionY": 1040.0,
+      "positionX": 1100.0,
+      "positionY": 1070.0,
       "pins": [
         {
           "id": "a",
@@ -2223,8 +2627,8 @@
     {
       "id": "cmp_chime",
       "typeId": "CompareFloat",
-      "positionX": 1020.0,
-      "positionY": 800.0,
+      "positionX": 1120.0,
+      "positionY": 840.0,
       "pins": [
         {
           "id": "in",
@@ -2266,8 +2670,8 @@
     {
       "id": "sfx_gold",
       "typeId": "PlaySound",
-      "positionX": 1280.0,
-      "positionY": 740.0,
+      "positionX": 1380.0,
+      "positionY": 780.0,
       "pins": [
         {
           "id": "in",
@@ -2332,8 +2736,8 @@
     {
       "id": "reset_gt",
       "typeId": "SetVariable",
-      "positionX": 1540.0,
-      "positionY": 740.0,
+      "positionX": 1640.0,
+      "positionY": 780.0,
       "pins": [
         {
           "id": "in",
@@ -2362,8 +2766,8 @@
     {
       "id": "save_gt",
       "typeId": "SetVariable",
-      "positionX": 1280.0,
-      "positionY": 900.0,
+      "positionX": 1380.0,
+      "positionY": 940.0,
       "pins": [
         {
           "id": "in",
@@ -2392,8 +2796,8 @@
     {
       "id": "get_def",
       "typeId": "GetVariable",
-      "positionX": 40.0,
-      "positionY": 1180.0,
+      "positionX": -100.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "out",
@@ -2409,8 +2813,8 @@
     {
       "id": "not_def",
       "typeId": "BoolNot",
-      "positionX": 280.0,
-      "positionY": 1180.0,
+      "positionX": 140.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "value",
@@ -2429,8 +2833,8 @@
     {
       "id": "br_alive",
       "typeId": "Branch",
-      "positionX": 520.0,
-      "positionY": 1180.0,
+      "positionX": 360.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "in",
@@ -2461,8 +2865,8 @@
     {
       "id": "raider_pos",
       "typeId": "GetPosition",
-      "positionX": 520.0,
-      "positionY": 1320.0,
+      "positionX": 140.0,
+      "positionY": 1360.0,
       "pins": [
         {
           "id": "entity",
@@ -2482,10 +2886,10 @@
       }
     },
     {
-      "id": "dist_r",
+      "id": "dist_rk",
       "typeId": "Vector3Distance",
-      "positionX": 760.0,
-      "positionY": 1320.0,
+      "positionX": 360.0,
+      "positionY": 1360.0,
       "pins": [
         {
           "id": "a",
@@ -2508,10 +2912,36 @@
       ]
     },
     {
-      "id": "cmp_hit",
+      "id": "dist_ra",
+      "typeId": "Vector3Distance",
+      "positionX": 360.0,
+      "positionY": 1450.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "cmp_hit_k",
       "typeId": "CompareFloat",
-      "positionX": 780.0,
-      "positionY": 1180.0,
+      "positionX": 600.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "in",
@@ -2546,15 +2976,58 @@
       ],
       "parameters": {
         "a": "0",
-        "b": "1.25",
+        "b": "1.35",
+        "comparison": "less"
+      }
+    },
+    {
+      "id": "cmp_hit_a",
+      "typeId": "CompareFloat",
+      "positionX": 600.0,
+      "positionY": 1360.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "2.8",
         "comparison": "less"
       }
     },
     {
       "id": "hide_r",
       "typeId": "SetEntityEnabled",
-      "positionX": 1040.0,
-      "positionY": 1180.0,
+      "positionX": 860.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "in",
@@ -2589,8 +3062,8 @@
     {
       "id": "set_def",
       "typeId": "SetVariable",
-      "positionX": 1300.0,
-      "positionY": 1180.0,
+      "positionX": 1120.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "in",
@@ -2619,8 +3092,8 @@
     {
       "id": "sfx_win",
       "typeId": "PlaySound",
-      "positionX": 1560.0,
-      "positionY": 1180.0,
+      "positionX": 1380.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "in",
@@ -2673,7 +3146,7 @@
       ],
       "parameters": {
         "clipGuid": "Audio/victory.wav",
-        "volume": "0.75",
+        "volume": "0.70",
         "pitch": "1",
         "loop": "false",
         "spatialized": "false",
@@ -2685,8 +3158,8 @@
     {
       "id": "log_win",
       "typeId": "Log",
-      "positionX": 1820.0,
-      "positionY": 1180.0,
+      "positionX": 1640.0,
+      "positionY": 1220.0,
       "pins": [
         {
           "id": "in",
@@ -2708,7 +3181,998 @@
         }
       ],
       "parameters": {
-        "message": "Victory! Red Raider defeated!"
+        "message": "Red Raider defeated! March on the Red Fortress!"
+      }
+    },
+    {
+      "id": "get_cap",
+      "typeId": "GetVariable",
+      "positionX": -100.0,
+      "positionY": 1620.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "FortressCaptured"
+      }
+    },
+    {
+      "id": "not_cap",
+      "typeId": "BoolNot",
+      "positionX": 140.0,
+      "positionY": 1620.0,
+      "pins": [
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Value"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "can_siege",
+      "typeId": "BoolOperator",
+      "positionX": 360.0,
+      "positionY": 1580.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "operation": "and"
+      }
+    },
+    {
+      "id": "br_siege",
+      "typeId": "Branch",
+      "positionX": 580.0,
+      "positionY": 1580.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "condition",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Condition"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ]
+    },
+    {
+      "id": "fort_pos",
+      "typeId": "GetPosition",
+      "positionX": 140.0,
+      "positionY": 1740.0,
+      "pins": [
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Position"
+        }
+      ],
+      "parameters": {
+        "entity": "Red Fortress"
+      }
+    },
+    {
+      "id": "dist_fk",
+      "typeId": "Vector3Distance",
+      "positionX": 360.0,
+      "positionY": 1720.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "dist_fa",
+      "typeId": "Vector3Distance",
+      "positionX": 360.0,
+      "positionY": 1810.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "cmp_fk",
+      "typeId": "CompareFloat",
+      "positionX": 820.0,
+      "positionY": 1580.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "1.7",
+        "comparison": "less"
+      }
+    },
+    {
+      "id": "cmp_fa",
+      "typeId": "CompareFloat",
+      "positionX": 820.0,
+      "positionY": 1720.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "2.4",
+        "comparison": "less"
+      }
+    },
+    {
+      "id": "hide_f",
+      "typeId": "SetEntityEnabled",
+      "positionX": 1080.0,
+      "positionY": 1580.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "enabled",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Enabled"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Red Fortress",
+        "enabled": "false"
+      }
+    },
+    {
+      "id": "set_cap",
+      "typeId": "SetVariable",
+      "positionX": 1340.0,
+      "positionY": 1580.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "FortressCaptured",
+        "value": "true"
+      }
+    },
+    {
+      "id": "sfx_fort",
+      "typeId": "PlaySound",
+      "positionX": 1600.0,
+      "positionY": 1580.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "clipGuid",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Clip"
+        },
+        {
+          "id": "volume",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Volume"
+        },
+        {
+          "id": "pitch",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Pitch"
+        },
+        {
+          "id": "loop",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Loop"
+        },
+        {
+          "id": "spatialized",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "3D"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "clipGuid": "Audio/victory.wav",
+        "volume": "0.85",
+        "pitch": "1",
+        "loop": "false",
+        "spatialized": "false",
+        "position": "0, 0, 0",
+        "worldId": "0",
+        "bus": "2"
+      }
+    },
+    {
+      "id": "log_fort",
+      "typeId": "Log",
+      "positionX": 1860.0,
+      "positionY": 1580.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "message",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Message"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "message": "VICTORY! Red Fortress captured! Press R or Start to play again."
+      }
+    },
+    {
+      "id": "key_r",
+      "typeId": "IsKeyPressed",
+      "positionX": -360.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "key",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Key"
+        },
+        {
+          "id": "active",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Active"
+        }
+      ],
+      "parameters": {
+        "key": "R",
+        "mode": "pressed"
+      }
+    },
+    {
+      "id": "gp_start",
+      "typeId": "IsGamepadButton",
+      "positionX": -360.0,
+      "positionY": 2040.0,
+      "pins": [
+        {
+          "id": "gamepad",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "Gamepad"
+        },
+        {
+          "id": "active",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Active"
+        }
+      ],
+      "parameters": {
+        "gamepad": "0",
+        "button": "Start",
+        "mode": "pressed"
+      }
+    },
+    {
+      "id": "or_reset",
+      "typeId": "BoolOperator",
+      "positionX": -100.0,
+      "positionY": 1990.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "bool",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "operation": "or"
+      }
+    },
+    {
+      "id": "br_reset",
+      "typeId": "Branch",
+      "positionX": 140.0,
+      "positionY": 1990.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "condition",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Condition"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ]
+    },
+    {
+      "id": "rst_k",
+      "typeId": "SetPosition",
+      "positionX": 380.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Blue Knight",
+        "position": "-3.5, 0.8, -0.1"
+      }
+    },
+    {
+      "id": "rst_a",
+      "typeId": "SetPosition",
+      "positionX": 620.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Blue Archer",
+        "position": "-3.6, -1.2, -0.1"
+      }
+    },
+    {
+      "id": "rst_r_pos",
+      "typeId": "SetPosition",
+      "positionX": 860.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Red Raider",
+        "position": "3.3, 0.0, -0.1"
+      }
+    },
+    {
+      "id": "rst_r_on",
+      "typeId": "SetEntityEnabled",
+      "positionX": 1100.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "enabled",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Enabled"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Red Raider",
+        "enabled": "true"
+      }
+    },
+    {
+      "id": "rst_f_on",
+      "typeId": "SetEntityEnabled",
+      "positionX": 1340.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "enabled",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Enabled"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Red Fortress",
+        "enabled": "true"
+      }
+    },
+    {
+      "id": "rst_flag",
+      "typeId": "SetPosition",
+      "positionX": 1580.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Rally Flag",
+        "position": "-0.3, -0.1, -0.08"
+      }
+    },
+    {
+      "id": "rst_kt",
+      "typeId": "SetVariable",
+      "positionX": 1820.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "KnightTarget",
+        "value": "-3.5, 0.8, -0.1"
+      }
+    },
+    {
+      "id": "rst_at",
+      "typeId": "SetVariable",
+      "positionX": 2060.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "ArcherTarget",
+        "value": "-3.6, -1.2, -0.1"
+      }
+    },
+    {
+      "id": "rst_gold",
+      "typeId": "SetVariable",
+      "positionX": 2300.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "Gold",
+        "value": "100"
+      }
+    },
+    {
+      "id": "rst_def",
+      "typeId": "SetVariable",
+      "positionX": 2540.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "EnemyDefeated",
+        "value": "false"
+      }
+    },
+    {
+      "id": "rst_cap",
+      "typeId": "SetVariable",
+      "positionX": 2780.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "FortressCaptured",
+        "value": "false"
+      }
+    },
+    {
+      "id": "sfx_reset",
+      "typeId": "PlaySound",
+      "positionX": 3020.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "clipGuid",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Clip"
+        },
+        {
+          "id": "volume",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Volume"
+        },
+        {
+          "id": "pitch",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Pitch"
+        },
+        {
+          "id": "loop",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Loop"
+        },
+        {
+          "id": "spatialized",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "3D"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "clipGuid": "Audio/select.wav",
+        "volume": "0.55",
+        "pitch": "1",
+        "loop": "false",
+        "spatialized": "false",
+        "position": "0, 0, 0",
+        "worldId": "0",
+        "bus": "2"
+      }
+    },
+    {
+      "id": "log_reset",
+      "typeId": "Log",
+      "positionX": 3280.0,
+      "positionY": 1960.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "message",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Message"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "message": "Battlefield reset!"
       }
     }
   ],
@@ -2934,427 +4398,826 @@
       "id": "l31",
       "sourceNodeId": "seq_input",
       "sourcePinId": "out1",
-      "targetNodeId": "br_click",
+      "targetNodeId": "br_lclick",
       "targetPinId": "in"
     },
     {
       "id": "l32",
       "sourceNodeId": "ptr",
       "sourcePinId": "leftClick",
-      "targetNodeId": "any_click",
-      "targetPinId": "a"
+      "targetNodeId": "br_lclick",
+      "targetPinId": "condition"
     },
     {
       "id": "l33",
       "sourceNodeId": "ptr",
-      "sourcePinId": "rightClick",
-      "targetNodeId": "any_click",
-      "targetPinId": "b"
+      "sourcePinId": "position",
+      "targetNodeId": "dist_pk",
+      "targetPinId": "a"
     },
     {
       "id": "l34",
-      "sourceNodeId": "any_click",
-      "sourcePinId": "result",
-      "targetNodeId": "br_click",
-      "targetPinId": "condition"
+      "sourceNodeId": "k_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_pk",
+      "targetPinId": "b"
     },
     {
       "id": "l35",
-      "sourceNodeId": "br_click",
+      "sourceNodeId": "ptr",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_pa",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l36",
+      "sourceNodeId": "a_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_pa",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l37",
+      "sourceNodeId": "br_lclick",
+      "sourcePinId": "true",
+      "targetNodeId": "cmp_pk",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l38",
+      "sourceNodeId": "dist_pk",
+      "sourcePinId": "result",
+      "targetNodeId": "cmp_pk",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l39",
+      "sourceNodeId": "cmp_pk",
+      "sourcePinId": "true",
+      "targetNodeId": "set_pk",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l40",
+      "sourceNodeId": "set_pk",
+      "sourcePinId": "out",
+      "targetNodeId": "sfx_pk",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l41",
+      "sourceNodeId": "cmp_pk",
+      "sourcePinId": "false",
+      "targetNodeId": "cmp_pa",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l42",
+      "sourceNodeId": "dist_pa",
+      "sourcePinId": "result",
+      "targetNodeId": "cmp_pa",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l43",
+      "sourceNodeId": "cmp_pa",
+      "sourcePinId": "true",
+      "targetNodeId": "set_pa",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l44",
+      "sourceNodeId": "set_pa",
+      "sourcePinId": "out",
+      "targetNodeId": "sfx_pa",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l45",
+      "sourceNodeId": "cmp_pa",
+      "sourcePinId": "false",
+      "targetNodeId": "set_flag_mouse",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l46",
+      "sourceNodeId": "br_lclick",
+      "sourcePinId": "false",
+      "targetNodeId": "br_rclick",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l47",
+      "sourceNodeId": "ptr",
+      "sourcePinId": "rightClick",
+      "targetNodeId": "br_rclick",
+      "targetPinId": "condition"
+    },
+    {
+      "id": "l48",
+      "sourceNodeId": "br_rclick",
       "sourcePinId": "true",
       "targetNodeId": "set_flag_mouse",
       "targetPinId": "in"
     },
     {
-      "id": "l36",
+      "id": "l49",
       "sourceNodeId": "ptr",
       "sourcePinId": "position",
       "targetNodeId": "set_flag_mouse",
       "targetPinId": "position"
     },
     {
-      "id": "l37",
+      "id": "l50",
       "sourceNodeId": "set_flag_mouse",
       "sourcePinId": "out",
       "targetNodeId": "sfx_order",
       "targetPinId": "in"
     },
     {
-      "id": "l38",
-      "sourceNodeId": "br_click",
+      "id": "l51",
+      "sourceNodeId": "br_rclick",
       "sourcePinId": "false",
       "targetNodeId": "br_gp_order",
       "targetPinId": "in"
     },
     {
-      "id": "l39",
+      "id": "l52",
       "sourceNodeId": "gp_order",
       "sourcePinId": "active",
       "targetNodeId": "br_gp_order",
       "targetPinId": "condition"
     },
     {
-      "id": "l40",
+      "id": "l53",
       "sourceNodeId": "br_gp_order",
       "sourcePinId": "true",
       "targetNodeId": "sfx_order",
       "targetPinId": "in"
     },
     {
-      "id": "l41",
+      "id": "l54",
       "sourceNodeId": "sfx_order",
       "sourcePinId": "out",
       "targetNodeId": "seq_orders",
       "targetPinId": "in"
     },
     {
-      "id": "l42",
+      "id": "l55",
       "sourceNodeId": "seq_orders",
       "sourcePinId": "out0",
       "targetNodeId": "cmp_k_ord",
       "targetPinId": "in"
     },
     {
-      "id": "l43",
+      "id": "l56",
       "sourceNodeId": "get_sel",
       "sourcePinId": "out",
       "targetNodeId": "cmp_k_ord",
       "targetPinId": "a"
     },
     {
-      "id": "l44",
+      "id": "l57",
       "sourceNodeId": "cmp_k_ord",
       "sourcePinId": "true",
       "targetNodeId": "set_kt",
       "targetPinId": "in"
     },
     {
-      "id": "l45",
+      "id": "l58",
       "sourceNodeId": "flag_pos",
       "sourcePinId": "position",
       "targetNodeId": "set_kt",
       "targetPinId": "value"
     },
     {
-      "id": "l46",
+      "id": "l59",
       "sourceNodeId": "seq_orders",
       "sourcePinId": "out1",
       "targetNodeId": "cmp_a_ord",
       "targetPinId": "in"
     },
     {
-      "id": "l47",
+      "id": "l60",
       "sourceNodeId": "get_sel",
       "sourcePinId": "out",
       "targetNodeId": "cmp_a_ord",
       "targetPinId": "a"
     },
     {
-      "id": "l48",
+      "id": "l61",
       "sourceNodeId": "cmp_a_ord",
       "sourcePinId": "true",
       "targetNodeId": "set_at",
       "targetPinId": "in"
     },
     {
-      "id": "l49",
+      "id": "l62",
       "sourceNodeId": "flag_pos",
       "sourcePinId": "position",
       "targetNodeId": "archer_off",
       "targetPinId": "a"
     },
     {
-      "id": "l50",
+      "id": "l63",
       "sourceNodeId": "archer_off",
       "sourcePinId": "result",
       "targetNodeId": "set_at",
       "targetPinId": "value"
     },
     {
-      "id": "l51",
+      "id": "l64",
       "sourceNodeId": "seq_root",
       "sourcePinId": "out2",
       "targetNodeId": "seq_sim",
       "targetPinId": "in"
     },
     {
-      "id": "l52",
+      "id": "l65",
       "sourceNodeId": "seq_sim",
       "sourcePinId": "out0",
       "targetNodeId": "seq_move",
       "targetPinId": "in"
     },
     {
-      "id": "l53",
+      "id": "l66",
       "sourceNodeId": "seq_move",
       "sourcePinId": "out0",
       "targetNodeId": "move_k",
       "targetPinId": "in"
     },
     {
-      "id": "l54",
+      "id": "l67",
       "sourceNodeId": "get_kt",
       "sourcePinId": "out",
       "targetNodeId": "move_k",
       "targetPinId": "target"
     },
     {
-      "id": "l55",
+      "id": "l68",
       "sourceNodeId": "seq_move",
       "sourcePinId": "out1",
       "targetNodeId": "move_a",
       "targetPinId": "in"
     },
     {
-      "id": "l56",
+      "id": "l69",
       "sourceNodeId": "get_at",
       "sourcePinId": "out",
       "targetNodeId": "move_a",
       "targetPinId": "target"
     },
     {
-      "id": "l57",
+      "id": "l70",
       "sourceNodeId": "seq_sim",
       "sourcePinId": "out1",
       "targetNodeId": "cmp_ring",
       "targetPinId": "in"
     },
     {
-      "id": "l58",
+      "id": "l71",
       "sourceNodeId": "get_sel",
       "sourcePinId": "out",
       "targetNodeId": "cmp_ring",
       "targetPinId": "a"
     },
     {
-      "id": "l59",
+      "id": "l72",
       "sourceNodeId": "cmp_ring",
       "sourcePinId": "true",
       "targetNodeId": "ring_a",
       "targetPinId": "in"
     },
     {
-      "id": "l60",
+      "id": "l73",
       "sourceNodeId": "a_pos",
       "sourcePinId": "position",
       "targetNodeId": "ring_a",
       "targetPinId": "position"
     },
     {
-      "id": "l61",
+      "id": "l74",
       "sourceNodeId": "cmp_ring",
       "sourcePinId": "false",
       "targetNodeId": "ring_k",
       "targetPinId": "in"
     },
     {
-      "id": "l62",
+      "id": "l75",
       "sourceNodeId": "k_pos",
       "sourcePinId": "position",
       "targetNodeId": "ring_k",
       "targetPinId": "position"
     },
     {
-      "id": "l63",
+      "id": "l76",
       "sourceNodeId": "seq_root",
       "sourcePinId": "out3",
       "targetNodeId": "seq_world",
       "targetPinId": "in"
     },
     {
-      "id": "l64",
+      "id": "l77",
       "sourceNodeId": "seq_world",
       "sourcePinId": "out0",
       "targetNodeId": "cmp_mine",
       "targetPinId": "in"
     },
     {
-      "id": "l65",
+      "id": "l78",
       "sourceNodeId": "k_pos",
       "sourcePinId": "position",
+      "targetNodeId": "dist_mine_k",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l79",
+      "sourceNodeId": "mine_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_mine_k",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l80",
+      "sourceNodeId": "a_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_mine_a",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l81",
+      "sourceNodeId": "mine_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_mine_a",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l82",
+      "sourceNodeId": "dist_mine_k",
+      "sourcePinId": "result",
       "targetNodeId": "dist_mine",
       "targetPinId": "a"
     },
     {
-      "id": "l66",
-      "sourceNodeId": "mine_pos",
-      "sourcePinId": "position",
+      "id": "l83",
+      "sourceNodeId": "dist_mine_a",
+      "sourcePinId": "result",
       "targetNodeId": "dist_mine",
       "targetPinId": "b"
     },
     {
-      "id": "l67",
+      "id": "l84",
       "sourceNodeId": "dist_mine",
       "sourcePinId": "result",
       "targetNodeId": "cmp_mine",
       "targetPinId": "a"
     },
     {
-      "id": "l68",
+      "id": "l85",
       "sourceNodeId": "cmp_mine",
       "sourcePinId": "true",
       "targetNodeId": "set_gold",
       "targetPinId": "in"
     },
     {
-      "id": "l69",
+      "id": "l86",
       "sourceNodeId": "dt",
       "sourcePinId": "deltaTime",
       "targetNodeId": "gold_gain",
       "targetPinId": "a"
     },
     {
-      "id": "l70",
+      "id": "l87",
       "sourceNodeId": "get_gold",
       "sourcePinId": "out",
       "targetNodeId": "gold_sum",
       "targetPinId": "a"
     },
     {
-      "id": "l71",
+      "id": "l88",
       "sourceNodeId": "gold_gain",
       "sourcePinId": "result",
       "targetNodeId": "gold_sum",
       "targetPinId": "b"
     },
     {
-      "id": "l72",
+      "id": "l89",
       "sourceNodeId": "gold_sum",
       "sourcePinId": "result",
       "targetNodeId": "set_gold",
       "targetPinId": "value"
     },
     {
-      "id": "l73",
+      "id": "l90",
       "sourceNodeId": "set_gold",
       "sourcePinId": "out",
       "targetNodeId": "cmp_chime",
       "targetPinId": "in"
     },
     {
-      "id": "l74",
+      "id": "l91",
       "sourceNodeId": "get_gt",
       "sourcePinId": "out",
       "targetNodeId": "gt_dec",
       "targetPinId": "a"
     },
     {
-      "id": "l75",
+      "id": "l92",
       "sourceNodeId": "dt",
       "sourcePinId": "deltaTime",
       "targetNodeId": "gt_dec",
       "targetPinId": "b"
     },
     {
-      "id": "l76",
+      "id": "l93",
       "sourceNodeId": "gt_dec",
       "sourcePinId": "result",
       "targetNodeId": "cmp_chime",
       "targetPinId": "a"
     },
     {
-      "id": "l77",
+      "id": "l94",
       "sourceNodeId": "cmp_chime",
       "sourcePinId": "true",
       "targetNodeId": "sfx_gold",
       "targetPinId": "in"
     },
     {
-      "id": "l78",
+      "id": "l95",
       "sourceNodeId": "sfx_gold",
       "sourcePinId": "out",
       "targetNodeId": "reset_gt",
       "targetPinId": "in"
     },
     {
-      "id": "l79",
+      "id": "l96",
       "sourceNodeId": "cmp_chime",
       "sourcePinId": "false",
       "targetNodeId": "save_gt",
       "targetPinId": "in"
     },
     {
-      "id": "l80",
+      "id": "l97",
       "sourceNodeId": "gt_dec",
       "sourcePinId": "result",
       "targetNodeId": "save_gt",
       "targetPinId": "value"
     },
     {
-      "id": "l81",
+      "id": "l98",
       "sourceNodeId": "seq_world",
       "sourcePinId": "out1",
       "targetNodeId": "br_alive",
       "targetPinId": "in"
     },
     {
-      "id": "l82",
+      "id": "l99",
       "sourceNodeId": "get_def",
       "sourcePinId": "out",
       "targetNodeId": "not_def",
       "targetPinId": "value"
     },
     {
-      "id": "l83",
+      "id": "l100",
       "sourceNodeId": "not_def",
       "sourcePinId": "result",
       "targetNodeId": "br_alive",
       "targetPinId": "condition"
     },
     {
-      "id": "l84",
+      "id": "l101",
       "sourceNodeId": "br_alive",
       "sourcePinId": "true",
-      "targetNodeId": "cmp_hit",
+      "targetNodeId": "cmp_hit_k",
       "targetPinId": "in"
     },
     {
-      "id": "l85",
+      "id": "l102",
       "sourceNodeId": "k_pos",
       "sourcePinId": "position",
-      "targetNodeId": "dist_r",
+      "targetNodeId": "dist_rk",
       "targetPinId": "a"
     },
     {
-      "id": "l86",
+      "id": "l103",
       "sourceNodeId": "raider_pos",
       "sourcePinId": "position",
-      "targetNodeId": "dist_r",
+      "targetNodeId": "dist_rk",
       "targetPinId": "b"
     },
     {
-      "id": "l87",
-      "sourceNodeId": "dist_r",
-      "sourcePinId": "result",
-      "targetNodeId": "cmp_hit",
+      "id": "l104",
+      "sourceNodeId": "a_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_ra",
       "targetPinId": "a"
     },
     {
-      "id": "l88",
-      "sourceNodeId": "cmp_hit",
+      "id": "l105",
+      "sourceNodeId": "raider_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_ra",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l106",
+      "sourceNodeId": "dist_rk",
+      "sourcePinId": "result",
+      "targetNodeId": "cmp_hit_k",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l107",
+      "sourceNodeId": "cmp_hit_k",
       "sourcePinId": "true",
       "targetNodeId": "hide_r",
       "targetPinId": "in"
     },
     {
-      "id": "l89",
+      "id": "l108",
+      "sourceNodeId": "cmp_hit_k",
+      "sourcePinId": "false",
+      "targetNodeId": "cmp_hit_a",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l109",
+      "sourceNodeId": "dist_ra",
+      "sourcePinId": "result",
+      "targetNodeId": "cmp_hit_a",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l110",
+      "sourceNodeId": "cmp_hit_a",
+      "sourcePinId": "true",
+      "targetNodeId": "hide_r",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l111",
       "sourceNodeId": "hide_r",
       "sourcePinId": "out",
       "targetNodeId": "set_def",
       "targetPinId": "in"
     },
     {
-      "id": "l90",
+      "id": "l112",
       "sourceNodeId": "set_def",
       "sourcePinId": "out",
       "targetNodeId": "sfx_win",
       "targetPinId": "in"
     },
     {
-      "id": "l91",
+      "id": "l113",
       "sourceNodeId": "sfx_win",
       "sourcePinId": "out",
       "targetNodeId": "log_win",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l114",
+      "sourceNodeId": "seq_world",
+      "sourcePinId": "out2",
+      "targetNodeId": "br_siege",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l115",
+      "sourceNodeId": "get_cap",
+      "sourcePinId": "out",
+      "targetNodeId": "not_cap",
+      "targetPinId": "value"
+    },
+    {
+      "id": "l116",
+      "sourceNodeId": "get_def",
+      "sourcePinId": "out",
+      "targetNodeId": "can_siege",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l117",
+      "sourceNodeId": "not_cap",
+      "sourcePinId": "result",
+      "targetNodeId": "can_siege",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l118",
+      "sourceNodeId": "can_siege",
+      "sourcePinId": "result",
+      "targetNodeId": "br_siege",
+      "targetPinId": "condition"
+    },
+    {
+      "id": "l119",
+      "sourceNodeId": "br_siege",
+      "sourcePinId": "true",
+      "targetNodeId": "cmp_fk",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l120",
+      "sourceNodeId": "k_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_fk",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l121",
+      "sourceNodeId": "fort_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_fk",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l122",
+      "sourceNodeId": "a_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_fa",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l123",
+      "sourceNodeId": "fort_pos",
+      "sourcePinId": "position",
+      "targetNodeId": "dist_fa",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l124",
+      "sourceNodeId": "dist_fk",
+      "sourcePinId": "result",
+      "targetNodeId": "cmp_fk",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l125",
+      "sourceNodeId": "cmp_fk",
+      "sourcePinId": "true",
+      "targetNodeId": "hide_f",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l126",
+      "sourceNodeId": "cmp_fk",
+      "sourcePinId": "false",
+      "targetNodeId": "cmp_fa",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l127",
+      "sourceNodeId": "dist_fa",
+      "sourcePinId": "result",
+      "targetNodeId": "cmp_fa",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l128",
+      "sourceNodeId": "cmp_fa",
+      "sourcePinId": "true",
+      "targetNodeId": "hide_f",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l129",
+      "sourceNodeId": "hide_f",
+      "sourcePinId": "out",
+      "targetNodeId": "set_cap",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l130",
+      "sourceNodeId": "set_cap",
+      "sourcePinId": "out",
+      "targetNodeId": "sfx_fort",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l131",
+      "sourceNodeId": "sfx_fort",
+      "sourcePinId": "out",
+      "targetNodeId": "log_fort",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l132",
+      "sourceNodeId": "seq_root",
+      "sourcePinId": "out4",
+      "targetNodeId": "br_reset",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l133",
+      "sourceNodeId": "key_r",
+      "sourcePinId": "active",
+      "targetNodeId": "or_reset",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l134",
+      "sourceNodeId": "gp_start",
+      "sourcePinId": "active",
+      "targetNodeId": "or_reset",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l135",
+      "sourceNodeId": "or_reset",
+      "sourcePinId": "result",
+      "targetNodeId": "br_reset",
+      "targetPinId": "condition"
+    },
+    {
+      "id": "l136",
+      "sourceNodeId": "br_reset",
+      "sourcePinId": "true",
+      "targetNodeId": "rst_k",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l137",
+      "sourceNodeId": "rst_k",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_a",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l138",
+      "sourceNodeId": "rst_a",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_r_pos",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l139",
+      "sourceNodeId": "rst_r_pos",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_r_on",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l140",
+      "sourceNodeId": "rst_r_on",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_f_on",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l141",
+      "sourceNodeId": "rst_f_on",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_flag",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l142",
+      "sourceNodeId": "rst_flag",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_kt",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l143",
+      "sourceNodeId": "rst_kt",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_at",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l144",
+      "sourceNodeId": "rst_at",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_gold",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l145",
+      "sourceNodeId": "rst_gold",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_def",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l146",
+      "sourceNodeId": "rst_def",
+      "sourcePinId": "out",
+      "targetNodeId": "rst_cap",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l147",
+      "sourceNodeId": "rst_cap",
+      "sourcePinId": "out",
+      "targetNodeId": "sfx_reset",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l148",
+      "sourceNodeId": "sfx_reset",
+      "sourcePinId": "out",
+      "targetNodeId": "log_reset",
       "targetPinId": "in"
     }
   ]

@@ -19,6 +19,8 @@
 #include "Logger/Logger.h"
 #include "NetworkingECS/Components/NetIdentity.h"
 #include "NetworkingECS/NetworkWorldService.h"
+#include "Engine/Rendering/Camera.h"
+#include "Engine/Rendering/CameraAspectRatio.h"
 #include "Rendering/GameCameraScriptApi.h"
 #include "Types/StringUtils.h"
 
@@ -289,11 +291,84 @@ public:
     {
         GameLogicPointerState state{};
         Input::InputSystem* input = EngineCore::GetInstance().GetRuntimeInput();
-        if (!input || !input->IsPointerInWindow())
+        if (!input)
             return state;
 
+        const auto leftCode = static_cast<Input::MouseCode>(Input::MouseButton::Left);
+        const auto rightCode = static_cast<Input::MouseCode>(Input::MouseButton::Right);
+        const bool leftClick = input->WasMouseButtonPressed(leftCode);
+        const bool rightClick = input->WasMouseButtonPressed(rightCode);
+        const bool leftDown = input->IsMouseButtonDown(leftCode);
+        const bool rightDown = input->IsMouseButtonDown(rightCode);
+
+        if (!input->IsPointerInWindow() && !leftClick && !rightClick)
+            return state;
+
+        Mathematics::Vector2 pointerPos = input->GetMousePosition();
+        if (leftClick)
+        {
+            if (const auto pressPos = input->GetMouseButtonPressPosition(leftCode))
+                pointerPos = *pressPos;
+        }
+        else if (rightClick)
+        {
+            if (const auto pressPos = input->GetMouseButtonPressPosition(rightCode))
+                pointerPos = *pressPos;
+        }
+
         Rendering::Script::WorldRay ray{};
-        if (Rendering::Script::ScreenPointToRay(m_World, input->GetMousePosition(), ray))
+        bool haveRay = Rendering::Script::ScreenPointToRay(m_World, pointerPos, ray);
+        if (!haveRay)
+        {
+            // ScreenPointToRay returns false for pixel-perfect orthographic cameras; unproject
+            // through the integer-zoomed picture rect directly so 2D click-to-command works.
+            const std::optional<Engine::Renderer::Camera> camera = Engine::Renderer::FindActiveCamera(m_World);
+            if (camera && camera->params.PixelPerfect && !camera->params.Perspective)
+            {
+                const float pixelsPerUnit = input->GetPlaySurfacePixelsPerUnit();
+                const Mathematics::Vector2 surface = input->GetPlaySurfaceSize();
+                const auto pixelWidth = static_cast<std::uint32_t>(std::lround(surface.x * pixelsPerUnit));
+                const auto pixelHeight = static_cast<std::uint32_t>(std::lround(surface.y * pixelsPerUnit));
+                if (pixelWidth > 0u && pixelHeight > 0u)
+                {
+                    const Engine::Renderer::PixelPerfectViewState pp =
+                        Engine::Renderer::ComputePixelPerfectViewState(camera->params, pixelWidth, pixelHeight);
+                    if (pp.Active && pp.ReferenceWidth > 0u && pp.ReferenceHeight > 0u && pp.Zoom > 0u)
+                    {
+                        const float drawnW = static_cast<float>(pp.ReferenceWidth * pp.Zoom);
+                        const float drawnH = static_cast<float>(pp.ReferenceHeight * pp.Zoom);
+                        const float originX = (static_cast<float>(pixelWidth) - drawnW) * 0.5f;
+                        const float originY = (static_cast<float>(pixelHeight) - drawnH) * 0.5f;
+                        const Mathematics::Vector2 pixel(pointerPos.x * pixelsPerUnit,
+                                                         pointerPos.y * pixelsPerUnit);
+                        const float u = (pixel.x - originX) / drawnW;
+                        const float v = (pixel.y - originY) / drawnH;
+                        if (u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f)
+                        {
+                            const float worldW = static_cast<float>(pp.ReferenceWidth) * pp.WorldUnitsPerTexel;
+                            const float worldH = static_cast<float>(pp.ReferenceHeight) * pp.WorldUnitsPerTexel;
+                            const float localX = (u - 0.5f) * worldW;
+                            const float localY = (0.5f - v) * worldH;
+                            const Mathematics::Matrix4x4 rot = camera->WorldTransform();
+                            const auto rx = rot[0];
+                            const auto ry = rot[1];
+                            const auto rz = rot[2];
+                            ray.origin = camera->Eye() +
+                                         Mathematics::Vector3(rx.x * localX + ry.x * localY,
+                                                              rx.y * localX + ry.y * localY,
+                                                              rx.z * localX + ry.z * localY);
+                            const Mathematics::Vector3 fwd(rz.x, rz.y, rz.z);
+                            const float fwdLen = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
+                            ray.direction = fwdLen > 1e-6f ? fwd * (1.0f / fwdLen)
+                                                           : Mathematics::Vector3(0.0f, 0.0f, 1.0f);
+                            haveRay = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (haveRay)
         {
             if (EqualsIgnoreCase(planeAxis, "XZ"))
             {
@@ -324,10 +399,10 @@ public:
 
         if (state.Valid)
         {
-            state.LeftClick = input->WasMouseButtonPressed(static_cast<Input::MouseCode>(Input::MouseButton::Left));
-            state.RightClick = input->WasMouseButtonPressed(static_cast<Input::MouseCode>(Input::MouseButton::Right));
-            state.LeftDown = input->IsMouseButtonDown(static_cast<Input::MouseCode>(Input::MouseButton::Left));
-            state.RightDown = input->IsMouseButtonDown(static_cast<Input::MouseCode>(Input::MouseButton::Right));
+            state.LeftClick = leftClick;
+            state.RightClick = rightClick;
+            state.LeftDown = leftDown;
+            state.RightDown = rightDown;
         }
         return state;
     }
@@ -533,9 +608,11 @@ const GameLogicWorldRunner::CachedGraph* GameLogicWorldRunner::LoadOrGetGraph(co
             AssetMetadata metadata{};
             if (assets->GetRegistry().TryGetAssetMetadata(guid, metadata) && !metadata.Path.empty())
             {
-                std::filesystem::path fullPath = metadata.Path;
-                if (fullPath.is_relative())
-                    fullPath = EngineCore::GetInstance().GetResolvedAssetRoot() / fullPath;
+                std::filesystem::path fullPath = assets->ResolveAssetPath(metadata.Path);
+                if (fullPath.empty())
+                    fullPath = metadata.Path.is_relative()
+                                   ? EngineCore::GetInstance().GetResolvedAssetRoot() / metadata.Path
+                                   : metadata.Path;
                 GraphAsset temp(guid, fullPath);
                 if (temp.Load())
                 {
@@ -546,6 +623,12 @@ const GameLogicWorldRunner::CachedGraph* GameLogicWorldRunner::LoadOrGetGraph(co
             }
         }
     }
+
+    if (entry.Valid)
+        Logger::Log::Info("GameLogicWorldRunner: loaded game logic graph '{}' ({})",
+                          entry.SourcePath.filename().string(), key);
+    else
+        Logger::Log::Warning("GameLogicWorldRunner: failed to load game logic graph {}", key);
 
     auto [it, _] = m_GraphCache.emplace(key, std::move(entry));
     return &it->second;

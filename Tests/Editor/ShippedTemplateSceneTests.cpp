@@ -341,17 +341,24 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             {"Blue Knight", {-3.5f, 0.8f, -0.1f}},
             {"Blue Archer", {-3.6f, -1.2f, -0.1f}},
             {"Red Raider", {3.3f, 0.0f, -0.1f}},
+            {"Red Fortress", {5.4f, 0.3f, -0.05f}},
             {"Gold Mine", {-2.2f, 2.2f, -0.05f}},
             {"Selection Ring", {-3.5f, 0.8f, -0.08f}},
             {"Rally Flag", {-0.3f, -0.1f, -0.08f}},
         };
+        std::map<std::string, bool> Enabled{
+            {"Red Raider", true},
+            {"Red Fortress", true},
+        };
         std::map<GameLogicEntityId, std::string> IdToName{
             {1, "Blue Knight"}, {2, "Blue Archer"}, {3, "Red Raider"},
             {4, "Gold Mine"}, {5, "Selection Ring"}, {6, "Rally Flag"},
+            {7, "Red Fortress"},
         };
         std::map<std::string, GameLogicEntityId> NameToId{
             {"Blue Knight", 1}, {"Blue Archer", 2}, {"Red Raider", 3},
             {"Gold Mine", 4}, {"Selection Ring", 5}, {"Rally Flag", 6},
+            {"Red Fortress", 7},
         };
         GameLogicEntityId SelfId = 1;
         GameLogicPointerState Ptr{};
@@ -407,6 +414,12 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             const GameLogicVec3 cur = GetPosition(id);
             SetPosition(id, {cur.X + delta.X, cur.Y + delta.Y, cur.Z + delta.Z});
         }
+        void SetEntityEnabled(GameLogicEntityId id, bool enabled) override
+        {
+            const auto it = IdToName.find(id);
+            if (it != IdToName.end())
+                Enabled[it->second] = enabled;
+        }
         GameLogicPointerState GetPointerWorldPos(std::string_view, float) override { return Ptr; }
         bool IsKeyPressed(std::string_view key, std::string_view) override { return key == KeyPressed; }
         float GetGamepadAxis(int pad, std::string_view axis) override
@@ -432,19 +445,38 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     GameLogicGraphExecutor exec;
     GameLogicExecutionTrace trace;
 
-    // Player 1 mouse + keyboard: select Knight (1) + click bridge.
-    sim.KeyPressed = "1";
+    // Player 1 mouse + keyboard: click directly on Blue Archer selects it without issuing a move order.
     sim.Ptr.Valid = true;
     sim.Ptr.LeftClick = true;
+    sim.Ptr.WorldPosition = {-3.6f, -1.2f, -0.1f};
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(sim.Vars["SelectedUnit"], "2");
+    EXPECT_FLOAT_EQ(sim.Positions["Rally Flag"].X, -0.3f);
+    ASSERT_GE(sim.SoundsPlayed.size(), 1u);
+    EXPECT_EQ(sim.SoundsPlayed[0], "Audio/select.wav");
+
+    // Click on bridge moves Rally Flag, marches Blue Archer, and plays order.wav.
+    sim.SoundsPlayed.clear();
     sim.Ptr.WorldPosition = {0.0f, 0.0f, -0.1f};
     ASSERT_TRUE(exec.Execute(commander, sim, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(sim.Vars["SelectedUnit"], "1");
     EXPECT_FLOAT_EQ(sim.Positions["Rally Flag"].X, 0.0f);
-    EXPECT_GT(sim.Positions["Blue Knight"].X, -3.5f);
-    ASSERT_GE(sim.SoundsPlayed.size(), 2u);
-    EXPECT_EQ(sim.SoundsPlayed[0], "Audio/select.wav");
-    EXPECT_EQ(sim.SoundsPlayed[1], "Audio/order.wav");
+    EXPECT_GT(sim.Positions["Blue Archer"].X, -3.6f);
+    ASSERT_GE(sim.SoundsPlayed.size(), 1u);
+    EXPECT_EQ(sim.SoundsPlayed[0], "Audio/order.wav");
+
+    // Select Blue Knight (1) and march to Gold Mine -> gold increases and gold.wav plays.
+    sim.SoundsPlayed.clear();
+    sim.KeyPressed = "1";
+    sim.Ptr.LeftClick = false;
+    sim.Positions["Blue Knight"] = {-2.2f, 2.2f, -0.1f};
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(sim.Vars["SelectedUnit"], "1");
+    EXPECT_GT(std::stof(sim.Vars["Gold"]), 100.0f);
+    EXPECT_NE(std::find(sim.SoundsPlayed.begin(), sim.SoundsPlayed.end(), "Audio/gold.wav"),
+              sim.SoundsPlayed.end());
 
     // Player 1 gamepad: DpadRight selects Archer and A orders march to steered flag.
     sim.KeyPressed.clear();
@@ -460,6 +492,41 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     ASSERT_TRUE(exec.Execute(commander, sim, &trace));
     EXPECT_GT(sim.Positions["Rally Flag"].X, 0.0f);
     EXPECT_FALSE(sim.SoundsPlayed.empty());
+
+    // Ranged Archer combat defeats Red Raider, then Blue Knight captures Red Fortress.
+    sim.PressedGamepad = -1;
+    sim.StickGamepad = -1;
+    sim.SoundsPlayed.clear();
+    sim.Positions["Blue Archer"] = {1.0f, 0.0f, -0.1f}; // distance 2.3 < 2.8 ranged reach
+    sim.Vars["ArcherTarget"] = "1.0, 0.0, -0.1";
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(sim.Vars["EnemyDefeated"], "true");
+    EXPECT_FALSE(sim.Enabled["Red Raider"]);
+    EXPECT_NE(std::find(sim.SoundsPlayed.begin(), sim.SoundsPlayed.end(), "Audio/victory.wav"),
+              sim.SoundsPlayed.end());
+
+    sim.SoundsPlayed.clear();
+    sim.Positions["Blue Knight"] = {4.4f, 0.3f, -0.1f}; // distance 1.0 < 1.7 siege reach
+    sim.Vars["KnightTarget"] = "4.4, 0.3, -0.1";
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(sim.Vars["FortressCaptured"], "true");
+    EXPECT_FALSE(sim.Enabled["Red Fortress"]);
+    EXPECT_NE(std::find(sim.SoundsPlayed.begin(), sim.SoundsPlayed.end(), "Audio/victory.wav"),
+              sim.SoundsPlayed.end());
+
+    // Pressing R resets the battlefield cleanly.
+    sim.KeyPressed = "R";
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(sim.Vars["EnemyDefeated"], "false");
+    EXPECT_EQ(sim.Vars["FortressCaptured"], "false");
+    EXPECT_TRUE(sim.Enabled["Red Raider"]);
+    EXPECT_TRUE(sim.Enabled["Red Fortress"]);
+    EXPECT_FLOAT_EQ(sim.Positions["Blue Knight"].X, -3.5f);
+    EXPECT_FLOAT_EQ(sim.Positions["Blue Archer"].X, -3.6f);
+    EXPECT_FLOAT_EQ(sim.Positions["Red Raider"].X, 3.3f);
 
     // Enemy AI patrol moves Red Raider west; Player 2 (Gamepad 1) overrides it directly.
     SimContext patrolSim;
