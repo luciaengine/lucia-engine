@@ -1,0 +1,447 @@
+{
+  "format": 1,
+  "name": "SurfaceBlending",
+  "hash": "0x3bd4c96923ef4c04",
+  "constants": [],
+  "enums": [],
+  "events": [],
+  "functions": [
+    {
+      "id": "SurfaceBlending.AssignEntitySurfaceBlend",
+      "name": "AssignEntitySurfaceBlend",
+      "cpp": "GameEngine::Rendering::Script::AssignEntitySurfaceBlend",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 72,
+      "doc": "Assigns a SurfaceBlend preset (0=None..4=ExtraLarge) and optional custom radius (meters, 0=preset) to an entity.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "preset",
+          "kind": "Int32"
+        },
+        {
+          "name": "customRadiusMeters",
+          "kind": "Float"
+        },
+        {
+          "name": "groupMask",
+          "kind": "UInt32"
+        },
+        {
+          "name": "excludeMask",
+          "kind": "UInt32"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.BakeEntityBlendBridgeToGlb",
+      "name": "BakeEntityBlendBridgeToGlb",
+      "cpp": "GameEngine::Rendering::Script::BakeEntityBlendBridgeToGlb",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 104,
+      "doc": "Bakes and exports an entity's procedural blend-zone bridge geometry to a binary glTF 2.0 (.glb) file.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "outputPath",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.DisableEntityBlendBridge",
+      "name": "DisableEntityBlendBridge",
+      "cpp": "GameEngine::Rendering::Script::DisableEntityBlendBridge",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 82,
+      "doc": "Disables procedural blend-zone transition geometry on an entity.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.EnableEntityBlendBridge",
+      "name": "EnableEntityBlendBridge",
+      "cpp": "GameEngine::Rendering::Script::EnableEntityBlendBridge",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 77,
+      "doc": "Enables procedural blend-zone transition geometry on an entity (profile: 0=ConcaveFillet, 1=SoilMound, 2=RootCollar, 3=RubbleSkirt).",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "profile",
+          "kind": "Int32"
+        },
+        {
+          "name": "widthMeters",
+          "kind": "Float"
+        },
+        {
+          "name": "riseMeters",
+          "kind": "Float"
+        },
+        {
+          "name": "filletCurve",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.GetSurfaceBlendQuality",
+      "name": "GetSurfaceBlendQuality",
+      "cpp": "GameEngine::Rendering::Script::GetSurfaceBlendQuality",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 47,
+      "doc": "Returns the active hardware quality tier (0=Low, 1=Medium, 2=High, 3=Ultra).",
+      "thread": "engine",
+      "returns": {
+        "kind": "Int32"
+      },
+      "params": []
+    },
+    {
+      "id": "SurfaceBlending.HasEntityBlendBridge",
+      "name": "HasEntityBlendBridge",
+      "cpp": "GameEngine::Rendering::Script::HasEntityBlendBridge",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 86,
+      "doc": "Returns true when procedural blend-zone transition geometry is enabled on an entity.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.IsAutoBlendPlacedAssetsOnTerrainEnabled",
+      "name": "IsAutoBlendPlacedAssetsOnTerrainEnabled",
+      "cpp": "GameEngine::Rendering::Script::IsAutoBlendPlacedAssetsOnTerrainEnabled",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 35,
+      "doc": "Returns true when Auto-Blend Placed Assets on Terrain is enabled.",
+      "thread": "engine",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": []
+    },
+    {
+      "id": "SurfaceBlending.IsSurfaceBlendEnabled",
+      "name": "IsSurfaceBlendEnabled",
+      "cpp": "GameEngine::Rendering::Script::IsSurfaceBlendEnabled",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 27,
+      "doc": "Returns true when screen-space surface blending is globally enabled.",
+      "thread": "engine",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": []
+    },
+    {
+      "id": "SurfaceBlending.RebuildBlendBridges",
+      "name": "RebuildBlendBridges",
+      "cpp": "GameEngine::Rendering::Script::RebuildBlendBridges",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 100,
+      "doc": "Requests an immediate non-destructive rebuild of all active procedural blend-zone bridges.",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": []
+    },
+    {
+      "id": "SurfaceBlending.SetAutoBlendPlacedAssetsOnTerrain",
+      "name": "SetAutoBlendPlacedAssetsOnTerrain",
+      "cpp": "GameEngine::Rendering::Script::SetAutoBlendPlacedAssetsOnTerrain",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 31,
+      "doc": "Enables or disables Auto-Blend Placed Assets on Terrain globally.",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "enabled",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetAutoBlendTerrainPresets",
+      "name": "SetAutoBlendTerrainPresets",
+      "cpp": "GameEngine::Rendering::Script::SetAutoBlendTerrainPresets",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 67,
+      "doc": "Configures automatic terrain blending defaults (terrainPreset, largeAssetPreset, smallPropPreset, thresholdMeters).",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "terrainPreset",
+          "kind": "Int32"
+        },
+        {
+          "name": "largeAssetPreset",
+          "kind": "Int32"
+        },
+        {
+          "name": "smallPropPreset",
+          "kind": "Int32"
+        },
+        {
+          "name": "largeAssetThresholdMeters",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetBlendAllMeshesByDefault",
+      "name": "SetBlendAllMeshesByDefault",
+      "cpp": "GameEngine::Rendering::Script::SetBlendAllMeshesByDefault",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 39,
+      "doc": "Enables or disables blending all opaque meshes by default.",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "enabled",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetEntityBlendBridgeNoise",
+      "name": "SetEntityBlendBridgeNoise",
+      "cpp": "GameEngine::Rendering::Script::SetEntityBlendBridgeNoise",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 95,
+      "doc": "Configures organic noise amplitude, frequency scale, and radial lobe count on an entity's procedural blend bridge.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "noiseAmplitude",
+          "kind": "Float"
+        },
+        {
+          "name": "noiseScale",
+          "kind": "Float"
+        },
+        {
+          "name": "clumpLobes",
+          "kind": "Int32"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetEntityBlendBridgeSubdivision",
+      "name": "SetEntityBlendBridgeSubdivision",
+      "cpp": "GameEngine::Rendering::Script::SetEntityBlendBridgeSubdivision",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 90,
+      "doc": "Configures angular and cross-sectional subdivision density on an entity's procedural blend bridge.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "radialSegments",
+          "kind": "Int32"
+        },
+        {
+          "name": "profileRings",
+          "kind": "Int32"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetSurfaceBlendDebugMode",
+      "name": "SetSurfaceBlendDebugMode",
+      "cpp": "GameEngine::Rendering::Script::SetSurfaceBlendDebugMode",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 51,
+      "doc": "Sets the debug visualization mode (0=Off, 1=PresetAndSeamMap, 2=SeamWeightHeatmap, 3=SplitCompare).",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "debugMode",
+          "kind": "Int32"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetSurfaceBlendEnabled",
+      "name": "SetSurfaceBlendEnabled",
+      "cpp": "GameEngine::Rendering::Script::SetSurfaceBlendEnabled",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 23,
+      "doc": "Enables or disables screen-space surface blending globally.",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "enabled",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetSurfaceBlendNoiseParams",
+      "name": "SetSurfaceBlendNoiseParams",
+      "cpp": "GameEngine::Rendering::Script::SetSurfaceBlendNoiseParams",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 63,
+      "doc": "Configures organic seam noise breakup (amplitude [0, 1], scale cycles/m, world-space flag, dither toggle).",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "amplitude",
+          "kind": "Float"
+        },
+        {
+          "name": "scale",
+          "kind": "Float"
+        },
+        {
+          "name": "worldSpace",
+          "kind": "Bool"
+        },
+        {
+          "name": "dithered",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetSurfaceBlendPresetParams",
+      "name": "SetSurfaceBlendPresetParams",
+      "cpp": "GameEngine::Rendering::Script::SetSurfaceBlendPresetParams",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 59,
+      "doc": "Tunes the world-space blend radius (meters) and softness [0, 1] for one preset (1=Small..4=ExtraLarge).",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "preset",
+          "kind": "Int32"
+        },
+        {
+          "name": "radiusMeters",
+          "kind": "Float"
+        },
+        {
+          "name": "softness",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetSurfaceBlendQuality",
+      "name": "SetSurfaceBlendQuality",
+      "cpp": "GameEngine::Rendering::Script::SetSurfaceBlendQuality",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 43,
+      "doc": "Sets the hardware quality tier (0=Low, 1=Medium, 2=High, 3=Ultra).",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "quality",
+          "kind": "Int32"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceBlending.SetSurfaceBlendSplitPosition",
+      "name": "SetSurfaceBlendSplitPosition",
+      "cpp": "GameEngine::Rendering::Script::SetSurfaceBlendSplitPosition",
+      "header": "Rendering/SurfaceBlendingScriptApi.h",
+      "line": 55,
+      "doc": "Sets the split-screen comparison divider position in [0, 1].",
+      "thread": "engine",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "splitPosition",
+          "kind": "Float"
+        }
+      ]
+    }
+  ],
+  "handles": [],
+  "records": []
+}

@@ -1,6 +1,7 @@
 #include "SceneView/SceneViewPanel.h"
 #include "Panels/SceneCameraSettingsPopup.h"
 #include "SceneView/SceneViewController.h"
+#include "SceneView/SurfaceBlend/SurfaceBlendTool.h"
 #include "SceneView/SceneViewDropPlacement.h"
 #include "SceneView/SceneViewEvents.h"
 #include "UI/UIEvents.h"
@@ -2257,6 +2258,8 @@ void SceneViewPanel::UpdateToolOverlayModeButtons()
         Editor::UpdateMossBrushPalette(*toolbar, *m_Controller);
     if (auto* toolbar = FindById("SurfaceAgingToolbar"_sid))
         Editor::UpdateSurfaceAgingPalette(*toolbar, *m_Controller);
+    if (auto* sbToolbar = FindById("SurfaceBlendToolbar"_sid))
+        Editor::UpdateSurfaceBlendToolbar(*sbToolbar, *m_Controller);
 
     const bool allowSceneTools = !m_MeasureToolEnabled;
     const bool isSelectionTool =

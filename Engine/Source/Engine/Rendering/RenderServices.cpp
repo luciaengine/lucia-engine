@@ -638,6 +638,14 @@ void RenderServices::CreateFallbackBuffers()
                              sizeof(invalidTable), "RenderServices.Fallback.RuntimeVirtualTextureTable",
                              invalidTable.data());
         }
+        {
+            const uint32_t zeroId = 0u;
+            registerFallback("SurfaceBlendIdBuffer", Rendering::BufferUsage::Storage, sizeof(zeroId),
+                             "RenderServices.Fallback.SurfaceBlendIdBuffer", &zeroId);
+            const uint32_t zeroPass[4]{0u, 0u, 0u, 0u};
+            registerFallback("SurfaceBlendPass", Rendering::BufferUsage::Uniform, sizeof(zeroPass),
+                             "RenderServices.Fallback.SurfaceBlendPass", zeroPass);
+        }
 
         // MaterialParamsSSBO fallback: persistent zero-filled buffer so binding 13
         // is always valid, even on frames before PackMaterialSSBO first runs.

@@ -36,6 +36,8 @@
 #include "Logger/Logger.h"
 #include "ECSModules/Rendering/Systems/ReflectionProbeSystem.h"
 #include "ECSModules/Rendering/Systems/ContactShadowSystem.h"
+#include "ECSModules/Rendering/Systems/SurfaceBlendBridgeSystem.h"
+#include "ECSModules/Rendering/Systems/SurfaceBlendSystem.h"
 #include "ECSModules/Rendering/Systems/WorldDistanceFieldSystem.h"
 #include "ECSModules/Rendering/Systems/PlanarReflectionSystem.h"
 #include "Engine/Rendering/FarRepresentation/FarPlacementSystem.h"
@@ -205,13 +207,16 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
         {kHierarchyLate, kNativePostSimulation}, particles);
     schedule.Add<SurfaceAgingSystem>(kSurfaceAging, SystemPhase::Extraction, 6,
         {kHierarchyLate, kNativePostSimulation}, renderServices);
+    schedule.Add<SurfaceBlendBridgeSystem>("SurfaceBlendBridge", SystemPhase::Extraction, 6,
+        {kHierarchyLate, kMorph, kNativePostSimulation}, renderServices);
     schedule.Add<RenderExtractionSystem>(kExtract, SystemPhase::Extraction, 6,
-        {kHierarchyLate, kMorph, kHlodSelect, kMeshImpostor, kNativePostSimulation, kFarPlacement, "ParticleSimulation", kSurfaceAging, kSkyEnv,
-         OptionalDependency(kClusterPrepare)},
+        {kHierarchyLate, kMorph, kHlodSelect, kMeshImpostor, kNativePostSimulation, kFarPlacement, "ParticleSimulation",
+         kSurfaceAging, "SurfaceBlendBridge", kSkyEnv, OptionalDependency(kClusterPrepare)},
         renderServices, particles);
 
     // Material mip streaming orders its steps by the instance rows that extraction wrote this frame.
     schedule.Add<MaterialMipDemandSystem>("MaterialMipDemand", SystemPhase::Extraction, 7, {kExtract}, renderServices);
+    schedule.Add<SurfaceBlendSystem>("SurfaceBlend", SystemPhase::Extraction, 7, {kExtract}, renderServices);
 
     // The scene TLAS has no per-frame system: its consumers bring it current
     // on demand (Scene/SceneTlas.h, RequestCurrent).

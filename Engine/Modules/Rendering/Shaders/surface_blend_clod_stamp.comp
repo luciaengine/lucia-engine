@@ -1,0 +1,60 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSceneDepth;
+layout(set = 0, binding = 1) uniform sampler2D uClodDepth;
+layout(set = 0, binding = 2) uniform usampler2D uSceneBlendId;
+layout(set = 0, binding = 3, std430) readonly buffer ClodVisBuffer
+{
+    uvec2 uVisPixels[]; // .x = instanceId + 1 (0 = empty), .y = cluster/tri
+};
+layout(set = 0, binding = 4, std430) readonly buffer SurfaceBlendIdBuffer
+{
+    uint uSurfaceBlendIds[];
+};
+layout(set = 0, binding = 5, r32ui) uniform writeonly uimage2D oCompositeBlendId;
+
+layout(push_constant) uniform ClodStampPC
+{
+    uint width;
+    uint height;
+    uint instanceCount;
+    uint defaultPresetAndMask; // low 8 = preset, bits [8..15] = groupMask
+} uPC;
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(uPC.width) || px.y >= int(uPC.height))
+        return;
+
+    const uint sceneId = texelFetch(uSceneBlendId, px, 0).r;
+    const float sceneD = texelFetch(uSceneDepth, px, 0).r;
+    const float clodD = texelFetch(uClodDepth, px, 0).r;
+
+    if (clodD > 0.0 && clodD >= sceneD)
+    {
+        const uint visIdx = uint(px.y) * uPC.width + uint(px.x);
+        const uint rawVis = uVisPixels[visIdx].x;
+        if (rawVis != 0u)
+        {
+            const uint instIdx = rawVis - 1u;
+            uint packed = (instIdx < uPC.instanceCount) ? uSurfaceBlendIds[instIdx] : 0u;
+            const uint defPreset = uPC.defaultPresetAndMask & 0x7u;
+            const uint defMask = (uPC.defaultPresetAndMask >> 8u) & 0xFFu;
+            if (packed == 0u && defPreset != 0u && defMask != 0u)
+            {
+                uint h = (instIdx + 1u) * 2654435761u;
+                uint id = ((h ^ (h >> 16u)) & 0xFFFFu);
+                if (id == 0u)
+                    id = 1u;
+                packed = id | (defPreset << 16u) | (defMask << 19u);
+            }
+            imageStore(oCompositeBlendId, px, uvec4(packed, 0u, 0u, 0u));
+            return;
+        }
+    }
+
+    imageStore(oCompositeBlendId, px, uvec4(sceneId, 0u, 0u, 0u));
+}

@@ -156,7 +156,11 @@ layout(location = 4) GE_SURFACE_CENTROID out vec4 vColor;
 layout(location = 5) GE_SURFACE_CENTROID out vec2 vUV1;
 #endif
 
+#ifdef GE_SURFACE_BLEND_ID
+flat layout(location = 6) out uvec3 vMaterialAndWeathering;
+#else
 flat layout(location = 6) out uvec2 vMaterialAndWeathering;
+#endif
 
 #ifdef GE_USER_PARTICLE_BUFFER
 layout(location = 7) out vec4 vCustom0; // ribbon endpoint colors interpolate
@@ -391,6 +395,38 @@ InstanceData ge_PreviousEndpoint(InstanceData inst)
 }
 #endif
 
+#ifdef GE_SURFACE_BLEND_ID
+layout(std430, set = 0, binding = 84) readonly buffer SurfaceBlendIdBuffer
+{
+    uint uSurfaceBlendIds[];
+};
+layout(std140, set = 0, binding = 85) uniform SurfaceBlendPassUBO
+{
+    uvec4 uParams; // x = instanceCount, y = fallbackPacked, z = defaultPreset, w = defaultGroupMask
+} SurfaceBlendPass;
+
+uint ge_ResolveSurfaceBlendPacked(uint instanceIdx, uint fallbackSeed)
+{
+    uint packed = 0u;
+#if defined(GE_INSTANCED) && !defined(GE_FOREST_MESH_INSTANCES)
+    if (instanceIdx < SurfaceBlendPass.uParams.x)
+        packed = uSurfaceBlendIds[instanceIdx];
+#endif
+    if (packed == 0u)
+        packed = SurfaceBlendPass.uParams.y;
+    if (packed == 0u && SurfaceBlendPass.uParams.z != 0u)
+    {
+        uint h = (fallbackSeed + 1u) * 2654435761u;
+        uint id = ((h ^ (h >> 16u)) & 0xFFFFu);
+        if (id == 0u)
+            id = 1u;
+        packed = id | ((SurfaceBlendPass.uParams.z & 0x7u) << 16u) |
+                 ((SurfaceBlendPass.uParams.w & 0xFFu) << 19u);
+    }
+    return packed;
+}
+#endif
+
 // Material data is shared by simple modifiers and compact particle modifiers.
 // Particle meshes use the same authored property table for deformation and shading.
 #if defined(HAS_VERTEX_MODIFIER) || defined(GE_USER_PARTICLE_BUFFER)
@@ -544,6 +580,7 @@ void main()
     inst.materialIndex = 0u;
     inst.skinPaletteOffset = 0u;
     inst.flags = 2u; // procedural path: default receiveShadows on (bit 1)
+    inst.packedWeathering = 0u;
     inst.custom0 = vec4(1.0);
 #ifdef GE_USER_PARTICLE_BUFFER
     inst.particleVelocityAngle = vec4(0.0);
@@ -780,7 +817,13 @@ void main()
 #endif
 #endif // !HAS_VERTEX_OUTPUT_MODIFIER
 
+#ifdef GE_SURFACE_BLEND_ID
+    vMaterialAndWeathering = uvec3(
+        inst.materialIndex, inst.packedWeathering,
+        ge_ResolveSurfaceBlendPacked(inst.instanceIndex, inst.instanceIndex ^ (inst.materialIndex * 73856093u)));
+#else
     vMaterialAndWeathering = uvec2(inst.materialIndex, inst.packedWeathering);
+#endif
 
     gl_Position = geClipPos;
 }

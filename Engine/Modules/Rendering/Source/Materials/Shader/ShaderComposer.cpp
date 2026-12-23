@@ -413,11 +413,11 @@ bool IsRigidStandardMask(std::span<const std::string> defines)
 {
     constexpr std::array<std::string_view, 5> required = {
         "HAS_POSITION", "HAS_UV0", "ALPHA_TEST", "GE_INSTANCED", "LIGHTING_MODEL_STANDARD_PBR"};
-    constexpr std::array<std::string_view, 13> optional = {
+    constexpr std::array<std::string_view, 14> optional = {
         "HAS_NORMAL", "HAS_TANGENT", "HAS_COLOR", "FORWARD_PLUS", "HAS_SHADOWS",
         "GE_DEPTH_ONLY_FRAGMENT", "GE_IBL_ENABLED", "GE_GTAO_ENABLED", "GE_DDGI_ENABLED",
         "GE_SSSR_NORMAL_ROUGHNESS", "GE_SCREEN_SPACE_SHADOWS_ENABLED", "GE_LOD_CROSSFADE",
-        "GE_MASK_COVERAGE_SEED"};
+        "GE_MASK_COVERAGE_SEED", "GE_SURFACE_BLEND_ID"};
     const auto contains = [defines](std::string_view define) {
         return std::find(defines.begin(), defines.end(), define) != defines.end();
     };

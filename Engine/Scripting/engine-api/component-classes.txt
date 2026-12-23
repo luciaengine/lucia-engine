@@ -74,6 +74,7 @@ Name: game data, a full mirror
 NavigationAgent: game data, a full mirror
 NavigationSource: game data, a full mirror
 NavigationSurface: game data, a full mirror
+NeuralLookEffect: game data, a full mirror
 OceanAlbedoInput: game data, a full mirror
 OceanAlbedoSource: game data, a full mirror
 OceanAnimatedWaveInput: game data, a full mirror
@@ -167,6 +168,9 @@ SurfaceAging: game data, a full mirror
 SurfaceAgingBrushMask: game data, a full mirror
 SurfaceAgingBrushStroke: element struct, mirrored inside its owner
 SurfaceAgingOverride: engine-internal, no mirror (@ge-engine-internal)
+SurfaceBlend: game data, a full mirror
+SurfaceBlendBridge: game data, a full mirror
+SurfaceBlendEffect: game data, a full mirror
 SurfaceCurvatureSettings: element struct, mirrored inside its owner
 SurfaceHeightMaskSettings: element struct, mirrored inside its owner
 SurfaceOrientationSettings: element struct, mirrored inside its owner

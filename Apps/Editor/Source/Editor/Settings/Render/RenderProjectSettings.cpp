@@ -15,6 +15,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "Logger/Logger.h"
@@ -272,6 +273,7 @@ void ApplyProjectRenderSettings(Engine::Renderer::RenderServices& renderServices
         }
     }
     Rendering::VirtualMaterialProjectSettings::ReadFrom(rendering).ApplyTo(renderServices, assetRoot);
+    Engine::Renderer::SurfaceBlendProjectSettings::ReadFrom(rendering).ApplyTo(renderServices);
     Rendering::NextGenRenderProjectSettings::ReadFrom(rendering).ApplyToProcessOptions();
 
     // The render layer names are one table for the process, not per RenderServices, so every window's

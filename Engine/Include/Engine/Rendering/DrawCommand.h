@@ -63,6 +63,9 @@ struct DrawSubCommand
     uint32_t FirstIndex    = 0;
     uint32_t FirstInstance = 0;
     int32_t  VertexOffset  = 0;
+    // Optional per-draw packed SurfaceBlendId (R32_UINT) for forward contributors (terrain, CBT, particles).
+    // Fills the 4-byte alignment padding before DrawBindings without growing DrawCommand.
+    uint32_t SurfaceBlendPacked = 0u;
 };
 
 struct DrawCommand
@@ -110,6 +113,9 @@ struct DrawCommand
     uint32_t FirstIndex    = 0;
     uint32_t FirstInstance = 0;
     int32_t  VertexOffset  = 0;
+    // Optional per-draw packed SurfaceBlendId (R32_UINT) for forward contributors (terrain, CBT, particles).
+    // Fills the 4-byte alignment padding before DrawBindings without growing DrawCommand.
+    uint32_t SurfaceBlendPacked = 0u;
 
     // Per-draw resource bindings forwarded to MaterialBinder::PrepareMaterialForDraw.
     DrawBindings Bindings{};

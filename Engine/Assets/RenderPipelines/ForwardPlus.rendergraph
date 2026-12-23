@@ -294,6 +294,15 @@
     { "id": "DecalProjector", "type": "DecalProjector", "enabled": true },
     {
       "enabled": true,
+      "id": "SurfaceBlend",
+      "input": "SceneColor",
+      "depth": "View.DepthResolved",
+      "surfaceId": "View.SurfaceBlendId.Written",
+      "output": "SceneColor",
+      "type": "SurfaceBlend"
+    },
+    {
+      "enabled": true,
       "id": "SortedTransparent",
       "keywords": [
         "ForwardPlus",

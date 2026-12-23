@@ -4,6 +4,7 @@
 #include "SceneView/SemanticMapBrush/SemanticMapBrushTool.h"
 #include "SceneView/SplineTool/SplineToolStripEntry.h"
 #include "SceneView/SplatRegionTool/SplatRegionTool.h"
+#include "SceneView/SurfaceBlend/SurfaceBlendTool.h"
 #include "Terrain/TerrainBrush/TerrainBrushToolStripEntry.h"
 
 namespace GameEngine::Editor
@@ -16,6 +17,7 @@ void RegisterBuiltInSceneViewTools()
     registry.Register(MakeTerrainBrushToolStripEntry());
     registry.Register(MakeSplatRegionToolStripEntry());
     registry.Register(MakeSemanticMapBrushToolStripEntry());
+    RegisterSurfaceBlendTool();
 }
 
 } // namespace GameEngine::Editor

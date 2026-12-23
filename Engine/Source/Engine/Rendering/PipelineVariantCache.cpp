@@ -1745,6 +1745,12 @@ void PipelineVariantCache::RunColorVariantCompile(const VariantCompileRequest& r
             static_cast<uint64_t>(req.Key.PassKeywords), kSssrColorAttachmentCount);
     }
     Pipeline::ReflectionsProvider::ApplyTransmissivePassWriteMasks(req.Key.PassKeywords, gd.ColorBlend);
+    // Integer MRT attachment (R32_UINT View.SurfaceBlendId) forbids blending in Vulkan and Metal.
+    if (Rendering::HasKeyword(req.Key.PassKeywords, Rendering::MaterialKeyword::SurfaceBlendId) &&
+        !gd.ColorBlend.attachments.empty())
+    {
+        gd.ColorBlend.attachments.back() = Rendering::ColorBlendAttachmentState{};
+    }
     // The far representation's bake keeps the nearest surface's channels, whatever the material blends.
     if (Rendering::HasKeyword(req.Key.PassKeywords, Rendering::MaterialKeyword::SurfaceCapture))
     {

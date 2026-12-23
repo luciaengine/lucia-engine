@@ -3,6 +3,7 @@
 #include "Panels/SettingsPanel.h"
 #include "Panels/InspectorPanel.h"
 #include "Editor/Settings/ExperimentalRenderingSettingsPage.h"
+#include "Editor/Settings/Render/SurfaceBlendSettingsPage.h"
 #include "Prefabs/PrefabHierarchyRows.h"
 #include "PlayMode/PlayModeManager.h"
 #include "Scene/SceneAutoSaveSettings.h"
@@ -476,6 +477,7 @@ void EditorApplication::InitializeAssetsGridAndSmartFolderSettings(SettingsPanel
     // Anti-aliasing and render scale: each edit is saved, then applied to every window.
     Editor::RegisterAntiAliasingSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
     Editor::RegisterVirtualMaterialSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
+    Editor::RegisterSurfaceBlendSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
     Editor::RegisterNextGenRenderSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
     // The Scene View's exposure rows, inline on its Preferences page.
     Editor::RegisterSceneViewExposureSettingsCategory();

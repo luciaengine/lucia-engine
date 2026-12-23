@@ -1,0 +1,60 @@
+<UIElement id="SurfaceBlendPanel" class="surface-blend-panel">
+  <UIElement class="surface-blend-row">
+    <Label class="surface-blend-title" text="Surface Blend" />
+    <Checkbox id="SurfaceBlendEnabled" class="surface-blend-check" text="Enabled" />
+    <Checkbox id="SurfaceBlendAutoTerrain" class="surface-blend-check" text="Auto on Terrain" />
+    <Checkbox id="SurfaceBlendAllMeshes" class="surface-blend-check" text="Blend All" />
+    <Label class="surface-blend-caption" text="Quality" />
+    <Dropdown id="SurfaceBlendQuality" class="surface-blend-dropdown" />
+    <Label class="surface-blend-caption" text="Debug" />
+    <Dropdown id="SurfaceBlendDebug" class="surface-blend-dropdown-wide" />
+    <Label id="SurfaceBlendSplitCaption" class="surface-blend-caption" text="Split" />
+    <Slider id="SurfaceBlendSplit" class="surface-blend-slider-short" min="0" max="1" value="0.5" step="0.01" />
+    <Label id="SurfaceBlendStatus" class="surface-blend-status" text="" />
+  </UIElement>
+  <UIElement class="surface-blend-row">
+    <Label class="surface-blend-caption" text="Selection" />
+    <Button id="SurfaceBlendAssignNone" class="surface-blend-action-btn" text="None" />
+    <Button id="SurfaceBlendAssignSmall" class="surface-blend-action-btn" text="Small" />
+    <Button id="SurfaceBlendAssignMedium" class="surface-blend-action-btn" text="Medium" />
+    <Button id="SurfaceBlendAssignLarge" class="surface-blend-action-btn" text="Large" />
+    <Button id="SurfaceBlendAssignExtraLarge" class="surface-blend-action-btn" text="XL" />
+    <Button id="SurfaceBlendBulkApply" class="surface-blend-action-btn" text="Apply All" />
+    <Button id="SurfaceBlendClearSelection" class="surface-blend-action-btn" text="Clear" />
+    <Checkbox id="SurfaceBlendWorldNoise" class="surface-blend-check" text="World Noise" />
+    <Checkbox id="SurfaceBlendDithered" class="surface-blend-check" text="Dithered" />
+  </UIElement>
+  <UIElement class="surface-blend-row">
+    <Label class="surface-blend-caption" text="Tune Preset" />
+    <Dropdown id="SurfaceBlendTunePreset" class="surface-blend-dropdown" />
+    <Label class="surface-blend-caption" text="Radius" />
+    <Slider id="SurfaceBlendRadius" class="surface-blend-slider" min="0.02" max="2.5" value="0.28" step="0.01" />
+    <Label id="SurfaceBlendRadiusValue" class="surface-blend-value" text="0.28 m" />
+    <Label class="surface-blend-caption" text="Softness" />
+    <Slider id="SurfaceBlendSoftness" class="surface-blend-slider-short" min="0" max="1" value="0.55" step="0.02" />
+    <Label id="SurfaceBlendSoftnessValue" class="surface-blend-value" text="0.55" />
+    <Label class="surface-blend-caption" text="Noise" />
+    <Slider id="SurfaceBlendNoiseAmp" class="surface-blend-slider-short" min="0" max="1" value="0.35" step="0.02" />
+    <Label id="SurfaceBlendNoiseAmpValue" class="surface-blend-value" text="0.35" />
+    <Label class="surface-blend-caption" text="Scale" />
+    <Slider id="SurfaceBlendNoiseScale" class="surface-blend-slider-short" min="0.5" max="20" value="4.0" step="0.25" />
+    <Label id="SurfaceBlendNoiseScaleValue" class="surface-blend-value" text="4.0" />
+  </UIElement>
+  <UIElement class="surface-blend-row">
+    <Checkbox id="SurfaceBlendBridgeToggle" class="surface-blend-check" text="Bridge Geo" />
+    <Dropdown id="SurfaceBlendBridgeProfile" class="surface-blend-dropdown-wide" />
+    <Label class="surface-blend-caption" text="Width" />
+    <Slider id="SurfaceBlendBridgeWidth" class="surface-blend-slider-short" min="0.05" max="4.0" value="0.70" step="0.02" />
+    <Label id="SurfaceBlendBridgeWidthValue" class="surface-blend-value" text="0.70 m" />
+    <Label class="surface-blend-caption" text="Rise" />
+    <Slider id="SurfaceBlendBridgeRise" class="surface-blend-slider-short" min="0.0" max="2.5" value="0.38" step="0.02" />
+    <Label id="SurfaceBlendBridgeRiseValue" class="surface-blend-value" text="0.38 m" />
+    <Label class="surface-blend-caption" text="Curve" />
+    <Slider id="SurfaceBlendBridgeCurve" class="surface-blend-slider-short" min="0.05" max="1.0" value="0.55" step="0.02" />
+    <Label id="SurfaceBlendBridgeCurveValue" class="surface-blend-value" text="0.55" />
+    <Label class="surface-blend-caption" text="Noise" />
+    <Slider id="SurfaceBlendBridgeNoise" class="surface-blend-slider-short" min="0.0" max="0.8" value="0.14" step="0.01" />
+    <Label id="SurfaceBlendBridgeNoiseValue" class="surface-blend-value" text="0.14" />
+    <Button id="SurfaceBlendBridgeBakeGlb" class="surface-blend-action-btn" text="Bake GLB" />
+  </UIElement>
+</UIElement>

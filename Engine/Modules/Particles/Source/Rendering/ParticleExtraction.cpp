@@ -5,6 +5,7 @@
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/ParticleRenderer.h"
 #include "Components/Rendering/Particles.h"
+#include "Components/Rendering/SurfaceBlend.h"
 #include "Components/Transform.h"
 #include "Components/Weather/WeatherReceiver.h"
 #include "Engine/Weather/RainShelter.h"
@@ -20,6 +21,7 @@
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SurfaceBlend.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/VectorOps.h"
 #include "Particles/ParticleFlipbook.h"
@@ -993,6 +995,19 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
                 command.FirstIndex = mesh->firstIndex;
                 command.VertexOffset = static_cast<int32>(mesh->vertexOffset);
                 command.FirstInstance = useDeviceAddress ? first : 0u;
+                if (item.Emitter.IsValid())
+                {
+                    if (const auto* sb = world.GetComponent<Components::SurfaceBlend>(item.Emitter))
+                    {
+                        const uint8_t mask = Engine::Renderer::EffectiveSurfaceBlendGroupMask(*sb);
+                        if (mask != 0u)
+                        {
+                            command.SurfaceBlendPacked = Engine::Renderer::PackSurfaceBlendId(
+                                Engine::Renderer::DeterministicSurfaceBlendId(item.Emitter.Bits()),
+                                sb->Preset, mask, sb->CustomRadius);
+                        }
+                    }
+                }
                 command.Bindings.PushConstants = nativePush;
                 if (compatBinding)
                 {

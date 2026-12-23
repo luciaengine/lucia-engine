@@ -10,6 +10,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/NeuralLookNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/SurfaceBlendNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/HairRenderNode.h"
@@ -105,7 +106,8 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
             .StaticPublishNames = {Names::View::EffectiveColor, Names::View::NormalRoughness,
                                    Names::View::SSRSpecularWeight, Names::View::SSRSpecularRadiance,
                                    Names::View::DDGIResolveLobes, Names::View::DDGIResolveIrradiance,
-                                   Names::View::DDGIResolveGatherNormal},
+                                   Names::View::DDGIResolveGatherNormal, Names::View::SurfaceBlendId,
+                                   Names::View::SurfaceBlendIdWritten},
             .ReadsViewResources = {RenderPipelineViewResource::ViewParameters,
                                    RenderPipelineViewResource::PrepassDepth,
                                    RenderPipelineViewResource::Shadows}});
@@ -185,6 +187,12 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "mask", "output"},
                                          .PublishKeys = {{"output", "HDRSubsurface"}}});
+
+    (void)registry.RegisterNode<SurfaceBlendNode>(
+        "SurfaceBlend",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "surfaceId", "output"},
+                                         .PublishKeys = {{"output", "SceneColor"}}});
 
     (void)registry.RegisterNode<VariableRateShadingNode>(
         "VariableRateShading",

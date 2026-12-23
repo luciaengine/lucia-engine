@@ -28,6 +28,7 @@ set(EDITOR_SOURCES
     Source/SceneView/Moss/MossSurfacePaint.cpp
     Source/SceneView/Moss/MossBrush.cpp
     Source/SceneView/SurfaceAging/SurfaceAgingTool.cpp
+    Source/SceneView/SurfaceBlend/SurfaceBlendTool.cpp
     Source/SceneView/Moss/MossTufts.cpp
     Source/SceneView/Moss/MossBakeQueue.cpp
     Source/SceneView/TileMapPaintToolStripEntry.cpp
@@ -86,6 +87,7 @@ set(EDITOR_SOURCES
     Source/Editor/Settings/Render/AntiAliasingSettingsPage.cpp
     Source/Editor/Settings/Render/RenderLayersSettingsPage.cpp
     Source/Editor/Settings/Render/VirtualMaterialSettingsPage.cpp
+    Source/Editor/Settings/Render/SurfaceBlendSettingsPage.cpp
     Source/Editor/Settings/ScriptPackages/ScriptPackagesSettingsPage.cpp
     Source/Editor/Settings/ScriptPackages/ScriptPackagesList.cpp
     Source/Editor/Settings/SettingsSectionBreak.cpp
@@ -480,6 +482,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/AtmosphericCloudLayerInspector.cpp
 	Source/Inspectors/VolumetricCloudsInspector.cpp
 	Source/Inspectors/ContactShadowReceiverInspector.cpp
+	Source/Inspectors/SurfaceBlendInspector.cpp
 	Source/Inspectors/PostProcessEffects/VolumetricFogEffectInspector.cpp
 	Source/Inspectors/AudioInspector.cpp
 	Source/Inspectors/ShipRules/SetShipRuleCommand.cpp

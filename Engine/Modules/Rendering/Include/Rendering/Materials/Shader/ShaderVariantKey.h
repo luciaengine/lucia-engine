@@ -97,6 +97,7 @@ enum class MaterialKeyword : uint64_t
     VirtualMaterialTextures = 1ull << 60, // Pass keyword (set per view when virtual material physical pools and page tables are published): forward shading variants include Includes/virtual_material_lookup.glsl (set-0 bindings 73..77). Without the keyword none of it is in the SPIR-V
     Detail             = 1ull << 61, // Per-material opt-in (enableDetail): StandardPBR samples the secondary detail albedo/normal/roughness/cavity maps at the detail UV and layers them over the primary material. Off by default, so ordinary variants carry no detail fetch or maths
     RuntimeVirtualTexture = 1ull << 62, // Per-material opt-in (enableRuntimeVirtualTexture): StandardPBR samples the projected runtime virtual texture cache (set-0 binding 82, table binding 83) and blends its albedo over baseColor by runtimeVirtualTextureBlend. Off by default; depth and motion variants do not sample it
+    SurfaceBlendId     = 1ull << 63, // Pass keyword (set per view only when SurfaceBlend is active): forward opaque variants write the packed R32_UINT surface blend identifier (SurfaceId, preset, group mask, custom radius) to an extra color attachment alongside oColor. Without the keyword the variant is bit-identical to the non-blend shader
 };
 
 inline constexpr MaterialKeyword operator|(MaterialKeyword a, MaterialKeyword b)
@@ -312,6 +313,7 @@ inline constexpr auto kMaterialKeywordDefines = std::to_array<MaterialKeywordDef
     {MaterialKeyword::VirtualShadowSunMask, "GE_VIRTUAL_SHADOW_SUN_MASK"},
     {MaterialKeyword::PrepassCoverageEqual, "GE_PREPASS_COVERAGE_EQUAL", MaterialDefineScope::Shading},
     {MaterialKeyword::VirtualMaterialTextures, "GE_VIRTUAL_MATERIAL_TEXTURES", MaterialDefineScope::Shading},
+    {MaterialKeyword::SurfaceBlendId, "GE_SURFACE_BLEND_ID", MaterialDefineScope::Shading},
 });
 
 // The defines that the device's capabilities select (ShaderProfileDefines.h). GenerateDefines adds each one only to

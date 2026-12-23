@@ -1,8 +1,10 @@
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.h"
 
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
@@ -158,6 +160,21 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
             {
                 d.PublishTexture(m_OutputKey, comp.CompositeColor);
                 d.PublishTexture(m_SceneColorKey, comp.CompositeColor);
+                if (const RenderGraph::RGTexture sbId = d.ResolveTexture(Names::View::SurfaceBlendIdWritten);
+                    sbId.IsValid() && sceneDepth.IsValid() && out.VisBuffer.IsValid())
+                {
+                    auto& sbFeature = d.Services.EnsureFeature<SurfaceBlendFeature>();
+                    const PostProcessSettings& pp =
+                        d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+                    const RenderGraph::RGTexture stamped = sbFeature.DeclareClusterLodIdStampPass(
+                        d.Frame, *device, d.View.worldId, pp, sbId, sceneDepth, out.Depth, out.VisBuffer,
+                        d.RenderWidth, d.RenderHeight);
+                    if (stamped.IsValid())
+                    {
+                        d.PublishTexture(Names::View::SurfaceBlendId, stamped);
+                        d.PublishTexture(Names::View::SurfaceBlendIdWritten, stamped);
+                    }
+                }
                 if (comp.CompositeDepth.IsValid() && !m_SceneDepthKey.empty())
                     d.PublishTexture(m_SceneDepthKey, comp.CompositeDepth);
                 return;

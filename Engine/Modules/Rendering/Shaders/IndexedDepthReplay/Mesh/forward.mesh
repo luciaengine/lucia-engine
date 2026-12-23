@@ -23,7 +23,19 @@ layout(location=3) out vec4 vTangentWS[];
 #ifdef HAS_COLOR
 layout(location=4) out vec4 vColor[];
 #endif
+#ifdef GE_SURFACE_BLEND_ID
+layout(std430, set = 0, binding = 84) readonly buffer SurfaceBlendIdBuffer
+{
+    uint uSurfaceBlendIds[];
+};
+layout(std140, set = 0, binding = 85) uniform SurfaceBlendPassUBO
+{
+    uvec4 uParams;
+} SurfaceBlendPass;
+layout(location=6) flat out uvec3 vMaterialAndWeathering[];
+#else
 layout(location=6) flat out uvec2 vMaterialAndWeathering[];
+#endif
 layout(location=7) flat out vec4 vCustom0[];
 layout(location=14,component=0) flat out uint vInstanceFlags[];
 // The masked coverage seed of the vertex stage: the triangle's first vertex, so every vertex carries the provoking value.
@@ -84,7 +96,22 @@ void main()
             vec3 tangent = vec3(tangents.data[t], tangents.data[t+1u], tangents.data[t+2u]);
             vTangentWS[vertexSlot] = vec4(normalize(mat3(inst.modelMatrix) * tangent), tangents.data[t+3u]);
         }
+#ifdef GE_SURFACE_BLEND_ID
+        uint sbPacked = (inst.instanceIndex < SurfaceBlendPass.uParams.x)
+                            ? uSurfaceBlendIds[inst.instanceIndex]
+                            : SurfaceBlendPass.uParams.y;
+        if (sbPacked == 0u && SurfaceBlendPass.uParams.z != 0u)
+        {
+            uint h = (inst.instanceIndex + 1u) * 2654435761u;
+            uint id = ((h ^ (h >> 16u)) & 0xFFFFu);
+            if (id == 0u) id = 1u;
+            sbPacked = id | ((SurfaceBlendPass.uParams.z & 0x7u) << 16u) |
+                       ((SurfaceBlendPass.uParams.w & 0xFFu) << 19u);
+        }
+        vMaterialAndWeathering[vertexSlot] = uvec3(inst.materialIndex, inst.packedWeathering, sbPacked);
+#else
         vMaterialAndWeathering[vertexSlot] = uvec2(inst.materialIndex, inst.packedWeathering);
+#endif
         vCustom0[vertexSlot] = inst.custom0;
         vInstanceFlags[vertexSlot] = inst.flags;
         uint firstVertex = uint(int(indexAt(row.x + primitive*3u)) + int(row.y));

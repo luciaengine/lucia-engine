@@ -14,6 +14,7 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
+#include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
@@ -118,6 +119,8 @@ Rendering::WorldPassViewState ReadWorldPassViewState(Engine::Renderer::RenderSer
     // The Parallax steps debug view, per view. The variant cache keeps it off every material that
     // does not march (NarrowColorPassKeywords).
     state.ParallaxStepsView = services.Views().GetViewParallaxStepsView(view.id);
+    if (const auto* surfaceBlend = services.GetFeature<Engine::Renderer::SurfaceBlendFeature>())
+        state.SurfaceBlend = surfaceBlend->ShouldRunForView(view.worldId, pp);
     return state;
 }
 
@@ -173,6 +176,7 @@ void WorldRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDe
 {
     ctx.Services.EnsureFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
     ctx.Services.EnsureFeature<Engine::Renderer::RuntimeVirtualTextureFeature>();
+    ctx.Services.EnsureFeature<Engine::Renderer::SurfaceBlendFeature>();
     m_ContactGIPyramid.Declare(instance, ctx);
 }
 
@@ -304,6 +308,38 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     // exists: the provider attaches the G-buffer for it even without SSSR.
     viewState.Reflections = ReflectionsProvider::ContributeWorldPassTargets(d, t, shadingNormal) ==
                             Rendering::MaterialKeyword::SSSRNormalRoughness;
+    if (viewState.SurfaceBlend && d.RenderWidth > 0u && d.RenderHeight > 0u)
+    {
+        const auto colorTarget = t.Color.IsValid() ? t.Color : t.Resolve;
+        const uint32_t colorSamples =
+            colorTarget.IsValid() ? std::max(1u, d.Frame.Graph().ResourceDesc(colorTarget.Id).SampleCount) : 1u;
+        Rendering::TextureDesc sbDesc{};
+        sbDesc.width = d.RenderWidth;
+        sbDesc.height = d.RenderHeight;
+        sbDesc.mipLevels = 1u;
+        sbDesc.arrayLayers = 1u;
+        sbDesc.sampleCount = colorSamples;
+        sbDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R32_UINT);
+        sbDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
+                                             Rendering::TextureUsage::ShaderResource);
+        sbDesc.debugName = "SurfaceBlend.Id";
+        const RenderGraph::RGTexture sbIdTex = d.Frame.CreateTexture(d.PassName("SurfaceBlend.Id").c_str(), sbDesc);
+        if (sbIdTex.IsValid())
+        {
+            RenderGraph::RGAttachmentOps sbOps{};
+            sbOps.Load = RenderGraph::RGLoadOp::Clear;
+            sbOps.Store = RenderGraph::RGStoreOp::Store;
+            sbOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 0.0f);
+            const uint32_t sbLocation = viewState.Reflections ? 4u : 1u;
+            t.AddExtraColor(sbLocation, sbIdTex, sbOps);
+            d.PublishTexture(Names::View::SurfaceBlendId, sbIdTex);
+            d.PublishTexture(Names::View::SurfaceBlendIdWritten, sbIdTex);
+        }
+        else
+        {
+            viewState.SurfaceBlend = false;
+        }
+    }
     const Rendering::MaterialKeyword effectiveKeywords =
         Rendering::ComposeWorldPassViewKeywords(m_PassKeywords, viewState);
     if (shadingNormal.IsValid() && viewState.Reflections)

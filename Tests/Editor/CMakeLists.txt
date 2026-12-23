@@ -1972,6 +1972,34 @@ add_test(NAME LightInspectorTests
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 
+add_executable(SurfaceBlendEditorTests
+	SurfaceBlendEditorTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/SurfaceBlendInspector.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Render/SurfaceBlendSettingsPage.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
+)
+target_include_directories(SurfaceBlendEditorTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+)
+target_compile_definitions(SurfaceBlendEditorTests PRIVATE
+	GE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+target_link_libraries(SurfaceBlendEditorTests PRIVATE Engine EditorSDK GTest::gtest GTest::gtest_main)
+set_target_properties(SurfaceBlendEditorTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(SurfaceBlendEditorTests)
+ge_stage_runtime_dependencies(SurfaceBlendEditorTests)
+add_test(NAME SurfaceBlendEditorTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:SurfaceBlendEditorTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:SurfaceBlendEditorTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
+
 # An undo step recorded by the PhysicsBody Inspector section applies after the section is destroyed.
 add_executable(PhysicsBodyInspectorUndoTests
 	PhysicsBodyInspectorUndoTests.cpp

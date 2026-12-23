@@ -62,6 +62,7 @@
   </UIElement>
   <UIElement id="MossBrushToolbar" class="sceneview-toolbar sceneview-bottom-toolbar sceneview-scene-only hidden" />
   <UIElement id="SurfaceAgingToolbar" class="sceneview-toolbar sceneview-bottom-toolbar sceneview-scene-only hidden" />
+  <UIElement id="SurfaceBlendToolbar" class="sceneview-toolbar sceneview-bottom-toolbar sceneview-scene-only hidden" />
   <UIElement id="SceneExtensionToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden">
     <Mount class="scene-extension-mount" />
   </UIElement>

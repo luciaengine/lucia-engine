@@ -32,6 +32,7 @@
 #include "TerrainECS/TerrainPages.h"
 #include "TerrainECS/TerrainService.h"
 #include "TerrainECS/TerrainPageFeature.h"
+#include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "TerrainECS/TerrainRenderFeature.h"
 #include "TerrainECS/TerrainSurface/TerrainSurfaceStore.h"
 
@@ -1176,6 +1177,12 @@ void CBTRenderFeature::EmitForwardDraw(RenderServices& rs, RenderGraph::RGFrame&
     if (!BuildDrawCommand(rs, viewId, passKeywords, cmd))
         return;
     cmd.Producer = m_DrawProducer;
+    if (const auto* sbFeature = rs.GetFeature<Engine::Renderer::SurfaceBlendFeature>())
+    {
+        const auto* vd = rs.Views().FindViewDesc(viewId);
+        const uint64_t worldId = vd ? vd->worldId : 0u;
+        cmd.SurfaceBlendPacked = sbFeature->ResolveTerrainPackedId(worldId);
+    }
     const bool listed = FindCullView(viewId) < kCBTMaxCullViews;
     if (!listed)
         NoteUnlistedCullView(rs, viewId);

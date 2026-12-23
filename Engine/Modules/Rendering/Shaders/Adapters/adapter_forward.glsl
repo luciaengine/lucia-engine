@@ -110,7 +110,11 @@ layout(location = 4) GE_SURFACE_CENTROID in vec4 vColor;
 layout(location = 5) GE_SURFACE_CENTROID in vec2 vUV1;
 #endif
 
+#ifdef GE_SURFACE_BLEND_ID
+flat layout(location = 6) in uvec3 vMaterialAndWeathering;
+#else
 flat layout(location = 6) in uvec2 vMaterialAndWeathering;
+#endif
 #define vMaterialIndex vMaterialAndWeathering.x
 
 #ifdef GE_USER_PARTICLE_BUFFER
@@ -329,6 +333,13 @@ layout(location = 0) out vec4 oColor;
 layout(location = 1) out vec4 oNormalRoughness;
 layout(location = 2) out vec4 oSpecularWeight;
 layout(location = 3) out vec4 oSpecularRadiance;
+#endif
+#ifdef GE_SURFACE_BLEND_ID
+#ifdef GE_SSSR_NORMAL_ROUGHNESS
+layout(location = 4) out uint oSurfaceBlendId;
+#else
+layout(location = 1) out uint oSurfaceBlendId;
+#endif
 #endif
 #endif
 #endif
@@ -1474,6 +1485,9 @@ void main()
                 discard;
 #endif
             oColor = vec4(debugColor * GE_PreExposure(), 1.0);
+#ifdef GE_SURFACE_BLEND_ID
+            oSurfaceBlendId = 0u;
+#endif
             return;
         }
     }
@@ -1645,6 +1659,9 @@ void main()
         float sceneRaw = texelFetch(ge_sceneDepth, ivec2(gl_FragCoord.xy), 0).r;
         if (sceneRaw > gl_FragCoord.z + kRawDepthSlack) // opaque is in front of the glass
         {
+#ifdef GE_SURFACE_BLEND_ID
+            oSurfaceBlendId = 0u;
+#endif
             oColor = vec4(texelFetch(ge_sceneColor, ivec2(gl_FragCoord.xy), 0).rgb, alpha);
             return;
         }
@@ -1679,6 +1696,13 @@ void main()
 
     // finalColor is absolute scene-linear radiance; scene colour stores it at P.
     oColor = vec4(finalColor * GE_PreExposure(), alpha);
+#ifdef GE_SURFACE_BLEND_ID
+#if defined(GE_ALPHA_BLEND)
+    oSurfaceBlendId = 0u;
+#else
+    oSurfaceBlendId = vMaterialAndWeathering.z;
+#endif
+#endif
 #ifdef GE_SSSR_NORMAL_ROUGHNESS
     // Negative alpha distinguishes a matte receiver from clear pixels and
     // reflection directions. All other surfaces need the full ray material.

@@ -335,6 +335,12 @@ bool PostProcessSettings::IsSubsurfaceScatteringActive(float32 epsilon) const
     return SubsurfaceScatterScale > epsilon;
 }
 
+bool PostProcessSettings::IsSurfaceBlendActive(float32 epsilon) const
+{
+    return SurfaceBlendVolumeActive != 0 &&
+           (SurfaceBlendStrength > epsilon || SurfaceBlendDebugMode != 0);
+}
+
 bool PostProcessSettings::IsFastBlurActive(float32 epsilon) const
 {
     return FastBlurIntensity > epsilon && FastBlurMaxRadius > epsilon && FastBlurFocusRange > epsilon;

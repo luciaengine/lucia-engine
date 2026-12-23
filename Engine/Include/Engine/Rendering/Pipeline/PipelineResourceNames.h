@@ -97,6 +97,8 @@ inline constexpr const char* AlbedoMetallic = "View.AlbedoMetallic";
 inline constexpr const char* ReactiveMask = "View.ReactiveMask";
 inline constexpr const char* AvboitTransparentLayer = "View.AvboitTransparentLayer";
 inline constexpr const char* VirtualShadowMask = "View.VirtualShadowMask";
+inline constexpr const char* SurfaceBlendId = "View.SurfaceBlendId";
+inline constexpr const char* SurfaceBlendIdWritten = "View.SurfaceBlendId.Written";
 } // namespace View
 
 // Well-known declared-resource / node-published names.

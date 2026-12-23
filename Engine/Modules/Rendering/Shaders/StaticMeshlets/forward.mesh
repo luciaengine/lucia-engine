@@ -15,7 +15,19 @@ layout(location=1) centroid out vec3 vNormalWS[];
 layout(location=2) centroid out vec3 vPosWS[];
 layout(location=3) centroid out vec4 vTangentWS[];
 layout(location=4) centroid out vec4 vColor[];
+#ifdef GE_SURFACE_BLEND_ID
+layout(std430, set = 0, binding = 84) readonly buffer SurfaceBlendIdBuffer
+{
+    uint uSurfaceBlendIds[];
+};
+layout(std140, set = 0, binding = 85) uniform SurfaceBlendPassUBO
+{
+    uvec4 uParams;
+} SurfaceBlendPass;
+layout(location=6) flat out uvec3 vMaterialAndWeathering[];
+#else
 layout(location=6) flat out uvec2 vMaterialAndWeathering[];
+#endif
 layout(location=7) flat out vec4 vCustom0[];
 layout(location=14) flat out uint vInstanceFlags[];
 layout(location=15) centroid out vec3 vPosRel[];
@@ -73,7 +85,22 @@ void main()
             uint c = vertex * 4u;
             vColor[slot] = vec4(colors.values[c], colors.values[c+1u], colors.values[c+2u], colors.values[c+3u]);
         }
+#ifdef GE_SURFACE_BLEND_ID
+        uint sbPacked = (instance.instanceIndex < SurfaceBlendPass.uParams.x)
+                            ? uSurfaceBlendIds[instance.instanceIndex]
+                            : SurfaceBlendPass.uParams.y;
+        if (sbPacked == 0u && SurfaceBlendPass.uParams.z != 0u)
+        {
+            uint h = (instance.instanceIndex + 1u) * 2654435761u;
+            uint id = ((h ^ (h >> 16u)) & 0xFFFFu);
+            if (id == 0u) id = 1u;
+            sbPacked = id | ((SurfaceBlendPass.uParams.z & 0x7u) << 16u) |
+                       ((SurfaceBlendPass.uParams.w & 0xFFu) << 19u);
+        }
+        vMaterialAndWeathering[slot] = uvec3(instance.materialIndex, instance.packedWeathering, sbPacked);
+#else
         vMaterialAndWeathering[slot] = uvec2(instance.materialIndex, instance.packedWeathering);
+#endif
         vInstanceFlags[slot] = instance.flags;
         vCustom0[slot] = instance.custom0;
     }

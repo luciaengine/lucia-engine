@@ -1,0 +1,21 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform usampler2DMS uSurfaceBlendIdMS;
+layout(set = 0, binding = 1, r32ui) uniform writeonly uimage2D oSurfaceBlendId;
+
+layout(push_constant) uniform SurfaceBlendIdResolvePC
+{
+    uint width;
+    uint height;
+} uPC;
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(uPC.width) || px.y >= int(uPC.height))
+        return;
+    const uint packed = texelFetch(uSurfaceBlendIdMS, px, 0).r;
+    imageStore(oSurfaceBlendId, px, uvec4(packed, 0u, 0u, 0u));
+}

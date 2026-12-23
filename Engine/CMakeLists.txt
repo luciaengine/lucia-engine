@@ -336,11 +336,13 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/PostProcessVolume.h
     Include/Components/Rendering/WindVolume.h
     Include/Components/Rendering/RuntimeVirtualTextureVolume.h
+    Include/Components/Rendering/SurfaceBlend.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
     Include/Components/Rendering/PostProcessEffects/LocalExposureEffect.h
     Include/Components/Rendering/PostProcessEffects/NeuralLookEffect.h
     Include/Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h
+    Include/Components/Rendering/PostProcessEffects/SurfaceBlendEffect.h
     Include/Components/Rendering/PostProcessEffects/PathTracingEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
     Include/Components/Rendering/PostProcessEffects/CrtEffect.h
@@ -529,6 +531,9 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/DDGIProbeFeature.cpp
 	Source/Engine/Rendering/VariableRateShadingFeature.cpp
 	Source/Engine/Rendering/SubsurfaceScatteringFeature.cpp
+	Source/Engine/Rendering/SurfaceBlend.cpp
+	Source/Engine/Rendering/SurfaceBlendBridgeGeometry.cpp
+	Source/Engine/Rendering/SurfaceBlendFeature.cpp
 	Source/Engine/Rendering/AdaptiveVoxelOitFeature.cpp
 	Source/Engine/Rendering/LightBvh.cpp
 	Source/Engine/Rendering/RestirDirectLightingFeature.cpp
@@ -642,6 +647,8 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/PlanarReflectionMath.cpp
 	Source/Engine/Rendering/ContactShadowFeature.cpp
 	Source/Engine/Rendering/Systems/ContactShadowSystem.cpp
+	Source/Engine/Rendering/Systems/SurfaceBlendSystem.cpp
+	Source/Engine/Rendering/Systems/SurfaceBlendBridgeSystem.cpp
 	Source/Engine/Rendering/Systems/WorldDistanceFieldSystem.cpp
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
@@ -697,6 +704,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/LocalExposureNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/NeuralLookNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/SurfaceBlendNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.cpp
@@ -1193,6 +1201,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Rendering/Camera.cpp
     Source/Engine/Rendering/CameraAspectRatio.cpp
     Source/Engine/Rendering/GameCameraScriptApi.cpp
+    Source/Engine/Rendering/SurfaceBlendingScriptApi.cpp
     Source/Engine/Localization/LocalizationScriptApi.cpp
     Source/Engine/Assets/AssetsScriptApi.cpp
 )
@@ -3593,6 +3602,20 @@ endif()
 			    ge_stage_runtime_dependencies(PixelPerfectCameraTests)
 			    add_test(NAME PixelPerfectCameraTests COMMAND $<TARGET_FILE:PixelPerfectCameraTests>)
 			    set_tests_properties(PixelPerfectCameraTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+			    add_executable(SurfaceBlendGpuTests
+			        Tests/SurfaceBlendGpuTests.cpp
+			        ${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp)
+			    target_link_libraries(SurfaceBlendGpuTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    set_target_properties(SurfaceBlendGpuTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(SurfaceBlendGpuTests)
+			    ge_stage_runtime_dependencies(SurfaceBlendGpuTests)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(SurfaceBlendGpuTests CompileShaderPkgs)
+			    endif()
+			    add_test(NAME SurfaceBlendGpuTests COMMAND $<TARGET_FILE:SurfaceBlendGpuTests>)
+			    set_tests_properties(SurfaceBlendGpuTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 			    add_executable(GamepadCameraControllerTests Tests/GamepadCameraControllerTests.cpp)
 			    target_link_libraries(GamepadCameraControllerTests PRIVATE Engine GTest::gtest GTest::gtest_main)

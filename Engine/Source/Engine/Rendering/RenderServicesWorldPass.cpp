@@ -46,6 +46,7 @@
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
+#include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/RetargetRenderFeature.h"
 #include "Ocean/WaterRippleFeature.h"
@@ -207,7 +208,7 @@ std::span<const DrawCommand> CaptureForwardCommands(RenderGraph::RGFrame& frame,
     size_t buffers = 0, textures = 0, pushConstants = 0, subDraws = 0;
     for (const auto& command : commands)
     {
-        buffers += command.Bindings.Buffers.size();
+        buffers += command.Bindings.Buffers.size() + (command.SurfaceBlendPacked != 0u ? 1u : 0u);
         textures += command.Bindings.Textures.size();
         pushConstants += command.Bindings.PushConstants.size();
         subDraws += command.SubDraws.size();
@@ -219,7 +220,27 @@ std::span<const DrawCommand> CaptureForwardCommands(RenderGraph::RGFrame& frame,
     storage->SubDraws.reserve(subDraws);
     for (auto& command : storage->Commands)
     {
-        command.Bindings.Buffers = CopyForwardSpan(storage->Buffers, command.Bindings.Buffers);
+        const size_t bufOffset = storage->Buffers.size();
+        storage->Buffers.insert(storage->Buffers.end(), command.Bindings.Buffers.begin(),
+                                command.Bindings.Buffers.end());
+        if (command.SurfaceBlendPacked != 0u)
+        {
+            struct SurfaceBlendDrawUbo
+            {
+                uint32_t InstanceCount;
+                uint32_t FallbackPacked;
+                uint32_t DefaultPreset;
+                uint32_t DefaultGroupMask;
+            };
+            const auto upload = frame.AllocUpload<SurfaceBlendDrawUbo>();
+            if (upload.Valid())
+            {
+                *upload.Ptr = SurfaceBlendDrawUbo{0u, command.SurfaceBlendPacked, 0u, 0u};
+                storage->Buffers.push_back(DrawBindings::BufferEntry{
+                    HashStringId("SurfaceBlendPass"), upload.Buffer, upload.Offset, sizeof(SurfaceBlendDrawUbo)});
+            }
+        }
+        command.Bindings.Buffers = {storage->Buffers.data() + bufOffset, storage->Buffers.size() - bufOffset};
         command.Bindings.Textures = CopyForwardSpan(storage->Textures, command.Bindings.Textures);
         command.Bindings.PushConstants = CopyForwardSpan(storage->PushConstants, command.Bindings.PushConstants);
         command.SubDraws = CopyForwardSpan(storage->SubDraws, command.SubDraws);
@@ -1212,6 +1233,24 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
                                          : m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp);
             UpsertPassTexture(resources, HashStringId("ge_runtimeVirtualTextureCacheTex"), binding.CacheHandle,
                               sampler);
+        }
+    }
+
+    if (HasKeyword(passKeywords, MaterialKeyword::SurfaceBlendId) && m_Device)
+    {
+        if (auto* surfaceBlend = GetFeature<SurfaceBlendFeature>())
+        {
+            const auto* viewDesc = m_ViewRegistry.FindViewDesc(viewId);
+            const uint64_t worldId = viewDesc ? viewDesc->worldId : 0u;
+            const PostProcessSettings& pp = GetEffectivePostProcessSettings(viewId, worldId);
+            SurfaceBlendWorldPassBinding sbBinding{};
+            if (surfaceBlend->AcquireWorldPassBinding(frame, *m_Device, worldId, pp, sbBinding))
+            {
+                UpsertPassBuffer(resources, HashStringId("SurfaceBlendIdBuffer"), sbBinding.IdBuffer, 0u,
+                                 sbBinding.IdBufferSize);
+                UpsertPassBuffer(resources, HashStringId("SurfaceBlendPass"), sbBinding.PassUbo,
+                                 sbBinding.PassUboOffset, sbBinding.PassUboSize);
+            }
         }
     }
 

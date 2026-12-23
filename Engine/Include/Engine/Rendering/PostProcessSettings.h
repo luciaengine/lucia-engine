@@ -716,6 +716,36 @@ struct PostProcessSettings
     float32 SubsurfaceMaxScreenRadiusPixels = 24.0f;
     int32   SubsurfaceHalfKernelTaps = 8;
 
+    // Screen-space arbitrary mesh-to-mesh and mesh-to-terrain blending (SurfaceBlendEffect / Node).
+    int32   SurfaceBlendVolumeActive = 0;
+    float32 SurfaceBlendStrength = 1.0f;
+    int32   SurfaceBlendAllMeshes = 0;
+    int32   SurfaceBlendAutoOnTerrain = 1;
+    int32   SurfaceBlendAutoTerrain = 1;
+    int32   SurfaceBlendAutoTreesFoliage = 1;
+    int32   SurfaceBlendAutoRocksProps = 1;
+    int32   SurfaceBlendExcludeDynamic = 1;
+    int32   SurfaceBlendDefaultPreset = 2;
+    int32   SurfaceBlendAutoTerrainPreset = 3;
+    int32   SurfaceBlendAutoLargeAssetPreset = 2;
+    int32   SurfaceBlendAutoSmallPropPreset = 1;
+    float32 SurfaceBlendAutoLargeThreshold = 0.75f;
+    float32 SurfaceBlendSmallRadius = 0.12f;
+    float32 SurfaceBlendMediumRadius = 0.28f;
+    float32 SurfaceBlendLargeRadius = 0.55f;
+    float32 SurfaceBlendExtraLargeRadius = 1.00f;
+    float32 SurfaceBlendSmallSoftness = 0.45f;
+    float32 SurfaceBlendMediumSoftness = 0.55f;
+    float32 SurfaceBlendLargeSoftness = 0.65f;
+    float32 SurfaceBlendExtraLargeSoftness = 0.75f;
+    float32 SurfaceBlendNoiseAmplitude = 0.35f;
+    float32 SurfaceBlendNoiseScale = 4.0f;
+    int32   SurfaceBlendWorldSpaceNoise = 1;
+    int32   SurfaceBlendDithered = 0;
+    int32   SurfaceBlendQuality = 1;
+    int32   SurfaceBlendDebugMode = 0;
+    float32 SurfaceBlendSplitPosition = 0.5f;
+
     bool IsBloomActive(float32 epsilon = 1.0f / 1024.0f) const;
     void ResolveBloomPyramid(uint32 renderHeight);
     // Switches bloom off as a whole: additive highlights, depth veil and
@@ -758,6 +788,7 @@ struct PostProcessSettings
     bool IsLocalExposureActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsNeuralLookActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsSubsurfaceScatteringActive(float32 epsilon = 1.0f / 1024.0f) const;
+    bool IsSurfaceBlendActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeatDistortionActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeightFogActive(float32 epsilon = 1.0f / 1024.0f) const;
     // The height fog runs and takes its colour from the sky (it reads the sky backdrop).

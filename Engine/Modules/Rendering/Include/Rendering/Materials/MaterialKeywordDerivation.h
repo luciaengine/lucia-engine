@@ -129,6 +129,8 @@ struct WorldPassViewState
     MaterialKeyword SkyLight = MaterialKeyword::None;
     /// The Parallax steps debug view is on for the view.
     bool ParallaxStepsView = false;
+    /// Screen-space surface blending is active for the view and attaches View.SurfaceBlendId.
+    bool SurfaceBlend = false;
 };
 
 /// The keywords of a world pass with `passKeywords` in a view with `state`. The renderer and the material
@@ -150,17 +152,20 @@ constexpr MaterialKeyword ComposeWorldPassViewKeywords(MaterialKeyword passKeywo
     }
     if (state.ParallaxStepsView)
         keywords |= MaterialKeyword::ParallaxStepsView;
+    if (state.SurfaceBlend)
+        keywords |= MaterialKeyword::SurfaceBlendId;
     return keywords;
 }
 
 /// The keywords that ComposeWorldPassViewKeywords sets from the view's state.
 inline constexpr MaterialKeyword kWorldPassViewStateKeywords =
     MaterialKeyword::SSSRNormalRoughness | MaterialKeyword::GTAO | MaterialKeyword::HeightFog | MaterialKeyword::DDGI |
-    MaterialKeyword::SkyLightSphere | MaterialKeyword::SkyLightFlatHeight | MaterialKeyword::ParallaxStepsView;
+    MaterialKeyword::SkyLightSphere | MaterialKeyword::SkyLightFlatHeight | MaterialKeyword::ParallaxStepsView |
+    MaterialKeyword::SurfaceBlendId;
 static_assert((ComposeWorldPassViewKeywords(MaterialKeyword::IBL,
                                             {true, true, true, true,
                                              MaterialKeyword::SkyLightSphere | MaterialKeyword::SkyLightFlatHeight,
-                                             true}) &
+                                             true, true}) &
                ~MaterialKeyword::IBL) == kWorldPassViewStateKeywords,
               "kWorldPassViewStateKeywords names each keyword that ComposeWorldPassViewKeywords sets");
 

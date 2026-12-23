@@ -59,6 +59,7 @@
 #include "Components/Rendering/PostProcessEffects/LocalExposureEffect.h"
 #include "Components/Rendering/PostProcessEffects/NeuralLookEffect.h"
 #include "Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h"
+#include "Components/Rendering/PostProcessEffects/SurfaceBlendEffect.h"
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeatDistortionEffect.h"
@@ -393,6 +394,28 @@ constexpr EffectFieldIO kSubsurfaceScatteringIO[]{
     {.FieldName = "MaxDepthDeltaMeters", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMaxDepthDeltaMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMaxDepthDeltaMax},
     {.FieldName = "MaxScreenRadiusPixels", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMaxScreenRadiusMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMaxScreenRadiusMax},
     {.FieldName = "HalfKernelTaps", .HasClamp = true, .ClampMin = static_cast<float>(Components::SubsurfaceScatteringEffect::kHalfKernelTapsMin), .ClampMax = static_cast<float>(Components::SubsurfaceScatteringEffect::kHalfKernelTapsMax)},
+};
+
+constexpr EffectFieldIO kSurfaceBlendIO[]{
+    {.FieldName = "BlendStrength", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "DefaultPreset", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kPresetMax)},
+    {.FieldName = "AutoTerrainPreset", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kPresetMax)},
+    {.FieldName = "AutoLargeAssetPreset", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kPresetMax)},
+    {.FieldName = "AutoSmallPropPreset", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kPresetMax)},
+    {.FieldName = "AutoLargeAssetThresholdMeters", .HasClamp = true, .ClampMin = Components::SurfaceBlendEffect::kMinAutoThresholdMeters, .ClampMax = Components::SurfaceBlendEffect::kMaxAutoThresholdMeters},
+    {.FieldName = "SmallRadiusMeters", .HasClamp = true, .ClampMin = Components::SurfaceBlendEffect::kMinRadiusMeters, .ClampMax = Components::SurfaceBlendEffect::kMaxRadiusMeters},
+    {.FieldName = "MediumRadiusMeters", .HasClamp = true, .ClampMin = Components::SurfaceBlendEffect::kMinRadiusMeters, .ClampMax = Components::SurfaceBlendEffect::kMaxRadiusMeters},
+    {.FieldName = "LargeRadiusMeters", .HasClamp = true, .ClampMin = Components::SurfaceBlendEffect::kMinRadiusMeters, .ClampMax = Components::SurfaceBlendEffect::kMaxRadiusMeters},
+    {.FieldName = "ExtraLargeRadiusMeters", .HasClamp = true, .ClampMin = Components::SurfaceBlendEffect::kMinRadiusMeters, .ClampMax = Components::SurfaceBlendEffect::kMaxRadiusMeters},
+    {.FieldName = "SmallSoftness", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "MediumSoftness", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "LargeSoftness", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "ExtraLargeSoftness", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "NoiseAmplitude", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "NoiseScale", .HasClamp = true, .ClampMin = Components::SurfaceBlendEffect::kMinNoiseScale, .ClampMax = Components::SurfaceBlendEffect::kMaxNoiseScale},
+    {.FieldName = "Quality", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kQualityMax)},
+    {.FieldName = "DebugMode", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kDebugModeMax)},
+    {.FieldName = "SplitPosition", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
 };
 
 constexpr EffectFieldIO kRainSettingsIO[]{
@@ -955,6 +978,37 @@ constexpr EffectSettingsField kSubsurfaceScatteringSettings[]{
              SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
 };
 
+constexpr EffectSettingsField kSurfaceBlendSettings[]{
+    PP_FIELD("surfaceBlendVolumeActive", SurfaceBlendVolumeActive, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_SETTING("surfaceBlendStrength", SurfaceBlendStrength),
+    PP_FIELD("surfaceBlendAllMeshes", SurfaceBlendAllMeshes, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendAutoOnTerrain", SurfaceBlendAutoOnTerrain, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendAutoTerrain", SurfaceBlendAutoTerrain, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendAutoTreesFoliage", SurfaceBlendAutoTreesFoliage, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendAutoRocksProps", SurfaceBlendAutoRocksProps, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendExcludeDynamic", SurfaceBlendExcludeDynamic, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendDefaultPreset", SurfaceBlendDefaultPreset, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendAutoTerrainPreset", SurfaceBlendAutoTerrainPreset, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendAutoLargeAssetPreset", SurfaceBlendAutoLargeAssetPreset, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendAutoSmallPropPreset", SurfaceBlendAutoSmallPropPreset, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_SETTING("surfaceBlendAutoLargeThreshold", SurfaceBlendAutoLargeThreshold),
+    PP_SETTING("surfaceBlendSmallRadius", SurfaceBlendSmallRadius),
+    PP_SETTING("surfaceBlendMediumRadius", SurfaceBlendMediumRadius),
+    PP_SETTING("surfaceBlendLargeRadius", SurfaceBlendLargeRadius),
+    PP_SETTING("surfaceBlendExtraLargeRadius", SurfaceBlendExtraLargeRadius),
+    PP_SETTING("surfaceBlendSmallSoftness", SurfaceBlendSmallSoftness),
+    PP_SETTING("surfaceBlendMediumSoftness", SurfaceBlendMediumSoftness),
+    PP_SETTING("surfaceBlendLargeSoftness", SurfaceBlendLargeSoftness),
+    PP_SETTING("surfaceBlendExtraLargeSoftness", SurfaceBlendExtraLargeSoftness),
+    PP_SETTING("surfaceBlendNoiseAmplitude", SurfaceBlendNoiseAmplitude),
+    PP_SETTING("surfaceBlendNoiseScale", SurfaceBlendNoiseScale),
+    PP_FIELD("surfaceBlendWorldSpaceNoise", SurfaceBlendWorldSpaceNoise, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendDithered", SurfaceBlendDithered, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendQuality", SurfaceBlendQuality, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("surfaceBlendDebugMode", SurfaceBlendDebugMode, SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_SETTING("surfaceBlendSplitPosition", SurfaceBlendSplitPosition),
+};
+
 constexpr EffectSettingsField kHeatDistortionSettings[]{
     PP_SETTING("heatDistortionStrength", HeatDistortionStrength),
     PP_SETTING("heatDistortionSpeed", HeatDistortionSpeed),
@@ -1280,6 +1334,9 @@ constexpr EffectSettingsGate kNeuralLookGates[]{
 };
 constexpr EffectSettingsGate kSubsurfaceScatteringGates[]{
     {"subsurfaceScatteringActive", [](const PPS& s) { return s.IsSubsurfaceScatteringActive(); }},
+};
+constexpr EffectSettingsGate kSurfaceBlendGates[]{
+    {"surfaceBlendActive", [](const PPS& s) { return s.IsSurfaceBlendActive(); }},
 };
 constexpr EffectSettingsGate kHeatDistortionGates[]{
     {"heatDistortionActive", [](const PPS& s) { return s.IsHeatDistortionActive(); }},
@@ -1880,6 +1937,66 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     std::clamp(sss->HalfKernelTaps,
                                GameEngine::Components::SubsurfaceScatteringEffect::kHalfKernelTapsMin,
                                GameEngine::Components::SubsurfaceScatteringEffect::kHalfKernelTapsMax);
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<SurfaceBlendEffect>(),
+        .ComponentName = "SurfaceBlendEffect",
+        .DisplayName = "Surface Blending",
+        .Description = "Screen-space arbitrary mesh-to-mesh and mesh-to-terrain seam blending",
+        .IconPath = "Icons/PostFX/SubsurfaceScattering.svg",
+        .FieldIO = kSurfaceBlendIO,
+        .SettingsFields = kSurfaceBlendSettings,
+        .Gates = kSurfaceBlendGates,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* sb = world.GetComponent<GameEngine::Components::SurfaceBlendEffect>(entity))
+            {
+                out.Settings.SurfaceBlendVolumeActive = sb->Enabled ? 1 : 0;
+                if (!sb->Enabled)
+                {
+                    out.Settings.SurfaceBlendStrength = 0.0f;
+                    return;
+                }
+                using E = GameEngine::Components::SurfaceBlendEffect;
+                out.Settings.SurfaceBlendStrength = std::clamp(sb->BlendStrength, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendAllMeshes = sb->BlendAllMeshesByDefault ? 1 : 0;
+                out.Settings.SurfaceBlendAutoOnTerrain = sb->AutoBlendPlacedAssetsOnTerrain ? 1 : 0;
+                out.Settings.SurfaceBlendAutoTerrain = sb->AutoBlendTerrain ? 1 : 0;
+                out.Settings.SurfaceBlendAutoTreesFoliage = sb->AutoBlendTreesAndFoliage ? 1 : 0;
+                out.Settings.SurfaceBlendAutoRocksProps = sb->AutoBlendRocksAndStaticProps ? 1 : 0;
+                out.Settings.SurfaceBlendExcludeDynamic = sb->ExcludeCharactersAndDynamicActors ? 1 : 0;
+                out.Settings.SurfaceBlendDefaultPreset = std::clamp(sb->DefaultPreset, 0, E::kPresetMax);
+                out.Settings.SurfaceBlendAutoTerrainPreset = std::clamp(sb->AutoTerrainPreset, 0, E::kPresetMax);
+                out.Settings.SurfaceBlendAutoLargeAssetPreset = std::clamp(sb->AutoLargeAssetPreset, 0, E::kPresetMax);
+                out.Settings.SurfaceBlendAutoSmallPropPreset = std::clamp(sb->AutoSmallPropPreset, 0, E::kPresetMax);
+                out.Settings.SurfaceBlendAutoLargeThreshold =
+                    std::clamp(sb->AutoLargeAssetThresholdMeters, E::kMinAutoThresholdMeters, E::kMaxAutoThresholdMeters);
+                out.Settings.SurfaceBlendSmallRadius =
+                    std::clamp(sb->SmallRadiusMeters, E::kMinRadiusMeters, E::kMaxRadiusMeters);
+                out.Settings.SurfaceBlendMediumRadius =
+                    std::clamp(sb->MediumRadiusMeters, E::kMinRadiusMeters, E::kMaxRadiusMeters);
+                out.Settings.SurfaceBlendLargeRadius =
+                    std::clamp(sb->LargeRadiusMeters, E::kMinRadiusMeters, E::kMaxRadiusMeters);
+                out.Settings.SurfaceBlendExtraLargeRadius =
+                    std::clamp(sb->ExtraLargeRadiusMeters, E::kMinRadiusMeters, E::kMaxRadiusMeters);
+                out.Settings.SurfaceBlendSmallSoftness = std::clamp(sb->SmallSoftness, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendMediumSoftness = std::clamp(sb->MediumSoftness, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendLargeSoftness = std::clamp(sb->LargeSoftness, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendExtraLargeSoftness = std::clamp(sb->ExtraLargeSoftness, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendNoiseAmplitude = std::clamp(sb->NoiseAmplitude, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendNoiseScale =
+                    std::clamp(sb->NoiseScale, E::kMinNoiseScale, E::kMaxNoiseScale);
+                out.Settings.SurfaceBlendWorldSpaceNoise = sb->UseWorldSpaceNoise ? 1 : 0;
+                out.Settings.SurfaceBlendDithered = sb->DitheredBlend ? 1 : 0;
+                out.Settings.SurfaceBlendQuality = std::clamp(sb->Quality, 0, E::kQualityMax);
+                out.Settings.SurfaceBlendDebugMode = std::clamp(sb->DebugMode, 0, E::kDebugModeMax);
+                out.Settings.SurfaceBlendSplitPosition = std::clamp(sb->SplitPosition, 0.0f, 1.0f);
             }
         },
     });

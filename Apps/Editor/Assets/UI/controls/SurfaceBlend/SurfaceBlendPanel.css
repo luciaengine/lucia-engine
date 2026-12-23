@@ -1,0 +1,71 @@
+.surface-blend-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 4px 8px;
+	width: 100%;
+	font-size: 12px;
+}
+.surface-blend-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-height: 24px;
+}
+.surface-blend-title {
+	font-size: 13px;
+	font-weight: 600;
+	margin-right: 4px;
+}
+.surface-blend-caption {
+	font-size: 12px;
+	color: var(--ui_color_text_muted);
+}
+.surface-blend-check {
+	font-size: 12px;
+}
+.surface-blend-dropdown {
+	width: 96px;
+	font-size: 12px;
+}
+.surface-blend-dropdown-wide {
+	width: 152px;
+	font-size: 12px;
+}
+.surface-blend-slider {
+	width: 96px;
+	height: 20px;
+}
+.surface-blend-slider-short {
+	width: 72px;
+	height: 20px;
+}
+.surface-blend-value {
+	min-width: 44px;
+	font-size: 12px;
+	text-align: right;
+}
+.surface-blend-status {
+	font-size: 12px;
+	color: var(--ui_color_text_muted);
+	margin-left: 6px;
+}
+.surface-blend-action-btn {
+	background-color: transparent;
+	border-width: 1px;
+	border-color: var(--ui_color_border_subtle);
+	border-radius: var(--ui_radius_sm);
+	padding: 2px 8px;
+	min-height: 22px;
+	font-size: 12px;
+}
+.surface-blend-action-btn:hover {
+	background-color: var(--ui_color_surface_hover);
+	border-color: var(--ui_color_accent_blue);
+}
+.surface-blend-action-btn-active {
+	border-color: var(--ui_color_accent_blue);
+	color: var(--ui_color_accent_blue);
+}
