@@ -1009,6 +1009,17 @@ public:
     }
     GameEngine::GameLogicVec3 GetPosition(GameEngine::GameLogicEntityId) override { return Position; }
     void SetPosition(GameEngine::GameLogicEntityId, GameEngine::GameLogicVec3 pos) override { Position = pos; }
+    void SetScale(GameEngine::GameLogicEntityId, GameEngine::GameLogicVec3 scale) override { Scale = scale; }
+    void SetSpriteTint(GameEngine::GameLogicEntityId, GameEngine::GameLogicVec3 color, float alpha) override
+    {
+        TintColor = color;
+        TintAlpha = alpha;
+    }
+    void SetSpriteFlip(GameEngine::GameLogicEntityId, bool flipX, bool flipY) override
+    {
+        FlipX = flipX;
+        FlipY = flipY;
+    }
 
     GameEngine::GameLogicPointerState GetPointerWorldPos(std::string_view, float) override { return Pointer; }
     bool IsKeyPressed(std::string_view key, std::string_view) override { return key == PressedKey; }
@@ -1016,6 +1027,11 @@ public:
 
     std::unordered_map<std::string, std::string> Vars;
     GameEngine::GameLogicVec3 Position{0.0f, 0.0f, 0.0f};
+    GameEngine::GameLogicVec3 Scale{1.0f, 1.0f, 1.0f};
+    GameEngine::GameLogicVec3 TintColor{1.0f, 1.0f, 1.0f};
+    float TintAlpha = 1.0f;
+    bool FlipX = false;
+    bool FlipY = false;
     GameEngine::GameLogicPointerState Pointer{};
     std::string PressedKey;
     float Time = 0.0f;
@@ -1150,4 +1166,62 @@ TEST(GameLogicGraphExecutorTest, StopsFlowCycleAtStepLimit)
     ASSERT_TRUE(executor.Execute(model, ctx, &trace));
     EXPECT_TRUE(trace.StepLimitReached);
     EXPECT_EQ(trace.StepsExecuted, GameEngine::GameLogicGraphExecutor::kMaxFlowSteps);
+}
+
+TEST(GameLogicGraphExecutorTest, RunsSpriteAndScaleNodesOnPointerReleaseAndCompilesToCpp)
+{
+    Model model;
+    model.KindId.assign(kKindIdGameLogic);
+    model.Nodes.push_back(MakeSpecNode("entry", "Entry"));
+    model.Nodes.push_back(MakeSpecNode("ptr", "GetPointerWorldPos"));
+    model.Nodes.push_back(MakeSpecNode("br", "Branch"));
+    auto setScale = MakeSpecNode("setScale", "SetScale");
+    setScale.Parameters["entity"] = "Knight";
+    setScale.Parameters["scale"] = "2.5, 0.5, 1";
+    model.Nodes.push_back(std::move(setScale));
+    auto setTint = MakeSpecNode("setTint", "SetSpriteTint");
+    setTint.Parameters["entity"] = "Knight";
+    setTint.Parameters["color"] = "1, 0.25, 0.1";
+    setTint.Parameters["alpha"] = "0.75";
+    model.Nodes.push_back(std::move(setTint));
+    auto setFlip = MakeSpecNode("setFlip", "SetSpriteFlip");
+    setFlip.Parameters["entity"] = "Knight";
+    setFlip.Parameters["flipX"] = "true";
+    setFlip.Parameters["flipY"] = "false";
+    model.Nodes.push_back(std::move(setFlip));
+
+    auto addLink = [&](const char* id, const char* s, const char* sp, const char* t, const char* tp) {
+        GameEngine::Graph::Edge e;
+        e.Id = id;
+        e.SourceNodeId = s;
+        e.SourcePortId = sp;
+        e.TargetNodeId = t;
+        e.TargetPortId = tp;
+        model.Links.push_back(std::move(e));
+    };
+    addLink("l0", "entry", "out", "br", "in");
+    addLink("l1", "ptr", "leftRelease", "br", "condition");
+    addLink("l2", "br", "true", "setScale", "in");
+    addLink("l3", "setScale", "out", "setTint", "in");
+    addLink("l4", "setTint", "out", "setFlip", "in");
+
+    MockRtsContext ctx;
+    ctx.Pointer.Valid = true;
+    ctx.Pointer.LeftRelease = true;
+
+    GameEngine::GameLogicGraphExecutor executor;
+    ASSERT_TRUE(executor.Execute(model, ctx));
+    EXPECT_FLOAT_EQ(ctx.Scale.X, 2.5f);
+    EXPECT_FLOAT_EQ(ctx.Scale.Y, 0.5f);
+    EXPECT_FLOAT_EQ(ctx.TintColor.Y, 0.25f);
+    EXPECT_FLOAT_EQ(ctx.TintAlpha, 0.75f);
+    EXPECT_TRUE(ctx.FlipX);
+    EXPECT_FALSE(ctx.FlipY);
+
+    const auto compiled = GameEngine::GameLogicGraphCompiler::CompileToCpp(model, "RunRelease");
+    EXPECT_TRUE(compiled.success);
+    EXPECT_NE(compiled.cppSource.find(".LeftRelease"), std::string::npos);
+    EXPECT_NE(compiled.cppSource.find("ctx.SetScale("), std::string::npos);
+    EXPECT_NE(compiled.cppSource.find("ctx.SetSpriteTint("), std::string::npos);
+    EXPECT_NE(compiled.cppSource.find("ctx.SetSpriteFlip("), std::string::npos);
 }

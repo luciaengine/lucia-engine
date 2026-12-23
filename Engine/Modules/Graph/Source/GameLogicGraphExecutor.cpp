@@ -321,6 +321,8 @@ private:
                 return state.LeftDown;
             if (portId == "rightDown")
                 return state.RightDown;
+            if (portId == "leftRelease")
+                return state.LeftRelease;
             return state.WorldPosition;
         }
         if (source.TypeId == "IsKeyPressed")
@@ -605,6 +607,16 @@ private:
             m_Ctx.SetPosition(EvalEntity(node, "entity"), ToVec3(EvalInput(node, "position", "float3", "position")));
         else if (type == "Translate")
             m_Ctx.Translate(EvalEntity(node, "entity"), ToVec3(EvalInput(node, "delta", "float3", "delta")));
+        else if (type == "SetScale")
+            m_Ctx.SetScale(EvalEntity(node, "entity"), ToVec3(EvalInput(node, "scale", "float3", "scale")));
+        else if (type == "SetSpriteTint")
+            m_Ctx.SetSpriteTint(EvalEntity(node, "entity"),
+                                ToVec3(EvalInput(node, "color", "float3", "color")),
+                                ToFloat(EvalInput(node, "alpha", "float", "alpha")));
+        else if (type == "SetSpriteFlip")
+            m_Ctx.SetSpriteFlip(EvalEntity(node, "entity"),
+                                ToBool(EvalInput(node, "flipX", "bool", "flipX")),
+                                ToBool(EvalInput(node, "flipY", "bool", "flipY")));
         else if (type == "Rotate")
             m_Ctx.Rotate(EvalEntity(node, "entity"), ToVec3(EvalInput(node, "euler", "float3", "euler")));
         else if (type == "LookAt")

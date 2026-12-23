@@ -254,6 +254,8 @@ private:
                 return "(" + ptrExpr + ").LeftDown";
             if (sourcePortId == "rightDown")
                 return "(" + ptrExpr + ").RightDown";
+            if (sourcePortId == "leftRelease")
+                return "(" + ptrExpr + ").LeftRelease";
             return "(" + ptrExpr + ").WorldPosition";
         }
         if (source.TypeId == "IsKeyPressed")
@@ -605,6 +607,14 @@ private:
             EmitLine("ctx.SetPosition(" + EntityExpr(node, "entity") + ", " + ValueExpr(node, "position", "float3", "position") + ");");
         else if (node.TypeId == "Translate")
             EmitLine("ctx.Translate(" + EntityExpr(node, "entity") + ", " + ValueExpr(node, "delta", "float3", "delta") + ");");
+        else if (node.TypeId == "SetScale")
+            EmitLine("ctx.SetScale(" + EntityExpr(node, "entity") + ", " + ValueExpr(node, "scale", "float3", "scale") + ");");
+        else if (node.TypeId == "SetSpriteTint")
+            EmitLine("ctx.SetSpriteTint(" + EntityExpr(node, "entity") + ", " + ValueExpr(node, "color", "float3", "color") + ", " +
+                     ValueExpr(node, "alpha", "float", "alpha") + ");");
+        else if (node.TypeId == "SetSpriteFlip")
+            EmitLine("ctx.SetSpriteFlip(" + EntityExpr(node, "entity") + ", " + ValueExpr(node, "flipX", "bool", "flipX") + ", " +
+                     ValueExpr(node, "flipY", "bool", "flipY") + ");");
         else if (node.TypeId == "Rotate")
             EmitLine("ctx.Rotate(" + EntityExpr(node, "entity") + ", " + ValueExpr(node, "euler", "float3", "euler") + ");");
         else if (node.TypeId == "LookAt")

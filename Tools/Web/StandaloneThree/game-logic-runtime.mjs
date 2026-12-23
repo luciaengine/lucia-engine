@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import data from 'lucia:scene';
 import { connectLuciaSession } from 'lucia:session';
 
-const MAX_FLOW_STEPS = 256;
+const MAX_FLOW_STEPS = 1024;
 const GAMEPAD_DEADZONE = 0.18;
 
 const GAMEPAD_BUTTON_INDICES = {
@@ -257,7 +257,8 @@ function evaluateGraph(model, ctx) {
         switch (source.typeId) {
         case 'GetVariable': {
             const name = param(source, 'variableName', 'value');
-            const raw = ctx.vars.get(name) ?? '';
+            const store = ctx.globalNames.has(name) ? ctx.globalVars : ctx.vars;
+            const raw = store.get(name) ?? '';
             if (expectedType === 'bool') return parseBool(raw, false);
             if (expectedType === 'float') return parseFloatVal(raw, 0);
             if (expectedType === 'int') return parseIntVal(raw, 0);
@@ -274,6 +275,7 @@ function evaluateGraph(model, ctx) {
             if (pinId === 'rightClick') return state.rightClick;
             if (pinId === 'leftDown') return state.leftDown;
             if (pinId === 'rightDown') return state.rightDown;
+            if (pinId === 'leftRelease') return state.leftRelease;
             return state.worldPosition;
         }
         case 'IsKeyPressed':
@@ -453,10 +455,11 @@ function evaluateGraph(model, ctx) {
                 if (pin?.dataType) valueType = pin.dataType;
             }
             const val = evalInput(node, 'value', valueType, 'value');
-            if (valueType === 'float3') ctx.vars.set(varName, formatVec3(parseVec3(val)));
-            else if (typeof val === 'boolean') ctx.vars.set(varName, val ? 'true' : 'false');
-            else if (typeof val === 'number') ctx.vars.set(varName, formatFloat(val));
-            else ctx.vars.set(varName, String(val ?? ''));
+            const store = ctx.globalNames.has(varName) ? ctx.globalVars : ctx.vars;
+            if (valueType === 'float3') store.set(varName, formatVec3(parseVec3(val)));
+            else if (typeof val === 'boolean') store.set(varName, val ? 'true' : 'false');
+            else if (typeof val === 'number') store.set(varName, formatFloat(val));
+            else store.set(varName, String(val ?? ''));
             break;
         }
         case 'PlaySound':
@@ -478,6 +481,37 @@ function evaluateGraph(model, ctx) {
             const cur = ctx.getPosition(entity);
             const delta = parseVec3(evalInput(node, 'delta', 'float3'));
             ctx.setPosition(entity, [cur[0] + delta[0], cur[1] + delta[1], cur[2] + delta[2]]);
+            break;
+        }
+        case 'SetScale': {
+            const entity = evalEntity(node, 'entity');
+            if (entity) {
+                const s = parseVec3(evalInput(node, 'scale', 'float3'));
+                const sx = entity.scale.x < 0 ? -1 : 1;
+                const sy = entity.scale.y < 0 ? -1 : 1;
+                entity.scale.set(sx * s[0], sy * s[1], Math.max(0.0001, s[2]));
+            }
+            break;
+        }
+        case 'SetSpriteTint': {
+            const entity = evalEntity(node, 'entity');
+            if (entity?.material?.color) {
+                const c = parseVec3(evalInput(node, 'color', 'float3'));
+                const a = parseFloatVal(evalInput(node, 'alpha', 'float'), 1);
+                entity.material.color.setRGB(c[0], c[1], c[2]);
+                entity.material.opacity = a;
+                entity.material.transparent = true;
+            }
+            break;
+        }
+        case 'SetSpriteFlip': {
+            const entity = evalEntity(node, 'entity');
+            if (entity) {
+                const fx = parseBool(evalInput(node, 'flipX', 'bool'), false);
+                const fy = parseBool(evalInput(node, 'flipY', 'bool'), false);
+                entity.scale.x = (fx ? -1 : 1) * Math.abs(entity.scale.x || 1);
+                entity.scale.y = (fy ? -1 : 1) * Math.abs(entity.scale.y || 1);
+            }
             break;
         }
         case 'Rotate': {
@@ -510,6 +544,7 @@ function evaluateGraph(model, ctx) {
 export function startGame({ scene, renderer, camera, entities }) {
     const byName = new Map();
     const graphRunners = [];
+    const globalVars = new Map();
     const sortedEntities = [];
     const replicated = [];
     const audio = createAudioPlayer(data.audio ?? {});
@@ -527,13 +562,20 @@ export function startGame({ scene, renderer, camera, entities }) {
         }
         if (row.gameLogic) {
             const vars = new Map();
+            const globalNames = new Set();
             for (const v of row.gameLogic.model.variables ?? []) {
-                vars.set(v.name, String(v.value ?? ''));
+                if (v.global) {
+                    globalNames.add(v.name);
+                    if (!globalVars.has(v.name)) globalVars.set(v.name, String(v.value ?? ''));
+                } else {
+                    vars.set(v.name, String(v.value ?? ''));
+                }
             }
             graphRunners.push({
                 row,
                 object,
                 vars,
+                globalNames,
                 started: false,
             });
         }
@@ -553,6 +595,7 @@ export function startGame({ scene, renderer, camera, entities }) {
     let rightDown = false;
     let leftClick = false;
     let rightClick = false;
+    let leftRelease = false;
 
     const canvas = renderer.domElement;
     const updatePointer = event => {
@@ -570,7 +613,11 @@ export function startGame({ scene, renderer, camera, entities }) {
         if (event.button === 2) { rightDown = true; rightClick = true; }
     };
     const onPointerUp = event => {
-        if (event.button === 0) leftDown = false;
+        if (event.button === 0) {
+            updatePointer(event);
+            leftDown = false;
+            leftRelease = true;
+        }
         if (event.button === 2) rightDown = false;
     };
     const onContextMenu = event => event.preventDefault();
@@ -637,6 +684,8 @@ export function startGame({ scene, renderer, camera, entities }) {
         return {
             self: runner.object,
             vars: runner.vars,
+            globalVars,
+            globalNames: runner.globalNames,
             elapsed,
             delta: dt,
             audio,
@@ -649,7 +698,7 @@ export function startGame({ scene, renderer, camera, entities }) {
             },
             getPointerWorldPos(planeAxis, planeOffset) {
                 if (!pointerValid) {
-                    return { worldPosition: [0, 0, 0], leftClick: false, rightClick: false, leftDown: false, rightDown: false };
+                    return { worldPosition: [0, 0, 0], leftClick: false, rightClick: false, leftDown: false, rightDown: false, leftRelease: false };
                 }
                 raycaster.setFromCamera(pointerNdc, camera);
                 if (String(planeAxis).toUpperCase() === 'XZ') {
@@ -665,6 +714,7 @@ export function startGame({ scene, renderer, camera, entities }) {
                     rightClick: Boolean(hit && rightClick),
                     leftDown: Boolean(hit && leftDown),
                     rightDown: Boolean(hit && rightDown),
+                    leftRelease: Boolean(hit && leftRelease),
                 };
             },
             isKeyPressed(key, mode) {
@@ -756,6 +806,7 @@ export function startGame({ scene, renderer, camera, entities }) {
 
         leftClick = false;
         rightClick = false;
+        leftRelease = false;
         keysPressed.clear();
         renderer.render(scene, camera);
     });

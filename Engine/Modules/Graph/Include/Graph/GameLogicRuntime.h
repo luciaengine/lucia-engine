@@ -21,6 +21,7 @@ struct GameLogicPointerState
     bool RightClick = false;
     bool LeftDown = false;
     bool RightDown = false;
+    bool LeftRelease = false;
 };
 
 using GameLogicEntityId = unsigned long long;
@@ -100,6 +101,19 @@ public:
     virtual void SetPosition(GameLogicEntityId entity, GameLogicVec3 position) { (void)entity; (void)position; }
     virtual GameLogicVec3 GetPosition(GameLogicEntityId entity) { (void)entity; return {}; }
     virtual void Translate(GameLogicEntityId entity, GameLogicVec3 delta) { (void)entity; (void)delta; }
+    virtual void SetScale(GameLogicEntityId entity, GameLogicVec3 scale) { (void)entity; (void)scale; }
+    virtual void SetSpriteTint(GameLogicEntityId entity, GameLogicVec3 color, float alpha)
+    {
+        (void)entity;
+        (void)color;
+        (void)alpha;
+    }
+    virtual void SetSpriteFlip(GameLogicEntityId entity, bool flipX, bool flipY)
+    {
+        (void)entity;
+        (void)flipX;
+        (void)flipY;
+    }
     virtual void Rotate(GameLogicEntityId entity, GameLogicVec3 euler) { (void)entity; (void)euler; }
     virtual void LookAt(GameLogicEntityId entity, GameLogicVec3 target) { (void)entity; (void)target; }
 

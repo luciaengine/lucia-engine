@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace GameEngine::ECS
 {
@@ -36,6 +37,7 @@ private:
     {
         Graph::Model Model;
         std::filesystem::path SourcePath;
+        std::unordered_set<std::string> GlobalVariableNames;
         bool Valid = false;
     };
 
@@ -60,6 +62,7 @@ private:
     GameLogicGraphExecutor m_Executor;
     std::unordered_map<std::string, CachedGraph> m_GraphCache;
     std::unordered_map<std::uint64_t, EntityInstanceState> m_EntityStates;
+    std::unordered_map<std::string, std::string> m_GlobalVariables;
     std::unordered_map<std::string, GameLogicExecutionTrace> m_TracesByGuid;
     std::unordered_map<std::string, GameLogicExecutionTrace> m_TracesByPath;
     std::array<std::uint32_t, kMaxTrackedGamepads> m_PrevGamepadButtons{};

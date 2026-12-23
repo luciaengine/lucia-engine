@@ -143,6 +143,8 @@ public:
     WorldGameLogicContext(ECS::World& world,
                           ECS::EntityHandle selfEntity,
                           std::unordered_map<std::string, std::string>& variables,
+                          std::unordered_map<std::string, std::string>& globalVariables,
+                          const std::unordered_set<std::string>& globalNames,
                           float elapsedSeconds,
                           float deltaSeconds,
                           const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& currentButtons,
@@ -150,6 +152,8 @@ public:
         : m_World(world),
           m_Self(selfEntity),
           m_Variables(variables),
+          m_GlobalVariables(globalVariables),
+          m_GlobalNames(globalNames),
           m_ElapsedSeconds(elapsedSeconds),
           m_DeltaSeconds(deltaSeconds),
           m_CurrentButtons(currentButtons),
@@ -159,27 +163,42 @@ public:
 
     GameLogicEntityId Self() const override { return m_Self.Bits(); }
 
+    const std::unordered_map<std::string, std::string>& VarStoreFor(const std::string& key) const
+    {
+        return m_GlobalNames.contains(key) ? m_GlobalVariables : m_Variables;
+    }
+
     bool GetBoolVariable(std::string_view name, bool fallback = false) override
     {
-        const auto it = m_Variables.find(std::string(name));
-        return it == m_Variables.end() ? fallback : ParseBoolString(it->second, fallback);
+        const std::string key(name);
+        const auto& store = VarStoreFor(key);
+        const auto it = store.find(key);
+        return it == store.end() ? fallback : ParseBoolString(it->second, fallback);
     }
 
     float GetFloatVariable(std::string_view name, float fallback = 0.0f) override
     {
-        const auto it = m_Variables.find(std::string(name));
-        return it == m_Variables.end() ? fallback : ParseFloatString(it->second, fallback);
+        const std::string key(name);
+        const auto& store = VarStoreFor(key);
+        const auto it = store.find(key);
+        return it == store.end() ? fallback : ParseFloatString(it->second, fallback);
     }
 
     std::string GetStringVariable(std::string_view name, std::string_view fallback = {}) override
     {
-        const auto it = m_Variables.find(std::string(name));
-        return it == m_Variables.end() ? std::string(fallback) : it->second;
+        const std::string key(name);
+        const auto& store = VarStoreFor(key);
+        const auto it = store.find(key);
+        return it == store.end() ? std::string(fallback) : it->second;
     }
 
     void SetVariable(std::string_view name, std::string_view value) override
     {
-        m_Variables[std::string(name)] = std::string(value);
+        const std::string key(name);
+        if (m_GlobalNames.contains(key))
+            m_GlobalVariables[key] = std::string(value);
+        else
+            m_Variables[key] = std::string(value);
     }
 
     float GetTime() override { return m_ElapsedSeconds; }
@@ -259,6 +278,40 @@ public:
         SetPosition(entity, {current.X + delta.X, current.Y + delta.Y, current.Z + delta.Z});
     }
 
+    void SetScale(GameLogicEntityId entity, GameLogicVec3 scale) override
+    {
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
+        if (!handle.IsValid())
+            return;
+        if (auto* transform = m_World.GetComponentForWrite<Components::Transform>(handle))
+        {
+            *transform = Components::Transform::FromTRS(
+                transform->Position, transform->GetRotation(),
+                Mathematics::Vector3(scale.X, scale.Y, std::max(scale.Z, 0.0001f)));
+        }
+    }
+
+    void SetSpriteTint(GameLogicEntityId entity, GameLogicVec3 color, float alpha) override
+    {
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
+        if (!handle.IsValid())
+            return;
+        if (auto* sprite = m_World.GetComponentForWrite<Components::Sprite2D>(handle))
+            sprite->Tint = ColorLinear{color.X, color.Y, color.Z, alpha};
+    }
+
+    void SetSpriteFlip(GameLogicEntityId entity, bool flipX, bool flipY) override
+    {
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
+        if (!handle.IsValid())
+            return;
+        if (auto* sprite = m_World.GetComponentForWrite<Components::Sprite2D>(handle))
+        {
+            sprite->FlipX = flipX;
+            sprite->FlipY = flipY;
+        }
+    }
+
     void Rotate(GameLogicEntityId entity, GameLogicVec3 euler) override
     {
         const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
@@ -300,8 +353,9 @@ public:
         const bool rightClick = input->WasMouseButtonPressed(rightCode);
         const bool leftDown = input->IsMouseButtonDown(leftCode);
         const bool rightDown = input->IsMouseButtonDown(rightCode);
+        const bool leftRelease = input->WasMouseButtonReleased(leftCode);
 
-        if (!input->IsPointerInWindow() && !leftClick && !rightClick)
+        if (!input->IsPointerInWindow() && !leftClick && !rightClick && !leftRelease)
             return state;
 
         Mathematics::Vector2 pointerPos = input->GetMousePosition();
@@ -403,6 +457,7 @@ public:
             state.RightClick = rightClick;
             state.LeftDown = leftDown;
             state.RightDown = rightDown;
+            state.LeftRelease = leftRelease;
         }
         return state;
     }
@@ -461,6 +516,8 @@ private:
     ECS::World& m_World;
     ECS::EntityHandle m_Self;
     std::unordered_map<std::string, std::string>& m_Variables;
+    std::unordered_map<std::string, std::string>& m_GlobalVariables;
+    const std::unordered_set<std::string>& m_GlobalNames;
     float m_ElapsedSeconds = 0.0f;
     float m_DeltaSeconds = 0.0f;
     const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& m_CurrentButtons;
@@ -544,7 +601,12 @@ void GameLogicWorldRunner::Tick(ECS::World& world, float deltaSeconds)
             state.GraphGuid = guid;
             state.Variables.clear();
             for (const Graph::Variable& var : cached->Model.Variables)
-                state.Variables[var.Name] = var.Value;
+            {
+                if (var.IsGlobal)
+                    m_GlobalVariables.emplace(var.Name, var.Value);
+                else
+                    state.Variables[var.Name] = var.Value;
+            }
             state.Started = true;
             if (run.Ref.runOnStart)
                 ExecuteForEntity(world, entityKey, guid, *cached, state, 0.0f, currentButtons, m_PrevGamepadButtons);
@@ -562,6 +624,7 @@ void GameLogicWorldRunner::Stop()
 {
     m_GraphCache.clear();
     m_EntityStates.clear();
+    m_GlobalVariables.clear();
     m_TracesByGuid.clear();
     m_TracesByPath.clear();
     m_PrevGamepadButtons.fill(0u);
@@ -625,8 +688,15 @@ const GameLogicWorldRunner::CachedGraph* GameLogicWorldRunner::LoadOrGetGraph(co
     }
 
     if (entry.Valid)
+    {
+        for (const Graph::Variable& var : entry.Model.Variables)
+        {
+            if (var.IsGlobal)
+                entry.GlobalVariableNames.insert(var.Name);
+        }
         Logger::Log::Info("GameLogicWorldRunner: loaded game logic graph '{}' ({})",
                           entry.SourcePath.filename().string(), key);
+    }
     else
         Logger::Log::Warning("GameLogicWorldRunner: failed to load game logic graph {}", key);
 
@@ -645,6 +715,7 @@ void GameLogicWorldRunner::ExecuteForEntity(
     const std::array<std::uint32_t, kMaxTrackedGamepads>& previousButtons)
 {
     WorldGameLogicContext ctx(world, ECS::EntityHandle::FromBits(entityKey), state.Variables,
+                              m_GlobalVariables, cached.GlobalVariableNames,
                               m_ElapsedSeconds, deltaSeconds, currentButtons, previousButtons);
     GameLogicExecutionTrace trace{};
     if (m_Executor.Execute(cached.Model, ctx, &trace))
