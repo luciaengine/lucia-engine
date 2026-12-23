@@ -4732,41 +4732,42 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     emitRect(canvasX, canvasY, canvasW, canvasH,
              PackFromARGB(NodeColorSettings::GetCanvasColorArgb()));
 
-    // Grid
+    // Dot grid
     if (m_ShowGrid && canvasW > 0.f && canvasH > 0.f)
     {
-        const float gridSize = kGridSizeGraph;
-        float gLeft   = (-m_PanX) / m_Zoom;
-        float gRight  = (canvasW - m_PanX) / m_Zoom;
-        float gTop    = (-m_PanY) / m_Zoom;
-        float gBottom = (canvasH - m_PanY) / m_Zoom;
+        float step = kGridSizeGraph;
+        while (step * m_Zoom < 14.0f)
+            step *= 2.0f;
 
-        int i0 = static_cast<int>(std::floor(gLeft  / gridSize));
-        int i1 = static_cast<int>(std::ceil(gRight  / gridSize));
-        int j0 = static_cast<int>(std::floor(gTop   / gridSize));
-        int j1 = static_cast<int>(std::ceil(gBottom / gridSize));
+        const float gLeft   = (-m_PanX) / m_Zoom;
+        const float gRight  = (canvasW - m_PanX) / m_Zoom;
+        const float gTop    = (-m_PanY) / m_Zoom;
+        const float gBottom = (canvasH - m_PanY) / m_Zoom;
 
-        const uint32_t gridColor = PackFromARGB(0xFF383838u);
-        constexpr float kGridThick = 1.f;
+        const int i0 = static_cast<int>(std::floor(gLeft / step));
+        const int i1 = static_cast<int>(std::ceil(gRight / step));
+        const int j0 = static_cast<int>(std::floor(gTop / step));
+        const int j1 = static_cast<int>(std::ceil(gBottom / step));
+
+        const uint32_t dotColor = PackFromARGB(0x36FFFFFFu);
+        const float dotSize = std::clamp(1.75f * m_Zoom, 1.35f, 2.25f);
+        const float halfDot = dotSize * 0.5f;
 
         auto gridToScreenX = [&](float gx) { return canvasX + m_PanX + gx * m_Zoom; };
         auto gridToScreenY = [&](float gy) { return canvasY + m_PanY + gy * m_Zoom; };
 
-        for (int i = i0; i <= i1; ++i)
-        {
-            float sx = gridToScreenX(static_cast<float>(i) * gridSize);
-            float sy0 = gridToScreenY(gTop);
-            float sy1 = gridToScreenY(gBottom);
-            emitRect(sx - 0.5f, std::min(sy0, sy1), kGridThick,
-                     std::abs(sy1 - sy0) + kGridThick, gridColor);
-        }
         for (int j = j0; j <= j1; ++j)
         {
-            float sy = gridToScreenY(static_cast<float>(j) * gridSize);
-            float sx0 = gridToScreenX(gLeft);
-            float sx1 = gridToScreenX(gRight);
-            emitRect(std::min(sx0, sx1), sy - 0.5f,
-                     std::abs(sx1 - sx0) + kGridThick, kGridThick, gridColor);
+            const float sy = std::round(gridToScreenY(static_cast<float>(j) * step));
+            if (sy < canvasY - dotSize || sy > canvasY + canvasH + dotSize)
+                continue;
+            for (int i = i0; i <= i1; ++i)
+            {
+                const float sx = std::round(gridToScreenX(static_cast<float>(i) * step));
+                if (sx < canvasX - dotSize || sx > canvasX + canvasW + dotSize)
+                    continue;
+                emitRect(sx - halfDot, sy - halfDot, dotSize, dotSize, dotColor);
+            }
         }
     }
 
