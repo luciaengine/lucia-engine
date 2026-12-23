@@ -186,3 +186,37 @@ TEST(SemanticWorldMapTests, PitchedRoofVariantsAddRidgeAboveEaves)
         }
     }
 }
+
+TEST(SemanticWorldMapTests, LevelMeshConversionPopulatesEngineMeshBounds)
+{
+    SemanticWorldMapConfig cfg;
+    cfg.CellSizeMeters = 2.0f;
+    cfg.ChunkCells = 5u;
+    SemanticWorldMap map(cfg);
+    // Chunk (1, 1): cells [5..9, 5..9] -> world XZ [10..20, 10..20]
+    map.PaintRect(5, 5, 7, 7, {SemanticCellKind::Building, 0.0f, 2u, 1u});
+    map.RebuildDirtyChunks();
+
+    const SemanticChunkBuild* chunk = map.FindChunk({1, 1});
+    ASSERT_NE(chunk, nullptr);
+    const BuiltLevelMesh built = BuildLevelMesh(chunk->StructuresMesh);
+
+    const GameEngine::Mesh combined = ConvertBuiltLevelMeshToEngineMesh(built, "Chunk11");
+    EXPECT_GE(combined.MinBounds[0], 10.0f);
+    EXPECT_LE(combined.MaxBounds[0], 20.0f);
+    EXPECT_GE(combined.MinBounds[2], 10.0f);
+    EXPECT_LE(combined.MaxBounds[2], 20.0f);
+    EXPECT_GT(combined.MaxBounds[1], combined.MinBounds[1]);
+
+    const auto parts = SplitBuiltLevelMeshByMaterial(built);
+    ASSERT_FALSE(parts.empty());
+    for (const auto& part : parts)
+    {
+        EXPECT_GE(part.MinBounds[0], 10.0f);
+        EXPECT_LE(part.MaxBounds[0], 20.0f);
+        EXPECT_GE(part.MinBounds[2], 10.0f);
+        EXPECT_LE(part.MaxBounds[2], 20.0f);
+        EXPECT_GT(part.MaxBounds[0], part.MinBounds[0]);
+        EXPECT_GT(part.MaxBounds[2], part.MinBounds[2]);
+    }
+}

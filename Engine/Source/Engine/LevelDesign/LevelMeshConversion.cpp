@@ -44,6 +44,33 @@ void AppendUv1(const Mathematics::Vector2& uv1, Vector<float>& outUv1)
     outUv1.push_back(uv1.y);
 }
 
+void PopulateMeshBounds(GameEngine::Mesh& mesh)
+{
+    if (mesh.Vertices.empty())
+        return;
+    float minX = std::numeric_limits<float>::infinity();
+    float minY = std::numeric_limits<float>::infinity();
+    float minZ = std::numeric_limits<float>::infinity();
+    float maxX = -std::numeric_limits<float>::infinity();
+    float maxY = -std::numeric_limits<float>::infinity();
+    float maxZ = -std::numeric_limits<float>::infinity();
+    for (const GameEngine::Vertex& v : mesh.Vertices)
+    {
+        minX = std::min(minX, v.Position[0]);
+        minY = std::min(minY, v.Position[1]);
+        minZ = std::min(minZ, v.Position[2]);
+        maxX = std::max(maxX, v.Position[0]);
+        maxY = std::max(maxY, v.Position[1]);
+        maxZ = std::max(maxZ, v.Position[2]);
+    }
+    mesh.MinBounds[0] = minX;
+    mesh.MinBounds[1] = minY;
+    mesh.MinBounds[2] = minZ;
+    mesh.MaxBounds[0] = maxX;
+    mesh.MaxBounds[1] = maxY;
+    mesh.MaxBounds[2] = maxZ;
+}
+
 } // namespace
 
 GameEngine::Mesh ConvertBuiltLevelMeshToEngineMesh(const BuiltLevelMesh& built,
@@ -72,6 +99,7 @@ GameEngine::Mesh ConvertBuiltLevelMeshToEngineMesh(const BuiltLevelMesh& built,
     }
 
     mesh.Indices.assign(built.Indices.begin(), built.Indices.end());
+    PopulateMeshBounds(mesh);
     return mesh;
 }
 
@@ -135,7 +163,10 @@ std::vector<GameEngine::Mesh> SplitBuiltLevelMeshByMaterial(
             }
         }
         if (!part.Indices.empty())
+        {
+            PopulateMeshBounds(part);
             result.push_back(std::move(part));
+        }
     }
 
     return result;

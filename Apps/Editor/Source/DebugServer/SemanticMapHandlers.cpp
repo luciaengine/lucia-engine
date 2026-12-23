@@ -139,6 +139,7 @@ ECS::EntityHandle FindOrCreateRoot(ECS::World& world)
     const ECS::EntityHandle root = world.CreateEntity();
     world.AddComponentImmediate(root, Components::MakeName(kRootName));
     Components::Transform xf{};
+    xf.Position = Mathematics::WorldPosition(0.0, 0.45, 0.0);
     xf.Basis = Mathematics::Matrix3x3::Identity();
     world.AddComponentImmediate(root, xf);
     return root;
