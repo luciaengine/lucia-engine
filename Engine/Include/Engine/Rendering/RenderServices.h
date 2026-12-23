@@ -1353,6 +1353,9 @@ class RenderServices
     // Consumers: fog's lighting froxels, terrain's debug pass, MSM.
     Rendering::RenderGraph::RGTexture GetShadowMapArrayRG(Rendering::RenderGraph::RGFrame& frame,
                                                   Rendering::ViewId viewId) const;
+    /// Consume-only view of the overhead volumetric cloud transmittance map published for this frame.
+    Rendering::RenderGraph::RGTexture GetCloudShadowMapRG(const Rendering::RenderGraph::RGFrame& frame,
+                                                          Rendering::ViewId viewId) const;
 
     // Read-only inputs for this frame's spot/point shadows.
     // Maps retain the producer's graph identity for resource barriers;

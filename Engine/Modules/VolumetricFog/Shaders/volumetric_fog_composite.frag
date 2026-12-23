@@ -19,9 +19,10 @@ layout(set = 0, binding = 3) uniform samplerCube uFogIrradianceCube;
 #define GE_EXPOSURE_HISTORY_BINDING 4
 #include "Includes/exposure_history.glsl"
 
+layout(set = 0, binding = 5) uniform sampler2D uGodRays;
+
 #define GE_VOLUMETRIC_FOG_IRRADIANCE uFogIrradianceCube
 #include "Includes/volumetric_fog_far.glsl"
-#include "Includes/volumetric_god_rays.glsl"
 
 float FogSceneDistance(vec2 uv, ivec2 depthSize)
 {
@@ -59,10 +60,55 @@ vec4 FogBilateralIntegrated(vec2 uv, float centerSlice01, float centerDistance, 
     return sum / max(weightSum, 1.0e-4);
 }
 
+vec3 FogSampleGodRaysBilateral(vec2 uv, float centerDistance, float centerRawDepth)
+{
+    if (fog.uSunDirection.w <= 0.001)
+        return vec3(0.0);
+
+    ivec2 raySize = textureSize(uGodRays, 0);
+    if (raySize.x <= 1 && raySize.y <= 1)
+        return vec3(0.0);
+
+    vec2 rayPos = uv * vec2(raySize) - vec2(0.5);
+    ivec2 basePx = ivec2(floor(rayPos + vec2(0.5)));
+    float centerKey = (centerRawDepth <= 1.0e-6) ? 60000.0 : min(centerDistance, 59000.0);
+
+    const float kInvTwoSigmaSq = 1.0 / (2.0 * 1.15 * 1.15);
+    vec3 sum = vec3(0.0);
+    float weightSum = 0.0;
+    vec3 bestRgb = vec3(0.0);
+    float bestDiff = 1.0e30;
+
+    for (int dy = -2; dy <= 2; ++dy)
+    {
+        for (int dx = -2; dx <= 2; ++dx)
+        {
+            ivec2 samplePx = clamp(basePx + ivec2(dx, dy), ivec2(0), raySize - ivec2(1));
+            vec4 sampleVal = texelFetch(uGodRays, samplePx, 0);
+            vec2 delta = vec2(samplePx) - rayPos;
+            float spatialW = exp(-dot(delta, delta) * kInvTwoSigmaSq);
+            float relDiff = abs(sampleVal.a - centerKey) / max(min(sampleVal.a, centerKey), 1.0);
+            float depthW = exp(-relDiff * 16.0);
+            float w = spatialW * depthW;
+            sum += sampleVal.rgb * w;
+            weightSum += w;
+            if (relDiff < bestDiff)
+            {
+                bestDiff = relDiff;
+                bestRgb = sampleVal.rgb;
+            }
+        }
+    }
+
+    return (weightSum > 1.0e-4) ? (sum / weightSum) : bestRgb;
+}
+
 void main()
 {
     ivec2 depthSize = textureSize(uDepth, 0);
     vec2 uv = clamp(vUV, vec2(0.0), vec2(1.0));
+    ivec2 centerPx = ivec2(clamp(uv * vec2(depthSize), vec2(0.0), vec2(depthSize - ivec2(1))));
+    float centerRawDepth = texelFetch(uDepth, centerPx, 0).r;
     float distanceToCamera = FogSceneDistance(uv, depthSize);
     float slice01 = FogDistanceToSlice01(distanceToCamera);
 
@@ -73,7 +119,7 @@ void main()
     if (fog.uHeightParams.w > 0.5 && distanceToCamera > fog.uVolumeParams.x)
         fogSample = FogExtendBeyondGrid(fogSample, uv, distanceToCamera);
 
-    fogSample.rgb += FogComputeGodRays(uv, distanceToCamera, depthSize, uDepth);
+    fogSample.rgb += FogSampleGodRaysBilateral(uv, distanceToCamera, centerRawDepth);
 
     outColor = vec4(fogSample.rgb * GE_PreExposure(), fogSample.a);
 }

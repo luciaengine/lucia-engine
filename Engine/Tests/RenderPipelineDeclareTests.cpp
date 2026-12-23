@@ -15464,6 +15464,7 @@ TEST(RenderPipelineDeclareTests, FogLightingReadsCascadeShadowArrayComputeScoped
             << cascadePasses << " cascade passes declared but the array was never published";
 
         uint32_t checked = 0;
+        uint32_t compositeChecked = 0;
         for (const RenderGraph::RGAccessRecord& a : g.Accesses())
         {
             const char* nm = g.PassName(a.Pass);
@@ -15471,34 +15472,48 @@ TEST(RenderPipelineDeclareTests, FogLightingReadsCascadeShadowArrayComputeScoped
                 continue;
             const std::string passName(nm);
             if (!RGQuery::Matches(passName, RGQuery::Subtree{"VolumetricFog"}) ||
-                !RGQuery::Matches(passName, RGQuery::Family{"Lighting"}))
+                a.Resource != shadowArr.Id)
                 continue;
-            if (a.Resource != shadowArr.Id)
-                continue;
-            ++checked;
             const uint32_t stage = RenderGraph::MapAccess(a.Access, g.PassQueue(a.Pass)).Stage;
-            EXPECT_TRUE(stage & RenderGraph::RGStage::ComputeShader)
-                << passName << " samples the cascade array " << g.ResourceName(a.Resource)
-                << " under a barrier scoped to stage mask " << stage
-                << ", which omits ComputeShader — volumetric_fog_light.comp reads this frame's "
-                   "cascade depth writes with nothing making them visible to the dispatch";
+            if (RGQuery::Matches(passName, RGQuery::Family{"Lighting"}))
+            {
+                ++checked;
+                EXPECT_TRUE(stage & RenderGraph::RGStage::ComputeShader)
+                    << passName << " samples the cascade array " << g.ResourceName(a.Resource)
+                    << " under a barrier scoped to stage mask " << stage
+                    << ", which omits ComputeShader — volumetric_fog_light.comp reads this frame's "
+                       "cascade depth writes with nothing making them visible to the dispatch";
+            }
+            else if (RGQuery::Matches(passName, RGQuery::Family{"GodRays"}))
+            {
+                ++compositeChecked;
+                EXPECT_TRUE(stage & RenderGraph::RGStage::ComputeShader)
+                    << passName << " samples the cascade array " << g.ResourceName(a.Resource)
+                    << " under a barrier scoped to stage mask " << stage
+                    << ", which omits ComputeShader — volumetric_fog_god_rays.comp ray-marches "
+                       "this frame's cascade depth writes in the compute stage";
+            }
         }
         EXPECT_EQ(checked, 1u)
             << "the Lighting pass's read of the cascade array is this pin's whole subject; found "
             << checked << " such reads";
+        EXPECT_EQ(compositeChecked, 1u)
+            << "the GodRays pass's compute read of the cascade array should be declared once; found "
+            << compositeChecked;
 
         frame.MarkOutput(color);
         frame.Execute();
         f.Device->WaitForIdle();
 
-        // The GENERATED barrier, not a second derivation of the declaration: this
-        // is the destination scope the backend hands Vulkan, so the pin also
-        // covers a MapAccess regression that leaves the declaration intact.
+        // The GENERATED barrier handing the cascade array from the cascade depth
+        // writer to its compute reader (subsequent ShaderReadOnly -> ShaderReadOnly
+        // transitions rescope for fragment readers like VolumetricFog.Composite).
         uint32_t transitions = 0;
         for (const RenderGraph::RGBarrier& b : g.Barriers())
         {
             if (b.Resource != shadowArr.Id ||
-                b.NewLayout != RenderGraph::RGImageLayout::ShaderReadOnly)
+                b.NewLayout != RenderGraph::RGImageLayout::ShaderReadOnly ||
+                b.OldLayout == RenderGraph::RGImageLayout::ShaderReadOnly)
                 continue;
             ++transitions;
             EXPECT_TRUE(b.DstStage & RenderGraph::RGStage::ComputeShader)
@@ -15512,6 +15527,114 @@ TEST(RenderPipelineDeclareTests, FogLightingReadsCascadeShadowArrayComputeScoped
                "nothing";
 
         depHandle.Reset();
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, VolumetricFogDeclaresCloudShadowReadBarriers)
+{
+    FogFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(f.Registry.Register(
+        "ShadowMap", [] { return std::make_unique<Nodes::ShadowMapNode>(); }, true));
+    {
+        RenderPipelineBlueprint bp = f.MakeBlueprint();
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "CSM";
+            p.type = "ShadowMap";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"CSM","type":"ShadowMap","buffer":"ShadowData"})";
+            bp.passes.insert(bp.passes.begin(), p);
+        }
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(bp);
+        FramePools pools(f.Device);
+        f.SetFog(/*enabled=*/true, /*temporal=*/true);
+
+        ExtractedLight sun{};
+        sun.type = GameEngine::Components::LightType::Directional;
+        sun.castsShadows = 1;
+        sun.castsLight = 1;
+        sun.directionWS[1] = -1.0f;
+        sun.intensity = 4.0f;
+        sun.cascadeCount = 2;
+
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        RenderGraph::RGTexture color = frame.ImportPersistentTexture("FCS.Color", ColorTargetDesc());
+        RenderGraph::RGTexture depth = frame.ImportPersistentTexture("FCS.Depth", DepthTargetDesc());
+        f.Rs->BeginWorldDrawFrame();
+        f.Rs->BuildWorldBatchKeys();
+        f.Rs->SubmitLight(0u, sun);
+        TextureDesc cloudDesc{};
+        cloudDesc.width = 16;
+        cloudDesc.height = 16;
+        cloudDesc.format = static_cast<uint32_t>(TextureFormat::R16_FLOAT);
+        cloudDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+        cloudDesc.debugName = "CloudShadowMap";
+        RenderGraph::RGTexture cloudMap = frame.ImportPersistentTexture("CloudShadowMap", cloudDesc);
+        f.Rs->PublishCloudShadowMapRG(frame, f.View, cloudMap);
+
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{f.View, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(),
+                                                     f.Rs->Views().GetViews().end());
+        instance.Declare(frame, targets, views);
+
+        const RenderGraph::RGGraph& g = frame.Graph();
+        if (FogFixture::CountFogPasses(g) == 0)
+        {
+            frame.MarkOutput(color);
+            frame.Execute();
+            f.Device->WaitForIdle();
+            f.Down();
+            GTEST_SKIP() << "fog shaders unavailable in this environment";
+        }
+
+        uint32_t lightingReads = 0;
+        uint32_t godRaysReads = 0;
+        uint32_t compositeReads = 0;
+        for (const RenderGraph::RGAccessRecord& a : g.Accesses())
+        {
+            const char* nm = g.PassName(a.Pass);
+            if (!nm)
+                continue;
+            const std::string passName(nm);
+            if (!RGQuery::Matches(passName, RGQuery::Subtree{"VolumetricFog"}))
+                continue;
+            const uint32_t stage = RenderGraph::MapAccess(a.Access, g.PassQueue(a.Pass)).Stage;
+            if (a.Resource == cloudMap.Id)
+            {
+                if (RGQuery::Matches(passName, RGQuery::Family{"Lighting"}))
+                {
+                    ++lightingReads;
+                    EXPECT_TRUE(stage & RenderGraph::RGStage::ComputeShader);
+                }
+                else if (RGQuery::Matches(passName, RGQuery::Family{"GodRays"}))
+                {
+                    ++godRaysReads;
+                    EXPECT_TRUE(stage & RenderGraph::RGStage::ComputeShader);
+                }
+            }
+            else if (RGQuery::Matches(passName, RGQuery::Family{"Composite"}))
+            {
+                const char* resName = g.ResourceName(a.Resource);
+                if (resName && std::string(resName).find(".GodRays") != std::string::npos)
+                {
+                    ++compositeReads;
+                    EXPECT_TRUE(stage & RenderGraph::RGStage::FragmentShader);
+                }
+            }
+        }
+        EXPECT_EQ(lightingReads, 1u);
+        EXPECT_EQ(godRaysReads, 1u);
+        EXPECT_EQ(compositeReads, 1u);
+
+        frame.MarkOutput(color);
+        frame.Execute();
+        f.Device->WaitForIdle();
     }
     f.Down();
 }

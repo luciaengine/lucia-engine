@@ -251,6 +251,29 @@ struct Pipeline
     ShaderMeta Meta{};
 };
 
+struct alignas(16) ShadowData
+{
+    float ge_shadowVP[4][16]{};
+    float ge_shadowSplits[4]{};
+    float ge_shadowParams[4]{};
+    float ge_shadowDebug[4]{};
+    float ge_shadowPcss[4]{};
+    float ge_shadowPcssCascades[4][4]{};
+    float ge_shadowPcssPyramid[4][4]{};
+    float ge_shadowFilterParams[4]{};
+    float ge_terrainShadowGrid0[4]{};
+    float ge_terrainShadowGrid1[4]{};
+    float ge_terrainShadowGrid2[4]{};
+    float ge_terrainShadowGrid3[4]{};
+    uint32_t ge_terrainShadowSource[4]{};
+    float ge_shadowReferenceDepth[4]{};
+    uint32_t ge_terrainShadowField[4]{};
+    float ge_terrainShadowHeightSpan[4]{};
+    float ge_cloudShadowRect[4]{};
+    uint32_t ge_cloudShadowSource[4]{};
+};
+static_assert(sizeof(ShadowData) == 624, "ShadowData must match ShadowDataGPU layout");
+
 class FogForwardParity : public ::testing::Test
 {
   protected:
@@ -270,7 +293,8 @@ class FogForwardParity : public ::testing::Test
         if (!m_Device || !m_Device->Initialize(dd))
             GTEST_SKIP() << "No usable Vulkan device";
         m_Sampler = m_Device->CreateSampler(SamplerDesc::MaterialLinearClamp("HeightFogParity"));
-        ASSERT_TRUE(m_Sampler.IsValid());
+        m_ShadowSampler = m_Device->CreateSampler(SamplerDesc::ShadowComparePCF("FogParity.ShadowCompare"));
+        ASSERT_TRUE(m_Sampler.IsValid() && m_ShadowSampler.IsValid());
         // Each buffer is the size of its block: an update larger than the buffer writes nothing.
         BufferDesc bd{};
         bd.size = sizeof(ViewParamsUBO);
@@ -281,12 +305,16 @@ class FogForwardParity : public ::testing::Test
         m_FogBuffer = m_Device->CreateBuffer(bd);
         bd.size = sizeof(VolumetricFogParams);
         m_VolumetricBuffer = m_Device->CreateBuffer(bd);
+        bd.size = sizeof(ShadowData);
+        m_ShadowBuffer = m_Device->CreateBuffer(bd);
         // The view's ExposureHistory, as the pipeline binds it: scene colour stored at pre-exposure 1.
         bd.size = GameEngine::Engine::Renderer::ExposureReadbackFeature::kStateBytes;
         bd.usage = static_cast<uint32_t>(BufferUsage::Storage);
         m_ExposureBuffer = m_Device->CreateBuffer(bd);
         ASSERT_TRUE(m_ViewBuffer.IsValid() && m_FogBuffer.IsValid() && m_VolumetricBuffer.IsValid() &&
-                    m_ExposureBuffer.IsValid());
+                    m_ShadowBuffer.IsValid() && m_ExposureBuffer.IsValid());
+        ShadowData zeroShadow{};
+        m_Device->UpdateBuffer(m_ShadowBuffer, 0, sizeof(zeroShadow), &zeroShadow);
         GameEngine::Engine::Renderer::ExposureReadbackFeature::State exposure{};
         exposure.Scale = 1.0f;
         exposure.Valid = 1u;
@@ -302,8 +330,68 @@ class FogForwardParity : public ::testing::Test
         m_Depth = Allocate(1, 1);
         m_Scene = Allocate(1, 1);
         m_Volume = UploadVolume();
+        m_Fallback3D = UploadFallback3D();
+        m_ShadowMap = CreateShadowMap();
+        ClearShadowMap(0.0f);
         m_SphereDepth = Allocate(kSphereDepthSize, kSphereDepthSize);
         m_Cube = UploadCube();
+    }
+
+    Image UploadFallback3D()
+    {
+        TextureDesc td{};
+        td.width = td.height = td.depth = 1;
+        td.mipLevels = td.arrayLayers = td.sampleCount = 1;
+        td.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        td.debugName = "FogParity.Fallback3D";
+        Image image{m_Device->CreateTexture(td), 1, 1};
+        Require(image.Handle.IsValid(), "fallback 3D allocation failed");
+        const Pixel value{0.5f, 0.5f, 0.5f, 1.0f};
+        GameEngine::Rendering::UploadTexture3D(m_Device.get(), image.Handle, &value, 1, 1, 1, sizeof(Pixel));
+        m_Images.push_back(image);
+        return image;
+    }
+
+    Image CreateShadowMap()
+    {
+        TextureDesc td{};
+        td.width = td.height = 8;
+        td.depth = 1;
+        td.mipLevels = td.sampleCount = 1;
+        td.arrayLayers = 4;
+        td.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::DepthStencil);
+        td.debugName = "FogParity.ShadowMap";
+        Image image{m_Device->CreateTexture(td), 8, 8};
+        Require(image.Handle.IsValid(), "shadow map allocation failed");
+        m_Images.push_back(image);
+        return image;
+    }
+
+    void ClearShadowMap(float depthValue)
+    {
+        auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        for (uint32_t layer = 0; layer < 4; ++layer)
+        {
+            RenderPassDesc pass{};
+            pass.depthTarget = m_ShadowMap.Handle;
+            pass.clearDepth = true;
+            pass.clearDepthValue = depthValue;
+            pass.useDepthView = true;
+            pass.depthViewDesc.aspect = TextureAspect::Depth;
+            pass.depthViewDesc.baseLayer = layer;
+            pass.depthViewDesc.layerCount = 1;
+            pass.depthViewDesc.levelCount = 1;
+            cl->BeginRenderPass(pass);
+            cl->EndRenderPass();
+        }
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(m_ShadowMap.Handle, ResourceState::DepthWrite,
+                                                          ResourceState::ShaderResource, 0, 1, 0, 4));
+        cl->End();
+        m_Device->ExecuteCommandLists({cl.get()});
+        m_Device->WaitForIdle();
     }
 
     // A froxel volume whose in-scatter grows and transmittance falls with the slice, and which
@@ -384,12 +472,16 @@ class FogForwardParity : public ::testing::Test
             m_Device->DestroyPipeline(pipeline.Handle);
         if (m_Sampler.IsValid())
             m_Device->DestroySampler(m_Sampler);
+        if (m_ShadowSampler.IsValid())
+            m_Device->DestroySampler(m_ShadowSampler);
         if (m_ViewBuffer.IsValid())
             m_Device->DestroyBuffer(m_ViewBuffer);
         if (m_FogBuffer.IsValid())
             m_Device->DestroyBuffer(m_FogBuffer);
         if (m_VolumetricBuffer.IsValid())
             m_Device->DestroyBuffer(m_VolumetricBuffer);
+        if (m_ShadowBuffer.IsValid())
+            m_Device->DestroyBuffer(m_ShadowBuffer);
         if (m_ExposureBuffer.IsValid())
             m_Device->DestroyBuffer(m_ExposureBuffer);
         m_Device->Shutdown();
@@ -494,9 +586,17 @@ class FogForwardParity : public ::testing::Test
                     image = m_Volume;
                 else if (binding.Name == "uFogIrradianceCube")
                     image = m_Cube;
+                else if (binding.Name == "uFogJitterAtlas" || binding.Name == "uFogDensityNoiseAtlas")
+                    image = m_Fallback3D;
+                else if (binding.Name == "ge_shadowMapArray")
+                    image = m_ShadowMap;
+                else if (binding.Name == "uGodRays")
+                    image = m_GodRays.Handle.IsValid() ? m_GodRays : m_Scene;
                 else
                     throw std::runtime_error("unexpected texture " + binding.Name + " in " + shader);
-                m_Device->UpdateCombinedImageSamplerBinding(ds, binding.Binding, image.Handle, m_Sampler);
+                m_Device->UpdateCombinedImageSamplerBinding(
+                    ds, binding.Binding, image.Handle,
+                    binding.Name == "ge_shadowMapArray" ? m_ShadowSampler : m_Sampler);
             }
             else if (binding.Type == ShaderMetaBindingType::kSampledImage)
             {
@@ -528,6 +628,11 @@ class FogForwardParity : public ::testing::Test
                 {
                     buffer = m_ViewBuffer;
                     size = sizeof(ViewParamsUBO);
+                }
+                else if (binding.Name == "ShadowData")
+                {
+                    buffer = m_ShadowBuffer;
+                    size = sizeof(ShadowData);
                 }
                 else
                     throw std::runtime_error("unexpected uniform block " + binding.Name + " in " + shader);
@@ -756,9 +861,11 @@ class FogForwardParity : public ::testing::Test
     }
 
     std::unique_ptr<IDevice> m_Device;
-    SamplerHandle m_Sampler{};
-    BufferHandle m_ViewBuffer{}, m_FogBuffer{}, m_VolumetricBuffer{}, m_ExposureBuffer{};
-    Image m_Backdrop{}, m_Depth{}, m_Scene{}, m_Volume{}, m_Cube{}, m_SphereDepth{}, m_DrawDepth{};
+    SamplerHandle m_Sampler{}, m_ShadowSampler{};
+    BufferHandle m_ViewBuffer{}, m_FogBuffer{}, m_VolumetricBuffer{}, m_ShadowBuffer{}, m_ExposureBuffer{};
+    Image m_Backdrop{}, m_Depth{}, m_Scene{}, m_Volume{}, m_Fallback3D{}, m_ShadowMap{}, m_Cube{}, m_SphereDepth{},
+        m_DrawDepth{},
+        m_GodRays{};
     std::vector<Image> m_Images;
     std::map<std::string, Pipeline> m_Pipelines;
 };
@@ -910,4 +1017,140 @@ TEST_F(FogForwardParity, LocalVolumetricFogStopsAtTheVolumeAsTheCompositeDoes)
 {
     // Not global: nothing past the volume's far plane, on either side.
     CheckVolumetricParity("local volumetric", [](VolumetricFogParams& fog) { fog.heightParams[3] = 0.0f; });
+}
+
+TEST_F(FogForwardParity, RayMarchedGodRaysCarveShadowedShaftsForOffscreenSun)
+{
+    auto csSpv = Utils::LoadShaderFile("volumetric_fog_god_rays.comp.spv");
+    ASSERT_FALSE(csSpv.empty()) << "missing volumetric_fog_god_rays.comp.spv";
+
+    constexpr uint32_t kRaySize = 2;
+    TextureDesc rayDesc{};
+    rayDesc.width = kRaySize;
+    rayDesc.height = kRaySize;
+    rayDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    rayDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+    rayDesc.debugName = "FogParity.GodRays";
+    Image godRays{m_Device->CreateTexture(rayDesc), kRaySize, kRaySize};
+    ASSERT_TRUE(godRays.Handle.IsValid());
+    m_Images.push_back(godRays);
+
+    TextureDesc whiteDesc{};
+    whiteDesc.width = whiteDesc.height = 1;
+    whiteDesc.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+    whiteDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    Image whiteCloud{m_Device->CreateTexture(whiteDesc), 1, 1};
+    ASSERT_TRUE(whiteCloud.Handle.IsValid());
+    m_Images.push_back(whiteCloud);
+    Write(whiteCloud, {Pixel{1.0f, 1.0f, 1.0f, 1.0f}});
+
+    DescriptorSetLayoutDesc computeLayout{};
+    computeLayout.bindings = {
+        {0, DescriptorType::StorageImage, 1, kShaderStageCompute},
+        {1, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+        {2, DescriptorType::UniformBuffer, 1, kShaderStageCompute},
+        {4, DescriptorType::UniformBuffer, 1, kShaderStageCompute},
+        {5, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+        {13, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+        {21, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+    };
+    ComputePipelineDesc cpd{};
+    cpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(csSpv));
+    cpd.DescriptorSetLayouts.push_back(m_Device->InternDescriptorSetLayout(computeLayout));
+    cpd.DebugName = "FogParity.GodRaysCompute";
+    PipelineHandle computePipe = m_Device->GetOrCreateComputePipeline(m_Device->InternComputePipeline(cpd));
+    ASSERT_TRUE(computePipe.IsValid());
+
+    DescriptorSetDesc csd{};
+    csd.layout = computeLayout;
+    csd.transient = false;
+    DescriptorSetHandle computeSet = m_Device->CreateDescriptorSet(csd);
+    ASSERT_TRUE(computeSet.IsValid());
+    m_Device->UpdateStorageImageBinding(computeSet, 0, godRays.Handle);
+    m_Device->UpdateCombinedImageSamplerBinding(computeSet, 1, m_SphereDepth.Handle, m_Sampler);
+    m_Device->UpdateBufferBinding(computeSet, 2, m_VolumetricBuffer, 0, sizeof(VolumetricFogParams));
+    m_Device->UpdateBufferBinding(computeSet, 4, m_ShadowBuffer, 0, sizeof(ShadowData));
+    m_Device->UpdateCombinedImageSamplerBinding(computeSet, 5, m_ShadowMap.Handle, m_ShadowSampler);
+    m_Device->UpdateCombinedImageSamplerBinding(computeSet, 13, m_Fallback3D.Handle, m_Sampler);
+    m_Device->UpdateCombinedImageSamplerBinding(computeSet, 21, whiteCloud.Handle, m_Sampler);
+
+    Pose pose{{0.0f, 4.0f, 0.0f}, 0.0f, 0.0f, 40.0f};
+    VolumetricFogParams fog = BaseVolumetricFog(pose);
+    // Zero the froxel volume so the composite returns strictly the ray-marched god ray contribution.
+    std::vector<Pixel> zeroVoxels(size_t(kGridW) * kGridH * kGridSlices, Pixel{0, 0, 0, 1});
+    GameEngine::Rendering::UploadTexture3D(m_Device.get(), m_Volume.Handle, zeroVoxels.data(), kGridW, kGridH,
+                                           kGridSlices, kGridW * sizeof(Pixel));
+
+    // Off-screen overhead diagonal sun (upper-left) shining into global fog.
+    fog.sunDirection[0] = -0.6f;
+    fog.sunDirection[1] = 0.8f;
+    fog.sunDirection[2] = 0.0f;
+    fog.sunDirection[3] = 0.84f;
+    fog.sunColor[0] = 6.0f;
+    fog.sunColor[1] = 5.4f;
+    fog.sunColor[2] = 4.2f;
+    fog.albedoDensity[3] = 0.06f;
+    fog.emissionAnisotropy[3] = 0.65f;
+    fog.volumeParams[0] = 100.0f;
+    fog.volumeParams[1] = 1.6f;
+    fog.heightParams[0] = 0.0f;
+    fog.heightParams[1] = 40.0f;
+    fog.heightParams[3] = 1.0f;
+
+    ShadowData shadow{};
+    // Orthographic cascade matrix mapping world X/Y into NDC [-1,1] and Z into [0,1].
+    shadow.ge_shadowVP[0][0] = 0.01f;
+    shadow.ge_shadowVP[0][5] = 0.01f;
+    shadow.ge_shadowVP[0][10] = 0.005f;
+    shadow.ge_shadowVP[0][14] = 0.5f;
+    shadow.ge_shadowVP[0][15] = 1.0f;
+    shadow.ge_shadowSplits[0] = 100.0f;
+    shadow.ge_shadowParams[0] = 0.001f;
+    shadow.ge_shadowParams[1] = 0.05f;
+    shadow.ge_shadowParams[2] = 1.0f;
+    shadow.ge_shadowParams[3] = 100.0f;
+    m_Device->UpdateBuffer(m_ShadowBuffer, 0, sizeof(shadow), &shadow);
+
+    auto drawAt = [&](float distance, float shadowDepth) -> Pixel {
+        ClearShadowMap(shadowDepth);
+        Pose p = pose;
+        p.Distance = distance;
+        SetView(p);
+        m_Device->UpdateBuffer(m_VolumetricBuffer, 0, sizeof(fog), &fog);
+        std::vector<Pixel> depth(size_t(kSphereDepthSize) * kSphereDepthSize,
+                                 Pixel{kNear / std::max(distance, 0.01f), 0, 0, 0});
+        Write(m_SphereDepth, depth);
+        auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(godRays.Handle, ResourceState::Undefined,
+                                                          ResourceState::UnorderedAccess));
+        cl->SetPipeline(computePipe);
+        cl->BindDescriptorSet(0, computeSet, computePipe);
+        cl->Dispatch(1, 1, 1);
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(godRays.Handle, ResourceState::UnorderedAccess,
+                                                          ResourceState::ShaderResource));
+        cl->End();
+        m_Device->ExecuteCommandLists({cl.get()});
+        m_Device->WaitForIdle();
+        m_DrawDepth = m_SphereDepth;
+        m_GodRays = godRays;
+        const Pixel out = Draw("volumetric_fog_composite");
+        m_DrawDepth = {};
+        m_GodRays = {};
+        return out;
+    };
+
+    const Pixel lit = drawAt(40.0f, 0.0f);
+    EXPECT_GT(lit[0], 0.01f) << "unshadowed off-screen overhead sun must march strong god rays";
+
+    const Pixel shadowed = drawAt(40.0f, 1.0f);
+    EXPECT_LT(shadowed[0], lit[0] * 0.05f) << "shadowed cascade must carve dark shadow shafts";
+
+    const Pixel nearBlocked = drawAt(0.25f, 0.0f);
+    EXPECT_LT(nearBlocked[0], lit[0] * 0.15f) << "foreground occluder must cut off the 3D ray march";
+
+    fog.sunDirection[3] = 0.0f;
+    const Pixel disabled = drawAt(40.0f, 0.0f);
+    EXPECT_FLOAT_EQ(disabled[0], 0.0f) << "zero ray-march share must disable composite god rays";
+    m_Device->DestroyDescriptorSet(computeSet);
 }

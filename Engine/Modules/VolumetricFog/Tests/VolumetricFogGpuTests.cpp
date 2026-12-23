@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -117,6 +118,7 @@ protected:
         neutral = VolumeTexture(std::vector<Vec4>(kVoxelCount, {0, 0, 0, 0}));
         litSpot = DepthTexture(1, 0);
         litPoint = DepthTexture(12, 0);
+        white2D = CloudMap2D(2, 2, {1.0f, 1.0f, 1.0f, 1.0f});
         TextureDesc cubeDesc{};
         cubeDesc.width = cubeDesc.height = 2;
         cubeDesc.arrayLayers = 6;
@@ -232,12 +234,34 @@ protected:
 
     struct Inputs
     {
-        TextureHandle current{}, history{}, emission{}, spotMap{}, pointMap{}, sunMap{}, densityNoise{};
+        TextureHandle current{}, history{}, emission{}, spotMap{}, pointMap{}, sunMap{}, densityNoise{}, cloudMap{};
         BufferHandle volumes{}, lights{}, spotData{}, pointData{}, lightIndices{}, lightClusters{}, sunData{};
         size_t lightBytes = sizeof(Lights);
         size_t pointBytes = sizeof(PointSlot);
     };
     struct Outputs { TextureHandle color, emission; };
+
+    TextureHandle CloudMap2D(uint32_t w, uint32_t h, const std::vector<float>& transmittance)
+    {
+        TextureDesc desc{};
+        desc.width = w;
+        desc.height = h;
+        desc.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+        desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        auto texture = device->CreateTexture(desc);
+        if (!texture.IsValid()) throw std::runtime_error("Fog test cloud map allocation failed");
+        textures.push_back(texture);
+        std::vector<Vec4> pixels(static_cast<size_t>(w) * h);
+        for (size_t i = 0; i < pixels.size(); ++i)
+            pixels[i] = {transmittance[i], 0, 0, 1};
+        auto upload = Buffer(pixels.data(), pixels.size() * sizeof(Vec4));
+        auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->CopyBufferToTextureSubresource(upload, texture, 0, 0, w, h, 0, w * sizeof(Vec4));
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::CopyDest, ResourceState::ShaderResource));
+        Submit(cl.get());
+        return texture;
+    }
 
     Outputs Dispatch(const char* shader, const Inputs& inputs)
     {
@@ -246,7 +270,7 @@ protected:
         std::vector<uint8_t> spv{std::istreambuf_iterator<char>(file), {}};
         if (spv.empty()) throw std::runtime_error("Missing production fog shader: " + path);
         DescriptorSetLayoutDesc layout{};
-        for (uint32_t binding = 0; binding <= 20; ++binding)
+        for (uint32_t binding = 0; binding <= 21; ++binding)
         {
             auto type = DescriptorType::CombinedImageSampler;
             if (binding == 0 || binding == 15) type = DescriptorType::StorageImage;
@@ -280,9 +304,10 @@ protected:
         sampled(16, inputs.emission, neutral, linear);
         sampled(18, inputs.spotMap, litSpot, compare);
         sampled(20, inputs.pointMap, litPoint, compare);
+        sampled(21, inputs.cloudMap, white2D, linear);
         device->UpdateBufferBinding(set, 2, Buffer(params.data(), sizeof(params)), 0, sizeof(params));
         device->UpdateBufferBinding(set, 4, inputs.sunData.IsValid() ? inputs.sunData : zero, 0,
-                                    inputs.sunData.IsValid() ? 28 * sizeof(Vec4) : 1024);
+                                    inputs.sunData.IsValid() ? 39 * sizeof(Vec4) : 1024);
         for (uint32_t binding : {9u, 10u})
             device->UpdateBufferBinding(set, binding, zero, 0, 1024);
         device->UpdateBufferBinding(set, 17, inputs.spotData.IsValid() ? inputs.spotData : zero, 0, sizeof(SpotShadow));
@@ -396,7 +421,7 @@ protected:
     std::vector<BufferHandle> buffers;
     std::vector<DescriptorSetHandle> sets;
     SamplerHandle linear{}, compare{};
-    TextureHandle neutral{}, litSpot{}, litPoint{}, cube{};
+    TextureHandle neutral{}, litSpot{}, litPoint{}, cube{}, white2D{};
     BufferHandle zero{};
     std::array<Vec4, 30> params{};
 };
@@ -657,7 +682,7 @@ TEST_F(VolumetricFogGpu, MovingSunShadowHasPartialCoverageWithinDepthCells)
     const size_t center = 4 + 4 * kSize + 4 * kSize * kSize;
     const float fullyLit = Read(Dispatch("light", inputs).color)[center][0];
     ASSERT_GT(fullyLit, 0.01f);
-    std::array<Vec4, 28> shadow{};
+    std::array<Vec4, 39> shadow{};
     for (size_t column = 0; column < 4; ++column)
         shadow[column][column] = 1;
     shadow[16] = {10, 10, 10, 10};
@@ -696,7 +721,7 @@ TEST_F(VolumetricFogGpu, ZeroSunSkipsItsTapsAndADimSunKeepsThem)
     const float unshadowed = Read(Dispatch("light", inputs).color)[center][0];
     ASSERT_GT(unshadowed, 0.0f);
 
-    std::array<Vec4, 28> shadow{};
+    std::array<Vec4, 39> shadow{};
     for (size_t column = 0; column < 4; ++column)
         shadow[column][column] = 1;
     shadow[16] = {10, 10, 10, 10};
@@ -810,4 +835,236 @@ TEST_F(VolumetricFogGpu, IndirectLightReadsTheIrradianceCubeAlongTheBakeEyesUp)
     EXPECT_NEAR(LitCenter(inputs, {1, 0, 0, 0}, kBelow), 1.0f / 8.0f, 1e-3f) << "an up along +X reads the sky on +X";
     EXPECT_NEAR(LitCenter(inputs, {1, 0, 0, 0}, kAbove), 2.0f / 8.0f, 1e-3f) << "and the ground on -X";
     EXPECT_NEAR(LitCenter(inputs, {0, 0, -1, 0}, kBelow), 6.0f / 8.0f, 1e-3f) << "an up along -Z reads the sky on -Z";
+}
+
+TEST_F(VolumetricFogGpu, FroxelSunLightingScalesDownWhenRayMarchedShaftShareIsActive)
+{
+    Inputs inputs{};
+    inputs.current = VolumeTexture(std::vector<Vec4>(kVoxelCount, {1, 1, 1, 0.2f}));
+    const size_t center = 4 + 4 * kSize + 4 * kSize * kSize;
+
+    std::array<Vec4, 39> shadow{};
+    for (size_t column = 0; column < 4; ++column)
+        shadow[column][column] = 1.0f;
+    shadow[16] = {10, 20, 30, 40};
+    shadow[17] = {0, 0, 1, 10}; // CSM maxDistance = 10
+    inputs.sunData = Buffer(shadow.data(), sizeof(shadow));
+    inputs.sunMap = DepthTexture(12, 0.0f); // unshadowed
+
+    params[10] = {4.0f, 4.0f, 4.0f, 0.0f};
+    params[11] = {0.0f, 0.0f, 0.0f, 0.0f};
+    params[18][3] = 0.0f;
+    params[19] = {1.0f, 1.0f, 0.0f, 0.0f}; // linear Z depth = slice01 * 1.0
+    params[14] = {0.0f, 100.0f, 0.0f, 1.0f};
+    params[3] = {0.0f, 0.0f, 0.0f, 1.0f};
+
+    // Inside CSM (z = 4 -> linearDepth ~ 0.56 < 8.2): rayShare = 0.84 leaves 0.16x froxel sun.
+    params[9] = {0.0f, 0.0f, -1.0f, 0.0f};
+    const float fullInside = Read(Dispatch("light", inputs).color)[center][0];
+    ASSERT_GT(fullInside, 0.01f);
+
+    params[9] = {0.0f, 0.0f, -1.0f, 0.84f};
+    const float scaledInside = Read(Dispatch("light", inputs).color)[center][0];
+    EXPECT_NEAR(scaledInside / fullInside, 0.16f, 0.02f);
+
+    // Beyond CSM (maxDistance = 0.25 < 0.56): rayShare must leave full 1.0x froxel sun.
+    shadow[17][3] = 0.25f;
+    inputs.sunData = Buffer(shadow.data(), sizeof(shadow));
+    params[9] = {0.0f, 0.0f, -1.0f, 0.0f};
+    const float fullBeyond = Read(Dispatch("light", inputs).color)[center][0];
+    params[9] = {0.0f, 0.0f, -1.0f, 0.84f};
+    const float scaledBeyond = Read(Dispatch("light", inputs).color)[center][0];
+    EXPECT_NEAR(scaledBeyond / fullBeyond, 1.0f, 0.02f);
+}
+
+TEST_F(VolumetricFogGpu, LightingFroxelsAttenuatedByCloudShadow)
+{
+    Inputs inputs{};
+    inputs.current = VolumeTexture(std::vector<Vec4>(kVoxelCount, {1, 1, 1, 0.2f}));
+    // Left half occluded by clouds (0.0), right half open sky break (1.0).
+    constexpr uint32_t kCloudRes = 16;
+    std::vector<float> cloudData(kCloudRes * kCloudRes, 0.0f);
+    for (uint32_t y = 0; y < kCloudRes; ++y)
+        for (uint32_t x = kCloudRes / 2; x < kCloudRes; ++x)
+            cloudData[y * kCloudRes + x] = 1.0f;
+    inputs.cloudMap = CloudMap2D(kCloudRes, kCloudRes, cloudData);
+
+    std::array<Vec4, 39> shadow{};
+    for (size_t column = 0; column < 4; ++column)
+        shadow[column][column] = 1.0f;
+    shadow[17] = {0, 0, 0, 100}; // No CSM so cloud shadow is isolated.
+    shadow[37] = {0, 0, 1.0f / (2.0f * 20.0f), 1.0f}; // extent = 20m centered at 0, strength = 1
+    const uint32_t floorBits = std::bit_cast<uint32_t>(100.0f);
+    uint32_t sourceWords[4] = {0u, floorBits, 1u, 0u};
+    std::memcpy(&shadow[38], sourceWords, sizeof(sourceWords));
+    inputs.sunData = Buffer(shadow.data(), sizeof(shadow));
+
+    // Set ortho projection covering [-20, 20] in X so left froxels hit u<0.5 and right froxels hit u>0.5.
+    for (size_t base : {0u, 4u, 23u})
+        for (size_t c = 0; c < 4; ++c)
+            params[base + c][c] = 1.0f;
+    params[0] = {20.0f, 0, 0, 0};
+    params[1] = {0, 1, 0, 0};
+    params[2] = {0, 0, 1, 0};
+    params[3] = {0, 0, 0, 1};
+    params[9] = {0.0f, 1.0f, 0.0f, 0.0f}; // sun straight overhead, rayShare = 0 -> full froxel sun
+    params[10] = {4.0f, 4.0f, 4.0f, 0.0f};
+    params[11] = {0.0f, 0.0f, 0.0f, 0.0f};
+    params[14] = {0.0f, 100.0f, 0.0f, 1.0f};
+    params[18][3] = 0.0f;
+    params[19] = {1.0f, 1.0f, 0.0f, 0.0f};
+
+    const auto out = Read(Dispatch("light", inputs).color);
+    const float shadowed = out[1 + 4 * kSize + 4 * kSize * kSize][0];
+    const float sunlit = out[6 + 4 * kSize + 4 * kSize * kSize][0];
+    EXPECT_GT(sunlit, 0.05f);
+    EXPECT_LT(shadowed, sunlit * 0.1f);
+}
+
+TEST_F(VolumetricFogGpu, GodRaysModulatedByCloudShadowAndWorkWithoutCsm)
+{
+    const std::string csPath = std::string(GE_FOG_SHADER_DIR) + "/volumetric_fog_god_rays.comp.spv";
+    std::ifstream csFile(csPath, std::ios::binary);
+    std::vector<uint8_t> csSpv{std::istreambuf_iterator<char>(csFile), {}};
+    ASSERT_FALSE(csSpv.empty()) << "Missing god rays compute shader: " << csPath;
+
+    constexpr uint32_t kRT = 16;
+    TextureDesc outDesc{};
+    outDesc.width = kRT;
+    outDesc.height = kRT;
+    outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    outDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::TransferSrc | TextureUsage::ShaderResource);
+    TextureHandle godRaysOut = device->CreateTexture(outDesc);
+    ASSERT_TRUE(godRaysOut.IsValid());
+    textures.push_back(godRaysOut);
+
+    TextureDesc depthDesc{};
+    depthDesc.width = kRT;
+    depthDesc.height = kRT;
+    depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+    depthDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    TextureHandle skyDepth = device->CreateTexture(depthDesc);
+    ASSERT_TRUE(skyDepth.IsValid());
+    textures.push_back(skyDepth);
+    std::vector<float> zeroDepth(kRT * kRT, 0.0f);
+    BufferHandle depthUp = Buffer(zeroDepth.data(), zeroDepth.size() * sizeof(float));
+
+    // Left half of cloud shadow map = 0.0 (thick cloud), right half = 1.0 (open sky gap).
+    constexpr uint32_t kCloudRes = 64;
+    std::vector<float> cloudData(kCloudRes * kCloudRes, 0.0f);
+    for (uint32_t y = 0; y < kCloudRes; ++y)
+        for (uint32_t x = kCloudRes / 2; x < kCloudRes; ++x)
+            cloudData[y * kCloudRes + x] = 1.0f;
+    TextureHandle cloudMap = CloudMap2D(kCloudRes, kCloudRes, cloudData);
+
+    // ShadowData: no CSM, active cloud shadow centered at origin covering +-250m, floor at y=100m.
+    std::array<Vec4, 39> shadow{};
+    for (size_t c = 0; c < 4; ++c)
+        shadow[c][c] = 1.0f;
+    shadow[17] = {0, 0, 0, 0}; // 0 cascades
+    shadow[37] = {0, 0, 1.0f / (2.0f * 250.0f), 1.0f};
+    uint32_t sourceWords[4] = {0u, std::bit_cast<uint32_t>(100.0f), 1u, 0u};
+    std::memcpy(&shadow[38], sourceWords, sizeof(sourceWords));
+    BufferHandle shadowBuf = Buffer(shadow.data(), sizeof(shadow));
+
+    // Configure camera & fog parameters so screen X spans [-60, 60] along +Z with sun overhead+forward.
+    for (size_t base : {0u, 4u, 23u})
+        for (size_t c = 0; c < 4; ++c)
+            params[base + c][c] = 1.0f;
+    params[0] = {60.0f, 0, 0, 0};
+    params[1] = {0, 1, 0, 0};
+    params[2] = {0, 0, -19.0f, 0};
+    params[3] = {0, 0, 20.0f, 1};
+    params[8] = params[27] = {0, 0, 0, 1}; // camera at origin (0, 0, 0)
+    params[9] = {0.0f, 0.96f, 0.28f, 0.85f}; // near-overhead sun keeps hitXZ inside +-250m cloud box
+    params[10] = {6.0f, 6.0f, 6.0f, 0.0f};
+    params[11] = {0.0f, 0.0f, 0.0f, 0.0f};
+    params[12] = {1.0f, 1.0f, 1.0f, 0.05f};
+    params[14] = {0.0f, 100.0f, 0.0f, 1.0f};
+    params[15] = {0.0f, 20.0f, 0.0f, 1.0f}; // no noise
+    params[18] = {0.0f, 0.0f, 0.0f, 0.0f};  // perspective/global
+    params[19] = {50.0f, 1.0f, 0.72f, 0.0f};
+    params[22] = {0.0f, 0.0f, 0.1f, 0.0f};
+
+    DescriptorSetLayoutDesc layout{};
+    layout.bindings = {
+        {0, DescriptorType::StorageImage, 1, kShaderStageCompute},
+        {1, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+        {2, DescriptorType::UniformBuffer, 1, kShaderStageCompute},
+        {4, DescriptorType::UniformBuffer, 1, kShaderStageCompute},
+        {5, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+        {13, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+        {21, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+    };
+    ComputePipelineDesc pd{};
+    pd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(csSpv));
+    pd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(layout));
+    pd.DebugName = "FogTest.ComputeCloudGodRays";
+    PipelineHandle pipe = device->GetOrCreateComputePipeline(device->InternComputePipeline(pd));
+    ASSERT_TRUE(pipe.IsValid());
+
+    DescriptorSetDesc sd{};
+    sd.layout = layout;
+    DescriptorSetHandle set = device->CreateDescriptorSet(sd);
+    sets.push_back(set);
+    BufferHandle paramsBuf = Buffer(params.data(), sizeof(params));
+    device->UpdateStorageImageBinding(set, 0, godRaysOut);
+    device->UpdateCombinedImageSamplerBinding(set, 1, skyDepth, linear);
+    device->UpdateBufferBinding(set, 2, paramsBuf, 0, sizeof(params));
+    device->UpdateBufferBinding(set, 4, shadowBuf, 0, sizeof(shadow));
+    device->UpdateCombinedImageSamplerBinding(set, 5, litPoint, compare);
+    device->UpdateCombinedImageSamplerBinding(set, 13, neutral, linear);
+    device->UpdateCombinedImageSamplerBinding(set, 21, cloudMap, linear);
+
+    BufferDesc rbDesc{};
+    rbDesc.size = kRT * kRT * 8;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    BufferHandle readback = device->CreateBuffer(rbDesc);
+    buffers.push_back(readback);
+
+    auto runAndRead = [&](BufferHandle pBuf) -> std::pair<float, float> {
+        device->UpdateBufferBinding(set, 2, pBuf, 0, sizeof(params));
+        auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->CopyBufferToTextureSubresource(depthUp, skyDepth, 0, 0, kRT, kRT, 0, kRT * sizeof(float));
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(skyDepth, ResourceState::CopyDest, ResourceState::ShaderResource));
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(godRaysOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+        cl->SetPipeline(pipe);
+        cl->BindDescriptorSet(0, set, pipe);
+        cl->Dispatch((kRT + 7) / 8, (kRT + 7) / 8, 1);
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(godRaysOut, ResourceState::UnorderedAccess, ResourceState::CopySource));
+        cl->CopyTextureSubresourceToBuffer(godRaysOut, 0, 0, readback, kRT, kRT, 0, 0, 0, kRT * 8);
+        Submit(cl.get());
+
+        const auto* mapped = static_cast<const uint16_t*>(device->MapBuffer(readback));
+        EXPECT_NE(mapped, nullptr);
+        const size_t midY = kRT / 2;
+        const float left = DecodeHalf(mapped[4 * (midY * kRT + 2)]);
+        const float right = DecodeHalf(mapped[4 * (midY * kRT + (kRT - 3))]);
+        device->UnmapBuffer(readback);
+        return {left, right};
+    };
+
+    const auto [shadowedRay, sunlitRay] = runAndRead(paramsBuf);
+    EXPECT_GT(sunlitRay, 0.05f);
+    EXPECT_LT(shadowedRay, sunlitRay * 0.15f);
+
+    // Distant sky pixels (camera elevated above near fog floor, looking through cloud span)
+    // must remain physically bounded rather than saturating to uniform haze.
+    params[8] = params[27] = {0, 65.0f, 0, 1};
+    params[10] = {1.0f, 1.0f, 1.0f, 0.0f};
+    params[12] = {1.0f, 1.0f, 1.0f, 0.04f};
+    params[14] = {0.0f, 28.0f, 0.0f, 1.0f};
+    params[19] = {50.0f, 1.0f, 0.72f, 0.0f};
+    shadow[37] = {0, 0, 1.0f / (2.0f * 4000.0f), 1.0f};
+    std::memcpy(&shadow[38], sourceWords, sizeof(sourceWords));
+    // Floor at 900m rel Y so distant shaft march runs across sky.
+    uint32_t skyFloorWords[4] = {0u, std::bit_cast<uint32_t>(900.0f), 1u, 0u};
+    std::memcpy(&shadow[38], skyFloorWords, sizeof(skyFloorWords));
+    BufferHandle skyShadowBuf = Buffer(shadow.data(), sizeof(shadow));
+    device->UpdateBufferBinding(set, 4, skyShadowBuf, 0, sizeof(shadow));
+    const auto [skyShadowed, skySunlit] = runAndRead(Buffer(params.data(), sizeof(params)));
+    EXPECT_LT(skySunlit, 2.0f);
+    EXPECT_LE(skyShadowed, skySunlit + 0.01f);
 }

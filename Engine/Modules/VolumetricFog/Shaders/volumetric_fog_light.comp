@@ -17,9 +17,21 @@ layout(set = 0, binding = 4, std140) uniform ShadowData
     vec4 ge_shadowPcss;
     vec4 ge_shadowPcssCascades[4];
     vec4 ge_shadowPcssPyramid[4];
+    vec4 ge_shadowFilterParams;
+    vec4 ge_terrainShadowGrid0;
+    vec4 ge_terrainShadowGrid1;
+    vec4 ge_terrainShadowGrid2;
+    vec4 ge_terrainShadowGrid3;
+    uvec4 ge_terrainShadowSource;
+    vec4 ge_shadowReferenceDepth;
+    uvec4 ge_terrainShadowField;
+    vec4 ge_terrainShadowHeightSpan;
+    vec4 ge_cloudShadowRect;      // xy = center XZ rel, z = 1 / (2 * extent), w = strength
+    uvec4 ge_cloudShadowSource;   // x = bindless index, y = floatBitsToUint(cloudFloorRel), z = active
 };
 
 layout(set = 0, binding = 5) uniform sampler2DArrayShadow ge_shadowMapArray;
+layout(set = 0, binding = 21) uniform sampler2D uCloudShadowMap;
 
 // Engine-shared diffuse irradiance cube (sky + reflection probes), the same
 // resource the forward pass binds as ge_irradianceCube. Sampled per froxel for
@@ -325,6 +337,29 @@ float FogSampleShadow(vec3 positionRel, vec3 lightDir)
     return visibility;
 }
 
+bool FogHasCloudShadow(vec3 sunDir)
+{
+    return ge_cloudShadowSource.z != 0u && ge_cloudShadowRect.w > 0.0 && sunDir.y > 0.01;
+}
+
+float FogSampleCloudShadow(vec3 positionRel, vec3 sunDir)
+{
+    if (!FogHasCloudShadow(sunDir))
+        return 1.0;
+    float floorRel = uintBitsToFloat(ge_cloudShadowSource.y);
+    if (positionRel.y >= floorRel)
+        return 1.0;
+    float t = (floorRel - positionRel.y) / max(sunDir.y, 0.05);
+    vec2 hitXZ = positionRel.xz + sunDir.xz * t;
+    vec2 uv = (hitXZ - ge_cloudShadowRect.xy) * ge_cloudShadowRect.z + 0.5;
+    vec2 edge = smoothstep(vec2(0.0), vec2(0.08), uv) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), uv));
+    float edgeMask = edge.x * edge.y;
+    if (edgeMask <= 0.0)
+        return 1.0;
+    float cloudT = textureLod(uCloudShadowMap, uv, 0.0).r;
+    return mix(1.0, clamp(cloudT, 0.0, 1.0), ge_cloudShadowRect.w * edgeMask);
+}
+
 void main()
 {
     ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
@@ -363,9 +398,23 @@ void main()
     {
         float shadowVisibility = 0.0;
         for (int sampleIndex = 0; sampleIndex < kFogShadowSamples; ++sampleIndex)
-            shadowVisibility += FogSampleShadow(shadowStart + shadowStep * float(sampleIndex), sunDir);
+        {
+            vec3 samplePos = shadowStart + shadowStep * float(sampleIndex);
+            shadowVisibility += FogSampleShadow(samplePos, sunDir) * FogSampleCloudShadow(samplePos, sunDir);
+        }
         shadowVisibility /= float(kFogShadowSamples);
-        direct = fog.uSunColor.rgb * phase * shadowVisibility;
+        float rayShare = clamp(fog.uSunDirection.w, 0.0, 1.0);
+        bool hasCsm = ge_shadowParams.z > 0.5 && ge_shadowParams.w > 0.01;
+        bool hasClouds = FogHasCloudShadow(sunDir);
+        float froxelSunWeight = 1.0;
+        if (rayShare > 0.001 && (hasCsm || hasClouds))
+        {
+            float linearDepth = abs((fog.uView * vec4(positionRel, 1.0)).z);
+            float csmFade = hasCsm ? (1.0 - smoothstep(ge_shadowParams.w * 0.82, ge_shadowParams.w, linearDepth)) : 0.0;
+            float rayCoverage = hasClouds ? 1.0 : csmFade;
+            froxelSunWeight = 1.0 - rayShare * rayCoverage;
+        }
+        direct = fog.uSunColor.rgb * phase * shadowVisibility * froxelSunWeight;
     }
     direct += FogEvaluateLocalLights(positionRel, viewRay, gid, froxelFootprint, shadowStart, shadowStep);
 

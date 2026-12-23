@@ -1815,6 +1815,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(volumetric_fog_filter volumetric_fog_filter.comp)
     _ge_add_shaderpkg_compute(volumetric_fog_integrate volumetric_fog_integrate.comp)
     _ge_add_shaderpkg_compute(volumetric_fog_temporal volumetric_fog_temporal.comp)
+    _ge_add_shaderpkg_compute(volumetric_fog_god_rays volumetric_fog_god_rays.comp)
     _ge_add_shaderpkg_graphics(volumetric_fog_composite fullscreen_noinput.vert volumetric_fog_composite.frag)
     _ge_add_shaderpkg_compute(volumetric_clouds_field_bake volumetric_clouds_field_bake.comp)
     _ge_add_shaderpkg_compute(volumetric_clouds_light_bake volumetric_clouds_light_bake.comp)

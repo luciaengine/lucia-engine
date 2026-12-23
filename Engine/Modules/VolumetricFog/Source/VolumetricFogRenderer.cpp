@@ -45,6 +45,7 @@ namespace
 {
 constexpr uint32_t kComputeGroup = 8;
 constexpr uint32_t kFogLightListCapacity = 64; // Matches volumetric_fog_cull.comp.
+constexpr float kRayMarchedSunShaftShare = 0.84f;
 
 // A froxel's emission equals the view's unless a local volume changes it, so the
 // per-froxel grid is only worth allocating when one does. An override volume
@@ -457,6 +458,7 @@ bool VolumetricFogRenderer::Initialize(IDevice* device)
         {18, DescriptorType::CombinedImageSampler, 1, kComputeStage},
         {19, DescriptorType::StorageBuffer, 1, kComputeStage},
         {20, DescriptorType::CombinedImageSampler, 1, kComputeStage},
+        {21, DescriptorType::CombinedImageSampler, 1, kComputeStage},
     };
 
     m_CompositeLayout.debugName = "VolumetricFog.Composite.Set0";
@@ -469,6 +471,7 @@ bool VolumetricFogRenderer::Initialize(IDevice* device)
         {3, DescriptorType::CombinedImageSampler, 1, kFragmentStage},
         // The view's ExposureHistory: the in-scatter is stored at the pre-exposure P.
         {4, DescriptorType::StorageBuffer, 1, kFragmentStage},
+        {5, DescriptorType::CombinedImageSampler, 1, kFragmentStage},
     };
     m_Initialized = CreateJitterAtlasTexture() && CreateDensityNoiseAtlasTexture() && CreatePipelines();
     return m_Initialized;
@@ -492,6 +495,7 @@ void VolumetricFogRenderer::OnDeviceRebuilt(IDevice* device)
     m_FilterPipelineId = {};
     m_IntegratePipelineId = {};
     m_TemporalPipelineId = {};
+    m_GodRaysPipelineId = {};
     m_CompositePipelineId = {};
     m_Initialized = false;
     m_InitAttempted = false;
@@ -744,7 +748,8 @@ bool VolumetricFogRenderer::CreatePipelines()
         return true;
     };
 
-    ShaderMeta cullMeta{}, mediaMeta{}, lightMeta{}, filterMeta{}, integrateMeta{}, temporalMeta{}, compositeMeta{};
+    ShaderMeta cullMeta{}, mediaMeta{}, lightMeta{}, filterMeta{}, integrateMeta{}, temporalMeta{}, godRaysMeta{},
+        compositeMeta{};
     // The brick light lists are an optimisation over scanning every light, and
     // a zero cluster header selects that scan. Keep the cull package out of the
     // required set so a platform that cannot cook it still renders fog.
@@ -755,6 +760,7 @@ bool VolumetricFogRenderer::CreatePipelines()
         loadCompute("Shaders/volumetric_fog_filter.shaderpkg", m_FilterPipeline, filterMeta) &&
         loadCompute("Shaders/volumetric_fog_integrate.shaderpkg", m_IntegratePipeline, integrateMeta) &&
         loadCompute("Shaders/volumetric_fog_temporal.shaderpkg", m_TemporalPipeline, temporalMeta) &&
+        loadCompute("Shaders/volumetric_fog_god_rays.shaderpkg", m_GodRaysPipeline, godRaysMeta) &&
         loadGraphics("Shaders/volumetric_fog_composite.shaderpkg", m_CompositePipeline, true,
                      compositeMeta);
 
@@ -820,6 +826,7 @@ bool VolumetricFogRenderer::CreatePipelines()
         m_FilterLayout = shaped(filterMeta);
         m_IntegrateLayout = shaped(integrateMeta);
         m_TemporalLayout = shaped(temporalMeta);
+        m_GodRaysLayout = shaped(godRaysMeta);
 
         m_MediaPipeline.descriptorSetLayouts.push_back(m_MediaLayout);
         m_MediaPipeline.debugName = "VolumetricFog.Media";
@@ -831,6 +838,8 @@ bool VolumetricFogRenderer::CreatePipelines()
         m_IntegratePipeline.debugName = "VolumetricFog.Integrate";
         m_TemporalPipeline.descriptorSetLayouts.push_back(m_TemporalLayout);
         m_TemporalPipeline.debugName = "VolumetricFog.Temporal";
+        m_GodRaysPipeline.descriptorSetLayouts.push_back(m_GodRaysLayout);
+        m_GodRaysPipeline.debugName = "VolumetricFog.GodRays";
         // The composite reads the froxel volume as a 3D texture; its layout
         // needs the same shape treatment as the compute passes.
         ApplyMetaImageShapeToLayout(compositeMeta, m_CompositeLayout);
@@ -858,6 +867,7 @@ void VolumetricFogRenderer::RequestPipelinesAhead(
         {m_MediaPipeline, m_MediaPipelineId},
         {m_LightingPipeline, m_LightingPipelineId},
         {m_IntegratePipeline, m_IntegratePipelineId},
+        {m_GodRaysPipeline, m_GodRaysPipelineId},
     };
     for (const auto& [desc, id] : coreCompute)
         if (const ComputePipelineId pipe = EnsureComputePipeline(device, desc, id); pipe.IsValid())
@@ -1267,6 +1277,15 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
     // cascade producer declared into this frame). NEVER import the feature's
     // shadow map texture as external, never pool-import the array name.
     const RenderGraph::RGTexture shadowArr = services.GetShadowMapArrayRG(d.Frame, viewId);
+    const RenderGraph::RGTexture cloudShadowTex = services.GetCloudShadowMapRG(d.Frame, viewId);
+    const TextureHandle cloudShadowFallback = services.Textures().GetDefaultWhiteTexture();
+
+    const bool hasShadowProducer = shadowArr.IsValid() || cloudShadowTex.IsValid();
+    const bool rayMarchedGodRays =
+        shadowDataB.IsValid() && hasShadowProducer &&
+        state.settings.isGlobal && state.settings.density > 0.0f &&
+        sun.Intensity > 0.0f && !IsOrthographicProjectionLH_ZO(camera->proj);
+    paramsUp.Ptr->sunDirection[3] = rayMarchedGodRays ? kRayMarchedSunShaftShare : 0.0f;
 
     // Engine-shared diffuse irradiance cube for IBL in-scatter. Import-by-handle
     // dedups onto the same RG resource the IBL bake wrote, so the Lighting pass's
@@ -1424,6 +1443,8 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             // visible to compute.
             if (shadowArr.IsValid())
                 p.Read(shadowArr, RenderGraph::RGTextureRead::SampledCompute);
+            if (cloudShadowTex.IsValid())
+                p.Read(cloudShadowTex, RenderGraph::RGTextureRead::SampledCompute);
             if (localShadows.SpotMap.IsValid())
                 p.Read(localShadows.SpotMap, RenderGraph::RGTextureRead::SampledCompute);
             if (localShadows.PointMap.IsValid())
@@ -1432,10 +1453,11 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             if (iblIrradianceTex.IsValid())
                 p.Read(iblIrradianceTex, RenderGraph::RGTextureRead::SampledCompute);
         },
-        [this, lightingTex, mediaTex, emissionTex, shadowArr, shadowSampler, shadowFallback, iblIrradianceTex,
-         iblCubeSampler, missingIrradianceCube, uboBuf, uboOffset, volumeBuf, volumeOffset, shadowDataB, fogLightIndices,
-         fogLightClusters, lightB, localShadows, spotShadowSampler,
-         pointShadowSampler, spotShadowFallback, pointShadowFallback, gw, gh, gs](RenderGraph::RGContext& ctx)
+        [this, lightingTex, mediaTex, emissionTex, shadowArr, shadowSampler, shadowFallback, cloudShadowTex,
+         cloudShadowFallback, iblIrradianceTex, iblCubeSampler, missingIrradianceCube, uboBuf, uboOffset,
+         volumeBuf, volumeOffset, shadowDataB, fogLightIndices, fogLightClusters, lightB, localShadows,
+         spotShadowSampler, pointShadowSampler, spotShadowFallback, pointShadowFallback, gw, gh, gs]
+        (RenderGraph::RGContext& ctx)
         {
             auto* dev = ctx.GetDevice();
             auto* cl = ctx.Cmd;
@@ -1471,6 +1493,10 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             if (!shadowTex.IsValid())
                 shadowTex = shadowFallback;
             w.CombinedImageSampler(5, shadowTex, shadowSampler);
+            auto cloudTex = cloudShadowTex.IsValid() ? ctx.GetTexture(cloudShadowTex) : TextureHandle{};
+            if (!cloudTex.IsValid())
+                cloudTex = cloudShadowFallback;
+            w.CombinedImageSampler(21, cloudTex, m_LinearClampSampler);
 
             const auto iblTex = iblIrradianceTex.IsValid() ? ctx.GetTexture(iblIrradianceTex) : TextureHandle{};
             if (iblTex.IsValid() && iblCubeSampler.IsValid())
@@ -1645,9 +1671,85 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             });
     }
 
+    // ── Half-resolution ray-marched god rays (reconstructed with 5x5 bilateral upsample) ──
+    RenderGraph::RGTexture godRaysTex{};
+    if (rayMarchedGodRays)
+    {
+        const uint32_t rayW = std::max(1u, (renderW + 1u) / 2u);
+        const uint32_t rayH = std::max(1u, (renderH + 1u) / 2u);
+        TextureDesc godRaysDesc{};
+        godRaysDesc.width = rayW;
+        godRaysDesc.height = rayH;
+        godRaysDesc.depth = 1;
+        godRaysDesc.arrayLayers = 1;
+        godRaysDesc.mipLevels = 1;
+        godRaysDesc.sampleCount = 1;
+        godRaysDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        godRaysDesc.usage =
+            static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::UnorderedAccess);
+        godRaysDesc.debugName = "VolumetricFog.GodRays";
+        godRaysTex = d.Frame.CreateTexture((base + ".GodRays").c_str(), godRaysDesc);
+
+        d.Frame.AddPass(
+            (passBase + ".GodRays").c_str(), Rendering::PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
+                if (shadowArr.IsValid())
+                    p.Read(shadowArr, RenderGraph::RGTextureRead::SampledCompute);
+                if (cloudShadowTex.IsValid())
+                    p.Read(cloudShadowTex, RenderGraph::RGTextureRead::SampledCompute);
+                p.Write(godRaysTex, RenderGraph::RGTextureWrite::Storage);
+            },
+            [this, godRaysTex, depth, shadowDataB, shadowArr, shadowSampler, shadowFallback,
+             cloudShadowTex, cloudShadowFallback, uboBuf, uboOffset, rayW, rayH]
+            (RenderGraph::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl)
+                    return;
+                const auto godRaysPhysical = ctx.GetTexture(godRaysTex);
+                const auto depthPhysical = ctx.GetTexture(depth);
+                if (!godRaysPhysical.IsValid() || !depthPhysical.IsValid())
+                    return;
+                const auto pipe = ctx.GetOrCreatePipelineVariant(
+                    EnsureComputePipeline(*dev, m_GodRaysPipeline, m_GodRaysPipelineId));
+                if (!pipe.IsValid())
+                    return;
+                DescriptorSetDesc dsDesc{};
+                dsDesc.layout = m_GodRaysLayout;
+                dsDesc.debugName = "VolumetricFog.GodRays.DS";
+                dsDesc.transient = true;
+                auto ds = dev->CreateDescriptorSet(dsDesc);
+                LayoutGatedWriter w(*dev, ds, m_GodRaysLayout);
+                w.StorageImage(0, godRaysPhysical);
+                w.CombinedImageSampler(1, depthPhysical, m_LinearClampSampler);
+                w.UniformBuffer(2, uboBuf, uboOffset, sizeof(FogGpuParams));
+                if (shadowDataB.IsValid())
+                    w.UniformBuffer(4, shadowDataB.Buffer, static_cast<size_t>(shadowDataB.Offset),
+                                    sizeof(ShadowDataGPU));
+                else
+                    w.UniformBuffer(4, GetZeroUniformBuffer(dev), 0, sizeof(ShadowDataGPU));
+                auto shadowTex = shadowArr.IsValid() ? ctx.GetTexture(shadowArr) : TextureHandle{};
+                if (!shadowTex.IsValid())
+                    shadowTex = shadowFallback;
+                w.CombinedImageSampler(5, shadowTex, shadowSampler);
+                w.CombinedImageSampler(13, m_DensityNoiseTexture, m_DensityNoiseSampler);
+                auto cloudTex = cloudShadowTex.IsValid() ? ctx.GetTexture(cloudShadowTex) : TextureHandle{};
+                if (!cloudTex.IsValid())
+                    cloudTex = cloudShadowFallback;
+                w.CombinedImageSampler(21, cloudTex, m_LinearClampSampler);
+                cl->SetPipeline(pipe);
+                cl->BindDescriptorSet(0, ds, pipe);
+                cl->Dispatch(DivCeil(rayW, kComputeGroup), DivCeil(rayH, kComputeGroup), 1);
+            });
+    }
+
     // ── Composite into the scene color. AttachColor(Load) — the Load-derived
     // read IS the RAW edge from the world's write (the WorldColorReady fence
     // dies). ──
+    const TextureHandle godRaysFallback = services.Textures().GetDefaultBlackTexture();
     d.Frame.AddPass(
         (passBase + ".Composite").c_str(), Rendering::PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& p)
@@ -1655,6 +1757,8 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             p.Read(finalFogTex, RenderGraph::RGTextureRead::Sampled);
             p.Read(depth, RenderGraph::RGTextureRead::Sampled);
             p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
+            if (godRaysTex.IsValid())
+                p.Read(godRaysTex, RenderGraph::RGTextureRead::Sampled);
             if (iblIrradianceTex.IsValid())
                 p.Read(iblIrradianceTex, RenderGraph::RGTextureRead::Sampled);
             RenderGraph::RGAttachmentOps ops{};
@@ -1662,8 +1766,8 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             ops.Store = RenderGraph::RGStoreOp::Store;
             p.AttachColor(0, sceneColor, ops);
         },
-        [this, finalFogTex, depth, iblIrradianceTex, iblCubeSampler, missingIrradianceCube, uboBuf, uboOffset, renderW,
-         renderH, exposure](RenderGraph::RGContext& ctx)
+        [this, finalFogTex, depth, godRaysTex, godRaysFallback, iblIrradianceTex, iblCubeSampler,
+         missingIrradianceCube, uboBuf, uboOffset, renderW, renderH, exposure](RenderGraph::RGContext& ctx)
         {
             auto* dev = ctx.GetDevice();
             auto* cl = ctx.Cmd;
@@ -1686,6 +1790,10 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
             w.CombinedImageSampler(1, depthPhysical, m_LinearClampSampler);
             w.UniformBuffer(2, uboBuf, uboOffset, sizeof(FogGpuParams));
             w.StorageBuffer(4, exposure.Buffer, exposure.Offset, exposure.Size);
+            auto godRaysPhysical = godRaysTex.IsValid() ? ctx.GetTexture(godRaysTex) : TextureHandle{};
+            if (!godRaysPhysical.IsValid())
+                godRaysPhysical = godRaysFallback;
+            w.CombinedImageSampler(5, godRaysPhysical, m_LinearClampSampler);
             const auto iblTex = iblIrradianceTex.IsValid() ? ctx.GetTexture(iblIrradianceTex) : TextureHandle{};
             if (iblTex.IsValid() && iblCubeSampler.IsValid())
                 w.CombinedImageSampler(3, iblTex, iblCubeSampler);

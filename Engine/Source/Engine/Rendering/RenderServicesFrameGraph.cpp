@@ -118,6 +118,13 @@ Rendering::RenderGraph::RGTexture RenderServices::GetShadowMapArrayRG(Rendering:
     return vfr ? vfr->ShadowMapArray : Rendering::RenderGraph::RGTexture{};
 }
 
+Rendering::RenderGraph::RGTexture RenderServices::GetCloudShadowMapRG(
+    const Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
+{
+    const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId);
+    return vfr ? vfr->CloudShadowMap : Rendering::RenderGraph::RGTexture{};
+}
+
 RenderServices::LocalShadowInputsRG RenderServices::GetLocalShadowInputsRG(
     Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
 {

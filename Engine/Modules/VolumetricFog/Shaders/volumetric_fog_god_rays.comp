@@ -1,0 +1,56 @@
+#version 450
+
+#include "Includes/compat_profile.glsl"
+
+#define GE_VOLUMETRIC_FOG_BIND_DENSITY_NOISE 1
+#include "volumetric_fog_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(rgba16f, set = 0, binding = 0) uniform writeonly image2D uOutGodRays;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+
+layout(set = 0, binding = 4, std140) uniform ShadowData
+{
+    mat4 ge_shadowVP[4];
+    vec4 ge_shadowSplits;
+    vec4 ge_shadowParams;
+    vec4 ge_shadowDebug;
+    vec4 ge_shadowPcss;
+    vec4 ge_shadowPcssCascades[4];
+    vec4 ge_shadowPcssPyramid[4];
+    vec4 ge_shadowFilterParams;
+    vec4 ge_terrainShadowGrid0;
+    vec4 ge_terrainShadowGrid1;
+    vec4 ge_terrainShadowGrid2;
+    vec4 ge_terrainShadowGrid3;
+    uvec4 ge_terrainShadowSource;
+    vec4 ge_shadowReferenceDepth;
+    uvec4 ge_terrainShadowField;
+    vec4 ge_terrainShadowHeightSpan;
+    vec4 ge_cloudShadowRect;      // xy = center XZ rel, z = 1 / (2 * extent), w = strength
+    uvec4 ge_cloudShadowSource;   // x = bindless index, y = floatBitsToUint(cloudFloorRel), z = active
+};
+
+layout(set = 0, binding = 5) uniform sampler2DArrayShadow ge_shadowMapArray;
+layout(set = 0, binding = 21) uniform sampler2D uCloudShadowMap;
+
+#include "Includes/volumetric_god_rays.glsl"
+
+void main()
+{
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = imageSize(uOutGodRays);
+    if (gid.x >= outSize.x || gid.y >= outSize.y)
+        return;
+
+    vec2 uv = (vec2(gid) + vec2(0.5)) / vec2(outSize);
+    ivec2 depthSize = textureSize(uDepth, 0);
+    ivec2 depthPx = ivec2(clamp(uv * vec2(depthSize), vec2(0.0), vec2(depthSize - ivec2(1))));
+    float rawDepth = texelFetch(uDepth, depthPx, 0).r;
+    vec3 positionRel = FogRelativePositionFromDepth(uv, rawDepth);
+    float distanceToCamera = max(FogViewDistanceFromRelativePosition(uv, positionRel) + fog.uFogExtraParams.x, 0.0);
+
+    vec3 rays = FogComputeGodRays(uv, distanceToCamera, rawDepth, vec2(gid));
+    float depthKey = (rawDepth <= 1.0e-6) ? 60000.0 : min(distanceToCamera, 59000.0);
+    imageStore(uOutGodRays, gid, vec4(rays, depthKey));
+}

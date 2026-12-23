@@ -124,6 +124,7 @@ class VolumetricFogRenderer final : public IRenderFeature
     ::GameEngine::Rendering::PipelineDesc m_FilterPipeline{};
     ::GameEngine::Rendering::PipelineDesc m_IntegratePipeline{};
     ::GameEngine::Rendering::PipelineDesc m_TemporalPipeline{};
+    ::GameEngine::Rendering::PipelineDesc m_GodRaysPipeline{};
     ::GameEngine::Rendering::PipelineDesc m_CompositePipeline{};
     ::GameEngine::Rendering::ComputePipelineId m_CullPipelineId{};
     ::GameEngine::Rendering::ComputePipelineId m_MediaPipelineId{};
@@ -131,6 +132,7 @@ class VolumetricFogRenderer final : public IRenderFeature
     ::GameEngine::Rendering::ComputePipelineId m_FilterPipelineId{};
     ::GameEngine::Rendering::ComputePipelineId m_IntegratePipelineId{};
     ::GameEngine::Rendering::ComputePipelineId m_TemporalPipelineId{};
+    ::GameEngine::Rendering::ComputePipelineId m_GodRaysPipelineId{};
     ::GameEngine::Rendering::GraphicsPipelineId m_CompositePipelineId{};
 
     ::GameEngine::Rendering::DescriptorSetLayoutDesc m_ComputeLayout{};
@@ -145,6 +147,7 @@ class VolumetricFogRenderer final : public IRenderFeature
     ::GameEngine::Rendering::DescriptorSetLayoutDesc m_FilterLayout{};
     ::GameEngine::Rendering::DescriptorSetLayoutDesc m_IntegrateLayout{};
     ::GameEngine::Rendering::DescriptorSetLayoutDesc m_TemporalLayout{};
+    ::GameEngine::Rendering::DescriptorSetLayoutDesc m_GodRaysLayout{};
     ::GameEngine::Rendering::DescriptorSetLayoutDesc m_CompositeLayout{};
     ::GameEngine::Rendering::SamplerHandle m_LinearClampSampler{};
     ::GameEngine::Rendering::SamplerHandle m_JitterAtlasSampler{};
