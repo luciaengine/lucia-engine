@@ -20,7 +20,7 @@ struct GameLogicExecutionTrace
 class GameLogicGraphExecutor
 {
 public:
-    static constexpr int kMaxFlowSteps = 1024;
+    static constexpr int kMaxFlowSteps = 2048;
 
     bool Execute(const Graph::Model& model,
                  GameLogicRuntimeContext& ctx,

@@ -104,12 +104,14 @@ constexpr const char* kNodeGraphPanelScrollbarsPreference = "nodeGraph.panelScro
 constexpr const char* kNodeGraphVariablesScrollbarsPreference = "nodeGraph.variablesScrollbars";
 
 constexpr const char* kCategoryState = "State";
-constexpr size_t kMaxNestDepth = 3;
+constexpr size_t kMaxNestDepth = 8;
 
 bool HostTypeMatchesNestKind(std::string_view typeId, GraphNestKind kind)
 {
     switch (kind)
     {
+    case GraphNestKind::Group:
+        return typeId == "Group";
     case GraphNestKind::StateMachine:
         return typeId == "StateMachine";
     case GraphNestKind::PoseGraph:
@@ -4307,11 +4309,11 @@ void GraphPanel::UpdateTitleLabel()
             std::string segment = NestKindTitle(frame.Kind);
             if (const Graph::Node* host = parent->FindNode(frame.HostNodeId))
             {
-                if (frame.Kind == GraphNestKind::PoseGraph)
+                if (frame.Kind == GraphNestKind::PoseGraph || frame.Kind == GraphNestKind::Group)
                 {
-                    const std::string stateTitle = host->Parameters.GetString("title");
-                    if (!stateTitle.empty())
-                        segment = stateTitle;
+                    const std::string hostTitle = host->Parameters.GetString("title");
+                    if (!hostTitle.empty())
+                        segment = hostTitle;
                 }
             }
             title += segment;
@@ -4471,7 +4473,7 @@ void GraphPanel::EnterNest(const std::string& nodeId)
         return;
     const GraphNestKind current = CurrentNestKind();
     const GraphNestKind next = NestKindForDoubleClick(current, host->TypeId);
-    if (next == current)
+    if (next == GraphNestKind::Root || (next == current && next != GraphNestKind::Group))
         return;
 
     if (m_Canvas && !NestKindHidesCanvas(current))
@@ -4486,6 +4488,16 @@ void GraphPanel::EnterNest(const std::string& nodeId)
         {
             frame.Model = {};
             frame.Model.KindId = m_PanelKindId;
+            if (next == GraphNestKind::Group)
+            {
+                Graph::Node entryNode;
+                entryNode.Id = "entry_1";
+                entryNode.TypeId = "Entry";
+                entryNode.PositionX = 80.f;
+                entryNode.PositionY = 120.f;
+                entryNode.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+                frame.Model.Nodes.push_back(std::move(entryNode));
+            }
         }
         GraphNodeRegistry::Get().HydrateGraphModelPorts(frame.Model);
     }
@@ -5266,17 +5278,33 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
                 continue;
             const std::vector<NodeTypeMeta> types =
                 GraphNodeRegistry::Get().GetTypesInCategory(m_Model.KindId, category);
+            bool addedInCategory = false;
+            std::string firstItemIcon;
             for (const NodeTypeMeta& meta : types)
             {
-                if (meta.TypeId == "Group" || meta.TypeId == "Comment" || meta.TypeId == "EngineInput")
+                if (meta.TypeId == "Comment" || meta.TypeId == "EngineInput")
+                    continue;
+                if (meta.TypeId == "Group" && m_Model.KindId != Graph::kKindIdGameLogic)
                     continue;
                 const uint32_t commandId =
                     kCmdAddNodeBase + static_cast<uint32_t>(m_CanvasContextMenuItems.size());
                 m_CanvasContextMenuItems.push_back({commandId, meta.TypeId});
+                const std::string iconPath = MenuIconPathForStem(meta.IconStem);
+                if (firstItemIcon.empty() && !iconPath.empty())
+                    firstItemIcon = iconPath;
                 const std::string path =
                     category.empty() ? meta.DisplayName : (category + "/" + meta.DisplayName);
-                builder.AddItem(path, commandId, MenuItemFlag_None, 0,
-                                MenuIconPathForStem(meta.IconStem));
+                builder.AddItem(path, commandId, MenuItemFlag_None, 0, iconPath);
+                addedInCategory = true;
+            }
+            if (addedInCategory && !category.empty())
+            {
+                std::string catIcon = MenuIconPathForStem(
+                    GraphNodeRegistry::Get().CategoryIconStem(m_Model.KindId, category));
+                if (catIcon.empty())
+                    catIcon = firstItemIcon;
+                if (!catIcon.empty())
+                    builder.AddItem(category, 0, MenuItemFlag_None, 0, catIcon);
             }
         }
     }

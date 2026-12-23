@@ -422,7 +422,9 @@ private:
                               float canvasX, float canvasY,
                               int trackIdx, int trackCount, float trackOffsetPx,
                               float srcPortBias, float tgtPortBias,
-                              std::vector<Mathematics::Vector2>& outPoints) const;
+                              std::vector<Mathematics::Vector2>& outPoints,
+                              bool allowAStar = true,
+                              const std::vector<Mathematics::Rect>* precomputedBodies = nullptr) const;
 
     std::string NewNodeId() const;
     std::string NewLinkId() const;
@@ -489,6 +491,7 @@ private:
     std::string m_HighlightSourcePortId;
     mutable uint64_t m_RouteCacheKey = 0;
     mutable std::vector<GraphRouting::Route> m_RouteCache;
+    mutable std::vector<GraphRouting::Route> m_LastSettledGraphRoutes;
     bool m_UseStraightLines = false; /* when true, draw connections as straight lines instead of bezier */
     bool m_ShowGrid = false;         /* when true, draw grid and snap nodes/lines to grid */
     std::string m_NodeSearchFilter;  /* when non-empty, nodes matching this (typeId/displayName) get highlight border */

@@ -104,6 +104,7 @@ const std::vector<GameLogicActionSpec>& BuildCatalog()
         {"Delay", "Delay", "Flow", FlowPortsWith({In("seconds", "float", "Seconds")}), {Param("seconds", "1")}},
         {"SendEvent", "Send Event", "Flow", FlowPortsWith({In("eventName", "string", "Event")}), {Param("eventName", "Event")}},
         {"Finish", "Finish", "Flow", {In("in", "flow", "In")}, {}},
+        {"Group", "Group", "Flow", FlowPorts(), {Param("title", "Group")}},
 
         {"State", "State", "State Machine", FlowPorts(),
          {Param("playSound", ""), Param("playRandomSounds", "")}},

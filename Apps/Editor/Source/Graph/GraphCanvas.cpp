@@ -47,6 +47,8 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -2619,7 +2621,9 @@ void GraphCanvas::ComputeStraightRoute(const Graph::Node& srcNode, const Graph::
                                              float canvasX, float canvasY,
                                              int trackIdx, int trackCount, float trackOffsetPx,
                                              float srcPortBias, float tgtPortBias,
-                                             std::vector<Mathematics::Vector2>& outPoints) const
+                                             std::vector<Mathematics::Vector2>& outPoints,
+                                             bool allowAStar,
+                                             const std::vector<Mathematics::Rect>* precomputedBodies) const
 {
     outPoints.clear();
 
@@ -2680,10 +2684,35 @@ void GraphCanvas::ComputeStraightRoute(const Graph::Node& srcNode, const Graph::
 
     std::vector<ScreenRect> obstacles;
     std::vector<GraphRouting::Obstacle> solidBodies;
-    if (m_Model)
+    if (precomputedBodies && m_Model && precomputedBodies->size() == m_Model->Nodes.size())
+    {
+        obstacles.reserve(precomputedBodies->size());
+        if (allowAStar)
+            solidBodies.reserve(precomputedBodies->size());
+        for (size_t ni = 0; ni < precomputedBodies->size(); ++ni)
+        {
+            const Graph::Node& node = m_Model->Nodes[ni];
+            const Mathematics::Rect& rect = (*precomputedBodies)[ni];
+            const bool own = node.Id == srcNode.Id || node.Id == tgtNode.Id;
+            if (own)
+            {
+                if (allowAStar)
+                    solidBodies.push_back({rect, kOwnBodyGapGraph, true});
+                continue;
+            }
+            if (allowAStar)
+                solidBodies.push_back(
+                    {{rect.X - kPortFootprintGraph, rect.Y, rect.Width + 2.f * kPortFootprintGraph,
+                      rect.Height},
+                     -1.f, false});
+            obstacles.push_back({rect.X, rect.Y, rect.X + rect.Width, rect.Y + rect.Height});
+        }
+    }
+    else if (m_Model)
     {
         obstacles.reserve(m_Model->Nodes.size());
-        solidBodies.reserve(m_Model->Nodes.size());
+        if (allowAStar)
+            solidBodies.reserve(m_Model->Nodes.size());
         for (const Graph::Node& node : m_Model->Nodes)
         {
             const float left = node.PositionX;
@@ -2695,14 +2724,16 @@ void GraphCanvas::ComputeStraightRoute(const Graph::Node& srcNode, const Graph::
             const bool own = node.Id == srcNode.Id || node.Id == tgtNode.Id;
             if (own)
             {
-                solidBodies.push_back({{left, top, width, height}, kOwnBodyGapGraph, true});
+                if (allowAStar)
+                    solidBodies.push_back({{left, top, width, height}, kOwnBodyGapGraph, true});
                 continue;
             }
             /* Port circles are centred on the node edge and stand out past it,
                so the gap is measured from the ports, not the body. */
-            solidBodies.push_back(
-                {{left - kPortFootprintGraph, top, width + 2.f * kPortFootprintGraph, height},
-                 -1.f, false});
+            if (allowAStar)
+                solidBodies.push_back(
+                    {{left - kPortFootprintGraph, top, width + 2.f * kPortFootprintGraph, height},
+                     -1.f, false});
             obstacles.push_back({left, top, left + width, top + height});
         }
     }
@@ -2798,8 +2829,8 @@ void GraphCanvas::ComputeStraightRoute(const Graph::Node& srcNode, const Graph::
 
     /* The geometry above reads well and costs nothing, but it only steers the
        riser around a body — a run it did not choose can still cross one. Pay
-       for the shortest obstacle-free route only on the wires that do. */
-    if (RouteCrossesObstacle(route, solidBodies, kClearancePx))
+       for the shortest obstacle-free route only on settled wires that do. */
+    if (allowAStar && RouteCrossesObstacle(route, solidBodies, kClearancePx))
     {
         GraphRouting::RouteRequest request;
         request.Start = {sx0, sy0};
@@ -2834,16 +2865,16 @@ struct NodeBody
     Mathematics::Rect Box;
 };
 
-/* Everything a route is a function of: the graph's shape, the view it is drawn
-   through, and the two states that take a wire out of the picture. */
+/* Everything a graph-space route is a function of: the graph's shape, drag
+   fidelity mode, and the two states that take a wire out of the picture.
+   View pan/zoom are excluded so panning and zooming project cached routes
+   without re-running A* routing. */
 uint64_t RouteKey(const Graph::Model& model, const std::vector<NodeBody>& bodies,
                   const std::string& reroutingLinkId,
-                  const std::function<bool(const Graph::Edge&)>& hidden, float canvasX,
-                  float canvasY, float panX, float panY, float zoom)
+                  const std::function<bool(const Graph::Edge&)>& hidden, bool fastDrag)
 {
     uint64_t hash = Hashing::kFnv1a64OffsetBasis;
-    for (const float value : {canvasX, canvasY, panX, panY, zoom})
-        hash = Hashing::HashCombine(hash, std::bit_cast<uint32_t>(value));
+    hash = Hashing::HashCombine(hash, fastDrag ? 1u : 0u);
     hash = Hashing::HashCombine(hash, Hashing::Fnv1a64(reroutingLinkId));
     for (const NodeBody& body : bodies)
     {
@@ -2963,28 +2994,51 @@ void GraphCanvas::BuildStraightRoutes(float canvasX, float canvasY,
         return;
 
     std::vector<NodeBody> nodeBodies;
+    std::vector<Mathematics::Rect> bodyRects;
+    std::unordered_map<std::string_view, const Graph::Node*> nodeById;
     nodeBodies.reserve(m_Model->Nodes.size());
+    bodyRects.reserve(m_Model->Nodes.size());
+    nodeById.reserve(m_Model->Nodes.size());
     for (const Graph::Node& node : m_Model->Nodes)
     {
-        nodeBodies.push_back({&node.Id,
-                              {node.PositionX, node.PositionY, GetNodeWidth(node),
-                               GetNodeRectHeight(node)}});
+        const Mathematics::Rect rect{node.PositionX, node.PositionY, GetNodeWidth(node),
+                                     GetNodeRectHeight(node)};
+        nodeBodies.push_back({&node.Id, rect});
+        bodyRects.push_back(rect);
+        nodeById.emplace(node.Id, &node);
     }
 
-    /* Drawing and hit-testing both want these in one frame, and the second ask
-       is the same answer as the first. */
+    const bool fastDrag = m_DraggingNode && !m_DragNodeStarts.empty();
+    const float originX = canvasX + m_PanX;
+    const float originY = canvasY + m_PanY;
+    auto projectToScreen = [&](const std::vector<GraphRouting::Route>& graphRoutes,
+                               std::vector<GraphRouting::Route>& screenRoutes)
+    {
+        screenRoutes.resize(graphRoutes.size());
+        for (size_t i = 0; i < graphRoutes.size(); ++i)
+        {
+            const auto& srcPts = graphRoutes[i].Points;
+            auto& dstPts = screenRoutes[i].Points;
+            dstPts.resize(srcPts.size());
+            for (size_t j = 0; j < srcPts.size(); ++j)
+                dstPts[j] = {originX + srcPts[j].x * m_Zoom, originY + srcPts[j].y * m_Zoom};
+        }
+    };
+
+    /* Drawing and hit-testing both want these in one frame, and panning/zooming
+       reuse the cached graph-space routes directly with zero A* work. */
     const uint64_t key =
         RouteKey(*m_Model, nodeBodies, m_ReroutingLinkId,
                  [this](const Graph::Edge& link) { return IsLinkHiddenPendingDelete(link); },
-                 canvasX, canvasY, m_PanX, m_PanY, m_Zoom);
+                 fastDrag);
     if (key == m_RouteCacheKey && m_RouteCache.size() == m_Model->Links.size())
     {
-        outRoutes = m_RouteCache;
+        projectToScreen(m_RouteCache, outRoutes);
         return;
     }
 
     const size_t numLinks = m_Model->Links.size();
-    outRoutes.resize(numLinks);
+    std::vector<GraphRouting::Route> graphRoutes(numLinks);
 
     std::vector<float> segSx0(numLinks, 0.f), segSy0(numLinks, 0.f);
     std::vector<float> segSx1(numLinks, 0.f), segSy1(numLinks, 0.f);
@@ -2993,8 +3047,15 @@ void GraphCanvas::BuildStraightRoutes(float canvasX, float canvasY,
 
     auto graphToScreen = [&](float gx, float gy, float& sx, float& sy)
     {
-        sx = canvasX + m_PanX + gx * m_Zoom;
-        sy = canvasY + m_PanY + gy * m_Zoom;
+        sx = originX + gx * m_Zoom;
+        sy = originY + gy * m_Zoom;
+    };
+
+    const bool canReuseSettled = fastDrag && m_LastSettledGraphRoutes.size() == numLinks;
+    auto findNodeFast = [&](const std::string& id) -> const Graph::Node*
+    {
+        const auto it = nodeById.find(id);
+        return it != nodeById.end() ? it->second : nullptr;
     };
 
     for (size_t li = 0; li < numLinks; ++li)
@@ -3003,8 +3064,15 @@ void GraphCanvas::BuildStraightRoutes(float canvasX, float canvasY,
         if (IsLinkHiddenPendingDelete(link) ||
             (!m_ReroutingLinkId.empty() && link.Id == m_ReroutingLinkId))
             continue;
-        const Graph::Node* src = m_Model->FindNode(link.SourceNodeId);
-        const Graph::Node* tgt = m_Model->FindNode(link.TargetNodeId);
+        if (canReuseSettled &&
+            m_DragNodeStarts.find(link.SourceNodeId) == m_DragNodeStarts.end() &&
+            m_DragNodeStarts.find(link.TargetNodeId) == m_DragNodeStarts.end())
+        {
+            graphRoutes[li] = m_LastSettledGraphRoutes[li];
+            continue;
+        }
+        const Graph::Node* src = findNodeFast(link.SourceNodeId);
+        const Graph::Node* tgt = findNodeFast(link.TargetNodeId);
         if (!src || !tgt)
             continue;
         float gx0 = 0.f, gy0 = 0.f, gx1 = 0.f, gy1 = 0.f;
@@ -3014,7 +3082,8 @@ void GraphCanvas::BuildStraightRoutes(float canvasX, float canvasY,
         graphToScreen(gx1, gy1, segSx1[li], segSy1[li]);
     }
 
-    ComputeConnectionTracks(segSx0, segSy0, segSx1, segSy1, canvasX, canvasY, track, nTracks);
+    if (!fastDrag)
+        ComputeConnectionTracks(segSx0, segSy0, segSx1, segSy1, canvasX, canvasY, track, nTracks);
 
     constexpr float trackOffsetPx = kWireSeparationGraph;
     for (size_t li = 0; li < numLinks; ++li)
@@ -3022,8 +3091,8 @@ void GraphCanvas::BuildStraightRoutes(float canvasX, float canvasY,
         if (segSx0[li] == 0.f && segSy0[li] == 0.f && segSx1[li] == 0.f && segSy1[li] == 0.f)
             continue;
         const auto& link = m_Model->Links[li];
-        const Graph::Node* src = m_Model->FindNode(link.SourceNodeId);
-        const Graph::Node* tgt = m_Model->FindNode(link.TargetNodeId);
+        const Graph::Node* src = findNodeFast(link.SourceNodeId);
+        const Graph::Node* tgt = findNodeFast(link.TargetNodeId);
         if (!src || !tgt)
             continue;
         int srcSlot = -1, srcCount = 0, tgtSlot = -1, tgtCount = 0;
@@ -3033,52 +3102,49 @@ void GraphCanvas::BuildStraightRoutes(float canvasX, float canvasY,
                              canvasX, canvasY, track[li], nTracks[li], trackOffsetPx,
                              GraphConnectionRouting::PortLaneBias(srcSlot, srcCount, trackOffsetPx),
                              GraphConnectionRouting::PortLaneBias(tgtSlot, tgtCount, trackOffsetPx),
-                             outRoutes[li].Points);
+                             graphRoutes[li].Points, /*allowAStar=*/!fastDrag, &bodyRects);
     }
 
-    /* A shortest route hugs whatever it went around, so centre the runs that
-       can move for free before separating the ones that share a line. Both in
-       graph units, so neither decision moves with the view. */
-    std::vector<GraphRouting::Obstacle> bodies;
-    bodies.reserve(nodeBodies.size());
-    for (const NodeBody& body : nodeBodies)
+    if (!fastDrag)
     {
-        Mathematics::Rect box = body.Box;
-        box.X -= kPortFootprintGraph;
-        box.Width += 2.f * kPortFootprintGraph;
-        bodies.push_back({box, -1.f, false});
-    }
-    GraphRouting::CentreRunsInFreeSpace(outRoutes, bodies, kWireClearanceGraph);
-    std::vector<GraphRouting::NudgeNote> notes;
-    GraphRouting::NudgeSharedRuns(outRoutes, bodies, kWireClearanceGraph, kWireSeparationGraph,
-                                  WireAuditEnabled() ? &notes : nullptr);
-    if (WireAuditEnabled())
-    {
-        for (const GraphRouting::NudgeNote& note : notes)
+        /* A shortest route hugs whatever it went around, so centre the runs that
+           can move for free before separating the ones that share a line. Both in
+           graph units, so neither decision moves with the view. */
+        std::vector<GraphRouting::Obstacle> bodies;
+        bodies.reserve(nodeBodies.size());
+        for (const NodeBody& body : nodeBodies)
         {
-            if (note.HasRoom && std::abs(note.To - note.From) > 0.5f)
-                continue; // it moved; the audit below reports what is still shared
-            const auto& link = m_Model->Links[note.RouteIndex];
-            Logger::Log::Warning(
-                "graph wire audit: {}.{}->{}.{} seg {} {} stayed at {:.1f} (room {:.1f}..{:.1f}{})",
-                link.SourceNodeId, link.SourcePortId, link.TargetNodeId, link.TargetPortId,
-                note.SegmentIndex, note.Horizontal ? "horizontal" : "vertical", note.From, note.Lo,
-                note.Hi, note.HasRoom ? "" : ", none");
+            Mathematics::Rect box = body.Box;
+            box.X -= kPortFootprintGraph;
+            box.Width += 2.f * kPortFootprintGraph;
+            bodies.push_back({box, -1.f, false});
         }
-    }
+        GraphRouting::CentreRunsInFreeSpace(graphRoutes, bodies, kWireClearanceGraph);
+        std::vector<GraphRouting::NudgeNote> notes;
+        GraphRouting::NudgeSharedRuns(graphRoutes, bodies, kWireClearanceGraph, kWireSeparationGraph,
+                                      WireAuditEnabled() ? &notes : nullptr);
+        if (WireAuditEnabled())
+        {
+            for (const GraphRouting::NudgeNote& note : notes)
+            {
+                if (note.HasRoom && std::abs(note.To - note.From) > 0.5f)
+                    continue; // it moved; the audit below reports what is still shared
+                const auto& link = m_Model->Links[note.RouteIndex];
+                Logger::Log::Warning(
+                    "graph wire audit: {}.{}->{}.{} seg {} {} stayed at {:.1f} (room {:.1f}..{:.1f}{})",
+                    link.SourceNodeId, link.SourcePortId, link.TargetNodeId, link.TargetPortId,
+                    note.SegmentIndex, note.Horizontal ? "horizontal" : "vertical", note.From, note.Lo,
+                    note.Hi, note.HasRoom ? "" : ", none");
+            }
+        }
 
-    AuditRoutes(*m_Model, nodeBodies, outRoutes);
-
-    const float originX = canvasX + m_PanX;
-    const float originY = canvasY + m_PanY;
-    for (GraphRouting::Route& route : outRoutes)
-    {
-        for (Mathematics::Vector2& point : route.Points)
-            point = {originX + point.x * m_Zoom, originY + point.y * m_Zoom};
+        AuditRoutes(*m_Model, nodeBodies, graphRoutes);
+        m_LastSettledGraphRoutes = graphRoutes;
     }
 
     m_RouteCacheKey = key;
-    m_RouteCache = outRoutes;
+    m_RouteCache = std::move(graphRoutes);
+    projectToScreen(m_RouteCache, outRoutes);
 }
 
 std::string GraphCanvas::FindHitLink(float screenX, float screenY, float canvasX, float canvasY) const

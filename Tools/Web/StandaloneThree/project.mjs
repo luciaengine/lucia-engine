@@ -290,16 +290,25 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 const graphPath = extractAssetPath(g.graph, 'GameLogicGraph.graph');
                 const graphFile = await projectFile(assetRoot, graphPath);
                 const model = JSON.parse(await readFile(graphFile, 'utf8'));
-                for (const node of model.nodes ?? []) {
-                    if (node.typeId !== 'PlaySound') continue;
-                    const clip = node.parameters?.clipGuid;
-                    if (typeof clip === 'string' && clip.length > 0) {
-                        const ext = extname(clip).toLowerCase();
-                        if (audioFormats.has(ext)) {
-                            await inlineAudio(assetRoot, clip, audio);
+                const scanAudio = async (graphModel, depth = 0) => {
+                    if (!graphModel || depth > 8) return;
+                    for (const node of graphModel.nodes ?? []) {
+                        if (node.typeId === 'PlaySound') {
+                            const clip = node.parameters?.clipGuid;
+                            if (typeof clip === 'string' && clip.length > 0) {
+                                const ext = extname(clip).toLowerCase();
+                                if (audioFormats.has(ext)) {
+                                    await inlineAudio(assetRoot, clip, audio);
+                                }
+                            }
+                        } else if (node.typeId === 'Group' && typeof node.extensions?.subgraph === 'string') {
+                            try {
+                                await scanAudio(JSON.parse(node.extensions.subgraph), depth + 1);
+                            } catch {}
                         }
                     }
-                }
+                };
+                await scanAudio(model, 0);
                 object.gameLogic = {
                     runOnStart: flag(g.runonstart ?? true),
                     runOnUpdate: flag(g.runonupdate ?? true),

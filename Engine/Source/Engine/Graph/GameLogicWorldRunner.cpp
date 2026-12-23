@@ -474,7 +474,12 @@ public:
 
         if (state.Valid)
         {
-            const bool overHud = (GameUI::FindPointerTargetAt(pointerPos) != nullptr);
+            float uiScale = 1.0f;
+            if (const UIManager* ui = GameUI::GetUIManager())
+                uiScale = std::max(0.01f, ui->GetContentScale());
+            const float ppu = input->GetPlaySurfacePixelsPerUnit();
+            const Mathematics::Vector2 hudPos(pointerPos.x * ppu / uiScale, pointerPos.y * ppu / uiScale);
+            const bool overHud = (GameUI::FindPointerTargetAt(hudPos) != nullptr);
             state.LeftClick = !overHud && leftClick;
             state.RightClick = !overHud && rightClick;
             state.LeftDown = !overHud && leftDown;

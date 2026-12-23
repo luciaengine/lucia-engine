@@ -140,9 +140,26 @@ bool IsValueOnlyNode(std::string_view typeId)
 class FlowCompiler
 {
 public:
-    FlowCompiler(const Graph::Model& model, GameLogicGraphCompileResult& result)
-        : m_Model(model), m_Result(result)
+    FlowCompiler(const Graph::Model& model, GameLogicGraphCompileResult& result, int depth = 0)
+        : m_Model(model), m_Result(result), m_Depth(depth)
     {
+    }
+
+    void EmitBody(std::ostringstream& target)
+    {
+        const Graph::Node* entry = nullptr;
+        for (const Graph::Node& node : m_Model.Nodes)
+        {
+            if (node.TypeId == "Entry")
+            {
+                entry = &node;
+                break;
+            }
+        }
+        if (!entry)
+            return;
+        EmitFromOutput(*entry, "out");
+        target << m_Out.str();
     }
 
     std::string Build(const std::string& functionName)
@@ -442,6 +459,27 @@ private:
         {
             EmitSequenceOutputs(node);
         }
+        else if (node.TypeId == "Group")
+        {
+            if (m_Depth < 8)
+            {
+                if (const auto extIt = node.Extensions.find("subgraph"); extIt != node.Extensions.end())
+                {
+                    if (const std::string* json = extIt->second.TryString(); json && !json->empty())
+                    {
+                        Graph::Model subModel;
+                        if (Graph::FromJson(*json, subModel) && subModel.KindId == Graph::kKindIdGameLogic)
+                        {
+                            EmitLine("{ /* Group: " + Param(node, "title", "Group") + " */");
+                            FlowCompiler subCompiler(subModel, m_Result, m_Depth + 1);
+                            subCompiler.EmitBody(m_Out);
+                            EmitLine("}");
+                        }
+                    }
+                }
+            }
+            EmitFromOutput(node, "out");
+        }
         else if (node.TypeId == "Branch")
         {
             EmitLine("if (" + ValueExpr(node, "condition", "bool", "condition") + ")");
@@ -692,6 +730,7 @@ private:
     GameLogicGraphCompileResult& m_Result;
     std::ostringstream m_Out;
     FlatSet<std::string> m_ActiveNodes;
+    int m_Depth = 0;
 };
 
 } // namespace

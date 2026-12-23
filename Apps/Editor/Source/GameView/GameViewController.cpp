@@ -473,12 +473,9 @@ bool GameViewController::DeclareGameUICompositeRG(Rendering::RenderGraph::RGFram
     m_GameUI->SetWorldSpaceRenderServices(m_RenderServices);
     m_GameUI->SetWorldSpaceCameraId(m_HadCameraThisFrame ? m_CameraId : 0u);
     const auto& outDesc = frame.Graph().ResourceDesc(target.Id);
-    // Input is delivered at the viewport event, independently of this composite.
-    // Remember the layout extent for subsequent normalized pointer coordinates.
-    // NOTE: exact for the normal path where the viewport displays the target 1:1.
-    // Under a pixel-perfect 2D camera the target is the padded reference RT shown
-    // via an integer-zoom/black-bar upscale, so the mapping is offset there —
-    // a follow-up would invert that upscale (Zoom/bars/frac) before scaling.
+    // The HUD composites onto the finished display-resolution target (after any
+    // pixel-perfect upscale), so text and chrome stay crisp, UIScaleSettings
+    // resolves against the Game View extent, and pointer hit-testing aligns 1:1.
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
     const uint64_t worldId = world ? world->GetWorldId() : 0;
     const uint64_t generation = world ? world->GetLifecycleResetGeneration() : 0;
@@ -599,18 +596,6 @@ void GameViewController::DeclarePostPipelinePassesRG(Rendering::RenderGraph::RGF
     m_FinishedViewSpaceRG = view.Space;
     m_FinishedViewFor.Stamp(frame);
 
-    // Composite the game UI (UIDocument entities) onto the finished view BEFORE
-    // the pixel-perfect upscale samples it — so the UI is included whether or not
-    // PP is active, and the upscale's point sampling carries HUD and world alike.
-    //
-    // The HUD composites onto the finished view: its declared space is that image's
-    // PRODUCER stamp (#784), not the editor display's — EncodedSrgb once the finalize
-    // has run, the pipeline's own space when it declined.
-    if (!DeclareGameUICompositeRG(frame, view.Image,
-                                  UI::UITargetSpace::ForPipelineOutput(
-                                      view.Space, frame.Device()->GetActiveHdrOutputMode())))
-        return;
-
     // Smooth pixel-perfect (8e-5): point-upscale the padded reference RT into
     // a full-panel-size target the UI samples. Every output pixel is a copy of
     // exactly one source texel, so the pass moves values without filtering them
@@ -630,6 +615,7 @@ void GameViewController::DeclarePostPipelinePassesRG(Rendering::RenderGraph::RGF
     // resamples, which low-pass the noise and then re-round the recovered
     // detail undithered — one of those after the finalize stays forbidden, on
     // this arm and every other.
+    RenderGraph::RGTexture uiTarget = view.Image;
     if (out.NeedsPixelPerfectFallback(m_PixelPerfectStateRG.Active))
     {
         const std::string ppName =
@@ -669,9 +655,19 @@ void GameViewController::DeclarePostPipelinePassesRG(Rendering::RenderGraph::RGF
                 m_PixelPerfectW = ppDesc.width;
                 m_PixelPerfectH = ppDesc.height;
                 m_PixelPerfectSpaceRG = view.Space;
+                uiTarget = pp;
             }
         }
     }
+
+    // Composite the game UI (UIDocument entities) onto the finished
+    // display-resolution view AFTER any pixel-perfect upscale so text and HUD
+    // chrome stay crisp, UIScaleSettings matches the Game View extent, and
+    // pointer hit-testing aligns 1:1 with the displayed frame.
+    if (!DeclareGameUICompositeRG(frame, uiTarget,
+                                  UI::UITargetSpace::ForPipelineOutput(
+                                      view.Space, frame.Device()->GetActiveHdrOutputMode())))
+        return;
 
     // Movie capture (8e-6): recorded PP movies capture the upscaled output
     // (old-arm parity). The capture helper owns the encode/readback declares

@@ -157,8 +157,9 @@ std::string ToString(const EvalValue& value)
 class RuntimeEvaluator
 {
 public:
-    RuntimeEvaluator(const Graph::Model& model, GameLogicRuntimeContext& ctx, GameLogicExecutionTrace* trace)
-        : m_Model(model), m_Ctx(ctx), m_Trace(trace)
+    RuntimeEvaluator(const Graph::Model& model, GameLogicRuntimeContext& ctx, GameLogicExecutionTrace* trace,
+                     int& sharedSteps, int depth = 0)
+        : m_Model(model), m_Ctx(ctx), m_Trace(trace), m_StepsExecuted(sharedSteps), m_Depth(depth)
     {
         for (const Graph::Edge& link : model.Links)
         {
@@ -548,6 +549,29 @@ private:
             m_Finished = true;
             return;
         }
+        if (type == "Group")
+        {
+            if (m_Depth < 8)
+            {
+                if (const auto extIt = node.Extensions.find("subgraph"); extIt != node.Extensions.end())
+                {
+                    if (const std::string* json = extIt->second.TryString(); json && !json->empty())
+                    {
+                        Graph::Model subModel;
+                        if (Graph::FromJson(*json, subModel) && subModel.KindId == Graph::kKindIdGameLogic)
+                        {
+                            RuntimeEvaluator subEval(subModel, m_Ctx, m_Trace, m_StepsExecuted, m_Depth + 1);
+                            (void)subEval.Run();
+                            if (subEval.m_StepLimitReached)
+                                m_StepLimitReached = true;
+                            m_ValueCache.clear();
+                        }
+                    }
+                }
+            }
+            FollowOutput(node, "out");
+            return;
+        }
         if (type == "State" || type == "AnyState" || type == "Transition")
             return;
 
@@ -695,7 +719,8 @@ private:
     std::unordered_map<std::string, std::vector<const Graph::Edge*>> m_OutgoingBySource;
     std::unordered_map<std::string, EvalValue> m_ValueCache;
     std::unordered_set<std::string> m_ActiveValueEval;
-    int m_StepsExecuted = 0;
+    int& m_StepsExecuted;
+    int m_Depth = 0;
     bool m_Finished = false;
     bool m_StepLimitReached = false;
 };
@@ -711,7 +736,8 @@ bool GameLogicGraphExecutor::Execute(const Graph::Model& model,
     if (model.KindId != Graph::kKindIdGameLogic)
         return false;
 
-    RuntimeEvaluator evaluator(model, ctx, outTrace);
+    int stepsExecuted = 0;
+    RuntimeEvaluator evaluator(model, ctx, outTrace, stepsExecuted, 0);
     return evaluator.Run();
 }
 

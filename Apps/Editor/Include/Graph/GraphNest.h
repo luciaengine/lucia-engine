@@ -10,6 +10,7 @@ namespace GameEngine {
 enum class GraphNestKind
 {
     Root,
+    Group,
     StateMachine,
     PoseGraph,
     BlendSpace1D,

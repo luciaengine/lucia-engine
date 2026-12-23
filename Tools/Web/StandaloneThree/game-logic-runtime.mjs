@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import data from 'lucia:scene';
 import { connectLuciaSession } from 'lucia:session';
 
-const MAX_FLOW_STEPS = 1024;
+const MAX_FLOW_STEPS = 2048;
 const GAMEPAD_DEADZONE = 0.18;
 
 const GAMEPAD_BUTTON_INDICES = {
@@ -293,7 +293,7 @@ function applyFloatOp(a, b, op) {
     }
 }
 
-function evaluateGraph(model, ctx) {
+function evaluateGraph(model, ctx, depth = 0, stepCounter = { count: 0 }) {
     const nodesById = new Map();
     const incoming = new Map();
     const outgoing = new Map();
@@ -316,7 +316,6 @@ function evaluateGraph(model, ctx) {
 
     const cache = new Map();
     const active = new Set();
-    let steps = 0;
     let finished = false;
 
     function param(node, key, fallback = '') {
@@ -497,11 +496,11 @@ function evaluateGraph(model, ctx) {
     }
 
     function follow(node, pinId) {
-        if (finished || steps >= MAX_FLOW_STEPS) return;
+        if (finished || stepCounter.count >= MAX_FLOW_STEPS) return;
         const list = outgoing.get(`${node.id}\x1f${pinId}`);
         if (!list) return;
         for (const link of list) {
-            if (finished || steps >= MAX_FLOW_STEPS) return;
+            if (finished || stepCounter.count >= MAX_FLOW_STEPS) return;
             const target = nodesById.get(link.targetNodeId);
             if (target) executeFlow(target);
         }
@@ -512,16 +511,33 @@ function evaluateGraph(model, ctx) {
             .filter(pin => pin.direction === 'out' && /^out\d+$/.test(pin.id))
             .sort((a, b) => Number.parseInt(a.id.slice(3), 10) - Number.parseInt(b.id.slice(3), 10));
         for (const pin of outs) {
-            if (finished || steps >= MAX_FLOW_STEPS) return;
+            if (finished || stepCounter.count >= MAX_FLOW_STEPS) return;
             follow(node, pin.id);
         }
     }
 
     function executeFlow(node) {
-        if (steps >= MAX_FLOW_STEPS) return;
-        steps += 1;
+        if (stepCounter.count >= MAX_FLOW_STEPS) return;
+        stepCounter.count += 1;
         switch (node.typeId) {
         case 'Sequence': executeSequence(node); return;
+        case 'Group': {
+            if (depth < 8 && typeof node.extensions?.subgraph === 'string' && node.extensions.subgraph.length > 0) {
+                if (node._parsedSubgraph === undefined) {
+                    try {
+                        node._parsedSubgraph = JSON.parse(node.extensions.subgraph);
+                    } catch {
+                        node._parsedSubgraph = null;
+                    }
+                }
+                if (node._parsedSubgraph && node._parsedSubgraph.kind === 'game_logic') {
+                    evaluateGraph(node._parsedSubgraph, ctx, depth + 1, stepCounter);
+                    cache.clear();
+                }
+            }
+            follow(node, 'out');
+            return;
+        }
         case 'Branch':
             follow(node, parseBool(evalInput(node, 'condition', 'bool')) ? 'true' : 'false');
             return;

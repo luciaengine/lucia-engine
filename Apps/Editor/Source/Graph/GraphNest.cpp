@@ -10,6 +10,8 @@ GraphNestKind NestKindForDoubleClick(GraphNestKind current, std::string_view hos
     switch (current)
     {
     case GraphNestKind::Root:
+        if (hostTypeId == "Group")
+            return GraphNestKind::Group;
         if (hostTypeId == "StateMachine")
             return GraphNestKind::StateMachine;
         if (hostTypeId == "BlendSpace1D")
@@ -17,6 +19,10 @@ GraphNestKind NestKindForDoubleClick(GraphNestKind current, std::string_view hos
         if (hostTypeId == "BlendSpace2D")
             return GraphNestKind::BlendSpace2D;
         return GraphNestKind::Root;
+    case GraphNestKind::Group:
+        if (hostTypeId == "Group")
+            return GraphNestKind::Group;
+        return GraphNestKind::Group;
     case GraphNestKind::StateMachine:
         if (hostTypeId == "State")
             return GraphNestKind::PoseGraph;
@@ -36,6 +42,8 @@ const char* NestKindTitle(GraphNestKind kind)
 {
     switch (kind)
     {
+    case GraphNestKind::Group:
+        return "Group";
     case GraphNestKind::StateMachine:
         return "State Machine";
     case GraphNestKind::PoseGraph:
@@ -52,7 +60,7 @@ const char* NestKindTitle(GraphNestKind kind)
 
 bool NestKindUsesSubgraphModel(GraphNestKind kind)
 {
-    return kind == GraphNestKind::StateMachine || kind == GraphNestKind::PoseGraph;
+    return kind == GraphNestKind::Group || kind == GraphNestKind::StateMachine || kind == GraphNestKind::PoseGraph;
 }
 
 bool NestKindHidesCanvas(GraphNestKind kind)

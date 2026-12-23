@@ -38,6 +38,7 @@ TEST(GameLogicActionCatalogTest, IncludesPrecompiledEngineActionCategories)
     EXPECT_NE(FindGameLogicActionSpec("SetElementClass"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("WasUIButtonClicked"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("FormatText"), nullptr);
+    EXPECT_NE(FindGameLogicActionSpec("Group"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("CollisionEvent"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("TriggerEvent"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("FloatOperator"), nullptr);
@@ -205,6 +206,61 @@ TEST(GameLogicGraphCompilerTest, CompilesUiAndFormatTextNodes)
     EXPECT_NE(result.cppSource.find("ctx.SetText(\"gold-label\""), std::string::npos);
     EXPECT_NE(result.cppSource.find("ctx.SetProgress(\"hp-bar-knight\", 85.0f)"), std::string::npos);
     EXPECT_NE(result.cppSource.find("ctx.SetElementClass(\"card-knight\", \"selected\", true)"), std::string::npos);
+}
+
+TEST(GameLogicGraphCompilerTest, CompilesNestedGroupSubgraphs)
+{
+    Graph::Model inner{};
+    inner.KindId.assign(Graph::kKindIdGameLogic);
+    Graph::Node inEntry{};
+    inEntry.Id = "in_entry";
+    inEntry.TypeId = "Entry";
+    inEntry.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    Graph::Node inLog{};
+    inLog.Id = "in_log";
+    inLog.TypeId = "Log";
+    inLog.Ports.push_back({"in", Graph::PortDirection::In, "flow", "In"});
+    inLog.Parameters["message"] = "inside nested group";
+    inner.Nodes = {inEntry, inLog};
+    inner.Links.push_back({"il0", "in_entry", "out", "in_log", "in"});
+
+    Graph::Model middle{};
+    middle.KindId.assign(Graph::kKindIdGameLogic);
+    Graph::Node midEntry{};
+    midEntry.Id = "mid_entry";
+    midEntry.TypeId = "Entry";
+    midEntry.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    Graph::Node innerGroup{};
+    innerGroup.Id = "inner_grp";
+    innerGroup.TypeId = "Group";
+    innerGroup.Ports.push_back({"in", Graph::PortDirection::In, "flow", "In"});
+    innerGroup.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    innerGroup.Parameters["title"] = "Inner";
+    innerGroup.Extensions["subgraph"] = Graph::ToJson(inner);
+    middle.Nodes = {midEntry, innerGroup};
+    middle.Links.push_back({"ml0", "mid_entry", "out", "inner_grp", "in"});
+
+    Graph::Model root{};
+    root.KindId.assign(Graph::kKindIdGameLogic);
+    Graph::Node entry{};
+    entry.Id = "entry";
+    entry.TypeId = "Entry";
+    entry.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    Graph::Node outerGroup{};
+    outerGroup.Id = "outer_grp";
+    outerGroup.TypeId = "Group";
+    outerGroup.Ports.push_back({"in", Graph::PortDirection::In, "flow", "In"});
+    outerGroup.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    outerGroup.Parameters["title"] = "Outer";
+    outerGroup.Extensions["subgraph"] = Graph::ToJson(middle);
+    root.Nodes = {entry, outerGroup};
+    root.Links.push_back({"rl0", "entry", "out", "outer_grp", "in"});
+
+    const auto result = GameLogicGraphCompiler::CompileToCpp(root, "RunNestedGroups");
+    ASSERT_TRUE(result.success) << (result.errors.empty() ? "" : result.errors.front());
+    EXPECT_NE(result.cppSource.find("Group: Outer"), std::string::npos);
+    EXPECT_NE(result.cppSource.find("Group: Inner"), std::string::npos);
+    EXPECT_NE(result.cppSource.find("ctx.Log(\"inside nested group\")"), std::string::npos);
 }
 
 // Design 2.7: Spawn Prefab sits in the Game Object group and compiles to the context's spawn with the prefab
