@@ -107,7 +107,8 @@ private:
                            const Editor::ProjectCatalogEntry& entry, const std::string& subtitle,
                            size_t tintIndex, UIElement::EventHandler onClick);
 
-    std::string DefaultNewProjectName() const;
+    std::string DefaultNewProjectName(const std::filesystem::path& parentFolder = {}) const;
+    std::filesystem::path DefaultProjectsFolder() const;
     std::filesystem::path ResolveHomePath() const;
     std::filesystem::path NormalizePath(const std::filesystem::path& path) const;
     std::string NormalizePathKey(const std::filesystem::path& path) const;

@@ -1200,19 +1200,41 @@ void ProjectPickerModal::Hide()
     MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
 }
 
-std::string ProjectPickerModal::DefaultNewProjectName() const
+std::filesystem::path ProjectPickerModal::DefaultProjectsFolder() const
 {
-    // Where the platform keeps every project under one flat root, a taken
-    // default dead-ends the create at "already exists" — count up to the first
-    // free name instead. Elsewhere the location is user-chosen, so probing any
-    // one directory would be a guess and the plain default stands.
     const std::filesystem::path library = FileSystem::ProjectLibraryRoot();
-    std::string name = "Untitled Project";
-    if (library.empty())
-        return name;
+    if (!library.empty())
+        return library;
+    const std::filesystem::path home = ResolveHomePath();
+    if (home.empty())
+        return {};
     std::error_code ec;
-    for (int i = 2; std::filesystem::exists(library / name, ec); ++i)
-        name = "Untitled Project " + std::to_string(i);
+    if (std::filesystem::is_directory(home / "Documents", ec))
+        return home / "Documents" / "Lucia Projects";
+    return home / "Lucia Projects";
+}
+
+std::string ProjectPickerModal::DefaultNewProjectName(const std::filesystem::path& parentFolder) const
+{
+    std::string base = "My Project";
+    if (m_SelectedTemplate >= 0 &&
+        m_SelectedTemplate < static_cast<int>(m_TemplateCatalog.Entries.size()))
+    {
+        const std::string& templateName = m_TemplateCatalog.Entries[m_SelectedTemplate].Name;
+        if (templateName == "Blank")
+            base = "Blank Project";
+        else if (!templateName.empty())
+            base = templateName;
+    }
+    const std::string stem = SanitizeProjectName(base);
+    const std::filesystem::path parent =
+        !parentFolder.empty() ? parentFolder : DefaultProjectsFolder();
+    if (parent.empty())
+        return stem;
+    std::error_code ec;
+    std::string name = stem;
+    for (int i = 2; std::filesystem::exists(parent / name, ec); ++i)
+        name = stem + " " + std::to_string(i);
     return name;
 }
 
@@ -1668,6 +1690,20 @@ void ProjectPickerModal::BuildTemplateCards()
             entry.Description, index, [this, templateIndex](UIEvent&) {
                 m_SelectedTemplate = templateIndex;
                 UpdateTemplateSelection();
+                if (m_NewProjectNameField)
+                {
+                    const std::string current = TrimProjectText(m_NewProjectNameField->GetValue());
+                    if (current.empty() || current == m_LastAutoFilledName)
+                    {
+                        const std::string locText = m_NewProjectLocationField
+                            ? TrimProjectText(m_NewProjectLocationField->GetValue())
+                            : std::string{};
+                        const std::filesystem::path parent =
+                            locText.empty() ? DefaultProjectsFolder() : std::filesystem::path(locText);
+                        m_LastAutoFilledName = DefaultNewProjectName(parent);
+                        m_NewProjectNameField->SetValue(m_LastAutoFilledName);
+                    }
+                }
             });
         m_TemplateButtons.push_back(card);
     }
@@ -1950,12 +1986,14 @@ void ProjectPickerModal::ShowNewProjectView()
     {
         m_ShowingCommunityProjects = false;
         m_SelectedTemplate = 1;
-        if (m_NewProjectNameField)
-            m_NewProjectNameField->SetValue(DefaultNewProjectName());
-
+        const std::filesystem::path defaultLoc = Editor::LoadNewProjectLocation(DefaultProjectsFolder());
         if (m_NewProjectLocationField)
-            m_NewProjectLocationField->SetValue(
-                Editor::LoadNewProjectLocation(ResolveHomePath()).generic_string());
+            m_NewProjectLocationField->SetValue(defaultLoc.generic_string());
+        if (m_NewProjectNameField)
+        {
+            m_LastAutoFilledName = DefaultNewProjectName(defaultLoc);
+            m_NewProjectNameField->SetValue(m_LastAutoFilledName);
+        }
     }
 
     UpdateNewProjectTabView();
@@ -2080,6 +2118,12 @@ void ProjectPickerModal::OnCreateProjectClicked()
     }
 
     std::error_code ec;
+    if (!std::filesystem::is_directory(parent, ec))
+    {
+        const std::filesystem::path defaultFolder = DefaultProjectsFolder();
+        if (!defaultFolder.empty() && NormalizePath(parent) == NormalizePath(defaultFolder))
+            std::filesystem::create_directories(parent, ec);
+    }
     if (!std::filesystem::is_directory(parent, ec))
     {
         setError("The project location must be an existing folder.");
