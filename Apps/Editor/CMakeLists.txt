@@ -726,6 +726,8 @@ set(EDITOR_SOURCES
 	Source/SceneView/SceneViewToolStripRegistry.cpp
 	Source/SceneView/BuiltInSceneViewTools.cpp
 	Source/SceneView/SplineTool/SplineToolStripEntry.cpp
+	Source/SceneView/SplatRegionTool/SplatRegionTool.cpp
+	Source/SceneView/SemanticMapBrush/SemanticMapBrushTool.cpp
 	Source/Terrain/TerrainBrush/TerrainBrushToolStripEntry.cpp
 	Source/Terrain/TerrainPanel/TerrainModifierRow.cpp
 	Source/Terrain/TerrainPanel/TerrainPanel.cpp
