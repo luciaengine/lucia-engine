@@ -717,7 +717,8 @@ void TileMapRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& conte
         return;
     auto& commands = m_ViewCommands[static_cast<uint32>(context.ViewId)];
     BuildViewDraws(services, *camera,
-                   1.0f / ResolveViewExposureScale(services, *view), commands.Draws, view->worldId);
+                   ResolveDisplayReferredScale(services, *view, context.TargetPreExposed),
+                   commands.Draws, view->worldId);
     commands.Buffers.resize(commands.Draws.size());
     commands.Textures.resize(commands.Draws.size());
     for (size_t index = 0; index < commands.Draws.size(); ++index)

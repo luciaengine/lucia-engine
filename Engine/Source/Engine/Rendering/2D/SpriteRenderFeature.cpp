@@ -234,7 +234,8 @@ BufferHandle SpriteRenderFeature::AcquireInstanceBuffer(uint32 viewId, uint32 in
 }
 
 void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
-                                         std::vector<SpriteBatch>& outBatches)
+                                         std::vector<SpriteBatch>& outBatches,
+                                         float32 lightPreExposure)
 {
     outBatches.clear();
     m_InstanceScratch.clear();
@@ -380,7 +381,10 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
             SpriteLight packed = light.Gpu;
             const Vector3 relative = ViewRelativePoint(*camera, light.Position);
             for (int32 axis = 0; axis < 3; ++axis)
+            {
                 packed.PositionType[axis] = relative[axis];
+                packed.ColorRange[axis] *= lightPreExposure;
+            }
             m_LightScratch.push_back(packed);
         }
         if (!m_LightScratch.empty())
@@ -408,12 +412,13 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
     if (!camera || !HasSpriteDraws(view->worldId))
         return;
     auto& commands = m_ViewCommands[static_cast<uint32>(context.ViewId)];
-    BuildViewDraws(services, static_cast<uint32>(context.ViewId), commands.Batches);
+    const float32 lightPreExposure = ResolveViewPreExposureScale(services, *view, context.TargetPreExposed);
+    BuildViewDraws(services, static_cast<uint32>(context.ViewId), commands.Batches, lightPreExposure);
     const size_t count = commands.Batches.size();
     commands.Pushes.resize(count);
     commands.Buffers.resize(count);
     commands.Textures.resize(count);
-    const float32 inverseExposure = 1.0f / ResolveViewExposureScale(services, *view);
+    const float32 inverseExposure = ResolveDisplayReferredScale(services, *view, context.TargetPreExposed);
     const bool useDedicatedUnlit = (m_UnlitPipelineId != m_PipelineId);
     BufferHandle importedInstances{};
     BufferHandle importedLights{};

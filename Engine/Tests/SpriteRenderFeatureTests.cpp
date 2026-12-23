@@ -1,5 +1,7 @@
 #include "Engine/Rendering/2D/SpriteRenderFeature.h"
+#include "Engine/Rendering/ExposureScale.h"
 #include "Engine/Rendering/RenderOrigin.h"
+#include "Engine/Rendering/ViewExposureScale.h"
 #include "Components/Rendering/Light.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/2D/Systems/SpriteAnimationSystem.h"
@@ -294,4 +296,32 @@ TEST_F(SpriteWorldDraw, MatchingWorldProducesGpuBatchBeforeForeignWorldIsRejecte
     EXPECT_TRUE(batches[1].Lit);
     EXPECT_TRUE(batches[1].Lights.IsValid());
     EXPECT_TRUE(batches[1].Normal.IsValid());
+}
+
+TEST(SpriteRenderFeature, DisplayReferredScaleAccountsForPreExposureAtDefaultEv)
+{
+    RenderServices services;
+    const auto cameraId = services.Views().AllocateCamera("ExposureTestCamera");
+    const auto viewId = services.Views().AllocateView("ExposureTestView", cameraId);
+    const auto* view = services.Views().FindViewDesc(viewId);
+    ASSERT_NE(view, nullptr);
+
+    const float exposure = GameEngine::Rendering::EvToLinearExposure(15.4f);
+    PostProcessSettings pp{};
+    pp.AutoExposureActive = false;
+    pp.Exposure = exposure;
+    services.Views().SetViewPostProcessOverride(viewId, pp);
+
+    const float expectedP = std::ldexp(1.0f, -8);
+    EXPECT_FLOAT_EQ(QuantisePreExposureScale(exposure), expectedP);
+    EXPECT_FLOAT_EQ(ResolveViewPreExposureScale(services, *view, /*targetPreExposed=*/true), expectedP);
+    EXPECT_FLOAT_EQ(ResolveViewPreExposureScale(services, *view, /*targetPreExposed=*/false), 1.0f);
+
+    const float preExposedScale = ResolveDisplayReferredScale(services, *view, /*targetPreExposed=*/true);
+    EXPECT_NEAR(preExposedScale, expectedP / exposure, 1e-5f);
+    EXPECT_NEAR(preExposedScale * (exposure / expectedP), 1.0f, 1e-5f);
+
+    const float unPreExposedScale = ResolveDisplayReferredScale(services, *view, /*targetPreExposed=*/false);
+    EXPECT_NEAR(unPreExposedScale, 1.0f / exposure, 1e-2f);
+    EXPECT_NEAR(unPreExposedScale * exposure, 1.0f, 1e-5f);
 }

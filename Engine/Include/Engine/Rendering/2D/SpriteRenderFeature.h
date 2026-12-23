@@ -155,7 +155,8 @@ public:
      * ring slot, and emits the batches. Called at declaration time, once per
      * view. Leaves `outBatches` empty when nothing can draw.
      */
-    void BuildViewDraws(RenderServices& rs, uint32 viewId, std::vector<SpriteBatch>& outBatches);
+    void BuildViewDraws(RenderServices& rs, uint32 viewId, std::vector<SpriteBatch>& outBatches,
+                        float32 lightPreExposure = 1.0f);
 
 private:
     void EmitDraws(ForwardEmitContext& context);

@@ -183,7 +183,9 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     if (auto* rvt = d.Services.GetFeature<Engine::Renderer::RuntimeVirtualTextureFeature>())
         rvt->RecordDepthFeedback(d.Frame, d.View.id, d.Services,
                                  d.ViewDepthResolved.IsValid() ? d.ViewDepthResolved : d.ViewDepth);
-    d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
+    const bool targetPreExposed = d.ViewColor.IsValid() && d.IsPreExposed(d.ViewColor);
+    d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB),
+                                               targetPreExposed);
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;
     if (d.ViewDepth.IsValid())

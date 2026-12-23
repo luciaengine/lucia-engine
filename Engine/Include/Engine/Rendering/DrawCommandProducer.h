@@ -109,6 +109,7 @@ struct ForwardEmitContext
     uint32_t FrameIndex = 0;
     ForwardEmitPurpose Purpose = ForwardEmitPurpose::World;
     ::GameEngine::Rendering::RenderGraph::RGTexture ForestOcclusionHZB{};
+    bool TargetPreExposed = false;
 };
 
 /// How a registered forward producer takes part in the frame (RenderServices::RegisterForwardEmit).

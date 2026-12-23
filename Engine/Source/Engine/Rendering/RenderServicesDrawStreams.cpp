@@ -504,7 +504,8 @@ void RenderServices::EmitSortedTransparentCommand(Rendering::ViewId viewId,
 }
 
 void RenderServices::EmitFrameForwardCommandsForView(RenderGraph::RGFrame& frame, ViewId viewId,
-                                                     RenderGraph::RGTexture forestOcclusionHZB)
+                                                     RenderGraph::RGTexture forestOcclusionHZB,
+                                                     bool targetPreExposed)
 {
     if (!Spine().BindWorldGeometry(frame))
         return;
@@ -521,6 +522,7 @@ void RenderServices::EmitFrameForwardCommandsForView(RenderGraph::RGFrame& frame
     context.ViewId = viewId;
     context.Purpose = ForwardEmitPurpose::World;
     context.ForestOcclusionHZB = forestOcclusionHZB;
+    context.TargetPreExposed = targetPreExposed;
     pv.InFrameForwardEmit = true;
     for (const auto& entry : m_DrawProducers->Forward)
         if (entry.Options.RequiresFrame)
