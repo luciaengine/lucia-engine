@@ -460,6 +460,8 @@ function evaluateGraph(model, ctx) {
             else if (typeof val === 'boolean') store.set(varName, val ? 'true' : 'false');
             else if (typeof val === 'number') store.set(varName, formatFloat(val));
             else store.set(varName, String(val ?? ''));
+            // Subsequent flow steps in the same frame must observe the updated variable.
+            cache.clear();
             break;
         }
         case 'PlaySound':

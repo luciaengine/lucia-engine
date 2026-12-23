@@ -146,11 +146,35 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"red_fortress", {"Red Fortress", false}},
             {"gold_mine", {"Gold Mine", false}},
             {"selection_ring", {"Selection Ring", false}},
+            {"selection_ring_2", {"Selection Ring 2", false}},
+            {"selection_ring_3", {"Selection Ring 3", false}},
             {"rally_flag", {"Rally Flag", false}},
             {"blue_knight", {"Blue Knight", false}},
             {"blue_archer", {"Blue Archer", false}},
+            {"blue_harvester", {"Blue Harvester", false}},
             {"red_raider", {"Red Raider", false}},
+            {"red_brute", {"Red Brute", false}},
+            {"arrow_bolt", {"Arrow Bolt", false}},
+            {"enemy_bolt", {"Enemy Bolt", false}},
+            {"hit_spark", {"Hit Spark", false}},
+            {"explosion_fx", {"Explosion FX", false}},
+            {"selection_box", {"Selection Box", false}},
+            {"hp_bg_knight", {"HP Bg Knight", false}},
+            {"hp_fill_knight", {"HP Fill Knight", false}},
+            {"hp_bg_archer", {"HP Bg Archer", false}},
+            {"hp_fill_archer", {"HP Fill Archer", false}},
+            {"hp_bg_harvester", {"HP Bg Harvester", false}},
+            {"hp_fill_harvester", {"HP Fill Harvester", false}},
+            {"hp_bg_keep", {"HP Bg Keep", false}},
+            {"hp_fill_keep", {"HP Fill Keep", false}},
+            {"hp_bg_raider", {"HP Bg Raider", false}},
+            {"hp_fill_raider", {"HP Fill Raider", false}},
+            {"hp_bg_brute", {"HP Bg Brute", false}},
+            {"hp_fill_brute", {"HP Fill Brute", false}},
+            {"hp_bg_fortress", {"HP Bg Fortress", false}},
+            {"hp_fill_fortress", {"HP Fill Fortress", false}},
             {"rts_commander", {"RTS Commander", false}},
+            {"rts_combat", {"RTS Combat System", false}},
         };
     }
     else
@@ -291,7 +315,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     const auto templateAssets = TemplateRoot() / "TopDownRTS2D/Assets";
     const auto graphDir = templateAssets / "Graphs";
 
-    // Verify TileMap + TileSet + 4 SNES audio clips exist and parse cleanly.
+    // Verify TileMap + TileSet + retro 16-bit audio clips exist and parse cleanly.
     {
         TileMap::TileSetAsset ts(GUID::Generate(), templateAssets / "TileMaps/Battlefield.tileset");
         ASSERT_TRUE(ts.Load());
@@ -316,8 +340,13 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         EXPECT_EQ(layer->TileSetPath, "TileMaps/Battlefield.tileset");
         EXPECT_NE(layer->GetCell(0, 0), TileMap::kEmptyCell);
         EXPECT_NE(layer->GetCell(15, 8), TileMap::kEmptyCell);
-        for (const char* wav : {"select.wav", "order.wav", "gold.wav", "victory.wav"})
+        for (const char* wav : {"select.wav", "order.wav", "attack_order.wav", "sword.wav", "bow.wav",
+                                "hit.wav", "explosion.wav", "gold.wav", "train.wav", "victory.wav", "defeat.wav"})
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Audio" / wav)) << wav;
+        for (const char* tex : {"harvester_blue.png", "brute_red.png", "selection_box.png",
+                                "health_bar_bg.png", "health_bar_fill.png", "arrow_projectile.png",
+                                "enemy_bolt.png", "hit_spark.png", "explosion.png"})
+            EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Textures" / tex)) << tex;
     }
 
     auto loadGraph = [&](const char* name) {
@@ -332,104 +361,164 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     };
 
     const Graph::Model commander = loadGraph("RTSCommander.graph");
+    const Graph::Model combat = loadGraph("RTSCombat.graph");
     const Graph::Model patrol = loadGraph("EnemyPatrol.graph");
+    const Graph::Model guard = loadGraph("EnemyGuard.graph");
+
+    struct WorldState
+    {
+        std::map<std::string, std::string> Globals;
+        std::map<std::string, GameLogicVec3> Positions{
+            {"Blue Keep", {-5.4f, 0.3f, -0.05f}},
+            {"Red Fortress", {5.4f, 0.3f, -0.05f}},
+            {"Gold Mine", {-2.2f, 2.2f, -0.05f}},
+            {"Blue Knight", {-3.4f, 0.85f, -0.1f}},
+            {"Blue Archer", {-3.8f, -0.95f, -0.1f}},
+            {"Blue Harvester", {-2.5f, 1.85f, -0.1f}},
+            {"Red Raider", {2.9f, 0.35f, -0.1f}},
+            {"Red Brute", {4.0f, -0.55f, -0.1f}},
+            {"Rally Flag", {-0.3f, -0.1f, -0.08f}},
+            {"Selection Ring", {-3.4f, 0.85f, -0.08f}},
+            {"Selection Ring 2", {-3.8f, -0.95f, -0.08f}},
+            {"Selection Ring 3", {-2.5f, 1.85f, -0.08f}},
+            {"Selection Box", {0.0f, 0.0f, -0.15f}},
+            {"Arrow Bolt", {0.0f, 0.0f, -0.18f}},
+            {"Enemy Bolt", {0.0f, 0.0f, -0.18f}},
+            {"Hit Spark", {0.0f, 0.0f, -0.22f}},
+            {"Explosion FX", {0.0f, 0.0f, -0.23f}},
+        };
+        std::map<std::string, GameLogicVec3> Scales;
+        std::map<std::string, GameLogicVec3> Tints;
+        std::map<std::string, bool> Enabled{
+            {"Selection Box", false}, {"Arrow Bolt", false}, {"Enemy Bolt", false},
+            {"Hit Spark", false}, {"Explosion FX", false},
+            {"Blue Knight", true}, {"Blue Archer", true}, {"Blue Harvester", true},
+            {"Blue Keep", true}, {"Red Raider", true}, {"Red Brute", true}, {"Red Fortress", true},
+        };
+        std::map<GameLogicEntityId, std::string> IdToName;
+        std::map<std::string, GameLogicEntityId> NameToId;
+        std::vector<std::string> SoundsPlayed;
+
+        GameLogicEntityId EnsureId(const std::string& n)
+        {
+            if (auto it = NameToId.find(n); it != NameToId.end())
+                return it->second;
+            const GameLogicEntityId id = static_cast<GameLogicEntityId>(NameToId.size() + 1);
+            NameToId[n] = id;
+            IdToName[id] = n;
+            return id;
+        }
+    };
 
     struct SimContext final : GameLogicRuntimeContext
     {
-        std::map<std::string, std::string> Vars;
-        std::map<std::string, GameLogicVec3> Positions{
-            {"Blue Knight", {-3.5f, 0.8f, -0.1f}},
-            {"Blue Archer", {-3.6f, -1.2f, -0.1f}},
-            {"Red Raider", {3.3f, 0.0f, -0.1f}},
-            {"Red Fortress", {5.4f, 0.3f, -0.05f}},
-            {"Gold Mine", {-2.2f, 2.2f, -0.05f}},
-            {"Selection Ring", {-3.5f, 0.8f, -0.08f}},
-            {"Rally Flag", {-0.3f, -0.1f, -0.08f}},
-        };
-        std::map<std::string, bool> Enabled{
-            {"Red Raider", true},
-            {"Red Fortress", true},
-        };
-        std::map<GameLogicEntityId, std::string> IdToName{
-            {1, "Blue Knight"}, {2, "Blue Archer"}, {3, "Red Raider"},
-            {4, "Gold Mine"}, {5, "Selection Ring"}, {6, "Rally Flag"},
-            {7, "Red Fortress"},
-        };
-        std::map<std::string, GameLogicEntityId> NameToId{
-            {"Blue Knight", 1}, {"Blue Archer", 2}, {"Red Raider", 3},
-            {"Gold Mine", 4}, {"Selection Ring", 5}, {"Rally Flag", 6},
-            {"Red Fortress", 7},
-        };
+        WorldState& W;
+        std::map<std::string, std::string> Locals;
+        std::set<std::string> GlobalNames;
         GameLogicEntityId SelfId = 1;
         GameLogicPointerState Ptr{};
         std::string KeyPressed;
+        std::string KeyHeld;
         int PressedGamepad = -1;
         std::string PressedGamepadButton;
         int StickGamepad = -1;
         float StickX = 0.0f;
         float StickY = 0.0f;
-        std::vector<std::string> SoundsPlayed;
         float Dt = 0.25f;
 
+        explicit SimContext(WorldState& w, const Graph::Model& m) : W(w)
+        {
+            for (const auto& v : m.Variables)
+            {
+                if (v.IsGlobal)
+                {
+                    GlobalNames.insert(v.Name);
+                    W.Globals.emplace(v.Name, v.Value);
+                }
+                else
+                {
+                    Locals[v.Name] = v.Value;
+                }
+            }
+        }
+
+        std::map<std::string, std::string>& StoreFor(const std::string& k)
+        {
+            return GlobalNames.contains(k) ? W.Globals : Locals;
+        }
         GameLogicEntityId Self() const override { return SelfId; }
         float GetDeltaTime() override { return Dt; }
         void PlaySound(std::string_view clip, float, float, bool, bool, GameLogicVec3, int, int) override
         {
-            SoundsPlayed.emplace_back(clip);
+            W.SoundsPlayed.emplace_back(clip);
         }
         bool GetBoolVariable(std::string_view n, bool fb = false) override
         {
-            const auto it = Vars.find(std::string(n));
-            return it == Vars.end() ? fb : (it->second == "true" || it->second == "1");
+            const std::string k(n);
+            auto& s = StoreFor(k);
+            auto it = s.find(k);
+            return it == s.end() ? fb : (it->second == "true" || it->second == "1");
         }
         float GetFloatVariable(std::string_view n, float fb = 0.0f) override
         {
-            const auto it = Vars.find(std::string(n));
-            return it == Vars.end() ? fb : std::stof(it->second);
+            const std::string k(n);
+            auto& s = StoreFor(k);
+            auto it = s.find(k);
+            return it == s.end() ? fb : std::stof(it->second);
         }
         std::string GetStringVariable(std::string_view n, std::string_view fb = {}) override
         {
-            const auto it = Vars.find(std::string(n));
-            return it == Vars.end() ? std::string(fb) : it->second;
+            const std::string k(n);
+            auto& s = StoreFor(k);
+            auto it = s.find(k);
+            return it == s.end() ? std::string(fb) : it->second;
         }
-        void SetVariable(std::string_view n, std::string_view v) override { Vars[std::string(n)] = std::string(v); }
-        GameLogicEntityId FindEntityByName(std::string_view n) override
+        void SetVariable(std::string_view n, std::string_view v) override
         {
-            const auto it = NameToId.find(std::string(n));
-            return it == NameToId.end() ? 0 : it->second;
+            const std::string k(n);
+            StoreFor(k)[k] = std::string(v);
         }
+        GameLogicEntityId FindEntityByName(std::string_view n) override { return n.empty() ? 0 : W.EnsureId(std::string(n)); }
         GameLogicVec3 GetPosition(GameLogicEntityId id) override
         {
-            const auto it = IdToName.find(id);
-            return it == IdToName.end() ? GameLogicVec3{} : Positions[it->second];
+            auto it = W.IdToName.find(id);
+            return it == W.IdToName.end() ? GameLogicVec3{} : W.Positions[it->second];
         }
         void SetPosition(GameLogicEntityId id, GameLogicVec3 p) override
         {
-            const auto it = IdToName.find(id);
-            if (it != IdToName.end())
-                Positions[it->second] = p;
+            if (auto it = W.IdToName.find(id); it != W.IdToName.end())
+                W.Positions[it->second] = p;
         }
-        void Translate(GameLogicEntityId id, GameLogicVec3 delta) override
+        void Translate(GameLogicEntityId id, GameLogicVec3 d) override
         {
-            const GameLogicVec3 cur = GetPosition(id);
-            SetPosition(id, {cur.X + delta.X, cur.Y + delta.Y, cur.Z + delta.Z});
+            const auto c = GetPosition(id);
+            SetPosition(id, {c.X + d.X, c.Y + d.Y, c.Z + d.Z});
         }
-        void SetEntityEnabled(GameLogicEntityId id, bool enabled) override
+        void SetScale(GameLogicEntityId id, GameLogicVec3 s) override
         {
-            const auto it = IdToName.find(id);
-            if (it != IdToName.end())
-                Enabled[it->second] = enabled;
+            if (auto it = W.IdToName.find(id); it != W.IdToName.end())
+                W.Scales[it->second] = s;
+        }
+        void SetSpriteTint(GameLogicEntityId id, GameLogicVec3 c, float) override
+        {
+            if (auto it = W.IdToName.find(id); it != W.IdToName.end())
+                W.Tints[it->second] = c;
+        }
+        void SetEntityEnabled(GameLogicEntityId id, bool en) override
+        {
+            if (auto it = W.IdToName.find(id); it != W.IdToName.end())
+                W.Enabled[it->second] = en;
         }
         GameLogicPointerState GetPointerWorldPos(std::string_view, float) override { return Ptr; }
-        bool IsKeyPressed(std::string_view key, std::string_view) override { return key == KeyPressed; }
+        bool IsKeyPressed(std::string_view key, std::string_view mode) override
+        {
+            return mode == "held" ? key == KeyHeld : key == KeyPressed;
+        }
         float GetGamepadAxis(int pad, std::string_view axis) override
         {
-            if (pad != StickGamepad)
-                return 0.0f;
-            if (axis == "LeftX")
-                return StickX;
-            if (axis == "LeftY")
-                return StickY;
+            if (pad != StickGamepad) return 0.0f;
+            if (axis == "LeftX") return StickX;
+            if (axis == "LeftY") return StickY;
             return 0.0f;
         }
         bool IsGamepadButtonPressed(int pad, std::string_view button, std::string_view) override
@@ -438,108 +527,124 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         }
     };
 
-    SimContext sim;
-    for (const auto& v : commander.Variables)
-        sim.Vars[v.Name] = v.Value;
+    WorldState world;
+    SimContext cmdCtx(world, commander);
+    SimContext combatCtx(world, combat);
+    SimContext patrolCtx(world, patrol);
+    SimContext guardCtx(world, guard);
+    patrolCtx.SelfId = world.EnsureId("Red Raider");
+    guardCtx.SelfId = world.EnsureId("Red Brute");
 
     GameLogicGraphExecutor exec;
     GameLogicExecutionTrace trace;
+    auto hasSound = [&](const std::string& s) {
+        return std::find(world.SoundsPlayed.begin(), world.SoundsPlayed.end(), s) != world.SoundsPlayed.end();
+    };
 
-    // Player 1 mouse + keyboard: click directly on Blue Archer selects it without issuing a move order.
-    sim.Ptr.Valid = true;
-    sim.Ptr.LeftClick = true;
-    sim.Ptr.WorldPosition = {-3.6f, -1.2f, -0.1f};
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    // 1. Drag-box group selection selects BOTH Blue Knight and Blue Archer.
+    cmdCtx.Ptr = {{-4.2f, -1.5f, -0.1f}, true, true, false, true, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(sim.Vars["SelectedUnit"], "2");
-    EXPECT_FLOAT_EQ(sim.Positions["Rally Flag"].X, -0.3f);
-    ASSERT_GE(sim.SoundsPlayed.size(), 1u);
-    EXPECT_EQ(sim.SoundsPlayed[0], "Audio/select.wav");
+    cmdCtx.Ptr = {{-3.0f, 1.4f, -0.1f}, true, false, false, true, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_TRUE(world.Enabled["Selection Box"]);
+    cmdCtx.Ptr = {{-3.0f, 1.4f, -0.1f}, true, false, false, false, false, true};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_FALSE(world.Enabled["Selection Box"]);
+    EXPECT_EQ(world.Globals["SelKnight"], "true");
+    EXPECT_EQ(world.Globals["SelArcher"], "true");
+    EXPECT_EQ(world.Globals["SelHarvester"], "false");
+    EXPECT_TRUE(hasSound("Audio/select.wav"));
 
-    // Click on bridge moves Rally Flag, marches Blue Archer, and plays order.wav.
-    sim.SoundsPlayed.clear();
-    sim.Ptr.WorldPosition = {0.0f, 0.0f, -0.1f};
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    // 2. Right-click open ground moves group in wedge formation (different targets!).
+    world.SoundsPlayed.clear();
+    cmdCtx.Ptr = {{0.0f, 0.0f, -0.1f}, true, false, true, false, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_FLOAT_EQ(sim.Positions["Rally Flag"].X, 0.0f);
-    EXPECT_GT(sim.Positions["Blue Archer"].X, -3.6f);
-    ASSERT_GE(sim.SoundsPlayed.size(), 1u);
-    EXPECT_EQ(sim.SoundsPlayed[0], "Audio/order.wav");
+    EXPECT_TRUE(hasSound("Audio/order.wav"));
+    EXPECT_NE(world.Globals["KnightTarget"], world.Globals["ArcherTarget"]);
 
-    // Select Blue Knight (1) and march to Gold Mine -> gold increases and gold.wav plays.
-    sim.SoundsPlayed.clear();
-    sim.KeyPressed = "1";
-    sim.Ptr.LeftClick = false;
-    sim.Positions["Blue Knight"] = {-2.2f, 2.2f, -0.1f};
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    // 3. Right-click Red Raider issues attack order (attack_order.wav + FocusEnemy=1).
+    world.SoundsPlayed.clear();
+    cmdCtx.Ptr = {world.Positions["Red Raider"], true, false, true, false, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_EQ(world.Globals["FocusEnemy"], "1");
+    EXPECT_TRUE(hasSound("Audio/attack_order.wav"));
+
+    // 4. Blue Harvester mines Gold at +25/s with gold.wav.
+    world.SoundsPlayed.clear();
+    const float startGold = std::stof(world.Globals["Gold"]);
+    cmdCtx.Ptr = {};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_GT(std::stof(world.Globals["Gold"]), startGold + 5.0f);
+    EXPECT_TRUE(hasSound("Audio/gold.wav"));
+
+    // 5. Multi-hit combat: Knight sword & Archer Arrow Bolt lower Raider HP gradually, flash tint, update HP bar.
+    world.SoundsPlayed.clear();
+    world.Positions["Blue Knight"] = {1.8f, 0.35f, -0.1f};
+    world.Positions["Blue Archer"] = {0.2f, 0.35f, -0.1f};
+    combatCtx.Dt = 0.05f;
+    ASSERT_TRUE(exec.Execute(combat, combatCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(sim.Vars["SelectedUnit"], "1");
-    EXPECT_GT(std::stof(sim.Vars["Gold"]), 100.0f);
-    EXPECT_NE(std::find(sim.SoundsPlayed.begin(), sim.SoundsPlayed.end(), "Audio/gold.wav"),
-              sim.SoundsPlayed.end());
-
-    // Player 1 gamepad: DpadRight selects Archer and A orders march to steered flag.
-    sim.KeyPressed.clear();
-    sim.Ptr.LeftClick = false;
-    sim.SoundsPlayed.clear();
-    sim.PressedGamepad = 0;
-    sim.PressedGamepadButton = "DpadRight";
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
-    EXPECT_EQ(sim.Vars["SelectedUnit"], "2");
-    sim.PressedGamepadButton = "A";
-    sim.StickGamepad = 0;
-    sim.StickX = 1.0f;
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
-    EXPECT_GT(sim.Positions["Rally Flag"].X, 0.0f);
-    EXPECT_FALSE(sim.SoundsPlayed.empty());
-
-    // Ranged Archer combat defeats Red Raider, then Blue Knight captures Red Fortress.
-    sim.PressedGamepad = -1;
-    sim.StickGamepad = -1;
-    sim.SoundsPlayed.clear();
-    sim.Positions["Blue Archer"] = {1.0f, 0.0f, -0.1f}; // distance 2.3 < 2.8 ranged reach
-    sim.Vars["ArcherTarget"] = "1.0, 0.0, -0.1";
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    const float raiderHpAfter1 = std::stof(world.Globals["RaiderHP"]);
+    EXPECT_LT(raiderHpAfter1, 110.0f);
+    EXPECT_GT(raiderHpAfter1, 0.0f); // multi-hit!
+    EXPECT_TRUE(world.Enabled["Arrow Bolt"]); // in flight!
+    EXPECT_TRUE(world.Enabled["Hit Spark"]);
+    EXPECT_TRUE(hasSound("Audio/sword.wav"));
+    EXPECT_TRUE(hasSound("Audio/bow.wav"));
+    EXPECT_LT(world.Scales["HP Fill Raider"].X, 1.0f);
+    // Advance Arrow Bolt to impact -> deals 22 more damage and hides itself!
+    world.SoundsPlayed.clear();
+    combatCtx.Dt = 0.30f;
+    ASSERT_TRUE(exec.Execute(combat, combatCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(sim.Vars["EnemyDefeated"], "true");
-    EXPECT_FALSE(sim.Enabled["Red Raider"]);
-    EXPECT_NE(std::find(sim.SoundsPlayed.begin(), sim.SoundsPlayed.end(), "Audio/victory.wav"),
-              sim.SoundsPlayed.end());
+    EXPECT_FALSE(world.Enabled["Arrow Bolt"]);
+    EXPECT_LT(std::stof(world.Globals["RaiderHP"]), raiderHpAfter1);
+    EXPECT_TRUE(hasSound("Audio/hit.wav"));
 
-    sim.SoundsPlayed.clear();
-    sim.Positions["Blue Knight"] = {4.4f, 0.3f, -0.1f}; // distance 1.0 < 1.7 siege reach
-    sim.Vars["KnightTarget"] = "4.4, 0.3, -0.1";
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    // 6. Kill Red Fortress -> Explosion FX + explosion.wav + victory.wav + GameResult=1.
+    world.SoundsPlayed.clear();
+    world.Globals["FortressHP"] = "0";
+    ASSERT_TRUE(exec.Execute(combat, combatCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(sim.Vars["FortressCaptured"], "true");
-    EXPECT_FALSE(sim.Enabled["Red Fortress"]);
-    EXPECT_NE(std::find(sim.SoundsPlayed.begin(), sim.SoundsPlayed.end(), "Audio/victory.wav"),
-              sim.SoundsPlayed.end());
+    EXPECT_FALSE(world.Enabled["Red Fortress"]);
+    EXPECT_TRUE(world.Enabled["Explosion FX"]);
+    EXPECT_EQ(world.Globals["GameResult"], "1");
+    EXPECT_TRUE(hasSound("Audio/explosion.wav"));
+    EXPECT_TRUE(hasSound("Audio/victory.wav"));
 
-    // Pressing R resets the battlefield cleanly.
-    sim.KeyPressed = "R";
-    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    // 7. Reinforce (B) spends 75 Gold to revive fallen Blue Knight.
+    world.SoundsPlayed.clear();
+    world.Globals["Gold"] = "100";
+    world.Globals["KnightHP"] = "0";
+    cmdCtx.KeyPressed = "B";
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["KnightHP"]), 120.0f);
+    EXPECT_LT(std::stof(world.Globals["Gold"]), 40.0f);
+    EXPECT_TRUE(hasSound("Audio/train.wav"));
+
+    // 8. Instant Reset (R) restores everything cleanly.
+    cmdCtx.KeyPressed = "R";
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(sim.Vars["EnemyDefeated"], "false");
-    EXPECT_EQ(sim.Vars["FortressCaptured"], "false");
-    EXPECT_TRUE(sim.Enabled["Red Raider"]);
-    EXPECT_TRUE(sim.Enabled["Red Fortress"]);
-    EXPECT_FLOAT_EQ(sim.Positions["Blue Knight"].X, -3.5f);
-    EXPECT_FLOAT_EQ(sim.Positions["Blue Archer"].X, -3.6f);
-    EXPECT_FLOAT_EQ(sim.Positions["Red Raider"].X, 3.3f);
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["FortressHP"]), 240.0f);
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["RaiderHP"]), 110.0f);
+    EXPECT_EQ(world.Globals["GameResult"], "0");
+    EXPECT_TRUE(world.Enabled["Red Fortress"]);
+    EXPECT_FALSE(world.Enabled["Explosion FX"]);
 
-    // Enemy AI patrol moves Red Raider west; Player 2 (Gamepad 1) overrides it directly.
-    SimContext patrolSim;
-    patrolSim.SelfId = 3;
-    patrolSim.Vars["PatrolLeg"] = "0";
-    patrolSim.Positions = sim.Positions;
-    ASSERT_TRUE(exec.Execute(patrol, patrolSim, &trace));
+    // 9. Enemy AI Patrol + Player 2 Gamepad 1 + Brute Fortress Guard.
+    const float startRaiderX = world.Positions["Red Raider"].X;
+    ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    const float aiX = patrolSim.Positions["Red Raider"].X;
-    EXPECT_LT(aiX, 3.3f);
+    EXPECT_LT(world.Positions["Red Raider"].X, startRaiderX);
+    patrolCtx.StickGamepad = 1;
+    patrolCtx.StickX = 1.0f;
+    const float aiX = world.Positions["Red Raider"].X;
+    ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
+    EXPECT_GT(world.Positions["Red Raider"].X, aiX);
 
-    patrolSim.StickGamepad = 1;
-    patrolSim.StickX = 1.0f;
-    ASSERT_TRUE(exec.Execute(patrol, patrolSim, &trace));
-    EXPECT_GT(patrolSim.Positions["Red Raider"].X, aiX);
+    ASSERT_TRUE(exec.Execute(guard, guardCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
 }

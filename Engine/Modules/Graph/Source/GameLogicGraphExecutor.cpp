@@ -578,6 +578,9 @@ private:
                 m_Ctx.SetVector3Variable(varName, ToVec3(val));
             else
                 m_Ctx.SetVariable(varName, ToString(val));
+            // Subsequent flow steps in the same frame must observe the updated variable
+            // and any expressions derived from it (e.g. health bars updated after damage).
+            m_ValueCache.clear();
         }
         else if (type == "PlaySound")
             m_Ctx.PlaySound(ToString(EvalInput(node, "clipGuid", "string", "clipGuid")),

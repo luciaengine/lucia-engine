@@ -72,7 +72,7 @@ Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
 [entity id="selection_ring"]
-HierarchyOrder.order = 50
+HierarchyOrder.order = 5
 Name.value = "Selection Ring"
 RenderSorting.OrderInLayer = 5
 Sprite2D.Texture = [path="Textures/selection_ring.png"]
@@ -80,12 +80,38 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.5, 0.8, -0.08)
+Transform.position = (-3.4, 0.85, -0.08)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_ring_2"]
+HierarchyOrder.order = 5
+Name.value = "Selection Ring 2"
+RenderSorting.OrderInLayer = 5
+Sprite2D.Texture = [path="Textures/selection_ring.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.8, -0.95, -0.08)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_ring_3"]
+HierarchyOrder.order = 5
+Name.value = "Selection Ring 3"
+RenderSorting.OrderInLayer = 5
+Sprite2D.Texture = [path="Textures/selection_ring.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-2.5, 1.85, -0.08)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
 [entity id="rally_flag"]
-HierarchyOrder.order = 60
+HierarchyOrder.order = 6
 Name.value = "Rally Flag"
 NetIdentity.NetId = 100
 NetIdentity.AlwaysRelevant = true
@@ -101,7 +127,7 @@ Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
 [entity id="blue_knight"]
-HierarchyOrder.order = 70
+HierarchyOrder.order = 10
 Name.value = "Blue Knight"
 NetIdentity.NetId = 101
 NetIdentity.AlwaysRelevant = true
@@ -113,12 +139,12 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.5, 0.8, -0.1)
+Transform.position = (-3.4, 0.85, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
 [entity id="blue_archer"]
-HierarchyOrder.order = 80
+HierarchyOrder.order = 10
 Name.value = "Blue Archer"
 NetIdentity.NetId = 102
 NetIdentity.AlwaysRelevant = true
@@ -130,7 +156,24 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.6, -1.2, -0.1)
+Transform.position = (-3.8, -0.95, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="blue_harvester"]
+HierarchyOrder.order = 10
+Name.value = "Blue Harvester"
+NetIdentity.NetId = 104
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/harvester_blue.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-2.5, 1.85, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -139,7 +182,7 @@ GameLogicGraph.graph = [path="Graphs/EnemyPatrol.graph"]
 GameLogicGraph.runOnStart = true
 GameLogicGraph.runOnUpdate = true
 GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
-HierarchyOrder.order = 90
+HierarchyOrder.order = 10
 Name.value = "Red Raider"
 NetIdentity.NetId = 103
 NetIdentity.AlwaysRelevant = true
@@ -151,7 +194,275 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (3.3, 0.0, -0.1)
+Transform.position = (2.9, 0.35, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="red_brute"]
+GameLogicGraph.graph = [path="Graphs/EnemyGuard.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 10
+Name.value = "Red Brute"
+NetIdentity.NetId = 105
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/brute_red.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (4.0, -0.55, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="arrow_bolt"]
+HierarchyOrder.order = 14
+Name.value = "Arrow Bolt"
+RenderSorting.OrderInLayer = 14
+Sprite2D.Texture = [path="Textures/arrow_projectile.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.18)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="enemy_bolt"]
+HierarchyOrder.order = 14
+Name.value = "Enemy Bolt"
+RenderSorting.OrderInLayer = 14
+Sprite2D.Texture = [path="Textures/enemy_bolt.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.18)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hit_spark"]
+HierarchyOrder.order = 16
+Name.value = "Hit Spark"
+RenderSorting.OrderInLayer = 16
+Sprite2D.Texture = [path="Textures/hit_spark.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.22)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="explosion_fx"]
+HierarchyOrder.order = 16
+Name.value = "Explosion FX"
+RenderSorting.OrderInLayer = 16
+Sprite2D.Texture = [path="Textures/explosion.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.23)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_box"]
+HierarchyOrder.order = 18
+Name.value = "Selection Box"
+RenderSorting.OrderInLayer = 18
+Sprite2D.Texture = [path="Textures/selection_box.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.15)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_knight"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Knight"
+RenderSorting.OrderInLayer = 20
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.4, 1.77, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_knight"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Knight"
+RenderSorting.OrderInLayer = 21
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.4, 1.77, -0.26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_archer"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Archer"
+RenderSorting.OrderInLayer = 20
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.8, -0.03, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_archer"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Archer"
+RenderSorting.OrderInLayer = 21
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.8, -0.03, -0.26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_harvester"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Harvester"
+RenderSorting.OrderInLayer = 20
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-2.5, 2.8, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_harvester"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Harvester"
+RenderSorting.OrderInLayer = 21
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-2.5, 2.8, -0.26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_keep"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Keep"
+RenderSorting.OrderInLayer = 20
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-5.4, 1.45, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_keep"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Keep"
+RenderSorting.OrderInLayer = 21
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-5.4, 1.45, -0.26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_raider"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Raider"
+RenderSorting.OrderInLayer = 20
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (2.9, 1.27, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_raider"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Raider"
+RenderSorting.OrderInLayer = 21
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (2.9, 1.27, -0.26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_brute"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Brute"
+RenderSorting.OrderInLayer = 20
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (4.0, 0.4, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_brute"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Brute"
+RenderSorting.OrderInLayer = 21
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (4.0, 0.4, -0.26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_fortress"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Fortress"
+RenderSorting.OrderInLayer = 20
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (5.4, 1.45, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_fortress"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Fortress"
+RenderSorting.OrderInLayer = 21
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (5.4, 1.45, -0.26)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -160,8 +471,19 @@ GameLogicGraph.graph = [path="Graphs/RTSCommander.graph"]
 GameLogicGraph.runOnStart = true
 GameLogicGraph.runOnUpdate = true
 GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
-HierarchyOrder.order = 100
+HierarchyOrder.order = 300
 Name.value = "RTS Commander"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="rts_combat"]
+GameLogicGraph.graph = [path="Graphs/RTSCombat.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 310
+Name.value = "RTS Combat System"
 Transform.position = (0, 0, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
