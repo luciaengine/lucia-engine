@@ -132,6 +132,14 @@ public:
                                   uint32 outHeight,
                                   Rendering::RenderGraph::RGTexture outMaskTex);
 
+    bool DeclareDfaoComposite(Rendering::RenderGraph::RGFrame& frame,
+                              Rendering::RenderGraph::RGTexture dfaoTex,
+                              Rendering::RenderGraph::RGTexture existingAoTex,
+                              float intensity,
+                              uint32 outWidth,
+                              uint32 outHeight,
+                              Rendering::RenderGraph::RGTexture outAoTex);
+
     void RequestPipelines(Rendering::IDevice& device);
 
 private:
@@ -153,18 +161,46 @@ private:
     };
     static_assert(sizeof(CombinePushConstants) == 16);
 
+    struct DfaoCompositePushConstants
+    {
+        float Intensity = 1.0f;
+        uint32 HasAOIn = 0u;
+        uint32 Pad0 = 0u;
+        uint32 Pad1 = 0u;
+    };
+    static_assert(sizeof(DfaoCompositePushConstants) == 16);
+
     Rendering::IDevice* m_Device = nullptr;
     Rendering::SamplerHandle m_LinearSampler{};
     Rendering::SamplerHandle m_PointSampler{};
     Rendering::DescriptorSetLayoutDesc m_UpdateLayout{};
     Rendering::DescriptorSetLayoutDesc m_TraceLayout{};
     Rendering::DescriptorSetLayoutDesc m_CombineLayout{};
+    Rendering::DescriptorSetLayoutDesc m_DfaoCompositeLayout{};
     std::unique_ptr<Rendering::ShaderMeta> m_CombineMeta;
+    std::unique_ptr<Rendering::ShaderMeta> m_DfaoCompositeMeta;
     Rendering::ComputePipelineId m_UpdatePipe{};
     Rendering::ComputePipelineId m_DfaoPipe{};
     Rendering::ComputePipelineId m_SunShadowPipe{};
     Rendering::ComputePipelineId m_CombinePipe{};
+    Rendering::ComputePipelineId m_DfaoCompositePipe{};
     bool m_Initialized = false;
+};
+
+struct WdfViewClipmapRG
+{
+    const Rendering::RenderGraph::RGFrame* Frame = nullptr;
+    uint64_t FrameIndex = 0u;
+    uint64_t WorldId = 0u;
+    uint32_t ViewId = 0u;
+    Rendering::RenderGraph::RGBuffer CascadesBuf{};
+    Rendering::RenderGraph::RGBuffer DistanceFieldBuf{};
+    uint32 Resolution = 0u;
+    uint32 CascadeCount = 0u;
+    float MaxDistance = 0.0f;
+    float BaseVoxelSize = 0.25f;
+
+    bool IsValid() const { return CascadesBuf.IsValid() && DistanceFieldBuf.IsValid(); }
 };
 
 struct WorldDistanceFieldConfig
@@ -224,9 +260,39 @@ public:
         Rendering::RenderGraph::RGTexture existingMaskTex = {},
         Rendering::RenderGraph::RGTexture normalTex = {});
 
+    /// Ensures the shared per-(frame, world, view) WDF clipmap is built once and reused across
+    /// DFAO, directional SDF shadows, local-light shadows, and Gaussian splats.
+    WdfViewClipmapRG EnsureViewClipmap(Rendering::RenderGraph::RGFrame& frame,
+                                       Rendering::IDevice& device,
+                                       uint64_t worldId,
+                                       uint32_t viewId,
+                                       const Mathematics::Vector3& focusPos,
+                                       float maxTraceDistance);
+
+    WdfViewClipmapRG FindViewClipmap(const Rendering::RenderGraph::RGFrame& frame,
+                                     uint64_t worldId,
+                                     uint32_t viewId) const;
+
+    /// Traces DFAO + bent normals against the shared view clipmap and composites into rgba16f.
+    Rendering::RenderGraph::RGTexture DeclareDfaoOverlay(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        uint64_t worldId,
+        uint32_t viewId,
+        const Mathematics::Vector3& focusPos,
+        const Mathematics::Matrix4x4& invViewProj,
+        Rendering::RenderGraph::RGTexture depthTex,
+        Rendering::RenderGraph::RGTexture existingAoTex,
+        float intensity,
+        float maxTraceDistance,
+        uint32_t width,
+        uint32_t height,
+        Rendering::RenderGraph::RGTexture normalTex = {});
+
     void RequestPipelines(Rendering::IDevice& device);
 
     uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
+    uint64_t GetClipmapBuildCount() const { return m_ClipmapBuildCount; }
     void Shutdown();
 
 private:
@@ -239,7 +305,9 @@ private:
     Rendering::IDevice* m_Device = nullptr;
     WorldDistanceFieldPass m_Pass;
     FlatMap<uint64_t, WorldEntry> m_Worlds;
+    FlatMap<uint64_t, WdfViewClipmapRG> m_ViewClipmaps;
     uint64_t m_DispatchedFrameCount = 0u;
+    uint64_t m_ClipmapBuildCount = 0u;
 };
 
 } // namespace GameEngine::Engine::Renderer

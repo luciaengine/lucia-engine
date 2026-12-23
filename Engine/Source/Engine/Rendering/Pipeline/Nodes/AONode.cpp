@@ -181,6 +181,12 @@ void AONode::DeclareForView(ViewDeclare& d)
     const SamplerHandle linearSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
     const bool hasContactShadow = contactFeature && contactFeature->HasReceiver(d.View.worldId) &&
                                   m_ContactShadowShader.Pipeline.IsValid() && linearSampler.IsValid();
+    const auto& shadowSettings = d.Services.GetWorldShadowSettings(d.View.worldId);
+    auto* wdfFeature = d.Services.GetFeature<WorldDistanceFieldFeature>();
+    const bool hasDfao = wdfFeature && wdfFeature->HasWorldData(d.View.worldId) &&
+                         shadowSettings.DistanceFieldAO && shadowSettings.DistanceFieldAOIntensity > 1e-4f;
+    const bool anyWdfActive = shadowSettings.DistanceFieldShadows || shadowSettings.DistanceFieldAO ||
+                              shadowSettings.DistanceFieldLocalShadows;
     bool aoActive = settings.IsAOActive();
     if (aoActive)
     {
@@ -193,11 +199,9 @@ void AONode::DeclareForView(ViewDeclare& d)
             }
         }
     }
-    if (!aoActive && !hasContactShadow)
+    if (!aoActive && !hasContactShadow && !hasDfao)
     {
-        if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
-            wdf && wdf->HasWorldData(d.View.worldId) &&
-            !d.Services.GetWorldShadowSettings(d.View.worldId).DistanceFieldShadows)
+        if (wdfFeature && wdfFeature->HasWorldData(d.View.worldId) && !anyWdfActive)
         {
             const auto earlyDepth = d.ViewOccluderDepthResolved.IsValid()
                                         ? d.ViewOccluderDepthResolved
@@ -214,9 +218,9 @@ void AONode::DeclareForView(ViewDeclare& d)
                         sunDir = Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
                                      .NormalizeOr(sunDir);
                     const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
-                    wdf->DeclareFrame(d.Frame, *dev, d.View.worldId, viewId, focus,
-                                      Mathematics::Inverse(camera->viewProj), sunDir, earlyDepth, {},
-                                      ed.Width, ed.Height);
+                    wdfFeature->DeclareFrame(d.Frame, *dev, d.View.worldId, viewId, focus,
+                                             Mathematics::Inverse(camera->viewProj), sunDir, earlyDepth, {},
+                                             ed.Width, ed.Height);
                 }
             }
         }
@@ -233,9 +237,7 @@ void AONode::DeclareForView(ViewDeclare& d)
     const uint32_t h = dd.Height;
     if (w == 0 || h == 0)
         return;
-    if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
-        wdf && wdf->HasWorldData(d.View.worldId) &&
-        !d.Services.GetWorldShadowSettings(d.View.worldId).DistanceFieldShadows)
+    if (wdfFeature && wdfFeature->HasWorldData(d.View.worldId) && !anyWdfActive)
     {
         IDevice* dev = d.Services.GetDevice();
         const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId);
@@ -246,8 +248,8 @@ void AONode::DeclareForView(ViewDeclare& d)
                 sunDir = Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
                              .NormalizeOr(sunDir);
             const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
-            wdf->DeclareFrame(d.Frame, *dev, d.View.worldId, viewId, focus,
-                              Mathematics::Inverse(camera->viewProj), sunDir, depth, {}, w, h);
+            wdfFeature->DeclareFrame(d.Frame, *dev, d.View.worldId, viewId, focus,
+                                     Mathematics::Inverse(camera->viewProj), sunDir, depth, {}, w, h);
         }
     }
     const auto viewParams = d.ResolveBuffer(Names::Res::ViewParams);
@@ -617,9 +619,23 @@ void AONode::DeclareForView(ViewDeclare& d)
             }
             if (currentOut.IsValid())
             {
-                d.PublishTexture(m_OutputKey, currentOut);
-                return;
+                aoResult = currentOut;
             }
+        }
+    }
+    if (hasDfao)
+    {
+        IDevice* dev = d.Services.GetDevice();
+        const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId);
+        if (dev && camera)
+        {
+            const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
+            const auto dfaoOut = wdfFeature->DeclareDfaoOverlay(
+                d.Frame, *dev, d.View.worldId, viewId, focus, Mathematics::Inverse(camera->viewProj),
+                depth, aoResult, shadowSettings.DistanceFieldAOIntensity,
+                shadowSettings.DistanceFieldShadowMaxDistance, w, h);
+            if (dfaoOut.IsValid())
+                aoResult = dfaoOut;
         }
     }
     if (aoResult.IsValid())
@@ -644,6 +660,11 @@ void AONode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const auto* contactFeature = ahead.Services.GetFeature<ContactShadowFeature>();
     if (contactFeature && contactFeature->HasReceiver(ahead.View.worldId) && m_ContactShadowShader.Pipeline.IsValid())
         device->RequestComputePipeline(m_ContactShadowShader.Pipeline);
+    if (ahead.Services.GetWorldShadowSettings(ahead.View.worldId).DistanceFieldAO)
+    {
+        if (auto* wdf = ahead.Services.GetFeature<WorldDistanceFieldFeature>())
+            wdf->RequestPipelines(*device);
+    }
     const auto settings = ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
     if (!settings.IsAOActive())
         return;

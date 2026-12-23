@@ -18,6 +18,7 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
 #include "Engine/Rendering/WorldDistanceField.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -98,7 +99,12 @@ Rendering::WorldPassViewState ReadWorldPassViewState(Engine::Renderer::RenderSer
     // GTAO is consumed when an AO PostProcessVolume or a ContactShadowReceiver is active for this
     // view; mirror AONode's gate so the StandardPBR variant (and the ge_gtao bind) match the producer.
     const auto* contactShadow = services.GetFeature<Engine::Renderer::ContactShadowFeature>();
-    state.AmbientOcclusion = pp.IsAOActive() || (contactShadow && contactShadow->HasReceiver(view.worldId));
+    const auto* wdfFeature = services.GetFeature<Engine::Renderer::WorldDistanceFieldFeature>();
+    const bool hasDfao = wdfFeature && wdfFeature->HasWorldData(view.worldId) &&
+                         services.GetWorldShadowSettings(view.worldId).DistanceFieldAO &&
+                         services.GetWorldShadowSettings(view.worldId).DistanceFieldAOIntensity > 1e-4f;
+    state.AmbientOcclusion =
+        pp.IsAOActive() || (contactShadow && contactShadow->HasReceiver(view.worldId)) || hasDfao;
     // The height fog is evaluated in every surface's own shader (forward_fog.glsl).
     state.HeightFog = HeightFogKeyword(pp, heightFogParamsPublished) != Rendering::MaterialKeyword::None;
     // DDGI replaces the IBL diffuse term (ibl.glsl), so only an IBL pass takes it, and only while a

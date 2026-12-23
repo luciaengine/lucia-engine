@@ -765,3 +765,65 @@ TEST(WorldDistanceFieldTest, WorldDistanceFieldSystemExtractsMeshesAndSplatsOnly
     for (const WdfPrimitiveGPU& p : prims)
         EXPECT_LT(p.extentAndParam.x, 20.0f);
 }
+
+TEST(WorldDistanceFieldTest, GpuDfaoCompositeCombinesWithBaseAoAndReusesSharedClipmap)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    if (!device->IsTextureFormatSupported(
+            TextureFormat::R32_UINT,
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)))
+        GTEST_SKIP() << "R32_UINT storage image unsupported";
+
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    constexpr uint64_t kWorldId = 31u;
+
+    std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    depthPixels[3u * kWidth + 0u] = 0.0f; // sky
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    ASSERT_TRUE(depthTex.IsValid());
+
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 32u;
+    cfg.cascadeCount = 2u;
+    cfg.baseVoxelSize = 0.25f;
+    cfg.maxDistance = 12.0f;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfBox({2.0f, 3.0f, 0.0f}, {1.0f, 3.0f, 6.0f})}, cfg);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+
+    const RG::RGTexture depthRG =
+        frame.ImportExternalTexture("WdfShared.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    const Mathematics::Matrix4x4 invVP = MakePlanarOrthoInverseViewProj(4.0f);
+
+    const RG::RGTexture dfaoOut = feature.DeclareDfaoOverlay(
+        frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f}, invVP, depthRG, {}, 1.0f, 12.0f, kWidth, kHeight);
+    ASSERT_TRUE(dfaoOut.IsValid());
+    const RG::RGTexture maskOut = feature.DeclareSunShadowMask(
+        frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f}, invVP, {0.0f, 1.0f, 0.0f}, 0.1f, 12.0f, depthRG);
+    ASSERT_TRUE(maskOut.IsValid());
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 1u); // shared clipmap built once per (frame, world, view)
+    EXPECT_TRUE(feature.FindViewClipmap(frame, kWorldId, 0u).IsValid());
+
+    frame.RequireTransferUsage(dfaoOut, TextureUsage::TransferSrc);
+    frame.MarkOutput(dfaoOut);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto results = ReadbackRgba16fTexture(*device, frame, dfaoOut, kWidth, kHeight);
+    EXPECT_NEAR(results[3u * kWidth + 0u].w, 1.0f, 1e-2f);
+    EXPECT_GT(results[3u * kWidth + 1u].w, 0.85f);
+    EXPECT_LT(results[3u * kWidth + 4u].w, results[3u * kWidth + 1u].w - 0.10f);
+
+    feature.Shutdown();
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}

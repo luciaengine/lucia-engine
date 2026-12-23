@@ -1,0 +1,52 @@
+#version 460
+
+// Composites World Distance Field Ambient Occlusion (rgba16f: rgb = bentNormalWS, a = skyAO)
+// into View.GTAO, either standalone or combined with screen-space GTAO / contact shadows.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uDfao;
+layout(set = 0, binding = 1) uniform sampler2D uAOIn;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uAOOut;
+
+layout(push_constant) uniform PushConstants
+{
+    float intensity;
+    uint hasAOIn;
+    uint pad0;
+    uint pad1;
+} pc;
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uAOOut);
+    if (any(greaterThanEqual(px, size)))
+        return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(size);
+    vec4 dfao = textureLod(uDfao, uv, 0.0);
+    float strength = clamp(pc.intensity, 0.0, 1.0);
+    float dfaoVis = mix(1.0, clamp(dfao.a, 0.0, 1.0), strength);
+    vec3 dfaoBent = dot(dfao.rgb, dfao.rgb) > 1e-4 ? normalize(dfao.rgb) : vec3(0.0);
+
+    if (pc.hasAOIn != 0u)
+    {
+        vec4 baseAO = textureLod(uAOIn, uv, 0.0);
+        float outVis = min(baseAO.a, dfaoVis);
+        bool hasBaseBent = dot(baseAO.rgb, baseAO.rgb) > 1e-4;
+        bool hasDfaoBent = dot(dfaoBent, dfaoBent) > 1e-4;
+        vec3 outBent = vec3(0.0);
+        if (hasBaseBent && hasDfaoBent)
+            outBent = normalize(mix(baseAO.rgb, dfaoBent, clamp(strength * (1.0 - dfaoVis), 0.0, 0.75)));
+        else if (hasBaseBent)
+            outBent = normalize(baseAO.rgb);
+        else if (hasDfaoBent)
+            outBent = dfaoBent;
+        imageStore(uAOOut, px, vec4(outBent, outVis));
+    }
+    else
+    {
+        imageStore(uAOOut, px, vec4(dfaoBent, dfaoVis));
+    }
+}

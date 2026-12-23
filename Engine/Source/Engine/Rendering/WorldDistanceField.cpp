@@ -138,10 +138,13 @@ void WorldDistanceFieldPass::Shutdown()
     m_DfaoPipe = {};
     m_SunShadowPipe = {};
     m_CombinePipe = {};
+    m_DfaoCompositePipe = {};
     m_UpdateLayout = {};
     m_TraceLayout = {};
     m_CombineLayout = {};
+    m_DfaoCompositeLayout = {};
     m_CombineMeta.reset();
+    m_DfaoCompositeMeta.reset();
     m_Device = nullptr;
     m_Initialized = false;
 }
@@ -253,6 +256,31 @@ bool WorldDistanceFieldPass::Initialize(IDevice& device)
         }
     }
 
+    ShaderPackage dfaoCompPkg{};
+    std::string dfaoCompErr;
+    if (LoadShaderPkg("Shaders/world_df_ao_composite.shaderpkg", device.PreferredShaderSource(), dfaoCompPkg, &dfaoCompErr))
+    {
+        const auto it = dfaoCompPkg.stageBytes.find("cs");
+        if (it != dfaoCompPkg.stageBytes.end() && !it->second.empty())
+        {
+            m_DfaoCompositeMeta = std::make_unique<ShaderMeta>(std::move(dfaoCompPkg.meta));
+            ComputePipelineDesc compDesc{};
+            compDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
+            compDesc.DebugName = "WorldDFDfaoComposite";
+            auto captureLayout = [this](uint32_t set, DescriptorSetLayoutDesc& layout)
+            {
+                if (set == 0u)
+                    m_DfaoCompositeLayout = layout;
+            };
+            if (MaterialHelper::ApplyShaderMetaToComputeDesc(device, *m_DfaoCompositeMeta, compDesc,
+                                                             MaterialBuilder::MergeMode::Auto,
+                                                             {true, 128u}, captureLayout, &dfaoCompErr))
+            {
+                m_DfaoCompositePipe = device.InternComputePipeline(std::move(compDesc));
+            }
+        }
+    }
+
     m_Initialized = m_UpdatePipe.IsValid() && m_DfaoPipe.IsValid() && m_SunShadowPipe.IsValid();
     if (!m_Initialized)
         Shutdown();
@@ -268,6 +296,8 @@ void WorldDistanceFieldPass::RequestPipelines(IDevice& device)
     device.RequestComputePipeline(m_SunShadowPipe);
     if (m_CombinePipe.IsValid())
         device.RequestComputePipeline(m_CombinePipe);
+    if (m_DfaoCompositePipe.IsValid())
+        device.RequestComputePipeline(m_DfaoCompositePipe);
 }
 
 bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
@@ -639,6 +669,78 @@ bool WorldDistanceFieldPass::DeclareCombineShadowMask(RenderGraph::RGFrame& fram
     return pass.IsValid();
 }
 
+bool WorldDistanceFieldPass::DeclareDfaoComposite(RenderGraph::RGFrame& frame,
+                                                  const RenderGraph::RGTexture dfaoTex,
+                                                  const RenderGraph::RGTexture existingAoTex,
+                                                  const float intensity,
+                                                  const uint32 outWidth,
+                                                  const uint32 outHeight,
+                                                  const RenderGraph::RGTexture outAoTex)
+{
+    if (!m_Initialized || !m_Device || !m_DfaoCompositePipe.IsValid() || !m_DfaoCompositeMeta ||
+        !dfaoTex.IsValid() || !outAoTex.IsValid() || outWidth == 0u || outHeight == 0u)
+        return false;
+
+    const bool hasExisting = existingAoTex.IsValid();
+    const RenderGraph::RGTexture boundAo = hasExisting ? existingAoTex : dfaoTex;
+
+    const RenderGraph::RGPass pass = frame.AddComputePass(
+        "WorldDF.DfaoComposite",
+        PassPhase::kDefault,
+        [this, dfaoTex, boundAo, outAoTex, hasExisting](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_DfaoCompositePipe);
+            builder.Read(dfaoTex, RenderGraph::RGTextureRead::SampledCompute);
+            if (hasExisting)
+                builder.Read(boundAo, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Write(outAoTex, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, dfaoTex, boundAo, outAoTex, intensity, hasExisting, outWidth, outHeight](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd || !m_DfaoCompositeMeta)
+                return;
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_DfaoCompositePipe);
+            const TextureHandle dTex = ctx.GetTexture(dfaoTex);
+            const TextureHandle bTex = ctx.GetTexture(boundAo);
+            const TextureHandle oTex = ctx.GetTexture(outAoTex);
+            if (!pipe.IsValid() || !dTex.IsValid() || !bTex.IsValid() || !oTex.IsValid())
+                return;
+
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = m_DfaoCompositeLayout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "WorldDFDfaoComposite.DS0";
+            const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            NamedDescriptorWriter wd(m_Device, ds, *m_DfaoCompositeMeta, 0u);
+            wd.AddCombinedImageSampler("uDfao", dTex, m_LinearSampler);
+            wd.AddCombinedImageSampler("uAOIn", bTex, m_LinearSampler);
+            uint32_t outSlot = 0u;
+            DescriptorType outType{};
+            if (!TryGetSet0BindingByName(*m_DfaoCompositeMeta, "uAOOut", outSlot, outType))
+                return;
+            m_Device->UpdateStorageImageBinding(ds, outSlot, oTex);
+            wd.Flush();
+
+            const DfaoCompositePushConstants pc{std::clamp(intensity, 0.0f, 1.0f), hasExisting ? 1u : 0u, 0u, 0u};
+            ctx.Cmd->SetPipeline(pipe);
+            ctx.Cmd->SetPushConstants(pc);
+            ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+            ctx.Cmd->Dispatch((outWidth + 7u) / 8u, (outHeight + 7u) / 8u, 1u);
+        });
+    return pass.IsValid();
+}
+
+namespace
+{
+uint64_t MakeViewClipmapKey(uint64_t worldId, uint32_t viewId)
+{
+    return worldId ^ (static_cast<uint64_t>(viewId) * 0x9e3779b97f4a7c15ull);
+}
+} // namespace
+
 WorldDistanceFieldFeature::~WorldDistanceFieldFeature()
 {
     Shutdown();
@@ -646,6 +748,7 @@ WorldDistanceFieldFeature::~WorldDistanceFieldFeature()
 
 void WorldDistanceFieldFeature::Shutdown()
 {
+    m_ViewClipmaps.Clear();
     m_Pass.Shutdown();
     m_Device = nullptr;
 }
@@ -792,6 +895,144 @@ void WorldDistanceFieldFeature::RequestPipelines(IDevice& device)
     m_Pass.RequestPipelines(device);
 }
 
+WdfViewClipmapRG WorldDistanceFieldFeature::FindViewClipmap(const RenderGraph::RGFrame& frame,
+                                                            const uint64_t worldId,
+                                                            const uint32_t viewId) const
+{
+    const auto* cached = m_ViewClipmaps.Find(MakeViewClipmapKey(worldId, viewId));
+    if (!cached || cached->Frame != &frame || cached->FrameIndex != frame.FrameIndex() ||
+        cached->WorldId != worldId || cached->ViewId != viewId || !cached->IsValid())
+        return {};
+    return *cached;
+}
+
+WdfViewClipmapRG WorldDistanceFieldFeature::EnsureViewClipmap(RenderGraph::RGFrame& frame,
+                                                              IDevice& device,
+                                                              const uint64_t worldId,
+                                                              const uint32_t viewId,
+                                                              const Mathematics::Vector3& focusPos,
+                                                              const float maxTraceDistance)
+{
+    if (const WdfViewClipmapRG existing = FindViewClipmap(frame, worldId, viewId); existing.IsValid())
+        return existing;
+
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || entry->primitives.empty())
+        return {};
+
+    if (m_Device != &device)
+        OnDeviceRebuilt(&device);
+    if (!m_Pass.IsInitialized() && !m_Pass.Initialize(device))
+        return {};
+
+    const WorldDistanceFieldConfig& cfg = entry->config;
+    const float effectiveMaxTrace = std::clamp(maxTraceDistance, 4.0f, 256.0f);
+    const float effectiveBaseVoxel =
+        cfg.baseVoxelSize > 0.0f ? cfg.baseVoxelSize : std::clamp(effectiveMaxTrace / 192.0f, 0.20f, 0.50f);
+    const std::vector<WdfCascadeGPU> cascades =
+        ComputeWdfCascades(focusPos, effectiveBaseVoxel, cfg.resolution, cfg.cascadeCount);
+    if (cascades.empty())
+        return {};
+
+    const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
+    const size_t res = static_cast<size_t>(cfg.resolution);
+    const size_t dfBytes = cascades.size() * res * res * res * sizeof(float);
+
+    BufferDesc casDesc{casBytes,
+                       static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                       BufferMemoryUsage::DeviceLocal};
+    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
+
+    const std::string casName = "WorldDF.SharedCascades." + std::to_string(worldId) + ".V" + std::to_string(viewId);
+    const std::string dfName = "WorldDF.SharedBuffer." + std::to_string(worldId) + ".V" + std::to_string(viewId);
+    const RenderGraph::RGBuffer casRG = frame.CreateBuffer(casName.c_str(), casDesc);
+    const RenderGraph::RGBuffer dfRG = frame.CreateBuffer(dfName.c_str(), dfDesc);
+    if (!casRG.IsValid() || !dfRG.IsValid())
+        return {};
+
+    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG))
+        return {};
+
+    WdfViewClipmapRG out{};
+    out.Frame = &frame;
+    out.FrameIndex = frame.FrameIndex();
+    out.WorldId = worldId;
+    out.ViewId = viewId;
+    out.CascadesBuf = casRG;
+    out.DistanceFieldBuf = dfRG;
+    out.Resolution = cfg.resolution;
+    out.CascadeCount = static_cast<uint32>(cascades.size());
+    out.MaxDistance = cfg.maxDistance;
+    out.BaseVoxelSize = effectiveBaseVoxel;
+    m_ViewClipmaps.InsertOrAssign(MakeViewClipmapKey(worldId, viewId), out);
+    ++m_ClipmapBuildCount;
+    return out;
+}
+
+RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareDfaoOverlay(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    const uint64_t worldId,
+    const uint32_t viewId,
+    const Mathematics::Vector3& focusPos,
+    const Mathematics::Matrix4x4& invViewProj,
+    const RenderGraph::RGTexture depthTex,
+    const RenderGraph::RGTexture existingAoTex,
+    const float intensity,
+    const float maxTraceDistance,
+    const uint32_t width,
+    const uint32_t height,
+    const RenderGraph::RGTexture normalTex)
+{
+    if (!depthTex.IsValid() || width == 0u || height == 0u || intensity <= 1e-4f)
+        return existingAoTex;
+
+    const WdfViewClipmapRG clipmap =
+        EnsureViewClipmap(frame, device, worldId, viewId, focusPos, maxTraceDistance);
+    if (!clipmap.IsValid())
+        return existingAoTex;
+
+    RenderGraph::RGTexture effectiveNormal = normalTex;
+    if (!effectiveNormal.IsValid())
+        effectiveNormal = CreateFallbackNormalTex(frame, viewId);
+    if (!effectiveNormal.IsValid())
+        return existingAoTex;
+
+    TextureDesc aoDesc{};
+    aoDesc.width = width;
+    aoDesc.height = height;
+    aoDesc.depth = aoDesc.mipLevels = aoDesc.arrayLayers = aoDesc.sampleCount = 1u;
+    aoDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    aoDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+
+    const std::string dfaoName = "WorldDF.DFAO.Overlay." + std::to_string(viewId);
+    const RenderGraph::RGTexture dfaoRG = frame.CreateTexture(dfaoName.c_str(), aoDesc);
+    if (!dfaoRG.IsValid())
+        return existingAoTex;
+
+    const float traceDist = std::clamp(maxTraceDistance * 0.25f, 4.0f, 16.0f);
+    WdfTraceParamsGPU traceParams{};
+    traceParams.invViewProj = invViewProj;
+    traceParams.originAndMaxDist = Mathematics::Vector4(focusPos.x, focusPos.y, focusPos.z, traceDist);
+    traceParams.params = Mathematics::Vector4(static_cast<float>(clipmap.Resolution),
+                                              static_cast<float>(clipmap.CascadeCount),
+                                              clipmap.MaxDistance,
+                                              0.1f);
+    if (!m_Pass.DeclareDFAO(frame, clipmap.CascadesBuf, clipmap.DistanceFieldBuf,
+                            depthTex, effectiveNormal, traceParams, width, height, dfaoRG))
+        return existingAoTex;
+
+    const std::string outName = "WorldDF.DFAO.Out." + std::to_string(viewId);
+    const RenderGraph::RGTexture outRG = frame.CreateTexture(outName.c_str(), aoDesc);
+    if (!outRG.IsValid())
+        return existingAoTex;
+    if (!m_Pass.DeclareDfaoComposite(frame, dfaoRG, existingAoTex, intensity, width, height, outRG))
+        return existingAoTex;
+
+    ++m_DispatchedFrameCount;
+    return outRG;
+}
+
 RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareSunShadowMask(
     RenderGraph::RGFrame& frame,
     IDevice& device,
@@ -818,43 +1059,16 @@ RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareSunShadowMask(
             static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)))
         return {};
 
-    if (m_Device != &device)
-        OnDeviceRebuilt(&device);
-    if (!m_Pass.IsInitialized() && !m_Pass.Initialize(device))
-        return {};
-
-    const WorldDistanceFieldConfig& cfg = entry->config;
     const float effectiveMaxTrace = std::clamp(maxTraceDistance, 4.0f, 256.0f);
-    const float effectiveBaseVoxel =
-        cfg.baseVoxelSize > 0.0f ? cfg.baseVoxelSize : std::clamp(effectiveMaxTrace / 192.0f, 0.20f, 0.50f);
-    const std::vector<WdfCascadeGPU> cascades =
-        ComputeWdfCascades(focusPos, effectiveBaseVoxel, cfg.resolution, cfg.cascadeCount);
-    if (cascades.empty())
-        return {};
-
-    const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t res = static_cast<size_t>(cfg.resolution);
-    const size_t dfBytes = cascades.size() * res * res * res * sizeof(float);
-
-    BufferDesc casDesc{casBytes,
-                       static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
-                       BufferMemoryUsage::DeviceLocal};
-    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
-
-    const std::string casName = "WorldDF.MaskCascades." + std::to_string(worldId) + ".V" + std::to_string(viewId);
-    const std::string dfName = "WorldDF.MaskBuffer." + std::to_string(worldId) + ".V" + std::to_string(viewId);
-    const RenderGraph::RGBuffer casRG = frame.CreateBuffer(casName.c_str(), casDesc);
-    const RenderGraph::RGBuffer dfRG = frame.CreateBuffer(dfName.c_str(), dfDesc);
-    if (!casRG.IsValid() || !dfRG.IsValid())
+    const WdfViewClipmapRG clipmap =
+        EnsureViewClipmap(frame, device, worldId, viewId, focusPos, effectiveMaxTrace);
+    if (!clipmap.IsValid())
         return {};
 
     RenderGraph::RGTexture effectiveNormal = normalTex;
     if (!effectiveNormal.IsValid())
         effectiveNormal = CreateFallbackNormalTex(frame, viewId);
     if (!effectiveNormal.IsValid())
-        return {};
-
-    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG))
         return {};
 
     TextureDesc sunDesc{};
@@ -870,12 +1084,12 @@ RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareSunShadowMask(
     WdfSunShadowParamsGPU sunParams{};
     sunParams.invViewProj = invViewProj;
     sunParams.sunDirAndTanAngle = Mathematics::Vector4(sunDir.x, sunDir.y, sunDir.z, std::clamp(sunTanAngle, 0.005f, 0.5f));
-    sunParams.params = Mathematics::Vector4(static_cast<float>(cfg.resolution),
-                                            static_cast<float>(cascades.size()),
-                                            cfg.maxDistance,
+    sunParams.params = Mathematics::Vector4(static_cast<float>(clipmap.Resolution),
+                                            static_cast<float>(clipmap.CascadeCount),
+                                            clipmap.MaxDistance,
                                             effectiveMaxTrace);
-    if (!m_Pass.DeclareSunFarShadow(frame, casRG, dfRG, depthTex, effectiveNormal, sunParams,
-                                    source.Width, source.Height, sunRG))
+    if (!m_Pass.DeclareSunFarShadow(frame, clipmap.CascadesBuf, clipmap.DistanceFieldBuf,
+                                    depthTex, effectiveNormal, sunParams, source.Width, source.Height, sunRG))
         return {};
 
     const std::string maskName = "WorldDF.SunShadowMask.View" + std::to_string(viewId);

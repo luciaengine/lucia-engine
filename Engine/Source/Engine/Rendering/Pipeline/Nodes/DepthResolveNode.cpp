@@ -120,8 +120,8 @@ bool ViewNeedsDepthResolved(ViewDeclare& d)
         return true;
     if (d.Services.HasRTShadowMask())
         return true;
-    if (d.Services.GetWorldShadowSettings(d.View.worldId).ScreenSpaceShadows ||
-        d.Services.GetWorldShadowSettings(d.View.worldId).DistanceFieldShadows)
+    const auto& ws = d.Services.GetWorldShadowSettings(d.View.worldId);
+    if (ws.ScreenSpaceShadows || ws.DistanceFieldShadows || ws.DistanceFieldAO || ws.DistanceFieldLocalShadows)
         return true;
     if (d.Services.HasVirtualShadowInputs(d.Frame, d.View.id))
         return true;

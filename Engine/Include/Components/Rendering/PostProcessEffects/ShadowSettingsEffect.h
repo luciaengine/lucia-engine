@@ -122,6 +122,11 @@ struct ShadowSettingsEffect {
     float32 DistanceFieldShadowSoftness {0.06f};
     // Maximum world-space trace distance in meters for distance field shadows.
     float32 DistanceFieldShadowMaxDistance {48.0f};
+    // World-space Distance Field Ambient Occlusion (DFAO) + bent normals composited into View.GTAO.
+    bool DistanceFieldAO {false};
+    float32 DistanceFieldAOIntensity {0.85f};
+    // Optional soft-penumbra WDF shadows for up to 4 local point/spot lights.
+    bool DistanceFieldLocalShadows {false};
     // Directional foliage shadows use the rest pose beyond this distance in meters. Zero preserves sway.
     float32 FoliageShadowSwayDistance {0.0f};
 };

@@ -4537,6 +4537,9 @@ TEST(SceneIO, SaveThenLoad_RoundTripShadowSettingsEffect)
     shadow.DistanceFieldShadows = true;
     shadow.DistanceFieldShadowSoftness = 0.14f;
     shadow.DistanceFieldShadowMaxDistance = 72.0f;
+    shadow.DistanceFieldAO = true;
+    shadow.DistanceFieldAOIntensity = 0.65f;
+    shadow.DistanceFieldLocalShadows = true;
     w1.AddComponentImmediate(e, shadow);
     ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
 
@@ -4559,6 +4562,9 @@ TEST(SceneIO, SaveThenLoad_RoundTripShadowSettingsEffect)
     EXPECT_TRUE(s2->DistanceFieldShadows);
     EXPECT_FLOAT_EQ(s2->DistanceFieldShadowSoftness, 0.14f);
     EXPECT_FLOAT_EQ(s2->DistanceFieldShadowMaxDistance, 72.0f);
+    EXPECT_TRUE(s2->DistanceFieldAO);
+    EXPECT_FLOAT_EQ(s2->DistanceFieldAOIntensity, 0.65f);
+    EXPECT_TRUE(s2->DistanceFieldLocalShadows);
 }
 
 // A scene predating ShadowSettingsEffect.mode (no mode line) loads to Cascades,

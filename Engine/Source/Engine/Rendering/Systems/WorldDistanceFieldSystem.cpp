@@ -62,16 +62,20 @@ Mathematics::Vector3 TransformPoint(const ExtractedTransform& t, const Mathemati
     return {t.Position.x + r.x, t.Position.y + r.y, t.Position.z + r.z};
 }
 
-bool WorldWantsDistanceFieldShadows(ECS::World& world, RenderServices* services)
+bool WorldWantsDistanceField(ECS::World& world, RenderServices* services)
 {
-    if (services && services->GetWorldShadowSettings(world.GetWorldId()).DistanceFieldShadows)
-        return true;
+    if (services)
+    {
+        const auto& ws = services->GetWorldShadowSettings(world.GetWorldId());
+        if (ws.DistanceFieldShadows || ws.DistanceFieldAO || ws.DistanceFieldLocalShadows)
+            return true;
+    }
     bool wanted = false;
     world.Query<ECS::Read<Components::ShadowSettingsEffect>>()
         .Without<ECS::Disabled>()
         .Each([&wanted](ECS::EntityHandle, const Components::ShadowSettingsEffect& fx)
         {
-            if (fx.Enabled && fx.DistanceFieldShadows)
+            if (fx.Enabled && (fx.DistanceFieldShadows || fx.DistanceFieldAO || fx.DistanceFieldLocalShadows))
                 wanted = true;
         });
     return wanted;
@@ -289,7 +293,7 @@ void WorldDistanceFieldSystem::Update(ECS::World& world, float32)
         return;
 
     const uint64_t worldId = world.GetWorldId();
-    if (!WorldWantsDistanceFieldShadows(world, m_Services))
+    if (!WorldWantsDistanceField(world, m_Services))
     {
         if (m_ManagedWorlds.Contains(worldId))
         {

@@ -60,6 +60,10 @@ TEST(ScreenSpaceShadowSettings, DefaultsOffAndExtractionClampsAuthoredValues)
     EXPECT_FALSE(ResolvedShadowSettings{}.ScreenSpaceShadows);
     EXPECT_FALSE(effect.DistanceFieldShadows);
     EXPECT_FALSE(ResolvedShadowSettings{}.DistanceFieldShadows);
+    EXPECT_FALSE(effect.DistanceFieldAO);
+    EXPECT_FALSE(ResolvedShadowSettings{}.DistanceFieldAO);
+    EXPECT_FALSE(effect.DistanceFieldLocalShadows);
+    EXPECT_FALSE(ResolvedShadowSettings{}.DistanceFieldLocalShadows);
     const auto* descriptor = PostProcessEffectRegistry::Find(ECS::GetComponentTypeId<Components::ShadowSettingsEffect>());
     ASSERT_NE(descriptor, nullptr);
     ASSERT_NE(descriptor->Extract, nullptr);
@@ -70,6 +74,9 @@ TEST(ScreenSpaceShadowSettings, DefaultsOffAndExtractionClampsAuthoredValues)
     effect.DistanceFieldShadows = true;
     effect.DistanceFieldShadowSoftness = 2.0f;
     effect.DistanceFieldShadowMaxDistance = 1.0f;
+    effect.DistanceFieldAO = true;
+    effect.DistanceFieldAOIntensity = 3.0f;
+    effect.DistanceFieldLocalShadows = true;
     entity.Set(effect); world.ProcessCommands();
     PostProcessExtractedVolume output{};
     descriptor->Extract(world, entity.GetHandle(), {}, output);
@@ -78,6 +85,9 @@ TEST(ScreenSpaceShadowSettings, DefaultsOffAndExtractionClampsAuthoredValues)
     EXPECT_TRUE(output.ShadowSettings.DistanceFieldShadows);
     EXPECT_FLOAT_EQ(output.ShadowSettings.DistanceFieldShadowSoftness, 0.5f);
     EXPECT_FLOAT_EQ(output.ShadowSettings.DistanceFieldShadowMaxDistance, 4.0f);
+    EXPECT_TRUE(output.ShadowSettings.DistanceFieldAO);
+    EXPECT_FLOAT_EQ(output.ShadowSettings.DistanceFieldAOIntensity, 1.0f);
+    EXPECT_TRUE(output.ShadowSettings.DistanceFieldLocalShadows);
     effect.Enabled = false; entity.Set(effect); world.ProcessCommands();
     output = {};
     descriptor->Extract(world, entity.GetHandle(), {}, output);

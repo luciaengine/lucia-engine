@@ -952,7 +952,8 @@ float GE_ScreenSpaceShadow(float shadow, float linearDepth, vec2 screenPos)
     ge_lastContactShadowResult = 1.0;
 #if defined(GE_SCREEN_SPACE_SHADOWS_ENABLED) && !defined(GE_TRANSMISSION_ENABLED)
     ivec2 pixel = ivec2(screenPos);
-    if (ge_shadowParams.w > 0.0 && linearDepth < ge_shadowParams.w &&
+    bool farDfMask = ge_shadowFilterParams.z > 0.5;
+    if ((farDfMask || (ge_shadowParams.w > 0.0 && linearDepth < ge_shadowParams.w)) &&
         all(greaterThanEqual(pixel, ivec2(0))) &&
         all(lessThan(pixel, textureSize(ge_screenSpaceShadowMask, 0))))
     {
@@ -962,7 +963,7 @@ float GE_ScreenSpaceShadow(float shadow, float linearDepth, vec2 screenPos)
         if (GE_IsPrepassReceiver(packed, GE_CONTACT_RECEIVER_DEPTH,
                                  GE_PrepassReceiverFootprint(ge_prepassReceiverDepthGradient)))
         {
-            float fade = GE_ShadowDistanceFade(linearDepth, ge_shadowParams.w, ge_shadowFilterParams.y);
+            float fade = farDfMask ? 0.0 : GE_ShadowDistanceFade(linearDepth, ge_shadowParams.w, ge_shadowFilterParams.y);
             ge_lastContactShadowResult = mix(visibility, 1.0, fade);
         }
     }
@@ -1062,6 +1063,8 @@ float GE_SampleShadow(vec3 posWS, vec3 normalWS, float linearDepth, vec3 lightDi
     if (linearDepth > ge_shadowParams.w)
     {
         float farTerrain = GE_TerrainShadow(posWS, maxPenumbraWorld);
+        if (ge_shadowFilterParams.z > 0.5)
+            farTerrain = GE_ScreenSpaceShadow(farTerrain, linearDepth, screenPos);
         ge_lastBaseShadowResult = farTerrain;
         ge_lastShadowResult = farTerrain;
         return farTerrain;

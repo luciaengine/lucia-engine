@@ -38,6 +38,9 @@ struct ResolvedShadowSettings {
     bool DistanceFieldShadows = false;
     float32 DistanceFieldShadowSoftness = 0.06f;
     float32 DistanceFieldShadowMaxDistance = 48.0f;
+    bool DistanceFieldAO = false;
+    float32 DistanceFieldAOIntensity = 0.85f;
+    bool DistanceFieldLocalShadows = false;
 };
 
 } // namespace Renderer

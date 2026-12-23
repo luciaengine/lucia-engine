@@ -206,6 +206,25 @@ void RegisterShadowSettingsEffectInspector()
             [](Shadow& u, float v) { u.DistanceFieldShadowMaxDistance = std::clamp(v, 4.0f, 256.0f); },
             48.0f, "Maximum world-space distance in meters for World Distance Field shadow tracing.",
             {}, 4.0f, 256.0f);
+        AddToggleRow(ctx.Parent, "Distance Field AO", effect->DistanceFieldAO,
+            [w, e, n, undo](bool enabled)
+            {
+                CommitComponentWithUndo<Shadow>(w, e, n, undo, "Toggle Distance Field AO",
+                    [enabled](Shadow& shadow) { shadow.DistanceFieldAO = enabled; });
+            },
+            "Composite world-space Distance Field Ambient Occlusion and bent normals into View.GTAO "
+            "using the shared World Distance Field clipmap.");
+        AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "DF AO Intensity",
+            effect->DistanceFieldAOIntensity, w, e, n, undo, "Change DF AO Intensity",
+            [](Shadow& u, float v) { u.DistanceFieldAOIntensity = std::clamp(v, 0.0f, 1.0f); },
+            0.85f, "Blend strength of Distance Field Ambient Occlusion.", {}, 0.0f, 1.0f);
+        AddToggleRow(ctx.Parent, "DF Local Light Shadows", effect->DistanceFieldLocalShadows,
+            [w, e, n, undo](bool enabled)
+            {
+                CommitComponentWithUndo<Shadow>(w, e, n, undo, "Toggle DF Local Light Shadows",
+                    [enabled](Shadow& shadow) { shadow.DistanceFieldLocalShadows = enabled; });
+            },
+            "Trace soft-penumbra World Distance Field shadows for up to four nearest point and spot lights.");
 
         AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Max Shadow Distance",
             effect->MaxShadowDistance, w, e, n, undo, "Change Max Shadow Distance",

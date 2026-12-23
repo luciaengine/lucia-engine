@@ -6,6 +6,7 @@
 #include "Engine/Rendering/ResolvedShadowSettings.h"
 #include "Engine/Rendering/ViewLodPolicy.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
@@ -1811,7 +1812,10 @@ void ShadowMapRenderFeature::BuildShadowDataGPU(const CascadeFrameData& cascadeF
     out.shadowFilterParams[1] = view
         ? rs.GetWorldShadowSettings(view->worldId).DistanceFadeFraction
         : Components::ShadowSettingsEffect{}.DistanceFadeFraction;
-    out.shadowFilterParams[2] = 0.0f;
+    const auto* wdf = rs.GetFeature<WorldDistanceFieldFeature>();
+    const bool farDfMask = view && wdf && wdf->HasWorldData(view->worldId) &&
+                           rs.GetWorldShadowSettings(view->worldId).DistanceFieldShadows;
+    out.shadowFilterParams[2] = farDfMask ? 1.0f : 0.0f;
     out.shadowFilterParams[3] = 0.0f;
 
     WriteTerrainShadowMap(viewId, rs, rgFrame.FrameIndex(), out);
