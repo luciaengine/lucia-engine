@@ -409,8 +409,8 @@ TEST(EditorShortcutsBindings, HierarchyKeysNameTheEntityEditCommands)
 TEST(EditorShortcutsBindings, DeleteRemovesTheSelectedStateInTheScribeOutline)
 {
     ScopedCatalogDefaultBindings defaults;
-    EXPECT_TRUE(Editor::MatchesCatalogShortcut("AI State Tree", "Remove State", Input::kKeyCode_Delete, 0));
-    EXPECT_FALSE(Editor::MatchesCatalogShortcut("AI State Tree", "Remove State", Input::kKeyCode_Delete, Input::kModShift));
+    EXPECT_TRUE(Editor::MatchesCatalogShortcut("State Tree", "Remove State", Input::kKeyCode_Delete, 0));
+    EXPECT_FALSE(Editor::MatchesCatalogShortcut("State Tree", "Remove State", Input::kKeyCode_Delete, Input::kModShift));
 }
 
 TEST(EditorShortcutsBindings, TheTerrainBrushRowsNameTheKeysTheBrushTakesAndTheCameraRowsTheKeysTheViewSteps)

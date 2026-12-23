@@ -29,7 +29,7 @@ const AREAS = [
   { id: 'physics', label: 'Physics', summary: 'Jolt Physics bodies, constraints, ragdolls, vehicles, queries, and ocean buoyancy.' },
   { id: 'animation', label: 'Animation', summary: 'Skeletal clips, humanoid retargeting, animation graphs, Foot IK, and Motion Matching.' },
   { id: 'assets', label: 'Assets & Level Design', summary: 'GUID AssetDatabase, importers, block compression, SDF modeling, and PolyMesh.' },
-  { id: 'ai', label: 'Navigation & AI', summary: 'Navigation surfaces, autonomous agents, AI State Trees, option sets, and flocking.' },
+  { id: 'ai', label: 'Navigation & AI', summary: 'Navigation surfaces, autonomous agents, State Trees, option sets, and flocking.' },
   { id: 'audio', label: 'Audio', summary: '3D spatial audio, acoustic scenes, physics impact routing, and procedural synthesis.' },
   { id: 'ui', label: 'UI & Localization', summary: 'Flexbox CSS/UXML interfaces, scaling, SVG, text effects, and ICU localization.' },
   { id: 'packages', label: 'Packages', summary: 'Package Manager, Humanoid, Three.js native runtime, EzTree, Foil UV, and tinyNeDO.' },

@@ -82,7 +82,7 @@ constexpr const char* kRunStateReason = "This state runs another program file, a
                                         "children. Add the state in that file, or under another state.";
 
 // The shortcut catalog entry of Remove State (EditorShortcuts.cpp).
-constexpr const char* kShortcutGroup = "AI State Tree";
+constexpr const char* kShortcutGroup = "State Tree";
 constexpr const char* kRemoveStateShortcut = "Remove State";
 
 // The fill variant of the action button (InspectorActionButton.css): Add Child State and Remove State fill the field
@@ -477,7 +477,7 @@ constexpr const char* kCreateMenuPath = "Create\xC2\xA0>\xC2\xA0" "AI\xC2\xA0Pro
 constexpr const char* kStartTitle = "This program has only its root state";
 constexpr const char* kStartAddTooltip = "Adds a state under the root, selects it and opens its name for editing.";
 constexpr const char* kStartGuideLabel = "Open Docs in Browser";
-constexpr const char* kStartGuideTooltip = "Opens the documentation page \"AI State Tree\" in your web browser. Its "
+constexpr const char* kStartGuideTooltip = "Opens the documentation page \"State Tree\" in your web browser. Its "
                                            "example shows a program file with states, tasks and transitions.";
 // The root is the first state: the states are depth first.
 constexpr uint16 kRootState = 0;
@@ -548,7 +548,7 @@ void ScribePanel::Register(UndoRedoService* undo)
 
     EditorPanelDescriptor panel;
     panel.PanelId = kScribePanelId;
-    panel.Title = "AI State Tree";
+    panel.Title = "State Tree";
     panel.TabIconClass = "dock-scribe-icon";
     // A program's outline is tall, so the panel docks in the Inspector's column.
     panel.DefaultDockAnchorPanelId = EditorPanelIds::Inspector;
@@ -565,7 +565,7 @@ void ScribePanel::Register(UndoRedoService* undo)
 }
 
 ScribePanel::ScribePanel(std::shared_ptr<ScribeWorkspace> workspace)
-    : AssetBoundDockPanel("AI State Tree", std::string(kAssetSourceAliasEditor), "UI/panels/Scribe/ScribePanel.uxml", {}),
+    : AssetBoundDockPanel("State Tree", std::string(kAssetSourceAliasEditor), "UI/panels/Scribe/ScribePanel.uxml", {}),
       m_Workspace(std::move(workspace))
 {
     AddClass("scribe-panel");

@@ -1,6 +1,6 @@
 ---
-title: AI State Tree
-description: Author gameplay NPC behavior trees with utility scoring, tasks, conditions, and transitions in Lucia's AI State Tree panel.
+title: State Tree
+description: Author gameplay NPC behavior trees with utility scoring, tasks, conditions, and transitions in Lucia's State Tree panel.
 sidebar:
   order: 2
 ---
@@ -8,12 +8,12 @@ sidebar:
 Lucia's `AI` and `AIECS` modules drive autonomous **in-game NPC and character AI** (guards, enemies, companions, crowds) using hierarchical **AI State Trees**, **Option Sets** (utility scoring with `ResponseCurve` presets), **Flocking** (`FlockingSystem`), and fast neighbor lookups via `SpatialGrid` / `SpatialGridECS`.
 
 :::note
-**AI State Tree** is for runtime gameplay/NPC AI logic, separate from the editor's LLM-powered [AI Assistant and Tripo Studio](../editor/ai-assistant.mdx).
+**State Tree** is for runtime gameplay/NPC behavior logic, separate from the editor's LLM-powered [AI Assistant and Tripo Studio](../editor/ai-assistant.mdx).
 :::
 
-## Authoring in the AI State Tree panel
+## Authoring in the State Tree panel
 
-Create a new AI program from **Assets > Create > AI Program** (stored as a `.scribe` JSON file) and double-click it to open the **AI State Tree** panel:
+Create a new AI program from **Assets > Create > AI Program** (stored as a `.scribe` JSON file) and double-click it to open the **State Tree** panel:
 
 - Add child states under the root state and choose a selection policy (`utility`, `random`, or sequential).
 - Attach utility **Considerations** (`input`, range, and response curve such as `linear`, `logistic`, `polynomial`, or `step`) to score competing options like **Patrol**, **Chase**, **Defend**, or **Retreat**.
@@ -71,7 +71,7 @@ A complete guard patrol-and-chase state tree using utility scoring, tasks, condi
 
 ## Extending from C++ and C#
 
-Register custom inputs, sensors, conditions, tasks, events, and commands in `AIECS::AiRegistry` (or via C# AI bindings) so designers can combine them in the **AI State Tree** panel without editing engine code:
+Register custom inputs, sensors, conditions, tasks, events, and commands in `AIECS::AiRegistry` (or via C# AI bindings) so designers can combine them in the **State Tree** panel without editing engine code:
 
 - **Option sets & response curves:** Score candidate actions continuously using `AI/OptionSet.h` and `AI/ResponseCurve.h`.
 - **Spatial grid:** Query nearby allies, threats, or cover points in constant time with `SpatialGridECS`.

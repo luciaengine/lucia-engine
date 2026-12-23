@@ -2379,7 +2379,7 @@ TEST_F(ScribePanelLayoutTests, AddChildStateIsOffOnAStateThatRunsAProgram)
 // state stays. On the outline it removes the selected state, selects the next state, and the outline keeps the focus.
 TEST_F(ScribePanelLayoutTests, TheRemoveStateShortcutRemovesTheStateOnlyFromTheOutline)
 {
-    const TestStubs::ScopedCatalogShortcut removeKey("AI State Tree", "Remove State", Input::kKeyCode_Delete, 0, "Delete");
+    const TestStubs::ScopedCatalogShortcut removeKey("State Tree", "Remove State", Input::kKeyCode_Delete, 0, "Delete");
     const std::shared_ptr<ScribeWorkspace> workspace = std::make_shared<ScribeWorkspace>(&Undo, &Names);
     workspace->Open(File);
     UIManager manager{nullptr, &Assets()};
@@ -2436,7 +2436,7 @@ TEST_F(ScribePanelLayoutTests, TheHintWithNoSelectionNamesTheStateActionsAndTheK
         SCOPED_TRACE(test.Hint);
         std::optional<TestStubs::ScopedCatalogShortcut> removeKey;
         if (test.Bound)
-            removeKey.emplace("AI State Tree", "Remove State", Input::kKeyCode_Delete, 0, "Delete");
+            removeKey.emplace("State Tree", "Remove State", Input::kKeyCode_Delete, 0, "Delete");
         const std::shared_ptr<ScribeWorkspace> workspace = std::make_shared<ScribeWorkspace>(&Undo, &Names);
         workspace->Open(File);
         UIManager manager{nullptr, &Assets()};
@@ -2789,7 +2789,7 @@ TEST_F(ScribePanelLayoutTests, TheRemovalLineNamesTheUndoKey)
 // state before the next build of the outline.
 TEST_F(ScribePanelLayoutTests, TheRemoveStateShortcutFindsTheSelectedStateByItsId)
 {
-    const TestStubs::ScopedCatalogShortcut removeKey("AI State Tree", "Remove State", Input::kKeyCode_Delete, 0, "Delete");
+    const TestStubs::ScopedCatalogShortcut removeKey("State Tree", "Remove State", Input::kKeyCode_Delete, 0, "Delete");
     const std::shared_ptr<ScribeWorkspace> workspace = std::make_shared<ScribeWorkspace>(&Undo, &Names);
     workspace->Open(File);
     UIManager manager{nullptr, &Assets()};

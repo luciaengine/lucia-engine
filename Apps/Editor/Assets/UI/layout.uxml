@@ -115,7 +115,6 @@
           <DockLeafNode active="Inspector">
             <DockTabNode panel="Inspector" />
             <DockTabNode panel="Build" />
-            <DockTabNode panel="Scribe" />
           </DockLeafNode>
         </DockSplit>
       </DockLayout>
