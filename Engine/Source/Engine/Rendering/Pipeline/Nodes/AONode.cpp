@@ -537,8 +537,10 @@ void AONode::DeclareForView(ViewDeclare& d)
                 const auto& binding = bindings[idx];
                 if (!binding.Texture.IsValid())
                     continue;
-                const std::string outName = "ContactShadow.AOOut." + std::to_string(idx);
-                const auto contactOut = d.Frame.CreateTexture(outName.c_str(), fullDesc);
+                // World pass binds View.GTAO via frame.PhysicalTexture() during Declare
+                // (BuildPassResourcesRG), before transients are allocated, so keep this pool-backed.
+                const std::string outName = view.OutputPool + ".ContactShadow." + std::to_string(idx);
+                const auto contactOut = d.Frame.ImportPersistentTexture(outName.c_str(), fullDesc);
                 if (!contactOut.IsValid())
                     continue;
 

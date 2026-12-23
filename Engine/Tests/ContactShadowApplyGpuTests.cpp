@@ -203,6 +203,9 @@ TEST(ContactShadowApplyGpuTests, AONodeAppliesContactShadowMapToPublishedGtaoTex
 
         const auto aoOut = pipeline.GetOutputRG(viewId, "AO");
         ASSERT_TRUE(aoOut.IsValid()) << "AONode did not publish View.GTAO for ContactShadowReceiver";
+        // BuildPassResourcesRG resolves targets->GTAO via frame.PhysicalTexture() during Declare,
+        // before transient allocation, so the published texture must already be pool-backed.
+        ASSERT_TRUE(frame.PhysicalTexture(aoOut).IsValid());
 
         auto ticket = RequestTextureReadbackRG(device.get(), frame, aoOut, "ContactShadowReadback");
         ASSERT_NE(ticket, nullptr);
@@ -390,6 +393,9 @@ TEST(ContactShadowApplyGpuTests, AONodeCompositesMultipleReceiversAndActiveGtao)
 
         const auto aoOut = pipeline.GetOutputRG(viewId, "AO");
         ASSERT_TRUE(aoOut.IsValid());
+        // BuildPassResourcesRG resolves targets->GTAO via frame.PhysicalTexture() during Declare,
+        // before transient allocation, so the published texture must already be pool-backed.
+        ASSERT_TRUE(frame.PhysicalTexture(aoOut).IsValid());
 
         auto ticket = RequestTextureReadbackRG(device.get(), frame, aoOut, "MultiReceiverReadback");
         ASSERT_NE(ticket, nullptr);
