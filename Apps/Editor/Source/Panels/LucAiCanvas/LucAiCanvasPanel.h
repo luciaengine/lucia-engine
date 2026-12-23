@@ -118,6 +118,7 @@ private:
     void OnGraphChanged();
     void SetParameter(const char* key, const std::string& value);
     Graph::Node* SelectedNode();
+    const Graph::Node* SelectedNode() const;
     void ChooseReference();
     void ChooseImageLora();
     void RefreshImageLoraOptions(const std::string& selectedPath);
@@ -145,6 +146,7 @@ private:
     WeakRef<UIElement> m_FrameLayer;
     WeakRef<UIElement> m_FrameOutlineLayer;
     WeakRef<UIElement> m_FullscreenOverlay;
+    WeakRef<UIElement> m_InspectorDropZone;
     std::filesystem::path m_FullscreenPath;
     mutable Mathematics::Vector2 m_DropPosition;
     mutable std::string m_DropTargetNodeId;

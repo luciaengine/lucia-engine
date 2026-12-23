@@ -25,6 +25,8 @@
 #include "../TestTempDir.h"
 
 #include <chrono>
+#include <fstream>
+#include <iterator>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -1206,6 +1208,17 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
     auto refNode = Node("ref-1", kReference, {{kImagePort, Graph::PortDirection::Out, "image", {}, {}}});
     nodeWidget->BindModel(refNode, kGraphKind, visual);
     EXPECT_NE(nodeWidget->FindById("LucAiReferenceDropZone:ref-1"_sid), nullptr);
+    const std::filesystem::path editorAssets =
+        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
+        "Apps/Editor/Assets/UI/panels/LucAiCanvas";
+    std::ifstream layoutStream(editorAssets / "LucAiCanvas.uxml");
+    ASSERT_TRUE(layoutStream.is_open());
+    const std::string layoutXml{std::istreambuf_iterator<char>(layoutStream), std::istreambuf_iterator<char>()};
+    std::ifstream styleStream(editorAssets / "LucAiCanvas.css");
+    ASSERT_TRUE(styleStream.is_open());
+    const std::string styleCss{std::istreambuf_iterator<char>(styleStream), std::istreambuf_iterator<char>()};
+    EXPECT_NE(layoutXml.find("id=\"LucAiInspectorReferenceDropZone\""), std::string::npos);
+    EXPECT_NE(styleCss.find("--lucai-preview-background: var(--ui_color_bg_field);"), std::string::npos);
 
     const auto mediaPath = project.Path() / "Assets/LucAI/Generated/sample.png";
     std::filesystem::create_directories(mediaPath.parent_path());

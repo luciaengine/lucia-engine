@@ -702,6 +702,16 @@ void LucAiCanvasPanel::BindLayout()
     });
     bind("LucAiStop"_sid, [this] { StopRun(); });
     bind("LucAiChooseReference"_sid, [this] { ChooseReference(); });
+    if (auto* inspectorDrop = FindById("LucAiInspectorReferenceDropZone"_sid))
+    {
+        m_InspectorDropZone = MakeWeakRef(inspectorDrop);
+        inspectorDrop->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e) {
+            if (e.Button != 0 || m_Cancel || m_BoardReadOnly)
+                return;
+            ChooseReference();
+            e.Stop();
+        });
+    }
     if (auto* field = FindById<Dropdown>("LucAiUpscaler"_sid).Get())
     {
         std::vector<std::string> labels;
@@ -1349,11 +1359,21 @@ bool LucAiCanvasPanel::AcceptsPayload(UI::Interaction::PayloadTypeId typeId) con
 
 bool LucAiCanvasPanel::HitTestDropTarget(float x, float y, UI::Interaction::DropHit& hit) const
 {
+    m_DropPosition = {x, y};
+    m_DropTargetNodeId.clear();
+    if (const auto* inspectorDrop = m_InspectorDropZone.Get();
+        inspectorDrop && !inspectorDrop->HasClass("hidden") && inspectorDrop->ContainsPoint(x, y))
+    {
+        if (const auto* selected = SelectedNode(); selected && selected->TypeId == kReference)
+        {
+            m_DropTargetNodeId = selected->Id;
+            hit.Location = UI::Interaction::DropLocation::OnItem;
+            return true;
+        }
+    }
     const auto* canvas = m_Canvas.Get();
     if (!canvas || !canvas->ContainsPoint(x, y))
         return false;
-    m_DropPosition = {x, y};
-    m_DropTargetNodeId.clear();
     const auto graphPos = canvas->WindowToGraphPosition({x, y});
     for (auto it = m_Graph.Nodes.rbegin(); it != m_Graph.Nodes.rend(); ++it)
     {
@@ -1384,8 +1404,13 @@ UI::Interaction::DropFeedback LucAiCanvasPanel::CanDrop(const UI::Interaction::D
 void LucAiCanvasPanel::SetDropPreview(const UI::Interaction::DropPreviewState& state)
 {
     auto* canvas = m_Canvas.Get();
+    const auto* selected = SelectedNode();
     const bool showCanvas = state.Visible && state.Allowed && m_DropTargetNodeId.empty();
     SetClass(canvas, "lucai-asset-drop", showCanvas);
+    if (auto* inspectorDrop = FindById("LucAiInspectorReferenceDropZone"_sid))
+        SetClass(inspectorDrop, "lucai-reference-dropzone-active",
+                 state.Visible && state.Allowed && selected && selected->TypeId == kReference &&
+                     selected->Id == m_DropTargetNodeId);
     for (const auto& node : m_Graph.Nodes)
     {
         if (node.TypeId != kReference || !canvas)
@@ -2085,6 +2110,11 @@ Graph::Node* LucAiCanvasPanel::SelectedNode()
     return m_Canvas.Get() ? m_Graph.FindNode(m_Canvas.Get()->GetSelectedNodeId()) : nullptr;
 }
 
+const Graph::Node* LucAiCanvasPanel::SelectedNode() const
+{
+    return m_Canvas.Get() ? m_Graph.FindNode(m_Canvas.Get()->GetSelectedNodeId()) : nullptr;
+}
+
 void LucAiCanvasPanel::RefreshReferenceVersions(const Graph::Node* node)
 {
     const auto selectedVersion = node ? Parameter(*node, kReferenceVersion) : std::string{};
@@ -2225,6 +2255,7 @@ void LucAiCanvasPanel::RefreshSelection()
     if (reference || asset)
     {
         const auto file = Parameter(*node, kFile);
+        Show(FindById("LucAiInspectorReferenceDropZone"_sid), reference && file.empty());
         SetLabel(FindById<Label>("LucAiReferenceName"_sid).Get(), file.empty() ? "Choose an image under Assets." : file);
     }
     RefreshReferenceVersions(reference ? node : nullptr);

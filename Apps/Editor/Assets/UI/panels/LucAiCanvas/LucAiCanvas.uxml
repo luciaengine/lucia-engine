@@ -158,6 +158,9 @@
               <TextArea id="LucAiPrompt" class="lucai-prompt" />
             </UIElement>
             <UIElement id="LucAiReferenceGroup" class="lucai-detail-group hidden">
+              <UIElement id="LucAiInspectorReferenceDropZone" class="lucai-reference-dropzone lucai-inspector-dropzone hidden">
+                <Label class="lucai-reference-dropzone-label" text="Drop image here" />
+              </UIElement>
               <Button id="LucAiChooseReference" class="secondary lucai-inspector-action" text="Choose Project Image">
                 <UIElement class="button-glyph lucai-icon lucai-icon-folder" />
               </Button>

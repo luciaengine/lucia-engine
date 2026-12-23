@@ -6,7 +6,7 @@
     --lucai-accent: var(--ui_color_accent_blue_hover);
     --lucai-highlight: var(--ui_color_bg_selected);
     --lucai-background: var(--ui_color_bg_panel);
-    --lucai-preview-background: var(--ui_color_bg_input);
+    --lucai-preview-background: var(--ui_color_bg_field);
     flex-grow: 1;
     min-height: 0;
     background-color: var(--lucai-background);
@@ -487,21 +487,31 @@
 }
 
 .lucai-reference-dropzone {
+    display: flex;
+    flex-direction: column;
     flex-grow: 1;
+    align-self: stretch;
     min-height: 112px;
     margin: 4px;
-    border-width: 1px;
+    border-width: 2px;
     border-style: dashed;
-    border-color: var(--lucai-divider);
-    border-radius: 5px;
+    border-color: var(--ui_color_text_dim);
+    border-radius: 6px;
     background-color: var(--lucai-preview-background);
     align-items: center;
     justify-content: center;
     pointer-events: none;
 }
 
+.lucai-inspector-dropzone {
+    pointer-events: auto;
+    cursor: pointer;
+    min-height: 120px;
+    margin: 0;
+}
+
 .lucai-reference-dropzone-label {
-    color: var(--lucai-muted);
+    color: var(--lucai-ink);
     font-size: 12px;
     pointer-events: none;
 }
