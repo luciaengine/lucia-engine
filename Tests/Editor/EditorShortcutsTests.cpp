@@ -278,36 +278,31 @@ TEST(EditorShortcutsCapture, SuppressionFollowsTheArmedCountAndConsumedLatch)
 }
 
 
-// The catalog's one platform-conditional default. Finder renames on Return, so
-// macOS binds Return alongside F2; every other platform leaves Return to the
-// Assets panel's open behaviour, as Explorer and the Linux file managers do.
-// F2 is the binding both platforms share.
-TEST(EditorShortcutsBindings, AssetsRenameBindsReturnOnMacOsOnly)
+// Hierarchy and Assets bind F2 as the primary rename shortcut and Enter as the
+// alternate shortcut on all platforms.
+TEST(EditorShortcutsBindings, RenameBindsF2AndEnterOnAllPlatforms)
 {
-    const ShortcutCatalogEntry* rename = nullptr;
-    for (const ShortcutCatalogEntry& entry : GetShortcutCatalog())
+    for (const char* group : {"Assets", "Hierarchy"})
     {
-        if (std::string_view(entry.groupLabel) == "Assets" &&
-            std::string_view(entry.displayName) == "Rename")
+        const ShortcutCatalogEntry* rename = nullptr;
+        for (const ShortcutCatalogEntry& entry : GetShortcutCatalog())
         {
-            rename = &entry;
-            break;
+            if (std::string_view(entry.groupLabel) == group &&
+                std::string_view(entry.displayName) == "Rename")
+            {
+                rename = &entry;
+                break;
+            }
         }
+        ASSERT_NE(rename, nullptr) << group;
+
+        const std::vector<ShortcutBinding> defaults = DefaultShortcutBindings(*rename);
+        ASSERT_EQ(defaults.size(), 2u) << group;
+        EXPECT_EQ(defaults[0].key, Input::kKeyCode_F2) << group;
+        EXPECT_EQ(defaults[0].mods, 0) << group;
+        EXPECT_EQ(defaults[1].key, Input::kKeyCode_Enter) << group;
+        EXPECT_EQ(defaults[1].mods, 0) << group;
     }
-    ASSERT_NE(rename, nullptr);
-
-    const std::vector<ShortcutBinding> defaults = DefaultShortcutBindings(*rename);
-    ASSERT_FALSE(defaults.empty());
-    EXPECT_EQ(defaults[0].key, Input::kKeyCode_F2);
-    EXPECT_EQ(defaults[0].mods, 0);
-
-#ifdef __APPLE__
-    ASSERT_EQ(defaults.size(), 2u);
-    EXPECT_EQ(defaults[1].key, Input::kKeyCode_Enter);
-    EXPECT_EQ(defaults[1].mods, 0) << "an unmodified Return, so it reads as the Finder gesture";
-#else
-    EXPECT_EQ(defaults.size(), 1u) << "Return keeps its open behaviour off macOS";
-#endif
 }
 
 // A menu row shows the key its panel's key map binds now, so a rebinding shows in the menu too.
@@ -383,9 +378,9 @@ TEST(EditorShortcutsBindings, FileMenuSaveEntriesShowTheirDefaultBindings)
               Editor::FormatShortcutBinding(Input::kKeyCode_S, primary | Input::kModShift));
 }
 
-// The Hierarchy's key map, through the catalog's defaults: F2 renames the selected entity,
+// The Hierarchy's key map, through the catalog's defaults: F2 or Enter renames the selected entity,
 // Delete deletes it and the primary modifier with D duplicates it, each as the command id its
-// context menu entry carries. macOS also renames on Return, as the Assets panel does.
+// context menu entry carries.
 TEST(EditorShortcutsBindings, HierarchyKeysNameTheEntityEditCommands)
 {
     ScopedCatalogDefaultBindings defaults;
@@ -397,11 +392,7 @@ TEST(EditorShortcutsBindings, HierarchyKeysNameTheEntityEditCommands)
     EXPECT_EQ(Editor::HierarchyEntityCommandForKey(Input::kKeyCode_D, primary), Editor::kHierarchyCmdDuplicate);
     EXPECT_EQ(Editor::HierarchyEntityCommandForKey(Input::kKeyCode_F2, Input::kModShift), 0u)
         << "Shift+F2 belongs to the CPU profiler, not to rename";
-#ifdef __APPLE__
     EXPECT_EQ(Editor::HierarchyEntityCommandForKey(Input::kKeyCode_Enter, 0), Editor::kHierarchyCmdRename);
-#else
-    EXPECT_EQ(Editor::HierarchyEntityCommandForKey(Input::kKeyCode_Enter, 0), 0u);
-#endif
 }
 
 // The Scribe outline's key map, through the catalog's defaults: Delete removes the selected state, as Delete deletes

@@ -209,10 +209,6 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
     const bool isApple = Platform::PrimaryShortcutModifierIsCommand();
     const int kDefaultPrimaryShortcutModifier = isApple ? kModSuper : kModControl;
     const int kAlternatePrimaryShortcutModifier = isApple ? kModControl : kModSuper;
-    // Finder renames on Return, so the Assets panel and the Hierarchy do too.
-    // F2 stays the cross-platform binding; elsewhere Return keeps its open
-    // behavior, which is what Explorer and the Linux file managers do.
-    const int kRenameAlternateKey = isApple ? kKeyCode_Enter : 0;
     static const std::vector<ShortcutCatalogEntry> kCatalog = {
         // --- Global (editable; consumed via MatchesCatalogShortcut / InputSystem) ---
         {"Global", "Save Scene",         kEditorGlobalContext, kEditorSaveScene,      kKeyCode_S,      kDefaultPrimaryShortcutModifier, false,
@@ -284,7 +280,7 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
                                          kKeyCode_D,      kAlternatePrimaryShortcutModifier},
         {"Hierarchy", "Delete",    0, 0, kKeyCode_Delete, 0, false},
         {"Hierarchy", "Rename",    0, 0, kKeyCode_F2,     0, false,
-                                   kRenameAlternateKey, 0},
+                                   kKeyCode_Enter, 0},
         {"Hierarchy", "Create Prefab", 0, 0, kKeyCode_P, kDefaultPrimaryShortcutModifier | kModShift, false,
                                        kKeyCode_P, kAlternatePrimaryShortcutModifier | kModShift},
 
@@ -294,7 +290,7 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
         // --- Assets Panel (hardcoded) -------------------------------------
         {"Assets", "Toggle Preview", 0, 0, kKeyCode_F, kModShift, false},
         {"Assets", "Rename",         0, 0, kKeyCode_F2, 0, false,
-                                     kRenameAlternateKey, 0},
+                                     kKeyCode_Enter, 0},
 
         // --- Asset Preview (editable wheel bindings; consumed by AssetViewPanel)
         {"Asset Preview", "Dolly In/Out",      0, 0, kShortcutKeyMouseScroll, 0,           false},
