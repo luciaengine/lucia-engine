@@ -10,6 +10,7 @@
 namespace GameEngine::Engine::Renderer
 {
 class RenderServices;
+struct SurfaceBlendProjectSettings;
 }
 
 namespace GameEngine::Rendering
@@ -110,6 +111,14 @@ Rendering::NextGenRenderProjectSettings LoadProjectNextGenRenderSettings(
     const std::filesystem::path& workspaceRoot);
 bool SaveProjectNextGenRenderSettings(const std::filesystem::path& workspaceRoot,
                                       const Rendering::NextGenRenderProjectSettings& settings);
+
+Engine::Renderer::SurfaceBlendProjectSettings GetSurfaceBlendSettings(const SettingsStore& store);
+void SetSurfaceBlendSettings(SettingsStore& store,
+                             const Engine::Renderer::SurfaceBlendProjectSettings& settings);
+Engine::Renderer::SurfaceBlendProjectSettings LoadProjectSurfaceBlendSettings(
+    const std::filesystem::path& workspaceRoot);
+bool SaveProjectSurfaceBlendSettings(const std::filesystem::path& workspaceRoot,
+                                     const Engine::Renderer::SurfaceBlendProjectSettings& settings);
 
 // Applies an already-loaded project settings snapshot. The all-window editor
 // path uses this overload so every window receives the exact same snapshot and

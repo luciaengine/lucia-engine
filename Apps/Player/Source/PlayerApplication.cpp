@@ -477,6 +477,7 @@ bool PlayerApplication::Initialize()
         {
             Engine::Renderer::PrimitiveGenerator::RegisterAll(*rs);
             m_GameConfig.virtualMaterials.ApplyTo(*rs, EngineCore::GetInstance().GetResolvedAssetRoot());
+            m_GameConfig.surfaceBlend.ApplyToRuntime(*rs);
         }
     }
 
@@ -569,6 +570,7 @@ RuntimeHostDesc PlayerApplication::MakeRuntimeHostDesc() const
     desc.LodSelection = m_GameConfig.lodSelection;
     desc.RenderQuality = m_GameConfig.renderQuality;
     desc.VirtualMaterials = m_GameConfig.virtualMaterials;
+    desc.SurfaceBlend = m_GameConfig.surfaceBlend;
     desc.SortingLayers = m_GameConfig.sortingLayers;
     desc.RenderPipeline = m_GameConfig.renderPipeline;
     desc.UIScale = m_GameConfig.uiScale;

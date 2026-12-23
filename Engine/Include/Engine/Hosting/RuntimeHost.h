@@ -6,6 +6,7 @@
 #include "Engine/Build/GameConfig.h"
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "Engine/Rendering/LodProjectSettings.h"
+#include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
@@ -67,6 +68,8 @@ struct RuntimeHostDesc
     Rendering::AntiAliasingProjectSettings RenderQuality;
     /// Project-wide virtual material streaming pool, encoding, mip-bias, and visualization defaults.
     Rendering::VirtualMaterialProjectSettings VirtualMaterials;
+    /// Project-wide screen-space surface blending defaults (sanitized to DebugMode=Off in runtime).
+    Engine::Renderer::SurfaceBlendProjectSettings SurfaceBlend;
     Rendering::SortingLayers SortingLayers = Rendering::SortingLayers::Defaults();
     /// Asset-relative path of the .rendergraph to render with; empty selects the engine's
     /// default pipeline.

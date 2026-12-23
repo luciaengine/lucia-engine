@@ -9,6 +9,8 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/SurfaceBlendBridgeSystem.h"
+#include "Editor/Settings/Render/RenderProjectSettings.h"
+#include "Editor/Settings/Render/SurfaceBlendSettingsPage.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Logger/Logger.h"
@@ -55,13 +57,6 @@ Engine::Renderer::SurfaceBlendSettings ReadCurrentSettings(Engine::Renderer::Sur
     if (feature.HasEditorOverrideSettings())
         return feature.ResolveEffectiveSettings({});
     return feature.GetProjectSettings();
-}
-
-void WriteSettingsLive(Engine::Renderer::SurfaceBlendFeature& feature,
-                       const Engine::Renderer::SurfaceBlendSettings& settings)
-{
-    feature.SetProjectSettings(settings);
-    feature.SetEditorOverrideSettings(settings);
 }
 
 const char* PresetLabel(Components::SurfaceBlendPreset preset)
@@ -424,7 +419,7 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
         if (tunePresetDrop)
             tunePresetDrop->SetOptionsFromLabels({"Small", "Medium", "Large", "Extra Large"});
 
-        auto mutateSettings = [state, &view](auto&& fn) {
+        auto mutateSettings = [state, &view](auto&& fn, bool persistToProject) {
             if (state->Syncing)
                 return;
             auto* f = FindSurfaceBlendFeature(view);
@@ -432,42 +427,42 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
                 return;
             auto s = ReadCurrentSettings(*f);
             fn(s);
-            WriteSettingsLive(*f, s);
+            ApplySurfaceBlendToolSettings(*f, EngineCore::GetInstance().GetWorkspaceRoot(), s, persistToProject);
         };
 
         if (enabledBox)
         {
             enabledBox->SetTooltip("Toggle screen-space mesh and terrain surface blending.");
             enabledBox->SetOnValueChanged([mutateSettings](bool v) {
-                mutateSettings([v](auto& s) { s.Enabled = v; });
+                mutateSettings([v](auto& s) { s.Enabled = v; }, true);
             });
         }
         if (autoTerrainBox)
         {
             autoTerrainBox->SetTooltip("Automatically blend placed trees, rocks, cliffs, and static props on terrain.");
             autoTerrainBox->SetOnValueChanged([mutateSettings](bool v) {
-                mutateSettings([v](auto& s) { s.AutoBlendPlacedAssetsOnTerrain = v; });
+                mutateSettings([v](auto& s) { s.AutoBlendPlacedAssetsOnTerrain = v; }, true);
             });
         }
         if (blendAllBox)
         {
             blendAllBox->SetTooltip("Blend all opaque meshes by default without adding per-entity components.");
             blendAllBox->SetOnValueChanged([mutateSettings](bool v) {
-                mutateSettings([v](auto& s) { s.BlendAllMeshesByDefault = v; });
+                mutateSettings([v](auto& s) { s.BlendAllMeshesByDefault = v; }, true);
             });
         }
         if (worldNoiseBox)
         {
             worldNoiseBox->SetTooltip("Anchor seam noise breakup in 3D world space instead of screen space.");
             worldNoiseBox->SetOnValueChanged([mutateSettings](bool v) {
-                mutateSettings([v](auto& s) { s.UseWorldSpaceNoise = v; });
+                mutateSettings([v](auto& s) { s.UseWorldSpaceNoise = v; }, true);
             });
         }
         if (ditheredBox)
         {
             ditheredBox->SetTooltip("Use stochastic dithered seam blending to preserve crisp PBR micro-detail.");
             ditheredBox->SetOnValueChanged([mutateSettings](bool v) {
-                mutateSettings([v](auto& s) { s.DitheredBlend = v; });
+                mutateSettings([v](auto& s) { s.DitheredBlend = v; }, true);
             });
         }
         if (qualityDrop)
@@ -475,7 +470,7 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
             qualityDrop->SetTooltip("Hardware quality preset controlling tap count and bilateral anti-halo checks.");
             qualityDrop->SetOnValueChanged([qualityDrop, mutateSettings](const std::string&) {
                 const int idx = std::clamp(qualityDrop->GetSelectedIndex(), 0, 3);
-                mutateSettings([idx](auto& s) { s.Quality = static_cast<Components::SurfaceBlendQuality>(idx); });
+                mutateSettings([idx](auto& s) { s.Quality = static_cast<Components::SurfaceBlendQuality>(idx); }, true);
             });
         }
         if (debugDrop)
@@ -483,14 +478,16 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
             debugDrop->SetTooltip("Inspect blend preset regions, seam overlap weights, or live ON/OFF split.");
             debugDrop->SetOnValueChanged([debugDrop, mutateSettings](const std::string&) {
                 const int idx = std::clamp(debugDrop->GetSelectedIndex(), 0, 3);
-                mutateSettings([idx](auto& s) { s.DebugMode = static_cast<Components::SurfaceBlendDebugMode>(idx); });
+                // Editor diagnostic view only: never persisted to ProjectSettings.json.
+                mutateSettings([idx](auto& s) { s.DebugMode = static_cast<Components::SurfaceBlendDebugMode>(idx); },
+                               false);
             });
         }
         if (splitSlider)
         {
             splitSlider->SetTooltip("Move the horizontal ON/OFF comparison divider.");
             auto onSplit = [mutateSettings](float v) {
-                mutateSettings([v](auto& s) { s.SplitPosition = std::clamp(v, 0.0f, 1.0f); });
+                mutateSettings([v](auto& s) { s.SplitPosition = std::clamp(v, 0.0f, 1.0f); }, false);
             };
             splitSlider->SetOnValueChanging(onSplit);
             splitSlider->SetOnValueChanged(onSplit);
@@ -505,48 +502,52 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
         if (radiusSlider)
         {
             radiusSlider->SetTooltip("World-space seam blend radius in meters for the selected preset.");
-            auto onRadius = [state, mutateSettings, radiusValue](float v) {
+            auto updateRadius = [state, mutateSettings, radiusValue](float v, bool persist) {
                 const int idx = std::clamp(state->TunePresetIndex, 1, 4);
-                mutateSettings([idx, v](auto& s) { s.PresetRadiusMeters[static_cast<size_t>(idx)] = std::clamp(v, 0.01f, 4.0f); });
+                mutateSettings(
+                    [idx, v](auto& s) { s.PresetRadiusMeters[static_cast<size_t>(idx)] = std::clamp(v, 0.01f, 4.0f); },
+                    persist);
                 if (radiusValue)
                     radiusValue->SetText(std::format("{:.2f} m", v));
             };
-            radiusSlider->SetOnValueChanging(onRadius);
-            radiusSlider->SetOnValueChanged(onRadius);
+            radiusSlider->SetOnValueChanging([updateRadius](float v) { updateRadius(v, false); });
+            radiusSlider->SetOnValueChanged([updateRadius](float v) { updateRadius(v, true); });
         }
         if (softnessSlider)
         {
             softnessSlider->SetTooltip("Seam falloff softness [0..1] for the selected preset.");
-            auto onSoft = [state, mutateSettings, softnessValue](float v) {
+            auto updateSoft = [state, mutateSettings, softnessValue](float v, bool persist) {
                 const int idx = std::clamp(state->TunePresetIndex, 1, 4);
-                mutateSettings([idx, v](auto& s) { s.PresetSoftness[static_cast<size_t>(idx)] = std::clamp(v, 0.0f, 1.0f); });
+                mutateSettings(
+                    [idx, v](auto& s) { s.PresetSoftness[static_cast<size_t>(idx)] = std::clamp(v, 0.0f, 1.0f); },
+                    persist);
                 if (softnessValue)
                     softnessValue->SetText(std::format("{:.2f}", v));
             };
-            softnessSlider->SetOnValueChanging(onSoft);
-            softnessSlider->SetOnValueChanged(onSoft);
+            softnessSlider->SetOnValueChanging([updateSoft](float v) { updateSoft(v, false); });
+            softnessSlider->SetOnValueChanged([updateSoft](float v) { updateSoft(v, true); });
         }
         if (noiseAmpSlider)
         {
             noiseAmpSlider->SetTooltip("Organic noise breakup amplitude along blended seams.");
-            auto onAmp = [mutateSettings, noiseAmpValue](float v) {
-                mutateSettings([v](auto& s) { s.NoiseAmplitude = std::clamp(v, 0.0f, 1.0f); });
+            auto updateAmp = [mutateSettings, noiseAmpValue](float v, bool persist) {
+                mutateSettings([v](auto& s) { s.NoiseAmplitude = std::clamp(v, 0.0f, 1.0f); }, persist);
                 if (noiseAmpValue)
                     noiseAmpValue->SetText(std::format("{:.2f}", v));
             };
-            noiseAmpSlider->SetOnValueChanging(onAmp);
-            noiseAmpSlider->SetOnValueChanged(onAmp);
+            noiseAmpSlider->SetOnValueChanging([updateAmp](float v) { updateAmp(v, false); });
+            noiseAmpSlider->SetOnValueChanged([updateAmp](float v) { updateAmp(v, true); });
         }
         if (noiseScaleSlider)
         {
             noiseScaleSlider->SetTooltip("Spatial frequency of organic seam breakup noise.");
-            auto onScale = [mutateSettings, noiseScaleValue](float v) {
-                mutateSettings([v](auto& s) { s.NoiseScale = std::clamp(v, 0.1f, 50.0f); });
+            auto updateScale = [mutateSettings, noiseScaleValue](float v, bool persist) {
+                mutateSettings([v](auto& s) { s.NoiseScale = std::clamp(v, 0.1f, 50.0f); }, persist);
                 if (noiseScaleValue)
                     noiseScaleValue->SetText(std::format("{:.1f}", v));
             };
-            noiseScaleSlider->SetOnValueChanging(onScale);
-            noiseScaleSlider->SetOnValueChanged(onScale);
+            noiseScaleSlider->SetOnValueChanging([updateScale](float v) { updateScale(v, false); });
+            noiseScaleSlider->SetOnValueChanged([updateScale](float v) { updateScale(v, true); });
         }
 
         auto bindAssignBtn = [panel, &view](const char* id, Components::SurfaceBlendPreset preset, const char* tip) {

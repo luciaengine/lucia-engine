@@ -109,7 +109,7 @@ public:
         uint32_t width,
         uint32_t height,
         const Mathematics::Matrix4x4& invViewProj,
-        const Mathematics::Vector3& cameraWorldPos,
+        const Mathematics::Vector3& renderOriginWorld,
         float preExposure,
         float jitterPhase,
         const SurfaceBlendSettings& settings,
@@ -140,7 +140,10 @@ public:
 private:
     bool EnsureResources(Rendering::IDevice& device);
     void ResetCachedResources();
-    void EnsureIdUploadBuffer(Rendering::IDevice& device, std::span<const uint32_t> ids);
+    Rendering::BufferHandle EnsureIdUploadBuffer(Rendering::IDevice& device, uint64_t frameIndex,
+                                                 std::span<const uint32_t> ids);
+
+    static constexpr uint32_t kInstanceIdRingSize = 3u;
 
     Rendering::IDevice* m_Device = nullptr;
     bool m_LoadAttempted = false;
@@ -160,9 +163,10 @@ private:
 
     Rendering::SamplerHandle m_PointSampler{};
 
-    // Persistent host-visible SSBO holding per-GPUScene-instance packed SurfaceBlendIds.
-    Rendering::BufferHandle m_InstanceIdBuffer{};
-    uint64_t m_InstanceIdBufferCapacity = 0u;
+    // Ring-buffered host-visible SSBOs holding per-GPUScene-instance packed SurfaceBlendIds
+    // so CPU updates never overwrite a buffer still being read by in-flight GPU frames.
+    Rendering::BufferHandle m_InstanceIdBuffers[kInstanceIdRingSize]{};
+    uint64_t m_InstanceIdBufferCapacities[kInstanceIdRingSize]{};
     uint32_t m_UploadedInstanceCount = 0u;
 
     mutable std::mutex m_Mutex;

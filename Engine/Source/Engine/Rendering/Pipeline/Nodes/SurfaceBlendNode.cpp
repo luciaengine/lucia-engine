@@ -4,6 +4,7 @@
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Mathematics/MatrixOps.h"
@@ -98,7 +99,14 @@ void SurfaceBlendNode::DeclareForView(ViewDeclare& d)
     const CameraData camera =
         d.Services.Views().ResolveJitteredCameraData(d.View.id, d.Frame.FrameIndex(), srcDesc.Width, srcDesc.Height);
     const Mathematics::Matrix4x4 invViewProj = Mathematics::Inverse(camera.viewProjRel);
-    const Mathematics::Vector3 cameraWorldPos(camera.cameraPos.x, camera.cameraPos.y, camera.cameraPos.z);
+    // viewProjRel transforms from sector-relative world space (not camera-relative space):
+    // add the active render-origin sector offset so reconstructed world-space noise stays
+    // strictly world-locked and invariant under camera motion.
+    const Mathematics::Vector3 renderOriginWorld =
+        (camera.renderOriginSector[3] != 0)
+            ? SectorToWorld(Mathematics::Vector3Int(camera.renderOriginSector[0], camera.renderOriginSector[1],
+                                                    camera.renderOriginSector[2]))
+            : Mathematics::Vector3(0.0f, 0.0f, 0.0f);
 
     // Compute the exact display-referred scale in `source`'s exposure space so debug
     // visualizations (Preset+Seam Map, Heatmap, Split divider) stay vivid and crisp
@@ -133,7 +141,7 @@ void SurfaceBlendNode::DeclareForView(ViewDeclare& d)
 
     const RenderGraph::RGTexture blended = feature.DeclareResolvePass(
         d.Frame, *device, source, depth, surfaceId, srcDesc.Width, srcDesc.Height,
-        invViewProj, cameraWorldPos, debugDisplayScale, jitterPhase, settings);
+        invViewProj, renderOriginWorld, debugDisplayScale, jitterPhase, settings);
     if (!blended.IsValid() || blended.Id == source.Id)
     {
         if (m_OutputKey != m_InputKey)

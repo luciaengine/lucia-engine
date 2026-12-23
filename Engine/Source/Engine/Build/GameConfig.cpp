@@ -312,6 +312,7 @@ GameConfig LoadGameConfig(const std::filesystem::path& path)
         cfg.lodSelection = Rendering::LodProjectSettings::ReadFrom(doc["rendering"], path);
         cfg.renderQuality = Rendering::AntiAliasingProjectSettings::ReadFrom(doc["rendering"]);
         cfg.virtualMaterials = Rendering::VirtualMaterialProjectSettings::ReadFrom(doc["rendering"]);
+        cfg.surfaceBlend = Engine::Renderer::SurfaceBlendProjectSettings::ReadFrom(doc["rendering"]);
         cfg.renderLayerNames = Rendering::RenderLayerNames::ReadFrom(doc["rendering"]);
     }
 
@@ -392,6 +393,7 @@ bool SaveGameConfig(const std::filesystem::path& path, const GameConfig& cfg)
     cfg.lodSelection.WriteTo(rendering);
     cfg.renderQuality.WriteTo(rendering);
     cfg.virtualMaterials.WriteTo(rendering);
+    cfg.surfaceBlend.WriteTo(rendering);
     cfg.renderLayerNames.WriteTo(rendering);
     doc["rendering"] = rendering;
     cfg.sortingLayers.WriteToJson(doc);
@@ -481,6 +483,7 @@ GameConfig LoadProjectGameConfig(const std::filesystem::path& projectRoot)
         cfg.lodSelection = Rendering::LodProjectSettings::ReadFrom(*rendering, path);
         cfg.renderQuality = Rendering::AntiAliasingProjectSettings::ReadFrom(*rendering);
         cfg.virtualMaterials = Rendering::VirtualMaterialProjectSettings::ReadFrom(*rendering);
+        cfg.surfaceBlend = Engine::Renderer::SurfaceBlendProjectSettings::ReadFrom(*rendering);
         cfg.renderLayerNames = Rendering::RenderLayerNames::ReadFrom(*rendering);
     }
     if (const auto uiScale = doc.find(UIScaleProjectSettings::kUIScaleKey); uiScale != doc.end())

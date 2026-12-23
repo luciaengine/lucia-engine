@@ -311,12 +311,19 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
 
 void DepthResolveNode::RetakeAfterColourPass(ViewDeclare& d)
 {
-    // Without a draw that wrote its own depth, the copy DeclareForView took already holds everything drawn.
-    const auto* perView = d.Services.Views().FindPerView(d.View.id);
-    if (!PublishesSceneDepth() || !perView || perView->ForwardDrawsWritingDepth == 0u || !ViewNeedsDepthResolved(d))
+    if (!PublishesSceneDepth() || !ViewNeedsDepthResolved(d))
         return;
     const RenderGraph::RGTexture depth = d.ViewDepth;
     if (!depth.IsValid())
+        return;
+    // Retake when a colour-pass forward draw wrote depth OR when a post-DepthResolve pass (such as
+    // ScatterB phase-B depth recovery or late non-occluding depth prepass) wrote into View.Depth,
+    // invalidating the earlier View.DepthResolved copy.
+    const auto* perView = d.Services.Views().FindPerView(d.View.id);
+    const bool forwardWroteDepth = perView && perView->ForwardDrawsWritingDepth != 0u;
+    const bool staleDepthCopy =
+        d.ViewDepthResolved.IsValid() && !CurrentCopyOfViewDepth(d, depth).IsValid();
+    if (!forwardWroteDepth && !staleDepthCopy)
         return;
     const auto& dd = d.Frame.Graph().ResourceDesc(depth.Id);
     if (dd.Width == 0 || dd.Height == 0 ||

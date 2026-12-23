@@ -2866,6 +2866,7 @@ bool BuildPipeline::WriteGameConfig(const fs::path& stagingDir, const BuildSetti
     // in the session would otherwise bake into the game.
     cfg.renderQuality = Rendering::AntiAliasingProjectSettings::Load(s.projectRoot);
     cfg.virtualMaterials = Rendering::VirtualMaterialProjectSettings::Load(s.projectRoot);
+    cfg.surfaceBlend = Engine::Renderer::SurfaceBlendProjectSettings::Load(s.projectRoot).SanitizedForShipping();
     cfg.sortingLayers = Rendering::SortingLayers::Load(s.projectRoot);
     cfg.renderLayerNames = Rendering::RenderLayerNames::Load(s.projectRoot);
 

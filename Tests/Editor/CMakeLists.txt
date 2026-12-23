@@ -1983,7 +1983,9 @@ add_test(NAME LightInspectorTests
 
 add_executable(SurfaceBlendEditorTests
 	SurfaceBlendEditorTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/RenderLayers/RenderLayerField.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/SurfaceBlendInspector.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Render/RenderProjectSettings.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Render/SurfaceBlendSettingsPage.cpp
 	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
 )

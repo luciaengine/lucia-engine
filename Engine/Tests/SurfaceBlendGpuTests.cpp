@@ -11,6 +11,7 @@
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/SurfaceBlendBridgeSystem.h"
 #include "ECSModules/Rendering/Systems/SurfaceBlendSystem.h"
+#include "Engine/Build/GameConfig.h"
 #include "Engine/Rendering/Pipeline/Nodes/SurfaceBlendNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
@@ -197,9 +198,11 @@ std::vector<glm::vec4> RunSurfaceBlendGpu(IDevice& device, uint32_t size, float 
                                           const std::vector<glm::vec4>& color,
                                           const std::vector<float>& depth,
                                           const std::vector<uint32_t>& ids,
-                                          const SurfaceBlendSettings& settings)
+                                          const SurfaceBlendSettings& settings,
+                                          float cameraZ = -5.0f,
+                                          Mathematics::Vector3 renderOriginWorld = Mathematics::Vector3(0.0f, 0.0f, 0.0f))
 {
-    const glm::mat4 viewMat = glm::lookAtLH(glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(0.0f, 0.0f, 0.0f),
+    const glm::mat4 viewMat = glm::lookAtLH(glm::vec3(0.0f, 0.0f, cameraZ), glm::vec3(0.0f, 0.0f, 0.0f),
                                             glm::vec3(0.0f, 1.0f, 0.0f));
     const glm::mat4 projMat = MakeOrthoReverseZLH(halfExtentMeters, 0.5f, 50.0f);
     const Mathematics::Matrix4x4 invViewProj = Mathematics::Inverse(Mathematics::Matrix4x4(projMat * viewMat));
@@ -217,7 +220,7 @@ std::vector<glm::vec4> RunSurfaceBlendGpu(IDevice& device, uint32_t size, float 
 
     const auto outRg = feature.DeclareResolvePass(
         frame, device, colorRg, depthRg, idRg, size, size, invViewProj,
-        Mathematics::Vector3(0.0f, 0.0f, -5.0f), 1.0f, 0.0f, settings);
+        renderOriginWorld, 1.0f, 0.0f, settings);
     EXPECT_TRUE(feature.IsReady()) << "surface_blend_resolve.shaderpkg failed to load";
     EXPECT_TRUE(outRg.IsValid());
 
@@ -650,6 +653,181 @@ TEST(SurfaceBlendGpuTests, RenderPipelineReadWorldPassViewStateMirrorsSurfaceBle
 
     const auto active = P::Nodes::ReadWorldPassViewState(services, views.front(), MaterialKeyword::None, false);
     EXPECT_TRUE(active.SurfaceBlend);
+}
+
+TEST(SurfaceBlendGpuTests, SmoothModeHasZeroStippleVarianceAlongStraightSeam)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 128u;
+    constexpr float kHalfExtent = 1.6f; // 0.025 m/px -> Large 0.65 m radius = 26 px
+    const float planeDepth = RawOrthoDepthForViewZ(5.0f, 0.5f, 50.0f);
+
+    const uint32_t terrainId = PackSurfaceBlendId(10u, Components::SurfaceBlendPreset::Large, 0x01u, 0.0f);
+    const uint32_t rockId = PackSurfaceBlendId(20u, Components::SurfaceBlendPreset::Large, 0x01u, 0.0f);
+
+    std::vector<glm::vec4> color(kSize * kSize);
+    std::vector<float> depth(kSize * kSize, planeDepth);
+    std::vector<uint32_t> ids(kSize * kSize);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            const bool left = (x < kSize / 2u);
+            color[size_t(y) * kSize + x] =
+                left ? glm::vec4(0.15f, 0.45f, 0.12f, 1.0f) : glm::vec4(0.60f, 0.60f, 0.60f, 1.0f);
+            ids[size_t(y) * kSize + x] = left ? terrainId : rockId;
+        }
+    }
+
+    SurfaceBlendSettings settings{};
+    settings.Enabled = true;
+    settings.BlendStrength = 1.0f;
+    settings.NoiseAmplitude = 0.0f;
+    settings.DitheredBlend = false;
+    settings.Quality = Components::SurfaceBlendQuality::Medium;
+    settings.PresetRadiusMeters = {0.0f, 0.12f, 0.30f, 0.65f, 1.00f};
+
+    const auto out = RunSurfaceBlendGpu(*device, kSize, kHalfExtent, color, depth, ids, settings);
+
+    // Column x = 52 sits 12 px (0.30 m) from the straight vertical seam inside the 0.65 m Large blend halo.
+    // With DitheredBlend == false and zero noise, every pixel along this parallel line has identical 3D
+    // distance to the seam and MUST NOT exhibit cross-hatched IGN stippling.
+    const uint32_t colX = 52u;
+    float maxAdjDiff = 0.0f;
+    float sumRed = 0.0f;
+    int count = 0;
+    for (uint32_t y = 24u; y <= 104u; ++y)
+    {
+        const float r = out[size_t(y) * kSize + colX].r;
+        sumRed += r;
+        ++count;
+        if (y > 24u)
+        {
+            const float prevR = out[size_t(y - 1u) * kSize + colX].r;
+            maxAdjDiff = std::max(maxAdjDiff, std::abs(r - prevR));
+        }
+    }
+    const float avgRed = sumRed / static_cast<float>(count);
+    EXPECT_GT(avgRed, 0.18f) << "Column inside blend radius must actively blend toward rock";
+    EXPECT_LT(maxAdjDiff, 0.01f)
+        << "Smooth mode (DitheredBlend=false) must not produce cross-hatched IGN stipple along a uniform seam";
+
+    device->Shutdown();
+}
+
+TEST(SurfaceBlendGpuTests, WorldSpaceNoiseIsInvariantAcrossCameraMotion)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 64u;
+    constexpr float kHalfExtent = 1.0f;
+    // Plane sits at world z = 0.0. Move camera from z = -5.0 to z = -11.0 (both in sector (0,0,0),
+    // so renderOriginWorld stays (0,0,0) and reconstructed worldPosAbs must stay identical).
+    const float depthCamA = RawOrthoDepthForViewZ(5.0f, 0.5f, 50.0f);
+    const float depthCamB = RawOrthoDepthForViewZ(11.0f, 0.5f, 50.0f);
+
+    const uint32_t terrainId = PackSurfaceBlendId(11u, Components::SurfaceBlendPreset::Large, 0x01u, 0.0f);
+    const uint32_t rockId = PackSurfaceBlendId(22u, Components::SurfaceBlendPreset::Large, 0x01u, 0.0f);
+
+    std::vector<glm::vec4> color(kSize * kSize);
+    std::vector<float> depthA(kSize * kSize, depthCamA);
+    std::vector<float> depthB(kSize * kSize, depthCamB);
+    std::vector<uint32_t> ids(kSize * kSize);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            const bool left = (x < kSize / 2u);
+            color[size_t(y) * kSize + x] =
+                left ? glm::vec4(0.10f, 0.45f, 0.10f, 1.0f) : glm::vec4(0.70f, 0.65f, 0.60f, 1.0f);
+            ids[size_t(y) * kSize + x] = left ? terrainId : rockId;
+        }
+    }
+
+    SurfaceBlendSettings settings{};
+    settings.Enabled = true;
+    settings.BlendStrength = 1.0f;
+    settings.UseWorldSpaceNoise = true;
+    settings.NoiseAmplitude = 0.65f;
+    settings.NoiseScale = 4.0f;
+    settings.DitheredBlend = false;
+    settings.Quality = Components::SurfaceBlendQuality::High;
+
+    const auto outA = RunSurfaceBlendGpu(*device, kSize, kHalfExtent, color, depthA, ids, settings, -5.0f);
+    const auto outB = RunSurfaceBlendGpu(*device, kSize, kHalfExtent, color, depthB, ids, settings, -11.0f);
+
+    float maxDiff = 0.0f;
+    for (uint32_t y = 8u; y < kSize - 8u; ++y)
+    {
+        for (uint32_t x = 20u; x < 44u; ++x)
+        {
+            const glm::vec4& a = outA[size_t(y) * kSize + x];
+            const glm::vec4& b = outB[size_t(y) * kSize + x];
+            maxDiff = std::max(maxDiff, std::abs(a.r - b.r));
+            maxDiff = std::max(maxDiff, std::abs(a.g - b.g));
+            maxDiff = std::max(maxDiff, std::abs(a.b - b.b));
+        }
+    }
+    EXPECT_LT(maxDiff, 0.015f)
+        << "World-space organic noise on seams must stay world-locked as the camera moves";
+
+    device->Shutdown();
+}
+
+TEST(SurfaceBlendTests, GameConfigRoundTripsSurfaceBlendAndRuntimeApplyStripsDebugMode)
+{
+    const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "lucia_sb_gameconfig_test";
+    std::error_code ec;
+    std::filesystem::create_directories(tmpDir, ec);
+    const std::filesystem::path cfgPath = tmpDir / "game.config";
+
+    GameConfig written{};
+    written.gameName = "SurfaceBlend Export Probe";
+    written.surfaceBlend.Settings.Enabled = false;
+    written.surfaceBlend.Settings.BlendStrength = 0.72f;
+    written.surfaceBlend.Settings.AutoBlendPlacedAssetsOnTerrain = false;
+    written.surfaceBlend.Settings.BlendAllMeshesByDefault = true;
+    written.surfaceBlend.Settings.Quality = Components::SurfaceBlendQuality::Ultra;
+    written.surfaceBlend.Settings.PresetRadiusMeters[2] = 0.48f;
+    written.surfaceBlend.Settings.PresetSoftness[2] = 0.77f;
+    written.surfaceBlend.Settings.NoiseAmplitude = 0.55f;
+    written.surfaceBlend.Settings.NoiseScale = 6.25f;
+    written.surfaceBlend.Settings.UseWorldSpaceNoise = false;
+    written.surfaceBlend.Settings.DitheredBlend = true;
+    written.surfaceBlend.Settings.DebugMode = Components::SurfaceBlendDebugMode::SeamWeightHeatmap;
+    written.surfaceBlend.Settings.SplitPosition = 0.25f;
+
+    ASSERT_TRUE(SaveGameConfig(cfgPath, written));
+    const GameConfig loaded = LoadGameConfig(cfgPath);
+    const auto& ls = loaded.surfaceBlend.Settings;
+    EXPECT_FALSE(ls.Enabled);
+    EXPECT_NEAR(ls.BlendStrength, 0.72f, 1e-4f);
+    EXPECT_FALSE(ls.AutoBlendPlacedAssetsOnTerrain);
+    EXPECT_TRUE(ls.BlendAllMeshesByDefault);
+    EXPECT_EQ(ls.Quality, Components::SurfaceBlendQuality::Ultra);
+    EXPECT_NEAR(ls.PresetRadiusMeters[2], 0.48f, 1e-4f);
+    EXPECT_NEAR(ls.PresetSoftness[2], 0.77f, 1e-4f);
+    EXPECT_NEAR(ls.NoiseAmplitude, 0.55f, 1e-4f);
+    EXPECT_NEAR(ls.NoiseScale, 6.25f, 1e-4f);
+    EXPECT_FALSE(ls.UseWorldSpaceNoise);
+    EXPECT_TRUE(ls.DitheredBlend);
+
+    // Player runtime apply must force DebugMode=Off and SplitPosition=0.5 even if a config carried a debug view.
+    RenderServices rs;
+    loaded.surfaceBlend.ApplyToRuntime(rs);
+    const auto applied = rs.EnsureFeature<SurfaceBlendFeature>().GetProjectSettings();
+    EXPECT_FALSE(applied.Enabled);
+    EXPECT_EQ(applied.Quality, Components::SurfaceBlendQuality::Ultra);
+    EXPECT_NEAR(applied.PresetRadiusMeters[2], 0.48f, 1e-4f);
+    EXPECT_EQ(applied.DebugMode, Components::SurfaceBlendDebugMode::Off);
+    EXPECT_FLOAT_EQ(applied.SplitPosition, 0.5f);
+
+    std::filesystem::remove_all(tmpDir, ec);
 }
 
 namespace

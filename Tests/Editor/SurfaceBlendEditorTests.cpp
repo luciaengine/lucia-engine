@@ -6,7 +6,10 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
+#include "Editor/Settings/Render/RenderProjectSettings.h"
 #include "Editor/Settings/Render/SurfaceBlendSettingsPage.h"
+#include "Engine/Rendering/PostProcessSettings.h"
+#include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "EditorChangeNotifications.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/SurfaceBlendInspector.h"
@@ -295,4 +298,63 @@ TEST(SurfaceBlendEditorTests, SurfaceBlendPanelCssRespectsSingleSelectorAndMinFo
         pos = closeBrace + 1;
     }
     EXPECT_GT(ruleCount, 5);
+}
+
+TEST(SurfaceBlendEditorTests, SceneViewSurfaceBlendToolPersistsToProjectSettingsWithoutDebugMode)
+{
+    const std::filesystem::path tmpWorkspace =
+        std::filesystem::temp_directory_path() / "lucia_sb_tool_persist_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpWorkspace, ec);
+    std::filesystem::create_directories(tmpWorkspace / ".Editor", ec);
+
+    Engine::Renderer::SurfaceBlendFeature feature;
+    Engine::Renderer::SurfaceBlendSettings edited{};
+    edited.Enabled = false;
+    edited.AutoBlendPlacedAssetsOnTerrain = false;
+    edited.BlendAllMeshesByDefault = true;
+    edited.UseWorldSpaceNoise = false;
+    edited.DitheredBlend = true;
+    edited.Quality = Components::SurfaceBlendQuality::High;
+    edited.PresetRadiusMeters[2] = 0.44f;
+    edited.PresetSoftness[2] = 0.72f;
+    edited.NoiseAmplitude = 0.52f;
+    edited.NoiseScale = 5.5f;
+    edited.DebugMode = Components::SurfaceBlendDebugMode::SeamWeightHeatmap;
+    edited.SplitPosition = 0.30f;
+
+    ASSERT_TRUE(Editor::ApplySurfaceBlendToolSettings(feature, tmpWorkspace, edited, /*persistToProject=*/true));
+
+    // Live Editor viewport keeps the active diagnostic debug mode.
+    const auto live = feature.ResolveEffectiveSettings({});
+    EXPECT_EQ(live.DebugMode, Components::SurfaceBlendDebugMode::SeamWeightHeatmap);
+    EXPECT_FLOAT_EQ(live.SplitPosition, 0.30f);
+
+    // Persisted .Editor/ProjectSettings.json stores every project setting but strips diagnostic views.
+    const auto reloadedViaEditor = Editor::LoadProjectSurfaceBlendSettings(tmpWorkspace);
+    const auto reloadedViaEngine = Engine::Renderer::SurfaceBlendProjectSettings::Load(tmpWorkspace);
+    for (const auto& s : {reloadedViaEditor.Settings, reloadedViaEngine.Settings})
+    {
+        EXPECT_FALSE(s.Enabled);
+        EXPECT_FALSE(s.AutoBlendPlacedAssetsOnTerrain);
+        EXPECT_TRUE(s.BlendAllMeshesByDefault);
+        EXPECT_FALSE(s.UseWorldSpaceNoise);
+        EXPECT_TRUE(s.DitheredBlend);
+        EXPECT_EQ(s.Quality, Components::SurfaceBlendQuality::High);
+        EXPECT_NEAR(s.PresetRadiusMeters[2], 0.44f, 1e-4f);
+        EXPECT_NEAR(s.PresetSoftness[2], 0.72f, 1e-4f);
+        EXPECT_NEAR(s.NoiseAmplitude, 0.52f, 1e-4f);
+        EXPECT_NEAR(s.NoiseScale, 5.5f, 1e-4f);
+        EXPECT_EQ(s.DebugMode, Components::SurfaceBlendDebugMode::Off);
+        EXPECT_FLOAT_EQ(s.SplitPosition, 0.5f);
+    }
+
+    // Live-only updates (slider drag / debug view toggle) must not overwrite ProjectSettings.json.
+    auto previewOnly = edited;
+    previewOnly.NoiseAmplitude = 0.99f;
+    ASSERT_TRUE(Editor::ApplySurfaceBlendToolSettings(feature, tmpWorkspace, previewOnly, /*persistToProject=*/false));
+    EXPECT_NEAR(feature.ResolveEffectiveSettings({}).NoiseAmplitude, 0.99f, 1e-4f);
+    EXPECT_NEAR(Editor::LoadProjectSurfaceBlendSettings(tmpWorkspace).Settings.NoiseAmplitude, 0.52f, 1e-4f);
+
+    std::filesystem::remove_all(tmpWorkspace, ec);
 }

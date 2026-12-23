@@ -388,9 +388,22 @@ SurfaceBlendProjectSettings SurfaceBlendProjectSettings::Load(const std::filesys
     return {};
 }
 
+SurfaceBlendProjectSettings SurfaceBlendProjectSettings::SanitizedForShipping() const
+{
+    SurfaceBlendProjectSettings copy = *this;
+    copy.Settings.DebugMode = Components::SurfaceBlendDebugMode::Off;
+    copy.Settings.SplitPosition = 0.5f;
+    return copy;
+}
+
 void SurfaceBlendProjectSettings::ApplyTo(RenderServices& services) const
 {
     services.EnsureFeature<SurfaceBlendFeature>().SetProjectSettings(Settings);
+}
+
+void SurfaceBlendProjectSettings::ApplyToRuntime(RenderServices& services) const
+{
+    SanitizedForShipping().ApplyTo(services);
 }
 
 } // namespace GameEngine::Engine::Renderer

@@ -7,6 +7,7 @@
 #include "Engine/Rendering/SortingLayers.h"
 #include "Engine/Rendering/RenderLayerNames.h"
 #include "Engine/Rendering/LodProjectSettings.h"
+#include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Rendering/Core/Device.h"
 #include "Types/Types.h"
@@ -69,6 +70,7 @@ struct GameConfig
     // included. A Camera's own overrides still win for its view.
     Rendering::AntiAliasingProjectSettings renderQuality;
     Rendering::VirtualMaterialProjectSettings virtualMaterials;
+    Engine::Renderer::SurfaceBlendProjectSettings surfaceBlend;
     Rendering::SortingLayers sortingLayers = Rendering::SortingLayers::Defaults();
     Rendering::RenderLayerNames renderLayerNames;
 

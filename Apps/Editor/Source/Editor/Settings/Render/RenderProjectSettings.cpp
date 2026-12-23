@@ -407,6 +407,46 @@ bool SaveProjectNextGenRenderSettings(const std::filesystem::path& workspaceRoot
     return true;
 }
 
+Engine::Renderer::SurfaceBlendProjectSettings GetSurfaceBlendSettings(const SettingsStore& store)
+{
+    return Engine::Renderer::SurfaceBlendProjectSettings::ReadFrom(FindRenderingSettings(store));
+}
+
+void SetSurfaceBlendSettings(SettingsStore& store,
+                             const Engine::Renderer::SurfaceBlendProjectSettings& settings)
+{
+    nlohmann::json rendering = FindRenderingSettings(store);
+    settings.SanitizedForShipping().WriteTo(rendering);
+    store.SetJson("rendering", rendering);
+}
+
+Engine::Renderer::SurfaceBlendProjectSettings LoadProjectSurfaceBlendSettings(
+    const std::filesystem::path& workspaceRoot)
+{
+    SettingsStore store = OpenProjectSettings(workspaceRoot);
+    std::string error;
+    (void)store.Load(&error);
+    return GetSurfaceBlendSettings(store);
+}
+
+bool SaveProjectSurfaceBlendSettings(const std::filesystem::path& workspaceRoot,
+                                     const Engine::Renderer::SurfaceBlendProjectSettings& settings)
+{
+    if (workspaceRoot.empty())
+        return false;
+
+    SettingsStore store = OpenProjectSettings(workspaceRoot);
+    std::string error;
+    (void)store.Load(&error);
+    SetSurfaceBlendSettings(store, settings);
+    if (!store.Save(&error))
+    {
+        Logger::Log::Error("Editor: failed to save project surface blend settings: {}", error);
+        return false;
+    }
+    return true;
+}
+
 void ApplyProjectRenderSettings(Engine::Renderer::RenderServices& renderServices,
                                 const std::filesystem::path& projectRoot)
 {

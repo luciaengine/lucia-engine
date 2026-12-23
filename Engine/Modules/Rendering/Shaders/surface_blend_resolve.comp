@@ -16,7 +16,7 @@ layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D oOutColor;
 layout(set = 0, binding = 4, std140) uniform SurfaceBlendParamsUBO
 {
     mat4 uInvViewProj;
-    vec4 uCameraWorldPos;    // xyz = camera world pos (for world-locked noise), w = preExposure
+    vec4 uRenderOriginWorld; // xyz = render-origin sector world offset (camera-invariant), w = preExposure
     vec4 uPresetRadii;       // x = Small, y = Medium, z = Large, w = ExtraLarge (meters)
     vec4 uPresetSoftness;    // x = Small, y = Medium, z = Large, w = ExtraLarge [0, 1]
     vec4 uBlendParams;       // x = strength, y = noiseAmplitude, z = noiseScale, w = splitPosition
@@ -182,7 +182,7 @@ void main()
     const float splitPos = uBlendParams.w;
     const float maxScreenRadiusPx = max(uQualityParams.x, 2.0);
     const float jitterPhase = uQualityParams.z;
-    const float preExposure = uCameraWorldPos.w;
+    const float preExposure = uRenderOriginWorld.w;
 
     const vec4 centerColor = texelFetch(uSceneColor, px, 0);
     const uint centerPacked = texelFetch(uSurfaceBlendId, px, 0).r;
@@ -210,23 +210,24 @@ void main()
     const float metersPerPx = EstimateMetersPerPixel(px, screenSize, centerPos, centerDepth);
     const float searchRadiusPx = clamp(centerRadius / metersPerPx, 1.5, maxScreenRadiusPx);
 
-    // Fast integer-only early-out probe: cached R32_UINT loads skip 90%+ of interior pixels
-    // without touching neighbor depths, InvViewProj, noise, or scene colors. Also captures
-    // the actual interacting pair-radius range so an ExtraLarge surface meeting a Small
-    // surface concentrates its Vogel disk inside the Small partner's exact radius.
+    // Fast integer-only early-out probe (20-tap octagonal pattern): cached R32_UINT loads skip
+    // 90%+ of interior pixels without touching neighbor depths, InvViewProj, noise, or colors.
     bool hasCandidate = false;
     float maxCandidateRadius = 0.0;
     float minCandidateRadius = centerRadius;
-    const int probeNear = max(1, int(ceil(searchRadiusPx * 0.18)));
-    const int probeStep = max(2, int(ceil(searchRadiusPx * 0.48)));
+    const int probeStep = max(2, int(ceil(searchRadiusPx * 0.45)));
+    const int probeStepDiag = max(2, int(ceil(searchRadiusPx * 0.32)));
     const int probeFar = max(3, int(ceil(searchRadiusPx)));
-    const ivec2 probeOffsets[16] = ivec2[16](
+    const int probeFarDiag = max(2, int(ceil(searchRadiusPx * 0.71)));
+    const ivec2 probeOffsets[20] = ivec2[20](
         ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),
-        ivec2(probeNear, probeNear), ivec2(-probeNear, probeNear),
-        ivec2(probeNear, -probeNear), ivec2(-probeNear, -probeNear),
         ivec2(probeStep, 0), ivec2(-probeStep, 0), ivec2(0, probeStep), ivec2(0, -probeStep),
-        ivec2(probeFar, 0), ivec2(-probeFar, 0), ivec2(0, probeFar), ivec2(0, -probeFar));
-    for (int p = 0; p < 16; ++p)
+        ivec2(probeStepDiag, probeStepDiag), ivec2(-probeStepDiag, probeStepDiag),
+        ivec2(probeStepDiag, -probeStepDiag), ivec2(-probeStepDiag, -probeStepDiag),
+        ivec2(probeFar, 0), ivec2(-probeFar, 0), ivec2(0, probeFar), ivec2(0, -probeFar),
+        ivec2(probeFarDiag, probeFarDiag), ivec2(-probeFarDiag, probeFarDiag),
+        ivec2(probeFarDiag, -probeFarDiag), ivec2(-probeFarDiag, -probeFarDiag));
+    for (int p = 0; p < 20; ++p)
     {
         const ivec2 qpx = clamp(px + probeOffsets[p], ivec2(0), screenSize - ivec2(1));
         const uint qPacked = texelFetch(uSurfaceBlendId, qpx, 0).r;
@@ -249,12 +250,14 @@ void main()
     const float tightSearchPx = clamp(minCandidateRadius / metersPerPx, 1.5, effectiveSearchPx);
 
     const int sampleCount = clamp(int(uExtentAndFlags.z), 4, 64);
-    const float ign = GE_InterleavedGradientNoise(vec2(px));
-    const float angle = ign * 6.28318530718;
-    const vec2 rot = vec2(cos(angle), sin(angle));
+
+    // Deterministic staggered concentric rings eliminate per-pixel IGN cross-hatched stippling and
+    // temporal TAA swimming in smooth mode. When ditheredBlend is enabled, apply subtle IGN spin.
+    const float baseAngle = ditheredBlend ? (GE_InterleavedGradientNoise(vec2(px)) * 6.28318530718) : 0.0;
+    const vec2 rot = vec2(cos(baseAngle), sin(baseAngle));
 
     const vec2 centerUv = (vec2(px) + vec2(0.5)) / vec2(screenSize);
-    const vec3 worldPosAbs = centerPos + uCameraWorldPos.xyz;
+    const vec3 worldPosAbs = centerPos + uRenderOriginWorld.xyz;
     const float noiseVal =
         (noiseAmp > 1e-4) ? EvaluateOrganicNoise(worldPosAbs, centerUv, noiseOctaves, useWorldSpaceNoise, noiseScale)
                           : 0.5;
@@ -263,97 +266,170 @@ void main()
 
     vec3 accumColor = vec3(0.0);
     float accumWeight = 0.0;
-    float maxProximity = 0.0;
-    float nearestDistNorm = 1e6;
+    float bestNormDist = 1e6;
+    float bestDist3D = 1e6;
+    float bestPairRadius = 0.0;
+    float bestPairSoftness = centerSoftness;
+    ivec2 bestNeighborPx = px;
     vec3 nearestColor = centerColor.rgb;
+    bool hasValidNeighbor = false;
 
-    const int tightCount = (tightSearchPx < effectiveSearchPx * 0.85) ? max(4, sampleCount / 3) : 0;
-    const int outerCount = sampleCount - tightCount;
+    // Organize taps into concentric rings with half-step angular interleaving so every pixel along
+    // a seam samples the exact same smooth spatial footprint (zero screen-space stipple variance).
+    const int ringCount = (sampleCount <= 8) ? 2 : ((sampleCount <= 16) ? 2 : ((sampleCount <= 32) ? 3 : 4));
+    const int tapsPerRing = max(4, sampleCount / ringCount);
+    const float kTwoPi = 6.28318530718;
 
-    for (int i = 0; i < sampleCount; ++i)
+    for (int rIdx = 0; rIdx < ringCount; ++rIdx)
     {
-        vec2 disk;
-        float tapRadiusPx;
-        if (i < tightCount)
+        const float ringFrac = (float(rIdx) + 0.65) / float(ringCount);
+        const float tapRadiusPx = (rIdx == 0 && tightSearchPx < effectiveSearchPx * 0.85)
+                                      ? min(tightSearchPx, effectiveSearchPx * ringFrac)
+                                      : (effectiveSearchPx * ringFrac);
+        const float ringPhase = (float(rIdx) * 0.5) * (kTwoPi / float(tapsPerRing));
+
+        for (int aIdx = 0; aIdx < tapsPerRing; ++aIdx)
         {
-            disk = GE_VogelDisk(i, tightCount, rot);
-            tapRadiusPx = tightSearchPx;
-        }
-        else
-        {
-            disk = GE_VogelDisk(i - tightCount, max(outerCount, 1), rot);
-            tapRadiusPx = effectiveSearchPx;
-        }
-        const ivec2 samplePx = clamp(px + ivec2(round(disk * tapRadiusPx)), ivec2(0), screenSize - ivec2(1));
-        const uint neighborPacked = texelFetch(uSurfaceBlendId, samplePx, 0).r;
+            const float theta = float(aIdx) * (kTwoPi / float(tapsPerRing)) + ringPhase;
+            const vec2 dir = vec2(cos(theta), sin(theta));
+            const vec2 disk = vec2(dir.x * rot.x - dir.y * rot.y, dir.x * rot.y + dir.y * rot.x);
+            const ivec2 samplePx = clamp(px + ivec2(round(disk * tapRadiusPx)), ivec2(0), screenSize - ivec2(1));
+            const uint neighborPacked = texelFetch(uSurfaceBlendId, samplePx, 0).r;
 
-        // Symmetric smaller-preset overlap precedence + group mask + non-self check.
-        const float pairRadius = GE_SurfaceBlendPairRadius(centerPacked, neighborPacked, uPresetRadii);
-        if (pairRadius <= 1e-4)
-            continue;
-
-        float neighborDepth = 0.0;
-        const vec3 neighborPos = ReconstructWorldPos(samplePx, screenSize, neighborDepth);
-        if (neighborDepth <= 1e-6)
-            continue;
-
-        // Spatial 3D intersection check prevents silhouette haloing across depth gaps.
-        const float dist3D = length(neighborPos - centerPos);
-        if (dist3D >= pairRadius)
-            continue;
-
-        if (midpointAntiHalo)
-        {
-            const ivec2 midPx = (px + samplePx) >> 1;
-            float midDepth = 0.0;
-            const vec3 midPos = ReconstructWorldPos(midPx, screenSize, midDepth);
-            if (midDepth <= 1e-6)
+            // Symmetric smaller-preset overlap precedence + group mask + non-self check.
+            const float pairRadius = GE_SurfaceBlendPairRadius(centerPacked, neighborPacked, uPresetRadii);
+            if (pairRadius <= 1e-4)
                 continue;
-            const vec3 chordMid = 0.5 * (centerPos + neighborPos);
-            const float chordDeviation = length(midPos - chordMid);
-            if (chordDeviation > max(dist3D * 1.15, pairRadius * 0.75))
+
+            float neighborDepth = 0.0;
+            const vec3 neighborPos = ReconstructWorldPos(samplePx, screenSize, neighborDepth);
+            if (neighborDepth <= 1e-6)
                 continue;
+
+            // Spatial 3D intersection check prevents silhouette haloing across depth gaps.
+            const float dist3D = length(neighborPos - centerPos);
+            if (dist3D >= pairRadius)
+                continue;
+
+            if (midpointAntiHalo)
+            {
+                const ivec2 midPx = (px + samplePx) >> 1;
+                float midDepth = 0.0;
+                const vec3 midPos = ReconstructWorldPos(midPx, screenSize, midDepth);
+                if (midDepth <= 1e-6)
+                    continue;
+                const vec3 chordMid = 0.5 * (centerPos + neighborPos);
+                const float chordDeviation = length(midPos - chordMid);
+                if (chordDeviation > max(dist3D * 1.15, pairRadius * 0.75))
+                    continue;
+            }
+
+            const float rawNorm = dist3D / max(pairRadius, 1e-4);
+            const float neighborSoftness = GE_SurfaceBlendResolveSoftness(neighborPacked, uPresetSoftness);
+            const float pairSoftness = min(centerSoftness, neighborSoftness);
+
+            const vec3 sampleRgb = texelFetch(uSceneColor, samplePx, 0).rgb;
+            const float gaussWeight = exp(-3.5 * rawNorm * rawNorm) + 1e-4;
+            accumColor += sampleRgb * gaussWeight;
+            accumWeight += gaussWeight;
+
+            if (rawNorm < bestNormDist)
+            {
+                bestNormDist = rawNorm;
+                bestDist3D = dist3D;
+                bestPairRadius = pairRadius;
+                bestPairSoftness = pairSoftness;
+                bestNeighborPx = samplePx;
+                nearestColor = sampleRgb;
+                hasValidNeighbor = true;
+            }
         }
+    }
 
-        // Organic noise breakup perturbs the normalized 3D intersection distance.
-        const float noisyDist = dist3D + (noiseVal - 0.5) * noiseAmp * pairRadius;
-        const float normDist = clamp(noisyDist / max(pairRadius, 1e-4), 0.0, 1.0);
-        const float neighborSoftness = GE_SurfaceBlendResolveSoftness(neighborPacked, uPresetSoftness);
-        const float pairSoftness = min(centerSoftness, neighborSoftness);
-        const float curveExp = mix(2.2, 0.55, pairSoftness);
-        const float proximity = pow(1.0 - smoothstep(0.0, 1.0, normDist), curveExp);
-
-        if (proximity <= 1e-4)
-            continue;
-
-        const vec3 sampleRgb = texelFetch(uSceneColor, samplePx, 0).rgb;
-        const float sampleWeight = proximity * proximity + 1e-4;
-        accumColor += sampleRgb * sampleWeight;
-        accumWeight += sampleWeight;
-        maxProximity = max(maxProximity, proximity);
-
-        if (normDist < nearestDistNorm)
+    // Refine the nearest seam boundary via 3 fast binary-search steps along (px -> bestNeighborPx).
+    // This eliminates concentric ring banding completely and yields a continuous 1-px-accurate 3D
+    // intersection distance field across any screen-space radius.
+    if (hasValidNeighbor && bestPairRadius > 1e-4)
+    {
+        ivec2 loPx = px;
+        ivec2 hiPx = bestNeighborPx;
+        for (int b = 0; b < 3; ++b)
         {
-            nearestDistNorm = normDist;
-            nearestColor = sampleRgb;
+            const ivec2 midPx = (loPx + hiPx) >> 1;
+            if (midPx == loPx || midPx == hiPx)
+                break;
+            const uint midPacked = texelFetch(uSurfaceBlendId, midPx, 0).r;
+            const float midPairRadius = GE_SurfaceBlendPairRadius(centerPacked, midPacked, uPresetRadii);
+            bool midValid = false;
+            if (midPairRadius > 1e-4)
+            {
+                float midDepth = 0.0;
+                const vec3 midPos = ReconstructWorldPos(midPx, screenSize, midDepth);
+                if (midDepth > 1e-6)
+                {
+                    const float midDist3D = length(midPos - centerPos);
+                    if (midDist3D < midPairRadius)
+                    {
+                        bool antiHaloOk = true;
+                        if (midpointAntiHalo)
+                        {
+                            const ivec2 qMidPx = (px + midPx) >> 1;
+                            float qMidDepth = 0.0;
+                            const vec3 qMidPos = ReconstructWorldPos(qMidPx, screenSize, qMidDepth);
+                            if (qMidDepth <= 1e-6 ||
+                                length(qMidPos - 0.5 * (centerPos + midPos)) >
+                                    max(midDist3D * 1.15, midPairRadius * 0.75))
+                            {
+                                antiHaloOk = false;
+                            }
+                        }
+                        if (antiHaloOk)
+                        {
+                            midValid = true;
+                            hiPx = midPx;
+                            bestDist3D = midDist3D;
+                            bestPairRadius = midPairRadius;
+                            bestPairSoftness =
+                                min(centerSoftness, GE_SurfaceBlendResolveSoftness(midPacked, uPresetSoftness));
+                            nearestColor = texelFetch(uSceneColor, midPx, 0).rgb;
+                        }
+                    }
+                }
+            }
+            if (!midValid)
+                loPx = midPx;
         }
+        // Include the exact refined seam-edge sample in the smooth neighbor color average.
+        const float refinedNorm = clamp(bestDist3D / max(bestPairRadius, 1e-4), 0.0, 1.0);
+        const float edgeWeight = exp(-3.5 * refinedNorm * refinedNorm);
+        accumColor += nearestColor * edgeWeight;
+        accumWeight += edgeWeight;
     }
 
     float seamWeight = 0.0;
     vec3 blendedRgb = centerColor.rgb;
-    if (accumWeight > 0.0 && maxProximity > 1e-4)
+    if (hasValidNeighbor && accumWeight > 0.0 && bestPairRadius > 1e-4)
     {
-        // Symmetric 0.5 ceiling at dist3D == 0 matches both sides of the seam smoothly.
-        seamWeight = clamp(0.5 * maxProximity * strength, 0.0, 0.5);
-        const vec3 neighborRgb = accumColor / accumWeight;
-        if (ditheredBlend)
+        // Organic noise breakup perturbs the exact continuous 3D seam distance smoothly.
+        const float noisyDist = bestDist3D + (noiseVal - 0.5) * noiseAmp * bestPairRadius;
+        const float normDist = clamp(noisyDist / max(bestPairRadius, 1e-4), 0.0, 1.0);
+        const float curveExp = mix(2.2, 0.55, bestPairSoftness);
+        const float proximity = pow(1.0 - smoothstep(0.0, 1.0, normDist), curveExp);
+
+        if (proximity > 1e-4)
         {
-            const float threshold = GE_CoverageThreshold(vec2(px), jitterPhase);
-            blendedRgb = (seamWeight > threshold) ? mix(neighborRgb, nearestColor, 0.5) : centerColor.rgb;
-        }
-        else
-        {
-            blendedRgb = mix(centerColor.rgb, neighborRgb, seamWeight);
+            // Symmetric 0.5 ceiling at dist3D == 0 matches both sides of the seam smoothly.
+            seamWeight = clamp(0.5 * proximity * strength, 0.0, 0.5);
+            const vec3 neighborRgb = accumColor / accumWeight;
+            if (ditheredBlend)
+            {
+                const float threshold = GE_CoverageThreshold(vec2(px), jitterPhase);
+                blendedRgb = (seamWeight > threshold) ? mix(neighborRgb, nearestColor, 0.5) : centerColor.rgb;
+            }
+            else
+            {
+                blendedRgb = mix(centerColor.rgb, neighborRgb, seamWeight);
+            }
         }
     }
 

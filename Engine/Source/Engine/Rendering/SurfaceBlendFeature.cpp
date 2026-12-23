@@ -25,7 +25,7 @@ namespace
 struct SurfaceBlendParamsGPU
 {
     Mathematics::Matrix4x4 InvViewProj;
-    Mathematics::Vector4 CameraWorldPosAndPreExposure;
+    Mathematics::Vector4 RenderOriginWorldAndPreExposure;
     Mathematics::Vector4 PresetRadii;
     Mathematics::Vector4 PresetSoftness;
     Mathematics::Vector4 BlendParams;
@@ -100,10 +100,13 @@ void SurfaceBlendFeature::OnDeviceRebuilt(IDevice* device)
 
 void SurfaceBlendFeature::ResetCachedResources()
 {
-    if (m_Device && m_InstanceIdBuffer.IsValid())
-        m_Device->DestroyBuffer(m_InstanceIdBuffer);
-    m_InstanceIdBuffer = {};
-    m_InstanceIdBufferCapacity = 0u;
+    for (uint32_t i = 0u; i < kInstanceIdRingSize; ++i)
+    {
+        if (m_Device && m_InstanceIdBuffers[i].IsValid())
+            m_Device->DestroyBuffer(m_InstanceIdBuffers[i]);
+        m_InstanceIdBuffers[i] = {};
+        m_InstanceIdBufferCapacities[i] = 0u;
+    }
     m_UploadedInstanceCount = 0u;
 
     m_LoadAttempted = false;
@@ -295,14 +298,18 @@ SurfaceBlendFeature::WorldDiagnostics SurfaceBlendFeature::GetWorldDiagnostics(u
     return diag;
 }
 
-void SurfaceBlendFeature::EnsureIdUploadBuffer(IDevice& device, std::span<const uint32_t> ids)
+BufferHandle SurfaceBlendFeature::EnsureIdUploadBuffer(IDevice& device, uint64_t frameIndex,
+                                                       std::span<const uint32_t> ids)
 {
+    const uint32_t slot = static_cast<uint32_t>(frameIndex % kInstanceIdRingSize);
     const uint32_t count = static_cast<uint32_t>(std::max<size_t>(1u, ids.size()));
     const uint64_t bytesNeeded = static_cast<uint64_t>(count) * sizeof(uint32_t);
-    if (!m_InstanceIdBuffer.IsValid() || m_InstanceIdBufferCapacity < bytesNeeded)
+    BufferHandle& slotBuf = m_InstanceIdBuffers[slot];
+    uint64_t& slotCap = m_InstanceIdBufferCapacities[slot];
+    if (!slotBuf.IsValid() || slotCap < bytesNeeded)
     {
-        if (m_InstanceIdBuffer.IsValid())
-            device.DestroyBuffer(m_InstanceIdBuffer);
+        if (slotBuf.IsValid())
+            device.DestroyBuffer(slotBuf);
         const uint64_t allocBytes = std::max<uint64_t>(bytesNeeded, 4096u);
         BufferDesc desc{};
         desc.size = allocBytes;
@@ -310,13 +317,13 @@ void SurfaceBlendFeature::EnsureIdUploadBuffer(IDevice& device, std::span<const 
         desc.memoryUsage = BufferMemoryUsage::Upload;
         desc.persistent = true;
         desc.debugName = "SurfaceBlend.InstanceIdBuffer";
-        m_InstanceIdBuffer = device.CreateBuffer(desc);
-        m_InstanceIdBufferCapacity = m_InstanceIdBuffer.IsValid() ? allocBytes : 0u;
+        slotBuf = device.CreateBuffer(desc);
+        slotCap = slotBuf.IsValid() ? allocBytes : 0u;
     }
-    if (!m_InstanceIdBuffer.IsValid())
-        return;
+    if (!slotBuf.IsValid())
+        return {};
 
-    void* mapped = device.MapBuffer(m_InstanceIdBuffer);
+    void* mapped = device.MapBuffer(slotBuf);
     if (mapped)
     {
         if (ids.empty())
@@ -330,8 +337,9 @@ void SurfaceBlendFeature::EnsureIdUploadBuffer(IDevice& device, std::span<const 
             std::memcpy(mapped, ids.data(), ids.size_bytes());
             m_UploadedInstanceCount = static_cast<uint32_t>(ids.size());
         }
-        device.UnmapBuffer(m_InstanceIdBuffer);
+        device.UnmapBuffer(slotBuf);
     }
+    return slotBuf;
 }
 
 bool SurfaceBlendFeature::AcquireWorldPassBinding(RenderGraph::RGFrame& frame, IDevice& device, uint64_t worldId,
@@ -362,8 +370,8 @@ bool SurfaceBlendFeature::AcquireWorldPassBinding(RenderGraph::RGFrame& frame, I
         defaultGroupMask = settings.DefaultGroupMask;
     }
 
-    EnsureIdUploadBuffer(device, idsCopy);
-    if (!m_InstanceIdBuffer.IsValid())
+    const BufferHandle idBuf = EnsureIdUploadBuffer(device, frame.FrameIndex(), idsCopy);
+    if (!idBuf.IsValid())
         return false;
 
     const auto uboUpload = frame.AllocUpload<SurfaceBlendPassUboGPU>();
@@ -376,7 +384,7 @@ bool SurfaceBlendFeature::AcquireWorldPassBinding(RenderGraph::RGFrame& frame, I
         .DefaultGroupMask = defaultGroupMask,
     };
 
-    outBinding.IdBuffer = m_InstanceIdBuffer;
+    outBinding.IdBuffer = idBuf;
     outBinding.IdBufferSize = std::max<uint64_t>(4u, static_cast<uint64_t>(m_UploadedInstanceCount) * sizeof(uint32_t));
     outBinding.PassUbo = uboUpload.Buffer;
     outBinding.PassUboOffset = uboUpload.Offset;
@@ -396,7 +404,7 @@ RenderGraph::RGTexture SurfaceBlendFeature::DeclareResolvePass(
     uint32_t width,
     uint32_t height,
     const Mathematics::Matrix4x4& invViewProj,
-    const Mathematics::Vector3& cameraWorldPos,
+    const Mathematics::Vector3& renderOriginWorld,
     float preExposure,
     float jitterPhase,
     const SurfaceBlendSettings& settings,
@@ -504,8 +512,8 @@ RenderGraph::RGTexture SurfaceBlendFeature::DeclareResolvePass(
         return sceneColor;
     *paramsUpload.Ptr = SurfaceBlendParamsGPU{
         .InvViewProj = invViewProj,
-        .CameraWorldPosAndPreExposure = Mathematics::Vector4(cameraWorldPos.x, cameraWorldPos.y, cameraWorldPos.z,
-                                                             std::max(preExposure, 1e-4f)),
+        .RenderOriginWorldAndPreExposure = Mathematics::Vector4(renderOriginWorld.x, renderOriginWorld.y,
+                                                                renderOriginWorld.z, std::max(preExposure, 1e-4f)),
         .PresetRadii = Mathematics::Vector4(settings.PresetRadiusMeters[1], settings.PresetRadiusMeters[2],
                                             settings.PresetRadiusMeters[3], settings.PresetRadiusMeters[4]),
         .PresetSoftness = Mathematics::Vector4(settings.PresetSoftness[1], settings.PresetSoftness[2],

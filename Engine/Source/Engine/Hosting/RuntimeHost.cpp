@@ -365,6 +365,7 @@ bool RuntimeHost::InitRendering()
     // Cameras with mode Default inherit these; per-camera overrides still win.
     m_Desc.RenderQuality.ApplyTo(*rs);
     m_Desc.VirtualMaterials.ApplyTo(*rs, engine.GetResolvedAssetRoot());
+    m_Desc.SurfaceBlend.ApplyToRuntime(*rs);
     std::string sortingError;
     if (!Rendering::SortingLayers::SetCurrent(m_Desc.SortingLayers, sortingError))
         Logger::Log::Error("Runtime sorting layers: {}", sortingError);

@@ -154,7 +154,12 @@ struct SurfaceBlendProjectSettings
     static SurfaceBlendProjectSettings ReadFrom(const nlohmann::json& rendering);
     void WriteTo(nlohmann::json& rendering) const;
     static SurfaceBlendProjectSettings Load(const std::filesystem::path& workspaceRoot);
+    /// Returns a copy with editor-only diagnostic views (DebugMode, SplitPosition) reset to Off
+    /// so diagnostic heatmaps or split overlays never leak into saved settings or shipped builds.
+    SurfaceBlendProjectSettings SanitizedForShipping() const;
     void ApplyTo(RenderServices& services) const;
+    /// Applies sanitized settings to a standalone Player/runtime RenderServices (forces DebugMode=Off).
+    void ApplyToRuntime(RenderServices& services) const;
 };
 
 } // namespace GameEngine::Engine::Renderer

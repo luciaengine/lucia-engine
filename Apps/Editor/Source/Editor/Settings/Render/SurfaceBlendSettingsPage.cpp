@@ -2,6 +2,7 @@
 
 #include "Core/Engine.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
+#include "Editor/Settings/Render/RenderProjectSettings.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SurfaceBlend.h"
@@ -31,33 +32,33 @@ struct PageState
 
 SurfaceBlendProjectSettings Load()
 {
-    return SurfaceBlendProjectSettings::Load(EngineCore::GetInstance().GetWorkspaceRoot());
+    return LoadProjectSurfaceBlendSettings(EngineCore::GetInstance().GetWorkspaceRoot());
 }
 
 void ApplyLive(const SurfaceBlendProjectSettings& settings)
 {
     if (auto* rs = EngineCore::GetInstance().GetRenderServices())
-        settings.ApplyTo(*rs);
+    {
+        auto& feature = rs->EnsureFeature<Engine::Renderer::SurfaceBlendFeature>();
+        const auto sanitized = settings.SanitizedForShipping();
+        feature.SetProjectSettings(sanitized.Settings);
+        if (feature.HasEditorOverrideSettings())
+        {
+            auto live = sanitized.Settings;
+            const auto existing = feature.ResolveEffectiveSettings({});
+            live.DebugMode = existing.DebugMode;
+            live.SplitPosition = existing.SplitPosition;
+            if (live.DebugMode != Components::SurfaceBlendDebugMode::Off)
+                feature.SetEditorOverrideSettings(live);
+            else
+                feature.ClearEditorOverrideSettings();
+        }
+    }
 }
 
 bool Save(const SurfaceBlendProjectSettings& settings)
 {
-    const auto workspace = EngineCore::GetInstance().GetWorkspaceRoot();
-    if (workspace.empty())
-        return false;
-    SettingsStore store = OpenProjectSettings(workspace);
-    std::string error;
-    (void)store.Load(&error);
-    nlohmann::json rendering = nlohmann::json::object();
-    const auto& root = store.Json();
-    if (root.is_object())
-    {
-        if (const auto it = root.find("rendering"); it != root.end() && it->is_object())
-            rendering = *it;
-    }
-    settings.WriteTo(rendering);
-    store.SetJson("rendering", std::move(rendering));
-    return store.Save(&error);
+    return SaveProjectSurfaceBlendSettings(EngineCore::GetInstance().GetWorkspaceRoot(), settings);
 }
 
 template <typename Fn>
@@ -269,6 +270,27 @@ void RegisterSurfaceBlendSettingsCategory(std::function<void()> onProjectRenderS
               [](auto& s, bool v) { s.DitheredBlend = v; }, false);
 
     EditorSettingsRegistry::Get().RegisterCategory(std::move(page));
+}
+
+bool ApplySurfaceBlendToolSettings(Engine::Renderer::SurfaceBlendFeature& feature,
+                                   const std::filesystem::path& workspaceRoot,
+                                   const Engine::Renderer::SurfaceBlendSettings& settings,
+                                   bool persistToProject)
+{
+    Engine::Renderer::SurfaceBlendProjectSettings project{};
+    project.Settings = settings;
+    const auto sanitized = project.SanitizedForShipping();
+
+    feature.SetProjectSettings(sanitized.Settings);
+    if (settings.DebugMode != Components::SurfaceBlendDebugMode::Off || !persistToProject)
+        feature.SetEditorOverrideSettings(settings);
+    else
+        feature.ClearEditorOverrideSettings();
+
+    if (!persistToProject || workspaceRoot.empty())
+        return true;
+
+    return SaveProjectSurfaceBlendSettings(workspaceRoot, sanitized);
 }
 
 } // namespace GameEngine::Editor
