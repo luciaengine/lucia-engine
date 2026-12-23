@@ -30,6 +30,7 @@
 #include "JobSystem/JobChannel.h"
 #include "Platform/HttpClient.h"
 #include "Platform/Shell.h"
+#include "Platform/SpeechInput.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
@@ -237,6 +238,7 @@ LucAiCanvasPanel::LucAiCanvasPanel()
 
 LucAiCanvasPanel::~LucAiCanvasPanel()
 {
+    StopPromptDictation(/*commit=*/false);
     CloseFullscreenImage();
     m_HistoryChanged.Reset();
     m_TextEdit.Commit();
@@ -702,6 +704,11 @@ void LucAiCanvasPanel::BindLayout()
     });
     bind("LucAiStop"_sid, [this] { StopRun(); });
     bind("LucAiChooseReference"_sid, [this] { ChooseReference(); });
+    if (Platform::SpeechInput::IsAvailable())
+    {
+        m_SpeechInput = std::make_unique<Platform::SpeechInput>();
+        bind("LucAiPromptMic"_sid, [this] { TogglePromptDictation(); });
+    }
     if (auto* inspectorDrop = FindById("LucAiInspectorReferenceDropZone"_sid))
     {
         m_InspectorDropZone = MakeWeakRef(inspectorDrop);
@@ -2232,7 +2239,10 @@ void LucAiCanvasPanel::RefreshSelection()
     }
     SetLabel(FindById<Label>("LucAiSelected"_sid).Get(), node ? NodeName(*node) : "Select a task");
     Show(FindById("LucAiNameGroup"_sid), node != nullptr);
+    if (m_SpeechInput && m_SpeechInput->IsRunning() && (!prompt || node->Id != m_DictationNodeId))
+        StopPromptDictation(/*commit=*/true);
     Show(FindById("LucAiPromptGroup"_sid), prompt);
+    Show(FindById("LucAiPromptMic"_sid), prompt && m_SpeechInput != nullptr && !m_Cancel && !m_BoardReadOnly);
     Show(FindById("LucAiReferenceGroup"_sid), reference || asset);
     Show(FindById("LucAiChooseReference"_sid), reference);
     Show(FindById("LucAiRevealAsset"_sid), asset);
@@ -2505,6 +2515,71 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
             Edit(title, apply);
         }
     }
+}
+
+void LucAiCanvasPanel::TogglePromptDictation()
+{
+    if (!m_SpeechInput)
+        return;
+    if (m_SpeechInput->IsRunning())
+    {
+        m_SpeechInput->Finish();
+        return;
+    }
+    const auto* node = SelectedNode();
+    if (!node || (node->TypeId != kPrompt && node->TypeId != kNote) || m_Cancel || m_BoardReadOnly)
+        return;
+    m_DictationNodeId = node->Id;
+    m_DictationBase = Parameter(*node, kText);
+    if (!m_DictationBase.empty() && m_DictationBase.back() != ' ' && m_DictationBase.back() != '\n')
+        m_DictationBase.push_back(' ');
+    m_DictationTranscript.clear();
+    if (auto* mic = FindById("LucAiPromptMic"_sid))
+        mic->AddClass("lucai-mic-button-listening");
+    Platform::SpeechInput::Callbacks callbacks;
+    callbacks.Transcript = [this](const std::string& transcript) {
+        m_DictationTranscript = transcript;
+        const auto* selected = SelectedNode();
+        if (!selected || selected->Id != m_DictationNodeId)
+            return;
+        if (auto* field = FindById<TextArea>("LucAiPrompt"_sid).Get())
+            field->SetValueWithoutNotify(m_DictationBase + transcript);
+    };
+    callbacks.State = [this](bool listening, const std::string& message) {
+        if (auto* mic = FindById("LucAiPromptMic"_sid))
+            SetClass(mic, "lucai-mic-button-listening", listening);
+        if (!message.empty())
+            SetStatus(message);
+        if (!listening)
+        {
+            const std::string nodeId = std::move(m_DictationNodeId);
+            const std::string finalText = m_DictationBase + m_DictationTranscript;
+            m_DictationNodeId.clear();
+            m_DictationBase.clear();
+            m_DictationTranscript.clear();
+            if (!nodeId.empty() && !finalText.empty() && !m_Cancel && !m_BoardReadOnly)
+                EditNodePrompt(nodeId, finalText);
+        }
+    };
+    m_SpeechInput->Start(std::move(callbacks));
+}
+
+void LucAiCanvasPanel::StopPromptDictation(bool commit)
+{
+    if (!m_SpeechInput)
+        return;
+    if (commit)
+    {
+        if (m_SpeechInput->IsRunning())
+            m_SpeechInput->Finish();
+        return;
+    }
+    m_SpeechInput->Cancel();
+    m_DictationNodeId.clear();
+    m_DictationBase.clear();
+    m_DictationTranscript.clear();
+    if (auto* mic = FindById("LucAiPromptMic"_sid))
+        mic->RemoveClass("lucai-mic-button-listening");
 }
 
 void LucAiCanvasPanel::ChooseReference()

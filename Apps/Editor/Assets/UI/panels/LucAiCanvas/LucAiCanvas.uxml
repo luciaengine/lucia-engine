@@ -154,7 +154,11 @@
               <TextField id="LucAiTaskName" />
             </UIElement>
             <UIElement id="LucAiPromptGroup" class="lucai-detail-group hidden">
-              <Label id="LucAiTextLabel" class="inspector-field-label" text="Prompt" />
+              <UIElement class="lucai-prompt-header">
+                <Label id="LucAiTextLabel" class="inspector-field-label" text="Prompt" />
+                <UIElement class="lucai-toolbar-spacer" />
+                <Button id="LucAiPromptMic" class="small secondary icon-button lucai-icon-button lucai-mic-button hidden" tooltip="Dictate prompt" />
+              </UIElement>
               <TextArea id="LucAiPrompt" class="lucai-prompt" />
             </UIElement>
             <UIElement id="LucAiReferenceGroup" class="lucai-detail-group hidden">

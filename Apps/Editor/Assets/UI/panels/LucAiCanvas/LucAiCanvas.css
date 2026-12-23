@@ -298,6 +298,29 @@
     height: 128px;
 }
 
+.lucai-prompt-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+}
+
+.lucai-mic-button {
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+    background-image: url("editor:Icons/mic.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+}
+
+.lucai-mic-button-listening {
+    background-image: url("editor:Icons/mic-listening.svg");
+    background-size: 28px 28px;
+}
+
 .lucai-preview {
     height: 176px;
     border-radius: 5px;

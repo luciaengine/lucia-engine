@@ -20,6 +20,11 @@ class JobChannel;
 
 namespace GameEngine
 {
+namespace Platform
+{
+class SpeechInput;
+}
+
 class INativeContextMenu;
 
 namespace Editor { class SceneCollaborationSession; }
@@ -120,6 +125,8 @@ private:
     Graph::Node* SelectedNode();
     const Graph::Node* SelectedNode() const;
     void ChooseReference();
+    void TogglePromptDictation();
+    void StopPromptDictation(bool commit);
     void ChooseImageLora();
     void RefreshImageLoraOptions(const std::string& selectedPath);
     void OpenPreview();
@@ -147,6 +154,10 @@ private:
     WeakRef<UIElement> m_FrameOutlineLayer;
     WeakRef<UIElement> m_FullscreenOverlay;
     WeakRef<UIElement> m_InspectorDropZone;
+    std::unique_ptr<Platform::SpeechInput> m_SpeechInput;
+    std::string m_DictationNodeId;
+    std::string m_DictationBase;
+    std::string m_DictationTranscript;
     std::filesystem::path m_FullscreenPath;
     mutable Mathematics::Vector2 m_DropPosition;
     mutable std::string m_DropTargetNodeId;
