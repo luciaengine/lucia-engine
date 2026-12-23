@@ -1275,6 +1275,16 @@
 	margin-right: 4px;
 }
 
+/* Matches a compact toolbar button height instead of Button.css's 32 px default. */
+#PromptOpenCanvas {
+	align-self: center;
+	flex-shrink: 0;
+	height: 24px;
+	min-height: 24px;
+	max-height: 24px;
+	padding: 0 10px;
+}
+
 /* In the top bar the bar's gap spaces the connection and the model control. */
 .prompt-panel-toolbar > .prompt-panel-input-task,
 .prompt-panel-toolbar > #PromptModelButton {
