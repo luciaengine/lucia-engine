@@ -57,6 +57,12 @@ bool ge_SampleWorldDF(vec3 worldPos, uint cascadeCount, uint res, float maxDist,
                     float dCoarse = ge_SampleWdfCascade(worldPos, c + 1u, res);
                     d = mix(dCoarse, d, t);
                 }
+            } else {
+                // Fade outermost cascade edge smoothly toward maxDist to prevent hard box clipping.
+                float blendBand = 2.0 * voxelSize;
+                float edgeDist = safeExtent - max(rel.x, max(rel.y, rel.z));
+                float t = clamp(edgeDist / max(blendBand, 1e-4), 0.0, 1.0);
+                d = mix(maxDist, d, t);
             }
             outDist = d;
             outVoxelSize = voxelSize;
@@ -82,10 +88,12 @@ float ge_TraceWorldDFShadow(vec3 origin, vec3 dir, float tStart, float maxDist,
             break;
 
         float coneRadius = max(t * tanAngle, 0.25 * voxelSize);
-        if (d < 0.0)
+        if (d < 0.0 && (t > tStart + 0.35 * voxelSize || d < -0.5 * voxelSize))
             return 0.0;
 
-        vis = min(vis, clamp(d / coneRadius, 0.0, 1.0));
+        float stepVis = (d < 0.0) ? clamp(1.0 + d / max(0.5 * voxelSize, 1e-4), 0.0, 1.0)
+                                  : clamp(d / coneRadius, 0.0, 1.0);
+        vis = min(vis, stepVis);
         if (vis < 0.005)
             return 0.0;
 

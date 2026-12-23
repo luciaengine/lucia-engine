@@ -119,8 +119,8 @@ void main() {
     ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
 
     float normalBias = (baseDist >= 0.25 * baseVoxel)
-                           ? min(0.5 * baseVoxel, 0.15)
-                           : (1.25 * baseVoxel);
+                           ? min(0.35 * baseVoxel, 0.12)
+                           : min(0.85 * baseVoxel, 0.35);
     vec3 origin = worldPos + normal * normalBias;
 
     vec4 vis = vec4(1.0);

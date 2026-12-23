@@ -45,7 +45,7 @@ void main()
         vec2 hc = (vec2(px) + 0.5) * (vec2(wdfSize) / vec2(size)) - 0.5;
         ivec2 h0 = ivec2(floor(hc));
         vec2 f = clamp(hc - vec2(h0), 0.0, 1.0);
-        float sigma = max(depth * 0.04, 1e-5);
+        float sigma = max(depth * 0.02, 1e-5);
         float sum = 0.0;
         float wSum = 0.0;
         for (int oy = 0; oy <= 1; ++oy)

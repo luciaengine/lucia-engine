@@ -1296,3 +1296,94 @@ TEST(WorldDistanceFieldTest, GpuDebugOverlayRendersAllWdfDebugModesWithoutCorrup
     device->DestroyTexture(depthTex);
     device->Shutdown();
 }
+
+TEST(WorldDistanceFieldTest, GpuDebugOverlayFadesAtSdfMaxDistanceInsteadOfClippingWhite)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kW = 16u;
+    constexpr uint32 kH = 16u;
+    constexpr uint64_t kWorldId = 83u;
+
+    std::vector<float> depthPixels(kW * kH, 0.25f);
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kW, kH, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    std::vector<uint16_t> scenePixels(kW * kH * 4u, 0x3800u); // 0.5 gray
+    const TextureHandle sceneTex = CreateAndUploadTexture2D(*device, kW, kH, TextureFormat::R16G16B16A16_FLOAT,
+                                                            scenePixels.data(), scenePixels.size() * sizeof(uint16_t));
+    ASSERT_TRUE(depthTex.IsValid() && sceneTex.IsValid());
+
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 24u;
+    cfg.cascadeCount = 1u;
+    cfg.baseVoxelSize = 0.5f;
+    cfg.maxDistance = 12.0f; // exact multiple of 0.5m contour period
+    // Primitive far away so every sampled pixel clamps to d == 12.0 (sdfMaxDist).
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfSphere({40.0f, 1.0f, 0.0f}, 1.0f)}, cfg);
+    feature.SetDebugMode(WdfDebugMode::DistanceContours);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+    const RG::RGTexture scRG =
+        frame.ImportExternalTexture("ClipDbg.Scene", sceneTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+    const RG::RGTexture dRG =
+        frame.ImportExternalTexture("ClipDbg.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    const RG::RGTexture outRG = feature.DeclareDebugOverlay(
+        frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f}, MakePlanarOrthoInverseViewProj(4.0f),
+        scRG, dRG, {}, kW, kH);
+    ASSERT_TRUE(outRG.IsValid());
+    frame.RequireTransferUsage(outRG, TextureUsage::TransferSrc);
+    frame.MarkOutput(outRG);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto px = ReadbackRgba16fTexture(*device, frame, outRG, kW, kH);
+    // Clamped far-field pixels must fade smoothly to the scene gray (0.5), never solid white contour line.
+    EXPECT_NEAR(px[8u * kW + 8u].x, 0.5f, 0.02f);
+    EXPECT_NEAR(px[8u * kW + 8u].y, 0.5f, 0.02f);
+    EXPECT_NEAR(px[8u * kW + 8u].z, 0.5f, 0.02f);
+
+    feature.Shutdown();
+    device->DestroyTexture(sceneTex);
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, GpuAutoBaseVoxelCoversLargeTraceDistance)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint64_t kWorldId = 87u;
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 48u;
+    cfg.cascadeCount = 4u;
+    cfg.baseVoxelSize = 0.0f; // auto-fit
+    cfg.maxDistance = 24.0f;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfSphere({0.0f, 1.0f, 0.0f}, 1.0f)}, cfg);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+    const WdfViewClipmapRG clipmap = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 0.0f, 0.0f}, 200.0f);
+    ASSERT_TRUE(clipmap.IsValid());
+    const float outerHalfExtent = 0.5f * static_cast<float>(clipmap.Resolution) *
+                                  clipmap.BaseVoxelSize * static_cast<float>(1u << (clipmap.CascadeCount - 1u));
+    EXPECT_GT(clipmap.BaseVoxelSize, 0.50f);
+    EXPECT_GE(outerHalfExtent, 200.0f);
+
+    frame.Execute();
+    device->WaitForIdle();
+    feature.Shutdown();
+    device->Shutdown();
+}

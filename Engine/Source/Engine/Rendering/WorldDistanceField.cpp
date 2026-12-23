@@ -1394,8 +1394,11 @@ WdfViewClipmapRG WorldDistanceFieldFeature::EnsureViewClipmap(RenderGraph::RGFra
 
     const WorldDistanceFieldConfig& cfg = entry->config;
     const float effectiveMaxTrace = std::clamp(maxTraceDistance, 4.0f, 256.0f);
-    const float effectiveBaseVoxel =
-        cfg.baseVoxelSize > 0.0f ? cfg.baseVoxelSize : std::clamp(effectiveMaxTrace / 192.0f, 0.20f, 0.50f);
+    const float outerScale = static_cast<float>(1u << (std::clamp(cfg.cascadeCount, 1u, kWdfMaxCascades) - 1u));
+    const float halfResMinusMargin = std::max(0.5f * static_cast<float>(cfg.resolution) - 1.5f, 1.0f);
+    const float autoBaseVoxel =
+        std::clamp((effectiveMaxTrace * 1.1f) / (outerScale * halfResMinusMargin), 0.20f, 1.50f);
+    const float effectiveBaseVoxel = cfg.baseVoxelSize > 0.0f ? cfg.baseVoxelSize : autoBaseVoxel;
     const std::vector<WdfCascadeGPU> cascades =
         ComputeWdfCascades(focusPos, effectiveBaseVoxel, cfg.resolution, cfg.cascadeCount);
     if (cascades.empty())

@@ -133,7 +133,7 @@ void main() {
     float baseVoxel = 0.25;
     ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
 
-    vec3 rayStart = worldPos + normal * (1.25 * baseVoxel);
+    vec3 rayStart = worldPos + normal * min(1.0 * baseVoxel, 0.35);
     mat3 tbn = makeTBN(normal);
 
     float aoAccum = 0.0;
