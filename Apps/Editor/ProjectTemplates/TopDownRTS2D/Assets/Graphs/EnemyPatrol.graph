@@ -29,7 +29,7 @@
     {
       "name": "KnightTarget",
       "type": "string",
-      "value": "-3.4, 0.85, -0.1",
+      "value": "-3.6, 0.35, -0.1",
       "public": true,
       "global": true,
       "createdOrder": 3
@@ -37,7 +37,7 @@
     {
       "name": "ArcherTarget",
       "type": "string",
-      "value": "-3.8, -0.95, -0.1",
+      "value": "-3.8, -1.05, -0.1",
       "public": true,
       "global": true,
       "createdOrder": 4
@@ -45,7 +45,7 @@
     {
       "name": "HarvesterTarget",
       "type": "string",
-      "value": "-2.5, 1.85, -0.1",
+      "value": "-2.35, 1.05, -0.1",
       "public": true,
       "global": true,
       "createdOrder": 5
@@ -190,7 +190,7 @@
       "id": "getvaria_2",
       "typeId": "GetVariable",
       "positionX": 80.0,
-      "positionY": 1130.0,
+      "positionY": 1480.0,
       "pins": [
         {
           "id": "out",
@@ -552,10 +552,56 @@
       }
     },
     {
-      "id": "getvaria_27",
-      "typeId": "GetVariable",
+      "id": "getposit_27",
+      "typeId": "GetPosition",
+      "positionX": 80.0,
+      "positionY": 1130.0,
+      "pins": [
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Position"
+        }
+      ],
+      "parameters": {
+        "entity": "Blue Archer"
+      }
+    },
+    {
+      "id": "getposit_28",
+      "typeId": "GetPosition",
       "positionX": 80.0,
       "positionY": 1305.0,
+      "pins": [
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Position"
+        }
+      ],
+      "parameters": {
+        "entity": "Blue Harvester"
+      }
+    },
+    {
+      "id": "getvaria_29",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 1655.0,
       "pins": [
         {
           "id": "out",
@@ -569,7 +615,7 @@
       }
     },
     {
-      "id": "comparef_28",
+      "id": "comparef_30",
       "typeId": "CompareFloat",
       "positionX": 1240.0,
       "positionY": 80.0,
@@ -612,7 +658,7 @@
       }
     },
     {
-      "id": "vector3d_30",
+      "id": "vector3d_32",
       "typeId": "Vector3Distance",
       "positionX": 370.0,
       "positionY": 605.0,
@@ -642,7 +688,7 @@
       }
     },
     {
-      "id": "comparef_33",
+      "id": "comparef_35",
       "typeId": "CompareFloat",
       "positionX": 1530.0,
       "positionY": 80.0,
@@ -680,12 +726,278 @@
       ],
       "parameters": {
         "a": "0",
-        "b": "3.6",
+        "b": "4.0",
         "comparison": "less"
       }
     },
     {
-      "id": "movetowa_37",
+      "id": "getvaria_37",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 1830.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "ArcherHP"
+      }
+    },
+    {
+      "id": "comparef_38",
+      "typeId": "CompareFloat",
+      "positionX": 1820.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "comparison": "greater"
+      }
+    },
+    {
+      "id": "vector3d_40",
+      "typeId": "Vector3Distance",
+      "positionX": 370.0,
+      "positionY": 780.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0, 0, 0",
+        "b": "0, 0, 0"
+      }
+    },
+    {
+      "id": "comparef_43",
+      "typeId": "CompareFloat",
+      "positionX": 2110.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "4.0",
+        "comparison": "less"
+      }
+    },
+    {
+      "id": "getvaria_45",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 2005.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvesterHP"
+      }
+    },
+    {
+      "id": "comparef_46",
+      "typeId": "CompareFloat",
+      "positionX": 2400.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "comparison": "greater"
+      }
+    },
+    {
+      "id": "vector3d_48",
+      "typeId": "Vector3Distance",
+      "positionX": 370.0,
+      "positionY": 955.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0, 0, 0",
+        "b": "0, 0, 0"
+      }
+    },
+    {
+      "id": "comparef_51",
+      "typeId": "CompareFloat",
+      "positionX": 2690.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "4.0",
+        "comparison": "less"
+      }
+    },
+    {
+      "id": "movetowa_55",
       "typeId": "MoveToward",
       "positionX": 1820.0,
       "positionY": 255.0,
@@ -740,10 +1052,120 @@
       }
     },
     {
-      "id": "getvaria_40",
+      "id": "movetowa_61",
+      "typeId": "MoveToward",
+      "positionX": 2400.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "target",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Target"
+        },
+        {
+          "id": "speed",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Speed"
+        },
+        {
+          "id": "arrivalRadius",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Arrival Radius"
+        },
+        {
+          "id": "moving",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Moving"
+        },
+        {
+          "id": "arrived",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Arrived"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "speed": "1.9",
+        "arrivalRadius": "1.15"
+      }
+    },
+    {
+      "id": "movetowa_67",
+      "typeId": "MoveToward",
+      "positionX": 2980.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "target",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Target"
+        },
+        {
+          "id": "speed",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Speed"
+        },
+        {
+          "id": "arrivalRadius",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Arrival Radius"
+        },
+        {
+          "id": "moving",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Moving"
+        },
+        {
+          "id": "arrived",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Arrived"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "speed": "1.9",
+        "arrivalRadius": "1.15"
+      }
+    },
+    {
+      "id": "getvaria_70",
       "typeId": "GetVariable",
       "positionX": 80.0,
-      "positionY": 1480.0,
+      "positionY": 2180.0,
       "pins": [
         {
           "id": "out",
@@ -757,9 +1179,9 @@
       }
     },
     {
-      "id": "comparei_41",
+      "id": "comparei_71",
       "typeId": "CompareInt",
-      "positionX": 1820.0,
+      "positionX": 2980.0,
       "positionY": 80.0,
       "pins": [
         {
@@ -800,9 +1222,9 @@
       }
     },
     {
-      "id": "movetowa_45",
+      "id": "movetowa_75",
       "typeId": "MoveToward",
-      "positionX": 2110.0,
+      "positionX": 3270.0,
       "positionY": 80.0,
       "pins": [
         {
@@ -856,9 +1278,9 @@
       }
     },
     {
-      "id": "movetowa_46",
+      "id": "movetowa_76",
       "typeId": "MoveToward",
-      "positionX": 2110.0,
+      "positionX": 3270.0,
       "positionY": 255.0,
       "pins": [
         {
@@ -912,9 +1334,9 @@
       }
     },
     {
-      "id": "setvaria_48",
+      "id": "setvaria_78",
       "typeId": "SetVariable",
-      "positionX": 2400.0,
+      "positionX": 3560.0,
       "positionY": 80.0,
       "pins": [
         {
@@ -942,9 +1364,9 @@
       }
     },
     {
-      "id": "setvaria_51",
+      "id": "setvaria_81",
       "typeId": "SetVariable",
-      "positionX": 2400.0,
+      "positionX": 3560.0,
       "positionY": 255.0,
       "pins": [
         {
@@ -1058,108 +1480,234 @@
       "targetPinId": "in"
     },
     {
-      "id": "l_29",
-      "sourceNodeId": "getvaria_27",
+      "id": "l_31",
+      "sourceNodeId": "getvaria_29",
       "sourcePinId": "out",
-      "targetNodeId": "comparef_28",
+      "targetNodeId": "comparef_30",
       "targetPinId": "a"
     },
     {
-      "id": "l_31",
+      "id": "l_33",
       "sourceNodeId": "getposit_25",
       "sourcePinId": "position",
-      "targetNodeId": "vector3d_30",
+      "targetNodeId": "vector3d_32",
       "targetPinId": "a"
-    },
-    {
-      "id": "l_32",
-      "sourceNodeId": "getposit_26",
-      "sourcePinId": "position",
-      "targetNodeId": "vector3d_30",
-      "targetPinId": "b"
     },
     {
       "id": "l_34",
-      "sourceNodeId": "vector3d_30",
-      "sourcePinId": "result",
-      "targetNodeId": "comparef_33",
-      "targetPinId": "a"
-    },
-    {
-      "id": "l_35",
-      "sourceNodeId": "comparef_14",
-      "sourcePinId": "false",
-      "targetNodeId": "comparef_28",
-      "targetPinId": "in"
+      "sourceNodeId": "getposit_26",
+      "sourcePinId": "position",
+      "targetNodeId": "vector3d_32",
+      "targetPinId": "b"
     },
     {
       "id": "l_36",
-      "sourceNodeId": "comparef_28",
-      "sourcePinId": "true",
-      "targetNodeId": "comparef_33",
-      "targetPinId": "in"
-    },
-    {
-      "id": "l_38",
-      "sourceNodeId": "getposit_26",
-      "sourcePinId": "position",
-      "targetNodeId": "movetowa_37",
-      "targetPinId": "target"
-    },
-    {
-      "id": "l_39",
-      "sourceNodeId": "comparef_33",
-      "sourcePinId": "true",
-      "targetNodeId": "movetowa_37",
-      "targetPinId": "in"
-    },
-    {
-      "id": "l_42",
-      "sourceNodeId": "getvaria_40",
-      "sourcePinId": "out",
-      "targetNodeId": "comparei_41",
+      "sourceNodeId": "vector3d_32",
+      "sourcePinId": "result",
+      "targetNodeId": "comparef_35",
       "targetPinId": "a"
     },
     {
-      "id": "l_43",
-      "sourceNodeId": "comparef_28",
-      "sourcePinId": "false",
-      "targetNodeId": "comparei_41",
-      "targetPinId": "in"
+      "id": "l_39",
+      "sourceNodeId": "getvaria_37",
+      "sourcePinId": "out",
+      "targetNodeId": "comparef_38",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_41",
+      "sourceNodeId": "getposit_25",
+      "sourcePinId": "position",
+      "targetNodeId": "vector3d_40",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_42",
+      "sourceNodeId": "getposit_27",
+      "sourcePinId": "position",
+      "targetNodeId": "vector3d_40",
+      "targetPinId": "b"
     },
     {
       "id": "l_44",
-      "sourceNodeId": "comparef_33",
-      "sourcePinId": "false",
-      "targetNodeId": "comparei_41",
-      "targetPinId": "in"
+      "sourceNodeId": "vector3d_40",
+      "sourcePinId": "result",
+      "targetNodeId": "comparef_43",
+      "targetPinId": "a"
     },
     {
       "id": "l_47",
-      "sourceNodeId": "comparei_41",
-      "sourcePinId": "true",
-      "targetNodeId": "movetowa_45",
-      "targetPinId": "in"
+      "sourceNodeId": "getvaria_45",
+      "sourcePinId": "out",
+      "targetNodeId": "comparef_46",
+      "targetPinId": "a"
     },
     {
       "id": "l_49",
-      "sourceNodeId": "movetowa_45",
-      "sourcePinId": "arrived",
-      "targetNodeId": "setvaria_48",
-      "targetPinId": "in"
+      "sourceNodeId": "getposit_25",
+      "sourcePinId": "position",
+      "targetNodeId": "vector3d_48",
+      "targetPinId": "a"
     },
     {
       "id": "l_50",
-      "sourceNodeId": "comparei_41",
-      "sourcePinId": "false",
-      "targetNodeId": "movetowa_46",
-      "targetPinId": "in"
+      "sourceNodeId": "getposit_28",
+      "sourcePinId": "position",
+      "targetNodeId": "vector3d_48",
+      "targetPinId": "b"
     },
     {
       "id": "l_52",
-      "sourceNodeId": "movetowa_46",
+      "sourceNodeId": "vector3d_48",
+      "sourcePinId": "result",
+      "targetNodeId": "comparef_51",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_53",
+      "sourceNodeId": "comparef_14",
+      "sourcePinId": "false",
+      "targetNodeId": "comparef_30",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_54",
+      "sourceNodeId": "comparef_30",
+      "sourcePinId": "true",
+      "targetNodeId": "comparef_35",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_56",
+      "sourceNodeId": "getposit_26",
+      "sourcePinId": "position",
+      "targetNodeId": "movetowa_55",
+      "targetPinId": "target"
+    },
+    {
+      "id": "l_57",
+      "sourceNodeId": "comparef_35",
+      "sourcePinId": "true",
+      "targetNodeId": "movetowa_55",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_58",
+      "sourceNodeId": "comparef_30",
+      "sourcePinId": "false",
+      "targetNodeId": "comparef_38",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_59",
+      "sourceNodeId": "comparef_35",
+      "sourcePinId": "false",
+      "targetNodeId": "comparef_38",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_60",
+      "sourceNodeId": "comparef_38",
+      "sourcePinId": "true",
+      "targetNodeId": "comparef_43",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_62",
+      "sourceNodeId": "getposit_27",
+      "sourcePinId": "position",
+      "targetNodeId": "movetowa_61",
+      "targetPinId": "target"
+    },
+    {
+      "id": "l_63",
+      "sourceNodeId": "comparef_43",
+      "sourcePinId": "true",
+      "targetNodeId": "movetowa_61",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_64",
+      "sourceNodeId": "comparef_38",
+      "sourcePinId": "false",
+      "targetNodeId": "comparef_46",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_65",
+      "sourceNodeId": "comparef_43",
+      "sourcePinId": "false",
+      "targetNodeId": "comparef_46",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_66",
+      "sourceNodeId": "comparef_46",
+      "sourcePinId": "true",
+      "targetNodeId": "comparef_51",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_68",
+      "sourceNodeId": "getposit_28",
+      "sourcePinId": "position",
+      "targetNodeId": "movetowa_67",
+      "targetPinId": "target"
+    },
+    {
+      "id": "l_69",
+      "sourceNodeId": "comparef_51",
+      "sourcePinId": "true",
+      "targetNodeId": "movetowa_67",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_72",
+      "sourceNodeId": "getvaria_70",
+      "sourcePinId": "out",
+      "targetNodeId": "comparei_71",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_73",
+      "sourceNodeId": "comparef_46",
+      "sourcePinId": "false",
+      "targetNodeId": "comparei_71",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_74",
+      "sourceNodeId": "comparef_51",
+      "sourcePinId": "false",
+      "targetNodeId": "comparei_71",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_77",
+      "sourceNodeId": "comparei_71",
+      "sourcePinId": "true",
+      "targetNodeId": "movetowa_75",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_79",
+      "sourceNodeId": "movetowa_75",
       "sourcePinId": "arrived",
-      "targetNodeId": "setvaria_51",
+      "targetNodeId": "setvaria_78",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_80",
+      "sourceNodeId": "comparei_71",
+      "sourcePinId": "false",
+      "targetNodeId": "movetowa_76",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_82",
+      "sourceNodeId": "movetowa_76",
+      "sourcePinId": "arrived",
+      "targetNodeId": "setvaria_81",
       "targetPinId": "in"
     }
   ]

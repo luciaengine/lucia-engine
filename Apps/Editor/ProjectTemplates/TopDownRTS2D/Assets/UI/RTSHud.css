@@ -1,14 +1,14 @@
-/* Classic 16-bit real-time strategy HUD stylesheet.
-   Uses crisp integer pixel metrics, square borders, and hard pixel shadows.
-   Only core layout and visual properties supported by both the engine UI renderer
-   and the standalone web overlay. */
+/* Classic 16-bit console strategy HUD stylesheet.
+   Authored directly on the game's 512x288 pixel grid so 1 CSS px = 1 exact
+   sprite pixel across both the native engine UI renderer and Standalone web. */
 
 .hud-root {
     position: absolute;
-    left: 0;
-    top: 0;
+    left: 0px;
+    top: 0px;
     width: 100%;
     height: 100%;
+    font-family: "Pixel16", monospace;
     pointer-events: none;
 }
 
@@ -21,35 +21,58 @@
 }
 
 .hud-panel {
-    background-color: rgba(14, 18, 28, 0.92);
-    border: 2px solid #ba9852;
+    background-color: #192c66;
+    background-image: linear-gradient(180deg, #24408d 0%, #101d47 100%);
+    border: 1px solid #f7e29c;
     border-radius: 0px;
-    box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.85);
+    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #6d5320, 2px 2px 0px rgba(8, 10, 18, 0.9);
+}
+
+.hud-icon {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    background-repeat: no-repeat;
+    background-size: 8px 8px;
+    background-position: center;
+    image-rendering: pixelated;
+}
+
+.icon-coin {
+    background-image: url("Textures/ui_coin.png");
+}
+
+.icon-keep {
+    background-image: url("Textures/ui_keep.png");
+}
+
+.icon-fort {
+    background-image: url("Textures/ui_fort.png");
 }
 
 .divider-v {
     width: 1px;
-    height: 16px;
-    background-color: rgba(186, 152, 82, 0.45);
+    height: 10px;
+    background-color: #c8a252;
     flex-shrink: 0;
 }
 
 .divider-tall {
-    height: 48px;
+    height: 28px;
 }
 
 /* ── Top Bar ─────────────────────────────────────────────────────────────── */
 
 .top-bar {
     position: absolute;
-    left: 10px;
-    right: 10px;
-    top: 8px;
+    left: 5px;
+    right: 5px;
+    top: 4px;
     display: flex;
     flex-direction: row;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 8px;
+    gap: 4px;
     pointer-events: none;
 }
 
@@ -57,25 +80,32 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 10px;
-    padding: 5px 12px;
+    width: 150px;
+    gap: 4px;
+    padding: 3px 5px;
     flex-shrink: 0;
 }
 
 .resource-gold {
-    color: #f6d365;
-    font-size: 12px;
+    width: 58px;
+    color: #ffe270;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .resource-squad {
-    color: #9ad1ff;
-    font-size: 12px;
+    width: 56px;
+    color: #9ce0ff;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -84,17 +114,19 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 5px 12px;
-    border-color: #6b84ad;
-    pointer-events: none;
+    width: 152px;
+    padding: 3px 5px;
     flex-shrink: 0;
 }
 
 .status-text {
-    color: #e6edf8;
-    font-size: 11px;
+    color: #f8f4e3;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-align: center;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -103,65 +135,76 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 10px;
-    padding: 4px 10px;
+    width: 196px;
+    gap: 5px;
+    padding: 3px 5px;
     flex-shrink: 0;
 }
 
 .base-stat {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    width: 96px;
+    gap: 2px;
+    width: 86px;
     flex-shrink: 0;
 }
 
+.base-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+}
+
 .base-label {
-    font-size: 10px;
+    width: 76px;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .base-blue {
-    color: #7cc4ff;
+    color: #8ad4ff;
 }
 
 .base-red {
-    color: #ff8e88;
+    color: #ff9c94;
 }
 
 .base-hp-bar {
     width: 100%;
-    height: 8px;
+    height: 5px;
     padding: 0px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
+    border: 1px solid #090c16;
     border-radius: 0px;
-    background-color: rgba(6, 9, 14, 0.92);
+    background-color: #0d1220;
     --ui_progress_radius: 0px;
-    --ui_color_progress_track: rgba(6, 9, 14, 0.92);
+    --ui_color_progress_track: #0d1220;
 }
 
 .bar-blue {
-    --ui_color_progress_fill: rgba(74, 166, 255, 1.0);
+    --ui_color_progress_fill: #4ab2ff;
 }
 
 .bar-red {
-    --ui_color_progress_fill: rgba(235, 86, 76, 1.0);
+    --ui_color_progress_fill: #eb4a42;
 }
 
 /* ── Bottom Command Dock ─────────────────────────────────────────────────── */
 
 .command-dock {
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 8px;
+    left: 5px;
+    right: 5px;
+    bottom: 4px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     pointer-events: none;
 }
 
@@ -169,8 +212,8 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
+    gap: 4px;
+    padding: 3px 4px;
     flex-shrink: 0;
 }
 
@@ -178,7 +221,7 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 6px;
+    gap: 3px;
     flex-shrink: 0;
 }
 
@@ -186,62 +229,71 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    width: 96px;
-    padding: 4px;
-    background-color: rgba(22, 29, 44, 0.95);
-    border: 2px solid #52688a;
+    gap: 2px;
+    width: 66px;
+    padding: 3px;
+    background-color: #142252;
+    border: 1px solid #6e86c4;
     border-radius: 0px;
     flex-shrink: 0;
 }
 
+.unit-card:hover {
+    border-color: #8ef0ff;
+    background-color: #1e3575;
+}
+
 .unit-card.selected {
-    background-color: rgba(28, 52, 82, 0.98);
-    border: 2px solid #f6d365;
-    box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.9);
+    background-color: #2b4d9e;
+    border: 1px solid #ffe270;
+    box-shadow: inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #8f6b1c;
 }
 
 .unit-card.fallen {
     opacity: 0.45;
-    border-color: #783e3e;
+    border-color: #824040;
 }
 
 .unit-btn {
     width: 100%;
-    height: 24px;
+    height: 14px;
     min-width: 0px;
     min-height: 0px;
     padding: 0px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(34, 46, 70, 0.98);
-    border: 1px solid #7d9fd1;
+    background-color: #1d3270;
+    border: 1px solid #96b0e8;
     border-radius: 0px;
-    color: #f0f5ff;
+    color: #fff8e6;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .unit-btn:hover {
-    background-color: rgba(54, 78, 120, 1.0);
-    border-color: #f6d365;
+    background-color: #3052b0;
+    border-color: #8ef0ff;
 }
 
 .unit-btn:active {
-    background-color: rgba(84, 118, 174, 1.0);
+    background-color: #4672e0;
 }
 
 .unit-hp-bar {
     width: 100%;
-    height: 8px;
+    height: 5px;
     padding: 0px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
+    border: 1px solid #090c16;
     border-radius: 0px;
-    background-color: rgba(6, 9, 14, 0.92);
+    background-color: #0d1220;
     --ui_progress_radius: 0px;
-    --ui_color_progress_track: rgba(6, 9, 14, 0.92);
-    --ui_color_progress_fill: rgba(80, 224, 126, 1.0);
+    --ui_color_progress_track: #0d1220;
+    --ui_color_progress_fill: #42e868;
 }
 
 .base-hp-bar .progress-bar-fill,
@@ -251,14 +303,18 @@
 }
 
 .unit-hp-bar.low-health {
-    --ui_color_progress_fill: rgba(235, 78, 68, 1.0);
+    --ui_color_progress_fill: #f0483e;
 }
 
 .unit-hp-text {
-    color: #d6e2f5;
-    font-size: 10px;
+    width: 100%;
+    text-align: center;
+    color: #f0f4ff;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -267,85 +323,101 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 6px;
+    gap: 3px;
     flex-shrink: 0;
 }
 
 .cmd-btn {
-    height: 36px;
+    height: 22px;
     min-width: 0px;
     min-height: 0px;
-    padding: 0px 10px;
+    padding: 0px 4px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(34, 46, 70, 0.96);
-    border: 2px solid #7694c4;
+    background-color: #21387a;
+    border: 1px solid #b4c8f4;
     border-radius: 0px;
-    color: #f4f7fc;
+    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #dfe9ff, inset -1px -1px 0px #101d47;
+    color: #fff8e6;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .cmd-btn:hover {
-    background-color: rgba(56, 78, 116, 1.0);
-    border-color: #f6d365;
+    background-color: #3556b4;
+    border-color: #8ef0ff;
 }
 
 .cmd-btn:active {
-    background-color: rgba(90, 120, 168, 1.0);
+    background-color: #4870d8;
 }
 
 .cmd-select {
-    border-color: #6eb0f0;
+    width: 42px;
 }
 
 .cmd-attack {
-    background-color: rgba(88, 36, 36, 0.96);
-    border-color: #ec7062;
+    width: 48px;
+    background-color: #7d2424;
+    border-color: #f59c90;
+    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #ffd4cc, inset -1px -1px 0px #3c0e0e;
 }
 
 .cmd-attack:hover {
-    background-color: rgba(128, 48, 48, 1.0);
-    border-color: #ffaca0;
+    background-color: #a83232;
+    border-color: #ffe270;
 }
 
 .cmd-reinforce.affordable {
-    background-color: rgba(30, 74, 52, 0.96);
-    border-color: #68e098;
+    width: 66px;
+    background-color: #1e623a;
+    border-color: #90f2b0;
+    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #d4ffe2, inset -1px -1px 0px #0c2e1b;
 }
 
 .cmd-reinforce.affordable:hover {
-    background-color: rgba(42, 104, 72, 1.0);
+    background-color: #28824e;
+    border-color: #ffe270;
 }
 
 .cmd-reinforce.disabled {
+    width: 66px;
     opacity: 0.45;
-    border-color: #6e7682;
+    border-color: #727e96;
 }
 
 .cmd-reset {
-    border-color: #ba9852;
+    width: 42px;
+    border-color: #f7e29c;
 }
 
 .button-text {
-    color: #f4f7fc;
-    font-size: 11px;
+    color: #fff8e6;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     pointer-events: none;
 }
 
 .controls-hint {
-    padding: 4px 14px;
-    background-color: rgba(10, 14, 22, 0.88);
-    border: 1px solid rgba(186, 152, 82, 0.45);
+    padding: 2px 5px;
+    background-color: rgba(14, 24, 58, 0.9);
+    border: 1px solid #9e8242;
     border-radius: 0px;
-    color: rgba(214, 226, 245, 0.92);
-    font-size: 10px;
+    color: #e8e2ce;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -354,41 +426,44 @@
 
 .outcome-panel {
     position: absolute;
-    left: 0;
-    top: 0;
+    left: 0px;
+    top: 0px;
     width: 100%;
     height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(6, 9, 16, 0.62);
+    background-color: rgba(8, 10, 20, 0.62);
 }
 
 .outcome-card {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
-    padding: 24px 36px;
-    background-color: rgba(16, 22, 36, 0.98);
-    border: 3px solid #f6d365;
+    gap: 6px;
+    padding: 12px 20px;
+    background-color: #192c66;
+    background-image: linear-gradient(180deg, #24408d 0%, #101d47 100%);
+    border: 1px solid #ffe270;
     border-radius: 0px;
-    box-shadow: 4px 4px 0px rgba(0, 0, 0, 0.92);
+    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #6d5320, 3px 3px 0px rgba(8, 10, 18, 0.95);
 }
 
 .outcome-panel.victory .outcome-card {
-    border-color: #f6d365;
+    border-color: #ffe270;
 }
 
 .outcome-panel.defeat .outcome-card {
-    border-color: #eb544a;
+    border-color: #ff6b62;
 }
 
 .outcome-title {
-    color: #f6d365;
-    font-size: 28px;
-    letter-spacing: 1px;
-    line-height: normal;
+    color: #ffe270;
+    font-family: "Pixel16", monospace;
+    font-size: 16px;
+    letter-spacing: 0px;
+    line-height: 1;
+    text-shadow: 2px 2px 0px #080b14;
     white-space: nowrap;
 }
 
@@ -397,37 +472,45 @@
 }
 
 .outcome-subtitle {
-    color: #dce6f7;
-    font-size: 13px;
+    color: #f8f4e3;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
     letter-spacing: 0px;
-    line-height: normal;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
 }
 
 .play-again-btn {
-    margin-top: 6px;
-    width: 164px;
-    height: 38px;
+    margin-top: 4px;
+    width: 96px;
+    height: 20px;
     min-width: 0px;
     min-height: 0px;
     padding: 0px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(42, 92, 152, 0.98);
-    border: 2px solid #a0d2ff;
+    background-color: #2448a8;
+    border: 1px solid #ffe270;
     border-radius: 0px;
-    box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.85);
+    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #122258;
+    color: #fff8e6;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #080b14;
     white-space: nowrap;
 }
 
 .play-again-btn:hover {
-    background-color: rgba(64, 124, 194, 1.0);
-    border-color: #f6d365;
+    background-color: #3664d6;
+    border-color: #8ef0ff;
 }
 
 .play-again-btn .button-text {
-    font-size: 13px;
-    letter-spacing: 1px;
-    line-height: normal;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    letter-spacing: 0px;
+    line-height: 1;
 }

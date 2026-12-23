@@ -148,6 +148,10 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"selection_ring", {"Selection Ring", false}},
             {"selection_ring_2", {"Selection Ring 2", false}},
             {"selection_ring_3", {"Selection Ring 3", false}},
+            {"hover_ring", {"Hover Ring", false}},
+            {"hover_ring_2", {"Hover Ring 2", false}},
+            {"hover_ring_3", {"Hover Ring 3", false}},
+            {"target_reticle", {"Target Reticle", false}},
             {"rally_flag", {"Rally Flag", false}},
             {"blue_knight", {"Blue Knight", false}},
             {"blue_archer", {"Blue Archer", false}},
@@ -402,15 +406,19 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             {"Blue Keep", {-5.4f, 0.3f, -0.05f}},
             {"Red Fortress", {5.4f, 0.3f, -0.05f}},
             {"Gold Mine", {-2.2f, 2.2f, -0.05f}},
-            {"Blue Knight", {-3.4f, 0.85f, -0.1f}},
-            {"Blue Archer", {-3.8f, -0.95f, -0.1f}},
-            {"Blue Harvester", {-2.5f, 1.85f, -0.1f}},
+            {"Blue Knight", {-3.6f, 0.35f, -0.1f}},
+            {"Blue Archer", {-3.8f, -1.05f, -0.1f}},
+            {"Blue Harvester", {-2.35f, 1.05f, -0.1f}},
             {"Red Raider", {2.9f, 0.35f, -0.1f}},
             {"Red Brute", {4.0f, -0.55f, -0.1f}},
-            {"Rally Flag", {-0.3f, -0.1f, -0.08f}},
-            {"Selection Ring", {-3.4f, 0.85f, -0.08f}},
-            {"Selection Ring 2", {-3.8f, -0.95f, -0.08f}},
-            {"Selection Ring 3", {-2.5f, 1.85f, -0.08f}},
+            {"Rally Flag", {-0.1f, -0.35f, -0.08f}},
+            {"Selection Ring", {-3.6f, 0.35f, -0.08f}},
+            {"Selection Ring 2", {-3.8f, -1.05f, -0.08f}},
+            {"Selection Ring 3", {-2.35f, 1.05f, -0.08f}},
+            {"Hover Ring", {-3.6f, 0.35f, -0.075f}},
+            {"Hover Ring 2", {-3.8f, -1.05f, -0.075f}},
+            {"Hover Ring 3", {-2.35f, 1.05f, -0.075f}},
+            {"Target Reticle", {2.9f, 0.35f, -0.074f}},
             {"Selection Box", {0.0f, 0.0f, -0.15f}},
             {"Selection Edge Top", {0.0f, 0.0f, -0.16f}},
             {"Selection Edge Bottom", {0.0f, 0.0f, -0.16f}},
@@ -648,12 +656,12 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_EQ(world.Globals["FocusEnemy"], "1");
     EXPECT_TRUE(hasSound("Audio/attack_order.wav"));
 
-    // 4. Blue Harvester mines Gold at +25/s with gold.wav.
+    // 4. Blue Harvester mines Gold at +8/s with gold.wav.
     world.SoundsPlayed.clear();
     const float startGold = std::stof(world.Globals["Gold"]);
     cmdCtx.Ptr = {};
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_GT(std::stof(world.Globals["Gold"]), startGold + 5.0f);
+    EXPECT_GT(std::stof(world.Globals["Gold"]), startGold + 1.5f);
     EXPECT_TRUE(hasSound("Audio/gold.wav"));
 
     // 5. Multi-hit combat: Knight sword & Archer Arrow Bolt lower Raider HP gradually, flash tint, update HP bar.
@@ -671,6 +679,9 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_TRUE(hasSound("Audio/sword.wav"));
     EXPECT_TRUE(hasSound("Audio/bow.wav"));
     EXPECT_LT(world.Scales["HP Fill Raider"].X, 1.0f);
+    EXPECT_GT(world.Tints["HP Fill Raider"].X, 0.7f);
+    EXPECT_LT(world.Tints["HP Fill Raider"].Y, 0.4f);
+    EXPECT_GT(world.Tints["HP Fill Knight"].Y, 0.7f);
     // Advance Arrow Bolt to impact -> deals 22 more damage and hides itself!
     world.SoundsPlayed.clear();
     combatCtx.Dt = 0.30f;
@@ -701,7 +712,29 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_LT(std::stof(world.Globals["Gold"]), 40.0f);
     EXPECT_TRUE(hasSound("Audio/train.wav"));
 
-    // 8. Instant Reset (R) restores everything cleanly.
+    // 8. Hover preselection: friendly hover ring, enemy target reticle, live drag-box preview.
+    cmdCtx.KeyPressed.clear();
+    world.Positions["Blue Knight"] = {-3.6f, 0.35f, -0.1f};
+    world.Positions["Blue Archer"] = {-3.8f, -1.05f, -0.1f};
+    world.Globals["KnightTarget"] = "-3.6, 0.35, -0.1";
+    world.Globals["ArcherTarget"] = "-3.8, -1.05, -0.1";
+    cmdCtx.Ptr = {world.Positions["Blue Archer"], false, false, false, false, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_TRUE(world.Enabled["Hover Ring"]);
+    EXPECT_FALSE(world.Enabled["Target Reticle"]);
+    cmdCtx.Ptr = {world.Positions["Red Raider"], false, false, false, false, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_FALSE(world.Enabled["Hover Ring"]);
+    EXPECT_TRUE(world.Enabled["Target Reticle"]);
+    cmdCtx.Ptr = {{-4.5f, -1.6f, -0.1f}, true, true, false, true, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    cmdCtx.Ptr = {{-2.9f, 1.2f, -0.1f}, true, false, false, true, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_TRUE(world.Enabled["Hover Ring"]);
+    EXPECT_TRUE(world.Enabled["Hover Ring 2"]);
+    EXPECT_FALSE(world.Enabled["Target Reticle"]);
+
+    // 9. Instant Reset (R) restores everything cleanly.
     cmdCtx.KeyPressed = "R";
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
@@ -728,8 +761,8 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     // 10. HUD visual script updates text, progress bars, classes, and handles button clicks.
     ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(world.UiText["gold-label"], "GOLD: 100");
-    EXPECT_EQ(world.UiText["squad-label"], "SQUAD: 3/3");
+    EXPECT_EQ(world.UiText["gold-label"], "GOLD 100");
+    EXPECT_EQ(world.UiText["squad-label"], "SQUAD 3/3");
     EXPECT_FLOAT_EQ(world.UiProgress["hp-bar-knight"], 120.0f);
     EXPECT_FALSE(world.UiPanelVisible["outcome-panel"]);
 

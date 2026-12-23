@@ -1,30 +1,37 @@
 <uielement id="hud-root" class="hud-root">
-    <!-- Top resource, mission status, and base health strip -->
+    <!-- Top resource, mission status, and base health strip (512x288 pixel grid) -->
     <uielement id="top-bar" class="top-bar">
         <uielement id="resource-panel" class="hud-panel resource-panel hud-hit">
-            <label id="gold-label" class="resource-gold" text="GOLD: 100" />
+            <uielement class="hud-icon icon-coin" />
+            <label id="gold-label" class="resource-gold" text="GOLD 100" />
             <uielement class="divider-v" />
-            <label id="squad-label" class="resource-squad" text="SQUAD: 3/3" />
+            <label id="squad-label" class="resource-squad" text="SQUAD 3/3" />
         </uielement>
 
         <uielement id="status-panel" class="hud-panel status-panel">
-            <label id="status-label" class="status-text" text="DRAG TO SELECT - RIGHT-CLICK TO MARCH" />
+            <label id="status-label" class="status-text" text="DRAG SELECT / MARCH" />
         </uielement>
 
         <uielement id="bases-panel" class="hud-panel bases-panel hud-hit">
             <uielement class="base-stat">
-                <label id="keep-hp-label" class="base-label base-blue" text="KEEP 240/240" />
+                <uielement class="base-head">
+                    <uielement class="hud-icon icon-keep" />
+                    <label id="keep-hp-label" class="base-label base-blue" text="KEEP 240/240" />
+                </uielement>
                 <progress id="keep-hp-bar" class="base-hp-bar bar-blue" max="240" value="240" />
             </uielement>
             <uielement class="divider-v" />
             <uielement class="base-stat">
-                <label id="fortress-hp-label" class="base-label base-red" text="FORT 240/240" />
+                <uielement class="base-head">
+                    <uielement class="hud-icon icon-fort" />
+                    <label id="fortress-hp-label" class="base-label base-red" text="FORT 240/240" />
+                </uielement>
                 <progress id="fortress-hp-bar" class="base-hp-bar bar-red" max="240" value="240" />
             </uielement>
         </uielement>
     </uielement>
 
-    <!-- Bottom classic real-time strategy command bar -->
+    <!-- Bottom classic 16-bit strategy command bar -->
     <uielement id="command-dock" class="command-dock">
         <uielement id="command-bar" class="hud-panel command-bar hud-hit">
             <uielement id="roster-group" class="roster-group">
@@ -41,7 +48,7 @@
                 </uielement>
 
                 <uielement id="card-harvester" class="unit-card">
-                    <button id="btn-select-harvester" class="unit-btn" text="3 HARVEST" />
+                    <button id="btn-select-harvester" class="unit-btn" text="3 HARVST" />
                     <progress id="hp-bar-harvester" class="unit-hp-bar" max="100" value="100" />
                     <label id="hp-text-harvester" class="unit-hp-text" text="100/100" />
                 </uielement>
@@ -52,19 +59,19 @@
             <uielement id="actions-group" class="actions-group">
                 <button id="btn-select-all" class="cmd-btn cmd-select" text="4 ALL" />
                 <button id="btn-attack-bridge" class="cmd-btn cmd-attack" text="ATTACK" />
-                <button id="btn-reinforce" class="cmd-btn cmd-reinforce affordable" text="HEAL -75g" />
+                <button id="btn-reinforce" class="cmd-btn cmd-reinforce affordable" text="HEAL -75G" />
                 <button id="btn-reset" class="cmd-btn cmd-reset" text="RESET" />
             </uielement>
         </uielement>
 
-        <label id="controls-hint" class="controls-hint" text="Drag: Box Select | Right-Click: Move &amp; Attack | 1-4: Squad | B: Heal | R: Reset" />
+        <label id="controls-hint" class="controls-hint" text="DRAG:SELECT  R-CLICK:ORDER  1-4:UNIT  B:HEAL  R:RESET" />
     </uielement>
 
     <!-- Victory / Defeat modal overlay -->
     <uielement id="outcome-panel" class="outcome-panel hud-hit hidden">
         <uielement class="outcome-card">
             <label id="outcome-title" class="outcome-title" text="VICTORY!" />
-            <label id="outcome-subtitle" class="outcome-subtitle" text="Red Fortress has fallen!" />
+            <label id="outcome-subtitle" class="outcome-subtitle" text="RED FORTRESS HAS FALLEN!" />
             <button id="btn-play-again" class="play-again-btn" text="PLAY AGAIN" />
         </uielement>
     </uielement>
