@@ -979,9 +979,15 @@ UIContextMenu::UIContextMenu() = default;
             return;
         const uint32_t commandId = m_FilteredRows[static_cast<size_t>(m_SelectedFilteredIndex)].CommandId;
         auto handler = m_CommandHandler;
+        UIElement* postTarget = m_UIManager ? m_UIManager->GetRootElement() : nullptr;
         CloseAll();
         if (handler)
-            handler(commandId);
+        {
+            if (postTarget && UIElement::IsInEventDispatch())
+                postTarget->PostSafeAction([handler = std::move(handler), commandId]() { handler(commandId); });
+            else
+                handler(commandId);
+        }
     }
 
     void UIContextMenu::BuildRootRows(const std::string& query)
@@ -1451,16 +1457,25 @@ UIContextMenu::UIContextMenu() = default;
                     if (const char* v = std::getenv("GE_UI_HOVER_TRACE"); v && v[0] == '1')
                         Logger::Log::Info("[MenuTrace] command id={} dispatched={}", id,
                                           m_CommandHandler != nullptr);
-                    if (m_CommandHandler) m_CommandHandler(id);
                     if (stickyEligible && GetContextMenuKeepOpenOnToggle())
                     {
+                        if (m_CommandHandler) m_CommandHandler(id);
                         // A selection click keeps the menu open so several
                         // choices can be made; outside click or Escape closes.
                         UpdateSelectionVisuals(raw, radio);
                     }
                     else
                     {
+                        auto handler = m_CommandHandler;
+                        UIElement* postTarget = m_UIManager ? m_UIManager->GetRootElement() : nullptr;
                         CloseAll();
+                        if (handler)
+                        {
+                            if (postTarget && UIElement::IsInEventDispatch())
+                                postTarget->PostSafeAction([handler = std::move(handler), id]() { handler(id); });
+                            else
+                                handler(id);
+                        }
                     }
                     e.Stop();
                 });

@@ -820,15 +820,18 @@ void ProjectPickerModal::BuildTree()
     backButton->SetTooltip("Back to projects");
     backButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { ShowLibraryView(); });
 
-    // The layout makes Templates the active tab. UpdateNewProjectTabView moves the active class.
+    // Community Examples are hidden from the starter screen until Lucia hosts its own catalog.
+    if (UIElement* newProjectTabs = newProjectView->FindById("new-project-tabs"_sid))
+        newProjectTabs->Style().Set(Style::Display, DisplayMode::None);
     m_TemplatesTabButton = dynamic_cast<Button*>(newProjectView->FindById("project-templates-tab"_sid));
     m_TemplatesTabButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
         m_ShowingCommunityProjects = false;
         UpdateNewProjectTabView();
     });
     m_CommunityTabButton = dynamic_cast<Button*>(newProjectView->FindById("project-community-tab"_sid));
+    m_CommunityTabButton->Style().Set(Style::Display, DisplayMode::None);
     m_CommunityTabButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
-        m_ShowingCommunityProjects = true;
+        m_ShowingCommunityProjects = false;
         UpdateNewProjectTabView();
     });
 
@@ -855,6 +858,7 @@ void ProjectPickerModal::BuildTree()
     BuildTemplateCards();
 
     m_CommunityProjectsView = newProjectGridContent->FindById("project-community"_sid);
+    m_CommunityProjectsView->Style().Set(Style::Display, DisplayMode::None);
     m_CommunityStatusView = newProjectGridContent->FindById("project-community-status"_sid);
     UI::Layout::SetBackgroundPath(*newProjectGridContent->FindById("project-community-icon"_sid), "Icons/cloud.svg");
     m_CommunityStatusTitle = dynamic_cast<Label*>(newProjectGridContent->FindById("project-community-title"_sid));
@@ -1801,12 +1805,8 @@ void ProjectPickerModal::UpdateCreateProjectEnabled()
 
 void ProjectPickerModal::UpdateNewProjectTabView()
 {
-    const bool showCommunity = m_ShowingCommunityProjects;
-    if (showCommunity && !m_CommunityFetchRequested)
-    {
-        m_CommunityFetchRequested = true;
-        m_CatalogService.RequestCommunityFetch();
-    }
+    m_ShowingCommunityProjects = false;
+    const bool showCommunity = false;
     if (m_TemplateProjectsView)
     {
         m_TemplateProjectsView->Style().Set(
@@ -1815,8 +1815,7 @@ void ProjectPickerModal::UpdateNewProjectTabView()
     }
     if (m_CommunityProjectsView)
     {
-        m_CommunityProjectsView->Style().Set(
-            Style::Display, showCommunity ? DisplayMode::Flex : DisplayMode::None);
+        m_CommunityProjectsView->Style().Set(Style::Display, DisplayMode::None);
         m_CommunityProjectsView->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
     }
 

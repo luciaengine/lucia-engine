@@ -88,7 +88,8 @@ ConfirmActionModal::ConfirmActionModal()
     m_Window = m_Backdrop->FindById("confirm-action-window"_sid);
     m_Title = m_Backdrop->FindById("confirm-action-title"_sid);
     m_ScrollView = dynamic_cast<ScrollView*>(m_Backdrop->FindById("confirm-action-scroll"_sid));
-    if (UIElement* content = m_Backdrop->FindById("confirm-action-content"_sid); m_ScrollView && content)
+    if (UIElement* content = m_Backdrop->FindById("confirm-action-content"_sid);
+        m_ScrollView && content && content->GetParent() == m_ScrollView)
         m_ScrollView->AddContent(m_ScrollView->TakeChild(content));
     m_Message = m_Backdrop->FindById("confirm-action-message"_sid);
     m_Markdown = dynamic_cast<MarkdownText*>(m_Backdrop->FindById("confirm-action-markdown"_sid));

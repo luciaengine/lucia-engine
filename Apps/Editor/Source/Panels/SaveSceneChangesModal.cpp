@@ -51,7 +51,7 @@ SaveSceneChangesModal::SaveSceneChangesModal(std::string_view idPrefix)
     m_Title = m_Backdrop->FindById("save-changes-title"_sid);
     m_ScrollView = dynamic_cast<ScrollView*>(m_Backdrop->FindById("save-changes-scroll"_sid));
     UIElement* content = m_Backdrop->FindById("save-changes-content"_sid);
-    if (m_ScrollView && content)
+    if (m_ScrollView && content && content->GetParent() == m_ScrollView)
         m_ScrollView->AddContent(m_ScrollView->TakeChild(content));
     m_Message = m_Backdrop->FindById("save-changes-message"_sid);
     m_Markdown = dynamic_cast<MarkdownText*>(m_Backdrop->FindById("save-changes-markdown"_sid));

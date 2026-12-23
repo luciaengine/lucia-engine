@@ -449,7 +449,7 @@ void UndoHistoryPanel::BuildUI()
     root->RequestSubtreeStyleAssetPath("UI/controls/UndoHistory/UndoHistory.css", "editor");
     m_List = root->FindById(HashStringId("HistoryList"));
     m_ScrollView = dynamic_cast<ScrollView*>(root->FindById(HashStringId("HistoryScroll")));
-    if (m_ScrollView && m_List)
+    if (m_ScrollView && m_List && m_List->GetParent() == m_ScrollView)
         m_ScrollView->AddContent(m_ScrollView->TakeChild(m_List));
     m_CountLabel = dynamic_cast<Label*>(root->FindById(HashStringId("HistoryCount")));
     m_BackBtn = dynamic_cast<Button*>(root->FindById(HashStringId("HistoryUndo")));

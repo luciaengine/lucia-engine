@@ -1,5 +1,6 @@
 #include "UI/Parsers/XMLParser.h"
 #include "Rendering/Common/Utils.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "Types/StringUtils.h"
 #include "UI/Internal/AttributeAccess.h"
@@ -114,9 +115,16 @@ static std::unique_ptr<UIElement> BuildTreePugi(const pugi::xml_node& node, Layo
     ElementFactoryRegistry::Instance().ApplyAttributes(*out, attrsLower, innerText, source, line);
 
     // Recurse for child elements
+    ScrollView* scrollView = dynamic_cast<ScrollView*>(out.get());
     for (auto child : node.children()) {
         if (child.type() == pugi::node_element) {
-            if (auto c = BuildTreePugi(child, layoutSource)) out->AddChild(std::move(c));
+            if (auto c = BuildTreePugi(child, layoutSource))
+            {
+                if (scrollView)
+                    scrollView->AddContent(std::move(c));
+                else
+                    out->AddChild(std::move(c));
+            }
         }
     }
     return out;

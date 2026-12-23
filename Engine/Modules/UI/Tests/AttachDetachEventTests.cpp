@@ -21,6 +21,8 @@
 
 #include "UI/Assets/UILayoutAsset.h"
 #include "UI/Controls/Mount.h"
+#include "UI/Controls/ScrollView.h"
+#include "UI/Parsers/XMLParser.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
@@ -1761,4 +1763,45 @@ TEST(AttachDetachEventTests, TakeChildOnUnmountedLayoutSucceedsDuringEventDispat
     EXPECT_TRUE(unmountedEmptied);
     EXPECT_EQ(movedCount, 2u);
     EXPECT_TRUE(mountedTakeRefused);
+}
+
+TEST(AttachDetachEventTests, XmlParserMountsScrollViewChildrenIntoViewport)
+{
+    std::unique_ptr<UIElement> root;
+    ASSERT_TRUE(UIParsing::XMLParser::ParseLayoutFromString(
+        R"(<ScrollView id="sv"><UIElement id="content" /></ScrollView>)", root));
+    auto* scroll = dynamic_cast<ScrollView*>(root.get());
+    ASSERT_NE(scroll, nullptr);
+    UIElement* content = scroll->FindById("content"_sid);
+    ASSERT_NE(content, nullptr);
+    EXPECT_NE(content->GetParent(), scroll);
+    EXPECT_EQ(content->GetParent(), scroll->GetViewport());
+}
+
+TEST(AttachDetachEventTests, AddClassSplitsWhitespaceAndDeduplicates)
+{
+    auto elem = MakeElement("cls-test");
+    elem->AddClass("alpha beta\tgamma  alpha\n");
+    EXPECT_TRUE(elem->HasClass("alpha"));
+    EXPECT_TRUE(elem->HasClass("beta"));
+    EXPECT_TRUE(elem->HasClass("gamma"));
+    EXPECT_EQ(elem->GetClasses().size(), 3u);
+    EXPECT_FALSE(elem->HasClass("alpha beta"));
+}
+
+TEST(AttachDetachEventTests, AdoptChildrenFromMovesAllChildrenInOrder)
+{
+    auto source = MakeElement("source");
+    auto target = MakeElement("target");
+    source->AddChild(MakeElement("first"));
+    source->AddChild(MakeElement("second"));
+    source->AddChild(MakeElement("third"));
+
+    const size_t moved = target->AdoptChildrenFrom(*source);
+    EXPECT_EQ(moved, 3u);
+    EXPECT_TRUE(source->GetChildren().empty());
+    ASSERT_EQ(target->GetChildren().size(), 3u);
+    EXPECT_EQ(target->GetChildren()[0]->GetId(), "first");
+    EXPECT_EQ(target->GetChildren()[1]->GetId(), "second");
+    EXPECT_EQ(target->GetChildren()[2]->GetId(), "third");
 }

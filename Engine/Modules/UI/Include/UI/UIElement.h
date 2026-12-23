@@ -308,7 +308,25 @@ public:
     // a small vector beats `std::set`/`std::unordered_set` on cache.
     void AddClass(const std::string& className)
     {
-        AddClassInternal(className, HashStringId(className));
+        if (className.find_first_of(" \t\r\n") == std::string::npos)
+        {
+            AddClassInternal(className, HashStringId(className));
+            return;
+        }
+        size_t pos = 0;
+        const size_t len = className.size();
+        while (pos < len)
+        {
+            const size_t start = className.find_first_not_of(" \t\r\n", pos);
+            if (start == std::string::npos)
+                break;
+            const size_t end = className.find_first_of(" \t\r\n", start);
+            const std::string token = className.substr(start, end == std::string::npos ? len - start : end - start);
+            AddClassInternal(token, HashStringId(token));
+            if (end == std::string::npos)
+                break;
+            pos = end + 1;
+        }
     }
     void RemoveClass(const std::string& className)
     {
@@ -514,6 +532,21 @@ public:
     // Mount slot instead; element staying outside the tree across frames is
     // intentional there and the Mount owns the re-attach timing.
     virtual std::unique_ptr<UIElement> TakeChild(UIElement* child);
+    /// Moves every child of `source` onto this element in order, stopping early if
+    /// `TakeChild` refuses (for example on a mounted parent during event dispatch).
+    size_t AdoptChildrenFrom(UIElement& source)
+    {
+        size_t moved = 0;
+        while (!source.GetChildren().empty())
+        {
+            std::unique_ptr<UIElement> child = source.TakeChild(source.GetChildren().front().get());
+            if (!child)
+                break;
+            AddChild(std::move(child));
+            ++moved;
+        }
+        return moved;
+    }
 
     /// Search this subtree, including Mount targets, for an id given as its StringId
     /// ("panel-root"_sid, or HashStringId where the id is built at runtime). Manager-owned
