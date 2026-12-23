@@ -297,7 +297,18 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         ASSERT_TRUE(ts.Load());
         EXPECT_EQ(ts.Columns(), 16);
         EXPECT_EQ(ts.Rows(), 9);
+        EXPECT_EQ(ts.Tiles().size(), 144u);
         EXPECT_EQ(ts.AtlasTexturePath(), "Textures/battlefield.png");
+        const auto* tile1 = ts.FindTile(1);
+        ASSERT_NE(tile1, nullptr);
+        EXPECT_FLOAT_EQ(tile1->UV.U0, 0.0f);
+        EXPECT_NEAR(tile1->UV.U1, 0.0625f, 1e-5f);
+        EXPECT_FLOAT_EQ(tile1->UV.V0, 0.0f);
+        EXPECT_NEAR(tile1->UV.V1, 1.0f / 9.0f, 1e-5f);
+        const auto* tile144 = ts.FindTile(144);
+        ASSERT_NE(tile144, nullptr);
+        EXPECT_NEAR(tile144->UV.U1, 1.0f, 1e-5f);
+        EXPECT_NEAR(tile144->UV.V1, 1.0f, 1e-5f);
         TileMap::TileMapAsset tm(GUID::Generate(), templateAssets / "TileMaps/Battlefield.tilemap");
         ASSERT_TRUE(tm.Load());
         const auto* layer = tm.Data().FindLayer(1);

@@ -50,6 +50,21 @@ uint64 HashFileBytes(const std::filesystem::path& path)
     return hash;
 }
 
+GUID ResolveRelativeAssetGuid(const std::string& relativePath,
+                              const std::filesystem::path& referrerPath)
+{
+    auto& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized() || relativePath.empty())
+        return GUID::Null();
+    auto& assets = engine.GetAssetManager();
+    GUID resolved = referrerPath.empty()
+                        ? GUID::Null()
+                        : assets.ResolveAssetGuidFromReference(relativePath, referrerPath);
+    if (resolved.IsNull())
+        resolved = assets.ResolveAssetGuid(relativePath);
+    return resolved;
+}
+
 } // namespace
 
 std::unique_ptr<TileMapRuntimeStore> TileMapRuntimeStore::s_Instance;
@@ -316,14 +331,10 @@ bool TileMapRuntimeStore::LoadMapFromFile(const GUID& referencedGuid, const std:
 
     RuntimeMap& map = m_Maps[mapGuid];
     map.Data = std::move(asset.Data());
-    auto& engine = EngineCore::GetInstance();
-    if (engine.IsInitialized())
+    for (TileMap::TileMapLayerData& layer : map.Data.Layers())
     {
-        for (TileMap::TileMapLayerData& layer : map.Data.Layers())
-        {
-            if (layer.TileSetGuid.IsNull() && !layer.TileSetPath.empty())
-                layer.TileSetGuid = engine.GetAssetManager().ResolveAssetGuid(layer.TileSetPath);
-        }
+        if (layer.TileSetGuid.IsNull() && !layer.TileSetPath.empty())
+            layer.TileSetGuid = ResolveRelativeAssetGuid(layer.TileSetPath, path);
     }
     ++map.EditVersion;
     ++map.StructureVersion;
@@ -404,7 +415,27 @@ TileMapRuntimeStore::RuntimeMap* TileMapRuntimeStore::FindOrLoad(const GUID& ref
         return nullptr;
 
     if (auto it = m_Maps.find(mapGuid); it != m_Maps.end())
+    {
+        auto& engine = EngineCore::GetInstance();
+        AssetMetadata meta{};
+        const bool haveMeta = engine.IsInitialized() &&
+                              engine.GetAssetManager().GetRegistry().TryGetAssetMetadata(mapGuid, meta);
+        for (TileMap::TileMapLayerData& layer : it->second.Data.Layers())
+        {
+            if (layer.TileSetGuid.IsNull() && !layer.TileSetPath.empty())
+            {
+                const GUID resolved = ResolveRelativeAssetGuid(
+                    layer.TileSetPath, haveMeta ? meta.Path : std::filesystem::path{});
+                if (!resolved.IsNull())
+                {
+                    layer.TileSetGuid = resolved;
+                    ++it->second.EditVersion;
+                    MarkLayerAllChunksDirty(it->second, layer);
+                }
+            }
+        }
         return &it->second;
+    }
 
     // A failure here is retried on the next call rather than cached. Registry
     // resolution is a transient condition — the reference resolves as soon as
@@ -445,10 +476,9 @@ bool TileMapRuntimeStore::LoadTileSetFromFile(const GUID& referencedGuid,
     auto asset = std::make_unique<TileMap::TileSetAsset>(tileSetGuid, path);
     if (!asset->Load())
         return false;
-    auto& engine = EngineCore::GetInstance();
-    if (engine.IsInitialized() && asset->AtlasTexture().IsNull() && !asset->AtlasTexturePath().empty())
+    if (asset->AtlasTexture().IsNull() && !asset->AtlasTexturePath().empty())
     {
-        const GUID resolved = engine.GetAssetManager().ResolveAssetGuid(asset->AtlasTexturePath());
+        const GUID resolved = ResolveRelativeAssetGuid(asset->AtlasTexturePath(), path);
         if (!resolved.IsNull())
             asset->SetAtlasTexture(resolved, asset->AtlasWidthPx(), asset->AtlasHeightPx());
     }
@@ -462,7 +492,20 @@ const TileMap::TileSetAsset* TileMapRuntimeStore::GetTileSet(const GUID& referen
     if (tileSetGuid.IsNull())
         return nullptr;
     if (auto it = m_TileSets.find(tileSetGuid); it != m_TileSets.end())
+    {
+        if (it->second->AtlasTexture().IsNull() && !it->second->AtlasTexturePath().empty())
+        {
+            const GUID resolved = ResolveRelativeAssetGuid(
+                it->second->AtlasTexturePath(), it->second->GetPath());
+            if (!resolved.IsNull())
+            {
+                it->second->SetAtlasTexture(resolved, it->second->AtlasWidthPx(),
+                                            it->second->AtlasHeightPx());
+                ++m_TileSetVersions[tileSetGuid];
+            }
+        }
         return it->second.get();
+    }
 
     // Same retry policy as FindOrLoad: registry resolution is transient.
     auto& engine = EngineCore::GetInstance();

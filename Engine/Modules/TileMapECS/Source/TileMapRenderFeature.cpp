@@ -328,6 +328,15 @@ const TileMapRenderFeature::TileSetGpu* TileMapRenderFeature::EnsureTileSet(
                                  tileSetGuid.ToString());
         return nullptr;
     }
+    if (asset.AtlasTexture().IsNull() && !asset.AtlasTexturePath().empty())
+    {
+        GUID resolved = engine.GetAssetManager().ResolveAssetGuidFromReference(
+            asset.AtlasTexturePath(), meta.Path);
+        if (resolved.IsNull())
+            resolved = engine.GetAssetManager().ResolveAssetGuid(asset.AtlasTexturePath());
+        if (!resolved.IsNull())
+            asset.SetAtlasTexture(resolved, asset.AtlasWidthPx(), asset.AtlasHeightPx());
+    }
 
     // Tile ids are 1-based and dense after a grid slice; the descriptor array
     // is indexed by (id - 1), which is exactly what the vertex shader does.

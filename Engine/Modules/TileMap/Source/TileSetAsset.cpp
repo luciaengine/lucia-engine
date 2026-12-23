@@ -385,10 +385,28 @@ bool TileSetAsset::ParseJson(const std::string& text)
                     return reject("tile numeric value exceeds the finite float range");
             TileSetTile tile;
             tile.Id = static_cast<uint32>(tileId);
-            tile.UV.U0 = static_cast<float32>(JsonRead::Number(tileJson, "u0", 0.0));
-            tile.UV.V0 = static_cast<float32>(JsonRead::Number(tileJson, "v0", 0.0));
-            tile.UV.U1 = static_cast<float32>(JsonRead::Number(tileJson, "u1", 1.0));
-            tile.UV.V1 = static_cast<float32>(JsonRead::Number(tileJson, "v1", 1.0));
+            if (JsonRead::Member(tileJson, "u0") == nullptr)
+            {
+                if (const json* uv = JsonRead::Array(tileJson, "uv"); uv && uv->size() == 4)
+                {
+                    for (uint32 i = 0; i < 4; ++i)
+                    {
+                        if (!JsonRead::FitsFloat32(JsonRead::NumberAt(*uv, i, 0.0)))
+                            return reject("tile uv value exceeds the finite float range");
+                    }
+                    tile.UV.U0 = static_cast<float32>(JsonRead::NumberAt(*uv, 0, 0.0));
+                    tile.UV.V0 = static_cast<float32>(JsonRead::NumberAt(*uv, 1, 0.0));
+                    tile.UV.U1 = static_cast<float32>(JsonRead::NumberAt(*uv, 2, 1.0));
+                    tile.UV.V1 = static_cast<float32>(JsonRead::NumberAt(*uv, 3, 1.0));
+                }
+            }
+            else
+            {
+                tile.UV.U0 = static_cast<float32>(JsonRead::Number(tileJson, "u0", 0.0));
+                tile.UV.V0 = static_cast<float32>(JsonRead::Number(tileJson, "v0", 0.0));
+                tile.UV.U1 = static_cast<float32>(JsonRead::Number(tileJson, "u1", 1.0));
+                tile.UV.V1 = static_cast<float32>(JsonRead::Number(tileJson, "v1", 1.0));
+            }
             if (const json* textureOverride = JsonRead::Member(tileJson, "textureOverride");
                 textureOverride && textureOverride->is_string())
             {
