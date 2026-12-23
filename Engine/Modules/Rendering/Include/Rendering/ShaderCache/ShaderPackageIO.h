@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -101,6 +102,36 @@ struct PrecompiledShaderFiles
 /// each pipeline build, on any thread, so a change applies to the builds that follow it.
 void SetPrecompiledShaderFiles(PrecompiledShaderFiles files);
 PrecompiledShaderFiles GetPrecompiledShaderFiles();
+
+// Diagnostic counters for the in-memory .shaderpkg path and parsed-package cache.
+struct ShaderPackageCacheStats
+{
+    uint64_t PackageHits = 0;
+    uint64_t PackageMisses = 0;
+    uint64_t PathHits = 0;
+    uint64_t PathMisses = 0;
+    uint64_t DiskReads = 0;
+    uint64_t Evictions = 0;
+    size_t CachedPackages = 0;
+    size_t CachedPaths = 0;
+};
+
+// Clear all cached .shaderpkg resolutions and parsed packages (called on shader
+// hot-reload and when the shader path resolver or file loader changes).
+void InvalidateShaderPackageCache();
+
+// Drop cached parsed packages for a single on-disk .shaderpkg path.
+void InvalidateShaderPackageCacheForPath(const std::filesystem::path& path);
+
+ShaderPackageCacheStats GetShaderPackageCacheStats();
+void ResetShaderPackageCacheStats();
+
+// Read a .shaderpkg from disk (or the thread-safe in-memory cache, validated by
+// file mtime and size), serving each stage in `kind` (see ParseShaderPkgFromBytes).
+// Returns a shared immutable package on success, or nullptr with `outError` filled.
+std::shared_ptr<const ShaderPackage> LoadShaderPkgShared(const std::string& pathOrName,
+                                                         ShaderSourceKind kind,
+                                                         std::string* outError = nullptr);
 
 // Read a .shaderpkg from disk, serving each stage in `kind` (see
 // ParseShaderPkgFromBytes). A package of another format version is refused with

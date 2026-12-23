@@ -4,9 +4,17 @@
 #include <gtest/gtest.h>
 
 #include "Rendering/ShaderCache/ShaderPackageContainer.h"
+#include "Rendering/Common/Utils.h"
+#include "Rendering/Core/Device.h"
+#include "Rendering/Core/HotReloadIntegration.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace GameEngine::Rendering;
@@ -172,6 +180,160 @@ TEST_F(ShaderPackageContainerTest, TheWriterRefusesNamesNoReaderWouldKnow)
         EXPECT_FALSE(WriteShaderPackageContainer(chunks, out, &error)) << chunks.front().Name;
         EXPECT_FALSE(error.empty());
     }
+}
+
+class ShaderPackageIOCacheTest : public ::testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        m_Dir = std::filesystem::temp_directory_path() /
+                ("ge_shaderpkg_cache_test_" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(m_Dir);
+        InvalidateShaderPackageCache();
+        ResetShaderPackageCacheStats();
+    }
+
+    void TearDown() override
+    {
+        InvalidateShaderPackageCache();
+        std::error_code ec;
+        std::filesystem::remove_all(m_Dir, ec);
+    }
+
+    std::filesystem::path WriteComputePkg(const std::string& filename,
+                                          const std::vector<uint8_t>& spirv,
+                                          const std::vector<uint8_t>& wgsl = {})
+    {
+        const auto path = m_Dir / filename;
+        ShaderMeta meta{};
+        meta.Version = 1;
+        std::unordered_map<std::string, std::vector<uint8_t>> spv{{"cs", spirv}};
+        std::unordered_map<std::string, std::vector<uint8_t>> wgslMap;
+        if (!wgsl.empty())
+            wgslMap["cs"] = wgsl;
+        std::string error;
+        EXPECT_TRUE(SaveShaderPkg(path, meta, spv, std::nullopt, &error, wgslMap)) << error;
+        return path;
+    }
+
+    std::filesystem::path m_Dir;
+};
+
+TEST_F(ShaderPackageIOCacheTest, RepeatedLoadsAndComputeStageBytesHitInMemoryCache)
+{
+    const std::vector<uint8_t> spirv = {0x03, 0x02, 0x23, 0x07, 0x11, 0x22, 0x33, 0x44};
+    const std::vector<uint8_t> wgsl = Bytes("@compute fn main() {}");
+    const auto pkgPath = WriteComputePkg("cached_compute.shaderpkg", spirv, wgsl);
+
+    ResetShaderPackageCacheStats();
+
+    ShaderPackage pkg1{};
+    std::string err;
+    ASSERT_TRUE(LoadShaderPkg(pkgPath.string(), ShaderSourceKind::SpirV, pkg1, &err)) << err;
+    EXPECT_EQ(pkg1.stageBytes.at("cs"), spirv);
+
+    const auto afterFirst = GetShaderPackageCacheStats();
+    EXPECT_EQ(afterFirst.DiskReads, 1u);
+    EXPECT_EQ(afterFirst.PackageMisses, 1u);
+    EXPECT_EQ(afterFirst.PackageHits, 0u);
+
+    // Second LoadShaderPkg and LoadComputeStageBytes for the same path + kind must hit in memory.
+    ShaderPackage pkg2{};
+    ASSERT_TRUE(LoadShaderPkg(pkgPath.string(), ShaderSourceKind::SpirV, pkg2, &err)) << err;
+    EXPECT_EQ(pkg2.stageBytes.at("cs"), spirv);
+
+    const std::vector<uint8_t> csBytes =
+        LoadComputeStageBytes(pkgPath.string().c_str(), ShaderSourceKind::SpirV, nullptr, &err);
+    EXPECT_EQ(csBytes, spirv) << err;
+
+    const auto afterHits = GetShaderPackageCacheStats();
+    EXPECT_EQ(afterHits.DiskReads, 1u);
+    EXPECT_EQ(afterHits.PackageHits, 2u);
+    EXPECT_GE(afterHits.PathHits, 2u);
+
+    // Different ShaderSourceKind keys separately and serves WGSL bytes.
+    ShaderPackage wgslPkg{};
+    ASSERT_TRUE(LoadShaderPkg(pkgPath.string(), ShaderSourceKind::Wgsl, wgslPkg, &err)) << err;
+    EXPECT_EQ(wgslPkg.stageBytes.at("cs"), wgsl);
+    const auto afterWgsl = GetShaderPackageCacheStats();
+    EXPECT_EQ(afterWgsl.DiskReads, 2u);
+    EXPECT_EQ(afterWgsl.CachedPackages, 2u);
+}
+
+TEST_F(ShaderPackageIOCacheTest, InvalidatesOnFileChangeSaveAndHotReload)
+{
+    const std::vector<uint8_t> v1 = {1, 2, 3, 4};
+    const std::vector<uint8_t> v2 = {5, 6, 7, 8, 9, 10, 11, 12};
+    const auto pkgPath = WriteComputePkg("mutated.shaderpkg", v1);
+
+    ResetShaderPackageCacheStats();
+    ShaderPackage pkg{};
+    std::string err;
+    ASSERT_TRUE(LoadShaderPkg(pkgPath.string(), ShaderSourceKind::SpirV, pkg, &err)) << err;
+    EXPECT_EQ(pkg.stageBytes.at("cs"), v1);
+    EXPECT_EQ(GetShaderPackageCacheStats().DiskReads, 1u);
+
+    // Overwriting via SaveShaderPkg invalidates the cached entry immediately.
+    WriteComputePkg("mutated.shaderpkg", v2);
+    ASSERT_TRUE(LoadShaderPkg(pkgPath.string(), ShaderSourceKind::SpirV, pkg, &err)) << err;
+    EXPECT_EQ(pkg.stageBytes.at("cs"), v2);
+    EXPECT_EQ(GetShaderPackageCacheStats().DiskReads, 2u);
+
+    // Direct mtime bump on disk invalidates the cached entry on next load.
+    const auto bumpedTime = std::filesystem::last_write_time(pkgPath) + std::chrono::seconds(5);
+    std::filesystem::last_write_time(pkgPath, bumpedTime);
+    ASSERT_TRUE(LoadShaderPkg(pkgPath.string(), ShaderSourceKind::SpirV, pkg, &err)) << err;
+    const auto afterMtime = GetShaderPackageCacheStats();
+    EXPECT_EQ(afterMtime.DiskReads, 3u);
+    EXPECT_GE(afterMtime.Evictions, 1u);
+
+    // Hot-reload source notification drops the cache.
+    NotifyShaderSourcesChanged();
+    ASSERT_TRUE(LoadShaderPkg(pkgPath.string(), ShaderSourceKind::SpirV, pkg, &err)) << err;
+    EXPECT_EQ(GetShaderPackageCacheStats().DiskReads, 4u);
+}
+
+TEST_F(ShaderPackageIOCacheTest, ConcurrentReadsAreThreadSafeAndShareCache)
+{
+    const std::vector<uint8_t> spirv = {0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04};
+    const auto pkgPath = WriteComputePkg("concurrent.shaderpkg", spirv);
+    ResetShaderPackageCacheStats();
+
+    constexpr int kThreads = 8;
+    constexpr int kIterations = 32;
+    std::atomic<int> failures{0};
+    std::vector<std::thread> workers;
+    workers.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t)
+    {
+        workers.emplace_back([&, t]() {
+            for (int i = 0; i < kIterations; ++i)
+            {
+                std::string err;
+                if (((t + i) & 1) == 0)
+                {
+                    const auto shared = LoadShaderPkgShared(pkgPath.string(), ShaderSourceKind::SpirV, &err);
+                    if (!shared || shared->stageBytes.at("cs") != spirv)
+                        failures.fetch_add(1, std::memory_order_relaxed);
+                }
+                else
+                {
+                    const auto cs = LoadComputeStageBytes(pkgPath.string().c_str(), ShaderSourceKind::SpirV, nullptr, &err);
+                    if (cs != spirv)
+                        failures.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        });
+    }
+    for (auto& w : workers)
+        w.join();
+
+    EXPECT_EQ(failures.load(), 0);
+    const auto stats = GetShaderPackageCacheStats();
+    EXPECT_GE(stats.PackageHits, static_cast<uint64_t>(kThreads * kIterations - kThreads));
+    EXPECT_LE(stats.DiskReads, static_cast<uint64_t>(kThreads));
 }
 
 } // namespace

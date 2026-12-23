@@ -1,5 +1,6 @@
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include "Logger/Logger.h"
 #include "Types/Fnv1a.h"
@@ -25,6 +26,7 @@ static ShaderPathResolverFunc g_shaderPathResolver = nullptr;
 void SetShaderFileLoader(ShaderFileLoaderFunc loader)
 {
     g_shaderFileLoader = loader;
+    InvalidateShaderPackageCache();
 }
 
 ShaderFileLoaderFunc GetShaderFileLoader()
@@ -40,6 +42,7 @@ ShaderPathResolverFunc GetShaderPathResolver()
 void SetShaderPathResolver(ShaderPathResolverFunc resolver)
 {
     g_shaderPathResolver = resolver;
+    InvalidateShaderPackageCache();
 }
 
 bool HasShaderPathResolver()

@@ -2556,12 +2556,14 @@ class ShaderPackageReflectionTest : public ::testing::Test
 
     static int LookupsOfOneDiskRead()
     {
+        Rendering::InvalidateShaderPackageCache();
         Rendering::ShaderPackage package;
         std::string error;
         EXPECT_TRUE(Rendering::LoadShaderPkg(kReflectionPackage, Rendering::ShaderSourceKind::SpirV, package, &error))
             << error;
         const int lookups = s_ReflectionPackageLookups;
         s_ReflectionPackageLookups = 0;
+        Rendering::InvalidateShaderPackageCache();
         return lookups;
     }
 
