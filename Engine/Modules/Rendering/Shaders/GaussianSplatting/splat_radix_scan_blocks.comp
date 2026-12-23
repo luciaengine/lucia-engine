@@ -1,0 +1,38 @@
+#version 450
+
+// Level-1 parallel per-workgroup exclusive prefix sum over radix histogram blocks.
+// Writes local exclusive sums back to histograms[] and each block's total to blockSums[].
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+#include "splat_common.glsl"
+
+layout(std430, set = 0, binding = 0) buffer Histograms { uint histograms[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer BlockSums { uint blockSums[]; };
+layout(std430, set = 0, binding = 2) readonly buffer InIndirectArgs { SplatIndirectArgs args; };
+
+const uint kCapacity = 256u;
+shared uint sScan[kCapacity];
+#define GE_SCAN_TYPE uint
+#include "Includes/workgroup_inclusive_scan.glsl"
+#undef GE_SCAN_TYPE
+
+void main()
+{
+    uint totalEntries = args.totalHistEntries;
+    if (totalEntries == 0u || gl_WorkGroupID.x >= args.scanGroupsX)
+        return;
+
+    uint lid = gl_LocalInvocationIndex;
+    uint idx = gl_WorkGroupID.x * 256u + lid;
+    uint val = (idx < totalEntries) ? histograms[idx] : 0u;
+
+    sScan[lid] = val;
+    ScanSharedInclusive(lid);
+
+    if (idx < totalEntries)
+        histograms[idx] = sScan[lid] - val;
+
+    if (lid == 255u)
+        blockSums[gl_WorkGroupID.x] = sScan[255u];
+}

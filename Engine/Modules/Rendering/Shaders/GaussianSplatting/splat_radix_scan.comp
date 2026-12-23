@@ -1,15 +1,14 @@
 #version 450
 
-// Single-workgroup chunked exclusive prefix sum across all 16 * numGroups radix histogram entries.
+// Level-2 single-workgroup exclusive prefix sum across per-block radix histogram sums.
+// For 3M splats, scanGroupsX is ~733 entries (3 chunks of 256).
 
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
-layout(std430, set = 0, binding = 0) buffer Histograms { uint data[]; };
+#include "splat_common.glsl"
 
-layout(push_constant) uniform SplatRadixScanPC
-{
-    uint totalEntries;
-} pc;
+layout(std430, set = 0, binding = 0) buffer BlockSums { uint data[]; };
+layout(std430, set = 0, binding = 1) readonly buffer InIndirectArgs { SplatIndirectArgs args; };
 
 const uint kCapacity = 256u;
 shared uint sScan[kCapacity];
@@ -20,21 +19,25 @@ shared uint sRunningTotal;
 
 void main()
 {
+    uint totalEntries = args.scanGroupsX;
+    if (totalEntries == 0u)
+        return;
+
     uint lid = gl_LocalInvocationIndex;
     if (lid == 0u)
         sRunningTotal = 0u;
     barrier();
 
-    uint numChunks = (pc.totalEntries + 255u) / 256u;
+    uint numChunks = (totalEntries + 255u) / 256u;
     for (uint chunk = 0u; chunk < numChunks; ++chunk)
     {
         uint idx = chunk * 256u + lid;
-        uint val = (idx < pc.totalEntries) ? data[idx] : 0u;
+        uint val = (idx < totalEntries) ? data[idx] : 0u;
         sScan[lid] = val;
         ScanSharedInclusive(lid);
 
         uint exclusive = sRunningTotal + sScan[lid] - val;
-        if (idx < pc.totalEntries)
+        if (idx < totalEntries)
             data[idx] = exclusive;
         barrier();
 

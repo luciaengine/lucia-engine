@@ -1,0 +1,163 @@
+#version 450
+
+// Storm Meadow GPU Splat Shader Modifier:
+// Animates 3M procedural splats per frame using travelling storm gusts, bending grass blades,
+// illuminating sunlit wind-wave crests, advecting localized dust ribbons, and drifting seeds.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+#include "splat_storm_meadow_common.glsl"
+
+layout(std430, set = 0, binding = 0) readonly buffer InSplats { GaussianRaw inSplats[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer OutSplats { GaussianRaw outSplats[]; };
+layout(std430, set = 0, binding = 2) readonly buffer InAttributes { vec4 inAttrs[]; };
+
+layout(std140, set = 0, binding = 3) uniform SplatModifierParams
+{
+    mat4 worldMatrix;
+    float timeSeconds;
+    float deltaTimeSeconds;
+    uint splatCount;
+    uint seed;
+    vec4 windVelocityAndStrength; // xyz world wind velocity, w = WindStrength scalar
+    vec4 windGustParams;          // x = turbulence, y = gustFrequency, z = gustScale, w = animationSpeed
+    vec4 sunDirAndIntensity;
+    vec4 sunColorAndRim;
+    vec4 cameraPosAndFog;
+    vec4 customParams;            // x = duneHeightScale, y = dustIntensity
+} uMod;
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uMod.splatCount)
+        return;
+
+    GaussianRaw g = inSplats[idx];
+    vec4 attr = inAttrs[idx];
+    int layer = int(attr.x + 0.5);
+
+    float t = uMod.timeSeconds * max(uMod.windGustParams.w, 0.0);
+    float windStrength = max(uMod.windVelocityAndStrength.w, 0.0);
+    float turbulence = clamp(uMod.windGustParams.x, 0.0, 2.0);
+    float gustFreq = max(uMod.windGustParams.y, 0.1);
+    float gustScale = max(uMod.windGustParams.z, 8.0);
+    float heightScale = max(uMod.customParams.x, 0.15);
+    float dustIntensity = max(uMod.customParams.y, 0.0);
+
+    vec2 rawWindXZ = uMod.windVelocityAndStrength.xz;
+    float rawWindLen = length(rawWindXZ);
+    vec2 windDir = (rawWindLen > 1.0e-3) ? (rawWindXZ / rawWindLen) : normalize(vec2(0.84, 0.54));
+    vec2 windPerp = vec2(-windDir.y, windDir.x);
+
+    if (layer == 0)
+    {
+        // Dune turf bed: sweeping storm cloud-shadow bands across the hills.
+        float sunBreak = StormMeadowSunBreak(g.posOpacity.xz, windDir, t);
+        vec3 col = GeSplatShDcToLinearColor(g.shDcPad.xyz) * mix(0.68, 1.18, clamp(sunBreak * 0.80, 0.0, 1.0));
+        g.shDcPad.xyz = GeSplatLinearColorToShDc(col);
+    }
+    else if (layer == 1)
+    {
+        // Grass blade: bend along travelling gust fronts, flutter tips, highlight windward sunlit crests.
+        float heightNorm = attr.y;
+        float phase = attr.z;
+        float ridgeExposure = attr.w;
+
+        vec2 gustCurl = StormMeadowGustField(g.posOpacity.xz, windDir, t, turbulence, gustFreq, gustScale);
+        float gust = gustCurl.x;
+        float curl = gustCurl.y;
+
+        float flutter = sin(t * (5.6 + 2.4 * heightNorm) + phase * 6.2831853 + dot(g.posOpacity.xz, windDir) * 0.45);
+        float flex = mix(0.45, 1.0, heightNorm);
+        float bendAngle = clamp((gust * 0.72 + flutter * 0.10 * (0.4 + 0.6 * turbulence)) * windStrength * flex,
+                                0.0, 1.32);
+
+        vec2 effDir = normalize(windDir + windPerp * (curl * 0.35));
+        vec3 bendAxis = normalize(vec3(-effDir.y, 0.0, effDir.x));
+        vec4 qBend = GeSplatQuatFromAxisAngle(bendAxis, bendAngle);
+        g.rotQuat = normalize(GeSplatQuatMul(qBend, g.rotQuat));
+
+        float bladeHalfH = g.scalePad.y;
+        float sinB = sin(bendAngle);
+        float cosB = cos(bendAngle);
+        g.posOpacity.xz += effDir * (sinB * bladeHalfH * 0.92);
+        g.posOpacity.y -= (1.0 - cosB) * bladeHalfH * 0.60;
+        g.scalePad.y *= (1.0 + 0.14 * sinB);
+
+        // Dynamic wind-wave golden sheen + travelling cloud light breaks.
+        float sunBreak = StormMeadowSunBreak(g.posOpacity.xz, windDir, t);
+        float waveSheen = clamp((gust - 0.52) * windStrength, 0.0, 1.1) * heightNorm * (0.40 + 0.60 * ridgeExposure);
+        vec3 baseCol = GeSplatShDcToLinearColor(g.shDcPad.xyz);
+        vec3 litCol = baseCol * sunBreak + vec3(0.065, 0.078, 0.016) * waveSheen * sunBreak;
+        g.shDcPad.xyz = GeSplatLinearColorToShDc(litCol);
+        g.shDcPad.w = clamp(g.shDcPad.w + waveSheen * 0.25, 0.0, 1.1);
+    }
+    else if (layer == 2)
+    {
+        // Localized low-lying wind-lifted dust / sea-mist ribbons sweeping across ridges and hollows.
+        float baseLift = attr.y;
+        float phase = attr.z;
+        float baseOpacity = attr.w;
+
+        float speed = (5.2 + 3.0 * phase) * max(windStrength, 0.15);
+        vec2 driftXZ = g.posOpacity.xz + windDir * (t * speed)
+                     + windPerp * (sin(t * 0.55 + phase * 6.2831853) * 2.4);
+        vec2 wrappedUV = fract((driftXZ - kMeadowMinXZ) / kMeadowSpanXZ);
+        vec2 xz = kMeadowMinXZ + wrappedUV * kMeadowSpanXZ;
+
+        float groundY = StormMeadowHeight(xz, heightScale);
+        float shoreMask = 1.0 - smoothstep(StormMeadowShoreZ(xz.x) - 10.0, StormMeadowShoreZ(xz.x) + 1.0, xz.y);
+        vec2 gustCurl = StormMeadowGustField(xz, windDir, t, turbulence, gustFreq, gustScale);
+        // Ribbon pocket mask: concentrates dust into discrete sweeping streaks rather than a uniform sheet.
+        float pocketNoise = GeSplatFbm2D(xz * 0.042 - windDir * (t * 0.22) + vec2(3.1, 7.4));
+        float ribbonMask = smoothstep(0.48, 0.78, pocketNoise * 0.65 + gustCurl.x * 0.45);
+
+        float gustLift = (gustCurl.x - 0.3) * 0.65 * windStrength;
+        float ribbonY = groundY + baseLift + max(gustLift, 0.0) + sin(t * 1.1 + phase * 6.2831853) * 0.20;
+
+        vec2 edgeDist = min(wrappedUV, vec2(1.0) - wrappedUV);
+        float edgeFade = smoothstep(0.0, 0.12, min(edgeDist.x, edgeDist.y));
+        float windReveal = smoothstep(0.05, 0.65, windStrength);
+
+        g.posOpacity = vec4(xz.x, ribbonY, xz.y,
+                            baseOpacity * edgeFade * shoreMask * ribbonMask * windReveal * dustIntensity);
+        g.scalePad.x *= (1.0 + 0.65 * clamp(windStrength * gustCurl.x, 0.0, 1.5));
+
+        float yaw = atan(windDir.x, windDir.y);
+        g.rotQuat = GeSplatQuatFromAxisAngle(vec3(0.0, 1.0, 0.0), yaw);
+
+        float sunBreak = StormMeadowSunBreak(xz, windDir, t);
+        vec3 col = GeSplatShDcToLinearColor(g.shDcPad.xyz) * mix(0.65, 1.25, clamp(sunBreak * 0.85, 0.0, 1.0));
+        g.shDcPad.xyz = GeSplatLinearColorToShDc(col);
+    }
+    else if (layer == 3)
+    {
+        // Delicate drifting seed specks catching sunlight on storm eddies.
+        float baseLift = attr.y;
+        float phase = attr.z;
+        float speedMul = attr.w;
+
+        float speed = 6.0 * speedMul * max(windStrength, 0.2);
+        vec2 driftXZ = g.posOpacity.xz + windDir * (t * speed)
+                     + windPerp * (sin(t * 1.4 + phase * 6.2831853) * 1.8);
+        vec2 wrappedUV = fract((driftXZ - kMeadowMinXZ) / kMeadowSpanXZ);
+        vec2 xz = kMeadowMinXZ + wrappedUV * kMeadowSpanXZ;
+
+        float groundY = StormMeadowHeight(xz, heightScale);
+        float bob = sin(t * 2.2 + phase * 12.566) * 0.55 + cos(t * 1.1 + phase * 5.0) * 0.35;
+        vec2 edgeDist = min(wrappedUV, vec2(1.0) - wrappedUV);
+        float edgeFade = smoothstep(0.0, 0.10, min(edgeDist.x, edgeDist.y));
+        float glint = 0.70 + 0.45 * (0.5 + 0.5 * sin(t * 4.2 + phase * 18.84));
+
+        g.posOpacity.x = xz.x;
+        g.posOpacity.y = groundY + baseLift + bob;
+        g.posOpacity.z = xz.y;
+        g.posOpacity.w *= edgeFade * clamp(dustIntensity, 0.0, 1.5);
+
+        vec3 col = GeSplatShDcToLinearColor(g.shDcPad.xyz) * glint;
+        g.shDcPad.xyz = GeSplatLinearColorToShDc(col);
+    }
+
+    outSplats[idx] = g;
+}

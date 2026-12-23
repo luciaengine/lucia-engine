@@ -511,7 +511,9 @@ std::vector<WorldSpaceUIQuadSubmission> RenderServices::GetWorldSpaceUIQuads(uin
 
 void RenderServices::SubmitGaussianSplats(uint64 worldId, GaussianSplatSubmission submission)
 {
-    if (!submission.Cloud)
+    const bool hasProcedural = submission.Procedural && !submission.ProceduralGeneratorShader.empty() &&
+                               submission.ProceduralSplatCount > 0u;
+    if (!hasProcedural && !submission.Cloud)
         return;
     std::vector<GaussianSplatSubmission>* bucket = m_WorldGaussianSplats.Find(worldId);
     if (!bucket)

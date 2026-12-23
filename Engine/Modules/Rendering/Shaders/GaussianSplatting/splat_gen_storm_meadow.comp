@@ -1,0 +1,196 @@
+#version 450
+
+// Procedural 3D Gaussian Splatting generator for Storm Meadow:
+// Generates sculpted rolling coastal dunes, 2.56M wind-swept grass blades,
+// localized wispy dust ribbons, and delicate drifting seeds in persistent GPU buffers.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+#include "splat_storm_meadow_common.glsl"
+
+layout(std430, set = 0, binding = 0) writeonly buffer OutSplats { GaussianRaw outSplats[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer OutAttributes { vec4 outAttrs[]; };
+
+layout(std140, set = 0, binding = 2) uniform SplatModifierParams
+{
+    mat4 worldMatrix;
+    float timeSeconds;
+    float deltaTimeSeconds;
+    uint splatCount;
+    uint seed;
+    vec4 windVelocityAndStrength;
+    vec4 windGustParams;
+    vec4 sunDirAndIntensity;
+    vec4 sunColorAndRim;
+    vec4 cameraPosAndFog;
+    vec4 customParams; // x = duneHeightScale, y = dustIntensity
+} uMod;
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    uint total = uMod.splatCount;
+    if (idx >= total || total == 0u)
+        return;
+
+    float heightScale = max(uMod.customParams.x, 0.15);
+    uint baseSeed = uMod.seed * 747796405u + idx * 1664525u + 1013904223u;
+    float r0 = GeSplatHash01(baseSeed + 11u);
+    float r1 = GeSplatHash01(baseSeed + 29u);
+    float r2 = GeSplatHash01(baseSeed + 53u);
+    float r3 = GeSplatHash01(baseSeed + 89u);
+    float r4 = GeSplatHash01(baseSeed + 131u);
+    float r5 = GeSplatHash01(baseSeed + 173u);
+
+    // Layer partitioning:
+    // [0..14%) dune turf bed, [14..99.35%) dense grass blades (~2.56M at 3M),
+    // [99.35..99.85%) localized dust/mist ribbons (~15K at 3M), [99.85..100%) drifting seeds (~4.5K at 3M).
+    uint duneEnd = uint(float(total) * 0.14);
+    uint grassEnd = uint(float(total) * 0.9935);
+    uint dustEnd = uint(float(total) * 0.9985);
+    // Guarantee non-zero dust & seed layers even for small unit-test splat counts (e.g. 4096).
+    if (total <= 16384u)
+    {
+        grassEnd = uint(float(total) * 0.96);
+        dustEnd = uint(float(total) * 0.988);
+    }
+
+    GaussianRaw g;
+    vec4 attr = vec4(0.0);
+
+    if (idx < duneEnd)
+    {
+        // Layer 0: Dark damp olive-peat dune turf floor so zero gaps appear between grass blades.
+        uint count = max(duneEnd, 1u);
+        uint gridW = max(uint(sqrt(float(count) * 1.85)), 1u);
+        uint gridH = max((count + gridW - 1u) / gridW, 1u);
+        uint gx = idx % gridW;
+        uint gz = idx / gridW;
+
+        vec2 uv = vec2((float(gx) + r0) / float(gridW), (float(gz) + r1) / float(gridH));
+        vec2 xz = kMeadowMinXZ + uv * kMeadowSpanXZ;
+        float h = StormMeadowHeight(xz, heightScale);
+        vec3 n = StormMeadowNormal(xz, heightScale);
+        float ridgeAO = StormMeadowRidgeAO(xz, h, heightScale);
+        float shoreMask = 1.0 - smoothstep(StormMeadowShoreZ(xz.x) - 6.0, StormMeadowShoreZ(xz.x) + 2.0, xz.y);
+
+        float patchNoise = GeSplatFbm2D(xz * 0.08 + vec2(1.4, 7.2));
+        vec3 troughCol = vec3(0.010, 0.015, 0.007);
+        vec3 ridgeCol = vec3(0.032, 0.044, 0.015);
+        vec3 col = mix(troughCol, ridgeCol, clamp(ridgeAO * 0.72 + patchNoise * 0.30, 0.0, 1.0));
+        col *= mix(0.85, 1.15, r2);
+
+        float cellScale = max(kMeadowSpanXZ.x / float(gridW), kMeadowSpanXZ.y / float(gridH));
+        float discRadius = clamp(cellScale * 1.55, 0.28, 1.45) * mix(0.85, 1.2, r3);
+
+        g.posOpacity = vec4(xz.x, h - 0.05, xz.y, 0.97 * shoreMask);
+        g.scalePad = vec4(discRadius, 0.12, discRadius, uintBitsToFloat(0u));
+        g.rotQuat = StormMeadowQuatAlignUp(n);
+        g.shDcPad = vec4(GeSplatLinearColorToShDc(col), 0.02);
+        attr = vec4(0.0, ridgeAO, r4, h);
+    }
+    else if (idx < grassEnd)
+    {
+        // Layer 1: Dense wind-swept coastal meadow grass blades with natural clumping & rich contrast.
+        uint localIdx = idx - duneEnd;
+        uint count = max(grassEnd - duneEnd, 1u);
+        uint gridW = max(uint(sqrt(float(count) * 1.85)), 1u);
+        uint gridH = max((count + gridW - 1u) / gridW, 1u);
+        uint gx = localIdx % gridW;
+        uint gz = localIdx / gridW;
+
+        vec2 uv = vec2((float(gx) + r0) / float(gridW), (float(gz) + r1) / float(gridH));
+        vec2 xz = kMeadowMinXZ + uv * kMeadowSpanXZ;
+
+        // Subtle clump attraction for lush organic coastal grass tufts.
+        vec2 clumpCell = floor(xz * 0.72);
+        uint ch = GeSplatPcHash(uint(int(clumpCell.x) * 374761393 + int(clumpCell.y) * 668265263) ^ uMod.seed);
+        vec2 clumpCenter = (clumpCell + vec2(GeSplatHash01(ch + 3u), GeSplatHash01(ch + 17u))) / 0.72;
+        xz = mix(xz, clumpCenter, 0.24 * r2);
+
+        float h = StormMeadowHeight(xz, heightScale);
+        vec3 n = StormMeadowNormal(xz, heightScale);
+        float ridgeAO = StormMeadowRidgeAO(xz, h, heightScale);
+        float slopeSun = clamp(dot(n, normalize(vec3(0.22, 0.76, 0.61))), 0.0, 1.0);
+        float ridgeExposure = clamp(ridgeAO * 0.68 + slopeSun * 0.32, 0.0, 1.0);
+
+        float shoreZ = StormMeadowShoreZ(xz.x);
+        float shoreMask = 1.0 - smoothstep(shoreZ - 14.0, shoreZ + 1.0, xz.y);
+
+        float clumpDensity = GeSplatFbm2D(xz * 0.14 + vec2(9.1, 3.3));
+        float bladeHeight = mix(0.26, 0.88, pow(r3, 0.72)) * mix(0.70, 1.28, clumpDensity) * mix(0.25, 1.0, shoreMask);
+        float bladeWidth = mix(0.026, 0.048, r4) * mix(0.85, 1.18, bladeHeight);
+        float yaw = r5 * 6.2831853;
+        float tilt = mix(0.10, 0.36, r2);
+
+        vec4 qUp = StormMeadowQuatAlignUp(mix(vec3(0.0, 1.0, 0.0), n, 0.50));
+        vec4 qYaw = GeSplatQuatFromAxisAngle(vec3(0.0, 1.0, 0.0), yaw);
+        vec4 qTilt = GeSplatQuatFromAxisAngle(vec3(1.0, 0.0, 0.0), tilt);
+        vec4 rot = normalize(GeSplatQuatMul(qUp, GeSplatQuatMul(qYaw, qTilt)));
+
+        // Moody coastal palette (linear HDR pre-exposed):
+        // Deep charcoal-olive valleys -> rich moss-olive slopes -> warm golden-chartreuse sunlit crests.
+        float heightNorm = clamp((bladeHeight - 0.22) / 0.68, 0.0, 1.0);
+        vec3 deepShadowOlive = vec3(0.012, 0.020, 0.008);
+        vec3 midOliveMoss = vec3(0.036, 0.060, 0.017);
+        vec3 sunlitChartreuse = vec3(0.135, 0.162, 0.034);
+        vec3 dryOchreTip = vec3(0.165, 0.142, 0.045);
+
+        float sunMix = clamp(ridgeExposure * 0.62 + heightNorm * 0.42 + (clumpDensity - 0.48) * 0.32, 0.0, 1.0);
+        vec3 col = mix(deepShadowOlive, midOliveMoss, smoothstep(0.0, 0.56, sunMix));
+        col = mix(col, sunlitChartreuse, smoothstep(0.46, 1.0, sunMix));
+        if (r4 > 0.88)
+            col = mix(col, dryOchreTip, 0.50);
+        // Darken shaded troughs for sculptural depth.
+        col *= mix(0.55, 1.18, ridgeAO) * mix(0.84, 1.16, r0);
+
+        float centerY = h + bladeHeight * 0.50;
+        float opacity = (shoreMask > 0.02) ? (mix(0.74, 0.94, shoreMask) * mix(0.85, 1.0, heightNorm)) : 0.0;
+        float rimMask = mix(0.10, 0.85, heightNorm * (0.35 + 0.65 * ridgeExposure));
+
+        g.posOpacity = vec4(xz.x, centerY, xz.y, opacity);
+        g.scalePad = vec4(bladeWidth, bladeHeight * 0.62, bladeWidth, uintBitsToFloat(0u));
+        g.rotQuat = rot;
+        g.shDcPad = vec4(GeSplatLinearColorToShDc(col), rimMask);
+        // x = layer (1 = grass), y = bladeHeightNorm, z = randomPhase, w = ridgeExposure
+        attr = vec4(1.0, heightNorm, r5, ridgeExposure);
+    }
+    else if (idx < dustEnd)
+    {
+        // Layer 2: Localized low-lying wind-lifted dust / sea-mist ribbons hugging the grass crests.
+        vec2 xz = kMeadowMinXZ + vec2(r0, r1) * kMeadowSpanXZ;
+        float h = StormMeadowHeight(xz, heightScale);
+        float liftY = mix(0.30, 1.85, pow(r2, 1.4));
+
+        vec3 dustCol = mix(vec3(0.16, 0.175, 0.14), vec3(0.26, 0.255, 0.20), r3);
+        float baseOpacity = mix(0.008, 0.022, r4);
+
+        vec3 wispScale = vec3(mix(1.4, 3.1, r3), mix(0.22, 0.48, r2), mix(0.75, 1.65, r5));
+        g.posOpacity = vec4(xz.x, h + liftY, xz.y, baseOpacity);
+        g.scalePad = vec4(wispScale, uintBitsToFloat(0u));
+        g.rotQuat = GeSplatQuatFromAxisAngle(vec3(0.0, 1.0, 0.0), r5 * 6.2831853);
+        g.shDcPad = vec4(GeSplatLinearColorToShDc(dustCol), 0.45);
+        // x = layer (2 = dust), y = heightAboveGround, z = randomPhase, w = baseOpacity
+        attr = vec4(2.0, liftY, r5, baseOpacity);
+    }
+    else
+    {
+        // Layer 3: Delicate drifting luminous seed motes carried through the storm air.
+        vec2 xz = kMeadowMinXZ + vec2(r0, r1) * kMeadowSpanXZ;
+        float h = StormMeadowHeight(xz, heightScale);
+        float liftY = mix(0.55, 6.2, pow(r2, 1.25));
+
+        vec3 seedCol = mix(vec3(0.36, 0.35, 0.26), vec3(0.58, 0.55, 0.40), r3);
+        float size = mix(0.016, 0.030, r4);
+
+        g.posOpacity = vec4(xz.x, h + liftY, xz.y, mix(0.45, 0.78, r3));
+        g.scalePad = vec4(size, size, size * 1.4, uintBitsToFloat(0u));
+        g.rotQuat = vec4(1.0, 0.0, 0.0, 0.0);
+        g.shDcPad = vec4(GeSplatLinearColorToShDc(seedCol), 0.75);
+        // x = layer (3 = seed), y = heightAboveGround, z = randomPhase, w = driftSpeed
+        attr = vec4(3.0, liftY, r5, mix(0.75, 1.45, r4));
+    }
+
+    outSplats[idx] = g;
+    outAttrs[idx] = attr;
+}

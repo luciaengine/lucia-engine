@@ -1,60 +1,44 @@
 #version 450
 
-// Per-workgroup 4-bit radix histogram pass over quantized 16-bit ascending reverse-Z keys.
+// Per-workgroup 4-bit radix histogram pass over compact 16-bit ascending reverse-Z sort keys.
 
-layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
-struct ProjectedSplatGPU
-{
-    vec2 centerPx;
-    vec2 conicAB;
-    vec4 colorOpacity;
-    float conicC;
-    float radiusPx;
-    float reverseZDepth;
-    float pad;
-};
+#include "splat_common.glsl"
 
-layout(std430, set = 0, binding = 0) readonly buffer ProjectedSplats { ProjectedSplatGPU projected[]; };
+layout(std430, set = 0, binding = 0) readonly buffer SortKeys { uint sortKeys[]; };
 layout(std430, set = 0, binding = 1) readonly buffer InIndices { uint inIndices[]; };
 layout(std430, set = 0, binding = 2) writeonly buffer Histograms { uint histograms[]; };
+layout(std430, set = 0, binding = 3) readonly buffer InIndirectArgs { SplatIndirectArgs args; };
 
 layout(push_constant) uniform SplatRadixPC
 {
     uint shiftBits;
-    uint splatCount;
-    uint numGroups;
-    uint pad;
 } pc;
 
 shared uint sLocalHist[16];
 
-uint QuantizedSortKey(uint splatIdx)
-{
-    if (splatIdx >= pc.splatCount)
-        return 65535u;
-    ProjectedSplatGPU s = projected[splatIdx];
-    if (s.radiusPx <= 0.0)
-        return 65535u;
-    return uint(clamp(s.reverseZDepth, 0.0, 1.0) * 65534.0 + 0.5);
-}
-
 void main()
 {
+    uint numGroups = args.sortGroupsX;
+    uint count = args.visibleCount;
+    if (numGroups == 0u || gl_WorkGroupID.x >= numGroups)
+        return;
+
     uint lid = gl_LocalInvocationIndex;
     if (lid < 16u)
         sLocalHist[lid] = 0u;
     barrier();
 
     uint gid = gl_GlobalInvocationID.x;
-    if (gid < pc.splatCount)
+    if (gid < count)
     {
         uint splatIdx = inIndices[gid];
-        uint digit = (QuantizedSortKey(splatIdx) >> pc.shiftBits) & 15u;
+        uint digit = (sortKeys[splatIdx] >> pc.shiftBits) & 15u;
         atomicAdd(sLocalHist[digit], 1u);
     }
     barrier();
 
     if (lid < 16u)
-        histograms[lid * pc.numGroups + gl_WorkGroupID.x] = sLocalHist[lid];
+        histograms[lid * numGroups + gl_WorkGroupID.x] = sLocalHist[lid];
 }

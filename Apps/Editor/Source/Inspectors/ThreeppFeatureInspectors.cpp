@@ -15,6 +15,7 @@
 #include "Components/World/VesselWake.h"
 #include "Core/Engine.h"
 #include "DebugServer/SplatDemo/SplatDemoHandlers.h"
+#include "DebugServer/SplatDemo/StormMeadowSceneBuilder.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Entities/EditorECSHelpers.h"
@@ -68,6 +69,11 @@ void ApplyComponentEdit(ECS::World* world, ECS::EntityHandle entity,
     Editor::CommitComponentUpdate(world, entity, notifications, updated);
 }
 
+const EnumEntry<Components::GaussianSplatSourceMode> kSplatSourceModes[] = {
+    {Components::GaussianSplatSourceMode::Asset, "Asset (.ply/.sog)"},
+    {Components::GaussianSplatSourceMode::Procedural, "Procedural (GPU)"},
+};
+
 const EnumEntry<Components::UIRenderMode> kUiRenderModes[] = {
     {Components::UIRenderMode::Overlay, "Overlay"},
     {Components::UIRenderMode::Fullscreen, "Fullscreen"},
@@ -103,19 +109,171 @@ void RegisterGaussianSplatRendererInspector()
             ECS::EntityHandle e = ctx.Entity;
             Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
 
-            if (auto* pathField = InspectorUI::AddTextRow(
-                    ctx.Parent, "Asset Path", std::string(comp->AssetPath),
-                    "Path to a .ply or .sog 3D Gaussian Splatting cloud asset."))
+            if (auto* sourceModeField = InspectorUI::AddEnumRow(
+                    ctx.Parent, "Source Mode", kSplatSourceModes, comp->SourceMode))
             {
-                pathField->SetOnValueChanged(
+                sourceModeField->SetOnValueChanged(
+                    [w, e, n](Components::GaussianSplatSourceMode v)
+                    { ApplyComponentEdit<SplatComp>(w, e, n, [v](SplatComp& u) { u.SourceMode = v; }); });
+            }
+
+            if (comp->SourceMode == Components::GaussianSplatSourceMode::Asset)
+            {
+                if (auto* pathField = InspectorUI::AddTextRow(
+                        ctx.Parent, "Asset Path", std::string(comp->AssetPath),
+                        "Path to a .ply or .sog 3D Gaussian Splatting cloud asset."))
+                {
+                    pathField->SetOnValueChanged(
+                        [w, e, n](const std::string& v)
+                        { ApplyComponentEdit<SplatComp>(w, e, n, [&v](SplatComp& u) { u.SetAssetPath(v); }); });
+                }
+            }
+            else
+            {
+                if (auto* genField = InspectorUI::AddTextRow(
+                        ctx.Parent, "Generator Shader", std::string(comp->ProceduralGeneratorShader),
+                        "Compute shader package (.shaderpkg) generating procedural GPU splats."))
+                {
+                    genField->SetOnValueChanged(
+                        [w, e, n](const std::string& v)
+                        {
+                            ApplyComponentEdit<SplatComp>(
+                                w, e, n, [&v](SplatComp& u) { u.SetProceduralGeneratorShader(v); });
+                        });
+                }
+
+                AddIntRowWithDrag(
+                    ctx.Parent, "Splat Count", static_cast<int>(comp->ProceduralSplatCount), [](int) {},
+                    [w, e, n](int v)
+                    {
+                        ApplyComponentEdit<SplatComp>(
+                            w, e, n,
+                            [v](SplatComp& u)
+                            { u.ProceduralSplatCount = static_cast<uint32>(std::clamp(v, 1024, 6000000)); });
+                    },
+                    3000000, "Number of procedurally generated GPU Gaussian splats.");
+
+                AddIntRowWithDrag(
+                    ctx.Parent, "Procedural Seed", static_cast<int>(comp->ProceduralSeed), [](int) {},
+                    [w, e, n](int v)
+                    {
+                        ApplyComponentEdit<SplatComp>(
+                            w, e, n,
+                            [v](SplatComp& u) { u.ProceduralSeed = static_cast<uint32>(std::max(v, 0)); });
+                    },
+                    1337, "Deterministic random seed for procedural splat generation.");
+            }
+
+            if (auto* modField = InspectorUI::AddTextRow(
+                    ctx.Parent, "Modifier Shader", std::string(comp->ModifierShader),
+                    "Optional per-frame GPU Splat Shader Modifier (.shaderpkg) for wind, dust, or custom deformation."))
+            {
+                modField->SetOnValueChanged(
                     [w, e, n](const std::string& v)
-                    { ApplyComponentEdit<SplatComp>(w, e, n, [&v](SplatComp& u) { u.SetAssetPath(v); }); });
+                    { ApplyComponentEdit<SplatComp>(w, e, n, [&v](SplatComp& u) { u.SetModifierShader(v); }); });
             }
 
             AddToggleRow(
                 ctx.Parent, "Visible", comp->Visible,
                 [w, e, n](bool v) { ApplyComponentEdit<SplatComp>(w, e, n, [v](SplatComp& u) { u.Visible = v; }); },
                 "Toggle rendering of this Gaussian splat cloud.");
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Wind Strength", comp->WindStrength,
+                [w, e](float v)
+                {
+                    if (!w || !w->IsValid(e))
+                        return;
+                    if (auto* live = w->GetComponentForWrite<SplatComp>(e))
+                    {
+                        live->WindStrength = std::clamp(v, 0.0f, 3.0f);
+                        Editor::StormMeadowConfig cfg{};
+                        cfg.SplatCount = live->ProceduralSplatCount;
+                        cfg.Seed = live->ProceduralSeed;
+                        cfg.WindStrength = live->WindStrength;
+                        cfg.AnimationSpeed = live->AnimationSpeed;
+                        cfg.AtmosphericFogStrength = live->AtmosphericFogStrength;
+                        cfg.SunRimStrength = live->SunRimStrength;
+                        cfg.DuneHeightScale = live->ModifierParam0;
+                        cfg.DustIntensity = live->ModifierParam1;
+                        Editor::UpdateStormMeadowParams(*w, cfg);
+                    }
+                },
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.WindStrength = std::clamp(v, 0.0f, 3.0f); });
+                },
+                1.0f, "Fierce gusts bend the grass and lift the dust. Applies immediately.", 0.0f, 3.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Animation Speed", comp->AnimationSpeed,
+                [w, e](float v)
+                {
+                    if (w && w->IsValid(e))
+                        if (auto* live = w->GetComponentForWrite<SplatComp>(e))
+                            live->AnimationSpeed = std::clamp(v, 0.0f, 4.0f);
+                },
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.AnimationSpeed = std::clamp(v, 0.0f, 4.0f); });
+                },
+                1.0f, "Time multiplier for Splat Shader Modifiers.", 0.0f, 4.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Atmospheric Fog", comp->AtmosphericFogStrength,
+                [w, e](float v)
+                {
+                    if (w && w->IsValid(e))
+                        if (auto* live = w->GetComponentForWrite<SplatComp>(e))
+                            live->AtmosphericFogStrength = std::clamp(v, 0.0f, 2.0f);
+                },
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.AtmosphericFogStrength = std::clamp(v, 0.0f, 2.0f); });
+                },
+                1.0f, "Aerial perspective haze blending splats into the horizon.", 0.0f, 2.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Sun Rim Light", comp->SunRimStrength,
+                [w, e](float v)
+                {
+                    if (w && w->IsValid(e))
+                        if (auto* live = w->GetComponentForWrite<SplatComp>(e))
+                            live->SunRimStrength = std::clamp(v, 0.0f, 4.0f);
+                },
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.SunRimStrength = std::clamp(v, 0.0f, 4.0f); });
+                },
+                1.0f, "Directional backlit rim scatter from the primary sun light.", 0.0f, 4.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Dune Height Scale", comp->ModifierParam0, [](float) {},
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.ModifierParam0 = std::clamp(v, 0.2f, 3.0f); });
+                },
+                1.0f, "Modifier parameter 0 (dune elevation scale in Storm Meadow).", 0.2f, 3.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Dust Intensity", comp->ModifierParam1,
+                [w, e](float v)
+                {
+                    if (w && w->IsValid(e))
+                        if (auto* live = w->GetComponentForWrite<SplatComp>(e))
+                            live->ModifierParam1 = std::clamp(v, 0.0f, 3.0f);
+                },
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.ModifierParam1 = std::clamp(v, 0.0f, 3.0f); });
+                },
+                1.0f, "Modifier parameter 1 (blowing dust and seed intensity in Storm Meadow).", 0.0f, 3.0f);
 
             AddFloatRowWithDrag(
                 ctx.Parent, "Opacity Scale", comp->OpacityScale, [](float) {},
@@ -145,17 +303,39 @@ void RegisterGaussianSplatRendererInspector()
                 },
                 3, "Maximum spherical harmonics band evaluated per splat (0..3).");
 
-            const auto liveCloud = Engine::Renderer::GaussianSplatExtractionSystem::GetEntityCloudOverride(
-                w->GetWorldId(), e.Bits());
-            const auto cloud = liveCloud
-                                   ? liveCloud
-                                   : (comp->AssetPath[0] != '\0'
-                                          ? Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
-                                                comp->AssetPath)
-                                          : nullptr);
-            InspectorUI::AddLine(
-                ctx.Parent,
-                cloud ? ("Loaded Splats: " + std::to_string(cloud->Size())) : "Loaded Splats: (none)");
+            if (comp->SourceMode == Components::GaussianSplatSourceMode::Procedural)
+            {
+                InspectorUI::AddLine(
+                    ctx.Parent,
+                    "Procedural GPU Splats: " + std::to_string(comp->ProceduralSplatCount));
+            }
+            else
+            {
+                const auto liveCloud = Engine::Renderer::GaussianSplatExtractionSystem::GetEntityCloudOverride(
+                    w->GetWorldId(), e.Bits());
+                const auto cloud = liveCloud
+                                       ? liveCloud
+                                       : (comp->AssetPath[0] != '\0'
+                                              ? Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
+                                                    comp->AssetPath)
+                                              : nullptr);
+                InspectorUI::AddLine(
+                    ctx.Parent,
+                    cloud ? ("Loaded Splats: " + std::to_string(cloud->Size())) : "Loaded Splats: (none)");
+            }
+
+            if (Button* meadowBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Load Storm Meadow (3M Splats)",
+                    [w]()
+                    {
+                        if (!w)
+                            return;
+                        const Editor::StormMeadowSpawnResult spawned = Editor::SpawnStormMeadowScene(*w);
+                        LOG_INFO("Storm Meadow spawned with {} procedural GPU splats", spawned.SplatCount);
+                    }))
+            {
+                meadowBtn->AddClass("inspector-button");
+            }
 
             const auto liveRegions = Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
                 w->GetWorldId(), e.Bits());

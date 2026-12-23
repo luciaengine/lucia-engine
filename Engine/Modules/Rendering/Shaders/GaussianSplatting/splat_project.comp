@@ -1,17 +1,11 @@
 #version 450
 
-// 3D Gaussian Splatting EWA projection + SH bands 0..3 evaluation compute shader.
-// Outputs projected 2D ellipse conics, screen centers, linear SH color, and reverse-Z sort keys.
+// 3D Gaussian Splatting EWA projection + SH bands 0..3 + WDF shadows + sun rim + atmospheric fog
+// + frustum/sub-pixel culling with atomic visible-splat stream compaction.
 
-layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 
-struct GaussianRaw
-{
-    vec4 posOpacity;   // xyz, linear opacity
-    vec4 scalePad;     // xyz linear scale, w = floatBitsToUint region index
-    vec4 rotQuat;      // w, x, y, z
-    vec4 shDcPad;      // f_dc_0..2, w unused
-};
+#include "splat_common.glsl"
 
 struct SplatRegionGPU
 {
@@ -25,25 +19,18 @@ struct WdfCascade
     vec4 centerAndExtent;
 };
 
-struct ProjectedSplatGPU
-{
-    vec2 centerPx;
-    vec2 conicAB;      // conic.x, conic.y
-    vec4 colorOpacity; // rgb, opacity
-    float conicC;
-    float radiusPx;
-    float reverseZDepth;
-    float pad;
-};
-
 layout(std430, set = 0, binding = 0) readonly buffer InGaussians { GaussianRaw splats[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer OutProjected { ProjectedSplatGPU projected[]; };
 layout(std430, set = 0, binding = 3) readonly buffer InShRest { vec4 shRest[]; };
 layout(std430, set = 0, binding = 4) readonly buffer InRegionTransforms { SplatRegionGPU regions[]; };
 layout(std430, set = 0, binding = 5) readonly buffer WdfCascadesSSBO { WdfCascade cascades[]; } wdfCascades;
 layout(std430, set = 0, binding = 6) readonly buffer WorldDFBufferSSBO { uint distances[]; } worldDF;
+layout(std430, set = 0, binding = 7) buffer OutVisibleCounter { uint visibleCount; uint pad0; uint pad1; uint pad2; } counter;
+layout(std430, set = 0, binding = 8) writeonly buffer OutSortKeys { uint sortKeys[]; };
+layout(std430, set = 0, binding = 9) writeonly buffer OutSortedIndices { uint sortedIndices[]; };
 
-layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
+layout(std140, set = 0, binding = 2) uniform SplatProjectParams
+{
     mat4 viewMatrix;
     mat4 projMatrix;
     vec2 viewportSize;
@@ -52,11 +39,14 @@ layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
     vec4 cameraPosWS;          // xyz camera eye relative to render origin, w unused
     uint shDegree;
     uint regionCount;
-    uint pad1;
-    uint pad2;
-    vec4 renderOriginWS;       // xyz render origin world position, w unused
+    uint regionBaseIndex;
+    uint maxProjectedCount;
+    vec4 renderOriginWS;       // xyz render origin world position, w = compactOutput (1 = compact, 0 = direct)
     vec4 wdfSunDirAndTanAngle; // xyz direction TO sun, w tan(angularRadius)
     vec4 wdfParams;            // x = resolution, y = cascadeCount (0 = disabled), z = sdfMaxDist, w = maxTraceDist
+    vec4 sunColorAndRim;       // rgb = sun color, w = sunRimStrength
+    vec4 fogColorAndDensity;   // rgb = horizon fog color, w = fogStrength/density (0 = disabled)
+    vec4 fogHeightParams;      // x = minDist, y = maxDist, z = baseHeight, w = transitionLength
 } pc;
 
 #include "../Includes/world_df_sample.glsl"
@@ -147,87 +137,161 @@ void main()
     if (idx >= pc.splatCount) return;
 
     GaussianRaw g = splats[idx];
-    uint regionIdx = floatBitsToUint(g.scalePad.w);
+    uint localRegionIdx = floatBitsToUint(g.scalePad.w);
+    uint globalRegionIdx = pc.regionBaseIndex + localRegionIdx;
     mat4 regMat = mat4(1.0);
     float regOpacity = 1.0;
     if (pc.regionCount > 0u)
     {
-        uint safeIdx = (regionIdx < pc.regionCount) ? regionIdx : 0u;
+        uint safeIdx = (globalRegionIdx < pc.regionCount) ? globalRegionIdx : pc.regionBaseIndex;
+        if (safeIdx >= pc.regionCount)
+            safeIdx = 0u;
         regMat = regions[safeIdx].worldMatrix;
         regOpacity = regions[safeIdx].opacityPad.x;
     }
 
-    vec3 worldPos = (regMat * vec4(g.posOpacity.xyz, 1.0)).xyz;
+    bool compactMode = pc.renderOriginWS.w > 0.5;
     float opacity = g.posOpacity.w * regOpacity;
+    vec3 worldPos = (regMat * vec4(g.posOpacity.xyz, 1.0)).xyz;
     vec4 viewPos = pc.viewMatrix * vec4(worldPos, 1.0);
     vec4 clipPos = pc.projMatrix * viewPos;
 
     ProjectedSplatGPU outSplat;
-    vec3 splatColor = EvaluateShColor(idx, g.shDcPad.xyz, worldPos);
-    if (pc.wdfParams.y > 0.5 && opacity > 1.0e-4)
-    {
-        vec3 absWorldPos = worldPos + pc.renderOriginWS.xyz;
-        float maxScale = max(g.scalePad.x, max(g.scalePad.y, g.scalePad.z));
-        float tStart = max(1.25 * maxScale, 0.45);
-        float vis = ge_TraceWorldDFShadow(absWorldPos, normalize(pc.wdfSunDirAndTanAngle.xyz),
-                                          tStart, pc.wdfParams.w, pc.wdfSunDirAndTanAngle.w,
-                                          uint(pc.wdfParams.y), uint(pc.wdfParams.x), pc.wdfParams.z);
-        splatColor *= mix(0.32, 1.0, vis);
-    }
-    outSplat.colorOpacity = vec4(splatColor, opacity);
+    outSplat.centerPx = vec2(0.0);
+    outSplat.conicAB = vec2(0.0);
+    outSplat.colorOpacity = vec4(0.0);
+    outSplat.conicC = 0.0;
     outSplat.radiusPx = 0.0;
     outSplat.reverseZDepth = 0.0;
+    outSplat.pad = 0.0;
 
-    if (opacity > 1.0e-4 && viewPos.z > pc.nearZ && abs(clipPos.w) > 1e-6)
+    bool visible = false;
+    if (opacity > 1.0e-4 && viewPos.z > pc.nearZ && abs(clipPos.w) > 1.0e-6)
     {
         vec3 ndc = clipPos.xyz / clipPos.w;
-        if (ndc.z < 0.0 || ndc.z > 1.0 || abs(ndc.x) > 1.3 || abs(ndc.y) > 1.3)
+        if (ndc.z >= 0.0 && ndc.z <= 1.0 && abs(ndc.x) <= 1.25 && abs(ndc.y) <= 1.25)
         {
-            projected[idx] = outSplat;
-            return;
-        }
-        float focalX = 0.5 * pc.viewportSize.x * abs(pc.projMatrix[0][0]);
-        float focalY = 0.5 * pc.viewportSize.y * abs(pc.projMatrix[1][1]);
+            float focalX = 0.5 * pc.viewportSize.x * abs(pc.projMatrix[0][0]);
+            float focalY = 0.5 * pc.viewportSize.y * abs(pc.projMatrix[1][1]);
 
-        mat3 R = Mat3FromQuatWXYZ(normalize(g.rotQuat));
-        mat3 S = mat3(g.scalePad.x, 0.0, 0.0, 0.0, g.scalePad.y, 0.0, 0.0, 0.0, g.scalePad.z);
-        mat3 M = mat3(regMat) * (R * S);
-        mat3 cov3D = M * transpose(M);
+            mat3 R = Mat3FromQuatWXYZ(normalize(g.rotQuat));
+            mat3 S = mat3(g.scalePad.x, 0.0, 0.0, 0.0, g.scalePad.y, 0.0, 0.0, 0.0, g.scalePad.z);
+            mat3 M = mat3(regMat) * (R * S);
+            mat3 cov3D = M * transpose(M);
 
-        float invProjX = 1.0 / max(abs(pc.projMatrix[0][0]), 1e-4);
-        float invProjY = 1.0 / max(abs(pc.projMatrix[1][1]), 1e-4);
-        float limX = 1.3 * invProjX;
-        float limY = 1.3 * invProjY;
-        float tx = clamp(viewPos.x / viewPos.z, -limX, limX) * viewPos.z;
-        float ty = clamp(viewPos.y / viewPos.z, -limY, limY) * viewPos.z;
+            float invProjX = 1.0 / max(abs(pc.projMatrix[0][0]), 1.0e-4);
+            float invProjY = 1.0 / max(abs(pc.projMatrix[1][1]), 1.0e-4);
+            float limX = 1.3 * invProjX;
+            float limY = 1.3 * invProjY;
+            float tx = clamp(viewPos.x / viewPos.z, -limX, limX) * viewPos.z;
+            float ty = clamp(viewPos.y / viewPos.z, -limY, limY) * viewPos.z;
 
-        float invZ = 1.0 / viewPos.z;
-        float invZ2 = invZ * invZ;
-        // Match Y-down centerPx.y = (0.5 - ndc.y * 0.5) * viewportSize.y
-        mat3 J = mat3(
-            focalX * invZ, 0.0, 0.0,
-            0.0, -focalY * invZ, 0.0,
-            -focalX * tx * invZ2, focalY * ty * invZ2, 0.0
-        );
-        mat3 T = J * mat3(pc.viewMatrix);
-        mat3 cov2D = T * cov3D * transpose(T);
+            float invZ = 1.0 / viewPos.z;
+            float invZ2 = invZ * invZ;
+            // Match Y-down centerPx.y = (0.5 - ndc.y * 0.5) * viewportSize.y
+            mat3 J = mat3(
+                focalX * invZ, 0.0, 0.0,
+                0.0, -focalY * invZ, 0.0,
+                -focalX * tx * invZ2, focalY * ty * invZ2, 0.0
+            );
+            mat3 T = J * mat3(pc.viewMatrix);
+            mat3 cov2D = T * cov3D * transpose(T);
 
-        float a = cov2D[0][0] + 0.3;
-        float b = cov2D[1][0];
-        float c = cov2D[1][1] + 0.3;
-        float det = a * c - b * b;
-        if (det > 1e-6)
-        {
-            float mid = 0.5 * (a + c);
-            float maxEig = mid + sqrt(max(0.1, mid * mid - det));
-            float maxRadius = max(pc.viewportSize.x, pc.viewportSize.y);
-            outSplat.centerPx = vec2((ndc.x * 0.5 + 0.5) * pc.viewportSize.x, (0.5 - ndc.y * 0.5) * pc.viewportSize.y);
-            outSplat.conicAB = vec2(c / det, -b / det);
-            outSplat.conicC = a / det;
-            outSplat.radiusPx = min(ceil(3.0 * sqrt(max(maxEig, 0.0))), maxRadius);
-            outSplat.reverseZDepth = ndc.z;
+            float a = cov2D[0][0] + 0.3;
+            float b = cov2D[1][0];
+            float c = cov2D[1][1] + 0.3;
+            float det = a * c - b * b;
+            if (det > 1.0e-6)
+            {
+                float mid = 0.5 * (a + c);
+                float maxEig = mid + sqrt(max(0.1, mid * mid - det));
+                float maxRadius = max(pc.viewportSize.x, pc.viewportSize.y);
+                float radiusPx = min(ceil(3.0 * sqrt(max(maxEig, 0.0))), maxRadius);
+                vec2 centerPx = vec2((ndc.x * 0.5 + 0.5) * pc.viewportSize.x,
+                                     (0.5 - ndc.y * 0.5) * pc.viewportSize.y);
+
+                // Screen-space bounding box culling (only keep splats overlapping the viewport).
+                bool onScreen = (centerPx.x + radiusPx >= 0.0) &&
+                                (centerPx.x - radiusPx <= pc.viewportSize.x) &&
+                                (centerPx.y + radiusPx >= 0.0) &&
+                                (centerPx.y - radiusPx <= pc.viewportSize.y) &&
+                                (radiusPx >= 0.5);
+                if (onScreen)
+                {
+                    vec3 splatColor = EvaluateShColor(idx, g.shDcPad.xyz, worldPos);
+                    vec3 absWorldPos = worldPos + pc.renderOriginWS.xyz;
+
+                    if (pc.wdfParams.y > 0.5)
+                    {
+                        float maxScale = max(g.scalePad.x, max(g.scalePad.y, g.scalePad.z));
+                        float tStart = max(1.25 * maxScale, 0.45);
+                        float vis = ge_TraceWorldDFShadow(absWorldPos, normalize(pc.wdfSunDirAndTanAngle.xyz),
+                                                          tStart, pc.wdfParams.w, pc.wdfSunDirAndTanAngle.w,
+                                                          uint(pc.wdfParams.y), uint(pc.wdfParams.x), pc.wdfParams.z);
+                        splatColor *= mix(0.32, 1.0, vis);
+                    }
+
+                    vec3 camToSplat = worldPos - pc.cameraPosWS.xyz;
+                    float dist = length(camToSplat);
+                    vec3 viewDir = (dist > 1.0e-5) ? (camToSplat / dist) : vec3(0.0, 0.0, 1.0);
+
+                    // Optional backlit sun rim scatter for procedural/modified splats (shDcPad.w > 0).
+                    // Modulated by the splat's own luminance/hue so backlit grass crests glow rich
+                    // golden-chartreuse rather than washing out to white in pre-exposed HDR.
+                    float rimMask = clamp(g.shDcPad.w, 0.0, 2.0);
+                    if (rimMask > 1.0e-4 && pc.sunColorAndRim.w > 1.0e-4)
+                    {
+                        vec3 sunDir = normalize(pc.wdfSunDirAndTanAngle.xyz);
+                        float sunAlign = clamp(dot(viewDir, sunDir), 0.0, 1.0);
+                        float backScatter = pow(sunAlign, 4.0) * 0.10 + pow(sunAlign, 12.0) * 0.14;
+                        vec3 warmTint = mix(vec3(0.85, 0.90, 0.45), pc.sunColorAndRim.rgb, 0.45);
+                        splatColor += warmTint * (backScatter * rimMask * pc.sunColorAndRim.w);
+                    }
+
+                    // Atmospheric coastal horizon haze blending into the sky and ocean backdrop.
+                    if (pc.fogColorAndDensity.w > 1.0e-4)
+                    {
+                        float minDist = pc.fogHeightParams.x;
+                        float span = max(pc.fogHeightParams.y - minDist, 1.0);
+                        float distNorm = clamp((dist - minDist) / span, 0.0, 3.0);
+                        float heightDelta = max(absWorldPos.y - pc.fogHeightParams.z, 0.0);
+                        float heightAtten = exp(-heightDelta / max(pc.fogHeightParams.w, 1.0));
+                        float fogAlpha = clamp((1.0 - exp(-distNorm * pc.fogColorAndDensity.w * 1.15)) * heightAtten,
+                                               0.0, 0.45);
+                        splatColor = mix(splatColor, pc.fogColorAndDensity.rgb, fogAlpha);
+                    }
+
+                    outSplat.centerPx = centerPx;
+                    outSplat.conicAB = vec2(c / det, -b / det);
+                    outSplat.colorOpacity = vec4(splatColor, opacity);
+                    outSplat.conicC = a / det;
+                    outSplat.radiusPx = radiusPx;
+                    outSplat.reverseZDepth = ndc.z;
+                    visible = true;
+                }
+            }
         }
     }
 
-    projected[idx] = outSplat;
+    if (compactMode)
+    {
+        if (visible)
+        {
+            uint outIdx = atomicAdd(counter.visibleCount, 1u);
+            if (outIdx < pc.maxProjectedCount)
+            {
+                projected[outIdx] = outSplat;
+                sortKeys[outIdx] = uint(clamp(outSplat.reverseZDepth, 0.0, 1.0) * 65534.0 + 0.5);
+                sortedIndices[outIdx] = outIdx;
+            }
+        }
+    }
+    else
+    {
+        projected[idx] = outSplat;
+        sortKeys[idx] = visible
+            ? uint(clamp(outSplat.reverseZDepth, 0.0, 1.0) * 65534.0 + 0.5)
+            : 65535u;
+        sortedIndices[idx] = idx;
+    }
 }

@@ -806,6 +806,7 @@ set(EDITOR_SOURCES
     Source/DebugServer/SceneLintHandlers.cpp
     Source/DebugServer/SemanticMap/SemanticMapHandlers.cpp
     Source/DebugServer/SplatDemo/SplatDemoHandlers.cpp
+    Source/DebugServer/SplatDemo/StormMeadowSceneBuilder.cpp
     Source/Placement/PlacementGizmos.cpp
 	Source/DebugServer/ReflectionProbeDebugHandlers.cpp
 	Source/DebugServer/FarRepresentation/FarRepresentationDebugHandlers.cpp

@@ -241,7 +241,47 @@ void GaussianSplatExtractionSystem::Update(ECS::World& world, float32 /*deltaTim
                   const Components::WorldTransform& wt,
                   const Components::GaussianSplatRenderer& comp)
               {
-                  if (!comp.Visible || comp.AssetPath[0] == '\0')
+                  if (!comp.Visible)
+                      return;
+
+                  const Mathematics::Vector3 posF{static_cast<float32>(wt.Position.X),
+                                                  static_cast<float32>(wt.Position.Y),
+                                                  static_cast<float32>(wt.Position.Z)};
+
+                  auto populateCommon = [&](GaussianSplatSubmission& sub)
+                  {
+                      sub.EntityKey = (worldId << 32u) ^ e.Bits();
+                      sub.WorldMatrix = Mathematics::Matrix4x4::FromBasis(wt.Basis, posF);
+                      sub.OpacityScale = std::max(comp.OpacityScale, 0.0f);
+                      sub.MaxShDegree = std::min(comp.MaxShDegree, 3u);
+                      sub.WindStrength = std::clamp(comp.WindStrength, 0.0f, 4.0f);
+                      sub.AnimationSpeed = std::clamp(comp.AnimationSpeed, 0.0f, 4.0f);
+                      sub.AtmosphericFogStrength = std::clamp(comp.AtmosphericFogStrength, 0.0f, 2.0f);
+                      sub.SunRimStrength = std::clamp(comp.SunRimStrength, 0.0f, 4.0f);
+                      sub.ModifierParams = Mathematics::Vector4{
+                          comp.ModifierParam0, comp.ModifierParam1, comp.ModifierParam2, comp.ModifierParam3};
+                      if (comp.ModifierShader[0] != '\0')
+                          sub.ModifierShaders.emplace_back(comp.ModifierShader);
+                  };
+
+                  if (comp.SourceMode == Components::GaussianSplatSourceMode::Procedural)
+                  {
+                      if (comp.ProceduralGeneratorShader[0] == '\0' || comp.ProceduralSplatCount == 0u)
+                          return;
+
+                      GaussianSplatSubmission sub{};
+                      sub.Procedural = true;
+                      sub.ProceduralGeneratorShader = comp.ProceduralGeneratorShader;
+                      sub.ProceduralSplatCount = comp.ProceduralSplatCount;
+                      sub.ProceduralSeed = comp.ProceduralSeed;
+                      sub.MaxShDegree = 0u;
+                      populateCommon(sub);
+                      sub.MaxShDegree = 0u;
+                      m_RenderServices->SubmitGaussianSplats(worldId, std::move(sub));
+                      return;
+                  }
+
+                  if (comp.AssetPath[0] == '\0')
                       return;
                   const std::string path(comp.AssetPath);
                   EntitySplatOverride overrideEntry{};
@@ -256,10 +296,6 @@ void GaussianSplatExtractionSystem::Update(ECS::World& world, float32 /*deltaTim
                       const CachedLodCloud* cached = GetOrLoadCached(path);
                       if (!cached || cached->Levels.empty())
                           return;
-
-                      const Mathematics::Vector3 posF{static_cast<float32>(wt.Position.X),
-                                                      static_cast<float32>(wt.Position.Y),
-                                                      static_cast<float32>(wt.Position.Z)};
 
                       size_t lodIdx = 0u;
                       if (!overrideEntry.Regions && hasCamera && cached->Levels.size() > 1u)
@@ -279,16 +315,10 @@ void GaussianSplatExtractionSystem::Update(ECS::World& world, float32 /*deltaTim
                       selectedCloud = cached->Levels[lodIdx];
                   }
 
-                  const Mathematics::Vector3 posF{static_cast<float32>(wt.Position.X),
-                                                  static_cast<float32>(wt.Position.Y),
-                                                  static_cast<float32>(wt.Position.Z)};
-
                   GaussianSplatSubmission sub{};
                   sub.Cloud = std::move(selectedCloud);
                   sub.Regions = std::move(overrideEntry.Regions);
-                  sub.WorldMatrix = Mathematics::Matrix4x4::FromBasis(wt.Basis, posF);
-                  sub.OpacityScale = std::max(comp.OpacityScale, 0.0f);
-                  sub.MaxShDegree = std::min(comp.MaxShDegree, 3u);
+                  populateCommon(sub);
                   m_RenderServices->SubmitGaussianSplats(worldId, std::move(sub));
               });
 }

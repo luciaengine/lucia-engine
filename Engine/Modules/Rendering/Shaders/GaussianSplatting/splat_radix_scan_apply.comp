@@ -1,0 +1,22 @@
+#version 450
+
+// Level-3 parallel carry propagation: adds each scanned block offset back into histograms[].
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+#include "splat_common.glsl"
+
+layout(std430, set = 0, binding = 0) buffer Histograms { uint histograms[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BlockSums { uint blockSums[]; };
+layout(std430, set = 0, binding = 2) readonly buffer InIndirectArgs { SplatIndirectArgs args; };
+
+void main()
+{
+    uint totalEntries = args.totalHistEntries;
+    if (totalEntries == 0u || gl_WorkGroupID.x >= args.scanGroupsX)
+        return;
+
+    uint idx = gl_WorkGroupID.x * 256u + gl_LocalInvocationIndex;
+    if (idx < totalEntries)
+        histograms[idx] += blockSums[gl_WorkGroupID.x];
+}

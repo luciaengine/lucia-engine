@@ -1,0 +1,48 @@
+#version 450
+
+// Builds DrawIndirect and DispatchIndirect arguments from the compacted visible splat count.
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+#include "splat_common.glsl"
+
+layout(std430, set = 0, binding = 0) readonly buffer InVisibleCounter
+{
+    uint visibleCount;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} counter;
+
+layout(std430, set = 0, binding = 1) writeonly buffer OutIndirectArgs
+{
+    SplatIndirectArgs args;
+};
+
+layout(push_constant) uniform SplatPreparePC
+{
+    uint maxProjectedCount;
+} pc;
+
+void main()
+{
+    uint count = min(counter.visibleCount, pc.maxProjectedCount);
+    uint sortGroups = (count > 0u) ? ((count + 255u) / 256u) : 0u;
+    uint totalHist = sortGroups * 16u;
+    uint scanGroups = (totalHist > 0u) ? ((totalHist + 255u) / 256u) : 0u;
+
+    args.vertexCount = 4u;
+    args.instanceCount = count;
+    args.firstVertex = 0u;
+    args.firstInstance = 0u;
+
+    args.sortGroupsX = sortGroups;
+    args.sortGroupsY = 1u;
+    args.sortGroupsZ = 1u;
+    args.visibleCount = count;
+
+    args.scanGroupsX = scanGroups;
+    args.scanGroupsY = 1u;
+    args.scanGroupsZ = 1u;
+    args.totalHistEntries = totalHist;
+}

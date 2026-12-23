@@ -135,11 +135,22 @@ struct WorldSpaceUIQuadSubmission
 
 struct GaussianSplatSubmission
 {
+    uint64 EntityKey = 0u;
     std::shared_ptr<const GaussianSplatting::SplatCloud> Cloud;
     std::shared_ptr<const GaussianSplatting::SplatRegionTable> Regions;
+    bool Procedural = false;
+    std::string ProceduralGeneratorShader;
+    uint32 ProceduralSplatCount = 0u;
+    uint32 ProceduralSeed = 1337u;
+    std::vector<std::string> ModifierShaders;
     Mathematics::Matrix4x4 WorldMatrix{glm::mat4(1.0f)};
     float OpacityScale = 1.0f;
     uint32 MaxShDegree = 3u;
+    float WindStrength = 1.0f;
+    float AnimationSpeed = 1.0f;
+    float AtmosphericFogStrength = 1.0f;
+    float SunRimStrength = 1.0f;
+    Mathematics::Vector4 ModifierParams{1.0f, 1.0f, 0.0f, 0.0f};
 };
 
 struct ParticleMediaStamp

@@ -1717,6 +1717,18 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(forest_splat_cull forest_splat_cull.comp)
     _ge_add_shaderpkg_compute(forest_placement_occlusion_cull forest_placement_occlusion_cull.comp)
     _ge_add_shaderpkg_compute(forest_splat_occlusion_cull forest_splat_occlusion_cull.comp)
+    # 3D Gaussian Splatting: projection, indirect compaction, hierarchical radix sort,
+    # instanced EWA rasterizer, and procedural Storm Meadow generator/modifier.
+    _ge_add_shaderpkg_compute(splat_project splat_project.comp)
+    _ge_add_shaderpkg_compute(splat_prepare_indirect splat_prepare_indirect.comp)
+    _ge_add_shaderpkg_compute(splat_radix_hist splat_radix_hist.comp)
+    _ge_add_shaderpkg_compute(splat_radix_scan_blocks splat_radix_scan_blocks.comp)
+    _ge_add_shaderpkg_compute(splat_radix_scan splat_radix_scan.comp)
+    _ge_add_shaderpkg_compute(splat_radix_scan_apply splat_radix_scan_apply.comp)
+    _ge_add_shaderpkg_compute(splat_radix_scatter splat_radix_scatter.comp)
+    _ge_add_shaderpkg_graphics(splat_render splat_render.vert splat_render.frag)
+    _ge_add_shaderpkg_compute(splat_gen_storm_meadow splat_gen_storm_meadow.comp)
+    _ge_add_shaderpkg_compute(splat_mod_storm_meadow splat_mod_storm_meadow.comp)
     _ge_add_shaderpkg_compute(cluster_lod_cull cluster_lod_cull.comp)
     _ge_add_shaderpkg_compute(cluster_lod_dag_traverse cluster_lod_dag_traverse.comp)
     _ge_add_shaderpkg_compute(cluster_lod_build_indirect cluster_lod_build_indirect.comp)

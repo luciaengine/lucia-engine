@@ -129,26 +129,62 @@ struct SplatProjectParamsUBO
     uint32_t SplatCount = 0u;
     Mathematics::Vector4 CameraPosWS{0.0f, 0.0f, 0.0f, 0.0f};
     uint32_t ShDegree = 0u;
-    uint32_t Pad0 = 0u;
-    uint32_t Pad1 = 0u;
-    uint32_t Pad2 = 0u;
+    uint32_t RegionCount = 0u;
+    uint32_t RegionBaseIndex = 0u;
+    uint32_t MaxProjectedCount = 0u;
+    Mathematics::Vector4 RenderOriginWS{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 WdfSunDirAndTanAngle{0.0f, 1.0f, 0.0f, 0.06f};
+    Mathematics::Vector4 WdfParams{0.0f, 0.0f, 24.0f, 48.0f};
+    Mathematics::Vector4 SunColorAndRim{1.0f, 0.96f, 0.88f, 0.0f};
+    Mathematics::Vector4 FogColorAndDensity{0.55f, 0.60f, 0.65f, 0.0f};
+    Mathematics::Vector4 FogHeightParams{25.0f, 220.0f, 0.0f, 40.0f};
 };
-static_assert(sizeof(SplatProjectParamsUBO) == 176u, "Must match SplatProjectParams in splat_project.comp");
+static_assert(sizeof(SplatProjectParamsUBO) == 272u, "Must match SplatProjectParams in splat_project.comp");
+
+struct SplatIndirectArgsGPU
+{
+    uint32_t VertexCount = 4u;
+    uint32_t InstanceCount = 0u;
+    uint32_t FirstVertex = 0u;
+    uint32_t FirstInstance = 0u;
+    uint32_t SortGroupsX = 0u;
+    uint32_t SortGroupsY = 1u;
+    uint32_t SortGroupsZ = 1u;
+    uint32_t VisibleCount = 0u;
+    uint32_t ScanGroupsX = 0u;
+    uint32_t ScanGroupsY = 1u;
+    uint32_t ScanGroupsZ = 1u;
+    uint32_t TotalHistEntries = 0u;
+};
+static_assert(sizeof(SplatIndirectArgsGPU) == 48u, "Must match SplatIndirectArgs in splat_common.glsl");
+
+struct SplatModifierParamsUBO
+{
+    Mathematics::Matrix4x4 WorldMatrix{glm::mat4(1.0f)};
+    float TimeSeconds = 0.0f;
+    float DeltaTimeSeconds = 0.0f;
+    uint32_t SplatCount = 0u;
+    uint32_t Seed = 1337u;
+    Mathematics::Vector4 WindVelocityAndStrength{0.82f, 0.0f, 0.57f, 1.0f};
+    Mathematics::Vector4 WindGustParams{0.35f, 0.5f, 70.0f, 1.0f};
+    Mathematics::Vector4 SunDirAndIntensity{0.0f, 0.16f, 0.987f, 1.0f};
+    Mathematics::Vector4 SunColorAndRim{1.0f, 0.96f, 0.88f, 1.0f};
+    Mathematics::Vector4 CameraPosAndFog{0.0f, 0.0f, 0.0f, 1.0f};
+    Mathematics::Vector4 CustomParams{1.0f, 1.0f, 0.0f, 0.0f};
+};
+static_assert(sizeof(SplatModifierParamsUBO) == 176u, "Must match SplatModifierParams in splat_gen/mod shaders");
 
 struct SplatRadixPC
 {
     uint32_t ShiftBits = 0u;
-    uint32_t SplatCount = 0u;
-    uint32_t NumGroups = 0u;
-    uint32_t Pad = 0u;
 };
-static_assert(sizeof(SplatRadixPC) == 16u, "Must match SplatRadixPC in splat_radix_*.comp");
+static_assert(sizeof(SplatRadixPC) == 4u, "Must match SplatRadixPC in splat_radix_*.comp");
 
-struct SplatRadixScanPC
+struct SplatPreparePC
 {
-    uint32_t TotalEntries = 0u;
+    uint32_t MaxProjectedCount = 0u;
 };
-static_assert(sizeof(SplatRadixScanPC) == 4u, "Must match SplatRadixScanPC in splat_radix_scan.comp");
+static_assert(sizeof(SplatPreparePC) == 4u, "Must match SplatPreparePC in splat_prepare_indirect.comp");
 
 struct SplatSortPC
 {
@@ -340,6 +376,12 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
             MakeBinding(2u, Rendering::DescriptorType::UniformBuffer, Rendering::kShaderStageCompute,
                         "SplatProjectParams"),
             MakeBinding(3u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InShRest"),
+            MakeBinding(4u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InRegions"),
+            MakeBinding(5u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "WdfCascades"),
+            MakeBinding(6u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "WorldDF"),
+            MakeBinding(7u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "Counter"),
+            MakeBinding(8u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutSortKeys"),
+            MakeBinding(9u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutSortedIdx"),
         };
         Rendering::ComputePipelineDesc cpd{};
         cpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(compSpv);
@@ -452,6 +494,12 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
             "Splat.Sort",
             makeStorageDesc(sortBytes, sizeof(uint32_t),
                             static_cast<uint32_t>(Rendering::BufferUsage::TransferDst), "Splat.Sort"));
+        const auto dummyBuf = frame.CreateBuffer(
+            "Splat.Dummy", makeStorageDesc(64u, sizeof(uint32_t), 0u, "Splat.Dummy"));
+        const auto keysBuf = frame.CreateBuffer(
+            "Splat.Keys", makeStorageDesc(sortBytes, sizeof(uint32_t), 0u, "Splat.Keys"));
+        const auto outIdxBuf = frame.CreateBuffer(
+            "Splat.OutIdx", makeStorageDesc(sortBytes, sizeof(uint32_t), 0u, "Splat.OutIdx"));
 
         const RG::RGTexture rgDepth = frame.ImportExternalTexture(
             "Splat.SceneDepth", depthTex, Rendering::ResourceState::ShaderResource, Rendering::TextureFormat::R32_FLOAT);
@@ -489,11 +537,13 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
         const auto paramsUpload = frame.AllocUpload(sizeof(SplatProjectParamsUBO), 256u);
         ASSERT_TRUE(paramsUpload.Valid());
         auto* projPc = static_cast<SplatProjectParamsUBO*>(paramsUpload.Ptr);
+        *projPc = SplatProjectParamsUBO{};
         projPc->ViewMatrix = view;
         projPc->ProjMatrix = proj;
         projPc->ViewportSize = Mathematics::Vector2{static_cast<float>(kSize), static_cast<float>(kSize)};
         projPc->NearZ = 0.1f;
         projPc->SplatCount = kRawCount;
+        projPc->MaxProjectedCount = kRawCount;
         projPc->CameraPosWS = Mathematics::Vector4{0.0f, 0.0f, 0.0f, 0.0f};
         projPc->ShDegree = 0u;
 
@@ -508,9 +558,12 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
                 p.Read(rawBuf, RG::RGBufferRead::Storage);
                 p.Read(shRestBuf, RG::RGBufferRead::Storage);
                 p.Write(projBuf, RG::RGBufferWrite::Storage);
+                p.Write(dummyBuf, RG::RGBufferWrite::Storage);
+                p.Write(keysBuf, RG::RGBufferWrite::Storage);
+                p.Write(outIdxBuf, RG::RGBufferWrite::Storage);
             },
-            [rawBuf, shRestBuf, projBuf, rawBytes, shRestBytes, projBytes, projPipeId, projSetDesc,
-             paramsUpload](RG::RGContext& ctx)
+            [rawBuf, shRestBuf, projBuf, dummyBuf, keysBuf, outIdxBuf, rawBytes, shRestBytes, projBytes, sortBytes,
+             projPipeId, projSetDesc, paramsUpload](RG::RGContext& ctx)
             {
                 auto* dev = ctx.GetDevice();
                 const auto pipe = ctx.GetOrCreatePipelineVariant(projPipeId);
@@ -522,6 +575,12 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
                 dev->UpdateBufferBinding(ds, 2u, paramsUpload.Buffer, paramsUpload.Offset,
                                          sizeof(SplatProjectParamsUBO));
                 dev->UpdateStorageBufferBinding(ds, 3u, ctx.GetBuffer(shRestBuf), 0u, shRestBytes);
+                dev->UpdateStorageBufferBinding(ds, 4u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 5u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 6u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 7u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 8u, ctx.GetBuffer(keysBuf), 0u, sortBytes);
+                dev->UpdateStorageBufferBinding(ds, 9u, ctx.GetBuffer(outIdxBuf), 0u, sortBytes);
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
                 ctx.Cmd->Dispatch(1u, 1u, 1u);
@@ -1782,6 +1841,12 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingEvaluatesShBandsViewDependently)
         MakeBinding(2u, Rendering::DescriptorType::UniformBuffer, Rendering::kShaderStageCompute,
                     "SplatProjectParams"),
         MakeBinding(3u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InShRest"),
+        MakeBinding(4u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InRegions"),
+        MakeBinding(5u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "WdfCascades"),
+        MakeBinding(6u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "WorldDF"),
+        MakeBinding(7u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "Counter"),
+        MakeBinding(8u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutSortKeys"),
+        MakeBinding(9u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutSortedIdx"),
     };
     Rendering::ComputePipelineDesc cpd{};
     cpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(compSpv);
@@ -1832,6 +1897,15 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingEvaluatesShBandsViewDependently)
         projBd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
         const auto projBuf = frame.CreateBuffer("SplatSh.Proj", projBd);
 
+        Rendering::BufferDesc auxBd{};
+        auxBd.size = 64u;
+        auxBd.stride = sizeof(uint32_t);
+        auxBd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
+        auxBd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+        const auto dummyBuf = frame.CreateBuffer("SplatSh.Dummy", auxBd);
+        const auto keysBuf = frame.CreateBuffer("SplatSh.Keys", auxBd);
+        const auto idxBuf = frame.CreateBuffer("SplatSh.Idx", auxBd);
+
         const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
             Mathematics::Vector3{0.0f, 0.0f, camZ}, Mathematics::Vector3{0.0f, 0.0f, 4.0f},
             Mathematics::Vector3{0.0f, 1.0f, 0.0f});
@@ -1840,11 +1914,13 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingEvaluatesShBandsViewDependently)
 
         const auto paramsUpload = frame.AllocUpload(sizeof(SplatProjectParamsUBO), 256u);
         auto* ubo = static_cast<SplatProjectParamsUBO*>(paramsUpload.Ptr);
+        *ubo = SplatProjectParamsUBO{};
         ubo->ViewMatrix = view;
         ubo->ProjMatrix = proj;
         ubo->ViewportSize = Mathematics::Vector2{64.0f, 64.0f};
         ubo->NearZ = 0.1f;
         ubo->SplatCount = 1u;
+        ubo->MaxProjectedCount = 1u;
         ubo->CameraPosWS = Mathematics::Vector4{0.0f, 0.0f, camZ, 0.0f};
         ubo->ShDegree = 1u;
 
@@ -1874,8 +1950,11 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingEvaluatesShBandsViewDependently)
                 p.Read(rawBuf, RG::RGBufferRead::Storage);
                 p.Read(shBuf, RG::RGBufferRead::Storage);
                 p.Write(projBuf, RG::RGBufferWrite::Storage);
+                p.Write(dummyBuf, RG::RGBufferWrite::Storage);
+                p.Write(keysBuf, RG::RGBufferWrite::Storage);
+                p.Write(idxBuf, RG::RGBufferWrite::Storage);
             },
-            [rawBuf, shBuf, projBuf, projPipeId, dsDesc, paramsUpload](RG::RGContext& ctx)
+            [rawBuf, shBuf, projBuf, dummyBuf, keysBuf, idxBuf, projPipeId, dsDesc, paramsUpload](RG::RGContext& ctx)
             {
                 auto* dev = ctx.GetDevice();
                 const auto pipe = ctx.GetOrCreatePipelineVariant(projPipeId);
@@ -1885,6 +1964,12 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingEvaluatesShBandsViewDependently)
                 dev->UpdateBufferBinding(ds, 2u, paramsUpload.Buffer, paramsUpload.Offset,
                                          sizeof(SplatProjectParamsUBO));
                 dev->UpdateStorageBufferBinding(ds, 3u, ctx.GetBuffer(shBuf), 0u, 12u * sizeof(Mathematics::Vector4));
+                dev->UpdateStorageBufferBinding(ds, 4u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 5u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 6u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 7u, ctx.GetBuffer(dummyBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 8u, ctx.GetBuffer(keysBuf), 0u, 64u);
+                dev->UpdateStorageBufferBinding(ds, 9u, ctx.GetBuffer(idxBuf), 0u, 64u);
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
                 ctx.Cmd->Dispatch(1u, 1u, 1u);
@@ -1928,22 +2013,30 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingRadixSortOrders300SplatsBackToFront)
         GTEST_SKIP() << "Headless Vulkan device unavailable";
 
     const std::vector<uint8_t> histSpv = ReadSpirvFile("splat_radix_hist.comp.spv");
+    const std::vector<uint8_t> scanBlocksSpv = ReadSpirvFile("splat_radix_scan_blocks.comp.spv");
     const std::vector<uint8_t> scanSpv = ReadSpirvFile("splat_radix_scan.comp.spv");
+    const std::vector<uint8_t> scanApplySpv = ReadSpirvFile("splat_radix_scan_apply.comp.spv");
     const std::vector<uint8_t> scatterSpv = ReadSpirvFile("splat_radix_scatter.comp.spv");
     ASSERT_FALSE(histSpv.empty());
+    ASSERT_FALSE(scanBlocksSpv.empty());
     ASSERT_FALSE(scanSpv.empty());
+    ASSERT_FALSE(scanApplySpv.empty());
     ASSERT_FALSE(scatterSpv.empty());
 
-    constexpr uint32_t kCount = 300u;
-    constexpr uint32_t kGroups = (kCount + 127u) / 128u;
+    // Exercises multi-workgroup histogram + multi-block hierarchical prefix scan (16 * 18 = 288 > 256).
+    constexpr uint32_t kCount = 4400u;
+    constexpr uint32_t kGroups = (kCount + 255u) / 256u;
     constexpr uint32_t kHistEntries = 16u * kGroups;
+    constexpr uint32_t kScanGroups = (kHistEntries + 255u) / 256u;
+    static_assert(kScanGroups >= 2u, "Test must exercise multi-block hierarchical scan");
 
     Rendering::DescriptorSetLayoutDesc histLayout{};
     histLayout.debugName = "SplatRadixTest.Hist";
     histLayout.bindings = {
-        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "ProjectedSplats"),
+        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "SortKeys"),
         MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InIndices"),
         MakeBinding(2u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "Histograms"),
+        MakeBinding(3u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "IndirectArgs"),
     };
     Rendering::ComputePipelineDesc histCpd{};
     histCpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(histSpv);
@@ -1952,25 +2045,42 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingRadixSortOrders300SplatsBackToFront)
     histCpd.PushConstants.StageMask = Rendering::kShaderStageCompute;
     const Rendering::ComputePipelineId histPipe = device->InternComputePipeline(std::move(histCpd));
 
+    Rendering::DescriptorSetLayoutDesc scanBlocksLayout{};
+    scanBlocksLayout.debugName = "SplatRadixTest.ScanBlocks";
+    scanBlocksLayout.bindings = {
+        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "Histograms"),
+        MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "BlockSums"),
+        MakeBinding(2u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "IndirectArgs"),
+    };
+    Rendering::ComputePipelineDesc scanBlocksCpd{};
+    scanBlocksCpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(scanBlocksSpv);
+    scanBlocksCpd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(scanBlocksLayout));
+    const Rendering::ComputePipelineId scanBlocksPipe = device->InternComputePipeline(std::move(scanBlocksCpd));
+
     Rendering::DescriptorSetLayoutDesc scanLayout{};
     scanLayout.debugName = "SplatRadixTest.Scan";
     scanLayout.bindings = {
-        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "Histograms"),
+        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "BlockSums"),
+        MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "IndirectArgs"),
     };
     Rendering::ComputePipelineDesc scanCpd{};
     scanCpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(scanSpv);
     scanCpd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(scanLayout));
-    scanCpd.PushConstants.Size = sizeof(SplatRadixScanPC);
-    scanCpd.PushConstants.StageMask = Rendering::kShaderStageCompute;
     const Rendering::ComputePipelineId scanPipe = device->InternComputePipeline(std::move(scanCpd));
+
+    Rendering::ComputePipelineDesc scanApplyCpd{};
+    scanApplyCpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(scanApplySpv);
+    scanApplyCpd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(scanBlocksLayout));
+    const Rendering::ComputePipelineId scanApplyPipe = device->InternComputePipeline(std::move(scanApplyCpd));
 
     Rendering::DescriptorSetLayoutDesc scatterLayout{};
     scatterLayout.debugName = "SplatRadixTest.Scatter";
     scatterLayout.bindings = {
-        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "ProjectedSplats"),
+        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "SortKeys"),
         MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InIndices"),
         MakeBinding(2u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "GlobalOffsets"),
         MakeBinding(3u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutIndices"),
+        MakeBinding(4u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "IndirectArgs"),
     };
     Rendering::ComputePipelineDesc scatterCpd{};
     scatterCpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(scatterSpv);
@@ -1982,7 +2092,7 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingRadixSortOrders300SplatsBackToFront)
     const Rendering::BufferHandle readback =
         device->CreateReadbackBuffer(kCount * sizeof(uint32_t), "SplatRadixTest.Readback");
 
-    std::vector<float> expectedDepths(kCount, 0.0f);
+    std::vector<uint32_t> expectedKeys(kCount, 0u);
     {
         FramePools pools(device.get());
         RG::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
@@ -1990,23 +2100,30 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingRadixSortOrders300SplatsBackToFront)
         const RG::RGBuffer rgReadback =
             frame.ImportExternalBuffer("SplatRadixTest.Readback", readback, kCount * sizeof(uint32_t));
 
-        const size_t projBytes = kCount * sizeof(ProjectedSplatGPU);
         const size_t idxBytes = kCount * sizeof(uint32_t);
         const size_t histBytes = kHistEntries * sizeof(uint32_t);
+        const size_t blockSumsBytes = kScanGroups * sizeof(uint32_t);
+        const size_t argsBytes = sizeof(SplatIndirectArgsGPU);
 
-        const auto projUpload = frame.AllocUpload(projBytes, 16u);
+        const auto keysUpload = frame.AllocUpload(idxBytes, 16u);
         const auto idxUpload = frame.AllocUpload(idxBytes, 16u);
-        auto* projPtr = static_cast<ProjectedSplatGPU*>(projUpload.Ptr);
+        const auto argsUpload = frame.AllocUpload(argsBytes, 16u);
+        auto* keysPtr = static_cast<uint32_t*>(keysUpload.Ptr);
         auto* idxPtr = static_cast<uint32_t*>(idxUpload.Ptr);
         for (uint32_t i = 0u; i < kCount; ++i)
         {
-            const uint32_t perm = (i * 197u + 41u) % kCount;
-            const float rz = 0.02f + 0.96f * (static_cast<float>(perm) / static_cast<float>(kCount - 1u));
-            expectedDepths[i] = rz;
-            projPtr[i].RadiusPx = 4.0f;
-            projPtr[i].ReverseZDepth = rz;
+            const uint32_t key = ((i * 2654435761u) >> 16u) & 0xFFFFu;
+            expectedKeys[i] = key;
+            keysPtr[i] = key;
             idxPtr[i] = i;
         }
+        auto* argsPtr = static_cast<SplatIndirectArgsGPU*>(argsUpload.Ptr);
+        *argsPtr = SplatIndirectArgsGPU{};
+        argsPtr->InstanceCount = kCount;
+        argsPtr->SortGroupsX = kGroups;
+        argsPtr->VisibleCount = kCount;
+        argsPtr->ScanGroupsX = kScanGroups;
+        argsPtr->TotalHistEntries = kHistEntries;
 
         auto makeBuf = [&](size_t bytes, size_t stride, const char* name)
         {
@@ -2014,98 +2131,130 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingRadixSortOrders300SplatsBackToFront)
             bd.size = bytes;
             bd.stride = stride;
             bd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage |
+                                             Rendering::BufferUsage::Indirect |
                                              Rendering::BufferUsage::TransferDst |
                                              Rendering::BufferUsage::TransferSrc);
             bd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
             bd.debugName = name;
             return frame.CreateBuffer(name, bd);
         };
-        const auto projBuf = makeBuf(projBytes, sizeof(ProjectedSplatGPU), "SplatRadix.Proj");
+        const auto keysBuf = makeBuf(idxBytes, sizeof(uint32_t), "SplatRadix.Keys");
         const auto idxA = makeBuf(idxBytes, sizeof(uint32_t), "SplatRadix.IdxA");
         const auto idxB = makeBuf(idxBytes, sizeof(uint32_t), "SplatRadix.IdxB");
         const auto histBuf = makeBuf(histBytes, sizeof(uint32_t), "SplatRadix.Hist");
+        const auto blockSumsBuf = makeBuf(blockSumsBytes, sizeof(uint32_t), "SplatRadix.BlockSums");
+        const auto argsBuf = makeBuf(argsBytes, sizeof(uint32_t), "SplatRadix.Args");
 
         frame.AddPass(
             "SplatRadix.Upload", Rendering::PassPhase::kDefault,
             [&](RG::RGPassBuilder& p)
             {
-                p.Write(projBuf, RG::RGBufferWrite::CopyDst);
+                p.Write(keysBuf, RG::RGBufferWrite::CopyDst);
                 p.Write(idxA, RG::RGBufferWrite::CopyDst);
+                p.Write(argsBuf, RG::RGBufferWrite::CopyDst);
             },
-            [projUpload, idxUpload, projBuf, idxA, projBytes, idxBytes](RG::RGContext& ctx)
+            [keysUpload, idxUpload, argsUpload, keysBuf, idxA, argsBuf, idxBytes, argsBytes](RG::RGContext& ctx)
             {
-                ctx.Cmd->CopyBuffer(projUpload.Buffer, ctx.GetBuffer(projBuf), projBytes, projUpload.Offset, 0u);
+                ctx.Cmd->CopyBuffer(keysUpload.Buffer, ctx.GetBuffer(keysBuf), idxBytes, keysUpload.Offset, 0u);
                 ctx.Cmd->CopyBuffer(idxUpload.Buffer, ctx.GetBuffer(idxA), idxBytes, idxUpload.Offset, 0u);
+                ctx.Cmd->CopyBuffer(argsUpload.Buffer, ctx.GetBuffer(argsBuf), argsBytes, argsUpload.Offset, 0u);
             });
 
-        Rendering::DescriptorSetDesc histDsDesc{};
-        histDsDesc.layout = histLayout;
-        histDsDesc.transient = true;
-        Rendering::DescriptorSetDesc scanDsDesc{};
-        scanDsDesc.layout = scanLayout;
-        scanDsDesc.transient = true;
-        Rendering::DescriptorSetDesc scatterDsDesc{};
-        scatterDsDesc.layout = scatterLayout;
-        scatterDsDesc.transient = true;
+        Rendering::DescriptorSetDesc histDsDesc{.layout = histLayout, .transient = true};
+        Rendering::DescriptorSetDesc scanBlocksDsDesc{.layout = scanBlocksLayout, .transient = true};
+        Rendering::DescriptorSetDesc scanDsDesc{.layout = scanLayout, .transient = true};
+        Rendering::DescriptorSetDesc scatterDsDesc{.layout = scatterLayout, .transient = true};
 
         frame.AddComputePass(
             "SplatRadix.Sort", Rendering::PassPhase::kDefault,
             [&](RG::RGPassBuilder& p)
             {
                 p.UsePipeline(histPipe);
+                p.UsePipeline(scanBlocksPipe);
                 p.UsePipeline(scanPipe);
+                p.UsePipeline(scanApplyPipe);
                 p.UsePipeline(scatterPipe);
-                p.Read(projBuf, RG::RGBufferRead::Storage);
+                p.Read(keysBuf, RG::RGBufferRead::Storage);
+                p.Read(argsBuf, RG::RGBufferRead::Indirect);
+                p.Read(argsBuf, RG::RGBufferRead::Storage);
                 p.Write(idxA, RG::RGBufferWrite::Storage);
                 p.Write(idxB, RG::RGBufferWrite::Storage);
                 p.Write(histBuf, RG::RGBufferWrite::Storage);
+                p.Write(blockSumsBuf, RG::RGBufferWrite::Storage);
             },
             [=](RG::RGContext& ctx)
             {
                 auto* dev = ctx.GetDevice();
                 const auto pHist = ctx.GetOrCreatePipelineVariant(histPipe);
+                const auto pScanBlocks = ctx.GetOrCreatePipelineVariant(scanBlocksPipe);
                 const auto pScan = ctx.GetOrCreatePipelineVariant(scanPipe);
+                const auto pScanApply = ctx.GetOrCreatePipelineVariant(scanApplyPipe);
                 const auto pScatter = ctx.GetOrCreatePipelineVariant(scatterPipe);
-                const auto hwProj = ctx.GetBuffer(projBuf);
+                const auto hwKeys = ctx.GetBuffer(keysBuf);
                 const auto hwHist = ctx.GetBuffer(histBuf);
+                const auto hwBlockSums = ctx.GetBuffer(blockSumsBuf);
+                const auto hwArgs = ctx.GetBuffer(argsBuf);
                 Rendering::BufferHandle hwIn = ctx.GetBuffer(idxA);
                 Rendering::BufferHandle hwOut = ctx.GetBuffer(idxB);
 
                 for (uint32_t pass = 0u; pass < 4u; ++pass)
                 {
-                    const SplatRadixPC rpc{pass * 4u, kCount, kGroups, 0u};
+                    const SplatRadixPC rpc{pass * 4u};
                     auto dsHist = dev->CreateDescriptorSet(histDsDesc);
-                    dev->UpdateStorageBufferBinding(dsHist, 0u, hwProj, 0u, projBytes);
+                    dev->UpdateStorageBufferBinding(dsHist, 0u, hwKeys, 0u, idxBytes);
                     dev->UpdateStorageBufferBinding(dsHist, 1u, hwIn, 0u, idxBytes);
                     dev->UpdateStorageBufferBinding(dsHist, 2u, hwHist, 0u, histBytes);
+                    dev->UpdateStorageBufferBinding(dsHist, 3u, hwArgs, 0u, argsBytes);
                     ctx.Cmd->SetPipeline(pHist);
                     ctx.Cmd->SetPushConstants(rpc);
                     ctx.Cmd->BindDescriptorSet(0u, dsHist, pHist);
-                    ctx.Cmd->Dispatch(kGroups, 1u, 1u);
+                    ctx.Cmd->DispatchIndirect(hwArgs, 16u);
                     ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
                         hwHist, Rendering::ResourceState::UnorderedAccess,
                         Rendering::ResourceState::UnorderedAccess));
 
+                    auto dsScanBlocks = dev->CreateDescriptorSet(scanBlocksDsDesc);
+                    dev->UpdateStorageBufferBinding(dsScanBlocks, 0u, hwHist, 0u, histBytes);
+                    dev->UpdateStorageBufferBinding(dsScanBlocks, 1u, hwBlockSums, 0u, blockSumsBytes);
+                    dev->UpdateStorageBufferBinding(dsScanBlocks, 2u, hwArgs, 0u, argsBytes);
+                    ctx.Cmd->SetPipeline(pScanBlocks);
+                    ctx.Cmd->BindDescriptorSet(0u, dsScanBlocks, pScanBlocks);
+                    ctx.Cmd->DispatchIndirect(hwArgs, 32u);
+                    ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+                        hwBlockSums, Rendering::ResourceState::UnorderedAccess,
+                        Rendering::ResourceState::UnorderedAccess));
+
                     auto dsScan = dev->CreateDescriptorSet(scanDsDesc);
-                    dev->UpdateStorageBufferBinding(dsScan, 0u, hwHist, 0u, histBytes);
-                    const SplatRadixScanPC spc{kHistEntries};
+                    dev->UpdateStorageBufferBinding(dsScan, 0u, hwBlockSums, 0u, blockSumsBytes);
+                    dev->UpdateStorageBufferBinding(dsScan, 1u, hwArgs, 0u, argsBytes);
                     ctx.Cmd->SetPipeline(pScan);
-                    ctx.Cmd->SetPushConstants(spc);
                     ctx.Cmd->BindDescriptorSet(0u, dsScan, pScan);
                     ctx.Cmd->Dispatch(1u, 1u, 1u);
+                    ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+                        hwBlockSums, Rendering::ResourceState::UnorderedAccess,
+                        Rendering::ResourceState::UnorderedAccess));
+
+                    auto dsScanApply = dev->CreateDescriptorSet(scanBlocksDsDesc);
+                    dev->UpdateStorageBufferBinding(dsScanApply, 0u, hwHist, 0u, histBytes);
+                    dev->UpdateStorageBufferBinding(dsScanApply, 1u, hwBlockSums, 0u, blockSumsBytes);
+                    dev->UpdateStorageBufferBinding(dsScanApply, 2u, hwArgs, 0u, argsBytes);
+                    ctx.Cmd->SetPipeline(pScanApply);
+                    ctx.Cmd->BindDescriptorSet(0u, dsScanApply, pScanApply);
+                    ctx.Cmd->DispatchIndirect(hwArgs, 32u);
                     ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
                         hwHist, Rendering::ResourceState::UnorderedAccess,
                         Rendering::ResourceState::UnorderedAccess));
 
                     auto dsScatter = dev->CreateDescriptorSet(scatterDsDesc);
-                    dev->UpdateStorageBufferBinding(dsScatter, 0u, hwProj, 0u, projBytes);
+                    dev->UpdateStorageBufferBinding(dsScatter, 0u, hwKeys, 0u, idxBytes);
                     dev->UpdateStorageBufferBinding(dsScatter, 1u, hwIn, 0u, idxBytes);
                     dev->UpdateStorageBufferBinding(dsScatter, 2u, hwHist, 0u, histBytes);
                     dev->UpdateStorageBufferBinding(dsScatter, 3u, hwOut, 0u, idxBytes);
+                    dev->UpdateStorageBufferBinding(dsScatter, 4u, hwArgs, 0u, argsBytes);
                     ctx.Cmd->SetPipeline(pScatter);
                     ctx.Cmd->SetPushConstants(rpc);
                     ctx.Cmd->BindDescriptorSet(0u, dsScatter, pScatter);
-                    ctx.Cmd->Dispatch(kGroups, 1u, 1u);
+                    ctx.Cmd->DispatchIndirect(hwArgs, 16u);
                     ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
                         hwOut, Rendering::ResourceState::UnorderedAccess,
                         Rendering::ResourceState::UnorderedAccess));
@@ -2129,19 +2278,227 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingRadixSortOrders300SplatsBackToFront)
 
         const auto* sorted = static_cast<const uint32_t*>(device->MapBuffer(readback));
         ASSERT_NE(sorted, nullptr);
-        float prevDepth = -1.0f;
+        uint32_t prevKey = 0u;
         for (uint32_t i = 0u; i < kCount; ++i)
         {
             ASSERT_LT(sorted[i], kCount);
-            const float d = expectedDepths[sorted[i]];
-            EXPECT_GE(d, prevDepth - 1.0e-4f);
-            prevDepth = d;
+            const uint32_t k = expectedKeys[sorted[i]];
+            EXPECT_GE(k, prevKey);
+            prevKey = k;
         }
         device->UnmapBuffer(readback);
     }
 
     EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u);
     device->DestroyBuffer(readback);
+    device->Shutdown();
+}
+
+TEST(ThreeppGpuPixelTests, GaussianSplattingStormMeadowGeneratorAndWindModifierAnimateSplats)
+{
+    auto device = CreateHeadlessVulkanDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless Vulkan device unavailable";
+
+    const std::vector<uint8_t> genSpv = ReadSpirvFile("splat_gen_storm_meadow.comp.spv");
+    const std::vector<uint8_t> modSpv = ReadSpirvFile("splat_mod_storm_meadow.comp.spv");
+    ASSERT_FALSE(genSpv.empty()) << "Missing splat_gen_storm_meadow.comp.spv";
+    ASSERT_FALSE(modSpv.empty()) << "Missing splat_mod_storm_meadow.comp.spv";
+
+    constexpr uint32_t kCount = 4096u;
+    const size_t splatBytes = kCount * sizeof(GaussianRawGPU);
+    const size_t attrBytes = kCount * sizeof(Mathematics::Vector4);
+
+    Rendering::DescriptorSetLayoutDesc genLayout{};
+    genLayout.debugName = "StormMeadowTest.Gen";
+    genLayout.bindings = {
+        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutSplats"),
+        MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutAttrs"),
+        MakeBinding(2u, Rendering::DescriptorType::UniformBuffer, Rendering::kShaderStageCompute, "Params"),
+    };
+    Rendering::ComputePipelineDesc genCpd{};
+    genCpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(genSpv);
+    genCpd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(genLayout));
+    const Rendering::ComputePipelineId genPipe = device->InternComputePipeline(std::move(genCpd));
+
+    Rendering::DescriptorSetLayoutDesc modLayout{};
+    modLayout.debugName = "StormMeadowTest.Mod";
+    modLayout.bindings = {
+        MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InSplats"),
+        MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "OutSplats"),
+        MakeBinding(2u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "InAttrs"),
+        MakeBinding(3u, Rendering::DescriptorType::UniformBuffer, Rendering::kShaderStageCompute, "Params"),
+    };
+    Rendering::ComputePipelineDesc modCpd{};
+    modCpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(modSpv);
+    modCpd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(modLayout));
+    const Rendering::ComputePipelineId modPipe = device->InternComputePipeline(std::move(modCpd));
+
+    const Rendering::BufferHandle readBase = device->CreateReadbackBuffer(splatBytes, "StormMeadowTest.ReadBase");
+    const Rendering::BufferHandle readMod0 = device->CreateReadbackBuffer(splatBytes, "StormMeadowTest.ReadMod0");
+    const Rendering::BufferHandle readMod1 = device->CreateReadbackBuffer(splatBytes, "StormMeadowTest.ReadMod1");
+    const Rendering::BufferHandle readAttr = device->CreateReadbackBuffer(attrBytes, "StormMeadowTest.ReadAttr");
+
+    {
+        FramePools pools(device.get());
+        RG::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+
+        auto makeBuf = [&](size_t bytes, size_t stride, const char* name)
+        {
+            Rendering::BufferDesc bd{};
+            bd.size = bytes;
+            bd.stride = stride;
+            bd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage | Rendering::BufferUsage::TransferSrc);
+            bd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+            bd.debugName = name;
+            return frame.CreateBuffer(name, bd);
+        };
+        const auto baseBuf = makeBuf(splatBytes, sizeof(GaussianRawGPU), "StormMeadow.Base");
+        const auto attrBuf = makeBuf(attrBytes, sizeof(Mathematics::Vector4), "StormMeadow.Attr");
+        const auto modBuf0 = makeBuf(splatBytes, sizeof(GaussianRawGPU), "StormMeadow.Mod0");
+        const auto modBuf1 = makeBuf(splatBytes, sizeof(GaussianRawGPU), "StormMeadow.Mod1");
+
+        const auto rgReadBase = frame.ImportExternalBuffer("ReadBase", readBase, splatBytes);
+        const auto rgReadMod0 = frame.ImportExternalBuffer("ReadMod0", readMod0, splatBytes);
+        const auto rgReadMod1 = frame.ImportExternalBuffer("ReadMod1", readMod1, splatBytes);
+        const auto rgReadAttr = frame.ImportExternalBuffer("ReadAttr", readAttr, attrBytes);
+
+        const auto ubo0 = frame.AllocUpload(sizeof(SplatModifierParamsUBO), 256u);
+        const auto ubo1 = frame.AllocUpload(sizeof(SplatModifierParamsUBO), 256u);
+        auto* p0 = static_cast<SplatModifierParamsUBO*>(ubo0.Ptr);
+        *p0 = SplatModifierParamsUBO{};
+        p0->TimeSeconds = 0.0f;
+        p0->SplatCount = kCount;
+        p0->WindVelocityAndStrength = Mathematics::Vector4{0.82f, 0.0f, 0.57f, 1.5f};
+
+        auto* p1 = static_cast<SplatModifierParamsUBO*>(ubo1.Ptr);
+        *p1 = *p0;
+        p1->TimeSeconds = 2.5f;
+
+        Rendering::DescriptorSetDesc genDsDesc{.layout = genLayout, .transient = true};
+        Rendering::DescriptorSetDesc modDsDesc{.layout = modLayout, .transient = true};
+
+        frame.AddComputePass(
+            "StormMeadow.Gen", Rendering::PassPhase::kDefault,
+            [&](RG::RGPassBuilder& p)
+            {
+                p.UsePipeline(genPipe);
+                p.Write(baseBuf, RG::RGBufferWrite::Storage);
+                p.Write(attrBuf, RG::RGBufferWrite::Storage);
+            },
+            [baseBuf, attrBuf, splatBytes, attrBytes, genPipe, genDsDesc, ubo0](RG::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                const auto pipe = ctx.GetOrCreatePipelineVariant(genPipe);
+                auto ds = dev->CreateDescriptorSet(genDsDesc);
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(baseBuf), 0u, splatBytes);
+                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(attrBuf), 0u, attrBytes);
+                dev->UpdateBufferBinding(ds, 2u, ubo0.Buffer, ubo0.Offset, sizeof(SplatModifierParamsUBO));
+                ctx.Cmd->SetPipeline(pipe);
+                ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+                ctx.Cmd->Dispatch((kCount + 255u) / 256u, 1u, 1u);
+            });
+
+        auto addModPass = [&](const char* name, RG::RGBuffer outBuf, const RG::RGUploadRing::Alloc& ubo)
+        {
+            frame.AddComputePass(
+                name, Rendering::PassPhase::kDefault,
+                [&](RG::RGPassBuilder& p)
+                {
+                    p.UsePipeline(modPipe);
+                    p.Read(baseBuf, RG::RGBufferRead::Storage);
+                    p.Read(attrBuf, RG::RGBufferRead::Storage);
+                    p.Write(outBuf, RG::RGBufferWrite::Storage);
+                },
+                [baseBuf, attrBuf, outBuf, splatBytes, attrBytes, modPipe, modDsDesc, ubo](RG::RGContext& ctx)
+                {
+                    auto* dev = ctx.GetDevice();
+                    const auto pipe = ctx.GetOrCreatePipelineVariant(modPipe);
+                    auto ds = dev->CreateDescriptorSet(modDsDesc);
+                    dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(baseBuf), 0u, splatBytes);
+                    dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(outBuf), 0u, splatBytes);
+                    dev->UpdateStorageBufferBinding(ds, 2u, ctx.GetBuffer(attrBuf), 0u, attrBytes);
+                    dev->UpdateBufferBinding(ds, 3u, ubo.Buffer, ubo.Offset, sizeof(SplatModifierParamsUBO));
+                    ctx.Cmd->SetPipeline(pipe);
+                    ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+                    ctx.Cmd->Dispatch((kCount + 255u) / 256u, 1u, 1u);
+                });
+        };
+        addModPass("StormMeadow.ModT0", modBuf0, ubo0);
+        addModPass("StormMeadow.ModT1", modBuf1, ubo1);
+
+        frame.AddPass(
+            "StormMeadow.Readback", Rendering::PassPhase::kFinalize,
+            [&](RG::RGPassBuilder& p)
+            {
+                p.Read(baseBuf, RG::RGBufferRead::CopySrc);
+                p.Read(modBuf0, RG::RGBufferRead::CopySrc);
+                p.Read(modBuf1, RG::RGBufferRead::CopySrc);
+                p.Read(attrBuf, RG::RGBufferRead::CopySrc);
+                p.Write(rgReadBase, RG::RGBufferWrite::CopyDst);
+                p.Write(rgReadMod0, RG::RGBufferWrite::CopyDst);
+                p.Write(rgReadMod1, RG::RGBufferWrite::CopyDst);
+                p.Write(rgReadAttr, RG::RGBufferWrite::CopyDst);
+                p.PreventCulling();
+            },
+            [=](RG::RGContext& ctx)
+            {
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(baseBuf), ctx.GetBuffer(rgReadBase), splatBytes, 0u, 0u);
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(modBuf0), ctx.GetBuffer(rgReadMod0), splatBytes, 0u, 0u);
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(modBuf1), ctx.GetBuffer(rgReadMod1), splatBytes, 0u, 0u);
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(attrBuf), ctx.GetBuffer(rgReadAttr), attrBytes, 0u, 0u);
+            });
+
+        frame.Execute();
+        device->WaitForIdle();
+
+        const auto* base = static_cast<const GaussianRawGPU*>(device->MapBuffer(readBase));
+        const auto* mod0 = static_cast<const GaussianRawGPU*>(device->MapBuffer(readMod0));
+        const auto* mod1 = static_cast<const GaussianRawGPU*>(device->MapBuffer(readMod1));
+        const auto* attrs = static_cast<const Mathematics::Vector4*>(device->MapBuffer(readAttr));
+        ASSERT_NE(base, nullptr);
+        ASSERT_NE(mod0, nullptr);
+        ASSERT_NE(mod1, nullptr);
+        ASSERT_NE(attrs, nullptr);
+
+        uint32_t layerCounts[4] = {0u, 0u, 0u, 0u};
+        uint32_t movedGrass = 0u;
+        uint32_t advectedDust = 0u;
+        for (uint32_t i = 0u; i < kCount; ++i)
+        {
+            const int layer = static_cast<int>(attrs[i].x + 0.5f);
+            ASSERT_GE(layer, 0);
+            ASSERT_LE(layer, 3);
+            ++layerCounts[layer];
+
+            const float delta =
+                (Mathematics::Vector3{mod1[i].PosOpacity.x, mod1[i].PosOpacity.y, mod1[i].PosOpacity.z} -
+                 Mathematics::Vector3{mod0[i].PosOpacity.x, mod0[i].PosOpacity.y, mod0[i].PosOpacity.z})
+                    .Length();
+            if (layer == 1 && delta > 0.01f)
+                ++movedGrass;
+            if (layer == 2 && delta > 0.5f)
+                ++advectedDust;
+        }
+        EXPECT_GT(layerCounts[0], 400u);
+        EXPECT_GT(layerCounts[1], 2500u);
+        EXPECT_GT(layerCounts[2], 80u);
+        EXPECT_GT(layerCounts[3], 30u);
+        EXPECT_GT(movedGrass, 1000u);
+        EXPECT_GT(advectedDust, 50u);
+
+        device->UnmapBuffer(readBase);
+        device->UnmapBuffer(readMod0);
+        device->UnmapBuffer(readMod1);
+        device->UnmapBuffer(readAttr);
+    }
+
+    EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u);
+    device->DestroyBuffer(readBase);
+    device->DestroyBuffer(readMod0);
+    device->DestroyBuffer(readMod1);
+    device->DestroyBuffer(readAttr);
     device->Shutdown();
 }
 

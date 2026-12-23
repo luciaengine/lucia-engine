@@ -1,4 +1,5 @@
 #include "DebugServer/SplatDemo/SplatDemoHandlers.h"
+#include "DebugServer/SplatDemo/StormMeadowSceneBuilder.h"
 
 #include "Assets/AssetManager.h"
 #include "Components/Hierarchy.h"
@@ -178,6 +179,74 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
             try
             {
                 const std::string op = ctx.params.value("op", "load_demo");
+                if (op == "load_storm_meadow")
+                {
+                    Editor::StormMeadowConfig cfg{};
+                    cfg.SplatCount = ctx.params.value("splatCount", 3000000u);
+                    cfg.Seed = ctx.params.value("seed", 1337u);
+                    cfg.WindStrength = ctx.params.value("windStrength", 1.0f);
+                    cfg.AnimationSpeed = ctx.params.value("animationSpeed", 1.0f);
+                    cfg.AtmosphericFogStrength = ctx.params.value("fogStrength", 1.0f);
+                    cfg.SunRimStrength = ctx.params.value("sunRimStrength", 1.0f);
+                    cfg.DuneHeightScale = ctx.params.value("duneHeightScale", 1.0f);
+                    cfg.DustIntensity = ctx.params.value("dustIntensity", 1.0f);
+
+                    const Editor::StormMeadowSpawnResult spawned = Editor::SpawnStormMeadowScene(*world, cfg);
+                    scene->MarkSceneDirty();
+                    return {
+                        {"entity", std::string(Editor::kStormMeadowSplatsName)},
+                        {"splatCount", spawned.SplatCount},
+                        {"windStrength", cfg.WindStrength},
+                        {"generatorShader", std::string(Editor::kStormMeadowGeneratorShader)},
+                        {"modifierShader", std::string(Editor::kStormMeadowModifierShader)},
+                        {"recommendedCamera",
+                         {{"position", {0.0, 21.5, -42.0}},
+                          {"yawDeg", 90.0},
+                          {"pitchDeg", -13.0}}},
+                    };
+                }
+
+                if (op == "set_storm_meadow_params")
+                {
+                    const ECS::EntityHandle splatsEntity = Editor::FindStormMeadowSplatsEntity(*world);
+                    if (!splatsEntity.IsValid())
+                        return RefuseRequest("No StormMeadow_Splats entity; call op=load_storm_meadow first");
+                    const auto* cur = world->GetComponent<Components::GaussianSplatRenderer>(splatsEntity);
+                    if (!cur)
+                        return RefuseRequest("StormMeadow_Splats missing GaussianSplatRenderer");
+
+                    Editor::StormMeadowConfig cfg{};
+                    cfg.SplatCount = ctx.params.value("splatCount", cur->ProceduralSplatCount);
+                    cfg.Seed = ctx.params.value("seed", cur->ProceduralSeed);
+                    cfg.WindStrength = ctx.params.value("windStrength", cur->WindStrength);
+                    cfg.AnimationSpeed = ctx.params.value("animationSpeed", cur->AnimationSpeed);
+                    cfg.AtmosphericFogStrength = ctx.params.value("fogStrength", cur->AtmosphericFogStrength);
+                    cfg.SunRimStrength = ctx.params.value("sunRimStrength", cur->SunRimStrength);
+                    cfg.DuneHeightScale = ctx.params.value("duneHeightScale", cur->ModifierParam0);
+                    cfg.DustIntensity = ctx.params.value("dustIntensity", cur->ModifierParam1);
+
+                    Editor::UpdateStormMeadowParams(*world, cfg);
+                    scene->MarkSceneDirty();
+                    return {
+                        {"updated", true},
+                        {"splatCount", cfg.SplatCount},
+                        {"windStrength", cfg.WindStrength},
+                        {"animationSpeed", cfg.AnimationSpeed},
+                        {"fogStrength", cfg.AtmosphericFogStrength},
+                        {"sunRimStrength", cfg.SunRimStrength},
+                        {"duneHeightScale", cfg.DuneHeightScale},
+                        {"dustIntensity", cfg.DustIntensity},
+                    };
+                }
+
+                if (op == "clear_storm_meadow")
+                {
+                    const bool cleared = Editor::ClearStormMeadowScene(*world);
+                    if (cleared)
+                        scene->MarkSceneDirty();
+                    return {{"cleared", cleared}};
+                }
+
                 if (op == "clear")
                 {
                     const ECS::EntityHandle existing = FindDemoEntity(*world);
