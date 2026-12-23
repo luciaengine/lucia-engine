@@ -118,6 +118,7 @@ private:
     void SetParameter(const char* key, const std::string& value);
     Graph::Node* SelectedNode();
     void ChooseReference();
+    void ChooseImageLora();
     void OpenPreview();
     std::filesystem::path SelectedOutput();
     std::filesystem::path TaskOutput(const Graph::Node& node) const;

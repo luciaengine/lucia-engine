@@ -60,6 +60,8 @@ constexpr auto kWorkflowFile = "LucAiCanvas.graph";
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
 constexpr auto kAssetSource = "editor";
 const std::vector<std::string> kRatios{kDefaultRatio, "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"};
+const std::vector<std::string> kImageBackends{kCloudImageBackend, kLocalImageBackend};
+const std::vector<std::string> kImageLoraScaleOptions(kImageLoraScales.begin(), kImageLoraScales.end());
 
 const std::vector<std::string> kVideoRatioOptions(kVideoRatios.begin(), kVideoRatios.end());
 const std::vector<std::string> kVideoResolutionOptions(kVideoResolutions.begin(), kVideoResolutions.end());
@@ -763,6 +765,10 @@ void LucAiCanvasPanel::BindLayout()
             dropdown->SetOnValueChanged([this, key](const std::string& value) { SetParameter(key, value); });
         }
     };
+    bindOptions("LucAiImageBackend"_sid, kImageBackend, kImageBackends);
+    bindOptions("LucAiImageLoraScale"_sid, kImageLoraScale, kImageLoraScaleOptions);
+    bind("LucAiChooseImageLora"_sid, [this] { ChooseImageLora(); });
+    bind("LucAiClearImageLora"_sid, [this] { SetParameter(kImageLoraPath, {}); });
     bindOptions("LucAiVideoBackend"_sid, kVideoBackend, kVideoBackends);
     bindOptions("LucAiLocalVideoResolution"_sid, kVideoResolution, kLocalVideoResolutionOptions);
     bindOptions("LucAiVideoRatio"_sid, kRatio, kVideoRatioOptions);
@@ -778,6 +784,7 @@ void LucAiCanvasPanel::BindLayout()
     std::vector<std::string> steps;
     for (int step = 1; step <= kMaxLocalSteps; ++step)
         steps.push_back(std::to_string(step));
+    bindOptions("LucAiImageSteps"_sid, kImageSteps, steps);
     bindOptions("LucAiSteps"_sid, kVideoSteps, steps);
     if (auto* left = FindById<Dropdown>("LucAiTakeLeft"_sid).Get())
         left->SetOnValueChanged([this](const std::string&) { RefreshTakePreview(true); });
@@ -2124,6 +2131,35 @@ void LucAiCanvasPanel::RefreshSelection()
             const auto option = std::ranges::find(kRatios, value);
             ratio->SetSelectedIndexWithoutNotify(option == kRatios.end() ? 0 : static_cast<int>(option - kRatios.begin()));
         }
+        if (auto* backend = FindById<Dropdown>("LucAiImageBackend"_sid).Get())
+        {
+            const auto option = std::ranges::find(kImageBackends, Parameter(*node, kImageBackend));
+            backend->SetSelectedIndexWithoutNotify(option == kImageBackends.end() ? 0 : static_cast<int>(option - kImageBackends.begin()));
+        }
+        const bool localImage = Parameter(*node, kImageBackend) == kLocalImageBackend;
+        Show(FindById("LucAiLocalImageOptions"_sid), localImage);
+        if (localImage)
+        {
+            const auto size = PlanLocalImageSize(Parameter(*node, kRatio));
+            if (auto* dims = FindById<Label>("LucAiImageDimensions"_sid).Get())
+                dims->SetText(std::to_string(size.Width) + " × " + std::to_string(size.Height));
+            if (auto* steps = FindById<Dropdown>("LucAiImageSteps"_sid).Get())
+                steps->SetSelectedIndexWithoutNotify(ImageSteps(*node) - 1);
+            const auto loraPath = Parameter(*node, kImageLoraPath);
+            Show(FindById("LucAiClearImageLora"_sid), !loraPath.empty());
+            Show(FindById("LucAiImageLoraScaleGroup"_sid), !loraPath.empty());
+            SetLabel(FindById<Label>("LucAiImageLoraName"_sid).Get(),
+                     loraPath.empty() ? "None" : PathToUtf8(PathFromUtf8(loraPath).filename()));
+            if (auto* scale = FindById<Dropdown>("LucAiImageLoraScale"_sid).Get())
+            {
+                const auto stored = Parameter(*node, kImageLoraScale);
+                const auto target = stored.empty() ? std::string("1.0") : stored;
+                const auto option = std::ranges::find(kImageLoraScaleOptions, target);
+                const auto fallback = std::ranges::find(kImageLoraScaleOptions, std::string("1.0"));
+                const auto selected = option != kImageLoraScaleOptions.end() ? option : fallback;
+                scale->SetSelectedIndexWithoutNotify(selected == kImageLoraScaleOptions.end() ? 0 : static_cast<int>(selected - kImageLoraScaleOptions.begin()));
+            }
+        }
     }
     if (model)
     {
@@ -2261,6 +2297,8 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
                     }
                 }
             }
+            else if (key == kImageLoraPath && value.empty())
+                node->Parameters.erase(kImageLoraPath);
             else
                 node->Parameters[key] = value;
             if (key == kFile)
@@ -2286,6 +2324,14 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
                 title = "Change video resolution";
             else if (key == kVideoBackend)
                 title = "Change video backend";
+            else if (key == kImageBackend)
+                title = "Change image backend";
+            else if (key == kImageSteps)
+                title = "Change image sampling steps";
+            else if (key == kImageLoraPath)
+                title = value.empty() ? "Clear image LoRA" : "Choose image LoRA";
+            else if (key == kImageLoraScale)
+                title = "Change LoRA strength";
             else if (key == kVideoSteps)
                 title = "Change sampling steps";
             else if (key == kVideoDuration)
@@ -2320,6 +2366,28 @@ void LucAiCanvasPanel::ChooseReference()
     if (m_Collaboration)
         m_Collaboration->ShareReference(relative);
     SetParameter(kFile, PathToUtf8(relative));
+}
+
+void LucAiCanvasPanel::ChooseImageLora()
+{
+    auto* node = SelectedNode();
+    if (!node || node->TypeId != kGenerate || m_Cancel)
+        return;
+    std::filesystem::path startFolder = m_ProjectRoot / "Assets";
+    std::error_code error;
+    const auto current = PathFromUtf8(Parameter(*node, kImageLoraPath));
+    if (!current.empty() && current.is_absolute() && std::filesystem::is_directory(current.parent_path(), error) && !error)
+        startFolder = current.parent_path();
+    else if (const char* home = std::getenv("HOME"); home && *home)
+    {
+        const auto models = PathFromUtf8(home) / "Models";
+        if (std::filesystem::is_directory(models, error) && !error)
+            startFolder = models;
+    }
+    const auto file = Platform::SelectFile(startFolder, "LoRA Adapters", "*.safetensors");
+    if (file.empty())
+        return;
+    SetParameter(kImageLoraPath, PathToUtf8(file));
 }
 
 std::filesystem::path LucAiCanvasPanel::SelectedOutput()
@@ -2384,6 +2452,7 @@ void LucAiCanvasPanel::RefreshRunControls()
         "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid, "LucAiAddModel"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
         "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid,
+        "LucAiImageBackend"_sid, "LucAiImageSteps"_sid, "LucAiChooseImageLora"_sid, "LucAiClearImageLora"_sid, "LucAiImageLoraScale"_sid,
         "LucAiModelTopology"_sid, "LucAiModelRigging"_sid, "LucAiModelAnimation"_sid, "LucAiModelFormat"_sid,
         "LucAiUpscaler"_sid, "LucAiUpscale"_sid
     };
@@ -2440,6 +2509,15 @@ void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake, const std::
         if (task.Model)
         {
             if (const auto error = ModelBackendConfigurationError(); !error.empty())
+            {
+                SetStatus(error);
+                return;
+            }
+            continue;
+        }
+        if (task.LocalImage)
+        {
+            if (const auto error = LocalImageConfigurationError(); !error.empty())
             {
                 SetStatus(error);
                 return;
@@ -2562,6 +2640,8 @@ void LucAiCanvasPanel::StartNextTask()
                 return GenerateCanvasModel(task, root, *cancel);
             if (task.LocalVideo)
                 return GenerateLocalCanvasVideo(task, root, *cancel);
+            if (task.LocalImage)
+                return GenerateLocalCanvasImage(task, root, *cancel);
             return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, *cancel);
         });
         if (!m_Job.IsValid())

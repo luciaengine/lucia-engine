@@ -52,6 +52,13 @@ std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRo
 /// Project-relative cache path for a video received from collaboration.
 std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative);
 
+/// Empty when the local Qwen Image backend is available on this platform and MLX_SERVE_URL is valid.
+std::string LocalImageConfigurationError();
+std::string FindLocalImageModel(std::string_view modelsJson, std::string_view configuredModel = {});
+GenerationResult SaveLocalImageResponse(std::string_view responseBody, const std::filesystem::path& projectRoot);
+GenerationResult GenerateLocalCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
+                                          const std::atomic<bool>& cancel);
+
 /// Execute on a blocking job channel. The result file is relative to the project.
 GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                const std::atomic<bool>& cancel);

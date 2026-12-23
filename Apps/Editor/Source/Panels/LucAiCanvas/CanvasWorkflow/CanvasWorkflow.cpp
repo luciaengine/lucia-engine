@@ -154,6 +154,32 @@ int LocalDurationLimit(const GenerationTask& task, int sourceWidth, int sourceHe
     return frames / 24;
 }
 
+LocalImageSize PlanLocalImageSize(std::string_view aspectRatio)
+{
+    constexpr std::array<std::pair<std::string_view, LocalImageSize>, 7> kLocalImageSizes{{
+        {"1:1", {1024, 1024}}, {"3:2", {1152, 768}}, {"2:3", {768, 1152}},
+        {"4:3", {1152, 864}}, {"3:4", {864, 1152}}, {"16:9", {1344, 768}},
+        {"9:16", {768, 1344}},
+    }};
+    const auto it = std::ranges::find(kLocalImageSizes, aspectRatio, &std::pair<std::string_view, LocalImageSize>::first);
+    return it == kLocalImageSizes.end() ? LocalImageSize{1024, 1024} : it->second;
+}
+
+int ImageSteps(const Graph::Node& node)
+{
+    const auto steps = ParseInt(Parameter(node, kImageSteps));
+    return steps && *steps >= 1 && *steps <= kMaxLocalSteps ? static_cast<int>(*steps) : kDefaultLocalImageSteps;
+}
+
+float ImageLoraScale(const Graph::Node& node)
+{
+    float scale = 1.0f;
+    if (!ParseStrictDecimalFloat(Parameter(node, kImageLoraScale), scale) ||
+        !std::isfinite(scale) || scale < 0.0f || scale > 2.0f)
+        return 1.0f;
+    return scale;
+}
+
 int VideoSteps(const Graph::Node& node)
 {
     const auto steps = ParseInt(Parameter(node, kVideoSteps));
@@ -465,8 +491,19 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
             }
             task.Duration = VideoDuration(node);
         }
-        else if (!task.Model && task.AspectRatio.empty())
-            task.AspectRatio = kDefaultRatio;
+        else if (!task.Model)
+        {
+            if (task.AspectRatio.empty())
+                task.AspectRatio = kDefaultRatio;
+            task.LocalImage = Parameter(node, kImageBackend) == kLocalImageBackend;
+            if (task.LocalImage)
+            {
+                task.Steps = ImageSteps(node);
+                const auto loraPath = Parameter(node, kImageLoraPath);
+                task.LoraPath = std::string(TrimWhitespaceView(loraPath));
+                task.LoraScale = ImageLoraScale(node);
+            }
+        }
         if (sources.Image && sources.Image->TypeId == kGenerate)
         {
             if (selectedOutput.empty())

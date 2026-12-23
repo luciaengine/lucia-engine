@@ -41,6 +41,15 @@ inline constexpr char kAutoUpscale[] = "autoUpscale";
 inline constexpr char kTakes[] = "takes";
 inline constexpr char kDefaultRatio[] = "1:1";
 
+inline constexpr char kImageBackend[] = "imageBackend";
+inline constexpr char kCloudImageBackend[] = "Gemini Cloud";
+inline constexpr char kLocalImageBackend[] = "Qwen Image Local";
+inline constexpr char kImageSteps[] = "imageSteps";
+inline constexpr int kDefaultLocalImageSteps = 20;
+inline constexpr char kImageLoraPath[] = "loraPath";
+inline constexpr char kImageLoraScale[] = "loraScale";
+inline constexpr std::array<std::string_view, 8> kImageLoraScales{"0.2", "0.4", "0.6", "0.8", "1.0", "1.2", "1.4", "1.6"};
+
 inline constexpr char kVideoBackend[] = "videoBackend";
 inline constexpr char kCloudVideoBackend[] = "MiniMax H3 Cloud";
 inline constexpr char kLocalVideoBackend[] = "MiniMax H3 Local";
@@ -86,7 +95,10 @@ struct GenerationTask
     std::string AspectRatio;
     bool Video = false;
     bool LocalVideo = false;
+    bool LocalImage = false;
     bool Model = false;
+    std::string LoraPath;
+    float LoraScale = 1.0f;
     std::string TaskName;
     std::string ModelTopology;
     std::string ModelRigging;
@@ -106,6 +118,12 @@ struct CanvasRun
     std::string Error;
 };
 
+struct LocalImageSize
+{
+    int Width;
+    int Height;
+};
+
 struct LocalVideoFraming
 {
     int CanvasWidth;
@@ -123,6 +141,9 @@ inline constexpr char kBoardLayout[] = "boardLayout";
 using NodeMeasure = std::function<Mathematics::Vector2(const Graph::Node&)>;
 void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure);
 
+LocalImageSize PlanLocalImageSize(std::string_view aspectRatio);
+int ImageSteps(const Graph::Node& node);
+float ImageLoraScale(const Graph::Node& node);
 int VideoSteps(const Graph::Node& node);
 int LocalDurationLimit(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
 

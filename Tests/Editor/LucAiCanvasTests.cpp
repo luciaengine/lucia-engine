@@ -1030,6 +1030,118 @@ TEST(LucAiCanvasTests, FrameHeaderDragStopsWhenMouseCaptureIsLost)
     EXPECT_FLOAT_EQ(modelNode->PositionY, movedY);
 }
 
+TEST(LucAiCanvasTests, LocalQwenImagePlansWithoutACloudBackendAndCarriesStepsAndLora)
+{
+    auto graph = Workflow();
+    auto* defaultNode = graph.FindNode("base");
+    ASSERT_NE(defaultNode, nullptr);
+    const auto cloudRun = PlanRun(graph, "base");
+    ASSERT_TRUE(cloudRun.Error.empty()) << cloudRun.Error;
+    ASSERT_EQ(cloudRun.Tasks.size(), 1u);
+    EXPECT_FALSE(cloudRun.Tasks[0].LocalImage);
+
+    defaultNode->Parameters[kResult] = "Assets/Generated/Base.png";
+    auto* localNode = graph.FindNode("variant-a");
+    ASSERT_NE(localNode, nullptr);
+    localNode->Parameters[kImageBackend] = kLocalImageBackend;
+    localNode->Parameters[kImageSteps] = "16";
+    localNode->Parameters[kImageLoraPath] = " /tmp/style.safetensors ";
+    localNode->Parameters[kImageLoraScale] = "0.8";
+    const auto localRun = PlanRun(graph, "variant-a");
+    ASSERT_TRUE(localRun.Error.empty()) << localRun.Error;
+    ASSERT_EQ(localRun.Tasks.size(), 1u);
+    EXPECT_TRUE(localRun.Tasks[0].LocalImage);
+    EXPECT_EQ(localRun.Tasks[0].Reference, "Assets/Generated/Base.png");
+    EXPECT_EQ(localRun.Tasks[0].AspectRatio, "16:9");
+    EXPECT_EQ(localRun.Tasks[0].Steps, 16);
+    EXPECT_EQ(localRun.Tasks[0].LoraPath, "/tmp/style.safetensors");
+    EXPECT_FLOAT_EQ(localRun.Tasks[0].LoraScale, 0.8f);
+
+    localNode->Parameters[kImageSteps] = "999";
+    localNode->Parameters[kImageLoraScale] = "9.5";
+    const auto clampedRun = PlanRun(graph, "variant-a");
+    ASSERT_TRUE(clampedRun.Error.empty()) << clampedRun.Error;
+    EXPECT_EQ(clampedRun.Tasks[0].Steps, kDefaultLocalImageSteps);
+    EXPECT_FLOAT_EQ(clampedRun.Tasks[0].LoraScale, 1.0f);
+}
+
+TEST(LucAiCanvasTests, LocalQwenImageSizesMatchAllBoardRatiosOnModelGrid)
+{
+    for (const char* ratio : {"1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "unknown"})
+    {
+        const auto size = PlanLocalImageSize(ratio);
+        EXPECT_GT(size.Width, 0);
+        EXPECT_GT(size.Height, 0);
+        EXPECT_EQ(size.Width % 32, 0);
+        EXPECT_EQ(size.Height % 32, 0);
+    }
+    const auto wide = PlanLocalImageSize("16:9");
+    EXPECT_EQ(wide.Width, 1344);
+    EXPECT_EQ(wide.Height, 768);
+}
+
+TEST(LucAiCanvasTests, FindLocalImageModelSelectsReadyLocalQwenImageAndHonorsOverride)
+{
+    constexpr char kModels[] = R"({
+      "data": [
+        {"id": "remote/Qwen-Image-2.1", "state": "remote", "capabilities": ["image"]},
+        {"id": "ddalcu/MiniMax-H3-FL2VA-MLX-Serve-8bit", "state": "ready", "capabilities": ["video"]},
+        {"id": "ddalcu/Flux-2-MLX-Serve-8bit", "state": "ready", "capabilities": ["image"]},
+        {"id": "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit", "state": "unloaded", "capabilities": ["image"]},
+        {"id": "ddalcu/Qwen-Image-2.1-MLX-Serve-8bit", "state": "ready", "capabilities": ["image"]}
+      ]
+    })";
+    EXPECT_EQ(FindLocalImageModel(kModels), "ddalcu/Qwen-Image-2.1-MLX-Serve-8bit");
+    EXPECT_EQ(FindLocalImageModel(kModels, "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit"),
+              "ddalcu/Qwen-Image-2.1-MLX-Serve-4bit");
+    EXPECT_TRUE(FindLocalImageModel(kModels, "ddalcu/Missing-Qwen-Image").empty());
+    EXPECT_TRUE(FindLocalImageModel("not json").empty());
+}
+
+TEST(LucAiCanvasTests, SaveLocalImageResponseDecodesPngAndRejectsInvalidPayloads)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("local-qwen-save"));
+    const std::string valid = std::string(R"({"data":[{"b64_json":")") + kPngImage + R"("}]})";
+    const auto saved = SaveLocalImageResponse(valid, project.Path());
+    ASSERT_TRUE(saved.Error.empty()) << saved.Error;
+    EXPECT_EQ(saved.File.parent_path(), "Assets/LucAI/Generated");
+    EXPECT_EQ(saved.File.extension(), ".png");
+    const auto expected = Base64Decode(kPngImage);
+    ASSERT_TRUE(expected);
+    std::string actual;
+    ASSERT_TRUE(ReadFileTextShared(project.Path() / saved.File, actual));
+    EXPECT_EQ(actual, std::string(expected->begin(), expected->end()));
+
+    EXPECT_FALSE(SaveLocalImageResponse("{}", project.Path()).Error.empty());
+    EXPECT_FALSE(SaveLocalImageResponse(R"({"data":[{"b64_json":"not-base64!!!"}]})", project.Path()).Error.empty());
+}
+
+TEST(LucAiCanvasTests, LocalQwenImageRefusesMissingLoraAndHonorsCancel)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("local-qwen-cancel"));
+    GenerationTask task;
+    task.LocalImage = true;
+    task.Prompt = "Sunlit mountain trail";
+    std::atomic<bool> cancel{true};
+    const auto stopped = GenerateLocalCanvasImage(task, project.Path(), cancel);
+    EXPECT_EQ(stopped.Error, "Stopped.");
+
+#if defined(__APPLE__) && defined(__aarch64__)
+    cancel.store(false);
+    task.LoraPath = "/nonexistent/missing-adapter.safetensors";
+    const auto missing = GenerateLocalCanvasImage(task, project.Path(), cancel);
+    EXPECT_FALSE(missing.Error.empty());
+    EXPECT_NE(missing.Error.find(".safetensors"), std::string::npos);
+
+    const auto wrongExt = project.Path() / "adapter.bin";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(wrongExt, "x"));
+    task.LoraPath = wrongExt.string();
+    const auto badExt = GenerateLocalCanvasImage(task, project.Path(), cancel);
+    EXPECT_FALSE(badExt.Error.empty());
+    EXPECT_NE(badExt.Error.find(".safetensors"), std::string::npos);
+#endif
+}
+
 } // namespace GameEngine::Editor::LucAi
 
 namespace GameEngine::Editor

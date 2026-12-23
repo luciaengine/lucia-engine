@@ -166,8 +166,25 @@
               <Label id="LucAiReferenceName" class="inspector-field-label" />
             </UIElement>
             <UIElement id="LucAiGenerationGroup" class="lucai-detail-group hidden">
+              <Label class="inspector-field-label" text="Image backend" />
+              <Dropdown id="LucAiImageBackend" />
               <Label class="inspector-field-label" text="Aspect ratio" />
               <Dropdown id="LucAiRatio" />
+              <UIElement id="LucAiLocalImageOptions" class="lucai-detail-group hidden">
+                <Label id="LucAiImageDimensions" class="inspector-field-label" />
+                <Label class="inspector-field-label" text="Sampling steps" />
+                <Dropdown id="LucAiImageSteps" />
+                <Label class="inspector-field-label" text="LoRA adapter" />
+                <UIElement class="lucai-transport">
+                  <Button id="LucAiChooseImageLora" class="small secondary" text="Choose LoRA" tooltip="Choose an optional .safetensors LoRA file for local Qwen Image" />
+                  <Button id="LucAiClearImageLora" class="small secondary hidden" text="Clear" tooltip="Remove the selected LoRA adapter" />
+                </UIElement>
+                <Label id="LucAiImageLoraName" class="inspector-field-label" text="None" />
+                <UIElement id="LucAiImageLoraScaleGroup" class="lucai-detail-group hidden">
+                  <Label class="inspector-field-label" text="LoRA strength" />
+                  <Dropdown id="LucAiImageLoraScale" />
+                </UIElement>
+              </UIElement>
             </UIElement>
             <UIElement id="LucAiVideoGroup" class="lucai-detail-group hidden">
               <Label class="inspector-field-label" text="Video backend" />
