@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -34,6 +35,10 @@ class VulkanPipelineCache
         // The file layout version. A file of another version is discarded, and the next save
         // writes a new one.
         uint32_t CacheVersion = 2;
+        // Quiet window after the last cache-miss compilation before flushing dirty PSOs to disk.
+        std::chrono::milliseconds DirtySettleDelay{5000};
+        // Maximum interval between disk checkpoints while new PSOs continue compiling.
+        std::chrono::milliseconds PeriodicFlushInterval{60000};
     };
 
     // Hits are driver-reported only on the graphics path (creation feedback, Vulkan 1.3);
@@ -87,8 +92,21 @@ class VulkanPipelineCache
     // Writes the driver's cache data to the file. When the data is the payload that the file
     // held at Initialize or got at the last save, nothing is written and the call succeeds.
     bool SaveCache();
+    // Flushes the dirty pipeline cache to disk once compilation settles (DirtySettleDelay since
+    // the last miss) or PeriodicFlushInterval has elapsed since the last flush. Fast no-op
+    // (one atomic load) when clean or in-memory only. Returns true when a flush ran and succeeded.
+    bool MaybeFlushDirtyCache(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     bool LoadCache();
     void ClearCache();
+
+    uint32_t GetDirtyPipelineCount() const
+    {
+        return m_DirtyPipelinesSinceSave.load(std::memory_order_acquire);
+    }
+    uint32_t GetFlushCount() const
+    {
+        return m_FlushCount.load(std::memory_order_relaxed);
+    }
 
     const Statistics& GetStatistics() const
     {
@@ -111,7 +129,12 @@ class VulkanPipelineCache
     Statistics m_Statistics;
     bool m_Initialized = false;
 
-    std::mutex m_StatisticsMutex; // Guards m_Statistics in RecordPipelineCreation
+    std::mutex m_StatisticsMutex; // Guards m_Statistics and m_LastMissTime in RecordPipelineCreation
+    std::mutex m_SaveMutex;       // Guards SaveCache, m_PersistedPayload and m_LastFlushTime
+    std::atomic<uint32_t> m_DirtyPipelinesSinceSave{0};
+    std::atomic<uint32_t> m_FlushCount{0};
+    std::chrono::steady_clock::time_point m_LastMissTime{};
+    std::chrono::steady_clock::time_point m_LastFlushTime{};
 
     static constexpr uint32_t kCacheMagic = 0x56504C43; // "CLPV" in the file's first four bytes
 

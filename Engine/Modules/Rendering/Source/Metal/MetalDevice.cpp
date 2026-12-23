@@ -22,6 +22,7 @@
 #include "Platform/Environment.h"
 #include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Types/Fnv1a.h"
 
 #include <chrono>
 #include <cstring>
@@ -299,6 +300,14 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     // default macOS device, so without this hook the override would be a
     // Windows/Vulkan-only test path.
     ApplyForceCompatOverride(m_Capabilities);
+
+    if (!m_Desc.pipelineCacheDirectory.empty())
+    {
+        const uint64_t devOptionsHash = Hashing::HashCombine(
+            ComputeMetalLibraryOptionsHash(MetalFastMathEnabled()),
+            m_Capabilities.supportsBindlessResources ? 1ull : 0ull);
+        m_ShippedPipelines.InitializeDevCache(m_Device, m_Desc.pipelineCacheDirectory, devOptionsHash);
+    }
 
     m_Initialized = true;
     Logger::Log::Info("MetalDevice: initialized on '{}'", m_Device->name()->utf8String());
@@ -643,6 +652,14 @@ void MetalDevice::Shutdown()
         m_TransferQueue->release();
         m_TransferQueue = nullptr;
     }
+    const MetalShippedPipelines::Counts pipelineCounts = GetPipelineArchiveCounts();
+    if (pipelineCounts.Archived + pipelineCounts.DevArchived + pipelineCounts.Compiled > 0)
+    {
+        Logger::Log::Info(
+            "MetalDevice: {} pipelines from shipped archive, {} from dev binary archive, {} compiled at run time",
+            pipelineCounts.Archived, pipelineCounts.DevArchived, pipelineCounts.Compiled);
+    }
+    m_ShippedPipelines.ShutdownDevCache();
     m_Device->release();
     m_Device = nullptr;
     m_Initialized = false;
@@ -1910,6 +1927,7 @@ void MetalDevice::SignalFrameCompletion()
 
     EndGpuCaptureIfActive();
     ReportSkippedIndirectDraws();
+    m_ShippedPipelines.MaybeFlushDevCache();
 
     // The next slot is recycled before the index moves to it. Work enqueued between this frame
     // and the next then holds that slot until it completes, and the next BeginFrame does not wait.

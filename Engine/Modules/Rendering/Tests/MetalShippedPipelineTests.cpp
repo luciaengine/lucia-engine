@@ -469,4 +469,88 @@ TEST(MetalShippedPipelines, SharedStageFunctionsCompileOnceAndServeConcurrentPip
     EXPECT_EQ(counts.Compiled, 2u) << "vertex + fragment should each compile once across 4 format variants";
     EXPECT_EQ(counts.Cached, 6u) << "remaining 3 pipelines x 2 stages should hit the in-memory stage cache";
 }
+
+// A persistent dev binary archive under pipelineCacheDirectory skips Metal PSO recompilation
+// across Editor/Player restarts, flushes on settle, and recovers cleanly from a corrupt file.
+TEST(MetalShippedPipelines, PersistentDevBinaryArchiveServesPipelinesAcrossDeviceRestarts)
+{
+    const Stages stages = MakeStages();
+    const std::filesystem::path cacheDir = TestDirectory("dev-binary-archive");
+
+    auto makeCachedMetalDevice = [&cacheDir]() -> std::unique_ptr<IDevice> {
+        DeviceDesc desc{};
+        desc.preferredAPI = GraphicsAPI::Metal;
+        desc.enableSwapchain = false;
+        desc.pipelineCacheDirectory = cacheDir;
+        auto dev = DeviceFactory::CreateDevice(desc);
+        if (dev && dev->Initialize(desc) && dev->GetAPI() == GraphicsAPI::Metal)
+            return dev;
+        return nullptr;
+    };
+
+    std::filesystem::path archivePath;
+    {
+        auto device = makeCachedMetalDevice();
+        ASSERT_NE(device, nullptr);
+        auto& metal = static_cast<MetalDevice&>(*device);
+        archivePath = metal.GetDevPipelineCachePath();
+        ASSERT_FALSE(archivePath.empty());
+        EXPECT_EQ(archivePath.parent_path(), cacheDir);
+
+        ASSERT_TRUE(BuildKernel(*device, stages, 11).IsValid());
+        ASSERT_TRUE(BuildTriangle(*device, stages).IsValid());
+        ASSERT_TRUE(BuildMeshTriangle(*device, stages).IsValid());
+
+        const auto counts = metal.GetPipelineArchiveCounts();
+        EXPECT_EQ(counts.Archived, 0u);
+        EXPECT_EQ(counts.DevArchived, 0u);
+        EXPECT_EQ(counts.Compiled, 3u);
+        EXPECT_GE(metal.GetDevPipelineCacheDirtyCount(), 1u);
+
+        // Before settle delay, MaybeFlushDevPipelineCache waits; once settled, it persists atomically.
+        const auto now = std::chrono::steady_clock::now();
+        EXPECT_FALSE(metal.MaybeFlushDevPipelineCache(now, std::chrono::seconds(5), std::chrono::seconds(60)));
+        EXPECT_TRUE(metal.MaybeFlushDevPipelineCache(now + std::chrono::seconds(10),
+                                                     std::chrono::seconds(5), std::chrono::seconds(60)));
+        EXPECT_EQ(metal.GetDevPipelineCacheDirtyCount(), 0u);
+        EXPECT_EQ(metal.GetDevPipelineCacheFlushCount(), 1u);
+        ASSERT_TRUE(std::filesystem::exists(archivePath));
+        EXPECT_GT(std::filesystem::file_size(archivePath), 0u);
+    }
+
+    // Second device instance loads the persisted archive and hits all 3 pipelines without compiling.
+    {
+        auto device = makeCachedMetalDevice();
+        ASSERT_NE(device, nullptr);
+        auto& metal = static_cast<MetalDevice&>(*device);
+        EXPECT_EQ(metal.GetDevPipelineCachePath(), archivePath);
+
+        ASSERT_TRUE(BuildKernel(*device, stages, 11).IsValid());
+        ASSERT_TRUE(BuildTriangle(*device, stages).IsValid());
+        ASSERT_TRUE(BuildMeshTriangle(*device, stages).IsValid());
+
+        const auto counts = metal.GetPipelineArchiveCounts();
+        EXPECT_EQ(counts.Archived, 0u);
+        EXPECT_EQ(counts.DevArchived, 3u);
+        EXPECT_EQ(counts.Compiled, 0u);
+
+        // A new unseen pipeline compiles and marks the dev cache dirty.
+        ASSERT_TRUE(BuildKernel(*device, stages, 12).IsValid());
+        EXPECT_EQ(metal.GetPipelineArchiveCounts().Compiled, 1u);
+        EXPECT_GE(metal.GetDevPipelineCacheDirtyCount(), 1u);
+    }
+
+    // Corrupting the on-disk archive degrades safely to a fresh archive without failing builds.
+    {
+        std::ofstream corrupt(archivePath, std::ios::binary | std::ios::trunc);
+        corrupt << "not a valid metal binary archive";
+    }
+    {
+        auto device = makeCachedMetalDevice();
+        ASSERT_NE(device, nullptr);
+        auto& metal = static_cast<MetalDevice&>(*device);
+        ASSERT_TRUE(BuildKernel(*device, stages, 11).IsValid());
+        EXPECT_EQ(metal.GetPipelineArchiveCounts().Compiled, 1u);
+    }
+}
 #endif // RENDERING_HAS_SHADERC

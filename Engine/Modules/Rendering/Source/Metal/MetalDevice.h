@@ -343,8 +343,19 @@ class MetalDevice : public IDevice
         uint32_t Cached = 0;
     };
     StageLibraryCounts GetStageLibraryCounts() const;
-    // Pipelines loaded from the shipped pipeline archive, and pipelines compiled here, since start.
+    // Pipelines loaded from the shipped pipeline archive, from the persistent dev cache,
+    // and pipelines compiled here, since start.
     MetalShippedPipelines::Counts GetPipelineArchiveCounts() const { return m_ShippedPipelines.GetCounts(); }
+    std::filesystem::path GetDevPipelineCachePath() const { return m_ShippedPipelines.GetDevCachePath(); }
+    uint32_t GetDevPipelineCacheFlushCount() const { return m_ShippedPipelines.GetDevFlushCount(); }
+    uint32_t GetDevPipelineCacheDirtyCount() const { return m_ShippedPipelines.GetDevDirtyCount(); }
+    bool MaybeFlushDevPipelineCache(
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
+        std::chrono::milliseconds settleDelay = std::chrono::milliseconds(5000),
+        std::chrono::milliseconds periodicInterval = std::chrono::milliseconds(60000))
+    {
+        return m_ShippedPipelines.MaybeFlushDevCache(now, settleDelay, periodicInterval);
+    }
 
     // Push constant introspection
     uint32_t GetPipelinePushConstantRangeCount(PipelineHandle pipeline) const override;

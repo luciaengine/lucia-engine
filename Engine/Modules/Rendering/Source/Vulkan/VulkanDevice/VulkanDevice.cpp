@@ -10326,6 +10326,10 @@ void VulkanDevice::Present()
         ArmComputeTransferFences();
         PresentImage(m_CurrentSwapchainImage);
     }
+    if (m_VkDiskPipelineCache)
+    {
+        m_VkDiskPipelineCache->MaybeFlushDirtyCache();
+    }
 }
 
 // Frame-end waits forwarding overload (preserve timeline values)
@@ -10374,6 +10378,10 @@ void VulkanDevice::FinalizeFrame()
 
         // Advance frame index
         AdvanceFrameIndex();
+    }
+    if (m_VkDiskPipelineCache)
+    {
+        m_VkDiskPipelineCache->MaybeFlushDirtyCache();
     }
 }
 

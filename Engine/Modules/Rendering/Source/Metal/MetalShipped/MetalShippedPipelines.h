@@ -3,9 +3,11 @@
 #include <Foundation/NSSharedPtr.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <shared_mutex>
 
 namespace NS
 {
@@ -26,22 +28,45 @@ class RenderPipelineState;
 namespace GameEngine::Rendering
 {
 
-// The pipelines an export compiled offline for every Apple GPU (kMetalPipelineArchiveFileName). A pipeline
-// whose descriptor the archive holds loads its GPU code from it; any other pipeline compiles as without the
-// archive. The archive loads at first use and stays until its path changes. Thread-safe: pipeline builds
-// run on job workers.
+// The pipelines an export compiled offline for every Apple GPU (kMetalPipelineArchiveFileName),
+// plus an optional persistent development binary archive cache keyed by GPU architecture, OS
+// version, and Metal compile options so Editor/Player restarts skip PSO recompilation.
+// Thread-safe: pipeline builds run concurrently on job workers.
 class MetalShippedPipelines
 {
 public:
-    // The pipelines that came from the archive and the pipelines that compiled.
+    // The pipelines that came from the shipped archive, from the persistent dev cache, and those compiled.
     struct Counts
     {
         uint32_t Archived = 0;
+        uint32_t DevArchived = 0;
         uint32_t Compiled = 0;
     };
 
-    // The pipeline of @p descriptor, from @p archive when it holds it. Null, with @p error set, when the
-    // pipeline does not compile. An empty @p archive or a file Metal cannot load compiles every pipeline.
+    // Initializes a persistent read-write MTLBinaryArchive under @p cacheDirectory, keyed by the
+    // GPU architecture, macOS version/build, and @p optionsHash. Safe when @p cacheDirectory is
+    // empty (leaves the dev cache disabled) or holds a corrupt/incompatible file (starts fresh).
+    bool InitializeDevCache(MTL::Device* device, const std::filesystem::path& cacheDirectory, uint64_t optionsHash);
+
+    // Atomically serializes the dev binary archive to disk when dirty.
+    bool FlushDevCache();
+
+    // Flushes the dev binary archive once compilation settles (settleDelay since last miss) or
+    // periodicInterval has elapsed since the last flush. Fast no-op when clean or disabled.
+    bool MaybeFlushDevCache(
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
+        std::chrono::milliseconds settleDelay = std::chrono::milliseconds(5000),
+        std::chrono::milliseconds periodicInterval = std::chrono::milliseconds(60000));
+
+    // Flushes any dirty dev pipelines and releases all held binary archives before device teardown.
+    void ShutdownDevCache();
+
+    std::filesystem::path GetDevCachePath() const;
+    uint32_t GetDevFlushCount() const { return m_DevFlushCount.load(std::memory_order_relaxed); }
+    uint32_t GetDevDirtyCount() const { return m_DirtyDevPipelines.load(std::memory_order_acquire); }
+
+    // The pipeline of @p descriptor, from @p archive (or the dev cache) when held. Null, with
+    // @p error set, when the pipeline does not compile.
     MTL::RenderPipelineState* NewRenderPipelineState(MTL::Device* device, const std::filesystem::path& archive,
                                                      MTL::RenderPipelineDescriptor* descriptor, NS::Error** error);
     MTL::RenderPipelineState* NewRenderPipelineState(MTL::Device* device, const std::filesystem::path& archive,
@@ -58,10 +83,24 @@ private:
     State* NewState(MTL::Device* device, const std::filesystem::path& archive, Descriptor* descriptor,
                     NS::Error** error);
 
+    template <typename Descriptor>
+    void RecordIntoDevArchive(Descriptor* descriptor);
+
     std::mutex m_Mutex;
     std::filesystem::path m_ArchivePath;
     NS::SharedPtr<MTL::BinaryArchive> m_Archive;
+
+    mutable std::shared_mutex m_DevArchiveMutex;
+    std::filesystem::path m_DevArchivePath;
+    NS::SharedPtr<MTL::BinaryArchive> m_DevArchive;
+    std::chrono::steady_clock::time_point m_LastDevMissTime{};
+    std::chrono::steady_clock::time_point m_LastDevFlushTime{};
+    std::atomic<bool> m_DevCacheEnabled{false};
+    std::atomic<uint32_t> m_DirtyDevPipelines{0};
+    std::atomic<uint32_t> m_DevFlushCount{0};
+
     std::atomic<uint32_t> m_Archived{0};
+    std::atomic<uint32_t> m_DevArchived{0};
     std::atomic<uint32_t> m_Compiled{0};
 };
 

@@ -519,3 +519,51 @@ TEST_F(VulkanPipelineCacheTest, ADevicePersistsToItsApplicationOwnedDirectory) {
     persisted.read(reinterpret_cast<char*>(header), sizeof(header));
     EXPECT_NE(header[3], 0xFFFFFFFFu) << "The application-owned cache was not replaced";
 }
+
+TEST_F(VulkanPipelineCacheTest, MaybeFlushDirtyCachePersistsAfterSettleAndPeriodicIntervals) {
+    GameEngine::TestUtils::ScopedTempDir root(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("pipeline_cache_dirty_flush"));
+    const std::filesystem::path directory = root.Path() / "PipelineCache";
+    std::unique_ptr<IDevice> device = CreateHeadlessDevice(directory);
+    if (!device)
+        GTEST_SKIP() << "no Vulkan device";
+
+    VulkanPipelineCache* cache = static_cast<VulkanDevice&>(*device).GetVkDiskPipelineCache();
+    ASSERT_NE(cache, nullptr);
+    ASSERT_EQ(cache->GetDirtyPipelineCount(), 0u);
+    ASSERT_EQ(cache->GetFlushCount(), 0u);
+
+    const auto now = std::chrono::steady_clock::now();
+    // Clean cache does not flush even past both intervals.
+    EXPECT_FALSE(cache->MaybeFlushDirtyCache(now + std::chrono::seconds(120)));
+    EXPECT_EQ(cache->GetFlushCount(), 0u);
+
+    // A cache hit does not mark dirty.
+    cache->RecordPipelineCreation(0.2, /*wasCached=*/true);
+    EXPECT_EQ(cache->GetDirtyPipelineCount(), 0u);
+    EXPECT_FALSE(cache->MaybeFlushDirtyCache(now + std::chrono::seconds(120)));
+
+    // A cache miss marks dirty; before settle delay (5s default) it waits.
+    cache->RecordPipelineCreation(12.5, /*wasCached=*/false);
+    EXPECT_EQ(cache->GetDirtyPipelineCount(), 1u);
+    EXPECT_FALSE(cache->MaybeFlushDirtyCache(std::chrono::steady_clock::now()));
+    EXPECT_EQ(cache->GetFlushCount(), 0u);
+
+    // Once the settle delay passes, MaybeFlushDirtyCache writes the cache file atomically.
+    const auto settledNow = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    EXPECT_TRUE(cache->MaybeFlushDirtyCache(settledNow));
+    EXPECT_EQ(cache->GetDirtyPipelineCount(), 0u);
+    EXPECT_EQ(cache->GetFlushCount(), 1u);
+    EXPECT_TRUE(std::filesystem::exists(cache->GetCacheFilePath()));
+
+    // Clean again immediately after flush.
+    EXPECT_FALSE(cache->MaybeFlushDirtyCache(settledNow + std::chrono::seconds(120)));
+    EXPECT_EQ(cache->GetFlushCount(), 1u);
+
+    // Another miss before settle delay does not flush immediately, then flushes once periodic interval elapses.
+    cache->RecordPipelineCreation(9.0, /*wasCached=*/false);
+    EXPECT_EQ(cache->GetDirtyPipelineCount(), 1u);
+    EXPECT_FALSE(cache->MaybeFlushDirtyCache(std::chrono::steady_clock::now()));
+    EXPECT_TRUE(cache->MaybeFlushDirtyCache(std::chrono::steady_clock::now() + std::chrono::seconds(65)));
+    EXPECT_EQ(cache->GetDirtyPipelineCount(), 0u);
+}

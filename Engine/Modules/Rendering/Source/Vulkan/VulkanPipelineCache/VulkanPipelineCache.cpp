@@ -89,6 +89,9 @@ bool VulkanPipelineCache::Initialize()
         return false;
     }
 
+    m_LastFlushTime = std::chrono::steady_clock::now();
+    m_LastMissTime = m_LastFlushTime;
+    m_DirtyPipelinesSinceSave.store(0, std::memory_order_release);
     m_Initialized = true;
 
     return true;
@@ -118,10 +121,15 @@ void VulkanPipelineCache::Shutdown(bool saveToDisk)
 
 bool VulkanPipelineCache::SaveCache()
 {
+    std::lock_guard<std::mutex> saveLock(m_SaveMutex);
     if (m_PipelineCache == VK_NULL_HANDLE)
     {
         return false;
     }
+
+    // Snapshot dirty count before reading driver cache data so misses recorded
+    // during the snapshot remain pending for a later flush.
+    const uint32_t dirtySnapshot = m_DirtyPipelinesSinceSave.load(std::memory_order_acquire);
 
     // Get cache data size
     size_t cacheSize = 0;
@@ -145,7 +153,13 @@ bool VulkanPipelineCache::SaveCache()
     {
         Logger::Log::Info("PipelineCache: {} bytes unchanged since the last read or write; the file is not rewritten",
                           cacheSize);
-        m_Statistics.CacheSize = cacheSize;
+        {
+            std::lock_guard<std::mutex> statsLock(m_StatisticsMutex);
+            m_Statistics.CacheSize = cacheSize;
+        }
+        m_LastFlushTime = std::chrono::steady_clock::now();
+        if (dirtySnapshot > 0)
+            m_DirtyPipelinesSinceSave.fetch_sub(dirtySnapshot, std::memory_order_acq_rel);
         return true;
     }
 
@@ -206,8 +220,45 @@ bool VulkanPipelineCache::SaveCache()
     }
 
     m_PersistedPayload = current;
-    m_Statistics.CacheSize = cacheSize;
+    m_LastFlushTime = std::chrono::steady_clock::now();
+    if (dirtySnapshot > 0)
+        m_DirtyPipelinesSinceSave.fetch_sub(dirtySnapshot, std::memory_order_acq_rel);
+    m_FlushCount.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> statsLock(m_StatisticsMutex);
+        m_Statistics.CacheSize = cacheSize;
+    }
     return true;
+}
+
+bool VulkanPipelineCache::MaybeFlushDirtyCache(std::chrono::steady_clock::time_point now)
+{
+    if (!m_Initialized || !m_Config.PersistToDisk ||
+        m_DirtyPipelinesSinceSave.load(std::memory_order_acquire) == 0)
+    {
+        return false;
+    }
+
+    std::chrono::steady_clock::time_point lastMissTime{};
+    {
+        std::lock_guard<std::mutex> lock(m_StatisticsMutex);
+        lastMissTime = m_LastMissTime;
+    }
+
+    std::chrono::steady_clock::time_point lastFlushTime{};
+    {
+        std::lock_guard<std::mutex> lock(m_SaveMutex);
+        lastFlushTime = m_LastFlushTime;
+    }
+
+    const bool settled = now >= lastMissTime && (now - lastMissTime) >= m_Config.DirtySettleDelay;
+    const bool periodicDue = now >= lastFlushTime && (now - lastFlushTime) >= m_Config.PeriodicFlushInterval;
+    if (!settled && !periodicDue)
+    {
+        return false;
+    }
+
+    return SaveCache();
 }
 
 bool VulkanPipelineCache::LoadCache()
@@ -319,6 +370,8 @@ void VulkanPipelineCache::RecordPipelineCreation(double creationTimeMs, bool was
         m_Statistics.CacheMisses++;
         m_Statistics.AverageCreationTime =
             (m_Statistics.AverageCreationTime * (m_Statistics.CacheMisses - 1) + creationTimeMs) / m_Statistics.CacheMisses;
+        m_LastMissTime = std::chrono::steady_clock::now();
+        m_DirtyPipelinesSinceSave.fetch_add(1, std::memory_order_release);
     }
 }
 
