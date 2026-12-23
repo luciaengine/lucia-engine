@@ -1012,6 +1012,9 @@ button.flare-element-header-menu,
 .inspector-section-icon.inspector-section-icon-wind-volume {
 	background-image: url("editor:Icons/wind.svg");
 }
+.inspector-section-icon-surface-aging {
+	background-image: url("editor:Icons/surface-aging.svg");
+}
 .inspector-section-icon.inspector-section-icon-terrain {
 	background-image: url("editor:Icons/terrain.svg");
 }

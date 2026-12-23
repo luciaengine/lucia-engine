@@ -1,0 +1,13 @@
+<UIElement id="SurfaceAgingPalette" class="sceneview-toolbar-buttons surface-aging-palette">
+  <Dropdown id="SurfaceAgingToolMode" class="surface-aging-mode" />
+  <Dropdown id="SurfaceAgingTargetLayer" class="surface-aging-layer" />
+  <Dropdown id="SurfaceAgingPreset" class="surface-aging-preset" />
+  <Dropdown id="SurfaceAgingDebugView" class="surface-aging-debug" />
+  <Label text="Radius" class="surface-aging-caption" />
+  <Slider id="SurfaceAgingRadius" class="surface-aging-slider" />
+  <Label id="SurfaceAgingRadiusReadout" class="surface-aging-readout" />
+  <Label text="Strength" class="surface-aging-caption" />
+  <Slider id="SurfaceAgingStrength" class="surface-aging-slider" />
+  <Label id="SurfaceAgingStrengthReadout" class="surface-aging-readout" />
+  <Button id="SurfaceAgingClearMaskBtn" text="Clear Mask" class="surface-aging-action-btn" />
+</UIElement>

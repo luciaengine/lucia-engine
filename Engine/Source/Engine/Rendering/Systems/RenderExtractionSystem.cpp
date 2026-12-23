@@ -51,6 +51,7 @@
 #include "Components/Rendering/GIEmitter.h"
 #include "Components/Rendering/InstanceColor.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/SurfaceAging.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Rendering/MorphTargetWeights.h"
@@ -340,7 +341,8 @@ struct RenderExtractionParallelState
                                    const ECS::ComponentDisabled<Components::SkinnedMeshRenderer>*,
                                    const Components::SceneViewHidden*,
                                    const Components::SceneViewHiddenInHierarchy*,
-                                   const Components::InstanceColor*>;
+                                   const Components::InstanceColor*,
+                                   const Components::SurfaceAgingOverride*>;
     std::vector<RefreshRead> refreshReads;
     TerrainECS::GrassInteractionVolumeExtractor vegetationInteractionExtractor;
 };
@@ -590,7 +592,9 @@ void AppendRenderableRecord(ECS::EntityHandle e, const Components::WorldTransfor
                             const Components::SkinnedMeshRenderer* smr, const Components::SkeletonRef* skelRef,
                             const Components::AnimatorRef* anim, const Components::LODGroup* lodGroup,
                             Components::MeshGPUData* meshGpu, bool giEmitter, bool hasLocal, bool editorHidden,
-                            const Components::InstanceColor* instanceColor, const RenderSortingData& sorting,
+                            const Components::InstanceColor* instanceColor,
+                            const Components::SurfaceAgingOverride* agingOverride,
+                            const RenderSortingData& sorting,
                             std::vector<WorldRenderableRecord>& out, uint32& hlodSkipped, uint32& pendingUnresolved)
 {
     if (meshGpu && (meshGpu->hlodEvicted || meshGpu->clusterEvicted))
@@ -607,10 +611,18 @@ void AppendRenderableRecord(ECS::EntityHandle e, const Components::WorldTransfor
     rec.entity = e;
     rec.worldTransform = xf;
     rec.meshRenderer = mr;
+    if (agingOverride && agingOverride->Active)
+    {
+        if (agingOverride->OverlayMeshGpuHandleId != 0u)
+            rec.meshRenderer.meshGpuHandleId = agingOverride->OverlayMeshGpuHandleId;
+        if (!agingOverride->OverlayMaterialGuid.IsNull())
+            rec.meshRenderer.materialAssetGuid.Set(agingOverride->OverlayMaterialGuid);
+    }
     rec.Sorting = sorting;
     rec.giEmitter = giEmitter;
     rec.editorHidden = editorHidden;
-    rec.alwaysRefreshCarrier = smr != nullptr || skelRef != nullptr || anim != nullptr;
+    rec.alwaysRefreshCarrier =
+        smr != nullptr || skelRef != nullptr || anim != nullptr || agingOverride != nullptr;
     rec.meshGpu = meshGpu;
     if (wb)
     {
@@ -663,9 +675,10 @@ void AppendRenderableRecords(QueryT& query, std::vector<WorldRenderableRecord>& 
                    sorting.Layer = layers.Priority(0);
                    if (hasSorting)
                        sorting = ResolveRenderSorting(world, e, layers, hasGroups);
+                   const auto* agingOverride = world.GetComponent<Components::SurfaceAgingOverride>(e);
                    AppendRenderableRecord(e, xf, mr, wb, smr, skelRef, anim, lodGroup, meshGpu, giEmitter != nullptr,
                                           local != nullptr, hidden != nullptr || hiddenInHierarchy != nullptr,
-                                          instanceColor, sorting, out, hlodSkipped, pendingUnresolved);
+                                          instanceColor, agingOverride, sorting, out, hlodSkipped, pendingUnresolved);
                });
 }
 
@@ -695,7 +708,9 @@ void AppendEntityRenderableRecord(ECS::World& world, ECS::EntityHandle e, std::v
         EnabledComponent<Components::Transform>(world, e) != nullptr,
         EnabledComponent<Components::SceneViewHidden>(world, e) != nullptr ||
             EnabledComponent<Components::SceneViewHiddenInHierarchy>(world, e) != nullptr,
-        EnabledComponent<Components::InstanceColor>(world, e), sorting, out, hlodSkipped, pendingUnresolved);
+        EnabledComponent<Components::InstanceColor>(world, e),
+        world.GetComponent<Components::SurfaceAgingOverride>(e),
+        sorting, out, hlodSkipped, pendingUnresolved);
 }
 
 // Pure per-record prepare (parallel-safe). Reads rec + const registries; writes
@@ -2255,7 +2270,7 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
                              Components::LODGroup, ECS::ComponentDisabled<Components::MeshRenderer>,
                              ECS::ComponentDisabled<Components::SkinnedMeshRenderer>,
                              Components::SceneViewHidden, Components::SceneViewHiddenInHierarchy,
-                             Components::InstanceColor>(
+                             Components::InstanceColor, Components::SurfaceAgingOverride>(
         std::span{m_AlwaysRefresh}, std::span{reads});
     for (std::size_t i = 0; i < m_AlwaysRefresh.size(); ++i)
     {
@@ -2270,7 +2285,7 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
         if (std::binary_search(m_DeltaPreparedIds.begin(), m_DeltaPreparedIds.end(), e))
             continue;
         const auto& [wt, mgRead, mr, giEmitterTag, lb, smr, skelRef, anim, lodGroup, rendererOff, skinnedOff,
-                     hidden, hiddenInHierarchy, instanceColor] = reads[i];
+                     hidden, hiddenInHierarchy, instanceColor, agingOverride] = reads[i];
         if (!wt || !mgRead || mgRead->instanceIndex == GPUScene::kInvalidInstanceIndex)
             continue; // never extracted / released: creation is the full lane's job (E4)
         // Tag component: presence is the signal (Components::GIEmitter).
@@ -2292,7 +2307,15 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
             continue;
         }
 
-        MeshGPUHandle meshHandle(mr->meshGpuHandleId);
+        Components::MeshRenderer effectiveMr = *mr;
+        if (agingOverride && agingOverride->Active)
+        {
+            if (agingOverride->OverlayMeshGpuHandleId != 0u)
+                effectiveMr.meshGpuHandleId = agingOverride->OverlayMeshGpuHandleId;
+            if (!agingOverride->OverlayMaterialGuid.IsNull())
+                effectiveMr.materialAssetGuid.Set(agingOverride->OverlayMaterialGuid);
+        }
+        MeshGPUHandle meshHandle(effectiveMr.meshGpuHandleId);
         if (!meshHandle.IsValid())
             continue; // unrenderable; a later assignment is an E5/E6-covered transition
         const auto* meshEntry = meshReg.Find(meshHandle);
@@ -2300,7 +2323,7 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
             continue; // registry transitions fire the E6 reload/unregister event
         const Material* material = nullptr;
         {
-            const GameEngine::GUID matGuid = DrawnMaterialGuid(*mr, meshEntry);
+            const GameEngine::GUID matGuid = DrawnMaterialGuid(effectiveMr, meshEntry);
             if (!matGuid.IsNull())
                 material = matReg.Find(matGuid);
         }

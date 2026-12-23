@@ -14,6 +14,7 @@
 #include "ECSModules/Rendering/Systems/RigidAnimationSystem.h"
 #include "ECSModules/Rendering/Systems/SkinningUploadSystem.h"
 #include "ECSModules/Rendering/Systems/MorphTargetSystem.h"
+#include "ECSModules/Rendering/Systems/SurfaceAgingSystem.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchyLateSystem.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "ECSModules/Rendering/Systems/HLODSelectSystem.h"
@@ -93,6 +94,7 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
     constexpr const char* kRigidAnim = "RigidAnimation";
     constexpr const char* kSkin = "SkinningUpload";
     constexpr const char* kMorph = "MorphTarget";
+    constexpr const char* kSurfaceAging = "SurfaceAging";
     constexpr const char* kHlodSelect = "HLODSelect";
     constexpr const char* kForestStand = "ForestStand";
     constexpr const char* kMeshImpostor = "MeshImpostor";
@@ -201,8 +203,10 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
     particles->Assets = EngineCore::GetInstance().TryGetAssetManager();
     schedule.Add<ParticleSimulationSystem>("ParticleSimulation", SystemPhase::Extraction, 6,
         {kHierarchyLate, kNativePostSimulation}, particles);
+    schedule.Add<SurfaceAgingSystem>(kSurfaceAging, SystemPhase::Extraction, 6,
+        {kHierarchyLate, kNativePostSimulation}, renderServices);
     schedule.Add<RenderExtractionSystem>(kExtract, SystemPhase::Extraction, 6,
-        {kHierarchyLate, kMorph, kHlodSelect, kMeshImpostor, kNativePostSimulation, kFarPlacement, "ParticleSimulation", kSkyEnv,
+        {kHierarchyLate, kMorph, kHlodSelect, kMeshImpostor, kNativePostSimulation, kFarPlacement, "ParticleSimulation", kSurfaceAging, kSkyEnv,
          OptionalDependency(kClusterPrepare)},
         renderServices, particles);
 

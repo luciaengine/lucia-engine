@@ -805,3 +805,20 @@ button.tool-overlay-icon,
 .moss-silver { background-image: url("editor:Textures/Moss/Silver.png"); }
 .moss-brush-size { min-width: 42px; }
 .moss-brush-seed { width: 46px; }
+.surface-aging-palette { align-items: center; gap: 6px; }
+.surface-aging-mode { width: 136px; font-size: 12px; }
+.surface-aging-layer { width: 126px; font-size: 12px; }
+.surface-aging-preset { width: 168px; font-size: 12px; }
+.surface-aging-debug { width: 146px; font-size: 12px; }
+.surface-aging-caption { font-size: 12px; color: var(--ui_color_text_muted); }
+.surface-aging-slider { width: 96px; height: 24px; }
+.surface-aging-readout { min-width: 44px; font-size: 12px; color: var(--ui_color_text_primary); }
+.surface-aging-action-btn {
+    background-color: transparent;
+    border-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    color: var(--ui_color_text_primary);
+}

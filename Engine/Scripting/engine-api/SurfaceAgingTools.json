@@ -1,0 +1,468 @@
+{
+  "format": 1,
+  "name": "SurfaceAgingTools",
+  "hash": "0x1cb1cdb4e391ce55",
+  "constants": [],
+  "enums": [
+    {
+      "id": "SurfaceAgingTools.AgingBrushMode",
+      "name": "AgingBrushMode",
+      "cpp": "GameEngine::SurfaceAging::Script::AgingBrushMode",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 52,
+      "doc": "Local Scene View / script mask brush mode.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Boost",
+          "value": 0
+        },
+        {
+          "name": "Erase",
+          "value": 1
+        },
+        {
+          "name": "Smooth",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.AgingDebugView",
+      "name": "AgingDebugView",
+      "cpp": "GameEngine::SurfaceAging::Script::AgingDebugView",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 34,
+      "doc": "Viewport mask visualization modes for inspecting individual procedural layers.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Final",
+          "value": 0
+        },
+        {
+          "name": "EdgeWear",
+          "value": 1
+        },
+        {
+          "name": "WearTear",
+          "value": 2
+        },
+        {
+          "name": "Cavities",
+          "value": 3
+        },
+        {
+          "name": "Dirt",
+          "value": 4
+        },
+        {
+          "name": "DecayingPaint",
+          "value": 5
+        },
+        {
+          "name": "PaintPeelEdges",
+          "value": 6
+        },
+        {
+          "name": "Moss",
+          "value": 7
+        },
+        {
+          "name": "Curvature",
+          "value": 8
+        },
+        {
+          "name": "OrientationTopSide",
+          "value": 9
+        },
+        {
+          "name": "Height",
+          "value": 10
+        },
+        {
+          "name": "LocalBrushMask",
+          "value": 11
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.AgingMaskLayer",
+      "name": "AgingMaskLayer",
+      "cpp": "GameEngine::SurfaceAging::Script::AgingMaskLayer",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 61,
+      "doc": "Target layer channel for local boost/erase brush strokes.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Global",
+          "value": 0
+        },
+        {
+          "name": "EdgeWear",
+          "value": 1
+        },
+        {
+          "name": "WearTear",
+          "value": 2
+        },
+        {
+          "name": "Cavities",
+          "value": 3
+        },
+        {
+          "name": "Dirt",
+          "value": 4
+        },
+        {
+          "name": "DecayingPaint",
+          "value": 5
+        },
+        {
+          "name": "Moss",
+          "value": 6
+        },
+        {
+          "name": "MicroScatter",
+          "value": 7
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.AgingPreset",
+      "name": "AgingPreset",
+      "cpp": "GameEngine::SurfaceAging::Script::AgingPreset",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 21,
+      "doc": "Curated starting presets for procedural surface aging and placement.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Custom",
+          "value": 0
+        },
+        {
+          "name": "WeatheredPaintedMetal",
+          "value": 1
+        },
+        {
+          "name": "AgedConcreteMoss",
+          "value": 2
+        },
+        {
+          "name": "AbandonedPlaster",
+          "value": 3
+        },
+        {
+          "name": "MuddyTerrainDebris",
+          "value": 4
+        },
+        {
+          "name": "SunBakedWood",
+          "value": 5
+        },
+        {
+          "name": "SubtleEdgeWear",
+          "value": 6
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "functions": [
+    {
+      "id": "SurfaceAgingTools.ApplyPreset",
+      "name": "ApplyPreset",
+      "cpp": "GameEngine::SurfaceAging::Script::ApplyPreset",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 104,
+      "doc": "Adds or configures SurfaceAging on `entity` with a curated preset.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "preset",
+          "kind": "Enum",
+          "type": "SurfaceAgingTools.AgingPreset"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.ClearBrushMask",
+      "name": "ClearBrushMask",
+      "cpp": "GameEngine::SurfaceAging::Script::ClearBrushMask",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 117,
+      "doc": "Clears all local Scene View / script brush strokes on `entity`.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.GetDetailCounts",
+      "name": "GetDetailCounts",
+      "cpp": "GameEngine::SurfaceAging::Script::GetDetailCounts",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 126,
+      "doc": "Returns counts of currently generated 3D peel flakes, moss tufts, and micro-scatter instances.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Record",
+        "type": "SurfaceAgingTools.DetailCounts"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.PaintMaskStroke",
+      "name": "PaintMaskStroke",
+      "cpp": "GameEngine::SurfaceAging::Script::PaintMaskStroke",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 112,
+      "doc": "Appends a non-destructive local-space brush boost, erase, or smooth stroke on `entity`.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "localCenter",
+          "kind": "Vec3"
+        },
+        {
+          "name": "radius",
+          "kind": "Float"
+        },
+        {
+          "name": "strength",
+          "kind": "Float"
+        },
+        {
+          "name": "mode",
+          "kind": "Enum",
+          "type": "SurfaceAgingTools.AgingBrushMode"
+        },
+        {
+          "name": "targetLayer",
+          "kind": "Enum",
+          "type": "SurfaceAgingTools.AgingMaskLayer"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.QueryMasks",
+      "name": "QueryMasks",
+      "cpp": "GameEngine::SurfaceAging::Script::QueryMasks",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 121,
+      "doc": "Evaluates all procedural surface aging masks at a point on `entity`.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Record",
+        "type": "SurfaceAgingTools.MaskSample"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "worldPosition",
+          "kind": "Vec3"
+        },
+        {
+          "name": "worldNormal",
+          "kind": "Vec3"
+        },
+        {
+          "name": "signedCurvature",
+          "kind": "Float"
+        },
+        {
+          "name": "localHeight01",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.SetDebugView",
+      "name": "SetDebugView",
+      "cpp": "GameEngine::SurfaceAging::Script::SetDebugView",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 108,
+      "doc": "Switches the active mask debug visualization on `entity`.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "view",
+          "kind": "Enum",
+          "type": "SurfaceAgingTools.AgingDebugView"
+        }
+      ]
+    }
+  ],
+  "handles": [],
+  "records": [
+    {
+      "id": "SurfaceAgingTools.DetailCounts",
+      "name": "DetailCounts",
+      "cpp": "GameEngine::SurfaceAging::Script::DetailCounts",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 94,
+      "doc": "Counts of generated procedural 3D detail geometry attached to an entity.",
+      "size": 16,
+      "align": 4,
+      "fields": [
+        {
+          "name": "PeelFlakes",
+          "kind": "UInt32",
+          "offset": 0,
+          "default": "0"
+        },
+        {
+          "name": "MossTufts",
+          "kind": "UInt32",
+          "offset": 4,
+          "default": "0"
+        },
+        {
+          "name": "MicroScatter",
+          "kind": "UInt32",
+          "offset": 8,
+          "default": "0"
+        },
+        {
+          "name": "OverlayActive",
+          "kind": "Bool",
+          "offset": 12,
+          "default": "false"
+        }
+      ]
+    },
+    {
+      "id": "SurfaceAgingTools.MaskSample",
+      "name": "MaskSample",
+      "cpp": "GameEngine::SurfaceAging::Script::MaskSample",
+      "header": "SurfaceAging/SurfaceAgingToolsScriptApi.h",
+      "line": 75,
+      "doc": "Evaluated procedural aging mask values at a single world point.",
+      "size": 52,
+      "align": 4,
+      "fields": [
+        {
+          "name": "Curvature",
+          "kind": "Float",
+          "offset": 0,
+          "default": "0"
+        },
+        {
+          "name": "TopOrientation",
+          "kind": "Float",
+          "offset": 4,
+          "default": "0"
+        },
+        {
+          "name": "SideOrientation",
+          "kind": "Float",
+          "offset": 8,
+          "default": "0"
+        },
+        {
+          "name": "UndersideOrientation",
+          "kind": "Float",
+          "offset": 12,
+          "default": "0"
+        },
+        {
+          "name": "HeightMask",
+          "kind": "Float",
+          "offset": 16,
+          "default": "1"
+        },
+        {
+          "name": "LocalBrushDelta",
+          "kind": "Float",
+          "offset": 20,
+          "default": "0"
+        },
+        {
+          "name": "EdgeWear",
+          "kind": "Float",
+          "offset": 24,
+          "default": "0"
+        },
+        {
+          "name": "WearTear",
+          "kind": "Float",
+          "offset": 28,
+          "default": "0"
+        },
+        {
+          "name": "Cavities",
+          "kind": "Float",
+          "offset": 32,
+          "default": "0"
+        },
+        {
+          "name": "Dirt",
+          "kind": "Float",
+          "offset": 36,
+          "default": "0"
+        },
+        {
+          "name": "PaintCoverage",
+          "kind": "Float",
+          "offset": 40,
+          "default": "1"
+        },
+        {
+          "name": "PaintPeelEdge",
+          "kind": "Float",
+          "offset": 44,
+          "default": "0"
+        },
+        {
+          "name": "Moss",
+          "kind": "Float",
+          "offset": 48,
+          "default": "0"
+        }
+      ]
+    }
+  ]
+}

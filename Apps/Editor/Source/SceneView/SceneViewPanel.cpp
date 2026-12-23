@@ -50,6 +50,7 @@
 #include "SceneView/SceneViewToolStrip.h"
 #include "SceneView/SceneViewToolStripRegistry.h"
 #include "SceneView/Moss/MossBrush.h"
+#include "SceneView/SurfaceAging/SurfaceAgingTool.h"
 #include "Assets/DownloadPillOverlay.h"
 #include "UI/ViewOverlay/ViewOverlayHost.h"
 #include "Assets/Polyhaven/PolyhavenDownloadManager.h"
@@ -2254,6 +2255,8 @@ void SceneViewPanel::UpdateToolOverlayModeButtons()
     UpdateRegisteredToolStripEntries();
     if (auto* toolbar = FindById("MossBrushToolbar"_sid))
         Editor::UpdateMossBrushPalette(*toolbar, *m_Controller);
+    if (auto* toolbar = FindById("SurfaceAgingToolbar"_sid))
+        Editor::UpdateSurfaceAgingPalette(*toolbar, *m_Controller);
 
     const bool allowSceneTools = !m_MeasureToolEnabled;
     const bool isSelectionTool =

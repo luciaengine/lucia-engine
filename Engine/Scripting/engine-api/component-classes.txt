@@ -13,6 +13,7 @@ AudioListener: game data, a full mirror
 BloomEffect: game data, a full mirror
 BoneLOD: game data, a full mirror
 Camera: game data, a full mirror
+CavityLayerSettings: element struct, mirrored inside its owner
 ChromaticAberrationEffect: game data, a full mirror
 ClipPlaybackState: engine-internal, no mirror (@ge-engine-internal)
 ColorFilterEffect: game data, a full mirror
@@ -27,8 +28,11 @@ CubeLutEffect: game data, a full mirror
 DDGIVolume: game data, a full mirror
 DebandEffect: game data, a full mirror
 DecalProjector: game data, a full mirror
+DecayingPaintLayerSettings: element struct, mirrored inside its owner
 DepthOfFieldEffect: game data, a full mirror
 DepthPixelationEffect: game data, a full mirror
+DirtLayerSettings: element struct, mirrored inside its owner
+EdgeWearLayerSettings: element struct, mirrored inside its owner
 ExposureAdjustmentEffect: game data, a full mirror
 FarRepresentation: engine-internal, no mirror (@ge-engine-internal)
 FastBlurEffect: game data, a full mirror
@@ -62,7 +66,9 @@ MarkupVolume: editor-only, no mirror (@ge-editor-only)
 MeasureComponent: editor-only, no mirror (@ge-editor-only)
 MeshGPUData: engine-internal, no mirror (@ge-engine-internal)
 MeshRenderer: game data, a full mirror
+MicroScatterLayerSettings: element struct, mirrored inside its owner
 MorphTargetWeights: game data, a full mirror
+MossLayerSettings: element struct, mirrored inside its owner
 MotionBlurEffect: game data, a full mirror
 Name: game data, a full mirror
 NavigationAgent: game data, a full mirror
@@ -157,6 +163,13 @@ SplineSpanOverride: element struct, mirrored inside its owner
 SplineWall: game data, a full mirror
 Sprite2D: game data, a full mirror
 SubsurfaceScatteringEffect: game data, a full mirror
+SurfaceAging: game data, a full mirror
+SurfaceAgingBrushMask: game data, a full mirror
+SurfaceAgingBrushStroke: element struct, mirrored inside its owner
+SurfaceAgingOverride: engine-internal, no mirror (@ge-engine-internal)
+SurfaceCurvatureSettings: element struct, mirrored inside its owner
+SurfaceHeightMaskSettings: element struct, mirrored inside its owner
+SurfaceOrientationSettings: element struct, mirrored inside its owner
 SurfaceWeathering: game data, a full mirror
 TemplateGroundPlaceholder: editor-only, no mirror (@ge-editor-only)
 Terrain: game data, a full mirror
@@ -182,6 +195,7 @@ VolumetricClouds: game data, a full mirror
 VolumetricFogEffect: game data, a full mirror
 WaterRipplePool: game data, a full mirror
 WaterRippleSplasher: game data, a full mirror
+WearTearLayerSettings: element struct, mirrored inside its owner
 WeatherManager: game data, a full mirror
 WeatherReceiver: game data, a full mirror
 WindVolume: game data, a full mirror

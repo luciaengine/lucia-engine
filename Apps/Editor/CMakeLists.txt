@@ -27,6 +27,7 @@ set(EDITOR_SOURCES
     Source/SceneView/TileMapPaintTool.cpp
     Source/SceneView/Moss/MossSurfacePaint.cpp
     Source/SceneView/Moss/MossBrush.cpp
+    Source/SceneView/SurfaceAging/SurfaceAgingTool.cpp
     Source/SceneView/Moss/MossTufts.cpp
     Source/SceneView/Moss/MossBakeQueue.cpp
     Source/SceneView/TileMapPaintToolStripEntry.cpp
@@ -448,6 +449,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/Particles/ParticleRendererInspector.cpp
 	Source/Inspectors/PostProcessVolumeInspector.cpp
 	Source/Inspectors/WindVolumeInspector.cpp
+	Source/Inspectors/SurfaceAging/SurfaceAgingInspector.cpp
 	Source/Inspectors/ForestStandInspector.cpp
 	Source/Inspectors/PostProcessEffects/BloomEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/ChromaticAberrationEffectInspector.cpp
@@ -1024,6 +1026,8 @@ set(EDITOR_HEADERS
 	Include/Inspectors/Particles/ParticleStack/ParticleStackReference.h
 	Include/Inspectors/Particles/ParticleRendererInspector.h
 	Include/Inspectors/WindVolumeInspector.h
+	Include/Inspectors/SurfaceAging/SurfaceAgingInspector.h
+	Include/SceneView/SurfaceAging/SurfaceAgingTool.h
 	Include/Inspectors/ForestStandInspector.h
 	Include/Inspectors/AudioInspector.h
 	Include/Inspectors/AudioEmitterInspector.h

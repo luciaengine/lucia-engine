@@ -169,6 +169,7 @@
 #include "Thumbnails/TileThumbnailHandler.h"
 #include "TileMap/TileMapEditorIntegration.h"
 #include "SceneView/Moss/MossBrush.h"
+#include "SceneView/SurfaceAging/SurfaceAgingTool.h"
 #include "SceneView/Moss/MossBakeQueue.h"
 #include "Panels/AssetsPanel.h"
 #include "Panels/TodoPanel.h"
@@ -5649,6 +5650,7 @@ bool EditorApplication::Initialize()
             m_TileMapEditor = std::make_unique<Editor::TileMapEditorIntegration>();
             m_TileMapEditor->Attach(tileMap);
             Editor::RegisterMossBrush();
+            Editor::RegisterSurfaceAgingTool();
         }
         if (m_EditorToolbar)
             m_EditorToolbar->Refresh();

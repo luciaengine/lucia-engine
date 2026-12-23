@@ -1307,6 +1307,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/WindECS)
     add_subdirectory(Engine/Modules/MeshPicking)
     add_subdirectory(Engine/Modules/LevelDesign)
+    add_subdirectory(Engine/Modules/SurfaceAging)
     add_subdirectory(Engine/Modules/GaussianSplatting)
     # This list must cover every entry of Engine/CMakeLists.txt's
     # GE_ENGINE_MODULES: Engine splices each one's objects in, so a module
@@ -1422,6 +1423,7 @@ add_subdirectory(Engine/Modules/SceneBvh)
 add_subdirectory(Engine/Modules/Terrain)
 add_subdirectory(Engine/Modules/PageStreaming) # Terrain page stores, cooker, page loader
 add_subdirectory(Engine/Modules/TerrainECS)
+add_subdirectory(Engine/Modules/SurfaceAging)
 add_subdirectory(Engine/Modules/TerrainGrass)
 
 # Ocean rendering module

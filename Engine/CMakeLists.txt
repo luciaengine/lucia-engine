@@ -181,6 +181,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/Systems/RigidAnimationSystem.cpp
 	Source/Engine/Rendering/Systems/SkinningUploadSystem.cpp
 	Source/Engine/Rendering/Systems/MorphTargetSystem.cpp
+	Source/Engine/Rendering/Systems/SurfaceAgingSystem.cpp
 	Source/Engine/Rendering/AnimationSampling.cpp
 	Source/Engine/Rendering/ClipChannelBonesTable.cpp
 	Source/Engine/Rendering/AnimationEventDispatch.cpp
@@ -1566,7 +1567,7 @@ set(GE_ENGINE_MODULES
     Pathfinding PathfindingECS AI AIECS SpatialGrid SpatialGridECS Wind WindECS Terrain PageStreaming TerrainECS TerrainGrass CBTTerrain CBTTerrainECS Ocean Spline SplineGeometry SplineLayout SplineECS SplineRecipes MarkupECS Graph
     Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
     Sprite2D TileMap TileMapECS Localization
-    Networking NetworkingECS ProceduralMaterial LevelDesign GaussianSplatting PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
+    Networking NetworkingECS ProceduralMaterial LevelDesign SurfaceAging GaussianSplatting PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
 target_link_libraries(Engine
     PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )
