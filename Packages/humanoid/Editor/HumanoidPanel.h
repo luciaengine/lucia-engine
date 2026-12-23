@@ -2,6 +2,7 @@
 
 #include "Authoring.h"
 #include "HumanoidNavigation.h"
+#include "PosePresets.h"
 #include "NativeScripting/UserModuleHandle.h"
 #include "Editor/SceneViewTools.h"
 #include "Editor/PanelColorPicker.h"
@@ -115,6 +116,7 @@ private:
     float m_EyeTime = 0;
     bool m_Aiming = false;
     void ApplyJoint(size_t index, const glm::quat& q, bool mirror);
+    JointPoseAngles m_JointAngles;
     std::optional<CharacterPreview::JointHandle> m_JointDrag;
     bool m_Twist = false;
     void SetPose(int index, float strength, bool correct);

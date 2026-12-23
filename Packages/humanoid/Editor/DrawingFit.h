@@ -6,6 +6,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace GameEngine::Humanoid
@@ -66,7 +67,8 @@ struct DrawingFit
         }
         bool Inside(float x,float y) const
         {
-            const int a = int(x*X)+1, b = int(y*Y)+1;
+            const int a = static_cast<int>(std::floor(x * X)) + 1;
+            const int b = static_cast<int>(std::floor(y * Y)) + 1;
             return a > 0 && a < Size-1 && b > 0 && b < Size-1 && Mask[b*Size+a] != 2;
         }
     };

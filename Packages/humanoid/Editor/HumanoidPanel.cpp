@@ -3861,19 +3861,7 @@ void HumanoidPanel::AddPresets(UIElement& fields)
 
 void HumanoidPanel::ApplyJoint(size_t index, const glm::quat& q, bool mirror)
 {
-    auto& nodes = m_Document.Model["nodes"];
-    nodes[index]["rotation"] = {q.x, q.y, q.z, q.w};
-    if (!m_Starter)
-        return;
-    m_Document.Model["asset"]["extras"].erase("posePreset");
-    const auto name = Name(nodes[index], "");
-    if (mirror && m_Mirror && (name.starts_with("Left") || name.starts_with("Right")))
-    {
-        const auto opposite = name.starts_with("Left") ? "Right" + name.substr(4) : "Left" + name.substr(5);
-        for (auto& sibling : nodes)
-            if (Name(sibling, "") == opposite)
-                sibling["rotation"] = {q.x, -q.y, -q.z, q.w};
-    }
+    m_JointAngles.ApplyRotation(m_Document.Model, index, q, m_Starter, mirror && m_Mirror);
 }
 
 void HumanoidPanel::SetPose(int index, float strength, bool correct)
@@ -4072,6 +4060,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
     const auto& skin = skins[m_Skin];
     if (!skin.contains("joints"))
         return;
+    m_JointAngles.Clear();
     constexpr size_t kPageSize = 24;
     size_t matched = 0;
     if (m_JointPage)
@@ -4100,20 +4089,13 @@ void HumanoidPanel::AddPose(UIElement& fields)
         if (!rotation.is_array() || rotation.size() != 4 ||
             !std::ranges::all_of(rotation, [](const Json& value) { return value.is_number(); }))
             continue;
-        const Mathematics::Quaternion q(rotation[3].get<float>(), rotation[0].get<float>(),
-                                        rotation[1].get<float>(), rotation[2].get<float>());
-        auto angles = std::make_shared<Mathematics::Vector3>(glm::degrees(glm::eulerAngles(q.GetGLM())));
+        const auto angles = m_JointAngles.Register(node, index);
         auto& section = Section(fields, title, "humanoid-tool-rig");
         constexpr const char* kAxes[] = {"Pitch", "Yaw", "Roll"};
         for (int axis = 0; axis < 3; ++axis)
         {
-            Control(section, kAxes[axis], static_cast<glm::vec3>(*angles)[axis], [this, index, angles, axis](float value) {
-                auto xyz = static_cast<glm::vec3>(*angles);
-                xyz[axis] = value;
-                *angles = Mathematics::Vector3(xyz);
-                const Mathematics::Quaternion posed(glm::quat(glm::radians(xyz)));
-                const auto& r = posed.GetGLM();
-                ApplyJoint(index, r, true);
+            Control(section, kAxes[axis], static_cast<glm::vec3>(angles)[axis], [this, index, axis](float value) {
+                m_JointAngles.SetAxis(m_Document.Model, index, axis, value, m_Starter, m_Mirror);
             }, -180, 180);
         }
     }

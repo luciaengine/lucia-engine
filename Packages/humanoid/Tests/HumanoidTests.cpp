@@ -3435,6 +3435,148 @@ TEST(Humanoid, ParallelRenderMatchesSerialAndInteractiveResizeScalesPan)
     EXPECT_EQ(serialPreview.Height, 652);
 }
 
+TEST(Humanoid, MirrorJointEditUpdatesOppositeSliderAngles)
+{
+    auto doc = MakeStarterRig();
+    const auto& nodes = doc.Model["nodes"];
+    size_t leftArm = nodes.size();
+    size_t rightArm = nodes.size();
+    for (size_t i = 0; i < nodes.size(); ++i)
+    {
+        const auto name = nodes[i].value("name", std::string());
+        if (name == "LeftUpperArm")
+            leftArm = i;
+        else if (name == "RightUpperArm")
+            rightArm = i;
+    }
+    ASSERT_LT(leftArm, nodes.size());
+    ASSERT_LT(rightArm, nodes.size());
+
+    JointPoseAngles state;
+    state.Register(nodes[leftArm], leftArm);
+    state.Register(nodes[rightArm], rightArm);
+
+    // Edit LeftUpperArm Pitch and Yaw with mirror enabled.
+    state.SetAxis(doc.Model, leftArm, 0, 30.f, true, true);
+    state.SetAxis(doc.Model, leftArm, 1, 20.f, true, true);
+
+    // Now edit only RightUpperArm Roll; mirrored Pitch and Yaw must stay intact.
+    state.SetAxis(doc.Model, rightArm, 2, 15.f, true, false);
+
+    const auto& r = doc.Model["nodes"][rightArm]["rotation"];
+    const glm::quat actual(r[3].get<float>(), r[0].get<float>(), r[1].get<float>(), r[2].get<float>());
+    const glm::quat expected(glm::radians(glm::vec3(30.f, -20.f, 15.f)));
+    EXPECT_NEAR(std::abs(glm::dot(actual, expected)), 1.f, 1e-4f);
+}
+
+TEST(Humanoid, SilhouetteInsideRejectsNegativeCoordinatesOnLargeImages)
+{
+    Image::Image8 image;
+    image.Valid = true;
+    image.Width = 512;
+    image.Height = 512;
+    image.Pixels.assign(size_t(image.Width) * image.Height * 4, 0);
+    // Fill a solid foreground block touching x = 0 and y = 0 (corner stays transparent).
+    for (int y = 0; y < 64; ++y)
+    {
+        for (int x = 0; x < 64; ++x)
+        {
+            if (x == 0 && y == 0)
+                continue;
+            const size_t k = (size_t(y) * image.Width + x) * 4;
+            image.Pixels[k + 0] = 200;
+            image.Pixels[k + 1] = 200;
+            image.Pixels[k + 2] = 200;
+            image.Pixels[k + 3] = 255;
+        }
+    }
+    const DrawingFit::Silhouette outline(image, 0, int(image.Height) - 1);
+    ASSERT_TRUE(outline.Inside(0.f, 10.f));
+    ASSERT_TRUE(outline.Inside(10.f, 0.f));
+    EXPECT_FALSE(outline.Inside(-1.f, 10.f));
+    EXPECT_FALSE(outline.Inside(10.f, -1.f));
+}
+
+TEST(Humanoid, BakeStarterComposesAuthoredHairRotationInIdle)
+{
+    StarterSettings settings;
+    auto source = MakeStarterRig(settings);
+    size_t hair = source.Model["nodes"].size();
+    for (size_t i = 0; i < source.Model["nodes"].size(); ++i)
+        if (source.Model["nodes"][i].value("name", std::string()) == "Hair")
+            hair = i;
+    ASSERT_LT(hair, source.Model["nodes"].size());
+
+    const glm::quat authored = glm::angleAxis(glm::radians(25.f), glm::vec3(0.f, 1.f, 0.f));
+    source.Model["nodes"][hair]["rotation"] = {authored.x, authored.y, authored.z, authored.w};
+
+    const auto baked = BakeStarter(source, settings);
+    const auto& idle = baked.Model.at("animations").at(0);
+    size_t samplerIndex = idle.at("samplers").size();
+    for (const auto& channel : idle.at("channels"))
+        if (channel.at("target").at("node").get<size_t>() == hair &&
+            channel.at("target").at("path").get<std::string>() == "rotation")
+            samplerIndex = channel.at("sampler").get<size_t>();
+    ASSERT_LT(samplerIndex, idle.at("samplers").size());
+
+    const auto keys = Stream(baked, idle.at("samplers").at(samplerIndex).at("output").get<size_t>());
+    ASSERT_GE(keys.size(), 4u);
+    const glm::quat frame0(keys[3], keys[0], keys[1], keys[2]);
+    EXPECT_NEAR(std::abs(glm::dot(frame0, authored)), 1.f, 1e-4f);
+}
+
+TEST(Humanoid, SculptCorrectiveSkipsUnriggedAndKeepsOriginalIndex)
+{
+    CharacterDocument unrigged;
+    unrigged.Model = {{"asset", {{"extras", {{"luciaSculpt", {{0.f, 0.f, 0.f, .1f, 0.f, 0.f, .2f, 0}}}}}}}};
+    const auto before = unrigged.Model;
+    EXPECT_FALSE(CaptureCorrective(unrigged));
+    EXPECT_EQ(unrigged.Model, before);
+
+    auto doc = MakeStarterRig();
+    auto& extras = doc.Model["asset"]["extras"];
+    // Entry 0 is skipped (non-positive radius); entry 1 is valid and bound as a corrective at index "1".
+    extras["luciaSculpt"] = {
+        {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0},
+        {0.f, 0.f, 0.f, .1f, 0.f, 0.f, .2f, 0}
+    };
+    ASSERT_TRUE(CaptureCorrective(doc));
+    ASSERT_TRUE(extras.contains("correctives") && extras["correctives"].contains("1"));
+
+    // Move a joint far from the captured pose; the corrective must fade stroke 1.
+    const size_t joint = doc.Model["skins"][0]["joints"][0].get<size_t>();
+    doc.Model["nodes"][joint]["rotation"] = {0.f, .70710678f, 0.f, .70710678f};
+    const auto strokes = Strokes(doc);
+    ASSERT_EQ(strokes.size(), 1u);
+    EXPECT_LT(strokes[0].Delta.x, .05f);
+}
+
+TEST(Humanoid, ApplySculptValidatesAllPrimitivesBeforeMutating)
+{
+    auto doc = MakeStarterRig();
+    ASSERT_GE(doc.Model["meshes"].size(), 2u);
+    doc.Model["asset"]["extras"]["luciaSculpt"] = {{0.f, 1.f, 0.f, .05f, 0.f, 0.f, 2.f, 0}};
+    const size_t lastPos = doc.Model["meshes"].back()["primitives"][0]["attributes"]["POSITION"].get<size_t>();
+    doc.Model["accessors"][lastPos]["sparse"] = nlohmann::json::object();
+
+    const auto binaryBefore = doc.Binary;
+    const auto modelBefore = doc.Model;
+    EXPECT_FALSE(ApplySculpt(doc));
+    EXPECT_EQ(doc.Binary, binaryBefore);
+    EXPECT_EQ(doc.Model, modelBefore);
+
+    auto badPos = MakeStarterRig();
+    badPos.Model["asset"]["extras"]["luciaSculpt"] = {{0.f, 1.f, 0.f, .05f, 0.f, 0.f, 2.f, 0}};
+    badPos.Model["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = "invalid";
+    EXPECT_NO_THROW(EXPECT_FALSE(ApplySculpt(badPos)));
+
+    auto badView = MakeStarterRig();
+    badView.Model["asset"]["extras"]["luciaSculpt"] = {{0.f, 1.f, 0.f, .05f, 0.f, 0.f, 2.f, 0}};
+    const size_t firstPos = badView.Model["meshes"][0]["primitives"][0]["attributes"]["POSITION"].get<size_t>();
+    badView.Model["accessors"][firstPos]["bufferView"] = "invalid";
+    EXPECT_NO_THROW(EXPECT_FALSE(ApplySculpt(badView)));
+}
+
 TEST(Humanoid, LiveFaceRejectsOutOfBoundsVertexIndices)
 {
     Mesh mesh;

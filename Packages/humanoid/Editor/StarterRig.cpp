@@ -525,6 +525,15 @@ public:
         m_Model["skins"][0]["inverseBindMatrices"] = Buffer(m_Bind, "MAT4", kFloat);
         constexpr int kFrames = 60;
         const Vector3 rest = m_Centers[spine] - m_Centers[0];
+        glm::quat hairBase(1.f, 0.f, 0.f, 0.f);
+        if (m_Source && m_Source->Model.contains("nodes") && m_Source->Model["nodes"].is_array() &&
+            hair >= 0 && static_cast<size_t>(hair) < m_Source->Model["nodes"].size())
+        {
+            const auto base = m_Source->Model["nodes"][hair].value("rotation", Json::array({0, 0, 0, 1}));
+            if (base.is_array() && base.size() == 4 &&
+                std::ranges::all_of(base, [](const Json& value) { return value.is_number(); }))
+                hairBase = glm::quat(base[3].get<float>(), base[0].get<float>(), base[1].get<float>(), base[2].get<float>());
+        }
         std::vector<float> times;
         std::vector<Vector3> offsets;
         std::vector<Vector4> rotations;
@@ -535,8 +544,8 @@ public:
             times.push_back(t * motion.Duration);
             offsets.push_back(rest + Vector3{0, motion.Lift * .5f * (1.f - std::cos(phase)), 0});
             const float swing = std::sin(phase * 2.f) * std::exp(-motion.Damping * t * 4.f);
-            const auto rotation = Quaternion::FromAxisAngle({1, 0, 0}, ToRadians(motion.Sway * swing));
-            const auto& q = rotation.GetGLM();
+            const auto sway = Quaternion::FromAxisAngle({1, 0, 0}, ToRadians(motion.Sway * swing));
+            const auto q = hairBase * sway.GetGLM();
             rotations.emplace_back(q.x, q.y, q.z, q.w);
         }
         const int time = Buffer(times, "SCALAR", kFloat);

@@ -57,16 +57,31 @@ inline void ClearSmoothing(CharacterDocument& doc)
 
 inline bool CaptureCorrective(CharacterDocument& doc)
 {
+    if (!doc.Model.is_object() || !doc.Model.contains("asset") || !doc.Model["asset"].is_object() ||
+        !doc.Model["asset"].contains("extras") || !doc.Model["asset"]["extras"].is_object())
+        return false;
     auto& extras = doc.Model["asset"]["extras"];
     if (!extras.contains("luciaSculpt") || !extras["luciaSculpt"].is_array() || extras["luciaSculpt"].empty())
         return false;
-    auto& edits = extras["luciaSculpt"];
-    if (edits.back().size() == 9 && edits.back()[8] != 0)
+    const auto& edits = extras["luciaSculpt"];
+    if (!edits.back().is_array() || (edits.back().size() == 9 && edits.back()[8] != 0))
         return false;
+    if (!doc.Model.contains("skins") || !doc.Model["skins"].is_array() || doc.Model["skins"].empty() ||
+        !doc.Model["skins"][0].is_object() || !doc.Model["skins"][0].contains("joints") ||
+        !doc.Model["skins"][0]["joints"].is_array() || doc.Model["skins"][0]["joints"].empty() ||
+        !doc.Model.contains("nodes") || !doc.Model["nodes"].is_array())
+        return false;
+    const auto& nodes = doc.Model["nodes"];
     nlohmann::json pose = nlohmann::json::array();
     for (const auto& joint : doc.Model["skins"][0]["joints"])
-        pose.push_back(doc.Model["nodes"].at(joint.get<size_t>()).value("rotation",
-                       nlohmann::json::array({0,0,0,1})));
+    {
+        if (!joint.is_number_unsigned() && !(joint.is_number_integer() && joint.get<int64_t>() >= 0))
+            return false;
+        const size_t index = joint.get<size_t>();
+        if (index >= nodes.size() || !nodes[index].is_object())
+            return false;
+        pose.push_back(nodes[index].value("rotation", nlohmann::json::array({0, 0, 0, 1})));
+    }
     extras["correctives"][std::to_string(edits.size() - 1)] = std::move(pose);
     return true;
 }
@@ -100,19 +115,25 @@ inline float CorrectiveWeight(const CharacterDocument& doc, const nlohmann::json
 inline std::vector<SculptStroke> Strokes(const CharacterDocument& doc)
 {
     std::vector<SculptStroke> result;
-    if (!doc.Model.contains("asset") || !doc.Model["asset"].contains("extras") ||
-        !doc.Model["asset"]["extras"].contains("luciaSculpt"))
+    if (!doc.Model.is_object() || !doc.Model.contains("asset") || !doc.Model["asset"].is_object() ||
+        !doc.Model["asset"].contains("extras") || !doc.Model["asset"]["extras"].is_object() ||
+        !doc.Model["asset"]["extras"].contains("luciaSculpt") ||
+        !doc.Model["asset"]["extras"]["luciaSculpt"].is_array())
         return result;
     const auto& extras = doc.Model["asset"]["extras"];
-    for (const auto& s : extras["luciaSculpt"])
+    const auto& strokes = extras["luciaSculpt"];
+    const bool hasCorrectives = extras.contains("correctives") && extras["correctives"].is_object();
+    for (size_t i = 0; i < strokes.size(); ++i)
     {
+        const auto& s = strokes[i];
         if (result.size() == 128 || !s.is_array() || (s.size() != 8 && s.size() != 9) ||
             !std::ranges::all_of(s, [](const auto& n) { return n.is_number(); }) || s[6] <= 0)
             continue;
-        result.push_back({{s[0], s[1], s[2]}, {s[3], s[4], s[5]}, s[6], s[7] != 0, s.size() == 9 ? std::clamp(s[8].get<float>(), -1.f, 1.f) : 0.f});
-        if (extras.contains("correctives"))
+        result.push_back({{s[0], s[1], s[2]}, {s[3], s[4], s[5]}, s[6], s[7] != 0,
+                          s.size() == 9 ? std::clamp(s[8].get<float>(), -1.f, 1.f) : 0.f});
+        if (hasCorrectives)
         {
-            const auto key = std::to_string(result.size() - 1);
+            const auto key = std::to_string(i);
             if (extras["correctives"].contains(key))
                 result.back().Delta *= CorrectiveWeight(doc, extras["correctives"][key]);
         }
