@@ -34,7 +34,37 @@ void main()
     }
 
     vec2 uv = (vec2(px) + 0.5) / vec2(size);
-    float vis = clamp(textureLod(uWdfShadow, uv, 0.0).r, 0.0, 1.0);
+    ivec2 wdfSize = textureSize(uWdfShadow, 0);
+    float vis = 1.0;
+    if (wdfSize == size)
+    {
+        vis = clamp(texelFetch(uWdfShadow, px, 0).r, 0.0, 1.0);
+    }
+    else
+    {
+        vec2 hc = (vec2(px) + 0.5) * (vec2(wdfSize) / vec2(size)) - 0.5;
+        ivec2 h0 = ivec2(floor(hc));
+        vec2 f = clamp(hc - vec2(h0), 0.0, 1.0);
+        float sigma = max(depth * 0.04, 1e-5);
+        float sum = 0.0;
+        float wSum = 0.0;
+        for (int oy = 0; oy <= 1; ++oy)
+        {
+            for (int ox = 0; ox <= 1; ++ox)
+            {
+                ivec2 h = clamp(h0 + ivec2(ox, oy), ivec2(0), wdfSize - ivec2(1));
+                float bw = (ox == 0 ? (1.0 - f.x) : f.x) * (oy == 0 ? (1.0 - f.y) : f.y);
+                vec2 hUv = (vec2(h) + 0.5) / vec2(wdfSize);
+                float sDepth = textureLod(uDepth, hUv, 0.0).r;
+                float sVis = clamp(texelFetch(uWdfShadow, h, 0).r, 0.0, 1.0);
+                float dw = exp(-abs(depth - sDepth) / sigma);
+                float w = bw * dw;
+                sum += sVis * w;
+                wSum += w;
+            }
+        }
+        vis = (wSum > 1e-5) ? (sum / wSum) : clamp(textureLod(uWdfShadow, uv, 0.0).r, 0.0, 1.0);
+    }
     uint visByte = uint(round(vis * 255.0));
 
     if (pc.hasExistingMask != 0u)

@@ -118,7 +118,11 @@ void main() {
     uint zTotal = gl_GlobalInvocationID.z;
     uint cascadeIdx = zTotal / res;
     uint gz = zTotal % res;
-    if (cascadeIdx >= cascadeCount)
+    uint numCascades = cascadeCount & 0xFFu;
+    uint dirtyMask = (cascadeCount >> 8u) & 0xFFu;
+    if (cascadeIdx >= numCascades)
+        return;
+    if (dirtyMask != 0u && ((dirtyMask & (1u << cascadeIdx)) == 0u))
         return;
 
     WdfCascade cas = wdfCascades.cascades[cascadeIdx];

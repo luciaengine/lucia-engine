@@ -1311,7 +1311,7 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
                 localWdf = phys;
         }
         UpsertPassTexture(resources, HashStringId("ge_wdfLocalShadowMaskTex"),
-                   localWdf, m_Textures->GetSampler(Rendering::SamplerPreset::PointClamp));
+                   localWdf, m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp));
     }
 
     if (vfr && HasKeyword(passKeywords, MaterialKeyword::VirtualShadowMaps))

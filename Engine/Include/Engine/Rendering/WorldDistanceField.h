@@ -156,7 +156,8 @@ public:
                        float maxDistance,
                        Rendering::RenderGraph::RGBuffer outCascades,
                        Rendering::RenderGraph::RGBuffer outDistanceField,
-                       std::span<const float> meshAtlas = {});
+                       std::span<const float> meshAtlas = {},
+                       uint32 dirtyCascadeMask = 0xFFFFFFFFu);
 
     bool DeclareDFAO(Rendering::RenderGraph::RGFrame& frame,
                      Rendering::RenderGraph::RGBuffer cascadesBuf,
@@ -189,6 +190,7 @@ public:
     bool DeclareDfaoComposite(Rendering::RenderGraph::RGFrame& frame,
                               Rendering::RenderGraph::RGTexture dfaoTex,
                               Rendering::RenderGraph::RGTexture existingAoTex,
+                              Rendering::RenderGraph::RGTexture depthTex,
                               float intensity,
                               uint32 outWidth,
                               uint32 outHeight,
@@ -385,6 +387,7 @@ public:
 
     uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
     uint64_t GetClipmapBuildCount() const { return m_ClipmapBuildCount; }
+    uint64_t GetClipmapCacheHitCount() const { return m_ClipmapCacheHitCount; }
     void Shutdown();
 
 private:
@@ -393,14 +396,30 @@ private:
         WorldDistanceFieldConfig config{};
         std::vector<WdfPrimitiveGPU> primitives;
         std::vector<float> meshAtlas;
+        uint64_t contentHash = 0u;
+    };
+
+    struct PersistentClipmapState
+    {
+        uint64_t WorldId = 0u;
+        uint64_t ContentHash = 0u;
+        uint32 Resolution = 0u;
+        uint32 CascadeCount = 0u;
+        float MaxDistance = 0.0f;
+        Rendering::BufferHandle LastCascadesHandle{};
+        Rendering::BufferHandle LastDfHandle{};
+        WdfCascadeGPU LastCascades[kWdfMaxCascades]{};
+        bool Initialized = false;
     };
 
     Rendering::IDevice* m_Device = nullptr;
     WorldDistanceFieldPass m_Pass;
     FlatMap<uint64_t, WorldEntry> m_Worlds;
     FlatMap<uint64_t, WdfViewClipmapRG> m_ViewClipmaps;
+    FlatMap<uint64_t, PersistentClipmapState> m_PersistentClipmaps;
     uint64_t m_DispatchedFrameCount = 0u;
     uint64_t m_ClipmapBuildCount = 0u;
+    uint64_t m_ClipmapCacheHitCount = 0u;
 };
 
 } // namespace GameEngine::Engine::Renderer

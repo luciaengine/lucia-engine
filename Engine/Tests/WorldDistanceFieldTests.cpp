@@ -1043,3 +1043,141 @@ TEST(WorldDistanceFieldPolicy, CpuSweepWorldDistanceFieldHitsPrimitivesAndBakedM
     EXPECT_TRUE(SweepWorldDistanceField(archPrims, grid.Distances, {0.0f, 2.5f, -2.0f}, {0.0f, 2.5f, 2.0f}, 0.05f, hitPos, hitNormal));
     EXPECT_LT(hitNormal.z, -0.5f);
 }
+
+TEST(WorldDistanceFieldTest, GpuClipmapSkipsRebuildWhenStaticAndRebuildsOnlyMovedCascade)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint64_t kWorldId = 41u;
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 16u;
+    cfg.cascadeCount = 2u;
+    cfg.baseVoxelSize = 0.5f;
+    cfg.maxDistance = 12.0f;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfSphere({0.0f, 2.0f, 0.0f}, 1.0f)}, cfg);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    // Frame 0: initial cold build.
+    frame.BeginFrame(0);
+    const WdfViewClipmapRG c0 = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 0.0f, 0.0f}, 24.0f);
+    ASSERT_TRUE(c0.IsValid());
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 1u);
+    EXPECT_EQ(feature.GetClipmapCacheHitCount(), 0u);
+
+    // Frame 1: identical focus & primitives -> cache hit, zero rebuild.
+    frame.BeginFrame(1);
+    const WdfViewClipmapRG c1 = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 0.0f, 0.0f}, 24.0f);
+    ASSERT_TRUE(c1.IsValid());
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 1u);
+    EXPECT_EQ(feature.GetClipmapCacheHitCount(), 1u);
+
+    // Frame 2: shift focus by 0.6m (snaps cascade 0 at 0.5m voxel, leaves cascade 1 at 1.0m? Wait: 0.6 -> 0.5 vs 1.0; use 0.45m for cascade 0 only).
+    frame.BeginFrame(2);
+    const WdfViewClipmapRG c2 = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.45f, 0.0f, 0.0f}, 24.0f);
+    ASSERT_TRUE(c2.IsValid());
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 2u);
+
+    // Frame 3: primitive content change invalidates cache.
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfSphere({1.0f, 2.0f, 0.0f}, 1.5f)}, cfg);
+    frame.BeginFrame(3);
+    const WdfViewClipmapRG c3 = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.45f, 0.0f, 0.0f}, 24.0f);
+    ASSERT_TRUE(c3.IsValid());
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 3u);
+
+    feature.Shutdown();
+    device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, GpuHalfResBilateralUpsamplePreservesDepthDiscontinuity)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    if (!device->IsTextureFormatSupported(
+            TextureFormat::R32_UINT,
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)))
+        GTEST_SKIP() << "R32_UINT storage image unsupported";
+
+    constexpr uint32 kFullW = 80u;
+    constexpr uint32 kFullH = 80u;
+    constexpr uint32 kHalfW = 40u;
+    constexpr uint32 kHalfH = 40u;
+
+    // Left half foreground (depth = 0.8), right half background (depth = 0.2).
+    std::vector<float> depthPixels(kFullW * kFullH, 0.2f);
+    for (uint32 y = 0u; y < kFullH; ++y)
+        for (uint32 x = 0u; x < kFullW / 2u; ++x)
+            depthPixels[y * kFullW + x] = 0.8f;
+
+    // Half-res shadow texture: left half fully lit (1.0), right half shadowed (0.0).
+    std::vector<uint16_t> halfPixels(kHalfW * kHalfH * 4u, 0u);
+    auto floatToHalf = [](float v) -> uint16_t { return v > 0.5f ? 0x3C00u : 0x0000u; };
+    for (uint32 y = 0u; y < kHalfH; ++y)
+    {
+        for (uint32 x = 0u; x < kHalfW; ++x)
+        {
+            const uint16_t h = floatToHalf(x < kHalfW / 2u ? 1.0f : 0.0f);
+            const size_t idx = (static_cast<size_t>(y) * kHalfW + x) * 4u;
+            halfPixels[idx + 0u] = h;
+            halfPixels[idx + 1u] = h;
+            halfPixels[idx + 2u] = h;
+            halfPixels[idx + 3u] = h;
+        }
+    }
+
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kFullW, kFullH, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    const TextureHandle wdfHalfTex = CreateAndUploadTexture2D(*device, kHalfW, kHalfH, TextureFormat::R16G16B16A16_FLOAT,
+                                                              halfPixels.data(), halfPixels.size() * sizeof(uint16_t));
+    ASSERT_TRUE(depthTex.IsValid() && wdfHalfTex.IsValid());
+
+    WorldDistanceFieldPass pass;
+    ASSERT_TRUE(pass.Initialize(*device));
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+
+    const RG::RGTexture depthRG =
+        frame.ImportExternalTexture("Bilateral.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    const RG::RGTexture halfRG =
+        frame.ImportExternalTexture("Bilateral.Half", wdfHalfTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+    TextureDesc maskDesc{};
+    maskDesc.width = kFullW;
+    maskDesc.height = kFullH;
+    maskDesc.format = static_cast<uint32_t>(TextureFormat::R32_UINT);
+    maskDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource | TextureUsage::TransferSrc);
+    const RG::RGTexture maskRG = frame.CreateTexture("Bilateral.Mask", maskDesc);
+    ASSERT_TRUE(pass.DeclareCombineShadowMask(frame, depthRG, halfRG, {}, kFullW, kFullH, maskRG));
+    frame.RequireTransferUsage(maskRG, TextureUsage::TransferSrc);
+    frame.MarkOutput(maskRG);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto out = ReadbackR32UintTexture(*device, frame, maskRG, kFullW, kFullH);
+    // Right beside the discontinuity: foreground pixel (39, 40) stays fully lit; background pixel (40, 40) stays shadowed.
+    EXPECT_GT(out[40u * kFullW + 39u] & 255u, 240u);
+    EXPECT_LT(out[40u * kFullW + 40u] & 255u, 15u);
+
+    pass.Shutdown();
+    device->DestroyTexture(wdfHalfTex);
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}

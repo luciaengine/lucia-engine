@@ -8,6 +8,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D uDfao;
 layout(set = 0, binding = 1) uniform sampler2D uAOIn;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uAOOut;
+layout(set = 0, binding = 3) uniform sampler2D uDepth;
 
 layout(push_constant) uniform PushConstants
 {
@@ -25,7 +26,38 @@ void main()
         return;
 
     vec2 uv = (vec2(px) + 0.5) / vec2(size);
-    vec4 dfao = textureLod(uDfao, uv, 0.0);
+    ivec2 dfaoSize = textureSize(uDfao, 0);
+    vec4 dfao;
+    if (dfaoSize == size)
+    {
+        dfao = texelFetch(uDfao, px, 0);
+    }
+    else
+    {
+        float depth = texelFetch(uDepth, px, 0).r;
+        vec2 hc = (vec2(px) + 0.5) * (vec2(dfaoSize) / vec2(size)) - 0.5;
+        ivec2 h0 = ivec2(floor(hc));
+        vec2 f = clamp(hc - vec2(h0), 0.0, 1.0);
+        float sigma = max(depth * 0.04, 1e-5);
+        vec4 sum = vec4(0.0);
+        float wSum = 0.0;
+        for (int oy = 0; oy <= 1; ++oy)
+        {
+            for (int ox = 0; ox <= 1; ++ox)
+            {
+                ivec2 h = clamp(h0 + ivec2(ox, oy), ivec2(0), dfaoSize - ivec2(1));
+                float bw = (ox == 0 ? (1.0 - f.x) : f.x) * (oy == 0 ? (1.0 - f.y) : f.y);
+                vec2 hUv = (vec2(h) + 0.5) / vec2(dfaoSize);
+                float sDepth = textureLod(uDepth, hUv, 0.0).r;
+                vec4 sVal = texelFetch(uDfao, h, 0);
+                float dw = (depth <= 1e-6) ? (sDepth <= 1e-6 ? 1.0 : 0.0) : exp(-abs(depth - sDepth) / sigma);
+                float w = bw * dw;
+                sum += sVal * w;
+                wSum += w;
+            }
+        }
+        dfao = (wSum > 1e-5) ? (sum / wSum) : textureLod(uDfao, uv, 0.0);
+    }
     float strength = clamp(pc.intensity, 0.0, 1.0);
     float dfaoVis = mix(1.0, clamp(dfao.a, 0.0, 1.0), strength);
     vec3 dfaoBent = dot(dfao.rgb, dfao.rgb) > 1e-4 ? normalize(dfao.rgb) : vec3(0.0);

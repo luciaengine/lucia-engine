@@ -750,7 +750,8 @@ vec3 GE_AccumulateClusteredLighting(
             if ((lightType == 1u || lightType == 2u) && ge_shadowFilterParams.w > 0.5 && lightIdx < 255u)
             {
                 uint packed = ge_cloudShadowSource.w;
-                vec4 wdfVis = texelFetch(ge_wdfLocalShadowMask, ivec2(screenPos), 0);
+                vec2 wdfUv = clamp((screenPos + 0.5) * ge_screenSize.zw, vec2(0.0), vec2(1.0));
+                vec4 wdfVis = textureLod(ge_wdfLocalShadowMask, wdfUv, 0.0);
                 for (int wSlot = 0; wSlot < 4; ++wSlot)
                 {
                     uint slotLight = (packed >> uint(wSlot * 8)) & 255u;
