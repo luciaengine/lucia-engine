@@ -2204,18 +2204,90 @@ static void ExpandTextOutline(const std::string& value, std::vector<StylePropert
                            StylePropertyId::TextOutlineColor, out);
 }
 
+static bool ParseSpringFunction(std::string_view token, Math::SpringParams& out)
+{
+    const std::string lower = ToLowerAscii(TrimWhitespaceView(token));
+    if (lower == "spring")
+    {
+        out = Math::SpringParams{};
+        return true;
+    }
+    if (lower.size() < 9 || !std::string_view(lower).starts_with("spring(") || lower.back() != ')')
+        return false;
+
+    const std::string_view inner = std::string_view(lower).substr(7, lower.size() - 8);
+    std::vector<float> args;
+    size_t pos = 0;
+    while (pos < inner.size())
+    {
+        while (pos < inner.size() && (inner[pos] == ' ' || inner[pos] == '\t' || inner[pos] == ','))
+            ++pos;
+        if (pos >= inner.size())
+            break;
+        size_t end = pos;
+        while (end < inner.size() && inner[end] != ' ' && inner[end] != '\t' && inner[end] != ',')
+            ++end;
+        const std::string_view numStr = inner.substr(pos, end - pos);
+        float v = 0.0f;
+        size_t consumed = 0;
+        if (ParseFloat(numStr, v, consumed) != ParseNumberStatus::Ok ||
+            consumed != numStr.size() || !std::isfinite(v))
+            return false;
+        args.push_back(v);
+        pos = end;
+    }
+
+    if (args.size() < 2 || args.size() > 3)
+        return false;
+    const float stiffness = args[0];
+    const float damping = args[1];
+    const float mass = (args.size() == 3) ? args[2] : 1.0f;
+    if (stiffness <= 0.0f || damping < 0.0f || mass <= 0.0f)
+        return false;
+
+    out = Math::SpringParams{stiffness, damping, mass};
+    return true;
+}
+
+static StyleValue ParseBackdropFilterValue(const std::string& value)
+{
+    const std::string trimmed = ToLowerAscii(TrimWhitespaceView(value));
+    if (trimmed.empty() || trimmed == "none")
+        return 0.0f;
+    if (trimmed.size() < 7 || !std::string_view(trimmed).starts_with("blur(") || trimmed.back() != ')')
+        return std::monostate{};
+
+    const std::string inner = TrimWhitespace(trimmed.substr(5, trimmed.size() - 6));
+    bool ok = false;
+    const float px = ParseFloatPx(inner, &ok);
+    if (!ok || !std::isfinite(px))
+        return std::monostate{};
+    return std::clamp(px, 0.0f, 64.0f);
+}
+
 static StyleValue ParseTransitionValue(const std::string& value)
 {
     std::vector<TransitionEntry> entries;
     if (ToLowerAscii(TrimWhitespaceView(value)) != "none")
     {
-        // Split by comma for multiple transitions
+        // Split by top-level comma so spring(k, c, m) arguments stay intact.
         std::vector<std::string> segments;
         {
             std::string cur;
+            int parenDepth = 0;
             for (char c : value)
             {
-                if (c == ',')
+                if (c == '(')
+                {
+                    ++parenDepth;
+                    cur.push_back(c);
+                }
+                else if (c == ')')
+                {
+                    parenDepth = std::max(0, parenDepth - 1);
+                    cur.push_back(c);
+                }
+                else if (c == ',' && parenDepth == 0)
                 {
                     std::string t = TrimWhitespace(cur);
                     if (!t.empty())
@@ -2234,11 +2306,7 @@ static StyleValue ParseTransitionValue(const std::string& value)
 
         for (const std::string& seg : segments)
         {
-            std::istringstream ss(seg);
-            std::string tok;
-            std::vector<std::string> toks;
-            while (ss >> tok)
-                toks.push_back(tok);
+            const std::vector<std::string> toks = TokenizeWhitespaceOutsideParens(seg);
             if (toks.empty())
                 continue;
 
@@ -2258,6 +2326,7 @@ static StyleValue ParseTransitionValue(const std::string& value)
             {
                 bool timeOk = false;
                 float timeSec = ParseTimeSec(toks[idx], &timeOk);
+                Math::SpringParams springParams{};
                 if (timeOk)
                 {
                     if (!haveDuration)
@@ -2270,11 +2339,19 @@ static StyleValue ParseTransitionValue(const std::string& value)
                         entry.DelaySec = timeSec;
                     }
                 }
+                else if (ParseSpringFunction(toks[idx], springParams))
+                {
+                    entry.Easing = Math::EasingFunction::Spring;
+                    entry.SetSpring(springParams);
+                }
                 else if (IsEasingKeyword(toks[idx]))
                 {
                     entry.Easing = ParseEasingKeyword(toks[idx]);
                 }
             }
+
+            if (entry.Easing == Math::EasingFunction::Spring && !haveDuration)
+                entry.DurationSec = Math::EstimateSpringSettleTime(entry.GetSpring());
 
             entries.push_back(entry);
         }
@@ -3039,6 +3116,7 @@ constexpr PropertyRow kPropertyRows[] = {
     {"transform", StylePropertyId::Transform, &ParseTransformValue},
     {"transform-origin", StylePropertyId::TransformOrigin, &ParseTransformOriginValue},
     {"glow", StylePropertyId::Glow, &ParseGlowValue},
+    {"backdrop-filter", StylePropertyId::BackdropFilter, &ParseBackdropFilterValue},
     {"transition", StylePropertyId::Transition, &ParseTransitionValue},
 };
 

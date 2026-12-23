@@ -163,16 +163,10 @@ void writeClipVaryings(uint flags, uint primTransform, vec2 local, Affine toScre
 
 void main()
 {
-#if defined(GE_COMPAT_PROFILE)
-    // Each run is its own draw, and its first draw-order index arrives in a
-    // push constant. firstInstance is deliberately not the carrier: it does not
-    // reach gl_InstanceIndex through SPIRV-Cross/Metal, and a silently-zero base
-    // would draw every run from the head of the list (Includes/instance_io.glsl
-    // records the same trap for the compat mesh path).
+    // First draw-order index arrives in pc.drawBase (used by compat per-texture
+    // runs and backdrop-filter pre/post draw-range splits); firstInstance is
+    // deliberately not the carrier because SPIRV-Cross/Metal drops it.
     uint instIndex = pc.drawBase + uint(gl_InstanceIndex);
-#else
-    uint instIndex = uint(gl_InstanceIndex);
-#endif
     // DrawOrder indirection: dense [0..drawCount) instance index → sparse
     // persistent slot index. Vertex AND fragment must read the same primitive,
     // so we pass the resolved slot to the fragment as a flat varying (vSlot).

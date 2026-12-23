@@ -251,6 +251,7 @@ static void ApplyPropertyToOverrides(StyleDeclaration& overrides, const StylePro
     case StylePropertyId::TextOutlineColor: overrides.SetById(prop.PropertyId, StyleValue{GetValue<uint32_t>(prop)}, impact); break;
     case StylePropertyId::SelectionColor: overrides.SetById(prop.PropertyId, StyleValue{GetValue<uint32_t>(prop)}, impact); break;
     case StylePropertyId::Glow:          overrides.SetById(prop.PropertyId, StyleValue{GetValue<GlowValue>(prop)}, impact); break;
+    case StylePropertyId::BackdropFilter: overrides.SetById(prop.PropertyId, StyleValue{GetValue<float>(prop)}, impact); break;
     case StylePropertyId::Transition:
     case StylePropertyId::CustomVar:
     case StylePropertyId::DeferredDecl:

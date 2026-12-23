@@ -68,7 +68,24 @@ static constexpr StylePropertyId kLeafInterpolableProperties[] = {
     StylePropertyId::BorderBottomLeftRadius,
     StylePropertyId::BoxShadow,
     StylePropertyId::Glow,
+    StylePropertyId::BackdropFilter,
 };
+
+bool IsSpringSettled(float value, float velocity, float activeElapsed, float durationSec)
+{
+    if (activeElapsed >= std::max(durationSec, 0.05f) * 2.5f)
+        return true;
+    return activeElapsed > 0.0f && std::fabs(1.0f - value) < 0.001f && std::fabs(velocity) < 0.005f;
+}
+
+float ScalarValueForVelocity(const StyleValue& v)
+{
+    if (const auto* f = std::get_if<float>(&v))
+        return *f;
+    if (const auto* len = std::get_if<StyleLength>(&v))
+        return len->Value;
+    return 0.0f;
+}
 
 bool StyleValuesEqual(const StyleValue& a, const StyleValue& b)
 {
@@ -278,18 +295,40 @@ void TransitionEngine::DetectChangesAndStart(UIElement* el, float currentTime)
         TransitionSlot* existing = FindSlot(id, propId);
         if (existing)
         {
-            // Retarget: compute current interpolated value as new start.
+            // Retarget: compute current interpolated value (and spring velocity) as new start.
             float elapsed = currentTime - existing->StartTime;
-            float progress = 0.0f;
+            float easedT = 0.0f;
+            float currentNormVel = 0.0f;
             if (elapsed >= existing->DelaySec)
             {
-                progress = Math::Clamp01(
-                    (elapsed - existing->DelaySec)
-                    / std::max(existing->DurationSec, 0.001f));
+                const float activeElapsed = elapsed - existing->DelaySec;
+                if (existing->Easing == Math::EasingFunction::Spring)
+                {
+                    const Math::SpringEval eval = Math::EvalSpring(
+                        activeElapsed, existing->InitialVelocity, existing->Spring);
+                    easedT = eval.Value;
+                    currentNormVel = eval.Velocity;
+                }
+                else
+                {
+                    const float progress = Math::Clamp01(
+                        activeElapsed / std::max(existing->DurationSec, 0.001f));
+                    easedT = Math::EvalEasing(existing->Easing, progress);
+                }
             }
-            float easedT = Math::EvalEasing(existing->Easing, progress);
             StyleValue interpolated = InterpolateProperty(
                 propId, existing->StartValue, existing->TargetValue, easedT);
+
+            float nextInitialVel = 0.0f;
+            if (entry.Easing == Math::EasingFunction::Spring && existing->Easing == Math::EasingFunction::Spring)
+            {
+                const float oldSpan = ScalarValueForVelocity(existing->TargetValue)
+                                    - ScalarValueForVelocity(existing->StartValue);
+                const float newSpan = ScalarValueForVelocity(cascadeTarget)
+                                    - ScalarValueForVelocity(interpolated);
+                if (std::fabs(newSpan) > 1e-4f)
+                    nextInitialVel = std::clamp(currentNormVel * (oldSpan / newSpan), -20.0f, 20.0f);
+            }
 
             existing->StartValue = std::move(interpolated);
             existing->TargetValue = cascadeTarget;
@@ -297,6 +336,8 @@ void TransitionEngine::DetectChangesAndStart(UIElement* el, float currentTime)
             existing->DurationSec = entry.DurationSec;
             existing->DelaySec = entry.DelaySec;
             existing->Easing = entry.Easing;
+            existing->Spring = entry.GetSpring();
+            existing->InitialVelocity = nextInitialVel;
         }
         else
         {
@@ -307,6 +348,8 @@ void TransitionEngine::DetectChangesAndStart(UIElement* el, float currentTime)
             slot.DurationSec = entry.DurationSec;
             slot.DelaySec = entry.DelaySec;
             slot.Easing = entry.Easing;
+            slot.Spring = entry.GetSpring();
+            slot.InitialVelocity = 0.0f;
             slot.StartValue = snap->Value;
             slot.TargetValue = std::move(cascadeTarget);
             // Canonical classification (GetStylePropertyImpact): a
@@ -369,9 +412,22 @@ void TransitionEngine::AdvanceSlots(float currentTime)
             continue;
         }
 
-        float progress = Math::Clamp01(
-            (elapsed - slot.DelaySec) / std::max(slot.DurationSec, 0.001f));
-        float easedT = Math::EvalEasing(slot.Easing, progress);
+        const float activeElapsed = elapsed - slot.DelaySec;
+        float easedT = 0.0f;
+        if (slot.Easing == Math::EasingFunction::Spring)
+        {
+            const Math::SpringEval eval = Math::EvalSpring(
+                activeElapsed, slot.InitialVelocity, slot.Spring);
+            easedT = IsSpringSettled(eval.Value, eval.Velocity, activeElapsed, slot.DurationSec)
+                ? 1.0f
+                : eval.Value;
+        }
+        else
+        {
+            const float progress = Math::Clamp01(
+                activeElapsed / std::max(slot.DurationSec, 0.001f));
+            easedT = Math::EvalEasing(slot.Easing, progress);
+        }
 
         StyleValue interpolated = InterpolateProperty(
             slot.Property, slot.StartValue, slot.TargetValue, easedT);
@@ -400,8 +456,23 @@ void TransitionEngine::RemoveCompletedSlots(float currentTime)
     auto it = std::remove_if(m_Slots.begin(), m_Slots.end(),
         [&](const TransitionSlot& slot) {
             float elapsed = currentTime - slot.StartTime;
-            float raw = (elapsed - slot.DelaySec) / std::max(slot.DurationSec, 0.001f);
-            if (raw >= 1.0f)
+            const float activeElapsed = elapsed - slot.DelaySec;
+            bool done = false;
+            if (slot.Easing == Math::EasingFunction::Spring)
+            {
+                if (activeElapsed >= 0.0f)
+                {
+                    const Math::SpringEval eval = Math::EvalSpring(
+                        activeElapsed, slot.InitialVelocity, slot.Spring);
+                    done = IsSpringSettled(eval.Value, eval.Velocity, activeElapsed, slot.DurationSec);
+                }
+            }
+            else
+            {
+                float raw = activeElapsed / std::max(slot.DurationSec, 0.001f);
+                done = raw >= 1.0f;
+            }
+            if (done)
             {
                 if (slot.Element)
                     m_CompletedThisFrame.push_back({slot.Element, slot.Property});

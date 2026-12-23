@@ -87,4 +87,42 @@ TEST_F(CssInspectorCardTest, AColorValueGetsAChipFilledWithIt)
     ASSERT_NE(style, nullptr);
     EXPECT_EQ(style->Visual.BackgroundColor, 0xFF336699u);
 }
+
+TEST_F(CssInspectorCardTest, CardRequestsBackdropBlurAndSummaryIncludesLayoutAndRightBottomBox)
+{
+    m_Target->Style().Set(Style::PaddingRight, StyleLength::Px(12.0f));
+    m_Target->Style().Set(Style::MarginBottom, StyleLength::Px(8.0f));
+    m_Target->Style().Set(Style::BackdropFilter, 10.0f);
+    Frame();
+
+    UIElement* card = ShowCard();
+    ASSERT_NE(card, nullptr);
+    const ResolvedStyle* cardStyle = m_Fixture.Ui->TryGetResolvedStyleFor(card);
+    ASSERT_NE(cardStyle, nullptr);
+    EXPECT_GT(cardStyle->Visual.BackdropBlurRadius, 0.0f);
+
+    const std::string summary = m_Inspector.GetSummaryForElement(m_Fixture.Ui.get(), m_Target);
+    EXPECT_NE(summary.find("layout:"), std::string::npos);
+    EXPECT_NE(summary.find("padding: 0 12 0 0;"), std::string::npos);
+    EXPECT_NE(summary.find("margin: 0 0 8 0;"), std::string::npos);
+    EXPECT_NE(summary.find("backdrop-filter: blur(10px);"), std::string::npos);
+}
+
+TEST_F(CssInspectorCardTest, TogglePinKeepsPinnedElementAcrossPointerMoves)
+{
+    UIElement* card = ShowCard();
+    ASSERT_NE(card, nullptr);
+    ASSERT_EQ(m_Inspector.GetDisplayedElement(m_Fixture.Ui.get()), m_Target);
+
+    m_Inspector.TogglePin(m_Fixture.Ui.get());
+    EXPECT_TRUE(m_Inspector.IsPinned());
+
+    m_Fixture.Ui->OnMouseMove(0.0f, 0.0f);
+    Frame();
+    m_Inspector.Update(m_Fixture.Ui.get(), 800, 600);
+    EXPECT_EQ(m_Inspector.GetDisplayedElement(m_Fixture.Ui.get()), m_Target);
+
+    m_Inspector.Unpin();
+    EXPECT_FALSE(m_Inspector.IsPinned());
+}
 } // namespace

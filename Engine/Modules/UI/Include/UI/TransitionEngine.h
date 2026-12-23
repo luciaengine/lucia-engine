@@ -41,6 +41,8 @@ private:
         float DurationSec;
         float DelaySec;
         Math::EasingFunction Easing;
+        Math::SpringParams Spring{};
+        float InitialVelocity = 0.0f;
         StyleValue StartValue;
         StyleValue TargetValue;
         bool AffectsLayout;

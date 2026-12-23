@@ -16,6 +16,21 @@
 namespace GameEngine
 {
 
+enum class TextInputType : uint8_t
+{
+    Text,
+    Password,
+    Email,
+    Number,
+    Decimal,
+    Phone,
+    Url,
+    Search
+};
+
+TextInputType ParseTextInputType(std::string_view value);
+const char* TextInputTypeToString(TextInputType type);
+
 // TextInput is the low-level single-line text editing control: caret,
 // selection, editing sessions, Enter/Escape/blur commit, and text geometry.
 // It replaces the previous TextField UI role and is used by higher-level
@@ -56,6 +71,9 @@ class TextInput : public BaseField, public ITextMeasurable
         the byte offsets of the typed text. For a password or a key. */
     void SetMasked(bool masked);
     bool IsMasked() const { return m_Masked; }
+    /** Semantic input hint (keyboard layout / behavior). Password enables masking automatically. */
+    void SetInputType(TextInputType type);
+    TextInputType GetInputType() const { return m_InputType; }
     /** A double click selects the whole value in place of one word: for a value read as one unit,
         such as an address. */
     void SetDoubleClickSelectsAll(bool selectsAll) { m_DoubleClickSelectsAll = selectsAll; }
@@ -158,6 +176,8 @@ class TextInput : public BaseField, public ITextMeasurable
     int m_CaretIndex = 0;
 
     bool m_Masked = false;
+    bool m_MaskedByInputType = false;
+    TextInputType m_InputType = TextInputType::Text;
     bool m_DoubleClickSelectsAll = false;
     // The bullets GetTextContent returns while masked: three bytes per code point of the value.
     mutable std::string m_MaskedText;
@@ -1039,6 +1059,19 @@ class TextField : public TextFieldBase<std::string>
         const TextInput* input = GetTextInput();
         return input && input->IsMasked();
     }
+
+    /** Semantic input hint (`input-type` in UXML); Password enables masking automatically. */
+    void SetInputType(TextInputType type)
+    {
+        if (TextInput* input = GetTextInput())
+            input->SetInputType(type);
+    }
+    TextInputType GetInputType() const
+    {
+        const TextInput* input = GetTextInput();
+        return input ? input->GetInputType() : TextInputType::Text;
+    }
+    void SetInputTypeAttr(const std::string& type) { SetInputType(ParseTextInputType(type)); }
 };
 
 } // namespace GameEngine

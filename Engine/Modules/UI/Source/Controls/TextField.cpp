@@ -779,14 +779,61 @@ void TextInput::AnchorSelectionForExtend()
         m_SelectionStart = m_CaretIndex;
 }
 
+TextInputType ParseTextInputType(std::string_view value)
+{
+    const std::string lower = ToLowerAscii(TrimWhitespaceView(value));
+    if (lower == "password") return TextInputType::Password;
+    if (lower == "email")    return TextInputType::Email;
+    if (lower == "number")   return TextInputType::Number;
+    if (lower == "decimal")  return TextInputType::Decimal;
+    if (lower == "phone" || lower == "tel") return TextInputType::Phone;
+    if (lower == "url")      return TextInputType::Url;
+    if (lower == "search")   return TextInputType::Search;
+    return TextInputType::Text;
+}
+
+const char* TextInputTypeToString(TextInputType type)
+{
+    switch (type)
+    {
+    case TextInputType::Password: return "password";
+    case TextInputType::Email:    return "email";
+    case TextInputType::Number:   return "number";
+    case TextInputType::Decimal:  return "decimal";
+    case TextInputType::Phone:    return "phone";
+    case TextInputType::Url:      return "url";
+    case TextInputType::Search:   return "search";
+    case TextInputType::Text:
+    default:                      return "text";
+    }
+}
+
 void TextInput::SetMasked(bool masked)
 {
+    m_MaskedByInputType = false;
     if (m_Masked == masked)
         return;
     m_Masked = masked;
     m_MaskedText.clear();
     m_MeasureCacheValid = false;
     MarkDirty(VisualDirty | LayoutDirty);
+}
+
+void TextInput::SetInputType(TextInputType type)
+{
+    m_InputType = type;
+    if (type == TextInputType::Password)
+    {
+        if (!m_Masked)
+        {
+            SetMasked(true);
+            m_MaskedByInputType = true;
+        }
+    }
+    else if (m_MaskedByInputType)
+    {
+        SetMasked(false);
+    }
 }
 
 // Rebuilt only when the code point count changes: the bullets do not depend on the value.

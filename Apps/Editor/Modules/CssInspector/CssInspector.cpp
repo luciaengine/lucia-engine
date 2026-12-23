@@ -10,6 +10,7 @@
 #include "UI/StyleProperties.h"
 #include "Types/ColorUtils.h"
 #include "Types/FormatNumber.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -79,6 +80,27 @@ namespace
         if (!text.empty()) segs.push_back(Segment{text, role});
     }
 
+    static UIElement* FindElementByInstanceId(UIElement* node, uint64_t id)
+    {
+        if (!node || id == 0) return nullptr;
+        if (node->GetInstanceId() == id) return node;
+        for (const auto& child : node->GetChildren())
+        {
+            if (UIElement* found = FindElementByInstanceId(child.get(), id))
+                return found;
+        }
+        return nullptr;
+    }
+
+    static size_t CountElementsInTree(const UIElement* node)
+    {
+        if (!node) return 0;
+        size_t count = 1;
+        for (const auto& child : node->GetChildren())
+            count += CountElementsInTree(child.get());
+        return count;
+    }
+
     static const char* StylePropertyIdName(StylePropertyId id)
     {
         switch (id)
@@ -111,6 +133,8 @@ namespace
         case StylePropertyId::FontFamily: return "font-family";
         case StylePropertyId::Overflow: return "overflow";
         case StylePropertyId::TextOverflow: return "text-overflow";
+        case StylePropertyId::Glow: return "glow";
+        case StylePropertyId::BackdropFilter: return "backdrop-filter";
         case StylePropertyId::PaddingTop: return "padding-top";
         case StylePropertyId::PaddingRight: return "padding-right";
         case StylePropertyId::PaddingBottom: return "padding-bottom";
@@ -173,25 +197,59 @@ namespace
             prop("  position: ", std::string(lo.PositionType == PositionType::Absolute ? "absolute" : "relative"));
             if (!lo.Width.IsAuto()) prop("  width: ", FormatLength(lo.Width));
             if (!lo.Height.IsAuto()) prop("  height: ", FormatLength(lo.Height));
-            if (lo.Padding.Top != 0.f || lo.Padding.Left != 0.f) prop("  padding: ", px(lo.Padding.Top) + " " + px(lo.Padding.Right) + " " + px(lo.Padding.Bottom) + " " + px(lo.Padding.Left));
-            if (lo.Margin.Top != 0.f || lo.Margin.Left != 0.f) prop("  margin: ", px(lo.Margin.Top) + " " + px(lo.Margin.Right) + " " + px(lo.Margin.Bottom) + " " + px(lo.Margin.Left));
+            prop("  layout: ", px(el->GetLayoutX()) + ", " + px(el->GetLayoutY()) + "  " +
+                               px(el->GetLayoutWidth()) + "x" + px(el->GetLayoutHeight()));
+            if (lo.Padding.Top != 0.f || lo.Padding.Right != 0.f || lo.Padding.Bottom != 0.f || lo.Padding.Left != 0.f)
+                prop("  padding: ", px(lo.Padding.Top) + " " + px(lo.Padding.Right) + " " + px(lo.Padding.Bottom) + " " + px(lo.Padding.Left));
+            if (lo.Margin.Top != 0.f || lo.Margin.Right != 0.f || lo.Margin.Bottom != 0.f || lo.Margin.Left != 0.f)
+                prop("  margin: ", px(lo.Margin.Top) + " " + px(lo.Margin.Right) + " " + px(lo.Margin.Bottom) + " " + px(lo.Margin.Left));
+            if (lo.Direction == Direction::RTL)
+                prop("  direction: ", "rtl");
             // The color label holds the '#', so its value segment starts at the first digit.
             if (vs.HasColor) { appendSegment(segs, "  color: #", SegmentRole::Label); appendSegment(segs, ColorUtils::FormatHexColor(vs.Color, ColorUtils::HexColorForm::Rgb).substr(1) + ";\n", SegmentRole::Value); }
             if ((vs.BackgroundColor & 0xFF000000u) != 0) { appendSegment(segs, "  background: ", SegmentRole::Label); appendSegment(segs, ColorUtils::FormatHexColor(vs.BackgroundColor, ColorUtils::HexColorForm::Argb) + ";\n", SegmentRole::Value); }
+            if (vs.Opacity < 0.999f) prop("  opacity: ", FormatFixed(vs.Opacity, 2));
+            const auto& br = vs.BorderRadius;
+            if (br.TopLeft.X > 0.f || br.TopRight.X > 0.f || br.BottomRight.X > 0.f || br.BottomLeft.X > 0.f)
+            {
+                prop("  border-radius: ", px(br.TopLeft.X) + " " + px(br.TopRight.X) + " " +
+                                          px(br.BottomRight.X) + " " + px(br.BottomLeft.X) + "px");
+            }
+            if (vs.BackdropBlurRadius > 0.f)
+                prop("  backdrop-filter: ", "blur(" + FormatFixed(vs.BackdropBlurRadius, 1) + "px)");
+            if (!rs->Transitions.IsEmpty())
+            {
+                std::vector<std::string> parts;
+                rs->Transitions.ForEach([&](const TransitionEntry& te) {
+                    const char* pname = (te.Property == StylePropertyId::Unknown) ? "all" : StylePropertyIdName(te.Property);
+                    std::string item = pname ? pname : "prop";
+                    if (te.Easing == Math::EasingFunction::Spring)
+                    {
+                        const Math::SpringParams sp = te.GetSpring();
+                        item += " spring(" + px(sp.Stiffness) + ", " + px(sp.Damping) + ")";
+                    }
+                    else
+                    {
+                        item += " " + FormatFixed(te.DurationSec, 2) + "s";
+                    }
+                    parts.push_back(std::move(item));
+                });
+                if (!parts.empty())
+                    prop("  transition: ", Join(parts, ", "));
+            }
             if (vs.HasFontSize) prop("  font-size: ", px(vs.FontSize) + "px");
             if (vs.HasFontFamily && vs.FontFamily && !vs.FontFamily->empty())
             {
-                std::string fam;
-                for (size_t i = 0; i < vs.FontFamily->size(); ++i)
+                std::vector<std::string> families;
+                families.reserve(vs.FontFamily->size());
+                for (const std::string& s : *vs.FontFamily)
                 {
-                    if (i) fam += ", ";
-                    const std::string& s = (*vs.FontFamily)[i];
                     if (s.find(' ') != std::string::npos || s.find(',') != std::string::npos)
-                        fam += "\"" + s + "\"";
+                        families.push_back("\"" + s + "\"");
                     else
-                        fam += s;
+                        families.push_back(s);
                 }
-                prop("  font-family: ", fam);
+                prop("  font-family: ", Join(families, ", "));
             }
             if (vs.HasFontWeight && vs.FontWeight != 400) prop("  font-weight: ", std::to_string(vs.FontWeight));
             if (vs.HasFontStyle && vs.FontStyle != FontStyle::Normal)
@@ -240,6 +298,12 @@ namespace
 UIElement* CssInspector::GetDisplayedElement(UIManager* ui) const
 {
     if (!ui) return nullptr;
+    UIElement* root = ui->GetRootElement();
+    if (m_Pinned && root)
+    {
+        if (UIElement* pinned = FindElementByInstanceId(root, m_PinnedInstanceId))
+            return pinned;
+    }
     UIElement* hovered = ui->GetHoveredElement();
     if (!hovered) return nullptr;
     std::vector<UIElement*> layers;
@@ -249,6 +313,28 @@ UIElement* CssInspector::GetDisplayedElement(UIManager* ui) const
     if (idx >= static_cast<int>(layers.size())) idx = layers.size() > 0 ? static_cast<int>(layers.size()) - 1 : 0;
     if (idx < 0) idx = 0;
     return layers[static_cast<size_t>(idx)];
+}
+
+void CssInspector::TogglePin(UIManager* ui)
+{
+    if (m_Pinned)
+    {
+        Unpin();
+        return;
+    }
+    if (!ui)
+        return;
+    if (UIElement* displayed = GetDisplayedElement(ui))
+    {
+        m_Pinned = true;
+        m_PinnedInstanceId = displayed->GetInstanceId();
+    }
+}
+
+void CssInspector::Unpin()
+{
+    m_Pinned = false;
+    m_PinnedInstanceId = 0;
 }
 
 std::string CssInspector::GetSummaryForElement(const UIManager* ui, const UIElement* el) const
@@ -283,6 +369,9 @@ void CssInspector::SetEnabled(bool on)
     if (on)
         return;
 
+    m_Pinned = false;
+    m_PinnedInstanceId = 0;
+
     for (const UIManagerRef& reference : m_ActiveManagers)
     {
         UIManager* manager = reference.Get();
@@ -316,8 +405,19 @@ void CssInspector::Update(UIManager* ui, int windowWidth, int windowHeight)
     UIElement* overlay = root->FindById("css-inspector-overlay"_sid);
     UIElement* highlight = root->FindById("css-inspector-highlight"_sid);
 
-    UIElement* hovered = ui->GetHoveredElement();
-    if (!hovered)
+    UIElement* anchor = nullptr;
+    if (m_Pinned)
+    {
+        anchor = FindElementByInstanceId(root, m_PinnedInstanceId);
+        if (!anchor)
+        {
+            m_Pinned = false;
+            m_PinnedInstanceId = 0;
+        }
+    }
+    if (!anchor)
+        anchor = ui->GetHoveredElement();
+    if (!anchor)
     {
         if (overlay)
             overlay->Style().Set(Style::Display, DisplayMode::None);
@@ -326,17 +426,20 @@ void CssInspector::Update(UIManager* ui, int windowWidth, int windowHeight)
         return;
     }
 
-    // Build layer stack: hovered (topmost) then parent, grandparent, ... up to root
+    // Build layer stack: anchor (hovered or pinned) then parent, grandparent, ... up to root
     std::vector<UIElement*> layers;
-    for (UIElement* e = hovered; e; e = e->GetParent())
+    for (UIElement* e = anchor; e; e = e->GetParent())
         layers.push_back(e);
 
-    // Reset display layer when hovered element changes; clamp to valid range
-    const uint64_t hoveredId = hovered->GetInstanceId();
-    if (hoveredId != m_LastHoveredInstanceId)
+    // Reset display layer when hovered element changes (unless pinned); clamp to valid range
+    if (!m_Pinned)
     {
-        m_LastHoveredInstanceId = hoveredId;
-        m_DisplayLayerIndex = 0;
+        const uint64_t anchorId = anchor->GetInstanceId();
+        if (anchorId != m_LastHoveredInstanceId)
+        {
+            m_LastHoveredInstanceId = anchorId;
+            m_DisplayLayerIndex = 0;
+        }
     }
     const int numLayers = static_cast<int>(layers.size());
     if (m_DisplayLayerIndex >= numLayers)
@@ -386,8 +489,8 @@ void CssInspector::Update(UIManager* ui, int windowWidth, int windowHeight)
     // Tooltip follows mouse (like tooltips)
     const Mathematics::Vector2 mousePosition = ui->GetMousePosition();
     const float tooltipOffset = 14.f;
-    const float tooltipWidth = 475.f;
-    const float tooltipHeight = 500.f;
+    const float tooltipWidth = 490.f;
+    const float tooltipHeight = 540.f;
     float tooltipX = mousePosition.x + tooltipOffset;
     float tooltipY = mousePosition.y + tooltipOffset;
     if (tooltipX + tooltipWidth > static_cast<float>(windowWidth))
@@ -415,10 +518,12 @@ void CssInspector::Update(UIManager* ui, int windowWidth, int windowHeight)
         .Set(Style::Width, StyleLength::Px(tooltipWidth))
         .Set(Style::Height, StyleLength::Px(tooltipHeight));
 
-    // Build tooltip: layer line, then CSS block, then full path at bottom (wrapped: one selector per line)
+    // Build tooltip: layer line, then CSS block, then full path + UI stats footer
     std::vector<Segment> segs;
     appendSegment(segs, "layer ", SegmentRole::Label);
     appendSegment(segs, std::to_string(m_DisplayLayerIndex + 1) + " of " + std::to_string(numLayers), SegmentRole::Value);
+    if (m_Pinned)
+        appendSegment(segs, " [PINNED]", SegmentRole::Value);
     appendSegment(segs, " (scroll to change)\n", SegmentRole::Label);
     formatCssSummarySegments(ui, displayedEl, segs);
     // Full path at bottom, wrapped (each selector on its own line)
@@ -444,6 +549,13 @@ void CssInspector::Update(UIManager* ui, int windowWidth, int windowHeight)
             pos = next + strlen(sep);
         }
     }
+    const size_t elementCount = CountElementsInTree(root);
+    const size_t primCount = ui->GetLastDrawPrimitiveCount();
+    appendSegment(segs, "\nUI: ", SegmentRole::Label);
+    appendSegment(segs, std::to_string(elementCount) + " elements · " + std::to_string(primCount) + " prims\n", SegmentRole::Value);
+    appendSegment(segs, m_Pinned
+        ? "P: unpin · Scroll: layer · C: copy · Esc: unpin"
+        : "P: pin · Scroll: layer · C: copy · Esc: close", SegmentRole::Label);
     overlay->RemoveAllChildren();
 
     using RowContent = std::vector<std::pair<std::string, SegmentRole>>;

@@ -845,3 +845,78 @@ TEST_F(TransitionEngineTest, ProjectCardHoverAnimatesWhenCardAddedAfterAttach)
         Tick(0.016f);
     EXPECT_EQ(cardEl->GetResolvedStyle().Visual.BackgroundColor, 0xFF18233Du);
 }
+
+TEST_F(TransitionEngineTest, UnderdampedSpringOvershootsAndSettlesWhileOpacityClamps)
+{
+    const std::string xml = R"(<uielement id='root'>
+        <uielement id='box' />
+    </uielement>)";
+    const std::string css = R"(
+        #root { display: flex; width: 200px; height: 200px; }
+        #box  { position: relative; top: 0px; width: 50px; height: 100px; opacity: 0.0;
+                backdrop-filter: none;
+                transition: top spring(280, 12), opacity spring(280, 12), backdrop-filter spring(280, 12); }
+        #box:hover { top: 40px; opacity: 1.0; backdrop-filter: blur(16px); }
+    )";
+    SetupUI(xml, css);
+
+    UIElement* box = FindById("box"_sid);
+    ASSERT_NE(box, nullptr);
+
+    // Keep pointer inside #box for both top=0 ([0,100]) and overshooting top (~[0,55]..[155]).
+    HoverAt(25.0f, 80.0f);
+    Tick(0.0f);
+
+    float maxTop = 0.0f;
+    for (int i = 0; i < 120; ++i)
+    {
+        Tick(0.016f);
+        const auto& rs = box->GetResolvedStyle();
+        maxTop = std::max(maxTop, rs.Layout.PositionTop.Value);
+        EXPECT_GE(rs.Visual.LocalOpacity, 0.0f);
+        EXPECT_LE(rs.Visual.LocalOpacity, 1.0f);
+        EXPECT_GE(rs.Visual.BackdropBlurRadius, 0.0f);
+    }
+
+    EXPECT_GT(maxTop, 40.5f) << "underdamped spring on top should overshoot target";
+    EXPECT_NEAR(box->GetResolvedStyle().Layout.PositionTop.Value, 40.0f, 0.25f);
+    EXPECT_NEAR(box->GetResolvedStyle().Visual.LocalOpacity, 1.0f, 0.01f);
+    EXPECT_NEAR(box->GetResolvedStyle().Visual.BackdropBlurRadius, 16.0f, 0.25f);
+}
+
+TEST_F(TransitionEngineTest, SpringMidFlightRetargetStaysContinuous)
+{
+    const std::string xml = R"(<uielement id='root'>
+        <uielement id='box' />
+    </uielement>)";
+    const std::string css = R"(
+        #root { display: flex; width: 200px; height: 200px; }
+        #box  { position: relative; top: 0px; width: 50px; height: 50px;
+                transition: top spring(220, 18); }
+        #box:hover { top: 100px; }
+    )";
+    SetupUI(xml, css);
+
+    UIElement* box = FindById("box"_sid);
+    ASSERT_NE(box, nullptr);
+
+    HoverAt(10.0f, 10.0f);
+    Tick(0.0f);
+    for (int i = 0; i < 8; ++i)
+        Tick(0.016f);
+
+    const float beforeRetarget = box->GetResolvedStyle().Layout.PositionTop.Value;
+    EXPECT_GT(beforeRetarget, 10.0f);
+    EXPECT_LT(beforeRetarget, 95.0f);
+
+    HoverOff();
+    Tick(0.016f);
+    const float justAfterRetarget = box->GetResolvedStyle().Layout.PositionTop.Value;
+    // Must not snap instantaneously back to 0 or 100.
+    EXPECT_GT(justAfterRetarget, 5.0f);
+    EXPECT_LT(justAfterRetarget, 105.0f);
+
+    for (int i = 0; i < 120; ++i)
+        Tick(0.016f);
+    EXPECT_NEAR(box->GetResolvedStyle().Layout.PositionTop.Value, 0.0f, 0.25f);
+}

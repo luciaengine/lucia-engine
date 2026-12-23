@@ -155,3 +155,38 @@ TEST(TextFieldXmlTests, ALayoutFieldAndAProgramFieldNeverShareAnInputId)
     EXPECT_LT(*before, *fromLayout);
     EXPECT_LT(*fromLayout, *after);
 }
+
+TEST(TextFieldXmlTests, InputTypeAttributeSetsHintAndAutoMasksPassword)
+{
+    UIRegistration::RegisterBuiltInControls();
+
+    const char* xml = R"(
+<uielement id="root">
+  <TextField id="pw" input-type="password" value="secret" />
+  <TextField id="em" input-type="email" value="a@b.c" />
+  <TextField id="num" input-type="number" value="7" />
+  <TextField id="dec" input-type="decimal" value="3.14" />
+  <TextField id="ph" input-type="tel" value="555" />
+  <TextField id="url" input-type="url" value="https://example.com" />
+  <TextField id="srch" input-type="search" value="query" />
+</uielement>
+)";
+
+    std::unique_ptr<UIElement> root;
+    ASSERT_TRUE(XMLParser::ParseLayoutFromString(xml, root));
+    ASSERT_TRUE(root);
+
+    auto* pw = dynamic_cast<TextField*>(FindById(root.get(), "pw"_sid));
+    ASSERT_NE(pw, nullptr);
+    EXPECT_EQ(pw->GetInputType(), TextInputType::Password);
+    EXPECT_TRUE(pw->IsMasked());
+    pw->SetInputType(TextInputType::Text);
+    EXPECT_FALSE(pw->IsMasked());
+
+    EXPECT_EQ(dynamic_cast<TextField*>(FindById(root.get(), "em"_sid))->GetInputType(), TextInputType::Email);
+    EXPECT_EQ(dynamic_cast<TextField*>(FindById(root.get(), "num"_sid))->GetInputType(), TextInputType::Number);
+    EXPECT_EQ(dynamic_cast<TextField*>(FindById(root.get(), "dec"_sid))->GetInputType(), TextInputType::Decimal);
+    EXPECT_EQ(dynamic_cast<TextField*>(FindById(root.get(), "ph"_sid))->GetInputType(), TextInputType::Phone);
+    EXPECT_EQ(dynamic_cast<TextField*>(FindById(root.get(), "url"_sid))->GetInputType(), TextInputType::Url);
+    EXPECT_EQ(dynamic_cast<TextField*>(FindById(root.get(), "srch"_sid))->GetInputType(), TextInputType::Search);
+}

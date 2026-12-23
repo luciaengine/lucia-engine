@@ -24,6 +24,10 @@ public:
     void SetEnabled(bool on);
     void ToggleEnabled() { SetEnabled(!m_Enabled); }
 
+    bool IsPinned() const { return m_Pinned; }
+    void TogglePin(UIManager* ui);
+    void Unpin();
+
     // Update overlay for this window: show/hide and position based on hovered element.
     // Call once per frame before UIManager::Render() for the window.
     void Update(UIManager* ui, int windowWidth, int windowHeight);
@@ -41,6 +45,8 @@ public:
 
 private:
     bool m_Enabled = false;
+    bool m_Pinned = false;
+    uint64_t m_PinnedInstanceId = 0;
     // One inspector serves several windows; disable hides each surviving window once.
     std::vector<UIManagerRef> m_ActiveManagers;
     int m_DisplayLayerIndex = 0;   // which layer is shown (0 = hovered element)

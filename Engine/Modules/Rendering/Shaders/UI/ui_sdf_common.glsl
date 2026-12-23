@@ -23,15 +23,12 @@ layout(push_constant) uniform PC {
     // blend model) — selects the Skia-direction text retarget arm. 0 = the
     // attachment interpolates linear values. See UI/text_mask_gamma.glsl.
     int textBlendSpaceEncoded;
-#if defined(GE_COMPAT_PROFILE)
-    // First draw-order index of the run this draw covers. The compat profile
-    // splits the UI's single instanced draw into per-texture runs; see
-    // ui_sdf.vert for why firstInstance cannot carry this.
+    // First draw-order index of the run/slice this draw covers (used by both
+    // compat per-texture runs and backdrop-filter pre/post range splits).
     uint drawBase;
     // Pads the block to a multiple of its largest alignment (vec2: 8), the
     // size the MSL struct rounds up to, so Metal reads exactly what is pushed.
     uint drawBasePad;
-#endif
 } pc;
 
 // --- UIPrimitive (144 bytes, 9 x vec4) ---

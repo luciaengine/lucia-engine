@@ -73,6 +73,7 @@ bool IsInterpolable(StylePropertyId id)
     case StylePropertyId::TextOutlineWidth:
     case StylePropertyId::TextOutlineColor:
     case StylePropertyId::Glow:
+    case StylePropertyId::BackdropFilter:
     // Transform lists interpolate function by function when their shapes
     // match (InterpolateTransform); transform-origin per axis like a length.
     case StylePropertyId::Transform:
@@ -218,6 +219,8 @@ StyleValue ReadProperty(const ResolvedStyle& rs, StylePropertyId id)
     case StylePropertyId::TextOutlineColor: return rs.Visual.TextEffects.OutlineColor;
     case StylePropertyId::Glow:
         return GlowValue{rs.Visual.GlowRadius, rs.Visual.GlowColor};
+    case StylePropertyId::BackdropFilter:
+        return rs.Visual.BackdropBlurRadius;
 
     default:
         return std::monostate{};
@@ -387,6 +390,9 @@ void WriteProperty(ResolvedStyle& rs, StylePropertyId id, const StyleValue& v)
         rs.Visual.GlowColor  = gv.Color;
         break;
     }
+    case StylePropertyId::BackdropFilter:
+        rs.Visual.BackdropBlurRadius = std::clamp(std::get<float>(v), 0.0f, 64.0f);
+        break;
     default:
         break;
     }
@@ -456,8 +462,13 @@ static TransformValue InterpolateTransform(const TransformValue& from, const Tra
     return TransformValue::FromOps(std::move(out));
 }
 
-StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, const StyleValue& b, float t)
+StyleValue InterpolateProperty(StylePropertyId id, const StyleValue& a, const StyleValue& b, float t)
 {
+    const float clampedT = Math::Clamp01(t);
+    // Clamp bounded properties only when easing overshoots (e.g. underdamped springs)
+    // so direct calls with t in [0, 1] preserve raw linear interpolation.
+    const bool clampBounds = (t < 0.0f || t > 1.0f);
+
     if (std::holds_alternative<TransformValue>(a) && std::holds_alternative<TransformValue>(b))
     {
         return InterpolateTransform(std::get<TransformValue>(a), std::get<TransformValue>(b), t);
@@ -474,12 +485,38 @@ StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, cons
 
     if (std::holds_alternative<float>(a) && std::holds_alternative<float>(b))
     {
-        return Math::Lerp(std::get<float>(a), std::get<float>(b), t);
+        float v = Math::Lerp(std::get<float>(a), std::get<float>(b), t);
+        if (clampBounds)
+        {
+            switch (id)
+            {
+            case StylePropertyId::Opacity:
+                v = Math::Clamp01(v);
+                break;
+            case StylePropertyId::LineHeight:
+            case StylePropertyId::FlexGrow:
+            case StylePropertyId::FlexShrink:
+            case StylePropertyId::AspectRatio:
+            case StylePropertyId::BorderTopWidth:
+            case StylePropertyId::BorderRightWidth:
+            case StylePropertyId::BorderBottomWidth:
+            case StylePropertyId::BorderLeftWidth:
+            case StylePropertyId::TextShadowBlur:
+            case StylePropertyId::TextGlowRadius:
+            case StylePropertyId::TextOutlineWidth:
+            case StylePropertyId::BackdropFilter:
+                v = std::max(0.0f, v);
+                break;
+            default:
+                break;
+            }
+        }
+        return v;
     }
 
     if (std::holds_alternative<uint32_t>(a) && std::holds_alternative<uint32_t>(b))
     {
-        return Math::LerpColorARGB(std::get<uint32_t>(a), std::get<uint32_t>(b), t);
+        return Math::LerpColorARGB(std::get<uint32_t>(a), std::get<uint32_t>(b), clampedT);
     }
 
     if (std::holds_alternative<StyleLength>(a) && std::holds_alternative<StyleLength>(b))
@@ -488,18 +525,46 @@ StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, cons
         const auto& lb = std::get<StyleLength>(b);
         if (la.Unit != lb.Unit)
             return (t < 0.5f) ? a : b;
-        return StyleLength{la.Unit, Math::Lerp(la.Value, lb.Value, t)};
+        float v = Math::Lerp(la.Value, lb.Value, t);
+        switch (id)
+        {
+        case StylePropertyId::FontSize:
+        case StylePropertyId::Width:
+        case StylePropertyId::Height:
+        case StylePropertyId::MinWidth:
+        case StylePropertyId::MinHeight:
+        case StylePropertyId::MaxWidth:
+        case StylePropertyId::MaxHeight:
+        case StylePropertyId::FlexBasis:
+        case StylePropertyId::Gap:
+        case StylePropertyId::RowGap:
+        case StylePropertyId::ColumnGap:
+        case StylePropertyId::PaddingTop:
+        case StylePropertyId::PaddingRight:
+        case StylePropertyId::PaddingBottom:
+        case StylePropertyId::PaddingLeft:
+            v = std::max(0.0f, v);
+            break;
+        default:
+            break;
+        }
+        return StyleLength{la.Unit, v};
     }
 
     if (std::holds_alternative<Box4>(a) && std::holds_alternative<Box4>(b))
     {
         const auto& ba = std::get<Box4>(a);
         const auto& bb = std::get<Box4>(b);
+        const bool nonNeg = (id == StylePropertyId::BorderWidth);
+        const auto edge = [t, nonNeg](float x, float y) {
+            const float v = Math::Lerp(x, y, t);
+            return nonNeg ? std::max(0.0f, v) : v;
+        };
         return Box4{
-            Math::Lerp(ba.Top, bb.Top, t),
-            Math::Lerp(ba.Right, bb.Right, t),
-            Math::Lerp(ba.Bottom, bb.Bottom, t),
-            Math::Lerp(ba.Left, bb.Left, t)};
+            edge(ba.Top, bb.Top),
+            edge(ba.Right, bb.Right),
+            edge(ba.Bottom, bb.Bottom),
+            edge(ba.Left, bb.Left)};
     }
 
     if (std::holds_alternative<CornerRadiiTLTRBRBL>(a) && std::holds_alternative<CornerRadiiTLTRBRBL>(b))
@@ -507,7 +572,8 @@ StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, cons
         const auto& ca = std::get<CornerRadiiTLTRBRBL>(a);
         const auto& cb = std::get<CornerRadiiTLTRBRBL>(b);
         const auto corner = [t](const CornerRadius& ra, const CornerRadius& rb) {
-            return CornerRadius{Math::Lerp(ra.X, rb.X, t), Math::Lerp(ra.Y, rb.Y, t)};
+            return CornerRadius{std::max(0.0f, Math::Lerp(ra.X, rb.X, t)),
+                                std::max(0.0f, Math::Lerp(ra.Y, rb.Y, t))};
         };
         CornerRadiiTLTRBRBL out{};
         out.TopLeft = corner(ca.TopLeft, cb.TopLeft);
@@ -526,7 +592,7 @@ StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, cons
         const auto axis = [t](const StyleLength& la, const StyleLength& lb) {
             if (la.Unit != lb.Unit)
                 return (t < 0.5f) ? la : lb;
-            return StyleLength{la.Unit, Math::Lerp(la.Value, lb.Value, t)};
+            return StyleLength{la.Unit, std::max(0.0f, Math::Lerp(la.Value, lb.Value, t))};
         };
         return CornerRadiusValue{axis(ca.Horizontal, cb.Horizontal), axis(ca.Vertical, cb.Vertical)};
     }
@@ -536,10 +602,10 @@ StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, cons
         const auto& ca = std::get<BorderColorsTRBL>(a);
         const auto& cb = std::get<BorderColorsTRBL>(b);
         return BorderColorsTRBL{
-            Math::LerpColorARGB(ca.Top, cb.Top, t),
-            Math::LerpColorARGB(ca.Right, cb.Right, t),
-            Math::LerpColorARGB(ca.Bottom, cb.Bottom, t),
-            Math::LerpColorARGB(ca.Left, cb.Left, t)};
+            Math::LerpColorARGB(ca.Top, cb.Top, clampedT),
+            Math::LerpColorARGB(ca.Right, cb.Right, clampedT),
+            Math::LerpColorARGB(ca.Bottom, cb.Bottom, clampedT),
+            Math::LerpColorARGB(ca.Left, cb.Left, clampedT)};
     }
 
     if (std::holds_alternative<BoxShadowValue>(a) && std::holds_alternative<BoxShadowValue>(b))
@@ -549,8 +615,8 @@ StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, cons
         return BoxShadowValue{
             Math::Lerp(sa.OffsetX, sb.OffsetX, t),
             Math::Lerp(sa.OffsetY, sb.OffsetY, t),
-            Math::Lerp(sa.Blur, sb.Blur, t),
-            Math::LerpColorARGB(sa.Color, sb.Color, t),
+            std::max(0.0f, Math::Lerp(sa.Blur, sb.Blur, t)),
+            Math::LerpColorARGB(sa.Color, sb.Color, clampedT),
             (t < 0.5f) ? sa.Inset : sb.Inset};
     }
 
@@ -559,8 +625,8 @@ StyleValue InterpolateProperty(StylePropertyId /*id*/, const StyleValue& a, cons
         const auto& ga = std::get<GlowValue>(a);
         const auto& gb = std::get<GlowValue>(b);
         return GlowValue{
-            Math::Lerp(ga.Radius, gb.Radius, t),
-            Math::LerpColorARGB(ga.Color, gb.Color, t)};
+            std::max(0.0f, Math::Lerp(ga.Radius, gb.Radius, t)),
+            Math::LerpColorARGB(ga.Color, gb.Color, clampedT)};
     }
 
     return (t < 0.5f) ? a : b;

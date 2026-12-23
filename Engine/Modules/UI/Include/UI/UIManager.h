@@ -312,6 +312,8 @@ class UIManager
     // Request an immediate relayout pass. This is consumed during Update()
     // to allow controls (splitters, views rebuilding children, etc.) to
     // trigger a second Yoga layout after mutations.
+    size_t GetLastDrawPrimitiveCount() const { return m_DrawOrder.size(); }
+
     void RequestRelayout() { m_RequestRelayout = true; }
 
     // Invalidate Yoga's retained result for a subtree root whose available
@@ -1869,6 +1871,14 @@ public:
     Rendering::GraphicsPipelineId m_SdfOpaquePipelineId{};
     Rendering::GraphicsPipelineId m_SdfOpaquePipelineIdEncoded{};
     Rendering::DescriptorSetLayoutDesc m_SdfOpaqueSetLayout; // set 0: the interiors
+
+    // CSS backdrop-filter: blur(<px>) compute blur pipeline (2-pass separable Gaussian).
+    std::vector<uint8_t> m_UiBackdropBlurCompShader;
+    bool m_BackdropBlurAvailable = false;
+    Rendering::PipelineDesc m_BackdropBlurPipelineDesc;
+    Rendering::ComputePipelineId m_BackdropBlurPipelineId{};
+    Rendering::DescriptorSetLayoutDesc m_BackdropBlurSetLayout;
+
     // The HUD raster cache; null while SetHudRasterCacheEnabled is off.
     std::unique_ptr<UI::HudRasterCache> m_HudRasterCache;
 
@@ -1963,6 +1973,7 @@ public:
 
     void EnsureSdfPipelineDesc();
     void EnsureSdfOpaquePipelineDesc();
+    void EnsureBackdropBlurPipelineDesc();
     // Draws the opaque interiors front to back; the UI pass's first draw.
     void RecordSdfOpaquePrePass(Rendering::RenderGraph::RGContext& ctx, const SdfPushConstants& pc,
                                 Rendering::BufferHandle opaqueBuf, uint32_t opaqueCount,
@@ -2464,6 +2475,7 @@ public:
         // declare time. NEVER an RenderGraph id — bindings outlive frames, RenderGraph ids
         // do not.
         std::string ExternalName;
+        float BlurRadiusPx = 0.0f;
     };
     std::vector<DeferredRGBinding> m_SdfDeferredRGBindings;
     // Resolved deferred bindings reused across RenderRG calls for one RGFrame.

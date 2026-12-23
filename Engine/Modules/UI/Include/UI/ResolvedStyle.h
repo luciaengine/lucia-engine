@@ -200,9 +200,10 @@ struct VisualStyle
     // accent on :root.
     uint32_t SelectionColor = 0xFF3A8FFFu;
 
-    // Effects (CSS `box-shadow` and `glow`)
+    // Effects (CSS `box-shadow`, `glow`, and `backdrop-filter: blur(<px>)`)
     float GlowRadius = 0.0f;
     uint32_t GlowColor = 0x00000000u;
+    float BackdropBlurRadius = 0.0f;
     float ShadowOffsetX = 0.0f;
     float ShadowOffsetY = 0.0f;
     float ShadowSoftness = 0.0f;

@@ -161,6 +161,7 @@ void UIManager::HealDeviceResourcesIfRebuilt()
     m_SdfPipelineIdOverPrePass = {};
     m_SdfOpaquePipelineId = {};
     m_SdfOpaquePipelineIdEncoded = {};
+    m_BackdropBlurPipelineId = {};
 
     // Cached primitives store texture SLOT INDICES, and the heal just reset the
     // registry's slot space. Without this the editor sitting idle after a
@@ -198,6 +199,7 @@ void UIManager::InvalidateRenderPassStateAfterTargetChange()
     m_SdfPipelineIdOverPrePass = {};
     m_SdfOpaquePipelineId = {};
     m_SdfOpaquePipelineIdEncoded = {};
+    m_BackdropBlurPipelineId = {};
 }
 
 void UIManager::EnsureSdfPipelineDesc()
@@ -349,6 +351,7 @@ void UIManager::EnsureSdfPipelineDesc()
     m_SdfPipelineDesc = std::move(pd);
     if (!compat)
         EnsureSdfOpaquePipelineDesc();
+    EnsureBackdropBlurPipelineDesc();
     m_SdfPipelineReady = true;
 
     Logger::Log::Info("[UI] SDF pipeline descriptor configured (subpixel variant {}, encoded "
@@ -412,6 +415,41 @@ void UIManager::EnsureSdfOpaquePipelineDesc()
         m_SdfOpaquePipelineDescEncoded.debugName = "UI_Opaque_Encoded";
     }
     m_SdfOpaquePipelineDesc = std::move(pd);
+}
+
+void UIManager::EnsureBackdropBlurPipelineDesc()
+{
+    try
+    {
+        if (m_UiBackdropBlurCompShader.empty())
+            m_UiBackdropBlurCompShader = Utils::LoadShaderFile("Shaders/ui_backdrop_blur.comp.spv");
+    }
+    catch (const std::exception& e)
+    {
+        Logger::Log::Warning("[UI] Backdrop blur compute shader unavailable ({}); backdrop-filter disabled.",
+                             e.what());
+        m_UiBackdropBlurCompShader.clear();
+    }
+
+    m_BackdropBlurSetLayout = {};
+    m_BackdropBlurSetLayout.debugName = "UIBackdropBlurSet";
+    m_BackdropBlurSetLayout.bindings.push_back(
+        {0, DescriptorType::Texture, 1, kShaderStageCompute, "Source", 0});
+    m_BackdropBlurSetLayout.bindings.push_back(
+        {1, DescriptorType::Sampler, 1, kShaderStageCompute, "LinearSampler", 0});
+    m_BackdropBlurSetLayout.bindings.push_back(
+        {2, DescriptorType::StorageImage, 1, kShaderStageCompute, "Dest", 0});
+
+    PipelineDesc pd{};
+    pd.type = PipelineType::Compute;
+    pd.computeShader = m_UiBackdropBlurCompShader;
+    pd.pushConstantSize = 32u;
+    pd.pushConstantStagesMask = kShaderStageCompute;
+    pd.descriptorSetLayouts.push_back(m_BackdropBlurSetLayout);
+    pd.debugName = "UI_BackdropBlur";
+
+    m_BackdropBlurAvailable = !m_UiBackdropBlurCompShader.empty();
+    m_BackdropBlurPipelineDesc = std::move(pd);
 }
 
 UIManager::SdfFrameData UIManager::PrepareSdfFrameData()

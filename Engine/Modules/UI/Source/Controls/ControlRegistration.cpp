@@ -136,6 +136,7 @@ void DefineBuiltInControls()
         reg.Attr("value", &BaseField::SetValue);
         reg.Attr("selectallonmousefocus", &TextFieldBase<std::string>::SetSelectsAllOnMouseFocus);
         reg.Attr("masked", &TextField::SetMasked);
+        reg.Attr("input-type", &TextField::SetInputTypeAttr);
         reg.Attr("doubleclickselectsall", &TextField::SetDoubleClickSelectsAll);
         reg.Attr("placeholder", &TextFieldBase<std::string>::SetPlaceholder);
         reg.TagAlias("textfield"); // legacy lowercase tag

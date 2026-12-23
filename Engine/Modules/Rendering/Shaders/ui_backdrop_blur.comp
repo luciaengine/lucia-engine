@@ -1,0 +1,55 @@
+#version 450
+
+// Clean-room 2-pass separable 9-tap Gaussian compute blur for CSS backdrop-filter.
+// Pass 1 (H): direction = (1, 0), reads full-res target and writes half-res RGBA16F temp.
+// Pass 2 (V): direction = (0, 1), reads half-res temp and writes half-res RGBA16F result.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform texture2D uSource;
+layout(set = 0, binding = 1) uniform sampler uLinearSampler;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uDest;
+
+layout(push_constant) uniform BackdropBlurPC
+{
+    vec2 invDestSize;
+    vec2 direction;
+    float radiusPx;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} pc;
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 destSize = imageSize(uDest);
+    if (coord.x >= destSize.x || coord.y >= destSize.y)
+        return;
+
+    vec2 uv = (vec2(coord) + vec2(0.5)) * pc.invDestSize;
+    vec2 minUv = 0.5 * pc.invDestSize;
+    vec2 maxUv = vec2(1.0) - minUv;
+
+    // 9-tap symmetric Gaussian weights (sigma scaled by half-res radius).
+    const float w0 = 0.22702703;
+    const float w1 = 0.19459459;
+    const float w2 = 0.12162162;
+    const float w3 = 0.05405405;
+    const float w4 = 0.01621622;
+
+    float stepScale = max(pc.radiusPx, 0.5) * 0.25;
+    vec2 stepUv = pc.direction * pc.invDestSize * stepScale;
+
+    vec4 sum = textureLod(sampler2D(uSource, uLinearSampler), clamp(uv, minUv, maxUv), 0.0) * w0;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv + stepUv * 1.0, minUv, maxUv), 0.0) * w1;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv - stepUv * 1.0, minUv, maxUv), 0.0) * w1;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv + stepUv * 2.0, minUv, maxUv), 0.0) * w2;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv - stepUv * 2.0, minUv, maxUv), 0.0) * w2;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv + stepUv * 3.0, minUv, maxUv), 0.0) * w3;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv - stepUv * 3.0, minUv, maxUv), 0.0) * w3;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv + stepUv * 4.0, minUv, maxUv), 0.0) * w4;
+    sum += textureLod(sampler2D(uSource, uLinearSampler), clamp(uv - stepUv * 4.0, minUv, maxUv), 0.0) * w4;
+
+    imageStore(uDest, coord, vec4(sum.rgb, 1.0));
+}

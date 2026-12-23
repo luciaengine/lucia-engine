@@ -366,6 +366,10 @@ static const PropertyApplier kAppliers[] = {
             rs.Visual.GlowColor = p->Color;
         }
     },
+    /* BackdropFilter */ [](ResolvedStyle& rs, const StyleValue& v) {
+        if (auto* p = std::get_if<float>(&v))
+            rs.Visual.BackdropBlurRadius = std::clamp(*p, 0.0f, 64.0f);
+    },
     /* Transition   */ nullptr,
     /* CustomVar    */ nullptr,
     /* BorderImageSlice */ [](ResolvedStyle& rs, const StyleValue& v) {

@@ -1,4 +1,5 @@
 #include "Mathematics/Interpolation.h"
+#include "Mathematics/Vector2.h"
 #include "UI/UIManager.h"
 
 #include "Logger/Logger.h"
@@ -175,6 +176,18 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
     }
     const size_t resolvedCount = m_SdfResolvedRGBindings.size() - resolvedStart;
 
+    // Collect any active CSS backdrop-filter blur reservations (zero work when none).
+    std::vector<::GenerationalVector::Handle> backdropReservations;
+    float maxBackdropBlurRadius = 0.0f;
+    for (const auto& binding : m_SdfDeferredRGBindings)
+    {
+        if (binding.ExternalName == "__ui_backdrop_blur" && binding.Reservation.IsValid())
+        {
+            backdropReservations.push_back(binding.Reservation);
+            maxBackdropBlurRadius = std::max(maxBackdropBlurRadius, binding.BlurRadiusPx);
+        }
+    }
+
     const BufferHandle primBuf      = m_SdfPrimRing ? m_SdfPrimRing->GetBuffer() : BufferHandle{};
     const BufferHandle clipBuf      = m_SdfClipRing ? m_SdfClipRing->GetBuffer() : BufferHandle{};
     const BufferHandle drawOrderBuf = m_SdfDrawOrderRing ? m_SdfDrawOrderRing->GetBuffer() : BufferHandle{};
@@ -230,6 +243,43 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
     const TextCoverageConstants textCoverage =
         ResolveTextCoverageConstants(m_TextContrast, m_TextBlendGamma, targetSpace);
 
+    // Determine whether CSS backdrop-filter requires splitting the draw around a 2-pass blur.
+    size_t firstBackdropDrawIdx = fd.DrawCount;
+    bool useBackdropBlur = false;
+    if (!backdropReservations.empty() && fd.Ready && uploadsOk &&
+        m_BackdropBlurAvailable && m_SamplerClamp.IsValid() && m_SdfTextureRegistry &&
+        fd.TargetW >= 2 && fd.TargetH >= 2)
+    {
+        const RenderGraph::RGResourceDesc& targetDesc = frame.Graph().ResourceDesc(target.Id);
+        const bool sampleableSingleSample =
+            (targetDesc.Usage & static_cast<uint32_t>(TextureUsage::ShaderResource)) != 0 &&
+            targetDesc.SampleCount == 1;
+        if (sampleableSingleSample)
+        {
+            const size_t primCount = m_PersistentPrimitives.size();
+            for (size_t i = 0; i < m_DrawOrder.size(); ++i)
+            {
+                const uint32_t slot = m_DrawOrder[i];
+                if (slot >= primCount)
+                    continue;
+                const UI::UIPrimitive& p = m_PersistentPrimitives[slot];
+                if ((p.ModeAndFlags & 0x7u) != static_cast<uint32_t>(UI::PrimitiveMode::Textured))
+                    continue;
+                for (const auto& res : backdropReservations)
+                {
+                    if (p.TextureIndex == res.Index())
+                    {
+                        firstBackdropDrawIdx = i;
+                        useBackdropBlur = true;
+                        break;
+                    }
+                }
+                if (useBackdropBlur)
+                    break;
+            }
+        }
+    }
+
     // The opaque pre-pass runs when any interior is listed and its pipeline
     // for this target space is staged; its depth target lives this frame only.
     const BufferHandle opaqueBuf = m_SdfOpaqueRing ? m_SdfOpaqueRing->GetBuffer() : BufferHandle{};
@@ -237,7 +287,7 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
     const bool opaqueStaged =
         m_OpaquePrePassEnabled && (blendEncoded ? m_SdfOpaqueEncodedAvailable : m_SdfOpaqueAvailable);
     const RenderGraph::RGTexture opaqueDepth =
-        uploadsOk && opaqueStaged && opaqueCount > 0 && opaqueBuf.IsValid()
+        !useBackdropBlur && uploadsOk && opaqueStaged && opaqueCount > 0 && opaqueBuf.IsValid()
             ? CreateOverlayDepth(frame, target, *m_Device)
             : RenderGraph::RGTexture{};
 
@@ -245,6 +295,7 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
     // reproduce the raster: the SDR pipelines without the subpixel twin or the
     // pre-pass depth, and only textures whose changes the registry counts.
     const bool hudRasterApplies =
+        !useBackdropBlur &&
         m_HudRasterCache && loadOp == RenderGraph::RGLoadOp::Load && fd.Ready && uploadsOk &&
         outputEncoding <= 1 && !subpixelActive && !opaqueDepth.IsValid() &&
         (!blendEncoded || m_SdfEncodedVariantAvailable) && m_SdfTextureRegistry && m_SamplerNearestClamp.IsValid() &&
@@ -285,6 +336,312 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
     if (hudRaster.Cache.IsValid() && !hudRaster.Fill)
     {
         m_HudRasterCache->DeclareComposite(frame, target, hudRaster, m_SamplerNearestClamp);
+        return true;
+    }
+
+    if (useBackdropBlur)
+    {
+        // Shared helper that executes a draw-order slice [rangeStart, rangeEnd) using the
+        // SDF pipeline and ring buffers. Keeping this local avoids duplicating setup across
+        // PreBackdrop and PostBackdrop while keeping the non-backdrop fast path untouched.
+        auto executeSlice = [this, resolvedStart, resolvedCount, resolvedFrame, primBuf, clipBuf,
+                             drawOrderBuf, transformBuf, uploadsOk, outputEncoding, subpixelActive,
+                             blendEncoded, textCoverage, backdropReservations](
+                                RenderGraph::RGContext& ctx, size_t rangeStart, size_t rangeEnd,
+                                RenderGraph::RGTexture blurFinalTex, bool updateResolvedBindings)
+        {
+            if (updateResolvedBindings && m_SdfTextureRegistry)
+            {
+                assert(m_SdfResolvedRGBindingsFrame.Frame == resolvedFrame.Frame &&
+                       m_SdfResolvedRGBindingsFrame.FrameIndex == resolvedFrame.FrameIndex &&
+                       "RenderRG execute ran after another frame cleared resolved bindings");
+                assert(resolvedStart + resolvedCount <= m_SdfResolvedRGBindings.size() &&
+                       "RenderRG resolved binding range exceeds retained buffer");
+                (void)resolvedFrame;
+                const size_t resolvedEnd = resolvedStart + resolvedCount;
+                for (size_t index = resolvedStart; index < resolvedEnd; ++index)
+                {
+                    const ResolvedRGTextureBinding& binding = m_SdfResolvedRGBindings[index];
+                    const TextureHandle physical = ctx.GetTexture(RenderGraph::RGTexture{binding.TexId});
+                    if (physical.IsValid())
+                        m_SdfTextureRegistry->UpdateSlot(binding.Reservation, physical);
+                }
+            }
+            if (blurFinalTex.IsValid() && m_SdfTextureRegistry)
+            {
+                const TextureHandle blurPhysical = ctx.GetTexture(blurFinalTex);
+                if (blurPhysical.IsValid())
+                {
+                    for (const auto& res : backdropReservations)
+                        m_SdfTextureRegistry->UpdateSlot(res, blurPhysical);
+                }
+            }
+
+            const size_t drawCount = m_DrawOrder.size();
+            if (!uploadsOk || drawCount == 0 || rangeStart >= rangeEnd || rangeStart >= drawCount)
+                return;
+            rangeEnd = std::min(rangeEnd, drawCount);
+            const size_t totalSlots = m_PrimitiveAllocator.GetTotalSlots();
+            if (totalSlots == 0)
+                return;
+            if (blendEncoded && !m_SdfEncodedVariantAvailable)
+                return;
+
+            const uint32_t frameIdx = m_Device->GetFrameIndex();
+            const auto hdrState = m_Device->GetHdrOutputState();
+
+            Rendering::GraphicsPipelineId& pipelineId =
+                blendEncoded
+                    ? (subpixelActive ? m_SdfPipelineIdSubpixelEncoded : m_SdfPipelineIdEncoded)
+                    : (subpixelActive ? m_SdfPipelineIdSubpixel : m_SdfPipelineId);
+            if (!pipelineId.IsValid())
+            {
+                Rendering::PipelineDesc& pipelineDesc =
+                    blendEncoded ? (subpixelActive ? m_SdfPipelineDescSubpixelEncoded
+                                                   : m_SdfPipelineDescEncoded)
+                                 : (subpixelActive ? m_SdfPipelineDescSubpixel : m_SdfPipelineDesc);
+                pipelineDesc.debugName =
+                    blendEncoded ? (subpixelActive ? "UI_SDF_Subpixel_Encoded" : "UI_SDF_Encoded")
+                                 : (subpixelActive ? "UI_SDF_Subpixel" : "UI_SDF");
+                pipelineId = Rendering::PipelineDescTranslator::InternGraphics(*m_Device, pipelineDesc);
+            }
+            const PipelineHandle pipeline = ctx.GetOrCreatePipelineVariant(pipelineId);
+            if (!pipeline.IsValid())
+                return;
+            ctx.Cmd->SetPipeline(pipeline);
+
+            uint32_t w = m_LastLayoutWidth;
+            uint32_t h = m_LastLayoutHeight;
+            if (w == 0 || h == 0)
+                m_Device->GetSwapchainSize(w, h);
+
+            ctx.Cmd->SetViewport(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+            ctx.Cmd->SetScissor(0, 0, w, h);
+
+            SdfPushConstants pc{};
+            pc.TargetSize[0] = static_cast<float>(w);
+            pc.TargetSize[1] = static_cast<float>(h);
+            pc.TimeSeconds = m_Time;
+            pc.CaretPhaseTogglesPerSecond =
+                UI::CaretPhaseTogglesPerSecond(Platform::GetCaretBlinkHalfPeriod());
+            pc.TextContrast = textCoverage.Contrast;
+            pc.TextBlendGamma = textCoverage.BlendGamma;
+            pc.TextBlendSpaceEncoded = textCoverage.BlendSpaceEncoded;
+            pc.EdgeSoftness = std::max(0.01f, m_TextSmoothingGamma);
+            pc.OutputEncoding = outputEncoding;
+            const float deviceWhite =
+                std::clamp(hdrState.staticMetadata.paperWhiteNits, kHdrPaperWhiteFloorNits, 1000.0f);
+            pc.PaperWhiteNits = m_HdrUiPaperWhiteNits > 0.0f
+                ? std::clamp(m_HdrUiPaperWhiteNits, 40.0f, 350.0f)
+                : deviceWhite;
+            pc.DeviceWhiteNits = deviceWhite;
+            pc.BlackLiftNits = m_HdrUiBlackLiftNits >= 0.0f
+                ? m_HdrUiBlackLiftNits
+                : (pc.OutputEncoding >= 2
+                       ? std::clamp(hdrState.staticMetadata.minMasteringLuminance,
+                                    kHdrUiBlackLiftMinNits, kHdrUiBlackLiftMaxNits)
+                       : 0.0f);
+            if (!primBuf.IsValid() || !drawOrderBuf.IsValid() || !transformBuf.IsValid())
+                return;
+
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = m_SdfSsboSetLayout;
+            dsDesc.debugName = "UISdf_SSBO_Set";
+            dsDesc.transient = true;
+            DescriptorSetHandle ssboSet = m_Device->CreateDescriptorSet(dsDesc);
+            if (!ssboSet.IsValid())
+                return;
+
+            const size_t primBytes = totalSlots * sizeof(UI::UIPrimitive);
+            m_Device->UpdateStorageBufferBinding(ssboSet, 0, primBuf, m_SdfPrimRing->GetFrameOffset(frameIdx), primBytes);
+            if (clipBuf.IsValid())
+            {
+                const size_t clipSlots = m_ClipAllocator.GetTotalSlots();
+                const size_t clipBytes = std::max(clipSlots, size_t(1)) * sizeof(UI::UIClipRect);
+                m_Device->UpdateStorageBufferBinding(ssboSet, 1, clipBuf, m_SdfClipRing->GetFrameOffset(frameIdx), clipBytes);
+            }
+            m_Device->UpdateStorageBufferBinding(ssboSet, 2, drawOrderBuf, m_SdfDrawOrderRing->GetFrameOffset(frameIdx),
+                                                 drawCount * sizeof(uint32_t));
+            const size_t transformBytes =
+                std::max<size_t>(1, m_TransformAllocator.GetTotalSlots()) * sizeof(UI::UITransformSlot);
+            m_Device->UpdateStorageBufferBinding(ssboSet, 3, transformBuf, m_SdfTransformRing->GetFrameOffset(frameIdx),
+                                                 transformBytes);
+            ctx.Cmd->BindDescriptorSet(0, ssboSet, pipeline);
+
+            if (m_SdfCompatProfile)
+            {
+                if (!m_SdfTextureRegistry)
+                    return;
+                for (const UI::UICompatDrawRun& run : m_SdfCompatRuns.Runs())
+                {
+                    if (run.Count == 0)
+                        continue;
+                    const uint32_t sliceStart = std::max(run.First, static_cast<uint32_t>(rangeStart));
+                    const uint32_t sliceEnd = std::min(run.First + run.Count, static_cast<uint32_t>(rangeEnd));
+                    if (sliceStart >= sliceEnd)
+                        continue;
+                    const DescriptorSetHandle texSet = m_SdfTextureRegistry->GetDrawRunSet(run);
+                    if (!texSet.IsValid())
+                        continue;
+                    ctx.Cmd->BindDescriptorSet(1, texSet, pipeline);
+                    pc.DrawBase = sliceStart;
+                    ctx.Cmd->SetConstants(0, sizeof(pc), &pc);
+                    ctx.Cmd->Draw(6u, sliceEnd - sliceStart, 0u, 0u);
+                }
+                return;
+            }
+
+            pc.DrawBase = static_cast<uint32_t>(rangeStart);
+            ctx.Cmd->SetConstants(0, sizeof(pc), &pc);
+            if (m_SdfTextureRegistry)
+            {
+                DescriptorSetHandle texSet = m_SdfTextureRegistry->GetFrameSet();
+                if (texSet.IsValid())
+                    ctx.Cmd->BindDescriptorSet(1, texSet, pipeline);
+            }
+            ctx.Cmd->Draw(6u, static_cast<uint32_t>(rangeEnd - rangeStart), 0u, 0u);
+        };
+
+        auto declareSsboReads = [&](RenderGraph::RGPassBuilder& p)
+        {
+            if (primBuf.IsValid())
+                p.Read(frame.ImportExternalBuffer("UISdfPrims", primBuf), RenderGraph::RGBufferRead::Storage);
+            if (clipBuf.IsValid())
+                p.Read(frame.ImportExternalBuffer("UISdfClips", clipBuf), RenderGraph::RGBufferRead::Storage);
+            if (drawOrderBuf.IsValid())
+                p.Read(frame.ImportExternalBuffer("UISdfDrawOrder", drawOrderBuf), RenderGraph::RGBufferRead::Storage);
+            if (transformBuf.IsValid())
+                p.Read(frame.ImportExternalBuffer("UISdfTransforms", transformBuf), RenderGraph::RGBufferRead::Storage);
+            for (size_t index = 0; index < resolvedCount; ++index)
+                p.Read(RenderGraph::RGTexture{m_SdfResolvedRGBindings[resolvedStart + index].TexId},
+                       RenderGraph::RGTextureRead::Sampled);
+        };
+
+        // Pass 1: everything strictly behind the first backdrop-filter element.
+        frame.AddPass(
+            "UI Overlay PreBackdrop", static_cast<int32_t>(PassPhase::kUI),
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = loadOp;
+                ops.Store = RenderGraph::RGStoreOp::Store;
+                ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                p.AttachColor(0, target, ops);
+                declareSsboReads(p);
+            },
+            [executeSlice, firstBackdropDrawIdx](RenderGraph::RGContext& ctx)
+            {
+                executeSlice(ctx, 0, firstBackdropDrawIdx, RenderGraph::RGTexture{}, true);
+            });
+
+        const uint32_t halfW = std::max(1u, fd.TargetW / 2u);
+        const uint32_t halfH = std::max(1u, fd.TargetH / 2u);
+        TextureDesc blurDesc{};
+        blurDesc.width = halfW;
+        blurDesc.height = halfH;
+        blurDesc.depth = 1;
+        blurDesc.mipLevels = 1;
+        blurDesc.arrayLayers = 1;
+        blurDesc.sampleCount = 1;
+        blurDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        blurDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource) |
+                         static_cast<uint32_t>(TextureUsage::UnorderedAccess);
+        blurDesc.debugName = "UI Backdrop Blur Temp";
+        const RenderGraph::RGTexture blurTemp = frame.CreateTexture("UI Backdrop Blur Temp", blurDesc);
+        blurDesc.debugName = "UI Backdrop Blur Final";
+        const RenderGraph::RGTexture blurFinal = frame.CreateTexture("UI Backdrop Blur Final", blurDesc);
+
+        const float blurRadiusPhysical = maxBackdropBlurRadius * std::max(m_ContentScale, 1.0f);
+        struct BackdropBlurPC
+        {
+            Mathematics::Vector2 InvDestSize;
+            Mathematics::Vector2 Direction;
+            float RadiusPx;
+            uint32_t Pad[3];
+        };
+
+        auto recordBlurPass = [this, halfW, halfH, blurRadiusPhysical](
+                                  RenderGraph::RGContext& ctx, RenderGraph::RGTexture src,
+                                  RenderGraph::RGTexture dst, float dirX, float dirY)
+        {
+            if (!m_BackdropBlurPipelineId.IsValid())
+                m_BackdropBlurPipelineId =
+                    Rendering::PipelineDescTranslator::InternCompute(*m_Device, m_BackdropBlurPipelineDesc);
+            const PipelineHandle pipeline = ctx.GetOrCreatePipelineVariant(m_BackdropBlurPipelineId);
+            if (!pipeline.IsValid())
+                return;
+            const TextureHandle srcTex = ctx.GetTexture(src);
+            const TextureHandle dstTex = ctx.GetTexture(dst);
+            if (!srcTex.IsValid() || !dstTex.IsValid())
+                return;
+
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = m_BackdropBlurSetLayout;
+            dsDesc.debugName = "UIBackdropBlur_Set";
+            dsDesc.transient = true;
+            DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+            m_Device->UpdateImageBinding(ds, 0, srcTex);
+            m_Device->UpdateSamplerBinding(ds, 1, m_SamplerClamp);
+            m_Device->UpdateStorageImageBinding(ds, 2, dstTex);
+
+            BackdropBlurPC blurPC{};
+            blurPC.InvDestSize = Mathematics::Vector2(1.0f / static_cast<float>(halfW),
+                                                      1.0f / static_cast<float>(halfH));
+            blurPC.Direction = Mathematics::Vector2(dirX, dirY);
+            blurPC.RadiusPx = blurRadiusPhysical;
+
+            ctx.Cmd->SetPipeline(pipeline);
+            ctx.Cmd->BindDescriptorSet(0, ds, pipeline);
+            ctx.Cmd->SetConstants(0, sizeof(blurPC), &blurPC);
+            ctx.Cmd->Dispatch((halfW + 7u) / 8u, (halfH + 7u) / 8u, 1u);
+        };
+
+        // Pass 2: half-res downsample + horizontal 9-tap Gaussian blur.
+        frame.AddComputePass(
+            "UI Backdrop Blur H", static_cast<int32_t>(PassPhase::kUI),
+            [target, blurTemp](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(target, RenderGraph::RGTextureRead::Sampled);
+                p.Write(blurTemp, RenderGraph::RGTextureWrite::Storage);
+            },
+            [recordBlurPass, target, blurTemp](RenderGraph::RGContext& ctx)
+            {
+                recordBlurPass(ctx, target, blurTemp, 1.0f, 0.0f);
+            });
+
+        // Pass 3: vertical 9-tap Gaussian blur.
+        frame.AddComputePass(
+            "UI Backdrop Blur V", static_cast<int32_t>(PassPhase::kUI),
+            [blurTemp, blurFinal](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(blurTemp, RenderGraph::RGTextureRead::Sampled);
+                p.Write(blurFinal, RenderGraph::RGTextureWrite::Storage);
+            },
+            [recordBlurPass, blurTemp, blurFinal](RenderGraph::RGContext& ctx)
+            {
+                recordBlurPass(ctx, blurTemp, blurFinal, 0.0f, 1.0f);
+            });
+
+        // Pass 4: backdrop-filter elements and everything drawn on top of them.
+        const size_t drawCount = fd.DrawCount;
+        frame.AddPass(
+            "UI Overlay PostBackdrop", static_cast<int32_t>(PassPhase::kUI),
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Load;
+                ops.Store = RenderGraph::RGStoreOp::Store;
+                p.AttachColor(0, target, ops);
+                p.Read(blurFinal, RenderGraph::RGTextureRead::Sampled);
+                declareSsboReads(p);
+            },
+            [executeSlice, firstBackdropDrawIdx, drawCount, blurFinal](RenderGraph::RGContext& ctx)
+            {
+                executeSlice(ctx, firstBackdropDrawIdx, drawCount, blurFinal, false);
+            });
+
         return true;
     }
 

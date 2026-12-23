@@ -653,16 +653,32 @@ void EditorApplication::UndockToFloatingWindow(const std::string& panelId)
             return true;
 
         // Copy hovered element selector + style to clipboard. Key: C (no modifiers), only while CSS inspector is active.
-        if (k == Input::kKeyCode_C && a == Input::kKeyActionPress && (m & (Input::kModControl | Input::kModShift | Input::kModAlt | Input::kModSuper)) == 0 &&
+        if (a == Input::kKeyActionPress && (m & (Input::kModControl | Input::kModShift | Input::kModAlt | Input::kModSuper)) == 0 &&
             ctxRaw->ui && m_CssInspector.IsEnabled())
         {
-            if (UIElement* displayed = m_CssInspector.GetDisplayedElement(ctxRaw->ui.get()))
+            if (k == Input::kKeyCode_C)
             {
-                std::string s = m_CssInspector.GetSummaryIncludingPathForElement(ctxRaw->ui.get(), displayed);
-                if (!s.empty() && ctxRaw->ui->GetPlatform())
-                    ctxRaw->ui->GetPlatform()->SetClipboardText(s.c_str());
+                if (UIElement* displayed = m_CssInspector.GetDisplayedElement(ctxRaw->ui.get()))
+                {
+                    std::string s = m_CssInspector.GetSummaryIncludingPathForElement(ctxRaw->ui.get(), displayed);
+                    if (!s.empty() && ctxRaw->ui->GetPlatform())
+                        ctxRaw->ui->GetPlatform()->SetClipboardText(s.c_str());
+                }
+                return true;
             }
-            return true;
+            if (k == Input::kKeyCode_P)
+            {
+                m_CssInspector.TogglePin(ctxRaw->ui.get());
+                return true;
+            }
+            if (k == Input::kKeyCode_Escape)
+            {
+                if (m_CssInspector.IsPinned())
+                    m_CssInspector.Unpin();
+                else
+                    m_CssInspector.SetEnabled(false);
+                return true;
+            }
         }
 
 #if defined(_DEBUG)

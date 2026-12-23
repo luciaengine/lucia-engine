@@ -24,6 +24,9 @@
 	top: 0px;
 	z-index: 9999;
 	background-color: var(--ui_color_css_inspector_card);
+	backdrop-filter: blur(12px);
+	border-width: 1px;
+	border-color: var(--ui_color_css_inspector_swatch_border);
 	border-radius: var(--ui_radius_md);
 	padding: 16px;
 }
@@ -36,6 +39,7 @@
 .css-inspector-line {
 	display: flex;
 	flex-direction: row;
+	gap: 4px;
 }
 
 /* Property names, punctuation and headings. */

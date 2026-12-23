@@ -17,8 +17,100 @@ enum class EasingFunction : uint8_t
     Ease,
     EaseIn,
     EaseOut,
-    EaseInOut
+    EaseInOut,
+    Spring
 };
+
+struct SpringParams
+{
+    float Stiffness = 180.0f;
+    float Damping = 18.0f;
+    float Mass = 1.0f;
+    bool operator==(const SpringParams&) const = default;
+};
+
+struct SpringEval
+{
+    float Value = 1.0f;
+    float Velocity = 0.0f;
+};
+
+// Closed-form analytical damped harmonic oscillator moving from 0 toward 1.
+// Supports underdamped, critically damped, and overdamped regimes with an
+// arbitrary initial velocity (in normalized units per second).
+inline SpringEval EvalSpring(float elapsedSec, float initialVelocity, const SpringParams& params)
+{
+    if (elapsedSec <= 0.0f)
+        return SpringEval{0.0f, initialVelocity};
+
+    const float k = std::max(params.Stiffness, 1e-3f);
+    const float m = std::max(params.Mass, 1e-4f);
+    const float c = std::max(params.Damping, 0.0f);
+
+    const float omega0 = std::sqrt(k / m);
+    const float zeta = c / (2.0f * std::sqrt(k * m));
+
+    // Solve in displacement coordinates x(t) = value(t) - 1, so x(0) = -1, v(0) = initialVelocity.
+    const float x0 = -1.0f;
+    const float v0 = initialVelocity;
+
+    float x = 0.0f;
+    float v = 0.0f;
+
+    if (zeta < 1.0f - 1e-4f)
+    {
+        const float omegaD = omega0 * std::sqrt(1.0f - zeta * zeta);
+        const float decay = std::exp(-zeta * omega0 * elapsedSec);
+        const float cosT = std::cos(omegaD * elapsedSec);
+        const float sinT = std::sin(omegaD * elapsedSec);
+        const float A = x0;
+        const float B = (v0 + zeta * omega0 * x0) / omegaD;
+        x = decay * (A * cosT + B * sinT);
+        v = decay * ((B * omegaD - zeta * omega0 * A) * cosT
+                   - (A * omegaD + zeta * omega0 * B) * sinT);
+    }
+    else if (zeta <= 1.0f + 1e-4f)
+    {
+        const float decay = std::exp(-omega0 * elapsedSec);
+        const float A = x0;
+        const float B = v0 + omega0 * x0;
+        x = decay * (A + B * elapsedSec);
+        v = decay * (B - omega0 * (A + B * elapsedSec));
+    }
+    else
+    {
+        const float root = std::sqrt(zeta * zeta - 1.0f);
+        const float r1 = -omega0 * (zeta - root);
+        const float r2 = -omega0 * (zeta + root);
+        const float A = (v0 - r2 * x0) / (r1 - r2);
+        const float B = x0 - A;
+        const float e1 = std::exp(r1 * elapsedSec);
+        const float e2 = std::exp(r2 * elapsedSec);
+        x = A * e1 + B * e2;
+        v = A * r1 * e1 + B * r2 * e2;
+    }
+
+    return SpringEval{1.0f + x, v};
+}
+
+// Conservative settle-time estimate (seconds) for a unit-step spring starting at rest.
+inline float EstimateSpringSettleTime(const SpringParams& params, float threshold = 0.001f)
+{
+    const float k = std::max(params.Stiffness, 1e-3f);
+    const float m = std::max(params.Mass, 1e-4f);
+    const float c = std::max(params.Damping, 0.0f);
+    const float eps = std::clamp(threshold, 1e-5f, 0.1f);
+
+    const float omega0 = std::sqrt(k / m);
+    const float zeta = c / (2.0f * std::sqrt(k * m));
+    const float decayRate = (zeta < 1.0f)
+        ? std::max(zeta * omega0, 0.05f)
+        : std::max(omega0 * (zeta - std::sqrt(std::max(0.0f, zeta * zeta - 1.0f))), 0.05f);
+
+    // Log envelope settle time with a small safety factor for initial velocity/phase.
+    const float estimate = std::log(1.0f / eps) / decayRate;
+    return std::clamp(estimate * 1.15f, 0.05f, 10.0f);
+}
 
 namespace EasingDetail
 {
@@ -73,6 +165,11 @@ inline float EvalEasing(EasingFunction fn, float t)
     case EasingFunction::EaseIn:    return CubicBezierEval(0.42f, 0.0f, 1.0f, 1.0f, t);
     case EasingFunction::EaseOut:   return CubicBezierEval(0.0f, 0.0f, 0.58f, 1.0f, t);
     case EasingFunction::EaseInOut: return CubicBezierEval(0.42f, 0.0f, 0.58f, 1.0f, t);
+    case EasingFunction::Spring:
+    {
+        const SpringParams defaults{};
+        return EvalSpring(t * EstimateSpringSettleTime(defaults), 0.0f, defaults).Value;
+    }
     default: return t;
     }
 }

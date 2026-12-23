@@ -495,6 +495,7 @@ if(GLSLC_EXECUTABLE)
     ge_add_ui_sdf_variant(ui_opaque ui_opaque vert "")
     ge_add_ui_sdf_variant(ui_opaque ui_opaque frag "")
     ge_add_ui_sdf_variant(ui_opaque ui_opaque_encoded frag "-DUI_BLEND_SPACE_ENCODED")
+    ge_add_ui_sdf_variant(ui_backdrop_blur ui_backdrop_blur comp "")
 
         # Auto-include any additional shaders found in known shader roots (so new files compile without manual edits)
         foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
@@ -524,6 +525,7 @@ if(GLSLC_EXECUTABLE)
         list(REMOVE_ITEM FRAGMENT_SHADERS ui_sdf.frag)
         list(REMOVE_ITEM VERTEX_SHADERS ui_opaque.vert)
         list(REMOVE_ITEM FRAGMENT_SHADERS ui_opaque.frag)
+        list(REMOVE_ITEM COMPUTE_SHADERS ui_backdrop_blur.comp)
         # draw_command_scatter.comp uses subgroup arithmetic (P0 shadow-arc
         # per-slice triangle reduction), which needs SPIR-V >= 1.3; the generic
         # compute rule below targets glslc's vulkan1.0 default. Compile it with a

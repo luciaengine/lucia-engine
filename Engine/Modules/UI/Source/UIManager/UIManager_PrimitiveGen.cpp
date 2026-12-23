@@ -2355,6 +2355,42 @@ void UIManager::GeneratePrimitivesForElement(UIElement* el, PrimitiveGenContext&
         float px = x, py = y, pw = w, ph = h;
         SnapPaintRect(px, py, pw, ph);
 
+        if (vs.BackdropBlurRadius > 0.5f && ctx.Textures && ctx.Manager &&
+            ctx.ViewportW > 0.0f && ctx.ViewportH > 0.0f)
+        {
+            const ::GenerationalVector::Handle reservation = ctx.Textures->ReserveSlot();
+            const uint32_t blurTexSlot = reservation.IsValid() ? reservation.Index() : 0u;
+            if (blurTexSlot != 0u)
+            {
+                ctx.Manager->m_SdfDeferredRGBindings.push_back(
+                    {reservation, el, "__ui_backdrop_blur", vs.BackdropBlurRadius});
+                const float u0 = px / ctx.ViewportW;
+                const float v0 = py / ctx.ViewportH;
+                const float u1 = (px + pw) / ctx.ViewportW;
+                const float v1 = (py + ph) / ctx.ViewportH;
+                UI::UIPrimitive blurPrim = UI::MakeTexturedQuad(
+                    px, py, pw, ph, blurTexSlot, 0xFFFFFFFFu, u0, v0, u1, v1);
+                const CornerRadiiTLTRBRBL blurRadii = ScaleRadii(usedRadii, cs);
+                const bool blurRounded =
+                    (std::max({blurRadii.TopLeft.X, blurRadii.TopLeft.Y,
+                               blurRadii.TopRight.X, blurRadii.TopRight.Y,
+                               blurRadii.BottomRight.X, blurRadii.BottomRight.Y,
+                               blurRadii.BottomLeft.X, blurRadii.BottomLeft.Y}) > 0.0f);
+                if (blurRounded)
+                    UI::SetTextureRoundedClip(blurPrim, px, py, pw, ph,
+                                              blurRadii.TopLeft.X, blurRadii.TopLeft.Y,
+                                              blurRadii.TopRight.X, blurRadii.TopRight.Y,
+                                              blurRadii.BottomRight.X, blurRadii.BottomRight.Y,
+                                              blurRadii.BottomLeft.X, blurRadii.BottomLeft.Y);
+                UI::SetTextureSourceSpaceBits(
+                    blurPrim, UI::kPrimEncodedSourceBit | UI::kPrimHdrTextureBit);
+                blurPrim.Saturation = 1.0f;
+                UI::SetClip(blurPrim, clipIdx);
+                UI::SetOpacity(blurPrim, ctx.EffectiveOpacity);
+                ctx.Primitives.push_back(blurPrim);
+            }
+        }
+
         if (hasBg || hasBorder || hasShadow || hasGlow)
         {
             // vs.* values are CSS logical px; scale to match the physical-px rect.
@@ -2601,8 +2637,8 @@ UIManager::ResolvedBgSlot UIManager::ResolveBackgroundTextureSlot(
                 const ::GenerationalVector::Handle reservation = ctx.Textures->ReserveSlot();
                 texSlot = reservation.IsValid() ? reservation.Index() : 0u;
                 if (texSlot != 0)
-                    ctx.Manager->m_SdfDeferredRGBindings.push_back(
-                        {reservation, el, bgImg.Source.Value});
+                ctx.Manager->m_SdfDeferredRGBindings.push_back(
+                    {reservation, el, bgImg.Source.Value, 0.0f});
             }
         }
         else if (bgImg.Source.Kind == BackgroundImageSource::SourceKind::Guid ||

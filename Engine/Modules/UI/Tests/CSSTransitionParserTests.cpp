@@ -202,3 +202,86 @@ TEST(CSSTransitionParserTests, ParsesGlow)
     EXPECT_NEAR(rs.Visual.GlowRadius, 6.0f, 0.01f);
     EXPECT_EQ(rs.Visual.GlowColor, 0xFF4488FFu);
 }
+
+TEST(CSSTransitionParserTests, ParsesSpringTransitionWithCommasInsideParens)
+{
+    const std::string css = ".t { transition: opacity spring(300, 20), backdrop-filter spring(240, 22, 1.5); }";
+    Stylesheet sheet{};
+    ASSERT_TRUE(CSSParser::ParseStylesFromString(css, sheet));
+
+    UIElement el;
+    el.AddClass("t");
+    ElementState st{};
+    auto rs = CSSParser::ComputeStyleFor(el, sheet, st);
+
+    ASSERT_EQ(rs.Transitions.Count(), 2u);
+    bool foundOpacity = false;
+    bool foundBackdrop = false;
+    rs.Transitions.ForEach([&](const TransitionEntry& e) {
+        if (e.Property == StylePropertyId::Opacity)
+        {
+            foundOpacity = true;
+            const Math::SpringParams sp = e.GetSpring();
+            EXPECT_EQ(e.Easing, Math::EasingFunction::Spring);
+            EXPECT_NEAR(sp.Stiffness, 300.0f, 0.01f);
+            EXPECT_NEAR(sp.Damping, 20.0f, 0.01f);
+            EXPECT_NEAR(sp.Mass, 1.0f, 0.01f);
+            EXPECT_GT(e.DurationSec, 0.05f);
+        }
+        if (e.Property == StylePropertyId::BackdropFilter)
+        {
+            foundBackdrop = true;
+            const Math::SpringParams sp = e.GetSpring();
+            EXPECT_EQ(e.Easing, Math::EasingFunction::Spring);
+            EXPECT_NEAR(sp.Stiffness, 240.0f, 0.01f);
+            EXPECT_NEAR(sp.Damping, 22.0f, 0.01f);
+            EXPECT_NEAR(sp.Mass, 1.5f, 0.01f);
+        }
+    });
+    EXPECT_TRUE(foundOpacity);
+    EXPECT_TRUE(foundBackdrop);
+}
+
+TEST(CSSTransitionParserTests, ParsesBareSpringKeyword)
+{
+    const std::string css = ".t { transition: transform spring; }";
+    Stylesheet sheet{};
+    ASSERT_TRUE(CSSParser::ParseStylesFromString(css, sheet));
+
+    UIElement el;
+    el.AddClass("t");
+    ElementState st{};
+    auto rs = CSSParser::ComputeStyleFor(el, sheet, st);
+
+    ASSERT_EQ(rs.Transitions.Count(), 1u);
+    rs.Transitions.ForEach([](const TransitionEntry& e) {
+        const Math::SpringParams sp = e.GetSpring();
+        EXPECT_EQ(e.Property, StylePropertyId::Transform);
+        EXPECT_EQ(e.Easing, Math::EasingFunction::Spring);
+        EXPECT_NEAR(sp.Stiffness, 180.0f, 0.01f);
+        EXPECT_NEAR(sp.Damping, 18.0f, 0.01f);
+    });
+}
+
+TEST(CSSTransitionParserTests, ParsesBackdropFilterBlurAndClamp)
+{
+    const std::string css =
+        ".blur { backdrop-filter: blur(12px); }"
+        ".huge { backdrop-filter: blur(120px); }"
+        ".off  { backdrop-filter: none; }";
+    Stylesheet sheet{};
+    ASSERT_TRUE(CSSParser::ParseStylesFromString(css, sheet));
+
+    ElementState st{};
+    UIElement elBlur;
+    elBlur.AddClass("blur");
+    EXPECT_NEAR(CSSParser::ComputeStyleFor(elBlur, sheet, st).Visual.BackdropBlurRadius, 12.0f, 0.01f);
+
+    UIElement elHuge;
+    elHuge.AddClass("huge");
+    EXPECT_NEAR(CSSParser::ComputeStyleFor(elHuge, sheet, st).Visual.BackdropBlurRadius, 64.0f, 0.01f);
+
+    UIElement elOff;
+    elOff.AddClass("off");
+    EXPECT_NEAR(CSSParser::ComputeStyleFor(elOff, sheet, st).Visual.BackdropBlurRadius, 0.0f, 0.01f);
+}

@@ -700,6 +700,7 @@ enum class StylePropertyId : uint16_t
     AspectRatio,
     BoxShadow,
     Glow,
+    BackdropFilter,
     Transition,
     CustomVar,
     BorderImageSlice,
@@ -880,6 +881,7 @@ constexpr StylePropertyImpact GetStylePropertyImpact(StylePropertyId id)
     case StylePropertyId::TextOutlineColor:
     case StylePropertyId::BoxShadow:
     case StylePropertyId::Glow:
+    case StylePropertyId::BackdropFilter:
     case StylePropertyId::BorderImageSlice:
     case StylePropertyId::BorderImageRepeat:
     // Outline is not part of the box model: it is drawn outside the border
@@ -940,11 +942,16 @@ struct GlowValue
 struct TransitionEntry
 {
     StylePropertyId Property = StylePropertyId::Unknown;
+    uint16_t SpringParamsId = 0; // 0 = default Math::SpringParams; keeps sizeof(TransitionEntry) == 16
     float DurationSec = 0.0f;
     float DelaySec = 0.0f;
     Math::EasingFunction Easing = Math::EasingFunction::Ease;
+
+    Math::SpringParams GetSpring() const;
+    void SetSpring(const Math::SpringParams& params);
     bool operator==(const TransitionEntry&) const = default;
 };
+static_assert(sizeof(TransitionEntry) == 16, "TransitionEntry fits inline inside UIElement; do not grow it.");
 
 // CSS `border-image-slice` value: insets in source texels (top/right/bottom/left)
 // plus the `fill` keyword (draw the center).
