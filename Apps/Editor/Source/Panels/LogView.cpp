@@ -81,7 +81,12 @@ public:
         m_Channel = dynamic_cast<Label*>(layout->FindById(HashStringId(kChannelId)));
         m_Message = dynamic_cast<Label*>(layout->FindById(HashStringId(kMessageId)));
         while (!layout->GetChildren().empty())
-            AddChild(layout->TakeChild(layout->GetChildren().front().get()));
+        {
+            auto child = layout->TakeChild(layout->GetChildren().front().get());
+            if (!child)
+                break;
+            AddChild(std::move(child));
+        }
     }
 
     void Bind(const LogModel::Entry& entry)

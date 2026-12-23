@@ -333,4 +333,41 @@ TEST_F(GraphCanvasTests, ANodeTitleAlignmentReachesEveryOpenCanvas)
     EXPECT_TRUE(NodeLayer(*Canvas)->HasClass("gn-title-align--" + original));
 }
 
+TEST_F(GraphCanvasTests, DuplicateDisconnectAndCopyPastePreserveLinksAndSupportUndo)
+{
+    ASSERT_EQ(Model.Nodes.size(), 3u);
+    ASSERT_EQ(Model.Links.size(), 2u);
+    EXPECT_FALSE(Canvas->HasClipboardNodes());
+
+    // Duplicate selected pair {a, b} preserves internal link (a->b) without touching clipboard.
+    Canvas->SetSelectedNodeIds({"a", "b"});
+    EXPECT_TRUE(Canvas->SelectedNodesHaveLinks());
+    ASSERT_TRUE(Canvas->DuplicateSelectedNodes());
+    EXPECT_FALSE(Canvas->HasClipboardNodes());
+    EXPECT_EQ(Model.Nodes.size(), 5u);
+    EXPECT_EQ(Model.Links.size(), 3u);
+    EXPECT_EQ(Canvas->GetSelectedNodeIds().size(), 2u);
+    EXPECT_FALSE(Canvas->IsNodeSelected("a"));
+    EXPECT_FALSE(Canvas->IsNodeSelected("b"));
+    for (const auto& id : Canvas->GetSelectedNodeIds())
+    {
+        const Graph::Node* dup = Model.FindNode(id);
+        ASSERT_NE(dup, nullptr);
+        EXPECT_TRUE(dup->PositionX != 0.0f || dup->PositionY != 0.0f);
+    }
+
+    // Disconnect removes links touching selected duplicates and leaves original links intact.
+    ASSERT_TRUE(Canvas->DisconnectSelectedNodes());
+    EXPECT_EQ(Model.Links.size(), 2u);
+    EXPECT_FALSE(Canvas->SelectedNodesHaveLinks());
+
+    // Copy + Paste {a, c} populates clipboard and clones the internal link (a->c).
+    Canvas->SetSelectedNodeIds({"a", "c"});
+    ASSERT_TRUE(Canvas->CopySelectedNodes());
+    EXPECT_TRUE(Canvas->HasClipboardNodes());
+    ASSERT_TRUE(Canvas->PasteClipboardNodes());
+    EXPECT_EQ(Model.Nodes.size(), 7u);
+    EXPECT_EQ(Model.Links.size(), 3u);
+}
+
 } // namespace

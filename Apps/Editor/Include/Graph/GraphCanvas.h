@@ -168,6 +168,12 @@ public:
     void DeleteSelectedNodes();
     /** Hide-first delete of the selected link (keyboard Delete with no nodes). */
     void DeleteSelectedLink();
+    bool CopySelectedNodes();
+    bool PasteClipboardNodes();
+    bool DuplicateSelectedNodes();
+    bool DisconnectSelectedNodes();
+    bool HasClipboardNodes() const { return !m_CopyPasteClipboard.empty(); }
+    bool SelectedNodesHaveLinks() const;
     /** Host calls once per frame, outside dispatch. */
     void FlushDeferredModelMutation();
 

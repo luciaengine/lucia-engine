@@ -433,7 +433,7 @@ void GameLogicGraphPanel::CollectImpliedVariables(std::vector<Graph::Variable>& 
             continue;
         Graph::Variable variable;
         variable.Name = name;
-        variable.Type = "float";
+        variable.Type = "Float";
         variable.Value = "0";
         variable.CreatedOrder = std::numeric_limits<std::uint64_t>::max() - variables.size();
         variables.push_back(std::move(variable));

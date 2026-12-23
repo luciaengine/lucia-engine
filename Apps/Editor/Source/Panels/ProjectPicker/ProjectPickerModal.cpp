@@ -633,7 +633,12 @@ void ProjectPickerModal::BuildTree()
         return;
     }
     while (!layout->GetChildren().empty())
-        AddChild(layout->TakeChild(layout->GetChildren().front().get()));
+    {
+        auto child = layout->TakeChild(layout->GetChildren().front().get());
+        if (!child)
+            break;
+        AddChild(std::move(child));
+    }
 #else
     auto& assetManager = EngineCore::GetInstance().GetAssetManager();
     const std::filesystem::path layoutAssetPath =

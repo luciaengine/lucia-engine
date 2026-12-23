@@ -546,7 +546,10 @@ void GraphPortedNode::BuildInnerTree()
         if (m_Preview)
         {
             if (UIElement* parent = m_Preview->GetParent(); parent && parent != this)
-                AddChild(parent->TakeChild(m_Preview));
+            {
+                if (auto moved = parent->TakeChild(m_Preview))
+                    AddChild(std::move(moved));
+            }
             return;
         }
         auto slot = std::make_unique<GraphPortDropSlot>();

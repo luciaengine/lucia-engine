@@ -1080,9 +1080,9 @@ std::unique_ptr<UIElement> UIElement::TakeChild(UIElement* child)
         WarnOnDoomedTreeEdit("TakeChild");
         return nullptr;
     }
-    if (UIElement::IsInEventDispatch())
+    if (m_OwnerManager && UIElement::IsInEventDispatch())
     {
-        // Cannot safely mutate child lists during dispatch.
+        // Cannot safely mutate child lists of a mounted tree during dispatch.
         return nullptr;
     }
 

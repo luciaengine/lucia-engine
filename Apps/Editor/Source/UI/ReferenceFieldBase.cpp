@@ -56,7 +56,12 @@ void ReferenceFieldBase::BuildFromLayout()
     if (!layout)
         return;
     while (!layout->GetChildren().empty())
-        AddChild(layout->TakeChild(layout->GetChildren().front().get()));
+    {
+        auto child = layout->TakeChild(layout->GetChildren().front().get());
+        if (!child)
+            break;
+        AddChild(std::move(child));
+    }
 
     auto* name = dynamic_cast<Label*>(LayoutPart("asset-field-name"));
     UIElement* clear = LayoutPart("asset-field-clear");

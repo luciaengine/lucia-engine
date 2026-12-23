@@ -22,6 +22,7 @@
 #include "UI/Assets/UILayoutAsset.h"
 #include "UI/Controls/Mount.h"
 #include "UI/Registration/ElementRegistration.h"
+#include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
@@ -1708,4 +1709,56 @@ TEST(AttachDetachEventTests, DetachCostDoesNotGrowWithQueuedElements)
     RecordProperty("LargeDetachMicroseconds", std::to_string(bestLarge.count() / 1000));
     EXPECT_LT(ratio, 300.0) << "the detach of " << kLarge << " queued elements took " << bestLarge.count() / 1000
                             << " us, of " << kSmall << " took " << bestSmall.count() / 1000 << " us";
+}
+
+TEST(AttachDetachEventTests, TakeChildOnUnmountedLayoutSucceedsDuringEventDispatch)
+{
+    auto* dev = SharedHeadlessDevice();
+    if (!dev)
+        GTEST_SKIP() << "No device";
+
+    UIManager ui(dev);
+    ui.SetLayoutSizeOverride(400, 300);
+
+    auto root = MakeElement("root");
+    auto btn = MakeElement("btn");
+    btn->Style().Set(Style::Width, StyleLength::Px(100.0f)).Set(Style::Height, StyleLength::Px(40.0f));
+    auto other = MakeElement("other");
+    UIElement* rootRaw = root.get();
+    UIElement* btnRaw = btn.get();
+    UIElement* otherRaw = other.get();
+    root->AddChild(std::move(btn));
+    root->AddChild(std::move(other));
+    ui.SetRoot(std::move(root));
+    ui.Update(0.0f, /*interactive=*/false);
+
+    bool sawDispatch = false;
+    bool unmountedEmptied = false;
+    size_t movedCount = 0;
+    bool mountedTakeRefused = false;
+    btnRaw->RegisterEventHandler(kEventMouseDown, [&](UIEvent&) {
+        sawDispatch = UIElement::IsInEventDispatch();
+        auto layout = MakeElement("layout");
+        layout->AddChild(MakeElement("child0"));
+        layout->AddChild(MakeElement("child1"));
+        auto target = MakeElement("target");
+        while (!layout->GetChildren().empty())
+        {
+            auto child = layout->TakeChild(layout->GetChildren().front().get());
+            if (!child)
+                break;
+            target->AddChild(std::move(child));
+        }
+        unmountedEmptied = layout->GetChildren().empty();
+        movedCount = target->GetChildren().size();
+        mountedTakeRefused = (rootRaw->TakeChild(otherRaw) == nullptr);
+    });
+
+    ui.OnMouseMove(20.0f, 20.0f);
+    ui.OnMouseButton(0, true);
+
+    EXPECT_TRUE(sawDispatch);
+    EXPECT_TRUE(unmountedEmptied);
+    EXPECT_EQ(movedCount, 2u);
+    EXPECT_TRUE(mountedTakeRefused);
 }

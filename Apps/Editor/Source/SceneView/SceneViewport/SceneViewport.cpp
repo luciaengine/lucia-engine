@@ -358,6 +358,8 @@ void SceneViewport::SetSlot(const std::string& slot)
     while (!layout->GetChildren().empty())
     {
         std::unique_ptr<UIElement> child = layout->TakeChild(layout->GetChildren().front().get());
+        if (!child)
+            break;
         ApplySlotIds(*child, *names);
         AddChild(std::move(child));
     }

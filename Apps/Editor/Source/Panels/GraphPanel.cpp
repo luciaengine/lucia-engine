@@ -5214,22 +5214,43 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
         return;
 
     m_ContextMenu->Clear();
+    m_ContextMenu->SetCloseHandler({});
     m_CanvasContextMenuItems.clear();
     m_CanvasContextMenuScreenX = screenX;
     m_CanvasContextMenuScreenY = screenY;
 
     ContextMenuBuilder builder;
     constexpr uint32_t kCmdDeleteNode = 42001;
+    constexpr uint32_t kCmdDuplicateNode = 42002;
+    constexpr uint32_t kCmdCopyNode = 42003;
+    constexpr uint32_t kCmdDisconnectNode = 42004;
+    constexpr uint32_t kCmdPasteNodes = 42005;
+    constexpr uint32_t kCmdFrameAll = 42006;
     constexpr uint32_t kCmdAddNodeBase = 42100;
 
+    bool hasCanvasActions = false;
     if (onNode && !nodeId.empty())
     {
         if (!m_Canvas->IsNodeSelected(nodeId))
             m_Canvas->SetSelectedNodeId(nodeId);
-        builder.AddItem("Delete Node", kCmdDeleteNode, MenuItemFlag_None, 0, EditorIcons::kTrash);
+        builder.AddItem("Duplicate Node", kCmdDuplicateNode, MenuItemFlag_None, 0, EditorIcons::kCopy);
+        builder.AddItem("Copy Node", kCmdCopyNode, MenuItemFlag_None, 1, EditorIcons::kCopy);
+        if (m_Canvas->SelectedNodesHaveLinks())
+            builder.AddItem("Disconnect Links", kCmdDisconnectNode, MenuItemFlag_None, 2, EditorIcons::kLink);
+        builder.AddItem("Delete Node", kCmdDeleteNode, MenuItemFlag_None, 3, EditorIcons::kTrash);
     }
     else
     {
+        if (m_Canvas->HasClipboardNodes())
+        {
+            builder.AddItem("Paste", kCmdPasteNodes, MenuItemFlag_None, -20, EditorIcons::kPaste);
+            hasCanvasActions = true;
+        }
+        if (m_Canvas->GetModel() && !m_Canvas->GetModel()->Nodes.empty())
+        {
+            builder.AddItem("Frame All", kCmdFrameAll, MenuItemFlag_None, -10, EditorIcons::kReset);
+            hasCanvasActions = true;
+        }
         const std::vector<std::string> categories = GraphNodeRegistry::Get().GetCategories(m_Model.KindId);
         for (const std::string& category : categories)
         {
@@ -5254,13 +5275,40 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
 
     m_ContextMenu->SetCommandHandler([this](uint32_t commandId)
     {
+        if (!m_Canvas)
+            return;
+        if (commandId == kCmdDuplicateNode)
+        {
+            m_Canvas->DuplicateSelectedNodes();
+            return;
+        }
+        if (commandId == kCmdCopyNode)
+        {
+            m_Canvas->CopySelectedNodes();
+            return;
+        }
+        if (commandId == kCmdDisconnectNode)
+        {
+            m_Canvas->DisconnectSelectedNodes();
+            return;
+        }
         if (commandId == kCmdDeleteNode)
         {
             /* Hide-first + deferred mutation; undo lands through the canvas's
                undo scope, graph-changed brings the variables panel and compile
                along. */
-            if (m_Canvas && m_Canvas->GetModel())
+            if (m_Canvas->GetModel())
                 m_Canvas->DeleteSelectedNodes();
+            return;
+        }
+        if (commandId == kCmdPasteNodes)
+        {
+            m_Canvas->PasteClipboardNodes();
+            return;
+        }
+        if (commandId == kCmdFrameAll)
+        {
+            m_Canvas->FrameNodesToFit();
             return;
         }
         if (commandId < kCmdAddNodeBase)
@@ -5274,9 +5322,7 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
                                    true, true);
     });
 
-    if (onNode && !nodeId.empty())
-        builder.Build(m_ContextMenu.get());
-    else if (!m_CanvasContextMenuItems.empty())
+    if ((onNode && !nodeId.empty()) || hasCanvasActions || !m_CanvasContextMenuItems.empty())
         builder.Build(m_ContextMenu.get());
     else
     {

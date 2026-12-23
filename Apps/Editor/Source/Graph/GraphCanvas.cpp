@@ -1479,6 +1479,194 @@ void GraphCanvas::DeleteSelectedLink()
     HideAndDeferDeleteLink(m_SelectedLinkId, "Delete Link");
 }
 
+bool GraphCanvas::CopySelectedNodes()
+{
+    if (!m_Model || m_SelectedNodeIds.empty())
+        return false;
+    Graph::Model subset;
+    subset.KindId = m_Model->KindId;
+    for (const auto& n : m_Model->Nodes)
+    {
+        if (m_SelectedNodeIds.count(n.Id))
+            subset.Nodes.push_back(n);
+    }
+    for (const auto& l : m_Model->Links)
+    {
+        if (m_SelectedNodeIds.count(l.SourceNodeId) && m_SelectedNodeIds.count(l.TargetNodeId))
+            subset.Links.push_back(l);
+    }
+    m_CopyPasteClipboard = Graph::ToJson(subset);
+    return !subset.Nodes.empty();
+}
+
+bool GraphCanvas::PasteClipboardNodes()
+{
+    if (!m_Model || m_CopyPasteClipboard.empty())
+        return false;
+    Graph::Model temp;
+    if (!Graph::FromJson(m_CopyPasteClipboard, temp))
+        return false;
+    auto doPaste = [this, temp = std::move(temp)]() mutable
+    {
+        constexpr float kPasteOffsetX = 40.f;
+        constexpr float kPasteOffsetY = 40.f;
+        std::unordered_map<std::string, std::string> oldToNewId;
+        std::vector<std::string> pastedNodeIds;
+        for (Graph::Node& n : temp.Nodes)
+        {
+            std::string newId = NewNodeId();
+            oldToNewId[n.Id] = newId;
+            pastedNodeIds.push_back(newId);
+            n.Id = newId;
+            n.PositionX += kPasteOffsetX;
+            n.PositionY += kPasteOffsetY;
+            m_Model->Nodes.push_back(std::move(n));
+        }
+        ResolveNodeOverlaps(pastedNodeIds);
+        m_SelectedNodeIds.clear();
+        for (const auto& l : temp.Links)
+        {
+            auto sit = oldToNewId.find(l.SourceNodeId);
+            auto tit = oldToNewId.find(l.TargetNodeId);
+            if (sit == oldToNewId.end() || tit == oldToNewId.end())
+                continue;
+            Graph::Edge newLink;
+            newLink.Id = NewLinkId();
+            newLink.SourceNodeId = sit->second;
+            newLink.SourcePortId = l.SourcePortId;
+            newLink.TargetNodeId = tit->second;
+            newLink.TargetPortId = l.TargetPortId;
+            m_Model->Links.push_back(std::move(newLink));
+        }
+        for (const auto& kv : oldToNewId)
+            m_SelectedNodeIds.insert(kv.second);
+        SetSelectedLinkId({});
+        NotifyGraphChanged();
+        if (m_OnSelectionChanged)
+            m_OnSelectionChanged(GetSelectedNodeId());
+    };
+    if (m_UndoScope)
+        m_UndoScope("Paste", std::move(doPaste));
+    else
+        doPaste();
+    MarkDirty(VisualDirty);
+    return true;
+}
+
+bool GraphCanvas::DuplicateSelectedNodes()
+{
+    if (!m_Model || m_SelectedNodeIds.empty())
+        return false;
+    Graph::Model subset;
+    subset.KindId = m_Model->KindId;
+    for (const auto& n : m_Model->Nodes)
+    {
+        if (m_SelectedNodeIds.count(n.Id))
+            subset.Nodes.push_back(n);
+    }
+    if (subset.Nodes.empty())
+        return false;
+    for (const auto& l : m_Model->Links)
+    {
+        if (m_SelectedNodeIds.count(l.SourceNodeId) && m_SelectedNodeIds.count(l.TargetNodeId))
+            subset.Links.push_back(l);
+    }
+    auto doDuplicate = [this, subset = std::move(subset)]() mutable
+    {
+        constexpr float kDuplicateOffsetX = 40.f;
+        constexpr float kDuplicateOffsetY = 40.f;
+        std::unordered_map<std::string, std::string> oldToNewId;
+        std::vector<std::string> pastedNodeIds;
+        for (Graph::Node& n : subset.Nodes)
+        {
+            std::string newId = NewNodeId();
+            oldToNewId[n.Id] = newId;
+            pastedNodeIds.push_back(newId);
+            n.Id = newId;
+            n.PositionX += kDuplicateOffsetX;
+            n.PositionY += kDuplicateOffsetY;
+            m_Model->Nodes.push_back(std::move(n));
+        }
+        ResolveNodeOverlaps(pastedNodeIds);
+        m_SelectedNodeIds.clear();
+        for (const auto& l : subset.Links)
+        {
+            auto sit = oldToNewId.find(l.SourceNodeId);
+            auto tit = oldToNewId.find(l.TargetNodeId);
+            if (sit == oldToNewId.end() || tit == oldToNewId.end())
+                continue;
+            Graph::Edge newLink;
+            newLink.Id = NewLinkId();
+            newLink.SourceNodeId = sit->second;
+            newLink.SourcePortId = l.SourcePortId;
+            newLink.TargetNodeId = tit->second;
+            newLink.TargetPortId = l.TargetPortId;
+            m_Model->Links.push_back(std::move(newLink));
+        }
+        for (const auto& kv : oldToNewId)
+            m_SelectedNodeIds.insert(kv.second);
+        SetSelectedLinkId({});
+        NotifyGraphChanged();
+        if (m_OnSelectionChanged)
+            m_OnSelectionChanged(GetSelectedNodeId());
+    };
+    if (m_UndoScope)
+        m_UndoScope("Duplicate Nodes", std::move(doDuplicate));
+    else
+        doDuplicate();
+    MarkDirty(VisualDirty);
+    return true;
+}
+
+bool GraphCanvas::SelectedNodesHaveLinks() const
+{
+    if (!m_Model || m_SelectedNodeIds.empty())
+        return false;
+    for (const auto& l : m_Model->Links)
+    {
+        if (IsLinkHiddenPendingDelete(l))
+            continue;
+        if (m_SelectedNodeIds.count(l.SourceNodeId) || m_SelectedNodeIds.count(l.TargetNodeId))
+            return true;
+    }
+    return false;
+}
+
+bool GraphCanvas::DisconnectSelectedNodes()
+{
+    if (!SelectedNodesHaveLinks())
+        return false;
+    const auto selected = m_SelectedNodeIds;
+    auto doDisconnect = [this, selected]()
+    {
+        if (!m_Model)
+            return;
+        bool clearedSelectedLink = false;
+        auto& links = m_Model->Links;
+        links.erase(std::remove_if(links.begin(), links.end(),
+            [&](const Graph::Edge& l)
+            {
+                const bool touches = selected.count(l.SourceNodeId) || selected.count(l.TargetNodeId);
+                if (touches && l.Id == m_SelectedLinkId)
+                    clearedSelectedLink = true;
+                return touches;
+            }), links.end());
+        if (clearedSelectedLink)
+        {
+            m_SelectedLinkId.clear();
+            if (m_OnLinkSelected)
+                m_OnLinkSelected({});
+        }
+        NotifyGraphChanged();
+    };
+    if (m_UndoScope)
+        m_UndoScope("Disconnect Links", std::move(doDisconnect));
+    else
+        doDisconnect();
+    MarkDirty(VisualDirty);
+    return true;
+}
+
 void GraphCanvas::HideAndDeferDeleteLink(const std::string& linkId, const char* undoName)
 {
     if (!m_Model || linkId.empty())
@@ -4163,76 +4351,28 @@ void GraphCanvas::RegisterEventHandlers()
         {
             if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
                 return;
-            if (self->m_SelectedNodeIds.empty())
-                return;
-            Graph::Model subset;
-            subset.KindId = self->m_Model->KindId;
-            for (const auto& n : self->m_Model->Nodes)
-            {
-                if (self->m_SelectedNodeIds.count(n.Id))
-                    subset.Nodes.push_back(n);
-            }
-            for (const auto& l : self->m_Model->Links)
-            {
-                if (self->m_SelectedNodeIds.count(l.SourceNodeId) && self->m_SelectedNodeIds.count(l.TargetNodeId))
-                    subset.Links.push_back(l);
-            }
-            self->m_CopyPasteClipboard = Graph::ToJson(subset);
-            ev.Stop();
+            if (self->CopySelectedNodes())
+                ev.Stop();
         }
         else if (Editor::MatchesCatalogShortcut("Node Graph", "Paste Nodes", ev.Key, ev.Mods))
         {
             if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
                 return;
-            if (self->m_CopyPasteClipboard.empty())
+            if (self->PasteClipboardNodes())
+                ev.Stop();
+        }
+        else if (Editor::MatchesCatalogShortcut("Node Graph", "Duplicate Nodes", ev.Key, ev.Mods))
+        {
+            if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
                 return;
-            Graph::Model temp;
-            if (!Graph::FromJson(self->m_CopyPasteClipboard, temp))
+            if (self->DuplicateSelectedNodes())
+                ev.Stop();
+        }
+        else if (Editor::MatchesCatalogShortcut("Node Graph", "Frame All", ev.Key, ev.Mods))
+        {
+            if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
                 return;
-            auto doPaste = [self, temp = std::move(temp)]() mutable
-            {
-                constexpr float kPasteOffsetX = 40.f;
-                constexpr float kPasteOffsetY = 40.f;
-                std::unordered_map<std::string, std::string> oldToNewId;
-                std::vector<std::string> pastedNodeIds;
-                for (Graph::Node& n : temp.Nodes)
-                {
-                    std::string newId = self->NewNodeId();
-                    oldToNewId[n.Id] = newId;
-                    pastedNodeIds.push_back(newId);
-                    n.Id = newId;
-                    n.PositionX += kPasteOffsetX;
-                    n.PositionY += kPasteOffsetY;
-                    self->m_Model->Nodes.push_back(std::move(n));
-                }
-                self->ResolveNodeOverlaps(pastedNodeIds);
-                self->m_SelectedNodeIds.clear();
-                for (const auto& l : temp.Links)
-                {
-                    auto sit = oldToNewId.find(l.SourceNodeId);
-                    auto tit = oldToNewId.find(l.TargetNodeId);
-                    if (sit == oldToNewId.end() || tit == oldToNewId.end())
-                        continue;
-                    Graph::Edge newLink;
-                    newLink.Id = self->NewLinkId();
-                    newLink.SourceNodeId = sit->second;
-                    newLink.SourcePortId = l.SourcePortId;
-                    newLink.TargetNodeId = tit->second;
-                    newLink.TargetPortId = l.TargetPortId;
-                    self->m_Model->Links.push_back(std::move(newLink));
-                }
-                for (const auto& kv : oldToNewId)
-                    self->m_SelectedNodeIds.insert(kv.second);
-                self->SetSelectedLinkId({});
-                self->NotifyGraphChanged();
-                if (self->m_OnSelectionChanged)
-                    self->m_OnSelectionChanged(self->GetSelectedNodeId());
-            };
-            if (self->m_UndoScope)
-                self->m_UndoScope("Paste", std::move(doPaste));
-            else
-                doPaste();
-            self->MarkDirty(VisualDirty);
+            self->FrameNodesToFit();
             ev.Stop();
         }
     });

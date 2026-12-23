@@ -318,11 +318,15 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
         {"Animation", "Delete Selected",  0, 0, kKeyCode_Delete, 0, false},
 
         // --- Node Graph (hardcoded) ---------------------------------------
-        {"Node Graph", "Delete Nodes", 0, 0, kKeyCode_Delete, 0, false},
-        {"Node Graph", "Copy Nodes",   0, 0, kKeyCode_C,      kDefaultPrimaryShortcutModifier, false,
-                                         kKeyCode_C,      kAlternatePrimaryShortcutModifier},
-        {"Node Graph", "Paste Nodes",  0, 0, kKeyCode_V,      kDefaultPrimaryShortcutModifier, false,
-                                         kKeyCode_V,      kAlternatePrimaryShortcutModifier},
+        {"Node Graph", "Delete Nodes",    0, 0, kKeyCode_Delete, 0, false,
+                                                kKeyCode_Backspace, 0},
+        {"Node Graph", "Copy Nodes",      0, 0, kKeyCode_C,      kDefaultPrimaryShortcutModifier, false,
+                                                kKeyCode_C,      kAlternatePrimaryShortcutModifier},
+        {"Node Graph", "Paste Nodes",     0, 0, kKeyCode_V,      kDefaultPrimaryShortcutModifier, false,
+                                                kKeyCode_V,      kAlternatePrimaryShortcutModifier},
+        {"Node Graph", "Duplicate Nodes", 0, 0, kKeyCode_D,      kDefaultPrimaryShortcutModifier, false,
+                                                kKeyCode_D,      kAlternatePrimaryShortcutModifier},
+        {"Node Graph", "Frame All",       0, 0, kKeyCode_F,      0, false},
     };
     return kCatalog;
 }

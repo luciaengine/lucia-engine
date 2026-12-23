@@ -220,7 +220,12 @@ TerrainModifierRow::TerrainModifierRow(std::function<void(const TerrainModifierR
         m_Shape = dynamic_cast<Label*>(layout->FindById(HashStringId(kShapeId)));
         m_Effects = dynamic_cast<Label*>(layout->FindById(HashStringId(kEffectsId)));
         while (!layout->GetChildren().empty())
-            AddChild(layout->TakeChild(layout->GetChildren().front().get()));
+        {
+            auto child = layout->TakeChild(layout->GetChildren().front().get());
+            if (!child)
+                break;
+            AddChild(std::move(child));
+        }
     }
     if (m_Switch)
         m_Switch->SetOnValueChanged(
