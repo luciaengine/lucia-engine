@@ -413,6 +413,112 @@ class SceneSubsetCookTests(unittest.TestCase):
         self.assertEqual(entity['materialWarning'], 'materialPathOrLoadUnavailable')
         self.assertGreater(entity['visiblePixels'], 0)
 
+    def test_headless_render_material_override_without_base_color_resets_embedded_base_color(self):
+        assets = self.root/'assets'
+        assets.mkdir()
+        (assets/'green.png').write_bytes(rgba_png(1, 1, bytes([0, 255, 0, 255])))
+        geometry = struct.pack('<15f',
+                               -0.8, -0.5, 2, 0.8, -0.5, 2, 0, 0.5, 2,
+                               0.5, 0.5, 0.5, 0.5, 0.5, 0.5)
+        (assets/'embedded.gltf').write_text(json.dumps({
+            'asset': {'version': '2.0'},
+            'buffers': [{'uri': 'data:application/octet-stream;base64,'+base64.b64encode(geometry).decode(),
+                         'byteLength': len(geometry)}],
+            'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 36, 'target': 34962},
+                            {'buffer': 0, 'byteOffset': 36, 'byteLength': 24, 'target': 34962}],
+            'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3',
+                           'min': [-0.8, -0.5, 2], 'max': [0.8, 0.5, 2]},
+                          {'bufferView': 1, 'componentType': 5126, 'count': 3, 'type': 'VEC2'}],
+            'materials': [{'name': 'EmbeddedRedLowAlpha',
+                           'pbrMetallicRoughness': {'baseColorFactor': [1, 0, 0, 0.2]}}],
+            'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'TEXCOORD_0': 1}, 'material': 0}]}],
+            'nodes': [{'mesh': 0}],
+            'scenes': [{'nodes': [0]}],
+            'scene': 0,
+        }))
+        (assets/'override.material').write_text(json.dumps({
+            'schemaVersion': 3,
+            'materialName': 'OverrideTex',
+            'lightingModel': 'Unlit',
+            'alphaMode': 'Mask',
+            'properties': {'alphaCutoff': 0.5},
+            'textures': {'albedoMap': {'path': 'green.png'}},
+        }))
+        self.scene.write_text('[scene name="Override" version=1]\n[entity id="mesh"]\n'
+                              'MeshRenderer.meshAsset=[path="embedded.gltf"]\n'
+                              'MeshRenderer.material=[path="override.material"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        self.run_tool(render={'eye': [0, 0, 0], 'target': [0, 0, 1], 'width': 80, 'height': 48},
+                      asset_root=assets)
+        entity, = json.loads((self.output/'render.json').read_text())['entities']
+        self.assertEqual(entity['material'], 'asset')
+        self.assertEqual(entity['materialName'], 'OverrideTex')
+        self.assertEqual(entity['albedoTexture'], 'sampled')
+        self.assertGreater(entity['visiblePixels'], 0)
+        image_bytes = (self.output/'render.ppm').read_bytes()[len(b'P6\n80 48\n255\n'):]
+        colors = [tuple(image_bytes[i:i+3]) for i in range(0, len(image_bytes), 3)]
+        self.assertEqual(colors.count((0, 255, 0)), entity['visiblePixels'])
+
+    def test_headless_render_authored_material_albedo_texcoord_samples_requested_uv_set(self):
+        assets = self.root/'assets'
+        assets.mkdir()
+        (assets/'albedo.png').write_bytes(rgba_png(2, 1, bytes([255, 0, 0, 255, 0, 0, 255, 255])))
+        geometry = struct.pack('<21f',
+                               -0.8, -0.5, 2, 0.8, -0.5, 2, 0, 0.5, 2,
+                               0.25, 0.5, 0.25, 0.5, 0.25, 0.5,
+                               0.75, 0.5, 0.75, 0.5, 0.75, 0.5)
+        (assets/'two_uvs.gltf').write_text(json.dumps({
+            'asset': {'version': '2.0'},
+            'buffers': [{'uri': 'data:application/octet-stream;base64,'+base64.b64encode(geometry).decode(),
+                         'byteLength': len(geometry)}],
+            'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 36, 'target': 34962},
+                            {'buffer': 0, 'byteOffset': 36, 'byteLength': 24, 'target': 34962},
+                            {'buffer': 0, 'byteOffset': 60, 'byteLength': 24, 'target': 34962}],
+            'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3',
+                           'min': [-0.8, -0.5, 2], 'max': [0.8, 0.5, 2]},
+                          {'bufferView': 1, 'componentType': 5126, 'count': 3, 'type': 'VEC2'},
+                          {'bufferView': 2, 'componentType': 5126, 'count': 3, 'type': 'VEC2'}],
+            'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'TEXCOORD_0': 1, 'TEXCOORD_1': 2}}]}],
+            'nodes': [{'mesh': 0}],
+            'scenes': [{'nodes': [0]}],
+            'scene': 0,
+        }))
+        (assets/'uv1.material').write_text(json.dumps({
+            'schemaVersion': 3,
+            'materialName': 'Uv1Material',
+            'lightingModel': 'Unlit',
+            'textures': {'albedoMap': {'path': 'albedo.png', 'texCoord': 1}},
+        }))
+        (assets/'uv2.material').write_text(json.dumps({
+            'schemaVersion': 3,
+            'materialName': 'Uv2Material',
+            'lightingModel': 'Unlit',
+            'textures': {'albedoMap': {'path': 'albedo.png', 'texCoord': 2}},
+        }))
+        camera = {'eye': [0, 0, 0], 'target': [0, 0, 1], 'width': 80, 'height': 48}
+        self.scene.write_text('[scene name="AuthoredUv1" version=1]\n[entity id="mesh"]\n'
+                              'MeshRenderer.meshAsset=[path="two_uvs.gltf"]\n'
+                              'MeshRenderer.material=[path="uv1.material"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        self.run_tool(render=camera, asset_root=assets)
+        entity, = json.loads((self.output/'render.json').read_text())['entities']
+        self.assertEqual(entity['albedoTexture'], 'sampled')
+        self.assertEqual(entity['albedoUvSet'], 1)
+        self.assertGreater(entity['visiblePixels'], 0)
+        image_bytes = (self.output/'render.ppm').read_bytes()[len(b'P6\n80 48\n255\n'):]
+        colors = [tuple(image_bytes[i:i+3]) for i in range(0, len(image_bytes), 3)]
+        self.assertEqual(colors.count((0, 0, 255)), entity['visiblePixels'])
+
+        self.scene.write_text('[scene name="AuthoredUv2" version=1]\n[entity id="mesh"]\n'
+                              'MeshRenderer.meshAsset=[path="two_uvs.gltf"]\n'
+                              'MeshRenderer.material=[path="uv2.material"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        missing = self.root/'missing_uv2'
+        self.run_tool(render=camera, asset_root=assets, output=missing)
+        missing_entity, = json.loads((missing/'render.json').read_text())['entities']
+        self.assertEqual(missing_entity['albedoTexture'], 'fallbackToBaseColor')
+        self.assertEqual(missing_entity['albedoUvSet'], 2)
+
     def test_invalid_render_camera_leaves_no_output(self):
         camera = {'eye': [0, 0, 0], 'target': [0, 0, 1]}
         for invalid in (dict(camera, width=0), dict(camera, height=2.5), dict(camera, near=5, far=1)):

@@ -22,6 +22,7 @@
 #include "Types/StringUtils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -426,6 +427,7 @@ float ColorChannel(float input)
 
 void ApplyAuthoredMaterial(const MaterialDocument& document, ScenePreviewMaterial& result)
 {
+    result.BaseColor = {1.0f, 1.0f, 1.0f, 1.0f};
     if (const auto it = document.properties.find("baseColor"); it != document.properties.end())
         if (const auto* color = std::get_if<std::vector<float>>(&it->second); color && color->size() >= 3)
             result.BaseColor = {ColorChannel((*color)[0]), ColorChannel((*color)[1]), ColorChannel((*color)[2]),
@@ -450,6 +452,14 @@ void ApplyAuthoredMaterial(const MaterialDocument& document, ScenePreviewMateria
     }
     result.UseVertexColor = !document.ignoreVertexColor;
     result.Unlit = document.lightingModel == "Unlit";
+}
+
+int ReadPreviewTexCoord(float value)
+{
+    if (!std::isfinite(value) || value < 0.0f || std::trunc(value) != value ||
+        value >= static_cast<float>(std::numeric_limits<int>::max()))
+        return -1;
+    return static_cast<int>(value);
 }
 
 bool HasPreviewUvSet(const Mesh& mesh, int set)
@@ -523,7 +533,10 @@ ScenePreviewMaterial ResolveMaterial(const json& renderer, const MeshSource& sou
                 albedoReference = colorMap->second;
             hasAlbedo = !albedoReference.empty();
             if (const auto transform = document.textureTransforms.find("albedoMap"); transform != document.textureTransforms.end())
+            {
                 result.Sampling.Transform = transform->second;
+                result.Sampling.TexCoord = ReadPreviewTexCoord(transform->second[3]);
+            }
         }
         else
             diagnostics["materialWarning"] = reference.Path.empty() ? "materialNeedsAssetPath" : "materialPathOrLoadUnavailable";
