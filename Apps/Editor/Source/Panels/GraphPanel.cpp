@@ -91,10 +91,11 @@ constexpr float kNodePaletteCollapsedHeight = 48.f;
 constexpr float kNodePaletteWidth = 220.f;
 constexpr float kNodePaletteMinHeight = 120.f;
 constexpr float kVariablesPanelCollapsedHeight = 48.f;
-/* Wide enough for a whole variable row: name 92 + value 96 + type 82 + spacer 8
-   + two 72px toggle groups, five 6px gaps, and the row's and panel's padding.
-   Mirrored by .node-graph-variables in node-graph.css, which this override wins over. */
-constexpr float kVariablesPanelWidth = 480.f;
+/* Wide enough for a whole variable row plus the vertical scrollbar: name 92 +
+   value 96 + type 82 + spacer 8 + two 72px toggle groups, five 6px gaps, row
+   and panel padding, and scrollbar clearance. Mirrored by .node-graph-variables
+   in node-graph.css, which this override wins over. */
+constexpr float kVariablesPanelWidth = 504.f;
 constexpr float kVariablesPanelMinHeight = 120.f;
 constexpr float kVariableRowHeight = 44.f;
 constexpr float kFloatingPanelMargin = 16.f;

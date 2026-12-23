@@ -825,7 +825,7 @@
 	top: 16px;
 	/* GraphPanel::kVariablesPanelWidth overrides this at build time; keep the
 	   two in step. */
-	width: 480px;
+	width: 504px;
 	max-height: 95%;
 	z-index: 9;
 	background-color: #1C1C1D;
