@@ -1,0 +1,36 @@
+---
+title: MCP server and headless CLI
+description: Connect coding agents to Lucia Editor via Model Context Protocol and run the Player headlessly for automation.
+sidebar:
+  order: 3
+---
+
+Lucia Engine ships a TypeScript **Model Context Protocol (MCP)** server (`mcp/`) that bridges external AI coding agents and automation scripts to a running Lucia Editor through its local debug port. You can also run the **Player** headlessly for automated testing, captures, and CI verification.
+
+## Build the MCP server
+
+When `npm` is on `PATH`, CMake registers an incremental `McpServer` build target:
+
+```bash title="Build the Lucia MCP server"
+cmake --build --preset macos-arm64-ninja --target McpServer
+```
+
+Rebuild `McpServer` after pulling updates that modify files under `mcp/`.
+
+## Configure your MCP client
+
+Point your MCP-compatible client at the built server entry point (`.mcp.json` at the repository root provides the default workspace configuration). When Lucia Editor is running, the MCP server exposes tools to:
+
+- Inspect the scene hierarchy, entities, components, and asset database.
+- Create, transform, and modify entities and materials.
+- Trigger C# script compilation, enter or exit Play Mode, and read structured editor logs.
+- Capture render-graph screenshots from exact camera poses without synthesizing OS input.
+- Invoke editor workflows such as lightmap baking (`bake_lightmaps`) or tilemap import (`tilemap_import`).
+
+## Running the Player headlessly
+
+The standalone **Player** (`Apps/Player`) supports scripted and headless execution for automated smoke tests, determinism checks, and visual regression captures.
+
+- Pass the project or exported game directory and optional scene override on the command line.
+- Redirect logs and exit cleanly via `Application.Exit()` from C# or native runtime hooks once a test scenario finishes.
+- Use render-graph readback captures rather than desktop screenshots so verification works cleanly on headless CI runners and background workstations.

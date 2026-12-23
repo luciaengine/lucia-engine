@@ -1,0 +1,35 @@
+---
+title: Workspace and panels
+description: Navigate Lucia Editor's dockable multi-window workspace, core panels, and profiling tools.
+sidebar:
+  order: 1
+---
+
+Lucia Editor is built on Lucia's own CSS/UXML UI framework with full docking, floating secondary windows, and saved workspace layouts.
+
+## Core panels
+
+| Panel | Purpose |
+| --- | --- |
+| **Scene View** | Interactive 3D/2D viewport with transform gizmos, camera framing, visibility toggles, and package tool overlays. |
+| **Game View** | Renders the active game camera with aspect ratio presets and Play Mode input routing. |
+| **Hierarchy** | Tree view of scene entities with parent-child parenting, visibility/layer pickers, and quick search. |
+| **Inspector** | Live component editor for the selected entity or asset, with undo/redo support and custom inspectors. |
+| **Assets** | Project browser for `Assets/` with previews, thumbnails, drag-and-drop, and [Smart Folders](../assets/asset-pipeline.mdx#smart-folders). |
+| **Log** | Filterable engine and script log viewer with channel filtering and source-line navigation. |
+| **Settings** | User Settings (theme, startup, keybindings, AI providers, Tripo Studio) and Project Settings (rendering, physics, input, scene). |
+| **Package Manager** | Enable, disable, and inspect built-in and external Lucia packages. |
+| **Web / Help** | Embedded platform WebView (`WKWebView` / `WebView2` / `WebKitGTK`) that opens Lucia documentation and bundled web workspaces. |
+
+## Performance and debugging panels
+
+- **CPU Profiler** (`CpuProfilerPanel`) & **Visual Profiler** (`VisualProfilerPanel`): Inspect frame timelines, job-system worker utilization, and ECS system timings.
+- **VRAM** (`VramPanel`): Track GPU buffer and texture memory budgets and resident resources.
+- **Render Graph** (`RenderGraphPanel`): Visualize the active frame's render passes, attachments, and barriers.
+- **Monitors** (`MonitorsPanel`): Live telemetry counters for draw calls, triangle counts, and streaming stats.
+- **Missing Assets** (`MissingAssetsPanel`) & **Shader Errors** (`ShaderErrors`): Quickly locate broken GUID references and shader compilation diagnostics.
+- **Undo History** (`UndoHistory`): Inspect and step through recorded editor commands.
+
+## Layouts and multi-window docking
+
+Drag any panel tab to split a dock region horizontally or vertically, stack tabs, or tear a panel out into a separate OS window. Save custom arrangements (for example, Level Design, Animation, or Debugging) from the layout menu so you can switch workspaces in one click.

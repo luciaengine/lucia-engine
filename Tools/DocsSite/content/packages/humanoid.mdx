@@ -1,0 +1,30 @@
+---
+title: Humanoid character creator
+description: Create, sculpt, recolor, rig, and customize skinned humanoid GLB characters and facial rigs directly inside Lucia Editor.
+sidebar:
+  order: 2
+---
+
+The **Humanoid** (`humanoid`) package brings local character creation and GLB customization directly into Lucia Editor's Scene View. Enable **Humanoid** in Package Manager and open it from the toolbar.
+
+## Creating and editing characters
+
+1. Choose **New Starter** to begin with a rigged character (skeleton, breathing clip, and separate hair, face, and clothing meshes), or choose **Open GLB** to edit your own binary glTF 2.0 character.
+2. Sculpt proportions with shape-key sliders, direct Scene View surface sculpting (**Move**, **Smooth**, **Restore** with symmetry **Mirror**), and optional PNG drawing reference overlays.
+3. Adjust material colors and roughness with live PBR preview modes (**Studio**, **Clay**, **Wire**, and **Rig**).
+4. Click **Add to Assets** or **Save As** to write a ready-to-use `.glb` inside `Assets/` and drag it straight into your scene.
+
+## Parametric face and DNA workflows
+
+Humanoid supports parametric facial controls on rigged imported GLBs as well as optional local DNA facial rig editing (when a separately licensed local RigLogic provider is built on your machine):
+
+- Preview facial clips (`Animation` tab), adjust expression sliders, and fit simulated hair/brow grooms (`*.strands`) with wind, stiffness, and damping controls.
+- Export baked facial clips as morph targets or assemble edited heads onto compatible rigged bodies.
+
+:::note
+All character editing runs 100% locally. Lucia never bundles third-party character archives or proprietary SDK binaries.
+:::
+
+## Upstream
+
+Garment binding, cloth contact, and pose-space skin relief include MIT-licensed adaptations from [Humanoit (`azakhary/humanoit`)](https://github.com/azakhary/humanoit).

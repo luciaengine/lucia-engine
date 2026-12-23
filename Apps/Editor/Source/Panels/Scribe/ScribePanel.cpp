@@ -477,13 +477,13 @@ constexpr const char* kCreateMenuPath = "Create\xC2\xA0>\xC2\xA0" "AI\xC2\xA0Pro
 constexpr const char* kStartTitle = "This program has only its root state";
 constexpr const char* kStartAddTooltip = "Adds a state under the root, selects it and opens its name for editing.";
 constexpr const char* kStartGuideLabel = "Open Docs in Browser";
-constexpr const char* kStartGuideTooltip = "Opens the documentation page \"AI state trees\" in your web browser. Its "
+constexpr const char* kStartGuideTooltip = "Opens the documentation page \"AI state trees and Scribe\" in your web browser. Its "
                                            "example shows a program file with states, tasks and transitions.";
 // The root is the first state: the states are depth first.
 constexpr uint16 kRootState = 0;
 
-// The heading "An example" of docs/ai/ai-state-trees.mdx, under WebPanel::kHelpDocsURL. A new name of that heading
-// breaks this link.
+// The heading "An example" of Tools/DocsSite/content/ai/ai-state-trees.mdx, under WebPanel::kHelpDocsURL.
+// A new name of that heading breaks this link.
 constexpr const char* kStateTreeGuidePage = "ai/ai-state-trees/#an-example";
 
 // True when the program holds only its root state, as a new program does.

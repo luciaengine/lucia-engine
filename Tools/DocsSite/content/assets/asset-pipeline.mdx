@@ -1,0 +1,26 @@
+---
+title: Asset pipeline and Smart Folders
+description: Understand Lucia's GUID-keyed AssetDatabase, async streaming, hot reload, ignore rules, prefabs, and Smart Folders.
+sidebar:
+  order: 1
+---
+
+Lucia manages project content through `AssetCore`, `AssetDatabase`, and `AssetRuntime`, using stable **GUIDs** so renaming or moving files in the **Assets** panel never breaks scene or material references.
+
+## How the AssetDatabase works
+
+- Every authored asset under `Assets/` receives a persistent GUID recorded in metadata and indexed in `AssetDatabase.assetdb`.
+- Derived GPU-ready artifacts (compressed textures, cooked meshes, shader packages) are cached under `.Cache/` and rebuilt automatically when source files change.
+- A background `FileWatcher` detects edits made in external tools and triggers targeted **hot reload** for textures, models, shaders, UI CSS, and C# scripts.
+
+## Asset ignore rules
+
+Exclude scratch files, raw source projects, or temporary exports from indexing by adding patterns to `.assetignore` files inside `Assets/`.
+
+## Smart Folders
+
+Create **Smart Folders** in the **Assets** panel to save live search queries (by asset type, tag, path, or name pattern). Smart Folders update automatically as assets are added or renamed without moving files on disk.
+
+## Prefabs
+
+Save any entity hierarchy as a `.prefab` asset to reuse props, characters, or gameplay setups across multiple scenes. Instantiate prefabs in the editor by dragging from **Assets** into the Scene View, or spawn them at runtime from C++ and C#.

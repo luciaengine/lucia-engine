@@ -1,0 +1,60 @@
+---
+title: Archetype ECS overview
+description: Understand Lucia's archetype Entity Component System, Structure-of-Arrays chunk storage, parallel queries, and deferred command buffers.
+sidebar:
+  order: 1
+---
+
+Lucia Engine uses an **archetype Entity Component System (ECS)** (`Engine/Modules/ECS`) with Structure-of-Arrays (SoA) chunk storage, per-component change tracking, and a job-system-backed scheduler.
+
+## Core concepts
+
+- **Entities:** Lightweight generational handles (`Entity`) that prevent dangling references after destruction.
+- **Components:** Plain data structs grouped into archetypes by exact component signature. Adding or removing a component migrates the entity between archetypes.
+- **Chunks:** Fixed-size contiguous memory pages storing component arrays side by side for cache-friendly linear iteration and SIMD vectorization.
+- **Queries:** Declare read-only and read-write component sets so the scheduler can execute non-conflicting systems in parallel.
+
+## Immediate vs. deferred mutations
+
+Structural changes (creating entities, destroying entities, or adding/removing components) cannot invalidate active chunk iterators.
+
+- Use **immediate operations** outside query iteration when you own exclusive world access.
+- Use **deferred command buffers** inside parallel or chunk queries; commands flush cleanly at a sync point after iteration completes.
+
+## Parallel queries and scheduling
+
+The `Scheduler` module dispatches ECS systems onto Lucia's `JobSystem` worker threads while enforcing read/write dependency barriers across component types.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Iterating a read/write ECS query"
+world.Query<Transform, const Velocity>()
+     .Each([dt](Transform& transform, const Velocity& velocity)
+     {
+         transform.Position += velocity.Linear * dt;
+     });
+```
+
+::::
+::::tab[C#]
+
+```csharp title="C# ECS system updating transforms"
+public sealed class MoveSystem : EcsSystem
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        foreach (var (transform, velocity) in Query<Transform, Velocity>())
+        {
+            transform.Position += velocity.Linear * deltaTime;
+        }
+    }
+}
+```
+
+::::
+:::::
+
+## Component removal hooks
+
+Register removal hooks when a component owns external resources (such as a physics body handle or audio voice) so cleanup runs deterministically whenever the component is removed or its entity is destroyed.

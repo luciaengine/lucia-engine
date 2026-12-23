@@ -1,0 +1,25 @@
+---
+title: Tree Generator and Foil UV unwrapper
+description: Generate procedural trees with EzTree and automatically unwrap UV0/UV1 atlases with Foil.
+sidebar:
+  order: 4
+---
+
+Two built-in geometry packages accelerate environment art production directly inside Lucia.
+
+## Tree Generator (EzTree)
+
+Enable **Tree Generator** (`eztree`) in **Package Manager** to create procedural 3D trees with customizable trunks, branching levels, foliage density, and deterministic random seeds.
+
+- Includes ready-to-use bark and leaf PBR materials (`EZTree_Bark.material`, `EZTree_Leaves.material`) with tileable 1K bark texture sets.
+- Animates foliage automatically via `VertexModifiers/ez_tree_wind.glsl` driven by scene wind.
+- Monitor triangle budgets in the **EZTree Stats** panel and pair with [Packed forests](../rendering/geometry-and-foliage.mdx#packed-forests) for large woodlands.
+- **Upstream:** [dgreenheck/ez-tree](https://github.com/dgreenheck/ez-tree) (MIT).
+
+## Foil UV unwrapper
+
+The **Foil UV Unwrapper** (`foil`) package is enabled by default and provides automatic crease-aware UV unwrapping and atlas packing powered by [codepawl/foil](https://github.com/codepawl/foil) (MIT).
+
+- **UV0 generation:** Unwraps procedural or sculpted meshes that lack manual UVs.
+- **UV1 lightmaps:** Produces non-overlapping `[0, 1]` lightmap charts with safe texel gutters for [Lightmap baking](../rendering/lighting-and-gi.mdx#global-illumination-and-ambient-occlusion).
+- **HLOD proxies:** Packs simplified proxy meshes into low-stretch texture atlases.

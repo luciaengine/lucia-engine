@@ -1,0 +1,23 @@
+---
+title: UI system and game HUDs
+description: Build responsive game menus and HUDs with Lucia's CSS/UXML UI engine, scaling rules, SVG images, text effects, and raster caching.
+sidebar:
+  order: 1
+---
+
+Lucia's `UI` module (`Engine/Modules/UI`) powers both Lucia Editor and in-game interfaces using Flexbox layout, CSS stylesheets, XML templates, and a retained visual tree.
+
+## Authoring interfaces
+
+- **Declarative UXML & CSS:** Separate layout structure (`.uxml`) from styling (`.css`) with selectors, variables, transitions, 2D transforms (`Style::Transform`), and nine-slice panels (`NineSliceLayout.h`).
+- **Procedural ElementBuilder:** Construct dynamic HUD elements from C++ (`UI/ElementBuilder.h`) or C# without external template files.
+- **Controls & defaults:** Built-in buttons, sliders, toggles, text fields, scroll views, dropdowns, and tooltips share a consistent default stylesheet you can override per theme.
+
+## Crisp visuals and performance
+
+| Feature | Purpose |
+| --- | --- |
+| **Game UI scaling (`UIScaleSettings.h`)** | Keeps HUD proportions consistent from 720p handhelds to 4K and ultrawide monitors. |
+| **SVG images** | Renders resolution-independent icons and backgrounds at native display DPI. |
+| **Text effects (`TextEffects.h`)** | Hardware-rendered `text-shadow`, `text-glow`, and `text-outline` for legible HUD typography. |
+| **HUD raster cache** | Caches static UI subtrees into textures so complex overlays cost minimal draw calls per frame. |

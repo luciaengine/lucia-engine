@@ -1371,7 +1371,9 @@ void WebPanel::SetupWebView()
         (void)prefs.Load(&err);
         (void)prefs.TryGetString(kLastURLPrefKey, startURL);
     }
-    if (startURL.empty())
+    if (startURL.empty() ||
+        startURL.rfind("https://www.openengine.dev/docs", 0) == 0 ||
+        startURL.rfind("https://openengine.dev/docs", 0) == 0)
         startURL = kHelpDocsURL;
     if (m_URLField)
         m_URLField->SetValueWithoutNotify(startURL);

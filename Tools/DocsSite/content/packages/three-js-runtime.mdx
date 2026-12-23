@@ -1,0 +1,21 @@
+---
+title: Three.js Native Runtime
+description: Run Three.js JavaScript modules natively on Lucia's Vulkan and Metal renderer via embedded QuickJS-NG.
+sidebar:
+  order: 3
+---
+
+The **Three.js Native Runtime** (`threejs-runtime`) package executes Three.js JavaScript modules directly on Lucia Engine's native **Vulkan** and **Metal** renderer through an embedded **QuickJS-NG** runtime—no browser required.
+
+## Key capabilities
+
+- **Shared scene & entity links:** Bridge Three.js meshes, lights, cameras, and instanced objects with Lucia ECS entities so native physics, terrain, and lighting share the same world.
+- **Materials & shaders:** Supports standard/physical PBR materials, instancing, skinning, points, fog, environment maps, and TSL node material paths.
+- **Standalone export:** Package Three.js-powered scenes directly into standalone Lucia Player builds.
+
+Enable **Three.js Native Runtime** in **Package Manager** and explore the bundled example scenes to get started.
+
+## Upstream
+
+- JavaScript runtime: [QuickJS-NG (`quickjs-ng/quickjs`)](https://github.com/quickjs-ng/quickjs) (MIT)
+- Three.js API compatibility: [Three.js (`mrdoob/three.js`)](https://github.com/mrdoob/three.js) (MIT)

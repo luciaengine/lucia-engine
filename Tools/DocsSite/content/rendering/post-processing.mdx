@@ -1,0 +1,29 @@
+---
+title: Post-processing and upscaling
+description: Tune HDR exposure, tonemapping, bloom, Film Simulation, FidelityFX Depth of Field, Chromatic Aberration, and GPU upscaling.
+sidebar:
+  order: 5
+---
+
+Lucia renders scenes in linear **HDR** and passes frames through a modular post-processing stack before display output.
+
+## Core HDR stack
+
+- **Exposure:** Automatic eye-adaptation histogram or manual physical camera exposure (EV / ISO / shutter / aperture).
+- **Tonemapping & color grading:** Filmic HDR-to-SDR/HDR display mapping with gradient-aware debanding to eliminate sky banding.
+- **Bloom and halation:** Energy-conserving multi-mip bloom with optional cinematic scattering and warm film halation.
+- **Depth pixelation & outlines:** Optional stylized edge outlines and depth-aware pixelation passes.
+
+## Modular post-processing packages
+
+Three built-in packages in `Packages/` mount additional post-processing passes when enabled in Package Manager. Disabling a package bypasses its pass while keeping authored scene settings intact:
+
+| Package | Features | Upstream |
+| --- | --- | --- |
+| **Film Simulation** (`film-simulation`) | Lightweight FidelityFX Lens or discrete Filmic grain, shadow/midtone/highlight response, colored grain, dust, scratches, hair, gate weave, and gate mask. | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) |
+| **FidelityFX Depth of Field** (`fidelityfx-dof`) | Compute-based CoC reduction, near/far ring gathers, polygonal & anamorphic bokeh, foreground hole filling, and focus debug view. | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) |
+| **Chromatic Aberration** (`chromatic-aberration`) | Lateral edge fringing, depth-aware longitudinal axial blur following camera focus distance, and corner coma distortion. | First-party Lucia package |
+
+## Hardware upscaling and anti-aliasing
+
+Lucia supports platform-native spatial and temporal upscaling paths including **MetalFX** on Apple Silicon, **DLSS** on supported Vulkan hardware, and **FSR Native AA** to keep high frame rates at 4K and ultrawide resolutions.

@@ -1,0 +1,39 @@
+---
+title: Geometry, foliage, particles, and 2D
+description: Optimize large worlds with mesh LODs, meshlets, impostors, packed forests, GPU particles, Gaussian Splatting, and 2D sprites.
+sidebar:
+  order: 6
+---
+
+Lucia provides specialized rendering pipelines for dense geometry, large-scale vegetation, volumetric captures, and 2D artwork.
+
+## LODs, static meshlets, and impostors
+
+- **Mesh LODs:** Automatic screen-coverage switching between authored or cooked level-of-detail meshes.
+- **Static meshlets:** Cluster-based meshlet culling (`MeshClusterCook`) for fine-grained GPU frustum and occlusion culling on dense static architecture.
+- **Impostors:** Octahedral billboard impostors that seamlessly replace distant trees and props at a fraction of the triangle cost.
+
+## Packed forests
+
+Combine `ForestPlacementCook` with Lucia's **Packed Forests** renderer to stream and draw hundreds of thousands of instanced trees with cascaded shadows, impostor transitions, and GPU frustum culling.
+
+## GPU particles
+
+The `Particles` and `GPUFogParticles` modules provide composable particle processor stacks for emitters, forces, collisions, ribbon trails, and volumetric fog particles.
+
+## 3D Gaussian Splatting
+
+The `GaussianSplatting` module (`Engine/Modules/GaussianSplatting`) loads standard 3DGS `.ply` captures (ASCII or binary little-endian), evaluates view-dependent spherical harmonics (degrees 0–3), sorts splats with LOD selection, and serializes clouds to compact quantized `.sog` (`SOG1`) archives.
+
+```cpp title="Load a 3DGS PLY cloud and compress to SOG"
+std::string error;
+auto cloud = GameEngine::GaussianSplatting::LoadSplatCloudFromPly(plyBytes, &error);
+if (!cloud.Empty())
+{
+    auto sogBytes = GameEngine::GaussianSplatting::SaveSplatCloudToSog(cloud);
+}
+```
+
+## 2D sprites and pixel-perfect cameras
+
+`Sprite2D` supports texture atlases, animated `.spriteframes` clips, normal-mapped lit sprites responding to scene lights, sorting layers, and integer-scaled pixel-perfect cameras with crisp camera-space UI.

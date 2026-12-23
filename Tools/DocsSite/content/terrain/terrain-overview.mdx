@@ -1,0 +1,24 @@
+---
+title: Terrain architecture
+description: Build vast landscapes and planets with Lucia's Concurrent Binary Tree (CBT) terrain, height page streaming, and hybrid terrain.
+sidebar:
+  order: 1
+---
+
+Lucia Engine provides a GPU-adaptive terrain system (`CBTTerrain`, `CBTTerrainECS`, `Terrain`, `TerrainECS`, and `PageStreaming`) capable of rendering everything from compact game levels to multi-kilometer worlds and spherical planets.
+
+## Concurrent Binary Tree (CBT) terrain
+
+Instead of fixed patch grids that pop between discrete LOD tiers, Lucia subdivides terrain triangles continuously on the GPU using a Concurrent Binary Tree:
+
+- Triangles adapt smoothly to camera distance and screen-space error.
+- Large heightmaps stream on demand via `PageStreaming` so world size is not limited by resident VRAM.
+- Hybrid terrain combines procedural height functions (`Noise` presets and analytic curves) with hand-sculpted heightmap deltas.
+
+## Planet sculpting
+
+Enable spherical planet mode to wrap heightmaps and sculpt brushes around a 3D globe with continuous horizon transitions, orbital camera framing, and gravity-aligned navigation.
+
+## Ground height queries
+
+Gameplay systems, physics colliders, spline paving, and AI agents query exact terrain elevation and surface normals through the shared ground-height API so placed objects stay anchored across every LOD level.

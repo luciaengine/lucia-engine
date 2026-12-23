@@ -1,0 +1,38 @@
+---
+title: Localization
+description: Manage multi-language string catalogs with ICU MessageFormat, live UI bindings, PO exchange, and pseudolocalization.
+sidebar:
+  order: 2
+---
+
+The `Localization` module (`Engine/Modules/Localization`) and **Localization** editor package (`Packages/localization`) provide shared string catalogs, full ICU MessageFormat plural/select rules, and live `Label` bindings.
+
+## Catalog format
+
+Localization catalogs are `.localization` UTF-8 JSON assets keyed by BCP-47 language tags (`en`, `nl`, `ja`, `de-DE`, and so on). English (`en`) serves as the source and final fallback; regional locales automatically walk up their parent chain (`nl-NL` → `nl` → `en`).
+
+```json title="Assets/Localization/UI.localization"
+{
+  "en": {
+    "menu.play": "Play",
+    "hud.coins": "{count, plural, one {# coin} other {# coins}}"
+  },
+  "nl": {
+    "menu.play": "Spelen",
+    "hud.coins": "{count, plural, one {# munt} other {# munten}}"
+  }
+}
+```
+
+## Editor workflow
+
+Open **Window > Localization** (after enabling the `localization` package) to:
+
+- Add target languages, edit keys, and store translator context and notes in `$metadata`.
+- Validate ICU syntax, argument parity, and required locale plural categories before saving.
+- Preview formatted strings with live sample arguments and **pseudolocalization** (accented characters and ~33% expansion padding to catch layout clipping early).
+- Import and export standard `.po` files for external translation workflows.
+
+## Runtime usage
+
+Load a `.localization` asset, create a `LocalizationCatalog`, and assign it to your `UIManager`. Bound labels update automatically whenever the active locale changes.

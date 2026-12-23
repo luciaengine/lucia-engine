@@ -1,0 +1,52 @@
+---
+title: AI state trees and Scribe
+description: Author hierarchical AI state trees in the Scribe editor, register tasks and sensors in C++ or C#, and query the SpatialGrid.
+sidebar:
+  order: 2
+---
+
+Lucia's `AI` and `AIECS` modules drive autonomous behaviors with **State Trees**, **Option Sets** (utility scoring via `ResponseCurve`), **Flocking** (`FlockingSystem`), and fast neighbor lookups via `SpatialGrid` / `SpatialGridECS`.
+
+## Authoring in Scribe
+
+Create an AI program from **Assets > Create > AI Program** and open it in the **Scribe** panel. Each program starts with a single **Root** state; add child states, attach tasks, define enter conditions, and wire event- or condition-driven transitions.
+
+## An example
+
+A minimal patrol-and-investigate state tree declares its root state, child states, tasks, and transitions:
+
+```json title="Assets/AI/Guard.aiprogram"
+{
+  "states": [
+    {
+      "id": 1,
+      "name": "Root",
+      "children": [2, 3]
+    },
+    {
+      "id": 2,
+      "name": "Patrol",
+      "tasks": ["MoveAlongWaypoints"],
+      "transitions": [
+        { "onEvent": "TargetSpotted", "targetState": 3 }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Investigate",
+      "tasks": ["MoveToLastKnownPosition", "LookAround"],
+      "transitions": [
+        { "onComplete": true, "targetState": 2 }
+      ]
+    }
+  ]
+}
+```
+
+## Extending from C++ and C#
+
+Register custom inputs, sensors, conditions, tasks, events, and commands so designers can combine them in Scribe without editing engine code:
+
+- **Option sets & response curves:** Score candidate targets or actions continuously using `AI/OptionSet.h` and `AI/ResponseCurve.h`.
+- **Spatial grid:** Query nearby allies, hazards, or cover points in constant time with `SpatialGridECS`.
+- **Flocking:** Drive steering separation, alignment, and cohesion for birds, fish, and crowds via `AI/FlockingSystem.h`.

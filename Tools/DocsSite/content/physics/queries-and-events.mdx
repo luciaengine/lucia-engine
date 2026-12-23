@@ -1,0 +1,28 @@
+---
+title: Physics queries, events, and buoyancy
+description: Run raycasts and sweeps, listen for collision and trigger events, drive moving platforms, and simulate floating bodies.
+sidebar:
+  order: 2
+---
+
+Gameplay systems interact with the physics world through spatial queries (`PhysicsQuery.h`) and contact event streams (`PhysicsEvents.h`).
+
+## Spatial queries
+
+- **Raycasts:** Cast rays against collision layers to detect line of sight, hitscan shots, or ground contact.
+- **Shape sweeps:** Sweep a sphere, capsule, or box along a motion vector for character controllers and obstacle avoidance.
+- **Overlap queries:** Find all colliders inside a radius or bounding volume for area-of-effect abilities and AI sensors.
+
+## Collision and trigger events
+
+- **Contact events:** Fired on contact begin, persist, and end with world hit point, normal, impulse magnitude, and both entity handles.
+- **Trigger volumes:** Non-blocking sensor colliders that fire enter/exit events when bodies cross their boundary.
+- **Physics audio routing:** `Audio/PhysicsAudioRouter.h` maps collision impulses and surface audio profiles automatically to impact and scrape sounds.
+
+## Moving platforms
+
+Drive kinematic bodies along splines or scripted paths so standing characters and resting rigid bodies inherit platform velocity smoothly without jitter or tunneling.
+
+## Floating bodies
+
+Attach buoyancy components to dynamic bodies so they sample the active `Ocean` wave heightfield or lake plane, applying realistic upward buoyancy force, water drag, and angular damping.

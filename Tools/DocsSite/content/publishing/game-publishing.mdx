@@ -1,0 +1,34 @@
+---
+title: Game builds and publishing
+description: Export standalone desktop, Steam Deck, WebAssembly, and mobile builds from Lucia Editor and verify export requirements.
+sidebar:
+  order: 1
+---
+
+Open the **Build** panel (`Panels > Build`) to package your project into a standalone playable game powered by Lucia's **Player** runtime (`Apps/Player`).
+
+## Export requirements
+
+Before exporting for a target platform, the **Requirements** section of the Build panel verifies that every required runtime binary, shader package, and toolchain dependency is available on disk:
+
+- **Desktop (Windows, macOS, Linux):** Requires the staged `Player` binary for the selected platform and architecture, cooked project shader packages, and the .NET 10 runtime libraries when your project uses C# scripts.
+- **Steam & Steam Deck:** Uses the SteamOS runtime build (`Tools/Steam`, `Tools/Scripts/build-steamdeck-docker.sh`, and `Tools/Scripts/deploy-steamdeck.sh`) and verifies Steamworks SDK staging when Steam features are enabled.
+- **WebAssembly (WebGPU):** Uses Emscripten (`Tools/emsdk`) and the `.NET` `wasm-tools` workload to package the Web Player.
+- **Mobile (iOS / Android):** Uses Xcode (iOS) or the Android NDK/SDK (`Tools/Mobile`) with ASTC texture compression.
+
+If a requirement row reports missing tools or staged templates, click its install action or build the matching `Player` target from source.
+
+## Packaging steps
+
+:::steps
+
+1. Open **Build** and add the scenes to include. The first scene in the list becomes the game's startup scene.
+2. Select your target platform, configuration (`Release` recommended for shipping), and output folder.
+3. Verify all **Export requirements** show green checkmarks.
+4. Click **Build** (or invoke `Tools/Scripts/publish_game.py` in CI) to cook assets, compile C# assemblies, and stage the self-contained output directory.
+
+:::
+
+## Desktop Player and file manifests
+
+Exported builds are completely self-contained: runtime assets, cooked shaders, and native libraries sit beside the executable so you can zip, sign, notarize, or upload the folder directly to Steam, itch.io, or your own storefront.

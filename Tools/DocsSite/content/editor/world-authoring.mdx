@@ -1,0 +1,32 @@
+---
+title: World authoring tools
+description: Author spline walls and roads, paint moss, import Tiled and LDtk tilemaps, and place world markups in Lucia Editor.
+sidebar:
+  order: 5
+---
+
+Lucia Editor provides specialized world-building tools that operate directly in the Scene View and serialize cleanly into scene and asset files.
+
+## Splines, walls, and paving
+
+The `Spline`, `SplineGeometry`, `SplineLayout`, and `SplineRecipes` modules let you draw curves in the Scene View and generate geometry or prop placement along them:
+
+- **Spline walls:** Sweep modular wall profiles along a spline with automatic corner mitering, slope handling, and material assignment.
+- **Spline paving:** Conform road and path meshes onto terrain with smooth blending edges.
+- **Spline recipes & runtime layout:** Scatter fences, lampposts, or foliage along curves in the editor or evaluate spline layouts at runtime from C++ and C#.
+
+## Moss brush
+
+Paint procedural moss coverage directly onto scene geometry with the **Moss Brush** tool, baking local moss masks that blend with surface normals and shelter occlusion. Surface sampling and tuft generation are adapted from [WeedsJS (`maxliebscher/WeedsJS`)](https://github.com/maxliebscher/WeedsJS) (MIT).
+
+## Tilemaps (Tiled, LDtk, and Tile Rules)
+
+Lucia's `TileMap` and `TileMapECS` modules support full 2D tile-based worlds:
+
+- **Import Tiled & LDtk:** Right-click a `.tmx` (Tiled) or `.ldtk` (LDtk) file in the **Assets** panel and choose **Import as Tilemap** to generate native `.tileset` and `.tilemap` assets with layers, flips, animations, IntGrid values, and collision polygons.
+- **Tile Palette:** Paint tiles, brushes, terrains, and IntGrid cells directly in the Scene View.
+- **Tile Set & Tile Rules editors:** Define terrain bitmasks, auto-tiling rule sets, and per-tile collision shapes.
+
+## World markups
+
+Use `MarkupECS` to place non-rendering editor annotations, spawn markers, patrol waypoints, and region tags in your scenes for level design and AI tooling.

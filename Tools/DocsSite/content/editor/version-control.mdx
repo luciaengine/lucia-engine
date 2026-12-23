@@ -1,0 +1,32 @@
+---
+title: Version control
+description: Track modified assets and manage project revisions inside Lucia Editor with Git, SVN, Diversion, and Lore.
+sidebar:
+  order: 6
+---
+
+Lucia Editor integrates with version control systems through the `VCSIntegration` module and modular provider packages. Enable the provider that matches your repository in **Package Manager**.
+
+## Supported providers
+
+| Package | System | Capabilities |
+| --- | --- | --- |
+| `git-vcs` | Git | Working tree status, diff inspection, staging, and revision management. |
+| `svn-vcs` | Subversion (SVN) | Working copy status and revision operations for SVN repositories. |
+| `diversion-vcs` | Diversion | Diversion workspace status and asset tracking. |
+| `lore-vcs` | Lore | Lore provider integration in the Version Control panel. |
+
+## Recommended ignore rules
+
+Commit authored content (`Assets/`, `Packages/manifest.json`, `.Editor/ProjectSettings.json`, `GameEngine.Scripts.csproj`) and ignore derived or machine-local directories:
+
+```text title=".gitignore"
+.Cache/
+AssetDatabase.assetdb
+.Editor/Backups/
+obj/
+GameEngine.Scripts.Engine.props
+GameEngine.Scripts.Engine.targets
+```
+
+See [Asset pipeline](../assets/asset-pipeline.mdx) for details on derived caches and `.assetignore` rules.

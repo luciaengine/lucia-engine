@@ -1,0 +1,49 @@
+---
+title: Package system
+description: Extend Lucia projects with modular built-in and external packages via Package Manager and Packages/manifest.json.
+sidebar:
+  order: 1
+---
+
+Lucia organizes optional tools, rendering effects, creative workspaces, and importers into self-contained **Packages** under `Packages/`. Manage them visually in **Package Manager** or directly in your project's `Packages/manifest.json`.
+
+## Package structure
+
+Each package directory contains a `package.json` manifest describing its ID, version, display name, preview artwork, optional asset mount (`Assets/`), and optional native C++ Editor or Runtime modules:
+
+```json title="Example package.json"
+{
+  "name": "my-package",
+  "version": "1.0.0",
+  "displayName": "My Package",
+  "description": "Adds custom assets and tools to Lucia.",
+  "enabledByDefault": false,
+  "assets": "Assets/"
+}
+```
+
+## Enabling and disabling packages
+
+- Open **Package Manager** in Lucia Editor to browse installed packages, inspect previews, and toggle them per project.
+- Changes are saved to `Packages/manifest.json` (`enabled` and `disabled` lists). Explicit `disabled` entries override `enabledByDefault`.
+- Packages can also register custom **Assets** folder menu items, `.zip` archive workflows, and dockable editor panels.
+
+## Built-in package catalog
+
+| Package | Docs | Upstream |
+| --- | --- | --- |
+| **Humanoid** (`humanoid`) | [Humanoid character creator](humanoid.mdx) | [azakhary/humanoit](https://github.com/azakhary/humanoit) (garment & cloth adaptations, MIT) |
+| **Three.js Native Runtime** (`threejs-runtime`) | [Three.js Native Runtime](three-js-runtime.mdx) | [quickjs-ng/quickjs](https://github.com/quickjs-ng/quickjs), [mrdoob/three.js](https://github.com/mrdoob/three.js) (MIT) |
+| **Tree Generator** (`eztree`) | [Tree Generator & Foil UV](tree-generator-and-foil.mdx) | [dgreenheck/ez-tree](https://github.com/dgreenheck/ez-tree) (MIT) |
+| **Foil UV Unwrapper** (`foil`) | [Tree Generator & Foil UV](tree-generator-and-foil.mdx#foil-uv-unwrapper) | [codepawl/foil](https://github.com/codepawl/foil) (MIT) |
+| **tinyNeDO** (`tinynedo`) | [tinyNeDO cloth and soft bodies](tinynedo.mdx) | [wrong-nebula/tinyNeDO](https://github.com/wrong-nebula/tinyNeDO) (Apache-2.0) |
+| **OpenPencil** (`open-pencil`) | [Creative workspaces](../editor/creative-workspaces.mdx#openpencil) | [open-pencil/open-pencil](https://github.com/open-pencil/open-pencil) |
+| **Compositor** (`compositor`) | [Creative workspaces](../editor/creative-workspaces.mdx#compositor) | [robbietilton/Compositor](https://github.com/robbietilton/Compositor) |
+| **Editroom** (`editroom`) | [Creative workspaces](../editor/creative-workspaces.mdx#editroom) | [robbietilton/Editroom](https://github.com/robbietilton/Editroom) (MIT) |
+| **Motion Matching** (`motion-matching`) | [Animation graphs & Motion Matching](../animation/animation-graphs-and-ik.mdx#motion-matching) | [GuilhermeGSousa/godot-motion-matching](https://github.com/GuilhermeGSousa/godot-motion-matching) (MIT) |
+| **Film Simulation** (`film-simulation`) | [Post-processing](../rendering/post-processing.mdx#modular-post-processing-packages) | [GPUOpen-LibrariesAndSDKs/FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) |
+| **FidelityFX Depth of Field** (`fidelityfx-dof`) | [Post-processing](../rendering/post-processing.mdx#modular-post-processing-packages) | [GPUOpen-LibrariesAndSDKs/FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) |
+| **Lightmap Baking** (`lightmap-baking`) | [Lighting & GI](../rendering/lighting-and-gi.mdx#global-illumination-and-ambient-occlusion) | [godotengine/godot](https://github.com/godotengine/godot) (MIT) |
+| **Unity Package Importer** (`unity-import`) | [Models & importers](../assets/models-and-textures.mdx#3d-model-import) | [Game-Crafters-Guild/OpenEngine-Unity-Scene-Converter](https://github.com/Game-Crafters-Guild/OpenEngine-Unity-Scene-Converter) |
+| **Tripo Studio** (`tripo-studio`) | [AI Assistant & Tripo Studio](../editor/ai-assistant.mdx#generating-3d-models-with-tripo-studio) | [studio.tripo3d.ai](https://studio.tripo3d.ai) |
+| **Chromatic Aberration**, **Localization**, **Git / SVN / Diversion / Lore VCS** | [Post-processing](../rendering/post-processing.mdx), [Localization](../ui/localization.mdx), [Version control](../editor/version-control.mdx) | First-party Lucia packages |

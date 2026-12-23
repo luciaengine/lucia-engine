@@ -78,6 +78,7 @@ packages/
 !Apps/Editor/Include/Packages/
 !Apps/Editor/Source/Packages/
 !docs/Packages/
+!Tools/DocsSite/content/packages/
 *.nupkg
 *.snupkg
 project.lock.json

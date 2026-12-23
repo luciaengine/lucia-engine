@@ -26,7 +26,7 @@ constexpr const char* kLayoutAssetPath = "UI/controls/BuildPanel/ExportRequireme
 constexpr const char* kStyleAssetPath = "UI/controls/BuildPanel/ExportRequirementsSection.css";
 constexpr std::string_view kRowsId = "ExportRequirementRows";
 constexpr std::string_view kDocsButtonId = "ExportRequirementsDocs";
-// The "Export requirements" section of docs/publishing/game-publishing.mdx.
+// The "Export requirements" section of Tools/DocsSite/content/publishing/game-publishing.mdx.
 constexpr std::string_view kDocsPage = "publishing/game-publishing/#export-requirements";
 
 using EditorUI::InspectorNotice;

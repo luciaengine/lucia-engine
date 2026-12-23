@@ -1,0 +1,28 @@
+---
+title: Physics bodies, colliders, and constraints
+description: Simulate rigid bodies, kinematic movers, ragdolls, vehicles, soft bodies, cloth, and constraints with Lucia's Jolt Physics backend.
+sidebar:
+  order: 1
+---
+
+Lucia integrates **Jolt Physics** behind the `Physics` and `PhysicsECS` modules (`Engine/Modules/Physics`), giving scenes deterministic fixed-timestep simulation backed by the engine's job system.
+
+## Motion types
+
+- **Static:** Immovable world geometry, buildings, and terrain heightfields.
+- **Dynamic:** Full mass, inertia, gravity, impulses, and collision response.
+- **Kinematic:** Script- or animation-driven bodies (doors, elevators, moving platforms) that push dynamic bodies without being knocked off course.
+
+## Colliders and materials
+
+Attach box, sphere, capsule, convex hull, compound, heightfield, or **procedural mesh colliders** (`PhysicsShapes.h`). Assign `PhysicsMaterial` assets to control static friction, dynamic friction, and restitution (bounciness). Heightfield seam handling ensures smooth transitions across streamed terrain tile boundaries.
+
+## Advanced simulation
+
+| Feature | Header | Use case |
+| --- | --- | --- |
+| **Constraints** | `PhysicsConstraints.h` | Hinges, sliders, cones, distance joints, and fixed welds. |
+| **Ragdolls** | `PhysicsRagdoll.h` | Articulated character skeletons with joint limits and motors. |
+| **Vehicles** | `PhysicsVehicles.h` | Wheeled suspension, steering, engine torque, and tire friction. |
+| **Soft bodies & Cloth** | `PhysicsSoftBody.h`, `ClothSimulation.h` | Deformable meshes and cloth (see also [tinyNeDO](../packages/tinynedo.mdx) for GPU neural cloth). |
+| **Granular & Destruction** | `GranularSimulation.h`, `GeometryCollection.h` | Particle-like granular media and fractured geometry collections. |

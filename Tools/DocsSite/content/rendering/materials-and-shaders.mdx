@@ -1,0 +1,37 @@
+---
+title: Materials, shaders, and procedural graphs
+description: Author PBR materials, custom surface shaders, visual shader graphs, and seamless procedural PBR textures.
+sidebar:
+  order: 2
+---
+
+Lucia's material system supports physically based rendering (PBR), custom GLSL surface shaders, visual shader graphs, and node-based procedural texture generation.
+
+## Standard PBR materials
+
+Standard materials expose metallic-roughness PBR inputs: base color (albedo), normal map, metallic, roughness, ambient occlusion, height/parallax, and HDR emission. Materials support opaque, alpha-cutout (mask), alpha-blend, and transmissive modes, plus per-instance color tinting for instanced meshes.
+
+## Surface shaders and shader warm-up
+
+Write custom surface shaders under `Assets/Shaders/Surfaces/` to override shading, vertex animation, or custom material channels. Lucia compiles project material shader variants in the background and caches cooked shader packages (`CompileShaderPkgs` / `MaterialVariantCook`) to prevent runtime hitching.
+
+## Procedural material graphs
+
+The `ProceduralMaterial` module (`Engine/Modules/ProceduralMaterial`) compiles and evaluates node graphs into seamless, tileable PBR texture sets or `.vmat` virtual materials. Five built-in presets are ready out of the box:
+
+- `brick_wall` (**Brick Wall**)
+- `cobblestone` (**Cobblestone**)
+- `brushed_metal` (**Brushed Metal**)
+- `wood_planks` (**Wood Planks**)
+- `mossy_stone` (**Mossy Stone**)
+
+```cpp title="Generate a seamless procedural material graph in C++"
+using namespace GameEngine::ProceduralMaterial;
+
+MaterialGraphDocument graph = BuildProceduralMaterialPreset(
+    ProceduralMaterialPreset::Cobblestone, /*size=*/1024u, /*seed=*/7u);
+```
+
+## Shader graph and render pipelines
+
+For custom rendering flows, author `.rendergraph` and `.shaderpkg` assets or extend the customizable render pipeline to inject custom passes and CPU-generated texture sources.

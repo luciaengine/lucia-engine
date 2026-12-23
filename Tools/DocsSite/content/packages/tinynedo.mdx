@@ -1,0 +1,38 @@
+---
+title: tinyNeDO cloth and soft bodies
+description: Run GPU-accelerated neural cloth and soft-body simulation in C++ on Metal and Vulkan with the tinyNeDO package.
+sidebar:
+  order: 5
+---
+
+Enable **tinyNeDO** (`tinynedo`) in **Package Manager** to mount the neural solver weights and GPU compute kernels under the `tinynedo` package alias. The package provides a C++ SDK for game code that owns mesh construction and simulation stepping.
+
+## Building and linking
+
+Add the installed package directory in your native game's `CMakeLists.txt` and link the backend target for your platform:
+
+```cmake title="CMakeLists.txt"
+add_subdirectory("${tinynedo_package_dir}" tinynedo-build)
+
+# macOS (Metal)
+target_link_libraries(MyGame PRIVATE tinynedo_metal)
+
+# Windows and Linux (Vulkan)
+# target_link_libraries(MyGame PRIVATE tinynedo_vulkan)
+```
+
+Run `cmake --install <build-dir> --prefix <runtime-data-dir>` to stage weights (`TinyNeDO/Weights/`), shaders (`TinyNeDO/Metal/` or `TinyNeDO/Vulkan/`), and license notices into your runtime data folder.
+
+| Backend | Header | Required runtime files |
+| --- | --- | --- |
+| Metal | `tinynedo_metal.h` | FP16 weights + `TinyNeDO/Metal/tiny_nedo_v2.metal` |
+| Vulkan | `tinynedo_vulkan.h` | FP16 weights + `TinyNeDO/Vulkan` SPIR-V directory |
+
+## Example scene
+
+On macOS, launch the bundled cloth demo from the engine checkout with `Examples/TinyNeDOCloth/OpenCloth.sh /path/to/Editor.app`, open the **Cloth** scene, and press **Play**.
+
+## Upstream
+
+- Solver sources, compute kernels, and FP16 weights: [wrong-nebula/tinyNeDO](https://github.com/wrong-nebula/tinyNeDO) (Apache-2.0)
+- Based on: [Neural Deformable Optimizer (`zhojyu/nedo`)](https://github.com/zhojyu/nedo)

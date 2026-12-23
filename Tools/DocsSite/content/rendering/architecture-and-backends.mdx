@@ -1,0 +1,34 @@
+---
+title: Rendering architecture and backends
+description: Overview of Lucia's GPU-driven renderer, Vulkan/Metal/DX12/WebGPU backends, render graph, and visibility layers.
+sidebar:
+  order: 1
+---
+
+Lucia Engine features a **GPU-driven renderer** (`Engine/Modules/Rendering`) built around a declarative **Render Graph**, bindless resource descriptors, indirect multi-draw dispatch, and Forward+ clustered lighting.
+
+## Graphics backends
+
+| Backend | Primary platforms | Notes |
+| --- | --- | --- |
+| **Vulkan** | Windows, Linux, Steam Deck, Android | Primary desktop backend with bindless descriptors, ray queries, and indirect draws. |
+| **Metal** | macOS, iOS | Native Apple Silicon backend with MetalFX upscaling and Metal 4 command paths. |
+| **DirectX 12** | Windows | In-tree backend for Windows targets. |
+| **WebGPU** | Web browsers (WASM) | Powers the managed Web Player and Web Editor at `luciaengine.com/editor`. |
+
+On dual-GPU laptops and desktops, Lucia requests the high-performance discrete GPU automatically.
+
+## Render graph and frames in flight
+
+Every frame is described as a directed acyclic graph of render and compute passes declaring their buffer and texture reads/writes. The render graph automatically:
+
+- Inserts optimal pipeline barriers and image layout transitions.
+- Aliases transient render targets to minimize VRAM footprint.
+- Culls unused passes when an effect is disabled.
+
+Inspect the live pass graph at any time in the **Render Graph** editor panel.
+
+## Render layers and sorting layers
+
+- **Render layers:** Bitmask filters on cameras and renderable entities that control which cameras see which objects (for example, hiding first-person weapons from shadow cameras or isolating UI/minimap layers).
+- **Sorting layers:** Named draw-order layers plus numeric **Order in Layer** values for alpha-blended 2D sprites and transparent planar artwork.
