@@ -14,6 +14,7 @@
 #include "Components/World/RotorDownwash.h"
 #include "Components/World/VesselWake.h"
 #include "Core/Engine.h"
+#include "DebugServer/SplatDemo/SplatDemoHandlers.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Entities/EditorECSHelpers.h"
@@ -313,6 +314,95 @@ void RegisterGaussianSplatRendererInspector()
                     }))
             {
                 visBtn->AddClass("inspector-button");
+            }
+
+            if (Button* shadowBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Generate Shadow Proxies",
+                    [w, e]()
+                    {
+                        if (!w)
+                            return;
+                        const size_t count = SyncSplatShadowProxies(
+                            *w, EngineCore::GetInstance().GetRenderServices(), e);
+                        LOG_INFO("Generate Shadow Proxies: spawned {} ShadowsOnly proxy boxes", count);
+                    }))
+            {
+                shadowBtn->AddClass("inspector-button");
+            }
+
+            if (liveRegions && liveRegions->Regions.size() > 1u)
+            {
+                for (uint32 rid = 1u; rid < static_cast<uint32>(liveRegions->Regions.size()); ++rid)
+                {
+                    const auto& reg = liveRegions->Regions[rid];
+                    const size_t splatCount = static_cast<size_t>(std::count(
+                        liveRegions->SplatRegionIds.begin(), liveRegions->SplatRegionIds.end(), rid));
+                    const std::string label = "Region #" + std::to_string(rid);
+                    InspectorUI::AddLine(ctx.Parent, label + " (" + std::to_string(splatCount) + " splats)");
+
+                    AddToggleRow(
+                        ctx.Parent, label + " Visible", reg.Visible,
+                        [w, e, rid](bool v)
+                        {
+                            if (!w)
+                                return;
+                            const auto curTable =
+                                Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                    w->GetWorldId(), e.Bits());
+                            if (!curTable || rid >= curTable->Regions.size())
+                                return;
+                            auto nextTable = std::make_shared<GaussianSplatting::SplatRegionTable>(*curTable);
+                            nextTable->SetRegionVisible(rid, v);
+                            Engine::Renderer::GaussianSplatExtractionSystem::SetEntityRegionTable(
+                                w->GetWorldId(), e.Bits(), nextTable);
+                            SyncSplatShadowProxies(*w, EngineCore::GetInstance().GetRenderServices(), e);
+                        },
+                        "Toggle visibility of this segmented splat region.");
+
+                    AddFloatRowWithDrag(
+                        ctx.Parent, label + " Opacity", reg.OpacityScale, [](float) {},
+                        [w, e, rid](float v)
+                        {
+                            if (!w)
+                                return;
+                            const auto curTable =
+                                Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                    w->GetWorldId(), e.Bits());
+                            if (!curTable || rid >= curTable->Regions.size())
+                                return;
+                            auto nextTable = std::make_shared<GaussianSplatting::SplatRegionTable>(*curTable);
+                            nextTable->Regions[rid].OpacityScale = std::clamp(v, 0.0f, 2.0f);
+                            Engine::Renderer::GaussianSplatExtractionSystem::SetEntityRegionTable(
+                                w->GetWorldId(), e.Bits(), nextTable);
+                        },
+                        1.0f, "Opacity multiplier for this segmented splat region.", 0.0f, 2.0f);
+
+                    if (Button* dupRegBtn = InspectorUI::AddActionButton(
+                            ctx.Parent, "inspector-button-row", "Duplicate " + label + " (+2m X)",
+                            [w, e, rid, loadEditableCloud]()
+                            {
+                                if (!w)
+                                    return;
+                                const auto curTable =
+                                    Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                        w->GetWorldId(), e.Bits());
+                                if (!curTable || rid >= curTable->Regions.size())
+                                    return;
+                                std::string err;
+                                const auto loaded = loadEditableCloud(w, e, &err);
+                                if (!loaded || loaded->Empty())
+                                    return;
+                                auto nextCloud = std::make_shared<GaussianSplatting::SplatCloud>(*loaded);
+                                auto nextTable = std::make_shared<GaussianSplatting::SplatRegionTable>(*curTable);
+                                nextTable->DuplicateRegion(*nextCloud, rid, {2.0f, 0.0f, 0.0f});
+                                Engine::Renderer::GaussianSplatExtractionSystem::SetEntityCloudOverride(
+                                    w->GetWorldId(), e.Bits(), nextCloud, nextTable);
+                                SyncSplatShadowProxies(*w, EngineCore::GetInstance().GetRenderServices(), e);
+                            }))
+                    {
+                        dupRegBtn->AddClass("inspector-button");
+                    }
+                }
             }
 
             if (Button* colBtn = InspectorUI::AddActionButton(

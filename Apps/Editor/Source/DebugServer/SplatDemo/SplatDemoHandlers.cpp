@@ -1,13 +1,18 @@
-#include "DebugServer/SplatDemoHandlers.h"
+#include "DebugServer/SplatDemo/SplatDemoHandlers.h"
 
+#include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/GaussianSplatRenderer.h"
+#include "Components/Rendering/LocalBounds.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "DebugServer/DebugServerReply.h"
 #include "DebugServer/EditorDebugServer.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "GaussianSplatting/SplatCloud.h"
 #include "GaussianSplatting/SplatRegionEditor.h"
@@ -68,6 +73,85 @@ std::shared_ptr<const GaussianSplatting::SplatCloud> LoadLiveCloud(ECS::World& w
 }
 
 } // namespace
+
+size_t SyncSplatShadowProxies(ECS::World& world,
+                              Engine::Renderer::RenderServices* rs,
+                              ECS::EntityHandle splatEntity)
+{
+    if (!world.IsValid(splatEntity))
+        return 0u;
+
+    std::vector<ECS::EntityHandle> oldProxies;
+    world.Query<ECS::Read<Components::Parent>, ECS::Read<Components::Name>>()
+        .Each([&](ECS::EntityHandle child,
+                  const Components::Parent& parent,
+                  const Components::Name& name)
+              {
+                  if (parent.Entity == splatEntity && name.View().starts_with("SplatShadowProxy_"))
+                      oldProxies.push_back(child);
+              });
+    for (ECS::EntityHandle oldChild : oldProxies)
+        world.DestroyEntity(oldChild);
+
+    if (!rs)
+        return 0u;
+
+    const auto cloud = LoadLiveCloud(world, splatEntity);
+    if (!cloud || cloud->Empty())
+        return 0u;
+
+    const auto regions = GaussianSplatExtractionSystem::GetEntityRegionTable(
+        world.GetWorldId(), splatEntity.Bits());
+    const GaussianSplatting::SplatCloud effectiveCloud =
+        regions ? regions->BakeTransformedCloud(*cloud) : *cloud;
+    const GaussianSplatting::SplatOccupancyGrid grid =
+        GaussianSplatting::SplatOccupancyGrid::Build(effectiveCloud, 0.25f, 0.05f);
+    const std::vector<Mathematics::AABB> boxes = grid.ExtractCollisionBoxes(48u);
+
+    const GUID cubeGuid = Engine::Renderer::PrimitiveGenerator::CubeGuid();
+    const GUID matGuid = Engine::Renderer::PrimitiveGenerator::DefaultMaterialGuid();
+    const Components::LocalBounds cubeBounds =
+        Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(rs, cubeGuid);
+
+    size_t spawned = 0u;
+    for (const Mathematics::AABB& b : boxes)
+    {
+        if (b.max.y <= 0.24f)
+            continue;
+        const float32 minY = std::max(b.min.y, 0.0f);
+        const float32 height = b.max.y - minY;
+        if (height <= 0.05f)
+            continue;
+
+        const Mathematics::Vector3 center{
+            0.5f * (b.min.x + b.max.x),
+            0.5f * (minY + b.max.y),
+            0.5f * (b.min.z + b.max.z)};
+        const Mathematics::Vector3 size{
+            std::max((b.max.x - b.min.x) * 0.85f, 0.05f),
+            height,
+            std::max((b.max.z - b.min.z) * 0.85f, 0.05f)};
+
+        const ECS::EntityHandle proxy = world.CreateEntity();
+        world.AddComponentImmediate(proxy, Components::MakeName("SplatShadowProxy_" + std::to_string(spawned)));
+        world.AddComponentImmediate(proxy, Components::Parent{splatEntity});
+        world.AddComponentImmediate(
+            proxy, Components::Transform::FromTRS(
+                       Mathematics::WorldPosition(center.x, center.y, center.z),
+                       Mathematics::Quaternion::Identity(),
+                       size));
+
+        Components::MeshRenderer mr =
+            Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(rs, cubeGuid, matGuid);
+        mr.shadowCasting = Components::ShadowCasting::ShadowsOnly;
+        mr.receiveShadows = false;
+        world.AddComponentImmediate(proxy, mr);
+        world.AddComponentImmediate(proxy, cubeBounds);
+        ++spawned;
+    }
+
+    return spawned;
+}
 
 void RegisterSplatDemoHandlers(EditorDebugServer& server,
                                Editor::SceneEditorController* scene,
@@ -140,11 +224,14 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     GaussianSplatExtractionSystem::ClearEntityRegionTable(
                         world->GetWorldId(), entity.Bits());
                     GaussianSplatExtractionSystem::InvalidateAllCaches();
+                    const size_t shadowProxies =
+                        SyncSplatShadowProxies(*world, EngineCore::GetInstance().GetRenderServices(), entity);
                     scene->MarkSceneDirty();
 
                     return {
                         {"entity", std::string(kDemoEntityName)},
                         {"splatCount", demo.Size()},
+                        {"shadowProxies", shadowProxies},
                         {"origin", {14.0, 0.08, 0.0}},
                         {"path", outPath.string()},
                     };
@@ -231,7 +318,9 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     nextTable->SetRegionTransform(regionId, reg);
                     GaussianSplatExtractionSystem::SetEntityRegionTable(
                         world->GetWorldId(), entity.Bits(), nextTable);
-                    return {{"regionId", regionId}, {"visible", reg.Visible}};
+                    const size_t shadowProxies =
+                        SyncSplatShadowProxies(*world, EngineCore::GetInstance().GetRenderServices(), entity);
+                    return {{"regionId", regionId}, {"visible", reg.Visible}, {"shadowProxies", shadowProxies}};
                 }
 
                 if (op == "duplicate_region")
@@ -252,7 +341,17 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     const uint32 newId = nextTable->DuplicateRegion(*nextCloud, srcId, offset);
                     GaussianSplatExtractionSystem::SetEntityCloudOverride(
                         world->GetWorldId(), entity.Bits(), nextCloud, nextTable);
-                    return {{"sourceRegionId", srcId}, {"newRegionId", newId}, {"splatCount", nextCloud->Size()}};
+                    const size_t shadowProxies =
+                        SyncSplatShadowProxies(*world, EngineCore::GetInstance().GetRenderServices(), entity);
+                    return {{"sourceRegionId", srcId}, {"newRegionId", newId},
+                            {"splatCount", nextCloud->Size()}, {"shadowProxies", shadowProxies}};
+                }
+
+                if (op == "sync_shadow_proxies")
+                {
+                    const size_t shadowProxies =
+                        SyncSplatShadowProxies(*world, EngineCore::GetInstance().GetRenderServices(), entity);
+                    return {{"shadowProxies", shadowProxies}};
                 }
 
                 return RefuseRequest("Unknown splat_region_demo op: " + op);

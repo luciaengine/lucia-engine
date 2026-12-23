@@ -500,4 +500,40 @@ TEST(GaussianSplattingAndMediaTests, SortSplatsUsesYDownEwaJacobianAndBoundsRadi
     EXPECT_LE(sorted[1].RadiusPx, static_cast<float32>(std::max(kW, kH)));
 }
 
+TEST(GaussianSplattingAndMediaTests, DemoSplatSceneProducesElevatedShadowProxyBoxesAcrossDuplicate)
+{
+    auto elevatedVolume = [](const GaussianSplatting::SplatCloud& cloud) -> float32
+    {
+        const GaussianSplatting::SplatOccupancyGrid grid =
+            GaussianSplatting::SplatOccupancyGrid::Build(cloud, 0.25f, 0.05f);
+        float32 vol = 0.0f;
+        for (const Mathematics::AABB& b : grid.ExtractCollisionBoxes(48u))
+        {
+            if (b.max.y <= 0.24f)
+                continue;
+            const float32 minY = std::max(b.min.y, 0.0f);
+            vol += (b.max.x - b.min.x) * (b.max.y - minY) * (b.max.z - b.min.z);
+        }
+        return vol;
+    };
+
+    GaussianSplatting::SplatCloud demo = GaussianSplatting::BuildDemoSplatScene();
+    const float32 baseVol = elevatedVolume(demo);
+    EXPECT_GT(baseVol, 1.0f);
+
+    const GaussianSplatting::SplatOccupancyGrid grid =
+        GaussianSplatting::SplatOccupancyGrid::Build(demo, 0.25f, 0.05f);
+    const std::optional<uint32> seed =
+        grid.PickCell(Mathematics::Ray3D{{-1.6f, 1.8f, -6.0f}, {0.0f, 0.0f, 1.0f}});
+    ASSERT_TRUE(seed.has_value());
+    const GaussianSplatting::SplatRegionSelection sel =
+        GaussianSplatting::GrowConnectedRegion(grid, *seed);
+    GaussianSplatting::SplatRegionTable table;
+    const uint32 rid = table.CreateRegionFromSelection(demo, sel);
+    table.DuplicateRegion(demo, rid, {-3.5f, 0.0f, 0.0f});
+
+    const float32 dupVol = elevatedVolume(table.BakeTransformedCloud(demo));
+    EXPECT_GT(dupVol, baseVol * 1.25f);
+}
+
 } // namespace
