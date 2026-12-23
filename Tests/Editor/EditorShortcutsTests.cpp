@@ -320,7 +320,7 @@ TEST(EditorShortcutsBindings, EditMenuRowsShowTheKeysTheKeyMapBinds)
     };
 
     const EditorTesting::RecordingContextMenu entityMenu = buildEntityMenu();
-    EXPECT_EQ(entityMenu.ShortcutOf("Rename"), "F2");
+    EXPECT_EQ(entityMenu.ShortcutOf("Rename"), "F2 / Enter");
     EXPECT_EQ(entityMenu.ShortcutOf("Duplicate"), Editor::FormatShortcutBinding(Input::kKeyCode_D, primary));
     EXPECT_EQ(entityMenu.ShortcutOf("Delete"), "Del") << "the desktop form of the key, not the row's own word again";
 
@@ -328,7 +328,7 @@ TEST(EditorShortcutsBindings, EditMenuRowsShowTheKeysTheKeyMapBinds)
     AddDirectoryEditItems(folderBuilder);
     EditorTesting::RecordingContextMenu folderMenu;
     folderBuilder.Build(&folderMenu);
-    EXPECT_EQ(folderMenu.ShortcutOf("Rename"), "F2");
+    EXPECT_EQ(folderMenu.ShortcutOf("Rename"), "F2 / Enter");
     EXPECT_EQ(folderMenu.ShortcutOf("Delete"), "") << "the Assets panel binds no key to Delete";
 
     const ShortcutCatalogEntry* rename = nullptr;

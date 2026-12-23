@@ -86,8 +86,10 @@ bool AssetPreviewScrollMatchesCycleAnimation(int mods);
 bool MatchesCatalogShortcut(const char* groupLabel, const char* displayName,
                             int key, int mods);
 
-// The first binding of a catalog entry as a menu row shows it ("F2", "Ctrl+D"), the user's
-// override when there is one; empty when the entry is unbound or not in the catalog.
+// The bindings of a catalog entry as a menu row shows them ("F2 / Enter", "Ctrl+D"), the user's
+// overrides when there are any; distinct-key bindings are joined with " / ", while same-key
+// cross-platform modifier duplicates (e.g. Cmd+D / Ctrl+D) collapse to the first binding. Empty
+// when the entry is unbound or not in the catalog.
 std::string CatalogShortcutLabel(const char* groupLabel, const char* displayName);
 
 // The Resize Items catalog binding: the item resize gesture's matcher, which

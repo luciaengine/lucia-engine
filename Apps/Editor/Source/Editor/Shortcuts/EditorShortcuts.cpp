@@ -6,8 +6,10 @@
 #include "Input/KeyCodes.h"
 #include "Platform/Capabilities.h"
 #include "SceneView/SceneViewport/SceneViewCameraGesture.h"
+#include "Types/StringUtils.h"
 #include "UI/Interaction/ItemResizeGesture.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -560,9 +562,19 @@ std::string CatalogShortcutLabel(const char* groupLabel, const char* displayName
         if (std::strcmp(catalog[i].groupLabel, groupLabel) != 0 ||
             std::strcmp(catalog[i].displayName, displayName) != 0)
             continue;
-        if (cached[i].empty())
-            return {};
-        return FormatShortcutBinding(cached[i].front().key, cached[i].front().mods);
+        std::vector<int> seenKeys;
+        std::vector<std::string> labels;
+        seenKeys.reserve(cached[i].size());
+        labels.reserve(cached[i].size());
+        for (const auto& binding : cached[i])
+        {
+            if (binding.key == 0 ||
+                std::find(seenKeys.begin(), seenKeys.end(), binding.key) != seenKeys.end())
+                continue;
+            seenKeys.push_back(binding.key);
+            labels.push_back(FormatShortcutBinding(binding.key, binding.mods));
+        }
+        return labels.empty() ? std::string{} : Join(labels, " / ");
     }
     return {};
 }
