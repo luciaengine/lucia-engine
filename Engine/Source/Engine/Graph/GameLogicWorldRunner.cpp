@@ -7,6 +7,7 @@
 #include "Components/Rendering/Sprite2D.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
+#include "Engine/GameUI/GameplayUI.h"
 #include "ECS/ECS.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Query.h"
@@ -23,6 +24,13 @@
 #include "Engine/Rendering/CameraAspectRatio.h"
 #include "Rendering/GameCameraScriptApi.h"
 #include "Types/StringUtils.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Label.h"
+#include "UI/Controls/ProgressBar.h"
+#include "UI/StyleProperties.h"
+#include "UI/UIElement.h"
+#include "UI/UIEvents.h"
+#include "UI/UIManager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -137,6 +145,13 @@ bool TryResolveGamepadButton(std::string_view buttonName, Input::GamepadButton& 
     return false;
 }
 
+struct UiButtonSubState
+{
+    std::uint64_t InstanceId = 0;
+    std::uint64_t EventId = 0;
+    std::uint64_t TokenKey = 0;
+};
+
 class WorldGameLogicContext final : public GameLogicRuntimeContext
 {
 public:
@@ -148,7 +163,10 @@ public:
                           float elapsedSeconds,
                           float deltaSeconds,
                           const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& currentButtons,
-                          const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& previousButtons)
+                          const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& previousButtons,
+                          std::unordered_map<std::string, UiButtonSubState>& buttonSubscriptions,
+                          const std::shared_ptr<std::unordered_set<std::string>>& pendingClickedButtons,
+                          const std::unordered_set<std::string>& frameClickedButtons)
         : m_World(world),
           m_Self(selfEntity),
           m_Variables(variables),
@@ -157,7 +175,10 @@ public:
           m_ElapsedSeconds(elapsedSeconds),
           m_DeltaSeconds(deltaSeconds),
           m_CurrentButtons(currentButtons),
-          m_PreviousButtons(previousButtons)
+          m_PreviousButtons(previousButtons),
+          m_ButtonSubscriptions(buttonSubscriptions),
+          m_PendingClickedButtons(pendingClickedButtons),
+          m_FrameClickedButtons(frameClickedButtons)
     {
     }
 
@@ -453,10 +474,11 @@ public:
 
         if (state.Valid)
         {
-            state.LeftClick = leftClick;
-            state.RightClick = rightClick;
-            state.LeftDown = leftDown;
-            state.RightDown = rightDown;
+            const bool overHud = (GameUI::FindPointerTargetAt(pointerPos) != nullptr);
+            state.LeftClick = !overHud && leftClick;
+            state.RightClick = !overHud && rightClick;
+            state.LeftDown = !overHud && leftDown;
+            state.RightDown = !overHud && rightDown;
             state.LeftRelease = leftRelease;
         }
         return state;
@@ -507,6 +529,102 @@ public:
         return down && !wasDown;
     }
 
+    void ShowPanel(std::string_view panel) override
+    {
+        if (panel.empty())
+            return;
+        if (UIElement* el = GameUI::FindElementById(panel))
+        {
+            el->RemoveClass("hidden");
+            el->Style().Reset(Style::Display);
+            el->Style().Set(Style::Visibility, true);
+        }
+    }
+
+    void HidePanel(std::string_view panel) override
+    {
+        if (panel.empty())
+            return;
+        if (UIElement* el = GameUI::FindElementById(panel))
+        {
+            el->Style().Set(Style::Display, DisplayMode::None);
+        }
+    }
+
+    void SetText(std::string_view element, std::string_view text) override
+    {
+        if (element.empty())
+            return;
+        UIElement* el = GameUI::FindElementById(element);
+        if (!el)
+            return;
+        if (auto* label = dynamic_cast<Label*>(el))
+            label->SetText(std::string(text));
+        else if (auto* button = dynamic_cast<Button*>(el))
+            button->SetText(std::string(text));
+    }
+
+    void SetProgress(std::string_view element, float value) override
+    {
+        if (element.empty())
+            return;
+        if (auto* bar = dynamic_cast<ProgressBar*>(GameUI::FindElementById(element)))
+            bar->SetValue(value);
+    }
+
+    void SetElementClass(std::string_view element, std::string_view className, bool enabled) override
+    {
+        if (element.empty() || className.empty())
+            return;
+        if (UIElement* el = GameUI::FindElementById(element))
+        {
+            if (enabled)
+                el->AddClass(std::string(className));
+            else
+                el->RemoveClass(std::string(className));
+        }
+    }
+
+    bool WasUIButtonClicked(std::string_view element) override
+    {
+        if (element.empty())
+            return false;
+        const std::string key(element);
+        if (UIElement* el = GameUI::FindElementById(element))
+        {
+            const std::uint64_t instanceId = el->GetInstanceId();
+            UiButtonSubState& sub = m_ButtonSubscriptions[key];
+            if (sub.InstanceId != instanceId)
+            {
+                if (sub.InstanceId != 0 && sub.TokenKey != 0)
+                {
+                    if (UIManager* ui = GameUI::GetUIManager())
+                    {
+                        if (UIElement* oldEl = ui->FindElementByInstanceId(sub.InstanceId))
+                        {
+                            UIElement::EventHandlerToken oldToken{};
+                            oldToken.Id = static_cast<EventId>(sub.EventId);
+                            oldToken.Key = sub.TokenKey;
+                            oldEl->UnregisterEventHandler(oldToken);
+                        }
+                    }
+                }
+                std::weak_ptr<std::unordered_set<std::string>> weakPending = m_PendingClickedButtons;
+                const auto token = el->RegisterEventHandler(
+                    kEventButtonClick,
+                    [weakPending, key](UIEvent&)
+                    {
+                        if (auto pending = weakPending.lock())
+                            pending->insert(key);
+                    });
+                sub.InstanceId = instanceId;
+                sub.EventId = static_cast<std::uint64_t>(token.Id);
+                sub.TokenKey = token.Key;
+            }
+        }
+        return m_FrameClickedButtons.contains(key);
+    }
+
     void Log(std::string_view message) override
     {
         Logger::Log::Info("[GameLogic] {}", message);
@@ -522,9 +640,44 @@ private:
     float m_DeltaSeconds = 0.0f;
     const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& m_CurrentButtons;
     const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& m_PreviousButtons;
+    std::unordered_map<std::string, UiButtonSubState>& m_ButtonSubscriptions;
+    const std::shared_ptr<std::unordered_set<std::string>>& m_PendingClickedButtons;
+    const std::unordered_set<std::string>& m_FrameClickedButtons;
 };
 
 } // namespace
+
+GameLogicWorldRunner::GameLogicWorldRunner()
+    : m_PendingClickedButtons(std::make_shared<std::unordered_set<std::string>>())
+{
+}
+
+GameLogicWorldRunner::~GameLogicWorldRunner()
+{
+    Stop();
+}
+
+void GameLogicWorldRunner::UnregisterButtonSubscriptions()
+{
+    if (UIManager* ui = GameUI::GetUIManager())
+    {
+        for (const auto& [_, sub] : m_ButtonSubscriptions)
+        {
+            if (sub.InstanceId == 0 || sub.TokenKey == 0)
+                continue;
+            if (UIElement* el = ui->FindElementByInstanceId(sub.InstanceId))
+            {
+                UIElement::EventHandlerToken token{};
+                token.Id = static_cast<EventId>(sub.EventId);
+                token.Key = sub.TokenKey;
+                el->UnregisterEventHandler(token);
+            }
+        }
+    }
+    m_ButtonSubscriptions.clear();
+    if (m_PendingClickedButtons)
+        m_PendingClickedButtons->clear();
+}
 
 void GameLogicWorldRunner::Start(ECS::World& world)
 {
@@ -557,6 +710,10 @@ void GameLogicWorldRunner::Tick(ECS::World& world, float deltaSeconds)
 {
     const float clampedDt = deltaSeconds > 0.0f ? (deltaSeconds > 0.1f ? 0.1f : deltaSeconds) : 0.0f;
     m_ElapsedSeconds += clampedDt;
+
+    std::unordered_set<std::string> frameClickedButtons;
+    if (m_PendingClickedButtons && !m_PendingClickedButtons->empty())
+        frameClickedButtons.swap(*m_PendingClickedButtons);
 
     std::array<std::uint32_t, kMaxTrackedGamepads> currentButtons{};
     SnapshotGamepadButtons(currentButtons);
@@ -609,11 +766,13 @@ void GameLogicWorldRunner::Tick(ECS::World& world, float deltaSeconds)
             }
             state.Started = true;
             if (run.Ref.runOnStart)
-                ExecuteForEntity(world, entityKey, guid, *cached, state, 0.0f, currentButtons, m_PrevGamepadButtons);
+                ExecuteForEntity(world, entityKey, guid, *cached, state, 0.0f,
+                                 currentButtons, m_PrevGamepadButtons, frameClickedButtons);
         }
         else if (run.Ref.runOnUpdate)
         {
-            ExecuteForEntity(world, entityKey, guid, *cached, state, clampedDt, currentButtons, m_PrevGamepadButtons);
+            ExecuteForEntity(world, entityKey, guid, *cached, state, clampedDt,
+                             currentButtons, m_PrevGamepadButtons, frameClickedButtons);
         }
     }
 
@@ -622,6 +781,7 @@ void GameLogicWorldRunner::Tick(ECS::World& world, float deltaSeconds)
 
 void GameLogicWorldRunner::Stop()
 {
+    UnregisterButtonSubscriptions();
     m_GraphCache.clear();
     m_EntityStates.clear();
     m_GlobalVariables.clear();
@@ -712,11 +872,18 @@ void GameLogicWorldRunner::ExecuteForEntity(
     EntityInstanceState& state,
     float deltaSeconds,
     const std::array<std::uint32_t, kMaxTrackedGamepads>& currentButtons,
-    const std::array<std::uint32_t, kMaxTrackedGamepads>& previousButtons)
+    const std::array<std::uint32_t, kMaxTrackedGamepads>& previousButtons,
+    const std::unordered_set<std::string>& frameClickedButtons)
 {
+    std::unordered_map<std::string, UiButtonSubState> subs;
+    subs.reserve(m_ButtonSubscriptions.size());
+    for (const auto& [name, sub] : m_ButtonSubscriptions)
+        subs.emplace(name, UiButtonSubState{sub.InstanceId, sub.EventId, sub.TokenKey});
+
     WorldGameLogicContext ctx(world, ECS::EntityHandle::FromBits(entityKey), state.Variables,
                               m_GlobalVariables, cached.GlobalVariableNames,
-                              m_ElapsedSeconds, deltaSeconds, currentButtons, previousButtons);
+                              m_ElapsedSeconds, deltaSeconds, currentButtons, previousButtons,
+                              subs, m_PendingClickedButtons, frameClickedButtons);
     GameLogicExecutionTrace trace{};
     if (m_Executor.Execute(cached.Model, ctx, &trace))
     {
@@ -724,6 +891,10 @@ void GameLogicWorldRunner::ExecuteForEntity(
         if (!cached.SourcePath.empty())
             m_TracesByPath[NormalizePathKey(cached.SourcePath)] = std::move(trace);
     }
+
+    m_ButtonSubscriptions.clear();
+    for (const auto& [name, sub] : subs)
+        m_ButtonSubscriptions.emplace(name, ButtonSubscription{sub.InstanceId, sub.EventId, sub.TokenKey});
 }
 
 } // namespace GameEngine

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <sstream>
 
 namespace GameEngine
@@ -321,6 +322,26 @@ void GameLogicRuntimeContext::DrawDebugLine(GameLogicVec3 from, GameLogicVec3 to
     (void)from;
     (void)to;
     (void)duration;
+}
+
+std::string GameLogicRuntimeContext::FormatText(std::string_view prefix, float value,
+                                                std::string_view suffix, int decimals)
+{
+    const int clampedDecimals = std::clamp(decimals, 0, 4);
+    float displayValue = std::isfinite(value) ? value : 0.0f;
+    if (clampedDecimals == 0)
+        displayValue = std::round(displayValue);
+    if (displayValue == 0.0f)
+        displayValue = 0.0f;
+
+    char numberBuffer[64]{};
+    std::snprintf(numberBuffer, sizeof(numberBuffer), "%.*f", clampedDecimals, static_cast<double>(displayValue));
+    std::string out;
+    out.reserve(prefix.size() + 16 + suffix.size());
+    out.append(prefix);
+    out.append(numberBuffer);
+    out.append(suffix);
+    return out;
 }
 
 } // namespace GameEngine

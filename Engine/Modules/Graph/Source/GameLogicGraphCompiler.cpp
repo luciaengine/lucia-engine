@@ -132,7 +132,7 @@ bool IsValueOnlyNode(std::string_view typeId)
         "IntOperator", "RandomInt",
         "MakeVector3", "GetVector3XYZ", "Vector3Operator", "Vector3Scale", "Vector3Normalize",
         "Vector3Magnitude", "Vector3Distance", "Vector3Dot", "Vector3Cross", "Vector3Lerp",
-        "GetTime", "GetDeltaTime",
+        "GetTime", "GetDeltaTime", "WasUIButtonClicked", "FormatText",
     });
     return std::ranges::find(kValueNodes, typeId) != kValueNodes.end();
 }
@@ -335,6 +335,13 @@ private:
             return "ctx.GetTime()";
         if (source.TypeId == "GetDeltaTime")
             return "ctx.GetDeltaTime()";
+        if (source.TypeId == "WasUIButtonClicked")
+            return "ctx.WasUIButtonClicked(" + ValueExpr(source, "element", "string", "element") + ")";
+        if (source.TypeId == "FormatText")
+            return "ctx.FormatText(" + ValueExpr(source, "prefix", "string", "prefix") + ", " +
+                   ValueExpr(source, "value", "float", "value") + ", " +
+                   ValueExpr(source, "suffix", "string", "suffix") + ", " +
+                   ValueExpr(source, "decimals", "int", "decimals") + ")";
         return LiteralForType(targetType, Param(source, sourcePortId));
     }
 
@@ -652,6 +659,12 @@ private:
             EmitLine("ctx.HidePanel(" + ValueExpr(node, "panel", "string", "panel") + ");");
         else if (node.TypeId == "SetText")
             EmitLine("ctx.SetText(" + ValueExpr(node, "element", "string", "element") + ", " + ValueExpr(node, "text", "string", "text") + ");");
+        else if (node.TypeId == "SetProgress")
+            EmitLine("ctx.SetProgress(" + ValueExpr(node, "element", "string", "element") + ", " + ValueExpr(node, "value", "float", "value") + ");");
+        else if (node.TypeId == "SetElementClass")
+            EmitLine("ctx.SetElementClass(" + ValueExpr(node, "element", "string", "element") + ", " +
+                     ValueExpr(node, "className", "string", "className") + ", " +
+                     ValueExpr(node, "enabled", "bool", "enabled") + ");");
         else if (node.TypeId == "SetLightIntensity")
             EmitLine("ctx.SetLightIntensity(" + EntityExpr(node, "entity") + ", " + ValueExpr(node, "intensity", "float", "intensity") + ");");
         else if (node.TypeId == "SetCameraActive")

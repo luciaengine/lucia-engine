@@ -32,6 +32,12 @@ TEST(GameLogicActionCatalogTest, IncludesPrecompiledEngineActionCategories)
     EXPECT_EQ(FindGameLogicActionSpec("SetAnimatorFloat"), nullptr);
     EXPECT_EQ(FindGameLogicActionSpec("SetAnimatorTrigger"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("ShowPanel"), nullptr);
+    EXPECT_NE(FindGameLogicActionSpec("HidePanel"), nullptr);
+    EXPECT_NE(FindGameLogicActionSpec("SetText"), nullptr);
+    EXPECT_NE(FindGameLogicActionSpec("SetProgress"), nullptr);
+    EXPECT_NE(FindGameLogicActionSpec("SetElementClass"), nullptr);
+    EXPECT_NE(FindGameLogicActionSpec("WasUIButtonClicked"), nullptr);
+    EXPECT_NE(FindGameLogicActionSpec("FormatText"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("CollisionEvent"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("TriggerEvent"), nullptr);
     EXPECT_NE(FindGameLogicActionSpec("FloatOperator"), nullptr);
@@ -113,6 +119,92 @@ TEST(GameLogicGraphCompilerTest, CompilesFlowToNativeCppActionCalls)
     EXPECT_NE(result.cppSource.find("ctx.SetSkyTimeOfDay(18.5f, true, 240.0f)"), std::string::npos);
     EXPECT_NE(result.cppSource.find("ctx.ThirdPersonCameraFollow(ctx.FindEntityByName(\"Main Camera\"), ctx.Self(), GameLogicVec3{0.000000f, 2.600000f, -7.000000f}, GameLogicVec3{0.000000f, 1.250000f, 0.000000f}, 8.0f, 12.0f)"), std::string::npos);
     EXPECT_NE(result.cppSource.find("ctx.Log(\"done\")"), std::string::npos);
+}
+
+TEST(GameLogicGraphCompilerTest, CompilesUiAndFormatTextNodes)
+{
+    Graph::Model model{};
+    model.KindId.assign(Graph::kKindIdGameLogic);
+
+    Graph::Node entry{};
+    entry.Id = "entry";
+    entry.TypeId = "Entry";
+    entry.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+
+    Graph::Node clicked{};
+    clicked.Id = "clicked";
+    clicked.TypeId = "WasUIButtonClicked";
+    clicked.Ports.push_back({"element", Graph::PortDirection::In, "string", "Element"});
+    clicked.Ports.push_back({"clicked", Graph::PortDirection::Out, "bool", "Clicked"});
+    clicked.Parameters["element"] = "btn-reinforce";
+
+    Graph::Node branch{};
+    branch.Id = "branch";
+    branch.TypeId = "Branch";
+    branch.Ports.push_back({"in", Graph::PortDirection::In, "flow", "In"});
+    branch.Ports.push_back({"condition", Graph::PortDirection::In, "bool", "Condition"});
+    branch.Ports.push_back({"true", Graph::PortDirection::Out, "flow", "True"});
+    branch.Ports.push_back({"false", Graph::PortDirection::Out, "flow", "False"});
+
+    Graph::Node fmt{};
+    fmt.Id = "fmt";
+    fmt.TypeId = "FormatText";
+    fmt.Ports.push_back({"prefix", Graph::PortDirection::In, "string", "Prefix"});
+    fmt.Ports.push_back({"value", Graph::PortDirection::In, "float", "Value"});
+    fmt.Ports.push_back({"suffix", Graph::PortDirection::In, "string", "Suffix"});
+    fmt.Ports.push_back({"decimals", Graph::PortDirection::In, "int", "Decimals"});
+    fmt.Ports.push_back({"text", Graph::PortDirection::Out, "string", "Text"});
+    fmt.Parameters["prefix"] = "GOLD: ";
+    fmt.Parameters["value"] = "125";
+    fmt.Parameters["suffix"] = "";
+    fmt.Parameters["decimals"] = "0";
+
+    Graph::Node setText{};
+    setText.Id = "set_text";
+    setText.TypeId = "SetText";
+    setText.Ports.push_back({"in", Graph::PortDirection::In, "flow", "In"});
+    setText.Ports.push_back({"element", Graph::PortDirection::In, "string", "Element"});
+    setText.Ports.push_back({"text", Graph::PortDirection::In, "string", "Text"});
+    setText.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    setText.Parameters["element"] = "gold-label";
+
+    Graph::Node setProg{};
+    setProg.Id = "set_prog";
+    setProg.TypeId = "SetProgress";
+    setProg.Ports.push_back({"in", Graph::PortDirection::In, "flow", "In"});
+    setProg.Ports.push_back({"element", Graph::PortDirection::In, "string", "Element"});
+    setProg.Ports.push_back({"value", Graph::PortDirection::In, "float", "Value"});
+    setProg.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    setProg.Parameters["element"] = "hp-bar-knight";
+    setProg.Parameters["value"] = "85";
+
+    Graph::Node setCls{};
+    setCls.Id = "set_cls";
+    setCls.TypeId = "SetElementClass";
+    setCls.Ports.push_back({"in", Graph::PortDirection::In, "flow", "In"});
+    setCls.Ports.push_back({"element", Graph::PortDirection::In, "string", "Element"});
+    setCls.Ports.push_back({"className", Graph::PortDirection::In, "string", "Class"});
+    setCls.Ports.push_back({"enabled", Graph::PortDirection::In, "bool", "Enabled"});
+    setCls.Ports.push_back({"out", Graph::PortDirection::Out, "flow", "Out"});
+    setCls.Parameters["element"] = "card-knight";
+    setCls.Parameters["className"] = "selected";
+    setCls.Parameters["enabled"] = "true";
+
+    model.Nodes = {entry, clicked, branch, fmt, setText, setProg, setCls};
+    model.Links.push_back({"l0", "entry", "out", "branch", "in"});
+    model.Links.push_back({"l1", "clicked", "clicked", "branch", "condition"});
+    model.Links.push_back({"l2", "branch", "true", "set_text", "in"});
+    model.Links.push_back({"l3", "fmt", "text", "set_text", "text"});
+    model.Links.push_back({"l4", "set_text", "out", "set_prog", "in"});
+    model.Links.push_back({"l5", "set_prog", "out", "set_cls", "in"});
+
+    const auto result = GameLogicGraphCompiler::CompileToCpp(model, "RunUiGraph");
+    ASSERT_TRUE(result.success) << (result.errors.empty() ? "" : result.errors.front());
+    EXPECT_NE(result.cppSource.find("ctx.WasUIButtonClicked(\"btn-reinforce\")"), std::string::npos);
+    EXPECT_NE(result.cppSource.find("ctx.FormatText(\"GOLD: \", 125.0f, \"\", 0)"), std::string::npos);
+    EXPECT_NE(result.cppSource.find("ctx.SetText(\"gold-label\""), std::string::npos);
+    EXPECT_NE(result.cppSource.find("ctx.SetProgress(\"hp-bar-knight\", 85.0f)"), std::string::npos);
+    EXPECT_NE(result.cppSource.find("ctx.SetElementClass(\"card-knight\", \"selected\", true)"), std::string::npos);
 }
 
 // Design 2.7: Spawn Prefab sits in the Game Object group and compiles to the context's spawn with the prefab

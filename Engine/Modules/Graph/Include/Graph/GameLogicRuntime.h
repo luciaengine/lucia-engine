@@ -162,6 +162,15 @@ public:
     virtual void ShowPanel(std::string_view panel) { (void)panel; }
     virtual void HidePanel(std::string_view panel) { (void)panel; }
     virtual void SetText(std::string_view element, std::string_view text) { (void)element; (void)text; }
+    virtual void SetProgress(std::string_view element, float value) { (void)element; (void)value; }
+    virtual void SetElementClass(std::string_view element, std::string_view className, bool enabled)
+    {
+        (void)element;
+        (void)className;
+        (void)enabled;
+    }
+    virtual bool WasUIButtonClicked(std::string_view element) { (void)element; return false; }
+    virtual std::string FormatText(std::string_view prefix, float value, std::string_view suffix, int decimals = 0);
 
     virtual void SetLightIntensity(GameLogicEntityId entity, float intensity) { (void)entity; (void)intensity; }
     virtual void SetCameraActive(GameLogicEntityId entity, bool active) { (void)entity; (void)active; }

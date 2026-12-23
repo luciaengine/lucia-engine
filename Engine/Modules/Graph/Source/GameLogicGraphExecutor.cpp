@@ -410,6 +410,13 @@ private:
             return m_Ctx.GetTime();
         if (source.TypeId == "GetDeltaTime")
             return m_Ctx.GetDeltaTime();
+        if (source.TypeId == "WasUIButtonClicked")
+            return m_Ctx.WasUIButtonClicked(ToString(EvalInput(source, "element", "string", "element")));
+        if (source.TypeId == "FormatText")
+            return m_Ctx.FormatText(ToString(EvalInput(source, "prefix", "string", "prefix")),
+                                    ToFloat(EvalInput(source, "value", "float", "value")),
+                                    ToString(EvalInput(source, "suffix", "string", "suffix")),
+                                    ToInt(EvalInput(source, "decimals", "int", "decimals")));
         return Param(source, portId);
     }
 
@@ -647,6 +654,13 @@ private:
         else if (type == "SetText")
             m_Ctx.SetText(ToString(EvalInput(node, "element", "string", "element")),
                           ToString(EvalInput(node, "text", "string", "text")));
+        else if (type == "SetProgress")
+            m_Ctx.SetProgress(ToString(EvalInput(node, "element", "string", "element")),
+                              ToFloat(EvalInput(node, "value", "float", "value")));
+        else if (type == "SetElementClass")
+            m_Ctx.SetElementClass(ToString(EvalInput(node, "element", "string", "element")),
+                                  ToString(EvalInput(node, "className", "string", "className")),
+                                  ToBool(EvalInput(node, "enabled", "bool", "enabled")));
         else if (type == "SetLightIntensity")
             m_Ctx.SetLightIntensity(EvalEntity(node, "entity"),
                                     ToFloat(EvalInput(node, "intensity", "float", "intensity")));

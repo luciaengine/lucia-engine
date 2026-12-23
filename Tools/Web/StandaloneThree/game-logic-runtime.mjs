@@ -156,6 +156,118 @@ function createAudioPlayer(audioMap) {
     };
 }
 
+function formatTextValue(prefix, value, suffix, decimals = 0) {
+    const d = Math.min(4, Math.max(0, Math.trunc(decimals)));
+    let num = Number.isFinite(value) ? value : 0;
+    if (d === 0) num = Math.round(num);
+    if (Object.is(num, -0) || num === 0) num = 0;
+    return `${prefix}${num.toFixed(d)}${suffix}`;
+}
+
+function mountUiDocuments(entities, onButtonClick) {
+    const byId = new Map();
+    const roots = [];
+    const styles = [];
+    if (typeof document === 'undefined' || typeof DOMParser === 'undefined') {
+        return { byId, dispose() {} };
+    }
+
+    const baseStyle = document.createElement('style');
+    baseStyle.textContent = [
+        '.lucia-hud-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; box-sizing: border-box; }',
+        '.lucia-hud-layer *, .lucia-hud-layer *::before, .lucia-hud-layer *::after { box-sizing: border-box; }',
+        '.lucia-hud-layer .hidden { display: none !important; }',
+        '.lucia-hud-layer button { font-family: inherit; cursor: pointer; appearance: none; }',
+        '.lucia-hud-layer .progress-bar { position: relative; overflow: hidden; background-color: var(--ui_color_progress_track, rgba(0, 0, 0, 0.5)); }',
+        '.lucia-hud-layer .progress-bar-fill { height: 100%; width: 100%; background-color: var(--ui_color_progress_fill, rgba(80, 220, 130, 0.95)); }',
+    ].join('\n');
+    document.head.appendChild(baseStyle);
+    styles.push(baseStyle);
+
+    const parser = new DOMParser();
+
+    function buildNode(xmlNode) {
+        if (xmlNode.nodeType !== 1) return null;
+        const tag = xmlNode.tagName.toLowerCase();
+        let el;
+        if (tag === 'label') {
+            el = document.createElement('span');
+            el.textContent = xmlNode.getAttribute('text') ?? '';
+        } else if (tag === 'button') {
+            el = document.createElement('button');
+            el.type = 'button';
+            el.textContent = xmlNode.getAttribute('text') ?? '';
+        } else if (tag === 'progress') {
+            el = document.createElement('div');
+            el.className = 'progress-bar';
+            const fill = document.createElement('div');
+            fill.className = 'progress-bar-fill';
+            el.appendChild(fill);
+            const maxVal = parseFloatVal(xmlNode.getAttribute('max'), 1);
+            el.dataset.max = String(maxVal > 0 ? maxVal : 1);
+            if (xmlNode.hasAttribute('value')) {
+                const pct = Math.max(0, Math.min(100, (parseFloatVal(xmlNode.getAttribute('value'), 0) / (maxVal > 0 ? maxVal : 1)) * 100));
+                fill.style.width = `${pct}%`;
+            }
+        } else {
+            el = document.createElement('div');
+        }
+
+        const id = xmlNode.getAttribute('id');
+        if (id) {
+            el.id = id;
+            byId.set(id, el);
+        }
+        const cls = xmlNode.getAttribute('class');
+        if (cls) {
+            for (const token of cls.split(/\s+/).filter(Boolean)) el.classList.add(token);
+        }
+        if (tag === 'button' && id) {
+            el.addEventListener('click', event => {
+                event.stopPropagation();
+                onButtonClick(id);
+            });
+        }
+        if (el.classList.contains('hud-hit') || tag === 'button') {
+            el.addEventListener('pointerdown', event => event.stopPropagation());
+            el.addEventListener('contextmenu', event => event.preventDefault());
+        }
+        for (const child of xmlNode.childNodes) {
+            const built = buildNode(child);
+            if (built) el.appendChild(built);
+        }
+        return el;
+    }
+
+    for (const row of entities) {
+        if (!row.uiDocument) continue;
+        if (row.uiDocument.style) {
+            const styleEl = document.createElement('style');
+            styleEl.textContent = row.uiDocument.style;
+            document.head.appendChild(styleEl);
+            styles.push(styleEl);
+        }
+        const doc = parser.parseFromString(row.uiDocument.layout, 'text/xml');
+        const rootXml = doc.documentElement;
+        if (!rootXml || rootXml.tagName.toLowerCase() === 'parsererror') continue;
+        const container = document.createElement('div');
+        container.className = 'lucia-hud-layer';
+        container.style.zIndex = String(10 + (row.uiDocument.sortOrder ?? 0));
+        const builtRoot = buildNode(rootXml);
+        if (builtRoot) container.appendChild(builtRoot);
+        document.body.appendChild(container);
+        roots.push(container);
+    }
+
+    return {
+        byId,
+        dispose() {
+            for (const root of roots) root.remove();
+            for (const style of styles) style.remove();
+        },
+    };
+}
+
 function compareValues(a, b, op) {
     switch (String(op ?? '').toLowerCase()) {
     case 'equal': case '==': return a === b;
@@ -371,6 +483,15 @@ function evaluateGraph(model, ctx) {
         }
         case 'GetTime': return ctx.elapsed;
         case 'GetDeltaTime': return ctx.delta;
+        case 'WasUIButtonClicked':
+            return ctx.wasButtonClicked(String(evalInput(source, 'element', 'string')));
+        case 'FormatText':
+            return formatTextValue(
+                String(evalInput(source, 'prefix', 'string')),
+                parseFloatVal(evalInput(source, 'value', 'float')),
+                String(evalInput(source, 'suffix', 'string')),
+                parseIntVal(evalInput(source, 'decimals', 'int'), 0),
+            );
         default: return param(source, pinId, '');
         }
     }
@@ -531,6 +652,25 @@ function evaluateGraph(model, ctx) {
             if (entity) entity.visible = parseBool(evalInput(node, 'enabled', 'bool'), true);
             break;
         }
+        case 'ShowPanel':
+            ctx.showPanel(String(evalInput(node, 'panel', 'string')));
+            break;
+        case 'HidePanel':
+            ctx.hidePanel(String(evalInput(node, 'panel', 'string')));
+            break;
+        case 'SetText':
+            ctx.setText(String(evalInput(node, 'element', 'string')), String(evalInput(node, 'text', 'string')));
+            break;
+        case 'SetProgress':
+            ctx.setProgress(String(evalInput(node, 'element', 'string')), parseFloatVal(evalInput(node, 'value', 'float')));
+            break;
+        case 'SetElementClass':
+            ctx.setElementClass(
+                String(evalInput(node, 'element', 'string')),
+                String(evalInput(node, 'className', 'string')),
+                parseBool(evalInput(node, 'enabled', 'bool'), true),
+            );
+            break;
         case 'Log':
             console.log('[GameLogic]', String(evalInput(node, 'message', 'string')));
             break;
@@ -550,6 +690,9 @@ export function startGame({ scene, renderer, camera, entities }) {
     const sortedEntities = [];
     const replicated = [];
     const audio = createAudioPlayer(data.audio ?? {});
+    const pendingClickedButtons = new Set();
+    let frameClickedButtons = new Set();
+    const uiOverlay = mountUiDocuments(data.entities, id => pendingClickedButtons.add(id));
 
     for (const row of data.entities) {
         const object = entities.get(row.id);
@@ -691,6 +834,40 @@ export function startGame({ scene, renderer, camera, entities }) {
             elapsed,
             delta: dt,
             audio,
+            showPanel(id) {
+                const el = uiOverlay.byId.get(id);
+                if (!el) return;
+                el.classList.remove('hidden');
+                el.style.display = '';
+                el.style.visibility = 'visible';
+            },
+            hidePanel(id) {
+                const el = uiOverlay.byId.get(id);
+                if (!el) return;
+                el.style.display = 'none';
+            },
+            setText(id, text) {
+                const el = uiOverlay.byId.get(id);
+                if (!el) return;
+                el.textContent = text;
+            },
+            setProgress(id, value) {
+                const el = uiOverlay.byId.get(id);
+                if (!el) return;
+                const fill = el.querySelector('.progress-bar-fill');
+                if (!fill) return;
+                const maxVal = parseFloatVal(el.dataset.max, 1);
+                const pct = maxVal > 0 ? Math.max(0, Math.min(100, (value / maxVal) * 100)) : 0;
+                fill.style.width = `${pct}%`;
+            },
+            setElementClass(id, className, enabled) {
+                const el = uiOverlay.byId.get(id);
+                if (!el || !className) return;
+                el.classList.toggle(className, Boolean(enabled));
+            },
+            wasButtonClicked(id) {
+                return frameClickedButtons.has(id);
+            },
             findEntityByName: name => byName.get(name) ?? null,
             // Convert between Lucia (+Z into screen) and Three.js (-Z into screen).
             getPosition: obj => obj ? [obj.position.x, obj.position.y, -obj.position.z] : [0, 0, 0],
@@ -759,6 +936,8 @@ export function startGame({ scene, renderer, camera, entities }) {
 
         const pads = pollGamepads();
         const serverConnected = netSession?.state === 'connected';
+        frameClickedButtons = new Set(pendingClickedButtons);
+        pendingClickedButtons.clear();
 
         if (serverConnected) {
             netSession.update(dt);
@@ -822,6 +1001,7 @@ export function startGame({ scene, renderer, camera, entities }) {
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
         audio.stopAll();
+        uiOverlay.dispose();
         netSession?.close();
         channel?.close();
     });

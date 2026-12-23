@@ -19,6 +19,7 @@ const fields = {
     rendersorting: ['orderinlayer', 'sortinglayer', 'sortbyy', 'sortaxisoffset'],
     tilemaplayerref: ['tilemap', 'layerid', 'visible', 'opacity'],
     gamelogicgraph: ['graph', 'runonstart', 'runonupdate', 'entryfunction'],
+    uidocument: ['layout', 'style', 'sortorder', 'rendermode', 'renderspace', 'enabled'],
     netidentity: ['netid', 'authority', 'alwaysrelevant', 'relevanceradius', 'ownerpeerid'],
     replicatedtransform: ['interpolationspeed', 'positionthreshold', 'rotationthreshold', 'syncscale', 'syncposition', 'syncrotation'],
     threejsscene: ['entryscript', 'autostart'],
@@ -305,6 +306,24 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                     model,
                 };
                 hasGameLogic = true;
+            }
+
+            if (props.uidocument && flag(props.uidocument.enabled ?? true)) {
+                const u = props.uidocument;
+                const layoutPath = extractAssetPath(u.layout, 'UIDocument.Layout');
+                const layoutFile = await projectFile(assetRoot, layoutPath);
+                const layout = await readFile(layoutFile, 'utf8');
+                let style = '';
+                if (u.style != null && u.style !== '') {
+                    const stylePath = extractAssetPath(u.style, 'UIDocument.Style');
+                    const styleFile = await projectFile(assetRoot, stylePath);
+                    style = await readFile(styleFile, 'utf8');
+                }
+                object.uiDocument = {
+                    layout,
+                    style,
+                    sortOrder: number(u.sortorder ?? 0),
+                };
             }
 
             if (props.netidentity) {
