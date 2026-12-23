@@ -17,6 +17,14 @@
       "accentColor": "#5A67A7",
       "thumbnail": "Basic3D/thumbnail.png",
       "source": { "type": "local", "path": "Basic3D" }
+    },
+    {
+      "id": "topdown-rts-2d",
+      "name": "2D Top-Down RTS",
+      "description": "A playable 16-bit top-down RTS driven by Game Logic Graphs — click to march units, press 1/2/3 to select.",
+      "accentColor": "#C49A3C",
+      "thumbnail": "TopDownRTS2D/thumbnail.png",
+      "source": { "type": "local", "path": "TopDownRTS2D" }
     }
   ]
 }

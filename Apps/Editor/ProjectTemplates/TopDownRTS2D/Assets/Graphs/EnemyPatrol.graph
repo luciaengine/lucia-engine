@@ -1,0 +1,306 @@
+{
+  "version": 2,
+  "kind": "game_logic",
+  "variables": [
+    {
+      "name": "PatrolLeg",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": false,
+      "createdOrder": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "entry",
+      "typeId": "Entry",
+      "positionX": -400.0,
+      "positionY": 0.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ]
+    },
+    {
+      "id": "get_leg",
+      "typeId": "GetVariable",
+      "positionX": -160.0,
+      "positionY": 160.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "PatrolLeg"
+      }
+    },
+    {
+      "id": "cmp_leg",
+      "typeId": "CompareInt",
+      "positionX": -120.0,
+      "positionY": 0.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "comparison": "equal"
+      }
+    },
+    {
+      "id": "move_bridge",
+      "typeId": "MoveToward",
+      "positionX": 160.0,
+      "positionY": -100.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "target",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Target"
+        },
+        {
+          "id": "speed",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Speed"
+        },
+        {
+          "id": "arrivalRadius",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Arrival Radius"
+        },
+        {
+          "id": "moving",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Moving"
+        },
+        {
+          "id": "arrived",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Arrived"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "target": "1.6, 0.0, -0.1",
+        "speed": "1.7",
+        "arrivalRadius": "0.12"
+      }
+    },
+    {
+      "id": "set_leg_1",
+      "typeId": "SetVariable",
+      "positionX": 460.0,
+      "positionY": -100.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "PatrolLeg",
+        "value": "1"
+      }
+    },
+    {
+      "id": "move_fort",
+      "typeId": "MoveToward",
+      "positionX": 160.0,
+      "positionY": 120.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "target",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Target"
+        },
+        {
+          "id": "speed",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Speed"
+        },
+        {
+          "id": "arrivalRadius",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Arrival Radius"
+        },
+        {
+          "id": "moving",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Moving"
+        },
+        {
+          "id": "arrived",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Arrived"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "target": "4.2, 0.1, -0.1",
+        "speed": "1.7",
+        "arrivalRadius": "0.12"
+      }
+    },
+    {
+      "id": "set_leg_0",
+      "typeId": "SetVariable",
+      "positionX": 460.0,
+      "positionY": 120.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "PatrolLeg",
+        "value": "0"
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "l0",
+      "sourceNodeId": "entry",
+      "sourcePinId": "out",
+      "targetNodeId": "cmp_leg",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l1",
+      "sourceNodeId": "get_leg",
+      "sourcePinId": "out",
+      "targetNodeId": "cmp_leg",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l2",
+      "sourceNodeId": "cmp_leg",
+      "sourcePinId": "true",
+      "targetNodeId": "move_bridge",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l3",
+      "sourceNodeId": "move_bridge",
+      "sourcePinId": "arrived",
+      "targetNodeId": "set_leg_1",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l4",
+      "sourceNodeId": "cmp_leg",
+      "sourcePinId": "false",
+      "targetNodeId": "move_fort",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l5",
+      "sourceNodeId": "move_fort",
+      "sourcePinId": "arrived",
+      "targetNodeId": "set_leg_0",
+      "targetPinId": "in"
+    }
+  ]
+}

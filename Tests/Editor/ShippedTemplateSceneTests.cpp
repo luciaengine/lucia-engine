@@ -5,6 +5,8 @@
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Sprite2D.h"
+#include "Components/GameLogicGraphRef.h"
 #include "Components/Rendering/PostProcessEffects/BloomEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -14,6 +16,8 @@
 #include "ECS/ECSTemplates.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/ExposureScale.h"
+#include "Graph/GameLogicGraphExecutor.h"
+#include "Graph/GraphModel.h"
 #include "Projects/ProjectCatalog.h"
 #include "Scene/SceneIO.h"
 #include "StagedTestPaths.h"
@@ -115,7 +119,7 @@ TEST(ShippedTemplateCatalog, EveryTemplateHasALoadExpectation)
         EXPECT_EQ(entry.Source.Type, Editor::ProjectSourceType::Local) << entry.Id;
         EXPECT_TRUE(paths.insert(entry.Source.Path).second) << entry.Id;
     }
-    EXPECT_EQ(paths, (std::set<std::string>{"Blank", "Basic3D"}));
+    EXPECT_EQ(paths, (std::set<std::string>{"Blank", "Basic3D", "TopDownRTS2D"}));
 }
 
 TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
@@ -127,13 +131,33 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
 
     // Scene tag -> (display name, mesh presence), independent of the loaded data.
     using EntitySet = std::map<std::string, std::pair<std::string, bool>>;
-    EntitySet expected{
-        {"physics_settings", {"Physics Settings", false}},
-        {"directional_light", {"Directional Light", false}},
-        {"sky_environment", {"Sky Environment", false}},
-        {"main_camera", {"Main Camera", false}},
-        {"post_process_volume", {"Post Process Volume", false}},
-    };
+    EntitySet expected;
+    if (std::string_view(GetParam()) == "TopDownRTS2D")
+    {
+        expected = {
+            {"main_camera", {"Main Camera", false}},
+            {"battlefield", {"Battlefield", false}},
+            {"blue_keep", {"Blue Keep", false}},
+            {"red_fortress", {"Red Fortress", false}},
+            {"gold_mine", {"Gold Mine", false}},
+            {"selection_ring", {"Selection Ring", false}},
+            {"rally_flag", {"Rally Flag", false}},
+            {"blue_knight", {"Blue Knight", false}},
+            {"blue_archer", {"Blue Archer", false}},
+            {"red_raider", {"Red Raider", false}},
+            {"rts_commander", {"RTS Commander", false}},
+        };
+    }
+    else
+    {
+        expected = {
+            {"physics_settings", {"Physics Settings", false}},
+            {"directional_light", {"Directional Light", false}},
+            {"sky_environment", {"Sky Environment", false}},
+            {"main_camera", {"Main Camera", false}},
+            {"post_process_volume", {"Post Process Volume", false}},
+        };
+    }
     if (std::string_view(GetParam()) == "Basic3D")
     {
         expected.insert({{"plane", {"Ground", true}}, {"cube", {"Cube Left", true}},
@@ -197,6 +221,8 @@ TEST_P(ShippedTemplateScene, NewCamerasUseFixedExposure)
 // haze on the global volume. The templates author neither; both come from the component defaults.
 TEST_P(ShippedTemplateScene, OpensOnTheMidMorningSunAndTheHorizonHaze)
 {
+    if (std::string_view(GetParam()) == "TopDownRTS2D")
+        GTEST_SKIP() << "TopDownRTS2D is a 2D orthographic sprite template without a 3D sky or global post-process volume.";
     ECS::World world;
     LoadMainScene(world);
     if (HasFatalFailure())
@@ -252,5 +278,112 @@ TEST_P(ShippedTemplateScene, OpensOnTheMidMorningSunAndTheHorizonHaze)
     EXPECT_EQ(blooms, 1);
 }
 
-INSTANTIATE_TEST_SUITE_P(BuiltIn, ShippedTemplateScene, testing::Values("Blank", "Basic3D"),
+INSTANTIATE_TEST_SUITE_P(BuiltIn, ShippedTemplateScene, testing::Values("Blank", "Basic3D", "TopDownRTS2D"),
                         [](const testing::TestParamInfo<const char*>& info) { return info.param; });
+
+TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
+{
+    const auto graphDir = TemplateRoot() / "TopDownRTS2D/Assets/Graphs";
+    auto loadGraph = [&](const char* name) {
+        std::ifstream file(graphDir / name);
+        EXPECT_TRUE(file.is_open()) << (graphDir / name);
+        const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        Graph::Model model;
+        EXPECT_TRUE(Graph::FromJson(text, model)) << name;
+        EXPECT_EQ(model.KindId, Graph::kKindIdGameLogic) << name;
+        EXPECT_TRUE(model.Validate()) << name;
+        return model;
+    };
+
+    const Graph::Model commander = loadGraph("RTSCommander.graph");
+    const Graph::Model patrol = loadGraph("EnemyPatrol.graph");
+
+    struct SimContext final : GameLogicRuntimeContext
+    {
+        std::map<std::string, std::string> Vars;
+        std::map<std::string, GameLogicVec3> Positions{
+            {"Blue Knight", {-3.5f, 0.8f, -0.1f}},
+            {"Blue Archer", {-3.6f, -1.2f, -0.1f}},
+            {"Red Raider", {3.3f, 0.0f, -0.1f}},
+            {"Gold Mine", {-2.2f, 2.2f, -0.05f}},
+            {"Selection Ring", {-3.5f, 0.8f, -0.08f}},
+            {"Rally Flag", {-0.3f, -0.1f, -0.08f}},
+        };
+        std::map<GameLogicEntityId, std::string> IdToName{
+            {1, "Blue Knight"}, {2, "Blue Archer"}, {3, "Red Raider"},
+            {4, "Gold Mine"}, {5, "Selection Ring"}, {6, "Rally Flag"},
+        };
+        std::map<std::string, GameLogicEntityId> NameToId{
+            {"Blue Knight", 1}, {"Blue Archer", 2}, {"Red Raider", 3},
+            {"Gold Mine", 4}, {"Selection Ring", 5}, {"Rally Flag", 6},
+        };
+        GameLogicEntityId SelfId = 1;
+        GameLogicPointerState Ptr{};
+        std::string KeyPressed;
+        float Dt = 0.25f;
+
+        GameLogicEntityId Self() const override { return SelfId; }
+        float GetDeltaTime() override { return Dt; }
+        bool GetBoolVariable(std::string_view n, bool fb = false) override
+        {
+            const auto it = Vars.find(std::string(n));
+            return it == Vars.end() ? fb : (it->second == "true" || it->second == "1");
+        }
+        float GetFloatVariable(std::string_view n, float fb = 0.0f) override
+        {
+            const auto it = Vars.find(std::string(n));
+            return it == Vars.end() ? fb : std::stof(it->second);
+        }
+        std::string GetStringVariable(std::string_view n, std::string_view fb = {}) override
+        {
+            const auto it = Vars.find(std::string(n));
+            return it == Vars.end() ? std::string(fb) : it->second;
+        }
+        void SetVariable(std::string_view n, std::string_view v) override { Vars[std::string(n)] = std::string(v); }
+        GameLogicEntityId FindEntityByName(std::string_view n) override
+        {
+            const auto it = NameToId.find(std::string(n));
+            return it == NameToId.end() ? 0 : it->second;
+        }
+        GameLogicVec3 GetPosition(GameLogicEntityId id) override
+        {
+            const auto it = IdToName.find(id);
+            return it == IdToName.end() ? GameLogicVec3{} : Positions[it->second];
+        }
+        void SetPosition(GameLogicEntityId id, GameLogicVec3 p) override
+        {
+            const auto it = IdToName.find(id);
+            if (it != IdToName.end())
+                Positions[it->second] = p;
+        }
+        GameLogicPointerState GetPointerWorldPos(std::string_view, float) override { return Ptr; }
+        bool IsKeyPressed(std::string_view key, std::string_view) override { return key == KeyPressed; }
+    };
+
+    SimContext sim;
+    for (const auto& v : commander.Variables)
+        sim.Vars[v.Name] = v.Value;
+
+    GameLogicGraphExecutor exec;
+    GameLogicExecutionTrace trace;
+
+    // Click to march Blue Knight toward the stone bridge.
+    sim.KeyPressed = "1";
+    sim.Ptr.Valid = true;
+    sim.Ptr.LeftClick = true;
+    sim.Ptr.WorldPosition = {0.0f, 0.0f, -0.1f};
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(sim.Vars["SelectedUnit"], "1");
+    EXPECT_FLOAT_EQ(sim.Positions["Rally Flag"].X, 0.0f);
+    EXPECT_GT(sim.Positions["Blue Knight"].X, -3.5f);
+
+    // Enemy patrol moves Red Raider west toward the bridge.
+    SimContext patrolSim;
+    patrolSim.SelfId = 3;
+    patrolSim.Vars["PatrolLeg"] = "0";
+    patrolSim.Positions = sim.Positions;
+    ASSERT_TRUE(exec.Execute(patrol, patrolSim, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_LT(patrolSim.Positions["Red Raider"].X, 3.3f);
+}

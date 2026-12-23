@@ -1,0 +1,165 @@
+[scene name="Main" version=1]
+
+[entity id="main_camera"]
+Camera.enabled = true
+Camera.perspective = false
+Camera.orthographicSize = 4.5
+Camera.nearZ = 0.1
+Camera.farZ = 100
+Camera.pixelPerfect = true
+Camera.pixelPerfectPixelsPerUnit = 32
+Camera.pixelPerfectReferenceWidth = 512
+Camera.pixelPerfectReferenceHeight = 288
+Camera.pixelPerfectPixelSnap = true
+HierarchyOrder.order = 0
+Name.value = "Main Camera"
+Transform.position = (0, 0, -10)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="battlefield"]
+HierarchyOrder.order = 10
+Name.value = "Battlefield"
+RenderSorting.OrderInLayer = 0
+Sprite2D.Texture = [path="Textures/battlefield.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="blue_keep"]
+HierarchyOrder.order = 20
+Name.value = "Blue Keep"
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/castle_blue.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-5.4, 0.3, -0.05)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="red_fortress"]
+HierarchyOrder.order = 30
+Name.value = "Red Fortress"
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/castle_red.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (5.4, 0.3, -0.05)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="gold_mine"]
+HierarchyOrder.order = 40
+Name.value = "Gold Mine"
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/gold_mine.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-2.2, 2.2, -0.05)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_ring"]
+HierarchyOrder.order = 50
+Name.value = "Selection Ring"
+RenderSorting.OrderInLayer = 5
+Sprite2D.Texture = [path="Textures/selection_ring.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.5, 0.8, -0.08)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="rally_flag"]
+HierarchyOrder.order = 60
+Name.value = "Rally Flag"
+RenderSorting.OrderInLayer = 6
+Sprite2D.Texture = [path="Textures/rally_flag.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-0.3, -0.1, -0.08)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="blue_knight"]
+HierarchyOrder.order = 70
+Name.value = "Blue Knight"
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/knight_blue.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.5, 0.8, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="blue_archer"]
+HierarchyOrder.order = 80
+Name.value = "Blue Archer"
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/archer_blue.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.6, -1.2, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="red_raider"]
+GameLogicGraph.graph = [path="Graphs/EnemyPatrol.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 90
+Name.value = "Red Raider"
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/raider_red.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (3.3, 0.0, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="rts_commander"]
+GameLogicGraph.graph = [path="Graphs/RTSCommander.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 100
+Name.value = "RTS Commander"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[editor_camera]
+pos_x = 0
+pos_y = 0
+pos_z = -10
+yaw_deg = 90
+pitch_deg = 0
+distance = 10
+is_2d = true
