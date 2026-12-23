@@ -29,6 +29,7 @@ enum class WdfPrimitiveType : uint32
     Box = 1u,
     Capsule = 2u,
     Plane = 3u,
+    MeshSdf = 4u,
 };
 
 /// Single cascade metadata matching WdfCascade in world_df_sample.glsl (32 bytes).
@@ -67,6 +68,36 @@ struct alignas(16) WdfSunShadowParamsGPU
 };
 static_assert(sizeof(WdfSunShadowParamsGPU) == 96, "WdfSunShadowParamsGPU must be 96 bytes");
 
+struct alignas(16) WdfLocalLightGPU
+{
+    Mathematics::Vector4 posAndRange{};        // xyz = worldPos, w = range
+    Mathematics::Vector4 dirAndSourceRadius{}; // xyz = spotDir or 0, w = sourceRadius
+};
+static_assert(sizeof(WdfLocalLightGPU) == 32, "WdfLocalLightGPU must be 32 bytes");
+
+/// Trace uniform/storage block matching world_df_local_shadow.comp (208 bytes).
+struct alignas(16) WdfLocalShadowParamsGPU
+{
+    Mathematics::Matrix4x4 invViewProj = Mathematics::Matrix4x4::Identity();
+    Mathematics::Vector4 params{}; // x = resolution, y = cascadeCount, z = sdfMaxDist, w = lightCount
+    WdfLocalLightGPU lights[4]{};
+};
+static_assert(sizeof(WdfLocalShadowParamsGPU) == 208, "WdfLocalShadowParamsGPU must be 208 bytes");
+
+struct WdfSelectedLocalLights
+{
+    WdfLocalLightGPU Lights[4]{};
+    uint32_t LightIndices[4]{255u, 255u, 255u, 255u};
+    uint32_t Count = 0u;
+    uint32_t PackedIndices = 0xFFFFFFFFu;
+};
+
+struct ExtractedLight;
+
+/// Selects up to 4 nearest point/spot lights for WDF soft shadows (matching LightBuffer indices < 255).
+WdfSelectedLocalLights SelectWdfLocalLights(std::span<const ExtractedLight> lights,
+                                            const Mathematics::Vector3& focusPos);
+
 /// Compute voxel-snapped concentric WDF cascades centered on `focusPos`.
 std::vector<WdfCascadeGPU> ComputeWdfCascades(
     const Mathematics::Vector3& focusPos,
@@ -84,6 +115,13 @@ WdfPrimitiveGPU MakeWdfCapsule(const Mathematics::Vector3& center, float radius,
                                float smoothMinK = 0.0f);
 WdfPrimitiveGPU MakeWdfPlane(const Mathematics::Vector3& point, const Mathematics::Vector3& unitNormal,
                              float smoothMinK = 0.0f);
+WdfPrimitiveGPU MakeWdfMeshSdf(const Mathematics::Vector3& center,
+                               const Mathematics::Vector3& worldHalfExtents,
+                               const Mathematics::Quaternion& rotation,
+                               uint32 atlasFloatOffset,
+                               uint32 brickResolution,
+                               float minScale,
+                               float smoothMinK = 0.0f);
 
 /// RenderGraph pass suite owning World Distance Field clipmap updates, half/full-res DFAO,
 /// and far soft sun-shadow tracing passes.
@@ -102,7 +140,8 @@ public:
                        uint32 resolution,
                        float maxDistance,
                        Rendering::RenderGraph::RGBuffer outCascades,
-                       Rendering::RenderGraph::RGBuffer outDistanceField);
+                       Rendering::RenderGraph::RGBuffer outDistanceField,
+                       std::span<const float> meshAtlas = {});
 
     bool DeclareDFAO(Rendering::RenderGraph::RGFrame& frame,
                      Rendering::RenderGraph::RGBuffer cascadesBuf,
@@ -139,6 +178,16 @@ public:
                               uint32 outWidth,
                               uint32 outHeight,
                               Rendering::RenderGraph::RGTexture outAoTex);
+
+    bool DeclareLocalLightShadows(Rendering::RenderGraph::RGFrame& frame,
+                                  Rendering::RenderGraph::RGBuffer cascadesBuf,
+                                  Rendering::RenderGraph::RGBuffer distanceFieldBuf,
+                                  Rendering::RenderGraph::RGTexture depthTex,
+                                  Rendering::RenderGraph::RGTexture normalTex,
+                                  const WdfLocalShadowParamsGPU& localParams,
+                                  uint32 outWidth,
+                                  uint32 outHeight,
+                                  Rendering::RenderGraph::RGTexture outLocalShadow);
 
     void RequestPipelines(Rendering::IDevice& device);
 
@@ -184,6 +233,7 @@ private:
     Rendering::ComputePipelineId m_SunShadowPipe{};
     Rendering::ComputePipelineId m_CombinePipe{};
     Rendering::ComputePipelineId m_DfaoCompositePipe{};
+    Rendering::ComputePipelineId m_LocalShadowPipe{};
     bool m_Initialized = false;
 };
 
@@ -225,9 +275,12 @@ public:
 
     void SetWorldPrimitives(uint64_t worldId,
                             std::vector<WdfPrimitiveGPU> primitives,
-                            const WorldDistanceFieldConfig& config = {});
+                            const WorldDistanceFieldConfig& config = {},
+                            std::vector<float> meshAtlas = {});
     void ClearWorld(uint64_t worldId);
     bool HasWorldData(uint64_t worldId) const;
+    std::span<const WdfPrimitiveGPU> GetWorldPrimitives(uint64_t worldId) const;
+    std::span<const float> GetWorldMeshAtlas(uint64_t worldId) const;
 
     bool DeclareFrame(Rendering::RenderGraph::RGFrame& frame,
                       Rendering::IDevice& device,
@@ -289,6 +342,23 @@ public:
         uint32_t height,
         Rendering::RenderGraph::RGTexture normalTex = {});
 
+    Rendering::RenderGraph::RGTexture EnsureEmptyReceiverMask(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        uint32_t viewId);
+
+    Rendering::RenderGraph::RGTexture DeclareLocalLightShadows(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        uint64_t worldId,
+        uint32_t viewId,
+        const Mathematics::Vector3& focusPos,
+        const Mathematics::Matrix4x4& invViewProj,
+        const WdfSelectedLocalLights& selectedLights,
+        float maxTraceDistance,
+        Rendering::RenderGraph::RGTexture depthTex,
+        Rendering::RenderGraph::RGTexture normalTex = {});
+
     void RequestPipelines(Rendering::IDevice& device);
 
     uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
@@ -300,6 +370,7 @@ private:
     {
         WorldDistanceFieldConfig config{};
         std::vector<WdfPrimitiveGPU> primitives;
+        std::vector<float> meshAtlas;
     };
 
     Rendering::IDevice* m_Device = nullptr;

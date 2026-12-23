@@ -42,5 +42,6 @@ bool TakesDistanceFieldShadowMask(RenderServices& services, uint64_t worldId, co
 Rendering::MaterialKeyword ContributeDistanceFieldShadows(
     RenderServices& services, Rendering::RenderGraph::RGFrame& frame,
     const ScreenSpaceShadowView& view, Rendering::RenderGraph::RGTexture& mask,
+    Rendering::RenderGraph::RGTexture& localMask, uint32_t& packedLocalIndices,
     Rendering::MaterialKeyword keywords);
 } // namespace GameEngine::Engine::Renderer

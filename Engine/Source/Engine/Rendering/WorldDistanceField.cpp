@@ -1,5 +1,6 @@
 #include "Engine/Rendering/WorldDistanceField.h"
 
+#include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -121,6 +122,77 @@ WdfPrimitiveGPU MakeWdfPlane(const Mathematics::Vector3& point, const Mathematic
     return p;
 }
 
+WdfPrimitiveGPU MakeWdfMeshSdf(const Mathematics::Vector3& center,
+                               const Mathematics::Vector3& worldHalfExtents,
+                               const Mathematics::Quaternion& rotation,
+                               const uint32 atlasFloatOffset,
+                               const uint32 brickResolution,
+                               const float minScale,
+                               const float smoothMinK)
+{
+    float offsetBits = 0.0f;
+    std::memcpy(&offsetBits, &atlasFloatOffset, sizeof(offsetBits));
+    WdfPrimitiveGPU p{};
+    p.centerAndType = Mathematics::Vector4(center, TypeBits(WdfPrimitiveType::MeshSdf));
+    p.extentAndParam = Mathematics::Vector4(worldHalfExtents, std::max(minScale, 1e-4f));
+    p.invRotationQuat = InverseQuatVec4(rotation);
+    p.blendAndFlags = Mathematics::Vector4(std::max(smoothMinK, 0.0f), offsetBits,
+                                           static_cast<float>(std::max(brickResolution, 2u)), 0.0f);
+    return p;
+}
+
+WdfSelectedLocalLights SelectWdfLocalLights(const std::span<const ExtractedLight> lights,
+                                            const Mathematics::Vector3& focusPos)
+{
+    struct Candidate
+    {
+        uint32_t Index = 0u;
+        float DistSq = 0.0f;
+        WdfLocalLightGPU Gpu{};
+    };
+    std::vector<Candidate> candidates;
+    const size_t limit = std::min<size_t>(lights.size(), 255u);
+    for (size_t i = 0u; i < limit; ++i)
+    {
+        const ExtractedLight& l = lights[i];
+        if (l.type != Components::LightType::Point && l.type != Components::LightType::Spot)
+            continue;
+        if (l.range <= 0.05f)
+            continue;
+        const Mathematics::Vector3 pos{
+            static_cast<float>(l.positionWS.X),
+            static_cast<float>(l.positionWS.Y),
+            static_cast<float>(l.positionWS.Z)};
+        const Mathematics::Vector3 d = pos - focusPos;
+        const float distSq = d.LengthSquared();
+        Candidate c{};
+        c.Index = static_cast<uint32_t>(i);
+        c.DistSq = distSq;
+        c.Gpu.posAndRange = Mathematics::Vector4(pos, l.range);
+        const float srcRadius = std::clamp(l.areaRadius > 0.01f ? l.areaRadius : 0.25f, 0.05f, 2.0f);
+        if (l.type == Components::LightType::Spot)
+            c.Gpu.dirAndSourceRadius = Mathematics::Vector4(l.directionWS[0], l.directionWS[1], l.directionWS[2], srcRadius);
+        else
+            c.Gpu.dirAndSourceRadius = Mathematics::Vector4(0.0f, 0.0f, 0.0f, srcRadius);
+        candidates.push_back(c);
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate& a, const Candidate& b) { return a.DistSq < b.DistSq; });
+
+    WdfSelectedLocalLights out{};
+    out.Count = static_cast<uint32_t>(std::min<size_t>(candidates.size(), 4u));
+    out.PackedIndices = 0xFFFFFFFFu;
+    for (uint32_t s = 0u; s < out.Count; ++s)
+    {
+        out.Lights[s] = candidates[s].Gpu;
+        out.LightIndices[s] = candidates[s].Index;
+        out.PackedIndices &= ~(0xFFu << (s * 8u));
+        out.PackedIndices |= ((candidates[s].Index & 0xFFu) << (s * 8u));
+    }
+    return out;
+}
+
 WorldDistanceFieldPass::~WorldDistanceFieldPass()
 {
     Shutdown();
@@ -139,6 +211,7 @@ void WorldDistanceFieldPass::Shutdown()
     m_SunShadowPipe = {};
     m_CombinePipe = {};
     m_DfaoCompositePipe = {};
+    m_LocalShadowPipe = {};
     m_UpdateLayout = {};
     m_TraceLayout = {};
     m_CombineLayout = {};
@@ -175,9 +248,11 @@ bool WorldDistanceFieldPass::Initialize(IDevice& device)
         {0u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
         {1u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
         {2u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        {3u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
     };
     m_UpdateLayout.bindings[0].storageReadOnly = true;
     m_UpdateLayout.bindings[1].storageReadOnly = true;
+    m_UpdateLayout.bindings[3].storageReadOnly = true;
     m_UpdateLayout.debugName = "WorldDFUpdate.Set0";
 
     m_TraceLayout = {};
@@ -200,12 +275,22 @@ bool WorldDistanceFieldPass::Initialize(IDevice& device)
     std::vector<uint8_t> updateCs;
     std::vector<uint8_t> dfaoCs;
     std::vector<uint8_t> sunCs;
+    std::vector<uint8_t> localCs;
     if (!LoadComputeShader(device, "Shaders/world_df_update.shaderpkg", updateCs) ||
         !LoadComputeShader(device, "Shaders/dfao.shaderpkg", dfaoCs) ||
         !LoadComputeShader(device, "Shaders/sun_far_shadow.shaderpkg", sunCs))
     {
         Shutdown();
         return false;
+    }
+    if (LoadComputeShader(device, "Shaders/world_df_local_shadow.shaderpkg", localCs))
+    {
+        PipelineDesc localDesc{};
+        localDesc.type = PipelineType::Compute;
+        localDesc.computeShader = std::move(localCs);
+        localDesc.descriptorSetLayouts.push_back(m_TraceLayout);
+        localDesc.debugName = "WorldDFLocalShadow";
+        m_LocalShadowPipe = PipelineDescTranslator::InternCompute(device, localDesc);
     }
 
     PipelineDesc upDesc{};
@@ -298,6 +383,8 @@ void WorldDistanceFieldPass::RequestPipelines(IDevice& device)
         device.RequestComputePipeline(m_CombinePipe);
     if (m_DfaoCompositePipe.IsValid())
         device.RequestComputePipeline(m_DfaoCompositePipe);
+    if (m_LocalShadowPipe.IsValid())
+        device.RequestComputePipeline(m_LocalShadowPipe);
 }
 
 bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
@@ -306,7 +393,8 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
                                            const uint32 resolution,
                                            const float maxDistance,
                                            const RenderGraph::RGBuffer outCascades,
-                                           const RenderGraph::RGBuffer outDistanceField)
+                                           const RenderGraph::RGBuffer outDistanceField,
+                                           const std::span<const float> meshAtlas)
 {
     if (!m_Initialized || !m_Device || cascades.empty() || resolution == 0u ||
         !outCascades.IsValid() || !outDistanceField.IsValid())
@@ -314,9 +402,11 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
 
     const size_t cascadeBytes = cascades.size() * sizeof(WdfCascadeGPU);
     const size_t primBytes = std::max<size_t>(primitives.size() * sizeof(WdfPrimitiveGPU), sizeof(WdfPrimitiveGPU));
+    const size_t atlasBytes = std::max<size_t>(meshAtlas.size() * sizeof(float), 16u);
     const RenderGraph::RGUploadRing::Alloc primUpload = frame.AllocUpload(primBytes);
     const RenderGraph::RGUploadRing::Alloc casUpload = frame.AllocUpload(cascadeBytes);
-    if (!primUpload.Valid() || !casUpload.Valid())
+    const RenderGraph::RGUploadRing::Alloc atlasUpload = frame.AllocUpload(atlasBytes);
+    if (!primUpload.Valid() || !casUpload.Valid() || !atlasUpload.Valid())
         return false;
 
     std::memcpy(casUpload.Ptr, cascades.data(), cascadeBytes);
@@ -324,6 +414,10 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
         std::memcpy(primUpload.Ptr, primitives.data(), primitives.size() * sizeof(WdfPrimitiveGPU));
     else
         std::memset(primUpload.Ptr, 0, primBytes);
+    if (!meshAtlas.empty())
+        std::memcpy(atlasUpload.Ptr, meshAtlas.data(), meshAtlas.size() * sizeof(float));
+    else
+        std::memset(atlasUpload.Ptr, 0, atlasBytes);
 
     const uint32 cascadeCount = static_cast<uint32>(cascades.size());
     const uint32 primitiveCount = static_cast<uint32>(primitives.size());
@@ -353,7 +447,7 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
             builder.Read(outCascades, RenderGraph::RGBufferRead::Storage);
             builder.Write(outDistanceField, RenderGraph::RGBufferWrite::Storage);
         },
-        [this, outCascades, outDistanceField, primUpload, cascadeBytes, resolution, cascadeCount, primitiveCount, maxDistance](RenderGraph::RGContext& ctx)
+        [this, outCascades, outDistanceField, primUpload, atlasUpload, atlasBytes, cascadeBytes, resolution, cascadeCount, primitiveCount, maxDistance](RenderGraph::RGContext& ctx)
         {
             if (!ctx.Cmd)
                 return;
@@ -379,6 +473,7 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
             m_Device->UpdateStorageBufferBinding(ds, 1u, primUpload.Buffer, primUpload.Offset,
                                                  std::max<uint64>(primitiveCount, 1u) * sizeof(WdfPrimitiveGPU));
             m_Device->UpdateStorageBufferBinding(ds, 2u, dfBuf, 0u, 0u);
+            m_Device->UpdateStorageBufferBinding(ds, 3u, atlasUpload.Buffer, atlasUpload.Offset, atlasBytes);
 
             const UpdatePushConstants pc{resolution, cascadeCount, primitiveCount, std::max(maxDistance, 1.0f)};
             const uint32 groupsXY = (resolution + 3u) / 4u;
@@ -761,14 +856,28 @@ void WorldDistanceFieldFeature::OnDeviceRebuilt(IDevice* device)
 
 void WorldDistanceFieldFeature::SetWorldPrimitives(const uint64_t worldId,
                                                  std::vector<WdfPrimitiveGPU> primitives,
-                                                 const WorldDistanceFieldConfig& config)
+                                                 const WorldDistanceFieldConfig& config,
+                                                 std::vector<float> meshAtlas)
 {
     WorldEntry entry{};
     entry.config = config;
     entry.config.resolution = std::clamp(config.resolution, 8u, 128u);
     entry.config.cascadeCount = std::clamp(config.cascadeCount, 1u, kWdfMaxCascades);
     entry.primitives = std::move(primitives);
+    entry.meshAtlas = std::move(meshAtlas);
     m_Worlds.InsertOrAssign(worldId, std::move(entry));
+}
+
+std::span<const WdfPrimitiveGPU> WorldDistanceFieldFeature::GetWorldPrimitives(const uint64_t worldId) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    return entry ? std::span<const WdfPrimitiveGPU>(entry->primitives) : std::span<const WdfPrimitiveGPU>{};
+}
+
+std::span<const float> WorldDistanceFieldFeature::GetWorldMeshAtlas(const uint64_t worldId) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    return entry ? std::span<const float>(entry->meshAtlas) : std::span<const float>{};
 }
 
 void WorldDistanceFieldFeature::ClearWorld(const uint64_t worldId)
@@ -833,7 +942,8 @@ bool WorldDistanceFieldFeature::DeclareFrame(RenderGraph::RGFrame& frame,
     if (!effectiveNormal.IsValid())
         return false;
 
-    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG))
+    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG,
+                              entry->meshAtlas))
         return false;
 
     TextureDesc outDesc{};
@@ -950,7 +1060,8 @@ WdfViewClipmapRG WorldDistanceFieldFeature::EnsureViewClipmap(RenderGraph::RGFra
     if (!casRG.IsValid() || !dfRG.IsValid())
         return {};
 
-    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG))
+    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG,
+                              entry->meshAtlas))
         return {};
 
     WdfViewClipmapRG out{};
@@ -1109,6 +1220,172 @@ RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareSunShadowMask(
 
     ++m_DispatchedFrameCount;
     return maskRG;
+}
+
+bool WorldDistanceFieldPass::DeclareLocalLightShadows(RenderGraph::RGFrame& frame,
+                                                      const RenderGraph::RGBuffer cascadesBuf,
+                                                      const RenderGraph::RGBuffer distanceFieldBuf,
+                                                      const RenderGraph::RGTexture depthTex,
+                                                      const RenderGraph::RGTexture normalTex,
+                                                      const WdfLocalShadowParamsGPU& localParams,
+                                                      const uint32 outWidth,
+                                                      const uint32 outHeight,
+                                                      const RenderGraph::RGTexture outLocalShadow)
+{
+    if (!m_Initialized || !m_Device || !m_LocalShadowPipe.IsValid() || !cascadesBuf.IsValid() ||
+        !distanceFieldBuf.IsValid() || !depthTex.IsValid() || !normalTex.IsValid() ||
+        !outLocalShadow.IsValid() || outWidth == 0u || outHeight == 0u)
+        return false;
+
+    const RenderGraph::RGUploadRing::Alloc paramsUpload = frame.AllocUpload(sizeof(WdfLocalShadowParamsGPU));
+    if (!paramsUpload.Valid())
+        return false;
+    std::memcpy(paramsUpload.Ptr, &localParams, sizeof(WdfLocalShadowParamsGPU));
+
+    const RenderGraph::RGPass pass = frame.AddComputePass(
+        "WorldDFLocalShadow",
+        PassPhase::kDefault,
+        [this, cascadesBuf, distanceFieldBuf, depthTex, normalTex, outLocalShadow](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_LocalShadowPipe);
+            builder.Read(cascadesBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(distanceFieldBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(depthTex, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Read(normalTex, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Write(outLocalShadow, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, cascadesBuf, distanceFieldBuf, depthTex, normalTex, outLocalShadow, paramsUpload, outWidth, outHeight](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_LocalShadowPipe);
+            const BufferHandle casBuf = ctx.GetBuffer(cascadesBuf);
+            const BufferHandle dfBuf = ctx.GetBuffer(distanceFieldBuf);
+            const TextureHandle dTex = ctx.GetTexture(depthTex);
+            const TextureHandle nTex = ctx.GetTexture(normalTex);
+            const TextureHandle oTex = ctx.GetTexture(outLocalShadow);
+            if (!pipe.IsValid() || !casBuf.IsValid() || !dfBuf.IsValid() ||
+                !dTex.IsValid() || !nTex.IsValid() || !oTex.IsValid())
+                return;
+
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = m_TraceLayout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "WorldDFLocalShadow.DS0";
+            const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            m_Device->UpdateStorageBufferBinding(ds, 0u, casBuf, 0u, 0u);
+            m_Device->UpdateStorageBufferBinding(ds, 1u, dfBuf, 0u, 0u);
+            m_Device->UpdateCombinedImageSamplerBinding(ds, 2u, dTex, m_LinearSampler);
+            m_Device->UpdateCombinedImageSamplerBinding(ds, 3u, nTex, m_LinearSampler);
+            m_Device->UpdateStorageBufferBinding(ds, 4u, paramsUpload.Buffer, paramsUpload.Offset, sizeof(WdfLocalShadowParamsGPU));
+            m_Device->UpdateStorageImageBinding(ds, 5u, oTex);
+
+            ctx.Cmd->SetPipeline(pipe);
+            ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+            ctx.Cmd->Dispatch((outWidth + 7u) / 8u, (outHeight + 7u) / 8u, 1u);
+        });
+    return pass.IsValid();
+}
+
+RenderGraph::RGTexture WorldDistanceFieldFeature::EnsureEmptyReceiverMask(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    const uint32_t viewId)
+{
+    if (!device.IsTextureFormatSupported(
+            TextureFormat::R32_UINT,
+            static_cast<uint32_t>(TextureUsage::TransferDst | TextureUsage::ShaderResource)))
+        return {};
+    const std::string name = "WorldDF.EmptyReceiverMask.View" + std::to_string(viewId);
+    TextureDesc td{};
+    td.width = 1u;
+    td.height = 1u;
+    td.depth = td.mipLevels = td.arrayLayers = td.sampleCount = 1u;
+    td.format = static_cast<uint32_t>(TextureFormat::R32_UINT);
+    td.usage = static_cast<uint32_t>(TextureUsage::TransferDst | TextureUsage::ShaderResource);
+    td.debugName = name.c_str();
+    const RenderGraph::RGTexture tex = frame.ImportPersistentTexture(name.c_str(), td);
+    if (!tex.IsValid() || !frame.PhysicalTexture(tex).IsValid())
+        return {};
+
+    const auto upload = frame.AllocUpload(sizeof(uint32_t), 16u);
+    if (!upload.Valid())
+        return {};
+    const uint32_t zero = 0u;
+    std::memcpy(upload.Ptr, &zero, sizeof(zero));
+    frame.AddPass(
+        "WorldDF.EmptyReceiverMaskUpload", PassPhase::kEarlySetup,
+        [tex](RenderGraph::RGPassBuilder& p) { p.Write(tex, RenderGraph::RGTextureWrite::CopyDst); },
+        [upload, tex](RenderGraph::RGContext& ctx)
+        {
+            if (ctx.Cmd)
+                ctx.Cmd->CopyBufferToTextureSubresource(upload.Buffer, ctx.GetTexture(tex), 0u, 0u, 1u, 1u,
+                                                       upload.Offset, sizeof(uint32_t), 1u, 0u, 0u, 0u,
+                                                       ResourceState::CopyDest);
+        });
+    return tex;
+}
+
+RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareLocalLightShadows(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    const uint64_t worldId,
+    const uint32_t viewId,
+    const Mathematics::Vector3& focusPos,
+    const Mathematics::Matrix4x4& invViewProj,
+    const WdfSelectedLocalLights& selectedLights,
+    const float maxTraceDistance,
+    const RenderGraph::RGTexture depthTex,
+    const RenderGraph::RGTexture normalTex)
+{
+    if (selectedLights.Count == 0u || !depthTex.IsValid())
+        return {};
+    const auto source = frame.Graph().ResourceDesc(depthTex.Id);
+    if (source.Width == 0u || source.Height == 0u || source.SampleCount > 1u)
+        return {};
+
+    const WdfViewClipmapRG clipmap =
+        EnsureViewClipmap(frame, device, worldId, viewId, focusPos, maxTraceDistance);
+    if (!clipmap.IsValid())
+        return {};
+
+    RenderGraph::RGTexture effectiveNormal = normalTex;
+    if (!effectiveNormal.IsValid())
+        effectiveNormal = CreateFallbackNormalTex(frame, viewId);
+    if (!effectiveNormal.IsValid())
+        return {};
+
+    const std::string outName = "WorldDF.LocalShadow.View" + std::to_string(viewId);
+    TextureDesc outDesc{};
+    outDesc.width = source.Width;
+    outDesc.height = source.Height;
+    outDesc.depth = outDesc.mipLevels = outDesc.arrayLayers = outDesc.sampleCount = 1u;
+    outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    outDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+    outDesc.debugName = outName.c_str();
+    const RenderGraph::RGTexture outRG = frame.ImportPersistentTexture(outName.c_str(), outDesc);
+    if (!outRG.IsValid() || !frame.PhysicalTexture(outRG).IsValid())
+        return {};
+
+    WdfLocalShadowParamsGPU localParams{};
+    localParams.invViewProj = invViewProj;
+    localParams.params = Mathematics::Vector4(static_cast<float>(clipmap.Resolution),
+                                              static_cast<float>(clipmap.CascadeCount),
+                                              clipmap.MaxDistance,
+                                              static_cast<float>(selectedLights.Count));
+    for (uint32_t i = 0u; i < 4u; ++i)
+        localParams.lights[i] = selectedLights.Lights[i];
+
+    if (!m_Pass.DeclareLocalLightShadows(frame, clipmap.CascadesBuf, clipmap.DistanceFieldBuf,
+                                         depthTex, effectiveNormal, localParams,
+                                         source.Width, source.Height, outRG))
+        return {};
+
+    ++m_DispatchedFrameCount;
+    return outRG;
 }
 
 } // namespace GameEngine::Engine::Renderer

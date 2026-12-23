@@ -70,39 +70,75 @@ Rendering::MaterialKeyword ContributeScreenSpaceShadows(
 bool TakesDistanceFieldShadowMask(RenderServices& services, uint64_t worldId, const ResolvedShadowSettings& settings,
                                   bool transmissiveOnly, Rendering::MaterialKeyword keywords)
 {
-    if (!settings.DistanceFieldShadows || transmissiveOnly ||
-        !Rendering::HasKeyword(keywords, Rendering::MaterialKeyword::Shadows) ||
-        !TowardShadowCastingPrimaryDirectional(services.GetWorldLights(worldId)).has_value())
+    if (transmissiveOnly || !Rendering::HasKeyword(keywords, Rendering::MaterialKeyword::Shadows))
         return false;
     auto* wdf = services.GetFeature<WorldDistanceFieldFeature>();
-    return wdf && wdf->HasWorldData(worldId);
+    if (!wdf || !wdf->HasWorldData(worldId))
+        return false;
+    const bool dirWanted = settings.DistanceFieldShadows &&
+                           TowardShadowCastingPrimaryDirectional(services.GetWorldLights(worldId)).has_value();
+    const bool localWanted = settings.DistanceFieldLocalShadows && !services.GetWorldLights(worldId).empty();
+    return dirWanted || localWanted;
 }
 
 Rendering::MaterialKeyword ContributeDistanceFieldShadows(
     RenderServices& services, Rendering::RenderGraph::RGFrame& frame,
     const ScreenSpaceShadowView& view, Rendering::RenderGraph::RGTexture& mask,
+    Rendering::RenderGraph::RGTexture& localMask, uint32_t& packedLocalIndices,
     Rendering::MaterialKeyword keywords)
 {
     using Rendering::MaterialKeyword;
+    packedLocalIndices = 0xFFFFFFFFu;
     if (!TakesDistanceFieldShadowMask(services, view.WorldId, view.Settings, view.TransmissiveOnly, keywords))
         return keywords;
     if (!view.CanDeclare || !view.Depth.IsValid() || !view.Camera || !services.GetDevice())
         return keywords;
-    const auto towardLight = TowardShadowCastingPrimaryDirectional(services.GetWorldLights(view.WorldId));
     auto* wdf = services.GetFeature<WorldDistanceFieldFeature>();
-    if (!towardLight || !wdf)
+    if (!wdf)
         return keywords;
 
     const Mathematics::Vector3 focusPos{view.Camera->cameraPos.x, view.Camera->cameraPos.y, view.Camera->cameraPos.z};
-    const Mathematics::Vector3 sunDir =
-        Mathematics::Vector3{towardLight->v[0], towardLight->v[1], towardLight->v[2]}.NormalizeOr({0.0f, 1.0f, 0.0f});
     const Mathematics::Matrix4x4 invViewProj = Mathematics::Inverse(view.Camera->viewProj);
-    const Rendering::RenderGraph::RGTexture combinedMask = wdf->DeclareSunShadowMask(
-        frame, *services.GetDevice(), view.WorldId, view.ViewId, focusPos, invViewProj, sunDir,
-        view.Settings.DistanceFieldShadowSoftness, view.Settings.DistanceFieldShadowMaxDistance, view.Depth, mask);
-    if (!combinedMask.IsValid())
-        return keywords;
-    mask = combinedMask;
-    return keywords | MaterialKeyword::ScreenSpaceShadows;
+    const auto lights = services.GetWorldLights(view.WorldId);
+    bool armed = false;
+
+    if (view.Settings.DistanceFieldShadows)
+    {
+        if (const auto towardLight = TowardShadowCastingPrimaryDirectional(lights))
+        {
+            const Mathematics::Vector3 sunDir =
+                Mathematics::Vector3{towardLight->v[0], towardLight->v[1], towardLight->v[2]}.NormalizeOr({0.0f, 1.0f, 0.0f});
+            const Rendering::RenderGraph::RGTexture combinedMask = wdf->DeclareSunShadowMask(
+                frame, *services.GetDevice(), view.WorldId, view.ViewId, focusPos, invViewProj, sunDir,
+                view.Settings.DistanceFieldShadowSoftness, view.Settings.DistanceFieldShadowMaxDistance, view.Depth, mask);
+            if (combinedMask.IsValid())
+            {
+                mask = combinedMask;
+                armed = true;
+            }
+        }
+    }
+
+    if (view.Settings.DistanceFieldLocalShadows)
+    {
+        const WdfSelectedLocalLights selected = SelectWdfLocalLights(lights, focusPos);
+        if (selected.Count > 0u)
+        {
+            const Rendering::RenderGraph::RGTexture loc = wdf->DeclareLocalLightShadows(
+                frame, *services.GetDevice(), view.WorldId, view.ViewId, focusPos, invViewProj,
+                selected, view.Settings.DistanceFieldShadowMaxDistance, view.Depth);
+            if (loc.IsValid())
+            {
+                localMask = loc;
+                packedLocalIndices = selected.PackedIndices;
+                if (!mask.IsValid())
+                    mask = wdf->EnsureEmptyReceiverMask(frame, *services.GetDevice(), view.ViewId);
+                if (mask.IsValid())
+                    armed = true;
+            }
+        }
+    }
+
+    return armed ? (keywords | MaterialKeyword::ScreenSpaceShadows) : keywords;
 }
 } // namespace GameEngine::Engine::Renderer

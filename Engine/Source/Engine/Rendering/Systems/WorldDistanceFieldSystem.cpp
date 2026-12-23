@@ -1,10 +1,14 @@
 #include "ECSModules/Rendering/Systems/WorldDistanceFieldSystem.h"
 
+#include "Assets/AssetManager.h"
+#include "Assets/MeshGeometryUtils.h"
+#include "Assets/ModelAsset.h"
 #include "Components/Rendering/GaussianSplatRenderer.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
 #include "Components/Transform.h"
+#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
@@ -176,9 +180,13 @@ void AppendWorldPrimitives(
     const Mathematics::Vector3* cameraPos,
     size_t maxPrimitives,
     const auto& getLocalSplatPrims,
-    std::vector<WdfPrimitiveGPU>& outPrimitives)
+    const auto& tryBakeMeshSdf,
+    std::vector<WdfPrimitiveGPU>& outPrimitives,
+    std::vector<float>* outMeshAtlas)
 {
     outPrimitives.clear();
+    if (outMeshAtlas)
+        outMeshAtlas->clear();
     if (maxPrimitives == 0u)
         return;
 
@@ -247,7 +255,11 @@ void AppendWorldPrimitives(
                 return;
 
             const Mathematics::Vector3 worldCenter = TransformPoint(xform, bounds.Box.center);
-            pushCandidate(entity.Bits(), MakeWdfBox(worldCenter, worldHalf, xform.Rotation, 0.0f));
+            WdfPrimitiveGPU prim{};
+            if (outMeshAtlas && tryBakeMeshSdf(mr, xform, worldCenter, prim))
+                pushCandidate(entity.Bits(), prim);
+            else
+                pushCandidate(entity.Bits(), MakeWdfBox(worldCenter, worldHalf, xform.Rotation, 0.0f));
         });
 
     std::sort(candidates.begin(), candidates.end(),
@@ -269,7 +281,8 @@ void AppendWorldPrimitives(
 std::vector<WdfPrimitiveGPU> WorldDistanceFieldSystem::ExtractWorldPrimitives(
     ECS::World& world,
     const Mathematics::Vector3* cameraPos,
-    const size_t maxPrimitives)
+    const size_t maxPrimitives,
+    std::vector<float>* outMeshAtlas)
 {
     std::vector<WdfPrimitiveGPU> scratch;
     std::vector<WdfPrimitiveGPU> result;
@@ -283,7 +296,11 @@ std::vector<WdfPrimitiveGPU> WorldDistanceFieldSystem::ExtractWorldPrimitives(
             scratch = BuildLocalSplatPrimitives(*cloud, regions);
             return scratch;
         },
-        result);
+        [](const Components::MeshRenderer&, const ExtractedTransform&, const Mathematics::Vector3&, WdfPrimitiveGPU&)
+        {
+            return false;
+        },
+        result, outMeshAtlas);
     return result;
 }
 
@@ -306,6 +323,10 @@ void WorldDistanceFieldSystem::Update(ECS::World& world, float32)
     }
 
     std::vector<WdfPrimitiveGPU> primitives;
+    std::vector<float> meshAtlas;
+    FlatMap<uint64_t, uint32> brickOffsets;
+    auto* assetManager = EngineCore::GetInstance().TryGetAssetManager();
+
     AppendWorldPrimitives(
         world, nullptr, kMaxWorldPrimitives,
         [this, worldId](uint64_t entityBits,
@@ -325,7 +346,72 @@ void WorldDistanceFieldSystem::Update(ECS::World& world, float32)
             }
             return entry.LocalPrimitives;
         },
-        primitives);
+        [this, assetManager, &meshAtlas, &brickOffsets](
+            const Components::MeshRenderer& mr,
+            const ExtractedTransform& xform,
+            const Mathematics::Vector3& /*worldCenter*/,
+            WdfPrimitiveGPU& outPrim) -> bool
+        {
+            if (!assetManager || mr.modelAssetGuid.IsNull())
+                return false;
+            const GUID modelGuid = mr.modelAssetGuid.Guid;
+            const uint64_t key = Hashing::Fnv1a64(&modelGuid, sizeof(GUID)) ^
+                                 (static_cast<uint64_t>(mr.meshId) * 0x9e3779b97f4a7c15ull);
+            CachedMeshSdfBrick* brick = m_MeshSdfCache.Find(key);
+            if (!brick)
+            {
+                const auto asset = assetManager->GetAsset(modelGuid);
+                const auto* model = dynamic_cast<const ModelAsset*>(asset.get());
+                if (!model || mr.meshId >= model->GetMeshCount())
+                    return false;
+                const Mesh& mesh = model->GetMesh(mr.meshId);
+                if (mesh.Indices.size() < 3u || mesh.Indices.size() > 36000u)
+                    return false;
+                if (m_MeshSdfCache.Size() >= kMaxMeshSdfBricks)
+                    return false;
+                const MeshDistanceFieldGrid grid =
+                    MeshGeometryUtils::BakeMeshDistanceField(mesh, kMeshSdfResolution, 0.12f);
+                if (grid.Distances.empty() || grid.DimX < 2u)
+                    return false;
+                CachedMeshSdfBrick created{};
+                created.MinBounds = grid.MinBounds;
+                created.MaxBounds = grid.MaxBounds;
+                created.Resolution = grid.DimX;
+                created.Distances = grid.Distances;
+                brick = &m_MeshSdfCache.InsertOrAssign(key, std::move(created));
+            }
+            if (!brick || brick->Distances.empty())
+                return false;
+
+            uint32* existingOff = brickOffsets.Find(key);
+            uint32 atlasOffset = 0u;
+            if (existingOff)
+            {
+                atlasOffset = *existingOff;
+            }
+            else
+            {
+                if (brickOffsets.Size() >= kMaxMeshSdfBricks)
+                    return false;
+                atlasOffset = static_cast<uint32>(meshAtlas.size());
+                meshAtlas.insert(meshAtlas.end(), brick->Distances.begin(), brick->Distances.end());
+                brickOffsets.InsertOrAssign(key, atlasOffset);
+            }
+
+            const Mathematics::Vector3 localCenter = (brick->MinBounds + brick->MaxBounds) * 0.5f;
+            const Mathematics::Vector3 localHalf = (brick->MaxBounds - brick->MinBounds) * 0.5f;
+            const Mathematics::Vector3 worldHalf{
+                std::abs(localHalf.x * xform.Scale.x),
+                std::abs(localHalf.y * xform.Scale.y),
+                std::abs(localHalf.z * xform.Scale.z)};
+            if (worldHalf.y < 0.08f && std::max(worldHalf.x, worldHalf.z) > 10.0f)
+                return false;
+            const float minScale = std::max(std::min({std::abs(xform.Scale.x), std::abs(xform.Scale.y), std::abs(xform.Scale.z)}), 1e-4f);
+            outPrim = MakeWdfMeshSdf(TransformPoint(xform, localCenter), worldHalf, xform.Rotation,
+                                     atlasOffset, brick->Resolution, minScale, 0.0f);
+            return true;
+        },
+        primitives, &meshAtlas);
 
     WorldDistanceFieldConfig cfg{};
     cfg.resolution = 48u;
@@ -335,7 +421,7 @@ void WorldDistanceFieldSystem::Update(ECS::World& world, float32)
     cfg.traceSunShadow = false; // traced via DeclareSunShadowMask
 
     auto& wdf = m_Services->EnsureFeature<WorldDistanceFieldFeature>();
-    wdf.SetWorldPrimitives(worldId, std::move(primitives), cfg);
+    wdf.SetWorldPrimitives(worldId, std::move(primitives), cfg, std::move(meshAtlas));
     m_ManagedWorlds.Insert(worldId);
 }
 

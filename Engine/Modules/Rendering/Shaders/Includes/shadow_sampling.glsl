@@ -931,6 +931,8 @@ int GE_ShadowDebugMode()
 #ifdef GE_SCREEN_SPACE_SHADOWS_ENABLED
 layout(set = 0, binding = 48) uniform utexture2D ge_screenSpaceShadowMaskTex;
 #define ge_screenSpaceShadowMask usampler2D(ge_screenSpaceShadowMaskTex, ge_pointClampSampler)
+layout(set = 0, binding = 82) uniform texture2D ge_wdfLocalShadowMaskTex;
+#define ge_wdfLocalShadowMask sampler2D(ge_wdfLocalShadowMaskTex, ge_pointClampSampler)
 #ifdef GE_LIT_ALONG_RAY
 // The depth this fragment tests at: the prepass's depth for the mask, within 2^-20; not the polygon's.
 float ge_contactReceiverDepth = 0.0;

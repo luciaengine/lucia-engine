@@ -746,6 +746,19 @@ vec3 GE_AccumulateClusteredLighting(
                 localShadow = GE_SamplePointShadow(lp, lightIdx, posRel, so.normalWS);
             else if (!virtualResolved && lightType == 2u)
                 localShadow = GE_SampleSpotShadow(lp, lightIdx, posRel, so.normalWS);
+#if defined(GE_SCREEN_SPACE_SHADOWS_ENABLED) && !defined(GE_TRANSMISSION_ENABLED)
+            if ((lightType == 1u || lightType == 2u) && ge_shadowFilterParams.w > 0.5 && lightIdx < 255u)
+            {
+                uint packed = ge_cloudShadowSource.w;
+                vec4 wdfVis = texelFetch(ge_wdfLocalShadowMask, ivec2(screenPos), 0);
+                for (int wSlot = 0; wSlot < 4; ++wSlot)
+                {
+                    uint slotLight = (packed >> uint(wSlot * 8)) & 255u;
+                    if (slotLight == lightIdx)
+                        localShadow = min(localShadow, wdfVis[wSlot]);
+                }
+            }
+#endif
         }
 #endif
 

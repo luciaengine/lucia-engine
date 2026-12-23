@@ -1303,6 +1303,15 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
         UpsertPassTexture(resources, HashStringId("ge_screenSpaceShadowMaskTex"),
                    frame.PhysicalTexture(vfr->ScreenSpaceShadowMask),
                    m_Textures->GetSampler(Rendering::SamplerPreset::PointClamp));
+        TextureHandle localWdf = m_Textures->GetDefaultWhiteTexture();
+        if (vfr->WdfLocalShadowMask.IsValid())
+        {
+            const TextureHandle phys = frame.PhysicalTexture(vfr->WdfLocalShadowMask);
+            if (phys.IsValid())
+                localWdf = phys;
+        }
+        UpsertPassTexture(resources, HashStringId("ge_wdfLocalShadowMaskTex"),
+                   localWdf, m_Textures->GetSampler(Rendering::SamplerPreset::PointClamp));
     }
 
     if (vfr && HasKeyword(passKeywords, MaterialKeyword::VirtualShadowMaps))
@@ -2852,7 +2861,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     passKeywords = ContributeScreenSpaceShadows(
         *this, frame, contactView, m_ScreenSpaceShadows, vfr.ScreenSpaceShadowMask, passKeywords);
     passKeywords = ContributeDistanceFieldShadows(
-        *this, frame, contactView, vfr.ScreenSpaceShadowMask, passKeywords);
+        *this, frame, contactView, vfr.ScreenSpaceShadowMask, vfr.WdfLocalShadowMask,
+        vfr.WdfLocalShadowPackedIndices, passKeywords);
     passKeywords = ContributeVirtualShadows(vfr.VirtualShadows, passKeywords);
     passKeywords = ContributeVirtualMaterials(vfr.VirtualMaterials, passKeywords);
     const ViewLetterbox letterbox = m_ViewRegistry.GetViewLetterbox(viewId);
@@ -3069,6 +3079,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 p.Read(vfr.RTShadowMask, RenderGraph::RGTextureRead::Sampled);
             if (vfr.ScreenSpaceShadowMask.IsValid())
                 p.Read(vfr.ScreenSpaceShadowMask, RenderGraph::RGTextureRead::Sampled);
+            if (vfr.WdfLocalShadowMask.IsValid())
+                p.Read(vfr.WdfLocalShadowMask, RenderGraph::RGTextureRead::Sampled);
             if (HasKeyword(passKeywords, MaterialKeyword::VirtualShadowMaps))
                 ReadVirtualShadowInputs(p, vfr.VirtualShadows, passKeywords);
             if (HasKeyword(passKeywords, MaterialKeyword::VirtualMaterialTextures))
@@ -3556,6 +3568,8 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
                 p.Read(vfr.RTShadowMask, RenderGraph::RGTextureRead::Sampled);
             if (vfr.ScreenSpaceShadowMask.IsValid())
                 p.Read(vfr.ScreenSpaceShadowMask, RenderGraph::RGTextureRead::Sampled);
+            if (vfr.WdfLocalShadowMask.IsValid())
+                p.Read(vfr.WdfLocalShadowMask, RenderGraph::RGTextureRead::Sampled);
             if (HasKeyword(passKeywords, MaterialKeyword::VirtualShadowMaps))
                 ReadVirtualShadowInputs(p, vfr.VirtualShadows, passKeywords);
             if (HasKeyword(passKeywords, MaterialKeyword::VirtualMaterialTextures))

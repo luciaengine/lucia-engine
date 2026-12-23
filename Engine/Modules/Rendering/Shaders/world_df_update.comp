@@ -12,6 +12,7 @@ const uint kPrimSphere = 0u;
 const uint kPrimBox = 1u;
 const uint kPrimCapsule = 2u;
 const uint kPrimPlane = 3u;
+const uint kPrimMeshSdf = 4u;
 
 struct WdfCascade {
     vec4 minAndVoxelSize;
@@ -36,6 +37,10 @@ layout(set = 0, binding = 1, std430) restrict readonly buffer WdfPrimitivesSSBO 
 layout(set = 0, binding = 2, std430) restrict GE_STORAGE_WRITEONLY buffer WorldDFBufferSSBO {
     float distances[];
 } worldDF;
+
+layout(set = 0, binding = 3, std430) restrict readonly buffer WdfMeshAtlasSSBO {
+    float bricks[];
+} wdfMeshAtlas;
 
 layout(push_constant) uniform PushConstants {
     uint resolution;
@@ -74,6 +79,33 @@ float evalPrimitive(WdfPrimitive prim, vec3 worldPos) {
         float halfH = max(prim.extentAndParam.y, 0.0);
         float py = local.y - clamp(local.y, -halfH, halfH);
         return length(vec3(local.x, py, local.z)) - prim.extentAndParam.x;
+    } else if (ptype == kPrimMeshSdf) {
+        vec3 halfExt = max(prim.extentAndParam.xyz, vec3(1e-4));
+        float minScale = max(prim.extentAndParam.w, 1e-4);
+        uint baseOffset = floatBitsToUint(prim.blendAndFlags.y);
+        uint bRes = max(uint(prim.blendAndFlags.z), 2u);
+        vec3 q = abs(local) - halfExt;
+        float boxOutside = length(max(q, vec3(0.0)));
+        vec3 uvw = clamp((local / halfExt) * 0.5 + 0.5, vec3(0.0), vec3(1.0));
+        vec3 g = uvw * float(bRes - 1u);
+        ivec3 i0 = clamp(ivec3(floor(g)), ivec3(0), ivec3(int(bRes) - 1));
+        ivec3 i1 = min(i0 + ivec3(1), ivec3(int(bRes) - 1));
+        vec3 f = clamp(g - vec3(i0), vec3(0.0), vec3(1.0));
+        uint slice = bRes * bRes;
+        float d000 = wdfMeshAtlas.bricks[baseOffset + uint(i0.z) * slice + uint(i0.y) * bRes + uint(i0.x)];
+        float d100 = wdfMeshAtlas.bricks[baseOffset + uint(i0.z) * slice + uint(i0.y) * bRes + uint(i1.x)];
+        float d010 = wdfMeshAtlas.bricks[baseOffset + uint(i0.z) * slice + uint(i1.y) * bRes + uint(i0.x)];
+        float d110 = wdfMeshAtlas.bricks[baseOffset + uint(i0.z) * slice + uint(i1.y) * bRes + uint(i1.x)];
+        float d001 = wdfMeshAtlas.bricks[baseOffset + uint(i1.z) * slice + uint(i0.y) * bRes + uint(i0.x)];
+        float d101 = wdfMeshAtlas.bricks[baseOffset + uint(i1.z) * slice + uint(i0.y) * bRes + uint(i1.x)];
+        float d011 = wdfMeshAtlas.bricks[baseOffset + uint(i1.z) * slice + uint(i1.y) * bRes + uint(i0.x)];
+        float d111 = wdfMeshAtlas.bricks[baseOffset + uint(i1.z) * slice + uint(i1.y) * bRes + uint(i1.x)];
+        float dx00 = mix(d000, d100, f.x);
+        float dx10 = mix(d010, d110, f.x);
+        float dx01 = mix(d001, d101, f.x);
+        float dx11 = mix(d011, d111, f.x);
+        float localSdf = mix(mix(dx00, dx10, f.y), mix(dx01, dx11, f.y), f.z);
+        return (boxOutside > 0.0) ? (boxOutside + max(localSdf * minScale, 0.0)) : (localSdf * minScale);
     }
     return maxDistance;
 }

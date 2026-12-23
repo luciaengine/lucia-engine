@@ -1813,13 +1813,35 @@ void ShadowMapRenderFeature::BuildShadowDataGPU(const CascadeFrameData& cascadeF
         ? rs.GetWorldShadowSettings(view->worldId).DistanceFadeFraction
         : Components::ShadowSettingsEffect{}.DistanceFadeFraction;
     const auto* wdf = rs.GetFeature<WorldDistanceFieldFeature>();
-    const bool farDfMask = view && wdf && wdf->HasWorldData(view->worldId) &&
-                           rs.GetWorldShadowSettings(view->worldId).DistanceFieldShadows;
+    const bool hasWdf = view && wdf && wdf->HasWorldData(view->worldId);
+    const auto& ws = view ? rs.GetWorldShadowSettings(view->worldId) : ResolvedShadowSettings{};
+    const bool farDfMask = hasWdf && ws.DistanceFieldShadows;
     out.shadowFilterParams[2] = farDfMask ? 1.0f : 0.0f;
-    out.shadowFilterParams[3] = 0.0f;
+    if (hasWdf && ws.DistanceFieldLocalShadows)
+    {
+        const CameraData* cam = rs.Views().FindCameraData(view->cameraId);
+        const Mathematics::Vector3 focus = cam ? Mathematics::Vector3{cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}
+                                               : Mathematics::Vector3{0.0f, 0.0f, 0.0f};
+        const WdfSelectedLocalLights selected = SelectWdfLocalLights(rs.GetWorldLights(view->worldId), focus);
+        out.shadowFilterParams[3] = selected.Count > 0u ? 1.0f : 0.0f;
+        out.cloudShadowSource[3] = selected.PackedIndices;
+    }
+    else
+    {
+        out.shadowFilterParams[3] = 0.0f;
+    }
 
     WriteTerrainShadowMap(viewId, rs, rgFrame.FrameIndex(), out);
     WriteCloudShadowMap(viewId, rgFrame.FrameIndex(), out);
+    // Preserve cloudShadowSource[3] when WDF local shadows are active (WriteCloudShadowMap zeroes it).
+    if (hasWdf && ws.DistanceFieldLocalShadows)
+    {
+        const CameraData* cam = rs.Views().FindCameraData(view->cameraId);
+        const Mathematics::Vector3 focus = cam ? Mathematics::Vector3{cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}
+                                               : Mathematics::Vector3{0.0f, 0.0f, 0.0f};
+        const WdfSelectedLocalLights selected = SelectWdfLocalLights(rs.GetWorldLights(view->worldId), focus);
+        out.cloudShadowSource[3] = selected.PackedIndices;
+    }
 }
 
 ShadowMapRenderFeature::PublishedTerrainShadow& ShadowMapRenderFeature::TerrainShadowEntry(ViewId viewId)

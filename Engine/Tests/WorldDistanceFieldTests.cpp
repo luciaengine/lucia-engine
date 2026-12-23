@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "Assets/MeshGeometryUtils.h"
 #include "Components/Rendering/GaussianSplatRenderer.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -822,6 +823,158 @@ TEST(WorldDistanceFieldTest, GpuDfaoCompositeCombinesWithBaseAoAndReusesSharedCl
     EXPECT_NEAR(results[3u * kWidth + 0u].w, 1.0f, 1e-2f);
     EXPECT_GT(results[3u * kWidth + 1u].w, 0.85f);
     EXPECT_LT(results[3u * kWidth + 4u].w, results[3u * kWidth + 1u].w - 0.10f);
+
+    feature.Shutdown();
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, GpuUpdateStampsBakedMeshSdfHollowArch)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    WorldDistanceFieldPass pass;
+    ASSERT_TRUE(pass.Initialize(*device));
+
+    auto appendBox = [](Mesh& m, const Mathematics::Vector3& mn, const Mathematics::Vector3& mx)
+    {
+        const uint32 base = static_cast<uint32>(m.Vertices.size());
+        const Mathematics::Vector3 corners[8] = {
+            {mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
+            {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}};
+        for (const auto& c : corners)
+        {
+            Vertex v{};
+            v.Position[0] = c.x;
+            v.Position[1] = c.y;
+            v.Position[2] = c.z;
+            m.Vertices.push_back(v);
+        }
+        const uint32 faces[36] = {
+            0,2,1, 0,3,2,  4,5,6, 4,6,7,  0,1,5, 0,5,4,
+            2,3,7, 2,7,6,  0,4,7, 0,7,3,  1,2,6, 1,6,5};
+        for (uint32 idx : faces)
+            m.Indices.push_back(base + idx);
+    };
+
+    // Hollow arch: left pillar, right pillar, and top lintel leaving doorway [-0.8..0.8, 0..2.0] open.
+    Mesh arch{};
+    appendBox(arch, {-2.0f, 0.0f, -0.6f}, {-0.8f, 3.0f, 0.6f});
+    appendBox(arch, { 0.8f, 0.0f, -0.6f}, { 2.0f, 3.0f, 0.6f});
+    appendBox(arch, {-2.0f, 2.0f, -0.6f}, { 2.0f, 3.0f, 0.6f});
+
+    const MeshDistanceFieldGrid grid = MeshGeometryUtils::BakeMeshDistanceField(arch, 16u, 0.12f);
+    ASSERT_FALSE(grid.Distances.empty());
+    const Mathematics::Vector3 center = (grid.MinBounds + grid.MaxBounds) * 0.5f;
+    const Mathematics::Vector3 halfExt = (grid.MaxBounds - grid.MinBounds) * 0.5f;
+    const std::vector<WdfPrimitiveGPU> prims{
+        MakeWdfMeshSdf(center, halfExt, Mathematics::Quaternion::Identity(), 0u, grid.DimX, 1.0f, 0.0f)};
+
+    constexpr uint32 kRes = 32u;
+    const auto cascades = ComputeWdfCascades({0.0f, 1.5f, 0.0f}, 0.16f, kRes, 1u);
+    const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
+    const size_t dfBytes = static_cast<size_t>(kRes) * kRes * kRes * sizeof(float);
+    BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst), BufferMemoryUsage::DeviceLocal};
+    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc), BufferMemoryUsage::DeviceLocal};
+    const BufferHandle casBuf = device->CreateBuffer(casDesc);
+    const BufferHandle dfBuf = device->CreateBuffer(dfDesc);
+    ASSERT_TRUE(casBuf.IsValid() && dfBuf.IsValid());
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 256u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+    const RG::RGBuffer casRG = frame.ImportExternalBuffer("Arch.Cas", casBuf, casBytes);
+    const RG::RGBuffer dfRG = frame.ImportExternalBuffer("Arch.DF", dfBuf, dfBytes);
+    ASSERT_TRUE(pass.DeclareUpdate(frame, cascades, prims, kRes, 10.0f, casRG, dfRG, grid.Distances));
+    frame.Execute();
+    device->WaitForIdle();
+
+    BufferDesc rbDesc{dfBytes, static_cast<uint32>(BufferUsage::TransferDst), BufferMemoryUsage::Readback};
+    const BufferHandle rb = device->CreateBuffer(rbDesc);
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    cmd->Begin();
+    cmd->CopyBuffer(dfBuf, rb, dfBytes, 0u, 0u);
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+    std::vector<float> sdf(static_cast<size_t>(kRes) * kRes * kRes);
+    void* p = device->MapBuffer(rb);
+    std::memcpy(sdf.data(), p, dfBytes);
+    device->UnmapBuffer(rb);
+
+    auto sampleNearest = [&](const Mathematics::Vector3& wp)
+    {
+        const auto& c = cascades[0];
+        const int gx = std::clamp(static_cast<int>((wp.x - c.minAndVoxelSize.x) / c.minAndVoxelSize.w), 0, static_cast<int>(kRes - 1u));
+        const int gy = std::clamp(static_cast<int>((wp.y - c.minAndVoxelSize.y) / c.minAndVoxelSize.w), 0, static_cast<int>(kRes - 1u));
+        const int gz = std::clamp(static_cast<int>((wp.z - c.minAndVoxelSize.z) / c.minAndVoxelSize.w), 0, static_cast<int>(kRes - 1u));
+        return sdf[static_cast<size_t>(gz) * kRes * kRes + static_cast<size_t>(gy) * kRes + static_cast<size_t>(gx)];
+    };
+
+    EXPECT_LT(sampleNearest({-1.4f, 1.0f, 0.0f}), 0.0f); // inside left pillar
+    EXPECT_LT(sampleNearest({ 0.0f, 2.5f, 0.0f}), 0.0f); // inside top lintel
+    EXPECT_GT(sampleNearest({ 0.0f, 0.9f, 0.0f}), 0.1f); // open hollow doorway
+
+    device->DestroyBuffer(rb);
+    pass.Shutdown();
+    device->DestroyBuffer(dfBuf);
+    device->DestroyBuffer(casBuf);
+    device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, GpuLocalLightShadowCastsSoftPenumbraFromPointLight)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    constexpr uint64_t kWorldId = 41u;
+
+    std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    depthPixels[3u * kWidth + 0u] = 0.0f;
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    ASSERT_TRUE(depthTex.IsValid());
+
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 32u;
+    cfg.cascadeCount = 2u;
+    cfg.baseVoxelSize = 0.25f;
+    cfg.maxDistance = 12.0f;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfSphere({-0.5f, 2.0f, 0.5f}, 1.0f)}, cfg);
+
+    WdfSelectedLocalLights sel{};
+    sel.Count = 1u;
+    sel.Lights[0].posAndRange = Mathematics::Vector4(-0.5f, 5.0f, 0.5f, 12.0f);
+    sel.Lights[0].dirAndSourceRadius = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.35f);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+    const RG::RGTexture depthRG =
+        frame.ImportExternalTexture("LocShad.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    const RG::RGTexture outRG = feature.DeclareLocalLightShadows(
+        frame, *device, kWorldId, 0u, {0.0f, 2.0f, 0.0f}, MakePlanarOrthoInverseViewProj(4.0f),
+        sel, 12.0f, depthRG);
+    ASSERT_TRUE(outRG.IsValid());
+    frame.RequireTransferUsage(outRG, TextureUsage::TransferSrc);
+    frame.MarkOutput(outRG);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto results = ReadbackRgba16fTexture(*device, frame, outRG, kWidth, kHeight);
+    EXPECT_NEAR(results[3u * kWidth + 0u].x, 1.0f, 1e-2f); // sky
+    EXPECT_LT(results[3u * kWidth + 3u].x, 0.10f);         // umbra under sphere
+    EXPECT_GT(results[3u * kWidth + 7u].x, 0.90f);         // lit open ground
 
     feature.Shutdown();
     device->DestroyTexture(depthTex);

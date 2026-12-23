@@ -2453,6 +2453,8 @@ class RenderServices
         // RTShadowMask-keyword passes; phase B (recover) reuses it.
         Rendering::RenderGraph::RGTexture RTShadowMask{};
         Rendering::RenderGraph::RGTexture ScreenSpaceShadowMask{};
+        Rendering::RenderGraph::RGTexture WdfLocalShadowMask{};
+        uint32_t WdfLocalShadowPackedIndices = 0xFFFFFFFFu;
         VirtualShadowViewInputs VirtualShadows{};
         VirtualMaterialViewInputs VirtualMaterials{};
         // The extra color targets of the view's phase-A world pass, as it attached them;
