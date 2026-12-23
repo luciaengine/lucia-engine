@@ -355,6 +355,15 @@ class SceneViewController
     float GetGridSnapSize() const { return m_GridSnapSize; }
     void SetGridSnapSize(float size) { m_GridSnapSize = (size > 0.001f) ? size : 0.001f; }
 
+    // Multi-node 3D collision-based surface snapping.
+    void ToggleSurfaceSnap() { m_SurfaceSnapEnabled = !m_SurfaceSnapEnabled; }
+    void SetSurfaceSnapEnabled(bool enabled) { m_SurfaceSnapEnabled = enabled; }
+    bool IsSurfaceSnapEnabled() const { return m_SurfaceSnapEnabled; }
+    void ToggleSurfaceSnapAlignNormal() { m_SurfaceSnapAlignNormal = !m_SurfaceSnapAlignNormal; }
+    void SetSurfaceSnapAlignNormal(bool enabled) { m_SurfaceSnapAlignNormal = enabled; }
+    bool IsSurfaceSnapAlignNormal() const { return m_SurfaceSnapAlignNormal; }
+    bool SnapSelectedEntitiesToSurface(bool alignNormal = false);
+
     // Grid opacity.
     float GetGridOpacity() const { return m_GridOpacity; }
     void SetGridOpacity(float opacity) { m_GridOpacity = Math::Clamp01(opacity); }
@@ -429,6 +438,7 @@ class SceneViewController
 
     // Camera Bookmarks Extension
     std::uint64_t RequestBookmarkPreview(const SceneViewCameraPose& pose);
+    std::uint64_t RequestCameraEntityPreview(ECS::EntityHandle cameraEntity);
     void CancelBookmarkPreview();
     // The frozen preview the popup binds (device texture, written by the
     // snapshot copy on the serial-close frame). Invalid until the first
@@ -728,6 +738,7 @@ class SceneViewController
     int m_PreviewNoDrawRetryFrames = 0;
     bool m_PreviewTargetsBound = false;
     SceneViewCameraPose m_PreviewPose;
+    std::optional<Rendering::RenderLayerMask> m_PreviewCameraRenderLayers;
 
     // Authoritative camera data for the current frame's Scene View rendering.
     // Recorded during Record() and reused by gizmo passes to avoid drift.
@@ -763,6 +774,8 @@ class SceneViewController
     Grid2DCells m_Grid2DCells;
     bool m_PostProcessingEnabled = true;
     bool m_GridSnapEnabled = false;
+    bool m_SurfaceSnapEnabled = false;
+    bool m_SurfaceSnapAlignNormal = false;
     bool m_FrameGraphBuildEnabled = true;
     uint32_t m_RenderSampleCountOverride = 0;
     float m_GridSnapSize = 0.5f;

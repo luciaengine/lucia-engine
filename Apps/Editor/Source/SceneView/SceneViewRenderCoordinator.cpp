@@ -211,6 +211,8 @@ void SceneViewRenderCoordinator::SyncViewportStateAcrossControllers(EditorWindow
     const bool showGrid = source->IsGridVisible();
     const bool gridSnapEnabled = source->IsGridSnapEnabled();
     const float gridSnapSize = source->GetGridSnapSize();
+    const bool surfaceSnapEnabled = source->IsSurfaceSnapEnabled();
+    const bool surfaceSnapAlignNormal = source->IsSurfaceSnapAlignNormal();
     const float gridOpacity = source->GetGridOpacity();
     const bool postProcessingEnabled = source->IsPostProcessingEnabled();
 
@@ -226,6 +228,8 @@ void SceneViewRenderCoordinator::SyncViewportStateAcrossControllers(EditorWindow
         controller->SetGridVisible(showGrid);
         controller->SetGridSnapEnabled(gridSnapEnabled);
         controller->SetGridSnapSize(gridSnapSize);
+        controller->SetSurfaceSnapEnabled(surfaceSnapEnabled);
+        controller->SetSurfaceSnapAlignNormal(surfaceSnapAlignNormal);
         controller->SetGridOpacity(gridOpacity);
         controller->SetPostProcessingEnabled(postProcessingEnabled);
 

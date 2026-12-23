@@ -3472,6 +3472,9 @@ bool EditorApplication::Initialize()
         m_EditorContext->IsSceneView2D = [primaryScene]() {
             return primaryScene && primaryScene->Is2DMode();
         };
+        m_EditorContext->RequestCameraEntityPreview = [primaryScene](ECS::EntityHandle entity) {
+            return primaryScene && primaryScene->RequestCameraEntityPreview(entity) != 0;
+        };
     }
 
     // Create minimal GameViewController for this window (ECS camera -> engine("game_main")).
@@ -9710,7 +9713,8 @@ void EditorApplication::ShowTabContextMenu(const std::string& panelId, float x, 
     enum : uint32_t
     {
         kCloseTab = 1,
-        kPinOnTop = 2
+        kPinOnTop = 2,
+        kToggleFullscreen = 3
     };
 
     constexpr const char* kPrefKeyTabRightClickContextMenu = "ui.tabRightClickContextMenu";
@@ -9750,9 +9754,12 @@ void EditorApplication::ShowTabContextMenu(const std::string& panelId, float x, 
     if (floatingWindowContext)
     {
         const bool pinned = floatingWindowContext->window && floatingWindowContext->window->IsAlwaysOnTop();
+        const bool fullscreen = floatingWindowContext->window && floatingWindowContext->window->IsFullscreen();
         menu->AddSeparator(0);
         menu->AddItem(0, "Pin on Top", kPinOnTop, pinned ? MenuItemFlag_Checked : MenuItemFlag_None);
         menu->SetItemIcon(kPinOnTop, "editor:Icons/pin.svg");
+        menu->AddItem(0, "Toggle Fullscreen", kToggleFullscreen, fullscreen ? MenuItemFlag_Checked : MenuItemFlag_None);
+        menu->SetItemIcon(kToggleFullscreen, "editor:Icons/fullscreen.svg");
     }
 
     menu->SetCommandHandler([this, windowContext, panelId, floatingWindowContext](uint32_t cmd) {
@@ -9764,6 +9771,10 @@ void EditorApplication::ShowTabContextMenu(const std::string& panelId, float x, 
         {
             bool current = floatingWindowContext->window->IsAlwaysOnTop();
             floatingWindowContext->window->SetAlwaysOnTop(!current);
+        }
+        else if (cmd == kToggleFullscreen && floatingWindowContext && floatingWindowContext->window)
+        {
+            DeferToggleWindowFullscreen(floatingWindowContext->window.get());
         }
     });
 

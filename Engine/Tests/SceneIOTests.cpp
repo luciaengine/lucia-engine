@@ -6665,6 +6665,8 @@ TEST(SceneIO, PostProcessSchemaCollapse_AmbientOcclusionEffectReflectionParity)
     ao.Intensity = 1.5f;
     ao.Radius = 2.25f;
     ao.Thickness = 0.75f;
+    ao.MultiBounce = false;
+    ao.MultiBounceStrength = 0.45f;
     ExpectReflectionSchemaParity(
         "AmbientOcclusionEffect", ao,
         [](const Components::AmbientOcclusionEffect& a, const Components::AmbientOcclusionEffect& b)
@@ -6673,6 +6675,8 @@ TEST(SceneIO, PostProcessSchemaCollapse_AmbientOcclusionEffectReflectionParity)
             EXPECT_FLOAT_EQ(a.Intensity, b.Intensity);
             EXPECT_FLOAT_EQ(a.Radius, b.Radius);
             EXPECT_FLOAT_EQ(a.Thickness, b.Thickness);
+            EXPECT_EQ(a.MultiBounce, b.MultiBounce);
+            EXPECT_FLOAT_EQ(a.MultiBounceStrength, b.MultiBounceStrength);
         });
 }
 

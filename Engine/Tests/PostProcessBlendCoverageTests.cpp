@@ -294,6 +294,15 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "subsurfaceScatteringActive", "subsurfaceScatterScale", "subsurfaceMeanFreePathR",
     "subsurfaceMeanFreePathG", "subsurfaceMeanFreePathB", "subsurfaceDepthFalloff",
     "subsurfaceMaxDepthDeltaMeters", "subsurfaceMaxScreenRadiusPixels", "subsurfaceHalfKernelTaps",
+    "surfaceBlendActive", "surfaceBlendVolumeActive", "surfaceBlendStrength", "surfaceBlendAllMeshes",
+    "surfaceBlendAutoOnTerrain", "surfaceBlendAutoTerrain", "surfaceBlendAutoTreesFoliage",
+    "surfaceBlendAutoRocksProps", "surfaceBlendExcludeDynamic", "surfaceBlendDefaultPreset",
+    "surfaceBlendAutoTerrainPreset", "surfaceBlendAutoLargeAssetPreset", "surfaceBlendAutoSmallPropPreset",
+    "surfaceBlendAutoLargeThreshold", "surfaceBlendSmallRadius", "surfaceBlendMediumRadius",
+    "surfaceBlendLargeRadius", "surfaceBlendExtraLargeRadius", "surfaceBlendSmallSoftness",
+    "surfaceBlendMediumSoftness", "surfaceBlendLargeSoftness", "surfaceBlendExtraLargeSoftness",
+    "surfaceBlendNoiseAmplitude", "surfaceBlendNoiseScale", "surfaceBlendWorldSpaceNoise",
+    "surfaceBlendDithered", "surfaceBlendQuality", "surfaceBlendDebugMode", "surfaceBlendSplitPosition",
     "neuralLookActive", "neuralLookIntensity", "neuralLookToneIntensity",
     "neuralLookStructureIntensity", "neuralLookHaloGuard", "neuralLookSkinProtection"
 };
@@ -369,11 +378,11 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 239u + 40u + 8u + 5u + 5u + 5u + 8u); // shared + pixelation + rain + motion blur + local exposure + neural look + subsurface scattering
+    EXPECT_EQ(namedCount, 239u + 40u + 8u + 5u + 5u + 5u + 8u + 28u); // shared + pixelation + rain + motion blur + local exposure + neural look + subsurface scattering + surface blend
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
-    // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
+    // + 1 deband + 7 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
-    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u + 1u); // shared + rain + outline + RT AO/SSR + CloudsQuality blend-only controls
+    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u + 1u + 1u); // shared + rain + outline + RT AO/SSR + CloudsQuality + AOMultiBounce blend-only controls
 }
 
 // Every gate an effect registers is readable by name, listed once, and reads
@@ -409,8 +418,8 @@ TEST(PostProcessSettingsWrite, RegistryGatesReadTheirPredicatesByName)
             }
         });
 
-    // 49 gates in total: 38 decided by one effect, 11 in the core table.
-    EXPECT_EQ(gateCount, 38u);
+    // 50 gates in total: 39 decided by one effect, 11 in the core table.
+    EXPECT_EQ(gateCount, 39u);
     EXPECT_EQ(R::PostProcessEffectRegistry::FindGate("fogGlowActive"), nullptr)
         << "a gate combining effects belongs in the core table, not one effect's registration";
 }
@@ -455,8 +464,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 464u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 464u);
+    EXPECT_EQ(checked, 493u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 493u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2385,14 +2394,14 @@ constexpr std::size_t kPadBeforeLutGuid =
     offsetof(PostProcessSettings, LutAssetGuidWords) -
     offsetof(PostProcessSettings, LutStage) - sizeof(int32);
 constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
-    offsetof(PostProcessSettings, SubsurfaceHalfKernelTaps) - sizeof(int32);
+    offsetof(PostProcessSettings, SurfaceBlendSplitPosition) - sizeof(float32);
 // The pads are pinned to literals: a derived pad would silently absorb a NEW
 // member appended after the anchor it is measured from.
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// Adding RainIntensity (float32) shifts SubsurfaceHalfKernelTaps off the eight-byte boundary by four bytes of trailing padding.
-static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// Adding AOMultiBounce (float32) aligns SubsurfaceHalfKernelTaps back onto the eight-byte boundary with zero trailing padding.
+static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2467,15 +2476,45 @@ constexpr std::size_t kSubsurfaceScatteringFieldBytes =
     sizeof(PostProcessSettings::SubsurfaceMaxDepthDeltaMeters) +
     sizeof(PostProcessSettings::SubsurfaceMaxScreenRadiusPixels) +
     sizeof(PostProcessSettings::SubsurfaceHalfKernelTaps);
+constexpr std::size_t kSurfaceBlendFieldBytes =
+    sizeof(PostProcessSettings::SurfaceBlendVolumeActive) +
+    sizeof(PostProcessSettings::SurfaceBlendStrength) +
+    sizeof(PostProcessSettings::SurfaceBlendAllMeshes) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoOnTerrain) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoTerrain) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoTreesFoliage) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoRocksProps) +
+    sizeof(PostProcessSettings::SurfaceBlendExcludeDynamic) +
+    sizeof(PostProcessSettings::SurfaceBlendDefaultPreset) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoTerrainPreset) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoLargeAssetPreset) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoSmallPropPreset) +
+    sizeof(PostProcessSettings::SurfaceBlendAutoLargeThreshold) +
+    sizeof(PostProcessSettings::SurfaceBlendSmallRadius) +
+    sizeof(PostProcessSettings::SurfaceBlendMediumRadius) +
+    sizeof(PostProcessSettings::SurfaceBlendLargeRadius) +
+    sizeof(PostProcessSettings::SurfaceBlendExtraLargeRadius) +
+    sizeof(PostProcessSettings::SurfaceBlendSmallSoftness) +
+    sizeof(PostProcessSettings::SurfaceBlendMediumSoftness) +
+    sizeof(PostProcessSettings::SurfaceBlendLargeSoftness) +
+    sizeof(PostProcessSettings::SurfaceBlendExtraLargeSoftness) +
+    sizeof(PostProcessSettings::SurfaceBlendNoiseAmplitude) +
+    sizeof(PostProcessSettings::SurfaceBlendNoiseScale) +
+    sizeof(PostProcessSettings::SurfaceBlendWorldSpaceNoise) +
+    sizeof(PostProcessSettings::SurfaceBlendDithered) +
+    sizeof(PostProcessSettings::SurfaceBlendQuality) +
+    sizeof(PostProcessSettings::SurfaceBlendDebugMode) +
+    sizeof(PostProcessSettings::SurfaceBlendSplitPosition);
 constexpr std::size_t kRayTracingPostProcessFieldBytes =
     sizeof(PostProcessSettings::AOMode) +
     sizeof(PostProcessSettings::AORtSamplesPerPixel) +
     sizeof(PostProcessSettings::AORtRayBias) +
+    sizeof(PostProcessSettings::AOMultiBounce) +
     sizeof(PostProcessSettings::ReflectionMode) +
     sizeof(PostProcessSettings::RtRoughnessCutoff) +
     sizeof(PostProcessSettings::RtMaxRayDistance) +
     sizeof(PostProcessSettings::RtRayBias);
-static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kNeuralLookFieldBytes + kSubsurfaceScatteringFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
+static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kNeuralLookFieldBytes + kSubsurfaceScatteringFieldBytes + kSurfaceBlendFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
 
@@ -4094,7 +4133,7 @@ TEST(PostProcessExtractHooks, EveryDescriptorRegistersExtractAndFogOrderHolds)
             ++index;
             ++count;
         });
-    EXPECT_EQ(count, 30u);
+    EXPECT_EQ(count, 31u);
     ASSERT_GE(volumetricIndex, 0);
     ASSERT_GE(heightIndex, 0);
     EXPECT_LT(volumetricIndex, heightIndex)
@@ -4125,7 +4164,7 @@ TEST(PostProcessEffectRegistry, EveryDescriptorIsFactoryCreatable)
             EXPECT_TRUE(world.HasComponent(entity, d.Type)) << d.ComponentName;
         });
 
-    EXPECT_EQ(count, 30u);
+    EXPECT_EQ(count, 31u);
 }
 
 #if GTEST_HAS_DEATH_TEST
@@ -4860,6 +4899,55 @@ TEST(PostProcessRayTracingControls, AoAndSssrRtFieldsExtractClampAndBlend)
     EXPECT_NEAR(dominant.RtRoughnessCutoff, 0.55f, 1e-6f);
     EXPECT_NEAR(dominant.RtMaxRayDistance, 160.0f, 1e-5f);
     EXPECT_NEAR(dominant.RtRayBias, 0.03f, 1e-6f);
+}
+
+TEST(PostProcessAmbientOcclusion, MultiBounceExtractsClampsAndBlends)
+{
+    using AO = GameEngine::Components::AmbientOcclusionEffect;
+
+    const PostProcessSettings defaults{};
+    EXPECT_FLOAT_EQ(defaults.AOMultiBounce, 1.0f);
+
+    GameEngine::ECS::World world;
+
+    const auto disabledEntity = world.CreateEntity();
+    AO disabledAo{};
+    disabledAo.Enabled = true;
+    disabledAo.Intensity = 1.0f;
+    disabledAo.MultiBounce = false;
+    disabledAo.MultiBounceStrength = 0.8f;
+    world.AddComponentImmediate(disabledEntity, disabledAo);
+    const PostProcessSettings disabled = ExtractAllEffects(world, disabledEntity).Settings;
+    EXPECT_FLOAT_EQ(disabled.AOMultiBounce, 0.0f);
+
+    const auto clampedLowEntity = world.CreateEntity();
+    AO lowAo{};
+    lowAo.Enabled = true;
+    lowAo.MultiBounce = true;
+    lowAo.MultiBounceStrength = -0.5f;
+    world.AddComponentImmediate(clampedLowEntity, lowAo);
+    EXPECT_FLOAT_EQ(ExtractAllEffects(world, clampedLowEntity).Settings.AOMultiBounce, 0.0f);
+
+    const auto clampedHighEntity = world.CreateEntity();
+    AO highAo{};
+    highAo.Enabled = true;
+    highAo.MultiBounce = true;
+    highAo.MultiBounceStrength = 2.5f;
+    world.AddComponentImmediate(clampedHighEntity, highAo);
+    EXPECT_FLOAT_EQ(ExtractAllEffects(world, clampedHighEntity).Settings.AOMultiBounce, 1.0f);
+
+    const auto partialEntity = world.CreateEntity();
+    AO partialAo{};
+    partialAo.Enabled = true;
+    partialAo.MultiBounce = true;
+    partialAo.MultiBounceStrength = 0.6f;
+    world.AddComponentImmediate(partialEntity, partialAo);
+    const PostProcessSettings partial = ExtractAllEffects(world, partialEntity).Settings;
+    EXPECT_FLOAT_EQ(partial.AOMultiBounce, 0.6f);
+
+    const PostProcessSettings blended =
+        BlendPostProcessSettings(disabled, partial, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(blended.AOMultiBounce, 0.3f, 1e-6f);
 }
 
 TEST(PostProcessExtractHooks, VolumetricCloudsQualityClampsOutOfRangeValues)

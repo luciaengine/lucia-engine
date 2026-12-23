@@ -64,6 +64,7 @@
 #include "Automation/UiReplayCommandIds.h"
 #include "Input/KeyCodes.h"
 #include "UI/EditorTags.h"
+#include "Editor/Assets/ShaderMaterialCreation.h"
 #include "Assets/AssetCreation.h"
 #include "Assets/CodeAssetTemplates.h"
 #include "Assets/MaterialAsset.h"
@@ -971,6 +972,13 @@ void AssetsBrowserController::SetContext(const EditorContext* ctx)
         });
         m_ContextMenu->SetOnRunDirectoryItem([this](uint32_t commandId, const std::filesystem::path& folder) {
             return RunRegisteredDirectoryItem(commandId, folder);
+        });
+        m_ContextMenu->SetOnCreateMaterialFromShader([this](const std::filesystem::path& shaderPath) {
+            if (!m_Context)
+                return;
+            const auto result = Editor::CreateMaterialFromShaderFile(
+                shaderPath, m_Context->UndoRedo, m_Context->Assets);
+            FinishCreateInFolder("Material", shaderPath.parent_path(), result.materialPath);
         });
         if (m_OnAddTag)
             m_ContextMenu->SetOnAddTag(m_OnAddTag);

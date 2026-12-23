@@ -638,6 +638,7 @@ struct PostProcessSettings
     int32   AOMode      = 0; // Components::AOMode: 0 = GTAO, 1 = RayTraced
     int32   AORtSamplesPerPixel = 2;
     float32 AORtRayBias = 0.01f;
+    float32 AOMultiBounce = 1.0f; // [0, 1] diffuse multi-bounce AO recovery; 1 = physical multi-bounce, 0 = single-bounce scalar AO
 
     // Stochastic screen-space & optional hardware RT reflections (ScreenSpaceReflectionsNode).
     float32 SSSRIntensity = 0.0f;

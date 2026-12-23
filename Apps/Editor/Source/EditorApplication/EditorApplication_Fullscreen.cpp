@@ -1,4 +1,5 @@
 #include "EditorApplication/EditorApplication.h"
+#include "Docking/FloatingWindowFullscreen.h"
 #include "EditorPanelIds.h"
 #include "UI/Layout/Docking.h"
 #include "UI/Controls/DockspaceElement.h"
@@ -118,17 +119,93 @@ void EditorApplication::RequestEnterPlayFullscreenAndPlay()
     });
 }
 
-void EditorApplication::DeferToggleWindowFullscreen()
+void EditorApplication::DeferToggleWindowFullscreen(Platform::Window* targetWindow)
 {
     if (m_Windows.empty())
         return;
-    if (!m_Windows[0]->window)
-        return;
-    m_DeferredPreUiActions.EnqueueUnique("editor.toggle-window-fullscreen", [this]() {
-        if (m_Windows.empty() || !m_Windows[0]->window)
+
+    m_DeferredPreUiActions.EnqueueUnique("editor.toggle-window-fullscreen", [this, targetWindow]() {
+        if (m_Windows.empty())
             return;
-        auto* win = m_Windows[0]->window.get();
-        win->SetFullscreen(!win->IsFullscreen());
+
+        std::vector<Editor::FullscreenWindowCandidate> candidates;
+        candidates.reserve(m_Windows.size());
+        for (const auto& ctx : m_Windows)
+        {
+            if (!ctx || !ctx->window)
+                continue;
+            candidates.push_back({
+                reinterpret_cast<uintptr_t>(ctx->window.get()),
+                ctx->window->IsFocused(),
+                !ctx->floatingPanelId.empty()
+            });
+        }
+
+        const uintptr_t resolved = Editor::ResolveFullscreenToggleTarget(
+            candidates, reinterpret_cast<uintptr_t>(targetWindow));
+        if (resolved == 0)
+            return;
+
+        EditorWindowContext* chosenCtx = nullptr;
+        for (const auto& ctx : m_Windows)
+        {
+            if (ctx && reinterpret_cast<uintptr_t>(ctx->window.get()) == resolved)
+            {
+                chosenCtx = ctx.get();
+                break;
+            }
+        }
+        if (!chosenCtx || !chosenCtx->window)
+            return;
+
+        Platform::Window* win = chosenCtx->window.get();
+        const bool enteringFullscreen = !win->IsFullscreen();
+        if (enteringFullscreen)
+        {
+            if (!chosenCtx->floatingPanelId.empty() &&
+                Editor::PrepareEnterWindowFullscreen(win->IsAlwaysOnTop(), chosenCtx->fullscreenState))
+            {
+                win->SetAlwaysOnTop(false);
+            }
+            win->SetFullscreen(true);
+        }
+        else
+        {
+            win->SetFullscreen(false);
+            if (!chosenCtx->floatingPanelId.empty())
+            {
+                if (const auto restorePin =
+                        Editor::ResolveExitWindowFullscreenAlwaysOnTop(chosenCtx->fullscreenState))
+                {
+                    win->SetAlwaysOnTop(*restorePin);
+                }
+            }
+        }
+    });
+}
+
+void EditorApplication::BindFloatingWindowFullscreenHandler(EditorWindowContext* ctx)
+{
+    if (!ctx || !ctx->window)
+        return;
+
+    Platform::Window* rawWin = ctx->window.get();
+    rawWin->SetFullscreenChangedHandler([this, rawWin](bool isFullscreen) {
+        if (isFullscreen)
+            return;
+        m_DeferredPreUiActions.EnqueueUnique("editor.restore-floating-fullscreen-pin", [this, rawWin]() {
+            for (const auto& candidate : m_Windows)
+            {
+                if (!candidate || candidate->window.get() != rawWin)
+                    continue;
+                if (const auto restorePin =
+                        Editor::ResolveExitWindowFullscreenAlwaysOnTop(candidate->fullscreenState))
+                {
+                    rawWin->SetAlwaysOnTop(*restorePin);
+                }
+                break;
+            }
+        });
     });
 }
 

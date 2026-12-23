@@ -233,3 +233,13 @@
 	border-color: #DC5050;
 	background-color: rgba(220, 80, 80, 0.1);
 }
+
+/* ---- Shared asset highlight (2+ pickers in the same inspector share a GUID) ---- */
+.asset-field-shared {
+	border-color: var(--ui_color_accent_blue);
+}
+
+.asset-field-shared-peer {
+	border-color: var(--ui_color_accent_blue_hover);
+	background-color: var(--ui_color_bg_selected);
+}

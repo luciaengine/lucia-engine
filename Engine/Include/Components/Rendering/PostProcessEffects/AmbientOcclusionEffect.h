@@ -22,6 +22,8 @@ struct AmbientOcclusionEffect {
     AOMode Mode{AOMode::GTAO};
     uint32 RtSamplesPerPixel{2u};
     float32 RtRayBias{0.01f};
+    bool MultiBounce{true};            // albedo-tinted multi-bounce indirect diffuse recovery
+    float32 MultiBounceStrength{1.0f}; // [0, 1] blend from single-bounce scalar AO to multi-bounce albedo recovery
 };
 
 } // namespace Components

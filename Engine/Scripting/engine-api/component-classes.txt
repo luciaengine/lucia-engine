@@ -188,6 +188,7 @@ TerrainSurfaceRule: element struct, owner has no mirror
 TileMapCollider: game data, a full mirror
 TileMapLayerRef: game data, a full mirror
 TimelinePlaybackState: engine-owned, a readonly mirror (@ge-readonly)
+Trail3D: game data, a full mirror
 Transform: game data, a full mirror
 UIDocument: game data, a full mirror
 ValueCurve: game data, a full mirror

@@ -231,6 +231,9 @@ bool ViewParamsUploadNode::Build(RenderGraph::RGFrame& frame, RenderServices& se
         ubo.ge_pixelationBand[3] = static_cast<float>(distanceMode);
     }
 
+    // Encode single-bounce factor so a zero-initialized ViewParamsUBO preserves physical multi-bounce AO.
+    ubo.ge_skyLight[1] = 1.0f - std::clamp(post.AOMultiBounce, 0.0f, 1.0f);
+
     out = ubo;
     return true;
 }

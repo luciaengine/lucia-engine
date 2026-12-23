@@ -55,6 +55,22 @@ void RegisterAmbientOcclusionEffectInspector()
             [](AmbientOcclusion& u, float v) { u.Thickness = std::max(0.0f, v); },
             1.0f, "Occluder thickness for the visibility bitmask");
 
+        AddToggleRow(
+            ctx.Parent, "Multi Bounce", effect->MultiBounce,
+            [w, e, n, undo](bool v)
+            {
+                CommitComponentWithUndo<AmbientOcclusion>(
+                    w, e, n, undo, "Change Ambient Occlusion Multi Bounce",
+                    [v](AmbientOcclusion& u) { u.MultiBounce = v; });
+            },
+            "Recover albedo-tinted multi-bounce diffuse light inside occluded crevices (applies to GTAO, DFAO, RTAO, and material AO).");
+
+        AddComponentFloatRowWithDrag<AmbientOcclusion>(ctx.Parent, "Multi-Bounce Strength",
+            effect->MultiBounceStrength, w, e, n, undo, "Change Ambient Occlusion Multi-Bounce Strength",
+            [](AmbientOcclusion& u, float v) { u.MultiBounceStrength = std::clamp(v, 0.0f, 1.0f); },
+            1.0f, "Blend from single-bounce scalar occlusion (0) to full diffuse-albedo multi-bounce recovery (1).",
+            {}, 0.0f, 1.0f);
+
         auto* modeField = InspectorUI::AddEnumRow(
             ctx.Parent, "Mode", kAoModes, effect->Mode,
             "GTAO screen-space trace or hardware Ray Traced ambient occlusion (falls back to GTAO on non-RT GPUs).");

@@ -705,6 +705,7 @@ void EditorApplication::UndockToFloatingWindow(const std::string& panelId)
                                           { m_HdrOutput->OnWindowMonitorChanged(ctxRaw, monitorIndex); });
     ctx->window->SetFileDragHandler([this, ctxRaw](const Platform::FileDragEvent& event)
                                     { return this->OnFileDrag(ctxRaw, event); });
+    BindFloatingWindowFullscreenHandler(ctxRaw);
     ctx->window->GetContentScale(ctxRaw->lastNativeContentScaleX,
                                  ctxRaw->lastNativeContentScaleY);
 

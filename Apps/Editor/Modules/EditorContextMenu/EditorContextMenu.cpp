@@ -14,6 +14,7 @@
 #include "Logger/Logger.h"
 #include "AssetCore/AssetTypes.h"
 #include "Editor/Assets/EditorAssetActions.h"
+#include "Editor/Assets/ShaderMaterialCreation.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
 #include "VCSIntegration/IVCSIntegration.h"
@@ -34,6 +35,7 @@ namespace
 {
 constexpr uint32_t kCmdAssetOpen = 0x3001;
 constexpr uint32_t kCmdAssetEditInternal = 0x3010;
+constexpr uint32_t kCmdAssetCreateMaterialFromShader = 0x3014;
 constexpr uint32_t kCmdAssetShowInFileManager = 0x3002;
 constexpr uint32_t kCmdAssetCopyPath = 0x3003;
 constexpr uint32_t kCmdAssetAddToBookmarks = 0x3012;
@@ -276,6 +278,12 @@ void EditorContextMenu::EnsureMenu()
             if (m_OnEditAction)
             {
                 m_OnEditAction(path);
+            }
+            break;
+        case kCmdAssetCreateMaterialFromShader:
+            if (m_OnCreateMaterialFromShader)
+            {
+                m_OnCreateMaterialFromShader(path);
             }
             break;
         case kCmdAssetAddToBookmarks:
@@ -819,6 +827,12 @@ void EditorContextMenu::ShowAssetMenu(const std::filesystem::path& assetPath,
         }
     }
 
+    if (!isDirectory && m_OnCreateMaterialFromShader && Editor::IsShaderAssetPath(assetPath))
+    {
+        builder.AddItem("Create Material", kCmdAssetCreateMaterialFromShader, MenuItemFlag_None, kPriorityOpenRows + 2,
+                        EditorIcons::kMaterial);
+    }
+
     Editor::EditorVcsProviderDescriptor activeProvider;
     if (Editor::EditorVcsProviderRegistry::Get().TryGetActiveProvider(activeProvider) &&
         activeProvider.Integration().IsRepository())
@@ -1167,6 +1181,11 @@ void EditorContextMenu::SetOnAssignTag(std::function<void(const std::vector<std:
 void EditorContextMenu::SetOnOpenSettingsToTags(std::function<void()> cb)
 {
     m_OnOpenSettingsToTags = std::move(cb);
+}
+
+void EditorContextMenu::SetOnCreateMaterialFromShader(std::function<void(const std::filesystem::path&)> cb)
+{
+    m_OnCreateMaterialFromShader = std::move(cb);
 }
 
 void EditorContextMenu::SetOnShowDiff(std::function<void(const std::filesystem::path&)> callback)

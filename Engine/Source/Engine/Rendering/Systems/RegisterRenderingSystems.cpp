@@ -23,6 +23,7 @@
 #include "ECSModules/Rendering/Systems/MaterialMipDemandSystem.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
 #include "Particles/Systems/ParticleSimulationSystem.h"
+#include "ECSModules/Rendering/Systems/Trail3DSystem.h"
 #include "ECSModules/Rendering/Systems/CameraSystem.h"
 #include "ECSModules/Rendering/Systems/RenderGraphBuildSystem.h"
 #include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"
@@ -205,13 +206,15 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
     particles->Assets = EngineCore::GetInstance().TryGetAssetManager();
     schedule.Add<ParticleSimulationSystem>("ParticleSimulation", SystemPhase::Extraction, 6,
         {kHierarchyLate, kNativePostSimulation}, particles);
+    schedule.Add<Trail3DSystem>("Trail3D", SystemPhase::Extraction, 6,
+        {kHierarchyLate, kNativePostSimulation}, renderServices);
     schedule.Add<SurfaceAgingSystem>(kSurfaceAging, SystemPhase::Extraction, 6,
         {kHierarchyLate, kNativePostSimulation}, renderServices);
     schedule.Add<SurfaceBlendBridgeSystem>("SurfaceBlendBridge", SystemPhase::Extraction, 6,
         {kHierarchyLate, kMorph, kNativePostSimulation}, renderServices);
     schedule.Add<RenderExtractionSystem>(kExtract, SystemPhase::Extraction, 6,
         {kHierarchyLate, kMorph, kHlodSelect, kMeshImpostor, kNativePostSimulation, kFarPlacement, "ParticleSimulation",
-         kSurfaceAging, "SurfaceBlendBridge", kSkyEnv, OptionalDependency(kClusterPrepare)},
+         "Trail3D", kSurfaceAging, "SurfaceBlendBridge", kSkyEnv, OptionalDependency(kClusterPrepare)},
         renderServices, particles);
 
     // Material mip streaming orders its steps by the instance rows that extraction wrote this frame.

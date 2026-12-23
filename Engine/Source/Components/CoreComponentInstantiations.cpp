@@ -13,6 +13,7 @@
 #include "Components/Rendering/MeshGPUData.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/SkyEnvironment.h"
+#include "Components/Rendering/Trail3D.h"
 #include "Components/RuntimeOnlyEntity.h"
 #include "Components/SceneEntityTag.h"
 #include "Components/Spline/SplineComponent.h"
@@ -36,6 +37,7 @@ GE_INSTANTIATE_ENGINE_COMPONENT(Components::Parent);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::Light);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::RuntimeOnlyEntity);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::LensFlareSource);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::Trail3D);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::UIDocument);
 // Reached from editor and test code that EditorTests compiles without the editor's own
 // EditorComponentInstantiations.cpp. Engine owns these components, so Engine exports them.

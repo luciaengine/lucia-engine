@@ -17,7 +17,7 @@ namespace GameEngine.Scripting
         RayTraced = 1,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 28)]
+    [StructLayout(LayoutKind.Explicit, Size = 36)]
     [BuiltInComponent("GameEngine::Components::AmbientOcclusionEffect")]
     public partial struct AmbientOcclusionEffect : IComponent
     {
@@ -56,5 +56,11 @@ namespace GameEngine.Scripting
 
         [FieldOffset(24)]
         public float RtRayBias;
+
+        [FieldOffset(28)]
+        public bool MultiBounce;
+
+        [FieldOffset(32)]
+        public float MultiBounceStrength;
     }
 }

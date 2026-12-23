@@ -314,6 +314,7 @@ constexpr EffectFieldIO kAmbientOcclusionIO[]{
     {.FieldName = "Intensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = kNoMax},
     {.FieldName = "Radius", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = kNoMax},
     {.FieldName = "Thickness", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = kNoMax},
+    {.FieldName = "MultiBounceStrength", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
 };
 
 // Load clamps mirror the inspector's edit clamps and the Extract fold, so a
@@ -1245,6 +1246,7 @@ constexpr EffectSettingsField kAmbientOcclusionSettings[]{
     PP_BLEND(AOMode),
     PP_BLEND(AORtSamplesPerPixel),
     PP_BLEND(AORtRayBias),
+    PP_BLEND(AOMultiBounce),
 };
 
 // Blend-only: ScreenSpaceReflectionsNode writes its own push constants by
@@ -1672,6 +1674,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.AOMode      = static_cast<int32>(ao->Mode);
                 out.Settings.AORtSamplesPerPixel = static_cast<int32>(std::clamp(ao->RtSamplesPerPixel, 1u, 16u));
                 out.Settings.AORtRayBias = std::max(ao->RtRayBias, 0.0001f);
+                out.Settings.AOMultiBounce = ao->MultiBounce ? Math::Clamp01(ao->MultiBounceStrength) : 0.0f;
             }
         },
     });

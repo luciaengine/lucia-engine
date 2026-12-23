@@ -5,6 +5,8 @@
 #include "Components/Rendering/Camera.h"
 #include "Editor/Entities/EditorECSHelpers.h"
 #include "EditorChangeNotifications.h"
+#include "EditorContext.h"
+#include "UI/Controls/Button.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Mathematics/Interpolation.h"
@@ -938,6 +940,29 @@ void RegisterCameraInspector()
             "Change Camera Stereo Convergence",
             [](Components::Camera& u, float v) { u.StereoConvergenceMeters = std::clamp(v, 0.1f, 500.0f); },
             5.0f, "Zero-parallax focal plane distance in meters.", extras, 0.1f, 500.0f);
+
+        if (extras.empty() && ctx.EditorCtx && ctx.EditorCtx->RequestCameraEntityPreview)
+        {
+            auto previewRow = std::make_unique<UIElement>();
+            previewRow->AddClass("inspector-asset-actions");
+            previewRow->Style()
+                .Set(Style::Display, DisplayMode::Flex)
+                .Set(Style::FlexDir, FlexDirection::Row)
+                .Set(Style::JustifyContent, JustifyContent::FlexEnd)
+                .Set(Style::AlignSelf, AlignItems::Stretch);
+
+            auto previewBtn = std::make_unique<Button>();
+            previewBtn->SetText("Preview Matching Viewport");
+            previewBtn->SetTooltip("Render a camera preview using the active Scene View's post-processing, exposure, anti-aliasing, and layer settings.");
+            previewBtn->AddClass("inspector-text");
+            previewBtn->AddClass("small");
+            previewBtn->RegisterEventHandler(kEventButtonClick,
+                [requestPreview = ctx.EditorCtx->RequestCameraEntityPreview, e](UIEvent&) {
+                    (void)requestPreview(e);
+                });
+            previewRow->AddChild(std::move(previewBtn));
+            ctx.Parent->AddChild(std::move(previewRow));
+        }
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<Components::Camera>(std::move(fn));

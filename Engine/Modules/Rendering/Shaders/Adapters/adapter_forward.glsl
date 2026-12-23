@@ -1538,7 +1538,13 @@ void main()
       #endif
     #endif
   #else
-    finalColor += so.baseColor * so.ao * ambientMultiplier *
+    vec3 aMb =  2.0404 * so.baseColor - 0.3324;
+    vec3 bMb = -4.7951 * so.baseColor + 0.6417;
+    vec3 cMb =  2.7552 * so.baseColor + 0.6903;
+    vec3 fitMb = ((so.ao * aMb + bMb) * so.ao + cMb) * so.ao;
+    vec3 multiBounceAO = min(max(vec3(so.ao), fitMb), vec3(1.0));
+    vec3 fallbackDiffuseAO = mix(multiBounceAO, vec3(so.ao), clamp(ge_skyLight.y, 0.0, 1.0));
+    finalColor += so.baseColor * fallbackDiffuseAO * ambientMultiplier *
         GE_SurfaceDiffuseIrradiance(vec3(0.0), Light.uAmbient.xyz * Light.uAmbient.w);
   #endif
 #endif

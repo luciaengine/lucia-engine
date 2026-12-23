@@ -11,6 +11,7 @@
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
+#include "SceneView/SceneViewCollisionSnap.h"
 #include "SceneView/SelectionTool.h"
 #include "UndoRedo/UndoRedoService.h"
 #include "SceneViewTools.h"
@@ -340,6 +341,20 @@ class TransformTool : public ISceneTool
     bool IsSnapEnabled() const { return m_SnapEnabled; }
     float GetSnapSize() const { return m_SnapSize; }
 
+    // Multi-node 3D collision-based surface snapping (live during drags + one-shot drop).
+    void SetSurfaceSnap(bool enabled, bool alignNormal = false)
+    {
+        m_SurfaceSnapEnabled = enabled;
+        m_SurfaceSnapAlignNormal = alignNormal;
+    }
+    bool IsSurfaceSnapEnabled() const { return m_SurfaceSnapEnabled; }
+    bool IsSurfaceSnapAlignNormal() const { return m_SurfaceSnapAlignNormal; }
+    void SetCollisionSnapRaycaster(CollisionSnapRaycaster raycaster)
+    {
+        m_CollisionSnapRaycaster = std::move(raycaster);
+    }
+    CollisionSnapSummary SnapSelectedToSurface(bool alignNormal = false);
+
     // 2D mode: when enabled, the translate gizmo exposes an origin-centered
     // "center" hit region that initiates an XY plane drag, making it easy to
     // grab the gizmo anywhere near its center rather than on a specific axis
@@ -503,6 +518,11 @@ class TransformTool : public ISceneTool
     // Grid snapping state.
     bool m_SnapEnabled = false;
     float m_SnapSize = 0.5f;
+
+    // Multi-node 3D collision-based surface snapping state.
+    bool m_SurfaceSnapEnabled = false;
+    bool m_SurfaceSnapAlignNormal = false;
+    CollisionSnapRaycaster m_CollisionSnapRaycaster{};
 
     // 2D editing mode (top-down / side ortho). When true, the translate
     // gizmo's center hit region is enabled.

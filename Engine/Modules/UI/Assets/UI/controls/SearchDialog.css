@@ -338,6 +338,39 @@ button.search-dialog-result-view-toggle,
 	text-overflow: ellipsis;
 }
 
+.search-result-label-hidden {
+	display: none;
+}
+
+.search-result-label-highlights {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.search-result-label-highlights-hidden {
+	display: none;
+}
+
+.search-result-label-part {
+	color: var(--search-result-label-color);
+	font-size: var(--ui_font_size_list);
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.search-result-label-match {
+	color: var(--ui_color_text_bright);
+	background-color: var(--ui_color_accent_blue);
+	border-radius: var(--ui_radius_sm);
+	font-size: var(--ui_font_size_list);
+	font-weight: bold;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
 .search-result-detail {
 	color: var(--ui_color_text_dim);
 	font-size: var(--ui_font_size_small);

@@ -12,6 +12,8 @@ set(EDITOR_TEST_SOURCES
 	CssInspectorCardTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/CssInspector/CssInspector.cpp
 	SceneViewTransformToolTests.cpp
+	SceneViewCollisionSnapTests.cpp
+	EditorQoLBundleTests.cpp
 	SceneViewTransformToolFarFromOriginTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/MeasureSceneGizmo.cpp
 	# The shared gizmo icon helpers: billboard basis, icon world radius, circle emitter.
@@ -794,6 +796,10 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Picking/ScenePick.cpp
 	# The Scene View drop queries over the picks (ScenePickPendingBvhTests).
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewDropPlacement.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewCollisionSnap.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/CameraPreviewSettingsSync.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Assets/ShaderMaterialCreation.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Docking/FloatingWindowFullscreen.cpp
 	# A viewport's world edits land in its bound world and undo service (SceneViewportEditsTests).
 	SceneViewportEditsTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewport/SceneViewportEdits.cpp

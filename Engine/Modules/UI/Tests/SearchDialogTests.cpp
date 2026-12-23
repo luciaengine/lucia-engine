@@ -1,10 +1,15 @@
 #include <gtest/gtest.h>
 
 #include "UI/Controls/SearchDialog.h"
+#include "UI/Controls/SearchFieldWithFilter.h"
+#include "UI/Controls/SearchHighlight.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/TextField.h"
+#include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
+#include "UIRgTestHarness.h"
 #include "Input/KeyCodes.h"
 
 #include <any>
@@ -628,4 +633,103 @@ TEST(SearchDialogTests, AnActionRowShowsTheProvidersNewPlaceholder)
 
     ASSERT_EQ(provider.m_RanAction, "Show all (3)");
     EXPECT_EQ(placeholder->GetText(), "Search all");
+}
+
+// ---- Substring highlight tests ----
+
+TEST(SearchHighlightTests, FindsCaseInsensitiveAndMergedMultiTokenSpans)
+{
+    EXPECT_TRUE(FindSearchHighlightSpans("DirectionalLight", "").empty());
+    EXPECT_TRUE(FindSearchHighlightSpans("DirectionalLight", "   ").empty());
+    EXPECT_TRUE(FindSearchHighlightSpans("DirectionalLight", "xyz").empty());
+
+    const auto single = FindSearchHighlightSpans("DirectionalLight", "light");
+    ASSERT_EQ(single.size(), 1u);
+    EXPECT_EQ(single[0].Start, 11u);
+    EXPECT_EQ(single[0].Length, 5u);
+
+    // Multi-token + overlapping/adjacent tokens merge into sorted non-overlapping spans.
+    const auto merged = FindSearchHighlightSpans("AmbientOcclusionEffect", "occl usion amb");
+    ASSERT_EQ(merged.size(), 2u);
+    EXPECT_EQ(merged[0], (SubstringMatchSpan{0u, 3u}));
+    EXPECT_EQ(merged[1], (SubstringMatchSpan{7u, 9u}));
+}
+
+TEST(SearchDialogTests, TypingQueryHighlightsMatchingSubstringsInResultRows)
+{
+    auto* dev = SharedHeadlessDevice();
+    ASSERT_NE(dev, nullptr);
+    UiRgHarness rg(dev);
+
+    TestSearchProvider provider;
+    std::vector<SearchResultItem> items;
+    {
+        SearchResultItem a;
+        a.Id = 1;
+        a.Label = "PointLight";
+        items.push_back(std::move(a));
+    }
+    {
+        SearchResultItem b;
+        b.Id = 2;
+        b.Label = "DirectionalLight";
+        items.push_back(std::move(b));
+    }
+    provider.SetItems(std::move(items));
+
+    auto root = std::make_unique<UIElement>();
+    root->Style()
+        .Set(Style::Width, StyleLength::Px(600.0f))
+        .Set(Style::Height, StyleLength::Px(400.0f));
+
+    auto dialogOwned = std::make_unique<SearchDialog>();
+    SearchDialog* dialog = dialogOwned.get();
+    dialog->SetProvider(&provider);
+    // Headless UIControlTests does not stage SearchDialog.css; give the list an explicit
+    // viewport so ListView virtualizes and binds visible rows.
+    if (UIElement* resultsList = FindFirstWithClass(dialog, "search-dialog-results"))
+    {
+        resultsList->Style()
+            .Set(Style::Width, StyleLength::Px(320.0f))
+            .Set(Style::Height, StyleLength::Px(200.0f));
+    }
+    root->AddChild(std::move(dialogOwned));
+
+    UIManager ui(dev);
+    ui.SetRoot(std::move(root));
+
+    auto pump = [&]() {
+        for (int i = 0; i < 4; ++i)
+        {
+            ui.Update(0.0f, /*interactive=*/false);
+            DriveUiRender(ui, rg);
+        }
+    };
+
+    dialog->Show();
+    pump();
+
+    // Before a query is entered, no highlight match spans are created.
+    EXPECT_EQ(FindFirstWithClass(dialog, "search-result-label-match"), nullptr);
+
+    // Enter a query through the search bar so rows re-bind with substring highlights.
+    auto* searchBar = dynamic_cast<SearchFieldWithFilter*>(FindFirstWithClass(dialog, "search-dialog-search-bar"));
+    ASSERT_NE(searchBar, nullptr);
+    searchBar->SetValue("Light");
+    dialog->Close();
+    dialog->Show();
+    pump();
+
+    UIElement* matchEl = FindFirstWithClass(dialog, "search-result-label-match");
+    ASSERT_NE(matchEl, nullptr);
+    auto* matchLabel = dynamic_cast<Label*>(matchEl);
+    ASSERT_NE(matchLabel, nullptr);
+    EXPECT_EQ(matchLabel->GetText(), "Light");
+
+    // Clearing the query removes the highlight spans again.
+    searchBar->SetValue("");
+    dialog->Close();
+    dialog->Show();
+    pump();
+    EXPECT_EQ(FindFirstWithClass(dialog, "search-result-label-match"), nullptr);
 }

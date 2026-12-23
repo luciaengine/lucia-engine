@@ -94,6 +94,7 @@
 #include "Inspectors/PreservedFieldNotice.h"
 #include "UI/InspectorSection.h"
 #include "UI/PickerQueryFilter.h"
+#include "UI/SharedAssetHighlight.h"
 
 #include "EditorChangeNotifications.h"
 #include "UndoRedo/IEditorCommand.h"
@@ -1673,7 +1674,10 @@ InspectorPanel::InspectorPanel()
     m_Scroll = scroll.get();
     m_ContentRoot = m_Scroll->GetViewport();
     if (m_ContentRoot)
+    {
         m_ContentRoot->AddClass("inspector-scroll-content");
+        m_ContentRoot->AddClass(Editor::kSharedAssetHighlightScopeClass);
+    }
     if (UIElement* horizontalBar = m_Scroll->GetHorizontalScrollbar())
         horizontalBar->AddClass("inspector-scroll-horizontal-bar");
     AddChild(std::move(scroll));
@@ -3350,6 +3354,7 @@ void InspectorPanel::ShowSelectedAssets(const std::vector<std::filesystem::path>
     if (InspectorFn* fn = InspectorRegistry::Get().TryGetAssetInspector(asset->GetType()))
     {
         (*fn)(ctx);
+        Editor::RefreshSharedAssetHighlights(m_ContentRoot);
         return;
     }
 
@@ -5200,6 +5205,8 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
 
     if (m_VcsController)
         m_VcsController->ApplyDecorations();
+
+    Editor::RefreshSharedAssetHighlights(m_ContentRoot);
 
     if (sameEntity)
     {

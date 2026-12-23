@@ -18,6 +18,8 @@
 #include "Rendering/ShaderGraph/SgTagParser.h"
 
 #include "Editor/Assets/ShaderGlslOpen.h"
+#include "Editor/Assets/ShaderMaterialCreation.h"
+#include "EditorContext.h"
 #include "Editor/EditorPaths.h"
 #include "ExternalScriptEditorLauncher.h"
 
@@ -261,6 +263,29 @@ static void AddShaderOpenButtons(UIElement* root,
         graphBtn->RegisterEventHandler(kEventButtonClick, [openGraph = ctx.OpenMaterialGraph, shaderPath](UIEvent&)
                              { openGraph(shaderPath); });
         buttonRow->AddChild(std::move(graphBtn));
+    }
+
+    if (Editor::IsShaderAssetPath(shaderPath))
+    {
+        auto createMatBtn = std::make_unique<Button>();
+        createMatBtn->SetText("Create Material");
+        createMatBtn->SetTooltip("Create a new material asset referencing this shader.");
+        createMatBtn->AddClass("inspector-text");
+        createMatBtn->AddClass("small");
+        createMatBtn->Style().Set(Style::Width, StyleLength::Px(130.0f));
+        createMatBtn->RegisterEventHandler(kEventButtonClick,
+            [shaderPath, undo = ctx.Undo, editorCtx = ctx.EditorCtx,
+             pingAsset = ctx.PingAsset, openAsset = ctx.OpenAsset](UIEvent&) {
+                AssetManager* assets = editorCtx ? editorCtx->Assets : nullptr;
+                const auto result = Editor::CreateMaterialFromShaderFile(shaderPath, undo, assets);
+                if (!result.ok())
+                    return;
+                if (pingAsset)
+                    pingAsset(result.materialPath);
+                else if (openAsset)
+                    openAsset(result.materialPath);
+            });
+        buttonRow->AddChild(std::move(createMatBtn));
     }
 
     root->AddChild(std::move(buttonRow));

@@ -1,4 +1,7 @@
 #include "UI/AssetField.h"
+#include "UI/SharedAssetHighlight.h"
+#include "UI/Controls/Label.h"
+#include "UI/UIEvents.h"
 
 #include "AssetCore/Asset.h"
 #include "AssetCore/AssetTypes.h"
@@ -40,6 +43,19 @@ AssetField::AssetField()
     // strip lead them, both hidden until a value shows them.
     m_Icon = LayoutPart("asset-field-icon");
     m_Preview = LayoutPart("asset-field-preview");
+
+    RegisterEventHandler(kEventMouseEnter, [this](UIEvent&) {
+        if (!m_SharedAssetHighlighted)
+            return;
+        if (UIElement* scope = Editor::FindSharedAssetHighlightScope(this))
+            Editor::SetSharedAssetPeerHover(scope, this, true);
+    });
+    RegisterEventHandler(kEventMouseLeave, [this](UIEvent&) {
+        if (!m_SharedAssetHighlighted && !m_SharedPeerHovered)
+            return;
+        if (UIElement* scope = Editor::FindSharedAssetHighlightScope(this))
+            Editor::SetSharedAssetPeerHover(scope, this, false);
+    });
 }
 
 void AssetField::SetAcceptedTypes(std::vector<AssetType> types)
@@ -75,6 +91,8 @@ void AssetField::SetValue(const GUID& guid)
         return;
     m_Value = guid;
     UpdateDisplay();
+    if (UIElement* scope = Editor::FindSharedAssetHighlightScope(this); scope && scope != this)
+        Editor::RefreshSharedAssetHighlights(scope);
 }
 
 bool AssetField::ResolutionChanged() const
@@ -98,8 +116,47 @@ void AssetField::ApplyValue(const GUID& guid)
         return;
     m_Value = guid;
     UpdateDisplay();
+    if (UIElement* scope = Editor::FindSharedAssetHighlightScope(this); scope && scope != this)
+        Editor::RefreshSharedAssetHighlights(scope);
     if (m_OnValueChanged)
         m_OnValueChanged(m_Value);
+}
+
+void AssetField::SetSharedAssetHighlight(bool shared, uint32_t shareCount)
+{
+    m_SharedAssetHighlighted = shared;
+    m_SharedAssetCount = shared ? shareCount : 0u;
+    if (shared)
+        AddClass("asset-field-shared");
+    else
+        RemoveClass("asset-field-shared");
+    UpdateSharedTooltip();
+}
+
+void AssetField::SetSharedPeerHovered(bool hovered)
+{
+    m_SharedPeerHovered = hovered;
+    if (hovered)
+        AddClass("asset-field-shared-peer");
+    else
+        RemoveClass("asset-field-shared-peer");
+}
+
+void AssetField::UpdateSharedTooltip()
+{
+    if (!m_NameLabel)
+        return;
+    if (!m_SharedAssetHighlighted || m_SharedAssetCount < 2u)
+    {
+        m_NameLabel->SetTooltip(m_BaseTooltip);
+        return;
+    }
+    const std::string note =
+        std::format("Shared across {} fields in this inspector", m_SharedAssetCount);
+    if (m_BaseTooltip.empty())
+        m_NameLabel->SetTooltip(note);
+    else
+        m_NameLabel->SetTooltip(m_BaseTooltip + "\n" + note);
 }
 
 void AssetField::ClearModelPreviewStrip()
@@ -142,7 +199,9 @@ void AssetField::UpdateDisplay()
     {
         ClearModelPreviewStrip();
         SetIconClass({});
+        m_BaseTooltip.clear();
         ShowEmpty();
+        UpdateSharedTooltip();
         return;
     }
 
@@ -151,7 +210,9 @@ void AssetField::UpdateDisplay()
     {
         m_ResolvedPath = meta.Path;
         m_ResolvedName = meta.Name;
-        ShowNamed(meta.Name, ResolvedAssetTooltip(meta));
+        m_BaseTooltip = ResolvedAssetTooltip(meta);
+        ShowNamed(meta.Name, m_BaseTooltip);
+        UpdateSharedTooltip();
         SetIconClass(AssetSearchProvider::GetIconClassForType(meta.Type));
 
         if (meta.Type == AssetType::Texture && m_Preview && !meta.Path.empty())
@@ -194,12 +255,15 @@ void AssetField::UpdateDisplay()
     if (const std::string_view builtIn = Engine::Renderer::PrimitiveGenerator::BuiltInAssetName(m_Value);
         !builtIn.empty())
     {
-        ShowNamed(std::string(builtIn), std::format("Engine built-in\nGUID {}", m_Value.ToString()));
+        m_BaseTooltip = std::format("Engine built-in\nGUID {}", m_Value.ToString());
+        ShowNamed(std::string(builtIn), m_BaseTooltip);
+        UpdateSharedTooltip();
         return;
     }
 
-    ShowMissing(kMissingAssetText,
-                std::format("No asset has the GUID {}. Choose another asset or clear the field.", m_Value.ToString()));
+    m_BaseTooltip = std::format("No asset has the GUID {}. Choose another asset or clear the field.", m_Value.ToString());
+    ShowMissing(kMissingAssetText, m_BaseTooltip);
+    UpdateSharedTooltip();
 }
 
 void AssetField::ApplyModelThumbnail(uint32_t requestGeneration, const std::string& thumbnailPath)

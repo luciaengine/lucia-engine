@@ -17,7 +17,7 @@ namespace Platform { class Window; }
 class PolyhavenDownloadManager;
 namespace Editor { class EditorChangeNotifications; class UndoRedoService; class PlayModeManager; class RenderGraphTickRegistry; }
 namespace Engine::Renderer { class RenderServices; }
-namespace ECS { class World; }
+namespace ECS { class World; struct EntityHandle; }
 
 struct EditorContext {
     std::filesystem::path AssetsRoot;           // absolute path to runtime assets
@@ -50,6 +50,8 @@ struct EditorContext {
     std::function<void(SettingsCategory)> OpenSettingsCategory;
     std::function<void()> OnSceneDirty; // optional (mark scene dirty from drop handlers)
     std::function<bool()> IsSceneView2D; // optional (true if the active scene view is in 2D mode)
+    /// Request a Scene View camera preview matching the active viewport's rendering settings.
+    std::function<bool(ECS::EntityHandle)> RequestCameraEntityPreview;
     // Optional: the absolute folder the Assets panel lists; empty when no Assets panel lists a folder.
     std::function<std::filesystem::path()> AssetsPanelFolder;
     // Optional: query deferred scene-build progress for the scene-view load

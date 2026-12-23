@@ -1,4 +1,5 @@
 #include "UI/Controls/SearchDialog.h"
+#include "UI/Controls/SearchHighlight.h"
 
 #include "Input/KeyCodes.h"
 #include "UI/Controls/Button.h"
@@ -736,6 +737,11 @@ void SearchDialog::BuildStructure()
         label->AddClass("search-result-label");
         textWrapper->AddChild(std::move(label));
 
+        auto highlightRow = std::make_unique<UIElement>();
+        highlightRow->AddClass("search-result-label-highlights");
+        highlightRow->AddClass("search-result-label-highlights-hidden");
+        textWrapper->AddChild(std::move(highlightRow));
+
         if (!dropdown)
         {
             auto detail = std::make_unique<Label>();
@@ -768,9 +774,53 @@ void SearchDialog::BuildStructure()
 
         const auto& textChildren = children[1]->GetChildren();
         if (!textChildren.empty())
-            static_cast<Label*>(textChildren[0].get())->SetText(item->Label);
-        if (textChildren.size() >= 2)
-            static_cast<Label*>(textChildren[1].get())->SetText(item->Detail);
+        {
+            auto* plainLabel = static_cast<Label*>(textChildren[0].get());
+            plainLabel->SetText(item->Label);
+
+            if (textChildren.size() >= 2)
+            {
+                UIElement* highlightRow = textChildren[1].get();
+                highlightRow->RemoveAllChildren();
+                const auto spans = FindSearchHighlightSpans(item->Label, m_LastQuery);
+                if (spans.empty())
+                {
+                    plainLabel->RemoveClass("search-result-label-hidden");
+                    highlightRow->AddClass("search-result-label-highlights-hidden");
+                }
+                else
+                {
+                    plainLabel->AddClass("search-result-label-hidden");
+                    highlightRow->RemoveClass("search-result-label-highlights-hidden");
+
+                    size_t cursor = 0;
+                    for (const SubstringMatchSpan& span : spans)
+                    {
+                        if (span.Start > cursor)
+                        {
+                            auto part = std::make_unique<Label>();
+                            part->AddClass("search-result-label-part");
+                            part->SetText(item->Label.substr(cursor, span.Start - cursor));
+                            highlightRow->AddChild(std::move(part));
+                        }
+                        auto match = std::make_unique<Label>();
+                        match->AddClass("search-result-label-match");
+                        match->SetText(item->Label.substr(span.Start, span.Length));
+                        highlightRow->AddChild(std::move(match));
+                        cursor = span.Start + span.Length;
+                    }
+                    if (cursor < item->Label.size())
+                    {
+                        auto tail = std::make_unique<Label>();
+                        tail->AddClass("search-result-label-part");
+                        tail->SetText(item->Label.substr(cursor));
+                        highlightRow->AddChild(std::move(tail));
+                    }
+                }
+            }
+        }
+        if (textChildren.size() >= 3)
+            static_cast<Label*>(textChildren[2].get())->SetText(item->Detail);
     });
 
     m_ResultsList->SetOnItemActivated([this](ListId id) {

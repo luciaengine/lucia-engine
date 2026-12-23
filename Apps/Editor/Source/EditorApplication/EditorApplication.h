@@ -11,6 +11,7 @@
 #include "Diagnostics/EditorFrameTimings.h"
 #include "Diagnostics/FramePhase/FramePhaseRecorder.h"
 #include "Display/WindowSwapchainResize.h"
+#include "Docking/FloatingWindowFullscreen.h"
 #include "EditorContext.h"
 #include "Platform/ContextMenu.h"
 #include "Platform/Window.h"
@@ -285,6 +286,7 @@ class EditorApplication : public Application
         DockingManager* docking = nullptr;
         std::unique_ptr<DockingManager> dockingOwned;
         std::string floatingPanelId;
+        Editor::FloatingWindowFullscreenState fullscreenState{};
         int lastPosX = 0;
         int lastPosY = 0;
         bool hasLastPos = false;
@@ -651,9 +653,10 @@ class EditorApplication : public Application
     void ExitPlayFullscreen();
     void RequestEnterPlayFullscreenAndPlay();
     bool CanEnterPlayFullscreen() const;
-    void DeferToggleWindowFullscreen();
+    void DeferToggleWindowFullscreen(Platform::Window* targetWindow = nullptr);
     void TickPlayFullscreenFocus();
     void BindPlayFullscreenChangedHandler(Platform::Window& window);
+    void BindFloatingWindowFullscreenHandler(EditorWindowContext* ctx);
 
     // Layout presets, persisted in the project's shared settings.
     void LoadLayoutPresetsFromPreferences();

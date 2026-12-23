@@ -94,6 +94,15 @@ public:
     /// Clear the current value to null GUID.
     void Clear();
 
+    /// Highlights this field when two or more pickers in the same inspector point to the same asset.
+    void SetSharedAssetHighlight(bool shared, uint32_t shareCount);
+    bool IsSharedAssetHighlighted() const { return m_SharedAssetHighlighted; }
+    uint32_t GetSharedAssetCount() const { return m_SharedAssetCount; }
+
+    /// Highlights this field as a matching peer while another picker sharing the same asset is hovered.
+    void SetSharedPeerHovered(bool hovered);
+    bool IsSharedPeerHovered() const { return m_SharedPeerHovered; }
+
     /// Callback invoked when the value changes (selection, drop, or clear).
     void SetOnValueChanged(ValueChangedCallback cb) { m_OnValueChanged = std::move(cb); }
 
@@ -124,6 +133,7 @@ private:
     void ApplyModelThumbnail(uint32_t requestGeneration, const std::string& thumbnailPath);
     void ClearModelPreviewStrip();
     void ApplyValue(const GUID& guid);
+    void UpdateSharedTooltip();
     bool IsAcceptedExtension(const std::string& ext) const;
     // The refusal text when the field has one, else `fallback`.
     std::string RefusalReason(std::string fallback) const;
@@ -150,6 +160,10 @@ private:
 
     // Current icon CSS class applied to m_Icon (empty when hidden).
     std::string m_CurrentIconClass;
+    std::string m_BaseTooltip;
+    bool m_SharedAssetHighlighted = false;
+    bool m_SharedPeerHovered = false;
+    uint32_t m_SharedAssetCount = 0;
 
     uint32_t m_ModelPreviewRequestGen = 0;
 };

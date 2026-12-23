@@ -4,6 +4,7 @@
 #include "EditorPanelManager.h"
 #include "EditorWindowBootstrap.h"
 #include "Input/InputSystem.h"
+#include "PlayMode/PlayModeManager.h"
 #include "UI/Interaction/FocusQueries.h"
 #include "UI/UIManager.h"
 
@@ -48,6 +49,16 @@ bool EditorApplication::TryHandleCatalogGlobalKeyPre(
             Editor::MatchesCatalogShortcut("Global", "Redo (alt)", key, mods))
         {
             Redo();
+            return true;
+        }
+    }
+
+    if (Editor::MatchesCatalogShortcut("Global", "Toggle Fullscreen", key, mods))
+    {
+        if ((!ui || !UI::FocusIsInTextInput(*ui)) &&
+            (!m_PlayMode || m_PlayMode->GetState() == Editor::PlayModeState::Edit))
+        {
+            DeferToggleWindowFullscreen(ctx ? ctx->window.get() : nullptr);
             return true;
         }
     }

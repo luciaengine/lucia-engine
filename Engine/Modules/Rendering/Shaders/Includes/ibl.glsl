@@ -643,7 +643,8 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionRel)
     // occlusion in all the others. The multi-bounce response is used in BOTH variants so
     // enabling an AO volume cannot jump the surface's contribution wherever GTAO itself
     // finds full visibility. Specular stays on the Lagarde specAO above.
-    vec3 baseAmbient = kD * diffuse * GE_GtaoMultiBounce(so.ao, so.baseColor) * diffuseScale
+    vec3 diffuseAO = mix(GE_GtaoMultiBounce(so.ao, so.baseColor), vec3(so.ao), clamp(ge_skyLight.y, 0.0, 1.0));
+    vec3 baseAmbient = kD * diffuse * diffuseAO * diffuseScale
                      + specular * specAO + transmission;
 #ifdef GE_SHEEN_ENABLED
     vec3  shIrr = irr; // reuse the diffuse irradiance sample (already E/PI == uniform radiance)

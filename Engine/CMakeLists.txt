@@ -2,6 +2,9 @@
 set(ENGINE_SOURCES
     Source/Engine/Rendering/2D/Systems/SpriteAnimationSystem.cpp
     Source/Engine/Rendering/2D/SpriteRenderFeature.cpp
+    Source/Engine/Rendering/Trail3DRibbon.cpp
+    Source/Engine/Rendering/Trail3DRenderFeature.cpp
+    Source/Engine/Rendering/Systems/Trail3DSystem.cpp
     Source/Engine/Rendering/SortedTransparentComposition.cpp
     Source/Engine/Rendering/BoneLOD/BoneLODPolicy.cpp
 	Source/Core/Application.cpp
@@ -4872,6 +4875,23 @@ if(BUILD_TESTING)
 	    ge_set_output_tests(SpriteQuadTests)
 	    ge_stage_runtime_dependencies(SpriteQuadTests)
 	    add_test(NAME SpriteQuadTests COMMAND $<TARGET_FILE:SpriteQuadTests>)
+	endif()
+
+	if(GTest_FOUND OR TARGET GTest::gtest)
+	    add_executable(Trail3DTests
+	        Tests/Trail3DTests.cpp
+	        Tests/EngineTestShaderSetup.cpp)
+	    target_link_libraries(Trail3DTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+	    target_compile_definitions(Trail3DTests PRIVATE ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+	    set_target_properties(Trail3DTests PROPERTIES
+	        CXX_STANDARD 20
+	        CXX_STANDARD_REQUIRED ON
+	        FOLDER "Engine/Tests"
+	    )
+	    ge_set_output_tests(Trail3DTests)
+	    ge_stage_runtime_dependencies(Trail3DTests)
+	    add_dependencies(Trail3DTests CompileShaderPkgs)
+	    add_test(NAME Trail3DTests COMMAND $<TARGET_FILE:Trail3DTests>)
 	endif()
 
 endif()

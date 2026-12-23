@@ -122,7 +122,7 @@ void SceneViewToolbar::UpdateSnapButtonState()
 {
     if (Button* btn = HeldButton(m_SnapButton, "SnapToggle"_sid))
     {
-        if (m_Controller && m_Controller->IsGridSnapEnabled())
+        if (m_Controller && (m_Controller->IsGridSnapEnabled() || m_Controller->IsSurfaceSnapEnabled()))
             btn->AddClass("icon-active");
         else
             btn->RemoveClass("icon-active");
@@ -551,20 +551,16 @@ void SceneViewToolbar::WireControls()
             }));
     }
 
-    // Wire grid snap toggle button
+    // Wire grid / surface snap toggle button
     if (auto* snapBtn = AcquireUnwiredButton("SnapToggle"))
     {
-        snapBtn->SetTooltip("Toggle Grid Snapping (right-click for options)");
+        snapBtn->SetTooltip("Toggle Grid Snapping (right-click for Grid & Surface Snap options)");
         UpdateSnapButtonState();
-        snapBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent& e) {
-            UIElement& btn = *e.CurrentTarget;
+        snapBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
             if (m_Controller)
             {
                 m_Controller->ToggleGridSnap();
-                if (m_Controller->IsGridSnapEnabled())
-                    btn.AddClass("icon-active");
-                else
-                    btn.RemoveClass("icon-active");
+                UpdateSnapButtonState();
             }
         });
         snapBtn->AddManipulator(ContextMenuManipulator::Create(
@@ -580,6 +576,33 @@ void SceneViewToolbar::WireControls()
                                      [this, controller] {
                                          controller->ToggleGridSnap();
                                          UpdateSnapButtonState();
+                                     }});
+                items.push_back({.Path = "Snap to Surface (Live)",
+                                 .IconPath = EditorIcons::kTerrain,
+                                 .Flags = CheckedFlag(controller->IsSurfaceSnapEnabled()),
+                                 .OnActivate =
+                                     [this, controller] {
+                                         controller->ToggleSurfaceSnap();
+                                         UpdateSnapButtonState();
+                                     }});
+                items.push_back({.Path = "Align to Surface Normal",
+                                 .Flags = CheckedFlag(controller->IsSurfaceSnapAlignNormal()),
+                                 .OnActivate =
+                                     [controller] {
+                                         controller->ToggleSurfaceSnapAlignNormal();
+                                     }});
+                items.push_back({.Separator = true});
+                items.push_back({.Path = "Snap Selection to Surface",
+                                 .IconPath = EditorIcons::kTerrain,
+                                 .OnActivate =
+                                     [controller] {
+                                         (void)controller->SnapSelectedEntitiesToSurface(false);
+                                     }});
+                items.push_back({.Path = "Snap & Align Selection to Surface",
+                                 .IconPath = EditorIcons::kTerrain,
+                                 .OnActivate =
+                                     [controller] {
+                                         (void)controller->SnapSelectedEntitiesToSurface(true);
                                      }});
                 items.push_back({.Separator = true});
                 const float currentSize = controller->GetGridSnapSize();

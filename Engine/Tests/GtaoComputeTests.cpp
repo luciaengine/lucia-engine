@@ -1739,4 +1739,44 @@ TEST_F(GtaoComputeTest, DISABLED_CaptureQualityComparison)
     }
 }
 
+TEST_F(GtaoComputeTest, ViewParamsEncodesAoMultiBounceFactor)
+{
+    namespace P = GameEngine::Engine::Renderer::Pipeline;
+    RenderServices services;
+    ASSERT_TRUE(services.Initialize(Device.get()));
+    {
+        const auto cameraId = services.Views().AllocateCamera("AoMultiBounceCamera");
+        CameraData camera{};
+        camera.view = GameEngine::Mathematics::Matrix4x4::FromColumnMajor(Params.ge_viewRel);
+        camera.proj = GameEngine::Mathematics::Matrix4x4::FromColumnMajor(Params.ge_proj);
+        camera.viewProj = camera.proj;
+        services.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {Near, Far});
+        const auto viewId = services.Views().AllocateView("AoMultiBounceView", cameraId);
+
+        RenderGraph::RGResourcePool persistent(Device.get());
+        RenderGraph::RGTransientPool transient(Device.get());
+        RenderGraph::RGUploadRing ring(Device.get(), 2, 65536);
+        RenderGraph::RGFrame frame(Device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(0);
+
+        PostProcessSettings post{};
+        ViewParamsUBO ubo{};
+        ASSERT_TRUE(P::Nodes::ViewParamsUploadNode::Build(frame, services, viewId, 64, 64, 64, post, ubo));
+        EXPECT_FLOAT_EQ(ubo.ge_skyLight[1], 0.0f);
+
+        post.AOMultiBounce = 0.0f;
+        ASSERT_TRUE(P::Nodes::ViewParamsUploadNode::Build(frame, services, viewId, 64, 64, 64, post, ubo));
+        EXPECT_FLOAT_EQ(ubo.ge_skyLight[1], 1.0f);
+
+        post.AOMultiBounce = 0.35f;
+        ASSERT_TRUE(P::Nodes::ViewParamsUploadNode::Build(frame, services, viewId, 64, 64, 64, post, ubo));
+        EXPECT_NEAR(ubo.ge_skyLight[1], 0.65f, 1e-6f);
+
+        post.AOMultiBounce = 2.0f;
+        ASSERT_TRUE(P::Nodes::ViewParamsUploadNode::Build(frame, services, viewId, 64, 64, 64, post, ubo));
+        EXPECT_FLOAT_EQ(ubo.ge_skyLight[1], 0.0f);
+    }
+    services.Shutdown();
+}
+
 } // namespace

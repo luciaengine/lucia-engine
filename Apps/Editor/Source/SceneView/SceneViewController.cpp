@@ -26,6 +26,7 @@
 #include "SceneView/SceneViewCameraRig.h"
 #include "SceneView/PixelPerfect2D/PixelPerfect2DGrid.h"
 #include "TileMapECS/TileMapPixelGrid.h"
+#include "SceneView/CameraPreviewSettingsSync.h"
 #include "SceneView/SceneViewPostProcessSwitches.h"
 #include "Rendering/Common/Math.h"
 #include "Rendering/Common/Utils.h"
@@ -823,6 +824,7 @@ void SceneViewController::SetChangeNotifications(Editor::EditorChangeNotificatio
 
 std::uint64_t SceneViewController::RequestBookmarkPreview(const SceneViewCameraPose& pose)
 {
+    m_PreviewCameraRenderLayers.reset();
     m_PreviewRequestSerial++;
     m_PreviewPendingSerial = m_PreviewRequestSerial;
     m_PreviewNoDrawRetryFrames = 0;
@@ -872,6 +874,18 @@ std::uint64_t SceneViewController::RequestBookmarkPreview(const SceneViewCameraP
     if (m_PreviewViewId != 0)
         m_RenderServices->Views().SetViewWorldId(m_PreviewViewId, GetWorld().GetWorldId());
     return m_PreviewRequestSerial;
+}
+
+std::uint64_t SceneViewController::RequestCameraEntityPreview(ECS::EntityHandle cameraEntity)
+{
+    const auto pose = Editor::BuildPreviewPoseFromCameraEntity(GetWorld(), cameraEntity);
+    if (!pose)
+        return 0;
+
+    const std::uint64_t serial = RequestBookmarkPreview(*pose);
+    if (const auto* cam = GetWorld().GetComponent<Components::Camera>(cameraEntity))
+        m_PreviewCameraRenderLayers = cam->VisibleLayers;
+    return serial;
 }
 
 bool SceneViewController::FreezePreviewViewIfPending(Engine::Renderer::RenderServices* rs)
@@ -2215,27 +2229,27 @@ bool SceneViewController::DeclarePreviewTargetsRG(
         rs->Views().SetViewCamera(m_PreviewViewId, m_PreviewCameraId);
     // Arm the OnDemand preview view for this frame: RequestViewFrame feeds
     // extraction, batch-key build, and the culling loop once, then the effective
-    // arm (ActiveRenderLayerMask) auto-expires. The preview draws the layers
-    // the Scene View draws (SceneViewLayerFilter); a frame we stop declaring the
-    // preview simply isn't armed and the view lapses to dormant.
+    // arm (ActiveRenderLayerMask) auto-expires. Sync the preview view's rendering
+    // settings (post-processing, exposure, AA, clear state, and layers) from the
+    // active Scene View viewport so camera and bookmark previews match it visually.
     rs->Views().RequestViewFrame(m_PreviewViewId);
-    rs->Views().SetViewRenderLayerMask(
-        m_PreviewViewId, Editor::SceneViewLayerFilter::Get().Layers(EngineCore::GetInstance().GetWorkspaceRoot()));
-    m_PreviewSubmittedThisFrame = true;
-
-    // Always clear (deliberate divergence from the old arm's one-shot
-    // ClearNext): a pool-imported target can be a FRESH physical on ANY
-    // re-import after idle age-out, and Load-on-undefined is never safe. The
-    // preview fully re-renders every pending frame anyway.
+    Editor::ViewportPreviewRenderSettings previewSettings =
+        Editor::CaptureViewportPreviewRenderSettings(*rs, m_ViewId, m_CameraId, GetWorld().GetWorldId());
+    previewSettings.RenderLayerMask =
+        Editor::SceneViewLayerFilter::Get().Layers(EngineCore::GetInstance().GetWorkspaceRoot());
+    if (!previewSettings.HasClearConfig)
     {
-        Rendering::ViewClearConfig clear{};
-        clear.clearColor = true;
-        clear.clearColorValue = ColorUtils::UnpackArgb(Editor::SceneViewSettings::Get().GetBackgroundColor());
-        clear.clearColorValue.a = 1.0f;
-        clear.clearDepth = true;
-        clear.clearDepthValue = Rendering::ReverseZ::kClearFar;
-        rs->Views().SetViewClearConfig(m_PreviewViewId, clear);
+        previewSettings.ClearConfig.clearColor = true;
+        previewSettings.ClearConfig.clearColorValue =
+            ColorUtils::UnpackArgb(Editor::SceneViewSettings::Get().GetBackgroundColor());
+        previewSettings.ClearConfig.clearColorValue.a = 1.0f;
+        previewSettings.ClearConfig.clearDepth = true;
+        previewSettings.ClearConfig.clearDepthValue = Rendering::ReverseZ::kClearFar;
+        previewSettings.HasClearConfig = true;
     }
+    Editor::ApplyViewportPreviewRenderSettings(
+        *rs, m_PreviewViewId, m_PreviewCameraId, previewSettings, m_PreviewCameraRenderLayers);
+    m_PreviewSubmittedThisFrame = true;
 
     // Lighting UBO, same as the old Record path — the preview is its own
     // view; without this the sky renders but lit meshes sample zeroed data.
@@ -2819,6 +2833,7 @@ void SceneViewController::Update(float deltaSeconds, bool moveForward, bool move
             if (effectiveSnapSize < 0.001f) effectiveSnapSize = 0.001f;
         }
         m_TransformTool->SetGridSnap(m_GridSnapEnabled, effectiveSnapSize);
+        m_TransformTool->SetSurfaceSnap(m_SurfaceSnapEnabled, m_SurfaceSnapAlignNormal);
 
         if (m_TransformTool->GetTargetEntity().IsValid() &&
             !m_TransformTool->IsInteractiveEditActive())
@@ -2826,6 +2841,13 @@ void SceneViewController::Update(float deltaSeconds, bool moveForward, bool move
             m_TransformTool->RefreshPivotFromTargetEntity();
         }
     }
+}
+
+bool SceneViewController::SnapSelectedEntitiesToSurface(bool alignNormal)
+{
+    if (!m_TransformTool)
+        return false;
+    return m_TransformTool->SnapSelectedToSurface(alignNormal).SnappedCount > 0;
 }
 
 void SceneViewController::UpdateCamera(float deltaSeconds, bool moveForward, bool moveBackward, bool moveLeft,

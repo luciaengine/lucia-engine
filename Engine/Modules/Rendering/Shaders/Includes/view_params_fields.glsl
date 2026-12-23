@@ -58,6 +58,8 @@ GE_VP_VEC4(ge_renderOrigin)    // 432 xyz = the render origin sector (integers s
                                //     w = the sector size in meters. Origin = xyz * w.
 GE_VP_VEC4(ge_pixelationBand)  // 448 x=start, y=end, z=enabled, w=distance mode.
 GE_VP_VEC4(ge_skyLight)        // 464 x = the planet light's share of this view's sky light on a sphere, 0 to 1
-                               //     (ImageBasedLightingFeature::DecideSkyLightViewShare). yzw reserved.
+                               //     (ImageBasedLightingFeature::DecideSkyLightViewShare).
+                               //     y = single-bounce AO factor (0 = full albedo multi-bounce recovery,
+                               //     1 = single-bounce scalar AO). zw reserved.
 #endif
 #endif

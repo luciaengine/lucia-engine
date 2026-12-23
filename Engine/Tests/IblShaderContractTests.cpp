@@ -364,6 +364,19 @@ TEST(IblShaderContract, MultiBounceCannotBrightenAtFullVisibility)
            "an exact no-op and occlusion can never brighten";
 }
 
+TEST(IblShaderContract, MultiBounceBlendsWithSingleBounceViaViewParams)
+{
+    const std::string source = LoadIblGlslWithoutComments();
+    ASSERT_FALSE(source.empty()) << "ibl.glsl not found via GE_RENDERER_REPO_ROOT";
+
+    const std::string body = StripWhitespace(ExtractFunctionBody(source, "vec3 GE_EvaluateIBL"));
+    ASSERT_FALSE(body.empty()) << "GE_EvaluateIBL not found";
+    EXPECT_NE(body.find("mix(GE_GtaoMultiBounce(so.ao,so.baseColor),vec3(so.ao),clamp(ge_skyLight.y,0.0,1.0))"),
+              std::string::npos)
+        << "GE_EvaluateIBL must blend GE_GtaoMultiBounce toward scalar so.ao via ge_skyLight.y so "
+           "multi-bounce recovery can be disabled or scaled per view while zero-init defaults to full multi-bounce";
+}
+
 // A surface that composes its own environment reflection into its emission (the ocean) sets
 // so.environmentSpecularCoverage to the share of the pixel the standard lobe still covers. The
 // coverage has to scale the WHOLE base lobe, the table's grazing bias included: so.specularWeight

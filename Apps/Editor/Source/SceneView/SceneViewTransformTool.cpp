@@ -3300,17 +3300,60 @@ void TransformTool::ApplyTranslationStep(GameEngine::ECS::World* world, const Ve
     }
 
     // The gizmo pivot moves by this delta. Each entity's target adds the delta in double.
-    const Vector3 appliedWorldDelta = newWorldPos - primaryStart;
+    Vector3 appliedWorldDelta = newWorldPos - primaryStart;
+    std::vector<ECS::EntityHandle> surfaceSnapIgnore;
+    CollisionSnapOptions surfaceSnapOpts{};
+    const bool applySurfaceSnap = m_SurfaceSnapEnabled && !m_Is2DMode;
+    if (applySurfaceSnap)
+    {
+        std::vector<ECS::EntityHandle> dragEntities;
+        dragEntities.reserve(m_TransformDragBaselines.size());
+        for (const auto& base : m_TransformDragBaselines)
+            dragEntities.push_back(base.entity);
+        std::vector<ECS::EntityHandle> ignoredRoots;
+        BuildCollisionSnapTargetsAndIgnoreSet(*world, dragEntities, ignoredRoots, surfaceSnapIgnore);
+        surfaceSnapOpts.AlignToNormal = m_SurfaceSnapAlignNormal;
+        surfaceSnapOpts.UseBoundsBottom = true;
+        surfaceSnapOpts.CustomRaycaster = m_CollisionSnapRaycaster;
+    }
+
     for (const auto& base : m_TransformDragBaselines)
     {
         WorldTransform target = base.worldPose;
         target.Position = Editor::MoveWithPrimary(base.worldPose.Position, primaryStart, newWorldPos);
+        Quaternion targetRot = base.worldRot;
+        bool surfaceSnapped = false;
 
-        (void)Editor::TeleportPhysicsBody(world, base.entity, target.Position, base.worldRot);
+        if (applySurfaceSnap)
+        {
+            WorldTransform snappedPose{};
+            Quaternion snappedRot{};
+            if (ComputeEntityCollisionSnapPose(*world, base.entity, target, base.worldRot,
+                                               surfaceSnapIgnore, surfaceSnapOpts,
+                                               snappedPose, snappedRot))
+            {
+                target = snappedPose;
+                targetRot = snappedRot;
+                surfaceSnapped = true;
+            }
+        }
 
-        // A move writes only the position, so the start basis stays as it is.
+        if (&base == primaryBase && surfaceSnapped)
+            appliedWorldDelta = target.Position - primaryStart;
+
+        (void)Editor::TeleportPhysicsBody(world, base.entity, target.Position, targetRot);
+
         Transform updated = base.localTransform;
-        updated.Position = LocalPositionUnder(base.parentPose, target.Position);
+        if (surfaceSnapped && surfaceSnapOpts.AlignToNormal)
+        {
+            const bool hasParent = world->GetComponent<Parent>(base.entity) != nullptr;
+            updated = Components::LocalTransformUnder(target, hasParent ? &base.parentPose : nullptr);
+        }
+        else
+        {
+            // A move writes only the position, so the start basis stays as it is.
+            updated.Position = LocalPositionUnder(base.parentPose, target.Position);
+        }
         {
             GE_CPU_PROFILE_SCOPE("ECS.AddComponentImmediate.Transform");
             world->AddComponentImmediate(base.entity, updated);
@@ -3339,6 +3382,22 @@ void TransformTool::ApplyTranslationStep(GameEngine::ECS::World* world, const Ve
 float TransformTool::GetRotateSnapIncrementRad() const
 {
     return m_RotateSnapIncrementDeg * (GameEngine::Mathematics::Pi / 180.0f);
+}
+
+CollisionSnapSummary TransformTool::SnapSelectedToSurface(bool alignNormal)
+{
+    GameEngine::ECS::World* world = &GetWorld();
+    const std::vector<ECS::EntityHandle> targets = GetTransformEditTargets(world);
+    CollisionSnapOptions options{};
+    options.AlignToNormal = alignNormal;
+    options.UseBoundsBottom = true;
+    options.CustomRaycaster = m_CollisionSnapRaycaster;
+
+    const CollisionSnapSummary summary =
+        SnapEntitiesToCollisionSurface(*world, targets, options, m_UndoRedo, m_ChangeNotifications);
+    if (summary.SnappedCount > 0)
+        RefreshPivotFromTargetEntity();
+    return summary;
 }
 
 void TransformTool::ApplyRotationDelta(std::uint32_t axisIndex, float deltaRadians)

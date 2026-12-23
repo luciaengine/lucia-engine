@@ -71,6 +71,8 @@ namespace Platform { class Window; }
 	    void SetOnAssignTag(std::function<void(const std::vector<std::filesystem::path>&, const std::string&)> cb);
 	    /// Open Settings → Tags (e.g. "All Tags…" in Tags submenu).
 	    void SetOnOpenSettingsToTags(std::function<void()> cb);
+	    /// Create a companion material asset wired to a shader file.
+	    void SetOnCreateMaterialFromShader(std::function<void(const std::filesystem::path&)> cb);
 
 	    // Show a context menu for the current directory (e.g., when right-clicking
 	    // empty space in the grid). This exposes folder-oriented actions like
@@ -128,6 +130,7 @@ namespace Platform { class Window; }
     std::function<void(const std::filesystem::path&, const std::vector<std::filesystem::path>&)> m_OnAddTag;
     std::function<void(const std::vector<std::filesystem::path>&, const std::string&)> m_OnAssignTag;
     std::function<void()> m_OnOpenSettingsToTags;
+    std::function<void(const std::filesystem::path&)> m_OnCreateMaterialFromShader;
     std::function<void(const std::filesystem::path&, DirectoryAction)> m_OnDirectoryAction;
     std::function<void(SmartFolderAction)> m_OnSmartFolderAction;
     std::function<void()> m_OnPhantomRemoveFromScene;

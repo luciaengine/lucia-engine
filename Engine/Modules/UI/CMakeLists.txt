@@ -96,6 +96,7 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/AccordionItem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Accordion.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/SearchDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/SearchHighlight.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/SearchFieldWithFilter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/FloatingPanel.cpp
 

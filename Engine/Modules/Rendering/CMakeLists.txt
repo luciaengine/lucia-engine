@@ -353,8 +353,8 @@ if(GLSLC_EXECUTABLE)
     list(APPEND FRAGMENT_SHADERS lens_flare.frag)
 
     # 2D sprites (instanced world-space quads, unlit fast path + lit path, alpha blended)
-    list(APPEND VERTEX_SHADERS sprite2d.vert sprite2d_unlit.vert)
-    list(APPEND FRAGMENT_SHADERS sprite2d.frag sprite2d_unlit.frag)
+    list(APPEND VERTEX_SHADERS sprite2d.vert sprite2d_unlit.vert trail3d.vert)
+    list(APPEND FRAGMENT_SHADERS sprite2d.frag sprite2d_unlit.frag trail3d.frag)
     # Sun glare (analytic additive veiling halo)
     list(APPEND VERTEX_SHADERS sun_glare.vert)
     list(APPEND VERTEX_SHADERS sun_glare_ms.vert)
@@ -1689,6 +1689,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(tilemap tilemap.vert tilemap.frag)
     _ge_add_shaderpkg_graphics(sprite2d sprite2d.vert sprite2d.frag)
     _ge_add_shaderpkg_graphics(sprite2d_unlit sprite2d_unlit.vert sprite2d_unlit.frag)
+    _ge_add_shaderpkg_graphics(trail3d trail3d.vert trail3d.frag)
     _ge_add_shaderpkg_graphics(sun_glare sun_glare.vert sun_glare.frag)
     # MSAA variant: same fragment stage, a sampler2DMS depth probe in the vertex stage.
     _ge_add_shaderpkg_graphics(sun_glare_ms sun_glare_ms.vert sun_glare.frag)

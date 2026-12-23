@@ -34,6 +34,7 @@
 #include "Inspectors/PostProcessEffects/HeightFogEffectInspector.h"
 #include "Inspectors/HumanoidRigInspector.h"
 #include "Inspectors/LensFlareSourceInspector.h"
+#include "Inspectors/Trail3DInspector.h"
 #include "Inspectors/LightInspector.h"
 #include "Inspectors/MaterialInspector.h"
 #include "Inspectors/MeasureInspector.h"
@@ -102,6 +103,7 @@ void RegisterBuiltInInspectors()
     RegisterCameraInspector();
     RegisterLightInspector();
     RegisterLensFlareSourceInspector();
+    RegisterTrail3DInspector();
     RegisterMeasureInspector();
     RegisterSkyEnvironmentInspector();
     RegisterAmbientLightInspector();

@@ -390,6 +390,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/ExposureCompensationCurveRow.cpp
 	Source/Inspectors/LightInspector.cpp
 	Source/Inspectors/LensFlareSourceInspector.cpp
+	Source/Inspectors/Trail3DInspector.cpp
 	Source/Inspectors/MeasureInspector.cpp
 	Source/Editor/Hierarchy/HierarchyGameplayTags.cpp
 	Source/Inspectors/Physics/PhysicsBodyInspector.cpp
@@ -672,6 +673,10 @@ set(EDITOR_SOURCES
 	Source/SceneView/SplineTool/SplineJunctionMarkers.cpp
 	Source/SceneView/SplineTool/SplineDrapePolylines.cpp
 	Source/SceneView/SceneViewDropPlacement.cpp
+	Source/SceneView/SceneViewCollisionSnap.cpp
+	Source/SceneView/CameraPreviewSettingsSync.cpp
+	Source/Editor/Assets/ShaderMaterialCreation.cpp
+	Source/Docking/FloatingWindowFullscreen.cpp
 	Source/SceneView/SceneViewport/SceneViewHoverPill.cpp
 	Source/SceneView/SceneViewport/SceneViewport.cpp
 	Source/Collaboration/SceneCollaborationSession.cpp
@@ -1197,6 +1202,11 @@ set(EDITOR_HEADERS
 	Include/SceneView/SceneViewport/SceneViewportMeasureSettings.h
 	Include/SceneView/SceneViewport/SceneViewportRegistry.h
 	Include/SceneView/SceneViewDropPlacement.h
+	Include/SceneView/SceneViewCollisionSnap.h
+	Include/SceneView/CameraPreviewSettingsSync.h
+	Include/Editor/Assets/ShaderMaterialCreation.h
+	Include/Docking/FloatingWindowFullscreen.h
+	Include/UI/SharedAssetHighlight.h
 	Include/SceneView/SceneViewNoticeOverlay.h
 	Include/SceneView/ForestStageOverlay.h
 	Include/SceneView/SceneViewExposureHintOverlay.h
@@ -1314,6 +1324,7 @@ set(EDITOR_SDK_SOURCES
 	Source/UI/AssetBoundDockPanel.cpp
 	Source/UI/ReferenceFieldBase.cpp
 	Source/UI/AssetField.cpp
+	Source/UI/SharedAssetHighlight.cpp
 	Source/UI/ActivateOnRelease.cpp
 	Source/UI/Controls/CollapsibleInfoCard.cpp
 	# The inspector notice, in the SDK so a package's settings row shows a finding and its fix.

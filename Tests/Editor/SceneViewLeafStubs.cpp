@@ -55,6 +55,7 @@ namespace GameEngine
     void SceneViewController::Toggle2DMode() {}
     void SceneViewController::SetCameraFrameGuide(bool) {}
     void SceneViewController::RefreshPixelPerfect2D() {}
+    bool SceneViewController::SnapSelectedEntitiesToSurface(bool) { return false; }
 
     // The Mark-up tool returns its view to the transform tool after a placement; the
     // mark-up tests drive PlaceMarkup, never a live view.
