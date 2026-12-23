@@ -29,6 +29,19 @@ Transform.position = (-8, -4.5, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="build_pad"]
+HierarchyOrder.order = 2
+Name.value = "Build Pad"
+RenderSorting.OrderInLayer = 2
+Sprite2D.Texture = [path="Textures/build_pad.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-1.55, -1.65, -0.025)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="shadow_keep"]
 HierarchyOrder.order = 3
 Name.value = "Shadow Keep"
@@ -65,6 +78,19 @@ Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
 Transform.position = (-2.2, 2.2, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_tower"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Tower"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_tower.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-1.55, -1.65, -0.02)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -107,6 +133,19 @@ Transform.position = (-2.35, 1.05, -0.02)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="shadow_vanguard"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Vanguard"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_unit.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-4.25, -0.35, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="shadow_raider"]
 HierarchyOrder.order = 3
 Name.value = "Shadow Raider"
@@ -130,6 +169,19 @@ Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
 Transform.position = (3.85, -0.75, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_hexwisp"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Hexwisp"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_unit.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (4.45, 0.95, -0.02)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -175,6 +227,20 @@ Transform.position = (-2.2, 2.2, -0.05)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="guard_tower"]
+HierarchyOrder.order = 42
+Name.value = "Guard Tower"
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/guard_tower.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-1.55, -1.65, -0.05)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="selection_ring"]
 HierarchyOrder.order = 5
 Name.value = "Selection Ring"
@@ -211,6 +277,19 @@ Sprite2D.Visible = false
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
 Transform.position = (-2.35, 1.05, -0.08)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_ring_4"]
+HierarchyOrder.order = 5
+Name.value = "Selection Ring 4"
+RenderSorting.OrderInLayer = 5
+Sprite2D.Texture = [path="Textures/selection_ring.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-4.25, -0.35, -0.08)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -253,6 +332,32 @@ Transform.position = (-2.35, 1.05, -0.075)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="hover_ring_4"]
+HierarchyOrder.order = 6
+Name.value = "Hover Ring 4"
+RenderSorting.OrderInLayer = 7
+Sprite2D.Texture = [path="Textures/hover_ring.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-4.25, -0.35, -0.075)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hover_ring_castle"]
+HierarchyOrder.order = 14
+Name.value = "Hover Ring Castle"
+RenderSorting.OrderInLayer = 14
+Sprite2D.Texture = [path="Textures/hover_ring_castle.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-5.85, 0.5, -0.14)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="target_reticle"]
 HierarchyOrder.order = 7
 Name.value = "Target Reticle"
@@ -263,6 +368,32 @@ Sprite2D.Visible = false
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
 Transform.position = (2.75, 0.35, -0.17)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="target_reticle_castle"]
+HierarchyOrder.order = 15
+Name.value = "Target Reticle Castle"
+RenderSorting.OrderInLayer = 15
+Sprite2D.Texture = [path="Textures/target_reticle_castle.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (5.85, 0.5, -0.17)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="order_ping"]
+HierarchyOrder.order = 16
+Name.value = "Order Ping"
+RenderSorting.OrderInLayer = 16
+Sprite2D.Texture = [path="Textures/order_ping.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.17)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -317,6 +448,10 @@ Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
 [entity id="blue_harvester"]
+GameLogicGraph.graph = [path="Graphs/RTSHarvesterAI.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
 HierarchyOrder.order = 10
 Name.value = "Blue Harvester"
 NetIdentity.NetId = 104
@@ -330,6 +465,23 @@ Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
 Transform.position = (-2.35, 1.05, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="blue_vanguard"]
+HierarchyOrder.order = 10
+Name.value = "Blue Vanguard"
+NetIdentity.NetId = 106
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/vanguard_blue.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-4.25, -0.35, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -375,6 +527,27 @@ Transform.position = (3.85, -0.75, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="red_archer"]
+GameLogicGraph.graph = [path="Graphs/EnemyCaster.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 10
+Name.value = "Red Archer"
+NetIdentity.NetId = 107
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
+RenderSorting.OrderInLayer = 10
+RenderSorting.SortByY = true
+Sprite2D.Texture = [path="Textures/archer_red.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (4.45, 0.95, -0.1)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="arrow_bolt"]
 HierarchyOrder.order = 14
 Name.value = "Arrow Bolt"
@@ -388,9 +561,48 @@ Transform.position = (0, 0, -0.18)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="tower_bolt"]
+HierarchyOrder.order = 14
+Name.value = "Tower Bolt"
+RenderSorting.OrderInLayer = 15
+Sprite2D.Texture = [path="Textures/arrow_projectile.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.18)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="keep_bolt"]
+HierarchyOrder.order = 14
+Name.value = "Keep Bolt"
+RenderSorting.OrderInLayer = 15
+Sprite2D.Texture = [path="Textures/arrow_projectile.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.18)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="enemy_bolt"]
 HierarchyOrder.order = 14
 Name.value = "Enemy Bolt"
+RenderSorting.OrderInLayer = 15
+Sprite2D.Texture = [path="Textures/enemy_bolt.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.18)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hex_bolt"]
+HierarchyOrder.order = 14
+Name.value = "Hex Bolt"
 RenderSorting.OrderInLayer = 15
 Sprite2D.Texture = [path="Textures/enemy_bolt.png"]
 Sprite2D.PixelsPerUnit = 32
@@ -622,6 +834,58 @@ Transform.position = (-2.35, 1.83, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="hp_bg_vanguard"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Vanguard"
+RenderSorting.OrderInLayer = 30
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-4.25, 0.49, -0.30)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_vanguard"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Vanguard"
+RenderSorting.OrderInLayer = 31
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-4.25, 0.49, -0.31)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_tower"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Tower"
+RenderSorting.OrderInLayer = 30
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-1.55, -0.5, -0.30)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_tower"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Tower"
+RenderSorting.OrderInLayer = 31
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-1.55, -0.5, -0.31)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="hp_bg_keep"]
 HierarchyOrder.order = 20
 Name.value = "HP Bg Keep"
@@ -657,7 +921,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (2.75, 1.19, -0.30)
+Transform.position = (2.75, 1.17, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -670,7 +934,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (2.75, 1.19, -0.31)
+Transform.position = (2.75, 1.17, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -683,7 +947,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (3.85, 0.13, -0.30)
+Transform.position = (3.85, 0.09, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -696,7 +960,33 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (3.85, 0.13, -0.31)
+Transform.position = (3.85, 0.09, -0.31)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_bg_hexwisp"]
+HierarchyOrder.order = 20
+Name.value = "HP Bg Hexwisp"
+RenderSorting.OrderInLayer = 30
+Sprite2D.Texture = [path="Textures/health_bar_bg.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (4.45, 1.77, -0.30)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hp_fill_hexwisp"]
+HierarchyOrder.order = 21
+Name.value = "HP Fill Hexwisp"
+RenderSorting.OrderInLayer = 31
+Sprite2D.Texture = [path="Textures/health_bar_fill.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (4.45, 1.77, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -760,6 +1050,28 @@ GameLogicGraph.runOnUpdate = true
 GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
 HierarchyOrder.order = 310
 Name.value = "RTS Combat System"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="rts_production"]
+GameLogicGraph.graph = [path="Graphs/RTSProduction.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 312
+Name.value = "RTS Production"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="rts_waves"]
+GameLogicGraph.graph = [path="Graphs/RTSWaveAI.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 314
+Name.value = "RTS Waves"
 Transform.position = (0, 0, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)

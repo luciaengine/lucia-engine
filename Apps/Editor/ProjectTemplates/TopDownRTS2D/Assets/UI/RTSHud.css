@@ -1,6 +1,6 @@
-/* Classic 16-bit console strategy HUD stylesheet.
+/* Cozy 16-bit storybook strategy HUD stylesheet.
    Authored directly on the game's 512x288 pixel grid with uniform panel
-   heights, symmetrical button widths, and crisp bevel frames. */
+   heights, symmetrical button widths, and warm sunlit bevel frames. */
 
 .hud-root {
     position: absolute;
@@ -21,11 +21,11 @@
 }
 
 .hud-panel {
-    background-color: #192c66;
-    background-image: linear-gradient(180deg, #24408d 0%, #101d47 100%);
-    border: 1px solid #f7e29c;
+    background-color: #1b3064;
+    background-image: linear-gradient(180deg, #27448a 0%, #101e44 100%);
+    border: 1px solid #f8e096;
     border-radius: 0px;
-    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #6d5320, 2px 2px 0px rgba(8, 10, 18, 0.9);
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #6f531e, 2px 2px 0px rgba(16, 12, 20, 0.85);
 }
 
 .hud-icon {
@@ -50,10 +50,14 @@
     background-image: url("Textures/ui_fort.png");
 }
 
+.icon-wave {
+    background-image: url("Textures/ui_wave.png");
+}
+
 .divider-v {
     width: 1px;
     height: 12px;
-    background-color: #c8a252;
+    background-color: #cfa654;
     flex-shrink: 0;
 }
 
@@ -81,33 +85,46 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    width: 150px;
+    width: 170px;
     height: 22px;
-    gap: 4px;
-    padding: 0px 5px;
+    gap: 3px;
+    padding: 0px 4px;
     flex-shrink: 0;
 }
 
 .resource-gold {
-    width: 58px;
+    width: 54px;
     color: #ffe270;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .resource-squad {
-    width: 56px;
-    color: #9ce0ff;
+    width: 48px;
+    color: #a4e4ff;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.resource-wave {
+    width: 18px;
+    color: #ffca84;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    letter-spacing: 0px;
+    line-height: 1;
+    text-align: center;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -116,20 +133,20 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 152px;
+    width: 138px;
     height: 22px;
-    padding: 0px 5px;
+    padding: 0px 4px;
     flex-shrink: 0;
 }
 
 .status-text {
-    color: #f8f4e3;
+    color: #faf4e2;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
     text-align: center;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -139,10 +156,10 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    width: 196px;
+    width: 186px;
     height: 22px;
-    gap: 5px;
-    padding: 2px 5px;
+    gap: 4px;
+    padding: 2px 4px;
     flex-shrink: 0;
 }
 
@@ -151,7 +168,7 @@
     flex-direction: column;
     justify-content: center;
     gap: 2px;
-    width: 86px;
+    width: 84px;
     flex-shrink: 0;
 }
 
@@ -163,18 +180,18 @@
 }
 
 .base-label {
-    width: 76px;
+    width: 74px;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .base-blue {
-    color: #8ad4ff;
+    color: #8fd8ff;
 }
 
 .base-red {
@@ -185,28 +202,28 @@
     width: 100%;
     height: 5px;
     padding: 0px;
-    border: 1px solid #090c16;
+    border: 1px solid #140f18;
     border-radius: 0px;
-    background-color: #0d1220;
+    background-color: #0e1322;
     --ui_progress_radius: 0px;
-    --ui_color_progress_track: #0d1220;
+    --ui_color_progress_track: #0e1322;
 }
 
 .bar-blue {
-    --ui_color_progress_fill: #4ab2ff;
+    --ui_color_progress_fill: #4ab6ff;
 }
 
 .bar-red {
-    --ui_color_progress_fill: #eb4a42;
+    --ui_color_progress_fill: #ed5248;
 }
 
-/* ── Bottom Command Dock (uniform 434px deck, uniform 34px card/btn height) ─ */
+/* ── Bottom Command Dock (uniform 496px width, selection readout + deck) ─── */
 
 .command-dock {
     position: absolute;
     left: 5px;
     right: 5px;
-    bottom: 4px;
+    bottom: 3px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -214,14 +231,49 @@
     pointer-events: none;
 }
 
+.selection-strip {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 496px;
+    height: 14px;
+    padding: 0px 5px;
+    flex-shrink: 0;
+}
+
+.selected-name-text {
+    color: #ffe896;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    letter-spacing: 0px;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #0d0a12;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.production-status-text {
+    color: #9ce8ff;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    letter-spacing: 0px;
+    line-height: 1;
+    text-align: right;
+    text-shadow: 1px 1px 0px #0d0a12;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
 .command-bar {
     display: flex;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    width: 434px;
-    gap: 4px;
-    padding: 4px 5px;
+    width: 496px;
+    height: 42px;
+    gap: 3px;
+    padding: 3px 4px;
     flex-shrink: 0;
 }
 
@@ -238,29 +290,29 @@
     flex-direction: column;
     align-items: center;
     justify-content: space-between;
-    width: 64px;
+    width: 54px;
     height: 34px;
-    padding: 2px 3px;
-    background-color: #142252;
-    border: 1px solid #6e86c4;
+    padding: 2px 2px;
+    background-color: #162658;
+    border: 1px solid #7690cc;
     border-radius: 0px;
     flex-shrink: 0;
 }
 
 .unit-card:hover {
     border-color: #8ef0ff;
-    background-color: #1e3575;
+    background-color: #20387c;
 }
 
 .unit-card.selected {
-    background-color: #2b4d9e;
+    background-color: #2d52a4;
     border: 1px solid #ffe270;
     box-shadow: inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #8f6b1c;
 }
 
 .unit-card.fallen {
     opacity: 0.45;
-    border-color: #824040;
+    border-color: #8a4c50;
 }
 
 .unit-btn {
@@ -272,20 +324,20 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: #1d3270;
-    border: 1px solid #96b0e8;
+    background-color: #1f3676;
+    border: 1px solid #9ab4ec;
     border-radius: 0px;
     color: #fff8e6;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .unit-btn:hover {
-    background-color: #3052b0;
+    background-color: #3456b4;
     border-color: #8ef0ff;
 }
 
@@ -297,12 +349,12 @@
     width: 100%;
     height: 5px;
     padding: 0px;
-    border: 1px solid #090c16;
+    border: 1px solid #140f18;
     border-radius: 0px;
-    background-color: #0d1220;
+    background-color: #0e1322;
     --ui_progress_radius: 0px;
-    --ui_color_progress_track: #0d1220;
-    --ui_color_progress_fill: #42e868;
+    --ui_color_progress_track: #0e1322;
+    --ui_color_progress_fill: #46ea6e;
 }
 
 .base-hp-bar .progress-bar-fill,
@@ -318,12 +370,12 @@
 .unit-hp-text {
     width: 100%;
     text-align: center;
-    color: #f0f4ff;
+    color: #f4f6ff;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -336,31 +388,31 @@
     flex-shrink: 0;
 }
 
-/* All 4 command buttons locked to identical 52x34 dimensions matching card height */
+/* All 5 action buttons locked to uniform 48x34 dimensions matching card height */
 .cmd-btn {
-    width: 52px;
+    width: 48px;
     height: 34px;
     min-width: 0px;
     min-height: 0px;
-    padding: 0px 2px;
+    padding: 0px 1px;
     display: flex;
     align-items: center;
     justify-content: center;
     background-color: #21387a;
     border: 1px solid #b4c8f4;
     border-radius: 0px;
-    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #dfe9ff, inset -1px -1px 0px #101d47;
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #dfe9ff, inset -1px -1px 0px #101d47;
     color: #fff8e6;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .cmd-btn:hover {
-    background-color: #3556b4;
+    background-color: #3658b6;
     border-color: #8ef0ff;
 }
 
@@ -373,34 +425,48 @@
 }
 
 .cmd-attack {
-    background-color: #7d2424;
+    background-color: #80262a;
     border-color: #f59c90;
-    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #ffd4cc, inset -1px -1px 0px #3c0e0e;
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #ffd4cc, inset -1px -1px 0px #3c0e0e;
 }
 
 .cmd-attack:hover {
-    background-color: #a83232;
+    background-color: #aa3438;
     border-color: #ffe270;
 }
 
-.cmd-reinforce.affordable {
-    background-color: #1e623a;
+.cmd-reinforce.affordable,
+.cmd-tower.affordable,
+.cmd-forge.affordable {
+    background-color: #20663c;
     border-color: #90f2b0;
-    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #d4ffe2, inset -1px -1px 0px #0c2e1b;
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #d4ffe2, inset -1px -1px 0px #0c2e1b;
 }
 
-.cmd-reinforce.affordable:hover {
-    background-color: #28824e;
+.cmd-tower.affordable {
+    background-color: #1f5a76;
+    border-color: #8ee8ff;
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #d2f8ff, inset -1px -1px 0px #0d2b3c;
+}
+
+.cmd-forge.affordable {
+    background-color: #74501c;
     border-color: #ffe270;
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #fff2c2, inset -1px -1px 0px #3a2408;
 }
 
-.cmd-reinforce.disabled {
+.cmd-reinforce.affordable:hover,
+.cmd-tower.affordable:hover,
+.cmd-forge.affordable:hover {
+    border-color: #fff4b8;
+    filter: brightness(1.18);
+}
+
+.cmd-reinforce.disabled,
+.cmd-tower.disabled,
+.cmd-forge.disabled {
     opacity: 0.45;
     border-color: #727e96;
-}
-
-.cmd-reset {
-    border-color: #f7e29c;
 }
 
 .button-text {
@@ -409,31 +475,67 @@
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     pointer-events: none;
 }
 
+.controls-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    width: 496px;
+    height: 14px;
+    gap: 3px;
+    flex-shrink: 0;
+}
+
 .controls-hint {
+    flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 434px;
     height: 14px;
     padding: 0px 5px;
     background-color: #142252;
-    background-image: linear-gradient(180deg, #1b2f70 0%, #0d1738 100%);
-    border: 1px solid #c8a252;
+    background-image: linear-gradient(180deg, #1d3170 0%, #0e1838 100%);
+    border: 1px solid #cfa654;
     border-radius: 0px;
-    box-shadow: 0 0 0 1px #090c16, 2px 2px 0px rgba(8, 10, 18, 0.85);
-    color: #efe8d2;
+    box-shadow: 0 0 0 1px #140f18, 2px 2px 0px rgba(16, 12, 20, 0.8);
+    color: #f2ebd4;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
+    white-space: nowrap;
+}
+
+.reset-btn {
+    width: 48px;
+    height: 14px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #1e326e;
+    border: 1px solid #f8e096;
+    border-radius: 0px;
+    box-shadow: 0 0 0 1px #140f18, 2px 2px 0px rgba(16, 12, 20, 0.8);
+    color: #fff6d8;
+    font-family: "Pixel16", monospace;
+    font-size: 8px;
+    line-height: 1;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
     flex-shrink: 0;
+}
+
+.reset-btn:hover {
+    background-color: #3254b0;
+    border-color: #8ef0ff;
 }
 
 /* ── Outcome Modal Overlay ───────────────────────────────────────────────── */
@@ -447,7 +549,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(8, 10, 20, 0.62);
+    background-color: rgba(12, 10, 20, 0.62);
 }
 
 .outcome-card {
@@ -456,11 +558,11 @@
     align-items: center;
     gap: 6px;
     padding: 12px 20px;
-    background-color: #192c66;
-    background-image: linear-gradient(180deg, #24408d 0%, #101d47 100%);
+    background-color: #1b3064;
+    background-image: linear-gradient(180deg, #27448a 0%, #101e44 100%);
     border: 1px solid #ffe270;
     border-radius: 0px;
-    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #6d5320, 3px 3px 0px rgba(8, 10, 18, 0.95);
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #6f531e, 3px 3px 0px rgba(12, 10, 20, 0.95);
 }
 
 .outcome-panel.victory .outcome-card {
@@ -477,7 +579,7 @@
     font-size: 16px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 2px 2px 0px #080b14;
+    text-shadow: 2px 2px 0px #0d0a12;
     white-space: nowrap;
 }
 
@@ -486,12 +588,12 @@
 }
 
 .outcome-subtitle {
-    color: #f8f4e3;
+    color: #faf4e2;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     letter-spacing: 0px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
 }
 
@@ -508,12 +610,12 @@
     background-color: #2448a8;
     border: 1px solid #ffe270;
     border-radius: 0px;
-    box-shadow: 0 0 0 1px #090c16, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #122258;
+    box-shadow: 0 0 0 1px #140f18, inset 1px 1px 0px #fff4cc, inset -1px -1px 0px #122258;
     color: #fff8e6;
     font-family: "Pixel16", monospace;
     font-size: 8px;
     line-height: 1;
-    text-shadow: 1px 1px 0px #080b14;
+    text-shadow: 1px 1px 0px #0d0a12;
     white-space: nowrap;
 }
 

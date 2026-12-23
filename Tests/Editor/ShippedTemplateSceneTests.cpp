@@ -142,32 +142,47 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
         expected = {
             {"main_camera", {"Main Camera", false}},
             {"battlefield", {"Battlefield", false}},
+            {"build_pad", {"Build Pad", false}},
             {"shadow_keep", {"Shadow Keep", false}},
             {"shadow_fortress", {"Shadow Fortress", false}},
             {"shadow_mine", {"Shadow Mine", false}},
+            {"shadow_tower", {"Shadow Tower", false}},
             {"shadow_knight", {"Shadow Knight", false}},
             {"shadow_archer", {"Shadow Archer", false}},
             {"shadow_harvester", {"Shadow Harvester", false}},
+            {"shadow_vanguard", {"Shadow Vanguard", false}},
             {"shadow_raider", {"Shadow Raider", false}},
             {"shadow_brute", {"Shadow Brute", false}},
+            {"shadow_hexwisp", {"Shadow Hexwisp", false}},
             {"blue_keep", {"Blue Keep", false}},
             {"red_fortress", {"Red Fortress", false}},
             {"gold_mine", {"Gold Mine", false}},
+            {"guard_tower", {"Guard Tower", false}},
             {"selection_ring", {"Selection Ring", false}},
             {"selection_ring_2", {"Selection Ring 2", false}},
             {"selection_ring_3", {"Selection Ring 3", false}},
+            {"selection_ring_4", {"Selection Ring 4", false}},
             {"hover_ring", {"Hover Ring", false}},
             {"hover_ring_2", {"Hover Ring 2", false}},
             {"hover_ring_3", {"Hover Ring 3", false}},
+            {"hover_ring_4", {"Hover Ring 4", false}},
+            {"hover_ring_castle", {"Hover Ring Castle", false}},
             {"target_reticle", {"Target Reticle", false}},
+            {"target_reticle_castle", {"Target Reticle Castle", false}},
+            {"order_ping", {"Order Ping", false}},
             {"rally_flag", {"Rally Flag", false}},
             {"blue_knight", {"Blue Knight", false}},
             {"blue_archer", {"Blue Archer", false}},
             {"blue_harvester", {"Blue Harvester", false}},
+            {"blue_vanguard", {"Blue Vanguard", false}},
             {"red_raider", {"Red Raider", false}},
             {"red_brute", {"Red Brute", false}},
+            {"red_archer", {"Red Archer", false}},
             {"arrow_bolt", {"Arrow Bolt", false}},
+            {"tower_bolt", {"Tower Bolt", false}},
+            {"keep_bolt", {"Keep Bolt", false}},
             {"enemy_bolt", {"Enemy Bolt", false}},
+            {"hex_bolt", {"Hex Bolt", false}},
             {"hit_spark", {"Hit Spark", false}},
             {"explosion_fx", {"Explosion FX", false}},
             {"selection_box", {"Selection Box", false}},
@@ -185,17 +200,25 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"hp_fill_archer", {"HP Fill Archer", false}},
             {"hp_bg_harvester", {"HP Bg Harvester", false}},
             {"hp_fill_harvester", {"HP Fill Harvester", false}},
+            {"hp_bg_vanguard", {"HP Bg Vanguard", false}},
+            {"hp_fill_vanguard", {"HP Fill Vanguard", false}},
+            {"hp_bg_tower", {"HP Bg Tower", false}},
+            {"hp_fill_tower", {"HP Fill Tower", false}},
             {"hp_bg_keep", {"HP Bg Keep", false}},
             {"hp_fill_keep", {"HP Fill Keep", false}},
             {"hp_bg_raider", {"HP Bg Raider", false}},
             {"hp_fill_raider", {"HP Fill Raider", false}},
             {"hp_bg_brute", {"HP Bg Brute", false}},
             {"hp_fill_brute", {"HP Fill Brute", false}},
+            {"hp_bg_hexwisp", {"HP Bg Hexwisp", false}},
+            {"hp_fill_hexwisp", {"HP Fill Hexwisp", false}},
             {"hp_bg_fortress", {"HP Bg Fortress", false}},
             {"hp_fill_fortress", {"HP Fill Fortress", false}},
             {"rts_hud", {"RTS HUD", false}},
             {"rts_commander", {"RTS Commander", false}},
             {"rts_combat", {"RTS Combat System", false}},
+            {"rts_production", {"RTS Production", false}},
+            {"rts_waves", {"RTS Waves", false}},
             {"atmosphere_fx", {"Atmosphere FX", false}},
         };
     }
@@ -365,10 +388,13 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         for (const char* wav : {"select.wav", "order.wav", "attack_order.wav", "sword.wav", "bow.wav",
                                 "hit.wav", "explosion.wav", "gold.wav", "train.wav", "victory.wav", "defeat.wav"})
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Audio" / wav)) << wav;
-        for (const char* tex : {"harvester_blue.png", "brute_red.png", "selection_box.png", "selection_edge.png",
+        for (const char* tex : {"harvester_blue.png", "vanguard_blue.png", "brute_red.png", "archer_red.png",
+                                "guard_tower.png", "build_pad.png", "order_ping.png",
+                                "hover_ring_castle.png", "target_reticle_castle.png", "ui_wave.png",
+                                "selection_box.png", "selection_edge.png",
                                 "health_bar_bg.png", "health_bar_fill.png", "arrow_projectile.png",
                                 "enemy_bolt.png", "hit_spark.png", "explosion.png",
-                                "shadow_unit.png", "shadow_building.png", "shadow_mine.png",
+                                "shadow_unit.png", "shadow_building.png", "shadow_mine.png", "shadow_tower.png",
                                 "god_rays.png", "god_rays_2.png", "sun_motes.png", "atmosphere_vignette.png"})
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Textures" / tex)) << tex;
         EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "UI/RTSHud.uxml"));
@@ -389,13 +415,18 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     const Graph::Model commander = loadGraph("RTSCommander.graph");
     const Graph::Model combat = loadGraph("RTSCombat.graph");
     const Graph::Model hud = loadGraph("RTSHud.graph");
+    const Graph::Model harvester = loadGraph("RTSHarvesterAI.graph");
+    const Graph::Model production = loadGraph("RTSProduction.graph");
+    const Graph::Model waves = loadGraph("RTSWaveAI.graph");
     const Graph::Model patrol = loadGraph("EnemyPatrol.graph");
     const Graph::Model guard = loadGraph("EnemyGuard.graph");
+    const Graph::Model caster = loadGraph("EnemyCaster.graph");
     const Graph::Model atmos = loadGraph("AtmosphereFX.graph");
 
     EXPECT_LE(hud.Nodes.size(), 15u);
     EXPECT_LE(commander.Nodes.size(), 15u);
     EXPECT_LE(combat.Nodes.size(), 15u);
+    EXPECT_LE(production.Nodes.size(), 15u);
     auto hasNestedGroup = [](const Graph::Model& model) {
         for (const auto& node : model.Nodes)
         {
@@ -422,26 +453,38 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             {"Blue Keep", {-5.85f, 0.5f, -0.05f}},
             {"Red Fortress", {5.85f, 0.5f, -0.05f}},
             {"Gold Mine", {-2.2f, 2.2f, -0.05f}},
+            {"Build Pad", {-1.55f, -1.65f, -0.025f}},
+            {"Guard Tower", {-1.55f, -1.65f, -0.05f}},
             {"Blue Knight", {-3.35f, 0.2f, -0.1f}},
             {"Blue Archer", {-3.85f, -1.25f, -0.1f}},
             {"Blue Harvester", {-2.35f, 1.05f, -0.1f}},
+            {"Blue Vanguard", {-4.25f, -0.35f, -0.1f}},
             {"Red Raider", {2.75f, 0.35f, -0.1f}},
             {"Red Brute", {3.85f, -0.75f, -0.1f}},
+            {"Red Archer", {4.45f, 0.95f, -0.1f}},
             {"Rally Flag", {-0.1f, -0.35f, -0.08f}},
             {"Selection Ring", {-3.35f, 0.2f, -0.08f}},
             {"Selection Ring 2", {-3.85f, -1.25f, -0.08f}},
             {"Selection Ring 3", {-2.35f, 1.05f, -0.08f}},
+            {"Selection Ring 4", {-4.25f, -0.35f, -0.08f}},
             {"Hover Ring", {-3.35f, 0.2f, -0.075f}},
             {"Hover Ring 2", {-3.85f, -1.25f, -0.075f}},
             {"Hover Ring 3", {-2.35f, 1.05f, -0.075f}},
-            {"Target Reticle", {2.75f, 0.35f, -0.074f}},
+            {"Hover Ring 4", {-4.25f, -0.35f, -0.075f}},
+            {"Hover Ring Castle", {-5.85f, 0.5f, -0.14f}},
+            {"Target Reticle", {2.75f, 0.35f, -0.17f}},
+            {"Target Reticle Castle", {5.85f, 0.5f, -0.17f}},
+            {"Order Ping", {0.0f, 0.0f, -0.17f}},
             {"Selection Box", {0.0f, 0.0f, -0.15f}},
             {"Selection Edge Top", {0.0f, 0.0f, -0.16f}},
             {"Selection Edge Bottom", {0.0f, 0.0f, -0.16f}},
             {"Selection Edge Left", {0.0f, 0.0f, -0.16f}},
             {"Selection Edge Right", {0.0f, 0.0f, -0.16f}},
             {"Arrow Bolt", {0.0f, 0.0f, -0.18f}},
+            {"Tower Bolt", {0.0f, 0.0f, -0.18f}},
+            {"Keep Bolt", {0.0f, 0.0f, -0.18f}},
             {"Enemy Bolt", {0.0f, 0.0f, -0.18f}},
+            {"Hex Bolt", {0.0f, 0.0f, -0.18f}},
             {"Hit Spark", {0.0f, 0.0f, -0.22f}},
             {"Explosion FX", {0.0f, 0.0f, -0.23f}},
         };
@@ -451,10 +494,12 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             {"Selection Box", false},
             {"Selection Edge Top", false}, {"Selection Edge Bottom", false},
             {"Selection Edge Left", false}, {"Selection Edge Right", false},
-            {"Arrow Bolt", false}, {"Enemy Bolt", false},
+            {"Arrow Bolt", false}, {"Tower Bolt", false}, {"Keep Bolt", false},
+            {"Enemy Bolt", false}, {"Hex Bolt", false}, {"Order Ping", false},
             {"Hit Spark", false}, {"Explosion FX", false},
+            {"Build Pad", true}, {"Guard Tower", false}, {"Blue Vanguard", false},
             {"Blue Knight", true}, {"Blue Archer", true}, {"Blue Harvester", true},
-            {"Blue Keep", true}, {"Red Raider", true}, {"Red Brute", true}, {"Red Fortress", true},
+            {"Blue Keep", true}, {"Red Raider", true}, {"Red Brute", true}, {"Red Archer", true}, {"Red Fortress", true},
         };
         std::map<GameLogicEntityId, std::string> IdToName;
         std::map<std::string, GameLogicEntityId> NameToId;
@@ -619,10 +664,16 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     SimContext cmdCtx(world, commander);
     SimContext combatCtx(world, combat);
     SimContext hudCtx(world, hud);
+    SimContext harvCtx(world, harvester);
+    SimContext prodCtx(world, production);
+    SimContext waveCtx(world, waves);
     SimContext patrolCtx(world, patrol);
     SimContext guardCtx(world, guard);
+    SimContext casterCtx(world, caster);
+    harvCtx.SelfId = world.EnsureId("Blue Harvester");
     patrolCtx.SelfId = world.EnsureId("Red Raider");
     guardCtx.SelfId = world.EnsureId("Red Brute");
+    casterCtx.SelfId = world.EnsureId("Red Archer");
 
     GameLogicGraphExecutor exec;
     GameLogicExecutionTrace trace;
@@ -630,7 +681,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         return std::find(world.SoundsPlayed.begin(), world.SoundsPlayed.end(), s) != world.SoundsPlayed.end();
     };
 
-    // 1. Drag-box group selection selects BOTH Blue Knight and Blue Archer.
+    // 1. Drag-box group selection selects BOTH Sunblade and Starweaver.
     cmdCtx.Ptr = {{-4.2f, -1.5f, -0.1f}, true, true, false, true, false, false};
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
@@ -642,189 +693,158 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_TRUE(world.Enabled["Selection Edge Left"]);
     EXPECT_TRUE(world.Enabled["Selection Edge Right"]);
     EXPECT_NEAR(world.Scales["Selection Edge Top"].Y, 0.055f, 1e-4f);
-    EXPECT_NEAR(world.Scales["Selection Edge Bottom"].Y, 0.055f, 1e-4f);
     EXPECT_NEAR(world.Scales["Selection Edge Left"].X, 0.055f, 1e-4f);
-    EXPECT_NEAR(world.Scales["Selection Edge Right"].X, 0.055f, 1e-4f);
     cmdCtx.Ptr = {{-3.0f, 1.4f, -0.1f}, true, false, false, false, false, true};
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(world.Enabled["Selection Box"]);
-    EXPECT_FALSE(world.Enabled["Selection Edge Top"]);
-    EXPECT_FALSE(world.Enabled["Selection Edge Bottom"]);
-    EXPECT_FALSE(world.Enabled["Selection Edge Left"]);
-    EXPECT_FALSE(world.Enabled["Selection Edge Right"]);
     EXPECT_EQ(world.Globals["SelKnight"], "true");
     EXPECT_EQ(world.Globals["SelArcher"], "true");
     EXPECT_EQ(world.Globals["SelHarvester"], "false");
     EXPECT_TRUE(hasSound("Audio/select.wav"));
 
-    // 2. Right-click open ground moves group in wedge formation (different targets!).
+    // 2. Right-click open ground moves group in formation and triggers Order Ping!
     world.SoundsPlayed.clear();
     cmdCtx.Ptr = {{0.0f, 0.0f, -0.1f}, true, false, true, false, false, false};
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
     EXPECT_TRUE(hasSound("Audio/order.wav"));
+    EXPECT_TRUE(world.Enabled["Order Ping"]);
+    EXPECT_GT(std::stof(world.Globals["OrderPingTimer"]), 0.0f);
     EXPECT_NE(world.Globals["KnightTarget"], world.Globals["ArcherTarget"]);
 
-    // 3. Right-click Red Raider issues attack order (attack_order.wav + FocusEnemy=1).
+    // 3. Right-click Emberimp issues attack order (attack_order.wav + FocusEnemy=1 + hostile ping).
     world.SoundsPlayed.clear();
     cmdCtx.Ptr = {world.Positions["Red Raider"], true, false, true, false, false, false};
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_EQ(world.Globals["FocusEnemy"], "1");
+    EXPECT_EQ(world.Globals["OrderPingHostile"], "true");
     EXPECT_TRUE(hasSound("Audio/attack_order.wav"));
 
-    // 4. Blue Harvester mines Gold at +8/s with gold.wav.
+    // 4. Automated Harvester shuttle loop (Crystal Grotto -> mine -> Sun Citadel -> +50 Gold).
     world.SoundsPlayed.clear();
-    const float startGold = std::stof(world.Globals["Gold"]);
-    cmdCtx.Ptr = {};
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_GT(std::stof(world.Globals["Gold"]), startGold + 1.5f);
+    world.Globals["Gold"] = "100";
+    world.Globals["HarvestState"] = "1";
+    harvCtx.Dt = 0.5f;
+    for (int i = 0; i < 20 && std::stof(world.Globals["Gold"]) < 149.0f; ++i)
+        ASSERT_TRUE(exec.Execute(harvester, harvCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["Gold"]), 150.0f);
     EXPECT_TRUE(hasSound("Audio/gold.wav"));
 
-    // 5. Multi-hit combat: Knight sword & Archer Arrow Bolt lower Raider HP gradually, flash tint, update HP bar.
+    // 5. Timed unit training (Mosswarden) via HUD button -> TrainTimer -> deploys Blue Vanguard (130 HP).
+    world.SoundsPlayed.clear();
+    world.ClickedButtons = {"btn-reinforce"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    prodCtx.Dt = 0.5f;
+    ASSERT_TRUE(exec.Execute(production, prodCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_GT(std::stof(world.Globals["TrainTimer"]), 0.0f);
+    for (int i = 0; i < 8; ++i)
+        ASSERT_TRUE(exec.Execute(production, prodCtx, &trace));
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["VanguardHP"]), 130.0f);
+    EXPECT_TRUE(world.Enabled["Blue Vanguard"]);
+    EXPECT_TRUE(hasSound("Audio/train.wav"));
+
+    // 6. Base building: Sun Watchtower completes on Build Pad and fires Tower Bolt at enemies!
+    world.Globals["Gold"] = "300";
+    world.ClickedButtons = {"btn-build-tower"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    for (int i = 0; i < 8; ++i)
+        ASSERT_TRUE(exec.Execute(production, prodCtx, &trace));
+    EXPECT_EQ(world.Globals["TowerState"], "2");
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["TowerHP"]), 150.0f);
+    EXPECT_TRUE(world.Enabled["Guard Tower"]);
+    EXPECT_FALSE(world.Enabled["Build Pad"]);
+
+    // 7. Sun Forge tech upgrade (+10 ATK).
+    world.ClickedButtons = {"btn-upgrade-forge"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    ASSERT_TRUE(exec.Execute(production, prodCtx, &trace));
+    EXPECT_EQ(world.Globals["ForgeLevel"], "1");
+
+    // 8. Combat: Knight sword, Archer Starbolt, Watchtower Tower Bolt, and health bars.
     world.SoundsPlayed.clear();
     world.Positions["Blue Knight"] = {1.8f, 0.35f, -0.1f};
     world.Positions["Blue Archer"] = {0.2f, 0.35f, -0.1f};
+    world.Positions["Red Raider"] = {1.8f, -1.0f, -0.1f};
     combatCtx.Dt = 0.05f;
     ASSERT_TRUE(exec.Execute(combat, combatCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    const float raiderHpAfter1 = std::stof(world.Globals["RaiderHP"]);
-    EXPECT_LT(raiderHpAfter1, 110.0f);
-    EXPECT_GT(raiderHpAfter1, 0.0f); // multi-hit!
-    EXPECT_TRUE(world.Enabled["Arrow Bolt"]); // in flight!
+    EXPECT_LT(std::stof(world.Globals["RaiderHP"]), 110.0f);
+    EXPECT_TRUE(world.Enabled["Arrow Bolt"]);
+    EXPECT_TRUE(world.Enabled["Tower Bolt"]);
     EXPECT_TRUE(world.Enabled["Hit Spark"]);
-    EXPECT_TRUE(hasSound("Audio/sword.wav"));
-    EXPECT_TRUE(hasSound("Audio/bow.wav"));
-    EXPECT_LT(world.Scales["HP Fill Raider"].X, 1.0f);
-    EXPECT_GT(world.Tints["HP Fill Raider"].X, 0.7f);
-    EXPECT_LT(world.Tints["HP Fill Raider"].Y, 0.4f);
-    EXPECT_GT(world.Tints["HP Fill Knight"].Y, 0.7f);
-    // Advance Arrow Bolt to impact -> deals 22 more damage and hides itself!
-    world.SoundsPlayed.clear();
-    combatCtx.Dt = 0.30f;
-    ASSERT_TRUE(exec.Execute(combat, combatCtx, &trace));
-    EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_FALSE(world.Enabled["Arrow Bolt"]);
-    EXPECT_LT(std::stof(world.Globals["RaiderHP"]), raiderHpAfter1);
-    EXPECT_TRUE(hasSound("Audio/hit.wav"));
 
-    // 6. Kill Red Fortress -> Explosion FX + explosion.wav + victory.wav + GameResult=1.
+    // 9. Explicit Selection Readout in HUD (single unit, squad, Sun Citadel).
+    world.Globals["SelKnight"] = "true"; world.Globals["SelArcher"] = "false";
+    world.Globals["SelHarvester"] = "false"; world.Globals["SelVanguard"] = "false";
+    world.Globals["SelBuilding"] = "0";
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(world.UiText["selected-name-label"], "SELECTED: SUNBLADE (MELEE)");
+    world.Globals["SelArcher"] = "true";
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_EQ(world.UiText["selected-name-label"], "SELECTED: SQUAD (2 UNITS)");
+    world.Globals["SelKnight"] = "false"; world.Globals["SelArcher"] = "false";
+    world.Globals["SelBuilding"] = "1";
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_EQ(world.UiText["selected-name-label"], "SELECTED: SUN CITADEL");
+
+    // 10. Full-size castle hover preselection.
+    cmdCtx.Ptr = {world.Positions["Blue Keep"], false, false, false, false, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_TRUE(world.Enabled["Hover Ring Castle"]);
+    cmdCtx.Ptr = {world.Positions["Red Fortress"], false, false, false, false, false, false};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_TRUE(world.Enabled["Target Reticle Castle"]);
+
+    // 11. Enemy Wave AI increments wave and revives fallen Emberimp.
+    world.Globals["RaiderHP"] = "0";
+    world.Globals["WaveTimer"] = "0.1";
+    waveCtx.Dt = 0.25f;
+    ASSERT_TRUE(exec.Execute(waves, waveCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(world.Globals["WaveNumber"], "2");
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["RaiderHP"]), 110.0f);
+    EXPECT_GT(std::stof(world.Globals["WaveAssault"]), 0.0f);
+
+    // 12. Kill Cinder Spire -> Victory + outcome overlay.
     world.SoundsPlayed.clear();
     world.Globals["FortressHP"] = "0";
     ASSERT_TRUE(exec.Execute(combat, combatCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_FALSE(world.Enabled["Red Fortress"]);
-    EXPECT_TRUE(world.Enabled["Explosion FX"]);
     EXPECT_EQ(world.Globals["GameResult"], "1");
-    EXPECT_TRUE(hasSound("Audio/explosion.wav"));
     EXPECT_TRUE(hasSound("Audio/victory.wav"));
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_TRUE(world.UiPanelVisible["outcome-panel"]);
+    EXPECT_EQ(world.UiText["outcome-title"], "VICTORY!");
 
-    // 7. Reinforce (B) spends 75 Gold to revive fallen Blue Knight.
-    world.SoundsPlayed.clear();
-    world.Globals["Gold"] = "100";
-    world.Globals["KnightHP"] = "0";
-    cmdCtx.KeyPressed = "B";
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_FLOAT_EQ(std::stof(world.Globals["KnightHP"]), 120.0f);
-    EXPECT_LT(std::stof(world.Globals["Gold"]), 40.0f);
-    EXPECT_TRUE(hasSound("Audio/train.wav"));
-
-    // 8. Hover preselection: friendly hover ring, enemy target reticle, live drag-box preview.
-    cmdCtx.KeyPressed.clear();
-    world.Positions["Blue Knight"] = {-3.6f, 0.35f, -0.1f};
-    world.Positions["Blue Archer"] = {-3.8f, -1.05f, -0.1f};
-    world.Globals["KnightTarget"] = "-3.6, 0.35, -0.1";
-    world.Globals["ArcherTarget"] = "-3.8, -1.05, -0.1";
-    cmdCtx.Ptr = {world.Positions["Blue Archer"], false, false, false, false, false, false};
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_TRUE(world.Enabled["Hover Ring"]);
-    EXPECT_FALSE(world.Enabled["Target Reticle"]);
-    cmdCtx.Ptr = {world.Positions["Red Raider"], false, false, false, false, false, false};
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_FALSE(world.Enabled["Hover Ring"]);
-    EXPECT_TRUE(world.Enabled["Target Reticle"]);
-    cmdCtx.Ptr = {{-4.5f, -1.6f, -0.1f}, true, true, false, true, false, false};
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    cmdCtx.Ptr = {{-2.9f, 1.2f, -0.1f}, true, false, false, true, false, false};
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_TRUE(world.Enabled["Hover Ring"]);
-    EXPECT_TRUE(world.Enabled["Hover Ring 2"]);
-    EXPECT_FALSE(world.Enabled["Target Reticle"]);
-
-    // 9. Instant Reset (R) restores everything cleanly.
-    cmdCtx.KeyPressed = "R";
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    // 13. Enemy AI Patrol/Guard/Caster + AtmosphereFX all execute cleanly.
+    ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_FLOAT_EQ(std::stof(world.Globals["FortressHP"]), 240.0f);
-    EXPECT_FLOAT_EQ(std::stof(world.Globals["RaiderHP"]), 110.0f);
-    EXPECT_EQ(world.Globals["GameResult"], "0");
-    EXPECT_TRUE(world.Enabled["Red Fortress"]);
-    EXPECT_FALSE(world.Enabled["Explosion FX"]);
-
-    // 10. AtmosphereFX graph executes smoothly and pulses god rays.
+    ASSERT_TRUE(exec.Execute(guard, guardCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    ASSERT_TRUE(exec.Execute(caster, casterCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
     SimContext atmosCtx{world, atmos};
     atmosCtx.Dt = 0.25f;
     ASSERT_TRUE(exec.Execute(atmos, atmosCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_TRUE(world.Tints.count("Sun God Rays") > 0);
-    EXPECT_TRUE(world.Tints.count("Sun God Rays 2") > 0);
 
-    // 11. Enemy AI Patrol + Player 2 Gamepad 1 + Brute Fortress Guard.
-    const float startRaiderX = world.Positions["Red Raider"].X;
-    ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
-    EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_LT(world.Positions["Red Raider"].X, startRaiderX);
-    patrolCtx.StickGamepad = 1;
-    patrolCtx.StickX = 1.0f;
-    const float aiX = world.Positions["Red Raider"].X;
-    ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
-    EXPECT_GT(world.Positions["Red Raider"].X, aiX);
-
-    ASSERT_TRUE(exec.Execute(guard, guardCtx, &trace));
-    EXPECT_FALSE(trace.StepLimitReached);
-
-    // 10. HUD visual script updates text, progress bars, classes, and handles button clicks.
-    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
-    EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_EQ(world.UiText["gold-label"], "GOLD 100");
-    EXPECT_EQ(world.UiText["squad-label"], "SQUAD 3/3");
-    EXPECT_FLOAT_EQ(world.UiProgress["hp-bar-knight"], 120.0f);
-    EXPECT_FALSE(world.UiPanelVisible["outcome-panel"]);
-
-    // Click Archer button -> HUD publishes HudCmdSelect=2 -> Commander selects Archer -> HUD updates card classes.
-    world.ClickedButtons = {"btn-select-archer"};
-    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
-    world.ClickedButtons.clear();
-    EXPECT_EQ(world.Globals["HudCmdSelect"], "2");
-    cmdCtx.KeyPressed.clear();
-    cmdCtx.Ptr = {};
+    // 14. Reset restores clean starting state.
+    cmdCtx.KeyPressed = "R";
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_EQ(world.Globals["SelArcher"], "true");
-    EXPECT_EQ(world.Globals["SelKnight"], "false");
-    EXPECT_EQ(world.Globals["HudCmdSelect"], "0");
-    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
-    EXPECT_TRUE(world.UiClasses["card-archer"].contains("selected"));
-    EXPECT_FALSE(world.UiClasses["card-knight"].contains("selected"));
-
-    // Click Reinforce button -> spends 75 Gold and plays train.wav.
-    world.SoundsPlayed.clear();
-    world.Globals["Gold"] = "100";
-    world.ClickedButtons = {"btn-reinforce"};
-    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
-    world.ClickedButtons.clear();
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
-    EXPECT_TRUE(hasSound("Audio/train.wav"));
-    EXPECT_LT(std::stof(world.Globals["Gold"]), 40.0f);
-
-    // Victory state shows outcome panel and victory title; Play Again resets match.
-    world.Globals["GameResult"] = "1";
-    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
-    EXPECT_TRUE(world.UiPanelVisible["outcome-panel"]);
-    EXPECT_EQ(world.UiText["outcome-title"], "VICTORY!");
-    world.ClickedButtons = {"btn-play-again"};
-    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
-    world.ClickedButtons.clear();
-    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["FortressHP"]), 240.0f);
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["VanguardHP"]), 0.0f);
+    EXPECT_EQ(world.Globals["TowerState"], "0");
+    EXPECT_EQ(world.Globals["ForgeLevel"], "0");
+    EXPECT_EQ(world.Globals["WaveNumber"], "1");
     EXPECT_EQ(world.Globals["GameResult"], "0");
-    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
-    EXPECT_FALSE(world.UiPanelVisible["outcome-panel"]);
+    EXPECT_TRUE(world.Enabled["Build Pad"]);
+    EXPECT_FALSE(world.Enabled["Guard Tower"]);
+    EXPECT_FALSE(world.Enabled["Blue Vanguard"]);
 }

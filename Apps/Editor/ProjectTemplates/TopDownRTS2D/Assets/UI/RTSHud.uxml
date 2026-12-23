@@ -5,7 +5,10 @@
             <uielement class="hud-icon icon-coin" />
             <label id="gold-label" class="resource-gold" text="GOLD 100" />
             <uielement class="divider-v" />
-            <label id="squad-label" class="resource-squad" text="SQUAD 3/3" />
+            <label id="squad-label" class="resource-squad" text="UNIT 3/4" />
+            <uielement class="divider-v" />
+            <uielement class="hud-icon icon-wave" />
+            <label id="wave-label" class="resource-wave" text="W1" />
         </uielement>
 
         <uielement id="status-panel" class="hud-panel status-panel">
@@ -31,47 +34,62 @@
         </uielement>
     </uielement>
 
-    <!-- Bottom unified classic 16-bit strategy command deck -->
+    <!-- Bottom unified 16-bit storybook strategy command deck -->
     <uielement id="command-dock" class="command-dock">
+        <uielement id="selection-strip" class="hud-panel selection-strip">
+            <label id="selected-name-label" class="selected-name-text" text="SELECTED: SUNBLADE (MELEE)" />
+            <label id="production-status-label" class="production-status-text" text="WAVE 2 IN 22S" />
+        </uielement>
+
         <uielement id="command-bar" class="hud-panel command-bar hud-hit">
             <uielement id="roster-group" class="roster-group">
                 <uielement id="card-knight" class="unit-card selected">
-                    <button id="btn-select-knight" class="unit-btn" text="1 KNIGHT" />
+                    <button id="btn-select-knight" class="unit-btn" text="1 SUNBLD" />
                     <progress id="hp-bar-knight" class="unit-hp-bar" max="120" value="120" />
                     <label id="hp-text-knight" class="unit-hp-text" text="120/120" />
                 </uielement>
 
                 <uielement id="card-archer" class="unit-card">
-                    <button id="btn-select-archer" class="unit-btn" text="2 ARCHER" />
+                    <button id="btn-select-archer" class="unit-btn" text="2 STARWV" />
                     <progress id="hp-bar-archer" class="unit-hp-bar" max="90" value="90" />
                     <label id="hp-text-archer" class="unit-hp-text" text="90/90" />
                 </uielement>
 
                 <uielement id="card-harvester" class="unit-card">
-                    <button id="btn-select-harvester" class="unit-btn" text="3 HARVST" />
+                    <button id="btn-select-harvester" class="unit-btn" text="3 BRAMBL" />
                     <progress id="hp-bar-harvester" class="unit-hp-bar" max="100" value="100" />
                     <label id="hp-text-harvester" class="unit-hp-text" text="100/100" />
+                </uielement>
+
+                <uielement id="card-vanguard" class="unit-card fallen">
+                    <button id="btn-select-vanguard" class="unit-btn" text="4 MOSSWD" />
+                    <progress id="hp-bar-vanguard" class="unit-hp-bar" max="130" value="0" />
+                    <label id="hp-text-vanguard" class="unit-hp-text" text="0/130" />
                 </uielement>
             </uielement>
 
             <uielement class="divider-v divider-tall" />
 
             <uielement id="actions-group" class="actions-group">
-                <button id="btn-select-all" class="cmd-btn cmd-select" text="4 ALL" />
+                <button id="btn-select-all" class="cmd-btn cmd-select" text="5 ALL" />
                 <button id="btn-attack-bridge" class="cmd-btn cmd-attack" text="ATTACK" />
-                <button id="btn-reinforce" class="cmd-btn cmd-reinforce affordable" text="HEAL 75" />
-                <button id="btn-reset" class="cmd-btn cmd-reset" text="RESET" />
+                <button id="btn-reinforce" class="cmd-btn cmd-reinforce affordable" text="TRN 85" />
+                <button id="btn-build-tower" class="cmd-btn cmd-tower" text="TWR 120" />
+                <button id="btn-upgrade-forge" class="cmd-btn cmd-forge" text="FRG 150" />
             </uielement>
         </uielement>
 
-        <label id="controls-hint" class="controls-hint" text="DRAG:SELECT  R-CLICK:ORDER  1-4:UNIT  B:HEAL  R:RESET" />
+        <uielement id="controls-row" class="controls-row hud-hit">
+            <label id="controls-hint" class="controls-hint" text="DRAG:BOX  R-CLICK:ORDER  1-5:UNIT  B:TRAIN  T:TOWER  U:FORGE" />
+            <button id="btn-reset" class="reset-btn" text="RESET" />
+        </uielement>
     </uielement>
 
     <!-- Victory / Defeat modal overlay -->
     <uielement id="outcome-panel" class="outcome-panel hud-hit hidden">
         <uielement class="outcome-card">
             <label id="outcome-title" class="outcome-title" text="VICTORY!" />
-            <label id="outcome-subtitle" class="outcome-subtitle" text="RED FORTRESS HAS FALLEN!" />
+            <label id="outcome-subtitle" class="outcome-subtitle" text="CINDER SPIRE HAS FALLEN!" />
             <button id="btn-play-again" class="play-again-btn" text="PLAY AGAIN" />
         </uielement>
     </uielement>

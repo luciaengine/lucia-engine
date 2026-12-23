@@ -1,0 +1,1733 @@
+{
+  "version": 2,
+  "kind": "game_logic",
+  "variables": [
+    {
+      "name": "SelKnight",
+      "type": "bool",
+      "value": "true",
+      "public": true,
+      "global": true,
+      "createdOrder": 0
+    },
+    {
+      "name": "SelArcher",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 1
+    },
+    {
+      "name": "SelHarvester",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 2
+    },
+    {
+      "name": "SelVanguard",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 3
+    },
+    {
+      "name": "SelBuilding",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 4
+    },
+    {
+      "name": "KnightTarget",
+      "type": "string",
+      "value": "-3.35, 0.2, -0.1",
+      "public": true,
+      "global": true,
+      "createdOrder": 5
+    },
+    {
+      "name": "ArcherTarget",
+      "type": "string",
+      "value": "-3.85, -1.25, -0.1",
+      "public": true,
+      "global": true,
+      "createdOrder": 6
+    },
+    {
+      "name": "HarvesterTarget",
+      "type": "string",
+      "value": "-2.35, 1.05, -0.1",
+      "public": true,
+      "global": true,
+      "createdOrder": 7
+    },
+    {
+      "name": "VanguardTarget",
+      "type": "string",
+      "value": "-4.25, -0.35, -0.1",
+      "public": true,
+      "global": true,
+      "createdOrder": 8
+    },
+    {
+      "name": "FocusEnemy",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 9
+    },
+    {
+      "name": "KnightHP",
+      "type": "float",
+      "value": "120",
+      "public": true,
+      "global": true,
+      "createdOrder": 10
+    },
+    {
+      "name": "ArcherHP",
+      "type": "float",
+      "value": "90",
+      "public": true,
+      "global": true,
+      "createdOrder": 11
+    },
+    {
+      "name": "HarvesterHP",
+      "type": "float",
+      "value": "100",
+      "public": true,
+      "global": true,
+      "createdOrder": 12
+    },
+    {
+      "name": "VanguardHP",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 13
+    },
+    {
+      "name": "TowerHP",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 14
+    },
+    {
+      "name": "KeepHP",
+      "type": "float",
+      "value": "240",
+      "public": true,
+      "global": true,
+      "createdOrder": 15
+    },
+    {
+      "name": "RaiderHP",
+      "type": "float",
+      "value": "110",
+      "public": true,
+      "global": true,
+      "createdOrder": 16
+    },
+    {
+      "name": "BruteHP",
+      "type": "float",
+      "value": "140",
+      "public": true,
+      "global": true,
+      "createdOrder": 17
+    },
+    {
+      "name": "HexwispHP",
+      "type": "float",
+      "value": "90",
+      "public": true,
+      "global": true,
+      "createdOrder": 18
+    },
+    {
+      "name": "FortressHP",
+      "type": "float",
+      "value": "240",
+      "public": true,
+      "global": true,
+      "createdOrder": 19
+    },
+    {
+      "name": "Gold",
+      "type": "float",
+      "value": "100",
+      "public": true,
+      "global": true,
+      "createdOrder": 20
+    },
+    {
+      "name": "GameResult",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 21
+    },
+    {
+      "name": "TowerState",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 22
+    },
+    {
+      "name": "TowerBuildTimer",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 23
+    },
+    {
+      "name": "TrainTimer",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 24
+    },
+    {
+      "name": "ForgeLevel",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 25
+    },
+    {
+      "name": "WaveNumber",
+      "type": "int",
+      "value": "1",
+      "public": true,
+      "global": true,
+      "createdOrder": 26
+    },
+    {
+      "name": "WaveTimer",
+      "type": "float",
+      "value": "22",
+      "public": true,
+      "global": true,
+      "createdOrder": 27
+    },
+    {
+      "name": "WaveAssault",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 28
+    },
+    {
+      "name": "HarvestState",
+      "type": "int",
+      "value": "1",
+      "public": true,
+      "global": true,
+      "createdOrder": 29
+    },
+    {
+      "name": "GoldCarry",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 30
+    },
+    {
+      "name": "HarvestMineTimer",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 31
+    },
+    {
+      "name": "OrderPingTimer",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 32
+    },
+    {
+      "name": "OrderPingHostile",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 33
+    },
+    {
+      "name": "HudCmdSelect",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 34
+    },
+    {
+      "name": "HudCmdAttack",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 35
+    },
+    {
+      "name": "HudCmdReinforce",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 36
+    },
+    {
+      "name": "HudCmdTower",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 37
+    },
+    {
+      "name": "HudCmdForge",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 38
+    },
+    {
+      "name": "HudCmdReset",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 39
+    }
+  ],
+  "nodes": [
+    {
+      "id": "entry_1",
+      "typeId": "Entry",
+      "positionX": 80.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ]
+    },
+    {
+      "id": "getvaria_2",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 605.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvesterHP"
+      }
+    },
+    {
+      "id": "comparef_3",
+      "typeId": "CompareFloat",
+      "positionX": 370.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "comparison": "greater"
+      }
+    },
+    {
+      "id": "getvaria_6",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 1130.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestState"
+      }
+    },
+    {
+      "id": "comparei_7",
+      "typeId": "CompareInt",
+      "positionX": 660.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "1",
+        "comparison": "equal"
+      }
+    },
+    {
+      "id": "getvaria_9",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 1305.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestState"
+      }
+    },
+    {
+      "id": "comparei_10",
+      "typeId": "CompareInt",
+      "positionX": 950.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "2",
+        "comparison": "equal"
+      }
+    },
+    {
+      "id": "getvaria_12",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestState"
+      }
+    },
+    {
+      "id": "comparei_13",
+      "typeId": "CompareInt",
+      "positionX": 1240.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "3",
+        "comparison": "equal"
+      }
+    },
+    {
+      "id": "movetowa_16",
+      "typeId": "MoveToward",
+      "positionX": 950.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "target",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Target"
+        },
+        {
+          "id": "speed",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Speed"
+        },
+        {
+          "id": "arrivalRadius",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Arrival Radius"
+        },
+        {
+          "id": "moving",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Moving"
+        },
+        {
+          "id": "arrived",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Arrived"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "target": "-2.25, 1.45, -0.1",
+        "speed": "2.6",
+        "arrivalRadius": "0.22"
+      }
+    },
+    {
+      "id": "setsprit_18",
+      "typeId": "SetSpriteFlip",
+      "positionX": 1240.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "flipX",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Flip X"
+        },
+        {
+          "id": "flipY",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Flip Y"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "flipX": "false",
+        "flipY": "false"
+      }
+    },
+    {
+      "id": "setvaria_20",
+      "typeId": "SetVariable",
+      "positionX": 1240.0,
+      "positionY": 605.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestState",
+        "value": "2"
+      }
+    },
+    {
+      "id": "setvaria_21",
+      "typeId": "SetVariable",
+      "positionX": 1530.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestMineTimer",
+        "value": "1.8"
+      }
+    },
+    {
+      "id": "setsprit_22",
+      "typeId": "SetSpriteTint",
+      "positionX": 1820.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "color",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Color"
+        },
+        {
+          "id": "alpha",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Alpha"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "color": "1.0, 0.96, 0.78",
+        "alpha": "1"
+      }
+    },
+    {
+      "id": "getvaria_27",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 780.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestMineTimer"
+      }
+    },
+    {
+      "id": "getdelta_28",
+      "typeId": "GetDeltaTime",
+      "positionX": 80.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "deltaTime",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Delta Time"
+        }
+      ]
+    },
+    {
+      "id": "floatope_29",
+      "typeId": "FloatOperator",
+      "positionX": 370.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "operation": "subtract"
+      }
+    },
+    {
+      "id": "comparef_32",
+      "typeId": "CompareFloat",
+      "positionX": 1240.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "comparison": "less_or_equal"
+      }
+    },
+    {
+      "id": "setvaria_35",
+      "typeId": "SetVariable",
+      "positionX": 1530.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestMineTimer",
+        "value": "0"
+      }
+    },
+    {
+      "id": "setvaria_36",
+      "typeId": "SetVariable",
+      "positionX": 1820.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "GoldCarry",
+        "value": "50"
+      }
+    },
+    {
+      "id": "setvaria_37",
+      "typeId": "SetVariable",
+      "positionX": 2110.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestState",
+        "value": "3"
+      }
+    },
+    {
+      "id": "setsprit_38",
+      "typeId": "SetSpriteTint",
+      "positionX": 2400.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "color",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Color"
+        },
+        {
+          "id": "alpha",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Alpha"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "color": "1.0, 0.94, 0.62",
+        "alpha": "1"
+      }
+    },
+    {
+      "id": "playsoun_39",
+      "typeId": "PlaySound",
+      "positionX": 2690.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "clipGuid",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Clip"
+        },
+        {
+          "id": "volume",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Volume"
+        },
+        {
+          "id": "pitch",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Pitch"
+        },
+        {
+          "id": "loop",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Loop"
+        },
+        {
+          "id": "spatialized",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "3D"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "clipGuid": "Audio/gold.wav",
+        "volume": "0.35",
+        "pitch": "1",
+        "loop": "false",
+        "spatialized": "false",
+        "position": "0, 0, 0",
+        "worldId": "0",
+        "bus": "2"
+      }
+    },
+    {
+      "id": "setvaria_45",
+      "typeId": "SetVariable",
+      "positionX": 1530.0,
+      "positionY": 605.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestMineTimer",
+        "value": "0"
+      }
+    },
+    {
+      "id": "movetowa_49",
+      "typeId": "MoveToward",
+      "positionX": 1530.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "target",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Target"
+        },
+        {
+          "id": "speed",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Speed"
+        },
+        {
+          "id": "arrivalRadius",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Arrival Radius"
+        },
+        {
+          "id": "moving",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Moving"
+        },
+        {
+          "id": "arrived",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Arrived"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "target": "-4.35, 0.25, -0.1",
+        "speed": "2.4",
+        "arrivalRadius": "0.28"
+      }
+    },
+    {
+      "id": "setsprit_51",
+      "typeId": "SetSpriteFlip",
+      "positionX": 1820.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "flipX",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Flip X"
+        },
+        {
+          "id": "flipY",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Flip Y"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "flipX": "true",
+        "flipY": "false"
+      }
+    },
+    {
+      "id": "getvaria_53",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 955.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "Gold"
+      }
+    },
+    {
+      "id": "floatope_54",
+      "typeId": "FloatOperator",
+      "positionX": 370.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "50",
+        "operation": "add"
+      }
+    },
+    {
+      "id": "setvaria_56",
+      "typeId": "SetVariable",
+      "positionX": 1820.0,
+      "positionY": 605.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "Gold",
+        "value": "0"
+      }
+    },
+    {
+      "id": "setvaria_58",
+      "typeId": "SetVariable",
+      "positionX": 2110.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "GoldCarry",
+        "value": "0"
+      }
+    },
+    {
+      "id": "setvaria_59",
+      "typeId": "SetVariable",
+      "positionX": 2400.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "HarvestState",
+        "value": "1"
+      }
+    },
+    {
+      "id": "setsprit_60",
+      "typeId": "SetSpriteTint",
+      "positionX": 2690.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "color",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Color"
+        },
+        {
+          "id": "alpha",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Alpha"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "color": "1, 1, 1",
+        "alpha": "1"
+      }
+    },
+    {
+      "id": "playsoun_61",
+      "typeId": "PlaySound",
+      "positionX": 2980.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "clipGuid",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Clip"
+        },
+        {
+          "id": "volume",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Volume"
+        },
+        {
+          "id": "pitch",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Pitch"
+        },
+        {
+          "id": "loop",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "Loop"
+        },
+        {
+          "id": "spatialized",
+          "direction": "in",
+          "dataType": "bool",
+          "displayName": "3D"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "clipGuid": "Audio/gold.wav",
+        "volume": "0.60",
+        "pitch": "1",
+        "loop": "false",
+        "spatialized": "false",
+        "position": "0, 0, 0",
+        "worldId": "0",
+        "bus": "2"
+      }
+    },
+    {
+      "id": "log_62",
+      "typeId": "Log",
+      "positionX": 3270.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "message",
+          "direction": "in",
+          "dataType": "string",
+          "displayName": "Message"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "message": "Bramblebot deposited +50 Gold at Sun Citadel!"
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "l_4",
+      "sourceNodeId": "getvaria_2",
+      "sourcePinId": "out",
+      "targetNodeId": "comparef_3",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_5",
+      "sourceNodeId": "entry_1",
+      "sourcePinId": "out",
+      "targetNodeId": "comparef_3",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_8",
+      "sourceNodeId": "getvaria_6",
+      "sourcePinId": "out",
+      "targetNodeId": "comparei_7",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_11",
+      "sourceNodeId": "getvaria_9",
+      "sourcePinId": "out",
+      "targetNodeId": "comparei_10",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_14",
+      "sourceNodeId": "getvaria_12",
+      "sourcePinId": "out",
+      "targetNodeId": "comparei_13",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_15",
+      "sourceNodeId": "comparef_3",
+      "sourcePinId": "true",
+      "targetNodeId": "comparei_7",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_17",
+      "sourceNodeId": "comparei_7",
+      "sourcePinId": "true",
+      "targetNodeId": "movetowa_16",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_19",
+      "sourceNodeId": "movetowa_16",
+      "sourcePinId": "moving",
+      "targetNodeId": "setsprit_18",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_23",
+      "sourceNodeId": "setvaria_20",
+      "sourcePinId": "out",
+      "targetNodeId": "setvaria_21",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_24",
+      "sourceNodeId": "setvaria_21",
+      "sourcePinId": "out",
+      "targetNodeId": "setsprit_22",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_25",
+      "sourceNodeId": "movetowa_16",
+      "sourcePinId": "arrived",
+      "targetNodeId": "setvaria_20",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_26",
+      "sourceNodeId": "comparei_7",
+      "sourcePinId": "false",
+      "targetNodeId": "comparei_10",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_30",
+      "sourceNodeId": "getvaria_27",
+      "sourcePinId": "out",
+      "targetNodeId": "floatope_29",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_31",
+      "sourceNodeId": "getdelta_28",
+      "sourcePinId": "deltaTime",
+      "targetNodeId": "floatope_29",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l_33",
+      "sourceNodeId": "floatope_29",
+      "sourcePinId": "result",
+      "targetNodeId": "comparef_32",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_34",
+      "sourceNodeId": "comparei_10",
+      "sourcePinId": "true",
+      "targetNodeId": "comparef_32",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_40",
+      "sourceNodeId": "setvaria_35",
+      "sourcePinId": "out",
+      "targetNodeId": "setvaria_36",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_41",
+      "sourceNodeId": "setvaria_36",
+      "sourcePinId": "out",
+      "targetNodeId": "setvaria_37",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_42",
+      "sourceNodeId": "setvaria_37",
+      "sourcePinId": "out",
+      "targetNodeId": "setsprit_38",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_43",
+      "sourceNodeId": "setsprit_38",
+      "sourcePinId": "out",
+      "targetNodeId": "playsoun_39",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_44",
+      "sourceNodeId": "comparef_32",
+      "sourcePinId": "true",
+      "targetNodeId": "setvaria_35",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_46",
+      "sourceNodeId": "floatope_29",
+      "sourcePinId": "result",
+      "targetNodeId": "setvaria_45",
+      "targetPinId": "value"
+    },
+    {
+      "id": "l_47",
+      "sourceNodeId": "comparef_32",
+      "sourcePinId": "false",
+      "targetNodeId": "setvaria_45",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_48",
+      "sourceNodeId": "comparei_10",
+      "sourcePinId": "false",
+      "targetNodeId": "comparei_13",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_50",
+      "sourceNodeId": "comparei_13",
+      "sourcePinId": "true",
+      "targetNodeId": "movetowa_49",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_52",
+      "sourceNodeId": "movetowa_49",
+      "sourcePinId": "moving",
+      "targetNodeId": "setsprit_51",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_55",
+      "sourceNodeId": "getvaria_53",
+      "sourcePinId": "out",
+      "targetNodeId": "floatope_54",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_57",
+      "sourceNodeId": "floatope_54",
+      "sourcePinId": "result",
+      "targetNodeId": "setvaria_56",
+      "targetPinId": "value"
+    },
+    {
+      "id": "l_63",
+      "sourceNodeId": "setvaria_56",
+      "sourcePinId": "out",
+      "targetNodeId": "setvaria_58",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_64",
+      "sourceNodeId": "setvaria_58",
+      "sourcePinId": "out",
+      "targetNodeId": "setvaria_59",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_65",
+      "sourceNodeId": "setvaria_59",
+      "sourcePinId": "out",
+      "targetNodeId": "setsprit_60",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_66",
+      "sourceNodeId": "setsprit_60",
+      "sourcePinId": "out",
+      "targetNodeId": "playsoun_61",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_67",
+      "sourceNodeId": "playsoun_61",
+      "sourcePinId": "out",
+      "targetNodeId": "log_62",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_68",
+      "sourceNodeId": "movetowa_49",
+      "sourcePinId": "arrived",
+      "targetNodeId": "setvaria_56",
+      "targetPinId": "in"
+    }
+  ]
+}
