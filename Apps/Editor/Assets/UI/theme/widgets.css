@@ -326,7 +326,8 @@
    muddier beside the native menu. submenu-open keeps a parent lit while the
    cursor is inside its submenu, exactly as the native menu does. */
 .context-menu .dropdown-item:hover,
-.context-menu .dropdown-item.submenu-open {
+.context-menu .dropdown-item.submenu-open,
+.context-menu .dropdown-item.keyboard-selected {
 	background-color: var(--ui_color_accent);
 	color: var(--ui_color_text_bright);
 	opacity: 1;
@@ -378,7 +379,8 @@
 	opacity: 0.7;
 }
 
-.context-menu .dropdown-item:hover .context-menu-item-path {
+.context-menu .dropdown-item:hover .context-menu-item-path,
+.context-menu .dropdown-item.keyboard-selected .context-menu-item-path {
 	color: var(--ui_color_text_bright);
 	opacity: 0.85;
 }

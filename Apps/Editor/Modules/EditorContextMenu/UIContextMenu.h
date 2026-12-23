@@ -92,6 +92,12 @@ namespace GameEngine
             uint32_t CommandId = 0;
         };
 
+        struct FilteredRow
+        {
+            UIElement* Row = nullptr;
+            uint32_t CommandId = 0;
+        };
+
         void CloseAll();
         void SetCloseHandler(std::function<void()> cb) override { m_CloseHandler = std::move(cb); }
         void OpenSubMenu(uint32_t parentId, UIElement* anchorElement, int level);
@@ -112,6 +118,8 @@ namespace GameEngine
                                 const std::string& lowerQuery, const std::string& pathPrefix,
                                 std::vector<LeafMatch>& matches) const;
         void ApplySearchQuery(const std::string& query);
+        void SetSelectedFilteredIndex(int index);
+        void ActivateSelectedFilteredRow();
 
         std::vector<std::unique_ptr<MenuItem>>* GetListForParent(uint32_t parentId);
         MenuItem* FindItem(uint32_t id, std::vector<std::unique_ptr<MenuItem>>& list);
@@ -153,6 +161,8 @@ namespace GameEngine
         // Selection rows per open menu level (parallel to m_OpenMenus), used so
         // SetItemChecked can update live check visuals across root/separators/submenus.
         std::vector<std::vector<OpenSelectionRow>> m_OpenMenuRows;
+        std::vector<FilteredRow> m_FilteredRows;
+        int m_SelectedFilteredIndex = -1;
         std::string m_SavedFocusId;
         std::function<void()> m_CloseHandler;
     };

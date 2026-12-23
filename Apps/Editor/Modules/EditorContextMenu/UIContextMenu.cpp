@@ -4,6 +4,7 @@
 #include "UI/UIElement.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/SearchFieldWithFilter.h"
+#include "UI/Controls/TextField.h"
 #include "UI/ForegroundOverlayBounds.h"
 #include "UI/Layout/PopupPlacement.h"
 #include "UI/Interaction/DismissablePopup.h"
@@ -513,6 +514,8 @@ UIContextMenu::UIContextMenu() = default;
     {
         CloseAll();
         m_RootItems.clear();
+        m_FilteredRows.clear();
+        m_SelectedFilteredIndex = -1;
         m_NextSubMenuId = kFirstSubMenuId;
         m_SearchEnabled = false;
         m_SearchPlaceholder.clear();
@@ -707,6 +710,8 @@ UIContextMenu::UIContextMenu() = default;
         m_OpenMenuParentIds.clear();
         m_OpenMenuAnchors.clear();
         m_OpenMenuRows.clear();
+        m_FilteredRows.clear();
+        m_SelectedFilteredIndex = -1;
         m_RootPanel = nullptr;
         m_RowsHost = nullptr;
         m_SearchField = nullptr;
@@ -923,7 +928,60 @@ UIContextMenu::UIContextMenu() = default;
                         manager->FocusElement(input);
             e.Stop();
         });
+        if (auto* input = m_SearchField->GetField())
+        {
+            input->RegisterEventHandler(kEventKeyDown, [this](UIEvent& e)
+            {
+                if (m_FilteredRows.empty())
+                    return;
+                const int count = static_cast<int>(m_FilteredRows.size());
+                if (e.Key == Input::kKeyCode_Down)
+                {
+                    SetSelectedFilteredIndex((m_SelectedFilteredIndex + 1) % count);
+                    e.Stop();
+                }
+                else if (e.Key == Input::kKeyCode_Up)
+                {
+                    SetSelectedFilteredIndex((m_SelectedFilteredIndex <= 0 ? count : m_SelectedFilteredIndex) - 1);
+                    e.Stop();
+                }
+                else if (e.Key == Input::kKeyCode_Enter || e.Key == Input::kKeyCode_NumPadEnter)
+                {
+                    ActivateSelectedFilteredRow();
+                    e.Stop();
+                }
+            });
+        }
         container->AddChild(std::move(search));
+    }
+
+    void UIContextMenu::SetSelectedFilteredIndex(int index)
+    {
+        if (m_FilteredRows.empty())
+        {
+            m_SelectedFilteredIndex = -1;
+            return;
+        }
+        if (m_SelectedFilteredIndex >= 0 && static_cast<size_t>(m_SelectedFilteredIndex) < m_FilteredRows.size())
+        {
+            if (UIElement* prev = m_FilteredRows[static_cast<size_t>(m_SelectedFilteredIndex)].Row)
+                prev->RemoveClass("keyboard-selected");
+        }
+        const int count = static_cast<int>(m_FilteredRows.size());
+        m_SelectedFilteredIndex = ((index % count) + count) % count;
+        if (UIElement* next = m_FilteredRows[static_cast<size_t>(m_SelectedFilteredIndex)].Row)
+            next->AddClass("keyboard-selected");
+    }
+
+    void UIContextMenu::ActivateSelectedFilteredRow()
+    {
+        if (m_SelectedFilteredIndex < 0 || static_cast<size_t>(m_SelectedFilteredIndex) >= m_FilteredRows.size())
+            return;
+        const uint32_t commandId = m_FilteredRows[static_cast<size_t>(m_SelectedFilteredIndex)].CommandId;
+        auto handler = m_CommandHandler;
+        CloseAll();
+        if (handler)
+            handler(commandId);
     }
 
     void UIContextMenu::BuildRootRows(const std::string& query)
@@ -931,6 +989,8 @@ UIContextMenu::UIContextMenu() = default;
         if (!m_RootPanel)
             return;
 
+        m_FilteredRows.clear();
+        m_SelectedFilteredIndex = -1;
         UIElement* host = m_RowsHost ? m_RowsHost : m_RootPanel;
         if (query.empty())
             BuildMenuLevel(host, m_RootItems, 0);
@@ -1000,8 +1060,25 @@ UIContextMenu::UIContextMenu() = default;
 
     void UIContextMenu::BuildFilteredRows(UIElement* container, const std::string& query)
     {
+        const std::string lowerQuery = ToLowerAscii(query);
         std::vector<LeafMatch> matches;
-        CollectLeafMatches(m_RootItems, ToLowerAscii(query), {}, matches);
+        CollectLeafMatches(m_RootItems, lowerQuery, {}, matches);
+
+        auto matchRank = [&lowerQuery](const LeafMatch& match) -> int
+        {
+            const std::string lowerTitle = ToLowerAscii(match.item->title);
+            if (lowerTitle == lowerQuery)
+                return 0;
+            if (lowerTitle.starts_with(lowerQuery))
+                return 1;
+            if (lowerTitle.find(lowerQuery) != std::string::npos)
+                return 2;
+            return 3;
+        };
+        std::stable_sort(matches.begin(), matches.end(),
+                         [&matchRank](const LeafMatch& a, const LeafMatch& b) {
+                             return matchRank(a) < matchRank(b);
+                         });
 
         // Commands only: a filtered menu has no submenus to open and no groups to
         // rule off, so separators and submenu parents have nothing left to mark.
@@ -1015,7 +1092,17 @@ UIContextMenu::UIContextMenu() = default;
         }
 
         for (const LeafMatch& match : matches)
+        {
             AppendItemRow(container, *match.item, 0, match.path);
+            if (!container->GetChildren().empty())
+            {
+                UIElement* row = container->GetChildren().back().get();
+                if (row && !row->HasClass("disabled"))
+                    m_FilteredRows.push_back({row, match.item->id});
+            }
+        }
+        if (!m_FilteredRows.empty())
+            SetSelectedFilteredIndex(0);
     }
 
     void UIContextMenu::OpenSubMenu(uint32_t parentId, UIElement* anchorElement, int level)

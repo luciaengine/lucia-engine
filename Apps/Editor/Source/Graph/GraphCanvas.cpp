@@ -4025,6 +4025,9 @@ void GraphCanvas::RegisterEventHandlers()
     });
     m_Tokens->mouseMove = RegisterEventHandler(kEventMouseMove, [self](UIEvent& ev)
     {
+        self->m_LastPointerX = ev.X;
+        self->m_LastPointerY = ev.Y;
+        self->m_HasLastPointer = true;
         float cx = self->GetLayoutX();
         float cy = self->GetLayoutY();
         if (!self->m_PendingNodeDragId.empty())
@@ -4374,6 +4377,25 @@ void GraphCanvas::RegisterEventHandlers()
                 return;
             self->FrameNodesToFit();
             ev.Stop();
+        }
+        else if (Editor::MatchesCatalogShortcut("Node Graph", "Quick Add Node", ev.Key, ev.Mods))
+        {
+            if (GraphCanvasShouldIgnoreEditKeys(ev.Target) || self->m_DraggingLink)
+                return;
+            if (self->m_OnRequestQuickAdd)
+            {
+                const float x = self->m_HasLastPointer ? self->m_LastPointerX
+                                                       : (self->GetLayoutX() + self->GetLayoutWidth() * 0.5f);
+                const float y = self->m_HasLastPointer ? self->m_LastPointerY
+                                                       : (self->GetLayoutY() + self->GetLayoutHeight() * 0.5f);
+                const bool fromSpace = (ev.Key == Input::kKeyCode_Space);
+                // Defer past KeyDown/Char so pressing Space does not insert a space into the search input.
+                self->PostSafeAction([self, x, y, fromSpace]() {
+                    if (self->m_OnRequestQuickAdd)
+                        self->m_OnRequestQuickAdd(x, y, fromSpace);
+                });
+                ev.Stop();
+            }
         }
     });
 }

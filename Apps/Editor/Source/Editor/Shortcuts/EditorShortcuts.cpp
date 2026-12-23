@@ -327,6 +327,8 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
         {"Node Graph", "Duplicate Nodes", 0, 0, kKeyCode_D,      kDefaultPrimaryShortcutModifier, false,
                                                 kKeyCode_D,      kAlternatePrimaryShortcutModifier},
         {"Node Graph", "Frame All",       0, 0, kKeyCode_F,      0, false},
+        {"Node Graph", "Quick Add Node",  0, 0, kKeyCode_Tab,    0, false,
+                                                kKeyCode_Space,  0},
     };
     return kCatalog;
 }

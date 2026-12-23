@@ -5,6 +5,7 @@
 #include "Assets/AssetManager.h"
 #include "Panels/ConfirmActionModal.h"
 #include "Panels/SaveSceneChangesModal.h"
+#include "PlayMode/PlayModeManager.h"
 #include "EditorContext.h"
 #include "Graph/GraphModel.h"
 #include "Graph/GraphPanelFactory.h"
@@ -3981,6 +3982,13 @@ void GraphPanel::SetupUI()
     {
         OnCanvasContextMenu(x, y, onNode, nodeId);
     });
+    canvas->SetOnRequestQuickAdd([this](float x, float y, bool fromSpaceKey)
+    {
+        if (fromSpaceKey && m_PanelKindId == Graph::kKindIdGameLogic &&
+            m_Context && m_Context->PlayMode && m_Context->PlayMode->IsPlaying())
+            return;
+        OnCanvasContextMenu(x, y, false, {});
+    });
     canvas->SetOnRequestWireDropMenu([this](const GraphCanvas::WireDrop& drop)
     {
         OnCanvasWireDropMenu(drop);
@@ -5323,7 +5331,11 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
     });
 
     if ((onNode && !nodeId.empty()) || hasCanvasActions || !m_CanvasContextMenuItems.empty())
+    {
+        if (!onNode && m_ContextMenu->AddSearchField(0, "Search nodes…", "", {}))
+            m_ContextMenu->AddSeparator(0);
         builder.Build(m_ContextMenu.get());
+    }
     else
     {
         m_ContextMenu->AddItem(0, "No nodes available", 1, MenuItemFlag_Disabled);
@@ -5403,6 +5415,8 @@ void GraphPanel::OnCanvasWireDropMenu(const GraphCanvas::WireDrop& drop)
                                      choice.Category + "/" + choice.DisplayName;
             builder.AddItem(path, commandId++, MenuItemFlag_None, 0, MenuIconPathForStem(choice.IconStem));
         }
+        if (m_ContextMenu->AddSearchField(0, "Search compatible nodes…", "", {}))
+            m_ContextMenu->AddSeparator(0);
         builder.Build(m_ContextMenu.get());
         m_ContextMenu->SetCommandHandler([this, drop, choices = std::move(choices)](uint32_t command) {
             if (!m_Canvas || command < kWireDropCommandBase || command - kWireDropCommandBase >= choices.size())

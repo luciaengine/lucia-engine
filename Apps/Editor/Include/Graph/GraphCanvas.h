@@ -200,6 +200,9 @@ public:
     using OnRequestContextMenuFn = std::function<void(float screenX, float screenY, bool onNode, const std::string& nodeId)>;
     void SetOnRequestContextMenu(OnRequestContextMenuFn fn) { m_OnRequestContextMenu = std::move(fn); }
 
+    using OnRequestQuickAddFn = std::function<void(float screenX, float screenY, bool fromSpaceKey)>;
+    void SetOnRequestQuickAdd(OnRequestQuickAddFn fn) { m_OnRequestQuickAdd = std::move(fn); }
+
     /** The held pin and the window-space point where the wire was released. */
     struct WireDrop
     {
@@ -502,6 +505,10 @@ private:
     OnSelectionChangedFn m_OnSelectionChanged;
     OnLinkSelectedFn m_OnLinkSelected;
     OnRequestContextMenuFn m_OnRequestContextMenu;
+    OnRequestQuickAddFn m_OnRequestQuickAdd;
+    float m_LastPointerX = 0.f;
+    float m_LastPointerY = 0.f;
+    bool m_HasLastPointer = false;
     OnRequestWireDropMenuFn m_OnRequestWireDropMenu;
     OnGraphChangedFn m_OnGraphChanged;
     UndoScopeFn m_UndoScope;

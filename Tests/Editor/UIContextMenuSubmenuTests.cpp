@@ -10,9 +10,12 @@
 #include "EditorContextMenu/ContextMenuBackendPolicy.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "InspectorLayoutFixture.h"
+#include "Input/KeyCodes.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/TextField.h"
 #include "UI/ForegroundOverlayBounds.h"
 #include "UI/UIElement.h"
+#include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 
 #include <memory>
@@ -443,4 +446,77 @@ TEST_F(UIContextMenuSubmenuTests, SetItemCheckedUpdatesOpenRowsAcrossRootAndSubm
     EXPECT_TRUE(hasCheckChild(*subRowA, "dropdown-item-check-slot"));
     EXPECT_FALSE(rootRow->HasClass("row-selected"));
     EXPECT_FALSE(hasCheckChild(*rootRow, "dropdown-item-check"));
+}
+
+TEST_F(UIContextMenuSubmenuTests, SearchRanksTitleMatchesFirstAndEnterRunsKeyboardSelectedCommand)
+{
+    constexpr uint32_t kCmdPlaySound = 20;
+    constexpr uint32_t kCmdDisplayTitle = 21;
+    constexpr uint32_t kCmdBranch = 22;
+
+    m_Menu->Clear();
+    const uint32_t world = m_Menu->AddSubMenu(0, "World");
+    m_Menu->AddItem(world, "DisplayTitle", kCmdDisplayTitle);
+    const uint32_t audio = m_Menu->AddSubMenu(0, "Audio");
+    m_Menu->AddItem(audio, "PlaySound", kCmdPlaySound);
+    const uint32_t flow = m_Menu->AddSubMenu(0, "Flow");
+    m_Menu->AddItem(flow, "Branch", kCmdBranch);
+    ASSERT_TRUE(m_Menu->AddSearchField(0, "Search nodes…", "", {}));
+    m_Menu->AddSeparator(0);
+    m_Menu->SetCommandHandler([this](uint32_t id) { m_Commands.push_back(id); });
+
+    ShowAt(100.0f, 100.0f);
+    auto panels = OpenPanels(Ui());
+    ASSERT_EQ(panels.size(), 1u);
+    auto* input = dynamic_cast<TextField*>(Ui().GetRootElement()->FindById("context-menu-search-field"_sid));
+    ASSERT_NE(input, nullptr);
+
+    // Filter with "play": prefix match PlaySound must rank before substring match DisplayTitle.
+    TextInput* editor = nullptr;
+    for (const auto& child : input->GetChildren())
+    {
+        if (auto* textInput = child ? child->GetAsTextInput() : nullptr)
+        {
+            editor = textInput;
+            break;
+        }
+    }
+    ASSERT_NE(editor, nullptr);
+    for (char ch : std::string("play"))
+        ASSERT_TRUE(editor->OnChar(static_cast<unsigned int>(ch)));
+    Settle();
+
+    panels = OpenPanels(Ui());
+    ASSERT_EQ(panels.size(), 1u);
+    std::vector<UIElement*> rows;
+    CollectWithClass(panels[0], "dropdown-item", rows);
+    ASSERT_EQ(rows.size(), 2u);
+    UIElement* playRow = FindRow(panels[0], "PlaySound");
+    UIElement* displayRow = FindRow(panels[0], "DisplayTitle");
+    ASSERT_NE(playRow, nullptr);
+    ASSERT_NE(displayRow, nullptr);
+    EXPECT_EQ(rows[0], playRow);
+    EXPECT_EQ(rows[1], displayRow);
+    EXPECT_TRUE(rows[0]->HasClass("keyboard-selected"));
+    EXPECT_FALSE(rows[1]->HasClass("keyboard-selected"));
+
+    // Move selection down to DisplayTitle and activate with Enter.
+    UIEvent down{};
+    down.Id = kEventKeyDown;
+    down.Target = input;
+    down.Key = Input::kKeyCode_Down;
+    input->DispatchEvent(down);
+    EXPECT_FALSE(rows[0]->HasClass("keyboard-selected"));
+    EXPECT_TRUE(rows[1]->HasClass("keyboard-selected"));
+
+    UIEvent enter{};
+    enter.Id = kEventKeyDown;
+    enter.Target = input;
+    enter.Key = Input::kKeyCode_Enter;
+    input->DispatchEvent(enter);
+    Settle();
+
+    ASSERT_EQ(m_Commands.size(), 1u);
+    EXPECT_EQ(m_Commands[0], kCmdDisplayTitle);
+    EXPECT_TRUE(OpenPanels(Ui()).empty());
 }
