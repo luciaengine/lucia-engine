@@ -1,0 +1,153 @@
+#include "LevelDesign/SemanticWorldMap.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+
+using namespace GameEngine;
+using namespace GameEngine::LevelDesign;
+
+namespace
+{
+
+size_t CountPropsByCategory(const SemanticChunkBuild& chunk, std::string_view category)
+{
+    return static_cast<size_t>(std::count_if(chunk.Props.begin(), chunk.Props.end(),
+                                             [category](const SemanticPropPlacement& p)
+                                             { return p.Category == category; }));
+}
+
+} // namespace
+
+TEST(SemanticWorldMapTests, CityBlockGeneratesMeshesPropsAndTenMeterChunkBounds)
+{
+    SemanticWorldMap map; // default: 2m cells, 5x5 cells = 10m chunks
+    map.PaintRect(0, 0, 4, 0, {SemanticCellKind::Road});
+    map.PaintRect(0, 1, 4, 1, {SemanticCellKind::Sidewalk});
+    map.PaintRect(0, 2, 1, 3, {SemanticCellKind::Building, 0.0f, 3u});
+    map.SetCell(2, 2, {SemanticCellKind::Plaza});
+    map.SetCell(3, 2, {SemanticCellKind::Trees});
+    map.SetCell(4, 2, {SemanticCellKind::Water});
+    map.SetCell(2, 3, {SemanticCellKind::Props});
+
+    const std::vector<SemanticChunkCoord> rebuilt = map.RebuildDirtyChunks();
+    ASSERT_FALSE(rebuilt.empty());
+    const SemanticChunkBuild* chunk = map.FindChunk({0, 0});
+    ASSERT_NE(chunk, nullptr);
+    EXPECT_EQ(chunk->Revision, 1u);
+    EXPECT_FALSE(chunk->TerrainAndRoadsMesh.Empty());
+    EXPECT_FALSE(chunk->StructuresMesh.Empty());
+    EXPECT_GE(CountPropsByCategory(*chunk, "tree"), 1u);
+    EXPECT_GE(CountPropsByCategory(*chunk, "street_lamp"), 1u);
+    EXPECT_GE(CountPropsByCategory(*chunk, "prop"), 1u);
+    EXPECT_EQ(chunk->CollisionBoxes.size(), 5u); // 4 building cells + 1 tree trunk
+    EXPECT_NEAR(chunk->Bounds.max.x - chunk->Bounds.min.x, 10.0f, 1.0e-4f);
+    EXPECT_NEAR(chunk->Bounds.max.y, 9.6f, 1.0e-4f); // 3 stories * 3.2m
+}
+
+TEST(SemanticWorldMapTests, InteriorEditRebuildsOnlyOwningChunk)
+{
+    SemanticWorldMap map;
+    map.PaintRect(0, 0, 14, 4, {SemanticCellKind::Grass}); // chunks (0,0), (1,0), (2,0)
+    map.RebuildDirtyChunks();
+
+    ASSERT_NE(map.FindChunk({0, 0}), nullptr);
+    ASSERT_NE(map.FindChunk({1, 0}), nullptr);
+    ASSERT_NE(map.FindChunk({2, 0}), nullptr);
+    EXPECT_EQ(map.FindChunk({0, 0})->Revision, 1u);
+    EXPECT_EQ(map.FindChunk({1, 0})->Revision, 1u);
+    EXPECT_EQ(map.FindChunk({2, 0})->Revision, 1u);
+
+    // Edit interior cell (2, 2) of chunk (0, 0)
+    EXPECT_TRUE(map.SetCell(2, 2, {SemanticCellKind::Trees}));
+    // No-op write should not dirty anything
+    EXPECT_FALSE(map.SetCell(2, 2, {SemanticCellKind::Trees}));
+
+    const std::vector<SemanticChunkCoord> dirty = map.DirtyChunks();
+    ASSERT_EQ(dirty.size(), 1u);
+    EXPECT_EQ(dirty[0], (SemanticChunkCoord{0, 0}));
+
+    const std::vector<SemanticChunkCoord> rebuilt = map.RebuildDirtyChunks();
+    ASSERT_EQ(rebuilt.size(), 1u);
+    EXPECT_EQ(map.FindChunk({0, 0})->Revision, 2u);
+    EXPECT_EQ(map.FindChunk({1, 0})->Revision, 1u);
+    EXPECT_EQ(map.FindChunk({2, 0})->Revision, 1u);
+}
+
+TEST(SemanticWorldMapTests, CrossChunkBorderBuildingDirtiesNeighborsAndOmitsInternalWall)
+{
+    SemanticWorldMap map;
+    map.PaintRect(0, 0, 14, 4, {SemanticCellKind::Grass});
+    map.RebuildDirtyChunks();
+
+    // Place a single 2-cell building spanning the seam between chunk (0,0) cell (4,2) and chunk (1,0) cell (5,2)
+    map.SetCell(4, 2, {SemanticCellKind::Building, 0.0f, 2u});
+    map.SetCell(5, 2, {SemanticCellKind::Building, 0.0f, 2u});
+
+    const std::vector<SemanticChunkCoord> dirty = map.DirtyChunks();
+    EXPECT_NE(std::find(dirty.begin(), dirty.end(), SemanticChunkCoord{0, 0}), dirty.end());
+    EXPECT_NE(std::find(dirty.begin(), dirty.end(), SemanticChunkCoord{1, 0}), dirty.end());
+    EXPECT_EQ(std::find(dirty.begin(), dirty.end(), SemanticChunkCoord{2, 0}), dirty.end());
+
+    map.RebuildDirtyChunks();
+    const SemanticChunkBuild* left = map.FindChunk({0, 0});
+    const SemanticChunkBuild* right = map.FindChunk({1, 0});
+    ASSERT_NE(left, nullptr);
+    ASSERT_NE(right, nullptr);
+    EXPECT_EQ(left->Revision, 2u);
+    EXPECT_EQ(right->Revision, 2u);
+    EXPECT_EQ(map.FindChunk({2, 0})->Revision, 1u);
+
+    // Each half of the 2-cell building emits 3 exterior facade walls + 1 roof = 4 faces (shared wall omitted)
+    EXPECT_EQ(left->StructuresMesh.Faces.size(), 4u);
+    EXPECT_EQ(right->StructuresMesh.Faces.size(), 4u);
+}
+
+TEST(SemanticWorldMapTests, PolylineAndBrushExtendWorldIntoNegativeChunks)
+{
+    SemanticWorldMap map;
+    map.PaintRect(0, 0, 4, 4, {SemanticCellKind::Grass});
+    map.RebuildDirtyChunks();
+    EXPECT_EQ(map.FindChunk({0, 0})->Revision, 1u);
+
+    const std::vector<Mathematics::Vector2> roadLine = {{-12.0f, -6.0f}, {-2.0f, -6.0f}};
+    EXPECT_GT(map.PaintPolyline(roadLine, 1.5f, {SemanticCellKind::Road}), 0u);
+    EXPECT_GT(map.PaintBrush(-12.0f, 2.0f, 2.2f, {SemanticCellKind::Trees}), 0u);
+
+    map.RebuildDirtyChunks();
+    EXPECT_NE(map.FindChunk({-2, -1}), nullptr);
+    EXPECT_NE(map.FindChunk({-1, -1}), nullptr);
+    EXPECT_NE(map.FindChunk({-2, 0}), nullptr);
+    EXPECT_EQ(map.FindChunk({0, 0})->Revision, 1u) << "untouched chunk should keep revision 1";
+}
+
+TEST(SemanticWorldMapTests, JsonRoundTripReproducesIdenticalChunkGeometryAndProps)
+{
+    SemanticWorldMap original;
+    original.PaintRect(0, 0, 4, 1, {SemanticCellKind::Road});
+    original.PaintRect(0, 2, 4, 2, {SemanticCellKind::Sidewalk});
+    original.PaintRect(1, 3, 2, 4, {SemanticCellKind::Building, 0.0f, 4u, 2u});
+    original.SetCell(4, 3, {SemanticCellKind::Trees, 0.0f, 1u, 3u});
+    original.RebuildDirtyChunks();
+
+    const nlohmann::json serialized = original.ToJson();
+    SemanticWorldMap loaded;
+    std::string error;
+    ASSERT_TRUE(SemanticWorldMap::FromJson(serialized, loaded, &error)) << error;
+    loaded.RebuildDirtyChunks();
+
+    const SemanticChunkBuild* a = original.FindChunk({0, 0});
+    const SemanticChunkBuild* b = loaded.FindChunk({0, 0});
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    EXPECT_EQ(a->TerrainAndRoadsMesh.Faces.size(), b->TerrainAndRoadsMesh.Faces.size());
+    EXPECT_EQ(a->StructuresMesh.Faces.size(), b->StructuresMesh.Faces.size());
+    EXPECT_EQ(a->Props.size(), b->Props.size());
+    EXPECT_EQ(a->CollisionBoxes.size(), b->CollisionBoxes.size());
+    for (size_t i = 0; i < a->Props.size(); ++i)
+    {
+        EXPECT_EQ(a->Props[i].Category, b->Props[i].Category);
+        EXPECT_NEAR(a->Props[i].Position.x, b->Props[i].Position.x, 1.0e-5f);
+        EXPECT_NEAR(a->Props[i].YawRadians, b->Props[i].YawRadians, 1.0e-5f);
+    }
+}

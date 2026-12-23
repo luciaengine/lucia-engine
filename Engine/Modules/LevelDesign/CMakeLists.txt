@@ -22,6 +22,7 @@ set(LEVEL_DESIGN_SOURCES
     Source/RubbleGenerator.cpp
     Source/SpatialPlacement.cpp
     Source/SceneBoundsLint.cpp
+    Source/SemanticWorldMap.cpp
 )
 
 add_library(LevelDesign OBJECT
@@ -60,6 +61,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
         Tests/PlacementTests.cpp
         Tests/PlacementViewTests.cpp
         Tests/SceneBoundsLintTests.cpp
+        Tests/SemanticWorldMapTests.cpp
         ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/LevelDesign/LevelMeshConversion.cpp
     )
     target_include_directories(LevelDesignTests PRIVATE
