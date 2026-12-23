@@ -16,12 +16,28 @@ namespace GameEngine::Humanoid
 // them at double precision, shared by the lattice and the garment poses.
 inline glm::dquat ClothRotation(const glm::dmat3& rotation)
 {
-    const auto trace = rotation[0][0]+rotation[1][1]+rotation[2][2];
-    if (trace <= 0)
-        return glm::quat(glm::quat_cast(rotation));
-    const double s = .5/std::sqrt(trace+1.);
-    return glm::quat(glm::dquat(.25/s,(rotation[1][2]-rotation[2][1])*s,
-                               (rotation[2][0]-rotation[0][2])*s,(rotation[0][1]-rotation[1][0])*s));
+    glm::dmat3 basis;
+    for (int i = 0; i < 3; ++i)
+    {
+        const double length = glm::length(rotation[i]);
+        if (!(length > 1e-12) || !std::isfinite(length))
+            return glm::dquat(1.,0.,0.,0.);
+        basis[i] = rotation[i]/length;
+    }
+    const auto trace = basis[0][0]+basis[1][1]+basis[2][2];
+    glm::dquat q;
+    if (trace <= 0.)
+        q = glm::quat_cast(basis);
+    else
+    {
+        const double s = .5/std::sqrt(trace+1.);
+        q = glm::dquat(.25/s,(basis[1][2]-basis[2][1])*s,
+                       (basis[2][0]-basis[0][2])*s,(basis[0][1]-basis[1][0])*s);
+    }
+    const double qLength = glm::length(q);
+    if (!(qLength > 1e-12) || !std::isfinite(qLength))
+        return glm::dquat(1.,0.,0.,0.);
+    return glm::quat(q/qLength);
 }
 
 inline std::string SurfaceToken(std::string_view name)

@@ -1,6 +1,7 @@
 #include "ImportedPanels.h"
 #include "ImportedOutfit.h"
 #include "../Native/LiveCloth.h"
+#include "../Native/LiveFace.h"
 #include "Engine/Rendering/AnimationSampling.h"
 #include "ECSModules/Rendering/ClipStore.h"
 #include "Components/Rendering/MorphTargetWeights.h"
@@ -3432,6 +3433,105 @@ TEST(Humanoid, ParallelRenderMatchesSerialAndInteractiveResizeScalesPan)
     ASSERT_TRUE(serialPreview.Resize(1099.f, 652.f));
     EXPECT_EQ(serialPreview.Width, 1099);
     EXPECT_EQ(serialPreview.Height, 652);
+}
+
+TEST(Humanoid, LiveFaceRejectsOutOfBoundsVertexIndices)
+{
+    Mesh mesh;
+    mesh.Vertices.resize(2);
+    MorphTarget map;
+    map.Name = "Humanoid.DNA.0";
+    map.VertexIndices = {1u, 0u};
+    map.PositionDeltas = {0.f, 1.e-10f, 0.f, 0.f, 2.e-10f, 0.f};
+    mesh.MorphTargets.push_back(std::move(map));
+
+    const std::array<DnaPoint, 2> neutral{{{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}}};
+    const std::array<DnaPoint, 2> pose{{{0.f, 10.f, 0.f}, {0.f, 20.f, 0.f}}};
+
+    Vector<Vertex> out;
+    ASSERT_TRUE(LiveFace::ApplyPose(mesh, 1.f, neutral, pose, out));
+    EXPECT_NEAR(out[1].Position[1], .1f, 1.e-5f);
+    EXPECT_NEAR(out[0].Position[1], .2f, 1.e-5f);
+
+    mesh.MorphTargets[0].VertexIndices = {0u, 2u};
+    EXPECT_FALSE(LiveFace::ApplyPose(mesh, 1.f, neutral, pose, out));
+}
+
+TEST(Humanoid, FacePlaybackRejectsEmptyTracksAndNonFiniteTime)
+{
+    FaceClip emptyTrack;
+    emptyTrack.Names = {"a"};
+    emptyTrack.Tracks = {{}};
+    EXPECT_TRUE(emptyTrack.Sample(0.f).empty());
+
+    FaceClip mismatchedTracks;
+    mismatchedTracks.Names = {"a", "b"};
+    mismatchedTracks.Tracks = {{0.f, 1.f}, {}};
+    EXPECT_TRUE(mismatchedTracks.Sample(0.f).empty());
+
+    FacePlayback playback;
+    FaceClip valid;
+    ASSERT_TRUE(valid.Load({{"name", "Blink"}, {"fps", 30}, {"tracks", {{"a", {0, 1}}}}}));
+    playback.Clips.push_back(std::move(valid));
+
+    bool called = false;
+    auto sample = [](void* player, const char* const*, const float*, size_t, void*, ReceivePose) {
+        *static_cast<bool*>(player) = true;
+        return true;
+    };
+
+    playback.Time = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(playback.Evaluate(&called, sample));
+    EXPECT_FALSE(playback.Active);
+    EXPECT_FALSE(called);
+
+    playback.Time = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(playback.Evaluate(&called, sample));
+    EXPECT_FALSE(playback.Active);
+    EXPECT_FALSE(called);
+
+    playback.Time = 0.f;
+    EXPECT_TRUE(playback.Evaluate(&called, sample));
+    EXPECT_TRUE(playback.Active);
+    EXPECT_TRUE(called);
+}
+
+TEST(Humanoid, ClothRotationRemovesScaleAndHandlesDegenerateBasis)
+{
+    const glm::dmat3 rotY90 = glm::mat3_cast(glm::angleAxis(std::numbers::pi * 0.5, glm::dvec3(0., 1., 0.)));
+    const glm::dquat expected90 = ClothRotation(rotY90);
+    const glm::dquat uniformScaled = ClothRotation(rotY90 * 2.0);
+    const glm::dmat3 nonUniformScale(glm::dvec3(2.0, 0., 0.), glm::dvec3(0., 0.5, 0.), glm::dvec3(0., 0., 3.0));
+    const glm::dquat nonUniformScaled = ClothRotation(rotY90 * nonUniformScale);
+
+    EXPECT_NEAR(glm::length(uniformScaled), 1.0, 1.e-5);
+    EXPECT_NEAR(std::abs(glm::dot(uniformScaled, expected90)), 1.0, 1.e-5);
+    EXPECT_NEAR(glm::length(nonUniformScaled), 1.0, 1.e-5);
+    EXPECT_NEAR(std::abs(glm::dot(nonUniformScaled, expected90)), 1.0, 1.e-5);
+
+    const glm::dvec3 rotated = uniformScaled * glm::dvec3(1., 0., 0.);
+    EXPECT_NEAR(rotated.x, 0.0, 1.e-5);
+    EXPECT_NEAR(rotated.y, 0.0, 1.e-5);
+    EXPECT_NEAR(rotated.z, -1.0, 1.e-5);
+
+    const glm::dmat3 rotY180 = glm::mat3_cast(glm::angleAxis(std::numbers::pi, glm::dvec3(0., 1., 0.)));
+    const glm::dquat expected180 = ClothRotation(rotY180);
+    const glm::dquat scaled180 = ClothRotation(rotY180 * 3.0);
+    EXPECT_NEAR(glm::length(scaled180), 1.0, 1.e-5);
+    EXPECT_NEAR(std::abs(glm::dot(scaled180, expected180)), 1.0, 1.e-5);
+
+    const glm::dquat zeroScale = ClothRotation(glm::dmat3(0.0));
+    EXPECT_TRUE(std::isfinite(zeroScale.w) && std::isfinite(zeroScale.x) &&
+                std::isfinite(zeroScale.y) && std::isfinite(zeroScale.z));
+    EXPECT_NEAR(glm::length(zeroScale), 1.0, 1.e-5);
+    EXPECT_NEAR(std::abs(zeroScale.w), 1.0, 1.e-5);
+
+    glm::dmat3 oneZeroColumn = rotY90;
+    oneZeroColumn[1] = glm::dvec3(0.0);
+    const glm::dquat partialZero = ClothRotation(oneZeroColumn);
+    EXPECT_TRUE(std::isfinite(partialZero.w) && std::isfinite(partialZero.x) &&
+                std::isfinite(partialZero.y) && std::isfinite(partialZero.z));
+    EXPECT_NEAR(glm::length(partialZero), 1.0, 1.e-5);
 }
 
 TEST(Humanoid, RuntimePrebuiltBinaryMatchesPackageManifest)

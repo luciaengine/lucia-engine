@@ -108,9 +108,14 @@ struct FaceClip
     std::vector<float> Sample(float time) const
     {
         std::vector<float> result;
-        if (Tracks.empty() || Tracks.size() != Names.size() || !std::isfinite(time))
+        if (Tracks.empty() || Tracks.front().empty() || Tracks.size() != Names.size() ||
+            !std::isfinite(time) || !(Rate > 0.f))
             return result;
-        const auto last = Tracks.front().size() - 1;
+        const size_t count = Tracks.front().size();
+        for (const auto& track : Tracks)
+            if (track.size() != count)
+                return result;
+        const auto last = count - 1;
         const float frame = std::clamp(time * Rate, 0.f, float(last));
         const auto index = size_t(frame);
         // Opposing facial actions have separate unipolar weights. Extrapolating
@@ -146,6 +151,11 @@ struct FacePlayback
             return false;
         const auto& clip = Clips[Selected];
         auto values = clip.Sample(Time);
+        if (values.empty() || values.size() != clip.Names.size())
+        {
+            Active = false;
+            return false;
+        }
         std::vector<const char*> names;
         for (const auto& name : clip.Names)
             names.push_back(name.c_str());

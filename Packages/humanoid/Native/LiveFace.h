@@ -117,6 +117,40 @@ class LiveFace
     }
 
 public:
+    static bool ApplyPose(const Mesh& mesh,float weight,std::span<const DnaPoint> neutral,
+                          std::span<const DnaPoint> pose,Vector<Vertex>& out)
+    {
+        if (mesh.MorphTargets.empty() || !std::isfinite(weight))
+            return false;
+        const auto& map = mesh.MorphTargets[0];
+        if (!map.Name.starts_with("Humanoid.DNA.") || map.Name.size() != 14 ||
+            map.Name.back() < '0' || map.Name.back() > '4' ||
+            map.VertexIndices.size() != mesh.Vertices.size() ||
+            map.PositionDeltas.size() != mesh.Vertices.size()*3)
+            return false;
+        if (pose.size() != neutral.size() || (map.Name.back() != '4' && pose.size() != mesh.Vertices.size()))
+            return false;
+        out = mesh.Vertices;
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            const float encoded = map.PositionDeltas[i*3+1]*1.e10f;
+            if (!(encoded >= .5f && encoded < float(pose.size())+.5f))
+                return false;
+            const auto j = size_t(std::round(encoded))-1;
+            const auto& p = pose[j];
+            const auto& r = neutral[j];
+            const auto d = glm::vec3(r.X-p.X,p.Y-r.Y,p.Z-r.Z)*(.01f*weight);
+            if (!std::isfinite(glm::dot(d,d)))
+                return false;
+            if (map.VertexIndices[i] >= out.size())
+                return false;
+            auto& v = out[map.VertexIndices[i]];
+            const auto moved = glm::make_vec3(v.Position)+d;
+            std::copy_n(glm::value_ptr(moved),3,v.Position);
+        }
+        return true;
+    }
+
     bool Apply(const Mesh& mesh,std::span<const float> weights,Vector<Vertex>& out)
     {
         if (weights.size() < 2 || weights.size() != mesh.MorphTargets.size())
@@ -140,27 +174,7 @@ public:
         else if (!Evaluate(m_Pose.Clips[0].Sample(std::clamp(weights[1],0.f,m_Pose.Clips[0].Duration()))))
             return false;
         const int part = map.Name.back() == '4' ? 0 : map.Name.back()-'0';
-        const auto& neutral = m_Rest[part];
-        const auto& pose = m_Pose.Pose[part];
-        if (pose.size() != neutral.size() || (map.Name.back() != '4' && pose.size() != mesh.Vertices.size()))
-            return false;
-        out = mesh.Vertices;
-        for (size_t i = 0; i < out.size(); ++i)
-        {
-            const float encoded = map.PositionDeltas[i*3+1]*1.e10f;
-            if (!(encoded >= .5f && encoded < float(pose.size())+.5f))
-                return false;
-            const auto j = size_t(std::round(encoded))-1;
-            const auto& p = pose[j];
-            const auto& r = neutral[j];
-            const auto d = glm::vec3(r.X-p.X,p.Y-r.Y,p.Z-r.Z)*(.01f*weights[0]);
-            if (!std::isfinite(glm::dot(d,d)))
-                return false;
-            auto& v = out[map.VertexIndices[i]];
-            const auto moved = glm::make_vec3(v.Position)+d;
-            std::copy_n(glm::value_ptr(moved),3,v.Position);
-        }
-        return true;
+        return ApplyPose(mesh,weights[0],m_Rest[part],m_Pose.Pose[part],out);
     }
 };
 }
