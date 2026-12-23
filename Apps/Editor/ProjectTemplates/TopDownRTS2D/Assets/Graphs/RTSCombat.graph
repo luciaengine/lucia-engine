@@ -131,39 +131,39 @@
       "createdOrder": 15
     },
     {
-      "name": "KnightCD",
-      "type": "float",
+      "name": "HudCmdSelect",
+      "type": "int",
       "value": "0",
       "public": true,
-      "global": false,
+      "global": true,
       "createdOrder": 16
     },
     {
-      "name": "ArcherCD",
-      "type": "float",
-      "value": "0",
+      "name": "HudCmdAttack",
+      "type": "bool",
+      "value": "false",
       "public": true,
-      "global": false,
+      "global": true,
       "createdOrder": 17
     },
     {
-      "name": "RaiderCD",
-      "type": "float",
-      "value": "0",
+      "name": "HudCmdReinforce",
+      "type": "bool",
+      "value": "false",
       "public": true,
-      "global": false,
+      "global": true,
       "createdOrder": 18
     },
     {
-      "name": "BruteCD",
-      "type": "float",
-      "value": "0",
+      "name": "HudCmdReset",
+      "type": "bool",
+      "value": "false",
       "public": true,
-      "global": false,
+      "global": true,
       "createdOrder": 19
     },
     {
-      "name": "FortressCD",
+      "name": "KnightCD",
       "type": "float",
       "value": "0",
       "public": true,
@@ -171,12 +171,44 @@
       "createdOrder": 20
     },
     {
+      "name": "ArcherCD",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": false,
+      "createdOrder": 21
+    },
+    {
+      "name": "RaiderCD",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": false,
+      "createdOrder": 22
+    },
+    {
+      "name": "BruteCD",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": false,
+      "createdOrder": 23
+    },
+    {
+      "name": "FortressCD",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": false,
+      "createdOrder": 24
+    },
+    {
       "name": "ArrowActive",
       "type": "bool",
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 21
+      "createdOrder": 25
     },
     {
       "name": "ArrowTargetId",
@@ -184,7 +216,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 22
+      "createdOrder": 26
     },
     {
       "name": "BoltActive",
@@ -192,7 +224,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 23
+      "createdOrder": 27
     },
     {
       "name": "BoltTargetId",
@@ -200,7 +232,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 24
+      "createdOrder": 28
     },
     {
       "name": "SparkTimer",
@@ -208,7 +240,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 25
+      "createdOrder": 29
     },
     {
       "name": "BoomTimer",
@@ -216,7 +248,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 26
+      "createdOrder": 30
     },
     {
       "name": "FlashKnight",
@@ -224,7 +256,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 27
+      "createdOrder": 31
     },
     {
       "name": "FlashArcher",
@@ -232,7 +264,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 28
+      "createdOrder": 32
     },
     {
       "name": "FlashHarvester",
@@ -240,7 +272,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 29
+      "createdOrder": 33
     },
     {
       "name": "FlashKeep",
@@ -248,7 +280,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 30
+      "createdOrder": 34
     },
     {
       "name": "FlashRaider",
@@ -256,7 +288,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 31
+      "createdOrder": 35
     },
     {
       "name": "FlashBrute",
@@ -264,7 +296,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 32
+      "createdOrder": 36
     },
     {
       "name": "FlashFortress",
@@ -272,7 +304,7 @@
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 33
+      "createdOrder": 37
     },
     {
       "name": "DeadKnight",
@@ -280,7 +312,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 34
+      "createdOrder": 38
     },
     {
       "name": "DeadArcher",
@@ -288,7 +320,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 35
+      "createdOrder": 39
     },
     {
       "name": "DeadHarvester",
@@ -296,7 +328,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 36
+      "createdOrder": 40
     },
     {
       "name": "DeadKeep",
@@ -304,7 +336,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 37
+      "createdOrder": 41
     },
     {
       "name": "DeadRaider",
@@ -312,7 +344,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 38
+      "createdOrder": 42
     },
     {
       "name": "DeadBrute",
@@ -320,7 +352,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 39
+      "createdOrder": 43
     },
     {
       "name": "DeadFortress",
@@ -328,7 +360,7 @@
       "value": "false",
       "public": true,
       "global": false,
-      "createdOrder": 40
+      "createdOrder": 44
     }
   ],
   "nodes": [

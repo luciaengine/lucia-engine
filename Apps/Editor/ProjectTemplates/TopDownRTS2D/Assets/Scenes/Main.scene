@@ -466,6 +466,22 @@ Transform.position = (5.4, 1.45, -0.26)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="rts_hud"]
+GameLogicGraph.graph = [path="Graphs/RTSHud.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 45
+Name.value = "RTS HUD"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+UIDocument.Enabled = true
+UIDocument.Layout = [path="UI/RTSHud.uxml"]
+UIDocument.RenderMode = Overlay
+UIDocument.SortOrder = 0
+UIDocument.Style = [path="UI/RTSHud.css"]
+
 [entity id="rts_commander"]
 GameLogicGraph.graph = [path="Graphs/RTSCommander.graph"]
 GameLogicGraph.runOnStart = true

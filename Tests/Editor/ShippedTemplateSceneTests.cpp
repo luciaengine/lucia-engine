@@ -173,6 +173,7 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"hp_fill_brute", {"HP Fill Brute", false}},
             {"hp_bg_fortress", {"HP Bg Fortress", false}},
             {"hp_fill_fortress", {"HP Fill Fortress", false}},
+            {"rts_hud", {"RTS HUD", false}},
             {"rts_commander", {"RTS Commander", false}},
             {"rts_combat", {"RTS Combat System", false}},
         };
@@ -347,6 +348,8 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
                                 "health_bar_bg.png", "health_bar_fill.png", "arrow_projectile.png",
                                 "enemy_bolt.png", "hit_spark.png", "explosion.png"})
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Textures" / tex)) << tex;
+        EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "UI/RTSHud.uxml"));
+        EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "UI/RTSHud.css"));
     }
 
     auto loadGraph = [&](const char* name) {
@@ -362,6 +365,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
 
     const Graph::Model commander = loadGraph("RTSCommander.graph");
     const Graph::Model combat = loadGraph("RTSCombat.graph");
+    const Graph::Model hud = loadGraph("RTSHud.graph");
     const Graph::Model patrol = loadGraph("EnemyPatrol.graph");
     const Graph::Model guard = loadGraph("EnemyGuard.graph");
 
@@ -398,6 +402,11 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         std::map<GameLogicEntityId, std::string> IdToName;
         std::map<std::string, GameLogicEntityId> NameToId;
         std::vector<std::string> SoundsPlayed;
+        std::map<std::string, std::string> UiText;
+        std::map<std::string, float> UiProgress;
+        std::map<std::string, bool> UiPanelVisible;
+        std::map<std::string, std::set<std::string>> UiClasses;
+        std::set<std::string> ClickedButtons;
 
         GameLogicEntityId EnsureId(const std::string& n)
         {
@@ -525,11 +534,34 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         {
             return pad == PressedGamepad && button == PressedGamepadButton;
         }
+        void ShowPanel(std::string_view panel) override { W.UiPanelVisible[std::string(panel)] = true; }
+        void HidePanel(std::string_view panel) override { W.UiPanelVisible[std::string(panel)] = false; }
+        void SetText(std::string_view element, std::string_view text) override
+        {
+            W.UiText[std::string(element)] = std::string(text);
+        }
+        void SetProgress(std::string_view element, float value) override
+        {
+            W.UiProgress[std::string(element)] = value;
+        }
+        void SetElementClass(std::string_view element, std::string_view className, bool enabled) override
+        {
+            auto& cls = W.UiClasses[std::string(element)];
+            if (enabled)
+                cls.insert(std::string(className));
+            else
+                cls.erase(std::string(className));
+        }
+        bool WasUIButtonClicked(std::string_view element) override
+        {
+            return W.ClickedButtons.contains(std::string(element));
+        }
     };
 
     WorldState world;
     SimContext cmdCtx(world, commander);
     SimContext combatCtx(world, combat);
+    SimContext hudCtx(world, hud);
     SimContext patrolCtx(world, patrol);
     SimContext guardCtx(world, guard);
     patrolCtx.SelfId = world.EnsureId("Red Raider");
@@ -647,4 +679,50 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
 
     ASSERT_TRUE(exec.Execute(guard, guardCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
+
+    // 10. HUD visual script updates text, progress bars, classes, and handles button clicks.
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(world.UiText["gold-label"], "GOLD: 100");
+    EXPECT_EQ(world.UiText["squad-label"], "SQUAD: 3/3");
+    EXPECT_FLOAT_EQ(world.UiProgress["hp-bar-knight"], 120.0f);
+    EXPECT_FALSE(world.UiPanelVisible["outcome-panel"]);
+
+    // Click Archer button -> HUD publishes HudCmdSelect=2 -> Commander selects Archer -> HUD updates card classes.
+    world.ClickedButtons = {"btn-select-archer"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    EXPECT_EQ(world.Globals["HudCmdSelect"], "2");
+    cmdCtx.KeyPressed.clear();
+    cmdCtx.Ptr = {};
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_EQ(world.Globals["SelArcher"], "true");
+    EXPECT_EQ(world.Globals["SelKnight"], "false");
+    EXPECT_EQ(world.Globals["HudCmdSelect"], "0");
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_TRUE(world.UiClasses["card-archer"].contains("selected"));
+    EXPECT_FALSE(world.UiClasses["card-knight"].contains("selected"));
+
+    // Click Reinforce button -> spends 75 Gold and plays train.wav.
+    world.SoundsPlayed.clear();
+    world.Globals["Gold"] = "100";
+    world.ClickedButtons = {"btn-reinforce"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_TRUE(hasSound("Audio/train.wav"));
+    EXPECT_LT(std::stof(world.Globals["Gold"]), 40.0f);
+
+    // Victory state shows outcome panel and victory title; Play Again resets match.
+    world.Globals["GameResult"] = "1";
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_TRUE(world.UiPanelVisible["outcome-panel"]);
+    EXPECT_EQ(world.UiText["outcome-title"], "VICTORY!");
+    world.ClickedButtons = {"btn-play-again"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_EQ(world.Globals["GameResult"], "0");
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_FALSE(world.UiPanelVisible["outcome-panel"]);
 }

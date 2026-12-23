@@ -131,12 +131,44 @@
       "createdOrder": 15
     },
     {
+      "name": "HudCmdSelect",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 16
+    },
+    {
+      "name": "HudCmdAttack",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 17
+    },
+    {
+      "name": "HudCmdReinforce",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 18
+    },
+    {
+      "name": "HudCmdReset",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 19
+    },
+    {
       "name": "PatrolLeg",
       "type": "int",
       "value": "0",
       "public": true,
       "global": false,
-      "createdOrder": 16
+      "createdOrder": 20
     }
   ],
   "nodes": [

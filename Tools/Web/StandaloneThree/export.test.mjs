@@ -245,6 +245,11 @@ test('exports TopDownRTS2D tilemap, sprites, game logic graphs, audio, and multi
             'OrthographicCamera',
             'lucia-session',
             'BroadcastChannel',
+            'btn-select-knight',
+            'outcome-panel',
+            'gold-label',
+            'WasUIButtonClicked',
+            'SetProgress',
         ]) {
             assert.ok(script.includes(expected), `Expected bundle to include ${expected}`);
         }

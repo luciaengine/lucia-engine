@@ -1,0 +1,371 @@
+/* Classic 16-bit real-time strategy HUD stylesheet.
+   Uses only core layout and visual properties supported by both the engine UI renderer
+   and the standalone web overlay. */
+
+.hud-root {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.hud-hit {
+    pointer-events: auto;
+}
+
+.hidden {
+    display: none;
+}
+
+.hud-panel {
+    background-color: rgba(14, 18, 28, 0.88);
+    border: 2px solid rgba(186, 152, 82, 0.82);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+.divider-v {
+    width: 1px;
+    height: 20px;
+    background-color: rgba(186, 152, 82, 0.35);
+}
+
+.divider-tall {
+    height: 58px;
+}
+
+/* ── Top Bar ─────────────────────────────────────────────────────────────── */
+
+.top-bar {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: 10px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    pointer-events: none;
+}
+
+.resource-panel {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 14px;
+}
+
+.resource-gold {
+    color: #f6d365;
+    font-size: 14px;
+    letter-spacing: 1px;
+}
+
+.resource-squad {
+    color: #9ad1ff;
+    font-size: 13px;
+    letter-spacing: 1px;
+}
+
+.status-panel {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 7px 16px;
+    border-color: rgba(120, 146, 188, 0.55);
+    pointer-events: none;
+}
+
+.status-text {
+    color: #e6edf8;
+    font-size: 12px;
+    letter-spacing: 1px;
+}
+
+.bases-panel {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 12px;
+}
+
+.base-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 112px;
+}
+
+.base-label {
+    font-size: 11px;
+    letter-spacing: 1px;
+}
+
+.base-blue {
+    color: #7cc4ff;
+}
+
+.base-red {
+    color: #ff8e88;
+}
+
+.base-hp-bar {
+    width: 100%;
+    height: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 3px;
+    --ui_color_progress_track: rgba(0, 0, 0, 0.65);
+}
+
+.bar-blue {
+    --ui_color_progress_fill: rgba(74, 166, 255, 0.96);
+}
+
+.bar-red {
+    --ui_color_progress_fill: rgba(235, 86, 76, 0.96);
+}
+
+/* ── Bottom Command Dock ─────────────────────────────────────────────────── */
+
+.command-dock {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    pointer-events: none;
+}
+
+.command-bar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+}
+
+.roster-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+}
+
+.unit-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 104px;
+    padding: 5px 6px;
+    background-color: rgba(22, 29, 44, 0.9);
+    border: 2px solid rgba(90, 112, 148, 0.55);
+    border-radius: 5px;
+}
+
+.unit-card.selected {
+    background-color: rgba(28, 52, 82, 0.96);
+    border: 2px solid rgba(246, 211, 101, 0.95);
+    box-shadow: 0 0 8px rgba(246, 211, 101, 0.35);
+}
+
+.unit-card.fallen {
+    opacity: 0.45;
+    border-color: rgba(120, 62, 62, 0.55);
+}
+
+.unit-btn {
+    width: 100%;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(34, 46, 70, 0.95);
+    border: 1px solid rgba(130, 165, 218, 0.5);
+    border-radius: 4px;
+    color: #f0f5ff;
+}
+
+.unit-btn:hover {
+    background-color: rgba(54, 78, 120, 0.98);
+    border-color: rgba(246, 211, 101, 0.9);
+}
+
+.unit-btn:active {
+    background-color: rgba(84, 118, 174, 1.0);
+}
+
+.unit-hp-bar {
+    width: 100%;
+    height: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 2px;
+    --ui_color_progress_track: rgba(0, 0, 0, 0.65);
+    --ui_color_progress_fill: rgba(80, 224, 126, 0.96);
+}
+
+.unit-hp-bar.low-health {
+    --ui_color_progress_fill: rgba(235, 78, 68, 0.96);
+}
+
+.unit-hp-text {
+    color: #d6e2f5;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+}
+
+.actions-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+}
+
+.cmd-btn {
+    height: 44px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(34, 46, 70, 0.94);
+    border: 2px solid rgba(118, 148, 196, 0.65);
+    border-radius: 5px;
+    color: #f4f7fc;
+}
+
+.cmd-btn:hover {
+    background-color: rgba(56, 78, 116, 0.98);
+    border-color: rgba(246, 211, 101, 0.9);
+}
+
+.cmd-btn:active {
+    background-color: rgba(90, 120, 168, 1.0);
+}
+
+.cmd-select {
+    border-color: rgba(110, 176, 240, 0.8);
+}
+
+.cmd-attack {
+    background-color: rgba(88, 36, 36, 0.92);
+    border-color: rgba(236, 112, 98, 0.85);
+}
+
+.cmd-attack:hover {
+    background-color: rgba(128, 48, 48, 0.98);
+    border-color: rgba(255, 172, 160, 0.95);
+}
+
+.cmd-reinforce.affordable {
+    background-color: rgba(30, 74, 52, 0.94);
+    border-color: rgba(104, 224, 152, 0.9);
+}
+
+.cmd-reinforce.affordable:hover {
+    background-color: rgba(42, 104, 72, 0.98);
+}
+
+.cmd-reinforce.disabled {
+    opacity: 0.45;
+    border-color: rgba(110, 118, 130, 0.5);
+}
+
+.cmd-reset {
+    border-color: rgba(186, 152, 82, 0.72);
+}
+
+.button-text {
+    color: #f4f7fc;
+    font-size: 11px;
+    letter-spacing: 0.8px;
+    pointer-events: none;
+}
+
+.controls-hint {
+    padding: 3px 12px;
+    background-color: rgba(10, 14, 22, 0.72);
+    border-radius: 4px;
+    color: rgba(214, 226, 245, 0.88);
+    font-size: 11px;
+    letter-spacing: 0.4px;
+}
+
+/* ── Outcome Modal Overlay ───────────────────────────────────────────────── */
+
+.outcome-panel {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(6, 9, 16, 0.58);
+}
+
+.outcome-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 28px 42px;
+    background-color: rgba(16, 22, 36, 0.96);
+    border: 3px solid rgba(246, 211, 101, 0.92);
+    border-radius: 10px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
+}
+
+.outcome-panel.victory .outcome-card {
+    border-color: rgba(246, 211, 101, 0.98);
+}
+
+.outcome-panel.defeat .outcome-card {
+    border-color: rgba(235, 84, 74, 0.96);
+}
+
+.outcome-title {
+    color: #f6d365;
+    font-size: 32px;
+    letter-spacing: 3px;
+}
+
+.outcome-panel.defeat .outcome-title {
+    color: #ff7e76;
+}
+
+.outcome-subtitle {
+    color: #dce6f7;
+    font-size: 15px;
+    letter-spacing: 0.5px;
+}
+
+.play-again-btn {
+    margin-top: 6px;
+    width: 180px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(42, 92, 152, 0.96);
+    border: 2px solid rgba(160, 210, 255, 0.9);
+    border-radius: 6px;
+}
+
+.play-again-btn:hover {
+    background-color: rgba(64, 124, 194, 1.0);
+    border-color: rgba(246, 211, 101, 0.95);
+}
+
+.play-again-btn .button-text {
+    font-size: 14px;
+    letter-spacing: 1.5px;
+}
