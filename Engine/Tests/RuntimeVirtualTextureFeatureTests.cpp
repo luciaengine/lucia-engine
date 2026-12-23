@@ -776,3 +776,87 @@ TEST_F(RuntimeVirtualTextureFeatureGpuFixture, DepthFeedbackSelectsVisiblePageBe
     device->DestroyTexture(depth);
     textures.WithdrawExternalTexture(layer);
 }
+
+TEST_F(RuntimeVirtualTextureFeatureGpuFixture, ForwardCommandPassDeclaresReadEdgeOnRvtCache)
+{
+    auto& rvt = services.EnsureFeature<Engine::Renderer::RuntimeVirtualTextureFeature>();
+    rvt.Initialize(device.get());
+
+    auto& textures = services.Textures();
+    const GUID layerGuid = GUID::Generate();
+    textures.PublishExternalTexture(layerGuid, textures.GetDefaultWhiteTexture(),
+                                    Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::RuntimeVirtualTextureVolume volume{};
+    volume.PageCountX = 1u;
+    volume.PageCountY = 1u;
+    volume.MaxMipLevels = 1u;
+    volume.PhysicalPages = 2u;
+    volume.Layers[0].Set(layerGuid);
+    volume.LayerWeight[0] = 1.0f;
+    world.AddComponentImmediate(entity, volume);
+    Components::WorldTransform transform{};
+    transform.Basis[0].x = 4.0f;
+    transform.Basis[1].y = 4.0f;
+    transform.Basis[2].z = 4.0f;
+    transform.Version = 1u;
+    world.AddComponentImmediate(entity, transform);
+
+    const Rendering::CameraId camera = services.Views().AllocateCamera("RvtForwardEdge.Camera");
+    Rendering::CameraData cameraData{};
+    cameraData.view = Mathematics::Matrix4x4::Identity();
+    cameraData.proj = Mathematics::Matrix4x4::Identity();
+    cameraData.viewProj = Mathematics::Matrix4x4::Identity();
+    cameraData.cameraPos = Mathematics::Vector4(0.0f, 0.0f, -5.0f, 1.0f);
+    services.Views().SetCameraData(camera, Tests::TestCameraWithEye(cameraData), {0.1f, 1000.0f});
+    const Rendering::ViewId view = services.Views().AllocateView("RvtForwardEdge.View", camera);
+    services.Views().SetViewRenderLayerMask(view, Rendering::RenderLayerMask::Default());
+    services.Views().SetViewWorldId(view, 42u);
+
+    rvt.ExtractVolumes(world, textures, 42u);
+
+    frame->BeginFrame(1u);
+    rvt.DeclareFrameStage(*frame, services);
+
+    Rendering::TextureDesc colorDesc{};
+    colorDesc.width = 64u;
+    colorDesc.height = 64u;
+    colorDesc.mipLevels = 1u;
+    colorDesc.arrayLayers = 1u;
+    colorDesc.sampleCount = 1u;
+    colorDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
+    colorDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
+                                            Rendering::TextureUsage::ShaderResource);
+
+    Rendering::TextureDesc depthDesc{};
+    depthDesc.width = 64u;
+    depthDesc.height = 64u;
+    depthDesc.mipLevels = 1u;
+    depthDesc.arrayLayers = 1u;
+    depthDesc.sampleCount = 1u;
+    depthDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
+    depthDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::DepthStencil |
+                                            Rendering::TextureUsage::ShaderResource);
+
+    Engine::Renderer::RenderServices::WorldPassTargetsRG targets{};
+    targets.Color = frame->ImportPersistentTexture("RvtForwardEdge.Color", colorDesc);
+    targets.Depth = frame->ImportPersistentTexture("RvtForwardEdge.Depth", depthDesc);
+
+    const Engine::Renderer::DrawCommand command{};
+    const Rendering::RenderGraph::RGPass forwardPass = services.AddForwardCommandPassForView(
+        *frame, view, targets, Rendering::MaterialKeyword::None,
+        std::span<const Engine::Renderer::DrawCommand>(&command, 1), {}, "RvtForwardEdgeProbe");
+    ASSERT_TRUE(forwardPass.IsValid());
+
+    Engine::Renderer::RuntimeVirtualTextureViewBinding binding{};
+    ASSERT_TRUE(rvt.AcquireViewResources(*frame, view, services, binding));
+    ASSERT_TRUE(binding.CacheTexture.IsValid());
+
+    EXPECT_TRUE(frame->Graph().HasReadAccess(forwardPass.Id, binding.CacheTexture.Id))
+        << "AddForwardCommandPassForView must declare a sampled RG read edge on RuntimeVirtualTextureCache";
+
+    rvt.OnFrameAbortedRG(*frame);
+    textures.WithdrawExternalTexture(layerGuid);
+}

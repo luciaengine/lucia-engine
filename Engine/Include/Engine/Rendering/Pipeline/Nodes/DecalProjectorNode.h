@@ -11,6 +11,7 @@ class DecalProjectorNode final : public IRenderPipelineNode
   public:
     const char* GetTypeName() const override { return "DecalProjector"; }
     bool Initialize(std::string, std::string, std::string*) override { return true; }
+    void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& view) override;
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 

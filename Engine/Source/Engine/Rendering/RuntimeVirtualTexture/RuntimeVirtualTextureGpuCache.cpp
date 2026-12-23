@@ -30,6 +30,9 @@ bool RuntimeVirtualTextureGpuCache::Initialize(Rendering::IDevice& device,
                                               Rendering::TextureUsage::UnorderedAccess |
                                               Rendering::TextureUsage::TransferSrc |
                                               Rendering::TextureUsage::TransferDst);
+    // World shaders sample the cache as texture2DArray through the default view; keep a 1-page
+    // cache array-typed so its default view never degrades to 2D.
+    textureDesc.flags = Rendering::TextureCreateFlags::ForceArrayView;
     // Projection writes the cache as a storage image while world shading samples it. Keep the
     // physical image in GENERAL for its whole lifetime so the sampled descriptor never claims a
     // layout the render graph's storage write does not restore.

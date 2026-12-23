@@ -14,6 +14,7 @@
 #include "StagedTestPaths.h"
 #include "TestDeviceHelper.h"
 #include "TestTempDir.h"
+#include "VulkanDevice/VulkanDevice.h"
 
 #include <gtest/gtest.h>
 
@@ -698,6 +699,188 @@ TEST(RuntimeVirtualTextureTests, ProjectionCompositesLayersAndSamplingFallsBackT
     device->DestroyBuffer(outputBuffer);
     device->DestroyTexture(red);
     device->DestroyTexture(blue);
+    device->DestroyTexture(white);
+    projector.Release(device.get());
+    gpuCache.Release(device.get());
+    device->Shutdown();
+}
+
+TEST(RuntimeVirtualTextureTests, SinglePageCacheDefaultViewSamplesAsTexture2DArray)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "Shader compiler unavailable in this build";
+
+    class CapturingTextureDescDevice final : public VulkanDevice
+    {
+      public:
+        TextureHandle CreateTexture(const TextureDesc& desc) override
+        {
+            const TextureHandle handle = VulkanDevice::CreateTexture(desc);
+            if (handle.IsValid() && desc.debugName &&
+                std::strcmp(desc.debugName, "RuntimeVirtualTexture.Cache") == 0)
+            {
+                LastCacheTexture = handle;
+                LastCacheDesc = desc;
+            }
+            return handle;
+        }
+
+        TextureHandle LastCacheTexture{};
+        TextureDesc LastCacheDesc{};
+    };
+
+    auto device = std::make_unique<CapturingTextureDescDevice>();
+    DeviceDesc deviceDesc{};
+    deviceDesc.preferredAPI = GraphicsAPI::Vulkan;
+    deviceDesc.enableDynamicRendering = true;
+    deviceDesc.enableSwapchain = false;
+    if (!device->Initialize(deviceDesc))
+        GTEST_SKIP() << "No Vulkan device available";
+
+    std::vector<uint8_t> probeSpv;
+    std::string error;
+    ASSERT_TRUE(CompileSampleProbe(probeSpv, error)) << error;
+
+    RuntimeVirtualTextureDesc desc = MakeTestDesc(1u);
+    desc.PageCountX = 1u;
+    desc.PageCountY = 1u;
+    desc.MaxMipLevels = 1u;
+    RuntimeVirtualTexturePageCache cpuCache(desc);
+    const RuntimeVirtualTexturePageKey pageKey{0u, 0u, 0u};
+    ASSERT_EQ(0, cpuCache.RequestPage(pageKey, 0u));
+    const RuntimeVirtualTexturePageRequest request{pageKey, 0u, cpuCache.Slot(0u)->Generation};
+
+    RuntimeVirtualTextureGpuCache gpuCache;
+    ASSERT_TRUE(gpuCache.Initialize(*device, desc));
+    ASSERT_EQ(device->LastCacheTexture, gpuCache.Texture());
+    EXPECT_TRUE(NeedsArrayView(device->LastCacheDesc))
+        << "1-page RVT cache must request an array default view for texture2DArray bindings";
+    RuntimeVirtualTextureProjector projector;
+    ASSERT_TRUE(projector.Initialize(*device));
+
+    const TextureHandle red = CreateTestTexture(*device, 255u, 0u, 0u, 255u);
+    const TextureHandle white = CreateTestTexture(*device, 255u, 255u, 255u, 255u);
+    ASSERT_TRUE(red.IsValid());
+    ASSERT_TRUE(white.IsValid());
+
+    RuntimeVirtualTextureProjectionInputs inputs{};
+    inputs.Layers = {red, red, red, red};
+    inputs.WeightMap = white;
+    inputs.LayerConfigs[0] = {1.0f, 1.0f, RuntimeVirtualTextureWeightSource::Constant};
+    inputs.LayerConfigs[1] = {1.0f, 0.0f, RuntimeVirtualTextureWeightSource::Constant};
+    inputs.LayerConfigs[2] = {1.0f, 0.0f, RuntimeVirtualTextureWeightSource::Constant};
+    inputs.LayerConfigs[3] = {1.0f, 0.0f, RuntimeVirtualTextureWeightSource::Constant};
+
+    {
+        std::unique_ptr<CommandList> cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+        ASSERT_TRUE(cmd != nullptr);
+        cmd->Begin();
+        cmd->Barrier(ResourceBarrier::CreateTextureBarrier(
+            gpuCache.Texture(), ResourceState::Undefined, ResourceState::UnorderedAccess, 0u, 1u, 0u,
+            desc.PhysicalPages));
+        ASSERT_TRUE(projector.RecordProjection(*device, *cmd, gpuCache, request, inputs));
+        cmd->End();
+        device->ExecuteCommandLists({cmd.get()});
+        device->WaitForIdle();
+    }
+    cpuCache.MarkPageProjected(request.PhysicalLayer, request.Generation);
+
+    RuntimeVirtualTextureGpuTableSlice tableSlice{};
+    ASSERT_TRUE(gpuCache.SyncPageTable(*device, 0u, cpuCache, 1u, tableSlice));
+
+    DescriptorSetLayoutDesc layout{};
+    auto addBinding = [&layout](uint32_t slot, DescriptorType type)
+    {
+        DescriptorBinding b{};
+        b.binding = slot;
+        b.type = type;
+        b.count = 1u;
+        b.shaderStages = kShaderStageCompute;
+        b.imageDim = 2u;
+        if (type == DescriptorType::Texture)
+        {
+            b.imageArrayed = true;
+            b.imageFilterableFloat = true;
+        }
+        layout.bindings.push_back(b);
+    };
+    addBinding(0u, DescriptorType::StorageBuffer);
+    addBinding(1u, DescriptorType::Texture);
+    addBinding(2u, DescriptorType::Sampler);
+    addBinding(3u, DescriptorType::StorageBuffer);
+    addBinding(4u, DescriptorType::StorageBuffer);
+
+    ComputePipelineDesc pipeDesc{};
+    pipeDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(probeSpv));
+    pipeDesc.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(layout));
+    pipeDesc.DebugName = "RuntimeVirtualTextureSinglePageProbe";
+    const PipelineHandle pipeline =
+        device->GetOrCreateComputePipeline(device->InternComputePipeline(pipeDesc));
+    ASSERT_TRUE(pipeline.IsValid());
+
+    const ProbeInputGpu probe{{0.5f, 0.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
+    BufferDesc inputDesc{};
+    inputDesc.size = sizeof(probe);
+    inputDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    inputDesc.memoryUsage = BufferMemoryUsage::Upload;
+    inputDesc.debugName = "RvtTest.SinglePageProbeInput";
+    const BufferHandle inputBuffer = device->CreateBuffer(inputDesc);
+    ASSERT_TRUE(inputBuffer.IsValid());
+    device->UpdateBuffer(inputBuffer, 0u, sizeof(probe), &probe);
+
+    ProbeOutputGpu output{};
+    BufferDesc outputDesc{};
+    outputDesc.size = sizeof(output);
+    outputDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    outputDesc.memoryUsage = BufferMemoryUsage::Upload;
+    outputDesc.debugName = "RvtTest.SinglePageProbeOutput";
+    const BufferHandle outputBuffer = device->CreateBuffer(outputDesc);
+    ASSERT_TRUE(outputBuffer.IsValid());
+    device->UpdateBuffer(outputBuffer, 0u, sizeof(output), &output);
+
+    // Bind the texture's default view (as RenderServicesWorldPass does) to texture2DArray.
+    DescriptorSetDesc setDesc{};
+    setDesc.layout = layout;
+    const DescriptorSetHandle set = device->CreateDescriptorSet(setDesc);
+    ASSERT_TRUE(set.IsValid());
+    device->UpdateStorageBufferBinding(set, 0u, tableSlice.Buffer, tableSlice.ByteOffset,
+                                       tableSlice.ByteSize);
+    device->UpdateImageBinding(set, 1u, gpuCache.Texture());
+    device->UpdateSamplerBinding(set, 2u, gpuCache.LinearClampSampler());
+    device->UpdateStorageBufferBinding(set, 3u, outputBuffer, 0u, sizeof(output));
+    device->UpdateStorageBufferBinding(set, 4u, inputBuffer, 0u, sizeof(probe));
+
+    {
+        std::unique_ptr<CommandList> cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+        ASSERT_TRUE(cmd != nullptr);
+        cmd->Begin();
+        cmd->Barrier(ResourceBarrier::CreateTextureBarrier(
+            gpuCache.Texture(), ResourceState::UnorderedAccess, ResourceState::ShaderResource, 0u, 1u,
+            0u, desc.PhysicalPages));
+        cmd->SetPipeline(pipeline);
+        cmd->BindDescriptorSet(0u, set, pipeline);
+        cmd->Dispatch(1u, 1u, 1u);
+        cmd->End();
+        device->ExecuteCommandLists({cmd.get()});
+        device->WaitForIdle();
+    }
+
+    const void* mapped = device->MapBuffer(outputBuffer);
+    ASSERT_NE(nullptr, mapped);
+    std::memcpy(&output, mapped, sizeof(output));
+    device->UnmapBuffer(outputBuffer);
+
+    EXPECT_EQ(0u, output.Meta[0]);
+    EXPECT_EQ(0u, output.Meta[1]);
+    EXPECT_EQ(1u, output.Meta[2]);
+    EXPECT_NEAR(1.0f, output.Color[0], 0.02f);
+    EXPECT_NEAR(0.0f, output.Color[1], 0.02f);
+    EXPECT_NEAR(0.0f, output.Color[2], 0.02f);
+
+    device->DestroyDescriptorSet(set);
+    device->DestroyBuffer(inputBuffer);
+    device->DestroyBuffer(outputBuffer);
+    device->DestroyTexture(red);
     device->DestroyTexture(white);
     projector.Release(device.get());
     gpuCache.Release(device.get());

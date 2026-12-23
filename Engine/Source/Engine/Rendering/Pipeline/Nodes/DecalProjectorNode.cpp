@@ -152,6 +152,7 @@ static_assert(sizeof(MeshDecalProjection) == 224);
 struct MeshDecalReceiver
 {
     ECS::EntityHandle Entity{};
+    Components::WorldTransform Transform{};
     Mathematics::Matrix4x4 Model;
     std::shared_ptr<const Mesh> RetainedSource;
     const Mesh* Source = nullptr;
@@ -243,6 +244,7 @@ std::vector<MeshDecalReceiver> CollectMeshDecalReceivers(ViewDeclare& view, ECS:
 
             MeshDecalReceiver receiver{};
             receiver.Entity = entity;
+            receiver.Transform = transform;
             receiver.Model = transform.ToMatrix4x4(ViewRelativePoint(camera, transform.Position));
             receiver.RetainedSource = std::move(retained);
             receiver.Source = source;
@@ -310,15 +312,20 @@ std::vector<MeshDecalDraw> CollectMeshDecalDraws(ViewDeclare& view, ECS::World& 
             Mathematics::Rect bounds{};
             if (!BuildDecalProjection(clip, viewport, clipToLocal, bounds))
                 return;
-            const auto projectorWorldToLocal = Mathematics::Matrix4x4(glm::inverse(projectorModel.GetGLM()));
+            // Clip in projector-anchored coordinates so every view of the frame shares one
+            // camera-independent signature and keeps double-precision relative placement.
+            const auto projectorLocalOrigin = transform.ToMatrix4x4(Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+            const auto projectorWorldToLocal = Mathematics::Matrix4x4(glm::inverse(projectorLocalOrigin.GetGLM()));
             glm::vec3 axis = glm::vec3(projectorModel.GetGLM()[1]);
             axis = glm::length(axis) > 1.0e-8f ? glm::normalize(axis) : glm::vec3(0.0f, 1.0f, 0.0f);
 
             for (const MeshDecalReceiver& receiver : receivers)
             {
+                const auto receiverRelativeModel =
+                    receiver.Transform.ToMatrix4x4(receiver.Transform.Position - transform.Position);
                 const MeshDecalGeometry geometry = runtime.Acquire(
                     registry, view.View.worldId, entity.Bits(), receiver.Entity.Bits(), projectorWorldToLocal,
-                    receiver.Model, *receiver.Source, receiver.SourceRevision, receiver.MorphWeights,
+                    receiverRelativeModel, *receiver.Source, receiver.SourceRevision, receiver.MorphWeights,
                     receiver.MorphWeightCount, receiver.MorphVersion, receiver.Skinned);
                 if (!geometry.IsValid())
                     continue;
@@ -529,6 +536,11 @@ bool DecalProjectorNode::PrepareMeshDecalPipelines(IDevice& device)
     return m_MeshDecalPipelinesReady;
 }
 
+void DecalProjectorNode::Declare(RenderPipelineInstance&, const PipelineDeclareContext& ctx)
+{
+    m_MeshDecalRuntime.EndFrame(ctx.Services.GetMeshGPURegistry());
+}
+
 void DecalProjectorNode::DeclareForView(ViewDeclare& view)
 {
     const auto color = view.ViewColor;
@@ -540,10 +552,7 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
     auto& program = multisampled ? m_Multisample : m_SingleSample;
     auto* world = ECS::World::FindLiveWorld(view.View.worldId);
     if (!world || !world->Query<ECS::Read<Components::DecalProjector>>().Count())
-    {
-        m_MeshDecalRuntime.EndFrame(view.Services.GetMeshGPURegistry());
         return;
-    }
     auto camera = view.Services.Views().ResolveJitteredCameraData(view.View.id, view.Frame.FrameIndex(),
                                                                   view.RenderWidth, view.RenderHeight);
     const auto& letterbox = view.Services.Views().GetViewLetterbox(view.View.id);
@@ -554,7 +563,6 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
     std::vector<MeshDecalDraw> meshDraws;
     if (PrepareMeshDecalPipelines(device))
         meshDraws = CollectMeshDecalDraws(view, *world, camera, viewport, m_MeshDecalRuntime);
-    m_MeshDecalRuntime.EndFrame(view.Services.GetMeshGPURegistry());
     const bool maskEnabled = !meshDraws.empty();
     auto draws = CollectDraws(view, *world, camera, viewport, maskEnabled);
     if (draws.empty() || !PreparePipeline(device, program, multisampled))
