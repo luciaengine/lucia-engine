@@ -41,7 +41,7 @@ layout(std430, set = 0, binding = 1) writeonly buffer OutProjected { ProjectedSp
 layout(std430, set = 0, binding = 3) readonly buffer InShRest { vec4 shRest[]; };
 layout(std430, set = 0, binding = 4) readonly buffer InRegionTransforms { SplatRegionGPU regions[]; };
 layout(std430, set = 0, binding = 5) readonly buffer WdfCascadesSSBO { WdfCascade cascades[]; } wdfCascades;
-layout(std430, set = 0, binding = 6) readonly buffer WorldDFBufferSSBO { float distances[]; } worldDF;
+layout(std430, set = 0, binding = 6) readonly buffer WorldDFBufferSSBO { uint distances[]; } worldDF;
 
 layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
     mat4 viewMatrix;

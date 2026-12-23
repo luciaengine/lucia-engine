@@ -107,7 +107,7 @@ struct WdfCascade
     vec4 centerAndExtent;
 };
 layout(set = 0, binding = 7, std430) readonly buffer WdfCascadesSSBO { WdfCascade cascades[]; } wdfCascades;
-layout(set = 0, binding = 8, std430) readonly buffer WorldDFBufferSSBO { float distances[]; } worldDF;
+layout(set = 0, binding = 8, std430) readonly buffer WorldDFBufferSSBO { uint distances[]; } worldDF;
 
 #include "Includes/world_df_sample.glsl"
 

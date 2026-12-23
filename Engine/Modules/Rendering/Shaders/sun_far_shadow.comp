@@ -18,7 +18,7 @@ layout(set = 0, binding = 0, std430) restrict readonly buffer WdfCascadesSSBO {
 } wdfCascades;
 
 layout(set = 0, binding = 1, std430) restrict readonly buffer WorldDFBufferSSBO {
-    float distances[];
+    uint distances[];
 } worldDF;
 
 layout(set = 0, binding = 2) uniform sampler2D uDepthTex;

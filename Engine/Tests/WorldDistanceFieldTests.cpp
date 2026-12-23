@@ -229,9 +229,9 @@ TEST(WorldDistanceFieldTest, GpuUpdateEvaluatesSphereBoxCapsuleAndPlaneSdf)
     };
 
     const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t dfFloats = cascades.size() * kRes * kRes * kRes;
+    const size_t dfBytes = WdfDistanceBufferBytes(cascades.size(), kRes);
     BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst), BufferMemoryUsage::DeviceLocal};
-    BufferDesc dfDesc{dfFloats * sizeof(float), static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc), BufferMemoryUsage::Readback};
+    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc), BufferMemoryUsage::Readback};
     dfDesc.flags = BufferCreateFlags::PersistentlyMapped;
     const BufferHandle casBuf = device->CreateBuffer(casDesc);
     const BufferHandle dfBuf = device->CreateBuffer(dfDesc);
@@ -249,15 +249,22 @@ TEST(WorldDistanceFieldTest, GpuUpdateEvaluatesSphereBoxCapsuleAndPlaneSdf)
     frame.Execute();
     device->WaitForIdle();
 
-    std::vector<float> dists(dfFloats);
+    std::vector<uint16_t> distsHalf(cascades.size() * kRes * kRes * kRes);
     void* p = device->MapBuffer(dfBuf);
     ASSERT_NE(p, nullptr);
-    std::memcpy(dists.data(), p, dfDesc.size);
+    std::memcpy(distsHalf.data(), p, dfDesc.size);
     device->UnmapBuffer(dfBuf);
 
+    auto halfToFloat = [](uint16_t h) -> float
+    {
+        const uint32_t sign = (h >> 15) & 1u, exp = (h >> 10) & 0x1fu, man = h & 0x3ffu;
+        const float mag = (exp == 0u) ? std::ldexp(static_cast<float>(man), -24)
+                                      : std::ldexp(static_cast<float>(man | 0x400u), static_cast<int>(exp) - 25);
+        return sign ? -mag : mag;
+    };
     auto readVoxel = [&](uint32 c, uint32 x, uint32 y, uint32 z) -> float
     {
-        return dists[c * (kRes * kRes * kRes) + z * (kRes * kRes) + y * kRes + x];
+        return halfToFloat(distsHalf[c * (kRes * kRes * kRes) + z * (kRes * kRes) + y * kRes + x]);
     };
     // Cascade 0: min = -4, voxel = 0.5 => voxel x=4 -> world -1.75 (inside sphere center (-2,0,0) r=1 -> d < 0).
     EXPECT_LT(readVoxel(0u, 4u, 8u, 8u), -0.5f);
@@ -313,7 +320,7 @@ TEST(WorldDistanceFieldTest, GpuDfaoDarkensConcaveCornerAndBendsNormalAwayFromWa
     ASSERT_TRUE(depthTex.IsValid() && normalTex.IsValid());
 
     const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t dfBytes = cascades.size() * kRes * kRes * kRes * sizeof(float);
+    const size_t dfBytes = WdfDistanceBufferBytes(cascades.size(), kRes);
     BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst), BufferMemoryUsage::DeviceLocal};
     BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
     const BufferHandle casBuf = device->CreateBuffer(casDesc);
@@ -402,7 +409,7 @@ TEST(WorldDistanceFieldTest, GpuSunFarShadowCastsSoftPenumbraBehindBlocker)
     ASSERT_TRUE(depthTex.IsValid() && normalTex.IsValid());
 
     const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t dfBytes = cascades.size() * kRes * kRes * kRes * sizeof(float);
+    const size_t dfBytes = WdfDistanceBufferBytes(cascades.size(), kRes);
     BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst), BufferMemoryUsage::DeviceLocal};
     BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
     const BufferHandle casBuf = device->CreateBuffer(casDesc);
@@ -549,7 +556,7 @@ TEST(WorldDistanceFieldTest, GpuSunShadowReconstructsDepthNormalsOnTiltedSurface
     ASSERT_TRUE(depthTex.IsValid() && normalTex.IsValid());
 
     const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t dfBytes = cascades.size() * kRes * kRes * kRes * sizeof(float);
+    const size_t dfBytes = WdfDistanceBufferBytes(cascades.size(), kRes);
     BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst), BufferMemoryUsage::DeviceLocal};
     BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
     const BufferHandle casBuf = device->CreateBuffer(casDesc);
@@ -890,7 +897,7 @@ TEST(WorldDistanceFieldTest, GpuUpdateStampsBakedMeshSdfHollowArch)
     constexpr uint32 kRes = 32u;
     const auto cascades = ComputeWdfCascades({0.0f, 1.5f, 0.0f}, 0.16f, kRes, 1u);
     const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t dfBytes = static_cast<size_t>(kRes) * kRes * kRes * sizeof(float);
+    const size_t dfBytes = WdfDistanceBufferBytes(1u, kRes);
     BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst), BufferMemoryUsage::DeviceLocal};
     BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc), BufferMemoryUsage::DeviceLocal};
     const BufferHandle casBuf = device->CreateBuffer(casDesc);
@@ -916,18 +923,25 @@ TEST(WorldDistanceFieldTest, GpuUpdateStampsBakedMeshSdfHollowArch)
     cmd->End();
     device->ExecuteCommandLists({cmd.get()});
     device->WaitForIdle();
-    std::vector<float> sdf(static_cast<size_t>(kRes) * kRes * kRes);
+    std::vector<uint16_t> sdfHalf(static_cast<size_t>(kRes) * kRes * kRes);
     void* p = device->MapBuffer(rb);
-    std::memcpy(sdf.data(), p, dfBytes);
+    std::memcpy(sdfHalf.data(), p, dfBytes);
     device->UnmapBuffer(rb);
 
+    auto halfToFloat = [](uint16_t h) -> float
+    {
+        const uint32_t sign = (h >> 15) & 1u, exp = (h >> 10) & 0x1fu, man = h & 0x3ffu;
+        const float mag = (exp == 0u) ? std::ldexp(static_cast<float>(man), -24)
+                                      : std::ldexp(static_cast<float>(man | 0x400u), static_cast<int>(exp) - 25);
+        return sign ? -mag : mag;
+    };
     auto sampleNearest = [&](const Mathematics::Vector3& wp)
     {
         const auto& c = cascades[0];
         const int gx = std::clamp(static_cast<int>((wp.x - c.minAndVoxelSize.x) / c.minAndVoxelSize.w), 0, static_cast<int>(kRes - 1u));
         const int gy = std::clamp(static_cast<int>((wp.y - c.minAndVoxelSize.y) / c.minAndVoxelSize.w), 0, static_cast<int>(kRes - 1u));
         const int gz = std::clamp(static_cast<int>((wp.z - c.minAndVoxelSize.z) / c.minAndVoxelSize.w), 0, static_cast<int>(kRes - 1u));
-        return sdf[static_cast<size_t>(gz) * kRes * kRes + static_cast<size_t>(gy) * kRes + static_cast<size_t>(gx)];
+        return halfToFloat(sdfHalf[static_cast<size_t>(gz) * kRes * kRes + static_cast<size_t>(gy) * kRes + static_cast<size_t>(gx)]);
     };
 
     EXPECT_LT(sampleNearest({-1.4f, 1.0f, 0.0f}), 0.0f); // inside left pillar
@@ -1384,6 +1398,73 @@ TEST(WorldDistanceFieldTest, GpuAutoBaseVoxelCoversLargeTraceDistance)
 
     frame.Execute();
     device->WaitForIdle();
+    feature.Shutdown();
+    device->Shutdown();
+}
+
+TEST(WorldDistanceFieldTest, Half2PackingHalvesSizeAndFarPrimitiveEditHitsCache)
+{
+    constexpr uint32 kRes = 32u;
+    EXPECT_EQ(WdfDistanceBufferBytes(2u, kRes), 2u * kRes * kRes * kRes * sizeof(uint16_t));
+    EXPECT_EQ(WdfDistanceBufferBytes(2u, kRes) * 2u, 2u * kRes * kRes * kRes * sizeof(float));
+
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint64_t kWorldId = 91u;
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 31u; // odd input must be clamped to even (30) for half2 X-pair packing
+    cfg.cascadeCount = 2u;
+    cfg.baseVoxelSize = 0.25f;
+    cfg.maxDistance = 8.0f;
+
+    feature.SetWorldPrimitives(
+        kWorldId,
+        {MakeWdfSphere({0.0f, 0.0f, 0.0f}, 1.0f), MakeWdfSphere({200.0f, 0.0f, 0.0f}, 1.0f)},
+        cfg);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    frame.BeginFrame(0);
+    const WdfViewClipmapRG c0 = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 0.0f, 0.0f}, 8.0f);
+    ASSERT_TRUE(c0.IsValid());
+    EXPECT_EQ(c0.Resolution % 2u, 0u);
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 1u);
+    EXPECT_EQ(feature.GetClipmapCacheHitCount(), 0u);
+
+    // Move the far primitive (200m -> 220m): outside every cascade + maxDistance, so clipmap cache must hit.
+    feature.SetWorldPrimitives(
+        kWorldId,
+        {MakeWdfSphere({0.0f, 0.0f, 0.0f}, 1.0f), MakeWdfSphere({220.0f, 0.0f, 0.0f}, 1.0f)},
+        cfg);
+    frame.BeginFrame(1);
+    const WdfViewClipmapRG c1 = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 0.0f, 0.0f}, 8.0f);
+    ASSERT_TRUE(c1.IsValid());
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 1u);
+    EXPECT_EQ(feature.GetClipmapCacheHitCount(), 1u);
+
+    // Move the near primitive inside cascade 0: must rebuild.
+    feature.SetWorldPrimitives(
+        kWorldId,
+        {MakeWdfSphere({1.0f, 0.0f, 0.0f}, 1.0f), MakeWdfSphere({220.0f, 0.0f, 0.0f}, 1.0f)},
+        cfg);
+    frame.BeginFrame(2);
+    const WdfViewClipmapRG c2 = feature.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 0.0f, 0.0f}, 8.0f);
+    ASSERT_TRUE(c2.IsValid());
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_EQ(feature.GetClipmapBuildCount(), 2u);
+    EXPECT_EQ(feature.GetClipmapCacheHitCount(), 1u);
+
     feature.Shutdown();
     device->Shutdown();
 }

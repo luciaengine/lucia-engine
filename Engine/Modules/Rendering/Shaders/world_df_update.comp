@@ -3,8 +3,11 @@
 #include "Includes/storage_access.glsl"
 
 // Clean-room World Distance Field clipmap voxel evaluator.
-// Dispatches 3D thread groups per cascade across all analytical scene primitives
-// (box, sphere, capsule, plane) with optional smooth-min CSG blending.
+// Optimizations:
+//   - Packed half2 (2 x float16 per uint32) storage halves VRAM and memory bandwidth portably.
+//   - Each thread evaluates a horizontal X pair (gx0, gx0+1) for contention-free packing.
+//   - Workgroup-cooperative tile AABB primitive culling trims per-voxel inner loops using
+//     rotation-invariant conservative bounding spheres (planes always kept, overflow safe).
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
@@ -13,6 +16,7 @@ const uint kPrimBox = 1u;
 const uint kPrimCapsule = 2u;
 const uint kPrimPlane = 3u;
 const uint kPrimMeshSdf = 4u;
+const uint kMaxTilePrims = 128u;
 
 struct WdfCascade {
     vec4 minAndVoxelSize;
@@ -23,7 +27,7 @@ struct WdfPrimitive {
     vec4 centerAndType;     // xyz = center or plane point, w = uintBitsToFloat(type)
     vec4 extentAndParam;    // box: halfExtents; sphere: x=radius; capsule: x=radius, y=halfHeightY; plane: xyz=unitNormal
     vec4 invRotationQuat;   // (x,y,z,w) conjugate quaternion transforming world offset to local space
-    vec4 blendAndFlags;     // x = smoothMinK (>=0), y = user flags
+    vec4 blendAndFlags;     // x = smoothMinK (>=0), y = user flags / atlas offset bits, z = brickRes
 };
 
 layout(set = 0, binding = 0, std430) restrict readonly buffer WdfCascadesSSBO {
@@ -35,7 +39,7 @@ layout(set = 0, binding = 1, std430) restrict readonly buffer WdfPrimitivesSSBO 
 } wdfPrimitives;
 
 layout(set = 0, binding = 2, std430) restrict GE_STORAGE_WRITEONLY buffer WorldDFBufferSSBO {
-    float distances[];
+    uint distances[];
 } worldDF;
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer WdfMeshAtlasSSBO {
@@ -49,6 +53,9 @@ layout(push_constant) uniform PushConstants {
     float maxDistance;
 };
 
+shared uint sTilePrimCount;
+shared uint sTilePrims[kMaxTilePrims];
+
 vec3 rotateByQuat(vec3 v, vec4 q) {
     vec3 u = q.xyz;
     float s = q.w;
@@ -60,6 +67,24 @@ float smoothMinPoly(float a, float b, float k) {
         return min(a, b);
     float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+bool primitiveOverlapsTile(WdfPrimitive prim, vec3 tileCenter, vec3 tileHalf) {
+    uint ptype = floatBitsToUint(prim.centerAndType.w);
+    if (ptype == kPrimPlane)
+        return true;
+
+    float boundRadius = 0.0;
+    if (ptype == kPrimSphere)
+        boundRadius = max(prim.extentAndParam.x, 0.0);
+    else if (ptype == kPrimCapsule)
+        boundRadius = max(prim.extentAndParam.x, 0.0) + max(prim.extentAndParam.y, 0.0);
+    else
+        boundRadius = length(prim.extentAndParam.xyz);
+
+    vec3 dVec = max(abs(prim.centerAndType.xyz - tileCenter) - tileHalf, vec3(0.0));
+    float minDistToTile = length(dVec) - boundRadius;
+    return minDistToTile <= (maxDistance + max(prim.blendAndFlags.x, 0.0) + 1e-3);
 }
 
 float evalPrimitive(WdfPrimitive prim, vec3 worldPos) {
@@ -110,16 +135,68 @@ float evalPrimitive(WdfPrimitive prim, vec3 worldPos) {
     return maxDistance;
 }
 
+float evalDistance(vec3 worldPos, bool useCullList, uint tileCount) {
+    float minDist = maxDistance;
+    if (useCullList) {
+        for (uint i = 0u; i < tileCount; ++i) {
+            WdfPrimitive prim = wdfPrimitives.primitives[sTilePrims[i]];
+            float d = evalPrimitive(prim, worldPos);
+            minDist = smoothMinPoly(minDist, d, prim.blendAndFlags.x);
+        }
+    } else {
+        for (uint i = 0u; i < primitiveCount; ++i) {
+            WdfPrimitive prim = wdfPrimitives.primitives[i];
+            float d = evalPrimitive(prim, worldPos);
+            minDist = smoothMinPoly(minDist, d, prim.blendAndFlags.x);
+        }
+    }
+    return clamp(minDist, -maxDistance, maxDistance);
+}
+
 void main() {
     uint res = resolution;
-    if (res == 0u || gl_GlobalInvocationID.x >= res || gl_GlobalInvocationID.y >= res)
-        return;
-
-    uint zTotal = gl_GlobalInvocationID.z;
-    uint cascadeIdx = zTotal / res;
-    uint gz = zTotal % res;
     uint numCascades = cascadeCount & 0xFFu;
     uint dirtyMask = (cascadeCount >> 8u) & 0xFFu;
+
+    uint groupZBase = gl_WorkGroupID.z * 4u;
+    uint groupCascade = res > 0u ? (groupZBase / res) : 0u;
+    uint groupGz = res > 0u ? (groupZBase % res) : 0u;
+    bool canTileCull = (res > 0u) && ((res & 3u) == 0u) && (groupCascade < numCascades) &&
+                       (dirtyMask == 0u || ((dirtyMask & (1u << groupCascade)) != 0u));
+
+    if (gl_LocalInvocationIndex == 0u)
+        sTilePrimCount = 0u;
+    barrier();
+
+    if (canTileCull) {
+        WdfCascade gCas = wdfCascades.cascades[groupCascade];
+        float gVoxel = gCas.minAndVoxelSize.w;
+        vec3 tileMin = gCas.minAndVoxelSize.xyz +
+                       vec3(float(gl_WorkGroupID.x * 8u), float(gl_WorkGroupID.y * 4u), float(groupGz)) * gVoxel;
+        vec3 tileMax = tileMin + vec3(8.0, 4.0, 4.0) * gVoxel;
+        vec3 tileCenter = 0.5 * (tileMin + tileMax);
+        vec3 tileHalf = 0.5 * (tileMax - tileMin);
+
+        for (uint pi = gl_LocalInvocationIndex; pi < primitiveCount; pi += 64u) {
+            if (primitiveOverlapsTile(wdfPrimitives.primitives[pi], tileCenter, tileHalf)) {
+                uint slot = atomicAdd(sTilePrimCount, 1u);
+                if (slot < kMaxTilePrims)
+                    sTilePrims[slot] = pi;
+            }
+        }
+    }
+    barrier();
+
+    if (res == 0u)
+        return;
+    uint gx0 = gl_GlobalInvocationID.x * 2u;
+    uint gy = gl_GlobalInvocationID.y;
+    uint zTotal = gl_GlobalInvocationID.z;
+    if (gx0 >= res || gy >= res)
+        return;
+
+    uint cascadeIdx = zTotal / res;
+    uint gz = zTotal % res;
     if (cascadeIdx >= numCascades)
         return;
     if (dirtyMask != 0u && ((dirtyMask & (1u << cascadeIdx)) == 0u))
@@ -127,17 +204,18 @@ void main() {
 
     WdfCascade cas = wdfCascades.cascades[cascadeIdx];
     float voxelSize = cas.minAndVoxelSize.w;
-    vec3 worldPos = cas.minAndVoxelSize.xyz + (vec3(float(gl_GlobalInvocationID.x), float(gl_GlobalInvocationID.y), float(gz)) + 0.5) * voxelSize;
+    vec3 wp0 = cas.minAndVoxelSize.xyz + (vec3(float(gx0), float(gy), float(gz)) + 0.5) * voxelSize;
+    uint tileCount = min(sTilePrimCount, kMaxTilePrims);
+    bool useCullList = canTileCull && (sTilePrimCount <= kMaxTilePrims);
 
-    float minDist = maxDistance;
-    for (uint i = 0u; i < primitiveCount; ++i) {
-        WdfPrimitive prim = wdfPrimitives.primitives[i];
-        float d = evalPrimitive(prim, worldPos);
-        minDist = smoothMinPoly(minDist, d, prim.blendAndFlags.x);
+    float d0 = evalDistance(wp0, useCullList, tileCount);
+    float d1 = d0;
+    if (gx0 + 1u < res) {
+        vec3 wp1 = wp0 + vec3(voxelSize, 0.0, 0.0);
+        d1 = evalDistance(wp1, useCullList, tileCount);
     }
 
-    minDist = clamp(minDist, -maxDistance, maxDistance);
     uint stride = res * res * res;
-    uint outIdx = cascadeIdx * stride + gz * (res * res) + gl_GlobalInvocationID.y * res + gl_GlobalInvocationID.x;
-    worldDF.distances[outIdx] = minDist;
+    uint outIdx = cascadeIdx * stride + gz * (res * res) + gy * res + gx0;
+    worldDF.distances[outIdx >> 1u] = packHalf2x16(vec2(d0, d1));
 }

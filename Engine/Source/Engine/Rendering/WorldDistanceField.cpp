@@ -701,7 +701,8 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
                                            const RenderGraph::RGBuffer outCascades,
                                            const RenderGraph::RGBuffer outDistanceField,
                                            const std::span<const float> meshAtlas,
-                                           const uint32 dirtyCascadeMask)
+                                           const uint32 dirtyCascadeMask,
+                                           const bool uploadCascades)
 {
     if (!m_Initialized || !m_Device || cascades.empty() || resolution == 0u ||
         !outCascades.IsValid() || !outDistanceField.IsValid())
@@ -711,12 +712,10 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
     const size_t primBytes = std::max<size_t>(primitives.size() * sizeof(WdfPrimitiveGPU), sizeof(WdfPrimitiveGPU));
     const size_t atlasBytes = std::max<size_t>(meshAtlas.size() * sizeof(float), 16u);
     const RenderGraph::RGUploadRing::Alloc primUpload = frame.AllocUpload(primBytes);
-    const RenderGraph::RGUploadRing::Alloc casUpload = frame.AllocUpload(cascadeBytes);
     const RenderGraph::RGUploadRing::Alloc atlasUpload = frame.AllocUpload(atlasBytes);
-    if (!primUpload.Valid() || !casUpload.Valid() || !atlasUpload.Valid())
+    if (!primUpload.Valid() || !atlasUpload.Valid())
         return false;
 
-    std::memcpy(casUpload.Ptr, cascades.data(), cascadeBytes);
     if (!primitives.empty())
         std::memcpy(primUpload.Ptr, primitives.data(), primitives.size() * sizeof(WdfPrimitiveGPU));
     else
@@ -732,21 +731,31 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
     const uint32 packedCascadeAndMask = (cascadeCount & 0xFFu) | (effectiveDirtyMask << 8u);
     const uint32 primitiveCount = static_cast<uint32>(primitives.size());
 
-    const RenderGraph::RGPass uploadPass = frame.AddPass(
-        "WorldDFUploadCascades",
-        static_cast<int32_t>(PassPhase::kEarlySetup),
-        [outCascades](RenderGraph::RGPassBuilder& builder)
-        {
-            builder.Write(outCascades, RenderGraph::RGBufferWrite::CopyDst);
-        },
-        [outCascades, casUpload, cascadeBytes](RenderGraph::RGContext& ctx)
-        {
-            if (!ctx.Cmd)
-                return;
-            const BufferHandle casBuf = ctx.GetBuffer(outCascades);
-            if (casBuf.IsValid())
-                ctx.Cmd->CopyBuffer(casUpload.Buffer, casBuf, cascadeBytes, casUpload.Offset, 0u);
-        });
+    bool uploadOk = true;
+    if (uploadCascades)
+    {
+        const RenderGraph::RGUploadRing::Alloc casUpload = frame.AllocUpload(cascadeBytes);
+        if (!casUpload.Valid())
+            return false;
+        std::memcpy(casUpload.Ptr, cascades.data(), cascadeBytes);
+
+        const RenderGraph::RGPass uploadPass = frame.AddPass(
+            "WorldDFUploadCascades",
+            static_cast<int32_t>(PassPhase::kEarlySetup),
+            [outCascades](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.Write(outCascades, RenderGraph::RGBufferWrite::CopyDst);
+            },
+            [outCascades, casUpload, cascadeBytes](RenderGraph::RGContext& ctx)
+            {
+                if (!ctx.Cmd)
+                    return;
+                const BufferHandle casBuf = ctx.GetBuffer(outCascades);
+                if (casBuf.IsValid())
+                    ctx.Cmd->CopyBuffer(casUpload.Buffer, casBuf, cascadeBytes, casUpload.Offset, 0u);
+            });
+        uploadOk = uploadPass.IsValid();
+    }
 
     const RenderGraph::RGPass pass = frame.AddPass(
         "WorldDFUpdate",
@@ -786,14 +795,15 @@ bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
             m_Device->UpdateStorageBufferBinding(ds, 3u, atlasUpload.Buffer, atlasUpload.Offset, atlasBytes);
 
             const UpdatePushConstants pc{resolution, packedCascadeAndMask, primitiveCount, std::max(maxDistance, 1.0f)};
-            const uint32 groupsXY = (resolution + 3u) / 4u;
+            const uint32 groupsX = (((resolution + 1u) / 2u) + 3u) / 4u;
+            const uint32 groupsY = (resolution + 3u) / 4u;
             const uint32 groupsZ = (resolution * cascadeCount + 3u) / 4u;
             ctx.Cmd->SetPipeline(pipe);
             ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
             ctx.Cmd->SetPushConstants(pc);
-            ctx.Cmd->Dispatch(groupsXY, groupsXY, groupsZ);
+            ctx.Cmd->Dispatch(groupsX, groupsY, groupsZ);
         });
-    return uploadPass.IsValid() && pass.IsValid();
+    return uploadOk && pass.IsValid();
 }
 
 bool WorldDistanceFieldPass::DeclareDFAO(RenderGraph::RGFrame& frame,
@@ -1206,7 +1216,7 @@ void WorldDistanceFieldFeature::SetWorldPrimitives(const uint64_t worldId,
 {
     WorldEntry entry{};
     entry.config = config;
-    entry.config.resolution = std::clamp(config.resolution, 8u, 128u);
+    entry.config.resolution = std::clamp(config.resolution, 8u, 128u) & ~1u;
     entry.config.cascadeCount = std::clamp(config.cascadeCount, 1u, kWdfMaxCascades);
     entry.primitives = std::move(primitives);
     entry.meshAtlas = std::move(meshAtlas);
@@ -1278,8 +1288,7 @@ bool WorldDistanceFieldFeature::DeclareFrame(RenderGraph::RGFrame& frame,
         return false;
 
     const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t res = static_cast<size_t>(cfg.resolution);
-    const size_t dfBytes = cascades.size() * res * res * res * sizeof(float);
+    const size_t dfBytes = WdfDistanceBufferBytes(cascades.size(), cfg.resolution);
 
     BufferDesc casDesc{casBytes,
                        static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
@@ -1373,6 +1382,41 @@ WdfViewClipmapRG WorldDistanceFieldFeature::FindViewClipmap(const RenderGraph::R
     return *cached;
 }
 
+namespace
+{
+uint64_t HashMeshAtlas(const std::span<const float> meshAtlas)
+{
+    uint64_t h = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, meshAtlas.size());
+    if (!meshAtlas.empty())
+        h = Hashing::Fnv1a64(meshAtlas.data(), meshAtlas.size_bytes(), h);
+    return h;
+}
+
+bool PrimitiveBoundsOverlapCascade(const WdfPrimitiveGPU& prim, const WdfCascadeGPU& cas, const float maxDistance)
+{
+    uint32 ptypeRaw = 0u;
+    std::memcpy(&ptypeRaw, &prim.centerAndType.w, sizeof(ptypeRaw));
+    const auto ptype = static_cast<WdfPrimitiveType>(ptypeRaw);
+    if (ptype == WdfPrimitiveType::Plane)
+        return true;
+
+    float boundRadius = 0.0f;
+    if (ptype == WdfPrimitiveType::Sphere)
+        boundRadius = std::max(prim.extentAndParam.x, 0.0f);
+    else if (ptype == WdfPrimitiveType::Capsule)
+        boundRadius = std::max(prim.extentAndParam.x, 0.0f) + std::max(prim.extentAndParam.y, 0.0f);
+    else
+        boundRadius = Mathematics::Vector3{prim.extentAndParam.x, prim.extentAndParam.y, prim.extentAndParam.z}.Length();
+
+    const float halfExt = cas.centerAndExtent.w;
+    const float dx = std::max(std::abs(prim.centerAndType.x - cas.centerAndExtent.x) - halfExt, 0.0f);
+    const float dy = std::max(std::abs(prim.centerAndType.y - cas.centerAndExtent.y) - halfExt, 0.0f);
+    const float dz = std::max(std::abs(prim.centerAndType.z - cas.centerAndExtent.z) - halfExt, 0.0f);
+    const float distToBox = std::sqrt(dx * dx + dy * dy + dz * dz) - boundRadius;
+    return distToBox <= (maxDistance + std::max(prim.blendAndFlags.x, 0.0f) + 1e-3f);
+}
+} // namespace
+
 WdfViewClipmapRG WorldDistanceFieldFeature::EnsureViewClipmap(RenderGraph::RGFrame& frame,
                                                               IDevice& device,
                                                               const uint64_t worldId,
@@ -1405,8 +1449,7 @@ WdfViewClipmapRG WorldDistanceFieldFeature::EnsureViewClipmap(RenderGraph::RGFra
         return {};
 
     const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
-    const size_t res = static_cast<size_t>(cfg.resolution);
-    const size_t dfBytes = cascades.size() * res * res * res * sizeof(float);
+    const size_t dfBytes = WdfDistanceBufferBytes(cascades.size(), cfg.resolution);
 
     BufferDesc casDesc{casBytes,
                        static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
@@ -1425,36 +1468,73 @@ WdfViewClipmapRG WorldDistanceFieldFeature::EnsureViewClipmap(RenderGraph::RGFra
     const BufferHandle casHandle = frame.PhysicalBuffer(casRG);
     const BufferHandle dfHandle = frame.PhysicalBuffer(dfRG);
     const uint64_t key = MakeViewClipmapKey(worldId, viewId);
+    const uint64_t meshAtlasHash = HashMeshAtlas(entry->meshAtlas);
     PersistentClipmapState& state = m_PersistentClipmaps.GetOrInsert(key);
     const uint32_t cascadeCount = static_cast<uint32_t>(cascades.size());
     const uint32_t fullMask = cascadeCount >= 32u ? 0xFFFFFFFFu : ((1u << cascadeCount) - 1u);
     uint32_t dirtyMask = 0u;
-    if (!state.Initialized ||
-        state.LastCascadesHandle != casHandle ||
-        state.LastDfHandle != dfHandle ||
-        state.ContentHash != entry->contentHash ||
-        state.Resolution != cfg.resolution ||
-        state.CascadeCount != cascadeCount ||
-        state.MaxDistance != cfg.maxDistance)
+    bool uploadCascades = false;
+
+    const bool structuralReset = !state.Initialized ||
+                                 state.LastCascadesHandle != casHandle ||
+                                 state.LastDfHandle != dfHandle ||
+                                 state.Resolution != cfg.resolution ||
+                                 state.CascadeCount != cascadeCount ||
+                                 state.MaxDistance != cfg.maxDistance;
+    if (structuralReset)
     {
         dirtyMask = fullMask;
+        uploadCascades = true;
     }
     else
     {
         for (uint32_t c = 0u; c < cascadeCount; ++c)
         {
             if (std::memcmp(&cascades[c], &state.LastCascades[c], sizeof(WdfCascadeGPU)) != 0)
+            {
                 dirtyMask |= (1u << c);
+                uploadCascades = true;
+            }
+        }
+
+        if (state.ContentHash != entry->contentHash)
+        {
+            if (state.MeshAtlasHash != meshAtlasHash ||
+                state.LastPrimitives.size() != entry->primitives.size())
+            {
+                dirtyMask = fullMask;
+            }
+            else
+            {
+                for (size_t i = 0u; i < entry->primitives.size(); ++i)
+                {
+                    if (std::memcmp(&entry->primitives[i], &state.LastPrimitives[i], sizeof(WdfPrimitiveGPU)) == 0)
+                        continue;
+                    for (uint32_t c = 0u; c < cascadeCount; ++c)
+                    {
+                        if ((dirtyMask & (1u << c)) != 0u)
+                            continue;
+                        if (PrimitiveBoundsOverlapCascade(state.LastPrimitives[i], state.LastCascades[c], cfg.maxDistance) ||
+                            PrimitiveBoundsOverlapCascade(entry->primitives[i], cascades[c], cfg.maxDistance))
+                        {
+                            dirtyMask |= (1u << c);
+                        }
+                    }
+                    if (dirtyMask == fullMask)
+                        break;
+                }
+            }
         }
     }
 
     if (dirtyMask != 0u)
     {
         if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG,
-                                  entry->meshAtlas, dirtyMask))
+                                  entry->meshAtlas, dirtyMask, uploadCascades))
             return {};
         state.WorldId = worldId;
         state.ContentHash = entry->contentHash;
+        state.MeshAtlasHash = meshAtlasHash;
         state.Resolution = cfg.resolution;
         state.CascadeCount = cascadeCount;
         state.MaxDistance = cfg.maxDistance;
@@ -1462,11 +1542,14 @@ WdfViewClipmapRG WorldDistanceFieldFeature::EnsureViewClipmap(RenderGraph::RGFra
         state.LastDfHandle = dfHandle;
         for (uint32_t c = 0u; c < cascadeCount; ++c)
             state.LastCascades[c] = cascades[c];
+        state.LastPrimitives = entry->primitives;
         state.Initialized = true;
         ++m_ClipmapBuildCount;
     }
     else
     {
+        state.ContentHash = entry->contentHash;
+        state.LastPrimitives = entry->primitives;
         ++m_ClipmapCacheHitCount;
     }
 

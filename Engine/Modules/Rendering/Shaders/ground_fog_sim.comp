@@ -52,7 +52,7 @@ layout(set = 0, binding = 4, std430) restrict readonly buffer WdfCascadesSSBO {
 } wdfCascades;
 
 layout(set = 0, binding = 5, std430) restrict readonly buffer WorldDFBufferSSBO {
-    float distances[];
+    uint distances[];
 } worldDF;
 
 #include "Includes/world_df_sample.glsl"

@@ -23,6 +23,14 @@ namespace GameEngine::Engine::Renderer
 inline constexpr uint32 kWdfDefaultResolution = 32u;
 inline constexpr uint32 kWdfMaxCascades = 4u;
 
+/// Returns byte size of the packed half2 (2 x float16 per uint32) WDF distance buffer.
+inline constexpr size_t WdfDistanceBufferBytes(size_t cascadeCount, uint32 resolution)
+{
+    const size_t totalVoxels = cascadeCount * static_cast<size_t>(resolution) *
+                               static_cast<size_t>(resolution) * static_cast<size_t>(resolution);
+    return ((totalVoxels + 1u) / 2u) * sizeof(uint32);
+}
+
 enum class WdfPrimitiveType : uint32
 {
     Sphere = 0u,
@@ -183,7 +191,8 @@ public:
                        Rendering::RenderGraph::RGBuffer outCascades,
                        Rendering::RenderGraph::RGBuffer outDistanceField,
                        std::span<const float> meshAtlas = {},
-                       uint32 dirtyCascadeMask = 0xFFFFFFFFu);
+                       uint32 dirtyCascadeMask = 0xFFFFFFFFu,
+                       bool uploadCascades = true);
 
     bool DeclareDFAO(Rendering::RenderGraph::RGFrame& frame,
                      Rendering::RenderGraph::RGBuffer cascadesBuf,
@@ -472,12 +481,14 @@ private:
     {
         uint64_t WorldId = 0u;
         uint64_t ContentHash = 0u;
+        uint64_t MeshAtlasHash = 0u;
         uint32 Resolution = 0u;
         uint32 CascadeCount = 0u;
         float MaxDistance = 0.0f;
         Rendering::BufferHandle LastCascadesHandle{};
         Rendering::BufferHandle LastDfHandle{};
         WdfCascadeGPU LastCascades[kWdfMaxCascades]{};
+        std::vector<WdfPrimitiveGPU> LastPrimitives;
         bool Initialized = false;
     };
 

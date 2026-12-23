@@ -2,13 +2,14 @@
 // Expects the includer to declare:
 //   struct WdfCascade { vec4 minAndVoxelSize; vec4 centerAndExtent; };
 //   WdfCascadesSSBO { WdfCascade cascades[]; } wdfCascades;
-//   WorldDFBufferSSBO { float distances[]; } worldDF;
+//   WorldDFBufferSSBO { uint distances[]; } worldDF; (packed half2 pairs along X)
 
 float ge_ReadWdfVoxel(uint cascadeIdx, uint res, ivec3 c) {
     ivec3 clamped = clamp(c, ivec3(0), ivec3(int(res) - 1));
     uint stride = res * res * res;
     uint idx = cascadeIdx * stride + uint(clamped.z) * (res * res) + uint(clamped.y) * res + uint(clamped.x);
-    return worldDF.distances[idx];
+    vec2 pair = unpackHalf2x16(worldDF.distances[idx >> 1u]);
+    return ((idx & 1u) == 0u) ? pair.x : pair.y;
 }
 
 float ge_SampleWdfCascade(vec3 worldPos, uint cascadeIdx, uint res) {
@@ -79,12 +80,28 @@ float ge_TraceWorldDFShadow(vec3 origin, vec3 dir, float tStart, float maxDist,
     float vis = 1.0;
     float t = tStart;
     float tanAngle = max(lightTanAngle, 0.005);
-    const uint kMaxSteps = 48u;
+    float prevD = 0.0;
+    float prevStep = 0.0;
+    float omega = 1.25; // Keinert et al. safe over-relaxation when clear of occluders
+    const uint kMaxSteps = 32u;
     for (uint step = 0u; step < kMaxSteps && t < maxDist; ++step) {
         vec3 p = origin + dir * t;
         float d = sdfMaxDist;
         float voxelSize = 0.25;
         if (!ge_SampleWorldDF(p, cascadeCount, res, sdfMaxDist, d, voxelSize))
+            break;
+
+        // If over-relaxation jumped past a potential tangent surface, step back once conservatively.
+        if (prevStep > 0.0 && omega > 1.0 && prevStep > (prevD + max(d, 0.0))) {
+            t -= prevStep;
+            omega = 1.0;
+            t += max(prevD * 0.85, 0.35 * voxelSize);
+            prevStep = 0.0;
+            continue;
+        }
+
+        // Early out when nearest possible occluder lies beyond the remaining ray segment.
+        if (d > (maxDist - t))
             break;
 
         float coneRadius = max(t * tanAngle, 0.25 * voxelSize);
@@ -97,7 +114,13 @@ float ge_TraceWorldDFShadow(vec3 origin, vec3 dir, float tStart, float maxDist,
         if (vis < 0.005)
             return 0.0;
 
-        t += max(d * 0.85, 0.35 * voxelSize);
+        float minStep = 0.35 * voxelSize;
+        bool safeRelax = (d > coneRadius) && (d >= prevD * 0.85);
+        float factor = safeRelax ? omega : 0.85;
+        float stepLen = max(d * factor, minStep);
+        prevD = max(d, 0.0);
+        prevStep = safeRelax ? stepLen : 0.0;
+        t += stepLen;
     }
     return clamp(vis, 0.0, 1.0);
 }
