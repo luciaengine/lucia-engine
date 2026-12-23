@@ -6,7 +6,12 @@
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/Sprite2D.h"
+#include "Components/TileMap/TileMapLayerRef.h"
 #include "Components/GameLogicGraphRef.h"
+#include "NetworkingECS/Components/NetIdentity.h"
+#include "NetworkingECS/Components/ReplicatedTransform.h"
+#include "TileMap/TileMapAsset.h"
+#include "TileMap/TileSetAsset.h"
 #include "Components/Rendering/PostProcessEffects/BloomEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -283,7 +288,27 @@ INSTANTIATE_TEST_SUITE_P(BuiltIn, ShippedTemplateScene, testing::Values("Blank",
 
 TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
 {
-    const auto graphDir = TemplateRoot() / "TopDownRTS2D/Assets/Graphs";
+    const auto templateAssets = TemplateRoot() / "TopDownRTS2D/Assets";
+    const auto graphDir = templateAssets / "Graphs";
+
+    // Verify TileMap + TileSet + 4 SNES audio clips exist and parse cleanly.
+    {
+        TileMap::TileSetAsset ts(GUID::Generate(), templateAssets / "TileMaps/Battlefield.tileset");
+        ASSERT_TRUE(ts.Load());
+        EXPECT_EQ(ts.Columns(), 16);
+        EXPECT_EQ(ts.Rows(), 9);
+        EXPECT_EQ(ts.AtlasTexturePath(), "Textures/battlefield.png");
+        TileMap::TileMapAsset tm(GUID::Generate(), templateAssets / "TileMaps/Battlefield.tilemap");
+        ASSERT_TRUE(tm.Load());
+        const auto* layer = tm.Data().FindLayer(1);
+        ASSERT_NE(layer, nullptr);
+        EXPECT_EQ(layer->TileSetPath, "TileMaps/Battlefield.tileset");
+        EXPECT_NE(layer->GetCell(0, 0), TileMap::kEmptyCell);
+        EXPECT_NE(layer->GetCell(15, 8), TileMap::kEmptyCell);
+        for (const char* wav : {"select.wav", "order.wav", "gold.wav", "victory.wav"})
+            EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Audio" / wav)) << wav;
+    }
+
     auto loadGraph = [&](const char* name) {
         std::ifstream file(graphDir / name);
         EXPECT_TRUE(file.is_open()) << (graphDir / name);
@@ -320,10 +345,20 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         GameLogicEntityId SelfId = 1;
         GameLogicPointerState Ptr{};
         std::string KeyPressed;
+        int PressedGamepad = -1;
+        std::string PressedGamepadButton;
+        int StickGamepad = -1;
+        float StickX = 0.0f;
+        float StickY = 0.0f;
+        std::vector<std::string> SoundsPlayed;
         float Dt = 0.25f;
 
         GameLogicEntityId Self() const override { return SelfId; }
         float GetDeltaTime() override { return Dt; }
+        void PlaySound(std::string_view clip, float, float, bool, bool, GameLogicVec3, int, int) override
+        {
+            SoundsPlayed.emplace_back(clip);
+        }
         bool GetBoolVariable(std::string_view n, bool fb = false) override
         {
             const auto it = Vars.find(std::string(n));
@@ -356,8 +391,27 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             if (it != IdToName.end())
                 Positions[it->second] = p;
         }
+        void Translate(GameLogicEntityId id, GameLogicVec3 delta) override
+        {
+            const GameLogicVec3 cur = GetPosition(id);
+            SetPosition(id, {cur.X + delta.X, cur.Y + delta.Y, cur.Z + delta.Z});
+        }
         GameLogicPointerState GetPointerWorldPos(std::string_view, float) override { return Ptr; }
         bool IsKeyPressed(std::string_view key, std::string_view) override { return key == KeyPressed; }
+        float GetGamepadAxis(int pad, std::string_view axis) override
+        {
+            if (pad != StickGamepad)
+                return 0.0f;
+            if (axis == "LeftX")
+                return StickX;
+            if (axis == "LeftY")
+                return StickY;
+            return 0.0f;
+        }
+        bool IsGamepadButtonPressed(int pad, std::string_view button, std::string_view) override
+        {
+            return pad == PressedGamepad && button == PressedGamepadButton;
+        }
     };
 
     SimContext sim;
@@ -367,7 +421,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     GameLogicGraphExecutor exec;
     GameLogicExecutionTrace trace;
 
-    // Click to march Blue Knight toward the stone bridge.
+    // Player 1 mouse + keyboard: select Knight (1) + click bridge.
     sim.KeyPressed = "1";
     sim.Ptr.Valid = true;
     sim.Ptr.LeftClick = true;
@@ -377,13 +431,37 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_EQ(sim.Vars["SelectedUnit"], "1");
     EXPECT_FLOAT_EQ(sim.Positions["Rally Flag"].X, 0.0f);
     EXPECT_GT(sim.Positions["Blue Knight"].X, -3.5f);
+    ASSERT_GE(sim.SoundsPlayed.size(), 2u);
+    EXPECT_EQ(sim.SoundsPlayed[0], "Audio/select.wav");
+    EXPECT_EQ(sim.SoundsPlayed[1], "Audio/order.wav");
 
-    // Enemy patrol moves Red Raider west toward the bridge.
+    // Player 1 gamepad: DpadRight selects Archer and A orders march to steered flag.
+    sim.KeyPressed.clear();
+    sim.Ptr.LeftClick = false;
+    sim.SoundsPlayed.clear();
+    sim.PressedGamepad = 0;
+    sim.PressedGamepadButton = "DpadRight";
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_EQ(sim.Vars["SelectedUnit"], "2");
+    sim.PressedGamepadButton = "A";
+    sim.StickGamepad = 0;
+    sim.StickX = 1.0f;
+    ASSERT_TRUE(exec.Execute(commander, sim, &trace));
+    EXPECT_GT(sim.Positions["Rally Flag"].X, 0.0f);
+    EXPECT_FALSE(sim.SoundsPlayed.empty());
+
+    // Enemy AI patrol moves Red Raider west; Player 2 (Gamepad 1) overrides it directly.
     SimContext patrolSim;
     patrolSim.SelfId = 3;
     patrolSim.Vars["PatrolLeg"] = "0";
     patrolSim.Positions = sim.Positions;
     ASSERT_TRUE(exec.Execute(patrol, patrolSim, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
-    EXPECT_LT(patrolSim.Positions["Red Raider"].X, 3.3f);
+    const float aiX = patrolSim.Positions["Red Raider"].X;
+    EXPECT_LT(aiX, 3.3f);
+
+    patrolSim.StickGamepad = 1;
+    patrolSim.StickX = 1.0f;
+    ASSERT_TRUE(exec.Execute(patrol, patrolSim, &trace));
+    EXPECT_GT(patrolSim.Positions["Red Raider"].X, aiX);
 }

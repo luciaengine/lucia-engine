@@ -228,6 +228,9 @@ set(ENGINE_SOURCES
     # Audio ECS integration sources (engine-owned, ECS-dependent)
     Source/Engine/Audio/AcousticWorldService.cpp
     Source/Engine/Audio/PhysicsAudioBridge.cpp
+
+    # Game Logic graph runtime runner (engine-owned, ECS-dependent)
+    Source/Engine/Graph/GameLogicWorldRunner.cpp
     Source/Engine/Audio/Systems/AudioListenerSystem.cpp
     Source/Engine/Audio/Systems/AudioEmitterSystem.cpp
     Source/Engine/Audio/Systems/PhysicsAudioSystem.cpp

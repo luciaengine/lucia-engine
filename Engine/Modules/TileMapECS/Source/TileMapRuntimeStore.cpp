@@ -316,6 +316,15 @@ bool TileMapRuntimeStore::LoadMapFromFile(const GUID& referencedGuid, const std:
 
     RuntimeMap& map = m_Maps[mapGuid];
     map.Data = std::move(asset.Data());
+    auto& engine = EngineCore::GetInstance();
+    if (engine.IsInitialized())
+    {
+        for (TileMap::TileMapLayerData& layer : map.Data.Layers())
+        {
+            if (layer.TileSetGuid.IsNull() && !layer.TileSetPath.empty())
+                layer.TileSetGuid = engine.GetAssetManager().ResolveAssetGuid(layer.TileSetPath);
+        }
+    }
     ++map.EditVersion;
     ++map.StructureVersion;
     map.DirtyChunks.clear();
@@ -436,6 +445,13 @@ bool TileMapRuntimeStore::LoadTileSetFromFile(const GUID& referencedGuid,
     auto asset = std::make_unique<TileMap::TileSetAsset>(tileSetGuid, path);
     if (!asset->Load())
         return false;
+    auto& engine = EngineCore::GetInstance();
+    if (engine.IsInitialized() && asset->AtlasTexture().IsNull() && !asset->AtlasTexturePath().empty())
+    {
+        const GUID resolved = engine.GetAssetManager().ResolveAssetGuid(asset->AtlasTexturePath());
+        if (!resolved.IsNull())
+            asset->SetAtlasTexture(resolved, asset->AtlasWidthPx(), asset->AtlasHeightPx());
+    }
     m_TileSets[tileSetGuid] = std::move(asset);
     return true;
 }

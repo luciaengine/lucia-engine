@@ -49,6 +49,7 @@
 #include "Logger/Logger.h"
 #include "NativeScripting/NativeScriptManager.h"  // load the editor-built user DLL
 #include "NativeScripting/UserSystemRegistry.h"   // Start/Tick/StopUserSystems
+#include "Engine/Graph/GameLogicWorldRunner.h"
 #include "Platform/Capabilities.h"
 #include "Platform/Window.h"
 #include "Rendering/Common/Utils.h"
@@ -542,6 +543,8 @@ void PlayerApplication::Shutdown()
     if (auto* world = EngineCore::GetInstance().GetPrimaryWorld();
         world && GameEngine::NativeScripting::AreUserSystemsStarted(*world))
         GameEngine::NativeScripting::StopUserSystems(*world);
+    if (m_GameLogicRunner)
+        m_GameLogicRunner->Stop();
     GameUI::NotifyGameplayStopped();
     m_TextureList.LogIfNotWritten();
 
@@ -722,7 +725,12 @@ void PlayerApplication::OnStartupSceneRevealed()
     // The skeleton binder bound the scene's skinned entities before the reveal, so the
     // autoplay starts find their skeletons.
     if (auto* world = EngineCore::GetInstance().GetPrimaryWorld())
+    {
         Engine::Renderer::BootstrapSceneAnimators(*world);
+        if (!m_GameLogicRunner)
+            m_GameLogicRunner = std::make_unique<GameLogicWorldRunner>();
+        m_GameLogicRunner->Start(*world);
+    }
 }
 
 void PlayerApplication::OnStartupSceneFailed()
@@ -862,9 +870,13 @@ void PlayerApplication::Update(float64 deltaTime)
         m_WorldStream.reset();
 
     // Tick user C++ systems each frame once they have started.
-    if (auto* world = EngineCore::GetInstance().GetPrimaryWorld();
-        world && GameEngine::NativeScripting::AreUserSystemsStarted(*world))
-        GameEngine::NativeScripting::TickUserSystems(*world, static_cast<float>(deltaTime));
+    if (auto* world = EngineCore::GetInstance().GetPrimaryWorld())
+    {
+        if (GameEngine::NativeScripting::AreUserSystemsStarted(*world))
+            GameEngine::NativeScripting::TickUserSystems(*world, static_cast<float>(deltaTime));
+        if (m_GameLogicRunner)
+            m_GameLogicRunner->Tick(*world, static_cast<float>(deltaTime));
+    }
 
     ApplyPointerLock();
 

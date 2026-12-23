@@ -17,6 +17,7 @@
 
 namespace GameEngine
 {
+class GameLogicWorldRunner;
 struct GameLogicExecutionTrace;
 namespace MarkupECS
 {
@@ -34,7 +35,6 @@ class World;
 namespace Editor
 {
 class EditorChangeNotifications;
-class GameLogicPlayModeRunner;
 class SceneEditorController;
 class UndoRedoService;
 class IEditorCommand;
@@ -208,7 +208,7 @@ class PlayModeManager
     std::unique_ptr<MarkupECS::MarkupWorldNotes> m_EnteredMarkupNotes;
     std::vector<PendingChange> m_PendingChanges;
     ManagedPlayModeCallbacks m_ManagedPlayMode;
-    std::unique_ptr<GameLogicPlayModeRunner> m_GameLogicRunner;
+    std::unique_ptr<GameLogicWorldRunner> m_GameLogicRunner;
     std::unique_ptr<Networking::LoopbackPieCluster> m_NetworkPieCluster;
 
     std::function<void(PlayModeState)> m_OnStateChanged;

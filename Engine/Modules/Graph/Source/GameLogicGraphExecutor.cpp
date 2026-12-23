@@ -326,6 +326,13 @@ private:
         if (source.TypeId == "IsKeyPressed")
             return m_Ctx.IsKeyPressed(ToString(EvalInput(source, "key", "string", "key")),
                                       Param(source, "mode", "pressed"));
+        if (source.TypeId == "GetGamepadAxis")
+            return m_Ctx.GetGamepadAxis(ToInt(EvalInput(source, "gamepad", "int", "gamepad")),
+                                        Param(source, "axis", "LeftX"));
+        if (source.TypeId == "IsGamepadButton")
+            return m_Ctx.IsGamepadButtonPressed(ToInt(EvalInput(source, "gamepad", "int", "gamepad")),
+                                                Param(source, "button", "A"),
+                                                Param(source, "mode", "pressed"));
         if (source.TypeId == "BoolOperator")
             return m_Ctx.BoolOperator(ToBool(EvalInput(source, "a", "bool", "a")),
                                       ToBool(EvalInput(source, "b", "bool", "b")),

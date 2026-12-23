@@ -138,6 +138,7 @@ public:
     bool SaveToData(Vector<uint8>& outData) const;
 
     GUID AtlasTexture() const { return m_AtlasTexture; }
+    const std::string& AtlasTexturePath() const { return m_AtlasTexturePath; }
     int32 AtlasWidthPx() const { return m_AtlasWidthPx; }
     int32 AtlasHeightPx() const { return m_AtlasHeightPx; }
     int32 TileWidthPx() const { return m_TileWidthPx; }
@@ -158,6 +159,7 @@ public:
     std::vector<TileBrushDef>& Brushes() { return m_Brushes; }
 
     void SetAtlasTexture(const GUID& texture, int32 atlasWidthPx, int32 atlasHeightPx);
+    void SetAtlasTexturePath(std::string path) { m_AtlasTexturePath = std::move(path); }
 
     /**
      * Rebuilds the tile table from the grid parameters: tile ids are assigned
@@ -187,6 +189,7 @@ private:
     std::string SerializeJson() const;
 
     GUID m_AtlasTexture;
+    std::string m_AtlasTexturePath;
     int32 m_AtlasWidthPx = 0;
     int32 m_AtlasHeightPx = 0;
     int32 m_TileWidthPx = 0;

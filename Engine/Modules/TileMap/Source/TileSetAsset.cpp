@@ -116,6 +116,7 @@ bool TileSetAsset::LoadFromData(std::span<const uint8> data)
 void TileSetAsset::Unload()
 {
     m_AtlasTexture = GUID();
+    m_AtlasTexturePath.clear();
     m_AtlasWidthPx = 0;
     m_AtlasHeightPx = 0;
     m_TileWidthPx = 0;
@@ -261,9 +262,26 @@ bool TileSetAsset::ParseJson(const std::string& text)
     m_Tiles.clear();
     m_TerrainSets.clear();
     m_Brushes.clear();
+    m_AtlasTexture = GUID();
+    m_AtlasTexturePath.clear();
 
     if (const json* atlas = JsonRead::Member(doc, "atlasTexture"); atlas && atlas->is_string())
-        m_AtlasTexture = GUID(atlas->get<std::string>());
+    {
+        const std::string text = atlas->get<std::string>();
+        const GUID parsed(text);
+        if (!parsed.IsNull())
+            m_AtlasTexture = parsed;
+        else if (!text.empty())
+            m_AtlasTexturePath = text;
+    }
+    if (m_AtlasTexturePath.empty())
+    {
+        if (const json* atlasPath = JsonRead::Member(doc, "atlasTexturePath");
+            atlasPath && atlasPath->is_string())
+        {
+            m_AtlasTexturePath = atlasPath->get<std::string>();
+        }
+    }
 
     // Grid geometry is foreign input that sizes allocations here and in every
     // consumer that re-slices from it, so each field and their product are
@@ -462,6 +480,8 @@ std::string TileSetAsset::SerializeJson() const
     doc["schemaVersion"] = kSchemaVersion;
     doc["assetType"] = "TileSet";
     doc["atlasTexture"] = m_AtlasTexture.ToString();
+    if (m_AtlasTexture.IsNull() && !m_AtlasTexturePath.empty())
+        doc["atlasTexturePath"] = m_AtlasTexturePath;
     doc["atlasWidthPx"] = m_AtlasWidthPx;
     doc["atlasHeightPx"] = m_AtlasHeightPx;
     doc["tileWidthPx"] = m_TileWidthPx;

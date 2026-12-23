@@ -1,12 +1,14 @@
-#include "PlayMode/GameLogicPlayModeRunner.h"
+#include "Engine/Graph/GameLogicWorldRunner.h"
 
 #include "Assets/AssetManager.h"
+#include "Audio/AudioSystem.h"
 #include "Components/GameLogicGraphRef.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Sprite2D.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "ECS/ECS.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/Query.h"
 #include "ECS/World.h"
 #include "Graph/GameLogicRuntime.h"
@@ -15,22 +17,26 @@
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
+#include "NetworkingECS/Components/NetIdentity.h"
+#include "NetworkingECS/NetworkWorldService.h"
 #include "Rendering/GameCameraScriptApi.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace GameEngine::Editor
+namespace GameEngine
 {
 
 namespace
 {
 
 constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+constexpr float kGamepadDeadzone = 0.18f;
 
 std::string NormalizePathKey(const std::filesystem::path& path)
 {
@@ -39,16 +45,6 @@ std::string NormalizePathKey(const std::filesystem::path& path)
     std::error_code ec;
     const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
     return (ec ? path.lexically_normal() : canonical).generic_string();
-}
-
-std::uint64_t PackEntityKey(ECS::EntityHandle entity)
-{
-    return entity.Bits();
-}
-
-ECS::EntityHandle UnpackEntityKey(std::uint64_t key)
-{
-    return ECS::EntityHandle::FromBits(key);
 }
 
 bool ParseBoolString(std::string_view text, bool fallback)
@@ -109,6 +105,36 @@ Input::KeyCode ResolveKeyCode(std::string_view keyName)
     return static_cast<Input::KeyCode>(0);
 }
 
+bool TryResolveGamepadAxis(std::string_view axisName, Input::GamepadAxis& outAxis)
+{
+    const std::string upper = ToUpperAscii(TrimWhitespace(std::string(axisName)));
+    if (upper == "LEFTX") { outAxis = Input::GamepadAxis::LeftX; return true; }
+    if (upper == "LEFTY") { outAxis = Input::GamepadAxis::LeftY; return true; }
+    if (upper == "RIGHTX") { outAxis = Input::GamepadAxis::RightX; return true; }
+    if (upper == "RIGHTY") { outAxis = Input::GamepadAxis::RightY; return true; }
+    if (upper == "LEFTTRIGGER" || upper == "LT") { outAxis = Input::GamepadAxis::LeftTrigger; return true; }
+    if (upper == "RIGHTTRIGGER" || upper == "RT") { outAxis = Input::GamepadAxis::RightTrigger; return true; }
+    return false;
+}
+
+bool TryResolveGamepadButton(std::string_view buttonName, Input::GamepadButton& outButton)
+{
+    const std::string upper = ToUpperAscii(TrimWhitespace(std::string(buttonName)));
+    if (upper == "A" || upper == "CROSS") { outButton = Input::GamepadButton::A; return true; }
+    if (upper == "B" || upper == "CIRCLE") { outButton = Input::GamepadButton::B; return true; }
+    if (upper == "X" || upper == "SQUARE") { outButton = Input::GamepadButton::X; return true; }
+    if (upper == "Y" || upper == "TRIANGLE") { outButton = Input::GamepadButton::Y; return true; }
+    if (upper == "LEFTBUMPER" || upper == "LB" || upper == "L1") { outButton = Input::GamepadButton::LeftBumper; return true; }
+    if (upper == "RIGHTBUMPER" || upper == "RB" || upper == "R1") { outButton = Input::GamepadButton::RightBumper; return true; }
+    if (upper == "BACK" || upper == "SELECT" || upper == "VIEW") { outButton = Input::GamepadButton::Back; return true; }
+    if (upper == "START" || upper == "MENU") { outButton = Input::GamepadButton::Start; return true; }
+    if (upper == "DPADUP" || upper == "UP") { outButton = Input::GamepadButton::DpadUp; return true; }
+    if (upper == "DPADDOWN" || upper == "DOWN") { outButton = Input::GamepadButton::DpadDown; return true; }
+    if (upper == "DPADLEFT" || upper == "LEFT") { outButton = Input::GamepadButton::DpadLeft; return true; }
+    if (upper == "DPADRIGHT" || upper == "RIGHT") { outButton = Input::GamepadButton::DpadRight; return true; }
+    return false;
+}
+
 class WorldGameLogicContext final : public GameLogicRuntimeContext
 {
 public:
@@ -116,19 +142,20 @@ public:
                           ECS::EntityHandle selfEntity,
                           std::unordered_map<std::string, std::string>& variables,
                           float elapsedSeconds,
-                          float deltaSeconds)
+                          float deltaSeconds,
+                          const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& currentButtons,
+                          const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& previousButtons)
         : m_World(world),
           m_Self(selfEntity),
           m_Variables(variables),
           m_ElapsedSeconds(elapsedSeconds),
-          m_DeltaSeconds(deltaSeconds)
+          m_DeltaSeconds(deltaSeconds),
+          m_CurrentButtons(currentButtons),
+          m_PreviousButtons(previousButtons)
     {
     }
 
-    GameLogicEntityId Self() const override
-    {
-        return PackEntityKey(m_Self);
-    }
+    GameLogicEntityId Self() const override { return m_Self.Bits(); }
 
     bool GetBoolVariable(std::string_view name, bool fallback = false) override
     {
@@ -156,6 +183,32 @@ public:
     float GetTime() override { return m_ElapsedSeconds; }
     float GetDeltaTime() override { return m_DeltaSeconds; }
 
+    void PlaySound(std::string_view clipGuid, float volume, float pitch, bool loop,
+                   bool /*spatialized*/, GameLogicVec3 /*position*/, int /*worldId*/, int /*bus*/) override
+    {
+        if (clipGuid.empty())
+            return;
+        auto& engine = EngineCore::GetInstance();
+        Audio::AudioSystem* audio = engine.GetAudioSystem();
+        if (!audio || !audio->IsInitialized())
+            return;
+
+        GUID guid{std::string(clipGuid)};
+        if (guid.IsNull())
+        {
+            if (AssetManager* assets = engine.TryGetAssetManager())
+                guid = assets->ResolveAssetGuid(std::string(clipGuid));
+        }
+        if (guid.IsNull())
+            return;
+
+        Audio::PlayOptions opts{};
+        opts.volume = std::clamp(volume, 0.0f, 4.0f);
+        opts.pitch = std::clamp(pitch, 0.1f, 4.0f);
+        opts.loop = loop;
+        (void)audio->Play2D(guid, opts);
+    }
+
     GameLogicEntityId FindEntityByName(std::string_view name) override
     {
         if (name.empty())
@@ -166,14 +219,14 @@ public:
         m_World.Query<ECS::Read<Components::Name>>().Each(
             [&](ECS::EntityHandle entity, const Components::Name& comp) {
                 if (found == 0 && comp.View() == name)
-                    found = PackEntityKey(entity);
+                    found = entity.Bits();
             });
         return found;
     }
 
     GameLogicVec3 GetPosition(GameLogicEntityId entity) override
     {
-        const ECS::EntityHandle handle = UnpackEntityKey(entity);
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
         if (!handle.IsValid())
             return {};
         const auto* transform = m_World.GetComponent<Components::Transform>(handle);
@@ -185,7 +238,7 @@ public:
 
     void SetPosition(GameLogicEntityId entity, GameLogicVec3 position) override
     {
-        const ECS::EntityHandle handle = UnpackEntityKey(entity);
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
         if (!handle.IsValid())
             return;
         if (auto* transform = m_World.GetComponentForWrite<Components::Transform>(handle))
@@ -206,7 +259,7 @@ public:
 
     void Rotate(GameLogicEntityId entity, GameLogicVec3 euler) override
     {
-        const ECS::EntityHandle handle = UnpackEntityKey(entity);
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
         if (!handle.IsValid())
             return;
         if (auto* transform = m_World.GetComponentForWrite<Components::Transform>(handle))
@@ -225,7 +278,7 @@ public:
 
     void SetEntityEnabled(GameLogicEntityId entity, bool enabled) override
     {
-        const ECS::EntityHandle handle = UnpackEntityKey(entity);
+        const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entity);
         if (!handle.IsValid())
             return;
         if (auto* sprite = m_World.GetComponentForWrite<Components::Sprite2D>(handle))
@@ -236,11 +289,7 @@ public:
     {
         GameLogicPointerState state{};
         Input::InputSystem* input = EngineCore::GetInstance().GetRuntimeInput();
-        if (!input)
-            return state;
-
-        const bool inWindow = input->IsPointerInWindow();
-        if (!inWindow)
+        if (!input || !input->IsPointerInWindow())
             return state;
 
         Rendering::Script::WorldRay ray{};
@@ -260,19 +309,16 @@ public:
                     state.Valid = true;
                 }
             }
-            else
+            else if (std::abs(ray.direction.z) > 1e-6f)
             {
-                if (std::abs(ray.direction.z) > 1e-6f)
-                {
-                    const double t = (static_cast<double>(planeOffset) - ray.origin.Z) /
-                                     static_cast<double>(ray.direction.z);
-                    state.WorldPosition = {
-                        static_cast<float>(ray.origin.X + ray.direction.x * t),
-                        static_cast<float>(ray.origin.Y + ray.direction.y * t),
-                        planeOffset,
-                    };
-                    state.Valid = true;
-                }
+                const double t = (static_cast<double>(planeOffset) - ray.origin.Z) /
+                                 static_cast<double>(ray.direction.z);
+                state.WorldPosition = {
+                    static_cast<float>(ray.origin.X + ray.direction.x * t),
+                    static_cast<float>(ray.origin.Y + ray.direction.y * t),
+                    planeOffset,
+                };
+                state.Valid = true;
             }
         }
 
@@ -299,6 +345,38 @@ public:
         return input->WasKeyPressed(code);
     }
 
+    float GetGamepadAxis(int gamepadIndex, std::string_view axis) override
+    {
+        if (gamepadIndex < 0 || gamepadIndex >= GameLogicWorldRunner::kMaxTrackedGamepads)
+            return 0.0f;
+        Input::InputSystem* input = EngineCore::GetInstance().GetRuntimeInput();
+        if (!input || !input->IsGamepadConnected(gamepadIndex))
+            return 0.0f;
+        Input::GamepadAxis gpAxis{};
+        if (!TryResolveGamepadAxis(axis, gpAxis))
+            return 0.0f;
+        const float raw = input->GetGamepadAxis(gamepadIndex, gpAxis);
+        return std::abs(raw) < kGamepadDeadzone ? 0.0f : raw;
+    }
+
+    bool IsGamepadButtonPressed(int gamepadIndex, std::string_view button, std::string_view mode) override
+    {
+        if (gamepadIndex < 0 || gamepadIndex >= GameLogicWorldRunner::kMaxTrackedGamepads)
+            return false;
+        Input::GamepadButton gpButton{};
+        if (!TryResolveGamepadButton(button, gpButton))
+            return false;
+        const int bit = static_cast<int>(gpButton);
+        if (bit < 0 || bit >= 32)
+            return false;
+        const std::uint32_t mask = (1u << bit);
+        const bool down = (m_CurrentButtons[gamepadIndex] & mask) != 0u;
+        if (EqualsIgnoreCase(mode, "held"))
+            return down;
+        const bool wasDown = (m_PreviousButtons[gamepadIndex] & mask) != 0u;
+        return down && !wasDown;
+    }
+
     void Log(std::string_view message) override
     {
         Logger::Log::Info("[GameLogic] {}", message);
@@ -310,20 +388,46 @@ private:
     std::unordered_map<std::string, std::string>& m_Variables;
     float m_ElapsedSeconds = 0.0f;
     float m_DeltaSeconds = 0.0f;
+    const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& m_CurrentButtons;
+    const std::array<std::uint32_t, GameLogicWorldRunner::kMaxTrackedGamepads>& m_PreviousButtons;
 };
 
 } // namespace
 
-void GameLogicPlayModeRunner::Start(ECS::World& world)
+void GameLogicWorldRunner::Start(ECS::World& world)
 {
     Stop();
     Tick(world, 0.0f);
 }
 
-void GameLogicPlayModeRunner::Tick(ECS::World& world, float deltaSeconds)
+void GameLogicWorldRunner::SnapshotGamepadButtons(
+    std::array<std::uint32_t, kMaxTrackedGamepads>& outMasks) const
+{
+    outMasks.fill(0u);
+    Input::InputSystem* input = EngineCore::GetInstance().GetRuntimeInput();
+    if (!input)
+        return;
+    for (int pad = 0; pad < kMaxTrackedGamepads; ++pad)
+    {
+        if (!input->IsGamepadConnected(pad))
+            continue;
+        std::uint32_t mask = 0u;
+        for (int bit = 0; bit <= static_cast<int>(Input::GamepadButton::DpadLeft); ++bit)
+        {
+            if (input->IsGamepadButtonDown(pad, static_cast<Input::GamepadButton>(bit)))
+                mask |= (1u << bit);
+        }
+        outMasks[pad] = mask;
+    }
+}
+
+void GameLogicWorldRunner::Tick(ECS::World& world, float deltaSeconds)
 {
     const float clampedDt = deltaSeconds > 0.0f ? (deltaSeconds > 0.1f ? 0.1f : deltaSeconds) : 0.0f;
     m_ElapsedSeconds += clampedDt;
+
+    std::array<std::uint32_t, kMaxTrackedGamepads> currentButtons{};
+    SnapshotGamepadButtons(currentButtons);
 
     struct PendingRun
     {
@@ -333,8 +437,22 @@ void GameLogicPlayModeRunner::Tick(ECS::World& world, float deltaSeconds)
     std::vector<PendingRun> pending;
     world.Query<ECS::Read<Components::GameLogicGraphRef>>().Each(
         [&](ECS::EntityHandle entity, const Components::GameLogicGraphRef& ref) {
-            if (!ref.graphGuid.IsNull())
-                pending.push_back({entity, ref});
+            if (ref.graphGuid.IsNull())
+                return;
+            // On a replicated client session, non-local server-authoritative entities are driven
+            // by NetworkReplicationSystem rather than re-running their graph locally.
+            if (NetworkingECS::NetworkWorldService::FindSession(world) != nullptr)
+            {
+                if (const auto* net = world.GetComponent<NetworkingECS::NetIdentity>(entity))
+                {
+                    if (net->Authority == NetworkingECS::NetAuthority::ServerAuthoritative &&
+                        net->RegisteredInSession && !net->IsLocallyOwned)
+                    {
+                        return;
+                    }
+                }
+            }
+            pending.push_back({entity, ref});
         });
 
     for (const PendingRun& run : pending)
@@ -344,7 +462,7 @@ void GameLogicPlayModeRunner::Tick(ECS::World& world, float deltaSeconds)
         if (!cached || !cached->Valid)
             continue;
 
-        const std::uint64_t entityKey = PackEntityKey(run.Entity);
+        const std::uint64_t entityKey = run.Entity.Bits();
         EntityInstanceState& state = m_EntityStates[entityKey];
         if (!state.Started || state.GraphGuid != guid)
         {
@@ -354,25 +472,28 @@ void GameLogicPlayModeRunner::Tick(ECS::World& world, float deltaSeconds)
                 state.Variables[var.Name] = var.Value;
             state.Started = true;
             if (run.Ref.runOnStart)
-                ExecuteForEntity(world, entityKey, guid, *cached, state, 0.0f);
+                ExecuteForEntity(world, entityKey, guid, *cached, state, 0.0f, currentButtons, m_PrevGamepadButtons);
         }
         else if (run.Ref.runOnUpdate)
         {
-            ExecuteForEntity(world, entityKey, guid, *cached, state, clampedDt);
+            ExecuteForEntity(world, entityKey, guid, *cached, state, clampedDt, currentButtons, m_PrevGamepadButtons);
         }
     }
+
+    m_PrevGamepadButtons = currentButtons;
 }
 
-void GameLogicPlayModeRunner::Stop()
+void GameLogicWorldRunner::Stop()
 {
     m_GraphCache.clear();
     m_EntityStates.clear();
     m_TracesByGuid.clear();
     m_TracesByPath.clear();
+    m_PrevGamepadButtons.fill(0u);
     m_ElapsedSeconds = 0.0f;
 }
 
-const GameLogicExecutionTrace* GameLogicPlayModeRunner::GetLatestTrace(
+const GameLogicExecutionTrace* GameLogicWorldRunner::GetLatestTrace(
     const GUID& guid, const std::filesystem::path& path) const
 {
     if (!guid.IsNull())
@@ -389,7 +510,7 @@ const GameLogicExecutionTrace* GameLogicPlayModeRunner::GetLatestTrace(
     return nullptr;
 }
 
-const GameLogicPlayModeRunner::CachedGraph* GameLogicPlayModeRunner::LoadOrGetGraph(const GUID& guid)
+const GameLogicWorldRunner::CachedGraph* GameLogicWorldRunner::LoadOrGetGraph(const GUID& guid)
 {
     const std::string key = guid.ToString();
     if (const auto it = m_GraphCache.find(key); it != m_GraphCache.end())
@@ -430,14 +551,18 @@ const GameLogicPlayModeRunner::CachedGraph* GameLogicPlayModeRunner::LoadOrGetGr
     return &it->second;
 }
 
-void GameLogicPlayModeRunner::ExecuteForEntity(ECS::World& world,
-                                               std::uint64_t entityKey,
-                                               const GUID& guid,
-                                               const CachedGraph& cached,
-                                               EntityInstanceState& state,
-                                               float deltaSeconds)
+void GameLogicWorldRunner::ExecuteForEntity(
+    ECS::World& world,
+    std::uint64_t entityKey,
+    const GUID& guid,
+    const CachedGraph& cached,
+    EntityInstanceState& state,
+    float deltaSeconds,
+    const std::array<std::uint32_t, kMaxTrackedGamepads>& currentButtons,
+    const std::array<std::uint32_t, kMaxTrackedGamepads>& previousButtons)
 {
-    WorldGameLogicContext ctx(world, UnpackEntityKey(entityKey), state.Variables, m_ElapsedSeconds, deltaSeconds);
+    WorldGameLogicContext ctx(world, ECS::EntityHandle::FromBits(entityKey), state.Variables,
+                              m_ElapsedSeconds, deltaSeconds, currentButtons, previousButtons);
     GameLogicExecutionTrace trace{};
     if (m_Executor.Execute(cached.Model, ctx, &trace))
     {
@@ -447,4 +572,4 @@ void GameLogicPlayModeRunner::ExecuteForEntity(ECS::World& world,
     }
 }
 
-} // namespace GameEngine::Editor
+} // namespace GameEngine

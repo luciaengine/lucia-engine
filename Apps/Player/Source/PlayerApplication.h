@@ -26,6 +26,7 @@ namespace GameEngine {
 namespace ECS { class World; }
 namespace Rendering::RenderGraph { struct RGResourceDesc; }
 class PlayerBenchmark;
+class GameLogicWorldRunner;
 class PlayerWorldStream;
 class PlayerTerrainPatch;
 class PlayerDemoControls;
@@ -213,6 +214,7 @@ private:
 #endif
     // The window, the render device, the pipeline, the scene and the frame.
     std::unique_ptr<RuntimeHost> m_Host;
+    std::unique_ptr<GameLogicWorldRunner> m_GameLogicRunner;
     // --benchmark: null for a normal run.
     std::unique_ptr<PlayerBenchmark> m_Benchmark;
     bool m_BenchmarkFrameSubmitted = false;

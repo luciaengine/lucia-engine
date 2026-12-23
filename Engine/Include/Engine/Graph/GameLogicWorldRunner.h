@@ -4,6 +4,7 @@
 #include "Graph/GameLogicGraphExecutor.h"
 #include "Graph/GraphModel.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <unordered_map>
@@ -13,14 +14,16 @@ namespace GameEngine::ECS
 class World;
 }
 
-namespace GameEngine::Editor
+namespace GameEngine
 {
 
-/// Executes Components::GameLogicGraphRef graphs live during Play Mode and
-/// captures the latest execution trace per graph for visual highlighting.
-class GameLogicPlayModeRunner
+/// Executes Components::GameLogicGraphRef graphs live against an ECS::World in both
+/// Editor Play Mode and the standalone Player (Desktop, Steam Deck, WebAssembly).
+class GameLogicWorldRunner
 {
 public:
+    static constexpr int kMaxTrackedGamepads = 4;
+
     void Start(ECS::World& world);
     void Tick(ECS::World& world, float deltaSeconds);
     void Stop();
@@ -44,19 +47,23 @@ private:
     };
 
     const CachedGraph* LoadOrGetGraph(const GUID& guid);
+    void SnapshotGamepadButtons(std::array<std::uint32_t, kMaxTrackedGamepads>& outMasks) const;
     void ExecuteForEntity(ECS::World& world,
                           std::uint64_t entityKey,
                           const GUID& guid,
                           const CachedGraph& cached,
                           EntityInstanceState& state,
-                          float deltaSeconds);
+                          float deltaSeconds,
+                          const std::array<std::uint32_t, kMaxTrackedGamepads>& currentButtons,
+                          const std::array<std::uint32_t, kMaxTrackedGamepads>& previousButtons);
 
     GameLogicGraphExecutor m_Executor;
     std::unordered_map<std::string, CachedGraph> m_GraphCache;
     std::unordered_map<std::uint64_t, EntityInstanceState> m_EntityStates;
     std::unordered_map<std::string, GameLogicExecutionTrace> m_TracesByGuid;
     std::unordered_map<std::string, GameLogicExecutionTrace> m_TracesByPath;
+    std::array<std::uint32_t, kMaxTrackedGamepads> m_PrevGamepadButtons{};
     float m_ElapsedSeconds = 0.0f;
 };
 
-} // namespace GameEngine::Editor
+} // namespace GameEngine

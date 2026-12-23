@@ -21,12 +21,11 @@ Transform.scale = (1, 1, 1)
 HierarchyOrder.order = 10
 Name.value = "Battlefield"
 RenderSorting.OrderInLayer = 0
-Sprite2D.Texture = [path="Textures/battlefield.png"]
-Sprite2D.PixelsPerUnit = 32
-Sprite2D.Visible = true
-Sprite2D.Lit = false
-Sprite2D.LinearFiltering = false
-Transform.position = (0, 0, 0)
+TileMapLayerRef.TileMap = [path="TileMaps/Battlefield.tilemap"]
+TileMapLayerRef.LayerId = 1
+TileMapLayerRef.Visible = true
+TileMapLayerRef.Opacity = 1
+Transform.position = (-8, -4.5, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -88,6 +87,9 @@ Transform.scale = (1, 1, 1)
 [entity id="rally_flag"]
 HierarchyOrder.order = 60
 Name.value = "Rally Flag"
+NetIdentity.NetId = 100
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
 RenderSorting.OrderInLayer = 6
 Sprite2D.Texture = [path="Textures/rally_flag.png"]
 Sprite2D.PixelsPerUnit = 32
@@ -101,6 +103,9 @@ Transform.scale = (1, 1, 1)
 [entity id="blue_knight"]
 HierarchyOrder.order = 70
 Name.value = "Blue Knight"
+NetIdentity.NetId = 101
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
 RenderSorting.OrderInLayer = 10
 RenderSorting.SortByY = true
 Sprite2D.Texture = [path="Textures/knight_blue.png"]
@@ -115,6 +120,9 @@ Transform.scale = (1, 1, 1)
 [entity id="blue_archer"]
 HierarchyOrder.order = 80
 Name.value = "Blue Archer"
+NetIdentity.NetId = 102
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
 RenderSorting.OrderInLayer = 10
 RenderSorting.SortByY = true
 Sprite2D.Texture = [path="Textures/archer_blue.png"]
@@ -133,6 +141,9 @@ GameLogicGraph.runOnUpdate = true
 GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
 HierarchyOrder.order = 90
 Name.value = "Red Raider"
+NetIdentity.NetId = 103
+NetIdentity.AlwaysRelevant = true
+ReplicatedTransform.InterpolationSpeed = 16
 RenderSorting.OrderInLayer = 10
 RenderSorting.SortByY = true
 Sprite2D.Texture = [path="Textures/raider_red.png"]

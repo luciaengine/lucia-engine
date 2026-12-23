@@ -1,5 +1,5 @@
 #include "PlayMode/PlayModeManager.h"
-#include "PlayMode/GameLogicPlayModeRunner.h"
+#include "Engine/Graph/GameLogicWorldRunner.h"
 #include "Editor/Settings/PhysicsProjectSettings.h"
 #include "PhysicsECS/PhysicsWorldSettingsHelpers.h"
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
@@ -584,7 +584,7 @@ void PlayModeManager::EnterPlayMode()
     if (m_World)
     {
         if (!m_GameLogicRunner)
-            m_GameLogicRunner = std::make_unique<GameLogicPlayModeRunner>();
+            m_GameLogicRunner = std::make_unique<GameLogicWorldRunner>();
         m_GameLogicRunner->Start(*m_World);
     }
 

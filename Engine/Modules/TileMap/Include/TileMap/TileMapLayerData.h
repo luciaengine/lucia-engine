@@ -49,6 +49,7 @@ public:
     std::string Name;
     TileMapLayerType Type = TileMapLayerType::Tiles;
     GUID TileSetGuid;
+    std::string TileSetPath;
 
     /**
      * Authoring guard: a locked layer refuses paint, so a finished background

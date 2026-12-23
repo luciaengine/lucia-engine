@@ -558,7 +558,20 @@ bool TileMapAsset::ParseJson(const std::string& text)
             if (const json* tileSet = JsonRead::Member(layerJson, "tileset");
                 tileSet && tileSet->is_string())
             {
-                layer.TileSetGuid = GUID(tileSet->get<std::string>());
+                const std::string text = tileSet->get<std::string>();
+                const GUID parsed(text);
+                if (!parsed.IsNull())
+                    layer.TileSetGuid = parsed;
+                else if (!text.empty())
+                    layer.TileSetPath = text;
+            }
+            if (layer.TileSetPath.empty())
+            {
+                if (const json* tileSetPath = JsonRead::Member(layerJson, "tilesetPath");
+                    tileSetPath && tileSetPath->is_string())
+                {
+                    layer.TileSetPath = tileSetPath->get<std::string>();
+                }
             }
             layer.Locked = JsonRead::Boolean(layerJson, "locked", false);
 
@@ -624,6 +637,8 @@ std::string TileMapAsset::SerializeJson() const
         layerJson["name"] = layer.Name;
         layerJson["type"] = LayerTypeName(layer.Type);
         layerJson["tileset"] = layer.TileSetGuid.ToString();
+        if (layer.TileSetGuid.IsNull() && !layer.TileSetPath.empty())
+            layerJson["tilesetPath"] = layer.TileSetPath;
         // Only when set: an unlocked layer is the overwhelming majority, and a
         // false on every layer is noise in the diff of a hand-edited .tilemap.
         if (layer.Locked)

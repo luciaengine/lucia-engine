@@ -126,7 +126,7 @@ bool IsValueOnlyNode(std::string_view typeId)
 {
     static constexpr auto kValueNodes = std::to_array<std::string_view>({
         "GetVariable", "FindEntityByName", "GetPosition", "GetInputAction", "GetInputAxis",
-        "GetPointerWorldPos", "IsKeyPressed",
+        "GetPointerWorldPos", "IsKeyPressed", "GetGamepadAxis", "IsGamepadButton",
         "BoolOperator", "BoolNot",
         "FloatOperator", "FloatClamp", "FloatLerp", "FloatAbs", "FloatRound", "FloatSign", "RandomFloat",
         "IntOperator", "RandomInt",
@@ -258,6 +258,13 @@ private:
         }
         if (source.TypeId == "IsKeyPressed")
             return "ctx.IsKeyPressed(" + ValueExpr(source, "key", "string", "key") + ", " +
+                   CppString(Param(source, "mode", "pressed")) + ")";
+        if (source.TypeId == "GetGamepadAxis")
+            return "ctx.GetGamepadAxis(" + ValueExpr(source, "gamepad", "int", "gamepad") + ", " +
+                   CppString(Param(source, "axis", "LeftX")) + ")";
+        if (source.TypeId == "IsGamepadButton")
+            return "ctx.IsGamepadButtonPressed(" + ValueExpr(source, "gamepad", "int", "gamepad") + ", " +
+                   CppString(Param(source, "button", "A")) + ", " +
                    CppString(Param(source, "mode", "pressed")) + ")";
         if (source.TypeId == "BoolOperator")
             return "ctx.BoolOperator(" + ValueExpr(source, "a", "bool", "a") + ", " +

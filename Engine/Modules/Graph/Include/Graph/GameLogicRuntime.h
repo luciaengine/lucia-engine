@@ -128,6 +128,19 @@ public:
         (void)mode;
         return false;
     }
+    virtual float GetGamepadAxis(int gamepadIndex, std::string_view axis)
+    {
+        (void)gamepadIndex;
+        (void)axis;
+        return 0.0f;
+    }
+    virtual bool IsGamepadButtonPressed(int gamepadIndex, std::string_view button, std::string_view mode)
+    {
+        (void)gamepadIndex;
+        (void)button;
+        (void)mode;
+        return false;
+    }
 
     virtual void LoadScene(std::string_view scene) { (void)scene; }
     virtual void ReloadScene() {}

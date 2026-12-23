@@ -15,7 +15,7 @@
     {
       "id": "entry",
       "typeId": "Entry",
-      "positionX": -400.0,
+      "positionX": -600.0,
       "positionY": 0.0,
       "pins": [
         {
@@ -27,10 +27,260 @@
       ]
     },
     {
+      "id": "dt",
+      "typeId": "GetDeltaTime",
+      "positionX": -600.0,
+      "positionY": -240.0,
+      "pins": [
+        {
+          "id": "deltaTime",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Delta Time"
+        }
+      ]
+    },
+    {
+      "id": "p2_lx",
+      "typeId": "GetGamepadAxis",
+      "positionX": -400.0,
+      "positionY": -200.0,
+      "pins": [
+        {
+          "id": "gamepad",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "Gamepad"
+        },
+        {
+          "id": "value",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "gamepad": "1",
+        "axis": "LeftX"
+      }
+    },
+    {
+      "id": "p2_ly",
+      "typeId": "GetGamepadAxis",
+      "positionX": -400.0,
+      "positionY": -110.0,
+      "pins": [
+        {
+          "id": "gamepad",
+          "direction": "in",
+          "dataType": "int",
+          "displayName": "Gamepad"
+        },
+        {
+          "id": "value",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "gamepad": "1",
+        "axis": "LeftY"
+      }
+    },
+    {
+      "id": "p2_vec",
+      "typeId": "MakeVector3",
+      "positionX": -160.0,
+      "positionY": -180.0,
+      "pins": [
+        {
+          "id": "x",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "X"
+        },
+        {
+          "id": "y",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Y"
+        },
+        {
+          "id": "z",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Z"
+        },
+        {
+          "id": "vector",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Vector"
+        }
+      ]
+    },
+    {
+      "id": "p2_mag",
+      "typeId": "Vector3Magnitude",
+      "positionX": 60.0,
+      "positionY": -260.0,
+      "pins": [
+        {
+          "id": "vector",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Vector"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "p2_active",
+      "typeId": "CompareFloat",
+      "positionX": -280.0,
+      "positionY": 0.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0.1",
+        "comparison": "greater"
+      }
+    },
+    {
+      "id": "p2_speed",
+      "typeId": "FloatOperator",
+      "positionX": 60.0,
+      "positionY": -140.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "3.0",
+        "operation": "multiply"
+      }
+    },
+    {
+      "id": "p2_delta",
+      "typeId": "Vector3Scale",
+      "positionX": 280.0,
+      "positionY": -180.0,
+      "pins": [
+        {
+          "id": "vector",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Vector"
+        },
+        {
+          "id": "scale",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Scale"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Result"
+        }
+      ]
+    },
+    {
+      "id": "p2_move",
+      "typeId": "Translate",
+      "positionX": 520.0,
+      "positionY": -180.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "delta",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Delta"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "self",
+        "delta": "0, 0, 0"
+      }
+    },
+    {
       "id": "get_leg",
       "typeId": "GetVariable",
-      "positionX": -160.0,
-      "positionY": 160.0,
+      "positionX": -120.0,
+      "positionY": 220.0,
       "pins": [
         {
           "id": "out",
@@ -46,8 +296,8 @@
     {
       "id": "cmp_leg",
       "typeId": "CompareInt",
-      "positionX": -120.0,
-      "positionY": 0.0,
+      "positionX": 60.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -89,8 +339,8 @@
     {
       "id": "move_bridge",
       "typeId": "MoveToward",
-      "positionX": 160.0,
-      "positionY": -100.0,
+      "positionX": 340.0,
+      "positionY": 20.0,
       "pins": [
         {
           "id": "in",
@@ -145,8 +395,8 @@
     {
       "id": "set_leg_1",
       "typeId": "SetVariable",
-      "positionX": 460.0,
-      "positionY": -100.0,
+      "positionX": 640.0,
+      "positionY": 20.0,
       "pins": [
         {
           "id": "in",
@@ -175,8 +425,8 @@
     {
       "id": "move_fort",
       "typeId": "MoveToward",
-      "positionX": 160.0,
-      "positionY": 120.0,
+      "positionX": 340.0,
+      "positionY": 200.0,
       "pins": [
         {
           "id": "in",
@@ -231,8 +481,8 @@
     {
       "id": "set_leg_0",
       "typeId": "SetVariable",
-      "positionX": 460.0,
-      "positionY": 120.0,
+      "positionX": 640.0,
+      "positionY": 200.0,
       "pins": [
         {
           "id": "in",
@@ -264,39 +514,109 @@
       "id": "l0",
       "sourceNodeId": "entry",
       "sourcePinId": "out",
-      "targetNodeId": "cmp_leg",
+      "targetNodeId": "p2_active",
       "targetPinId": "in"
     },
     {
       "id": "l1",
+      "sourceNodeId": "p2_lx",
+      "sourcePinId": "value",
+      "targetNodeId": "p2_vec",
+      "targetPinId": "x"
+    },
+    {
+      "id": "l2",
+      "sourceNodeId": "p2_ly",
+      "sourcePinId": "value",
+      "targetNodeId": "p2_vec",
+      "targetPinId": "y"
+    },
+    {
+      "id": "l3",
+      "sourceNodeId": "p2_vec",
+      "sourcePinId": "vector",
+      "targetNodeId": "p2_mag",
+      "targetPinId": "vector"
+    },
+    {
+      "id": "l4",
+      "sourceNodeId": "p2_mag",
+      "sourcePinId": "result",
+      "targetNodeId": "p2_active",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l5",
+      "sourceNodeId": "dt",
+      "sourcePinId": "deltaTime",
+      "targetNodeId": "p2_speed",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l6",
+      "sourceNodeId": "p2_vec",
+      "sourcePinId": "vector",
+      "targetNodeId": "p2_delta",
+      "targetPinId": "vector"
+    },
+    {
+      "id": "l7",
+      "sourceNodeId": "p2_speed",
+      "sourcePinId": "result",
+      "targetNodeId": "p2_delta",
+      "targetPinId": "scale"
+    },
+    {
+      "id": "l8",
+      "sourceNodeId": "p2_active",
+      "sourcePinId": "true",
+      "targetNodeId": "p2_move",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l9",
+      "sourceNodeId": "p2_delta",
+      "sourcePinId": "result",
+      "targetNodeId": "p2_move",
+      "targetPinId": "delta"
+    },
+    {
+      "id": "l10",
+      "sourceNodeId": "p2_active",
+      "sourcePinId": "false",
+      "targetNodeId": "cmp_leg",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l11",
       "sourceNodeId": "get_leg",
       "sourcePinId": "out",
       "targetNodeId": "cmp_leg",
       "targetPinId": "a"
     },
     {
-      "id": "l2",
+      "id": "l12",
       "sourceNodeId": "cmp_leg",
       "sourcePinId": "true",
       "targetNodeId": "move_bridge",
       "targetPinId": "in"
     },
     {
-      "id": "l3",
+      "id": "l13",
       "sourceNodeId": "move_bridge",
       "sourcePinId": "arrived",
       "targetNodeId": "set_leg_1",
       "targetPinId": "in"
     },
     {
-      "id": "l4",
+      "id": "l14",
       "sourceNodeId": "cmp_leg",
       "sourcePinId": "false",
       "targetNodeId": "move_fort",
       "targetPinId": "in"
     },
     {
-      "id": "l5",
+      "id": "l15",
       "sourceNodeId": "move_fort",
       "sourcePinId": "arrived",
       "targetNodeId": "set_leg_0",
