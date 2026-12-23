@@ -80,8 +80,27 @@
         </uielement>
 
         <uielement id="controls-row" class="controls-row hud-hit">
-            <label id="controls-hint" class="controls-hint" text="DRAG:BOX  R-CLICK:ORDER  1-5:UNIT  B:TRAIN  T:TOWER  U:FORGE" />
+            <label id="controls-hint" class="controls-hint" text="DRAG:BOX R-CLICK:ORDER 1-5:UNIT B:TRAIN T:TOWER U:FORGE M:PVP" />
+            <button id="btn-mp" class="mp-btn" text="PVP" />
             <button id="btn-reset" class="reset-btn" text="RESET" />
+        </uielement>
+    </uielement>
+
+    <!-- 1v1 PvP Multiplayer Lobby Overlay -->
+    <uielement id="mp-panel" class="mp-panel hud-hit hidden">
+        <uielement class="mp-card">
+            <label id="mp-title" class="mp-title" text="MULTIPLAYER 1V1" />
+            <label id="mp-status-label" class="mp-status" text="MODE: SOLO VS AI" />
+            <label id="mp-room-label" class="mp-room" text="ROOM: SUNVALE" />
+            <uielement class="mp-btn-row">
+                <button id="btn-mp-solo" class="mp-mode-btn" text="SOLO AI" />
+                <button id="btn-mp-host" class="mp-mode-btn mp-blue" text="HOST BLUE" />
+                <button id="btn-mp-join" class="mp-mode-btn mp-red" text="JOIN RED" />
+            </uielement>
+            <uielement class="mp-footer-row">
+                <button id="btn-mp-open-p2" class="mp-sub-btn" text="OPEN P2 TAB" />
+                <button id="btn-mp-close" class="mp-sub-btn" text="RESUME" />
+            </uielement>
         </uielement>
     </uielement>
 

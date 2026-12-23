@@ -836,9 +836,12 @@ export function startGame({ scene, renderer, camera, entities }) {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Multiplayer: WebSocket gateway via ?session=ws://... or zero-setup multi-tab BroadcastChannel.
+    // Multiplayer: WebSocket gateway via ?session=ws://... or room-scoped BroadcastChannel 1v1 PvP.
     const params = new URLSearchParams(globalThis.location?.search ?? '');
     const sessionUrl = params.get('session');
+    const rawRoom = (params.get('room') ?? 'SUNVALE').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    const room = rawRoom || 'SUNVALE';
+    const sideParam = (params.get('side') ?? '').toLowerCase();
     const netSession = sessionUrl ? connectLuciaSession(sessionUrl) : null;
     if (netSession) {
         for (const item of replicated) {
@@ -846,16 +849,148 @@ export function startGame({ scene, renderer, camera, entities }) {
         }
     }
 
+    const roomLabelEl = uiOverlay.byId.get('mp-room-label');
+    if (roomLabelEl) roomLabelEl.textContent = `ROOM: ${room}`;
+
+    if (sideParam === 'red') {
+        globalVars.set('PvpMode', 'true');
+        globalVars.set('LocalTeam', '2');
+        globalVars.set('NetRoomState', '2');
+        globalVars.set('SelRaider', 'true');
+        globalVars.set('SelBrute', 'false');
+        globalVars.set('SelHexwisp', 'false');
+        globalVars.set('SelBuilding', '0');
+    } else if (sideParam === 'blue') {
+        globalVars.set('PvpMode', 'true');
+        globalVars.set('LocalTeam', '1');
+        globalVars.set('NetRoomState', '1');
+        globalVars.set('SelKnight', 'true');
+        globalVars.set('SelBuilding', '0');
+    }
+
+    const openP2Btn = uiOverlay.byId.get('btn-mp-open-p2');
+    const onOpenP2Click = () => {
+        if (!parseBool(globalVars.get('PvpMode'), false)) {
+            globalVars.set('PvpMode', 'true');
+            globalVars.set('LocalTeam', '1');
+            globalVars.set('NetRoomState', '1');
+            globalVars.set('LobbyOpen', 'false');
+            globalVars.set('SelKnight', 'true');
+            globalVars.set('SelBuilding', '0');
+        }
+        if (typeof window !== 'undefined' && typeof globalThis.location !== 'undefined') {
+            const p2Url = new URL(globalThis.location.href);
+            p2Url.searchParams.set('room', room);
+            p2Url.searchParams.set('side', 'red');
+            window.open(p2Url.toString(), '_blank');
+        }
+    };
+    if (openP2Btn) openP2Btn.addEventListener('click', onOpenP2Click);
+
+    const SYNC_GLOBALS = [
+        'Gold', 'RedGold', 'KnightHP', 'ArcherHP', 'HarvesterHP', 'VanguardHP',
+        'TowerHP', 'KeepHP', 'RaiderHP', 'BruteHP', 'HexwispHP', 'FortressHP',
+        'TowerState', 'TowerBuildTimer', 'TrainTimer', 'RedTrainTimer',
+        'ForgeLevel', 'RedForgeLevel', 'GameResult', 'OrderPingTimer',
+        'OrderPingHostile', 'PvpMode', 'WaveNumber',
+    ];
+    const SYNC_ENTITIES = [
+        'Guard Tower', 'Build Pad', 'Rally Flag', 'Order Ping',
+        'Arrow Bolt', 'Tower Bolt', 'Keep Bolt', 'Enemy Bolt', 'Hex Bolt',
+        'Hit Spark', 'Explosion FX',
+        'Shadow Keep', 'Shadow Fortress', 'Shadow Mine', 'Shadow Tower',
+        'Shadow Knight', 'Shadow Archer', 'Shadow Harvester', 'Shadow Vanguard',
+        'Shadow Raider', 'Shadow Brute', 'Shadow Hexwisp',
+        'HP Bg Knight', 'HP Fill Knight', 'HP Bg Archer', 'HP Fill Archer',
+        'HP Bg Harvester', 'HP Fill Harvester', 'HP Bg Vanguard', 'HP Fill Vanguard',
+        'HP Bg Tower', 'HP Fill Tower', 'HP Bg Keep', 'HP Fill Keep',
+        'HP Bg Raider', 'HP Fill Raider', 'HP Bg Brute', 'HP Fill Brute',
+        'HP Bg Hexwisp', 'HP Fill Hexwisp', 'HP Bg Fortress', 'HP Fill Fortress',
+    ];
+    const BLUE_ONLY_GRAPHS = new Set([
+        'RTSCombat.graph', 'RTSHarvesterAI.graph', 'RTSProduction.graph', 'RTSWaveAI.graph',
+        'EnemyPatrol.graph', 'EnemyGuard.graph', 'EnemyCaster.graph',
+    ]);
+
     const peerId = Math.random().toString(36).slice(2);
     const channel = (!netSession && typeof BroadcastChannel !== 'undefined' && replicated.length > 0)
-        ? new BroadcastChannel('lucia-standalone-sync')
+        ? new BroadcastChannel(`lucia-standalone-sync:${room}`)
         : null;
     const remoteTargets = new Map();
+    const remoteEntityTargets = new Map();
+    let peerConnected = false;
+    let lastHelloSent = 0;
+    let lastStateSent = 0;
+    let lastRedCmdSig = '';
     if (channel) {
         channel.addEventListener('message', event => {
             const msg = event.data;
-            if (!msg || msg.peerId === peerId || msg.type !== 'transform') return;
-            remoteTargets.set(msg.netId, { pos: msg.pos, visible: msg.visible });
+            if (!msg || msg.peerId === peerId) return;
+            const localTeam = parseIntVal(globalVars.get('LocalTeam'), 0);
+            if (msg.type === 'hello' && msg.role === 'red' && localTeam === 1) {
+                peerConnected = true;
+                globalVars.set('NetRoomState', '3');
+                channel.postMessage({ type: 'welcome', peerId, role: 'blue' });
+            } else if (msg.type === 'welcome' && msg.role === 'blue' && localTeam === 2) {
+                peerConnected = true;
+                globalVars.set('NetRoomState', '3');
+            } else if (msg.type === 'red_cmd' && localTeam === 1) {
+                peerConnected = true;
+                globalVars.set('NetRoomState', '3');
+                if (msg.targets?.raider) globalVars.set('RaiderTarget', msg.targets.raider);
+                if (msg.targets?.brute) globalVars.set('BruteTarget', msg.targets.brute);
+                if (msg.targets?.hexwisp) globalVars.set('HexwispTarget', msg.targets.hexwisp);
+                if (msg.focus !== undefined) globalVars.set('RedFocusBlue', String(msg.focus));
+                if (msg.train) {
+                    const rt = parseFloatVal(globalVars.get('RedTrainTimer'), 0);
+                    const rg = parseFloatVal(globalVars.get('RedGold'), 0);
+                    if (rt <= 0 && rg >= 85) {
+                        globalVars.set('RedGold', String(rg - 85));
+                        const rDead = parseFloatVal(globalVars.get('RaiderHP'), 0) <= 0
+                            || parseFloatVal(globalVars.get('BruteHP'), 0) <= 0
+                            || parseFloatVal(globalVars.get('HexwispHP'), 0) <= 0;
+                        if (rDead) {
+                            globalVars.set('RedTrainTimer', '2.5');
+                        } else {
+                            globalVars.set('RaiderHP', '110');
+                            globalVars.set('BruteHP', '140');
+                            globalVars.set('HexwispHP', '90');
+                            globalVars.set('FortressHP', String(Math.min(240, parseFloatVal(globalVars.get('FortressHP'), 0) + 40)));
+                        }
+                    }
+                }
+                if (msg.forge) {
+                    const rf = parseIntVal(globalVars.get('RedForgeLevel'), 0);
+                    const rg = parseFloatVal(globalVars.get('RedGold'), 0);
+                    if (rf === 0 && rg >= 150) {
+                        globalVars.set('RedGold', String(rg - 150));
+                        globalVars.set('RedForgeLevel', '1');
+                    }
+                }
+                if (msg.reset) {
+                    globalVars.set('HudCmdReset', 'true');
+                }
+            } else if (msg.type === 'state' && localTeam === 2) {
+                peerConnected = true;
+                globalVars.set('NetRoomState', '3');
+                if (msg.globals) {
+                    for (const [k, v] of Object.entries(msg.globals)) {
+                        globalVars.set(k, String(v));
+                    }
+                }
+                if (msg.replicated) {
+                    for (const [netIdStr, entry] of Object.entries(msg.replicated)) {
+                        remoteTargets.set(Number(netIdStr), entry);
+                    }
+                }
+                if (msg.entities) {
+                    for (const [name, entry] of Object.entries(msg.entities)) {
+                        remoteEntityTargets.set(name, entry);
+                    }
+                }
+            } else if (msg.type === 'transform' && localTeam === 0) {
+                remoteTargets.set(msg.netId, { pos: msg.pos, visible: msg.visible });
+            }
         });
     }
 
@@ -1005,8 +1140,47 @@ export function startGame({ scene, renderer, camera, entities }) {
             netSession.update(dt);
         }
 
+        const localTeamNow = parseIntVal(globalVars.get('LocalTeam'), 0);
+        const pvpNow = parseBool(globalVars.get('PvpMode'), false);
+        const isRedGuestConnected = pvpNow && localTeamNow === 2 && peerConnected;
+
+        if (channel && pvpNow && localTeamNow === 2 && !peerConnected && now - lastHelloSent > 750) {
+            lastHelloSent = now;
+            channel.postMessage({ type: 'hello', peerId, role: 'red' });
+        }
+
+        const pendingRedTrain = isRedGuestConnected && (keysPressed.has('B') || frameClickedButtons.has('btn-reinforce'));
+        const pendingRedForge = isRedGuestConnected && (keysPressed.has('U') || frameClickedButtons.has('btn-upgrade-forge'));
+        const pendingRedReset = isRedGuestConnected && (keysPressed.has('R') || frameClickedButtons.has('btn-reset') || frameClickedButtons.has('btn-play-again'));
+
         for (const runner of graphRunners) {
             if (serverConnected && runner.row.netIdentity && runner.row.netIdentity.authority === 0) {
+                continue;
+            }
+            const gPath = runner.row.gameLogic?.path ?? '';
+            const gName = gPath.split('/').pop() ?? '';
+            if (isRedGuestConnected && (BLUE_ONLY_GRAPHS.has(gName) || gName === 'RTSCommander.graph')) {
+                // Keep Lobby / Solo switch reachable from Red Guest tab
+                if (gName === 'RTSCommander.graph' && (keysPressed.has('M') || frameClickedButtons.has('btn-mp'))) {
+                    globalVars.set('LobbyOpen', parseBool(globalVars.get('LobbyOpen'), false) ? 'false' : 'true');
+                }
+                if (gName === 'RTSCommander.graph' && frameClickedButtons.has('btn-mp-close')) {
+                    globalVars.set('LobbyOpen', 'false');
+                }
+                if (gName === 'RTSCommander.graph' && frameClickedButtons.has('btn-mp-solo')) {
+                    globalVars.set('PvpMode', 'false');
+                    globalVars.set('LocalTeam', '0');
+                    globalVars.set('NetRoomState', '0');
+                    globalVars.set('LobbyOpen', 'false');
+                    peerConnected = false;
+                }
+                if (gName === 'RTSCommander.graph' && frameClickedButtons.has('btn-mp-host')) {
+                    globalVars.set('PvpMode', 'true');
+                    globalVars.set('LocalTeam', '1');
+                    globalVars.set('NetRoomState', '1');
+                    globalVars.set('LobbyOpen', 'false');
+                    peerConnected = false;
+                }
                 continue;
             }
             const ctx = makeContext(runner, dt, pads);
@@ -1018,7 +1192,66 @@ export function startGame({ scene, renderer, camera, entities }) {
             }
         }
 
-        if (channel) {
+        if (channel && pvpNow && localTeamNow === 1 && now - lastStateSent >= 50) {
+            lastStateSent = now;
+            const globalsOut = {};
+            for (const k of SYNC_GLOBALS) {
+                if (globalVars.has(k)) globalsOut[k] = globalVars.get(k);
+            }
+            const replicatedOut = {};
+            for (const item of replicated) {
+                replicatedOut[item.row.netIdentity.netId] = {
+                    pos: [
+                        Number(item.object.position.x.toFixed(3)),
+                        Number(item.object.position.y.toFixed(3)),
+                        Number(item.object.position.z.toFixed(3)),
+                    ],
+                    visible: item.object.visible,
+                };
+            }
+            const entitiesOut = {};
+            for (const name of SYNC_ENTITIES) {
+                const obj = byName.get(name);
+                if (!obj) continue;
+                entitiesOut[name] = {
+                    pos: [Number(obj.position.x.toFixed(3)), Number(obj.position.y.toFixed(3)), Number(obj.position.z.toFixed(3))],
+                    scale: [Number(obj.scale.x.toFixed(3)), Number(obj.scale.y.toFixed(3)), Number(obj.scale.z.toFixed(3))],
+                    visible: obj.visible,
+                };
+            }
+            channel.postMessage({ type: 'state', peerId, globals: globalsOut, replicated: replicatedOut, entities: entitiesOut });
+        } else if (channel && isRedGuestConnected) {
+            const targets = {
+                raider: globalVars.get('RaiderTarget') ?? '',
+                brute: globalVars.get('BruteTarget') ?? '',
+                hexwisp: globalVars.get('HexwispTarget') ?? '',
+            };
+            const focus = globalVars.get('RedFocusBlue') ?? '0';
+            const sig = `${targets.raider}|${targets.brute}|${targets.hexwisp}|${focus}`;
+            if (sig !== lastRedCmdSig || pendingRedTrain || pendingRedForge || pendingRedReset) {
+                lastRedCmdSig = sig;
+                channel.postMessage({
+                    type: 'red_cmd', peerId, targets, focus,
+                    train: pendingRedTrain, forge: pendingRedForge, reset: pendingRedReset,
+                });
+            }
+            const blend = 1 - Math.exp(-20 * dt);
+            for (const item of replicated) {
+                const remote = remoteTargets.get(item.row.netIdentity.netId);
+                if (!remote) continue;
+                item.object.position.x += (remote.pos[0] - item.object.position.x) * blend;
+                item.object.position.y += (remote.pos[1] - item.object.position.y) * blend;
+                item.object.position.z += (remote.pos[2] - item.object.position.z) * blend;
+                item.object.visible = Boolean(remote.visible);
+            }
+            for (const [name, entry] of remoteEntityTargets) {
+                const obj = byName.get(name);
+                if (!obj) continue;
+                obj.position.set(entry.pos[0], entry.pos[1], entry.pos[2]);
+                obj.scale.set(entry.scale[0], entry.scale[1], entry.scale[2]);
+                obj.visible = Boolean(entry.visible);
+            }
+        } else if (channel && !pvpNow) {
             const blend = 1 - Math.exp(-18 * dt);
             for (const item of replicated) {
                 const netId = item.row.netIdentity.netId;
@@ -1064,6 +1297,7 @@ export function startGame({ scene, renderer, camera, entities }) {
         canvas.removeEventListener('contextmenu', onContextMenu);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
+        if (openP2Btn) openP2Btn.removeEventListener('click', onOpenP2Click);
         audio.stopAll();
         uiOverlay.dispose();
         netSession?.close();

@@ -311,6 +311,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 };
                 await scanAudio(model, 0);
                 object.gameLogic = {
+                    path: graphPath,
                     runOnStart: flag(g.runonstart ?? true),
                     runOnUpdate: flag(g.runonupdate ?? true),
                     model,

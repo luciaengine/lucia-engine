@@ -321,6 +321,158 @@
       "public": true,
       "global": true,
       "createdOrder": 39
+    },
+    {
+      "name": "PvpMode",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 40
+    },
+    {
+      "name": "LocalTeam",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 41
+    },
+    {
+      "name": "NetRoomState",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 42
+    },
+    {
+      "name": "RedGold",
+      "type": "float",
+      "value": "100",
+      "public": true,
+      "global": true,
+      "createdOrder": 43
+    },
+    {
+      "name": "RedForgeLevel",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 44
+    },
+    {
+      "name": "RedTrainTimer",
+      "type": "float",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 45
+    },
+    {
+      "name": "SelRaider",
+      "type": "bool",
+      "value": "true",
+      "public": true,
+      "global": true,
+      "createdOrder": 46
+    },
+    {
+      "name": "SelBrute",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 47
+    },
+    {
+      "name": "SelHexwisp",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 48
+    },
+    {
+      "name": "RaiderTarget",
+      "type": "string",
+      "value": "2.75, 0.35, -0.1",
+      "public": true,
+      "global": true,
+      "createdOrder": 49
+    },
+    {
+      "name": "BruteTarget",
+      "type": "string",
+      "value": "3.85, -0.75, -0.1",
+      "public": true,
+      "global": true,
+      "createdOrder": 50
+    },
+    {
+      "name": "HexwispTarget",
+      "type": "string",
+      "value": "4.45, 0.95, -0.1",
+      "public": true,
+      "global": true,
+      "createdOrder": 51
+    },
+    {
+      "name": "RedFocusBlue",
+      "type": "int",
+      "value": "0",
+      "public": true,
+      "global": true,
+      "createdOrder": 52
+    },
+    {
+      "name": "LobbyOpen",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 53
+    },
+    {
+      "name": "HudCmdLobby",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 54
+    },
+    {
+      "name": "HudCmdSolo",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 55
+    },
+    {
+      "name": "HudCmdHostBlue",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 56
+    },
+    {
+      "name": "HudCmdJoinRed",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 57
+    },
+    {
+      "name": "HudCmdCloseLobby",
+      "type": "bool",
+      "value": "false",
+      "public": true,
+      "global": true,
+      "createdOrder": 58
     }
   ],
   "nodes": [

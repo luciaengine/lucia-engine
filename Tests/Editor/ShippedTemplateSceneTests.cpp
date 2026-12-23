@@ -216,6 +216,7 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"hp_fill_fortress", {"HP Fill Fortress", false}},
             {"rts_hud", {"RTS HUD", false}},
             {"rts_commander", {"RTS Commander", false}},
+            {"rts_red_commander", {"RTS Red Commander", false}},
             {"rts_combat", {"RTS Combat System", false}},
             {"rts_production", {"RTS Production", false}},
             {"rts_waves", {"RTS Waves", false}},
@@ -413,6 +414,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     };
 
     const Graph::Model commander = loadGraph("RTSCommander.graph");
+    const Graph::Model redCommander = loadGraph("RTSRedCommander.graph");
     const Graph::Model combat = loadGraph("RTSCombat.graph");
     const Graph::Model hud = loadGraph("RTSHud.graph");
     const Graph::Model harvester = loadGraph("RTSHarvesterAI.graph");
@@ -662,6 +664,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
 
     WorldState world;
     SimContext cmdCtx(world, commander);
+    SimContext redCmdCtx(world, redCommander);
     SimContext combatCtx(world, combat);
     SimContext hudCtx(world, hud);
     SimContext harvCtx(world, harvester);
@@ -820,7 +823,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_TRUE(hasSound("Audio/victory.wav"));
     ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
     EXPECT_TRUE(world.UiPanelVisible["outcome-panel"]);
-    EXPECT_EQ(world.UiText["outcome-title"], "VICTORY!");
+    EXPECT_EQ(world.UiText["outcome-title"], "BLUE VICTORY!");
 
     // 13. Enemy AI Patrol/Guard/Caster + AtmosphereFX all execute cleanly.
     ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
@@ -847,4 +850,54 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_TRUE(world.Enabled["Build Pad"]);
     EXPECT_FALSE(world.Enabled["Guard Tower"]);
     EXPECT_FALSE(world.Enabled["Blue Vanguard"]);
+
+    // 15. 1v1 PvP Lobby: Host Blue, Join Red (full Red HUD + economy + orders + Forge), return to Solo.
+    cmdCtx.KeyPressed.clear();
+    world.ClickedButtons = {"btn-mp-host"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_EQ(world.Globals["PvpMode"], "true");
+    EXPECT_EQ(world.Globals["LocalTeam"], "1");
+    // In PvP mode, AI patrol & wave graphs stand down.
+    const float raiderBeforeAi = world.Positions["Red Raider"].X;
+    ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
+    EXPECT_FLOAT_EQ(world.Positions["Red Raider"].X, raiderBeforeAi);
+
+    world.ClickedButtons = {"btn-mp-join"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_EQ(world.Globals["LocalTeam"], "2");
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    EXPECT_EQ(world.UiText["btn-select-knight"], "1 EMBRIP");
+    EXPECT_EQ(world.UiText["selected-name-label"], "SELECTED: EMBERIMP (ROGUE)");
+    // Red right-click sets RaiderTarget; next tick moves Red Raider toward it.
+    redCmdCtx.Ptr = {{1.5f, 0.35f, -0.1f}, true, false, true, false, false, false};
+    redCmdCtx.Dt = 0.5f;
+    ASSERT_TRUE(exec.Execute(redCommander, redCmdCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    redCmdCtx.Ptr = {};
+    ASSERT_TRUE(exec.Execute(redCommander, redCmdCtx, &trace));
+    EXPECT_LT(world.Positions["Red Raider"].X, raiderBeforeAi);
+    world.Globals["RaiderHP"] = "0";
+    world.Globals["RedGold"] = "250";
+    world.ClickedButtons = {"btn-reinforce"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    for (int i = 0; i < 8; ++i)
+        ASSERT_TRUE(exec.Execute(redCommander, redCmdCtx, &trace));
+    EXPECT_FLOAT_EQ(std::stof(world.Globals["RaiderHP"]), 110.0f);
+    world.ClickedButtons = {"btn-upgrade-forge"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    ASSERT_TRUE(exec.Execute(redCommander, redCmdCtx, &trace));
+    EXPECT_EQ(world.Globals["RedForgeLevel"], "1");
+
+    world.ClickedButtons = {"btn-mp-solo"};
+    ASSERT_TRUE(exec.Execute(hud, hudCtx, &trace));
+    world.ClickedButtons.clear();
+    ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
+    EXPECT_EQ(world.Globals["PvpMode"], "false");
+    EXPECT_EQ(world.Globals["LocalTeam"], "0");
 }

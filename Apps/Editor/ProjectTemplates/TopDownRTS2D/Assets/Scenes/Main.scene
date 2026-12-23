@@ -1043,6 +1043,17 @@ Transform.position = (0, 0, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="rts_red_commander"]
+GameLogicGraph.graph = [path="Graphs/RTSRedCommander.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 302
+Name.value = "RTS Red Commander"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="rts_combat"]
 GameLogicGraph.graph = [path="Graphs/RTSCombat.graph"]
 GameLogicGraph.runOnStart = true
