@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "Engine/Rendering/GroundFogSimulation.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/PassPhase.h"
@@ -399,5 +400,99 @@ TEST(GroundFogSimulationTest, GroundFogFeatureDeclaresPingPongStepMarchAndFilter
 
     feature.Shutdown();
     device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
+
+TEST(GroundFogSimulationTest, GroundFogClearsInsideWdfObstacleAndPreservesOutside)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kRes = 32u;
+    constexpr uint64_t kWorldId = 55u;
+    constexpr float kCell = 0.5f;
+    constexpr float kBaseH = 2.0f;
+    const size_t cellCount = static_cast<size_t>(kRes) * kRes;
+    const size_t gridBytes = cellCount * sizeof(Mathematics::Vector4);
+
+    std::vector<Mathematics::Vector4> init(cellCount, {kBaseH, 0.0f, 0.0f, 1.0f});
+    BufferDesc bDesc{gridBytes,
+                     static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst | BufferUsage::TransferSrc),
+                     BufferMemoryUsage::DeviceLocal};
+    const BufferHandle gridA = device->CreateBuffer(bDesc);
+    const BufferHandle gridB = device->CreateBuffer(bDesc);
+    ASSERT_TRUE(gridA.IsValid() && gridB.IsValid());
+
+    const BufferHandle stage = device->CreateUploadBuffer(gridBytes);
+    ASSERT_TRUE(stage.IsValid());
+    if (void* ptr = device->MapBuffer(stage))
+    {
+        std::memcpy(ptr, init.data(), gridBytes);
+        device->UnmapBuffer(stage);
+    }
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    cmd->Begin();
+    cmd->CopyBuffer(stage, gridA, gridBytes, 0u, 0u);
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+    device->DestroyBuffer(stage);
+
+    WorldDistanceFieldFeature wdf;
+    WorldDistanceFieldConfig wdfCfg{};
+    wdfCfg.resolution = 24u;
+    wdfCfg.cascadeCount = 1u;
+    wdfCfg.baseVoxelSize = 0.5f;
+    wdfCfg.maxDistance = 12.0f;
+    wdf.SetWorldPrimitives(kWorldId, {MakeWdfBox({0.0f, 1.5f, 0.0f}, {2.0f, 2.0f, 2.0f})}, wdfCfg);
+
+    GroundFogSimulationPass fogPass;
+    ASSERT_TRUE(fogPass.Initialize(*device));
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 128u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+    const WdfViewClipmapRG clipmap = wdf.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f}, 24.0f);
+    ASSERT_TRUE(clipmap.IsValid());
+
+    const RG::RGBuffer aRG = frame.ImportExternalBuffer("FogWdf.A", gridA, gridBytes);
+    const RG::RGBuffer bRG = frame.ImportExternalBuffer("FogWdf.B", gridB, gridBytes);
+    GroundFogSimParamsGPU sim{};
+    sim.gridOriginCellRes = {-8.0f, -8.0f, kCell, static_cast<float>(kRes)};
+    sim.simTimings = {0.016f, 4.0f, 0.5f, kBaseH};
+    sim.windAndRestore = {0.0f, 0.0f, 0.0f, 1.0f};
+    sim.scrollAndCounts = {0.0f, 0.0f, 0.0f, 8.0f};
+    sim.extra = {4.0f, 0.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(fogPass.DeclareStep(frame, aRG, bRG, {}, sim, &clipmap));
+    frame.Execute();
+    device->WaitForIdle();
+
+    const BufferHandle rb = device->CreateReadbackBuffer(gridBytes);
+    auto rdCmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    rdCmd->Begin();
+    rdCmd->CopyBuffer(gridB, rb, gridBytes, 0u, 0u);
+    rdCmd->End();
+    device->ExecuteCommandLists({rdCmd.get()});
+    device->WaitForIdle();
+
+    std::vector<Mathematics::Vector4> out(cellCount);
+    if (void* ptr = device->MapBuffer(rb))
+    {
+        std::memcpy(out.data(), ptr, gridBytes);
+        device->UnmapBuffer(rb);
+    }
+    // Cell (16, 16) is at world XZ = (0.25, 0.25), deep inside the WDF box -> cleared to 0.
+    EXPECT_LT(out[16u * kRes + 16u].x, 0.05f);
+    // Cell (4, 4) is at world XZ = (-5.75, -5.75), well outside the box -> stays near baseHeight.
+    EXPECT_GT(out[4u * kRes + 4u].x, 1.5f);
+
+    device->DestroyBuffer(rb);
+    fogPass.Shutdown();
+    wdf.Shutdown();
+    device->DestroyBuffer(gridB);
+    device->DestroyBuffer(gridA);
     device->Shutdown();
 }

@@ -672,7 +672,8 @@ struct OceanFoamParamsGPU
     // shader's per-step decay share one value.
     float32 ShorelineFadeRateScale = 0.65f;
     uint32 Prewarm = 0u;
-    float32 ShorelinePad[2] = {0.0f, 0.0f}; // mirrors uPrewarm, uShorelinePad1..2 in ocean_foam_sim.comp
+    float32 WdfSeaLevelY = 0.0f;
+    uint32 WdfPackedParams = 0u; // bits 0..15 = resolution, 16..23 = cascadeCount (0 = disabled)
 
     OceanCascadeLayoutGPU Cascade;
     OceanCascadeLayoutGPU PrevCascade;

@@ -42,6 +42,21 @@ layout(set = 0, binding = 3, std430) restrict readonly buffer GroundFogSimParams
     vec4 extra;             // x = maxHeight
 } sim;
 
+struct WdfCascade {
+    vec4 minAndVoxelSize;
+    vec4 centerAndExtent;
+};
+
+layout(set = 0, binding = 4, std430) restrict readonly buffer WdfCascadesSSBO {
+    WdfCascade cascades[];
+} wdfCascades;
+
+layout(set = 0, binding = 5, std430) restrict readonly buffer WorldDFBufferSSBO {
+    float distances[];
+} worldDF;
+
+#include "Includes/world_df_sample.glsl"
+
 vec4 samplePrevCell(int gx, int gz, int res, vec4 ambientCell) {
     if (gx < 0 || gz < 0 || gx >= res || gz >= res)
         return ambientCell;
@@ -138,6 +153,37 @@ void main() {
                 vel -= vn * n;
         } else if (fType == kForceEmitter) {
             h += f.velStrength.z * w * dt;
+        }
+    }
+
+    if (sim.extra.z > 0.5) {
+        uint wdfRes = uint(sim.extra.y);
+        uint wdfCascadesCount = uint(sim.extra.z);
+        float sampleY = sim.extra.w + 0.5 * max(baseHeight, 0.5);
+        vec3 wdfPos = vec3(cellWorldXZ.x, sampleY, cellWorldXZ.y);
+        float wdfDist = 16.0;
+        float wdfVoxel = 0.25;
+        bool wdfValid = ge_SampleWorldDF(wdfPos, wdfCascadesCount, wdfRes, 16.0, wdfDist, wdfVoxel);
+        if (wdfValid && wdfDist <= 0.15) {
+            insideObstacle = true;
+            h = 0.0;
+            vel = vec2(0.0);
+        } else if (wdfValid && wdfDist < 1.2) {
+            float eps = max(wdfVoxel, 0.25);
+            float dX1 = 16.0, dX0 = 16.0, dZ1 = 16.0, dZ0 = 16.0, tmpV = 0.25;
+            ge_SampleWorldDF(wdfPos + vec3(eps, 0.0, 0.0), wdfCascadesCount, wdfRes, 16.0, dX1, tmpV);
+            ge_SampleWorldDF(wdfPos - vec3(eps, 0.0, 0.0), wdfCascadesCount, wdfRes, 16.0, dX0, tmpV);
+            ge_SampleWorldDF(wdfPos + vec3(0.0, 0.0, eps), wdfCascadesCount, wdfRes, 16.0, dZ1, tmpV);
+            ge_SampleWorldDF(wdfPos - vec3(0.0, 0.0, eps), wdfCascadesCount, wdfRes, 16.0, dZ0, tmpV);
+            vec2 gradXZ = vec2(dX1 - dX0, dZ1 - dZ0);
+            float gLen = length(gradXZ);
+            if (gLen > 1e-4) {
+                vec2 outN = gradXZ / gLen;
+                float vn = dot(vel, outN);
+                if (vn < 0.0)
+                    vel -= vn * outN;
+                vel += outN * (clamp(1.2 - wdfDist, 0.0, 1.0) * 1.5 * dt);
+            }
         }
     }
 

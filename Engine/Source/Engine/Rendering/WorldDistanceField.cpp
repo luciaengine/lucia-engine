@@ -319,6 +319,99 @@ bool WorldDistanceFieldFeature::SweepWorld(const uint64_t worldId,
     return SweepWorldDistanceField(entry->primitives, entry->meshAtlas, from, to, radius, outHitPos, outHitNormal);
 }
 
+bool TraceWorldDistanceField(const std::span<const WdfPrimitiveGPU> primitives,
+                             const std::span<const float> meshAtlas,
+                             const Mathematics::Vector3& origin,
+                             const Mathematics::Vector3& direction,
+                             const float maxDistance,
+                             float& outHitT,
+                             Mathematics::Vector3& outHitNormal)
+{
+    if (primitives.empty() || maxDistance <= 1e-4f)
+        return false;
+    const float dirLen = direction.Length();
+    if (dirLen < 1e-6f)
+        return false;
+    const Mathematics::Vector3 dir = direction / dirLen;
+
+    float t = 0.0f;
+    constexpr uint32 kMaxSteps = 48u;
+    for (uint32 step = 0u; step < kMaxSteps; ++step)
+    {
+        const Mathematics::Vector3 p = origin + dir * t;
+        const float d = EvaluateWorldDistanceField(primitives, meshAtlas, p, maxDistance);
+        if (d <= 0.005f)
+        {
+            constexpr float kEps = 0.02f;
+            const Mathematics::Vector3 grad{
+                EvaluateWorldDistanceField(primitives, meshAtlas, p + Mathematics::Vector3{kEps, 0.0f, 0.0f}, maxDistance) -
+                    EvaluateWorldDistanceField(primitives, meshAtlas, p - Mathematics::Vector3{kEps, 0.0f, 0.0f}, maxDistance),
+                EvaluateWorldDistanceField(primitives, meshAtlas, p + Mathematics::Vector3{0.0f, kEps, 0.0f}, maxDistance) -
+                    EvaluateWorldDistanceField(primitives, meshAtlas, p - Mathematics::Vector3{0.0f, kEps, 0.0f}, maxDistance),
+                EvaluateWorldDistanceField(primitives, meshAtlas, p + Mathematics::Vector3{0.0f, 0.0f, kEps}, maxDistance) -
+                    EvaluateWorldDistanceField(primitives, meshAtlas, p - Mathematics::Vector3{0.0f, 0.0f, kEps}, maxDistance)};
+            outHitT = t;
+            outHitNormal = grad.NormalizeOr(dir * -1.0f);
+            return true;
+        }
+        t += std::max(d, 0.02f);
+        if (t > maxDistance)
+            break;
+    }
+    return false;
+}
+
+bool WorldDistanceFieldFeature::TraceRay(const uint64_t worldId,
+                                         const Mathematics::Vector3& origin,
+                                         const Mathematics::Vector3& direction,
+                                         const float maxDistance,
+                                         float& outHitT,
+                                         Mathematics::Vector3& outHitNormal) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || entry->primitives.empty())
+        return false;
+    return TraceWorldDistanceField(entry->primitives, entry->meshAtlas, origin, direction,
+                                   maxDistance, outHitT, outHitNormal);
+}
+
+float WorldDistanceFieldFeature::EstimateSkyVisibility(const uint64_t worldId,
+                                                       const Mathematics::Vector3& worldPos,
+                                                       const float maxDistance) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || entry->primitives.empty())
+        return 1.0f;
+
+    const Mathematics::Vector3 kDirs[6] = {
+        Mathematics::Vector3{0.0f, 1.0f, 0.0f},
+        Mathematics::Vector3{0.58f, 0.81f, 0.0f}.NormalizeOr({0.0f, 1.0f, 0.0f}),
+        Mathematics::Vector3{-0.58f, 0.81f, 0.0f}.NormalizeOr({0.0f, 1.0f, 0.0f}),
+        Mathematics::Vector3{0.0f, 0.81f, 0.58f}.NormalizeOr({0.0f, 1.0f, 0.0f}),
+        Mathematics::Vector3{0.0f, 0.81f, -0.58f}.NormalizeOr({0.0f, 1.0f, 0.0f}),
+        Mathematics::Vector3{0.41f, 0.65f, 0.41f}.NormalizeOr({0.0f, 1.0f, 0.0f}),
+    };
+    const float safeMax = std::max(maxDistance, 1.0f);
+    float visSum = 0.0f;
+    for (const Mathematics::Vector3& dir : kDirs)
+    {
+        float coneVis = 1.0f;
+        float t = 0.25f;
+        for (uint32 step = 0u; step < 12u && t < safeMax; ++step)
+        {
+            const float d = EvaluateWorldDistanceField(entry->primitives, entry->meshAtlas,
+                                                         worldPos + dir * t, safeMax);
+            const float coneR = std::max(t * 0.45f, 0.15f);
+            coneVis = std::min(coneVis, Math::Clamp01(d / coneR));
+            if (coneVis <= 0.01f)
+                break;
+            t += std::max(d * 0.85f, 0.25f);
+        }
+        visSum += coneVis;
+    }
+    return Math::Clamp01(visSum / 6.0f);
+}
+
 WdfSelectedLocalLights SelectWdfLocalLights(const std::span<const ExtractedLight> lights,
                                             const Mathematics::Vector3& focusPos)
 {

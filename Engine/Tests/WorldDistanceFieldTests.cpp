@@ -1181,3 +1181,22 @@ TEST(WorldDistanceFieldTest, GpuHalfResBilateralUpsamplePreservesDepthDiscontinu
     device->DestroyTexture(depthTex);
     device->Shutdown();
 }
+
+TEST(WorldDistanceFieldPolicy, CpuTraceRayAndSkyVisibilityDistinguishOpenSkyFromCeiling)
+{
+    constexpr uint64_t kWorldId = 59u;
+    WorldDistanceFieldFeature feature;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfBox({0.0f, 3.0f, 0.0f}, {4.0f, 0.5f, 4.0f})});
+
+    float hitT = 0.0f;
+    Mathematics::Vector3 hitN{};
+    ASSERT_TRUE(feature.TraceRay(kWorldId, {0.0f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f}, 10.0f, hitT, hitN));
+    EXPECT_NEAR(hitT, 2.0f, 0.05f);
+    EXPECT_LT(hitN.y, -0.9f);
+    EXPECT_FALSE(feature.TraceRay(kWorldId, {12.0f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f}, 10.0f, hitT, hitN));
+
+    const float coveredVis = feature.EstimateSkyVisibility(kWorldId, {0.0f, 1.0f, 0.0f}, 10.0f);
+    const float openVis = feature.EstimateSkyVisibility(kWorldId, {14.0f, 1.0f, 0.0f}, 10.0f);
+    EXPECT_LT(coveredVis, 0.35f);
+    EXPECT_GT(openVis, 0.90f);
+}

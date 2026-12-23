@@ -122,6 +122,10 @@ bool OceanFoamSim::Initialize(IDevice* device)
     addBinding(4, DescriptorType::CombinedImageSampler);
     addBinding(5, DescriptorType::CombinedImageSampler);
     addBinding(6, DescriptorType::CombinedImageSampler);
+    addBinding(7, DescriptorType::StorageBuffer);
+    addBinding(8, DescriptorType::StorageBuffer);
+    m_Layout.bindings[7].storageReadOnly = true;
+    m_Layout.bindings[8].storageReadOnly = true;
 
     ComputePipelineDesc cd{};
     cd.ComputeShader = shaderBytes;
@@ -325,6 +329,20 @@ void OceanFoamSim::SetFlowInputs(TextureHandle flow, SamplerHandle flowSampler, 
     m_Params.FlowAvailable = available ? 1u : 0u;
 }
 
+void OceanFoamSim::SetWorldDistanceFieldParams(uint32 resolution, uint32 cascadeCount, float seaLevelY)
+{
+    if (resolution > 0u && cascadeCount > 0u)
+    {
+        m_Params.WdfSeaLevelY = seaLevelY;
+        m_Params.WdfPackedParams = (resolution & 0xFFFFu) | ((cascadeCount & 0xFFu) << 16u);
+    }
+    else
+    {
+        m_Params.WdfSeaLevelY = 0.0f;
+        m_Params.WdfPackedParams = 0u;
+    }
+}
+
 void OceanFoamSim::FillParams(OceanFoamParamsGPU& out)
 {
     m_Params.Resolution = m_Resolution;
@@ -402,7 +420,8 @@ void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, const OceanCascadeStep& s
 
 OceanPreparedSimulationDispatch OceanFoamSim::PrepareDispatch(
     IDevice* device, BufferHandle paramsBuffer, uint64 paramsOffset,
-    const OceanCascadeFramePlan& plan, uint32 substepIndex) const
+    const OceanCascadeFramePlan& plan, uint32 substepIndex,
+    BufferHandle wdfCascades, BufferHandle wdfDistanceField) const
 {
     // Every step prepares before the first step records. Only consumed steps are refused here.
     if (m_Plan != &plan || substepIndex >= plan.Steps.size() || substepIndex < m_NextSubstep)
@@ -459,6 +478,11 @@ OceanPreparedSimulationDispatch OceanFoamSim::PrepareDispatch(
     const SamplerHandle combinedSamp = m_CombinedSampler.IsValid()
         ? m_CombinedSampler : m_FFTSampler;
     device->UpdateCombinedImageSamplerBinding(ds, 6, combinedTex, combinedSamp);
+    if (wdfCascades.IsValid() && wdfDistanceField.IsValid())
+    {
+        device->UpdateStorageBufferBinding(ds, 7, wdfCascades, 0u, 0u);
+        device->UpdateStorageBufferBinding(ds, 8, wdfDistanceField, 0u, 0u);
+    }
 
     const uint32 groups = (m_Resolution + kFoamGroupSize - 1u) / kFoamGroupSize;
     return {{pipe, ds, groups, groups, layers, nextFoam},

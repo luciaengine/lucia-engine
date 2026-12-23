@@ -480,6 +480,13 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionRel)
     // AO is split: raw diffuse AO darkens the diffuse/sheen, a roughness-aware specular AO
     // darkens the reflections (Lagarde) so cavities stop showing mirror-bright env radiance.
     float specAO = GE_ComputeSpecularAO(NdotV, so.ao, so.roughness);
+    if (so.ao < 0.999 && dot(so.bentNormalWS, so.bentNormalWS) > 0.5)
+    {
+        float bentAlign = clamp(dot(R, so.bentNormalWS), 0.0, 1.0);
+        float coneFactor = mix(1.0, smoothstep(0.0, 0.55, bentAlign),
+                               (1.0 - so.ao) * (1.0 - so.roughness * 0.75));
+        specAO *= mix(0.25, 1.0, coneFactor);
+    }
 #ifdef GE_SSSR_NORMAL_ROUGHNESS
     // Screen-space reflections replace every reflection this pixel added: the standard lobe, the
     // surface's own reflection of the environment, and the reflection it emitted itself. The weight

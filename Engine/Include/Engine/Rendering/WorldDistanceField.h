@@ -138,6 +138,15 @@ bool SweepWorldDistanceField(std::span<const WdfPrimitiveGPU> primitives,
                              Mathematics::Vector3& outHitPos,
                              Mathematics::Vector3& outHitNormal);
 
+/// Traces a ray against world SDF primitives via sphere tracing (CPU fallback for GI/probes/gameplay).
+bool TraceWorldDistanceField(std::span<const WdfPrimitiveGPU> primitives,
+                             std::span<const float> meshAtlas,
+                             const Mathematics::Vector3& origin,
+                             const Mathematics::Vector3& direction,
+                             float maxDistance,
+                             float& outHitT,
+                             Mathematics::Vector3& outHitNormal);
+
 /// RenderGraph pass suite owning World Distance Field clipmap updates, half/full-res DFAO,
 /// and far soft sun-shadow tracing passes.
 class WorldDistanceFieldPass final
@@ -305,6 +314,18 @@ public:
                     float radius,
                     Mathematics::Vector3& outHitPos,
                     Mathematics::Vector3& outHitNormal) const;
+
+    bool TraceRay(uint64_t worldId,
+                  const Mathematics::Vector3& origin,
+                  const Mathematics::Vector3& direction,
+                  float maxDistance,
+                  float& outHitT,
+                  Mathematics::Vector3& outHitNormal) const;
+
+    /// Estimates unoccluded sky visibility in [0, 1] via 6-cone hemisphere sphere tracing.
+    float EstimateSkyVisibility(uint64_t worldId,
+                                const Mathematics::Vector3& worldPos,
+                                float maxDistance = 12.0f) const;
 
     bool DeclareFrame(Rendering::RenderGraph::RGFrame& frame,
                       Rendering::IDevice& device,

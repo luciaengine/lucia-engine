@@ -1,6 +1,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 
 #include "Engine/Rendering/GroundFogSimulation.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
@@ -197,9 +198,13 @@ void ParticleMediaNode::DeclareForView(ViewDeclare& d)
                     sunDir = Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
                                  .NormalizeOr(sunDir);
                 const Mathematics::Vector3 camPos{cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z};
+                WdfViewClipmapRG fogWdf{};
+                if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>(); wdf && wdf->HasWorldData(d.View.worldId))
+                    fogWdf = wdf->EnsureViewClipmap(d.Frame, *dev, d.View.worldId, static_cast<uint32_t>(d.View.id),
+                                                    camPos, 48.0f);
                 gf->DeclareFrame(d.Frame, *dev, d.View.worldId, static_cast<uint32_t>(d.View.id), camPos,
                                  Mathematics::Inverse(cam->viewProj), sunDir, fogDepth, td.Width, td.Height,
-                                 1.0f / 60.0f);
+                                 1.0f / 60.0f, nullptr, fogWdf.IsValid() ? &fogWdf : nullptr);
             }
         }
     }

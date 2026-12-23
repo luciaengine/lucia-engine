@@ -152,6 +152,8 @@ public:
                        ::GameEngine::Rendering::SamplerHandle flowSampler, float flowScale,
                        bool available);
 
+    void SetWorldDistanceFieldParams(uint32 resolution, uint32 cascadeCount, float seaLevelY);
+
     // Upload one immutable step's parameters before preparing its descriptor bindings.
     void FillParams(OceanFoamParamsGPU& out);
     void FillParams(OceanFoamParamsGPU& out, uint32 writeIndex, uint32 substepIndex) const;
@@ -161,7 +163,9 @@ public:
     /// Render-thread preparation borrows this frame's plan and upload; it does not consume steps.
     OceanPreparedSimulationDispatch PrepareDispatch(Rendering::IDevice* device,
         Rendering::BufferHandle paramsBuffer, uint64 paramsOffset,
-        const OceanCascadeFramePlan& plan, uint32 substepIndex) const;
+        const OceanCascadeFramePlan& plan, uint32 substepIndex,
+        Rendering::BufferHandle wdfCascades = {},
+        Rendering::BufferHandle wdfDistanceField = {}) const;
     /// Record on the render thread in substep order; stale or consumed plans do not dispatch.
     void RecordDispatch(Rendering::CommandList* commands,
                         const OceanPreparedSimulationDispatch& dispatch);

@@ -83,6 +83,8 @@ GroundFogForceGPU MakeGroundFogWake(const Mathematics::Vector2& posXZ, float rad
 GroundFogForceGPU MakeGroundFogObstacle(const Mathematics::Vector2& posXZ, float radius);
 GroundFogForceGPU MakeGroundFogEmitter(const Mathematics::Vector2& posXZ, float radius, float rate);
 
+struct WdfViewClipmapRG;
+
 /// RenderGraph pass suite driving interactive 2D shallow ground fog simulation, ray marching, and filtering.
 class GroundFogSimulationPass final
 {
@@ -97,7 +99,8 @@ public:
                      Rendering::RenderGraph::RGBuffer prevGrid,
                      Rendering::RenderGraph::RGBuffer nextGrid,
                      std::span<const GroundFogForceGPU> forces,
-                     const GroundFogSimParamsGPU& params);
+                     const GroundFogSimParamsGPU& params,
+                     const WdfViewClipmapRG* wdfClipmap = nullptr);
 
     bool DeclareMarch(Rendering::RenderGraph::RGFrame& frame,
                       Rendering::RenderGraph::RGBuffer fogGrid,
@@ -170,7 +173,8 @@ public:
                       uint32_t width,
                       uint32_t height,
                       float deltaTime,
-                      Rendering::RenderGraph::RGTexture* outFilteredFog = nullptr);
+                      Rendering::RenderGraph::RGTexture* outFilteredFog = nullptr,
+                      const WdfViewClipmapRG* wdfClipmap = nullptr);
 
     uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
     void Shutdown();

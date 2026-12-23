@@ -1,4 +1,5 @@
 #include "Engine/Rendering/GroundFogSimulation.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -123,10 +124,14 @@ bool GroundFogSimulationPass::Initialize(IDevice& device)
         {1u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
         {2u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
         {3u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        {4u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        {5u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
     };
     m_SimLayout.bindings[0].storageReadOnly = true;
     m_SimLayout.bindings[2].storageReadOnly = true;
     m_SimLayout.bindings[3].storageReadOnly = true;
+    m_SimLayout.bindings[4].storageReadOnly = true;
+    m_SimLayout.bindings[5].storageReadOnly = true;
     m_SimLayout.debugName = "GroundFogSim.Set0";
 
     m_MarchLayout = {};
@@ -212,7 +217,8 @@ bool GroundFogSimulationPass::DeclareStep(RenderGraph::RGFrame& frame,
                                           const RenderGraph::RGBuffer prevGrid,
                                           const RenderGraph::RGBuffer nextGrid,
                                           const std::span<const GroundFogForceGPU> forces,
-                                          const GroundFogSimParamsGPU& params)
+                                          const GroundFogSimParamsGPU& params,
+                                          const WdfViewClipmapRG* wdfClipmap)
 {
     if (!m_Initialized || !m_Device || !prevGrid.IsValid() || !nextGrid.IsValid())
         return false;
@@ -221,8 +227,19 @@ bool GroundFogSimulationPass::DeclareStep(RenderGraph::RGFrame& frame,
     if (res == 0u)
         return false;
 
+    const bool hasWdf = wdfClipmap && wdfClipmap->IsValid();
     GroundFogSimParamsGPU finalParams = params;
     finalParams.scrollAndCounts.z = static_cast<float>(forces.size());
+    if (hasWdf)
+    {
+        finalParams.extra.y = static_cast<float>(wdfClipmap->Resolution);
+        finalParams.extra.z = static_cast<float>(wdfClipmap->CascadeCount);
+    }
+    else
+    {
+        finalParams.extra.y = 0.0f;
+        finalParams.extra.z = 0.0f;
+    }
 
     const size_t forceBytes = std::max<size_t>(forces.size() * sizeof(GroundFogForceGPU), sizeof(GroundFogForceGPU));
     const RenderGraph::RGUploadRing::Alloc forceUpload = frame.AllocUpload(forceBytes);
@@ -237,17 +254,24 @@ bool GroundFogSimulationPass::DeclareStep(RenderGraph::RGFrame& frame,
     std::memcpy(paramUpload.Ptr, &finalParams, sizeof(GroundFogSimParamsGPU));
 
     const uint32 forceCount = static_cast<uint32>(forces.size());
+    const RenderGraph::RGBuffer wdfCasRG = hasWdf ? wdfClipmap->CascadesBuf : RenderGraph::RGBuffer{};
+    const RenderGraph::RGBuffer wdfDfRG = hasWdf ? wdfClipmap->DistanceFieldBuf : RenderGraph::RGBuffer{};
 
     const RenderGraph::RGPass pass = frame.AddPass(
         "GroundFogSim",
         static_cast<int32_t>(PassPhase::kEarlySetup),
-        [this, prevGrid, nextGrid](RenderGraph::RGPassBuilder& builder)
+        [this, prevGrid, nextGrid, hasWdf, wdfCasRG, wdfDfRG](RenderGraph::RGPassBuilder& builder)
         {
             builder.UsePipeline(m_SimPipe);
             builder.Read(prevGrid, RenderGraph::RGBufferRead::Storage);
             builder.Write(nextGrid, RenderGraph::RGBufferWrite::Storage);
+            if (hasWdf)
+            {
+                builder.Read(wdfCasRG, RenderGraph::RGBufferRead::Storage);
+                builder.Read(wdfDfRG, RenderGraph::RGBufferRead::Storage);
+            }
         },
-        [this, prevGrid, nextGrid, forceUpload, paramUpload, forceCount, res](RenderGraph::RGContext& ctx)
+        [this, prevGrid, nextGrid, hasWdf, wdfCasRG, wdfDfRG, forceUpload, paramUpload, forceCount, res](RenderGraph::RGContext& ctx)
         {
             if (!ctx.Cmd)
                 return;
@@ -266,12 +290,19 @@ bool GroundFogSimulationPass::DeclareStep(RenderGraph::RGFrame& frame,
             if (!ds.IsValid())
                 return;
 
+            const BufferHandle casBuf = hasWdf ? ctx.GetBuffer(wdfCasRG) : forceUpload.Buffer;
+            const BufferHandle dfBuf = hasWdf ? ctx.GetBuffer(wdfDfRG) : forceUpload.Buffer;
+            const uint64 casOff = hasWdf ? 0u : forceUpload.Offset;
+            const uint64 dfOff = hasWdf ? 0u : forceUpload.Offset;
+            const uint64 fallbackBytes = std::max<uint64>(forceCount, 1u) * sizeof(GroundFogForceGPU);
+
             m_Device->UpdateStorageBufferBinding(ds, 0u, pBuf, 0u, 0u);
             m_Device->UpdateStorageBufferBinding(ds, 1u, nBuf, 0u, 0u);
-            m_Device->UpdateStorageBufferBinding(ds, 2u, forceUpload.Buffer, forceUpload.Offset,
-                                                 std::max<uint64>(forceCount, 1u) * sizeof(GroundFogForceGPU));
+            m_Device->UpdateStorageBufferBinding(ds, 2u, forceUpload.Buffer, forceUpload.Offset, fallbackBytes);
             m_Device->UpdateStorageBufferBinding(ds, 3u, paramUpload.Buffer, paramUpload.Offset,
                                                  sizeof(GroundFogSimParamsGPU));
+            m_Device->UpdateStorageBufferBinding(ds, 4u, casBuf, casOff, hasWdf ? 0u : fallbackBytes);
+            m_Device->UpdateStorageBufferBinding(ds, 5u, dfBuf, dfOff, hasWdf ? 0u : fallbackBytes);
 
             ctx.Cmd->SetPipeline(pipe);
             ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
@@ -498,7 +529,8 @@ bool GroundFogFeature::DeclareFrame(RenderGraph::RGFrame& frame,
                                     const uint32_t width,
                                     const uint32_t height,
                                     const float deltaTime,
-                                    RenderGraph::RGTexture* outFilteredFog)
+                                    RenderGraph::RGTexture* outFilteredFog,
+                                    const WdfViewClipmapRG* wdfClipmap)
 {
     const WorldEntry* entry = m_Worlds.Find(worldId);
     if (!entry || !entry->hasConfig || !depthTex.IsValid() || width == 0u || height == 0u)
@@ -545,7 +577,7 @@ bool GroundFogFeature::DeclareFrame(RenderGraph::RGFrame& frame,
                                                     cfg.restorationRate, 2.0f);
     simParams.scrollAndCounts = Mathematics::Vector4(win.scrollCells.x, win.scrollCells.y,
                                                      static_cast<float>(entry->forces.size()), cfg.maxSpeed);
-    simParams.extra = Mathematics::Vector4(cfg.maxHeight, 0.0f, 0.0f, 0.0f);
+    simParams.extra = Mathematics::Vector4(cfg.maxHeight, 0.0f, 0.0f, cfg.groundBaseY);
 
     GroundFogMarchParamsGPU marchParams{};
     marchParams.invViewProj = invViewProj;
@@ -575,7 +607,7 @@ bool GroundFogFeature::DeclareFrame(RenderGraph::RGFrame& frame,
         return false;
     frame.RequireTransferUsage(filteredFogRG, TextureUsage::TransferSrc);
 
-    if (!m_Pass.DeclareStep(frame, prevRG, nextRG, entry->forces, simParams) ||
+    if (!m_Pass.DeclareStep(frame, prevRG, nextRG, entry->forces, simParams, wdfClipmap) ||
         !m_Pass.DeclareMarch(frame, nextRG, depthTex, marchParams, width, height, rawFogRG) ||
         !m_Pass.DeclareFilter(frame, rawFogRG, depthTex, filterParams, width, height, filteredFogRG))
     {

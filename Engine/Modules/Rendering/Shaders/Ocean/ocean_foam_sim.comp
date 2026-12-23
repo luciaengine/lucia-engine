@@ -67,8 +67,8 @@ layout(std140, set = 0, binding = 0) uniform OceanFoamParams
 
     float uShorelineFadeRateScale; // shoreline foam decays at this fraction of uFadeRate
     uint  uPrewarm;                // 1 on startup / reset to seed equilibrium foam in one frame
-    float uShorelinePad1;
-    float uShorelinePad2;
+    float uWdfSeaLevelY;           // ocean sea-level Y for WDF shoreline distance queries
+    uint  uWdfPackedParams;        // bits 0..15 = resolution, 16..23 = cascadeCount (0 = disabled)
 
     // Embedded OceanCascadeLayoutGPU: per-LOD vec4 (xy=origin, z=texel, w=scale)
     // then a padded uint lane (LodCount + 3 pad). Cascade is the current write
@@ -100,6 +100,16 @@ layout(set = 0, binding = 5) uniform sampler2DArray uFlow;
 // Optional combined displacement cascade. Currently unavailable from the render
 // node until the combine path is world-stable.
 layout(set = 0, binding = 6) uniform sampler2DArray uOceanCombinedDisplacement;
+
+struct WdfCascade
+{
+    vec4 minAndVoxelSize;
+    vec4 centerAndExtent;
+};
+layout(set = 0, binding = 7, std430) readonly buffer WdfCascadesSSBO { WdfCascade cascades[]; } wdfCascades;
+layout(set = 0, binding = 8, std430) readonly buffer WorldDFBufferSSBO { float distances[]; } worldDF;
+
+#include "Includes/world_df_sample.glsl"
 
 // FFT cascade tileable patch size (mirror of ocean_common.glsl).
 const int GE_FOAM_FFT_CASCADES = 16;
@@ -302,6 +312,22 @@ void main()
         // small base keeps a gentle waterline rim even when the sea is glassy.
         float breakAmt = clamp(breakingEnergy, 0.0, 1.0);
         shoreDeposit += shore * (0.35 + 0.65 * breakAmt) * uDeltaTime;
+    }
+
+    uint wdfRes = uWdfPackedParams & 0xFFFFu;
+    uint wdfCascadeCount = (uWdfPackedParams >> 16u) & 0xFFu;
+    if (wdfCascadeCount > 0u && wdfRes > 0u)
+    {
+        float wdfDist = 16.0;
+        float wdfVoxel = 0.25;
+        vec3 samplePos = vec3(worldXZ.x + dCenter.x, uWdfSeaLevelY + dCenter.y, worldXZ.y + dCenter.z);
+        if (ge_SampleWorldDF(samplePos, wdfCascadeCount, wdfRes, 16.0, wdfDist, wdfVoxel) &&
+            wdfDist < uShorelineMaxDepth)
+        {
+            float wdfShore = smoothstep(uShorelineMaxDepth, 0.0, max(wdfDist, 0.0)) * uShorelineStrength;
+            float breakAmt = clamp(breakingEnergy, 0.0, 1.0);
+            shoreDeposit += wdfShore * (0.40 + 0.60 * breakAmt) * uDeltaTime;
+        }
     }
 
     float waveFoam = clamp(prev.r * decay + waveDeposit, 0.0, 4.0);

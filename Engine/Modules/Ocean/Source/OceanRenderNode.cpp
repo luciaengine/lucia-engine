@@ -11,6 +11,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Rendering/Core/Device.h"
@@ -1383,6 +1384,32 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                                   : RenderGraph::RGTexture{};
         const auto& plan = feature.GetFoamSim().PlanSubsteps(d.Frame, snapEye);
         const uint32 substepCount = static_cast<uint32>(plan.Steps.size());
+        Engine::Renderer::WdfViewClipmapRG foamWdf{};
+        if (auto* wdf = rs.GetFeature<Engine::Renderer::WorldDistanceFieldFeature>();
+            wdf && wdf->HasWorldData(d.View.worldId))
+        {
+            const float seaLevel = feature.GetParams().SeaLevel;
+            const Mathematics::Vector3 focus{snapEye.X, seaLevel, snapEye.Z};
+            foamWdf = wdf->EnsureViewClipmap(d.Frame, *device, d.View.worldId, static_cast<uint32>(d.View.id),
+                                             focus, 48.0f);
+        }
+        if (foamWdf.IsValid())
+            feature.GetFoamSim().SetWorldDistanceFieldParams(foamWdf.Resolution, foamWdf.CascadeCount,
+                                                             feature.GetParams().SeaLevel);
+        else
+            feature.GetFoamSim().SetWorldDistanceFieldParams(0u, 0u, 0.0f);
+        Rendering::RenderGraph::RGBuffer wdfDummyRG{};
+        if (!foamWdf.IsValid())
+        {
+            Rendering::BufferDesc dummyDesc{};
+            dummyDesc.size = 32u;
+            dummyDesc.usage = static_cast<uint32>(Rendering::BufferUsage::Storage | Rendering::BufferUsage::TransferDst);
+            dummyDesc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+            dummyDesc.debugName = "OceanFoam.WdfDummy";
+            wdfDummyRG = d.Frame.ImportPersistentBuffer("OceanFoam.WdfDummy", dummyDesc);
+        }
+        const Rendering::RenderGraph::RGBuffer foamCasRG = foamWdf.IsValid() ? foamWdf.CascadesBuf : wdfDummyRG;
+        const Rendering::RenderGraph::RGBuffer foamDfRG = foamWdf.IsValid() ? foamWdf.DistanceFieldBuf : wdfDummyRG;
         for (uint32 substep = 0u; substep < substepCount; ++substep)
         {
             const auto step = plan.Steps[substep];
@@ -1408,12 +1435,21 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                         p.Read(foamSeabedRG, RenderGraph::RGTextureRead::SampledCompute);
                     if (foamFlowRG.IsValid())
                         p.Read(foamFlowRG, RenderGraph::RGTextureRead::SampledCompute);
+                    if (foamCasRG.IsValid())
+                        p.Read(foamCasRG, RenderGraph::RGBufferRead::Storage);
+                    if (foamDfRG.IsValid() && foamDfRG.Id != foamCasRG.Id)
+                        p.Read(foamDfRG, RenderGraph::RGBufferRead::Storage);
                     p.Write(foamWriteRG, RenderGraph::RGTextureWrite::Storage);
                     p.Prepare([featurePtrFoam, prepared, ownerPlan = &plan, substep,
+                               wdfCas = foamCasRG, wdfDf = foamDfRG,
                                buffer = foamParams.Buffer, offset = foamParams.Offset](RenderGraph::RGPrepareContext& ctx)
                     {
+                        const Rendering::BufferHandle casBuf =
+                            wdfCas.IsValid() ? ctx.GetBuffer(wdfCas) : Rendering::BufferHandle{};
+                        const Rendering::BufferHandle dfBuf =
+                            wdfDf.IsValid() ? ctx.GetBuffer(wdfDf) : Rendering::BufferHandle{};
                         *prepared = featurePtrFoam->GetFoamSim().PrepareDispatch(
-                            ctx.GetDevice(), buffer, offset, *ownerPlan, substep);
+                            ctx.GetDevice(), buffer, offset, *ownerPlan, substep, casBuf, dfBuf);
                         return prepared->IsValid();
                     });
                 },

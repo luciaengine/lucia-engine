@@ -5,7 +5,9 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Mathematics/WorldPosition.h"
+#include "Ocean/OceanFoamSim.h"
 #include "Ocean/OceanFrameStamp.h"
 #include "Ocean/OceanShadowSim.h"
 #include "Ocean/OceanTypes.h"
@@ -17,10 +19,12 @@
 #include "TestCameraEye.h"
 #include "TestDeviceHelper.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <set>
+#include <thread>
 #include <vector>
 
 using namespace GameEngine;
@@ -657,5 +661,143 @@ TEST(OceanShadowSimTest, AReleasedViewFreesItsShadowHistory)
         device->WaitForIdle();
         rs.Shutdown();
     }
+    device->Shutdown();
+}
+
+TEST(OceanTemporalHistory, OceanFoamSimDepositsShorelineFoamFromWdfSphere)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    OceanFoamSim foam;
+    ASSERT_TRUE(foam.Initialize(device.get()));
+    foam.ConfigureCascades(device.get(), 32.0f, 32u);
+    device->RequestComputePipeline(foam.GetPipelineId());
+    for (int wait = 0; wait < 200 && !device->TryGetWarmComputePipeline(foam.GetPipelineId()).IsValid(); ++wait)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(device->TryGetWarmComputePipeline(foam.GetPipelineId()).IsValid());
+
+    // 1x1x1 zero FFT displacement array so only WDF shoreline foam can deposit.
+    TextureDesc dispDesc{};
+    dispDesc.width = 1u;
+    dispDesc.height = 1u;
+    dispDesc.depth = 1u;
+    dispDesc.mipLevels = 1u;
+    dispDesc.arrayLayers = 1u;
+    dispDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    dispDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    dispDesc.debugName = "TestFoamDispZero";
+    const TextureHandle dispTex = device->CreateTexture(dispDesc);
+    ASSERT_TRUE(dispTex.IsValid());
+    const SamplerHandle samp = device->CreateSampler(SamplerDesc::MaterialLinearClamp("TestFoamDispSamp"));
+    ASSERT_TRUE(samp.IsValid());
+
+    const uint64_t zeroPixel = 0u;
+    const BufferHandle stage = device->CreateUploadBuffer(sizeof(zeroPixel));
+    if (void* ptr = device->MapBuffer(stage))
+    {
+        std::memcpy(ptr, &zeroPixel, sizeof(zeroPixel));
+        device->UnmapBuffer(stage);
+    }
+    auto initCmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    initCmd->Begin();
+    initCmd->Barrier(ResourceBarrier::CreateTextureBarrier(dispTex, ResourceState::Undefined, ResourceState::CopyDest));
+    initCmd->CopyBufferToTextureSubresource(stage, dispTex, 0u, 0u, 1u, 1u, 0u, 8u, 1u, 0u, 0u, 0u, ResourceState::CopyDest);
+    initCmd->Barrier(ResourceBarrier::CreateTextureBarrier(dispTex, ResourceState::CopyDest, ResourceState::ShaderResource));
+    initCmd->End();
+    device->ExecuteCommandLists({initCmd.get()});
+    device->WaitForIdle();
+    device->DestroyBuffer(stage);
+
+    constexpr uint64_t kWorldId = 73u;
+    WorldDistanceFieldFeature wdf;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 24u;
+    cfg.cascadeCount = 1u;
+    cfg.baseVoxelSize = 0.5f;
+    cfg.maxDistance = 12.0f;
+    wdf.SetWorldPrimitives(kWorldId, {MakeWdfSphere({0.0f, 0.0f, 0.0f}, 2.0f)}, cfg);
+
+    foam.SetFrameInputs(dispTex, samp, 1u, 0.5f, 0.55f, 0.0f, 0.05f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    foam.SetShorelineInputs({}, {}, 3.0f, 4.0f, false); // seabed depth OFF -> only WDF can deposit
+    foam.SetWorldDistanceFieldParams(cfg.resolution, cfg.cascadeCount, 0.0f);
+    foam.InvalidateHistory();
+
+    FramePools pools(device.get());
+    RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0u);
+    const WdfViewClipmapRG clipmap = wdf.EnsureViewClipmap(frame, *device, kWorldId, 0u, {0.0f, 0.0f, 0.0f}, 16.0f);
+    ASSERT_TRUE(clipmap.IsValid());
+
+    const auto& plan = foam.PlanSubsteps(frame, 0.0f, 0.0f);
+    ASSERT_FALSE(plan.Steps.empty());
+    const auto step = plan.Steps[0];
+    const auto foamWrite = foam.ImportWriteRG(frame, step.WriteIndex);
+    const auto foamPrev = foam.ImportPrevRG(frame, step.WriteIndex);
+    const auto paramsUpload = frame.AllocUpload<OceanFoamParamsGPU>();
+    ASSERT_TRUE(paramsUpload.Valid());
+    foam.FillParams(*paramsUpload.Ptr, step, 0u);
+    auto* prepared = frame.AllocatePassData<OceanPreparedSimulationDispatch>();
+
+    frame.AddPass(
+        "TestOceanFoamWdf", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.UsePipeline(foam.GetPipelineId());
+            p.Read(foamPrev, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(clipmap.CascadesBuf, RenderGraph::RGBufferRead::Storage);
+            p.Read(clipmap.DistanceFieldBuf, RenderGraph::RGBufferRead::Storage);
+            p.Write(foamWrite, RenderGraph::RGTextureWrite::Storage);
+            p.Prepare([&](RenderGraph::RGPrepareContext& ctx)
+            {
+                *prepared = foam.PrepareDispatch(ctx.GetDevice(), paramsUpload.Buffer, paramsUpload.Offset,
+                                                 plan, 0u, ctx.GetBuffer(clipmap.CascadesBuf),
+                                                 ctx.GetBuffer(clipmap.DistanceFieldBuf));
+                return prepared->IsValid();
+            });
+        },
+        [&](RenderGraph::RGContext& ctx)
+        {
+            foam.RecordDispatch(ctx.Cmd, *prepared);
+        });
+    frame.MarkOutput(foamWrite, RenderGraph::RGImageLayout::ShaderReadOnly);
+    frame.Execute();
+    device->WaitForIdle();
+
+    const uint32 res = foam.GetResolution();
+    const size_t bytes = size_t(res) * res * 8u;
+    const BufferHandle rb = device->CreateReadbackBuffer(bytes);
+    auto readCmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    readCmd->Begin();
+    readCmd->Barrier(ResourceBarrier::CreateTextureBarrier(foam.GetFoamTexture(), ResourceState::ShaderResource,
+                                                           ResourceState::CopySource));
+    readCmd->CopyTextureToBuffer(foam.GetFoamTexture(), rb, res, res);
+    readCmd->Barrier(ResourceBarrier::CreateTextureBarrier(foam.GetFoamTexture(), ResourceState::CopySource,
+                                                           ResourceState::ShaderResource));
+    readCmd->End();
+    device->ExecuteCommandLists({readCmd.get()});
+    device->WaitForIdle();
+
+    float nearSphereG = 0.0f;
+    float farOpenG = 0.0f;
+    if (const auto* mapped = static_cast<const uint8_t*>(device->MapBuffer(rb)))
+    {
+        auto readG = [&](uint32 x, uint32 y) {
+            uint16_t h = 0u;
+            std::memcpy(&h, mapped + (size_t(y) * res + x) * 8u + 2u, 2u);
+            return HalfToFloat(h);
+        };
+        nearSphereG = readG(res / 2u, res / 2u);
+        farOpenG = readG(0u, 0u);
+        device->UnmapBuffer(rb);
+    }
+    EXPECT_GT(nearSphereG, 0.05f);
+    EXPECT_NEAR(farOpenG, 0.0f, 1e-3f);
+
+    device->DestroyBuffer(rb);
+    wdf.Shutdown();
+    device->DestroySampler(samp);
+    device->DestroyTexture(dispTex);
     device->Shutdown();
 }
