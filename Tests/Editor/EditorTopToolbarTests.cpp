@@ -195,6 +195,7 @@ TEST_F(EditorTopToolbarTest, AiAssistantSitsLeftAndSearchRightOfAiBoardByDefault
             {"Humanoid", "Humanoid", {}, {}, true, {}},
             {"PerformanceBudget", "Performance Budget", {}, "dock-performance-budget-icon", false, {}}};
     };
+    callbacks.onPanelMenuEntryClicked = [](const std::string&) {};
     toolbar.WireControls(root.get(), nullptr, callbacks);
     toolbar.SyncPanelButtons(root.get());
     toolbar.SyncPanelButtons(root.get());
