@@ -477,24 +477,40 @@
 .humanoid-subtab-grid {
     flex-direction: row;
     flex-wrap: wrap;
-    gap: 3px;
+    gap: 2px;
+    padding: 2px;
     margin-bottom: 4px;
+    border-radius: 5px;
+    background-color: var(--ui_color_segmented_plate);
 }
 .button.humanoid-subtab-btn {
-    width: 22%;
+    flex: 1 0 23%;
     min-width: 0;
-    height: 24px;
+    min-height: 22px;
+    height: 22px;
     font-size: 11px;
-    padding: 0 3px;
-    flex-grow: 1;
-    flex-shrink: 1;
+    padding: 0 4px;
+    gap: 4px;
     border-width: 0;
     border-color: transparent;
-    background-color: rgba(255, 255, 255, 0.05);
+    border-radius: 4px;
+    background-color: transparent;
+}
+.button.humanoid-subtab-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
 }
 .button.humanoid-subtab-btn.segmented-button-selected {
     background-color: var(--ui_color_accent_translucent);
     color: var(--ui_color_text_bright);
+}
+.button.humanoid-subtab-btn .humanoid-option-icon {
+    width: 12px;
+    height: 12px;
+    min-width: 12px;
+    min-height: 12px;
+}
+.button.humanoid-subtab-btn.segmented-button-selected .humanoid-option-icon {
+    background-image-tint: var(--ui_color_text_bright);
 }
 .humanoid-region-grid {
     flex-direction: row;
@@ -740,3 +756,11 @@
 .humanoid-icon-select { background-image: url("editor:Icons/arrowmouse.svg"); }
 .humanoid-icon-pull   { background-image: url("humanoid:Editor/Icons/hands.svg"); }
 .humanoid-icon-pin    { background-image: url("editor:Icons/pin.svg"); }
+.humanoid-icon-tab-shape      { background-image: url("humanoid:Editor/Icons/face.svg"); }
+.humanoid-icon-tab-precision  { background-image: url("editor:Icons/mixer.svg"); }
+.humanoid-icon-tab-transform  { background-image: url("editor:Icons/universal-transform.svg"); }
+.humanoid-icon-tab-sculpt     { background-image: url("editor:Icons/brush.svg"); }
+.humanoid-icon-tab-blend      { background-image: url("editor:Icons/color-filter.svg"); }
+.humanoid-icon-tab-features   { background-image: url("humanoid:Editor/Icons/eyes.svg"); }
+.humanoid-icon-tab-expression { background-image: url("humanoid:Editor/Icons/mouth.svg"); }
+.humanoid-icon-tab-measure    { background-image: url("editor:Icons/Ruler.svg"); }

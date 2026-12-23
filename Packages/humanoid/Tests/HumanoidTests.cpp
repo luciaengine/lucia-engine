@@ -14,6 +14,7 @@
 
 #include "Assets/ModelAsset.h"
 #include "Image/Encode.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <gtest/gtest.h>
@@ -3389,6 +3390,40 @@ TEST(Humanoid, GarmentCatalogPullPinTestsAndHeightRulerRender)
     EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Thigh", 4), 1.f);
     EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("R_Calf", 4), 1.f);
     EXPECT_FLOAT_EQ(CharacterPreview::JointGarmentMaskWeight("L_Thigh", 1), 0.f);
+}
+
+TEST(Humanoid, ParallelRenderMatchesSerialAndInteractiveResizeScalesPan)
+{
+    StarterSettings settings;
+    auto doc = MakeStarterRig(settings);
+    CharacterPreview serialPreview;
+    CharacterPreview parallelPreview;
+    ASSERT_TRUE(serialPreview.Load(doc));
+    ASSERT_TRUE(parallelPreview.Load(doc));
+    ASSERT_TRUE(serialPreview.Resize(320.f, 240.f));
+    ASSERT_TRUE(parallelPreview.Resize(320.f, 240.f));
+
+    const auto serialPixels = serialPreview.Render(doc, settings, "Body", nullptr, nullptr);
+    JobSystem::WorkStealingThreadPool pool(4);
+    const auto parallelPixels = parallelPreview.Render(doc, settings, "Body", nullptr, &pool);
+    EXPECT_EQ(serialPixels, parallelPixels);
+
+    // Interactive maxEdge caps resolution and keeps Pan scaled across settle.
+    ASSERT_TRUE(serialPreview.Resize(1600.f, 900.f, 480.f));
+    EXPECT_EQ(serialPreview.Width, 480);
+    EXPECT_EQ(serialPreview.Height, 270);
+    serialPreview.Pan = {20.f, -10.f};
+    ASSERT_TRUE(serialPreview.Resize(1600.f, 900.f, 1100.f));
+    EXPECT_EQ(serialPreview.Width, 1100);
+    EXPECT_EQ(serialPreview.Height, 619);
+    const float ratio = 619.f / 270.f;
+    EXPECT_NEAR(serialPreview.Pan.x, 20.f * ratio, 0.01f);
+    EXPECT_NEAR(serialPreview.Pan.y, -10.f * ratio, 0.01f);
+
+    // Default 2-arg Resize keeps exact resolution up to 1600px.
+    ASSERT_TRUE(serialPreview.Resize(1099.f, 652.f));
+    EXPECT_EQ(serialPreview.Width, 1099);
+    EXPECT_EQ(serialPreview.Height, 652);
 }
 
 }

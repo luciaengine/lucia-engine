@@ -145,6 +145,7 @@ void HumanoidPanel::Control(UIElement& fields, const std::string& name, float cu
             m_History.Preview([&] { change(value); });
         }
         m_Dirty = true;
+        m_InteractiveGrace = 0.16f;
     };
     auto commit = [this, apply](float value) {
         apply(value);
@@ -1592,7 +1593,7 @@ void HumanoidPanel::EnsureShippedFaceThumbnails()
             m_View.Zoom = 1.f;
             m_View.Pan = {};
             m_View.Frame = "Face";
-            pixels = m_View.Render(m_Document, m_Settings, "Face");
+            pixels = m_View.Render(m_Document, m_Settings, "Face", nullptr, EngineCore::GetInstance().FindJobSystem());
         }
         else
         {
@@ -1659,12 +1660,16 @@ void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
     });
 
     // 2x4 subtab grid matching upstream Face workflow
-    constexpr const char* kFaceTabs[] = {
+    static constexpr const char* kFaceTabs[] = {
         "Shape", "Precision", "Transform", "Sculpt", "Blend", "Features", "Expression", "Measure"};
+    static constexpr const char* kFaceTabIcons[] = {
+        "humanoid-icon-tab-shape", "humanoid-icon-tab-precision", "humanoid-icon-tab-transform",
+        "humanoid-icon-tab-sculpt", "humanoid-icon-tab-blend", "humanoid-icon-tab-features",
+        "humanoid-icon-tab-expression", "humanoid-icon-tab-measure"};
     auto& grid = ToolRow(fields, "humanoid-subtab-grid");
     for (int i = 0; i < 8; ++i)
     {
-        auto* btn = ToolButton(grid, "segmented-button humanoid-subtab-btn", kFaceTabs[i], [this, i] {
+        auto* btn = ToolIconButton(grid, "segmented-button", kFaceTabIcons[i], kFaceTabs[i], [this, i] {
             m_FaceTab = i;
             if (i == 5 && m_FaceFeatureTab == 0 && m_Starter)
                 m_View.Frame = "Mouth";
@@ -1672,7 +1677,9 @@ void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
                 m_View.Frame = "Face";
             Refresh();
         });
+        btn->AddClass("humanoid-subtab-btn");
         btn->SetId("HFaceTab_" + std::string(kFaceTabs[i]));
+        btn->SetTooltip(kFaceTabs[i]);
         if (m_FaceTab == i)
             btn->AddClass("segmented-button-selected");
     }
@@ -5093,6 +5100,7 @@ void HumanoidPanel::BindTools()
             return;
         syncNavToView(nav);
         m_Dirty = true;
+        m_InteractiveGrace = 0.16f;
         UpdateButtons();
         e.Stop();
     });
@@ -5102,6 +5110,7 @@ void HumanoidPanel::BindTools()
         if (auto* ui = image->GetOwnerManager())
             ui->FocusElement(image);
         m_Start = m_Last = point(e);
+        m_LastWindow = {e.WindowX, e.WindowY};
         const bool alt = (e.Mods & Input::kModAlt) != 0;
         const bool primary = Input::IsPrimaryShortcutModifier(e.Mods);
         m_CameraGesture.BeginPress(e.Button, Mathematics::Vector2(e.WindowX, e.WindowY), alt, primary, false,
@@ -5221,6 +5230,9 @@ void HumanoidPanel::BindTools()
     });
     image->RegisterEventHandler(kEventMouseMove, [this, point, syncNavToView, viewToNav](UIEvent& e) {
         const glm::vec2 p = point(e);
+        const glm::vec2 winPos(e.WindowX, e.WindowY);
+        const glm::vec2 winDelta = winPos - m_LastWindow;
+        m_LastWindow = winPos;
         if (!m_Dragging && m_EyeMode == 2)
         {
             m_View.Gaze = glm::clamp(2.f * p / glm::vec2(m_View.Width, m_View.Height) - 1.f, -1.f, 1.f);
@@ -5318,14 +5330,14 @@ void HumanoidPanel::BindTools()
         else if (m_CameraGesture.Dollying)
         {
             auto nav = viewToNav();
-            Navigation::ApplyDollyDelta(nav, p.x - m_Last.x);
+            Navigation::ApplyDollyDelta(nav, winDelta.x);
             syncNavToView(nav);
             UpdateButtons();
         }
         else
         {
             auto nav = viewToNav();
-            Navigation::ApplyOrbitDelta(nav, p - m_Last, m_NavSettings);
+            Navigation::ApplyOrbitDelta(nav, winDelta, m_NavSettings);
             syncNavToView(nav);
         }
         m_Last = p;
@@ -5366,6 +5378,11 @@ void HumanoidPanel::BindTools()
             }
             m_History.Commit();
         }
+        if (m_Dragging)
+        {
+            m_InteractiveGrace = 0.12f;
+            m_Dirty = true;
+        }
         m_Hit.reset();
         m_Dragging = false;
     };
@@ -5402,8 +5419,28 @@ void HumanoidPanel::UpdateSceneTools(float delta)
     auto* services = EngineCore::GetInstance().GetRenderServices();
     if (!image || !services)
         return;
-    if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight()))
+    const bool simulate = m_View.Face && m_View.Hair && m_View.Scalp.Simulate;
+    const bool interactive = m_Dragging || m_CameraGesture.IsLooking() || m_Play || m_Turn || simulate ||
+                             m_EyeMode == 1 || m_Flow || m_InteractiveGrace > 0.f;
+    m_InteractiveGrace = std::max(0.f, m_InteractiveGrace - std::min(delta, 0.1f));
+    if (m_WasInteractive && !interactive)
         m_Dirty = true;
+    m_WasInteractive = interactive;
+    const float prevW = float(m_View.Width);
+    const float prevH = float(m_View.Height);
+    const float targetMaxEdge = interactive ? 480.f : 1100.f;
+    if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight(), targetMaxEdge))
+    {
+        if (prevW > 0.f && prevH > 0.f)
+        {
+            const glm::vec2 scaleRatio(float(m_View.Width) / prevW, float(m_View.Height) / prevH);
+            m_Start *= scaleRatio;
+            m_Last *= scaleRatio;
+            if (m_JointDrag)
+                m_JointDrag->Center *= scaleRatio;
+        }
+        m_Dirty = true;
+    }
     if (m_CameraGesture.IsLooking())
     {
         if (auto* input = EngineCore::GetInstance().GetInputSystem())
@@ -5436,11 +5473,10 @@ void HumanoidPanel::UpdateSceneTools(float delta)
             }
         }
     }
-    const bool simulate = m_View.Face && m_View.Hair && m_View.Scalp.Simulate;
     if (m_Play || m_Turn || simulate || m_EyeMode == 1 || m_Flow)
     {
         m_Elapsed += delta;
-        if (m_Elapsed >= 1.f / 24)
+        if (m_Elapsed >= 1.f / 60)
         {
             if (m_Play && m_Player)
             {
@@ -5476,7 +5512,7 @@ void HumanoidPanel::UpdateSceneTools(float delta)
         UpdateButtons();
         Status("This clip could not drive the loaded face.");
     }
-    const auto& pixels = m_View.Render(m_Document, m_Settings, m_Page);
+    const auto& pixels = m_View.Render(m_Document, m_Settings, m_Page, nullptr, EngineCore::GetInstance().FindJobSystem());
     if (auto* nails = FindById<Label>("NailContacts"_sid).Get())
         nails->SetText(std::to_string(m_View.NailContacts));
     if (auto* stats = FindById<Label>("FabricStats"_sid).Get())

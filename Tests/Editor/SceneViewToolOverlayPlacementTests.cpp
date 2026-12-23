@@ -523,3 +523,67 @@ TEST(SceneViewToolOverlayPlacementTests, HumanoidInspectorScrollsAndCentersActio
     const float buttonCenterX = buttonRaw->GetLayoutX() + buttonRaw->GetLayoutWidth() * 0.5f;
     EXPECT_NEAR(buttonCenterX, rowCenterX, kPositionTolerancePx);
 }
+
+TEST(SceneViewToolOverlayPlacementTests, HumanoidFaceSubtabsAreCompactTwoByFourWithIcons)
+{
+    const std::string humanoidIconsCss =
+        (std::filesystem::path(GE_EDITOR_SOURCE_DIR).parent_path().parent_path() /
+         "Packages/humanoid/Assets/Editor/UI/HumanoidIcons.css")
+            .string();
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ViewportW = 400;
+    fixture.ViewportH = 240;
+    fixture.ExtraSheets = {GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/Button.css", humanoidIconsCss};
+
+    auto grid = std::make_unique<UIElement>();
+    grid->AddClass("humanoid-subtab-grid");
+    grid->Style().Set(Style::Width, StyleLength::Px(400.0f));
+
+    static constexpr const char* kTabs[] = {
+        "Shape", "Precision", "Transform", "Sculpt", "Blend", "Features", "Expression", "Measure"};
+    static constexpr const char* kIcons[] = {
+        "humanoid-icon-tab-shape", "humanoid-icon-tab-precision", "humanoid-icon-tab-transform",
+        "humanoid-icon-tab-sculpt", "humanoid-icon-tab-blend", "humanoid-icon-tab-features",
+        "humanoid-icon-tab-expression", "humanoid-icon-tab-measure"};
+
+    std::vector<GameEngine::Button*> buttons;
+    std::vector<UIElement*> icons;
+    for (int i = 0; i < 8; ++i)
+    {
+        auto btn = std::make_unique<GameEngine::Button>();
+        btn->AddClass("segmented-button");
+        btn->AddClass("humanoid-subtab-btn");
+        btn->AddClass("humanoid-option-with-icon");
+        if (i == 0)
+            btn->AddClass("segmented-button-selected");
+        auto icon = std::make_unique<UIElement>();
+        icon->AddClass("humanoid-option-icon");
+        icon->AddClass(kIcons[i]);
+        icons.push_back(icon.get());
+        btn->InsertChild(0, std::move(icon));
+        btn->SetText(kTabs[i]);
+        buttons.push_back(btn.get());
+        grid->AddChild(std::move(btn));
+    }
+
+    if (!fixture.Build(std::move(grid)))
+    {
+        if (fixture.Diagnostic == kNoDevice)
+            GTEST_SKIP() << kNoDevice;
+        FAIL() << fixture.Diagnostic;
+    }
+    for (int i = 0; i < kSettleFrames; ++i)
+        fixture.Ui->Update(kFrameSeconds, /*interactive=*/true);
+
+    const float row0Y = buttons[0]->GetLayoutY();
+    const float row1Y = buttons[4]->GetLayoutY();
+    EXPECT_GT(row1Y, row0Y);
+    for (int i = 0; i < 8; ++i)
+    {
+        EXPECT_NEAR(buttons[i]->GetLayoutHeight(), 22.0f, 1.0f);
+        EXPECT_NEAR(buttons[i]->GetLayoutY(), i < 4 ? row0Y : row1Y, kPositionTolerancePx);
+        EXPECT_NEAR(icons[i]->GetLayoutWidth(), 12.0f, 0.5f);
+        EXPECT_NEAR(icons[i]->GetLayoutHeight(), 12.0f, 0.5f);
+    }
+}
