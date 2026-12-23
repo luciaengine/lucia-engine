@@ -5,6 +5,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
@@ -40,11 +41,15 @@ bool NextGenDebugOverlayNode::Initialize(std::string nodeId, std::string nodeJso
 void NextGenDebugOverlayNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
 {
     IDevice* device = ahead.Services.GetDevice();
-    if (!device || ahead.View.worldPaused || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u ||
-        Passes::GetNextGenDebugView() == Passes::NextGenDebugView::Off)
-    {
+    if (!device || ahead.View.worldPaused || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
         return;
+    if (auto* wdf = ahead.Services.GetFeature<WorldDistanceFieldFeature>();
+        wdf && wdf->GetDebugMode() != WdfDebugMode::Off && wdf->HasWorldData(ahead.View.worldId))
+    {
+        wdf->RequestPipelines(*device);
     }
+    if (Passes::GetNextGenDebugView() == Passes::NextGenDebugView::Off)
+        return;
     ahead.Services.EnsureFeature<NextGenDebugOverlayFeature>().RequestPipelinesAhead(*device);
 }
 
@@ -54,8 +59,32 @@ void NextGenDebugOverlayNode::DeclareForView(ViewDeclare& d)
     if (!sceneColor.IsValid())
         return;
 
-    const Passes::NextGenDebugView mode = Passes::GetNextGenDebugView();
     IDevice* device = d.Services.GetDevice();
+    if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
+        device && wdf && wdf->GetDebugMode() != WdfDebugMode::Off && wdf->HasWorldData(d.View.worldId) &&
+        d.RenderWidth > 0u && d.RenderHeight > 0u)
+    {
+        RenderGraph::RGTexture depth = d.ResolveTexture(Names::View::DepthResolved);
+        if (!depth.IsValid())
+            depth = d.ViewDepthResolved;
+        const RenderGraph::RGTexture gtao = d.ResolveTexture(Names::View::GTAO);
+        if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId); cam && depth.IsValid())
+        {
+            const RenderGraph::RGTexture explicitOut =
+                (m_OutputKey != m_InputKey) ? d.ResolveTexture(m_OutputKey) : RenderGraph::RGTexture{};
+            const Mathematics::Vector3 focus{cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z};
+            const RenderGraph::RGTexture out = wdf->DeclareDebugOverlay(
+                d.Frame, *device, d.View.worldId, static_cast<uint32_t>(d.View.id), focus,
+                Mathematics::Inverse(cam->viewProj), sceneColor, depth, gtao, d.RenderWidth, d.RenderHeight,
+                explicitOut);
+            if (out.IsValid() && d.IsPreExposed(sceneColor))
+                d.MarkPreExposed(out);
+            d.PublishTexture(m_OutputKey, out.IsValid() ? out : sceneColor);
+            return;
+        }
+    }
+
+    const Passes::NextGenDebugView mode = Passes::GetNextGenDebugView();
     if (mode == Passes::NextGenDebugView::Off || !device || d.RenderWidth == 0u || d.RenderHeight == 0u)
     {
         d.PublishTexture(m_OutputKey, sceneColor);

@@ -1,0 +1,98 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room World Distance Field (WDF) viewport debug visualization overlay.
+// Modes:
+//   1 = DistanceContours (zero-crossing magenta, interior red, 0.5m iso-contour bands blended over scene)
+//   2 = DfaoVisibility   (grayscale sky visibility from View.GTAO.a)
+//   3 = BentNormals      (world-space bent normals from View.GTAO.rgb * 0.5 + 0.5)
+//   4 = LocalShadowMask  (4-slot local-light WDF shadow visibility RGB)
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct WdfCascade {
+    vec4 minAndVoxelSize;
+    vec4 centerAndExtent;
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer WdfCascadesSSBO {
+    WdfCascade cascades[];
+} wdfCascades;
+
+layout(set = 0, binding = 1, std430) restrict readonly buffer WorldDFBufferSSBO {
+    float distances[];
+} worldDF;
+
+layout(set = 0, binding = 2) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 3) uniform sampler2D uDepth;
+layout(set = 0, binding = 4) uniform sampler2D uGtao;
+layout(set = 0, binding = 5) uniform sampler2D uLocalShadow;
+
+layout(set = 0, binding = 6, std430) restrict readonly buffer WdfDebugParamsSSBO {
+    mat4 invViewProj;
+    vec4 params; // x = resolution, y = cascadeCount, z = sdfMaxDist, w = debugMode
+} dbgParams;
+
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D uOutColor;
+
+#include "Includes/world_df_sample.glsl"
+
+vec3 reconstructWorldPos(vec2 uv, float reverseZDepth) {
+    vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, reverseZDepth, 1.0);
+    vec4 wp = dbgParams.invViewProj * clip;
+    return wp.xyz / wp.w;
+}
+
+void main() {
+    ivec2 size = imageSize(uOutColor);
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= size.x || px.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(size);
+    vec4 scene = textureLod(uSceneColor, uv, 0.0);
+    uint mode = uint(round(dbgParams.params.w));
+
+    if (mode == 1u) {
+        float depth = textureLod(uDepth, uv, 0.0).r;
+        if (depth <= 1e-6) {
+            imageStore(uOutColor, px, scene);
+            return;
+        }
+        vec3 worldPos = reconstructWorldPos(uv, depth);
+        float d = dbgParams.params.z;
+        float voxel = 0.25;
+        uint res = uint(dbgParams.params.x);
+        uint cascadeCount = uint(dbgParams.params.y);
+        if (!ge_SampleWorldDF(worldPos, cascadeCount, res, dbgParams.params.z, d, voxel)) {
+            imageStore(uOutColor, px, scene);
+            return;
+        }
+        vec3 dbg;
+        if (abs(d) < 0.08) {
+            dbg = vec3(1.0, 0.15, 0.85);
+        } else if (d < 0.0) {
+            dbg = vec3(1.0, 0.20, 0.15);
+        } else {
+            float ring = abs(fract(d * 2.0) - 0.5) * 2.0; // 0.5m iso-contour bands
+            float line = 1.0 - smoothstep(0.0, 0.16, 1.0 - ring);
+            float distFade = clamp(d / max(dbgParams.params.z * 0.5, 1.0), 0.0, 1.0);
+            vec3 baseGrad = mix(vec3(0.05, 0.90, 0.82), vec3(0.06, 0.22, 0.38), distFade);
+            dbg = mix(baseGrad, vec3(0.95, 1.0, 1.0), line * 0.85);
+        }
+        imageStore(uOutColor, px, vec4(mix(scene.rgb, dbg, 0.70), scene.a));
+    } else if (mode == 2u) {
+        float vis = clamp(textureLod(uGtao, uv, 0.0).a, 0.0, 1.0);
+        imageStore(uOutColor, px, vec4(vec3(vis), scene.a));
+    } else if (mode == 3u) {
+        vec3 bn = textureLod(uGtao, uv, 0.0).rgb;
+        vec3 col = dot(bn, bn) > 1e-4 ? (normalize(bn) * 0.5 + 0.5) : vec3(0.5);
+        imageStore(uOutColor, px, vec4(col, scene.a));
+    } else if (mode == 4u) {
+        vec3 ls = clamp(textureLod(uLocalShadow, uv, 0.0).rgb, 0.0, 1.0);
+        imageStore(uOutColor, px, vec4(ls, scene.a));
+    } else {
+        imageStore(uOutColor, px, scene);
+    }
+}

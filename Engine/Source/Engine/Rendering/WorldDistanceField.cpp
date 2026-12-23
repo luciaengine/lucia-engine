@@ -483,10 +483,12 @@ void WorldDistanceFieldPass::Shutdown()
     m_CombinePipe = {};
     m_DfaoCompositePipe = {};
     m_LocalShadowPipe = {};
+    m_DebugPipe = {};
     m_UpdateLayout = {};
     m_TraceLayout = {};
     m_CombineLayout = {};
     m_DfaoCompositeLayout = {};
+    m_DebugLayout = {};
     m_CombineMeta.reset();
     m_DfaoCompositeMeta.reset();
     m_Device = nullptr;
@@ -562,6 +564,37 @@ bool WorldDistanceFieldPass::Initialize(IDevice& device)
         localDesc.descriptorSetLayouts.push_back(m_TraceLayout);
         localDesc.debugName = "WorldDFLocalShadow";
         m_LocalShadowPipe = PipelineDescTranslator::InternCompute(device, localDesc);
+    }
+
+    m_DebugLayout = {};
+    m_DebugLayout.bindings = {
+        {0u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        {1u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {6u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        {7u, DescriptorType::StorageImage, 1u, kShaderStageCompute},
+    };
+    m_DebugLayout.bindings[0].storageReadOnly = true;
+    m_DebugLayout.bindings[1].storageReadOnly = true;
+    m_DebugLayout.bindings[2].imageDim = 2u;
+    m_DebugLayout.bindings[3].imageDim = 2u;
+    m_DebugLayout.bindings[4].imageDim = 2u;
+    m_DebugLayout.bindings[5].imageDim = 2u;
+    m_DebugLayout.bindings[6].storageReadOnly = true;
+    m_DebugLayout.bindings[7].storageTexelFormat = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    m_DebugLayout.debugName = "WorldDFDebug.Set0";
+    std::vector<uint8_t> debugCs;
+    if (LoadComputeShader(device, "Shaders/world_df_debug.shaderpkg", debugCs))
+    {
+        PipelineDesc dbgDesc{};
+        dbgDesc.type = PipelineType::Compute;
+        dbgDesc.computeShader = std::move(debugCs);
+        dbgDesc.descriptorSetLayouts.push_back(m_DebugLayout);
+        dbgDesc.debugName = "WorldDFDebug";
+        m_DebugPipe = PipelineDescTranslator::InternCompute(device, dbgDesc);
     }
 
     PipelineDesc upDesc{};
@@ -656,6 +689,8 @@ void WorldDistanceFieldPass::RequestPipelines(IDevice& device)
         device.RequestComputePipeline(m_DfaoCompositePipe);
     if (m_LocalShadowPipe.IsValid())
         device.RequestComputePipeline(m_LocalShadowPipe);
+    if (m_DebugPipe.IsValid())
+        device.RequestComputePipeline(m_DebugPipe);
 }
 
 bool WorldDistanceFieldPass::DeclareUpdate(RenderGraph::RGFrame& frame,
@@ -1150,6 +1185,7 @@ void WorldDistanceFieldFeature::Shutdown()
 {
     m_ViewClipmaps.Clear();
     m_PersistentClipmaps.Clear();
+    m_LastLocalShadows.Clear();
     m_Pass.Shutdown();
     m_Device = nullptr;
 }
@@ -1158,6 +1194,7 @@ void WorldDistanceFieldFeature::OnDeviceRebuilt(IDevice* device)
 {
     m_ViewClipmaps.Clear();
     m_PersistentClipmaps.Clear();
+    m_LastLocalShadows.Clear();
     m_Pass.Shutdown();
     m_Device = device;
 }
@@ -1757,7 +1794,149 @@ RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareLocalLightShadows(
                                          traceW, traceH, outRG))
         return {};
 
+    m_LastLocalShadows.InsertOrAssign(MakeViewClipmapKey(worldId, viewId),
+                                      ViewLocalShadowRG{&frame, frame.FrameIndex(), outRG});
     ++m_DispatchedFrameCount;
+    return outRG;
+}
+
+bool WorldDistanceFieldPass::DeclareDebugOverlay(RenderGraph::RGFrame& frame,
+                                                 const RenderGraph::RGBuffer cascadesBuf,
+                                                 const RenderGraph::RGBuffer distanceFieldBuf,
+                                                 const RenderGraph::RGTexture sceneColor,
+                                                 const RenderGraph::RGTexture depthTex,
+                                                 const RenderGraph::RGTexture gtaoTex,
+                                                 const RenderGraph::RGTexture localShadowTex,
+                                                 const WdfDebugParamsGPU& debugParams,
+                                                 const uint32 outWidth,
+                                                 const uint32 outHeight,
+                                                 const RenderGraph::RGTexture outColor)
+{
+    if (!m_Initialized || !m_Device || !m_DebugPipe.IsValid() || !cascadesBuf.IsValid() ||
+        !distanceFieldBuf.IsValid() || !sceneColor.IsValid() || !depthTex.IsValid() ||
+        !outColor.IsValid() || outWidth == 0u || outHeight == 0u)
+        return false;
+
+    const RenderGraph::RGTexture boundGtao = gtaoTex.IsValid() ? gtaoTex : sceneColor;
+    const RenderGraph::RGTexture boundLocal = localShadowTex.IsValid() ? localShadowTex : sceneColor;
+    const RenderGraph::RGUploadRing::Alloc paramsUpload = frame.AllocUpload(sizeof(WdfDebugParamsGPU));
+    if (!paramsUpload.Valid())
+        return false;
+    std::memcpy(paramsUpload.Ptr, &debugParams, sizeof(WdfDebugParamsGPU));
+
+    const RenderGraph::RGPass pass = frame.AddComputePass(
+        "WorldDFDebugOverlay",
+        PassPhase::kDefault,
+        [this, cascadesBuf, distanceFieldBuf, sceneColor, depthTex, boundGtao, boundLocal, outColor](
+            RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_DebugPipe);
+            builder.Read(cascadesBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(distanceFieldBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(sceneColor, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Read(depthTex, RenderGraph::RGTextureRead::SampledCompute);
+            if (boundGtao.Id != sceneColor.Id)
+                builder.Read(boundGtao, RenderGraph::RGTextureRead::SampledCompute);
+            if (boundLocal.Id != sceneColor.Id && boundLocal.Id != boundGtao.Id)
+                builder.Read(boundLocal, RenderGraph::RGTextureRead::SampledCompute);
+            builder.Write(outColor, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, cascadesBuf, distanceFieldBuf, sceneColor, depthTex, boundGtao, boundLocal, outColor,
+         paramsUpload, outWidth, outHeight](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_DebugPipe);
+            const BufferHandle casBuf = ctx.GetBuffer(cascadesBuf);
+            const BufferHandle dfBuf = ctx.GetBuffer(distanceFieldBuf);
+            const TextureHandle scTex = ctx.GetTexture(sceneColor);
+            const TextureHandle dTex = ctx.GetTexture(depthTex);
+            const TextureHandle gTex = ctx.GetTexture(boundGtao);
+            const TextureHandle lTex = ctx.GetTexture(boundLocal);
+            const TextureHandle oTex = ctx.GetTexture(outColor);
+            if (!pipe.IsValid() || !casBuf.IsValid() || !dfBuf.IsValid() || !scTex.IsValid() ||
+                !dTex.IsValid() || !gTex.IsValid() || !lTex.IsValid() || !oTex.IsValid())
+                return;
+
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = m_DebugLayout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "WorldDFDebug.DS0";
+            const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            m_Device->UpdateStorageBufferBinding(ds, 0u, casBuf, 0u, 0u);
+            m_Device->UpdateStorageBufferBinding(ds, 1u, dfBuf, 0u, 0u);
+            m_Device->UpdateCombinedImageSamplerBinding(ds, 2u, scTex, m_LinearSampler);
+            m_Device->UpdateCombinedImageSamplerBinding(ds, 3u, dTex, m_PointSampler);
+            m_Device->UpdateCombinedImageSamplerBinding(ds, 4u, gTex, m_LinearSampler);
+            m_Device->UpdateCombinedImageSamplerBinding(ds, 5u, lTex, m_LinearSampler);
+            m_Device->UpdateStorageBufferBinding(ds, 6u, paramsUpload.Buffer, paramsUpload.Offset,
+                                                 sizeof(WdfDebugParamsGPU));
+            m_Device->UpdateStorageImageBinding(ds, 7u, oTex);
+
+            ctx.Cmd->SetPipeline(pipe);
+            ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+            ctx.Cmd->Dispatch((outWidth + 7u) / 8u, (outHeight + 7u) / 8u, 1u);
+        });
+    return pass.IsValid();
+}
+
+RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareDebugOverlay(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    const uint64_t worldId,
+    const uint32_t viewId,
+    const Mathematics::Vector3& focusPos,
+    const Mathematics::Matrix4x4& invViewProj,
+    const RenderGraph::RGTexture sceneColor,
+    const RenderGraph::RGTexture depthTex,
+    const RenderGraph::RGTexture gtaoTex,
+    const uint32_t width,
+    const uint32_t height,
+    const RenderGraph::RGTexture explicitOut)
+{
+    if (m_DebugMode == WdfDebugMode::Off || !sceneColor.IsValid() || !depthTex.IsValid() ||
+        width == 0u || height == 0u)
+        return sceneColor;
+
+    const WdfViewClipmapRG clipmap = EnsureViewClipmap(frame, device, worldId, viewId, focusPos, 48.0f);
+    if (!clipmap.IsValid())
+        return sceneColor;
+
+    RenderGraph::RGTexture localMask{};
+    if (const auto* cached = m_LastLocalShadows.Find(MakeViewClipmapKey(worldId, viewId));
+        cached && cached->Frame == &frame && cached->FrameIndex == frame.FrameIndex())
+    {
+        localMask = cached->Mask;
+    }
+
+    RenderGraph::RGTexture outRG = explicitOut;
+    if (!outRG.IsValid())
+    {
+        TextureDesc od{};
+        od.width = width;
+        od.height = height;
+        od.depth = od.mipLevels = od.arrayLayers = od.sampleCount = 1u;
+        od.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        od.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+        const std::string outName = "WorldDF.DebugOverlay." + std::to_string(viewId);
+        outRG = frame.CreateTexture(outName.c_str(), od);
+    }
+    if (!outRG.IsValid())
+        return sceneColor;
+
+    WdfDebugParamsGPU params{};
+    params.invViewProj = invViewProj;
+    params.params = Mathematics::Vector4(static_cast<float>(clipmap.Resolution),
+                                         static_cast<float>(clipmap.CascadeCount),
+                                         clipmap.MaxDistance,
+                                         static_cast<float>(static_cast<uint8_t>(m_DebugMode)));
+    if (!m_Pass.DeclareDebugOverlay(frame, clipmap.CascadesBuf, clipmap.DistanceFieldBuf,
+                                    sceneColor, depthTex, gtaoTex, localMask, params, width, height, outRG))
+        return sceneColor;
+
     return outRG;
 }
 

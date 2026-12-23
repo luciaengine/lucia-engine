@@ -1,10 +1,13 @@
 #include "DebugServer/SplatDemo/SplatDemoHandlers.h"
 
+#include "Assets/AssetManager.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/GaussianSplatRenderer.h"
+#include "Components/Rendering/Light.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Particles.h"
 #include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
@@ -16,6 +19,7 @@
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "GaussianSplatting/SplatCloud.h"
 #include "GaussianSplatting/SplatRegionEditor.h"
 #include "Mathematics/Angle.h"
@@ -23,6 +27,7 @@
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Ray.h"
 #include "Mathematics/Vector3.h"
+#include "Particles/Assets/ParticleStackAsset.h"
 #include "PlayMode/PlayModeManager.h"
 #include "Scene/SceneEditorController.h"
 
@@ -432,14 +437,163 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                         }
                     }
 
+                    if (ctx.params.contains("debug_mode") && ctx.params["debug_mode"].is_string())
+                    {
+                        const std::string modeStr = ctx.params["debug_mode"].get<std::string>();
+                        using WdfDbg = Engine::Renderer::WdfDebugMode;
+                        WdfDbg dbgMode = WdfDbg::Off;
+                        if (modeStr == "distance")
+                            dbgMode = WdfDbg::DistanceContours;
+                        else if (modeStr == "dfao")
+                            dbgMode = WdfDbg::DfaoVisibility;
+                        else if (modeStr == "bent_normals")
+                            dbgMode = WdfDbg::BentNormals;
+                        else if (modeStr == "local_shadows")
+                            dbgMode = WdfDbg::LocalShadowMask;
+                        if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+                        {
+                            if (auto* wdf = rs->GetFeature<Engine::Renderer::WorldDistanceFieldFeature>())
+                                wdf->SetDebugMode(dbgMode);
+                        }
+                    }
+
+                    std::string activeDebugMode = "off";
+                    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+                    {
+                        if (auto* wdf = rs->GetFeature<Engine::Renderer::WorldDistanceFieldFeature>())
+                        {
+                            using WdfDbg = Engine::Renderer::WdfDebugMode;
+                            switch (wdf->GetDebugMode())
+                            {
+                            case WdfDbg::DistanceContours: activeDebugMode = "distance"; break;
+                            case WdfDbg::DfaoVisibility: activeDebugMode = "dfao"; break;
+                            case WdfDbg::BentNormals: activeDebugMode = "bent_normals"; break;
+                            case WdfDbg::LocalShadowMask: activeDebugMode = "local_shadows"; break;
+                            default: break;
+                            }
+                        }
+                    }
+
                     return {{"enabled", enabled},
                             {"softness", softness},
                             {"maxDistance", maxDistance},
                             {"dfao", dfao},
                             {"dfaoIntensity", dfaoIntensity},
                             {"localShadows", localShadows},
+                            {"debugMode", activeDebugMode},
                             {"maxShadowDistance", shadow.MaxShadowDistance},
                             {"removedProxies", removedProxies}};
+                }
+
+                if (op == "setup_full_wdf_showcase")
+                {
+                    auto findByName = [&](std::string_view target) -> ECS::EntityHandle
+                    {
+                        ECS::EntityHandle found{};
+                        world->Query<ECS::Read<Components::Name>>()
+                            .Each([&](ECS::EntityHandle e, const Components::Name& name)
+                            {
+                                if (!found.IsValid() && name.View() == target)
+                                    found = e;
+                            });
+                        return found;
+                    };
+
+                    // 1. Warm amber point-light lantern between the two watchtowers.
+                    constexpr std::string_view kLanternName = "SplatDemo_LanternLight";
+                    ECS::EntityHandle lantern = findByName(kLanternName);
+                    if (!lantern.IsValid())
+                    {
+                        lantern = world->CreateEntity();
+                        world->AddComponentImmediate(lantern, Components::MakeName(std::string(kLanternName)));
+                    }
+                    Components::Transform lanternXf{};
+                    lanternXf.Position = Mathematics::WorldPosition(10.5, 2.2, -1.2);
+                    lanternXf.Basis = Mathematics::Matrix3x3::Identity();
+                    if (world->HasComponent<Components::Transform>(lantern))
+                        *world->GetComponentForWrite<Components::Transform>(lantern) = lanternXf;
+                    else
+                        world->AddComponentImmediate(lantern, lanternXf);
+                    if (!world->HasComponent<Components::WorldTransform>(lantern))
+                    {
+                        Components::WorldTransform wt{};
+                        wt.Position = lanternXf.Position;
+                        world->AddComponentImmediate(lantern, wt);
+                    }
+
+                    Components::Light lanternLight{};
+                    lanternLight.Type = Components::LightType::Point;
+                    lanternLight.Color[0] = 1.0f;
+                    lanternLight.Color[1] = 0.65f;
+                    lanternLight.Color[2] = 0.28f;
+                    lanternLight.Intensity = 45.0f;
+                    lanternLight.Range = 14.0f;
+                    lanternLight.AreaRadius = 0.35f;
+                    lanternLight.CastsLight = true;
+                    lanternLight.CastsShadows = false;
+                    if (world->HasComponent<Components::Light>(lantern))
+                        *world->GetComponentForWrite<Components::Light>(lantern) = lanternLight;
+                    else
+                        world->AddComponentImmediate(lantern, lanternLight);
+
+                    // 2. Sparks emitter above the watchtower roof colliding against the WDF.
+                    constexpr std::string_view kSparksName = "SplatDemo_Sparks";
+                    ECS::EntityHandle sparks = findByName(kSparksName);
+                    if (!sparks.IsValid())
+                    {
+                        sparks = world->CreateEntity();
+                        world->AddComponentImmediate(sparks, Components::MakeName(std::string(kSparksName)));
+                    }
+                    Components::Transform sparksXf{};
+                    sparksXf.Position = Mathematics::WorldPosition(12.4, 5.2, 0.0);
+                    sparksXf.Basis = Mathematics::Matrix3x3::Identity();
+                    if (world->HasComponent<Components::Transform>(sparks))
+                        *world->GetComponentForWrite<Components::Transform>(sparks) = sparksXf;
+                    else
+                        world->AddComponentImmediate(sparks, sparksXf);
+                    if (!world->HasComponent<Components::WorldTransform>(sparks))
+                    {
+                        Components::WorldTransform wt{};
+                        wt.Position = sparksXf.Position;
+                        world->AddComponentImmediate(sparks, wt);
+                    }
+
+                    bool sparksStackLoaded = false;
+                    Components::ParticleEmitter3D emitter{};
+                    emitter.Emitting = true;
+                    emitter.Amount = 64u;
+                    emitter.Seed = 42u;
+                    if (auto* assetMgr = EngineCore::GetInstance().TryGetAssetManager())
+                    {
+                        constexpr std::string_view kStackJson =
+                            R"({"version":1,"entryPhase":1,"lifetime":4.0,"phases":[{"id":1,"label":"Sparks","processors":[)"
+                            R"({"type":"emitRate","id":2,"stage":"emission","parameters":{"rate":16}},)"
+                            R"({"type":"acceleration","id":3,"stage":"update","parameters":{"acceleration":[0,-9.8,0]}},)"
+                            R"({"type":"collision","id":4,"stage":"update","parameters":{"source":"distanceField","bounce":0.65,"radius":0.1}})"
+                            R"(]}]})";
+                        const GUID stackGuid = GUID::Generate();
+                        auto asset = std::make_shared<Particles::ParticleStackAsset>(stackGuid, "splat_demo_sparks.particlestack");
+                        const std::vector<uint8> bytes(kStackJson.begin(), kStackJson.end());
+                        if (asset->LoadFromData(bytes))
+                        {
+                            assetMgr->RegisterLoadedAsset(stackGuid, asset);
+                            emitter.Stack.Set(stackGuid);
+                            sparksStackLoaded = true;
+                        }
+                    }
+                    if (world->HasComponent<Components::ParticleEmitter3D>(sparks))
+                        *world->GetComponentForWrite<Components::ParticleEmitter3D>(sparks) = emitter;
+                    else
+                        world->AddComponentImmediate(sparks, emitter);
+                    if (!world->HasComponent<Components::ParticlePlayback>(sparks))
+                        world->AddComponentImmediate(sparks, Components::ParticlePlayback{});
+
+                    scene->MarkSceneDirty();
+                    return {{"lantern", std::string(kLanternName)},
+                            {"lanternPosition", {10.5, 2.2, -1.2}},
+                            {"sparks", std::string(kSparksName)},
+                            {"sparksPosition", {12.4, 5.2, 0.0}},
+                            {"sparksStackLoaded", sparksStackLoaded}};
                 }
 
                 return RefuseRequest("Unknown splat_region_demo op: " + op);

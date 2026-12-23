@@ -32,6 +32,23 @@ enum class WdfPrimitiveType : uint32
     MeshSdf = 4u,
 };
 
+enum class WdfDebugMode : uint8_t
+{
+    Off = 0,
+    DistanceContours = 1,
+    DfaoVisibility = 2,
+    BentNormals = 3,
+    LocalShadowMask = 4,
+    Count = 5,
+};
+
+struct alignas(16) WdfDebugParamsGPU
+{
+    Mathematics::Matrix4x4 invViewProj = Mathematics::Matrix4x4::Identity();
+    Mathematics::Vector4 params{}; // x = resolution, y = cascadeCount, z = sdfMaxDist, w = debugMode
+};
+static_assert(sizeof(WdfDebugParamsGPU) == 80, "WdfDebugParamsGPU must be 80 bytes");
+
 /// Single cascade metadata matching WdfCascade in world_df_sample.glsl (32 bytes).
 struct alignas(16) WdfCascadeGPU
 {
@@ -215,6 +232,18 @@ public:
                                   uint32 outHeight,
                                   Rendering::RenderGraph::RGTexture outLocalShadow);
 
+    bool DeclareDebugOverlay(Rendering::RenderGraph::RGFrame& frame,
+                             Rendering::RenderGraph::RGBuffer cascadesBuf,
+                             Rendering::RenderGraph::RGBuffer distanceFieldBuf,
+                             Rendering::RenderGraph::RGTexture sceneColor,
+                             Rendering::RenderGraph::RGTexture depthTex,
+                             Rendering::RenderGraph::RGTexture gtaoTex,
+                             Rendering::RenderGraph::RGTexture localShadowTex,
+                             const WdfDebugParamsGPU& debugParams,
+                             uint32 outWidth,
+                             uint32 outHeight,
+                             Rendering::RenderGraph::RGTexture outColor);
+
     void RequestPipelines(Rendering::IDevice& device);
 
 private:
@@ -252,6 +281,7 @@ private:
     Rendering::DescriptorSetLayoutDesc m_TraceLayout{};
     Rendering::DescriptorSetLayoutDesc m_CombineLayout{};
     Rendering::DescriptorSetLayoutDesc m_DfaoCompositeLayout{};
+    Rendering::DescriptorSetLayoutDesc m_DebugLayout{};
     std::unique_ptr<Rendering::ShaderMeta> m_CombineMeta;
     std::unique_ptr<Rendering::ShaderMeta> m_DfaoCompositeMeta;
     Rendering::ComputePipelineId m_UpdatePipe{};
@@ -260,6 +290,7 @@ private:
     Rendering::ComputePipelineId m_CombinePipe{};
     Rendering::ComputePipelineId m_DfaoCompositePipe{};
     Rendering::ComputePipelineId m_LocalShadowPipe{};
+    Rendering::ComputePipelineId m_DebugPipe{};
     bool m_Initialized = false;
 };
 
@@ -404,7 +435,24 @@ public:
         Rendering::RenderGraph::RGTexture depthTex,
         Rendering::RenderGraph::RGTexture normalTex = {});
 
+    Rendering::RenderGraph::RGTexture DeclareDebugOverlay(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        uint64_t worldId,
+        uint32_t viewId,
+        const Mathematics::Vector3& focusPos,
+        const Mathematics::Matrix4x4& invViewProj,
+        Rendering::RenderGraph::RGTexture sceneColor,
+        Rendering::RenderGraph::RGTexture depthTex,
+        Rendering::RenderGraph::RGTexture gtaoTex,
+        uint32_t width,
+        uint32_t height,
+        Rendering::RenderGraph::RGTexture explicitOut = {});
+
     void RequestPipelines(Rendering::IDevice& device);
+
+    WdfDebugMode GetDebugMode() const { return m_DebugMode; }
+    void SetDebugMode(WdfDebugMode mode) { m_DebugMode = mode; }
 
     uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
     uint64_t GetClipmapBuildCount() const { return m_ClipmapBuildCount; }
@@ -433,11 +481,20 @@ private:
         bool Initialized = false;
     };
 
+    struct ViewLocalShadowRG
+    {
+        const Rendering::RenderGraph::RGFrame* Frame = nullptr;
+        uint64_t FrameIndex = 0u;
+        Rendering::RenderGraph::RGTexture Mask{};
+    };
+
     Rendering::IDevice* m_Device = nullptr;
     WorldDistanceFieldPass m_Pass;
     FlatMap<uint64_t, WorldEntry> m_Worlds;
     FlatMap<uint64_t, WdfViewClipmapRG> m_ViewClipmaps;
     FlatMap<uint64_t, PersistentClipmapState> m_PersistentClipmaps;
+    FlatMap<uint64_t, ViewLocalShadowRG> m_LastLocalShadows;
+    WdfDebugMode m_DebugMode = WdfDebugMode::Off;
     uint64_t m_DispatchedFrameCount = 0u;
     uint64_t m_ClipmapBuildCount = 0u;
     uint64_t m_ClipmapCacheHitCount = 0u;

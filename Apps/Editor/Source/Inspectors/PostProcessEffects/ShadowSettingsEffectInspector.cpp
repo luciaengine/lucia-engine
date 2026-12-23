@@ -4,6 +4,7 @@
 #include "Core/Engine.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 
 #include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
 #include "Editor/Entities/EditorECSHelpers.h"
@@ -11,6 +12,7 @@
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Mathematics/Interpolation.h"
+#include "Types/ParseNumber.h"
 
 #include <algorithm>
 #include <charconv>
@@ -225,6 +227,30 @@ void RegisterShadowSettingsEffectInspector()
                     [enabled](Shadow& shadow) { shadow.DistanceFieldLocalShadows = enabled; });
             },
             "Trace soft-penumbra World Distance Field shadows for up to four nearest point and spot lights.");
+        if (auto* wdfFeature = rs ? rs->GetFeature<Engine::Renderer::WorldDistanceFieldFeature>() : nullptr)
+        {
+            using WdfDbg = Engine::Renderer::WdfDebugMode;
+            static const std::vector<Dropdown::Option> kWdfDebugOptions = {
+                {"0", "Off"},
+                {"1", "Distance Contours"},
+                {"2", "DFAO Visibility"},
+                {"3", "Bent Normals"},
+                {"4", "Local Shadow Mask"},
+            };
+            auto* wdfDebug = InspectorUI::AddDropdownRow(
+                ctx.Parent, "WDF Debug", kWdfDebugOptions,
+                static_cast<int>(wdfFeature->GetDebugMode()),
+                "Temporary viewport overlay for World Distance Field inspection. Not saved with the scene.");
+            wdfDebug->SetOnValueChanged([](const std::string& value)
+            {
+                const auto parsed = ParseInt(value);
+                if (!parsed) return;
+                auto* services = EngineCore::GetInstance().GetRenderServices();
+                if (auto* wf = services ? services->GetFeature<Engine::Renderer::WorldDistanceFieldFeature>() : nullptr)
+                    wf->SetDebugMode(static_cast<WdfDbg>(std::clamp(static_cast<int>(*parsed), 0,
+                        static_cast<int>(WdfDbg::Count) - 1)));
+            });
+        }
 
         AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "Max Shadow Distance",
             effect->MaxShadowDistance, w, e, n, undo, "Change Max Shadow Distance",

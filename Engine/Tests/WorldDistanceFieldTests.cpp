@@ -1200,3 +1200,99 @@ TEST(WorldDistanceFieldPolicy, CpuTraceRayAndSkyVisibilityDistinguishOpenSkyFrom
     EXPECT_LT(coveredVis, 0.35f);
     EXPECT_GT(openVis, 0.90f);
 }
+
+TEST(WorldDistanceFieldTest, GpuDebugOverlayRendersAllWdfDebugModesWithoutCorruption)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kW = 16u;
+    constexpr uint32 kH = 16u;
+    constexpr uint64_t kWorldId = 67u;
+
+    std::vector<float> depthPixels(kW * kH, 0.25f);
+    depthPixels[0] = 0.0f; // sky pixel
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kW, kH, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+
+    std::vector<uint16_t> scenePixels(kW * kH * 4u, 0x3800u); // 0.5 in half-float
+    const TextureHandle sceneTex = CreateAndUploadTexture2D(*device, kW, kH, TextureFormat::R16G16B16A16_FLOAT,
+                                                            scenePixels.data(), scenePixels.size() * sizeof(uint16_t));
+    // Distinct GTAO texel: bent normal = (0, 1, 0), vis = 0.25.
+    auto f2h = [](float v) -> uint16_t {
+        if (v == 0.0f) return 0u;
+        if (v == 1.0f) return 0x3C00u;
+        if (v == 0.25f) return 0x3400u;
+        return 0x3800u;
+    };
+    std::vector<uint16_t> gtaoPixels(kW * kH * 4u, 0u);
+    for (size_t i = 0u; i < kW * kH; ++i)
+    {
+        gtaoPixels[i * 4u + 0u] = f2h(0.0f);
+        gtaoPixels[i * 4u + 1u] = f2h(1.0f);
+        gtaoPixels[i * 4u + 2u] = f2h(0.0f);
+        gtaoPixels[i * 4u + 3u] = f2h(0.25f);
+    }
+    const TextureHandle gtaoTex = CreateAndUploadTexture2D(*device, kW, kH, TextureFormat::R16G16B16A16_FLOAT,
+                                                           gtaoPixels.data(), gtaoPixels.size() * sizeof(uint16_t));
+    ASSERT_TRUE(depthTex.IsValid() && sceneTex.IsValid() && gtaoTex.IsValid());
+
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = 24u;
+    cfg.cascadeCount = 1u;
+    cfg.baseVoxelSize = 0.25f;
+    cfg.maxDistance = 12.0f;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfSphere({0.0f, 1.0f, 0.0f}, 1.0f)}, cfg);
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    auto runMode = [&](WdfDebugMode mode, uint64_t fIdx) -> std::vector<Mathematics::Vector4>
+    {
+        feature.SetDebugMode(mode);
+        frame.BeginFrame(fIdx);
+        const RG::RGTexture scRG =
+            frame.ImportExternalTexture("Dbg.Scene", sceneTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const RG::RGTexture dRG =
+            frame.ImportExternalTexture("Dbg.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        const RG::RGTexture gRG =
+            frame.ImportExternalTexture("Dbg.Gtao", gtaoTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const RG::RGTexture outRG = feature.DeclareDebugOverlay(
+            frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f}, MakePlanarOrthoInverseViewProj(4.0f),
+            scRG, dRG, gRG, kW, kH);
+        EXPECT_TRUE(outRG.IsValid());
+        frame.RequireTransferUsage(outRG, TextureUsage::TransferSrc);
+        frame.MarkOutput(outRG);
+        frame.Execute();
+        device->WaitForIdle();
+        return ReadbackRgba16fTexture(*device, frame, outRG, kW, kH);
+    };
+
+    const auto mContours = runMode(WdfDebugMode::DistanceContours, 0);
+    const auto mDfao = runMode(WdfDebugMode::DfaoVisibility, 1);
+    const auto mBent = runMode(WdfDebugMode::BentNormals, 2);
+    const auto mLocal = runMode(WdfDebugMode::LocalShadowMask, 3);
+
+    for (const auto* buf : {&mContours, &mDfao, &mBent, &mLocal})
+    {
+        for (const auto& px : *buf)
+            EXPECT_TRUE(std::isfinite(px.x) && std::isfinite(px.y) && std::isfinite(px.z) && std::isfinite(px.w));
+    }
+    EXPECT_NEAR(mDfao[8u * kW + 8u].x, 0.25f, 0.02f);
+    EXPECT_NEAR(mBent[8u * kW + 8u].y, 1.0f, 0.02f);
+    EXPECT_NEAR(mBent[8u * kW + 8u].x, 0.5f, 0.02f);
+    // Contours mode preserves scene sky on pixel 0 and tints ground pixel differently from scene gray (0.5).
+    EXPECT_NEAR(mContours[0].x, 0.5f, 0.02f);
+    EXPECT_GT(std::abs(mContours[8u * kW + 8u].x - mContours[8u * kW + 8u].y) +
+              std::abs(mContours[8u * kW + 8u].z - 0.5f), 0.05f);
+
+    feature.Shutdown();
+    device->DestroyTexture(gtaoTex);
+    device->DestroyTexture(sceneTex);
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
