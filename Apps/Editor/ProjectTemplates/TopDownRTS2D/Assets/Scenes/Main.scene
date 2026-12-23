@@ -29,6 +29,110 @@ Transform.position = (-8, -4.5, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="shadow_keep"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Keep"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_building.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-5.85, 0.5, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_fortress"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Fortress"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_building.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (5.85, 0.5, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_mine"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Mine"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_mine.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-2.2, 2.2, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_knight"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Knight"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_unit.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.35, 0.2, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_archer"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Archer"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_unit.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-3.85, -1.25, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_harvester"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Harvester"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_unit.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (-2.35, 1.05, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_raider"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Raider"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_unit.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (2.75, 0.35, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="shadow_brute"]
+HierarchyOrder.order = 3
+Name.value = "Shadow Brute"
+RenderSorting.OrderInLayer = 3
+Sprite2D.Texture = [path="Textures/shadow_unit.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (3.85, -0.75, -0.02)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="blue_keep"]
 HierarchyOrder.order = 20
 Name.value = "Blue Keep"
@@ -39,7 +143,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-5.4, 0.3, -0.05)
+Transform.position = (-5.85, 0.5, -0.05)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -53,7 +157,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (5.4, 0.3, -0.05)
+Transform.position = (5.85, 0.5, -0.05)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -80,7 +184,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.6, 0.35, -0.08)
+Transform.position = (-3.35, 0.2, -0.08)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -93,7 +197,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = false
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.8, -1.05, -0.08)
+Transform.position = (-3.85, -1.25, -0.08)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -119,7 +223,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = false
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.6, 0.35, -0.075)
+Transform.position = (-3.35, 0.2, -0.075)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -132,7 +236,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = false
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.8, -1.05, -0.075)
+Transform.position = (-3.85, -1.25, -0.075)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -158,7 +262,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = false
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (2.9, 0.35, -0.17)
+Transform.position = (2.75, 0.35, -0.17)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -191,7 +295,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.6, 0.35, -0.1)
+Transform.position = (-3.35, 0.2, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -208,7 +312,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.8, -1.05, -0.1)
+Transform.position = (-3.85, -1.25, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -246,7 +350,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (2.9, 0.35, -0.1)
+Transform.position = (2.75, 0.35, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -267,7 +371,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (4.0, -0.55, -0.1)
+Transform.position = (3.85, -0.75, -0.1)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -388,6 +492,58 @@ Transform.position = (0, 0, -0.16)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
+[entity id="sun_motes"]
+HierarchyOrder.order = 24
+Name.value = "Sun Motes"
+RenderSorting.OrderInLayer = 24
+Sprite2D.Texture = [path="Textures/sun_motes.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="sun_god_rays"]
+HierarchyOrder.order = 25
+Name.value = "Sun God Rays"
+RenderSorting.OrderInLayer = 25
+Sprite2D.Texture = [path="Textures/god_rays.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.26)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="sun_god_rays_2"]
+HierarchyOrder.order = 25
+Name.value = "Sun God Rays 2"
+RenderSorting.OrderInLayer = 25
+Sprite2D.Texture = [path="Textures/god_rays_2.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.265)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="atmosphere_vignette"]
+HierarchyOrder.order = 26
+Name.value = "Atmosphere Vignette"
+RenderSorting.OrderInLayer = 26
+Sprite2D.Texture = [path="Textures/atmosphere_vignette.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = true
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.27)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
 [entity id="hp_bg_knight"]
 HierarchyOrder.order = 20
 Name.value = "HP Bg Knight"
@@ -397,7 +553,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.6, 1.17, -0.30)
+Transform.position = (-3.35, 1.02, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -410,7 +566,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.6, 1.17, -0.31)
+Transform.position = (-3.35, 1.02, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -423,7 +579,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.8, -0.23, -0.30)
+Transform.position = (-3.85, -0.43, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -436,7 +592,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-3.8, -0.23, -0.31)
+Transform.position = (-3.85, -0.43, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -475,7 +631,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-5.4, 1.45, -0.30)
+Transform.position = (-5.85, 2.22, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -488,7 +644,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (-5.4, 1.45, -0.31)
+Transform.position = (-5.85, 2.22, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -501,7 +657,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (2.9, 1.19, -0.30)
+Transform.position = (2.75, 1.19, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -514,7 +670,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (2.9, 1.19, -0.31)
+Transform.position = (2.75, 1.19, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -527,7 +683,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (4.0, 0.33, -0.30)
+Transform.position = (3.85, 0.13, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -540,7 +696,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (4.0, 0.33, -0.31)
+Transform.position = (3.85, 0.13, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -553,7 +709,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (5.4, 1.45, -0.30)
+Transform.position = (5.85, 2.22, -0.30)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -566,7 +722,7 @@ Sprite2D.PixelsPerUnit = 32
 Sprite2D.Visible = true
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
-Transform.position = (5.4, 1.45, -0.31)
+Transform.position = (5.85, 2.22, -0.31)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
@@ -604,6 +760,17 @@ GameLogicGraph.runOnUpdate = true
 GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
 HierarchyOrder.order = 310
 Name.value = "RTS Combat System"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="atmosphere_fx"]
+GameLogicGraph.graph = [path="Graphs/AtmosphereFX.graph"]
+GameLogicGraph.runOnStart = true
+GameLogicGraph.runOnUpdate = true
+GameLogicGraph.entryFunction = "ExecuteGameLogicGraph"
+HierarchyOrder.order = 320
+Name.value = "Atmosphere FX"
 Transform.position = (0, 0, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)

@@ -29,7 +29,7 @@
     {
       "name": "KnightTarget",
       "type": "string",
-      "value": "-3.6, 0.35, -0.1",
+      "value": "-3.35, 0.2, -0.1",
       "public": true,
       "global": true,
       "createdOrder": 3
@@ -37,7 +37,7 @@
     {
       "name": "ArcherTarget",
       "type": "string",
-      "value": "-3.8, -1.05, -0.1",
+      "value": "-3.85, -1.25, -0.1",
       "public": true,
       "global": true,
       "createdOrder": 4

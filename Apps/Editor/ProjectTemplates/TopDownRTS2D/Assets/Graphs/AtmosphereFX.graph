@@ -1,0 +1,972 @@
+{
+  "version": 2,
+  "kind": "game_logic",
+  "variables": [
+    {
+      "name": "RayPhase",
+      "type": "float",
+      "value": "0.35",
+      "public": true,
+      "global": false,
+      "createdOrder": 0
+    },
+    {
+      "name": "RayDir",
+      "type": "float",
+      "value": "1.0",
+      "public": true,
+      "global": false,
+      "createdOrder": 1
+    }
+  ],
+  "nodes": [
+    {
+      "id": "entry_1",
+      "typeId": "Entry",
+      "positionX": 80.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ]
+    },
+    {
+      "id": "getdelta_2",
+      "typeId": "GetDeltaTime",
+      "positionX": 80.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "deltaTime",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Delta Time"
+        }
+      ]
+    },
+    {
+      "id": "floatope_3",
+      "typeId": "FloatOperator",
+      "positionX": 370.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0.18",
+        "operation": "multiply"
+      }
+    },
+    {
+      "id": "getvaria_5",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "RayDir"
+      }
+    },
+    {
+      "id": "floatope_6",
+      "typeId": "FloatOperator",
+      "positionX": 660.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "operation": "multiply"
+      }
+    },
+    {
+      "id": "getvaria_9",
+      "typeId": "GetVariable",
+      "positionX": 80.0,
+      "positionY": 605.0,
+      "pins": [
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "any",
+          "displayName": "Value"
+        }
+      ],
+      "parameters": {
+        "variableName": "RayPhase"
+      }
+    },
+    {
+      "id": "floatope_10",
+      "typeId": "FloatOperator",
+      "positionX": 950.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0",
+        "operation": "add"
+      }
+    },
+    {
+      "id": "floatcla_13",
+      "typeId": "FloatClamp",
+      "positionX": 1240.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Value"
+        },
+        {
+          "id": "min",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Min"
+        },
+        {
+          "id": "max",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Max"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "value": "0",
+        "min": "0",
+        "max": "1"
+      }
+    },
+    {
+      "id": "setvaria_15",
+      "typeId": "SetVariable",
+      "positionX": 1530.0,
+      "positionY": 780.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "RayPhase",
+        "value": "0"
+      }
+    },
+    {
+      "id": "comparef_17",
+      "typeId": "CompareFloat",
+      "positionX": 1820.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "1.0",
+        "comparison": "greater_or_equal"
+      }
+    },
+    {
+      "id": "comparef_19",
+      "typeId": "CompareFloat",
+      "positionX": 2110.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "true",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "True"
+        },
+        {
+          "id": "false",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "False"
+        }
+      ],
+      "parameters": {
+        "a": "0",
+        "b": "0.0",
+        "comparison": "less_or_equal"
+      }
+    },
+    {
+      "id": "setvaria_23",
+      "typeId": "SetVariable",
+      "positionX": 2110.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "RayDir",
+        "value": "-1.0"
+      }
+    },
+    {
+      "id": "setvaria_26",
+      "typeId": "SetVariable",
+      "positionX": 2400.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "value",
+          "direction": "in",
+          "dataType": "any",
+          "displayName": "Value"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "variableName": "RayDir",
+        "value": "1.0"
+      }
+    },
+    {
+      "id": "sequence_28",
+      "typeId": "Sequence",
+      "positionX": 2400.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "out0",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out 1"
+        },
+        {
+          "id": "out1",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out 2"
+        },
+        {
+          "id": "out2",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out 3"
+        }
+      ]
+    },
+    {
+      "id": "floatler_30",
+      "typeId": "FloatLerp",
+      "positionX": 1530.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "t",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "T"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0.55",
+        "b": "0.95",
+        "t": "0"
+      }
+    },
+    {
+      "id": "floatler_31",
+      "typeId": "FloatLerp",
+      "positionX": 1530.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "t",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "T"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0.92",
+        "b": "0.45",
+        "t": "0"
+      }
+    },
+    {
+      "id": "floatler_32",
+      "typeId": "FloatLerp",
+      "positionX": 1530.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "t",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "T"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "0.62",
+        "b": "1.0",
+        "t": "0"
+      }
+    },
+    {
+      "id": "floatler_33",
+      "typeId": "FloatLerp",
+      "positionX": 1530.0,
+      "positionY": 605.0,
+      "pins": [
+        {
+          "id": "a",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "A"
+        },
+        {
+          "id": "b",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "B"
+        },
+        {
+          "id": "t",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "T"
+        },
+        {
+          "id": "result",
+          "direction": "out",
+          "dataType": "float",
+          "displayName": "Result"
+        }
+      ],
+      "parameters": {
+        "a": "-0.10",
+        "b": "0.10",
+        "t": "0"
+      }
+    },
+    {
+      "id": "setsprit_38",
+      "typeId": "SetSpriteTint",
+      "positionX": 2690.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "color",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Color"
+        },
+        {
+          "id": "alpha",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Alpha"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Sun God Rays",
+        "color": "1, 1, 1",
+        "alpha": "1"
+      }
+    },
+    {
+      "id": "setsprit_41",
+      "typeId": "SetSpriteTint",
+      "positionX": 2690.0,
+      "positionY": 430.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "color",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Color"
+        },
+        {
+          "id": "alpha",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Alpha"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Sun God Rays 2",
+        "color": "1, 1, 1",
+        "alpha": "1"
+      }
+    },
+    {
+      "id": "makevect_44",
+      "typeId": "MakeVector3",
+      "positionX": 1820.0,
+      "positionY": 255.0,
+      "pins": [
+        {
+          "id": "x",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "X"
+        },
+        {
+          "id": "y",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Y"
+        },
+        {
+          "id": "z",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Z"
+        },
+        {
+          "id": "vector",
+          "direction": "out",
+          "dataType": "float3",
+          "displayName": "Vector"
+        }
+      ],
+      "parameters": {
+        "x": "0",
+        "y": "0",
+        "z": "-0.25"
+      }
+    },
+    {
+      "id": "setposit_46",
+      "typeId": "SetPosition",
+      "positionX": 2690.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "position",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Position"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Sun Motes",
+        "position": "0, 0, 0"
+      }
+    },
+    {
+      "id": "setsprit_48",
+      "typeId": "SetSpriteTint",
+      "positionX": 2980.0,
+      "positionY": 80.0,
+      "pins": [
+        {
+          "id": "in",
+          "direction": "in",
+          "dataType": "flow",
+          "displayName": "In"
+        },
+        {
+          "id": "entity",
+          "direction": "in",
+          "dataType": "entity",
+          "displayName": "Entity"
+        },
+        {
+          "id": "color",
+          "direction": "in",
+          "dataType": "float3",
+          "displayName": "Color"
+        },
+        {
+          "id": "alpha",
+          "direction": "in",
+          "dataType": "float",
+          "displayName": "Alpha"
+        },
+        {
+          "id": "out",
+          "direction": "out",
+          "dataType": "flow",
+          "displayName": "Out"
+        }
+      ],
+      "parameters": {
+        "entity": "Sun Motes",
+        "color": "1, 1, 1",
+        "alpha": "1"
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "l_4",
+      "sourceNodeId": "getdelta_2",
+      "sourcePinId": "deltaTime",
+      "targetNodeId": "floatope_3",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_7",
+      "sourceNodeId": "floatope_3",
+      "sourcePinId": "result",
+      "targetNodeId": "floatope_6",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_8",
+      "sourceNodeId": "getvaria_5",
+      "sourcePinId": "out",
+      "targetNodeId": "floatope_6",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l_11",
+      "sourceNodeId": "getvaria_9",
+      "sourcePinId": "out",
+      "targetNodeId": "floatope_10",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_12",
+      "sourceNodeId": "floatope_6",
+      "sourcePinId": "result",
+      "targetNodeId": "floatope_10",
+      "targetPinId": "b"
+    },
+    {
+      "id": "l_14",
+      "sourceNodeId": "floatope_10",
+      "sourcePinId": "result",
+      "targetNodeId": "floatcla_13",
+      "targetPinId": "value"
+    },
+    {
+      "id": "l_16",
+      "sourceNodeId": "floatcla_13",
+      "sourcePinId": "result",
+      "targetNodeId": "setvaria_15",
+      "targetPinId": "value"
+    },
+    {
+      "id": "l_18",
+      "sourceNodeId": "floatope_10",
+      "sourcePinId": "result",
+      "targetNodeId": "comparef_17",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_20",
+      "sourceNodeId": "floatope_10",
+      "sourcePinId": "result",
+      "targetNodeId": "comparef_19",
+      "targetPinId": "a"
+    },
+    {
+      "id": "l_21",
+      "sourceNodeId": "entry_1",
+      "sourcePinId": "out",
+      "targetNodeId": "setvaria_15",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_22",
+      "sourceNodeId": "setvaria_15",
+      "sourcePinId": "out",
+      "targetNodeId": "comparef_17",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_24",
+      "sourceNodeId": "comparef_17",
+      "sourcePinId": "true",
+      "targetNodeId": "setvaria_23",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_25",
+      "sourceNodeId": "comparef_17",
+      "sourcePinId": "false",
+      "targetNodeId": "comparef_19",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_27",
+      "sourceNodeId": "comparef_19",
+      "sourcePinId": "true",
+      "targetNodeId": "setvaria_26",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_29",
+      "sourceNodeId": "comparef_19",
+      "sourcePinId": "false",
+      "targetNodeId": "sequence_28",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_34",
+      "sourceNodeId": "floatcla_13",
+      "sourcePinId": "result",
+      "targetNodeId": "floatler_30",
+      "targetPinId": "t"
+    },
+    {
+      "id": "l_35",
+      "sourceNodeId": "floatcla_13",
+      "sourcePinId": "result",
+      "targetNodeId": "floatler_31",
+      "targetPinId": "t"
+    },
+    {
+      "id": "l_36",
+      "sourceNodeId": "floatcla_13",
+      "sourcePinId": "result",
+      "targetNodeId": "floatler_32",
+      "targetPinId": "t"
+    },
+    {
+      "id": "l_37",
+      "sourceNodeId": "floatcla_13",
+      "sourcePinId": "result",
+      "targetNodeId": "floatler_33",
+      "targetPinId": "t"
+    },
+    {
+      "id": "l_39",
+      "sourceNodeId": "floatler_30",
+      "sourcePinId": "result",
+      "targetNodeId": "setsprit_38",
+      "targetPinId": "alpha"
+    },
+    {
+      "id": "l_40",
+      "sourceNodeId": "sequence_28",
+      "sourcePinId": "out0",
+      "targetNodeId": "setsprit_38",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_42",
+      "sourceNodeId": "floatler_31",
+      "sourcePinId": "result",
+      "targetNodeId": "setsprit_41",
+      "targetPinId": "alpha"
+    },
+    {
+      "id": "l_43",
+      "sourceNodeId": "sequence_28",
+      "sourcePinId": "out1",
+      "targetNodeId": "setsprit_41",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_45",
+      "sourceNodeId": "floatler_33",
+      "sourcePinId": "result",
+      "targetNodeId": "makevect_44",
+      "targetPinId": "y"
+    },
+    {
+      "id": "l_47",
+      "sourceNodeId": "makevect_44",
+      "sourcePinId": "vector",
+      "targetNodeId": "setposit_46",
+      "targetPinId": "position"
+    },
+    {
+      "id": "l_49",
+      "sourceNodeId": "floatler_32",
+      "sourcePinId": "result",
+      "targetNodeId": "setsprit_48",
+      "targetPinId": "alpha"
+    },
+    {
+      "id": "l_50",
+      "sourceNodeId": "setposit_46",
+      "sourcePinId": "out",
+      "targetNodeId": "setsprit_48",
+      "targetPinId": "in"
+    },
+    {
+      "id": "l_51",
+      "sourceNodeId": "sequence_28",
+      "sourcePinId": "out2",
+      "targetNodeId": "setposit_46",
+      "targetPinId": "in"
+    }
+  ]
+}

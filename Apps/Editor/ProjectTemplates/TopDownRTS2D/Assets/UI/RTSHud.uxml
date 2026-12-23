@@ -31,7 +31,7 @@
         </uielement>
     </uielement>
 
-    <!-- Bottom classic 16-bit strategy command bar -->
+    <!-- Bottom unified classic 16-bit strategy command deck -->
     <uielement id="command-dock" class="command-dock">
         <uielement id="command-bar" class="hud-panel command-bar hud-hit">
             <uielement id="roster-group" class="roster-group">
@@ -59,7 +59,7 @@
             <uielement id="actions-group" class="actions-group">
                 <button id="btn-select-all" class="cmd-btn cmd-select" text="4 ALL" />
                 <button id="btn-attack-bridge" class="cmd-btn cmd-attack" text="ATTACK" />
-                <button id="btn-reinforce" class="cmd-btn cmd-reinforce affordable" text="HEAL -75G" />
+                <button id="btn-reinforce" class="cmd-btn cmd-reinforce affordable" text="HEAL 75" />
                 <button id="btn-reset" class="cmd-btn cmd-reset" text="RESET" />
             </uielement>
         </uielement>

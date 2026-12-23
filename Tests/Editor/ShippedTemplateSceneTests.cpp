@@ -142,6 +142,14 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
         expected = {
             {"main_camera", {"Main Camera", false}},
             {"battlefield", {"Battlefield", false}},
+            {"shadow_keep", {"Shadow Keep", false}},
+            {"shadow_fortress", {"Shadow Fortress", false}},
+            {"shadow_mine", {"Shadow Mine", false}},
+            {"shadow_knight", {"Shadow Knight", false}},
+            {"shadow_archer", {"Shadow Archer", false}},
+            {"shadow_harvester", {"Shadow Harvester", false}},
+            {"shadow_raider", {"Shadow Raider", false}},
+            {"shadow_brute", {"Shadow Brute", false}},
             {"blue_keep", {"Blue Keep", false}},
             {"red_fortress", {"Red Fortress", false}},
             {"gold_mine", {"Gold Mine", false}},
@@ -167,6 +175,10 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"selection_edge_bottom", {"Selection Edge Bottom", false}},
             {"selection_edge_left", {"Selection Edge Left", false}},
             {"selection_edge_right", {"Selection Edge Right", false}},
+            {"sun_motes", {"Sun Motes", false}},
+            {"sun_god_rays", {"Sun God Rays", false}},
+            {"sun_god_rays_2", {"Sun God Rays 2", false}},
+            {"atmosphere_vignette", {"Atmosphere Vignette", false}},
             {"hp_bg_knight", {"HP Bg Knight", false}},
             {"hp_fill_knight", {"HP Fill Knight", false}},
             {"hp_bg_archer", {"HP Bg Archer", false}},
@@ -184,6 +196,7 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"rts_hud", {"RTS HUD", false}},
             {"rts_commander", {"RTS Commander", false}},
             {"rts_combat", {"RTS Combat System", false}},
+            {"atmosphere_fx", {"Atmosphere FX", false}},
         };
     }
     else
@@ -354,7 +367,9 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Audio" / wav)) << wav;
         for (const char* tex : {"harvester_blue.png", "brute_red.png", "selection_box.png", "selection_edge.png",
                                 "health_bar_bg.png", "health_bar_fill.png", "arrow_projectile.png",
-                                "enemy_bolt.png", "hit_spark.png", "explosion.png"})
+                                "enemy_bolt.png", "hit_spark.png", "explosion.png",
+                                "shadow_unit.png", "shadow_building.png", "shadow_mine.png",
+                                "god_rays.png", "god_rays_2.png", "sun_motes.png", "atmosphere_vignette.png"})
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Textures" / tex)) << tex;
         EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "UI/RTSHud.uxml"));
         EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "UI/RTSHud.css"));
@@ -376,6 +391,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     const Graph::Model hud = loadGraph("RTSHud.graph");
     const Graph::Model patrol = loadGraph("EnemyPatrol.graph");
     const Graph::Model guard = loadGraph("EnemyGuard.graph");
+    const Graph::Model atmos = loadGraph("AtmosphereFX.graph");
 
     EXPECT_LE(hud.Nodes.size(), 15u);
     EXPECT_LE(commander.Nodes.size(), 15u);
@@ -403,22 +419,22 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     {
         std::map<std::string, std::string> Globals;
         std::map<std::string, GameLogicVec3> Positions{
-            {"Blue Keep", {-5.4f, 0.3f, -0.05f}},
-            {"Red Fortress", {5.4f, 0.3f, -0.05f}},
+            {"Blue Keep", {-5.85f, 0.5f, -0.05f}},
+            {"Red Fortress", {5.85f, 0.5f, -0.05f}},
             {"Gold Mine", {-2.2f, 2.2f, -0.05f}},
-            {"Blue Knight", {-3.6f, 0.35f, -0.1f}},
-            {"Blue Archer", {-3.8f, -1.05f, -0.1f}},
+            {"Blue Knight", {-3.35f, 0.2f, -0.1f}},
+            {"Blue Archer", {-3.85f, -1.25f, -0.1f}},
             {"Blue Harvester", {-2.35f, 1.05f, -0.1f}},
-            {"Red Raider", {2.9f, 0.35f, -0.1f}},
-            {"Red Brute", {4.0f, -0.55f, -0.1f}},
+            {"Red Raider", {2.75f, 0.35f, -0.1f}},
+            {"Red Brute", {3.85f, -0.75f, -0.1f}},
             {"Rally Flag", {-0.1f, -0.35f, -0.08f}},
-            {"Selection Ring", {-3.6f, 0.35f, -0.08f}},
-            {"Selection Ring 2", {-3.8f, -1.05f, -0.08f}},
+            {"Selection Ring", {-3.35f, 0.2f, -0.08f}},
+            {"Selection Ring 2", {-3.85f, -1.25f, -0.08f}},
             {"Selection Ring 3", {-2.35f, 1.05f, -0.08f}},
-            {"Hover Ring", {-3.6f, 0.35f, -0.075f}},
-            {"Hover Ring 2", {-3.8f, -1.05f, -0.075f}},
+            {"Hover Ring", {-3.35f, 0.2f, -0.075f}},
+            {"Hover Ring 2", {-3.85f, -1.25f, -0.075f}},
             {"Hover Ring 3", {-2.35f, 1.05f, -0.075f}},
-            {"Target Reticle", {2.9f, 0.35f, -0.074f}},
+            {"Target Reticle", {2.75f, 0.35f, -0.074f}},
             {"Selection Box", {0.0f, 0.0f, -0.15f}},
             {"Selection Edge Top", {0.0f, 0.0f, -0.16f}},
             {"Selection Edge Bottom", {0.0f, 0.0f, -0.16f}},
@@ -744,7 +760,15 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     EXPECT_TRUE(world.Enabled["Red Fortress"]);
     EXPECT_FALSE(world.Enabled["Explosion FX"]);
 
-    // 9. Enemy AI Patrol + Player 2 Gamepad 1 + Brute Fortress Guard.
+    // 10. AtmosphereFX graph executes smoothly and pulses god rays.
+    SimContext atmosCtx{world, atmos};
+    atmosCtx.Dt = 0.25f;
+    ASSERT_TRUE(exec.Execute(atmos, atmosCtx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_TRUE(world.Tints.count("Sun God Rays") > 0);
+    EXPECT_TRUE(world.Tints.count("Sun God Rays 2") > 0);
+
+    // 11. Enemy AI Patrol + Player 2 Gamepad 1 + Brute Fortress Guard.
     const float startRaiderX = world.Positions["Red Raider"].X;
     ASSERT_TRUE(exec.Execute(patrol, patrolCtx, &trace));
     EXPECT_FALSE(trace.StepLimitReached);
