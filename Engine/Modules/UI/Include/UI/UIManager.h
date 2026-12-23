@@ -536,6 +536,7 @@ class UIManager
     float GetContentScale() const { return m_ContentScale; }
     // Layout, text, effects and pointer input share the selected target scale.
     void SetScaleSettings(const UI::UIScaleSettings& settings) { m_ScaleSettings = settings; }
+    const UI::UIScaleSettings& GetScaleSettings() const { return m_ScaleSettings; }
     // Retained-mode diagnostics/safety toggles.
     // Correctness mode setter/getter is declared in the debug controls section below.
     // Kill switch for TryPointerOnlyFrame (also GE_UI_DISABLE_NOOP_FAST_PATH=1):

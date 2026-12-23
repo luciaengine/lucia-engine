@@ -35,6 +35,7 @@ const char* UIScaleProjectSettings::ToModeToken(UI::UIScaleMode mode)
         case UI::UIScaleMode::Height: return "height";
         case UI::UIScaleMode::Fit: return "fit";
         case UI::UIScaleMode::Fill: return "fill";
+        case UI::UIScaleMode::PixelPerfect: return "pixelPerfect";
         case UI::UIScaleMode::Platform: break;
     }
     return "platform";
@@ -50,6 +51,8 @@ UI::UIScaleMode UIScaleProjectSettings::ParseModeToken(std::string_view token)
         return UI::UIScaleMode::Fit;
     if (token == "fill")
         return UI::UIScaleMode::Fill;
+    if (token == "pixelPerfect")
+        return UI::UIScaleMode::PixelPerfect;
     return UI::UIScaleMode::Platform;
 }
 

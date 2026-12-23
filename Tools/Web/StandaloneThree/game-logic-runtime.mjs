@@ -164,18 +164,29 @@ function formatTextValue(prefix, value, suffix, decimals = 0) {
     return `${prefix}${num.toFixed(d)}${suffix}`;
 }
 
-function mountUiDocuments(entities, onButtonClick) {
+function scaleCssPixelsForPixelGrid(cssText) {
+    return cssText.replace(/(?<![\w-])(-?(?:\d+\.?\d*|\.\d+))px\b/g, (match, num) => {
+        if (Number.parseFloat(num) === 0) return match;
+        return `calc(${num} * var(--lucia-px, 1px))`;
+    });
+}
+
+function mountUiDocuments(entities, fonts, pixelPerfectMode, onButtonClick) {
     const byId = new Map();
     const roots = [];
     const styles = [];
     if (typeof document === 'undefined' || typeof DOMParser === 'undefined') {
-        return { byId, dispose() {} };
+        return { byId, roots, dispose() {} };
     }
 
+    const fontFaceRules = (fonts ?? []).map(f =>
+        `@font-face { font-family: "${String(f.family).replace(/"/g, '')}"; src: url("${f.url}") format("truetype"); font-weight: normal; font-style: normal; font-display: block; }`
+    );
     const baseStyle = document.createElement('style');
     baseStyle.textContent = [
-        '.lucia-hud-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; box-sizing: border-box; }',
-        '.lucia-hud-layer *, .lucia-hud-layer *::before, .lucia-hud-layer *::after { box-sizing: border-box; }',
+        ...fontFaceRules,
+        '.lucia-hud-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; box-sizing: border-box; image-rendering: pixelated; -webkit-font-smoothing: none; font-smooth: never; }',
+        '.lucia-hud-layer *, .lucia-hud-layer *::before, .lucia-hud-layer *::after { box-sizing: border-box; image-rendering: pixelated; -webkit-font-smoothing: none; }',
         '.lucia-hud-layer .hidden { display: none !important; }',
         '.lucia-hud-layer button { font-family: inherit; cursor: pointer; appearance: none; }',
         '.lucia-hud-layer .progress-bar { position: relative; overflow: hidden; background-color: var(--ui_color_progress_track, rgba(0, 0, 0, 0.5)); }',
@@ -243,7 +254,7 @@ function mountUiDocuments(entities, onButtonClick) {
         if (!row.uiDocument) continue;
         if (row.uiDocument.style) {
             const styleEl = document.createElement('style');
-            styleEl.textContent = row.uiDocument.style;
+            styleEl.textContent = pixelPerfectMode ? scaleCssPixelsForPixelGrid(row.uiDocument.style) : row.uiDocument.style;
             document.head.appendChild(styleEl);
             styles.push(styleEl);
         }
@@ -261,6 +272,7 @@ function mountUiDocuments(entities, onButtonClick) {
 
     return {
         byId,
+        roots,
         dispose() {
             for (const root of roots) root.remove();
             for (const style of styles) style.remove();
@@ -708,7 +720,31 @@ export function startGame({ scene, renderer, camera, entities }) {
     const audio = createAudioPlayer(data.audio ?? {});
     const pendingClickedButtons = new Set();
     let frameClickedButtons = new Set();
-    const uiOverlay = mountUiDocuments(data.entities, id => pendingClickedButtons.add(id));
+    const camRow = data.entities.find(row => row.id === data.cameraId && row.camera);
+    const isPixelPerfectCam = Boolean(camRow?.camera?.pixelPerfect && camera.isOrthographicCamera);
+    const uiOverlay = mountUiDocuments(data.entities, data.fonts ?? [], isPixelPerfectCam, id => pendingClickedButtons.add(id));
+    let lastCanvasW = -1;
+    let lastCanvasH = -1;
+    let lastCamTop = NaN;
+    const applyPixelGridScale = () => {
+        if (!isPixelPerfectCam) return;
+        const canvasEl = renderer.domElement;
+        if (!canvasEl.clientWidth || !canvasEl.clientHeight) return;
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        const ppu = camRow.camera.pixelsPerUnit ?? 32;
+        const worldHeightPx = Math.max(1, (camera.top - camera.bottom) * ppu);
+        const rawScale = canvasEl.clientHeight / worldHeightPx;
+        // Snap 1 game pixel to an exact integer count of physical device pixels — zero blur!
+        const snappedCssPx = Math.max(1, Math.round(rawScale * dpr)) / dpr;
+        for (const root of uiOverlay.roots) {
+            root.style.setProperty('--lucia-px', `${snappedCssPx}px`);
+        }
+        lastCanvasW = canvasEl.clientWidth;
+        lastCanvasH = canvasEl.clientHeight;
+        lastCamTop = camera.top;
+    };
+    applyPixelGridScale();
+    if (typeof window !== 'undefined') window.addEventListener('resize', applyPixelGridScale);
 
     for (const row of data.entities) {
         const object = entities.get(row.id);
@@ -793,6 +829,7 @@ export function startGame({ scene, renderer, camera, entities }) {
     };
 
     canvas.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('contextmenu', onContextMenu);
@@ -865,7 +902,8 @@ export function startGame({ scene, renderer, camera, entities }) {
             setText(id, text) {
                 const el = uiOverlay.byId.get(id);
                 if (!el) return;
-                el.textContent = text;
+                const next = String(text ?? '');
+                if (el.textContent !== next) el.textContent = next;
             },
             setProgress(id, value) {
                 const el = uiOverlay.byId.get(id);
@@ -874,12 +912,16 @@ export function startGame({ scene, renderer, camera, entities }) {
                 if (!fill) return;
                 const maxVal = parseFloatVal(el.dataset.max, 1);
                 const pct = maxVal > 0 ? Math.max(0, Math.min(100, (value / maxVal) * 100)) : 0;
-                fill.style.width = `${pct}%`;
+                const nextWidth = `${pct.toFixed(2)}%`;
+                if (fill.style.width !== nextWidth) fill.style.width = nextWidth;
             },
             setElementClass(id, className, enabled) {
                 const el = uiOverlay.byId.get(id);
                 if (!el || !className) return;
-                el.classList.toggle(className, Boolean(enabled));
+                const desired = Boolean(enabled);
+                if (el.classList.contains(className) !== desired) {
+                    el.classList.toggle(className, desired);
+                }
             },
             wasButtonClicked(id) {
                 return frameClickedButtons.has(id);
@@ -950,6 +992,10 @@ export function startGame({ scene, renderer, camera, entities }) {
         lastTime = now;
         elapsed += dt;
 
+        if (isPixelPerfectCam &&
+            (canvas.clientWidth !== lastCanvasW || canvas.clientHeight !== lastCanvasH || camera.top !== lastCamTop)) {
+            applyPixelGridScale();
+        }
         const pads = pollGamepads();
         const serverConnected = netSession?.state === 'connected';
         frameClickedButtons = new Set(pendingClickedButtons);
@@ -1011,8 +1057,10 @@ export function startGame({ scene, renderer, camera, entities }) {
     window.addEventListener('pagehide', () => {
         renderer.setAnimationLoop(null);
         canvas.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointermove', onPointerMove);
         canvas.removeEventListener('pointerdown', onPointerDown);
         window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('resize', applyPixelGridScale);
         canvas.removeEventListener('contextmenu', onContextMenu);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);

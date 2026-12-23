@@ -41,6 +41,7 @@ std::vector<SettingsFieldDescriptor::DropdownField::Option> ModeOptions()
         Option{UIScaleProjectSettings::ToModeToken(UI::UIScaleMode::Height), "Match Height"},
         Option{UIScaleProjectSettings::ToModeToken(UI::UIScaleMode::Fit), "Fit"},
         Option{UIScaleProjectSettings::ToModeToken(UI::UIScaleMode::Fill), "Fill"},
+        Option{UIScaleProjectSettings::ToModeToken(UI::UIScaleMode::PixelPerfect), "Pixel Perfect"},
     };
 }
 

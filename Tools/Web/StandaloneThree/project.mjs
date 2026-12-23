@@ -182,6 +182,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
     const entities = [];
     const images = new Map();
     const audio = new Map();
+    const fonts = new Map();
     let entry;
     let hostId;
     let cameraId;
@@ -327,6 +328,33 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                     const stylePath = extractAssetPath(u.style, 'UIDocument.Style');
                     const styleFile = await projectFile(assetRoot, stylePath);
                     style = await readFile(styleFile, 'utf8');
+                    // Inline relative url(...) images referenced in UI stylesheets.
+                    const urlMatches = [...style.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)];
+                    for (const m of urlMatches) {
+                        const rawRef = m[2].trim();
+                        if (!rawRef || /^data:|^https?:|^editor:/i.test(rawRef)) continue;
+                        const ext = extname(rawRef).toLowerCase();
+                        if (!imageFormats.has(ext)) continue;
+                        try {
+                            const idx = await inlineImage(assetRoot, rawRef, images);
+                            const imgEntry = [...images.values()][idx];
+                            if (imgEntry) style = style.replaceAll(m[0], `url("${imgEntry.url}")`);
+                        } catch {}
+                    }
+                    // Inline project TrueType fonts so custom pixel fonts load offline.
+                    const fontDir = resolve(assetRoot, 'Fonts');
+                    try {
+                        for (const entryName of await readdir(fontDir)) {
+                            if (extname(entryName).toLowerCase() !== '.ttf') continue;
+                            const family = entryName.replace(/\.ttf$/i, '').split(/[-_]/)[0];
+                            if (!family || fonts.has(family)) continue;
+                            const fontBytes = await readFile(resolve(fontDir, entryName));
+                            fonts.set(family, {
+                                family,
+                                url: 'data:font/ttf;base64,' + fontBytes.toString('base64'),
+                            });
+                        }
+                    } catch {}
                 }
                 object.uiDocument = {
                     layout,
@@ -350,6 +378,10 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 }
                 const c = props.camera;
                 const perspective = flag(c.perspective ?? true);
+                const refW = number(c.pixelperfectreferencewidth ?? 0, 0);
+                const refH = number(c.pixelperfectreferenceheight ?? 0, 0);
+                const ppu = number(c.pixelperfectpixelsperunit ?? 32, 1);
+                const isPixelPerfect = flag(c.pixelperfect ?? false);
                 object.camera = perspective
                     ? {
                         perspective: true,
@@ -362,6 +394,8 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                         orthographicSize: number(c.orthographicsize ?? 5, 0.001),
                         near: number(c.nearz ?? 0.1, 0.0001),
                         far: number(c.farz ?? 1000, 0.0001),
+                        ...(refW > 0 && refH > 0 ? { referenceWidth: refW, referenceHeight: refH } : {}),
+                        ...(isPixelPerfect ? { pixelPerfect: true, pixelsPerUnit: ppu } : {}),
                     };
                 if (object.camera.far <= object.camera.near) throw new Error('Camera far plane must exceed near plane');
                 cameraId = row.id;
@@ -394,6 +428,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
             entities,
             images: Array.from(images.values(), image => image.url),
             audio: Object.fromEntries(audio),
+            fonts: Array.from(fonts.values()),
             cameraId,
             hostId,
             exposure,

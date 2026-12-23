@@ -8,7 +8,7 @@ namespace GameEngine::UI
 {
 // Reference modes preserve proportions; Fit keeps the reference canvas visible,
 // while Fill covers the target. Layout remains responsive on the other axis.
-enum class UIScaleMode : uint8_t { Platform, Width, Height, Fit, Fill };
+enum class UIScaleMode : uint8_t { Platform, Width, Height, Fit, Fill, PixelPerfect };
 
 struct UIScaleSettings
 {
@@ -38,6 +38,14 @@ struct UIScaleSettings
                 const float x = static_cast<float>(width) / referenceWidth;
                 const float y = static_cast<float>(height) / referenceHeight;
                 scale = mode == UIScaleMode::Fit ? std::min(x, y) : std::max(x, y);
+            }
+            break;
+        case UIScaleMode::PixelPerfect:
+            if (validWidth && validHeight)
+            {
+                const float x = static_cast<float>(width) / referenceWidth;
+                const float y = static_cast<float>(height) / referenceHeight;
+                scale = std::max(1.0f, std::floor(std::min(x, y)));
             }
             break;
         }

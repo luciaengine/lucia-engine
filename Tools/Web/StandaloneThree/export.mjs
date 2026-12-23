@@ -14,11 +14,11 @@ const packageDir = fileURLToPath(existsSync(localPackage)
     ? new URL('./', import.meta.url)
     : new URL('../../../Apps/WebLibrary/ts/', import.meta.url));
 const require = createRequire(join(packageDir, 'package.json'));
-const template = `<!doctype html>
+const renderTemplate = title => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Three.js game</title>
+<title>${title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</title>
 <link rel="icon" href="data:,">
 <style>
   body { margin: 0; background: #171c24; }
@@ -32,6 +32,19 @@ const template = `<!doctype html>
 </body>
 </html>
 `;
+
+async function resolveProjectTitle(project, sceneFile) {
+    try {
+        const cfg = JSON.parse(await readFile(join(project, 'game.config'), 'utf8'));
+        const name = typeof cfg?.name === 'string' ? cfg.name.trim()
+            : (typeof cfg?.projectName === 'string' ? cfg.projectName.trim() : '');
+        if (name) return name;
+    } catch {}
+    const folder = basename(project).trim();
+    if (folder && folder.toLowerCase() !== 'project') return folder;
+    const stem = basename(sceneFile, '.scene').trim();
+    return stem || 'Lucia Game';
+}
 
 async function projectCatalog(tool, scene) {
     const scratch = await mkdtemp(join(await realpath(tmpdir()), 'lucia-three-catalog-'));
@@ -143,7 +156,8 @@ async function exportGame(args) {
     const stage = await mkdtemp(join(dirname(output), '.' + basename(output) + '-'));
     let claimed = false;
     try {
-        await writeFile(join(stage, 'index.html'), template);
+        const pageTitle = await resolveProjectTitle(project, values.scene);
+        await writeFile(join(stage, 'index.html'), renderTemplate(pageTitle));
         await writeFile(join(stage, 'game.js'), bundled.outputFiles[0].contents);
         await writeFile(join(stage, 'THREE-LICENSE.txt'), threeLicense);
         const files = ['game.js', 'THREE-LICENSE.txt', 'index.html'];

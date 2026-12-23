@@ -164,6 +164,9 @@ function createEntity(row) {
             const halfH = row.camera.orthographicSize;
             object = new THREE.OrthographicCamera(-halfH, halfH, halfH, -halfH, row.camera.near, row.camera.far);
             object.userData.orthographicSize = halfH;
+            if (row.camera.referenceWidth > 0 && row.camera.referenceHeight > 0) {
+                object.userData.referenceAspect = row.camera.referenceWidth / row.camera.referenceHeight;
+            }
         } else {
             object = new THREE.PerspectiveCamera(row.camera.fov, 1, row.camera.near, row.camera.far);
         }
@@ -248,8 +251,22 @@ async function start() {
         renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
         const aspect = canvas.clientWidth / canvas.clientHeight;
         if (camera.isOrthographicCamera) {
-            const halfH = camera.userData.orthographicSize ?? 5;
-            const halfW = halfH * aspect;
+            const authoredHalfH = camera.userData.orthographicSize ?? 5;
+            const refAspect = camera.userData.referenceAspect ?? 0;
+            let halfH = authoredHalfH;
+            let halfW = authoredHalfH * aspect;
+            if (refAspect > 0) {
+                const authoredHalfW = authoredHalfH * refAspect;
+                if (aspect > refAspect) {
+                    // Fill ultrawide/widescreen viewports edge-to-edge without black pillarboxes.
+                    halfW = authoredHalfW;
+                    halfH = Math.max(authoredHalfH * 0.72, halfW / aspect);
+                } else if (aspect < refAspect * 0.82) {
+                    // Keep the full horizontal battlefield visible on narrow portrait viewports.
+                    halfW = authoredHalfW;
+                    halfH = halfW / aspect;
+                }
+            }
             camera.left = -halfW;
             camera.right = halfW;
             camera.top = halfH;

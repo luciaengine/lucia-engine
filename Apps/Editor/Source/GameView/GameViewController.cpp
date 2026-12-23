@@ -487,6 +487,19 @@ bool GameViewController::DeclareGameUICompositeRG(Rendering::RenderGraph::RGFram
     m_GameUiWidth = outDesc.Width;
     m_GameUiHeight = outDesc.Height;
     m_GameUiScale.Apply(*m_GameUI->GetUIManager());
+    if (m_PixelPerfectStateRG.Active &&
+        m_PixelPerfectStateRG.ReferenceWidth > 0 &&
+        m_PixelPerfectStateRG.ReferenceHeight > 0 &&
+        m_GameUI->GetUIManager()->GetScaleSettings().mode == UI::UIScaleMode::Platform)
+    {
+        // Lock overlay game UI to the camera's integer reference pixel grid (e.g. 512x288)
+        // so HUD pixels match world sprite pixels sharply with zero blur.
+        UI::UIScaleSettings ppScale;
+        ppScale.mode = UI::UIScaleMode::PixelPerfect;
+        ppScale.referenceWidth = static_cast<float>(m_PixelPerfectStateRG.ReferenceWidth);
+        ppScale.referenceHeight = static_cast<float>(m_PixelPerfectStateRG.ReferenceHeight);
+        m_GameUI->GetUIManager()->SetScaleSettings(ppScale);
+    }
     m_GameUI->UpdateAndRender(frame, target, targetSpace, outDesc.Width, outDesc.Height);
     return true;
 }

@@ -2352,6 +2352,10 @@ TEST(GameUIHostTests, ReferenceModesRespondToAspectRatioChanges)
     settings.mode = UI::UIScaleMode::Fill;
     EXPECT_FLOAT_EQ(settings.Resolve(800, 800, 2.0f), 1.0f);
     EXPECT_FLOAT_EQ(settings.Resolve(3200, 800, 2.0f), 2.0f);
+    UI::UIScaleSettings pp{UI::UIScaleMode::PixelPerfect, 512.0f, 288.0f};
+    EXPECT_FLOAT_EQ(pp.Resolve(1600, 850, 1.0f), 2.0f);
+    EXPECT_FLOAT_EQ(pp.Resolve(1536, 864, 1.0f), 3.0f);
+    EXPECT_FLOAT_EQ(pp.Resolve(400, 200, 1.0f), 1.0f);
     settings.referenceWidth = 0.0f;
     EXPECT_FLOAT_EQ(settings.Resolve(800, 800, 1.5f), 1.5f);
     settings.mode = UI::UIScaleMode::Platform;
@@ -2362,7 +2366,7 @@ TEST(GameUIHostTests, ScaleConfigRoundTripsEveryMode)
 {
     const auto path = std::filesystem::temp_directory_path() / ("ui-scale-" + GUID::Generate().ToString() + ".json");
     for (const auto mode : {UI::UIScaleMode::Platform, UI::UIScaleMode::Width, UI::UIScaleMode::Height,
-                            UI::UIScaleMode::Fit, UI::UIScaleMode::Fill})
+                            UI::UIScaleMode::Fit, UI::UIScaleMode::Fill, UI::UIScaleMode::PixelPerfect})
     {
         GameEngine::GameConfig config;
         config.uiScale = {mode, 1234.0f, 567.0f};
