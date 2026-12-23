@@ -101,6 +101,7 @@ class LayerContact
     };
     mutable std::vector<Bounds> m_Faces, m_Nodes;
     mutable size_t m_Built = 0;
+    int m_NextId = 0;
     bool m_Projection = false;
     float m_Proximity = .025f;
 
@@ -489,6 +490,8 @@ public:
         return id;
     }
 
+    int NextId() const { return m_NextId; }
+
     void Add(int id, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 motion = {})
     {
         AddMoving(id,a,b,c,a-motion,b-motion,c-motion);
@@ -497,6 +500,7 @@ public:
     void AddMoving(int id, glm::vec3 a, glm::vec3 b, glm::vec3 c,
                    glm::vec3 oldA, glm::vec3 oldB, glm::vec3 oldC, glm::vec3 outward = {})
     {
+        m_NextId = std::max(m_NextId, id + 1);
         auto n = glm::cross(b-a,c-a);
         if (glm::dot(n,n) < 1.e-15f)
             return;

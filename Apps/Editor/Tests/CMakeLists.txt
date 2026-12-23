@@ -558,13 +558,18 @@ add_test(NAME AiAssistantPanelTests COMMAND AiAssistantPanelTests)
 # browser stand-in, the MCP session, token renewal, the tool requests and the import's checks,
 # against a fake Tripo on PlatformTestSupport's loopback server. No network or editor process.
 add_executable(HumanoidTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/UndoRedo/History/HistoryGraph.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/UndoRedo/UndoRedoService.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Tests/HumanoidTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/CharacterDocument.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/HumanoidPanel.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/StarterRig.cpp)
 target_include_directories(HumanoidTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Include ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor)
-target_link_libraries(HumanoidTests PRIVATE Engine PlatformTestSupport nlohmann_json::nlohmann_json GTest::gtest_main)
+target_link_libraries(HumanoidTests PRIVATE Engine EditorSDK PlatformTestSupport nlohmann_json::nlohmann_json GTest::gtest_main)
+target_compile_definitions(HumanoidTests PRIVATE
+    GE_REPO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    GE_HUMANOID_PREBUILT_DIR="${CMAKE_BINARY_DIR}/PackagesPrebuilt/$<CONFIG>/humanoid")
+if(TARGET GePkgModule_HumanoidHair)
+    add_dependencies(HumanoidTests GePkgModule_HumanoidHair)
+endif()
 target_compile_features(HumanoidTests PRIVATE cxx_std_20)
 ge_set_output_tests(HumanoidTests)
 ge_stage_runtime_dependencies(HumanoidTests)

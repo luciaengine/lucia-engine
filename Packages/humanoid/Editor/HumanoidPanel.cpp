@@ -253,7 +253,7 @@ void HumanoidPanel::OnLayoutBound()
                 return;
             m_JointFilter = value;
             m_JointPage = 0;
-            PostAction([this] { Refresh(); });
+            PostSafeAction([this] { Refresh(); });
         };
         search->SetOnQueryChanging(filter);
         search->SetOnQueryChanged(filter);
@@ -1137,7 +1137,7 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
         if (m_ControlFilter == val)
             return;
         m_ControlFilter = val;
-        PostAction([this] { Refresh(); });
+        PostSafeAction([this] { Refresh(); });
     };
     filter->SetOnQueryChanging(onFilter);
     filter->SetOnQueryChanged(onFilter);
@@ -1693,7 +1693,7 @@ void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
         if (m_ControlFilter == val)
             return;
         m_ControlFilter = val;
-        PostAction([this] { Refresh(); });
+        PostSafeAction([this] { Refresh(); });
     };
     filter->SetOnQueryChanging(onFilter);
     filter->SetOnQueryChanged(onFilter);
@@ -3008,7 +3008,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         if (m_ControlFilter == val)
             return;
         m_ControlFilter = val;
-        PostAction([this] { Refresh(); });
+        PostSafeAction([this] { Refresh(); });
     };
     filter->SetOnQueryChanging(onFilter);
     filter->SetOnQueryChanged(onFilter);
@@ -4194,7 +4194,7 @@ void HumanoidPanel::AddAnimation(UIElement& fields)
             m_History.Commit();
             if (!changed)
                 Status("Could not switch animation keys. Reopen the original GLB.");
-            PostAction([this] { Refresh(); });
+            PostSafeAction([this] { Refresh(); });
         });
     }
     auto& animations = model["animations"];
@@ -4392,9 +4392,12 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
             e.Stop();
             if (!m_OpenPicker)
                 return Status("The color picker requires an Editor with package picker support.");
-            auto& pbr = m_Document.Model["materials"][index]["pbrMetallicRoughness"];
-            const Json original = pbr.value("baseColorFactor", Json::array({1, 1, 1, 1}));
-            const bool hadColor = pbr.contains("baseColorFactor");
+            const auto& mat = m_Document.Model["materials"][index];
+            const auto pbrIt = mat.find("pbrMetallicRoughness");
+            const bool hasPbr = pbrIt != mat.end() && pbrIt->is_object();
+            const bool hadColor = hasPbr && pbrIt->contains("baseColorFactor");
+            const Json original = hasPbr ? pbrIt->value("baseColorFactor", Json::array({1, 1, 1, 1}))
+                                         : Json::array({1, 1, 1, 1});
             const ColorLinear start(original[0], original[1], original[2], 1.f);
             const auto argb = InspectorUI::HdrColorToPickerState(start, 1.f).Argb;
             auto apply = [panel = UIElement::MakeWeakRef(this), swatch, label, index, original, hadColor, argb]
@@ -4403,12 +4406,20 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
                 if (!owner || !swatch.Get() || !label.Get())
                     return;
                 owner->m_History.Begin(owner->m_Undo, "Change Humanoid color");
-                auto& material = owner->m_Document.Model["materials"][index]["pbrMetallicRoughness"];
+                auto& matObj = owner->m_Document.Model["materials"][index];
                 const auto rgb = InspectorUI::PickerStateToHdrColor(value, 1.f, 1.f);
                 if (value == argb && !hadColor)
-                    material.erase("baseColorFactor");
+                {
+                    if (auto it = matObj.find("pbrMetallicRoughness"); it != matObj.end() && it->is_object())
+                        it->erase("baseColorFactor");
+                }
                 else
+                {
+                    auto& material = matObj["pbrMetallicRoughness"];
+                    if (!material.is_object())
+                        material = Json::object();
                     material["baseColorFactor"] = value == argb ? original : Json::array({rgb.r, rgb.g, rgb.b, original[3]});
+                }
                 InspectorUI::StyleColorSwatch(swatch.Get(), value);
                 label.Get()->SetText(std::format("#{:06X}", value & 0xffffff));
                 owner->m_Dirty = true;
@@ -4906,7 +4917,7 @@ void HumanoidPanel::BindTools()
     });
     bind("HOverlay"_sid, [this] {
         const bool next = !m_FloatingNav;
-        PostAction([this, next] {
+        PostSafeAction([this, next] {
             ApplyNavOverlayMode(next, true);
             UpdateButtons();
         });

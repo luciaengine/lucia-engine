@@ -41,6 +41,7 @@ public:
     std::vector<std::string> GetAnimationNames() const;
 
 private:
+    friend struct HumanoidPanelTestAccess;
     void BindTools();
     void ApplyNavOverlayMode(bool floating, bool save);
     void BindNavOverlayDrag();

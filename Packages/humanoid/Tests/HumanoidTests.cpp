@@ -10,13 +10,21 @@
 #include "HumanoidNavigation.h"
 #include "Authoring.h"
 #include "CharacterDocument.h"
+#include "HumanoidPanel.h"
 #include "StarterRig.h"
 
 #include "Assets/ModelAsset.h"
 #include "Image/Encode.h"
 #include "JobSystem/WorkStealingThreadPool.h"
+#include "NativeScripting/PrebuiltModuleBinaries.h"
+#include "NativeScripting/ToolchainFingerprint.h"
+#include "UI/Controls/Label.h"
+#include "UI/Controls/SearchFieldWithFilter.h"
+#include "UI/Controls/TextField.h"
+#include "UI/UIManager.h"
 #include "UndoRedo/UndoRedoService.h"
 
+#include <fstream>
 #include <gtest/gtest.h>
 #include <numbers>
 
@@ -3424,6 +3432,188 @@ TEST(Humanoid, ParallelRenderMatchesSerialAndInteractiveResizeScalesPan)
     ASSERT_TRUE(serialPreview.Resize(1099.f, 652.f));
     EXPECT_EQ(serialPreview.Width, 1099);
     EXPECT_EQ(serialPreview.Height, 652);
+}
+
+TEST(Humanoid, RuntimePrebuiltBinaryMatchesPackageManifest)
+{
+    const std::filesystem::path manifestPath =
+        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Packages/humanoid/package.json";
+    std::ifstream stream(manifestPath);
+    ASSERT_TRUE(stream.is_open()) << manifestPath;
+    const nlohmann::json manifest = nlohmann::json::parse(stream);
+    ASSERT_TRUE(manifest.contains("modules") && manifest["modules"].is_array());
+
+    int runtimeCppModules = 0;
+    for (const auto& entry : manifest["modules"])
+    {
+        if (entry.value("kind", "") != "Runtime" || entry.value("lang", "") != "Cpp")
+            continue;
+        ++runtimeCppModules;
+        const std::string moduleName = entry.at("name").get<std::string>();
+        const std::string prebuiltRel = entry.at("prebuilt").get<std::string>();
+        const std::filesystem::path prebuiltDir =
+            std::filesystem::path(GE_HUMANOID_PREBUILT_DIR) / prebuiltRel;
+        const auto lookup = NativeScripting::FindPrebuiltModule(
+            prebuiltDir, NativeScripting::HostToolchainFingerprint(), moduleName, "");
+        EXPECT_FALSE(lookup.Dll.empty())
+            << "Declared runtime C++ module '" << moduleName << "' not found under "
+            << prebuiltDir << " (" << lookup.Reason << ")";
+    }
+    EXPECT_EQ(runtimeCppModules, 1);
+}
+
+struct HumanoidPanelTestAccess
+{
+    static void Bind(HumanoidPanel& panel) { panel.OnLayoutBound(); }
+};
+
+TEST(Humanoid, SearchFilterDeferredRefreshSkipsDetachedOrDestroyedPanel)
+{
+    UIManager manager(nullptr);
+    auto rootOwned = std::make_unique<UIElement>();
+    UIElement* root = rootOwned.get();
+    manager.SetRoot(std::move(rootOwned));
+
+    auto attachPanel = [&]() {
+        auto panelOwned = std::make_unique<HumanoidPanel>();
+        HumanoidPanel* panel = panelOwned.get();
+
+        auto searchOwned = std::make_unique<SearchFieldWithFilter>();
+        searchOwned->SetId("HumanoidSearch");
+        SearchFieldWithFilter* search = searchOwned.get();
+        panel->AddChild(std::move(searchOwned));
+
+        auto nameOwned = std::make_unique<Label>();
+        nameOwned->SetId("CharacterName");
+        Label* nameLabel = nameOwned.get();
+        panel->AddChild(std::move(nameOwned));
+
+        auto fieldsOwned = std::make_unique<UIElement>();
+        fieldsOwned->SetId("CharacterFields");
+        panel->AddChild(std::move(fieldsOwned));
+
+        root->AddChild(std::move(panelOwned));
+        HumanoidPanelTestAccess::Bind(*panel);
+        return std::tuple{panel, search, nameLabel};
+    };
+
+    // Detaching removes the panel from the UIManager without freeing it, letting
+    // the test observe deterministically whether the deferred Refresh() still ran.
+    {
+        auto [panel, search, nameLabel] = attachPanel();
+        nameLabel->SetText("SENTINEL");
+        ASSERT_NE(search->GetField(), nullptr);
+        ASSERT_TRUE(search->GetField()->OnChar('s'));
+
+        auto detached = root->TakeChild(panel);
+        ASSERT_NE(detached, nullptr);
+        manager.DrainDeferredActionsOnce();
+        EXPECT_EQ(nameLabel->GetText(), "SENTINEL");
+    }
+
+    // Destroying the panel before draining must not touch freed memory.
+    {
+        auto [panel, search, nameLabel] = attachPanel();
+        (void)nameLabel;
+        ASSERT_NE(search->GetField(), nullptr);
+        ASSERT_TRUE(search->GetField()->OnChar('h'));
+        root->RemoveChild(panel);
+        manager.DrainDeferredActionsOnce();
+    }
+}
+
+TEST(Humanoid, ColorSwatchClickHandlesMaterialWithoutPbrMetallicRoughness)
+{
+    auto doc = MakeStarterRig();
+    ASSERT_TRUE(doc.Model.contains("materials") && doc.Model["materials"].is_array() &&
+                !doc.Model["materials"].empty());
+    doc.Model["materials"][0].erase("pbrMetallicRoughness");
+    ASSERT_FALSE(doc.Model["materials"][0].contains("pbrMetallicRoughness"));
+
+    const std::filesystem::path tempGlb =
+        std::filesystem::temp_directory_path() / "lucia_humanoid_no_pbr_test.glb";
+    {
+        std::ofstream out(tempGlb, std::ios::binary | std::ios::trunc);
+        const std::string encoded = doc.Encode();
+        out.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+    }
+    struct Cleanup
+    {
+        std::filesystem::path Path;
+        ~Cleanup()
+        {
+            std::error_code ec;
+            std::filesystem::remove(Path, ec);
+        }
+    } cleanup{tempGlb};
+
+    UIManager manager(nullptr);
+    auto rootOwned = std::make_unique<UIElement>();
+    auto panelOwned = std::make_unique<HumanoidPanel>();
+    HumanoidPanel* panel = panelOwned.get();
+    auto fieldsOwned = std::make_unique<UIElement>();
+    fieldsOwned->SetId("CharacterFields");
+    panel->AddChild(std::move(fieldsOwned));
+    rootOwned->AddChild(std::move(panelOwned));
+    manager.SetRoot(std::move(rootOwned));
+
+    bool pickerOpened = false;
+    ColorPickerCallbacks capturedCallbacks;
+    panel->SetOpenColorPickerWindow([&](uint32, float, ColorPickerCallbacks callbacks) {
+        pickerOpened = true;
+        capturedCallbacks = std::move(callbacks);
+    });
+
+    ASSERT_EQ(panel->OpenFile(tempGlb), "");
+    UIElement* swatch = panel->FindById("HumanoidColor0"_sid);
+    ASSERT_NE(swatch, nullptr);
+
+    UIEvent click;
+    click.Id = kEventMouseDown;
+    ASSERT_NO_THROW(swatch->DispatchEvent<kEventMouseDown>(click));
+    EXPECT_TRUE(pickerOpened);
+    ASSERT_TRUE(capturedCallbacks.onCancel);
+    ASSERT_TRUE(capturedCallbacks.onApply);
+    ASSERT_NO_THROW(capturedCallbacks.onCancel());
+    ASSERT_NO_THROW(capturedCallbacks.onApply(0xff336699u, true));
+}
+
+TEST(Humanoid, LayeredGarmentsOfSameKindCollideAgainstEachOther)
+{
+    auto makePanel = [](float halfW, float yLow, float yHigh, float z) {
+        Mesh mesh;
+        mesh.Vertices.resize(3);
+        const glm::vec3 corners[] = {{-halfW, yLow, z}, {halfW, yLow, z}, {0.f, yHigh, z}};
+        for (size_t i = 0; i < 3; ++i)
+        {
+            std::copy_n(glm::value_ptr(corners[i]), 3, mesh.Vertices[i].Position);
+            mesh.Vertices[i].Normal[2] = 1.f;
+        }
+        mesh.Indices = {0, 1, 2};
+        return mesh;
+    };
+
+    const Mesh innerMesh = makePanel(.3f, .3f, .8f, .24f);
+    const Mesh outerMesh = makePanel(.04f, .42f, .6f, .248f);
+    LiveCloth innerCloth, outerCloth;
+    Vector<Vertex> innerOut, outerOut;
+
+    constexpr int kTopKind = 1;
+    for (int frame = 0; frame < 12; ++frame)
+    {
+        ClothContacts contacts;
+        contacts.Layer = 0;
+        innerCloth.Step(innerMesh, {}, 1.f / 60.f, {}, 1.f, 0.f, kTopKind, contacts, innerOut);
+        contacts.Layer = 1;
+        outerCloth.Step(outerMesh, {}, 1.f / 60.f, {0.f, 0.f, -24.f}, .4f, .8f, kTopKind, contacts, outerOut);
+    }
+
+    float innerMinZ = innerOut[0].Position[2];
+    for (const auto& v : innerOut)
+        innerMinZ = std::min(innerMinZ, v.Position[2]);
+
+    for (const auto& v : outerOut)
+        EXPECT_GE(v.Position[2], innerMinZ + .003f);
 }
 
 }

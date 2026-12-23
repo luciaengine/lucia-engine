@@ -445,6 +445,7 @@ public:
             return;
         }
         ClothFoldContact folds;
+        const int contactId = contacts.NextId();
         for (size_t i = 0; i < n; ++i)
         {
             auto& p = m_Current[i];
@@ -455,7 +456,7 @@ public:
             p = folds.Resolve(m_Bind[i],p,gap);
             if (conform && m_Anchors[i].Influence > 0)
                 continue;
-            p = initial && !fitted ? contacts.Resolve(id,p,gap) : contacts.Sweep(id,m_Start[i],p,gap);
+            p = initial && !fitted ? contacts.Resolve(contactId,p,gap) : contacts.Sweep(contactId,m_Start[i],p,gap);
         }
         if (!fitted && !initial)
             LayerContact::SeparateFolds(mesh.Indices,m_Current,m_Start,m_Bind,m_Free,gap);
@@ -464,11 +465,11 @@ public:
             if (conform && (m_Anchors[a].Influence > 0 || m_Anchors[b].Influence > 0))
                 continue;
             if (length > .06f)
-                contacts.SweepEdge(id,m_Start[a],m_Start[b],m_Current[a],m_Current[b],gap);
+                contacts.SweepEdge(contactId,m_Start[a],m_Start[b],m_Current[a],m_Current[b],gap);
             else
             {
                 const auto p = (m_Current[a]+m_Current[b])*.5f;
-                const auto d = contacts.Sweep(id,(m_Start[a]+m_Start[b])*.5f,p,gap)-p;
+                const auto d = contacts.Sweep(contactId,(m_Start[a]+m_Start[b])*.5f,p,gap)-p;
                 m_Current[a] += d;
                 m_Current[b] += d;
             }
@@ -490,7 +491,7 @@ public:
             // Recheck the constrained path and cancel the correction velocity.
             if (!initial && !fitted && (limited || projected != local))
             {
-                const auto safe = contacts.Sweep(id,m_Start[i],p,gap);
+                const auto safe = contacts.Sweep(contactId,m_Start[i],p,gap);
                 if (safe != p)
                     m_Previous[i] = p = safe;
             }
@@ -546,12 +547,12 @@ public:
         {
             const auto a = mesh.Indices[i-2], b = mesh.Indices[i-1], c = mesh.Indices[i];
             if (conform)
-                contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],
+                contacts.AddMoving(contactId,m_Resolved[a],m_Resolved[b],m_Resolved[c],
                                    m_Resolved[a],m_Resolved[b],m_Resolved[c],
                                    contacts.Body.Outward(m_Anchors[a])+contacts.Body.Outward(m_Anchors[b])+
                                    contacts.Body.Outward(m_Anchors[c]));
             else
-                contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],m_Start[a],m_Start[b],m_Start[c]);
+                contacts.AddMoving(contactId,m_Resolved[a],m_Resolved[b],m_Resolved[c],m_Start[a],m_Start[b],m_Start[c]);
         }
         SurfaceNormals(mesh,out);
     }

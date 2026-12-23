@@ -1472,7 +1472,7 @@ option(BUILD_PLAYER "Build the standalone Player runtime" ON)
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_HumanoidHair
         PACKAGE humanoid
-        MODULE_NAME Humanoid
+        MODULE_NAME HumanoidHair
         SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/humanoid/Native
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime)
