@@ -134,8 +134,9 @@ TEST_F(EditorTopToolbarTest, BudgetFollowsSearchAndOpensItsPanelOnce)
     EXPECT_EQ(ids, (std::vector<std::string>{
         "TopToolbarLeft1", "TopToolbarLeft2", "TopToolbarPackages", "TopToolbarLeft3",
         "TopToolbarTodos", "TopToolbarBookmarks", "TopToolbarBuild", "TopToolbarSettings",
-        "TopToolbarLog", "TopToolbarMixer", "TopToolbarRight1", "TopToolbarPanel.LucAiCanvas", "TopToolbarHelp",
-        "TopToolbarPanel.Assistant", "TopToolbarUniversalSearch", "TopToolbarPanel.PerformanceBudget"}));
+        "TopToolbarLog", "TopToolbarMixer", "TopToolbarRight1", "TopToolbarHelp",
+        "TopToolbarPanel.Assistant", "TopToolbarPanel.LucAiCanvas", "TopToolbarUniversalSearch",
+        "TopToolbarPanel.PerformanceBudget"}));
 
     auto* budget = dynamic_cast<Button*>(root->FindById(GameEngine::HashStringId("TopToolbarPanel.PerformanceBudget")));
     ASSERT_NE(budget, nullptr);
@@ -174,6 +175,41 @@ TEST_F(EditorTopToolbarTest, AiBoardOpensOnceFromTheLeftToolbar)
     EXPECT_FALSE(board->HasClass("hidden"));
     board->TriggerClick();
     EXPECT_EQ(opened, (std::vector<std::string>{"LucAiCanvas"}));
+}
+
+TEST_F(EditorTopToolbarTest, AiAssistantSitsLeftAndSearchRightOfAiBoardByDefault)
+{
+    std::ifstream in(GameEngine::TestPaths::ExecutableDirectory() / "Assets/UI/controls/EditorTopToolbar.uxml");
+    ASSERT_TRUE(in);
+    const std::string xml{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    GameEngine::UIRegistration::RegisterBuiltInControls();
+    std::unique_ptr<UIElement> root;
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(xml, root));
+
+    EditorTopToolbar toolbar;
+    EditorTopToolbar::Callbacks callbacks;
+    callbacks.getPanelMenuEntries = [] {
+        return std::vector<EditorTopToolbar::PanelMenuEntry>{
+            {"AIAssistant", "AI Assistant", {}, {}, true, {}},
+            {"LucAiCanvas", "AI Board", {}, "ai-board-icon", false, {}},
+            {"Humanoid", "Humanoid", {}, {}, true, {}},
+            {"PerformanceBudget", "Performance Budget", {}, "dock-performance-budget-icon", false, {}}};
+    };
+    toolbar.WireControls(root.get(), nullptr, callbacks);
+    toolbar.SyncPanelButtons(root.get());
+    toolbar.SyncPanelButtons(root.get());
+
+    auto* board = root->FindById(GameEngine::HashStringId("TopToolbarPanel.LucAiCanvas"));
+    ASSERT_NE(board, nullptr);
+    std::vector<std::string> ids;
+    for (const auto& child : board->GetParent()->GetChildren())
+        ids.push_back(child->GetId());
+    EXPECT_EQ(ids, (std::vector<std::string>{
+        "TopToolbarLeft1", "TopToolbarLeft2", "TopToolbarPackages", "TopToolbarLeft3",
+        "TopToolbarTodos", "TopToolbarBookmarks", "TopToolbarBuild", "TopToolbarSettings",
+        "TopToolbarLog", "TopToolbarMixer", "TopToolbarRight1", "TopToolbarHelp",
+        "TopToolbarPanel.Humanoid", "TopToolbarPanel.AIAssistant", "TopToolbarPanel.LucAiCanvas",
+        "TopToolbarUniversalSearch", "TopToolbarPanel.PerformanceBudget"}));
 }
 
 TEST_F(EditorTopToolbarTest, PlayButtonTooltipMatchesAudioMuteState)

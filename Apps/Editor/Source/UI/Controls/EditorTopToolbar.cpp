@@ -117,7 +117,7 @@ std::string MakePanelButtonId(std::string_view panelId)
 const std::vector<Editor::ToolbarDragDrop::ContainerConfig>& TopToolbarContainers()
 {
     static const std::vector<Editor::ToolbarDragDrop::ContainerConfig> kContainers = {
-        {"toolbar-icons-left",   "ui.toolbar.left.v3.order",   "top-toolbar-left"},
+        {"toolbar-icons-left",   "ui.toolbar.left.v4.order",   "top-toolbar-left"},
         {"toolbar-icons-center", "ui.toolbar.center.v2.order", "top-toolbar-center"},
         {"toolbar-icons-right",  "ui.toolbar.right.v2.order",  "top-toolbar-right"},
     };
@@ -768,8 +768,10 @@ void EditorTopToolbar::SyncPanelButtons(UIElement* rootEl)
 {
     if (!rootEl || !m_GetPanelMenuEntries || !m_OpenPanel)
         return;
-    UIElement* search = rootEl->FindById(HashStringId(EditorPanelIds::TopToolbarUniversalSearch));
-    if (!search || !search->GetParent())
+    UIElement* anchor = rootEl->FindById(HashStringId("TopToolbarPanel.LucAiCanvas"));
+    if (!anchor || !anchor->GetParent())
+        anchor = rootEl->FindById(HashStringId(EditorPanelIds::TopToolbarUniversalSearch));
+    if (!anchor || !anchor->GetParent())
         return;
 
     auto prefs = Editor::OpenEditorPreferences();
@@ -782,14 +784,23 @@ void EditorTopToolbar::SyncPanelButtons(UIElement* rootEl)
         const std::string buttonId = MakePanelButtonId(panel.panelId);
         if (FindFixedPanelButton(panel.panelId) || rootEl->FindById(HashStringId(buttonId)))
             continue;
-        AddPanelButton(*search, panel, buttonId, prefs);
+        UIElement* insertBefore = anchor;
+        if (panel.panelId != "AIAssistant")
+        {
+            if (UIElement* aiAssistant = rootEl->FindById(HashStringId("TopToolbarPanel.AIAssistant"));
+                aiAssistant && aiAssistant->GetParent() == anchor->GetParent())
+            {
+                insertBefore = aiAssistant;
+            }
+        }
+        AddPanelButton(*insertBefore, panel, buttonId, prefs);
         added = true;
         addedSavedButton = addedSavedButton || IsInSavedButtonOrder(prefs, buttonId);
     }
     if (!added || !m_DragDrop)
         return;
     m_DragDrop->Setup(rootEl, TopToolbarContainers());
-    // A button the user moved before goes back to its saved place; a new one stays before search.
+    // A button the user moved before goes back to its saved place; a new one stays before AI Board.
     if (addedSavedButton)
         m_DragDrop->LoadButtonOrder(rootEl, TopToolbarContainers());
 }

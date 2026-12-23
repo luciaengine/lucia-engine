@@ -205,7 +205,7 @@ namespace
 {
 constexpr const char* kIconRunClass = "toolbar-icons-left";
 constexpr const char* kSectionClass = "top-toolbar-left";
-constexpr const char* kTopToolbarSettingsKey = "ui.toolbar.left.v3.order";
+constexpr const char* kTopToolbarSettingsKey = "ui.toolbar.left.v4.order";
 
 // Section (400x32) owns the empty bar; the icon run (80x32) hugs the button.
 // A pointer at x=200 is inside the section and outside the icon run.
