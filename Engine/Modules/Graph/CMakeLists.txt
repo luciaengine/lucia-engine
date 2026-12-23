@@ -12,6 +12,7 @@ set(GRAPH_SOURCES
     Source/GraphAsset.cpp
     Source/GameLogicActionCatalog.cpp
     Source/GameLogicGraphCompiler.cpp
+    Source/GameLogicGraphExecutor.cpp
     Source/GameLogicRuntime.cpp
     Source/GraphFsmRuntime.cpp
     Source/MaterialGraphCompiler.cpp
@@ -29,6 +30,7 @@ set(GRAPH_HEADERS
     Include/Graph/GameLogicActionCatalog.h
     Include/Graph/NodeParamOption.h
     Include/Graph/GameLogicGraphCompiler.h
+    Include/Graph/GameLogicGraphExecutor.h
     Include/Graph/GameLogicRuntime.h
     Include/Graph/GraphFsmRuntime.h
     Include/Graph/MaterialGraphCompiler.h

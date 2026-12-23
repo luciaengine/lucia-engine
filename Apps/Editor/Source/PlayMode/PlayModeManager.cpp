@@ -1,4 +1,5 @@
 #include "PlayMode/PlayModeManager.h"
+#include "PlayMode/GameLogicPlayModeRunner.h"
 #include "Editor/Settings/PhysicsProjectSettings.h"
 #include "PhysicsECS/PhysicsWorldSettingsHelpers.h"
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
@@ -580,6 +581,12 @@ void PlayModeManager::EnterPlayMode()
     // User C++ systems begin: OnStart on every registered system. They tick only during play,
     // after the snapshot — so any entities OnStart spawns are cleaned up by the exit restore.
     GameEngine::NativeScripting::StartUserSystems(*m_World);
+    if (m_World)
+    {
+        if (!m_GameLogicRunner)
+            m_GameLogicRunner = std::make_unique<GameLogicPlayModeRunner>();
+        m_GameLogicRunner->Start(*m_World);
+    }
 
     // Managed play-mode enter hook (native binds cached function pointers). A
     // failed resolve must NOT latch for the whole session: on a fresh-cache cold
@@ -687,6 +694,8 @@ void PlayModeManager::ExitPlayMode()
 
     // User C++ systems end: OnDestroy on each (before the snapshot restore, so a system can tear
     // down resources it created while the play world is still live).
+    if (m_GameLogicRunner)
+        m_GameLogicRunner->Stop();
     if (m_World)
         GameEngine::NativeScripting::StopUserSystems(*m_World);
 
@@ -898,9 +907,17 @@ void PlayModeManager::Tick(float deltaSeconds)
     // User C++ systems: OnUpdate(world, dt) on each, every play frame.
     if (m_World)
         GameEngine::NativeScripting::TickUserSystems(*m_World, deltaSeconds);
+    if (m_World && m_GameLogicRunner)
+        m_GameLogicRunner->Tick(*m_World, deltaSeconds);
 
     if (m_NetworkPieCluster && m_NetworkPieCluster->IsRunning())
         m_NetworkPieCluster->Update(deltaSeconds);
+}
+
+const GameLogicExecutionTrace* PlayModeManager::GetLatestGameLogicTrace(
+    const GUID& guid, const std::filesystem::path& path) const
+{
+    return m_GameLogicRunner ? m_GameLogicRunner->GetLatestTrace(guid, path) : nullptr;
 }
 
 void PlayModeManager::PauseSimulationClock()

@@ -2,9 +2,82 @@
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 namespace GameEngine
 {
+
+namespace
+{
+bool TryParseVec3Text(std::string_view text, GameLogicVec3& out)
+{
+    if (text.empty())
+        return false;
+    std::string normalized(text);
+    for (char& c : normalized)
+    {
+        if (c == ',' || c == ';' || c == '(' || c == ')')
+            c = ' ';
+    }
+    std::istringstream in(normalized);
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    if (!(in >> x >> y))
+        return false;
+    (void)(in >> z);
+    out = {x, y, z};
+    return true;
+}
+
+std::string FormatVec3Text(GameLogicVec3 value)
+{
+    std::ostringstream out;
+    out << value.X << ", " << value.Y << ", " << value.Z;
+    return out.str();
+}
+} // namespace
+
+GameLogicVec3 GameLogicRuntimeContext::GetVector3Variable(std::string_view name, GameLogicVec3 fallback)
+{
+    const std::string raw = GetStringVariable(name);
+    GameLogicVec3 parsed{};
+    if (TryParseVec3Text(raw, parsed))
+        return parsed;
+    return fallback;
+}
+
+void GameLogicRuntimeContext::SetVector3Variable(std::string_view name, GameLogicVec3 value)
+{
+    SetVariable(name, FormatVec3Text(value));
+}
+
+bool GameLogicRuntimeContext::MoveToward(GameLogicEntityId entity, GameLogicVec3 target, float speed,
+                                         float arrivalRadius)
+{
+    if (entity == 0)
+        return false;
+    const GameLogicVec3 current = GetPosition(entity);
+    const GameLogicVec3 delta{target.X - current.X, target.Y - current.Y, target.Z - current.Z};
+    const float distance = Vector3Magnitude(delta);
+    const float effectiveRadius = std::max(0.0f, arrivalRadius);
+    if (distance <= effectiveRadius)
+        return true;
+
+    const float dt = std::max(0.0f, GetDeltaTime());
+    const float step = std::max(0.0f, speed) * dt;
+    if (step <= 0.0f)
+        return false;
+    if (distance - step <= effectiveRadius || step >= distance)
+    {
+        SetPosition(entity, target);
+        return true;
+    }
+
+    const float inv = step / distance;
+    SetPosition(entity, {current.X + delta.X * inv, current.Y + delta.Y * inv, current.Z + delta.Z * inv});
+    return false;
+}
 
 bool GameLogicRuntimeContext::CompareFloat(float a, float b, std::string_view comparison)
 {

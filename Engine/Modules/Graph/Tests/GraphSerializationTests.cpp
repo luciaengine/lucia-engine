@@ -1,3 +1,6 @@
+#include "Graph/GameLogicActionCatalog.h"
+#include "Graph/GameLogicGraphCompiler.h"
+#include "Graph/GameLogicGraphExecutor.h"
 #include "Graph/GraphGlslAuthoring.h"
 #include "Graph/GraphModel.h"
 #include "Graph/GraphTypeRegistry.h"
@@ -14,6 +17,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 using GameEngine::Graph::FromJson;
@@ -965,4 +969,185 @@ TEST(GraphSerializationTest, MissingPortOnLinkFailsValidate)
     link.TargetPortId = "in";
     model.Links.push_back(std::move(link));
     EXPECT_FALSE(model.Validate());
+}
+
+namespace
+{
+
+class MockRtsContext final : public GameEngine::GameLogicRuntimeContext
+{
+public:
+    GameEngine::GameLogicEntityId Self() const override { return 1; }
+    float GetDeltaTime() override { return DeltaTime; }
+    float GetTime() override { return Time; }
+
+    bool GetBoolVariable(std::string_view name, bool fallback = false) override
+    {
+        const auto it = Vars.find(std::string(name));
+        if (it == Vars.end())
+            return fallback;
+        return it->second == "true" || it->second == "1";
+    }
+    float GetFloatVariable(std::string_view name, float fallback = 0.0f) override
+    {
+        const auto it = Vars.find(std::string(name));
+        return it == Vars.end() ? fallback : std::stof(it->second);
+    }
+    std::string GetStringVariable(std::string_view name, std::string_view fallback = {}) override
+    {
+        const auto it = Vars.find(std::string(name));
+        return it == Vars.end() ? std::string(fallback) : it->second;
+    }
+    void SetVariable(std::string_view name, std::string_view value) override
+    {
+        Vars[std::string(name)] = std::string(value);
+    }
+
+    GameEngine::GameLogicEntityId FindEntityByName(std::string_view name) override
+    {
+        return name == "Knight" ? 1 : 0;
+    }
+    GameEngine::GameLogicVec3 GetPosition(GameEngine::GameLogicEntityId) override { return Position; }
+    void SetPosition(GameEngine::GameLogicEntityId, GameEngine::GameLogicVec3 pos) override { Position = pos; }
+
+    GameEngine::GameLogicPointerState GetPointerWorldPos(std::string_view, float) override { return Pointer; }
+    bool IsKeyPressed(std::string_view key, std::string_view) override { return key == PressedKey; }
+    void Log(std::string_view message) override { Logs.emplace_back(message); }
+
+    std::unordered_map<std::string, std::string> Vars;
+    GameEngine::GameLogicVec3 Position{0.0f, 0.0f, 0.0f};
+    GameEngine::GameLogicPointerState Pointer{};
+    std::string PressedKey;
+    float Time = 0.0f;
+    float DeltaTime = 0.5f;
+    std::vector<std::string> Logs;
+};
+
+Node MakeSpecNode(const char* id, const char* typeId)
+{
+    Node node;
+    node.Id = id;
+    node.TypeId = typeId;
+    if (const auto* spec = GameEngine::FindGameLogicActionSpec(typeId))
+    {
+        node.Ports = spec->Ports;
+        for (const auto& param : spec->Parameters)
+            node.Parameters[param.Id] = param.DefaultValue;
+    }
+    return node;
+}
+
+} // namespace
+
+TEST(GameLogicGraphExecutorTest, RunsRtsSelectClickMoveTowardAndCompilesToCpp)
+{
+    Model model;
+    model.KindId.assign(kKindIdGameLogic);
+
+    model.Nodes.push_back(MakeSpecNode("entry", "Entry"));
+    model.Nodes.push_back(MakeSpecNode("seq", "Sequence"));
+    model.Nodes.push_back(MakeSpecNode("key1", "IsKeyPressed"));
+    model.Nodes.push_back(MakeSpecNode("branchKey", "Branch"));
+    auto setSel = MakeSpecNode("setSel", "SetVariable");
+    setSel.Parameters["variableName"] = "Selected";
+    setSel.Parameters["value"] = "1";
+    model.Nodes.push_back(std::move(setSel));
+
+    model.Nodes.push_back(MakeSpecNode("ptr", "GetPointerWorldPos"));
+    model.Nodes.push_back(MakeSpecNode("branchClick", "Branch"));
+    auto setOrder = MakeSpecNode("setOrder", "SetVariable");
+    setOrder.Parameters["variableName"] = "OrderPos";
+    model.Nodes.push_back(std::move(setOrder));
+
+    auto getOrder = MakeSpecNode("getOrder", "GetVariable");
+    getOrder.Parameters["variableName"] = "OrderPos";
+    model.Nodes.push_back(std::move(getOrder));
+    auto moveToward = MakeSpecNode("move", "MoveToward");
+    moveToward.Parameters["entity"] = "Knight";
+    moveToward.Parameters["speed"] = "2";
+    moveToward.Parameters["arrivalRadius"] = "0.1";
+    model.Nodes.push_back(std::move(moveToward));
+    auto logArrived = MakeSpecNode("logArrived", "Log");
+    logArrived.Parameters["message"] = "Arrived";
+    model.Nodes.push_back(std::move(logArrived));
+
+    auto addLink = [&](const char* id, const char* s, const char* sp, const char* t, const char* tp) {
+        GameEngine::Graph::Edge e;
+        e.Id = id;
+        e.SourceNodeId = s;
+        e.SourcePortId = sp;
+        e.TargetNodeId = t;
+        e.TargetPortId = tp;
+        model.Links.push_back(std::move(e));
+    };
+    addLink("l0", "entry", "out", "seq", "in");
+    addLink("l1", "seq", "out0", "branchKey", "in");
+    addLink("l2", "key1", "active", "branchKey", "condition");
+    addLink("l3", "branchKey", "true", "setSel", "in");
+    addLink("l4", "seq", "out1", "branchClick", "in");
+    addLink("l5", "ptr", "leftClick", "branchClick", "condition");
+    addLink("l6", "branchClick", "true", "setOrder", "in");
+    addLink("l7", "ptr", "position", "setOrder", "value");
+    addLink("l8", "seq", "out2", "move", "in");
+    addLink("l9", "getOrder", "out", "move", "target");
+    addLink("l10", "move", "arrived", "logArrived", "in");
+
+    MockRtsContext ctx;
+    ctx.PressedKey = "1";
+    ctx.Pointer.Valid = true;
+    ctx.Pointer.LeftClick = true;
+    ctx.Pointer.WorldPosition = {2.0f, 0.0f, 0.0f};
+    ctx.DeltaTime = 0.5f; // moves 1.0 unit per tick at speed 2.0
+
+    GameEngine::GameLogicGraphExecutor executor;
+    GameEngine::GameLogicExecutionTrace trace;
+    ASSERT_TRUE(executor.Execute(model, ctx, &trace));
+    EXPECT_FALSE(trace.StepLimitReached);
+    EXPECT_EQ(ctx.Vars["Selected"], "1");
+    EXPECT_NEAR(ctx.Position.X, 1.0f, 1e-4f);
+    EXPECT_TRUE(ctx.Logs.empty());
+    EXPECT_FALSE(trace.ExecutedNodeIds.empty());
+    EXPECT_FALSE(trace.ExecutedLinkIds.empty());
+
+    // Next tick reaches target and fires the arrived branch.
+    ctx.PressedKey.clear();
+    ctx.Pointer.LeftClick = false;
+    ASSERT_TRUE(executor.Execute(model, ctx, &trace));
+    EXPECT_NEAR(ctx.Position.X, 2.0f, 1e-4f);
+    ASSERT_EQ(ctx.Logs.size(), 1u);
+    EXPECT_EQ(ctx.Logs[0], "Arrived");
+
+    const auto compiled = GameEngine::GameLogicGraphCompiler::CompileToCpp(model, "RunRts");
+    EXPECT_TRUE(compiled.success);
+    EXPECT_NE(compiled.cppSource.find("ctx.MoveToward("), std::string::npos);
+    EXPECT_NE(compiled.cppSource.find("ctx.GetPointerWorldPos("), std::string::npos);
+    EXPECT_NE(compiled.cppSource.find("ctx.IsKeyPressed("), std::string::npos);
+}
+
+TEST(GameLogicGraphExecutorTest, StopsFlowCycleAtStepLimit)
+{
+    Model model;
+    model.KindId.assign(kKindIdGameLogic);
+    model.Nodes.push_back(MakeSpecNode("entry", "Entry"));
+    model.Nodes.push_back(MakeSpecNode("logA", "Log"));
+    model.Nodes.push_back(MakeSpecNode("logB", "Log"));
+    auto addLink = [&](const char* id, const char* s, const char* sp, const char* t, const char* tp) {
+        GameEngine::Graph::Edge e;
+        e.Id = id;
+        e.SourceNodeId = s;
+        e.SourcePortId = sp;
+        e.TargetNodeId = t;
+        e.TargetPortId = tp;
+        model.Links.push_back(std::move(e));
+    };
+    addLink("l0", "entry", "out", "logA", "in");
+    addLink("l1", "logA", "out", "logB", "in");
+    addLink("l2", "logB", "out", "logA", "in");
+
+    MockRtsContext ctx;
+    GameEngine::GameLogicGraphExecutor executor;
+    GameEngine::GameLogicExecutionTrace trace;
+    ASSERT_TRUE(executor.Execute(model, ctx, &trace));
+    EXPECT_TRUE(trace.StepLimitReached);
+    EXPECT_EQ(trace.StepsExecuted, GameEngine::GameLogicGraphExecutor::kMaxFlowSteps);
 }

@@ -254,6 +254,7 @@ set(EDITOR_SOURCES
     Source/PlayMode/PlayModeEntryGate.cpp
     Source/PlayMode/PlayModeEntryModal.cpp
     Source/PlayMode/PlayModeManager.cpp
+    Source/PlayMode/GameLogicPlayModeRunner.cpp
     Source/PlayMode/PlayModeGameViewFocus.cpp
     Source/PlayMode/ModelAnimationPlayMode.cpp
     Source/PlayMode/AnimationPlayModeHelpers.cpp

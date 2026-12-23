@@ -131,6 +131,7 @@ template void World::AddComponent<MeasureComponent>(EntityHandle, const MeasureC
 template void World::AddComponentImmediate<MeasureComponent>(EntityHandle, const MeasureComponent&);
 // A texture dropped into a 2D view becomes a Sprite2D (SpriteEntityFactory).
 template void World::AddComponentImmediate<Sprite2D>(EntityHandle, const Sprite2D&);
+template Sprite2D* World::GetComponentForWrite<Sprite2D>(EntityHandle);
 template MeasureComponent* World::GetComponentForWrite<MeasureComponent>(EntityHandle);
 template const MeasureComponent* World::GetComponent<MeasureComponent>(EntityHandle) const;
 template bool World::HasComponent<MeasureComponent>(EntityHandle) const;

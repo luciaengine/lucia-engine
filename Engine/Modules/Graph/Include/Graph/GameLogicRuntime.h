@@ -13,6 +13,16 @@ struct GameLogicVec3
     float Z = 0.0f;
 };
 
+struct GameLogicPointerState
+{
+    GameLogicVec3 WorldPosition{};
+    bool Valid = false;
+    bool LeftClick = false;
+    bool RightClick = false;
+    bool LeftDown = false;
+    bool RightDown = false;
+};
+
 using GameLogicEntityId = unsigned long long;
 
 class GameLogicRuntimeContext
@@ -25,7 +35,9 @@ public:
     virtual bool GetBoolVariable(std::string_view name, bool fallback = false) { (void)name; return fallback; }
     virtual float GetFloatVariable(std::string_view name, float fallback = 0.0f) { (void)name; return fallback; }
     virtual std::string GetStringVariable(std::string_view name, std::string_view fallback = {}) { (void)name; return std::string(fallback); }
+    virtual GameLogicVec3 GetVector3Variable(std::string_view name, GameLogicVec3 fallback = {});
     virtual void SetVariable(std::string_view name, std::string_view value) { (void)name; (void)value; }
+    virtual void SetVector3Variable(std::string_view name, GameLogicVec3 value);
 
     virtual bool CompareFloat(float a, float b, std::string_view comparison);
     virtual bool CompareInt(int a, int b, std::string_view comparison);
@@ -104,6 +116,18 @@ public:
 
     virtual bool GetInputAction(std::string_view action) { (void)action; return false; }
     virtual float GetInputAxis(std::string_view axis) { (void)axis; return 0.0f; }
+    virtual GameLogicPointerState GetPointerWorldPos(std::string_view planeAxis, float planeOffset)
+    {
+        (void)planeAxis;
+        (void)planeOffset;
+        return {};
+    }
+    virtual bool IsKeyPressed(std::string_view key, std::string_view mode)
+    {
+        (void)key;
+        (void)mode;
+        return false;
+    }
 
     virtual void LoadScene(std::string_view scene) { (void)scene; }
     virtual void ReloadScene() {}
@@ -130,6 +154,7 @@ public:
     }
 
     virtual void MoveTo(GameLogicEntityId entity, GameLogicVec3 target) { (void)entity; (void)target; }
+    virtual bool MoveToward(GameLogicEntityId entity, GameLogicVec3 target, float speed, float arrivalRadius);
     virtual void StopMove(GameLogicEntityId entity) { (void)entity; }
 
     virtual void Log(std::string_view message) { (void)message; }

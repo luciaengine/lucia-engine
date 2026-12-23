@@ -882,6 +882,7 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/AnimationPreviewManager.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PlayMode/PlayModeEntryGate.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PlayMode/PlayModeManager.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PlayMode/GameLogicPlayModeRunner.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Scene/SceneAutoSaveSettings.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Scene/SceneEditorController.cpp
 	# SceneEditorController opens a project's startup scene from its build scenes and settings.

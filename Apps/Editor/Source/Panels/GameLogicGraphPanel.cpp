@@ -4,6 +4,7 @@
 #include "Audio/AudioSystem.h"
 #include "Core/Engine.h"
 #include "EditorContext.h"
+#include "Graph/GameLogicGraphExecutor.h"
 #include "Graph/GraphModel.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Input/InputSystem.h"
@@ -136,6 +137,20 @@ void GameLogicGraphPanel::UpdateGameLogicRuntimePreview(float dt)
         Canvas()->SetRuntimeActiveNodes(activeNodes);
         Canvas()->AddRuntimeTransitionPulses(m_FsmRuntime.GetLastFiredTransitionLinkIds());
         return;
+    }
+
+    if (const GameLogicExecutionTrace* liveTrace =
+            Context()->PlayMode->GetLatestGameLogicTrace(GUID::Null(), GetCurrentGraphPath()))
+    {
+        if (!liveTrace->ExecutedNodeIds.empty())
+        {
+            std::unordered_set<std::string> activeNodes(
+                liveTrace->ExecutedNodeIds.begin(), liveTrace->ExecutedNodeIds.end());
+            Canvas()->SetRuntimeActiveNodes(activeNodes);
+            if (!liveTrace->ExecutedLinkIds.empty())
+                Canvas()->AddRuntimeTransitionPulses(liveTrace->ExecutedLinkIds);
+            return;
+        }
     }
 
     constexpr float kPreviewPulseInterval = 0.28f;
@@ -373,7 +388,7 @@ bool GameLogicGraphPanel::BuildSampleGraph(Graph::Model& model)
     }
     if (Graph::Node* n = model.FindNode(flapSoundId))
     {
-        n->Parameters["clipGuid"] = "Stuff/sfx/abstract-gong-5-171209.mp3";
+        n->Parameters["clipGuid"] = "";
         n->Parameters["volume"] = "0.35";
         n->Parameters["pitch"] = "1.35";
         n->Parameters["loop"] = "false";
@@ -400,7 +415,7 @@ bool GameLogicGraphPanel::BuildSampleGraph(Graph::Model& model)
     }
     if (Graph::Node* n = model.FindNode(damageSoundId))
     {
-        n->Parameters["clipGuid"] = "Stuff/sfx/dizzy-ellectric-bolt-spell-1-186768.mp3";
+        n->Parameters["clipGuid"] = "";
         n->Parameters["volume"] = "0.75";
         n->Parameters["pitch"] = "0.9";
         n->Parameters["loop"] = "false";

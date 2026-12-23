@@ -3,10 +3,12 @@
 #include "PlayMode/PlayModeEntryGate.h"
 #include "Scene/SceneWorldSnapshot.h"
 
+#include "AssetCore/GUID.h"
 #include "ECS/ECS.h"
 #include "Types/Types.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -15,6 +17,7 @@
 
 namespace GameEngine
 {
+struct GameLogicExecutionTrace;
 namespace MarkupECS
 {
 struct MarkupWorldNotes;
@@ -31,6 +34,7 @@ class World;
 namespace Editor
 {
 class EditorChangeNotifications;
+class GameLogicPlayModeRunner;
 class SceneEditorController;
 class UndoRedoService;
 class IEditorCommand;
@@ -119,6 +123,8 @@ class PlayModeManager
     // Per frame: advances the entry gate, and ticks the game while playing (best-effort; the game
     // does not tick while paused or editing).
     void Tick(float deltaSeconds);
+    const GameLogicExecutionTrace* GetLatestGameLogicTrace(const GUID& guid,
+                                                           const std::filesystem::path& path = {}) const;
 
     void SetOnStateChanged(std::function<void(PlayModeState)> cb) { m_OnStateChanged = std::move(cb); }
 
@@ -202,6 +208,7 @@ class PlayModeManager
     std::unique_ptr<MarkupECS::MarkupWorldNotes> m_EnteredMarkupNotes;
     std::vector<PendingChange> m_PendingChanges;
     ManagedPlayModeCallbacks m_ManagedPlayMode;
+    std::unique_ptr<GameLogicPlayModeRunner> m_GameLogicRunner;
     std::unique_ptr<Networking::LoopbackPieCluster> m_NetworkPieCluster;
 
     std::function<void(PlayModeState)> m_OnStateChanged;

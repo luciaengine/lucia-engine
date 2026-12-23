@@ -126,6 +126,7 @@ bool IsValueOnlyNode(std::string_view typeId)
 {
     static constexpr auto kValueNodes = std::to_array<std::string_view>({
         "GetVariable", "FindEntityByName", "GetPosition", "GetInputAction", "GetInputAxis",
+        "GetPointerWorldPos", "IsKeyPressed",
         "BoolOperator", "BoolNot",
         "FloatOperator", "FloatClamp", "FloatLerp", "FloatAbs", "FloatRound", "FloatSign", "RandomFloat",
         "IntOperator", "RandomInt",
@@ -229,6 +230,8 @@ private:
                 return "ctx.GetBoolVariable(" + CppString(name) + ")";
             if (targetType == "float")
                 return "ctx.GetFloatVariable(" + CppString(name) + ")";
+            if (targetType == "float3")
+                return "ctx.GetVector3Variable(" + CppString(name) + ")";
             return "ctx.GetStringVariable(" + CppString(name) + ")";
         }
         if (source.TypeId == "FindEntityByName")
@@ -239,6 +242,23 @@ private:
             return "ctx.GetInputAction(" + CppString(Param(source, "action", "Jump")) + ")";
         if (source.TypeId == "GetInputAxis")
             return "ctx.GetInputAxis(" + CppString(Param(source, "axis", "Horizontal")) + ")";
+        if (source.TypeId == "GetPointerWorldPos")
+        {
+            const std::string ptrExpr = "ctx.GetPointerWorldPos(" + CppString(Param(source, "planeAxis", "XY")) +
+                                        ", " + ValueExpr(source, "planeOffset", "float", "planeOffset") + ")";
+            if (sourcePortId == "leftClick")
+                return "(" + ptrExpr + ").LeftClick";
+            if (sourcePortId == "rightClick")
+                return "(" + ptrExpr + ").RightClick";
+            if (sourcePortId == "leftDown")
+                return "(" + ptrExpr + ").LeftDown";
+            if (sourcePortId == "rightDown")
+                return "(" + ptrExpr + ").RightDown";
+            return "(" + ptrExpr + ").WorldPosition";
+        }
+        if (source.TypeId == "IsKeyPressed")
+            return "ctx.IsKeyPressed(" + ValueExpr(source, "key", "string", "key") + ", " +
+                   CppString(Param(source, "mode", "pressed")) + ")";
         if (source.TypeId == "BoolOperator")
             return "ctx.BoolOperator(" + ValueExpr(source, "a", "bool", "a") + ", " +
                    ValueExpr(source, "b", "bool", "b") + ", " + CppString(Param(source, "operation", "and")) + ")";
@@ -491,6 +511,20 @@ private:
             EmitFromOutput(node, "miss");
             EmitLine("}");
         }
+        else if (node.TypeId == "MoveToward")
+        {
+            EmitLine("if (ctx.MoveToward(" + EntityExpr(node, "entity") + ", " +
+                     ValueExpr(node, "target", "float3", "target") + ", " +
+                     ValueExpr(node, "speed", "float", "speed") + ", " +
+                     ValueExpr(node, "arrivalRadius", "float", "arrivalRadius") + "))");
+            EmitLine("{");
+            EmitFromOutput(node, "arrived");
+            EmitLine("}");
+            EmitLine("else");
+            EmitLine("{");
+            EmitFromOutput(node, "moving");
+            EmitLine("}");
+        }
         else if (node.TypeId == "Finish")
         {
             EmitLine("return;");
@@ -515,7 +549,28 @@ private:
         else if (node.TypeId == "SendEvent")
             EmitLine("ctx.SendEvent(" + ValueExpr(node, "eventName", "string", "eventName") + ");");
         else if (node.TypeId == "SetVariable")
-            EmitLine("ctx.SetVariable(" + CppString(Param(node, "variableName", "value")) + ", " + ValueExpr(node, "value", "string", "value") + ");");
+        {
+            const std::string varName = CppString(Param(node, "variableName", "value"));
+            bool isVec3Source = false;
+            if (const Graph::Edge* link = IncomingLink(node, "value"))
+            {
+                if (const Graph::Node* source = m_Model.FindNode(link->SourceNodeId))
+                {
+                    for (const Graph::Port& p : source->Ports)
+                    {
+                        if (p.Id == link->SourcePortId && p.Direction == Graph::PortDirection::Out)
+                        {
+                            isVec3Source = (p.DataType == "float3");
+                            break;
+                        }
+                    }
+                }
+            }
+            if (isVec3Source)
+                EmitLine("ctx.SetVector3Variable(" + varName + ", " + ValueExpr(node, "value", "float3", "value") + ");");
+            else
+                EmitLine("ctx.SetVariable(" + varName + ", " + ValueExpr(node, "value", "string", "value") + ");");
+        }
         else if (node.TypeId == "PlaySound")
             EmitLine("ctx.PlaySound(" + ValueExpr(node, "clipGuid", "string", "clipGuid") + ", " +
                      ValueExpr(node, "volume", "float", "volume") + ", " +
