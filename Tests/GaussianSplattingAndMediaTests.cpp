@@ -1,4 +1,5 @@
 #include "Engine/GaussianSplatting/SplatSurfaceBaker.h"
+#include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "GaussianSplatting/SplatCloud.h"
 #include "GaussianSplatting/SplatLodAndSort.h"
 #include "GaussianSplatting/SplatRegionEditor.h"
@@ -361,6 +362,71 @@ TEST(GaussianSplattingAndMediaTests, RegionTableTransformsHidesAndDuplicatesRegi
     table.SetRegionVisible(regId, false);
     const GaussianSplatting::SplatCloud hiddenBake = table.BakeTransformedCloud(cloud);
     EXPECT_EQ(hiddenBake.Size(), 3u);
+}
+
+TEST(GaussianSplattingAndMediaTests, SaveAndLoadSplatRegionTableRoundTrip)
+{
+    GaussianSplatting::SplatRegionTable original;
+    original.SplatRegionIds = {0u, 1u, 1u, 2u, 0u};
+
+    GaussianSplatting::SplatRegionTransform r1;
+    r1.Translation = {1.5f, -2.0f, 3.25f};
+    r1.Rotation = Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, Mathematics::ToRadians(45.0f));
+    r1.Scale = {1.2f, 0.8f, 2.0f};
+    r1.Pivot = {0.5f, 1.0f, -0.5f};
+    r1.OpacityScale = 0.65f;
+    r1.Visible = false;
+    original.Regions.push_back(r1);
+
+    GaussianSplatting::SplatRegionTransform r2;
+    r2.Translation = {-4.0f, 0.0f, 2.0f};
+    r2.Visible = true;
+    original.Regions.push_back(r2);
+
+    const std::vector<uint8> bytes = GaussianSplatting::SaveSplatRegionTable(original);
+    ASSERT_GT(bytes.size(), 16u);
+
+    GaussianSplatting::SplatRegionTable loaded;
+    std::string err;
+    ASSERT_TRUE(GaussianSplatting::LoadSplatRegionTable(bytes, loaded, &err)) << err;
+    ASSERT_EQ(loaded.Regions.size(), 3u);
+    ASSERT_EQ(loaded.SplatRegionIds, original.SplatRegionIds);
+    EXPECT_NEAR(loaded.Regions[1].Translation.x, 1.5f, 1.0e-5f);
+    EXPECT_NEAR(loaded.Regions[1].Translation.y, -2.0f, 1.0e-5f);
+    EXPECT_NEAR(loaded.Regions[1].Scale.z, 2.0f, 1.0e-5f);
+    EXPECT_NEAR(loaded.Regions[1].Pivot.y, 1.0f, 1.0e-5f);
+    EXPECT_NEAR(loaded.Regions[1].OpacityScale, 0.65f, 1.0e-5f);
+    EXPECT_FALSE(loaded.Regions[1].Visible);
+    EXPECT_TRUE(loaded.Regions[2].Visible);
+
+    // Reject malformed header
+    std::vector<uint8> bad = bytes;
+    bad[0] = 'X';
+    EXPECT_FALSE(GaussianSplatting::LoadSplatRegionTable(bad, loaded, &err));
+}
+
+TEST(GaussianSplattingAndMediaTests, EntityRegionTableStoreSetsGetsAndClears)
+{
+    using Engine::Renderer::GaussianSplatExtractionSystem;
+    constexpr uint64 kWorldId = 9001u;
+    constexpr uint64 kEntityBits = 42u;
+
+    GaussianSplatExtractionSystem::ClearEntityRegionTable(kWorldId, kEntityBits);
+    EXPECT_EQ(GaussianSplatExtractionSystem::GetEntityRegionTable(kWorldId, kEntityBits), nullptr);
+
+    auto table = std::make_shared<GaussianSplatting::SplatRegionTable>();
+    table->SplatRegionIds = {0u, 1u};
+    table->Regions.push_back(GaussianSplatting::SplatRegionTransform{});
+    auto cloud = std::make_shared<GaussianSplatting::SplatCloud>();
+    cloud->Splats.resize(2u);
+
+    GaussianSplatExtractionSystem::SetEntityCloudOverride(kWorldId, kEntityBits, cloud, table);
+    EXPECT_EQ(GaussianSplatExtractionSystem::GetEntityRegionTable(kWorldId, kEntityBits), table);
+    EXPECT_EQ(GaussianSplatExtractionSystem::GetEntityCloudOverride(kWorldId, kEntityBits), cloud);
+
+    GaussianSplatExtractionSystem::ClearEntityRegionTable(kWorldId, kEntityBits);
+    EXPECT_EQ(GaussianSplatExtractionSystem::GetEntityRegionTable(kWorldId, kEntityBits), nullptr);
+    EXPECT_EQ(GaussianSplatExtractionSystem::GetEntityCloudOverride(kWorldId, kEntityBits), nullptr);
 }
 
 } // namespace

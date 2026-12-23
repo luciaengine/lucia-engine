@@ -2,6 +2,8 @@
 
 #include "Mathematics/Interpolation.h"
 #include "Types/FlatSet.h"
+#include "Types/LittleEndianReader.h"
+#include "Types/LittleEndianWriter.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -465,6 +467,125 @@ SplatCloud SplatRegionTable::BakeTransformedCloud(const SplatCloud& source) cons
 
     baked.RecomputeBounds();
     return baked;
+}
+
+std::vector<uint8> SaveSplatRegionTable(const SplatRegionTable& table)
+{
+    std::vector<uint8> out;
+    out.reserve(16u + table.Regions.size() * 60u + table.SplatRegionIds.size() * 4u);
+    LittleEndianWriter writer(out);
+
+    // Magic "SGR1" + version 1
+    writer.Write<uint8>('S');
+    writer.Write<uint8>('G');
+    writer.Write<uint8>('R');
+    writer.Write<uint8>('1');
+    writer.Write<uint32>(1u);
+    writer.Write<uint32>(static_cast<uint32>(table.Regions.size()));
+    writer.Write<uint32>(static_cast<uint32>(table.SplatRegionIds.size()));
+
+    for (const SplatRegionTransform& reg : table.Regions)
+    {
+        writer.WriteFloat32(reg.Translation.x);
+        writer.WriteFloat32(reg.Translation.y);
+        writer.WriteFloat32(reg.Translation.z);
+        const auto& q = reg.Rotation.GetGLM();
+        writer.WriteFloat32(q.w);
+        writer.WriteFloat32(q.x);
+        writer.WriteFloat32(q.y);
+        writer.WriteFloat32(q.z);
+        writer.WriteFloat32(reg.Scale.x);
+        writer.WriteFloat32(reg.Scale.y);
+        writer.WriteFloat32(reg.Scale.z);
+        writer.WriteFloat32(reg.Pivot.x);
+        writer.WriteFloat32(reg.Pivot.y);
+        writer.WriteFloat32(reg.Pivot.z);
+        writer.WriteFloat32(reg.OpacityScale);
+        writer.Write<uint8>(reg.Visible ? 1u : 0u);
+    }
+
+    for (uint32 id : table.SplatRegionIds)
+        writer.Write<uint32>(id);
+
+    return out;
+}
+
+bool LoadSplatRegionTable(std::span<const uint8> bytes,
+                          SplatRegionTable& outTable,
+                          std::string* outError)
+{
+    LittleEndianReader reader(bytes);
+    const uint8* magic = nullptr;
+    if (!reader.Take(4u, magic) || magic[0] != 'S' || magic[1] != 'G' || magic[2] != 'R' || magic[3] != '1')
+    {
+        if (outError)
+            *outError = "Invalid SplatRegionTable header (expected SGR1)";
+        return false;
+    }
+
+    uint32 version = 0u;
+    uint32 regionCount = 0u;
+    uint32 splatIdCount = 0u;
+    if (!reader.Read(version) || !reader.Read(regionCount) || !reader.Read(splatIdCount))
+    {
+        if (outError)
+            *outError = "Truncated SplatRegionTable header";
+        return false;
+    }
+    if (version != 1u)
+    {
+        if (outError)
+            *outError = "Unsupported SplatRegionTable version";
+        return false;
+    }
+
+    constexpr uint32 kMaxRegions = 1u << 20u;
+    constexpr uint32 kMaxSplatIds = 1u << 25u;
+    if (regionCount == 0u || regionCount > kMaxRegions || splatIdCount > kMaxSplatIds)
+    {
+        if (outError)
+            *outError = "Invalid SplatRegionTable counts";
+        return false;
+    }
+
+    SplatRegionTable loaded;
+    loaded.Regions.resize(regionCount);
+    for (uint32 i = 0u; i < regionCount; ++i)
+    {
+        SplatRegionTransform& reg = loaded.Regions[i];
+        float32 qw = 1.0f, qx = 0.0f, qy = 0.0f, qz = 0.0f;
+        uint8 vis = 1u;
+        if (!reader.ReadFloat32(reg.Translation.x) || !reader.ReadFloat32(reg.Translation.y) ||
+            !reader.ReadFloat32(reg.Translation.z) || !reader.ReadFloat32(qw) ||
+            !reader.ReadFloat32(qx) || !reader.ReadFloat32(qy) || !reader.ReadFloat32(qz) ||
+            !reader.ReadFloat32(reg.Scale.x) || !reader.ReadFloat32(reg.Scale.y) ||
+            !reader.ReadFloat32(reg.Scale.z) || !reader.ReadFloat32(reg.Pivot.x) ||
+            !reader.ReadFloat32(reg.Pivot.y) || !reader.ReadFloat32(reg.Pivot.z) ||
+            !reader.ReadFloat32(reg.OpacityScale) || !reader.Read(vis))
+        {
+            if (outError)
+                *outError = "Truncated SplatRegionTable region entry";
+            return false;
+        }
+        reg.Rotation = Mathematics::Quaternion(glm::quat(qw, qx, qy, qz));
+        reg.Visible = (vis != 0u);
+    }
+
+    loaded.SplatRegionIds.resize(splatIdCount);
+    for (uint32 i = 0u; i < splatIdCount; ++i)
+    {
+        uint32 id = 0u;
+        if (!reader.Read(id))
+        {
+            if (outError)
+                *outError = "Truncated SplatRegionTable splat id list";
+            return false;
+        }
+        loaded.SplatRegionIds[i] = (id < regionCount) ? id : 0u;
+    }
+
+    outTable = std::move(loaded);
+    return true;
 }
 
 } // namespace GameEngine::GaussianSplatting

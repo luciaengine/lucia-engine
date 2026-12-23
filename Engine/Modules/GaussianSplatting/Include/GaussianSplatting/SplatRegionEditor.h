@@ -10,6 +10,8 @@
 #include "Types/Types.h"
 
 #include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace GameEngine::GaussianSplatting
@@ -97,5 +99,13 @@ struct SplatRegionTable
     uint32 DuplicateRegion(SplatCloud& cloud, uint32 sourceRegionId, const Mathematics::Vector3& offset);
     SplatCloud BakeTransformedCloud(const SplatCloud& source) const;
 };
+
+/// Serializes a SplatRegionTable into compact little-endian "SGR1" bytes.
+std::vector<uint8> SaveSplatRegionTable(const SplatRegionTable& table);
+
+/// Loads a SplatRegionTable from little-endian "SGR1" bytes.
+bool LoadSplatRegionTable(std::span<const uint8> bytes,
+                          SplatRegionTable& outTable,
+                          std::string* outError = nullptr);
 
 } // namespace GameEngine::GaussianSplatting

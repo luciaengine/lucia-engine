@@ -1,7 +1,11 @@
 #include "Inspectors/ThreeppFeatureInspectors.h"
 
+#include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Components/Hierarchy.h"
+#include "Components/Name.h"
 #include "Components/Rendering/GaussianSplatRenderer.h"
+#include "Components/Transform.h"
 #include "Components/UI/UIDocument.h"
 #include "Components/World/ConveyorBelt.h"
 #include "Components/World/ConvexMeshCollider.h"
@@ -10,19 +14,28 @@
 #include "Components/World/RotorDownwash.h"
 #include "Components/World/VesselWake.h"
 #include "Core/Engine.h"
+#include "ECS/ECSTemplates.h"
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Entities/EditorECSHelpers.h"
 #include "Engine/GaussianSplatting/SplatSurfaceBaker.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
+#include "GaussianSplatting/SplatRegionEditor.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Logger/Logger.h"
+#include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/PhysicsBody.h"
+#include "PhysicsECS/Components/PhysicsCollider.h"
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace GameEngine
 {
@@ -131,13 +144,267 @@ void RegisterGaussianSplatRendererInspector()
                 },
                 3, "Maximum spherical harmonics band evaluated per splat (0..3).");
 
-            const auto cloud = comp->AssetPath[0] != '\0'
-                                   ? Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
-                                         comp->AssetPath)
-                                   : nullptr;
+            const auto liveCloud = Engine::Renderer::GaussianSplatExtractionSystem::GetEntityCloudOverride(
+                w->GetWorldId(), e.Bits());
+            const auto cloud = liveCloud
+                                   ? liveCloud
+                                   : (comp->AssetPath[0] != '\0'
+                                          ? Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
+                                                comp->AssetPath)
+                                          : nullptr);
             InspectorUI::AddLine(
                 ctx.Parent,
                 cloud ? ("Loaded Splats: " + std::to_string(cloud->Size())) : "Loaded Splats: (none)");
+
+            const auto liveRegions = Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                w->GetWorldId(), e.Bits());
+            const size_t editableRegionCount =
+                (liveRegions && liveRegions->Regions.size() > 1u) ? (liveRegions->Regions.size() - 1u) : 0u;
+            InspectorUI::AddLine(ctx.Parent, "Regions: " + std::to_string(editableRegionCount));
+
+            auto loadEditableCloud = [](ECS::World* world, ECS::EntityHandle entity, std::string* outErr)
+                -> std::shared_ptr<const GaussianSplatting::SplatCloud>
+            {
+                if (!world)
+                    return nullptr;
+                if (auto overrideCloud = Engine::Renderer::GaussianSplatExtractionSystem::GetEntityCloudOverride(
+                        world->GetWorldId(), entity.Bits()))
+                {
+                    return overrideCloud;
+                }
+                const auto* cur = world->GetComponent<SplatComp>(entity);
+                if (!cur || cur->AssetPath[0] == '\0')
+                    return nullptr;
+                return Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
+                    cur->AssetPath, outErr);
+            };
+
+            if (Button* segBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Segment Primary Region",
+                    [w, e, loadEditableCloud]()
+                    {
+                        std::string err;
+                        const auto loaded = loadEditableCloud(w, e, &err);
+                        if (!loaded || loaded->Empty())
+                        {
+                            LOG_WARNING("Segment Primary Region: {}", err.empty() ? "empty cloud" : err);
+                            return;
+                        }
+                        const GaussianSplatting::SplatOccupancyGrid grid =
+                            GaussianSplatting::SplatOccupancyGrid::Build(*loaded, 0.25f);
+                        if (grid.Cells.empty())
+                            return;
+                        uint32 seedIdx = 0u;
+                        int32 maxY = grid.Cells[0].Cell.Y;
+                        for (uint32 i = 1u; i < static_cast<uint32>(grid.Cells.size()); ++i)
+                        {
+                            if (grid.Cells[i].Cell.Y > maxY)
+                            {
+                                maxY = grid.Cells[i].Cell.Y;
+                                seedIdx = i;
+                            }
+                        }
+                        const GaussianSplatting::SplatRegionSelection sel =
+                            GaussianSplatting::GrowConnectedRegion(grid, seedIdx);
+                        if (sel.SplatIndices.empty())
+                            return;
+                        auto nextTable = std::make_shared<GaussianSplatting::SplatRegionTable>();
+                        if (const auto existing =
+                                Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                    w->GetWorldId(), e.Bits()))
+                        {
+                            *nextTable = *existing;
+                        }
+                        const uint32 newId = nextTable->CreateRegionFromSelection(*loaded, sel);
+                        Engine::Renderer::GaussianSplatExtractionSystem::SetEntityRegionTable(
+                            w->GetWorldId(), e.Bits(), nextTable);
+                        LOG_INFO("Segment Primary Region: created region {} ({} splats)",
+                                 newId, sel.SplatIndices.size());
+                    }))
+            {
+                segBtn->AddClass("inspector-button");
+            }
+
+            if (Button* dupBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Duplicate Last Region (+2m X)",
+                    [w, e, loadEditableCloud]()
+                    {
+                        const auto existing =
+                            Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                w->GetWorldId(), e.Bits());
+                        if (!existing || existing->Regions.size() <= 1u)
+                        {
+                            LOG_INFO("Duplicate Last Region: segment a region first");
+                            return;
+                        }
+                        std::string err;
+                        const auto loaded = loadEditableCloud(w, e, &err);
+                        if (!loaded || loaded->Empty())
+                            return;
+                        auto nextCloud = std::make_shared<GaussianSplatting::SplatCloud>(*loaded);
+                        auto nextTable = std::make_shared<GaussianSplatting::SplatRegionTable>(*existing);
+                        const uint32 srcId = static_cast<uint32>(nextTable->Regions.size() - 1u);
+                        const uint32 dupId = nextTable->DuplicateRegion(*nextCloud, srcId, {2.0f, 0.0f, 0.0f});
+                        Engine::Renderer::GaussianSplatExtractionSystem::SetEntityCloudOverride(
+                            w->GetWorldId(), e.Bits(), nextCloud, nextTable);
+                        LOG_INFO("Duplicate Last Region: duplicated region {} -> {} (cloud now {} splats)",
+                                 srcId, dupId, nextCloud->Size());
+                    }))
+            {
+                dupBtn->AddClass("inspector-button");
+            }
+
+            if (Button* visBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Toggle Last Region Visibility",
+                    [w, e]()
+                    {
+                        if (!w)
+                            return;
+                        const auto existing =
+                            Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                w->GetWorldId(), e.Bits());
+                        if (!existing || existing->Regions.size() <= 1u)
+                        {
+                            LOG_INFO("Toggle Last Region Visibility: segment a region first");
+                            return;
+                        }
+                        auto nextTable = std::make_shared<GaussianSplatting::SplatRegionTable>(*existing);
+                        const uint32 lastId = static_cast<uint32>(nextTable->Regions.size() - 1u);
+                        const bool nextVisible = !nextTable->Regions[lastId].Visible;
+                        nextTable->SetRegionVisible(lastId, nextVisible);
+                        Engine::Renderer::GaussianSplatExtractionSystem::SetEntityRegionTable(
+                            w->GetWorldId(), e.Bits(), nextTable);
+                        LOG_INFO("Toggle Last Region Visibility: region {} visible={}", lastId, nextVisible);
+                    }))
+            {
+                visBtn->AddClass("inspector-button");
+            }
+
+            if (Button* colBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Generate Collision Boxes",
+                    [w, e, loadEditableCloud]()
+                    {
+                        std::string err;
+                        const auto loaded = loadEditableCloud(w, e, &err);
+                        if (!loaded || loaded->Empty())
+                        {
+                            LOG_WARNING("Generate Collision Boxes: {}", err.empty() ? "empty cloud" : err);
+                            return;
+                        }
+                        const auto existing =
+                            Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                w->GetWorldId(), e.Bits());
+                        const GaussianSplatting::SplatCloud effectiveCloud =
+                            existing ? existing->BakeTransformedCloud(*loaded) : *loaded;
+                        const GaussianSplatting::SplatOccupancyGrid grid =
+                            GaussianSplatting::SplatOccupancyGrid::Build(effectiveCloud, 0.25f);
+                        const std::vector<Mathematics::AABB> boxes = grid.ExtractCollisionBoxes(64u);
+
+                        std::vector<ECS::EntityHandle> oldColliders;
+                        w->Query<ECS::Read<Components::Parent>, ECS::Read<Components::Name>>()
+                            .Each([&](ECS::EntityHandle child,
+                                      const Components::Parent& parent,
+                                      const Components::Name& name)
+                                  {
+                                      if (parent.Entity == e &&
+                                          name.View().starts_with("SplatCollider_"))
+                                      {
+                                          oldColliders.push_back(child);
+                                      }
+                                  });
+                        for (ECS::EntityHandle oldChild : oldColliders)
+                            w->DestroyEntity(oldChild);
+
+                        for (size_t i = 0u; i < boxes.size(); ++i)
+                        {
+                            const Mathematics::AABB& b = boxes[i];
+                            const Mathematics::Vector3 center = (b.min + b.max) * 0.5f;
+                            const Mathematics::Vector3 half = (b.max - b.min) * 0.5f;
+
+                            const ECS::EntityHandle child = w->CreateEntity();
+                            w->AddComponentImmediate(child,
+                                                     Components::MakeName("SplatCollider_" + std::to_string(i)));
+                            w->AddComponentImmediate(child, Components::Parent{e});
+
+                            Components::Transform xf{};
+                            xf.Position = Mathematics::WorldPosition(center.x, center.y, center.z);
+                            xf.Basis = Mathematics::Matrix3x3::Identity();
+                            w->AddComponentImmediate(child, xf);
+
+                            Components::PhysicsBody body{};
+                            body.motionType = Physics::MotionType::Static;
+                            w->AddComponentImmediate(child, body);
+
+                            Components::PhysicsCollider collider{};
+                            collider.layer = Physics::Layers::Static;
+                            w->AddComponentImmediate(child, collider);
+
+                            Components::BoxColliderShape box{};
+                            box.halfExtentsX = std::max(half.x, 0.01f);
+                            box.halfExtentsY = std::max(half.y, 0.01f);
+                            box.halfExtentsZ = std::max(half.z, 0.01f);
+                            w->AddComponentImmediate(child, box);
+                        }
+                        LOG_INFO("Generate Collision Boxes: spawned {} static box colliders", boxes.size());
+                    }))
+            {
+                colBtn->AddClass("inspector-button");
+            }
+
+            if (Button* bakeSogBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Bake Edited Regions to .sog",
+                    [w, e, n, loadEditableCloud]()
+                    {
+                        if (!w)
+                            return;
+                        const auto* cur = w->GetComponent<SplatComp>(e);
+                        if (!cur || cur->AssetPath[0] == '\0')
+                            return;
+                        std::string err;
+                        const auto loaded = loadEditableCloud(w, e, &err);
+                        if (!loaded || loaded->Empty())
+                        {
+                            LOG_WARNING("Bake Edited Regions to .sog: {}", err.empty() ? "empty cloud" : err);
+                            return;
+                        }
+                        const auto existing =
+                            Engine::Renderer::GaussianSplatExtractionSystem::GetEntityRegionTable(
+                                w->GetWorldId(), e.Bits());
+                        const GaussianSplatting::SplatCloud baked =
+                            existing ? existing->BakeTransformedCloud(*loaded) : *loaded;
+                        const std::vector<uint8> sogBytes = GaussianSplatting::SaveSplatCloudToSog(baked);
+
+                        std::filesystem::path srcPath(cur->AssetPath);
+                        std::error_code ec;
+                        if (!std::filesystem::exists(srcPath, ec) && srcPath.is_relative())
+                        {
+                            if (const AssetManager* am = EngineCore::GetInstance().TryGetAssetManager())
+                                srcPath = am->ResolveAssetPath(cur->AssetPath);
+                        }
+                        const std::filesystem::path outPath =
+                            srcPath.parent_path() / (srcPath.stem().string() + "_edited.sog");
+                        std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+                        if (!out)
+                        {
+                            LOG_WARNING("Bake Edited Regions to .sog: failed to write '{}'", outPath.string());
+                            return;
+                        }
+                        out.write(reinterpret_cast<const char*>(sogBytes.data()),
+                                  static_cast<std::streamsize>(sogBytes.size()));
+                        out.close();
+
+                        const std::string outPathStr = outPath.string();
+                        ApplyComponentEdit<SplatComp>(
+                            w, e, n, [&outPathStr](SplatComp& u) { u.SetAssetPath(outPathStr); });
+                        Engine::Renderer::GaussianSplatExtractionSystem::ClearEntityRegionTable(
+                            w->GetWorldId(), e.Bits());
+                        Engine::Renderer::GaussianSplatExtractionSystem::InvalidateAllCaches();
+                        LOG_INFO("Bake Edited Regions to .sog: saved {} splats ({} bytes) to '{}'",
+                                 baked.Size(), sogBytes.size(), outPathStr);
+                    }))
+            {
+                bakeSogBtn->AddClass("inspector-button");
+            }
 
             if (Button* button = InspectorUI::AddActionButton(
                     ctx.Parent, "inspector-button-row", "Bake Splat Surface Mesh",
