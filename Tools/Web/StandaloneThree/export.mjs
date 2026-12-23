@@ -94,7 +94,9 @@ async function exportGame(args) {
                 context.onResolve({ filter: /^three(?:\/.*)?$/ }, ({ path }) => ({
                     path: path === 'three' ? join(packageDir, 'node_modules/three/build/three.module.js') : require.resolve(path),
                 }));
-                context.onResolve({ filter: /^lucia:game$/ }, () => ({ path: entry }));
+                context.onResolve({ filter: /^lucia:game$/ }, () => ({
+                    path: entry ?? fileURLToPath(new URL('./game-logic-runtime.mjs', import.meta.url)),
+                }));
                 context.onResolve({ filter: /^lucia:allweather$/ }, () => {
                     usesAllWeather = true;
                     return { path: fileURLToPath(new URL('../../../Packages/allweather/web/index.mjs', import.meta.url)) };

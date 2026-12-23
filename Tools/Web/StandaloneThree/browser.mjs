@@ -63,11 +63,111 @@ function createLight(spec) {
     }
 }
 
+function createSprite2D(spec, sorting) {
+    const img = images[spec.image];
+    const width = img.width / spec.pixelsPerUnit;
+    const height = img.height / spec.pixelsPerUnit;
+    const texture = new THREE.Texture(img);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    if (!spec.linearFiltering) {
+        texture.magFilter = THREE.NearestFilter;
+        texture.minFilter = THREE.NearestFilter;
+        texture.generateMipmaps = false;
+    }
+    texture.needsUpdate = true;
+    const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, height),
+        new THREE.MeshBasicMaterial({
+            map: texture,
+            transparent: true,
+            alphaTest: 0.01,
+            side: THREE.DoubleSide,
+            toneMapped: false,
+            depthWrite: false,
+        }),
+    );
+    if (spec.flipX) mesh.scale.x = -1;
+    if (spec.flipY) mesh.scale.y = -1;
+    mesh.visible = spec.visible;
+    mesh.renderOrder = (sorting?.orderInLayer ?? 0) * 100;
+    return mesh;
+}
+
+function createTileMap(spec, sorting) {
+    const atlas = images[spec.atlasImage];
+    const { tileWidthPx, tileHeightPx, columns, cellWidth, cellHeight, chunks } = spec;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const cells = [];
+    for (const chunk of chunks) {
+        const cx = chunk.x ?? 0;
+        const cy = chunk.y ?? 0;
+        const rows = chunk.rows ?? [];
+        for (let localY = 0; localY < rows.length; ++localY) {
+            const parts = String(rows[localY]).split(',');
+            for (let localX = 0; localX < parts.length; ++localX) {
+                const tileId = Number.parseInt(parts[localX], 10);
+                if (!tileId || tileId <= 0) continue;
+                const wx = cx * 32 + localX;
+                const wy = cy * 32 + localY;
+                if (wx < minX) minX = wx;
+                if (wy < minY) minY = wy;
+                if (wx > maxX) maxX = wx;
+                if (wy > maxY) maxY = wy;
+                cells.push({ wx, wy, tileId });
+            }
+        }
+    }
+    if (cells.length === 0) return new THREE.Group();
+    const widthCells = maxX - minX + 1;
+    const heightCells = maxY - minY + 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = widthCells * tileWidthPx;
+    canvas.height = heightCells * tileHeightPx;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    for (const cell of cells) {
+        const index = cell.tileId - 1;
+        const col = index % columns;
+        const row = Math.floor(index / columns);
+        const dstX = (cell.wx - minX) * tileWidthPx;
+        const dstY = (maxY - cell.wy) * tileHeightPx;
+        ctx.drawImage(atlas, col * tileWidthPx, row * tileHeightPx, tileWidthPx, tileHeightPx, dstX, dstY, tileWidthPx, tileHeightPx);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    const geometry = new THREE.PlaneGeometry(widthCells * cellWidth, heightCells * cellHeight);
+    geometry.translate((minX + widthCells * 0.5) * cellWidth, (minY + heightCells * 0.5) * cellHeight, 0);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        opacity: spec.opacity ?? 1,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+        depthWrite: false,
+    }));
+    mesh.visible = spec.visible;
+    mesh.renderOrder = (sorting?.orderInLayer ?? 0) * 100;
+    return mesh;
+}
+
 function createEntity(row) {
     let object;
     if (row.mesh) object = createMesh(row.mesh);
-    else if (row.camera) object = new THREE.PerspectiveCamera(row.camera.fov, 1, row.camera.near, row.camera.far);
-    else if (row.light) {
+    else if (row.sprite) object = createSprite2D(row.sprite, row.sorting);
+    else if (row.tileMap) object = createTileMap(row.tileMap, row.sorting);
+    else if (row.camera) {
+        if (row.camera.perspective === false) {
+            const halfH = row.camera.orthographicSize;
+            object = new THREE.OrthographicCamera(-halfH, halfH, halfH, -halfH, row.camera.near, row.camera.far);
+            object.userData.orthographicSize = halfH;
+        } else {
+            object = new THREE.PerspectiveCamera(row.camera.fov, 1, row.camera.near, row.camera.far);
+        }
+    } else if (row.light) {
         object = createLight(row.light);
         object.castShadow = row.light.castsShadows;
     } else object = new THREE.Group();
@@ -146,7 +246,17 @@ async function start() {
         if (!canvas.clientWidth || !canvas.clientHeight) return;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
-        camera.aspect = canvas.clientWidth / canvas.clientHeight;
+        const aspect = canvas.clientWidth / canvas.clientHeight;
+        if (camera.isOrthographicCamera) {
+            const halfH = camera.userData.orthographicSize ?? 5;
+            const halfW = halfH * aspect;
+            camera.left = -halfW;
+            camera.right = halfW;
+            camera.top = halfH;
+            camera.bottom = -halfH;
+        } else {
+            camera.aspect = aspect;
+        }
         camera.updateProjectionMatrix();
         renderer.render(scene, camera);
     };
@@ -154,7 +264,7 @@ async function start() {
     const simulation = await startSimulation(entities);
     const startDefaultLoop = simulation && useSimulationLoop(renderer, simulation, () => renderer.render(scene, camera));
     try {
-        await startGame({ scene, renderer, camera, entities, host,
+        await startGame({ scene, renderer, camera, entities, host, data,
             simulation: simulation && { setDestination: simulation.setDestination } });
         startDefaultLoop?.();
         if (simulation) window.addEventListener('pagehide', event => {

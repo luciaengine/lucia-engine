@@ -2430,6 +2430,7 @@ if(NOT GE_MOBILE)
     endif()
     set(_ge_three_export_files
         export.mjs browser.mjs project.mjs session.mjs scene-values.mjs
+        game-logic-runtime.mjs
         simulation-project.mjs bake-navigation.mjs local-physics.mjs local-navigation.mjs
         JOLT-LICENSE.txt RECAST-LICENSE.txt)
     list(TRANSFORM _ge_three_export_files PREPEND "${_ge_three_export_source}/")

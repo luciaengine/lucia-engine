@@ -10,16 +10,24 @@ const fields = {
     hierarchyorder: ['order'],
     meshrenderer: ['meshprimitive', 'material', 'shadowcasting', 'receiveshadows'],
     light: ['enabled', 'type', 'color', 'intensity', 'intensityunit', 'castsshadows', 'range', 'castslight'],
-    camera: ['enabled', 'perspective', 'fovy', 'nearz', 'farz', 'exposure'],
+    camera: [
+        'enabled', 'perspective', 'fovy', 'orthographicsize', 'nearz', 'farz', 'exposure',
+        'pixelperfect', 'pixelperfectpixelsperunit', 'pixelperfectreferencewidth',
+        'pixelperfectreferenceheight', 'pixelperfectpixelsnap', 'pixelperfectexpand',
+    ],
+    sprite2d: ['texture', 'pixelsperunit', 'visible', 'lit', 'linearfiltering', 'color', 'tint', 'flipx', 'flipy', 'pivot', 'uvrect', 'size'],
+    rendersorting: ['orderinlayer', 'sortinglayer', 'sortbyy', 'sortaxisoffset'],
+    tilemaplayerref: ['tilemap', 'layerid', 'visible', 'opacity'],
+    gamelogicgraph: ['graph', 'runonstart', 'runonupdate', 'entryfunction'],
+    netidentity: ['netid', 'authority', 'alwaysrelevant', 'relevanceradius', 'ownerpeerid'],
+    replicatedtransform: ['interpolationspeed', 'positionthreshold', 'rotationthreshold', 'syncscale', 'syncposition', 'syncrotation'],
     threejsscene: ['entryscript', 'autostart'],
 };
 // These serialized options are inert in the portable rendering subset. Active
 // Lucia-specific options deliberately fail validation instead of disappearing.
 const inactiveFields = {
     camera: new Set([
-        'orthographicsize', 'customaspectwidth', 'customaspectheight',
-        'pixelperfectpixelsperunit', 'pixelperfectautopixelsperunit', 'pixelperfectreferencewidth',
-        'pixelperfectreferenceheight', 'pixelperfectpixelsnap', 'pixelperfectexpand', 'manualexposureev',
+        'customaspectwidth', 'customaspectheight', 'manualexposureev',
         'aperture', 'focusdistance', 'focusdebugalpha', 'aperturebladecount', 'apertureroundness',
         'aperturerotation', 'sensorpreset', 'sensorheightmm', 'shuttertime', 'iso', 'autoexposureminev',
         'autoexposuremaxev', 'autoexposurespeedup', 'autoexposurespeeddown', 'autoexposuremeter',
@@ -38,7 +46,7 @@ const defaultOnly = {
     ...simulationDefaults,
     camera: {
         visiblelayers: 'all', postprocessprofileid: 0, msaasamples: 0, antialiasing: 0, renderscale: 0,
-        aspectpreset: 0, pixelperfect: false, worlddrawingpaused: false, exposurecontrol: 0,
+        aspectpreset: 0, worlddrawingpaused: false, exposurecontrol: 0,
         exposurecompensation: 0, focusdebugmode: 0, anamorphicsqueeze: 1,
     },
     light: { falloff: 0, decay: 2, cascadecount: 4, shadowresolutiontier: 0, shadowangulardiameter: 0.53, usecolortemperature: false },
@@ -86,6 +94,38 @@ export async function validateProjectContents(path, serverSimulation) {
 }
 
 const albedoFormats = new Map([['.png', 'png'], ['.jpg', 'jpeg'], ['.jpeg', 'jpeg']]);
+const imageFormats = new Map([['.png', 'png'], ['.jpg', 'jpeg'], ['.jpeg', 'jpeg'], ['.webp', 'webp']]);
+const audioFormats = new Map([['.wav', 'audio/wav'], ['.mp3', 'audio/mpeg'], ['.ogg', 'audio/ogg']]);
+
+function extractAssetPath(ref, label) {
+    if (typeof ref === 'string' && ref.length > 0) return ref;
+    if (ref && typeof ref === 'object' && typeof ref.path === 'string' && ref.path.length > 0 && !ref.guid) {
+        return ref.path;
+    }
+    throw new Error(label + ' needs a path-only asset reference');
+}
+
+async function inlineImage(assetRoot, assetPath, images) {
+    const source = await projectFile(assetRoot, assetPath);
+    const type = imageFormats.get(extname(source).toLowerCase());
+    if (!type) throw new Error('Expected PNG, JPEG, or WebP image: ' + assetPath);
+    if (!images.has(source)) {
+        const bytes = await readFile(source);
+        images.set(source, { index: images.size, url: 'data:image/' + type + ';base64,' + bytes.toString('base64') });
+    }
+    return images.get(source).index;
+}
+
+async function inlineAudio(assetRoot, assetPath, audio) {
+    const normalized = assetPath.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (audio.has(normalized)) return normalized;
+    const source = await projectFile(assetRoot, normalized);
+    const mime = audioFormats.get(extname(source).toLowerCase());
+    if (!mime) throw new Error('Expected WAV, MP3, or OGG audio: ' + assetPath);
+    const bytes = await readFile(source);
+    audio.set(normalized, 'data:' + mime + ';base64,' + bytes.toString('base64'));
+    return normalized;
+}
 
 async function projectAlbedo(assetRoot, slot, images) {
     if (slot == null || slot.guid === '') return undefined;
@@ -140,10 +180,12 @@ async function projectMaterial(project, assetRoot, reference, images) {
 export async function projectScene(catalog, project, assetRoot, sceneFile, serverSimulation) {
     const entities = [];
     const images = new Map();
+    const audio = new Map();
     let entry;
     let hostId;
     let cameraId;
     let exposure = 1;
+    let hasGameLogic = false;
     for (const row of catalog.entities) {
         try {
             const props = row.properties;
@@ -193,15 +235,106 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 }
             }
 
+            if (props.sprite2d) {
+                const s = props.sprite2d;
+                const texPath = extractAssetPath(s.texture, 'Sprite2D.Texture');
+                object.sprite = {
+                    image: await inlineImage(assetRoot, texPath, images),
+                    pixelsPerUnit: number(s.pixelsperunit ?? 32, 0.001),
+                    visible: flag(s.visible ?? true),
+                    lit: flag(s.lit ?? false),
+                    linearFiltering: flag(s.linearfiltering ?? false),
+                    flipX: flag(s.flipx ?? false),
+                    flipY: flag(s.flipy ?? false),
+                };
+            }
+
+            if (props.rendersorting) {
+                const rs = props.rendersorting;
+                object.sorting = {
+                    orderInLayer: number(rs.orderinlayer ?? 0),
+                    sortByY: flag(rs.sortbyy ?? false),
+                };
+            }
+
+            if (props.tilemaplayerref) {
+                const ref = props.tilemaplayerref;
+                const mapPath = extractAssetPath(ref.tilemap, 'TileMapLayerRef.TileMap');
+                const mapFile = await projectFile(assetRoot, mapPath);
+                const tm = JSON.parse(await readFile(mapFile, 'utf8'));
+                const layerId = number(ref.layerid ?? 1);
+                const layer = (tm.layers ?? []).find(candidate => candidate.id === layerId);
+                if (!layer) throw new Error('TileMap layer ' + layerId + ' not found in ' + mapPath);
+                const tilesetPath = extractAssetPath(layer.tileset ?? layer.tilesetPath, 'TileMap layer tileset');
+                const tilesetFile = await projectFile(assetRoot, tilesetPath);
+                const ts = JSON.parse(await readFile(tilesetFile, 'utf8'));
+                const atlasPath = extractAssetPath(ts.atlasTexture ?? ts.atlasTexturePath, 'TileSet atlasTexture');
+                object.tileMap = {
+                    cellWidth: number(tm.cellWidth ?? 1, 0.001),
+                    cellHeight: number(tm.cellHeight ?? 1, 0.001),
+                    visible: flag(ref.visible ?? true),
+                    opacity: number(ref.opacity ?? 1, 0, 1),
+                    layerId,
+                    tileWidthPx: number(ts.tileWidthPx ?? 32, 1),
+                    tileHeightPx: number(ts.tileHeightPx ?? 32, 1),
+                    columns: number(ts.columns ?? 1, 1),
+                    rows: number(ts.rows ?? 1, 1),
+                    atlasImage: await inlineImage(assetRoot, atlasPath, images),
+                    chunks: layer.chunks ?? [],
+                };
+            }
+
+            if (props.gamelogicgraph) {
+                const g = props.gamelogicgraph;
+                const graphPath = extractAssetPath(g.graph, 'GameLogicGraph.graph');
+                const graphFile = await projectFile(assetRoot, graphPath);
+                const model = JSON.parse(await readFile(graphFile, 'utf8'));
+                for (const node of model.nodes ?? []) {
+                    if (node.typeId !== 'PlaySound') continue;
+                    const clip = node.parameters?.clipGuid;
+                    if (typeof clip === 'string' && clip.length > 0) {
+                        const ext = extname(clip).toLowerCase();
+                        if (audioFormats.has(ext)) {
+                            await inlineAudio(assetRoot, clip, audio);
+                        }
+                    }
+                }
+                object.gameLogic = {
+                    runOnStart: flag(g.runonstart ?? true),
+                    runOnUpdate: flag(g.runonupdate ?? true),
+                    model,
+                };
+                hasGameLogic = true;
+            }
+
+            if (props.netidentity) {
+                const n = props.netidentity;
+                object.netIdentity = {
+                    netId: number(n.netid ?? 0),
+                    authority: n.authority ?? 0,
+                    alwaysRelevant: flag(n.alwaysrelevant ?? false),
+                };
+            }
+
             if (props.camera && flag(props.camera.enabled ?? true)) {
-                if (cameraId !== undefined || !flag(props.camera.perspective ?? true)) {
-                    throw new Error('Expected exactly one enabled perspective camera');
+                if (cameraId !== undefined) {
+                    throw new Error('Expected exactly one enabled camera');
                 }
                 const c = props.camera;
-                object.camera = {
-                    fov: number(c.fovy ?? 60, 1, 179), near: number(c.nearz ?? 0.01, 0.0001),
-                    far: number(c.farz ?? 1000, 0.0001),
-                };
+                const perspective = flag(c.perspective ?? true);
+                object.camera = perspective
+                    ? {
+                        perspective: true,
+                        fov: number(c.fovy ?? 60, 1, 179),
+                        near: number(c.nearz ?? 0.01, 0.0001),
+                        far: number(c.farz ?? 1000, 0.0001),
+                    }
+                    : {
+                        perspective: false,
+                        orthographicSize: number(c.orthographicsize ?? 5, 0.001),
+                        near: number(c.nearz ?? 0.1, 0.0001),
+                        far: number(c.farz ?? 1000, 0.0001),
+                    };
                 if (object.camera.far <= object.camera.near) throw new Error('Camera far plane must exceed near plane');
                 cameraId = row.id;
                 // Translate Lucia's fixed exposure into a multiplier relative to its default daylight exposure.
@@ -216,15 +349,28 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 if (!['.js', '.mjs'].includes(extname(entry))) throw new Error('Entry script must be an ES module');
                 hostId = row.id;
             }
-            const renderableCount = Number(!!object.mesh) + Number(!!object.light) + Number(!!object.camera);
+            const renderableCount = Number(!!object.mesh) + Number(!!object.light) + Number(!!object.camera) +
+                Number(!!object.sprite) + Number(!!object.tileMap);
             if (renderableCount > 1) throw new Error('More than one render component on an entity is unsupported');
             entities.push(object);
         } catch (error) {
             throw new Error(sceneFile + ' [' + row.id + '] ' + error.message, { cause: error });
         }
     }
-    if (!entry || !cameraId) throw new Error(sceneFile + ' needs one Three.js entry and one enabled perspective camera');
+    if (!cameraId) throw new Error(sceneFile + ' needs one enabled camera');
+    if (!entry && !hasGameLogic) throw new Error(sceneFile + ' needs one Three.js entry or GameLogicGraph');
     const simulation = serverSimulation ? undefined : projectSimulation(catalog, entities, sceneFile);
-    return { entry, scene: { entities, images: Array.from(images.values(), image => image.url), cameraId, hostId, exposure, simulation } };
+    return {
+        entry,
+        scene: {
+            entities,
+            images: Array.from(images.values(), image => image.url),
+            audio: Object.fromEntries(audio),
+            cameraId,
+            hostId,
+            exposure,
+            simulation,
+        },
+    };
 }
 

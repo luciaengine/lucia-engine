@@ -14,6 +14,8 @@ const simulationFixtures = fileURLToPath(new URL('../../../Tests/Assets/Standalo
 const simulationScene = 'Assets/Scenes/LocalSimulation.scene';
 const networkFixtures = fileURLToPath(new URL('../../../Tests/Assets/ThreeJsNetworkProject', import.meta.url));
 const networkScene = 'Assets/Scenes/SharedSession.scene';
+const rtsTemplateFixtures = fileURLToPath(new URL('../../../Apps/Editor/ProjectTemplates/TopDownRTS2D', import.meta.url));
+const rtsTemplateScene = 'Assets/Scenes/Main.scene';
 const tool = process.env.LUCIA_SCENE_SUBSET_COOK;
 
 async function withProject(testBody, { fixture = fixtures, sceneFile = scene } = {}) {
@@ -225,4 +227,26 @@ test('bundles lucia:allweather and ships ALLWEATHERJS-LICENSE.txt', async () => 
         const script = await readFile(join(output, 'game.js'), 'utf8');
         assert.match(script, /awRainSkin/);
     });
+});
+
+test('exports TopDownRTS2D tilemap, sprites, game logic graphs, audio, and multiplayer', async () => {
+    await withProject(async ({ output, runExport }) => {
+        runExport();
+        assert.deepEqual((await readdir(output)).sort(), ['THREE-LICENSE.txt', 'game.js', 'index.html']);
+        const script = await readFile(join(output, 'game.js'), 'utf8');
+        for (const expected of [
+            'Battlefield',
+            'Blue Knight',
+            'Red Raider',
+            'Gold Mine',
+            'MoveToward',
+            'GetGamepadAxis',
+            'data:audio/wav;base64,',
+            'OrthographicCamera',
+            'lucia-session',
+            'BroadcastChannel',
+        ]) {
+            assert.ok(script.includes(expected), `Expected bundle to include ${expected}`);
+        }
+    }, { fixture: rtsTemplateFixtures, sceneFile: rtsTemplateScene });
 });
