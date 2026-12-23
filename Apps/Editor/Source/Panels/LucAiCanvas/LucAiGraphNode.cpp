@@ -55,6 +55,7 @@ void LucAiGraphNode::Reset()
     if (m_ResizeGrip)
         UI::Layout::SetElementHidden(*m_ResizeGrip, true);
     m_PreviewNodeId.clear();
+    m_MediaFiles.clear();
 }
 
 bool LucAiGraphNode::DrawsInlinePortEditors(const Graph::Node&) const
@@ -194,6 +195,7 @@ void LucAiGraphNode::BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot
         slot.RemoveAllChildren();
         m_PreviewParameter.clear();
         m_Takes.clear();
+        m_MediaFiles.clear();
         auto scrollOwned = m_Layout.Create<ScrollView>("NodePrompt");
         if (!scrollOwned)
             return;
@@ -243,6 +245,24 @@ void LucAiGraphNode::BindUpscale(const Graph::Node& node, GraphPortDropSlot& slo
     BoardLayout::Mount(slot, std::move(picker));
 }
 
+LucAiGraphNode::MediaFileState LucAiGraphNode::InspectMediaFile(const std::string& parameter) const
+{
+    if (parameter.empty())
+        return {};
+    auto path = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(parameter));
+    if (path.empty())
+        return {};
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error)
+        return {.Path = std::move(path)};
+    const auto size = std::filesystem::file_size(path, error);
+    const auto safeSize = error ? std::uintmax_t{0} : size;
+    error.clear();
+    const auto modified = std::filesystem::last_write_time(path, error);
+    const auto ticks = error ? std::filesystem::file_time_type::rep{0} : modified.time_since_epoch().count();
+    return {.Path = std::move(path), .Exists = true, .Size = safeSize, .ModifiedTicks = ticks};
+}
+
 void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot)
 {
     const auto imageParameter = OutputParameter(node);
@@ -256,8 +276,24 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     const auto preset = Parameter(node, kAutoUpscale);
     const auto comparison = ComparedTakes(node, takes);
     const float videoAspect = node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : 0.0f;
+    const bool isGenerator = IsGenerator(node);
+    const bool isModel = node.TypeId == kGenerate3D;
+    std::vector<MediaFileState> mediaFiles;
+    if (!imageParameter.empty())
+        mediaFiles.push_back(InspectMediaFile(imageParameter));
+    if (isGenerator)
+    {
+        if (!isModel && !comparison.After.empty())
+        {
+            mediaFiles.push_back(InspectMediaFile(comparison.Before));
+            mediaFiles.push_back(InspectMediaFile(comparison.After));
+        }
+        for (const auto& file : takes)
+            mediaFiles.push_back(InspectMediaFile(file));
+    }
     if (videoAspect == m_VideoAspect && preset == m_AutoUpscale && comparison == m_Comparison &&
-        node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes && checked == m_Checked)
+        node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes &&
+        checked == m_Checked && mediaFiles == m_MediaFiles)
         return;
 
     m_PreviewNodeId = node.Id;
@@ -267,6 +303,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     m_Comparison = comparison;
     m_Takes = std::move(takes);
     m_Checked = std::move(checked);
+    m_MediaFiles = std::move(mediaFiles);
     slot.RemoveAllChildren();
     if (!imageParameter.empty())
     {
@@ -286,10 +323,9 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         LoadThumbnailOnAttach(*preview->GetChildren().front(), ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
         BoardLayout::Mount(slot, std::move(preview));
     }
-    if (!IsGenerator(node))
+    if (!isGenerator)
         return;
 
-    const bool isModel = node.TypeId == kGenerate3D;
     if (!isModel && !m_Comparison.After.empty())
     {
         auto row = m_Layout.Create("NodeComparison");

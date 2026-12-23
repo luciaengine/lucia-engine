@@ -1569,17 +1569,74 @@ add_executable(LucAiCanvasTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasModelGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/ConfirmActionModal.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/VideoPlayerModal.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/Controls/DraggableModal.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/EditorContextMenu/ContextMenuBackendPolicy.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/EditorContextMenu/InterceptableContextMenu.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/EditorContextMenu/UIContextMenu.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphCanvas.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphCanvasEditKeys.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphRouteSolver.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphNode/GraphNode.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphNode/GraphNodeIcons.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphNode/GraphNodePool.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphNode/GraphNodeRegistry.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphNode/GraphNodeSummary.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphPort/GraphPort.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphPort/GraphPortDropSlot.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphPortedNode.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphOverlay.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphKindChrome.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphInspectorRows.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphVariableValues.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/AnimationGraphNodeTypes.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/ShaderGraph/MaterialGraph/MaterialGraphNodeTypes.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/NodeColorSettings.cpp
 )
-target_include_directories(LucAiCanvasTests PRIVATE ${CMAKE_SOURCE_DIR}/Apps/Editor/Source ${CMAKE_SOURCE_DIR}/Apps/Editor/Include)
-target_link_libraries(LucAiCanvasTests PRIVATE Engine GTest::gtest_main)
+target_include_directories(LucAiCanvasTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules)
+target_link_libraries(LucAiCanvasTests PRIVATE Engine EditorSDK GTest::gtest_main)
 target_compile_features(LucAiCanvasTests PRIVATE cxx_std_20)
 ge_set_output_tests(LucAiCanvasTests)
 ge_stage_runtime_dependencies(LucAiCanvasTests)
-add_test(NAME LucAiCanvasTests COMMAND LucAiCanvasTests)
+ge_stage_editor_test_assets(LucAiCanvasTests
+	CONTROLS ConfirmActionModal
+	FILES
+		UI/Graph/graph-ported-node.uxml
+		UI/panels/LucAiCanvas/LucAiCanvas.uxml
+		UI/panels/LucAiCanvas/LucAiCanvas.css
+		UI/panels/LucAiCanvas/Frame.uxml
+		UI/panels/LucAiCanvas/FrameLayer.uxml
+		UI/panels/LucAiCanvas/FrameOutline.uxml
+		UI/panels/LucAiCanvas/NodePicture.uxml
+		UI/panels/LucAiCanvas/NodeComparison.uxml
+		UI/panels/LucAiCanvas/TakeRow.uxml
+		UI/panels/LucAiCanvas/NewTake.uxml
+		UI/panels/LucAiCanvas/Take.uxml
+		UI/panels/LucAiCanvas/NodeRender.uxml
+		UI/panels/LucAiCanvas/NodeUpscale.uxml
+		UI/panels/LucAiCanvas/NodePrompt.uxml
+		UI/panels/LucAiCanvas/NodeResize.uxml
+		UI/panels/LucAiCanvas/PreviewPicture.uxml
+		UI/panels/LucAiCanvas/ReferenceRow.uxml
+		UI/panels/LucAiCanvas/Result.uxml
+		UI/panels/LucAiCanvas/TaskRow.uxml)
+add_test(NAME LucAiCanvasTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:LucAiCanvasTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:LucAiCanvasTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
 
 add_executable(GraphPanelHistoryTests
 	GraphPanelHistoryTests.cpp

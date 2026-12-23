@@ -2707,10 +2707,14 @@ void LucAiCanvasPanel::FinishRun()
 void LucAiCanvasPanel::Update()
 {
     const auto* manager = GetOwnerManager();
-    if ((m_MoveEdit || m_FrameResize) && (!manager || !manager->IsMouseCaptured()))
+    if ((m_MoveEdit || m_FrameMove || m_FrameResize) && (!manager || !manager->IsMouseCaptured()))
     {
+        const bool movedFrame = m_FrameMove.has_value();
+        m_FrameMove.reset();
         m_FrameResize.reset();
         m_MoveEdit.Commit();
+        if (movedFrame)
+            OnGraphChanged();
     }
     if (m_TextResize && (!manager || !manager->IsMouseCaptured()))
     {

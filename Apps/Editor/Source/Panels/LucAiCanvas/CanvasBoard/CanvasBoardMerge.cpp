@@ -53,6 +53,14 @@ Json Merge(const Json& base, const Json& local, const Json& remote, bool& confli
                 else
                     merged[key] = std::move(remaining);
             }
+            else if (!records && !theirs && before && before->is_object() && mine && mine->is_object())
+            {
+                auto remaining = Merge(*before, *mine, Json::object(), conflict);
+                if (remaining.empty())
+                    merged.erase(key);
+                else
+                    merged[key] = std::move(remaining);
+            }
             else
                 conflict = true;
         }

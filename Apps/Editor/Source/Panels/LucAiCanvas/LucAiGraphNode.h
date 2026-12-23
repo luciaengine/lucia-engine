@@ -5,6 +5,10 @@
 #include "Graph/GraphPortedNode.h"
 #include "Mathematics/Vector2.h"
 
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
 namespace GameEngine::Editor::LucAi
 {
 enum class TextResizePhase
@@ -51,7 +55,17 @@ private:
     std::vector<std::string> m_Takes;
     std::string m_AutoUpscale;
     UpscaleComparison m_Comparison;
+    struct MediaFileState
+    {
+        std::filesystem::path Path;
+        bool Exists = false;
+        std::uintmax_t Size = 0;
+        std::filesystem::file_time_type::rep ModifiedTicks = 0;
+        bool operator==(const MediaFileState&) const = default;
+    };
+    std::vector<MediaFileState> m_MediaFiles;
 
+    MediaFileState InspectMediaFile(const std::string& parameter) const;
     void BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot);
 
     void BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot);

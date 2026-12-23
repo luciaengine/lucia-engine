@@ -1,13 +1,29 @@
 #include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
 #include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/LucAiCanvasPanel.h"
+#include "Panels/LucAiCanvas/LucAiGraphNode.h"
 
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
+#include "Assets/AssetCreation.h"
+#include "Collaboration/SceneCollaborationSession.h"
+#include "MediaWorkspaces/MediaWorkspacePanel.h"
+#include "Assets/AssetManager.h"
+#include "Core/ApplicationPaths.h"
+#include "Core/Engine.h"
+#include "Editor/Assets/EditorAssetActions.h"
 #include "Types/StringUtils.h"
+#include "UI/Internal/LayoutAccess.h"
+#include "UI/Registration/ElementRegistration.h"
+#include "UI/UIEvents.h"
+#include "UI/UIManager.h"
 #include "FileSystem/SharedFileRead.h"
 #include "AssetCore/GUID.h"
 #include "FileSystem/FileSystem.h"
 #include "../TestTempDir.h"
+
+#include <chrono>
+#include <thread>
 
 #include <gtest/gtest.h>
 
@@ -601,6 +617,29 @@ TEST(LucAiCanvasTests, UndoingTheFirstNodeParameterKeepsAPeerParameter)
     EXPECT_TRUE(Parameter(*undone.FindNode("note"), "title").empty());
 }
 
+TEST(LucAiCanvasTests, RemoteEmptyingTheFirstNodeParameterKeepsALocalParameter)
+{
+    auto remote = Workflow();
+    remote.Nodes.push_back(Node("note", kNote, {}));
+    auto base = remote;
+    base.FindNode("note")->Parameters["title"] = "Lighting";
+    auto local = base;
+    local.FindNode("note")->Parameters[kText] = "Softer shadows.";
+
+    bool conflict = false;
+    const auto merged = MergeBoardChanges(base, local, remote, conflict);
+    EXPECT_FALSE(conflict);
+    EXPECT_EQ(Parameter(*merged.FindNode("note"), kText), "Softer shadows.");
+    EXPECT_TRUE(Parameter(*merged.FindNode("note"), "title").empty());
+
+    auto conflictingLocal = base;
+    conflictingLocal.FindNode("note")->Parameters["title"] = "Warm";
+    bool overlapConflict = false;
+    const auto overlapped = MergeBoardChanges(base, conflictingLocal, remote, overlapConflict);
+    EXPECT_TRUE(overlapConflict);
+    EXPECT_TRUE(Parameter(*overlapped.FindNode("note"), "title").empty());
+}
+
 TEST(LucAiCanvasTests, MergesConcurrentNewNodesAndFlagsOverlappingPromptEdits)
 {
     const auto base = Workflow();
@@ -829,4 +868,184 @@ TEST(LucAiCanvasTests, PortableBoardPreservesGenerate3DNodeAndModelPath)
     EXPECT_EQ(OutputParameter(*restored.FindNode("heroine-3d")), "Assets/Tripo/Heroine.glb");
 }
 
+TEST(LucAiCanvasTests, PooledNodeRefreshesThumbnailWhenMediaAppearsOnDisk)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("pooled-thumb"));
+    UIRegistration::RegisterBuiltInControls();
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(project.Path() / "Assets", nullptr,
+                                  project.Path() / "assets.assetdb", project.Path() / "Cache"));
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    ASSERT_TRUE(assets.RegisterSource(editorSource));
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    manager.SetRoot(std::make_unique<UIElement>());
+
+    std::vector<std::pair<std::filesystem::path, int>> thumbnailRequests;
+    const auto previousActions = GetEditorAssetActions();
+    EditorAssetActions testActions;
+    testActions.ShowThumbnail = [&thumbnailRequests](UIElement&, const std::filesystem::path& asset, int sizePx) {
+        thumbnailRequests.emplace_back(asset, sizePx);
+    };
+    SetEditorAssetActions(std::move(testActions));
+
+    auto restoreActions = [&previousActions] { SetEditorAssetActions(previousActions); };
+    struct Guard { std::function<void()> Fn; ~Guard() { Fn(); } } guard{restoreActions};
+
+    auto widget = std::make_unique<LucAiGraphNode>(
+        BoardLayout(&manager), project.Path(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
+    auto* nodeWidget = widget.get();
+    manager.GetRootElement()->AddChild(std::move(widget));
+
+    auto node = Generator("gen-1");
+    RecordOutputTake(node, "Assets/AIBoard/Generated/collab.png");
+    const GraphNodeVisualState visual{};
+
+    // Initial bind before the collaborator's image finishes downloading to disk.
+    nodeWidget->BindModel(node, kGraphKind, visual);
+    manager.SettleAttachTransitions();
+    const size_t initialCalls = thumbnailRequests.size();
+    ASSERT_GT(initialCalls, 0u);
+
+    // Media finishes downloading; canvas reuses the pooled widget without calling Reset().
+    const auto mediaPath = project.Path() / "Assets/AIBoard/Generated/collab.png";
+    std::filesystem::create_directories(mediaPath.parent_path());
+    const auto png = Base64Decode(kPngImage);
+    ASSERT_TRUE(png);
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(mediaPath, std::string(png->begin(), png->end())));
+
+    nodeWidget->BindModel(node, kGraphKind, visual);
+    manager.SettleAttachTransitions();
+    EXPECT_GT(thumbnailRequests.size(), initialCalls);
+    EXPECT_EQ(thumbnailRequests.back().first, mediaPath);
+
+    // A subsequent rebind with unchanged disk state must still hit the early return.
+    const size_t afterDownloadCalls = thumbnailRequests.size();
+    nodeWidget->BindModel(node, kGraphKind, visual);
+    manager.SettleAttachTransitions();
+    EXPECT_EQ(thumbnailRequests.size(), afterDownloadCalls);
+}
+
+TEST(LucAiCanvasTests, FrameHeaderDragStopsWhenMouseCaptureIsLost)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("frame-drag-lost-capture"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    auto graph = Workflow();
+    auto* prompt = graph.FindNode("prompt-input");
+    ASSERT_NE(prompt, nullptr);
+    prompt->PositionX = 100.0f;
+    prompt->PositionY = 100.0f;
+    prompt->Parameters[kFrame] = "frame-1";
+    graph.Extensions[kFrames].AsObject()["frame-1"] = "Shot 1";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workspace.Path() / ".Editor/LucAiCanvas.graph", Graph::ToJson(graph)));
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    manager.SetRoot(std::move(ownedPanel));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    panel->OnPostLayout();
+    for (int i = 0; i < 200 && !panel->FindById("LucAiDragFrame:frame-1"_sid); ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        if (!panel->FindById("LucAiDragFrame:frame-1"_sid))
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    UIElement* dragHandle = panel->FindById("LucAiDragFrame:frame-1"_sid);
+    ASSERT_NE(dragHandle, nullptr);
+    GraphCanvas* canvas = nullptr;
+    for (UIElement* ancestor = dragHandle->GetParent(); ancestor && !canvas; ancestor = ancestor->GetParent())
+        canvas = dynamic_cast<GraphCanvas*>(ancestor);
+    ASSERT_NE(canvas, nullptr);
+    ASSERT_NE(canvas->GetModel(), nullptr);
+    const Graph::Node* modelNode = canvas->GetModel()->FindNode("prompt-input");
+    ASSERT_NE(modelNode, nullptr);
+    const float startX = modelNode->PositionX;
+    const float startY = modelNode->PositionY;
+
+    // Begin dragging the frame header.
+    UIEvent down{};
+    down.Id = kEventMouseDown;
+    down.Button = 0;
+    down.X = 10.0f;
+    down.Y = 10.0f;
+    down.Target = dragHandle;
+    dragHandle->DispatchEvent(down);
+
+    // Move the frame while dragging.
+    UIEvent move1{};
+    move1.Id = kEventMouseMove;
+    move1.X = 50.0f;
+    move1.Y = 30.0f;
+    move1.Target = dragHandle;
+    dragHandle->DispatchEvent(move1);
+    const float movedX = modelNode->PositionX;
+    const float movedY = modelNode->PositionY;
+    EXPECT_GT(movedX, startX);
+    EXPECT_GT(movedY, startY);
+
+    // Lose mouse capture without receiving kEventMouseUp or kEventMouseCancel, then tick Update().
+    manager.ReleaseMouseCapture();
+    ASSERT_FALSE(manager.IsMouseCaptured());
+    panel->Update();
+
+    // A subsequent mouse move over the frame header must not keep dragging the frame.
+    UIEvent move2{};
+    move2.Id = kEventMouseMove;
+    move2.X = 150.0f;
+    move2.Y = 130.0f;
+    move2.Target = dragHandle;
+    dragHandle->DispatchEvent(move2);
+    EXPECT_FLOAT_EQ(modelNode->PositionX, movedX);
+    EXPECT_FLOAT_EQ(modelNode->PositionY, movedY);
+}
+
 } // namespace GameEngine::Editor::LucAi
+
+namespace GameEngine::Editor
+{
+std::filesystem::path MakeNumberedFilePath(const std::filesystem::path& dir, const std::filesystem::path& fileName,
+                                           std::span<const std::filesystem::path>)
+{
+    return dir / fileName;
+}
+bool SceneCollaborationSession::IsStarted() const { return false; }
+std::optional<SceneCollaborationSession::BoardConnection> SceneCollaborationSession::GetBoardConnection(
+    const std::filesystem::path&) const
+{
+    return std::nullopt;
+}
+#if !defined(__EMSCRIPTEN__)
+void MediaWorkspacePanel::OpenInEditroom(const std::vector<std::filesystem::path>&) {}
+#endif
+} // namespace GameEngine::Editor
