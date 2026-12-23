@@ -1,6 +1,9 @@
-#include "DebugServer/SemanticMapHandlers.h"
+#include "DebugServer/SemanticMap/SemanticMapHandlers.h"
 
 #include "AssetCore/GUID.h"
+#include "Assets/AssetManager.h"
+#include "Assets/AssetRegistry.h"
+#include "Assets/ModelAsset.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Light.h"
@@ -90,6 +93,7 @@ SemanticWorldMapConfig ReadConfig(const json& params)
     cfg.WaterDepthMeters = c.value("waterDepthMeters", cfg.WaterDepthMeters);
     cfg.WorldSeed = c.value("worldSeed", cfg.WorldSeed);
     cfg.PitchedRoofs = c.value("pitchedRoofs", cfg.PitchedRoofs);
+    cfg.FacadeWindows = c.value("facadeWindows", cfg.FacadeWindows);
     return cfg;
 }
 
@@ -164,8 +168,9 @@ const SemanticMaterialSpec* FindMaterialSpec(std::string_view name)
         {"sidewalk",      0.64f, 0.62f, 0.59f, 0.82f, 0.00f},
         {"plaza",         0.74f, 0.67f, 0.56f, 0.78f, 0.00f},
         {"water",         0.10f, 0.38f, 0.58f, 0.12f, 0.05f},
-        {"building_wall", 0.80f, 0.75f, 0.67f, 0.80f, 0.00f},
-        {"building_roof", 0.60f, 0.25f, 0.18f, 0.72f, 0.00f},
+        {"building_wall",   0.80f, 0.75f, 0.67f, 0.80f, 0.00f},
+        {"building_roof",   0.60f, 0.25f, 0.18f, 0.72f, 0.00f},
+        {"building_window", 0.14f, 0.22f, 0.34f, 0.10f, 0.22f, 0.05f, 0.08f, 0.12f},
         {"tree_trunk",    0.34f, 0.22f, 0.13f, 0.92f, 0.00f},
         {"tree_foliage",  0.16f, 0.42f, 0.16f, 0.85f, 0.00f},
         {"lamp_metal",    0.18f, 0.19f, 0.21f, 0.35f, 0.85f},
@@ -379,11 +384,47 @@ void SpawnMeshParts(ECS::World& world,
     }
 }
 
+bool TrySpawnCustomPropModel(ECS::World& world,
+                             Engine::Renderer::RenderServices* rs,
+                             ECS::EntityHandle parent,
+                             const std::string& assetRef)
+{
+    if (!rs || assetRef.empty())
+        return false;
+    AssetManager* am = EngineCore::GetInstance().TryGetAssetManager();
+    if (!am)
+        return false;
+
+    GUID guid(assetRef);
+    if (guid.IsNull())
+        guid = am->GetRegistry().GetAssetGUID(std::filesystem::path(assetRef));
+    if (guid.IsNull())
+        return false;
+
+    const auto model = std::dynamic_pointer_cast<ModelAsset>(am->GetAsset(guid));
+    if (!model || model->GetMeshCount() == 0u)
+        return false;
+
+    const Rendering::MeshGPUHandle handle =
+        rs->GetMeshGPURegistry().RegisterSubmesh(Rendering::MeshGPUKey{guid, 0u}, model->GetMesh(0u));
+    if (!handle.IsValid())
+        return false;
+
+    Components::MeshRenderer mr{};
+    mr.meshId = 0u;
+    mr.modelAssetGuid.Set(guid);
+    mr.meshGpuHandleId = static_cast<uint64>(handle);
+    world.AddComponentImmediate(parent, mr);
+    AttachLocalBounds(world, rs, parent, guid);
+    return true;
+}
+
 void SyncChunkToWorld(ECS::World& world,
                       Engine::Renderer::RenderServices* rs,
                       ECS::EntityHandle root,
                       SemanticChunkCoord coord,
                       const SemanticChunkBuild* build,
+                      const FlatMap<std::string, std::string>& propAssets,
                       size_t& outProps,
                       size_t& outColliders)
 {
@@ -447,6 +488,13 @@ void SyncChunkToWorld(ECS::World& world,
             {prop.Scale, prop.Scale, prop.Scale});
         world.AddComponentImmediate(marker, xf);
 
+        const std::string* customAsset = propAssets.Find(prop.Category);
+        if (customAsset && TrySpawnCustomPropModel(world, rs, marker, *customAsset))
+        {
+            ++outProps;
+            continue;
+        }
+
         if (prop.Category == "tree")
         {
             SpawnPropSubPart(world, rs, marker, "TreeTrunk", "engine/semantic_map/prop/tree_trunk",
@@ -480,16 +528,69 @@ json ChunkArrayJson(const std::vector<SemanticChunkCoord>& coords)
     return arr;
 }
 
+SemanticWorldMap& SharedMapStorage()
+{
+    static SemanticWorldMap s_Map;
+    return s_Map;
+}
+
 } // namespace
+
+LevelDesign::SemanticWorldMap& GetSharedSemanticWorldMap()
+{
+    return SharedMapStorage();
+}
+
+void SyncSemanticMapDirtyChunks(ECS::World& world, Editor::SceneEditorController* scene)
+{
+    SemanticWorldMap& map = SharedMapStorage();
+    const std::vector<SemanticChunkCoord> rebuilt = map.RebuildDirtyChunks();
+    if (rebuilt.empty())
+        return;
+
+    auto* rs = EngineCore::GetInstance().GetRenderServices();
+    size_t propsCount = 0u;
+    size_t collidersCount = 0u;
+    const ECS::EntityHandle root = FindOrCreateRoot(world);
+    for (const SemanticChunkCoord& coord : rebuilt)
+    {
+        SyncChunkToWorld(world, rs, root, coord, map.FindChunk(coord),
+                         map.Config().PropAssets, propsCount, collidersCount);
+    }
+    if (scene)
+        scene->MarkSceneDirty();
+}
+
+void LoadSemanticMapDemoTown(ECS::World& world, Editor::SceneEditorController* scene)
+{
+    const ECS::EntityHandle existing = FindChildByName(world, ECS::EntityHandle{}, kRootName);
+    if (existing.IsValid())
+        DestroySubtree(world, existing);
+    PopulateDemoTown(SharedMapStorage());
+    EnsureDemoSunLight(world);
+    SyncSemanticMapDirtyChunks(world, scene);
+}
+
+void ResetSemanticMapWorld(ECS::World& world,
+                           Editor::SceneEditorController* scene,
+                           const SemanticWorldMapConfig& cfg)
+{
+    SharedMapStorage() = SemanticWorldMap(cfg);
+    const ECS::EntityHandle existing = FindChildByName(world, ECS::EntityHandle{}, kRootName);
+    if (existing.IsValid())
+        DestroySubtree(world, existing);
+    if (scene)
+        scene->MarkSceneDirty();
+}
 
 void RegisterSemanticMapHandlers(EditorDebugServer& server,
                                  Editor::SceneEditorController* scene,
                                  Editor::PlayModeManager* play)
 {
-    auto state = std::make_shared<SemanticWorldMap>();
     server.RegisterHandler("semantic_world_map",
-        [state, scene, play](const EditorDebugServer::RequestContext& ctx) -> json
+        [scene, play](const EditorDebugServer::RequestContext& ctx) -> json
         {
+            SemanticWorldMap* state = &SharedMapStorage();
             auto* world = EngineCore::GetInstance().GetPrimaryWorld();
             if (!world || !scene || scene->IsSceneBuildInProgress() ||
                 (play && play->GetState() != Editor::PlayModeState::Edit))
@@ -512,12 +613,29 @@ void RegisterSemanticMapHandlers(EditorDebugServer& server,
                     return state->ToJson();
                 if (op == "reset")
                 {
-                    *state = SemanticWorldMap(ReadConfig(ctx.params));
-                    const ECS::EntityHandle existing = FindChildByName(*world, ECS::EntityHandle{}, kRootName);
-                    if (existing.IsValid())
-                        DestroySubtree(*world, existing);
-                    scene->MarkSceneDirty();
+                    ResetSemanticMapWorld(*world, scene, ReadConfig(ctx.params));
                     return {{"reset", true}, {"totalChunks", 0}};
+                }
+                if (op == "set_prop_asset")
+                {
+                    const std::string category = ctx.params.at("category").get<std::string>();
+                    const std::string assetPath = ctx.params.value("assetPath", std::string{});
+                    state->SetPropAsset(category, assetPath);
+                    const auto all = state->AllChunks();
+                    auto* rs = EngineCore::GetInstance().GetRenderServices();
+                    size_t propsCount = 0u;
+                    size_t collidersCount = 0u;
+                    if (!all.empty())
+                    {
+                        const ECS::EntityHandle root = FindOrCreateRoot(*world);
+                        for (const SemanticChunkCoord& coord : all)
+                        {
+                            SyncChunkToWorld(*world, rs, root, coord, state->FindChunk(coord),
+                                             state->Config().PropAssets, propsCount, collidersCount);
+                        }
+                        scene->MarkSceneDirty();
+                    }
+                    return {{"category", category}, {"assetPath", assetPath}, {"rebuiltChunks", ChunkArrayJson(all)}};
                 }
                 if (op == "load_demo")
                 {
@@ -584,7 +702,7 @@ void RegisterSemanticMapHandlers(EditorDebugServer& server,
                     for (const SemanticChunkCoord& coord : rebuilt)
                     {
                         SyncChunkToWorld(*world, rs, root, coord, state->FindChunk(coord),
-                                         propsCount, collidersCount);
+                                         state->Config().PropAssets, propsCount, collidersCount);
                     }
                     scene->MarkSceneDirty();
                 }

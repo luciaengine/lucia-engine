@@ -173,46 +173,192 @@ void AddTri(PolyMesh& mesh,
     mesh.Faces.push_back(face);
 }
 
-void AddPitchedRoof(PolyMesh& mesh,
-                    float32 minX,
-                    float32 maxX,
-                    float32 minZ,
-                    float32 maxZ,
-                    float32 roofY,
-                    float32 ridgeHeight,
-                    uint32 roofVariant,
-                    uint32 mat)
+void AddFacadeWindows(PolyMesh& mesh,
+                      int32 dx,
+                      int32 dz,
+                      float32 minX,
+                      float32 maxX,
+                      float32 minZ,
+                      float32 maxZ,
+                      float32 baseY,
+                      float32 wallBottom,
+                      float32 roofY,
+                      float32 cellSize,
+                      float32 storyHeight,
+                      uint32 mat)
 {
-    const float32 midX = 0.5f * (minX + maxX);
-    const float32 midZ = 0.5f * (minZ + maxZ);
-    const float32 ridgeY = roofY + ridgeHeight;
+    constexpr float32 kOffset = 0.025f;
+    const float32 marginH = 0.26f * cellSize;
+    const uint32 storyCount = static_cast<uint32>(std::max(0.0f, std::floor((roofY - baseY) / storyHeight + 1.0e-3f)));
+    for (uint32 s = 0u; s < storyCount; ++s)
+    {
+        const float32 storyBase = baseY + static_cast<float32>(s) * storyHeight;
+        if (storyBase < wallBottom - 1.0e-4f || storyBase + storyHeight > roofY + 1.0e-4f)
+            continue;
+        const float32 wBot = storyBase + 0.34f * storyHeight;
+        const float32 wTop = storyBase + 0.78f * storyHeight;
+        if (dz < 0)
+        {
+            const float32 z = minZ - kOffset;
+            AddQuad(mesh, {minX + marginH, wBot, z}, {minX + marginH, wTop, z},
+                    {maxX - marginH, wTop, z}, {maxX - marginH, wBot, z},
+                    mat, {0.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f});
+        }
+        else if (dz > 0)
+        {
+            const float32 z = maxZ + kOffset;
+            AddQuad(mesh, {minX + marginH, wBot, z}, {maxX - marginH, wBot, z},
+                    {maxX - marginH, wTop, z}, {minX + marginH, wTop, z},
+                    mat, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f});
+        }
+        else if (dx < 0)
+        {
+            const float32 x = minX - kOffset;
+            AddQuad(mesh, {x, wBot, minZ + marginH}, {x, wBot, maxZ - marginH},
+                    {x, wTop, maxZ - marginH}, {x, wTop, minZ + marginH},
+                    mat, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f});
+        }
+        else if (dx > 0)
+        {
+            const float32 x = maxX + kOffset;
+            AddQuad(mesh, {x, wBot, minZ + marginH}, {x, wTop, minZ + marginH},
+                    {x, wTop, maxZ - marginH}, {x, wBot, maxZ - marginH},
+                    mat, {0.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f});
+        }
+    }
+}
+
+void AddTopQuad(PolyMesh& mesh, float32 minX, float32 maxX, float32 minZ, float32 maxZ, float32 y, uint32 mat);
+void AddSideWallQuad(PolyMesh& mesh,
+                     int32 dx,
+                     int32 dz,
+                     float32 minX,
+                     float32 maxX,
+                     float32 minZ,
+                     float32 maxZ,
+                     float32 bottomY,
+                     float32 topY,
+                     uint32 mat);
+
+void AddMergedRoof(PolyMesh& mesh,
+                   float32 minX,
+                   float32 maxX,
+                   float32 minZ,
+                   float32 maxZ,
+                   float32 roofY,
+                   uint32 roofVariant,
+                   bool pitchedRoofs,
+                   uint32 mat,
+                   float32& outTopY)
+{
     const float32 spanX = maxX - minX;
     const float32 spanZ = maxZ - minZ;
+    const float32 midX = 0.5f * (minX + maxX);
+    const float32 midZ = 0.5f * (minZ + maxZ);
+
+    if (!pitchedRoofs || roofVariant == 0u)
+    {
+        AddTopQuad(mesh, minX, maxX, minZ, maxZ, roofY, mat);
+        // Low perimeter parapet lip
+        constexpr float32 kParapetH = 0.22f;
+        const float32 t = std::min(0.16f, 0.20f * std::min(spanX, spanZ));
+        const float32 topY = roofY + kParapetH;
+        // Outer walls
+        AddSideWallQuad(mesh, 0, -1, minX, maxX, minZ, maxZ, roofY, topY, mat);
+        AddSideWallQuad(mesh, 0, 1, minX, maxX, minZ, maxZ, roofY, topY, mat);
+        AddSideWallQuad(mesh, -1, 0, minX, maxX, minZ, maxZ, roofY, topY, mat);
+        AddSideWallQuad(mesh, 1, 0, minX, maxX, minZ, maxZ, roofY, topY, mat);
+        // Inner walls (facing inward)
+        AddSideWallQuad(mesh, 0, 1, minX + t, maxX - t, minZ, minZ + t, roofY, topY, mat);
+        AddSideWallQuad(mesh, 0, -1, minX + t, maxX - t, maxZ - t, maxZ, roofY, topY, mat);
+        AddSideWallQuad(mesh, 1, 0, minX, minX + t, minZ + t, maxZ - t, roofY, topY, mat);
+        AddSideWallQuad(mesh, -1, 0, maxX - t, maxX, minZ + t, maxZ - t, roofY, topY, mat);
+        // Top cap strips
+        AddTopQuad(mesh, minX, maxX, minZ, minZ + t, topY, mat);
+        AddTopQuad(mesh, minX, maxX, maxZ - t, maxZ, topY, mat);
+        AddTopQuad(mesh, minX, minX + t, minZ + t, maxZ - t, topY, mat);
+        AddTopQuad(mesh, maxX - t, maxX, minZ + t, maxZ - t, topY, mat);
+        outTopY = topY;
+        return;
+    }
+
+    const float32 ridgeHeight = std::clamp(0.32f * std::min(spanX, spanZ), 0.70f, 2.40f);
+    const float32 ridgeY = roofY + ridgeHeight;
+    outTopY = ridgeY;
 
     if (roofVariant == 1u)
     {
-        // Gable ridge along X
-        AddQuad(mesh,
-                {minX, roofY, minZ}, {minX, ridgeY, midZ}, {maxX, ridgeY, midZ}, {maxX, roofY, minZ},
-                mat, {0.0f, 0.0f}, {0.0f, spanZ * 0.5f}, {spanX, spanZ * 0.5f}, {spanX, 0.0f});
-        AddQuad(mesh,
-                {minX, roofY, maxZ}, {maxX, roofY, maxZ}, {maxX, ridgeY, midZ}, {minX, ridgeY, midZ},
-                mat, {0.0f, 0.0f}, {spanX, 0.0f}, {spanX, spanZ * 0.5f}, {0.0f, spanZ * 0.5f});
-        AddTri(mesh,
-               {minX, roofY, minZ}, {minX, roofY, maxZ}, {minX, ridgeY, midZ},
-               mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ * 0.5f, ridgeHeight});
-        AddTri(mesh,
-               {maxX, roofY, maxZ}, {maxX, roofY, minZ}, {maxX, ridgeY, midZ},
-               mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ * 0.5f, ridgeHeight});
+        if (spanX >= spanZ)
+        {
+            // Continuous gable ridge along X
+            AddQuad(mesh,
+                    {minX, roofY, minZ}, {minX, ridgeY, midZ}, {maxX, ridgeY, midZ}, {maxX, roofY, minZ},
+                    mat, {0.0f, 0.0f}, {0.0f, spanZ * 0.5f}, {spanX, spanZ * 0.5f}, {spanX, 0.0f});
+            AddQuad(mesh,
+                    {minX, roofY, maxZ}, {maxX, roofY, maxZ}, {maxX, ridgeY, midZ}, {minX, ridgeY, midZ},
+                    mat, {0.0f, 0.0f}, {spanX, 0.0f}, {spanX, spanZ * 0.5f}, {0.0f, spanZ * 0.5f});
+            AddTri(mesh,
+                   {minX, roofY, minZ}, {minX, roofY, maxZ}, {minX, ridgeY, midZ},
+                   mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ * 0.5f, ridgeHeight});
+            AddTri(mesh,
+                   {maxX, roofY, maxZ}, {maxX, roofY, minZ}, {maxX, ridgeY, midZ},
+                   mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ * 0.5f, ridgeHeight});
+        }
+        else
+        {
+            // Continuous gable ridge along Z
+            AddQuad(mesh,
+                    {minX, roofY, minZ}, {minX, roofY, maxZ}, {midX, ridgeY, maxZ}, {midX, ridgeY, minZ},
+                    mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ, spanX * 0.5f}, {0.0f, spanX * 0.5f});
+            AddQuad(mesh,
+                    {maxX, roofY, maxZ}, {maxX, roofY, minZ}, {midX, ridgeY, minZ}, {midX, ridgeY, maxZ},
+                    mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ, spanX * 0.5f}, {0.0f, spanX * 0.5f});
+            AddTri(mesh,
+                   {minX, roofY, minZ}, {midX, ridgeY, minZ}, {maxX, roofY, minZ},
+                   mat, {0.0f, 0.0f}, {spanX * 0.5f, ridgeHeight}, {spanX, 0.0f});
+            AddTri(mesh,
+                   {maxX, roofY, maxZ}, {midX, ridgeY, maxZ}, {minX, roofY, maxZ},
+                   mat, {0.0f, 0.0f}, {spanX * 0.5f, ridgeHeight}, {spanX, 0.0f});
+        }
     }
     else
     {
-        // Pyramid / hip apex
-        const Mathematics::Vector3 apex{midX, ridgeY, midZ};
-        AddTri(mesh, {minX, roofY, minZ}, apex, {maxX, roofY, minZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
-        AddTri(mesh, {maxX, roofY, maxZ}, apex, {minX, roofY, maxZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
-        AddTri(mesh, {minX, roofY, maxZ}, apex, {minX, roofY, minZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
-        AddTri(mesh, {maxX, roofY, minZ}, apex, {maxX, roofY, maxZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+        if (std::fabs(spanX - spanZ) < 1.0e-3f)
+        {
+            const Mathematics::Vector3 apex{midX, ridgeY, midZ};
+            AddTri(mesh, {minX, roofY, minZ}, apex, {maxX, roofY, minZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+            AddTri(mesh, {maxX, roofY, maxZ}, apex, {minX, roofY, maxZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+            AddTri(mesh, {minX, roofY, maxZ}, apex, {minX, roofY, minZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+            AddTri(mesh, {maxX, roofY, minZ}, apex, {maxX, roofY, maxZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+        }
+        else if (spanX > spanZ)
+        {
+            const float32 inset = 0.5f * spanZ;
+            const Mathematics::Vector3 r0{minX + inset, ridgeY, midZ};
+            const Mathematics::Vector3 r1{maxX - inset, ridgeY, midZ};
+            AddQuad(mesh, {minX, roofY, minZ}, r0, r1, {maxX, roofY, minZ},
+                    mat, {0.0f, 0.0f}, {inset, inset}, {spanX - inset, inset}, {spanX, 0.0f});
+            AddQuad(mesh, {maxX, roofY, maxZ}, r1, r0, {minX, roofY, maxZ},
+                    mat, {0.0f, 0.0f}, {inset, inset}, {spanX - inset, inset}, {spanX, 0.0f});
+            AddTri(mesh, {minX, roofY, maxZ}, r0, {minX, roofY, minZ},
+                   mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+            AddTri(mesh, {maxX, roofY, minZ}, r1, {maxX, roofY, maxZ},
+                   mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+        }
+        else
+        {
+            const float32 inset = 0.5f * spanX;
+            const Mathematics::Vector3 r0{midX, ridgeY, minZ + inset};
+            const Mathematics::Vector3 r1{midX, ridgeY, maxZ - inset};
+            AddQuad(mesh, {minX, roofY, maxZ}, r1, r0, {minX, roofY, minZ},
+                    mat, {0.0f, 0.0f}, {inset, inset}, {spanZ - inset, inset}, {spanZ, 0.0f});
+            AddQuad(mesh, {maxX, roofY, minZ}, r0, r1, {maxX, roofY, maxZ},
+                    mat, {0.0f, 0.0f}, {inset, inset}, {spanZ - inset, inset}, {spanZ, 0.0f});
+            AddTri(mesh, {minX, roofY, minZ}, r0, {maxX, roofY, minZ},
+                   mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+            AddTri(mesh, {maxX, roofY, maxZ}, r1, {minX, roofY, maxZ},
+                   mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+        }
     }
 }
 
@@ -509,13 +655,23 @@ std::vector<SemanticChunkCoord> SemanticWorldMap::RebuildDirtyChunks()
     return rebuilt;
 }
 
+void SemanticWorldMap::SetPropAsset(const std::string& category, const std::string& assetPath)
+{
+    if (category.empty())
+        return;
+    if (assetPath.empty())
+        m_Config.PropAssets.Erase(category);
+    else
+        m_Config.PropAssets.InsertOrAssign(category, assetPath);
+}
+
 SemanticChunkBuild SemanticWorldMap::BuildChunk(SemanticChunkCoord coord, uint64 nextRevision) const
 {
     SemanticChunkBuild build;
     build.Coord = coord;
     build.Revision = nextRevision;
     build.TerrainAndRoadsMesh.Materials = {"grass", "road", "sidewalk", "plaza", "water"};
-    build.StructuresMesh.Materials = {"building_wall", "building_roof"};
+    build.StructuresMesh.Materials = {"building_wall", "building_roof", "building_window"};
 
     const int32 span = static_cast<int32>(m_Config.ChunkCells);
     const int32 startX = coord.X * span;
@@ -575,24 +731,14 @@ SemanticChunkBuild SemanticWorldMap::BuildChunk(SemanticChunkCoord coord, uint64
                     {
                         AddSideWallQuad(build.StructuresMesh, dir[0], dir[1],
                                         minX, maxX, minZ, maxZ, wallBottom, roofY, 0u);
+                        if (m_Config.FacadeWindows)
+                        {
+                            AddFacadeWindows(build.StructuresMesh, dir[0], dir[1],
+                                             minX, maxX, minZ, maxZ,
+                                             baseY, wallBottom, roofY, cs, m_Config.StoryHeightMeters, 2u);
+                        }
                     }
                 }
-
-                const uint32 roofVariant = cell.Variant % 3u;
-                float32 topY = roofY;
-                if (m_Config.PitchedRoofs && roofVariant != 0u)
-                {
-                    const float32 ridgeHeight = 0.45f * cs;
-                    AddPitchedRoof(build.StructuresMesh, minX, maxX, minZ, maxZ, roofY, ridgeHeight, roofVariant, 1u);
-                    topY = roofY + ridgeHeight;
-                }
-                else
-                {
-                    AddTopQuad(build.StructuresMesh, minX, maxX, minZ, maxZ, roofY, 1u);
-                }
-                const Mathematics::AABB box{{minX, baseY, minZ}, {maxX, topY, maxZ}};
-                build.CollisionBoxes.push_back(box);
-                build.Bounds.Expand(box);
             }
             else if (cell.Kind == SemanticCellKind::Trees)
             {
@@ -654,6 +800,74 @@ SemanticChunkBuild SemanticWorldMap::BuildChunk(SemanticChunkCoord coord, uint64
         }
     }
 
+    // Maximal-rectangle merging of contiguous same-profile buildings for unified roofs & colliders.
+    std::vector<uint8> roofVisited(static_cast<size_t>(span) * static_cast<size_t>(span), 0u);
+    auto sameRoofProfile = [](const SemanticCell& a, const SemanticCell& b)
+    {
+        return b.Kind == SemanticCellKind::Building &&
+               a.Stories == b.Stories &&
+               (a.Variant % 3u) == (b.Variant % 3u) &&
+               std::fabs(a.ElevationMeters - b.ElevationMeters) < 1.0e-4f;
+    };
+
+    for (int32 lz = 0; lz < span; ++lz)
+    {
+        for (int32 lx = 0; lx < span; ++lx)
+        {
+            const size_t idx0 = static_cast<size_t>(lz * span + lx);
+            if (roofVisited[idx0])
+                continue;
+            const SemanticCell seed = GetCell(startX + lx, startZ + lz);
+            if (seed.Kind != SemanticCellKind::Building)
+                continue;
+
+            int32 w = 1;
+            while (lx + w < span)
+            {
+                const size_t nextIdx = static_cast<size_t>(lz * span + lx + w);
+                if (roofVisited[nextIdx] || !sameRoofProfile(seed, GetCell(startX + lx + w, startZ + lz)))
+                    break;
+                ++w;
+            }
+            int32 h = 1;
+            while (lz + h < span)
+            {
+                bool rowMatches = true;
+                for (int32 dx = 0; dx < w; ++dx)
+                {
+                    const size_t nextIdx = static_cast<size_t>((lz + h) * span + lx + dx);
+                    if (roofVisited[nextIdx] || !sameRoofProfile(seed, GetCell(startX + lx + dx, startZ + lz + h)))
+                    {
+                        rowMatches = false;
+                        break;
+                    }
+                }
+                if (!rowMatches)
+                    break;
+                ++h;
+            }
+
+            for (int32 dz = 0; dz < h; ++dz)
+            {
+                for (int32 dx = 0; dx < w; ++dx)
+                    roofVisited[static_cast<size_t>((lz + dz) * span + lx + dx)] = 1u;
+            }
+
+            const float32 minX = static_cast<float32>(startX + lx) * cs;
+            const float32 maxX = static_cast<float32>(startX + lx + w) * cs;
+            const float32 minZ = static_cast<float32>(startZ + lz) * cs;
+            const float32 maxZ = static_cast<float32>(startZ + lz + h) * cs;
+            const float32 baseY = seed.ElevationMeters;
+            const float32 roofY = BuildingRoofY(seed, m_Config);
+            float32 topY = roofY;
+            AddMergedRoof(build.StructuresMesh, minX, maxX, minZ, maxZ, roofY,
+                          seed.Variant % 3u, m_Config.PitchedRoofs, 1u, topY);
+            const Mathematics::AABB box{{minX, baseY, minZ}, {maxX, topY, maxZ}};
+            build.CollisionBoxes.push_back(box);
+            build.Bounds.Expand(box);
+        }
+    }
+
     return build;
 }
 
@@ -676,6 +890,10 @@ nlohmann::json SemanticWorldMap::ToJson() const
 {
     nlohmann::json j;
     j["version"] = 1;
+    nlohmann::json propAssetsJson = nlohmann::json::object();
+    for (const auto& kv : m_Config.PropAssets)
+        propAssetsJson[kv.first] = kv.second;
+
     j["config"] = {
         {"cellSizeMeters", m_Config.CellSizeMeters},
         {"chunkCells", m_Config.ChunkCells},
@@ -685,6 +903,8 @@ nlohmann::json SemanticWorldMap::ToJson() const
         {"waterDepthMeters", m_Config.WaterDepthMeters},
         {"worldSeed", m_Config.WorldSeed},
         {"pitchedRoofs", m_Config.PitchedRoofs},
+        {"facadeWindows", m_Config.FacadeWindows},
+        {"propAssets", std::move(propAssetsJson)},
     };
 
     struct StoredCell
@@ -746,6 +966,15 @@ bool SemanticWorldMap::FromJson(const nlohmann::json& j, SemanticWorldMap& outMa
         cfg.WaterDepthMeters = c.value("waterDepthMeters", cfg.WaterDepthMeters);
         cfg.WorldSeed = c.value("worldSeed", cfg.WorldSeed);
         cfg.PitchedRoofs = c.value("pitchedRoofs", cfg.PitchedRoofs);
+        cfg.FacadeWindows = c.value("facadeWindows", cfg.FacadeWindows);
+        if (c.contains("propAssets") && c["propAssets"].is_object())
+        {
+            for (const auto& [cat, val] : c["propAssets"].items())
+            {
+                if (val.is_string())
+                    cfg.PropAssets.InsertOrAssign(cat, val.get<std::string>());
+            }
+        }
     }
 
     SemanticWorldMap loaded(cfg);

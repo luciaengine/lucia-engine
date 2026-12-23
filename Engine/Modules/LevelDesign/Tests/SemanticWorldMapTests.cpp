@@ -42,9 +42,9 @@ TEST(SemanticWorldMapTests, CityBlockGeneratesMeshesPropsAndTenMeterChunkBounds)
     EXPECT_GE(CountPropsByCategory(*chunk, "tree"), 1u);
     EXPECT_GE(CountPropsByCategory(*chunk, "street_lamp"), 1u);
     EXPECT_GE(CountPropsByCategory(*chunk, "prop"), 1u);
-    EXPECT_EQ(chunk->CollisionBoxes.size(), 5u); // 4 building cells + 1 tree trunk
+    EXPECT_EQ(chunk->CollisionBoxes.size(), 2u); // 1 merged 2x2 building + 1 tree trunk
     EXPECT_NEAR(chunk->Bounds.max.x - chunk->Bounds.min.x, 10.0f, 1.0e-4f);
-    EXPECT_NEAR(chunk->Bounds.max.y, 9.6f, 1.0e-4f); // 3 stories * 3.2m
+    EXPECT_NEAR(chunk->Bounds.max.y, 9.6f + 0.22f, 1.0e-4f); // 3 stories * 3.2m + flat parapet lip
 }
 
 TEST(SemanticWorldMapTests, InteriorEditRebuildsOnlyOwningChunk)
@@ -100,9 +100,14 @@ TEST(SemanticWorldMapTests, CrossChunkBorderBuildingDirtiesNeighborsAndOmitsInte
     EXPECT_EQ(right->Revision, 2u);
     EXPECT_EQ(map.FindChunk({2, 0})->Revision, 1u);
 
-    // Each half of the 2-cell building emits 3 exterior facade walls + 1 roof = 4 faces (shared wall omitted)
-    EXPECT_EQ(left->StructuresMesh.Faces.size(), 4u);
-    EXPECT_EQ(right->StructuresMesh.Faces.size(), 4u);
+    // Each half of the 2-cell building emits 3 exterior facade wall faces (shared wall omitted)
+    auto countWallFaces = [](const PolyMesh& mesh)
+    {
+        return static_cast<size_t>(std::count_if(mesh.Faces.begin(), mesh.Faces.end(),
+                                                 [](const PolyFace& f) { return f.MaterialSlot == 0u; }));
+    };
+    EXPECT_EQ(countWallFaces(left->StructuresMesh), 3u);
+    EXPECT_EQ(countWallFaces(right->StructuresMesh), 3u);
 }
 
 TEST(SemanticWorldMapTests, PolylineAndBrushExtendWorldIntoNegativeChunks)
@@ -168,12 +173,12 @@ TEST(SemanticWorldMapTests, PitchedRoofVariantsAddRidgeAboveEaves)
     const SemanticChunkBuild* chunk = map.FindChunk({0, 0});
     ASSERT_NE(chunk, nullptr);
     const float32 eaveY = cfg.StoryHeightMeters;
-    const float32 expectedRidgeY = eaveY + 0.45f * cfg.CellSizeMeters;
+    const float32 expectedRidgeY = eaveY + std::clamp(0.32f * cfg.CellSizeMeters, 0.70f, 2.40f);
     EXPECT_NEAR(chunk->Bounds.max.y, expectedRidgeY, 1.0e-4f);
 
     const BuiltLevelMesh built = BuildLevelMesh(chunk->StructuresMesh);
     const auto parts = SplitBuiltLevelMeshByMaterial(built);
-    ASSERT_EQ(parts.size(), 2u); // building_wall + building_roof
+    ASSERT_EQ(parts.size(), 3u); // building_wall + building_roof + building_window
     for (const auto& mesh : parts)
     {
         ASSERT_FALSE(mesh.Vertices.empty());
@@ -185,6 +190,46 @@ TEST(SemanticWorldMapTests, PitchedRoofVariantsAddRidgeAboveEaves)
             EXPECT_TRUE(std::isfinite(v.Tangent[0]) && std::isfinite(v.Tangent[1]) && std::isfinite(v.Tangent[2]));
         }
     }
+}
+
+TEST(SemanticWorldMapTests, MergedMultiCellBuildingEmitsSingleRoofWindowsAndPropAssetsRoundTrip)
+{
+    SemanticWorldMapConfig cfg;
+    cfg.CellSizeMeters = 2.0f;
+    cfg.ChunkCells = 5u;
+    cfg.PitchedRoofs = true;
+    cfg.FacadeWindows = true;
+    SemanticWorldMap map(cfg);
+    // 3x2 contiguous 3-story gable building in chunk (0, 0)
+    map.PaintRect(0, 0, 2, 1, {SemanticCellKind::Building, 0.0f, 3u, 1u});
+    map.SetPropAsset("tree", "Assets/Models/PineTree.glb");
+    map.RebuildDirtyChunks();
+
+    const SemanticChunkBuild* chunk = map.FindChunk({0, 0});
+    ASSERT_NE(chunk, nullptr);
+    EXPECT_EQ(chunk->CollisionBoxes.size(), 1u) << "6 contiguous same-profile cells should merge into one building footprint";
+    ASSERT_EQ(chunk->StructuresMesh.Materials.size(), 3u);
+    EXPECT_EQ(chunk->StructuresMesh.Materials[2], "building_window");
+
+    const float32 eaveY = 3.0f * cfg.StoryHeightMeters;
+    const float32 expectedRidgeY = eaveY + std::clamp(0.32f * 4.0f, 0.70f, 2.40f);
+    EXPECT_NEAR(chunk->CollisionBoxes[0].max.y, expectedRidgeY, 1.0e-4f);
+
+    const auto parts = SplitBuiltLevelMeshByMaterial(BuildLevelMesh(chunk->StructuresMesh));
+    ASSERT_EQ(parts.size(), 3u);
+    for (const auto& part : parts)
+    {
+        EXPECT_GT(part.MaxBounds[0], part.MinBounds[0]);
+        EXPECT_GT(part.MaxBounds[1], part.MinBounds[1]);
+        EXPECT_GT(part.MaxBounds[2], part.MinBounds[2]);
+    }
+
+    SemanticWorldMap loaded;
+    std::string err;
+    ASSERT_TRUE(SemanticWorldMap::FromJson(map.ToJson(), loaded, &err)) << err;
+    const std::string* asset = loaded.Config().PropAssets.Find("tree");
+    ASSERT_NE(asset, nullptr);
+    EXPECT_EQ(*asset, "Assets/Models/PineTree.glb");
 }
 
 TEST(SemanticWorldMapTests, LevelMeshConversionPopulatesEngineMeshBounds)
@@ -202,20 +247,20 @@ TEST(SemanticWorldMapTests, LevelMeshConversionPopulatesEngineMeshBounds)
     const BuiltLevelMesh built = BuildLevelMesh(chunk->StructuresMesh);
 
     const GameEngine::Mesh combined = ConvertBuiltLevelMeshToEngineMesh(built, "Chunk11");
-    EXPECT_GE(combined.MinBounds[0], 10.0f);
-    EXPECT_LE(combined.MaxBounds[0], 20.0f);
-    EXPECT_GE(combined.MinBounds[2], 10.0f);
-    EXPECT_LE(combined.MaxBounds[2], 20.0f);
+    EXPECT_GE(combined.MinBounds[0], 9.95f);
+    EXPECT_LE(combined.MaxBounds[0], 20.05f);
+    EXPECT_GE(combined.MinBounds[2], 9.95f);
+    EXPECT_LE(combined.MaxBounds[2], 20.05f);
     EXPECT_GT(combined.MaxBounds[1], combined.MinBounds[1]);
 
     const auto parts = SplitBuiltLevelMeshByMaterial(built);
     ASSERT_FALSE(parts.empty());
     for (const auto& part : parts)
     {
-        EXPECT_GE(part.MinBounds[0], 10.0f);
-        EXPECT_LE(part.MaxBounds[0], 20.0f);
-        EXPECT_GE(part.MinBounds[2], 10.0f);
-        EXPECT_LE(part.MaxBounds[2], 20.0f);
+        EXPECT_GE(part.MinBounds[0], 9.95f);
+        EXPECT_LE(part.MaxBounds[0], 20.05f);
+        EXPECT_GE(part.MinBounds[2], 9.95f);
+        EXPECT_LE(part.MaxBounds[2], 20.05f);
         EXPECT_GT(part.MaxBounds[0], part.MinBounds[0]);
         EXPECT_GT(part.MaxBounds[2], part.MinBounds[2]);
     }

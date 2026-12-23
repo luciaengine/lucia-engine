@@ -55,7 +55,7 @@
 #include "DebugServer/GpuToolingHandlers.h"
 #include "DebugServer/GroundQueryDebugHandlers.h"
 #include "DebugServer/SceneLintHandlers.h"
-#include "DebugServer/SemanticMapHandlers.h"
+#include "DebugServer/SemanticMap/SemanticMapHandlers.h"
 #include "DebugServer/SplatDemoHandlers.h"
 #include "DebugServer/ReflectionProbeDebugHandlers.h"
 #include "DebugServer/JobSystem/JobSystemDebugHandlers.h"

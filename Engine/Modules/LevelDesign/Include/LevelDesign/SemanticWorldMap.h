@@ -64,6 +64,8 @@ struct SemanticWorldMapConfig
     float32 WaterDepthMeters = 0.45f;
     uint32 WorldSeed = 1337u;
     bool PitchedRoofs = true;
+    bool FacadeWindows = true;
+    FlatMap<std::string, std::string> PropAssets;
 };
 
 struct SemanticPropPlacement
@@ -92,6 +94,7 @@ class SemanticWorldMap
     explicit SemanticWorldMap(SemanticWorldMapConfig config = {});
 
     const SemanticWorldMapConfig& Config() const { return m_Config; }
+    void SetPropAsset(const std::string& category, const std::string& assetPath);
 
     SemanticChunkCoord CellToChunk(int32 gx, int32 gz) const;
     bool SetCell(int32 gx, int32 gz, const SemanticCell& cell);
