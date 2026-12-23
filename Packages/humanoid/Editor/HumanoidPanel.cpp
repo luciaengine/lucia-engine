@@ -145,7 +145,6 @@ void HumanoidPanel::Control(UIElement& fields, const std::string& name, float cu
             m_History.Preview([&] { change(value); });
         }
         m_Dirty = true;
-        m_InteractiveGrace = 0.16f;
     };
     auto commit = [this, apply](float value) {
         apply(value);
@@ -5100,7 +5099,6 @@ void HumanoidPanel::BindTools()
             return;
         syncNavToView(nav);
         m_Dirty = true;
-        m_InteractiveGrace = 0.16f;
         UpdateButtons();
         e.Stop();
     });
@@ -5378,11 +5376,6 @@ void HumanoidPanel::BindTools()
             }
             m_History.Commit();
         }
-        if (m_Dragging)
-        {
-            m_InteractiveGrace = 0.12f;
-            m_Dirty = true;
-        }
         m_Hit.reset();
         m_Dragging = false;
     };
@@ -5420,27 +5413,8 @@ void HumanoidPanel::UpdateSceneTools(float delta)
     if (!image || !services)
         return;
     const bool simulate = m_View.Face && m_View.Hair && m_View.Scalp.Simulate;
-    const bool interactive = m_Dragging || m_CameraGesture.IsLooking() || m_Play || m_Turn || simulate ||
-                             m_EyeMode == 1 || m_Flow || m_InteractiveGrace > 0.f;
-    m_InteractiveGrace = std::max(0.f, m_InteractiveGrace - std::min(delta, 0.1f));
-    if (m_WasInteractive && !interactive)
+    if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight()))
         m_Dirty = true;
-    m_WasInteractive = interactive;
-    const float prevW = float(m_View.Width);
-    const float prevH = float(m_View.Height);
-    const float targetMaxEdge = interactive ? 480.f : 1100.f;
-    if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight(), targetMaxEdge))
-    {
-        if (prevW > 0.f && prevH > 0.f)
-        {
-            const glm::vec2 scaleRatio(float(m_View.Width) / prevW, float(m_View.Height) / prevH);
-            m_Start *= scaleRatio;
-            m_Last *= scaleRatio;
-            if (m_JointDrag)
-                m_JointDrag->Center *= scaleRatio;
-        }
-        m_Dirty = true;
-    }
     if (m_CameraGesture.IsLooking())
     {
         if (auto* input = EngineCore::GetInstance().GetInputSystem())

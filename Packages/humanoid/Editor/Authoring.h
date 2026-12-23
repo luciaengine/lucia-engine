@@ -1578,17 +1578,34 @@ public:
                 name.find("sleeve") != std::string::npos || name.find("boot") != std::string::npos ||
                 name.find("Shirt") != std::string::npos || name.find("Clothing") != std::string::npos))
                 continue;
-            const auto weights = def.value("weights", std::vector<float>{});
-            Vector<Vertex> vertices;
-            ApplyMorphTargets(mesh, weights.data(), weights.size(), vertices);
-            const bool animated = Face && Playback.Active && i < Playback.Pose.size() &&
-                                  Playback.Pose[i].size() == vertices.size();
+            const bool hasAnimatedPose = Face && Playback.Active && i < Playback.Pose.size() &&
+                                         Playback.Pose[i].size() == mesh.Vertices.size();
+            bool hasActiveMorph = false;
+            std::vector<float> weights;
+            if (!mesh.MorphTargets.empty() && def.contains("weights") && def["weights"].is_array())
+            {
+                weights = def["weights"].get<std::vector<float>>();
+                for (float w : weights)
+                {
+                    if (std::abs(w) > 1e-6f)
+                    {
+                        hasActiveMorph = true;
+                        break;
+                    }
+                }
+            }
+            const bool useMorphed = hasAnimatedPose || hasActiveMorph;
+            Vector<Vertex> morphedVertices;
+            if (useMorphed)
+                ApplyMorphTargets(mesh, weights.data(), weights.size(), morphedVertices);
+            const Vector<Vertex>& vertices = useMorphed ? morphedVertices : mesh.Vertices;
+            const bool animated = hasAnimatedPose && Playback.Pose[i].size() == vertices.size();
             if (animated)
             {
-                for (size_t j = 0; j < vertices.size(); ++j)
+                for (size_t j = 0; j < morphedVertices.size(); ++j)
                 {
                     const auto& p = Playback.Pose[i][j];
-                    auto& vertex = vertices[j];
+                    auto& vertex = morphedVertices[j];
                     vertex.Position[0] = p.X;
                     vertex.Position[1] = p.Y;
                     vertex.Position[2] = p.Z;
@@ -1597,12 +1614,12 @@ public:
                 for (size_t j = 2; j < mesh.Indices.size(); j += 3)
                 {
                     const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
-                    const auto origin = glm::make_vec3(vertices[a].Position);
-                    const auto n = glm::cross(glm::make_vec3(vertices[b].Position) - origin,
-                                              glm::make_vec3(vertices[c].Position) - origin);
+                    const auto origin = glm::make_vec3(morphedVertices[a].Position);
+                    const auto n = glm::cross(glm::make_vec3(morphedVertices[b].Position) - origin,
+                                              glm::make_vec3(morphedVertices[c].Position) - origin);
                     for (auto index : {a, b, c})
                         for (int axis = 0; axis < 3; ++axis)
-                            vertices[index].Normal[axis] += n[axis];
+                            morphedVertices[index].Normal[axis] += n[axis];
                 }
             }
             Surface surface;
@@ -2165,7 +2182,7 @@ public:
         }
         if (!output)
         {
-            constexpr int kBandHeight = 32;
+            constexpr int kBandHeight = 16;
             const size_t bandCount = static_cast<size_t>((Height + kBandHeight - 1) / kBandHeight);
             if (m_BandTris.size() < bandCount)
                 m_BandTris.resize(bandCount);

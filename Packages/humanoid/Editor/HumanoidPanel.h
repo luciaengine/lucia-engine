@@ -182,8 +182,6 @@ private:
     Navigation::Settings m_NavSettings;
     float m_Brush = .055f, m_Elapsed = 0;
     glm::vec2 m_Start{}, m_Last{}, m_LastWindow{};
-    float m_InteractiveGrace = 0.f;
-    bool m_WasInteractive = false;
     std::optional<glm::vec3> m_Hit;
     StarterSettings m_Settings;
     CharacterDocument m_Document;
