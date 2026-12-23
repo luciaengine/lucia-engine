@@ -4,10 +4,14 @@
 
 #include <gtest/gtest.h>
 
+#include "Assets/AssetManager.h"
+#include "Assets/AssetRegistry.h"
 #include "AssetCore/GUID.h"
+#include "Components/GameLogicGraphRef.h"
 #include "Components/Hierarchy.h"
 #include "Components/Measure/MeasureComponent.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/TileMap/TileMapLayerRef.h"
 #include "Components/Transform.h"
 #include "Core/CpuProfiler.h"
 #include "ECS/ECSTemplates.h"
@@ -18,6 +22,8 @@
 #include "UI/UIElement.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -211,6 +217,78 @@ TEST(HierarchyModelThumbnail, RowsReadTheMeasureEndpointsOncePerStructureChange)
     GameEngine::Editor::ApplyHierarchyEntityIconClassesToIcon(&world, &icon, rows.front(), lists);
     EXPECT_FALSE(icon.HasClass("hierarchy-entity-measure-point"));
 #endif
+}
+
+TEST(HierarchyModelThumbnail, GameLogicGraphAndTileMapEntitiesGetExpectedIconClasses)
+{
+    World world;
+    ChildLists lists;
+    const EntityHandle commander = MakeNode(world, lists);
+    world.AddComponentImmediate<GameEngine::Components::GameLogicGraphRef>(
+        commander, GameEngine::Components::GameLogicGraphRef{});
+    const EntityHandle battlefield = MakeNode(world, lists);
+    world.AddComponentImmediate<GameEngine::Components::TileMapLayerRef>(
+        battlefield, GameEngine::Components::TileMapLayerRef{});
+
+    GameEngine::UIElement icon;
+    GameEngine::Editor::ApplyHierarchyEntityIconClassesToIcon(&world, &icon, commander, lists);
+    EXPECT_TRUE(icon.HasClass("hierarchy-entity-game-logic"));
+    EXPECT_TRUE(GameEngine::Editor::EntityIconIsCssOnly(icon));
+
+    GameEngine::Editor::ApplyHierarchyEntityIconClassesToIcon(&world, &icon, battlefield, lists);
+    EXPECT_TRUE(icon.HasClass("hierarchy-entity-tilemap"));
+    EXPECT_FALSE(GameEngine::Editor::EntityIconIsCssOnly(icon));
+}
+
+TEST(HierarchyModelThumbnail, TileMapLayerRefResolvesAtlasTextureForHierarchyThumbnail)
+{
+    namespace fs = std::filesystem;
+    const fs::path tempRoot = fs::temp_directory_path() / "lucia_tilemap_thumb_test";
+    std::error_code ec;
+    fs::remove_all(tempRoot, ec);
+    fs::create_directories(tempRoot / "TileMaps", ec);
+    fs::create_directories(tempRoot / "Textures", ec);
+
+    const fs::path atlasPath = tempRoot / "Textures/battlefield.png";
+    const fs::path tsPath = tempRoot / "TileMaps/Battlefield.tileset";
+    const fs::path tmPath = tempRoot / "TileMaps/Battlefield.tilemap";
+
+    {
+        std::ofstream out(atlasPath, std::ios::binary);
+        out << "png";
+    }
+    {
+        std::ofstream out(tsPath);
+        out << R"({"schemaVersion":1,"assetType":"TileSet","atlasTexture":"Textures/battlefield.png","atlasWidthPx":32,"atlasHeightPx":32,"tileWidthPx":32,"tileHeightPx":32,"marginPx":0,"spacingPx":0,"columns":1,"rows":1,"terrainSets":[],"brushes":[],"tiles":[{"id":1,"u0":0,"v0":0,"u1":1,"v1":1,"probability":1}]})";
+    }
+    {
+        std::ofstream out(tmPath);
+        const std::string emptyRow = "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0";
+        std::string rows = R"("1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0")";
+        for (int i = 1; i < 32; ++i)
+            rows += ",\"" + emptyRow + "\"";
+        out << R"({"schemaVersion":1,"assetType":"TileMap","cellWidth":1,"cellHeight":1,"nextLayerId":2,"layers":[{"id":1,"name":"Terrain","type":"tiles","tileset":"TileMaps/Battlefield.tileset","chunks":[{"x":0,"y":0,"rows":[)"
+            << rows << R"(]}]}]})";
+    }
+
+    GameEngine::AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(tempRoot));
+    const GUID mapGuid = assets.ResolveAssetGuid("TileMaps/Battlefield.tilemap");
+    ASSERT_FALSE(mapGuid.IsNull());
+
+    World world;
+    ChildLists lists;
+    const EntityHandle battlefield = MakeNode(world, lists);
+    GameEngine::Components::TileMapLayerRef layerRef{};
+    layerRef.TileMap.Set(mapGuid);
+    layerRef.LayerId = 1;
+    world.AddComponentImmediate<GameEngine::Components::TileMapLayerRef>(battlefield, layerRef);
+
+    const fs::path resolved =
+        GameEngine::Editor::TryResolveSpriteAlbedoTexturePath(&world, battlefield, &assets);
+    EXPECT_EQ(fs::weakly_canonical(resolved), fs::weakly_canonical(atlasPath));
+
+    fs::remove_all(tempRoot, ec);
 }
 
 } // namespace

@@ -3,7 +3,12 @@
 #include "AssetCore/Asset.h"
 #include "AssetCore/AssetTypes.h"
 #include "Assets/Polyhaven/PolyhavenService.h"
+#include "Components/GameLogicGraphRef.h"
 #include "Components/Hierarchy.h"
+#include "Components/TileMap/TileMapLayerRef.h"
+#include "TileMap/TileMapAsset.h"
+#include "TileMap/TileSetAsset.h"
+#include "TileMapECS/TileMapRuntimeStore.h"
 #include "Components/HierarchyQueries.h"
 #include "Components/Measure/MeasureComponent.h"
 #include "Components/PolyhavenPlaceholder.h"
@@ -199,6 +204,7 @@ bool EntityIconIsCssOnly(const UIElement& element)
         "hierarchy-entity-post-process-volume",
         "hierarchy-entity-wind-volume",
         "hierarchy-entity-terrain-surface-rules",
+        "hierarchy-entity-game-logic",
         "hierarchy-entity-empty",
     };
     for (const char* c : kCssOnly)
@@ -253,6 +259,83 @@ std::filesystem::path TryResolveSpriteAlbedoTexturePath(ECS::World* world,
         if (!assets->GetRegistry().TryGetAssetMetadata(sprite->Texture.ToGuid(), meta))
             return {};
         return assets->ResolveAssetPath(meta.Path);
+    }
+
+    // A TileMapLayerRef previews the atlas texture of its referenced tileset.
+    if (const auto* tileMapLayer = world->GetComponent<Components::TileMapLayerRef>(handle);
+        tileMapLayer && !tileMapLayer->TileMap.IsNull())
+    {
+        auto resolveAtlasPath = [assets](const GUID& atlasGuid, const std::string& atlasPath,
+                                         const std::filesystem::path& referrer) -> std::filesystem::path
+        {
+            GUID resolved = atlasGuid;
+            if (resolved.IsNull() && !atlasPath.empty())
+            {
+                if (!referrer.empty())
+                    resolved = assets->ResolveAssetGuidFromReference(atlasPath, referrer);
+                if (resolved.IsNull())
+                    resolved = assets->ResolveAssetGuid(atlasPath);
+            }
+            AssetMetadata atlasMeta;
+            if (resolved.IsNull() || !assets->GetRegistry().TryGetAssetMetadata(resolved, atlasMeta))
+                return {};
+            return assets->ResolveAssetPath(atlasMeta.Path);
+        };
+
+        const GUID mapGuid = tileMapLayer->TileMap.ToGuid();
+        if (auto* store = TileMapECS::TileMapRuntimeStore::TryGet())
+        {
+            if (const TileMap::TileMapData* mapData = store->GetMap(mapGuid))
+            {
+                const TileMap::TileMapLayerData* layer =
+                    tileMapLayer->LayerId != 0
+                        ? mapData->FindLayer(tileMapLayer->LayerId)
+                        : (!mapData->Layers().empty() ? &mapData->Layers().front() : nullptr);
+                if (layer && !layer->TileSetGuid.IsNull())
+                {
+                    if (const TileMap::TileSetAsset* tileSet = store->GetTileSet(layer->TileSetGuid))
+                        return resolveAtlasPath(tileSet->AtlasTexture(), tileSet->AtlasTexturePath(),
+                                                tileSet->GetPath());
+                }
+            }
+        }
+        else
+        {
+            AssetMetadata mapMeta;
+            if (assets->GetRegistry().TryGetAssetMetadata(mapGuid, mapMeta))
+            {
+                const std::filesystem::path mapAbsPath = assets->ResolveAssetPath(mapMeta.Path);
+                TileMap::TileMapAsset mapAsset(mapGuid, mapAbsPath);
+                if (mapAsset.Load())
+                {
+                    const auto& layers = mapAsset.Data().Layers();
+                    const TileMap::TileMapLayerData* layer =
+                        tileMapLayer->LayerId != 0
+                            ? mapAsset.Data().FindLayer(tileMapLayer->LayerId)
+                            : (!layers.empty() ? &layers.front() : nullptr);
+                    if (layer)
+                    {
+                        GUID tileSetGuid = layer->TileSetGuid;
+                        if (tileSetGuid.IsNull() && !layer->TileSetPath.empty())
+                        {
+                            tileSetGuid = assets->ResolveAssetGuidFromReference(layer->TileSetPath, mapAbsPath);
+                            if (tileSetGuid.IsNull())
+                                tileSetGuid = assets->ResolveAssetGuid(layer->TileSetPath);
+                        }
+                        AssetMetadata tsMeta;
+                        if (!tileSetGuid.IsNull() &&
+                            assets->GetRegistry().TryGetAssetMetadata(tileSetGuid, tsMeta))
+                        {
+                            const std::filesystem::path tsAbsPath = assets->ResolveAssetPath(tsMeta.Path);
+                            TileMap::TileSetAsset tsAsset(tileSetGuid, tsAbsPath);
+                            if (tsAsset.Load())
+                                return resolveAtlasPath(tsAsset.AtlasTexture(), tsAsset.AtlasTexturePath(), tsAbsPath);
+                        }
+                    }
+                }
+            }
+        }
+        return {};
     }
     const auto* mr = world->GetComponent<MeshRenderer>(handle);
     if (!sprite && (!mr || !IsSpriteMeshRenderer(*mr)))
@@ -406,6 +489,8 @@ void ClearHierarchyEntityIconClasses(UIElement* row)
         "hierarchy-entity-shape-plane",
         "hierarchy-entity-model",
         "hierarchy-entity-sprite",
+        "hierarchy-entity-tilemap",
+        "hierarchy-entity-game-logic",
         "hierarchy-entity-physics",
         "hierarchy-entity-physics-settings",
         "hierarchy-entity-terrain",
@@ -512,6 +597,12 @@ void ApplyHierarchyEntityIconClasses(ECS::World* world, UIElement* row, ECS::Ent
     if (world->GetComponent<Components::VideoTextureComponent>(handle) != nullptr)
     {
         row->AddClass("hierarchy-entity-video-texture");
+        return;
+    }
+
+    if (world->GetComponent<Components::TileMapLayerRef>(handle) != nullptr)
+    {
+        row->AddClass("hierarchy-entity-tilemap");
         return;
     }
 
@@ -651,6 +742,12 @@ void ApplyHierarchyEntityIconClasses(ECS::World* world, UIElement* row, ECS::Ent
         world->GetComponent<Components::PhysicsCollider>(handle) != nullptr)
     {
         row->AddClass("hierarchy-entity-physics");
+        return;
+    }
+
+    if (world->GetComponent<Components::GameLogicGraphRef>(handle) != nullptr)
+    {
+        row->AddClass("hierarchy-entity-game-logic");
         return;
     }
 

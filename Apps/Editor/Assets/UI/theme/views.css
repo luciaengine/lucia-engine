@@ -613,6 +613,16 @@
 	background-image: url("editor:Icons/sprite.svg");
 }
 
+/* Scene hierarchy: tilemap layer fallback while its tileset atlas thumbnail resolves */
+.entity-icon.hierarchy-entity-tilemap {
+	background-image: url("editor:Icons/TilePalette.svg");
+}
+
+/* Scene hierarchy: game logic graph controller entity */
+.entity-icon.hierarchy-entity-game-logic {
+	background-image: url("editor:Icons/GameLogicGraph.svg");
+}
+
 /* Scene hierarchy: imported model fallback while async thumbnails resolve */
 .entity-icon.hierarchy-entity-model {
 	background-image: url("editor:Icons/3d.svg");
