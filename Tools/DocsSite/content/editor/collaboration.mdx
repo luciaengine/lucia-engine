@@ -1,0 +1,46 @@
+---
+title: Collaboration sessions
+description: Host or join live multi-user collaboration sessions in Lucia Editor to share AI Boards, Scene View cursors, scene edits, chat, and calls.
+sidebar:
+  order: 8
+---
+
+Lucia Editor supports live **collaboration sessions** directly from the top toolbar (**Start Session**), letting up to 12 teammates review and edit a project together without third-party plugins.
+
+## Start a session
+
+:::steps
+
+1. Click **Start Session** in the top-right toolbar.
+2. Enter an optional **Display name** (up to 48 bytes).
+3. Choose what to share in the session:
+   - **AI Board (shared board only):** Shares prompts, reference images, and generated previews on the shared AI Board while keeping your private board local.
+   - **Scene View cursors:** Broadcasts live collaborator cursors and camera presence in the Scene View.
+   - **Scene edit journal:** Synchronizes scene edits across connected editors.
+   - **Session chat:** Enables text messaging for everyone in the session.
+   - **Voice and video calls:** Enables live audio and video calls during the session.
+4. Click **Start Session**. By default, Lucia hosts a local relay on your computer; if your project or environment configures a remote relay, it connects to that session instead.
+
+:::
+
+## Invite collaborators
+
+Once a session is active, click **Invite** in the top toolbar to generate a private invite link:
+
+- Narrow which capabilities the invitee receives (checked permissions must be enabled on the active session).
+- Toggle **Allow editing shared content** to grant **editor** access instead of read-only **viewer** access.
+- Click **Copy Invite** and share the link privately. Each invite link is single-use and expires after **5 minutes**.
+
+## Join an existing session
+
+1. Copy the invite link shared by the host.
+2. Open **Start Session** in Lucia Editor, enter your **Display name**, and click **Join with copied invite**.
+3. Lucia connects you to the host's session using the permissions granted by the invite.
+
+## Manage participants and end a session
+
+Click **Participants** in the top toolbar to view everyone currently connected along with their role (`host`, `editor`, or `viewer`). As the host, you can remove any participant from the session at any time, or stop the session from the toolbar to disconnect everyone cleanly.
+
+:::note
+Only the capabilities you check when starting the session are shared. Your local private AI Board and unchecked scene features stay on your machine.
+:::

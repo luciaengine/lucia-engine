@@ -4,7 +4,8 @@
   <Label class="modal-message-detail" text="Includes prompts, reference images, and previews." />
   <Checkbox id="cursors" text="Scene View cursors" />
   <Checkbox id="edits" text="Scene edit journal" />
-  <Checkbox id="chat" text="Room chat" />
+  <Checkbox id="chat" text="Session chat" />
   <Checkbox id="calls" text="Voice and video calls" />
   <Button id="SessionJoinInvite" class="secondary" text="Join with copied invite" />
+  <Button id="SessionDocs" class="secondary" text="Open Documentation" />
 </UIElement>

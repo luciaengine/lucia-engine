@@ -4,6 +4,8 @@
 
 #include "Core/Engine.h"
 #include "Panels/ConfirmActionModal.h"
+#include "Panels/WebPanel.h"
+#include "Platform/Shell.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Checkbox.h"
 #include "UI/Controls/Dropdown.h"
@@ -605,6 +607,12 @@ void SceneCollaborationSession::RequestStart(UIElement& root)
                 modal->Hide();
                 m_Notice = "Joining collaboration session.";
             });
+        if (auto* docs = form->FindById<Button>("SessionDocs"_sid).Get())
+            docs->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                const std::string url = std::string(WebPanel::kHelpDocsURL) + "editor/collaboration/";
+                if (!Platform::OpenUrl(url))
+                    m_Notice = "Could not open documentation in a web browser.";
+            });
     }
     modal->SetOnConfirm([this, form, project] {
         const auto* field = form->FindById<TextField>("SessionDisplayName"_sid).Get();
@@ -615,8 +623,8 @@ void SceneCollaborationSession::RequestStart(UIElement& root)
     });
     const auto config = ReadConfiguration();
     modal->Show("Start collaboration session", config ?
-        "Connect to the configured room. Choose what to share." :
-        "Open a room on this computer. Choose what to share.", "Start Session");
+        "Connect to the configured session. Choose what to share." :
+        "Host a session on this computer. Choose what to share.", "Start Session");
 }
 
 void SceneCollaborationSession::RequestInvite(UIElement& root)

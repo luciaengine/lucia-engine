@@ -2,7 +2,7 @@
   <Checkbox id="board" text="AI Board (shared board only)" checked="true" />
   <Checkbox id="cursors" text="Scene View cursors" />
   <Checkbox id="edits" text="Scene edit journal" />
-  <Checkbox id="chat" text="Room chat" />
+  <Checkbox id="chat" text="Session chat" />
   <Checkbox id="calls" text="Voice and video calls" />
   <Checkbox id="SessionAllowEdit" text="Allow editing shared content" />
 </UIElement>
