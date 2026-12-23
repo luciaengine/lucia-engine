@@ -2253,16 +2253,50 @@ static StyleValue ParseBackdropFilterValue(const std::string& value)
 {
     const std::string trimmed = ToLowerAscii(TrimWhitespaceView(value));
     if (trimmed.empty() || trimmed == "none")
-        return 0.0f;
-    if (trimmed.size() < 7 || !std::string_view(trimmed).starts_with("blur(") || trimmed.back() != ')')
+        return BackdropFilterValue{};
+
+    BackdropFilterValue out{};
+    const std::vector<std::string> tokens = TokenizeWhitespaceOutsideParens(trimmed);
+    if (tokens.empty())
         return std::monostate{};
 
-    const std::string inner = TrimWhitespace(trimmed.substr(5, trimmed.size() - 6));
-    bool ok = false;
-    const float px = ParseFloatPx(inner, &ok);
-    if (!ok || !std::isfinite(px))
-        return std::monostate{};
-    return std::clamp(px, 0.0f, 64.0f);
+    for (const std::string& rawTok : tokens)
+    {
+        const std::string_view tok(rawTok);
+        if (tok.size() >= 7 && tok.starts_with("blur(") && tok.back() == ')')
+        {
+            const std::string inner(TrimWhitespaceView(tok.substr(5, tok.size() - 6)));
+            bool ok = false;
+            const float px = ParseFloatPx(inner, &ok);
+            if (!ok || !std::isfinite(px))
+                return std::monostate{};
+            out.BlurRadius = std::clamp(px, 0.0f, 64.0f);
+        }
+        else if (tok.size() >= 11 && tok.starts_with("saturate(") && tok.back() == ')')
+        {
+            std::string_view inner = TrimWhitespaceView(tok.substr(9, tok.size() - 10));
+            bool isPercent = false;
+            if (!inner.empty() && inner.back() == '%')
+            {
+                isPercent = true;
+                inner.remove_suffix(1);
+                inner = TrimWhitespaceView(inner);
+            }
+            float val = 0.0f;
+            size_t consumed = 0;
+            if (ParseFloat(inner, val, consumed) != ParseNumberStatus::Ok ||
+                consumed != inner.size() || !std::isfinite(val))
+                return std::monostate{};
+            if (isPercent)
+                val *= 0.01f;
+            out.Saturate = std::clamp(val, 0.0f, 4.0f);
+        }
+        else
+        {
+            return std::monostate{};
+        }
+    }
+    return out;
 }
 
 static StyleValue ParseTransitionValue(const std::string& value)

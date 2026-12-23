@@ -5,6 +5,7 @@
 #include "UI/TextEffects.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -200,7 +201,7 @@ struct VisualStyle
     // accent on :root.
     uint32_t SelectionColor = 0xFF3A8FFFu;
 
-    // Effects (CSS `box-shadow`, `glow`, and `backdrop-filter: blur(<px>)`)
+    // Effects (CSS `box-shadow`, `glow`, and `backdrop-filter: blur(<px>) saturate(<%>)`)
     float GlowRadius = 0.0f;
     uint32_t GlowColor = 0x00000000u;
     float BackdropBlurRadius = 0.0f;
@@ -209,6 +210,15 @@ struct VisualStyle
     float ShadowSoftness = 0.0f;
     uint32_t ShadowColor = 0x00000000u;
     bool ShadowInset = false;
+    // Packed into ShadowInset's tail padding to keep sizeof(UIElement) unchanged.
+    uint16_t BackdropSaturateMilli = 1000u;
+
+    float GetBackdropSaturate() const { return static_cast<float>(BackdropSaturateMilli) * 0.001f; }
+    void SetBackdropSaturate(float s)
+    {
+        BackdropSaturateMilli = static_cast<uint16_t>(
+            std::lround(std::clamp(s, 0.0f, 4.0f) * 1000.0f));
+    }
 
     UI::TextEffects TextEffects;
 

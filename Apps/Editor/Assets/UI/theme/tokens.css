@@ -223,7 +223,7 @@
 
   /* CSS inspector (Ctrl+I): its hover card, the outline around the inspected element and the
      border of a color chip (controls/CssInspector/CssInspector.css). */
-  --ui_color_css_inspector_card: rgba(22, 22, 26, 0.72);
+  --ui_color_css_inspector_card: rgba(16, 14, 20, 0.56);
   --ui_color_css_inspector_outline: #FFFF00;
   --ui_color_css_inspector_swatch_border: #444444;
 

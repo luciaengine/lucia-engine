@@ -179,12 +179,17 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
     // Collect any active CSS backdrop-filter blur reservations (zero work when none).
     std::vector<::GenerationalVector::Handle> backdropReservations;
     float maxBackdropBlurRadius = 0.0f;
+    float backdropSaturate = 1.0f;
     for (const auto& binding : m_SdfDeferredRGBindings)
     {
         if (binding.ExternalName == "__ui_backdrop_blur" && binding.Reservation.IsValid())
         {
             backdropReservations.push_back(binding.Reservation);
-            maxBackdropBlurRadius = std::max(maxBackdropBlurRadius, binding.BlurRadiusPx);
+            if (binding.BlurRadiusPx >= maxBackdropBlurRadius)
+            {
+                maxBackdropBlurRadius = binding.BlurRadiusPx;
+                backdropSaturate = binding.BackdropSaturate;
+            }
         }
     }
 
@@ -534,20 +539,20 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
                 executeSlice(ctx, 0, firstBackdropDrawIdx, RenderGraph::RGTexture{}, true);
             });
 
-        const float blurRadiusPhysical = maxBackdropBlurRadius * std::max(m_ContentScale, 1.0f);
-        uint32_t pyramidLevels = 1u;
-        if (blurRadiusPhysical > 22.0f)
-            pyramidLevels = 4u;
-        else if (blurRadiusPhysical > 9.0f)
-            pyramidLevels = 3u;
-        else if (blurRadiusPhysical > 3.0f)
-            pyramidLevels = 2u;
+        // Safari/CoreAnimation-style pipeline: anti-aliased downsample pyramid ->
+        // true analytical bilinear-paired separable Gaussian H/V -> tent upsample ->
+        // vibrancy saturate() + linear->sRGB encode with 1-LSB triangular dither.
+        const float sigmaPhys = maxBackdropBlurRadius * std::max(m_ContentScale, 1.0f);
+        uint32_t downSteps = 1u;
+        if (sigmaPhys > 18.0f)
+            downSteps = 3u;
+        else if (sigmaPhys > 6.0f)
+            downSteps = 2u;
 
-        // Build downsample mip sizes (1/2, 1/4, ...), keeping smallest mip >= 4x4.
         std::vector<std::pair<uint32_t, uint32_t>> mipSizes;
         uint32_t curW = fd.TargetW;
         uint32_t curH = fd.TargetH;
-        for (uint32_t i = 0; i < pyramidLevels; ++i)
+        for (uint32_t i = 0; i < downSteps; ++i)
         {
             const uint32_t nw = std::max(1u, curW / 2u);
             const uint32_t nh = std::max(1u, curH / 2u);
@@ -557,12 +562,9 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
             curW = nw;
             curH = nh;
         }
-        const uint32_t actualLevels = static_cast<uint32_t>(mipSizes.size());
-
-        // Keep tap offset <= 1.35 so every bilinear footprint overlaps with zero dot-grid aliasing.
-        const float levelScale = std::max(1.0f, static_cast<float>(1u << actualLevels) * 2.0f);
-        const float upsampleOffset = std::clamp(0.55f + 0.50f * (blurRadiusPhysical / levelScale),
-                                                0.55f, 1.35f);
+        const uint32_t actualSteps = static_cast<uint32_t>(mipSizes.size());
+        const float downFactor = static_cast<float>(1u << actualSteps);
+        const float sigmaLocal = std::clamp(sigmaPhys / downFactor, 0.25f, 6.0f);
 
         auto createBlurTex = [&](const char* name, uint32_t w, uint32_t h) -> RenderGraph::RGTexture
         {
@@ -584,16 +586,17 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
         {
             Mathematics::Vector2 InvSrcSize;
             Mathematics::Vector2 InvDestSize;
-            float Offset;
+            float Param;
+            float Saturate;
             uint32_t Flags;
-            uint32_t Pad[2];
+            uint32_t Pad0;
         };
         static_assert(sizeof(BackdropBlurPC) == 32u, "BackdropBlurPC must match ui_backdrop_blur.comp");
 
         auto recordBlurPass = [this](RenderGraph::RGContext& ctx,
                                      RenderGraph::RGTexture src, uint32_t srcW, uint32_t srcH,
                                      RenderGraph::RGTexture dst, uint32_t dstW, uint32_t dstH,
-                                     float offset, uint32_t flags)
+                                     float param, float saturate, uint32_t flags)
         {
             if (!m_BackdropBlurPipelineId.IsValid())
                 m_BackdropBlurPipelineId =
@@ -622,7 +625,8 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
                                                      1.0f / static_cast<float>(srcH));
             blurPC.InvDestSize = Mathematics::Vector2(1.0f / static_cast<float>(dstW),
                                                       1.0f / static_cast<float>(dstH));
-            blurPC.Offset = offset;
+            blurPC.Param = param;
+            blurPC.Saturate = saturate;
             blurPC.Flags = flags;
 
             ctx.Cmd->SetPipeline(pipeline);
@@ -631,19 +635,18 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
             ctx.Cmd->Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
         };
 
-        // Allocate downsample pyramid.
         static constexpr const char* kDownNames[] = {
-            "UI Backdrop Down 0", "UI Backdrop Down 1", "UI Backdrop Down 2", "UI Backdrop Down 3"};
+            "UI Backdrop Down 0", "UI Backdrop Down 1", "UI Backdrop Down 2"};
         static constexpr const char* kUpNames[] = {
-            "UI Backdrop Up 0", "UI Backdrop Up 1", "UI Backdrop Up 2", "UI Backdrop Up 3"};
+            "UI Backdrop Up 0", "UI Backdrop Up 1", "UI Backdrop Up 2"};
 
+        // 1. Anti-aliased 2x downsample pyramid (decode sRGB -> linear on step 0).
         std::vector<RenderGraph::RGTexture> downMips;
-        downMips.reserve(actualLevels);
-        for (uint32_t i = 0; i < actualLevels; ++i)
+        downMips.reserve(actualSteps);
+        for (uint32_t i = 0; i < actualSteps; ++i)
             downMips.push_back(createBlurTex(kDownNames[i], mipSizes[i].first, mipSizes[i].second));
 
-        // Downsample chain: target -> down[0] -> down[1] -> ... -> down[actualLevels-1].
-        for (uint32_t i = 0; i < actualLevels; ++i)
+        for (uint32_t i = 0; i < actualSteps; ++i)
         {
             const RenderGraph::RGTexture src = (i == 0u) ? target : downMips[i - 1u];
             const uint32_t srcW = (i == 0u) ? fd.TargetW : mipSizes[i - 1u].first;
@@ -651,8 +654,7 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
             const RenderGraph::RGTexture dst = downMips[i];
             const uint32_t dstW = mipSizes[i].first;
             const uint32_t dstH = mipSizes[i].second;
-            // Decode sRGB -> linear on entry when blending in encoded space.
-            const uint32_t flags = (i == 0u && blendEncoded) ? 2u : 0u;
+            const uint32_t flags = (i == 0u && blendEncoded) ? 4u : 0u; // mode 0 + optional decode
 
             frame.AddComputePass(
                 kDownNames[i], static_cast<int32_t>(PassPhase::kUI),
@@ -663,67 +665,104 @@ bool UIManager::RenderRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture tar
                 },
                 [recordBlurPass, src, srcW, srcH, dst, dstW, dstH, flags](RenderGraph::RGContext& ctx)
                 {
-                    recordBlurPass(ctx, src, srcW, srcH, dst, dstW, dstH, 1.0f, flags);
+                    recordBlurPass(ctx, src, srcW, srcH, dst, dstW, dstH, 1.0f, 1.0f, flags);
                 });
         }
 
-        // Upsample chain: always ends at half-res (mipSizes[0]) with 8-tap tent smoothing.
-        RenderGraph::RGTexture curSrc = downMips.back();
-        uint32_t curSrcW = mipSizes.back().first;
-        uint32_t curSrcH = mipSizes.back().second;
-        RenderGraph::RGTexture blurFinal{};
+        const uint32_t gaussW = mipSizes.back().first;
+        const uint32_t gaussH = mipSizes.back().second;
+        const RenderGraph::RGTexture gaussSrc = downMips.back();
+        const RenderGraph::RGTexture gaussTemp = createBlurTex("UI Backdrop Gauss Temp", gaussW, gaussH);
+        const bool gaussIsFinal = (actualSteps == 1u);
+        const RenderGraph::RGTexture gaussOut = createBlurTex(
+            gaussIsFinal ? "UI Backdrop Blur Final" : "UI Backdrop Gauss Out", gaussW, gaussH);
 
-        if (actualLevels == 1u)
+        // 2. Analytical separable Gaussian H & V (skipped when blur radius == 0, saturate-only).
+        const uint32_t exitFlags = 8u | (blendEncoded ? 16u : 0u);
+        if (sigmaPhys > 0.5f)
         {
-            // Single-level pyramid still gets an 8-tap tent upsample pass into blurFinal.
-            blurFinal = createBlurTex("UI Backdrop Blur Final", mipSizes[0].first, mipSizes[0].second);
-            const uint32_t dstW = mipSizes[0].first;
-            const uint32_t dstH = mipSizes[0].second;
-            const uint32_t flags = 1u | (blendEncoded ? 4u : 0u);
             frame.AddComputePass(
-                "UI Backdrop Blur Final", static_cast<int32_t>(PassPhase::kUI),
-                [curSrc, blurFinal](RenderGraph::RGPassBuilder& p)
+                "UI Backdrop Gauss H", static_cast<int32_t>(PassPhase::kUI),
+                [gaussSrc, gaussTemp](RenderGraph::RGPassBuilder& p)
                 {
-                    p.Read(curSrc, RenderGraph::RGTextureRead::Sampled);
-                    p.Write(blurFinal, RenderGraph::RGTextureWrite::Storage);
+                    p.Read(gaussSrc, RenderGraph::RGTextureRead::Sampled);
+                    p.Write(gaussTemp, RenderGraph::RGTextureWrite::Storage);
                 },
-                [recordBlurPass, curSrc, curSrcW, curSrcH, blurFinal, dstW, dstH, upsampleOffset, flags](
+                [recordBlurPass, gaussSrc, gaussTemp, gaussW, gaussH, sigmaLocal](RenderGraph::RGContext& ctx)
+                {
+                    recordBlurPass(ctx, gaussSrc, gaussW, gaussH, gaussTemp, gaussW, gaussH,
+                                   sigmaLocal, 1.0f, 1u);
+                });
+
+            const uint32_t vFlags = 2u | (gaussIsFinal ? exitFlags : 0u);
+            frame.AddComputePass(
+                gaussIsFinal ? "UI Backdrop Blur Final" : "UI Backdrop Gauss V",
+                static_cast<int32_t>(PassPhase::kUI),
+                [gaussTemp, gaussOut](RenderGraph::RGPassBuilder& p)
+                {
+                    p.Read(gaussTemp, RenderGraph::RGTextureRead::Sampled);
+                    p.Write(gaussOut, RenderGraph::RGTextureWrite::Storage);
+                },
+                [recordBlurPass, gaussTemp, gaussOut, gaussW, gaussH, sigmaLocal, backdropSaturate, vFlags](
                     RenderGraph::RGContext& ctx)
                 {
-                    recordBlurPass(ctx, curSrc, curSrcW, curSrcH, blurFinal, dstW, dstH, upsampleOffset, flags);
+                    recordBlurPass(ctx, gaussTemp, gaussW, gaussH, gaussOut, gaussW, gaussH,
+                                   sigmaLocal, backdropSaturate, vFlags);
                 });
         }
         else
         {
-            for (int32_t level = static_cast<int32_t>(actualLevels) - 2; level >= 0; --level)
-            {
-                const bool isLast = (level == 0);
-                const uint32_t dstW = mipSizes[static_cast<size_t>(level)].first;
-                const uint32_t dstH = mipSizes[static_cast<size_t>(level)].second;
-                const char* passName = isLast ? "UI Backdrop Blur Final" : kUpNames[level];
-                const RenderGraph::RGTexture dst = createBlurTex(passName, dstW, dstH);
-                // Re-encode linear -> sRGB with triangular 1-LSB dither on the final pass.
-                const uint32_t flags = 1u | (isLast && blendEncoded ? 4u : 0u);
+            const uint32_t copyFlags = 0u | (gaussIsFinal ? exitFlags : 0u);
+            frame.AddComputePass(
+                gaussIsFinal ? "UI Backdrop Blur Final" : "UI Backdrop Copy",
+                static_cast<int32_t>(PassPhase::kUI),
+                [gaussSrc, gaussOut](RenderGraph::RGPassBuilder& p)
+                {
+                    p.Read(gaussSrc, RenderGraph::RGTextureRead::Sampled);
+                    p.Write(gaussOut, RenderGraph::RGTextureWrite::Storage);
+                },
+                [recordBlurPass, gaussSrc, gaussOut, gaussW, gaussH, backdropSaturate, copyFlags](
+                    RenderGraph::RGContext& ctx)
+                {
+                    recordBlurPass(ctx, gaussSrc, gaussW, gaussH, gaussOut, gaussW, gaussH,
+                                   0.0f, backdropSaturate, copyFlags);
+                });
+        }
 
-                frame.AddComputePass(
-                    passName, static_cast<int32_t>(PassPhase::kUI),
-                    [curSrc, dst](RenderGraph::RGPassBuilder& p)
-                    {
-                        p.Read(curSrc, RenderGraph::RGTextureRead::Sampled);
-                        p.Write(dst, RenderGraph::RGTextureWrite::Storage);
-                    },
-                    [recordBlurPass, curSrc, curSrcW, curSrcH, dst, dstW, dstH, upsampleOffset, flags](
-                        RenderGraph::RGContext& ctx)
-                    {
-                        recordBlurPass(ctx, curSrc, curSrcW, curSrcH, dst, dstW, dstH, upsampleOffset, flags);
-                    });
+        // 3. Tent upsample back to half-res, applying saturate() + dither on the final pass.
+        RenderGraph::RGTexture curSrc = gaussOut;
+        uint32_t curSrcW = gaussW;
+        uint32_t curSrcH = gaussH;
+        RenderGraph::RGTexture blurFinal = gaussOut;
 
-                curSrc = dst;
-                curSrcW = dstW;
-                curSrcH = dstH;
-                if (isLast)
-                    blurFinal = dst;
-            }
+        for (int32_t level = static_cast<int32_t>(actualSteps) - 2; level >= 0; --level)
+        {
+            const bool isLast = (level == 0);
+            const uint32_t dstW = mipSizes[static_cast<size_t>(level)].first;
+            const uint32_t dstH = mipSizes[static_cast<size_t>(level)].second;
+            const char* passName = isLast ? "UI Backdrop Blur Final" : kUpNames[level];
+            const RenderGraph::RGTexture dst = createBlurTex(passName, dstW, dstH);
+            const uint32_t flags = 3u | (isLast ? exitFlags : 0u);
+
+            frame.AddComputePass(
+                passName, static_cast<int32_t>(PassPhase::kUI),
+                [curSrc, dst](RenderGraph::RGPassBuilder& p)
+                {
+                    p.Read(curSrc, RenderGraph::RGTextureRead::Sampled);
+                    p.Write(dst, RenderGraph::RGTextureWrite::Storage);
+                },
+                [recordBlurPass, curSrc, curSrcW, curSrcH, dst, dstW, dstH, backdropSaturate, flags](
+                    RenderGraph::RGContext& ctx)
+                {
+                    recordBlurPass(ctx, curSrc, curSrcW, curSrcH, dst, dstW, dstH,
+                                   0.75f, backdropSaturate, flags);
+                });
+
+            curSrc = dst;
+            curSrcW = dstW;
+            curSrcH = dstH;
+            if (isLast)
+                blurFinal = dst;
         }
 
         // Pass 4: backdrop-filter elements and everything drawn on top of them.

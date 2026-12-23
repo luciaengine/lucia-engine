@@ -856,7 +856,7 @@ TEST_F(TransitionEngineTest, UnderdampedSpringOvershootsAndSettlesWhileOpacityCl
         #box  { position: relative; top: 0px; width: 50px; height: 100px; opacity: 0.0;
                 backdrop-filter: none;
                 transition: top spring(280, 12), opacity spring(280, 12), backdrop-filter spring(280, 12); }
-        #box:hover { top: 40px; opacity: 1.0; backdrop-filter: blur(16px); }
+        #box:hover { top: 40px; opacity: 1.0; backdrop-filter: blur(16px) saturate(140%); }
     )";
     SetupUI(xml, css);
 
@@ -882,6 +882,7 @@ TEST_F(TransitionEngineTest, UnderdampedSpringOvershootsAndSettlesWhileOpacityCl
     EXPECT_NEAR(box->GetResolvedStyle().Layout.PositionTop.Value, 40.0f, 0.25f);
     EXPECT_NEAR(box->GetResolvedStyle().Visual.LocalOpacity, 1.0f, 0.01f);
     EXPECT_NEAR(box->GetResolvedStyle().Visual.BackdropBlurRadius, 16.0f, 0.25f);
+    EXPECT_NEAR(box->GetResolvedStyle().Visual.GetBackdropSaturate(), 1.4f, 0.02f);
 }
 
 TEST_F(TransitionEngineTest, SpringMidFlightRetargetStaysContinuous)

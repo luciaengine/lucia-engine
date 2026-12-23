@@ -2476,6 +2476,7 @@ public:
         // do not.
         std::string ExternalName;
         float BlurRadiusPx = 0.0f;
+        float BackdropSaturate = 1.0f;
     };
     std::vector<DeferredRGBinding> m_SdfDeferredRGBindings;
     // Resolved deferred bindings reused across RenderRG calls for one RGFrame.

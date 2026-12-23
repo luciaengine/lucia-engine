@@ -2355,7 +2355,7 @@ void UIManager::GeneratePrimitivesForElement(UIElement* el, PrimitiveGenContext&
         float px = x, py = y, pw = w, ph = h;
         SnapPaintRect(px, py, pw, ph);
 
-        if (vs.BackdropBlurRadius > 0.5f && ctx.Textures && ctx.Manager &&
+        if ((vs.BackdropBlurRadius > 0.5f || vs.BackdropSaturateMilli != 1000u) && ctx.Textures && ctx.Manager &&
             ctx.ViewportW > 0.0f && ctx.ViewportH > 0.0f)
         {
             const ::GenerationalVector::Handle reservation = ctx.Textures->ReserveSlot();
@@ -2363,7 +2363,8 @@ void UIManager::GeneratePrimitivesForElement(UIElement* el, PrimitiveGenContext&
             if (blurTexSlot != 0u)
             {
                 ctx.Manager->m_SdfDeferredRGBindings.push_back(
-                    {reservation, el, "__ui_backdrop_blur", vs.BackdropBlurRadius});
+                    {reservation, el, "__ui_backdrop_blur", vs.BackdropBlurRadius,
+                     vs.GetBackdropSaturate()});
                 const float u0 = px / ctx.ViewportW;
                 const float v0 = py / ctx.ViewportH;
                 const float u1 = (px + pw) / ctx.ViewportW;
@@ -2638,7 +2639,7 @@ UIManager::ResolvedBgSlot UIManager::ResolveBackgroundTextureSlot(
                 texSlot = reservation.IsValid() ? reservation.Index() : 0u;
                 if (texSlot != 0)
                 ctx.Manager->m_SdfDeferredRGBindings.push_back(
-                    {reservation, el, bgImg.Source.Value, 0.0f});
+                    {reservation, el, bgImg.Source.Value, 0.0f, 1.0f});
             }
         }
         else if (bgImg.Source.Kind == BackgroundImageSource::SourceKind::Guid ||

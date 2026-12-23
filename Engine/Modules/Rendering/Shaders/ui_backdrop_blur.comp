@@ -1,8 +1,15 @@
 #version 450
 
-// Clean-room multi-level Dual-Kawase compute blur for CSS backdrop-filter.
-// Performs filtering in linear light with optional sRGB decode on entry and
-// sRGB encode + triangular 1-LSB dither on exit to prevent banding and dark halos.
+// Clean-room Safari/WebKit-style frosted glass compute pass for CSS backdrop-filter.
+// Modes (flags & 3u):
+//   0 = 5-tap overlapping bilinear downsample (anti-aliased pyramid reduction)
+//   1 = analytical separable Gaussian horizontal pass (bilinear tap-paired, 3*sigma support)
+//   2 = analytical separable Gaussian vertical pass (bilinear tap-paired, 3*sigma support)
+//   3 = 8-tap tent upsample (smoothly promotes reduced pyramid back to half-res)
+// Extra flag bits:
+//   4u  = decode sRGB -> linear on input taps
+//   8u  = apply saturate() vibrancy on exit store
+//   16u = encode linear -> sRGB + zero-mean +/-1/255 triangular dither on exit store
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -14,13 +21,10 @@ layout(push_constant) uniform BackdropBlurPC
 {
     vec2 invSrcSize;
     vec2 invDestSize;
-    float offset;
-    // bit 0: 0 = downsample (5-tap), 1 = upsample (8-tap tent)
-    // bit 1: decode sRGB -> linear on input taps
-    // bit 2: encode linear -> sRGB + subtle TPDF dither on output store
+    float param;     // gaussian: sigmaLocal; downsample/upsample: tap offset
+    float saturate;  // vibrancy multiplier applied on exit pass (1.0 = neutral)
     uint flags;
     uint pad0;
-    uint pad1;
 } pc;
 
 vec3 decodeSrgb(vec3 srgb)
@@ -39,7 +43,6 @@ vec3 encodeSrgb(vec3 linearRgb)
     return mix(lo, hi, greaterThan(c, vec3(0.0031308)));
 }
 
-// Lightweight interleaved gradient hash for zero-mean triangular dither.
 float hash12(vec2 p)
 {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -53,6 +56,37 @@ vec3 sampleTap(vec2 uv, vec2 minUv, vec2 maxUv, bool decodeInput)
     return decodeInput ? decodeSrgb(c) : max(c, vec3(0.0));
 }
 
+vec3 evalGaussianSeparable(vec2 uv, vec2 axisStep, vec2 minUv, vec2 maxUv, bool decodeInput)
+{
+    float sigma = max(pc.param, 0.25);
+    float invTwoSigmaSq = 0.5 / (sigma * sigma);
+    int halfK = clamp(int(ceil(3.0 * sigma)), 1, 18);
+
+    vec3 accum = sampleTap(uv, minUv, maxUv, decodeInput);
+    float weightSum = 1.0;
+
+    // Hardware bilinear tap-pairing: 2 Gaussian weights folded into 1 sample.
+    for (int i = 1; i <= halfK; i += 2)
+    {
+        float fi1 = float(i);
+        float w1 = exp(-(fi1 * fi1) * invTwoSigmaSq);
+        float w2 = 0.0;
+        float fi2 = fi1 + 1.0;
+        if (i + 1 <= halfK)
+            w2 = exp(-(fi2 * fi2) * invTwoSigmaSq);
+        float wPair = w1 + w2;
+        if (wPair <= 1e-6)
+            continue;
+        float offset = (fi1 * w1 + fi2 * w2) / wPair;
+        vec2 delta = axisStep * offset;
+        accum += sampleTap(uv + delta, minUv, maxUv, decodeInput) * wPair;
+        accum += sampleTap(uv - delta, minUv, maxUv, decodeInput) * wPair;
+        weightSum += 2.0 * wPair;
+    }
+
+    return accum / weightSum;
+}
+
 void main()
 {
     ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
@@ -60,45 +94,57 @@ void main()
     if (coord.x >= destSize.x || coord.y >= destSize.y)
         return;
 
-    const bool isUpsample = (pc.flags & 1u) != 0u;
-    const bool decodeInput = (pc.flags & 2u) != 0u;
-    const bool encodeOutput = (pc.flags & 4u) != 0u;
+    const uint mode = pc.flags & 3u;
+    const bool decodeInput = (pc.flags & 4u) != 0u;
+    const bool applySaturate = (pc.flags & 8u) != 0u;
+    const bool encodeOutput = (pc.flags & 16u) != 0u;
 
     vec2 uv = (vec2(coord) + vec2(0.5)) * pc.invDestSize;
     vec2 minUv = 0.5 * pc.invSrcSize;
     vec2 maxUv = vec2(1.0) - minUv;
-    vec2 hp = pc.invSrcSize * pc.offset;
 
-    vec3 sum;
-    if (!isUpsample)
+    vec3 outRgb;
+    if (mode == 0u)
     {
-        // 5-tap Dual-Kawase downsample: overlapping bilinear footprints, zero tap gaps.
-        sum = sampleTap(uv, minUv, maxUv, decodeInput) * 0.5;
-        sum += sampleTap(uv + vec2(-hp.x, -hp.y), minUv, maxUv, decodeInput) * 0.125;
-        sum += sampleTap(uv + vec2( hp.x, -hp.y), minUv, maxUv, decodeInput) * 0.125;
-        sum += sampleTap(uv + vec2(-hp.x,  hp.y), minUv, maxUv, decodeInput) * 0.125;
-        sum += sampleTap(uv + vec2( hp.x,  hp.y), minUv, maxUv, decodeInput) * 0.125;
+        vec2 hp = pc.invSrcSize * pc.param;
+        outRgb = sampleTap(uv, minUv, maxUv, decodeInput) * 0.5;
+        outRgb += sampleTap(uv + vec2(-hp.x, -hp.y), minUv, maxUv, decodeInput) * 0.125;
+        outRgb += sampleTap(uv + vec2( hp.x, -hp.y), minUv, maxUv, decodeInput) * 0.125;
+        outRgb += sampleTap(uv + vec2(-hp.x,  hp.y), minUv, maxUv, decodeInput) * 0.125;
+        outRgb += sampleTap(uv + vec2( hp.x,  hp.y), minUv, maxUv, decodeInput) * 0.125;
+    }
+    else if (mode == 1u)
+    {
+        outRgb = evalGaussianSeparable(uv, vec2(pc.invSrcSize.x, 0.0), minUv, maxUv, decodeInput);
+    }
+    else if (mode == 2u)
+    {
+        outRgb = evalGaussianSeparable(uv, vec2(0.0, pc.invSrcSize.y), minUv, maxUv, decodeInput);
     }
     else
     {
-        // 8-tap Dual-Kawase tent upsample (weights sum to 12/12 = 1.0).
+        vec2 hp = pc.invSrcSize * pc.param;
         const float wCardinal = 1.0 / 12.0;
         const float wDiagonal = 2.0 / 12.0;
-        sum = sampleTap(uv + vec2(-hp.x * 2.0, 0.0), minUv, maxUv, decodeInput) * wCardinal;
-        sum += sampleTap(uv + vec2( hp.x * 2.0, 0.0), minUv, maxUv, decodeInput) * wCardinal;
-        sum += sampleTap(uv + vec2(0.0, -hp.y * 2.0), minUv, maxUv, decodeInput) * wCardinal;
-        sum += sampleTap(uv + vec2(0.0,  hp.y * 2.0), minUv, maxUv, decodeInput) * wCardinal;
-        sum += sampleTap(uv + vec2(-hp.x, -hp.y), minUv, maxUv, decodeInput) * wDiagonal;
-        sum += sampleTap(uv + vec2( hp.x, -hp.y), minUv, maxUv, decodeInput) * wDiagonal;
-        sum += sampleTap(uv + vec2(-hp.x,  hp.y), minUv, maxUv, decodeInput) * wDiagonal;
-        sum += sampleTap(uv + vec2( hp.x,  hp.y), minUv, maxUv, decodeInput) * wDiagonal;
+        outRgb = sampleTap(uv + vec2(-hp.x * 2.0, 0.0), minUv, maxUv, decodeInput) * wCardinal;
+        outRgb += sampleTap(uv + vec2( hp.x * 2.0, 0.0), minUv, maxUv, decodeInput) * wCardinal;
+        outRgb += sampleTap(uv + vec2(0.0, -hp.y * 2.0), minUv, maxUv, decodeInput) * wCardinal;
+        outRgb += sampleTap(uv + vec2(0.0,  hp.y * 2.0), minUv, maxUv, decodeInput) * wCardinal;
+        outRgb += sampleTap(uv + vec2(-hp.x, -hp.y), minUv, maxUv, decodeInput) * wDiagonal;
+        outRgb += sampleTap(uv + vec2( hp.x, -hp.y), minUv, maxUv, decodeInput) * wDiagonal;
+        outRgb += sampleTap(uv + vec2(-hp.x,  hp.y), minUv, maxUv, decodeInput) * wDiagonal;
+        outRgb += sampleTap(uv + vec2( hp.x,  hp.y), minUv, maxUv, decodeInput) * wDiagonal;
     }
 
-    vec3 outRgb = max(sum, vec3(0.0));
+    outRgb = max(outRgb, vec3(0.0));
+    if (applySaturate)
+    {
+        float luma = dot(outRgb, vec3(0.2126, 0.7152, 0.0722));
+        outRgb = max(mix(vec3(luma), outRgb, pc.saturate), vec3(0.0));
+    }
     if (encodeOutput)
     {
         outRgb = encodeSrgb(outRgb);
-        // Zero-mean ±1/255 triangular dither eliminates dark-gray 8-bit banding.
         float n1 = hash12(vec2(coord));
         float n2 = hash12(vec2(coord) + vec2(17.31, 41.97));
         outRgb = clamp(outRgb + vec3((n1 - n2) / 255.0), vec3(0.0), vec3(1.0));

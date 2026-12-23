@@ -513,8 +513,12 @@ static void ApplyProperty(ResolvedStyle& rs,
         break;
     }
     case StylePropertyId::BackdropFilter:
-        rs.Visual.BackdropBlurRadius = std::clamp(GetValue<float>(p), 0.0f, 64.0f);
+    {
+        const auto& bf = GetValue<BackdropFilterValue>(p);
+        rs.Visual.BackdropBlurRadius = std::clamp(bf.BlurRadius, 0.0f, 64.0f);
+        rs.Visual.SetBackdropSaturate(bf.Saturate);
         break;
+    }
     case StylePropertyId::Transition:
     {
         const auto& entries = GetValue<std::vector<TransitionEntry>>(p);

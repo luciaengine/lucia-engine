@@ -92,20 +92,21 @@ TEST_F(CssInspectorCardTest, CardRequestsBackdropBlurAndSummaryIncludesLayoutAnd
 {
     m_Target->Style().Set(Style::PaddingRight, StyleLength::Px(12.0f));
     m_Target->Style().Set(Style::MarginBottom, StyleLength::Px(8.0f));
-    m_Target->Style().Set(Style::BackdropFilter, 10.0f);
+    m_Target->Style().Set(Style::BackdropFilter, BackdropFilterValue{10.0f, 1.4f});
     Frame();
 
     UIElement* card = ShowCard();
     ASSERT_NE(card, nullptr);
     const ResolvedStyle* cardStyle = m_Fixture.Ui->TryGetResolvedStyleFor(card);
     ASSERT_NE(cardStyle, nullptr);
-    EXPECT_GT(cardStyle->Visual.BackdropBlurRadius, 0.0f);
+    EXPECT_NEAR(cardStyle->Visual.BackdropBlurRadius, 20.0f, 0.01f);
+    EXPECT_NEAR(cardStyle->Visual.GetBackdropSaturate(), 1.4f, 0.01f);
 
     const std::string summary = m_Inspector.GetSummaryForElement(m_Fixture.Ui.get(), m_Target);
     EXPECT_NE(summary.find("layout:"), std::string::npos);
     EXPECT_NE(summary.find("padding: 0 12 0 0;"), std::string::npos);
     EXPECT_NE(summary.find("margin: 0 0 8 0;"), std::string::npos);
-    EXPECT_NE(summary.find("backdrop-filter: blur(10px);"), std::string::npos);
+    EXPECT_NE(summary.find("backdrop-filter: blur(10px) saturate(140%);"), std::string::npos);
 }
 
 TEST_F(CssInspectorCardTest, TogglePinKeepsPinnedElementAcrossPointerMoves)

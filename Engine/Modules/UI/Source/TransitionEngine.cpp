@@ -118,6 +118,8 @@ bool StyleValuesEqual(const StyleValue& a, const StyleValue& b)
         return std::get<BoxShadowValue>(a) == std::get<BoxShadowValue>(b);
     if (std::holds_alternative<GlowValue>(a))
         return std::get<GlowValue>(a) == std::get<GlowValue>(b);
+    if (std::holds_alternative<BackdropFilterValue>(a))
+        return std::get<BackdropFilterValue>(a) == std::get<BackdropFilterValue>(b);
     return false;
 }
 

@@ -220,7 +220,7 @@ StyleValue ReadProperty(const ResolvedStyle& rs, StylePropertyId id)
     case StylePropertyId::Glow:
         return GlowValue{rs.Visual.GlowRadius, rs.Visual.GlowColor};
     case StylePropertyId::BackdropFilter:
-        return rs.Visual.BackdropBlurRadius;
+        return BackdropFilterValue{rs.Visual.BackdropBlurRadius, rs.Visual.GetBackdropSaturate()};
 
     default:
         return std::monostate{};
@@ -391,8 +391,12 @@ void WriteProperty(ResolvedStyle& rs, StylePropertyId id, const StyleValue& v)
         break;
     }
     case StylePropertyId::BackdropFilter:
-        rs.Visual.BackdropBlurRadius = std::clamp(std::get<float>(v), 0.0f, 64.0f);
+    {
+        const auto& bf = std::get<BackdropFilterValue>(v);
+        rs.Visual.BackdropBlurRadius = std::clamp(bf.BlurRadius, 0.0f, 64.0f);
+        rs.Visual.SetBackdropSaturate(bf.Saturate);
         break;
+    }
     default:
         break;
     }
@@ -627,6 +631,15 @@ StyleValue InterpolateProperty(StylePropertyId id, const StyleValue& a, const St
         return GlowValue{
             std::max(0.0f, Math::Lerp(ga.Radius, gb.Radius, t)),
             Math::LerpColorARGB(ga.Color, gb.Color, clampedT)};
+    }
+
+    if (std::holds_alternative<BackdropFilterValue>(a) && std::holds_alternative<BackdropFilterValue>(b))
+    {
+        const auto& ba = std::get<BackdropFilterValue>(a);
+        const auto& bb = std::get<BackdropFilterValue>(b);
+        return BackdropFilterValue{
+            std::clamp(Math::Lerp(ba.BlurRadius, bb.BlurRadius, t), 0.0f, 64.0f),
+            std::clamp(Math::Lerp(ba.Saturate, bb.Saturate, t), 0.0f, 4.0f)};
     }
 
     return (t < 0.5f) ? a : b;

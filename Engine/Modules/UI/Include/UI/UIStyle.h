@@ -939,6 +939,13 @@ struct GlowValue
     bool operator==(const GlowValue&) const = default;
 };
 
+struct BackdropFilterValue
+{
+    float BlurRadius = 0.0f;
+    float Saturate = 1.0f;
+    bool operator==(const BackdropFilterValue&) const = default;
+};
+
 struct TransitionEntry
 {
     StylePropertyId Property = StylePropertyId::Unknown;
@@ -1012,6 +1019,7 @@ using StyleValue = std::variant<std::monostate,
                                 BorderColorsTRBL,
                                 BoxShadowValue,
                                 GlowValue,
+                                BackdropFilterValue,
                                 BorderImageSliceValue,
                                 BorderImageRepeatValue,
                                 std::vector<TransitionEntry>>;

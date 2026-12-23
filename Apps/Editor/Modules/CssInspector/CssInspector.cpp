@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -215,8 +216,18 @@ namespace
                 prop("  border-radius: ", px(br.TopLeft.X) + " " + px(br.TopRight.X) + " " +
                                           px(br.BottomRight.X) + " " + px(br.BottomLeft.X) + "px");
             }
-            if (vs.BackdropBlurRadius > 0.f)
-                prop("  backdrop-filter: ", "blur(" + FormatFixed(vs.BackdropBlurRadius, 1) + "px)");
+            if (vs.BackdropBlurRadius > 0.f || vs.BackdropSaturateMilli != 1000u)
+            {
+                std::vector<std::string> bfParts;
+                if (vs.BackdropBlurRadius > 0.f)
+                    bfParts.push_back("blur(" + FormatFixed(vs.BackdropBlurRadius, 1) + "px)");
+                if (vs.BackdropSaturateMilli != 1000u)
+                {
+                    const int pct = static_cast<int>(std::lround(vs.GetBackdropSaturate() * 100.0f));
+                    bfParts.push_back("saturate(" + std::to_string(pct) + "%)");
+                }
+                prop("  backdrop-filter: ", Join(bfParts, " "));
+            }
             if (!rs->Transitions.IsEmpty())
             {
                 std::vector<std::string> parts;

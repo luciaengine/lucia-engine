@@ -367,8 +367,11 @@ static const PropertyApplier kAppliers[] = {
         }
     },
     /* BackdropFilter */ [](ResolvedStyle& rs, const StyleValue& v) {
-        if (auto* p = std::get_if<float>(&v))
-            rs.Visual.BackdropBlurRadius = std::clamp(*p, 0.0f, 64.0f);
+        if (auto* p = std::get_if<BackdropFilterValue>(&v))
+        {
+            rs.Visual.BackdropBlurRadius = std::clamp(p->BlurRadius, 0.0f, 64.0f);
+            rs.Visual.SetBackdropSaturate(p->Saturate);
+        }
     },
     /* Transition   */ nullptr,
     /* CustomVar    */ nullptr,

@@ -24,8 +24,8 @@
 	top: 0px;
 	z-index: 9999;
 	background-color: var(--ui_color_css_inspector_card);
-	backdrop-filter: blur(12px);
-	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+	backdrop-filter: blur(20px) saturate(140%);
+	box-shadow: 6px 8px 20px rgba(0, 0, 0, 0.32);
 	border-radius: var(--ui_radius_md);
 	padding: 16px;
 }

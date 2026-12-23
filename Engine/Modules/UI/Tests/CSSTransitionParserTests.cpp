@@ -268,6 +268,9 @@ TEST(CSSTransitionParserTests, ParsesBackdropFilterBlurAndClamp)
     const std::string css =
         ".blur { backdrop-filter: blur(12px); }"
         ".huge { backdrop-filter: blur(120px); }"
+        ".safari { backdrop-filter: blur(20px) saturate(140%); }"
+        ".satonly { backdrop-filter: saturate(1.6); }"
+        ".reordered { backdrop-filter: saturate(150%) blur(8px); }"
         ".off  { backdrop-filter: none; }";
     Stylesheet sheet{};
     ASSERT_TRUE(CSSParser::ParseStylesFromString(css, sheet));
@@ -275,13 +278,35 @@ TEST(CSSTransitionParserTests, ParsesBackdropFilterBlurAndClamp)
     ElementState st{};
     UIElement elBlur;
     elBlur.AddClass("blur");
-    EXPECT_NEAR(CSSParser::ComputeStyleFor(elBlur, sheet, st).Visual.BackdropBlurRadius, 12.0f, 0.01f);
+    const auto rsBlur = CSSParser::ComputeStyleFor(elBlur, sheet, st);
+    EXPECT_NEAR(rsBlur.Visual.BackdropBlurRadius, 12.0f, 0.01f);
+    EXPECT_NEAR(rsBlur.Visual.GetBackdropSaturate(), 1.0f, 0.01f);
 
     UIElement elHuge;
     elHuge.AddClass("huge");
     EXPECT_NEAR(CSSParser::ComputeStyleFor(elHuge, sheet, st).Visual.BackdropBlurRadius, 64.0f, 0.01f);
 
+    UIElement elSafari;
+    elSafari.AddClass("safari");
+    const auto rsSafari = CSSParser::ComputeStyleFor(elSafari, sheet, st);
+    EXPECT_NEAR(rsSafari.Visual.BackdropBlurRadius, 20.0f, 0.01f);
+    EXPECT_NEAR(rsSafari.Visual.GetBackdropSaturate(), 1.4f, 0.01f);
+
+    UIElement elSat;
+    elSat.AddClass("satonly");
+    const auto rsSat = CSSParser::ComputeStyleFor(elSat, sheet, st);
+    EXPECT_NEAR(rsSat.Visual.BackdropBlurRadius, 0.0f, 0.01f);
+    EXPECT_NEAR(rsSat.Visual.GetBackdropSaturate(), 1.6f, 0.01f);
+
+    UIElement elReordered;
+    elReordered.AddClass("reordered");
+    const auto rsReordered = CSSParser::ComputeStyleFor(elReordered, sheet, st);
+    EXPECT_NEAR(rsReordered.Visual.BackdropBlurRadius, 8.0f, 0.01f);
+    EXPECT_NEAR(rsReordered.Visual.GetBackdropSaturate(), 1.5f, 0.01f);
+
     UIElement elOff;
     elOff.AddClass("off");
-    EXPECT_NEAR(CSSParser::ComputeStyleFor(elOff, sheet, st).Visual.BackdropBlurRadius, 0.0f, 0.01f);
+    const auto rsOff = CSSParser::ComputeStyleFor(elOff, sheet, st);
+    EXPECT_NEAR(rsOff.Visual.BackdropBlurRadius, 0.0f, 0.01f);
+    EXPECT_NEAR(rsOff.Visual.GetBackdropSaturate(), 1.0f, 0.01f);
 }
