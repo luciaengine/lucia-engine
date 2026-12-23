@@ -123,6 +123,15 @@ void CollectFromOperands(const std::vector<std::string>& operands,
 
 } // namespace
 
+void CollectIncludeClosureWithSignature(const std::string& sourceText,
+                                        const std::filesystem::path& requestingDir,
+                                        const std::vector<std::filesystem::path>& searchDirs,
+                                        const std::string& rootsSignature,
+                                        IncludeClosure& out)
+{
+    CollectFromOperands(ScanShaderIncludeDirectives(sourceText), requestingDir, searchDirs, rootsSignature, out);
+}
+
 void CollectIncludeClosure(const std::string& sourceText,
                            const std::filesystem::path& requestingSource,
                            const std::vector<std::filesystem::path>& searchDirs,
@@ -130,8 +139,8 @@ void CollectIncludeClosure(const std::string& sourceText,
 {
     // The top-level text is supplied by the caller -- it can be in-memory source
     // that exists on no disk -- so it is scanned here rather than read.
-    CollectFromOperands(ScanShaderIncludeDirectives(sourceText), requestingSource.parent_path(), searchDirs,
-                        ShaderSourceCache::MakeRootsSignature(searchDirs), out);
+    CollectIncludeClosureWithSignature(sourceText, requestingSource.parent_path(), searchDirs,
+                                       ShaderSourceCache::MakeRootsSignature(searchDirs), out);
 }
 
 std::vector<std::filesystem::path> ResolveShaderIncludes(const std::filesystem::path& source,

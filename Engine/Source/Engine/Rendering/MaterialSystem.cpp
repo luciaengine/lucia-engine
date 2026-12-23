@@ -3180,17 +3180,13 @@ namespace
 struct VariantPrewarm
 {
     ShaderCompilationCache* Cache = nullptr;
-    Rendering::ShaderVariantKey VariantKey;
+    ShaderSourceKey SourceKey;
+    std::vector<Rendering::ShaderVariantKey> Keys;
     MaterialCompileSpec Spec;
-    MaterialAlphaMode AlphaMode{};
-    bool IgnoresVertexColor = false;
     // The published build context at the submit. A later write of the live context does not reach it.
     std::shared_ptr<const Rendering::MaterialBuildContext> BuildContext;
     std::string MaterialName;
     std::filesystem::path MaterialAssetPath;
-    // The world pass keywords that RenderServices resolves from the loaded pipeline, so the prewarm matches it.
-    // GetOrCompileColorVariantImpl compiles a variant that a later blueprint change asks for.
-    MaterialKeyword ColorPassKeywords{};
     Rendering::ShaderCompileTarget Target{};
     Rendering::ShaderSourceKind SourceKind{};
     // ShutdownPhaseA waits for the task to end, so the flag stays valid.
@@ -3202,24 +3198,20 @@ void RunVariantPrewarm(const VariantPrewarm& prewarm)
 {
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    const auto keys = MaterialPrewarmVariantKeys(prewarm.VariantKey, prewarm.ColorPassKeywords,
-                                                 prewarm.Spec.customVertexShader, prewarm.AlphaMode,
-                                                 prewarm.IgnoresVertexColor);
-    for (const auto& key : keys)
+    for (const auto& key : prewarm.Keys)
     {
         if (prewarm.Shutdown->load(std::memory_order_relaxed))
             return;
         ShaderCacheKey variantCacheKey{};
         variantCacheKey.Target = prewarm.Target;
-        variantCacheKey.Source = MakeShaderSourceKey(prewarm.Spec.surfaceShaderPath, prewarm.Spec.vertexModifierPath,
-                                                     prewarm.MaterialAssetPath);
+        variantCacheKey.Source = prewarm.SourceKey;
         variantCacheKey.VariantKey = key;
         prewarm.Cache->GetOrCompile(variantCacheKey, prewarm.Spec, *prewarm.BuildContext, prewarm.MaterialName,
                                     prewarm.MaterialAssetPath, prewarm.SourceKind);
     }
 
     const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    Logger::Log::Trace("[Prewarm] '{}' {} variants: {:.1f}ms (background)", prewarm.MaterialName, keys.size(),
+    Logger::Log::Trace("[Prewarm] '{}' {} variants: {:.1f}ms (background)", prewarm.MaterialName, prewarm.Keys.size(),
                        milliseconds);
 }
 } // namespace
@@ -3243,20 +3235,38 @@ void MaterialSystem::PrewarmMaterialVariantSet(const Rendering::ShaderVariantKey
     if (!EnsureMaterialBuildContextReady())
         return;
 
+    const Rendering::ShaderCompileTarget target = Rendering::CurrentShaderCompileTarget();
+    const Rendering::ShaderSourceKind sourceKind = m_Device->PreferredShaderSource();
+    const ShaderSourceKey sourceKey =
+        MakeShaderSourceKey(spec.surfaceShaderPath, spec.vertexModifierPath, materialAssetPath);
+    std::vector<Rendering::ShaderVariantKey> missingKeys;
+    const auto allKeys = MaterialPrewarmVariantKeys(variantKey, colorPassKeywords, spec.customVertexShader,
+                                                    alphaMode, ignoresVertexColor);
+    missingKeys.reserve(allKeys.size());
+    for (const auto& key : allKeys)
+    {
+        ShaderCacheKey probeKey{};
+        probeKey.Target = target;
+        probeKey.Source = sourceKey;
+        probeKey.VariantKey = key;
+        if (!m_ShaderCompilationCache.ContainsEntry(probeKey, sourceKind))
+            missingKeys.push_back(key);
+    }
+    if (missingKeys.empty())
+        return;
+
     // The worker holds the published build context. m_MaterialBuildContext changes
     // when the source set moves or a project switch resets it; the published copy
     // that the worker holds does not.
     VariantPrewarm prewarm{.Cache = &m_ShaderCompilationCache,
-                           .VariantKey = variantKey,
+                           .SourceKey = sourceKey,
+                           .Keys = std::move(missingKeys),
                            .Spec = spec,
-                           .AlphaMode = alphaMode,
-                           .IgnoresVertexColor = ignoresVertexColor,
                            .BuildContext = m_PublishedMaterialBuildContext,
                            .MaterialName = materialName,
                            .MaterialAssetPath = materialAssetPath,
-                           .ColorPassKeywords = colorPassKeywords,
-                           .Target = Rendering::CurrentShaderCompileTarget(),
-                           .SourceKind = m_Device->PreferredShaderSource(),
+                           .Target = target,
+                           .SourceKind = sourceKind,
                            .Shutdown = &m_PrewarmShutdown};
     SubmitTrackedPrewarm(
         TrackLoadWork(LoadWork::BaseCompile, materialName, origin,

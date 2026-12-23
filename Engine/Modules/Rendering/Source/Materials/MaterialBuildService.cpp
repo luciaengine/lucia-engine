@@ -198,6 +198,7 @@ ShaderVariantKey DeriveBuildVariantKey(const GameEngine::MaterialDocument& doc,
 bool ComposeProgramRequest(const GameEngine::MaterialDocument& doc, const std::filesystem::path& materialPath,
                            const MaterialBuildContext& context, ShaderVariantKey& variantKey,
                            ShaderProgramCompileRequest& creq, ComposedShaderSource& composed,
+                           std::filesystem::path& outShaderLocalDir,
                            std::vector<std::string>& errors)
 {
     const auto& cacheRoot = context.CacheRoot;
@@ -207,7 +208,7 @@ bool ComposeProgramRequest(const GameEngine::MaterialDocument& doc, const std::f
         errors.push_back("Material build failed: MaterialBuildContext has empty AdapterShaderDir.");
         return false;
     }
-    const std::filesystem::path shaderLocalDir = ShaderComposer::ShaderLocalDirectory(
+    outShaderLocalDir = ShaderComposer::ShaderLocalDirectory(
         doc.surfaceShader, doc.vertexModifier, materialPath.parent_path());
 
     std::vector<std::string> composeErrors;
@@ -239,7 +240,7 @@ bool ComposeProgramRequest(const GameEngine::MaterialDocument& doc, const std::f
     // The same roots ShaderComposer spelled its substituted #include
     // literals against (BuildMaterialIncludeRoots is the single authority),
     // so every literal it emitted resolves here.
-    creq.includeDirs = BuildMaterialIncludeRoots(context, shaderLocalDir);
+    creq.includeDirs = BuildMaterialIncludeRoots(context, outShaderLocalDir);
 
     // Compile the composed source in-memory. The path is the logical name only
     // (diagnostics + #include search base); it is intentionally NOT written. Writing
@@ -315,10 +316,9 @@ MaterialBuildResult BuildMaterialToShaderPackage(const GameEngine::MaterialDocum
             return out;
 
         ComposedShaderSource composed;
-        if (!ComposeProgramRequest(doc, materialPath, context, variantKey, creq, composed, out.errors))
+        std::filesystem::path shaderLocalDir;
+        if (!ComposeProgramRequest(doc, materialPath, context, variantKey, creq, composed, shaderLocalDir, out.errors))
             return out;
-        const std::filesystem::path shaderLocalDir = ShaderComposer::ShaderLocalDirectory(
-            doc.surfaceShader, doc.vertexModifier, materialPath.parent_path());
         out.composedVertexSource = composed.vertexSource;
         out.composedFragmentSource = composed.fragmentSource;
         out.composedDefines = composed.defines;
@@ -442,7 +442,8 @@ bool ComputeMaterialProgramKey(const GameEngine::MaterialDocument& doc, const st
     creq.baseDirectory = materialPath.parent_path();
     creq.cacheRoot = context.CacheRoot;
     ComposedShaderSource composed;
-    if (!ComposeProgramRequest(doc, materialPath, context, variantKey, creq, composed, errors))
+    std::filesystem::path shaderLocalDir;
+    if (!ComposeProgramRequest(doc, materialPath, context, variantKey, creq, composed, shaderLocalDir, errors))
         return false;
     for (const std::string_view define : droppedDefines)
     {

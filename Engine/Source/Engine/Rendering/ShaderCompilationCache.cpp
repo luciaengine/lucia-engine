@@ -85,6 +85,14 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     // single-flight registration so a not-ready request never blocks other keys.
     const bool contextReady = !buildContext.AdapterShaderDir.empty();
 
+    // Fast read-only hit check under shared lock so steady-state concurrent lookups
+    // never contend for an exclusive lock.
+    {
+        std::shared_lock sharedLock(m_Mutex);
+        if (auto it = m_Cache.find(programKey); it != m_Cache.end())
+            return it->second;
+    }
+
     // Single-flight election: consult the completed cache, then the in-flight map.
     // Exactly one thread per key becomes the compiler (holds `myPromise`); the rest
     // wait on the shared future. This kills both the N× redundant compile AND the
@@ -94,7 +102,7 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     uint64_t epochAtStart = 0;
     std::function<void()> compileEnteredHook;
     {
-        std::lock_guard lock(m_Mutex);
+        std::unique_lock lock(m_Mutex);
         auto it = m_Cache.find(programKey);
         if (it != m_Cache.end())
             return it->second;
@@ -139,7 +147,7 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     const uint64_t fetchGeneration = Rendering::ShaderCompileService::CookedProgramFetchGeneration();
     auto publish = [&]() {
         {
-            std::lock_guard lock(m_Mutex);
+            std::unique_lock lock(m_Mutex);
             if (!cacheResult)
                 m_AwaitingCookedProgram.InsertOrAssign(programKey, fetchGeneration);
             // Resurrection guard: an invalidation landed while this compile ran,
@@ -211,7 +219,7 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
             entry.MaterialAssetPath = materialAssetPath;
             entry.Errors = errors;
             m_ErrorLog->ReportFailure(std::move(entry));
-            std::lock_guard lock(m_Mutex);
+            std::unique_lock lock(m_Mutex);
             std::vector<std::string>& reportedAs = m_FailureReportedAs[key];
             if (std::find(reportedAs.begin(), reportedAs.end(), debugName) == reportedAs.end())
                 reportedAs.push_back(debugName);
@@ -244,7 +252,7 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     {
         std::vector<std::string> reportedAs;
         {
-            std::lock_guard lock(m_Mutex);
+            std::unique_lock lock(m_Mutex);
             if (auto failed = m_FailureReportedAs.find(key); failed != m_FailureReportedAs.end())
             {
                 reportedAs = std::move(failed->second);
@@ -276,15 +284,21 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
     return publish();
 }
 
+bool ShaderCompilationCache::ContainsEntry(const ShaderCacheKey& key, Rendering::ShaderSourceKind kind) const
+{
+    std::shared_lock lock(m_Mutex);
+    return m_Cache.contains(ProgramKey{key, kind});
+}
+
 bool ShaderCompilationCache::IsAwaitingCookedProgram(const ShaderCacheKey& key, Rendering::ShaderSourceKind kind) const
 {
-    std::lock_guard lock(m_Mutex);
+    std::shared_lock lock(m_Mutex);
     return m_AwaitingCookedProgram.Contains(ProgramKey{key, kind});
 }
 
 void ShaderCompilationCache::Clear()
 {
-    std::lock_guard lock(m_Mutex);
+    std::unique_lock lock(m_Mutex);
     m_Cache.clear();
     m_AwaitingCookedProgram.Clear();
     // Drop in-flight election so a post-clear request for a still-compiling key
@@ -308,7 +322,7 @@ void ShaderCompilationCache::Clear()
 
 void ShaderCompilationCache::InvalidateGlobalEntry(const ShaderCacheKey& key)
 {
-    std::lock_guard lock(m_Mutex);
+    std::unique_lock lock(m_Mutex);
     // Bump regardless of whether the entry is resident: same discipline as
     // InvalidateEntriesForShaderFile — a compile currently in flight for this
     // key is NOT in m_Cache yet, and a zero-drop invalidation is precisely the
@@ -341,7 +355,7 @@ ShaderFileDependents ShaderCompilationCache::InvalidateEntriesForShaderFile(
         return fn == wanted;
     };
 
-    std::lock_guard lock(m_Mutex);
+    std::unique_lock lock(m_Mutex);
 
     // Name the dependent source identities FIRST, and from the ROWS. The edited
     // file may appear in no entry's key at all — an adapter, an engine include,

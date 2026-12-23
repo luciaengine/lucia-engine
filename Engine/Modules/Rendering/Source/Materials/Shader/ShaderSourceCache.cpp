@@ -1,6 +1,8 @@
 #include "ShaderSourceCache.h"
 
 #include "Rendering/Materials/Shader/ShaderComposer.h"
+#include "Rendering/ShaderGraph/SgGraphCompiler.h"
+#include "Rendering/ShaderGraph/SgTagParser.h"
 #include "ShaderIncludeClosure.h"
 
 #include <type_traits>
@@ -146,6 +148,51 @@ bool ShaderSourceCache::HoldsTextureSlots(const std::string& normalizedKey)
     return m_TextureSlots.contains(normalizedKey);
 }
 
+ShaderCapability ShaderSourceCache::Capabilities(const std::filesystem::path& path,
+                                                 const std::string& normalizedKey)
+{
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (const auto it = m_Capabilities.find(normalizedKey); it != m_Capabilities.end())
+            return it->second;
+        generation = m_Generation;
+    }
+
+    const EntryPtr entry = Read(path, normalizedKey);
+    if (!entry)
+        return ShaderCapability::None;
+    const ShaderCapability caps = ShaderCapabilityDetector::Detect(entry->Bytes);
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (generation != m_Generation)
+        return caps;
+    return m_Capabilities.try_emplace(normalizedKey, caps).first->second;
+}
+
+bool ShaderSourceCache::IsGraphVertexModifier(const std::filesystem::path& path,
+                                              const std::string& normalizedKey)
+{
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (const auto it = m_GraphVertexModifier.find(normalizedKey); it != m_GraphVertexModifier.end())
+            return it->second;
+        generation = m_Generation;
+    }
+
+    const EntryPtr entry = Read(path, normalizedKey);
+    const bool emitsModifier =
+        entry && ShaderGraph::IsShaderGraphSource(entry->Bytes) &&
+        ShaderGraph::SgGraphCompiler::EmitsVertexModifier(
+            ShaderGraph::ParseGraphDocumentFromTags(ShaderGraph::ParseShaderGraphSource(entry->Bytes).TagBlock));
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (generation != m_Generation)
+        return emitsModifier;
+    return m_GraphVertexModifier.try_emplace(normalizedKey, emitsModifier).first->second;
+}
+
 uint64_t ShaderSourceCache::FileReadsOnThisThreadForTest()
 {
     return t_FileReadsOnThisThread;
@@ -194,6 +241,8 @@ void ShaderSourceCache::InvalidateAll()
     m_Entries.clear();
     m_Resolutions.clear();
     m_TextureSlots.clear();
+    m_Capabilities.clear();
+    m_GraphVertexModifier.clear();
 }
 
 uint64_t ShaderSourceCache::Generation()

@@ -18,6 +18,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -194,6 +195,10 @@ class ShaderCompilationCache
         const std::filesystem::path& materialAssetPath,
         Rendering::ShaderSourceKind kind);
 
+    // Fast read-only probe: true when a compiled entry (hit or cached failure) for (key, kind)
+    // is already resident in memory. Uses a shared lock so concurrent readers do not serialize.
+    bool ContainsEntry(const ShaderCacheKey& key, Rendering::ShaderSourceKind kind) const;
+
     // True while the cooked program of this key is being fetched (CookedProgramFetcher): its last
     // GetOrCompile returned null for that reason and no fetch has settled since. A caller that
     // does not retry on its own asks again after ShaderCompileService::CookedProgramFetchGeneration
@@ -238,7 +243,7 @@ class ShaderCompilationCache
     // production; set before any compile, cleared after.
     void SetCompileEnteredHookForTesting(std::function<void()> hook)
     {
-        std::lock_guard lock(m_Mutex);
+        std::unique_lock lock(m_Mutex);
         m_CompileEnteredHook = std::move(hook);
     }
 
@@ -251,7 +256,7 @@ class ShaderCompilationCache
 
     size_t GetEntryCount() const
     {
-        std::lock_guard lock(m_Mutex);
+        std::shared_lock lock(m_Mutex);
         return m_Cache.size();
     }
 
@@ -372,9 +377,9 @@ class ShaderCompilationCache
                                     std::vector<std::string>&& closureFilenames);
 
     // Guards the cache, the in-flight map, the closure rows, the epoch and the
-    // test hook. The slow shaderc work runs OUTSIDE the lock — the mutex only
-    // covers the cache check + insert.
-    mutable std::mutex m_Mutex;
+    // test hook. Shared lock serves concurrent cache hits without serializing;
+    // the slow shaderc work runs OUTSIDE the lock.
+    mutable std::shared_mutex m_Mutex;
 
     // Bumped by every invalidation and by Clear, never reset. publish() skips the
     // insert when the epoch moved after its compile started, so an in-flight

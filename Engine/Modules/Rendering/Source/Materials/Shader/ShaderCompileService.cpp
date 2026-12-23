@@ -831,7 +831,8 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
         // Content only — the resolved paths are machine-specific; scan order is
         // deterministic, so position carries the ordering the paths used to.
         std::vector<std::filesystem::path> searchDirs = req.includeDirs;
-        searchDirs.push_back(srcPath.parent_path());
+        const std::filesystem::path requestingDir = srcPath.parent_path();
+        searchDirs.push_back(requestingDir);
         const size_t foldedBefore = closure.paths.size();
         if (sourceGeneration == UINT64_MAX)
         {
@@ -841,47 +842,50 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
         {
             static std::mutex s_ClosureMutex;
             static uint64_t s_ClosureGeneration = UINT64_MAX;
-            static FlatMap<std::string, IncludeClosure> s_ClosureCache;
+            static FastHashMap<std::string, std::shared_ptr<const IncludeClosure>> s_ClosureCache;
+            const std::string rootsSignature = ShaderSourceCache::MakeRootsSignature(searchDirs);
             const uint64_t bytesHash = HashShaderBytes(bytes.data(), bytes.size());
-            std::string closureKey = srcPath.generic_string();
+            // Key on requestingDir (not srcPath filename): CollectIncludeClosure only depends on
+            // the directory, so materials with distinct synthetic names sharing composed source hit.
+            std::string closureKey = requestingDir.generic_string();
             closureKey += '|';
-            closureKey += ShaderSourceCache::MakeRootsSignature(searchDirs);
+            closureKey += rootsSignature;
             closureKey += '|';
             closureKey += FormatHex(bytesHash, 16);
 
-            IncludeClosure stageClosure;
-            bool cachedHit = false;
+            std::shared_ptr<const IncludeClosure> stageClosure;
             {
                 std::lock_guard<std::mutex> lock(s_ClosureMutex);
                 if (s_ClosureGeneration != sourceGeneration)
                 {
-                    s_ClosureCache.Clear();
+                    s_ClosureCache.clear();
                     s_ClosureGeneration = sourceGeneration;
                 }
-                if (const auto* found = s_ClosureCache.Find(closureKey))
-                {
-                    stageClosure = *found;
-                    cachedHit = true;
-                }
+                if (const auto it = s_ClosureCache.find(closureKey); it != s_ClosureCache.end())
+                    stageClosure = it->second;
             }
-            if (!cachedHit)
+            if (!stageClosure)
             {
-                CollectIncludeClosure(bytes, srcPath, searchDirs, stageClosure);
+                auto computed = std::make_shared<IncludeClosure>();
+                CollectIncludeClosureWithSignature(bytes, requestingDir, searchDirs, rootsSignature, *computed);
                 if (sourceGeneration == ShaderSourceCache::Get().Generation())
                 {
                     std::lock_guard<std::mutex> lock(s_ClosureMutex);
-                    if (s_ClosureGeneration == sourceGeneration && !s_ClosureCache.Contains(closureKey))
-                        s_ClosureCache.InsertOrAssign(closureKey, stageClosure);
+                    if (s_ClosureGeneration == sourceGeneration)
+                        stageClosure = s_ClosureCache.try_emplace(std::move(closureKey), computed).first->second;
                 }
+                if (!stageClosure)
+                    stageClosure = std::move(computed);
             }
-            for (size_t i = 0; i < stageClosure.paths.size(); ++i)
+            const IncludeClosure& resolvedStage = *stageClosure;
+            for (size_t i = 0; i < resolvedStage.paths.size(); ++i)
             {
-                const std::string& p = stageClosure.paths[i];
-                const bool isCovered = stageClosure.covered.count(p) != 0;
+                const std::string& p = resolvedStage.paths[i];
+                const bool isCovered = resolvedStage.covered.count(p) != 0;
                 if (!isCovered || closure.covered.insert(p).second)
                 {
                     closure.paths.push_back(p);
-                    closure.hashes.push_back(stageClosure.hashes[i]);
+                    closure.hashes.push_back(resolvedStage.hashes[i]);
                 }
             }
         }

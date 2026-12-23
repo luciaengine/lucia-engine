@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Rendering/Materials/Shader/ShaderCapabilityDetector.h"
 #include "Types/Types.h"
 
 #include <cstdint>
@@ -103,6 +104,14 @@ public:
     // True when the texture slots of `normalizedKey` are held, so TextureSlots touches no file.
     bool HoldsTextureSlots(const std::string& normalizedKey);
 
+    // Capabilities detected in `path` (ShaderCapabilityDetector::Detect over the held bytes),
+    // computed once per held file and held until the next announcement.
+    ShaderCapability Capabilities(const std::filesystem::path& path, const std::string& normalizedKey);
+
+    // True when `path` is a shader graph surface that emits ModifyVertex, computed once per held
+    // file and held until the next announcement.
+    bool IsGraphVertexModifier(const std::filesystem::path& path, const std::string& normalizedKey);
+
     // How many files this thread has read from disk through the cache.
     static uint64_t FileReadsOnThisThreadForTest();
 
@@ -138,6 +147,10 @@ private:
     FastHashMap<std::string, FastHashMap<std::string, ResolutionPtr>> m_Resolutions;
     // normalizedKey -> the surface's texture slots. Material registration looks one up per material.
     FastHashMap<std::string, TextureSlotsPtr> m_TextureSlots;
+    // normalizedKey -> detected shader capabilities (vertex modifier form, primary light occlusion).
+    FastHashMap<std::string, ShaderCapability> m_Capabilities;
+    // normalizedKey -> whether the shader graph surface emits ModifyVertex.
+    FastHashMap<std::string, bool> m_GraphVertexModifier;
 };
 
 }} // namespace GameEngine::Rendering

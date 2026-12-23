@@ -596,4 +596,32 @@ TEST(ShaderContentHash, TextEndsWithOneDelimiterByte)
     EXPECT_EQ(HashShaderString(HashShaderString(kShaderHashOffsetBasis, "ab"), "c"), 0x8f445394c4cd6293ull);
     EXPECT_EQ(HashShaderString(HashShaderString(kShaderHashOffsetBasis, "a"), "bc"), 0x33b43574e9506a95ull);
 }
+
+TEST_F(ShaderSourceCacheTest, CapabilitiesAndGraphModifierAreCachedUntilAnnounced)
+{
+    const fs::path modPath = m_Root / "wind_mod.glsl";
+    WriteFile(modPath, "// @primaryLightOcclusion\nvoid ModifyVertex(inout VertexOutput v, InstanceData i) {}\n");
+    const std::string key = ShaderSourceCache::NormalizedKey(modPath);
+
+    const uint64_t readsBefore = ShaderSourceCache::FileReadsOnThisThreadForTest();
+    const ShaderCapability first = ShaderSourceCache::Get().Capabilities(modPath, key);
+    EXPECT_TRUE(HasCapability(first, ShaderCapability::VertexOutputModifier));
+    EXPECT_TRUE(HasCapability(first, ShaderCapability::PrimaryLightOcclusion));
+    const uint64_t readsAfterFirst = ShaderSourceCache::FileReadsOnThisThreadForTest();
+    EXPECT_EQ(readsAfterFirst, readsBefore + 1);
+
+    // Deleting the file without an announcement must still serve from memory with zero disk reads.
+    fs::remove(modPath);
+    const ShaderCapability second = ShaderSourceCache::Get().Capabilities(modPath, key);
+    EXPECT_EQ(second, first);
+    EXPECT_EQ(ShaderSourceCache::FileReadsOnThisThreadForTest(), readsAfterFirst);
+
+    // Announcing an edit invalidates the capability cache.
+    WriteFile(modPath, "vec3 ModifyVertex(vec3 pos, InstanceData i) { return pos; }\n");
+    NotifyShaderSourcesChanged();
+    const ShaderCapability afterEdit = ShaderSourceCache::Get().Capabilities(modPath, key);
+    EXPECT_TRUE(HasCapability(afterEdit, ShaderCapability::VertexModifier));
+    EXPECT_FALSE(HasCapability(afterEdit, ShaderCapability::VertexOutputModifier));
+    EXPECT_FALSE(HasCapability(afterEdit, ShaderCapability::PrimaryLightOcclusion));
+}
 } // namespace

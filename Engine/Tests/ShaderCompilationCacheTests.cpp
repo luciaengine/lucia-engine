@@ -1232,3 +1232,20 @@ TEST(CookedProgramMissError, AFailedFetchNamesTheProgramAndTheWebCookNotAWorkspa
     EXPECT_EQ(error.find("shaderc"), std::string::npos) << error;
     EXPECT_EQ(error.find(".workspace"), std::string::npos) << error;
 }
+
+TEST_F(ShaderCompilationCacheClosureTest, ContainsEntryTracksCachePresenceAndInvalidation)
+{
+    WriteHelper("vec3(0.2, 0.4, 0.6)");
+    WriteIncludingSurface(kSurfaceFile, kHelperFile);
+
+    const ShaderCacheKey key = MakeKey();
+    EXPECT_FALSE(m_cache.ContainsEntry(key, ShaderSourceKind::SpirV));
+
+    auto compiled = m_cache.GetOrCompile(key, MakeSpec(), m_ctx, "ContainsProbe", {}, ShaderSourceKind::SpirV);
+    ASSERT_NE(compiled, nullptr);
+    EXPECT_TRUE(m_cache.ContainsEntry(key, ShaderSourceKind::SpirV));
+    EXPECT_FALSE(m_cache.ContainsEntry(key, ShaderSourceKind::Wgsl));
+
+    m_cache.InvalidateGlobalEntry(key);
+    EXPECT_FALSE(m_cache.ContainsEntry(key, ShaderSourceKind::SpirV));
+}

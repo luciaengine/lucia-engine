@@ -6,8 +6,7 @@
 #include "Rendering/Materials/Shader/ShaderCapabilityDetector.h"
 #include "Rendering/Materials/Shader/ShaderComposer.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
-#include "Rendering/ShaderGraph/SgGraphCompiler.h"
-#include "Rendering/ShaderGraph/SgTagParser.h"
+#include "Shader/ShaderSourceCache.h"
 
 #include <algorithm>
 #include <variant>
@@ -39,21 +38,17 @@ bool DeclaresHeightMap(const std::vector<std::pair<std::string, uint8_t>>& slots
                        [](const auto& slot) { return slot.first == kParallaxHeightMapSlot; });
 }
 
-// True when the authored surface is a shader graph that emits ModifyVertex. The read goes through the
-// shader source cache, as the compose does, so the key follows the same bytes as the program.
+// True when the authored surface is a shader graph that emits ModifyVertex. Reads and parses
+// through the shader source cache so repeated material registrations and variant builds avoid
+// redundant disk reads and tag parsing.
 bool SurfaceIsGraphVertexModifier(const std::string& surfaceShader, const std::filesystem::path& materialDir,
                                   const MaterialBuildContext& context)
 {
     if (surfaceShader.empty())
         return false;
-    std::string source;
-    if (!ShaderComposer::ReadSourceFileText(ShaderComposer::ResolveSurfaceShaderPath(surfaceShader, materialDir, context),
-                                            source))
-        return false;
-    if (!ShaderGraph::IsShaderGraphSource(source))
-        return false;
-    return ShaderGraph::SgGraphCompiler::EmitsVertexModifier(
-        ShaderGraph::ParseGraphDocumentFromTags(ShaderGraph::ParseShaderGraphSource(source).TagBlock));
+    const std::filesystem::path surfacePath =
+        ShaderComposer::ResolveSurfaceShaderPath(surfaceShader, materialDir, context);
+    return ShaderSourceCache::Get().IsGraphVertexModifier(surfacePath, ShaderSourceCache::NormalizedKey(surfacePath));
 }
 } // namespace
 
@@ -74,7 +69,8 @@ void ApplyVertexModifierKeyword(ShaderVariantKey& key,
 
     const std::filesystem::path modifierPath =
         ShaderComposer::ResolveShaderReference(doc.vertexModifier, materialDir, context);
-    const ShaderCapability caps = ShaderCapabilityDetector::DetectFromFile(modifierPath.string());
+    const ShaderCapability caps =
+        ShaderSourceCache::Get().Capabilities(modifierPath, ShaderSourceCache::NormalizedKey(modifierPath));
 
     key.materialKeywords |= HasCapability(caps, ShaderCapability::VertexOutputModifier)
                                 ? MaterialKeyword::HasVertexOutputMod
@@ -90,7 +86,7 @@ void ApplySurfaceLightOcclusionKeyword(ShaderVariantKey& key,
     if (surfaceRef.empty())
         return;
     const std::filesystem::path surfacePath = ShaderComposer::ResolveShaderReference(surfaceRef, materialDir, context);
-    if (HasCapability(ShaderCapabilityDetector::DetectFromFile(surfacePath.string()),
+    if (HasCapability(ShaderSourceCache::Get().Capabilities(surfacePath, ShaderSourceCache::NormalizedKey(surfacePath)),
                       ShaderCapability::PrimaryLightOcclusion))
         key.materialKeywords |= MaterialKeyword::SurfaceLightOcclusion;
 }

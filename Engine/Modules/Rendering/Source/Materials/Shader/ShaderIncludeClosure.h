@@ -55,4 +55,11 @@ void CollectIncludeClosure(const std::string& sourceText,
                            const std::vector<std::filesystem::path>& searchDirs,
                            IncludeClosure& out);
 
+// Same as CollectIncludeClosure, reusing an already-built roots signature.
+void CollectIncludeClosureWithSignature(const std::string& sourceText,
+                                        const std::filesystem::path& requestingDir,
+                                        const std::vector<std::filesystem::path>& searchDirs,
+                                        const std::string& rootsSignature,
+                                        IncludeClosure& out);
+
 }} // namespace GameEngine::Rendering
