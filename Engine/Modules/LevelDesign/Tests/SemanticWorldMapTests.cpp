@@ -1,8 +1,10 @@
+#include "Engine/LevelDesign/LevelMeshConversion.h"
 #include "LevelDesign/SemanticWorldMap.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace GameEngine;
 using namespace GameEngine::LevelDesign;
@@ -149,5 +151,38 @@ TEST(SemanticWorldMapTests, JsonRoundTripReproducesIdenticalChunkGeometryAndProp
         EXPECT_EQ(a->Props[i].Category, b->Props[i].Category);
         EXPECT_NEAR(a->Props[i].Position.x, b->Props[i].Position.x, 1.0e-5f);
         EXPECT_NEAR(a->Props[i].YawRadians, b->Props[i].YawRadians, 1.0e-5f);
+    }
+}
+
+TEST(SemanticWorldMapTests, PitchedRoofVariantsAddRidgeAboveEaves)
+{
+    SemanticWorldMapConfig cfg;
+    cfg.PitchedRoofs = true;
+    SemanticWorldMap map(cfg);
+    // Flat (variant 0), gable (variant 1), pyramid (variant 2)
+    map.SetCell(0, 0, {SemanticCellKind::Building, 0.0f, 1u, 0u});
+    map.SetCell(2, 0, {SemanticCellKind::Building, 0.0f, 1u, 1u});
+    map.SetCell(4, 0, {SemanticCellKind::Building, 0.0f, 1u, 2u});
+    map.RebuildDirtyChunks();
+
+    const SemanticChunkBuild* chunk = map.FindChunk({0, 0});
+    ASSERT_NE(chunk, nullptr);
+    const float32 eaveY = cfg.StoryHeightMeters;
+    const float32 expectedRidgeY = eaveY + 0.45f * cfg.CellSizeMeters;
+    EXPECT_NEAR(chunk->Bounds.max.y, expectedRidgeY, 1.0e-4f);
+
+    const BuiltLevelMesh built = BuildLevelMesh(chunk->StructuresMesh);
+    const auto parts = SplitBuiltLevelMeshByMaterial(built);
+    ASSERT_EQ(parts.size(), 2u); // building_wall + building_roof
+    for (const auto& mesh : parts)
+    {
+        ASSERT_FALSE(mesh.Vertices.empty());
+        ASSERT_FALSE(mesh.Indices.empty());
+        for (const auto& v : mesh.Vertices)
+        {
+            const float32 nLen = std::sqrt(v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+            EXPECT_NEAR(nLen, 1.0f, 1.0e-3f);
+            EXPECT_TRUE(std::isfinite(v.Tangent[0]) && std::isfinite(v.Tangent[1]) && std::isfinite(v.Tangent[2]));
+        }
     }
 }

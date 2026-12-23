@@ -1,5 +1,6 @@
 #include "LevelDesign/SemanticWorldMap.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -32,10 +33,10 @@ int32 FloorDiv(int32 value, int32 divisor)
     return q;
 }
 
-float32 HashToUnitFloat(uint64 hash)
+float32 UnitFloatFromSeed(uint64 digest)
 {
     constexpr double kInv = 1.0 / 16777216.0;
-    return static_cast<float32>(static_cast<double>((hash >> 40u) & 0xFFFFFFull) * kInv);
+    return static_cast<float32>(static_cast<double>((digest >> 40u) & 0xFFFFFFull) * kInv);
 }
 
 uint64 CellSeed(uint32 worldSeed, int32 gx, int32 gz, uint32 salt)
@@ -142,6 +143,79 @@ void AddQuad(PolyMesh& mesh,
     mesh.Faces.push_back(face);
 }
 
+void AddTri(PolyMesh& mesh,
+            const Mathematics::Vector3& p0,
+            const Mathematics::Vector3& p1,
+            const Mathematics::Vector3& p2,
+            uint32 materialSlot,
+            const Mathematics::Vector2& uv0,
+            const Mathematics::Vector2& uv1,
+            const Mathematics::Vector2& uv2)
+{
+    const uint32 base = static_cast<uint32>(mesh.Positions.size());
+    mesh.Positions.push_back(p0);
+    mesh.Positions.push_back(p1);
+    mesh.Positions.push_back(p2);
+
+    PolyFace face;
+    face.FirstCorner = static_cast<uint32>(mesh.Corners.size());
+    face.CornerCount = 3u;
+    face.MaterialSlot = materialSlot;
+    face.SmoothingGroup = 0u;
+    face.Uv.Mode = UvMode::Manual;
+
+    mesh.Corners.push_back(base + 0u);
+    mesh.Corners.push_back(base + 1u);
+    mesh.Corners.push_back(base + 2u);
+    mesh.CornerUvs.push_back(uv0);
+    mesh.CornerUvs.push_back(uv1);
+    mesh.CornerUvs.push_back(uv2);
+    mesh.Faces.push_back(face);
+}
+
+void AddPitchedRoof(PolyMesh& mesh,
+                    float32 minX,
+                    float32 maxX,
+                    float32 minZ,
+                    float32 maxZ,
+                    float32 roofY,
+                    float32 ridgeHeight,
+                    uint32 roofVariant,
+                    uint32 mat)
+{
+    const float32 midX = 0.5f * (minX + maxX);
+    const float32 midZ = 0.5f * (minZ + maxZ);
+    const float32 ridgeY = roofY + ridgeHeight;
+    const float32 spanX = maxX - minX;
+    const float32 spanZ = maxZ - minZ;
+
+    if (roofVariant == 1u)
+    {
+        // Gable ridge along X
+        AddQuad(mesh,
+                {minX, roofY, minZ}, {minX, ridgeY, midZ}, {maxX, ridgeY, midZ}, {maxX, roofY, minZ},
+                mat, {0.0f, 0.0f}, {0.0f, spanZ * 0.5f}, {spanX, spanZ * 0.5f}, {spanX, 0.0f});
+        AddQuad(mesh,
+                {minX, roofY, maxZ}, {maxX, roofY, maxZ}, {maxX, ridgeY, midZ}, {minX, ridgeY, midZ},
+                mat, {0.0f, 0.0f}, {spanX, 0.0f}, {spanX, spanZ * 0.5f}, {0.0f, spanZ * 0.5f});
+        AddTri(mesh,
+               {minX, roofY, minZ}, {minX, roofY, maxZ}, {minX, ridgeY, midZ},
+               mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ * 0.5f, ridgeHeight});
+        AddTri(mesh,
+               {maxX, roofY, maxZ}, {maxX, roofY, minZ}, {maxX, ridgeY, midZ},
+               mat, {0.0f, 0.0f}, {spanZ, 0.0f}, {spanZ * 0.5f, ridgeHeight});
+    }
+    else
+    {
+        // Pyramid / hip apex
+        const Mathematics::Vector3 apex{midX, ridgeY, midZ};
+        AddTri(mesh, {minX, roofY, minZ}, apex, {maxX, roofY, minZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+        AddTri(mesh, {maxX, roofY, maxZ}, apex, {minX, roofY, maxZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+        AddTri(mesh, {minX, roofY, maxZ}, apex, {minX, roofY, minZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+        AddTri(mesh, {maxX, roofY, minZ}, apex, {maxX, roofY, maxZ}, mat, {0.0f, 0.0f}, {0.5f, 1.0f}, {1.0f, 0.0f});
+    }
+}
+
 void AddTopQuad(PolyMesh& mesh, float32 minX, float32 maxX, float32 minZ, float32 maxZ, float32 y, uint32 mat)
 {
     // Outward +Y CCW winding
@@ -231,7 +305,7 @@ float32 PointToSegmentDistanceSq2D(const Mathematics::Vector2& p,
         return d.x * d.x + d.y * d.y;
     }
     const Mathematics::Vector2 ap = p - a;
-    const float32 t = std::clamp((ap.x * ab.x + ap.y * ab.y) / lenSq, 0.0f, 1.0f);
+    const float32 t = Math::Clamp01((ap.x * ab.x + ap.y * ab.y) / lenSq);
     const Mathematics::Vector2 closest{a.x + ab.x * t, a.y + ab.y * t};
     const Mathematics::Vector2 d = p - closest;
     return d.x * d.x + d.y * d.y;
@@ -504,8 +578,19 @@ SemanticChunkBuild SemanticWorldMap::BuildChunk(SemanticChunkCoord coord, uint64
                     }
                 }
 
-                AddTopQuad(build.StructuresMesh, minX, maxX, minZ, maxZ, roofY, 1u);
-                const Mathematics::AABB box{{minX, baseY, minZ}, {maxX, roofY, maxZ}};
+                const uint32 roofVariant = cell.Variant % 3u;
+                float32 topY = roofY;
+                if (m_Config.PitchedRoofs && roofVariant != 0u)
+                {
+                    const float32 ridgeHeight = 0.45f * cs;
+                    AddPitchedRoof(build.StructuresMesh, minX, maxX, minZ, maxZ, roofY, ridgeHeight, roofVariant, 1u);
+                    topY = roofY + ridgeHeight;
+                }
+                else
+                {
+                    AddTopQuad(build.StructuresMesh, minX, maxX, minZ, maxZ, roofY, 1u);
+                }
+                const Mathematics::AABB box{{minX, baseY, minZ}, {maxX, topY, maxZ}};
                 build.CollisionBoxes.push_back(box);
                 build.Bounds.Expand(box);
             }
@@ -518,8 +603,8 @@ SemanticChunkBuild SemanticWorldMap::BuildChunk(SemanticChunkCoord coord, uint64
                 SemanticPropPlacement tree;
                 tree.Category = "tree";
                 tree.Position = {cx, groundY, cz};
-                tree.YawRadians = HashToUnitFloat(hYaw) * kTwoPi;
-                tree.Scale = 0.85f + HashToUnitFloat(hScale) * 0.45f;
+                tree.YawRadians = UnitFloatFromSeed(hYaw) * kTwoPi;
+                tree.Scale = 0.85f + UnitFloatFromSeed(hScale) * 0.45f;
                 tree.Variant = cell.Variant;
                 build.Props.push_back(std::move(tree));
 
@@ -561,7 +646,7 @@ SemanticChunkBuild SemanticWorldMap::BuildChunk(SemanticChunkCoord coord, uint64
                 SemanticPropPlacement prop;
                 prop.Category = "prop";
                 prop.Position = {minX + 0.5f * cs, groundY, minZ + 0.5f * cs};
-                prop.YawRadians = HashToUnitFloat(hYaw) * kTwoPi;
+                prop.YawRadians = UnitFloatFromSeed(hYaw) * kTwoPi;
                 prop.Scale = 1.0f;
                 prop.Variant = cell.Variant;
                 build.Props.push_back(std::move(prop));
@@ -599,6 +684,7 @@ nlohmann::json SemanticWorldMap::ToJson() const
         {"sidewalkCurbMeters", m_Config.SidewalkCurbMeters},
         {"waterDepthMeters", m_Config.WaterDepthMeters},
         {"worldSeed", m_Config.WorldSeed},
+        {"pitchedRoofs", m_Config.PitchedRoofs},
     };
 
     struct StoredCell
@@ -659,6 +745,7 @@ bool SemanticWorldMap::FromJson(const nlohmann::json& j, SemanticWorldMap& outMa
         cfg.SidewalkCurbMeters = c.value("sidewalkCurbMeters", cfg.SidewalkCurbMeters);
         cfg.WaterDepthMeters = c.value("waterDepthMeters", cfg.WaterDepthMeters);
         cfg.WorldSeed = c.value("worldSeed", cfg.WorldSeed);
+        cfg.PitchedRoofs = c.value("pitchedRoofs", cfg.PitchedRoofs);
     }
 
     SemanticWorldMap loaded(cfg);

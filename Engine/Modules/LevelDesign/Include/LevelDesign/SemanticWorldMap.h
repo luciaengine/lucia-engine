@@ -63,6 +63,7 @@ struct SemanticWorldMapConfig
     float32 SidewalkCurbMeters = 0.14f;
     float32 WaterDepthMeters = 0.45f;
     uint32 WorldSeed = 1337u;
+    bool PitchedRoofs = true;
 };
 
 struct SemanticPropPlacement
