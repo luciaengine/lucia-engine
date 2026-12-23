@@ -92,9 +92,8 @@ std::string InspectorLeafWithTab(const std::string& panelId)
 }
 } // namespace
 
-// A new user finds the Scribe panel as a tab beside the Inspector. The Inspector stays the active tab of its leaf,
-// so the first view of the editor shows the Inspector as before.
-TEST(DefaultDockLayout, HoldsTheScribePanelAsATabBehindTheInspector)
+// State Tree (Scribe) stays closed until requested, leaving Inspector (active) and Build in the right-hand leaf.
+TEST(DefaultDockLayout, LeavesScribeClosedUntilRequestedAndKeepsInspectorAndBuild)
 {
     RegisterScribePanel();
     const std::string xml = DockConfigOf(ReadStagedLayout());
@@ -106,8 +105,9 @@ TEST(DefaultDockLayout, HoldsTheScribePanelAsATabBehindTheInspector)
     ASSERT_NE(leaf, nullptr) << "the default layout has no Inspector tab";
 
     EXPECT_EQ(leaf->GetTabs(),
-              (std::vector<std::string>{EditorPanelIds::Inspector, EditorPanelIds::Build, kScribePanelId}));
+              (std::vector<std::string>{EditorPanelIds::Inspector, EditorPanelIds::Build}));
     EXPECT_EQ(leaf->GetActivePanelId(), EditorPanelIds::Inspector);
+    EXPECT_EQ(FindLeafWithTab(config.defaultLayout.root.get(), kScribePanelId), nullptr);
 }
 
 TEST(DefaultDockLayout, LeavesOpenPencilClosedUntilRequested)

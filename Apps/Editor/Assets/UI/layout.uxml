@@ -110,8 +110,8 @@
             </DockSplit>
           </DockSplit>
 
-          <!-- Right side: Inspector, with the Build and Scribe panels as tabs behind it. The inventory does not
-               declare Scribe: Panels/Scribe/ScribePanel.cpp registers it in EditorPanelRegistry. -->
+          <!-- Right side: Inspector, with Build as a tab behind it. State Tree (Scribe) opens on demand
+               when creating or opening a .scribe file or via the Panels menu. -->
           <DockLeafNode active="Inspector">
             <DockTabNode panel="Inspector" />
             <DockTabNode panel="Build" />
