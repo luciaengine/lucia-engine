@@ -13,7 +13,7 @@ vec2 GrassAccumulateInteraction(vec2 lean, GrassInteractionVolume v, vec3 positi
 {
     float radius = v.SegmentStartRadius.w;
     float strength = v.SegmentEndStrength.w;
-    if (radius <= 0.0f || strength <= 0.0f) return lean;
+    if (radius <= 0.0f || abs(strength) <= 0.0001f) return lean;
     vec3 start = vec3(v.SegmentStartRadius.x, v.SegmentStartRadius.y, v.SegmentStartRadius.z);
     vec3 end = vec3(v.SegmentEndStrength.x, v.SegmentEndStrength.y, v.SegmentEndStrength.z);
     vec3 axis = end - start;

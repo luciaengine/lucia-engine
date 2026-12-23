@@ -21,6 +21,7 @@
 #include "Mathematics/WorldPosition.h"
 #include "Engine/Rendering/DrawCommandProducer.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
+#include "Rendering/Core/VegetationInteractionVolumeGPU.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/KeptViewNames.h"
 #include "Engine/Rendering/ResolvedPathTracingSettings.h"
@@ -345,8 +346,14 @@ struct alignas(16) ForwardLightUBO
     float uSecondaryColors[kMaxSecondaryDirectionals][4]; // rgb=color*intensity (premultiplied)
     WeatherWindGPU WeatherWind{};
     Rendering::MaterialCollectionUniforms CollectionOverrides{};
+    Rendering::VegetationInteractionBlockGPU VegetationInteractions{};
 };
-static_assert(sizeof(ForwardLightUBO) == 240 + sizeof(WeatherWindGPU) + sizeof(Rendering::MaterialCollectionUniforms), "LightUBO layout drifted from the GLSL block");
+static_assert(sizeof(ForwardLightUBO) ==
+                  240 + sizeof(WeatherWindGPU) + sizeof(Rendering::MaterialCollectionUniforms) +
+                      sizeof(Rendering::VegetationInteractionBlockGPU),
+              "LightUBO layout drifted from the GLSL block");
+static_assert(sizeof(ForwardLightUBO) <= 16384u,
+              "ForwardLightUBO must stay within the 16 KiB portable UBO limit");
 static_assert(offsetof(ForwardLightUBO, uLightDirWorld) == 64);
 static_assert(offsetof(ForwardLightUBO, uLightColorWorld) == 80);
 static_assert(offsetof(ForwardLightUBO, uAmbient) == 96);
@@ -1652,6 +1659,16 @@ class RenderServices
     }
     void SetWorldWeatherWind(uint64 worldId, const WeatherWindGPU& wind) { m_WorldWeatherWind.InsertOrAssign(worldId, wind); }
     const WeatherWindGPU* FindWorldWeatherWind(uint64 worldId) const { return m_WorldWeatherWind.Find(worldId); }
+    void SetWorldVegetationInteractions(uint64 worldId,
+                                        std::span<const Rendering::VegetationInteractionVolumeGPU> volumes)
+    {
+        auto& dst = m_WorldVegetationInteractions.GetOrInsert(worldId);
+        dst.assign(volumes.begin(), volumes.end());
+    }
+    const std::vector<Rendering::VegetationInteractionVolumeGPU>* FindWorldVegetationInteractions(uint64 worldId) const
+    {
+        return m_WorldVegetationInteractions.Find(worldId);
+    }
     void SetViewRainWindowField(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
                                 Rendering::RenderGraph::RGTexture tex, uint32_t bindlessIndex);
     void PackViewMaterialGlobals(Rendering::ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const;
@@ -2344,6 +2361,7 @@ class RenderServices
     // Per-world extracted light lists (cleared at start of each frame).
     FlatMap<uint64, Rendering::MaterialCollectionUniforms> m_WorldMaterialCollectionValues;
     FlatMap<uint64, WeatherWindGPU> m_WorldWeatherWind;
+    FlatMap<uint64, std::vector<Rendering::VegetationInteractionVolumeGPU>> m_WorldVegetationInteractions;
     FlatMap<uint32_t, uint32_t> m_ViewRainWindowBindless;
     FlatMap<uint64, std::vector<ExtractedLight>> m_WorldLights;
     // Worlds that already warned about carrying more directional lights than

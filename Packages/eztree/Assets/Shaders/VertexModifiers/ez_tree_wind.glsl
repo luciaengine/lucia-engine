@@ -12,6 +12,7 @@
 #include "Includes/weather_wind_resolve.glsl"
 #include "Includes/foliage_shadow_sway.glsl"
 #include "Includes/foliage_rain_impact.glsl"
+#include "Includes/vegetation_interaction.glsl"
 
 float EZTreeWindSeed(uint index)
 {
@@ -31,13 +32,19 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     // z = tree height, w = base Y. All are per tree variant: the wind volumes at the
     // instance position make the wind of each tree.
     float strengthScale = Mat.uParams1.w;
-    if (strengthScale < 0.0001)
-        return position;
-
     float heightScale = max(Mat.uParams2.z, 0.001);
     float height01 = clamp((position.y - Mat.uParams2.w) / heightScale, 0.0, 1.0);
     if (height01 <= 0.0)
         return position;
+    if (strengthScale < 0.0001)
+    {
+        if (GE_HasVegetationInteractions())
+        {
+            float plantFlexibility = clamp(2.8 / max(heightScale, 0.8), 0.12, 1.0);
+            return GE_ApplyVegetationPush(position, inst, vec2(Mat.uParams2.w, heightScale), plantFlexibility);
+        }
+        return position;
+    }
     float trunkWeight = height01 * height01 * (3.0 - 2.0 * height01);
     float branchWeight = height01 * (0.48 + 0.52 * height01);
 
@@ -116,40 +123,51 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     float edgeFlutter = 0.35;
 #endif
 
+    vec3 displaced = position;
     float windMagSq = dot(wind, wind);
-    if (windMagSq <= 1e-8)
-        return position;
-
-    float invWindMag = inversesqrt(windMagSq);
-    float windMagnitude = windMagSq * invWindMag;
-    vec3 windDir = wind * invWindMag;
-    vec2 lateralXZ = vec2(-windDir.z, windDir.x) + vec2(0.0001, 0.0);
-    vec3 lateralDir = vec3(lateralXZ.x, 0.0, lateralXZ.y) * inversesqrt(dot(lateralXZ, lateralXZ));
-
-    float slowGust = sin(time * 0.37 + spatial * 0.55 + treeSeed * 6.2831);
-    float mainWave = sin(time + spatial + slowGust * 0.45);
-    float secondaryWave = sin(time * 1.91 + position.x * 0.19 - position.z * 0.23 + treeSeed * 12.566);
-    float ripple = sin(time * 5.2 + position.y * 0.61 + leafSeed * 18.849);
-
-    float rainImpact = 0.0;
-#ifdef HAS_UV1
-    float rain = clamp(GE_WEATHER_LIGHT.uClimate.x, 0.0, 1.0);
-    if (rain > 0.001)
+    if (windMagSq > 1e-8)
     {
-        vec3 treeOriginWS = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
-        rainImpact = GE_FoliageRainImpact(treeOriginWS + position, leafSeed, inst.deformationTimeSeconds, rain);
-    }
+        float invWindMag = inversesqrt(windMagSq);
+        float windMagnitude = windMagSq * invWindMag;
+        vec3 windDir = wind * invWindMag;
+        vec2 lateralXZ = vec2(-windDir.z, windDir.x) + vec2(0.0001, 0.0);
+        vec3 lateralDir = vec3(lateralXZ.x, 0.0, lateralXZ.y) * inversesqrt(dot(lateralXZ, lateralXZ));
+
+        float slowGust = sin(time * 0.37 + spatial * 0.55 + treeSeed * 6.2831);
+        float mainWave = sin(time + spatial + slowGust * 0.45);
+        float secondaryWave = sin(time * 1.91 + position.x * 0.19 - position.z * 0.23 + treeSeed * 12.566);
+        float ripple = sin(time * 5.2 + position.y * 0.61 + leafSeed * 18.849);
+
+        float rainImpact = 0.0;
+#ifdef HAS_UV1
+        float rain = clamp(GE_WEATHER_LIGHT.uClimate.x, 0.0, 1.0);
+        if (rain > 0.001)
+        {
+            vec3 treeOriginWS = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
+            rainImpact = GE_FoliageRainImpact(treeOriginWS + position, leafSeed, inst.deformationTimeSeconds, rain);
+        }
 #endif
 
-    float trunkSway = (mainWave * 0.72 + secondaryWave * 0.28) * trunkWeight * 0.32;
-    float branchSway = (secondaryWave * 0.55 + slowGust * 0.45) * branchWeight * 0.35;
-    float rippleWithRain = clamp(ripple + rainImpact * 0.85, -1.0, 1.0);
-    float leafFlutter = rippleWithRain * edgeFlutter * branchWeight * 0.34;
+        float trunkSway = (mainWave * 0.72 + secondaryWave * 0.28) * trunkWeight * 0.32;
+        float branchSway = (secondaryWave * 0.55 + slowGust * 0.45) * branchWeight * 0.35;
+        float rippleWithRain = clamp(ripple + rainImpact * 0.85, -1.0, 1.0);
+        float leafFlutter = rippleWithRain * edgeFlutter * branchWeight * 0.34;
 
-    vec3 displacement = wind * trunkSway;
-    displacement += lateralDir * windMagnitude * branchSway;
-    displacement += (windDir + lateralDir * 0.45) * windMagnitude * leafFlutter;
-    displacement.y += windMagnitude * clamp(leafFlutter * 0.12 + rainImpact * edgeFlutter * branchWeight * 0.06, -0.065, 0.065);
+        vec3 displacement = wind * trunkSway;
+        displacement += lateralDir * windMagnitude * branchSway;
+        displacement += (windDir + lateralDir * 0.45) * windMagnitude * leafFlutter;
+        displacement.y += windMagnitude * clamp(leafFlutter * 0.12 + rainImpact * edgeFlutter * branchWeight * 0.06, -0.065, 0.065);
+        displaced = position + displacement;
+    }
 
-    return position + displacement;
+    if (GE_HasVegetationInteractions())
+    {
+        float plantFlexibility = clamp(2.8 / max(heightScale, 0.8), 0.12, 1.0);
+#ifdef HAS_UV1
+        plantFlexibility = min(plantFlexibility + 0.35 * edgeFlutter, 1.05);
+#endif
+        displaced = GE_ApplyVegetationPush(displaced, inst, vec2(Mat.uParams2.w, heightScale), plantFlexibility);
+    }
+
+    return displaced;
 }

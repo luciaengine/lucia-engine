@@ -575,6 +575,15 @@ void RenderServices::PackViewMaterialGlobals(ViewId viewId, uint64 worldId, Forw
     ubo.WeatherWind.Shelter.Elevation.w = 1.0f + Math::Clamp01(settings.SurfaceDropSharpness);
     const uint32_t* rainIdx = m_ViewRainWindowBindless.Find(static_cast<uint32_t>(viewId));
     ubo.WeatherWind.Count[3] = (rainIdx && *rainIdx != 0u) ? static_cast<float>(*rainIdx + 1u) : 0.0f;
+    ubo.VegetationInteractions = {};
+    if (const auto* interactions = m_WorldVegetationInteractions.Find(worldId); interactions && !interactions->empty())
+    {
+        const uint32_t count = static_cast<uint32_t>(std::min<size_t>(
+            interactions->size(), Rendering::kMaxForwardVegetationInteractions));
+        ubo.VegetationInteractions.Count[0] = static_cast<float>(count);
+        std::memcpy(ubo.VegetationInteractions.Volumes, interactions->data(),
+                    static_cast<size_t>(count) * sizeof(Rendering::VegetationInteractionVolumeGPU));
+    }
 }
 
 bool RenderServices::HasActiveWeatherWind(uint64 worldId) const

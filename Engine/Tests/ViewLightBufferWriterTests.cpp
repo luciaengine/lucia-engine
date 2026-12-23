@@ -110,3 +110,59 @@ TEST(ViewLightBufferWriter, MaterialCollectionOverrideReachesOnlyItsWorldsView)
     services.Shutdown();
     device->Shutdown();
 }
+
+TEST(ViewLightBufferWriter, VegetationInteractionsFitUboAndIsolatePerWorld)
+{
+    static_assert(sizeof(ForwardLightUBO) <= 16384u);
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    const auto viewA = services.Views().AllocateView("VegA", Rendering::CameraId{});
+    const auto viewB = services.Views().AllocateView("VegB", Rendering::CameraId{});
+    services.Views().SetViewWorldId(viewA, 10);
+    services.Views().SetViewWorldId(viewB, 20);
+
+    std::vector<Rendering::VegetationInteractionVolumeGPU> volumes;
+    for (uint32_t i = 0; i < Rendering::kMaxForwardVegetationInteractions + 8u; ++i)
+    {
+        Rendering::VegetationInteractionVolumeGPU v{};
+        v.SegmentStartX = static_cast<float>(i);
+        v.SegmentEndX = static_cast<float>(i);
+        v.Radius = 1.25f;
+        v.Strength = 0.8f;
+        volumes.push_back(v);
+    }
+    services.SetWorldVegetationInteractions(10, volumes);
+
+    ASSERT_TRUE(device->BeginFrame());
+    for (const auto view : {viewA, viewB})
+    {
+        services.WriteViewLightBuffer(view);
+        const auto* perView = services.Views().FindPerView(view);
+        ASSERT_NE(perView, nullptr);
+        const auto buffer = perView->CurrentLightBuffer();
+        auto* mapped = static_cast<const std::byte*>(device->MapBuffer(buffer));
+        ASSERT_NE(mapped, nullptr);
+        Rendering::VegetationInteractionBlockGPU block{};
+        std::memcpy(&block, mapped + offsetof(ForwardLightUBO, VegetationInteractions), sizeof(block));
+        device->UnmapBuffer(buffer);
+
+        if (view == viewA)
+        {
+            EXPECT_FLOAT_EQ(block.Count[0], static_cast<float>(Rendering::kMaxForwardVegetationInteractions));
+            EXPECT_FLOAT_EQ(block.Volumes[0].SegmentStartX, 0.0f);
+            EXPECT_FLOAT_EQ(block.Volumes[Rendering::kMaxForwardVegetationInteractions - 1u].SegmentStartX,
+                            static_cast<float>(Rendering::kMaxForwardVegetationInteractions - 1u));
+        }
+        else
+        {
+            EXPECT_FLOAT_EQ(block.Count[0], 0.0f);
+            EXPECT_FLOAT_EQ(block.Volumes[0].Radius, 0.0f);
+        }
+    }
+    services.Shutdown();
+    device->Shutdown();
+}

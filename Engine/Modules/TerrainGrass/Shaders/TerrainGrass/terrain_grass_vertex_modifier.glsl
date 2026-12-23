@@ -516,7 +516,8 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     // The wind bends the blade on top of its shape. The sign of a backward gust lives in the
     // direction, so the magnitude clamp keeps only an upper bound.
     float bend = min(bendShape + leanMag * bladeLean, 1.15);
-    tilt = GrassBladeCappedTilt(min(tilt, kGrassMaxBladeTilt), bend);
+    float interactionCrushTilt = max(leanMag - 0.55, 0.0) * 0.75;
+    tilt = GrassBladeCappedTilt(min(tilt + interactionCrushTilt, kGrassMaxBladeTilt), bend);
 
     // The blade is built relative to the render origin, the frame of the relative eye, and moved back to
     // world meters for the adapter. The origin is a whole sector, exact in fp32 and zero in sector (0,0,0).

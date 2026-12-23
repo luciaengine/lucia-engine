@@ -30,6 +30,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/LightProfileCache.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
+#include "TerrainECS/GrassInteractionVolumeExtractor.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 #include "Components/Weather/WeatherManager.h"
 #include "Components/Weather/SurfaceWeathering.h"
@@ -341,6 +342,7 @@ struct RenderExtractionParallelState
                                    const Components::SceneViewHiddenInHierarchy*,
                                    const Components::InstanceColor*>;
     std::vector<RefreshRead> refreshReads;
+    TerrainECS::GrassInteractionVolumeExtractor vegetationInteractionExtractor;
 };
 
 namespace
@@ -2910,6 +2912,9 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             wind.Climate = {weather->Rain, weather->Wetness, weather->Snow, 1.0f};
         }
         rs->SetWorldWeatherWind(worldId, wind);
+        const auto& vegInteractions =
+            m_ParallelState->vegetationInteractionExtractor.Extract(world, Mathematics::WorldPosition{}, deltaTime);
+        rs->SetWorldVegetationInteractions(worldId, vegInteractions);
         if (const auto* values = FindMaterialCollectionUniforms(world))
             rs->SetWorldMaterialCollectionValues(worldId, *values);
     }

@@ -562,3 +562,242 @@ TEST(VertexModifierEnvelopeSampled, FoliageWindWithRainProducesCalmDeflectionWit
     EXPECT_GT(calmRainy.MaxRatio, 0.05f);
     EXPECT_LE(calmRainy.MaxRatio, declared.Meters);
 }
+
+namespace
+{
+struct InteractionProbeResult
+{
+    float RootDisp = 0.0f;
+    float TipPosX = 0.0f;
+    float TipPosY = 0.0f;
+    float TipNegX = 0.0f;
+    float TipZeroLen = 0.0f;
+    std::string SkipReason;
+};
+
+InteractionProbeResult RunVegetationInteractionProbe(const std::string& debugName,
+                                                     const fs::path& baseDir,
+                                                     const std::string& source)
+{
+    InteractionProbeResult out{};
+    if (!ShaderCompileService::IsCompilerAvailable())
+    {
+        out.SkipReason = "no shader compiler in this build";
+        return out;
+    }
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+    {
+        out.SkipReason = "no Vulkan device available";
+        return out;
+    }
+
+    ShaderProgramCompileRequest req{};
+    req.debugName = debugName;
+    req.baseDirectory = baseDir;
+    req.cacheRoot = fs::temp_directory_path() / "ge_modifier_envelope_sampled_cache";
+    req.includeDirs = {kRepoRoot / "Engine" / "Modules" / "Rendering" / "Shaders"};
+    ShaderStageCompileSpec cs{};
+    cs.stage = "cs";
+    cs.sourcePath = req.baseDirectory / (debugName + ".comp");
+    cs.inlineSource = source;
+    req.stages = {cs};
+    ShaderProgramCompileResult compiled{};
+    std::string error;
+    EXPECT_TRUE(ShaderCompileService::CompileProgramToCache(req, ShaderSourceKind::SpirV, compiled, &error)) << error;
+    const auto spirv = compiled.stageBytes.find("cs");
+    if (spirv == compiled.stageBytes.end())
+        return out;
+
+    DescriptorSetLayoutDesc layout{};
+    layout.debugName = "VegInteractProbe.Layout";
+    DescriptorBinding binding{};
+    binding.binding = 0;
+    binding.type = DescriptorType::StorageBuffer;
+    binding.count = 1;
+    binding.shaderStages = kShaderStageCompute;
+    layout.bindings.push_back(binding);
+
+    ComputePipelineDesc pipelineDesc{};
+    pipelineDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(spirv->second);
+    pipelineDesc.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(layout));
+    pipelineDesc.DebugName = debugName;
+    const PipelineHandle pipeline =
+        device->GetOrCreateComputePipeline(device->InternComputePipeline(pipelineDesc));
+    EXPECT_TRUE(pipeline.IsValid());
+
+    BufferDesc resultDesc{};
+    resultDesc.size = 32;
+    resultDesc.usage = static_cast<uint32_t>(BufferUsage::Storage) | static_cast<uint32_t>(BufferUsage::TransferDst);
+    resultDesc.memoryUsage = BufferMemoryUsage::Readback;
+    resultDesc.debugName = "VegInteractProbe.Result";
+    const BufferHandle result = device->CreateBuffer(resultDesc);
+    std::memset(device->MapBuffer(result), 0, resultDesc.size);
+    device->UnmapBuffer(result);
+
+    DescriptorSetDesc setDesc{};
+    setDesc.layout = layout;
+    setDesc.transient = true;
+    setDesc.debugName = "VegInteractProbe.Set";
+    const DescriptorSetHandle set = device->CreateDescriptorSet(setDesc);
+    device->UpdateStorageBufferBinding(set, 0, result, 0, resultDesc.size);
+
+    auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
+    commands->Begin();
+    commands->SetPipeline(pipeline);
+    commands->BindDescriptorSet(0, set, pipeline);
+    commands->Dispatch(1, 1, 1);
+    commands->End();
+    device->ExecuteCommandLists({commands.get()});
+    device->WaitForIdle();
+
+    float words[5]{};
+    std::memcpy(words, device->MapBuffer(result), sizeof(words));
+    device->UnmapBuffer(result);
+    device->DestroyBuffer(result);
+    device->Shutdown();
+    out.RootDisp = words[0];
+    out.TipPosX = words[1];
+    out.TipPosY = words[2];
+    out.TipNegX = words[3];
+    out.TipZeroLen = words[4];
+    return out;
+}
+} // namespace
+
+TEST(VertexModifierEnvelopeSampled, FoliageWindRespondsToInteractivePushAndSpringBack)
+{
+    const std::string modifierText = ReadText(kRepoRoot / kFoliageWind);
+    ASSERT_FALSE(modifierText.empty());
+
+    const std::string source = std::string(R"(#version 450
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+#define GE_SCENE_WEATHER
+#include "Includes/instance_sector.glsl"
+struct InstanceData { float deformationTimeSeconds; mat4 modelMatrix; ivec3 sector; };
+struct CameraStub { vec4 uFoliageShadowViewer; ivec4 uRenderOriginSector; };
+CameraStub Cam;
+struct WeatherLightLanes {
+    vec4 uWeatherWindCount;
+    vec4 uClimate;
+    vec4 uWeatherWind[7];
+    vec4 uVegetationInteractionCount;
+    vec4 uVegetationInteractions[72];
+};
+WeatherLightLanes Light;
+struct FoliageWindProps { vec2 foliageWindHeight; vec2 foliageWindMotion; float foliageLeafPivots; };
+FoliageWindProps Props;
+)") + modifierText + R"(
+layout(std430, set = 0, binding = 0) buffer ProbeOut { float values[5]; };
+void main() {
+    Cam.uFoliageShadowViewer = vec4(0.0);
+    Cam.uRenderOriginSector = ivec4(0);
+    Props.foliageWindHeight = vec2(0.0, 1.0);
+    Props.foliageWindMotion = vec2(0.0, 0.0);
+    Props.foliageLeafPivots = 0.0;
+    Light.uWeatherWindCount = vec4(0.0);
+    Light.uClimate = vec4(0.0);
+    InstanceData inst;
+    inst.deformationTimeSeconds = 0.0;
+    inst.modelMatrix = mat4(1.0);
+    inst.sector = ivec3(0);
+
+    // Zero count: no displacement.
+    Light.uVegetationInteractionCount = vec4(0.0);
+    vec3 tip = vec3(0.0, 1.0, 0.0);
+    vec3 root = vec3(0.0, 0.0, 0.0);
+    values[4] = length(ModifyVertex(tip, inst) - tip);
+
+    // Pusher at (-0.4, 0, 0) pushes plant at origin toward +X with downward arc droop.
+    Light.uVegetationInteractionCount = vec4(1.0, 0.0, 0.0, 0.0);
+    Light.uVegetationInteractions[0] = vec4(-0.4, 0.0, 0.0, 1.5);
+    Light.uVegetationInteractions[1] = vec4(-0.4, 1.5, 0.0, 1.0);
+    Light.uVegetationInteractions[2] = vec4(0.0, 0.5, 0.0, 0.0);
+    values[0] = length(ModifyVertex(root, inst) - root);
+    vec3 pushedPos = ModifyVertex(tip, inst) - tip;
+    values[1] = pushedPos.x;
+    values[2] = pushedPos.y;
+
+    // Negative strength reverses bend (spring-back overshoot).
+    Light.uVegetationInteractions[1].w = -0.6;
+    values[3] = (ModifyVertex(tip, inst) - tip).x;
+}
+)";
+
+    const auto probe = RunVegetationInteractionProbe(
+        "foliage_wind_interaction_probe", kRepoRoot / "Engine" / "Modules" / "Rendering" / "Shaders", source);
+    if (!probe.SkipReason.empty())
+        GTEST_SKIP() << probe.SkipReason;
+    EXPECT_FLOAT_EQ(probe.TipZeroLen, 0.0f);
+    EXPECT_FLOAT_EQ(probe.RootDisp, 0.0f);
+    EXPECT_GT(probe.TipPosX, 0.1f);
+    EXPECT_LT(probe.TipPosY, -0.05f);
+    EXPECT_LT(probe.TipNegX, -0.05f);
+}
+
+TEST(VertexModifierEnvelopeSampled, EzTreeWindRespondsToInteractivePushAndSpringBack)
+{
+    const std::string modifierText = ReadText(kRepoRoot / kEzTreeWind);
+    ASSERT_FALSE(modifierText.empty());
+
+    const std::string source = std::string(R"(#version 450
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+#define GE_SCENE_WEATHER
+#include "Includes/instance_sector.glsl"
+struct InstanceData { float deformationTimeSeconds; uint instanceIndex; mat4 modelMatrix; ivec3 sector; };
+struct CameraStub { vec4 uFoliageShadowViewer; ivec4 uRenderOriginSector; };
+CameraStub Cam;
+struct WeatherLightLanes {
+    vec4 uWeatherWindCount;
+    vec4 uClimate;
+    vec4 uWeatherWind[7];
+    vec4 uVegetationInteractionCount;
+    vec4 uVegetationInteractions[72];
+};
+WeatherLightLanes Light;
+struct LegacyMaterialLanes { vec4 uParams1; vec4 uParams2; };
+LegacyMaterialLanes Mat;
+)") + modifierText + R"(
+layout(std430, set = 0, binding = 0) buffer ProbeOut { float values[5]; };
+void main() {
+    Cam.uFoliageShadowViewer = vec4(0.0);
+    Cam.uRenderOriginSector = ivec4(0);
+    Light.uWeatherWindCount = vec4(0.0);
+    Light.uClimate = vec4(0.0);
+    Mat.uParams1 = vec4(0.0, 0.0, 0.0, 0.0);
+    Mat.uParams2 = vec4(1.0, 1.0, 2.5, 0.0);
+    InstanceData inst;
+    inst.deformationTimeSeconds = 0.0;
+    inst.instanceIndex = 1u;
+    inst.modelMatrix = mat4(1.0);
+    inst.sector = ivec3(0);
+
+    vec3 tip = vec3(0.0, 2.0, 0.0);
+    vec3 root = vec3(0.0, 0.0, 0.0);
+    Light.uVegetationInteractionCount = vec4(0.0);
+    values[4] = length(ModifyVertex(tip, inst) - tip);
+
+    Light.uVegetationInteractionCount = vec4(1.0, 0.0, 0.0, 0.0);
+    Light.uVegetationInteractions[0] = vec4(-0.4, 0.0, 0.0, 1.5);
+    Light.uVegetationInteractions[1] = vec4(-0.4, 1.5, 0.0, 1.0);
+    Light.uVegetationInteractions[2] = vec4(0.0, 0.5, 0.0, 0.0);
+    values[0] = length(ModifyVertex(root, inst) - root);
+    vec3 pushedPos = ModifyVertex(tip, inst) - tip;
+    values[1] = pushedPos.x;
+    values[2] = pushedPos.y;
+
+    Light.uVegetationInteractions[1].w = -0.6;
+    values[3] = (ModifyVertex(tip, inst) - tip).x;
+}
+)";
+
+    const auto probe = RunVegetationInteractionProbe(
+        "ez_tree_wind_interaction_probe", kRepoRoot / "Packages" / "eztree" / "Assets" / "Shaders", source);
+    if (!probe.SkipReason.empty())
+        GTEST_SKIP() << probe.SkipReason;
+    EXPECT_FLOAT_EQ(probe.TipZeroLen, 0.0f);
+    EXPECT_FLOAT_EQ(probe.RootDisp, 0.0f);
+    EXPECT_GT(probe.TipPosX, 0.1f);
+    EXPECT_LT(probe.TipPosY, -0.05f);
+    EXPECT_LT(probe.TipNegX, -0.05f);
+}

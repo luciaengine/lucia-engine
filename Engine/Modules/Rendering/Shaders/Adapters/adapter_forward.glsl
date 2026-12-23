@@ -427,6 +427,8 @@ layout(set = 0, binding = 6) uniform LightUBO {
     vec4 uSecondaryColors[3]; // rgb=color*intensity (premultiplied)
 #include "../Includes/weather_wind_fields.glsl"
     uvec4 uCollectionEntries[256];
+    vec4 uVegetationInteractionCount; // x = active count [0..24], yzw = reserved
+    vec4 uVegetationInteractions[72]; // 24 capsules * 3 vec4s (SegmentStartRadius, SegmentEndStrength, DirectionWeight)
 } Light;
 #define GE_SCENE_WEATHER
 #include "../Includes/material_collection.glsl"
