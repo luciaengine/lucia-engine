@@ -375,7 +375,7 @@ new file mode 100644
 index 0000000..3adee38
 --- /dev/null
 +++ b/Editroom/App/LuciaWorkspace.swift
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,407 @@
 +#if LUCIA_HOSTED
 +import AppKit
 +import SwiftUI
@@ -411,11 +411,8 @@ index 0000000..3adee38
 +                Spacer()
 +                ExportProgressPill(queue: model.exports)
 +                if magicEnabled { MagicButton(model: model) }
-+                PillButton(title: "Export", prominent: true) { model.showExport = true }
-+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-+                    .help("Editroom Settings")
-+                    .accessibilityLabel("Editroom Settings")
-+                    .keyboardShortcut(",", modifiers: .command)
++                HostedExportButton { model.showExport = true }
++                HostedSettingsButton { showSettings = true }
 +            }
 +            .padding(.horizontal, 8)
 +            .padding(.vertical, 4)
@@ -445,6 +442,52 @@ index 0000000..3adee38
 +        .onChange(of: ObjectIdentifier(model)) { _, _ in
 +            if MCPServer.shared.model != nil { MCPServer.shared.attach(model) }
 +        }
++    }
++}
++
++@MainActor
++private struct HostedExportButton: View {
++    let action: () -> Void
++    @State private var hovering = false
++
++    var body: some View {
++        Button(action: action) {
++            Text("Export")
++                .font(.system(size: 11.5, weight: .semibold))
++                .foregroundStyle(Theme.text)
++                .padding(.horizontal, 11)
++                .frame(height: 26)
++                .fixedSize()
++                .background(Capsule().fill(Theme.ink.opacity(hovering ? 0.14 : 0.08)))
++                .overlay(Capsule().strokeBorder(Theme.ink.opacity(0.05)))
++                .contentShape(Capsule())
++        }
++        .buttonStyle(.plain)
++        .onHover { hovering = $0 }
++        .animation(.easeOut(duration: 0.12), value: hovering)
++        .help("Export (\(ShortcutStore.shared.combos(.export).first?.display ?? "⌘E"))")
++    }
++}
++
++@MainActor
++private struct HostedSettingsButton: View {
++    let action: () -> Void
++    @State private var hovering = false
++
++    var body: some View {
++        Button(action: action) {
++            Image(systemName: "gearshape")
++                .font(.system(size: 13, weight: .regular))
++                .foregroundStyle(Theme.text.opacity(hovering ? 1.0 : 0.72))
++                .frame(width: 26, height: 26)
++                .contentShape(Rectangle())
++        }
++        .buttonStyle(.plain)
++        .onHover { hovering = $0 }
++        .animation(.easeOut(duration: 0.12), value: hovering)
++        .help("Editroom Settings")
++        .accessibilityLabel("Editroom Settings")
++        .keyboardShortcut(",", modifiers: .command)
 +    }
 +}
 +
