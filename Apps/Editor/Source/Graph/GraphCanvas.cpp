@@ -5001,22 +5001,23 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     if (numLinks && m_UseStraightLines)
         BuildStraightRoutes(canvasX, canvasY, routes);
 
-    /* Wires attached to a selected node stand out from the rest: "bright" lifts
-       their colour toward white, "glow" adds a soft halo of the port colour
-       under a lifted core, "halo" adds the same halo under the unchanged wire.
-       All draw after the other wires so they sit on top. */
+    /* Wires attached to a selected node stand out from the rest in selection
+       blue: "bright" lifts the tint, "glow" adds a slim blue halo under the
+       tinted core, "halo" adds the halo under the unchanged wire. All draw
+       after the other wires so they sit on top. */
     const std::string wireEmphasis = GetSelectedNodeWireEmphasis();
     const bool emphasiseSelectedNodeWires = wireEmphasis != "off" && !m_SelectedNodeIds.empty();
     const bool haloSelectedNodeWires = wireEmphasis == "glow" || wireEmphasis == "halo";
     const bool liftSelectedNodeWires = wireEmphasis == "glow" || wireEmphasis == "bright";
     const bool glowSelectedNodeWires = wireEmphasis == "glow";
-    constexpr float kEmphasisBrightenBright = 0.45f;
-    constexpr float kEmphasisBrightenGlow = 0.30f;
-    constexpr float kEmphasisThicknessScale = 1.25f;
-    constexpr float kGlowOuterThicknessScale = 4.5f;
-    constexpr float kGlowInnerThicknessScale = 2.6f;
-    constexpr float kGlowOuterAlpha = 0.16f;
-    constexpr float kGlowInnerAlpha = 0.30f;
+    const uint32_t selectedNodeWireColor = PackFromARGB(0xFF4DA3FFu);
+    constexpr float kEmphasisBrightenBright = 0.25f;
+    constexpr float kEmphasisBrightenGlow = 0.12f;
+    constexpr float kEmphasisThicknessScale = 1.10f;
+    constexpr float kGlowOuterThicknessScale = 2.8f;
+    constexpr float kGlowInnerThicknessScale = 1.8f;
+    constexpr float kGlowOuterAlpha = 0.18f;
+    constexpr float kGlowInnerAlpha = 0.32f;
     auto linkTouchesSelectedNode = [&](const Graph::Edge& link)
     {
         return emphasiseSelectedNodeWires &&
@@ -5047,7 +5048,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             const bool selected = (link.Id == m_SelectedLinkId);
             const RuntimeTransitionPulse* pulse = m_RuntimeTransitionPulses.Find(link.Id);
             const bool runtimeActive = pulse != nullptr;
-            float thick = (hovered || selected) ? kLineThickness * 1.4f : kLineThickness;
+            float thick = (hovered || selected) ? kLineThickness * 1.25f : kLineThickness;
             if (runtimeActive)
                 thick = std::max(thick, kLineThickness * (1.25f + 0.45f * pulse->Strength));
             uint32_t col = portColorPacked(srcPort);
@@ -5061,7 +5062,8 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             {
                 thick = std::max(thick, kLineThickness * kEmphasisThicknessScale);
                 col = WireColorBrightened(
-                    col, glowSelectedNodeWires ? kEmphasisBrightenGlow : kEmphasisBrightenBright);
+                    selectedNodeWireColor,
+                    glowSelectedNodeWires ? kEmphasisBrightenGlow : kEmphasisBrightenBright);
             }
             float pulseX = segSx0[li];
             float pulseY = segSy0[li];
@@ -5076,7 +5078,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             };
             if (emphasised && haloSelectedNodeWires)
             {
-                const uint32_t haloColor = portColorPacked(srcPort);
+                const uint32_t haloColor = selected ? selectedColor : selectedNodeWireColor;
                 emitWire(thick * kGlowOuterThicknessScale, WireColorWithAlpha(haloColor, kGlowOuterAlpha));
                 emitWire(thick * kGlowInnerThicknessScale, WireColorWithAlpha(haloColor, kGlowInnerAlpha));
             }
