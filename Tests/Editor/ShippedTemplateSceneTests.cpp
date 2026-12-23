@@ -159,6 +159,10 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
             {"hit_spark", {"Hit Spark", false}},
             {"explosion_fx", {"Explosion FX", false}},
             {"selection_box", {"Selection Box", false}},
+            {"selection_edge_top", {"Selection Edge Top", false}},
+            {"selection_edge_bottom", {"Selection Edge Bottom", false}},
+            {"selection_edge_left", {"Selection Edge Left", false}},
+            {"selection_edge_right", {"Selection Edge Right", false}},
             {"hp_bg_knight", {"HP Bg Knight", false}},
             {"hp_fill_knight", {"HP Fill Knight", false}},
             {"hp_bg_archer", {"HP Bg Archer", false}},
@@ -344,7 +348,7 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         for (const char* wav : {"select.wav", "order.wav", "attack_order.wav", "sword.wav", "bow.wav",
                                 "hit.wav", "explosion.wav", "gold.wav", "train.wav", "victory.wav", "defeat.wav"})
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Audio" / wav)) << wav;
-        for (const char* tex : {"harvester_blue.png", "brute_red.png", "selection_box.png",
+        for (const char* tex : {"harvester_blue.png", "brute_red.png", "selection_box.png", "selection_edge.png",
                                 "health_bar_bg.png", "health_bar_fill.png", "arrow_projectile.png",
                                 "enemy_bolt.png", "hit_spark.png", "explosion.png"})
             EXPECT_TRUE(std::filesystem::is_regular_file(templateAssets / "Textures" / tex)) << tex;
@@ -369,6 +373,28 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     const Graph::Model patrol = loadGraph("EnemyPatrol.graph");
     const Graph::Model guard = loadGraph("EnemyGuard.graph");
 
+    EXPECT_LE(hud.Nodes.size(), 15u);
+    EXPECT_LE(commander.Nodes.size(), 15u);
+    EXPECT_LE(combat.Nodes.size(), 15u);
+    auto hasNestedGroup = [](const Graph::Model& model) {
+        for (const auto& node : model.Nodes)
+        {
+            if (node.TypeId != "Group") continue;
+            auto it = node.Extensions.find("subgraph");
+            if (it == node.Extensions.end()) continue;
+            const std::string* json = it->second.TryString();
+            if (!json) continue;
+            Graph::Model sub;
+            if (!Graph::FromJson(*json, sub)) continue;
+            for (const auto& subNode : sub.Nodes)
+                if (subNode.TypeId == "Group") return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(hasNestedGroup(hud));
+    EXPECT_TRUE(hasNestedGroup(commander));
+    EXPECT_TRUE(hasNestedGroup(combat));
+
     struct WorldState
     {
         std::map<std::string, std::string> Globals;
@@ -386,6 +412,10 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
             {"Selection Ring 2", {-3.8f, -0.95f, -0.08f}},
             {"Selection Ring 3", {-2.5f, 1.85f, -0.08f}},
             {"Selection Box", {0.0f, 0.0f, -0.15f}},
+            {"Selection Edge Top", {0.0f, 0.0f, -0.16f}},
+            {"Selection Edge Bottom", {0.0f, 0.0f, -0.16f}},
+            {"Selection Edge Left", {0.0f, 0.0f, -0.16f}},
+            {"Selection Edge Right", {0.0f, 0.0f, -0.16f}},
             {"Arrow Bolt", {0.0f, 0.0f, -0.18f}},
             {"Enemy Bolt", {0.0f, 0.0f, -0.18f}},
             {"Hit Spark", {0.0f, 0.0f, -0.22f}},
@@ -394,7 +424,10 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
         std::map<std::string, GameLogicVec3> Scales;
         std::map<std::string, GameLogicVec3> Tints;
         std::map<std::string, bool> Enabled{
-            {"Selection Box", false}, {"Arrow Bolt", false}, {"Enemy Bolt", false},
+            {"Selection Box", false},
+            {"Selection Edge Top", false}, {"Selection Edge Bottom", false},
+            {"Selection Edge Left", false}, {"Selection Edge Right", false},
+            {"Arrow Bolt", false}, {"Enemy Bolt", false},
             {"Hit Spark", false}, {"Explosion FX", false},
             {"Blue Knight", true}, {"Blue Archer", true}, {"Blue Harvester", true},
             {"Blue Keep", true}, {"Red Raider", true}, {"Red Brute", true}, {"Red Fortress", true},
@@ -580,9 +613,21 @@ TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)
     cmdCtx.Ptr = {{-3.0f, 1.4f, -0.1f}, true, false, false, true, false, false};
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_TRUE(world.Enabled["Selection Box"]);
+    EXPECT_TRUE(world.Enabled["Selection Edge Top"]);
+    EXPECT_TRUE(world.Enabled["Selection Edge Bottom"]);
+    EXPECT_TRUE(world.Enabled["Selection Edge Left"]);
+    EXPECT_TRUE(world.Enabled["Selection Edge Right"]);
+    EXPECT_NEAR(world.Scales["Selection Edge Top"].Y, 0.055f, 1e-4f);
+    EXPECT_NEAR(world.Scales["Selection Edge Bottom"].Y, 0.055f, 1e-4f);
+    EXPECT_NEAR(world.Scales["Selection Edge Left"].X, 0.055f, 1e-4f);
+    EXPECT_NEAR(world.Scales["Selection Edge Right"].X, 0.055f, 1e-4f);
     cmdCtx.Ptr = {{-3.0f, 1.4f, -0.1f}, true, false, false, false, false, true};
     ASSERT_TRUE(exec.Execute(commander, cmdCtx, &trace));
     EXPECT_FALSE(world.Enabled["Selection Box"]);
+    EXPECT_FALSE(world.Enabled["Selection Edge Top"]);
+    EXPECT_FALSE(world.Enabled["Selection Edge Bottom"]);
+    EXPECT_FALSE(world.Enabled["Selection Edge Left"]);
+    EXPECT_FALSE(world.Enabled["Selection Edge Right"]);
     EXPECT_EQ(world.Globals["SelKnight"], "true");
     EXPECT_EQ(world.Globals["SelArcher"], "true");
     EXPECT_EQ(world.Globals["SelHarvester"], "false");

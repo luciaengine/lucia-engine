@@ -175,8 +175,8 @@
     {
       "id": "entry_1",
       "typeId": "Entry",
-      "positionX": 0.0,
-      "positionY": 0.0,
+      "positionX": 80.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "out",
@@ -189,8 +189,8 @@
     {
       "id": "getvaria_2",
       "typeId": "GetVariable",
-      "positionX": 260.0,
-      "positionY": 0.0,
+      "positionX": 80.0,
+      "positionY": 1130.0,
       "pins": [
         {
           "id": "out",
@@ -206,8 +206,8 @@
     {
       "id": "comparef_3",
       "typeId": "CompareFloat",
-      "positionX": 520.0,
-      "positionY": 0.0,
+      "positionX": 370.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -249,8 +249,8 @@
     {
       "id": "getdelta_6",
       "typeId": "GetDeltaTime",
-      "positionX": 780.0,
-      "positionY": 0.0,
+      "positionX": 80.0,
+      "positionY": 255.0,
       "pins": [
         {
           "id": "deltaTime",
@@ -263,8 +263,8 @@
     {
       "id": "getgamep_7",
       "typeId": "GetGamepadAxis",
-      "positionX": 1040.0,
-      "positionY": 0.0,
+      "positionX": 80.0,
+      "positionY": 430.0,
       "pins": [
         {
           "id": "gamepad",
@@ -287,8 +287,8 @@
     {
       "id": "getgamep_8",
       "typeId": "GetGamepadAxis",
-      "positionX": 1300.0,
-      "positionY": 0.0,
+      "positionX": 80.0,
+      "positionY": 605.0,
       "pins": [
         {
           "id": "gamepad",
@@ -311,8 +311,8 @@
     {
       "id": "makevect_9",
       "typeId": "MakeVector3",
-      "positionX": 1560.0,
-      "positionY": 0.0,
+      "positionX": 370.0,
+      "positionY": 430.0,
       "pins": [
         {
           "id": "x",
@@ -348,8 +348,8 @@
     {
       "id": "vector3m_12",
       "typeId": "Vector3Magnitude",
-      "positionX": 0.0,
-      "positionY": 160.0,
+      "positionX": 660.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "vector",
@@ -368,8 +368,8 @@
     {
       "id": "comparef_14",
       "typeId": "CompareFloat",
-      "positionX": 260.0,
-      "positionY": 160.0,
+      "positionX": 950.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -411,8 +411,8 @@
     {
       "id": "translat_17",
       "typeId": "Translate",
-      "positionX": 520.0,
-      "positionY": 160.0,
+      "positionX": 1240.0,
+      "positionY": 255.0,
       "pins": [
         {
           "id": "in",
@@ -447,8 +447,8 @@
     {
       "id": "floatope_18",
       "typeId": "FloatOperator",
-      "positionX": 780.0,
-      "positionY": 160.0,
+      "positionX": 370.0,
+      "positionY": 255.0,
       "pins": [
         {
           "id": "a",
@@ -478,8 +478,8 @@
     {
       "id": "vector3s_20",
       "typeId": "Vector3Scale",
-      "positionX": 1040.0,
-      "positionY": 160.0,
+      "positionX": 660.0,
+      "positionY": 255.0,
       "pins": [
         {
           "id": "vector",
@@ -499,13 +499,17 @@
           "dataType": "float3",
           "displayName": "Result"
         }
-      ]
+      ],
+      "parameters": {
+        "vector": "0, 0, 0",
+        "scale": "1"
+      }
     },
     {
       "id": "getposit_25",
       "typeId": "GetPosition",
-      "positionX": 1300.0,
-      "positionY": 160.0,
+      "positionX": 80.0,
+      "positionY": 780.0,
       "pins": [
         {
           "id": "entity",
@@ -527,8 +531,8 @@
     {
       "id": "getposit_26",
       "typeId": "GetPosition",
-      "positionX": 1560.0,
-      "positionY": 160.0,
+      "positionX": 80.0,
+      "positionY": 955.0,
       "pins": [
         {
           "id": "entity",
@@ -550,8 +554,8 @@
     {
       "id": "getvaria_27",
       "typeId": "GetVariable",
-      "positionX": 0.0,
-      "positionY": 320.0,
+      "positionX": 80.0,
+      "positionY": 1305.0,
       "pins": [
         {
           "id": "out",
@@ -567,8 +571,8 @@
     {
       "id": "comparef_28",
       "typeId": "CompareFloat",
-      "positionX": 260.0,
-      "positionY": 320.0,
+      "positionX": 1240.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -610,8 +614,8 @@
     {
       "id": "vector3d_30",
       "typeId": "Vector3Distance",
-      "positionX": 520.0,
-      "positionY": 320.0,
+      "positionX": 370.0,
+      "positionY": 605.0,
       "pins": [
         {
           "id": "a",
@@ -631,13 +635,17 @@
           "dataType": "float",
           "displayName": "Result"
         }
-      ]
+      ],
+      "parameters": {
+        "a": "0, 0, 0",
+        "b": "0, 0, 0"
+      }
     },
     {
       "id": "comparef_33",
       "typeId": "CompareFloat",
-      "positionX": 780.0,
-      "positionY": 320.0,
+      "positionX": 1530.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -679,8 +687,8 @@
     {
       "id": "movetowa_37",
       "typeId": "MoveToward",
-      "positionX": 1040.0,
-      "positionY": 320.0,
+      "positionX": 1820.0,
+      "positionY": 255.0,
       "pins": [
         {
           "id": "in",
@@ -734,8 +742,8 @@
     {
       "id": "getvaria_40",
       "typeId": "GetVariable",
-      "positionX": 1300.0,
-      "positionY": 320.0,
+      "positionX": 80.0,
+      "positionY": 1480.0,
       "pins": [
         {
           "id": "out",
@@ -751,8 +759,8 @@
     {
       "id": "comparei_41",
       "typeId": "CompareInt",
-      "positionX": 1560.0,
-      "positionY": 320.0,
+      "positionX": 1820.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -794,8 +802,8 @@
     {
       "id": "movetowa_45",
       "typeId": "MoveToward",
-      "positionX": 0.0,
-      "positionY": 480.0,
+      "positionX": 2110.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -850,8 +858,8 @@
     {
       "id": "movetowa_46",
       "typeId": "MoveToward",
-      "positionX": 260.0,
-      "positionY": 480.0,
+      "positionX": 2110.0,
+      "positionY": 255.0,
       "pins": [
         {
           "id": "in",
@@ -906,8 +914,8 @@
     {
       "id": "setvaria_48",
       "typeId": "SetVariable",
-      "positionX": 520.0,
-      "positionY": 480.0,
+      "positionX": 2400.0,
+      "positionY": 80.0,
       "pins": [
         {
           "id": "in",
@@ -936,8 +944,8 @@
     {
       "id": "setvaria_51",
       "typeId": "SetVariable",
-      "positionX": 780.0,
-      "positionY": 480.0,
+      "positionX": 2400.0,
+      "positionY": 255.0,
       "pins": [
         {
           "id": "in",

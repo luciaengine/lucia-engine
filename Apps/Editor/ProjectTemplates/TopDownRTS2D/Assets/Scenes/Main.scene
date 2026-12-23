@@ -32,7 +32,7 @@ Transform.scale = (1, 1, 1)
 [entity id="blue_keep"]
 HierarchyOrder.order = 20
 Name.value = "Blue Keep"
-RenderSorting.OrderInLayer = 10
+RenderSorting.OrderInLayer = 20
 RenderSorting.SortByY = true
 Sprite2D.Texture = [path="Textures/castle_blue.png"]
 Sprite2D.PixelsPerUnit = 32
@@ -46,7 +46,7 @@ Transform.scale = (1, 1, 1)
 [entity id="red_fortress"]
 HierarchyOrder.order = 30
 Name.value = "Red Fortress"
-RenderSorting.OrderInLayer = 10
+RenderSorting.OrderInLayer = 30
 RenderSorting.SortByY = true
 Sprite2D.Texture = [path="Textures/castle_red.png"]
 Sprite2D.PixelsPerUnit = 32
@@ -60,7 +60,7 @@ Transform.scale = (1, 1, 1)
 [entity id="gold_mine"]
 HierarchyOrder.order = 40
 Name.value = "Gold Mine"
-RenderSorting.OrderInLayer = 10
+RenderSorting.OrderInLayer = 40
 RenderSorting.SortByY = true
 Sprite2D.Texture = [path="Textures/gold_mine.png"]
 Sprite2D.PixelsPerUnit = 32
@@ -281,6 +281,58 @@ Sprite2D.Visible = false
 Sprite2D.Lit = false
 Sprite2D.LinearFiltering = false
 Transform.position = (0, 0, -0.15)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_edge_top"]
+HierarchyOrder.order = 19
+Name.value = "Selection Edge Top"
+RenderSorting.OrderInLayer = 19
+Sprite2D.Texture = [path="Textures/selection_edge.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.16)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_edge_bottom"]
+HierarchyOrder.order = 19
+Name.value = "Selection Edge Bottom"
+RenderSorting.OrderInLayer = 19
+Sprite2D.Texture = [path="Textures/selection_edge.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.16)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_edge_left"]
+HierarchyOrder.order = 19
+Name.value = "Selection Edge Left"
+RenderSorting.OrderInLayer = 19
+Sprite2D.Texture = [path="Textures/selection_edge.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.16)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="selection_edge_right"]
+HierarchyOrder.order = 19
+Name.value = "Selection Edge Right"
+RenderSorting.OrderInLayer = 19
+Sprite2D.Texture = [path="Textures/selection_edge.png"]
+Sprite2D.PixelsPerUnit = 32
+Sprite2D.Visible = false
+Sprite2D.Lit = false
+Sprite2D.LinearFiltering = false
+Transform.position = (0, 0, -0.16)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)
 
