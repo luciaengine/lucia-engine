@@ -24,6 +24,7 @@
 #include <iterator>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace GameEngine::Rendering;
@@ -419,5 +420,53 @@ TEST(MetalShippedPipelines, ExportedRunLoadsEveryRecordedPipelineFromTheArchive)
     EXPECT_TRUE(BuildKernel(*device, stages, 12).IsValid());
     EXPECT_EQ(metal.GetPipelineArchiveCounts().Archived, 3u);
     EXPECT_EQ(metal.GetPipelineArchiveCounts().Compiled, 1u);
+}
+
+// Pipelines sharing a SPIR-V stage (e.g. fullscreen vertex or format/blend twins) reuse the
+// compiled MTLFunction from the in-memory stage cache even under concurrent builds.
+TEST(MetalShippedPipelines, SharedStageFunctionsCompileOnceAndServeConcurrentPipelines)
+{
+    const Stages stages = MakeStages();
+    auto device = CreateMetalDevice();
+    ASSERT_NE(device, nullptr);
+    auto& metal = static_cast<MetalDevice&>(*device);
+
+    const std::array<TextureFormat, 4> colorFormats = {
+        TextureFormat::RGBA8_UNORM,
+        TextureFormat::BGRA8_UNORM,
+        TextureFormat::R16G16B16A16_FLOAT,
+        TextureFormat::R11G11B10_FLOAT,
+    };
+
+    GraphicsPipelineDesc desc{};
+    desc.Kind = GraphicsPipelineKind::VertexFragment;
+    desc.DebugName = "SharedStageTriangle";
+    desc.VertexShader = stages.Vertex;
+    desc.PixelShader = stages.Fragment;
+    desc.ColorBlend.attachments.push_back({});
+    const GraphicsPipelineId id = device->InternGraphicsPipeline(desc);
+    ASSERT_TRUE(id.IsValid());
+
+    std::vector<PipelineHandle> handles(colorFormats.size());
+    std::vector<std::thread> threads;
+    threads.reserve(colorFormats.size());
+    for (size_t i = 0; i < colorFormats.size(); ++i)
+    {
+        threads.emplace_back([&, i]() {
+            PipelineFormatKey fk{};
+            fk.ColorFormats[0] = colorFormats[i];
+            fk.ColorCount = 1;
+            handles[i] = device->GetOrCreateGraphicsPipeline(id, fk);
+        });
+    }
+    for (auto& t : threads)
+        t.join();
+
+    for (const PipelineHandle& handle : handles)
+        EXPECT_TRUE(handle.IsValid());
+
+    const auto counts = metal.GetStageLibraryCounts();
+    EXPECT_EQ(counts.Compiled, 2u) << "vertex + fragment should each compile once across 4 format variants";
+    EXPECT_EQ(counts.Cached, 6u) << "remaining 3 pipelines x 2 stages should hit the in-memory stage cache";
 }
 #endif // RENDERING_HAS_SHADERC

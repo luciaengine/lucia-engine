@@ -379,10 +379,11 @@ void MetalDevice::Shutdown()
     }
     WaitForIdle();
     const StageLibraryCounts stageCounts = GetStageLibraryCounts();
-    if (stageCounts.Shipped + stageCounts.Compiled > 0)
+    if (stageCounts.Shipped + stageCounts.Compiled + stageCounts.Cached > 0)
     {
-        Logger::Log::Info("MetalDevice: {} shader stages from shipped libraries, {} compiled at run time",
-                          stageCounts.Shipped, stageCounts.Compiled);
+        Logger::Log::Info(
+            "MetalDevice: {} shader stages from shipped libraries, {} from in-memory stage cache, {} compiled at run time",
+            stageCounts.Shipped, stageCounts.Cached, stageCounts.Compiled);
     }
 
     // Let subsystems drop their per-device caches while the objects those handles
@@ -574,6 +575,20 @@ void MetalDevice::Shutdown()
             pipeline.depthStencilState = nullptr;
         });
         m_Pipelines.Clear();
+    }
+
+    {
+        std::lock_guard<std::mutex> stageLock(m_StageFunctionMutex);
+        for (auto& [key, cached] : m_StageFunctions)
+        {
+            if (cached.Function != nullptr)
+            {
+                cached.Function->release();
+                cached.Function = nullptr;
+            }
+        }
+        m_StageFunctions.clear();
+        m_StageFunctionsInFlight.clear();
     }
 
     if (m_BdaResidencySet != nullptr)

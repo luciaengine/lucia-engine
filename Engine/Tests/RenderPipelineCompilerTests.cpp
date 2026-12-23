@@ -2741,3 +2741,53 @@ TEST(RenderPipelineCompiler, ShaderPackagesOfListsEachPackageOnceAfterTheSourceO
               (std::vector<std::string>{"a.shaderpkg", "b.shaderpkg", "d.shaderpkg"}));
 }
 
+TEST_F(ShaderPackageReflectionTest, PreLoadMultiplePackagesWarmsShaderPackageCacheForSubsequentLoads)
+{
+    using namespace GameEngine::Rendering;
+    const std::unordered_map<std::string, std::vector<uint8_t>> stages = {{"vs", {1, 2, 3, 4}},
+                                                                          {"fs", {5, 6, 7, 8}}};
+    const std::vector<std::string> names = {
+        "ge_parallel_preload_a.shaderpkg",
+        "ge_parallel_preload_b.shaderpkg",
+        "ge_parallel_preload_c.shaderpkg",
+        "ge_parallel_preload_d.shaderpkg",
+    };
+    nlohmann::json passes = nlohmann::json::array();
+    for (size_t i = 0; i < names.size(); ++i)
+    {
+        std::string error;
+        ASSERT_TRUE(SaveShaderPkg(ReflectionPackageDirectory() / names[i], m_Meta, stages, std::nullopt, &error))
+            << error;
+        passes.push_back({{"id", "Pass" + std::to_string(i)},
+                          {"type", "FullscreenShader"},
+                          {"shaderPkg", names[i]},
+                          {"output", "View.Resolve"}});
+    }
+    const std::string text = nlohmann::json{{"schemaVersion", 2}, {"passes", passes}}.dump();
+    RenderPipelineAsset asset(GUID::Null(), std::filesystem::path("parallel_preload.rendergraph"));
+    ASSERT_TRUE(asset.LoadFromData(Vector<uint8>(text.begin(), text.end())));
+
+    InvalidateShaderPackageCache();
+    ResetShaderPackageCacheStats();
+
+    FrameOrchestrator spine;
+    spine.PreLoadRenderPipelineShaderPackages(asset, ShaderSourceKind::SpirV);
+
+    const auto afterPreload = GetShaderPackageCacheStats();
+    EXPECT_EQ(afterPreload.DiskReads, names.size());
+    EXPECT_EQ(afterPreload.CachedPackages, names.size());
+
+    // Subsequent direct LoadShaderPkg calls (e.g. from render features or secondary views)
+    // hit ShaderPackageIO's cache without re-reading disk.
+    for (const std::string& name : names)
+    {
+        ShaderPackage pkg{};
+        std::string err;
+        ASSERT_TRUE(LoadShaderPkg(name, ShaderSourceKind::SpirV, pkg, &err)) << err;
+        EXPECT_EQ(pkg.stageBytes.at("fs"), (std::vector<uint8_t>{5, 6, 7, 8}));
+    }
+    const auto afterDirectLoads = GetShaderPackageCacheStats();
+    EXPECT_EQ(afterDirectLoads.DiskReads, names.size());
+    EXPECT_EQ(afterDirectLoads.PackageHits, names.size());
+}
+

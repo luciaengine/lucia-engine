@@ -30,6 +30,7 @@
 #include "Assets/TextureAsset.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
@@ -1759,17 +1760,30 @@ std::size_t FrameOrchestrator::CountSupersededModulePipelineNodes(std::string_vi
 void FrameOrchestrator::PreLoadRenderPipelineShaderPackages(const RenderPipelineAsset& pipeline,
                                                             Rendering::ShaderSourceKind kind)
 {
-    for (const std::string& name : Pipeline::RenderPipelineCompiler::ShaderPackagesOf(pipeline, kind))
-    {
-        Rendering::ShaderPackage pkg{};
-        std::string err;
-        if (!Rendering::LoadShaderPkg(name, kind, pkg, &err))
-            continue;
-        std::lock_guard<std::mutex> lock(m_ShaderPkgCacheMutex);
+    if (m_ShaderPkgCacheClosed.load(std::memory_order_relaxed))
+        return;
+
+    const std::vector<std::string> packages = Pipeline::RenderPipelineCompiler::ShaderPackagesOf(pipeline, kind);
+    if (packages.empty())
+        return;
+
+    std::vector<std::shared_ptr<const Rendering::ShaderPackage>> loaded(packages.size());
+    JobSystem::WorkStealingThreadPool* pool =
+        packages.size() > 1 ? GameEngine::EngineCore::GetInstance().FindJobSystem() : nullptr;
+    JobSystem::ParallelFor(pool, packages.size(), [&](size_t index) {
         if (m_ShaderPkgCacheClosed.load(std::memory_order_relaxed))
             return;
-        if (!m_ShaderPkgCache.Contains(name))
-            m_ShaderPkgCache.InsertOrAssign(name, std::move(pkg));
+        std::string err;
+        loaded[index] = Rendering::LoadShaderPkgShared(packages[index], kind, &err);
+    });
+
+    std::lock_guard<std::mutex> lock(m_ShaderPkgCacheMutex);
+    if (m_ShaderPkgCacheClosed.load(std::memory_order_relaxed))
+        return;
+    for (size_t index = 0; index < packages.size(); ++index)
+    {
+        if (loaded[index] && !m_ShaderPkgCache.Contains(packages[index]))
+            m_ShaderPkgCache.InsertOrAssign(packages[index], *loaded[index]);
     }
 }
 

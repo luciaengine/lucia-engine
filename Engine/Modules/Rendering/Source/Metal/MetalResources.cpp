@@ -929,7 +929,9 @@ void MetalDevice::DestroySampler(SamplerHandle handle)
 
 MetalDevice::StageLibraryCounts MetalDevice::GetStageLibraryCounts() const
 {
-    return {m_ShippedStageCount.load(std::memory_order_relaxed), m_CompiledStageCount.load(std::memory_order_relaxed)};
+    return {m_ShippedStageCount.load(std::memory_order_relaxed),
+            m_CompiledStageCount.load(std::memory_order_relaxed),
+            m_CachedStageCount.load(std::memory_order_relaxed)};
 }
 
 MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source, MetalShaderStage stage,
@@ -946,30 +948,82 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
     std::string entry = rawEntry;
     if (IsSpirvModule(source))
     {
+        const uint64_t translationKey = ComputeTranslationHash(
+            source, stage, setLayouts, specialization, m_Capabilities.supportsBindlessResources);
+        const uint64_t optionsHash = ComputeMetalLibraryOptionsHash(MetalFastMathEnabled());
+        const StageFunctionKey cacheKey{translationKey, optionsHash, stage};
+
+        // Single-flight lookup into the per-device stage function cache: concurrent
+        // pipeline builds sharing a stage (e.g. fullscreen vertex or material twins)
+        // wait on the one thread compiling it, while distinct stages compile in parallel.
+        {
+            std::unique_lock<std::mutex> lock(m_StageFunctionMutex);
+            for (;;)
+            {
+                if (const auto it = m_StageFunctions.find(cacheKey); it != m_StageFunctions.end())
+                {
+                    const CachedStageFunction& cached = it->second;
+                    cached.Function->retain();
+                    outTranslation.EntryPoint = cached.EntryPoint;
+                    outTranslation.LocalSizeX = cached.LocalSizeX;
+                    outTranslation.LocalSizeY = cached.LocalSizeY;
+                    outTranslation.LocalSizeZ = cached.LocalSizeZ;
+                    outTranslation.Key = translationKey;
+                    outTranslation.Success = true;
+                    m_CachedStageCount.fetch_add(1, std::memory_order_relaxed);
+                    return cached.Function;
+                }
+                if (m_StageFunctionsInFlight.find(cacheKey) == m_StageFunctionsInFlight.end())
+                {
+                    m_StageFunctionsInFlight.insert(cacheKey);
+                    break;
+                }
+                m_StageFunctionCv.wait(lock);
+            }
+        }
+
+        MTL::Function* builtFn = nullptr;
+        struct InFlightGuard
+        {
+            MetalDevice* Self;
+            StageFunctionKey Key;
+            MTL::Function*& Built;
+            const MetalShaderTranslation& Translation;
+
+            ~InFlightGuard()
+            {
+                std::lock_guard<std::mutex> lock(Self->m_StageFunctionMutex);
+                if (Built != nullptr && Self->m_StageFunctions.find(Key) == Self->m_StageFunctions.end())
+                {
+                    Built->retain();
+                    Self->m_StageFunctions.emplace(
+                        Key, CachedStageFunction{Built, Translation.EntryPoint, Translation.LocalSizeX,
+                                                 Translation.LocalSizeY, Translation.LocalSizeZ});
+                }
+                Self->m_StageFunctionsInFlight.erase(Key);
+                Self->m_StageFunctionCv.notify_all();
+            }
+        } guard{this, cacheKey, builtFn, outTranslation};
+
         const PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
-        // The key finds the shipped library, and a pipeline record names the stage by it.
-        std::optional<uint64_t> key;
-        if (!files.MetalLibraries.empty() || !files.MetalPipelineRecord.empty())
-            key = ComputeTranslationHash(source, stage, setLayouts, specialization,
-                                         m_Capabilities.supportsBindlessResources);
         if (!files.MetalLibraries.empty())
         {
             const auto lookupStart = std::chrono::steady_clock::now();
             MTL::Function* shipped = m_ShippedLibraries.NewFunction(
-                m_Device, files.MetalLibraries, ComputeMetalLibraryOptionsHash(MetalFastMathEnabled()), *key,
-                outTranslation);
+                m_Device, files.MetalLibraries, optionsHash, translationKey, outTranslation);
             timing.LibraryMs += msSince(lookupStart);
             if (shipped != nullptr)
             {
                 m_ShippedStageCount.fetch_add(1, std::memory_order_relaxed);
                 ++timing.ShippedStages;
-                outTranslation.Key = key;
+                outTranslation.Key = translationKey;
+                builtFn = shipped;
                 return shipped;
             }
         }
         const auto translateStart = std::chrono::steady_clock::now();
         outTranslation = TranslateSpirvToMsl(source, stage, setLayouts, specialization, m_Capabilities.supportsBindlessResources);
-        outTranslation.Key = key;
+        outTranslation.Key = translationKey;
         timing.TranslateMs += msSince(translateStart);
         if (!outTranslation.Success)
         {
@@ -986,27 +1040,49 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
                                                             "ge_msl_os_"};
             DumpMslTo(kDumpPrefixes[static_cast<size_t>(stage)], msl, debugName);
         }
+
+        NS::Error* error = nullptr;
+        MTL::CompileOptions* compileOptions = MakeMetalCompileOptions(stage);
+        const auto libraryStart = std::chrono::steady_clock::now();
+        NS::String* sourceString = MakeNSString(msl);
+        MTL::Library* library = m_Device->newLibrary(sourceString, compileOptions, &error);
+#if defined(GE_PLATFORM_IOS)
+        if (library == nullptr && stage == MetalShaderStage::Fragment && !m_Capabilities.supportsBindlessResources)
+        {
+            // Older iOS compilers can fail optimizing large compatibility fragments.
+            // Retry with size optimization while preserving source and math settings.
+            compileOptions->setOptimizationLevel(MTL::LibraryOptimizationLevelSize);
+            library = m_Device->newLibrary(sourceString, compileOptions, &error);
+            if (library != nullptr)
+                Logger::Log::Info("MetalDevice: compiled '{}' with size optimization after a compiler failure", debugName);
+        }
+#endif
+        timing.LibraryMs += msSince(libraryStart);
+        compileOptions->release();
+        m_CompiledStageCount.fetch_add(1, std::memory_order_relaxed);
+        if (library == nullptr)
+        {
+            Logger::Log::Error("MetalDevice: MSL compile failed for '{}': {}", debugName,
+                               error != nullptr ? error->localizedDescription()->utf8String() : "unknown error");
+            DumpFailedMsl(msl, debugName);
+            return nullptr;
+        }
+        MTL::Function* fn = NewSpecializedFunction(library, entry.c_str());
+        library->release();
+        if (fn == nullptr)
+        {
+            Logger::Log::Error("MetalDevice: entry point '{}' not found in MSL source for '{}'", entry, debugName);
+        }
+        builtFn = fn;
+        return fn;
     }
-    else
-    {
-        msl.assign(reinterpret_cast<const char*>(source.data()), source.size());
-    }
+
+    msl.assign(reinterpret_cast<const char*>(source.data()), source.size());
     NS::Error* error = nullptr;
     MTL::CompileOptions* compileOptions = MakeMetalCompileOptions(stage);
     const auto libraryStart = std::chrono::steady_clock::now();
     NS::String* sourceString = MakeNSString(msl);
     MTL::Library* library = m_Device->newLibrary(sourceString, compileOptions, &error);
-#if defined(GE_PLATFORM_IOS)
-    if (library == nullptr && stage == MetalShaderStage::Fragment && !m_Capabilities.supportsBindlessResources)
-    {
-        // Older iOS compilers can fail optimizing large compatibility fragments.
-        // Retry with size optimization while preserving source and math settings.
-        compileOptions->setOptimizationLevel(MTL::LibraryOptimizationLevelSize);
-        library = m_Device->newLibrary(sourceString, compileOptions, &error);
-        if (library != nullptr)
-            Logger::Log::Info("MetalDevice: compiled '{}' with size optimization after a compiler failure", debugName);
-    }
-#endif
     timing.LibraryMs += msSince(libraryStart);
     compileOptions->release();
     m_CompiledStageCount.fetch_add(1, std::memory_order_relaxed);

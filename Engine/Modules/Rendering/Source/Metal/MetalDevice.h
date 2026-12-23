@@ -334,11 +334,13 @@ class MetalDevice : public IDevice
     }
     std::string GetHardwareDescription() const override;
 
-    // Shader stages taken from the shipped libraries, and stages compiled from MSL here, since start.
+    // Shader stages taken from the shipped libraries, reused from the in-memory stage cache,
+    // and compiled from MSL here, since start.
     struct StageLibraryCounts
     {
         uint32_t Shipped = 0;
         uint32_t Compiled = 0;
+        uint32_t Cached = 0;
     };
     StageLibraryCounts GetStageLibraryCounts() const;
     // Pipelines loaded from the shipped pipeline archive, and pipelines compiled here, since start.
@@ -684,11 +686,43 @@ class MetalDevice : public IDevice
                                     const SpecializationConstants* specialization, const std::string& debugName,
                                     StageBuildTiming& timing, MetalShaderTranslation& outTranslation);
 
+    struct StageFunctionKey
+    {
+        uint64_t TranslationKey = 0;
+        uint64_t OptionsHash = 0;
+        MetalShaderStage Stage = MetalShaderStage::Vertex;
+
+        bool operator==(const StageFunctionKey&) const = default;
+    };
+    struct StageFunctionKeyHash
+    {
+        size_t operator()(const StageFunctionKey& k) const noexcept
+        {
+            size_t h = static_cast<size_t>(k.TranslationKey);
+            h ^= static_cast<size_t>(k.OptionsHash) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h ^= static_cast<size_t>(k.Stage) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+    struct CachedStageFunction
+    {
+        MTL::Function* Function = nullptr; // owned (+1)
+        std::string EntryPoint;
+        uint32_t LocalSizeX = 0;
+        uint32_t LocalSizeY = 0;
+        uint32_t LocalSizeZ = 0;
+    };
+
     MetalShippedLibraries m_ShippedLibraries;
     MetalShippedPipelines m_ShippedPipelines;
     RecordLineWriter m_PipelineRecorder{&IsMetalPipelineRecordLine};
+    std::mutex m_StageFunctionMutex;
+    std::condition_variable m_StageFunctionCv;
+    FastHashMap<StageFunctionKey, CachedStageFunction, StageFunctionKeyHash> m_StageFunctions;
+    FastHashSet<StageFunctionKey, StageFunctionKeyHash> m_StageFunctionsInFlight;
     std::atomic<uint32_t> m_ShippedStageCount{0};
     std::atomic<uint32_t> m_CompiledStageCount{0};
+    std::atomic<uint32_t> m_CachedStageCount{0};
 
     MTL::Device* m_Device = nullptr;        // owned (+1)
     MTL::CommandQueue* m_GraphicsQueue = nullptr; // owned (+1)

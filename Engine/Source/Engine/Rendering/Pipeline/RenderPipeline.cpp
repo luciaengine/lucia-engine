@@ -1,5 +1,7 @@
 #include "Core/CpuProfiler.h"
+#include "Core/Engine.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 
 #include "Engine/Rendering/Pipeline/ExpressionEvaluator.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
@@ -2351,6 +2353,47 @@ void RenderPipelineInstance::EnsureNodeInstances()
     m_Outputs.Clear();
     for (const auto& o : m_Blueprint.outputs)
         m_Outputs.InsertOrAssign(o.name, o.resourceRef);
+
+    // Parallel-preload all distinct shader packages referenced by enabled passes into
+    // ShaderPackageIO's cache before serial node initialization runs.
+    if (const IDevice* device = m_Rs.GetDevice())
+    {
+        std::vector<std::string> packagesToPreload;
+        FlatSet<std::string> seenPackages;
+        for (const auto& nb : m_Blueprint.passes)
+        {
+            if (!nb.enabled || nb.passJson.find("\"shaderPkg\"") == std::string::npos)
+                continue;
+            const nlohmann::json parsed = nlohmann::json::parse(nb.passJson, nullptr, false);
+            if (!parsed.is_object())
+                continue;
+            std::string pkg;
+            if (JsonTryGetString(parsed, "shaderPkg", pkg) && !pkg.empty() && seenPackages.Insert(pkg))
+                packagesToPreload.push_back(std::move(pkg));
+            if (const auto fallbacks = parsed.find("shaderPkgFallbacks");
+                fallbacks != parsed.end() && fallbacks->is_array())
+            {
+                for (const auto& entry : *fallbacks)
+                {
+                    if (entry.is_string())
+                    {
+                        std::string fallback = entry.get<std::string>();
+                        if (!fallback.empty() && seenPackages.Insert(fallback))
+                            packagesToPreload.push_back(std::move(fallback));
+                    }
+                }
+            }
+        }
+        if (!packagesToPreload.empty())
+        {
+            const Rendering::ShaderSourceKind sourceKind = device->PreferredShaderSource();
+            JobSystem::WorkStealingThreadPool* pool =
+                packagesToPreload.size() > 1 ? GameEngine::EngineCore::GetInstance().FindJobSystem() : nullptr;
+            JobSystem::ParallelFor(pool, packagesToPreload.size(), [&](size_t index) {
+                (void)Rendering::LoadShaderPkgShared(packagesToPreload[index], sourceKind, nullptr);
+            });
+        }
+    }
 
     m_Nodes.Clear();
     for (const auto& nb : m_Blueprint.passes)
