@@ -1159,12 +1159,13 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
 
         auto& quickSec = Section(fields, "Quick shapes");
         auto& qRow = ToolRow(quickSec, "inspector-subtab-row");
-        constexpr const char* kQuick[] = {"Slender", "Curled", "Rounded"};
+        static constexpr const char* kQuick[] = {"Slender", "Curled", "Rounded"};
         for (int i = 0; i < 3; ++i)
         {
-            auto* b = ToolButton(qRow, "segmented-button", kQuick[i], [this, i] {
+            const char* label = kQuick[i];
+            auto* b = ToolButton(qRow, "segmented-button", label, [this, i, label] {
                 auto cur = FootFeatures::Read(m_Document.Model);
-                m_History.Begin(m_Undo, std::string("Foot quick shape ") + kQuick[i]);
+                m_History.Begin(m_Undo, std::string("Foot quick shape ") + label);
                 ApplyFootQuickShape(cur, i);
                 cur.Write(m_Document.Model);
                 m_History.Commit();
@@ -1181,12 +1182,13 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
 
         auto& toeSec = Section(fields, "Toe outline");
         auto& preRow = ToolRow(toeSec, "inspector-subtab-row");
-        constexpr const char* kToePre[] = {"Tapered", "Second leads", "Level front"};
+        static constexpr const char* kToePre[] = {"Tapered", "Second leads", "Level front"};
         for (int i = 0; i < 3; ++i)
         {
-            auto* b = ToolButton(preRow, "segmented-button", kToePre[i], [this, i] {
+            const char* label = kToePre[i];
+            auto* b = ToolButton(preRow, "segmented-button", label, [this, i, label] {
                 auto cur = FootFeatures::Read(m_Document.Model);
-                m_History.Begin(m_Undo, std::string("Toe outline ") + kToePre[i]);
+                m_History.Begin(m_Undo, std::string("Toe outline ") + label);
                 ApplyToeOutlinePreset(cur, i);
                 cur.Write(m_Document.Model);
                 m_History.Commit();
