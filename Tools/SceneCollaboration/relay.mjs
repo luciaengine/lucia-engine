@@ -240,7 +240,7 @@ function appendBoardAsset(media, data, partial, limit, video = false) {
   requireValid(bytes.length > 0 && bytes.length <= mediaChunk && data.offset + bytes.length <= data.size &&
     bytes.toString('base64') === data.bytes, 'Invalid take chunk');
   const received = fileSize(partial);
-  if (data.offset !== received) return received;
+  if (data.offset !== received) return { received, appended: false };
   if (received === 0 && video) {
     requireValid(bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp', 'Expected MP4 video');
   }
@@ -249,7 +249,7 @@ function appendBoardAsset(media, data, partial, limit, video = false) {
   }
   appendFileSync(partial, bytes, { mode: 0o600, flush: true });
   media.bytes += bytes.length;
-  return received + bytes.length;
+  return { received: received + bytes.length, appended: true };
 }
 
 function exchangeReference(media, data, file, upload, author, now) {
@@ -270,8 +270,9 @@ function exchangeReference(media, data, file, upload, author, now) {
   } else {
     saved = file + '.' + data.version;
     const partial = saved + '.part';
-    total = appendBoardAsset(media, data, partial, referenceLimit);
-    if (total !== data.size) return { received: total };
+    const { received, appended } = appendBoardAsset(media, data, partial, referenceLimit);
+    total = received;
+    if (!appended || total !== data.size) return { received: total };
     if (createHash('sha256').update(readFileSync(partial)).digest('hex') !== data.version) {
       rmSync(partial, { force: true });
       media.bytes -= total;
@@ -323,8 +324,8 @@ function exchangeBoardAsset(room, data, directory, roomName, author, now) {
     return { received: completed };
   }
   const partial = file + '.part';
-  const total = appendBoardAsset(media, data, partial, limit, video);
-  if (total === data.size) {
+  const { received: total, appended } = appendBoardAsset(media, data, partial, limit, video);
+  if (appended && total === data.size) {
     renameSync(partial, file);
     if (original) media.originals.add(data.name);
   }

@@ -84,7 +84,7 @@ function chartKey(vertices) {
     const values = [];
     for (const v of vertices)
         values.push(...v.p.toArray(), ...v.n.toArray(), ...v.print.toArray(), ...v.axis.toArray(), ...v.rgba, v.moisture, v.mass, v.crust);
-    return createHash('sha256').update('WeedsJS coat chart v1').update(Buffer.from(new Float64Array(values).buffer)).digest('hex');
+    return createHash('sha256').update('WeedsJS coat chart v2').update(Buffer.from(new Float64Array(values).buffer)).digest('hex');
 }
 export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
     const keys = [];
@@ -169,7 +169,8 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
                     const bitangent = new Vector3().crossVectors(axis, tangent);
                     if (bitangent.dot(vAxis) < 0) bitangent.negate();
                     const n = ink.normal;
-                    tangentNormal.set(n.dot(tangent), n.dot(bitangent), n.dot(axis));
+                    // glTF 2.0 normal maps point +G toward -V (image up), opposite vAxis (+V).
+                    tangentNormal.set(n.dot(tangent), -n.dot(bitangent), n.dot(axis));
                 }
                 for (let k = 0; k < 3; ++k)
                     normals[j + k] = Math.round(127.5 * (1 + tangentNormal.getComponent(k)));

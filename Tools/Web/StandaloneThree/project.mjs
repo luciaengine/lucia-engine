@@ -62,6 +62,7 @@ function supportedField(component, key, value) {
     const defaults = defaultOnly[component];
     if (!defaults || !Object.hasOwn(defaults, key)) return false;
     const expected = defaults[key];
+    if (expected instanceof Set) return expected.has(value);
     if (typeof expected === 'number') return typeof value === 'number' && Math.abs(value - expected) < 0.00001;
     if (Array.isArray(expected)) return JSON.stringify(value) === JSON.stringify(expected);
     return value === expected;

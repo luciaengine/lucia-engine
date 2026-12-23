@@ -4,6 +4,7 @@ import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
 
 test('Gold joins paint across a duplicated edge, feathers to bare rock and stays on the hit sheet', async () => {
@@ -107,6 +108,70 @@ test('Gold joins paint across a duplicated edge, feathers to bare rock and stays
         for (let row = 0; row < pixels.length; row += width * 4 + 1)
             for (let x = 0; x < width; ++x) alpha.add(pixels[row + 4 + 4 * x]);
         assert.ok(alpha.has(0) && alpha.has(255) && alpha.size > 32, 'coat has a gradual pigment boundary');
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('encodePatch encodes tangent-space normal green channel along -dP/dV per glTF 2.0 convention', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lucia-moss-normal-'));
+    try {
+        await cp(new URL('./moss/', import.meta.url), join(dir, 'moss'), { recursive: true });
+        await symlink(
+            new URL('../../../Apps/WebLibrary/ts/node_modules/', import.meta.url),
+            join(dir, 'node_modules'),
+            'junction'
+        );
+        const { encodePatch } = await import(pathToFileURL(join(dir, 'moss/surface-glb.mjs')).href);
+        const { Matrix3, Vector3 } = await import(
+            pathToFileURL(join(dir, 'node_modules/three/build/three.module.js')).href
+        );
+        const makeVertex = (x, y, z) => ({
+            p: new Vector3(x, y, z),
+            n: new Vector3(0, 1, 0),
+            print: new Vector3(),
+            axis: new Vector3(0, 1, 0),
+            rgba: [0.2, 0.5, 0.1, 1],
+            moisture: 1,
+            mass: 1,
+            crust: 0
+        });
+        // v0 -> v1 is +U (+X), v0 -> v2 is +V (+Z), geometric normal is +Y.
+        const triangle = [makeVertex(0, 0, 0), makeVertex(1, 0, 0), makeVertex(0, 0, 1)];
+        const stamp = { center: new Vector3(), inverse: new Matrix3(), toLocalNormal: new Matrix3() };
+        const tilted = new Vector3(0.4, 0.8, 0.4).normalize();
+        const glb = encodePatch([triangle], stamp, () => ({
+            rgba: [0.2, 0.5, 0.1, 1],
+            normal: tilted,
+            roughness: 0.8
+        }));
+        const jsonLength = glb.readUInt32LE(12);
+        const doc = JSON.parse(glb.subarray(20, 20 + jsonLength));
+        const bin = glb.subarray(28 + jsonLength);
+        const normalTexture = doc.materials[0].normalTexture.index;
+        const normalImage = doc.images[doc.textures[normalTexture].source];
+        const view = doc.bufferViews[normalImage.bufferView];
+        const png = bin.subarray(view.byteOffset, view.byteOffset + view.byteLength);
+        const width = png.readUInt32BE(16);
+        const idat = png.indexOf('IDAT');
+        const rows = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+        const sampleOffset = 8 * (width * 4 + 1) + 1 + 8 * 4;
+        const r = rows[sampleOffset];
+        const g = rows[sampleOffset + 1];
+        const b = rows[sampleOffset + 2];
+        // Decode as ModelAssetLoadGltf + adapter_forward + GE_DecodeTangentNormal do:
+        // T = +dP/dU (+X), B = -dP/dV (-Z), N = +Y.
+        const nx = (r / 255) * 2 - 1;
+        const ny = (g / 255) * 2 - 1;
+        const nz = (b / 255) * 2 - 1;
+        const reconstructed = new Vector3(nx, nz, -ny).normalize();
+        assert.ok(r > 128, `expected R > 128 for +dP/dU tilt, got ${r}`);
+        assert.ok(g < 128, `expected G < 128 for +dP/dV tilt (glTF -V green), got ${g}`);
+        assert.ok(b > 128, `expected B > 128 for +N component, got ${b}`);
+        assert.ok(
+            reconstructed.distanceTo(tilted) < 0.02,
+            `reconstructed normal ${reconstructed.toArray()} did not match ${tilted.toArray()}`
+        );
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

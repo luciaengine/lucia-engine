@@ -25,16 +25,33 @@ export const simulationDefaults = {
     },
     boxcollidershape: { enabled: true },
     spherecollidershape: { enabled: true },
-    navigationsurface: { mode: 0, gridtype: 0, fitbounds: true, center: [0, 0, 0], extent: [50, 50, 50] },
+    navigationsurface: {
+        mode: new Set([0, 'Mesh']),
+        gridtype: new Set([0, 'Square']),
+        fitbounds: true,
+        center: [0, 0, 0],
+        extent: [50, 50, 50],
+    },
     navigationagent: { smoothpaths: true, replaninterval: 2 },
 };
 
 const defaultStep = 1 / 60;
 const maxActors = 4096;
+const navigationSourcePolicies = new Map([['Auto', 0], ['Include', 1], ['Exclude', 2]]);
 
 function integer(value, min, max) {
     if (!Number.isInteger(value)) throw new Error('Expected an integer property');
     return number(value, min, max);
+}
+
+function readNavigationPolicy(value) {
+    if (value === undefined) return 0;
+    if (typeof value === 'string') {
+        const mapped = navigationSourcePolicies.get(value);
+        if (mapped !== undefined) return mapped;
+        throw new Error('Unsupported NavigationSource.policy: ' + value);
+    }
+    return integer(value, 0, 2);
 }
 
 function readWorld(props) {
@@ -133,7 +150,7 @@ export function projectSimulation(catalog, entities, sceneFile) {
                 navigation = readSurface(props.navigationsurface, row.id);
             }
             if (props.navigationagent) readAgent(props.navigationagent, row);
-            if (props.navigationsource) row.navigationPolicy = integer(props.navigationsource.policy ?? 0, 0, 2);
+            if (props.navigationsource) row.navigationPolicy = readNavigationPolicy(props.navigationsource.policy);
         } catch (error) {
             throw new Error(sceneFile + ' [' + row.id + '] ' + error.message, { cause: error });
         }

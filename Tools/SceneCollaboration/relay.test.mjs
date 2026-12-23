@@ -203,6 +203,44 @@ test('generated media is visible to a second editor only when complete and canno
   });
 });
 
+test('mismatched-offset upload with size matching partial bytes does not finalize or discard partial file', async () => {
+  await useRelay({}, async send => {
+    const alice = (await send('scene/join', { name: 'Alice' })).body;
+    const bob = (await send('scene/join', { name: 'Bob' })).body;
+    const name = 'video-abcdef1234567890abcdef1234567890.mp4';
+    const media = Buffer.from('0000ftyp-full-media-payload');
+    const write = (offset, end, size = media.length) => send('scene/boardAsset', {
+      session: alice.session, name, offset, size, bytes: media.subarray(offset, end).toString('base64'),
+    });
+    const read = offset => send('scene/boardAsset', { session: bob.session, name, offset });
+
+    assert.equal((await write(0, 12)).body.received, 12);
+    // Mismatched offset (0 !== 12) with size === received (12) must not promote .part to final.
+    const mismatch = await write(0, 12, 12);
+    assert.equal(mismatch.code, 200);
+    assert.equal(mismatch.body.received, 12);
+    assert.equal((await read(0)).code, 404);
+    assert.equal((await write(12, media.length)).body.received, media.length);
+    assert.deepEqual(Buffer.from((await read(0)).body.bytes, 'base64'), media);
+
+    // Same invariant for reference uploads: mismatched offset with size === received must not delete .part.
+    const refName = 'reference-' + 'c'.repeat(64) + '.webp';
+    const refBytes = Buffer.from('RIFF\x04\0\0\0WEBP', 'ascii');
+    const refVersion = createHash('sha256').update(refBytes).digest('hex');
+    const writeRef = (offset, end, size = refBytes.length) => send('scene/boardAsset', {
+      session: alice.session, name: refName, version: refVersion, expected: '', offset, size,
+      bytes: refBytes.subarray(offset, end).toString('base64'),
+    });
+    assert.equal((await writeRef(0, 6)).body.received, 6);
+    const refMismatch = await writeRef(0, 6, 6);
+    assert.equal(refMismatch.code, 200);
+    assert.equal(refMismatch.body.received, 6);
+    assert.equal((await writeRef(6, refBytes.length)).body.received, refBytes.length);
+    const refDownload = await send('scene/boardAsset', { session: bob.session, name: refName, version: refVersion, offset: 0 });
+    assert.deepEqual(Buffer.from(refDownload.body.bytes, 'base64'), refBytes);
+  });
+});
+
 
 test('reference images use the chunked room transfer independently of video originals', async () => {
   await useRelay({}, async send => {

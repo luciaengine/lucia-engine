@@ -140,6 +140,40 @@ test('bundles local simulation and preserves independent navigation sources', as
     }, { fixture: simulationFixtures, sceneFile: simulationScene });
 });
 
+test('exports editor-serialized NavigationSurface and NavigationSource enum strings', async () => {
+    await withProject(async ({ scenePath, output, runExport }) => {
+        const original = await readFile(scenePath, 'utf8');
+        const base = original
+            .replace('NavigationSurface.fitBounds = true',
+                'NavigationSurface.Mode = Mesh\nNavigationSurface.GridType = Square\nNavigationSurface.fitBounds = true')
+            .replace('BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)',
+                'BoxColliderShape.halfExtents = (0.25, 0.5, 0.25)\nNavigationSource.Policy = Include')
+            .replace('Transform.position = (-4, 0, 1.5)', 'Transform.position = (-6, 0, 1.5)')
+            .replace('NavigationAgent.speed = 2.5', 'NavigationAgent.speed = 2.5\nNavigationAgent.surface = $surface');
+
+        await writeFile(scenePath, base.replace('NavigationSource.Policy = Include', 'NavigationSource.Policy = Exclude'));
+        assert.throws(runExport, /NavigationAgent walker starts outside the baked surface/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+
+        await writeFile(scenePath, base.replace('NavigationSurface.Mode = Mesh', 'NavigationSurface.Mode = Grid'));
+        assert.throws(runExport, /Unsupported property NavigationSurface\.mode/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+
+        await writeFile(scenePath, base.replace('NavigationSurface.GridType = Square', 'NavigationSurface.GridType = Hex'));
+        assert.throws(runExport, /Unsupported property NavigationSurface\.gridtype/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+
+        await writeFile(scenePath, base.replace('NavigationSource.Policy = Include', 'NavigationSource.Policy = Unknown'));
+        assert.throws(runExport, /Unsupported NavigationSource\.policy/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+
+        await writeFile(scenePath, base + '\n[entity id="auto_source"]\nName.value = "Auto Source"\nTransform.position = (0, 0, 0)\nNavigationSource.Policy = Auto\n');
+        runExport();
+        const bundle = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(bundle, /Sphere Agent/);
+    }, { fixture: simulationFixtures, sceneFile: simulationScene });
+});
+
 test('refuses an agent that references an entity without a NavigationSurface', async () => {
     await withProject(async ({ scenePath, output, runExport }) => {
         const source = await readFile(scenePath, 'utf8');
