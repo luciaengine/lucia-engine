@@ -153,19 +153,25 @@ std::vector<ProjectedSplat2D> SortSplatsBackToFront(const SplatCloud& cloud,
         const float32 ndcX = clipPos.x / clipPos.w;
         const float32 ndcY = clipPos.y / clipPos.w;
         const float32 ndcZ = clipPos.z / clipPos.w;
-        if (ndcZ < -0.05f || ndcZ > 1.05f || std::abs(ndcX) > 1.5f || std::abs(ndcY) > 1.5f)
+        if (ndcZ < 0.0f || ndcZ > 1.0f || std::abs(ndcX) > 1.3f || std::abs(ndcY) > 1.3f)
         {
             continue;
         }
 
         const glm::mat3 cov3D = cloud.ComputeCovariance3D(i).GetGLM();
+        const float32 invProjX = 1.0f / std::max(std::abs(projMatrix[0][0]), 1.0e-4f);
+        const float32 invProjY = 1.0f / std::max(std::abs(projMatrix[1][1]), 1.0e-4f);
+        const float32 limX = 1.3f * invProjX;
+        const float32 limY = 1.3f * invProjY;
+        const float32 tx = std::clamp(viewPos.x / viewPos.z, -limX, limX) * viewPos.z;
+        const float32 ty = std::clamp(viewPos.y / viewPos.z, -limY, limY) * viewPos.z;
         const float32 invZ = 1.0f / viewPos.z;
         const float32 invZ2 = invZ * invZ;
-        // EWA Jacobian projecting view-space delta to screen-pixel coordinates (column-major glm::mat3)
+        // EWA Jacobian matching Y-down CenterPx.y = (0.5 - ndcY * 0.5) * viewportHeight (column-major glm::mat3)
         const glm::mat3 J(
             focalX * invZ, 0.0f, 0.0f,
-            0.0f, focalY * invZ, 0.0f,
-            -focalX * viewPos.x * invZ2, -focalY * viewPos.y * invZ2, 0.0f);
+            0.0f, -focalY * invZ, 0.0f,
+            -focalX * tx * invZ2, focalY * ty * invZ2, 0.0f);
         const glm::mat3 T = J * V3;
         const glm::mat3 cov2D = T * cov3D * glm::transpose(T);
 
@@ -182,7 +188,8 @@ std::vector<ProjectedSplat2D> SortSplatsBackToFront(const SplatCloud& cloud,
         const float32 mid = 0.5f * (a + c);
         const float32 disc = std::sqrt(std::max(0.1f, mid * mid - det));
         const float32 maxEig = std::max(mid + disc, mid - disc);
-        const float32 radiusPx = std::ceil(3.0f * std::sqrt(std::max(maxEig, 0.0f)));
+        const float32 maxRadius = static_cast<float32>(std::max(viewportWidth, viewportHeight));
+        const float32 radiusPx = std::min(std::ceil(3.0f * std::sqrt(std::max(maxEig, 0.0f))), maxRadius);
 
         ProjectedSplat2D item;
         item.SourceIndex = i;

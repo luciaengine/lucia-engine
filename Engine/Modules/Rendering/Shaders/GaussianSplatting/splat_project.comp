@@ -157,6 +157,11 @@ void main()
     if (opacity > 1.0e-4 && viewPos.z > pc.nearZ && abs(clipPos.w) > 1e-6)
     {
         vec3 ndc = clipPos.xyz / clipPos.w;
+        if (ndc.z < 0.0 || ndc.z > 1.0 || abs(ndc.x) > 1.3 || abs(ndc.y) > 1.3)
+        {
+            projected[idx] = outSplat;
+            return;
+        }
         float focalX = 0.5 * pc.viewportSize.x * abs(pc.projMatrix[0][0]);
         float focalY = 0.5 * pc.viewportSize.y * abs(pc.projMatrix[1][1]);
 
@@ -165,12 +170,20 @@ void main()
         mat3 M = mat3(regMat) * (R * S);
         mat3 cov3D = M * transpose(M);
 
+        float invProjX = 1.0 / max(abs(pc.projMatrix[0][0]), 1e-4);
+        float invProjY = 1.0 / max(abs(pc.projMatrix[1][1]), 1e-4);
+        float limX = 1.3 * invProjX;
+        float limY = 1.3 * invProjY;
+        float tx = clamp(viewPos.x / viewPos.z, -limX, limX) * viewPos.z;
+        float ty = clamp(viewPos.y / viewPos.z, -limY, limY) * viewPos.z;
+
         float invZ = 1.0 / viewPos.z;
         float invZ2 = invZ * invZ;
+        // Match Y-down centerPx.y = (0.5 - ndc.y * 0.5) * viewportSize.y
         mat3 J = mat3(
             focalX * invZ, 0.0, 0.0,
-            0.0, focalY * invZ, 0.0,
-            -focalX * viewPos.x * invZ2, -focalY * viewPos.y * invZ2, 0.0
+            0.0, -focalY * invZ, 0.0,
+            -focalX * tx * invZ2, focalY * ty * invZ2, 0.0
         );
         mat3 T = J * mat3(pc.viewMatrix);
         mat3 cov2D = T * cov3D * transpose(T);
@@ -183,10 +196,11 @@ void main()
         {
             float mid = 0.5 * (a + c);
             float maxEig = mid + sqrt(max(0.1, mid * mid - det));
+            float maxRadius = max(pc.viewportSize.x, pc.viewportSize.y);
             outSplat.centerPx = vec2((ndc.x * 0.5 + 0.5) * pc.viewportSize.x, (0.5 - ndc.y * 0.5) * pc.viewportSize.y);
             outSplat.conicAB = vec2(c / det, -b / det);
             outSplat.conicC = a / det;
-            outSplat.radiusPx = ceil(3.0 * sqrt(max(maxEig, 0.0)));
+            outSplat.radiusPx = min(ceil(3.0 * sqrt(max(maxEig, 0.0))), maxRadius);
             outSplat.reverseZDepth = ndc.z;
         }
     }

@@ -126,6 +126,7 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     const ECS::EntityHandle entity = world->CreateEntity();
                     world->AddComponentImmediate(entity, Components::MakeName(kDemoEntityName));
                     Components::Transform xf{};
+                    xf.Position = Mathematics::WorldPosition(0.0, 0.08, 0.0);
                     xf.Basis = Mathematics::Matrix3x3::Identity();
                     world->AddComponentImmediate(entity, xf);
 

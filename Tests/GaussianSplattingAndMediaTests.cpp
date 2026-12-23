@@ -455,4 +455,49 @@ TEST(GaussianSplattingAndMediaTests, DemoSplatSceneBuildsAndIsolatesWatchtowerFr
     EXPECT_GT(sel.Bounds.min.y, 0.1f);
 }
 
+TEST(GaussianSplattingAndMediaTests, SortSplatsUsesYDownEwaJacobianAndBoundsRadius)
+{
+    GaussianSplatting::SplatCloud cloud;
+    // 1. Anisotropic splat tilted +45 deg around +Z (elongated along +X/+Y in world -> +X/-Y in Y-down pixels)
+    GaussianSplatting::SplatGaussian tilted;
+    tilted.Position = {0.0f, 0.0f, 5.0f};
+    tilted.Scale = {0.8f, 0.15f, 0.15f};
+    tilted.Rotation = Mathematics::Quaternion::FromAxisAngle({0.0f, 0.0f, 1.0f}, Mathematics::ToRadians(45.0f));
+    tilted.Opacity = 0.9f;
+    cloud.Splats.push_back(tilted);
+
+    // 2. Huge splat right in front of the camera -> RadiusPx must be clamped to max viewport dimension
+    GaussianSplatting::SplatGaussian huge;
+    huge.Position = {0.0f, 0.0f, 1.5f};
+    huge.Scale = {20.0f, 20.0f, 1.0f};
+    huge.Rotation = Mathematics::Quaternion::Identity();
+    huge.Opacity = 0.9f;
+    cloud.Splats.push_back(huge);
+
+    // 3. Far off-screen splat -> must be culled by frustum bounds
+    GaussianSplatting::SplatGaussian offscreen;
+    offscreen.Position = {10.0f, 0.0f, 0.5f};
+    offscreen.Scale = {0.5f, 0.5f, 0.5f};
+    offscreen.Rotation = Mathematics::Quaternion::Identity();
+    offscreen.Opacity = 0.9f;
+    cloud.Splats.push_back(offscreen);
+    cloud.RecomputeBounds();
+
+    const Mathematics::Matrix4x4 view = Mathematics::Matrix4x4::LookAt({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f});
+    const Mathematics::Matrix4x4 proj = Mathematics::Matrix4x4::PerspectiveReverseZ(Mathematics::ToRadians(60.0f), 16.0f / 9.0f, 0.1f, 100.0f);
+    constexpr uint32 kW = 1280u;
+    constexpr uint32 kH = 720u;
+
+    const auto sorted = GaussianSplatting::SortSplatsBackToFront(cloud, {0.0f, 0.0f, 0.0f}, view, proj, kW, kH, 0.1f);
+    ASSERT_EQ(sorted.size(), 2u);
+
+    // Reverse-Z back-to-front: tilted (z=5) sorts before huge (z=1.5)
+    EXPECT_EQ(sorted[0].SourceIndex, 0u);
+    EXPECT_GT(sorted[0].ConicInvCov2D.y, 0.0f)
+        << "Y-down EWA Jacobian must produce positive off-diagonal conic for +45 deg XY splat";
+
+    EXPECT_EQ(sorted[1].SourceIndex, 1u);
+    EXPECT_LE(sorted[1].RadiusPx, static_cast<float32>(std::max(kW, kH)));
+}
+
 } // namespace
