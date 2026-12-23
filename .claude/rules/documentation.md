@@ -38,7 +38,7 @@ A page is Markdown with directives, in an `.mdx` file. No per-page styling, no i
   ::::tab[C#]
 
   :::caution[C# binding pending]
-  No managed call yet; tracked as [OpenEngine issue #14](https://github.com/Game-Crafters-Guild/OpenEngine/issues/14).
+  No managed call yet; tracked as [Lucia Engine issue #14](https://github.com/luciaengine/lucia-engine/issues/14).
   :::
 
   ::::

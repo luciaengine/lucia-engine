@@ -300,7 +300,7 @@ if [[ -f "$desktop_src" ]]; then
   done < "$desktop_src" > "$desktop_dst"
 elif [[ -f "$remote_dir/icon.png" ]]; then
   printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Version=1.0' "Name=$name_value" \
-    'Comment=Open Engine Player' "Exec=\"$exec_value\"" "Path=$dir_value" "Icon=$dir_value/icon.png" \
+    'Comment=Lucia Engine Player' "Exec=\"$exec_value\"" "Path=$dir_value" "Icon=$dir_value/icon.png" \
     'Terminal=false' 'Categories=Game;' 'StartupWMClass=Player' > "$desktop_dst"
 else
   echo 'No icon.png in package; skipping .desktop install.'

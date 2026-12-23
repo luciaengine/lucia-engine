@@ -1,4 +1,4 @@
-package org.openengine.player;
+package com.luciaengine.player;
 
 import android.content.pm.PackageManager;
 import android.content.pm.ApplicationInfo;

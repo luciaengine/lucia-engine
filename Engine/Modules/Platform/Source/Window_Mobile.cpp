@@ -65,7 +65,7 @@ bool Window::Create(const WindowDesc& desc)
     s_Windows.push_back(this);
     m_IsFullscreen = true;
     m_CurrentTitle = desc.Title;
-    SDL_SetPointerProperty(SDL_GetWindowProperties(window), "openengine.window", this);
+    SDL_SetPointerProperty(SDL_GetWindowProperties(window), "lucia.window", this);
     return true;
 }
 void Window::Destroy()
@@ -108,7 +108,7 @@ void Window::DispatchMobileEvent(const SDL_Event& event)
     else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) id = event.button.windowID;
     auto* window = SDL_GetWindowFromID(id);
     if (!window) return;
-    auto* self = static_cast<Window*>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), "openengine.window", nullptr));
+    auto* self = static_cast<Window*>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), "lucia.window", nullptr));
     if (!self) return;
     switch (event.type)
     {

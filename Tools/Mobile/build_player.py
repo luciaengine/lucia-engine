@@ -347,7 +347,7 @@ def android_package(request, cache, installed, scratch, identifier, name, manage
         <uses-permission android:name="android.permission.INTERNET"/>
         <uses-permission android:name="android.permission.VIBRATE"/>
         <application android:label="{escape(json.loads(Path(request['gameConfigPath']).read_text()).get('gameName', name), {'"': '&quot;'})}" android:hasCode="true" android:debuggable="{str(request['configuration'] != 'Release').lower()}" android:extractNativeLibs="true" {icon_attribute}>
-        <activity android:name="org.openengine.player.PlayerActivity" android:exported="true"
+        <activity android:name="com.luciaengine.player.PlayerActivity" android:exported="true"
           android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
           android:screenOrientation="{orientation}">
           <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -478,7 +478,7 @@ def main():
     name = request['artifactName']
     if not name or name.startswith('.') or Path(name).name != name:
         raise RuntimeError('Invalid mobile artifact name.')
-    identifier = request.get('applicationIdentifier') or 'org.openengine.game.g' + hashlib.sha256(str(project).encode()).hexdigest()[:12]
+    identifier = request.get('applicationIdentifier') or 'com.luciaengine.game.g' + hashlib.sha256(str(project).encode()).hexdigest()[:12]
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', identifier):
         raise RuntimeError('Application identifier must use reverse-domain segments starting with a letter.')
     request['applicationIdentifier'] = identifier

@@ -10,7 +10,7 @@ if(ANDROID)
     target_link_options(Player PRIVATE
         "LINKER:--defsym=lucia_android_player_configuration_$<CONFIG>=1")
 else()
-    set(GE_MOBILE_APP_IDENTIFIER "org.openengine.player" CACHE STRING "Mobile application identifier")
+    set(GE_MOBILE_APP_IDENTIFIER "com.luciaengine.player" CACHE STRING "Mobile application identifier")
     add_executable(Player MACOSX_BUNDLE ${sources})
     set_target_properties(Player PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER "${GE_MOBILE_APP_IDENTIFIER}"

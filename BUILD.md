@@ -37,8 +37,8 @@ The Developer Command Prompt opens inside the Visual Studio installation folder;
 rem C:\Dev is an example: any folder works whose path has no spaces and is outside Program Files
 mkdir C:\Dev
 cd /d C:\Dev
-git clone https://github.com/Game-Crafters-Guild/OpenEngine.git
-cd OpenEngine
+git clone https://github.com/luciaengine/lucia-engine.git
+cd lucia-engine
 cmake --preset vs2026-x64-local
 cmake --build --preset vs2026-x64-local --config DebugFast --target Editor -j 12
 cmake --build --preset vs2026-x64-local --target McpServer
@@ -55,8 +55,8 @@ Faster no-op and incremental builds than MSBuild; the compiler is the same. `cl.
 rem C:\Dev is an example: any folder works whose path has no spaces and is outside Program Files
 mkdir C:\Dev
 cd /d C:\Dev
-git clone https://github.com/Game-Crafters-Guild/OpenEngine.git
-cd OpenEngine
+git clone https://github.com/luciaengine/lucia-engine.git
+cd lucia-engine
 cmake --preset ninja-x64-local
 cmake --build --preset ninja-x64-local --config DebugFast --target Editor -j 12
 cmake --build --preset ninja-x64-local --target McpServer
@@ -377,7 +377,7 @@ Set `VCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON` to skip the defaults. List the featu
 - **"Target not found"** for a test or example: the option gating it is off; configure again with `-DBUILD_TESTING=ON`, `-DBUILD_EXAMPLES=ON` and so on.
 - **Configure stops because dependencies moved, or a link fails with `LNK1104: cannot open ...lib`** after a pull: a dependency version moved; see the note in [Quick start](#quick-start).
 - **Export in a configuration of the other CRT flavor fails with "the vcpkg installed tree has no ... runtime DLLs"**: a Debug export from a release-CRT editor (or the reverse) takes that flavor's runtime DLLs from the engine build's vcpkg tree, which an editor outside its build tree cannot find. Run it from `build/<preset>/bin/<Config>/`, set `build.vcpkgInstalledDir` in the project's `.Editor/ProjectSettings.json` to that tree's `vcpkg_installed` folder, or export in a configuration of the editor's own flavor.
-- **`C1083: Cannot open compiler generated file: ''`**: the clone sits too deep and object paths overflow Windows' 260-character limit. Clone near a drive root (for example `C:\Dev\OpenEngine`).
+- **`C1083: Cannot open compiler generated file: ''`**: the clone sits too deep and object paths overflow Windows' 260-character limit. Clone near a drive root (for example `C:\Dev\lucia-engine`).
 - **Editor misbehaves after a build**: a build overwrites the staged runtime in place; restart any editor that was running from that build directory.
 - **Example window opens then closes**: run it from `build/<preset>/bin/<Config>/Demos`; shaders resolve relative to the working directory.
 - **`Failed to create window surface! Error: -7`**: the Vulkan instance has no window-surface extension. On macOS, install the Vulkan SDK and configure again (set `VULKAN_SDK` if it is not under `~/VulkanSDK/<version>`). On Linux, install the windowing packages from *Prerequisites*; for a pure Wayland session see the note there.

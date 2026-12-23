@@ -86,7 +86,7 @@ struct SpeechInput::Impl : std::enable_shared_from_this<SpeechInput::Impl>
     std::atomic<bool> running{false};
     // False once the owner cancels: the main-thread wrappers drop anything still queued.
     std::shared_ptr<std::atomic<bool>> delivery;
-    dispatch_queue_t queue = dispatch_queue_create("com.openengine.speech-input", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t queue = dispatch_queue_create("com.luciaengine.speech-input", DISPATCH_QUEUE_SERIAL);
 
     void StopAudio()
     {

@@ -59,6 +59,6 @@ This skill came to this repository through two adaptations:
 
 1. [danyuchn/asd-ste100-skill](https://github.com/danyuchn/asd-ste100-skill) wrote the original skill, under the MIT license (Copyright (c) 2026 Dustin Yuchen Teng).
 2. PostHog adapted it as [`products/posthog_ai/skills/writing-simplified-technical-english`](https://github.com/PostHog/posthog/tree/master/products/posthog_ai/skills/writing-simplified-technical-english) in [PostHog/posthog](https://github.com/PostHog/posthog), under the MIT Expat license that covers that path (Copyright (c) 2020-2026 PostHog Inc.).
-3. This copy takes the PostHog version and changes the house-style line to OpenEngine.
+3. This copy takes the PostHog version and changes the house-style line to Lucia Engine.
 
 `LICENSE` in this folder holds both notices.
