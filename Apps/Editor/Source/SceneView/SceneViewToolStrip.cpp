@@ -101,7 +101,16 @@ void RegisteredToolStrip::Populate(UIElement& strip, ToolStripPlacement placemen
 
         auto button = std::make_unique<Button>();
         button->SetId(RegisteredToolButtonId(placement, entry.Id));
-        button->AddClass("scene-tool-btn");
+        if (placement == ToolStripPlacement::Pinned)
+        {
+            button->AddClass("small");
+            button->AddClass("secondary");
+            button->AddClass("icon-button");
+        }
+        else
+        {
+            button->AddClass("scene-tool-btn");
+        }
         if (!entry.ButtonClass.empty())
             button->AddClass(entry.ButtonClass);
         if (actions.SetIcon && !entry.Icon.empty())

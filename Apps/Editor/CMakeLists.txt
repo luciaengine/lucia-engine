@@ -363,6 +363,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/BuiltInInspectorRegistration.cpp
 	Source/Inspectors/ComponentIconClass.cpp
 	Source/Inspectors/ComponentPresets.cpp
+	Source/Inspectors/ComponentSortOrder.cpp
 	Source/Inspectors/DefaultComponentInspector.cpp
 	Source/Inspectors/GeneratedEntityNotice.cpp
 	Source/Inspectors/InspectorEntityActivity.cpp

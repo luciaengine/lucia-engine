@@ -533,3 +533,50 @@ TEST(SceneViewToolbarLayoutTests, MossToolToggleRendersDesaturatedGray)
     EXPECT_FLOAT_EQ(togglePtr->GetResolvedStyle().Visual.BackgroundImage.Saturation, 0.0f);
     EXPECT_FLOAT_EQ(swatchPtr->GetResolvedStyle().Visual.BackgroundImage.Saturation, 1.0f);
 }
+
+TEST(SceneViewToolbarLayoutTests, SurfaceToolIconsUseWhiteArtworkAndSharedIconButtonStyle)
+{
+    for (const char* iconPath : {"Assets/Icons/surface-blend.svg", "Assets/Icons/surface-aging.svg"})
+    {
+        const std::string svg = InspectorLayoutTesting::ReadEditorFile(iconPath);
+        ASSERT_FALSE(svg.empty()) << iconPath;
+        EXPECT_NE(svg.find("width=\"24\""), std::string::npos) << iconPath;
+        EXPECT_NE(svg.find("height=\"24\""), std::string::npos) << iconPath;
+        EXPECT_NE(svg.find("white"), std::string::npos) << iconPath;
+        EXPECT_EQ(svg.find("currentColor"), std::string::npos) << iconPath;
+    }
+
+    auto root = std::make_unique<UIElement>();
+    auto toolbar = std::make_unique<UIElement>();
+    toolbar->AddClass("sceneview-toolbar");
+    auto pinned = std::make_unique<Button>();
+    pinned->AddClass("small");
+    pinned->AddClass("secondary");
+    pinned->AddClass("icon-button");
+    UIElement* pinnedPtr = pinned.get();
+    toolbar->AddChild(std::move(pinned));
+    root->AddChild(std::move(toolbar));
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ExtraSheets = {
+        "Assets/UI/theme/tokens.css",
+        GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/Button.css",
+        "Assets/UI/panels/SceneViewPanel.css",
+    };
+    if (!fixture.Build(std::move(root)))
+    {
+        if (fixture.Diagnostic == kNoDevice)
+            GTEST_SKIP() << fixture.Diagnostic;
+        FAIL() << fixture.Diagnostic;
+    }
+
+    EXPECT_FLOAT_EQ(pinnedPtr->GetLayoutWidth(), 24.0f);
+    EXPECT_FLOAT_EQ(pinnedPtr->GetLayoutHeight(), 24.0f);
+    const auto& style = pinnedPtr->GetResolvedStyle();
+    EXPECT_FLOAT_EQ(style.Visual.Opacity, 1.0f);
+    EXPECT_EQ(style.Visual.BackgroundColor, 0x00000000u);
+    const auto standardTint = pinnedPtr->GetResolvedStyle().GetCustomColor("--ui_icon_tint_standard"_sid);
+    ASSERT_TRUE(standardTint.has_value());
+    EXPECT_TRUE(style.Visual.BackgroundImage.HasTint);
+    EXPECT_EQ(style.Visual.BackgroundImage.Tint, *standardTint);
+}

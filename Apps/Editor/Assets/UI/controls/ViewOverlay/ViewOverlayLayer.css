@@ -65,6 +65,11 @@
 	width: 360px;
 }
 
+/* ShaderCompileProgressOverlay: wide enough for combined shader and texture progress without clipping. */
+.shader-compile-progress {
+	width: 320px;
+}
+
 /* SceneViewNoticeOverlay: a sentence, not a status. It takes the width its text needs up to
    640 px and wraps past that, so the fix the notice names is never cut off. */
 .scene-view-notice {

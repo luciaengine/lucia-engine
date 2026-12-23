@@ -4,6 +4,7 @@
 #include "UI/ViewOverlay/ViewOverlay.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -17,12 +18,15 @@ struct EditorContext;
 namespace GameEngine::Editor
 {
 
-/// "Compiling shaders... N / M" on the Scene View while the material prewarm queue drains (a cold
-/// shader cache is a long stretch of dark fallback materials with no other signal), counted for
-/// this batch rather than for the session. Holds the final "M / M" briefly once the queue drains,
-/// so a fast warm burst does not strobe, and stays hidden while an opened scene resolves: the
-/// "Loading scene" banner (SceneLoadProgressOverlay) takes precedence. Logs the progress as
-/// "[ShaderWarmup]" lines.
+/// Formats the Scene View top-center background processing pill text for on-demand shader compiles
+/// and pending texture preparation; returns empty when neither is active.
+std::string BackgroundProcessingBannerText(bool shadersActive, uint64_t shadersDone, uint64_t shadersTotal,
+                                           size_t texturesPreparing);
+
+/// Reports on-demand shader compiles and pending texture preparation on the Scene View using one
+/// shared pill. Holds the final "M / M" shader count briefly after the queue drains so a fast burst
+/// does not strobe, and stays hidden while an opened scene resolves (SceneLoadProgressOverlay takes
+/// precedence). Logs shader batch progress as "[ShaderWarmup]" lines.
 class ShaderCompileProgressOverlay final : public ViewOverlay
 {
   public:
@@ -39,6 +43,7 @@ class ShaderCompileProgressOverlay final : public ViewOverlay
     const EditorContext& m_Context;
     std::vector<UIElement::WeakRef<Label>> m_Banners;
     bool m_Shown = false;
+    std::string m_ShownText;
     // The batch: opened on the idle-to-busy edge, with the completed count then as its baseline.
     bool m_BatchActive = false;
     uint64_t m_BatchBaseCompleted = 0;

@@ -796,6 +796,9 @@ button.tool-overlay-icon,
 .moss-brush-swatches .picture-choice-tile-selected { border-color: var(--ui_color_accent_blue); }
 .moss-tool-toggle {
     background-image: url("editor:Textures/Moss/Brush.png");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
     background-image-saturation: 0;
 }
 .moss-cushion { background-image: url("editor:Textures/Moss/Brush.png"); }

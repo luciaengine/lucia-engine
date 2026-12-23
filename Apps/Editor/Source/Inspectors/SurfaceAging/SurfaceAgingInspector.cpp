@@ -149,6 +149,14 @@ void RegisterSurfaceAgingInspector()
         Editor::EditorComponentTraitsRegistry::Get().Register(
             ECS::GetComponentTypeId<AgingComponent>(), std::move(traits));
     }
+    {
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Surface Aging Override";
+        traits.InspectorCategory = "Rendering";
+        traits.InspectorIconClass = "inspector-section-icon-surface-aging-override";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::SurfaceAgingOverride>(), std::move(traits));
+    }
 
     using namespace InspectorDrag;
 

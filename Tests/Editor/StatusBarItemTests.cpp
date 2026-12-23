@@ -3,6 +3,7 @@
 // non-empty, and the bar polls the texts a few times a second rather than every frame.
 
 #include "Assets/TexturePreparingStatusItem.h"
+#include "Editor/Materials/ShaderCompileProgressOverlay.h"
 #include "Editor/Registries/StatusBarItemRegistry.h"
 
 #include "UI/Controls/Label.h"
@@ -16,6 +17,7 @@
 
 using GameEngine::Label;
 using GameEngine::UIElement;
+using GameEngine::Editor::BackgroundProcessingBannerText;
 using GameEngine::Editor::MakeTexturePreparingStatusItem;
 using GameEngine::Editor::StatusBarItemRegistry;
 using GameEngine::Editor::TexturePreparingCounts;
@@ -61,6 +63,30 @@ TEST(TexturePreparingStatus, TheTooltipSaysTheItemClearsWhenDone)
     EXPECT_EQ(TexturePreparingStatusDisplay({0, 0}).Tooltip, "");
     EXPECT_EQ(TexturePreparingStatusDisplay({0, 1}).Tooltip, "1 texture still preparing; clears when done");
     EXPECT_EQ(TexturePreparingStatusDisplay({12, 67}).Tooltip, "67 textures still preparing; clears when done");
+}
+
+TEST(TexturePreparingStatus, ReportsShaderCompilesAloneAndWithTextures)
+{
+    const auto oneShader = TexturePreparingStatusDisplay({0, 0, 1});
+    EXPECT_EQ(oneShader.Text, "Compiling 1 shader");
+    EXPECT_EQ(oneShader.Tooltip, "1 shader still compiling; clears when done");
+
+    const auto manyShaders = TexturePreparingStatusDisplay({0, 0, 4});
+    EXPECT_EQ(manyShaders.Text, "Compiling 4 shaders");
+    EXPECT_EQ(manyShaders.Tooltip, "4 shaders still compiling; clears when done");
+
+    const auto combined = TexturePreparingStatusDisplay({2, 5, 3});
+    EXPECT_EQ(combined.Text, "Preparing 5 textures, 3 shaders");
+    EXPECT_EQ(combined.Tooltip, "5 textures preparing and 3 shaders compiling; clears when done");
+}
+
+TEST(ShaderCompileProgressBanner, FormatsIdleShadersTexturesAndCombinedStates)
+{
+    EXPECT_EQ(BackgroundProcessingBannerText(false, 0, 0, 0), "");
+    EXPECT_EQ(BackgroundProcessingBannerText(true, 3, 10, 0), "Compiling shaders... 3 / 10");
+    EXPECT_EQ(BackgroundProcessingBannerText(false, 0, 0, 1), "Preparing 1 texture...");
+    EXPECT_EQ(BackgroundProcessingBannerText(false, 0, 0, 7), "Preparing 7 textures...");
+    EXPECT_EQ(BackgroundProcessingBannerText(true, 2, 8, 4), "Compiling shaders 2/8 · 4 textures preparing");
 }
 
 TEST(TexturePreparingStatus, TheBarLabelFollowsTheCountsAtThePollInterval)

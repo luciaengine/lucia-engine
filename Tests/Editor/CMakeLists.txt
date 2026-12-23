@@ -102,6 +102,7 @@ set(EDITOR_TEST_SOURCES
 	StatusBarItemTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/StatusBarItemRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/TexturePreparingStatusItem.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Materials/ShaderCompileProgressOverlay.cpp
 	ScriptVariablesEmptyStateTests.cpp
 	EntityDuplicateTests.cpp
 	# The editor's teleport of a live physics body to an exact world position.
@@ -322,6 +323,8 @@ set(EDITOR_TEST_SOURCES
 	# over the component headers and the registry, like the host order above.
 	ComponentPickerIconTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/ComponentIconClass.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/ComponentSortOrder.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/SurfaceAging/SurfaceAgingInspector.cpp
 	# The editor registers no UIStyle factory, so the parser gives each sheet its origin.
 	EditorAssetRegistrationsTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/EditorAssetRegistrations.cpp

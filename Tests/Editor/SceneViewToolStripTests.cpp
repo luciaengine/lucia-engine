@@ -353,3 +353,37 @@ TEST(SceneViewToolStrip, AToolRegisteredAfterABadgeGroupStaysBeforeItsDivider)
         EXPECT_EQ(strip.GetChildren()[3].get(), notesButton);
     }
 }
+
+TEST(SceneViewToolStrip, PinnedEntriesKeepRegistrationOrderLeftOfExistingButtonsAndReuseIconButtonClasses)
+{
+    SceneViewToolStripRegistry registry;
+    for (const char* id : {"mossPaint", "surfaceBlend", "surfaceAging"})
+    {
+        SceneViewToolStripEntry entry;
+        entry.Id = id;
+        entry.PinToToolbar = true;
+        registry.Register(std::move(entry));
+    }
+
+    UIElement strip;
+    auto spacer = std::make_unique<Button>();
+    spacer->SetId("ToolbarSpacer1");
+    UIElement* spacerPtr = spacer.get();
+    strip.AddChild(std::move(spacer));
+
+    Editor::RegisteredToolStrip kept;
+    kept.Populate(strip, ToolStripPlacement::Pinned, registry, {});
+
+    ASSERT_EQ(strip.GetChildren().size(), 4u);
+    EXPECT_EQ(strip.GetChildren()[0]->GetId(), Editor::RegisteredToolButtonId(ToolStripPlacement::Pinned, "mossPaint"));
+    EXPECT_EQ(strip.GetChildren()[1]->GetId(), Editor::RegisteredToolButtonId(ToolStripPlacement::Pinned, "surfaceBlend"));
+    EXPECT_EQ(strip.GetChildren()[2]->GetId(), Editor::RegisteredToolButtonId(ToolStripPlacement::Pinned, "surfaceAging"));
+    EXPECT_EQ(strip.GetChildren()[3].get(), spacerPtr);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        EXPECT_TRUE(strip.GetChildren()[i]->HasClass("small"));
+        EXPECT_TRUE(strip.GetChildren()[i]->HasClass("secondary"));
+        EXPECT_TRUE(strip.GetChildren()[i]->HasClass("icon-button"));
+        EXPECT_FALSE(strip.GetChildren()[i]->HasClass("scene-tool-btn"));
+    }
+}

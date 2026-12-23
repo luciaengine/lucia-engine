@@ -83,6 +83,7 @@
 #include "InspectorRegistry.h"
 #include "Inspectors/ComponentIconClass.h"
 #include "Inspectors/ComponentPresets.h"
+#include "Inspectors/ComponentSortOrder.h"
 #include "Inspectors/GeneratedEntityNotice.h"
 #include "Inspectors/InspectorEntityActivity.h"
 #include "Inspectors/PendingAssetHeader.h"
@@ -826,117 +827,6 @@ static std::vector<ECS::ComponentTypeId> CollectVisibleComponentSignature(ECS::W
         std::sort(ids.begin(), ids.end());
     }
     return ids;
-}
-
-static int SortKeyForComponent(ECS::ComponentTypeId typeId)
-{
-    // Stable, human-friendly ordering: core -> rendering -> everything else.
-    static const ECS::ComponentTypeId transformId = ECS::GetComponentTypeId<Transform>();
-    static const ECS::ComponentTypeId nameId = ECS::GetComponentTypeId<Name>();
-    static const ECS::ComponentTypeId parentId = ECS::GetComponentTypeId<Parent>();
-
-    static const ECS::ComponentTypeId terrainId = ECS::GetComponentTypeId<Components::Terrain>();
-    static const ECS::ComponentTypeId terrainReliefId = ECS::GetComponentTypeId<Components::TerrainPlanetRelief>();
-    static const ECS::ComponentTypeId terrainGrassId = ECS::GetComponentTypeId<Components::TerrainGrass>();
-    static const ECS::ComponentTypeId physicsBodyId = ECS::GetComponentTypeId<PhysicsBody>();
-    static const ECS::ComponentTypeId physicsColliderId = ECS::GetComponentTypeId<PhysicsCollider>();
-    static const ECS::ComponentTypeId physicsColliderOwnerId = ECS::GetComponentTypeId<PhysicsColliderOwner>();
-    static const ECS::ComponentTypeId boxColliderId = ECS::GetComponentTypeId<BoxColliderShape>();
-    static const ECS::ComponentTypeId sphereColliderId = ECS::GetComponentTypeId<SphereColliderShape>();
-    static const ECS::ComponentTypeId planeColliderId = ECS::GetComponentTypeId<PlaneColliderShape>();
-    static const ECS::ComponentTypeId capsuleColliderId = ECS::GetComponentTypeId<CapsuleColliderShape>();
-
-    static const ECS::ComponentTypeId meshRendererId = ECS::GetComponentTypeId<MeshRenderer>();
-    static const ECS::ComponentTypeId meshMaterialInspectorSectionId =
-        ECS::GetComponentTypeId<Editor::MeshRendererMaterialInspectorSection>();
-    static const ECS::ComponentTypeId skinnedMeshRendererId = ECS::GetComponentTypeId<SkinnedMeshRenderer>();
-    static const ECS::ComponentTypeId animatorId = ECS::GetComponentTypeId<Animator>();
-    static const ECS::ComponentTypeId valueCurveId = ECS::GetComponentTypeId<ValueCurve>();
-    static const ECS::ComponentTypeId animatedNodeRefId = ECS::GetComponentTypeId<AnimatedNodeRef>();
-    static const ECS::ComponentTypeId cameraId = ECS::GetComponentTypeId<Camera>();
-    static const ECS::ComponentTypeId lightId = ECS::GetComponentTypeId<Light>();
-    static const ECS::ComponentTypeId reflectionProbeId = ECS::GetComponentTypeId<Components::ReflectionProbe>();
-
-    if (Editor::EditorComponentTraits traits;
-        Editor::EditorComponentTraitsRegistry::Get().TryGet(typeId, traits) && traits.LeadsInspector)
-        return -1;
-    if (typeId == transformId)
-        return 0;
-    if (typeId == nameId)
-        return 10;
-    if (typeId == parentId)
-        return 20;
-
-    // Mesh/skinned renderer sit directly under Transform for primitive and
-    // model entities. Terrain (mutually exclusive with MeshRenderer on the
-    // same entity) shares the same slot, with physics body/collider family
-    // immediately below.
-    if (typeId == meshRendererId)
-        return 30;
-    if (typeId == meshMaterialInspectorSectionId)
-        return 31;
-    if (typeId == skinnedMeshRendererId)
-        return 32;
-    if (typeId == animatorId)
-        return 33;
-    if (typeId == valueCurveId)
-        return 34;
-    if (typeId == animatedNodeRefId)
-        return 35;
-    if (typeId == terrainId)
-        return 37;
-    if (typeId == terrainReliefId)
-        return 38;
-    if (typeId == terrainGrassId)
-        return 39;
-
-    if (typeId == physicsBodyId)
-        return 40;
-    if (typeId == physicsColliderId)
-        return 41;
-    if (typeId == physicsColliderOwnerId)
-        return 42;
-    if (typeId == boxColliderId)
-        return 43;
-    if (typeId == sphereColliderId)
-        return 44;
-    if (typeId == planeColliderId)
-        return 45;
-    if (typeId == capsuleColliderId)
-        return 46;
-
-    // A modifier volume sits above the effects that stack inside it, so the
-    // section order the user drags is already the stack order. Effects take
-    // consecutive keys in canonical-list order, derived rather than restated, so
-    // one added to ModifierEffectComponents sorts among its siblings with no
-    // edit here.
-    constexpr int kModifierVolumeSortKey = 50;
-    constexpr int kFirstTerrainEffectSortKey = kModifierVolumeSortKey + 1;
-    constexpr int kCameraSortKey = 120;
-    static_assert(kFirstTerrainEffectSortKey
-                          + static_cast<int>(TerrainECS::kTerrainEffectTypeCount)
-                      <= kCameraSortKey,
-                  "the terrain effect band grew into the camera's section slot: move the keys "
-                  "below apart before adding another effect.");
-
-    if (typeId == ECS::GetComponentTypeId<Components::TerrainModifierVolume>())
-        return kModifierVolumeSortKey;
-    int effectSortKey = kFirstTerrainEffectSortKey;
-    for (const TerrainECS::TerrainEffectTypeInfo& info : TerrainECS::TerrainEffectTypes())
-    {
-        if (info.TypeId == typeId)
-            return effectSortKey;
-        ++effectSortKey;
-    }
-
-    if (typeId == cameraId)
-        return kCameraSortKey;
-    if (typeId == lightId)
-        return 130;
-    if (typeId == reflectionProbeId)
-        return 140;
-
-    return 1000;
 }
 
 // --- Component clipboard (copy/paste an entire component as text) ----------
@@ -4126,7 +4016,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
 
     std::stable_sort(componentIds.begin(), componentIds.end(),
                      [](ECS::ComponentTypeId a, ECS::ComponentTypeId b)
-                     { return SortKeyForComponent(a) < SortKeyForComponent(b); });
+                     { return Editor::InspectorComponentSortKey(a) < Editor::InspectorComponentSortKey(b); });
 
     // Apply persisted drag-reorder for this entity on top of the default sort.
     if (m_ComponentOrderEntity == entity && !m_ComponentOrder.empty())

@@ -1,6 +1,8 @@
 #include "Editor/Materials/ShaderCompileProgressOverlay.h"
 
+#include "Assets/TexturePreparingStatusItem.h"
 #include "EditorContext.h"
+#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 #include "UI/Controls/Label.h"
@@ -17,9 +19,9 @@ constexpr const char* kHiddenClass = "hidden";
 // How long the final "M / M" stays up after the queue drains.
 constexpr std::chrono::milliseconds kDrainedHold{400};
 
-std::string ProgressText(uint64_t done, uint64_t total)
+std::string TextureCountText(size_t count)
 {
-    return "Compiling shaders... " + std::to_string(done) + " / " + std::to_string(total);
+    return count == 1 ? std::string("1 texture") : std::to_string(count) + " textures";
 }
 
 bool SceneIsLoading(const EditorContext& context)
@@ -39,6 +41,19 @@ std::pair<uint64_t, uint64_t> BatchCounts(uint64_t submitted, uint64_t completed
 }
 } // namespace
 
+std::string BackgroundProcessingBannerText(bool shadersActive, uint64_t shadersDone, uint64_t shadersTotal,
+                                           size_t texturesPreparing)
+{
+    if (shadersActive && texturesPreparing == 0)
+        return "Compiling shaders... " + std::to_string(shadersDone) + " / " + std::to_string(shadersTotal);
+    if (shadersActive && texturesPreparing > 0)
+        return "Compiling shaders " + std::to_string(shadersDone) + "/" + std::to_string(shadersTotal) +
+               " · " + TextureCountText(texturesPreparing) + " preparing";
+    if (texturesPreparing > 0)
+        return "Preparing " + TextureCountText(texturesPreparing) + "...";
+    return {};
+}
+
 ShaderCompileProgressOverlay::ShaderCompileProgressOverlay(const EditorContext& context)
     : m_Context(context)
 {
@@ -55,6 +70,7 @@ void ShaderCompileProgressOverlay::Present(ViewOverlayView view, UIElement& laye
     m_Banners.push_back(UIElement::MakeWeakRef(banner.get()));
     layer.AddChild(std::move(banner));
     m_Shown = false;
+    m_ShownText.clear();
 }
 
 void ShaderCompileProgressOverlay::Update()
@@ -81,47 +97,70 @@ void ShaderCompileProgressOverlay::Update()
         completed = progress.completed;
     }
 
+    bool shadersVisible = false;
+    uint64_t shadersDone = 0;
+    uint64_t shadersTotal = 0;
     if (submitted <= completed)
     {
-        if (!m_BatchActive)
-            return;
-        const uint64_t total = BatchCounts(submitted, completed, m_BatchBaseCompleted).second;
-        if (!m_Draining)
+        if (m_BatchActive)
         {
-            // The busy branch never reaches "M / M" (done == total means the queue is empty), so
-            // the drain shows it, and holds it from this moment.
-            m_Draining = true;
-            m_DrainedAt = std::chrono::steady_clock::now();
-            LogProgress(total, total);
-            Show(ProgressText(total, total));
+            const uint64_t total = BatchCounts(submitted, completed, m_BatchBaseCompleted).second;
+            if (!m_Draining)
+            {
+                // The busy branch never reaches "M / M" (done == total means the queue is empty), so
+                // the drain shows it, and holds it from this moment.
+                m_Draining = true;
+                m_DrainedAt = std::chrono::steady_clock::now();
+                LogProgress(total, total);
+            }
+            if (std::chrono::steady_clock::now() - m_DrainedAt < kDrainedHold)
+            {
+                shadersVisible = true;
+                shadersDone = total;
+                shadersTotal = total;
+            }
+            else
+            {
+                Logger::Log::Info("[ShaderWarmup] shader compile drained; overlay hidden");
+                m_BatchActive = false;
+                m_Draining = false;
+                m_LoggedDone = ~0ull;
+                m_LoggedTotal = ~0ull;
+            }
         }
-        if (std::chrono::steady_clock::now() - m_DrainedAt < kDrainedHold)
-            return;
-        Logger::Log::Info("[ShaderWarmup] shader compile drained; overlay hidden");
-        m_BatchActive = false;
+    }
+    else
+    {
         m_Draining = false;
-        m_LoggedDone = ~0ull;
-        m_LoggedTotal = ~0ull;
-        Hide();
-        return;
+        if (!m_BatchActive || m_BatchBaseCompleted > completed)
+        {
+            m_BatchActive = true;
+            m_BatchBaseCompleted = completed;
+            m_LoggedDone = ~0ull;
+            m_LoggedTotal = ~0ull;
+        }
+        const auto [done, total] = BatchCounts(submitted, completed, m_BatchBaseCompleted);
+        LogProgress(done, total);
+        shadersVisible = true;
+        shadersDone = done;
+        shadersTotal = total;
     }
 
-    m_Draining = false;
-    if (!m_BatchActive || m_BatchBaseCompleted > completed)
-    {
-        m_BatchActive = true;
-        m_BatchBaseCompleted = completed;
-        m_LoggedDone = ~0ull;
-        m_LoggedTotal = ~0ull;
-    }
-    const auto [done, total] = BatchCounts(submitted, completed, m_BatchBaseCompleted);
-    LogProgress(done, total);
-    Show(ProgressText(done, total));
+    const TexturePreparingCounts texCounts = ReadTexturePreparingCounts();
+    const size_t texturesPreparing = std::max(texCounts.Cooking, texCounts.AwaitedByMaterials);
+    const std::string text = BackgroundProcessingBannerText(shadersVisible, shadersDone, shadersTotal, texturesPreparing);
+    if (text.empty())
+        Hide();
+    else
+        Show(text);
 }
 
 void ShaderCompileProgressOverlay::Show(const std::string& text)
 {
+    if (m_Shown && m_ShownText == text)
+        return;
     m_Shown = true;
+    m_ShownText = text;
     for (const UIElement::WeakRef<Label>& weak : m_Banners)
     {
         Label* banner = weak.Get();
@@ -135,6 +174,7 @@ void ShaderCompileProgressOverlay::Hide()
     if (!m_Shown)
         return;
     m_Shown = false;
+    m_ShownText.clear();
     for (const UIElement::WeakRef<Label>& weak : m_Banners)
         weak.Get()->AddClass(kHiddenClass);
 }

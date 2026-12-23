@@ -4,9 +4,11 @@
 
 #include <gtest/gtest.h>
 
+#include "Components/Rendering/SurfaceAging.h"
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "InspectorLayoutFixture.h"
 #include "Inspectors/ComponentIconClass.h"
+#include "Inspectors/SurfaceAging/SurfaceAgingInspector.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/SearchDialog.h"
 #include "UI/UIElement.h"
@@ -149,4 +151,30 @@ TEST(ComponentPickerIcon, TheSelectedGridCardDrawsItsIconInTheTextColor)
     ASSERT_NE(restingTint, selectedText) << "the resting tint is the text color; this test is vacuous";
     EXPECT_EQ(icons[0]->GetResolvedStyle().Visual.BackgroundImage.Tint, selectedText)
         << "the selected card's icon keeps the resting tint on the selection color";
+}
+
+TEST(ComponentPickerIcon, SurfaceAgingOverrideRegistersDedicatedWhiteInspectorIcon)
+{
+    GameEngine::RegisterSurfaceAgingInspector();
+
+    const ComponentTypeId overrideTypeId =
+        GameEngine::ECS::GetComponentTypeId<GameEngine::Components::SurfaceAgingOverride>();
+    ed::EditorComponentTraits traits;
+    ASSERT_TRUE(ed::EditorComponentTraitsRegistry::Get().TryGet(overrideTypeId, traits));
+    EXPECT_EQ(traits.DisplayName, "Surface Aging Override");
+    EXPECT_EQ(traits.InspectorCategory, "Rendering");
+    EXPECT_EQ(traits.InspectorIconClass, "inspector-section-icon-surface-aging-override");
+    EXPECT_EQ(ed::ComponentIconClass(nullptr, {}, overrideTypeId), "inspector-section-icon-surface-aging-override");
+
+    const std::string svg = InspectorLayoutTesting::ReadEditorFile("Assets/Icons/surface-aging-override.svg");
+    ASSERT_FALSE(svg.empty());
+    EXPECT_NE(svg.find("width=\"24\""), std::string::npos);
+    EXPECT_NE(svg.find("height=\"24\""), std::string::npos);
+    EXPECT_NE(svg.find("white"), std::string::npos);
+    EXPECT_EQ(svg.find("currentColor"), std::string::npos);
+
+    const std::string css = InspectorLayoutTesting::ReadEditorFile("Assets/UI/theme/inspector.css");
+    ASSERT_FALSE(css.empty());
+    EXPECT_NE(css.find(".inspector-section-icon.inspector-section-icon-surface-aging-override"), std::string::npos);
+    EXPECT_NE(css.find("editor:Icons/surface-aging-override.svg"), std::string::npos);
 }

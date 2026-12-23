@@ -212,6 +212,20 @@ textarea {
 .bottom-toolbar-status.is-building { color: #C8C8C8; }
 .bottom-toolbar-status.is-ok       { color: #5FB85F; }
 .bottom-toolbar-status.is-fail     { color: #E0A030; }
+.bottom-toolbar-status-items {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+	margin-right: 10px;
+}
+.bottom-toolbar-status-item {
+	padding: 2px 8px;
+	border-radius: 999px;
+	background-color: var(--ui_color_bg_hover);
+	color: var(--ui_color_text);
+	font-size: 12px;
+}
 /* Build-configuration tag on the left side of the footer. Present in every configuration, so a
    missing tag reads as a stale or broken build rather than "this one must be Release". */
 .bottom-toolbar-build-config {

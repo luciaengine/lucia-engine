@@ -1015,6 +1015,9 @@ button.flare-element-header-menu,
 .inspector-section-icon-surface-aging {
 	background-image: url("editor:Icons/surface-aging.svg");
 }
+.inspector-section-icon.inspector-section-icon-surface-aging-override {
+	background-image: url("editor:Icons/surface-aging-override.svg");
+}
 .inspector-section-icon.inspector-section-icon-terrain {
 	background-image: url("editor:Icons/terrain.svg");
 }

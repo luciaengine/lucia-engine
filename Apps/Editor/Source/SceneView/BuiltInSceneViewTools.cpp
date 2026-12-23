@@ -1,9 +1,11 @@
 #include "SceneView/BuiltInSceneViewTools.h"
 
+#include "SceneView/Moss/MossBrush.h"
 #include "SceneView/SceneViewToolStripRegistry.h"
 #include "SceneView/SemanticMapBrush/SemanticMapBrushTool.h"
 #include "SceneView/SplineTool/SplineToolStripEntry.h"
 #include "SceneView/SplatRegionTool/SplatRegionTool.h"
+#include "SceneView/SurfaceAging/SurfaceAgingTool.h"
 #include "SceneView/SurfaceBlend/SurfaceBlendTool.h"
 #include "Terrain/TerrainBrush/TerrainBrushToolStripEntry.h"
 
@@ -17,7 +19,9 @@ void RegisterBuiltInSceneViewTools()
     registry.Register(MakeTerrainBrushToolStripEntry());
     registry.Register(MakeSplatRegionToolStripEntry());
     registry.Register(MakeSemanticMapBrushToolStripEntry());
+    RegisterMossBrush();
     RegisterSurfaceBlendTool();
+    RegisterSurfaceAgingTool();
 }
 
 } // namespace GameEngine::Editor
