@@ -108,8 +108,8 @@ void RegisterPathTracingEffectInspector()
         };
         std::vector<InspectorUI::ActionButtonSpec> presetButtons;
         presetButtons.push_back(makePresetAction(
-            "Steam Deck",
-            "Configure real-time 1-SPP path tracing with TSR upscaling, checkerboard half-rate, ReSTIR GI, and radiance cache (30-60 FPS target).",
+            "Performance",
+            "Configure real-time 1-SPP path tracing with temporal upscaling, checkerboard half-rate, ReSTIR GI, and radiance cache for maximum frame rate.",
             [](PT& p) {
                 p.MaxBounces = 2;
                 p.SamplesPerPixel = 1;
@@ -128,7 +128,7 @@ void RegisterPathTracingEffectInspector()
             }));
         presetButtons.push_back(makePresetAction(
             "Balanced",
-            "Configure 75% TSR path tracing with full-rate 1-SPP, ReSTIR GI, radiance cache, and adaptive motion scaling.",
+            "Configure 75% temporal upscaled path tracing with full-rate 1-SPP, ReSTIR GI, radiance cache, and adaptive motion scaling.",
             [](PT& p) {
                 p.MaxBounces = 4;
                 p.SamplesPerPixel = 1;

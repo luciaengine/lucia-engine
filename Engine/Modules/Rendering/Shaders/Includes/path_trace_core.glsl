@@ -497,7 +497,9 @@ float PtBlueNoise1D(ivec2 p, uint frameIdx, uint sampleDim)
 {
     uint seqIdx = (frameIdx * 19u + sampleDim * 7u) & 4095u;
     float phi = fract(0.61803398875 * float(seqIdx + 1u));
-    float shift = PtIgNoise(vec2(p) + float(sampleDim) * vec2(19.0, 23.0));
+    uint pixel = uint(p.x) + uint(p.y) * uDims.x;
+    uint h = PcgHash(pixel ^ (sampleDim * 0x85ebca6bu + 0x9e3779b9u));
+    float shift = float(h & 0x00FFFFFFu) * (1.0 / 16777216.0);
     return fract(phi + shift);
 }
 

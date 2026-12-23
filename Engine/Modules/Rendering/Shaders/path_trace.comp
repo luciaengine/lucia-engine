@@ -97,7 +97,7 @@ void main()
 
         if (inBounds)
         {
-            vec2 bnJitter = (spp > 1u || uFlags.y != 0u) ? (PtBlueNoise2D(p, uTraceCfg.z, s * 6u) - 0.5) : vec2(0.0);
+            vec2 bnJitter = ((uFlags.z & 131072u) == 0u && (spp > 1u || uFlags.y != 0u)) ? (PtBlueNoise2D(p, uTraceCfg.z, s * 6u) - 0.5) : vec2(0.0);
             vec2 centerUv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
             vec2 uv = (vec2(p) + vec2(0.5) + bnJitter) / vec2(uDims.xy);
             vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);

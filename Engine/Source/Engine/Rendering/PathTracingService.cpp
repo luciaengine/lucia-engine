@@ -2461,10 +2461,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (!skyCube.IsValid() || !skySampler.IsValid() || !fallbackBlack.IsValid())
         return sourceHdr;
 
-    const Mathematics::Matrix4x4 invProjM = Mathematics::Inverse(cam.proj);
+    Mathematics::Matrix4x4 unjitteredProj = cam.proj;
+    unjitteredProj[2][0] = 0.0f;
+    unjitteredProj[2][1] = 0.0f;
+    const Mathematics::Matrix4x4 invProjM = Mathematics::Inverse(unjitteredProj);
     const Mathematics::Matrix4x4 invViewM = WorldFromView(cam);
     const Mathematics::Vector3 eye = CameraEye(cam) - Mathematics::WorldPosition{};
-    const Mathematics::Matrix4x4 curViewProjM = cam.proj * Mathematics::Inverse(invViewM);
+    const Mathematics::Matrix4x4 curViewProjM = unjitteredProj * Mathematics::Inverse(invViewM);
 
     const uint32_t maxBounces =
         static_cast<uint32_t>(std::clamp(settings.MaxBounces, Components::PathTracingEffect::kMaxBouncesMin,
@@ -2498,10 +2501,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     sceneHash = FnvMix(sceneHash, &effectiveOutdoor.HasTerrain, sizeof(effectiveOutdoor.HasTerrain));
     sceneHash = FnvMix(sceneHash, &effectiveOutdoor.HasWater, sizeof(effectiveOutdoor.HasWater));
     sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterY, sizeof(effectiveOutdoor.WaterY));
-
-    Mathematics::Matrix4x4 unjitteredProj = cam.proj;
-    unjitteredProj[2][0] = 0.0f;
-    unjitteredProj[2][1] = 0.0f;
 
     uint64_t cameraHash = 14695981039346656037ull;
     cameraHash = FnvMix(cameraHash, invViewM.Data(), sizeof(float) * 16u);
@@ -2796,7 +2795,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                    (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u) |
                    (resolveCoverage ? 4096u : 0u) |
                    (compactColor ? 8192u : 0u) | (vb->PrevCompactColor ? 16384u : 0u) |
-                   (pairEmitter ? 32768u : 0u) | (foldBox ? 65536u : 0u);
+                   (pairEmitter ? 32768u : 0u) | (foldBox ? 65536u : 0u) |
+                   (useTsrUpscale ? 131072u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? services.Textures().DefaultFlatNormalBindlessIndex() + 1u : 0u;
@@ -3808,7 +3808,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     const auto ranges = services.Views().ResolveCameraRanges(viewId);
                     const float frameMs = Time::GetDeltaTime() * 1000.0f;
                     const Mathematics::Matrix4x4 viewMat = cam.view;
-                    const Mathematics::Matrix4x4 projMat = cam.proj;
+                    const Mathematics::Matrix4x4 projMat = unjitteredProj;
 
                     frame.AddComputePass(
                         fxPassName, Rendering::PassPhase::kPostProcess,
