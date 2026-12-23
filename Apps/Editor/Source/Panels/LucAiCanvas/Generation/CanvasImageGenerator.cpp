@@ -5,6 +5,7 @@
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Platform/HttpClient.h"
+#include "Platform/Shell.h"
 #include "Types/Base64.h"
 #include "Types/ByteBuffer.h"
 #include "Types/FormatNumber.h"
@@ -369,6 +370,86 @@ std::string LocalImageConfigurationError()
     std::string error;
     (void)ReadLocalImageServerAddress(error);
     return error;
+}
+
+LocalImageServerResult StartLocalImageServer()
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+    std::string configError;
+    const auto address = ReadLocalImageServerAddress(configError);
+    if (!configError.empty())
+        return {false, configError};
+
+    std::unordered_map<std::string, std::string> headers;
+    if (const char* key = std::getenv("MLX_SERVE_API_KEY"); key && *key)
+        headers.emplace("Authorization", "Bearer " + std::string(key));
+
+    const auto available = HttpClient::Get(address + "/v1/models", headers,
+        {.MaxResponseBytes = 512 * 1024, .Timeout = std::chrono::seconds(2)});
+    if (available.success)
+    {
+        const char* configuredModel = std::getenv("LUCIA_QWEN_IMAGE_MLX_MODEL");
+        const auto model = FindLocalImageModel(
+            available.body, configuredModel ? std::string_view(configuredModel) : std::string_view{});
+        if (!model.empty())
+            return {false, "MLX Serve is already serving " + model + " on " + address + "."};
+        return {false, "MLX Serve on " + address + " is busy with another model. Wait for it to finish or set MLX_SERVE_URL to another port."};
+    }
+
+    std::filesystem::path executable;
+    for (const char* candidate : {"/opt/homebrew/bin/mlx-serve", "/usr/local/bin/mlx-serve"})
+    {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec))
+        {
+            executable = candidate;
+            break;
+        }
+    }
+    if (executable.empty())
+        return {false, "mlx-serve was not found at /opt/homebrew/bin/mlx-serve or /usr/local/bin/mlx-serve."};
+
+    const char* homeEnv = std::getenv("HOME");
+    std::filesystem::path modelDir;
+    if (homeEnv && *homeEnv)
+    {
+        const auto root = std::filesystem::path(homeEnv) / ".mlx-serve" / "models";
+        std::error_code ec;
+        if (std::filesystem::is_directory(root, ec))
+        {
+            for (auto it = std::filesystem::recursive_directory_iterator(
+                     root, std::filesystem::directory_options::skip_permission_denied, ec);
+                 !ec && it != std::filesystem::recursive_directory_iterator();
+                 it.increment(ec))
+            {
+                if (it.depth() > 2)
+                {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                if (!it->is_directory(ec))
+                    continue;
+                const auto name = ToLowerAscii(PathToUtf8(it->path().filename()));
+                if (name.find("qwen-image") != std::string::npos)
+                {
+                    modelDir = it->path();
+                    break;
+                }
+            }
+        }
+    }
+    if (modelDir.empty())
+        return {false, "No downloaded Qwen Image model was found under ~/.mlx-serve/models."};
+
+    constexpr std::string_view prefix = "http://127.0.0.1:";
+    const std::string port = address.starts_with(prefix) ? address.substr(prefix.size()) : std::string("11234");
+    const std::vector<std::string> args{"--model", modelDir.string(), "--host", "127.0.0.1", "--port", port};
+    if (!Platform::LaunchDetached(executable, args))
+        return {false, "Failed to launch MLX Serve for " + modelDir.filename().string() + "."};
+    return {true, "Starting MLX Serve with " + modelDir.filename().string() + " on " + address + "…"};
+#else
+    return {false, "The local Qwen Image backend requires Apple Silicon."};
+#endif
 }
 
 std::string FindLocalImageModel(std::string_view modelsJson, std::string_view configuredModel)

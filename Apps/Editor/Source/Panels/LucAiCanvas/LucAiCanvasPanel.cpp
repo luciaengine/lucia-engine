@@ -815,6 +815,11 @@ void LucAiCanvasPanel::BindLayout()
                 ChooseImageLora();
         });
     }
+    bind("LucAiStartLocalImageServer"_sid, [this] {
+        SetStatus("Checking MLX Serve…");
+        const auto result = StartLocalImageServer();
+        SetStatus(result.Message);
+    });
     bindOptions("LucAiVideoBackend"_sid, kVideoBackend, kVideoBackends);
     bindOptions("LucAiLocalVideoResolution"_sid, kVideoResolution, kLocalVideoResolutionOptions);
     bindOptions("LucAiVideoRatio"_sid, kRatio, kVideoRatioOptions);

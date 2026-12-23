@@ -66,6 +66,13 @@ std::vector<LocalImageLoraOption> DiscoverLocalImageLoras(const std::filesystem:
 
 /// Empty when the local Qwen Image backend is available on this platform and MLX_SERVE_URL is valid.
 std::string LocalImageConfigurationError();
+struct LocalImageServerResult
+{
+    bool Started = false;
+    std::string Message;
+};
+/// Starts local MLX Serve with the downloaded Qwen Image model when the configured loopback port is idle.
+LocalImageServerResult StartLocalImageServer();
 std::string FindLocalImageModel(std::string_view modelsJson, std::string_view configuredModel = {});
 GenerationResult SaveLocalImageResponse(std::string_view responseBody, const std::filesystem::path& projectRoot);
 GenerationResult GenerateLocalCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,

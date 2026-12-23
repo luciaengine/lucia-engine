@@ -190,6 +190,7 @@
                   <Label class="inspector-field-label" text="LoRA strength" />
                   <Dropdown id="LucAiImageLoraScale" />
                 </UIElement>
+                <Button id="LucAiStartLocalImageServer" class="secondary lucai-inspector-action" text="Start MLX Serve" tooltip="Start local MLX Serve with the downloaded Qwen Image model" />
               </UIElement>
             </UIElement>
             <UIElement id="LucAiVideoGroup" class="lucai-detail-group hidden">
