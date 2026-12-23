@@ -26,12 +26,14 @@ class ProjectPickerModal : public UIElement {
 public:
     using OnFolderSelectedCallback = std::function<void(const std::filesystem::path&)>;
     using OnCancelledCallback = std::function<void()>;
+    using OnQuitRequestedCallback = std::function<void()>;
 
     ProjectPickerModal();
     ~ProjectPickerModal() override;
 
     void SetOnFolderSelected(OnFolderSelectedCallback cb) { m_OnFolderSelected = std::move(cb); }
     void SetOnCancelled(OnCancelledCallback cb) { m_OnCancelled = std::move(cb); }
+    void SetOnQuitRequested(OnQuitRequestedCallback cb) { m_OnQuitRequested = std::move(cb); }
 
     void Show();
     void Hide();
@@ -91,7 +93,15 @@ private:
     void OnCreateProjectClicked();
     void OnImportProjectClicked();
     void OnImportArchiveBrowseClicked();
+    void OnImportDestinationBrowseClicked();
     void UpdateImportProjectEnabled();
+    void ShowAlertModal(const std::string& title, const std::string& message,
+                        const std::string& pathText, const std::string& badgeText,
+                        bool isErrorTone, bool isDangerPrimary,
+                        const std::string& cancelLabel,
+                        const std::string& secondaryLabel, std::function<void()> secondaryAction,
+                        const std::string& primaryLabel, std::function<void()> primaryAction);
+    void HideAlertModal();
     void ShowLibraryView();
     void ShowNewProjectView();
     void ShowImportProjectView();
@@ -129,11 +139,17 @@ private:
     bool m_ShowingImportProject = false;
     bool m_ShowingCommunityProjects = false;
     bool m_ShowCancelButton = false;
+    bool m_HasActiveProject = false;
+    bool m_AlertVisible = false;
     int m_SelectedTemplate = 1;
     std::filesystem::path m_SelectedPath;
     std::filesystem::path m_PendingPath;
     OnFolderSelectedCallback m_OnFolderSelected;
     OnCancelledCallback m_OnCancelled;
+    OnQuitRequestedCallback m_OnQuitRequested;
+    std::function<void()> m_AlertSecondaryAction;
+    std::function<void()> m_AlertPrimaryAction;
+    std::string m_PendingImportNameOverride;
     
     std::vector<std::filesystem::path> m_RecentProjects;
     std::unordered_map<std::string, int64_t> m_RecentProjectLastOpened;
@@ -207,6 +223,16 @@ private:
     UIElement* m_CommunityOfflineBanner = nullptr;
     Label* m_CommunityOfflineLabel = nullptr;
     UIElement* m_StackedScrim = nullptr;
+    UIElement* m_AlertScrim = nullptr;
+    UIElement* m_AlertIcon = nullptr;
+    Label* m_AlertTitleLabel = nullptr;
+    Label* m_AlertMessageLabel = nullptr;
+    UIElement* m_AlertPathBox = nullptr;
+    Label* m_AlertPathLabel = nullptr;
+    Label* m_AlertBadgeLabel = nullptr;
+    Button* m_AlertCancelButton = nullptr;
+    Button* m_AlertSecondaryButton = nullptr;
+    Button* m_AlertPrimaryButton = nullptr;
 
     std::string m_SearchQuery;
     size_t m_FilteredProjectCount = 0;

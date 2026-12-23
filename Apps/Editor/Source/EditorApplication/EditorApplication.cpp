@@ -3695,9 +3695,11 @@ bool EditorApplication::Initialize()
                         OpenPickedProject(path); });
                     modal->SetOnCancelled([this]()
                                           {
-                        Logger::Log::Info("Editor: Project folder selection cancelled");
-                        // For now, continue with default workspace
-                        m_ProjectFolderSelected = false; });
+                        Logger::Log::Info("Editor: Project folder selection cancelled"); });
+                    modal->SetOnQuitRequested([this]()
+                                              {
+                        Logger::Log::Info("Editor: Quitting from project picker (no project selected)");
+                        RequestExit(); });
 
                     m_ProjectPickerModal = modal.get();
                     rootEl->AddChild(std::move(modal));

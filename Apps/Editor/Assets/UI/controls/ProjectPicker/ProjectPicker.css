@@ -1287,3 +1287,167 @@
 	background-image: url("editor:Icons/LuciaEngine.png");
 	background-image-tint: rgba(204, 204, 204, 1.0);
 }
+
+/* ---------------------------------------------------------------------------
+   Alert / confirmation modal (destination conflicts and quit confirmation).
+   --------------------------------------------------------------------------- */
+
+.project-picker-modal .project-picker-alert-scrim {
+	display: none;
+	position: absolute;
+	left: 0px;
+	top: 0px;
+	width: 100%;
+	height: 100%;
+	background-color: #060709b8;
+	pointer-events: auto;
+	align-items: center;
+	justify-content: center;
+	z-index: 10005;
+}
+
+.project-picker-modal .project-picker-alert-window {
+	display: flex;
+	flex-direction: column;
+	width: 510px;
+	max-width: 92%;
+	background-color: var(--pp_color_surface_content);
+	border-width: 1px;
+	border-color: var(--pp_color_border_hover);
+	border-radius: 10px;
+	overflow: hidden;
+	box-shadow: 0 20px 56px #000000cc;
+	z-index: 10006;
+}
+
+.project-picker-modal .project-picker-alert-body {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 20px 22px 18px 22px;
+}
+
+.project-picker-modal .project-picker-alert-header {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	gap: 12px;
+}
+
+/* Bare warning triangle with no circular frame or border. */
+.project-picker-modal .project-picker-alert-icon {
+	width: 24px;
+	height: 24px;
+	flex-shrink: 0;
+	margin-top: 2px;
+	background-color: transparent;
+	border-width: 0px;
+	background-image: url("editor:Icons/warning-triangle.svg");
+	background-image-tint: #e8c06a;
+	background-repeat: no-repeat;
+	background-position: center;
+	background-size: 22px 22px;
+}
+
+.project-picker-modal .project-picker-alert-icon.alert-error {
+	background-image-tint: #ff7b72;
+}
+
+.project-picker-modal .project-picker-alert-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	flex-grow: 1;
+	min-width: 0px;
+}
+
+.project-picker-modal .project-picker-alert-title {
+	color: var(--pp_color_text);
+	font-size: 15px;
+	font-weight: 600;
+	line-height: normal;
+}
+
+.project-picker-modal .project-picker-alert-message {
+	color: var(--pp_color_text_muted);
+	font-size: 12.5px;
+	line-height: 1.45;
+	white-space: normal;
+	overflow-wrap: break-word;
+}
+
+.project-picker-modal .project-picker-alert-path-box {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	background-color: var(--pp_color_surface_field);
+	border-width: 1px;
+	border-color: var(--pp_color_divider);
+	border-radius: 6px;
+	padding: 10px 12px;
+}
+
+.project-picker-modal .project-picker-alert-path {
+	color: var(--pp_color_text_field);
+	font-size: 12px;
+	flex-grow: 1;
+	min-width: 0px;
+	white-space: normal;
+	overflow-wrap: break-word;
+}
+
+.project-picker-modal .project-picker-alert-badge {
+	flex-shrink: 0;
+	padding: 3px 8px;
+	border-width: 1px;
+	border-radius: 4px;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: normal;
+	white-space: nowrap;
+	color: #e8c06a;
+	background-color: #e0a84521;
+	border-color: #e0a84559;
+}
+
+.project-picker-modal .project-picker-alert-badge.alert-error {
+	color: #ff7b72;
+	background-color: #f8514921;
+	border-color: #f8514959;
+}
+
+.project-picker-modal .project-picker-alert-footer {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 20px;
+	border-width: 1px 0px 0px 0px;
+	border-color: var(--pp_color_divider) transparent transparent transparent;
+	border-radius: 0px 0px 10px 10px;
+	flex-shrink: 0;
+}
+
+.project-picker-modal .project-picker-alert-spacer {
+	flex-grow: 1;
+}
+
+.project-picker-modal .project-picker-alert-button {
+	height: 32px;
+	padding: 6px 14px;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.project-picker-modal .project-picker-alert-danger {
+	background-color: #c9413b;
+	border-color: #df524c;
+	color: #ffffff;
+}
+
+.project-picker-modal .project-picker-alert-danger:hover {
+	background-color: #df524c;
+	border-color: #f06a64;
+}

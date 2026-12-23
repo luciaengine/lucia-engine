@@ -689,12 +689,34 @@ void ProjectPickerModal::BuildTree()
         RequireLayoutElement(*this, "project-picker-stacked-content", layoutComplete);
     UIElement* stackedFooter =
         RequireLayoutElement(*this, "project-picker-stacked-footer", layoutComplete);
+    UIElement* alertScrim =
+        RequireLayoutElement(*this, "project-picker-alert-scrim", layoutComplete);
+    UIElement* alertIcon =
+        RequireLayoutElement(*this, "project-picker-alert-icon", layoutComplete);
+    Label* alertTitleLabel =
+        RequireLayoutElementAs<Label>(*this, "project-picker-alert-title", layoutComplete);
+    Label* alertMessageLabel =
+        RequireLayoutElementAs<Label>(*this, "project-picker-alert-message", layoutComplete);
+    UIElement* alertPathBox =
+        RequireLayoutElement(*this, "project-picker-alert-path-box", layoutComplete);
+    Label* alertPathLabel =
+        RequireLayoutElementAs<Label>(*this, "project-picker-alert-path", layoutComplete);
+    Label* alertBadgeLabel =
+        RequireLayoutElementAs<Label>(*this, "project-picker-alert-badge", layoutComplete);
+    Button* alertCancelButton =
+        RequireLayoutElementAs<Button>(*this, "project-picker-alert-cancel", layoutComplete);
+    Button* alertSecondaryButton =
+        RequireLayoutElementAs<Button>(*this, "project-picker-alert-secondary", layoutComplete);
+    Button* alertPrimaryButton =
+        RequireLayoutElementAs<Button>(*this, "project-picker-alert-primary", layoutComplete);
     // Styled entirely from ProjectPicker.css and never touched from here, but
     // still part of the id contract: a rename in the layout asset must be
     // reported rather than silently leaving the element unstyled.
     for (const char* styledOnlyId :
          {"modal-backdrop", "engine-label", "version-label", "engine-logo-container",
-          "engine-logo", "projects-title-row", "projects-header-spacer", "path-container", "path-input"})
+          "engine-logo", "projects-title-row", "projects-header-spacer", "path-container", "path-input",
+          "project-picker-alert-window", "project-picker-alert-body", "project-picker-alert-header",
+          "project-picker-alert-copy", "project-picker-alert-footer", "project-picker-alert-spacer"})
     {
         RequireLayoutElement(*this, styledOnlyId, layoutComplete);
     }
@@ -967,12 +989,7 @@ void ProjectPickerModal::BuildTree()
         dynamic_cast<TextField*>(importProjectView->FindById("import-destination-field"_sid));
     importProjectView->FindById("import-destination-browse"_sid)
         ->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
-            const std::filesystem::path selected = Platform::SelectFolder(ResolveHomePath());
-            if (!selected.empty() && m_ImportDestinationField)
-            {
-                m_ImportDestinationField->SetValue(NormalizePath(selected).generic_string());
-                MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
-            }
+            OnImportDestinationBrowseClicked();
         });
     m_ImportErrorLabel = dynamic_cast<Label*>(importProjectView->FindById("import-error"_sid));
 
@@ -1045,6 +1062,47 @@ void ProjectPickerModal::BuildTree()
     // top of the projects window.
     m_StackedScrim = stackedScrim;
 
+    m_AlertScrim = alertScrim;
+    m_AlertIcon = alertIcon;
+    m_AlertTitleLabel = alertTitleLabel;
+    m_AlertMessageLabel = alertMessageLabel;
+    m_AlertPathBox = alertPathBox;
+    m_AlertPathLabel = alertPathLabel;
+    m_AlertBadgeLabel = alertBadgeLabel;
+    m_AlertCancelButton = alertCancelButton;
+    m_AlertSecondaryButton = alertSecondaryButton;
+    m_AlertPrimaryButton = alertPrimaryButton;
+
+    ApplyModalButtonStyle(*alertCancelButton, ModalButtonRole::FilledSecondary);
+    alertCancelButton->AddClass("project-picker-alert-button");
+    alertCancelButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { HideAlertModal(); });
+
+    ApplyModalButtonStyle(*alertSecondaryButton, ModalButtonRole::FilledSecondary);
+    alertSecondaryButton->AddClass("project-picker-alert-button");
+    alertSecondaryButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+        auto action = std::move(m_AlertSecondaryAction);
+        HideAlertModal();
+        if (action)
+            action();
+    });
+
+    ApplyModalButtonStyle(*alertPrimaryButton, ModalButtonRole::Primary);
+    alertPrimaryButton->AddClass("project-picker-alert-button");
+    alertPrimaryButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+        auto action = std::move(m_AlertPrimaryAction);
+        HideAlertModal();
+        if (action)
+            action();
+    });
+
+    alertScrim->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e) {
+        if (e.Target == m_AlertScrim)
+        {
+            e.Handled = true;
+            HideAlertModal();
+        }
+    });
+
     // Fixed size plus its centering margins (margin = -size/2) are one
     // arithmetic unit; the rest of the window is in ProjectPicker.css.
     stackedWindowPtr->Style()
@@ -1091,12 +1149,14 @@ void ProjectPickerModal::BuildTree()
         if (e.Key == Input::kKeyCode_Escape)
         {
             e.Handled = true;
-            if (m_ShowingNewProject || m_ShowingImportProject)
+            if (m_AlertVisible)
+                HideAlertModal();
+            else if (m_ShowingNewProject || m_ShowingImportProject)
                 ShowLibraryView();
             else
                 OnCancelClicked();
         }
-        else if (m_ShowingNewProject &&
+        else if (!m_AlertVisible && m_ShowingNewProject &&
                  (e.Key == Input::kKeyCode_Enter || e.Key == Input::kKeyCode_NumPadEnter))
         {
             e.Handled = true;
@@ -1126,6 +1186,8 @@ void ProjectPickerModal::Show()
     m_Visible = true;
     m_ShowingNewProject = false;
     m_ShowingImportProject = false;
+    m_PendingImportNameOverride.clear();
+    HideAlertModal();
     m_SuppressNativeWebViewAfterHide = false;
 
     // Make the root structurally visible at opacity 0; the CSS transition on
@@ -1164,6 +1226,8 @@ void ProjectPickerModal::Show()
 
 void ProjectPickerModal::Hide()
 {
+    HideAlertModal();
+    m_PendingImportNameOverride.clear();
     m_Visible = false;
     if (auto* manager = GetOwnerManager())
     {
@@ -1305,9 +1369,10 @@ bool ProjectPickerModal::IsDefaultProjectPath(const std::filesystem::path& path)
 void ProjectPickerModal::UpdateButtonsAndLogo(const std::filesystem::path& workspacePath)
 {
     const bool isDefaultProject = IsDefaultProjectPath(workspacePath);
-    // Cancel must never leave the editor without a project. Recent projects alone
-    // are not enough; there must be an active, non-default project to return to.
-    const bool shouldShowCancel = !isDefaultProject && !workspacePath.empty();
+    // Track whether a real user project is active. Cancel returns to it when true,
+    // or offers a quit confirmation modal when false (never falling back to default).
+    m_HasActiveProject = !isDefaultProject && !workspacePath.empty();
+    const bool shouldShowCancel = m_HasActiveProject || static_cast<bool>(m_OnQuitRequested);
     // The Open button row is not needed - Browse goes directly to loading,
     // and recent projects each have their own Open button
     const bool shouldShowOpen = false;
@@ -2136,9 +2201,88 @@ void ProjectPickerModal::OnCreateProjectClicked()
         setError("The default project folder cannot be used for a new project.");
         return;
     }
-    if (std::filesystem::exists(projectPath, ec))
+
+    const Editor::ProjectDestinationConflict conflict =
+        Editor::InspectProjectDestinationConflict(parent, projectName);
+    if (conflict.Kind == Editor::ProjectDestinationConflictKind::InsideExistingProject)
     {
-        setError("A project with that name already exists at this location.");
+        const std::string rootName = conflict.ExistingProjectRoot.filename().string();
+        ShowAlertModal(
+            "Cannot create inside an existing project",
+            "The selected location is inside an existing Lucia project (" + rootName +
+                "). Creating a project here would mix assets and break project files.",
+            conflict.TargetPath.generic_string(),
+            conflict.BadgeText,
+            /*isErrorTone=*/true,
+            /*isDangerPrimary=*/false,
+            "Cancel",
+            "Choose Another Folder",
+            [this]() { OnNewProjectBrowseClicked(); },
+            "Use Default Folder",
+            [this]() {
+                const std::filesystem::path defaultFolder = DefaultProjectsFolder();
+                if (!defaultFolder.empty() && m_NewProjectLocationField)
+                {
+                    m_NewProjectLocationField->SetValue(defaultFolder.generic_string());
+                    if (m_NewProjectErrorLabel)
+                    {
+                        m_NewProjectErrorLabel->SetText("");
+                        m_NewProjectErrorLabel->Style().Set(Style::Display, DisplayMode::None);
+                    }
+                    MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+                }
+            });
+        return;
+    }
+    if (conflict.Kind == Editor::ProjectDestinationConflictKind::ExistingProject)
+    {
+        const std::string existingRoot = conflict.ExistingProjectRoot.string();
+        const std::string suggestedName = conflict.SuggestedName;
+        ShowAlertModal(
+            "Project already exists",
+            "A Lucia project already exists at this location. Creating a new project here is "
+            "blocked so existing scenes and assets are not overwritten.",
+            conflict.TargetPath.generic_string(),
+            conflict.BadgeText,
+            /*isErrorTone=*/false,
+            /*isDangerPrimary=*/false,
+            "Cancel",
+            "Open Existing Project",
+            [this, existingRoot]() { OnRecentProjectClicked(std::filesystem::path(existingRoot)); },
+            "Use \"" + suggestedName + "\"",
+            [this, suggestedName]() {
+                if (m_NewProjectNameField)
+                {
+                    m_LastAutoFilledName = suggestedName;
+                    m_NewProjectNameField->SetValue(suggestedName);
+                }
+                OnCreateProjectClicked();
+            });
+        return;
+    }
+    if (conflict.Kind == Editor::ProjectDestinationConflictKind::ExistingFolder)
+    {
+        const std::string suggestedName = conflict.SuggestedName;
+        ShowAlertModal(
+            "Folder already exists",
+            "A folder with this name already exists at the selected location. Choose a different "
+            "name or folder so existing files are not overwritten.",
+            conflict.TargetPath.generic_string(),
+            conflict.BadgeText,
+            /*isErrorTone=*/false,
+            /*isDangerPrimary=*/false,
+            "Cancel",
+            "Choose Another Folder",
+            [this]() { OnNewProjectBrowseClicked(); },
+            "Use \"" + suggestedName + "\"",
+            [this, suggestedName]() {
+                if (m_NewProjectNameField)
+                {
+                    m_LastAutoFilledName = suggestedName;
+                    m_NewProjectNameField->SetValue(suggestedName);
+                }
+                OnCreateProjectClicked();
+            });
         return;
     }
 
@@ -2176,12 +2320,124 @@ void ProjectPickerModal::OnImportArchiveBrowseClicked()
     if (selected.empty())
         return;
     m_ImportArchivePath = selected;
+    m_PendingImportNameOverride.clear();
     if (m_ImportArchiveDrop)
     {
         m_ImportArchiveDrop->SetText(selected.filename().string());
         m_ImportArchiveDrop->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
     }
     UpdateImportProjectEnabled();
+}
+
+void ProjectPickerModal::OnImportDestinationBrowseClicked()
+{
+    if (!Platform::SupportsFolderPicker())
+        return;
+    std::filesystem::path initialPath;
+    if (m_ImportDestinationField)
+    {
+        const std::string typed = TrimProjectText(m_ImportDestinationField->GetValue());
+        if (!typed.empty())
+        {
+            std::error_code ec;
+            const std::filesystem::path candidate = NormalizePath(std::filesystem::path(typed));
+            if (std::filesystem::is_directory(candidate, ec))
+                initialPath = candidate;
+        }
+    }
+    if (initialPath.empty())
+        initialPath = ResolveHomePath();
+
+    const std::filesystem::path selected = Platform::SelectFolder(initialPath);
+    if (!selected.empty() && m_ImportDestinationField)
+    {
+        m_ImportDestinationField->SetValue(NormalizePath(selected).generic_string());
+        MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+    }
+}
+
+void ProjectPickerModal::ShowAlertModal(
+    const std::string& title, const std::string& message,
+    const std::string& pathText, const std::string& badgeText,
+    bool isErrorTone, bool isDangerPrimary,
+    const std::string& cancelLabel,
+    const std::string& secondaryLabel, std::function<void()> secondaryAction,
+    const std::string& primaryLabel, std::function<void()> primaryAction)
+{
+    if (!m_AlertScrim)
+        return;
+
+    m_AlertVisible = true;
+    m_AlertSecondaryAction = std::move(secondaryAction);
+    m_AlertPrimaryAction = std::move(primaryAction);
+
+    if (m_AlertIcon)
+    {
+        if (isErrorTone)
+            m_AlertIcon->AddClass("alert-error");
+        else
+            m_AlertIcon->RemoveClass("alert-error");
+    }
+    if (m_AlertTitleLabel)
+        m_AlertTitleLabel->SetText(title);
+    if (m_AlertMessageLabel)
+        m_AlertMessageLabel->SetText(message);
+
+    if (m_AlertPathBox)
+    {
+        const bool showPath = !pathText.empty();
+        m_AlertPathBox->Style().Set(Style::Display, showPath ? DisplayMode::Flex : DisplayMode::None);
+        if (m_AlertPathLabel)
+            m_AlertPathLabel->SetText(pathText);
+        if (m_AlertBadgeLabel)
+        {
+            m_AlertBadgeLabel->SetText(badgeText);
+            m_AlertBadgeLabel->Style().Set(
+                Style::Display, badgeText.empty() ? DisplayMode::None : DisplayMode::Block);
+            if (isErrorTone)
+                m_AlertBadgeLabel->AddClass("alert-error");
+            else
+                m_AlertBadgeLabel->RemoveClass("alert-error");
+        }
+    }
+
+    if (m_AlertCancelButton)
+        m_AlertCancelButton->SetText(cancelLabel);
+
+    if (m_AlertSecondaryButton)
+    {
+        const bool showSecondary = !secondaryLabel.empty() && static_cast<bool>(m_AlertSecondaryAction);
+        m_AlertSecondaryButton->SetText(secondaryLabel);
+        m_AlertSecondaryButton->Style().Set(
+            Style::Display, showSecondary ? DisplayMode::Flex : DisplayMode::None);
+    }
+
+    if (m_AlertPrimaryButton)
+    {
+        const bool showPrimary = !primaryLabel.empty() && static_cast<bool>(m_AlertPrimaryAction);
+        m_AlertPrimaryButton->SetText(primaryLabel);
+        m_AlertPrimaryButton->Style().Set(
+            Style::Display, showPrimary ? DisplayMode::Flex : DisplayMode::None);
+        if (isDangerPrimary)
+            m_AlertPrimaryButton->AddClass("project-picker-alert-danger");
+        else
+            m_AlertPrimaryButton->RemoveClass("project-picker-alert-danger");
+    }
+
+    m_AlertScrim->Style().Set(Style::Display, DisplayMode::Flex);
+    m_AlertScrim->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+}
+
+void ProjectPickerModal::HideAlertModal()
+{
+    m_AlertVisible = false;
+    m_AlertSecondaryAction = nullptr;
+    m_AlertPrimaryAction = nullptr;
+    if (m_AlertScrim)
+    {
+        m_AlertScrim->Style().Set(Style::Display, DisplayMode::None);
+        m_AlertScrim->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+    }
 }
 
 void ProjectPickerModal::UpdateImportProjectEnabled()
@@ -2256,6 +2512,12 @@ void ProjectPickerModal::OnImportProjectClicked()
         entry.Source.Type = Editor::ProjectSourceType::Git;
         entry.Source.Url = url;
     }
+    const std::string baseImportName = entry.Name;
+    if (!m_PendingImportNameOverride.empty())
+    {
+        entry.Name = SanitizeProjectName(m_PendingImportNameOverride);
+        m_PendingImportNameOverride.clear();
+    }
     entry.Id = MakeCatalogSlug(entry.Name);
 
     const std::string destinationText = m_ImportDestinationField
@@ -2275,9 +2537,80 @@ void ProjectPickerModal::OnImportProjectClicked()
         setError("The default project folder cannot be used.");
         return;
     }
-    if (std::filesystem::exists(projectPath, ec))
+
+    const Editor::ProjectDestinationConflict conflict =
+        Editor::InspectProjectDestinationConflict(parent, entry.Name);
+    if (conflict.Kind == Editor::ProjectDestinationConflictKind::InsideExistingProject)
     {
-        setError("A folder named '" + entry.Name + "' already exists at this location.");
+        const std::string rootName = conflict.ExistingProjectRoot.filename().string();
+        ShowAlertModal(
+            "Cannot import inside an existing project",
+            "The selected location is inside an existing Lucia project (" + rootName +
+                "). Importing a project here would mix assets and break project files.",
+            conflict.TargetPath.generic_string(),
+            conflict.BadgeText,
+            /*isErrorTone=*/true,
+            /*isDangerPrimary=*/false,
+            "Cancel",
+            "Choose Another Folder",
+            [this]() { OnImportDestinationBrowseClicked(); },
+            "Use Default Folder",
+            [this]() {
+                const std::filesystem::path defaultFolder = DefaultProjectsFolder();
+                if (!defaultFolder.empty() && m_ImportDestinationField)
+                {
+                    m_ImportDestinationField->SetValue(defaultFolder.generic_string());
+                    if (m_ImportErrorLabel)
+                    {
+                        m_ImportErrorLabel->SetText("");
+                        m_ImportErrorLabel->Style().Set(Style::Display, DisplayMode::None);
+                    }
+                    MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+                }
+            });
+        return;
+    }
+    if (conflict.Kind == Editor::ProjectDestinationConflictKind::ExistingProject)
+    {
+        const std::string existingRoot = conflict.ExistingProjectRoot.string();
+        const std::string suggestedName = Editor::SuggestUniqueProjectName(parent, baseImportName);
+        ShowAlertModal(
+            "Project already exists",
+            "A Lucia project already exists at this location. Importing here is blocked so "
+            "existing scenes and assets are not overwritten.",
+            conflict.TargetPath.generic_string(),
+            conflict.BadgeText,
+            /*isErrorTone=*/false,
+            /*isDangerPrimary=*/false,
+            "Cancel",
+            "Open Existing Project",
+            [this, existingRoot]() { OnRecentProjectClicked(std::filesystem::path(existingRoot)); },
+            "Use \"" + suggestedName + "\"",
+            [this, suggestedName]() {
+                m_PendingImportNameOverride = suggestedName;
+                OnImportProjectClicked();
+            });
+        return;
+    }
+    if (conflict.Kind == Editor::ProjectDestinationConflictKind::ExistingFolder)
+    {
+        const std::string suggestedName = Editor::SuggestUniqueProjectName(parent, baseImportName);
+        ShowAlertModal(
+            "Folder already exists",
+            "A folder with this name already exists at the selected location. Choose a different "
+            "name or folder so existing files are not overwritten.",
+            conflict.TargetPath.generic_string(),
+            conflict.BadgeText,
+            /*isErrorTone=*/false,
+            /*isDangerPrimary=*/false,
+            "Cancel",
+            "Choose Another Folder",
+            [this]() { OnImportDestinationBrowseClicked(); },
+            "Use \"" + suggestedName + "\"",
+            [this, suggestedName]() {
+                m_PendingImportNameOverride = suggestedName;
+                OnImportProjectClicked();
+            });
         return;
     }
 
@@ -2405,12 +2738,33 @@ void ProjectPickerModal::OnSelectClicked()
 
 void ProjectPickerModal::OnCancelClicked()
 {
-    if (m_OnCancelled)
+    if (m_HasActiveProject)
     {
-        m_OnCancelled();
+        if (m_OnCancelled)
+            m_OnCancelled();
+        Hide();
+        return;
     }
-    
-    Hide();
+
+    // No project is open yet: never dismiss into the default project. Ask to quit instead.
+    if (m_OnQuitRequested)
+    {
+        ShowAlertModal(
+            "Quit Lucia Engine?",
+            "No project is open yet. Select or create a project to continue, or quit the editor.",
+            "",
+            "",
+            /*isErrorTone=*/false,
+            /*isDangerPrimary=*/true,
+            "Stay",
+            "",
+            nullptr,
+            "Quit",
+            [this]() {
+                if (m_OnQuitRequested)
+                    m_OnQuitRequested();
+            });
+    }
 }
 
 void ProjectPickerModal::SetPath(const std::filesystem::path& path)

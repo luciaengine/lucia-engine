@@ -57,5 +57,29 @@
         <UIElement id="project-picker-stacked-footer" class="project-picker-band" />
       </UIElement>
     </UIElement>
+
+    <UIElement id="project-picker-alert-scrim" class="project-picker-alert-scrim">
+      <UIElement id="project-picker-alert-window" class="modal-window project-picker-alert-window">
+        <UIElement id="project-picker-alert-body" class="project-picker-alert-body">
+          <UIElement id="project-picker-alert-header" class="project-picker-alert-header">
+            <UIElement id="project-picker-alert-icon" class="project-picker-alert-icon" />
+            <UIElement id="project-picker-alert-copy" class="project-picker-alert-copy">
+              <Label id="project-picker-alert-title" class="project-picker-alert-title" text="" />
+              <Label id="project-picker-alert-message" class="project-picker-alert-message" text="" />
+            </UIElement>
+          </UIElement>
+          <UIElement id="project-picker-alert-path-box" class="project-picker-alert-path-box">
+            <Label id="project-picker-alert-path" class="project-picker-alert-path" text="" />
+            <Label id="project-picker-alert-badge" class="project-picker-alert-badge" text="" />
+          </UIElement>
+        </UIElement>
+        <UIElement id="project-picker-alert-footer" class="project-picker-band project-picker-alert-footer">
+          <Button id="project-picker-alert-cancel" text="Cancel" />
+          <UIElement id="project-picker-alert-spacer" class="project-picker-alert-spacer" />
+          <Button id="project-picker-alert-secondary" text="" />
+          <Button id="project-picker-alert-primary" text="" />
+        </UIElement>
+      </UIElement>
+    </UIElement>
   </UIElement>
 </UIElement>
