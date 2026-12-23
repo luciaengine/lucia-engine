@@ -429,4 +429,30 @@ TEST(GaussianSplattingAndMediaTests, EntityRegionTableStoreSetsGetsAndClears)
     EXPECT_EQ(GaussianSplatExtractionSystem::GetEntityCloudOverride(kWorldId, kEntityBits), nullptr);
 }
 
+TEST(GaussianSplattingAndMediaTests, DemoSplatSceneBuildsAndIsolatesWatchtowerFromGround)
+{
+    const GaussianSplatting::SplatCloud demo = GaussianSplatting::BuildDemoSplatScene();
+    ASSERT_GT(demo.Size(), 2000u);
+
+    const GaussianSplatting::SplatOccupancyGrid grid =
+        GaussianSplatting::SplatOccupancyGrid::Build(demo, 0.25f, 0.05f);
+    const std::optional<uint32> seed =
+        grid.PickCell(Mathematics::Ray3D{{-1.6f, 1.8f, -6.0f}, {0.0f, 0.0f, 1.0f}});
+    ASSERT_TRUE(seed.has_value());
+
+    GaussianSplatting::SplatRegionGrowParams params;
+    params.StopAtGroundPlane = true;
+    params.GroundY = 0.0f;
+    params.GroundMarginMeters = 0.20f;
+    params.MaxColorDistance = 0.35f;
+
+    const GaussianSplatting::SplatRegionSelection sel =
+        GaussianSplatting::GrowConnectedRegion(grid, *seed, params);
+    EXPECT_GT(sel.SplatIndices.size(), 100u);
+    EXPECT_LT(sel.SplatIndices.size(), 800u) << "tower selection should not swallow ground or trees";
+    EXPECT_NEAR(sel.Pivot.x, -1.6f, 0.35f);
+    EXPECT_NEAR(sel.Pivot.z, 0.0f, 0.35f);
+    EXPECT_GT(sel.Bounds.min.y, 0.1f);
+}
+
 } // namespace

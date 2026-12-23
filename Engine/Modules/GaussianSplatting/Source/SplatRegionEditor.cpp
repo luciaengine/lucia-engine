@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <queue>
 
 namespace GameEngine::GaussianSplatting
@@ -586,6 +587,141 @@ bool LoadSplatRegionTable(std::span<const uint8> bytes,
 
     outTable = std::move(loaded);
     return true;
+}
+
+SplatCloud BuildDemoSplatScene()
+{
+    SplatCloud cloud;
+    cloud.ShDegree = 0u;
+    cloud.Splats.reserve(4500u);
+
+    auto linearToShDc = [](float32 r, float32 g, float32 b)
+    {
+        return Mathematics::Vector3{
+            (r - 0.5f) / kShC0,
+            (g - 0.5f) / kShC0,
+            (b - 0.5f) / kShC0};
+    };
+
+    auto addSplat = [&](const Mathematics::Vector3& pos,
+                        const Mathematics::Vector3& scale,
+                        float32 r,
+                        float32 g,
+                        float32 b,
+                        float32 opacity = 0.94f)
+    {
+        SplatGaussian s{};
+        s.Position = pos;
+        s.Scale = scale;
+        s.Rotation = Mathematics::Quaternion::Identity();
+        s.Opacity = opacity;
+        s.ShDc = linearToShDc(r, g, b);
+        cloud.Splats.push_back(s);
+    };
+
+    constexpr float32 kTwoPi = 2.0f * std::numbers::pi_v<float32>;
+
+    // 1. Grassy meadow ground plane (y = 0.0)
+    for (int gz = -18; gz <= 18; ++gz)
+    {
+        for (int gx = -18; gx <= 18; ++gx)
+        {
+            const float32 x = static_cast<float32>(gx) * 0.28f;
+            const float32 z = static_cast<float32>(gz) * 0.28f;
+            const float32 wave = 0.03f * std::sin(x * 0.9f) * std::cos(z * 0.9f);
+            addSplat({x, 0.0f, z}, {0.26f, 0.04f, 0.26f},
+                     0.20f + wave, 0.43f + wave, 0.16f + wave * 0.5f, 0.92f);
+        }
+    }
+
+    // 2. Sandstone watchtower at (-1.6, 0, 0.0) with terracotta conical roof
+    const Mathematics::Vector3 towerCenter{-1.6f, 0.0f, 0.0f};
+    for (int iy = 0; iy < 16; ++iy)
+    {
+        const float32 y = 0.30f + static_cast<float32>(iy) * 0.20f;
+        const float32 r = (iy >= 14) ? 0.84f : 0.72f;
+        const int ringCount = 20;
+        for (int k = 0; k < ringCount; ++k)
+        {
+            const float32 a = kTwoPi * (static_cast<float32>(k) + 0.5f * (iy & 1)) /
+                              static_cast<float32>(ringCount);
+            const float32 shade = ((iy + k) & 1) ? 0.04f : -0.04f;
+            addSplat({towerCenter.x + std::cos(a) * r, y, towerCenter.z + std::sin(a) * r},
+                     {0.18f, 0.17f, 0.18f},
+                     0.78f + shade, 0.68f + shade, 0.52f + shade, 0.96f);
+        }
+    }
+    // Conical roof cap matching warm sandstone/terracotta tone so BFS keeps tower+roof together
+    for (int iy = 0; iy < 6; ++iy)
+    {
+        const float32 t = static_cast<float32>(iy) / 5.0f;
+        const float32 y = 3.45f + t * 0.85f;
+        const float32 r = 0.88f * (1.0f - t) + 0.08f;
+        const int ringCount = std::max(4, static_cast<int>(18.0f * (1.0f - t * 0.75f)));
+        for (int k = 0; k < ringCount; ++k)
+        {
+            const float32 a = kTwoPi * static_cast<float32>(k) / static_cast<float32>(ringCount);
+            addSplat({towerCenter.x + std::cos(a) * r, y, towerCenter.z + std::sin(a) * r},
+                     {0.18f, 0.16f, 0.18f},
+                     0.72f, 0.42f, 0.30f, 0.96f);
+        }
+    }
+
+    // 3. Two lush pine trees on the right side
+    const Mathematics::Vector3 treeBases[] = {{2.1f, 0.0f, -1.2f}, {2.3f, 0.0f, 1.5f}};
+    for (const auto& base : treeBases)
+    {
+        for (int iy = 0; iy < 6; ++iy)
+        {
+            const float32 y = 0.28f + static_cast<float32>(iy) * 0.18f;
+            for (int k = 0; k < 6; ++k)
+            {
+                const float32 a = kTwoPi * static_cast<float32>(k) / 6.0f;
+                addSplat({base.x + std::cos(a) * 0.16f, y, base.z + std::sin(a) * 0.16f},
+                         {0.12f, 0.14f, 0.12f}, 0.35f, 0.22f, 0.13f, 0.96f);
+            }
+        }
+        for (int tier = 0; tier < 3; ++tier)
+        {
+            const float32 baseY = 1.05f + static_cast<float32>(tier) * 0.65f;
+            const float32 baseR = 0.95f - static_cast<float32>(tier) * 0.22f;
+            for (int iy = 0; iy < 5; ++iy)
+            {
+                const float32 t = static_cast<float32>(iy) / 4.0f;
+                const float32 r = baseR * (1.0f - t * 0.78f);
+                const float32 y = baseY + t * 0.68f;
+                const int ringCount = std::max(5, static_cast<int>(16.0f * (1.0f - t * 0.6f)));
+                for (int k = 0; k < ringCount; ++k)
+                {
+                    const float32 a = kTwoPi * (static_cast<float32>(k) + 0.5f * (iy & 1)) /
+                                      static_cast<float32>(ringCount);
+                    addSplat({base.x + std::cos(a) * r, y, base.z + std::sin(a) * r},
+                             {0.20f, 0.16f, 0.20f},
+                             0.11f + 0.03f * t, 0.44f + 0.06f * t, 0.17f, 0.95f);
+                }
+            }
+        }
+    }
+
+    // 4. Terracotta monolith near foreground center-right
+    const Mathematics::Vector3 monoCenter{0.4f, 0.0f, 2.0f};
+    for (int iy = 0; iy < 9; ++iy)
+    {
+        const float32 y = 0.30f + static_cast<float32>(iy) * 0.20f;
+        for (int ix = -1; ix <= 1; ++ix)
+        {
+            for (int iz = -1; iz <= 1; ++iz)
+            {
+                if (ix == 0 && iz == 0)
+                    continue;
+                addSplat({monoCenter.x + ix * 0.22f, y, monoCenter.z + iz * 0.22f},
+                         {0.16f, 0.16f, 0.16f}, 0.72f, 0.30f, 0.22f, 0.96f);
+            }
+        }
+    }
+
+    cloud.RecomputeBounds();
+    return cloud;
 }
 
 } // namespace GameEngine::GaussianSplatting

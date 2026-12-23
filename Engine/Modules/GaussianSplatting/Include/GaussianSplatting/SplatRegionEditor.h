@@ -108,4 +108,7 @@ bool LoadSplatRegionTable(std::span<const uint8> bytes,
                           SplatRegionTable& outTable,
                           std::string* outError = nullptr);
 
+/// Generates a deterministic outdoor demo splat scene (ground meadow, watchtower, pine trees, monolith).
+SplatCloud BuildDemoSplatScene();
+
 } // namespace GameEngine::GaussianSplatting

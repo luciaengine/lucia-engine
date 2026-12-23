@@ -56,6 +56,7 @@
 #include "DebugServer/GroundQueryDebugHandlers.h"
 #include "DebugServer/SceneLintHandlers.h"
 #include "DebugServer/SemanticMapHandlers.h"
+#include "DebugServer/SplatDemoHandlers.h"
 #include "DebugServer/ReflectionProbeDebugHandlers.h"
 #include "DebugServer/JobSystem/JobSystemDebugHandlers.h"
 #include "DebugServer/KeyRequest.h"
@@ -3182,6 +3183,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
     RegisterSceneLintHandlers(server);
     RegisterPlacementHandlers(server, app.m_UndoRedo.get(), app.m_ChangeNotifications.get(), app.m_SceneEditor.get(), app.m_PlayMode.get());
     RegisterSemanticMapHandlers(server, app.m_SceneEditor.get(), app.m_PlayMode.get());
+    RegisterSplatDemoHandlers(server, app.m_SceneEditor.get(), app.m_PlayMode.get());
 
     // 4e1. reflection probe readiness, bakes and digests (the oracle for recapture checks)
     RegisterReflectionProbeDebugHandlers(server);

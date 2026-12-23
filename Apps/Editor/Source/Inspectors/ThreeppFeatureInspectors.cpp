@@ -179,6 +179,41 @@ void RegisterGaussianSplatRendererInspector()
                     cur->AssetPath, outErr);
             };
 
+            if (Button* demoBtn = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Create Demo Splat Cloud",
+                    [w, e, n]()
+                    {
+                        if (!w)
+                            return;
+                        const GaussianSplatting::SplatCloud demo = GaussianSplatting::BuildDemoSplatScene();
+                        const std::vector<uint8> sogBytes = GaussianSplatting::SaveSplatCloudToSog(demo);
+                        const std::filesystem::path dir =
+                            std::filesystem::temp_directory_path() / "lucia_splat_demo";
+                        std::error_code ec;
+                        std::filesystem::create_directories(dir, ec);
+                        const std::filesystem::path outPath = dir / "demo_splat_scene.sog";
+                        std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+                        if (!out)
+                        {
+                            LOG_WARNING("Create Demo Splat Cloud: failed to write '{}'", outPath.string());
+                            return;
+                        }
+                        out.write(reinterpret_cast<const char*>(sogBytes.data()),
+                                  static_cast<std::streamsize>(sogBytes.size()));
+                        out.close();
+
+                        const std::string outPathStr = outPath.string();
+                        ApplyComponentEdit<SplatComp>(
+                            w, e, n, [&outPathStr](SplatComp& u) { u.SetAssetPath(outPathStr); });
+                        Engine::Renderer::GaussianSplatExtractionSystem::ClearEntityRegionTable(
+                            w->GetWorldId(), e.Bits());
+                        Engine::Renderer::GaussianSplatExtractionSystem::InvalidateAllCaches();
+                        LOG_INFO("Create Demo Splat Cloud: saved {} splats to '{}'", demo.Size(), outPathStr);
+                    }))
+            {
+                demoBtn->AddClass("inspector-button");
+            }
+
             if (Button* segBtn = InspectorUI::AddActionButton(
                     ctx.Parent, "inspector-button-row", "Segment Primary Region",
                     [w, e, loadEditableCloud]()
