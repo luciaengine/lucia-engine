@@ -5,6 +5,7 @@ project(GaussianSplatting LANGUAGES CXX)
 add_library(GaussianSplatting OBJECT
     Source/SplatCloud.cpp
     Source/SplatLodAndSort.cpp
+    Source/SplatRegionEditor.cpp
 )
 
 target_compile_features(GaussianSplatting PUBLIC cxx_std_20)

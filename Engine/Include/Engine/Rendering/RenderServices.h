@@ -107,6 +107,7 @@ namespace JobSystem { class WorkStealingThreadPool; }
 namespace GameEngine::GaussianSplatting
 {
 struct SplatCloud;
+struct SplatRegionTable;
 }
 
 // Explicit imports from the Rendering module (CodingStyle: no namespace-scope using-directives in headers).
@@ -135,6 +136,7 @@ struct WorldSpaceUIQuadSubmission
 struct GaussianSplatSubmission
 {
     std::shared_ptr<const GaussianSplatting::SplatCloud> Cloud;
+    std::shared_ptr<const GaussianSplatting::SplatRegionTable> Regions;
     Mathematics::Matrix4x4 WorldMatrix{glm::mat4(1.0f)};
     float OpacityScale = 1.0f;
     uint32 MaxShDegree = 3u;

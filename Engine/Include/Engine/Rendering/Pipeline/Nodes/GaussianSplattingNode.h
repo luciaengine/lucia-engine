@@ -3,6 +3,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "GaussianSplatting/SplatCloud.h"
 #include "GaussianSplatting/SplatLodAndSort.h"
+#include "GaussianSplatting/SplatRegionEditor.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 

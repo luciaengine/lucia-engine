@@ -8,9 +8,15 @@ layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 struct GaussianRaw
 {
     vec4 posOpacity;   // xyz, linear opacity
-    vec4 scalePad;     // xyz linear scale, w unused
+    vec4 scalePad;     // xyz linear scale, w = floatBitsToUint region index
     vec4 rotQuat;      // w, x, y, z
     vec4 shDcPad;      // f_dc_0..2, w unused
+};
+
+struct SplatRegionGPU
+{
+    mat4 worldMatrix;  // local-to-render-origin world matrix
+    vec4 opacityPad;   // x = opacityScale, yzw unused
 };
 
 struct ProjectedSplatGPU
@@ -27,6 +33,7 @@ struct ProjectedSplatGPU
 layout(std430, set = 0, binding = 0) readonly buffer InGaussians { GaussianRaw splats[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer OutProjected { ProjectedSplatGPU projected[]; };
 layout(std430, set = 0, binding = 3) readonly buffer InShRest { vec4 shRest[]; };
+layout(std430, set = 0, binding = 4) readonly buffer InRegionTransforms { SplatRegionGPU regions[]; };
 
 layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
     mat4 viewMatrix;
@@ -36,7 +43,7 @@ layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
     uint splatCount;
     vec4 cameraPosWS;  // xyz camera eye relative to render origin, w unused
     uint shDegree;
-    uint pad0;
+    uint regionCount;
     uint pad1;
     uint pad2;
 } pc;
@@ -127,15 +134,27 @@ void main()
     if (idx >= pc.splatCount) return;
 
     GaussianRaw g = splats[idx];
-    vec4 viewPos = pc.viewMatrix * vec4(g.posOpacity.xyz, 1.0);
+    uint regionIdx = floatBitsToUint(g.scalePad.w);
+    mat4 regMat = mat4(1.0);
+    float regOpacity = 1.0;
+    if (pc.regionCount > 0u)
+    {
+        uint safeIdx = (regionIdx < pc.regionCount) ? regionIdx : 0u;
+        regMat = regions[safeIdx].worldMatrix;
+        regOpacity = regions[safeIdx].opacityPad.x;
+    }
+
+    vec3 worldPos = (regMat * vec4(g.posOpacity.xyz, 1.0)).xyz;
+    float opacity = g.posOpacity.w * regOpacity;
+    vec4 viewPos = pc.viewMatrix * vec4(worldPos, 1.0);
     vec4 clipPos = pc.projMatrix * viewPos;
 
     ProjectedSplatGPU outSplat;
-    outSplat.colorOpacity = vec4(EvaluateShColor(idx, g.shDcPad.xyz, g.posOpacity.xyz), g.posOpacity.w);
+    outSplat.colorOpacity = vec4(EvaluateShColor(idx, g.shDcPad.xyz, worldPos), opacity);
     outSplat.radiusPx = 0.0;
     outSplat.reverseZDepth = 0.0;
 
-    if (viewPos.z > pc.nearZ && abs(clipPos.w) > 1e-6)
+    if (opacity > 1.0e-4 && viewPos.z > pc.nearZ && abs(clipPos.w) > 1e-6)
     {
         vec3 ndc = clipPos.xyz / clipPos.w;
         float focalX = 0.5 * pc.viewportSize.x * abs(pc.projMatrix[0][0]);
@@ -143,7 +162,7 @@ void main()
 
         mat3 R = Mat3FromQuatWXYZ(normalize(g.rotQuat));
         mat3 S = mat3(g.scalePad.x, 0.0, 0.0, 0.0, g.scalePad.y, 0.0, 0.0, 0.0, g.scalePad.z);
-        mat3 M = R * S;
+        mat3 M = mat3(regMat) * (R * S);
         mat3 cov3D = M * transpose(M);
 
         float invZ = 1.0 / viewPos.z;

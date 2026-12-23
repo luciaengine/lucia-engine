@@ -1,6 +1,7 @@
 #include "Engine/GaussianSplatting/SplatSurfaceBaker.h"
 #include "GaussianSplatting/SplatCloud.h"
 #include "GaussianSplatting/SplatLodAndSort.h"
+#include "GaussianSplatting/SplatRegionEditor.h"
 #include "Mathematics/Angle.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Particles/ParticleMediaGrid.h"
@@ -207,6 +208,159 @@ TEST(GaussianSplattingAndMediaTests, ParticleMediaGridRaymarchesBeerLambertTrans
                            {0.3f, 0.9f, 0.2f}, {3.0f, 3.0f, 2.8f});
     EXPECT_NEAR(missCloud.Transmittance, 1.0f, 1.0e-5f);
     EXPECT_NEAR(missCloud.InScatteredRadiance.Length(), 0.0f, 1.0e-5f);
+}
+
+TEST(GaussianSplattingAndMediaTests, OccupancyGridPicksNearestClusterAndExtractsCompactBoxes)
+{
+    GaussianSplatting::SplatCloud cloud;
+    auto addSplat = [&](const Mathematics::Vector3& pos, const Mathematics::Vector3& shDc, float32 opacity = 0.9f)
+    {
+        GaussianSplatting::SplatGaussian g;
+        g.Position = pos;
+        g.Scale = {0.1f, 0.1f, 0.1f};
+        g.Opacity = opacity;
+        g.ShDc = shDc;
+        cloud.Splats.push_back(g);
+    };
+
+    // Near contiguous bar (4 adjacent voxels along X) at z = 2.0
+    for (int i = 0; i < 4; ++i)
+        addSplat({0.1f + i * 0.25f, 0.6f, 2.05f}, {1.0f, -1.0f, -1.0f});
+
+    // Far cluster behind it at z = 6.0
+    addSplat({0.1f, 0.6f, 6.05f}, {-1.0f, -1.0f, 1.0f});
+    // Low-opacity splat should be filtered out
+    addSplat({0.1f, 0.6f, 0.55f}, {0.0f, 0.0f, 0.0f}, 0.01f);
+    cloud.RecomputeBounds();
+
+    const GaussianSplatting::SplatOccupancyGrid grid =
+        GaussianSplatting::SplatOccupancyGrid::Build(cloud, 0.25f, 0.05f);
+    EXPECT_EQ(grid.Cells.size(), 5u);
+
+    float32 hitDist = 0.0f;
+    const std::optional<uint32> hit =
+        grid.PickCell(Mathematics::Ray3D{{0.12f, 0.62f, 0.0f}, {0.0f, 0.0f, 1.0f}}, &hitDist);
+    ASSERT_TRUE(hit.has_value());
+    EXPECT_EQ(grid.Cells[*hit].Cell.Z, 8);
+    EXPECT_NEAR(hitDist, 2.0f, 0.05f);
+
+    const std::optional<uint32> miss =
+        grid.PickCell(Mathematics::Ray3D{{5.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 1.0f}});
+    EXPECT_FALSE(miss.has_value());
+
+    const std::vector<Mathematics::AABB> boxes = grid.ExtractCollisionBoxes(64u);
+    ASSERT_EQ(boxes.size(), 2u) << "four contiguous X voxels should merge into one box";
+    EXPECT_NEAR(boxes[0].max.x - boxes[0].min.x, 1.0f, 1.0e-4f);
+}
+
+TEST(GaussianSplattingAndMediaTests, GrowConnectedRegionIsolatesObjectFromGroundAndColorNeighbors)
+{
+    GaussianSplatting::SplatCloud cloud;
+    auto addSplat = [&](const Mathematics::Vector3& pos, const Mathematics::Vector3& shDc)
+    {
+        GaussianSplatting::SplatGaussian g;
+        g.Position = pos;
+        g.Scale = {0.1f, 0.1f, 0.1f};
+        g.Opacity = 0.95f;
+        g.ShDc = shDc;
+        cloud.Splats.push_back(g);
+    };
+
+    // Ground plane (y = 0.05) in muted brown/grey
+    for (int x = -1; x <= 2; ++x)
+        addSplat({x * 0.25f + 0.1f, 0.05f, 0.1f}, {0.0f, 0.0f, 0.0f});
+
+    // Vertical green pillar rising directly above (x = 0)
+    const size_t pillarStart = cloud.Splats.size();
+    for (int y = 1; y <= 3; ++y)
+        addSplat({0.1f, y * 0.25f + 0.05f, 0.1f}, {-1.2f, 1.4f, -1.2f});
+
+    // Touching red box at (x = 1, y = 1) should be rejected by color stopping
+    addSplat({0.35f, 0.30f, 0.1f}, {1.6f, -1.4f, -1.4f});
+    cloud.RecomputeBounds();
+
+    const GaussianSplatting::SplatOccupancyGrid grid =
+        GaussianSplatting::SplatOccupancyGrid::Build(cloud, 0.25f, 0.05f);
+    const std::optional<uint32> seed =
+        grid.PickCell(Mathematics::Ray3D{{0.12f, 0.55f, -1.0f}, {0.0f, 0.0f, 1.0f}});
+    ASSERT_TRUE(seed.has_value());
+
+    GaussianSplatting::SplatRegionGrowParams params;
+    params.StopAtGroundPlane = true;
+    params.GroundY = 0.0f;
+    params.GroundMarginMeters = 0.25f;
+    params.MaxColorDistance = 0.35f;
+
+    const GaussianSplatting::SplatRegionSelection sel =
+        GaussianSplatting::GrowConnectedRegion(grid, *seed, params);
+    EXPECT_EQ(sel.CellIndices.size(), 3u);
+    EXPECT_EQ(sel.SplatIndices.size(), 3u);
+    for (uint32 idx : sel.SplatIndices)
+    {
+        EXPECT_GE(idx, pillarStart);
+        EXPECT_LT(idx, pillarStart + 3u);
+    }
+    EXPECT_NEAR(sel.Pivot.y, 0.25f, 1.0e-4f);
+}
+
+TEST(GaussianSplattingAndMediaTests, RegionTableTransformsHidesAndDuplicatesRegions)
+{
+    GaussianSplatting::SplatCloud cloud;
+    auto addSplat = [&](const Mathematics::Vector3& pos)
+    {
+        GaussianSplatting::SplatGaussian g;
+        g.Position = pos;
+        g.Scale = {0.2f, 0.3f, 0.4f};
+        g.Opacity = 0.8f;
+        cloud.Splats.push_back(g);
+    };
+
+    // Background splat (index 0) and two object splats (indices 1, 2)
+    addSplat({-5.0f, 0.0f, 0.0f});
+    addSplat({1.0f, 0.0f, 0.0f});
+    addSplat({2.0f, 0.0f, 0.0f});
+    cloud.RecomputeBounds();
+
+    GaussianSplatting::SplatRegionSelection sel;
+    sel.SplatIndices = {1u, 2u};
+    sel.Pivot = {1.0f, 0.0f, 0.0f};
+
+    GaussianSplatting::SplatRegionTable table;
+    const uint32 regId = table.CreateRegionFromSelection(cloud, sel);
+    EXPECT_EQ(regId, 1u);
+
+    // Rotate +90 deg around Y about Pivot (1, 0, 0), non-uniform scale X by 2, translate by (3, 1, 0)
+    GaussianSplatting::SplatRegionTransform xform;
+    xform.Pivot = {1.0f, 0.0f, 0.0f};
+    xform.Translation = {3.0f, 1.0f, 0.0f};
+    xform.Scale = {2.0f, 1.0f, 1.0f};
+    xform.Rotation = Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, Mathematics::ToRadians(90.0f));
+    xform.OpacityScale = 0.5f;
+    table.SetRegionTransform(regId, xform);
+
+    // Duplicate region at offset (0, 0, 5)
+    const uint32 dupId = table.DuplicateRegion(cloud, regId, {0.0f, 0.0f, 5.0f});
+    EXPECT_EQ(dupId, 2u);
+    EXPECT_EQ(cloud.Size(), 5u);
+
+    const GaussianSplatting::SplatCloud baked = table.BakeTransformedCloud(cloud);
+    ASSERT_EQ(baked.Size(), 5u);
+    // Background untouched
+    EXPECT_NEAR(baked.Splats[0].Position.x, -5.0f, 1.0e-4f);
+    // Splat 2 started at +1 along X from pivot; scaled to +2, rotated +90 deg around Y -> (0, 0, -2),
+    // shifted to pivot+translation (4, 1, 0) => (4, 1, -2)
+    EXPECT_NEAR(baked.Splats[2].Position.x, 4.0f, 1.0e-4f);
+    EXPECT_NEAR(baked.Splats[2].Position.y, 1.0f, 1.0e-4f);
+    EXPECT_NEAR(baked.Splats[2].Position.z, -2.0f, 1.0e-4f);
+    EXPECT_NEAR(baked.Splats[2].Scale.x, 0.4f, 1.0e-4f);
+    EXPECT_NEAR(baked.Splats[2].Opacity, 0.4f, 1.0e-4f);
+    // Duplicate offset by +5 Z
+    EXPECT_NEAR(baked.Splats[4].Position.z, 3.0f, 1.0e-4f);
+
+    // Hiding region 1 drops its 2 splats during bake
+    table.SetRegionVisible(regId, false);
+    const GaussianSplatting::SplatCloud hiddenBake = table.BakeTransformedCloud(cloud);
+    EXPECT_EQ(hiddenBake.Size(), 3u);
 }
 
 } // namespace
