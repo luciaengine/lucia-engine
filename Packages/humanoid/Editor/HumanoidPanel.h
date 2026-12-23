@@ -193,5 +193,8 @@ private:
     bool m_Starter = true;
     std::string m_Page = "Body";
     std::string m_Name = "Starter";
+    std::string m_ScrollPage;
+    bool m_ScrollOutput = false;
+    bool m_ScrollViewSettings = false;
 };
 }

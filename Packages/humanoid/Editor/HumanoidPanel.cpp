@@ -175,6 +175,20 @@ HumanoidPanel::HumanoidPanel()
 
 namespace
 {
+void MountScrollContent(ScrollView* scroll, UIElement* content)
+{
+    if (!scroll)
+        return;
+    scroll->AddClass("inspector-scrollview");
+    if (auto* hbar = scroll->GetHorizontalScrollbar())
+        hbar->AddClass("inspector-scroll-horizontal-bar");
+    if (content && content->GetParent() == scroll)
+    {
+        if (auto owned = scroll->TakeChild(content))
+            scroll->AddContent(std::move(owned));
+    }
+}
+
 #ifdef __APPLE__
 std::filesystem::path SetupScript()
 {
@@ -226,6 +240,11 @@ std::filesystem::path LocalRigLogic()
 void HumanoidPanel::OnLayoutBound()
 {
     BindTools();
+    MountScrollContent(FindById<ScrollView>("HumanoidScroll"_sid).Get(),
+                       FindById<UIElement>("CharacterFields"_sid).Get());
+    if (m_Stage)
+        MountScrollContent(m_Stage->FindById<ScrollView>("HumanoidSidebarScroll"_sid).Get(),
+                           m_Stage->FindById<UIElement>("HumanoidNavigation"_sid).Get());
     if (auto* search = FindById<SearchFieldWithFilter>("HumanoidSearch"_sid).Get())
     {
         search->SetRefocusAfterClear(true);
@@ -3512,8 +3531,14 @@ void HumanoidPanel::Refresh()
                 button->RemoveClass("humanoid-page-current");
         }
     }
-    if (auto* scroll = FindById<ScrollView>("HumanoidScroll"_sid).Get())
-        scroll->SetScrollY(0);
+    if (m_Page != m_ScrollPage || m_Output != m_ScrollOutput || m_ViewSettings != m_ScrollViewSettings)
+    {
+        if (auto* scroll = FindById<ScrollView>("HumanoidScroll"_sid).Get())
+            scroll->SetScrollY(0);
+        m_ScrollPage = m_Page;
+        m_ScrollOutput = m_Output;
+        m_ScrollViewSettings = m_ViewSettings;
+    }
     if (m_View.Face)
         Status(m_CanRefit ? "Save a copy to refit facial joints and expressions." : "Neutral face edits only. Rig refitting unavailable.");
     else
@@ -4555,7 +4580,7 @@ void HumanoidPanel::ApplyNavOverlayMode(bool floating, bool save)
     if (m_Stage)
     {
         auto* sidebar = m_Stage->FindById("HumanoidSidebar"_sid);
-        auto* scroll = m_Stage->FindById("HumanoidSidebarScroll"_sid);
+        auto* scroll = m_Stage->FindById<ScrollView>("HumanoidSidebarScroll"_sid).Get();
         auto* overlay = m_Stage->FindById("HumanoidNavOverlay"_sid);
         auto* nav = m_Stage->FindById("HumanoidNavigation"_sid);
         if (floating)
@@ -4587,7 +4612,7 @@ void HumanoidPanel::ApplyNavOverlayMode(bool floating, bool save)
             if (nav && scroll && overlay && nav->GetParent() == overlay)
             {
                 if (auto owned = overlay->TakeChild(nav))
-                    scroll->AddChild(std::move(owned));
+                    scroll->AddContent(std::move(owned));
             }
         }
     }

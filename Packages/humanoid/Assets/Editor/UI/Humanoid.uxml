@@ -37,7 +37,7 @@
       </UIElement>
       <UIElement class="humanoid-view-row">
         <UIElement id="HumanoidSidebar" class="humanoid-sidebar">
-          <ScrollView id="HumanoidSidebarScroll">
+          <ScrollView id="HumanoidSidebarScroll" class="inspector-scrollview">
             <UIElement id="HumanoidNavigation" class="humanoid-navigation">
               <Button id="HumanoidPresets" class="humanoid-page humanoid-symbol-presets" tooltip="Presets" />
               <Button id="HumanoidBody" class="humanoid-page humanoid-symbol-body" tooltip="Body" />
@@ -83,7 +83,7 @@
   </UIElement>
   <UIElement class="humanoid-workspace">
     <UIElement class="humanoid-scroll">
-      <ScrollView id="HumanoidScroll">
+      <ScrollView id="HumanoidScroll" class="inspector-scrollview">
         <UIElement id="CharacterFields" class="humanoid-fields inspector-panel" />
       </ScrollView>
     </UIElement>

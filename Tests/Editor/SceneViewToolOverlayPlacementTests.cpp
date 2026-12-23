@@ -5,12 +5,17 @@
 #include <gtest/gtest.h>
 
 #include "InspectorLayoutFixture.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Controls/Widgets/SceneView/SceneViewToolOverlay.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <sstream>
 
 using GameEngine::SceneViewToolOverlay;
 using GameEngine::StyleLength;
@@ -407,4 +412,114 @@ TEST(SceneViewToolOverlayPlacementTests, HumanoidFloatingNavOverlayHidesSidebarE
     overlayRaw->AddClass("horizontal");
     settle();
     EXPECT_GT(overlayRaw->GetLayoutWidth(), overlayRaw->GetLayoutHeight());
+}
+
+TEST(SceneViewToolOverlayPlacementTests, HumanoidInspectorScrollsAndCentersActionButtons)
+{
+    const auto humanoidUiDir = std::filesystem::path(GE_EDITOR_SOURCE_DIR).parent_path().parent_path() /
+                               "Packages/humanoid/Assets/Editor/UI";
+    const auto humanoidUxml = humanoidUiDir / "Humanoid.uxml";
+    const auto humanoidCss = (humanoidUiDir / "Humanoid.css").string();
+
+    std::ifstream uxmlStream(humanoidUxml);
+    ASSERT_TRUE(uxmlStream.is_open()) << humanoidUxml.string();
+    std::ostringstream uxmlBuffer;
+    uxmlBuffer << uxmlStream.rdbuf();
+    const std::string uxml = uxmlBuffer.str();
+    EXPECT_NE(uxml.find("<ScrollView id=\"HumanoidScroll\" class=\"inspector-scrollview\">"), std::string::npos);
+    EXPECT_NE(uxml.find("<ScrollView id=\"HumanoidSidebarScroll\" class=\"inspector-scrollview\">"), std::string::npos);
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ViewportW = 420;
+    fixture.ViewportH = 360;
+    fixture.ExtraSheets = {"Assets/UI/theme/inspector.css",
+                           GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/ScrollView.css",
+                           GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/Button.css", humanoidCss};
+
+    auto root = std::make_unique<UIElement>();
+    root->AddClass("humanoid-root");
+    root->Style().Set(Style::Width, StyleLength::Percent(100.0f)).Set(Style::Height, StyleLength::Percent(100.0f));
+
+    auto workspace = std::make_unique<UIElement>();
+    workspace->AddClass("humanoid-workspace");
+
+    auto scrollWrap = std::make_unique<UIElement>();
+    scrollWrap->AddClass("humanoid-scroll");
+
+    auto scroll = std::make_unique<GameEngine::ScrollView>();
+    scroll->SetId("HumanoidScroll");
+    scroll->AddClass("inspector-scrollview");
+    if (auto* hbar = scroll->GetHorizontalScrollbar())
+        hbar->AddClass("inspector-scroll-horizontal-bar");
+
+    auto fields = std::make_unique<UIElement>();
+    fields->SetId("CharacterFields");
+    fields->AddClass("humanoid-fields");
+    fields->AddClass("inspector-panel");
+
+    auto section = std::make_unique<UIElement>();
+    section->AddClass("inspector-section");
+    auto body = std::make_unique<UIElement>();
+    body->AddClass("inspector-section-body");
+
+    auto actionRow = std::make_unique<UIElement>();
+    actionRow->AddClass("inspector-row");
+    actionRow->AddClass("humanoid-template");
+
+    auto labelCell = std::make_unique<UIElement>();
+    labelCell->AddClass("inspector-label-cell");
+    auto field = std::make_unique<UIElement>();
+    field->AddClass("inspector-field");
+    auto button = std::make_unique<GameEngine::Button>();
+    button->AddClass("small");
+    button->AddClass("secondary");
+    button->SetText("Bind last sculpt to pose");
+
+    auto* scrollRaw = scroll.get();
+    auto* fieldsRaw = fields.get();
+    auto* actionRowRaw = actionRow.get();
+    auto* labelCellRaw = labelCell.get();
+    auto* buttonRaw = button.get();
+
+    field->AddChild(std::move(button));
+    actionRow->AddChild(std::move(labelCell));
+    actionRow->AddChild(std::move(field));
+    body->AddChild(std::move(actionRow));
+
+    for (int i = 0; i < 24; ++i)
+    {
+        auto spacer = std::make_unique<UIElement>();
+        spacer->Style().Set(Style::Height, StyleLength::Px(32.0f)).Set(Style::FlexShrink, 0.0f);
+        body->AddChild(std::move(spacer));
+    }
+
+    section->AddChild(std::move(body));
+    fields->AddChild(std::move(section));
+    scroll->AddContent(std::move(fields));
+    scrollWrap->AddChild(std::move(scroll));
+    workspace->AddChild(std::move(scrollWrap));
+    root->AddChild(std::move(workspace));
+
+    if (!fixture.Build(std::move(root)))
+    {
+        if (fixture.Diagnostic == kNoDevice)
+            GTEST_SKIP() << kNoDevice;
+        FAIL() << fixture.Diagnostic;
+    }
+    for (int i = 0; i < kSettleFrames; ++i)
+        fixture.Ui->Update(kFrameSeconds, /*interactive=*/true);
+
+    // Content is mounted inside ScrollView's inner viewport and scrolls vertically.
+    EXPECT_EQ(fieldsRaw->GetParent(), scrollRaw->GetViewport());
+    EXPECT_GT(scrollRaw->GetViewportHeight(), 0.0f);
+    EXPECT_GT(scrollRaw->GetContentHeight(), scrollRaw->GetViewportHeight());
+    scrollRaw->SetScrollY(200.0f);
+    EXPECT_GT(scrollRaw->GetScrollY(), 0.0f);
+
+    // Action row hides the empty label column and centers the full-width button.
+    EXPECT_EQ(labelCellRaw->GetResolvedStyle().Layout.DisplayMode, GameEngine::DisplayMode::None);
+    EXPECT_GT(buttonRaw->GetLayoutWidth(), actionRowRaw->GetLayoutWidth() * 0.9f);
+    const float rowCenterX = actionRowRaw->GetLayoutX() + actionRowRaw->GetLayoutWidth() * 0.5f;
+    const float buttonCenterX = buttonRaw->GetLayoutX() + buttonRaw->GetLayoutWidth() * 0.5f;
+    EXPECT_NEAR(buttonCenterX, rowCenterX, kPositionTolerancePx);
 }
