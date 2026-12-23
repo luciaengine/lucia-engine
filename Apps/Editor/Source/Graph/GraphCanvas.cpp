@@ -1959,12 +1959,12 @@ void GraphCanvas::ReconcileStateWithModel()
 
 void GraphCanvas::FindNearestNonOverlappingPosition(const Graph::Node& node, float desiredX, float desiredY,
                                                           const std::unordered_set<std::string>& ignoreNodeIds,
-                                                          float& outX, float& outY) const
+                                                          float& outX, float& outY, bool requireMargin) const
 {
     if (!m_Model)
     {
-        outX = desiredX;
-        outY = desiredY;
+        outX = GraphNodeOverlap::SnapCoordinate(desiredX);
+        outY = GraphNodeOverlap::SnapCoordinate(desiredY);
         return;
     }
     const auto getWidth = [](const Graph::Node& n) { return GetNodeWidth(n); };
@@ -1972,7 +1972,7 @@ void GraphCanvas::FindNearestNonOverlappingPosition(const Graph::Node& node, flo
     Mathematics::Vector2 out(desiredX, desiredY);
     GraphNodeOverlap::FindNearestNonOverlappingPosition(
         *m_Model, node, Mathematics::Vector2(desiredX, desiredY), ignoreNodeIds, out, getWidth,
-        getHeight);
+        getHeight, requireMargin);
     outX = out.x;
     outY = out.y;
 }
@@ -4363,6 +4363,11 @@ void GraphCanvas::RegisterEventHandlers()
     });
     m_Tokens->scroll = RegisterEventHandler(kEventScroll, [self](UIEvent& ev)
     {
+        if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
+        {
+            ev.Stop();
+            return;
+        }
         HideTooltip(self);
         const float cx = self->GetLayoutX();
         const float cy = self->GetLayoutY();
@@ -4638,7 +4643,8 @@ void GraphCanvas::AddNodeFromWireDrop(const WireDrop& drop, const WireDropChoice
     if (!port || !CanConnectWireDrop(*held, port->Direction, port->DataType))
         return;
 
-    FindNearestNonOverlappingPosition(node, graphX, graphY, {}, node.PositionX, node.PositionY);
+    FindNearestNonOverlappingPosition(node, graphX, graphY, {}, node.PositionX, node.PositionY,
+                                      /*requireMargin=*/true);
     Graph::Edge link{NewLinkId(), drop.NodeId, held->Id, node.Id, port->Id, {}};
     if (drop.FromInput)
     {

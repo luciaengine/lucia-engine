@@ -6,7 +6,7 @@
       <Button id="LucAiGraphView" class="small secondary lucai-toolbar-button lucai-view" text="Graph" tooltip="Show the graph and task sidebar">
         <UIElement class="lucai-icon lucai-icon-graph" />
       </Button>
-      <Button id="LucAiListView" class="small secondary lucai-toolbar-button lucai-view" text="Workflow List" tooltip="Expand all tasks and their input details">
+      <Button id="LucAiListView" class="small secondary lucai-toolbar-button lucai-view" text="List" tooltip="Expand all tasks and their input details">
         <UIElement class="lucai-icon lucai-icon-list" />
       </Button>
     </UIElement>
@@ -17,13 +17,13 @@
       <Button id="LucAiAddReference" class="small secondary lucai-toolbar-button" text="Reference" tooltip="Add a reference image task">
         <UIElement class="lucai-icon lucai-icon-image" />
       </Button>
-      <Button id="LucAiAddGenerator" class="small secondary lucai-toolbar-button" text="Generate Image" tooltip="Add an image generation task">
+      <Button id="LucAiAddGenerator" class="small secondary lucai-toolbar-button" text="Image" tooltip="Add an image generation task">
         <UIElement class="lucai-icon lucai-icon-generate" />
       </Button>
-      <Button id="LucAiAddVideo" class="small secondary lucai-toolbar-button" text="Generate Video" tooltip="Add a MiniMax H3 video task">
+      <Button id="LucAiAddVideo" class="small secondary lucai-toolbar-button" text="Video" tooltip="Add a MiniMax H3 video task">
         <UIElement class="lucai-icon lucai-icon-video" />
       </Button>
-      <Button id="LucAiAddModel" class="small secondary lucai-toolbar-button" text="Generate 3D" tooltip="Add a Tripo Studio 3D model task">
+      <Button id="LucAiAddModel" class="small secondary lucai-toolbar-button" text="3D" tooltip="Add a Tripo Studio 3D model task">
         <UIElement class="lucai-icon lucai-icon-model" />
       </Button>
       <Dropdown id="LucAiLayout" class="lucai-layout-picker" tooltip="Board layout. Custom restores manual positions." />
@@ -55,7 +55,7 @@
       <Button id="LucAiSave" class="small secondary icon-button lucai-toolbar-button" tooltip="Save workflow">
         <UIElement class="lucai-icon lucai-icon-save" />
       </Button>
-      <Button id="LucAiRerun" class="small secondary lucai-toolbar-button hidden" text="Rerun selected" tooltip="Generate a new take for the selected output">
+      <Button id="LucAiRerun" class="small secondary lucai-toolbar-button hidden" text="Rerun" tooltip="Generate a new take for the selected output">
         <UIElement class="lucai-icon lucai-icon-rerun" />
       </Button>
       <Button id="LucAiRun" class="small secondary lucai-toolbar-button lucai-run" text="Run" tooltip="Run all image, video, and 3D generation tasks">
@@ -118,6 +118,7 @@
           <Label id="LucAiSelected" class="inspector-section-subheader" text="Select a task" />
           <UIElement id="LucAiPreviewGroup" class="lucai-detail-group hidden">
             <UIElement id="LucAiPreviewImage" class="lucai-preview" />
+            <Label id="LucAiOutputResolution" class="inspector-field-label hidden" />
             <UIElement id="LucAiTransport" class="lucai-transport hidden">
               <Button id="LucAiPlay" class="small secondary" text="Play" />
               <Button id="LucAiRewind" class="small secondary" text="Restart" />
@@ -170,16 +171,14 @@
               <Dropdown id="LucAiImageBackend" />
               <Label class="inspector-field-label" text="Aspect ratio" />
               <Dropdown id="LucAiRatio" />
+              <Label class="inspector-field-label" text="Resolution" />
+              <Dropdown id="LucAiImageResolution" />
+              <Label id="LucAiImageDimensions" class="inspector-field-label hidden" />
               <UIElement id="LucAiLocalImageOptions" class="lucai-detail-group hidden">
-                <Label id="LucAiImageDimensions" class="inspector-field-label" />
                 <Label class="inspector-field-label" text="Sampling steps" />
                 <Dropdown id="LucAiImageSteps" />
                 <Label class="inspector-field-label" text="LoRA adapter" />
-                <UIElement class="lucai-transport">
-                  <Button id="LucAiChooseImageLora" class="small secondary" text="Choose LoRA" tooltip="Choose an optional .safetensors LoRA file for local Qwen Image" />
-                  <Button id="LucAiClearImageLora" class="small secondary hidden" text="Clear" tooltip="Remove the selected LoRA adapter" />
-                </UIElement>
-                <Label id="LucAiImageLoraName" class="inspector-field-label" text="None" />
+                <Dropdown id="LucAiImageLora" tooltip="Choose an optional .safetensors LoRA adapter for local Qwen Image" />
                 <UIElement id="LucAiImageLoraScaleGroup" class="lucai-detail-group hidden">
                   <Label class="inspector-field-label" text="LoRA strength" />
                   <Dropdown id="LucAiImageLoraScale" />

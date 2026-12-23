@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace GameEngine::Editor::LucAi
 {
@@ -51,6 +52,17 @@ std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRo
                                         const std::filesystem::path& relative);
 /// Project-relative cache path for a video received from collaboration.
 std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative);
+
+struct LocalImageLoraOption
+{
+    std::string Label;
+    std::string Path;
+};
+
+/// Discover optional local .safetensors LoRA adapters for Qwen Image without including base weights or video LoRAs.
+std::vector<LocalImageLoraOption> DiscoverLocalImageLoras(const std::filesystem::path& projectRoot,
+                                                          const std::filesystem::path& configuredDir = {},
+                                                          const std::filesystem::path& homeDir = {});
 
 /// Empty when the local Qwen Image backend is available on this platform and MLX_SERVE_URL is valid.
 std::string LocalImageConfigurationError();

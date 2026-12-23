@@ -84,7 +84,8 @@ private:
     UI::Interaction::DropFeedback CanDrop(const UI::Interaction::DropRequest& request) const override;
     void PerformDrop(const UI::Interaction::DropRequest& request) override;
     void SetDropPreview(const UI::Interaction::DropPreviewState& state) override;
-    void AddDroppedAssets(const std::vector<std::filesystem::path>& paths, Mathematics::Vector2 location, size_t total);
+    void AddDroppedAssets(const std::vector<std::filesystem::path>& paths, Mathematics::Vector2 location, size_t total,
+                          const std::string& targetReferenceNodeId = {});
     void OnWireDrop(const GraphCanvas::WireDrop& drop);
     struct CanvasMenuItem
     {
@@ -119,6 +120,7 @@ private:
     Graph::Node* SelectedNode();
     void ChooseReference();
     void ChooseImageLora();
+    void RefreshImageLoraOptions(const std::string& selectedPath);
     void OpenPreview();
     std::filesystem::path SelectedOutput();
     std::filesystem::path TaskOutput(const Graph::Node& node) const;
@@ -128,6 +130,8 @@ private:
     void QueueTasks(std::vector<GenerationTask> tasks, bool selectedOnly, bool compareTake);
     bool m_PauseQueue = false;
     void PlayPreview(bool fullscreen, bool restart);
+    void ShowFullscreenImage(const std::filesystem::path& file);
+    void CloseFullscreenImage();
     void StartRun(bool selectedOnly, bool compareTake = true, const std::string& frame = {});
     void StopRun();
     void StartNextTask();
@@ -140,7 +144,10 @@ private:
     WeakRef<GraphCanvas> m_Canvas;
     WeakRef<UIElement> m_FrameLayer;
     WeakRef<UIElement> m_FrameOutlineLayer;
+    WeakRef<UIElement> m_FullscreenOverlay;
+    std::filesystem::path m_FullscreenPath;
     mutable Mathematics::Vector2 m_DropPosition;
+    mutable std::string m_DropTargetNodeId;
     std::unique_ptr<INativeContextMenu> m_ContextMenu;
     SceneCollaborationSession* m_Session = nullptr;
     std::unique_ptr<CanvasBoardCollaboration> m_Collaboration;

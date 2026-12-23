@@ -55,14 +55,16 @@ void FindNearestNonOverlappingPosition(const Graph::Model& model, const Graph::N
                                        Mathematics::Vector2 desired,
                                        const std::unordered_set<std::string>& ignoreNodeIds,
                                        Mathematics::Vector2& out, WidthFn getWidth,
-                                       HeightFn getHeight)
+                                       HeightFn getHeight, bool requireMargin = false)
 {
     const Mathematics::Vector2 base = SnapPosition(desired);
     out = base;
-    /* Leave an authored position alone unless it truly intersects something. */
-    if (!WouldOverlapAny(model, node, base, ignoreNodeIds, getWidth, getHeight))
-        return;
     const float placementMargin = GraphNodeMetrics::kGridSizeGraph;
+    /* Leave an authored position alone unless it truly intersects something.
+       Newly created nodes pass requireMargin so they keep a clean grid gap. */
+    if (!WouldOverlapAny(model, node, base, ignoreNodeIds, getWidth, getHeight,
+                         requireMargin ? placementMargin : 0.f))
+        return;
 
     constexpr int kMaxRings = 96;
     for (int ring = 1; ring <= kMaxRings; ++ring)

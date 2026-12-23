@@ -5,15 +5,19 @@
 #include "Editor/Assets/EditorAssetActions.h"
 #include "Graph/GraphNode/GraphNodeMetrics.h"
 #include "Graph/GraphPort/GraphPortDropSlot.h"
+#include "Image/ImageHeader.h"
 #include "Input/KeyCodes.h"
+#include "Platform/SystemMetrics.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Checkbox.h"
+#include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
 #include "UI/Controls/TextArea.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 
+#include <chrono>
 #include <utility>
 
 namespace GameEngine::Editor::LucAi
@@ -22,6 +26,8 @@ namespace
 {
 constexpr float kPreviewAspect = 16.0f / 9.0f;
 constexpr float kResizeFooterHeight = 16.0f;
+constexpr float kResolutionLabelHeight = 18.0f;
+constexpr float kReferenceDropZoneHeight = 120.0f;
 constexpr float kTakeRowHeight = 42.0f;
 constexpr size_t kTakesPerRow = 4;
 
@@ -42,9 +48,10 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 } // namespace
 
 LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
-                               GenerateTake generateTake, TextResize resizeText)
+                               GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen)
     : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
-      m_EditUpscale(std::move(editUpscale)), m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
+      m_EditUpscale(std::move(editUpscale)), m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText)),
+      m_OpenFullscreen(std::move(openFullscreen))
 {
 }
 
@@ -56,6 +63,7 @@ void LucAiGraphNode::Reset()
         UI::Layout::SetElementHidden(*m_ResizeGrip, true);
     m_PreviewNodeId.clear();
     m_MediaFiles.clear();
+    m_ResolutionLabel.clear();
 }
 
 bool LucAiGraphNode::DrawsInlinePortEditors(const Graph::Node&) const
@@ -68,8 +76,18 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     const float inset = GraphNodeMetrics::kNodeBlockInsetGraph;
     if (node.TypeId == kPrompt || node.TypeId == kNote)
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
-    const float previewHeight = OutputParameter(node).empty() ? 0.0f :
-        (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / (node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : kPreviewAspect);
+    const auto output = OutputParameter(node);
+    const bool isEmptyReference = node.TypeId == kReference && output.empty();
+    float previewHeight = 0.0f;
+    if (isEmptyReference)
+        previewHeight = kReferenceDropZoneHeight;
+    else if (!output.empty())
+    {
+        previewHeight = (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) /
+                        (node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : kPreviewAspect);
+        if (node.TypeId != kGenerateVideo && node.TypeId != kGenerate3D)
+            previewHeight += kResolutionLabelHeight;
+    }
     float takeHeight = 0.0f;
     if (IsGenerator(node))
     {
@@ -209,6 +227,9 @@ void LucAiGraphNode::BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot
             promptPtr->MarkDirty(StyleDirty | LayoutDirty);
             m_EditPrompt(GetModelNodeId(), value);
         });
+        scrollOwned->RegisterEventHandler(kEventScroll, [](UIEvent& event) {
+            event.Stop();
+        });
         scroll = BoardLayout::Mount(slot, std::move(scrollOwned));
         field = promptPtr;
     }
@@ -291,9 +312,17 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         for (const auto& file : takes)
             mediaFiles.push_back(InspectMediaFile(file));
     }
+    std::string resolutionLabel;
+    if (!imageParameter.empty() && node.TypeId != kGenerateVideo && !isModel &&
+        !mediaFiles.empty() && mediaFiles.front().Exists)
+    {
+        const auto header = Image::ReadImageHeader(mediaFiles.front().Path);
+        if (header.Width > 0 && header.Height > 0)
+            resolutionLabel = std::to_string(header.Width) + " × " + std::to_string(header.Height);
+    }
     if (videoAspect == m_VideoAspect && preset == m_AutoUpscale && comparison == m_Comparison &&
         node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes &&
-        checked == m_Checked && mediaFiles == m_MediaFiles)
+        checked == m_Checked && mediaFiles == m_MediaFiles && resolutionLabel == m_ResolutionLabel)
         return;
 
     m_PreviewNodeId = node.Id;
@@ -304,8 +333,20 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     m_Takes = std::move(takes);
     m_Checked = std::move(checked);
     m_MediaFiles = std::move(mediaFiles);
+    m_ResolutionLabel = resolutionLabel;
     slot.RemoveAllChildren();
-    if (!imageParameter.empty())
+    if (node.TypeId == kReference && imageParameter.empty())
+    {
+        auto zone = std::make_unique<UIElement>();
+        zone->SetId("LucAiReferenceDropZone:" + node.Id);
+        zone->AddClass("lucai-reference-dropzone");
+        auto label = std::make_unique<Label>();
+        label->AddClass("lucai-reference-dropzone-label");
+        label->SetText("Drop image here");
+        zone->AddChild(std::move(label));
+        BoardLayout::Mount(slot, std::move(zone));
+    }
+    else if (!imageParameter.empty())
     {
         auto preview = m_Layout.Create("NodePicture");
         if (!preview || preview->GetChildren().empty())
@@ -320,7 +361,36 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         }
         else
             preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
-        LoadThumbnailOnAttach(*preview->GetChildren().front(), ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
+        const auto resolved = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter));
+        LoadThumbnailOnAttach(*preview->GetChildren().front(), resolved, 256);
+        if (auto* resLabel = preview->FindById<Label>("Resolution"_sid).Get())
+        {
+            if (!m_ResolutionLabel.empty())
+            {
+                resLabel->SetText(m_ResolutionLabel);
+                resLabel->RemoveClass("hidden");
+            }
+            else
+                resLabel->AddClass("hidden");
+        }
+        if (m_OpenFullscreen && !isModel)
+        {
+            preview->RegisterEventHandler(
+                kEventMouseDown,
+                [this, id = node.Id, resolved, last = std::chrono::steady_clock::time_point{}](UIEvent& event) mutable {
+                    if (event.Button != 0)
+                        return;
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now - last < Platform::GetDoubleClickInterval())
+                    {
+                        last = {};
+                        m_OpenFullscreen(id, resolved);
+                        event.Stop();
+                    }
+                    else
+                        last = now;
+                });
+        }
         BoardLayout::Mount(slot, std::move(preview));
     }
     if (!isGenerator)

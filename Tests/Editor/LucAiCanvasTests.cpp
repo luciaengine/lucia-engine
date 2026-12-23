@@ -12,7 +12,9 @@
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "Editor/Assets/EditorAssetActions.h"
+#include "Graph/GraphNode/GraphNodeOverlap.h"
 #include "Types/StringUtils.h"
+#include "UI/Controls/Label.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/UIEvents.h"
@@ -1140,6 +1142,181 @@ TEST(LucAiCanvasTests, LocalQwenImageRefusesMissingLoraAndHonorsCancel)
     EXPECT_FALSE(badExt.Error.empty());
     EXPECT_NE(badExt.Error.find(".safetensors"), std::string::npos);
 #endif
+}
+
+TEST(LucAiCanvasTests, LocalQwenImageResolutionsScaleAllRatiosOnModelGrid)
+{
+    for (const char* ratio : {"1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"})
+    {
+        const auto compact = PlanLocalImageSize(ratio, "Compact");
+        const auto standard = PlanLocalImageSize(ratio, "Standard");
+        const auto large = PlanLocalImageSize(ratio, "Large");
+        const auto twoK = PlanLocalImageSize(ratio, "2K");
+        for (const auto& size : {compact, standard, large, twoK})
+        {
+            EXPECT_EQ(size.Width % 32, 0);
+            EXPECT_EQ(size.Height % 32, 0);
+        }
+        EXPECT_LT(compact.Width * compact.Height, standard.Width * standard.Height);
+        EXPECT_LT(standard.Width * standard.Height, large.Width * large.Height);
+        EXPECT_LT(large.Width * large.Height, twoK.Width * twoK.Height);
+    }
+
+    auto graph = Workflow();
+    auto* base = graph.FindNode("base");
+    ASSERT_NE(base, nullptr);
+    base->Parameters[kResult] = "Assets/Generated/Base.png";
+    auto* gen = graph.FindNode("variant-a");
+    ASSERT_NE(gen, nullptr);
+    gen->Parameters[kImageResolution] = "2K";
+    const auto run = PlanRun(graph, "variant-a");
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 1u);
+    EXPECT_EQ(run.Tasks[0].Resolution, "2K");
+}
+
+TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("lucai-node-ux"));
+    UIRegistration::RegisterBuiltInControls();
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(project.Path() / "Assets", nullptr,
+                                  project.Path() / "assets.assetdb", project.Path() / "Cache"));
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    ASSERT_TRUE(assets.RegisterSource(editorSource));
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    manager.SetRoot(std::make_unique<UIElement>());
+
+    auto widget = std::make_unique<LucAiGraphNode>(
+        BoardLayout(&manager), project.Path(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
+    auto* nodeWidget = widget.get();
+    manager.GetRootElement()->AddChild(std::move(widget));
+
+    const GraphNodeVisualState visual{};
+    auto refNode = Node("ref-1", kReference, {{kImagePort, Graph::PortDirection::Out, "image", {}, {}}});
+    nodeWidget->BindModel(refNode, kGraphKind, visual);
+    EXPECT_NE(nodeWidget->FindById("LucAiReferenceDropZone:ref-1"_sid), nullptr);
+
+    const auto mediaPath = project.Path() / "Assets/LucAI/Generated/sample.png";
+    std::filesystem::create_directories(mediaPath.parent_path());
+    const auto png = Base64Decode(kPngImage);
+    ASSERT_TRUE(png);
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(mediaPath, std::string(png->begin(), png->end())));
+
+    auto genNode = Generator("gen-res");
+    RecordOutputTake(genNode, "Assets/LucAI/Generated/sample.png");
+    nodeWidget->BindModel(genNode, kGraphKind, visual);
+    auto* resLabel = nodeWidget->FindById<Label>("Resolution"_sid).Get();
+    ASSERT_NE(resLabel, nullptr);
+    EXPECT_EQ(resLabel->GetText(), "1 × 1");
+    EXPECT_FALSE(resLabel->HasClass("hidden"));
+}
+
+TEST(LucAiCanvasTests, PromptScrollConsumesWheelBeforeCanvasZoom)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("lucai-prompt-scroll"));
+    UIRegistration::RegisterBuiltInControls();
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(project.Path() / "Assets", nullptr,
+                                  project.Path() / "assets.assetdb", project.Path() / "Cache"));
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    ASSERT_TRUE(assets.RegisterSource(editorSource));
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    auto canvas = std::make_unique<GraphCanvas>(nullptr);
+    auto* canvasPtr = canvas.get();
+    manager.SetRoot(std::move(canvas));
+
+    auto widget = std::make_unique<LucAiGraphNode>(
+        BoardLayout(&manager), project.Path(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
+    auto* nodeWidget = widget.get();
+    canvasPtr->AddChild(std::move(widget));
+
+    auto prompt = Node("prompt-1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    nodeWidget->BindModel(prompt, kGraphKind, {});
+    auto* scroll = nodeWidget->FindById("LucAiNodePromptScroll:prompt-1"_sid);
+    ASSERT_NE(scroll, nullptr);
+
+    float panX = 0.0f, panY = 0.0f, zoomBefore = 1.0f, zoomAfter = 1.0f;
+    canvasPtr->GetPanZoom(panX, panY, zoomBefore);
+    UIEvent wheel{};
+    wheel.Id = kEventScroll;
+    wheel.Target = scroll;
+    wheel.CurrentTarget = scroll;
+    wheel.ScrollY = 1.0f;
+    scroll->DispatchEvent(wheel);
+    EXPECT_TRUE(wheel.Handled);
+    canvasPtr->GetPanZoom(panX, panY, zoomAfter);
+    EXPECT_FLOAT_EQ(zoomAfter, zoomBefore);
+}
+
+TEST(LucAiCanvasTests, NewNodeGridPlacementKeepsMarginAndNeverOverlaps)
+{
+    Graph::Model model;
+    model.Nodes.push_back({.Id = "a", .TypeId = kGenerate, .PositionX = 0.0f, .PositionY = 0.0f});
+    const Graph::Node candidate{.Id = "b", .TypeId = kGenerate};
+    auto getW = [](const Graph::Node&) { return 200.0f; };
+    auto getH = [](const Graph::Node&) { return 100.0f; };
+
+    Mathematics::Vector2 placed;
+    GraphNodeOverlap::FindNearestNonOverlappingPosition(
+        model, candidate, Mathematics::Vector2(200.0f, 0.0f), {}, placed, getW, getH, /*requireMargin=*/true);
+    EXPECT_FLOAT_EQ(std::fmod(placed.x, GraphNodeMetrics::kGridSizeGraph), 0.0f);
+    EXPECT_FLOAT_EQ(std::fmod(placed.y, GraphNodeMetrics::kGridSizeGraph), 0.0f);
+    EXPECT_FALSE(GraphNodeOverlap::WouldOverlapAny(
+        model, candidate, placed, {}, getW, getH, GraphNodeMetrics::kGridSizeGraph));
+}
+
+TEST(LucAiCanvasTests, DiscoverLocalImageLorasFindsQwenAdaptersAndSkipsBaseWeightsAndVideoLoras)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("lucai-lora-discovery"));
+    const auto project = root.Path() / "project";
+    const auto home = root.Path() / "home";
+    const auto custom = root.Path() / "custom";
+    const auto projectLoras = project / "Assets" / "LoRAs";
+    const auto qwenPackA = home / "Models" / "Packs" / "qwen-image-2.1" / "100" / "200";
+    const auto qwenPackB = home / "Models" / "Packs" / "qwen-image-2.1" / "100" / "201";
+    const auto h3Pack = home / "Models" / "Packs" / "h3" / "300" / "400";
+    std::filesystem::create_directories(projectLoras);
+    std::filesystem::create_directories(custom);
+    std::filesystem::create_directories(qwenPackA);
+    std::filesystem::create_directories(qwenPackB);
+    std::filesystem::create_directories(h3Pack);
+
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(projectLoras / "AlphaStyle.safetensors", "x"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(projectLoras / "transformer.safetensors", "x"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(custom / "Shared.safetensors", "x"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(custom / "model-00001.safetensors", "x"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(custom / "turbo_lora.safetensors", "x"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(qwenPackA / "Shared.safetensors", "x"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(qwenPackB / "BetaEdit.safetensors", "x"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(h3Pack / "VideoOnly.safetensors", "x"));
+
+    const auto found = DiscoverLocalImageLoras(project, custom, home);
+    ASSERT_EQ(found.size(), 4u);
+    EXPECT_EQ(found[0].Label, "AlphaStyle");
+    EXPECT_EQ(found[1].Label, "BetaEdit");
+    EXPECT_EQ(found[2].Label, "Shared (200)");
+    EXPECT_EQ(found[3].Label, "Shared (custom)");
 }
 
 } // namespace GameEngine::Editor::LucAi

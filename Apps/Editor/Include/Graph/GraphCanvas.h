@@ -300,7 +300,7 @@ public:
     void ReconcileStateWithModel();
     void FindNearestNonOverlappingPosition(const Graph::Node& node, float desiredX, float desiredY,
                                            const std::unordered_set<std::string>& ignoreNodeIds,
-                                           float& outX, float& outY) const;
+                                           float& outX, float& outY, bool requireMargin = false) const;
     void ResolveNodeOverlaps(const std::vector<std::string>& nodeIds);
     /** The overlap-free invariant, applied to the whole model: used at model
         load (positions saved under old metrics can collide) and programmatic

@@ -1,3 +1,4 @@
 <UIElement class="lucai-node-main-picture">
   <UIElement class="lucai-node-picture" />
+  <Label id="Resolution" class="lucai-node-resolution hidden" />
 </UIElement>

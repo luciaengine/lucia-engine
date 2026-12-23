@@ -44,6 +44,8 @@ inline constexpr char kDefaultRatio[] = "1:1";
 inline constexpr char kImageBackend[] = "imageBackend";
 inline constexpr char kCloudImageBackend[] = "Gemini Cloud";
 inline constexpr char kLocalImageBackend[] = "Qwen Image Local";
+inline constexpr char kImageResolution[] = "imageResolution";
+inline constexpr std::array<std::string_view, 4> kImageResolutions{"Standard", "Compact", "Large", "2K"};
 inline constexpr char kImageSteps[] = "imageSteps";
 inline constexpr int kDefaultLocalImageSteps = 20;
 inline constexpr char kImageLoraPath[] = "loraPath";
@@ -141,7 +143,7 @@ inline constexpr char kBoardLayout[] = "boardLayout";
 using NodeMeasure = std::function<Mathematics::Vector2(const Graph::Node&)>;
 void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure);
 
-LocalImageSize PlanLocalImageSize(std::string_view aspectRatio);
+LocalImageSize PlanLocalImageSize(std::string_view aspectRatio, std::string_view resolution = {});
 int ImageSteps(const Graph::Node& node);
 float ImageLoraScale(const Graph::Node& node);
 int VideoSteps(const Graph::Node& node);

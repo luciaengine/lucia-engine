@@ -26,6 +26,7 @@
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
+#include "Input/KeyCodes.h"
 #include "JobSystem/JobChannel.h"
 #include "Platform/HttpClient.h"
 #include "Platform/Shell.h"
@@ -61,7 +62,9 @@ constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSi
 constexpr auto kAssetSource = "editor";
 const std::vector<std::string> kRatios{kDefaultRatio, "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"};
 const std::vector<std::string> kImageBackends{kCloudImageBackend, kLocalImageBackend};
+const std::vector<std::string> kImageResolutionOptions(kImageResolutions.begin(), kImageResolutions.end());
 const std::vector<std::string> kImageLoraScaleOptions(kImageLoraScales.begin(), kImageLoraScales.end());
+constexpr const char* kBrowseImageLoraAction = "__browse_image_lora__";
 
 const std::vector<std::string> kVideoRatioOptions(kVideoRatios.begin(), kVideoRatios.end());
 const std::vector<std::string> kVideoResolutionOptions(kVideoResolutions.begin(), kVideoResolutions.end());
@@ -234,6 +237,7 @@ LucAiCanvasPanel::LucAiCanvasPanel()
 
 LucAiCanvasPanel::~LucAiCanvasPanel()
 {
+    CloseFullscreenImage();
     m_HistoryChanged.Reset();
     m_TextEdit.Commit();
     m_MoveEdit.Commit();
@@ -534,6 +538,18 @@ void LucAiCanvasPanel::BindLayout()
                 },
                 [this](const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta) {
                     return ResizeTextNode(id, phase, delta);
+                },
+                [this](const std::string& id, const std::filesystem::path& file) {
+                    PostSafeAction([this, id, file] {
+                        if (LowerCaseExtension(file) == ".mp4")
+                        {
+                            SelectTask(id);
+                            RefreshSelection();
+                            PlayPreview(true, false);
+                        }
+                        else
+                            ShowFullscreenImage(file);
+                    });
                 });
         });
         canvas->SetModel(&m_Graph);
@@ -709,13 +725,17 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiFull"_sid, [this] { PlayPreview(true, false); });
     if (auto* image = FindById("LucAiPreviewImage"_sid))
         image->RegisterEventHandler(kEventMouseDown, [this, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
-            if (e.Button != 0 || LowerCaseExtension(m_PreviewPath) != ".mp4")
+            if (e.Button != 0 || m_PreviewPath.empty())
                 return;
             const auto now = std::chrono::steady_clock::now();
             if (now - last < Platform::GetDoubleClickInterval())
             {
                 last = {};
-                PlayPreview(true, false);
+                if (LowerCaseExtension(m_PreviewPath) == ".mp4")
+                    PlayPreview(true, false);
+                else if (!ImageMime(m_PreviewPath).empty())
+                    ShowFullscreenImage(m_PreviewPath);
+                e.Stop();
             }
             else
                 last = now;
@@ -766,9 +786,18 @@ void LucAiCanvasPanel::BindLayout()
         }
     };
     bindOptions("LucAiImageBackend"_sid, kImageBackend, kImageBackends);
+    bindOptions("LucAiImageResolution"_sid, kImageResolution, kImageResolutionOptions);
     bindOptions("LucAiImageLoraScale"_sid, kImageLoraScale, kImageLoraScaleOptions);
-    bind("LucAiChooseImageLora"_sid, [this] { ChooseImageLora(); });
-    bind("LucAiClearImageLora"_sid, [this] { SetParameter(kImageLoraPath, {}); });
+    if (auto* lora = FindById<Dropdown>("LucAiImageLora"_sid).Get())
+    {
+        lora->SetOnValueChanged([this](const std::string& value) {
+            SetParameter(kImageLoraPath, value);
+        });
+        lora->SetOnAction([this](const std::string& action) {
+            if (action == kBrowseImageLoraAction)
+                ChooseImageLora();
+        });
+    }
     bindOptions("LucAiVideoBackend"_sid, kVideoBackend, kVideoBackends);
     bindOptions("LucAiLocalVideoResolution"_sid, kVideoResolution, kLocalVideoResolutionOptions);
     bindOptions("LucAiVideoRatio"_sid, kRatio, kVideoRatioOptions);
@@ -984,7 +1013,8 @@ void LucAiCanvasPanel::AddNode(const char* type, std::optional<Mathematics::Vect
         const auto* selected = SelectedNode();
         const float x = position ? position->x : selected ? selected->PositionX + kNodeGap : 0.0f;
         const float y = position ? position->y : selected ? selected->PositionY : 0.0f;
-        m_Canvas.Get()->FindNearestNonOverlappingPosition(node, x, y, {}, node.PositionX, node.PositionY);
+        m_Canvas.Get()->FindNearestNonOverlappingPosition(node, x, y, {}, node.PositionX, node.PositionY,
+                                                          /*requireMargin=*/true);
         const auto id = node.Id;
         m_Graph.Nodes.push_back(std::move(node));
         m_Canvas.Get()->RebuildNodeWidgets();
@@ -1323,6 +1353,22 @@ bool LucAiCanvasPanel::HitTestDropTarget(float x, float y, UI::Interaction::Drop
     if (!canvas || !canvas->ContainsPoint(x, y))
         return false;
     m_DropPosition = {x, y};
+    m_DropTargetNodeId.clear();
+    const auto graphPos = canvas->WindowToGraphPosition({x, y});
+    for (auto it = m_Graph.Nodes.rbegin(); it != m_Graph.Nodes.rend(); ++it)
+    {
+        if (it->TypeId != kReference)
+            continue;
+        const float w = GraphCanvas::GetNodeWidth(*it);
+        const float h = canvas->GetNodeRectHeight(*it);
+        if (graphPos.x >= it->PositionX && graphPos.x <= it->PositionX + w &&
+            graphPos.y >= it->PositionY && graphPos.y <= it->PositionY + h)
+        {
+            m_DropTargetNodeId = it->Id;
+            hit.Location = UI::Interaction::DropLocation::OnItem;
+            return true;
+        }
+    }
     hit.Location = UI::Interaction::DropLocation::OnEmptySpace;
     return true;
 }
@@ -1337,7 +1383,20 @@ UI::Interaction::DropFeedback LucAiCanvasPanel::CanDrop(const UI::Interaction::D
 
 void LucAiCanvasPanel::SetDropPreview(const UI::Interaction::DropPreviewState& state)
 {
-    SetClass(m_Canvas.Get(), "lucai-asset-drop", state.Visible && state.Allowed);
+    auto* canvas = m_Canvas.Get();
+    const bool showCanvas = state.Visible && state.Allowed && m_DropTargetNodeId.empty();
+    SetClass(canvas, "lucai-asset-drop", showCanvas);
+    for (const auto& node : m_Graph.Nodes)
+    {
+        if (node.TypeId != kReference || !canvas)
+            continue;
+        if (auto* zone = canvas->FindById(HashStringId("LucAiReferenceDropZone:" + node.Id)))
+        {
+            const bool active = state.Visible && state.Allowed && node.Id == m_DropTargetNodeId;
+            SetClass(zone->GetParent(), "lucai-asset-drop", active);
+            SetClass(zone, "lucai-reference-dropzone-active", active);
+        }
+    }
 }
 
 void LucAiCanvasPanel::PerformDrop(const UI::Interaction::DropRequest& request)
@@ -1379,17 +1438,43 @@ void LucAiCanvasPanel::PerformDrop(const UI::Interaction::DropRequest& request)
         EditorSceneCommands::Get().RegisterImportedAssets(imported);
 
     const auto location = canvas->WindowToGraphPosition(m_DropPosition);
-    PostSafeAction([this, paths = std::move(paths), location, total = files->paths.size()] {
-        AddDroppedAssets(paths, location, total);
+    const std::string targetNodeId = m_DropTargetNodeId;
+    m_DropTargetNodeId.clear();
+    PostSafeAction([this, paths = std::move(paths), location, total = files->paths.size(), targetNodeId] {
+        AddDroppedAssets(paths, location, total, targetNodeId);
     });
 }
 
 void LucAiCanvasPanel::AddDroppedAssets(const std::vector<std::filesystem::path>& paths,
-                                       Mathematics::Vector2 location, size_t total)
+                                       Mathematics::Vector2 location, size_t total,
+                                       const std::string& targetReferenceNodeId)
 {
     auto* canvas = m_Canvas.Get();
     if (!canvas || m_Cancel)
         return;
+
+    if (!targetReferenceNodeId.empty() && !paths.empty())
+    {
+        if (auto* target = m_Graph.FindNode(targetReferenceNodeId); target && target->TypeId == kReference)
+        {
+            for (const auto& path : paths)
+            {
+                std::error_code error;
+                if (ImageMime(path).empty() || !std::filesystem::is_regular_file(m_ProjectRoot / path, error))
+                    continue;
+                if (m_Collaboration)
+                    m_Collaboration->ShareReference(path);
+                Edit("Set reference image", [&] {
+                    target->Parameters[kFile] = PathToUtf8(path);
+                    target->Parameters[kName] = PathToUtf8(path.filename());
+                    OnGraphChanged();
+                    canvas->RebuildNodeWidgets();
+                    canvas->SetSelectedNodeId(target->Id);
+                });
+                return;
+            }
+        }
+    }
 
     if (!paths.empty())
     {
@@ -1404,7 +1489,8 @@ void LucAiCanvasPanel::AddDroppedAssets(const std::vector<std::filesystem::path>
                 auto node = MakeNode(GUID::Generate().ToCompactString(), image ? kReference : kAsset, location.x);
                 node.Parameters[kName] = PathToUtf8(path.filename());
                 node.Parameters[kFile] = PathToUtf8(path);
-                canvas->FindNearestNonOverlappingPosition(node, location.x, location.y, {}, node.PositionX, node.PositionY);
+                canvas->FindNearestNonOverlappingPosition(node, location.x, location.y, {}, node.PositionX, node.PositionY,
+                                                          /*requireMargin=*/true);
                 selected.push_back(node.Id);
                 m_Graph.Nodes.push_back(std::move(node));
                 location.x += kNodeGap;
@@ -1828,6 +1914,25 @@ void LucAiCanvasPanel::RefreshResults()
         button->SetId("LucAiResult:" + node.Id);
         button->SetTooltip(NodeName(node));
         button->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
+        button->RegisterEventHandler(
+            kEventMouseDown,
+            [this, id = node.Id, image, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
+                if (e.Button != 0)
+                    return;
+                const auto now = std::chrono::steady_clock::now();
+                if (now - last < Platform::GetDoubleClickInterval())
+                {
+                    last = {};
+                    SelectTask(id);
+                    if (LowerCaseExtension(image) == ".mp4")
+                        PlayPreview(true, false);
+                    else if (!ImageMime(image).empty())
+                        ShowFullscreenImage(image);
+                    e.Stop();
+                }
+                else
+                    last = now;
+            });
         auto* tile = button.get();
         BoardLayout::Mount(*gallery, std::move(button));
         if (const auto& show = GetEditorAssetActions().ShowThumbnail)
@@ -2136,20 +2241,28 @@ void LucAiCanvasPanel::RefreshSelection()
             const auto option = std::ranges::find(kImageBackends, Parameter(*node, kImageBackend));
             backend->SetSelectedIndexWithoutNotify(option == kImageBackends.end() ? 0 : static_cast<int>(option - kImageBackends.begin()));
         }
+        const auto resolutionValue = Parameter(*node, kImageResolution);
+        if (auto* res = FindById<Dropdown>("LucAiImageResolution"_sid).Get())
+        {
+            const auto option = std::ranges::find(kImageResolutionOptions, resolutionValue);
+            res->SetSelectedIndexWithoutNotify(option == kImageResolutionOptions.end() ? 0 : static_cast<int>(option - kImageResolutionOptions.begin()));
+        }
         const bool localImage = Parameter(*node, kImageBackend) == kLocalImageBackend;
+        Show(FindById("LucAiImageDimensions"_sid), localImage);
+        if (localImage)
+        {
+            const auto size = PlanLocalImageSize(Parameter(*node, kRatio), resolutionValue);
+            if (auto* dims = FindById<Label>("LucAiImageDimensions"_sid).Get())
+                dims->SetText(std::to_string(size.Width) + " × " + std::to_string(size.Height));
+        }
         Show(FindById("LucAiLocalImageOptions"_sid), localImage);
         if (localImage)
         {
-            const auto size = PlanLocalImageSize(Parameter(*node, kRatio));
-            if (auto* dims = FindById<Label>("LucAiImageDimensions"_sid).Get())
-                dims->SetText(std::to_string(size.Width) + " × " + std::to_string(size.Height));
             if (auto* steps = FindById<Dropdown>("LucAiImageSteps"_sid).Get())
                 steps->SetSelectedIndexWithoutNotify(ImageSteps(*node) - 1);
             const auto loraPath = Parameter(*node, kImageLoraPath);
-            Show(FindById("LucAiClearImageLora"_sid), !loraPath.empty());
+            RefreshImageLoraOptions(loraPath);
             Show(FindById("LucAiImageLoraScaleGroup"_sid), !loraPath.empty());
-            SetLabel(FindById<Label>("LucAiImageLoraName"_sid).Get(),
-                     loraPath.empty() ? "None" : PathToUtf8(PathFromUtf8(loraPath).filename()));
             if (auto* scale = FindById<Dropdown>("LucAiImageLoraScale"_sid).Get())
             {
                 const auto stored = Parameter(*node, kImageLoraScale);
@@ -2249,6 +2362,18 @@ void LucAiCanvasPanel::RefreshSelection()
 #endif
     Show(FindById("LucAiTransport"_sid), video && !preview.empty());
     Show(FindById("LucAiPreviewGroup"_sid), !preview.empty());
+    if (auto* outRes = FindById<Label>("LucAiOutputResolution"_sid).Get())
+    {
+        std::string resText;
+        if (!preview.empty() && !video && !model)
+        {
+            const auto header = Image::ReadImageHeader(preview);
+            if (header.Width > 0 && header.Height > 0)
+                resText = "Output: " + std::to_string(header.Width) + " × " + std::to_string(header.Height);
+        }
+        outRes->SetText(resText);
+        Show(outRes, !resText.empty());
+    }
     if (preview != m_PreviewPath)
     {
         if (auto* image = FindById("LucAiPreviewImage"_sid))
@@ -2326,6 +2451,8 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
                 title = "Change video backend";
             else if (key == kImageBackend)
                 title = "Change image backend";
+            else if (key == kImageResolution)
+                title = "Change image resolution";
             else if (key == kImageSteps)
                 title = "Change image sampling steps";
             else if (key == kImageLoraPath)
@@ -2390,6 +2517,35 @@ void LucAiCanvasPanel::ChooseImageLora()
     SetParameter(kImageLoraPath, PathToUtf8(file));
 }
 
+void LucAiCanvasPanel::RefreshImageLoraOptions(const std::string& selectedPath)
+{
+    auto* lora = FindById<Dropdown>("LucAiImageLora"_sid).Get();
+    if (!lora || lora->IsMenuOpen())
+        return;
+    std::vector<Dropdown::Option> options;
+    options.push_back({.value = "", .label = "None"});
+    const auto discovered = DiscoverLocalImageLoras(m_ProjectRoot);
+    options.reserve(options.size() + discovered.size() + 2);
+    int selectedIndex = 0;
+    for (const auto& entry : discovered)
+    {
+        if (entry.Path == selectedPath)
+            selectedIndex = static_cast<int>(options.size());
+        options.push_back({.value = entry.Path, .label = entry.Label});
+    }
+    if (!selectedPath.empty() && selectedIndex == 0)
+    {
+        const auto selectedFile = PathFromUtf8(selectedPath);
+        auto label = PathToUtf8(selectedFile.stem());
+        if (label.empty())
+            label = PathToUtf8(selectedFile.filename());
+        selectedIndex = static_cast<int>(options.size());
+        options.push_back({.value = selectedPath, .label = std::move(label)});
+    }
+    options.push_back({.value = kBrowseImageLoraAction, .label = "Browse...", .action = true, .separatorBefore = true});
+    lora->SetOptions(options, selectedIndex);
+}
+
 std::filesystem::path LucAiCanvasPanel::SelectedOutput()
 {
     const auto* node = SelectedNode();
@@ -2411,6 +2567,66 @@ void LucAiCanvasPanel::PlayPreview(bool fullscreen, bool restart)
         return;
     player->Preview(PathToUtf8(m_PreviewPath), host->GetChildren().front().get(),
                     FindById<Button>("LucAiPlay"_sid).Get(), fullscreen, restart);
+}
+
+void LucAiCanvasPanel::ShowFullscreenImage(const std::filesystem::path& file)
+{
+    auto* manager = GetOwnerManager();
+    auto* root = manager ? manager->GetRootElement() : nullptr;
+    if (!root || file.empty() || ImageMime(file).empty())
+        return;
+    CloseFullscreenImage();
+
+    auto overlay = std::make_unique<UIElement>();
+    overlay->SetId("LucAiFullscreenOverlay");
+    overlay->AddClass("lucai-fullscreen-overlay");
+    overlay->SetFocusable(true);
+    auto picture = std::make_unique<UIElement>();
+    picture->AddClass("lucai-fullscreen-image");
+    auto* picturePtr = picture.get();
+    overlay->AddChild(std::move(picture));
+    overlay->RegisterEventHandler(
+        kEventMouseDown,
+        [this, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
+            if (e.Button != 0)
+                return;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last < Platform::GetDoubleClickInterval())
+            {
+                last = {};
+                PostSafeAction([this] { CloseFullscreenImage(); });
+            }
+            else
+                last = now;
+            e.Stop();
+        });
+    overlay->RegisterEventHandler(kEventKeyDown, [this](UIEvent& e) {
+        if (e.Key == Input::kKeyCode_Escape)
+        {
+            PostSafeAction([this] { CloseFullscreenImage(); });
+            e.Stop();
+        }
+    });
+    auto* mounted = overlay.get();
+    root->AddChild(std::move(overlay));
+    m_FullscreenOverlay = MakeWeakRef(mounted);
+    m_FullscreenPath = file;
+    manager->FocusElement(mounted);
+    if (const auto& show = GetEditorAssetActions().ShowImage)
+        show(*picturePtr, file);
+    else if (const auto& thumb = GetEditorAssetActions().ShowThumbnail)
+        thumb(*picturePtr, file, 2048);
+}
+
+void LucAiCanvasPanel::CloseFullscreenImage()
+{
+    if (auto* overlay = m_FullscreenOverlay.Get())
+    {
+        if (auto* parent = overlay->GetParent())
+            parent->RemoveChild(overlay);
+    }
+    m_FullscreenOverlay = {};
+    m_FullscreenPath.clear();
 }
 
 void LucAiCanvasPanel::OpenPreview()
@@ -2452,7 +2668,7 @@ void LucAiCanvasPanel::RefreshRunControls()
         "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid, "LucAiAddModel"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
         "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid,
-        "LucAiImageBackend"_sid, "LucAiImageSteps"_sid, "LucAiChooseImageLora"_sid, "LucAiClearImageLora"_sid, "LucAiImageLoraScale"_sid,
+        "LucAiImageBackend"_sid, "LucAiImageResolution"_sid, "LucAiImageSteps"_sid, "LucAiImageLora"_sid, "LucAiImageLoraScale"_sid,
         "LucAiModelTopology"_sid, "LucAiModelRigging"_sid, "LucAiModelAnimation"_sid, "LucAiModelFormat"_sid,
         "LucAiUpscaler"_sid, "LucAiUpscale"_sid
     };
@@ -2715,7 +2931,7 @@ void LucAiCanvasPanel::FinishTask()
                     copy.PositionY = node->PositionY;
                     if (auto* canvas = m_Canvas.Get())
                         canvas->FindNearestNonOverlappingPosition(copy, copy.PositionX, copy.PositionY, {},
-                                                                  copy.PositionX, copy.PositionY);
+                                                                  copy.PositionX, copy.PositionY, /*requireMargin=*/true);
                     m_Graph.Nodes.push_back(std::move(copy));
                 }
                 else

@@ -25,8 +25,9 @@ public:
     using NodeEdit = std::function<void(const std::string& id, const std::string& value)>;
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
     using GenerateTake = std::function<void(const std::string& id)>;
+    using OpenFullscreen = std::function<void(const std::string& id, const std::filesystem::path& file)>;
     LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
-                   GenerateTake generateTake, TextResize resizeText);
+                   GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen = {});
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
     float ReservedBlockHeight(const Graph::Node& node, bool expandedView) const override;
@@ -44,6 +45,7 @@ private:
     std::vector<std::string> m_Checked;
     GenerateTake m_GenerateTake;
     TextResize m_ResizeText;
+    OpenFullscreen m_OpenFullscreen;
     UIElement* m_ResizeGrip = nullptr;
     UIElement* m_ResizeCorner = nullptr;
     Mathematics::Vector2 m_ResizeStart;
@@ -64,6 +66,7 @@ private:
         bool operator==(const MediaFileState&) const = default;
     };
     std::vector<MediaFileState> m_MediaFiles;
+    std::string m_ResolutionLabel;
 
     MediaFileState InspectMediaFile(const std::string& parameter) const;
     void BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot);

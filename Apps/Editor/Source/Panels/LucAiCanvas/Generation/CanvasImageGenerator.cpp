@@ -14,13 +14,16 @@
 #include "Types/StringUtils.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <random>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 namespace GameEngine::Editor::LucAi
@@ -85,6 +88,167 @@ std::string ReadLocalImageServerAddress(std::string& outError)
 #endif
 }
 
+bool IsBaseModelSafetensors(std::string_view lowerFileName)
+{
+    return lowerFileName.starts_with("model-") ||
+           lowerFileName.starts_with("transformer") ||
+           lowerFileName.starts_with("text_encoder") ||
+           lowerFileName.starts_with("vae") ||
+           lowerFileName.starts_with("video_vae") ||
+           lowerFileName.starts_with("audio_vae") ||
+           lowerFileName.starts_with("clip") ||
+           lowerFileName.starts_with("t5") ||
+           lowerFileName == "turbo_lora.safetensors" ||
+           lowerFileName == "diffusion_pytorch_model.safetensors";
+}
+
+std::string ToLowerAscii(std::string_view text)
+{
+    std::string out(text);
+    for (char& ch : out)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+
+bool MatchesModelsImageLoraPath(const std::filesystem::path& relative)
+{
+    std::vector<std::string> parts;
+    for (const auto& part : relative.parent_path())
+        parts.push_back(ToLowerAscii(PathToUtf8(part)));
+    if (parts.empty())
+        return true;
+
+    bool hasQwenImage = false;
+    for (const auto& part : parts)
+    {
+        if (part == "h3" || part == "video" || part == "ltx")
+            return false;
+        if (part.find("qwen-image") != std::string::npos || part.find("qwen_image") != std::string::npos)
+            hasQwenImage = true;
+    }
+    if (hasQwenImage)
+        return true;
+    return parts.front() == "loras" || parts.front() == "image-loras";
+}
+
+void CollectSafetensors(const std::filesystem::path& root,
+                        bool filterForModelsRoot,
+                        std::unordered_set<std::string>& seenPaths,
+                        std::vector<std::filesystem::path>& outFiles)
+{
+    std::error_code error;
+    if (root.empty() || !std::filesystem::is_directory(root, error) || error)
+        return;
+
+    constexpr int kMaxDepth = 4;
+    auto it = std::filesystem::recursive_directory_iterator(
+        root, std::filesystem::directory_options::skip_permission_denied, error);
+    if (error)
+        return;
+    const std::filesystem::recursive_directory_iterator end;
+    for (; it != end; it.increment(error))
+    {
+        if (error)
+        {
+            error.clear();
+            continue;
+        }
+        if (it.depth() > kMaxDepth)
+        {
+            it.disable_recursion_pending();
+            continue;
+        }
+        const auto& entry = *it;
+        std::error_code entryError;
+        if (!entry.is_regular_file(entryError) || entryError)
+            continue;
+        const auto& path = entry.path();
+        if (LowerCaseExtension(path) != ".safetensors")
+            continue;
+        const auto lowerName = ToLowerAscii(PathToUtf8(path.filename()));
+        if (IsBaseModelSafetensors(lowerName))
+            continue;
+        if (filterForModelsRoot)
+        {
+            const auto relative = path.lexically_relative(root);
+            if (relative.empty() || !MatchesModelsImageLoraPath(relative))
+                continue;
+        }
+        std::error_code canonError;
+        auto canonical = std::filesystem::weakly_canonical(path, canonError);
+        if (canonError || canonical.empty())
+            canonical = path.lexically_normal();
+        const auto key = PathToUtf8(canonical);
+        if (seenPaths.insert(key).second)
+            outFiles.push_back(std::move(canonical));
+    }
+}
+
+} // namespace
+
+std::vector<LocalImageLoraOption> DiscoverLocalImageLoras(const std::filesystem::path& projectRoot,
+                                                          const std::filesystem::path& configuredDir,
+                                                          const std::filesystem::path& homeDir)
+{
+    std::filesystem::path envDir = configuredDir;
+    if (envDir.empty())
+    {
+        if (const char* dir = std::getenv("LUCIA_IMAGE_LORA_DIR"); dir && *dir)
+            envDir = PathFromUtf8(dir);
+    }
+
+    std::filesystem::path home = homeDir;
+    if (home.empty())
+    {
+        if (const char* value = std::getenv("HOME"); value && *value)
+            home = PathFromUtf8(value);
+        else if (const char* profile = std::getenv("USERPROFILE"); profile && *profile)
+            home = PathFromUtf8(profile);
+    }
+
+    std::unordered_set<std::string> seenPaths;
+    std::vector<std::filesystem::path> files;
+    CollectSafetensors(envDir, false, seenPaths, files);
+    if (!projectRoot.empty())
+    {
+        CollectSafetensors(projectRoot / "Assets" / "LoRAs", false, seenPaths, files);
+        CollectSafetensors(projectRoot / "Assets" / "AIBoard" / "LoRAs", false, seenPaths, files);
+    }
+    if (!home.empty())
+    {
+        CollectSafetensors(home / ".mlx-serve" / "loras", false, seenPaths, files);
+        CollectSafetensors(home / "Models", true, seenPaths, files);
+    }
+
+    std::unordered_map<std::string, size_t> stemCounts;
+    for (const auto& file : files)
+        ++stemCounts[ToLowerAscii(PathToUtf8(file.stem()))];
+
+    std::vector<LocalImageLoraOption> options;
+    options.reserve(files.size());
+    for (const auto& file : files)
+    {
+        auto label = PathToUtf8(file.stem());
+        if (stemCounts[ToLowerAscii(label)] > 1)
+        {
+            const auto parent = PathToUtf8(file.parent_path().filename());
+            if (!parent.empty())
+                label += " (" + parent + ")";
+        }
+        options.push_back({.Label = std::move(label), .Path = PathToUtf8(file)});
+    }
+    std::ranges::sort(options, [](const LocalImageLoraOption& a, const LocalImageLoraOption& b) {
+        const auto la = ToLowerAscii(a.Label);
+        const auto lb = ToLowerAscii(b.Label);
+        if (la != lb)
+            return la < lb;
+        return a.Path < b.Path;
+    });
+    return options;
+}
+
+namespace
+{
 GenerationResult SaveResponse(const nlohmann::json& reply, const std::filesystem::path& projectRoot)
 {
     for (const auto& candidate : reply.at("candidates"))
@@ -289,7 +453,7 @@ GenerationResult GenerateLocalCanvasImage(const GenerationTask& task, const std:
     if (model.empty())
         return {{}, "No local Qwen Image model is available in MLX Serve. Pull one with: mlx-serve pull ddalcu/Qwen-Image-2.1-MLX-Serve-8bit"};
 
-    const auto size = PlanLocalImageSize(task.AspectRatio);
+    const auto size = PlanLocalImageSize(task.AspectRatio, task.Resolution);
     nlohmann::json body = {
         {"model", model},
         {"prompt", task.Prompt},
@@ -349,10 +513,13 @@ GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::file
                                         {"data", Base64Encode(bytes.Data(), bytes.Size())}}}});
     }
 
+    nlohmann::json imageConfig = {{"aspectRatio", task.AspectRatio}};
+    if (task.Resolution == "2K")
+        imageConfig["imageSize"] = "2K";
     const nlohmann::json body = {
         {"contents", nlohmann::json::array({{{"parts", std::move(parts)}}})},
         {"generationConfig", {{"responseModalities", {"TEXT", "IMAGE"}},
-                              {"imageConfig", {{"aspectRatio", task.AspectRatio}}}}}
+                              {"imageConfig", std::move(imageConfig)}}}
     };
     const auto response = HttpClient::PostJson(kModelUrl, {{"x-goog-api-key", key}}, body.dump(),
         {.Timeout = std::chrono::minutes(3), .MaxResponseBytes = kMaxResponseBytes, .Cancellation = &cancel});

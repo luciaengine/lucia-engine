@@ -154,15 +154,37 @@ int LocalDurationLimit(const GenerationTask& task, int sourceWidth, int sourceHe
     return frames / 24;
 }
 
-LocalImageSize PlanLocalImageSize(std::string_view aspectRatio)
+LocalImageSize PlanLocalImageSize(std::string_view aspectRatio, std::string_view resolution)
 {
-    constexpr std::array<std::pair<std::string_view, LocalImageSize>, 7> kLocalImageSizes{{
+    constexpr std::array<std::pair<std::string_view, LocalImageSize>, 7> kCompactSizes{{
+        {"1:1", {768, 768}}, {"3:2", {864, 576}}, {"2:3", {576, 864}},
+        {"4:3", {864, 640}}, {"3:4", {640, 864}}, {"16:9", {960, 544}},
+        {"9:16", {544, 960}},
+    }};
+    constexpr std::array<std::pair<std::string_view, LocalImageSize>, 7> kStandardSizes{{
         {"1:1", {1024, 1024}}, {"3:2", {1152, 768}}, {"2:3", {768, 1152}},
         {"4:3", {1152, 864}}, {"3:4", {864, 1152}}, {"16:9", {1344, 768}},
         {"9:16", {768, 1344}},
     }};
-    const auto it = std::ranges::find(kLocalImageSizes, aspectRatio, &std::pair<std::string_view, LocalImageSize>::first);
-    return it == kLocalImageSizes.end() ? LocalImageSize{1024, 1024} : it->second;
+    constexpr std::array<std::pair<std::string_view, LocalImageSize>, 7> kLargeSizes{{
+        {"1:1", {1280, 1280}}, {"3:2", {1440, 960}}, {"2:3", {960, 1440}},
+        {"4:3", {1440, 1088}}, {"3:4", {1088, 1440}}, {"16:9", {1664, 928}},
+        {"9:16", {928, 1664}},
+    }};
+    constexpr std::array<std::pair<std::string_view, LocalImageSize>, 7> kTwoKSizes{{
+        {"1:1", {1536, 1536}}, {"3:2", {1728, 1152}}, {"2:3", {1152, 1728}},
+        {"4:3", {1728, 1280}}, {"3:4", {1280, 1728}}, {"16:9", {1920, 1088}},
+        {"9:16", {1088, 1920}},
+    }};
+    const auto* table = &kStandardSizes;
+    if (resolution == "Compact")
+        table = &kCompactSizes;
+    else if (resolution == "Large")
+        table = &kLargeSizes;
+    else if (resolution == "2K")
+        table = &kTwoKSizes;
+    const auto it = std::ranges::find(*table, aspectRatio, &std::pair<std::string_view, LocalImageSize>::first);
+    return it == table->end() ? (*table)[0].second : it->second;
 }
 
 int ImageSteps(const Graph::Node& node)
@@ -495,6 +517,9 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
         {
             if (task.AspectRatio.empty())
                 task.AspectRatio = kDefaultRatio;
+            task.Resolution = Parameter(node, kImageResolution);
+            if (std::ranges::find(kImageResolutions, task.Resolution) == kImageResolutions.end())
+                task.Resolution = kImageResolutions.front();
             task.LocalImage = Parameter(node, kImageBackend) == kLocalImageBackend;
             if (task.LocalImage)
             {
