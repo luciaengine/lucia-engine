@@ -1,5 +1,6 @@
 /* Classic 16-bit real-time strategy HUD stylesheet.
-   Uses only core layout and visual properties supported by both the engine UI renderer
+   Uses crisp integer pixel metrics, square borders, and hard pixel shadows.
+   Only core layout and visual properties supported by both the engine UI renderer
    and the standalone web overlay. */
 
 .hud-root {
@@ -20,21 +21,21 @@
 }
 
 .hud-panel {
-    background-color: rgba(14, 18, 28, 0.88);
-    border: 2px solid rgba(186, 152, 82, 0.82);
-    border-radius: 6px;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+    background-color: rgba(14, 18, 28, 0.92);
+    border: 2px solid #ba9852;
+    border-radius: 0px;
+    box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.85);
 }
 
 .divider-v {
     width: 1px;
     height: 16px;
-    background-color: rgba(186, 152, 82, 0.35);
+    background-color: rgba(186, 152, 82, 0.45);
     flex-shrink: 0;
 }
 
 .divider-tall {
-    height: 44px;
+    height: 48px;
 }
 
 /* ── Top Bar ─────────────────────────────────────────────────────────────── */
@@ -57,14 +58,15 @@
     flex-direction: row;
     align-items: center;
     gap: 10px;
-    padding: 5px 11px;
+    padding: 5px 12px;
     flex-shrink: 0;
 }
 
 .resource-gold {
     color: #f6d365;
     font-size: 12px;
-    letter-spacing: 0.6px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -72,7 +74,8 @@
 .resource-squad {
     color: #9ad1ff;
     font-size: 12px;
-    letter-spacing: 0.6px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -82,7 +85,7 @@
     align-items: center;
     justify-content: center;
     padding: 5px 12px;
-    border-color: rgba(120, 146, 188, 0.55);
+    border-color: #6b84ad;
     pointer-events: none;
     flex-shrink: 0;
 }
@@ -90,7 +93,8 @@
 .status-text {
     color: #e6edf8;
     font-size: 11px;
-    letter-spacing: 0.6px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -107,14 +111,15 @@
 .base-stat {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    width: 92px;
+    gap: 3px;
+    width: 96px;
     flex-shrink: 0;
 }
 
 .base-label {
     font-size: 10px;
-    letter-spacing: 0.5px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -129,18 +134,21 @@
 
 .base-hp-bar {
     width: 100%;
-    height: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    border-radius: 3px;
-    --ui_color_progress_track: rgba(0, 0, 0, 0.65);
+    height: 8px;
+    padding: 0px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 0px;
+    background-color: rgba(6, 9, 14, 0.92);
+    --ui_progress_radius: 0px;
+    --ui_color_progress_track: rgba(6, 9, 14, 0.92);
 }
 
 .bar-blue {
-    --ui_color_progress_fill: rgba(74, 166, 255, 0.96);
+    --ui_color_progress_fill: rgba(74, 166, 255, 1.0);
 }
 
 .bar-red {
-    --ui_color_progress_fill: rgba(235, 86, 76, 0.96);
+    --ui_color_progress_fill: rgba(235, 86, 76, 1.0);
 }
 
 /* ── Bottom Command Dock ─────────────────────────────────────────────────── */
@@ -153,7 +161,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     pointer-events: none;
 }
 
@@ -161,8 +169,8 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 9px;
-    padding: 6px 9px;
+    gap: 8px;
+    padding: 6px 8px;
     flex-shrink: 0;
 }
 
@@ -178,43 +186,46 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
-    width: 84px;
-    padding: 4px 5px;
-    background-color: rgba(22, 29, 44, 0.9);
-    border: 2px solid rgba(90, 112, 148, 0.55);
-    border-radius: 5px;
+    gap: 4px;
+    width: 96px;
+    padding: 4px;
+    background-color: rgba(22, 29, 44, 0.95);
+    border: 2px solid #52688a;
+    border-radius: 0px;
     flex-shrink: 0;
 }
 
 .unit-card.selected {
-    background-color: rgba(28, 52, 82, 0.96);
-    border: 2px solid rgba(246, 211, 101, 0.95);
-    box-shadow: 0 0 8px rgba(246, 211, 101, 0.35);
+    background-color: rgba(28, 52, 82, 0.98);
+    border: 2px solid #f6d365;
+    box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.9);
 }
 
 .unit-card.fallen {
     opacity: 0.45;
-    border-color: rgba(120, 62, 62, 0.55);
+    border-color: #783e3e;
 }
 
 .unit-btn {
     width: 100%;
-    height: 22px;
+    height: 24px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(34, 46, 70, 0.95);
-    border: 1px solid rgba(130, 165, 218, 0.5);
-    border-radius: 4px;
+    background-color: rgba(34, 46, 70, 0.98);
+    border: 1px solid #7d9fd1;
+    border-radius: 0px;
     color: #f0f5ff;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .unit-btn:hover {
-    background-color: rgba(54, 78, 120, 0.98);
-    border-color: rgba(246, 211, 101, 0.9);
+    background-color: rgba(54, 78, 120, 1.0);
+    border-color: #f6d365;
 }
 
 .unit-btn:active {
@@ -223,21 +234,31 @@
 
 .unit-hp-bar {
     width: 100%;
-    height: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 2px;
-    --ui_color_progress_track: rgba(0, 0, 0, 0.65);
-    --ui_color_progress_fill: rgba(80, 224, 126, 0.96);
+    height: 8px;
+    padding: 0px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 0px;
+    background-color: rgba(6, 9, 14, 0.92);
+    --ui_progress_radius: 0px;
+    --ui_color_progress_track: rgba(6, 9, 14, 0.92);
+    --ui_color_progress_fill: rgba(80, 224, 126, 1.0);
+}
+
+.base-hp-bar .progress-bar-fill,
+.unit-hp-bar .progress-bar-fill {
+    height: 100%;
+    border-radius: 0px;
 }
 
 .unit-hp-bar.low-health {
-    --ui_color_progress_fill: rgba(235, 78, 68, 0.96);
+    --ui_color_progress_fill: rgba(235, 78, 68, 1.0);
 }
 
 .unit-hp-text {
     color: #d6e2f5;
     font-size: 10px;
-    letter-spacing: 0.3px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -251,22 +272,24 @@
 }
 
 .cmd-btn {
-    height: 34px;
-    padding: 0 10px;
+    height: 36px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px 10px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(34, 46, 70, 0.94);
-    border: 2px solid rgba(118, 148, 196, 0.65);
-    border-radius: 5px;
+    background-color: rgba(34, 46, 70, 0.96);
+    border: 2px solid #7694c4;
+    border-radius: 0px;
     color: #f4f7fc;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .cmd-btn:hover {
-    background-color: rgba(56, 78, 116, 0.98);
-    border-color: rgba(246, 211, 101, 0.9);
+    background-color: rgba(56, 78, 116, 1.0);
+    border-color: #f6d365;
 }
 
 .cmd-btn:active {
@@ -274,52 +297,55 @@
 }
 
 .cmd-select {
-    border-color: rgba(110, 176, 240, 0.8);
+    border-color: #6eb0f0;
 }
 
 .cmd-attack {
-    background-color: rgba(88, 36, 36, 0.92);
-    border-color: rgba(236, 112, 98, 0.85);
+    background-color: rgba(88, 36, 36, 0.96);
+    border-color: #ec7062;
 }
 
 .cmd-attack:hover {
-    background-color: rgba(128, 48, 48, 0.98);
-    border-color: rgba(255, 172, 160, 0.95);
+    background-color: rgba(128, 48, 48, 1.0);
+    border-color: #ffaca0;
 }
 
 .cmd-reinforce.affordable {
-    background-color: rgba(30, 74, 52, 0.94);
-    border-color: rgba(104, 224, 152, 0.9);
+    background-color: rgba(30, 74, 52, 0.96);
+    border-color: #68e098;
 }
 
 .cmd-reinforce.affordable:hover {
-    background-color: rgba(42, 104, 72, 0.98);
+    background-color: rgba(42, 104, 72, 1.0);
 }
 
 .cmd-reinforce.disabled {
     opacity: 0.45;
-    border-color: rgba(110, 118, 130, 0.5);
+    border-color: #6e7682;
 }
 
 .cmd-reset {
-    border-color: rgba(186, 152, 82, 0.72);
+    border-color: #ba9852;
 }
 
 .button-text {
     color: #f4f7fc;
     font-size: 11px;
-    letter-spacing: 0.5px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
     pointer-events: none;
 }
 
 .controls-hint {
-    padding: 2px 10px;
-    background-color: rgba(10, 14, 22, 0.74);
-    border-radius: 4px;
-    color: rgba(214, 226, 245, 0.88);
+    padding: 4px 14px;
+    background-color: rgba(10, 14, 22, 0.88);
+    border: 1px solid rgba(186, 152, 82, 0.45);
+    border-radius: 0px;
+    color: rgba(214, 226, 245, 0.92);
     font-size: 10px;
-    letter-spacing: 0.3px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -335,7 +361,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(6, 9, 16, 0.58);
+    background-color: rgba(6, 9, 16, 0.62);
 }
 
 .outcome-card {
@@ -344,24 +370,25 @@
     align-items: center;
     gap: 10px;
     padding: 24px 36px;
-    background-color: rgba(16, 22, 36, 0.96);
-    border: 3px solid rgba(246, 211, 101, 0.92);
-    border-radius: 10px;
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
+    background-color: rgba(16, 22, 36, 0.98);
+    border: 3px solid #f6d365;
+    border-radius: 0px;
+    box-shadow: 4px 4px 0px rgba(0, 0, 0, 0.92);
 }
 
 .outcome-panel.victory .outcome-card {
-    border-color: rgba(246, 211, 101, 0.98);
+    border-color: #f6d365;
 }
 
 .outcome-panel.defeat .outcome-card {
-    border-color: rgba(235, 84, 74, 0.96);
+    border-color: #eb544a;
 }
 
 .outcome-title {
     color: #f6d365;
     font-size: 28px;
-    letter-spacing: 2.5px;
+    letter-spacing: 1px;
+    line-height: normal;
     white-space: nowrap;
 }
 
@@ -372,7 +399,8 @@
 .outcome-subtitle {
     color: #dce6f7;
     font-size: 13px;
-    letter-spacing: 0.4px;
+    letter-spacing: 0px;
+    line-height: normal;
     white-space: nowrap;
 }
 
@@ -380,21 +408,26 @@
     margin-top: 6px;
     width: 164px;
     height: 38px;
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: rgba(42, 92, 152, 0.96);
-    border: 2px solid rgba(160, 210, 255, 0.9);
-    border-radius: 6px;
+    background-color: rgba(42, 92, 152, 0.98);
+    border: 2px solid #a0d2ff;
+    border-radius: 0px;
+    box-shadow: 2px 2px 0px rgba(0, 0, 0, 0.85);
     white-space: nowrap;
 }
 
 .play-again-btn:hover {
     background-color: rgba(64, 124, 194, 1.0);
-    border-color: rgba(246, 211, 101, 0.95);
+    border-color: #f6d365;
 }
 
 .play-again-btn .button-text {
     font-size: 13px;
-    letter-spacing: 1.2px;
+    letter-spacing: 1px;
+    line-height: normal;
 }
