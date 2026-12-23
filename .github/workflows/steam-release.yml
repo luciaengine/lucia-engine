@@ -64,7 +64,7 @@ jobs:
           node-version: '22'
       - name: Install Standalone Three.js dependencies
         working-directory: Apps/WebLibrary/ts
-        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=15000 --fetch-retry-maxtimeout=60000
       - name: Prepare private .NET 10 runtime
         shell: pwsh
         run: |
@@ -91,7 +91,7 @@ jobs:
             -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF `
             -DGE_EDITOR_DOTNET_ROOT=D:/lucia-dotnet-win
       - name: Save vcpkg binary cache
-        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -144,20 +144,50 @@ jobs:
           node-version: '22'
       - name: Install Standalone Three.js dependencies
         working-directory: Apps/WebLibrary/ts
-        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=15000 --fetch-retry-maxtimeout=60000
       - name: Prepare private .NET 10 runtime
         run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform linux-x64 --output "$RUNNER_TEMP/lucia-dotnet-linux"
-      - name: Configure and build Release (Steam)
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/lucia-vcpkg-binaries
+          key: linux-steam-vcpkg-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/linux-ports/**', 'cmake/triplets/**') }}
+          restore-keys: linux-steam-vcpkg-v1-
+      - name: Configure Release (Steam)
         shell: bash
         env:
           VCPKG_MAX_CONCURRENCY: '4'
+          VCPKG_BINARY_SOURCES: 'files,${{ runner.temp }}/lucia-vcpkg-binaries,readwrite'
         run: |
+          set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          cmake --preset linux-x64-local -B "$RUNNER_TEMP/lucia-steam-build" \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON \
-            -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
-            -DGE_EDITOR_DOTNET_ROOT="$RUNNER_TEMP/lucia-dotnet-linux"
-          cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
+          mkdir -p "$RUNNER_TEMP/lucia-vcpkg-binaries"
+          attempt=1
+          for wait_s in 25 60 0; do
+            if cmake --preset linux-x64-local -B "$RUNNER_TEMP/lucia-steam-build" \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON \
+              -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
+              -DGE_EDITOR_DOTNET_ROOT="$RUNNER_TEMP/lucia-dotnet-linux"; then
+              exit 0
+            fi
+            if [ "$wait_s" -eq 0 ]; then
+              exit 1
+            fi
+            echo "Configure attempt $attempt failed (possible transient vcpkg download error); retrying in ${wait_s}s..."
+            sleep "$wait_s"
+            attempt=$((attempt + 1))
+          done
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/lucia-vcpkg-binaries
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build Release (Steam)
+        shell: bash
+        run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
       - name: Stage and validate Linux depot
         shell: bash
         env:
@@ -225,19 +255,49 @@ jobs:
           node-version: '22'
       - name: Install Standalone Three.js dependencies
         working-directory: Apps/WebLibrary/ts
-        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=15000 --fetch-retry-maxtimeout=60000
       - name: Prepare private .NET 10 runtime
         run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform ${{ matrix.rid }} --output "$RUNNER_TEMP/lucia-dotnet-mac"
-      - name: Configure and build Release (Steam)
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/lucia-vcpkg-binaries
+          key: ${{ matrix.depot_key }}-${{ matrix.runner }}-vcpkg-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/macos-ports/**', 'cmake/triplets/**') }}
+          restore-keys: ${{ matrix.depot_key }}-${{ matrix.runner }}-vcpkg-v1-
+      - name: Configure Release (Steam)
         shell: bash
         env:
           VCPKG_MAX_CONCURRENCY: '4'
+          VCPKG_BINARY_SOURCES: 'files,${{ runner.temp }}/lucia-vcpkg-binaries,readwrite'
         run: |
-          cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-steam-build" \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON \
-            -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
-            -DGE_EDITOR_DOTNET_ROOT="$RUNNER_TEMP/lucia-dotnet-mac"
-          cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lucia-vcpkg-binaries"
+          attempt=1
+          for wait_s in 25 60 0; do
+            if cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-steam-build" \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON \
+              -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
+              -DGE_EDITOR_DOTNET_ROOT="$RUNNER_TEMP/lucia-dotnet-mac"; then
+              exit 0
+            fi
+            if [ "$wait_s" -eq 0 ]; then
+              exit 1
+            fi
+            echo "Configure attempt $attempt failed (possible transient vcpkg download error); retrying in ${wait_s}s..."
+            sleep "$wait_s"
+            attempt=$((attempt + 1))
+          done
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/lucia-vcpkg-binaries
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build Release (Steam)
+        shell: bash
+        run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
       - name: Stage and validate macOS depot
         shell: bash
         env:
