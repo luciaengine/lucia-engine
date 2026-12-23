@@ -111,6 +111,8 @@ class ContextMenuManipulator : public PointerManipulator
     // like dropdowns regardless of where the pointer fell. Vertical tool rows override this
     // to open beside the button.
     void SetAnchor(std::function<Mathematics::Vector2(const UIElement&)> anchor);
+    // Open the menu at the pointer release position instead of anchoring to the element bounds.
+    void SetAnchorAtPointer(bool atPointer = true) { m_AnchorAtPointer = atPointer; }
 
   private:
     ContextMenuManipulator(std::vector<Item> items, ItemsProvider provider);
@@ -127,6 +129,7 @@ class ContextMenuManipulator : public PointerManipulator
     std::vector<Item> m_Items;
     ItemsProvider m_Provider;
     std::function<Mathematics::Vector2(const UIElement&)> m_Anchor;
+    bool m_AnchorAtPointer = false;
 
     // Created through the installed factory on first show, cleared and rebuilt per show.
     // The representative callable revocation stamps against (see Create); kept so

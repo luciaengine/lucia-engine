@@ -439,6 +439,22 @@ TEST(ContextMenuManipulatorTests, TheMenuAnchorsBelowTheDrawnElement)
     EXPECT_EQ(fx.Menu()->Shows[0].Y, 30) << "the menu did not anchor below the drawn element";
 }
 
+TEST(ContextMenuManipulatorTests, AnchorAtPointerOpensUnderTheReleasePosition)
+{
+    GestureFixture fx;
+    auto el = MakeElement(0, 0, 120, 80);
+    auto manipulator = Attach(*el);
+    manipulator->SetAnchorAtPointer();
+
+    EXPECT_TRUE(Send(*el, kEventMouseDown, 40, 30, kRightButton));
+    EXPECT_TRUE(Send(*el, kEventMouseUp, 44, 36, kRightButton));
+
+    ASSERT_EQ(fx.Opens(), 1u);
+    ASSERT_EQ(fx.Menu()->Shows.size(), 1u);
+    EXPECT_EQ(fx.Menu()->Shows[0].X, 44);
+    EXPECT_EQ(fx.Menu()->Shows[0].Y, 36);
+}
+
 TEST(ContextMenuManipulatorTests, ReleaseWithoutAPressOpensNothingAndIsNotClaimed)
 {
     GestureFixture fx;

@@ -3094,10 +3094,15 @@ void ProjectPickerModal::RefreshRecentProjectsList()
         // it while the editor streams from its files is unsafe; close it first.
         if (openWorkspaceKey.empty() || NormalizePathKey(pathToOpen) != openWorkspaceKey)
         {
-            card->AddManipulator(ContextMenuManipulator::Create(
+            auto menu = ContextMenuManipulator::Create(
                 std::vector<ContextMenuManipulator::Item>{
                     {.Path = "Delete project/Confirm delete",
-                     .OnActivate = [this, pathToOpen]() { DeleteRecentProject(pathToOpen); }}}));
+                     .OnActivate = [this, pathToOpen]() { DeleteRecentProject(pathToOpen); }}});
+            if (menu)
+            {
+                menu->SetAnchorAtPointer();
+                card->AddManipulator(std::move(menu));
+            }
         }
 
         m_RecentProjectsContainer->AddChild(std::move(card));
