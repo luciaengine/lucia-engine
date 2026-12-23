@@ -197,6 +197,8 @@ text_debug.txt
 # Advisory lock sidecar beside an asset store more than one process can write
 # (an engine package's manifest, authored through the editor).
 *.assetmanifest.lock
+# LLVM raw profile output written when an instrumented binary runs
+*.profraw
 # Integration test scratch tree (recursive nesting from buggy test cleanup)
 integration_test_assets/
 
