@@ -289,7 +289,7 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
                                        kKeyCode_P, kAlternatePrimaryShortcutModifier | kModShift},
 
         // --- Scribe Panel (hardcoded; consumed by ScribePanel while its outline has the focus)
-        {"Scribe", "Remove State", 0, 0, kKeyCode_Delete, 0, false},
+        {"AI State Tree", "Remove State", 0, 0, kKeyCode_Delete, 0, false},
 
         // --- Assets Panel (hardcoded) -------------------------------------
         {"Assets", "Toggle Preview", 0, 0, kKeyCode_F, kModShift, false},
