@@ -1302,8 +1302,6 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 // and worked. Same-dir skip + per-frame coalescing live inside.
                 NavigateToDirectory(path);
             } });
-        // A slow second click on the selected folder renames it, as F2 does.
-        m_Tree->SetOnItemRenameRequested([this](TreeId id) { BeginRenameOfTreeFolder(id); });
         // Double-click in tree: navigate grid to that folder
         m_Tree->SetOnItemActivated([this](TreeId id)
                                    {
@@ -2115,12 +2113,6 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 cell->RemoveClass("missing-asset"); });
 
         // Double-click to activate (enter folder or open asset)
-        m_Grid->SetOnItemRenameRequested([this](GridId id)
-                                         {
-            // The ".." row stands for the parent folder; it is navigation, not a name.
-            if (m_GridProvider && !AssetsGridDataProvider::IsUpEntry(id))
-                BeginRename(m_GridProvider->GetPath(id));
-        });
         m_Grid->SetOnItemActivated([this](GridId id)
                                    {
 		            if (!m_GridProvider || (!m_Grid && !m_Tree)) return;
@@ -2525,11 +2517,6 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         });
 
         // Double-click to activate
-        m_List->SetOnItemRenameRequested([this](ListId id)
-                                         {
-            if (m_ListProvider && !AssetsListDataProvider::IsUpEntry(id))
-                BeginRename(m_ListProvider->GetPath(id));
-        });
         m_List->SetOnItemActivated([this](ListId id)
         {
             if (!m_ListProvider) return;

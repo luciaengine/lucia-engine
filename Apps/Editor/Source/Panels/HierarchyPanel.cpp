@@ -779,8 +779,6 @@ HierarchyPanel::HierarchyPanel()
         if (!m_OnHierarchyItemActivated || id == 0 || id == kRootId)
             return;
         m_OnHierarchyItemActivated(Editor::DecodeHierarchyTreeId(id)); });
-    // A slow second click on the selected entity renames it, as F2 does.
-    m_Tree->SetOnItemRenameRequested([this](TreeId) { BeginRenameOfSelectedEntity(); });
 
     m_RowEye = std::make_unique<Editor::HierarchyRowEye>();
     if (!Editor::IsHierarchyEyeShown())
