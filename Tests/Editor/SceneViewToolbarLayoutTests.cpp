@@ -506,3 +506,30 @@ TEST(SceneViewToolbarLayoutTests, MossBrushBottomToolbarHasADraggableRadiusTrack
     EXPECT_GE(slider->GetLayoutWidth(), 80.0f);
     EXPECT_GE(slider->GetLayoutY(), viewport->GetLayoutY() + viewport->GetLayoutHeight() - kTolerancePx);
 }
+
+TEST(SceneViewToolbarLayoutTests, MossToolToggleRendersDesaturatedGray)
+{
+    auto root = std::make_unique<UIElement>();
+    auto toggle = std::make_unique<Button>();
+    toggle->AddClass("moss-tool-toggle");
+    toggle->AddClass("moss-gold");
+    UIElement* togglePtr = toggle.get();
+    root->AddChild(std::move(toggle));
+
+    auto swatch = std::make_unique<UIElement>();
+    swatch->AddClass("moss-gold");
+    UIElement* swatchPtr = swatch.get();
+    root->AddChild(std::move(swatch));
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ExtraSheets = {"Assets/UI/panels/SceneViewPanel.css"};
+    if (!fixture.Build(std::move(root)))
+    {
+        if (fixture.Diagnostic == kNoDevice)
+            GTEST_SKIP() << fixture.Diagnostic;
+        FAIL() << fixture.Diagnostic;
+    }
+
+    EXPECT_FLOAT_EQ(togglePtr->GetResolvedStyle().Visual.BackgroundImage.Saturation, 0.0f);
+    EXPECT_FLOAT_EQ(swatchPtr->GetResolvedStyle().Visual.BackgroundImage.Saturation, 1.0f);
+}
