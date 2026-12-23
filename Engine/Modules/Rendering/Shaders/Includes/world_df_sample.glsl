@@ -12,6 +12,19 @@ float ge_ReadWdfVoxel(uint cascadeIdx, uint res, ivec3 c) {
     return ((idx & 1u) == 0u) ? pair.x : pair.y;
 }
 
+vec2 ge_ReadWdfPairX(uint rowBase, uint i0x, uint i1x, bool alignedX, bool sameX) {
+    if (alignedX)
+        return unpackHalf2x16(worldDF.distances[(rowBase + i0x) >> 1u]);
+    uint idx0 = rowBase + i0x;
+    vec2 p0 = unpackHalf2x16(worldDF.distances[idx0 >> 1u]);
+    float d0 = ((idx0 & 1u) == 0u) ? p0.x : p0.y;
+    if (sameX)
+        return vec2(d0, d0);
+    // Odd i0x with i1x == i0x + 1: d0 is high half of p0, d1 is low half of next uint word.
+    vec2 p1 = unpackHalf2x16(worldDF.distances[(idx0 + 1u) >> 1u]);
+    return vec2(d0, p1.x);
+}
+
 float ge_SampleWdfCascade(vec3 worldPos, uint cascadeIdx, uint res) {
     WdfCascade cas = wdfCascades.cascades[cascadeIdx];
     float voxelSize = max(cas.minAndVoxelSize.w, 1e-4);
@@ -21,22 +34,43 @@ float ge_SampleWdfCascade(vec3 worldPos, uint cascadeIdx, uint res) {
     ivec3 i1 = min(i0 + ivec3(1), ivec3(int(res) - 1));
     vec3 f = clamp(gClamped - vec3(i0), vec3(0.0), vec3(1.0));
 
-    float d000 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i0.x, i0.y, i0.z));
-    float d100 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i1.x, i0.y, i0.z));
-    float d010 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i0.x, i1.y, i0.z));
-    float d110 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i1.x, i1.y, i0.z));
-    float d001 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i0.x, i0.y, i1.z));
-    float d101 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i1.x, i0.y, i1.z));
-    float d011 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i0.x, i1.y, i1.z));
-    float d111 = ge_ReadWdfVoxel(cascadeIdx, res, ivec3(i1.x, i1.y, i1.z));
+    uint resSq = res * res;
+    uint casBase = cascadeIdx * (resSq * res);
+    uint i0x = uint(i0.x);
+    uint i1x = uint(i1.x);
+    // Uniform paired half2 X-loads halve SSBO reads & unpacks for even i0x and clamped borders.
+    bool sameX = (i0x == i1x);
+    bool alignedX = ((i0x & 1u) == 0u) && (i1x == i0x + 1u);
 
-    float dx00 = mix(d000, d100, f.x);
-    float dx10 = mix(d010, d110, f.x);
-    float dx01 = mix(d001, d101, f.x);
-    float dx11 = mix(d011, d111, f.x);
+    uint r00 = casBase + uint(i0.z) * resSq + uint(i0.y) * res;
+    uint r10 = casBase + uint(i0.z) * resSq + uint(i1.y) * res;
+    uint r01 = casBase + uint(i1.z) * resSq + uint(i0.y) * res;
+    uint r11 = casBase + uint(i1.z) * resSq + uint(i1.y) * res;
+
+    vec2 p00 = ge_ReadWdfPairX(r00, i0x, i1x, alignedX, sameX);
+    vec2 p10 = ge_ReadWdfPairX(r10, i0x, i1x, alignedX, sameX);
+    vec2 p01 = ge_ReadWdfPairX(r01, i0x, i1x, alignedX, sameX);
+    vec2 p11 = ge_ReadWdfPairX(r11, i0x, i1x, alignedX, sameX);
+
+    float dx00 = mix(p00.x, p00.y, f.x);
+    float dx10 = mix(p10.x, p10.y, f.x);
+    float dx01 = mix(p01.x, p01.y, f.x);
+    float dx11 = mix(p11.x, p11.y, f.x);
     float dxy0 = mix(dx00, dx10, f.y);
     float dxy1 = mix(dx01, dx11, f.y);
     return mix(dxy0, dxy1, f.z);
+}
+
+bool ge_IsInOuterWdfFade(vec3 worldPos, uint cascadeCount) {
+    if (cascadeCount == 0u)
+        return true;
+    uint outerIdx = cascadeCount - 1u;
+    WdfCascade cas = wdfCascades.cascades[outerIdx];
+    float voxelSize = max(cas.minAndVoxelSize.w, 1e-4);
+    float safeExtent = cas.centerAndExtent.w - 1.5 * voxelSize;
+    vec3 rel = abs(worldPos - cas.centerAndExtent.xyz);
+    float edgeDist = safeExtent - max(rel.x, max(rel.y, rel.z));
+    return edgeDist < (2.0 * voxelSize);
 }
 
 bool ge_SampleWorldDF(vec3 worldPos, uint cascadeCount, uint res, float maxDist,

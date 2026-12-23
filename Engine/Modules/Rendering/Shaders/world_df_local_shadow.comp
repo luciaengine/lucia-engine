@@ -114,21 +114,32 @@ void main() {
     float sdfMaxDist = localParams.params.z;
     uint lightCount = min(uint(localParams.params.w), 4u);
 
-    float baseDist = 0.0;
+    // Lazily sample WDF only when at least one local light is in range of this pixel.
+    bool haveOrigin = false;
     float baseVoxel = 0.25;
-    ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
-
-    float normalBias = (baseDist >= 0.25 * baseVoxel)
-                           ? min(0.35 * baseVoxel, 0.12)
-                           : min(0.85 * baseVoxel, 0.35);
-    vec3 origin = worldPos + normal * normalBias;
+    vec3 origin = worldPos;
 
     vec4 vis = vec4(1.0);
     for (uint li = 0u; li < lightCount; ++li) {
         WdfLocalLight lt = localParams.lights[li];
+        float range = max(lt.posAndRange.w, 0.1);
+        vec3 roughToLight = lt.posAndRange.xyz - worldPos;
+        float roughDist = length(roughToLight);
+        if (roughDist > (range + 0.5))
+            continue;
+
+        if (!haveOrigin) {
+            float baseDist = 0.0;
+            ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
+            float normalBias = (baseDist >= 0.25 * baseVoxel)
+                                   ? min(0.35 * baseVoxel, 0.12)
+                                   : min(0.85 * baseVoxel, 0.35);
+            origin = worldPos + normal * normalBias;
+            haveOrigin = true;
+        }
+
         vec3 toLight = lt.posAndRange.xyz - origin;
         float dist = length(toLight);
-        float range = max(lt.posAndRange.w, 0.1);
         if (dist <= 1e-3 || dist > range)
             continue;
 

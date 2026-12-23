@@ -1468,3 +1468,82 @@ TEST(WorldDistanceFieldTest, Half2PackingHalvesSizeAndFarPrimitiveEditHitsCache)
     feature.Shutdown();
     device->Shutdown();
 }
+
+TEST(WorldDistanceFieldTest, ChunkedTileCullingHandlesMoreThan512PrimitivesLosslessly)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    WorldDistanceFieldPass pass;
+    ASSERT_TRUE(pass.Initialize(*device));
+
+    constexpr uint32 kRes = 16u;
+    constexpr float kMaxDist = 12.0f;
+    const auto cascades = ComputeWdfCascades({0.0f, 0.0f, 0.0f}, 0.5f, kRes, 1u);
+
+    // 600 primitives forces 2 cooperative tile-culling batches (kMaxTilePrims = 512).
+    // Place the target sphere at index 575 (second batch) and keep the rest far away.
+    std::vector<WdfPrimitiveGPU> primitives;
+    primitives.reserve(600u);
+    for (uint32 i = 0u; i < 600u; ++i)
+    {
+        const float x = 100.0f + static_cast<float>(i) * 2.0f;
+        primitives.push_back(MakeWdfSphere({x, 0.0f, 0.0f}, 0.5f));
+    }
+    primitives[575] = MakeWdfSphere({0.25f, 0.25f, 0.25f}, 1.5f);
+
+    const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
+    const size_t dfBytes = WdfDistanceBufferBytes(cascades.size(), kRes);
+    BufferDesc casDesc{casBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                       BufferMemoryUsage::DeviceLocal};
+    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc),
+                      BufferMemoryUsage::Readback};
+    dfDesc.flags = BufferCreateFlags::PersistentlyMapped;
+    const BufferHandle casBuf = device->CreateBuffer(casDesc);
+    const BufferHandle dfBuf = device->CreateBuffer(dfDesc);
+    ASSERT_TRUE(casBuf.IsValid() && dfBuf.IsValid());
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 128u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+    const RG::RGBuffer casRG = frame.ImportExternalBuffer("Chunk600.Cascades", casBuf, casDesc.size);
+    const RG::RGBuffer dfRG = frame.ImportExternalBuffer("Chunk600.DF", dfBuf, dfDesc.size);
+    ASSERT_TRUE(pass.DeclareUpdate(frame, cascades, primitives, kRes, kMaxDist, casRG, dfRG));
+    frame.MarkOutput(dfRG);
+    frame.Execute();
+    device->WaitForIdle();
+
+    std::vector<uint16_t> distsHalf(cascades.size() * kRes * kRes * kRes);
+    void* p = device->MapBuffer(dfBuf);
+    ASSERT_NE(p, nullptr);
+    std::memcpy(distsHalf.data(), p, dfDesc.size);
+    device->UnmapBuffer(dfBuf);
+
+    const auto& cas = cascades[0];
+    const float voxel = cas.minAndVoxelSize.w;
+    for (uint32 gz = 4u; gz < 12u; gz += 2u)
+    {
+        for (uint32 gy = 4u; gy < 12u; gy += 2u)
+        {
+            for (uint32 gx = 4u; gx < 12u; ++gx)
+            {
+                const size_t idx = static_cast<size_t>(gz) * kRes * kRes + static_cast<size_t>(gy) * kRes + gx;
+                const float gpuD = HalfToFloat(distsHalf[idx]);
+                const Mathematics::Vector3 wp{
+                    cas.minAndVoxelSize.x + (static_cast<float>(gx) + 0.5f) * voxel,
+                    cas.minAndVoxelSize.y + (static_cast<float>(gy) + 0.5f) * voxel,
+                    cas.minAndVoxelSize.z + (static_cast<float>(gz) + 0.5f) * voxel};
+                const float cpuD = EvaluateWorldDistanceField(primitives, {}, wp, kMaxDist);
+                EXPECT_NEAR(gpuD, cpuD, 0.02f) << "voxel (" << gx << "," << gy << "," << gz << ")";
+            }
+        }
+    }
+
+    pass.Shutdown();
+    device->DestroyBuffer(dfBuf);
+    device->DestroyBuffer(casBuf);
+    device->Shutdown();
+}

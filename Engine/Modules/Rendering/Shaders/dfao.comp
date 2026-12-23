@@ -131,9 +131,20 @@ void main() {
                       : reconstructNormalFromDepth(gid, outSize, uv, worldPos);
     float baseDist = 0.0;
     float baseVoxel = 0.25;
-    ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
+    bool inClipmap = ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
 
-    vec3 rayStart = worldPos + normal * min(1.0 * baseVoxel, 0.35);
+    float rayBias = min(1.0 * baseVoxel, 0.35);
+    // Lossless 1-Lipschitz early-out: when outside the outer fade band and farther than the
+    // full cone reach + max cone radius + half-voxel margin, every cone stays fully unoccluded.
+    if (inClipmap && !ge_IsInOuterWdfFade(worldPos, cascadeCount)) {
+        float clearThresh = rayBias + traceMaxDist + max(traceMaxDist * 0.36, 0.5 * baseVoxel) + 0.5 * baseVoxel;
+        if (baseDist >= clearThresh) {
+            imageStore(uOutDfao, gid, vec4(normal, 1.0));
+            return;
+        }
+    }
+
+    vec3 rayStart = worldPos + normal * rayBias;
     mat3 tbn = makeTBN(normal);
 
     float aoAccum = 0.0;
@@ -157,8 +168,13 @@ void main() {
             float coneRadius = max(t * 0.36, 0.5 * voxelSize);
             float stepVis = clamp(d / coneRadius, 0.0, 1.0);
             coneVis = min(coneVis, stepVis);
-            if (coneVis <= 0.02 || d >= traceMaxDist)
+            if (coneVis <= 0.02)
                 break;
+            if (s < 5u && !ge_IsInOuterWdfFade(samplePos, cascadeCount)) {
+                float remClear = (traceMaxDist - t) + max(traceMaxDist * 0.36, 0.5 * voxelSize) + 0.5 * voxelSize;
+                if (d >= remClear)
+                    break;
+            }
         }
 
         float w = kHemiDirs[ci].z;
