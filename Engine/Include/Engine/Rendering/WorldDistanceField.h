@@ -123,6 +123,21 @@ WdfPrimitiveGPU MakeWdfMeshSdf(const Mathematics::Vector3& center,
                                float minScale,
                                float smoothMinK = 0.0f);
 
+/// CPU World Distance Field evaluator matching world_df_update.comp (Sphere, Box, Capsule, Plane, MeshSdf).
+float EvaluateWorldDistanceField(std::span<const WdfPrimitiveGPU> primitives,
+                                 std::span<const float> meshAtlas,
+                                 const Mathematics::Vector3& worldPos,
+                                 float maxDistance = 32.0f);
+
+/// Sweeps a sphere of `radius` from `from` to `to` against world SDF primitives via sphere tracing.
+bool SweepWorldDistanceField(std::span<const WdfPrimitiveGPU> primitives,
+                             std::span<const float> meshAtlas,
+                             const Mathematics::Vector3& from,
+                             const Mathematics::Vector3& to,
+                             float radius,
+                             Mathematics::Vector3& outHitPos,
+                             Mathematics::Vector3& outHitNormal);
+
 /// RenderGraph pass suite owning World Distance Field clipmap updates, half/full-res DFAO,
 /// and far soft sun-shadow tracing passes.
 class WorldDistanceFieldPass final
@@ -281,6 +296,13 @@ public:
     bool HasWorldData(uint64_t worldId) const;
     std::span<const WdfPrimitiveGPU> GetWorldPrimitives(uint64_t worldId) const;
     std::span<const float> GetWorldMeshAtlas(uint64_t worldId) const;
+
+    bool SweepWorld(uint64_t worldId,
+                    const Mathematics::Vector3& from,
+                    const Mathematics::Vector3& to,
+                    float radius,
+                    Mathematics::Vector3& outHitPos,
+                    Mathematics::Vector3& outHitNormal) const;
 
     bool DeclareFrame(Rendering::RenderGraph::RGFrame& frame,
                       Rendering::IDevice& device,

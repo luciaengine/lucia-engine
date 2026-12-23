@@ -216,7 +216,7 @@ void RegisterShadowSettingsEffectInspector()
             "using the shared World Distance Field clipmap.");
         AddComponentFloatRowWithDrag<Shadow>(ctx.Parent, "DF AO Intensity",
             effect->DistanceFieldAOIntensity, w, e, n, undo, "Change DF AO Intensity",
-            [](Shadow& u, float v) { u.DistanceFieldAOIntensity = std::clamp(v, 0.0f, 1.0f); },
+            [](Shadow& u, float v) { u.DistanceFieldAOIntensity = Math::Clamp01(v); },
             0.85f, "Blend strength of Distance Field Ambient Occlusion.", {}, 0.0f, 1.0f);
         AddToggleRow(ctx.Parent, "DF Local Light Shadows", effect->DistanceFieldLocalShadows,
             [w, e, n, undo](bool enabled)

@@ -2313,7 +2313,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     std::clamp(shadow->DistanceFieldShadowMaxDistance, 4.0f, 256.0f);
                 out.ShadowSettings.DistanceFieldAO = shadow->DistanceFieldAO;
                 out.ShadowSettings.DistanceFieldAOIntensity =
-                    std::clamp(shadow->DistanceFieldAOIntensity, 0.0f, 1.0f);
+                    Math::Clamp01(shadow->DistanceFieldAOIntensity);
                 out.ShadowSettings.DistanceFieldLocalShadows = shadow->DistanceFieldLocalShadows;
                 // MaxShadowDistance must stay positive so the cascade fit's
                 // min(cameraFar, MaxShadowDistance) can't collapse the range.

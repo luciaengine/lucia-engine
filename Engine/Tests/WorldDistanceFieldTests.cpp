@@ -737,6 +737,18 @@ TEST(WorldDistanceFieldTest, WorldDistanceFieldSystemExtractsMeshesAndSplatsOnly
     world.AddComponentImmediate(splatEnt, splatWt);
 
     auto cloud = std::make_shared<GaussianSplatting::SplatCloud>();
+    // Flat ground-layer meadow grid at y = 0.0 must be filtered out so it never self-shadows.
+    for (int gz = -8; gz <= 8; ++gz)
+    {
+        for (int gx = -8; gx <= 8; ++gx)
+        {
+            GaussianSplatting::SplatGaussian g{};
+            g.Position = {0.35f * static_cast<float>(gx), 0.0f, 0.35f * static_cast<float>(gz)};
+            g.Scale = {0.2f, 0.035f, 0.2f};
+            g.Opacity = 0.95f;
+            cloud->Splats.push_back(g);
+        }
+    }
     for (int iy = 0; iy < 6; ++iy)
     {
         GaussianSplatting::SplatGaussian s{};
@@ -759,6 +771,7 @@ TEST(WorldDistanceFieldTest, WorldDistanceFieldSystemExtractsMeshesAndSplatsOnly
             sawMeshBox = true;
         if (std::abs(p.centerAndType.x - (-4.0f)) < 0.5f && p.blendAndFlags.x > 0.0f)
             sawSmoothSplat = true;
+        EXPECT_FALSE(p.centerAndType.y < 0.25f && std::max(p.extentAndParam.x, p.extentAndParam.z) > 1.5f);
     }
     EXPECT_TRUE(sawMeshBox);
     EXPECT_TRUE(sawSmoothSplat);
@@ -808,6 +821,8 @@ TEST(WorldDistanceFieldTest, GpuDfaoCompositeCombinesWithBaseAoAndReusesSharedCl
     const RG::RGTexture dfaoOut = feature.DeclareDfaoOverlay(
         frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f}, invVP, depthRG, {}, 1.0f, 12.0f, kWidth, kHeight);
     ASSERT_TRUE(dfaoOut.IsValid());
+    // View.GTAO is resolved via RGFrame::PhysicalTexture during BuildPassResourcesRG before Execute.
+    EXPECT_TRUE(frame.PhysicalTexture(dfaoOut).IsValid());
     const RG::RGTexture maskOut = feature.DeclareSunShadowMask(
         frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f}, invVP, {0.0f, 1.0f, 0.0f}, 0.1f, 12.0f, depthRG);
     ASSERT_TRUE(maskOut.IsValid());
@@ -979,4 +994,52 @@ TEST(WorldDistanceFieldTest, GpuLocalLightShadowCastsSoftPenumbraFromPointLight)
     feature.Shutdown();
     device->DestroyTexture(depthTex);
     device->Shutdown();
+}
+
+TEST(WorldDistanceFieldPolicy, CpuSweepWorldDistanceFieldHitsPrimitivesAndBakedMeshSdf)
+{
+    std::vector<WdfPrimitiveGPU> prims{
+        MakeWdfSphere({0.0f, 1.0f, 0.0f}, 1.0f),
+    };
+    Mathematics::Vector3 hitPos{};
+    Mathematics::Vector3 hitNormal{};
+    ASSERT_TRUE(SweepWorldDistanceField(prims, {}, {0.0f, 4.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.1f, hitPos, hitNormal));
+    EXPECT_NEAR(hitPos.y, 2.0f, 0.05f);
+    EXPECT_GT(hitNormal.y, 0.9f);
+    EXPECT_FALSE(SweepWorldDistanceField(prims, {}, {5.0f, 4.0f, 0.0f}, {5.0f, 1.0f, 0.0f}, 0.1f, hitPos, hitNormal));
+
+    // Also confirm MeshSdf hollow arch lets rays pass through the open doorway while hitting the lintel.
+    auto appendBox = [](Mesh& m, const Mathematics::Vector3& mn, const Mathematics::Vector3& mx)
+    {
+        const uint32 base = static_cast<uint32>(m.Vertices.size());
+        const Mathematics::Vector3 corners[8] = {
+            {mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
+            {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}};
+        for (const auto& c : corners)
+        {
+            Vertex v{};
+            v.Position[0] = c.x;
+            v.Position[1] = c.y;
+            v.Position[2] = c.z;
+            m.Vertices.push_back(v);
+        }
+        const uint32 faces[36] = {
+            0,2,1, 0,3,2,  4,5,6, 4,6,7,  0,1,5, 0,5,4,
+            2,3,7, 2,7,6,  0,4,7, 0,7,3,  1,2,6, 1,6,5};
+        for (uint32 idx : faces)
+            m.Indices.push_back(base + idx);
+    };
+    Mesh arch{};
+    appendBox(arch, {-2.0f, 0.0f, -0.6f}, {-0.8f, 3.0f, 0.6f});
+    appendBox(arch, { 0.8f, 0.0f, -0.6f}, { 2.0f, 3.0f, 0.6f});
+    appendBox(arch, {-2.0f, 2.0f, -0.6f}, { 2.0f, 3.0f, 0.6f});
+    const MeshDistanceFieldGrid grid = MeshGeometryUtils::BakeMeshDistanceField(arch, 16u, 0.12f);
+    const Mathematics::Vector3 center = (grid.MinBounds + grid.MaxBounds) * 0.5f;
+    const Mathematics::Vector3 halfExt = (grid.MaxBounds - grid.MinBounds) * 0.5f;
+    const std::vector<WdfPrimitiveGPU> archPrims{
+        MakeWdfMeshSdf(center, halfExt, Mathematics::Quaternion::Identity(), 0u, grid.DimX, 1.0f, 0.0f)};
+
+    EXPECT_FALSE(SweepWorldDistanceField(archPrims, grid.Distances, {0.0f, 0.9f, -2.0f}, {0.0f, 0.9f, 2.0f}, 0.05f, hitPos, hitNormal));
+    EXPECT_TRUE(SweepWorldDistanceField(archPrims, grid.Distances, {0.0f, 2.5f, -2.0f}, {0.0f, 2.5f, 2.0f}, 0.05f, hitPos, hitNormal));
+    EXPECT_LT(hitNormal.z, -0.5f);
 }

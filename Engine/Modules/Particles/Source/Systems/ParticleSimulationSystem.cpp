@@ -1,6 +1,8 @@
 #include "Particles/Systems/ParticleSimulationSystem.h"
 
 #include "Assets/AssetManager.h"
+#include "ECSModules/Rendering/Systems/WorldDistanceFieldSystem.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Engine/Weather/RainShelter.h"
 #include "Assets/AssetRegistry.h"
 #include "Components/Name.h"
@@ -194,7 +196,36 @@ struct CollisionContext
     Mathematics::WorldPosition SimulationOrigin{};
     ECS::World& World;
     mutable const Engine::RainShelterField* Rain = nullptr;
+    mutable bool WdfExtracted = false;
+    mutable std::vector<Engine::Renderer::WdfPrimitiveGPU> WdfPrimitives;
+    mutable std::vector<float> WdfMeshAtlas;
 };
+
+bool SweepDistanceField(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to,
+                        float radius, CollisionHit& hit)
+{
+    const auto& collision = *static_cast<const CollisionContext*>(context);
+    if (!collision.WdfExtracted)
+    {
+        collision.WdfPrimitives =
+            Engine::Renderer::WorldDistanceFieldSystem::ExtractWorldPrimitives(
+                collision.World, nullptr, Engine::Renderer::WorldDistanceFieldSystem::kMaxWorldPrimitives,
+                &collision.WdfMeshAtlas);
+        collision.WdfExtracted = true;
+    }
+    if (collision.WdfPrimitives.empty())
+        return false;
+    const Mathematics::Vector3 worldOffset = collision.SimulationOrigin - Mathematics::WorldPosition{};
+    Mathematics::Vector3 hitWorld{};
+    Mathematics::Vector3 hitNormal{};
+    if (!Engine::Renderer::SweepWorldDistanceField(
+            collision.WdfPrimitives, collision.WdfMeshAtlas, from + worldOffset, to + worldOffset,
+            radius, hitWorld, hitNormal))
+        return false;
+    hit.Position = hitWorld - worldOffset;
+    hit.Normal = hitNormal;
+    return true;
+}
 
 Mathematics::WorldPosition SectorOrigin(const Mathematics::Vector3Int& sector)
 {
@@ -335,8 +366,8 @@ void ParticleSimulationSystem::Update(ECS::World& world, float32 deltaTime)
         { GatherEmitter(world, state, entity, transform, emitter); });
     state.Emitters.EraseIf([&state](ECS::EntityHandle, const std::unique_ptr<ParticleEmitterState>& entry)
                            { return entry->Seen != state.Frame; });
-    CollisionContext collisionContext{PhysicsECS::PhysicsWorldService::TryGet(), {}, world};
-    const ParticleCollisionWorld collisionWorld{SweepPhysics, &collisionContext, SweepRain};
+    CollisionContext collisionContext{PhysicsECS::PhysicsWorldService::TryGet(), {}, world, nullptr, false, {}, {}};
+    const ParticleCollisionWorld collisionWorld{SweepPhysics, &collisionContext, SweepRain, SweepDistanceField};
     uint32 remaining = state.Budget;
     // Entity handle order: a stable global-budget and sub-emitter order.
     for (const auto& [entity, slot] : state.Emitters)

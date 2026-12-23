@@ -4,6 +4,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldDistanceField.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
@@ -69,8 +70,11 @@ struct SplatProjectParamsUBO
     uint32_t RegionCount = 0u;
     uint32_t Pad1 = 0u;
     uint32_t Pad2 = 0u;
+    Mathematics::Vector4 RenderOriginWS{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 WdfSunDirAndTanAngle{0.0f, 1.0f, 0.0f, 0.06f};
+    Mathematics::Vector4 WdfParams{0.0f, 0.0f, 24.0f, 48.0f};
 };
-static_assert(sizeof(SplatProjectParamsUBO) == 176u,
+static_assert(sizeof(SplatProjectParamsUBO) == 224u,
               "Must match SplatProjectParams in splat_project.comp");
 
 struct SplatRadixPushConstantsCPU
@@ -163,6 +167,8 @@ void GaussianSplattingNode::EnsureResources(IDevice* device)
             mkBinding(2u, DescriptorType::UniformBuffer, kShaderStageCompute, "SplatProjectParams"),
             mkBinding(3u, DescriptorType::StorageBuffer, kShaderStageCompute, "InShRest"),
             mkBinding(4u, DescriptorType::StorageBuffer, kShaderStageCompute, "InRegionTransforms"),
+            mkBinding(5u, DescriptorType::StorageBuffer, kShaderStageCompute, "WdfCascadesSSBO"),
+            mkBinding(6u, DescriptorType::StorageBuffer, kShaderStageCompute, "WorldDFBufferSSBO"),
         };
         m_ProjectSet0.layout = projLayout;
 
@@ -546,6 +552,38 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
     projParams->ShDegree = std::min(maxShDegree, 3u);
     projParams->RegionCount = static_cast<uint32_t>(gpuRegions.size());
 
+    const auto& shadowSettings = d.Services.GetWorldShadowSettings(d.View.worldId);
+    auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
+    IDevice* device = d.Services.GetDevice();
+    WdfViewClipmapRG wdfClipmap{};
+    if (wdf && device && shadowSettings.DistanceFieldShadows)
+    {
+        if (const auto towardLight = TowardShadowCastingPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
+        {
+            const Mathematics::Vector3 focusPos{cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z};
+            wdfClipmap = wdf->EnsureViewClipmap(d.Frame, *device, d.View.worldId, static_cast<uint32_t>(d.View.id),
+                                                focusPos, shadowSettings.DistanceFieldShadowMaxDistance);
+            if (wdfClipmap.IsValid())
+            {
+                const Mathematics::Vector3 originWS = SectorToWorld(CameraRenderOriginSector(*cam));
+                const Mathematics::Vector3 sunDir =
+                    Mathematics::Vector3{towardLight->v[0], towardLight->v[1], towardLight->v[2]}.NormalizeOr({0.0f, 1.0f, 0.0f});
+                projParams->RenderOriginWS = Mathematics::Vector4{originWS.x, originWS.y, originWS.z, 0.0f};
+                projParams->WdfSunDirAndTanAngle =
+                    Mathematics::Vector4{sunDir.x, sunDir.y, sunDir.z,
+                                         std::clamp(shadowSettings.DistanceFieldShadowSoftness, 0.005f, 0.5f)};
+                projParams->WdfParams =
+                    Mathematics::Vector4{static_cast<float>(wdfClipmap.Resolution),
+                                         static_cast<float>(wdfClipmap.CascadeCount),
+                                         wdfClipmap.MaxDistance,
+                                         std::clamp(shadowSettings.DistanceFieldShadowMaxDistance, 4.0f, 256.0f)};
+            }
+        }
+    }
+    const bool hasWdf = wdfClipmap.IsValid();
+    const RenderGraph::RGBuffer wdfCasBuf = hasWdf ? wdfClipmap.CascadesBuf : regionsBuf;
+    const RenderGraph::RGBuffer wdfDfBuf = hasWdf ? wdfClipmap.DistanceFieldBuf : regionsBuf;
+
     const ComputePipelineId projPipeId = m_ProjectPipeline;
     const DescriptorSetDesc projSet0 = m_ProjectSet0;
     d.Frame.AddComputePass(
@@ -556,10 +594,15 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
             p.Read(rawBuf, RenderGraph::RGBufferRead::Storage);
             p.Read(shRestBuf, RenderGraph::RGBufferRead::Storage);
             p.Read(regionsBuf, RenderGraph::RGBufferRead::Storage);
+            if (hasWdf)
+            {
+                p.Read(wdfCasBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(wdfDfBuf, RenderGraph::RGBufferRead::Storage);
+            }
             p.Write(projBuf, RenderGraph::RGBufferWrite::Storage);
         },
-        [rawBuf, shRestBuf, regionsBuf, projBuf, rawBytes, shRestBytes, regionsBytes, projBytes, rawCount,
-         projPipeId, projSet0, paramsUpload](RenderGraph::RGContext& ctx)
+        [rawBuf, shRestBuf, regionsBuf, wdfCasBuf, wdfDfBuf, projBuf, rawBytes, shRestBytes, regionsBytes, projBytes,
+         rawCount, projPipeId, projSet0, paramsUpload](RenderGraph::RGContext& ctx)
         {
             auto* dev = ctx.GetDevice();
             if (!dev || !ctx.Cmd)
@@ -576,6 +619,8 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
                                      sizeof(SplatProjectParamsUBO));
             dev->UpdateStorageBufferBinding(ds, 3u, ctx.GetBuffer(shRestBuf), 0u, shRestBytes);
             dev->UpdateStorageBufferBinding(ds, 4u, ctx.GetBuffer(regionsBuf), 0u, regionsBytes);
+            dev->UpdateStorageBufferBinding(ds, 5u, ctx.GetBuffer(wdfCasBuf), 0u, 0u);
+            dev->UpdateStorageBufferBinding(ds, 6u, ctx.GetBuffer(wdfDfBuf), 0u, 0u);
             ctx.Cmd->SetPipeline(pipe);
             ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
             ctx.Cmd->Dispatch((rawCount + 127u) / 128u, 1u, 1u);

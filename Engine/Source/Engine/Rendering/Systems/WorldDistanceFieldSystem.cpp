@@ -15,6 +15,7 @@
 #include "GaussianSplatting/SplatCloud.h"
 #include "GaussianSplatting/SplatRegionEditor.h"
 #include "Mathematics/Quaternion.h"
+#include "Types/Fnv1a.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -93,16 +94,17 @@ std::vector<WdfPrimitiveGPU> BuildLocalSplatPrimitives(
     if (cloud.Empty())
         return out;
 
+    constexpr float kVoxelSize = 0.30f;
     const GaussianSplatting::SplatCloud effectiveCloud =
         regions ? regions->BakeTransformedCloud(cloud) : cloud;
     const GaussianSplatting::SplatOccupancyGrid grid =
-        GaussianSplatting::SplatOccupancyGrid::Build(effectiveCloud, 0.30f, 0.05f);
+        GaussianSplatting::SplatOccupancyGrid::Build(effectiveCloud, kVoxelSize, 0.05f);
     const std::vector<Mathematics::AABB> boxes = grid.ExtractCollisionBoxes(48u);
 
     out.reserve(boxes.size());
     for (const Mathematics::AABB& b : boxes)
     {
-        if (b.IsEmpty() || b.max.y <= 0.18f)
+        if (b.IsEmpty() || b.max.y <= kVoxelSize + 0.02f)
             continue;
         const float minY = std::max(b.min.y, 0.0f);
         const float height = b.max.y - minY;
@@ -117,8 +119,10 @@ std::vector<WdfPrimitiveGPU> BuildLocalSplatPrimitives(
             0.5f * (minY + b.max.y),
             0.5f * (b.min.z + b.max.z)};
         const float maxHoriz = std::max(sx, sz);
+        if (sy <= 0.45f && maxHoriz > 3.0f * sy && maxHoriz > 1.5f)
+            continue;
         const float maxDim = std::max(maxHoriz, sy);
-        const float minDim = std::max(std::min({sx, sy, sz}), 1e-4f);
+        const float minDim = std::clamp(std::min({sx, sy, sz}), 1e-4f, std::max(maxDim, 1e-4f));
 
         if (sy > 1.25f * maxHoriz)
         {
@@ -334,7 +338,8 @@ void WorldDistanceFieldSystem::Update(ECS::World& world, float32)
                         const std::shared_ptr<const GaussianSplatting::SplatRegionTable>& regions)
             -> const std::vector<WdfPrimitiveGPU>&
         {
-            const uint64_t key = entityBits ^ (worldId * 0x9e3779b97f4a7c15ull);
+            uint64_t key = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, worldId);
+            key = Hashing::Fnv1a64Value(key, entityBits);
             CachedSplatPrimitives& entry = m_SplatCache.GetOrInsert(key);
             const auto cachedCloud = entry.Cloud.lock();
             const auto cachedRegions = entry.Regions.lock();
@@ -355,8 +360,7 @@ void WorldDistanceFieldSystem::Update(ECS::World& world, float32)
             if (!assetManager || mr.modelAssetGuid.IsNull())
                 return false;
             const GUID modelGuid = mr.modelAssetGuid.Guid;
-            const uint64_t key = Hashing::Fnv1a64(&modelGuid, sizeof(GUID)) ^
-                                 (static_cast<uint64_t>(mr.meshId) * 0x9e3779b97f4a7c15ull);
+            const uint64_t key = Hashing::Fnv1a64Value(Hashing::Fnv1a64(&modelGuid, sizeof(GUID)), mr.meshId);
             CachedMeshSdfBrick* brick = m_MeshSdfCache.Find(key);
             if (!brick)
             {
@@ -406,7 +410,8 @@ void WorldDistanceFieldSystem::Update(ECS::World& world, float32)
                 std::abs(localHalf.z * xform.Scale.z)};
             if (worldHalf.y < 0.08f && std::max(worldHalf.x, worldHalf.z) > 10.0f)
                 return false;
-            const float minScale = std::max(std::min({std::abs(xform.Scale.x), std::abs(xform.Scale.y), std::abs(xform.Scale.z)}), 1e-4f);
+            const float minScale = std::clamp(
+                std::min({std::abs(xform.Scale.x), std::abs(xform.Scale.y), std::abs(xform.Scale.z)}), 1e-4f, 1e6f);
             outPrim = MakeWdfMeshSdf(TransformPoint(xform, localCenter), worldHalf, xform.Rotation,
                                      atlasOffset, brick->Resolution, minScale, 0.0f);
             return true;

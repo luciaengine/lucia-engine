@@ -4,6 +4,8 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/BinaryAsset.h"
+#include "Components/Rendering/LocalBounds.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/SystemScheduling.h"
@@ -1053,4 +1055,46 @@ TEST_F(ParticleSimulationSystemTest, ACollisionEvent300KilometersOutReportsTheEx
         EXPECT_NEAR(events.Events[index].Position.Y, 605.0, 1.0e-3) << "event " << index;
         EXPECT_NEAR(events.Events[index].Position.Z, kFarFromOrigin + 0.02, 1.0e-3) << "event " << index;
     }
+}
+
+TEST_F(ParticleSimulationSystemTest, ParticleCollisionDistanceFieldBouncesOffSceneCasters)
+{
+    ECS::World world;
+
+    // Place a solid mesh box directly below the emitter (top face at y = 1.0).
+    const ECS::EntityHandle floorBox = world.CreateEntity();
+    WorldTransform boxWt{};
+    boxWt.Position = Mathematics::WorldPosition{0.0, 0.0, 0.0};
+    Components::MeshRenderer mr{};
+    mr.shadowCasting = Components::ShadowCasting::On;
+    Components::LocalBounds bounds{};
+    bounds.Box.center = {0.0f, 0.0f, 0.0f};
+    bounds.Box.halfExtents = {4.0f, 1.0f, 4.0f};
+    bounds.CastShadows = true;
+    world.AddComponentImmediate(floorBox, boxWt);
+    world.AddComponentImmediate(floorBox, mr);
+    world.AddComponentImmediate(floorBox, bounds);
+
+    const auto emitter = AddEmitter(
+        world, 2, 2.0f,
+        R"(,{"type":"acceleration","id":3,"stage":"update","parameters":{"acceleration":[0,-15,0]}})"
+        R"(,{"type":"collision","id":4,"stage":"update","parameters":{"source":"distanceField","bounce":0.8,"radius":0.1}})");
+    world.GetComponentForWrite<WorldTransform>(emitter)->Position = Mathematics::WorldPosition{0.0, 1.25, 0.0};
+    world.AddComponentImmediate(emitter, ParticleCollisionEventsBuffer{});
+
+    ParticleSimulationSystem system(NewState());
+    for (int i = 0; i < 20; ++i)
+        system.Update(world, kFrame);
+
+    const auto& events = *world.GetComponent<ParticleCollisionEventsBuffer>(emitter);
+    const auto& entry = Emitter(system, emitter);
+    bool bouncedAboveFloor = false;
+    for (uint32 i = 0; i < entry.Simulation.Count(); ++i)
+    {
+        if (entry.Simulation.Channels().Velocities()[i].y > 0.0f)
+            bouncedAboveFloor = true;
+    }
+    EXPECT_TRUE(events.Count > 0u || bouncedAboveFloor);
+    for (uint32 i = 0; i < entry.Simulation.Count(); ++i)
+        EXPECT_GT(ParticleWorldPosition(entry, i).Y, 0.9f);
 }

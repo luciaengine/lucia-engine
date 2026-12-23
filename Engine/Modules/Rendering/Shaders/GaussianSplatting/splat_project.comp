@@ -19,6 +19,12 @@ struct SplatRegionGPU
     vec4 opacityPad;   // x = opacityScale, yzw unused
 };
 
+struct WdfCascade
+{
+    vec4 minAndVoxelSize;
+    vec4 centerAndExtent;
+};
+
 struct ProjectedSplatGPU
 {
     vec2 centerPx;
@@ -34,6 +40,8 @@ layout(std430, set = 0, binding = 0) readonly buffer InGaussians { GaussianRaw s
 layout(std430, set = 0, binding = 1) writeonly buffer OutProjected { ProjectedSplatGPU projected[]; };
 layout(std430, set = 0, binding = 3) readonly buffer InShRest { vec4 shRest[]; };
 layout(std430, set = 0, binding = 4) readonly buffer InRegionTransforms { SplatRegionGPU regions[]; };
+layout(std430, set = 0, binding = 5) readonly buffer WdfCascadesSSBO { WdfCascade cascades[]; } wdfCascades;
+layout(std430, set = 0, binding = 6) readonly buffer WorldDFBufferSSBO { float distances[]; } worldDF;
 
 layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
     mat4 viewMatrix;
@@ -41,12 +49,17 @@ layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
     vec2 viewportSize;
     float nearZ;
     uint splatCount;
-    vec4 cameraPosWS;  // xyz camera eye relative to render origin, w unused
+    vec4 cameraPosWS;          // xyz camera eye relative to render origin, w unused
     uint shDegree;
     uint regionCount;
     uint pad1;
     uint pad2;
+    vec4 renderOriginWS;       // xyz render origin world position, w unused
+    vec4 wdfSunDirAndTanAngle; // xyz direction TO sun, w tan(angularRadius)
+    vec4 wdfParams;            // x = resolution, y = cascadeCount (0 = disabled), z = sdfMaxDist, w = maxTraceDist
 } pc;
+
+#include "../Includes/world_df_sample.glsl"
 
 const float SH_C0 = 0.28209479177387814;
 const float SH_C1 = 0.4886025119029199;
@@ -150,7 +163,18 @@ void main()
     vec4 clipPos = pc.projMatrix * viewPos;
 
     ProjectedSplatGPU outSplat;
-    outSplat.colorOpacity = vec4(EvaluateShColor(idx, g.shDcPad.xyz, worldPos), opacity);
+    vec3 splatColor = EvaluateShColor(idx, g.shDcPad.xyz, worldPos);
+    if (pc.wdfParams.y > 0.5 && opacity > 1.0e-4)
+    {
+        vec3 absWorldPos = worldPos + pc.renderOriginWS.xyz;
+        float maxScale = max(g.scalePad.x, max(g.scalePad.y, g.scalePad.z));
+        float tStart = max(1.25 * maxScale, 0.45);
+        float vis = ge_TraceWorldDFShadow(absWorldPos, normalize(pc.wdfSunDirAndTanAngle.xyz),
+                                          tStart, pc.wdfParams.w, pc.wdfSunDirAndTanAngle.w,
+                                          uint(pc.wdfParams.y), uint(pc.wdfParams.x), pc.wdfParams.z);
+        splatColor *= mix(0.32, 1.0, vis);
+    }
+    outSplat.colorOpacity = vec4(splatColor, opacity);
     outSplat.radiusPx = 0.0;
     outSplat.reverseZDepth = 0.0;
 

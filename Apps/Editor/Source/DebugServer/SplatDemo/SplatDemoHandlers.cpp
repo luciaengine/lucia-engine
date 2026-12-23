@@ -19,6 +19,7 @@
 #include "GaussianSplatting/SplatCloud.h"
 #include "GaussianSplatting/SplatRegionEditor.h"
 #include "Mathematics/Angle.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Ray.h"
 #include "Mathematics/Vector3.h"
@@ -361,6 +362,13 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     const bool enabled = ctx.params.value("enabled", true);
                     const float32 softness = std::clamp(ctx.params.value("softness", 0.06f), 0.005f, 0.5f);
                     const float32 maxDistance = std::clamp(ctx.params.value("max_distance", 48.0f), 4.0f, 256.0f);
+                    const bool dfao = ctx.params.value("dfao", false);
+                    const float32 dfaoIntensity = Math::Clamp01(ctx.params.value("dfao_intensity", 0.85f));
+                    const bool localShadows = ctx.params.value("local_shadows", false);
+                    const bool hasMaxShadowDist = ctx.params.contains("max_shadow_distance");
+                    const float32 maxShadowDist = hasMaxShadowDist
+                        ? std::max(ctx.params.value("max_shadow_distance", 200.0f), 0.5f)
+                        : 200.0f;
                     const bool removeProxies = ctx.params.value("remove_proxies", enabled);
 
                     constexpr std::string_view kVolumeName = "SplatDemo_ShadowVolume";
@@ -395,6 +403,11 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     shadow.DistanceFieldShadows = enabled;
                     shadow.DistanceFieldShadowSoftness = softness;
                     shadow.DistanceFieldShadowMaxDistance = maxDistance;
+                    shadow.DistanceFieldAO = dfao;
+                    shadow.DistanceFieldAOIntensity = dfaoIntensity;
+                    shadow.DistanceFieldLocalShadows = localShadows;
+                    if (hasMaxShadowDist)
+                        shadow.MaxShadowDistance = maxShadowDist;
                     if (world->HasComponent<Components::ShadowSettingsEffect>(volEntity))
                         *world->GetComponentForWrite<Components::ShadowSettingsEffect>(volEntity) = shadow;
                     else
@@ -422,6 +435,10 @@ void RegisterSplatDemoHandlers(EditorDebugServer& server,
                     return {{"enabled", enabled},
                             {"softness", softness},
                             {"maxDistance", maxDistance},
+                            {"dfao", dfao},
+                            {"dfaoIntensity", dfaoIntensity},
+                            {"localShadows", localShadows},
+                            {"maxShadowDistance", shadow.MaxShadowDistance},
                             {"removedProxies", removedProxies}};
                 }
 

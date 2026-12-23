@@ -22,10 +22,11 @@ using Parameters = ParticleCollisionParameters;
 
 constexpr float kMinimumNormalLength = 1e-6f;
 
-constexpr std::array<ParticleEnumOption, 3> kSources = {{
+constexpr std::array<ParticleEnumOption, 4> kSources = {{
     {"plane", "Plane", static_cast<uint32>(ParticleCollisionSource::Plane), "particle-choice-collision"},
     {"rainSurface", "Rain Surface", static_cast<uint32>(ParticleCollisionSource::RainSurface), "particle-choice-collision"},
     {"physics", "Physics World", static_cast<uint32>(ParticleCollisionSource::Physics), "particle-choice-collision"},
+    {"distanceField", "Distance Field", static_cast<uint32>(ParticleCollisionSource::DistanceField), "particle-choice-collision"},
 }};
 
 bool UsesPlane(const void* parameters)
@@ -72,6 +73,9 @@ void Execute(ParticleProcessorContext& context)
         return;
     if (parameters.Source == ParticleCollisionSource::RainSurface && (!context.Collision || !context.Collision->SweepRain))
         return;
+    if (parameters.Source == ParticleCollisionSource::DistanceField &&
+        (!context.Collision || !context.Collision->SweepDistanceField))
+        return;
     auto positions = context.Channels.Positions();
     auto velocities = context.Channels.Velocities();
     const auto previous = context.Channels.Get<Vector3>(ParticleChannel::PreviousPosition);
@@ -114,7 +118,9 @@ void Execute(ParticleProcessorContext& context)
             const Vector3 from = frame.SimulationToWorldPoint(previous[i]);
             const bool collided = parameters.Source == ParticleCollisionSource::RainSurface
                 ? context.Collision->SweepRain(context.Collision->Context, from, to, radius, hit)
-                : context.Collision->Sweep(context.Collision->Context, from, to, radius, parameters.LayerMask, hit);
+                : (parameters.Source == ParticleCollisionSource::DistanceField
+                       ? context.Collision->SweepDistanceField(context.Collision->Context, from, to, radius, hit)
+                       : context.Collision->Sweep(context.Collision->Context, from, to, radius, parameters.LayerMask, hit));
             if (!collided)
             {
                 contacts[i] &= ~contactBit;

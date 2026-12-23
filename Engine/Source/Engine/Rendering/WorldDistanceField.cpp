@@ -1,11 +1,13 @@
 #include "Engine/Rendering/WorldDistanceField.h"
 
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
@@ -139,6 +141,182 @@ WdfPrimitiveGPU MakeWdfMeshSdf(const Mathematics::Vector3& center,
     p.blendAndFlags = Mathematics::Vector4(std::max(smoothMinK, 0.0f), offsetBits,
                                            static_cast<float>(std::max(brickResolution, 2u)), 0.0f);
     return p;
+}
+
+namespace
+{
+float SmoothMinPolyCpu(const float a, const float b, const float k)
+{
+    if (k <= 1e-5f)
+        return std::min(a, b);
+    const float h = Math::Clamp01(0.5f + 0.5f * (b - a) / k);
+    return b * (1.0f - h) + a * h - k * h * (1.0f - h);
+}
+
+Mathematics::Vector3 RotateByQuatVec4(const Mathematics::Vector3& v, const Mathematics::Vector4& q)
+{
+    const Mathematics::Vector3 u{q.x, q.y, q.z};
+    const float s = q.w;
+    return u * (2.0f * Mathematics::Vector3::Dot(u, v)) +
+           v * (s * s - Mathematics::Vector3::Dot(u, u)) +
+           Mathematics::Vector3::Cross(u, v) * (2.0f * s);
+}
+
+float EvalPrimitiveCpu(const WdfPrimitiveGPU& prim,
+                       const std::span<const float> meshAtlas,
+                       const Mathematics::Vector3& worldPos,
+                       const float maxDistance)
+{
+    uint32 ptypeRaw = 0u;
+    std::memcpy(&ptypeRaw, &prim.centerAndType.w, sizeof(ptypeRaw));
+    const auto ptype = static_cast<WdfPrimitiveType>(ptypeRaw);
+    const Mathematics::Vector3 rel = worldPos - Mathematics::Vector3{prim.centerAndType.x, prim.centerAndType.y, prim.centerAndType.z};
+
+    if (ptype == WdfPrimitiveType::Plane)
+    {
+        const Mathematics::Vector3 n = Mathematics::Vector3{prim.extentAndParam.x, prim.extentAndParam.y, prim.extentAndParam.z}.NormalizeOr({0.0f, 1.0f, 0.0f});
+        return Mathematics::Vector3::Dot(rel, n);
+    }
+
+    const Mathematics::Vector3 local = RotateByQuatVec4(rel, prim.invRotationQuat);
+    if (ptype == WdfPrimitiveType::Sphere)
+        return local.Length() - prim.extentAndParam.x;
+    if (ptype == WdfPrimitiveType::Box)
+    {
+        const Mathematics::Vector3 q{
+            std::abs(local.x) - prim.extentAndParam.x,
+            std::abs(local.y) - prim.extentAndParam.y,
+            std::abs(local.z) - prim.extentAndParam.z};
+        const float outLen = Mathematics::Vector3{std::max(q.x, 0.0f), std::max(q.y, 0.0f), std::max(q.z, 0.0f)}.Length();
+        const float inDist = std::clamp(std::max({q.x, q.y, q.z}), -maxDistance, 0.0f);
+        return outLen + inDist;
+    }
+    if (ptype == WdfPrimitiveType::Capsule)
+    {
+        const float halfH = std::max(prim.extentAndParam.y, 0.0f);
+        const float py = local.y - std::clamp(local.y, -halfH, halfH);
+        return Mathematics::Vector3{local.x, py, local.z}.Length() - prim.extentAndParam.x;
+    }
+    if (ptype == WdfPrimitiveType::MeshSdf)
+    {
+        const Mathematics::Vector3 halfExt{
+            std::max(prim.extentAndParam.x, 1e-4f),
+            std::max(prim.extentAndParam.y, 1e-4f),
+            std::max(prim.extentAndParam.z, 1e-4f)};
+        const float minScale = std::max(prim.extentAndParam.w, 1e-4f);
+        uint32 baseOffset = 0u;
+        std::memcpy(&baseOffset, &prim.blendAndFlags.y, sizeof(baseOffset));
+        const uint32 bRes = std::max(static_cast<uint32>(prim.blendAndFlags.z), 2u);
+        const size_t needed = static_cast<size_t>(baseOffset) + static_cast<size_t>(bRes) * bRes * bRes;
+        if (needed > meshAtlas.size())
+            return maxDistance;
+
+        const Mathematics::Vector3 q{
+            std::abs(local.x) - halfExt.x,
+            std::abs(local.y) - halfExt.y,
+            std::abs(local.z) - halfExt.z};
+        const float boxOutside = Mathematics::Vector3{std::max(q.x, 0.0f), std::max(q.y, 0.0f), std::max(q.z, 0.0f)}.Length();
+        const float maxF = static_cast<float>(bRes - 1u);
+        const float gx = Math::Clamp01((local.x / halfExt.x) * 0.5f + 0.5f) * maxF;
+        const float gy = Math::Clamp01((local.y / halfExt.y) * 0.5f + 0.5f) * maxF;
+        const float gz = Math::Clamp01((local.z / halfExt.z) * 0.5f + 0.5f) * maxF;
+        const uint32 i0x = std::min(static_cast<uint32>(std::floor(gx)), bRes - 1u);
+        const uint32 i0y = std::min(static_cast<uint32>(std::floor(gy)), bRes - 1u);
+        const uint32 i0z = std::min(static_cast<uint32>(std::floor(gz)), bRes - 1u);
+        const uint32 i1x = std::min(i0x + 1u, bRes - 1u);
+        const uint32 i1y = std::min(i0y + 1u, bRes - 1u);
+        const uint32 i1z = std::min(i0z + 1u, bRes - 1u);
+        const float fx = gx - static_cast<float>(i0x);
+        const float fy = gy - static_cast<float>(i0y);
+        const float fz = gz - static_cast<float>(i0z);
+        const size_t slice = static_cast<size_t>(bRes) * bRes;
+        auto sample = [&](uint32 x, uint32 y, uint32 z)
+        {
+            return meshAtlas[static_cast<size_t>(baseOffset) + static_cast<size_t>(z) * slice + static_cast<size_t>(y) * bRes + x];
+        };
+        const float dx00 = sample(i0x, i0y, i0z) * (1.0f - fx) + sample(i1x, i0y, i0z) * fx;
+        const float dx10 = sample(i0x, i1y, i0z) * (1.0f - fx) + sample(i1x, i1y, i0z) * fx;
+        const float dx01 = sample(i0x, i0y, i1z) * (1.0f - fx) + sample(i1x, i0y, i1z) * fx;
+        const float dx11 = sample(i0x, i1y, i1z) * (1.0f - fx) + sample(i1x, i1y, i1z) * fx;
+        const float dxy0 = dx00 * (1.0f - fy) + dx10 * fy;
+        const float dxy1 = dx01 * (1.0f - fy) + dx11 * fy;
+        const float localSdf = dxy0 * (1.0f - fz) + dxy1 * fz;
+        return (boxOutside > 0.0f) ? (boxOutside + std::max(localSdf * minScale, 0.0f)) : (localSdf * minScale);
+    }
+    return maxDistance;
+}
+} // namespace
+
+float EvaluateWorldDistanceField(const std::span<const WdfPrimitiveGPU> primitives,
+                                 const std::span<const float> meshAtlas,
+                                 const Mathematics::Vector3& worldPos,
+                                 const float maxDistance)
+{
+    float minDist = maxDistance;
+    for (const WdfPrimitiveGPU& prim : primitives)
+    {
+        const float d = EvalPrimitiveCpu(prim, meshAtlas, worldPos, maxDistance);
+        minDist = SmoothMinPolyCpu(minDist, d, prim.blendAndFlags.x);
+    }
+    return std::clamp(minDist, -maxDistance, maxDistance);
+}
+
+bool SweepWorldDistanceField(const std::span<const WdfPrimitiveGPU> primitives,
+                             const std::span<const float> meshAtlas,
+                             const Mathematics::Vector3& from,
+                             const Mathematics::Vector3& to,
+                             const float radius,
+                             Mathematics::Vector3& outHitPos,
+                             Mathematics::Vector3& outHitNormal)
+{
+    if (primitives.empty())
+        return false;
+    const Mathematics::Vector3 delta = to - from;
+    const float maxT = delta.Length();
+    const float safeR = std::max(radius, 0.0f);
+    if (maxT < 1e-6f)
+        return false;
+    const Mathematics::Vector3 dir = delta / maxT;
+
+    float t = 0.0f;
+    constexpr uint32 kMaxSteps = 24u;
+    for (uint32 step = 0u; step < kMaxSteps; ++step)
+    {
+        const Mathematics::Vector3 p = from + dir * t;
+        const float d = EvaluateWorldDistanceField(primitives, meshAtlas, p, 32.0f) - safeR;
+        if (d <= 0.005f)
+        {
+            constexpr float kEps = 0.02f;
+            const Mathematics::Vector3 grad{
+                EvaluateWorldDistanceField(primitives, meshAtlas, p + Mathematics::Vector3{kEps, 0.0f, 0.0f}, 32.0f) -
+                    EvaluateWorldDistanceField(primitives, meshAtlas, p - Mathematics::Vector3{kEps, 0.0f, 0.0f}, 32.0f),
+                EvaluateWorldDistanceField(primitives, meshAtlas, p + Mathematics::Vector3{0.0f, kEps, 0.0f}, 32.0f) -
+                    EvaluateWorldDistanceField(primitives, meshAtlas, p - Mathematics::Vector3{0.0f, kEps, 0.0f}, 32.0f),
+                EvaluateWorldDistanceField(primitives, meshAtlas, p + Mathematics::Vector3{0.0f, 0.0f, kEps}, 32.0f) -
+                    EvaluateWorldDistanceField(primitives, meshAtlas, p - Mathematics::Vector3{0.0f, 0.0f, kEps}, 32.0f)};
+            const Mathematics::Vector3 n = grad.NormalizeOr(dir * -1.0f);
+            outHitNormal = n;
+            outHitPos = p - n * (d + safeR);
+            return true;
+        }
+        t += std::max(d, 0.01f);
+        if (t > maxT)
+            break;
+    }
+    return false;
+}
+
+bool WorldDistanceFieldFeature::SweepWorld(const uint64_t worldId,
+                                           const Mathematics::Vector3& from,
+                                           const Mathematics::Vector3& to,
+                                           const float radius,
+                                           Mathematics::Vector3& outHitPos,
+                                           Mathematics::Vector3& outHitNormal) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || entry->primitives.empty())
+        return false;
+    return SweepWorldDistanceField(entry->primitives, entry->meshAtlas, from, to, radius, outHitPos, outHitNormal);
 }
 
 WdfSelectedLocalLights SelectWdfLocalLights(const std::span<const ExtractedLight> lights,
@@ -819,7 +997,7 @@ bool WorldDistanceFieldPass::DeclareDfaoComposite(RenderGraph::RGFrame& frame,
             m_Device->UpdateStorageImageBinding(ds, outSlot, oTex);
             wd.Flush();
 
-            const DfaoCompositePushConstants pc{std::clamp(intensity, 0.0f, 1.0f), hasExisting ? 1u : 0u, 0u, 0u};
+            const DfaoCompositePushConstants pc{Math::Clamp01(intensity), hasExisting ? 1u : 0u, 0u, 0u};
             ctx.Cmd->SetPipeline(pipe);
             ctx.Cmd->SetPushConstants(pc);
             ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
@@ -832,7 +1010,8 @@ namespace
 {
 uint64_t MakeViewClipmapKey(uint64_t worldId, uint32_t viewId)
 {
-    return worldId ^ (static_cast<uint64_t>(viewId) * 0x9e3779b97f4a7c15ull);
+    uint64_t seed = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, worldId);
+    return Hashing::Fnv1a64Value(seed, viewId);
 }
 } // namespace
 
@@ -1133,9 +1312,10 @@ RenderGraph::RGTexture WorldDistanceFieldFeature::DeclareDfaoOverlay(
                             depthTex, effectiveNormal, traceParams, width, height, dfaoRG))
         return existingAoTex;
 
-    const std::string outName = "WorldDF.DFAO.Out." + std::to_string(viewId);
-    const RenderGraph::RGTexture outRG = frame.CreateTexture(outName.c_str(), aoDesc);
-    if (!outRG.IsValid())
+    const std::string outName = "WorldDF.DFAO.Out.View" + std::to_string(viewId);
+    aoDesc.debugName = outName.c_str();
+    const RenderGraph::RGTexture outRG = frame.ImportPersistentTexture(outName.c_str(), aoDesc);
+    if (!outRG.IsValid() || !frame.PhysicalTexture(outRG).IsValid())
         return existingAoTex;
     if (!m_Pass.DeclareDfaoComposite(frame, dfaoRG, existingAoTex, intensity, width, height, outRG))
         return existingAoTex;

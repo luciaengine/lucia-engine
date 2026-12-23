@@ -13,7 +13,9 @@ enum class ParticleCollisionSource : uint8
     Plane,
     /// A swept query against the physics world.
     Physics,
-    RainSurface
+    RainSurface,
+    /// A sphere-traced sweep against the World Distance Field primitives and baked mesh SDFs.
+    DistanceField
 };
 
 /// Bounces particles off a plane or the physics world and raises Collision event rules.
