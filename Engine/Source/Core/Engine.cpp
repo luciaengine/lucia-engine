@@ -110,6 +110,7 @@
 // ECS integration
 #include "Components/Components.h"
 #include "Components/Audio/AudioEmitter.h"
+#include "Engine/World/UpdateBudgetSystem.h"
 #include "Engine/Rendering/FarRepresentation/FarRepresentationPlacement.h"
 #include "Components/Hierarchy.h" // Components::Parent — lifecycle-event subscription (hierarchy incremental sync)
 #include "ECS/Component/ComponentFieldRegistry.h" // C12 load-abort purge
@@ -1611,6 +1612,8 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
         "ConvexMeshCollider", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
     schedule.Add<Engine::PhysicsSystems::GranularSimulationSystem>(
         "GranularSimulation", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
+    schedule.Add<Engine::WorldSystems::UpdateBudgetSystem>(
+        "UpdateBudget", ECS::SystemPhase::Early, 5, {"DisabledInHierarchy"});
     AIECS::AiRegistry::Get().AddSystemsToSchedule(schedule);
 }
 

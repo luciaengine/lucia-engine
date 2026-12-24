@@ -25,6 +25,8 @@
 #include "Components/World/FlockAgent.h"
 #include "Components/World/GranularEmitter.h"
 #include "Components/World/RotorDownwash.h"
+#include "Components/World/UpdateBudgetTarget.h"
+#include "Components/World/UpdatePriority.h"
 #include "Components/World/VesselWake.h"
 
 #include "ECS/ECSTemplates.h"
@@ -60,4 +62,6 @@ GE_INSTANTIATE_ENGINE_COMPONENT(Components::FlockAgent);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::RotorDownwash);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::VesselWake);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::ConveyorBelt);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::UpdateBudgetTarget);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::UpdatePriority);
 } // namespace GameEngine::ECS

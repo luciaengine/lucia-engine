@@ -13,6 +13,7 @@
 #include "AIECS/Components/AiPathTrace.h"
 #include "AIECS/Components/AiStateTree.h"
 #include "AIECS/Components/AiTrace.h"
+#include "Components/World/UpdatePriority.h"
 #include "AiGroup/AiGroupStore.h"
 #include "Events/AiEventQueue.h"
 #include "JobSystem/ParallelAlgorithms.h"
@@ -120,7 +121,7 @@ bool CellsHoldCooldowns(const AiProgram& program, size_t cellCount)
 
 uint32 NextDecisionTick(const AiDueAgent& due, uint32 tick)
 {
-    const uint32 cadence = std::max<uint32>(1, due.Agent->Cadence);
+    const uint32 cadence = std::max<uint32>(1, due.Agent->Cadence) * std::max<uint32>(1, due.UpdateDivider);
     if (due.GroupTickKey == 0)
         return tick + cadence;
     return FirstTickOfKey(tick + 1, cadence, due.GroupTickKey);
@@ -187,15 +188,19 @@ void AiDecideSystem::CollectDueAgents(ECS::World& world, uint32 tick)
         .Query<ECS::Write<Components::AiAgent>, ECS::Optional<Components::AiCellsSmall>,
                ECS::Optional<Components::AiCellsMedium>, ECS::Optional<Components::AiCellsLarge>,
                ECS::Optional<Components::AiTrace>, ECS::Optional<Components::AiStateTree>,
-               ECS::Optional<Components::AiPathTrace>>()
+               ECS::Optional<Components::AiPathTrace>, ECS::Optional<Components::UpdatePriority>>()
         .Each(
             [this, &world, tick](ECS::EntityHandle entity, Components::AiAgent& agent, Components::AiCellsSmall* small,
                                  Components::AiCellsMedium* medium, Components::AiCellsLarge* large,
                                  Components::AiTrace* trace, Components::AiStateTree* tree,
-                                 Components::AiPathTrace* pathTrace)
+                                 Components::AiPathTrace* pathTrace, const Components::UpdatePriority* priority)
             {
+                const uint32 divider =
+                    (priority != nullptr && priority->TickDivider > 0u) ? static_cast<uint32>(priority->TickDivider) : 1u;
                 CollectAgent(world, tick,
-                             {&agent, tree, SelectCells(small, medium, large), trace, pathTrace, entity, agent.Program});
+                             {&agent, tree, SelectCells(small, medium, large), trace, pathTrace, entity, agent.Program,
+                              0u, divider},
+                             priority);
             });
     // Program first, so a program's agents are one batch of input calls; entity next, so the order
     // does not depend on the archetype layout.
@@ -204,7 +209,8 @@ void AiDecideSystem::CollectDueAgents(ECS::World& world, uint32 tick)
               { return left.Program != right.Program ? left.Program < right.Program : left.Entity < right.Entity; });
 }
 
-void AiDecideSystem::CollectAgent(ECS::World& world, uint32 tick, const AiDueAgent& candidate)
+void AiDecideSystem::CollectAgent(ECS::World& world, uint32 tick, const AiDueAgent& candidate,
+                                  const Components::UpdatePriority* priority)
 {
     Components::AiAgent& agent = *candidate.Agent;
     const ECS::EntityHandle entity = candidate.Entity;
@@ -215,6 +221,8 @@ void AiDecideSystem::CollectAgent(ECS::World& world, uint32 tick, const AiDueAge
             m_Due.push_back(candidate);
         return;
     }
+    if (priority != nullptr && priority->Tier == Components::UpdateTier::Dormant)
+        return;
     if (!CanDecide(agent.Program, candidate.Cells.size()))
         return;
     const AiStateTreeProgram* stateTree = m_Registry.FindStateTree(agent.Program);
@@ -224,7 +232,7 @@ void AiDecideSystem::CollectAgent(ECS::World& world, uint32 tick, const AiDueAge
         (candidate.Tree == nullptr || !m_StateTrees.CanDecide(*stateTree, agent.Program, candidate.Cells.size()) ||
          !AiEntityParameterBinder::IsBound(*candidate.Tree, *stateTree, agent.Program)))
         return;
-    const uint32 cadence = std::max<uint32>(1, agent.Cadence);
+    const uint32 cadence = std::max<uint32>(1, agent.Cadence) * std::max<uint32>(1, candidate.UpdateDivider);
     m_MaxCadence = std::max(m_MaxCadence, cadence);
     if (!agent.Scheduled)
     {

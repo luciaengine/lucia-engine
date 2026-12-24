@@ -903,6 +903,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Rendering/Systems/GaussianSplatExtractionSystem.cpp
     Source/Engine/Rendering/Systems/LensFlareExtractionSystem.cpp
     Source/Engine/World/ProceduralWorldSystems.cpp
+    Source/Engine/World/UpdateBudgetSystem.cpp
     Source/Engine/Rendering/ModelEntityFactory.cpp
     Source/Engine/Rendering/MeshNameRegistry.cpp
     Source/Engine/Rendering/ModelRenderSetup.cpp
@@ -4177,6 +4178,21 @@ endif()
 	# coexistence. Runs in pure CPU mode; the forced-CPU upload test uses a
 	# Vulkan device and the staged retarget kernel, and skips without a device.
 	if(GTest_FOUND OR TARGET GTest::gtest)
+	    add_executable(UpdateBudgetSystemTests
+	        Tests/UpdateBudgetSystemTests.cpp
+	        )
+	    target_link_libraries(UpdateBudgetSystemTests PRIVATE
+	        Engine GameEngine.Native
+	        GTest::gtest GTest::gtest_main)
+	    set_target_properties(UpdateBudgetSystemTests PROPERTIES
+	        CXX_STANDARD 20
+	        CXX_STANDARD_REQUIRED ON
+	        FOLDER "Engine/Tests"
+	    )
+	    ge_set_output_tests(UpdateBudgetSystemTests)
+	    ge_stage_runtime_dependencies(UpdateBudgetSystemTests)
+	    add_test(NAME UpdateBudgetSystemTests COMMAND $<TARGET_FILE:UpdateBudgetSystemTests>)
+
 	    add_executable(HumanoidRetargetSystemTests
 	        Tests/HumanoidRetargetSystemTests.cpp
 	        Tests/HumanoidRetargetSourceTests.cpp

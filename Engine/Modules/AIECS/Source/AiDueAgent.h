@@ -35,6 +35,8 @@ struct AiDueAgent
     uint16 Program = 0;
     /// The AiGroup::TickKey of the agent's group when the agent decides with it, else 0.
     uint32 GroupTickKey = 0;
+    /// Multiplier applied to AiAgent::Cadence by UpdatePriority (1 when unbudgeted or Full).
+    uint32 UpdateDivider = 1;
 };
 
 /// The AI tick of the agent's next decision after its decision on `tick`: `tick` plus the cadence, or, with a

@@ -33,6 +33,7 @@
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Animation/HumanoidRetargeterComponent.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/World/UpdatePriority.h"
 
 
 #include "ECSModules/Rendering/Systems/HumanoidRetargetSystem.h"
@@ -1057,5 +1058,95 @@ TEST_F(HumanoidRetargetSystemTest, WarmUpdateAsksNoMemoryForRetargetedCharacters
         ASSERT_GE(runtime->CompactSkinMatrices.size(), 2u * 16u);
         EXPECT_TRUE(MatrixIsNonIdentity(&runtime->CompactSkinMatrices[16]));
         skStore.ReleaseRuntime(rt);
+    }
+}
+
+TEST(HumanoidRetargetSystemTests, UpdatePriorityDrivesRetargetLODWithOverrideAndIKClamp)
+{
+    auto& skStore = GERender::SkeletonStore::Instance();
+    const uint32 srcSkelId = CreateSyntheticSkeleton();
+    const uint32 tgtSkelId = CreateSyntheticSkeleton();
+    ASSERT_NE(srcSkelId, 0u);
+    ASSERT_NE(tgtSkelId, 0u);
+
+    auto srcRig = std::make_shared<HumanoidRig>(GUID::Generate(), std::filesystem::path("test://srcRig.json"));
+    auto tgtRig = std::make_shared<HumanoidRig>(GUID::Generate(), std::filesystem::path("test://tgtRig.json"));
+    PopulateMinimalRig(*srcRig);
+    PopulateMinimalRig(*tgtRig);
+
+    const GUID srcModelGuid = GUID::Generate();
+    const GUID tgtModelGuid = GUID::Generate();
+    const GUID mapGuid = GUID::Generate();
+    RetargetMap map(mapGuid, std::filesystem::path("test://update-budget-map.json"));
+    map.SetSourceModelRef(srcModelGuid);
+    map.SetTargetModelRef(tgtModelGuid);
+    AutoCreateRetargetMap(*srcRig, *tgtRig, map);
+
+    const uint32 clipIndex = RegisterSyntheticClip();
+    ASSERT_NE(clipIndex, 0u);
+
+    ECS::World world(nullptr);
+    struct Case
+    {
+        Components::UpdateTier Tier;
+        bool OverrideEnabled;
+        Components::HumanoidRetargetLOD OverrideLOD;
+        bool IKEnabled;
+        Components::HumanoidRetargetLOD ExpectedLOD;
+        uint32 RuntimeId = 0;
+    };
+    std::vector<Case> cases = {
+        {Components::UpdateTier::Full, false, Components::HumanoidRetargetLOD::Full, true,
+         Components::HumanoidRetargetLOD::Full},
+        {Components::UpdateTier::Reduced, false, Components::HumanoidRetargetLOD::Full, true,
+         Components::HumanoidRetargetLOD::NoOps},
+        {Components::UpdateTier::Minimal, false, Components::HumanoidRetargetLOD::Full, true,
+         Components::HumanoidRetargetLOD::FKOnly},
+        {Components::UpdateTier::Dormant, false, Components::HumanoidRetargetLOD::Full, true,
+         Components::HumanoidRetargetLOD::PoseHold},
+        {Components::UpdateTier::Dormant, true, Components::HumanoidRetargetLOD::Full, true,
+         Components::HumanoidRetargetLOD::Full},
+        {Components::UpdateTier::Full, false, Components::HumanoidRetargetLOD::Full, false,
+         Components::HumanoidRetargetLOD::FKOnly},
+    };
+
+    for (Case& testCase : cases)
+    {
+        testCase.RuntimeId = skStore.CreateRuntime(tgtSkelId);
+        ASSERT_NE(testCase.RuntimeId, 0u);
+
+        ECS::ComponentBundle bundle;
+        Components::SkeletonRef sref{};
+        sref.skeletonId = tgtSkelId;
+        sref.runtimeId = testCase.RuntimeId;
+        bundle.Add(sref);
+
+        Components::HumanoidRetargeterComponent rc;
+        rc.Map.Set(mapGuid);
+        rc.SourceClipIndex = clipIndex;
+        rc.SourceSkeletonId = srcSkelId;
+        rc.LODOverrideEnabled = testCase.OverrideEnabled;
+        rc.LODOverride = testCase.OverrideLOD;
+        rc.IKEnabled = testCase.IKEnabled;
+        bundle.Add(rc);
+
+        Components::UpdatePriority priority{};
+        priority.Tier = testCase.Tier;
+        bundle.Add(priority);
+
+        world.CreateFromBundleHandle(bundle);
+    }
+    world.ProcessCommands();
+
+    GERender::HumanoidRetargetSystem sys(/*renderServices=*/nullptr);
+    GERender::HumanoidRetargetSystemTestAccess::SeedCachedAssets(
+        sys, mapGuid, &map, srcModelGuid, srcRig, tgtModelGuid, tgtRig);
+
+    sys.Update(world, 1.0f / 60.0f);
+
+    for (const Case& testCase : cases)
+    {
+        EXPECT_EQ(sys.GetLastLODForRuntime(testCase.RuntimeId), testCase.ExpectedLOD);
+        skStore.ReleaseRuntime(testCase.RuntimeId);
     }
 }

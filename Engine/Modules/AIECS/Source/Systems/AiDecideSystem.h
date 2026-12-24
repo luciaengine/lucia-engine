@@ -19,6 +19,7 @@ struct AiAgent;
 struct AiPathTrace;
 struct AiStateTree;
 struct AiTrace;
+struct UpdatePriority;
 }
 
 namespace GameEngine::AIECS
@@ -61,7 +62,8 @@ private:
     void CollectDueAgents(ECS::World& world, uint32 tick);
     // Schedules the agent's first decision and adds it to m_Due when it is due. Skips kNoProgram, an
     // agent that CanDecide refuses, and, for a state-tree program, an agent that AiStateTreeDecider refuses.
-    void CollectAgent(ECS::World& world, uint32 tick, const AiDueAgent& candidate);
+    void CollectAgent(ECS::World& world, uint32 tick, const AiDueAgent& candidate,
+                      const Components::UpdatePriority* priority);
     // The AiGroup::TickKey of the agent's group when the agent decides with it, else 0. Sets the key when it is not
     // set yet. Logs one warning when the agent decides with a group that has no AiGroup.
     uint32 FindGroupTickKey(ECS::World& world, const Components::AiAgent& agent);

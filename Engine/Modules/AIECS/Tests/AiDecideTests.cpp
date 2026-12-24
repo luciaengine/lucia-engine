@@ -8,6 +8,7 @@
 #include "AIECS/Components/AiCells/AiCellsSmall.h"
 #include "AIECS/Components/AiClock.h"
 #include "AIECS/Components/AiTrace.h"
+#include "Components/World/UpdatePriority.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/SystemScheduling.h"
 #include "ECS/Systems.h"
@@ -676,4 +677,40 @@ TEST(AiDecideTests, OrdersOfAnAgentDestroyedByAnEarlierOrderAreSkipped)
     test.Step(1);
 
     EXPECT_EQ(g_Applied, std::vector<ECS::EntityHandle>{survivor});
+}
+
+TEST(AiDecideTests, UpdatePriorityThrottlesDormantPausesAndWakesImmediately)
+{
+    AIECS::AiRegistry registry;
+    Components::AiAgent agent;
+    agent.Program = MakeSingleTaskProgram(registry, registry.RegisterTask({nullptr, &TickIdle, nullptr}));
+    agent.Cadence = 1;
+    AIECS::AiTestWorld test(registry, 1);
+    ECS::World& world = test.GetWorld();
+
+    Components::UpdatePriority reduced{};
+    reduced.Tier = Components::UpdateTier::Reduced;
+    reduced.TickDivider = 2u;
+
+    Components::UpdatePriority dormant{};
+    dormant.Tier = Components::UpdateTier::Dormant;
+    dormant.TickDivider = 0u;
+
+    const ECS::EntityHandle fullEntity = world.Create(agent, Components::AiTrace{}).GetHandle();
+    const ECS::EntityHandle reducedEntity = world.Create(agent, reduced, Components::AiTrace{}).GetHandle();
+    const ECS::EntityHandle dormantEntity = world.Create(agent, dormant, Components::AiTrace{}).GetHandle();
+
+    test.Step(4);
+    EXPECT_EQ(CountDecisions(world, fullEntity), 4u);
+    EXPECT_EQ(CountDecisions(world, reducedEntity), 2u);
+    EXPECT_EQ(CountDecisions(world, dormantEntity), 0u);
+
+    // Promoting a dormant agent back to Full resumes decisions on the very next AI tick.
+    Components::UpdatePriority* dormantWrite = world.GetComponentForWrite<Components::UpdatePriority>(dormantEntity);
+    ASSERT_NE(dormantWrite, nullptr);
+    dormantWrite->Tier = Components::UpdateTier::Full;
+    dormantWrite->TickDivider = 1u;
+
+    test.Step(1);
+    EXPECT_EQ(CountDecisions(world, dormantEntity), 1u);
 }

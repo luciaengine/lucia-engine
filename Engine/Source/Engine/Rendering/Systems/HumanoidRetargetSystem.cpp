@@ -8,6 +8,7 @@
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Animation/HumanoidRetargeterComponent.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/World/UpdatePriority.h"
 
 #include "Animation/AnimationPose.h"
 #include "Animation/EvaluationContext.h"
@@ -67,6 +68,34 @@ struct ResolvedSource
     uint32 SkeletonId = 0;
     bool Pending = false;
 };
+
+HumanoidRetargetLOD ResolveRetargetLOD(const HumanoidRetargeterComponent& rc, const UpdatePriority* priority)
+{
+    if (rc.LODOverrideEnabled)
+        return rc.LODOverride;
+    HumanoidRetargetLOD lod = HumanoidRetargetLOD::Full;
+    if (priority != nullptr)
+    {
+        switch (priority->Tier)
+        {
+        case UpdateTier::Full:
+            lod = HumanoidRetargetLOD::Full;
+            break;
+        case UpdateTier::Reduced:
+            lod = HumanoidRetargetLOD::NoOps;
+            break;
+        case UpdateTier::Minimal:
+            lod = HumanoidRetargetLOD::FKOnly;
+            break;
+        case UpdateTier::Dormant:
+            lod = HumanoidRetargetLOD::PoseHold;
+            break;
+        }
+    }
+    if (!rc.IKEnabled && static_cast<uint8>(lod) < static_cast<uint8>(HumanoidRetargetLOD::FKOnly))
+        lod = HumanoidRetargetLOD::FKOnly;
+    return lod;
+}
 
 // Clip changes invalidate SourceSkeletonId. A declared model source must be
 // resolved again before sampling or publishing a shared GPU rig table; using
@@ -578,15 +607,8 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
         if (rc.SourceClipIndex == 0 || sref.skeletonId == 0 || sref.runtimeId == 0) return;
         if (rc.Map.IsNull()) return;
 
-        // Phase 8 LOD selection. Defaults to Full unless the component
-        // overrides; a distance/on-screen signal could plug in here from the
-        // GPU visibility pipeline if retarget cost ever warrants it.
-        ::GameEngine::Components::HumanoidRetargetLOD lod =
-            ::GameEngine::Components::HumanoidRetargetLOD::Full;
-        if (rc.LODOverrideEnabled)
-            lod = rc.LODOverride;
-        else if (!rc.IKEnabled)
-            lod = ::GameEngine::Components::HumanoidRetargetLOD::FKOnly;
+        const ::GameEngine::Components::HumanoidRetargetLOD lod =
+            ResolveRetargetLOD(rc, world.GetComponent<::GameEngine::Components::UpdatePriority>(entity));
 
         auto clip = clipStore.Get(rc.SourceClipIndex);
         if (!clip) return;
