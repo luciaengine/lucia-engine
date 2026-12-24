@@ -495,6 +495,7 @@ TEST(MeshLODGenerator, PruneDropsSmallComponentOnlyAtCoarseLevels) {
     Mesh mesh = MakePlaneWithFloater(0.2f, &detailBase); // ~0.3% of extent
     MeshLODConfig config;
     config.AllowSloppy = false;
+    config.BorderRule = MeshLODBorderRule::LockAll;
     const MeshLODs lods = GenerateMeshLODs(mesh, config);
     ASSERT_GT(lods.LodCount(), 2u);
 
@@ -519,6 +520,7 @@ TEST(MeshLODGenerator, PruneNeverEatsComponentsAboveItsOwnBudget) {
     Mesh mesh = MakePlaneWithFloater(18.0f, &detailBase); // ~28% of extent
     MeshLODConfig config;
     config.AllowSloppy = false;
+    config.BorderRule = MeshLODBorderRule::LockAll;
     const MeshLODs lods = GenerateMeshLODs(mesh, config);
     ASSERT_GT(lods.LodCount(), 2u);
     for (uint32 lod = 1; lod < lods.LodCount(); ++lod) {
@@ -529,6 +531,88 @@ TEST(MeshLODGenerator, PruneNeverEatsComponentsAboveItsOwnBudget) {
 }
 
 namespace {
+
+// A foliage canopy built from many disconnected small leaf cards must not be
+// erased by coarse-level component pruning when a few larger cards survive
+// kPruneErrorBudget (otherwise prunedCount >= 3 slips past the degenerate-prune
+// guard and leaves only the larger remnants).
+TEST(MeshLODGenerator, PruneDoesNotEraseCanopyMadeOfSmallCards) {
+    if (!IsMeshLODGenerationAvailable()) GTEST_SKIP() << "meshoptimizer not compiled in";
+    Mesh mesh;
+    mesh.PrimitiveTopology = MeshPrimitiveTopology::Triangles;
+
+    auto addCardGrid = [&](float ox, float oy, float oz, float size, uint32 segs) {
+        const uint32 base = static_cast<uint32>(mesh.Vertices.size());
+        const float step = size / static_cast<float>(segs);
+        for (uint32 z = 0; z <= segs; ++z) {
+            for (uint32 x = 0; x <= segs; ++x) {
+                Vertex v{};
+                const float u = static_cast<float>(x) / static_cast<float>(segs);
+                const float w = static_cast<float>(z) / static_cast<float>(segs);
+                v.Position[0] = ox + static_cast<float>(x) * step;
+                v.Position[1] = oy;
+                v.Position[2] = oz + static_cast<float>(z) * step;
+                v.Normal[1] = 1.0f;
+                v.TexCoords[0] = u;
+                v.TexCoords[1] = w;
+                mesh.Vertices.push_back(v);
+            }
+        }
+        const uint32 stride = segs + 1u;
+        for (uint32 z = 0; z < segs; ++z) {
+            for (uint32 x = 0; x < segs; ++x) {
+                const uint32 i0 = base + z * stride + x;
+                const uint32 i1 = i0 + 1u;
+                const uint32 i2 = i0 + stride;
+                const uint32 i3 = i2 + 1u;
+                mesh.Indices.insert(mesh.Indices.end(), {i0, i2, i1, i1, i2, i3});
+            }
+        }
+    };
+
+    // Span ~100 units across X/Z. 50 small foliage cards (size 3 = 0.03 of span,
+    // 4x4 grid = 32 tris each so each card reduces cleanly from 32 -> 8 tris at
+    // LOD2 without collapsing its outer rim) represent the canopy, plus 2 larger
+    // cards (size 9 = 0.09 of span) that survive kPruneErrorBudget.
+    for (uint32 gz = 0; gz < 5; ++gz) {
+        for (uint32 gx = 0; gx < 10; ++gx) {
+            addCardGrid(static_cast<float>(gx) * 10.0f, static_cast<float>((gx + gz) % 4) * 3.0f,
+                        static_cast<float>(gz) * 20.0f, 3.0f, 4u);
+        }
+    }
+    addCardGrid(20.0f, 12.0f, 20.0f, 9.0f, 4u);
+    addCardGrid(60.0f, 15.0f, 60.0f, 9.0f, 4u);
+
+    auto surfaceArea = [&](const Vector<uint32>& indices) {
+        double area = 0.0;
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const float* p0 = mesh.Vertices[indices[i]].Position;
+            const float* p1 = mesh.Vertices[indices[i + 1]].Position;
+            const float* p2 = mesh.Vertices[indices[i + 2]].Position;
+            const double e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const double e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const double cx = e1[1] * e2[2] - e1[2] * e2[1];
+            const double cy = e1[2] * e2[0] - e1[0] * e2[2];
+            const double cz = e1[0] * e2[1] - e1[1] * e2[0];
+            area += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
+        }
+        return area;
+    };
+
+    MeshLODConfig config;
+    config.AllowSloppy = false;
+    config.BorderRule = MeshLODBorderRule::LockAll;
+    const MeshLODs lods = GenerateMeshLODs(mesh, config);
+    ASSERT_GT(lods.LodCount(), 2u);
+    ASSERT_EQ(lods.LodSloppy[2], 0u);
+
+    const double srcArea = surfaceArea(lods.LodIndices[0]);
+    const double lod2Area = surfaceArea(lods.LodIndices[2]);
+    EXPECT_GE(lod2Area, srcArea * 0.50)
+        << "LOD2 pruned away too much canopy surface area (" << lod2Area << " / " << srcArea << ")";
+    EXPECT_LT(ComputeSilhouetteLossForTest(mesh, lods.LodIndices[2]), 0.5f)
+        << "LOD2 lost canopy silhouette coverage due to component pruning";
+}
 
 // A mesh whose PRUNED source is far SMALLER than a coarse level's budget: one
 // structural component carrying few triangles plus a swarm of micro floaters
@@ -879,6 +963,7 @@ TEST(MeshLODGenerator, ChromaticChartBoundarySurvivesQualityLevels) {
     Mesh mesh = MakeTwoChartStrip(24);
     MeshLODConfig config;
     config.AllowSloppy = false;
+    config.BorderRule = MeshLODBorderRule::LockAll;
     const MeshLODs lods = GenerateMeshLODs(mesh, config);
     ASSERT_GT(lods.LodCount(), 1u);
     const auto chartOf = [&](uint32 index) {
@@ -1131,6 +1216,7 @@ TEST(WedgeNormalRepoint, RepointNeverCrossesAChromaticChartSeam) {
     Mesh mesh = MakeSeamedCylinder(24, 12);
     MeshLODConfig config;
     config.AllowSloppy = false;
+    config.BorderRule = MeshLODBorderRule::LockAll;
     const MeshLODs lods = GenerateMeshLODs(mesh, config);
     ASSERT_GT(lods.LodCount(), 1u);
     for (uint32 lod = 1; lod < lods.LodCount(); ++lod) {

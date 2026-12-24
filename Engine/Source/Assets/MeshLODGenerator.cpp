@@ -396,6 +396,27 @@ constexpr float kPruneRatioCeiling = 0.25f;
 // true floaters (sub-5%-of-extent debris) at coarse levels while anything
 // structurally visible survives every quality level.
 constexpr float kPruneErrorBudget = 0.05f;
+// Refuse pruning when disconnected small components carry most of the mesh's
+// surface area (e.g. a foliage canopy of leaf cards alongside a few slightly
+// larger remnants), while still allowing sparse-body floater swarms whose
+// body retains nearly all surface area.
+constexpr float kPruneMinAreaFraction = 0.50f;
+
+double ComputeTriangleSurfaceArea(const Mesh& mesh, const uint32* indices, size_t indexCount) {
+    double area = 0.0;
+    for (size_t i = 0; i + 2 < indexCount; i += 3) {
+        const float* p0 = mesh.Vertices[indices[i]].Position;
+        const float* p1 = mesh.Vertices[indices[i + 1]].Position;
+        const float* p2 = mesh.Vertices[indices[i + 2]].Position;
+        const double e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+        const double e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+        const double cx = e1[1] * e2[2] - e1[2] * e2[1];
+        const double cy = e1[2] * e2[0] - e1[0] * e2[2];
+        const double cz = e1[0] * e2[1] - e1[1] * e2[0];
+        area += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
+    }
+    return area;
+}
 
 // Co-located wedge groups whose UVs sit farther apart than this (atlas
 // distance) are chromatic chart boundaries: the two sides sample DIFFERENT
@@ -1358,12 +1379,22 @@ MeshLODs GenerateMeshLODs(const Mesh& mesh, const MeshLODConfig& config) {
                     prunedIndices.data(), mesh.Indices.data(), srcIndexCount,
                     simplifyPositions.data(), vertexCount, sizeof(float) * 3,
                     kPruneErrorBudget);
-                // A degenerate prune (everything was floater-sized) keeps the
-                // full source — pruning must reduce, never erase the mesh.
-                if (prunedCount >= 3 && prunedCount < srcIndexCount)
-                    prunedIndices.resize(prunedCount);
-                else
+                // A degenerate prune (everything was floater-sized) or one that
+                // discards most of the mesh's surface area (a foliage canopy of
+                // small disconnected cards) keeps the full source.
+                if (prunedCount >= 3 && prunedCount < srcIndexCount) {
+                    const double srcArea =
+                        ComputeTriangleSurfaceArea(mesh, mesh.Indices.data(), srcIndexCount);
+                    const double prunedArea =
+                        ComputeTriangleSurfaceArea(mesh, prunedIndices.data(), prunedCount);
+                    if (srcArea <= 0.0 ||
+                        prunedArea >= srcArea * static_cast<double>(kPruneMinAreaFraction))
+                        prunedIndices.resize(prunedCount);
+                    else
+                        prunedIndices.clear();
+                } else {
                     prunedIndices.clear();
+                }
             }
             if (!prunedIndices.empty()) {
                 levelSource = prunedIndices.data();

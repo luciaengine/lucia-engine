@@ -146,7 +146,9 @@ inline constexpr uint32 kAuthoredLodImportVersion = 1u;
 // If a change is meant to be measured, it needs its own version — otherwise
 // purge .Cache/Lod between measurement runs.
 // v14: keep complete extra UV streams when repairing co-located wedges.
-inline constexpr uint32 kLodGeneratorVersion = 14u;
+// v15: discard coarse-level component pruning when it removes more than half
+// of the mesh's surface area (preserves foliage canopies made of small cards).
+inline constexpr uint32 kLodGeneratorVersion = 15u;
 
 // Full FNV-1a-64 content hash of a model's source bytes. Portable across machines
 // and fresh git checkouts (unlike the registry's mtime+size fingerprint), at the
