@@ -305,11 +305,31 @@ void DrawRainMeshes(HeightRaster& raster, std::span<const RainMesh> meshes, Rang
                     RainCursor& cursor, std::chrono::steady_clock::time_point deadline = {})
 {
     [[maybe_unused]] size_t visited = 0;
+    // On dense scenes (thousands of meshes), rasterizing millions of triangles on the main
+    // thread stalls the editor for tens of seconds. Fall back to each large mesh's top AABB
+    // surface so the 56x56 shelter grid finishes in milliseconds without stalling UI.
+    const bool largeSceneFastPath = !Budgeted && meshes.size() > 256u;
     for (; cursor.MeshIndex < meshes.size(); ++cursor.MeshIndex)
     {
         const auto& source = meshes[cursor.MeshIndex];
         const auto& indices = source.Geometry->Indices;
         const auto count = source.Geometry->Vertices.size();
+        if (largeSceneFastPath && indices.size() > 900u)
+        {
+            const Mathematics::AABB wb = RainBounds(source);
+            size_t firstX = 0, firstZ = 0;
+            if (!wb.IsEmpty() &&
+                OverlapsSamples(Matrix4x4::Identity(), wb, 0, raster.X, firstX) &&
+                OverlapsSamples(Matrix4x4::Identity(), wb, 2, raster.Z, firstZ))
+            {
+                const float topY = wb.max.y;
+                for (size_t z = firstZ; z < raster.Z.size() && raster.Z[z] <= wb.max.z; ++z)
+                    for (size_t x = firstX; x < raster.X.size() && raster.X[x] <= wb.max.x; ++x)
+                        raster.Sample(static_cast<uint32>(z * kRainMapSize + x), source.Owner, topY);
+            }
+            cursor.Node = cursor.First = 0;
+            continue;
+        }
         auto& ranges = trees.GetOrInsert(source.Geometry.get());
         if (ranges.empty())
         {

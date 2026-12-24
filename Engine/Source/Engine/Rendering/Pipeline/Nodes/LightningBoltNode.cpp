@@ -70,12 +70,21 @@ bool LightningBoltNode::Initialize(std::string nodeId, std::string nodeJson, std
     return true;
 }
 
+LightningBoltNode::~LightningBoltNode()
+{
+    if (m_PipelineDevice && m_DepthSampler.IsValid())
+        m_PipelineDevice->DestroySampler(m_DepthSampler);
+}
+
 bool LightningBoltNode::EnsurePipeline(IDevice& device)
 {
     if (m_PipelineDevice != &device)
     {
+        if (m_PipelineDevice && m_DepthSampler.IsValid())
+            m_PipelineDevice->DestroySampler(m_DepthSampler);
         m_PipelineDevice = &device;
         m_PipelineId = {};
+        m_DepthSampler = {};
         m_PipelineAttempted = false;
         m_PipelineReady = false;
     }
@@ -104,15 +113,20 @@ bool LightningBoltNode::EnsurePipeline(IDevice& device)
         {0u, DescriptorType::StorageBuffer, 1u, kShaderStageVertex},
         {1u, DescriptorType::UniformBuffer, 1u, kShaderStageVertex},
         {2u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},
+        {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},
     };
     m_Set0Layout.bindings[0].storageReadOnly = true;
     m_Set0Layout.bindings[2].storageReadOnly = true;
+    m_Set0Layout.bindings[3].imageFilterableFloat = true;
     m_Set0Layout.debugName = "LightningBolt.Set0";
 
     m_Set0Desc = {};
     m_Set0Desc.layout = m_Set0Layout;
     m_Set0Desc.transient = true;
     m_Set0Desc.debugName = "LightningBolt.Set0.DS";
+
+    if (!m_DepthSampler.IsValid())
+        m_DepthSampler = device.CreateSampler(SamplerDesc::PointClamp("LightningBolt.DepthPointClamp"));
 
     PipelineDesc pipe{};
     pipe.type = PipelineType::Graphics;
@@ -122,9 +136,7 @@ bool LightningBoltNode::EnsurePipeline(IDevice& device)
     pipe.pushConstantSize = sizeof(LightningPushConstants);
     pipe.pushConstantStagesMask = kShaderStageVertex | kShaderStageFragment;
     pipe.rasterizationSamples = 1;
-    pipe.depthStencilState.depthTestEnable = true;
-    pipe.depthStencilState.depthWriteEnable = false;
-    pipe.depthStencilState.depthCompareOp = CompareOp::GreaterOrEqual; // Reverse-Z
+    pipe.EnableDepthTest(false);
     pipe.SetCullingMode(CullModeFlagBits::None);
     pipe.EnableBlending(true, BlendFactor::One, BlendFactor::One);
     pipe.AddDynamicState(DynamicState::Viewport);
@@ -132,7 +144,7 @@ bool LightningBoltNode::EnsurePipeline(IDevice& device)
     pipe.debugName = "LightningBolt_Pipe";
 
     m_PipelineId = PipelineDescTranslator::InternGraphics(device, pipe);
-    m_PipelineReady = m_PipelineId.IsValid();
+    m_PipelineReady = m_PipelineId.IsValid() && m_DepthSampler.IsValid();
     return m_PipelineReady;
 }
 
@@ -149,10 +161,6 @@ void LightningBoltNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         return;
     if (std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
     {
-        if (const std::optional<PipelineFormatKey> worldKey = ahead.WorldColorTargetsKey())
-            key->DepthFormat = worldKey->DepthFormat;
-        else
-            key->DepthFormat = TextureFormat::D32_FLOAT;
         key->RasterizationSamples = 1;
         device->RequestGraphicsPipeline(m_PipelineId, *key);
     }
@@ -178,7 +186,7 @@ void LightningBoltNode::DeclareForView(ViewDeclare& d)
     const PipelineBufferBindingRG viewParams = d.ResolveBuffer(m_ViewParamsRef);
     const PipelineBufferBindingRG exposure = d.ResolveBuffer(m_ExposureRef);
     if (!outputTex.IsValid() || !depthTex.IsValid() || !viewParams.IsValid() || !exposure.IsValid() ||
-        !EnsurePipeline(*device))
+        !EnsurePipeline(*device) || !m_DepthSampler.IsValid())
         return;
 
     const uint64_t segmentBytes =
@@ -206,17 +214,16 @@ void LightningBoltNode::DeclareForView(ViewDeclare& d)
             colorOps.Store = RenderGraph::RGStoreOp::Store;
             p.AttachColor(0u, outputTex, colorOps);
 
-            RenderGraph::RGAttachmentOps depthOps{};
-            depthOps.Load = RenderGraph::RGLoadOp::Load;
-            depthOps.Store = RenderGraph::RGStoreOp::Store;
-            p.AttachDepth(depthTex, depthOps, RenderGraph::RGDepthAccess::ReadOnly);
+            // View.DepthResolved is R32_FLOAT (UnorderedAccess|ShaderResource), not DepthStencil;
+            // sample it in the fragment shader to stay valid for both RG usage and MSAA depth.
+            p.Read(depthTex, RenderGraph::RGTextureRead::Sampled);
 
             if (viewParams.Graph.IsValid())
                 p.Read(viewParams.Graph, RenderGraph::RGBufferRead::Uniform);
             if (exposure.Graph.IsValid())
                 p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
         },
-        [this, segUpload, segmentBytes, viewParams, exposure, pc, instanceCount,
+        [this, depthTex, segUpload, segmentBytes, viewParams, exposure, pc, instanceCount,
          vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
         {
             CommandList* cl = ctx.Cmd;
@@ -227,10 +234,15 @@ void LightningBoltNode::DeclareForView(ViewDeclare& d)
             if (!pipe.IsValid())
                 return;
 
+            const TextureHandle resolvedDepth = ctx.GetTexture(depthTex);
+            if (!resolvedDepth.IsValid())
+                return;
+
             DescriptorSetHandle ds = dev->CreateDescriptorSet(m_Set0Desc);
             dev->UpdateStorageBufferBinding(ds, 0u, segUpload.Buffer, segUpload.Offset, segmentBytes);
             dev->UpdateBufferBinding(ds, 1u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
             dev->UpdateStorageBufferBinding(ds, 2u, exposure.Buffer, exposure.Offset, exposure.Size);
+            dev->UpdateCombinedImageSamplers(ds, 3u, {resolvedDepth}, {m_DepthSampler});
 
             cl->SetPipeline(pipe);
             cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));

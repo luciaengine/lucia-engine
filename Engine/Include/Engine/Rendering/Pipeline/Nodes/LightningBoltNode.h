@@ -21,6 +21,8 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 class LightningBoltNode final : public IRenderPipelineNode
 {
   public:
+    ~LightningBoltNode() override;
+
     const char* GetTypeName() const override { return "LightningBolt"; }
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
@@ -38,6 +40,7 @@ class LightningBoltNode final : public IRenderPipelineNode
 
     Rendering::IDevice* m_PipelineDevice = nullptr;
     Rendering::GraphicsPipelineId m_PipelineId{};
+    Rendering::SamplerHandle m_DepthSampler{};
     Rendering::DescriptorSetLayoutDesc m_Set0Layout{};
     Rendering::DescriptorSetDesc m_Set0Desc{};
     bool m_PipelineAttempted = false;

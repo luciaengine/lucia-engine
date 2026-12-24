@@ -178,12 +178,27 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
     auto& weather = *world.GetComponentForWrite<Components::WeatherManager>(entity);
     const float seconds = std::isfinite(deltaTime) ? std::max(0.0f, deltaTime) : 0.0f;
     Advance(weather, seconds);
-    const auto& shelters = CollectRainShelters(world);
+    const RainShelterField* sheltersPtr = nullptr;
+    auto ensureShelters = [&]() -> const RainShelterField& {
+        if (!sheltersPtr)
+            sheltersPtr = &CollectRainShelters(world);
+        return *sheltersPtr;
+    };
+    bool hasSurfaceWeathering = false;
     world.Query<ECS::Read<WorldTransform>, ECS::Read<SurfaceWeathering>>().Each(
-        [&](ECS::EntityHandle target, const WorldTransform& transform, const SurfaceWeathering& surface)
+        [&](ECS::EntityHandle, const WorldTransform&, const SurfaceWeathering&)
         {
-            UpdateSurface(world, target, transform, surface, shelters, weather, seconds);
+            hasSurfaceWeathering = true;
         });
+    if (hasSurfaceWeathering)
+    {
+        const auto& shelters = ensureShelters();
+        world.Query<ECS::Read<WorldTransform>, ECS::Read<SurfaceWeathering>>().Each(
+            [&](ECS::EntityHandle target, const WorldTransform& transform, const SurfaceWeathering& surface)
+            {
+                UpdateSurface(world, target, transform, surface, shelters, weather, seconds);
+            });
+    }
     const uint64_t worldId = world.GetWorldId();
     const float* prevRain = m_LastDrivenRain.Find(worldId);
     const bool rainChanged = !prevRain || std::abs(*prevRain - weather.Rain) > 1e-5f;
@@ -243,6 +258,7 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
             Renderer::WeatherContactWorldConfig cfg{};
             cfg.maxSplashes = 256u;
             cfg.maxDrips = 256u;
+            const auto& shelters = ensureShelters();
             cfg.groundY = (shelters.Map.Elevation.y > 0.0f)
                               ? shelters.Map.Elevation.x
                               : (cameraPosWS.y - 2.0f);

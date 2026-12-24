@@ -24,6 +24,61 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 
+uint64 HashSettings(const SurfaceBlendSettings& s)
+{
+    uint64 h = 14695981039346656037ull;
+    auto mixVal = [&](const auto& v) {
+        const auto* p = reinterpret_cast<const uint8_t*>(&v);
+        for (size_t i = 0; i < sizeof(v); ++i)
+        {
+            h ^= p[i];
+            h *= 1099511628211ull;
+        }
+    };
+    mixVal(s.Enabled);
+    mixVal(s.BlendStrength);
+    mixVal(s.BlendAllMeshesByDefault);
+    mixVal(s.AutoBlendPlacedAssetsOnTerrain);
+    mixVal(s.AutoBlendTerrain);
+    mixVal(s.AutoBlendTreesAndFoliage);
+    mixVal(s.AutoBlendRocksAndStaticProps);
+    mixVal(s.ExcludeCharactersAndDynamicActors);
+    mixVal(s.AutoTerrainPreset);
+    mixVal(s.AutoLargeAssetPreset);
+    mixVal(s.AutoSmallPropPreset);
+    mixVal(s.AutoLargeAssetThresholdMeters);
+    mixVal(s.PresetRadiusMeters);
+    mixVal(s.PresetSoftness);
+    mixVal(s.NoiseAmplitude);
+    mixVal(s.NoiseScale);
+    mixVal(s.UseWorldSpaceNoise);
+    mixVal(s.DitheredBlend);
+    mixVal(s.Quality);
+    mixVal(s.DebugMode);
+    return h;
+}
+
+struct WorldCacheEntry
+{
+    uint64 WorldId = 0;
+    uint64 Epoch = 0;
+    size_t Structure = 0;
+    uint64 SettingsHash = 0;
+    ECS::ChangeGate MeshGate{};
+    ECS::ChangeGate SbGate{};
+    bool Valid = false;
+};
+
+WorldCacheEntry& CacheForWorld(uint64 worldId)
+{
+    static thread_local std::vector<WorldCacheEntry> entries;
+    for (auto& e : entries)
+        if (e.WorldId == worldId)
+            return e;
+    entries.push_back({worldId});
+    return entries.back();
+}
+
 float ResolveWorldBoundingRadius(const Components::WorldTransform& transform, const Components::LocalBounds* bounds)
 {
     const glm::mat3& m = transform.Basis.GetGLM();
@@ -183,8 +238,43 @@ void SurfaceBlendSystem::Update(ECS::World& world, float32)
     auto& feature = m_Services->EnsureFeature<SurfaceBlendFeature>();
     const PostProcessSettings worldPP = m_Services->GetWorldPostProcessSettings(world.GetWorldId());
     const SurfaceBlendSettings effective = feature.ResolveEffectiveSettings(worldPP);
+    const uint64 worldId = world.GetWorldId();
+    const uint64 epoch = world.GetEntityHandleEpoch();
+    const size_t structure = world.GetStructuralChangeVersion();
+    const uint64 settingsHash = HashSettings(effective);
+    const auto version = world.GetGlobalSystemVersion();
+    auto& cache = CacheForWorld(worldId);
+    if (cache.Valid && cache.Epoch == epoch && cache.Structure == structure &&
+        cache.SettingsHash == settingsHash && ECS::ChangeFilter::Enabled())
+    {
+        bool changed = false;
+        auto qMesh = world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::MeshGPUData>,
+                                 ECS::Read<Components::WorldTransform>>();
+        qMesh.Changed<Components::MeshRenderer, Components::MeshGPUData, Components::WorldTransform>(cache.MeshGate);
+        qMesh.BatchEach([&changed](const Components::MeshRenderer*, const Components::MeshGPUData*,
+                                   const Components::WorldTransform*, size_t) {
+            changed = true;
+        });
+        if (!changed)
+        {
+            auto qSb = world.Query<ECS::Read<Components::SurfaceBlend>>();
+            qSb.Changed<Components::SurfaceBlend>(cache.SbGate);
+            qSb.BatchEach([&changed](const Components::SurfaceBlend*, size_t) {
+                changed = true;
+            });
+        }
+        if (!changed)
+            return;
+    }
+    cache.Valid = true;
+    cache.Epoch = epoch;
+    cache.Structure = structure;
+    cache.SettingsHash = settingsHash;
+    cache.MeshGate.LastRunVersion = version;
+    cache.SbGate.LastRunVersion = version;
+
     SurfaceBlendWorldState state = ResolveWorld(world, effective);
-    feature.SyncWorldState(world.GetWorldId(), std::move(state));
+    feature.SyncWorldState(worldId, std::move(state));
 }
 
 } // namespace GameEngine::Engine::Renderer

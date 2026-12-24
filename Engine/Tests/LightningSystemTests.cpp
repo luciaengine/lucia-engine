@@ -4,10 +4,19 @@
 #include <gtest/gtest.h>
 
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
+#include "Engine/Rendering/Pipeline/Nodes/LightningBoltNode.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/RenderOrigin.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Engine/Weather/LightningFeature.h"
 #include "Engine/Weather/LightningSystem.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGResourcePool.h"
+#include "Rendering/Core/RenderGraph/RGTransientPool.h"
+#include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "TestDeviceHelper.h"
 
 #include <cmath>
 #include <vector>
@@ -227,6 +236,159 @@ TEST(LightningSystemTests, LightningFeatureIsolatesWorldsDeliversThunderCuesAndP
     EXPECT_EQ(lastWorld, 101ull);
 
     feature.ClearAll();
+}
+
+TEST(LightningSystemTests, LightningBoltNodeSamplesNonDepthStencilResolvedDepth)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    Engine::Renderer::RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+    const CameraId camId = rs.Views().AllocateCamera("LightningTestCam");
+    const ViewId viewId = rs.Views().AllocateView("LightningTestView", camId);
+    constexpr uint64 kWorldId = 777ull;
+    rs.Views().SetViewWorldId(viewId, kWorldId);
+    CameraData cam{};
+    cam.view = Mathematics::Matrix4x4::Identity();
+    cam.proj = Mathematics::Matrix4x4::Identity();
+    cam.viewProj = Mathematics::Matrix4x4::Identity();
+    cam.viewRel = Mathematics::Matrix4x4::Identity();
+    cam.viewProjRel = Mathematics::Matrix4x4::Identity();
+    Engine::Renderer::SetCameraEye(cam, Mathematics::WorldPosition(0.0, 5.0, 0.0));
+    rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+    auto& feature = LightningFeature::Get();
+    feature.ClearAll();
+    feature.TriggerStrike(kWorldId, LightningKind::ToGround, Mathematics::Vector3(0.0f, 5.0f, 0.0f), 850.0f, 0.0f);
+
+    Engine::Renderer::Pipeline::RenderPipelineNodeRegistry registry;
+    Engine::Renderer::Pipeline::Nodes::RegisterEngineNodeTypes(registry);
+
+    // Minimal node that publishes VolumetricClouds (color), View.DepthResolved (R32_FLOAT
+    // UnorderedAccess|ShaderResource — NOT DepthStencil), ViewParams, and ExposureHistory.
+    static RenderGraph::RGTexture s_ResolvedDepth{};
+    s_ResolvedDepth = {};
+    class SeedTargetsNode final : public Engine::Renderer::Pipeline::IRenderPipelineNode
+    {
+      public:
+        const char* GetTypeName() const override { return "LightningTestSeed"; }
+        bool Initialize(std::string, std::string, std::string*) override { return true; }
+        void DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d) override
+        {
+            TextureDesc colorDesc{};
+            colorDesc.width = 64u;
+            colorDesc.height = 64u;
+            colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            colorDesc.usage =
+                static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+            d.PublishTexture("VolumetricClouds", d.Frame.CreateTexture("LT.Clouds", colorDesc));
+
+            TextureDesc depthDesc{};
+            depthDesc.width = 64u;
+            depthDesc.height = 64u;
+            depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+            depthDesc.usage =
+                static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
+            s_ResolvedDepth = d.Frame.CreateTexture("LT.DepthResolved", depthDesc);
+            d.PublishTexture(Engine::Renderer::Pipeline::Names::View::DepthResolved, s_ResolvedDepth);
+
+            auto buf = d.Frame.AllocUpload(256u, 256u);
+            Engine::Renderer::Pipeline::PipelineBufferBindingRG binding{};
+            binding.Buffer = buf.Buffer;
+            binding.Offset = buf.Offset;
+            binding.Size = 256u;
+            d.PublishBuffer(Engine::Renderer::Pipeline::Names::Res::ViewParams, binding);
+            d.PublishBuffer(Engine::Renderer::Pipeline::Names::Res::ExposureHistory, binding);
+        }
+    };
+
+    registry.RegisterNode<SeedTargetsNode>("LightningTestSeed", true);
+
+    Engine::Renderer::Pipeline::RenderPipelineBlueprint bp{};
+    bp.pipelineName = "LightningDepthTest";
+    {
+        Engine::Renderer::Pipeline::RenderPipelineBlueprint::Pass p{};
+        p.id = "Seed";
+        p.type = "LightningTestSeed";
+        p.enabled = true;
+        p.perView = true;
+        bp.passes.push_back(p);
+    }
+    {
+        Engine::Renderer::Pipeline::RenderPipelineBlueprint::Pass p{};
+        p.id = "LightningBolt";
+        p.type = "LightningBolt";
+        p.enabled = true;
+        p.perView = true;
+        p.passJson =
+            R"({"id":"LightningBolt","type":"LightningBolt","output":"VolumetricClouds","depth":"View.DepthResolved","viewParams":"ViewParams","exposure":"ExposureHistory"})";
+        bp.passes.push_back(p);
+    }
+    bp.outputs.push_back({"FinalColor", "VolumetricClouds"});
+
+    Engine::Renderer::Pipeline::RenderPipelineInstance instance(rs, registry);
+    instance.SetBlueprint(bp);
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2u, 262144u);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0u);
+
+    TextureDesc swapColorDesc{};
+    swapColorDesc.width = 64u;
+    swapColorDesc.height = 64u;
+    swapColorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    swapColorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+    TextureDesc swapDepthDesc{};
+    swapDepthDesc.width = 64u;
+    swapDepthDesc.height = 64u;
+    swapDepthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    swapDepthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil);
+    const RenderGraph::RGTexture swapColor = frame.CreateTexture("LT.SwapColor", swapColorDesc);
+    const RenderGraph::RGTexture swapDepth = frame.CreateTexture("LT.SwapDepth", swapDepthDesc);
+
+    const std::vector<Engine::Renderer::Pipeline::ViewTargetsRG> targets = {
+        Engine::Renderer::Pipeline::ViewTargetsRG{viewId, swapColor, swapDepth, {}}};
+    const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+    instance.Declare(frame, targets, views);
+
+    ASSERT_TRUE(s_ResolvedDepth.IsValid());
+
+    bool foundPass = false;
+    bool depthSampled = false;
+    bool depthAttached = false;
+    const auto& g = frame.Graph();
+    for (size_t i = 0; i < g.PassCount(); ++i)
+    {
+        const auto passId = static_cast<RenderGraph::RGPassId>(i);
+        const char* name = g.PassName(passId);
+        if (name && std::string(name).find("LightningBolt") != std::string::npos)
+        {
+            foundPass = true;
+            for (const RenderGraph::RGAccessRecord& rec : g.Accesses())
+            {
+                if (rec.Pass == passId && rec.Resource == s_ResolvedDepth.Id)
+                {
+                    if (rec.Access == RenderGraph::RGAccess::Sampled)
+                        depthSampled = true;
+                    if (rec.Access == RenderGraph::RGAccess::DepthRead ||
+                        rec.Access == RenderGraph::RGAccess::DepthWrite)
+                        depthAttached = true;
+                }
+            }
+        }
+    }
+    EXPECT_TRUE(foundPass);
+    EXPECT_TRUE(depthSampled);
+    EXPECT_FALSE(depthAttached);
+    s_ResolvedDepth = {};
+
+    feature.ClearAll();
+    rs.Shutdown();
+    device->Shutdown();
 }
 
 } // namespace

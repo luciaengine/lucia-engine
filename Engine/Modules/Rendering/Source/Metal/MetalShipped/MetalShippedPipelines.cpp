@@ -6,6 +6,7 @@
 #include <Metal/Metal.hpp>
 
 #include <cctype>
+#include <cstring>
 #include <format>
 #include <string>
 #include <unistd.h>
@@ -179,9 +180,21 @@ bool MetalShippedPipelines::FlushDevCache()
     {
         std::error_code removeEc;
         std::filesystem::remove(tempPath, removeEc);
+        const char* reason = saveError != nullptr ? saveError->localizedDescription()->utf8String() : "unknown error";
+        const auto now = std::chrono::steady_clock::now();
+        m_LastDevFlushTime = now;
+        m_LastDevMissTime = now;
+        if (reason != nullptr && std::strstr(reason, "Nothing to serialize") != nullptr)
+        {
+            m_DirtyDevPipelines.store(0, std::memory_order_release);
+        }
+        else
+        {
+            // Back off to avoid hammering Metal's archiver every frame after a pipeline error.
+            m_DirtyDevPipelines.fetch_sub(dirtySnapshot, std::memory_order_acq_rel);
+        }
         Logger::Log::Warning(
-            "MetalDevPipelineCache: serializeToURL failed for '{}': {}", tempPath.string(),
-            saveError != nullptr ? saveError->localizedDescription()->utf8String() : "unknown error");
+            "MetalDevPipelineCache: serializeToURL failed for '{}': {}", tempPath.string(), reason);
         return false;
     }
 
