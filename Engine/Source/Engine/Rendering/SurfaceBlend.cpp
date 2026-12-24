@@ -41,26 +41,26 @@ SurfaceBlendQualityProfile ResolveSurfaceBlendQualityProfile(Components::Surface
     {
     case Components::SurfaceBlendQuality::Low:
         return {.SampleCount = 8u,
-                .MaxScreenRadiusPx = 16.0f,
+                .MaxScreenRadiusPx = 96.0f,
                 .MidpointAntiHalo = false,
                 .NoiseOctaves = 1u,
                 .BilateralNormalWeight = 0.0f};
     case Components::SurfaceBlendQuality::High:
         return {.SampleCount = 28u,
-                .MaxScreenRadiusPx = 48.0f,
+                .MaxScreenRadiusPx = 384.0f,
                 .MidpointAntiHalo = true,
                 .NoiseOctaves = 2u,
                 .BilateralNormalWeight = 0.35f};
     case Components::SurfaceBlendQuality::Ultra:
         return {.SampleCount = 44u,
-                .MaxScreenRadiusPx = 72.0f,
+                .MaxScreenRadiusPx = 512.0f,
                 .MidpointAntiHalo = true,
                 .NoiseOctaves = 3u,
                 .BilateralNormalWeight = 0.45f};
     case Components::SurfaceBlendQuality::Medium:
     default:
         return {.SampleCount = 16u,
-                .MaxScreenRadiusPx = 32.0f,
+                .MaxScreenRadiusPx = 256.0f,
                 .MidpointAntiHalo = true,
                 .NoiseOctaves = 1u,
                 .BilateralNormalWeight = 0.25f};

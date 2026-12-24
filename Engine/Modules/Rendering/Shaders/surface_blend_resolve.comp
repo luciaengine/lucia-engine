@@ -210,24 +210,32 @@ void main()
     const float metersPerPx = EstimateMetersPerPixel(px, screenSize, centerPos, centerDepth);
     const float searchRadiusPx = clamp(centerRadius / metersPerPx, 1.5, maxScreenRadiusPx);
 
-    // Fast integer-only early-out probe (20-tap octagonal pattern): cached R32_UINT loads skip
-    // 90%+ of interior pixels without touching neighbor depths, InvViewProj, noise, or colors.
+    // Fast integer-only early-out probe (28-tap staggered geometric octagon): cached R32_UINT loads
+    // skip interior pixels without touching neighbor depths, InvViewProj, noise, or colors, while
+    // covering close-up radii cleanly from 1 px out to searchRadiusPx with no intermediate blind spot.
     bool hasCandidate = false;
     float maxCandidateRadius = 0.0;
     float minCandidateRadius = centerRadius;
-    const int probeStep = max(2, int(ceil(searchRadiusPx * 0.45)));
-    const int probeStepDiag = max(2, int(ceil(searchRadiusPx * 0.32)));
-    const int probeFar = max(3, int(ceil(searchRadiusPx)));
-    const int probeFarDiag = max(2, int(ceil(searchRadiusPx * 0.71)));
-    const ivec2 probeOffsets[20] = ivec2[20](
+    ivec2 nearestProbePx = px;
+    int nearestProbeDistSq = 0x7FFFFFFF;
+    const int pNear = max(2, int(ceil(searchRadiusPx * 0.12)));
+    const int pMidDiag = max(2, int(ceil(searchRadiusPx * 0.20)));
+    const int pMid = max(2, int(ceil(searchRadiusPx * 0.42)));
+    const int pFarDiag = max(2, int(ceil(searchRadiusPx * 0.50)));
+    const int pFar = max(3, int(ceil(searchRadiusPx)));
+    const int pCorner = max(2, int(ceil(searchRadiusPx * 0.71)));
+    const ivec2 probeOffsets[28] = ivec2[28](
         ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),
-        ivec2(probeStep, 0), ivec2(-probeStep, 0), ivec2(0, probeStep), ivec2(0, -probeStep),
-        ivec2(probeStepDiag, probeStepDiag), ivec2(-probeStepDiag, probeStepDiag),
-        ivec2(probeStepDiag, -probeStepDiag), ivec2(-probeStepDiag, -probeStepDiag),
-        ivec2(probeFar, 0), ivec2(-probeFar, 0), ivec2(0, probeFar), ivec2(0, -probeFar),
-        ivec2(probeFarDiag, probeFarDiag), ivec2(-probeFarDiag, probeFarDiag),
-        ivec2(probeFarDiag, -probeFarDiag), ivec2(-probeFarDiag, -probeFarDiag));
-    for (int p = 0; p < 20; ++p)
+        ivec2(pNear, 0), ivec2(-pNear, 0), ivec2(0, pNear), ivec2(0, -pNear),
+        ivec2(pMidDiag, pMidDiag), ivec2(-pMidDiag, pMidDiag),
+        ivec2(pMidDiag, -pMidDiag), ivec2(-pMidDiag, -pMidDiag),
+        ivec2(pMid, 0), ivec2(-pMid, 0), ivec2(0, pMid), ivec2(0, -pMid),
+        ivec2(pFarDiag, pFarDiag), ivec2(-pFarDiag, pFarDiag),
+        ivec2(pFarDiag, -pFarDiag), ivec2(-pFarDiag, -pFarDiag),
+        ivec2(pFar, 0), ivec2(-pFar, 0), ivec2(0, pFar), ivec2(0, -pFar),
+        ivec2(pCorner, pCorner), ivec2(-pCorner, pCorner),
+        ivec2(pCorner, -pCorner), ivec2(-pCorner, -pCorner));
+    for (int p = 0; p < 28; ++p)
     {
         const ivec2 qpx = clamp(px + probeOffsets[p], ivec2(0), screenSize - ivec2(1));
         const uint qPacked = texelFetch(uSurfaceBlendId, qpx, 0).r;
@@ -237,6 +245,13 @@ void main()
             hasCandidate = true;
             maxCandidateRadius = max(maxCandidateRadius, qPairRadius);
             minCandidateRadius = min(minCandidateRadius, qPairRadius);
+            const ivec2 d = qpx - px;
+            const int distSq = d.x * d.x + d.y * d.y;
+            if (distSq < nearestProbeDistSq)
+            {
+                nearestProbeDistSq = distSq;
+                nearestProbePx = qpx;
+            }
         }
     }
     if (!hasCandidate)
@@ -346,14 +361,55 @@ void main()
         }
     }
 
-    // Refine the nearest seam boundary via 3 fast binary-search steps along (px -> bestNeighborPx).
-    // This eliminates concentric ring banding completely and yields a continuous 1-px-accurate 3D
-    // intersection distance field across any screen-space radius.
+    // Also evaluate the nearest probe hit so close-range seams narrower than ring 0 are never skipped.
+    if (!hasValidNeighbor && nearestProbeDistSq < 0x7FFFFFFF)
+    {
+        const uint probePacked = texelFetch(uSurfaceBlendId, nearestProbePx, 0).r;
+        const float pairRadius = GE_SurfaceBlendPairRadius(centerPacked, probePacked, uPresetRadii);
+        if (pairRadius > 1e-4)
+        {
+            float neighborDepth = 0.0;
+            const vec3 neighborPos = ReconstructWorldPos(nearestProbePx, screenSize, neighborDepth);
+            const float dist3D = length(neighborPos - centerPos);
+            bool antiHaloOk = (neighborDepth > 1e-6 && dist3D < pairRadius);
+            if (antiHaloOk && midpointAntiHalo)
+            {
+                const ivec2 midPx = (px + nearestProbePx) >> 1;
+                float midDepth = 0.0;
+                const vec3 midPos = ReconstructWorldPos(midPx, screenSize, midDepth);
+                if (midDepth <= 1e-6 ||
+                    length(midPos - 0.5 * (centerPos + neighborPos)) > max(dist3D * 1.15, pairRadius * 0.75))
+                {
+                    antiHaloOk = false;
+                }
+            }
+            if (antiHaloOk)
+            {
+                const float rawNorm = dist3D / max(pairRadius, 1e-4);
+                const float neighborSoftness = GE_SurfaceBlendResolveSoftness(probePacked, uPresetSoftness);
+                const vec3 sampleRgb = texelFetch(uSceneColor, nearestProbePx, 0).rgb;
+                const float gaussWeight = exp(-3.5 * rawNorm * rawNorm) + 1e-4;
+                accumColor += sampleRgb * gaussWeight;
+                accumWeight += gaussWeight;
+                bestNormDist = rawNorm;
+                bestDist3D = dist3D;
+                bestPairRadius = pairRadius;
+                bestPairSoftness = min(centerSoftness, neighborSoftness);
+                bestNeighborPx = nearestProbePx;
+                nearestColor = sampleRgb;
+                hasValidNeighbor = true;
+            }
+        }
+    }
+
+    // Refine the nearest seam boundary via up to 9 binary-search steps along (px -> bestNeighborPx)
+    // (exits immediately at 1-px convergence). Keeps 1-px-accurate 3D intersection distance across
+    // close-up radii up to 512 px with zero concentric ring banding.
     if (hasValidNeighbor && bestPairRadius > 1e-4)
     {
         ivec2 loPx = px;
         ivec2 hiPx = bestNeighborPx;
-        for (int b = 0; b < 3; ++b)
+        for (int b = 0; b < 9; ++b)
         {
             const ivec2 midPx = (loPx + hiPx) >> 1;
             if (midPx == loPx || midPx == hiPx)

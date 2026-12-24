@@ -779,6 +779,62 @@ TEST(SurfaceBlendGpuTests, WorldSpaceNoiseIsInvariantAcrossCameraMotion)
     device->Shutdown();
 }
 
+TEST(SurfaceBlendGpuTests, CloseUpSeamPreservesWorldSpaceBlendWidthWithoutRadiusClamp)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    // Large preset radius = 0.55 m. At kHalfExtent = 0.5 m across 256 px (0.00390625 m/px),
+    // 0.55 m subtends ~141 px — far beyond the legacy 32 px Medium screen-radius cap.
+    constexpr uint32_t kSize = 256u;
+    constexpr float kHalfExtentClose = 0.5f;
+    constexpr float kHalfExtentFar = 2.0f; // 0.015625 m/px -> 0.55 m subtends ~35 px
+    const float planeDepth = RawOrthoDepthForViewZ(5.0f, 0.5f, 50.0f);
+
+    const uint32_t terrainId = PackSurfaceBlendId(10u, Components::SurfaceBlendPreset::Large, 0x01u, 0.0f);
+    const uint32_t rockId = PackSurfaceBlendId(20u, Components::SurfaceBlendPreset::Large, 0x01u, 0.0f);
+
+    std::vector<glm::vec4> color(size_t(kSize) * kSize);
+    std::vector<float> depth(size_t(kSize) * kSize, planeDepth);
+    std::vector<uint32_t> ids(size_t(kSize) * kSize);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            const bool left = (x < kSize / 2u);
+            color[size_t(y) * kSize + x] =
+                left ? glm::vec4(0.10f, 0.45f, 0.10f, 1.0f) : glm::vec4(0.90f, 0.90f, 0.90f, 1.0f);
+            ids[size_t(y) * kSize + x] = left ? terrainId : rockId;
+        }
+    }
+
+    SurfaceBlendSettings settings{};
+    settings.Enabled = true;
+    settings.BlendStrength = 1.0f;
+    settings.NoiseAmplitude = 0.0f;
+    settings.DitheredBlend = false;
+    settings.Quality = Components::SurfaceBlendQuality::Medium;
+    settings.PresetRadiusMeters = {0.0f, 0.12f, 0.28f, 0.55f, 1.00f};
+
+    const auto outClose = RunSurfaceBlendGpu(*device, kSize, kHalfExtentClose, color, depth, ids, settings);
+    const auto outFar = RunSurfaceBlendGpu(*device, kSize, kHalfExtentFar, color, depth, ids, settings);
+
+    // At 0.25 m left of the seam: x = 64 close-up (64 px from x = 128), x = 112 far (16 px from x = 128).
+    // Both sit at the same physical distance (0.25 m < 0.55 m) and must show comparable blend weight.
+    const float closeRed = outClose[128u * kSize + 64u].r;
+    const float farRed = outFar[128u * kSize + 112u].r;
+    EXPECT_GT(closeRed, 0.18f)
+        << "Close-up pixel 0.25 m (64 px) from a 0.55 m seam must not shrink to unblended color";
+    EXPECT_NEAR(closeRed, farRed, 0.05f)
+        << "Close-up and far views must agree on blend weight at the same physical distance from the seam";
+
+    // At 0.35 m left of the seam close-up (x = 38, ~90 px from seam): still inside 0.55 m radius.
+    EXPECT_GT(outClose[128u * kSize + 38u].r, 0.13f);
+
+    device->Shutdown();
+}
+
 TEST(SurfaceBlendTests, GameConfigRoundTripsSurfaceBlendAndRuntimeApplyStripsDebugMode)
 {
     const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "lucia_sb_gameconfig_test";
