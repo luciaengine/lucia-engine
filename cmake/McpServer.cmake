@@ -63,7 +63,7 @@ function(ge_stage_mcp_server_for target)
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${mcp_directory}/dist" "${staged_directory}/dist"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${mcp_directory}/package.json" "${mcp_directory}/package-lock.json" "${staged_directory}"
-        COMMAND "${mcp_npm}" ci --prefix "${staged_directory}" --omit=dev --ignore-scripts --no-audit --no-fund
+        COMMAND ${CMAKE_COMMAND} -E chdir "${staged_directory}" "${mcp_npm}" ci --omit=dev --ignore-scripts --no-audit --no-fund
         ${sign_commands}
         COMMAND ${CMAKE_COMMAND} -E touch "${stage_stamp}"
         DEPENDS "${mcp_directory}/dist/index.js" "${mcp_directory}/package.json"
