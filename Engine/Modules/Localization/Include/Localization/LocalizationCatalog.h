@@ -31,6 +31,7 @@ public:
     // without changing the locale or notifying subscribers.
     bool SetLocale(std::string locale, std::string& error);
     const std::string& GetLocale() const;
+    const std::string& GetSourceLocale() const;
     bool SetSystemLocale(std::string& error);
     // The host chooses its writable preference store; no runtime repository paths.
     bool RestoreLocale(std::istream& input, std::string& error);

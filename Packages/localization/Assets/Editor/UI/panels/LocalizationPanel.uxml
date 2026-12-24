@@ -2,14 +2,26 @@
   <UIElement class="panel-toolbar localization-toolbar">
     <Button id="Open" class="secondary localization-icon-button localization-icon-open" text="Open" />
     <Button id="Save" class="secondary localization-icon-button localization-icon-save" text="Save" />
+    <Button id="Reload" class="secondary localization-icon-button localization-icon-reload localization-collapsible" text="Reload" />
+    <Dropdown id="Catalogs" class="localization-catalogs" />
     <Label id="CatalogName" class="localization-catalog-name" text="New catalog" />
+    <UIElement class="localization-group-inline">
+      <Button id="Undo" class="secondary localization-icon-button localization-icon-undo" tooltip="Undo" />
+      <Button id="Redo" class="secondary localization-icon-button localization-icon-redo" tooltip="Redo" />
+    </UIElement>
     <UIElement class="localization-group-inline">
       <Label class="localization-caption" text="Language" />
       <Dropdown id="Locales" class="localization-locales" />
     </UIElement>
     <UIElement class="localization-group-inline">
-      <Button id="Import" class="secondary localization-icon-button localization-icon-import localization-collapsible" text="Import PO" />
-      <Button id="Export" class="secondary localization-icon-button localization-icon-export localization-collapsible" text="Export PO" />
+      <Dropdown id="ExchangeFormat" class="localization-exchange-format" />
+      <Button id="Import" class="secondary localization-icon-button localization-icon-import localization-collapsible" text="Import" />
+      <Button id="Export" class="secondary localization-icon-button localization-icon-export localization-collapsible" text="Export" />
+    </UIElement>
+    <UIElement class="localization-group-inline">
+      <Button id="Scan" class="secondary localization-icon-button localization-icon-scan localization-collapsible" text="Scan" />
+      <Button id="AddMissing" class="secondary localization-icon-button localization-icon-add hidden" text="Add missing" />
+      <Checkbox id="LivePreview" class="localization-checkbox" text="Live preview" />
     </UIElement>
     <UIElement id="AddLanguageRow" class="localization-add-language hidden">
       <Label class="localization-caption" text="New language tag" />
@@ -40,6 +52,8 @@
           </UIElement>
         </UIElement>
         <UIElement class="localization-entry-actions">
+          <Button id="RenameKey" class="secondary localization-icon-button localization-icon-rename localization-collapsible hidden" text="Rename" />
+          <Button id="DeleteKey" class="secondary localization-icon-button localization-icon-delete localization-collapsible hidden" text="Delete" />
           <Button id="Discard" class="secondary localization-icon-button localization-icon-discard localization-collapsible" text="Discard changes" />
           <Button id="Apply" class="localization-icon-button localization-icon-apply localization-collapsible" text="Apply changes" />
         </UIElement>
@@ -51,20 +65,33 @@
             <Label id="KeyLabel" class="localization-field-label" text="Key" />
             <TextField id="TranslationKey" class="value-box" />
             <Label id="KeyFixed" class="localization-key-fixed hidden" />
+            <UIElement id="RenameKeyRow" class="localization-group-inline hidden">
+              <TextField id="RenameKeyInput" class="value-box localization-new-locale" />
+              <Button id="ConfirmRename" class="localization-icon-button localization-icon-apply" text="Save name" />
+              <Button id="CancelRename" class="secondary localization-icon-button localization-icon-cancel" text="Cancel" />
+            </UIElement>
+            <Label id="RenameKeyError" class="field-message-error localization-field-message hidden" />
             <Label id="KeyError" class="field-message-error localization-field-message hidden" />
           </UIElement>
-          <UIElement class="localization-column" />
+          <UIElement class="localization-column">
+            <Label class="localization-field-label" text="Reference language" />
+            <Dropdown id="ReferenceLocale" class="localization-locales" />
+            <Label id="UsageNote" class="localization-source-notes hidden" />
+          </UIElement>
         </UIElement>
         <UIElement class="localization-entry-columns">
           <UIElement class="localization-column">
             <UIElement class="localization-field-header">
-              <Label class="localization-field-label" text="English source (ICU MessageFormat)" />
+              <Label id="SourceLabel" class="localization-field-label" text="English source (ICU MessageFormat)" />
             </UIElement>
             <UIElement class="localization-text-box">
               <TextArea id="Source" class="value-box value-box-multiline localization-text" />
             </UIElement>
             <Label id="SourceError" class="field-message-error localization-field-message hidden" />
             <Label id="SourceNotes" class="localization-source-notes hidden" />
+            <UIElement id="ReferenceGroup" class="localization-group hidden">
+              <Label id="ReferenceText" class="localization-source-notes" />
+            </UIElement>
             <UIElement id="TranslationGroup" class="localization-group">
               <Label id="TranslationLabel" class="localization-field-label" text="Translation" />
               <UIElement class="localization-text-box">

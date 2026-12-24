@@ -4,7 +4,8 @@ if(BUILD_TESTING)
         Tests/LocalizationEditorModuleTests.cpp
         Editor/LocalizationEditorModuleInit.cpp
         Editor/LocalizationPanel.cpp
-        Editor/LocalizationKeyListProvider.cpp)
+        Editor/LocalizationKeyListProvider.cpp
+        Editor/LocalizationReferenceScanner.cpp)
     target_include_directories(LocalizationEditorTests PRIVATE Editor "${CMAKE_SOURCE_DIR}/Tests")
     target_link_libraries(LocalizationEditorTests PRIVATE
         Engine EditorSDK nlohmann_json::nlohmann_json GTest::gtest_main)
@@ -17,7 +18,12 @@ if(BUILD_TESTING)
             "$<TARGET_FILE_DIR:LocalizationEditorTests>/LocalizationEditorFixtures/localization"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets"
-            "$<TARGET_FILE_DIR:LocalizationEditorTests>/LocalizationEditorFixtures/editor")
+            "$<TARGET_FILE_DIR:LocalizationEditorTests>/LocalizationEditorFixtures/editor"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:LocalizationEditorTests>/Assets/UI/controls/ConfirmActionModal"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/ConfirmActionModal/ConfirmActionModal.uxml"
+            "$<TARGET_FILE_DIR:LocalizationEditorTests>/Assets/UI/controls/ConfirmActionModal/ConfirmActionModal.uxml")
     # Fixtures are runtime inputs: an asset-only edit must restage them too.
     file(GLOB_RECURSE _localization_test_assets CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*"

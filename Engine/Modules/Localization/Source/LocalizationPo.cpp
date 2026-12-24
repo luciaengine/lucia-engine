@@ -91,7 +91,7 @@ bool LocalizationDocument::ExportPo(std::ostream& output, const std::string& loc
     output << "msgid \"\"\nmsgstr " << Quote("Language: " + locale + "\nContent-Type: text/plain; charset=UTF-8\nX-Generator: GameEngine\n") << "\n\n";
     for (const auto& [id, entry] : m_Entries)
     {
-        const auto source = entry.Translations.find("en");
+        const auto source = entry.Translations.find(m_SourceLocale);
         if (source == entry.Translations.end()) continue;
         Comment(output, "#. Context: ", entry.Context);
         Comment(output, "#. ", entry.Notes);
@@ -109,7 +109,8 @@ bool LocalizationDocument::ImportPo(std::istream& input, const std::string& loca
     LocalizationCatalog normalizer;
     if (!normalizer.SetLocale(locale, error)) return false;
     const auto target = normalizer.GetLocale();
-    if (target == "en") { error = "Import into a translation locale, not the English source."; return false; }
+    if (target == candidate.m_SourceLocale)
+    { error = "Import into a translation locale, not the source locale (" + candidate.m_SourceLocale + ")."; return false; }
     std::vector<PoEntry> entries;
     PoEntry current;
     std::string* continuation = nullptr;
@@ -195,9 +196,9 @@ bool LocalizationDocument::ImportPo(std::istream& input, const std::string& loca
             if (!entry.HasKey || found == candidate.m_Entries.end() || found->second.Key != entry.Key)
                 throw std::runtime_error("Unknown translation key in msgctxt: " + entry.Key);
             if (!seen.insert(id).second) throw std::runtime_error("Duplicate PO key: " + entry.Key);
-            const auto source = found->second.Translations.find("en");
+            const auto source = found->second.Translations.find(candidate.m_SourceLocale);
             if (source == found->second.Translations.end() || source->second != entry.Source)
-                throw std::runtime_error("English source changed; re-export before importing key: " + entry.Key);
+                throw std::runtime_error("Source text changed; re-export before importing key: " + entry.Key);
             // Unreviewed and untranslated entries never erase a valid translation.
             if (!entry.Fuzzy && !entry.Translation.empty()) found->second.Translations[target] = entry.Translation;
         }

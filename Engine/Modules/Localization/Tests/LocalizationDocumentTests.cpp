@@ -278,3 +278,129 @@ TEST(LocalizationMessageCheck, BracePositionsCountUnicodeCodePoints)
     ASSERT_TRUE(problem);
     EXPECT_EQ(problem->Character, 3);
 }
+
+TEST(LocalizationDocument, RemoveRenameAndRemoveLocaleAreTransactional)
+{
+    auto document = Fixture();
+    std::string error;
+    ASSERT_TRUE(document.Rename("play", "menu.play", error)) << error;
+    EXPECT_FALSE(document.Entries().contains(HashStringId("play")));
+    ASSERT_TRUE(document.Entries().contains(HashStringId("menu.play")));
+    EXPECT_EQ(document.Entries().at(HashStringId("menu.play")).Key, "menu.play");
+
+    const auto before = Bytes(document);
+    EXPECT_FALSE(document.Rename("menu.play", "coins", error));
+    EXPECT_FALSE(document.Rename("absent", "new.key", error));
+    EXPECT_FALSE(document.Rename("menu.play", "", error));
+    EXPECT_FALSE(document.Remove("absent", error));
+    EXPECT_FALSE(document.RemoveLocale("en", error));
+    EXPECT_EQ(Bytes(document), before);
+
+    ASSERT_TRUE(document.RemoveLocale("nl", error)) << error;
+    EXPECT_EQ(document.Locales(), (std::vector<std::string>{"en"}));
+    EXPECT_FALSE(document.Entries().at(HashStringId("menu.play")).Translations.contains("nl"));
+
+    ASSERT_TRUE(document.Remove("menu.play", error)) << error;
+    EXPECT_FALSE(document.Entries().contains(HashStringId("menu.play")));
+}
+
+TEST(LocalizationDocument, ConfigurableSourceLocalePersistsAndDrivesFallback)
+{
+    LocalizationDocument document;
+    std::string error;
+    ASSERT_TRUE(document.SetSourceLocale("fr", error)) << error;
+    ASSERT_TRUE(document.RemoveLocale("en", error)) << error;
+    ASSERT_TRUE(document.AddLocale("de", error)) << error;
+    TranslationEntry entry;
+    entry.Key = "greeting";
+    entry.Translations["fr"] = "Bonjour {name}";
+    ASSERT_TRUE(document.Update(entry, error)) << error;
+
+    const std::string saved = Bytes(document);
+    EXPECT_NE(saved.find("\"$sourceLocale\": \"fr\""), std::string::npos);
+
+    std::istringstream input(saved);
+    LocalizationDocument reloaded;
+    ASSERT_TRUE(reloaded.Load(input, error)) << error;
+    EXPECT_EQ(reloaded.SourceLocale(), "fr");
+    const auto preview = reloaded.CreatePreview("de", error);
+    ASSERT_TRUE(preview) << error;
+    EXPECT_EQ(preview->GetSourceLocale(), "fr");
+    EXPECT_EQ(preview->Resolve(HashStringId("greeting"), "", {{"name", std::string("Lucia")}}), "Bonjour Lucia");
+}
+
+TEST(LocalizationDocument, FullTextSearchAndCatalogValidation)
+{
+    auto document = Fixture();
+    std::string error;
+    auto coins = document.Entries().at(HashStringId("coins"));
+    coins.Translations["nl"] = "{count, plural, other {# munten}}";
+    ASSERT_TRUE(document.Update(coins, error)) << error;
+
+    // Matches context/notes/source/translation across AllText, not KeysOnly.
+    EXPECT_TRUE(document.FindKeys("title screen", "nl", KeySearchScope::KeysOnly).empty());
+    EXPECT_EQ(document.FindKeys("title screen", "nl", KeySearchScope::AllText),
+              (std::vector<StringId>{HashStringId("play")}));
+    EXPECT_EQ(document.FindKeys("spelen", "nl", KeySearchScope::AllText),
+              (std::vector<StringId>{HashStringId("play")}));
+
+    const auto issues = document.ValidateCatalog("nl");
+    ASSERT_EQ(issues.size(), 1u);
+    EXPECT_EQ(issues.front().Key, "coins");
+    EXPECT_EQ(document.FindKeys("", "nl", KeySearchScope::IssuesOnly),
+              (std::vector<StringId>{HashStringId("coins")}));
+}
+
+TEST(LocalizationExchange, CsvRoundTripPreservesQuotesCommasAndNewlines)
+{
+    auto document = Fixture();
+    std::string error;
+    auto play = document.Entries().at(HashStringId("play"));
+    play.Translations["en"] = "Line 1,\n\"Play\"";
+    play.Context = "Main, menu";
+    play.Notes = "Line A\nLine B";
+    ASSERT_TRUE(document.Update(play, error)) << error;
+
+    std::ostringstream csv;
+    ASSERT_TRUE(document.ExportCsv(csv, error)) << error;
+
+    LocalizationDocument imported;
+    std::istringstream input(csv.str());
+    ASSERT_TRUE(imported.ImportCsv(input, error)) << error;
+    EXPECT_EQ(Bytes(imported), Bytes(document));
+
+    // Malformed CSV is rejected without mutating the document.
+    const auto before = Bytes(imported);
+    std::istringstream bad("key,context,notes,en\n\"unterminated");
+    EXPECT_FALSE(imported.ImportCsv(bad, error));
+    EXPECT_EQ(Bytes(imported), before);
+}
+
+TEST(LocalizationExchange, XliffRoundTripAndRejection)
+{
+    auto document = Fixture();
+    std::string error;
+    auto play = document.Entries().at(HashStringId("play"));
+    play.Translations["en"] = "Save & <Quit>";
+    play.Translations["nl"] = "Opslaan & <Stoppen>";
+    ASSERT_TRUE(document.Update(play, error)) << error;
+
+    std::ostringstream xliff;
+    ASSERT_TRUE(document.ExportXliff(xliff, "nl", error)) << error;
+    EXPECT_NE(xliff.str().find("&amp; &lt;Quit&gt;"), std::string::npos);
+
+    auto target = document;
+    auto resetPlay = target.Entries().at(HashStringId("play"));
+    resetPlay.Translations.erase("nl");
+    ASSERT_TRUE(target.Update(resetPlay, error)) << error;
+
+    std::istringstream input(xliff.str());
+    ASSERT_TRUE(target.ImportXliff(input, "nl", error)) << error;
+    EXPECT_EQ(target.Entries().at(HashStringId("play")).Translations.at("nl"), "Opslaan & <Stoppen>");
+
+    const auto before = Bytes(target);
+    std::istringstream wrongLang(
+        R"(<xliff version="1.2"><file target-language="de"><body><trans-unit id="play"><source>Save &amp; &lt;Quit&gt;</source><target>X</target></trans-unit></body></file></xliff>)");
+    EXPECT_FALSE(target.ImportXliff(wrongLang, "nl", error));
+    EXPECT_EQ(Bytes(target), before);
+}

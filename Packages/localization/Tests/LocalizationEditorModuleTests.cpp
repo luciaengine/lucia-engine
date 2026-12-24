@@ -5,10 +5,13 @@
 // panel list), like every other panel.
 
 #include "LocalizationPanel.h"
+#include "LocalizationReferenceScanner.h"
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
 #include "TestTempDir.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Checkbox.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ListView.h"
 #include "UI/Controls/TextArea.h"
@@ -278,4 +281,103 @@ TEST(LocalizationEditorModule, CurrentKeyKeepsItsAccentWhileHovered)
     state.CustomStates.insert(GameEngine::HashStringId("current"));
     const auto current = GameEngine::UIParsing::CSSParser::ComputeStyleFor(row, sheet, state);
     EXPECT_EQ(current.Visual.BackgroundColor, 0xFF123456u);
+}
+
+TEST_F(LocalizationPanelWorkflow, RenameUndoRedoAndDeleteWorkInPanel)
+{
+    Draft("menu.play", "Play");
+    Click("Apply");
+    ASSERT_EQ(Find<GameEngine::Label>("KeyFixed")->GetText(), "menu.play");
+
+    Click("RenameKey");
+    Find<GameEngine::TextField>("RenameKeyInput")->SetValue("hud.play");
+    Click("ConfirmRename");
+    EXPECT_EQ(Find<GameEngine::Label>("KeyFixed")->GetText(), "hud.play");
+
+    Click("Undo");
+    EXPECT_EQ(Find<GameEngine::Label>("KeyFixed")->GetText(), "menu.play");
+    Click("Redo");
+    EXPECT_EQ(Find<GameEngine::Label>("KeyFixed")->GetText(), "hud.play");
+
+    Click("DeleteKey");
+    Deferred.Drain();
+    Manager->GetDispatcher()->Drain();
+    auto* confirm = Panel->FindById(GameEngine::HashStringId("LocalizationDeleteConfirm"));
+    ASSERT_NE(confirm, nullptr);
+    auto* confirmBtn = dynamic_cast<GameEngine::Button*>(confirm->FindById(GameEngine::HashStringId("confirm-action-confirm")));
+    ASSERT_NE(confirmBtn, nullptr);
+    confirmBtn->TriggerClick();
+    Deferred.Drain();
+    Manager->GetDispatcher()->Drain();
+    EXPECT_TRUE(Find<GameEngine::Label>("Status")->GetText().starts_with("0 keys"));
+}
+
+TEST_F(LocalizationPanelWorkflow, FullTextFilterMatchesSourceText)
+{
+    Draft("menu.alpha", "Continue adventure");
+    Click("Apply");
+    Click("NewKey");
+    Draft("menu.beta", "Exit game");
+    Click("Apply");
+    Click("NewKey");
+
+    auto* search = Find<GameEngine::TextField>("LocalizationSearch");
+    ASSERT_NE(search, nullptr);
+    search->SetValue("adventure");
+    search->NotifyValueChanged();
+    Deferred.Drain();
+    Manager->GetDispatcher()->Drain();
+
+    auto* list = Find<GameEngine::ListView>("Keys");
+    ASSERT_NE(list, nullptr);
+    EXPECT_EQ(list->GetItemCount(), 1);
+    EXPECT_TRUE(Find<GameEngine::Label>("KeysEmpty")->HasClass("hidden"));
+}
+
+TEST(LocalizationReferenceScanner, FindsUsedUnusedAndMissingKeysAndCatalogs)
+{
+    const auto temp = GameEngine::TestUtils::MakeUniqueTempDirectory("loc_scan");
+    std::filesystem::create_directories(temp / "Assets" / "UI");
+    std::filesystem::create_directories(temp / "Scripts");
+    {
+        std::ofstream cat(temp / "Assets" / "game.localization");
+        cat << R"({"en":{"menu.play":"Play","unused.key":"Unused"}})";
+    }
+    {
+        std::ofstream uxml(temp / "Assets" / "UI" / "hud.uxml");
+        uxml << R"(<Label loc-key="menu.play" text="Play" />)" "\n";
+    }
+    {
+        std::ofstream cs(temp / "Scripts" / "Hud.cs");
+        cs << "var title = Localize(\"missing.key\");\n";
+    }
+
+    const auto catalogs = GameEngine::Editor::DiscoverLocalizationCatalogs(temp);
+    ASSERT_EQ(catalogs.size(), 1u);
+    EXPECT_EQ(catalogs.front().filename().string(), "game.localization");
+
+    GameEngine::Localization::LocalizationDocument doc;
+    std::istringstream in(R"({"en":{"menu.play":"Play","unused.key":"Unused"}})");
+    std::string error;
+    ASSERT_TRUE(doc.Load(in, error)) << error;
+
+    const auto scan = GameEngine::Editor::ScanLocalizationReferences(temp, doc);
+    EXPECT_TRUE(scan.Usages.contains("menu.play"));
+    EXPECT_EQ(scan.UnusedCatalogKeys, (std::vector<std::string>{"unused.key"}));
+    EXPECT_EQ(scan.MissingCatalogKeys, (std::vector<std::string>{"missing.key"}));
+
+    std::error_code ignored;
+    std::filesystem::remove_all(temp, ignored);
+}
+
+TEST_F(LocalizationPanelWorkflow, LivePreviewPushesDraftCatalogToEngine)
+{
+    auto* live = Find<GameEngine::Checkbox>("LivePreview");
+    ASSERT_NE(live, nullptr);
+    live->SetChecked(true);
+    Draft("live.greeting", "Hello world");
+    Click("Apply");
+    auto catalog = GameEngine::EngineCore::GetInstance().GetLocalizationCatalog();
+    ASSERT_NE(catalog, nullptr);
+    EXPECT_EQ(catalog->Resolve(GameEngine::HashStringId("live.greeting"), "fallback"), "Hello world");
 }

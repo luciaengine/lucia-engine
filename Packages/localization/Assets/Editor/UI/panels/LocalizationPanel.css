@@ -177,6 +177,40 @@
 	background-image: url("editor:Icons/checked.png");
 }
 
+.localization-icon-reload {
+	background-image: url("editor:Icons/ResetReload.svg");
+}
+
+.localization-icon-undo {
+	background-image: url("editor:Icons/undo.svg");
+}
+
+.localization-icon-redo {
+	background-image: url("editor:Icons/redo.svg");
+}
+
+.localization-icon-scan {
+	background-image: url("editor:Icons/search.svg");
+}
+
+.localization-icon-rename {
+	background-image: url("editor:Icons/TileRename.svg");
+}
+
+.localization-icon-delete {
+	background-image: url("editor:Icons/trash.svg");
+}
+
+.localization-catalogs {
+	flex-shrink: 0;
+	min-width: 150px;
+}
+
+.localization-exchange-format {
+	flex-shrink: 0;
+	min-width: 72px;
+}
+
 /* Checkbox captions at the list size, as the Mark-ups panel's row text. */
 .localization-checkbox {
 	flex-shrink: 0;

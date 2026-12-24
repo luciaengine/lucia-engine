@@ -41,7 +41,7 @@ icu::UnicodeString Utf8(std::string_view text)
         throw std::runtime_error("Message contains invalid UTF-8.");
     return icu::UnicodeString::fromUTF8(icu::StringPiece(text.data(), static_cast<int32_t>(text.size())));
 }
-std::vector<std::string> LocaleChain(const std::string& tag)
+std::vector<std::string> LocaleChain(const std::string& tag, const std::string& sourceLocale = "en")
 {
     UErrorCode status = U_ZERO_ERROR;
     auto locale = icu::Locale::forLanguageTag(tag, status);
@@ -75,7 +75,7 @@ std::vector<std::string> LocaleChain(const std::string& tag)
         if (U_FAILURE(status)) throw std::runtime_error(u_errorName(status));
         name = parent;
     }
-    if (std::find(chain.begin(), chain.end(), "en") == chain.end()) chain.push_back("en");
+    if (std::find(chain.begin(), chain.end(), sourceLocale) == chain.end()) chain.push_back(sourceLocale);
     return chain;
 }
 }
@@ -88,6 +88,7 @@ struct LocalizationCatalog::State
     };
     using Table = std::map<StringId, Message>;
     std::map<StringId, Table> Tables;
+    std::string SourceLocale = "en";
     std::string Locale = "en";
     std::vector<std::string> Chain = {"en"};
 };
@@ -98,6 +99,7 @@ bool LocalizationCatalog::Load(std::istream& input, std::string& error)
 {
     decltype(m_State->Tables) tables;
     std::map<StringId, std::string> keyNames;
+    std::string sourceLocale = "en";
     try
     {
         // nlohmann's default DOM silently keeps the last duplicate member.
@@ -116,6 +118,12 @@ bool LocalizationCatalog::Load(std::istream& input, std::string& error)
         if (!json.is_object()) throw std::runtime_error("Catalog must be an object of locale tables.");
         for (const auto& [locale, entries] : json.items())
         {
+            if (locale == "$sourceLocale")
+            {
+                if (!entries.is_string()) throw std::runtime_error("Source locale must be a BCP-47 string.");
+                sourceLocale = NormalizeLocale(entries.get<std::string>());
+                continue;
+            }
             if (locale == "$metadata")
             {
                 if (!entries.is_object()) throw std::runtime_error("Metadata must be an object.");
@@ -162,12 +170,17 @@ bool LocalizationCatalog::Load(std::istream& input, std::string& error)
                 table.emplace(id, State::Message{std::move(format), std::move(arguments)});
             }
         }
-        if (!tables.contains(HashStringId("en"))) throw std::runtime_error("Catalog requires an English (en) fallback table.");
-        const auto& source = tables.at(HashStringId("en"));
+        if (!tables.contains(HashStringId(sourceLocale)))
+        {
+            if (sourceLocale == "en")
+                throw std::runtime_error("Catalog requires an English (en) fallback table.");
+            throw std::runtime_error("Catalog requires a fallback table for source locale: " + sourceLocale);
+        }
+        const auto& source = tables.at(HashStringId(sourceLocale));
         for (const auto& [locale, table] : tables)
             for (const auto& [key, message] : table)
-                if (const auto english = source.find(key); english != source.end() && english->second.Arguments != message.Arguments)
-                    throw std::runtime_error("Translation arguments differ from English for key: " + keyNames.at(key));
+                if (const auto base = source.find(key); base != source.end() && base->second.Arguments != message.Arguments)
+                    throw std::runtime_error("Translation arguments differ from " + sourceLocale + " for key: " + keyNames.at(key));
     }
     catch (const std::exception& exception)
     {
@@ -175,6 +188,8 @@ bool LocalizationCatalog::Load(std::istream& input, std::string& error)
         return false;
     }
     m_State->Tables = std::move(tables);
+    m_State->SourceLocale = std::move(sourceLocale);
+    m_State->Chain = LocaleChain(m_State->Locale, m_State->SourceLocale);
     error.clear();
     Changed.Invoke();
     return true;
@@ -185,7 +200,7 @@ bool LocalizationCatalog::SetLocale(std::string locale, std::string& error)
     try
     {
         locale = NormalizeLocale(std::move(locale));
-        auto chain = LocaleChain(locale);
+        auto chain = LocaleChain(locale, m_State->SourceLocale);
         error.clear();
         if (locale == m_State->Locale) return true;
         m_State->Locale = std::move(locale);
@@ -249,6 +264,7 @@ bool LocalizationCatalog::WriteLocale(std::ostream& output, std::string& error) 
 }
 
 const std::string& LocalizationCatalog::GetLocale() const { return m_State->Locale; }
+const std::string& LocalizationCatalog::GetSourceLocale() const { return m_State->SourceLocale; }
 
 std::string LocalizationCatalog::Resolve(StringId key, std::string_view fallback,
                                          const MessageArguments& arguments, std::string* error) const
