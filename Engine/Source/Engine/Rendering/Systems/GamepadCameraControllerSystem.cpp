@@ -74,6 +74,8 @@ void GamepadCameraControllerSystem::Update(ECS::World& world, float32 deltaTime)
         m_SmoothedMoveY = 0.0f;
         m_SmoothedMoveZ = 0.0f;
         m_OrientationInitialized = false;
+        m_LastAppliedRotation = Quaternion{};
+        m_LastCameraEntity = {};
         return;
     }
 
@@ -109,10 +111,14 @@ void GamepadCameraControllerSystem::Update(ECS::World& world, float32 deltaTime)
             if (updated)
                 return;
 
-            if (!m_OrientationInitialized)
+            const Quaternion currentRotation = transform.GetRotation();
+            const float rotationDot =
+                std::abs(glm::dot(currentRotation.GetGLM(), m_LastAppliedRotation.GetGLM()));
+            if (!m_OrientationInitialized || entity != m_LastCameraEntity || rotationDot < 0.99999f)
             {
-                ExtractYawPitch(transform.GetRotation(), m_YawRadians, m_PitchRadians);
+                ExtractYawPitch(currentRotation, m_YawRadians, m_PitchRadians);
                 m_OrientationInitialized = true;
+                m_LastCameraEntity = entity;
             }
 
             Mathematics::WorldPosition position = transform.GetPosition();
@@ -125,6 +131,7 @@ void GamepadCameraControllerSystem::Update(ECS::World& world, float32 deltaTime)
             m_PitchRadians = std::clamp(m_PitchRadians, -pitchLimit, pitchLimit);
 
             const Quaternion rotation = RotationFromYawPitch(m_YawRadians, m_PitchRadians);
+            m_LastAppliedRotation = rotation;
             const Vector3 forward = rotation.Rotate(Vector3{0.0f, 0.0f, 1.0f});
             const Vector3 right = rotation.Rotate(Vector3{1.0f, 0.0f, 0.0f});
             const Vector3 up{0.0f, 1.0f, 0.0f};

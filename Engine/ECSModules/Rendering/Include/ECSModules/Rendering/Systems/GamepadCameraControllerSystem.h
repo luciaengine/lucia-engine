@@ -2,6 +2,7 @@
 
 #include "ECS/Systems.h"
 #include "Input/InputSystem.h"
+#include "Mathematics/Quaternion.h"
 
 namespace GameEngine::Engine::Renderer
 {
@@ -30,6 +31,8 @@ private:
     float m_SmoothedMoveZ = 0.0f;
     float m_YawRadians = 0.0f;
     float m_PitchRadians = 0.0f;
+    Mathematics::Quaternion m_LastAppliedRotation{};
+    ECS::EntityHandle m_LastCameraEntity{};
     bool m_OrientationInitialized = false;
 };
 

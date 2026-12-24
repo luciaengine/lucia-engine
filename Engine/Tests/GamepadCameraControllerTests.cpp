@@ -74,4 +74,27 @@ TEST_F(GamepadCameraControllerTests, RightStickPushedUpTiltsTheViewUp)
     EXPECT_NEAR(forward.x, 0.0f, 1e-6f);
 }
 
+TEST_F(GamepadCameraControllerTests, ExternalCameraRotationDoesNotSnapBackOnNextStickInput)
+{
+    // Initialize internal cached angles with a small stick turn.
+    HoldAxisForOneFrame(GamepadAxis::RightX, 0.25f);
+
+    // Simulate mouse look / script writing a 90-degree yaw directly onto the camera Transform.
+    constexpr float kHalfPi = 1.57079632679f;
+    const Quaternion externalYaw = Quaternion::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, kHalfPi);
+    m_World.Query<ECS::Write<Components::Transform>>().Each(
+        [&](ECS::EntityHandle entity, Components::Transform& transform)
+        {
+            if (entity == m_Camera)
+                transform = Components::Transform::FromTRS(transform.GetPosition(), externalYaw, transform.GetScale());
+        });
+
+    // Next right-stick input must rotate from +90 degrees rather than snapping back near 0 degrees.
+    HoldAxisForOneFrame(GamepadAxis::RightX, 0.25f);
+
+    const Vector3 forward = CameraTransform().GetRotation().Rotate(Vector3{0.0f, 0.0f, 1.0f});
+    EXPECT_GT(forward.x, 0.9f);
+    EXPECT_LT(forward.z, 0.1f);
+}
+
 } // namespace
