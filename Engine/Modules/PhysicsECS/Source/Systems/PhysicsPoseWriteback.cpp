@@ -103,4 +103,49 @@ std::optional<Components::PhysicsWritebackRecord> WritePhysicsPose(ECS::World& w
     return updated;
 }
 
+PhysicsPoseWritebackResult WritePhysicsPoseDirect(const Physics::Transform& current,
+                                                  const Physics::Transform* interpolateFrom,
+                                                  float32 alpha,
+                                                  Components::Transform& transform,
+                                                  Components::WorldTransform& worldTransform,
+                                                  const Components::PhysicsWritebackRecord& record)
+{
+    PhysicsPoseWritebackResult result{};
+    if (IsUnchanged(current, interpolateFrom, transform, worldTransform, record))
+        return result;
+
+    const Physics::Transform pose = interpolateFrom ? BlendPose(*interpolateFrom, current, alpha) : current;
+
+    const auto scale = transform.GetScale();
+    const Mathematics::WorldPosition& position = pose.position;
+    const auto& rotationGlm = pose.rotation.GetGLM();
+    const Mathematics::Quaternion rotation{static_cast<float32>(rotationGlm.w),
+                                           static_cast<float32>(rotationGlm.x),
+                                           static_cast<float32>(rotationGlm.y),
+                                           static_cast<float32>(rotationGlm.z)};
+    const Components::Transform composed = Components::Transform::FromTRS(position, rotation, scale);
+
+    if (!SamePoseBytes(transform.Position, transform.Basis, composed.Position, composed.Basis))
+    {
+        transform = composed;
+        result.TransformChanged = true;
+    }
+
+    if (!SamePoseBytes(worldTransform.Position, worldTransform.Basis, composed.Position, composed.Basis))
+    {
+        worldTransform.Position = composed.Position;
+        worldTransform.Basis = composed.Basis;
+        ++worldTransform.Version;
+        result.WorldTransformChanged = true;
+    }
+
+    result.Composed = true;
+    result.Record = record;
+    result.Record.Valid = interpolateFrom == nullptr || SamePose(*interpolateFrom, current);
+    result.Record.AppliedPose = current;
+    result.Record.WrittenPosition = composed.Position;
+    result.Record.WrittenBasis = composed.Basis;
+    return result;
+}
+
 } // namespace GameEngine::PhysicsECS

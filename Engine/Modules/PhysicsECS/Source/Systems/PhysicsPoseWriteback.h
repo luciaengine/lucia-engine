@@ -52,4 +52,22 @@ std::optional<Components::PhysicsWritebackRecord> WritePhysicsPose(ECS::World& w
                       const Components::WorldTransform& worldTransform,
                       const Components::PhysicsWritebackRecord& record);
 
+/// Result of WritePhysicsPoseDirect so chunked callers can batch write-grant stamps and dirty-feed appends.
+struct PhysicsPoseWritebackResult
+{
+    bool Composed = false;
+    bool TransformChanged = false;
+    bool WorldTransformChanged = false;
+    Components::PhysicsWritebackRecord Record{};
+};
+
+/// Writes a backend pose directly into already-fetched Transform and WorldTransform references.
+/// The caller owns batching write-grant stamps and dirty-feed emission for changed components.
+PhysicsPoseWritebackResult WritePhysicsPoseDirect(const Physics::Transform& current,
+                                                  const Physics::Transform* interpolateFrom,
+                                                  float32 alpha,
+                                                  Components::Transform& transform,
+                                                  Components::WorldTransform& worldTransform,
+                                                  const Components::PhysicsWritebackRecord& record);
+
 } // namespace GameEngine::PhysicsECS

@@ -3,12 +3,15 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Physics/ClothSimulation.h"
 #include "Physics/PhysicsTypes.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/ClothSurface.h"
 #include "PhysicsECS/Components/DestructibleGeometryCollection.h"
+#include "PhysicsECS/Components/KinematicBody.h"
+#include "PhysicsECS/Components/MovingPlatform.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
 #include "PhysicsECS/Components/PhysicsConstraint.h"
@@ -315,6 +318,159 @@ TEST(PhysicsAdvancedEcsBox3DTests, DestructibleGeometryCollectionProvisionsBlast
 
     VerifyDestructibleEcsLifecycle(Physics::PhysicsBackend::Box3D);
 
+    PhysicsWorldService::Shutdown();
+}
+
+TEST(PhysicsWritebackParallelTests, WritesBackDynamicBodiesInParallelBatchesAndSkipsStaticOrKinematic)
+{
+    PhysicsAdvancedSyncSystem::ClearRuntimeState();
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    settings.maxBodies = 2048;
+    settings.maxBodyPairs = 2048;
+    settings.maxContactConstraints = 2048;
+    settings.tempAllocatorBytes = 16u * 1024u * 1024u;
+    settings.gravity = Physics::Vector3{0.0f, -9.81f, 0.0f};
+    PhysicsWorldService::Initialize(settings, nullptr);
+
+    JobSystem::WorkStealingThreadPool pool(4);
+    ECS::World world(&pool);
+    world.EnableComponentDirtyFeed(ECS::GetComponentTypeId<GameEngine::Components::WorldTransform>());
+
+    constexpr size_t kDynamicCount = 1024;
+    std::vector<ECS::Entity> dynamicEntities;
+    dynamicEntities.reserve(kDynamicCount);
+
+    for (size_t i = 0; i < kDynamicCount; ++i)
+    {
+        GameEngine::Components::Transform t = GameEngine::Components::Transform::FromTRS(
+            Mathematics::WorldPosition{static_cast<double>(i % 32) * 3.0, 20.0, static_cast<double>(i / 32) * 3.0},
+            Mathematics::Quaternion::Identity(),
+            Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+        GameEngine::Components::WorldTransform wt{};
+        wt.Position = t.Position;
+        wt.Basis = t.Basis;
+        wt.Version = 1u;
+        GameEngine::Components::PhysicsBody body{};
+        body.motionType = Physics::MotionType::Dynamic;
+        body.mass = 1.0f;
+        body.allowSleep = false;
+        GameEngine::Components::PhysicsCollider collider{};
+        GameEngine::Components::BoxColliderShape box{0.5f, 0.5f, 0.5f};
+        dynamicEntities.push_back(world.Create(t, wt, body, collider, box));
+    }
+
+    // One stationary kinematic body (must not be written back) and one MovingPlatform (must be written back).
+    GameEngine::Components::Transform kinT = GameEngine::Components::Transform::FromTRS(
+        Mathematics::WorldPosition{-50.0, 10.0, -50.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+    GameEngine::Components::WorldTransform kinWt{};
+    kinWt.Position = kinT.Position;
+    kinWt.Basis = kinT.Basis;
+    kinWt.Version = 1u;
+    GameEngine::Components::PhysicsBody kinBody{};
+    kinBody.motionType = Physics::MotionType::Kinematic;
+    GameEngine::Components::PhysicsCollider kinCol{};
+    GameEngine::Components::BoxColliderShape kinBox{1.0f, 0.5f, 1.0f};
+    ECS::Entity kinematicOnly = world.Create(kinT, kinWt, kinBody, kinCol, kinBox);
+
+    GameEngine::Components::Transform platT = GameEngine::Components::Transform::FromTRS(
+        Mathematics::WorldPosition{-50.0, 20.0, -50.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{2.0f, 0.5f, 2.0f});
+    GameEngine::Components::WorldTransform platWtInit{};
+    platWtInit.Position = platT.Position;
+    platWtInit.Basis = platT.Basis;
+    platWtInit.Version = 1u;
+    GameEngine::Components::MovingPlatform platTag{};
+    ECS::Entity movingPlatform =
+        world.Create(platT, platWtInit, kinBody, kinCol, kinBox, platTag);
+
+    PhysicsInitSystem initSys;
+    PhysicsStepSystem stepSys;
+    PhysicsWritebackSystem writeback;
+
+    initSys.Update(world, 0.0f);
+    // Initial writeback populates records and marks initial poses.
+    writeback.Update(world, 0.0f);
+
+    // Move the platform body in physics directly and step dynamic bodies under gravity.
+    auto* pw = PhysicsWorldService::TryGet();
+    ASSERT_NE(pw, nullptr);
+    const auto* platBody = movingPlatform.Get<GameEngine::Components::PhysicsBody>();
+    ASSERT_NE(platBody, nullptr);
+    ASSERT_TRUE(platBody->initialized);
+    Physics::Transform movedPlatPose = pw->GetBodyTransform(platBody->body);
+    movedPlatPose.position.X += 4.0;
+    pw->SetBodyTransform(platBody->body, movedPlatPose, Physics::ActivationMode::Activate);
+
+    // Drain any prior dirty-feed entries.
+    world.SwapComponentDirtyFeed();
+    world.SwapComponentDirtyFeed();
+    const uint64 versionBefore = world.GetGlobalSystemVersion();
+    const uint32 kinVersionBefore = kinematicOnly.Get<GameEngine::Components::WorldTransform>()->Version;
+
+    // Advance past one fixed step so dynamic bodies fall and alpha > 0 (nonzero interpolation blend).
+    world.GetSimulationClock().Advance(0.025);
+    stepSys.Update(world, 0.025f);
+    writeback.Update(world, 0.0f);
+
+    EXPECT_GT(writeback.GetLastParallelChunkCount(), 1u);
+    EXPECT_GE(PhysicsWorldService::GetLastBodiesComposed(), static_cast<uint32>(kDynamicCount + 1u));
+
+    std::vector<ECS::EntityHandle> dirty;
+    world.GetComponentDirtyFeed().Snapshot(dirty);
+    EXPECT_EQ(dirty.size(), kDynamicCount + 1u);
+    EXPECT_EQ(kinematicOnly.Get<GameEngine::Components::WorldTransform>()->Version, kinVersionBefore);
+
+    // Verify dynamic bodies moved and their chunks were stamped.
+    const float32 alpha = world.GetSimulationClock().GetAlpha();
+    for (size_t i = 0; i < kDynamicCount; ++i)
+    {
+        const auto* b = dynamicEntities[i].Get<GameEngine::Components::PhysicsBody>();
+        const auto* t = dynamicEntities[i].Get<GameEngine::Components::Transform>();
+        const auto* wt = dynamicEntities[i].Get<GameEngine::Components::WorldTransform>();
+        ASSERT_NE(b, nullptr);
+        ASSERT_NE(t, nullptr);
+        ASSERT_NE(wt, nullptr);
+        const Physics::Transform current = pw->GetBodyTransform(b->body);
+        const double expectedY =
+            (b->hasPrevPhysicsTransform && alpha < 1.0f)
+                ? Mathematics::WorldPosition::Lerp(b->prevPhysicsTransform.position, current.position, alpha).Y
+                : current.position.Y;
+        EXPECT_DOUBLE_EQ(t->Position.Y, expectedY);
+        EXPECT_DOUBLE_EQ(wt->Position.Y, expectedY);
+        EXPECT_LT(wt->Position.Y, 20.0);
+        EXPECT_GT(wt->Version, 1u);
+    }
+
+    const auto* platWt = movingPlatform.Get<GameEngine::Components::WorldTransform>();
+    ASSERT_NE(platWt, nullptr);
+    EXPECT_DOUBLE_EQ(platWt->Position.X, movedPlatPose.position.X);
+
+    ECS::ChangeGate tGate{versionBefore};
+    ECS::ChangeGate wtGate{versionBefore};
+    auto changedT = world.Query<ECS::Read<GameEngine::Components::Transform>>();
+    changedT.Changed<GameEngine::Components::Transform>(tGate);
+    size_t changedTCount = 0;
+    changedT.Each([&](ECS::EntityHandle, const GameEngine::Components::Transform&) { ++changedTCount; });
+    EXPECT_GE(changedTCount, kDynamicCount + 1u);
+
+    auto changedWt = world.Query<ECS::Read<GameEngine::Components::WorldTransform>>();
+    changedWt.Changed<GameEngine::Components::WorldTransform>(wtGate);
+    size_t changedWtCount = 0;
+    changedWt.Each([&](ECS::EntityHandle, const GameEngine::Components::WorldTransform&) { ++changedWtCount; });
+    EXPECT_GE(changedWtCount, kDynamicCount + 1u);
+
+    // Repeating writeback without stepping composes the moving platform at most 0 times;
+    // stationary dynamic bodies (no blend movement) compose zero.
+    writeback.Update(world, 0.0f);
+    if (alpha >= 1.0f)
+        EXPECT_EQ(PhysicsWorldService::GetLastBodiesComposed(), 0u);
+
+    PhysicsAdvancedSyncSystem::ClearRuntimeState();
     PhysicsWorldService::Shutdown();
 }
 

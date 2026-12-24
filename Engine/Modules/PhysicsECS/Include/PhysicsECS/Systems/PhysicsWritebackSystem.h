@@ -13,6 +13,12 @@ public:
 
     const char* GetName() const override { return "PhysicsWritebackSystem"; }
     void Update(ECS::World& world, float32 deltaTime) override;
+
+    // Number of parallel chunks executed by the last Update (0 when serial or empty).
+    size_t GetLastParallelChunkCount() const { return m_LastParallelChunkCount; }
+
+private:
+    size_t m_LastParallelChunkCount = 0;
 };
 
 } // namespace GameEngine::PhysicsECS
