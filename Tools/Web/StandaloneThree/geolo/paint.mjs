@@ -41,9 +41,11 @@ execFileSync(process.execPath, [
     requestFile,
     directory,
 ]);
-const files = JSON.parse(readFileSync(requestFile));
+const baked = JSON.parse(readFileSync(requestFile));
 patches.forEach((p, i) => {
-    p.model = files[i] ? join(directory, files[i]) : null;
+    const entry = input.instanceData ? baked[i] : { model: baked[i] };
+    p.model = entry?.model ? join(directory, entry.model) : null;
+    if (input.instanceData) p.tufts = entry?.tufts ?? [];
 });
 writeFileSync(
     requestFile,

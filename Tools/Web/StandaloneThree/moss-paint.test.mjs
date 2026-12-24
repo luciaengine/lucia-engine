@@ -113,6 +113,208 @@ test('Gold joins paint across a duplicated edge, feathers to bare rock and stays
     }
 });
 
+test('coat uses smooth BLEND alpha with wide feathered rim while 3D tufts stay OPAQUE', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lucia-moss-blend-'));
+    try {
+        await cp(new URL('./moss/', import.meta.url), join(dir, 'moss'), { recursive: true });
+        await symlink(
+            new URL('../../../Apps/WebLibrary/ts/node_modules/', import.meta.url),
+            join(dir, 'node_modules'),
+            'junction'
+        );
+        const position = [-1, 0, -1, -1, 0, 1, 1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0, -1];
+        const stamp = {
+            position: [0, 0, 0],
+            basis: [0.5, 0, 0, 0, 0.0875, 0, 0, 0, 0.5],
+            face: 0,
+            opacity: 0.95,
+            preset: 0
+        };
+        const request = join(dir, 'stroke.json');
+        await writeFile(
+            request,
+            JSON.stringify({ position, indices: [0, 1, 2, 3, 4, 5], stamps: [stamp], instanceData: true })
+        );
+        execFileSync(process.execPath, [join(dir, 'moss/paint.mjs'), request, dir]);
+        const [result] = JSON.parse(await readFile(request));
+        assert.ok(result.model, 'coat stamp must publish a coat GLB');
+        assert.ok(result.tufts.length > 1, 'coat stamp must emit 3D tufts');
+
+        const coatGlb = await readFile(join(dir, result.model));
+        const coatJsonLen = coatGlb.readUInt32LE(12);
+        const coatDoc = JSON.parse(coatGlb.subarray(20, 20 + coatJsonLen));
+        const coatBin = coatGlb.subarray(28 + coatJsonLen);
+        assert.equal(coatDoc.materials[0].alphaMode, 'BLEND', 'coat material must use BLEND for feathered edges');
+        assert.equal(coatDoc.materials[0].alphaCutoff, undefined, 'BLEND coat material must not emit alphaCutoff');
+
+        const tuftGlb = await readFile(join(dir, result.tufts[0].model));
+        const tuftJsonLen = tuftGlb.readUInt32LE(12);
+        const tuftDoc = JSON.parse(tuftGlb.subarray(20, 20 + tuftJsonLen));
+        assert.equal(tuftDoc.materials[0].alphaMode, 'OPAQUE', '3D tuft template must stay OPAQUE');
+        assert.equal(tuftDoc.materials[0].alphaCutoff, undefined, 'OPAQUE tuft template must not emit alphaCutoff');
+
+        const atlas = coatDoc.bufferViews[coatDoc.images[0].bufferView];
+        const png = coatBin.subarray(atlas.byteOffset, atlas.byteOffset + atlas.byteLength);
+        const width = png.readUInt32BE(16);
+        const idat = png.indexOf('IDAT');
+        const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+        const distinctAlpha = new Set();
+        let transparent = 0,
+            feathered = 0,
+            opaque = 0;
+        for (let row = 0; row < pixels.length; row += width * 4 + 1) {
+            for (let x = 0; x < width; ++x) {
+                const a = pixels[row + 4 + 4 * x];
+                distinctAlpha.add(a);
+                if (a === 0) ++transparent;
+                else if (a === 255) ++opaque;
+                else ++feathered;
+            }
+        }
+        assert.ok(transparent > 0 && opaque > 0, 'coat must have both transparent rim and opaque core');
+        assert.ok(distinctAlpha.size > 64, `expected > 64 smooth alpha levels, got ${distinctAlpha.size}`);
+        assert.ok(
+            feathered / (feathered + opaque) > 0.2,
+            `expected wide feathered transition band (> 20% of nonzero texels), got ${(feathered / (feathered + opaque)).toFixed(3)}`
+        );
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('mossOnly emits 3D tufts seated on bare surface with null coat model and isolates neighboring coats', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lucia-moss-only-'));
+    try {
+        await cp(new URL('./moss/', import.meta.url), join(dir, 'moss'), { recursive: true });
+        await symlink(
+            new URL('../../../Apps/WebLibrary/ts/node_modules/', import.meta.url),
+            join(dir, 'node_modules'),
+            'junction'
+        );
+        const position = [-1, 0, -1, -1, 0, 1, 1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0, -1];
+        const baseStamp = {
+            position: [0, 0, 0],
+            basis: [0.5, 0, 0, 0, 0.0875, 0, 0, 0, 0.5],
+            face: 0,
+            opacity: 0.95,
+            preset: 0
+        };
+        const request = join(dir, 'stroke.json');
+        async function paint(stamps) {
+            await writeFile(
+                request,
+                JSON.stringify({ position, indices: [0, 1, 2, 3, 4, 5], stamps, instanceData: true })
+            );
+            execFileSync(process.execPath, [join(dir, 'moss/paint.mjs'), request, dir]);
+            return JSON.parse(await readFile(request));
+        }
+        const [solo] = await paint([{ ...baseStamp, mossOnly: true }]);
+        assert.equal(solo.model, null, 'mossOnly stamp must not emit a surface coat mesh');
+        assert.ok(solo.tufts.length > 1, 'mossOnly stamp must still emit 3D moss tufts');
+        // Cushion moss normally lifts its coat 2-4 cm; mossOnly tufts must sit on the bare host plane (y ≈ 0).
+        const maxTuftWorldY = Math.max(...solo.tufts.map((t) => t.position[1] * baseStamp.basis[4]));
+        assert.ok(
+            maxTuftWorldY < 0.005,
+            `expected mossOnly tufts seated on bare surface (y < 0.005m), got ${maxTuftWorldY.toFixed(4)}m`
+        );
+
+        const [aloneCoat] = await paint([{ ...baseStamp, position: [-0.35, 0, 0], mossOnly: false }]);
+        const [mixedCoat, mixedMossOnly] = await paint([
+            { ...baseStamp, position: [-0.35, 0, 0], mossOnly: false },
+            { ...baseStamp, position: [-0.15, 0, 0], mossOnly: true }
+        ]);
+        assert.equal(mixedMossOnly.model, null, 'mixed mossOnly stamp must keep model null');
+        assert.ok(mixedMossOnly.tufts.length > 0, 'mixed mossOnly stamp must emit tufts');
+        // Compare coat geometry & atlas (ignoring extras.mossTufts which reflects tuft ownership in the overlap).
+        function coatMeshSignature(bytes) {
+            const len = bytes.readUInt32LE(12);
+            const doc = JSON.parse(bytes.subarray(20, 20 + len));
+            const bin = bytes.subarray(28 + len);
+            const posView = doc.bufferViews[doc.accessors[doc.meshes[0].primitives[0].attributes.POSITION].bufferView];
+            const atlasView = doc.bufferViews[doc.images[0].bufferView];
+            return {
+                charts: doc.asset.extras.mossCharts,
+                positions: bin.subarray(posView.byteOffset, posView.byteOffset + posView.byteLength),
+                atlas: bin.subarray(atlasView.byteOffset, atlasView.byteOffset + atlasView.byteLength)
+            };
+        }
+        const aloneSig = coatMeshSignature(await readFile(join(dir, aloneCoat.model)));
+        const mixedSig = coatMeshSignature(await readFile(join(dir, mixedCoat.model)));
+        assert.deepEqual(
+            mixedSig.charts,
+            aloneSig.charts,
+            'an overlapping mossOnly stamp must not alter or carve holes in a neighboring coat'
+        );
+        assert.ok(mixedSig.positions.equals(aloneSig.positions), 'neighboring coat mesh positions must stay identical');
+        assert.ok(mixedSig.atlas.equals(aloneSig.atlas), 'neighboring coat atlas must stay identical');
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('density scales emitted tuft count monotonically for single and mixed-density stamps', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lucia-moss-density-'));
+    try {
+        await cp(new URL('./moss/', import.meta.url), join(dir, 'moss'), { recursive: true });
+        await symlink(
+            new URL('../../../Apps/WebLibrary/ts/node_modules/', import.meta.url),
+            join(dir, 'node_modules'),
+            'junction'
+        );
+        const position = [-1, 0, -1, -1, 0, 1, 1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0, -1];
+        const baseStamp = {
+            position: [0, 0, 0],
+            basis: [0.5, 0, 0, 0, 0.0875, 0, 0, 0, 0.5],
+            face: 0,
+            opacity: 0.95,
+            preset: 0
+        };
+        const request = join(dir, 'stroke.json');
+        async function paint(stamps) {
+            await writeFile(
+                request,
+                JSON.stringify({ position, indices: [0, 1, 2, 3, 4, 5], stamps, instanceData: true })
+            );
+            execFileSync(process.execPath, [join(dir, 'moss/paint.mjs'), request, dir]);
+            return JSON.parse(await readFile(request));
+        }
+        const [low] = await paint([{ ...baseStamp, density: 0.4 }]);
+        const [normal] = await paint([{ ...baseStamp, density: 1.0 }]);
+        const [high] = await paint([{ ...baseStamp, density: 2.0 }]);
+        assert.ok(low.tufts.length > 0, 'low density must still produce tufts');
+        assert.ok(
+            low.tufts.length < normal.tufts.length,
+            `expected density 0.4 (${low.tufts.length}) < density 1.0 (${normal.tufts.length})`
+        );
+        assert.ok(
+            normal.tufts.length < high.tufts.length,
+            `expected density 1.0 (${normal.tufts.length}) < density 2.0 (${high.tufts.length})`
+        );
+        assert.ok(
+            high.tufts.length > normal.tufts.length * 1.5,
+            `expected density 2.0 (${high.tufts.length}) substantially denser than 1.0 (${normal.tufts.length})`
+        );
+
+        const [mixedLow, mixedHigh] = await paint([
+            { ...baseStamp, position: [-0.45, 0, 0.35], face: 0, density: 0.4 },
+            { ...baseStamp, position: [0.45, 0, -0.35], face: 1, density: 2.0 }
+        ]);
+        assert.ok(mixedLow.tufts.length > 0, 'mixed sparse stamp must keep some tufts');
+        assert.ok(
+            mixedLow.tufts.length * 2 < mixedHigh.tufts.length,
+            `expected mixed sparse (${mixedLow.tufts.length}) much lower than dense (${mixedHigh.tufts.length})`
+        );
+        const [skipped, regionalHigh] = await paint([
+            { ...baseStamp, position: [-0.45, 0, 0.35], face: 0, density: 0.4, bake: false },
+            { ...baseStamp, position: [0.45, 0, -0.35], face: 1, density: 2.0 }
+        ]);
+        assert.equal(skipped.model, null);
+        assert.equal(regionalHigh.tufts.length, mixedHigh.tufts.length, 'regional bake must match full bake tuft count');
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
 test('encodePatch encodes tangent-space normal green channel along -dP/dV per glTF 2.0 convention', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lucia-moss-normal-'));
     try {

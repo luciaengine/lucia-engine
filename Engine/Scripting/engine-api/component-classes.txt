@@ -69,6 +69,7 @@ MeshRenderer: game data, a full mirror
 MicroScatterLayerSettings: element struct, mirrored inside its owner
 MorphTargetWeights: game data, a full mirror
 MossLayerSettings: element struct, mirrored inside its owner
+MossPatch: editor-only, no mirror (@ge-editor-only)
 MotionBlurEffect: game data, a full mirror
 Name: game data, a full mirror
 NavigationAgent: game data, a full mirror

@@ -84,6 +84,53 @@ test('a painted boulder can switch detail, regenerate after reopen, and restore 
         const [paintFile] = JSON.parse(await readFile(paintRequest));
         assert.ok(paintFile, 'painting the dense rock produced no surface mesh');
         assert.equal(readModel(join(moss, paintFile)).doc.asset.extras.geoloBind.level, 0);
+        assert.equal(
+            readModel(join(moss, paintFile)).doc.materials[0].alphaMode,
+            'BLEND',
+            'generated rock moss coat must preserve smooth BLEND alphaMode',
+        );
+
+        // Verify instanceData path (used by Editor) supports BLEND coat, mossOnly, and density on generated rocks.
+        async function paintInstance(stamps) {
+            const instancePaint = join(dir, 'paint-inst.json');
+            await writeFile(
+                instancePaint,
+                JSON.stringify({
+                    assets,
+                    current: high.model,
+                    original,
+                    hostBasis: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                    instanceData: true,
+                    stamps,
+                }),
+            );
+            execFileSync(process.execPath, [join(dir, 'geolo/paint.mjs'), instancePaint, moss], {
+                timeout: 15000,
+            });
+            return JSON.parse(await readFile(instancePaint));
+        }
+        const [instCoat] = await paintInstance([
+            { position: atHigh.position, basis: stamp.basis, preset: 0, opacity: 0.95, density: 0.4 },
+        ]);
+        const [instMossOnly] = await paintInstance([
+            { position: atHigh.position, basis: stamp.basis, preset: 0, opacity: 0.95, mossOnly: true, density: 2.0 },
+        ]);
+        assert.ok(instCoat.model, 'coat stamp on generated rock must return a coat model');
+        assert.equal(readModel(join(moss, instCoat.model)).doc.materials[0].alphaMode, 'BLEND');
+        assert.equal(instMossOnly.model, null, 'mossOnly stamp on generated rock must omit coat model');
+        assert.ok(
+            instMossOnly.tufts.length > instCoat.tufts.length,
+            `expected density 2.0 mossOnly (${instMossOnly.tufts.length}) > density 0.4 coat (${instCoat.tufts.length})`,
+        );
+        const regenMossOnly = await generate(128, 32, {
+            model: null,
+            position: atHigh.position,
+            basis: stamp.basis,
+            tufts: instMossOnly.tufts,
+        });
+        assert.equal(regenMossOnly.patches[0].model, null);
+        assert.equal(regenMossOnly.patches[0].tufts.length, instMossOnly.tufts.length);
+
         const medium = await generate(128, 32, atHigh);
         const highAgain = await generate(32, 128, { ...stamp, ...medium.patches[0] });
         assert.deepEqual(

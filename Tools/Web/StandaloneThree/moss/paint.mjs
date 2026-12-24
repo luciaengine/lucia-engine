@@ -3,7 +3,8 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { BufferGeometry, Float32BufferAttribute, Vector3, Matrix3, Matrix4, Box3, MathUtils } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Vector3, Matrix3, Matrix4, Box3, MathUtils, Triangle } from 'three';
+import { cellSeed } from './upstream/seed.js';
 import { createSurfaceField } from './upstream/surface-field.js';
 import { getSurfaceData } from './upstream/surface-geometry.js';
 import { surfacePixels } from './upstream/surface-map.js';
@@ -20,9 +21,13 @@ const stamps = input.stamps.map((s) => {
     const basis = new Matrix3().fromArray(s.basis),
         center = new Vector3(...s.position);
     const radius = new Vector3().fromArray(s.basis).length() / 2;
+    const rawDensity = s.density === undefined ? 1 : Number(s.density);
+    const density = Number.isFinite(rawDensity) ? Math.max(0, rawDensity) : 1;
     bounds.union(new Box3(center.clone(), center.clone()).expandByScalar(radius + 0.09));
     return {
         ...s,
+        density,
+        mossOnly: Boolean(s.mossOnly),
         center,
         radius,
         inverse: basis.clone().invert(),
@@ -41,6 +46,10 @@ try {
     field = createSurfaceField({ ...options, bounds });
 }
 const targets = stamps.filter(s => s.bake !== false);
+const coatStamps = stamps.filter((s) => !s.mossOnly);
+const coatTargets = targets.filter((s) => !s.mossOnly);
+const hasMossOnly = stamps.some((s) => s.mossOnly);
+const initialFieldState = hasMossOnly && coatTargets.length ? field.snapshot() : null;
 for (const s of stamps) {
     if (s.bake === false && !targets.some(t => t.center.distanceTo(s.center) <= t.radius + s.radius + .18)) continue;
     // Brush history is stored in scene entities. Replay in authored order on one
@@ -52,10 +61,13 @@ for (const s of stamps) {
         strength: s.opacity
     });
 }
+const maxDensity = stamps.reduce((best, s) => Math.max(best, s.density), 0);
+const detailDensity = Math.max(0, 2074 * maxDensity);
+const maxTufts = Math.min(100000, Math.max(0, Math.round(Math.max(4240, field.net.surfaceArea * 2074) * maxDensity)));
 const { index, attributes, tufts } = getSurfaceData(field, {
     lod: 'near',
-    maxTufts: 4240,
-    detailDensity: 2074
+    maxTufts,
+    detailDensity
 });
 const grain = surfacePixels();
 // Adapted from WeedsJS surfacePrint and the near coat material in surface-cover.js (MIT).
@@ -83,10 +95,10 @@ function surfaceInk(vertices, weights) {
     }
     const weights3 = n.map((x) => x ** 4);
     const sum = Math.max(0.001, weights3[0] + weights3[1] + weights3[2]);
-    function sample(u, v, ch) {
+    function sample(u, v, ch, period = 0.175) {
         const repeat = (x) => ((x % grain.width) + grain.width) % grain.width;
-        const x = (u * grain.width) / 0.175 - 0.5,
-            y = (v * grain.height) / 0.175 - 0.5;
+        const x = (u * grain.width) / period - 0.5,
+            y = (v * grain.height) / period - 0.5;
         const i = Math.floor(x),
             j = Math.floor(y);
         const byte = (a, b) => grain.data[4 * (repeat(b) * grain.width + repeat(a)) + ch] / 255;
@@ -101,11 +113,14 @@ function surfaceInk(vertices, weights) {
         [p[0], p[2]],
         [p[0], p[1]]
     ];
-    const channel = (axis, ch) => (sample(...axesUV[axis], ch) * weights3[axis]) / sum;
-    const project = (ch) => channel(0, ch) + channel(1, ch) + channel(2, ch);
+    const channel = (axis, ch, period = 0.175) => (sample(...axesUV[axis], ch, period) * weights3[axis]) / sum;
+    const project = (ch, period = 0.175) =>
+        channel(0, ch, period) + channel(1, ch, period) + channel(2, ch, period);
     const green = project(1),
         weave = MathUtils.lerp(project(0), green, crust) - 0.493;
-    const breakup = (weave * 0.33 + (green - 0.5) * 0.094) * MathUtils.smoothstep(mass, 0.036, 0.202);
+    const macro = MathUtils.lerp(project(0, 0.46), project(1, 0.46), crust) - 0.493;
+    const breakup =
+        (weave * 0.36 + macro * 0.24 + (green - 0.5) * 0.11) * MathUtils.smoothstep(mass, 0.036, 0.32);
     const grad = (axis, ch) => channel(axis, ch) - ((128 / 255) * weights3[axis]) / sum;
     const slope = new Vector3(grad(1, 2) + grad(2, 2), grad(0, 3) + grad(2, 3), grad(0, 2) + grad(1, 3));
     const axis = surfaceNormal.normalize();
@@ -114,41 +129,19 @@ function surfaceInk(vertices, weights) {
     return {
         rgba: [
             ...color.map((x) => x * Math.max(0.197, 1 + 1.419 * weave)),
-            MathUtils.smoothstep(mass + breakup, 0.119, 0.293)
+            MathUtils.smoothstep(mass + breakup, 0.075, 0.52)
         ],
         normal,
         roughness: MathUtils.clamp(0.956 - moisture * 0.289 - 0.135 * weave, 0.48, 0.993)
     };
 }
 const v = () => new Vector3();
-const vertices = new Map();
-function coatVertex(i) {
-    if (!vertices.has(i)) {
-        const p = v().fromArray(attributes.position, 3 * i),
-            n = v().fromArray(attributes.normal, 3 * i);
-        vertices.set(i, {
-            p,
-            n,
-            print: v()
-                .fromArray(attributes.root, 3 * i)
-                .lerp(p, 0.782),
-            axis: v()
-                .fromArray(attributes.baseNormal, 3 * i)
-                .lerp(n, 0.842),
-            mass: attributes.layer[4 * i],
-            moisture: attributes.layer[4 * i + 1],
-            crust: attributes.layer[4 * i + 2],
-            rgba: [...attributes.color.subarray(i * 3, i * 3 + 3), 1]
-        });
-    }
-    return vertices.get(i);
-}
 // Partition only the exported triangles. They retain the same positions, pigment
 // and normals on both sides of each ownership boundary.
-function closest(p) {
-    let owner = stamps[0],
+function closest(p, candidates = stamps) {
+    let owner = candidates[0],
         best = Infinity;
-    for (const s of stamps) {
+    for (const s of candidates) {
         const d = p.distanceToSquared(s.center) / (s.radius * s.radius);
         if (d < best) {
             best = d;
@@ -157,12 +150,93 @@ function closest(p) {
     }
     return owner;
 }
-for (let t = 0; t < index.length; t += 3) {
-    const triangle = [coatVertex(index[t]), coatVertex(index[t + 1]), coatVertex(index[t + 2])];
-    if (triangle.every((a) => a.mass <= 0.036)) continue;
-    const owner = closest(v().add(triangle[0].p).add(triangle[1].p).add(triangle[2].p).divideScalar(3));
-    if (owner.bake !== false) owner.triangles.push(triangle);
+function buildRootProjector(surfaceIndex, surfaceAttributes) {
+    const cellSize = 0.06;
+    const grid = new Map();
+    const cellKey = (x, y, z) => `${x},${y},${z}`;
+    const tris = [];
+    for (let t = 0; t < surfaceIndex.length; t += 3) {
+        const i0 = surfaceIndex[t],
+            i1 = surfaceIndex[t + 1],
+            i2 = surfaceIndex[t + 2];
+        const a = v().fromArray(surfaceAttributes.position, 3 * i0);
+        const b = v().fromArray(surfaceAttributes.position, 3 * i1);
+        const c = v().fromArray(surfaceAttributes.position, 3 * i2);
+        const tri = {
+            a,
+            b,
+            c,
+            triangle: new Triangle(a, b, c),
+            ra: v().fromArray(surfaceAttributes.root, 3 * i0),
+            rb: v().fromArray(surfaceAttributes.root, 3 * i1),
+            rc: v().fromArray(surfaceAttributes.root, 3 * i2),
+            na: v().fromArray(surfaceAttributes.baseNormal, 3 * i0),
+            nb: v().fromArray(surfaceAttributes.baseNormal, 3 * i1),
+            nc: v().fromArray(surfaceAttributes.baseNormal, 3 * i2)
+        };
+        const minX = Math.floor(Math.min(a.x, b.x, c.x) / cellSize);
+        const maxX = Math.floor(Math.max(a.x, b.x, c.x) / cellSize);
+        const minY = Math.floor(Math.min(a.y, b.y, c.y) / cellSize);
+        const maxY = Math.floor(Math.max(a.y, b.y, c.y) / cellSize);
+        const minZ = Math.floor(Math.min(a.z, b.z, c.z) / cellSize);
+        const maxZ = Math.floor(Math.max(a.z, b.z, c.z) / cellSize);
+        const id = tris.length;
+        tris.push(tri);
+        for (let x = minX; x <= maxX; ++x)
+            for (let y = minY; y <= maxY; ++y)
+                for (let z = minZ; z <= maxZ; ++z) {
+                    const key = cellKey(x, y, z);
+                    let bucket = grid.get(key);
+                    if (!bucket) {
+                        bucket = [];
+                        grid.set(key, bucket);
+                    }
+                    bucket.push(id);
+                }
+    }
+    const candidatePt = v(),
+        bestPt = v(),
+        bary = v(),
+        baseNormal = v();
+    return function projectToRoot(point) {
+        const cx = Math.floor(point.x / cellSize),
+            cy = Math.floor(point.y / cellSize),
+            cz = Math.floor(point.z / cellSize);
+        let bestTri = null,
+            bestDistSq = Infinity;
+        for (let dx = -1; dx <= 1; ++dx)
+            for (let dy = -1; dy <= 1; ++dy)
+                for (let dz = -1; dz <= 1; ++dz) {
+                    const bucket = grid.get(cellKey(cx + dx, cy + dy, cz + dz));
+                    if (!bucket) continue;
+                    for (const id of bucket) {
+                        const tri = tris[id];
+                        tri.triangle.closestPointToPoint(point, candidatePt);
+                        const d2 = candidatePt.distanceToSquared(point);
+                        if (d2 < bestDistSq) {
+                            bestDistSq = d2;
+                            bestTri = tri;
+                            bestPt.copy(candidatePt);
+                        }
+                    }
+                }
+        if (!bestTri) return point;
+        Triangle.getBarycoord(bestPt, bestTri.a, bestTri.b, bestTri.c, bary);
+        baseNormal
+            .set(0, 0, 0)
+            .addScaledVector(bestTri.na, bary.x)
+            .addScaledVector(bestTri.nb, bary.y)
+            .addScaledVector(bestTri.nc, bary.z)
+            .normalize();
+        return point
+            .set(0, 0, 0)
+            .addScaledVector(bestTri.ra, bary.x)
+            .addScaledVector(bestTri.rb, bary.y)
+            .addScaledVector(bestTri.rc, bary.z)
+            .addScaledVector(baseNormal, 0.0005);
+    };
 }
+const projectToRoot = targets.some((s) => s.mossOnly) ? buildRootProjector(index, attributes) : null;
 mkdirSync(directory, { recursive: true });
 function publish(bytes, prefix = '') {
     const file = prefix + createHash('sha256').update(bytes).digest('hex') + '.glb';
@@ -181,6 +255,15 @@ for (const batch of tufts) {
         const center = v().setFromMatrixPosition(matrix);
         const owner = closest(center);
         if (owner.bake === false) continue;
+        if (maxDensity > 0 && owner.density < maxDensity) {
+            const hash = cellSeed(
+                713,
+                Math.round(center.x * 1e4),
+                Math.round(center.y * 1e4) ^ Math.imul(Math.round(center.z * 1e4), 0x9e3779b1)
+            );
+            if ((hash >>> 0) / 4294967296 >= owner.density / maxDensity) continue;
+        }
+        if (owner.mossOnly && projectToRoot) projectToRoot(center);
         if (!file) {
             const vertices = [];
             for (let j = 0; j < template.position.length; j += 3)
@@ -201,8 +284,61 @@ for (const batch of tufts) {
             basis: basis.toArray(), color: [...batch.color.slice(3*i, 3*i+3)].map(x => 4*x) });
     }
 }
+if (coatTargets.length) {
+    let coatIndex = index,
+        coatAttributes = attributes;
+    if (hasMossOnly) {
+        field.restore(initialFieldState);
+        for (const s of coatStamps) {
+            if (s.bake === false && !coatTargets.some((t) => t.center.distanceTo(s.center) <= t.radius + s.radius + 0.18))
+                continue;
+            field.paint(s.center, {
+                faceIndex: s.face,
+                radius: s.radius,
+                species: species[s.preset],
+                strength: s.opacity
+            });
+        }
+        ({ index: coatIndex, attributes: coatAttributes } = getSurfaceData(field, {
+            lod: 'near',
+            maxTufts: 0,
+            detailDensity: 0
+        }));
+    }
+    const vertices = new Map();
+    function coatVertex(i) {
+        if (!vertices.has(i)) {
+            const p = v().fromArray(coatAttributes.position, 3 * i),
+                n = v().fromArray(coatAttributes.normal, 3 * i);
+            vertices.set(i, {
+                p,
+                n,
+                print: v()
+                    .fromArray(coatAttributes.root, 3 * i)
+                    .lerp(p, 0.782),
+                axis: v()
+                    .fromArray(coatAttributes.baseNormal, 3 * i)
+                    .lerp(n, 0.842),
+                mass: coatAttributes.layer[4 * i],
+                moisture: coatAttributes.layer[4 * i + 1],
+                crust: coatAttributes.layer[4 * i + 2],
+                rgba: [...coatAttributes.color.subarray(i * 3, i * 3 + 3), 1]
+            });
+        }
+        return vertices.get(i);
+    }
+    for (let t = 0; t < coatIndex.length; t += 3) {
+        const triangle = [coatVertex(coatIndex[t]), coatVertex(coatIndex[t + 1]), coatVertex(coatIndex[t + 2])];
+        if (triangle.every((a) => a.mass <= 0.036)) continue;
+        const owner = closest(
+            v().add(triangle[0].p).add(triangle[1].p).add(triangle[2].p).divideScalar(3),
+            coatStamps
+        );
+        if (owner.bake !== false) owner.triangles.push(triangle);
+    }
+}
 const charts = new CoatCharts();
-for (const s of targets) {
+for (const s of coatTargets) {
     if (!s.previous || s.previous !== basename(s.previous) || !s.previous.endsWith('.glb')) continue;
     const path = join(directory, s.previous);
     if (existsSync(path)) {
@@ -214,7 +350,7 @@ for (const s of targets) {
     }
 }
 const output = stamps.map(s => {
-    if (s.bake === false || !s.triangles.length) return null;
+    if (s.bake === false || s.mossOnly || !s.triangles.length) return null;
     return publish(encodePatch(s.triangles, s, surfaceInk, s.tufts, charts));
 });
 writeFileSync(requestPath, JSON.stringify(input.instanceData ? output.map((model, i) => ({ model, tufts: stamps[i].tufts ?? [] })) : output));

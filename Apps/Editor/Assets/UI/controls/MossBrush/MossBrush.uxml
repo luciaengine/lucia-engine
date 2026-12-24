@@ -6,6 +6,10 @@
   <Label text="Radius" />
   <Slider id="MossBrushRadius" class="moss-brush-slider" />
   <Label id="MossBrushSize" class="moss-brush-size" />
+  <Label text="Density" />
+  <Slider id="MossBrushDensity" class="moss-brush-slider" />
+  <Label id="MossBrushDensityValue" class="moss-brush-density-value" />
+  <Checkbox id="MossBrushMossOnly" class="moss-brush-moss-only" text="Moss only" />
   <Label id="MossBrushSeedCaption" text="Seed" />
   <Dropdown id="MossBrushSeed" class="moss-brush-seed" />
 </UIElement>

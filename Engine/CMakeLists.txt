@@ -333,6 +333,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/IesProfile.h
     Include/Components/Rendering/ReflectionProbe.h
     Include/Components/Rendering/DecalProjector.h
+    Include/Components/Rendering/MossPatch.h
     Include/Components/Rendering/PlanarReflection.h
     Include/Components/Rendering/LODGroup.h
     Include/Components/Rendering/FarRepresentation.h

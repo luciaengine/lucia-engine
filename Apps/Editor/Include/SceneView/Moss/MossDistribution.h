@@ -1,10 +1,30 @@
 #pragma once
 
 #include "Mathematics/Interpolation.h"
+#include <algorithm>
 #include <cmath>
 
 namespace GameEngine::Editor
 {
+inline constexpr float kMossBrushMinDensity = 0.25f;
+inline constexpr float kMossBrushMaxDensity = 2.5f;
+inline constexpr float kMossBrushDefaultDensity = 1.0f;
+
+inline float ClampMossDensity(float density)
+{
+    return std::clamp(density, kMossBrushMinDensity, kMossBrushMaxDensity);
+}
+
+inline int MossAutoSampleCount(float density)
+{
+    return std::max(1, static_cast<int>(std::lround(30.0f * ClampMossDensity(density))));
+}
+
+inline float MossAutoPatchSpacing(float patchRadius, float density)
+{
+    return patchRadius * 0.5f / std::sqrt(ClampMossDensity(density));
+}
+
 // A coherent field breaks up the slope bands; the seed shifts the same field on each stroke.
 inline float MossCoverage(float up, float x, float y, float z, unsigned seed)
 {

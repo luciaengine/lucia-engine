@@ -6,6 +6,7 @@
 #include "Components/Hierarchy.h"
 #include "Components/Rendering/DecalProjector.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/MossPatch.h"
 #include "Components/Transform.h"
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
@@ -19,6 +20,7 @@
 #include "Platform/Process.h"
 #include "Scene/SceneRaycast.h"
 #include "SceneView/Moss/MossBakeQueue.h"
+#include "SceneView/Moss/MossDistribution.h"
 #include "SceneView/Moss/MossTufts.h"
 #include "SceneView/SceneViewController.h"
 #include "Types/PathUtils.h"
@@ -38,6 +40,8 @@ struct Dab
     Components::WorldTransform Pose;
     size_t Species;
     float Opacity;
+    float Density;
+    bool MossOnly;
     bool Bake;
 };
 
@@ -177,7 +181,11 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
                   const float radius = glm::length(pose.Basis.GetGLM()[0]) * 0.5f;
                   const bool bake = std::ranges::any_of(regions, [&](const auto& region)
                   { return (pose.Position - region.Center).Length() <= radius + region.Radius + 0.18f; });
-                  dabs.push_back({entity, pose, static_cast<size_t>(preset - brushTextures.begin()), decal.Opacity, bake}); });
+                  const auto* meta = world.GetComponent<Components::MossPatch>(entity);
+                  const float density = meta ? ClampMossDensity(meta->Density) : kMossBrushDefaultDensity;
+                  const bool mossOnly = meta ? meta->MossOnly : false;
+                  dabs.push_back({entity, pose, static_cast<size_t>(preset - brushTextures.begin()), decal.Opacity,
+                                  density, mossOnly, bake}); });
     if (std::ranges::none_of(dabs, &Dab::Bake))
         return;
     // Entity order is stable across archetype changes and deterministic for overlapping species.
@@ -223,8 +231,14 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     {
         const auto p = dab.Pose.Position - host->Position;
         const auto& basis = dab.Pose.Basis.GetGLM();
-        nlohmann::json stamp{{"position", {p.x, p.y, p.z}}, {"opacity", dab.Opacity}, {"preset", dab.Species}, {"bake", dab.Bake}};
-        if (dab.Bake)
+        nlohmann::json stamp{
+            {"position", {p.x, p.y, p.z}},
+            {"opacity", dab.Opacity},
+            {"preset", dab.Species},
+            {"density", dab.Density},
+            {"mossOnly", dab.MossOnly},
+            {"bake", dab.Bake}};
+        if (dab.Bake && !dab.MossOnly)
         {
             const auto* previous = world.GetComponent<Components::MeshRenderer>(dab.Entity);
             AssetMetadata metadata{};

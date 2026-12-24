@@ -8,6 +8,7 @@
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/MossPatch.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Rendering/Sprite2D.h"
@@ -28,6 +29,7 @@ using GameEngine::Components::Light;
 using GameEngine::Components::LocalBounds;
 using GameEngine::Components::MeasureComponent;
 using GameEngine::Components::MeshRenderer;
+using GameEngine::Components::MossPatch;
 using GameEngine::Components::Name;
 using GameEngine::Components::Parent;
 using GameEngine::Components::ParticleCollisionEventsBuffer;
@@ -171,5 +173,12 @@ template PolyhavenPlaceholder* World::GetComponentForWrite<PolyhavenPlaceholder>
 template const PolyhavenPlaceholder* World::GetComponent<PolyhavenPlaceholder>(EntityHandle) const;
 template bool World::HasComponent<PolyhavenPlaceholder>(EntityHandle) const;
 template void World::RemoveComponent<PolyhavenPlaceholder>(EntityHandle);
+
+template void World::AddComponent<MossPatch>(EntityHandle, const MossPatch&);
+template void World::AddComponentImmediate<MossPatch>(EntityHandle, const MossPatch&);
+template MossPatch* World::GetComponentForWrite<MossPatch>(EntityHandle);
+template const MossPatch* World::GetComponent<MossPatch>(EntityHandle) const;
+template bool World::HasComponent<MossPatch>(EntityHandle) const;
+template void World::RemoveComponent<MossPatch>(EntityHandle);
 
 } // namespace GameEngine::ECS

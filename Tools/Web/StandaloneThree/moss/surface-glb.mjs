@@ -84,7 +84,7 @@ function chartKey(vertices) {
     const values = [];
     for (const v of vertices)
         values.push(...v.p.toArray(), ...v.n.toArray(), ...v.print.toArray(), ...v.axis.toArray(), ...v.rgba, v.moisture, v.mass, v.crust);
-    return createHash('sha256').update('WeedsJS coat chart v2').update(Buffer.from(new Float64Array(values).buffer)).digest('hex');
+    return createHash('sha256').update('WeedsJS coat chart v3').update(Buffer.from(new Float64Array(values).buffer)).digest('hex');
 }
 export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
     const keys = [];
@@ -198,6 +198,7 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
         bufferView: append(png(width, height, buffer)),
         mimeType: 'image/png'
     }));
+    const isCoat = coats > 0;
     const json = {
         asset: { version: '2.0', generator: 'Lucia WeedsJS surface brush', ...(keys.length ? { extras: { mossCharts: keys, mossTufts: tufts ?? [] } } : {}) },
         scene: 0,
@@ -206,9 +207,8 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
         meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, material: 0 }] }],
         materials: [
             {
-                name: 'Surface moss',
-                alphaMode: 'MASK',
-                alphaCutoff: 0.46,
+                name: isCoat ? 'Surface moss' : 'Moss tuft',
+                alphaMode: isCoat ? 'BLEND' : 'OPAQUE',
                 doubleSided: true,
                 normalTexture: { index: 1 },
                 pbrMetallicRoughness: {

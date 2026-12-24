@@ -5,6 +5,7 @@
 #include "Components/Name.h"
 #include "Components/Rendering/DecalProjector.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/MossPatch.h"
 #include "Components/Transform.h"
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
@@ -24,6 +25,7 @@
 #include "Types/FlatMap.h"
 #include "Types/StringId.h"
 #include "UI/ControlLayoutLoader.h"
+#include "UI/Controls/Checkbox.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/PictureChoiceField.h"
@@ -51,6 +53,19 @@ using Mathematics::WorldPosition;
 
 constexpr float kMinRadius = 0.05f;
 constexpr float kMaxRadius = 5.0f;
+constexpr float kPreviewDecalAlpha = 0.65f;
+constexpr float kPreviewEdgeFeather = 0.65f;
+
+ColorLinear PreviewDecalTint(size_t preset, bool mossOnly)
+{
+    const float alpha = mossOnly ? 0.0f : kPreviewDecalAlpha;
+    return preset == 0 ? ColorLinear{0.49f, 0.77f, 0.23f, alpha} : ColorLinear{1.0f, 1.0f, 1.0f, alpha};
+}
+
+std::string FormatDensityPercent(float density)
+{
+    return std::to_string(static_cast<int>(std::lround(100.0f * density))) + "%";
+}
 
 enum class BrushMode
 {
@@ -82,6 +97,8 @@ struct BrushSettings
 {
     BrushMode Mode = BrushMode::Paint;
     float Radius = 0.25f;
+    float Density = kMossBrushDefaultDensity;
+    bool MossOnly = false;
     unsigned Seed = 1;
     size_t Preset = 0;
 };
@@ -110,8 +127,9 @@ class MossStampCommand final : public IEditorCommand
 {
   public:
     MossStampCommand(ECS::World& world, EditorChangeNotifications* changes, ECS::EntityHandle parent,
-                     Components::Transform local, DecalProjector projector, GUID model)
-        : m_World(world), m_Changes(changes), m_Parent(parent), m_Local(local), m_Projector(projector), m_Model(model) {}
+                     Components::Transform local, DecalProjector projector, Components::MossPatch patch, GUID model)
+        : m_World(world), m_Changes(changes), m_Parent(parent), m_Local(local), m_Projector(projector), m_Patch(patch),
+          m_Model(model) {}
     const char* GetName() const override { return "Paint moss"; }
     void Do() override
     {
@@ -125,6 +143,7 @@ class MossStampCommand final : public IEditorCommand
         m_World.AddComponentImmediate(m_Stamp, Components::Parent{m_Parent});
         m_World.AddComponentImmediate(m_Stamp, m_Local);
         m_World.AddComponentImmediate(m_Stamp, m_Projector);
+        m_World.AddComponentImmediate(m_Stamp, m_Patch);
         Components::MeshRenderer mesh;
         mesh.modelAssetGuid.Guid = m_Model;
         mesh.shadowCasting = Components::ShadowCasting::Off;
@@ -143,6 +162,7 @@ class MossStampCommand final : public IEditorCommand
     ECS::EntityHandle m_Parent, m_Stamp{};
     Components::Transform m_Local;
     DecalProjector m_Projector;
+    Components::MossPatch m_Patch;
     GUID m_Model;
 };
 
@@ -316,6 +336,7 @@ class MossBrush final : public ISceneTool, public IGizmo
             return;
         if (m_Settings->Mode == BrushMode::Auto)
         {
+            const float minSpacing = MossAutoPatchSpacing(radius, m_Settings->Density);
             bool occupied = false;
             world.Query<ECS::Read<DecalProjector>, ECS::Read<Components::Parent>, ECS::Read<Components::Transform>>()
                 .Each([&](ECS::EntityHandle, const DecalProjector& stamp, const Components::Parent& owner,
@@ -324,7 +345,7 @@ class MossBrush final : public ISceneTool, public IGizmo
                     if (owner.Entity != hit.Entity || !IsBrushTexture(stamp.Texture.Guid) || stamp.Opacity <= 0.0f) return;
                     Components::WorldTransform pose;
                     Components::ComposeWorldPose(*parent, local, pose);
-                    occupied |= (pose.Position - hit.Point).Length() < radius * 0.5f; });
+                    occupied |= (pose.Position - hit.Point).Length() < minSpacing; });
             if (occupied)
                 return;
         }
@@ -339,14 +360,18 @@ class MossBrush final : public ISceneTool, public IGizmo
         DecalProjector decal;
         decal.Texture.Guid = m_BrushTextures[m_Settings->Preset];
         decal.Opacity = opacity;
-        if (m_Settings->Preset == 0)
-            decal.Tint = ColorLinear{0.49f, 0.77f, 0.23f, 1};
+        decal.Tint = PreviewDecalTint(m_Settings->Preset, m_Settings->MossOnly);
+        decal.EdgeFeather = kPreviewEdgeFeather;
         decal.ModulateSurface = true;
         decal.Intensity = 3.0f;
         decal.AngleFade = true;
+        Components::MossPatch patch;
+        patch.Density = ClampMossDensity(m_Settings->Density);
+        patch.MossOnly = m_Settings->MossOnly;
         m_Receivers.GetOrInsert(hit.Entity).push_back({hit.Point, radius});
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
-                                                                                hit.Entity, local, decal, m_Models[m_Settings->Preset]));
+                                                                                hit.Entity, local, decal, patch,
+                                                                                m_Models[m_Settings->Preset]));
     }
     bool ChangePatch(ECS::World& world, ECS::EntityHandle entity)
     {
@@ -369,6 +394,8 @@ class MossBrush final : public ISceneTool, public IGizmo
             const size_t current = std::find(m_BrushTextures.begin(), m_BrushTextures.end(), decal.Texture.Guid) - m_BrushTextures.begin();
             index = (current + std::uniform_int_distribution<size_t>(1, kPresets.size() - 1)(m_Random)) % kPresets.size();
         }
+        const auto* patch = world.GetComponent<Components::MossPatch>(entity);
+        const bool mossOnly = patch ? patch->MossOnly : false;
         const auto* existing = world.GetComponent<Components::MeshRenderer>(entity);
         if (existing && decal.Texture.Guid == m_BrushTextures[index] &&
             (decal.Tint.a == 0 || existing->modelAssetGuid.Guid == m_Models[index]))
@@ -378,8 +405,10 @@ class MossBrush final : public ISceneTool, public IGizmo
             mesh.shadowCasting = Components::ShadowCasting::Off;
         mesh.modelAssetGuid.Guid = m_Models[index];
         mesh.meshGpuHandleId = 0;
+        mesh.RenderLayers = Components::MeshRenderer{}.RenderLayers;
         decal.Texture.Guid = m_BrushTextures[index];
-        decal.Tint = index == 0 ? ColorLinear{0.49f, 0.77f, 0.23f, 1} : ColorLinear{1, 1, 1, 1};
+        decal.Tint = PreviewDecalTint(index, mossOnly);
+        decal.EdgeFeather = kPreviewEdgeFeather;
         decal.ModulateSurface = true;
         decal.Intensity = 3.0f;
         world.AddComponentImmediate(entity, decal);
@@ -464,9 +493,10 @@ class MossBrush final : public ISceneTool, public IGizmo
         if (!parent)
             return;
         const auto origin = parent->Position;
-        for (int sample = 0; sample < 30; ++sample)
+        const int samples = MossAutoSampleCount(m_Settings->Density);
+        for (int sample = 0; sample < samples; ++sample)
         {
-            const float distance = radius * std::sqrt((sample + 0.5f) / 30.0f);
+            const float distance = radius * std::sqrt((sample + 0.5f) / static_cast<float>(samples));
             const float angle = (sample + m_Settings->Seed % 4096u) * 2.399963f;
             const auto offset = tangent * (distance * std::cos(angle)) + side * (distance * std::sin(angle));
             const auto hit = Scene::RaycastScene({center.Point + offset + normal * radius, normal * -1.0f}, m_View.GetWorld(), options);
@@ -518,9 +548,12 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
     auto* mode = dynamic_cast<Dropdown*>(palette->FindById("MossBrushMode"_sid));
     auto* radius = dynamic_cast<Slider*>(palette->FindById("MossBrushRadius"_sid));
     auto* size = dynamic_cast<Label*>(palette->FindById("MossBrushSize"_sid));
+    auto* density = dynamic_cast<Slider*>(palette->FindById("MossBrushDensity"_sid));
+    auto* densityValue = dynamic_cast<Label*>(palette->FindById("MossBrushDensityValue"_sid));
+    auto* mossOnly = dynamic_cast<Checkbox*>(palette->FindById("MossBrushMossOnly"_sid));
     auto* seed = dynamic_cast<Dropdown*>(palette->FindById("MossBrushSeed"_sid));
     auto* caption = palette->FindById("MossBrushSeedCaption"_sid);
-    if (!mode || !radius || !size || !seed || !caption)
+    if (!mode || !radius || !size || !density || !densityValue || !mossOnly || !seed || !caption)
         return;
     auto showSeed = [seed, caption](bool show)
     {
@@ -573,12 +606,28 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
         };
         radius->SetOnValueChanging(updateRadius);
         radius->SetOnValueChanged(updateRadius);
+        density->SetTooltip("Moss tuft density multiplier (25% to 250%).");
+        density->SetMin(kMossBrushMinDensity);
+        density->SetMax(kMossBrushMaxDensity);
+        auto updateDensity = [settings, densityValue](const float& value)
+        {
+            settings->Density = ClampMossDensity(value);
+            densityValue->SetText(FormatDensityPercent(settings->Density));
+        };
+        density->SetOnValueChanging(updateDensity);
+        density->SetOnValueChanged(updateDensity);
+        mossOnly->SetTooltip("Paint 3D moss tufts only without baking or projecting the surface texture coat.");
+        mossOnly->SetOnValueChanged([settings](const bool& value)
+                                    { settings->MossOnly = value; });
     }
     const int index = static_cast<int>(settings->Mode);
     mode->SetSelectedIndexWithoutNotify(index);
     seed->SetSelectedIndexWithoutNotify(static_cast<int>(settings->Seed - 1));
     radius->SetValueWithoutNotify(settings->Radius);
     size->SetText(std::to_string(static_cast<int>(std::lround(100 * settings->Radius))) + " cm");
+    density->SetValueWithoutNotify(settings->Density);
+    densityValue->SetText(FormatDensityPercent(settings->Density));
+    mossOnly->SetValueWithoutNotify(settings->MossOnly);
     showSeed(settings->Mode == BrushMode::Auto);
 }
 
