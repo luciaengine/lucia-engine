@@ -3,7 +3,8 @@
 
 #include "Includes/screen_position.glsl"
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+// One 64-lane workgroup per (x, y) column integrates Z slices via Hillis-Steele inclusive prefix scan.
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 64) in;
 
 layout(set = 0, binding = 0, std140) uniform FroxelParamsBlock
 {
@@ -20,15 +21,20 @@ layout(set = 0, binding = 0, std140) uniform FroxelParamsBlock
 layout(set = 0, binding = 1) uniform sampler3D uFroxelInject;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image3D oFroxelIntegrated;
 
+shared vec3 sScatter[64];
+shared float sTrans[64];
+
 void main()
 {
-    const ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 xy = ivec2(gl_WorkGroupID.xy);
     if (xy.x >= int(uGridAndLightCount.x) || xy.y >= int(uGridAndLightCount.y))
         return;
 
     const float nearD = max(uCameraPosAndNear.w, 0.05);
     const float farD = max(uCameraForwardAndFar.w, nearD + 1.0);
     const uint slices = uGridAndLightCount.z;
+    const float depthRatio = farD / nearD;
+    const float sliceRatio = pow(depthRatio, 1.0 / float(max(slices, 1u)));
 
     const vec2 uv = (vec2(xy) + vec2(0.5)) / vec2(uGridAndLightCount.xy);
     const vec2 ndc = GE_ViewportUVToYUpNdc(uv);
@@ -40,27 +46,58 @@ void main()
     const float rayLen = length(rayDiff);
     const vec3 camFwd = normalize(uCameraForwardAndFar.xyz + vec3(0.0, 0.0, -1e-6));
     const vec3 rayDir = (rayLen > 1e-5) ? (rayDiff / rayLen) : camFwd;
-    const float cosView = max(dot(rayDir, camFwd), 0.15);
+    const float invCosView = 1.0 / max(dot(rayDir, camFwd), 0.15);
 
-    vec3 accumScatter = vec3(0.0);
-    float accumTransmittance = 1.0;
+    const uint lz = gl_LocalInvocationID.z;
+    vec3 carryScatter = vec3(0.0);
+    float carryTrans = 1.0;
 
-    for (uint z = 0u; z < slices; ++z)
+    for (uint baseZ = 0u; baseZ < slices; baseZ += 64u)
     {
-        const float t0 = float(z) / float(slices);
-        const float t1 = float(z + 1u) / float(slices);
-        const float z0 = nearD * pow(farD / nearD, t0);
-        const float z1 = nearD * pow(farD / nearD, t1);
-        const float stepLen = max((z1 - z0) / cosView, 1e-4);
+        const uint z = baseZ + lz;
+        vec3 sliceInteg = vec3(0.0);
+        float sliceT = 1.0;
+        if (z < slices)
+        {
+            const float z0 = nearD * pow(depthRatio, float(z) / float(slices));
+            const float z1 = z0 * sliceRatio;
+            const float stepLen = max((z1 - z0) * invCosView, 1e-4);
 
-        const vec4 voxel = texelFetch(uFroxelInject, ivec3(xy, int(z)), 0);
-        const vec3 S = max(voxel.rgb, vec3(0.0));
-        const float sigmaT = max(voxel.a, 0.0);
-        const float sliceT = exp(-sigmaT * stepLen);
-        const vec3 sliceInteg = (sigmaT > 1e-5) ? (S * ((1.0 - sliceT) / sigmaT)) : (S * stepLen);
+            const vec4 voxel = texelFetch(uFroxelInject, ivec3(xy, int(z)), 0);
+            const vec3 S = max(voxel.rgb, vec3(0.0));
+            const float sigmaT = max(voxel.a, 0.0);
+            sliceT = exp(-sigmaT * stepLen);
+            sliceInteg = (sigmaT > 1e-5) ? (S * ((1.0 - sliceT) / sigmaT)) : (S * stepLen);
+        }
 
-        accumScatter += accumTransmittance * sliceInteg;
-        accumTransmittance *= sliceT;
-        imageStore(oFroxelIntegrated, ivec3(xy, int(z)), vec4(accumScatter, accumTransmittance));
+        sScatter[lz] = sliceInteg;
+        sTrans[lz] = sliceT;
+        barrier();
+
+        for (uint offset = 1u; offset < 64u; offset <<= 1u)
+        {
+            vec3 curL = sScatter[lz];
+            float curT = sTrans[lz];
+            if (lz >= offset)
+            {
+                const vec3 frontL = sScatter[lz - offset];
+                const float frontT = sTrans[lz - offset];
+                curL = frontL + frontT * curL;
+                curT = frontT * curT;
+            }
+            barrier();
+            sScatter[lz] = curL;
+            sTrans[lz] = curT;
+            barrier();
+        }
+
+        const vec3 outL = carryScatter + carryTrans * sScatter[lz];
+        const float outT = carryTrans * sTrans[lz];
+        if (z < slices)
+            imageStore(oFroxelIntegrated, ivec3(xy, int(z)), vec4(outL, outT));
+
+        carryScatter = carryScatter + carryTrans * sScatter[63];
+        carryTrans = carryTrans * sTrans[63];
+        barrier();
     }
 }

@@ -70,6 +70,17 @@ inline constexpr double kVirtualShadowDeformedRefreshRowScale = 64.0;
 /// without waiting for in-flight lower-priority tiles to retire.
 uint32_t VirtualShadowRetirementReserve(uint32_t tileCount, uint32_t framesInFlight);
 
+/// Default starting physical pool size before demand grows it toward the configured cap.
+inline constexpr uint32_t kVirtualShadowInitialPoolPages = 256;
+
+/// Initial per-view physical pool size before demand grows it toward maxPages.
+uint32_t VirtualShadowInitialPoolPages(uint32_t maxPages);
+
+/// Next per-view physical pool size (doubling up to maxPages) so usable pages
+/// (pool - retirementReserve) cover demandCount without evicting visible pages.
+uint32_t VirtualShadowPoolPagesForDemand(uint32_t currentPages, uint32_t maxPages,
+                                         size_t demandCount, uint32_t framesInFlight);
+
 // CPU reference for a per-view page table backed by a bounded depth atlas.
 class VirtualShadowPageCache
 {

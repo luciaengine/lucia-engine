@@ -118,6 +118,23 @@ void main()
     const uint clusterId = tileX + tileY * clustersX + slice * (clustersX * clustersY);
     const uint clusterSlot = clusterId * maxLightsPerCluster;
 
+    const uint totalLightCount = LightBuffer.header.x;
+    if (totalLightCount == 0u)
+    {
+        // Uniform across the entire dispatch (safe for Vulkan, Metal, and WGSL):
+        // publish the header and empty cluster entry without unprojecting frustums
+        // or reading the depth min/max buffer.
+        if (lane == 0u)
+        {
+            if (clusterId == 0u)
+            {
+                ClusterBuffer.header = uvec4(clustersX, clustersY, depthSlices, maxLightsPerCluster);
+            }
+            ClusterBuffer.clusters[clusterId] = uvec2(clusterSlot, 0u);
+        }
+        return;
+    }
+
     // Init shared state.
     if (lane == 0u)
     {
@@ -217,9 +234,9 @@ void main()
     // --- Cooperative inner light loop ------------------------------------------
 
 #if defined(GE_COMPAT_PROFILE)
-    const uint lightCount = clusterActive ? LightBuffer.header.x : 0u;
+    const uint lightCount = clusterActive ? totalLightCount : 0u;
 #else
-    const uint lightCount = LightBuffer.header.x;
+    const uint lightCount = totalLightCount;
 #endif
     for (uint i = lane; i < lightCount; i += 64u)
     {

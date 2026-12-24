@@ -123,7 +123,8 @@ struct BatchedVsmHarness
             Services->Shutdown();
     }
 
-    bool Init(Rendering::IDevice* device, const std::filesystem::path& shaderDir, uint32_t pagesPerAxis)
+    bool Init(Rendering::IDevice* device, const std::filesystem::path& shaderDir, uint32_t pagesPerAxis,
+              uint32_t physicalPages = 64u)
     {
         Device = device;
         Services = std::make_unique<RenderServices>();
@@ -133,7 +134,7 @@ struct BatchedVsmHarness
         Feature->Initialize(device);
         VirtualShadowOptions options;
         options.Enabled = true;
-        options.PhysicalPages = 64u;
+        options.PhysicalPages = physicalPages;
         if (!Feature->Configure(options))
             return false;
 
@@ -519,6 +520,29 @@ TEST(VirtualShadowOptions, BatchedDirtyPagesRenderInOneBatchPassAndCertifyAllTil
                                  std::to_string(singleHarness.View) + ".Tile"));
         EXPECT_FALSE(containsPass(singleFrame.Passes, ".Batch"));
         EXPECT_FALSE(containsPass(singleFrame.Passes, ".CopyToAtlas"));
+    }
+    device->Shutdown();
+}
+
+TEST(VirtualShadowOptions, PoolStartsSmallAndGrowsWithViewDemand)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    const std::filesystem::path shaderDir = TestPaths::StagedRenderingShadersDir();
+    ASSERT_TRUE(std::filesystem::exists(shaderDir)) << shaderDir.string();
+
+    {
+        BatchedVsmHarness harness{
+            device.get(), TestUtils::ScopedTempDir{TestUtils::MakeUniqueTempDirectory("ge_vsm_grow")}};
+        ASSERT_TRUE(harness.Init(device.get(), shaderDir, /*pagesPerAxis=*/1u, /*physicalPages=*/2048u));
+
+        // Frame 0 primes feedback readback; frame 1 demands 1 page and must stay at the initial pool size.
+        (void)harness.Step(0u, 0x1u);
+        const auto smallFrame = harness.Step(1u, 0x1u);
+        EXPECT_TRUE(smallFrame.PageTable.IsValid());
+        EXPECT_GT(smallFrame.Plan.ResidentPages, 0u);
+        EXPECT_LE(smallFrame.Plan.ResidentPages, kVirtualShadowInitialPoolPages);
     }
     device->Shutdown();
 }

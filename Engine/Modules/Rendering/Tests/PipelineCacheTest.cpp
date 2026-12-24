@@ -567,3 +567,128 @@ TEST_F(VulkanPipelineCacheTest, MaybeFlushDirtyCachePersistsAfterSettleAndPeriod
     EXPECT_TRUE(cache->MaybeFlushDirtyCache(std::chrono::steady_clock::now() + std::chrono::seconds(65)));
     EXPECT_EQ(cache->GetDirtyPipelineCount(), 0u);
 }
+
+TEST_F(VulkanPipelineCacheTest, SaveCacheRemovesFileAndSkipsWriteWhenDriverCacheExceedsMaxSize) {
+    GameEngine::TestUtils::ScopedTempDir root(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("pipeline_cache_size_cap"));
+    const std::filesystem::path directory = root.Path() / "PipelineCache";
+    const std::filesystem::path file = directory / "vulkan_pipeline_cache.bin";
+
+    std::unique_ptr<IDevice> device = CreateHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no Vulkan device";
+    VkDevice vkDevice = static_cast<VulkanDevice&>(*device).GetVkDevice();
+
+    // Seed a valid persisted cache file using the default MaxCacheSize.
+    {
+        VulkanPipelineCache::Config seedConfig;
+        seedConfig.CacheDirectory = directory;
+        seedConfig.PersistToDisk = true;
+        VulkanPipelineCache seedCache(vkDevice, seedConfig);
+        ASSERT_TRUE(seedCache.Initialize());
+        seedCache.Shutdown();
+    }
+    ASSERT_TRUE(std::filesystem::exists(file)) << file;
+
+    // Reopen with a cap smaller than any valid VkPipelineCacheHeaderVersionOne.
+    VulkanPipelineCache::Config cappedConfig;
+    cappedConfig.CacheDirectory = directory;
+    cappedConfig.PersistToDisk = true;
+    cappedConfig.MaxCacheSize = 16;
+
+    ScopedLogCapture capture;
+    VulkanPipelineCache cache(vkDevice, cappedConfig);
+    ASSERT_TRUE(cache.Initialize());
+    cache.RecordPipelineCreation(1.0, /*wasCached=*/false);
+    ASSERT_EQ(cache.GetDirtyPipelineCount(), 1u);
+
+    EXPECT_FALSE(cache.SaveCache());
+    EXPECT_FALSE(std::filesystem::exists(file)) << file;
+    EXPECT_EQ(cache.GetDirtyPipelineCount(), 0u);
+    EXPECT_EQ(cache.GetFlushCount(), 0u);
+    EXPECT_GT(cache.GetStatistics().CacheSize, cappedConfig.MaxCacheSize);
+    EXPECT_EQ(capture.CountLinesContaining("PipelineCache: Saving"), 0u);
+    EXPECT_EQ(capture.CountLinesContaining("exceeds limit"), 1u);
+
+    // A second save suppresses duplicate warning spam and keeps the file removed.
+    cache.RecordPipelineCreation(2.0, /*wasCached=*/false);
+    EXPECT_FALSE(cache.SaveCache());
+    EXPECT_FALSE(std::filesystem::exists(file)) << file;
+    EXPECT_EQ(cache.GetDirtyPipelineCount(), 0u);
+    EXPECT_EQ(capture.CountLinesContaining("exceeds limit"), 1u);
+
+    // MaybeFlushDirtyCache also clears the dirty counter without flushing or rewriting.
+    cache.RecordPipelineCreation(3.0, /*wasCached=*/false);
+    EXPECT_FALSE(cache.MaybeFlushDirtyCache(std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+    EXPECT_EQ(cache.GetDirtyPipelineCount(), 0u);
+    EXPECT_EQ(cache.GetFlushCount(), 0u);
+    EXPECT_FALSE(std::filesystem::exists(file)) << file;
+
+    cache.Shutdown();
+}
+
+TEST_F(VulkanPipelineCacheTest, InMemoryCacheExceedingMaxSizeTouchesNoFile) {
+    GameEngine::TestUtils::ScopedTempDir root(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("pipeline_cache_in_memory_cap"));
+    const std::filesystem::path directory = root.Path() / "PipelineCache";
+    const std::filesystem::path file = directory / "test_cache.bin";
+    const std::vector<uint8_t> sentinel = {'k', 'e', 'e', 'p'};
+    std::filesystem::create_directories(directory);
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(sentinel.data()), static_cast<std::streamsize>(sentinel.size()));
+    }
+
+    std::unique_ptr<IDevice> device = CreateHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no Vulkan device";
+    VkDevice vkDevice = static_cast<VulkanDevice&>(*device).GetVkDevice();
+
+    VulkanPipelineCache::Config config;
+    config.CacheDirectory = directory;
+    config.CacheFileName = "test_cache.bin";
+    config.PersistToDisk = false;
+    config.MaxCacheSize = 16;
+
+    VulkanPipelineCache cache(vkDevice, config);
+    ASSERT_TRUE(cache.Initialize());
+    EXPECT_FALSE(cache.SaveCache());
+    EXPECT_TRUE(std::filesystem::exists(file)) << file;
+    EXPECT_EQ(ReadFileBytes(file), sentinel);
+    EXPECT_GT(cache.GetStatistics().CacheSize, config.MaxCacheSize);
+    cache.Shutdown();
+}
+
+TEST_F(VulkanPipelineCacheTest, OversizedFileOnDiskIsReplacedAfterColdStart) {
+    GameEngine::TestUtils::ScopedTempDir root(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("pipeline_cache_oversized_load"));
+    const std::filesystem::path directory = root.Path() / "PipelineCache";
+    const std::filesystem::path file = directory / "vulkan_pipeline_cache.bin";
+
+    constexpr uint32_t kMaxCacheSize = 4096;
+    const std::vector<uint8_t> oversizedPayload(8192, 'z');
+    WriteCacheFile(file, oversizedPayload,
+                   GameEngine::Hashing::Fnv1a64(oversizedPayload.data(), oversizedPayload.size()));
+    const uintmax_t plantedSize = std::filesystem::file_size(file);
+
+    std::unique_ptr<IDevice> device = CreateHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no Vulkan device";
+    VkDevice vkDevice = static_cast<VulkanDevice&>(*device).GetVkDevice();
+
+    VulkanPipelineCache::Config config;
+    config.CacheDirectory = directory;
+    config.PersistToDisk = true;
+    config.MaxCacheSize = kMaxCacheSize;
+
+    ScopedLogCapture capture;
+    VulkanPipelineCache cache(vkDevice, config);
+    ASSERT_TRUE(cache.Initialize());
+    EXPECT_EQ(capture.CountLinesContaining("implausible payload size"), 1u);
+    cache.Shutdown();
+
+    ASSERT_TRUE(std::filesystem::exists(file)) << file;
+    const uintmax_t replacedSize = std::filesystem::file_size(file);
+    EXPECT_LE(replacedSize, sizeof(CacheFileHeader) + kMaxCacheSize);
+    EXPECT_LT(replacedSize, plantedSize);
+}

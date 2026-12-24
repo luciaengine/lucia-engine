@@ -60,6 +60,26 @@ uint32_t VirtualShadowRetirementReserve(uint32_t tileCount, uint32_t framesInFli
     return static_cast<uint32_t>(std::min<uint64_t>(desired, tileCount / 4u));
 }
 
+uint32_t VirtualShadowInitialPoolPages(uint32_t maxPages)
+{
+    return std::min(maxPages, kVirtualShadowInitialPoolPages);
+}
+
+uint32_t VirtualShadowPoolPagesForDemand(uint32_t currentPages, uint32_t maxPages,
+                                         size_t demandCount, uint32_t framesInFlight)
+{
+    uint32_t pages = std::clamp(currentPages, VirtualShadowInitialPoolPages(maxPages), maxPages);
+    while (pages < maxPages)
+    {
+        const uint32_t reserve = VirtualShadowRetirementReserve(pages, framesInFlight);
+        const uint32_t usable = pages > reserve ? pages - reserve : 0u;
+        if (demandCount <= usable)
+            break;
+        pages = std::min(maxPages, pages <= maxPages / 2u ? pages * 2u : maxPages);
+    }
+    return pages;
+}
+
 VirtualShadowPageCache::VirtualShadowPageCache(uint32_t tileCount)
     : m_Tiles(tileCount)
 {

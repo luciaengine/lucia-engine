@@ -91,6 +91,8 @@ class VulkanPipelineCache
 
     // Writes the driver's cache data to the file. When the data is the payload that the file
     // held at Initialize or got at the last save, nothing is written and the call succeeds.
+    // When the driver's cache exceeds MaxCacheSize, removes the persisted file (if PersistToDisk
+    // is true) so the next session starts fresh and returns false.
     bool SaveCache();
     // Flushes the dirty pipeline cache to disk once compilation settles (DirtySettleDelay since
     // the last miss) or PeriodicFlushInterval has elapsed since the last flush. Fast no-op
@@ -166,6 +168,8 @@ class VulkanPipelineCache
     // What the file holds, as this object last read or wrote it; empty when the file held no
     // usable cache. SaveCache compares the driver's data with it.
     std::optional<PayloadIdentity> m_PersistedPayload;
+    // Set under m_SaveMutex once the driver cache exceeds MaxCacheSize so warning and removal run once per session.
+    bool m_SizeCapExceeded = false;
 
     bool CreateCacheDirectory();
     // Reads and validates the machine-global cache file in one open. Another process can save the

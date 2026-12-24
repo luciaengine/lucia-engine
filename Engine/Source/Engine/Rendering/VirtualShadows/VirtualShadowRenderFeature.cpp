@@ -483,7 +483,7 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
     CollectRetiredViews();
     auto& entry = m_Views.GetOrInsert(view);
     if (!entry)
-        entry = std::make_unique<ViewState>(m_NextViewGeneration++, PhysicalPages());
+        entry = std::make_unique<ViewState>(m_NextViewGeneration++, VirtualShadowInitialPoolPages(PhysicalPages()));
     auto& state = *entry;
     if (state.PlanFrame == &frame && state.PlanFrameIndex == frame.FrameIndex())
         return state.Plan;
@@ -604,6 +604,19 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
     state.DirectionalPagesResident = false;
     if (!demand.empty())
     {
+        const uint32_t maxPages = PhysicalPages();
+        const uint32_t targetPages =
+            VirtualShadowPoolPagesForDemand(state.PhysicalPages, maxPages, demand.size(), framesInFlight);
+        if (targetPages != state.PhysicalPages)
+        {
+            state.PhysicalPages = targetPages;
+            state.Cache = VirtualShadowPageCache(targetPages);
+            state.Certificates.assign(targetPages, std::nullopt);
+            state.PhysicalAtlas = {};
+            state.PhysicalMinMaxAtlas = {};
+            ++state.AtlasGeneration;
+        }
+
         Rendering::TextureDesc descriptor{};
         descriptor.width = descriptor.height = kVirtualShadowPageTexels;
         descriptor.arrayLayers = state.PhysicalPages;

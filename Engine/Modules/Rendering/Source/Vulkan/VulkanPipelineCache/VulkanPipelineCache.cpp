@@ -72,6 +72,8 @@ bool VulkanPipelineCache::Initialize()
     // Seed from the persisted cache when a valid file exists. LoadCacheData makes the one read
     // of the file; a second read here could race a concurrent save of another engine process.
     // An in-memory cache starts empty: no file is read.
+    m_PersistedPayload.reset();
+    m_SizeCapExceeded = false;
     std::optional<LoadedCache> loaded;
     if (m_Config.PersistToDisk)
         loaded = LoadCacheData();
@@ -136,6 +138,45 @@ bool VulkanPipelineCache::SaveCache()
     VkResult result = vkGetPipelineCacheData(m_Device, m_PipelineCache, &cacheSize, nullptr);
     if (result != VK_SUCCESS || cacheSize == 0)
     {
+        return false;
+    }
+
+    // Drivers never evict pipeline cache entries. If the cache grows past MaxCacheSize, drop the
+    // persisted file so the next session starts fresh and avoid copying or writing the blob.
+    if (cacheSize > m_Config.MaxCacheSize)
+    {
+        const auto cachePath = GetCacheFilePath();
+        if (!m_SizeCapExceeded)
+        {
+            m_SizeCapExceeded = true;
+            if (m_Config.PersistToDisk)
+            {
+                Logger::Log::Warning(
+                    "PipelineCache: driver cache size {} bytes exceeds limit {} bytes; removing {} so the next session starts fresh",
+                    cacheSize, m_Config.MaxCacheSize, PathToUtf8(cachePath));
+                std::error_code removeEc;
+                std::filesystem::remove(cachePath, removeEc);
+                if (removeEc)
+                {
+                    Logger::Log::Warning("PipelineCache: failed to remove oversized cache {}: {}",
+                                         PathToUtf8(cachePath), removeEc.message());
+                }
+            }
+            else
+            {
+                Logger::Log::Warning(
+                    "PipelineCache: driver cache size {} bytes exceeds limit {} bytes; skipping persistence",
+                    cacheSize, m_Config.MaxCacheSize);
+            }
+        }
+        m_PersistedPayload.reset();
+        {
+            std::lock_guard<std::mutex> statsLock(m_StatisticsMutex);
+            m_Statistics.CacheSize = cacheSize;
+        }
+        m_LastFlushTime = std::chrono::steady_clock::now();
+        if (dirtySnapshot > 0)
+            m_DirtyPipelinesSinceSave.fetch_sub(dirtySnapshot, std::memory_order_acq_rel);
         return false;
     }
 
@@ -343,14 +384,25 @@ std::optional<VulkanPipelineCache::LoadedCache> VulkanPipelineCache::LoadCacheDa
 
 void VulkanPipelineCache::ClearCache()
 {
-    auto cachePath = GetCacheFilePath();
-    if (std::filesystem::exists(cachePath))
     {
-        std::filesystem::remove(cachePath);
+        std::lock_guard<std::mutex> saveLock(m_SaveMutex);
+        auto cachePath = GetCacheFilePath();
+        std::error_code removeEc;
+        if (std::filesystem::exists(cachePath, removeEc) && !removeEc)
+        {
+            std::filesystem::remove(cachePath, removeEc);
+            if (removeEc)
+            {
+                Logger::Log::Warning("PipelineCache: failed to remove cache {}: {}",
+                                     PathToUtf8(cachePath), removeEc.message());
+            }
+        }
+        m_PersistedPayload.reset();
+        m_SizeCapExceeded = false;
     }
-    m_PersistedPayload.reset();
 
     // Reset statistics
+    std::lock_guard<std::mutex> statsLock(m_StatisticsMutex);
     m_Statistics = {};
 }
 

@@ -554,6 +554,28 @@ TEST(VirtualShadowPageCacheTests, RetirementReserveScalesWithInFlightFramesAndPo
     EXPECT_EQ(VirtualShadowRetirementReserve(64, 3), 16u);
 }
 
+TEST(VirtualShadowPageCacheTests, InitialPoolSizeAndDemandGrowthDoubleUpToCap)
+{
+    EXPECT_EQ(VirtualShadowInitialPoolPages(2048), 256u);
+    EXPECT_EQ(VirtualShadowInitialPoolPages(64), 64u);
+    EXPECT_EQ(VirtualShadowInitialPoolPages(0), 0u);
+
+    constexpr uint32_t kCap = 2048;
+    constexpr uint32_t kFramesInFlight = 3;
+    const uint32_t reserve256 = VirtualShadowRetirementReserve(256, kFramesInFlight);
+    const uint32_t usable256 = 256u - reserve256;
+    const uint32_t usable512 = 512u - VirtualShadowRetirementReserve(512, kFramesInFlight);
+    const uint32_t usable1024 = 1024u - VirtualShadowRetirementReserve(1024, kFramesInFlight);
+
+    EXPECT_EQ(VirtualShadowPoolPagesForDemand(256, kCap, 1, kFramesInFlight), 256u);
+    EXPECT_EQ(VirtualShadowPoolPagesForDemand(256, kCap, usable256, kFramesInFlight), 256u);
+    EXPECT_EQ(VirtualShadowPoolPagesForDemand(256, kCap, usable256 + 1, kFramesInFlight), 512u);
+    EXPECT_EQ(VirtualShadowPoolPagesForDemand(512, kCap, usable512 + 1, kFramesInFlight), 1024u);
+    EXPECT_EQ(VirtualShadowPoolPagesForDemand(1024, kCap, usable1024 + 1, kFramesInFlight), 2048u);
+    EXPECT_EQ(VirtualShadowPoolPagesForDemand(2048, kCap, 10000, kFramesInFlight), 2048u);
+    EXPECT_EQ(VirtualShadowPoolPagesForDemand(64, 64, 500, kFramesInFlight), 64u);
+}
+
 TEST(VirtualShadowPageCacheTests, RetirementReserveKeepsCoarsestDirectionalPagesResidentUnderOverflowChurn)
 {
     constexpr uint32_t kPoolTiles = 256;

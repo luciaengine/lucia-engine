@@ -284,9 +284,7 @@ VolumetricFroxelOutputs VolumetricFroxelLightingFeature::DeclarePasses(
             cl->Dispatch(injX, injY, injZ);
         });
 
-    // 2. Raymarch front-to-back along depth slices.
-    const uint32_t scatX = (gw + 7u) / 8u;
-    const uint32_t scatY = (gh + 7u) / 8u;
+    // 2. Parallel prefix-scan integration front-to-back along depth slices (one 64-lane group per column).
     frame.AddComputePass(
         "NextGen.FroxelScatter", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
@@ -295,7 +293,7 @@ VolumetricFroxelOutputs VolumetricFroxelLightingFeature::DeclarePasses(
             builder.Read(injectTex, RenderGraph::RGTextureRead::Sampled);
             builder.Write(integTex, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, injectTex, integTex, paramsBuf, paramsOffset, scatX, scatY](RenderGraph::RGContext& ctx)
+        [this, injectTex, integTex, paramsBuf, paramsOffset, gw, gh](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -322,7 +320,7 @@ VolumetricFroxelOutputs VolumetricFroxelLightingFeature::DeclarePasses(
                 return;
             cl->SetPipeline(pipe);
             cl->BindDescriptorSet(0u, ds, pipe);
-            cl->Dispatch(scatX, scatY, 1u);
+            cl->Dispatch(gw, gh, 1u);
         });
 
     // 3. Apply trilinear integrated froxel volumetric lighting & aerial perspective to SceneColor.
