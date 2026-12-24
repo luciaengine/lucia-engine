@@ -3584,3 +3584,38 @@ TEST(WindowInputRoutingTests, ALockedMoveReachesGameplayInWindowClientUnits)
 
     EXPECT_EQ(runtime.GetMouseDelta(), Mathematics::Vector2(120.0f, -10.0f));
 }
+
+TEST(WindowInputRoutingTests, SetCursorSkipsRedundantPlatformApplies)
+{
+    NullPlatformSession platform;
+    ASSERT_TRUE(platform.IsNullPlatform());
+
+    Platform::Window window;
+    ASSERT_TRUE(CreateTestWindow(window, /*visible=*/true));
+
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 0u);
+
+    window.SetCursor(Platform::Window::CursorType::Hand);
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 1u);
+
+    for (int i = 0; i < 5; ++i)
+        window.SetCursor(Platform::Window::CursorType::Hand);
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 1u);
+
+    // Grab maps to the same GLFW_HAND_CURSOR shape as Hand, so no OS cursor churn occurs.
+    window.SetCursor(Platform::Window::CursorType::Grab);
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 1u);
+
+    window.SetCursor(Platform::Window::CursorType::IBeam);
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 2u);
+
+    window.SetCursor(Platform::Window::CursorType::Hidden);
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 3u);
+    window.SetCursor(Platform::Window::CursorType::Hidden);
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 3u);
+
+    window.ResetCursor();
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 4u);
+    window.ResetCursor();
+    EXPECT_EQ(window.GetCursorApplyCountForTests(), 4u);
+}

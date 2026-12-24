@@ -811,6 +811,8 @@ void Window::Destroy()
     glfwSetWindowUserPointer(m_Handle, nullptr);
     UnlockCursor();
     m_CursorHidden = false;
+    m_CursorType.reset();
+    m_CursorShape = 0;
     // Clean up custom cursor
     if (m_Cursor)
     {
@@ -1965,24 +1967,32 @@ void Window::SetCursor(CursorType type)
 {
     if (!m_Handle)
         return;
+    if (m_CursorType.has_value() && *m_CursorType == type)
+        return;
+    m_CursorType = type;
 
 #if defined(__EMSCRIPTEN__)
     GeWebSetCanvasCursor(WebCanvasCssCursor(type));
+    ++m_CursorApplyCount;
     return;
 #endif
 
-    // Destroy previous custom cursor if any
-    if (m_Cursor)
-    {
-        glfwDestroyCursor(m_Cursor);
-        m_Cursor = nullptr;
-    }
-
-    m_CursorHidden = type == CursorType::Hidden;
-    if (!m_CursorLocked)
+    const bool nextHidden = (type == CursorType::Hidden);
+    const bool hiddenChanged = (nextHidden != m_CursorHidden);
+    m_CursorHidden = nextHidden;
+    if (!m_CursorLocked && hiddenChanged)
         glfwSetInputMode(m_Handle, GLFW_CURSOR, m_CursorHidden ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
     if (m_CursorHidden)
+    {
+        if (m_Cursor)
+        {
+            glfwDestroyCursor(m_Cursor);
+            m_Cursor = nullptr;
+            m_CursorShape = 0;
+        }
+        ++m_CursorApplyCount;
         return;
+    }
 
     int glfwShape = GLFW_ARROW_CURSOR;
     switch (type)
@@ -2010,18 +2020,37 @@ void Window::SetCursor(CursorType type)
         default: break;
     }
 
+    if (m_Cursor && m_CursorShape == glfwShape)
+    {
+        if (hiddenChanged)
+            ++m_CursorApplyCount;
+        return;
+    }
+
+    // Destroy previous custom cursor if any.
+    if (m_Cursor)
+    {
+        glfwDestroyCursor(m_Cursor);
+        m_Cursor = nullptr;
+    }
     m_Cursor = glfwCreateStandardCursor(glfwShape);
+    m_CursorShape = m_Cursor ? glfwShape : 0;
     if (m_Cursor)
         glfwSetCursor(m_Handle, m_Cursor);
+    ++m_CursorApplyCount;
 }
 
 void Window::ResetCursor()
 {
     if (!m_Handle)
         return;
+    if (!m_CursorType.has_value() && !m_Cursor && !m_CursorHidden)
+        return;
+    m_CursorType.reset();
 
 #if defined(__EMSCRIPTEN__)
     GeWebSetCanvasCursor("default");
+    ++m_CursorApplyCount;
     return;
 #endif
 
@@ -2029,12 +2058,15 @@ void Window::ResetCursor()
     {
         glfwDestroyCursor(m_Cursor);
         m_Cursor = nullptr;
+        m_CursorShape = 0;
     }
 
+    const bool wasHidden = m_CursorHidden;
     m_CursorHidden = false;
-    if (!m_CursorLocked)
+    if (!m_CursorLocked && wasHidden)
         glfwSetInputMode(m_Handle, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     glfwSetCursor(m_Handle, nullptr); // reset to default
+    ++m_CursorApplyCount;
 }
 
 void Window::LockCursor(LockedCursorMotion motion)

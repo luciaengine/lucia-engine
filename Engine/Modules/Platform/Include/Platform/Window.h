@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -247,6 +248,8 @@ class Window
     };
     void SetCursor(CursorType type);
     void ResetCursor(); // restore default arrow
+    // Count of OS cursor changes applied (test diagnostic).
+    uint64_t GetCursorApplyCountForTests() const { return m_CursorApplyCount; }
 
     // What a locked cursor reports as it moves.
     enum class LockedCursorMotion
@@ -310,6 +313,9 @@ class Window
 #endif
     void* m_UserPtr = nullptr;
     struct GLFWcursor* m_Cursor = nullptr; // custom cursor (if set)
+    std::optional<CursorType> m_CursorType;
+    int m_CursorShape = 0; // Active GLFW standard cursor constant, or 0 when default/none.
+    uint64_t m_CursorApplyCount = 0; // Count of OS cursor changes applied (test diagnostic).
     bool m_CursorLocked = false;
     bool m_CursorHidden = false;
     float m_UiContentScale = 0.0f;         // 0 = unset; otherwise pushed by UI layer
