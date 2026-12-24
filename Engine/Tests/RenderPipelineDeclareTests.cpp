@@ -49751,7 +49751,7 @@ TEST(RenderPipelineDeclareTests, EmitterMisUsesTheSameGeometryAsTheLightSample)
     ASSERT_LT(sample, evaluate);
     EXPECT_LT(core.find("areaLum = area * lumE;", sample), evaluate);
     EXPECT_LT(core.find("dist * dist / absCosL", sample), evaluate);
-    const auto exact = core.find("void EvalExactNee(");
+    const auto exact = core.find("void EvalExactNeeWithMode(");
     const auto light = core.find("PtEmitterSample(triIdx, tUv", exact);
     const auto weight = core.find("PtLightMisWeight(bounce, pdfNee, pdfBsdf)", exact);
     ASSERT_LT(light, weight);
@@ -49762,7 +49762,7 @@ TEST(RenderPipelineDeclareTests, EmitterMisUsesTheSameGeometryAsTheLightSample)
 TEST(RenderPipelineDeclareTests, StandaloneSingleLightRetainsBothDrawsBeforeEmitterSampling)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    const auto start = core.find("void EvalExactNee(");
+    const auto start = core.find("void EvalExactNeeWithMode(");
     ASSERT_NE(start, std::string::npos);
     const auto nee = core.substr(start, core.find("\n}", start) - start);
     const auto single = nee.find("if (PtStandaloneEmitterPair())");
@@ -49810,7 +49810,7 @@ TEST(RenderPipelineDeclareTests, BoxEmitterPairsOppositeTrianglesWithEqualArea)
 TEST(RenderPipelineDeclareTests, StandaloneEmitterPairKeepsSampleWeightAndRandomSequence)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    const auto start = core.find("void EvalExactNee(");
+    const auto start = core.find("void EvalExactNeeWithMode(");
     ASSERT_NE(start, std::string::npos);
     const auto nee = core.substr(start, core.find("\n}", start) - start);
     EXPECT_NE(core.find("bool PtStandaloneEmitterPair()\n{\n    return (uFlags.z & 32768u) != 0u;"), std::string::npos);
@@ -49981,12 +49981,12 @@ TEST(RenderPipelineDeclareTests, ShortEmissiveListsKeepLowerBoundTies)
 TEST(RenderPipelineDeclareTests, FlatNormalFallbackPreservesTheGeometricShadingFrame)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    const auto start = core.find("GE_HitSurface UnpackHitSurface(");
+    const auto start = core.find("GE_HitSurface UnpackHitSurfaceOpts(");
     ASSERT_NE(start, std::string::npos);
     const auto hit = core.substr(start, core.find("\n}", start) - start);
     EXPECT_NE(hit.find("uint flatNormal = uExtraCounts.y - 1u;"), std::string::npos);
-    EXPECT_NE(hit.find("bool sampleNormal = normalMap != 0u && normalMap != flatNormal;"), std::string::npos);
-    EXPECT_NE(hit.find("bool sampleCoatNormal = coatMap != flatNormal &&"), std::string::npos);
+    EXPECT_NE(hit.find("bool sampleNormal = !diffuseBounce && normalMap != 0u && normalMap != flatNormal;"), std::string::npos);
+    EXPECT_NE(hit.find("bool sampleCoatNormal = !diffuseBounce && coatMap != flatNormal &&"), std::string::npos);
     EXPECT_NE(hit.find("sampleNormal || sampleCoatNormal || virtualMaterial"), std::string::npos);
     EXPECT_NE(hit.find("uint stSlot = sampleNormal || !sampleCoatNormal ? 1u : 5u;"), std::string::npos);
     EXPECT_LT(hit.find("if (hasTangentFrame && sampleNormal)"), hit.find("vec3 tsN = GE_DecodeTangentNormal("));
@@ -49996,7 +49996,7 @@ TEST(RenderPipelineDeclareTests, PathTracingSkipsOnlyWhiteDefaultsForMultiplicat
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
     EXPECT_NE(core.find("return index == uDefaultWhite ? 0u : index;"), std::string::npos);
-    const auto start = core.find("GE_HitSurface UnpackHitSurface(");
+    const auto start = core.find("GE_HitSurface UnpackHitSurfaceOpts(");
     ASSERT_NE(start, std::string::npos);
     const auto hit = core.substr(start, core.find("bool needsUV", start) - start);
     for (int slot : {0, 2, 3, 4})
@@ -50008,7 +50008,7 @@ TEST(RenderPipelineDeclareTests, PathTracingSkipsOnlyWhiteDefaultsForMultiplicat
 TEST(RenderPipelineDeclareTests, UntexturedHitsSkipUvFetchUnlessTheMaterialNeedsCoordinates)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    const auto start = core.find("GE_HitSurface UnpackHitSurface(");
+    const auto start = core.find("GE_HitSurface UnpackHitSurfaceOpts(");
     ASSERT_NE(start, std::string::npos);
     const auto hit = core.substr(start, core.find("\n}", start) - start);
     const auto guard = hit.find("bool hasUV = needsUV &&");

@@ -460,14 +460,13 @@ uint PcgHash(uint v)
     return (word >> 22u) ^ word;
 }
 
-// One refresh per 2x2 quad per frame. Rotate each quad independently so
-// aligned row strides cannot concentrate all updates in the same columns.
+// Rotate cache refresh at 8x4 tile granularity so whole Wave32 groups exit
+// together on a cache hit instead of diverging per 2x2 quad.
 uint PtRefreshPhase(uint pixel)
 {
     uvec2 xy = uvec2(pixel % uDims.x, pixel / uDims.x);
-    uint quad = (xy.x >> 1u) + (xy.y >> 1u) * ((uDims.x + 1u) >> 1u);
-    uint lane = (xy.x & 1u) | ((xy.y & 1u) << 1u);
-    return lane ^ (PcgHash(quad) & 3u);
+    uint tile = (xy.x >> 3u) + (xy.y >> 2u) * ((uDims.x + 7u) >> 3u);
+    return PcgHash(tile) & 3u;
 }
 
 float Rand01(inout uint rng)
@@ -1012,7 +1011,7 @@ GE_MeshGeometryDesc FetchMeshDesc(uint instIdx, uint meshIndex)
 }
 
 // Pass the clamped row index so each hit reads only the fields it needs.
-vec4 SampleMatSlot(uint row, uint slot, vec2 uv0, vec4 fallback)
+vec4 SampleMatSlotLod(uint row, uint slot, vec2 uv0, vec4 fallback, float lod)
 {
 #ifdef GE_NO_BINDLESS_TEXTURES
     return fallback;
@@ -1021,8 +1020,13 @@ vec4 SampleMatSlot(uint row, uint slot, vec2 uv0, vec4 fallback)
         return fallback;
     vec2 uv = GE_TransformUV(uv0, ge_ptMaterials[row].TextureST[slot], ge_ptMaterials[row].TextureST2[slot]);
     uint smp = (ge_ptMaterials[row].SamplerIndices[(slot >> 3) & 1u] >> ((slot & 7u) * 4u)) & 0xFu;
-    return textureLod(GE_BTEX(ge_ptMaterials[row].TextureIndices[slot], smp), uv, 0.0);
+    return textureLod(GE_BTEX(ge_ptMaterials[row].TextureIndices[slot], smp), uv, lod);
 #endif
+}
+
+vec4 SampleMatSlot(uint row, uint slot, vec2 uv0, vec4 fallback)
+{
+    return SampleMatSlotLod(row, slot, uv0, fallback, 0.0);
 }
 
 mat3 PtInstanceNormalMatrix(uint index)
@@ -1681,10 +1685,18 @@ uint PtNonWhiteMap(uint index)
     return index == uDefaultWhite ? 0u : index;
 }
 
-GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
+GE_HitSurface UnpackHitSurfaceOpts(rayQueryEXT rq, vec3 ro, vec3 rd, bool primaryHit, bool diffuseBounce, float mipBias)
 {
     GE_HitSurface hs;
     hs.HitT = rayQueryGetIntersectionTEXT(rq, true);
+    float sampleLod = 0.0;
+    if (!primaryHit)
+    {
+        if (diffuseBounce)
+            sampleLod = clamp(mipBias + log2(max(1.0, hs.HitT)), mipBias, 6.0);
+        else if (mipBias > 0.0)
+            sampleLod = clamp(log2(max(1.0, hs.HitT * mipBias)), 0.0, 5.0);
+    }
     uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true));
     uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
@@ -1736,12 +1748,13 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     // The built-in RGBA8 flat normal decodes 128 as a small positive tilt.
     // Preserve the interpolated normal on unassigned slots, even with other maps.
     uint flatNormal = uExtraCounts.y - 1u;
-    uint normalMap = ge_ptMaterials[row].TextureIndices[1];
-    uint coatMap = ge_ptMaterials[row].TextureIndices[5];
-    bool sampleNormal = normalMap != 0u && normalMap != flatNormal;
+    uint normalMap = diffuseBounce ? 0u : ge_ptMaterials[row].TextureIndices[1];
+    uint coatMap = diffuseBounce ? 0u : ge_ptMaterials[row].TextureIndices[5];
+    bool sampleNormal = !diffuseBounce && normalMap != 0u && normalMap != flatNormal;
     uint maps = PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[0]) | (sampleNormal ? normalMap : 0u) |
                 PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[2]) | PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[3]) |
-                PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[4]) | (coatMap != flatNormal ? coatMap : 0u);
+                (diffuseBounce ? 0u : PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[4])) |
+                (coatMap != flatNormal ? coatMap : 0u);
     bool needsUV = gltfPhysical || ge_ptMaterials[row].VirtualMaterialBundleId != 0u ||
                    (uExtraCounts.y != 0u && maps != 0u);
     bool hasUV = needsUV && (mesh.UV0OffsetBytes != kNoAttrOffset) && (mesh.UV0OffsetBytes + 8u <= mesh.VertexStrideBytes);
@@ -1758,38 +1771,45 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     }
 
     hs.HitPos = ro + rd * hs.HitT;
-    vec3 pLocal = p0 * b0 + p1 * bary.x + p2 * bary.y;
-    uint skinnedRow = (instIdx < uExtraCounts.x) ? ge_ptSkinnedRowMap[instIdx] : 0xFFFFFFFFu;
-    vec3 pPrevLocal = pLocal;
-    if (skinnedRow != 0xFFFFFFFFu)
+    if (primaryHit)
     {
-        uint64_t prevVertAddr = ge_ptPrevSkinnedVertexAddr[skinnedRow];
-        if (prevVertAddr != 0ul)
+        vec3 pLocal = p0 * b0 + p1 * bary.x + p2 * bary.y;
+        uint skinnedRow = (instIdx < uExtraCounts.x) ? ge_ptSkinnedRowMap[instIdx] : 0xFFFFFFFFu;
+        vec3 pPrevLocal = pLocal;
+        if (skinnedRow != 0xFFFFFFFFu)
         {
-            GE_MeshGeometryDesc prevMesh = mesh;
-            prevMesh.VertexAddress = prevVertAddr;
-            vec3 pp0 = FetchPosition(prevMesh, v0);
-            vec3 pp1 = FetchPosition(prevMesh, v1);
-            vec3 pp2 = FetchPosition(prevMesh, v2);
-            pPrevLocal = pp0 * b0 + pp1 * bary.x + pp2 * bary.y;
+            uint64_t prevVertAddr = ge_ptPrevSkinnedVertexAddr[skinnedRow];
+            if (prevVertAddr != 0ul)
+            {
+                GE_MeshGeometryDesc prevMesh = mesh;
+                prevMesh.VertexAddress = prevVertAddr;
+                vec3 pp0 = FetchPosition(prevMesh, v0);
+                vec3 pp1 = FetchPosition(prevMesh, v1);
+                vec3 pp2 = FetchPosition(prevMesh, v2);
+                pPrevLocal = pp0 * b0 + pp1 * bary.x + pp2 * bary.y;
+            }
         }
-    }
-    mat4 prevTransform = ge_ptInstances[instIdx].prevTransform;
-    bool hasPrevXform = (ge_ptInstances[instIdx].sectorPacked0 == 0u && ge_ptInstances[instIdx].sectorPacked1 == 0u &&
-                         dot(prevTransform[0].xyz, prevTransform[0].xyz) > 1e-8);
-    if (skinnedRow != 0xFFFFFFFFu)
-    {
-        hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pPrevLocal, 1.0)).xyz
-                                     : (ge_ptInstances[instIdx].transform * vec4(pPrevLocal, 1.0)).xyz;
+        mat4 prevTransform = ge_ptInstances[instIdx].prevTransform;
+        bool hasPrevXform = (ge_ptInstances[instIdx].sectorPacked0 == 0u && ge_ptInstances[instIdx].sectorPacked1 == 0u &&
+                             dot(prevTransform[0].xyz, prevTransform[0].xyz) > 1e-8);
+        if (skinnedRow != 0xFFFFFFFFu)
+        {
+            hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pPrevLocal, 1.0)).xyz
+                                         : (ge_ptInstances[instIdx].transform * vec4(pPrevLocal, 1.0)).xyz;
+        }
+        else
+        {
+            hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pLocal, 1.0)).xyz
+                                         : hs.HitPos;
+        }
     }
     else
     {
-        hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pLocal, 1.0)).xyz
-                                     : hs.HitPos;
+        hs.PrevHitPos = hs.HitPos;
     }
     hs.V = -rd;
 
-    bool gltfAnisotropy = gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;
+    bool gltfAnisotropy = !diffuseBounce && gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;
     uint gltfSlots0 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.x) : 0u;
     uint gltfSlots1 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.y) : 0u;
     bool hasUV1 = false;
@@ -1809,14 +1829,14 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
             hasUV1 = true;
         }
     }
-    bool sampleCoatNormal = coatMap != flatNormal && (matFlags & kMatFlagCoatNormal) != 0u &&
+    bool sampleCoatNormal = !diffuseBounce && coatMap != flatNormal && (matFlags & kMatFlagCoatNormal) != 0u &&
         (gltfPhysical ? PtHasGltfMap(row, 5u, hasUV, hasUV1) : coatMap != 0u);
     vec3 baseN = N;
     vec3 tangentT = vec3(0.0);
     vec3 tangentB = vec3(0.0);
     bool hasTangentFrame = false;
     bool virtualMaterial = ge_ptMaterials[row].VirtualMaterialBundleId != 0u;
-    if (hasUV && (gltfAnisotropy || (uExtraCounts.y != 0u && (sampleNormal || sampleCoatNormal || virtualMaterial))))
+    if (!diffuseBounce && hasUV && (gltfAnisotropy || (uExtraCounts.y != 0u && (sampleNormal || sampleCoatNormal || virtualMaterial))))
     {
         uint stSlot = sampleNormal || !sampleCoatNormal ? 1u : 5u;
         // The glTF surface rotates/scales the sampling coordinates while its tangent
@@ -1889,10 +1909,10 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
         }
     }
 
-    vec4 albedoSample = hasUV ? SampleMatSlot(row, 0u, uv0, vec4(1.0)) : vec4(1.0);
-    vec4 mrSample = hasUV ? SampleMatSlot(row, 2u, uv0, vec4(1.0)) : vec4(1.0);
-    vec4 emSample = hasUV ? SampleMatSlot(row, 3u, uv0, vec4(1.0)) : vec4(1.0);
-    hs.AoFactor = hasUV ? clamp(SampleMatSlot(row, 4u, uv0, vec4(1.0)).r, 0.0, 1.0) : 1.0;
+    vec4 albedoSample = hasUV ? SampleMatSlotLod(row, 0u, uv0, vec4(1.0), sampleLod) : vec4(1.0);
+    vec4 mrSample = hasUV ? SampleMatSlotLod(row, 2u, uv0, vec4(1.0), sampleLod) : vec4(1.0);
+    vec4 emSample = hasUV ? SampleMatSlotLod(row, 3u, uv0, vec4(1.0), sampleLod) : vec4(1.0);
+    hs.AoFactor = (hasUV && !diffuseBounce) ? clamp(SampleMatSlot(row, 4u, uv0, vec4(1.0)).r, 0.0, 1.0) : 1.0;
     if (hasUV)
     {
         GE_PTApplyVirtualMaterial(row, uv0, hasTangentFrame, tangentT, tangentB, baseN,
@@ -2062,6 +2082,11 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     return hs;
 }
 
+GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
+{
+    return UnpackHitSurfaceOpts(rq, ro, rd, true, false, 0.0);
+}
+
 // A polished interface already counts the emitter or sky on its delta
 // reflection. Analytic lights still need their own explicit connection.
 bool PtPrimarySpecNee(GE_HitSurface hs)
@@ -2144,8 +2169,9 @@ bool PtFacesReceiver(uint index, vec3 receiver)
     return dot(normal, receiver - tri.V0AndArea.xyz) > 0.0;
 }
 
-void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec, float prevRoughness,
-                  inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
+void EvalExactNeeWithMode(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
+                          float prevRoughness, bool useBounceRis,
+                          inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
     // The standalone pair flag guarantees exactly one non-ambient light.
     // Preserve its two random draws even when the light ignores UV.
@@ -2153,6 +2179,56 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
     {
         vec2 uv = vec2(Rand01(seed), Rand01(seed));
         PtAccumulateLocal(hs, throughput, bounce, sampleTookPrimarySpec, 0u, uv, sampleDiff, sampleSpec);
+    }
+    else if (useBounceRis && bounce >= 1u && uNonAmbientCount > 1u && uTraceCfg.y == 1u && (uFlags.z & 1u) != 0u)
+    {
+        // One-sample unbiased RIS for secondary bounces in real-time denoised 1-spp mode.
+        float wSum = 0.0;
+        vec3 winDir = vec3(0.0);
+        float winDist = 0.0;
+        vec3 winDiff = vec3(0.0);
+        vec3 winSpec = vec3(0.0);
+        for (uint li = 0u; li < uDims.w; ++li)
+        {
+            vec4 dirType = ge_ptLights[li].DirAndType;
+            if (dirType.w == 3.0)
+                continue;
+            if (dirType.w == 0.0)
+            {
+                if (dot(hs.Surf.N, normalize(-dirType.xyz)) <= 0.0)
+                    continue;
+            }
+            else if (dirType.w < 3.5)
+            {
+                vec4 posRange = ge_ptLights[li].PosAndRange;
+                vec3 delta = posRange.xyz - hs.HitPos;
+                float distSq = dot(delta, delta);
+                if (distSq < 1e-8 || distSq > posRange.w * posRange.w || dot(hs.Surf.N, delta) <= 0.0)
+                    continue;
+            }
+            vec2 lUv = (dirType.w >= 3.5) ? vec2(Rand01(seed), Rand01(seed)) : vec2(0.5);
+            vec3 lDir, lDiff, lSpec;
+            float lDist;
+            float w = EvaluateLightSample(li, lUv, hs.HitPos, hs.Surf, hs.V, lDir, lDist, lDiff, lSpec);
+            if (w <= 0.0)
+                continue;
+            wSum += w;
+            if (Rand01(seed) * wSum < w)
+            {
+                winDir = lDir;
+                winDist = lDist;
+                winDiff = lDiff / w;
+                winSpec = lSpec / w;
+            }
+        }
+        if (wSum > 0.0 && (winDist <= 0.004 || !TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, winDir, winDist)))
+        {
+            vec3 contrib = throughput * (winDiff + winSpec) * wSum;
+            if (sampleTookPrimarySpec)
+                sampleSpec += contrib;
+            else
+                sampleDiff += contrib;
+        }
     }
     else
     {
@@ -2286,6 +2362,12 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
         }
     }
 #endif
+}
+
+void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec, float prevRoughness,
+                  inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
+{
+    EvalExactNeeWithMode(hs, throughput, bounce, sampleTookPrimarySpec, prevRoughness, true, seed, sampleDiff, sampleSpec);
 }
 
 bool PtSampleGuidedDiffuse(
@@ -2813,8 +2895,9 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
 }
 
 // Unified closest-hit across TLAS triangles, CBT heightfield terrain, and Ocean water plane.
-bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
-                       out GE_HitSurface outHs, out bool outIsWater)
+bool PtTraceClosestHitInternal(vec3 ro, vec3 rd, float tMin, float tMax,
+                               bool primaryHit, bool diffuseBounce, float mipBias,
+                               out GE_HitSurface outHs, out bool outIsWater)
 {
     outIsWater = false;
     float bestT = tMax;
@@ -2864,7 +2947,7 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
         return false;
     if (hitKind == 1)
     {
-        outHs = UnpackHitSurface(rq, ro, rd);
+        outHs = UnpackHitSurfaceOpts(rq, ro, rd, primaryHit, diffuseBounce, mipBias);
         return true;
     }
     if (hitKind == 2)
@@ -2875,6 +2958,19 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
     outIsWater = true;
     outHs = PtBuildOutdoorHitSurface(ro, rd, waterT, waterN, vec3(1.0), true);
     return true;
+}
+
+bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
+                       out GE_HitSurface outHs, out bool outIsWater)
+{
+    return PtTraceClosestHitInternal(ro, rd, tMin, tMax, true, false, 0.0, outHs, outIsWater);
+}
+
+bool PtTraceClosestHitBounce(vec3 ro, vec3 rd, float tMin, float tMax,
+                             bool diffuseBounce, float mipBias,
+                             out GE_HitSurface outHs, out bool outIsWater)
+{
+    return PtTraceClosestHitInternal(ro, rd, tMin, tMax, false, diffuseBounce, mipBias, outHs, outIsWater);
 }
 
 float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float selDist)
@@ -3036,13 +3132,13 @@ float PtReflectionWeight(vec4 oldSurface, vec4 oldDiffuse, vec4 oldSpecular,
     return weight;
 }
 
-// A matte receiver reached by a diffuse ray can use the persistent lighting
-// estimate during camera motion. Leave one lane per quad to refresh it and
-// always shade mirror paths, where a coarse cache cell would be visible.
+// A matte or semi-rough receiver reached by a diffuse ray can use the persistent
+// lighting estimate in real-time denoised mode. Rotate refresh by 8x4 tile so
+// entire Wave32 groups take the same branch.
 bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pixel)
 {
-    if (bounce != 1u || specular || uFlags.w != 1u || uFlags.x != 0u ||
-        uFlags.y == 0u || uTraceCfg.y != 1u || hit.Surf.Roughness < 0.8 ||
+    if (bounce != 1u || specular || (uFlags.z & 1u) == 0u || uFlags.w > 1u ||
+        uFlags.x != 0u || uFlags.y == 0u || uTraceCfg.y != 1u || hit.Surf.Roughness < 0.55 ||
         hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 || hit.HasSss ||
         hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0 || PtSubmerged())
         return false;
@@ -3051,7 +3147,7 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
 }
 
 // The first diffuse bounce has its own refresh phase above. At later
-// bounces the refresh lane always traces, so it needs no cache probes.
+// bounces the refresh tile always traces, so it needs no cache probes.
 bool PtTryCachedBounce(GE_HitSurface hit, uint bounce, uint sampleIndex, uint pixel,
                        bool reuseDiffuse, out vec3 radiance)
 {

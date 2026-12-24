@@ -111,6 +111,7 @@ uint DenoiseStride()
 const uint kTileSize = 12u * 12u;
 const float kSharpSpecularRoughness = 0.22;
 shared uint tileNeedsOuterRing;
+shared uint tileNeedsWork;
 shared vec4 tileDepth[kTileSize];
 shared vec4 tileAlbedo[2u * kTileSize];
 shared vec4 tileColor[2u * kTileSize];
@@ -237,6 +238,24 @@ vec2 FilteredVariance3x3(ivec2 p, ivec2 dims)
             uint qIdx = uint(q.y * dims.x + q.x);
             float w = kG[abs(dx)] * kG[abs(dy)];
             sumV += DenoiseVariance(qIdx) * w;
+            sumW += w;
+        }
+    }
+    return sumV / max(1e-5, sumW);
+}
+
+vec2 FilteredVariance3x3Tiled()
+{
+    const float kG[2] = float[2](0.25, 0.125);
+    vec2 sumV = vec2(0.0);
+    float sumW = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            uint tap = uint(DenoiseTap(dx, dy));
+            float w = kG[abs(dx)] * kG[abs(dy)];
+            sumV += vec2(tileColor[tap].a, tileColor[tap + kTileSize].a) * w;
             sumW += w;
         }
     }
@@ -403,7 +422,7 @@ float SpecularContact(float hitDistance, float depth)
 // Both rough lobes use the same 3x3 footprint during motion. Visit each
 // surface once, keeping the material, contact and radiance weights independent.
 // The first pass reads the shared tile. The final pass reads strided pixels.
-void FilterRoughPair(ivec2 p, ivec2 dims, vec4 surface, vec2 depthSlope, vec4 diffuse, vec4 specular,
+void FilterRoughPair(bool tiled, ivec2 p, ivec2 dims, vec4 surface, vec2 depthSlope, vec4 diffuse, vec4 specular,
                      vec2 diffHistory, vec2 specHistory,
                      vec2 variance, inout vec4 diffResult, inout vec4 specResult)
 {
@@ -436,16 +455,16 @@ void FilterRoughPair(ivec2 p, ivec2 dims, vec4 surface, vec2 depthSlope, vec4 di
                 continue;
             uint qIdx = uint(q.y * dims.x + q.x);
             uint tap = uint(DenoiseTap(x, y));
-            vec4 depthNormal = kCompactInput != 0u ? tileDepth[tap] : ge_dnGuide[qIdx].Surface;
+            vec4 depthNormal = tiled ? tileDepth[tap] : ge_dnGuide[qIdx].Surface;
             if (depthNormal.w <= 0.0)
                 continue;
-            vec4 diffGuide = kCompactInput != 0u ? tileAlbedo[tap] : PtMaterialLobe(ge_dnGuide[qIdx].Material, 0u);
-            vec4 specGuide = kCompactInput != 0u ? tileAlbedo[tap + kTileSize] : PtMaterialLobe(ge_dnGuide[qIdx].Material, 1u);
+            vec4 diffGuide = tiled ? tileAlbedo[tap] : PtMaterialLobe(ge_dnGuide[qIdx].Material, 0u);
+            vec4 specGuide = tiled ? tileAlbedo[tap + kTileSize] : PtMaterialLobe(ge_dnGuide[qIdx].Material, 1u);
             vec2 valid = vec2(float(any(greaterThan(diffGuide.rgb, vec3(1e-4)))), smoothstep(0.10, 0.24, specGuide.w));
             if (valid.y <= 1e-3)
                 valid.y = 0.0;
-            vec4 diffTap = kCompactInput != 0u ? tileColor[tap] : DenoiseInput(qIdx, 0u);
-            vec4 specTap = kCompactInput != 0u ? tileColor[tap + kTileSize] : DenoiseInput(qIdx, 1u);
+            vec4 diffTap = tiled ? tileColor[tap] : DenoiseInput(qIdx, 0u);
+            vec4 specTap = tiled ? tileColor[tap + kTileSize] : DenoiseInput(qIdx, 1u);
             if (valid.x == 0.0)
                 diffTap = vec4(0.0);
             if (valid.y == 0.0)
@@ -783,6 +802,29 @@ void LoadDenoiseTap(uint i, ivec2 origin, ivec2 dims, uvec2 stride, uint pitch, 
     tileColor[i + kTileSize] = DenoiseInput(idx, 1u);
 }
 
+bool IsPixelConverged(uint pxIdx, float specRough, vec2 diffHist, vec2 specHist,
+                      bool adaptiveFinal, bool movingFlag)
+{
+    if (specRough < 0.58 || diffHist.y < 0.0 || specHist.y < 0.0)
+        return false;
+    if (adaptiveFinal &&
+        diffHist.y < 0.05 && specHist.y < 0.05 &&
+        diffHist.x >= (movingFlag ? 32.0 : 64.0) &&
+        specHist.x >= (movingFlag ? 8.0 : 64.0))
+        return true;
+    if (!movingFlag && DenoiseFlags().z == 0u && kCompactInput == 0u && uParams.w <= 1.5 &&
+        diffHist.x >= 96.0 && specHist.x >= 96.0 &&
+        diffHist.y == 0.0 && specHist.y == 0.0)
+    {
+        vec4 moments = uintBitsToFloat(ge_dnMoments[uDims.x * uDims.y + pxIdx]);
+        vec2 mean = vec2(moments.x, moments.z);
+        vec2 var = max(vec2(0.0), vec2(moments.y, moments.w) - mean * mean);
+        vec2 tol = 0.0010 * (mean * mean + 0.04) * vec2(diffHist.x, specHist.x);
+        return all(lessThanEqual(var, tol));
+    }
+    return false;
+}
+
 void main()
 {
     ivec2 traceDims = ivec2(uDims.xy);
@@ -880,51 +922,78 @@ void main()
     // In two-pass mode the coarse pass only handles unsettled
     // pixels. Leave all scales enabled for the higher quality settings.
     bool adaptiveFinal = DenoiseFlags().y != 0u && DenoiseFlags().z == 1u;
-    tiled = tiled && !adaptiveFinal;
+    bool movingFlag = (DenoiseFlags().w != 0u);
     uint radius = DenoiseBorder();
     uint pitch = 8u + radius * 2u;
     if (tiled)
     {
         ivec2 origin = ivec2(block * gl_WorkGroupSize.xy + group % stride);
         p = origin + ivec2(gl_LocalInvocationID.xy * stride);
-        // Compact input is the unit-stride first motion pass. Its diffuse
-        // and rough specular filters need one texel around the 8x8 group.
-        // Sharp reflections alone need the second ring of the 12x12 tile.
-        if (kCompactInput != 0u)
+        if (gl_LocalInvocationIndex == 0u)
+            tileNeedsWork = 0u;
+        barrier();
+        bool laneNeedsFilter = false;
+        if (all(lessThan(p, dims)))
         {
-            const uint kInnerWidth = gl_WorkGroupSize.x + 2u;
-            const uint kRowWidth = kInnerWidth + 2u;
-            if (gl_LocalInvocationIndex == 0u)
-                tileNeedsOuterRing = 0u;
-            barrier();
-            for (uint j = gl_LocalInvocationIndex; j < kInnerWidth * kInnerWidth; j += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+            uint laneIdx = uint(p.y * dims.x + p.x);
+            vec4 centerSurf = ge_dnGuide[laneIdx].Surface;
+            if (centerSurf.w > 0.0)
             {
-                uvec2 inner = uvec2(j % kInnerWidth, j / kInnerWidth) + 1u;
-                uint i = inner.y * pitch + inner.x;
-                LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
-                if (tileAlbedo[i + kTileSize].w < kSharpSpecularRoughness)
-                    atomicOr(tileNeedsOuterRing, 1u);
+                float laneSpecRough = PtMaterialLobe(ge_dnGuide[laneIdx].Material, 1u).w;
+                vec2 dh = DenoiseHistory(laneIdx, 0u);
+                vec2 sh = DenoiseHistory(laneIdx, 1u);
+                laneNeedsFilter = !IsPixelConverged(laneIdx, laneSpecRough, dh, sh, adaptiveFinal, movingFlag);
             }
-            barrier();
-            // The top and bottom rows include corners. The remaining
-            // twenty lanes alternate left and right for the inner rows.
-            uint lane = gl_LocalInvocationIndex;
-            if (tileNeedsOuterRing != 0u && lane < 2u * (kRowWidth + kInnerWidth))
-            {
-                uint i = lane;
-                if (lane >= 2u * kRowWidth)
-                    i = (1u + (lane - 2u * kRowWidth) / 2u) * pitch + (lane & 1u) * (pitch - 1u);
-                else if (lane >= kRowWidth)
-                    i = (pitch - 1u) * pitch + lane - kRowWidth;
-                LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
-            }
+        }
+        if (laneNeedsFilter)
+            atomicAdd(tileNeedsWork, 1u);
+        barrier();
+        uint minTileLanes = (kCompactInput != 0u) ? 1u : 16u;
+        if (tileNeedsWork < minTileLanes)
+        {
+            tiled = false;
         }
         else
         {
-            for (uint i = gl_LocalInvocationIndex; i < pitch * pitch; i += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
-                LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
+            // Compact input is the unit-stride first motion pass. Its diffuse
+            // and rough specular filters need one texel around the 8x8 group.
+            // Sharp reflections alone need the second ring of the 12x12 tile.
+            if (kCompactInput != 0u)
+            {
+                const uint kInnerWidth = gl_WorkGroupSize.x + 2u;
+                const uint kRowWidth = kInnerWidth + 2u;
+                if (gl_LocalInvocationIndex == 0u)
+                    tileNeedsOuterRing = 0u;
+                barrier();
+                for (uint j = gl_LocalInvocationIndex; j < kInnerWidth * kInnerWidth; j += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+                {
+                    uvec2 inner = uvec2(j % kInnerWidth, j / kInnerWidth) + 1u;
+                    uint i = inner.y * pitch + inner.x;
+                    LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
+                    if (tileAlbedo[i + kTileSize].w < kSharpSpecularRoughness)
+                        atomicOr(tileNeedsOuterRing, 1u);
+                }
+                barrier();
+                // The top and bottom rows include corners. The remaining
+                // twenty lanes alternate left and right for the inner rows.
+                uint lane = gl_LocalInvocationIndex;
+                if (tileNeedsOuterRing != 0u && lane < 2u * (kRowWidth + kInnerWidth))
+                {
+                    uint i = lane;
+                    if (lane >= 2u * kRowWidth)
+                        i = (1u + (lane - 2u * kRowWidth) / 2u) * pitch + (lane & 1u) * (pitch - 1u);
+                    else if (lane >= kRowWidth)
+                        i = (pitch - 1u) * pitch + lane - kRowWidth;
+                    LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
+                }
+            }
+            else
+            {
+                for (uint i = gl_LocalInvocationIndex; i < pitch * pitch; i += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+                    LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
+            }
+            barrier();
         }
-        barrier();
     }
     if (any(greaterThanEqual(p, dims)))
         return;
@@ -959,32 +1028,32 @@ void main()
     vec4 diffRes = tiled ? tileColor[center] : DenoiseInput(pxIdx, 0u);
     vec4 specRes = tiled ? tileColor[center + kTileSize] : DenoiseInput(pxIdx, 1u);
 
-    bool converged = adaptiveFinal && cSpecRough >= 0.8 &&
-                     DenoiseHistory(pxIdx, 0u).x >= (DenoiseFlags().w != 0u ? 32.0 : 64.0) &&
-                     DenoiseHistory(pxIdx, 1u).x >= (DenoiseFlags().w != 0u ? 8.0 : 64.0);
+    vec2 cDiffHist = DenoiseHistory(pxIdx, 0u);
+    vec2 cSpecHist = DenoiseHistory(pxIdx, 1u);
+    bool converged = IsPixelConverged(pxIdx, cSpecRough, cDiffHist, cSpecHist, adaptiveFinal, movingFlag);
     if (cDepth > 0.0 && !converged)
     {
-        // The first wavelet scale already loaded these four unit offsets.
-        bool unitTile = tiled && DenoiseStride() == 1u;
-        float zL = unitTile ? tileDepth[center - 1u].w : ReadDepthClamped(p - ivec2(1, 0), dims);
-        float zR = unitTile ? tileDepth[center + 1u].w : ReadDepthClamped(p + ivec2(1, 0), dims);
-        float zD = unitTile ? tileDepth[center - pitch].w : ReadDepthClamped(p - ivec2(0, 1), dims);
-        float zU = unitTile ? tileDepth[center + pitch].w : ReadDepthClamped(p + ivec2(0, 1), dims);
+        // Shared tiles already hold the four immediate neighbors at the pass stride.
+        float invStride = tiled ? (1.0 / float(DenoiseStride())) : 1.0;
+        float zL = tiled ? tileDepth[center - 1u].w : ReadDepthClamped(p - ivec2(1, 0), dims);
+        float zR = tiled ? tileDepth[center + 1u].w : ReadDepthClamped(p + ivec2(1, 0), dims);
+        float zD = tiled ? tileDepth[center - pitch].w : ReadDepthClamped(p - ivec2(0, 1), dims);
+        float zU = tiled ? tileDepth[center + pitch].w : ReadDepthClamped(p + ivec2(0, 1), dims);
 
-        float dZx = (zL > 0.0 && zR > 0.0) ? (0.5 * abs(zR - zL))
-                  : (zL > 0.0)             ? abs(cDepth - zL)
-                  : (zR > 0.0)             ? abs(zR - cDepth)
+        float dZx = (zL > 0.0 && zR > 0.0) ? (0.5 * abs(zR - zL) * invStride)
+                  : (zL > 0.0)             ? (abs(cDepth - zL) * invStride)
+                  : (zR > 0.0)             ? (abs(zR - cDepth) * invStride)
                                            : (0.02 * cDepth);
-        float dZy = (zD > 0.0 && zU > 0.0) ? (0.5 * abs(zU - zD))
-                  : (zD > 0.0)             ? abs(cDepth - zD)
-                  : (zU > 0.0)             ? abs(zU - cDepth)
+        float dZy = (zD > 0.0 && zU > 0.0) ? (0.5 * abs(zU - zD) * invStride)
+                  : (zD > 0.0)             ? (abs(cDepth - zD) * invStride)
+                  : (zU > 0.0)             ? (abs(zU - cDepth) * invStride)
                                            : (0.02 * cDepth);
 
         // A constant motion flag keeps the moving kernel at 3x3 while
         // stationary views can still adapt to the amount of history.
         // Both lobes sample the same unit-spaced variance neighborhood
         // even when the wavelet itself has a wider stride.
-        vec2 variance = DenoiseFlags().z == 0u ? vec2(diffRes.a, specRes.a) : FilteredVariance3x3(p, dims);
+        vec2 variance = DenoiseFlags().z == 0u ? vec2(diffRes.a, specRes.a) : (tiled ? FilteredVariance3x3Tiled() : FilteredVariance3x3(p, dims));
         bool filterSpecular = DenoiseFlags().x != 0u || DenoiseFlags().y == 0u || cSpecRough >= 0.12;
         // Preserve the single-lobe paths for mixed coverage, transmission,
         // zero-albedo surfaces and first-pass spatial variance estimation.
@@ -996,7 +1065,7 @@ void main()
             any(greaterThan(cDiffAlbedo, vec3(1e-4))) && any(greaterThan(cSpecAlbedo, vec3(1e-4))) &&
             all(greaterThanEqual(diffHistory, vec2(minCount, 0.0))) &&
             all(greaterThanEqual(specHistory, vec2(minCount, 0.0))))
-            FilterRoughPair(p, dims, cg0, vec2(dZx, dZy), cg1, cg2, diffHistory, specHistory, variance, diffRes, specRes);
+            FilterRoughPair(tiled, p, dims, cg0, vec2(dZx, dZy), cg1, cg2, diffHistory, specHistory, variance, diffRes, specRes);
         else if (DenoiseFlags().w != 0u)
         {
             diffRes = FilterLobe(true, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb, variance.x, cg1.w);
