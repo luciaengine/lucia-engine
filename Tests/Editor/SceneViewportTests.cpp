@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Editor/ViewportResizeDebouncer.h"
 #include "Input/KeyCodes.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewTools.h"
@@ -592,6 +593,115 @@ TEST(SceneViewportTests, ACancelledLeftPressReachesTheActiveToolAsARelease)
     EXPECT_EQ(tool.Phases.size(), 1u) << "a cancelled camera press reached the tool";
 
     controller->GetToolContext().SetActiveTool(nullptr);
+}
+
+TEST(SceneViewportTests, ResizeDebouncerCommitsFirstFrameAndSingleStepResizeImmediately)
+{
+    using GameEngine::Editor::ViewportResizeDebouncer;
+    ViewportResizeDebouncer debouncer(ViewportResizeDebouncer::Duration{100});
+    const auto t0 = ViewportResizeDebouncer::Clock::now();
+
+    uint32_t w = 0;
+    uint32_t h = 0;
+    debouncer.Resolve(1280, 720, t0, w, h);
+    EXPECT_EQ(w, 1280u);
+    EXPECT_EQ(h, 720u);
+    EXPECT_FALSE(debouncer.HasPendingResize());
+
+    // First single-step resize after idle commits immediately with no lag.
+    debouncer.Resolve(1600, 900, t0 + std::chrono::milliseconds(16), w, h);
+    EXPECT_EQ(w, 1600u);
+    EXPECT_EQ(h, 900u);
+    EXPECT_FALSE(debouncer.HasPendingResize());
+
+    // Another standalone resize after the settle delay also commits immediately.
+    debouncer.Resolve(1024, 768, t0 + std::chrono::milliseconds(200), w, h);
+    EXPECT_EQ(w, 1024u);
+    EXPECT_EQ(h, 768u);
+    EXPECT_FALSE(debouncer.HasPendingResize());
+}
+
+TEST(SceneViewportTests, ResizeDebouncerHoldsCommittedSizeDuringDragUntilSettled)
+{
+    using GameEngine::Editor::ViewportResizeDebouncer;
+    ViewportResizeDebouncer debouncer(ViewportResizeDebouncer::Duration{100});
+    auto now = ViewportResizeDebouncer::Clock::now();
+
+    uint32_t w = 0;
+    uint32_t h = 0;
+    debouncer.Resolve(1200, 800, now, w, h);
+    EXPECT_EQ(w, 1200u);
+    EXPECT_EQ(h, 800u);
+
+    // Step 1 commits immediately; subsequent 16ms drag steps hold 1205x800.
+    now += std::chrono::milliseconds(16);
+    debouncer.Resolve(1205, 800, now, w, h);
+    EXPECT_EQ(w, 1205u);
+    EXPECT_EQ(h, 800u);
+    EXPECT_FALSE(debouncer.HasPendingResize());
+
+    for (uint32_t step = 2; step <= 20; ++step)
+    {
+        now += std::chrono::milliseconds(16);
+        debouncer.Resolve(1200u + step * 5u, 800u, now, w, h);
+        EXPECT_EQ(w, 1205u);
+        EXPECT_EQ(h, 800u);
+        EXPECT_TRUE(debouncer.HasPendingResize());
+    }
+
+    // At 99ms after the last drag step it still holds the committed size.
+    debouncer.Resolve(1300u, 800u, now + std::chrono::milliseconds(99), w, h);
+    EXPECT_EQ(w, 1205u);
+    EXPECT_EQ(h, 800u);
+    EXPECT_TRUE(debouncer.HasPendingResize());
+
+    // At 100ms after the last drag step it commits the final settled size.
+    debouncer.Resolve(1300u, 800u, now + std::chrono::milliseconds(100), w, h);
+    EXPECT_EQ(w, 1300u);
+    EXPECT_EQ(h, 800u);
+    EXPECT_FALSE(debouncer.HasPendingResize());
+}
+
+TEST(SceneViewportTests, ResizeDebouncerCancelsPendingOnReturnAndHonorsCommitImmediateAndReset)
+{
+    using GameEngine::Editor::ViewportResizeDebouncer;
+    ViewportResizeDebouncer debouncer(ViewportResizeDebouncer::Duration{100});
+    auto now = ViewportResizeDebouncer::Clock::now();
+
+    uint32_t w = 0;
+    uint32_t h = 0;
+    debouncer.Resolve(800, 600, now, w, h);
+    now += std::chrono::milliseconds(16);
+    debouncer.Resolve(810, 600, now, w, h);
+    ASSERT_EQ(w, 810u);
+
+    // Drag moves, then returns to committed size -> clears pending without reallocating.
+    now += std::chrono::milliseconds(16);
+    debouncer.Resolve(820, 600, now, w, h);
+    EXPECT_TRUE(debouncer.HasPendingResize());
+    EXPECT_EQ(w, 810u);
+
+    now += std::chrono::milliseconds(16);
+    debouncer.Resolve(810, 600, now, w, h);
+    EXPECT_FALSE(debouncer.HasPendingResize());
+    EXPECT_EQ(w, 810u);
+
+    // CommitImmediate overrides a pending drag immediately.
+    now += std::chrono::milliseconds(16);
+    debouncer.Resolve(900, 700, now, w, h);
+    EXPECT_TRUE(debouncer.HasPendingResize());
+    debouncer.CommitImmediate(1920, 1080, now);
+    EXPECT_FALSE(debouncer.HasPendingResize());
+    debouncer.Resolve(1920, 1080, now, w, h);
+    EXPECT_EQ(w, 1920u);
+    EXPECT_EQ(h, 1080u);
+
+    // Reset returns to initial immediate-commit state.
+    debouncer.Reset();
+    EXPECT_FALSE(debouncer.HasPendingResize());
+    debouncer.Resolve(640, 480, now, w, h);
+    EXPECT_EQ(w, 640u);
+    EXPECT_EQ(h, 480u);
 }
 
 } // namespace

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/Settings/ProjectUIScaleBinding.h"
+#include "Editor/ViewportResizeDebouncer.h"
 #include "EditorChangeNotifications.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
 #include "Engine/Rendering/Camera.h"
@@ -262,6 +263,7 @@ class GameViewController
     UI::UITextureSpace m_FinishedViewSpaceRG = UI::UITextureSpace::DisplayLinearSdr();
 
     Editor::GameViewMovieCapture m_MovieCapture;
+    Editor::ViewportResizeDebouncer m_ResizeDebouncer;
 };
 
 } // namespace GameEngine

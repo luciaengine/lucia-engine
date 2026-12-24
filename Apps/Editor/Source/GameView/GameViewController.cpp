@@ -86,6 +86,7 @@ GameViewController::RecordRoute GameViewController::ChooseRecordRoute(const Reco
 void GameViewController::DeactivateRenderView()
 {
     m_DeclaredCamera.reset();
+    m_ResizeDebouncer.Reset();
     if (m_RenderServices)
     {
         Engine::Renderer::ReleaseStereoRigViews(*m_RenderServices, m_StereoViews);
@@ -339,8 +340,19 @@ bool GameViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& frame
     Engine::Renderer::RenderServices* rs = m_RenderServices;
     if (!rs || !rs->GetDevice())
         return false;
-    const uint32_t w = width > 0 ? width : 1u;
-    const uint32_t h = height > 0 ? height : 1u;
+    const auto now = Editor::ViewportResizeDebouncer::Clock::now();
+    uint32_t w = 1u;
+    uint32_t h = 1u;
+    if (m_MovieCapture.IsSessionOpen())
+    {
+        w = width > 0 ? width : 1u;
+        h = height > 0 ? height : 1u;
+        m_ResizeDebouncer.CommitImmediate(w, h, now);
+    }
+    else
+    {
+        m_ResizeDebouncer.Resolve(width, height, now, w, h);
+    }
 
     std::optional<Engine::Renderer::Camera> activeCam = PrepareView(world, w, h);
     // Only a camera arms the view, so only then does the next frame skip its request.

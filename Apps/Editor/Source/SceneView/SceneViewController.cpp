@@ -3359,8 +3359,9 @@ bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& fram
         m_OldArmTargetsPublished = false;
     }
 
-    const uint32_t w = width > 0 ? width : 1;
-    const uint32_t h = height > 0 ? height : 1;
+    uint32_t w = 1;
+    uint32_t h = 1;
+    m_ResizeDebouncer.Resolve(width, height, Editor::ViewportResizeDebouncer::Clock::now(), w, h);
     if (w != m_LastW || h != m_LastH)
     {
         m_LastW = w;

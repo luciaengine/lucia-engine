@@ -2,6 +2,7 @@
 
 #include "ECS/ECS.h"
 #include "Editor/Settings/ProjectUIScaleBinding.h"
+#include "Editor/ViewportResizeDebouncer.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Ray.h"
@@ -859,6 +860,7 @@ class SceneViewController
 
     uint32_t m_LastW = 0;
     uint32_t m_LastH = 0;
+    Editor::ViewportResizeDebouncer m_ResizeDebouncer;
 
     SceneViewGridRenderer m_GridRenderer;
 
