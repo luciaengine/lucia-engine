@@ -103,6 +103,11 @@ struct TerrainParamsEntry
     float GrassGroundRoughness;
     uint GrassLawnMap0Bindless;
     uint GrassLawnMap1Bindless;
+    float GrassBladeTipWidth;
+    float GrassClumpPull;
+    float GrassGroomingStrength;
+    float GrassGroomingDirection;
+    float GrassStormFlatten;
 };
 
 layout(std430, set = 2, binding = 1) readonly buffer TerrainParamsBuffer
@@ -308,20 +313,31 @@ float GrassBladeCappedTilt(float tilt, float bend)
 }
 
 // The leaf's width at height fraction t as a fraction of its base width: parallel sides up to
-// taperStart, then a smooth taper to a point at the tip. taperStart stays below 1
+// taperStart, then a smooth taper to tipWidth at the tip. taperStart stays below 1
 // (kMaxTerrainGrassBladeTaperStart), where smoothstep's span would be empty.
-float GrassBladeWidthProfile(float taperStart, float t)
+float GrassBladeWidthProfile(float taperStart, float tipWidth, float t)
 {
     float s = smoothstep(taperStart, 1.0f, t);
-    return 1.0f - s * s;
+    return mix(1.0f, clamp(tipWidth, 0.0f, 1.0f), s * s);
+}
+
+float GrassBladeWidthProfile(float taperStart, float t)
+{
+    return GrassBladeWidthProfile(taperStart, 0.0f, t);
 }
 
 // Half the leaf's width at height fraction t, in metres: the strip spans this on each side of the
 // spine. `bladeWidth` is the whole leaf's width at its base (TerrainGrass::BladeWidth), capped at
 // kGrassMaxBladeAspect of the height.
+float GrassBladeHalfWidth(float bladeWidth, float bladeHeight, float taperStart, float tipWidth, float t)
+{
+    return 0.5f * min(bladeWidth, bladeHeight * kGrassMaxBladeAspect)
+        * GrassBladeWidthProfile(taperStart, tipWidth, t);
+}
+
 float GrassBladeHalfWidth(float bladeWidth, float bladeHeight, float taperStart, float t)
 {
-    return 0.5f * min(bladeWidth, bladeHeight * kGrassMaxBladeAspect) * GrassBladeWidthProfile(taperStart, t);
+    return GrassBladeHalfWidth(bladeWidth, bladeHeight, taperStart, 0.0f, t);
 }
 
 // The pixel floor and the fold's fade, per vertex. The placement measures how wide a blade projects
@@ -470,7 +486,8 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     if (texturedCard)
         bladeHeight = max(bladeWidth, 0.001);
     float width = texturedCard ? 0.5 * bladeWidth
-                               : GrassBladeHalfWidth(bladeWidth, bladeHeight, tp.GrassBladeTaperStart, t);
+                               : GrassBladeHalfWidth(bladeWidth, bladeHeight, tp.GrassBladeTaperStart,
+                                                     tp.GrassBladeTipWidth, t);
     float windGate = bladeWind.Gate;
     // Per-blade ±4% lean variation from data that is a pure function of the blade's site.
     // NEVER from gl_InstanceIndex: the compacted slot a blade lands in is reallocated by a
@@ -504,6 +521,21 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
             float fanAngle = tp.GrassTuftFan * distanceCells;
             shapeLean += vec2(cos(fanTurn), sin(fanTurn)) * fanAngle;
             tilt += fanAngle;
+        }
+        float groom = clamp(tp.GrassGroomingStrength, 0.0, 1.0);
+        if (groom > 0.0)
+        {
+            vec2 groomDir = vec2(cos(tp.GrassGroomingDirection), sin(tp.GrassGroomingDirection));
+            shapeLean += groomDir * (groom * 0.65);
+            tilt += groom * 0.45;
+        }
+        float storm = clamp(tp.GrassStormFlatten, 0.0, 1.0);
+        if (storm > 0.0)
+        {
+            vec2 windDir = vec2(cos(tp.GrassWindDirection), sin(tp.GrassWindDirection));
+            shapeLean += windDir * (storm * 0.95);
+            tilt += storm * 0.75;
+            bendShape += storm * 0.55;
         }
     }
     // One lean plane per blade, from the sum of every reason to lean: the shape's above and the

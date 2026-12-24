@@ -1464,6 +1464,16 @@ void RegisterTerrainInspector()
             {}, 0.0f, Components::kMaxTerrainGrassBladeTaperStart);
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
+            grassSection, "Blade Tip Width", grass->BladeTipWidth, w, e, n,
+            [](Components::TerrainGrass& u, float v) {
+                u.BladeTipWidth = Math::Clamp01(v);
+                TerrainGrass::ReconcileTerrainGrassPreset(u);
+            },
+            "Fraction of base width retained at the blade tip. 0 narrows to a point, 1 stays flat "
+            "like a reed or mown ribbon",
+            {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             grassSection, "Tuft Fan (deg per Clump Size)", Mathematics::ToDegrees(grass->TuftFan), w, e, n,
             [](Components::TerrainGrass& u, float v) {
                 u.TuftFan = std::clamp(Mathematics::ToRadians(v), 0.0f, Components::kMaxTerrainGrassTuftFan);
@@ -1473,6 +1483,24 @@ void RegisterTerrainInspector()
             "of distance from it, so a tuft opens like a fan with its outer blades lowest. 0 leaves "
             "no fan. Needs Clump Size above 0",
             {}, 0.0f, Mathematics::ToDegrees(Components::kMaxTerrainGrassTuftFan));
+
+        AddComponentFloatRowWithDrag<Components::TerrainGrass>(
+            grassSection, "Grooming Strength", grass->GroomingStrength, w, e, n,
+            [](Components::TerrainGrass& u, float v) {
+                u.GroomingStrength = Math::Clamp01(v);
+                TerrainGrass::ReconcileTerrainGrassPreset(u);
+            },
+            "Permanent brushed lean independent of live wind. 0 keeps blades upright",
+            {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<Components::TerrainGrass>(
+            grassSection, "Grooming Direction (deg)", Mathematics::ToDegrees(grass->GroomingDirection), w, e, n,
+            [](Components::TerrainGrass& u, float v) {
+                u.GroomingDirection = Mathematics::ToRadians(v);
+                TerrainGrass::ReconcileTerrainGrassPreset(u);
+            },
+            "Direction that permanent grooming brushes the grass field toward, in degrees",
+            {}, -180.0f, 180.0f);
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             grassSection, "Clump Size", grass->ClumpSize, w, e, n,
@@ -1715,6 +1743,16 @@ void RegisterTerrainInspector()
             {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
+            advanced, "Clump Pull", grass->ClumpPull, w, e, n,
+            [](Components::TerrainGrass& u, float v) {
+                u.ClumpPull = Math::Clamp01(v);
+                TerrainGrass::ReconcileTerrainGrassPreset(u);
+            },
+            "Pulls blade roots radially toward each Voronoi clump center to form tight tufts with "
+            "clear gaps between them. 0 keeps blades on the uniform lattice",
+            {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             advanced, "Blade Segments", static_cast<float>(grass->BladeSegments), w, e, n,
             [](Components::TerrainGrass& u, float v) {
                 const int rounded = static_cast<int>(std::lround(v));
@@ -1779,6 +1817,15 @@ void RegisterTerrainInspector()
                 TerrainGrass::ReconcileTerrainGrassPreset(u);
             },
             "Baseline lean before gusts are applied", {}, -1.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<Components::TerrainGrass>(
+            advanced, "Storm Flatten", grass->StormFlatten, w, e, n,
+            [](Components::TerrainGrass& u, float v) {
+                u.StormFlatten = Math::Clamp01(v);
+                TerrainGrass::ReconcileTerrainGrassPreset(u);
+            },
+            "Gale-swept flattening pressed along the wind direction. 0 keeps normal stance",
+            {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             advanced, "Flutter Amount", grass->WindFlutterAmount, w, e, n,

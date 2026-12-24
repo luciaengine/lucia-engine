@@ -188,6 +188,11 @@ struct TerrainParamsEntry
     float GrassGroundRoughness;
     uint GrassLawnMap0Bindless;
     uint GrassLawnMap1Bindless;
+    float GrassBladeTipWidth;
+    float GrassClumpPull;
+    float GrassGroomingStrength;
+    float GrassGroomingDirection;
+    float GrassStormFlatten;
 };
 
 layout(std430, set = 2, binding = 1) readonly buffer TerrainParamsBuffer

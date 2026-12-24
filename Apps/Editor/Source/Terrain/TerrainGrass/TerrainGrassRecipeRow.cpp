@@ -10,9 +10,12 @@
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Logger/Logger.h"
+#include "Platform/Clipboard.h"
 #include "Platform/Shell.h"
 #include "TerrainGrass/TerrainGrassRecipe.h"
+#include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
+#include "Types/Fnv1a.h"
 #include "UI/Controls/Dropdown.h"
 
 #include <algorithm>
@@ -28,8 +31,27 @@ namespace GameEngine
 namespace
 {
 
+struct CompareSnapshot
+{
+    Components::TerrainGrass Before{};
+    Components::TerrainGrass After{};
+    bool ShowingBefore = false;
+};
+
+FlatMap<uint64_t, CompareSnapshot>& CompareSnapshots()
+{
+    static FlatMap<uint64_t, CompareSnapshot> s_Snapshots;
+    return s_Snapshots;
+}
+
+uint64_t MakeCompareKey(const ECS::World* world, ECS::EntityHandle entity)
+{
+    const uint64_t wId = world ? world->GetWorldId() : 0u;
+    return Hashing::HashCombine(Hashing::SplitMix64(wId), Hashing::SplitMix64(entity.Bits()));
+}
+
 constexpr const char* kRecipeTooltip =
-    "Load or save reusable procedural .grass recipe files (JSON or key = value) in one undo step.";
+    "Load, save, copy, paste, or A/B compare reusable procedural .grass recipes in one undo step.";
 constexpr const char* kQuickPickTooltip =
     "Quick-pick a discovered .grass procedural recipe from Foliage/ or Examples/Foliage/ in one undo step.";
 
@@ -247,6 +269,103 @@ void AddTerrainGrassRecipeRow(UIElement* parent,
         }});
 
     InspectorUI::AddActionButtonRow(parent, "Recipe", std::move(buttons), kRecipeTooltip);
+
+    const uint64_t compareKey = MakeCompareKey(world, terrain);
+    if (world && terrain.IsValid() && world->IsValid(terrain))
+    {
+        if (const auto* current = world->GetComponent<Components::TerrainGrass>(terrain))
+        {
+            auto& snapshots = CompareSnapshots();
+            if (!snapshots.Find(compareKey))
+            {
+                CompareSnapshot snap{};
+                snap.Before = *current;
+                snap.After = *current;
+                snap.ShowingBefore = false;
+                snapshots.InsertOrAssign(compareKey, snap);
+            }
+        }
+    }
+
+    const CompareSnapshot* initialSnap = CompareSnapshots().Find(compareKey);
+    const bool showingBefore = initialSnap && initialSnap->ShowingBefore;
+
+    std::vector<InspectorUI::ActionButtonSpec> utilButtons;
+    utilButtons.push_back(InspectorUI::ActionButtonSpec{
+        "Copy Recipe",
+        "Copy current grass dials as JSON .grass recipe text to the clipboard.",
+        [world, terrain, setClipboard = dialogs.SetClipboard]()
+        {
+            if (!world || !terrain.IsValid() || !world->IsValid(terrain))
+                return;
+            const auto* grass = world->GetComponent<Components::TerrainGrass>(terrain);
+            if (!grass)
+                return;
+            const std::string text = TerrainGrass::SerializeTerrainGrassRecipe(*grass);
+            if (setClipboard)
+                setClipboard(text);
+            else
+                Platform::SetClipboardText(text.c_str());
+        }});
+    utilButtons.push_back(InspectorUI::ActionButtonSpec{
+        "Paste Recipe",
+        "Parse a .grass recipe (JSON or key = value) from the clipboard and apply it in one undo step.",
+        [world, terrain, notifications, undo, requestRefresh, getClipboard = dialogs.GetClipboard]()
+        {
+            if (!world || !terrain.IsValid() || !world->IsValid(terrain))
+                return;
+            const std::string text = getClipboard ? getClipboard() : Platform::GetClipboardText();
+            if (text.empty())
+                return;
+            Components::TerrainGrass loaded{};
+            if (const auto* existing = world->GetComponent<Components::TerrainGrass>(terrain))
+                loaded = *existing;
+            std::string error;
+            if (!TerrainGrass::ParseTerrainGrassRecipe(text, loaded, nullptr, &error))
+            {
+                Logger::Log::Error("TerrainGrass: failed to paste recipe from clipboard: {}", error);
+                return;
+            }
+            InspectorDrag::CommitComponentWithUndo<Components::TerrainGrass>(
+                world, terrain, notifications, undo, "Paste grass recipe",
+                [&loaded](Components::TerrainGrass& grass) { grass = loaded; });
+            if (requestRefresh)
+                requestRefresh();
+        }});
+    utilButtons.push_back(InspectorUI::ActionButtonSpec{
+        showingBefore ? "Show After" : "Show Before",
+        "Toggle between the starting grass look and your edited dials for quick A/B comparison.",
+        [world, terrain, notifications, undo, requestRefresh, compareKey]()
+        {
+            if (!world || !terrain.IsValid() || !world->IsValid(terrain))
+                return;
+            const auto* current = world->GetComponent<Components::TerrainGrass>(terrain);
+            if (!current)
+                return;
+            auto& snapshots = CompareSnapshots();
+            CompareSnapshot* snap = snapshots.Find(compareKey);
+            if (!snap)
+                return;
+            Components::TerrainGrass target{};
+            if (!snap->ShowingBefore)
+            {
+                snap->After = *current;
+                snap->ShowingBefore = true;
+                target = snap->Before;
+            }
+            else
+            {
+                snap->ShowingBefore = false;
+                target = snap->After;
+            }
+            InspectorDrag::CommitComponentWithUndo<Components::TerrainGrass>(
+                world, terrain, notifications, undo, snap->ShowingBefore ? "Compare grass: before" : "Compare grass: after",
+                [&target](Components::TerrainGrass& grass) { grass = target; });
+            if (requestRefresh)
+                requestRefresh();
+        }});
+
+    InspectorUI::AddActionButtonRow(parent, "Share", std::move(utilButtons), kRecipeTooltip);
 }
 
 } // namespace GameEngine

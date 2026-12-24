@@ -101,6 +101,11 @@ struct TerrainParamsEntry
     float GrassGroundRoughness;
     uint GrassLawnMap0Bindless;
     uint GrassLawnMap1Bindless;
+    float GrassBladeTipWidth;
+    float GrassClumpPull;
+    float GrassGroomingStrength;
+    float GrassGroomingDirection;
+    float GrassStormFlatten;
 };
 
 struct DrawIndexedIndirectCommand

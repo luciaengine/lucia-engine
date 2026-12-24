@@ -448,3 +448,16 @@ TEST(GrassBladeVertex, ThePlacementResolvesTheGroundColourAtTheBladesRootAndTheV
     EXPECT_TRUE(std::regex_search(vertex, std::regex(R"(flat\s+out\s+vec3\s+vGrassFoot\s*;)")))
         << "the root ground roughness no longer reaches the surface through a flat varying";
 }
+
+TEST(GrassBladeVertex, TipWidthControlsWidthProfileAndHalfWidthAtTip)
+{
+    constexpr float kTaperStart = 0.6f;
+    EXPECT_FLOAT_EQ(Shader::GrassBladeWidthProfile(kTaperStart, 0.0f, 1.0f), 0.0f);
+    EXPECT_NEAR(Shader::GrassBladeWidthProfile(kTaperStart, 0.5f, 1.0f), 0.5f, 1e-5f);
+    EXPECT_NEAR(Shader::GrassBladeWidthProfile(kTaperStart, 1.0f, 1.0f), 1.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(Shader::GrassBladeWidthProfile(kTaperStart, 0.5f, 0.3f), 1.0f);
+
+    EXPECT_FLOAT_EQ(Shader::GrassBladeHalfWidth(0.02f, 0.4f, kTaperStart, 0.0f, 1.0f), 0.0f);
+    EXPECT_NEAR(Shader::GrassBladeHalfWidth(0.02f, 0.4f, kTaperStart, 0.5f, 1.0f), 0.005f, 1e-6f);
+    EXPECT_NEAR(Shader::GrassBladeHalfWidth(0.02f, 0.4f, kTaperStart, 1.0f, 1.0f), 0.01f, 1e-6f);
+}

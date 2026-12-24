@@ -1,0 +1,42 @@
+{
+  "name": "WornTrailside",
+  "description": "Thin, sparse, sun-baked dry grass gathered along worn dirt edges.",
+  "basePreset": "Steppe",
+  "renderMode": "Dither",
+  "density": {
+    "bladesPerSquareMeter": 28.0,
+    "range": 220.0,
+    "densityFalloff": 2.0,
+    "farThinning": 1.0
+  },
+  "clump": {
+    "clumpSize": 0.7,
+    "clumpHeightVariance": 0.42,
+    "clumpAlignment": 0.35,
+    "clumpTaper": 0.55,
+    "clumpPull": 0.4
+  },
+  "blade": {
+    "bladeHeight": 0.24,
+    "bladeWidth": 0.011,
+    "bladeTilt": 0.38,
+    "bladeBend": 0.4,
+    "bladeTwist": 0.2,
+    "bladeTaperStart": 0.5,
+    "bladeTipWidth": 0.05,
+    "bladeSegments": 4
+  },
+  "wind": {
+    "windStrength": 0.85,
+    "windRestingLean": 0.18,
+    "windFlutterAmount": 0.14
+  },
+  "color": {
+    "hueVariation": 0.32,
+    "canopyShade": 0.85,
+    "translucency": 0.6,
+    "rootColor": "auto",
+    "tipColor": "#FFADA068",
+    "backlightColor": "#FFD5C784"
+  }
+}

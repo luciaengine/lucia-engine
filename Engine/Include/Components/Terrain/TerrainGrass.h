@@ -166,6 +166,8 @@ struct TerrainGrass
     // height; 1 = the edge blades shrink to nothing, which bares the ground between tufts again.
     // Blade positions do not depend on it, so the density is the authored density everywhere.
     float32 ClumpTaper = 0.35f;
+    // Radial pull toward each Voronoi clump center (0 = unmoved placement lattice, 1 = tight tuft).
+    float32 ClumpPull = 0.0f;
     float32 BladeHeight = 0.30f;
     // The whole leaf's width at its base, in meters. A wild meadow leaf is 3 to 8 mm wide; the
     // default 16 mm stays slender at close range while letting the default 64 blades per square
@@ -190,10 +192,15 @@ struct TerrainGrass
     float32 BladeTwist = 0.25f;
     // Height fraction where the leaf stops being parallel-sided and tapers smoothly to its point.
     float32 BladeTaperStart = 0.6f;
+    // Fraction of base width retained at the blade tip (0 = needle point, 1 = flat ribbon).
+    float32 BladeTipWidth = 0.0f;
     // Radians of lean per Clump Size of distance from the tuft's centre: a blade leans away from
     // its tuft's centre, the outer ones the most, so a tuft reads as a fan. 0 = no fan. Needs
     // ClumpSize above 0.
     float32 TuftFan = 0.25f;
+    // Permanent brushed lean independent of live wind (0 = none, 1 = strongly brushed) and heading in radians.
+    float32 GroomingStrength = 0.0f;
+    float32 GroomingDirection = 0.0f;
     uint32 BladeSegments = 5u;
     float32 RandomScale = 0.35f;
     uint32 LayerIndex = 0;
@@ -203,6 +210,8 @@ struct TerrainGrass
     float32 WindGustScale = 0.05f;
     float32 WindStrength = 1.0f;
     float32 WindRestingLean = 0.12f;
+    // Gale flattening applied along WindDirection (0 = upright, 1 = pressed flat).
+    float32 StormFlatten = 0.0f;
     float32 WindFlutterAmount = 0.16f;
     float32 WindFlutterSpeed = 2.2f;
     float32 WindSeed = 3.0f;

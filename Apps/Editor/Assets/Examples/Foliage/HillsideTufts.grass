@@ -1,0 +1,43 @@
+{
+  "name": "HillsideTufts",
+  "description": "Tightly gathered tussocks with wide fanning arcs and deep valleys between clumps.",
+  "basePreset": "Meadow",
+  "renderMode": "Dither",
+  "density": {
+    "bladesPerSquareMeter": 56.0,
+    "range": 240.0,
+    "densityFalloff": 2.0,
+    "farThinning": 0.9
+  },
+  "clump": {
+    "clumpSize": 0.9,
+    "clumpHeightVariance": 0.45,
+    "clumpAlignment": 0.25,
+    "clumpTaper": 0.62,
+    "clumpPull": 0.72
+  },
+  "blade": {
+    "bladeHeight": 0.36,
+    "bladeWidth": 0.015,
+    "bladeTilt": 0.26,
+    "bladeBend": 0.45,
+    "bladeTwist": 0.25,
+    "bladeTaperStart": 0.58,
+    "bladeTipWidth": 0.0,
+    "tuftFan": 0.45,
+    "bladeSegments": 5
+  },
+  "wind": {
+    "windStrength": 0.95,
+    "windRestingLean": 0.12,
+    "windFlutterAmount": 0.15
+  },
+  "color": {
+    "hueVariation": 0.42,
+    "canopyShade": 1.15,
+    "translucency": 0.68,
+    "rootColor": "auto",
+    "tipColor": "#FF6A8A45",
+    "backlightColor": "#FFAFC65D"
+  }
+}

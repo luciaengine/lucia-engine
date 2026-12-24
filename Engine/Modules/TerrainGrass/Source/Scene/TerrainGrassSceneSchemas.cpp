@@ -145,13 +145,17 @@ public:
         outLines.push_back("TerrainGrass.clumpHeightVariance = " + FormatFloat(c->ClumpHeightVariance));
         outLines.push_back("TerrainGrass.clumpAlignment = " + FormatFloat(c->ClumpAlignment));
         outLines.push_back("TerrainGrass.clumpTaper = " + FormatFloat(c->ClumpTaper));
+        outLines.push_back("TerrainGrass.clumpPull = " + FormatFloat(c->ClumpPull));
         outLines.push_back("TerrainGrass.bladeHeight = " + FormatFloat(c->BladeHeight));
         outLines.push_back("TerrainGrass.bladeWidth = " + FormatFloat(c->BladeWidth));
         outLines.push_back("TerrainGrass.bladeTilt = " + FormatFloat(c->BladeTilt));
         outLines.push_back("TerrainGrass.bladeBend = " + FormatFloat(c->BladeBend));
         outLines.push_back("TerrainGrass.bladeTwist = " + FormatFloat(c->BladeTwist));
         outLines.push_back("TerrainGrass.bladeTaperStart = " + FormatFloat(c->BladeTaperStart));
+        outLines.push_back("TerrainGrass.bladeTipWidth = " + FormatFloat(c->BladeTipWidth));
         outLines.push_back("TerrainGrass.tuftFan = " + FormatFloat(c->TuftFan));
+        outLines.push_back("TerrainGrass.groomingStrength = " + FormatFloat(c->GroomingStrength));
+        outLines.push_back("TerrainGrass.groomingDirection = " + FormatFloat(c->GroomingDirection));
         outLines.push_back("TerrainGrass.bladeSegments = " + std::to_string(c->BladeSegments));
         outLines.push_back("TerrainGrass.randomScale = " + FormatFloat(c->RandomScale));
         outLines.push_back("TerrainGrass.layerIndex = " + std::to_string(c->LayerIndex));
@@ -161,6 +165,7 @@ public:
         outLines.push_back("TerrainGrass.windGustScale = " + FormatFloat(c->WindGustScale));
         outLines.push_back("TerrainGrass.windStrength = " + FormatFloat(c->WindStrength));
         outLines.push_back("TerrainGrass.windRestingLean = " + FormatFloat(c->WindRestingLean));
+        outLines.push_back("TerrainGrass.stormFlatten = " + FormatFloat(c->StormFlatten));
         outLines.push_back("TerrainGrass.windFlutterAmount = " + FormatFloat(c->WindFlutterAmount));
         outLines.push_back("TerrainGrass.windFlutterSpeed = " + FormatFloat(c->WindFlutterSpeed));
         outLines.push_back("TerrainGrass.windSeed = " + FormatFloat(c->WindSeed));
@@ -213,13 +218,17 @@ public:
         else if (property == "clumpheightvariance") { if (!ParseFiniteFloat(value, c.ClumpHeightVariance, outError)) return false; }
         else if (property == "clumpalignment") { if (!ParseFiniteFloat(value, c.ClumpAlignment, outError)) return false; }
         else if (property == "clumptaper") { if (!ParseFiniteFloat(value, c.ClumpTaper, outError)) return false; }
+        else if (property == "clumppull") { if (!ParseFiniteFloat(value, c.ClumpPull, outError)) return false; }
         else if (property == "bladeheight") { if (!ParseFiniteFloat(value, c.BladeHeight, outError)) return false; }
         else if (property == "bladewidth") { if (!ParseFiniteFloat(value, c.BladeWidth, outError)) return false; }
         else if (property == "bladetilt") { if (!ParseFiniteFloat(value, c.BladeTilt, outError)) return false; }
         else if (property == "bladebend") { if (!ParseFiniteFloat(value, c.BladeBend, outError)) return false; }
         else if (property == "bladetwist") { if (!ParseFiniteFloat(value, c.BladeTwist, outError)) return false; }
         else if (property == "bladetaperstart") { if (!ParseFiniteFloat(value, c.BladeTaperStart, outError)) return false; }
+        else if (property == "bladetipwidth") { if (!ParseFiniteFloat(value, c.BladeTipWidth, outError)) return false; }
         else if (property == "tuftfan") { if (!ParseFiniteFloat(value, c.TuftFan, outError)) return false; }
+        else if (property == "groomingstrength") { if (!ParseFiniteFloat(value, c.GroomingStrength, outError)) return false; }
+        else if (property == "groomingdirection") { if (!ParseFloat(value, c.GroomingDirection, outError)) return false; }
         else if (property == "bladesegments") { if (!ParseInteger(value, c.BladeSegments, outError)) return false; }
         else if (property == "randomscale") { if (!ParseFiniteFloat(value, c.RandomScale, outError)) return false; }
         else if (property == "layerindex") { if (!ParseInteger(value, c.LayerIndex, outError)) return false; }
@@ -229,6 +238,7 @@ public:
         else if (property == "windgustscale") { if (!ParseFiniteFloat(value, c.WindGustScale, outError)) return false; }
         else if (property == "windstrength") { if (!ParseFiniteFloat(value, c.WindStrength, outError)) return false; }
         else if (property == "windrestinglean") { if (!ParseFloat(value, c.WindRestingLean, outError)) return false; }
+        else if (property == "stormflatten") { if (!ParseFiniteFloat(value, c.StormFlatten, outError)) return false; }
         else if (property == "windflutteramount") { if (!ParseFiniteFloat(value, c.WindFlutterAmount, outError)) return false; }
         else if (property == "windflutterspeed") { if (!ParseFiniteFloat(value, c.WindFlutterSpeed, outError)) return false; }
         else if (property == "windseed") { if (!ParseFloat(value, c.WindSeed, outError)) return false; }

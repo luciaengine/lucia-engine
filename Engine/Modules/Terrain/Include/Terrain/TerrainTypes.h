@@ -289,9 +289,14 @@ struct TerrainGPUParams
     // Sheared-height mid-range lawn impostor atlas textures (Includes/terrain_lawn_impostor.glsl).
     uint32 GrassLawnMap0Bindless = 0u;
     uint32 GrassLawnMap1Bindless = 0u;
+    float32 GrassBladeTipWidth = 0.0f;
+    float32 GrassClumpPull = 0.0f;
+    float32 GrassGroomingStrength = 0.0f;
+    float32 GrassGroomingDirection = 0.0f;
+    float32 GrassStormFlatten = 0.0f;
 };
 
-static_assert(sizeof(TerrainGPUParams) == 316, "TerrainGPUParams must be 316 bytes");
+static_assert(sizeof(TerrainGPUParams) == 336, "TerrainGPUParams must be 336 bytes");
 
 // Blades per square metre at the camera for this row, in the units the row's mode actually places:
 // cards for a texture-card terrain, blades otherwise. The placement kernels select the same way, so

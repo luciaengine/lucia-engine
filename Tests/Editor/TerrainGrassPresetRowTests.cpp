@@ -88,15 +88,20 @@ constexpr RecordedDial<float32> kRecordedFloatDials[] = {
     {&Components::TerrainGrass::ClumpHeightVariance, "clumpHeightVariance"},
     {&Components::TerrainGrass::ClumpAlignment, "clumpAlignment"},
     {&Components::TerrainGrass::ClumpTaper, "clumpTaper"},
+    {&Components::TerrainGrass::ClumpPull, "clumpPull"},
     {&Components::TerrainGrass::BladeHeight, "bladeHeight"},
     {&Components::TerrainGrass::BladeWidth, "bladeWidth"},
     {&Components::TerrainGrass::BladeTilt, "bladeTilt"},
     {&Components::TerrainGrass::BladeBend, "bladeBend"},
     {&Components::TerrainGrass::BladeTwist, "bladeTwist"},
     {&Components::TerrainGrass::BladeTaperStart, "bladeTaperStart"},
+    {&Components::TerrainGrass::BladeTipWidth, "bladeTipWidth"},
     {&Components::TerrainGrass::TuftFan, "tuftFan"},
+    {&Components::TerrainGrass::GroomingStrength, "groomingStrength"},
+    {&Components::TerrainGrass::GroomingDirection, "groomingDirection"},
     {&Components::TerrainGrass::RandomScale, "randomScale"},
     {&Components::TerrainGrass::WindRestingLean, "windRestingLean"},
+    {&Components::TerrainGrass::StormFlatten, "stormFlatten"},
     {&Components::TerrainGrass::WindFlutterAmount, "windFlutterAmount"},
     {&Components::TerrainGrass::WindFlutterSpeed, "windFlutterSpeed"},
     {&Components::TerrainGrass::Brightness, "brightness"},
@@ -444,4 +449,55 @@ TEST(TerrainGrassRecipeRow, QuickPickDropdownLoadsDiscoveredRecipeInOneUndoStep)
     const auto* reverted = world.GetComponent<Components::TerrainGrass>(terrain);
     ASSERT_NE(reverted, nullptr);
     EXPECT_FLOAT_EQ(reverted->BladeHeight, 0.40f);
+}
+
+TEST(TerrainGrassRecipeRow, CopyPasteAndBeforeAfterToggleUseDialogHooks)
+{
+    ECS::World world;
+    Editor::EditorChangeNotifications notifications;
+    Editor::UndoRedoService undo;
+    UIElement parent;
+    const ECS::EntityHandle terrain = world.CreateEntity();
+    Components::TerrainGrass initial{};
+    initial.BladeHeight = 0.30f;
+    initial.ClumpPull = 0.15f;
+    world.AddComponentImmediate(terrain, initial);
+
+    std::string clipboard;
+    int refreshes = 0;
+    GrassRecipeDialogs dialogs{};
+    dialogs.SetClipboard = [&clipboard](const std::string& text) { clipboard = text; };
+    dialogs.GetClipboard = [&clipboard]() { return clipboard; };
+
+    AddTerrainGrassRecipeRow(
+        &parent, &world, terrain, &notifications, &undo, [&refreshes]() { ++refreshes; }, dialogs);
+
+    Button* copyBtn = FindButtonByText(parent, "Copy Recipe");
+    Button* pasteBtn = FindButtonByText(parent, "Paste Recipe");
+    Button* beforeBtn = FindButtonByText(parent, "Show Before");
+    ASSERT_NE(copyBtn, nullptr);
+    ASSERT_NE(pasteBtn, nullptr);
+    ASSERT_NE(beforeBtn, nullptr);
+
+    copyBtn->TriggerClick();
+    EXPECT_FALSE(clipboard.empty());
+    EXPECT_NE(clipboard.find("clumpPull"), std::string::npos);
+
+    Components::TerrainGrass edited = initial;
+    edited.BladeHeight = 0.72f;
+    edited.ClumpPull = 0.68f;
+    world.AddComponentImmediate(terrain, edited);
+
+    beforeBtn->TriggerClick();
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->BladeHeight, 0.30f);
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->ClumpPull, 0.15f);
+
+    beforeBtn->TriggerClick();
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->BladeHeight, 0.72f);
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->ClumpPull, 0.68f);
+
+    pasteBtn->TriggerClick();
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->BladeHeight, 0.30f);
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->ClumpPull, 0.15f);
+    EXPECT_EQ(refreshes, 3);
 }

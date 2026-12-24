@@ -314,7 +314,10 @@ void WriteGrassParams(Terrain::TerrainGPUParams& params,
     params.GrassBladeBend = grass ? std::clamp(grass->BladeBend, 0.0f, Components::kMaxTerrainGrassBladeBend) : 0.0f;
     params.GrassBladeTwist = grass ? std::clamp(grass->BladeTwist, 0.0f, Components::kMaxTerrainGrassBladeTwist) : 0.0f;
     params.GrassBladeTaperStart = grass ? std::clamp(grass->BladeTaperStart, 0.0f, Components::kMaxTerrainGrassBladeTaperStart) : 0.0f;
+    params.GrassBladeTipWidth = grass ? Math::Clamp01(grass->BladeTipWidth) : 0.0f;
     params.GrassTuftFan = grass ? std::clamp(grass->TuftFan, 0.0f, Components::kMaxTerrainGrassTuftFan) : 0.0f;
+    params.GrassGroomingStrength = grass ? Math::Clamp01(grass->GroomingStrength) : 0.0f;
+    params.GrassGroomingDirection = grass ? grass->GroomingDirection : 0.0f;
     params.GrassBladeSegments = grass ? std::clamp(grass->BladeSegments,
         Components::kMinTerrainGrassBladeSegments,
         Components::kMaxTerrainGrassBladeSegments) : 5u;
@@ -347,6 +350,8 @@ void WriteGrassParams(Terrain::TerrainGPUParams& params,
     params.GrassClumpHeightVariance = grass ? Math::Clamp01(grass->ClumpHeightVariance) : 0.0f;
     params.GrassClumpAlignment = grass ? Math::Clamp01(grass->ClumpAlignment) : 0.0f;
     params.GrassClumpTaper = grass ? Math::Clamp01(grass->ClumpTaper) : 0.0f;
+    params.GrassClumpPull = grass ? Math::Clamp01(grass->ClumpPull) : 0.0f;
+    params.GrassStormFlatten = grass ? Math::Clamp01(grass->StormFlatten) : 0.0f;
     params.GrassHueVariation = grass ? Math::Clamp01(grass->HueVariation) : 0.0f;
     params.GrassRootFadeStart = grass ? std::clamp(grass->RootFadeStart, Components::kMinTerrainGrassRootFadeStart, Components::kMaxTerrainGrassGroundSpan - Components::kMinTerrainGrassRootFadeSpan) : 0.0f;
     params.GrassRootFadeEnd = grass ? std::clamp(grass->RootFadeEnd, params.GrassRootFadeStart + Components::kMinTerrainGrassRootFadeSpan, Components::kMaxTerrainGrassGroundSpan) : Components::kMaxTerrainGrassGroundSpan;

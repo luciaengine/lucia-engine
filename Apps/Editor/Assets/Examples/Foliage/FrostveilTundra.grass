@@ -1,0 +1,44 @@
+{
+  "name": "FrostveilTundra",
+  "description": "Low, wind-pressed pale silver-sage tundra tufts suited to cold alpine plateaus.",
+  "basePreset": "Steppe",
+  "renderMode": "Dither",
+  "density": {
+    "bladesPerSquareMeter": 44.0,
+    "range": 240.0,
+    "densityFalloff": 2.0,
+    "farThinning": 0.95
+  },
+  "clump": {
+    "clumpSize": 0.85,
+    "clumpHeightVariance": 0.35,
+    "clumpAlignment": 0.55,
+    "clumpTaper": 0.48,
+    "clumpPull": 0.5
+  },
+  "blade": {
+    "bladeHeight": 0.22,
+    "bladeWidth": 0.014,
+    "bladeTilt": 0.3,
+    "bladeBend": 0.4,
+    "bladeTwist": 0.18,
+    "bladeTaperStart": 0.6,
+    "bladeTipWidth": 0.2,
+    "tuftFan": 0.3,
+    "bladeSegments": 4
+  },
+  "wind": {
+    "windStrength": 1.2,
+    "windRestingLean": 0.22,
+    "stormFlatten": 0.35,
+    "windFlutterAmount": 0.14
+  },
+  "color": {
+    "hueVariation": 0.22,
+    "canopyShade": 0.9,
+    "translucency": 0.55,
+    "rootColor": "auto",
+    "tipColor": "#FFA4B2A2",
+    "backlightColor": "#FFD0DCD0"
+  }
+}

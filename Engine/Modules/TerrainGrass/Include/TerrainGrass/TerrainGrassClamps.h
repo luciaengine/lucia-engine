@@ -56,6 +56,7 @@ inline void ClampFields(Components::TerrainGrass& grass)
     grass.ClumpHeightVariance = Math::Clamp01(grass.ClumpHeightVariance);
     grass.ClumpAlignment = Math::Clamp01(grass.ClumpAlignment);
     grass.ClumpTaper = Math::Clamp01(grass.ClumpTaper);
+    grass.ClumpPull = Math::Clamp01(grass.ClumpPull);
     grass.BladeHeight = std::max(0.0f, grass.BladeHeight);
     grass.BladeWidth = std::max(0.0f, grass.BladeWidth);
     grass.BladeTilt = std::clamp(grass.BladeTilt, 0.0f, Components::kMaxTerrainGrassBladeTilt);
@@ -63,7 +64,9 @@ inline void ClampFields(Components::TerrainGrass& grass)
     grass.BladeTwist = std::clamp(grass.BladeTwist, 0.0f, Components::kMaxTerrainGrassBladeTwist);
     grass.BladeTaperStart =
         std::clamp(grass.BladeTaperStart, 0.0f, Components::kMaxTerrainGrassBladeTaperStart);
+    grass.BladeTipWidth = Math::Clamp01(grass.BladeTipWidth);
     grass.TuftFan = std::clamp(grass.TuftFan, 0.0f, Components::kMaxTerrainGrassTuftFan);
+    grass.GroomingStrength = Math::Clamp01(grass.GroomingStrength);
     grass.BladeSegments = std::clamp(grass.BladeSegments,
                                      Components::kMinTerrainGrassBladeSegments,
                                      Components::kMaxTerrainGrassBladeSegments);
@@ -73,6 +76,7 @@ inline void ClampFields(Components::TerrainGrass& grass)
     grass.WindGustSpeed = std::max(0.0f, grass.WindGustSpeed);
     grass.WindGustScale = std::max(kMinWindGustScale, grass.WindGustScale);
     grass.WindStrength = std::max(0.0f, grass.WindStrength);
+    grass.StormFlatten = Math::Clamp01(grass.StormFlatten);
     grass.WindFlutterAmount = std::max(0.0f, grass.WindFlutterAmount);
     grass.WindFlutterSpeed = std::max(0.0f, grass.WindFlutterSpeed);
     grass.Brightness = std::max(0.0f, grass.Brightness);

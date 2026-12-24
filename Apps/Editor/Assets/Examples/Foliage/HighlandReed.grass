@@ -1,0 +1,42 @@
+{
+  "name": "HighlandReed",
+  "description": "Tall, wiry upland reeds with softly blunted ribbon tips and golden-olive highlights.",
+  "basePreset": "Steppe",
+  "renderMode": "Dither",
+  "density": {
+    "bladesPerSquareMeter": 40.0,
+    "range": 260.0,
+    "densityFalloff": 2.0,
+    "farThinning": 0.9
+  },
+  "clump": {
+    "clumpSize": 0.85,
+    "clumpHeightVariance": 0.38,
+    "clumpAlignment": 0.5,
+    "clumpTaper": 0.3,
+    "clumpPull": 0.3
+  },
+  "blade": {
+    "bladeHeight": 0.68,
+    "bladeWidth": 0.012,
+    "bladeTilt": 0.2,
+    "bladeBend": 0.42,
+    "bladeTwist": 0.22,
+    "bladeTaperStart": 0.55,
+    "bladeTipWidth": 0.28,
+    "bladeSegments": 6
+  },
+  "wind": {
+    "windStrength": 1.1,
+    "windRestingLean": 0.16,
+    "windFlutterAmount": 0.2
+  },
+  "color": {
+    "hueVariation": 0.38,
+    "canopyShade": 1.0,
+    "translucency": 0.72,
+    "rootColor": "auto",
+    "tipColor": "#FF8B8E4C",
+    "backlightColor": "#FFC8C36E"
+  }
+}

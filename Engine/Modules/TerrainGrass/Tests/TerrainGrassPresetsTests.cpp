@@ -291,6 +291,26 @@ TEST(TerrainGrassPresets, GrassRecipeParsesKeyValueFormatAndRoundTripsJson)
     EXPECT_EQ(roundTrip.RootColor, parsed.RootColor);
 }
 
+TEST(TerrainGrassPresets, NewShapeGroomingAndStormDialsRoundTripInRecipe)
+{
+    Components::TerrainGrass source{};
+    source.ClumpPull = 0.65f;
+    source.BladeTipWidth = 0.35f;
+    source.GroomingStrength = 0.45f;
+    source.GroomingDirection = 1.25f;
+    source.StormFlatten = 0.55f;
+
+    const std::string text = SerializeTerrainGrassRecipe(source, GrassRecipeMetadata{.Name = "Groomed"});
+    Components::TerrainGrass loaded{};
+    std::string error;
+    ASSERT_TRUE(ParseTerrainGrassRecipe(text, loaded, nullptr, &error)) << error;
+    EXPECT_FLOAT_EQ(loaded.ClumpPull, 0.65f);
+    EXPECT_FLOAT_EQ(loaded.BladeTipWidth, 0.35f);
+    EXPECT_FLOAT_EQ(loaded.GroomingStrength, 0.45f);
+    EXPECT_FLOAT_EQ(loaded.GroomingDirection, 1.25f);
+    EXPECT_FLOAT_EQ(loaded.StormFlatten, 0.55f);
+}
+
 TEST(TerrainGrassPresets, CommittedExampleGrassRecipesDiscoverAndLoad)
 {
     const std::filesystem::path foliageDir =
@@ -300,6 +320,10 @@ TEST(TerrainGrassPresets, CommittedExampleGrassRecipesDiscoverAndLoad)
 
     bool foundCoastal = false;
     bool foundAlpine = false;
+    bool foundReed = false;
+    bool foundTrailside = false;
+    bool foundTufts = false;
+    bool foundTundra = false;
     for (const auto& info : recipes)
     {
         Components::TerrainGrass grass{};
@@ -312,9 +336,21 @@ TEST(TerrainGrassPresets, CommittedExampleGrassRecipesDiscoverAndLoad)
             foundCoastal = true;
         if (info.Name == "AlpineMeadow")
             foundAlpine = true;
+        if (info.Name == "HighlandReed")
+            foundReed = true;
+        if (info.Name == "WornTrailside")
+            foundTrailside = true;
+        if (info.Name == "HillsideTufts")
+            foundTufts = true;
+        if (info.Name == "FrostveilTundra")
+            foundTundra = true;
     }
     EXPECT_TRUE(foundCoastal);
     EXPECT_TRUE(foundAlpine);
+    EXPECT_TRUE(foundReed);
+    EXPECT_TRUE(foundTrailside);
+    EXPECT_TRUE(foundTufts);
+    EXPECT_TRUE(foundTundra);
 }
 
 } // namespace GameEngine::TerrainGrass

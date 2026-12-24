@@ -102,6 +102,11 @@ struct TerrainParamsEntry
     float GrassGroundRoughness;
     uint GrassLawnMap0Bindless;
     uint GrassLawnMap1Bindless;
+    float GrassBladeTipWidth;
+    float GrassClumpPull;
+    float GrassGroomingStrength;
+    float GrassGroomingDirection;
+    float GrassStormFlatten;
 };
 
 struct GrassBladeInstance
@@ -564,6 +569,14 @@ uint emitCellSlots()
                 {
                     clump = GrassSampleClump(vec2(worldX, worldZ), tp.GrassClumpSize, seed);
                     clumpCode = GrassClumpCodeFromRand(clump.ColorRand);
+                    if (tp.GrassClumpPull > 0.0)
+                    {
+                        float pull = clamp(tp.GrassClumpPull, 0.0, 1.0) * 0.85;
+                        vec2 pulled = mix(vec2(worldX, worldZ), clump.Center, pull);
+                        worldX = pulled.x;
+                        worldZ = pulled.y;
+                        clump.DistanceCells *= (1.0 - pull);
+                    }
                 }
 
                 // The terrain this blade actually stands on, which is not necessarily the one whose
