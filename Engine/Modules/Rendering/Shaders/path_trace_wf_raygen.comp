@@ -311,7 +311,12 @@ void main()
                     if (dot(ambientAccum, vec3(1.0)) > 0.0)
                         sampleDiff += directWeight * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
-                    EvalEnvNeeMis(primaryHs, directWeight, 0u, false, seed, sampleDiff, sampleSpec);
+#ifdef GE_PT_ANALYTIC_RIS
+                    bool combineEnvWithAnalytic = !partial && (uFlags.z & 3u) == 3u && uFlags.y != 0u &&
+                                                  uTraceCfg.y == 1u && lCount > 0u;
+                    if (!combineEnvWithAnalytic)
+#endif
+                        EvalEnvNeeMis(primaryHs, directWeight, 0u, false, seed, sampleDiff, sampleSpec);
 #ifndef GE_PT_DIRECT_LIGHTS
                     primaryUseRestir = !partial && PtUseLightReservoirs();
                     if (primaryUseRestir)
@@ -480,6 +485,21 @@ void main()
                                 diffuse = df / weight;
                                 specular = sp / weight;
                                 ray = vec4(dir, dist);
+                            }
+                        }
+                        if (combineEnvWithAnalytic)
+                        {
+                            vec3 envDir, envDiff, envSpec;
+                            float envW;
+                            if (PtSampleEnvCandidate(primaryHs, 0u, seed, envDir, envDiff, envSpec, envW))
+                            {
+                                sum += envW;
+                                if (Rand01(seed) * sum < envW)
+                                {
+                                    diffuse = envDiff;
+                                    specular = envSpec;
+                                    ray = vec4(envDir, 10000.0);
+                                }
                             }
                         }
                         if (sum > 0.0 && (ray.w <= 0.004 ||
