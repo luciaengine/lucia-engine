@@ -242,7 +242,8 @@ void LightningBoltNode::DeclareForView(ViewDeclare& d)
             dev->UpdateStorageBufferBinding(ds, 0u, segUpload.Buffer, segUpload.Offset, segmentBytes);
             dev->UpdateBufferBinding(ds, 1u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
             dev->UpdateStorageBufferBinding(ds, 2u, exposure.Buffer, exposure.Offset, exposure.Size);
-            dev->UpdateCombinedImageSamplers(ds, 3u, {resolvedDepth}, {m_DepthSampler});
+            dev->UpdateCombinedImageSamplers(ds, 3u, std::vector<TextureHandle>{resolvedDepth},
+                                             std::vector<SamplerHandle>{m_DepthSampler});
 
             cl->SetPipeline(pipe);
             cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
