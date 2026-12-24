@@ -255,11 +255,11 @@ class ProgramIndexTests(unittest.TestCase):
                 self.assertEqual(len(problems), 1)
 
     def test_a_source_alias_no_root_maps_fails(self):
-        index = ProgramIndexFixture([self.kOcean, "eztree/Shaders/Surfaces/ez_tree_leaves.glsl"])
+        index = ProgramIndexFixture([self.kOcean, "procthreetree/Shaders/Surfaces/procthreetree_foliage.glsl"])
         _, problems = PortSources(ProgramIndexSources(index), self.kRoots)
         self.assertEqual(len(problems), 1)
-        self.assertIn("'eztree'", problems[0])
-        roots = {**self.kRoots, "eztree": engine_pack.kRepoRoot / "Packages" / "eztree" / "Assets"}
+        self.assertIn("'procthreetree'", problems[0])
+        roots = {**self.kRoots, "procthreetree": engine_pack.kRepoRoot / "Packages" / "procthreetree" / "Assets"}
         self.assertEqual(PortSources(ProgramIndexSources(index), roots)[1], [])
 
     def test_the_shipped_marks_agree_with_the_index(self):

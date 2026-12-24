@@ -1,0 +1,191 @@
+<UIElement id="ptt-studio-root" class="ptt-studio-root">
+  <UIElement class="ptt-studio-header">
+    <Label id="ptt-studio-title" class="ptt-studio-title" text="TreeGen Studio" />
+    <Label id="ptt-studio-version" class="ptt-studio-meta" text="" />
+  </UIElement>
+
+  <UIElement class="ptt-tab-bar">
+    <Button id="ptt-tab-library" class="ptt-tab-btn" text="Library" />
+    <Button id="ptt-tab-describe" class="ptt-tab-btn" text="Describe" />
+    <Button id="ptt-tab-forest" class="ptt-tab-btn" text="Forest" />
+    <Button id="ptt-tab-branches" class="ptt-tab-btn" text="Branches &amp; Roots" />
+    <Button id="ptt-tab-surface" class="ptt-tab-btn" text="Grass &amp; Hanging" />
+    <Button id="ptt-tab-export" class="ptt-tab-btn" text="Shader &amp; Export" />
+  </UIElement>
+
+  <ScrollView id="ptt-page-library" class="ptt-page">
+    <UIElement class="ptt-section">
+      <UIElement class="ptt-row">
+        <TextField id="ptt-lib-search" class="ptt-grow" placeholder="Search species, scientific name, or tag..." />
+        <Button id="ptt-lib-fav-toggle" class="ptt-action-btn" text="Favorites" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Dropdown id="ptt-lib-kind" class="ptt-grow" />
+        <Dropdown id="ptt-lib-variant" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Dropdown id="ptt-lib-category" class="ptt-grow" />
+        <Dropdown id="ptt-lib-sort" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Label id="ptt-lib-count" class="ptt-meta" text="0 models" />
+        <Button id="ptt-lib-clear" class="ptt-action-btn" text="Clear filters" />
+      </UIElement>
+      <UIElement id="ptt-lib-list" class="ptt-list" />
+      <UIElement class="ptt-row">
+        <Button id="ptt-lib-prev" class="ptt-action-btn" text="Prev" />
+        <Label id="ptt-lib-page" class="ptt-meta" text="Page 1" />
+        <Button id="ptt-lib-next" class="ptt-action-btn" text="Next" />
+      </UIElement>
+    </UIElement>
+  </ScrollView>
+
+  <ScrollView id="ptt-page-describe" class="ptt-page ptt-hidden">
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Describe a tree in English" />
+      <Label class="ptt-meta" text="Runs locally with the embedded model. Mix species, bark, leaves, age, height, and seed." />
+      <TextArea id="ptt-desc-input" class="ptt-textarea" placeholder="A 12 m English Oak with Silver Birch bark and Japanese Maple leaves, seed 42" />
+      <UIElement class="ptt-row">
+        <Button id="ptt-desc-ex1" class="ptt-action-btn" text="Maple hybrid" />
+        <Button id="ptt-desc-ex2" class="ptt-action-btn" text="Ancient oak" />
+        <Button id="ptt-desc-ex3" class="ptt-action-btn" text="Snowy pine" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Button id="ptt-desc-spawn" class="ptt-action-btn" text="Spawn new tree" />
+        <Button id="ptt-desc-apply" class="ptt-action-btn" text="Apply to selected" />
+      </UIElement>
+      <Label id="ptt-desc-output" class="ptt-meta" text="" />
+    </UIElement>
+  </ScrollView>
+
+  <ScrollView id="ptt-page-forest" class="ptt-page ptt-hidden">
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Forest generator" />
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Forest seed" />
+        <IntField id="ptt-forest-seed" class="ptt-grow" />
+        <Button id="ptt-forest-shuffle" class="ptt-action-btn" text="New seed" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Tree count" />
+        <IntField id="ptt-forest-count" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Species limit" />
+        <IntField id="ptt-forest-species" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Spacing" />
+        <FloatField id="ptt-forest-spacing" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Button id="ptt-forest-biome-all" class="ptt-action-btn" text="All" />
+        <Button id="ptt-forest-biome-temp" class="ptt-action-btn" text="Temperate" />
+        <Button id="ptt-forest-biome-bor" class="ptt-action-btn" text="Boreal" />
+        <Button id="ptt-forest-biome-trop" class="ptt-action-btn" text="Tropical" />
+      </UIElement>
+      <Button id="ptt-forest-scatter" class="ptt-action-btn" text="Scatter forest in scene" />
+      <Label id="ptt-forest-status" class="ptt-meta" text="" />
+    </UIElement>
+  </ScrollView>
+
+  <ScrollView id="ptt-page-branches" class="ptt-page ptt-hidden">
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Branch sketch" />
+      <Label class="ptt-meta" text="Applies procedural branch sketch presets and edits to the selected TreeGen entity." />
+      <UIElement class="ptt-row">
+        <Button id="ptt-br-leafy" class="ptt-action-btn" text="Add leafy branch" />
+        <Button id="ptt-br-twig" class="ptt-action-btn" text="Add twig" />
+        <Button id="ptt-br-bare" class="ptt-action-btn" text="Add bare fork" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Button id="ptt-br-crown" class="ptt-action-btn" text="Grow crown" />
+        <Button id="ptt-br-clear" class="ptt-action-btn" text="Reset sketch" />
+      </UIElement>
+    </UIElement>
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Root site &amp; cut wood" />
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Slope (degrees)" />
+        <FloatField id="ptt-root-slope" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Button id="ptt-root-apply" class="ptt-action-btn" text="Apply root slope" />
+        <Button id="ptt-root-clear" class="ptt-action-btn" text="Clear root site" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Button id="ptt-cut-toggle" class="ptt-action-btn" text="Toggle cut trunk" />
+      </UIElement>
+    </UIElement>
+  </ScrollView>
+
+  <ScrollView id="ptt-page-surface" class="ptt-page ptt-hidden">
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Grass tiles" />
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Preset" />
+        <Dropdown id="ptt-grass-preset" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Tile size (m)" />
+        <FloatField id="ptt-grass-size" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Density" />
+        <FloatField id="ptt-grass-density" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Seed" />
+        <IntField id="ptt-grass-seed" class="ptt-grow" />
+      </UIElement>
+      <Button id="ptt-grass-export" class="ptt-action-btn" text="Bake grass tile to Assets/TreeGen" />
+    </UIElement>
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Hanging plants" />
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Species" />
+        <Dropdown id="ptt-hang-species" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Wall width (m)" />
+        <FloatField id="ptt-hang-width" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Wall height (m)" />
+        <FloatField id="ptt-hang-height" class="ptt-grow" />
+      </UIElement>
+      <Button id="ptt-hang-export" class="ptt-action-btn" text="Bake hanging plant to Assets/TreeGen" />
+    </UIElement>
+  </ScrollView>
+
+  <ScrollView id="ptt-page-export" class="ptt-page ptt-hidden">
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Shader graph" />
+      <UIElement class="ptt-row">
+        <Dropdown id="ptt-shader-preset" class="ptt-grow" />
+        <Button id="ptt-shader-apply" class="ptt-action-btn" text="Apply preset" />
+        <Button id="ptt-shader-clear" class="ptt-action-btn" text="Clear" />
+      </UIElement>
+      <TextArea id="ptt-shader-json" class="ptt-textarea" placeholder="Shader graph JSON..." />
+    </UIElement>
+    <UIElement class="ptt-section">
+      <Label class="ptt-heading" text="Export selected asset" />
+      <UIElement class="ptt-row">
+        <Button id="ptt-exp-json" class="ptt-action-btn" text="Recipe JSON" />
+        <Button id="ptt-exp-obj" class="ptt-action-btn" text="OBJ + MTL + Maps" />
+        <Button id="ptt-exp-ply" class="ptt-action-btn" text="PLY" />
+        <Button id="ptt-exp-stl" class="ptt-action-btn" text="STL" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Button id="ptt-exp-leaves" class="ptt-action-btn" text="Leaf Transforms JSON" />
+        <Button id="ptt-exp-glsl" class="ptt-action-btn" text="Shader GLSL" />
+      </UIElement>
+      <Button id="ptt-exp-bake" class="ptt-action-btn" text="Bake to Project Assets/TreeGen" />
+      <Label id="ptt-exp-status" class="ptt-meta" text="" />
+    </UIElement>
+  </ScrollView>
+
+  <UIElement class="ptt-status-bar">
+    <Label id="ptt-studio-status" class="ptt-meta" text="Ready." />
+  </UIElement>
+</UIElement>

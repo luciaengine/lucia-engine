@@ -1,0 +1,163 @@
+/* TreeGen Studio dockable panel styles (one selector per rule, font >= 12px). */
+
+.ptt-studio-root {
+	display: flex;
+	flex-direction: column;
+	flex-grow: 1;
+	gap: 8px;
+	padding: 10px;
+	min-height: 0;
+}
+
+.ptt-studio-header {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.ptt-studio-title {
+	color: var(--ui_color_text);
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.ptt-studio-meta {
+	color: var(--ui_color_text_muted);
+	font-size: 12px;
+}
+
+.ptt-tab-bar {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding-bottom: 6px;
+	border-bottom: 1px solid var(--ui_color_border);
+}
+
+.ptt-tab-btn {
+	background-color: transparent;
+	color: var(--ui_color_text);
+	font-size: 12px;
+	padding: 4px 8px;
+	border-radius: 4px;
+}
+
+.ptt-tab-btn-active {
+	background-color: var(--ui_color_bg_selected);
+	color: var(--ui_color_text);
+	font-size: 12px;
+	font-weight: 600;
+	padding: 4px 8px;
+	border-radius: 4px;
+}
+
+.ptt-page {
+	flex-grow: 1;
+	min-height: 0;
+}
+
+.ptt-hidden {
+	display: none;
+}
+
+.ptt-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-bottom: 10px;
+}
+
+.ptt-heading {
+	color: var(--ui_color_text);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.ptt-meta {
+	color: var(--ui_color_text_muted);
+	font-size: 12px;
+}
+
+.ptt-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.ptt-field-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+}
+
+.ptt-field-label {
+	color: var(--ui_color_text);
+	font-size: 12px;
+	min-width: 110px;
+}
+
+.ptt-grow {
+	flex-grow: 1;
+	flex-shrink: 1;
+}
+
+.ptt-action-btn {
+	background-color: transparent;
+	color: var(--ui_color_text);
+	font-size: 12px;
+	padding: 4px 8px;
+	border-radius: 4px;
+}
+
+.ptt-textarea {
+	min-height: 76px;
+	font-size: 12px;
+	background-color: var(--ui_color_bg_input);
+	color: var(--ui_color_text);
+}
+
+.ptt-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.ptt-catalog-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 8px;
+	border-top: 1px solid var(--ui_color_border);
+}
+
+.ptt-catalog-info {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex-grow: 1;
+	min-width: 0;
+}
+
+.ptt-catalog-name {
+	color: var(--ui_color_text);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.ptt-catalog-sub {
+	color: var(--ui_color_text_muted);
+	font-size: 12px;
+}
+
+.ptt-status-bar {
+	padding-top: 4px;
+	border-top: 1px solid var(--ui_color_border);
+}

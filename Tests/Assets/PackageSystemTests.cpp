@@ -2818,43 +2818,35 @@ TEST(PackageRuntimeAssetStaging, ComponentUsedOnlyInABlueprintShipsItsRuntimeAss
 }
 
 // ---------------------------------------------------------------------------
-// Arc 3a acceptance F: the REAL staged eztree engine package flows through the
+// Acceptance F: the REAL staged procthreetree engine package flows through the
 // build pipeline's package steps — implicit resolution, the package collection
-// for a game whose scene has a tree (Shaders/ subtree and the default textures
-// eztree lists under runtimeAssets for EZTree) with Packages/<alias>/Assets/
-// output layout, original editor GUIDs preserved, the per-entry staged copy, and the real
-// packages.index writer. The pipeline's EngineCore-bound orchestration
-// (BuildPipeline::Build) is exercised live post-reboot; every package-specific
-// step below is the same code it calls.
+// for a game whose scene has a tree (Shaders/ subtree with Packages/<alias>/Assets/
+// output layout), the per-entry staged copy, and the real packages.index writer.
 // ---------------------------------------------------------------------------
 
-TEST(PackageMountE2E, EZTreeEnginePackageStagesForPackagedGameWithShaders)
+TEST(PackageMountE2E, ProcThreeTreeEnginePackageStagesForPackagedGameWithShaders)
 {
     const fs::path enginePackagesRoot =
         ApplicationPaths::GetExecutableDirectory() / "TestData" / "Packages";
-    ASSERT_TRUE(fs::is_directory(enginePackagesRoot / "eztree"))
+    ASSERT_TRUE(fs::is_directory(enginePackagesRoot / "procthreetree"))
         << enginePackagesRoot << " missing — Packages not staged";
 
-    E2EProject project("ge_pkg_e2e_eztree_stage");
+    E2EProject project("ge_pkg_e2e_procthreetree_stage");
     ASSERT_TRUE(project.Initialize());
     auto& am = project.Manager;
 
     // Implicit engine-package resolution: no Packages/manifest.json at all.
-    // (The engine root also carries lore-vcs; this test only pins eztree.)
     const PackageResolution resolution =
         PackageResolver::Resolve(project.Root, enginePackagesRoot);
-    const auto eztreeIt =
+    const auto treeIt =
         std::find_if(resolution.MountOrder.begin(), resolution.MountOrder.end(),
-                     [](const ResolvedPackage& pkg) { return pkg.Manifest.Name == "eztree"; });
-    ASSERT_NE(eztreeIt, resolution.MountOrder.end());
+                     [](const ResolvedPackage& pkg) { return pkg.Manifest.Name == "procthreetree"; });
+    ASSERT_NE(treeIt, resolution.MountOrder.end());
     ASSERT_EQ(MountResolvedPackages(am, resolution, project.Root / ".Cache" / "AssetDatabase").size(), CountMountablePackages(resolution));
 
-    // The pipeline's RunPackageAssetStep shape for a scene that uses the EZTree
-    // component: the package's Shaders/ subtree and its runtimeAssets for EZTree.
     AssetCollector collector(am);
     AssetManifest manifest;
-    EXPECT_TRUE(collector.CollectPackageRuntimeAssets(*eztreeIt, {"EZTree"}, manifest).empty())
-        << "every path eztree lists under runtimeAssets matches its assets";
+    EXPECT_TRUE(collector.CollectPackageRuntimeAssets(*treeIt, {"ProcThreeTree"}, manifest).empty());
     ASSERT_FALSE(manifest.entries.empty());
 
     const auto findByOutput = [&](const char* needle) -> const AssetManifestEntry* {
@@ -2863,18 +2855,15 @@ TEST(PackageMountE2E, EZTreeEnginePackageStagesForPackagedGameWithShaders)
                 return &e;
         return nullptr;
     };
-    const AssetManifestEntry* wind = findByOutput("ez_tree_wind.glsl");
-    const AssetManifestEntry* leaves = findByOutput("ez_tree_leaves.glsl");
+    const AssetManifestEntry* wind = findByOutput("procthreetree_wind.glsl");
+    const AssetManifestEntry* foliage = findByOutput("procthreetree_foliage.glsl");
     ASSERT_NE(wind, nullptr) << "Shaders/ subtree missing from the staged set";
-    ASSERT_NE(leaves, nullptr);
-    EXPECT_NE(findByOutput("oak_color_1k.jpg"), nullptr) << "the EZTree default textures must ship";
-    EXPECT_EQ(findByOutput("eztree_bark.material"), nullptr) << "no scene references the bark material";
+    ASSERT_NE(foliage, nullptr);
     EXPECT_EQ(NormalizeForCompare(wind->outputPath),
-              NormalizeForCompare(fs::path("Packages") / "eztree" / "Assets" / "Shaders" /
-                                  "VertexModifiers" / "ez_tree_wind.glsl"));
-    // Staged identity is the pre-extraction editor GUID (seam 4 continuity).
-    EXPECT_EQ(wind->guid, AssetRegistry::DeriveGuidForSourcePath(
-                              "editor", "Shaders/VertexModifiers/ez_tree_wind.glsl"));
+              NormalizeForCompare(fs::path("Packages") / "procthreetree" / "Assets" / "Shaders" /
+                                  "VertexModifiers" / "procthreetree_wind.glsl"));
+    EXPECT_FALSE(wind->guid.IsNull());
+    EXPECT_FALSE(foliage->guid.IsNull());
 
     // Per-entry staged copy (the CopyAssets mapping: contentRoot/outputPath)
     // and the REAL packages.index writer over the staged footprint.
@@ -2891,30 +2880,22 @@ TEST(PackageMountE2E, EZTreeEnginePackageStagesForPackagedGameWithShaders)
     ASSERT_TRUE(StagePackagesIndex(contentRoot, manifest, resolution, {}, errors))
         << (errors.empty() ? "" : errors[0]);
 
-    // On-disk staged layout: the package's asset tree incl. Shaders/, and the
-    // index that makes the packaged Player mount it.
-    EXPECT_TRUE(fs::exists(contentRoot / "Packages" / "eztree" / "Assets" / "Shaders" /
-                           "VertexModifiers" / "ez_tree_wind.glsl"));
-    EXPECT_TRUE(fs::exists(contentRoot / "Packages" / "eztree" / "Assets" / "Shaders" /
-                           "Surfaces" / "ez_tree_leaves.glsl"));
+    EXPECT_TRUE(fs::exists(contentRoot / "Packages" / "procthreetree" / "Assets" / "Shaders" /
+                           "VertexModifiers" / "procthreetree_wind.glsl"));
+    EXPECT_TRUE(fs::exists(contentRoot / "Packages" / "procthreetree" / "Assets" / "Shaders" /
+                           "Surfaces" / "procthreetree_foliage.glsl"));
 
-    // Editor-only subtree convention (package plan §7.6): the package's
-    // Assets/Editor/ tree (panel UXML/CSS, editor chrome) serves the EDITOR
-    // mount only. The package step must not drag it into the packaged game — no
-    // manifest entry may point into it and the staged tree must not carry it.
     for (const AssetManifestEntry& entry : manifest.entries)
     {
         EXPECT_EQ(NormalizeForCompare(entry.outputPath)
-                      .find(NormalizeForCompare(fs::path("Packages") / "eztree" / "Assets" /
+                      .find(NormalizeForCompare(fs::path("Packages") / "procthreetree" / "Assets" /
                                                 "Editor")),
                   std::string::npos)
             << "editor-only asset leaked into the packaged manifest: "
             << entry.outputPath.generic_string();
     }
-    EXPECT_FALSE(fs::exists(contentRoot / "Packages" / "eztree" / "Assets" / "Editor"))
+    EXPECT_FALSE(fs::exists(contentRoot / "Packages" / "procthreetree" / "Assets" / "Editor"))
         << "packaged staging must exclude the package's Assets/Editor/ subtree";
-    EXPECT_TRUE(fs::exists(contentRoot / "Packages" / "eztree" / "Assets" / "Textures" /
-                           "EZTree" / "leaves" / "oak_color.png"));
 
     PackagesIndex index;
     std::string indexError;
@@ -2922,24 +2903,21 @@ TEST(PackageMountE2E, EZTreeEnginePackageStagesForPackagedGameWithShaders)
                                      index, indexError))
         << indexError;
     ASSERT_EQ(index.Packages.size(), 1u);
-    EXPECT_EQ(index.Packages.front().Name, "eztree");
-    EXPECT_EQ(index.Packages.front().Alias, "eztree");
+    EXPECT_EQ(index.Packages.front().Name, "procthreetree");
+    EXPECT_EQ(index.Packages.front().Alias, "procthreetree");
 }
 
-// EditorSDK phase 2: the eztree package ships its editor panel UI (UXML/CSS)
-// and an editor-chrome stylesheet under Assets/UI. Both must resolve from the
-// PACKAGE mount under its alias — exactly the (alias, path) pairs the Editor
-// module's panel descriptor and stylesheet contribution carry — and the
-// panel-bearing Editor-kind module must stay editor-only in code-module
-// collection (both directions), so Player/packaged contexts never build it.
-TEST(PackageMountE2E, EZTreePanelUiAssetsResolveFromPackageMountAndStayEditorOnly)
+// EditorSDK phase 2: the procthreetree package ships its editor chrome stylesheet
+// under Assets/Editor/UI and keeps its Editor-kind module editor-only in
+// code-module collection (both directions), so Player/packaged contexts never build it.
+TEST(PackageMountE2E, ProcThreeTreePanelUiAssetsResolveFromPackageMountAndStayEditorOnly)
 {
     const fs::path enginePackagesRoot =
         ApplicationPaths::GetExecutableDirectory() / "TestData" / "Packages";
-    ASSERT_TRUE(fs::is_directory(enginePackagesRoot / "eztree"))
+    ASSERT_TRUE(fs::is_directory(enginePackagesRoot / "procthreetree"))
         << enginePackagesRoot << " missing — Packages not staged";
 
-    E2EProject project("ge_pkg_e2e_eztree_panel_ui");
+    E2EProject project("ge_pkg_e2e_procthreetree_panel_ui");
     ASSERT_TRUE(project.Initialize());
     auto& am = project.Manager;
 
@@ -2947,32 +2925,21 @@ TEST(PackageMountE2E, EZTreePanelUiAssetsResolveFromPackageMountAndStayEditorOnl
         PackageResolver::Resolve(project.Root, enginePackagesRoot);
     ASSERT_GE(resolution.MountOrder.size(), 1u);
     ASSERT_EQ(MountResolvedPackages(am, resolution, project.Root / ".Cache" / "AssetDatabase").size(), CountMountablePackages(resolution));
-    am.WaitForStartupScan("eztree");
+    am.WaitForStartupScan("procthreetree");
 
-    // The panel descriptor's asset paths, resolved against the package alias.
-    const GUID layoutGuid =
-        am.ResolveAssetGuid(fs::path("Editor/UI/panels/EZTreeStatsPanel.uxml"), "eztree");
-    const GUID styleGuid =
-        am.ResolveAssetGuid(fs::path("Editor/UI/panels/EZTreeStatsPanel.css"), "eztree");
-    const GUID chromeGuid = am.ResolveAssetGuid(fs::path("Editor/UI/EZTreeEditorChrome.css"), "eztree");
-    EXPECT_FALSE(layoutGuid.IsNull());
-    EXPECT_FALSE(styleGuid.IsNull());
+    const GUID chromeGuid =
+        am.ResolveAssetGuid(fs::path("Editor/UI/ProcThreeTreeEditorChrome.css"), "procthreetree");
     EXPECT_FALSE(chromeGuid.IsNull());
 
-    // Registered with the UI asset types the panel bind path expects.
     AssetMetadata meta;
-    ASSERT_TRUE(am.GetRegistry().TryGetAssetMetadata(layoutGuid, meta));
-    EXPECT_EQ(meta.Type, AssetType::UILayout);
-    ASSERT_TRUE(am.GetRegistry().TryGetAssetMetadata(styleGuid, meta));
-    EXPECT_EQ(meta.Type, AssetType::UIStyle);
     ASSERT_TRUE(am.GetRegistry().TryGetAssetMetadata(chromeGuid, meta));
     EXPECT_EQ(meta.Type, AssetType::UIStyle);
 
     // The panel UI ships with the PACKAGE — nothing leaks into the project mount.
-    EXPECT_TRUE(am.ResolveAssetGuid(fs::path("Editor/UI/EZTreeEditorChrome.css"), "project").IsNull());
+    EXPECT_TRUE(am.ResolveAssetGuid(fs::path("Editor/UI/ProcThreeTreeEditorChrome.css"), "project").IsNull());
 
-    // Module collection over the REAL manifest: the Editor-kind module (which
-    // registers the panel) exists in editor context and never in player context.
+    // Module collection over the REAL manifest: the Editor-kind module exists in
+    // editor context and never in player context.
     const std::vector<PackageCodeModule> editorModules =
         CollectPackageCodeModules(resolution, /*editorContext=*/true);
     const auto findByName = [](const std::vector<PackageCodeModule>& modules, const char* name) {
@@ -2980,13 +2947,13 @@ TEST(PackageMountE2E, EZTreePanelUiAssetsResolveFromPackageMountAndStayEditorOnl
             return m.AssemblyName == name;
         });
     };
-    EXPECT_TRUE(findByName(editorModules, "Eztree"));
-    EXPECT_TRUE(findByName(editorModules, "Eztree.Editor"));
+    EXPECT_TRUE(findByName(editorModules, "Procthreetree"));
+    EXPECT_TRUE(findByName(editorModules, "Procthreetree.Editor"));
 
     const std::vector<PackageCodeModule> playerModules =
         CollectPackageCodeModules(resolution, /*editorContext=*/false);
-    EXPECT_TRUE(findByName(playerModules, "Eztree"));
-    EXPECT_FALSE(findByName(playerModules, "Eztree.Editor"));
+    EXPECT_TRUE(findByName(playerModules, "Procthreetree"));
+    EXPECT_FALSE(findByName(playerModules, "Procthreetree.Editor"));
 }
 
 // The svn-vcs package carries the extracted SVN provider as an Editor-only

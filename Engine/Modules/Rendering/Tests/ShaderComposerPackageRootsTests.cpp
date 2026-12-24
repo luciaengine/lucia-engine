@@ -579,42 +579,40 @@ TEST(ShaderComposerProjectRoots, Compose_UnauthoredSurfaceStillUsesDefaultSurfac
 }
 
 // ---------------------------------------------------------------------------
-// Arc 3a acceptance C: the REAL extracted eztree shaders. The engine tree no
-// longer contains ez_tree_leaves/ez_tree_wind — they ship in
-// Packages/eztree/Assets/Shaders — so this compose+compile succeeds ONLY
+// Real procthreetree package shaders: they ship in
+// Packages/procthreetree/Assets/Shaders — so this compose+compile succeeds ONLY
 // via the package root chain, through the full production build path
 // (capability detection, compose, real shaderc to SPIR-V).
 // ---------------------------------------------------------------------------
 
-#ifdef EZTREE_PACKAGE_SHADERS_DIR
-TEST(ShaderComposerPackageRoots, EZTreeRealShadersComposeAndCompileFromPackageRoot)
+#ifdef PROCTHREETREE_PACKAGE_SHADERS_DIR
+TEST(ShaderComposerPackageRoots, ProcThreeTreeRealShadersComposeAndCompileFromPackageRoot)
 {
-    const fs::path pkgShaders(EZTREE_PACKAGE_SHADERS_DIR);
+    const fs::path pkgShaders(PROCTHREETREE_PACKAGE_SHADERS_DIR);
     ASSERT_TRUE(fs::is_directory(pkgShaders)) << pkgShaders;
     const auto adapterDir = GameEngine::Rendering::Tests::GetAdapterShaderDir();
-    TempTree tree("ge_eztree_real_shaders");
+    TempTree tree("ge_procthreetree_real_shaders");
     const fs::path materialDir = tree.Root / "Materials";
     fs::create_directories(materialDir);
 
     MaterialDocument doc{};
     doc.lightingModel = "StandardPBR";
-    doc.surfaceShader = "Surfaces/ez_tree_leaves.glsl";
-    doc.vertexModifier = "VertexModifiers/ez_tree_wind.glsl";
+    doc.surfaceShader = "Surfaces/procthreetree_foliage.glsl";
+    doc.vertexModifier = "VertexModifiers/procthreetree_wind.glsl";
 
     MaterialBuildContext context{};
     context.AdapterShaderDir = adapterDir;
     context.PackageShaderDirs = {pkgShaders};
     context.CacheRoot = tree.Root / "Cache";
 
-    // Both engine-convention references resolve INTO the package root (the
-    // engine tree has no copy to fall back to anymore).
+    // Both engine-convention references resolve INTO the package root.
     EXPECT_EQ(Norm(ShaderComposer::ResolveShaderReference(doc.surfaceShader, materialDir, context)),
-              Norm(pkgShaders / "Surfaces" / "ez_tree_leaves.glsl"));
+              Norm(pkgShaders / "Surfaces" / "procthreetree_foliage.glsl"));
     EXPECT_EQ(Norm(ShaderComposer::ResolveShaderReference(doc.vertexModifier, materialDir, context)),
-              Norm(pkgShaders / "VertexModifiers" / "ez_tree_wind.glsl"));
+              Norm(pkgShaders / "VertexModifiers" / "procthreetree_wind.glsl"));
 
     const auto result = BuildMaterialToShaderPackage(
-        doc, materialDir / "eztree_leaves.material", "eztree_leaves", context, ShaderSourceKind::SpirV,
+        doc, materialDir / "procthreetree_foliage.material", "procthreetree_foliage", context, ShaderSourceKind::SpirV,
         MaterialKeyword::Instanced);
     for (const auto& e : result.errors)
     {
@@ -628,9 +626,9 @@ TEST(ShaderComposerPackageRoots, EZTreeRealShadersComposeAndCompileFromPackageRo
     EXPECT_NE(result.package->stageBytes.count("fs"), 0u);
     EXPECT_FALSE(result.package->stageBytes.at("vs").empty());
     EXPECT_FALSE(result.package->stageBytes.at("fs").empty());
-    EXPECT_NE(result.composedFragmentSource.find("#include \"Surfaces/ez_tree_leaves.glsl\""),
+    EXPECT_NE(result.composedFragmentSource.find("#include \"Surfaces/procthreetree_foliage.glsl\""),
               std::string::npos);
-    EXPECT_NE(result.composedVertexSource.find("#include \"VertexModifiers/ez_tree_wind.glsl\""),
+    EXPECT_NE(result.composedVertexSource.find("#include \"VertexModifiers/procthreetree_wind.glsl\""),
               std::string::npos);
     EXPECT_EQ(result.composedFragmentSource.find("/Packages/"), std::string::npos);
     EXPECT_EQ(result.composedVertexSource.find("/Packages/"), std::string::npos);
@@ -638,7 +636,7 @@ TEST(ShaderComposerPackageRoots, EZTreeRealShadersComposeAndCompileFromPackageRo
     doc.alphaMode = MaterialAlphaMode::Mask;
     constexpr auto kLeafUvFlags = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasUV1;
     const auto depth = BuildMaterialToShaderPackage(
-        doc, materialDir / "eztree_leaves.material", "eztree_leaves_depth", context, ShaderSourceKind::SpirV,
+        doc, materialDir / "procthreetree_foliage.material", "procthreetree_foliage_depth", context, ShaderSourceKind::SpirV,
         MaterialKeyword::Instanced | MaterialKeyword::DepthOnlyFragment, kLeafUvFlags, ShaderCompileTarget{});
     ASSERT_TRUE(depth.success) << (depth.errors.empty() ? "" : depth.errors.front());
     ASSERT_NE(depth.package, nullptr);
@@ -661,7 +659,7 @@ TEST(ShaderComposerPackageRoots, EZTreeRealShadersComposeAndCompileFromPackageRo
             [](const StageIO& io) { return io.Location == 5u; }));
     }
 }
-#endif // EZTREE_PACKAGE_SHADERS_DIR
+#endif // PROCTHREETREE_PACKAGE_SHADERS_DIR
 
 namespace
 {

@@ -93,7 +93,7 @@
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/ShaderCache/ShaderProgramIndex.h"
 #include "CBTTerrainECS/CBTTerrainMaterial.h"
-#include "EZTreeECS/EZTreeRuntimeMaterials.h"
+#include "ProcThreeTreeRuntimeMaterials.h"
 #include "TerrainGrass/GrassComputePrograms.h"
 #include "TerrainGrass/GrassDrawMode.h"
 #include "TerrainGrass/GrassMaterialKeywords.h"
@@ -1093,22 +1093,13 @@ std::vector<CookTarget> CollectTargets(const std::vector<fs::path>& materialPath
 
     if (web)
     {
-        // Tree Generator runtime materials: extraction always attaches
-        // ez_tree_wind (even when wind is off — the shader early-outs) and
-        // leaves always use Mask + ez_tree_leaves.glsl. Scanning the package
-        // .material files cooks a different intern identity (no modifier,
-        // standard_pbr leaves), so the canopy, bark textures, and wind all
-        // miss on a compiler-less runtime. Same builders the extractor uses.
+        // TreeGen Studio (ProcThreeTree) runtime materials: extraction attaches
+        // procthreetree_wind and Mask foliage shader. Same builders the extractor uses.
         {
-            using EZTreeECS::MakeBarkRuntimeMaterialShape;
-            using EZTreeECS::MakeLeafRuntimeMaterialShape;
-            using EZTreeECS::MakeTrellisRuntimeMaterialShape;
-            targets.push_back({"eztree-bark", cacheRoot / "Synthetic" / "eztree_bark.material",
-                               MakeBarkRuntimeMaterialShape(), {}});
-            targets.push_back({"eztree-leaves", cacheRoot / "Synthetic" / "eztree_leaves.material",
-                               MakeLeafRuntimeMaterialShape(), {}});
-            targets.push_back({"eztree-trellis", cacheRoot / "Synthetic" / "eztree_trellis.material",
-                               MakeTrellisRuntimeMaterialShape(), {}});
+            targets.push_back({"procthreetree-wood", cacheRoot / "Synthetic" / "procthreetree_wood.material",
+                               ProcThreeTree::MakeWoodRuntimeMaterialShape(), {}});
+            targets.push_back({"procthreetree-foliage", cacheRoot / "Synthetic" / "procthreetree_foliage.material",
+                               ProcThreeTree::MakeFoliageRuntimeMaterialShape(), {}});
         }
     }
     std::vector<CookTarget> preparedTargets;

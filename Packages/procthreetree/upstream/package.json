@@ -1,0 +1,80 @@
+{
+  "name": "threejs-tree-gen",
+  "version": "2.24.0",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./webgpu": "./src/webgpu.js"
+  },
+  "files": [
+    "src",
+    "docs/phenology/michigan-phenology.json"
+  ],
+  "description": "Procedural Three.js trees and relightable depth impostors",
+  "scripts": {
+    "dev": "vite",
+    "bridge": "node scripts/bridge.js",
+    "build:blender": "node scripts/blender-bridge.js",
+    "fixture": "node scripts/engine-fixture.js",
+    "test:bridge": "node test/bridge.js",
+    "test:branches": "node test/branch-editor.js",
+    "test:paint": "node test/gpu.js --brush && node test/gpu.js --paint && node test/paint-editor.js",
+    "test:roots": "node test/root-editor.js",
+    "test:shader": "node test/shader-editor.js",
+    "test:webgpu": "node test/webgpu-gpu.js",
+    "test:sprites": "node test/sprite-editor.js",
+    "test:guide": "node test/guide.js",
+    "guide:shots": "node scripts/guide-shots.js",
+    "docs": "node scripts/docs.js",
+    "docs:index": "node scripts/docs.js --index",
+    "build": "vite build && node editor/standalone.js",
+    "build:pages": "npm run build && node --input-type=module -e \"import { copyFileSync } from 'node:fs'; copyFileSync('dist/TreeGen.html', 'index.html')\"",
+    "test": "node --test test/*.test.js",
+    "test:studies": "node test/gpu.js --editor --studies && node test/gpu.js --editor --studies --mobile",
+    "test:gpu": "node test/gpu.js && node test/gpu.js --lods && node test/gpu.js --conditions && node test/gpu.js --advanced && node test/gpu.js --bc3 && node test/gpu.js --impostor-features",
+    "test:trace": "node test/gpu.js --trace && node test/gpu.js --editor --preview",
+    "test:forest": "node test/gpu.js --forest-lod && node test/gpu.js --wind-angles && node test/gpu.js --forest-export && node test/gpu.js --editor --forest && node test/gpu.js --editor --tools",
+    "test:exports": "npm run test:formats && npm run test:models-1 && npm run test:models-2 && npm run test:models-3 && npm run test:models-4 && npm run test:models-5 && npm run test:models-6 && npm run test:models-7 && npm run test:models-8",
+    "test:formats": "node test/gpu.js --roundtrip && node test/gpu.js --rig && node test/gpu.js --editor --rig --mobile && node test/gpu.js --editor --roblox --mobile",
+    "test:models-1": "node test/gpu.js --whole-plants --shard=1/8",
+    "test:models-2": "node test/gpu.js --whole-plants --shard=2/8",
+    "test:models-3": "node test/gpu.js --whole-plants --shard=3/8",
+    "test:models-4": "node test/gpu.js --whole-plants --shard=4/8",
+    "test:models-5": "node test/gpu.js --whole-plants --shard=5/8",
+    "test:models-6": "node test/gpu.js --whole-plants --shard=6/8",
+    "test:models-7": "node test/gpu.js --whole-plants --shard=7/8",
+    "test:models-8": "node test/gpu.js --whole-plants --shard=8/8",
+    "test:growth": "node test/gpu.js --editor --growth",
+    "test:scene": "node test/gpu.js --editor --hanging && node test/gpu.js --editor --scene-designer",
+    "test:editor": "node test/gpu.js --editor && npm run test:growth && npm run test:languages",
+    "test:languages": "node scripts/studio-strings.js --check && node test/gpu.js --editor --languages",
+    "test:panels": "node test/gpu.js --editor --mobile && node test/gpu.js --editor --impostors && node test/gpu.js --editor --impostors --mobile && node test/gpu.js --editor --effects",
+    "library:stats": "node scripts/library-stats.js",
+    "release:pack": "node scripts/release.js"
+  },
+  "peerDependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@comfyorg/fbx-exporter-three": "1.0.2",
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/noto-sans-bengali": "^5.3.1",
+    "@fontsource-variable/noto-sans-devanagari": "^5.3.2",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "lucide": "^1.90.0",
+    "marked": "^18.4.2",
+    "playwright-core": "1.66.0",
+    "prettier": "^3.10.2",
+    "three": "0.187.0",
+    "vite": "^8.4.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SamG-Coder/ProcThreeTree.git"
+  },
+  "bugs": "https://github.com/SamG-Coder/ProcThreeTree/issues",
+  "homepage": "https://samg-coder.github.io/ProcThreeTree/"
+}

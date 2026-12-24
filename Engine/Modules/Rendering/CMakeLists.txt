@@ -3425,11 +3425,11 @@ if(GTest_FOUND)
             ${GLSL_HOST_SHIM_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR}/Engine/Include
             ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/Rendering/FarRepresentation ${CMAKE_SOURCE_DIR}/Tests)
         rendering_test_shader_paths(ShaderVariantKeyTests)
-        # Real extracted eztree package shaders (Arc 3a acceptance C) and the
+        # Real extracted procthreetree package shaders and the
         # shipped default-material assets — same source-tree anchoring the
         # suite already uses via RENDERING_SOURCE_DIR.
         target_compile_definitions(ShaderVariantKeyTests PRIVATE
-            EZTREE_PACKAGE_SHADERS_DIR="${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Shaders"
+            PROCTHREETREE_PACKAGE_SHADERS_DIR="${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders"
             # The CBT terrain surface and the terrain grass surface are authored in C++
             # (CBTRenderFeature / TerrainGrassRenderFeature build their MaterialDocuments) rather
             # than by a .material file, so no shipped-asset scan reaches either — both have to be

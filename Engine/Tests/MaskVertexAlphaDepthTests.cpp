@@ -1958,12 +1958,12 @@ TEST(StandardPbrDepthContract, DepthOnlyAndMotionReturnBeforeShadingMaps)
     doc.lightingModel = "StandardPBR";
     doc.alphaMode = MaterialAlphaMode::Mask;
     doc.surfaceShader = "Surfaces/standard_pbr.glsl";
-    doc.vertexModifier = "VertexModifiers/ez_tree_wind.glsl";
+    doc.vertexModifier = "VertexModifiers/procthreetree_wind.glsl";
 
     MaterialBuildContext context{};
     context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
     context.CacheRoot = tempRoot / "Shaders";
-    context.PackageShaderDirs.push_back(repoRoot / "Packages/eztree/Assets/Shaders");
+    context.PackageShaderDirs.push_back(repoRoot / "Packages/procthreetree/Assets/Shaders");
 
     auto checkNoNormalDecode = [&](MaterialKeyword extraKeyword)
     {

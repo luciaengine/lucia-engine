@@ -19,7 +19,7 @@ Layout:
     Assets/Shaders/GPUFogParticles/Surfaces/** ! package shader mounts
     Assets/Shaders/CBT/** !                     (export_web_player.kPackageShaderMounts)
     Assets/Shaders/TerrainGrass/** !
-    Assets/Shaders/EZTree/** !
+    Assets/Shaders/ProcThreeTree/** !
     Assets/Shaders/VertexModifiers/** !
     Assets/Shaders/*.shaderpkg !               the built-in shader packages, each with its WGSL
     Assets/Shaders/*.wgsl !                    chunks, and the bare-stage WGSL files the

@@ -1444,9 +1444,7 @@ add_subdirectory(Engine/Modules/HeightFog)
 add_subdirectory(Engine/Modules/GPUFogParticles)
 add_subdirectory(Engine/Modules/Particles) # Neutral portable particle components
 
-# First-party packages (Packages/): staging helpers + eztree preset
-# discovery. The eztree package (runtime AND editor halves) ships entirely as
-# Packages/eztree native modules — no engine or editor code compiles in.
+# First-party packages (Packages/): staging helpers and native modules.
 include(cmake/Packages.cmake)
 
 add_subdirectory(Engine)
@@ -1470,18 +1468,12 @@ add_subdirectory(Engine/Modules/Graph) # Graph model and asset module
 option(BUILD_EDITOR "Build the Editor application" ON)
 option(BUILD_PLAYER "Build the standalone Player runtime" ON)
 
-# The desktop Editor and Player both stage the EZTree and Foil runtime packages.
+# The desktop Editor and Player both stage the HumanoidHair, Foil, and ProcThreeTree runtime packages.
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_HumanoidHair
         PACKAGE humanoid
         MODULE_NAME HumanoidHair
         SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/humanoid/Native
-        KIND runtime
-        PREBUILT_SUBDIR Binaries/Runtime)
-    ge_add_engine_package_module(GePkgModule_Eztree
-        PACKAGE eztree
-        MODULE_NAME Eztree
-        SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/eztree/Native
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime)
     add_subdirectory(Packages/foil)
@@ -1490,6 +1482,7 @@ endif()
 if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
     add_subdirectory(Packages/threejs-runtime)
 endif()
+add_subdirectory(Packages/procthreetree)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because

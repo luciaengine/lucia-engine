@@ -1,0 +1,478 @@
+#include "ProcThreeTreeInspector.h"
+
+#include "Editor/Registries/EditorPanelRegistry.h"
+#include "EditorChangeNotifications.h"
+#include "InspectorRegistry.h"
+#include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
+#include "ProcThreeTreeCommands.h"
+#include "ProcThreeTreeComponent.h"
+#include "ProcThreeTreeEditorPlugin.h"
+#include "ProcThreeTreeRuntime.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/FloatField.h"
+#include "UI/Controls/Foldout.h"
+#include "UI/Controls/IntField.h"
+#include "UI/Controls/Label.h"
+#include "UI/Controls/Slider.h"
+#include "UI/Controls/TextField.h"
+#include "UI/Controls/Toggle.h"
+#include "UndoRedo/UndoRedoService.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace GameEngine::ProcThreeTreeEditor
+{
+namespace
+{
+
+bool& SectionExpandedState(std::string_view key, bool expandedByDefault)
+{
+    static std::map<std::string, bool, std::less<>> s_Flags;
+    if (auto it = s_Flags.find(key); it != s_Flags.end())
+        return it->second;
+    return s_Flags.emplace(std::string(key), expandedByDefault).first->second;
+}
+
+/// Builds a native Lucia inspector section header matching InspectorComponentSection.cpp:
+/// full-width `.rp-foldout` / `.inspector-component-section` bar with persistent collapse state.
+Foldout* AddNativeSection(UIElement* parent, std::string_view key, std::string_view title,
+                          bool expandedByDefault)
+{
+    if (!parent)
+        return nullptr;
+
+    const std::string fullKey = "ProcThreeTree/" + std::string(key);
+    bool& expanded = SectionExpandedState(fullKey, expandedByDefault);
+
+    auto section = std::make_unique<Foldout>();
+    Foldout* raw = section.get();
+    raw->SetTitle(std::string(title));
+    raw->AddClass("rp-foldout");
+    raw->AddClass("inspector-component-section");
+    if (UIElement* titleEl = InspectorDrag::FindChildByClass(raw->GetHeader(), "foldout-title"))
+        titleEl->AddClass("inspector-component-section-title");
+    raw->SetExpanded(expanded);
+    raw->SetOnExpandedChanged([&expanded](Foldout&, bool nowExpanded) { expanded = nowExpanded; });
+    parent->AddChild(std::move(section));
+    return raw;
+}
+
+/// Builds a compact outlined icon+text button matching EditorUI::InspectorActionButton styling.
+std::unique_ptr<Button> MakeCompactActionButton(const std::string& text,
+                                                const std::string& iconClass,
+                                                const std::string& tooltip)
+{
+    auto btn = std::make_unique<Button>();
+    btn->AddClass("inspector-action-button");
+    btn->RequestSubtreeStyleAssetPath("UI/controls/InspectorActionButton/InspectorActionButton.css", "editor");
+    auto icon = std::make_unique<UIElement>();
+    icon->AddClass("inspector-action-icon");
+    if (!iconClass.empty())
+        icon->AddClass(iconClass);
+    btn->InsertChild(0, std::move(icon));
+    btn->SetText(text);
+    if (!tooltip.empty())
+        btn->SetTooltip(tooltip);
+    return btn;
+}
+
+void SetNestedJsonValue(nlohmann::json& obj, const std::string& key, const nlohmann::json& value)
+{
+    const size_t dot = key.find('.');
+    if (dot == std::string::npos)
+    {
+        obj[key] = value;
+        return;
+    }
+    const std::string head = key.substr(0, dot);
+    const std::string tail = key.substr(dot + 1);
+    if (tail == "_enabled")
+    {
+        if (value.get<bool>())
+        {
+            if (!obj.contains(head) || !obj[head].is_object())
+                obj[head] = nlohmann::json::object();
+        }
+        else
+        {
+            obj.erase(head);
+        }
+        return;
+    }
+    if (!obj.contains(head) || !obj[head].is_object())
+        obj[head] = nlohmann::json::object();
+    SetNestedJsonValue(obj[head], tail, value);
+}
+
+void CommitRecipePatch(const InspectorContext& ctx,
+                       const std::string& key,
+                       const nlohmann::json& value,
+                       bool refreshInspector = false)
+{
+    ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+    if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity))
+        return;
+    auto* comp = world->GetComponent<Components::ProcThreeTree>(ctx.Entity);
+    if (!comp)
+        return;
+
+    const std::string oldJson = ProcThreeTree::GetRecipeJson(*comp);
+    nlohmann::json recipe = nlohmann::json::parse(oldJson, nullptr, false);
+    if (!recipe.is_object())
+        recipe = nlohmann::json::object();
+    SetNestedJsonValue(recipe, key, value);
+    const std::string newJson = recipe.dump();
+    if (newJson == oldJson)
+        return;
+
+    if (ctx.Undo)
+    {
+        ctx.Undo->Execute(std::make_unique<ModifyProcThreeTreeRecipeCommand>(
+            world, ctx.Entity, oldJson, newJson, "Edit " + key, ctx.ChangeNotifications));
+    }
+    else
+    {
+        Components::ProcThreeTree updated = *comp;
+        ProcThreeTree::SetRecipeJson(updated, newJson);
+        world->AddComponentImmediate(ctx.Entity, updated);
+        NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
+    }
+
+    if (refreshInspector && ctx.RequestInspectorRefresh)
+        ctx.RequestInspectorRefresh();
+}
+
+void PreviewRecipePatch(const InspectorContext& ctx, const std::string& key, const nlohmann::json& value)
+{
+    ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+    if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity))
+        return;
+    auto* comp = world->GetComponent<Components::ProcThreeTree>(ctx.Entity);
+    if (!comp)
+        return;
+    nlohmann::json recipe = nlohmann::json::parse(ProcThreeTree::GetRecipeJson(*comp), nullptr, false);
+    if (!recipe.is_object())
+        recipe = nlohmann::json::object();
+    SetNestedJsonValue(recipe, key, value);
+    Components::ProcThreeTree updated = *comp;
+    ProcThreeTree::SetRecipeJson(updated, recipe.dump());
+    world->AddComponentImmediate(ctx.Entity, updated);
+}
+
+void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThreeTree::InspectorField& f)
+{
+    if (!parent)
+        return;
+
+    if (f.Type == "info")
+    {
+        InspectorUI::AddReadoutRow(parent, f.Label, nullptr, f.StringValue, nullptr);
+        return;
+    }
+
+    UIElement* row = InspectorUI::AddRow(parent);
+    if (!row)
+        return;
+    InspectorUI::AddLabel(row, f.Label);
+    UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
+
+    if (f.Type == "toggle")
+    {
+        auto toggle = std::make_unique<Toggle>();
+        toggle->SetChecked(f.BoolValue);
+        const std::string key = f.Key;
+        const bool isEnableSwitch = key.find("._enabled") != std::string::npos;
+        toggle->SetOnValueChanged([ctx, key, isEnableSwitch](const bool& v) {
+            CommitRecipePatch(ctx, key, v, isEnableSwitch);
+        });
+        fieldCell->AddChild(std::move(toggle));
+    }
+    else if (f.Type == "choice")
+    {
+        auto dd = std::make_unique<Dropdown>();
+        dd->AddClass("inspector-dropdown");
+        std::vector<Dropdown::Option> opts;
+        opts.reserve(f.Options.size());
+        int selected = 0;
+        for (size_t i = 0; i < f.Options.size(); ++i)
+        {
+            opts.push_back(Dropdown::Option{f.Options[i].Value, f.Options[i].Label});
+            if (f.Options[i].Value == f.StringValue)
+                selected = static_cast<int>(i);
+        }
+        dd->SetOptions(opts, selected);
+        const std::string key = f.Key;
+        const bool refresh = (key == "habit" || key == "variant" || key == "detail");
+        dd->SetOnValueChanged([ctx, key, refresh](const std::string& valStr) {
+            if (key == "resolution")
+            {
+                try { CommitRecipePatch(ctx, key, std::stoi(valStr), refresh); }
+                catch (...) {}
+            }
+            else
+            {
+                CommitRecipePatch(ctx, key, valStr, refresh);
+            }
+        });
+        fieldCell->AddChild(std::move(dd));
+    }
+    else if (f.Type == "color")
+    {
+        auto tf = std::make_unique<TextField>();
+        tf->AddClass("inspector-text-field");
+        tf->SetValueWithoutNotify(f.StringValue);
+        const std::string key = f.Key;
+        tf->SetOnValueChanged([ctx, key](const std::string& text) {
+            if (text.size() == 7 && text[0] == '#')
+                CommitRecipePatch(ctx, key, text);
+        });
+        fieldCell->AddChild(std::move(tf));
+    }
+    else if (f.Type == "int")
+    {
+        auto field = std::make_unique<IntField>();
+        field->SetValueWithoutNotify(static_cast<int>(std::llround(f.NumberValue)));
+        const std::string key = f.Key;
+        const double minV = f.Min;
+        const double maxV = f.Max;
+        const double scale = (f.Scale != 0.0) ? f.Scale : 1.0;
+        field->SetOnValueChanged([ctx, key, minV, maxV, scale](const int& v) {
+            const double clamped = std::clamp(static_cast<double>(v), minV, maxV) / scale;
+            CommitRecipePatch(ctx, key, static_cast<int>(std::llround(clamped)));
+        });
+        fieldCell->AddChild(std::move(field));
+    }
+    else // "slider"
+    {
+        const double scale = (f.Scale != 0.0) ? f.Scale : 1.0;
+        const std::string key = f.Key;
+        auto* slider = InspectorDrag::AddInspectorSlider(
+            fieldCell,
+            static_cast<float>(f.NumberValue),
+            static_cast<float>(f.Min),
+            static_cast<float>(f.Max),
+            static_cast<float>(f.Step),
+            true);
+        if (slider)
+        {
+            slider->SetOnValueChanging([ctx, key, scale](const float& v) {
+                PreviewRecipePatch(ctx, key, static_cast<double>(v) / scale);
+            });
+            slider->SetOnValueChanged([ctx, key, scale](const float& v) {
+                CommitRecipePatch(ctx, key, static_cast<double>(v) / scale);
+            });
+        }
+    }
+}
+
+void AddHostWindSection(UIElement* parent, const InspectorContext& ctx, const Components::ProcThreeTree& comp)
+{
+    Foldout* section = AddNativeSection(parent, "wind/host", "Host Wind & LODs", true);
+    if (!section)
+        return;
+    UIElement* body = section->GetContentContainer();
+    if (!body)
+        return;
+
+    auto makeToggle = [&](const char* label, bool initial, auto setter) {
+        UIElement* row = InspectorUI::AddRow(body);
+        InspectorUI::AddLabel(row, label);
+        UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
+        auto t = std::make_unique<Toggle>();
+        t->SetChecked(initial);
+        t->SetOnValueChanged([ctx, setter](const bool& v) {
+            ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!world || !world->IsValid(ctx.Entity))
+                return;
+            if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+            {
+                Components::ProcThreeTree updated = *c;
+                setter(updated, v);
+                world->AddComponentImmediate(ctx.Entity, updated);
+                NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
+            }
+        });
+        fieldCell->AddChild(std::move(t));
+    };
+
+    auto makeFloat = [&](const char* label, float initial, float minV, float maxV, auto setter) {
+        UIElement* row = InspectorUI::AddRow(body);
+        InspectorUI::AddLabel(row, label);
+        UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
+        auto* s = InspectorDrag::AddInspectorSlider(fieldCell, initial, minV, maxV, 0.01f, true);
+        if (s)
+        {
+            s->SetOnValueChanged([ctx, setter](const float& v) {
+                ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+                if (!world || !world->IsValid(ctx.Entity))
+                    return;
+                if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+                {
+                    Components::ProcThreeTree updated = *c;
+                    setter(updated, v);
+                    world->AddComponentImmediate(ctx.Entity, updated);
+                    NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
+                }
+            });
+        }
+    };
+
+    makeToggle("Wind Enabled", comp.WindEnabled, [](Components::ProcThreeTree& c, bool v) { c.WindEnabled = v; });
+    makeToggle("Use Scene Wind Volumes", comp.UseSceneWindVolumes, [](Components::ProcThreeTree& c, bool v) { c.UseSceneWindVolumes = v; });
+    makeFloat("Wind Strength", comp.WindStrength, 0.0f, 2.0f, [](Components::ProcThreeTree& c, float v) { c.WindStrength = v; });
+    makeFloat("Wind Speed", comp.WindSpeed, 0.0f, 4.0f, [](Components::ProcThreeTree& c, float v) { c.WindSpeed = v; });
+    makeFloat("Leaf Flutter", comp.WindFlutter, 0.0f, 2.0f, [](Components::ProcThreeTree& c, float v) { c.WindFlutter = v; });
+    makeFloat("Wind Direction (deg)", comp.WindDirectionDeg, -180.0f, 180.0f, [](Components::ProcThreeTree& c, float v) { c.WindDirectionDeg = v; });
+    makeToggle("Generate LODs", comp.GenerateLODs, [](Components::ProcThreeTree& c, bool v) { c.GenerateLODs = v; });
+    makeToggle("Generate Colliders", comp.GenerateColliders, [](Components::ProcThreeTree& c, bool v) { c.GenerateColliders = v; });
+}
+
+} // namespace
+
+void BuildProcThreeTreeInspector(const InspectorContext& ctx)
+{
+    ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+    if (!ctx.Parent || !world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity))
+        return;
+    auto* comp = world->GetComponent<Components::ProcThreeTree>(ctx.Entity);
+    if (!comp)
+        return;
+
+    SetLastActiveSelection(world, ctx.Entity, ctx.Undo, ctx.ChangeNotifications);
+
+    std::string recipeJson = ProcThreeTree::GetRecipeJson(*comp);
+    if (recipeJson.empty())
+    {
+        recipeJson = R"({"species":"English Oak","seed":334})";
+        Components::ProcThreeTree updated = *comp;
+        ProcThreeTree::SetRecipeJson(updated, recipeJson);
+        world->AddComponentImmediate(ctx.Entity, updated);
+    }
+
+    ProcThreeTree::InspectorDescriptor desc{};
+    std::string error;
+    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetInspectorDescriptor(recipeJson, desc, error))
+    {
+        InspectorUI::AddNotice(ctx.Parent, "TreeGen Studio error: " + error,
+                               EditorUI::InspectorNotice::Kind::Error);
+        return;
+    }
+
+    // Native readouts for species identity and live mesh stats
+    const std::string speciesDisplay = desc.BotanicalName.empty()
+                                           ? desc.Species
+                                           : (desc.Species + " (" + desc.BotanicalName + ")");
+    InspectorUI::AddReadoutRow(ctx.Parent, "Species", nullptr, speciesDisplay, speciesDisplay.c_str());
+
+    const std::string meshSummary =
+        comp->RuntimeVertexCount > 0u
+            ? (std::to_string(comp->RuntimeVertexCount) + " verts · " +
+               std::to_string(comp->RuntimeTriangleCount) + " tris · " +
+               std::to_string(comp->RuntimeLeafCount) + " leaves")
+            : std::string("Pending generation...");
+    InspectorUI::AddReadoutRow(ctx.Parent, "Mesh", nullptr, meshSummary, nullptr);
+
+    // Seed row using native label/field layout
+    auto seedField = std::make_unique<IntField>();
+    seedField->SetValueWithoutNotify(desc.Seed);
+    seedField->SetOnValueChanged([ctx](const int& v) {
+        CommitRecipePatch(ctx, "seed", std::clamp(v, 0, 999999));
+    });
+    InspectorUI::AddFieldRow(ctx.Parent, "Seed", std::move(seedField),
+                             "Deterministic seed for procedural growth.");
+
+    // Compact icon+text action button strip matching InspectorActionButton styling
+    auto actionStrip = std::make_unique<UIElement>();
+    actionStrip->AddClass("procthreetree-action-strip");
+
+    auto openStudio = MakeCompactActionButton(
+        "Studio", "procthreetree-action-studio",
+        "Open the full TreeGen Studio panel.");
+    openStudio->SetOnClick([](UIEvent&) {
+        Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
+    });
+
+    auto randBtn = MakeCompactActionButton(
+        "Randomize", "procthreetree-action-randomize",
+        "Pick a new random seed as one undo step.");
+    randBtn->SetOnClick([ctx](UIEvent&) {
+        static std::mt19937 rng{std::random_device{}()};
+        std::uniform_int_distribution<int> dist(0, 999999);
+        CommitRecipePatch(ctx, "seed", dist(rng), true);
+    });
+
+    const std::string species = desc.Species;
+    auto resetBtn = MakeCompactActionButton(
+        "Reset", "inspector-action-restart",
+        "Reset this plant recipe back to species defaults.");
+    resetBtn->SetOnClick([ctx, species](UIEvent&) {
+        std::string freshJson;
+        std::string err;
+        if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", freshJson, err))
+            return;
+        ECS::World* w = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+        if (!w || !w->IsValid(ctx.Entity))
+            return;
+        auto* c = w->GetComponent<Components::ProcThreeTree>(ctx.Entity);
+        if (!c)
+            return;
+        const std::string old = ProcThreeTree::GetRecipeJson(*c);
+        if (ctx.Undo)
+            ctx.Undo->Execute(std::make_unique<ModifyProcThreeTreeRecipeCommand>(
+                w, ctx.Entity, old, freshJson, "Reset TreeGen Recipe", ctx.ChangeNotifications));
+        else
+        {
+            Components::ProcThreeTree updated = *c;
+            ProcThreeTree::SetRecipeJson(updated, freshJson);
+            w->AddComponentImmediate(ctx.Entity, updated);
+        }
+        if (ctx.RequestInspectorRefresh)
+            ctx.RequestInspectorRefresh();
+    });
+
+    actionStrip->AddChild(std::move(openStudio));
+    actionStrip->AddChild(std::move(randBtn));
+    actionStrip->AddChild(std::move(resetBtn));
+    InspectorUI::AddActionRow(ctx.Parent, "procthreetree-actions-row")->AddChild(std::move(actionStrip));
+
+    // Data-driven native sections for all 4 upstream tabs (Shape, Material, LODs, Wind)
+    for (const auto& tab : desc.Tabs)
+    {
+        Foldout* tabSection = AddNativeSection(ctx.Parent, tab.Id, tab.Label, tab.Id == "shape");
+        if (!tabSection)
+            continue;
+        UIElement* tabBody = tabSection->GetContentContainer();
+        if (!tabBody)
+            continue;
+
+        for (const auto& sec : tab.Sections)
+        {
+            Foldout* subSection = AddNativeSection(tabBody, tab.Id + "/" + sec.Id, sec.Title, sec.Open);
+            if (!subSection)
+                continue;
+            UIElement* subBody = subSection->GetContentContainer();
+            if (!subBody)
+                continue;
+            for (const auto& field : sec.Fields)
+                AddFieldRow(subBody, ctx, field);
+        }
+        if (tab.Id == "wind")
+        {
+            Components::ProcThreeTree compCopy = *comp;
+            AddHostWindSection(tabBody, ctx, compCopy);
+        }
+    }
+}
+
+} // namespace GameEngine::ProcThreeTreeEditor

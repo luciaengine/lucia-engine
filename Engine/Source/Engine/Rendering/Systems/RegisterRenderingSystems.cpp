@@ -161,7 +161,7 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
     // Impostor links of the opted-in models. It writes GPUScene mesh rows and batch counts, so it
     // runs apart from every other GPUScene writer and before extraction.
     schedule.Add<MeshImpostorSystem>(kMeshImpostor, SystemPhase::Extraction, 5,
-                                     {kMorph, kHlodSelect, kForestStand, OptionalDependency("EZTreeExtraction")},
+                                     {kMorph, kHlodSelect, kForestStand, OptionalDependency("ProcThreeTreeExtraction")},
                                      renderServices, EngineCore::GetInstance().TryGetAssetManager());
 
     // Game presentation derives from the movement completed in this engine

@@ -6,13 +6,13 @@ add_executable(MaterialVariantCook
     CookWorkers.cpp
     MaterialVariantCook.cpp
     WebWgslCook.cpp
-    ${CMAKE_SOURCE_DIR}/Packages/eztree/Native/EZTreeECS/EZTreeRuntimeMaterials.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Core/ProcThreeTreeRuntimeMaterials.cpp
 )
 
 set_target_properties(MaterialVariantCook PROPERTIES FOLDER "Tools")
 target_compile_features(MaterialVariantCook PRIVATE cxx_std_20)
 target_include_directories(MaterialVariantCook PRIVATE
-    ${CMAKE_SOURCE_DIR}/Packages/eztree/Native)
+    ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Core)
 target_link_libraries(MaterialVariantCook PRIVATE Engine)
 
 # Output layout: bin/<Config>/Tools
@@ -45,7 +45,7 @@ if(BUILD_TESTING)
     foreach(shader_root IN ITEMS
         "Engine/Modules/CBTTerrain/Shaders"
         "Engine/Modules/TerrainGrass/Shaders"
-        "Packages/eztree/Assets/Shaders")
+        "Packages/procthreetree/Assets/Shaders")
         file(GLOB_RECURSE material_cook_package_shaders CONFIGURE_DEPENDS
             "${CMAKE_SOURCE_DIR}/${shader_root}/*.glsl" "${CMAKE_SOURCE_DIR}/${shader_root}/*.comp")
         foreach(shader IN LISTS material_cook_package_shaders)

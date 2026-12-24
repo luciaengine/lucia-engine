@@ -52,7 +52,7 @@ namespace fs = std::filesystem;
 const fs::path kRepoRoot = fs::path(GE_RENDERER_REPO_ROOT);
 
 // The modifiers this file samples, relative to the repository root.
-const char* const kEzTreeWind = "Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl";
+const char* const kProcThreeTreeWind = "Packages/procthreetree/Assets/Shaders/VertexModifiers/procthreetree_wind.glsl";
 const char* const kFoliageWind = "Engine/Modules/Rendering/Shaders/VertexModifiers/foliage_wind.glsl";
 
 std::string ReadText(const fs::path& path)
@@ -70,21 +70,15 @@ DeformationEnvelopeDeclaration ReadDeclaration(const std::string& modifierText, 
     return table.DeformationEnvelope;
 }
 
-// ez_tree_wind.glsl reads its wind vector from Mat.uParams1 (xyz, w = strength scale),
-// its frequency, spatial scale, tree height and base height from Mat.uParams2,
-// the clock, the instance index, the model matrix and the sector from InstanceData,
-// the weather wind volumes from Light, and the leaf UV and seed from aUV0 and aUV1.
-// The samples place no wind volume: the declared envelope bounds the authored wind,
-// and the tree extraction adds the bound of the volumes. One invocation is one sample: x walks the clock, y the
-// wind direction and magnitude, z the height, the UV, the leaf seed, the
-// instance and the spatial scale. The result is the largest
-// |displacement| / |windStrength.xyz| as float bits (positive floats order as
-// their bits) and the number of samples taken.
+// procthreetree_wind.glsl reads its wind vector from Props.windStrength (xyz, w = strength scale),
+// its speed, flutter, tree height and base height from Props.windParams,
+// the clock, the model matrix and the sector from InstanceData,
+// the weather wind volumes from Light, and leaf weight/phase/flex from aUV1 and aColor.
 constexpr uint32_t kTimeSamples = 2048u;
 constexpr uint32_t kWindSamples = 32u;
 constexpr uint32_t kShapeSamples = 6u * 4u * 4u * 4u * 2u;
 
-const char* const kEzTreeWindPrologue = R"(#version 450
+const char* const kProcThreeTreeWindPrologue = R"(#version 450
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #include "Includes/instance_sector.glsl"
@@ -102,20 +96,21 @@ struct WeatherLightLanes
     vec4 uWeatherWind[7];
 };
 WeatherLightLanes Light;
-struct LegacyMaterialLanes
+struct ProcThreeTreeWindProps
 {
-    vec4 uParams1;
-    vec4 uParams2;
+    vec4 windStrength;
+    vec4 windParams;
+    float useSceneWindVolumes;
 };
-LegacyMaterialLanes Mat;
-vec2 aUV0;
+ProcThreeTreeWindProps Props;
+vec4 aColor;
 vec2 aUV1;
-#define HAS_UV0
+#define HAS_COLOR
 #define HAS_UV1
 #line 1
 )";
 
-const char* const kEzTreeWindSampler = R"(
+const char* const kProcThreeTreeWindSampler = R"(
 layout(std430, set = 0, binding = 0) buffer SampledBound
 {
     uint maxRatioBits;
@@ -134,21 +129,19 @@ void main()
     vec3 windDir = vec3(cos(elevation) * cos(azimuth), sin(elevation), cos(elevation) * sin(azimuth));
 
     const float heights[6] = float[6](0.0, 3.0, 6.0, 8.5, 10.0, 14.0);
-    const vec2 uvs[4] = vec2[4](vec2(0.0, 0.0), vec2(0.5, 0.5), vec2(1.0, 0.37), vec2(0.93, 0.08));
     uint heightIndex = shapeIndex % 6u;
-    uint uvIndex = (shapeIndex / 6u) % 4u;
     uint seedIndex = (shapeIndex / 24u) % 4u;
     uint instanceIndex = (shapeIndex / 96u) % 4u;
-    uint spatialIndex = shapeIndex / 384u;
 
     Light.uWeatherWindCount = vec4(0.0);
     Light.uClimate = vec4(0.0);
     for (int i = 0; i < 7; ++i)
         Light.uWeatherWind[i] = vec4(0.0);
-    Mat.uParams1 = vec4(windDir * magnitude, 1.0);
-    Mat.uParams2 = vec4(1.0, spatialIndex == 0u ? 1.0 : 4.0, 10.0, 0.0);
-    aUV0 = uvs[uvIndex];
-    aUV1 = vec2(float(seedIndex) * 0.23 + 0.05, 0.0);
+    Props.windStrength = vec4(windDir * magnitude, 1.0);
+    Props.windParams = vec4(1.0, 1.0, 10.0, 0.0);
+    Props.useSceneWindVolumes = 1.0;
+    aColor = vec4(1.0, 0.0, 0.0, 1.0);
+    aUV1 = vec2(1.0, float(seedIndex) * 0.23 + 0.05);
 
     InstanceData inst;
     inst.deformationTimeSeconds = float(timeIndex) * 0.7371;
@@ -373,10 +366,10 @@ SampledBound RunSampler(const SamplerKernel& kernel)
     return out;
 }
 
-SampledBound SampleEzTreeWind(const std::string& modifierText, bool withRain = false)
+SampledBound SampleProcThreeTreeWind(const std::string& modifierText, bool withRain = false)
 {
-    std::string prologue = kEzTreeWindPrologue;
-    std::string sampler = kEzTreeWindSampler;
+    std::string prologue = kProcThreeTreeWindPrologue;
+    std::string sampler = kProcThreeTreeWindSampler;
     if (withRain)
     {
         const std::string needle = "Light.uClimate = vec4(0.0);";
@@ -384,7 +377,7 @@ SampledBound SampleEzTreeWind(const std::string& modifierText, bool withRain = f
         if (pos != std::string::npos)
             sampler.replace(pos, needle.size(), "Light.uClimate = vec4(1.0, 1.0, 0.0, 1.0);");
     }
-    return RunSampler({"ez_tree_wind_sampled_bound", kRepoRoot / "Packages" / "eztree" / "Assets" / "Shaders",
+    return RunSampler({"procthreetree_wind_sampled_bound", kRepoRoot / "Packages" / "procthreetree" / "Assets" / "Shaders",
                        prologue + modifierText + sampler, kTimeSamples / 64u,
                        kWindSamples, kShapeSamples});
 }
@@ -445,30 +438,25 @@ TEST(VertexModifierEnvelopeSampled, EveryShippedDeclarationHasASampler)
                 declaring.insert(relative);
         }
     }
-    EXPECT_EQ(declaring, (std::set<std::string>{kEzTreeWind, kFoliageWind}));
+    EXPECT_EQ(declaring, (std::set<std::string>{kProcThreeTreeWind, kFoliageWind}));
 }
 
-TEST(VertexModifierEnvelopeSampled, EzTreeWindStaysInsideItsDeclaredEnvelope)
+TEST(VertexModifierEnvelopeSampled, ProcThreeTreeWindStaysInsideItsDeclaredEnvelope)
 {
-    const std::string modifierText = ReadText(kRepoRoot / kEzTreeWind);
-    ASSERT_FALSE(modifierText.empty()) << "not found: " << (kRepoRoot / kEzTreeWind).string();
-    const DeformationEnvelopeDeclaration declared = ReadDeclaration(modifierText, kEzTreeWind);
+    const std::string modifierText = ReadText(kRepoRoot / kProcThreeTreeWind);
+    ASSERT_FALSE(modifierText.empty()) << "not found: " << (kRepoRoot / kProcThreeTreeWind).string();
+    const DeformationEnvelopeDeclaration declared = ReadDeclaration(modifierText, kProcThreeTreeWind);
     ASSERT_TRUE(declared.Usable()) << declared.Refusal;
     ASSERT_EQ(declared.ScaledBy, "windStrength") << "the sampler divides by the wind vector's length";
 
-    const SampledBound sampled = SampleEzTreeWind(modifierText);
+    const SampledBound sampled = SampleProcThreeTreeWind(modifierText);
     if (!sampled.SkipReason.empty())
         GTEST_SKIP() << sampled.SkipReason;
     ASSERT_EQ(sampled.Samples, kTimeSamples * kWindSamples * kShapeSamples) << "every sample must run";
     ::testing::Test::RecordProperty("sampledMaxRatio", std::to_string(sampled.MaxRatio));
-    // The grid must reach the large displacements, or a pass proves nothing:
-    // every term peaks at height01 = 1 and a UV corner, which the grid visits.
-    // The declaration adds the terms' largest lengths; the terms point along the
-    // wind, across it and up, so the largest displacement the grid finds sits
-    // well under the declared sum, but never under half of it.
     EXPECT_GT(sampled.MaxRatio, 0.5f * declared.Meters) << "the sampler never moved a vertex far";
     EXPECT_LE(sampled.MaxRatio, declared.Meters)
-        << "ez_tree_wind.glsl moves a vertex " << sampled.MaxRatio << " x |windStrength.xyz|, past its declared "
+        << "procthreetree_wind.glsl moves a vertex " << sampled.MaxRatio << " x |windStrength.xyz|, past its declared "
         << "@deformationEnvelope " << declared.Meters << ": raise the declaration";
 }
 
@@ -524,14 +512,14 @@ TEST(VertexModifierEnvelopeSampled, DistantFoliageShadowUsesRestPoseAcrossWindAn
     }
 }
 
-TEST(VertexModifierEnvelopeSampled, EzTreeWindWithRainStaysInsideItsDeclaredEnvelope)
+TEST(VertexModifierEnvelopeSampled, ProcThreeTreeWindWithRainStaysInsideItsDeclaredEnvelope)
 {
-    const std::string modifierText = ReadText(kRepoRoot / kEzTreeWind);
+    const std::string modifierText = ReadText(kRepoRoot / kProcThreeTreeWind);
     ASSERT_FALSE(modifierText.empty());
-    const DeformationEnvelopeDeclaration declared = ReadDeclaration(modifierText, kEzTreeWind);
+    const DeformationEnvelopeDeclaration declared = ReadDeclaration(modifierText, kProcThreeTreeWind);
     ASSERT_TRUE(declared.Usable()) << declared.Refusal;
 
-    const SampledBound sampled = SampleEzTreeWind(modifierText, true);
+    const SampledBound sampled = SampleProcThreeTreeWind(modifierText, true);
     if (!sampled.SkipReason.empty())
         GTEST_SKIP() << sampled.SkipReason;
     ASSERT_EQ(sampled.Samples, kTimeSamples * kWindSamples * kShapeSamples);
@@ -735,9 +723,9 @@ void main() {
     EXPECT_LT(probe.TipNegX, -0.05f);
 }
 
-TEST(VertexModifierEnvelopeSampled, EzTreeWindRespondsToInteractivePushAndSpringBack)
+TEST(VertexModifierEnvelopeSampled, ProcThreeTreeWindRespondsToInteractivePushAndSpringBack)
 {
-    const std::string modifierText = ReadText(kRepoRoot / kEzTreeWind);
+    const std::string modifierText = ReadText(kRepoRoot / kProcThreeTreeWind);
     ASSERT_FALSE(modifierText.empty());
 
     const std::string source = std::string(R"(#version 450
@@ -755,8 +743,8 @@ struct WeatherLightLanes {
     vec4 uVegetationInteractions[72];
 };
 WeatherLightLanes Light;
-struct LegacyMaterialLanes { vec4 uParams1; vec4 uParams2; };
-LegacyMaterialLanes Mat;
+struct ProcThreeTreeWindProps { vec4 windStrength; vec4 windParams; float useSceneWindVolumes; };
+ProcThreeTreeWindProps Props;
 )") + modifierText + R"(
 layout(std430, set = 0, binding = 0) buffer ProbeOut { float values[5]; };
 void main() {
@@ -764,8 +752,9 @@ void main() {
     Cam.uRenderOriginSector = ivec4(0);
     Light.uWeatherWindCount = vec4(0.0);
     Light.uClimate = vec4(0.0);
-    Mat.uParams1 = vec4(0.0, 0.0, 0.0, 0.0);
-    Mat.uParams2 = vec4(1.0, 1.0, 2.5, 0.0);
+    Props.windStrength = vec4(0.0, 0.0, 0.0, 0.0);
+    Props.windParams = vec4(1.0, 1.0, 2.0, 0.0);
+    Props.useSceneWindVolumes = 1.0;
     InstanceData inst;
     inst.deformationTimeSeconds = 0.0;
     inst.instanceIndex = 1u;
@@ -792,7 +781,7 @@ void main() {
 )";
 
     const auto probe = RunVegetationInteractionProbe(
-        "ez_tree_wind_interaction_probe", kRepoRoot / "Packages" / "eztree" / "Assets" / "Shaders", source);
+        "procthreetree_wind_interaction_probe", kRepoRoot / "Packages" / "procthreetree" / "Assets" / "Shaders", source);
     if (!probe.SkipReason.empty())
         GTEST_SKIP() << probe.SkipReason;
     EXPECT_FLOAT_EQ(probe.TipZeroLen, 0.0f);

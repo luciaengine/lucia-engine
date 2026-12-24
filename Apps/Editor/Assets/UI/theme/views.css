@@ -543,7 +543,7 @@
 	background-image: url("editor:Icons/planet.svg");
 }
 
-/* Tree Generator chrome moved to the eztree package (Editor/UI/EZTreeEditorChrome.css,
+/* Tree Generator chrome lives in the procthreetree package (Editor/UI/ProcThreeTreeEditorChrome.css,
    registered through EditorPanelRegistry::RegisterEditorStyleSheet). */
 
 /* Scene hierarchy: Sky environment (SkyEnvironment component) */

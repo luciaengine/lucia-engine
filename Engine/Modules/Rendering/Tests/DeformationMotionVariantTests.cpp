@@ -41,8 +41,8 @@
 #ifndef RENDERING_SOURCE_DIR
 #error "RENDERING_SOURCE_DIR must be defined by CMake (rendering_test_shader_paths)"
 #endif
-#ifndef EZTREE_PACKAGE_SHADERS_DIR
-#error "EZTREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
+#ifndef PROCTHREETREE_PACKAGE_SHADERS_DIR
+#error "PROCTHREETREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
 #endif
 
 using namespace GameEngine;
@@ -70,7 +70,7 @@ MaterialBuildResult Build(const MaterialDocument& doc, MaterialKeyword keywords,
 {
     MaterialBuildContext context{};
     context.AdapterShaderDir = Tests::GetAdapterShaderDir();
-    context.PackageShaderDirs = {fs::path(EZTREE_PACKAGE_SHADERS_DIR)};
+    context.PackageShaderDirs = {fs::path(PROCTHREETREE_PACKAGE_SHADERS_DIR)};
     context.CacheRoot = MakeTempCacheRoot();
 
     auto result = BuildMaterialToShaderPackage(
@@ -81,16 +81,15 @@ MaterialBuildResult Build(const MaterialDocument& doc, MaterialKeyword keywords,
     return result;
 }
 
-// Mirrors Packages/eztree/Assets/Materials/EZTree/EZTree_Bark.material: the shipped PBR
-// surface with the package's wind modifier — the simple ModifyVertex form the motion variant
-// composes.
+// Mirrors the shipped PBR surface with the procthreetree wind modifier — the simple
+// ModifyVertex form the motion variant composes.
 MaterialDocument WindTreeDocument()
 {
     MaterialDocument doc{};
     doc.materialName = "MotionVariantWindTree";
     doc.lightingModel = "StandardPBR";
     doc.surfaceShader = "Surfaces/standard_pbr.glsl";
-    doc.vertexModifier = "VertexModifiers/ez_tree_wind.glsl";
+    doc.vertexModifier = "VertexModifiers/procthreetree_wind.glsl";
     return doc;
 }
 

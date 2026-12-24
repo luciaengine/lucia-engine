@@ -22,8 +22,8 @@
 #include <iterator>
 #include <string>
 
-#ifndef EZTREE_PACKAGE_SHADERS_DIR
-#error "EZTREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
+#ifndef PROCTHREETREE_PACKAGE_SHADERS_DIR
+#error "PROCTHREETREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
 #endif
 #ifndef RENDERING_SOURCE_DIR
 #error "RENDERING_SOURCE_DIR must be defined by CMake (rendering_test_shader_paths)"
@@ -56,7 +56,7 @@ fs::path GrassShaderRoot()
 MaterialBuildContext ShippedRootsContext()
 {
     MaterialBuildContext ctx{};
-    ctx.PackageShaderDirs = {fs::path(EZTREE_PACKAGE_SHADERS_DIR), GrassShaderRoot()};
+    ctx.PackageShaderDirs = {fs::path(PROCTHREETREE_PACKAGE_SHADERS_DIR), GrassShaderRoot()};
     return ctx;
 }
 
@@ -97,16 +97,15 @@ TEST(MaterialKeywordDerivation, ShippedGrassModifierDerivesExtendedFormAlone)
     EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::HasVertexOutputMod));
 }
 
-// The shipped EZ Tree wind modifier: `vec3 ModifyVertex(vec3, InstanceData)`. It also reads
-// Mat.uParams1/uParams2, which only the simple form's MaterialParams SSBO declaration provides.
-TEST(MaterialKeywordDerivation, ShippedEZTreeWindModifierDerivesSimpleFormAlone)
+// The shipped ProcThreeTree wind modifier: `vec3 ModifyVertex(vec3, InstanceData)`.
+TEST(MaterialKeywordDerivation, ShippedProcThreeTreeWindModifierDerivesSimpleFormAlone)
 {
-    ASSERT_TRUE(fs::exists(fs::path(EZTREE_PACKAGE_SHADERS_DIR) / "VertexModifiers" /
-                           "ez_tree_wind.glsl"))
-        << "fixture missing under " << EZTREE_PACKAGE_SHADERS_DIR;
+    ASSERT_TRUE(fs::exists(fs::path(PROCTHREETREE_PACKAGE_SHADERS_DIR) / "VertexModifiers" /
+                           "procthreetree_wind.glsl"))
+        << "fixture missing under " << PROCTHREETREE_PACKAGE_SHADERS_DIR;
 
     ShaderVariantKey key{};
-    ApplyVertexModifierKeyword(key, ModifierDocument("VertexModifiers/ez_tree_wind.glsl"),
+    ApplyVertexModifierKeyword(key, ModifierDocument("VertexModifiers/procthreetree_wind.glsl"),
                                /*materialDir=*/{}, ShippedRootsContext());
 
     EXPECT_TRUE(HasExactlyOneModifierKeyword(key));

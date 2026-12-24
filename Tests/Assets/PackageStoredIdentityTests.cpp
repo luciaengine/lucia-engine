@@ -1045,11 +1045,6 @@ fs::path StagedPackagesDir()
     return ApplicationPaths::GetExecutableDirectory() / "TestData" / "Packages";
 }
 
-fs::path StagedEZTreePackageDir()
-{
-    return StagedPackagesDir() / "eztree";
-}
-
 // Mounts a writable scratch copy of a staged package with stored identity and
 // republishes its manifest. A file the committed manifest does not name gets a
 // derived fallback GUID at the mount, so the republish adds its row.
@@ -1100,77 +1095,6 @@ std::string RowsMissingFrom(const std::vector<std::string>& from, const std::vec
 }
 
 } // namespace
-
-TEST(PackageStoredIdentity, EZTreeEnginePackage_OriginalEditorGuidsResolve)
-{
-    const fs::path staged = StagedEZTreePackageDir();
-    ASSERT_TRUE(fs::is_directory(staged)) << staged << " missing — Packages not staged";
-    const fs::path assetsDir = staged / "Assets";
-    ASSERT_TRUE(fs::exists(assetsDir / ".assetmanifest"));
-
-    StoredIdentityProject project("ge_eztree_accept");
-    ASSERT_TRUE(project.Initialize());
-    auto& am = project.Manager;
-    auto& reg = am.GetRegistry();
-    ASSERT_TRUE(am.RegisterSource(MakePackageMount("eztree", assetsDir)));
-
-    // Every moved asset keeps its pre-extraction editor-mount identity:
-    // GUID = derived("editor", <original editor-relative path>). The relative
-    // paths did not change in the move, so original == package-relative.
-    const std::pair<const char*, fs::path> continuity[] = {
-        {"Materials/EZTree/EZTree_Bark.material",
-         assetsDir / "Materials" / "EZTree" / "EZTree_Bark.material"},
-        {"Materials/EZTree/EZTree_Leaves.material",
-         assetsDir / "Materials" / "EZTree" / "EZTree_Leaves.material"},
-        {"Materials/EZTree/EZTree_Trellis.material",
-         assetsDir / "Materials" / "EZTree" / "EZTree_Trellis.material"},
-        {"Textures/EZTree/leaves/oak_color.png",
-         assetsDir / "Textures" / "EZTree" / "leaves" / "oak_color.png"},
-        {"Textures/EZTree/bark/oak_color_1k.jpg",
-         assetsDir / "Textures" / "EZTree" / "bark" / "oak_color_1k.jpg"},
-        {"Shaders/VertexModifiers/ez_tree_wind.glsl",
-         assetsDir / "Shaders" / "VertexModifiers" / "ez_tree_wind.glsl"},
-        {"Shaders/Surfaces/ez_tree_leaves.glsl",
-         assetsDir / "Shaders" / "Surfaces" / "ez_tree_leaves.glsl"},
-    };
-    for (const auto& [originalRel, packagePath] : continuity)
-    {
-        const GUID original = AssetRegistry::DeriveGuidForSourcePath("editor", originalRel);
-        ASSERT_FALSE(original.IsNull());
-        EXPECT_EQ(reg.GetAssetGUID(packagePath), original)
-            << originalRel << " lost its pre-extraction identity";
-        AssetMetadata meta;
-        ASSERT_TRUE(reg.TryGetAssetMetadata(original, meta))
-            << originalRel << " does not resolve by its original GUID";
-    }
-}
-
-TEST(PackageStoredIdentity, EZTreeEnginePackage_RepublishIsByteIdentical)
-{
-    const fs::path staged = StagedEZTreePackageDir();
-    ASSERT_TRUE(fs::is_directory(staged)) << staged << " missing — Packages not staged";
-
-    // Republish from a scratch copy: the manifest must reflect the CURRENT
-    // package tree exactly. A file added/removed/moved without republishing
-    // (or identity drift of any kind) breaks byte equality here.
-    const std::string committedBytes = ReadTextFile(staged / "Assets" / ".assetmanifest");
-    ASSERT_FALSE(committedBytes.empty());
-    StoredIdentityProject project("ge_eztree_repub");
-    PackagePublishResult republished;
-    ASSERT_NO_FATAL_FAILURE(RepublishScratchCopy(staged, project, republished));
-    const std::string republishedBytes = ReadTextFile(republished.ManifestPath);
-    if (republishedBytes != committedBytes)
-    {
-        // Drop the correct bytes next to the staged manifest so a content move
-        // can adopt them without hand-editing (hand edits are what drift).
-        const fs::path regenerated = staged / "Assets" / ".assetmanifest.regenerated";
-        std::ofstream out(regenerated, std::ios::binary | std::ios::trunc);
-        out << republishedBytes;
-        ADD_FAILURE() << "Packages/eztree/Assets/.assetmanifest is stale — adopt the "
-                         "regenerated copy written to "
-                      << regenerated << " and commit it";
-    }
-}
 
 // An engine package with a manifest mounts with a frozen asset set, so a file
 // the manifest does not name is not registered and a page that uses it shows

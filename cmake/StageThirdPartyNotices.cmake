@@ -45,11 +45,24 @@ foreach(_ge_port_file IN LISTS _ge_port_files)
     endif()
 endforeach()
 
-_ge_notice_copy_vcpkg("ez-tree-upstream" "copyright" "EZTree" "LICENSE")
-_ge_notice_copy_vcpkg("ez-tree-upstream" "EZTREE_UPSTREAM.json" "EZTree" "EZTREE_UPSTREAM.json")
 _ge_notice_copy(
-    "${GE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/NOTICE.md"
-    "${GE_NOTICES_DEST}/EZTree/NOTICE.md")
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/ProcThreeTree/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/TreeGenNative-MIT.txt"
+    "${GE_NOTICES_DEST}/ProcThreeTree/TreeGenNative-MIT.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt"
+    "${GE_NOTICES_DEST}/ProcThreeTree/BERT-Tiny-Apache-2.0.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md"
+    "${GE_NOTICES_DEST}/ProcThreeTree/BERT-Tiny-NOTICE.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/Studies-NOTICE.md"
+    "${GE_NOTICES_DEST}/ProcThreeTree/Studies-NOTICE.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/ThreeJS-MIT.txt"
+    "${GE_NOTICES_DEST}/ProcThreeTree/ThreeJS-MIT.txt")
 
 # The desktop WebGPU backend and SDK shader cook share the pinned web toolchain.
 # Keep its full permission texts with the shipped notices, including Rust dependencies.

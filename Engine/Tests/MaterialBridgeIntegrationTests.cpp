@@ -116,7 +116,7 @@ TEST_F(MaterialBridgeIntegrationTest, VertexModifierDocumentAlwaysCarriesOneModi
     doc.materialName = "ColdContextModifier";
     doc.lightingModel = "StandardPBR";
     doc.surfaceShader = "surfaces/standard_surface.glsl";
-    doc.vertexModifier = "VertexModifiers/ez_tree_wind.glsl";
+    doc.vertexModifier = "VertexModifiers/procthreetree_wind.glsl";
 
     Material* mat = m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
     ASSERT_NE(mat, nullptr);

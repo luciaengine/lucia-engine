@@ -325,3 +325,18 @@ Oodle libraries are never bundled):
 - **OodleSharp 0.0.1** ([NotOfficer/OodleSharp](https://github.com/NotOfficer/OodleSharp), Copyright (c) 2026 NotOfficer, MIT, transitive dependency of `CUE4Parse` for pure-managed Oodle decompression): [`Packages/unreal-import/Tools/Licenses/OodleSharp-MIT.txt`](Packages/unreal-import/Tools/Licenses/OodleSharp-MIT.txt).
 
 See [`Packages/unreal-import/THIRD_PARTY_NOTICES.md`](Packages/unreal-import/THIRD_PARTY_NOTICES.md) for the package summary.
+
+## ProcThreeTree (TreeGen Studio)
+
+Lucia Engine vendors the procedural tree, plant, grass, hanging-plant, rock, forest-planning,
+and local English tree-prompt modules from
+[SamG-Coder/ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree/tree/ffd1b960b3c9f81afe7bac006042e3b5f5ddf658)
+(`v2.24.0`) under `Packages/procthreetree/upstream/` with native Lucia UI, ECS runtime,
+GLSL shaders, and asset export. See [`Packages/procthreetree/UPSTREAM.md`](Packages/procthreetree/UPSTREAM.md)
+for sync instructions.
+
+- **ProcThreeTree (`src/`, `editor/catalog.js`, `editor/tree-prompt/`):** Copyright (c) 2026 SamG-Coder and contributors, MIT License. See [`Licenses/ProcThreeTree.txt`](Licenses/ProcThreeTree.txt) and [`Packages/procthreetree/Licenses/LICENSE.txt`](Packages/procthreetree/Licenses/LICENSE.txt).
+- **TreeGen Native & TreeGen PBR ([SamG-Coder/treegen-native](https://github.com/SamG-Coder/treegen-native/tree/bd580c71343e392be4e3b0e17b71cc99918298d3), `upstream-native/`):** Copyright (c) 2026 SamG-Coder and contributors, MIT License. See [`Licenses/TreeGenNative.txt`](Licenses/TreeGenNative.txt) and [`Packages/procthreetree/Licenses/TreeGenNative-MIT.txt`](Packages/procthreetree/Licenses/TreeGenNative-MIT.txt).
+- **Embedded English tree-prompt model (`english.bin`):** Fine-tuned modification of Google's BERT-Tiny (`google/bert_uncased_L-2_H-128_A-2`), Apache License 2.0. See [`Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt`](Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt) and [`Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md`](Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md).
+- **Field study reference data (`src/studies/`):** CC BY 4.0 datasets documented in [`Packages/procthreetree/Licenses/Studies-NOTICE.md`](Packages/procthreetree/Licenses/Studies-NOTICE.md).
+- **Bundled Three.js math/geometry library (`Assets/Runtime/procthreetree.bundle.js`):** Copyright (c) 2010-2026 three.js authors, MIT License. See [`Packages/procthreetree/Licenses/ThreeJS-MIT.txt`](Packages/procthreetree/Licenses/ThreeJS-MIT.txt).

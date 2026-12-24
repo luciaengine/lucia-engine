@@ -978,13 +978,14 @@ uint8_t* JS_GetUint8Array(JSContext* ctx, size_t* psize, JSValueConst val)
     JSObjectRef obj = JSValueToObject(ctx->jsc, val.ref, &exc);
     if (exc || !obj)
         return nullptr;
+    const size_t byteOffset = JSObjectGetTypedArrayByteOffset(ctx->jsc, obj, &exc);
     const size_t byteLen = JSObjectGetTypedArrayByteLength(ctx->jsc, obj, &exc);
     void* ptr = JSObjectGetTypedArrayBytesPtr(ctx->jsc, obj, &exc);
     if (exc || !ptr)
         return nullptr;
     if (psize)
         *psize = byteLen;
-    return static_cast<uint8_t*>(ptr);
+    return static_cast<uint8_t*>(ptr) + byteOffset;
 }
 
 JSValue JS_GetTypedArrayBuffer(JSContext* ctx, JSValueConst val, size_t* pbyteOffset, size_t* pbyteLen,

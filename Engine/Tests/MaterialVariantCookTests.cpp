@@ -30,7 +30,7 @@
 #include "Components/Rendering/ParticleRenderer.h"
 #include "GPUFogParticles/GPUFogParticlesMaterial.h"
 #include "Particles/Rendering/ParticleMaterials.h"
-#include "EZTreeECS/EZTreeRuntimeMaterials.h"
+#include "ProcThreeTreeRuntimeMaterials.h"
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Engine/Rendering/PackageShaderDirs.h"
 #include "TerrainGrass/GrassDrawMode.h"
@@ -1203,7 +1203,7 @@ TEST_F(WebMaterialVariantCook, PackageAndBuiltInSurfacesTranslateToValidWgsl)
     const fs::path shaders = cookDir.Root / "Assets" / "Shaders";
     const fs::path repoRoot(GE_RENDERER_REPO_ROOT);
     const fs::path lightmapShaders = repoRoot / "Packages" / "lightmap-baking" / "Assets" / "Shaders";
-    const fs::path eztreeShaders = repoRoot / "Packages" / "eztree" / "Assets" / "Shaders";
+    const fs::path procthreetreeShaders = repoRoot / "Packages" / "procthreetree" / "Assets" / "Shaders";
     const fs::path builtinSurfaces = repoRoot / "Engine" / "Assets" / "Materials" / "Surfaces";
 
     std::error_code copyEc;
@@ -1214,7 +1214,7 @@ TEST_F(WebMaterialVariantCook, PackageAndBuiltInSurfacesTranslateToValidWgsl)
     fs::copy(lightmapShaders, shaders,
              fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
-    fs::copy(eztreeShaders, shaders,
+    fs::copy(procthreetreeShaders, shaders,
              fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
     fs::create_directories(shaders / "Surfaces_Builtin");
@@ -1251,9 +1251,9 @@ TEST_F(WebMaterialVariantCook, PackageAndBuiltInSurfacesTranslateToValidWgsl)
          MaterialAlphaMode::Opaque, false, kStd,
          VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasUV1,
          {"CUSTOM_LIGHTING"}},
-        {"ez_tree_leaves", "Surfaces/ez_tree_leaves.glsl", "StandardPBR", "VertexModifiers/ez_tree_wind.glsl",
+        {"procthreetree_foliage", "Surfaces/procthreetree_foliage.glsl", "StandardPBR", "VertexModifiers/procthreetree_wind.glsl",
          MaterialAlphaMode::Mask, true,
-         kStd | MaterialKeyword::AlphaTest | MaterialKeyword::HasVertexOutputMod,
+         kStd | MaterialKeyword::AlphaTest | MaterialKeyword::HasVertexMod,
          VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasUV1,
          {}},
         {"builtin_textured_pbr", "Surfaces_Builtin/textured_pbr.glsl", "StandardPBR", "",
@@ -1404,14 +1404,6 @@ TEST_F(MaterialVariantCook, FogMaterialCookHitsEditorStagedModuleRoot)
         << "the editor-staged GPUFogParticles root must address the cooked entry";
 }
 
-// Tree Generator Leaves intern the same way smoke particles do: cook resolves
-// Surfaces/ez_tree_leaves.glsl + the wind modifier through --package-shaders
-// Packages/eztree/Assets/Shaders. A compiler-less runtime that only
-// has the adapter tree cannot compose that surface at all. Staging the
-// package shader tree under Shaders/EZTree and appending it as a module
-// root makes intern hash the same file. Extra IncludeDirs (the editor's
-// asset root) must not fork the key either — that is the cook vs runtime
-// include-root shape.
 // Extraction registers each emitter's material from BuildParticleRenderMaterialDocument; the
 // variant cook cooks ParticleRenderMaterialShapes. An emitter's own values, textures and source
 // material change no program, so the cooked shape with its lighting, layout and maps serves it on a
@@ -1698,28 +1690,28 @@ TEST_F(MaterialVariantCook, PuddleAndCbtSurfacesReflectWaterRipplePoolBindings)
     }
 }
 
-TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedModuleRoot)
+TEST_F(MaterialVariantCook, ProcThreeTreeFoliageRuntimeShapeInternsFromPackageAndStagedModuleRoot)
 {
-    const fs::path eztreeShaders =
-        fs::path(GE_RENDERER_REPO_ROOT) / "Packages" / "eztree" / "Assets" / "Shaders";
-    if (!fs::exists(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl")
-        || !fs::exists(eztreeShaders / "VertexModifiers" / "ez_tree_wind.glsl"))
+    const fs::path treeShaders =
+        fs::path(GE_RENDERER_REPO_ROOT) / "Packages" / "procthreetree" / "Assets" / "Shaders";
+    if (!fs::exists(treeShaders / "Surfaces" / "procthreetree_foliage.glsl")
+        || !fs::exists(treeShaders / "VertexModifiers" / "procthreetree_wind.glsl"))
     {
-        GTEST_SKIP() << "eztree package shaders not found: " << PathToUtf8(eztreeShaders);
+        GTEST_SKIP() << "procthreetree package shaders not found: " << PathToUtf8(treeShaders);
     }
 
     ScopedShaderProfile compat(ShaderProfile::Compat);
     ScopedWebCacheSpirvTarget webSpirv;
-    TempTree dir("ge_variant_cook_eztree_leaf");
+    TempTree dir("ge_variant_cook_procthreetree_foliage");
     const fs::path cacheRoot = dir.Root / ".Cache" / "Shaders";
-    const fs::path materialPath = dir.Root / "Synthetic" / "eztree_leaves.material";
+    const fs::path materialPath = dir.Root / "Synthetic" / "procthreetree_foliage.material";
     fs::create_directories(materialPath.parent_path());
 
-    const MaterialDocument doc = EZTreeECS::MakeLeafRuntimeMaterialShape();
+    const MaterialDocument doc = ProcThreeTree::MakeFoliageRuntimeMaterialShape();
 
     MaterialBuildContext cookCtx{};
     cookCtx.AdapterShaderDir = m_EngineShaderDir;
-    cookCtx.PackageShaderDirs = {eztreeShaders};
+    cookCtx.PackageShaderDirs = {treeShaders};
     cookCtx.CacheRoot = cacheRoot;
 
     const MaterialKeyword internKeywords[] = {
@@ -1731,7 +1723,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedMod
     for (const MaterialKeyword keywords : internKeywords)
     {
         const MaterialBuildResult cooked =
-            BuildMaterialToShaderPackage(doc, materialPath, "eztree-leaves", cookCtx, ShaderSourceKind::SpirV, keywords,
+            BuildMaterialToShaderPackage(doc, materialPath, "procthreetree-foliage", cookCtx, ShaderSourceKind::SpirV, keywords,
                                          VertexAttributeFlags::StandardMesh);
         ASSERT_TRUE(cooked.success) << (cooked.errors.empty() ? std::string{} : cooked.errors.front());
     }
@@ -1745,25 +1737,25 @@ TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedMod
         for (const MaterialKeyword keywords : internKeywords)
         {
             const MaterialBuildResult served =
-                BuildMaterialToShaderPackage(doc, materialPath, "Tree Generator Leaves",
+                BuildMaterialToShaderPackage(doc, materialPath, "ProcThreeTree Foliage",
                                              includeRuntime, ShaderSourceKind::SpirV, keywords,
                                              VertexAttributeFlags::StandardMesh);
             ASSERT_TRUE(served.success)
-                << "extra IncludeDirs must not miss the cooked leaf key: "
+                << "extra IncludeDirs must not miss the cooked foliage key: "
                 << (served.errors.empty() ? std::string{} : served.errors.front());
         }
         EXPECT_EQ(ShaderCompileService::GetTotalCompilations(), compilesBefore);
     }
 
-    // Runtime B: no package mount — only the staged Shaders/EZTree module root,
+    // Runtime B: no package mount — only the staged Shaders/ProcThreeTree module root,
     // which is what AppendStagedModuleShaderDirs sees on wasm after preload.
-    TempTree editorTree("ge_variant_cook_eztree_editor");
+    TempTree editorTree("ge_variant_cook_procthreetree_editor");
     const fs::path editorShaders = editorTree.Root / "Shaders";
     std::error_code copyEc;
     fs::copy(m_EngineShaderDir, editorShaders, fs::copy_options::recursive, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
-    fs::create_directories(editorShaders / "EZTree", copyEc);
-    fs::copy(eztreeShaders, editorShaders / "EZTree",
+    fs::create_directories(editorShaders / "ProcThreeTree", copyEc);
+    fs::copy(treeShaders, editorShaders / "ProcThreeTree",
              fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
 
@@ -1774,10 +1766,10 @@ TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedMod
     {
         ScopedCookOnlyRuntime cookOnly;
         const MaterialBuildResult missed =
-            BuildMaterialToShaderPackage(doc, materialPath, "Tree Generator Leaves", stagedRuntime, ShaderSourceKind::SpirV,
+            BuildMaterialToShaderPackage(doc, materialPath, "ProcThreeTree Foliage", stagedRuntime, ShaderSourceKind::SpirV,
                                          kColorVariant, VertexAttributeFlags::StandardMesh);
         EXPECT_FALSE(missed.success)
-            << "the adapter tree without EZTree as a module root must not intern the cooked leaf key";
+            << "the adapter tree without ProcThreeTree as a module root must not intern the cooked foliage key";
     }
 
     AppendStagedModuleShaderDirs(editorShaders, stagedRuntime.PackageShaderDirs);
@@ -1788,10 +1780,10 @@ TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedMod
     for (const MaterialKeyword keywords : internKeywords)
     {
         const MaterialBuildResult served =
-            BuildMaterialToShaderPackage(doc, materialPath, "Tree Generator Leaves", stagedRuntime, ShaderSourceKind::SpirV,
+            BuildMaterialToShaderPackage(doc, materialPath, "ProcThreeTree Foliage", stagedRuntime, ShaderSourceKind::SpirV,
                                          keywords, VertexAttributeFlags::StandardMesh);
         ASSERT_TRUE(served.success)
-            << "the editor-staged EZTree module root must address the cooked leaf key: "
+            << "the editor-staged ProcThreeTree module root must address the cooked foliage key: "
             << (served.errors.empty() ? std::string{} : served.errors.front());
     }
     EXPECT_EQ(ShaderCompileService::GetTotalCompilations(), compilesBefore);
@@ -1801,25 +1793,25 @@ TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedMod
 // document. It synthesizes surface + lighting + modifier and relies on the
 // registry variant key for AlphaTest / HasVertexMod. Cook uses the full
 // document. If those two hashes diverge, wasm reports "no cooked program"
-// for Tree Generator Leaves even though eztree-leaves rows exist.
-TEST_F(MaterialVariantCook, EZTreeLeafGetOrCompileShapeInternsCookedRows)
+// for ProcThreeTree Foliage even though procthreetree-foliage rows exist.
+TEST_F(MaterialVariantCook, ProcThreeTreeFoliageGetOrCompileShapeInternsCookedRows)
 {
-    const fs::path eztreeShaders =
-        fs::path(GE_RENDERER_REPO_ROOT) / "Packages" / "eztree" / "Assets" / "Shaders";
-    if (!fs::exists(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl")
-        || !fs::exists(eztreeShaders / "VertexModifiers" / "ez_tree_wind.glsl"))
+    const fs::path treeShaders =
+        fs::path(GE_RENDERER_REPO_ROOT) / "Packages" / "procthreetree" / "Assets" / "Shaders";
+    if (!fs::exists(treeShaders / "Surfaces" / "procthreetree_foliage.glsl")
+        || !fs::exists(treeShaders / "VertexModifiers" / "procthreetree_wind.glsl"))
     {
-        GTEST_SKIP() << "eztree package shaders not found: " << PathToUtf8(eztreeShaders);
+        GTEST_SKIP() << "procthreetree package shaders not found: " << PathToUtf8(treeShaders);
     }
 
     ScopedShaderProfile compat(ShaderProfile::Compat);
     ScopedWebCacheSpirvTarget webSpirv;
-    TempTree dir("ge_variant_cook_eztree_leaf_intern");
+    TempTree dir("ge_variant_cook_procthreetree_foliage_intern");
     const fs::path cacheRoot = dir.Root / ".Cache" / "Shaders";
-    const fs::path materialPath = dir.Root / "Synthetic" / "eztree_leaves.material";
+    const fs::path materialPath = dir.Root / "Synthetic" / "procthreetree_foliage.material";
     fs::create_directories(materialPath.parent_path());
 
-    const MaterialDocument cookDoc = EZTreeECS::MakeLeafRuntimeMaterialShape();
+    const MaterialDocument cookDoc = ProcThreeTree::MakeFoliageRuntimeMaterialShape();
     MaterialDocument internDoc{};
     internDoc.surfaceShader = cookDoc.surfaceShader;
     internDoc.lightingModel = cookDoc.lightingModel;
@@ -1827,7 +1819,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafGetOrCompileShapeInternsCookedRows)
 
     MaterialBuildContext cookCtx{};
     cookCtx.AdapterShaderDir = m_EngineShaderDir;
-    cookCtx.PackageShaderDirs = {eztreeShaders};
+    cookCtx.PackageShaderDirs = {treeShaders};
     cookCtx.CacheRoot = cacheRoot;
 
     const MaterialKeyword registryBase =
@@ -1842,12 +1834,12 @@ TEST_F(MaterialVariantCook, EZTreeLeafGetOrCompileShapeInternsCookedRows)
     for (const MaterialKeyword keywords : internKeywords)
     {
         const MaterialBuildResult cooked =
-            BuildMaterialToShaderPackage(cookDoc, materialPath, "eztree-leaves", cookCtx, ShaderSourceKind::SpirV, keywords,
+            BuildMaterialToShaderPackage(cookDoc, materialPath, "procthreetree-foliage", cookCtx, ShaderSourceKind::SpirV, keywords,
                                          VertexAttributeFlags::StandardMesh);
         ASSERT_TRUE(cooked.success) << (cooked.errors.empty() ? std::string{} : cooked.errors.front());
     }
 
-    const fs::path internPath = cacheRoot / "Synthetic" / "cache_leaf_intern.material";
+    const fs::path internPath = cacheRoot / "Synthetic" / "cache_foliage_intern.material";
     auto internOnce = [&](const char* label, MaterialDocument doc, MaterialKeyword keywords) {
         MaterialBuildContext ctx = cookCtx;
         std::vector<std::string> prepErrors;
@@ -1859,15 +1851,15 @@ TEST_F(MaterialVariantCook, EZTreeLeafGetOrCompileShapeInternsCookedRows)
             return;
         }
         const MaterialBuildResult served =
-            BuildMaterialToShaderPackage(doc, internPath, "Tree Generator Leaves", ctx, ShaderSourceKind::SpirV, keywords,
+            BuildMaterialToShaderPackage(doc, internPath, "ProcThreeTree Foliage", ctx, ShaderSourceKind::SpirV, keywords,
                                          VertexAttributeFlags::StandardMesh);
         EXPECT_TRUE(served.success)
             << label << ": " << (served.errors.empty() ? std::string{} : served.errors.front())
             << " expected " << served.generatedShaderPkgPath;
-        EXPECT_NE(served.composedFragmentSource.find("#include \"Surfaces/ez_tree_leaves.glsl\""),
+        EXPECT_NE(served.composedFragmentSource.find("#include \"Surfaces/procthreetree_foliage.glsl\""),
                   std::string::npos)
-            << label << " intern fragment must spell the authored leaf surface, not an absolute path";
-        EXPECT_NE(served.composedVertexSource.find("#include \"VertexModifiers/ez_tree_wind.glsl\""),
+            << label << " intern fragment must spell the authored foliage surface, not an absolute path";
+        EXPECT_NE(served.composedVertexSource.find("#include \"VertexModifiers/procthreetree_wind.glsl\""),
                   std::string::npos)
             << label << " intern vertex must spell the authored wind modifier, not an absolute path";
     };
@@ -1896,18 +1888,18 @@ TEST_F(MaterialVariantCook, EZTreeLeafGetOrCompileShapeInternsCookedRows)
                kDepthVariant | MaterialKeyword::DepthOnlyFragment);
 }
 
-TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
+TEST_F(MaterialVariantCook, ProcThreeTreeFoliageInternsShippedWebEditorCache)
 {
     const fs::path cacheRoot =
         fs::path(GE_RENDERER_REPO_ROOT) / "build" / "wasm-release" / "WebEditorMaterialCache";
-    const fs::path eztreeShaders =
-        fs::path(GE_RENDERER_REPO_ROOT) / "Packages" / "eztree" / "Assets" / "Shaders";
-    if (!fs::is_directory(cacheRoot) || !fs::exists(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl"))
+    const fs::path treeShaders =
+        fs::path(GE_RENDERER_REPO_ROOT) / "Packages" / "procthreetree" / "Assets" / "Shaders";
+    if (!fs::is_directory(cacheRoot) || !fs::exists(treeShaders / "Surfaces" / "procthreetree_foliage.glsl"))
         GTEST_SKIP() << "shipped web editor cache not present: " << PathToUtf8(cacheRoot);
 
     ScopedShaderProfile compat(ShaderProfile::Compat);
     ScopedWebCacheSpirvTarget webSpirv;
-    const MaterialDocument cookDoc = EZTreeECS::MakeLeafRuntimeMaterialShape();
+    const MaterialDocument cookDoc = ProcThreeTree::MakeFoliageRuntimeMaterialShape();
     MaterialDocument internDoc{};
     internDoc.surfaceShader = cookDoc.surfaceShader;
     internDoc.lightingModel = cookDoc.lightingModel;
@@ -1915,17 +1907,17 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
 
     MaterialBuildContext ctx{};
     ctx.AdapterShaderDir = m_EngineShaderDir;
-    ctx.PackageShaderDirs = {eztreeShaders};
+    ctx.PackageShaderDirs = {treeShaders};
     ctx.CacheRoot = cacheRoot;
     ctx.IncludeDirs = {m_EngineShaderDir.parent_path().parent_path().parent_path()};
 
-    TempTree editorTree("ge_variant_cook_eztree_webcache");
+    TempTree editorTree("ge_variant_cook_procthreetree_webcache");
     const fs::path editorShaders = editorTree.Root / "Shaders";
     std::error_code copyEc;
     fs::copy(m_EngineShaderDir, editorShaders, fs::copy_options::recursive, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
-    fs::create_directories(editorShaders / "EZTree", copyEc);
-    fs::copy(eztreeShaders, editorShaders / "EZTree",
+    fs::create_directories(editorShaders / "ProcThreeTree", copyEc);
+    fs::copy(treeShaders, editorShaders / "ProcThreeTree",
              fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
 
@@ -1937,7 +1929,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
 
     const MaterialKeyword registryBase =
         MaterialKeyword::AlphaTest | MaterialKeyword::HasVertexMod;
-    const fs::path internPath = cacheRoot / "Synthetic" / "cache_leaf_web.material";
+    const fs::path internPath = cacheRoot / "Synthetic" / "cache_foliage_web.material";
     MaterialDocument internDocMask = internDoc;
     internDocMask.alphaMode = MaterialAlphaMode::Mask;
 
@@ -1952,7 +1944,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
             return;
         }
         const MaterialBuildResult served =
-            BuildMaterialToShaderPackage(doc, internPath, "Tree Generator Leaves", internCtx, ShaderSourceKind::SpirV,
+            BuildMaterialToShaderPackage(doc, internPath, "ProcThreeTree Foliage", internCtx, ShaderSourceKind::SpirV,
                                          keywords, VertexAttributeFlags::StandardMesh);
         const bool pkgExists =
             !served.generatedShaderPkgPath.empty() && fs::exists(served.generatedShaderPkgPath);
@@ -1997,7 +1989,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
     if (!fs::is_directory(webShaders) || !fs::is_directory(engineShadersSrc / "Adapters"))
         return;
 
-    TempTree memfs("ge_variant_cook_eztree_memfs");
+    TempTree memfs("ge_variant_cook_procthreetree_memfs");
     const fs::path assets = memfs.Root / "Assets";
     const fs::path shaders = assets / "Shaders";
     fs::create_directories(shaders);
@@ -2010,17 +2002,17 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
                  fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
         ASSERT_FALSE(copyEc) << copyEc.message();
     }
-    fs::create_directories(shaders / "EZTree");
-    fs::copy(eztreeShaders, shaders / "EZTree",
+    fs::create_directories(shaders / "ProcThreeTree");
+    fs::copy(treeShaders, shaders / "ProcThreeTree",
              fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
-    fs::copy(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl",
-             shaders / "Surfaces" / "ez_tree_leaves.glsl",
+    fs::copy(treeShaders / "Surfaces" / "procthreetree_foliage.glsl",
+             shaders / "Surfaces" / "procthreetree_foliage.glsl",
              fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
     fs::create_directories(shaders / "VertexModifiers");
-    fs::copy(eztreeShaders / "VertexModifiers" / "ez_tree_wind.glsl",
-             shaders / "VertexModifiers" / "ez_tree_wind.glsl",
+    fs::copy(treeShaders / "VertexModifiers" / "procthreetree_wind.glsl",
+             shaders / "VertexModifiers" / "procthreetree_wind.glsl",
              fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
     fs::copy(fs::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "GPUFogParticles" / "Shaders"
@@ -2033,7 +2025,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
     memfsCtx.CacheRoot = cacheRoot;
     memfsCtx.IncludeDirs = {assets};
     memfsCtx.ProjectRoots = {fs::path(GE_RENDERER_REPO_ROOT) / "Tools" / "Web" / "smoke-project"};
-    memfsCtx.PackageShaderDirs = {eztreeShaders};
+    memfsCtx.PackageShaderDirs = {treeShaders};
     AppendStagedModuleShaderDirs(shaders, memfsCtx.PackageShaderDirs);
 
     internOnce("memfs stripped registryBase", memfsCtx, internDoc, registryBase);

@@ -1,0 +1,95 @@
+#include "ProcThreeTreeComponent.h"
+
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
+
+namespace GameEngine::ProcThreeTree
+{
+namespace
+{
+
+struct StoredRecord
+{
+    std::string RecipeJson = R"({"species":"English Oak","seed":334})";
+    std::string Species = "English Oak";
+    std::string Kind = "tree";
+};
+
+class LocalProcThreeTreeDataStore final : public IProcThreeTreeDataStore
+{
+public:
+    uint64_t Allocate() override
+    {
+        const uint64_t id = m_NextId.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_Records.emplace(id, StoredRecord{});
+        return id;
+    }
+
+    std::string GetRecipeJson(uint64_t id) const override
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto it = m_Records.find(id);
+        return it != m_Records.end() ? it->second.RecipeJson : std::string{};
+    }
+
+    void SetRecipeJson(uint64_t id, std::string_view json) override
+    {
+        std::string species;
+        std::string kind;
+        try
+        {
+            const nlohmann::json parsed = nlohmann::json::parse(json, nullptr, false);
+            if (parsed.is_object())
+            {
+                if (parsed.contains("species") && parsed["species"].is_string())
+                    species = parsed["species"].get<std::string>();
+                if (parsed.contains("asset") && parsed["asset"].is_string())
+                    kind = parsed["asset"].get<std::string>();
+            }
+        }
+        catch (...)
+        {
+        }
+
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        StoredRecord& rec = m_Records[id];
+        rec.RecipeJson.assign(json);
+        if (!species.empty())
+            rec.Species = std::move(species);
+        if (!kind.empty())
+            rec.Kind = std::move(kind);
+    }
+
+    std::string GetSpecies(uint64_t id) const override
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto it = m_Records.find(id);
+        return it != m_Records.end() ? it->second.Species : std::string{};
+    }
+
+    std::string GetKind(uint64_t id) const override
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto it = m_Records.find(id);
+        return it != m_Records.end() ? it->second.Kind : std::string{};
+    }
+
+private:
+    std::atomic<uint64_t> m_NextId{1};
+    mutable std::mutex m_Mutex;
+    std::unordered_map<uint64_t, StoredRecord> m_Records;
+};
+
+} // namespace
+
+IProcThreeTreeDataStore& GetLocalProcThreeTreeDataStore()
+{
+    static LocalProcThreeTreeDataStore store;
+    return store;
+}
+
+} // namespace GameEngine::ProcThreeTree

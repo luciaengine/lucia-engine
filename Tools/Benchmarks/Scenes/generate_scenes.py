@@ -129,8 +129,9 @@ def forest():
             x = gx * spacing + rng.uniform(-3.0, 3.0)
             z = gz * spacing + rng.uniform(-3.0, 3.0)
             seed = 1 + (gx * 31 + gz * 17) % 12
-            s.entity(f"e_tree_{gx + half}_{gz + half}", "Tree", [f"EZTree.seed = {seed}"], (x, 0, z),
-                     yaw_quat(rng.uniform(0, 360)), (1, 1, 1))
+            s.entity(f"e_tree_{gx + half}_{gz + half}", "Tree",
+                     [f'ProcThreeTree.recipeJson = "{{"species":"English Oak","seed":{seed}}}"'],
+                     (x, 0, z), yaw_quat(rng.uniform(0, 360)), (1, 1, 1))
     return s, {
         "description": "Dense forest: 720 procedural trees from 12 seeds, global wind, a sun with virtual shadows.",
         "pipeline": {"virtualShadows": True},

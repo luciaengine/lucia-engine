@@ -1441,22 +1441,18 @@ if(EMSCRIPTEN)
 	# EditorVersion.cpp reads the build commit.
 	add_dependencies(WebEditor BuildCommit)
 	target_include_directories(WebEditor PRIVATE "${GE_BUILD_COMMIT_INCLUDE_DIR}")
-	# Tree Generator (eztree) ships as two MODULE DLLs on desktop. Wasm cannot
-	# dlopen them, and this file return()s before ge_add_engine_package_module.
-	# Compile the same TUs into WebEditor so the static-init registrars run
-	# before EnginePluginRegistry's one-shot fan-out. EZTreeSharedOptions.cpp
-	# is the editor DLL's copy of EZTreeOptions.cpp — Native already has that
-	# TU, and compiling both into one binary duplicates the helpers.
-	set(_GE_EZTREE_NATIVE ${CMAKE_SOURCE_DIR}/Packages/eztree/Native)
-	set(_GE_EZTREE_EDITOR ${CMAKE_SOURCE_DIR}/Packages/eztree/Editor)
-	file(GLOB_RECURSE _ge_eztree_native_sources CONFIGURE_DEPENDS
-		"${_GE_EZTREE_NATIVE}/*.cpp")
-	file(GLOB_RECURSE _ge_eztree_editor_sources CONFIGURE_DEPENDS
-		"${_GE_EZTREE_EDITOR}/*.cpp")
-	list(FILTER _ge_eztree_editor_sources EXCLUDE REGEX "EZTreeSharedOptions\\.cpp$")
+	# ProcThreeTree compiles pure C++23 treegen-native + treegen_pbr into WebEditor
+	# (GE_PROCTHREETREE_HAS_JS_RUNTIME=0); its JS studio bundle and model stay out.
+	set(_GE_PROCTHREETREE_CORE ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Core)
+	set(_GE_PROCTHREETREE_NATIVE ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Native)
+	set(_GE_PROCTHREETREE_EDITOR ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Editor)
+	file(GLOB_RECURSE _ge_procthreetree_native_sources CONFIGURE_DEPENDS
+		"${_GE_PROCTHREETREE_NATIVE}/*.cpp")
+	file(GLOB_RECURSE _ge_procthreetree_editor_sources CONFIGURE_DEPENDS
+		"${_GE_PROCTHREETREE_EDITOR}/*.cpp")
 	target_sources(WebEditor PRIVATE
-		${_ge_eztree_native_sources}
-		${_ge_eztree_editor_sources}
+		${_ge_procthreetree_native_sources}
+		${_ge_procthreetree_editor_sources}
 		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Core/ThreeJsSceneDataStore.cpp
 		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Core/ThreeJsSceneSchema.cpp
 		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Web/ThreeJsWebEditorPlugin.cpp)
@@ -1474,14 +1470,18 @@ if(EMSCRIPTEN)
 		${CMAKE_CURRENT_SOURCE_DIR}/Source
 		${CMAKE_CURRENT_SOURCE_DIR}/Include
 		${CMAKE_CURRENT_SOURCE_DIR}/Modules
-		${_GE_EZTREE_NATIVE}
-		${_GE_EZTREE_EDITOR}
+		${_GE_PROCTHREETREE_CORE}
+		${_GE_PROCTHREETREE_NATIVE}
+		${_GE_PROCTHREETREE_EDITOR}
 		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime
 		${CMAKE_SOURCE_DIR}/Engine/Modules/NativeScripting/Include
 		${CMAKE_SOURCE_DIR}/Engine/Modules/NativeScripting/GameSDK/Include
 	)
 	target_compile_features(WebEditor PRIVATE cxx_std_20)
 	target_link_libraries(WebEditor PRIVATE Engine Types Mathematics Noise Events AssetDatabaseSqlite EditorMiniz)
+	if(TARGET ProcThreeTreeCore)
+		target_link_libraries(WebEditor PRIVATE ProcThreeTreeCore)
+	endif()
 	if(TARGET nlohmann_json::nlohmann_json)
 		target_link_libraries(WebEditor PRIVATE nlohmann_json::nlohmann_json)
 	endif()
@@ -1618,10 +1618,8 @@ if(EMSCRIPTEN)
 		${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project/Assets/*.material)
 	file(GLOB_RECURSE _ge_webeditor_ddgi_materials CONFIGURE_DEPENDS
 		${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project/Assets/*.material)
-	file(GLOB_RECURSE _ge_webeditor_eztree_materials CONFIGURE_DEPENDS
-		${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/*.material)
-	file(GLOB_RECURSE _ge_webeditor_eztree_shaders CONFIGURE_DEPENDS
-		${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Shaders/*)
+	file(GLOB_RECURSE _ge_webeditor_procthreetree_shaders CONFIGURE_DEPENDS
+		${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders/*)
 	if(GE_WEB_MATERIAL_COOK AND GE_PYTHON3)
 		add_custom_command(OUTPUT ${_ge_webeditor_material_stamp}
 			# Rebuilt from nothing: the cache is content-addressed, so stale
@@ -1644,13 +1642,9 @@ if(EMSCRIPTEN)
 				# Grass owns its surface + vertex modifier the same way
 				# (TerrainGrass/terrain_grass_surface.glsl and its vertex modifier).
 				--package-shaders ${CMAKE_SOURCE_DIR}/Engine/Modules/TerrainGrass/Shaders
-				# Tree Generator runtime materials attach Mask leaves + the wind
-				# vertex modifier. Scanning the package .material files is not
-				# enough on its own — intern keys the composed source, and those
-				# files used to omit both. The cook also synthesizes the same
-				# documents extraction registers (see CollectTargets).
-				--scan ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets
-				--package-shaders ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Shaders
+				# TreeGen Studio (ProcThreeTree) runtime materials attach Mask foliage
+				# + the wind vertex modifier (synthesized in CollectTargets).
+				--package-shaders ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders
 				--cache ${GE_WEB_EDITOR_MATERIAL_CACHE}
 				--web --shadercook ${CMAKE_SOURCE_DIR}/Tools/ShaderCook/shadercook.py
 				--verify
@@ -1660,8 +1654,7 @@ if(EMSCRIPTEN)
 				${CMAKE_SOURCE_DIR}/Tools/ShaderCook/shadercook.py
 				${_ge_webeditor_shader_sources}
 				${_ge_webeditor_seed_materials} ${_ge_webeditor_ddgi_materials}
-				${_ge_webeditor_eztree_materials}
-				${_ge_webeditor_eztree_shaders}
+				${_ge_webeditor_procthreetree_shaders}
 			COMMENT "Cooking the web editor's material variants (seed project + built-in default PBR)"
 			VERBATIM)
 	else()
@@ -1688,7 +1681,7 @@ if(EMSCRIPTEN)
 			--program-index ${GE_WEB_EDITOR_MATERIAL_CACHE}/program-index.bin
 			--source-root project=${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project
 			--source-root ddgi-sponza-project=${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project/Assets
-			--source-root eztree=${CMAKE_SOURCE_DIR}/Packages/eztree/Assets
+			--source-root procthreetree=${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets
 		COMMAND ${CMAKE_COMMAND} -E touch ${_ge_webeditor_notice_stamp}
 		DEPENDS
 			${_ge_webeditor_material_stamp}
@@ -1708,34 +1701,6 @@ if(EMSCRIPTEN)
 			--vcpkg-share ${_GE_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share
 		COMMENT "Writing the third-party notices of the web editor"
 		VERBATIM)
-
-	# Web pack uses 512 albedo. The 1024 originals and the extra PBR maps stay
-	# in the repo for desktop; they are too large to ship three times under
-	# Cloudflare's 25 MiB gzip cap. Same MEMFS filenames, so lookup is unchanged.
-	set(GE_WEB_TREE_ALBEDO_DIR ${CMAKE_BINARY_DIR}/WebEditorTreeAlbedo512)
-	set(_ge_tree_albedo_stamp ${GE_WEB_TREE_ALBEDO_DIR}/.stamp)
-	file(GLOB _ge_tree_albedo_src
-		${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/leaves/*_color.png
-		${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/bark/*_color_1k.jpg)
-	if(GE_PYTHON3)
-		add_custom_command(OUTPUT ${_ge_tree_albedo_stamp}
-			COMMAND ${GE_PYTHON3} ${CMAKE_SOURCE_DIR}/Tools/Web/resize_tree_albedo.py
-				--out ${GE_WEB_TREE_ALBEDO_DIR}
-			COMMAND ${CMAKE_COMMAND} -E touch ${_ge_tree_albedo_stamp}
-			DEPENDS
-				${CMAKE_SOURCE_DIR}/Tools/Web/resize_tree_albedo.py
-				${_ge_tree_albedo_src}
-			COMMENT "Resizing Tree Generator albedo to 512 for the web pack"
-			VERBATIM)
-	else()
-		add_custom_command(OUTPUT ${_ge_tree_albedo_stamp}
-			COMMAND ${CMAKE_COMMAND} -E echo
-				"WebEditor cannot resize Tree Generator albedo: no python3 on PATH."
-			COMMAND ${CMAKE_COMMAND} -E false
-			VERBATIM)
-	endif()
-	add_custom_target(WebEditorTreeAlbedo512 DEPENDS ${_ge_tree_albedo_stamp})
-	add_dependencies(WebEditor WebEditorTreeAlbedo512)
 	set_property(TARGET WebEditor APPEND PROPERTY LINK_DEPENDS ${_ge_tree_albedo_stamp})
 
 	# Editor chrome (UI xml/css, icons, themes, default rendergraphs), the
@@ -1796,19 +1761,15 @@ if(EMSCRIPTEN)
 		# forwarder, intern misses every cooked smoke-particles row, and Shader
 		# Errors reads "no cooked program".
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Modules/GPUFogParticles/Shaders/Surfaces@/Assets/Shaders/GPUFogParticles/Surfaces"
-		# Tree Generator surfaces + wind modifier. Cook keys them through
-		# --package-shaders Packages/eztree/Assets/Shaders. Staging the
-		# same tree under Shaders/EZTree lets AppendStagedModuleShaderDirs
-		# intern those rows when the package mount is not yet in the source
-		# table (the grass/fog contract). The composed source still
-		# `#include "Surfaces/ez_tree_leaves.glsl"` — intern's include-closure
-		# scan looks that up against AdapterShaderDir/Surfaces, not EZTree/.
-		# Without these two files at the adapter-relative paths, the scan
-		# skips the leaf/wind operands, intern hashes a different key than
-		# the cook, and Shader Errors reads "no cooked program".
-		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Shaders@/Assets/Shaders/EZTree"
-		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Shaders/Surfaces/ez_tree_leaves.glsl@/Assets/Shaders/Surfaces/ez_tree_leaves.glsl"
-		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl@/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl"
+		# TreeGen Studio (ProcThreeTree) surfaces + wind modifier. Cook keys them
+		# through --package-shaders Packages/procthreetree/Assets/Shaders. Staging
+		# under Shaders/ProcThreeTree and adapter-relative paths lets
+		# AppendStagedModuleShaderDirs and intern's include-closure scan match
+		# the cooked program keys.
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders@/Assets/Shaders/ProcThreeTree"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders/Surfaces/procthreetree_bark.glsl@/Assets/Shaders/Surfaces/procthreetree_bark.glsl"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders/Surfaces/procthreetree_foliage.glsl@/Assets/Shaders/Surfaces/procthreetree_foliage.glsl"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders/VertexModifiers/procthreetree_wind.glsl@/Assets/Shaders/VertexModifiers/procthreetree_wind.glsl"
 		# First-party post-effect packages, at the next-to-exe root the
 		# PackageResolver probes implicitly (<exe dir>/Packages). Ship
 		# exactly the packages whose stages builtin_shader_cook.py cooks for
@@ -1817,17 +1778,10 @@ if(EMSCRIPTEN)
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/chromatic-aberration@/Packages/chromatic-aberration"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/film-simulation@/Packages/film-simulation"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/fidelityfx-dof@/Packages/fidelityfx-dof"
-		# Tree Generator package mount (alias eztree). Pack package.json + Assets
-		# only — Native/ would invite a cmake source-build of the MODULE the
-		# wasm host cannot dlopen. The generator itself is compiled into
-		# WebEditor above.
-		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/package.json@/Packages/eztree/package.json"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/package.json@/Packages/procthreetree/package.json"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Editor@/Packages/procthreetree/Assets/Editor"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders@/Packages/procthreetree/Assets/Shaders"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/package.json@/Packages/threejs-runtime/package.json"
-		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets@/Packages/eztree/Assets"
-		# Drop the authored 1024 texture folders from the Assets tree, then
-		# mount 512 albedo at the same dest names. Extra PBR maps stay out.
-		"SHELL:--exclude-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/leaves/*"
-		"SHELL:--exclude-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/bark/*"
 		"SHELL:--exclude-file *_normal_1k.jpg"
 		"SHELL:--exclude-file *_ao_1k.jpg"
 		"SHELL:--exclude-file *_roughness_1k.jpg"
@@ -1835,18 +1789,6 @@ if(EMSCRIPTEN)
 		# (Assets/Examples/Materials/OpenPBR, .../Water) and nothing else in the
 		# packaged trees; they stay out of the payload.
 		"SHELL:--exclude-file *_normal.png"
-		"SHELL:--preload-file ${GE_WEB_TREE_ALBEDO_DIR}/leaves@/Packages/eztree/Assets/Textures/EZTree/leaves"
-		"SHELL:--preload-file ${GE_WEB_TREE_ALBEDO_DIR}/bark@/Packages/eztree/Assets/Textures/EZTree/bark"
-		# Stored-identity paths are lowercase (`textures/eztree/leaves/...`).
-		# MEMFS is case-sensitive, so alias albedo bytes at that spelling.
-		"SHELL:--preload-file ${GE_WEB_TREE_ALBEDO_DIR}/leaves@/Packages/eztree/Assets/textures/eztree/leaves"
-		"SHELL:--preload-file ${GE_WEB_TREE_ALBEDO_DIR}/bark@/Packages/eztree/Assets/textures/eztree/bark"
-		# Editor-mount albedo fallback when the package source is not mounted yet.
-		"SHELL:--preload-file ${GE_WEB_TREE_ALBEDO_DIR}/leaves@/Assets/Textures/EZTree/leaves"
-		"SHELL:--preload-file ${GE_WEB_TREE_ALBEDO_DIR}/bark@/Assets/Textures/EZTree/bark"
-		# LoadPreset is exe-anchored under Assets/EZTree/Presets (same path
-		# StageEditorAssets writes on desktop).
-		"SHELL:--preload-file ${GE_EZTREE_PRESETS_SOURCE_DIR}@/Assets/EZTree/Presets"
 		# Only the program index and cook record ship in startup WasmFS; individual cooked programs
 		# fetch on demand via CookedProgramFetches from shader-programs/<key>.shaderpkg.
 		"SHELL:--preload-file ${GE_WEB_EDITOR_MATERIAL_CACHE}/program-index.bin@/.Cache/Shaders/program-index.bin"
@@ -1908,12 +1850,10 @@ if(EMSCRIPTEN)
 		"${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project/.seed-revision"
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/RenderPipelines/*"
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/DayCycles/*"
-		"${CMAKE_SOURCE_DIR}/Packages/eztree/package.json"
-		"${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/package.json"
-		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/*"
-		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/leaves/*"
-		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/bark/*"
-		"${GE_EZTREE_PRESETS_SOURCE_DIR}/*")
+		"${CMAKE_SOURCE_DIR}/Packages/procthreetree/package.json"
+		"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Editor/*"
+		"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders/*"
+		"${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/package.json")
 	if(NOT GE_WASM_SINGLE_THREAD)
 		file(GLOB_RECURSE _ge_webeditor_assistant_preload_files CONFIGURE_DEPENDS
 			"${_ge_ai_assistant_package}/package.json"
@@ -2088,18 +2028,8 @@ if(MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
-# Prebuilt native modules that link the Editor SDK. EZTree keeps separate
-# prebuilt directories for its runtime and editor ABI markers.
+# Prebuilt native modules that link the Editor SDK.
 # ---------------------------------------------------------------------------
-ge_add_engine_package_module(GePkgModule_EztreeEditor
-	PACKAGE eztree
-	MODULE_NAME Eztree.Editor
-	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/eztree/Editor
-	KIND editor
-	PREBUILT_SUBDIR Binaries/Editor
-	# The editor half extends its runtime half: same peer-header rule the
-	# editor's package-module wiring applies to the source build.
-	EXTRA_INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/Packages/eztree/Native)
 ge_add_engine_package_module(GePkgModule_LightmapBakingEditor
 	PACKAGE lightmap-baking
 	MODULE_NAME LightmapBaking.Editor
@@ -2145,6 +2075,18 @@ if(TARGET ThreeJsRuntimeCore)
 			GE_THREEJS_HAS_EDITOR_SDK=1)
 		target_link_libraries(ThreeJsRuntimeTests PRIVATE EditorSDK)
 	endif()
+endif()
+if(TARGET ProcThreeTreeCore)
+	ge_add_engine_package_module(GePkgModule_ProcThreeTreeEditor
+		PACKAGE procthreetree
+		MODULE_NAME ProcThreeTree.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/procthreetree/Core
+			${CMAKE_SOURCE_DIR}/Packages/procthreetree/Native)
+	target_link_libraries(GePkgModule_ProcThreeTreeEditor PRIVATE ProcThreeTreeCore)
 endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE
@@ -2526,7 +2468,7 @@ if(NOT GE_MOBILE)
         VERBATIM)
 endif()
 
-# First-party packages (Packages/eztree, ...) staged next to Editor.exe;
+# First-party packages (Packages/procthreetree, ...) staged next to Editor.exe;
 # the package resolver's implicit engine-package scan mounts them per project.
 ge_stage_packages(Editor KINDS runtime editor)
 
@@ -2929,7 +2871,12 @@ list(APPEND _GE_STAGE_INPUTS
 	"${CMAKE_SOURCE_DIR}/Tools/Web/licenses/toolchain-notices.md"
 	"${CMAKE_SOURCE_DIR}/Tools/Web/licenses/rust-dependency-notices.md"
 	"${CMAKE_SOURCE_DIR}/Managed/THIRD_PARTY_NOTICES.md"
-	"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/NOTICE.md"
+	"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Licenses/LICENSE.txt"
+	"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Licenses/TreeGenNative-MIT.txt"
+	"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt"
+	"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md"
+	"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Licenses/Studies-NOTICE.md"
+	"${CMAKE_SOURCE_DIR}/Packages/procthreetree/Licenses/ThreeJS-MIT.txt"
 	"${CMAKE_SOURCE_DIR}/Engine/Modules/VolumetricFog/ThirdParty/diharaw-volumetric-fog/UPSTREAM.md"
 	"${CMAKE_SOURCE_DIR}/Engine/Modules/HeightFog/ThirdParty/SanielX-Height-Fog/UPSTREAM.md"
 	"${CMAKE_SOURCE_DIR}/Engine/Modules/GPUFogParticles/ThirdParty/MirzaBeig-GPU-Fog-Particles/UPSTREAM.md"
@@ -2970,14 +2917,8 @@ list(APPEND _GE_STAGE_INPUTS
 	"${CMAKE_SOURCE_DIR}/ThirdParty/Slug/UPSTREAM.md"
 )
 
-# EZ-Tree preset JSONs come from the vcpkg build input and must ship with the
-# editor: LoadPreset resolves them exe-anchored under Assets/EZTree/Presets.
-if(NOT DEFINED GE_EZTREE_PRESETS_SOURCE_DIR OR NOT IS_DIRECTORY "${GE_EZTREE_PRESETS_SOURCE_DIR}")
-	message(FATAL_ERROR "GE_EZTREE_PRESETS_SOURCE_DIR is unset/missing (see cmake/Packages.cmake)")
-endif()
-
 # The mirrors, in staging order. Vertex modifiers ship with their owning
-# packages (e.g. Packages/eztree), not from the engine shader tree.
+# packages (e.g. Packages/procthreetree), not from the engine shader tree.
 set(_GE_EDITOR_MIRROR_COMMANDS "")
 # Editor-owned assets: icons, fonts, themes, UI, default graphs and scenes.
 _ge_editor_mirror_commands(_GE_EDITOR_MIRROR_COMMANDS
@@ -3056,8 +2997,6 @@ _ge_editor_mirror_commands(_GE_EDITOR_MIRROR_COMMANDS
 # Shader-graph node helper libraries for editor palette reflection.
 _ge_editor_mirror_commands(_GE_EDITOR_MIRROR_COMMANDS
 	"${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Shaders/Graph/Nodes" "${_GE_EDITOR_ASSETS_DEST}/Shaders/Graph/Nodes")
-_ge_editor_mirror_commands(_GE_EDITOR_MIRROR_COMMANDS
-	"${GE_EZTREE_PRESETS_SOURCE_DIR}" "${_GE_EDITOR_ASSETS_DEST}/EZTree/Presets")
 
 set(_GE_PRUNE_STAGED_METADATA_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/PruneStagedEditorMetadata.cmake")
 file(WRITE "${_GE_PRUNE_STAGED_METADATA_SCRIPT}" [=[

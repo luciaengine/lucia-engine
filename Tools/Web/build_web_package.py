@@ -125,6 +125,8 @@ kRepoNotices = (
     Notice("Bend Screen Space Shadows", "ThirdParty/BendScreenSpaceShadows/LICENSE.txt"),
     Notice("AMD FidelityFX Denoiser", "ThirdParty/FidelityFX-Denoiser/LICENSE.txt"),
     Notice("AMD FidelityFX Depth of Field", "Packages/fidelityfx-dof/LICENSE.txt"),
+    Notice("ProcThreeTree (TreeGen Studio shaders)", "Packages/procthreetree/Licenses/LICENSE.txt"),
+    Notice("TreeGen Native and PBR (C++23 procedural vegetation)", "Packages/procthreetree/Licenses/TreeGenNative-MIT.txt"),
     Notice("Tailfin Clouds (the volumetric clouds)",
            "Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE"),
     Notice("Ocean surface (adapted from Crest and Wicked Engine)", "Engine/Modules/Ocean/NOTICE"),

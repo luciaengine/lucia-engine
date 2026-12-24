@@ -48,9 +48,17 @@ if(EMSCRIPTEN)
         Source/PlayerTextureListSettle.cpp
         Source/PlayerTextureListSettle.h
     )
-    target_include_directories(WebPlayer PRIVATE Source)
+    set(_GE_PROCTHREETREE_CORE ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Core)
+    set(_GE_PROCTHREETREE_NATIVE ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Native)
+    file(GLOB_RECURSE _ge_procthreetree_native_sources CONFIGURE_DEPENDS
+        "${_GE_PROCTHREETREE_NATIVE}/*.cpp")
+    target_sources(WebPlayer PRIVATE ${_ge_procthreetree_native_sources})
+    target_include_directories(WebPlayer PRIVATE Source ${_GE_PROCTHREETREE_CORE} ${_GE_PROCTHREETREE_NATIVE})
     target_compile_features(WebPlayer PRIVATE cxx_std_20)
     target_link_libraries(WebPlayer PRIVATE Engine Types nlohmann_json::nlohmann_json)
+    if(TARGET ProcThreeTreeCore)
+        target_link_libraries(WebPlayer PRIVATE ProcThreeTreeCore)
+    endif()
     set_target_properties(WebPlayer PROPERTIES SUFFIX ".html" LINK_DEPENDS ${GE_WEB_SHELL})
     if(GE_WASM_SINGLE_THREAD)
         set(_ge_webplayer_env "SHELL:-s ENVIRONMENT=web")
@@ -155,7 +163,7 @@ ge_set_output_app(Player "Player")
 ge_stage_runtime_dependencies(Player)
 ge_register_application_directory(Player)
 
-# First-party packages (Packages/eztree, ...) staged next to Player.exe
+# First-party packages (Packages/procthreetree, ...) staged next to Player.exe
 # for dev runs; packaged games ship them via the build pipeline instead (the
 # macOS template scrub below leaves this copy out of every game bundle).
 ge_stage_packages(Player KINDS runtime)
@@ -170,7 +178,7 @@ set(_GE_PLAYER_NOTICES_DEST "${_GE_PLAYER_CONTENT_DIR}/ThirdPartyNotices")
 # Stage engine shader sources (Adapters, Includes, Surfaces) + compiled
 # .shaderpkg/.spv for runtime material variant compilation via
 # MaterialBuildService / ShaderComposer. Vertex modifiers ship with their
-# owning packages (e.g. Packages/eztree), not from the engine tree.
+# owning packages (e.g. Packages/procthreetree), not from the engine tree.
 add_custom_command(TARGET Player POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_GE_PLAYER_CONTENT_DIR}/Assets/Shaders/Adapters"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different

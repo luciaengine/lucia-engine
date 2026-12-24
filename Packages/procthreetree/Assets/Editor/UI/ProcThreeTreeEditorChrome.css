@@ -1,0 +1,31 @@
+/* Editor-chrome classes contributed by the procthreetree package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.entity-icon.procthreetree-entity-icon {
+	background-image: url("editor:Icons/leaf.svg");
+}
+
+.procthreetree-inspector-icon {
+	background-image: url("editor:Icons/leaf.svg");
+}
+
+.procthreetree-studio-tab-icon {
+	background-image: url("editor:Icons/leaf.svg");
+}
+
+.procthreetree-action-studio {
+	background-image: url("editor:Icons/SettingsTrees.svg");
+}
+
+.procthreetree-action-randomize {
+	background-image: url("editor:Icons/Dice.svg");
+}
+
+.procthreetree-action-strip {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 0px;
+}

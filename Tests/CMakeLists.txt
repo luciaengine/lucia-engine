@@ -254,7 +254,6 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/Engine/Assets)
       EditorSkinnedSpawnTests
       ShaderVariantKeyTests
       RuntimeHostTests
-      EZTreeNativeTests
       ParticleCompatibilityTests
       EditorThumbnailTests)
     if(TARGET ${_ge_fixture_test})
@@ -447,7 +446,7 @@ endif()
 
 # The desktop Player needs its runtime packages when the Editor target is absent.
 if(TARGET Player AND NOT GE_MOBILE AND TARGET GePrebuiltStamp)
-  add_test(NAME StageEnginePackagePrebuilt.PlayerStagesEZTreeRuntime
+  add_test(NAME StageEnginePackagePrebuilt.PlayerStagesProcThreeTreeRuntime
     COMMAND ${CMAKE_COMMAND}
             -DSTAMP_TOOL=$<TARGET_FILE:GePrebuiltStamp>
             -DPACKAGES_DIR=$<TARGET_FILE_DIR:Player>/Packages

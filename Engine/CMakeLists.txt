@@ -2571,13 +2571,13 @@ endif()
                 # not a re-implementation of it: the same sources the cook tool links.
                 ${CMAKE_SOURCE_DIR}/Tools/MaterialVariantCook/CookWorkers.cpp
                 ${CMAKE_SOURCE_DIR}/Tools/MaterialVariantCook/WebWgslCook.cpp
-                ${CMAKE_SOURCE_DIR}/Packages/eztree/Native/EZTreeECS/EZTreeRuntimeMaterials.cpp)
+                ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Core/ProcThreeTreeRuntimeMaterials.cpp)
             target_include_directories(EngineMaterialTests PRIVATE
                 ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/Rendering # SceneDrawWarm.h
                 ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering # Source/Materials/Shader/SpirvInstructions.h
                 ${CMAKE_SOURCE_DIR}/Tools/MaterialVariantCook
                 ${CMAKE_SOURCE_DIR}/Tests # TestTempDir.h
-                ${CMAKE_SOURCE_DIR}/Packages/eztree/Native)
+                ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Core)
             ge_stage_shader_graph_nodes(EngineMaterialTests)
             foreach(_surface_file Materials/WetMossRock.glsl Functions/AlbedoRamp.function.glsl
                                   Collections/Weather.collection.glsl)
@@ -3526,46 +3526,6 @@ endif()
 			    ge_set_output_tests(EngineAssetRenamePathTests)
 			    ge_stage_runtime_dependencies(EngineAssetRenamePathTests)
 			    add_test(NAME EngineAssetRenamePathTests COMMAND $<TARGET_FILE:EngineAssetRenamePathTests>)
-			endif()
-
-			if(GTest_FOUND OR TARGET GTest::gtest)
-			    # Compiles the Packages/eztree native module sources directly —
-			    # the same TU set the package's runtime DLL builds from — so generator
-			    # determinism and the plugin's late-registration wave placement stay
-			    # covered without the engine containing any EZTree runtime code.
-			    set(_GE_EZTREE_PKG_NATIVE "${CMAKE_SOURCE_DIR}/Packages/eztree/Native")
-			    # A render-services member: the extraction system's asset requests run on the engine's
-			    # render services and the package's own shaders.
-			    ge_add_render_services_test(EZTreeNativeTests Tests/EZTreeNativeTests.cpp
-			        Tests/EZTreeAssetRequestTests.cpp
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTree/EZTreeGenerator.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTree/FoliageOcclusionProbes.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTree/EZTreeOptions.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTree/EZTreePresets.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTree/EZTreeRng.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/EZTreePlugin.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/EZTreeRuntimeMaterials.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/EZTreeService.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/EZTreeVariantMaterials.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/EZTreeSceneSchema.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/Systems/EZTreeExtractionSystem.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/Systems/EZTreeWorldHooks.cpp"
-			        "${_GE_EZTREE_PKG_NATIVE}/EZTreeECS/Systems/RegisterEZTreeSystems.cpp"
-			    )
-			    target_include_directories(EZTreeNativeTests PRIVATE "${_GE_EZTREE_PKG_NATIVE}")
-			    target_link_libraries(EZTreeNativeTests PRIVATE nlohmann_json::nlohmann_json)
-			    # LoadPreset resolves exe-anchored (Assets/EZTree/Presets next to the
-			    # running binary); stage the vcpkg preset JSONs beside the test exe.
-			    add_custom_command(TARGET EZTreeNativeTests POST_BUILD
-			        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-			                "${GE_EZTREE_PRESETS_SOURCE_DIR}"
-			                "$<TARGET_FILE_DIR:EZTreeNativeTests>/Assets/EZTree/Presets"
-			        COMMENT "Staging EZ-Tree presets next to EZTreeNativeTests")
-			    # The package's committed manifest is this suite's fixture for the
-			    # texture-classification test; share the pruned TestData/Packages mirror.
-			    ge_stage_test_directory(EZTreeNativeTests
-			        "${CMAKE_SOURCE_DIR}/Packages"
-			        "TestData/Packages")
 			endif()
 
 			# Engine tests: slice-4 RenderGraph pipeline Declare spine + node declaration.

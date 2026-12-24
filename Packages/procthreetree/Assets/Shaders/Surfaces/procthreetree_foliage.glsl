@@ -1,0 +1,125 @@
+// Surface shader: ProcThreeTree (TreeGen Studio) foliage, flowers, grass, and hanging plants.
+// Derived from SamG-Coder/ProcThreeTree src/tree.js (applyLeafLighting, bothFaces) (MIT License).
+// Copyright (c) 2026 SamG-Coder and contributors.
+
+// @depthUv1X
+#include "Includes/mask_coverage.glsl"
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+#include "Includes/water_weather.glsl"
+#include "Includes/surface_rain_beads.glsl"
+#endif
+
+// @property color baseColor default=1,1,1,1
+// @property float roughness default=1.0
+// @property float metallic default=0.0
+// @property float leafTransmission default=1.0
+// @property float undersideMix default=0.0
+// @property vec3 underColour default=1,1,1
+// @property float bothFaces default=0.0
+// @property float useVertexColor default=0.0
+
+SurfaceOutput EvaluateSurface(SurfaceInput sIn)
+{
+    SurfaceOutput o = DefaultSurfaceOutput();
+
+    vec2 uvAlbedo = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
+    vec2 uvDx = dFdx(uvAlbedo);
+    vec2 uvDy = dFdy(uvAlbedo);
+    vec4 albedo = textureGrad(albedoMap, uvAlbedo, uvDx, uvDy);
+
+    if (Mat.AlbedoCoverageKept != 0u)
+    {
+        o.opacity = albedo.a * Props.baseColor.a;
+    }
+    else
+    {
+        float footprint = GE_MaskCoverageMajorFootprint(uvDx, uvDy, GE_MATERIAL_MIP_BIAS);
+        float tailWeight = GE_MaskCoverageTailWeight(footprint);
+        float seed = 0.5;
+#ifdef HAS_UV1
+        seed = sIn.uv1.y;
+#endif
+        o.opacity = GE_MaskCoverageLeafOpacity(
+            albedo.a, Props.baseColor.a, clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, seed);
+    }
+
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+    vec2 uvMR = GE_TransformUV(sIn.uv0, sIn.textureST[2], sIn.textureST2[2]);
+    vec2 uvNormal = GE_TransformUV(sIn.uv0, sIn.textureST[1], sIn.textureST2[1]);
+
+    vec3 baseCol = albedo.rgb * Props.baseColor.rgb;
+#ifdef HAS_COLOR
+    if (Props.useVertexColor > 0.5)
+        baseCol *= sIn.vertexColor.rgb;
+#endif
+
+    // Backface underside tint (matches upstream applyLeafLighting).
+    float underMix = clamp(Props.undersideMix, 0.0, 1.0);
+    if (!gl_FrontFacing && underMix > 0.001 && Props.bothFaces < 0.5)
+    {
+        float brightness = dot(baseCol, vec3(0.2126, 0.7152, 0.0722));
+        vec3 shifted = Props.underColour * pow(max(0.0, brightness), 0.5 - 0.24 * underMix * underMix);
+        baseCol = mix(baseCol, shifted, underMix);
+    }
+
+    o.baseColor = baseCol;
+
+    vec4 orm = texture(metallicRoughnessMap, uvMR);
+    o.ao = orm.r;
+    o.roughness = clamp(orm.g * Props.roughness, 0.08, 1.0);
+    o.metallic = orm.b * Props.metallic;
+
+#ifdef HAS_TANGENT
+    vec3 tn = GE_DecodeTangentNormal(texture(normalMap, uvNormal));
+    vec3 nWS = normalize(sIn.TBN * tn);
+#else
+    vec3 nWS = normalize(sIn.normalWS);
+#endif
+    if (Props.bothFaces > 0.5 && !gl_FrontFacing)
+        nWS = -nWS;
+    o.normalWS = nWS;
+
+    // Thin-leaf subsurface transmission (matches upstream leafLight formula).
+    float trans = max(0.0, Props.leafTransmission);
+    o.subsurfaceColor = mix(o.baseColor, sqrt(max(vec3(0.0), o.baseColor)), 0.33);
+    o.thickness = 0.14;
+
+#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+    if (Light.uLightDirWorld.w > 0.0 && trans > 0.001)
+    {
+        vec3 toLight = normalize(-Light.uLightDirWorld.xyz);
+        float backDiffuse = 0.098 * max(0.0, -dot(o.normalWS, toLight));
+        float forwardScatter = 0.024 * pow(max(0.0, -dot(sIn.viewDirWS, toLight)), 4.0);
+        o.emissive += o.subsurfaceColor * Light.uLightColorWorld.rgb
+                    * (Light.uLightDirWorld.w * trans * (backDiffuse + forwardScatter) * o.ao * 0.22);
+    }
+
+    float leafWetness = clamp(Light.uClimate.y, 0.0, 1.0);
+    if (leafWetness > 0.001 && Light.uRainFootprint.z > Light.uRainFootprint.x)
+        leafWetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.30);
+    // Compute rain bead derivatives in uniform control flow for WGSL / Tint conformance.
+    float dropScale = GE_WaterDropScale(Light.uWeatherWindCount.y, 0.0);
+    vec2 cardRel = sIn.uv0 * 0.40;
+    float seed = 0.5;
+#ifdef HAS_UV1
+    seed = sIn.uv1.y;
+#endif
+    vec2 cardCoord = cardRel + vec2(seed * 7.1, seed * 3.3);
+    float beadIntensity = leafWetness * max(Light.uClimate.x, leafWetness * 0.5);
+    GE_SurfaceBeadField beads = GE_SurfaceRainBeadsRich(
+        cardCoord, cardRel, vec2(0.0, -1.0), 0.25, beadIntensity, dropScale);
+    if (leafWetness > 0.001)
+    {
+        o.baseColor *= mix(1.0, 0.76, leafWetness);
+        o.baseColor *= 1.0 - beads.contactShadow * 0.22 * leafWetness;
+        o.baseColor *= 1.0 + beads.internalCaustic * 0.28 * leafWetness;
+        o.roughness = mix(o.roughness, min(o.roughness, 0.16), leafWetness);
+        o.clearCoat = clamp(leafWetness * 0.35 + beads.coverage * 0.90, 0.0, 1.0);
+        o.clearCoatIor = 1.333;
+        o.clearCoatRoughness = mix(0.08, 0.015, beads.coverage);
+    }
+#endif
+#endif
+
+    return o;
+}

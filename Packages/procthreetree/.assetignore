@@ -1,0 +1,8 @@
+Bridge/
+Core/
+Tests/
+upstream/
+upstream-native/
+Licenses/
+sync-upstream.py
+UPSTREAM.md

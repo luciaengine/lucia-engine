@@ -6,7 +6,7 @@ set(_share "${WORK}/installed/test-triplet/share")
 set(_out "${WORK}/out")
 # A form feed, as FreeType's copyright file carries, must not reach the aggregate.
 string(ASCII 12 _form_feed)
-foreach(_port IN ITEMS ez-tree-upstream diharaw-volumetric-fog-upstream
+foreach(_port IN ITEMS diharaw-volumetric-fog-upstream
         sanielx-height-fog-upstream mirzabeig-gpu-fog-particles-upstream
         crest-ocean-upstream godot-visual-shader-upstream renderdoc-app-api-upstream)
     file(WRITE "${_share}/${_port}/copyright" "Fixture permission text.${_form_feed}\n")
@@ -16,7 +16,6 @@ endforeach()
 file(READ "${CMAKE_CURRENT_LIST_DIR}/NulByte.bin" _nul)
 file(WRITE "${_share}/nul-bytes-port/copyright" "${_nul}Leading${_nul}${_nul}consecutive trailing.${_nul}")
 file(WRITE "${_share}/nul-only-port/copyright" "${_nul}${_nul}")
-file(WRITE "${_share}/ez-tree-upstream/EZTREE_UPSTREAM.json" "{}\n")
 file(WRITE "${_share}/renderdoc-app-api-upstream/RENDERDOC_APP_API_UPSTREAM.json" "{}\n")
 file(GLOB_RECURSE _files LIST_DIRECTORIES false "${SOURCE}/Managed/licenses/*")
 list(APPEND _files "${SOURCE}/Managed/THIRD_PARTY_NOTICES.md")

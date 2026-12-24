@@ -1,0 +1,456 @@
+#include "Assets/Packages/PackageCodeDiscovery.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "ProcThreeTreeComponent.h"
+#include "ProcThreeTreeNativeBackend.h"
+#include "ProcThreeTreeRuntime.h"
+#include "ProcThreeTreeRuntimeMaterials.h"
+#include "ProcThreeTreeSceneSchema.h"
+#include "ProcThreeTreeService.h"
+#include "Scene/SceneSchemaRegistry.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <string>
+
+using namespace GameEngine;
+using namespace GameEngine::ProcThreeTree;
+
+namespace
+{
+
+class ProcThreeTreeTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        std::string err;
+        ASSERT_TRUE(ProcThreeTreeRuntime::Get().EnsureInitialized(err)) << err;
+    }
+};
+
+} // namespace
+
+TEST_F(ProcThreeTreeTest, LoadsBundleAndReportsFullCatalog)
+{
+    std::string err;
+    const std::string version = ProcThreeTreeRuntime::Get().GetVersion(err);
+    ASSERT_TRUE(err.empty()) << err;
+    EXPECT_EQ(version, "2.24.0");
+
+    CatalogMeta meta{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetCatalogMeta(meta, err)) << err;
+    EXPECT_GE(meta.Total, 2137u);
+    EXPECT_FALSE(meta.Kinds.empty());
+    EXPECT_GT(meta.Collections.size(), 20u);
+    EXPECT_FALSE(meta.HangingPlants.empty());
+    EXPECT_FALSE(meta.GrassPresets.empty());
+    EXPECT_FALSE(meta.ShaderPresets.empty());
+
+    CatalogFilterQuery q{};
+    q.Search = "English Oak";
+    q.Limit = 10;
+    CatalogFilterResult res{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().FilterCatalog(q, res, err)) << err;
+    ASSERT_GE(res.Total, 1u);
+    EXPECT_EQ(res.Items[0].Name, "English Oak");
+}
+
+TEST_F(ProcThreeTreeTest, BuildsInspectorDescriptorForMultipleAssetKinds)
+{
+    std::string err;
+    InspectorDescriptor oak{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
+        R"({"species":"English Oak","seed":334})", oak, err)) << err;
+    EXPECT_EQ(oak.Species, "English Oak");
+    ASSERT_EQ(oak.Tabs.size(), 4u);
+    EXPECT_GE(oak.Tabs[0].Sections.size(), 4u);
+    EXPECT_GE(oak.Tabs[1].Sections.size(), 2u);
+
+    CatalogFilterQuery rq{};
+    rq.Kind = "rock";
+    rq.Limit = 1;
+    CatalogFilterResult rocks{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().FilterCatalog(rq, rocks, err)) << err;
+    ASSERT_EQ(rocks.Items.size(), 1u);
+
+    InspectorDescriptor rockDesc{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
+        "{\"species\":\"" + rocks.Items[0].Name + "\"}", rockDesc, err)) << err;
+    EXPECT_TRUE(rockDesc.IsRock);
+    EXPECT_EQ(rockDesc.Tabs.size(), 4u);
+}
+
+TEST_F(ProcThreeTreeTest, GeneratesLeftHandedGeometryMapsLODsAndColliders)
+{
+    std::string err;
+    GenerationOptions opts{};
+    opts.GenerateLODs = true;
+    opts.GenerateColliders = true;
+    opts.GenerateMaps = true;
+
+    GeneratedAsset asset{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})",
+        opts, asset, err)) << err;
+
+    EXPECT_GT(asset.Wood.Vertices.size(), 0u);
+    EXPECT_GT(asset.Wood.Indices.size(), 0u);
+    EXPECT_GT(asset.Foliage.Vertices.size(), 0u);
+    EXPECT_GT(asset.Foliage.Indices.size(), 0u);
+    EXPECT_EQ(asset.Combined.Vertices.size(),
+              asset.Wood.Vertices.size() + asset.Foliage.Vertices.size());
+    EXPECT_TRUE(asset.BarkMaps.HasData());
+    EXPECT_TRUE(asset.LeafMaps.HasData());
+    EXPECT_GT(asset.LeafMaps.Albedo.Mips.size(), 1u);
+    EXPECT_GT(asset.Colliders.size(), 0u);
+    EXPECT_GT(asset.Stats.TotalTriangles, 100u);
+    EXPECT_GT(asset.Bounds.halfExtents.y, 0.5f);
+    EXPECT_FLOAT_EQ(asset.MatParams.LeafOpacity, 1.0f);
+}
+
+TEST_F(ProcThreeTreeTest, DescribesTreeFromEnglishPrompt)
+{
+    std::string err;
+    DescribeResult res{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().DescribeTree(
+        "A 12 m English Oak with Silver Birch bark, seed 42", res, err)) << err;
+    EXPECT_FALSE(res.RecipeJson.empty());
+    EXPECT_NE(res.RecipeJson.find("\"seed\":42"), std::string::npos);
+    EXPECT_NE(res.RecipeJson.find("\"barkType\":\"paper\""), std::string::npos);
+}
+
+TEST_F(ProcThreeTreeTest, GeneratesHangingPlantGrassTileForestPlanAndExports)
+{
+    std::string err;
+
+    HangingPlantAsset hang{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateHangingPlant(
+        R"({"species":"English Ivy","width":4,"height":3,"radius":1.0})", hang, err)) << err;
+    EXPECT_GT(hang.Foliage.Vertices.size(), 0u);
+    EXPECT_TRUE(hang.LeafMaps.HasData());
+
+    GrassTileAsset grass{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateGrassTile(
+        R"({"preset":"meadow","size":2,"mapSize":64})", grass, err)) << err;
+    EXPECT_GT(grass.Ground.Vertices.size(), 0u);
+    EXPECT_GT(grass.Foliage.Vertices.size(), 0u);
+    EXPECT_TRUE(grass.GroundMaps.HasData());
+
+    ForestPlanResult plan{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().PlanForest(
+        R"({"seed":734,"count":12,"speciesLimit":3})", plan, err)) << err;
+    EXPECT_GT(plan.Placements.size(), 0u);
+
+    std::vector<ShaderPresetInfo> presets;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetShaderPresets(presets, err)) << err;
+    EXPECT_GT(presets.size(), 0u);
+
+    ExportResult obj{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().ExportAsset(
+        R"({"species":"English Oak","resolution":128,"detail":"balanced"})", "obj", "{}", obj, err)) << err;
+    EXPECT_NE(obj.Text.find("o Wood"), std::string::npos);
+    EXPECT_NE(obj.Mtl.find("newmtl bark"), std::string::npos);
+
+    ExportResult ply{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().ExportAsset(
+        R"({"species":"English Oak","resolution":128,"detail":"balanced"})", "ply", "{}", ply, err)) << err;
+    EXPECT_EQ(ply.Text.rfind("ply\n", 0), 0u);
+
+    ExportResult stl{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().ExportAsset(
+        R"({"species":"English Oak","resolution":128,"detail":"balanced"})", "stl", "{}", stl, err)) << err;
+    EXPECT_EQ(stl.Text.rfind("solid TreeGen", 0), 0u);
+}
+
+TEST(ProcThreeTreeComponentTest, DataStoreAndSceneSchemaRoundTrip)
+{
+    RegisterProcThreeTreeSceneSchemas();
+    ECS::World world;
+    ECS::EntityHandle e = world.CreateEntity();
+
+    Components::ProcThreeTree comp{};
+    SetRecipeJson(comp, R"({"species":"Red Maple","seed":87,"height":9})");
+    comp.WindStrength = 1.25f;
+    comp.GenerateLODs = true;
+    comp.LodProfile = Components::ProcThreeTreeLodProfile::Mobile;
+    world.AddComponentImmediate(e, comp);
+
+    const auto* stored = world.GetComponent<Components::ProcThreeTree>(e);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(GetSpecies(*stored), "Red Maple");
+    EXPECT_FLOAT_EQ(stored->WindStrength, 1.25f);
+    EXPECT_TRUE(stored->GenerateLODs);
+    EXPECT_EQ(stored->LodProfile, Components::ProcThreeTreeLodProfile::Mobile);
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("ProcThreeTree");
+    ASSERT_NE(schema, nullptr);
+    std::vector<std::string> lines;
+    const Scene::SceneWriteContext wctx = Scene::SceneWriteContext::WithoutWorld();
+    schema->Serialize(world, e, wctx, lines);
+    EXPECT_FALSE(lines.empty());
+
+    const auto woodDoc = MakeWoodRuntimeMaterialShape();
+    const auto foliageDoc = MakeFoliageRuntimeMaterialShape();
+    const auto woodWind = woodDoc.properties.find("useSceneWindVolumes");
+    const auto foliageWind = foliageDoc.properties.find("useSceneWindVolumes");
+    ASSERT_NE(woodWind, woodDoc.properties.end());
+    ASSERT_NE(foliageWind, foliageDoc.properties.end());
+    EXPECT_FLOAT_EQ(std::get<float>(woodWind->second), 1.0f);
+    EXPECT_FLOAT_EQ(std::get<float>(foliageWind->second), 1.0f);
+}
+
+TEST(ProcThreeTreeNativeTest, NativeFastPathGeneratesTreeWithPbrMips)
+{
+    EXPECT_GE(NativeSpeciesCount(), 1837u);
+    EXPECT_TRUE(IsNativeSpecies("English Oak"));
+
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = true;
+    opts.ColliderMode = "trunk";
+    opts.GenerateMaps = true;
+
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})",
+        opts, asset, err)) << err;
+
+    EXPECT_EQ(asset.Backend, "native-cpp23");
+    EXPECT_TRUE(asset.PbrFinished);
+    EXPECT_GT(asset.Wood.Vertices.size(), 0u);
+    EXPECT_GT(asset.Wood.Indices.size(), 0u);
+    EXPECT_GT(asset.Foliage.Vertices.size(), 0u);
+    EXPECT_GT(asset.Foliage.Indices.size(), 0u);
+    EXPECT_EQ(asset.Combined.Vertices.size(),
+              asset.Wood.Vertices.size() + asset.Foliage.Vertices.size());
+    EXPECT_TRUE(asset.BarkMaps.HasData());
+    EXPECT_TRUE(asset.LeafMaps.HasData());
+    ASSERT_FALSE(asset.BarkMaps.Albedo.Mips.empty());
+    EXPECT_EQ(asset.BarkMaps.Albedo.Mips.back().Width, 1u);
+    EXPECT_EQ(asset.BarkMaps.Albedo.Mips.back().Height, 1u);
+    ASSERT_FALSE(asset.LeafMaps.Albedo.Mips.empty());
+    EXPECT_EQ(asset.LeafMaps.Albedo.Mips.back().Width, 1u);
+    EXPECT_EQ(asset.LeafMaps.Albedo.Mips.back().Height, 1u);
+    EXPECT_FALSE(asset.LeafMaps.Scatter.Mips.empty());
+    EXPECT_GT(asset.Colliders.size(), 0u);
+    EXPECT_GT(asset.Bounds.halfExtents.y, 0.5f);
+    EXPECT_FLOAT_EQ(asset.MatParams.LeafOpacity, 1.0f);
+}
+
+TEST(ProcThreeTreeNativeTest, GenerateLodsPopulatesMeshExtraLods)
+{
+    GenerationOptions opts{};
+    opts.GenerateLODs = true;
+    opts.LodProfile = "balanced";
+    opts.GenerateColliders = true;
+    opts.GenerateMaps = false;
+
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})",
+        opts, asset, err)) << err;
+
+    EXPECT_EQ(asset.Backend, "native-cpp23");
+    EXPECT_FALSE(asset.Wood.ExtraLODs.empty());
+    EXPECT_FALSE(asset.Foliage.ExtraLODs.empty());
+    EXPECT_GT(asset.Stats.LodCount, 1u);
+}
+
+TEST(ProcThreeTreeComponentTest, PackageDiscoverySeparatesRuntimeAndEditorRoots)
+{
+    const std::filesystem::path pkgRoot =
+        std::filesystem::path(GE_PROCTHREETREE_SOURCE_ROOT) / "Packages" / "procthreetree";
+    const auto modules = DiscoverPackageCodeModules(pkgRoot, "procthreetree");
+    bool foundRuntime = false;
+    bool foundEditor = false;
+    for (const auto& m : modules)
+    {
+        if (m.Kind == PackageModuleRecord::ModuleKind::Runtime)
+            foundRuntime = true;
+        if (m.Kind == PackageModuleRecord::ModuleKind::Editor)
+            foundEditor = true;
+    }
+    EXPECT_TRUE(foundRuntime);
+    EXPECT_TRUE(foundEditor);
+}
+
+TEST_F(ProcThreeTreeTest, JsFallbackHandlesStudioFeaturesAndAppliesPbr)
+{
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = true;
+    opts.GenerateMaps = true;
+
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced","growth":{"age":25,"sunlight":85,"water":24}})",
+        opts, asset, err)) << err;
+
+    EXPECT_EQ(asset.Backend, "js-studio");
+    EXPECT_TRUE(asset.PbrFinished);
+    EXPECT_GT(asset.Wood.Vertices.size(), 0u);
+    EXPECT_GT(asset.Foliage.Vertices.size(), 0u);
+    EXPECT_TRUE(asset.BarkMaps.HasData());
+    EXPECT_TRUE(asset.LeafMaps.HasData());
+    EXPECT_FALSE(asset.LeafMaps.Scatter.Mips.empty());
+}
+
+TEST(ProcThreeTreeNativeTest, NativeFastPathGeneratesGrassTileWithPbrSoil)
+{
+    GrassTileAsset grass{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateGrassTile(
+        R"({"preset":"meadow","size":2,"mapSize":64})", grass, err)) << err;
+    EXPECT_GT(grass.Ground.Vertices.size(), 0u);
+    EXPECT_GT(grass.Foliage.Vertices.size(), 0u);
+    EXPECT_TRUE(grass.GroundMaps.HasData());
+    EXPECT_FALSE(grass.GroundMaps.Scatter.Mips.empty());
+    EXPECT_EQ(grass.GroundMaps.Albedo.Mips.back().Width, 1u);
+}
+
+TEST(ProcThreeTreeNativeTest, NativeWebHelpersCoverCatalogInspectorForestAndExports)
+{
+    CatalogMeta meta{};
+    ASSERT_TRUE(GetNativeCatalogMeta(meta));
+    EXPECT_GE(meta.Total, 1837u);
+    EXPECT_FALSE(meta.Kinds.empty());
+    EXPECT_EQ(meta.GrassPresets.size(), 9u);
+
+    CatalogFilterQuery q{};
+    q.Search = "English Oak";
+    q.Limit = 5;
+    CatalogFilterResult res{};
+    ASSERT_TRUE(FilterNativeCatalog(q, res));
+    ASSERT_GE(res.Total, 1u);
+    EXPECT_EQ(res.Items[0].Name, "English Oak");
+
+    std::string err;
+    std::string defaultsJson;
+    ASSERT_TRUE(GetNativeRecipeDefaults("English Oak", R"({"seed":42,"height":12})", defaultsJson, err)) << err;
+    EXPECT_NE(defaultsJson.find("\"seed\":42"), std::string::npos);
+
+    InspectorDescriptor desc{};
+    ASSERT_TRUE(GetNativeInspectorDescriptor(defaultsJson, desc, err)) << err;
+    EXPECT_EQ(desc.Species, "English Oak");
+    ASSERT_EQ(desc.Tabs.size(), 4u);
+    EXPECT_GE(desc.Tabs[0].Sections.size(), 4u);
+
+    ForestPlanResult plan{};
+    ASSERT_TRUE(PlanNativeForest(R"({"seed":734,"count":8,"speciesLimit":2})", plan, err)) << err;
+    EXPECT_EQ(plan.Placements.size(), 8u);
+
+    ExportResult jsonExp{};
+    ASSERT_TRUE(ExportNativeAsset(R"({"species":"English Oak","seed":42})", "json", "{}", jsonExp, err)) << err;
+    EXPECT_NE(jsonExp.Text.find("English Oak"), std::string::npos);
+
+    ExportResult objExp{};
+    ASSERT_TRUE(ExportNativeAsset(R"({"species":"English Oak","resolution":128})", "obj", "{}", objExp, err)) << err;
+    EXPECT_NE(objExp.Text.find("o Wood"), std::string::npos);
+    EXPECT_NE(objExp.Mtl.find("newmtl bark"), std::string::npos);
+
+    ExportResult plyExp{};
+    ASSERT_TRUE(ExportNativeAsset(R"({"species":"English Oak","resolution":128})", "ply", "{}", plyExp, err)) << err;
+    EXPECT_EQ(plyExp.Text.rfind("ply\n", 0), 0u);
+
+    ExportResult stlExp{};
+    ASSERT_TRUE(ExportNativeAsset(R"({"species":"English Oak","resolution":128})", "stl", "{}", stlExp, err)) << err;
+    EXPECT_EQ(stlExp.Text.rfind("solid TreeGen", 0), 0u);
+}
+
+namespace
+{
+
+class ProcThreeTreeServiceTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ProcThreeTreeService::Get().Shutdown();
+        ProcThreeTreeService::Get().Initialize(nullptr);
+    }
+
+    void TearDown() override
+    {
+        ProcThreeTreeService::Get().Shutdown();
+    }
+};
+
+} // namespace
+
+TEST_F(ProcThreeTreeServiceTest, ReacquiringReleasedVariantWithinGraceWindowSkipsRebuild)
+{
+    auto& service = ProcThreeTreeService::Get();
+    const std::string recipe = R"({"species":"English Oak","seed":334,"resolution":64,"detail":"balanced"})";
+    Components::ProcThreeTree comp{};
+    comp.GenerateColliders = false;
+    const uint64_t hash = ComputeVariantHash(comp, recipe);
+
+    const ProcThreeTreeVariant first = service.AcquireVariant(hash, comp, recipe);
+    EXPECT_EQ(first.Hash, hash);
+    auto stats = service.GetCacheStats();
+    EXPECT_EQ(stats.BuildCount, 1u);
+    EXPECT_EQ(stats.CachedVariants, 1u);
+    EXPECT_EQ(stats.IdleVariants, 0u);
+
+    service.ReleaseVariant(hash);
+    stats = service.GetCacheStats();
+    EXPECT_EQ(stats.CachedVariants, 1u);
+    EXPECT_EQ(stats.IdleVariants, 1u);
+
+    service.SweepUnusedVariants();
+    stats = service.GetCacheStats();
+    EXPECT_EQ(stats.CachedVariants, 1u);
+    EXPECT_EQ(stats.IdleVariants, 1u);
+
+    const ProcThreeTreeVariant reacquired = service.AcquireVariant(hash, comp, recipe);
+    EXPECT_EQ(reacquired.Slot, first.Slot);
+    stats = service.GetCacheStats();
+    EXPECT_EQ(stats.BuildCount, 1u);
+    EXPECT_EQ(stats.CachedVariants, 1u);
+    EXPECT_EQ(stats.IdleVariants, 0u);
+
+    service.ReleaseVariant(hash);
+    for (uint64_t i = 0; i < ProcThreeTreeService::kZeroRefGraceSweeps; ++i)
+        service.SweepUnusedVariants();
+    stats = service.GetCacheStats();
+    EXPECT_EQ(stats.CachedVariants, 0u);
+    EXPECT_EQ(stats.IdleVariants, 0u);
+}
+
+TEST_F(ProcThreeTreeServiceTest, ReleaseForEntityRetainsVariantAcrossImmediateReacquire)
+{
+    auto& service = ProcThreeTreeService::Get();
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+
+    const std::string recipe = R"({"species":"English Oak","seed":334,"resolution":64,"detail":"balanced"})";
+    Components::ProcThreeTree comp{};
+    comp.GenerateColliders = false;
+    const uint64_t hash = ComputeVariantHash(comp, recipe);
+
+    const ProcThreeTreeVariant first = service.AcquireVariant(hash, comp, recipe);
+    ProcThreeTreeRuntimeState state{};
+    state.VariantHash = hash;
+    state.MeshGuid = first.MeshKey;
+    service.StoreRuntime(world.GetWorldId(), entity, state);
+
+    service.ReleaseForEntity(world.GetWorldId(), entity, comp);
+    EXPECT_FALSE(service.FindRuntime(world.GetWorldId(), entity).has_value());
+    auto stats = service.GetCacheStats();
+    EXPECT_EQ(stats.CachedVariants, 1u);
+    EXPECT_EQ(stats.IdleVariants, 1u);
+
+    const ProcThreeTreeVariant reacquired = service.AcquireVariant(hash, comp, recipe);
+    EXPECT_EQ(reacquired.Slot, first.Slot);
+    stats = service.GetCacheStats();
+    EXPECT_EQ(stats.BuildCount, 1u);
+    EXPECT_EQ(stats.CachedVariants, 1u);
+    EXPECT_EQ(stats.IdleVariants, 0u);
+}

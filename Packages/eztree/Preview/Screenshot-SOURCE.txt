@@ -1,3 +1,0 @@
-Upstream screenshot from https://github.com/dgreenheck/ez-tree
-Source in the upstream repository: README.md
-Resized and encoded as JPEG for Lucia's Package Manager. See Screenshot-LICENSE.txt.

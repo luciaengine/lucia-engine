@@ -1,0 +1,10 @@
+# GameEngine AssetDatabase.assetdb (authoritative)
+{"format":"assetdb","version":2}
+{"guid":"5db1c20f-4ba5-45ee-933e-a81ed909a347","path":"editor/ui/panels/procthreetreestudiopanel.css","type":"UIStyle"}
+{"guid":"5a718c8c-f6e7-4ed9-bac9-600d4bb5607f","path":"editor/ui/panels/procthreetreestudiopanel.uxml","type":"UILayout"}
+{"guid":"a60b719b-a5a4-44a9-96c9-36f2c5354317","path":"editor/ui/procthreetreeeditorchrome.css","type":"UIStyle"}
+{"guid":"cf8bb77f-abcf-449d-8672-6d0e1e1ababd","path":"runtime/english.bin","type":"Unknown"}
+{"guid":"6b74a8cd-75cf-4e6d-95e1-4a312d3acbf4","path":"runtime/procthreetree.bundle.js","type":"Script"}
+{"guid":"22502a05-a411-4264-9f52-0df7c8d954fa","path":"shaders/surfaces/procthreetree_bark.glsl","type":"Shader"}
+{"guid":"e9ef263e-76da-4101-8664-fa976478c6c3","path":"shaders/surfaces/procthreetree_foliage.glsl","type":"Shader"}
+{"guid":"02b8be6b-a6bf-4d3b-9e02-aac1b12ea8a1","path":"shaders/vertexmodifiers/procthreetree_wind.glsl","type":"Shader"}

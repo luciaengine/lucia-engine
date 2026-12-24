@@ -107,11 +107,7 @@ kPackageShaderRoots = (
     kRepoRoot / "Engine/Modules/GPUFogParticles/Shaders",
     kRepoRoot / "Engine/Modules/CBTTerrain/Shaders",
     kRepoRoot / "Engine/Modules/TerrainGrass/Shaders",
-    # Tree Generator authors its surface and wind modifier out of the eztree
-    # package. Without this root the eztree-leaves rows hard-fail and the
-    # bark/trellis wind include silently composes EMPTY (shaderc substitutes
-    # missing includes), so the whole cook exits 1.
-    kRepoRoot / "Packages/eztree/Assets/Shaders",
+    kRepoRoot / "Packages/procthreetree/Assets/Shaders",
 )
 # Staged at Assets/Shaders/<name> to match the editor's preload layout
 # (the WebEditor --preload-file list in Apps/Editor/CMakeLists.txt).
@@ -119,13 +115,9 @@ kPackageShaderMounts = (
     (kRepoRoot / "Engine/Modules/GPUFogParticles/Shaders/Surfaces", "GPUFogParticles/Surfaces"),
     (kRepoRoot / "Engine/Modules/CBTTerrain/Shaders/CBT", "CBT"),
     (kRepoRoot / "Engine/Modules/TerrainGrass/Shaders/TerrainGrass", "TerrainGrass"),
-    # Whole tree under EZTree/ for AppendStagedModuleShaderDirs, plus the two
-    # files at adapter-relative paths: intern's include-closure scan resolves
-    # `#include "Surfaces/ez_tree_leaves.glsl"` against AdapterShaderDir, and a
-    # miss there hashes a different key than the cook wrote.
-    (kRepoRoot / "Packages/eztree/Assets/Shaders", "EZTree"),
-    (kRepoRoot / "Packages/eztree/Assets/Shaders/Surfaces", "Surfaces"),
-    (kRepoRoot / "Packages/eztree/Assets/Shaders/VertexModifiers", "VertexModifiers"),
+    (kRepoRoot / "Packages/procthreetree/Assets/Shaders", "ProcThreeTree"),
+    (kRepoRoot / "Packages/procthreetree/Assets/Shaders/Surfaces", "Surfaces"),
+    (kRepoRoot / "Packages/procthreetree/Assets/Shaders/VertexModifiers", "VertexModifiers"),
 )
 
 # No system fonts exist in the browser sandbox, so the UI's fallback face has to

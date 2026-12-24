@@ -1,0 +1,701 @@
+#include "ProcThreeTreeStudioPanel.h"
+
+#include "Editor/EditorPaths.h"
+#include "EditorChangeNotifications.h"
+#include "ProcThreeTreeAssetExporter.h"
+#include "ProcThreeTreeCommands.h"
+#include "ProcThreeTreeComponent.h"
+#include "ProcThreeTreeEditorPlugin.h"
+#include "ProcThreeTreeRuntime.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/FloatField.h"
+#include "UI/Controls/IntField.h"
+#include "UI/Controls/Label.h"
+#include "UI/Controls/TextArea.h"
+#include "UI/Controls/TextField.h"
+#include "UndoRedo/UndoRedoService.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <filesystem>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace GameEngine::ProcThreeTreeEditor
+{
+namespace
+{
+
+constexpr uint32_t kPageSize = 30u;
+
+std::filesystem::path ResolveProjectAssetsDir()
+{
+    const Editor::EditorProjectPaths pp = Editor::GetCurrentEditorProjectPaths();
+    std::error_code ec;
+    if (std::filesystem::exists(pp.projectRoot / "Assets", ec))
+        return pp.projectRoot / "Assets";
+    return pp.projectRoot / "assets";
+}
+
+void SetDropdownLabels(Dropdown* dd, const std::vector<std::string>& labels, int selectedIndex = 0)
+{
+    if (!dd)
+        return;
+    dd->SetOptionsFromLabels(labels, selectedIndex);
+}
+
+} // namespace
+
+ProcThreeTreeStudioPanel::ProcThreeTreeStudioPanel()
+    : AssetBoundDockPanel("TreeGen Studio",
+                          "procthreetree",
+                          "Editor/UI/panels/ProcThreeTreeStudioPanel.uxml",
+                          "Editor/UI/panels/ProcThreeTreeStudioPanel.css")
+{
+    AddClass("procthreetree-studio-panel");
+}
+
+void ProcThreeTreeStudioPanel::OnPostLayout()
+{
+    AssetBoundDockPanel::OnPostLayout();
+}
+
+void ProcThreeTreeStudioPanel::OnLayoutBound()
+{
+    BindControls();
+    PopulateDropdowns();
+    SwitchTab(m_ActiveTab);
+    RefreshCatalog();
+}
+
+void ProcThreeTreeStudioPanel::OnLayoutReconciled()
+{
+    BindControls();
+    PopulateDropdowns();
+    SwitchTab(m_ActiveTab);
+    RefreshCatalog();
+}
+
+void ProcThreeTreeStudioPanel::SetStatus(const std::string& msg)
+{
+    if (auto* l = m_StatusLabel.Get())
+        l->SetText(msg);
+}
+
+void ProcThreeTreeStudioPanel::BindControls()
+{
+    m_VersionLabel = FindById<Label>("ptt-studio-version"_sid);
+    m_StatusLabel = FindById<Label>("ptt-studio-status"_sid);
+    m_LibCountLabel = FindById<Label>("ptt-lib-count"_sid);
+    m_LibPageLabel = FindById<Label>("ptt-lib-page"_sid);
+    m_LibSearch = FindById<TextField>("ptt-lib-search"_sid);
+    m_LibKind = FindById<Dropdown>("ptt-lib-kind"_sid);
+    m_LibVariant = FindById<Dropdown>("ptt-lib-variant"_sid);
+    m_LibCategory = FindById<Dropdown>("ptt-lib-category"_sid);
+    m_LibSort = FindById<Dropdown>("ptt-lib-sort"_sid);
+    m_LibFavToggle = FindById<Button>("ptt-lib-fav-toggle"_sid);
+    m_LibList = FindById<UIElement>("ptt-lib-list"_sid);
+
+    m_DescInput = FindById<TextArea>("ptt-desc-input"_sid);
+    m_DescOutput = FindById<Label>("ptt-desc-output"_sid);
+
+    m_ForestSeed = FindById<IntField>("ptt-forest-seed"_sid);
+    m_ForestCount = FindById<IntField>("ptt-forest-count"_sid);
+    m_ForestSpecies = FindById<IntField>("ptt-forest-species"_sid);
+    m_ForestSpacing = FindById<FloatField>("ptt-forest-spacing"_sid);
+    m_ForestStatus = FindById<Label>("ptt-forest-status"_sid);
+
+    m_RootSlope = FindById<FloatField>("ptt-root-slope"_sid);
+
+    m_GrassPreset = FindById<Dropdown>("ptt-grass-preset"_sid);
+    m_GrassSize = FindById<FloatField>("ptt-grass-size"_sid);
+    m_GrassDensity = FindById<FloatField>("ptt-grass-density"_sid);
+    m_GrassSeed = FindById<IntField>("ptt-grass-seed"_sid);
+    m_HangSpecies = FindById<Dropdown>("ptt-hang-species"_sid);
+    m_HangWidth = FindById<FloatField>("ptt-hang-width"_sid);
+    m_HangHeight = FindById<FloatField>("ptt-hang-height"_sid);
+
+    m_ShaderPreset = FindById<Dropdown>("ptt-shader-preset"_sid);
+    m_ShaderJson = FindById<TextArea>("ptt-shader-json"_sid);
+    m_ExportStatus = FindById<Label>("ptt-exp-status"_sid);
+
+    // Tab buttons
+    const std::pair<const char*, const char*> tabs[] = {
+        {"ptt-tab-library", "library"},
+        {"ptt-tab-describe", "describe"},
+        {"ptt-tab-forest", "forest"},
+        {"ptt-tab-branches", "branches"},
+        {"ptt-tab-surface", "surface"},
+        {"ptt-tab-export", "export"},
+    };
+    for (const auto& [btnId, tabId] : tabs)
+    {
+        if (auto* btn = FindById<Button>(HashStringId(btnId)).Get())
+        {
+            const std::string target = tabId;
+            btn->SetOnClick([this, target](UIEvent&) { SwitchTab(target); });
+        }
+    }
+
+    // Library controls
+    if (auto* s = m_LibSearch.Get())
+        s->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+    if (auto* dd = m_LibKind.Get())
+        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+    if (auto* dd = m_LibVariant.Get())
+        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+    if (auto* dd = m_LibCategory.Get())
+        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+    if (auto* dd = m_LibSort.Get())
+        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+    if (auto* btn = m_LibFavToggle.Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            m_OnlyFavourites = !m_OnlyFavourites;
+            m_Page = 0;
+            RefreshCatalog();
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-lib-clear"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            if (auto* s = m_LibSearch.Get()) s->SetValueWithoutNotify("");
+            if (auto* dd = m_LibKind.Get()) dd->SetSelectedIndexWithoutNotify(0);
+            if (auto* dd = m_LibVariant.Get()) dd->SetSelectedIndexWithoutNotify(0);
+            if (auto* dd = m_LibCategory.Get()) dd->SetSelectedIndexWithoutNotify(0);
+            m_OnlyFavourites = false;
+            m_Page = 0;
+            RefreshCatalog();
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-lib-prev"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            if (m_Page > 0) { --m_Page; RefreshCatalog(); }
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-lib-next"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) { ++m_Page; RefreshCatalog(); });
+    }
+
+    // Describe tab
+    auto bindExample = [&](const char* btnId, const char* prompt) {
+        if (auto* btn = FindById<Button>(HashStringId(btnId)).Get())
+        {
+            const std::string p = prompt;
+            btn->SetOnClick([this, p](UIEvent&) {
+                if (auto* ta = m_DescInput.Get()) ta->SetValueWithoutNotify(p);
+            });
+        }
+    };
+    bindExample("ptt-desc-ex1", "A 12 m English Oak with Silver Birch bark and Japanese Maple leaves, seed 42");
+    bindExample("ptt-desc-ex2", "An ancient oak with twisted branches, a wide crown and exposed roots");
+    bindExample("ptt-desc-ex3", "A tall Scots Pine with snow on the branches, a narrow crown and cones");
+
+    auto runDescribe = [this](bool spawnNew) {
+        auto* ta = m_DescInput.Get();
+        if (!ta) return;
+        ProcThreeTree::DescribeResult res{};
+        std::string err;
+        if (!ProcThreeTree::ProcThreeTreeRuntime::Get().DescribeTree(ta->GetValue(), res, err))
+        {
+            if (auto* out = m_DescOutput.Get()) out->SetText("Could not parse: " + err);
+            SetStatus("Describe failed: " + err);
+            return;
+        }
+        std::string summary = "Matched: " + res.Species;
+        for (const auto& line : res.Interpretation)
+            summary += " | " + line;
+        if (auto* out = m_DescOutput.Get()) out->SetText(summary);
+        if (spawnNew) SpawnSpecies(res.Species, res.RecipeJson);
+        else ApplyRecipeToSelected(res.RecipeJson, "Describe Tree");
+        SetStatus(summary);
+    };
+    if (auto* btn = FindById<Button>("ptt-desc-spawn"_sid).Get())
+        btn->SetOnClick([runDescribe](UIEvent&) { runDescribe(true); });
+    if (auto* btn = FindById<Button>("ptt-desc-apply"_sid).Get())
+        btn->SetOnClick([runDescribe](UIEvent&) { runDescribe(false); });
+
+    // Forest tab
+    if (auto* f = m_ForestSeed.Get()) f->SetValueWithoutNotify(734);
+    if (auto* f = m_ForestCount.Get()) f->SetValueWithoutNotify(24);
+    if (auto* f = m_ForestSpecies.Get()) f->SetValueWithoutNotify(4);
+    if (auto* f = m_ForestSpacing.Get()) f->SetValueWithoutNotify(1.0f);
+    if (auto* btn = FindById<Button>("ptt-forest-shuffle"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            static std::mt19937 rng{std::random_device{}()};
+            std::uniform_int_distribution<int> dist(0, 999999);
+            if (auto* f = m_ForestSeed.Get()) f->SetValueWithoutNotify(dist(rng));
+        });
+    }
+    auto bindBiome = [&](const char* btnId, const char* biome) {
+        if (auto* btn = FindById<Button>(HashStringId(btnId)).Get())
+        {
+            const std::string b = biome;
+            btn->SetOnClick([this, b](UIEvent&) {
+                m_ForestBiome = b;
+                SetStatus(b.empty() ? "Forest biome: All" : ("Forest biome: " + b));
+            });
+        }
+    };
+    bindBiome("ptt-forest-biome-all", "");
+    bindBiome("ptt-forest-biome-temp", "temperate");
+    bindBiome("ptt-forest-biome-bor", "boreal");
+    bindBiome("ptt-forest-biome-trop", "tropical");
+    if (auto* btn = FindById<Button>("ptt-forest-scatter"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            nlohmann::json cfg;
+            cfg["seed"] = m_ForestSeed.Get() ? m_ForestSeed.Get()->GetValue() : 734;
+            cfg["count"] = std::clamp(m_ForestCount.Get() ? m_ForestCount.Get()->GetValue() : 24, 1, 200);
+            cfg["speciesLimit"] = std::clamp(m_ForestSpecies.Get() ? m_ForestSpecies.Get()->GetValue() : 4, 1, 16);
+            cfg["spacing"] = std::clamp(m_ForestSpacing.Get() ? m_ForestSpacing.Get()->GetValue() : 1.0f, 0.6f, 2.0f);
+            if (!m_ForestBiome.empty())
+                cfg["query"] = nlohmann::json{{"tags", nlohmann::json::array({m_ForestBiome})}};
+
+            ProcThreeTree::ForestPlanResult plan{};
+            std::string err;
+            if (!ProcThreeTree::ProcThreeTreeRuntime::Get().PlanForest(cfg.dump(), plan, err))
+            {
+                if (auto* l = m_ForestStatus.Get()) l->SetText("Failed: " + err);
+                return;
+            }
+            const auto sel = GetLastActiveSelection();
+            if (!sel.World)
+            {
+                if (auto* l = m_ForestStatus.Get()) l->SetText("No active scene world.");
+                return;
+            }
+            const size_t count = plan.Placements.size();
+            auto cmd = std::make_unique<ScatterProcThreeTreeForestCommand>(
+                sel.World, std::move(plan.Placements), EntityMutationCallbacks{});
+            if (sel.Undo) sel.Undo->Execute(std::move(cmd));
+            else cmd->Do();
+            const std::string msg = "Scattered " + std::to_string(count) + " trees (seed " + std::to_string(plan.Seed) + ").";
+            if (auto* l = m_ForestStatus.Get()) l->SetText(msg);
+            SetStatus(msg);
+        });
+    }
+
+    // Branches & Roots tab
+    if (auto* btn = FindById<Button>("ptt-br-leafy"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { ApplySelectedRecipePatch(R"({"density":1.35,"forks":8})", "Boost leafy branches"); });
+    if (auto* btn = FindById<Button>("ptt-br-twig"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { ApplySelectedRecipePatch(R"({"branches":24,"tipRadius":0.015})", "Add fine twigs"); });
+    if (auto* btn = FindById<Button>("ptt-br-bare"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { ApplySelectedRecipePatch(R"({"density":0.0,"habit":"winter"})", "Bare fork silhouette"); });
+    if (auto* btn = FindById<Button>("ptt-br-crown"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { ApplySelectedRecipePatch(R"({"spread":0.62,"lift":0.52,"density":1.2})", "Grow crown"); });
+    if (auto* btn = FindById<Button>("ptt-br-clear"_sid).Get())
+        btn->SetOnClick([this](UIEvent&) { ApplySelectedRecipePatch(R"({"habit":"natural","density":1.0})", "Reset sketch"); });
+    if (auto* btn = FindById<Button>("ptt-root-apply"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const float slope = m_RootSlope.Get() ? std::clamp(m_RootSlope.Get()->GetValue(), 0.0f, 45.0f) : 12.0f;
+            nlohmann::json patch;
+            patch["surfaceRoots"] = std::min(1.0f, slope / 30.0f);
+            patch["flare"] = 0.75f + (slope / 90.0f);
+            patch["rootSite"] = nlohmann::json{{"slope", slope}, {"props", nlohmann::json::array()}};
+            ApplySelectedRecipePatch(patch.dump(), "Apply root slope");
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-root-clear"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const auto sel = GetLastActiveSelection();
+            if (!sel.World || !sel.Entity.IsValid() || !sel.World->IsValid(sel.Entity))
+                return;
+            auto* comp = sel.World->GetComponent<Components::ProcThreeTree>(sel.Entity);
+            if (!comp)
+                return;
+            nlohmann::json r = nlohmann::json::parse(ProcThreeTree::GetRecipeJson(*comp), nullptr, false);
+            if (!r.is_object())
+                return;
+            r["surfaceRoots"] = 0;
+            r["flare"] = 0.65;
+            r.erase("rootSite");
+            ApplyRecipeToSelected(r.dump(), "Clear root site");
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-cut-toggle"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const auto sel = GetLastActiveSelection();
+            if (!sel.World || !sel.Entity.IsValid() || !sel.World->IsValid(sel.Entity))
+                return;
+            auto* comp = sel.World->GetComponent<Components::ProcThreeTree>(sel.Entity);
+            if (!comp)
+                return;
+            nlohmann::json r = nlohmann::json::parse(ProcThreeTree::GetRecipeJson(*comp), nullptr, false);
+            if (!r.is_object())
+                return;
+            const double currentCut = r.value("cutHeight", 0.0);
+            if (currentCut > 0.0)
+            {
+                r.erase("cutHeight");
+                ApplyRecipeToSelected(r.dump(), "Restore full trunk");
+            }
+            else
+            {
+                const double height = r.value("height", 10.0);
+                r["cutHeight"] = std::max(0.5, height * 0.35);
+                ApplyRecipeToSelected(r.dump(), "Cut trunk");
+            }
+        });
+    }
+
+    // Grass & Hanging tab
+    if (auto* f = m_GrassSize.Get()) f->SetValueWithoutNotify(4.0f);
+    if (auto* f = m_GrassDensity.Get()) f->SetValueWithoutNotify(24.0f);
+    if (auto* f = m_GrassSeed.Get()) f->SetValueWithoutNotify(42);
+    if (auto* f = m_HangWidth.Get()) f->SetValueWithoutNotify(4.0f);
+    if (auto* f = m_HangHeight.Get()) f->SetValueWithoutNotify(3.0f);
+
+    if (auto* btn = FindById<Button>("ptt-grass-export"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const int idx = m_GrassPreset.Get() ? m_GrassPreset.Get()->GetSelectedIndex() : 0;
+            const std::string preset = (idx >= 0 && static_cast<size_t>(idx) < m_Meta.GrassPresets.size())
+                                           ? m_Meta.GrassPresets[idx]
+                                           : "meadow";
+            nlohmann::json cfg;
+            cfg["preset"] = preset;
+            cfg["size"] = m_GrassSize.Get() ? m_GrassSize.Get()->GetValue() : 4.0f;
+            cfg["density"] = m_GrassDensity.Get() ? m_GrassDensity.Get()->GetValue() : 24.0f;
+            cfg["seed"] = m_GrassSeed.Get() ? m_GrassSeed.Get()->GetValue() : 42;
+            const auto summary = ProcThreeTreeAssetExporter::BakeGrassTile(ResolveProjectAssetsDir(), preset, cfg.dump());
+            SetStatus(summary.Message);
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-hang-export"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const int idx = m_HangSpecies.Get() ? m_HangSpecies.Get()->GetSelectedIndex() : 0;
+            const std::string sp = (idx >= 0 && static_cast<size_t>(idx) < m_Meta.HangingPlants.size())
+                                       ? m_Meta.HangingPlants[idx]
+                                       : "English Ivy";
+            nlohmann::json cfg;
+            cfg["species"] = sp;
+            cfg["width"] = m_HangWidth.Get() ? m_HangWidth.Get()->GetValue() : 4.0f;
+            cfg["height"] = m_HangHeight.Get() ? m_HangHeight.Get()->GetValue() : 3.0f;
+            const auto summary = ProcThreeTreeAssetExporter::BakeHangingPlant(ResolveProjectAssetsDir(), sp, cfg.dump());
+            SetStatus(summary.Message);
+        });
+    }
+
+    // Shader & Export tab
+    if (auto* btn = FindById<Button>("ptt-shader-apply"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const int idx = m_ShaderPreset.Get() ? m_ShaderPreset.Get()->GetSelectedIndex() : 0;
+            if (idx >= 0 && static_cast<size_t>(idx) < m_ShaderPresets.size())
+            {
+                const auto& preset = m_ShaderPresets[idx];
+                if (auto* ta = m_ShaderJson.Get()) ta->SetValueWithoutNotify(preset.GraphJson);
+                nlohmann::json patch;
+                patch["shader"] = nlohmann::json::parse(preset.GraphJson, nullptr, false);
+                ApplySelectedRecipePatch(patch.dump(), "Apply shader preset");
+                SetStatus("Applied shader preset: " + preset.Name);
+            }
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-shader-clear"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const auto sel = GetLastActiveSelection();
+            if (!sel.World || !sel.Entity.IsValid() || !sel.World->IsValid(sel.Entity))
+                return;
+            auto* comp = sel.World->GetComponent<Components::ProcThreeTree>(sel.Entity);
+            if (!comp)
+                return;
+            nlohmann::json r = nlohmann::json::parse(ProcThreeTree::GetRecipeJson(*comp), nullptr, false);
+            if (!r.is_object()) return;
+            r.erase("shader");
+            ApplyRecipeToSelected(r.dump(), "Clear shader graph");
+            SetStatus("Cleared shader graph.");
+        });
+    }
+
+    auto bindExport = [&](const char* btnId, const char* fmt) {
+        if (auto* btn = FindById<Button>(HashStringId(btnId)).Get())
+        {
+            const std::string format = fmt;
+            btn->SetOnClick([this, format](UIEvent&) {
+                const auto sel = GetLastActiveSelection();
+                std::string species = "English Oak";
+                std::string recipe = R"({"species":"English Oak","seed":334})";
+                if (sel.World && sel.Entity.IsValid() && sel.World->IsValid(sel.Entity))
+                {
+                    if (const auto* comp = sel.World->GetComponent<Components::ProcThreeTree>(sel.Entity))
+                    {
+                        species = ProcThreeTree::GetSpecies(*comp);
+                        recipe = ProcThreeTree::GetRecipeJson(*comp);
+                    }
+                }
+                const auto summary = (format == "bake")
+                                         ? ProcThreeTreeAssetExporter::BakeToProjectAssets(ResolveProjectAssetsDir(), species, recipe)
+                                         : ProcThreeTreeAssetExporter::ExportFormat(ResolveProjectAssetsDir(), species, recipe, format);
+                if (auto* l = m_ExportStatus.Get()) l->SetText(summary.Message);
+                SetStatus(summary.Message);
+            });
+        }
+    };
+    bindExport("ptt-exp-json", "json");
+    bindExport("ptt-exp-obj", "obj");
+    bindExport("ptt-exp-ply", "ply");
+    bindExport("ptt-exp-stl", "stl");
+    bindExport("ptt-exp-leaves", "leaftransforms");
+    bindExport("ptt-exp-glsl", "glsl");
+    bindExport("ptt-exp-bake", "bake");
+}
+
+void ProcThreeTreeStudioPanel::PopulateDropdowns()
+{
+    std::string err;
+    const std::string version = ProcThreeTree::ProcThreeTreeRuntime::Get().GetVersion(err);
+    if (auto* v = m_VersionLabel.Get())
+        v->SetText(version.empty() ? "unavailable" : ("v" + version));
+
+    ProcThreeTree::ProcThreeTreeRuntime::Get().GetCatalogMeta(m_Meta, err);
+    ProcThreeTree::ProcThreeTreeRuntime::Get().GetShaderPresets(m_ShaderPresets, err);
+
+    std::vector<std::string> kinds{"All types"};
+    for (const auto& k : m_Meta.Kinds) kinds.push_back(k);
+    SetDropdownLabels(m_LibKind.Get(), kinds, 0);
+
+    SetDropdownLabels(m_LibVariant.Get(), {
+        "All variants", "old", "winter", "dead", "charred", "lightning",
+        "storm", "snow", "moss", "pollarded", "pruned", "uprooted"}, 0);
+
+    std::vector<std::string> cats;
+    cats.reserve(m_Meta.Collections.size());
+    for (const auto& c : m_Meta.Collections)
+        cats.push_back(c.Label + " (" + std::to_string(c.Count) + ")");
+    SetDropdownLabels(m_LibCategory.Get(), cats, 0);
+
+    SetDropdownLabels(m_LibSort.Get(), {"Library order", "Name (A-Z)"}, 0);
+    SetDropdownLabels(m_GrassPreset.Get(), m_Meta.GrassPresets, 0);
+    SetDropdownLabels(m_HangSpecies.Get(), m_Meta.HangingPlants, 0);
+
+    std::vector<std::string> shaderLabels;
+    shaderLabels.reserve(m_ShaderPresets.size());
+    for (const auto& p : m_ShaderPresets) shaderLabels.push_back(p.Name);
+    SetDropdownLabels(m_ShaderPreset.Get(), shaderLabels, 0);
+}
+
+void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
+{
+    m_ActiveTab = tabId;
+    const std::pair<const char*, const char*> pages[] = {
+        {"ptt-page-library", "library"},
+        {"ptt-page-describe", "describe"},
+        {"ptt-page-forest", "forest"},
+        {"ptt-page-branches", "branches"},
+        {"ptt-page-surface", "surface"},
+        {"ptt-page-export", "export"},
+    };
+    const std::pair<const char*, const char*> btns[] = {
+        {"ptt-tab-library", "library"},
+        {"ptt-tab-describe", "describe"},
+        {"ptt-tab-forest", "forest"},
+        {"ptt-tab-branches", "branches"},
+        {"ptt-tab-surface", "surface"},
+        {"ptt-tab-export", "export"},
+    };
+    for (const auto& [pageId, id] : pages)
+    {
+        if (auto* p = FindById<UIElement>(HashStringId(pageId)).Get())
+        {
+            if (tabId == id) p->RemoveClass("ptt-hidden");
+            else p->AddClass("ptt-hidden");
+        }
+    }
+    for (const auto& [btnId, id] : btns)
+    {
+        if (auto* b = FindById<Button>(HashStringId(btnId)).Get())
+        {
+            if (tabId == id) { b->RemoveClass("ptt-tab-btn"); b->AddClass("ptt-tab-btn-active"); }
+            else { b->RemoveClass("ptt-tab-btn-active"); b->AddClass("ptt-tab-btn"); }
+        }
+    }
+}
+
+void ProcThreeTreeStudioPanel::RefreshCatalog()
+{
+    auto* list = m_LibList.Get();
+    if (!list)
+        return;
+    list->RemoveAllChildren();
+
+    ProcThreeTree::CatalogFilterQuery q{};
+    if (auto* s = m_LibSearch.Get()) q.Search = s->GetValue();
+    if (auto* dd = m_LibKind.Get(); dd && dd->GetSelectedIndex() > 0)
+    {
+        const size_t i = static_cast<size_t>(dd->GetSelectedIndex() - 1);
+        if (i < m_Meta.Kinds.size()) q.Kind = m_Meta.Kinds[i];
+    }
+    if (auto* dd = m_LibVariant.Get(); dd && dd->GetSelectedIndex() > 0)
+    {
+        static const char* kVars[] = {"old", "winter", "dead", "charred", "lightning", "storm", "snow", "moss", "pollarded", "pruned", "uprooted"};
+        const size_t i = static_cast<size_t>(dd->GetSelectedIndex() - 1);
+        if (i < std::size(kVars)) q.Variant = kVars[i];
+    }
+    if (auto* dd = m_LibCategory.Get(); dd && dd->GetSelectedIndex() >= 0)
+    {
+        const size_t i = static_cast<size_t>(dd->GetSelectedIndex());
+        if (i < m_Meta.Collections.size()) q.Category = m_Meta.Collections[i].Id;
+    }
+    if (auto* dd = m_LibSort.Get(); dd && dd->GetSelectedIndex() == 1)
+        q.Sort = "name";
+    q.OnlyFavourites = m_OnlyFavourites;
+    q.Favourites.assign(m_Favourites.begin(), m_Favourites.end());
+    q.Offset = m_Page * kPageSize;
+    q.Limit = kPageSize;
+
+    ProcThreeTree::CatalogFilterResult res{};
+    std::string err;
+    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().FilterCatalog(q, res, err))
+    {
+        SetStatus("Catalog error: " + err);
+        return;
+    }
+
+    const uint32_t totalPages = std::max(1u, (res.Total + kPageSize - 1u) / kPageSize);
+    if (m_Page >= totalPages)
+    {
+        m_Page = totalPages - 1u;
+        q.Offset = m_Page * kPageSize;
+        ProcThreeTree::ProcThreeTreeRuntime::Get().FilterCatalog(q, res, err);
+    }
+
+    if (auto* c = m_LibCountLabel.Get())
+        c->SetText(std::to_string(res.Total) + " models");
+    if (auto* p = m_LibPageLabel.Get())
+        p->SetText("Page " + std::to_string(m_Page + 1u) + " / " + std::to_string(totalPages));
+
+    for (const auto& item : res.Items)
+    {
+        auto row = std::make_unique<UIElement>();
+        row->AddClass("ptt-catalog-row");
+
+        auto info = std::make_unique<UIElement>();
+        info->AddClass("ptt-catalog-info");
+        auto name = std::make_unique<Label>();
+        name->AddClass("ptt-catalog-name");
+        name->SetText(item.Name);
+        auto sub = std::make_unique<Label>();
+        sub->AddClass("ptt-catalog-sub");
+        sub->SetText(item.BotanicalName.empty() ? item.Kind : (item.BotanicalName + " · " + item.Kind));
+        info->AddChild(std::move(name));
+        info->AddChild(std::move(sub));
+        row->AddChild(std::move(info));
+
+        const std::string species = item.Name;
+        auto applyBtn = std::make_unique<Button>();
+        applyBtn->AddClass("ptt-action-btn");
+        applyBtn->SetText("Apply");
+        applyBtn->SetOnClick([this, species](UIEvent&) {
+            std::string json;
+            std::string e;
+            if (ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", json, e))
+                ApplyRecipeToSelected(json, "Change Species to " + species);
+        });
+        row->AddChild(std::move(applyBtn));
+
+        auto spawnBtn = std::make_unique<Button>();
+        spawnBtn->AddClass("ptt-action-btn");
+        spawnBtn->SetText("Spawn");
+        spawnBtn->SetOnClick([this, species](UIEvent&) {
+            std::string json;
+            std::string e;
+            if (ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", json, e))
+                SpawnSpecies(species, json);
+        });
+        row->AddChild(std::move(spawnBtn));
+
+        auto favBtn = std::make_unique<Button>();
+        favBtn->AddClass("ptt-action-btn");
+        favBtn->SetText(m_Favourites.count(species) ? "Unfav" : "Fav");
+        favBtn->SetOnClick([this, species](UIEvent&) {
+            if (m_Favourites.count(species)) m_Favourites.erase(species);
+            else m_Favourites.insert(species);
+            RefreshCatalog();
+        });
+        row->AddChild(std::move(favBtn));
+
+        list->AddChild(std::move(row));
+    }
+}
+
+void ProcThreeTreeStudioPanel::SpawnSpecies(const std::string& species, const std::string& recipeJson)
+{
+    const auto sel = GetLastActiveSelection();
+    if (!sel.World)
+    {
+        SetStatus("Select or open a scene first.");
+        return;
+    }
+    auto cmd = std::make_unique<CreateProcThreeTreeCommand>(
+        sel.World, ECS::EntityHandle{}, 0, species, recipeJson, EntityMutationCallbacks{});
+    if (sel.Undo) sel.Undo->Execute(std::move(cmd));
+    else cmd->Do();
+    SetStatus("Spawned " + species);
+}
+
+void ProcThreeTreeStudioPanel::ApplyRecipeToSelected(const std::string& recipeJson,
+                                                     const std::string& description)
+{
+    const auto sel = GetLastActiveSelection();
+    if (!sel.World || !sel.Entity.IsValid() || !sel.World->IsValid(sel.Entity))
+    {
+        SetStatus("Select an entity with a ProcThreeTree component first.");
+        return;
+    }
+    auto* comp = sel.World->GetComponent<Components::ProcThreeTree>(sel.Entity);
+    if (!comp)
+    {
+        SetStatus("Selected entity has no ProcThreeTree component.");
+        return;
+    }
+    const std::string old = ProcThreeTree::GetRecipeJson(*comp);
+    if (sel.Undo)
+        sel.Undo->Execute(std::make_unique<ModifyProcThreeTreeRecipeCommand>(
+            sel.World, sel.Entity, old, recipeJson, description, sel.Notifications));
+    else
+    {
+        Components::ProcThreeTree updated = *comp;
+        ProcThreeTree::SetRecipeJson(updated, recipeJson);
+        sel.World->AddComponentImmediate(sel.Entity, updated);
+        NotifyProcThreeTreeChanged(sel.Notifications, sel.World, sel.Entity);
+    }
+    SetStatus(description);
+}
+
+void ProcThreeTreeStudioPanel::ApplySelectedRecipePatch(const std::string& jsonPatch,
+                                                        const std::string& description)
+{
+    const auto sel = GetLastActiveSelection();
+    if (!sel.World || !sel.Entity.IsValid() || !sel.World->IsValid(sel.Entity))
+    {
+        SetStatus("Select an entity with a ProcThreeTree component first.");
+        return;
+    }
+    auto* comp = sel.World->GetComponent<Components::ProcThreeTree>(sel.Entity);
+    if (!comp)
+        return;
+    nlohmann::json base = nlohmann::json::parse(ProcThreeTree::GetRecipeJson(*comp), nullptr, false);
+    const nlohmann::json patch = nlohmann::json::parse(jsonPatch, nullptr, false);
+    if (!base.is_object() || !patch.is_object())
+        return;
+    for (auto it = patch.begin(); it != patch.end(); ++it)
+        base[it.key()] = it.value();
+    ApplyRecipeToSelected(base.dump(), description);
+}
+
+} // namespace GameEngine::ProcThreeTreeEditor

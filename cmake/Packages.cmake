@@ -14,30 +14,6 @@
 # A developer build also stages a file naming the repo tree it copied from, so
 # the editor can write a package's own asset metadata back to where it is
 # committed (see ge_stage_packages below); a shipped tree has none.
-#
-# The eztree package additionally needs the EZ-Tree upstream preset JSONs from
-# the ez-tree-upstream vcpkg port. They are a build INPUT staged exe-anchored
-# under Assets/EZTree/Presets by consumers (LoadPreset resolves them there);
-# GE_EZTREE_PRESETS_SOURCE_DIR points at the vcpkg source of truth.
-
-# ez-tree-upstream is an unconditional vcpkg manifest dependency: the preset
-# JSONs are a build input of the always-shipped eztree package.
-if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
-    set(_GE_EZTREE_UPSTREAM_DIR
-        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ez-tree-upstream")
-elseif(DEFINED _VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
-    set(_GE_EZTREE_UPSTREAM_DIR
-        "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/ez-tree-upstream")
-else()
-    message(FATAL_ERROR "The eztree package requires the ez-tree-upstream vcpkg package")
-endif()
-
-if(NOT EXISTS "${_GE_EZTREE_UPSTREAM_DIR}/src/lib/presets/oak_large.json")
-    message(FATAL_ERROR "EZ-Tree vcpkg upstream presets were not installed: ${_GE_EZTREE_UPSTREAM_DIR}")
-endif()
-
-set(GE_EZTREE_PRESETS_SOURCE_DIR "${_GE_EZTREE_UPSTREAM_DIR}/src/lib/presets"
-    CACHE INTERNAL "EZ-Tree upstream preset JSON source dir (staged next to consumers)")
 
 # Names the repository tree the staged packages were copied FROM, staged beside
 # them so a developer build can write a package's own asset metadata back to

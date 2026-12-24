@@ -32,7 +32,7 @@ const AREAS = [
   { id: 'ai', label: 'Navigation & AI', summary: 'Navigation surfaces, autonomous agents, State Trees, option sets, and flocking.' },
   { id: 'audio', label: 'Audio', summary: '3D spatial audio, acoustic scenes, physics impact routing, and procedural synthesis.' },
   { id: 'ui', label: 'UI & Localization', summary: 'Flexbox CSS/UXML interfaces, scaling, SVG, text effects, and ICU localization.' },
-  { id: 'packages', label: 'Packages', summary: 'Package Manager, Humanoid, Three.js native runtime, EzTree, Foil UV, and tinyNeDO.' },
+  { id: 'packages', label: 'Packages', summary: 'Package Manager, Humanoid, Three.js native runtime, TreeGen Studio, Foil UV, and tinyNeDO.' },
   { id: 'publishing', label: 'Publishing', summary: 'Standalone desktop, Steam Deck, WebAssembly, and mobile game exports.' },
   { id: 'contributing', label: 'Contributing', summary: 'Module map, coding standards, testing workflow, and MIT license compliance.' },
 ];

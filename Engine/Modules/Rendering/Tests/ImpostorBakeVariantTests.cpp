@@ -21,8 +21,8 @@
 #include <string>
 #include <vector>
 
-#ifndef EZTREE_PACKAGE_SHADERS_DIR
-#error "EZTREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
+#ifndef PROCTHREETREE_PACKAGE_SHADERS_DIR
+#error "PROCTHREETREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
 #endif
 
 namespace GameEngine::GlslShim::ImpostorBakeNormal
@@ -44,7 +44,7 @@ MaterialBuildResult Build(const MaterialDocument& doc, MaterialKeyword keywords,
 {
     MaterialBuildContext context{};
     context.AdapterShaderDir = Tests::GetAdapterShaderDir();
-    context.PackageShaderDirs = {fs::path(EZTREE_PACKAGE_SHADERS_DIR)};
+    context.PackageShaderDirs = {fs::path(PROCTHREETREE_PACKAGE_SHADERS_DIR)};
     context.CacheRoot = TestUtils::MakeUniqueTempDirectory("ge_impostor_bake_variant");
     auto result = BuildMaterialToShaderPackage(
         doc, TestPaths::StagedEngineAssetsDir() / "Materials" / "ImpostorBakeProbe.material",
@@ -70,7 +70,7 @@ MaterialDocument LeafDocument()
     MaterialDocument doc{};
     doc.materialName = "ImpostorBakeLeaves";
     doc.lightingModel = "StandardPBR";
-    doc.surfaceShader = "Surfaces/ez_tree_leaves.glsl";
+    doc.surfaceShader = "Surfaces/procthreetree_foliage.glsl";
     doc.alphaMode = MaterialAlphaMode::Mask;
     doc.properties["alphaCutoff"] = 0.5f;
     return doc;

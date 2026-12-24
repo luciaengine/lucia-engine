@@ -34,8 +34,8 @@
 #ifndef RENDERING_SOURCE_DIR
 #error "RENDERING_SOURCE_DIR must be defined by CMake (rendering_test_shader_paths)"
 #endif
-#ifndef EZTREE_PACKAGE_SHADERS_DIR
-#error "EZTREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
+#ifndef PROCTHREETREE_PACKAGE_SHADERS_DIR
+#error "PROCTHREETREE_PACKAGE_SHADERS_DIR must be defined by CMake (target_compile_definitions)"
 #endif
 
 using namespace GameEngine;
@@ -132,15 +132,14 @@ MaterialDocument StockDocument(const std::string& lightingModel)
     return doc;
 }
 
-// Mirrors Packages/eztree/Assets/Materials/EZTree/EZTree_Bark.material: the shipped PBR
-// surface with the package's wind modifier, resolved through the package shader root.
+// Mirrors the shipped PBR surface with the procthreetree wind modifier, resolved through the package shader root.
 MaterialDocument WindTreeDocument()
 {
     MaterialDocument doc{};
     doc.materialName = "DeformationClockWindTree";
     doc.lightingModel = "StandardPBR";
     doc.surfaceShader = "Surfaces/standard_pbr.glsl";
-    doc.vertexModifier = "VertexModifiers/ez_tree_wind.glsl";
+    doc.vertexModifier = "VertexModifiers/procthreetree_wind.glsl";
     return doc;
 }
 
@@ -220,9 +219,9 @@ TEST(VertexDeformationClock, RigidVariantsComposeNoDeformationDefineAndNoClockFi
 // source contract; this row is the compiled half.
 TEST(VertexDeformationClock, ShippedWindModifierComposesTheDefineAndCompilesAgainstTheClockFields)
 {
-    const fs::path packageShaders(EZTREE_PACKAGE_SHADERS_DIR);
-    ASSERT_TRUE(fs::exists(packageShaders / "VertexModifiers" / "ez_tree_wind.glsl"))
-        << "eztree package shaders not found under " << packageShaders.string();
+    const fs::path packageShaders(PROCTHREETREE_PACKAGE_SHADERS_DIR);
+    ASSERT_TRUE(fs::exists(packageShaders / "VertexModifiers" / "procthreetree_wind.glsl"))
+        << "procthreetree package shaders not found under " << packageShaders.string();
 
     struct Case
     {
@@ -299,10 +298,10 @@ TEST(VertexDeformationClock, EveryInstanceDataSiteStampsBothClockLanesFromTheEnd
 TEST(VertexDeformationClock, ShippedWindModifierReadsTheClockFromItsEndpointOnly)
 {
     const std::string wind = StripComments(
-        ReadSourceText(fs::path(EZTREE_PACKAGE_SHADERS_DIR) / "VertexModifiers" / "ez_tree_wind.glsl"));
-    ASSERT_GT(wind.size(), 200u) << "ez_tree_wind.glsl read back empty or stripped to nothing";
+        ReadSourceText(fs::path(PROCTHREETREE_PACKAGE_SHADERS_DIR) / "VertexModifiers" / "procthreetree_wind.glsl"));
+    ASSERT_GT(wind.size(), 200u) << "procthreetree_wind.glsl read back empty or stripped to nothing";
     ASSERT_NE(wind.find("ModifyVertex("), std::string::npos)
-        << "ez_tree_wind.glsl no longer declares a vertex modifier - this contract's premise has changed";
+        << "procthreetree_wind.glsl no longer declares a vertex modifier - this contract's premise has changed";
 
     EXPECT_NE(wind.find(std::string("inst.") + kTimeField), std::string::npos)
         << "the wind modifier does not read the endpoint deformation clock";
