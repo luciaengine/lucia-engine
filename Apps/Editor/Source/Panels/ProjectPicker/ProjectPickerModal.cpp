@@ -1162,6 +1162,39 @@ void ProjectPickerModal::BuildTree()
             e.Handled = true;
             OnCreateProjectClicked();
         }
+        else if (!m_AlertVisible && !m_ShowingNewProject && !m_ShowingImportProject && !m_Loading &&
+                 !m_RecentProjectCards.empty())
+        {
+            if (e.Key == Input::kKeyCode_Enter || e.Key == Input::kKeyCode_NumPadEnter)
+            {
+                const int selectedIndex = std::clamp(
+                    m_SelectedRecentIndex < 0 ? 0 : m_SelectedRecentIndex,
+                    0, static_cast<int>(m_RecentProjectCards.size()) - 1);
+                e.Handled = true;
+                OnRecentProjectClicked(m_RecentProjectCards[selectedIndex].second);
+            }
+            else if (e.Key == Input::kKeyCode_Left || e.Key == Input::kKeyCode_Right)
+            {
+                bool searchFocused = false;
+                if (UIManager* manager = GetOwnerManager())
+                {
+                    if (m_SearchField && !m_SearchField->GetId().empty() &&
+                        manager->GetFocusedElementId() == m_SearchField->GetId())
+                    {
+                        searchFocused = true;
+                    }
+                }
+                if (!searchFocused)
+                {
+                    const int maxIndex = static_cast<int>(m_RecentProjectCards.size()) - 1;
+                    const int currentIndex = m_SelectedRecentIndex < 0 ? 0 : m_SelectedRecentIndex;
+                    const int delta = e.Key == Input::kKeyCode_Right ? 1 : -1;
+                    m_SelectedRecentIndex = std::clamp(currentIndex + delta, 0, maxIndex);
+                    UpdateRecentProjectSelection();
+                    e.Handled = true;
+                }
+            }
+        }
     });
 
     // State that arrived before the tree existed: those setters recorded their
@@ -1706,6 +1739,21 @@ void ProjectPickerModal::UpdateTemplateSelection()
     }
 }
 
+void ProjectPickerModal::UpdateRecentProjectSelection()
+{
+    for (size_t index = 0; index < m_RecentProjectCards.size(); ++index)
+    {
+        Button* button = m_RecentProjectCards[index].first;
+        if (!button)
+            continue;
+        if (static_cast<int>(index) == m_SelectedRecentIndex)
+            button->AddClass("selected");
+        else
+            button->RemoveClass("selected");
+        button->MarkDirty(UIElement::StyleDirty | UIElement::VisualDirty);
+    }
+}
+
 Button* ProjectPickerModal::AddCatalogCard(UIElement& row, const std::string& elementId,
                                            const Editor::ProjectCatalogEntry& entry,
                                            const std::string& subtitle, size_t tintIndex,
@@ -2010,6 +2058,8 @@ void ProjectPickerModal::ShowLibraryView()
 
     m_ShowingNewProject = false;
     m_ShowingImportProject = false;
+    m_SelectedRecentIndex = 0;
+    UpdateRecentProjectSelection();
     if (m_StackedScrim)
         m_StackedScrim->Style().Set(Style::Display, DisplayMode::None);
     if (m_ProjectsHeader)
@@ -3024,6 +3074,7 @@ void ProjectPickerModal::RefreshRecentProjectsList()
         return;
     
     // Clear existing items
+    m_RecentProjectCards.clear();
     auto& children = m_RecentProjectsContainer->GetChildren();
     while (!children.empty())
     {
@@ -3105,8 +3156,21 @@ void ProjectPickerModal::RefreshRecentProjectsList()
             }
         }
 
+        m_RecentProjectCards.emplace_back(card.get(), pathToOpen);
         m_RecentProjectsContainer->AddChild(std::move(card));
         ++projectIndex;
+    }
+
+    if (!m_RecentProjectCards.empty())
+    {
+        m_SelectedRecentIndex = m_SelectedRecentIndex < 0
+            ? 0
+            : std::clamp(m_SelectedRecentIndex, 0, static_cast<int>(m_RecentProjectCards.size()) - 1);
+        UpdateRecentProjectSelection();
+    }
+    else
+    {
+        m_SelectedRecentIndex = -1;
     }
     
     UpdateLayoutForRecentProjects();

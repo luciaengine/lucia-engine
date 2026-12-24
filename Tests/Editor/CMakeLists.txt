@@ -2728,6 +2728,57 @@ add_test(NAME ProjectPickerJobTests
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 
+# The project picker modal's recent-project card selection: default-selected most recent card on
+# Show/refresh, Enter and NumPadEnter opening the selected card, Left/Right moving selection except
+# while the search field is focused, and an empty filtered list selecting nothing safely. Its own
+# target because its tests point GE_EDITOR_USER_DATA_ROOT at scratch preferences.
+add_executable(ProjectPickerModalTests
+	ProjectPickerModalTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/ProjectPicker/ProjectPickerModal.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/ProjectPicker/ProjectCard.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectCatalogService.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectCatalog.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/NewProjectLocation.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectAcquisition.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectStartupScene.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Scene/SceneBackupRecovery.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/SubprocessStream.cpp
+)
+target_include_directories(ProjectPickerModalTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+	${CMAKE_SOURCE_DIR}/Engine/Tests
+	${CMAKE_SOURCE_DIR}/Tests
+)
+target_compile_definitions(ProjectPickerModalTests PRIVATE
+	GE_EDITOR_SOURCE_DIR="${CMAKE_SOURCE_DIR}/Apps/Editor")
+target_link_libraries(ProjectPickerModalTests PRIVATE
+	Engine
+	EditorSDK
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(ProjectPickerModalTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(ProjectPickerModalTests)
+ge_stage_runtime_dependencies(ProjectPickerModalTests)
+foreach(_layout IN ITEMS ProjectPicker ProjectPickerNewProjectView ProjectPickerNewProjectGrid ProjectPickerImportView
+                        ProjectPickerNewProjectActions ProjectPickerImportActions ProjectCard
+                        RecentProjectNewCard RecentProjectOpenCard ProjectPickerRecentGrid)
+	ge_stage_test_asset(ProjectPickerModalTests
+		"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/ProjectPicker/${_layout}.uxml"
+		"Assets/UI/controls/ProjectPicker/${_layout}.uxml")
+endforeach()
+add_test(NAME ProjectPickerModalTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:ProjectPickerModalTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:ProjectPickerModalTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
+
 # The Assets panel list view's Dimensions column over files in a temporary folder: the sizes
 # of DDS and KTX2 files, and no size for a header that is cut short.
 add_executable(AssetsListDimensionsTests

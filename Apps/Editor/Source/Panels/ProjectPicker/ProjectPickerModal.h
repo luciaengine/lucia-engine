@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "Projects/ProjectAcquisition.h"
 #include "Projects/ProjectCatalogService.h"
@@ -108,6 +109,7 @@ private:
     void UpdateImportProjectMode();
     void UpdateNewProjectTabView();
     void UpdateTemplateSelection();
+    void UpdateRecentProjectSelection();
     void BuildTemplateCards();
     void RebuildCommunityCards();
     void UpdateCommunityStatusView();
@@ -152,6 +154,8 @@ private:
     std::string m_PendingImportNameOverride;
     
     std::vector<std::filesystem::path> m_RecentProjects;
+    std::vector<std::pair<Button*, std::filesystem::path>> m_RecentProjectCards;
+    int m_SelectedRecentIndex = -1;
     std::unordered_map<std::string, int64_t> m_RecentProjectLastOpened;
     // Resolved card-thumbnail path per project (keyed by NormalizePathKey). Filled
     // once per picker session; every refresh after the first — search keystrokes,

@@ -37,6 +37,14 @@
 	border-style: solid;
 }
 
+.project-picker-modal .project-card.selected .project-card-outline {
+	border-color: var(--pp_color_accent);
+}
+
+.project-picker-modal .project-card.selected:hover .project-card-outline {
+	border-color: var(--pp_color_accent_bright);
+}
+
 .project-picker-modal .project-card-action-icon {
 	transition: opacity 0.16s ease-out;
 }
