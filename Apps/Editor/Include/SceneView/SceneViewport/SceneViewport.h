@@ -183,6 +183,7 @@ private:
     bool m_DrivesCamera = false;
     // Fractional pixel-perfect 2D zoom steps accumulated from held gamepad zoom input.
     float m_GamepadPixelZoomAccum = 0.0f;
+    float m_ShiftHoldSeconds = 0.0f;
     bool m_GamepadHoverPreviewActive = false;
     bool m_GamepadToggleSelectWasDown = false;
     // The last pointer position of a camera drag, in window pixels.

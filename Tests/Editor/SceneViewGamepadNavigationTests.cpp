@@ -3,8 +3,11 @@
 
 #include <gtest/gtest.h>
 
+#include "Editor/Settings/SceneViewSettings.h"
+#include "EditorInputActions.h"
 #include "Input/GamepadCodes.h"
 #include "Input/InputSystem.h"
+#include "Input/KeyCodes.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewport/SceneViewGamepadNavigation.h"
 #include "SceneView/SceneViewport/SceneViewHoverPill.h"
@@ -109,7 +112,7 @@ TEST(SceneViewGamepadNavigationTests, DiagonalStickIsClampedToUnitMagnitude)
     EXPECT_NEAR(result.MoveInput.x, result.MoveInput.z, 1e-5f);
 }
 
-TEST(SceneViewGamepadNavigationTests, FreeViewMapsSticksAndTriggersWithSceneViewSigns)
+TEST(SceneViewGamepadNavigationTests, FreeViewMapsSticksAndFaceButtonsWithSceneViewSigns)
 {
     InputSystem input;
 
@@ -120,11 +123,26 @@ TEST(SceneViewGamepadNavigationTests, FreeViewMapsSticksAndTriggersWithSceneView
     SetSingleAxis(input, 0, GamepadAxis::LeftX, 1.0f);
     EXPECT_GT(SampleFree(input).MoveInput.x, 0.99f);
 
+    // Triggers no longer drive vertical movement.
     SetSingleAxis(input, 0, GamepadAxis::RightTrigger, 1.0f);
-    EXPECT_GT(SampleFree(input).MoveInput.y, 0.99f);
+    EXPECT_FLOAT_EQ(SampleFree(input).MoveInput.y, 0.0f);
 
     SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 1.0f);
+    EXPECT_FLOAT_EQ(SampleFree(input).MoveInput.y, 0.0f);
+
+    // Y moves up, A moves down, and holding both cancels.
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 0.0f);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::Y), true);
+    EXPECT_TRUE(SampleFree(input).Active);
+    EXPECT_GT(SampleFree(input).MoveInput.y, 0.99f);
+
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), true);
+    EXPECT_FLOAT_EQ(SampleFree(input).MoveInput.y, 0.0f);
+
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::Y), false);
+    EXPECT_TRUE(SampleFree(input).Active);
     EXPECT_LT(SampleFree(input).MoveInput.y, -0.99f);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), false);
 
     // Yaw decreases to turn right; ApplyLookDelta subtracts pitch delta so negative pitches up.
     SetSingleAxis(input, 0, GamepadAxis::RightX, 1.0f);
@@ -139,20 +157,20 @@ TEST(SceneViewGamepadNavigationTests, BumpersAndLeftThumbScaleSpeed)
 {
     InputSystem input;
     SetSingleAxis(input, 0, GamepadAxis::LeftY, 1.0f);
-    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, 1.0f);
+    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, 2.0f);
 
     input.OnGamepadButton(0, static_cast<int>(GamepadButton::RightBumper), true);
-    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, kFastMultiplier);
+    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, kFastMultiplier * 2.0f);
 
     input.OnGamepadButton(0, static_cast<int>(GamepadButton::LeftBumper), true);
-    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, 1.0f);
+    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, 2.0f);
 
     input.OnGamepadButton(0, static_cast<int>(GamepadButton::RightBumper), false);
-    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, 0.25f);
+    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, 0.5f);
 
     input.OnGamepadButton(0, static_cast<int>(GamepadButton::LeftBumper), false);
     input.OnGamepadButton(0, static_cast<int>(GamepadButton::LeftThumb), true);
-    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, kFastMultiplier);
+    EXPECT_FLOAT_EQ(SampleFree(input).SpeedMultiplier, kFastMultiplier * 2.0f);
 }
 
 TEST(SceneViewGamepadNavigationTests, SecondConnectedPadDrivesWhenFirstPadIsIdle)
@@ -167,7 +185,7 @@ TEST(SceneViewGamepadNavigationTests, SecondConnectedPadDrivesWhenFirstPadIsIdle
     EXPECT_GT(result.MoveInput.z, 0.99f);
 }
 
-TEST(SceneViewGamepadNavigationTests, FixedViewMapsLeftStickToPanAndTriggersOrRightStickToZoom)
+TEST(SceneViewGamepadNavigationTests, FixedViewMapsLeftStickToPanAndFaceButtonsOrRightStickToZoom)
 {
     InputSystem input;
     float axes[GameEngine::Input::kGamepadAxisCount] = {};
@@ -183,12 +201,17 @@ TEST(SceneViewGamepadNavigationTests, FixedViewMapsLeftStickToPanAndTriggersOrRi
     EXPECT_FLOAT_EQ(pan.LookPitchDeltaDeg, 0.0f);
     EXPECT_FLOAT_EQ(pan.MoveInput.LengthSquared(), 0.0f);
 
-    SetSingleAxis(input, 0, GamepadAxis::RightTrigger, 1.0f);
+    float idle[GameEngine::Input::kGamepadAxisCount] = {};
+    SetPadAxes(input, 0, idle);
+
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::Y), true);
     EXPECT_GT(SampleFixed(input).ZoomAxis, 0.99f);
 
-    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 1.0f);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::Y), false);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), true);
     EXPECT_LT(SampleFixed(input).ZoomAxis, -0.99f);
 
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), false);
     SetSingleAxis(input, 0, GamepadAxis::RightY, 1.0f);
     EXPECT_GT(SampleFixed(input).ZoomAxis, 0.99f);
 }
@@ -244,8 +267,8 @@ TEST(SceneViewGamepadNavigationTests, FixedViewportTickPansAndDolliesWithExpecte
     float axes[GameEngine::Input::kGamepadAxisCount] = {};
     axes[static_cast<int>(GamepadAxis::LeftX)] = 1.0f;
     axes[static_cast<int>(GamepadAxis::LeftY)] = 1.0f;
-    axes[static_cast<int>(GamepadAxis::RightTrigger)] = 1.0f;
     SetPadAxes(input, 0, axes);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::Y), true);
 
     auto& record = GameEngine::Editor::TestStubs::CameraTick();
     record = {};
@@ -268,17 +291,42 @@ TEST(SceneViewGamepadNavigationTests, HoverPreviewButtonActivatesWithoutStickMot
     EXPECT_FALSE(SampleFree(input).HoverPreviewHeld);
     EXPECT_FALSE(SampleFree(input).ToggleSelectionHeld);
 
+    // Old X/A bindings no longer trigger hover preview or selection toggle.
     input.OnGamepadButton(0, static_cast<int>(GamepadButton::X), true);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), true);
+    EXPECT_FALSE(SampleFree(input).HoverPreviewHeld);
+    EXPECT_FALSE(SampleFree(input).ToggleSelectionHeld);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::X), false);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), false);
+
+    // LeftTrigger below press threshold stays inactive.
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 0.20f);
+    EXPECT_FALSE(SampleFree(input).Active);
+    EXPECT_FALSE(SampleFree(input).HoverPreviewHeld);
+
+    // LeftTrigger at/above press threshold activates hover preview without camera motion.
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 0.5f);
     const SceneViewGamepadInput hoverOnly = SampleFree(input);
     EXPECT_TRUE(hoverOnly.Active);
     EXPECT_TRUE(hoverOnly.HoverPreviewHeld);
     EXPECT_FALSE(hoverOnly.HasCameraMotion);
     EXPECT_FALSE(hoverOnly.ToggleSelectionHeld);
 
-    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), true);
-    const SceneViewGamepadInput hoverAndToggle = SampleFree(input);
-    EXPECT_TRUE(hoverAndToggle.HoverPreviewHeld);
-    EXPECT_TRUE(hoverAndToggle.ToggleSelectionHeld);
+    // RightTrigger above press threshold sets ToggleSelectionHeld.
+    float bothTriggers[GameEngine::Input::kGamepadAxisCount] = {};
+    bothTriggers[static_cast<int>(GamepadAxis::LeftTrigger)] = 1.0f;
+    bothTriggers[static_cast<int>(GamepadAxis::RightTrigger)] = 0.5f;
+    SetPadAxes(input, 0, bothTriggers);
+    const SceneViewGamepadInput hoverAndRt = SampleFree(input);
+    EXPECT_TRUE(hoverAndRt.HoverPreviewHeld);
+    EXPECT_TRUE(hoverAndRt.ToggleSelectionHeld);
+
+    // B also sets ToggleSelectionHeld when RightTrigger is released.
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 1.0f);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::B), true);
+    const SceneViewGamepadInput hoverAndB = SampleFree(input);
+    EXPECT_TRUE(hoverAndB.HoverPreviewHeld);
+    EXPECT_TRUE(hoverAndB.ToggleSelectionHeld);
 }
 
 TEST(SceneViewGamepadNavigationTests, HoldingHoverPreviewShowsCenterDotProbesCenterAndTogglesSelectionOnEdge)
@@ -300,9 +348,7 @@ TEST(SceneViewGamepadNavigationTests, HoldingHoverPreviewShowsCenterDotProbesCen
     GameEngine::Editor::TestStubs::OverlayHoverText() = "Aimed Box";
 
     InputSystem input;
-    float idle[GameEngine::Input::kGamepadAxisCount] = {};
-    SetPadAxes(input, 0, idle);
-    input.OnGamepadButton(0, static_cast<int>(GamepadButton::X), true);
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 1.0f);
 
     auto& record = GameEngine::Editor::TestStubs::CameraTick();
     record = {};
@@ -319,8 +365,11 @@ TEST(SceneViewGamepadNavigationTests, HoldingHoverPreviewShowsCenterDotProbesCen
     pane.UpdateHoverPill();
     EXPECT_FLOAT_EQ(pill->Style().Get(GameEngine::Style::Opacity).value_or(-1.0f), 1.0f);
 
-    // Pressing A toggles selection once at viewport center without clearing on miss.
-    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), true);
+    // Pulling RightTrigger toggles selection once at viewport center without clearing on miss.
+    float bothTriggers[GameEngine::Input::kGamepadAxisCount] = {};
+    bothTriggers[static_cast<int>(GamepadAxis::LeftTrigger)] = 1.0f;
+    bothTriggers[static_cast<int>(GamepadAxis::RightTrigger)] = 1.0f;
+    SetPadAxes(input, 0, bothTriggers);
     record = {};
     pane.Tick(kFrameSeconds, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
     EXPECT_EQ(record.PickCalls, 1);
@@ -329,21 +378,30 @@ TEST(SceneViewGamepadNavigationTests, HoldingHoverPreviewShowsCenterDotProbesCen
     EXPECT_FLOAT_EQ(record.LastPickEvent.viewX, 400.0f);
     EXPECT_FLOAT_EQ(record.LastPickEvent.viewY, 300.0f);
 
-    // Keeping A held does not fire another toggle.
+    // Keeping RightTrigger held does not fire another toggle.
     record = {};
     pane.Tick(kFrameSeconds, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
     EXPECT_EQ(record.PickCalls, 0);
 
-    // Releasing and pressing A again fires a second toggle.
-    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), false);
+    // Releasing and pulling RightTrigger again fires a second toggle.
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 1.0f);
     pane.Tick(kFrameSeconds, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
-    input.OnGamepadButton(0, static_cast<int>(GamepadButton::A), true);
+    SetPadAxes(input, 0, bothTriggers);
     record = {};
     pane.Tick(kFrameSeconds, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
     EXPECT_EQ(record.PickCalls, 1);
 
-    // Releasing X hides the center dot, clears hover, and hides the pill.
-    input.OnGamepadButton(0, static_cast<int>(GamepadButton::X), false);
+    // Releasing RightTrigger and pressing B also fires a toggle on its rising edge.
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 1.0f);
+    pane.Tick(kFrameSeconds, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::B), true);
+    record = {};
+    pane.Tick(kFrameSeconds, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
+    EXPECT_EQ(record.PickCalls, 1);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::B), false);
+
+    // Releasing LeftTrigger hides the center dot, clears hover, and hides the pill.
+    SetSingleAxis(input, 0, GamepadAxis::LeftTrigger, 0.0f);
     record = {};
     EXPECT_FALSE(pane.Tick(kFrameSeconds, &input, /*consumeInput=*/true, /*allowGamepad=*/true));
     EXPECT_TRUE(reticle->HasClass("hidden"));
@@ -352,6 +410,69 @@ TEST(SceneViewGamepadNavigationTests, HoldingHoverPreviewShowsCenterDotProbesCen
     EXPECT_FLOAT_EQ(pill->Style().Get(GameEngine::Style::Opacity).value_or(-1.0f), 0.0f);
 
     GameEngine::Editor::TestStubs::OverlayHoverText().clear();
+}
+
+TEST(SceneViewGamepadNavigationTests, KeyboardShiftRampsSpeedToTenTimesOverTwoSecondsAndResetsOnRelease)
+{
+    SceneViewController* controller = MakeZeroedController();
+    SceneViewport pane;
+    pane.Bind(SceneViewportBinding{.Controller = controller});
+    pane.SetDrivesCamera(true);
+    GameEngine::UILayoutAccess::SetLastLayoutRect(pane, 0.0f, 0.0f, 800.0f, 600.0f);
+
+    InputSystem input;
+    GameEngine::Input::ActionDesc moveForward{};
+    moveForward.id = GameEngine::EditorInput::kSceneViewMoveForward;
+    moveForward.isAxis = false;
+    moveForward.bindings.push_back({GameEngine::Input::DeviceType::Keyboard, GameEngine::Input::kKeyCode_W, 1.0f});
+    input.RegisterAction(GameEngine::EditorInput::kSceneViewContext, moveForward);
+    GameEngine::Input::ActionDesc moveFaster{};
+    moveFaster.id = GameEngine::EditorInput::kSceneViewMoveFaster;
+    moveFaster.isAxis = false;
+    moveFaster.bindings.push_back({GameEngine::Input::DeviceType::Keyboard, GameEngine::Input::kKeyCode_LeftShift, 1.0f});
+    input.RegisterAction(GameEngine::EditorInput::kSceneViewContext, moveFaster);
+    input.PushContext(GameEngine::EditorInput::kSceneViewContext);
+    input.OnKey(GameEngine::Input::kKeyCode_W, 1, 0);
+    input.OnKey(GameEngine::Input::kKeyCode_LeftShift, 1, 0);
+    input.Update(0.0f);
+
+    // Put the camera gesture into RMB-look mode so ReadCameraMotion reads keyboard move actions.
+    pane.GetCameraGesture().BeginPress(GameEngine::Input::kMouseButton_Right, GameEngine::Mathematics::Vector2(10, 10),
+                                       false, false, false, false);
+
+    auto& record = GameEngine::Editor::TestStubs::CameraTick();
+    record = {};
+    pane.Tick(0.0f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    const float baseFast = GameEngine::Editor::SceneViewSettings::Get().GetFastMoveMultiplier();
+    EXPECT_FLOAT_EQ(record.LastSpeedMultiplier, baseFast);
+
+    // Halfway through the 2s ramp.
+    record = {};
+    pane.Tick(1.0f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    EXPECT_NEAR(record.LastSpeedMultiplier, baseFast + (10.0f - baseFast) * 0.5f, 1e-4f);
+
+    // At 2s and beyond, stays capped at 10x.
+    record = {};
+    pane.Tick(1.0f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    EXPECT_FLOAT_EQ(record.LastSpeedMultiplier, 10.0f);
+    record = {};
+    pane.Tick(5.0f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    EXPECT_FLOAT_EQ(record.LastSpeedMultiplier, 10.0f);
+
+    // Releasing Shift resets speed back to 1x and clears the accumulated ramp.
+    input.OnKey(GameEngine::Input::kKeyCode_LeftShift, 0, 0);
+    input.Update(0.0f);
+    record = {};
+    pane.Tick(0.1f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    EXPECT_FLOAT_EQ(record.LastSpeedMultiplier, 1.0f);
+
+    input.OnKey(GameEngine::Input::kKeyCode_LeftShift, 1, 0);
+    input.Update(0.0f);
+    record = {};
+    pane.Tick(0.0f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    EXPECT_FLOAT_EQ(record.LastSpeedMultiplier, baseFast);
+
+    pane.GetCameraGesture().EndPress(GameEngine::Input::kMouseButton_Right);
 }
 
 } // namespace

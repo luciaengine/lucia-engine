@@ -115,6 +115,8 @@ constexpr float kPanAxisDeadZonePx = 4.0f;
 constexpr float kGamepadPanViewportHeightsPerSec = 0.85f;
 constexpr float kGamepadZoomDollyUnitsPerSec = 100.0f;
 constexpr float kGamepadPixelZoomStepsPerSec = 4.0f;
+constexpr float kShiftBoostRampSeconds = 2.0f;
+constexpr float kShiftBoostMaxMultiplier = 10.0f;
 
 /// The camera input of one frame: the look and dolly deltas and the held move keys.
 struct CameraMotion
@@ -625,6 +627,7 @@ bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool con
     SceneViewController* controller = m_Binding.Controller;
     if (!controller || !m_DrivesCamera)
     {
+        m_ShiftHoldSeconds = 0.0f;
         m_GamepadHoverPreviewActive = false;
         m_GamepadToggleSelectWasDown = false;
         SetGamepadReticleVisible(false);
@@ -664,8 +667,16 @@ bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool con
     if (gamepad.HasCameraMotion)
         moveInput = moveInput + gamepad.MoveInput;
 
-    const float speedMultiplier =
-        gamepad.HasCameraMotion ? gamepad.SpeedMultiplier : (motion.Faster ? settings.GetFastMoveMultiplier() : 1.0f);
+    const bool keyboardFast = motion.Faster && !gamepad.HasCameraMotion;
+    if (keyboardFast)
+        m_ShiftHoldSeconds = std::min(m_ShiftHoldSeconds + std::max(deltaSeconds, 0.0f), kShiftBoostRampSeconds);
+    else
+        m_ShiftHoldSeconds = 0.0f;
+    const float baseFast = settings.GetFastMoveMultiplier();
+    const float maxFast = std::max(baseFast, kShiftBoostMaxMultiplier);
+    const float shiftT = std::clamp(m_ShiftHoldSeconds / kShiftBoostRampSeconds, 0.0f, 1.0f);
+    const float keyboardSpeedMultiplier = keyboardFast ? (baseFast + (maxFast - baseFast) * shiftT) : 1.0f;
+    const float speedMultiplier = gamepad.HasCameraMotion ? gamepad.SpeedMultiplier : keyboardSpeedMultiplier;
 
     // The size is set before the camera update, so frustum culling uses this frame's layout size.
     std::uint32_t width = 1;

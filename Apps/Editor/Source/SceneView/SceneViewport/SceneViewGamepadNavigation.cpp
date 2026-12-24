@@ -15,11 +15,13 @@ constexpr float kMoveStickExponent = 1.25f;
 constexpr float kLookStickDeadzone = 0.15f;
 constexpr float kLookStickExponent = 1.6f;
 constexpr float kTriggerDeadzone = 0.08f;
+constexpr float kTriggerPressThreshold = 0.25f;
 constexpr float kDefaultLookSensitivity = 0.2f;
 constexpr float kMinLookScale = 0.25f;
 constexpr float kMaxLookScale = 3.0f;
 constexpr float kBaseYawSpeedDegPerSec = 180.0f;
 constexpr float kBasePitchSpeedDegPerSec = 135.0f;
+constexpr float kBaseMoveSpeedMultiplier = 2.0f;
 constexpr float kSlowMoveMultiplier = 0.25f;
 
 float SanitizeAxis(float value)
@@ -55,10 +57,10 @@ float ResolveSpeedMultiplier(const Input::InputSystem& input, int pad, float fas
                           input.IsGamepadButtonDown(pad, Input::GamepadButton::LeftThumb);
     const bool slowHeld = input.IsGamepadButtonDown(pad, Input::GamepadButton::LeftBumper);
     if (fastHeld && !slowHeld)
-        return fastMoveMultiplier;
+        return fastMoveMultiplier * kBaseMoveSpeedMultiplier;
     if (slowHeld && !fastHeld)
-        return kSlowMoveMultiplier;
-    return 1.0f;
+        return kSlowMoveMultiplier * kBaseMoveSpeedMultiplier;
+    return kBaseMoveSpeedMultiplier;
 }
 } // namespace
 
@@ -96,18 +98,21 @@ SceneViewGamepadInput SampleSceneViewGamepadNavigation(const Input::InputSystem&
 
         SceneViewGamepadInput result;
         result.SpeedMultiplier = ResolveSpeedMultiplier(input, pad, fastMoveMultiplier);
-        const bool hoverPreviewHeld = input.IsGamepadButtonDown(pad, Input::GamepadButton::X);
-        const bool toggleSelectionHeld = input.IsGamepadButtonDown(pad, Input::GamepadButton::A);
+        const bool hoverPreviewHeld = leftTrigger >= kTriggerPressThreshold;
+        const bool toggleSelectionHeld = (rightTrigger >= kTriggerPressThreshold) ||
+                                         input.IsGamepadButtonDown(pad, Input::GamepadButton::B);
+        const float verticalAxis = (input.IsGamepadButtonDown(pad, Input::GamepadButton::Y) ? 1.0f : 0.0f) -
+                                   (input.IsGamepadButtonDown(pad, Input::GamepadButton::A) ? 1.0f : 0.0f);
 
         if (fixedViewControls)
         {
             result.PanAxes = leftStick;
-            result.ZoomAxis = std::clamp((rightTrigger - leftTrigger) + rightStick.y, -1.0f, 1.0f);
+            result.ZoomAxis = std::clamp(verticalAxis + rightStick.y, -1.0f, 1.0f);
             result.HasCameraMotion = (result.PanAxes.x != 0.0f || result.PanAxes.y != 0.0f || result.ZoomAxis != 0.0f);
         }
         else
         {
-            result.MoveInput = Mathematics::Vector3(leftStick.x, rightTrigger - leftTrigger, leftStick.y);
+            result.MoveInput = Mathematics::Vector3(leftStick.x, verticalAxis, leftStick.y);
             const float effectiveSensitivity =
                 (std::isfinite(lookSensitivity) && lookSensitivity > 0.0f) ? lookSensitivity : kDefaultLookSensitivity;
             const float lookScale = std::clamp(effectiveSensitivity / kDefaultLookSensitivity,
