@@ -3,6 +3,7 @@ project(Sprite2D LANGUAGES CXX)
 
 add_library(Sprite2D OBJECT
     Include/Sprite2D/IK2D.h
+    Include/Sprite2D/PixelCanvas.h
     Include/Sprite2D/Skeleton2D.h
     Include/Sprite2D/SpriteAtlasPacker.h
     Include/Sprite2D/SpriteFrames.h
@@ -10,6 +11,7 @@ add_library(Sprite2D OBJECT
     Include/Sprite2D/SpritePlayback.h
     Include/Sprite2D/SpriteSheetSlicer.h
     Source/IK2D.cpp
+    Source/PixelCanvas.cpp
     Source/Skeleton2D.cpp
     Source/SpriteAtlasPacker.cpp
     Source/SpriteFrames.cpp

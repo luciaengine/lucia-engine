@@ -1914,6 +1914,32 @@ add_test(NAME SpriteFramesEditorPanelTests
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 
+add_executable(PixelArtEditorPanelTests
+	PixelArtEditorPanelTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/PixelArtEditorPanel.cpp
+)
+target_include_directories(PixelArtEditorPanelTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+)
+target_link_libraries(PixelArtEditorPanelTests PRIVATE
+	Engine
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(PixelArtEditorPanelTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(PixelArtEditorPanelTests)
+ge_stage_runtime_dependencies(PixelArtEditorPanelTests)
+add_test(NAME PixelArtEditorPanelTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:PixelArtEditorPanelTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:PixelArtEditorPanelTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
+
 # The shared curve editor's axis, reference line and playback marker. Its own
 # target for the reason above; it links EditorSDK for the curve editor settings
 # the playback indicator reads its colour from.

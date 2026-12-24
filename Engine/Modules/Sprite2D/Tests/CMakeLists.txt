@@ -4,6 +4,7 @@ add_executable(Sprite2DFramesTests
     SpriteFramesTests.cpp
     SpriteSheetAndAtlasTests.cpp
     Sprite2DRigAndIKTests.cpp
+    PixelCanvasTests.cpp
 )
 target_compile_features(Sprite2DFramesTests PUBLIC cxx_std_20)
 target_link_libraries(Sprite2DFramesTests PRIVATE GTest::gtest GTest::gtest_main Sprite2D Image Mathematics AssetCore FileSystemObjects Logger GenerationalVector)

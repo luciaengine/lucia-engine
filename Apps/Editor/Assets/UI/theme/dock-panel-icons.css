@@ -91,6 +91,10 @@
 	background-image: url("editor:Icons/sprite.svg");
 }
 
+.dock-pixel-art-editor-icon {
+	background-image: url("editor:Icons/sprite.svg");
+}
+
 .dock-tile-rules-icon {
 	background-image: url("editor:Icons/TileRules.svg");
 }

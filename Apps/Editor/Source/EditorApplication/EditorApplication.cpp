@@ -175,6 +175,7 @@
 #include "Panels/TilePalettePanel.h"
 #include "Panels/TileSetEditorPanel.h"
 #include "Panels/SpriteFramesEditorPanel.h"
+#include "Panels/PixelArtEditorPanel.h"
 #include "Thumbnails/SpriteFramesThumbnailHandler.h"
 #include "Thumbnails/TileThumbnailHandler.h"
 #include "TileMap/TileMapEditorIntegration.h"
@@ -5964,6 +5965,15 @@ bool EditorApplication::Initialize()
                 m_PanelManager->RegisterUpdateCallback(
                     spriteFramesPanel,
                     [spriteFramesPanel](const EditorPanelManager::PanelUpdateContext&) { spriteFramesPanel->Tick(); });
+        }
+        if (PixelArtEditorPanel* pixelArtPanel = FindFirstPanelOfType<PixelArtEditorPanel>(m_PanelStorage))
+        {
+            if (editorCtx)
+                pixelArtPanel->SetContext(editorCtx);
+            if (m_PanelManager)
+                m_PanelManager->RegisterUpdateCallback(
+                    pixelArtPanel,
+                    [pixelArtPanel](const EditorPanelManager::PanelUpdateContext&) { pixelArtPanel->Tick(); });
         }
         if (m_EditorToolbar)
             m_EditorToolbar->Refresh();

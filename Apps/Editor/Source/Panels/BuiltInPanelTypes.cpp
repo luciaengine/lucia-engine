@@ -13,6 +13,7 @@
 #include "Panels/TilePalettePanel.h"
 #include "Panels/TileSetEditorPanel.h"
 #include "Panels/SpriteFramesEditorPanel.h"
+#include "Panels/PixelArtEditorPanel.h"
 #include "Panels/BuildPanel.h"
 #include "Panels/CpuProfilerPanel.h"
 #include "Panels/DiffPanel.h"
@@ -137,6 +138,7 @@ constexpr BuiltInPanelType kBuiltInPanelTypes[] = {
     {"TilePalettePanel", &MakePanel<TilePalettePanel>},
     {"TileSetEditorPanel", &MakePanel<TileSetEditorPanel>},
     {"SpriteFramesEditorPanel", &MakePanel<SpriteFramesEditorPanel>},
+    {"PixelArtEditorPanel", &MakePanel<PixelArtEditorPanel>},
     {"NodeGraphPanel", &MakeMaterialGraphPanel},
     {"ShaderGraphPanel", &MakeMaterialGraphPanel},
     {"AnimationGraphPanel", &MakeAnimationGraphPanel},
@@ -167,6 +169,7 @@ constexpr FallbackDockPanel kFallbackDockPanels[] = {
     {EditorPanelIds::TilePalette, "TilePalettePanel"},
     {EditorPanelIds::TileSetEditor, "TileSetEditorPanel"},
     {EditorPanelIds::SpriteFramesEditor, "SpriteFramesEditorPanel"},
+    {EditorPanelIds::PixelArtEditor, "PixelArtEditorPanel"},
 };
 
 } // namespace
