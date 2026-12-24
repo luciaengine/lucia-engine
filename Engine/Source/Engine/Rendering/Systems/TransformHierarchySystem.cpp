@@ -57,6 +57,12 @@ constexpr uint32 kProfileLogInterval = 120u;
 // kMinRootsPerChunk.
 constexpr size_t kParallelMinRoots = 256;
 constexpr size_t kMinRootsPerChunk = 64;
+// Total dirty nodes needed to parallelize even when fewer than kParallelMinRoots roots are dirty.
+constexpr size_t kParallelMinNodes = 1024;
+// Minimum subtree size worth splitting into child subtrees for parallel frontier propagation.
+constexpr size_t kFrontierSplitMinSubtree = 256;
+// Bounds main-thread expansion on non-branching chains.
+constexpr size_t kMaxFrontierExpansions = 256;
 
 using ProfileClock = std::chrono::steady_clock;
 inline ProfileClock::time_point Mark() { return ProfileClock::now(); }
@@ -495,6 +501,24 @@ void TransformHierarchySystem::AddFlatOwnedRoots(ECS::World& world) {
     }
 }
 
+void TransformHierarchySystem::ResolveSingleNode(size_t index, std::vector<ECS::EntityHandle>& changed) {
+    Node& node = m_Nodes[index];
+    const size_t parentIndex = m_ResolvedParent[index];
+    if (parentIndex != SIZE_MAX) {
+        WorldTransform next;
+        Components::ComposeWorldPose(*m_Nodes[parentIndex].worldRead, *node.local, next);
+        if (node.world->Version == 0u ||
+            std::memcmp(node.world, &next, Components::kTransformPoseBytes) != 0) {
+            node.world->Position = next.Position;
+            node.world->Basis = next.Basis;
+            ++node.world->Version;
+            changed.push_back(node.entity);
+        }
+    } else if (!node.flatOwned && WriteRootWorldTransform(*node.local, *node.world)) {
+        changed.push_back(node.entity);
+    }
+}
+
 size_t TransformHierarchySystem::PropagateSubtree(size_t rootIndex, std::vector<size_t>& stack,
                                                   std::vector<ECS::EntityHandle>& changed) {
     if (rootIndex >= m_Nodes.size())
@@ -507,21 +531,7 @@ size_t TransformHierarchySystem::PropagateSubtree(size_t rootIndex, std::vector<
         const size_t index = stack.back();
         stack.pop_back();
 
-        Node& node = m_Nodes[index];
-        const size_t parentIndex = m_ResolvedParent[index];
-        if (parentIndex != SIZE_MAX) {
-            WorldTransform next;
-            Components::ComposeWorldPose(*m_Nodes[parentIndex].worldRead, *node.local, next);
-            if (node.world->Version == 0u ||
-                std::memcmp(node.world, &next, Components::kTransformPoseBytes) != 0) {
-                node.world->Position = next.Position;
-                node.world->Basis = next.Basis;
-                ++node.world->Version;
-                changed.push_back(node.entity);
-            }
-        } else if (!node.flatOwned && WriteRootWorldTransform(*node.local, *node.world)) {
-            changed.push_back(node.entity);
-        }
+        ResolveSingleNode(index, changed);
         ++visited;
 
         // Reverse insertion preserves the cached child order during the LIFO
@@ -547,8 +557,14 @@ void TransformHierarchySystem::PropagateRoots(ECS::World& world, std::span<const
     const auto worldTransformType = ECS::GetComponentTypeId<WorldTransform>();
     JobSystem::WorkStealingThreadPool* js = m_ForceSerial ? nullptr : world.GetJobSystem();
     size_t visited = 0;
+    m_LastParallelChunkCount = 0;
     m_StampScratch.clear();
-    if (!js || roots.size() < kParallelMinRoots) {
+
+    size_t totalNodes = 0;
+    for (size_t root : roots)
+        totalNodes += (root < m_SubtreeSize.size() ? m_SubtreeSize[root] : 1u);
+
+    if (!js || (roots.size() < kParallelMinRoots && totalNodes < kParallelMinNodes)) {
         m_ChunkStacks.resize(std::max<size_t>(m_ChunkStacks.size(), 1));
         for (size_t root : roots)
             visited += PropagateSubtree(root, m_ChunkStacks[0], m_StampScratch);
@@ -556,23 +572,101 @@ void TransformHierarchySystem::PropagateRoots(ECS::World& world, std::span<const
         // The roots' subtrees are disjoint, so each chunk writes only its own
         // nodes; the shared CSR and the parents' world matrices are read-only.
         const size_t workers = std::max<size_t>(1, js->GetWorkerCount());
-        const size_t chunkSize =
-            std::max(kMinRootsPerChunk, (roots.size() + workers * 4 - 1) / (workers * 4));
-        const size_t chunkCount = (roots.size() + chunkSize - 1) / chunkSize;
-        if (m_ChunkStacks.size() < chunkCount) {
-            m_ChunkStacks.resize(chunkCount);
-            m_ChunkChanged.resize(chunkCount);
-            m_ChunkVisited.resize(chunkCount);
+        const size_t targetChunks = workers * 4;
+        const size_t splitThreshold = std::max(kFrontierSplitMinSubtree, totalNodes / targetChunks);
+        bool needsSplit = roots.size() < targetChunks;
+        if (!needsSplit) {
+            for (size_t root : roots) {
+                if (root < m_SubtreeSize.size() && m_SubtreeSize[root] > splitThreshold) {
+                    needsSplit = true;
+                    break;
+                }
+            }
         }
-        const auto propagateChunk = [this, roots, chunkSize](size_t c) {
-            const size_t begin = c * chunkSize;
-            PropagateRootChunk(roots, begin, std::min(roots.size(), begin + chunkSize), c);
-        };
-        JobSystem::ParallelFor(js, chunkCount, propagateChunk);
-        for (size_t c = 0; c < chunkCount; ++c) {
-            visited += m_ChunkVisited[c];
-            m_StampScratch.insert(m_StampScratch.end(), m_ChunkChanged[c].begin(),
-                                  m_ChunkChanged[c].end());
+
+        std::span<const size_t> workRoots = roots;
+        if (needsSplit) {
+            m_FrontierRoots.clear();
+            m_ExpandQueue.clear();
+            for (size_t root : roots) {
+                if (root < m_Nodes.size() && root < m_SubtreeSize.size() &&
+                    m_SubtreeSize[root] > splitThreshold &&
+                    m_ChildOffsets[root + 1] > m_ChildOffsets[root]) {
+                    m_ExpandQueue.push_back(root);
+                } else {
+                    m_FrontierRoots.push_back(root);
+                }
+            }
+
+            size_t head = 0;
+            size_t expansions = 0;
+            while (head < m_ExpandQueue.size() && expansions < kMaxFrontierExpansions &&
+                   (m_FrontierRoots.size() + (m_ExpandQueue.size() - head)) < targetChunks * 4) {
+                const size_t index = m_ExpandQueue[head++];
+                ResolveSingleNode(index, m_StampScratch);
+                ++visited;
+                ++expansions;
+                for (size_t cursor = m_ChildOffsets[index]; cursor < m_ChildOffsets[index + 1]; ++cursor) {
+                    const size_t child = m_ChildIndices[cursor];
+                    if (child < m_SubtreeSize.size() && m_SubtreeSize[child] > splitThreshold &&
+                        m_ChildOffsets[child + 1] > m_ChildOffsets[child]) {
+                        m_ExpandQueue.push_back(child);
+                    } else {
+                        m_FrontierRoots.push_back(child);
+                    }
+                }
+            }
+            for (; head < m_ExpandQueue.size(); ++head)
+                m_FrontierRoots.push_back(m_ExpandQueue[head]);
+            workRoots = m_FrontierRoots;
+        }
+
+        if (workRoots.size() <= 1) {
+            m_ChunkStacks.resize(std::max<size_t>(m_ChunkStacks.size(), 1));
+            for (size_t root : workRoots)
+                visited += PropagateSubtree(root, m_ChunkStacks[0], m_StampScratch);
+        } else {
+            size_t remainingNodes = 0;
+            for (size_t root : workRoots)
+                remainingNodes += (root < m_SubtreeSize.size() ? m_SubtreeSize[root] : 1u);
+
+            m_ChunkStarts.clear();
+            m_ChunkStarts.push_back(0);
+            const size_t targetChunkWeight = std::max<size_t>(1, (remainingNodes + targetChunks - 1) / targetChunks);
+            size_t chunkWeight = 0;
+            for (size_t i = 0; i < workRoots.size(); ++i) {
+                const size_t weight = (workRoots[i] < m_SubtreeSize.size() ? m_SubtreeSize[workRoots[i]] : 1u);
+                if (chunkWeight > 0 && chunkWeight + weight > targetChunkWeight &&
+                    m_ChunkStarts.size() < targetChunks) {
+                    m_ChunkStarts.push_back(i);
+                    chunkWeight = 0;
+                }
+                chunkWeight += weight;
+            }
+            m_ChunkStarts.push_back(workRoots.size());
+
+            const size_t chunkCount = m_ChunkStarts.size() - 1;
+            if (chunkCount <= 1) {
+                m_ChunkStacks.resize(std::max<size_t>(m_ChunkStacks.size(), 1));
+                for (size_t root : workRoots)
+                    visited += PropagateSubtree(root, m_ChunkStacks[0], m_StampScratch);
+            } else {
+                if (m_ChunkStacks.size() < chunkCount) {
+                    m_ChunkStacks.resize(chunkCount);
+                    m_ChunkChanged.resize(chunkCount);
+                    m_ChunkVisited.resize(chunkCount);
+                }
+                m_LastParallelChunkCount = chunkCount;
+                const auto propagateChunk = [this, workRoots](size_t c) {
+                    PropagateRootChunk(workRoots, m_ChunkStarts[c], m_ChunkStarts[c + 1], c);
+                };
+                JobSystem::ParallelFor(js, chunkCount, propagateChunk);
+                for (size_t c = 0; c < chunkCount; ++c) {
+                    visited += m_ChunkVisited[c];
+                    m_StampScratch.insert(m_StampScratch.end(), m_ChunkChanged[c].begin(),
+                                          m_ChunkChanged[c].end());
+                }
+            }
         }
     }
     m_LastPropagatedNodeCount = visited;
@@ -602,6 +696,7 @@ void TransformHierarchySystem::RebuildTopology(ECS::World& world) {
         m_ChildOffsets.clear();
         m_ChildIndices.clear();
         m_Roots.clear();
+        m_SubtreeSize.clear();
         return;
     }
 
@@ -697,6 +792,29 @@ void TransformHierarchySystem::RebuildTopology(ECS::World& world) {
     for (size_t index = 0; index < nodeCount; ++index) {
         if (m_ResolvedParent[index] == SIZE_MAX)
             m_Roots.push_back(index);
+    }
+
+    // Compute subtree sizes iteratively in reverse preorder (postorder) for weight-balanced
+    // frontier splitting in PropagateRoots.
+    m_SubtreeSize.assign(nodeCount, 1u);
+    m_ExpandQueue.clear();
+    m_ExpandQueue.reserve(nodeCount);
+    m_TraversalStack.clear();
+    for (size_t root : m_Roots)
+        m_TraversalStack.push_back(root);
+    while (!m_TraversalStack.empty()) {
+        const size_t index = m_TraversalStack.back();
+        m_TraversalStack.pop_back();
+        m_ExpandQueue.push_back(index);
+        for (size_t cursor = m_ChildOffsets[index]; cursor < m_ChildOffsets[index + 1]; ++cursor)
+            m_TraversalStack.push_back(m_ChildIndices[cursor]);
+    }
+    for (size_t i = m_ExpandQueue.size(); i-- > 0;) {
+        const size_t index = m_ExpandQueue[i];
+        size_t size = 1u;
+        for (size_t cursor = m_ChildOffsets[index]; cursor < m_ChildOffsets[index + 1]; ++cursor)
+            size += m_SubtreeSize[m_ChildIndices[cursor]];
+        m_SubtreeSize[index] = size;
     }
 
     m_DirtyPassByNode.assign(nodeCount, 0u);

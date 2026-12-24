@@ -75,6 +75,8 @@ public:
     // Root rows the last ResolveMovedRoots read: the chunks its Changed<WorldTransform> gate let through, or
     // every root with the change filter off.
     size_t GetLastLateReadCount() const { return m_LastLateReadCount; }
+    // Number of parallel worker chunks dispatched by the last PropagateRoots call (0 when serial).
+    size_t GetLastParallelChunkCount() const { return m_LastParallelChunkCount; }
 
 private:
     struct Node {
@@ -150,6 +152,9 @@ private:
     // enough of them, then emits the rewritten entities to the dirty feed and stamps their write grants
     // in one batch.
     void PropagateRoots(ECS::World& world, std::span<const size_t> roots);
+    // Composes one node's WorldTransform from its parent (or local if root), bumping Version
+    // and appending to `changed` when its pose bytes change.
+    void ResolveSingleNode(size_t index, std::vector<ECS::EntityHandle>& changed);
     // Walks one subtree depth-first, rewriting world matrices whose bytes
     // change (Version bumped) and appending those entities to `changed`.
     // Touches only the subtree's nodes, so disjoint subtrees run concurrently.
@@ -207,6 +212,11 @@ private:
     std::vector<size_t> m_ChildOffsets;
     std::vector<size_t> m_ChildIndices;
     std::vector<size_t> m_Roots;
+    std::vector<size_t> m_SubtreeSize;
+    std::vector<size_t> m_FrontierRoots;
+    std::vector<size_t> m_ExpandQueue;
+    std::vector<size_t> m_ChunkStarts;
+    size_t m_LastParallelChunkCount = 0;
     std::vector<size_t> m_DirtyNodes;
     std::vector<size_t> m_TraversalStack;
     // Entities whose WorldTransform a pass actually rewrote (on the flat pass,

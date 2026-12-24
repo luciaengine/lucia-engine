@@ -1667,3 +1667,136 @@ TEST(TransformMathTests, FlatPass_ReportsChangedRootsInEachChunk)
     EXPECT_TRUE(Contains(stamped, plain.GetHandle())) << "the move in the first chunk was not reported";
     EXPECT_TRUE(Contains(stamped, ordered.GetHandle())) << "the move in the second chunk was not reported";
 }
+
+TEST(TransformMathTests, Hierarchy_SingleLargeTreePropagatesInParallelAndMatchesSerial)
+{
+    constexpr size_t kChildren = 16;
+    constexpr size_t kGrandchildrenPerChild = 128;
+    constexpr size_t kTotalNodes = 1 + kChildren + kChildren * kGrandchildrenPerChild;
+
+    JobSystem::WorkStealingThreadPool pool(4);
+    ECS::World parallelWorld(&pool);
+    ECS::World serialWorld;
+    Engine::Renderer::TransformHierarchySystem parallelSys(false);
+    Engine::Renderer::TransformHierarchySystem serialSys(true);
+
+    std::vector<ECS::Entity> parallelEntities;
+    std::vector<ECS::Entity> serialEntities;
+    parallelEntities.reserve(kTotalNodes);
+    serialEntities.reserve(kTotalNodes);
+
+    auto makePose = [](size_t index) {
+        const double x = static_cast<double>(index % 17) * 0.5 - 4.0;
+        const double y = static_cast<double>(index % 11) * 0.25;
+        const double z = static_cast<double>(index % 13) * 0.75 - 3.0;
+        const float yaw = static_cast<float>(index % 23) * 0.1f;
+        const float s = 0.8f + static_cast<float>(index % 5) * 0.1f;
+        return Transform::FromTRS(WorldPosition{x, y, z},
+                                  Quaternion::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, yaw),
+                                  Vector3{s, s * 1.05f, s * 0.95f});
+    };
+
+    ECS::Entity pRoot = parallelWorld.Create(makePose(0), WorldTransform{});
+    ECS::Entity sRoot = serialWorld.Create(makePose(0), WorldTransform{});
+    parallelEntities.push_back(pRoot);
+    serialEntities.push_back(sRoot);
+
+    for (size_t c = 0; c < kChildren; ++c) {
+        const size_t cIdx = parallelEntities.size();
+        ECS::Entity pChild = parallelWorld.Create(makePose(cIdx), WorldTransform{}, Parent{pRoot.GetHandle()});
+        ECS::Entity sChild = serialWorld.Create(makePose(cIdx), WorldTransform{}, Parent{sRoot.GetHandle()});
+        parallelEntities.push_back(pChild);
+        serialEntities.push_back(sChild);
+
+        for (size_t g = 0; g < kGrandchildrenPerChild; ++g) {
+            const size_t gIdx = parallelEntities.size();
+            parallelEntities.push_back(
+                parallelWorld.Create(makePose(gIdx), WorldTransform{}, Parent{pChild.GetHandle()}));
+            serialEntities.push_back(
+                serialWorld.Create(makePose(gIdx), WorldTransform{}, Parent{sChild.GetHandle()}));
+        }
+    }
+
+    parallelSys.Update(parallelWorld, 0.0f);
+    serialSys.Update(serialWorld, 0.0f);
+
+    const Transform movedRoot = Transform::FromTRS(
+        WorldPosition{12.5, -3.25, 7.75},
+        Quaternion::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, 0.7f),
+        Vector3{1.2f, 1.0f, 0.9f});
+    *pRoot.GetForWrite<Transform>() = movedRoot;
+    *sRoot.GetForWrite<Transform>() = movedRoot;
+
+    parallelSys.Update(parallelWorld, 0.0f);
+    serialSys.Update(serialWorld, 0.0f);
+
+    EXPECT_GT(parallelSys.GetLastParallelChunkCount(), 1u);
+    EXPECT_EQ(parallelSys.GetLastPropagatedNodeCount(), kTotalNodes);
+    EXPECT_EQ(serialSys.GetLastPropagatedNodeCount(), kTotalNodes);
+
+    for (size_t i = 0; i < kTotalNodes; ++i) {
+        const WorldTransform* pw = parallelEntities[i].Get<WorldTransform>();
+        const WorldTransform* sw = serialEntities[i].Get<WorldTransform>();
+        ASSERT_NE(pw, nullptr);
+        ASSERT_NE(sw, nullptr);
+        EXPECT_EQ(std::memcmp(pw, sw, Components::kTransformPoseBytes), 0)
+            << "pose mismatch at node " << i;
+        EXPECT_EQ(pw->Version, sw->Version) << "version mismatch at node " << i;
+    }
+}
+
+TEST(TransformMathTests, Hierarchy_DeepLinearChainResolvesBitwiseIdenticalToSerial)
+{
+    constexpr size_t kChainLength = 1500;
+
+    JobSystem::WorkStealingThreadPool pool(4);
+    ECS::World parallelWorld(&pool);
+    ECS::World serialWorld;
+    Engine::Renderer::TransformHierarchySystem parallelSys(false);
+    Engine::Renderer::TransformHierarchySystem serialSys(true);
+
+    std::vector<ECS::Entity> parallelEntities;
+    std::vector<ECS::Entity> serialEntities;
+    parallelEntities.reserve(kChainLength);
+    serialEntities.reserve(kChainLength);
+
+    const Transform step = Transform::FromTRS(
+        WorldPosition{0.1, 0.05, -0.02},
+        Quaternion::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, 0.01f),
+        Vector3{1.0f, 1.0f, 1.0f});
+
+    parallelEntities.push_back(parallelWorld.Create(step, WorldTransform{}));
+    serialEntities.push_back(serialWorld.Create(step, WorldTransform{}));
+    for (size_t i = 1; i < kChainLength; ++i) {
+        parallelEntities.push_back(
+            parallelWorld.Create(step, WorldTransform{}, Parent{parallelEntities[i - 1].GetHandle()}));
+        serialEntities.push_back(
+            serialWorld.Create(step, WorldTransform{}, Parent{serialEntities[i - 1].GetHandle()}));
+    }
+
+    parallelSys.Update(parallelWorld, 0.0f);
+    serialSys.Update(serialWorld, 0.0f);
+
+    const Transform movedRoot = Transform::FromTRS(
+        WorldPosition{5.0, -2.0, 3.0},
+        Quaternion::FromAxisAngle(Vector3{1.0f, 0.0f, 0.0f}, 0.3f),
+        Vector3{1.0f, 1.0f, 1.0f});
+    *parallelEntities[0].GetForWrite<Transform>() = movedRoot;
+    *serialEntities[0].GetForWrite<Transform>() = movedRoot;
+
+    parallelSys.Update(parallelWorld, 0.0f);
+    serialSys.Update(serialWorld, 0.0f);
+
+    EXPECT_EQ(parallelSys.GetLastPropagatedNodeCount(), kChainLength);
+    EXPECT_EQ(serialSys.GetLastPropagatedNodeCount(), kChainLength);
+
+    for (size_t i = 0; i < kChainLength; ++i) {
+        const WorldTransform* pw = parallelEntities[i].Get<WorldTransform>();
+        const WorldTransform* sw = serialEntities[i].Get<WorldTransform>();
+        ASSERT_NE(pw, nullptr);
+        ASSERT_NE(sw, nullptr);
+        EXPECT_EQ(std::memcmp(pw, sw, Components::kTransformPoseBytes), 0)
+            << "pose mismatch at chain node " << i;
+        EXPECT_EQ(pw->Version, sw->Version) << "version mismatch at chain node " << i;
+    }
+}
