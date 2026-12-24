@@ -2201,6 +2201,15 @@ ge_add_engine_package_module(GePkgModule_UnrealImportEditor
 	MODULE_NAME UnrealImport.Editor
 	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/unreal-import/Editor
 	KIND editor)
+ge_add_engine_package_module(GePkgModule_GodotImportEditor
+	PACKAGE godot-import
+	MODULE_NAME GodotImport.Editor
+	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/godot-import/Editor
+	KIND editor)
+add_subdirectory(${CMAKE_SOURCE_DIR}/Packages/godot-import
+                 ${CMAKE_BINARY_DIR}/Packages/godot-import)
+file(GLOB_RECURSE _ge_godot_import_assets CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Packages/godot-import/Assets/*")
 
 # Create the Editor executable.
 #

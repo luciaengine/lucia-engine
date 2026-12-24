@@ -1,0 +1,73 @@
+.godot-import-window {
+	width: 620px;
+}
+
+.godot-import-section {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.godot-import-hidden {
+	display: none;
+}
+
+.godot-import-path-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+}
+
+.godot-import-path-field {
+	flex-grow: 1;
+	flex-shrink: 1;
+}
+
+.godot-import-section-heading {
+	color: var(--ui_color_text);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.godot-import-scene-scroll {
+	max-height: 180px;
+	min-height: 60px;
+	background-color: var(--ui_color_bg_input);
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.godot-import-scene-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 6px 8px;
+}
+
+.godot-import-body-label {
+	color: var(--ui_color_text);
+	font-size: 13px;
+}
+
+.godot-import-warning {
+	color: #ffb4a8;
+	font-size: 12px;
+}
+
+.godot-import-progress {
+	width: 100%;
+	height: 12px;
+}
+
+.godot-import-open-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.godot-import-footer-inline {
+	padding: 6px 0px 0px 0px;
+	background-color: transparent;
+}
