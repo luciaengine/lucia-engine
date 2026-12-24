@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Standalone CLI wrapper for Lucia Engine's Unreal Engine asset/scene converter.
+# Usage:
+#   Tools/Scripts/unreal-import --list <path-to-uasset-umap-pak-or-dir>
+#   Tools/Scripts/unreal-import --input <path> --project <outDir> [--scene <umap>] [--aes <hex>] [--usmap <file>] [--json]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+STAGED_DLL="${REPO_ROOT}/Packages/unreal-import/Tools/UnrealConverter.dll"
+BUILT_DLL="${REPO_ROOT}/Tools/UnrealConverter/bin/Release/net10.0/UnrealConverter.dll"
+
+if [[ -f "${STAGED_DLL}" ]]; then
+    exec dotnet "${STAGED_DLL}" "$@"
+elif [[ -f "${BUILT_DLL}" ]]; then
+    exec dotnet "${BUILT_DLL}" "$@"
+else
+    dotnet build "${REPO_ROOT}/Tools/UnrealConverter/UnrealConverter.csproj" -c Release --nologo >/dev/null
+    exec dotnet "${BUILT_DLL}" "$@"
+fi

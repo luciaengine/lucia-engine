@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>GameEngine.UnrealConverter</RootNamespace>
+    <AssemblyName>UnrealConverter</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Tests\**" />
+    <EmbeddedResource Remove="Tests\**" />
+    <None Remove="Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Audited permissive dependencies ONLY (ZERO GPL / LGPL / Split-License):
+         - UAssetAPI 1.1.0: MIT (uncooked & cooked .uasset/.umap)
+         - CUE4Parse 1.2.2.202612: Apache-2.0 (cooked .pak/.utoc/.ucas/.uasset; core ONLY, no CUE4Parse-Conversion)
+         - SharpGLTF.Toolkit 1.0.7: MIT (glTF 2.0 / GLB emission)
+         - BCnEncoder.Net 2.3.0: MIT OR Unlicense (pure-managed BC1-BC7 texture decoding) -->
+    <PackageReference Include="UAssetAPI" Version="1.1.0" />
+    <PackageReference Include="CUE4Parse" Version="1.2.2.202612" />
+    <PackageReference Include="SharpGLTF.Toolkit" Version="1.0.7" />
+    <PackageReference Include="BCnEncoder.Net" Version="2.3.0" />
+  </ItemGroup>
+</Project>

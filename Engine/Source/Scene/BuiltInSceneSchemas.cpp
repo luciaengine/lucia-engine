@@ -16,6 +16,7 @@
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Audio/AudioListener.h"
 #include "Components/GameLogicGraphRef.h"
+#include "Components/ProceduralGraphRef.h"
 #include "Components/Hierarchy.h"
 #include "Components/Measure/MeasureComponent.h"
 #include "Components/Name.h"
@@ -5707,6 +5708,119 @@ class GameLogicGraphRefSchema final : public ISceneComponentSchema
     }
 };
 
+class ProceduralGraphRefSchema final : public ISceneComponentSchema
+{
+  public:
+    std::string_view GetComponentName() const override { return "ProceduralGraph"; }
+    ECS::ComponentTypeId GetOwnedComponentType() const override
+    {
+        return ECS::GetComponentTypeId<Components::ProceduralGraphRef>();
+    }
+
+    void Serialize(const ECS::World& world,
+                   ECS::EntityHandle entity,
+                   const SceneWriteContext& ctx,
+                   std::vector<std::string>& outLines) const override
+    {
+        const auto* c = world.GetComponent<Components::ProceduralGraphRef>(entity);
+        if (!c)
+            return;
+
+        if (!c->graphGuid.IsNull() || ctx.WriteEveryField)
+        {
+            outLines.push_back(std::string("ProceduralGraph.graph = ") +
+                               FormatAssetReferenceForSave(ctx, c->graphGuid.ToGuid(), ""));
+        }
+        outLines.push_back(std::string("ProceduralGraph.seed = ") + std::to_string(c->seed));
+        outLines.push_back(std::string("ProceduralGraph.boundsExtent = ") +
+                           FormatFloat3(c->boundsExtent.x, c->boundsExtent.y, c->boundsExtent.z));
+        outLines.push_back(std::string("ProceduralGraph.autoRebuild = ") + (c->autoRebuild ? "true" : "false"));
+    }
+
+    bool ApplyProperty(ECS::World& world,
+                       ECS::EntityHandle entity,
+                       const SceneReadContext& ctx,
+                       std::string_view property,
+                       std::string_view value,
+                       std::string* outError) const override
+    {
+        Components::ProceduralGraphRef c{};
+        CopyStoredComponent(c, world.GetComponent<Components::ProceduralGraphRef>(entity));
+
+        if (property == "graph")
+        {
+            SceneValue sv{};
+            if (!ParseValue(value, sv, outError))
+                return false;
+
+            AssetReference ref{};
+            std::string err;
+            if (!TryResolveAssetReference(ctx, sv, AssetType::Graph, ref, &err))
+            {
+                if (outError)
+                    *outError = err.empty() ? "ProceduralGraph.graph: invalid graph asset reference" : err;
+                return false;
+            }
+            c.graphGuid.Set(ref.guid);
+        }
+        else if (property == "seed")
+        {
+            int64 parsed = 0;
+            if (!ParseInteger(value, parsed, outError))
+                return false;
+            c.seed = static_cast<uint32>(parsed >= 0 ? parsed : 0);
+        }
+        else if (property == "boundsextent")
+        {
+            Float3 parsed{};
+            if (!ParseFloat3(value, parsed))
+            {
+                if (outError)
+                    *outError = "ProceduralGraph.boundsExtent must be (x, y, z)";
+                return false;
+            }
+            c.boundsExtent = Mathematics::Vector3(parsed.X, parsed.Y, parsed.Z);
+        }
+        else if (property == "autorebuild")
+        {
+            if (!ParseBool(value, c.autoRebuild, outError))
+                return false;
+        }
+        else
+        {
+            return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        }
+
+        world.AddComponentImmediate(entity, c);
+        return true;
+    }
+
+    bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* /*outError*/) const override
+    {
+        if (world.GetComponent<Components::ProceduralGraphRef>(entity))
+            return true;
+        world.AddComponentImmediate(entity, Components::ProceduralGraphRef{});
+        return true;
+    }
+
+    bool Remove(ECS::World& world, ECS::EntityHandle entity) const override
+    {
+        world.RemoveComponentImmediate<Components::ProceduralGraphRef>(entity);
+        return true;
+    }
+
+    void EnumerateAssetReferences(const ECS::World& world,
+                                  ECS::EntityHandle entity,
+                                  const AssetRefVisitor& visitor) const override
+    {
+        const auto* c = world.GetComponent<Components::ProceduralGraphRef>(entity);
+        if (!c || !visitor || c->graphGuid.IsNull())
+            return;
+
+        visitor(c->graphGuid.ToGuid(), AssetType::Graph, std::string_view{}, "graph");
+    }
+};
+
 // Legacy alias: loads scenes saved with the old "ModelAnimationPlayback" name.
 class ModelAnimationPlaybackLegacySchema final : public ISceneComponentSchema
 {
@@ -9079,6 +9193,7 @@ void RegisterBuiltInSceneSchemas()
     SceneSchemaRegistry::Register(std::make_unique<ClothSurfaceSchema>());
     SceneSchemaRegistry::Register(std::make_unique<AnimatorSchema>());
     SceneSchemaRegistry::Register(std::make_unique<GameLogicGraphRefSchema>());
+    SceneSchemaRegistry::Register(std::make_unique<ProceduralGraphRefSchema>());
     SceneSchemaRegistry::Register(std::make_unique<ValueCurveSchema>());
     SceneSchemaRegistry::Register(std::make_unique<ModelAnimationPlaybackLegacySchema>());
     SceneSchemaRegistry::Register(std::make_unique<SkinnedMeshRendererSchema>());

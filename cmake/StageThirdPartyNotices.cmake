@@ -284,6 +284,27 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/unity-import/Tools/UnityConverter.LICENSE.txt"
     "${GE_NOTICES_DEST}/UnityConverter/UnityConverter.LICENSE.txt")
 _ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unreal-import/THIRD_PARTY_NOTICES.md"
+    "${GE_NOTICES_DEST}/UnrealConverter/THIRD_PARTY_NOTICES.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unreal-import/Tools/Licenses/CUE4Parse-Apache-2.0.txt"
+    "${GE_NOTICES_DEST}/UnrealConverter/CUE4Parse-Apache-2.0.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unreal-import/Tools/Licenses/CUE4Parse-NOTICE.txt"
+    "${GE_NOTICES_DEST}/UnrealConverter/CUE4Parse-NOTICE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unreal-import/Tools/Licenses/UAssetAPI-MIT.txt"
+    "${GE_NOTICES_DEST}/UnrealConverter/UAssetAPI-MIT.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unreal-import/Tools/Licenses/SharpGLTF-MIT.txt"
+    "${GE_NOTICES_DEST}/UnrealConverter/SharpGLTF-MIT.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unreal-import/Tools/Licenses/BCnEncoder-MIT.txt"
+    "${GE_NOTICES_DEST}/UnrealConverter/BCnEncoder-MIT.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unreal-import/Tools/Licenses/OodleSharp-MIT.txt"
+    "${GE_NOTICES_DEST}/UnrealConverter/OodleSharp-MIT.txt")
+_ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/open-pencil/Preview/Screenshot-LICENSE.txt"
     "${GE_NOTICES_DEST}/OpenPencil/LICENSE.txt")
 _ge_notice_copy(

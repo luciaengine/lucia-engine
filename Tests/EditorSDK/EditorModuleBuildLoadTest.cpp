@@ -657,6 +657,55 @@ TEST(EditorModuleBuildLoad, UnityImportEditorModuleBuildsAndRegistersMenuAndOver
     manager.Shutdown();
 }
 
+TEST(EditorModuleBuildLoad, UnrealImportEditorModuleBuildsAndRegistersMenuAndOverlay)
+{
+    const auto kv = LoadConfigOrFail();
+    const fs::path exeDir = GameEngine::ApplicationPaths::GetExecutableDirectory();
+    const fs::path pkgRoot = exeDir / "TestData" / "Packages" / "unreal-import";
+    ASSERT_TRUE(fs::is_directory(pkgRoot / "Editor")) << (pkgRoot / "Editor").string();
+
+    const fs::path root = fs::path(tu::ModuleBuildConfigValue(kv, "workdir")) / "unreal-import";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    const ns::NativeBuildConfig config =
+        MakeEditorModuleConfig(kv, root, pkgRoot / "Editor", "UnrealImport.Editor");
+
+    ns::NativeScriptManager manager;
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_NO_FATAL_FAILURE(RunAndExpectSuccess(manager, config));
+
+    auto& menus = ed::EditorMenuRegistry::Get();
+    const auto importItem = [](const auto& item) { return item.Path == "Import Unreal Assets..."; };
+    const auto fileItems = menus.AssetFileMenuSnapshot("Assets/SM_Crate.uasset");
+    const auto menuIt = std::find_if(fileItems.begin(), fileItems.end(), importItem);
+    ASSERT_NE(menuIt, fileItems.end());
+    EXPECT_TRUE(std::ranges::any_of(menus.AssetFileMenuSnapshot("Maps/Demo.umap"), importItem));
+    EXPECT_TRUE(std::ranges::any_of(menus.AssetFileMenuSnapshot("Game.pak"), importItem));
+    EXPECT_TRUE(std::ranges::any_of(menus.AssetFileMenuSnapshot("Game.utoc"), importItem));
+    EXPECT_FALSE(std::ranges::any_of(menus.AssetFileMenuSnapshot("Assets/Other.png"), importItem));
+    EXPECT_TRUE(std::ranges::any_of(menus.Snapshot(), [](const auto& item) {
+        return item.Path == "Tools/Import Unreal Assets...";
+    }));
+
+    const auto overlays = ed::EditorPanelRegistry::Get().OverlaySnapshot();
+    const auto overlayIt = std::find_if(overlays.begin(), overlays.end(),
+                                        [](const ed::EditorOverlayDescriptor& d) {
+                                            return d.OverlayId == "unrealImport.modal";
+                                        });
+    ASSERT_NE(overlayIt, overlays.end());
+    ASSERT_TRUE(overlayIt->Factory);
+    {
+        const std::unique_ptr<GameEngine::UIElement> modal = overlayIt->Factory();
+        EXPECT_NE(modal, nullptr);
+    }
+
+    EXPECT_FALSE(menus.TryInvokeAssetFileItem(menuIt->CommandId, "Assets/Other.png"));
+    EXPECT_TRUE(menus.TryInvokeAssetFileItem(menuIt->CommandId, "Assets/SM_Crate.uasset"));
+
+    manager.Shutdown();
+}
+
 // The extracted Git provider — the DEFAULT provider, DetectionOrder 0: the
 // git-vcs package's Editor-kind module compiles against ONLY the Engine +
 // EditorSDK interfaces, loads through the standard pipeline, and registers

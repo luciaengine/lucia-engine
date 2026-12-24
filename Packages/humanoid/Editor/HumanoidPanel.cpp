@@ -718,6 +718,15 @@ std::string HumanoidPanel::OpenFile(const std::filesystem::path& path, bool proj
     m_Page = "Body";
     m_Name = PathToUtf8(path.stem());
     ResetPreview();
+    {
+        auto stemPath = path;
+        stemPath.replace_extension("");
+        std::string scalpBytes, browBytes;
+        (void)ReadFileTextShared(std::filesystem::path(stemPath.string() + ".hair.strands"), scalpBytes);
+        (void)ReadFileTextShared(std::filesystem::path(stemPath.string() + ".brows.strands"), browBytes);
+        if (!scalpBytes.empty() || !browBytes.empty())
+            (void)m_View.LoadSidecarGrooms(scalpBytes, browBytes);
+    }
     if (m_View.ImportedFace)
     {
         auto& extras = m_Document.Model["asset"]["extras"];

@@ -13,6 +13,7 @@ GraphTypeRegistry::GraphTypeRegistry()
 {
     Register({std::string(kKindIdGameLogic), "Game Logic", ".graph"});
     Register({std::string(kKindIdMaterial), "Shader Graph", ".glsl"});
+    Register({std::string(kKindIdProceduralGeometry), "Procedural Geometry", ".graph"});
 }
 
 void GraphTypeRegistry::Register(GraphTypeDesc desc)

@@ -51,6 +51,12 @@ struct TerrainMaterialEntry
     GUID NormalTexture; // tangent-space, triplanar-reoriented
     GUID OrmTexture;    // R = ambient occlusion, G = roughness, B = metallic
 
+    // Optional project-relative asset paths when authored by external importers before GUID
+    // registration; resolved to GUIDs on load by TerrainMaterialLibraryCache.
+    std::string AlbedoTexturePath;
+    std::string NormalTexturePath;
+    std::string OrmTexturePath;
+
     // Each scalar multiplies its paired texture's sampled value when one is bound,
     // so every default is the multiplier IDENTITY: a new material that binds a map
     // reads that map unmodified, and only an edit the author made trims it. A

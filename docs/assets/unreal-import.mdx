@@ -1,0 +1,63 @@
+---
+title: Unreal import
+description: Converting uncooked Unreal .uasset/.umap projects and cooked .pak/.utoc archives into native Lucia scenes, assets, and unbaked procedural graphs.
+---
+
+**Import Unreal Assets...** converts uncooked `.uasset`, `.umap`, and MetaHuman `.dna` trees as well as cooked `.pak` and IoStore (`.utoc`/`.ucas`) archives into native Lucia scenes, static and skinned `.glb` models with morph targets, editable `.anim` clips, `.humanoidrig` bone maps, `StrandGroom` `.strands` hair, editable MetaHuman `.humanoid` documents, native `.particlestack` VFX, `.timeline` sequences, `.wav`/`.ogg` audio clips (with basic MetaSounds synthesis), textures, `.material` files, live `@sg-graph` `.glsl` shaders, and unbaked procedural assets (`Spline`, `Terrain`, and `procedural_geometry` `.graph` files). It ships in the built-in `unreal-import` package and runs both inside the editor on Lucia's .NET 10 runtime and as a standalone command-line tool.
+
+## Importing in the editor
+
+1. Right-click a `.uasset`, `.umap`, `.pak`, `.utoc`, or `.dna` file in the Assets panel and choose **Import Unreal Assets...**, or open **Tools > Import Unreal Assets...** to browse an external folder or archive outside the project.
+2. Confirm the detected source mode (uncooked editor assets or cooked archive) and clear any `.umap` levels you do not want.
+3. Keep **Keep procedural assets unbaked** enabled so splines, landscapes, material graphs, PCG graphs, Geometry Script recipes, morph targets, and MetaHuman rigs import as live editable Lucia assets rather than baked static meshes.
+4. For cooked archives, optionally enter the UE version, an AES key for encrypted `.pak` files, or a `.usmap` mappings file for unversioned UE5 packages.
+5. Choose a destination inside the project's assets folder and press **Import**.
+6. When the import completes, press **Open `<scene>`** to open a converted `.scene` or **Open `<character>` in Humanoid** to open a converted MetaHuman `.humanoid` document directly in Lucia's Humanoid Editor.
+
+## Standalone command-line tool
+
+Run `Tools/Scripts/unreal-import` or invoke `UnrealConverter.dll` directly with `dotnet`.
+
+```bash title="List levels and assets in an Unreal source"
+Tools/Scripts/unreal-import --list /path/to/UnrealContent
+```
+
+```bash title="Convert an uncooked project or cooked .pak into a Lucia project"
+Tools/Scripts/unreal-import \
+  --input /path/to/UnrealContent \
+  --project /path/to/LuciaProject \
+  --ue-version UE5_4 \
+  --unbaked \
+  --json
+```
+
+For Oodle-compressed cooked `.pak` archives, supply your own local `oo2core` library path via `--oodle <path>` or the `GE_OODLE_LIB` environment variable. Proprietary Oodle binaries are never bundled.
+
+## Output layout
+
+| Output | Destination |
+|---|---|
+| Converted levels | `<Map>_unreal.scene` in the destination |
+| Static meshes (`FRawMesh`, cooked `RenderData`) | `Models_Unreal/<rel>.glb` |
+| Skeletal meshes (`USkeletalMesh`, skin weights, `UMorphTarget` blendshapes) | `Models_Unreal/<rel>.glb` + `<rel>.humanoidrig` |
+| Animations (`UAnimSequence`, bone tracks, morph/facial float curves) | `Animations_Unreal/<rel>.anim` (+ `<rel>.faceanim.json` for facial controls) |
+| Strand hair (`UGroomAsset` scalp, brows, lashes, beard) | `Grooms_Unreal/<rel>.hair.strands` / `.brows.strands` + `.groom.json` |
+| MetaHuman characters (`.dna`, `UDNAAsset`, MetaHuman facial rigs + paired grooms) | `Humanoids_Unreal/<Name>.humanoid` (editable Humanoid Editor `CharacterDocument`) + `.hair.strands` / `.brows.strands` / `.humanoidrig` / `.faceanim.json` / `.dna` |
+| Niagara VFX (`UNiagaraSystem` / `UNiagaraEmitter` standard modules, flipbooks, mesh/ribbon/light/fog) | `Particles_Unreal/<rel>.particlestack` + `.particlestack.meta.json` (wired to `ParticleEmitter3D` + `ParticleRenderer`) |
+| Sequencer (`ULevelSequence` / `UMovieScene` transform, property, blendShape, animation, audio, event tracks) | `Timelines_Unreal/<rel>.timeline` (wired to `Animator.source = Timeline`) |
+| Audio (`USoundWave` PCM/WAV/OGG and basic `UMetaSoundSource` synth graphs) | `Audio_Unreal/<rel>.wav` or `.ogg` (+ `.metasound.json` graph sidecar, wired to `AudioEmitter`) |
+| Textures (decoded RGBA/BC1–BC7 with DirectX to OpenGL normal Y-flip) | `Textures_Unreal/<rel>.png` or `.hdr` |
+| Materials (`StandardPBR`, schemaVersion 3) | `Materials_Unreal/<rel>.material` |
+| Unbaked `UMaterial` expression graphs (`@sg-graph`) | `Shaders_Unreal/<rel>.glsl` |
+| Unbaked PCG, Geometry Script, and Construction Script recipes | `Procedural_Unreal/<rel>.graph` (`kind: "procedural_geometry"`) |
+| Unbaked `ALandscape` 16-bit heightfields | `Terrain_Unreal/<Name>_height.png` referenced by `Terrain.baseSource = 1` |
+
+:::caution[Scope]
+
+Unbaked translation covers `USplineComponent` and `USplineMeshComponent`, `ALandscape` heightfields, `UMaterial` expression graphs, `UPCGGraph` scatter/filter/transform/spawner pipelines, Geometry Script primitive/edit/SDF graphs, `USkeletalMesh` rigs and morph targets, `UAnimSequence` clips, `UGroomAsset` hair strands, MetaHuman RigLogic DNA → Lucia Humanoid Editor documents, standard Niagara VFX modules → `ParticleStack`, `ULevelSequence` → Lucia `.timeline`, and `USoundWave` / basic MetaSounds synth graphs → `.wav`/`.ogg`. Exotic Niagara `SimulationStage` / `Grid2D` / `Grid3D` / `CustomHLSL` modules, unsupported cooked audio codecs (such as proprietary Bink Audio), non-synth MetaSounds DSP nodes, and arbitrary Gameplay Blueprint scripts are reported cleanly in diagnostics without failing the rest of the import.
+
+:::
+
+## Licensing and third-party libraries
+
+`Tools/UnrealConverter/` is an in-tree .NET 10 project linking only permissive libraries (zero GPL, LGPL, or split-license packages): `UAssetAPI` (MIT), `CUE4Parse` core (Apache-2.0), `SharpGLTF` (MIT), and `BCnEncoder.NET` (MIT OR Unlicense). Verbatim notices live in `Packages/unreal-import/THIRD_PARTY_NOTICES.md` and `Packages/unreal-import/Tools/Licenses/`.

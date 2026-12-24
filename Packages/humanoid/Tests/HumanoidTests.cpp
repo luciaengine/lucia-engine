@@ -6,6 +6,7 @@
 #include "ECSModules/Rendering/ClipStore.h"
 #include "Components/Rendering/MorphTargetWeights.h"
 #include "Assets/AnimationClip.h"
+#include "Animation/Humanoid/HumanoidRig.h"
 #include "RigTools.h"
 #include "PosePresets.h"
 #include "HumanoidNavigation.h"
@@ -3856,6 +3857,102 @@ TEST(Humanoid, LayeredGarmentsOfSameKindCollideAgainstEachOther)
 
     for (const auto& v : outerOut)
         EXPECT_GE(v.Position[2], innerMinZ + .003f);
+}
+
+TEST(Humanoid, ImportedFacialRigEyesDetectedAndSidecarStrandGroomsLoadOnImportedHumanoid)
+{
+    // Build a valid GLB resembling an imported character (with FACIAL_L_Eye / FACIAL_R_Eye
+    // child joints under Head, faceFeatures extras, and sidecar StrandGroom strands).
+    auto doc = MakeStarterRig();
+    doc.Model["asset"].erase("extras");
+    size_t headIdx = SIZE_MAX;
+    for (size_t i = 0; i < doc.Model["nodes"].size(); ++i)
+    {
+        if (doc.Model["nodes"][i].value("name", std::string()) == "Head")
+        {
+            headIdx = i;
+            break;
+        }
+    }
+    ASSERT_NE(headIdx, SIZE_MAX);
+    const size_t eyeL = doc.Model["nodes"].size();
+    doc.Model["nodes"].push_back({{"name", "FACIAL_L_Eye"}, {"translation", {-0.032, 0.04, 0.08}}});
+    const size_t eyeR = doc.Model["nodes"].size();
+    doc.Model["nodes"].push_back({{"name", "FACIAL_R_Eye"}, {"translation", {0.032, 0.04, 0.08}}});
+    doc.Model["nodes"][headIdx]["children"].push_back(eyeL);
+    doc.Model["nodes"][headIdx]["children"].push_back(eyeR);
+    doc.Model["asset"]["extras"]["faceFeatures"] = {
+        {"showTeeth", true}, {"jawOpen", 0.25f}, {"lashLength", 0.7f}
+    };
+
+    CharacterDocument reopened;
+    std::string err;
+    ASSERT_TRUE(reopened.Open(doc.Encode(), err)) << err;
+
+    const auto frame = CharacterPreview::DetectHeadFaceFrame(reopened);
+    ASSERT_TRUE(frame.has_value()) << "Expected FACIAL_L_Eye / FACIAL_R_Eye to resolve HeadFaceFrame";
+    EXPECT_GT(frame->UnitsPerCm, 0.001f);
+
+    const auto ff = FaceFeatures::Read(reopened.Model);
+    EXPECT_TRUE(ff.ShowTeeth);
+    EXPECT_NEAR(ff.JawOpen, 0.25f, 1e-4f);
+    EXPECT_NEAR(ff.LashLength, 0.7f, 1e-4f);
+
+    CharacterPreview preview;
+    preview.Starter = false;
+    ASSERT_TRUE(preview.Load(reopened));
+    ASSERT_TRUE(preview.ImportedFace.has_value());
+
+    // Build synthetic StrandGroom binary payload anchored on the head mesh surface (in cm)
+    auto encodeStrand = [](std::string& buf, const std::vector<glm::vec3>& pts) {
+        const uint16_t count = static_cast<uint16_t>(pts.size());
+        buf.append(reinterpret_cast<const char*>(&count), sizeof(count));
+        for (const auto& p : pts)
+        {
+            const float xyz[3] = {p.x, p.y, p.z};
+            buf.append(reinterpret_cast<const char*>(xyz), sizeof(xyz));
+        }
+    };
+    ModelAsset loadedModel(GUID::Generate(), "ImportedCharacter.glb");
+    const std::string glbBytes = reopened.Encode();
+    ASSERT_TRUE(loadedModel.LoadFromData({reinterpret_cast<const uint8*>(glbBytes.data()), glbBytes.size()}));
+    const Mesh* faceMesh = &loadedModel.GetMeshes()[0];
+    for (const auto& m : loadedModel.GetMeshes())
+        if (m.Name == "Face") { faceMesh = &m; break; }
+    ASSERT_GE(faceMesh->Vertices.size(), 4u);
+    const auto vCm = [&](size_t idx) {
+        const auto& v = faceMesh->Vertices[idx % faceMesh->Vertices.size()];
+        return glm::vec3(v.Position[0] * 100.f, v.Position[1] * 100.f, v.Position[2] * 100.f);
+    };
+    const glm::vec3 r0 = vCm(0), r1 = vCm(faceMesh->Vertices.size() / 3);
+    const glm::vec3 b0 = vCm(faceMesh->Vertices.size() / 2), b1 = vCm((faceMesh->Vertices.size() * 2) / 3);
+    std::string scalpBin, browBin;
+    encodeStrand(scalpBin, {r0, r0 + glm::vec3(0.f, -3.f, -1.f), r0 + glm::vec3(0.f, -6.f, -2.f)});
+    encodeStrand(scalpBin, {r1, r1 + glm::vec3(0.f, -3.f, -1.f), r1 + glm::vec3(0.f, -6.f, -2.f)});
+    encodeStrand(browBin, {b0, b0 + glm::vec3(0.5f, 0.2f, 0.1f)});
+    encodeStrand(browBin, {b1, b1 + glm::vec3(-0.5f, 0.2f, 0.1f)});
+
+    EXPECT_TRUE(preview.LoadSidecarGrooms(scalpBin, browBin));
+    EXPECT_EQ(preview.Scalp.Count(), 2u);
+    EXPECT_EQ(preview.Brows.Count(), 2u);
+
+    // Also verify Lucia's HumanoidRig loader parses the imported character rig mapping format
+    const std::string rigJson = R"({
+        "version": 1,
+        "auto": true,
+        "boneMap": [
+            {"canonical": "Hips", "sourceBoneName": "pelvis", "sourceBoneOccurrence": 0, "retargetPoseRotation": [1,0,0,0]},
+            {"canonical": "Head", "sourceBoneName": "head", "sourceBoneOccurrence": 0, "retargetPoseRotation": [1,0,0,0]},
+            {"canonical": "LeftEye", "sourceBoneName": "FACIAL_L_Eye", "sourceBoneOccurrence": 0, "retargetPoseRotation": [1,0,0,0]},
+            {"canonical": "RightEye", "sourceBoneName": "FACIAL_R_Eye", "sourceBoneOccurrence": 0, "retargetPoseRotation": [1,0,0,0]}
+        ],
+        "chains": [{"kind": "Head", "start": "Head", "end": "Head", "includeBones": ["Head"]}],
+        "translationBones": ["Hips"],
+        "attachments": []
+    })";
+    Animation::HumanoidRig rig(GUID::Generate(), "ImportedCharacter.humanoidrig");
+    ASSERT_TRUE(rig.LoadFromData({reinterpret_cast<const uint8*>(rigJson.data()), rigJson.size()}));
+    EXPECT_EQ(rig.BoneMap().size(), 4u);
 }
 
 }

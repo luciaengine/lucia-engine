@@ -957,6 +957,84 @@ public:
         return true;
     }
 
+    /// Loads sidecar StrandGroom (.hair.strands / .brows.strands) onto an imported
+    /// GLB / .humanoid character (such as an imported character with facial eye joints).
+    bool LoadSidecarGrooms(std::string_view scalpBytes, std::string_view browBytes)
+    {
+        if (!m_Model || m_Model->GetMeshes().empty())
+            return false;
+
+        // Prefer the dedicated Face/Head mesh when present; otherwise gather all meshes.
+        const auto& meshes = m_Model->GetMeshes();
+        size_t targetMesh = SIZE_MAX;
+        for (size_t i = 0; i < meshes.size(); ++i)
+        {
+            const std::string lower = ToLowerAscii(meshes[i].Name);
+            if (lower == "face" || lower == "head" || lower.find("head") != std::string::npos)
+            {
+                targetMesh = i;
+                break;
+            }
+        }
+
+        glm::vec3 low(1e9f), high(-1e9f);
+        size_t totalVerts = 0;
+        const auto scanMesh = [&](const Mesh& m) {
+            for (const auto& v : m.Vertices)
+            {
+                const glm::vec3 p(v.Position[0], v.Position[1], v.Position[2]);
+                low = glm::min(low, p);
+                high = glm::max(high, p);
+            }
+            totalVerts += m.Vertices.size();
+        };
+        if (targetMesh != SIZE_MAX)
+            scanMesh(meshes[targetMesh]);
+        else
+            for (const auto& m : meshes)
+                scanMesh(m);
+        if (totalVerts == 0)
+            return false;
+
+        // Convert meter-space GLB head vertices into StrandGroom centimeters when needed.
+        const float toCm = glm::length(high - low) < 5.f ? 100.f : 1.f;
+        Head.clear();
+        Head.reserve(totalVerts);
+        const auto collectMesh = [&](const Mesh& m) {
+            for (const auto& v : m.Vertices)
+                Head.emplace_back(v.Position[0] * toCm, v.Position[1] * toCm, v.Position[2] * toCm);
+        };
+        if (targetMesh != SIZE_MAX)
+            collectMesh(meshes[targetMesh]);
+        else
+            for (const auto& m : meshes)
+                collectMesh(m);
+
+        std::optional<glm::vec3> eyesCm;
+        if (Face)
+            eyesCm = Face->Eyes;
+        else if (ImportedFace)
+            eyesCm = ImportedFace->Eyes * toCm;
+
+        bool loadedAny = false;
+        if (!scalpBytes.empty())
+        {
+            ScalpSource.assign(scalpBytes);
+            if (Scalp.Load(ScalpSource, Head, false, eyesCm) ||
+                (eyesCm && Scalp.Load(ScalpSource, Head, false, std::nullopt)))
+                loadedAny = true;
+            else
+                ScalpSource.clear();
+        }
+        if (!browBytes.empty())
+        {
+            if (Brows.Load(browBytes, Head, true, eyesCm) ||
+                (eyesCm && Brows.Load(browBytes, Head, true, std::nullopt)))
+                loadedAny = true;
+        }
+        return loadedAny;
+    }
+
     std::vector<glm::vec3> Head;
     glm::vec3 EyeRest[3]{};
 
@@ -1063,12 +1141,12 @@ public:
         {
             const std::string name = ToLowerAscii(nodes[i].value("name", std::string()));
             if (name == "l_eye" || name == "left_eye" || name == "eye_l" || name == "lefteye" ||
-                name == "mixamorig:lefteye")
+                name == "mixamorig:lefteye" || name == "facial_l_eye" || name == "eye_left")
                 leftIdx = i;
             else if (name == "r_eye" || name == "right_eye" || name == "eye_r" || name == "righteye" ||
-                     name == "mixamorig:righteye")
+                     name == "mixamorig:righteye" || name == "facial_r_eye" || name == "eye_right")
                 rightIdx = i;
-            else if (name == "head" || name == "mixamorig:head")
+            else if (name == "head" || name == "mixamorig:head" || name == "facial_c_head")
                 headIdx = i;
         }
         if (!leftIdx || !rightIdx)
@@ -2368,6 +2446,19 @@ public:
             const auto projectHair = [&](glm::vec3 p) { return project(.01f * Face->Apply(p)); };
             Scalp.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure, page == "Hair");
             Brows.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
+        }
+        else if (!Face && Hair && !Head.empty() && (!Scalp.Empty() || !Brows.Empty()))
+        {
+            const auto projectHair = [&](glm::vec3 p) {
+                glm::vec3 meters = .01f * p;
+                if (ImportedFace)
+                    meters = ImportedFace->Apply(meters);
+                return project(meters);
+            };
+            if (!Scalp.Empty())
+                Scalp.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure, page == "Hair");
+            if (!Brows.Empty())
+                Brows.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
         }
         InkPixels = 0;
         if (Illustrated)

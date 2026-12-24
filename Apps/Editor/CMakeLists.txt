@@ -2196,6 +2196,11 @@ ge_add_engine_package_module(GePkgModule_UnityImportEditor
 	MODULE_NAME UnityImport.Editor
 	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/unity-import/Editor
 	KIND editor)
+ge_add_engine_package_module(GePkgModule_UnrealImportEditor
+	PACKAGE unreal-import
+	MODULE_NAME UnrealImport.Editor
+	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/unreal-import/Editor
+	KIND editor)
 
 # Create the Editor executable.
 #
@@ -2514,6 +2519,18 @@ endif()
 # First-party packages (Packages/eztree, ...) staged next to Editor.exe;
 # the package resolver's implicit engine-package scan mounts them per project.
 ge_stage_packages(Editor KINDS runtime editor)
+
+# Build and stage the in-tree .NET 10 UnrealConverter assembly beside the
+# staged unreal-import package when dotnet is on PATH.
+find_program(GE_UNREAL_CONVERTER_DOTNET dotnet)
+if(GE_UNREAL_CONVERTER_DOTNET AND EXISTS "${CMAKE_SOURCE_DIR}/Tools/UnrealConverter/UnrealConverter.csproj")
+	add_custom_command(TARGET Editor POST_BUILD
+		COMMAND "${GE_UNREAL_CONVERTER_DOTNET}" build
+			"${CMAKE_SOURCE_DIR}/Tools/UnrealConverter/UnrealConverter.csproj"
+			-c Release --nologo
+			-o "$<TARGET_FILE_DIR:Editor>/Packages/unreal-import/Tools"
+		COMMENT "Building and staging UnrealConverter.dll into Packages/unreal-import/Tools")
+endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     set(_ge_collaboration_source "${CMAKE_SOURCE_DIR}/Tools/SceneCollaboration")
     set(_ge_collaboration_dest "$<TARGET_FILE_DIR:Editor>/Tools/SceneCollaboration")

@@ -60,10 +60,24 @@ int32 CORECLR_DELEGATE_CALLTYPE ConverterWriteThunk(void* user, int32 stream,
     return ctx->CancelRequested->load(std::memory_order_relaxed) ? 1 : 0;
 }
 
+std::basic_string<char_t> ToHostString(std::string_view asciiOrUtf8) {
+#ifdef _WIN32
+    std::basic_string<char_t> out;
+    out.reserve(asciiOrUtf8.size());
+    for (unsigned char c : asciiOrUtf8)
+        out.push_back(static_cast<char_t>(c));
+    return out;
+#else
+    return std::basic_string<char_t>(asciiOrUtf8.begin(), asciiOrUtf8.end());
+#endif
+}
+
 } // namespace
 
-ConverterRunResult RunConverterHosted(
+ConverterRunResult RunHostedManagedConverter(
     const std::filesystem::path& converterDll,
+    std::string_view managedTypeName,
+    std::string_view managedMethodName,
     const std::vector<std::string>& args,
     const std::function<void(const std::string&)>& onStdoutLine,
     const std::atomic<bool>& cancelRequested) {
@@ -71,7 +85,7 @@ ConverterRunResult RunConverterHosted(
 
     std::error_code ec;
     if (converterDll.empty() || !std::filesystem::exists(converterDll, ec)) {
-        result.StderrTail = "UnityConverter.dll is not staged next to the editor: " +
+        result.StderrTail = "Converter assembly is not staged next to the editor: " +
                             converterDll.string();
         return result;
     }
@@ -79,7 +93,7 @@ ConverterRunResult RunConverterHosted(
     auto& clr = EngineCore::GetInstance().GetScriptManager().GetCLRHost();
     if (!clr.IsInitialized()) {
         result.StderrTail =
-            "The scripting runtime is not initialized; the hosted Unity converter "
+            "The scripting runtime is not initialized; the hosted converter "
             "requires the .NET runtime the editor's scripting already uses.";
         return result;
     }
@@ -88,12 +102,13 @@ ConverterRunResult RunConverterHosted(
                                                               int32 argvByteLen,
                                                               void* writeFn, void* user);
     void* fnRaw = nullptr;
+    const auto hostType = ToHostString(managedTypeName);
+    const auto hostMethod = ToHostString(managedMethodName);
     const int32 resolveRc = clr.ResolveManagedUco(
-        converterDll, GE_HOST_STR("GameEngine.UnityConverter.EditorHost, UnityConverter"),
-        GE_HOST_STR("Run"), &fnRaw);
+        converterDll, hostType.c_str(), hostMethod.c_str(), &fnRaw);
     if (resolveRc != 0 || fnRaw == nullptr) {
-        Logger::Log::Warning("UnityImport: EditorHost.Run resolve failed (hostfxr rc=0x{:X})",
-                             static_cast<uint32>(resolveRc));
+        Logger::Log::Warning("HostedConverter: {}.{} resolve failed (hostfxr rc=0x{:X})",
+                             managedTypeName, managedMethodName, static_cast<uint32>(resolveRc));
         result.StderrTail = "Could not resolve the hosted converter entry point "
                             "(hostfxr rc=" + std::to_string(resolveRc) + ").";
         return result;
@@ -119,6 +134,16 @@ ConverterRunResult RunConverterHosted(
         onStdoutLine(ctx.StdoutAcc); // trailing line without a newline
     result.StderrTail = std::move(ctx.StderrTail);
     return result;
+}
+
+ConverterRunResult RunConverterHosted(
+    const std::filesystem::path& converterDll,
+    const std::vector<std::string>& args,
+    const std::function<void(const std::string&)>& onStdoutLine,
+    const std::atomic<bool>& cancelRequested) {
+    return RunHostedManagedConverter(
+        converterDll, "GameEngine.UnityConverter.EditorHost, UnityConverter", "Run",
+        args, onStdoutLine, cancelRequested);
 }
 
 } // namespace GameEngine

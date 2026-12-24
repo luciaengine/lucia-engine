@@ -9,6 +9,7 @@ using GameEngine::Graph::GraphTypeRegistry;
 using GameEngine::Graph::Kind;
 using GameEngine::Graph::kKindIdGameLogic;
 using GameEngine::Graph::kKindIdMaterial;
+using GameEngine::Graph::kKindIdProceduralGeometry;
 
 TEST(GraphTypeRegistryTest, BuiltinsAreRegistered)
 {
@@ -21,6 +22,11 @@ TEST(GraphTypeRegistryTest, BuiltinsAreRegistered)
     ASSERT_NE(material, nullptr);
     EXPECT_EQ(material->DisplayName, "Shader Graph");
     EXPECT_EQ(material->FileExtension, ".glsl");
+
+    const GraphTypeDesc* procedural = GraphTypeRegistry::Get().Find(kKindIdProceduralGeometry);
+    ASSERT_NE(procedural, nullptr);
+    EXPECT_EQ(procedural->DisplayName, "Procedural Geometry");
+    EXPECT_EQ(procedural->FileExtension, ".graph");
 }
 
 TEST(GraphTypeRegistryTest, KindIdRoundTrip)

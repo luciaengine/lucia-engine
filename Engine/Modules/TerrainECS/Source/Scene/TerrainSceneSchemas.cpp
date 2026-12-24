@@ -1,4 +1,5 @@
 #include "Scene/SceneSchemaRegistry.h"
+#include "Scene/SceneIO.h"
 #include "Scene/SceneValue.h"
 #include "Scene/RenderLayerMaskText.h"
 
@@ -327,6 +328,14 @@ public:
                 c.TerrainAssetGuid.Clear();
                 c.TerrainAssetType = 0;
             }
+            else if (sv.Kind == SceneValueKind::AssetRef)
+            {
+                AssetReference ref{};
+                if (!TryResolveAssetReference(ctx, sv, AssetType::Texture, ref, outError))
+                    return false;
+                c.TerrainAssetGuid.Set(ref.guid);
+                c.TerrainAssetType = static_cast<uint32>(AssetType::Texture);
+            }
             else if (sv.Kind == SceneValueKind::GuidRef || sv.Kind == SceneValueKind::String)
             {
                 // A scene file quotes the GUID (String); set_component hands the schema the bare
@@ -562,6 +571,13 @@ public:
             {
                 c.MaterialLibraryGuid.Clear();
             }
+            else if (sv.Kind == SceneValueKind::AssetRef)
+            {
+                AssetReference ref{};
+                if (!TryResolveAssetReference(ctx, sv, AssetType::TerrainMaterialLibrary, ref, outError))
+                    return false;
+                c.MaterialLibraryGuid.Set(ref.guid);
+            }
             else if (sv.Kind == SceneValueKind::GuidRef || sv.Kind == SceneValueKind::String)
             {
                 // Malformed text must FAIL loudly rather than Set: GUID's string
@@ -615,6 +631,13 @@ public:
             if (long long clearSentinel = 0; TryReadIntValue(sv, clearSentinel) && clearSentinel == 0)
             {
                 c.LayerAlbedoTexture[layer].Clear();
+            }
+            else if (sv.Kind == SceneValueKind::AssetRef)
+            {
+                AssetReference ref{};
+                if (!TryResolveAssetReference(ctx, sv, AssetType::Texture, ref, outError))
+                    return false;
+                c.LayerAlbedoTexture[layer].Set(ref.guid);
             }
             else if (sv.Kind == SceneValueKind::GuidRef || sv.Kind == SceneValueKind::String)
             {

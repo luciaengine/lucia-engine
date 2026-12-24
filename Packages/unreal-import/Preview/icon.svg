@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Unreal Asset Importer</title>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22354D"/>
+      <stop offset="1" stop-color="#141E2E"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#surface)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#8CC8FF" stroke-opacity="0.22"/>
+  <g fill="none" stroke="#8CC8FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M21 19v17c0 6 4.5 10 11 10s11-4 11-10V19"/>
+    <path d="M32 12v16m-6-6 6 6 6-6"/>
+  </g>
+</svg>

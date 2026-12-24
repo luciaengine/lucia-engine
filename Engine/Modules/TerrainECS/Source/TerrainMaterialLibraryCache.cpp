@@ -79,8 +79,19 @@ const std::vector<TerrainMaterialEntry>* TerrainMaterialLibraryCache::Get(
     }
 
     m_Pending.erase(guid);
+    std::vector<TerrainMaterialEntry> resolvedEntries = library->GetMaterials();
+    const std::filesystem::path libraryPath = library->GetPath();
+    for (TerrainMaterialEntry& entry : resolvedEntries)
+    {
+        if (entry.AlbedoTexture.IsNull() && !entry.AlbedoTexturePath.empty())
+            entry.AlbedoTexture = assetManager.ResolveAssetGuidFromReference(entry.AlbedoTexturePath, libraryPath);
+        if (entry.NormalTexture.IsNull() && !entry.NormalTexturePath.empty())
+            entry.NormalTexture = assetManager.ResolveAssetGuidFromReference(entry.NormalTexturePath, libraryPath);
+        if (entry.OrmTexture.IsNull() && !entry.OrmTexturePath.empty())
+            entry.OrmTexture = assetManager.ResolveAssetGuidFromReference(entry.OrmTexturePath, libraryPath);
+    }
     const std::vector<TerrainMaterialEntry>& adopted =
-        m_Libraries.emplace(guid, library->GetMaterials()).first->second;
+        m_Libraries.emplace(guid, std::move(resolvedEntries)).first->second;
     // Ahead of the return, because the caller resolves these very GUIDs to bindless indices the
     // moment it has the entries — and a texture uploaded before its kind is known is uploaded
     // wrong (a normal map as sRGB decodes to garbage vectors).

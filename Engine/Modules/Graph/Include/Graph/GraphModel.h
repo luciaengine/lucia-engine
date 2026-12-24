@@ -15,6 +15,7 @@ inline constexpr int kModelFormatVersion = 2;
 inline constexpr std::string_view kKindIdGameLogic = "game_logic";
 inline constexpr std::string_view kKindIdMaterial = "material";
 inline constexpr std::string_view kKindIdAnimation = "animation";
+inline constexpr std::string_view kKindIdProceduralGeometry = "procedural_geometry";
 
 /**
  * Builtin palettes. Additional graph kinds Register() a string id; they do

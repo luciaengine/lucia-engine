@@ -919,6 +919,7 @@ add_executable(ScriptingAbiIntegrationTests
     # through the hosting seam the import modal calls (an EditorSDK TU, which
     # needs only Engine).
     Integration/UnityImportHostedConverterTests.cpp
+    Integration/UnrealImportHostedConverterTests.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Assets/UnityImportHostedConverter.cpp
     ${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
 )
@@ -945,6 +946,15 @@ ge_managed_fixture_paths(ScriptingAbiIntegrationTests)
 ge_stage_test_directory(ScriptingAbiIntegrationTests
   "${CMAKE_SOURCE_DIR}/Packages"
   "TestData/Packages")
+find_program(GE_TEST_UNREAL_CONVERTER_DOTNET dotnet)
+if(GE_TEST_UNREAL_CONVERTER_DOTNET AND EXISTS "${CMAKE_SOURCE_DIR}/Tools/UnrealConverter/UnrealConverter.csproj")
+  add_custom_command(TARGET ScriptingAbiIntegrationTests POST_BUILD
+    COMMAND "${GE_TEST_UNREAL_CONVERTER_DOTNET}" build
+      "${CMAKE_SOURCE_DIR}/Tools/UnrealConverter/UnrealConverter.csproj"
+      -c Release --nologo
+      -o "$<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/TestData/Packages/unreal-import/Tools"
+    COMMENT "Building and staging UnrealConverter.dll for ScriptingAbiIntegrationTests")
+endif()
 # ProjectScriptsOnOpenTests compile through the compile server staged beside this suite.
 if(TARGET StageTestCompileServerHost)
   add_dependencies(ScriptingAbiIntegrationTests StageTestCompileServerHost)

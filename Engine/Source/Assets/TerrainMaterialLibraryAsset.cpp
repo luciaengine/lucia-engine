@@ -28,20 +28,50 @@ std::string GuidToJson(const GUID& guid)
     return guid.IsNull() ? std::string{} : guid.ToString();
 }
 
-GUID GuidFromJson(const nlohmann::json& j, const char* key)
+bool LooksLikeGuidText(const std::string& text)
 {
+    if (text.size() != 36)
+        return false;
+    for (std::size_t i = 0; i < 36; ++i)
+    {
+        const char ch = text[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23)
+        {
+            if (ch != '-')
+                return false;
+        }
+        else if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void ReadTextureRef(const nlohmann::json& j, const char* key, GUID& outGuid, std::string& outPath)
+{
+    outGuid = GUID{};
+    outPath.clear();
     if (!j.contains(key) || !j[key].is_string())
-        return GUID{};
+        return;
     const std::string text = j[key].get<std::string>();
     if (text.empty())
-        return GUID{};
-    try
+        return;
+    if (LooksLikeGuidText(text))
     {
-        return GUID(text);
+        try
+        {
+            outGuid = GUID(text);
+        }
+        catch (...)
+        {
+            outGuid = GUID{};
+        }
     }
-    catch (...)
+    else if (text.find('/') != std::string::npos || text.find('\\') != std::string::npos ||
+             text.find('.') != std::string::npos)
     {
-        return GUID{};
+        outPath = text;
     }
 }
 
@@ -63,10 +93,16 @@ nlohmann::json EntryToJson(const TerrainMaterialEntry& e)
     // a plain tinted material's entry stays readable by eye.
     if (const std::string albedoTex = GuidToJson(e.AlbedoTexture); !albedoTex.empty())
         j["albedoTexture"] = albedoTex;
+    else if (!e.AlbedoTexturePath.empty())
+        j["albedoTexture"] = e.AlbedoTexturePath;
     if (const std::string normalTex = GuidToJson(e.NormalTexture); !normalTex.empty())
         j["normalTexture"] = normalTex;
+    else if (!e.NormalTexturePath.empty())
+        j["normalTexture"] = e.NormalTexturePath;
     if (const std::string ormTex = GuidToJson(e.OrmTexture); !ormTex.empty())
         j["ormTexture"] = ormTex;
+    else if (!e.OrmTexturePath.empty())
+        j["ormTexture"] = e.OrmTexturePath;
     if (e.HexTiling)
         j["hexTiling"] = true;
     if (e.Retired)
@@ -204,9 +240,9 @@ bool EntryFromJson(const nlohmann::json& j, TerrainMaterialEntry& out)
     if (!ReadFloat(j, "variationScale", e.VariationScale))
         return false;
 
-    e.AlbedoTexture = GuidFromJson(j, "albedoTexture");
-    e.NormalTexture = GuidFromJson(j, "normalTexture");
-    e.OrmTexture = GuidFromJson(j, "ormTexture");
+    ReadTextureRef(j, "albedoTexture", e.AlbedoTexture, e.AlbedoTexturePath);
+    ReadTextureRef(j, "normalTexture", e.NormalTexture, e.NormalTexturePath);
+    ReadTextureRef(j, "ormTexture", e.OrmTexture, e.OrmTexturePath);
 
     if (!ReadBool(j, "hexTiling", e.HexTiling))
         return false;

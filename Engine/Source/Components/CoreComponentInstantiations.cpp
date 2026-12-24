@@ -6,6 +6,7 @@
 #include "Components/Measure/MeasureComponent.h"
 #include "Components/Name.h"
 #include "Components/PrefabInstance.h"
+#include "Components/ProceduralGraphRef.h"
 #include "Components/Rendering/FarRepresentation.h"
 #include "Components/Rendering/LensFlareSource.h"
 #include "Components/Rendering/Light.h"
@@ -53,6 +54,7 @@ GE_INSTANTIATE_ENGINE_COMPONENT(Components::MeasureComponent);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::MeshRenderer);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::SplinePaving);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::PrefabInstance);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::ProceduralGraphRef);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::SplineComponent);
 // The editor reads and adds it: the far form tracker and the inspector.
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::FarRepresentation);
