@@ -607,7 +607,8 @@ void main()
                         else
                             sampleDiff += ambAdd;
                     }
-                    EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+                    if (!PtCombineBounceEnv(bounce))
+                        EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
                     EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
                 }
 
@@ -620,10 +621,13 @@ void main()
                     sampleDiff, sampleSpec);
                 if (needNextBounce && PtUseRoulette(bounce, gIsGlass))
                 {
-                    float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
-                    if (Rand01(seed) > pRR)
-                        break;
-                    throughput /= pRR;
+                    float pRR = PtRouletteSurvival(bounce, throughput);
+                    if (pRR < 1.0)
+                    {
+                        if (Rand01(seed) > pRR)
+                            break;
+                        throughput /= pRR;
+                    }
                 }
             }
 

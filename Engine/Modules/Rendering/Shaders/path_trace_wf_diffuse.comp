@@ -190,7 +190,8 @@ void main()
                 else
                     sampleDiff += ambAdd;
             }
-            EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+            if (!PtCombineBounceEnv(bounce))
+                EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
             // Average just the new direct connection. Scaling the running
             // sum keeps the continuation throughput live and unchanged.
             bool paired = bounce == 1u && (stateFlags & kWfStatePairedDiffuse) != 0u;
@@ -221,11 +222,14 @@ void main()
 
         if (needNext && PtUseRoulette(bounce, isGlass))
         {
-            float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
-            if (Rand01(seed) > pRR)
-                needNext = false;
-            else
-                throughput /= pRR;
+            float pRR = PtRouletteSurvival(bounce, throughput);
+            if (pRR < 1.0)
+            {
+                if (Rand01(seed) > pRR)
+                    needNext = false;
+                else
+                    throughput /= pRR;
+            }
         }
 
 #ifdef GE_PT_OPAQUE_GEOMETRY

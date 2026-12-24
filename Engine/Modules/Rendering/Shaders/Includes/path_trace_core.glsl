@@ -1638,7 +1638,23 @@ bool PtRedistributeLightSamples()
 // segments and let the last opaque receiver connect to the lights.
 bool PtUseRoulette(uint bounce, bool primaryGlass)
 {
+    if (bounce >= 1u && !primaryGlass && uTraceCfg.y == 1u && (uFlags.z & 1u) != 0u && uFlags.y != 0u)
+        return true;
     return bounce >= 2u && !(bounce <= 3u && primaryGlass && PtRedistributeLightSamples());
+}
+
+// On bounce 1 keep high-throughput stationary paths alive and raise the
+// survival floor so early accumulation avoids large throughput spikes.
+float PtRouletteSurvival(uint bounce, vec3 throughput)
+{
+    float maxT = max(throughput.r, max(throughput.g, throughput.b));
+    if (bounce == 1u)
+    {
+        if (uFlags.w == 0u && maxT >= 0.35)
+            return 1.0;
+        return clamp(maxT, uFlags.w == 0u ? 0.20 : 0.15, 0.95);
+    }
+    return clamp(maxT, 0.05, 0.95);
 }
 
 bool PtConnectLight(bool isFinalBounce, bool primaryGlass)
@@ -2137,6 +2153,53 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
     }
 }
 
+bool PtCombineBounceEnv(uint bounce)
+{
+    return bounce >= 1u && uNonAmbientCount > 1u && uTraceCfg.y == 1u &&
+           (uFlags.z & 3u) == 3u && uFlags.y != 0u && uTraceCfg.w == 0u &&
+           !PtStandaloneEmitterPair();
+}
+
+// Evaluate one MIS-weighted environment NEE candidate without tracing visibility
+// so RIS can share a single shadow ray between analytic lights and the environment.
+bool PtSampleEnvCandidate(GE_HitSurface hs, uint bounce, inout uint seed,
+                          out vec3 outDir, out vec3 outDiff, out vec3 outSpec, out float outWeight)
+{
+    outDir = vec3(0.0);
+    outDiff = vec3(0.0);
+    outSpec = vec3(0.0);
+    outWeight = 0.0;
+    vec3 envDir;
+    float pdfEnv;
+    if (!SampleEnvMap(seed, envDir, pdfEnv))
+        return false;
+    float nDotL = dot(hs.Surf.N, envDir);
+    if (nDotL <= 0.0)
+        return false;
+    vec3 envRad = max(vec3(0.0), textureLod(uSkyIrradiance, envDir, 0.0).rgb) * max(0.05, uScalarParams.x);
+    float nDotH, vDotH;
+    vec3 brdfDiff, brdfSpec;
+    EvaluateBrdfSplit(hs.Surf, hs.V, envDir, brdfDiff, brdfSpec, nDotH, vDotH);
+    vec3 H = normalize(hs.V + envDir);
+    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
+    float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
+    float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
+    float pdfDiff = nDotL / kPi;
+    float pdfBsdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
+    float wMis = PtLightMisWeight(bounce, pdfEnv, pdfBsdf);
+    float invPdfW = wMis / max(1e-6, pdfEnv);
+    vec3 eDiff = brdfDiff * envRad * nDotL * invPdfW;
+    vec3 eSpec = (bounce == 0u && !PtPrimarySpecNee(hs)) ? vec3(0.0) : (brdfSpec * envRad * nDotL * invPdfW);
+    float w = Luminance(eDiff + eSpec);
+    if (w <= 0.0)
+        return false;
+    outDir = envDir;
+    outDiff = eDiff / w;
+    outSpec = eSpec / w;
+    outWeight = w;
+    return true;
+}
+
 void PtAccumulateLocal(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
                        uint li, vec2 lUv, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
@@ -2219,6 +2282,22 @@ void EvalExactNeeWithMode(GE_HitSurface hs, vec3 throughput, uint bounce, bool s
                 winDist = lDist;
                 winDiff = lDiff / w;
                 winSpec = lSpec / w;
+            }
+        }
+        if (PtCombineBounceEnv(bounce))
+        {
+            vec3 envDir, envDiff, envSpec;
+            float envW;
+            if (PtSampleEnvCandidate(hs, bounce, seed, envDir, envDiff, envSpec, envW))
+            {
+                wSum += envW;
+                if (Rand01(seed) * wSum < envW)
+                {
+                    winDir = envDir;
+                    winDist = 10000.0;
+                    winDiff = envDiff;
+                    winSpec = envSpec;
+                }
             }
         }
         if (wSum > 0.0 && (winDist <= 0.004 || !TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, winDir, winDist)))
