@@ -49,7 +49,8 @@ inline ::GameEngine::Rendering::MaterialDepthClass ClassifyMaterialDepthClass(co
     const bool dependent =
         mat.GetAlphaMode() != ::GameEngine::MaterialAlphaMode::Opaque // Mask or Blend
         || MaterialDeformsVertices(mat)
-        || R::HasKeyword(keywords, R::MaterialKeyword::Transmission);
+        || R::HasKeyword(keywords, R::MaterialKeyword::Transmission)
+        || R::HasKeyword(keywords, R::MaterialKeyword::ParallaxSilhouette);
     if (dependent)
         return R::MaterialDepthClass::MaterialDependent;
     return mat.IsDoubleSided() ? R::MaterialDepthClass::EligibleDoubleSided

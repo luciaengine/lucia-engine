@@ -296,8 +296,37 @@ TEST(MaterialKeywordDerivation, BoundHeightMapOnTheStandardSurfaceDerivesParalla
     ShaderVariantKey key{};
     EXPECT_EQ(ApplyParallaxKeyword(key, HeightMappedDocument(), &slots.DeclaredSlots), ParallaxRefusal::None);
     EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::Parallax));
+    EXPECT_FALSE(HasKeyword(key.materialKeywords, MaterialKeyword::ParallaxSilhouette));
     const auto defines = GenerateDefines(key, "StandardPBR");
     EXPECT_NE(std::find(defines.begin(), defines.end(), "GE_PARALLAX_ENABLED"), defines.end());
+    EXPECT_EQ(std::find(defines.begin(), defines.end(), "GE_PARALLAX_SILHOUETTE"), defines.end());
+}
+
+TEST(MaterialKeywordDerivation, ReliefSilhouetteDerivesAndClearsParallaxSilhouette)
+{
+    const TextureSlotResolution slots = ShippedSurfaceSlots("standard_pbr.glsl");
+    auto doc = HeightMappedDocument();
+    doc.properties["reliefSilhouette"] = 1.0f;
+    ShaderVariantKey key{};
+    EXPECT_EQ(ApplyParallaxKeyword(key, doc, &slots.DeclaredSlots), ParallaxRefusal::None);
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::Parallax));
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::ParallaxSilhouette));
+    const auto defines = GenerateDefines(key, "StandardPBR");
+    EXPECT_NE(std::find(defines.begin(), defines.end(), "GE_PARALLAX_SILHOUETTE"), defines.end());
+
+    // Turning silhouette off or removing the height map clears ParallaxSilhouette.
+    doc.properties["reliefSilhouette"] = 0.0f;
+    EXPECT_EQ(ApplyParallaxKeyword(key, doc, &slots.DeclaredSlots), ParallaxRefusal::None);
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::Parallax));
+    EXPECT_FALSE(HasKeyword(key.materialKeywords, MaterialKeyword::ParallaxSilhouette));
+
+    doc.properties["reliefSilhouette"] = 3.0f;
+    EXPECT_EQ(ApplyParallaxKeyword(key, doc, &slots.DeclaredSlots), ParallaxRefusal::None);
+    EXPECT_TRUE(HasKeyword(key.materialKeywords, MaterialKeyword::ParallaxSilhouette));
+    doc.textures.erase("heightMap");
+    EXPECT_EQ(ApplyParallaxKeyword(key, doc, &slots.DeclaredSlots), ParallaxRefusal::None);
+    EXPECT_FALSE(HasKeyword(key.materialKeywords, MaterialKeyword::Parallax));
+    EXPECT_FALSE(HasKeyword(key.materialKeywords, MaterialKeyword::ParallaxSilhouette));
 }
 
 // The surface light-occlusion keyword reaches the shading shapes only: a key that shades nothing

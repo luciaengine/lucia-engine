@@ -36,6 +36,10 @@
 const int kParallaxLinearStepBudget = 12;
 const int kParallaxRefinementBudget = 0;
 const int kParallaxShadowStepBudget = 0;
+#elif defined(GE_PARALLAX_SILHOUETTE)
+const int kParallaxLinearStepBudget = 48;
+const int kParallaxRefinementBudget = 8;
+const int kParallaxShadowStepBudget = 16;
 #else
 const int kParallaxLinearStepBudget = 32;
 // Refinement divides the bracketing step into min(n, this) parts, so the hit lands within 1/n^2 of
@@ -72,6 +76,15 @@ const float kParallaxMinFootprintConditioning = 1.0e-4f;
 // millimetres, under a pixel except where a low sun rakes a surface near the camera. The penumbra lies
 // inside the shadow, so a wider one lightens the shadow of a thin joint (parallax design, D6).
 const float kParallaxShadowPenumbraWidth = 0.25f;
+// Smoothly attenuates self-shadow visibility as the directional light approaches the geometric
+// horizon so normal-mapped surfaces facing past the geometric terminator do not pop from shadowed
+// to lit.
+const float kParallaxShadowHorizonFade = 0.15f;
+#ifdef GE_PARALLAX_SILHOUETTE
+// Caps osculating curvature so the inner core radius remains outside degenerate zero thickness.
+const float kParallaxMaxCurvatureRatio = 1.05f;
+const float kParallaxHalfPi = 1.5707963f;
+#endif
 
 // The surface's texture-space frame at this pixel, solved from the screen-space derivatives.
 struct GE_ParallaxFrame
@@ -97,6 +110,19 @@ struct GE_ParallaxRay
     float depthMetres;  // metres along the view ray from the polygon to the ray's end at the full relief
                         // depth (faded); a hit lies rayDepth times this behind the polygon
 #endif
+#ifdef GE_PARALLAX_SILHOUETTE
+    float rayLengthMetres;    // 3D ray travel to core hit or shell/UV exit (0 on plain SetupRay)
+    float curvature;          // directional convex curvature along tangentRayDir (1 / metres)
+    float viewCosineRaw;      // |dot(V, N)| (clamped for flat rays)
+    float viewSineRaw;        // sqrt(max(1 - c^2, 0))
+    float viewReliefMetres;   // faded relief thickness used by shell depth along the view ray
+    float maxShellDepth;      // deepest normalized shell depth reached along 0..rayLengthMetres
+    vec3 tangentRayDir;       // unit tangent direction the view ray steps along (-viewInPlane / s)
+    vec2 surfaceUvPerMetre;   // uv0 change per metre along tangentRayDir
+    vec2 heightUvPerMetre;    // height-space UV change per metre along tangentRayDir
+    bool canClip;             // true when the ray exits the curved shell or [0, 1] UV bounds
+    bool preClipped;          // true when the entry UV already lies outside [0, 1] in UV-edge mode
+#endif
     int linearSteps;    // n = min(budget, ceil(E)); 0 below kParallaxSkipBelowPixels
 };
 
@@ -107,6 +133,10 @@ struct GE_ParallaxHit
     vec2 surfaceUvOffset; // the hit as a uv0 offset, repeats
     float rayDepth;       // 0 at the polygon surface, 1 at the full relief depth
     int fetches;          // height samples the march issued (the steps view reads it)
+#ifdef GE_PARALLAX_SILHOUETTE
+    bool clipped;              // true when the ray exited the shell or UV bounds without hitting relief
+    float normalRotationAngle; // radians to rotate the tangent frame in (N * faceSign, tangentRayDir)
+#endif
 };
 
 // The linear part of the height slot's affine tiling transform applied to a uv0 offset.
@@ -204,6 +234,19 @@ GE_ParallaxRay GE_ParallaxSetupRay(GE_ParallaxFrame frame, vec3 viewDirection, f
 #ifdef GE_PARALLAX_RELIEF_DEPTH
     ray.depthMetres = 0.0f;
 #endif
+#ifdef GE_PARALLAX_SILHOUETTE
+    ray.rayLengthMetres = 0.0f;
+    ray.curvature = 0.0f;
+    ray.viewCosineRaw = 1.0f;
+    ray.viewSineRaw = 0.0f;
+    ray.viewReliefMetres = 0.0f;
+    ray.maxShellDepth = 1.0f;
+    ray.tangentRayDir = vec3(0.0f, 0.0f, 0.0f);
+    ray.surfaceUvPerMetre = vec2(0.0f, 0.0f);
+    ray.heightUvPerMetre = vec2(0.0f, 0.0f);
+    ray.canClip = false;
+    ray.preClipped = false;
+#endif
     ray.linearSteps = 0;
     if (!frame.valid || !(reliefDepth > 0.0f))
         return ray;
@@ -238,6 +281,252 @@ GE_ParallaxRay GE_ParallaxSetupRay(GE_ParallaxFrame frame, vec3 viewDirection, f
     ray.heightUvEnd = GE_ParallaxHeightOffset(ray.surfaceUvEnd, heightTransformRow0, heightTransformRow1);
     return ray;
 }
+
+#ifdef GE_PARALLAX_SILHOUETTE
+// Directional convex curvature along tangentRayDir from screen-space normal derivatives.
+float GE_ParallaxDirectionCurvature(GE_ParallaxFrame frame, vec3 normalFootprintX, vec3 normalFootprintY,
+                                    vec3 tangentRayDir, float faceSign, float reliefMetres)
+{
+    vec2 dUv = GE_ParallaxSurfaceToUv0(frame, tangentRayDir);
+    vec2 stepPixels = vec2(frame.uvPerPixelY.y * dUv.x - frame.uvPerPixelY.x * dUv.y,
+                           frame.uvPerPixelX.x * dUv.y - frame.uvPerPixelX.y * dUv.x)
+                    / frame.uvFootprintDeterminant;
+    vec3 dNormalPerMetre = normalFootprintX * stepPixels.x + normalFootprintY * stepPixels.y;
+    float maxCurvature = 1.0f / max(reliefMetres * kParallaxMaxCurvatureRatio, 1.0e-4f);
+    return clamp(dot(dNormalPerMetre, tangentRayDir) * faceSign, 0.0f, maxCurvature);
+}
+
+// Arc length on the osculating circle of radius 1 / curvature at 3D ray distance t.
+float GE_ParallaxArcAtDistance(float t, float curvature, float viewCosine, float viewSine)
+{
+    if (!(t > 0.0f))
+        return 0.0f;
+    if (curvature > 1.0e-5f)
+    {
+        float radius = 1.0f / curvature;
+        return radius * atan(t * viewSine, radius - t * viewCosine);
+    }
+    return t * viewSine;
+}
+
+// Normalized shell depth (0 at outer polygon, 1 at viewReliefMetres below it) at 3D ray distance t.
+float GE_ParallaxShellDepthAtDistance(float t, float curvature, float viewCosine, float reliefMetres)
+{
+    if (!(t > 0.0f) || !(reliefMetres > 0.0f))
+        return 0.0f;
+    if (curvature > 1.0e-5f)
+    {
+        float radius = 1.0f / curvature;
+        float rho = sqrt(max(radius * radius - 2.0f * radius * viewCosine * t + t * t, 0.0f));
+        return (radius - rho) / reliefMetres;
+    }
+    return (t * viewCosine) / reliefMetres;
+}
+
+// Height-space UV at normalized march parameter u in [0, 1].
+vec2 GE_ParallaxHeightUvAtParam(vec2 heightUv, GE_ParallaxRay ray, float u)
+{
+    if (ray.rayLengthMetres > 0.0f)
+    {
+        float arc = GE_ParallaxArcAtDistance(u * ray.rayLengthMetres, ray.curvature, ray.viewCosineRaw,
+                                             ray.viewSineRaw);
+        return heightUv + ray.heightUvPerMetre * arc;
+    }
+    return heightUv + ray.heightUvEnd * u;
+}
+
+// Normalized shell depth at normalized march parameter u in [0, 1].
+float GE_ParallaxShellDepthAtParam(GE_ParallaxRay ray, float u)
+{
+    if (ray.rayLengthMetres > 0.0f)
+        return GE_ParallaxShellDepthAtDistance(u * ray.rayLengthMetres, ray.curvature, ray.viewCosineRaw,
+                                               ray.viewReliefMetres);
+    return u;
+}
+
+// Rotates a vector in the orthonormal (axisN, axisT) plane by `angle` radians (axisN toward axisT).
+vec3 GE_ParallaxRotateVector(vec3 v, vec3 axisN, vec3 axisT, float angle)
+{
+    if (!(angle > 1.0e-5f))
+        return v;
+    float vn = dot(v, axisN);
+    float vt = dot(v, axisT);
+    vec3 perp = v - axisN * vn - axisT * vt;
+    float ca = cos(angle);
+    float sa = sin(angle);
+    return perp + axisN * (vn * ca - vt * sa) + axisT * (vn * sa + vt * ca);
+}
+
+// Sets up a silhouette-aware view ray. silhouetteMode: 0=Off, 1=Curved, 2=UV Edges, 3=Curved+UV Edges.
+GE_ParallaxRay GE_ParallaxSetupSilhouetteRay(GE_ParallaxFrame frame, vec3 viewDirection, float reliefDepth,
+                                             vec2 uv0, int silhouetteMode, vec3 normalFootprintX,
+                                             vec3 normalFootprintY, vec4 heightTransformRow0,
+                                             vec4 heightTransformRow1)
+{
+    if (silhouetteMode <= 0)
+        return GE_ParallaxSetupRay(frame, viewDirection, reliefDepth, heightTransformRow0, heightTransformRow1);
+
+    GE_ParallaxRay ray;
+    ray.heightUvEnd = vec2(0.0f, 0.0f);
+    ray.surfaceUvEnd = vec2(0.0f, 0.0f);
+    ray.shiftPixels = 0.0f;
+    ray.reliefMetres = 0.0f;
+    ray.faceSign = 1.0f;
+#ifdef GE_PARALLAX_RELIEF_DEPTH
+    ray.depthMetres = 0.0f;
+#endif
+    ray.rayLengthMetres = 0.0f;
+    ray.curvature = 0.0f;
+    ray.viewCosineRaw = 1.0f;
+    ray.viewSineRaw = 0.0f;
+    ray.viewReliefMetres = 0.0f;
+    ray.maxShellDepth = 1.0f;
+    ray.tangentRayDir = vec3(0.0f, 0.0f, 0.0f);
+    ray.surfaceUvPerMetre = vec2(0.0f, 0.0f);
+    ray.heightUvPerMetre = vec2(0.0f, 0.0f);
+    ray.canClip = false;
+    ray.preClipped = false;
+    ray.linearSteps = 0;
+
+    if (!frame.valid || !(reliefDepth > 0.0f))
+        return ray;
+
+    float heightDeterminant = heightTransformRow0.x * heightTransformRow1.y - heightTransformRow0.y * heightTransformRow1.x;
+    float surfaceAreaPerRepeat = length(cross(frame.axisU, frame.axisV));
+    if (!(abs(heightDeterminant) > 0.0f) || !(surfaceAreaPerRepeat > 0.0f))
+        return ray;
+
+    bool curvedOn = silhouetteMode == 1 || silhouetteMode == 3;
+    bool uvClipOn = silhouetteMode == 2 || silhouetteMode == 3;
+    if (uvClipOn && (uv0.x < 0.0f || uv0.x > 1.0f || uv0.y < 0.0f || uv0.y > 1.0f))
+    {
+        ray.preClipped = true;
+        return ray;
+    }
+
+    float reliefMetres = reliefDepth * sqrt(surfaceAreaPerRepeat / abs(heightDeterminant));
+    ray.reliefMetres = reliefMetres;
+
+    float viewCosineSigned = dot(viewDirection, frame.normal);
+    ray.faceSign = viewCosineSigned < 0.0f ? -1.0f : 1.0f;
+    float c = clamp(abs(viewCosineSigned), 0.0f, 1.0f);
+    vec3 viewInPlane = viewDirection - frame.normal * viewCosineSigned;
+    float s = length(viewInPlane);
+    vec3 tangentRayDir = s > 1.0e-5f ? viewInPlane * (-1.0f / s) : vec3(0.0f, 0.0f, 0.0f);
+    vec2 surfaceUvPerMetre = s > 1.0e-5f ? GE_ParallaxSurfaceToUv0(frame, tangentRayDir) : vec2(0.0f, 0.0f);
+    vec2 heightUvPerMetre = GE_ParallaxHeightOffset(surfaceUvPerMetre, heightTransformRow0, heightTransformRow1);
+    float curvature = (curvedOn && s > 1.0e-5f)
+                          ? GE_ParallaxDirectionCurvature(frame, normalFootprintX, normalFootprintY, tangentRayDir,
+                                                          ray.faceSign, reliefMetres)
+                          : 0.0f;
+
+    float tEnd = 0.0f;
+    bool exitsShell = false;
+    float maxDepth = 1.0f;
+    float cEval = curvature > 1.0e-5f ? c : max(c, kParallaxMinViewCosine);
+    if (curvature > 1.0e-5f)
+    {
+        float radius = 1.0f / curvature;
+        float disc = (radius * c) * (radius * c) - (2.0f * radius * reliefMetres - reliefMetres * reliefMetres);
+        if (disc >= 0.0f)
+        {
+            tEnd = max(radius * c - sqrt(disc), 0.0f);
+            exitsShell = false;
+            maxDepth = 1.0f;
+        }
+        else
+        {
+            tEnd = max(2.0f * radius * c, 0.0f);
+            exitsShell = true;
+            maxDepth = clamp((radius - radius * s) / reliefMetres, 0.0f, 1.0f);
+        }
+    }
+    else
+    {
+        tEnd = reliefMetres / cEval;
+        exitsShell = false;
+        maxDepth = 1.0f;
+    }
+
+    if (uvClipOn && s > 1.0e-5f)
+    {
+        float arcUvMax = 1.0e30f;
+        if (surfaceUvPerMetre.x > 1.0e-8f)
+            arcUvMax = min(arcUvMax, (1.0f - uv0.x) / surfaceUvPerMetre.x);
+        else if (surfaceUvPerMetre.x < -1.0e-8f)
+            arcUvMax = min(arcUvMax, -uv0.x / surfaceUvPerMetre.x);
+        if (surfaceUvPerMetre.y > 1.0e-8f)
+            arcUvMax = min(arcUvMax, (1.0f - uv0.y) / surfaceUvPerMetre.y);
+        else if (surfaceUvPerMetre.y < -1.0e-8f)
+            arcUvMax = min(arcUvMax, -uv0.y / surfaceUvPerMetre.y);
+        float fullArc = GE_ParallaxArcAtDistance(tEnd, curvature, cEval, s);
+        if (arcUvMax < fullArc)
+        {
+            float tUv = tEnd;
+            if (curvature > 1.0e-5f)
+            {
+                float radius = 1.0f / curvature;
+                float theta = curvature * max(arcUvMax, 0.0f);
+                float denom = s * cos(theta) + c * sin(theta);
+                tUv = denom > 1.0e-6f ? (radius * sin(theta)) / denom : tEnd;
+            }
+            else
+            {
+                tUv = max(arcUvMax, 0.0f) / s;
+            }
+            if (tUv < tEnd)
+            {
+                tEnd = max(tUv, 0.0f);
+                exitsShell = true;
+                float peakT = curvature > 1.0e-5f ? min(tEnd, (1.0f / curvature) * c) : tEnd;
+                maxDepth = clamp(GE_ParallaxShellDepthAtDistance(peakT, curvature, cEval, reliefMetres), 0.0f, 1.0f);
+            }
+        }
+    }
+
+    float totalArc = GE_ParallaxArcAtDistance(tEnd, curvature, cEval, s);
+    ray.shiftPixels = GE_ParallaxPixelLength(frame, surfaceUvPerMetre * totalArc);
+    float reliefPixels = s > 1.0e-5f ? GE_ParallaxPixelLength(frame, surfaceUvPerMetre * reliefMetres) : 0.0f;
+    float gatePixels = exitsShell ? max(ray.shiftPixels, reliefPixels) : ray.shiftPixels;
+    if (!(gatePixels >= kParallaxSkipBelowPixels))
+        return ray;
+
+    float fade = smoothstep(kParallaxSkipBelowPixels, kParallaxFullDepthFromPixels, gatePixels);
+    float viewReliefMetres = exitsShell ? reliefMetres : reliefMetres * fade;
+    if (!exitsShell && fade < 1.0f)
+    {
+        if (curvature > 1.0e-5f)
+        {
+            float radius = 1.0f / curvature;
+            float disc = (radius * c) * (radius * c) - (2.0f * radius * viewReliefMetres - viewReliefMetres * viewReliefMetres);
+            tEnd = disc >= 0.0f ? max(radius * c - sqrt(disc), 0.0f) : max(2.0f * radius * c, 0.0f);
+        }
+        else
+        {
+            tEnd = viewReliefMetres / cEval;
+        }
+        totalArc = GE_ParallaxArcAtDistance(tEnd, curvature, cEval, s);
+    }
+
+    ray.curvature = curvature;
+    ray.viewCosineRaw = cEval;
+    ray.viewSineRaw = s;
+    ray.viewReliefMetres = viewReliefMetres;
+    ray.rayLengthMetres = tEnd;
+    ray.maxShellDepth = maxDepth;
+    ray.tangentRayDir = tangentRayDir;
+    ray.surfaceUvPerMetre = surfaceUvPerMetre;
+    ray.heightUvPerMetre = heightUvPerMetre;
+    ray.canClip = exitsShell;
+    ray.surfaceUvEnd = surfaceUvPerMetre * totalArc;
+    ray.heightUvEnd = heightUvPerMetre * totalArc;
+#ifdef GE_PARALLAX_RELIEF_DEPTH
+    ray.depthMetres = tEnd;
+#endif
+    ray.linearSteps = max(exitsShell ? 1 : 0, int(min(ceil(max(ray.shiftPixels, 1.0f)), float(kParallaxLinearStepBudget))));
+    return ray;
+}
+#endif
 
 // The footprint of a pixel in height texels, as mip levels: x the geometric mean of the footprint
 // ellipse's axes, y its major axis. heightTexels: the height map's size in texels.
@@ -313,6 +602,15 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
     hit.surfaceUvOffset = vec2(0.0f, 0.0f);
     hit.rayDepth = 0.0f;
     hit.fetches = 0;
+#ifdef GE_PARALLAX_SILHOUETTE
+    hit.clipped = false;
+    hit.normalRotationAngle = 0.0f;
+    if (ray.preClipped)
+    {
+        hit.clipped = true;
+        return hit;
+    }
+#endif
     int steps = ray.linearSteps;
     if (steps <= 0)
         return hit;
@@ -329,6 +627,17 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
                            GE_ParallaxLayerDepth(first + 1, steps, stepDepth),
                            GE_ParallaxLayerDepth(first + 2, steps, stepDepth),
                            GE_ParallaxLayerDepth(first + 3, steps, stepDepth));
+#ifdef GE_PARALLAX_SILHOUETTE
+        vec4 heights = vec4(GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.x), lod),
+                            GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.y), lod),
+                            GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.z), lod),
+                            GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.w), lod));
+        hit.fetches += 4;
+        vec4 gaps = vec4(heights.x - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.x)),
+                         heights.y - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.y)),
+                         heights.z - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.z)),
+                         heights.w - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.w)));
+#else
         vec4 heights = vec4(GE_ParallaxSampleHeight(heightUv + ray.heightUvEnd * depths.x, lod),
                             GE_ParallaxSampleHeight(heightUv + ray.heightUvEnd * depths.y, lod),
                             GE_ParallaxSampleHeight(heightUv + ray.heightUvEnd * depths.z, lod),
@@ -336,6 +645,7 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
         hit.fetches += 4;
         vec4 gaps = vec4(heights.x - (1.0f - depths.x), heights.y - (1.0f - depths.y),
                          heights.z - (1.0f - depths.z), heights.w - (1.0f - depths.w));
+#endif
         int crossing = gaps.x >= 0.0f ? 0 : (gaps.y >= 0.0f ? 1 : (gaps.z >= 0.0f ? 2 : (gaps.w >= 0.0f ? 3 : 4)));
         if (crossing < 4)
         {
@@ -355,6 +665,32 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
         }
     }
 
+#ifdef GE_PARALLAX_SILHOUETTE
+    if (!crossed)
+    {
+        if (ray.canClip)
+        {
+            hit.clipped = true;
+            return hit;
+        }
+        hit.rayDepth = 1.0f;
+        if (ray.rayLengthMetres > 0.0f)
+        {
+            float endArc = GE_ParallaxArcAtDistance(ray.rayLengthMetres, ray.curvature, ray.viewCosineRaw,
+                                                    ray.viewSineRaw);
+            hit.heightUvOffset = ray.heightUvPerMetre * endArc;
+            hit.surfaceUvOffset = ray.surfaceUvPerMetre * endArc;
+            hit.normalRotationAngle = min(ray.curvature * endArc, kParallaxHalfPi);
+        }
+        else
+        {
+            hit.heightUvOffset = ray.heightUvEnd;
+            hit.surfaceUvOffset = ray.surfaceUvEnd;
+        }
+        return hit;
+    }
+#endif
+
     // A crossing at depth 0 means the undisplaced point already lies on the relief's top surface.
     if (!(belowDepth > 0.0f))
         return hit;
@@ -369,6 +705,17 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
                            bracketStart + partDepth * float(min(first + 1, parts - 1)),
                            bracketStart + partDepth * float(min(first + 2, parts - 1)),
                            bracketStart + partDepth * float(min(first + 3, parts - 1)));
+#ifdef GE_PARALLAX_SILHOUETTE
+        vec4 heights = vec4(GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.x), lod),
+                            GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.y), lod),
+                            GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.z), lod),
+                            GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, depths.w), lod));
+        hit.fetches += 4;
+        vec4 gaps = vec4(heights.x - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.x)),
+                         heights.y - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.y)),
+                         heights.z - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.z)),
+                         heights.w - (1.0f - GE_ParallaxShellDepthAtParam(ray, depths.w)));
+#else
         vec4 heights = vec4(GE_ParallaxSampleHeight(heightUv + ray.heightUvEnd * depths.x, lod),
                             GE_ParallaxSampleHeight(heightUv + ray.heightUvEnd * depths.y, lod),
                             GE_ParallaxSampleHeight(heightUv + ray.heightUvEnd * depths.z, lod),
@@ -376,6 +723,7 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
         hit.fetches += 4;
         vec4 gaps = vec4(heights.x - (1.0f - depths.x), heights.y - (1.0f - depths.y),
                          heights.z - (1.0f - depths.z), heights.w - (1.0f - depths.w));
+#endif
         int crossing = gaps.x >= 0.0f ? 0 : (gaps.y >= 0.0f ? 1 : (gaps.z >= 0.0f ? 2 : (gaps.w >= 0.0f ? 3 : 4)));
         if (crossing < 4)
         {
@@ -397,8 +745,24 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
 
     // aboveGap < 0 <= belowGap, so the denominator is positive.
     hit.rayDepth = aboveDepth + (belowDepth - aboveDepth) * (-aboveGap / (belowGap - aboveGap));
+#ifdef GE_PARALLAX_SILHOUETTE
+    if (ray.rayLengthMetres > 0.0f)
+    {
+        float hitArc = GE_ParallaxArcAtDistance(hit.rayDepth * ray.rayLengthMetres, ray.curvature,
+                                                ray.viewCosineRaw, ray.viewSineRaw);
+        hit.heightUvOffset = ray.heightUvPerMetre * hitArc;
+        hit.surfaceUvOffset = ray.surfaceUvPerMetre * hitArc;
+        hit.normalRotationAngle = min(ray.curvature * hitArc, kParallaxHalfPi);
+    }
+    else
+    {
+        hit.heightUvOffset = ray.heightUvEnd * hit.rayDepth;
+        hit.surfaceUvOffset = ray.surfaceUvEnd * hit.rayDepth;
+    }
+#else
     hit.heightUvOffset = ray.heightUvEnd * hit.rayDepth;
     hit.surfaceUvOffset = ray.surfaceUvEnd * hit.rayDepth;
+#endif
     return hit;
 }
 
@@ -412,11 +776,36 @@ GE_ParallaxHit GE_ParallaxHitAtDepth(GE_ParallaxRay ray, float depthOffsetMetres
     hit.surfaceUvOffset = vec2(0.0f, 0.0f);
     hit.rayDepth = 0.0f;
     hit.fetches = 0;
+#ifdef GE_PARALLAX_SILHOUETTE
+    hit.clipped = false;
+    hit.normalRotationAngle = 0.0f;
+    if (ray.preClipped)
+    {
+        hit.clipped = true;
+        return hit;
+    }
+#endif
     if (ray.linearSteps <= 0 || !(ray.depthMetres > 0.0f))
         return hit;
     hit.rayDepth = clamp(depthOffsetMetres / ray.depthMetres, 0.0f, 1.0f);
+#ifdef GE_PARALLAX_SILHOUETTE
+    if (ray.rayLengthMetres > 0.0f)
+    {
+        float hitArc = GE_ParallaxArcAtDistance(hit.rayDepth * ray.rayLengthMetres, ray.curvature,
+                                                ray.viewCosineRaw, ray.viewSineRaw);
+        hit.heightUvOffset = ray.heightUvPerMetre * hitArc;
+        hit.surfaceUvOffset = ray.surfaceUvPerMetre * hitArc;
+        hit.normalRotationAngle = min(ray.curvature * hitArc, kParallaxHalfPi);
+    }
+    else
+    {
+        hit.heightUvOffset = ray.heightUvEnd * hit.rayDepth;
+        hit.surfaceUvOffset = ray.surfaceUvEnd * hit.rayDepth;
+    }
+#else
     hit.heightUvOffset = ray.heightUvEnd * hit.rayDepth;
     hit.surfaceUvOffset = ray.surfaceUvEnd * hit.rayDepth;
+#endif
     return hit;
 }
 
@@ -463,6 +852,47 @@ GE_ParallaxReliefCheck GE_ParallaxCheckRelief(vec2 heightUv, GE_ParallaxRay ray,
     check.onRelief = gapLatest >= 0.0f;
     return check;
 }
+
+#ifdef GE_PARALLAX_SILHOUETTE
+// Silhouette-aware variant of GE_ParallaxCheckRelief: also rejects prepass depths farther than
+// the exiting ray length so pixels discarded by silhouette clipping in the prepass never paint
+// over sky or background geometry.
+GE_ParallaxReliefCheck GE_ParallaxCheckSilhouetteRelief(vec2 heightUv, GE_ParallaxRay ray, float rayDepth,
+                                                        float depthOffsetMetres, float depthOffsetError,
+                                                        float rayDepthError, float lod)
+{
+    GE_ParallaxReliefCheck check;
+    check.onRelief = true;
+    check.fetches = 0;
+    if (ray.preClipped || (ray.canClip && depthOffsetMetres > ray.depthMetres + depthOffsetError))
+    {
+        check.onRelief = false;
+        return check;
+    }
+    int steps = ray.linearSteps;
+    if (steps <= 0)
+        return check;
+    float parts = float(steps) * float(max(min(steps, kParallaxRefinementBudget), 1));
+    float gapAt = GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, rayDepth), lod) -
+                  (1.0f - GE_ParallaxShellDepthAtParam(ray, rayDepth));
+    check.fetches = 1;
+    if (gapAt >= -max(ray.maxShellDepth, 1.0e-4f) / parts)
+        return check;
+    float earliest = min(ceil((rayDepth - rayDepthError) * parts - 1.0e-3f) / parts, 1.0f);
+    float latest = min(ceil((rayDepth + rayDepthError) * parts - 1.0e-3f) / parts, 1.0f);
+    float gapEarliest = GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, earliest), lod) -
+                        (1.0f - GE_ParallaxShellDepthAtParam(ray, earliest));
+    check.fetches = 2;
+    check.onRelief = gapEarliest >= 0.0f;
+    if (check.onRelief || !(latest > earliest))
+        return check;
+    float gapLatest = GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, latest), lod) -
+                      (1.0f - GE_ParallaxShellDepthAtParam(ray, latest));
+    check.fetches = 3;
+    check.onRelief = gapLatest >= 0.0f;
+    return check;
+}
+#endif
 #endif
 
 // What the self-shadow hands back.
@@ -490,10 +920,16 @@ GE_ParallaxShadow GE_ParallaxSelfShadow(GE_ParallaxFrame frame, GE_ParallaxRay r
     shadow.fetches = 0;
     if (kParallaxShadowStepBudget <= 0 || !(ray.reliefMetres > 0.0f))
         return shadow;
+    if (!(dot(lightDirection, lightDirection) > 0.0f))
+        return shadow;
     float lightCosineSigned = dot(lightDirection, frame.normal);
     float lightCosine = lightCosineSigned * ray.faceSign;
     if (!(lightCosine > 0.0f))
+    {
+        shadow.light = 0.0f;
         return shadow;
+    }
+    float horizonFade = smoothstep(0.0f, kParallaxShadowHorizonFade, lightCosine);
 
     // The path the light takes from the full relief depth up to the polygon, and its length on screen.
     vec3 lightInPlane = lightDirection - frame.normal * lightCosineSigned;
@@ -501,7 +937,10 @@ GE_ParallaxShadow GE_ParallaxSelfShadow(GE_ParallaxFrame frame, GE_ParallaxRay r
     vec2 surfaceUvFullPath = GE_ParallaxSurfaceToUv0(frame, fullPathMetres);
     float fullPathPixels = GE_ParallaxPixelLength(frame, surfaceUvFullPath);
     if (!(fullPathPixels >= kParallaxShadowSkipBelowPixels))
+    {
+        shadow.light = horizonFade;
         return shadow;
+    }
 
     // The same path in height texels: its length over its length on screen is the footprint's
     // extent along it.
@@ -515,7 +954,10 @@ GE_ParallaxShadow GE_ParallaxSelfShadow(GE_ParallaxFrame frame, GE_ParallaxRay r
     float rise = 1.0f - pointHeight;
     float pathPixels = fullPathPixels * rise;
     if (!(pathPixels >= kParallaxSkipBelowPixels))
+    {
+        shadow.light = horizonFade;
         return shadow;
+    }
 
     int steps = int(min(ceil(pathPixels), float(kParallaxShadowStepBudget)));
     vec2 heightUvPath = heightUvFullPath * rise;
@@ -533,7 +975,7 @@ GE_ParallaxShadow GE_ParallaxSelfShadow(GE_ParallaxFrame frame, GE_ParallaxRay r
     shadow.fetches += steps;
     float occlusion = steepest / (rise * kParallaxShadowPenumbraWidth);
     float fade = smoothstep(kParallaxShadowSkipBelowPixels, kParallaxShadowFullFromPixels, fullPathPixels);
-    shadow.light = 1.0f - clamp(occlusion, 0.0f, 1.0f) * fade;
+    shadow.light = (1.0f - clamp(occlusion, 0.0f, 1.0f) * fade) * horizonFade;
     return shadow;
 }
 // GE_SHARED_PARALLAX_OCCLUSION_END

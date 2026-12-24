@@ -42,7 +42,7 @@ static FlatSet<std::string_view> BuildFloatScalarKeys()
           "flipbookColumns", "flipbookRows", "flipbookFps", "flipbookStartFrame",
           "hexTiling", "hexBlend", "hexRotation",
           "clearCoat", "clearCoatRoughness", "coatDarkening", "sheenRoughness", "fuzzRoughness", "anisotropy", "thickness",
-          "specularWeight", "specularIor", "clearCoatIor", "refractionDistance", "reliefDepth",
+          "specularWeight", "specularIor", "clearCoatIor", "refractionDistance", "reliefDepth", "reliefSilhouette",
           "thinFilmThickness", "thinFilmIor", "thinFilmWeight",
           "detailUVScale", "detailAlbedoStrength", "detailNormalStrength", "detailRoughnessStrength", "detailCavityStrength",
           "runtimeVirtualTextureBlend"})

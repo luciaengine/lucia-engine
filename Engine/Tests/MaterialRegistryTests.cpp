@@ -622,6 +622,32 @@ TEST(MaterialPrewarmVariantsTest, OnlyTheCameraPrepassWritesTheReliefDepth)
     Material::TestFactory::SetAlphaMode(relief, MaterialAlphaMode::Opaque);
     EXPECT_EQ(ClassifyMaterialDepthClass(relief), MaterialDepthClass::EligibleSingleSided);
 
+    // Silhouette parallax clips directional shadow cascades and is therefore material-dependent.
+    Material silhouette = Material::TestFactory::Create(GUID::Generate(), "ReliefSilhouetteProbe", 32u);
+    ShaderVariantKey silKey{};
+    silKey.materialKeywords = MaterialKeyword::Parallax | MaterialKeyword::ParallaxSilhouette;
+    Material::TestFactory::SetVariantKey(silhouette, silKey);
+    Material::TestFactory::SetAlphaMode(silhouette, MaterialAlphaMode::Opaque);
+    EXPECT_EQ(ClassifyMaterialDepthClass(silhouette), MaterialDepthClass::MaterialDependent);
+    const DepthSegmentPipelineChoice silCascade = ChooseDepthHeadPipeline(
+        pass, DepthPassType::ShadowCascade, false, false, true, true, /*shadesAlongRay=*/false,
+        /*parallaxSilhouette=*/true);
+    EXPECT_EQ(silCascade.Keywords,
+              pass | MaterialKeyword::DepthOnlyFragment | MaterialKeyword::ParallaxDepthOffset |
+                  MaterialKeyword::DirectionalCascade);
+    EXPECT_FALSE(silCascade.UseSharedDepth);
+    EXPECT_TRUE(silCascade.ComposesFragment);
+    const auto silPrewarm = MaterialPrewarmVariantKeys(
+        silKey, MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced, false, MaterialAlphaMode::Opaque);
+    ShaderVariantKey silWarmed = silKey;
+    silWarmed.vertexFlags = VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal |
+                            VertexAttributeFlags::HasUV0;
+    silWarmed.materialKeywords = silKey.materialKeywords | MaterialKeyword::Instanced |
+                                 MaterialKeyword::DepthOnlyFragment | MaterialKeyword::ParallaxDepthOffset |
+                                 MaterialKeyword::DirectionalCascade;
+    EXPECT_NE(std::find(silPrewarm.begin(), silPrewarm.end(), silWarmed), silPrewarm.end())
+        << "the silhouette shadow cascade head is warmed";
+
     ShaderVariantKey base{};
     base.vertexFlags = VertexAttributeFlags::StandardMesh;
     base.materialKeywords = MaterialKeyword::Parallax;

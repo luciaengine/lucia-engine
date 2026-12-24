@@ -74,6 +74,12 @@ struct GE_StandardRelief
 #ifdef GE_PARALLAX_READS_DEPTH
     bool hidden;                 // the prepass's depth here is something in front of the relief
 #endif
+#ifdef GE_PARALLAX_SILHOUETTE
+    bool clipped;                // true when the ray exited the curved shell or UV bounds
+    vec3 rotAxisN;               // seen-face normal axis for curved tangent-frame rotation
+    vec3 rotAxisT;               // tangent ray axis for curved tangent-frame rotation
+    float rotAngle;              // radians rotated around the osculating shell
+#endif
 };
 
 // The relief at this pixel. reliefDepth rides uParams16.y (LegacyMaterialLanes.h), a fraction of
@@ -84,7 +90,14 @@ GE_StandardRelief GE_StandardParallax(SurfaceInput sIn)
     vec4 heightRow1 = sIn.textureST2[GE_TEXSLOT_heightMap];
     GE_ParallaxFrame frame = GE_ParallaxBuildFrame(sIn.normalWS, sIn.tangentWS.xyz, sIn.positionFootprintX,
                                                    sIn.positionFootprintY, sIn.uvFootprint.xy, sIn.uvFootprint.zw);
+#ifdef GE_PARALLAX_SILHOUETTE
+    int silhouetteMode = int(clamp(floor(Mat.uParams3.z + 0.5), 0.0, 3.0));
+    GE_ParallaxRay ray = GE_ParallaxSetupSilhouetteRay(frame, sIn.viewDirWS, Mat.uParams16.y, sIn.uv0,
+                                                       silhouetteMode, sIn.normalFootprintX, sIn.normalFootprintY,
+                                                       heightRow0, heightRow1);
+#else
     GE_ParallaxRay ray = GE_ParallaxSetupRay(frame, sIn.viewDirWS, Mat.uParams16.y, heightRow0, heightRow1);
+#endif
     vec2 heightTexels = vec2(textureSize(GE_USER_TEXTURE(heightMap), 0));
     float lod = GE_ParallaxMarchLod(frame, heightRow0, heightRow1, heightTexels, ge_mipBiasParams.x);
     vec2 heightUv = GE_TransformUV(sIn.uv0, heightRow0, heightRow1);
@@ -92,7 +105,12 @@ GE_StandardRelief GE_StandardParallax(SurfaceInput sIn)
     // The prepass marched and wrote the hit's depth; rebuild the hit from it rather than march again.
     GE_ParallaxHit hit = GE_ParallaxHitAtDepth(ray, sIn.prepassDepthOffset);
     float rayDepthError = ray.depthMetres > 0.0 ? sIn.prepassDepthOffsetError / ray.depthMetres : 0.0;
+  #ifdef GE_PARALLAX_SILHOUETTE
+    GE_ParallaxReliefCheck check = GE_ParallaxCheckSilhouetteRelief(
+        heightUv, ray, hit.rayDepth, sIn.prepassDepthOffset, sIn.prepassDepthOffsetError, rayDepthError, lod);
+  #else
     GE_ParallaxReliefCheck check = GE_ParallaxCheckRelief(heightUv, ray, hit.rayDepth, rayDepthError, lod);
+  #endif
     hit.fetches = check.fetches;
 #else
     GE_ParallaxHit hit = GE_ParallaxMarch(heightUv, ray, lod);
@@ -102,9 +120,31 @@ GE_StandardRelief GE_StandardParallax(SurfaceInput sIn)
 #ifdef GE_PARALLAX_READS_DEPTH
     relief.hidden = !check.onRelief;
 #endif
+#ifdef GE_PARALLAX_SILHOUETTE
+    relief.clipped = hit.clipped;
+    relief.rotAxisN = frame.normal * ray.faceSign;
+    relief.rotAxisT = ray.tangentRayDir;
+    relief.rotAngle = hit.normalRotationAngle;
+#endif
     relief.uv0 = sIn.uv0 + hit.surfaceUvOffset;
+#ifdef GE_PARALLAX_SILHOUETTE
+    GE_ParallaxShadow shadow;
+    shadow.light = 1.0;
+    shadow.fetches = 0;
+  #ifndef GE_DEPTH_ONLY_FRAGMENT
+    if (!hit.clipped)
+    {
+        GE_ParallaxFrame shadowFrame = frame;
+        shadowFrame.normal = normalize(GE_ParallaxRotateVector(frame.normal, relief.rotAxisN, relief.rotAxisT,
+                                                               relief.rotAngle));
+        shadow = GE_ParallaxSelfShadow(shadowFrame, ray, hit, heightUv, sIn.primaryLightDirectionWS,
+                                       heightRow0, heightRow1, heightTexels, ge_mipBiasParams.x);
+    }
+  #endif
+#else
     GE_ParallaxShadow shadow = GE_ParallaxSelfShadow(frame, ray, hit, heightUv, sIn.primaryLightDirectionWS,
                                                      heightRow0, heightRow1, heightTexels, ge_mipBiasParams.x);
+#endif
     relief.primaryLightOcclusion = shadow.light;
     relief.heightSamples = hit.fetches + shadow.fetches;
 #ifdef GE_PARALLAX_WRITES_DEPTH
@@ -299,6 +339,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
   #endif
   #ifdef GE_PARALLAX_READS_DEPTH
     o.reliefHidden = relief.hidden;
+  #endif
+  #ifdef GE_PARALLAX_SILHOUETTE
+    o.reliefClipped = relief.clipped;
   #endif
   #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     vmUv = GE_TransformUV(reliefUv0, sIn.textureST[0], sIn.textureST2[0]);
@@ -603,6 +646,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #else
     o.normalWS = normalize(sIn.normalWS);
 #endif
+#if defined(GE_PARALLAX_MARCH) && defined(GE_PARALLAX_SILHOUETTE)
+    o.normalWS = normalize(GE_ParallaxRotateVector(o.normalWS, relief.rotAxisN, relief.rotAxisT, relief.rotAngle));
+#endif
 
     // Clear-coat normal mapping (slot 5): shade the coat lobe about its own normal so the
     // coat can carry microstructure (orange-peel, brushed lacquer) the base does not. Reuses
@@ -621,6 +667,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
   #endif
 #else
     o.coatNormalWS = o.normalWS;
+#endif
+#if defined(GE_PARALLAX_MARCH) && defined(GE_PARALLAX_SILHOUETTE) && defined(GE_COAT_NORMAL_ENABLED) && !defined(GE_GLTF_PHYSICAL_TEXTURES) && defined(HAS_TANGENT)
+    o.coatNormalWS = normalize(GE_ParallaxRotateVector(o.coatNormalWS, relief.rotAxisN, relief.rotAxisT, relief.rotAngle));
 #endif
 
 #ifdef GE_CLEARCOAT_ENABLED
@@ -642,6 +691,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     #ifdef HAS_TANGENT
     o.tangentWS   = sIn.TBN[0]; // T (normalized in the adapter)
     o.bitangentWS = sIn.TBN[1]; // B = cross(N,T)*handedness, sign folded in by the adapter
+      #if defined(GE_PARALLAX_MARCH) && defined(GE_PARALLAX_SILHOUETTE)
+    o.tangentWS = normalize(GE_ParallaxRotateVector(o.tangentWS, relief.rotAxisN, relief.rotAxisT, relief.rotAngle));
+    o.bitangentWS = normalize(GE_ParallaxRotateVector(o.bitangentWS, relief.rotAxisN, relief.rotAxisT, relief.rotAngle));
+      #endif
     #endif
 #endif
 

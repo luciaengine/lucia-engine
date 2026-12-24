@@ -124,7 +124,8 @@ ParallaxRefusal ApplyParallaxKeyword(ShaderVariantKey& key,
                                      const MaterialDocument& doc,
                                      const std::vector<std::pair<std::string, uint8_t>>* surfaceSlots)
 {
-    key.materialKeywords = key.materialKeywords & ~MaterialKeyword::Parallax;
+    key.materialKeywords =
+        key.materialKeywords & ~(MaterialKeyword::Parallax | MaterialKeyword::ParallaxSilhouette);
 
     const auto binding = doc.textures.find(kParallaxHeightMapSlot);
     if (binding == doc.textures.end() || binding->second.empty() || !surfaceSlots)
@@ -135,6 +136,18 @@ ParallaxRefusal ApplyParallaxKeyword(ShaderVariantKey& key,
         return ParallaxRefusal::HexTiling;
 
     key.materialKeywords |= MaterialKeyword::Parallax;
+    if (const auto sil = doc.properties.find("reliefSilhouette"); sil != doc.properties.end())
+    {
+        bool enabled = false;
+        if (const auto* f = std::get_if<float>(&sil->second))
+            enabled = *f > 0.5f;
+        else if (const auto* i = std::get_if<int32_t>(&sil->second))
+            enabled = *i > 0;
+        else if (const auto* b = std::get_if<bool>(&sil->second))
+            enabled = *b;
+        if (enabled)
+            key.materialKeywords |= MaterialKeyword::ParallaxSilhouette;
+    }
     return ParallaxRefusal::None;
 }
 

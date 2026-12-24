@@ -51,6 +51,8 @@ MaterialDocument CompileSpecDocument(const MaterialCompileSpec& spec)
     // bound, never the reference, so the value names what it stands for.
     if (spec.parallax)
         doc.textures[Rendering::kParallaxHeightMapSlot] = "<height binding carried by the compile spec>";
+    if (spec.parallaxSilhouette)
+        doc.properties["reliefSilhouette"] = 1.0f;
     return doc;
 }
 
@@ -178,6 +180,9 @@ std::shared_ptr<SharedShaderVariant> ShaderCompilationCache::GetOrCompile(
                Rendering::HasKeyword(key.VariantKey.materialKeywords, Rendering::MaterialKeyword::Parallax) &&
            "the compile spec's parallax decision and the key's Parallax bit disagree: derive both where the "
            "registration key is derived");
+    assert(spec.parallaxSilhouette ==
+               Rendering::HasKeyword(key.VariantKey.materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette) &&
+           "the compile spec's parallaxSilhouette decision and the key's ParallaxSilhouette bit disagree");
     MaterialDocument doc = CompileSpecDocument(spec);
 
     // The requesting material's own path anchors the build's diagnostics (an

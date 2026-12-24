@@ -604,4 +604,44 @@ TEST_F(ParallaxShadingComposition, TheStepsViewComposesOnTheCompatArm)
                       "GE_ParallaxStepsViewShade"));
 }
 
+// ---- Silhouette POM -----------------------------------------------------------------------------
+
+TEST_F(ParallaxShadingComposition, SilhouetteComposesAcrossShadingPrepassCascadeAndCompat)
+{
+    MaterialDocument silDoc = StandardDocument(true);
+    silDoc.materialName = "ParallaxSilhouetteProbe";
+    silDoc.properties["reliefSilhouette"] = 1.0f;
+    const VertexAttributeFlags mesh = VertexAttributeFlags::StandardMesh;
+    const MaterialKeyword sil = MaterialKeyword::ParallaxSilhouette;
+
+    const MaterialKeyword shapes[] = {
+        kClusteredColour | sil,
+        kSingleLightColour | sil,
+        MaterialKeyword::Instanced | sil | MaterialKeyword::DepthOnlyFragment | MaterialKeyword::ParallaxDepthOffset,
+        MaterialKeyword::Instanced | sil | MaterialKeyword::DepthOnlyFragment | MaterialKeyword::ParallaxDepthOffset |
+            MaterialKeyword::DirectionalCascade,
+        kClusteredColour | sil | MaterialKeyword::ParallaxDepthFromPrepass,
+        kClusteredColour | sil | MaterialKeyword::ParallaxDepthFromPrepass |
+            MaterialKeyword::ParallaxPrepassDepthMultisample,
+    };
+    for (const MaterialKeyword keywords : shapes)
+    {
+        const std::vector<uint8_t> spv = Fragment(silDoc, keywords, mesh);
+        EXPECT_FALSE(spv.empty()) << Label(keywords);
+        EXPECT_TRUE(Names(spv, "reliefClipped")) << Label(keywords);
+    }
+
+    // Non-silhouette POM omits silhouette members and keeps InterpolateAtOffset at 2.
+    TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
+    TestSupport::ScopedInterpolationFunctions available(true);
+    const std::vector<uint8_t> plainSpv = Fragment(StandardDocument(true), kClusteredColour, mesh);
+    EXPECT_FALSE(Names(plainSpv, "reliefClipped"));
+    EXPECT_EQ(CountGlslStd450Instructions(plainSpv, kGlslStd450InterpolateAtOffset), 2u);
+
+    TestSupport::ScopedShaderProfile compat(TestSupport::ShaderProfile::Compat);
+    const std::vector<uint8_t> compatSpv = Fragment(silDoc, kClusteredColour | sil, mesh);
+    EXPECT_FALSE(compatSpv.empty());
+    EXPECT_TRUE(Names(compatSpv, "reliefClipped"));
+}
+
 } // namespace

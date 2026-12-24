@@ -306,8 +306,10 @@ TEST(MaterialRowsOrder, ReliefDepthIsLaidOutWithTheTexturesNotTheProperties)
     // A built-in name, so it never repeats in the custom property section, and absent from the
     // property order, so its one row is the one under the Height map.
     EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefDepth"), 1u);
+    EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefSilhouette"), 1u);
     const auto& order = Rows::BuiltInPropertyOrder();
     EXPECT_EQ(std::find(order.begin(), order.end(), "reliefDepth"), order.end());
+    EXPECT_EQ(std::find(order.begin(), order.end(), "reliefSilhouette"), order.end());
 }
 
 // Relief Depth stops where the self-shadow's eight samples stop resolving a long shadow (the user
@@ -316,6 +318,7 @@ TEST(MaterialRowsRange, ReliefDepthStopsWhereTheSelfShadowStopsResolving)
 {
     EXPECT_FLOAT_EQ(std::clamp(0.1f, 0.0f, Rows::kReliefDepthSliderMax), 0.04f);
     EXPECT_GT(Rows::kReliefDepthSliderMax, GameEngine::kDefaultReliefDepth);
+    EXPECT_GT(Rows::kReliefSilhouetteDepthSliderMax, Rows::kReliefDepthSliderMax);
 }
 
 TEST(MaterialRowsLabels, PropertyKeyLabelReadsTheKeyAsWords)

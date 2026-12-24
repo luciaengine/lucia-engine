@@ -445,11 +445,12 @@ inline bool DepthPassRunsVertexModifier(DepthPassType passType, bool hasVertexMo
 
 inline DepthSegmentPipelineChoice ChooseDepthHeadPipeline(
     Rendering::MaterialKeyword passKeywords, DepthPassType passType, bool alphaTest,
-    bool runsVertexModifier, bool sharedDepthOffered, bool writesReliefDepth, bool shadesAlongRay)
+    bool runsVertexModifier, bool sharedDepthOffered, bool writesReliefDepth, bool shadesAlongRay,
+    bool parallaxSilhouette = false)
 {
     const bool motion = passType == DepthPassType::DeformationMotion;
     const bool tint = passType == DepthPassType::TransmittanceCascade;
-    const bool cascadeAlongRay = shadesAlongRay && passType == DepthPassType::ShadowCascade;
+    const bool cascadeAlongRay = (shadesAlongRay || parallaxSilhouette) && passType == DepthPassType::ShadowCascade;
     const bool depthOffset = writesReliefDepth && (passType == DepthPassType::Prepass || cascadeAlongRay) &&
                              !Rendering::IsCompatShaderProfile();
     DepthSegmentPipelineChoice choice{};

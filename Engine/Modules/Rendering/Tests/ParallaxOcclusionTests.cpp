@@ -101,6 +101,23 @@ inline float GE_ParallaxSampleHeight(vec2 uvHeight, float lod)
 #undef GE_PARALLAX_RELIEF_DEPTH
 } // namespace GameEngine::GlslShim::ParallaxReliefDepth
 
+// The desktop march with silhouette clipping and relief depth compiled in.
+namespace GameEngine::GlslShim::ParallaxSilhouette
+{
+inline float GE_ParallaxSampleHeight(vec2 uvHeight, float lod)
+{
+    return ::SampleHeightField(uvHeight.x, uvHeight.y, lod);
+}
+#define GE_PARALLAX_SILHOUETTE
+#define GE_PARALLAX_RELIEF_DEPTH
+#define precise
+#include "ParallaxOcclusionExtracted.h"
+#include "ParallaxDepthExtracted.h"
+#undef precise
+#undef GE_PARALLAX_RELIEF_DEPTH
+#undef GE_PARALLAX_SILHOUETTE
+} // namespace GameEngine::GlslShim::ParallaxSilhouette
+
 namespace
 {
 namespace Glsl = GameEngine::GlslShim;
@@ -109,6 +126,7 @@ namespace Compat = GameEngine::GlslShim::ParallaxCompat;
 namespace StepsView = GameEngine::GlslShim::ParallaxStepsView;
 namespace Depth = GameEngine::GlslShim::ParallaxDepth;
 namespace ReliefDepth = GameEngine::GlslShim::ParallaxReliefDepth;
+namespace Silhouette = GameEngine::GlslShim::ParallaxSilhouette;
 using Glsl::vec2;
 using Glsl::vec3;
 using Glsl::vec4;
@@ -694,9 +712,21 @@ TEST(ParallaxOcclusion, WallTowardTheLightShadowsFully)
     EXPECT_EQ(ShadowOnField<DesktopArm>(0.4f, [](float) { return 1.0f; }, LightAt(0.5f, 0.3f)), 0.0f);
 }
 
-TEST(ParallaxOcclusion, LightBelowTheSeenFaceIsLeftToTheLightingCosine)
+TEST(ParallaxOcclusion, LightBelowTheSeenFaceIsShadowedAtTheGeometricHorizon)
 {
-    EXPECT_EQ(ShadowOnField<DesktopArm>(0.4f, [](float) { return 1.0f; }, LightAt(-0.3f, 0.3f)), 1.0f);
+    EXPECT_EQ(ShadowOnField<DesktopArm>(0.4f, [](float) { return 1.0f; }, LightAt(-0.3f, 0.3f)), 0.0f);
+    EXPECT_EQ(ShadowOnField<DesktopArm>(0.4f, [](float) { return 1.0f; }, vec3(0.0f, 0.0f, 0.0f)), 1.0f);
+}
+
+TEST(ParallaxOcclusion, SelfShadowFadesSmoothlyAcrossTheGeometricHorizon)
+{
+    // A flat field at height 0.4 has no geometric occluders, so only the horizon ramp shapes the
+    // light as the sun approaches the geometric terminator (preventing normal-mapped terminator pop).
+    const float midHorizon = ShadowOnField<DesktopArm>(0.4f, [](float) { return 0.4f; }, LightAt(0.075f, 0.3f));
+    const float aboveHorizon = ShadowOnField<DesktopArm>(0.4f, [](float) { return 0.4f; }, LightAt(0.2f, 0.3f));
+    EXPECT_GT(midHorizon, 0.0f);
+    EXPECT_LT(midHorizon, 1.0f);
+    EXPECT_FLOAT_EQ(aboveHorizon, 1.0f);
 }
 
 TEST(ParallaxOcclusion, AHeadOnWallStillShadowsItsJoints)
@@ -820,7 +850,7 @@ TEST(ParallaxOcclusion, ABackFaceShadowsTowardALightOnItsOwnSide)
     const float pointU = HeightUv(joint.View, uv0).x;
     s_HeightField = [=](float u, float) { return u > pointU + 1.0e-5f ? 1.0f : kJointHeight; };
     EXPECT_EQ(ShadowAtHeadOnJoint(joint, LightAt(-0.5f, 0.0f)), 0.0f) << "the light on the seen side";
-    EXPECT_EQ(ShadowAtHeadOnJoint(joint, LightAt(0.5f, 0.0f)), 1.0f) << "the light behind the seen face";
+    EXPECT_EQ(ShadowAtHeadOnJoint(joint, LightAt(0.5f, 0.0f)), 0.0f) << "the light behind the seen face";
 }
 
 TEST(ParallaxOcclusion, AnOccluderGrazingTheLightRayShadowsInProportion)
@@ -1268,4 +1298,134 @@ TEST(ParallaxDepth, EveryHitRebuiltFromItsDepthReadsAsTheRelief)
             }
     EXPECT_GT(rebuiltHits, 10000);
     EXPECT_EQ(falseAir, 0) << "of " << rebuiltHits << " rebuilt hits";
+}
+
+// ---- Silhouette POM ---------------------------------------------------------------------------
+
+TEST(ParallaxSilhouette, CurvedGrazingRayClipsWhenReliefStaysBelowTheShell)
+{
+    // Unit sphere (curvature = 1.0 m^-1) with relief depth 0.1 m (10% of radius). Viewing nearly
+    // tangent (cos = 0.25): disc = (0.25)^2 - (0.2 - 0.01) = -0.1275 < 0 -> ray exits shell.
+    const float pixelMetres = 0.005f;
+    const auto frame = Silhouette::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 0.0f, 0.0f), vec3(pixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres, 0.0f), vec2(pixelMetres, 0.0f), vec2(0.0f, pixelMetres));
+    const float c = 0.25f;
+    const float s = std::sqrt(1.0f - c * c);
+    const vec3 viewDir(-s, 0.0f, c); // tangentRayDir = (+1, 0, 0)
+    // dN/dx = (+pixelMetres, 0, 0) gives directional curvature = 1.0 m^-1.
+    const auto ray = Silhouette::GE_ParallaxSetupSilhouetteRay(
+        frame, viewDir, 0.1f, vec2(0.5f, 0.5f), 1, vec3(pixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres, 0.0f), vec4(1.0f, 0.0f, 0.0f, 0.0f), vec4(0.0f, 1.0f, 0.0f, 0.0f));
+    EXPECT_TRUE(ray.canClip);
+    EXPECT_GT(ray.curvature, 0.99f);
+    EXPECT_NEAR(ray.depthMetres, 2.0f * c, 1.0e-3f);
+
+    // Height field 0.1 everywhere stays below the grazing ray's maximum shell penetration (~0.317).
+    s_HeightField = [](float, float) { return 0.1f; };
+    const auto miss = Silhouette::GE_ParallaxMarch(vec2(0.5f, 0.5f), ray, 0.0f);
+    EXPECT_TRUE(miss.clipped);
+
+    // A raised brick (height 0.95) mid-chord intercepts the grazing ray and tilts the normal.
+    s_HeightField = [](float u, float) { return u > 0.6f ? 0.95f : 0.1f; };
+    const auto hit = Silhouette::GE_ParallaxMarch(vec2(0.5f, 0.5f), ray, 0.0f);
+    EXPECT_FALSE(hit.clipped);
+    EXPECT_GT(hit.normalRotationAngle, 0.05f);
+    const vec3 tilted =
+        Silhouette::GE_ParallaxRotateVector(frame.normal, frame.normal, ray.tangentRayDir, hit.normalRotationAngle);
+    EXPECT_NEAR(Glsl::length(tilted), 1.0f, 1.0e-5f);
+    EXPECT_GT(tilted.x, 0.05f);
+}
+
+TEST(ParallaxSilhouette, SilhouetteModeZeroMatchesFlatDesktopMarch)
+{
+    const PlaneView view = PlaneView{}.WithShift(kEightStepShift);
+    const auto frameSil = Silhouette::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), view.Tangent, vec3(view.PixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, view.PixelMetres, 0.0f), vec2(view.PixelMetres / view.MetresPerRepeatU, 0.0f),
+        vec2(0.0f, view.PixelMetres / view.MetresPerRepeatV));
+    const auto frameFlat = BuildPlaneFrame<DesktopArm>(view);
+    const auto raySil = Silhouette::GE_ParallaxSetupSilhouetteRay(
+        frameSil, view.ViewDirection(), view.ReliefDepth, vec2(0.3f, 0.2f), 0, vec3(0.0f, 0.0f, 0.0f),
+        vec3(0.0f, 0.0f, 0.0f), view.HeightRow0, view.HeightRow1);
+    const auto rayFlat = DesktopArm::SetupRay(frameFlat, view.ViewDirection(), view.ReliefDepth, view.HeightRow0,
+                                              view.HeightRow1);
+    EXPECT_FALSE(raySil.canClip);
+    EXPECT_NEAR(raySil.shiftPixels, rayFlat.shiftPixels, 1.0e-5f);
+    EXPECT_EQ(raySil.linearSteps, rayFlat.linearSteps);
+
+    s_HeightField = [](float u, float) { return 0.3f + 0.4f * (u - 0.3f); };
+    const auto hitSil = Silhouette::GE_ParallaxMarch(vec2(0.3f, 0.2f), raySil, 0.0f);
+    const auto hitFlat = DesktopArm::March(vec2(0.3f, 0.2f), rayFlat);
+    EXPECT_FALSE(hitSil.clipped);
+    EXPECT_NEAR(hitSil.rayDepth, hitFlat.rayDepth, 1.0e-6f);
+    EXPECT_NEAR(hitSil.surfaceUvOffset.x, hitFlat.surfaceUvOffset.x, 1.0e-6f);
+}
+
+TEST(ParallaxSilhouette, UvEdgesModeClipsRaysExitingUnitBoundsAndPreClipsOutside)
+{
+    const PlaneView view = PlaneView{}.WithShift(16.0f);
+    const auto frame = Silhouette::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), view.Tangent, vec3(view.PixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, view.PixelMetres, 0.0f), vec2(view.PixelMetres / view.MetresPerRepeatU, 0.0f),
+        vec2(0.0f, view.PixelMetres / view.MetresPerRepeatV));
+    const auto outsideRay = Silhouette::GE_ParallaxSetupSilhouetteRay(
+        frame, view.ViewDirection(), view.ReliefDepth, vec2(1.02f, 0.5f), 2, vec3(0.0f, 0.0f, 0.0f),
+        vec3(0.0f, 0.0f, 0.0f), view.HeightRow0, view.HeightRow1);
+    EXPECT_TRUE(outsideRay.preClipped);
+    EXPECT_TRUE(Silhouette::GE_ParallaxMarch(vec2(1.02f, 0.5f), outsideRay, 0.0f).clipped);
+
+    // Near u = 0.005 stepping in -u (viewDir has +x, so tangentRayDir has -x): exits [0, 1] before floor.
+    const auto edgeRay = Silhouette::GE_ParallaxSetupSilhouetteRay(
+        frame, view.ViewDirection(), view.ReliefDepth, vec2(0.005f, 0.5f), 2, vec3(0.0f, 0.0f, 0.0f),
+        vec3(0.0f, 0.0f, 0.0f), view.HeightRow0, view.HeightRow1);
+    EXPECT_TRUE(edgeRay.canClip);
+    s_HeightField = [](float, float) { return 0.1f; };
+    EXPECT_TRUE(Silhouette::GE_ParallaxMarch(vec2(0.005f, 0.5f), edgeRay, 0.0f).clipped);
+}
+
+TEST(ParallaxSilhouette, PrepassReliefCheckRejectsBackgroundDepthPastExitingRay)
+{
+    const float pixelMetres = 0.005f;
+    const auto frame = Silhouette::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 0.0f, 0.0f), vec3(pixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres, 0.0f), vec2(pixelMetres, 0.0f), vec2(0.0f, pixelMetres));
+    const float c = 0.25f;
+    const vec3 viewDir(-std::sqrt(1.0f - c * c), 0.0f, c);
+    const auto ray = Silhouette::GE_ParallaxSetupSilhouetteRay(
+        frame, viewDir, 0.1f, vec2(0.5f, 0.5f), 1, vec3(pixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres, 0.0f), vec4(1.0f, 0.0f, 0.0f, 0.0f), vec4(0.0f, 1.0f, 0.0f, 0.0f));
+    ASSERT_TRUE(ray.canClip);
+    s_HeightField = [](float, float) { return 0.1f; };
+    // Background/sky depth well beyond ray.depthMetres must be rejected so discarded silhouette
+    // pixels never paint over the sky.
+    const auto check = Silhouette::GE_ParallaxCheckSilhouetteRelief(
+        vec2(0.5f, 0.5f), ray, 1.0f, ray.depthMetres + 0.5f, 0.001f, 0.001f, 0.0f);
+    EXPECT_FALSE(check.onRelief);
+}
+
+TEST(ParallaxSilhouette, ShadowBudgetScalesToSixteenStepsWithoutAffectingDesktopArm)
+{
+    EXPECT_EQ(Silhouette::kParallaxShadowStepBudget, 16);
+    EXPECT_EQ(Desktop::kParallaxShadowStepBudget, 8);
+    const float pixelMetres = PixelMetresForShadowLength(30.0f, 0.5f);
+    const auto frame = Silhouette::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, 0.0f), vec3(pixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres, 0.0f), vec2(pixelMetres, 0.0f), vec2(0.0f, pixelMetres));
+    const auto ray = Silhouette::GE_ParallaxSetupRay(frame, vec3(0.0f, 0.0f, 1.0f), 0.05f,
+                                                     vec4(1.0f, 0.0f, 0.0f, 0.0f), vec4(0.0f, 1.0f, 0.0f, 0.0f));
+    Silhouette::GE_ParallaxHit hit{};
+    hit.heightUvOffset = vec2(0.0f, 0.0f);
+    hit.surfaceUvOffset = vec2(0.0f, 0.0f);
+    hit.rayDepth = 0.0f;
+    hit.fetches = 0;
+    hit.clipped = false;
+    hit.normalRotationAngle = 0.0f;
+    s_HeightField = [](float, float) { return kJointHeight; };
+    s_HeightFetchCount = 0;
+    const auto shadow = Silhouette::GE_ParallaxSelfShadow(
+        frame, ray, hit, vec2(0.3f, 0.2f), LightAt(0.5f, 0.0f), vec4(1.0f, 0.0f, 0.0f, 0.0f),
+        vec4(0.0f, 1.0f, 0.0f, 0.0f), vec2(kHeightTexels, kHeightTexels), 0.0f);
+    EXPECT_EQ(shadow.fetches, 1 + 16);
+    EXPECT_EQ(s_HeightFetchCount, 1 + 16);
 }

@@ -164,7 +164,8 @@ inline Vector<Rendering::ShaderVariantKey> MaterialPrewarmVariantKeys(
                 const DepthSegmentPipelineChoice head = ChooseDepthHeadPipeline(
                     depthPassKeywords, pass, alphaTest, vertexModified,
                     DepthPassOffersSharedDepth(pass, depthLayout, false), writesReliefDepth,
-                    Rendering::HasKeyword(base.materialKeywords, MaterialKeyword::SurfaceShadesAlongRay));
+                    Rendering::HasKeyword(base.materialKeywords, MaterialKeyword::SurfaceShadesAlongRay),
+                    Rendering::HasKeyword(base.materialKeywords, MaterialKeyword::ParallaxSilhouette));
                 const VertexAttributeFlags drawn = DepthHeadVertexFlags(depthLayout, headColorLayout, vertexModified,
                                                                         coverageReadsVertexColor, head.Keywords);
                 if (!head.UseSharedDepth)

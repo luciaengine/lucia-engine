@@ -186,9 +186,11 @@ ContributorDepthHead ChooseContributorDepthHead(const Material& material, DepthP
     const bool vertexModified = Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::HasVertexMod) ||
                                 Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::HasVertexOutputMod);
     ContributorDepthHead head{};
-    head.Head = ChooseDepthHeadPipeline(passKeywords, passType, alphaTest, vertexModified,
-                                        /*sharedDepthOffered=*/false, WritesReliefDepth(materialKeywords),
-                                        /*shadesAlongRay=*/false);
+    head.Head = ChooseDepthHeadPipeline(
+        passKeywords, passType, alphaTest, vertexModified,
+        /*sharedDepthOffered=*/false, WritesReliefDepth(materialKeywords),
+        /*shadesAlongRay=*/false,
+        Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette));
     // A contributor supplies its own per-instance fade and matching geometry.
     // Unlike GPUScene tails, it can partition the shadow map between casters,
     // and in the camera prepass it matches the colour pass's fade dither.
@@ -201,7 +203,9 @@ ContributorDepthHead ChooseContributorDepthHead(const Material& material, DepthP
     head.VertexFlags = DepthHeadVertexFlags(depthVertexFlags, colorPassVertexFlags, vertexModified,
                                             DepthPassReadsVertexColor(passType, material.GetAlphaMode()),
                                             head.Head.Keywords);
-    head.ReadsTextures = alphaTest || vertexModified;
+    head.ReadsTextures =
+        alphaTest || vertexModified ||
+        Rendering::HasKeyword(head.Head.Keywords, Rendering::MaterialKeyword::ParallaxDepthOffset);
     return head;
 }
 
@@ -286,7 +290,8 @@ EntityDepthHead ChooseEntityDepthHead(const Material& material, const Rendering:
         passKeywords, passType, material.GetAlphaMode() == MaterialAlphaMode::Mask,
         DepthPassRunsVertexModifier(passType, vertexModified, MaterialDeformsVertices(material)), sharedDepthOffered,
         WritesReliefDepth(materialKeywords),
-        Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::SurfaceShadesAlongRay));
+        Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::SurfaceShadesAlongRay),
+        Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette));
     out.DrawVertexFlags = DepthHeadVertexFlags(
         out.DepthVertexFlags, Rendering::BoundStreamVertexFlags(entry, bindings, material.IgnoresVertexColor()),
         vertexModified, DepthPassReadsVertexColor(passType, material.GetAlphaMode()), out.Choice.Keywords);

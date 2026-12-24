@@ -1100,17 +1100,34 @@ static void AddHeightMapRows(UIElement* content, const MaterialDocument& doc,
     const std::string& refusal = surfaceTextures.ParallaxRefusal;
     if (Editor::MaterialRows::IsReliefDepthVisible(doc, surfaceTextures.DeclaredNames))
     {
+        float reliefSilhouette = 0.0f;
+        if (auto it = doc.properties.find("reliefSilhouette"); it != doc.properties.end())
+            (void)TryGetScalarFromMaterialValue(it->second, reliefSilhouette);
+        const int silhouetteMode = std::clamp(static_cast<int>(std::lround(reliefSilhouette)), 0, 3);
+        const float sliderMax = silhouetteMode > 0 ? Editor::MaterialRows::kReliefSilhouetteDepthSliderMax
+                                                   : Editor::MaterialRows::kReliefDepthSliderMax;
         // The engine's default when the document authors none; the row writes nothing until moved.
         float reliefDepth = kDefaultReliefDepth;
         if (auto it = doc.properties.find("reliefDepth"); it != doc.properties.end())
             (void)TryGetScalarFromMaterialValue(it->second, reliefDepth);
-        const auto row = AddMaterialSliderRow(content, "Relief Depth", reliefDepth, 0.0f,
-                                              Editor::MaterialRows::kReliefDepthSliderMax, root, mat, "reliefDepth",
-                                              openPicker, undo, inlineEmbed, openAsset,
+        const auto row = AddMaterialSliderRow(content, "Relief Depth", reliefDepth, 0.0f, sliderMax, root, mat,
+                                              "reliefDepth", openPicker, undo, inlineEmbed, openAsset,
                                               Editor::MaterialRows::kReliefDepthTooltip);
-        // While the relief is refused the depth does nothing, until the fix the warning states.
+        Dropdown* silhouetteDD = InspectorUI::AddDropdownRow(
+            content, "Relief Silhouette",
+            {{"0", "Off"}, {"1", "Curved"}, {"2", "UV Edges"}, {"3", "Curved + UV Edges"}}, silhouetteMode,
+            Editor::MaterialRows::kReliefSilhouetteTooltip);
+        silhouetteDD->SetOnValueChanged([root, mat, openPicker, undo, inlineEmbed, openAsset](const std::string& value) {
+            MaterialDocument d = mat->GetDocument();
+            d.properties["reliefSilhouette"] = static_cast<float>(std::clamp(std::stoi(value), 0, 3));
+            SaveAsOneUndoStep(root, mat, d, "Material reliefSilhouette", {}, openPicker, undo, inlineEmbed, openAsset);
+        });
+        // While the relief is refused the depth and silhouette controls do nothing, until the fix the warning states.
         if (!refusal.empty())
+        {
             Editor::MakeMaterialRowInactive(row);
+            silhouetteDD->SetEnabled(false);
+        }
     }
 
     if (!refusal.empty())

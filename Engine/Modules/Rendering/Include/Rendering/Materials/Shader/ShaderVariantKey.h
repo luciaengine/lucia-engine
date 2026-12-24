@@ -39,8 +39,7 @@ enum class MaterialKeyword : uint64_t
     Instanced    = 1ull << 3,  // Instance-data driven (SSBO fetch vs push constants)
     HasVertexMod       = 1ull << 4,  // Simple vertex modifier (vec3 ModifyVertex)
     ForwardPlus        = 1ull << 5,  // Clustered Forward+ lighting (vs single-light fallback)
-    // bit 6 retired (was Bindless): material params + textures are always
-    // bindless (shared MaterialParams SSBO), so there is no non-bindless variant.
+    ParallaxSilhouette = 1ull << 6,  // Per-material opt-in derived by ApplyParallaxKeyword when Parallax is active and reliefSilhouette > 0.5: enables curved/UV-edge silhouette clipping, curved normal rotation, deeper shadow march budget, and shadow-cascade relief clipping (GE_PARALLAX_SILHOUETTE). Without it, non-silhouette POM variants stay bit-identical.
     Shadows            = 1ull << 7,  // Cascaded shadow map sampling enabled
     HasVertexOutputMod = 1ull << 8,  // Extended vertex output modifier (inout VertexOutput ModifyVertex)
     ProceduralVertexOutput = 1ull << 9, // Vertex output modifier owns draw/instance indexing
@@ -291,6 +290,7 @@ inline constexpr auto kMaterialKeywordDefines = std::to_array<MaterialKeywordDef
     {MaterialKeyword::ImpostorBake, "GE_IMPOSTOR_BAKE"},
     {MaterialKeyword::SurfaceCapture, "GE_SURFACE_CAPTURE"},
     {MaterialKeyword::Parallax, "GE_PARALLAX_ENABLED"},
+    {MaterialKeyword::ParallaxSilhouette, "GE_PARALLAX_SILHOUETTE"},
     {MaterialKeyword::Detail, "GE_DETAIL_ENABLED"},
     {MaterialKeyword::RuntimeVirtualTexture, "GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED"},
     {MaterialKeyword::SurfaceLightOcclusion, "GE_SURFACE_LIGHT_OCCLUSION", MaterialDefineScope::Shading},

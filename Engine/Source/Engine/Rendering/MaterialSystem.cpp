@@ -1321,6 +1321,8 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
         // bindings; the derived decision rides the spec to reach it.
         mat->m_CompileSpec.parallax =
             Rendering::HasKeyword(mat->m_VariantKey.materialKeywords, Rendering::MaterialKeyword::Parallax);
+        mat->m_CompileSpec.parallaxSilhouette =
+            Rendering::HasKeyword(mat->m_VariantKey.materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette);
         ReportParallaxRefusal(*mat, std::move(parallaxRefusal));
     }
 
@@ -2389,6 +2391,7 @@ void MaterialSystem::CompileMaterialPipeline(Material& mat, const MaterialDocume
     cacheKey.Source = MakeShaderSourceKey(spec.surfaceShaderPath, spec.vertexModifierPath, mat.GetMaterialAssetPath());
 
     spec.parallax = HasKeyword(mergedKey.materialKeywords, MaterialKeyword::Parallax);
+    spec.parallaxSilhouette = HasKeyword(mergedKey.materialKeywords, MaterialKeyword::ParallaxSilhouette);
 
     using Clock = std::chrono::high_resolution_clock;
     const auto tShader = Clock::now();
@@ -2532,6 +2535,7 @@ void MaterialSystem::SubmitAsyncBaseCompile(const GUID& guid, Material& mat,
         return;
 
     spec.parallax = HasKeyword(variantKey.materialKeywords, MaterialKeyword::Parallax);
+    spec.parallaxSilhouette = HasKeyword(variantKey.materialKeywords, MaterialKeyword::ParallaxSilhouette);
 
     const Rendering::DerivedBlendState derivedBlend = Rendering::DeriveMaterialBlendState(
         mat.GetAlphaMode(), mat.GetBlendState(), mat.GetDepthWriteOverride(),
@@ -3079,6 +3083,7 @@ MaterialSystem::MaterialShaderIdentity MaterialSystem::DeriveShaderIdentity(
                                                 ResolveSurfaceTextureSlots(resolved, materialAssetPath), parallaxRefusal);
     identity.Spec = DeriveCompileSpec(resolved);
     identity.Spec.parallax = HasKeyword(identity.Key.materialKeywords, MaterialKeyword::Parallax);
+    identity.Spec.parallaxSilhouette = HasKeyword(identity.Key.materialKeywords, MaterialKeyword::ParallaxSilhouette);
     identity.AlphaMode = DeriveRenderedAlphaMode(resolved);
     return identity;
 }

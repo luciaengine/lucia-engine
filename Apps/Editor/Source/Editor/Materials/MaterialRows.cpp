@@ -166,6 +166,7 @@ const std::unordered_set<std::string>& BuiltInPropertyNames()
         // Laid out under the Height row in the Textures section, not with the
         // property rows (IsReliefDepthVisible).
         "reliefDepth",
+        "reliefSilhouette",
     };
     return names;
 }

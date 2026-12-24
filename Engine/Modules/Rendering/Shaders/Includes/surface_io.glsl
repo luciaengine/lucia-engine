@@ -136,6 +136,11 @@ struct SurfaceInput
     // The frame the relief march solves from, taken with uvFootprint.
     vec3 positionFootprintX; // d(positionRelWS)/dx: metres per pixel
     vec3 positionFootprintY; // d(positionRelWS)/dy: metres per pixel
+  #ifdef GE_PARALLAX_SILHOUETTE
+    // Screen-space derivatives of the unit interpolated normal, taken in uniform control flow.
+    vec3 normalFootprintX;
+    vec3 normalFootprintY;
+  #endif
 #endif
 #if defined(GE_PRIMARY_LIGHT_OCCLUSION) || defined(GE_LIT_ALONG_RAY)
     // Unit, surface to the primary directional light, world space: the light the lighting shades as
@@ -295,6 +300,10 @@ struct SurfaceOutput
     // it, inside the relief (a prop sunk into it): the adapter discards the fragment.
     bool reliefHidden;
 #endif
+#if defined(GE_PARALLAX_MARCH) && defined(GE_PARALLAX_SILHOUETTE)
+    // True when a silhouette relief ray exited the curved shell or UV bounds without hitting relief.
+    bool reliefClipped;
+#endif
 };
 
 // A program whose surface declares specularIor, transmissionWeight or transmissionColor
@@ -387,6 +396,9 @@ SurfaceOutput DefaultSurfaceOutput()
 #endif
 #ifdef GE_PARALLAX_READS_DEPTH
     o.reliefHidden = false;
+#endif
+#if defined(GE_PARALLAX_MARCH) && defined(GE_PARALLAX_SILHOUETTE)
+    o.reliefClipped = false;
 #endif
 #ifdef GE_SEED_DECLARED_SURFACE_OUTPUT
     GE_SeedDeclaredSurfaceOutput(o);
@@ -483,6 +495,10 @@ SurfaceInput DefaultSurfaceInput()
 #ifdef GE_PARALLAX_MARCH
     si.positionFootprintX = vec3(0.0);
     si.positionFootprintY = vec3(0.0);
+  #ifdef GE_PARALLAX_SILHOUETTE
+    si.normalFootprintX = vec3(0.0);
+    si.normalFootprintY = vec3(0.0);
+  #endif
 #ifdef GE_PARALLAX_READS_DEPTH
     si.prepassDepthOffset = 0.0;
     si.prepassDepthOffsetError = 0.0;

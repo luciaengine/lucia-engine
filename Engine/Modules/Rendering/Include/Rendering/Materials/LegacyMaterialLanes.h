@@ -46,7 +46,7 @@ constexpr uint32_t LegacyLaneByteSize(const LegacyMaterialLane& lane)
 // Lane placements of every legacy name, grouped by the surface family that owns
 // them. Families that no shipped surface uses together deliberately overlap:
 // each addresses the block privately, and a material only ever runs one of them.
-inline constexpr std::array<LegacyMaterialLane, 115> kLegacyMaterialLanes = {{
+inline constexpr std::array<LegacyMaterialLane, 116> kLegacyMaterialLanes = {{
     {"baseColor", 0, 0, 4},
     {"metallic", 1, 0, 1},
     {"roughness", 1, 1, 1},
@@ -54,6 +54,7 @@ inline constexpr std::array<LegacyMaterialLane, 115> kLegacyMaterialLanes = {{
     {"hexBlend", 1, 3, 1},
     {"hexRotation", 4, 0, 1},
     {"alphaCutoff", 4, 1, 1},
+    {"reliefSilhouette", 4, 2, 1}, // uParams3.z: 0=Off, 1=Curved, 2=UV Edges, 3=Curved+UV Edges
     {"windStrength", 2, 0, 4},
     {"windParams", 3, 0, 4},
     {"sixAxisScatter", 2, 0, 1},

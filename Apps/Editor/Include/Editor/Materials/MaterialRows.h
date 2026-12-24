@@ -52,10 +52,14 @@ bool IsReliefDepthVisible(const MaterialDocument& doc, const std::vector<std::st
 // self-shadow the eight-sample shadow march follows without tearing: the
 // inspector clamps the slider and a typed value to it.
 inline constexpr float kReliefDepthSliderMax = 0.04f;
+inline constexpr float kReliefSilhouetteDepthSliderMax = 0.15f;
 inline constexpr const char* kReliefDepthTooltip =
     "How deep the relief is, as a fraction of one texture repeat: 0.02 on a 2 m repeat is 4 cm. "
     "0 turns parallax off. The engine decides how many samples to take from how large the relief "
     "is on screen.";
+inline constexpr const char* kReliefSilhouetteTooltip =
+    "Clips relief rays that exit the mesh surface so edges carve into the silhouette. "
+    "Curved clips rays exiting convex curved geometry; UV Edges clips rays leaving [0, 1] UV bounds.";
 
 // The Emissive Exposure Weight row's tooltip: the two ends of the [0, 1] slider and what it leaves
 // alone (the light the emission casts and its reflections), and how a large one moves the exposure.

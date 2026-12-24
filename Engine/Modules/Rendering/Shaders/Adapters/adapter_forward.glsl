@@ -875,6 +875,17 @@ void main()
     vec3 parallaxPositionAtCentre = GE_SURFACE_INPUT_AT_CENTRE(vPosRel);
     vec3 parallaxPositionFootprintX = dFdx(parallaxPositionAtCentre);
     vec3 parallaxPositionFootprintY = dFdy(parallaxPositionAtCentre);
+  #ifdef GE_PARALLAX_SILHOUETTE
+    // Taken without GE_SURFACE_INPUT_AT_CENTRE so InterpolateAtOffset stays unchanged for non-silhouette POM.
+    #if defined(HAS_NORMAL) || defined(HAS_VERTEX_OUTPUT_MODIFIER)
+    vec3 parallaxUnitNormal = normalize(vNormalWS);
+    vec3 parallaxNormalFootprintX = dFdx(parallaxUnitNormal);
+    vec3 parallaxNormalFootprintY = dFdy(parallaxUnitNormal);
+    #else
+    vec3 parallaxNormalFootprintX = vec3(0.0);
+    vec3 parallaxNormalFootprintY = vec3(0.0);
+    #endif
+  #endif
 #endif
 #if defined(GE_DEPTH_PIXELATION_BAND) && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_GLASS_SHADOW_COLOR)
     if (!GE_DepthPixelationKeep((ge_viewRel * vec4(vPosRel, 1.0)).xyz, ge_pixelationBand))
@@ -1066,8 +1077,15 @@ void main()
     vec3 eyeRel = GE_CameraEyeRel();
     si.linearDepth = GE_ViewLinearDepth(vPosRel);
 #endif
+#if defined(GE_DIRECTIONAL_CASCADE) && defined(GE_PARALLAX_MARCH)
+    // Directional cascade binds identity view/proj and orthographic light VP in Cam.uVPRel;
+    // row 2 of its 3x3 points toward the sun (reverse-Z depth grows toward the light).
+    si.viewVectorWS = vec3(Cam.uVPRel[0][2], Cam.uVPRel[1][2], Cam.uVPRel[2][2]);
+    si.viewDirWS = normalize(si.viewVectorWS);
+#else
     si.viewVectorWS = eyeRel - vPosRel;
     si.viewDirWS = normalize(si.viewVectorWS);
+#endif
     si.screenUV = gl_FragCoord.xy * ge_screenSize.zw;
 
     // Populate per-texture UV transforms.
@@ -1089,6 +1107,10 @@ void main()
 #ifdef GE_PARALLAX_MARCH
     si.positionFootprintX = parallaxPositionFootprintX;
     si.positionFootprintY = parallaxPositionFootprintY;
+  #ifdef GE_PARALLAX_SILHOUETTE
+    si.normalFootprintX = parallaxNormalFootprintX;
+    si.normalFootprintY = parallaxNormalFootprintY;
+  #endif
 #endif
 #if (defined(GE_PRIMARY_LIGHT_OCCLUSION) && !defined(GE_DEPTH_ONLY_FRAGMENT)) || defined(GE_LIT_ALONG_RAY)
     // A self-shadow (the relief's, an impostor crown's) toward the light both lighting paths below
@@ -1135,6 +1157,10 @@ void main()
     // Written before any discard, on every path that reaches the end, so no covered sample keeps an
     // undefined depth.
     gl_FragDepth = GE_ParallaxFragmentDepth(so, length(eyeRel - vPosRel));
+#endif
+#if defined(GE_PARALLAX_MARCH) && defined(GE_PARALLAX_SILHOUETTE)
+    if (so.reliefClipped)
+        discard;
 #endif
 #ifdef GE_LIT_ALONG_RAY
     // The shaded point, on the polygon's view ray: the lighting, the shadows, the irradiance and the fog read it.
