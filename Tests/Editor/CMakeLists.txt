@@ -862,7 +862,6 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/AssetBoundDockPanel.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewToolStrip.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewGridRenderer.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewToolStripRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SplineTool/SplineToolStripEntry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainBrush/TerrainBrushTool.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainBrush/TerrainBrushSettings.cpp
@@ -876,7 +875,6 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewPostProcessSwitches.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewEye.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SelectionOutlineContributors.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewGizmos.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewGizmoThickLines.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewGridPushBlock.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SplineTool/SplineOwnerQuery.cpp
@@ -1122,7 +1120,6 @@ set(EDITOR_TEST_SOURCES
 	PlacementGizmosTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Placement/PlacementGizmos.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UndoRedo/History/HistoryWorldRef.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/ComponentGizmoRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/PostProcessVolumeGizmo.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/WindVolumeGizmo.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/LocalVolumeGizmo.cpp
@@ -1747,7 +1744,6 @@ add_executable(TileMapPaintRayTests
 	TileMapPaintRayTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/TileMapPaintTool.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/TileMapPaintOverlay.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewGizmos.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditContext.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditCommand.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapTerrainBrush.cpp

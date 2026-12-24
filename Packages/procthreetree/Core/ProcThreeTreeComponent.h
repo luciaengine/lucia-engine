@@ -22,6 +22,12 @@ enum class ProcThreeTreeLodProfile : uint8_t
     Mobile = 2,
 };
 
+enum class ProcThreeTreeColliderMode : uint8_t
+{
+    Trunk = 0,
+    Branches = 1,
+};
+
 struct ProcThreeTree
 {
     static constexpr uint32_t kInvalidInstanceIndex = 0xFFFFFFFFu;
@@ -44,6 +50,7 @@ struct ProcThreeTree
     bool GenerateLODs = false;
     ProcThreeTreeLodProfile LodProfile = ProcThreeTreeLodProfile::Balanced;
     bool GenerateColliders = true;
+    ProcThreeTreeColliderMode ColliderMode = ProcThreeTreeColliderMode::Trunk;
 
     // Cached variant & GPU runtime state (not serialized)
     uint64_t RuntimeVariantHash = 0;

@@ -21,6 +21,7 @@ MaterialDocument MakeWoodRuntimeMaterialShape()
     doc.properties["metallic"] = 0.0f;
     doc.properties["barkDepth"] = 0.011f;
     doc.properties["useVertexColor"] = 0.0f;
+    doc.properties["unlit"] = 0.0f;
     doc.properties["windStrength"] = std::vector<float>{0.0f, 0.0f, 0.0f, 0.0f};
     doc.properties["windParams"] = std::vector<float>{1.0f, 1.0f, 10.0f, 0.0f};
     doc.properties["useSceneWindVolumes"] = 1.0f;
@@ -47,6 +48,7 @@ MaterialDocument MakeFoliageRuntimeMaterialShape()
     doc.properties["underColour"] = std::vector<float>{1.0f, 1.0f, 1.0f};
     doc.properties["bothFaces"] = 0.0f;
     doc.properties["useVertexColor"] = 0.0f;
+    doc.properties["unlit"] = 0.0f;
     doc.properties["windStrength"] = std::vector<float>{0.0f, 0.0f, 0.0f, 0.0f};
     doc.properties["windParams"] = std::vector<float>{1.0f, 1.0f, 10.0f, 0.0f};
     doc.properties["useSceneWindVolumes"] = 1.0f;

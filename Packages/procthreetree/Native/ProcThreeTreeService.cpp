@@ -213,6 +213,7 @@ uint64_t ComputeVariantHash(const Components::ProcThreeTree& comp, const std::st
     h = Hashing::HashCombine(h, comp.GenerateLODs ? 1ull : 0ull);
     h = Hashing::HashCombine(h, static_cast<uint64_t>(comp.LodProfile));
     h = Hashing::HashCombine(h, comp.GenerateColliders ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, static_cast<uint64_t>(comp.ColliderMode));
     h = Hashing::HashCombine(h, comp.WindEnabled ? 1ull : 0ull);
     h = Hashing::HashCombine(h, comp.UseSceneWindVolumes ? 1ull : 0ull);
     uint32_t bits = 0;
@@ -296,6 +297,7 @@ ProcThreeTreeVariant ProcThreeTreeService::AcquireVariant(uint64_t hash,
     variant.RefCount = 1;
     variant.MeshKey = VariantMeshKey(hash);
     variant.WoodMaterialGuid = VariantMaterialKey(variant.Slot, "wood");
+    variant.CutWoodMaterialGuid = VariantMaterialKey(variant.Slot, "cutwood");
     variant.FoliageMaterialGuid = VariantMaterialKey(variant.Slot, "foliage");
 
     VariantBuildInputs inputs{};
@@ -303,6 +305,7 @@ ProcThreeTreeVariant ProcThreeTreeService::AcquireVariant(uint64_t hash,
     inputs.GenerateLODs = comp.GenerateLODs;
     inputs.LodProfile = comp.LodProfile;
     inputs.GenerateColliders = comp.GenerateColliders;
+    inputs.ColliderMode = comp.ColliderMode;
     inputs.WindEnabled = comp.WindEnabled;
     inputs.UseSceneWindVolumes = comp.UseSceneWindVolumes;
     inputs.WindStrength = comp.WindStrength;
@@ -429,6 +432,9 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     opts.GenerateLODs = inputs.GenerateLODs;
     opts.LodProfile = LodProfileName(inputs.LodProfile);
     opts.GenerateColliders = inputs.GenerateColliders;
+    opts.ColliderMode = (inputs.ColliderMode == Components::ProcThreeTreeColliderMode::Branches)
+                            ? "branches"
+                            : "trunk";
     opts.GenerateMaps = true;
 
     GeneratedAsset asset{};
@@ -452,16 +458,26 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     auto& meshes = m_RenderServices->GetMeshGPURegistry();
     variant.Combined = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 0u}, asset.Combined, true);
     variant.Wood = {};
+    variant.CutWood = {};
     variant.Foliage = {};
     if (!asset.Wood.Vertices.empty() && !asset.Wood.Indices.empty())
         variant.Wood = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 1u}, asset.Wood);
     if (!asset.Foliage.Vertices.empty() && !asset.Foliage.Indices.empty())
         variant.Foliage = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 2u}, asset.Foliage);
+    const bool hasCutWood = !asset.CutWood.Vertices.empty() && !asset.CutWood.Indices.empty() && asset.CutMaps.HasData();
+    if (hasCutWood)
+        variant.CutWood = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 3u}, asset.CutWood);
 
     // Upload CPU-synthesized PBR textures (including upstream foliage mip chain!).
     variant.BarkAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Albedo, "ProcThreeTree_BarkAlbedo");
     variant.BarkNormal = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Normal, "ProcThreeTree_BarkNormal");
     variant.BarkOrm = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Orm, "ProcThreeTree_BarkORM");
+    if (hasCutWood)
+    {
+        variant.CutAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Albedo, "ProcThreeTree_CutAlbedo");
+        variant.CutNormal = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Normal, "ProcThreeTree_CutNormal");
+        variant.CutOrm = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Orm, "ProcThreeTree_CutORM");
+    }
     variant.LeafAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Albedo, "ProcThreeTree_LeafAlbedo");
     variant.LeafNormal = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Normal, "ProcThreeTree_LeafNormal");
     variant.LeafOrm = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Orm, "ProcThreeTree_LeafORM");
@@ -470,18 +486,23 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     const float angleRad = inputs.WindDirectionDeg * (std::numbers::pi_v<float> / 180.0f);
     const bool enableWind = inputs.WindEnabled && !asset.MatParams.IsRigid && inputs.WindStrength > 0.0001f;
     const float scale = enableWind ? inputs.WindStrength : 0.0f;
+    const float woodWindScale = (asset.Kind == "grassTile") ? 0.0f : scale;
     const Mathematics::Vector3 windVec(
         std::cos(angleRad) * scale, 0.0f, -std::sin(angleRad) * scale);
+    const Mathematics::Vector3 woodWindVec(
+        std::cos(angleRad) * woodWindScale, 0.0f, -std::sin(angleRad) * woodWindScale);
     const float baseY = asset.Bounds.center.y - asset.Bounds.halfExtents.y;
     const float height = std::max(0.25f, asset.Bounds.halfExtents.y * 2.0f);
+    const float unlitVal = asset.MatParams.Unlit ? 1.0f : 0.0f;
 
-    // Wood / Rock Material
+    // Wood / Rock / Soil Material
     MaterialDocument woodDoc = MakeWoodRuntimeMaterialShape();
     woodDoc.materialName = "ProcThreeTree Wood (" + asset.Species + ")";
     woodDoc.properties["barkDepth"] = asset.MatParams.BarkDepth;
     woodDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsWood ? 1.0f : 0.0f;
-    ApplyWindToDocument(woodDoc, windVec, scale, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
-                        inputs.UseSceneWindVolumes);
+    woodDoc.properties["unlit"] = unlitVal;
+    ApplyWindToDocument(woodDoc, woodWindVec, woodWindScale, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
+                        inputs.UseSceneWindVolumes && asset.Kind != "grassTile");
 
     // Foliage Material
     MaterialDocument leafDoc = MakeFoliageRuntimeMaterialShape();
@@ -494,6 +515,7 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
         asset.MatParams.UnderColour[0], asset.MatParams.UnderColour[1], asset.MatParams.UnderColour[2]};
     leafDoc.properties["bothFaces"] = asset.MatParams.BothFaces ? 1.0f : 0.0f;
     leafDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsFoliage ? 1.0f : 0.0f;
+    leafDoc.properties["unlit"] = unlitVal;
     ApplyWindToDocument(leafDoc, windVec, scale * 1.15f, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
                         inputs.UseSceneWindVolumes);
 
@@ -506,7 +528,23 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     BindTextureSet(*m_RenderServices, leafMat, variant.LeafAlbedo, variant.LeafNormal, variant.LeafOrm,
                    variant.LeafCoverageKept);
 
+    Engine::Renderer::Material* cutMat = nullptr;
+    if (hasCutWood)
+    {
+        MaterialDocument cutDoc = MakeWoodRuntimeMaterialShape();
+        cutDoc.materialName = "ProcThreeTree CutWood (" + asset.Species + ")";
+        cutDoc.properties["barkDepth"] = 0.0f;
+        cutDoc.properties["useVertexColor"] = 0.0f;
+        cutDoc.properties["unlit"] = unlitVal;
+        ApplyWindToDocument(cutDoc, woodWindVec, woodWindScale, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
+                            inputs.UseSceneWindVolumes);
+        m_RenderServices->Materials().RegisterMaterialFromDocument(variant.CutWoodMaterialGuid, cutDoc);
+        cutMat = m_RenderServices->Materials().Registry().Find(variant.CutWoodMaterialGuid);
+        BindTextureSet(*m_RenderServices, cutMat, variant.CutAlbedo, variant.CutNormal, variant.CutOrm, false);
+    }
+
     variant.MaterialsReady = (woodMat && woodMat->GetGraphicsPipelineId().IsValid()) ||
+                             (cutMat && cutMat->GetGraphicsPipelineId().IsValid()) ||
                              (leafMat && leafMat->GetGraphicsPipelineId().IsValid());
 }
 
@@ -516,11 +554,15 @@ void ProcThreeTreeService::FreeVariantResources(Engine::Renderer::RenderServices
     if (renderServices)
     {
         auto* woodMat = renderServices->Materials().Registry().Find(variant.WoodMaterialGuid);
+        auto* cutMat = renderServices->Materials().Registry().Find(variant.CutWoodMaterialGuid);
         auto* leafMat = renderServices->Materials().Registry().Find(variant.FoliageMaterialGuid);
         // Precondition of DiscardTextureDeferred: repair every Material slot pointing at the texture first.
         UnbindAndDiscardTexture(*renderServices, woodMat, variant.WoodMaterialGuid, kAlbedoSlot, variant.BarkAlbedo);
         UnbindAndDiscardTexture(*renderServices, woodMat, variant.WoodMaterialGuid, kNormalSlot, variant.BarkNormal);
         UnbindAndDiscardTexture(*renderServices, woodMat, variant.WoodMaterialGuid, kMetalRoughSlot, variant.BarkOrm);
+        UnbindAndDiscardTexture(*renderServices, cutMat, variant.CutWoodMaterialGuid, kAlbedoSlot, variant.CutAlbedo);
+        UnbindAndDiscardTexture(*renderServices, cutMat, variant.CutWoodMaterialGuid, kNormalSlot, variant.CutNormal);
+        UnbindAndDiscardTexture(*renderServices, cutMat, variant.CutWoodMaterialGuid, kMetalRoughSlot, variant.CutOrm);
         UnbindAndDiscardTexture(*renderServices, leafMat, variant.FoliageMaterialGuid, kAlbedoSlot, variant.LeafAlbedo);
         UnbindAndDiscardTexture(*renderServices, leafMat, variant.FoliageMaterialGuid, kNormalSlot, variant.LeafNormal);
         UnbindAndDiscardTexture(*renderServices, leafMat, variant.FoliageMaterialGuid, kMetalRoughSlot, variant.LeafOrm);
@@ -529,6 +571,7 @@ void ProcThreeTreeService::FreeVariantResources(Engine::Renderer::RenderServices
     }
     variant.Combined = {};
     variant.Wood = {};
+    variant.CutWood = {};
     variant.Foliage = {};
 }
 
@@ -566,10 +609,16 @@ void ReleaseCollider(ProcThreeTreeRuntimeState& state)
                 pw->DestroyBody(state.ColliderBody);
             if (state.ColliderShape.IsValid())
                 pw->DestroyShape(state.ColliderShape);
+            for (const Physics::ShapeHandle& child : state.ColliderChildShapes)
+            {
+                if (child.IsValid())
+                    pw->DestroyShape(child);
+            }
         }
     }
     state.ColliderBody = {};
     state.ColliderShape = {};
+    state.ColliderChildShapes.clear();
     state.ColliderWorldGen = 0;
     state.HasColliderPose = false;
 }
@@ -586,17 +635,19 @@ uint32_t ProcThreeTreeService::ReleasePartInstances(
     {
         uint32_t unfreed = 0;
         if (state.WoodInstanceIndex != kInvalid) ++unfreed;
+        if (state.CutWoodInstanceIndex != kInvalid) ++unfreed;
         if (state.FoliageInstanceIndex != kInvalid) ++unfreed;
         state.WoodInstanceIndex = kInvalid;
+        state.CutWoodInstanceIndex = kInvalid;
         state.FoliageInstanceIndex = kInvalid;
         return unfreed;
     }
 
     const std::span<const float> margins =
         renderServices.Materials().MaterialDeformationMarginSpanAsLastCulled();
-    uint32_t slots[2]{};
+    uint32_t slots[3]{};
     std::size_t slotCount = 0;
-    for (uint32_t* idx : {&state.WoodInstanceIndex, &state.FoliageInstanceIndex})
+    for (uint32_t* idx : {&state.WoodInstanceIndex, &state.CutWoodInstanceIndex, &state.FoliageInstanceIndex})
     {
         if (*idx == kInvalid)
             continue;

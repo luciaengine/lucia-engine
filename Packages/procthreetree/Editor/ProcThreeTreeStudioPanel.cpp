@@ -350,6 +350,13 @@ void ProcThreeTreeStudioPanel::BindControls()
         });
     }
 
+    if (auto* btn = FindById<Button>("ptt-sculpt-tool"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            SetStatus("Click the TreeGen Sculpt leaf button in the Scene View tool strip (keys 1: Branch, 2: Root, 3: Saw).");
+        });
+    }
+
     // Grass & Hanging tab
     if (auto* f = m_GrassSize.Get()) f->SetValueWithoutNotify(4.0f);
     if (auto* f = m_GrassDensity.Get()) f->SetValueWithoutNotify(24.0f);
@@ -357,6 +364,33 @@ void ProcThreeTreeStudioPanel::BindControls()
     if (auto* f = m_HangWidth.Get()) f->SetValueWithoutNotify(4.0f);
     if (auto* f = m_HangHeight.Get()) f->SetValueWithoutNotify(3.0f);
 
+    if (auto* btn = FindById<Button>("ptt-grass-spawn"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const auto sel = GetLastActiveSelection();
+            if (!sel.World)
+            {
+                SetStatus("No active scene world.");
+                return;
+            }
+            const int idx = m_GrassPreset.Get() ? m_GrassPreset.Get()->GetSelectedIndex() : 0;
+            const std::string preset = (idx >= 0 && static_cast<size_t>(idx) < m_Meta.GrassPresets.size())
+                                           ? m_Meta.GrassPresets[idx]
+                                           : "meadow";
+            nlohmann::json cfg;
+            cfg["asset"] = "grassTile";
+            cfg["preset"] = preset;
+            cfg["size"] = m_GrassSize.Get() ? m_GrassSize.Get()->GetValue() : 4.0f;
+            cfg["density"] = m_GrassDensity.Get() ? m_GrassDensity.Get()->GetValue() : 24.0f;
+            cfg["seed"] = m_GrassSeed.Get() ? m_GrassSeed.Get()->GetValue() : 42;
+            auto cmd = std::make_unique<CreateProcThreeTreeCommand>(
+                sel.World, ECS::EntityHandle{}, 0, "Grass Tile (" + preset + ")", cfg.dump(),
+                EntityMutationCallbacks{});
+            if (sel.Undo) sel.Undo->Execute(std::move(cmd));
+            else cmd->Do();
+            SetStatus("Spawned live grass tile: " + preset);
+        });
+    }
     if (auto* btn = FindById<Button>("ptt-grass-export"_sid).Get())
     {
         btn->SetOnClick([this](UIEvent&) {
@@ -371,6 +405,33 @@ void ProcThreeTreeStudioPanel::BindControls()
             cfg["seed"] = m_GrassSeed.Get() ? m_GrassSeed.Get()->GetValue() : 42;
             const auto summary = ProcThreeTreeAssetExporter::BakeGrassTile(ResolveProjectAssetsDir(), preset, cfg.dump());
             SetStatus(summary.Message);
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-hang-spawn"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            const auto sel = GetLastActiveSelection();
+            if (!sel.World)
+            {
+                SetStatus("No active scene world.");
+                return;
+            }
+            const int idx = m_HangSpecies.Get() ? m_HangSpecies.Get()->GetSelectedIndex() : 0;
+            const std::string sp = (idx >= 0 && static_cast<size_t>(idx) < m_Meta.HangingPlants.size())
+                                       ? m_Meta.HangingPlants[idx]
+                                       : "English Ivy";
+            nlohmann::json cfg;
+            cfg["asset"] = "hangingPlant";
+            cfg["species"] = sp;
+            cfg["width"] = m_HangWidth.Get() ? m_HangWidth.Get()->GetValue() : 4.0f;
+            cfg["height"] = m_HangHeight.Get() ? m_HangHeight.Get()->GetValue() : 3.0f;
+            cfg["seed"] = 42;
+            auto cmd = std::make_unique<CreateProcThreeTreeCommand>(
+                sel.World, ECS::EntityHandle{}, 0, sp, cfg.dump(),
+                EntityMutationCallbacks{});
+            if (sel.Undo) sel.Undo->Execute(std::move(cmd));
+            else cmd->Do();
+            SetStatus("Spawned live hanging plant: " + sp);
         });
     }
     if (auto* btn = FindById<Button>("ptt-hang-export"_sid).Get())

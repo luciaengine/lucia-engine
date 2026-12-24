@@ -336,6 +336,33 @@ void AddHostWindSection(UIElement* parent, const InspectorContext& ctx, const Co
     makeFloat("Wind Direction (deg)", comp.WindDirectionDeg, -180.0f, 180.0f, [](Components::ProcThreeTree& c, float v) { c.WindDirectionDeg = v; });
     makeToggle("Generate LODs", comp.GenerateLODs, [](Components::ProcThreeTree& c, bool v) { c.GenerateLODs = v; });
     makeToggle("Generate Colliders", comp.GenerateColliders, [](Components::ProcThreeTree& c, bool v) { c.GenerateColliders = v; });
+    {
+        UIElement* row = InspectorUI::AddRow(body);
+        InspectorUI::AddLabel(row, "Collider Mode");
+        UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
+        auto dd = std::make_unique<Dropdown>();
+        dd->AddClass("inspector-dropdown");
+        std::vector<Dropdown::Option> opts;
+        opts.push_back(Dropdown::Option{"trunk", "Trunk"});
+        opts.push_back(Dropdown::Option{"branches", "Trunk + Branches"});
+        const int selected = (comp.ColliderMode == Components::ProcThreeTreeColliderMode::Branches) ? 1 : 0;
+        dd->SetOptions(opts, selected);
+        dd->SetOnValueChanged([ctx](const std::string& val) {
+            ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!world || !world->IsValid(ctx.Entity))
+                return;
+            if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+            {
+                Components::ProcThreeTree updated = *c;
+                updated.ColliderMode = (val == "branches")
+                                           ? Components::ProcThreeTreeColliderMode::Branches
+                                           : Components::ProcThreeTreeColliderMode::Trunk;
+                world->AddComponentImmediate(ctx.Entity, updated);
+                NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
+            }
+        });
+        fieldCell->AddChild(std::move(dd));
+    }
 }
 
 } // namespace

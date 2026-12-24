@@ -15,6 +15,7 @@
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeInspector.h"
 #include "ProcThreeTreeStudioPanel.h"
+#include "ProcThreeTreeViewportTools.h"
 #include "Types/ScopedSubscription.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -203,6 +204,13 @@ void RegisterProcThreeTreeEditorPlugin()
          }, {}, {}, false});
 
     Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
+    RegisterProcThreeTreeViewportTools();
+}
+
+void UnregisterProcThreeTreeEditorPlugin()
+{
+    UnregisterProcThreeTreeViewportTools();
+    s_ToolsMenuSub = {};
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

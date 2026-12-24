@@ -124,6 +124,7 @@ public:
         outLines.push_back(std::string("ProcThreeTree.generateLODs = ") + (comp->GenerateLODs ? "true" : "false"));
         outLines.push_back("ProcThreeTree.lodProfile = " + std::to_string(static_cast<int>(comp->LodProfile)));
         outLines.push_back(std::string("ProcThreeTree.generateColliders = ") + (comp->GenerateColliders ? "true" : "false"));
+        outLines.push_back("ProcThreeTree.colliderMode = " + std::to_string(static_cast<int>(comp->ColliderMode)));
     }
 
     bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity,
@@ -172,6 +173,29 @@ public:
         }
         else if (key == "generatecolliders")
             ok = ParseBool(value, comp.GenerateColliders, outError);
+        else if (key == "collidermode")
+        {
+            int raw = 0;
+            std::string modeStr;
+            if (ParseInt(value, raw, nullptr))
+            {
+                comp.ColliderMode = static_cast<Components::ProcThreeTreeColliderMode>(std::clamp(raw, 0, 1));
+            }
+            else if (ParseString(value, modeStr, outError))
+            {
+                for (char& ch : modeStr)
+                    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (modeStr == "branches")
+                    comp.ColliderMode = Components::ProcThreeTreeColliderMode::Branches;
+                else
+                    comp.ColliderMode = Components::ProcThreeTreeColliderMode::Trunk;
+                ok = true;
+            }
+            else
+            {
+                ok = false;
+            }
+        }
         else
             return Scene::ReportUnknownField(ctx, GetComponentName(), property, outError);
 

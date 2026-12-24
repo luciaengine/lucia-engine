@@ -86,6 +86,7 @@ public:
     static SceneViewToolStripRegistry& Get();
 
     void Register(SceneViewToolStripEntry entry);
+    void Unregister(std::string_view id);
     const std::vector<SceneViewToolStripEntry>& Entries() const { return m_Entries; }
     const SceneViewToolStripEntry* Find(std::string_view id) const;
 

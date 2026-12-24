@@ -115,6 +115,7 @@
       </UIElement>
       <UIElement class="ptt-row">
         <Button id="ptt-cut-toggle" class="ptt-action-btn" text="Toggle cut trunk" />
+        <Button id="ptt-sculpt-tool" class="ptt-action-btn" text="Sculpt in Scene View" />
       </UIElement>
     </UIElement>
   </ScrollView>
@@ -138,7 +139,10 @@
         <Label class="ptt-field-label" text="Seed" />
         <IntField id="ptt-grass-seed" class="ptt-grow" />
       </UIElement>
-      <Button id="ptt-grass-export" class="ptt-action-btn" text="Bake grass tile to Assets/TreeGen" />
+      <UIElement class="ptt-row">
+        <Button id="ptt-grass-spawn" class="ptt-action-btn" text="Spawn Grass Tile in Scene" />
+        <Button id="ptt-grass-export" class="ptt-action-btn" text="Bake grass tile to Assets/TreeGen" />
+      </UIElement>
     </UIElement>
     <UIElement class="ptt-section">
       <Label class="ptt-heading" text="Hanging plants" />
@@ -154,7 +158,10 @@
         <Label class="ptt-field-label" text="Wall height (m)" />
         <FloatField id="ptt-hang-height" class="ptt-grow" />
       </UIElement>
-      <Button id="ptt-hang-export" class="ptt-action-btn" text="Bake hanging plant to Assets/TreeGen" />
+      <UIElement class="ptt-row">
+        <Button id="ptt-hang-spawn" class="ptt-action-btn" text="Spawn Hanging Plant in Scene" />
+        <Button id="ptt-hang-export" class="ptt-action-btn" text="Bake hanging plant to Assets/TreeGen" />
+      </UIElement>
     </UIElement>
   </ScrollView>
 

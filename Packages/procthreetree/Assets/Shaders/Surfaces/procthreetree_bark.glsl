@@ -12,6 +12,7 @@
 // @property float metallic default=0.0
 // @property float barkDepth default=0.011
 // @property float useVertexColor default=0.0
+// @property float unlit default=0.0
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
@@ -144,6 +145,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         o.clearCoat = clamp(wetness * 0.45, 0.0, 1.0);
         o.clearCoatRoughness = 0.08;
         o.clearCoatIor = 1.333;
+    }
+    if (Props.unlit > 0.5)
+    {
+        o.emissive = o.baseColor;
+        o.baseColor = vec3(0.0);
+        o.ao = 1.0;
+        o.roughness = 1.0;
+        o.metallic = 0.0;
+        o.clearCoat = 0.0;
     }
 #endif
 

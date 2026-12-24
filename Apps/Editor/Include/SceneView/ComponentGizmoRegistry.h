@@ -29,6 +29,8 @@ public:
 
     // Replaces any drawing already registered for `typeId`.
     void Register(ECS::ComponentTypeId typeId, ComponentGizmoDraw draw);
+    // Removes the drawing registered for `typeId`, if any.
+    void Unregister(ECS::ComponentTypeId typeId);
 
     /// Register a drawing that applies to the view's world independently of selection.
     void RegisterWorld(WorldGizmoDraw draw);

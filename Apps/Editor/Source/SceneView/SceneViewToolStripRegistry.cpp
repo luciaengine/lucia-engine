@@ -24,6 +24,13 @@ void SceneViewToolStripRegistry::Register(SceneViewToolStripEntry entry)
         m_Entries.push_back(std::move(entry));
 }
 
+void SceneViewToolStripRegistry::Unregister(std::string_view id)
+{
+    m_Entries.erase(std::remove_if(m_Entries.begin(), m_Entries.end(),
+                                   [id](const SceneViewToolStripEntry& entry) { return entry.Id == id; }),
+                    m_Entries.end());
+}
+
 const SceneViewToolStripEntry* SceneViewToolStripRegistry::Find(std::string_view id) const
 {
     const auto it = std::find_if(m_Entries.begin(), m_Entries.end(),

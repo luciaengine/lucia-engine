@@ -639,7 +639,6 @@ set(EDITOR_SOURCES
 
 	# Scene View tools + gizmos (GridGizmo, GizmoRenderContext-backed line/mesh accumulation, etc.).
 	Source/SceneView/SceneViewGizmoThickLines.cpp
-	Source/SceneView/SceneViewGizmos.cpp
 	Source/SceneView/SceneViewTransformTool.cpp
 	Source/SceneView/SceneViewSelectionTool.cpp
 	Source/SceneView/NavDebugGizmo.cpp
@@ -651,7 +650,6 @@ set(EDITOR_SOURCES
 	Source/SceneView/Gizmos/ProceduralWorldGizmos.cpp
 	Source/SceneView/WindVolumeGizmo.cpp
 	Source/SceneView/LocalVolumeGizmo.cpp
-	Source/SceneView/ComponentGizmoRegistry.cpp
 	Source/SceneView/ComponentGizmos.cpp
 	Source/SceneView/ReflectionProbeGizmo.cpp
 	Source/SceneView/Gizmos/DDGIVolumeGizmo.cpp
@@ -735,7 +733,6 @@ set(EDITOR_SOURCES
 	Source/Markups/MarkupsPanelRows.cpp
 	Source/Markups/MarkupActionMenuItems.h
 	Source/SceneView/SceneViewToolStrip.cpp
-	Source/SceneView/SceneViewToolStripRegistry.cpp
 	Source/SceneView/BuiltInSceneViewTools.cpp
 	Source/SceneView/SplineTool/SplineToolStripEntry.cpp
 	Source/SceneView/SplatRegionTool/SplatRegionTool.cpp
@@ -1284,6 +1281,10 @@ set(EDITOR_SDK_SOURCES
 	Source/Editor/Registries/EditorPanelRegistry.cpp
 	Source/Editor/Registries/EditorMenuRegistry.cpp
 	Source/Editor/Registries/EditorSceneCommands.cpp
+	# Scene View gizmo rendering and tool/gizmo registries, shared with package editor modules.
+	Source/SceneView/SceneViewGizmos.cpp
+	Source/SceneView/ComponentGizmoRegistry.cpp
+	Source/SceneView/SceneViewToolStripRegistry.cpp
 	# The mark-up requests and actions package modules reach mark-ups through; the editor
 	# installs the requests (Markups/MarkupEditorSurfaces) and renders the actions.
 	Source/Editor/Registries/EditorMarkupRequests.cpp

@@ -9,6 +9,10 @@ struct ProcThreeTreeEditorModuleRegistrar
     {
         GameEngine::ProcThreeTreeEditor::RegisterProcThreeTreeEditorPlugin();
     }
+    ~ProcThreeTreeEditorModuleRegistrar()
+    {
+        GameEngine::ProcThreeTreeEditor::UnregisterProcThreeTreeEditorPlugin();
+    }
 };
 
 ProcThreeTreeEditorModuleRegistrar s_Registrar;

@@ -454,3 +454,126 @@ TEST_F(ProcThreeTreeServiceTest, ReleaseForEntityRetainsVariantAcrossImmediateRe
     EXPECT_EQ(stats.CachedVariants, 1u);
     EXPECT_EQ(stats.IdleVariants, 0u);
 }
+
+TEST_F(ProcThreeTreeTest, CutWoodSplitPopulatesCutWoodMeshAndMaps)
+{
+    GenerationOptions opts{};
+    opts.GenerateMaps = true;
+    opts.GenerateColliders = false;
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced","cutHeight":2.5})",
+        opts, asset, err)) << err;
+    EXPECT_EQ(asset.Backend, "js-studio");
+    EXPECT_TRUE(asset.MatParams.HasCutWood);
+    EXPECT_TRUE(asset.CutMaps.HasData());
+    EXPECT_FALSE(asset.CutWood.Vertices.empty());
+    EXPECT_FALSE(asset.CutWood.Indices.empty());
+    EXPECT_GT(asset.Combined.Indices.size(), asset.Wood.Indices.size() + asset.Foliage.Indices.size());
+}
+
+TEST_F(ProcThreeTreeTest, BranchCollidersProduceMultipleCapsules)
+{
+    GenerationOptions opts{};
+    opts.GenerateMaps = false;
+    opts.GenerateColliders = true;
+    opts.ColliderMode = "branches";
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})",
+        opts, asset, err)) << err;
+    EXPECT_GT(asset.Colliders.size(), 1u);
+
+    Components::ProcThreeTree trunkComp{};
+    trunkComp.ColliderMode = Components::ProcThreeTreeColliderMode::Trunk;
+    Components::ProcThreeTree branchComp = trunkComp;
+    branchComp.ColliderMode = Components::ProcThreeTreeColliderMode::Branches;
+    EXPECT_NE(ComputeVariantHash(trunkComp, "{}"), ComputeVariantHash(branchComp, "{}"));
+}
+
+TEST_F(ProcThreeTreeTest, GenerateAssetSupportsLiveGrassTileAndHangingPlant)
+{
+    GenerationOptions opts{};
+    opts.GenerateMaps = true;
+    opts.GenerateColliders = false;
+
+    GeneratedAsset grass{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"asset":"grassTile","preset":"meadow","size":2.0,"density":12,"seed":7})",
+        opts, grass, err)) << err;
+    EXPECT_EQ(grass.Kind, "grassTile");
+    EXPECT_FALSE(grass.Wood.Vertices.empty());
+    EXPECT_FALSE(grass.Foliage.Vertices.empty());
+    EXPECT_TRUE(grass.BarkMaps.HasData());
+    EXPECT_TRUE(grass.LeafMaps.HasData());
+    EXPECT_TRUE(grass.MatParams.HasVertexColorsFoliage);
+
+    InspectorDescriptor grassDesc{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
+        R"({"asset":"grassTile","preset":"meadow","size":2.0,"density":12,"seed":7})",
+        grassDesc, err)) << err;
+    EXPECT_EQ(grassDesc.Kind, "grassTile");
+    ASSERT_FALSE(grassDesc.Tabs.empty());
+
+    GeneratedAsset hang{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"asset":"hangingPlant","species":"English Ivy","width":2.0,"height":2.0,"seed":11})",
+        opts, hang, err)) << err;
+    EXPECT_EQ(hang.Kind, "hangingPlant");
+    EXPECT_FALSE(hang.Foliage.Vertices.empty());
+    EXPECT_TRUE(hang.LeafMaps.HasData());
+
+    InspectorDescriptor hangDesc{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
+        R"({"asset":"hangingPlant","species":"English Ivy","width":2.0,"height":2.0,"seed":11})",
+        hangDesc, err)) << err;
+    EXPECT_EQ(hangDesc.Kind, "hangingPlant");
+    ASSERT_FALSE(hangDesc.Tabs.empty());
+}
+
+TEST_F(ProcThreeTreeTest, UnlitShaderPresetSetsMaterialUnlitParam)
+{
+    const MaterialDocument woodDoc = MakeWoodRuntimeMaterialShape();
+    const MaterialDocument leafDoc = MakeFoliageRuntimeMaterialShape();
+    EXPECT_TRUE(woodDoc.properties.find("unlit") != woodDoc.properties.end());
+    EXPECT_TRUE(leafDoc.properties.find("unlit") != leafDoc.properties.end());
+
+    GenerationOptions opts{};
+    opts.GenerateMaps = false;
+    opts.GenerateColliders = false;
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced","shader":{"version":1,"output":{"unlit":true}}})",
+        opts, asset, err)) << err;
+    EXPECT_TRUE(asset.MatParams.Unlit);
+}
+
+TEST_F(ProcThreeTreeTest, NativeNoJsParityCoversForestCatalogInspectorAndExport)
+{
+    CatalogMeta meta{};
+    ASSERT_TRUE(GetNativeCatalogMeta(meta));
+    EXPECT_GE(meta.Total, 1800u);
+    EXPECT_FALSE(meta.Kinds.empty());
+
+    InspectorDescriptor desc{};
+    std::string err;
+    ASSERT_TRUE(GetNativeInspectorDescriptor(R"({"species":"English Oak","seed":42})", desc, err)) << err;
+    EXPECT_EQ(desc.Species, "English Oak");
+    EXPECT_FALSE(desc.Tabs.empty());
+
+    ForestPlanResult plan{};
+    ASSERT_TRUE(PlanNativeForest(
+        R"({"seed":123,"count":6,"speciesLimit":3,"spacing":1.2})", plan, err)) << err;
+    EXPECT_EQ(plan.Placements.size(), 6u);
+
+    ExportResult exported{};
+    ASSERT_TRUE(ExportNativeAsset(
+        R"({"species":"English Oak","seed":42,"resolution":128,"detail":"balanced"})",
+        "obj", "{}", exported, err)) << err;
+    EXPECT_FALSE(exported.Text.empty());
+    EXPECT_NE(exported.Text.find("v "), std::string::npos);
+}

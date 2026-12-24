@@ -30,5 +30,6 @@ void SetLastActiveSelection(ECS::World* world,
 ActiveSelectionSnapshot GetLastActiveSelection();
 
 void RegisterProcThreeTreeEditorPlugin();
+void UnregisterProcThreeTreeEditorPlugin();
 
 } // namespace GameEngine::ProcThreeTreeEditor

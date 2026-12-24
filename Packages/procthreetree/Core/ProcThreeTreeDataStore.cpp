@@ -45,10 +45,12 @@ public:
             const nlohmann::json parsed = nlohmann::json::parse(json, nullptr, false);
             if (parsed.is_object())
             {
-                if (parsed.contains("species") && parsed["species"].is_string())
-                    species = parsed["species"].get<std::string>();
                 if (parsed.contains("asset") && parsed["asset"].is_string())
                     kind = parsed["asset"].get<std::string>();
+                if (parsed.contains("species") && parsed["species"].is_string())
+                    species = parsed["species"].get<std::string>();
+                else if (kind == "grassTile" && parsed.contains("preset") && parsed["preset"].is_string())
+                    species = parsed["preset"].get<std::string>();
             }
         }
         catch (...)

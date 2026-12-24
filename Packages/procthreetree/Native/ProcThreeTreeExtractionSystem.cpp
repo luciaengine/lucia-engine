@@ -142,10 +142,26 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
         renderServices.SubmitWorldSubmissions(subs);
 }
 
-void SyncTrunkCollider(ProcThreeTreeRuntimeState& state,
-                       const Components::ProcThreeTree& comp,
-                       const ProcThreeTreeVariant& variant,
-                       const Components::WorldTransform& xf)
+Mathematics::Quaternion RotationFromUpY(const Mathematics::Vector3& dir)
+{
+    const float len = dir.Length();
+    if (len < 1e-5f)
+        return Mathematics::Quaternion::Identity();
+    const glm::vec3 u(dir.x / len, dir.y / len, dir.z / len);
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    const float d = glm::dot(up, u);
+    if (d > 0.9999f)
+        return Mathematics::Quaternion::Identity();
+    if (d < -0.9999f)
+        return Mathematics::Quaternion(glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(1.0f, 0.0f, 0.0f)));
+    const glm::vec3 axis = glm::normalize(glm::cross(up, u));
+    return Mathematics::Quaternion(glm::angleAxis(std::acos(std::clamp(d, -1.0f, 1.0f)), axis));
+}
+
+void SyncColliders(ProcThreeTreeRuntimeState& state,
+                   const Components::ProcThreeTree& comp,
+                   const ProcThreeTreeVariant& variant,
+                   const Components::WorldTransform& xf)
 {
     if (!comp.GenerateColliders || variant.Colliders.empty())
     {
@@ -158,7 +174,6 @@ void SyncTrunkCollider(ProcThreeTreeRuntimeState& state,
         return;
 
     const uint64_t gen = PhysicsECS::PhysicsWorldService::GetWorldGeneration();
-    const CapsuleCollider& c = variant.Colliders.front();
     Components::Transform pose{};
     pose.Position = xf.Position;
     pose.Basis = xf.Basis;
@@ -168,10 +183,17 @@ void SyncTrunkCollider(ProcThreeTreeRuntimeState& state,
         std::max(0.01f, std::abs(rawScale.y)),
         std::max(0.01f, std::abs(rawScale.z)));
     const Mathematics::Quaternion worldRot = pose.GetRotation();
-    const Mathematics::Vector3 localCenter = (c.Start + c.End) * 0.5f;
-    const float halfHeight = std::max(0.05f, (c.End - c.Start).Length() * 0.5f);
-    const Mathematics::WorldPosition worldCenter =
-        xf.Position + Mathematics::Vector3(xf.Basis.GetGLM() * static_cast<glm::vec3>(localCenter));
+    const bool singleCapsule = variant.Colliders.size() == 1u;
+
+    Mathematics::WorldPosition bodyPos = xf.Position;
+    Mathematics::Quaternion bodyRot = worldRot;
+    if (singleCapsule)
+    {
+        const CapsuleCollider& c = variant.Colliders.front();
+        const Mathematics::Vector3 localCenter = (c.Start + c.End) * 0.5f;
+        bodyPos = xf.Position + Mathematics::Vector3(xf.Basis.GetGLM() * static_cast<glm::vec3>(localCenter));
+        bodyRot = Mathematics::Quaternion(worldRot.GetGLM() * RotationFromUpY(c.End - c.Start).GetGLM());
+    }
 
     const bool scaleChanged =
         !state.HasColliderPose ||
@@ -179,14 +201,59 @@ void SyncTrunkCollider(ProcThreeTreeRuntimeState& state,
     if (!state.ColliderBody.IsValid() || state.ColliderWorldGen != gen || scaleChanged)
     {
         ReleaseCollider(state);
-        const Physics::CapsuleShapeDef def{c.Radius, halfHeight, Physics::CapsuleAxis::Y};
-        const Physics::ShapeHandle shape = pw->CreateShape(def.Scaled(absScale));
-        if (!shape.IsValid())
-            return;
+        Physics::ShapeHandle shape{};
+        if (singleCapsule)
+        {
+            const CapsuleCollider& c = variant.Colliders.front();
+            const float halfHeight = std::max(0.05f, (c.End - c.Start).Length() * 0.5f);
+            const Physics::CapsuleShapeDef def{c.Radius, halfHeight, Physics::CapsuleAxis::Y};
+            shape = pw->CreateShape(def.Scaled(absScale));
+            if (!shape.IsValid())
+                return;
+        }
+        else
+        {
+            constexpr std::size_t kMaxBranchCapsules = 64u;
+            const std::size_t count = std::min(variant.Colliders.size(), kMaxBranchCapsules);
+            Physics::CompoundShapeDef compound{};
+            compound.children.reserve(count);
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const CapsuleCollider& c = variant.Colliders[i];
+                const Mathematics::Vector3 scaledStart(
+                    c.Start.x * absScale.x, c.Start.y * absScale.y, c.Start.z * absScale.z);
+                const Mathematics::Vector3 scaledEnd(
+                    c.End.x * absScale.x, c.End.y * absScale.y, c.End.z * absScale.z);
+                const float radiusScale = std::max(absScale.x, absScale.z);
+                const float radius = std::max(0.02f, c.Radius * radiusScale);
+                const float halfHeight = std::max(0.05f, (scaledEnd - scaledStart).Length() * 0.5f);
+                const Physics::CapsuleShapeDef def{radius, halfHeight, Physics::CapsuleAxis::Y};
+                const Physics::ShapeHandle childShape = pw->CreateShape(def);
+                if (!childShape.IsValid())
+                    continue;
+                state.ColliderChildShapes.push_back(childShape);
+                Physics::CompoundShapeChild child{};
+                child.shape = childShape;
+                child.position = (scaledStart + scaledEnd) * 0.5f;
+                child.rotation = RotationFromUpY(scaledEnd - scaledStart);
+                child.bakedScale = Mathematics::Vector3(1.0f, 1.0f, 1.0f);
+                compound.children.push_back(child);
+            }
+            if (compound.children.empty())
+                return;
+            shape = pw->CreateShape(compound);
+            if (!shape.IsValid())
+            {
+                for (const Physics::ShapeHandle& child : state.ColliderChildShapes)
+                    pw->DestroyShape(child);
+                state.ColliderChildShapes.clear();
+                return;
+            }
+        }
 
         Physics::BodySettings body{};
-        body.position = worldCenter;
-        body.rotation = worldRot;
+        body.position = bodyPos;
+        body.rotation = bodyRot;
         body.shape = shape;
         body.motionType = Physics::MotionType::Static;
         body.layer = Physics::Layers::Static;
@@ -194,29 +261,32 @@ void SyncTrunkCollider(ProcThreeTreeRuntimeState& state,
         if (!handle.IsValid())
         {
             pw->DestroyShape(shape);
+            for (const Physics::ShapeHandle& child : state.ColliderChildShapes)
+                pw->DestroyShape(child);
+            state.ColliderChildShapes.clear();
             return;
         }
         state.ColliderBody = handle;
         state.ColliderShape = shape;
         state.ColliderWorldGen = gen;
-        state.ColliderPos = worldCenter;
-        state.ColliderRot = worldRot;
+        state.ColliderPos = bodyPos;
+        state.ColliderRot = bodyRot;
         state.ColliderScale = absScale;
         state.HasColliderPose = true;
         return;
     }
 
-    const double dx = worldCenter.X - state.ColliderPos.X;
-    const double dy = worldCenter.Y - state.ColliderPos.Y;
-    const double dz = worldCenter.Z - state.ColliderPos.Z;
+    const double dx = bodyPos.X - state.ColliderPos.X;
+    const double dy = bodyPos.Y - state.ColliderPos.Y;
+    const double dz = bodyPos.Z - state.ColliderPos.Z;
     const float posDistSq = static_cast<float>(dx * dx + dy * dy + dz * dz);
-    const float rotDot = std::abs(glm::dot(worldRot.GetGLM(), state.ColliderRot.GetGLM()));
+    const float rotDot = std::abs(glm::dot(bodyRot.GetGLM(), state.ColliderRot.GetGLM()));
     if (posDistSq > 1e-6f || rotDot < 0.999999f)
     {
-        pw->SetBodyTransform(state.ColliderBody, Physics::Transform{worldCenter, worldRot},
+        pw->SetBodyTransform(state.ColliderBody, Physics::Transform{bodyPos, bodyRot},
                              Physics::ActivationMode::DontActivate);
-        state.ColliderPos = worldCenter;
-        state.ColliderRot = worldRot;
+        state.ColliderPos = bodyPos;
+        state.ColliderRot = bodyRot;
     }
 }
 
@@ -271,6 +341,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 state.MeshGuid = variant.MeshKey;
                 state.CombinedMeshHandleId = static_cast<uint64_t>(variant.Combined);
                 state.WoodMeshHandleId = static_cast<uint64_t>(variant.Wood);
+                state.CutWoodMeshHandleId = static_cast<uint64_t>(variant.CutWood);
                 state.FoliageMeshHandleId = static_cast<uint64_t>(variant.Foliage);
                 SyncComponentRuntimeFields(comp, state, variant);
                 Components::LocalBounds newBounds{};
@@ -305,9 +376,11 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
             }
             SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.Wood,
                        variant.WoodMaterialGuid, windInflate, state.WoodInstanceIndex, m_ChangedCasters);
+            SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.CutWood,
+                       variant.CutWoodMaterialGuid, windInflate, state.CutWoodInstanceIndex, m_ChangedCasters);
             SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.Foliage,
                        variant.FoliageMaterialGuid, windInflate, state.FoliageInstanceIndex, m_ChangedCasters);
-            SyncTrunkCollider(state, comp, variant, xf);
+            SyncColliders(state, comp, variant, xf);
 
             service.StoreRuntime(world.GetWorldId(), entity, state);
             SyncComponentRuntimeFields(comp, state, variant);

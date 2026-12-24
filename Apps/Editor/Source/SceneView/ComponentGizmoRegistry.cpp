@@ -23,6 +23,13 @@ void ComponentGizmoRegistry::Register(ECS::ComponentTypeId typeId, ComponentGizm
         m_Draws.emplace_back(typeId, draw);
 }
 
+void ComponentGizmoRegistry::Unregister(ECS::ComponentTypeId typeId)
+{
+    m_Draws.erase(std::remove_if(m_Draws.begin(), m_Draws.end(),
+                                 [typeId](const auto& entry) { return entry.first == typeId; }),
+                  m_Draws.end());
+}
+
 void ComponentGizmoRegistry::RegisterWorld(WorldGizmoDraw draw)
 {
     if (draw && std::find(m_WorldDraws.begin(), m_WorldDraws.end(), draw) == m_WorldDraws.end())

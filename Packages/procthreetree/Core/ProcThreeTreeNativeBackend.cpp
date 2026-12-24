@@ -537,11 +537,15 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
 
     if (!asset.Wood.Vertices.empty() && !asset.Wood.Indices.empty() && asset.Wood.ExtraLODs.empty())
         GenerateMeshLODsInto(asset.Wood, cfg);
+    if (!asset.CutWood.Vertices.empty() && !asset.CutWood.Indices.empty() && asset.CutWood.ExtraLODs.empty())
+        GenerateMeshLODsInto(asset.CutWood, cfg);
     if (!asset.Foliage.Vertices.empty() && !asset.Foliage.Indices.empty() && asset.Foliage.ExtraLODs.empty())
         GenerateMeshLODsInto(asset.Foliage, cfg);
 
     asset.Stats.LodCount =
-        1u + static_cast<uint32_t>(std::max(asset.Wood.ExtraLODs.size(), asset.Foliage.ExtraLODs.size()));
+        1u + static_cast<uint32_t>(std::max({asset.Wood.ExtraLODs.size(),
+                                             asset.CutWood.ExtraLODs.size(),
+                                             asset.Foliage.ExtraLODs.size()}));
 }
 
 bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions& options,

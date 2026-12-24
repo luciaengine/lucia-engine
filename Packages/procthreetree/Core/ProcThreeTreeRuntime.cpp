@@ -241,7 +241,8 @@ void UpdateMeshBounds(Mesh& mesh)
 
 /// Converts a Three.js RH geometry object extracted by the bridge into a Lucia LH Mesh.
 /// Mirrors Z (position + normal) and swaps triangle winding (i1 <-> i2) to preserve front faces.
-Mesh ConvertJsGeometryToMesh(JSContext* ctx, JSValueConst geoObj, const char* meshName, bool isFoliage)
+Mesh ConvertJsGeometryToMesh(JSContext* ctx, JSValueConst geoObj, const char* meshName, bool isFoliage,
+                             std::vector<float>* outExtraParams = nullptr)
 {
     Mesh mesh{};
     mesh.Name = meshName;
@@ -358,24 +359,132 @@ Mesh ConvertJsGeometryToMesh(JSContext* ctx, JSValueConst geoObj, const char* me
         GenerateMeshTangents(mesh);
     }
     UpdateMeshBounds(mesh);
+    if (outExtraParams)
+        *outExtraParams = std::move(extraParams);
     return mesh;
 }
 
-Mesh BuildCombinedMesh(const Mesh& wood, const Mesh& foliage)
+/// Partitions triangles whose vertices all carry joint.z < 0 into a compacted CutWood submesh
+/// with cut-wood atlas UVs (from TexCoords1) and cleared Color0 so bark POM stays disabled.
+void SplitCutWoodFromWood(Mesh& ioWood, const std::vector<float>& extraParams, Mesh& outCutWood)
+{
+    outCutWood = {};
+    outCutWood.Name = "ProcThreeTreeCutWood";
+    outCutWood.PrimitiveTopology = MeshPrimitiveTopology::Triangles;
+
+    const size_t vertCount = ioWood.Vertices.size();
+    if (vertCount == 0 || ioWood.Indices.size() < 3 || extraParams.size() < vertCount * 4u)
+        return;
+
+    auto isCutVert = [&](uint32_t idx) -> bool {
+        return idx < vertCount && extraParams[static_cast<size_t>(idx) * 4u] < 0.0f;
+    };
+
+    bool anyCut = false;
+    for (size_t i = 0; i + 2 < ioWood.Indices.size(); i += 3)
+    {
+        if (isCutVert(ioWood.Indices[i]) && isCutVert(ioWood.Indices[i + 1]) && isCutVert(ioWood.Indices[i + 2]))
+        {
+            anyCut = true;
+            break;
+        }
+    }
+    if (!anyCut)
+        return;
+
+    const bool hasUv1 = ioWood.TexCoords1.size() >= vertCount * 2u;
+    const bool hasColor0 = ioWood.Color0.size() >= vertCount * 4u;
+
+    Mesh keptWood{};
+    keptWood.Name = ioWood.Name;
+    keptWood.PrimitiveTopology = ioWood.PrimitiveTopology;
+
+    std::vector<uint32_t> woodRemap(vertCount, UINT32_MAX);
+    std::vector<uint32_t> cutRemap(vertCount, UINT32_MAX);
+
+    auto appendVert = [&](Mesh& dst, std::vector<uint32_t>& remap, uint32_t srcIdx, bool useCutAtlasUv,
+                          bool preserveExtra) -> uint32_t {
+        if (remap[srcIdx] != UINT32_MAX)
+            return remap[srcIdx];
+        const uint32_t newIdx = static_cast<uint32_t>(dst.Vertices.size());
+        remap[srcIdx] = newIdx;
+        Vertex v = ioWood.Vertices[srcIdx];
+        if (useCutAtlasUv && hasUv1)
+        {
+            v.TexCoords[0] = ioWood.TexCoords1[static_cast<size_t>(srcIdx) * 2u];
+            v.TexCoords[1] = ioWood.TexCoords1[static_cast<size_t>(srcIdx) * 2u + 1u];
+        }
+        dst.Vertices.push_back(v);
+        if (preserveExtra)
+        {
+            if (hasUv1)
+            {
+                dst.TexCoords1.push_back(ioWood.TexCoords1[static_cast<size_t>(srcIdx) * 2u]);
+                dst.TexCoords1.push_back(ioWood.TexCoords1[static_cast<size_t>(srcIdx) * 2u + 1u]);
+            }
+            if (hasColor0)
+            {
+                for (size_t c = 0; c < 4; ++c)
+                    dst.Color0.push_back(ioWood.Color0[static_cast<size_t>(srcIdx) * 4u + c]);
+            }
+        }
+        return newIdx;
+    };
+
+    for (size_t i = 0; i + 2 < ioWood.Indices.size(); i += 3)
+    {
+        const uint32_t i0 = ioWood.Indices[i];
+        const uint32_t i1 = ioWood.Indices[i + 1];
+        const uint32_t i2 = ioWood.Indices[i + 2];
+        if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
+            continue;
+        if (isCutVert(i0) && isCutVert(i1) && isCutVert(i2))
+        {
+            outCutWood.Indices.push_back(appendVert(outCutWood, cutRemap, i0, true, false));
+            outCutWood.Indices.push_back(appendVert(outCutWood, cutRemap, i1, true, false));
+            outCutWood.Indices.push_back(appendVert(outCutWood, cutRemap, i2, true, false));
+        }
+        else
+        {
+            keptWood.Indices.push_back(appendVert(keptWood, woodRemap, i0, false, true));
+            keptWood.Indices.push_back(appendVert(keptWood, woodRemap, i1, false, true));
+            keptWood.Indices.push_back(appendVert(keptWood, woodRemap, i2, false, true));
+        }
+    }
+
+    if (outCutWood.Vertices.size() >= 3 && outCutWood.Indices.size() >= 3)
+    {
+        GenerateMeshTangents(outCutWood);
+        UpdateMeshBounds(outCutWood);
+    }
+    if (keptWood.Vertices.size() >= 3 && keptWood.Indices.size() >= 3)
+    {
+        GenerateMeshTangents(keptWood);
+        UpdateMeshBounds(keptWood);
+    }
+    ioWood = std::move(keptWood);
+}
+
+Mesh BuildCombinedMesh(const Mesh& wood, const Mesh& foliage, const Mesh& cutWood = {})
 {
     Mesh combined{};
     combined.Name = "ProcThreeTreeCombined";
     combined.PrimitiveTopology = MeshPrimitiveTopology::Triangles;
-    combined.Vertices.reserve(wood.Vertices.size() + foliage.Vertices.size());
-    combined.Indices.reserve(wood.Indices.size() + foliage.Indices.size());
+    combined.Vertices.reserve(wood.Vertices.size() + foliage.Vertices.size() + cutWood.Vertices.size());
+    combined.Indices.reserve(wood.Indices.size() + foliage.Indices.size() + cutWood.Indices.size());
 
-    combined.Vertices.insert(combined.Vertices.end(), wood.Vertices.begin(), wood.Vertices.end());
-    combined.Indices.insert(combined.Indices.end(), wood.Indices.begin(), wood.Indices.end());
+    auto append = [&](const Mesh& part) {
+        if (part.Vertices.empty() || part.Indices.empty())
+            return;
+        const uint32_t base = static_cast<uint32_t>(combined.Vertices.size());
+        combined.Vertices.insert(combined.Vertices.end(), part.Vertices.begin(), part.Vertices.end());
+        for (uint32_t idx : part.Indices)
+            combined.Indices.push_back(idx + base);
+    };
 
-    const uint32_t base = static_cast<uint32_t>(wood.Vertices.size());
-    combined.Vertices.insert(combined.Vertices.end(), foliage.Vertices.begin(), foliage.Vertices.end());
-    for (uint32_t idx : foliage.Indices)
-        combined.Indices.push_back(idx + base);
+    append(wood);
+    append(cutWood);
+    append(foliage);
 
     UpdateMeshBounds(combined);
     return combined;
@@ -498,6 +607,214 @@ CatalogEntry ParseCatalogEntry(const nlohmann::json& j)
 
 } // namespace
 #endif // GE_PROCTHREETREE_HAS_JS_RUNTIME
+
+namespace
+{
+
+void UpdateCombinedBounds(Mesh& mesh)
+{
+    if (mesh.Vertices.empty())
+    {
+        std::fill_n(mesh.MinBounds, 3, 0.0f);
+        std::fill_n(mesh.MaxBounds, 3, 0.0f);
+        return;
+    }
+    std::fill_n(mesh.MinBounds, 3, std::numeric_limits<float>::max());
+    std::fill_n(mesh.MaxBounds, 3, std::numeric_limits<float>::lowest());
+    for (const Vertex& v : mesh.Vertices)
+    {
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            mesh.MinBounds[axis] = std::min(mesh.MinBounds[axis], v.Position[axis]);
+            mesh.MaxBounds[axis] = std::max(mesh.MaxBounds[axis], v.Position[axis]);
+        }
+    }
+}
+
+Mesh CombineTwoMeshes(const Mesh& a, const Mesh& b)
+{
+    Mesh combined{};
+    combined.Name = "ProcThreeTreeCombined";
+    combined.PrimitiveTopology = MeshPrimitiveTopology::Triangles;
+    combined.Vertices.reserve(a.Vertices.size() + b.Vertices.size());
+    combined.Indices.reserve(a.Indices.size() + b.Indices.size());
+    auto append = [&](const Mesh& part) {
+        if (part.Vertices.empty() || part.Indices.empty())
+            return;
+        const uint32_t base = static_cast<uint32_t>(combined.Vertices.size());
+        combined.Vertices.insert(combined.Vertices.end(), part.Vertices.begin(), part.Vertices.end());
+        for (uint32_t idx : part.Indices)
+            combined.Indices.push_back(idx + base);
+    };
+    append(a);
+    append(b);
+    UpdateCombinedBounds(combined);
+    return combined;
+}
+
+GeneratedTexture MakeSolidTexture1x1(const char* name, bool srgb, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    GeneratedTexture tex{};
+    tex.Name = name;
+    tex.Width = 1u;
+    tex.Height = 1u;
+    tex.Srgb = srgb;
+    tex.Repeat = true;
+    GeneratedMip mip{};
+    mip.Width = 1u;
+    mip.Height = 1u;
+    mip.Data = {r, g, b, a};
+    tex.Mips.push_back(std::move(mip));
+    return tex;
+}
+
+GeneratedTextureSet MakeDefaultGrassBladeTextureSet()
+{
+    GeneratedTextureSet set{};
+    set.Albedo = MakeSolidTexture1x1("ProcThreeTree_GrassBladeAlbedo", true, 255, 255, 255, 255);
+    set.Normal = MakeSolidTexture1x1("ProcThreeTree_GrassBladeNormal", false, 128, 128, 255, 255);
+    set.Orm = MakeSolidTexture1x1("ProcThreeTree_GrassBladeORM", false, 255, 196, 0, 128);
+    return set;
+}
+
+bool TryBuildSpecialInspectorDescriptor(std::string_view recipeJson,
+                                        InspectorDescriptor& outDescriptor)
+{
+    const auto j = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+    if (!j.is_object())
+        return false;
+    const std::string asset = j.value("asset", "");
+    if (asset != "grassTile" && asset != "hangingPlant")
+        return false;
+
+    outDescriptor = {};
+    outDescriptor.Kind = asset;
+    outDescriptor.Seed = j.value("seed", 42);
+    outDescriptor.RecipeJson = j.dump();
+
+    InspectorTab tab{};
+    tab.Id = "shape";
+    tab.Label = "Shape";
+    InspectorSection sec{};
+    sec.Open = true;
+
+    auto addSlider = [&](const char* key, const char* label, double val, double lo, double hi, double step,
+                         const char* unit) {
+        InspectorField f{};
+        f.Type = (step >= 1.0) ? "int" : "slider";
+        f.Key = key;
+        f.Label = label;
+        f.Unit = unit;
+        f.NumberValue = val;
+        f.Min = lo;
+        f.Max = hi;
+        f.Step = step;
+        f.Scale = 1.0;
+        sec.Fields.push_back(std::move(f));
+    };
+
+    if (asset == "grassTile")
+    {
+        outDescriptor.Species = j.value("preset", "meadow");
+        sec.Id = "grassTile";
+        sec.Title = "Grass Tile";
+        InspectorField preset{};
+        preset.Type = "choice";
+        preset.Key = "preset";
+        preset.Label = "Preset";
+        preset.StringValue = outDescriptor.Species;
+        for (const char* p : {"meadow", "lawn", "wild", "dry", "shade", "wet"})
+            preset.Options.push_back({p, p});
+        sec.Fields.push_back(std::move(preset));
+        addSlider("size", "Tile Size", j.value("size", 4.0), 1.0, 16.0, 0.25, "m");
+        addSlider("density", "Density", j.value("density", 24.0), 2.0, 64.0, 1.0, "");
+        addSlider("seed", "Seed", j.value("seed", 42.0), 0.0, 999999.0, 1.0, "");
+    }
+    else
+    {
+        outDescriptor.Species = j.value("species", "English Ivy");
+        sec.Id = "hangingPlant";
+        sec.Title = "Hanging Plant";
+        addSlider("width", "Wall Width", j.value("width", 4.0), 0.5, 16.0, 0.25, "m");
+        addSlider("height", "Wall Height", j.value("height", 3.0), 0.5, 12.0, 0.25, "m");
+        addSlider("amount", "Amount", j.value("amount", 1.0), 0.2, 4.0, 0.1, "");
+        addSlider("radius", "Spread Radius", j.value("radius", 1.2), 0.2, 6.0, 0.1, "m");
+        addSlider("seed", "Seed", j.value("seed", 42.0), 0.0, 999999.0, 1.0, "");
+    }
+
+    tab.Sections.push_back(std::move(sec));
+    outDescriptor.Tabs.push_back(std::move(tab));
+    return true;
+}
+
+bool TryBuildGrassTileAsset(ProcThreeTreeRuntime& runtime, std::string_view recipeJson,
+                            const GenerationOptions& options, GeneratedAsset& outAsset,
+                            std::string& outError)
+{
+    GrassTileAsset grass{};
+    if (!runtime.GenerateGrassTile(recipeJson, grass, outError))
+        return false;
+    const auto j = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+    outAsset = {};
+    outAsset.Species = j.is_object() ? j.value("preset", "meadow") : "meadow";
+    outAsset.Kind = "grassTile";
+    outAsset.RecipeJson = std::string(recipeJson);
+    outAsset.Wood = std::move(grass.Ground);
+    outAsset.Foliage = std::move(grass.Foliage);
+    outAsset.Combined = CombineTwoMeshes(outAsset.Wood, outAsset.Foliage);
+    outAsset.Bounds = grass.Bounds;
+    outAsset.BarkMaps = std::move(grass.GroundMaps);
+    outAsset.LeafMaps = MakeDefaultGrassBladeTextureSet();
+    outAsset.MatParams.BarkDepth = 0.0f;
+    outAsset.MatParams.BothFaces = true;
+    outAsset.MatParams.AlphaCutoff = 0.01f;
+    outAsset.MatParams.HasVertexColorsFoliage = !outAsset.Foliage.Color0.empty();
+    outAsset.MatParams.HasVertexColorsWood = !outAsset.Wood.Color0.empty();
+    outAsset.MatParams.Height = std::max(0.25f, outAsset.Bounds.halfExtents.y * 2.0f);
+    outAsset.Stats.Leaves = grass.Blades;
+    outAsset.Stats.WoodVertices = static_cast<uint32_t>(outAsset.Wood.Vertices.size());
+    outAsset.Stats.WoodTriangles = static_cast<uint32_t>(outAsset.Wood.Indices.size() / 3u);
+    outAsset.Stats.FoliageVertices = static_cast<uint32_t>(outAsset.Foliage.Vertices.size());
+    outAsset.Stats.FoliageTriangles = static_cast<uint32_t>(outAsset.Foliage.Indices.size() / 3u);
+    outAsset.Stats.TotalTriangles = grass.Triangles;
+    outAsset.Backend = "grass-tile";
+    if (options.GenerateLODs)
+        ApplyGeneratedLods(outAsset, options);
+    return true;
+}
+
+bool TryBuildHangingPlantAsset(ProcThreeTreeRuntime& runtime, std::string_view recipeJson,
+                               const GenerationOptions& options, GeneratedAsset& outAsset,
+                               std::string& outError)
+{
+    HangingPlantAsset hang{};
+    if (!runtime.GenerateHangingPlant(recipeJson, hang, outError))
+        return false;
+    const auto j = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+    outAsset = {};
+    outAsset.Species = j.is_object() ? j.value("species", "English Ivy") : "English Ivy";
+    outAsset.Kind = "hangingPlant";
+    outAsset.RecipeJson = std::string(recipeJson);
+    outAsset.Foliage = std::move(hang.Foliage);
+    outAsset.Combined = CombineTwoMeshes(outAsset.Wood, outAsset.Foliage);
+    outAsset.Bounds = hang.Bounds;
+    outAsset.LeafMaps = std::move(hang.LeafMaps);
+    outAsset.MatParams.BarkDepth = 0.0f;
+    outAsset.MatParams.BothFaces = true;
+    outAsset.MatParams.AlphaCutoff = 0.40f;
+    outAsset.MatParams.HasVertexColorsFoliage = !outAsset.Foliage.Color0.empty();
+    outAsset.MatParams.Height = std::max(0.5f, outAsset.Bounds.halfExtents.y * 2.0f);
+    outAsset.Stats.Leaves = hang.Leaves;
+    outAsset.Stats.FoliageVertices = static_cast<uint32_t>(outAsset.Foliage.Vertices.size());
+    outAsset.Stats.FoliageTriangles = static_cast<uint32_t>(outAsset.Foliage.Indices.size() / 3u);
+    outAsset.Stats.TotalTriangles = hang.Triangles;
+    outAsset.Backend = "hanging-plant";
+    if (options.GenerateLODs)
+        ApplyGeneratedLods(outAsset, options);
+    return true;
+}
+
+} // namespace
 
 ProcThreeTreeRuntime& ProcThreeTreeRuntime::Get()
 {
@@ -761,6 +1078,11 @@ bool ProcThreeTreeRuntime::GetInspectorDescriptor(std::string_view recipeJson,
                                                   InspectorDescriptor& outDescriptor,
                                                   std::string& outError)
 {
+    if (TryBuildSpecialInspectorDescriptor(recipeJson, outDescriptor))
+    {
+        outError.clear();
+        return true;
+    }
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (!EnsureInitializedLocked(outError))
         return false;
@@ -854,6 +1176,17 @@ bool ProcThreeTreeRuntime::GetInspectorDescriptor(std::string_view recipeJson,
 bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const GenerationOptions& options,
                                          GeneratedAsset& outAsset, std::string& outError)
 {
+    {
+        const auto parsed = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+        if (parsed.is_object())
+        {
+            const std::string assetKind = parsed.value("asset", "");
+            if (assetKind == "grassTile")
+                return TryBuildGrassTileAsset(*this, recipeJson, options, outAsset, outError);
+            if (assetKind == "hangingPlant")
+                return TryBuildHangingPlantAsset(*this, recipeJson, options, outAsset, outError);
+        }
+    }
     std::string fallbackReason;
     std::string nativeError;
     if (TryGenerateAssetNative(recipeJson, options, outAsset, fallbackReason, nativeError))
@@ -890,7 +1223,8 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     JS_FreeValue(ctx, recipeVal);
 
     JSValue woodVal = JS_GetPropertyStr(ctx, res, "wood");
-    outAsset.Wood = ConvertJsGeometryToMesh(ctx, woodVal, "ProcThreeTreeWood", false);
+    std::vector<float> woodExtraParams;
+    outAsset.Wood = ConvertJsGeometryToMesh(ctx, woodVal, "ProcThreeTreeWood", false, &woodExtraParams);
     JS_FreeValue(ctx, woodVal);
 
     JSValue foliageVal = JS_GetPropertyStr(ctx, res, "foliage");
@@ -931,7 +1265,6 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     }
     JS_FreeValue(ctx, lodsVal);
 
-    outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage);
     outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage);
 
     JSValue barkVal = JS_GetPropertyStr(ctx, res, "barkMaps");
@@ -945,6 +1278,14 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     JSValue cutVal = JS_GetPropertyStr(ctx, res, "cutMaps");
     outAsset.CutMaps = ReadJsTextureSet(ctx, cutVal);
     JS_FreeValue(ctx, cutVal);
+
+    if (outAsset.CutMaps.HasData())
+    {
+        SplitCutWoodFromWood(outAsset.Wood, woodExtraParams, outAsset.CutWood);
+    }
+
+    outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
+    outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage);
 
     JSValue colVal = JS_GetPropertyStr(ctx, res, "colliders");
     if (IsJsArray(ctx, colVal))
@@ -1341,12 +1682,22 @@ bool ProcThreeTreeRuntime::GetInspectorDescriptor(std::string_view recipeJson,
                                                   InspectorDescriptor& outDescriptor,
                                                   std::string& outError)
 {
+    if (TryBuildSpecialInspectorDescriptor(recipeJson, outDescriptor))
+    {
+        outError.clear();
+        return true;
+    }
     return GetNativeInspectorDescriptor(recipeJson, outDescriptor, outError);
 }
 
 bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const GenerationOptions& options,
                                          GeneratedAsset& outAsset, std::string& outError)
 {
+    {
+        const auto parsed = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+        if (parsed.is_object() && parsed.value("asset", "") == "grassTile")
+            return TryBuildGrassTileAsset(*this, recipeJson, options, outAsset, outError);
+    }
     std::string fallbackReason;
     if (TryGenerateAssetNative(recipeJson, options, outAsset, fallbackReason, outError))
         return true;

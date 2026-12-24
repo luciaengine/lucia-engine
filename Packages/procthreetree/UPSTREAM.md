@@ -31,8 +31,14 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 
 ## Hybrid Routing Rules
 
-- `GenerateAsset` routes to `treegen-native` when the species exists in `tg_species_name`, `GenerateLODs` is false, `ColliderMode` is not `"branches"`, and the recipe contains no Studio-only keys (`branchSketch`, `growth`, `deadStubs`, `epiphytes`, `rootSite`, `cutHeight`, `shader`, `phenology`, `date`, `branchCards`, `vigour`, `heightCap`, `widthCap`, `depthCap`, `stemCount`, `stemThickness`, `branchCount`, `subBranches`, `bladeScale`) and no setting rejected by `tg_recipe_set_*`.
-- `GenerateGrassTile` routes to `treegen-native` (`tg_grow_turf` + `tg_pbr_soil`) when the preset and parameters are accepted by `treegen.h`.
+- `GenerateAsset` handles `asset: "grassTile"` (native `tg_grow_turf` + `tg_pbr_soil` with JS fallback) and `asset: "hangingPlant"` (JS runtime) as live ECS entities with vertex-colored foliage and fixed soil wind gating.
+- Tree/shrub/rock/nature assets route to `treegen-native` when the species exists in `tg_species_name`, `ColliderMode` is not `"branches"`, and the recipe contains no Studio-only keys (`branchSketch`, `growth`, `deadStubs`, `epiphytes`, `rootSite`, `cutHeight`, `shader`, `phenology`, `date`, `branchCards`, `vigour`, `heightCap`, `widthCap`, `depthCap`, `stemCount`, `stemThickness`, `branchCount`, `subBranches`, `bladeScale`) and no setting rejected by `tg_recipe_set_*`.
+- `GenerateLODs` runs Lucia's `GenerateMeshLODsInto` (`MeshLODBorderRule::Free`, `balanced` / `game` / `mobile`) on `Wood`, `CutWood`, and `Foliage` meshes when authored LOD chains are absent.
+- `ColliderMode` supports `"trunk"` (single oriented `CapsuleShapeDef`) and `"branches"` (`Physics::CompoundShapeDef` with up to 64 oriented branch capsules) synchronized via `PhysicsECS::PhysicsWorldService`.
+- When cut wood is present (`cutMaps` and `joint.z < 0`), cut-wood triangles are partitioned into a dedicated 3rd `CutWood` submesh/material slot with atlas UVs and bark POM disabled.
+- Both `procthreetree_bark.glsl` and `procthreetree_foliage.glsl` honor the `unlit` material parameter from upstream shader graphs (`recipe.shader.output.unlit`).
+- Scene View authoring registers a live component gizmo (`branchSketch`, `rootSite.props`, `cutHeight` ring, collider wireframe) and the interactive `procthreetree-sculpt` tool strip entry (modes: `1` Branch Sketch, `2` Root Obstacle, `3` Saw Cut Height; full undo/redo).
+- On builds without the JS runtime (e.g., Emscripten/Wasm), `GetCatalogMeta`, `FilterCatalog`, `GetRecipeDefaults`, `ResolveRecipe`, `GetInspectorDescriptor` (including `grassTile`), `GenerateAsset`, `GenerateGrassTile`, `PlanForest`, and `ExportAsset` (`json`, `obj`, `ply`, `stl`) run natively in C++23.
 - All other requests fall back seamlessly to the `ProcThreeTree` JS bundle. Both backends pass their textures through `treegen_pbr` (swizzling `mask` from `(roughness, AO, metal, height)` to Lucia's `(AO, roughness, metal, height)` ORM order).
 
 ## Updating From Upstream

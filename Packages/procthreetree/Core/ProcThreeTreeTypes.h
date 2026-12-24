@@ -210,6 +210,7 @@ struct GeneratedAsset
     std::string Kind;
     std::string RecipeJson;
     Mesh Wood;
+    Mesh CutWood;
     Mesh Foliage;
     Mesh Combined;
     Mathematics::BoundingBox Bounds{};
