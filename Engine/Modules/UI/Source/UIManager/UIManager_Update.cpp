@@ -1158,6 +1158,7 @@ void UIManager::Update(float deltaTime, bool interactive)
         // No-op: text measure contexts are pooled (thread-local).
 
         // Safety: hover/capture may reference elements that were replaced.
+        const uint64_t prevHoveredIdRebuild = m_HoveredInstanceId;
         m_Hovered = nullptr;
         m_HoveredInstanceId = 0;
         m_MouseCaptured = false;
@@ -1270,9 +1271,17 @@ void UIManager::Update(float deltaTime, bool interactive)
 
         // Post-rebuild rehover: re-derive m_Hovered from a fresh hit walk
         // because layout rects (and the elements themselves) may have moved.
+        // Styles resolved during the rebuild saw m_Hovered == nullptr, and
+        // later frames skip marking when prevHover == newHover, so re-apply
+        // :hover in place for the restored chain.
         UIElement* newHoveredRebuild = IsMousePositionKnown() ? FindPointerTargetAt(m_MouseX, m_MouseY) : nullptr;
+        UIElement* oldHoveredRebuild = prevHoveredIdRebuild ? FindElementByInstanceId(prevHoveredIdRebuild) : nullptr;
         m_Hovered = newHoveredRebuild;
         m_HoveredInstanceId = newHoveredRebuild ? newHoveredRebuild->GetInstanceId() : 0;
+        if (oldHoveredRebuild && oldHoveredRebuild != m_Hovered)
+            MarkHoverTransitionDirty(oldHoveredRebuild, m_Hovered, PseudoMarkMode::ResolveInPlace);
+        else if (m_Hovered)
+            MarkHoverTransitionDirty(nullptr, m_Hovered, PseudoMarkMode::ResolveInPlace);
 
         // The capture stays with the instance that took it while that instance is in the tree. An element rebuilt
         // with the same id is a new instance that holds none of the gesture's state, so the capture ends instead.

@@ -520,3 +520,52 @@ TEST_F(UIContextMenuSubmenuTests, SearchRanksTitleMatchesFirstAndEnterRunsKeyboa
     EXPECT_EQ(m_Commands[0], kCmdDisplayTitle);
     EXPECT_TRUE(OpenPanels(Ui()).empty());
 }
+
+// Moving from a nested submenu parent (Shape) up to the sibling leaf above it
+// (As Empty Parent) closes the submenu via RemoveChild inside event dispatch.
+// That tree mutation clears and re-derives m_Hovered during the rebuild; the
+// leaf under the pointer must keep its :hover background rather than staying
+// unlit until the cursor leaves and re-enters.
+TEST_F(UIContextMenuSubmenuTests, MovingFromNestedSubmenuParentToSiblingLeafKeepsHoverHighlight)
+{
+    constexpr uint32_t kCmdEmpty = 30;
+    constexpr uint32_t kCmdParent = 31;
+    constexpr uint32_t kCmdCube = 32;
+
+    m_Menu->Clear();
+    const uint32_t create = m_Menu->AddSubMenu(0, "Create");
+    m_Menu->AddItem(create, "Empty Entity", kCmdEmpty);
+    m_Menu->AddItem(create, "As Empty Parent", kCmdParent);
+    const uint32_t shape = m_Menu->AddSubMenu(create, "Shape");
+    m_Menu->AddItem(shape, "Cube", kCmdCube);
+
+    ShowAt(100.0f, 100.0f);
+    const OpenSubmenu open = HoverCreate();
+    ASSERT_NE(open.Root, nullptr);
+    ASSERT_NE(open.Submenu, nullptr);
+
+    UIElement* shapeRow = FindRow(open.Submenu, "Shape");
+    UIElement* prevRow = FindRow(open.Submenu, "As Empty Parent");
+    ASSERT_NE(shapeRow, nullptr);
+    ASSERT_NE(prevRow, nullptr);
+    const uint32_t unhoveredBg = prevRow->GetResolvedStyle().Visual.BackgroundColor;
+
+    // Hover Shape so its nested submenu opens (3 panels total).
+    MoveOver(*shapeRow);
+    ASSERT_EQ(OpenPanels(Ui()).size(), 3u) << "hovering Shape did not open its nested submenu";
+    ASSERT_TRUE(shapeRow->HasClass("submenu-open"));
+    const uint32_t hoveredBg = shapeRow->GetResolvedStyle().Visual.BackgroundColor;
+    ASSERT_NE(hoveredBg, unhoveredBg) << "hovered/open row background matches resting background";
+
+    // Force the heavy path on the move frame (matching live editor frames where
+    // unrelated paint/layout work declines TryPointerOnlyFrame), so closing
+    // Shape's submenu executes inside DispatchEvents and triggers the
+    // post-event rebuild at UIManager_Update.cpp.
+    Ui().GetRootElement()->MarkDirty(UIElement::LayoutDirty);
+    MoveOver(*prevRow);
+    EXPECT_EQ(OpenPanels(Ui()).size(), 2u) << "moving off Shape did not close its nested submenu";
+    EXPECT_FALSE(shapeRow->HasClass("submenu-open"));
+    EXPECT_EQ(Ui().GetHoveredElement(), prevRow);
+    EXPECT_EQ(prevRow->GetResolvedStyle().Visual.BackgroundColor, hoveredBg)
+        << "As Empty Parent lost its :hover highlight after closing Shape's submenu";
+}
