@@ -305,9 +305,40 @@ TEST_F(PerformanceBudgetUiTests, ToolbarWidgetControlsPlatformSliderBarAndWarnin
 
     // Changing FPS budget slider updates readout and recalculates likelihood.
     const float prevLikelihood = likelihoodBar->GetValue();
-    slider->SetValue(30.0f);
+    slider->SetValue(0.0f);
     EXPECT_EQ(fpsLabel->GetText(), "30 fps");
     EXPECT_GT(likelihoodBar->GetValue(), prevLikelihood);
+
+    // Toolbar FPS slider only exposes the discrete stops: 30, 45, 60, 90, 120.
+    EXPECT_FLOAT_EQ(slider->GetMin(), 0.0f);
+    EXPECT_FLOAT_EQ(slider->GetMax(), 4.0f);
+    EXPECT_FLOAT_EQ(slider->GetStep(), 1.0f);
+    const char* const kExpectedLabels[5] = {"30 fps", "45 fps", "60 fps", "90 fps", "120 fps"};
+    for (int i = 0; i < 5; ++i)
+    {
+        slider->SetValue(static_cast<float>(i));
+        EXPECT_EQ(fpsLabel->GetText(), kExpectedLabels[i]);
+    }
+    PerformanceBudgetState::Get().CommitTargetFps(35);
+    EXPECT_EQ(fpsLabel->GetText(), "30 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(40);
+    EXPECT_EQ(fpsLabel->GetText(), "45 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(65);
+    EXPECT_EQ(fpsLabel->GetText(), "60 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(80);
+    EXPECT_EQ(fpsLabel->GetText(), "90 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(85);
+    EXPECT_EQ(fpsLabel->GetText(), "90 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(95);
+    EXPECT_EQ(fpsLabel->GetText(), "90 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(105);
+    EXPECT_EQ(fpsLabel->GetText(), "120 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(110);
+    EXPECT_EQ(fpsLabel->GetText(), "120 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(115);
+    EXPECT_EQ(fpsLabel->GetText(), "120 fps");
+    PerformanceBudgetState::Get().CommitTargetFps(60);
+    EXPECT_EQ(fpsLabel->GetText(), "60 fps");
 
     // Switching to Steam Machine increases likelihood for the same scene.
     const float deckLikelihood = likelihoodBar->GetValue();

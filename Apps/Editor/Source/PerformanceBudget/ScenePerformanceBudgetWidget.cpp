@@ -234,17 +234,19 @@ void ScenePerformanceBudgetWidget::WireControls()
 
     if (Slider* slider = m_FpsSlider.Get())
     {
-        slider->SetMin(static_cast<float>(kMinTargetFps));
-        slider->SetMax(static_cast<float>(kMaxTargetFps));
-        slider->SetStep(static_cast<float>(kTargetFpsStep));
-        slider->SetTickMarks({30.0f, 60.0f, 90.0f, 120.0f});
+        slider->SetMin(0.0f);
+        slider->SetMax(static_cast<float>(kTargetFpsStops.size() - 1));
+        slider->SetStep(1.0f);
+        slider->SetTickMarks({0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
         slider->SetTrackPaddingPx(6.0f);
         slider->SetTooltip("Target frame-rate budget (FPS)");
         slider->SetOnValueChanging([](const float& value) {
-            PerformanceBudgetState::Get().PreviewTargetFps(static_cast<int>(std::lround(value)));
+            PerformanceBudgetState::Get().PreviewTargetFps(
+                TargetFpsForStopIndex(static_cast<int>(std::lround(value))));
         });
         slider->SetOnValueChanged([](const float& value) {
-            PerformanceBudgetState::Get().CommitTargetFps(static_cast<int>(std::lround(value)));
+            PerformanceBudgetState::Get().CommitTargetFps(
+                TargetFpsForStopIndex(static_cast<int>(std::lround(value))));
         });
     }
 
@@ -298,7 +300,7 @@ void ScenePerformanceBudgetWidget::SyncFromState()
     }
 
     if (Slider* slider = m_FpsSlider.Get())
-        slider->SetValueWithoutNotify(static_cast<float>(report.TargetFps));
+        slider->SetValueWithoutNotify(static_cast<float>(TargetFpsStopIndex(report.TargetFps)));
 
     if (Label* fpsLabel = m_FpsLabel.Get())
         fpsLabel->SetText(std::format("{} fps", report.TargetFps));

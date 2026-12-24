@@ -1536,9 +1536,43 @@ BudgetScope ParseBudgetScopeId(std::string_view id)
     return id == "game_view" ? BudgetScope::GameView : BudgetScope::WholeScene;
 }
 
+int SnapTargetFps(int fps)
+{
+    const int clamped = std::clamp(fps, kMinTargetFps, kMaxTargetFps);
+    int best = kTargetFpsStops.front();
+    int bestDistance = std::abs(clamped - best);
+    for (const int stop : kTargetFpsStops)
+    {
+        const int distance = std::abs(clamped - stop);
+        if (distance < bestDistance || (distance == bestDistance && stop > best))
+        {
+            best = stop;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
+int TargetFpsStopIndex(int fps)
+{
+    const int snapped = SnapTargetFps(fps);
+    for (std::size_t i = 0; i < kTargetFpsStops.size(); ++i)
+    {
+        if (kTargetFpsStops[i] == snapped)
+            return static_cast<int>(i);
+    }
+    return 0;
+}
+
+int TargetFpsForStopIndex(int index)
+{
+    const int clamped = std::clamp(index, 0, static_cast<int>(kTargetFpsStops.size()) - 1);
+    return kTargetFpsStops[static_cast<std::size_t>(clamped)];
+}
+
 int ClampTargetFps(int fps)
 {
-    return std::clamp(fps, kMinTargetFps, kMaxTargetFps);
+    return SnapTargetFps(fps);
 }
 
 bool IsEditorOverheadRenderPass(std::string_view passName)

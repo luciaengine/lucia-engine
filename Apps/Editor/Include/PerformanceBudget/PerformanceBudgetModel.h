@@ -3,6 +3,7 @@
 #include "ECS/ECS.h"
 #include "Engine/Settings/DeviceTierProfile.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -16,7 +17,7 @@ inline constexpr const char* kPerformanceBudgetPanelId = "PerformanceBudget";
 inline constexpr int kMinTargetFps = 30;
 inline constexpr int kMaxTargetFps = 120;
 inline constexpr int kDefaultTargetFps = 60;
-inline constexpr int kTargetFpsStep = 5;
+inline constexpr std::array<int, 5> kTargetFpsStops = {30, 45, 60, 90, 120};
 
 enum class TargetPlatform : std::uint8_t
 {
@@ -325,6 +326,9 @@ std::string_view UpscalingId(TargetUpscaling upscaling);
 TargetUpscaling ParseUpscalingId(std::string_view id);
 std::string_view BudgetScopeId(BudgetScope scope);
 BudgetScope ParseBudgetScopeId(std::string_view id);
+int SnapTargetFps(int fps);
+int TargetFpsStopIndex(int fps);
+int TargetFpsForStopIndex(int index);
 int ClampTargetFps(int fps);
 
 bool IsEditorOverheadRenderPass(std::string_view passName);
