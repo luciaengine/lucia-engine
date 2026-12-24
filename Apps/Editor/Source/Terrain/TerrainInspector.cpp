@@ -1474,7 +1474,7 @@ void RegisterTerrainInspector()
             {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
-            grassSection, "Tuft Fan (deg per Clump Size)", Mathematics::ToDegrees(grass->TuftFan), w, e, n,
+            grassSection, "Tuft Fan (deg)", Mathematics::ToDegrees(grass->TuftFan), w, e, n,
             [](Components::TerrainGrass& u, float v) {
                 u.TuftFan = std::clamp(Mathematics::ToRadians(v), 0.0f, Components::kMaxTerrainGrassTuftFan);
                 TerrainGrass::ReconcileTerrainGrassPreset(u);

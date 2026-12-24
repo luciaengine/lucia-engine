@@ -164,6 +164,51 @@ std::filesystem::path NormalizeGrassSavePath(std::filesystem::path path)
     return path;
 }
 
+struct ShippedGrassRecipeOption
+{
+    const char* Name;
+    const char* PictureClass;
+    const char* FallbackDescription;
+};
+
+constexpr ShippedGrassRecipeOption kShippedGrassRecipeOptions[] = {
+    {"AlpineMeadow", "option-picture--grass-recipe-alpine-meadow",
+     "Dense sunlit sub-alpine meadow grass with strong blade-to-blade hue variety."},
+    {"CoastalStormGrass", "option-picture--grass-recipe-coastal-storm",
+     "Tall wind-swept coastal grass with deep olive tones and strong flutter."},
+    {"FrostveilTundra", "option-picture--grass-recipe-frostveil-tundra",
+     "Low, wind-pressed pale silver-sage tundra tufts suited to cold alpine plateaus."},
+    {"HighlandReed", "option-picture--grass-recipe-highland-reed",
+     "Tall, wiry upland reeds with softly blunted ribbon tips and golden-olive highlights."},
+    {"HillsideTufts", "option-picture--grass-recipe-hillside-tufts",
+     "Tightly gathered tussocks with wide fanning arcs and deep valleys between clumps."},
+    {"WornTrailside", "option-picture--grass-recipe-worn-trailside",
+     "Thin, sparse, sun-baked dry grass gathered along worn dirt edges."},
+};
+
+const ShippedGrassRecipeOption* FindShippedRecipeOption(std::string_view recipeName)
+{
+    for (const ShippedGrassRecipeOption& entry : kShippedGrassRecipeOptions)
+    {
+        if (recipeName == entry.Name)
+            return &entry;
+    }
+    return nullptr;
+}
+
+const char* RecipePictureClass(std::string_view recipeName, std::string_view basePreset)
+{
+    if (const ShippedGrassRecipeOption* shipped = FindShippedRecipeOption(recipeName))
+        return shipped->PictureClass;
+    if (basePreset == "Lawn")
+        return "option-picture--grass-lawn";
+    if (basePreset == "Steppe")
+        return "option-picture--grass-steppe";
+    if (basePreset == "Stylized")
+        return "option-picture--grass-stylized";
+    return "option-picture--grass-meadow";
+}
+
 class GrassRecipeDropdown final : public Dropdown
 {
   public:
@@ -177,11 +222,22 @@ class GrassRecipeDropdown final : public Dropdown
         std::vector<Option> options;
         options.reserve(recipes.size());
         for (const auto& info : recipes)
-            options.push_back(Option{info.Path.string(), info.Name});
+        {
+            Components::TerrainGrass scratch{};
+            TerrainGrass::GrassRecipeMetadata meta{};
+            (void)TerrainGrass::LoadTerrainGrassRecipeFile(info.Path, scratch, &meta);
+            const ShippedGrassRecipeOption* shipped = FindShippedRecipeOption(info.Name);
+            const char* pictureClass = RecipePictureClass(info.Name, meta.BasePreset);
+            std::string description = !meta.Description.empty()
+                                          ? meta.Description
+                                          : (shipped ? shipped->FallbackDescription : "Custom procedural grass recipe.");
+            options.push_back(Option{info.Path.string(), info.Name, {}, {}, pictureClass, std::move(description)});
+        }
 
         AddClass("inspector-dropdown");
         SetNoSelectionText("Choose recipe...");
-        SetOptions(options, -1);
+        SetOptions(options);
+        SetSelectedIndexWithoutNotify(-1);
         SetOnValueChanged(
             [this, world, terrain, notifications, undo, refresh = std::move(requestRefresh)](const std::string& pathStr)
             {

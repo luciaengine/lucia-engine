@@ -54,6 +54,30 @@
 	background-image: url("editor:Icons/OptionPictures/grass-stylized.png");
 }
 
+.option-picture--grass-recipe-alpine-meadow {
+	background-image: url("editor:Icons/OptionPictures/grass-recipe-alpine-meadow.png");
+}
+
+.option-picture--grass-recipe-coastal-storm {
+	background-image: url("editor:Icons/OptionPictures/grass-recipe-coastal-storm.png");
+}
+
+.option-picture--grass-recipe-frostveil-tundra {
+	background-image: url("editor:Icons/OptionPictures/grass-recipe-frostveil-tundra.png");
+}
+
+.option-picture--grass-recipe-highland-reed {
+	background-image: url("editor:Icons/OptionPictures/grass-recipe-highland-reed.png");
+}
+
+.option-picture--grass-recipe-hillside-tufts {
+	background-image: url("editor:Icons/OptionPictures/grass-recipe-hillside-tufts.png");
+}
+
+.option-picture--grass-recipe-worn-trailside {
+	background-image: url("editor:Icons/OptionPictures/grass-recipe-worn-trailside.png");
+}
+
 .option-picture--paving-corner-miter {
 	background-image: url("editor:Icons/OptionPictures/paving-corner-miter.svg");
 }

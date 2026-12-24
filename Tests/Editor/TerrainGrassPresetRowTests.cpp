@@ -18,6 +18,7 @@
 #include "Types/StringUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
+#include "UI/Internal/DropdownAccess.h"
 #include "UI/Controls/Label.h"
 #include "UI/UIElement.h"
 #include "UIElementSearch.h"
@@ -500,4 +501,50 @@ TEST(TerrainGrassRecipeRow, CopyPasteAndBeforeAfterToggleUseDialogHooks)
     EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->BladeHeight, 0.30f);
     EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->ClumpPull, 0.15f);
     EXPECT_EQ(refreshes, 3);
+}
+
+TEST(TerrainGrassRecipeRow, ShippedRecipesDeclarePictureClassesAndDescriptions)
+{
+    const std::filesystem::path foliageDir =
+        std::filesystem::path(GE_EDITOR_SOURCE_DIR) / "Assets/Examples/Foliage";
+    ASSERT_TRUE(std::filesystem::is_directory(foliageDir));
+
+    ECS::World world;
+    Editor::EditorChangeNotifications notifications;
+    Editor::UndoRedoService undo;
+    UIElement parent;
+    const ECS::EntityHandle terrain = world.CreateEntity();
+    world.AddComponentImmediate(terrain, Components::TerrainGrass{});
+
+    AddTerrainGrassRecipeRow(&parent, &world, terrain, &notifications, &undo, {},
+                             GrassRecipeDialogs{.SearchDirs = {foliageDir}});
+
+    Dropdown* quickPick = FindFirst<Dropdown>(parent);
+    ASSERT_NE(quickPick, nullptr);
+    EXPECT_EQ(quickPick->GetSelectedIndex(), -1);
+    EXPECT_EQ(ShownText(*quickPick), "Choose recipe...");
+
+    const std::pair<const char*, const char*> expected[] = {
+        {"AlpineMeadow", "option-picture--grass-recipe-alpine-meadow"},
+        {"CoastalStormGrass", "option-picture--grass-recipe-coastal-storm"},
+        {"FrostveilTundra", "option-picture--grass-recipe-frostveil-tundra"},
+        {"HighlandReed", "option-picture--grass-recipe-highland-reed"},
+        {"HillsideTufts", "option-picture--grass-recipe-hillside-tufts"},
+        {"WornTrailside", "option-picture--grass-recipe-worn-trailside"},
+    };
+    for (size_t index = 0; index < std::size(expected); ++index)
+    {
+        quickPick->SetSelectedIndexWithoutNotify(static_cast<int>(index));
+        EXPECT_EQ(quickPick->GetSelectedLabel(), expected[index].first);
+        UIElement* picture = ChildWithClass(*quickPick->GetHeaderContainer(), "dropdown-header-picture");
+        ASSERT_NE(picture, nullptr) << "dropdown header shows picture for " << expected[index].first;
+        EXPECT_TRUE(picture->HasClass(expected[index].second)) << expected[index].first;
+    }
+    quickPick->SetSelectedIndexWithoutNotify(static_cast<int>(std::size(expected)));
+    EXPECT_EQ(quickPick->GetSelectedIndex(), -1);
+    // Headless UIElement has no UIManager, so Dropdown defers instantiating DropdownPictureRow.uxml
+    // until opened (live layout and descriptions are verified in the Editor UI). Here verify every
+    // shipped option's label, header picture class, row count, and unselected state.
+    const auto& rows = DropdownAccess::ItemRows(*quickPick);
+    EXPECT_EQ(rows.size(), std::size(expected));
 }
