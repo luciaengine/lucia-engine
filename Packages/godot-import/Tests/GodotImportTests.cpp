@@ -5,12 +5,16 @@
 #include "GodotSceneParser.h"
 #include "GodotValueParser.h"
 
+#include "Assets/AnimationClip.h"
 #include "Assets/MaterialAsset.h"
+#include "Components/Animation/Animator.h"
+#include "Components/Audio/AudioEmitter.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Particles.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Transform.h"
@@ -18,6 +22,7 @@
 #include "ECS/World.h"
 #include "Image/Decode.h"
 #include "Image/Encode.h"
+#include "Particles/ParticleStack/ParticleStackAuthoring.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
@@ -92,6 +97,24 @@ void WriteSolidPng(const std::filesystem::path& path, uint32_t w, uint32_t h,
         rgba[i * 4u + 3u] = a;
     }
     ASSERT_TRUE(Image::WritePngFile(path, rgba, w, h));
+}
+
+void WriteMinimalGlbWithAnimation(const std::filesystem::path& path, std::string_view jsonBody)
+{
+    std::string padded(jsonBody);
+    while ((padded.size() % 4u) != 0u)
+        padded.push_back(' ');
+
+    const uint32_t totalLen = 12u + 8u + static_cast<uint32_t>(padded.size());
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.is_open()) << "Failed to write " << path;
+
+    const uint32_t header[3] = {0x46546C67u, 2u, totalLen};
+    const uint32_t chunkHeader[2] = {static_cast<uint32_t>(padded.size()), 0x4E4F534Au};
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+    out.write(reinterpret_cast<const char*>(chunkHeader), sizeof(chunkHeader));
+    out.write(padded.data(), static_cast<std::streamsize>(padded.size()));
 }
 
 std::vector<uint8_t> ReadBinaryFile(const std::filesystem::path& path)
@@ -173,6 +196,9 @@ private:
         if (ext == ".obj" || ext == ".glb" || ext == ".gltf") return AssetType::Model;
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") return AssetType::Texture;
         if (ext == ".scene") return AssetType::Scene;
+        if (ext == ".anim") return AssetType::Animation;
+        if (ext == ".wav" || ext == ".ogg" || ext == ".mp3") return AssetType::Audio;
+        if (ext == ".particlestack") return AssetType::ParticleStack;
         return AssetType::Unknown;
     }
 
@@ -734,4 +760,457 @@ shape = SubResource("CapShape_1")
     EXPECT_EQ(boxCols, 1u);
     EXPECT_EQ(sphereCols, 1u);
     EXPECT_EQ(capsuleCols, 1u);
+}
+
+TEST(GodotImport, AnimationPlayer_EmitsNativeAnimClipsAndWiresAnimator)
+{
+    TempDirectory tmp("godot-anim");
+    const auto projRoot = tmp.Path() / "godot";
+    const auto outAssets = tmp.Path() / "out_assets";
+    WriteTextFile(projRoot / "project.godot", "[application]\nconfig/name=\"AnimDemo\"\n");
+    WriteTextFile(projRoot / "anim.tscn", R"(
+[gd_scene format=3]
+
+[sub_resource type="Animation" id="Anim_Idle"]
+length = 2.0
+loop_mode = 1
+tracks/0/type = "position_3d"
+tracks/0/path = NodePath("Hero:position")
+tracks/0/interp = 1
+tracks/0/keys = PackedFloat32Array(0, 1, 1, 2, 3, 2, 1, 4, 5, -6)
+tracks/1/type = "rotation_3d"
+tracks/1/path = NodePath("Hero:rotation")
+tracks/1/interp = 1
+tracks/1/keys = PackedFloat32Array(0, 1, 0, 0.70710678, 0, 0.70710678, 1, 1, 0, 0, 0, 1)
+tracks/2/type = "scale_3d"
+tracks/2/path = NodePath("Hero:scale")
+tracks/2/interp = 0
+tracks/2/keys = PackedFloat32Array(0, 1, 1, 1, 1, 1, 1, 2, 3, 4)
+tracks/3/type = "blend_shape"
+tracks/3/path = NodePath("Hero/Face:blend_shapes/smile")
+tracks/3/interp = 1
+tracks/3/keys = PackedFloat32Array(0, 1, 0.0, 1, 1, 0.85)
+tracks/4/type = "value"
+tracks/4/path = NodePath("Hero:visible")
+tracks/4/interp = 1
+tracks/4/keys = {
+"times": PackedFloat32Array(0, 1),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [true, false]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimLib_Main"]
+_data = {
+"idle": SubResource("Anim_Idle")
+}
+
+[node name="Root" type="Node3D"]
+[node name="Hero" type="Node3D" parent="."]
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
+libraries = {
+"": SubResource("AnimLib_Main")
+}
+autoplay = "idle"
+speed_scale = 1.5
+root_node = NodePath("..")
+)");
+
+    GodotProjectInfo project;
+    ASSERT_TRUE(ParseGodotProject(projRoot / "project.godot", project));
+
+    GodotImportOptions opts;
+    opts.StageAssetsRoot = outAssets;
+    opts.RelativeDestination = "GodotImport/AnimDemo";
+
+    GodotImportReport report;
+    ASSERT_TRUE(ConvertGodotScenes(project, {projRoot / "anim.tscn"}, opts, report));
+    EXPECT_EQ(report.AnimationsEmitted, 1u);
+    ASSERT_EQ(report.Scenes.size(), 1u);
+    EXPECT_EQ(report.Scenes[0].AnimatorEntities, 1u);
+
+    // Unsupported value track ('visible') should report a diagnostic warning.
+    bool sawUnsupportedTrackWarning = false;
+    for (const auto& w : report.Warnings)
+    {
+        if (w.find("visible") != std::string::npos)
+            sawUnsupportedTrackWarning = true;
+    }
+    EXPECT_TRUE(sawUnsupportedTrackWarning);
+
+    // Verify emitted .anim is under Animations_Godot/ and loads cleanly in AnimationClip.
+    std::filesystem::path animPath;
+    for (const auto& f : report.EmittedFiles)
+    {
+        if (f.extension() == ".anim")
+            animPath = f;
+    }
+    ASSERT_FALSE(animPath.empty());
+    EXPECT_NE(PathToUtf8(animPath).find("Animations_Godot"), std::string::npos);
+
+    const auto animBytes = ReadBinaryFile(animPath);
+    AnimationClip clip(GUID::Derive(GUID::Null(), "idle"), animPath);
+    ASSERT_TRUE(clip.LoadFromData(std::span<const uint8>(animBytes.data(), animBytes.size())));
+    EXPECT_FLOAT_EQ(clip.GetDuration(), 2.0f);
+    const auto& channels = clip.GetChannels();
+    ASSERT_EQ(channels.size(), 4u);
+
+    // position_3d: Godot (1, 2, 3) -> Lucia (1, 2, -3); (4, 5, -6) -> (4, 5, 6).
+    EXPECT_EQ(channels[0].path, AnimPath::Translation);
+    EXPECT_FLOAT_EQ(channels[0].keys[0].translation[2], -3.0f);
+    EXPECT_FLOAT_EQ(channels[0].keys[1].translation[2], 6.0f);
+
+    // rotation_3d: Godot (0, +s, 0, +c) -> Lucia (0, -s, 0, +c).
+    EXPECT_EQ(channels[1].path, AnimPath::Rotation);
+    EXPECT_NEAR(channels[1].keys[0].rotation[1], -0.70710678f, 1.0e-5f);
+    EXPECT_NEAR(channels[1].keys[0].rotation[3], 0.70710678f, 1.0e-5f);
+
+    // scale_3d with interp=0 -> Step.
+    EXPECT_EQ(channels[2].path, AnimPath::Scale);
+    EXPECT_EQ(channels[2].interp, AnimInterp::Step);
+    EXPECT_FLOAT_EQ(channels[2].keys[1].scale[1], 3.0f);
+
+    // blend_shape -> MorphWeight with targetName "smile".
+    EXPECT_EQ(channels[3].path, AnimPath::MorphWeight);
+    EXPECT_EQ(channels[3].targetName, "smile");
+    EXPECT_FLOAT_EQ(channels[3].keys[1].translation[0], 0.85f);
+
+    // Verify scene loads cleanly into ECS::World with Animator configured.
+    Scene::EnsureBuiltInSchemasRegistered();
+    TestAssetResolver resolver(outAssets);
+    for (const auto& f : report.EmittedFiles)
+        resolver.GetOrCreateAssetGuid(f);
+
+    ECS::World world;
+    Scene::SceneReadOptions readOpts;
+    readOpts.AssetRootOverride = outAssets;
+    readOpts.AssetResolver = &resolver;
+    const auto loaded = Scene::ReadSceneInto(world, report.Scenes[0].OutputScenePath, readOpts);
+    ASSERT_TRUE(loaded) << (loaded.Error ? loaded.Error->message : std::string("unknown error"));
+    EXPECT_EQ(loaded.Degradation.DroppedCount(), 0u);
+
+    size_t animators = 0;
+    world.Query<ECS::Read<Components::Animator>>().Each([&](const Components::Animator& a) {
+        ++animators;
+        EXPECT_TRUE(a.active);
+        EXPECT_TRUE(a.autoPlayOnEnterPlayMode);
+        EXPECT_TRUE(a.loop);
+        EXPECT_EQ(a.source, Components::AnimatorPlaybackSource::Clip);
+        EXPECT_FALSE(a.clipGuid.IsNull());
+        EXPECT_EQ(a.AssignedAnimation(), "idle");
+        EXPECT_EQ(a.RootNode(), "Root");
+        EXPECT_FLOAT_EQ(a.speedScale, 1.5f);
+    });
+    EXPECT_EQ(animators, 1u);
+}
+
+TEST(GodotImport, AnimationPlayer_ExternalTresAnimationAndGltfReference)
+{
+    TempDirectory tmp("godot-anim-ext");
+    const auto projRoot = tmp.Path() / "godot";
+    const auto outAssets = tmp.Path() / "out_assets";
+    WriteTextFile(projRoot / "project.godot", "[application]\nconfig/name=\"AnimExt\"\n");
+    WriteTextFile(projRoot / "anims/bounce.tres", R"(
+[gd_resource type="Animation" format=3]
+[resource]
+length = 1.0
+loop_mode = 0
+tracks/0/type = "value"
+tracks/0/path = NodePath("Ball:position")
+tracks/0/interp = 1
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.5, 1),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [Vector3(0, 0, 1), Vector3(0, 2, 1), Vector3(0, 0, 1)]
+}
+)");
+    WriteMinimalGlbWithAnimation(
+        projRoot / "models/actor.glb",
+        R"({"asset":{"version":"2.0"},"meshes":[{"name":"Body","primitives":[{"targets":[{}]}]}],"animations":[{"name":"Walk"},{"name":"Wave"}]})");
+    WriteTextFile(projRoot / "scene.tscn", R"(
+[gd_scene format=3]
+[ext_resource type="Animation" path="res://anims/bounce.tres" id="1_bounce"]
+[ext_resource type="PackedScene" path="res://models/actor.glb" id="2_actor"]
+[sub_resource type="AnimationLibrary" id="Lib_1"]
+_data = {
+"bounce": ExtResource("1_bounce")
+}
+[node name="Root" type="Node3D"]
+[node name="Ball" type="Node3D" parent="."]
+[node name="BallAnim" type="AnimationPlayer" parent="Ball"]
+libraries = {
+"fx": SubResource("Lib_1")
+}
+autoplay = "fx/bounce"
+[node name="Actor" parent="." instance=ExtResource("2_actor")]
+[node name="ActorAnim" type="AnimationPlayer" parent="Actor"]
+autoplay = "Wave"
+)");
+
+    GodotProjectInfo project;
+    ASSERT_TRUE(ParseGodotProject(projRoot / "project.godot", project));
+
+    GodotImportOptions opts;
+    opts.StageAssetsRoot = outAssets;
+    opts.RelativeDestination = "GodotImport/AnimExt";
+
+    GodotImportReport report;
+    ASSERT_TRUE(ConvertGodotScenes(project, {projRoot / "scene.tscn"}, opts, report));
+    EXPECT_EQ(report.AnimationsEmitted, 1u);
+    EXPECT_EQ(report.ModelsEmitted, 1u);
+    ASSERT_EQ(report.Scenes.size(), 1u);
+    EXPECT_EQ(report.Scenes[0].AnimatorEntities, 2u);
+
+    Scene::EnsureBuiltInSchemasRegistered();
+    TestAssetResolver resolver(outAssets);
+    for (const auto& f : report.EmittedFiles)
+        resolver.GetOrCreateAssetGuid(f);
+
+    ECS::World world;
+    Scene::SceneReadOptions readOpts;
+    readOpts.AssetRootOverride = outAssets;
+    readOpts.AssetResolver = &resolver;
+    const auto loaded = Scene::ReadSceneInto(world, report.Scenes[0].OutputScenePath, readOpts);
+    ASSERT_TRUE(loaded) << (loaded.Error ? loaded.Error->message : std::string("unknown error"));
+    EXPECT_EQ(loaded.Degradation.DroppedCount(), 0u);
+
+    bool sawTresAnimator = false;
+    bool sawGlbAnimator = false;
+    world.Query<ECS::Read<Components::Animator>>().Each([&](const Components::Animator& a) {
+        if (a.AssignedAnimation() == "fx/bounce")
+        {
+            sawTresAnimator = true;
+            EXPECT_FALSE(a.clipGuid.IsNull());
+            EXPECT_TRUE(a.autoPlayOnEnterPlayMode);
+            EXPECT_FALSE(a.loop);
+        }
+        else if (a.AssignedAnimation() == "Wave")
+        {
+            sawGlbAnimator = true;
+            EXPECT_FALSE(a.clipSourceModelGuid.IsNull());
+            EXPECT_EQ(a.clipSourceAnimationIndex, 1u);
+            EXPECT_TRUE(a.autoPlayOnEnterPlayMode);
+        }
+    });
+    EXPECT_TRUE(sawTresAnimator);
+    EXPECT_TRUE(sawGlbAnimator);
+}
+
+TEST(GodotImport, AudioPlayers_CopySourcesAndEmitAudioEmitterWithDbConversion)
+{
+    TempDirectory tmp("godot-audio");
+    const auto projRoot = tmp.Path() / "godot";
+    const auto outAssets = tmp.Path() / "out_assets";
+    WriteTextFile(projRoot / "project.godot", "[application]\nconfig/name=\"AudioDemo\"\n");
+    WriteTextFile(projRoot / "audio/bgm.ogg", "OggS-placeholder");
+    WriteTextFile(projRoot / "audio/bgm.ogg.import", "[params]\nloop=true\n");
+    WriteTextFile(projRoot / "audio/step.wav", "RIFF-placeholder");
+    WriteTextFile(projRoot / "audio/ui_click.mp3", "ID3-placeholder");
+
+    WriteTextFile(projRoot / "audio.tscn", R"(
+[gd_scene format=3]
+[ext_resource type="AudioStream" path="res://audio/bgm.ogg" id="1_bgm"]
+[ext_resource type="AudioStream" path="res://audio/step.wav" id="2_step"]
+[ext_resource type="AudioStream" path="res://audio/ui_click.mp3" id="3_click"]
+[node name="Root" type="Node3D"]
+[node name="Music" type="AudioStreamPlayer" parent="."]
+stream = ExtResource("1_bgm")
+volume_db = -6.0
+pitch_scale = 1.25
+autoplay = true
+bus = &"Music"
+[node name="Footstep" type="AudioStreamPlayer3D" parent="."]
+stream = ExtResource("2_step")
+volume_db = 6.0
+unit_size = 2.5
+max_distance = 35.0
+attenuation_model = 2
+[node name="Click2D" type="AudioStreamPlayer2D" parent="."]
+stream = ExtResource("3_click")
+bus = &"UI"
+[node name="Silent" type="AudioStreamPlayer" parent="."]
+)");
+
+    GodotProjectInfo project;
+    ASSERT_TRUE(ParseGodotProject(projRoot / "project.godot", project));
+
+    GodotImportOptions opts;
+    opts.StageAssetsRoot = outAssets;
+    opts.RelativeDestination = "GodotImport/AudioDemo";
+
+    GodotImportReport report;
+    ASSERT_TRUE(ConvertGodotScenes(project, {projRoot / "audio.tscn"}, opts, report));
+    EXPECT_EQ(report.AudioFilesEmitted, 3u);
+    ASSERT_EQ(report.Scenes.size(), 1u);
+    EXPECT_EQ(report.Scenes[0].AudioEntities, 3u);
+    EXPECT_FALSE(report.Warnings.empty()); // Silent node has no stream
+
+    for (const auto& f : report.EmittedFiles)
+    {
+        if (f.extension() == ".ogg" || f.extension() == ".wav" || f.extension() == ".mp3")
+            EXPECT_NE(PathToUtf8(f).find("Audio_Godot"), std::string::npos);
+    }
+
+    Scene::EnsureBuiltInSchemasRegistered();
+    TestAssetResolver resolver(outAssets);
+    for (const auto& f : report.EmittedFiles)
+        resolver.GetOrCreateAssetGuid(f);
+
+    ECS::World world;
+    Scene::SceneReadOptions readOpts;
+    readOpts.AssetRootOverride = outAssets;
+    readOpts.AssetResolver = &resolver;
+    const auto loaded = Scene::ReadSceneInto(world, report.Scenes[0].OutputScenePath, readOpts);
+    ASSERT_TRUE(loaded) << (loaded.Error ? loaded.Error->message : std::string("unknown error"));
+    EXPECT_EQ(loaded.Degradation.DroppedCount(), 0u);
+
+    size_t count = 0;
+    bool sawMusic = false, sawStep = false, sawClick = false;
+    world.Query<ECS::Read<Components::Name>, ECS::Read<Components::AudioEmitter>>().Each(
+        [&](const Components::Name& name, const Components::AudioEmitter& e) {
+            ++count;
+            EXPECT_FALSE(e.clipGuid.IsNull());
+            const std::string_view entityName(name.value);
+            if (entityName == "Music")
+            {
+                sawMusic = true;
+                EXPECT_FALSE(e.spatialized);
+                EXPECT_TRUE(e.loop);
+                EXPECT_TRUE(e.playOnStart);
+                EXPECT_EQ(e.bus, 1u);
+                EXPECT_NEAR(e.volume, std::pow(10.0f, -6.0f / 20.0f), 1.0e-4f);
+                EXPECT_FLOAT_EQ(e.pitch, 1.25f);
+            }
+            else if (entityName == "Footstep")
+            {
+                sawStep = true;
+                EXPECT_TRUE(e.spatialized);
+                EXPECT_FALSE(e.loop);
+                EXPECT_FALSE(e.playOnStart);
+                EXPECT_EQ(e.attenuation, Components::AudioEmitterAttenuation::Linear);
+                EXPECT_NEAR(e.volume, std::pow(10.0f, 6.0f / 20.0f), 1.0e-3f);
+                EXPECT_FLOAT_EQ(e.minDistance, 2.5f);
+                EXPECT_FLOAT_EQ(e.maxDistance, 35.0f);
+            }
+            else if (entityName == "Click2D")
+            {
+                sawClick = true;
+                EXPECT_FALSE(e.spatialized);
+                EXPECT_EQ(e.bus, 3u);
+                EXPECT_FLOAT_EQ(e.volume, 1.0f);
+            }
+        });
+    EXPECT_EQ(count, 3u);
+    EXPECT_TRUE(sawMusic);
+    EXPECT_TRUE(sawStep);
+    EXPECT_TRUE(sawClick);
+}
+
+TEST(GodotImport, ParticlesAndUnsupportedNodes_EmitParticleEmitterAndDiagnostics)
+{
+    TempDirectory tmp("godot-particles");
+    const auto projRoot = tmp.Path() / "godot";
+    const auto outAssets = tmp.Path() / "out_assets";
+    WriteTextFile(projRoot / "project.godot", "[application]\nconfig/name=\"FxDemo\"\n");
+    WriteTextFile(projRoot / "fx.tscn", R"(
+[gd_scene format=3]
+[sub_resource type="ShaderMaterial" id="ShaderMat_1"]
+[node name="Root" type="Node3D"]
+[node name="Burst" type="GPUParticles3D" parent="."]
+emitting = false
+amount = 64
+lifetime = 2.0
+one_shot = true
+speed_scale = 1.5
+preprocess = 0.25
+local_coords = true
+process_material = SubResource("ShaderMat_1")
+[node name="Smoke" type="CPUParticles3D" parent="."]
+emitting = true
+amount = 32
+lifetime = 4.0
+one_shot = false
+[node name="LegacyRig" type="SkeletonIK3D" parent="."]
+)");
+
+    GodotProjectInfo project;
+    ASSERT_TRUE(ParseGodotProject(projRoot / "project.godot", project));
+
+    GodotImportOptions opts;
+    opts.StageAssetsRoot = outAssets;
+    opts.RelativeDestination = "GodotImport/FxDemo";
+
+    GodotImportReport report;
+    ASSERT_TRUE(ConvertGodotScenes(project, {projRoot / "fx.tscn"}, opts, report));
+    EXPECT_EQ(report.ParticleStacksEmitted, 2u);
+    ASSERT_EQ(report.Scenes.size(), 1u);
+    EXPECT_EQ(report.Scenes[0].ParticleEntities, 2u);
+
+    bool sawShaderWarn = false;
+    bool sawUnsupportedNodeWarn = false;
+    for (const auto& w : report.Warnings)
+    {
+        if (w.find("ShaderMaterial") != std::string::npos)
+            sawShaderWarn = true;
+        if (w.find("SkeletonIK3D") != std::string::npos)
+            sawUnsupportedNodeWarn = true;
+    }
+    EXPECT_TRUE(sawShaderWarn);
+    EXPECT_TRUE(sawUnsupportedNodeWarn);
+
+    // Every emitted .particlestack must pass Lucia's strict authoring parser.
+    size_t stacksChecked = 0;
+    for (const auto& f : report.EmittedFiles)
+    {
+        if (f.extension() == ".particlestack")
+        {
+            const auto bytes = ReadBinaryFile(f);
+            const std::string text(bytes.begin(), bytes.end());
+            Particles::StackDocument stackDoc;
+            std::vector<Particles::StackDiagnostic> diags;
+            ASSERT_TRUE(Particles::ParseParticleStack(text, stackDoc, diags)) << PathToUtf8(f);
+            EXPECT_TRUE(diags.empty());
+            ++stacksChecked;
+        }
+    }
+    EXPECT_EQ(stacksChecked, 2u);
+
+    Scene::EnsureBuiltInSchemasRegistered();
+    TestAssetResolver resolver(outAssets);
+    for (const auto& f : report.EmittedFiles)
+        resolver.GetOrCreateAssetGuid(f);
+
+    ECS::World world;
+    Scene::SceneReadOptions readOpts;
+    readOpts.AssetRootOverride = outAssets;
+    readOpts.AssetResolver = &resolver;
+    const auto loaded = Scene::ReadSceneInto(world, report.Scenes[0].OutputScenePath, readOpts);
+    ASSERT_TRUE(loaded) << (loaded.Error ? loaded.Error->message : std::string("unknown error"));
+    EXPECT_EQ(loaded.Degradation.DroppedCount(), 0u);
+
+    bool sawBurst = false, sawSmoke = false;
+    world.Query<ECS::Read<Components::Name>, ECS::Read<Components::ParticleEmitter3D>>().Each(
+        [&](const Components::Name& name, const Components::ParticleEmitter3D& p) {
+            EXPECT_FALSE(p.Stack.IsNull());
+            const std::string_view entityName(name.value);
+            if (entityName == "Burst")
+            {
+                sawBurst = true;
+                EXPECT_FALSE(p.Emitting);
+                EXPECT_EQ(p.Amount, 64u);
+                EXPECT_FLOAT_EQ(p.SimulationSpeed, 1.5f);
+                EXPECT_FLOAT_EQ(p.PrewarmSeconds, 0.25f);
+                EXPECT_TRUE(p.LocalSpace);
+            }
+            else if (entityName == "Smoke")
+            {
+                sawSmoke = true;
+                EXPECT_TRUE(p.Emitting);
+                EXPECT_EQ(p.Amount, 32u);
+                EXPECT_FALSE(p.LocalSpace);
+            }
+        });
+    EXPECT_TRUE(sawBurst);
+    EXPECT_TRUE(sawSmoke);
 }

@@ -25,6 +25,12 @@ struct ConvertedTransform
 /// Converts a Godot right-handed position (+X right, +Y up, -Z forward) to Lucia (+X right, +Y up, +Z forward).
 Mathematics::Vector3 ConvertGodotPosition(const Mathematics::Vector3& godotPos);
 
+/// Converts a Godot right-handed rotation quaternion to Lucia left-handed coordinates via S * R * S.
+Mathematics::Quaternion ConvertGodotQuaternion(const Mathematics::Quaternion& godotQuat);
+
+/// Converts Godot Euler angles (radians, default YXZ order = 2) to a Lucia left-handed quaternion.
+Mathematics::Quaternion GodotEulerToLuciaQuaternion(const Mathematics::Vector3& euler, int64_t order = 2);
+
 /// Converts a Godot row-major 3x3 basis via similarity transform B_L = S * B_G * S where S = diag(1, 1, -1).
 Mathematics::Matrix3x3 ConvertGodotBasis(const GodotBasisData& godotBasis);
 

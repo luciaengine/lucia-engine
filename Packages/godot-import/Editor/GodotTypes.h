@@ -223,6 +223,9 @@ struct GodotSceneImportResult
     size_t LightEntities = 0;
     size_t CameraEntities = 0;
     size_t ColliderEntities = 0;
+    size_t AnimatorEntities = 0;
+    size_t AudioEntities = 0;
+    size_t ParticleEntities = 0;
 };
 
 struct GodotImportReport
@@ -232,6 +235,9 @@ struct GodotImportReport
     size_t MaterialsEmitted = 0;
     size_t TexturesEmitted = 0;
     size_t ModelsEmitted = 0;
+    size_t AnimationsEmitted = 0;
+    size_t AudioFilesEmitted = 0;
+    size_t ParticleStacksEmitted = 0;
     std::vector<std::string> Warnings;
     std::vector<std::string> Errors;
 };

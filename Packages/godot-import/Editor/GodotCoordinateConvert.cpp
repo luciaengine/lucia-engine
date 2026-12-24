@@ -166,6 +166,33 @@ Mathematics::Vector3 ConvertGodotPosition(const Mathematics::Vector3& godotPos)
     return {godotPos.x, godotPos.y, -godotPos.z};
 }
 
+Mathematics::Quaternion ConvertGodotQuaternion(const Mathematics::Quaternion& godotQuat)
+{
+    const auto& g = godotQuat.GetGLM();
+    // Similarity transform by S = diag(1, 1, -1) flips x and y imaginary components and preserves z and w.
+    const float x = -g.x;
+    const float y = -g.y;
+    const float z = g.z;
+    const float w = g.w;
+    const float lenSq = x * x + y * y + z * z + w * w;
+    if (lenSq > 1.0e-12f)
+    {
+        const float inv = 1.0f / std::sqrt(lenSq);
+        return Mathematics::Quaternion(w * inv, x * inv, y * inv, z * inv);
+    }
+    return Mathematics::Quaternion::Identity();
+}
+
+Mathematics::Quaternion GodotEulerToLuciaQuaternion(const Mathematics::Vector3& euler, int64_t order)
+{
+    ConvertedTransform xf;
+    xf.Basis = ConvertGodotBasis(BasisFromEuler(euler, order));
+    Mathematics::Quaternion rot;
+    Mathematics::Vector3 scale;
+    xf.Decompose(rot, scale);
+    return rot;
+}
+
 Mathematics::Matrix3x3 ConvertGodotBasis(const GodotBasisData& godotBasis)
 {
     // Similarity transform B_L = S * B_G * S with S = diag(1, 1, -1).
