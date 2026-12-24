@@ -4,6 +4,7 @@
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/TailfinCloudNoise.h"
 #include "Mathematics/Vector3.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -22,8 +23,9 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
 
 /// Uploads Tailfin's procedural noise & weather textures once per device and
-/// maintains/bakes the two-cascade 3D cloud field and optical-path light caches
-/// (`CloudNearField`, `CloudNearLight`, `CloudFarField`, `CloudFarLight`) on demand.
+/// maintains/bakes the two-cascade 3D cloud field, optical-path light, and diffuse
+/// multi-scattering caches (`CloudNearField`, `CloudNearLight`, `CloudNearDiffuse`,
+/// `CloudFarField`, `CloudFarLight`, `CloudFarDiffuse`) on demand.
 class VolumetricCloudsVolumeNode final : public IRenderPipelineNode
 {
   public:
@@ -50,11 +52,10 @@ class VolumetricCloudsVolumeNode final : public IRenderPipelineNode
         float LastOvercastMix = -1.0f;
         float LastStormDarkening = -1.0f;
         float LastSigmaProduct = -1.0f;
+        int32_t LastNumStepsLight = -1;
         Mathematics::Vector3 LastSunDir{0.0f, 0.0f, 0.0f};
-        float LastNearX = 0.0f;
-        float LastNearZ = 0.0f;
-        float LastFarX = 0.0f;
-        float LastFarZ = 0.0f;
+        TailfinCloudWindow NearWindow{kTailfinNearCascadeSide, kTailfinNearCascadeSpacing};
+        TailfinCloudWindow FarWindow{kTailfinFarCascadeSide, kTailfinFarCascadeSpacing};
     };
 
     std::string m_Id;
@@ -65,14 +66,18 @@ class VolumetricCloudsVolumeNode final : public IRenderPipelineNode
     std::string m_BlueNoiseRef = "CloudBlueNoise";
     std::string m_NearFieldRef = "CloudNearField";
     std::string m_NearLightRef = "CloudNearLight";
+    std::string m_NearDiffuseRef = "CloudNearDiffuse";
     std::string m_FarFieldRef = "CloudFarField";
     std::string m_FarLightRef = "CloudFarLight";
+    std::string m_FarDiffuseRef = "CloudFarDiffuse";
 
     Rendering::IDevice* m_PipelineDevice = nullptr;
     Rendering::ComputePipelineId m_FieldBakePipelineId{};
     Rendering::ComputePipelineId m_LightBakePipelineId{};
+    Rendering::ComputePipelineId m_DiffuseBakePipelineId{};
     Rendering::DescriptorSetLayoutDesc m_FieldBakeSet0Layout{};
     Rendering::DescriptorSetLayoutDesc m_LightBakeSet0Layout{};
+    Rendering::DescriptorSetLayoutDesc m_DiffuseBakeSet0Layout{};
     bool m_PipelinesAttempted = false;
     bool m_PipelinesReady = false;
 

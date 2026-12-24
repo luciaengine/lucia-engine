@@ -35,6 +35,8 @@ layout(set = 0, binding = 6) uniform sampler3D uFarLight;
 layout(set = 0, binding = 7) uniform sampler3D uDetailNoise;
 layout(set = 0, binding = 8) uniform sampler2D uWeatherMap;
 layout(set = 0, binding = 9) uniform sampler2D uBlueNoise;
+layout(set = 0, binding = 10) uniform sampler3D uNearDiffuse;
+layout(set = 0, binding = 11) uniform sampler3D uFarDiffuse;
 
 layout(push_constant) uniform CloudsPC
 {
@@ -92,26 +94,39 @@ vec3 EvalLightningScatter(vec3 posRel)
 vec4 EvalLocalLight(vec3 pWeather,
                     float blend,
                     float tSample,
-                    float lightJitter,
                     float density,
                     vec4 field,
                     vec3 lightDir)
 {
-    vec2 nearCenter = vec2(CloudParams.nearCenterRelX, CloudParams.nearCenterRelZ);
-    vec2 farCenter = vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ);
-    vec4 broad = TailfinSampleCascade(uNearLight, uFarLight, pWeather, blend, nearCenter, farCenter,
-                                      CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
+    vec2 nearOrigin = vec2(CloudParams.nearOriginRelX, CloudParams.nearOriginRelZ);
+    vec2 farOrigin = vec2(CloudParams.farOriginRelX, CloudParams.farOriginRelZ);
+    vec4 broad = TailfinSampleCascade(uNearLight, uFarLight, pWeather, blend, nearOrigin, farOrigin,
+                                      CloudParams.cascadeBaseY, CloudParams.cascadeHeightY,
+                                      GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS);
     if (CloudParams.localLightDist <= 1.0 || tSample > CloudParams.localLightDist || lightDir.y <= -0.069)
         return broad;
 
-    float start = lightJitter - 0.5;
-    vec3 localSun = pWeather + lightDir * (start * 4.0 + 55.0);
-    float sunDensity = TailfinSampleCascade(uNearField, uFarField, localSun, blend, nearCenter, farCenter,
-                                            CloudParams.cascadeBaseY, CloudParams.cascadeHeightY).a *
-                       CloudParams.cloudDensityMult;
-    float optical = (density * 24.0 + sunDensity * 135.0) * CloudParams.cloudSigma;
-    float vertical = field.a * CloudParams.cloudDensityMult * 19.0 * CloudParams.cloudSigma;
-    return broad * exp(vec4(optical * -1.38, optical * -0.39, -vertical, optical * -0.093));
+    float layer = smoothstep(0.15, 0.85, CloudParams.overcastMix);
+    float anvil = CloudParams.stormDarkening * 0.12 * smoothstep(0.73, 0.94, field.b);
+    vec3 shapeScale = vec3(1.0 - layer * 0.12, 1.0 + layer * 0.52 + anvil, 1.0);
+    float freqMult = max(CloudParams.detailNoiseScale / 10.0, 0.1);
+    float erodeScale = clamp(CloudParams.detailNoiseWeight / 0.1, 0.0, 2.5);
+    vec4 cloudEddy = vec4(CloudParams.cloudEddyX, CloudParams.cloudEddyY,
+                          CloudParams.cloudEddyZ, CloudParams.cloudEddyW);
+
+    vec3 sun = pWeather + lightDir * GE_CLOUD_LOCAL_SUN_OFFSET_M;
+    float margin = broad.a - 0.5;
+    vec4 eddy = textureLod(uDetailNoise, sun * shapeScale * freqMult * (1.0 / GE_CLOUD_BILLOW_SPAN) + cloudEddy.xyz, 0.0);
+    float slope = margin + ((eddy.r - 0.5) * GE_CLOUD_BILLOW_WEIGHT) * erodeScale;
+    float filtered = smoothstep(-0.046, 0.209, slope) * CloudParams.cloudDensityMult;
+    float optical = (density * 17.0 + filtered * 79.0) * CloudParams.cloudSigma;
+    float sq = broad.r * broad.r;
+    float beam = sq * sq * sq;
+    float multiple = broad.r * exp(optical * -0.34);
+    return vec4(beam * exp(optical * -1.32),
+                multiple,
+                broad.g * exp(density * -10.0),
+                broad.b);
 }
 
 float EvalRainVeil(vec3 pWeather, float blend)
@@ -125,11 +140,15 @@ float EvalRainVeil(vec3 pWeather, float blend)
         return 0.0;
 
     vec2 projected = pWeather.xz + vec2(0.39, -0.26) * drop;
-    vec3 srcPos = vec3(projected.x, source, projected.y);
-    vec2 nearCenter = vec2(CloudParams.nearCenterRelX, CloudParams.nearCenterRelZ);
-    vec2 farCenter = vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ);
-    float sourceWater = TailfinSampleCascade(uNearField, uFarField, srcPos, blend, nearCenter, farCenter,
-                                             CloudParams.cascadeBaseY, CloudParams.cascadeHeightY).a;
+    vec4 cloudFlow = vec4(CloudParams.cloudFlowX, CloudParams.cloudFlowY,
+                          CloudParams.cloudFlowZ, CloudParams.cloudFlowW);
+    vec3 srcPos = TailfinAdvect(vec3(projected.x, source, projected.y),
+                                CloudParams.cloudBase, CloudParams.cloudTop, cloudFlow);
+    vec2 nearOrigin = vec2(CloudParams.nearOriginRelX, CloudParams.nearOriginRelZ);
+    vec2 farOrigin = vec2(CloudParams.farOriginRelX, CloudParams.farOriginRelZ);
+    float sourceWater = TailfinSampleCascade(uNearField, uFarField, srcPos, blend, nearOrigin, farOrigin,
+                                             CloudParams.cascadeBaseY, CloudParams.cascadeHeightY,
+                                             GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS).a;
     vec2 shear = vec2(dot(projected, vec2(0.68, -0.47)), dot(projected, vec2(0.56, 0.83)));
     vec4 streaks = textureLod(uWeatherMap, shear * vec2(0.00013, 0.00038), 0.0);
     float veil = smoothstep(0.27, 0.94, sourceWater) *
@@ -164,8 +183,11 @@ vec4 EvalCloudShafts(vec3 rayOriginRel,
     vec3 rainColor = cloudBaseAmbient * 0.72 + cloudTopAmbient * 0.22 +
                      vec3(0.39, 0.54, 0.88) * CloudParams.lightningIntensity;
 
-    vec2 nearCenter = vec2(CloudParams.nearCenterRelX, CloudParams.nearCenterRelZ);
+    vec2 nearOrigin = vec2(CloudParams.nearOriginRelX, CloudParams.nearOriginRelZ);
+    vec2 farOrigin = vec2(CloudParams.farOriginRelX, CloudParams.farOriginRelZ);
     vec2 farCenter = vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ);
+    vec4 cloudFlow = vec4(CloudParams.cloudFlowX, CloudParams.cloudFlowY,
+                          CloudParams.cloudFlowZ, CloudParams.cloudFlowW);
     vec2 camWeatherXZ = ViewParams.ge_cameraPosRel.xz + vec2(CloudParams.windOffsetRelX, CloudParams.windOffsetRelZ);
 
     vec3 light = vec3(0.0);
@@ -181,10 +203,12 @@ vec4 EvalCloudShafts(vec3 rayOriginRel,
         if (pWeather.y <= 0.0)
             continue;
         float visibility = TailfinSunlight(uNearLight, uFarLight, pWeather, sunDir, camWeatherXZ,
-                                           CloudParams.cloudBase, nearCenter, farCenter,
+                                           CloudParams.cloudBase, CloudParams.cloudTop, cloudFlow,
+                                           nearOrigin, farOrigin, farCenter,
                                            CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
-        float blend = TailfinCascadeWeightRel(sampleRel.xz, ViewParams.ge_cameraPosRel.xz);
-        float rainLoad = (CloudParams.rainColumn > 0.01) ? EvalRainVeil(pWeather, blend) * 0.000175 : 0.0;
+        vec3 parcel = TailfinAdvect(pWeather, CloudParams.cloudBase, CloudParams.cloudTop, cloudFlow);
+        float blend = TailfinCascadeWeightWeather(parcel.xz, camWeatherXZ);
+        float rainLoad = (CloudParams.rainColumn > 0.01) ? EvalRainVeil(parcel, blend) * 0.000175 : 0.0;
         float air = exp(max(0.0, pWeather.y) * (-1.0 / 4900.0)) * CloudParams.aerialExtinction * 0.35;
         float groundFade = smoothstep(0.0, 120.0, pWeather.y);
         vec3 shaftGlow = directSun * forwardMie * visibility * groundFade;
@@ -259,42 +283,34 @@ void main()
     if (marchSpan > 4.0 && sceneDist > 2.6)
     {
         vec4 ranks = texelFetch(uBlueNoise, ivec2(gl_FragCoord.xy) & 63, 0) * (255.0 / 256.0) + (0.5 / 256.0);
-        vec4 sequence = fract(ranks + vec4(0.618034, 0.414214, 0.754878, 0.56984) * CloudParams.temporalFrame);
-        float jitter = sequence.r;
-        float lightJitter = sequence.g;
-        float strideScale = sequence.b * 0.025 + 0.9875;
-        float skipScale = sequence.a * 0.04 + 0.98;
+        float sequence = fract(ranks.r + CloudParams.temporalFrame * 0.618034);
+        float jitter = sequence * 0.68 + 0.16;
+        float probePhase = fract(ranks.g + CloudParams.temporalFrame * 0.754877);
 
         float cosTheta = dot(rdWorld, lightDir);
         vec3 phase = TailfinCloudPhase(cosTheta, CloudParams.phaseForward, CloudParams.phaseBack);
 
         float transmittance = 1.0;
-        float hitWeightSum = 0.0;
         float hitDistSum = 0.0;
-
-        float lowAltitudeHaze = 1.0 - smoothstep(2200.0, 11000.0, roWorldY);
-        vec3 limbDir = normalize(vec3(rdWorld.x, max(rdWorld.y, -CloudParams.earthHorizonDip + 0.005), rdWorld.z));
-        vec3 horizonTint = TailfinEvalSkyRadianceNoDisc(
-            limbDir, roWorldY, CloudParams.earthHorizonDip, lightDir, sunCol,
-            CloudParams.sunVisibility, CloudParams.skyCover, zenithColor, midSkyColor,
-            horizonColor, horizonWarmColor, cloudBaseAmbient);
-
-        float towardSun = pow(max(cosTheta, 0.0), 7.0);
-        vec3 nearTint = mix(midSkyColor * 0.82, horizonTint, towardSun * 0.27 + 0.095);
-        float aerosol = lowAltitudeHaze * 0.7 + towardSun * 0.18;
 
         float pixelAngle = abs(ViewParams.ge_invProj[1][1]) * 2.0 * invMarchRes.y;
         int maxIters = clamp(CloudParams.marchMaxSteps, 16, GE_CLOUD_MARCH_ITERS);
         float stepScale = clamp(CloudParams.marchStepScale, 0.45, 3.0);
         float detailLodScale = max(CloudParams.detailLodScale, 0.25);
-        float qualityNorm = clamp((stepScale - 0.62) / (1.35 - 0.62), 0.0, 1.0);
-        float transCutoff = mix(0.014, 0.06, qualityNorm);
-        float maxCoarseStep = clamp(marchSpan / mix(12.0, 8.5, qualityNorm), 480.0 * stepScale, 1800.0 * stepScale);
+        float featherSpan = mix(15.0, 154.0, smoothstep(250.0, 2450.0, sceneDist));
+        float transCutoff = 0.019;
         float t = tStart;
         float emptyRun = 0.0;
+        float skipped = 0.0;
+        float resume = 0.0;
 
-        vec2 nearCenter = vec2(CloudParams.nearCenterRelX, CloudParams.nearCenterRelZ);
-        vec2 farCenter = vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ);
+        vec2 nearOrigin = vec2(CloudParams.nearOriginRelX, CloudParams.nearOriginRelZ);
+        vec2 farOrigin = vec2(CloudParams.farOriginRelX, CloudParams.farOriginRelZ);
+        vec2 camWeatherXZ = roRel.xz + vec2(CloudParams.windOffsetRelX, CloudParams.windOffsetRelZ);
+        vec4 cloudFlow = vec4(CloudParams.cloudFlowX, CloudParams.cloudFlowY,
+                              CloudParams.cloudFlowZ, CloudParams.cloudFlowW);
+        vec4 cloudEddy = vec4(CloudParams.cloudEddyX, CloudParams.cloudEddyY,
+                              CloudParams.cloudEddyZ, CloudParams.cloudEddyW);
 
         for (int iter = 0; iter < GE_CLOUD_MARCH_ITERS; ++iter)
         {
@@ -302,32 +318,46 @@ void main()
                 break;
 
             float footprint = t * pixelAngle;
-            float fineStep = clamp(max(footprint * (2.6 * stepScale), t * (0.011 * stepScale)),
-                                   18.0 * stepScale, 320.0 * stepScale) * strideScale;
-            float curStep = min(maxCoarseStep, fineStep * min(1.65, emptyRun * 0.35 + 1.0));
+            float fineStep = clamp(max(footprint * (2.6 * stepScale), t * (0.0059 * stepScale)),
+                                   20.0 * stepScale, 210.0 * stepScale);
+            float curStep = min(575.0 * stepScale,
+                                fineStep * min(2.85, max((1.0 - transmittance) * 0.92, emptyRun * 0.62) + 1.0));
             float stepLen = min(curStep, tEnd - t);
             float tSample = t + stepLen * jitter;
 
             vec3 samplePosRel = roRel + rdWorld * tSample;
-            vec3 parcel = ToWeatherSpace(samplePosRel, originY);
-            float blend = TailfinCascadeWeightRel(samplePosRel.xz, roRel.xz);
-            vec4 field = TailfinSampleCascade(uNearField, uFarField, parcel, blend, nearCenter, farCenter,
-                                              CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
+            vec3 parcel = TailfinAdvect(ToWeatherSpace(samplePosRel, originY),
+                                        CloudParams.cloudBase, CloudParams.cloudTop, cloudFlow);
+            float blend = TailfinCascadeWeightWeather(parcel.xz, camWeatherXZ);
+            vec4 field = TailfinSampleCascade(uNearField, uFarField, parcel, blend, nearOrigin, farOrigin,
+                                              CloudParams.cascadeBaseY, CloudParams.cascadeHeightY,
+                                              GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS);
 
-            if (field.r < 0.268)
+            if (field.r < GE_CLOUD_DETAIL_CUTOFF)
             {
-                float empty = 1.0 - smoothstep(0.051, 0.268, field.r);
-                float skip = min(maxCoarseStep, max(fineStep, (empty * 680.0 + 70.0) * stepScale));
-                emptyRun = 2.0;
-                t += skip * skipScale;
+                float reach = clamp(t * 0.056, 405.0, 1860.0);
+                float stride = mix(reach, fineStep * 1.75, smoothstep(0.089, 0.334, field.r));
+                bool probe = t >= resume;
+                float skipPhase = (skipped > 0.0) ? 1.0 : probePhase;
+                float jump = mix(fineStep, stride, skipPhase);
+                skipped = probe ? jump : 0.0;
+                t += probe ? jump : max(fineStep, (resume - t) * 0.28);
+                emptyRun = 0.0;
             }
             else
             {
-                float detailLod = max(footprint * 1.85, curStep * 0.65) / detailLodScale;
+                if (skipped > fineStep * 2.0 && field.r > 0.355)
+                {
+                    resume = t + fineStep;
+                    t -= skipped * 0.8;
+                    skipped = 0.0;
+                    continue;
+                }
+                skipped = 0.0;
+                float detailLod = max(footprint, fineStep * 0.265) / detailLodScale;
                 float distFade = 1.0 - smoothstep(76000.0, 114000.0, tSample);
-                float featherSpan = mix(15.0, 154.0, smoothstep(250.0, 2450.0, sceneDist));
                 float depthFeather = sky ? 1.0 : smoothstep(0.0, featherSpan, sceneDist - tSample);
-                float dens = TailfinMoisture(parcel, detailLod, field, uDetailNoise,
+                float dens = TailfinMoisture(parcel, detailLod, field, uDetailNoise, cloudEddy,
                                              CloudParams.overcastMix, CloudParams.stormDarkening,
                                              CloudParams.cloudDensityMult, CloudParams.detailNoiseScale,
                                              CloudParams.detailNoiseWeight) *
@@ -335,69 +365,93 @@ void main()
 
                 if (dens > 0.000047)
                 {
-                    float pathLength = stepLen;
+                    float tau = dens * stepLen * CloudParams.cloudSigma;
+                    if (stepLen > fineStep * 2.38 && tau > 0.121)
+                    {
+                        emptyRun = 0.0;
+                        continue;
+                    }
                     emptyRun = 0.0;
 
-                    vec4 light = EvalLocalLight(parcel, blend, tSample, lightJitter, dens, field, lightDir);
+                    vec4 light = EvalLocalLight(parcel, blend, tSample, dens, field, lightDir);
                     vec3 scatterCol = TailfinCloudRadiance(
                         phase, light, field, directSun, dens, lightDir,
                         CloudParams.stormDarkening, CloudParams.skyCover,
                         cloudTopAmbient, cloudBaseAmbient, groundBounceColor) +
                         EvalLightningScatter(samplePosRel);
 
-                    float intoLimb = smoothstep(18000.0, 102000.0, tSample);
-                    float opticalPath = CloudParams.aerialExtinction * tSample;
-                    float rayleigh = exp((roWorldY + max(0.0, parcel.y)) * (-1.0 / 16400.0));
-                    vec3 extinction = vec3(0.43, 0.75, 1.48) * rayleigh + vec3(aerosol) + vec3(intoLimb * 1.18);
-                    vec3 transmission = exp(-extinction * opticalPath);
-                    vec3 inscatter = mix(nearTint, horizonTint, intoLimb);
-                    vec3 finalScatter = mix(inscatter, scatterCol, transmission);
-
-                    float stepTrans = exp(-dens * pathLength * CloudParams.cloudSigma);
+                    float stepTrans = exp(-tau);
                     float stepOpac = 1.0 - stepTrans;
                     float contribW = transmittance * stepOpac;
 
-                    accumLight += finalScatter * contribW;
+                    accumLight += scatterCol * contribW;
                     hitDistSum += tSample * contribW;
-                    hitWeightSum += contribW;
                     transmittance *= stepTrans;
                 }
                 else
                 {
-                    emptyRun = min(emptyRun + 0.5, 2.0);
+                    emptyRun += 1.0;
                 }
                 t += curStep;
             }
         }
 
-        float closedT = (transmittance <= transCutoff)
-                            ? 0.0
-                            : clamp((transmittance - transCutoff) / max(1.0 - transCutoff, 1e-4), 0.0, 1.0);
-        if (transmittance < 0.9999)
+        finalT = transmittance;
+        float cloudOpac = 1.0 - finalT;
+        if (cloudOpac > 0.002)
         {
-            float closureGain = (1.0 - closedT) / max(1.0 - transmittance, 1e-4);
-            accumLight *= min(closureGain, 1.12);
-        }
-        finalT = closedT;
-        if (hitWeightSum > 0.002)
-        {
-            float rawHit = clamp(hitDistSum / hitWeightSum, 6.0, GE_CLOUD_MAX_DIST);
-            float hitTrust = smoothstep(0.06, 0.45, 1.0 - finalT);
+            float rawHit = clamp(hitDistSum / cloudOpac, 6.0, GE_CLOUD_MAX_DIST);
+            float hitTrust = smoothstep(0.06, 0.45, cloudOpac);
             hitDistM = mix(hitDistM, rawHit, hitTrust);
+
+            if (rawHit > 160.0)
+            {
+                vec3 centerRel = roRel + rdWorld * rawHit;
+                vec3 centerParcel = TailfinAdvect(ToWeatherSpace(centerRel, originY),
+                                                  CloudParams.cloudBase, CloudParams.cloudTop, cloudFlow);
+                vec3 fill = TailfinCloudIndirect(uNearDiffuse, uFarDiffuse, centerParcel, camWeatherXZ,
+                                                 nearOrigin, farOrigin, CloudParams.cascadeBaseY,
+                                                 CloudParams.cascadeHeightY, directSun, cloudTopAmbient,
+                                                 groundBounceColor, CloudParams.stormDarkening);
+                float fillWeight = smoothstep(160.0, 360.0, rawHit);
+                accumLight += fill * cloudOpac * fillWeight;
+
+                vec3 limbDir = normalize(vec3(rdWorld.x, max(rdWorld.y, -CloudParams.earthHorizonDip + 0.005), rdWorld.z));
+                vec3 horizonTint = TailfinEvalSkyRadianceNoDisc(
+                    limbDir, roWorldY, CloudParams.earthHorizonDip, lightDir, sunCol,
+                    CloudParams.sunVisibility, CloudParams.skyCover, zenithColor, midSkyColor,
+                    horizonColor, horizonWarmColor, cloudBaseAmbient);
+                float towardSun = pow(max(cosTheta, 0.0), 7.0);
+                vec3 nearTint = mix(midSkyColor * 0.82, horizonTint, towardSun * 0.27 + 0.095);
+                float lowAltitudeHaze = 1.0 - smoothstep(2200.0, 11000.0, roWorldY);
+                float aerosol = lowAltitudeHaze * 0.7 + towardSun * 0.18;
+                float intoLimb = smoothstep(18000.0, 102000.0, rawHit);
+                float rayleigh = exp((roWorldY + max(0.0, roWorldY + rdWorld.y * rawHit)) * (-1.0 / 16400.0));
+                vec3 extinction = vec3(0.43, 0.75, 1.48) * rayleigh + vec3(aerosol) + vec3(intoLimb * 1.18);
+                vec3 transmission = exp(-extinction * (CloudParams.aerialExtinction * rawHit));
+                vec3 inscatter = mix(nearTint, horizonTint, intoLimb) * cloudOpac;
+                accumLight = mix(inscatter, accumLight, transmission);
+            }
         }
     }
 
     float groundT = GE_CLOUD_MAX_DIST;
+    bool hitsGround = false;
     if (rdWorld.y < -1e-4 && roWorldY > 0.0)
     {
         float aGround = (1.0 - rdWorld.y * rdWorld.y) * GE_CLOUD_CURVATURE_FACTOR;
         float discGround = rdWorld.y * rdWorld.y + 4.0 * aGround * roWorldY;
-        groundT = (roWorldY * 2.0) / max(1e-6, sqrt(max(discGround, 0.0)) - rdWorld.y);
+        if (discGround > 0.0 && sky)
+        {
+            groundT = (roWorldY * 2.0) / max(1e-6, sqrt(max(discGround, 0.0)) - rdWorld.y);
+            hitsGround = true;
+        }
     }
     float airStart = (roWorldY > slabMax) ? tStart : 0.0;
-    float maxAirSpan = min(sceneDist, min(groundT, 32000.0));
+    float airExit = (rdWorld.y > 0.0) ? tEnd : GE_CLOUD_MAX_DIST;
+    float maxAirSpan = min(hitsGround ? groundT : sceneDist, 51000.0);
     float front = mix(maxAirSpan, hitDistM, 1.0 - finalT);
-    float airEnd = min(maxAirSpan, front);
+    float airEnd = min(airExit, min(maxAirSpan, front));
     if (airEnd > airStart + 240.0 && CloudParams.imcCoreStrength < 0.05)
     {
         float b = texelFetch(uBlueNoise, ivec2(gl_FragCoord.yx) & 63, 0).b;

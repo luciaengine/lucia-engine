@@ -32,9 +32,13 @@ class VolumetricCloudsParamsUploadNode final : public IRenderPipelineNode
         double LastCamY = 0.0;
         double LastCamZ = 0.0;
         bool HasLastCamPos = false;
-        float LastWindX = 0.0f;
-        float LastWindZ = 0.0f;
+        double WindAccumX = 0.0;
+        double WindAccumZ = 0.0;
+        double LastAnimTime = 0.0;
         bool HasLastWind = false;
+        double MotionTime = 0.0;
+        float LastCloudFlow[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        bool HasLastCloudFlow = false;
     };
 
     std::string m_Id;

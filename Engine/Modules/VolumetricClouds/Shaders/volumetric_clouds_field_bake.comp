@@ -1,9 +1,9 @@
 #version 450
 
 // Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
-// Bakes Tailfin's 3D cloud macro field cascade (near 256x256x56 @ 160 m,
-// far 208x208x32 @ 1200 m) into an RGBA8 storage volume when weather or snapped
-// cascade origin changes.
+// Bakes Tailfin's toroidal 3D cloud macro field cascade (near 256x256x56 @ 160 m,
+// far 208x208x32 @ 1200 m) into an RGBA8 storage volume, skipping voxels inside
+// the reusable keep box when the cascade window shifts.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
 
@@ -19,6 +19,14 @@ layout(set = 0, binding = 3, std140) uniform BakeParamsBlock
     uint layers;
     float spacing;
     float isFar;
+    float wrapX;
+    float wrapZ;
+    float pad0;
+    float pad1;
+    float keepMinU;
+    float keepMinV;
+    float keepMaxU;
+    float keepMaxV;
 } BakeParams;
 
 layout(set = 0, binding = 4, std140) uniform CloudParamsBlock
@@ -33,6 +41,11 @@ void main()
         return;
 
     vec3 uv = (vec3(id) + 0.5) / vec3(float(BakeParams.side), float(BakeParams.side), float(BakeParams.layers));
+    bool insideKeep = uv.x >= BakeParams.keepMinU && uv.y >= BakeParams.keepMinV &&
+                      uv.x <= BakeParams.keepMaxU && uv.y <= BakeParams.keepMaxV;
+    if (insideKeep)
+        return;
+
     float span = float(BakeParams.side) * BakeParams.spacing;
     vec2 center = BakeParams.isFar > 0.5
                       ? vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ)
@@ -54,5 +67,8 @@ void main()
         vec2(CloudParams.heroClearPosX, CloudParams.heroClearPosZ),
         CloudParams.imcCoreStrength);
 
-    imageStore(uFieldOut, ivec3(id), fieldVal);
+    vec2 wrap = vec2(BakeParams.wrapX, BakeParams.wrapZ);
+    ivec2 dstXY = clamp(ivec2(floor(fract(uv.xy + wrap) * float(BakeParams.side))),
+                        ivec2(0), ivec2(int(BakeParams.side) - 1));
+    imageStore(uFieldOut, ivec3(dstXY, int(id.z)), fieldVal);
 }

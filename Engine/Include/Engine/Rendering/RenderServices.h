@@ -1674,8 +1674,26 @@ class RenderServices
     {
         m_WorldMaterialCollectionValues.InsertOrAssign(worldId, values);
     }
+    struct ViewVolumetricCloudsBakeState
+    {
+        float NearCenterRelX = 0.0f;
+        float NearCenterRelZ = 0.0f;
+        float FarCenterRelX = 0.0f;
+        float FarCenterRelZ = 0.0f;
+        int32_t EffectiveNumStepsLight = 8;
+        bool Valid = false;
+    };
+
     void SetWorldWeatherWind(uint64 worldId, const WeatherWindGPU& wind) { m_WorldWeatherWind.InsertOrAssign(worldId, wind); }
     const WeatherWindGPU* FindWorldWeatherWind(uint64 worldId) const { return m_WorldWeatherWind.Find(worldId); }
+    void SetViewVolumetricCloudsBakeState(Rendering::ViewId viewId, const ViewVolumetricCloudsBakeState& state)
+    {
+        m_ViewVolumetricCloudsBakeState.InsertOrAssign(viewId, state);
+    }
+    const ViewVolumetricCloudsBakeState* FindViewVolumetricCloudsBakeState(Rendering::ViewId viewId) const
+    {
+        return m_ViewVolumetricCloudsBakeState.Find(viewId);
+    }
     void SetWorldVegetationInteractions(uint64 worldId,
                                         std::span<const Rendering::VegetationInteractionVolumeGPU> volumes)
     {
@@ -2384,6 +2402,7 @@ class RenderServices
     // Per-world extracted light lists (cleared at start of each frame).
     FlatMap<uint64, Rendering::MaterialCollectionUniforms> m_WorldMaterialCollectionValues;
     FlatMap<uint64, WeatherWindGPU> m_WorldWeatherWind;
+    FlatMap<Rendering::ViewId, ViewVolumetricCloudsBakeState> m_ViewVolumetricCloudsBakeState;
     FlatMap<uint64, std::vector<Rendering::VegetationInteractionVolumeGPU>> m_WorldVegetationInteractions;
     FlatMap<uint32_t, uint32_t> m_ViewRainWindowBindless;
     FlatMap<uint64, std::vector<ExtractedLight>> m_WorldLights;

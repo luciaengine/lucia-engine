@@ -19888,7 +19888,7 @@ TEST(RenderPipelineDeclareTests,
     setup.SubmitLight = true;
     setup.Resources.push_back(
         {"CloudParams",
-         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":464}})"});
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":528}})"});
     setup.Passes.push_back(
         {"VolumetricCloudsParamsUpload", "VolumetricCloudsParamsUpload",
          R"({"id":"VolumetricCloudsParamsUpload","type":"VolumetricCloudsParamsUpload","buffer":"CloudParams"})"});
@@ -19914,11 +19914,13 @@ TEST(RenderPipelineDeclareTests,
     const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
     ASSERT_TRUE(active);
     RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
-    EXPECT_GE(active->HeldAtDeclare, 4u)
+    EXPECT_GE(active->HeldAtDeclare, 5u)
         << "VolumetricCloudsVolume and VolumetricCloudsWorldCoupling must ask for their compute pipelines at declare";
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsFieldBake_Pipe"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsLightBake_Pipe"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsDiffuseBake_Pipe"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsShadow_Pipe"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);

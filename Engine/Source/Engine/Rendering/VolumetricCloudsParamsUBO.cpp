@@ -57,10 +57,8 @@ void FillVolumetricCloudsParamsUBO(const PostProcessSettings& settings,
     out.cloudBase = settings.CloudsAltitude;
     out.cloudTop = settings.CloudsAltitude + thickness;
 
-    const float baseMargin = std::min(400.0f, thickness * 0.25f);
-    const float topMargin = std::min(280.0f, thickness * 0.15f);
-    out.cascadeBaseY = out.cloudBase - baseMargin;
-    out.cascadeHeightY = std::max(out.cloudTop - out.cascadeBaseY + topMargin, 100.0f);
+    out.cascadeBaseY = std::max(0.0f, out.cloudBase - 400.0f);
+    out.cascadeHeightY = std::max(680.0f, (out.cloudTop + 280.0f) - out.cascadeBaseY);
 
     out.cloudCoverage = std::clamp(0.50f + (settings.CloudsDensityOffset + 4.5f) * 0.14f, 0.06f, 0.98f);
     out.cloudDensityMult = 0.0235f * std::max(settings.CloudsDensityMultiplier, 0.0f);
@@ -93,10 +91,10 @@ void FillVolumetricCloudsParamsUBO(const PostProcessSettings& settings,
         float localLightDist;
     };
     static constexpr CloudQualityTierParams kQualityTiers[] = {
-        {32, 1.35f, 0.55f, 0.0f},     // Low
-        {48, 1.0f, 1.0f, 4500.0f},    // Medium
-        {72, 0.78f, 1.45f, 12000.0f}, // High
-        {96, 0.62f, 1.82f, 24000.0f}, // Ultra
+        {40, 1.35f, 0.55f, 0.0f},      // Low
+        {64, 1.0f, 1.0f, 4500.0f},     // Medium
+        {96, 0.78f, 1.45f, 12000.0f},  // High
+        {132, 0.62f, 1.82f, 24000.0f}, // Ultra
     };
     const CloudQualityTierParams& tier = kQualityTiers[std::clamp(settings.CloudsQuality, 0, 3)];
     out.marchMaxSteps = tier.marchMaxSteps;

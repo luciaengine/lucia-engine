@@ -73,8 +73,12 @@ void main()
     vec3 tint = cloudBaseAmbient * 0.55 + groundBounce * 0.11;
     vec3 sun = sunCol * (pow(max(0.0, dot(rd, sunDir)), 6.0) * 1.7 + 0.37);
 
-    vec2 nearCenter = vec2(CloudParams.nearCenterRelX, CloudParams.nearCenterRelZ);
+    vec2 nearOrigin = vec2(CloudParams.nearOriginRelX, CloudParams.nearOriginRelZ);
+    vec2 farOrigin = vec2(CloudParams.farOriginRelX, CloudParams.farOriginRelZ);
     vec2 farCenter = vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ);
+    vec2 camWeatherXZ = startWeather.xz;
+    vec4 cloudFlow = vec4(CloudParams.cloudFlowX, CloudParams.cloudFlowY,
+                          CloudParams.cloudFlowZ, CloudParams.cloudFlowW);
 
     float b = rd.y;
     float a4 = dot(rd.xz, rd.xz) * 4.0 * GE_CLOUD_CURVATURE_FACTOR;
@@ -83,25 +87,35 @@ void main()
     vec3 cloud = vec3(0.0);
     for (int i = 0; i < 6; ++i)
     {
+        float h0 = float(i) / 6.0;
+        float h1 = float(i + 1) / 6.0;
         float h = (float(i) + 0.5) / 6.0;
+        float y0 = mix(floorWorldY, topWorldY, h0);
+        float y1 = mix(floorWorldY, topWorldY, h1);
+        float dh0 = max(0.0, y0 - startWeather.y);
+        float dh1 = max(0.0, y1 - startWeather.y);
+        float dist0 = (dh0 * 2.0) / max(0.02, b + sqrt(b * b + a4 * dh0));
+        float dist1 = (dh1 * 2.0) / max(0.02, b + sqrt(b * b + a4 * dh1));
+        float sliceLen = clamp(dist1 - dist0, 0.0, 1500.0);
         float targetY = mix(floorWorldY, topWorldY, h);
         float dh = max(0.0, targetY - startWeather.y);
         float dist = (dh * 2.0) / max(0.02, b + sqrt(b * b + a4 * dh));
-        vec3 pRel = PanoramaParams.cameraPosRel + rd * dist;
-        vec3 pWeather = vec3(startWeather.x + rd.x * dist, targetY, startWeather.z + rd.z * dist);
+        vec3 pWeatherRaw = vec3(startWeather.x + rd.x * dist, targetY, startWeather.z + rd.z * dist);
+        vec3 pWeather = TailfinAdvect(pWeatherRaw, CloudParams.cloudBase, CloudParams.cloudTop, cloudFlow);
 
-        float blend = TailfinCascadeWeightRel(pRel.xz, PanoramaParams.cameraPosRel.xz);
-        vec4 field = TailfinSampleCascade(uNearField, uFarField, pWeather, blend, nearCenter, farCenter,
-                                          CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
-        vec2 edge = abs(TailfinCascadeUVW(pWeather, farCenter, GE_CLOUD_FAR_SPAN,
-                                          CloudParams.cascadeBaseY, CloudParams.cascadeHeightY).xy - vec2(0.5));
+        float blend = TailfinCascadeWeightWeather(pWeather.xz, camWeatherXZ);
+        vec4 field = TailfinSampleCascade(uNearField, uFarField, pWeather, blend, nearOrigin, farOrigin,
+                                          CloudParams.cascadeBaseY, CloudParams.cascadeHeightY,
+                                          GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS);
+        vec2 edge = TailfinCascadeDistanceFromCenter(pWeatherRaw, farCenter, GE_CLOUD_FAR_SPAN);
         float distanceFade = (1.0 - smoothstep(0.33, 0.49, max(edge.x, edge.y))) *
                              (1.0 - smoothstep(9000.0, 88000.0, dist));
         float extinction = field.a * effDensityMult * effSigma * distanceFade * smoothstep(0.0, 80.0, dh);
-        float alpha = 1.0 - exp(-extinction * 65.0);
-        vec4 light = TailfinSampleCascade(uNearLight, uFarLight, pWeather, blend, nearCenter, farCenter,
-                                          CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
-        vec3 scatter = tint * (light.b * 0.64 + 0.36) + sun * dot(light.rga, vec3(0.5, 0.34, 0.16));
+        float alpha = 1.0 - exp(-extinction * sliceLen);
+        vec4 light = TailfinSampleCascade(uNearLight, uFarLight, pWeather, blend, nearOrigin, farOrigin,
+                                          CloudParams.cascadeBaseY, CloudParams.cascadeHeightY,
+                                          GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS);
+        vec3 scatter = tint * (light.g * 0.64 + 0.36) + sun * TailfinTransmission(light.r);
         cloud += scatter * trans * alpha;
         trans *= (1.0 - alpha);
     }

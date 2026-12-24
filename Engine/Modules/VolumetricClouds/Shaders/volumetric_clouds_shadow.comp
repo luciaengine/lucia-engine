@@ -67,28 +67,33 @@ void main()
                              ShadowParams.cameraPosRel.z + worldOffsetXZ.y);
     float startWorldY = groundPosRel.y + ShadowParams.renderOriginY;
     vec2 span = TailfinIntersectLayer(startWorldY, sunDir.y, floorWorldY, topWorldY);
-    if (span.y <= 0.0)
+    float layerSpan = span.y - span.x;
+    if (layerSpan <= 0.0)
     {
         imageStore(uCloudShadowOut, pixel, vec4(1.0, 0.0, 0.0, 0.0));
         return;
     }
 
-    vec2 nearCenter = vec2(CloudParams.nearCenterRelX, CloudParams.nearCenterRelZ);
-    vec2 farCenter = vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ);
+    vec2 nearOrigin = vec2(CloudParams.nearOriginRelX, CloudParams.nearOriginRelZ);
+    vec2 farOrigin = vec2(CloudParams.farOriginRelX, CloudParams.farOriginRelZ);
+    vec2 camWeatherXZ = ShadowParams.cameraPosRel.xz + vec2(CloudParams.windOffsetRelX, CloudParams.windOffsetRelZ);
+    vec4 cloudFlow = vec4(CloudParams.cloudFlowX, CloudParams.cloudFlowY,
+                          CloudParams.cloudFlowZ, CloudParams.cloudFlowW);
     const int kShadowSteps = 8;
-    float stepSize = span.y / float(kShadowSteps);
+    float stepSize = layerSpan / float(kShadowSteps);
     float opticalDepth = 0.0;
     for (int i = 0; i < kShadowSteps; ++i)
     {
         vec3 pRel = groundPosRel + sunDir * (span.x + (float(i) + 0.5) * stepSize);
-        vec3 pWeather = ToShadowWeather(pRel);
-        float blend = TailfinCascadeWeightRel(pRel.xz, ShadowParams.cameraPosRel.xz);
-        float meanDensity = TailfinSampleCascade(uNearField, uFarField, pWeather, blend, nearCenter, farCenter,
-                                                 CloudParams.cascadeBaseY, CloudParams.cascadeHeightY).a;
+        vec3 pWeather = TailfinAdvect(ToShadowWeather(pRel), CloudParams.cloudBase, CloudParams.cloudTop, cloudFlow);
+        float blend = TailfinCascadeWeightWeather(pWeather.xz, camWeatherXZ);
+        float meanDensity = TailfinSampleCascade(uNearField, uFarField, pWeather, blend, nearOrigin, farOrigin,
+                                                 CloudParams.cascadeBaseY, CloudParams.cascadeHeightY,
+                                                 GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS).a;
         opticalDepth += meanDensity * effDensityMult * stepSize;
     }
 
     float tau = opticalDepth * effSigma;
-    float transmittance = clamp(dot(exp(vec3(-0.66, -0.103, -0.022) * tau), vec3(0.55, 0.34, 0.11)), 0.0, 1.0);
+    float transmittance = clamp(TailfinTransmission(exp(-0.104 * tau)), 0.0, 1.0);
     imageStore(uCloudShadowOut, pixel, vec4(transmittance, 0.0, 0.0, 0.0));
 }

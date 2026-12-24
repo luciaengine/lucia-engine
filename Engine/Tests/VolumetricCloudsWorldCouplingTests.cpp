@@ -5,9 +5,13 @@
 #include <gtest/gtest.h>
 
 #include "Components/Rendering/SkyEnvironment.h"
+#include "Core/Time.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"
+#include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
@@ -19,6 +23,10 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGResourcePool.h"
+#include "Rendering/Core/RenderGraph/RGTransientPool.h"
+#include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 #include "TestDeviceHelper.h"
@@ -476,6 +484,568 @@ TEST(TailfinCloudNoiseTests, LensRainIntensityDoesNotInjectCloudRainColumnStream
     EXPECT_FLOAT_EQ(ubo.rainColumn, 0.0f);
 }
 
+TEST_F(VolumetricCloudsWorldCouplingTest, VolumeNodeRebakesWhenWorldWindSnapsNearCascade)
+{
+    struct ScopedDetStepReset
+    {
+        ~ScopedDetStepReset() { Time::SetDeterministicStep(std::nullopt); }
+    } resetStep;
+    Time::SetDeterministicStep(std::nullopt);
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(m_Device.get()));
+
+    const uint64_t worldId = 0u;
+    const uint32_t camId = rs.Views().AllocateCamera("CloudSnapCam");
+    const ViewId viewId = rs.Views().AllocateView("CloudSnapTest", camId);
+    rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+    rs.Views().SetViewTargets(viewId, 0, 0, 0, ViewClearConfig{});
+    rs.Views().SetViewWorldPaused(viewId, false);
+
+    constexpr float kBaseSpeed = 50.0f;
+    constexpr float kDt = 0.05f;
+    constexpr float kWindX = 1.1f;
+    constexpr double kNearSnap = static_cast<double>(kTailfinNearCascadeSpacing) * 16.0;
+    const double windSpeed = static_cast<double>(kWindX);
+    const double advectScale = 48.0 + std::min(windSpeed, 25.0) * 2.2;
+    const double driftDirX = -advectScale;
+    const double oldDriftDirX = 80.0;
+    const double oldDriftDirZ = -56.0;
+
+    // Advance the clock until the old hardcoded +80 X drift and the true wind drift do not
+    // cross a 2560 m snap boundary on the same step.
+    double t0 = 0.0;
+    double camWorldX = 0.0;
+    for (int attempt = 0; attempt < 100; ++attempt)
+    {
+        Time::Detail::SetFrameDeltaTime(kDt);
+        t0 = static_cast<double>(rs.GetShaderAnimationTimeSeconds());
+        camWorldX = -1200.0 - t0 * static_cast<double>(kBaseSpeed) * driftDirX;
+        const double oldX0 = camWorldX + t0 * static_cast<double>(kBaseSpeed) * oldDriftDirX;
+        const double oldX1 = oldX0 + static_cast<double>(kDt) * static_cast<double>(kBaseSpeed) * oldDriftDirX;
+        if (std::round(oldX0 / kNearSnap) == std::round(oldX1 / kNearSnap))
+            break;
+    }
+    const double camWorldZ = -t0 * static_cast<double>(kBaseSpeed) * oldDriftDirZ;
+    CameraData cam{};
+    cam.view = Mathematics::Matrix4x4::Identity();
+    cam.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+    cam.viewProj = cam.proj;
+    SetCameraEye(cam, Mathematics::WorldPosition{camWorldX, 10.0, camWorldZ});
+    rs.Views().SetCameraData(camId, cam, CameraRanges{0.5f, 600.0f});
+
+    PostProcessSettings pp{};
+    pp.CloudsDensityMultiplier = 1.0f;
+    pp.CloudsAltitude = 1500.0f;
+    pp.CloudsThickness = 1500.0f;
+    pp.CloudsRadius = 12000.0f;
+    pp.CloudsTimeScale = 1.0f;
+    pp.CloudsBaseSpeed = kBaseSpeed;
+    ASSERT_TRUE(pp.IsVolumetricCloudsActive());
+    rs.Views().SetViewPostProcessOverride(viewId, pp);
+
+    WeatherWindGPU wind{};
+    wind.Count[0] = 1.0f;
+    wind.Volumes[0].VelocityWeight[0] = kWindX;
+    wind.Volumes[0].VelocityWeight[1] = 0.0f;
+    wind.Volumes[0].VelocityWeight[2] = 0.0f;
+    wind.Volumes[0].VelocityWeight[3] = 1.0f;
+    rs.SetWorldWeatherWind(worldId, wind);
+
+    Pipeline::RenderPipelineNodeRegistry registry;
+    Pipeline::Nodes::RegisterEngineNodeTypes(registry);
+    Pipeline::RenderPipelineBlueprint bp{};
+    bp.schemaVersion = 1;
+    bp.pipelineName = "CloudSnapTest";
+    bp.resources.push_back(
+        {"CloudParams",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":528}})"});
+    {
+        Pipeline::RenderPipelineBlueprint::Pass p{};
+        p.id = "VolumetricCloudsParamsUpload";
+        p.type = "VolumetricCloudsParamsUpload";
+        p.perView = true;
+        p.passJson = R"({"id":"VolumetricCloudsParamsUpload","type":"VolumetricCloudsParamsUpload","buffer":"CloudParams"})";
+        bp.passes.push_back(p);
+    }
+    {
+        Pipeline::RenderPipelineBlueprint::Pass p{};
+        p.id = "VolumetricCloudsVolume";
+        p.type = "VolumetricCloudsVolume";
+        p.perView = true;
+        p.passJson = R"({"id":"VolumetricCloudsVolume","type":"VolumetricCloudsVolume","cloudParams":"CloudParams"})";
+        bp.passes.push_back(p);
+    }
+    bp.outputs.push_back({"FinalColor", "View.Resolve"});
+
+    Pipeline::RenderPipelineInstance instance(rs, registry);
+    instance.SetBlueprint(bp);
+
+    TextureDesc colorDesc{};
+    colorDesc.width = 64;
+    colorDesc.height = 64;
+    colorDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+    TextureDesc depthDesc{};
+    depthDesc.width = 64;
+    depthDesc.height = 64;
+    depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2, 262144);
+    RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+
+    auto runDeclare = [&](uint64_t frameIndex, VolumetricCloudsParamsUBO& outUbo,
+                          bool& outBakeNearField, bool& outBakeNearLight)
+    {
+        frame.BeginFrame(frameIndex);
+        const RenderGraph::RGTexture color = frame.ImportPersistentTexture("CST.Color", colorDesc);
+        const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("CST.Depth", depthDesc);
+        rs.BeginWorldDrawFrame();
+        rs.SetWorldWeatherWind(worldId, wind);
+        const std::vector<Pipeline::ViewTargetsRG> targets = {Pipeline::ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+        instance.Declare(frame, targets, views);
+
+        outBakeNearField = false;
+        outBakeNearLight = false;
+        const auto& graph = frame.Graph();
+        for (uint32_t p = 0; p < graph.PassCount(); ++p)
+        {
+            const std::string_view name = graph.PassName(p);
+            if (name.find("BakeNearField") != std::string_view::npos)
+                outBakeNearField = true;
+            if (name.find("BakeNearLight") != std::string_view::npos)
+                outBakeNearLight = true;
+        }
+
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        const auto it = resources->Buffers.find({viewId, "CloudParams"});
+        ASSERT_NE(it, resources->Buffers.end());
+        const auto& binding = it->second;
+        ASSERT_TRUE(binding.Buffer.IsValid());
+        const uint8_t* mapped = static_cast<const uint8_t*>(m_Device->MapBuffer(binding.Buffer));
+        ASSERT_NE(mapped, nullptr);
+        std::memcpy(&outUbo, mapped + binding.Offset, sizeof(outUbo));
+        m_Device->UnmapBuffer(binding.Buffer);
+
+        frame.MarkOutput(color);
+        frame.Execute();
+        m_Device->WaitForIdle();
+    };
+
+    VolumetricCloudsParamsUBO ubo0{};
+    bool bakeField0 = false;
+    bool bakeLight0 = false;
+    runDeclare(0u, ubo0, bakeField0, bakeLight0);
+    EXPECT_TRUE(bakeField0);
+    EXPECT_TRUE(bakeLight0);
+
+    Time::Detail::SetFrameDeltaTime(kDt);
+
+    VolumetricCloudsParamsUBO ubo1{};
+    bool bakeField1 = false;
+    bool bakeLight1 = false;
+    runDeclare(1u, ubo1, bakeField1, bakeLight1);
+
+    EXPECT_NE(ubo1.nearCenterRelX, ubo0.nearCenterRelX)
+        << "test setup must cross a near-cascade snap boundary under world wind";
+    EXPECT_TRUE(bakeField1) << "VolumetricCloudsVolumeNode must rebake CloudNearField when world wind snaps nearCenterRelX";
+    EXPECT_TRUE(bakeLight1) << "VolumetricCloudsVolumeNode must rebake CloudNearLight when world wind snaps nearCenterRelX";
+
+    rs.Shutdown();
+}
+
+TEST_F(VolumetricCloudsWorldCouplingTest, ChangingBaseSpeedIntegratesWithoutSkyTeleport)
+{
+    struct ScopedDetStepReset
+    {
+        ~ScopedDetStepReset() { Time::SetDeterministicStep(std::nullopt); }
+    } resetStep;
+    Time::SetDeterministicStep(std::nullopt);
+
+    // Ensure session uptime is large enough that non-incremental multiplication would teleport hundreds of meters.
+    for (int i = 0; i < 24; ++i)
+        Time::Detail::SetFrameDeltaTime(0.5f);
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(m_Device.get()));
+
+    const uint64_t worldId = 0u;
+    const uint32_t camId = rs.Views().AllocateCamera("CloudSpeedCam");
+    const ViewId viewId = rs.Views().AllocateView("CloudSpeedTest", camId);
+    rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+    rs.Views().SetViewTargets(viewId, 0, 0, 0, ViewClearConfig{});
+    rs.Views().SetViewWorldPaused(viewId, false);
+
+    CameraData cam{};
+    cam.view = Mathematics::Matrix4x4::Identity();
+    cam.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+    cam.viewProj = cam.proj;
+    SetCameraEye(cam, Mathematics::WorldPosition{0.0, 10.0, 0.0});
+    rs.Views().SetCameraData(camId, cam, CameraRanges{0.5f, 600.0f});
+
+    PostProcessSettings pp{};
+    pp.CloudsDensityMultiplier = 1.0f;
+    pp.CloudsAltitude = 1500.0f;
+    pp.CloudsThickness = 1500.0f;
+    pp.CloudsRadius = 12000.0f;
+    pp.CloudsTimeScale = 1.0f;
+    pp.CloudsBaseSpeed = 0.25f;
+    rs.Views().SetViewPostProcessOverride(viewId, pp);
+
+    WeatherWindGPU wind{};
+    wind.Count[0] = 1.0f;
+    wind.Volumes[0].VelocityWeight[2] = 1.1f;
+    wind.Volumes[0].VelocityWeight[3] = 1.0f;
+
+    Pipeline::RenderPipelineNodeRegistry registry;
+    Pipeline::Nodes::RegisterEngineNodeTypes(registry);
+    Pipeline::RenderPipelineBlueprint bp{};
+    bp.schemaVersion = 1;
+    bp.pipelineName = "CloudSpeedTest";
+    bp.resources.push_back(
+        {"CloudParams",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":528}})"});
+    {
+        Pipeline::RenderPipelineBlueprint::Pass p{};
+        p.id = "VolumetricCloudsParamsUpload";
+        p.type = "VolumetricCloudsParamsUpload";
+        p.perView = true;
+        p.passJson = R"({"id":"VolumetricCloudsParamsUpload","type":"VolumetricCloudsParamsUpload","buffer":"CloudParams"})";
+        bp.passes.push_back(p);
+    }
+    bp.outputs.push_back({"FinalColor", "View.Resolve"});
+
+    Pipeline::RenderPipelineInstance instance(rs, registry);
+    instance.SetBlueprint(bp);
+
+    TextureDesc colorDesc{};
+    colorDesc.width = 64;
+    colorDesc.height = 64;
+    colorDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+    TextureDesc depthDesc{};
+    depthDesc.width = 64;
+    depthDesc.height = 64;
+    depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2, 262144);
+    RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+
+    auto runFrame = [&](uint64_t frameIndex, VolumetricCloudsParamsUBO& outUbo)
+    {
+        frame.BeginFrame(frameIndex);
+        const RenderGraph::RGTexture color = frame.ImportPersistentTexture("CSP.Color", colorDesc);
+        const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("CSP.Depth", depthDesc);
+        rs.BeginWorldDrawFrame();
+        rs.SetWorldWeatherWind(worldId, wind);
+        rs.Views().SetViewPostProcessOverride(viewId, pp);
+        const std::vector<Pipeline::ViewTargetsRG> targets = {Pipeline::ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+        instance.Declare(frame, targets, views);
+
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        const auto it = resources->Buffers.find({viewId, "CloudParams"});
+        ASSERT_NE(it, resources->Buffers.end());
+        const uint8_t* mapped = static_cast<const uint8_t*>(m_Device->MapBuffer(it->second.Buffer));
+        ASSERT_NE(mapped, nullptr);
+        std::memcpy(&outUbo, mapped + it->second.Offset, sizeof(outUbo));
+        m_Device->UnmapBuffer(it->second.Buffer);
+
+        frame.MarkOutput(color);
+        frame.Execute();
+        m_Device->WaitForIdle();
+    };
+
+    VolumetricCloudsParamsUBO ubo0{};
+    runFrame(0u, ubo0);
+
+    constexpr float kDt = 0.05f;
+    Time::Detail::SetFrameDeltaTime(kDt);
+    pp.CloudsBaseSpeed = 1.0f;
+    VolumetricCloudsParamsUBO ubo1{};
+    runFrame(1u, ubo1);
+
+    const float expectedStepZ = static_cast<float>(kDt * 1.0 * -(48.0 + 1.1 * 2.2));
+    EXPECT_NEAR(ubo1.windAdvectStepZ, expectedStepZ, 1e-2f);
+    EXPECT_NEAR(ubo1.windOffsetRelZ - ubo0.windOffsetRelZ, expectedStepZ, 1e-2f);
+
+    rs.Shutdown();
+}
+
+TEST_F(VolumetricCloudsWorldCouplingTest, VolumeNodeRebakesLightAfterProgressiveRefineConvergesAndOnLightStepsEdit)
+{
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(m_Device.get()));
+
+    const uint64_t worldId = 0u;
+    const uint32_t camId = rs.Views().AllocateCamera("CloudLightBakeCam");
+    const ViewId viewId = rs.Views().AllocateView("CloudLightBakeTest", camId);
+    rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+    rs.Views().SetViewTargets(viewId, 0, 0, 0, ViewClearConfig{});
+    rs.Views().SetViewWorldPaused(viewId, false);
+
+    CameraData cam{};
+    cam.view = Mathematics::Matrix4x4::Identity();
+    cam.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+    cam.viewProj = cam.proj;
+    SetCameraEye(cam, Mathematics::WorldPosition{0.0, 10.0, 0.0});
+    rs.Views().SetCameraData(camId, cam, CameraRanges{0.5f, 600.0f});
+
+    PostProcessSettings pp{};
+    pp.CloudsDensityMultiplier = 1.0f;
+    pp.CloudsAltitude = 1500.0f;
+    pp.CloudsThickness = 1500.0f;
+    pp.CloudsRadius = 12000.0f;
+    pp.CloudsNumStepsLight = 8;
+    pp.CloudsTimeScale = 0.0f;
+    rs.Views().SetViewPostProcessOverride(viewId, pp);
+
+    Pipeline::RenderPipelineNodeRegistry registry;
+    Pipeline::Nodes::RegisterEngineNodeTypes(registry);
+    Pipeline::RenderPipelineBlueprint bp{};
+    bp.schemaVersion = 1;
+    bp.pipelineName = "CloudLightBakeTest";
+    bp.resources.push_back(
+        {"CloudParams",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":528}})"});
+    {
+        Pipeline::RenderPipelineBlueprint::Pass p{};
+        p.id = "VolumetricCloudsParamsUpload";
+        p.type = "VolumetricCloudsParamsUpload";
+        p.perView = true;
+        p.passJson = R"({"id":"VolumetricCloudsParamsUpload","type":"VolumetricCloudsParamsUpload","buffer":"CloudParams"})";
+        bp.passes.push_back(p);
+    }
+    {
+        Pipeline::RenderPipelineBlueprint::Pass p{};
+        p.id = "VolumetricCloudsVolume";
+        p.type = "VolumetricCloudsVolume";
+        p.perView = true;
+        p.passJson = R"({"id":"VolumetricCloudsVolume","type":"VolumetricCloudsVolume","cloudParams":"CloudParams"})";
+        bp.passes.push_back(p);
+    }
+    bp.outputs.push_back({"FinalColor", "View.Resolve"});
+
+    Pipeline::RenderPipelineInstance instance(rs, registry);
+    instance.SetBlueprint(bp);
+
+    TextureDesc colorDesc{};
+    colorDesc.width = 64;
+    colorDesc.height = 64;
+    colorDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+    TextureDesc depthDesc{};
+    depthDesc.width = 64;
+    depthDesc.height = 64;
+    depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2, 262144);
+    RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+
+    struct FrameResult
+    {
+        VolumetricCloudsParamsUBO Ubo{};
+        bool BakeNearField = false;
+        bool BakeFarField = false;
+        bool BakeNearLight = false;
+        bool BakeFarLight = false;
+        bool BakeNearDiffuse = false;
+        bool BakeFarDiffuse = false;
+    };
+
+    auto runFrame = [&](uint64_t frameIndex) -> FrameResult
+    {
+        FrameResult out{};
+        frame.BeginFrame(frameIndex);
+        const RenderGraph::RGTexture color = frame.ImportPersistentTexture("CLB.Color", colorDesc);
+        const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("CLB.Depth", depthDesc);
+        rs.BeginWorldDrawFrame();
+        rs.Views().SetViewPostProcessOverride(viewId, pp);
+        const std::vector<Pipeline::ViewTargetsRG> targets = {Pipeline::ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+        instance.Declare(frame, targets, views);
+
+        const auto& graph = frame.Graph();
+        for (uint32_t p = 0; p < graph.PassCount(); ++p)
+        {
+            const std::string_view name = graph.PassName(p);
+            if (name.find("BakeNearField") != std::string_view::npos) out.BakeNearField = true;
+            if (name.find("BakeFarField") != std::string_view::npos) out.BakeFarField = true;
+            if (name.find("BakeNearLight") != std::string_view::npos) out.BakeNearLight = true;
+            if (name.find("BakeFarLight") != std::string_view::npos) out.BakeFarLight = true;
+            if (name.find("BakeNearDiffuse") != std::string_view::npos) out.BakeNearDiffuse = true;
+            if (name.find("BakeFarDiffuse") != std::string_view::npos) out.BakeFarDiffuse = true;
+        }
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        const auto it = resources->Buffers.find({viewId, "CloudParams"});
+        const uint8_t* mapped = static_cast<const uint8_t*>(m_Device->MapBuffer(it->second.Buffer));
+        std::memcpy(&out.Ubo, mapped + it->second.Offset, sizeof(out.Ubo));
+        m_Device->UnmapBuffer(it->second.Buffer);
+
+        frame.MarkOutput(color);
+        frame.Execute();
+        m_Device->WaitForIdle();
+        return out;
+    };
+
+    // Frame 0: initial bake at full quality.
+    const FrameResult f0 = runFrame(0u);
+    EXPECT_EQ(f0.Ubo.numStepsLight, 8);
+    EXPECT_TRUE(f0.BakeNearLight);
+    EXPECT_TRUE(f0.BakeNearDiffuse);
+    EXPECT_TRUE(f0.BakeFarDiffuse);
+
+    // Frame 1: density edit enters Preview (halves numStepsLight to 4).
+    pp.CloudsDensityMultiplier = 1.2f;
+    const FrameResult f1 = runFrame(1u);
+    EXPECT_EQ(f1.Ubo.numStepsLight, 4);
+    EXPECT_TRUE(f1.BakeNearLight);
+    EXPECT_TRUE(f1.BakeNearDiffuse);
+
+    // Frame 2: first Refining frame restores numStepsLight back to 8 and must rebake light volumes.
+    const FrameResult f2 = runFrame(2u);
+    EXPECT_EQ(f2.Ubo.numStepsLight, 8);
+    EXPECT_TRUE(f2.BakeNearLight) << "Light volume must rebake once ProgressiveSkyRefine exits Preview";
+    EXPECT_TRUE(f2.BakeFarLight) << "Far light volume must rebake once ProgressiveSkyRefine exits Preview";
+    EXPECT_TRUE(f2.BakeNearDiffuse);
+    EXPECT_TRUE(f2.BakeFarDiffuse);
+
+    // Frame 3: editing Light Steps alone must rebake light volumes.
+    pp.CloudsNumStepsLight = 12;
+    const FrameResult f3 = runFrame(3u);
+    EXPECT_EQ(f3.Ubo.numStepsLight, 12);
+    EXPECT_TRUE(f3.BakeNearLight);
+    EXPECT_TRUE(f3.BakeFarLight);
+
+    // Frame 4: small Thickness change (+50 m, previously ignored by > 105 m threshold) enters Preview and rebakes fields.
+    pp.CloudsThickness = 1550.0f;
+    const FrameResult f4 = runFrame(4u);
+    EXPECT_TRUE(f4.BakeNearField);
+    EXPECT_TRUE(f4.BakeFarField);
+
+    // Frame 5: first Refining frame after Thickness edit restores numStepsLight and rebakes light + diffuse.
+    const FrameResult f5 = runFrame(5u);
+    EXPECT_FALSE(f5.BakeNearField);
+    EXPECT_FALSE(f5.BakeFarField);
+    EXPECT_TRUE(f5.BakeNearLight);
+    EXPECT_TRUE(f5.BakeFarLight);
+    EXPECT_TRUE(f5.BakeNearDiffuse);
+    EXPECT_TRUE(f5.BakeFarDiffuse);
+
+    // Frame 6: stationary frame with unchanged settings skips all bakes.
+    const FrameResult f6 = runFrame(6u);
+    EXPECT_FALSE(f6.BakeNearField);
+    EXPECT_FALSE(f6.BakeFarField);
+    EXPECT_FALSE(f6.BakeNearLight);
+    EXPECT_FALSE(f6.BakeFarLight);
+    EXPECT_FALSE(f6.BakeNearDiffuse);
+    EXPECT_FALSE(f6.BakeFarDiffuse);
+
+    rs.Shutdown();
+}
+
+TEST_F(VolumetricCloudsWorldCouplingTest, ShadowSpanUsesLayerThicknessAndPanoramaScalesWithThickness)
+{
+    const TextureHandle shapeNoise = MakeNoiseVolume(255u);
+    const TextureHandle detailNoise = MakeNoiseVolume(255u);
+
+    // Shadow span test: low sun (sin elevation = 0.1) through a 50 m deck => true path ~= 500 m,
+    // not entry+exit ~= 600 m.
+    VolumetricCloudsParamsUBO shadowUbo{};
+    shadowUbo.cloudBase = 900.0f;
+    shadowUbo.thickness = 50.0f;
+    shadowUbo.densityMultiplier = 1.0f;
+    shadowUbo.cloudDensityMult = 0.002f;
+    shadowUbo.cloudSigma = 1.0f;
+    shadowUbo.cascadeBaseY = 800.0f;
+    shadowUbo.cascadeHeightY = 200.0f;
+    shadowUbo.sunDirX = 0.0f;
+    shadowUbo.sunDirY = 0.1f;
+    shadowUbo.sunDirZ = std::sqrt(0.99f);
+    shadowUbo.sunIntensity = 5.0f;
+
+    const CloudDispatchParamsBlock shadowParams{{0.0f, 2.0f, 0.0f}, 100.0f, 0.0f, 0.0f};
+    const std::vector<uint16_t> shadow = RunCloudCompute(
+        "Shaders/volumetric_clouds_shadow.shaderpkg", TextureFormat::R16_FLOAT, 1u,
+        shadowParams, shadowUbo, shapeNoise, detailNoise);
+    const size_t centre = (kGridSize / 2u) * kGridSize + (kGridSize / 2u);
+    const float trShadow = glm::unpackHalf1x16(shadow[centre]);
+    const float solar = std::exp(-0.104f);
+    const float expectedShadow =
+        0.55f * std::pow(solar, 6.0f) + 0.34f * solar + 0.11f * std::sqrt(solar);
+    EXPECT_NEAR(trShadow, expectedShadow, 0.015f);
+
+    // Panorama slice-length test: thicker deck must produce lower transmittance than thin deck.
+    VolumetricCloudsParamsUBO thinPano{};
+    thinPano.cloudBase = 900.0f;
+    thinPano.thickness = 400.0f;
+    thinPano.densityMultiplier = 1.0f;
+    thinPano.cloudDensityMult = 0.001f;
+    thinPano.cloudSigma = 1.0f;
+    thinPano.cascadeBaseY = 800.0f;
+    thinPano.cascadeHeightY = 2000.0f;
+    thinPano.sunDirX = 0.0f;
+    thinPano.sunDirY = 0.8f;
+    thinPano.sunDirZ = 0.6f;
+    thinPano.sunIntensity = 5.0f;
+
+    VolumetricCloudsParamsUBO thickPano = thinPano;
+    thickPano.thickness = 1600.0f;
+
+    const CloudDispatchParamsBlock panoParams{{0.0f, 2.0f, 0.0f}, 0.0f, 0.0f, 0.0f};
+    const std::vector<uint16_t> panoThin = RunCloudCompute(
+        "Shaders/volumetric_clouds_panorama.shaderpkg", TextureFormat::R16G16B16A16_FLOAT, 4u,
+        panoParams, thinPano, shapeNoise, detailNoise);
+    const std::vector<uint16_t> panoThick = RunCloudCompute(
+        "Shaders/volumetric_clouds_panorama.shaderpkg", TextureFormat::R16G16B16A16_FLOAT, 4u,
+        panoParams, thickPano, shapeNoise, detailNoise);
+    const size_t zenith = 2u * kGridSize + (kGridSize / 2u);
+    const float trThin = glm::unpackHalf1x16(panoThin[zenith * 4 + 3]);
+    const float trThick = glm::unpackHalf1x16(panoThick[zenith * 4 + 3]);
+    EXPECT_LT(trThick, trThin - 0.15f);
+
+    m_Device->DestroyTexture(detailNoise);
+    m_Device->DestroyTexture(shapeNoise);
+}
+
+TEST(TailfinCloudNoiseTests, CloudAdvectionCouplesToWorldWindAndSnapsCascadeCenters)
+{
+    const TailfinCloudAdvection noWind =
+        ComputeTailfinCloudAdvection(0.0, 0.0, 10.0f, 1.0f, false, 0.0f, 1.1f);
+    EXPECT_DOUBLE_EQ(noWind.WindMetersX, 800.0);
+    EXPECT_DOUBLE_EQ(noWind.WindMetersZ, -560.0);
+
+    const TailfinCloudAdvection nearZeroWind =
+        ComputeTailfinCloudAdvection(0.0, 0.0, 10.0f, 1.0f, true, 0.0f, 1e-6f);
+    EXPECT_DOUBLE_EQ(nearZeroWind.WindMetersX, 800.0);
+    EXPECT_DOUBLE_EQ(nearZeroWind.WindMetersZ, -560.0);
+
+    // Hemlock global WindVolume: direction=(0, 0, 1), speed=1.1 -> driftDir=(0, -(48 + 1.1 * 2.2)).
+    const TailfinCloudAdvection hemlock =
+        ComputeTailfinCloudAdvection(0.0, 0.0, 100.0f, 0.25f, true, 0.0f, 1.1f);
+    EXPECT_NEAR(hemlock.WindMetersX, 0.0, 1e-6);
+    EXPECT_NEAR(hemlock.WindMetersZ, 100.0 * 0.25 * -(48.0 + 1.1 * 2.2), 1e-3);
+    EXPECT_FLOAT_EQ(hemlock.NearCenterRelX, 0.0f);
+    EXPECT_FLOAT_EQ(hemlock.NearCenterRelZ, 0.0f);
+
+    const TailfinCloudAdvection hemlockSnapped =
+        ComputeTailfinCloudAdvection(0.0, 0.0, 110.0f, 0.25f, true, 0.0f, 1.1f);
+    EXPECT_NEAR(hemlockSnapped.WindMetersZ, -1386.55, 1e-2);
+    EXPECT_FLOAT_EQ(hemlockSnapped.NearCenterRelZ, -2560.0f);
+}
+
 TEST(TailfinCloudNoiseTests, QualityTiersScaleMarchDetailAndLocalLightParams)
 {
     struct ExpectedTier
@@ -487,12 +1057,12 @@ TEST(TailfinCloudNoiseTests, QualityTiersScaleMarchDetailAndLocalLightParams)
         float localLightDist;
     };
     const ExpectedTier cases[] = {
-        {0, 32, 1.35f, 0.55f, 0.0f},
-        {1, 48, 1.0f, 1.0f, 4500.0f},
-        {2, 72, 0.78f, 1.45f, 12000.0f},
-        {3, 96, 0.62f, 1.82f, 24000.0f},
-        {-2, 32, 1.35f, 0.55f, 0.0f},
-        {99, 96, 0.62f, 1.82f, 24000.0f},
+        {0, 40, 1.35f, 0.55f, 0.0f},
+        {1, 64, 1.0f, 1.0f, 4500.0f},
+        {2, 96, 0.78f, 1.45f, 12000.0f},
+        {3, 132, 0.62f, 1.82f, 24000.0f},
+        {-2, 40, 1.35f, 0.55f, 0.0f},
+        {99, 132, 0.62f, 1.82f, 24000.0f},
     };
     for (const ExpectedTier& c : cases)
     {
@@ -505,6 +1075,68 @@ TEST(TailfinCloudNoiseTests, QualityTiersScaleMarchDetailAndLocalLightParams)
         EXPECT_FLOAT_EQ(ubo.detailLodScale, c.detailLodScale);
         EXPECT_FLOAT_EQ(ubo.localLightDist, c.localLightDist);
     }
+}
+
+TEST(TailfinCloudNoiseTests, ToroidalCloudWindowReusesInteriorAndInsetsLightAlongSun)
+{
+    constexpr float kSpan = static_cast<float>(kTailfinNearCascadeSide) * kTailfinNearCascadeSpacing;
+    constexpr float kSnap = kTailfinNearCascadeSpacing * 16.0f;
+
+    TailfinCloudWindow win{};
+    // Initial move: full bake (empty keep boxes).
+    EXPECT_TRUE(win.Move(0.0f, 0.0f, false, false, 0.5f, 0.5f, 0.0f, 2000.0f));
+    EXPECT_FLOAT_EQ(win.CenterX, 0.0f);
+    EXPECT_FLOAT_EQ(win.OriginX, 0.0f);
+    EXPECT_FLOAT_EQ(win.WrapX, 0.0f);
+    EXPECT_FLOAT_EQ(win.KeepField[2], 0.0f);
+    EXPECT_FLOAT_EQ(win.KeepLight[2], 0.0f);
+
+    // Sub-snap move: no rebuild.
+    EXPECT_FALSE(win.Move(kSnap * 0.2f, 0.0f, false, false, 0.5f, 0.5f, 0.0f, 2000.0f));
+
+    // One-snap shift in +X: reuses interior [0, 1 - dx] for field, and insets light on +X along sun.
+    EXPECT_TRUE(win.Move(kSnap, 0.0f, false, false, 0.5f, 0.5f, 0.0f, 2000.0f));
+    const float dx = kSnap / kSpan;
+    EXPECT_FLOAT_EQ(win.CenterX, kSnap);
+    EXPECT_FLOAT_EQ(win.OriginX, 0.0f);
+    EXPECT_NEAR(win.WrapX, dx, 1e-6f);
+    EXPECT_FLOAT_EQ(win.KeepField[0], 0.0f);
+    EXPECT_FLOAT_EQ(win.KeepField[1], 0.0f);
+    EXPECT_NEAR(win.KeepField[2], 1.0f - dx, 1e-6f);
+    EXPECT_FLOAT_EQ(win.KeepField[3], 1.0f);
+    EXPECT_GT(win.KeepLight[0], win.KeepField[0]);
+    EXPECT_LT(win.KeepLight[2], win.KeepField[2]);
+
+    // Full invalidation when jumping >= 1 span.
+    EXPECT_TRUE(win.Move(kSnap + kSpan, 0.0f, false, false, 0.5f, 0.5f, 0.0f, 2000.0f));
+    EXPECT_FLOAT_EQ(win.KeepField[0], 0.0f);
+    EXPECT_FLOAT_EQ(win.KeepField[2], 0.0f);
+    EXPECT_FLOAT_EQ(win.KeepLight[2], 0.0f);
+
+    // resetField zeroes keep boxes even without movement.
+    EXPECT_TRUE(win.Move(kSnap + kSpan, 0.0f, true, false, 0.5f, 0.5f, 0.0f, 2000.0f));
+    EXPECT_FLOAT_EQ(win.KeepField[2], 0.0f);
+    EXPECT_FLOAT_EQ(win.KeepLight[2], 0.0f);
+}
+
+TEST(TailfinCloudNoiseTests, CloudMotionProducesShearLiftAndEddyAndFreezesAtZeroTime)
+{
+    const TailfinCloudMotion m0 = ComputeTailfinCloudMotion(0.2f, 0.1f, 12.0f, -8.0f, 0.0);
+    const TailfinCloudMotion m1 = ComputeTailfinCloudMotion(0.2f, 0.1f, 12.0f, -8.0f, 120.0);
+    const TailfinCloudMotion m1Repeat = ComputeTailfinCloudMotion(0.2f, 0.1f, 12.0f, -8.0f, 120.0);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        EXPECT_TRUE(std::isfinite(m0.Flow[i]));
+        EXPECT_TRUE(std::isfinite(m1.Flow[i]));
+        EXPECT_TRUE(std::isfinite(m1.Eddy[i]));
+        EXPECT_FLOAT_EQ(m1.Flow[i], m1Repeat.Flow[i]);
+        EXPECT_FLOAT_EQ(m1.Eddy[i], m1Repeat.Eddy[i]);
+    }
+    EXPECT_NE(m0.Flow[0], m1.Flow[0]);
+    EXPECT_NE(m0.Flow[1], m1.Flow[1]);
+    EXPECT_NE(m0.Eddy[0], m1.Eddy[0]);
+    EXPECT_NE(m0.Eddy[1], m1.Eddy[1]);
 }
 
 } // namespace

@@ -331,7 +331,7 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
         *panoParamsUpload.Ptr = ppBlock;
     }
 
-    const SamplerHandle linearClamp = rs.Textures().GetSampler(SamplerPreset::LinearClamp);
+    const SamplerHandle linearRepeat = rs.Textures().GetSampler(SamplerPreset::LinearRepeat);
     const DescriptorSetLayoutDesc shadowLayout = m_ShadowSet0Layout;
     const DescriptorSetLayoutDesc panoLayout = m_PanoramaSet0Layout;
     const ComputePipelineId shadowPipeId = m_ShadowPipelineId;
@@ -356,7 +356,7 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
             p.PreventCulling();
         },
         [shadowPipeId, shadowLayout, shadowTex, nearField, nearLight, farField, farLight,
-         shadowParamsUpload, cloudParams, linearClamp, shadowGroupsX,
+         shadowParamsUpload, cloudParams, linearRepeat, shadowGroupsX,
          shadowGroupsY](RenderGraph::RGContext& ctx)
         {
             CommandList* cl = ctx.Cmd;
@@ -373,10 +373,10 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
             dsDesc.debugName = "VolumetricCloudsShadow.DS";
             DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
             dev->UpdateStorageImageBinding(ds, 0u, ctx.GetTexture(shadowTex));
-            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(nearField), linearClamp);
-            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(nearLight), linearClamp);
-            dev->UpdateCombinedImageSamplerBinding(ds, 3u, ctx.GetTexture(farField), linearClamp);
-            dev->UpdateCombinedImageSamplerBinding(ds, 4u, ctx.GetTexture(farLight), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(nearField), linearRepeat);
+            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(nearLight), linearRepeat);
+            dev->UpdateCombinedImageSamplerBinding(ds, 3u, ctx.GetTexture(farField), linearRepeat);
+            dev->UpdateCombinedImageSamplerBinding(ds, 4u, ctx.GetTexture(farLight), linearRepeat);
             dev->UpdateBufferBinding(ds, 5u, shadowParamsUpload.Buffer, shadowParamsUpload.Offset,
                                      sizeof(CloudShadowParamsBlock));
             dev->UpdateBufferBinding(ds, 6u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);
@@ -430,7 +430,7 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
             p.PreventCulling();
         },
         [panoPipeId, panoLayout, panoTex, nearField, nearLight, farField, farLight,
-         panoParamsUpload, cloudParams, linearClamp, panoGroupsX, panoGroupsY](RenderGraph::RGContext& ctx)
+         panoParamsUpload, cloudParams, linearRepeat, panoGroupsX, panoGroupsY](RenderGraph::RGContext& ctx)
         {
             CommandList* cl = ctx.Cmd;
             IDevice* dev = ctx.GetDevice();
@@ -446,10 +446,10 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
             dsDesc.debugName = "VolumetricCloudsPanorama.DS";
             DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
             dev->UpdateStorageImageBinding(ds, 0u, ctx.GetTexture(panoTex));
-            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(nearField), linearClamp);
-            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(nearLight), linearClamp);
-            dev->UpdateCombinedImageSamplerBinding(ds, 3u, ctx.GetTexture(farField), linearClamp);
-            dev->UpdateCombinedImageSamplerBinding(ds, 4u, ctx.GetTexture(farLight), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(nearField), linearRepeat);
+            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(nearLight), linearRepeat);
+            dev->UpdateCombinedImageSamplerBinding(ds, 3u, ctx.GetTexture(farField), linearRepeat);
+            dev->UpdateCombinedImageSamplerBinding(ds, 4u, ctx.GetTexture(farLight), linearRepeat);
             dev->UpdateBufferBinding(ds, 5u, panoParamsUpload.Buffer, panoParamsUpload.Offset,
                                      sizeof(CloudPanoramaParamsBlock));
             dev->UpdateBufferBinding(ds, 6u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);

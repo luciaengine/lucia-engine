@@ -34,8 +34,16 @@ struct alignas(16) CloudCascadeBakeParamsBlock
     uint32_t layers = 56u;
     float spacing = 160.0f;
     float isFar = 0.0f;
+    float wrapX = 0.0f;
+    float wrapZ = 0.0f;
+    float pad0 = 0.0f;
+    float pad1 = 0.0f;
+    float keepMinU = 0.0f;
+    float keepMinV = 0.0f;
+    float keepMaxU = 0.0f;
+    float keepMaxV = 0.0f;
 };
-static_assert(sizeof(CloudCascadeBakeParamsBlock) == 16);
+static_assert(sizeof(CloudCascadeBakeParamsBlock) == 48);
 
 DescriptorSetLayoutDesc BuildFieldBakeSet0Layout()
 {
@@ -71,6 +79,23 @@ DescriptorSetLayoutDesc BuildLightBakeSet0Layout()
     layout.bindings[1].imageDim = 3; // 3D baked field
     layout.bindings[1].imageFilterableFloat = true;
     layout.debugName = "VolumetricCloudsLightBake.Set0";
+    return layout;
+}
+
+DescriptorSetLayoutDesc BuildDiffuseBakeSet0Layout()
+{
+    DescriptorSetLayoutDesc layout{};
+    layout.bindings = {
+        {0u, DescriptorType::StorageImage, 1u, kShaderStageCompute},
+        {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {2u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+        {3u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+    };
+    layout.bindings[0].storageTexelFormat = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    layout.bindings[0].imageDim = 3; // 3D cloud diffuse multi-scatter field
+    layout.bindings[1].imageDim = 3; // 3D baked light field
+    layout.bindings[1].imageFilterableFloat = true;
+    layout.debugName = "VolumetricCloudsDiffuseBake.Set0";
     return layout;
 }
 
@@ -111,8 +136,10 @@ bool VolumetricCloudsVolumeNode::Initialize(std::string nodeId, std::string node
     m_BlueNoiseRef = "CloudBlueNoise";
     m_NearFieldRef = "CloudNearField";
     m_NearLightRef = "CloudNearLight";
+    m_NearDiffuseRef = "CloudNearDiffuse";
     m_FarFieldRef = "CloudFarField";
     m_FarLightRef = "CloudFarLight";
+    m_FarDiffuseRef = "CloudFarDiffuse";
 
     if (!nodeJson.empty())
     {
@@ -139,10 +166,14 @@ bool VolumetricCloudsVolumeNode::Initialize(std::string nodeId, std::string node
                 m_NearFieldRef = j["nearField"].get<std::string>();
             if (j.contains("nearLight") && j["nearLight"].is_string())
                 m_NearLightRef = j["nearLight"].get<std::string>();
+            if (j.contains("nearDiffuse") && j["nearDiffuse"].is_string())
+                m_NearDiffuseRef = j["nearDiffuse"].get<std::string>();
             if (j.contains("farField") && j["farField"].is_string())
                 m_FarFieldRef = j["farField"].get<std::string>();
             if (j.contains("farLight") && j["farLight"].is_string())
                 m_FarLightRef = j["farLight"].get<std::string>();
+            if (j.contains("farDiffuse") && j["farDiffuse"].is_string())
+                m_FarDiffuseRef = j["farDiffuse"].get<std::string>();
         }
         catch (const std::exception& ex)
         {
@@ -161,6 +192,7 @@ bool VolumetricCloudsVolumeNode::EnsurePipelines(IDevice& device)
         m_PipelineDevice = &device;
         m_FieldBakePipelineId = {};
         m_LightBakePipelineId = {};
+        m_DiffuseBakePipelineId = {};
         m_PipelinesAttempted = false;
         m_PipelinesReady = false;
         m_DirtyByView.Clear();
@@ -195,12 +227,16 @@ bool VolumetricCloudsVolumeNode::EnsurePipelines(IDevice& device)
 
     m_FieldBakeSet0Layout = BuildFieldBakeSet0Layout();
     m_LightBakeSet0Layout = BuildLightBakeSet0Layout();
+    m_DiffuseBakeSet0Layout = BuildDiffuseBakeSet0Layout();
     m_FieldBakePipelineId = buildCompute("Shaders/volumetric_clouds_field_bake.shaderpkg",
                                           m_FieldBakeSet0Layout, "VolumetricCloudsFieldBake_Pipe");
     m_LightBakePipelineId = buildCompute("Shaders/volumetric_clouds_light_bake.shaderpkg",
                                           m_LightBakeSet0Layout, "VolumetricCloudsLightBake_Pipe");
+    m_DiffuseBakePipelineId = buildCompute("Shaders/volumetric_clouds_diffuse_bake.shaderpkg",
+                                            m_DiffuseBakeSet0Layout, "VolumetricCloudsDiffuseBake_Pipe");
 
-    m_PipelinesReady = m_FieldBakePipelineId.IsValid() && m_LightBakePipelineId.IsValid();
+    m_PipelinesReady = m_FieldBakePipelineId.IsValid() && m_LightBakePipelineId.IsValid() &&
+                       m_DiffuseBakePipelineId.IsValid();
     return m_PipelinesReady;
 }
 
@@ -276,6 +312,7 @@ void VolumetricCloudsVolumeNode::RequestPipelinesAhead(const ViewPipelinesAhead&
         return;
     device->RequestComputePipeline(m_FieldBakePipelineId);
     device->RequestComputePipeline(m_LightBakePipelineId);
+    device->RequestComputePipeline(m_DiffuseBakePipelineId);
 }
 
 void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
@@ -316,8 +353,10 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
 
     bool nearFieldFresh = false;
     bool nearLightFresh = false;
+    bool nearDiffuseFresh = false;
     bool farFieldFresh = false;
     bool farLightFresh = false;
+    bool farDiffuseFresh = false;
     const RenderGraph::RGTexture nearField = d.Frame.ImportPersistentTexture(
         d.PassName("NearField").c_str(),
         makeCascadeDesc(kTailfinNearCascadeSide, kTailfinNearCascadeLayers, "CloudNearField"),
@@ -326,6 +365,11 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
         d.PassName("NearLight").c_str(),
         makeCascadeDesc(kTailfinNearCascadeSide, kTailfinNearCascadeLayers, "CloudNearLight"),
         &nearLightFresh);
+    const RenderGraph::RGTexture nearDiffuse = d.Frame.ImportPersistentTexture(
+        d.PassName("NearDiffuse").c_str(),
+        makeCascadeDesc(kTailfinNearCascadeSide / kTailfinDiffuseDownsample,
+                        kTailfinNearCascadeLayers / kTailfinDiffuseDownsample, "CloudNearDiffuse"),
+        &nearDiffuseFresh);
     const RenderGraph::RGTexture farField = d.Frame.ImportPersistentTexture(
         d.PassName("FarField").c_str(),
         makeCascadeDesc(kTailfinFarCascadeSide, kTailfinFarCascadeLayers, "CloudFarField"),
@@ -334,9 +378,15 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
         d.PassName("FarLight").c_str(),
         makeCascadeDesc(kTailfinFarCascadeSide, kTailfinFarCascadeLayers, "CloudFarLight"),
         &farLightFresh);
+    const RenderGraph::RGTexture farDiffuse = d.Frame.ImportPersistentTexture(
+        d.PassName("FarDiffuse").c_str(),
+        makeCascadeDesc(kTailfinFarCascadeSide / kTailfinDiffuseDownsample,
+                        kTailfinFarCascadeLayers / kTailfinDiffuseDownsample, "CloudFarDiffuse"),
+        &farDiffuseFresh);
 
     if (!shapeNoise.IsValid() || !detailNoise.IsValid() || !weatherMap.IsValid() || !blueNoise.IsValid() ||
-        !nearField.IsValid() || !nearLight.IsValid() || !farField.IsValid() || !farLight.IsValid())
+        !nearField.IsValid() || !nearLight.IsValid() || !nearDiffuse.IsValid() ||
+        !farField.IsValid() || !farLight.IsValid() || !farDiffuse.IsValid())
     {
         return;
     }
@@ -351,8 +401,30 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
     float nearZ = 0.0f;
     float farX = 0.0f;
     float farZ = 0.0f;
-    ComputeTailfinCascadeCenters(camera ? camera->Eye.X : 0.0, camera ? camera->Eye.Z : 0.0, animTime,
-                                 pp.CloudsTimeScale * pp.CloudsBaseSpeed, nearX, nearZ, farX, farZ);
+    int32_t effectiveNumStepsLight = uboPreview.numStepsLight;
+    if (const auto* bakeState = rs.FindViewVolumetricCloudsBakeState(d.View.id);
+        bakeState && bakeState->Valid)
+    {
+        nearX = bakeState->NearCenterRelX;
+        nearZ = bakeState->NearCenterRelZ;
+        farX = bakeState->FarCenterRelX;
+        farZ = bakeState->FarCenterRelZ;
+        effectiveNumStepsLight = bakeState->EffectiveNumStepsLight;
+    }
+    else
+    {
+        const auto* ww = rs.FindWorldWeatherWind(d.View.worldId);
+        const bool hasWorldWind = ww && ww->Count[0] >= 1.0f;
+        const float worldWindX = hasWorldWind ? ww->Volumes[0].VelocityWeight[0] : 0.0f;
+        const float worldWindZ = hasWorldWind ? ww->Volumes[0].VelocityWeight[2] : 0.0f;
+        const TailfinCloudAdvection advection = ComputeTailfinCloudAdvection(
+            camera ? camera->Eye.X : 0.0, camera ? camera->Eye.Z : 0.0, animTime,
+            pp.CloudsTimeScale * pp.CloudsBaseSpeed, hasWorldWind, worldWindX, worldWindZ);
+        nearX = advection.NearCenterRelX;
+        nearZ = advection.NearCenterRelZ;
+        farX = advection.FarCenterRelX;
+        farZ = advection.FarCenterRelZ;
+    }
 
     const ResolvedFogSun fallback{Mathematics::Vector3(0.35f, 0.65f, 0.68f), ColorLinear(1, 1, 1), 1.0f};
     const ResolvedFogSun sun = ResolveFogSunLighting(rs, d.View.id, true, 1.0f, fallback);
@@ -364,36 +436,48 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
         !state.Initialized ||
         std::abs(state.LastCoverage - uboPreview.cloudCoverage) > 1e-4f ||
         state.LastCloudBase != uboPreview.cloudBase ||
-        std::abs(state.LastCloudTop - uboPreview.cloudTop) > 105.0f ||
+        std::abs(state.LastCloudTop - uboPreview.cloudTop) > 1.0f ||
         state.LastCloudScale != pp.CloudsScale ||
         state.LastOvercastMix != uboPreview.overcastMix ||
         state.LastStormDarkening != uboPreview.stormDarkening;
 
-    const bool nearCenterMoved = !state.Initialized || state.LastNearX != nearX || state.LastNearZ != nearZ;
-    const bool farCenterMoved = !state.Initialized || state.LastFarX != farX || state.LastFarZ != farZ;
     const bool sunOrSigmaChanged =
         !state.Initialized ||
         (sun.Direction - state.LastSunDir).LengthSquared() > 1e-6f ||
-        state.LastSigmaProduct != sigmaProduct;
+        state.LastSigmaProduct != sigmaProduct ||
+        state.LastNumStepsLight != effectiveNumStepsLight;
 
-    const bool rebuildNearField = nearFieldFresh || shapeChanged || nearCenterMoved;
-    const bool rebuildFarField = farFieldFresh || shapeChanged || farCenterMoved;
+    const bool rebuildNearField = state.NearWindow.Move(
+        nearX, nearZ, nearFieldFresh || shapeChanged, nearLightFresh || sunOrSigmaChanged,
+        sun.Direction.x, sun.Direction.y, sun.Direction.z, uboPreview.cascadeHeightY);
+    const bool rebuildFarField = state.FarWindow.Move(
+        farX, farZ, farFieldFresh || shapeChanged, farLightFresh || sunOrSigmaChanged,
+        sun.Direction.x, sun.Direction.y, sun.Direction.z, uboPreview.cascadeHeightY);
     const bool rebuildNearLight = nearLightFresh || rebuildNearField || sunOrSigmaChanged;
     const bool rebuildFarLight = farLightFresh || rebuildFarField || sunOrSigmaChanged;
+    const bool rebuildNearDiffuse = nearDiffuseFresh || rebuildNearLight;
+    const bool rebuildFarDiffuse = farDiffuseFresh || rebuildFarLight;
 
     const SamplerHandle linearRepeat = rs.Textures().GetSampler(SamplerPreset::LinearRepeat);
-    const SamplerHandle linearClamp = rs.Textures().GetSampler(SamplerPreset::LinearClamp);
 
     auto scheduleFieldBake = [&](const char* passSuffix, RenderGraph::RGTexture outField,
-                                 uint32_t side, uint32_t layers, float spacing, bool isFar)
+                                 const TailfinCloudWindow& win, bool isFar)
     {
         auto bakeParams = d.Frame.AllocUpload<CloudCascadeBakeParamsBlock>();
         if (!bakeParams.Valid())
             return;
+        const uint32_t side = win.Side;
+        const uint32_t layers = isFar ? kTailfinFarCascadeLayers : kTailfinNearCascadeLayers;
         bakeParams.Ptr->side = side;
         bakeParams.Ptr->layers = layers;
-        bakeParams.Ptr->spacing = spacing;
+        bakeParams.Ptr->spacing = win.Spacing;
         bakeParams.Ptr->isFar = isFar ? 1.0f : 0.0f;
+        bakeParams.Ptr->wrapX = win.WrapX;
+        bakeParams.Ptr->wrapZ = win.WrapZ;
+        bakeParams.Ptr->keepMinU = win.KeepField[0];
+        bakeParams.Ptr->keepMinV = win.KeepField[1];
+        bakeParams.Ptr->keepMaxU = win.KeepField[2];
+        bakeParams.Ptr->keepMaxV = win.KeepField[3];
 
         d.Frame.MarkPersistentTextureInitialized(outField);
 
@@ -443,16 +527,24 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
     };
 
     auto scheduleLightBake = [&](const char* passSuffix, RenderGraph::RGTexture outLight,
-                                 RenderGraph::RGTexture inField, uint32_t side, uint32_t layers,
-                                 float spacing, bool isFar)
+                                 RenderGraph::RGTexture inField, const TailfinCloudWindow& win,
+                                 bool isFar)
     {
         auto bakeParams = d.Frame.AllocUpload<CloudCascadeBakeParamsBlock>();
         if (!bakeParams.Valid())
             return;
+        const uint32_t side = win.Side;
+        const uint32_t layers = isFar ? kTailfinFarCascadeLayers : kTailfinNearCascadeLayers;
         bakeParams.Ptr->side = side;
         bakeParams.Ptr->layers = layers;
-        bakeParams.Ptr->spacing = spacing;
+        bakeParams.Ptr->spacing = win.Spacing;
         bakeParams.Ptr->isFar = isFar ? 1.0f : 0.0f;
+        bakeParams.Ptr->wrapX = win.WrapX;
+        bakeParams.Ptr->wrapZ = win.WrapZ;
+        bakeParams.Ptr->keepMinU = win.KeepLight[0];
+        bakeParams.Ptr->keepMinV = win.KeepLight[1];
+        bakeParams.Ptr->keepMaxU = win.KeepLight[2];
+        bakeParams.Ptr->keepMaxV = win.KeepLight[3];
 
         d.Frame.MarkPersistentTextureInitialized(outLight);
 
@@ -473,7 +565,7 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
                     p.Read(cloudParams.Graph, RenderGraph::RGBufferRead::Uniform);
                 p.PreventCulling();
             },
-            [pipeId, layout, outLight, inField, bakeParams, cloudParams, linearClamp, gx, gy,
+            [pipeId, layout, outLight, inField, bakeParams, cloudParams, linearRepeat, gx, gy,
              gz](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -489,7 +581,70 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
                 dsDesc.debugName = "VolumetricCloudsLightBake.DS";
                 DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
                 dev->UpdateStorageImageBinding(ds, 0u, ctx.GetTexture(outLight));
-                dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(inField), linearClamp);
+                dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(inField), linearRepeat);
+                dev->UpdateBufferBinding(ds, 2u, bakeParams.Buffer, bakeParams.Offset,
+                                         sizeof(CloudCascadeBakeParamsBlock));
+                dev->UpdateBufferBinding(ds, 3u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);
+                cl->SetPipeline(pipe);
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Dispatch(gx, gy, gz);
+            });
+    };
+
+    auto scheduleDiffuseBake = [&](const char* passSuffix, RenderGraph::RGTexture outDiffuse,
+                                   RenderGraph::RGTexture inLight, const TailfinCloudWindow& win,
+                                   bool isFar)
+    {
+        auto bakeParams = d.Frame.AllocUpload<CloudCascadeBakeParamsBlock>();
+        if (!bakeParams.Valid())
+            return;
+        const uint32_t side = win.Side;
+        const uint32_t layers = isFar ? kTailfinFarCascadeLayers : kTailfinNearCascadeLayers;
+        const uint32_t diffuseSide = side / kTailfinDiffuseDownsample;
+        const uint32_t diffuseLayers = layers / kTailfinDiffuseDownsample;
+        bakeParams.Ptr->side = side;
+        bakeParams.Ptr->layers = layers;
+        bakeParams.Ptr->spacing = win.Spacing;
+        bakeParams.Ptr->isFar = isFar ? 1.0f : 0.0f;
+        bakeParams.Ptr->wrapX = win.WrapX;
+        bakeParams.Ptr->wrapZ = win.WrapZ;
+
+        d.Frame.MarkPersistentTextureInitialized(outDiffuse);
+
+        const ComputePipelineId pipeId = m_DiffuseBakePipelineId;
+        const DescriptorSetLayoutDesc layout = m_DiffuseBakeSet0Layout;
+        const uint32_t gx = (diffuseSide + 7u) / 8u;
+        const uint32_t gy = (diffuseSide + 7u) / 8u;
+        const uint32_t gz = (diffuseLayers + 3u) / 4u;
+
+        d.Frame.AddComputePass(
+            d.PassName(passSuffix).c_str(), PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(pipeId);
+                p.Write(outDiffuse, RenderGraph::RGTextureWrite::Storage);
+                p.Read(inLight, RenderGraph::RGTextureRead::SampledCompute);
+                if (cloudParams.Graph.IsValid())
+                    p.Read(cloudParams.Graph, RenderGraph::RGBufferRead::Uniform);
+                p.PreventCulling();
+            },
+            [pipeId, layout, outDiffuse, inLight, bakeParams, cloudParams, linearRepeat, gx, gy,
+             gz](RenderGraph::RGContext& ctx)
+            {
+                CommandList* cl = ctx.Cmd;
+                IDevice* dev = ctx.GetDevice();
+                if (!cl || !dev)
+                    return;
+                PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(pipeId);
+                if (!pipe.IsValid())
+                    return;
+                DescriptorSetDesc dsDesc{};
+                dsDesc.layout = layout;
+                dsDesc.transient = true;
+                dsDesc.debugName = "VolumetricCloudsDiffuseBake.DS";
+                DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+                dev->UpdateStorageImageBinding(ds, 0u, ctx.GetTexture(outDiffuse));
+                dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(inLight), linearRepeat);
                 dev->UpdateBufferBinding(ds, 2u, bakeParams.Buffer, bakeParams.Offset,
                                          sizeof(CloudCascadeBakeParamsBlock));
                 dev->UpdateBufferBinding(ds, 3u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);
@@ -500,30 +655,24 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
     };
 
     if (rebuildNearField)
-    {
-        scheduleFieldBake("BakeNearField", nearField, kTailfinNearCascadeSide,
-                          kTailfinNearCascadeLayers, kTailfinNearCascadeSpacing, false);
-    }
+        scheduleFieldBake("BakeNearField", nearField, state.NearWindow, false);
     if (rebuildFarField)
-    {
-        scheduleFieldBake("BakeFarField", farField, kTailfinFarCascadeSide,
-                          kTailfinFarCascadeLayers, kTailfinFarCascadeSpacing, true);
-    }
+        scheduleFieldBake("BakeFarField", farField, state.FarWindow, true);
     if (rebuildNearLight)
-    {
-        scheduleLightBake("BakeNearLight", nearLight, nearField, kTailfinNearCascadeSide,
-                          kTailfinNearCascadeLayers, kTailfinNearCascadeSpacing, false);
-    }
+        scheduleLightBake("BakeNearLight", nearLight, nearField, state.NearWindow, false);
     if (rebuildFarLight)
-    {
-        scheduleLightBake("BakeFarLight", farLight, farField, kTailfinFarCascadeSide,
-                          kTailfinFarCascadeLayers, kTailfinFarCascadeSpacing, true);
-    }
+        scheduleLightBake("BakeFarLight", farLight, farField, state.FarWindow, true);
+    if (rebuildNearDiffuse)
+        scheduleDiffuseBake("BakeNearDiffuse", nearDiffuse, nearLight, state.NearWindow, false);
+    if (rebuildFarDiffuse)
+        scheduleDiffuseBake("BakeFarDiffuse", farDiffuse, farLight, state.FarWindow, true);
 
     d.Frame.MarkOutput(nearField, RenderGraph::RGImageLayout::ShaderReadOnly);
     d.Frame.MarkOutput(nearLight, RenderGraph::RGImageLayout::ShaderReadOnly);
+    d.Frame.MarkOutput(nearDiffuse, RenderGraph::RGImageLayout::ShaderReadOnly);
     d.Frame.MarkOutput(farField, RenderGraph::RGImageLayout::ShaderReadOnly);
     d.Frame.MarkOutput(farLight, RenderGraph::RGImageLayout::ShaderReadOnly);
+    d.Frame.MarkOutput(farDiffuse, RenderGraph::RGImageLayout::ShaderReadOnly);
 
     state.Initialized = true;
     state.LastCoverage = uboPreview.cloudCoverage;
@@ -533,11 +682,8 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
     state.LastOvercastMix = uboPreview.overcastMix;
     state.LastStormDarkening = uboPreview.stormDarkening;
     state.LastSigmaProduct = sigmaProduct;
+    state.LastNumStepsLight = effectiveNumStepsLight;
     state.LastSunDir = sun.Direction;
-    state.LastNearX = nearX;
-    state.LastNearZ = nearZ;
-    state.LastFarX = farX;
-    state.LastFarZ = farZ;
 
     d.PublishTexture(m_ShapeNoiseRef, shapeNoise);
     d.PublishTexture(m_DetailNoiseRef, detailNoise);
@@ -545,8 +691,27 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
     d.PublishTexture(m_BlueNoiseRef, blueNoise);
     d.PublishTexture(m_NearFieldRef, nearField);
     d.PublishTexture(m_NearLightRef, nearLight);
+    d.PublishTexture(m_NearDiffuseRef, nearDiffuse);
     d.PublishTexture(m_FarFieldRef, farField);
     d.PublishTexture(m_FarLightRef, farLight);
+    d.PublishTexture(m_FarDiffuseRef, farDiffuse);
+}
+
+DescriptorSetLayoutDesc BuildDiffuseBakeSet0Layout()
+{
+    DescriptorSetLayoutDesc layout{};
+    layout.bindings = {
+        {0u, DescriptorType::StorageImage, 1u, kShaderStageCompute},
+        {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {2u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+        {3u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+    };
+    layout.bindings[0].storageTexelFormat = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    layout.bindings[0].imageDim = 3; // 3D cloud diffuse multi-scatter field
+    layout.bindings[1].imageDim = 3; // 3D baked light field
+    layout.bindings[1].imageFilterableFloat = true;
+    layout.debugName = "VolumetricCloudsDiffuseBake.Set0";
+    return layout;
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

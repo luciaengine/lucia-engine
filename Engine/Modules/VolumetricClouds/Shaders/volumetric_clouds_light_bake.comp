@@ -1,9 +1,11 @@
 #version 450
 
 // Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
-// Integrates long-range optical depth along the solar ray (18 exponentially
-// spaced curved samples) and vertical sky column (11 samples) for each voxel of
-// a cloud cascade into an RGBA8 optical transmittance volume.
+// Bakes Tailfin PR #25's toroidal 3D optical transmittance volume:
+//   .r = solar transmittance exp(-0.104 * tau)
+//   .g = 4-tap upper sky transmittance exp(-4.12 * sky)
+//   .b = 4-tap lower bounce transmittance exp(-3.72 * lower)
+//   .a = pre-baked local sun field margin at start + dir * 52 m
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
 
@@ -18,12 +20,35 @@ layout(set = 0, binding = 2, std140) uniform BakeParamsBlock
     uint layers;
     float spacing;
     float isFar;
+    float wrapX;
+    float wrapZ;
+    float pad0;
+    float pad1;
+    float keepMinU;
+    float keepMinV;
+    float keepMaxU;
+    float keepMaxV;
 } BakeParams;
 
 layout(set = 0, binding = 3, std140) uniform CloudParamsBlock
 {
     GE_CLOUD_PARAMS_FIELDS
 } CloudParams;
+
+vec3 WrappedFieldUV(vec3 uv)
+{
+    float halfZ = 0.5 / max(float(BakeParams.layers), 1.0);
+    return vec3(uv.xy + vec2(BakeParams.wrapX, BakeParams.wrapZ),
+                clamp(uv.z, halfZ, 1.0 - halfZ));
+}
+
+float SampleCover(vec3 start, float span, float height, float dx, float dz, float dy)
+{
+    vec3 uv = start + vec3(dx / span, dz / span, dy / height);
+    if (uv.z < 0.0 || uv.z > 1.0)
+        return 0.0;
+    return textureLod(uFieldIn, WrappedFieldUV(uv), 0.0).a;
+}
 
 void main()
 {
@@ -32,6 +57,11 @@ void main()
         return;
 
     vec3 start = (vec3(id) + 0.5) / vec3(float(BakeParams.side), float(BakeParams.side), float(BakeParams.layers));
+    bool insideKeep = start.x >= BakeParams.keepMinU && start.y >= BakeParams.keepMinV &&
+                      start.x <= BakeParams.keepMaxU && start.y <= BakeParams.keepMaxV;
+    if (insideKeep)
+        return;
+
     float span = float(BakeParams.side) * BakeParams.spacing;
     float height = max(CloudParams.cascadeHeightY, 1.0);
     vec3 lightDir = normalize(vec3(CloudParams.sunDirX, CloudParams.sunDirY, CloudParams.sunDirZ));
@@ -39,8 +69,7 @@ void main()
     float sigma = CloudParams.cloudSigma * CloudParams.cloudDensityMult;
 
     float sunPath = 0.0;
-    float skyPath = 0.0;
-    float dist = 180.0;
+    float dist = 96.0;
     float stepLen = 84.0;
     int lightSteps = clamp(CloudParams.numStepsLight * 2 + 2, 6, 24);
 
@@ -51,21 +80,32 @@ void main()
         float t = dist + stepLen * 0.5;
         vec3 uv = start + dir * t;
         float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
-        float inside = 1.0 - smoothstep(0.47, 0.5, edge);
         float up = (t * t * GE_CLOUD_CURVATURE_FACTOR) / height;
-        vec4 hit = textureLod(uFieldIn, uv + vec3(0.0, 0.0, up), 0.0);
+        vec3 position = uv + vec3(0.0, 0.0, up);
+        if (position.z >= 1.0 || edge >= 0.5 || sunPath * sigma > 106.0)
+            break;
+        float inside = 1.0 - smoothstep(0.47, 0.5, edge);
+        vec4 hit = textureLod(uFieldIn, WrappedFieldUV(position), 0.0);
         sunPath += hit.a * stepLen * inside;
-        if (i < 11)
-        {
-            vec4 sky = textureLod(uFieldIn, start + vec3(0.0, 0.0, t / height), 0.0);
-            skyPath += sky.a * stepLen;
-        }
         dist += stepLen;
         stepLen *= 1.262;
     }
 
     float tau = sunPath * sigma;
-    float upTau = skyPath * sigma;
-    vec4 transmittance = exp(vec4(tau * -0.66, tau * -0.103, upTau * -0.076, tau * -0.022));
-    imageStore(uLightOut, ivec3(id), clamp(transmittance, 0.0, 1.0));
+    float sky = SampleCover(start, span, height, 0.0, 0.0, 106.0) * 0.32 +
+                SampleCover(start, span, height, 120.0, -68.0, 318.0) * 0.30 +
+                SampleCover(start, span, height, -312.0, 261.0, 784.0) * 0.23 +
+                SampleCover(start, span, height, 71.0, -566.0, 1490.0) * 0.15;
+    float lower = SampleCover(start, span, height, 0.0, 0.0, -123.0) * 0.29 +
+                  SampleCover(start, span, height, -101.0, 144.0, -294.0) * 0.27 +
+                  SampleCover(start, span, height, 379.0, 217.0, -172.0) * 0.24 +
+                  SampleCover(start, span, height, -657.0, -523.0, -363.0) * 0.20;
+
+    vec3 visibility = exp(vec3(tau * -0.104, sky * -4.12, lower * -3.72));
+    float margin = textureLod(uFieldIn, WrappedFieldUV(start + dir * GE_CLOUD_LOCAL_SUN_OFFSET_M), 0.0).r;
+
+    vec2 wrap = vec2(BakeParams.wrapX, BakeParams.wrapZ);
+    ivec2 dstXY = clamp(ivec2(floor(fract(start.xy + wrap) * float(BakeParams.side))),
+                        ivec2(0), ivec2(int(BakeParams.side) - 1));
+    imageStore(uLightOut, ivec3(dstXY, int(id.z)), clamp(vec4(visibility, margin), 0.0, 1.0));
 }

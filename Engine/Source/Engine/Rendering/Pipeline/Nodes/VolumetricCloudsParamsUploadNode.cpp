@@ -128,25 +128,16 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     const float animTime = d.Services.GetShaderAnimationTimeSeconds();
     ubo.shaderAnimationTime = animTime;
 
-    // Couple cloud advection to the shared world wind vector (trees + rain slant).
-    // Fall back to the default diagonal drift when no world wind volume is active.
+    // Integrate cloud wind advection incrementally in double precision so changing
+    // BaseSpeed/TimeScale or world wind never teleports the sky proportionally to uptime.
     const float effectiveSpeed = pp.CloudsTimeScale * pp.CloudsBaseSpeed;
-    double driftDirX = 80.0;
-    double driftDirZ = -56.0;
-    if (const auto* ww = d.Services.FindWorldWeatherWind(d.View.worldId); ww && ww->Count[0] >= 1.0f)
-    {
-        const float wx = ww->Volumes[0].VelocityWeight[0];
-        const float wz = ww->Volumes[0].VelocityWeight[2];
-        const float speed = std::hypot(wx, wz);
-        if (speed > 1e-4f)
-        {
-            const float advectScale = 48.0f + std::min(speed, 25.0f) * 2.2f;
-            driftDirX = -static_cast<double>(wx / speed) * static_cast<double>(advectScale);
-            driftDirZ = -static_cast<double>(wz / speed) * static_cast<double>(advectScale);
-        }
-    }
-    const double windMetersX = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * driftDirX;
-    const double windMetersZ = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * driftDirZ;
+    const auto* ww = d.Services.FindWorldWeatherWind(d.View.worldId);
+    const bool hasWorldWind = ww && ww->Count[0] >= 1.0f;
+    const float worldWindX = hasWorldWind ? ww->Volumes[0].VelocityWeight[0] : 0.0f;
+    const float worldWindZ = hasWorldWind ? ww->Volumes[0].VelocityWeight[2] : 0.0f;
+    double driftDirX = 0.0;
+    double driftDirZ = 0.0;
+    ResolveTailfinCloudDriftDirection(hasWorldWind, worldWindX, worldWindZ, driftDirX, driftDirZ);
 
     const double sectorSize = Mathematics::kWorldSectorSize;
     const double originX = static_cast<double>(renderOriginSector.X) * sectorSize;
@@ -155,26 +146,7 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     const double camWorldY = camera ? camera->Eye.Y : 0.0;
     const double camWorldZ = camera ? camera->Eye.Z : 0.0;
 
-    // Convert Lucia's relative world positions into Tailfin weather coordinates:
-    // pWeather.xz = rayPosRel.xz + windOffsetRelXZ == worldPos.xz + windMetersXZ.
-    ubo.windOffsetRelX = static_cast<float>(originX + windMetersX);
-    ubo.windOffsetRelZ = static_cast<float>(originZ + windMetersZ);
-
-    // Snap cascade centers in weather world space so overlapping regions keep identical texel centers.
-    constexpr double kNearSnap = static_cast<double>(kTailfinNearCascadeSpacing) * 16.0;
-    constexpr double kFarSnap = static_cast<double>(kTailfinFarCascadeSpacing) * 16.0;
-    const double camWeatherX = camWorldX + windMetersX;
-    const double camWeatherZ = camWorldZ + windMetersZ;
-    ubo.nearCenterRelX = static_cast<float>(std::round(camWeatherX / kNearSnap) * kNearSnap);
-    ubo.nearCenterRelZ = static_cast<float>(std::round(camWeatherZ / kNearSnap) * kNearSnap);
-    ubo.farCenterRelX = static_cast<float>(std::round(camWeatherX / kFarSnap) * kFarSnap);
-    ubo.farCenterRelZ = static_cast<float>(std::round(camWeatherZ / kFarSnap) * kFarSnap);
-
-    const float altMeters = static_cast<float>(std::max(0.0, camWorldY));
-    ubo.earthHorizonDip =
-        std::sqrt(static_cast<float>(2.0 * static_cast<double>(altMeters) / kTailfinEarthRadiusM));
-
-    // Temporal frame / subpixel jitter / angular motion / per-frame wind delta.
+    // Temporal frame / subpixel jitter / angular motion / incremental wind integration.
     const uint32_t viewKey = static_cast<uint32_t>(d.View.id);
     ViewTemporalState& ts = m_ViewTemporal.GetOrInsert(viewKey);
     const uint32_t frameIdx = ts.FrameIndex;
@@ -182,14 +154,86 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     ubo.temporalFrame = static_cast<float>(frameIdx);
     GetTailfinCloudSubpixel(frameIdx, ubo.subpixelX, ubo.subpixelY);
 
-    if (ts.HasLastWind)
+    double dt = 0.0;
+    if (!ts.HasLastWind)
     {
-        ubo.windAdvectStepX = static_cast<float>(windMetersX) - ts.LastWindX;
-        ubo.windAdvectStepZ = static_cast<float>(windMetersZ) - ts.LastWindZ;
+        ts.WindAccumX = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * driftDirX;
+        ts.WindAccumZ = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * driftDirZ;
+        ts.LastAnimTime = static_cast<double>(animTime);
+        ts.MotionTime = static_cast<double>(animTime) * static_cast<double>(std::max(0.0f, pp.CloudsTimeScale));
+        ts.HasLastWind = true;
+        ubo.windAdvectStepX = 0.0f;
+        ubo.windAdvectStepZ = 0.0f;
     }
-    ts.LastWindX = static_cast<float>(windMetersX);
-    ts.LastWindZ = static_cast<float>(windMetersZ);
-    ts.HasLastWind = true;
+    else
+    {
+        dt = std::max(0.0, static_cast<double>(animTime) - ts.LastAnimTime);
+        const double stepX = dt * static_cast<double>(effectiveSpeed) * driftDirX;
+        const double stepZ = dt * static_cast<double>(effectiveSpeed) * driftDirZ;
+        ts.WindAccumX += stepX;
+        ts.WindAccumZ += stepZ;
+        ts.LastAnimTime = static_cast<double>(animTime);
+        ts.MotionTime += dt * static_cast<double>(std::max(0.0f, pp.CloudsTimeScale));
+        ubo.windAdvectStepX = static_cast<float>(stepX);
+        ubo.windAdvectStepZ = static_cast<float>(stepZ);
+    }
+
+    // Wind-driven internal cloud displacement (shear, lift, roll/cell tilt) and eddy scroll.
+    const float windSpeedX = static_cast<float>(driftDirX * static_cast<double>(effectiveSpeed));
+    const float windSpeedZ = static_cast<float>(driftDirZ * static_cast<double>(effectiveSpeed));
+    const TailfinCloudMotion motion = ComputeTailfinCloudMotion(
+        ubo.overcastMix, ubo.stormDarkening, windSpeedX, windSpeedZ, ts.MotionTime);
+    ubo.cloudFlowX = motion.Flow[0];
+    ubo.cloudFlowY = motion.Flow[1];
+    ubo.cloudFlowZ = motion.Flow[2];
+    ubo.cloudFlowW = motion.Flow[3];
+    ubo.cloudEddyX = motion.Eddy[0];
+    ubo.cloudEddyY = motion.Eddy[1];
+    ubo.cloudEddyZ = motion.Eddy[2];
+    ubo.cloudEddyW = motion.Eddy[3];
+    if (ts.HasLastCloudFlow)
+    {
+        ubo.cloudFlowStepX = ubo.cloudFlowX - ts.LastCloudFlow[0];
+        ubo.cloudFlowStepY = ubo.cloudFlowY - ts.LastCloudFlow[1];
+        ubo.cloudFlowStepZ = ubo.cloudFlowZ - ts.LastCloudFlow[2];
+        ubo.cloudFlowStepW = ubo.cloudFlowW - ts.LastCloudFlow[3];
+    }
+    else
+    {
+        ubo.cloudFlowStepX = 0.0f;
+        ubo.cloudFlowStepY = 0.0f;
+        ubo.cloudFlowStepZ = 0.0f;
+        ubo.cloudFlowStepW = 0.0f;
+    }
+    ts.LastCloudFlow[0] = ubo.cloudFlowX;
+    ts.LastCloudFlow[1] = ubo.cloudFlowY;
+    ts.LastCloudFlow[2] = ubo.cloudFlowZ;
+    ts.LastCloudFlow[3] = ubo.cloudFlowW;
+    ts.HasLastCloudFlow = true;
+
+    // Convert Lucia's relative world positions into Tailfin weather coordinates:
+    // pWeather.xz = rayPosRel.xz + windOffsetRelXZ == worldPos.xz + WindAccumXZ.
+    ubo.windOffsetRelX = static_cast<float>(originX + ts.WindAccumX);
+    ubo.windOffsetRelZ = static_cast<float>(originZ + ts.WindAccumZ);
+
+    // Snap cascade centers in weather world space so overlapping regions keep identical texel centers.
+    SnapTailfinCascadeCenters(camWorldX + ts.WindAccumX, camWorldZ + ts.WindAccumZ,
+                              ubo.nearCenterRelX, ubo.nearCenterRelZ,
+                              ubo.farCenterRelX, ubo.farCenterRelZ);
+    {
+        float unusedWrapX = 0.0f;
+        float unusedWrapZ = 0.0f;
+        constexpr float kNearSpan = static_cast<float>(kTailfinNearCascadeSide) * kTailfinNearCascadeSpacing;
+        constexpr float kFarSpan = static_cast<float>(kTailfinFarCascadeSide) * kTailfinFarCascadeSpacing;
+        TailfinCloudWindow::ComputeOriginAndWrap(ubo.nearCenterRelX, ubo.nearCenterRelZ, kNearSpan,
+                                                 ubo.nearOriginRelX, ubo.nearOriginRelZ, unusedWrapX, unusedWrapZ);
+        TailfinCloudWindow::ComputeOriginAndWrap(ubo.farCenterRelX, ubo.farCenterRelZ, kFarSpan,
+                                                 ubo.farOriginRelX, ubo.farOriginRelZ, unusedWrapX, unusedWrapZ);
+    }
+
+    const float altMeters = static_cast<float>(std::max(0.0, camWorldY));
+    ubo.earthHorizonDip =
+        std::sqrt(static_cast<float>(2.0 * static_cast<double>(altMeters) / kTailfinEarthRadiusM));
 
     if (camera)
     {
@@ -270,6 +314,15 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     ubo.marchStepScale = std::clamp(ubo.marchStepScale * refineScale, 0.45f, 3.0f);
 
     *alloc.Ptr = ubo;
+    d.Services.SetViewVolumetricCloudsBakeState(
+        d.View.id,
+        RenderServices::ViewVolumetricCloudsBakeState{
+            ubo.nearCenterRelX,
+            ubo.nearCenterRelZ,
+            ubo.farCenterRelX,
+            ubo.farCenterRelZ,
+            ubo.numStepsLight,
+            true});
     d.PublishBuffer(m_BufferRef,
                     {alloc.Buffer, alloc.Offset, sizeof(VolumetricCloudsParamsUBO), /*Graph*/ {}});
 }

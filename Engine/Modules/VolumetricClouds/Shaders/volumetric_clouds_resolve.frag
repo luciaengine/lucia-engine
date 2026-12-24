@@ -134,8 +134,13 @@ void main()
 
     float centerDepth = FetchDepth(vUV);
     float centerDist = LinearDistFromDepth(vUV, centerDepth);
-    float cloudNearestDist = min(240.0, max(100.0, CloudParams.cloudBase - 360.0));
-    if (!IsBackgroundDepth(centerDepth) && centerDist < cloudNearestDist)
+    float roWorldY = ViewParams.ge_cameraPosRel.y + GE_ViewOriginOf(ViewParams.ge_renderOrigin).y;
+    float slabMin = max(100.0, CloudParams.cloudBase - 360.0);
+    float slabMax = CloudParams.cloudTop + 160.0;
+    float distToSlab = (roWorldY < slabMin) ? (slabMin - roWorldY)
+                     : ((roWorldY > slabMax) ? (roWorldY - slabMax) : 0.0);
+    float cloudNearestDist = min(240.0, distToSlab);
+    if (!IsBackgroundDepth(centerDepth) && cloudNearestDist > 0.0 && centerDist < cloudNearestDist)
     {
         oResolved = vec4(0.0, 0.0, 0.0, 1.0);
         return;
@@ -241,12 +246,8 @@ void main()
         vec4 pV = ViewParams.ge_invProj * vec4(ndc, 0.5, 1.0);
         pV.xyz /= max(pV.w, 1e-6);
         vec3 rayDir = normalize(mat3(ViewParams.ge_invViewRel) * normalize(pV.xyz));
-        float originY = GE_ViewOriginOf(ViewParams.ge_renderOrigin).y;
-        float roWorldY = ViewParams.ge_cameraPosRel.y + originY;
 
-        vec2 layer = TailfinIntersectLayer(roWorldY, rayDir.y,
-                                           max(100.0, CloudParams.cloudBase - 360.0),
-                                           CloudParams.cloudTop + 160.0);
+        vec2 layer = TailfinIntersectLayer(roWorldY, rayDir.y, slabMin, slabMax);
         float tStart = min(layer.x, centerDist);
         float tEnd = min(layer.y, centerDist);
         float slabSpan = max(tEnd - tStart, 0.0);
@@ -254,7 +255,17 @@ void main()
                              ? GE_CLOUD_MAX_DIST
                              : clamp(tStart + slabSpan * 0.36, 40.0, GE_CLOUD_MAX_DIST);
 
-        vec3 worldCloudPosRel = ViewParams.ge_cameraPosRel.xyz + rayDir * hitDistM +
+        float originY = GE_ViewOriginOf(ViewParams.ge_renderOrigin).y;
+        vec3 delta = rayDir * hitDistM;
+        vec3 worldRel = ViewParams.ge_cameraPosRel.xyz + delta;
+        float curved = dot(delta.xz, delta.xz) * GE_CLOUD_CURVATURE_FACTOR;
+        vec3 weather = vec3(worldRel.x + CloudParams.windOffsetRelX,
+                            worldRel.y + originY + curved,
+                            worldRel.z + CloudParams.windOffsetRelZ);
+        vec4 cloudFlowStep = vec4(CloudParams.cloudFlowStepX, CloudParams.cloudFlowStepY,
+                                  CloudParams.cloudFlowStepZ, CloudParams.cloudFlowStepW);
+        vec3 deformation = TailfinCloudDisplacement(weather, CloudParams.cloudBase, CloudParams.cloudTop, cloudFlowStep);
+        vec3 worldCloudPosRel = worldRel + deformation +
                                 vec3(CloudParams.windAdvectStepX, 0.0, CloudParams.windAdvectStepZ);
         vec4 prevClip = ViewParams.ge_prevViewProjRel * vec4(worldCloudPosRel, 1.0);
         if (prevClip.w > 0.0001)

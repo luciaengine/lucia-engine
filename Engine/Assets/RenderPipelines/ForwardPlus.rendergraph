@@ -102,8 +102,10 @@
       "blueNoise": "CloudBlueNoise",
       "nearField": "CloudNearField",
       "nearLight": "CloudNearLight",
+      "nearDiffuse": "CloudNearDiffuse",
       "farField": "CloudFarField",
       "farLight": "CloudFarLight",
+      "farDiffuse": "CloudFarDiffuse",
       "type": "VolumetricCloudsVolume"
     },
     {
@@ -539,7 +541,9 @@
         "uFarLight": "CloudFarLight",
         "uDetailNoise": "CloudDetailNoise",
         "uWeatherMap": "CloudWeatherMap",
-        "uBlueNoise": "CloudBlueNoise"
+        "uBlueNoise": "CloudBlueNoise",
+        "uNearDiffuse": "CloudNearDiffuse",
+        "uFarDiffuse": "CloudFarDiffuse"
       },
       "inputUsages": {
         "uDepth": "Sampled",
@@ -549,7 +553,9 @@
         "uFarLight": "Sampled",
         "uDetailNoise": "Sampled",
         "uWeatherMap": "Sampled",
-        "uBlueNoise": "Sampled"
+        "uBlueNoise": "Sampled",
+        "uNearDiffuse": "Sampled",
+        "uFarDiffuse": "Sampled"
       },
       "buffers": {
         "ViewParams": "ViewParams",
@@ -566,13 +572,15 @@
       },
       "samplers": {
         "uDepth": "LinearClamp",
-        "uNearField": "LinearClamp",
-        "uNearLight": "LinearClamp",
-        "uFarField": "LinearClamp",
-        "uFarLight": "LinearClamp",
+        "uNearField": "LinearRepeat",
+        "uNearLight": "LinearRepeat",
+        "uFarField": "LinearRepeat",
+        "uFarLight": "LinearRepeat",
         "uDetailNoise": "LinearRepeat",
         "uWeatherMap": "LinearRepeat",
-        "uBlueNoise": "PointClamp"
+        "uBlueNoise": "PointClamp",
+        "uNearDiffuse": "LinearRepeat",
+        "uFarDiffuse": "LinearRepeat"
       },
       "shaderPkg": "Shaders/volumetric_clouds_march.shaderpkg",
       "skipWhen": {

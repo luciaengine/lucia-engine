@@ -382,11 +382,14 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
                         "blueNoise",
                         "nearField",
                         "nearLight",
+                        "nearDiffuse",
                         "farField",
-                        "farLight"},
+                        "farLight",
+                        "farDiffuse"},
             .StaticPublishNames = {"CloudShapeNoise", "CloudDetailNoise", "CloudWeatherMap",
                                    "CloudBlueNoise", "CloudNearField", "CloudNearLight",
-                                   "CloudFarField", "CloudFarLight"}});
+                                   "CloudNearDiffuse", "CloudFarField", "CloudFarLight",
+                                   "CloudFarDiffuse"}});
 
     (void)registry.RegisterNode<VolumetricCloudsWorldCouplingNode>(
         "VolumetricCloudsWorldCoupling",

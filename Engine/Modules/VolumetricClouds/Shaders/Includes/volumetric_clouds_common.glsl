@@ -11,7 +11,13 @@ const float GE_CLOUD_TAU = 6.28318530718;
 const float GE_CLOUD_PLANET_RADIUS = 6371000.0;
 const float GE_CLOUD_CURVATURE_FACTOR = 0.5 / GE_CLOUD_PLANET_RADIUS;
 const float GE_CLOUD_MAX_DIST = 115000.0;
-const int GE_CLOUD_MARCH_ITERS = 96;
+const int GE_CLOUD_MARCH_ITERS = 132;
+const float GE_CLOUD_DETAIL_CUTOFF = 0.329;
+const float GE_CLOUD_BILLOW_SPAN = 2970.0;
+const float GE_CLOUD_PLUME_SPAN = 946.0;
+const float GE_CLOUD_BILLOW_WEIGHT = 0.455;
+const float GE_CLOUD_PLUME_WEIGHT = 0.231;
+const float GE_CLOUD_LOCAL_SUN_OFFSET_M = 52.0;
 
 const float GE_CLOUD_WEATHER_SPAN = 64000.0;
 const float GE_CLOUD_INV_WEATHER_SPAN = 1.0 / GE_CLOUD_WEATHER_SPAN;
@@ -24,8 +30,12 @@ const float GE_CLOUD_CLUSTER_SCALE = 2.15;
 
 const float GE_CLOUD_NEAR_SPAN = 256.0 * 160.0;
 const float GE_CLOUD_FAR_SPAN = 208.0 * 1200.0;
+const float GE_CLOUD_NEAR_LAYERS = 56.0;
+const float GE_CLOUD_FAR_LAYERS = 32.0;
+const float GE_CLOUD_NEAR_DIFFUSE_LAYERS = 14.0;
+const float GE_CLOUD_FAR_DIFFUSE_LAYERS = 8.0;
 
-// Exact std140 mirror of GameEngine::Engine::Renderer::VolumetricCloudsParamsUBO (464 bytes).
+// Exact std140 mirror of GameEngine::Engine::Renderer::VolumetricCloudsParamsUBO (528 bytes).
 #define GE_CLOUD_PARAMS_FIELDS \
     float radius; \
     float altitude; \
@@ -142,7 +152,23 @@ const float GE_CLOUD_FAR_SPAN = 208.0 * 1200.0;
     int marchMaxSteps; \
     float marchStepScale; \
     float detailLodScale; \
-    float localLightDist;
+    float localLightDist; \
+    float nearOriginRelX; \
+    float nearOriginRelZ; \
+    float farOriginRelX; \
+    float farOriginRelZ; \
+    float cloudFlowX; \
+    float cloudFlowY; \
+    float cloudFlowZ; \
+    float cloudFlowW; \
+    float cloudFlowStepX; \
+    float cloudFlowStepY; \
+    float cloudFlowStepZ; \
+    float cloudFlowStepW; \
+    float cloudEddyX; \
+    float cloudEddyY; \
+    float cloudEddyZ; \
+    float cloudEddyW;
 
 vec2 TailfinEvalCloudDomainWarpXZ(vec2 xz)
 {
@@ -269,7 +295,7 @@ vec4 TailfinEvalCloudField(vec3 p,
                    vec3(0.37, 0.19, 0.61);
 
     vec4 secondary = textureLod(shapeNoiseTex, rotated, 0.0);
-    vec4 primary = textureLod(shapeNoiseTex, uvw + (secondary.gba - 0.44) * vec3(0.055, 0.042, 0.052), 0.0);
+    vec4 primary = textureLod(shapeNoiseTex, uvw + (secondary.gba - 0.44) * vec3(0.15, 0.115, 0.145), 0.0);
     float convection = dot(primary - vec4(0.288, 0.442, 0.447, 0.445), vec4(0.48, 0.27, 0.2, 0.14)) +
                        (secondary.r - 0.288) * 0.29;
 
@@ -324,9 +350,42 @@ vec2 TailfinIntersectLayer(float y, float dy, float bottom, float top)
     return vec2(min(entry, GE_CLOUD_MAX_DIST), valid ? min(endT, GE_CLOUD_MAX_DIST) : 0.0);
 }
 
-vec3 TailfinCascadeUVW(vec3 p, vec2 center, float span, float baseY, float heightY)
+vec3 TailfinCloudDisplacement(vec3 p, float cloudBase, float cloudTop, vec4 flow)
 {
-    return vec3((p.xz - center) / span + 0.5, (p.y - baseY) / max(heightY, 1.0));
+    const vec3 kRoll = vec3(0.00113, -0.00074, 0.00079);
+    const vec3 kCell = vec3(-0.00067, 0.00039, 0.00141);
+    float h = clamp((p.y - cloudBase) / max(cloudTop - cloudBase, 1.0), 0.0, 1.0);
+    float shear = h * h;
+    float roll = sin(dot(p, kRoll));
+    float cell = cos(dot(p, kCell));
+    float tilt = flow.w * h * 0.46;
+    float lift = flow.y * (cell * 0.54 + 0.62) + flow.w * roll;
+    return vec3(flow.x * shear + tilt * roll,
+                lift * 4.0 * h * (1.0 - h),
+                flow.z * shear - tilt * cell);
+}
+
+vec3 TailfinAdvect(vec3 p, float cloudBase, float cloudTop, vec4 flow)
+{
+    return p + TailfinCloudDisplacement(p, cloudBase, cloudTop, flow);
+}
+
+vec3 TailfinCascadeUVW(vec3 p, vec2 origin, float span, float baseY, float heightY, float layers)
+{
+    float halfZ = 0.5 / max(layers, 1.0);
+    return vec3((p.xz - origin) / span + 0.5,
+                clamp((p.y - baseY) / max(heightY, 1.0), halfZ, 1.0 - halfZ));
+}
+
+vec2 TailfinCascadeDistanceFromCenter(vec3 p, vec2 center, float span)
+{
+    return abs((p.xz - center) / span);
+}
+
+float TailfinCascadeWeightWeather(vec2 pWeatherXZ, vec2 camWeatherXZ)
+{
+    vec2 d = pWeatherXZ - camWeatherXZ;
+    return smoothstep(11500.0 * 11500.0, 18600.0 * 18600.0, dot(d, d));
 }
 
 float TailfinCascadeWeightRel(vec2 rayPosRelXZ, vec2 camPosRelXZ)
@@ -339,20 +398,34 @@ vec4 TailfinSampleCascade(sampler3D nearTex,
                           sampler3D farTex,
                           vec3 p,
                           float blend,
-                          vec2 nearCenter,
-                          vec2 farCenter,
+                          vec2 nearOrigin,
+                          vec2 farOrigin,
                           float baseY,
-                          float heightY)
+                          float heightY,
+                          float nearLayers,
+                          float farLayers)
 {
     vec4 res = vec4(0.0);
     if (blend < 1.0)
-        res = textureLod(nearTex, TailfinCascadeUVW(p, nearCenter, GE_CLOUD_NEAR_SPAN, baseY, heightY), 0.0);
+    {
+        res = textureLod(nearTex,
+                         TailfinCascadeUVW(p, nearOrigin, GE_CLOUD_NEAR_SPAN, baseY, heightY, nearLayers),
+                         0.0);
+    }
     if (blend > 0.0)
     {
-        vec4 coarse = textureLod(farTex, TailfinCascadeUVW(p, farCenter, GE_CLOUD_FAR_SPAN, baseY, heightY), 0.0);
+        vec4 coarse = textureLod(farTex,
+                                 TailfinCascadeUVW(p, farOrigin, GE_CLOUD_FAR_SPAN, baseY, heightY, farLayers),
+                                 0.0);
         res = mix(res, coarse, blend);
     }
     return res;
+}
+
+float TailfinTransmission(float solar)
+{
+    float sq = solar * solar;
+    return sq * sq * sq * 0.55 + solar * 0.34 + sqrt(max(solar, 0.0)) * 0.11;
 }
 
 float TailfinSunlight(sampler3D nearLight,
@@ -361,7 +434,10 @@ float TailfinSunlight(sampler3D nearLight,
                       vec3 lightDir,
                       vec2 camWeatherXZ,
                       float cloudBase,
-                      vec2 nearCenter,
+                      float cloudTop,
+                      vec4 cloudFlow,
+                      vec2 nearOrigin,
+                      vec2 farOrigin,
                       vec2 farCenter,
                       float baseY,
                       float heightY)
@@ -369,12 +445,19 @@ float TailfinSunlight(sampler3D nearLight,
     float lift = max(0.0, cloudBase - 375.0 - p.y);
     float t = lift / max(lightDir.y, 0.038);
     vec3 entry = p + vec3(lightDir.x * t, lift, lightDir.z * t);
-    vec2 d = entry.xz - camWeatherXZ;
-    float blend = smoothstep(11500.0 * 11500.0, 18600.0 * 18600.0, dot(d, d));
-    vec4 visibility = TailfinSampleCascade(nearLight, farLight, entry, blend, nearCenter, farCenter, baseY, heightY);
-    vec2 edge = abs(TailfinCascadeUVW(entry, farCenter, GE_CLOUD_FAR_SPAN, baseY, heightY).xy - vec2(0.5));
+    float low = mix(cloudBase, cloudTop, 0.27);
+    float run = max(0.0, low - entry.y) / max(lightDir.y, 0.1);
+    vec3 anchor = entry + lightDir * run;
+    vec3 shift = TailfinCloudDisplacement(anchor, cloudBase, cloudTop, cloudFlow);
+    float below = 1.0 - smoothstep(cloudBase, low, entry.y);
+    float along = shift.y * below / max(lightDir.y, 0.1);
+    vec3 shadow = entry + shift - lightDir * along;
+    float blend = TailfinCascadeWeightWeather(shadow.xz, camWeatherXZ);
+    vec4 visibility = TailfinSampleCascade(nearLight, farLight, shadow, blend, nearOrigin, farOrigin,
+                                           baseY, heightY, GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS);
+    vec2 edge = TailfinCascadeDistanceFromCenter(entry, farCenter, GE_CLOUD_FAR_SPAN);
     float fade = smoothstep(0.39, 0.49, max(edge.x, edge.y));
-    float through = dot(visibility.rga, vec3(0.55, 0.34, 0.11));
+    float through = TailfinTransmission(visibility.r);
     return mix(through, 1.0, fade);
 }
 
@@ -389,42 +472,50 @@ float TailfinMoisture(vec3 p,
                       float lod,
                       vec4 field,
                       sampler3D detailTex,
+                      vec4 cloudEddy,
                       float overcastMix,
                       float stormDarkening,
                       float cloudDensityMult,
                       float detailNoiseScale,
                       float detailNoiseWeight)
 {
-    float layer = smoothstep(0.18, 0.85, overcastMix);
+    float layer = smoothstep(0.15, 0.85, overcastMix);
     float anvil = stormDarkening * 0.12 * smoothstep(0.73, 0.94, field.b);
     vec3 scale = vec3(1.0 - layer * 0.12, 1.0 + layer * 0.52 + anvil, 1.0);
     float freqMult = max(detailNoiseScale / 10.0, 0.1);
     vec3 flow = p * scale * freqMult;
     float erodeScale = clamp(detailNoiseWeight / 0.1, 0.0, 2.5);
 
-    vec4 large = textureLod(detailTex, flow * (1.0 / 2970.0), 0.0);
-    float humidity = field.r - 0.5 + ((large.r - 0.5) * 0.455) * erodeScale;
-    if (lod < 90.0)
-    {
-        vec3 plume = TailfinRotate(flow) * (1.0 / 946.0) + (large.gba - 0.5) * 0.048;
-        vec4 medium = textureLod(detailTex, plume, 0.0);
-        humidity += (medium.r - 0.5) * 0.237 * erodeScale;
+    vec4 large = textureLod(detailTex, flow * (1.0 / GE_CLOUD_BILLOW_SPAN) + cloudEddy.xyz, 0.0);
+    vec3 plume = TailfinRotate(flow) * (1.0 / GE_CLOUD_PLUME_SPAN) +
+                 cloudEddy.xyz * 2.0 +
+                 (large.gba - 0.5) * cloudEddy.w;
+    vec4 medium = textureLod(detailTex, plume, 0.0);
+    float humidity = field.r - 0.5 +
+                     ((large.r - 0.5) * GE_CLOUD_BILLOW_WEIGHT) * erodeScale +
+                     ((medium.r - 0.5) * GE_CLOUD_PLUME_WEIGHT * (1.0 - smoothstep(23.0, 94.0, lod))) * erodeScale;
 
-        if (lod < 26.0 && humidity > -0.16 && humidity < 0.42)
+    if (lod < 34.0 && humidity > -0.092 && humidity < 0.275)
+    {
+        vec4 fine = textureLod(detailTex,
+                               flow.zxy * (1.0 / 269.0) + cloudEddy.zxy * 4.0 + (medium.gba - 0.5) * 0.168,
+                               0.0);
+        float weight = 1.0 - smoothstep(6.0, 34.0, lod);
+        humidity += (fine.r - 0.5) * 0.131 * weight * erodeScale;
+        if (lod < 11.0)
         {
-            vec4 fine = textureLod(detailTex, flow.zxy * (1.0 / 269.0) + (medium.gba - 0.5) * 0.058, 0.0);
-            float weight = 1.0 - smoothstep(8.0, 26.0, lod);
-            humidity += (fine.r - 0.5) * 0.138 * weight * erodeScale;
-            if (lod < 7.0)
-            {
-                vec4 spray = textureLod(detailTex, TailfinRotate(flow.yzx) * (1.0 / 78.0) + (fine.gba - 0.5) * 0.068, 0.0);
-                float tiny = 1.0 - smoothstep(2.0, 7.0, lod);
-                humidity += (spray.r - 0.5) * 0.076 * tiny * erodeScale;
-            }
+            vec4 spray = textureLod(detailTex,
+                                    TailfinRotate(flow.yzx) * (1.0 / 78.0) +
+                                        cloudEddy.yzx * 7.0 +
+                                        (fine.gba - 0.5) * 0.202,
+                                    0.0);
+            float tiny = 1.0 - smoothstep(2.0, 11.0, lod);
+            humidity += (spray.r - 0.5) * 0.055 * tiny * erodeScale;
         }
     }
 
-    float edge = smoothstep(-0.014, 0.215, humidity);
+    float softness = smoothstep(12.0, 87.0, lod) * 0.054;
+    float edge = smoothstep(-0.004 - softness, 0.172 + softness, humidity);
     float fade = smoothstep(0.0, 0.045, field.b) * (1.0 - smoothstep(0.93, 1.0, field.b));
     return edge * fade * cloudDensityMult;
 }
@@ -435,12 +526,8 @@ vec3 TailfinCloudPhase(float cosTheta, float phaseForward, float phaseBack)
     float backG = clamp(phaseBack, 0.05, 0.9);
     float forward = min(TailfinEvalHG(cosTheta, fwdG), 4.85);
     float single = (forward * 0.38 + TailfinEvalHG(cosTheta, 0.44) * 0.36 + TailfinEvalHG(cosTheta, -backG) * 0.26) * 17.7;
-    float cosPos = max(cosTheta, 0.0);
-    float silverRim = pow(cosPos, 12.0) * 0.55;
-    float deepFwd = pow(cosPos, 3.5) * 0.24 + pow(cosPos, 14.0) * 0.45;
-    float second = mix(0.079577, TailfinEvalHG(cosTheta, 0.3), 0.61) * 5.95 + silverRim;
-    float multi = 0.20 + deepFwd;
-    return vec3(single, second, multi);
+    float second = mix(0.079577, TailfinEvalHG(cosTheta, 0.3), 0.61) * 5.95;
+    return vec3(single, second, 0.216);
 }
 
 vec3 TailfinCloudRadiance(vec3 phase,
@@ -457,22 +544,44 @@ vec3 TailfinCloudRadiance(vec3 phase,
 {
     float tower = stormDarkening * (smoothstep(0.15, 0.83, field.b) * -0.55 + 0.63);
     float height = smoothstep(0.02, 0.92, field.g);
-    float skyView = light.b * 0.85 + 0.15;
+    float skyView = light.b * 0.91 + 0.09;
     float core = smoothstep(0.001, 0.014, density);
     float above = height * 0.47 + skyView * 0.53;
     float sunEnergy = phase.r * light.r * (core * 0.3 + 0.91) +
-                      phase.g * light.g * (above * 0.48 + 0.52) * mix(1.15, 0.82, core) +
-                      phase.b * light.a * (above * 0.65 + 0.35);
+                      phase.g * light.g * (above * 0.48 + 0.52) +
+                      phase.b * sqrt(max(light.g, 0.0)) * above * 0.72;
     float lowLight = 1.0 - smoothstep(-0.035, 0.18, lightDir.y);
     vec3 tint = mix(vec3(0.53, 0.29, 0.13), vec3(1.35, 1.24, 0.96), field.b);
-    vec3 scatter = directSun * sunEnergy * (1.0 - tower * 0.62) * mix(vec3(1.0), tint, lowLight);
+    vec3 scatter = directSun * sunEnergy * (skyView * 0.27 + 0.73) * (1.0 - tower) * mix(vec3(1.0), tint, lowLight);
     vec3 sky = mix(cloudBaseAmbient, cloudTopAmbient, height);
     float coolBase = smoothstep(0.02, 0.32, field.b);
-    float diffuse = skyCover * (coolBase * 0.23 + 0.047) * (1.0 - skyView * 0.28);
-    vec3 ambient = sky * (skyView * 0.435 + 0.113 + diffuse) * (1.0 - tower);
-    vec3 ground = groundBounceColor * pow(clamp(1.0 - field.g, 0.0, 1.0), 2.0) *
-                  (1.0 - stormDarkening * 0.7) * 0.205;
+    float diffuse = skyCover * (coolBase * 0.19 + 0.024) * (1.0 - skyView * 0.28);
+    vec3 ambient = sky * (skyView * 0.41 + 0.087 + diffuse) * (1.0 - tower);
+    vec3 ground = groundBounceColor * (1.0 - field.g) * (light.a * 0.74 + 0.26) *
+                  (1.0 - stormDarkening * 0.7) * 0.25;
     return scatter + ambient + ground;
+}
+
+vec3 TailfinCloudIndirect(sampler3D nearDiffuse,
+                          sampler3D farDiffuse,
+                          vec3 pWeather,
+                          vec2 camWeatherXZ,
+                          vec2 nearOrigin,
+                          vec2 farOrigin,
+                          float baseY,
+                          float heightY,
+                          vec3 directSun,
+                          vec3 cloudTopAmbient,
+                          vec3 groundBounceColor,
+                          float stormDarkening)
+{
+    float blend = TailfinCascadeWeightWeather(pWeather.xz, camWeatherXZ);
+    vec4 cache = TailfinSampleCascade(nearDiffuse, farDiffuse, pWeather, blend, nearOrigin, farOrigin,
+                                      baseY, heightY, GE_CLOUD_NEAR_DIFFUSE_LAYERS, GE_CLOUD_FAR_DIFFUSE_LAYERS);
+    vec3 sky = cloudTopAmbient * cache.b * 0.082;
+    vec3 ground = groundBounceColor * cache.a * 0.137;
+    vec3 bounced = directSun * (cache.r * 0.26 + cache.g * 0.39);
+    return (bounced + sky + ground) * (1.0 - stormDarkening * 0.56);
 }
 
 vec3 TailfinEvalSkyRadianceNoDisc(vec3 rayDir,
@@ -531,12 +640,13 @@ vec4 TailfinSampleFieldAndLight(sampler3D nearField,
                                 sampler3D farField,
                                 vec3 p,
                                 float blend,
-                                vec2 nearCenter,
-                                vec2 farCenter,
+                                vec2 nearOrigin,
+                                vec2 farOrigin,
                                 float baseY,
                                 float heightY)
 {
-    return TailfinSampleCascade(nearField, farField, p, blend, nearCenter, farCenter, baseY, heightY);
+    return TailfinSampleCascade(nearField, farField, p, blend, nearOrigin, farOrigin, baseY, heightY,
+                                GE_CLOUD_NEAR_LAYERS, GE_CLOUD_FAR_LAYERS);
 }
 
 #endif
