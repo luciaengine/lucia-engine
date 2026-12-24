@@ -182,6 +182,9 @@ public sealed class CookedPakReader : IDisposable
                         ExportCookedSoundWave(soundWave, relKey, stageAssetsDir, summary, emittedAssetMap);
                     else if (obj is UMaterialInterface mat)
                         ExportCookedMaterial(mat, relKey, stageAssetsDir, summary, emittedAssetMap);
+                    else if (obj.ExportType == "GeometryCache" ||
+                             obj.ExportType.Contains("GeometryCacheTrack", StringComparison.OrdinalIgnoreCase))
+                        ReportCookedGeometryCache(obj, summary);
                 }
             }
             catch
@@ -693,10 +696,31 @@ public sealed class CookedPakReader : IDisposable
         return report;
     }
 
+    private static void ReportCookedGeometryCache(UObject obj, ConversionSummary summary)
+    {
+        string codecName = "unknown";
+        if (obj.TryGetValue(out CUE4Parse.UE4.Objects.UObject.FPackageIndex? codecIdx, "Codec") &&
+            codecIdx is not null && !codecIdx.IsNull && !string.IsNullOrWhiteSpace(codecIdx.Name))
+        {
+            codecName = codecIdx.Name;
+        }
+        if (VertexAnimParser.IsUnsupportedCodecName(codecName))
+        {
+            summary.Diagnostics.Add((obj.Name, "unsupported_vertex_anim_codec",
+                $"Cooked GeometryCache '{obj.Name}' uses unsupported compressed codec '{codecName}'; only uncompressed raw vertex frames are decodable."));
+        }
+        else
+        {
+            summary.Diagnostics.Add((obj.Name, "geometry_cache_empty_or_unsupported",
+                $"Cooked GeometryCache '{obj.Name}' (codec '{codecName}') contains no decodable raw uncompressed vertex frames."));
+        }
+    }
+
     private static string GuessCategoryFromPath(string path)
     {
         string file = Path.GetFileNameWithoutExtension(path);
         if (file.StartsWith("SM_", StringComparison.OrdinalIgnoreCase)) return "model";
+        if (file.StartsWith("GC_", StringComparison.OrdinalIgnoreCase) || file.Contains("GeometryCache", StringComparison.OrdinalIgnoreCase)) return "geometry_cache";
         if (file.StartsWith("SK_", StringComparison.OrdinalIgnoreCase) || file.StartsWith("SKM_", StringComparison.OrdinalIgnoreCase)) return "skeletal_mesh";
         if (file.StartsWith("AS_", StringComparison.OrdinalIgnoreCase) || file.StartsWith("A_", StringComparison.OrdinalIgnoreCase) || file.StartsWith("Anim_", StringComparison.OrdinalIgnoreCase)) return "animation";
         if (file.StartsWith("Groom_", StringComparison.OrdinalIgnoreCase) || file.StartsWith("Hair_", StringComparison.OrdinalIgnoreCase) || file.Contains("Eyebrows", StringComparison.OrdinalIgnoreCase)) return "groom";

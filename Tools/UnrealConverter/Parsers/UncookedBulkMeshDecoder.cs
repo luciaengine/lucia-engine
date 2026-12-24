@@ -59,17 +59,21 @@ public static class UncookedBulkMeshDecoder
             Vector3[] tangentZ = ReadVec3fArray(br, 15_000_000); // normals
 
             Vector2[] uv0 = [];
+            Vector2[] uv1 = [];
             for (int ch = 0; ch < 8; ch++)
             {
                 var uvs = ReadVec2fArray(br, 15_000_000);
                 if (ch == 0)
                     uv0 = uvs;
+                else if (ch == 1)
+                    uv1 = uvs;
             }
 
             int wedgeCount = wedgeIndices.Length;
             var outPos = new Vector3[wedgeCount];
             var outNrm = new Vector3[wedgeCount];
             var outUv = new Vector2[wedgeCount];
+            var outUv1 = uv1.Length > 0 ? new Vector2[wedgeCount] : null;
             var outTan = tangentX.Length == wedgeCount ? new Vector4[wedgeCount] : null;
 
             for (int w = 0; w < wedgeCount; w++)
@@ -85,6 +89,8 @@ public static class UncookedBulkMeshDecoder
 
                 if (w < uv0.Length)
                     outUv[w] = uv0[w];
+                if (outUv1 is not null && w < uv1.Length)
+                    outUv1[w] = uv1[w];
 
                 if (outTan is not null)
                     outTan[w] = UnrealTransform.TangentToGltf(tangentX[w].X, tangentX[w].Y, tangentX[w].Z, 1f);
@@ -130,7 +136,7 @@ public static class UncookedBulkMeshDecoder
                     kv.Value.ToArray()))
                 .ToArray();
 
-            return new StaticMeshGeometry(meshName, outPos, outNrm, outUv, sections, outTan);
+            return new StaticMeshGeometry(meshName, outPos, outNrm, outUv, sections, outTan, Uvs1: outUv1);
         }
         catch
         {
@@ -180,7 +186,8 @@ public static class UncookedBulkMeshDecoder
         uint[] wedgeIndices,
         int[] faceMaterialIndices,
         Vector3[]? wedgeNormalsUe = null,
-        Vector2[]? wedgeUvs = null)
+        Vector2[]? wedgeUvs = null,
+        Vector2[]? wedgeUvs1 = null)
     {
         using var ms = new MemoryStream();
         using var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
@@ -219,6 +226,11 @@ public static class UncookedBulkMeshDecoder
             {
                 bw.Write(wedgeUvs.Length);
                 foreach (var uv in wedgeUvs) { bw.Write(uv.X); bw.Write(uv.Y); }
+            }
+            else if (ch == 1 && wedgeUvs1 is not null)
+            {
+                bw.Write(wedgeUvs1.Length);
+                foreach (var uv in wedgeUvs1) { bw.Write(uv.X); bw.Write(uv.Y); }
             }
             else
             {

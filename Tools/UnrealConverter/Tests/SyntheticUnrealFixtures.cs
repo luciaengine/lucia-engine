@@ -1429,4 +1429,278 @@ public static class SyntheticUnrealFixtures
         map.Exports.Add(ls);
         map.Write(Path.Combine(rootDir, "MeadowLevel.umap"));
     }
+
+    // =========================================================================
+    // Vertex Animation (UGeometryCache + VAT Texture/Material) Fixtures
+    // =========================================================================
+
+    public static string WriteSyntheticVertexAnimProject(string rootDir)
+    {
+        Directory.CreateDirectory(rootDir);
+        WriteUncookedGeometryCacheRaw(Path.Combine(rootDir, "GC_ClothWave.uasset"));
+        WriteUncookedGeometryCacheCompressed(Path.Combine(rootDir, "GC_CompressedDemo.uasset"));
+        WriteUncookedStaticMesh(Path.Combine(rootDir, "SM_Crate.uasset")); // sibling valid asset
+
+        // 8-bit PNG VAT project: SM_VatFlag using MI_VatFlag referencing T_VatFlag_Pos (4x4 BGRA8, 4 frames of 4 verts)
+        WriteUncookedVatTexture(Path.Combine(rootDir, "T_VatFlag_Pos.uasset"), isFloat32: false);
+        WriteUncookedVatMaterialInstance(Path.Combine(rootDir, "MI_VatFlag.uasset"), "T_VatFlag_Pos", includeBounds: true);
+        WriteUncookedVatStaticMesh(Path.Combine(rootDir, "SM_VatFlag.uasset"), "MI_VatFlag");
+
+        // Signed Float32 VAT project: negative & positive deltas without needing BoundsMin/BoundsMax
+        WriteUncookedVatTexture(Path.Combine(rootDir, "T_VatFloat_Pos.uasset"), isFloat32: true);
+        WriteUncookedVatMaterialInstance(Path.Combine(rootDir, "MI_VatFloat.uasset"), "T_VatFloat_Pos", includeBounds: false);
+        WriteUncookedVatStaticMesh(Path.Combine(rootDir, "SM_VatFloat.uasset"), "MI_VatFloat");
+
+        // 8-bit PNG VAT missing BoundsMin/BoundsMax -> must emit vat_bounds_missing diagnostic cleanly
+        WriteUncookedVatMaterialInstance(Path.Combine(rootDir, "MI_VatNoBounds.uasset"), "T_VatFlag_Pos", includeBounds: false);
+        WriteUncookedVatStaticMesh(Path.Combine(rootDir, "SM_VatNoBounds.uasset"), "MI_VatNoBounds");
+        return rootDir;
+    }
+
+    public static void WriteUncookedGeometryCacheRaw(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        var asset = CreateBaseAsset(name);
+        var gcCls = AddClassImport(asset, "/Script/GeometryCache", "GeometryCache");
+        var trackCls = AddClassImport(asset, "/Script/GeometryCache", "GeometryCacheTrack_FlipbookAnimation");
+        var rawCodecCls = AddClassImport(asset, "/Script/GeometryCache", "GeometryCacheCodecRaw");
+
+        var rootExp = MakeExport(asset, name, gcCls, FPackageIndex.FromRawIndex(0));
+        var trackExp = MakeExport(asset, $"{name}_Track0", trackCls, FPackageIndex.FromExport(0));
+        var codecExp = MakeExport(asset, "GeometryCacheCodecRaw_0", rawCodecCls, FPackageIndex.FromExport(1));
+        trackExp.Data.Add(new ObjectPropertyData(FName.FromString(asset, "Codec")) { Value = FPackageIndex.FromExport(2) });
+
+        Vector3[] baseVerts =
+        [
+            new(0, 0, 0),
+            new(100, 0, 0),
+            new(100, 100, 0),
+            new(0, 100, 0)
+        ];
+        Vector3[] n0 = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ];
+        Vector3[] n1 = [Vector3.UnitZ, Vector3.UnitZ, Vector3.Normalize(new Vector3(0.2f, 0f, 1f)), Vector3.UnitZ];
+        Vector2[] uvs = [new(0, 0), new(1, 0), new(1, 1), new(0, 1)];
+        int[] indices = [0, 1, 2, 0, 2, 3];
+
+        // 4 frames (frame 0 = base rest pose, frames 1..3 displace vertices in UE cm Z / Y)
+        var frames = new VertexAnimParser.UncookedVertexAnimFrameInput[]
+        {
+            new(0.00f, baseVerts, n0),
+            new(0.10f, [new(0, 0, 0), new(100, 0, 0), new(100, 100, 20), new(0, 100, 10)], n1),
+            new(0.20f, [new(0, 0, 0), new(100, 0, 0), new(100, 100, 50), new(0, 100, 25)], n1),
+            new(0.30f, [new(0, 0, 0), new(100, 0, 0), new(100, 100, -15), new(0, 100, 5)], n0),
+        };
+
+        trackExp.Extras = VertexAnimParser.EncodeUncookedVertexAnimBulk(
+            new VertexAnimParser.UncookedVertexAnimInput(
+                name, 10f, true, uvs, [("M_Cloth", indices)], frames));
+
+        asset.Exports.Add(rootExp);
+        asset.Exports.Add(trackExp);
+        asset.Exports.Add(codecExp);
+        asset.Write(path);
+    }
+
+    public static void WriteUncookedGeometryCacheCompressed(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        var asset = CreateBaseAsset(name);
+        var gcCls = AddClassImport(asset, "/Script/GeometryCache", "GeometryCache");
+        var trackCls = AddClassImport(asset, "/Script/GeometryCache", "GeometryCacheTrack_FlipbookAnimation");
+        var codecV1Cls = AddClassImport(asset, "/Script/GeometryCache", "GeometryCacheCodecV1");
+
+        var rootExp = MakeExport(asset, name, gcCls, FPackageIndex.FromRawIndex(0));
+        var trackExp = MakeExport(asset, $"{name}_Track0", trackCls, FPackageIndex.FromExport(0));
+        var codecExp = MakeExport(asset, "GeometryCacheCodecV1_0", codecV1Cls, FPackageIndex.FromExport(1));
+        trackExp.Data.Add(new ObjectPropertyData(FName.FromString(asset, "Codec")) { Value = FPackageIndex.FromExport(2) });
+
+        asset.Exports.Add(rootExp);
+        asset.Exports.Add(trackExp);
+        asset.Exports.Add(codecExp);
+        asset.Write(path);
+    }
+
+    private static void WriteUncookedVatStaticMesh(string path, string matSlotName)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        var asset = CreateBaseAsset(name);
+        var clsIdx = AddClassImport(asset, "/Script/Engine", "StaticMesh");
+        var exp = MakeExport(asset, name, clsIdx, FPackageIndex.FromRawIndex(0));
+
+        var slotStruct = new StructPropertyData(FName.FromString(asset, "StaticMaterials"), FName.FromString(asset, "StaticMaterial"))
+        {
+            Value = [new NamePropertyData(FName.FromString(asset, "MaterialSlotName")) { Value = FName.FromString(asset, matSlotName) }]
+        };
+        exp.Data.Add(new ArrayPropertyData(FName.FromString(asset, "StaticMaterials"))
+        {
+            ArrayType = FName.FromString(asset, "StructProperty"),
+            DummyStruct = new StructPropertyData(FName.FromString(asset, "StaticMaterials"), FName.FromString(asset, "StaticMaterial")),
+            Value = [slotStruct]
+        });
+
+        Vector3[] verts =
+        [
+            new(0, 0, 0),
+            new(100, 0, 0),
+            new(100, 100, 0),
+            new(0, 100, 0)
+        ];
+        uint[] wedges = [0, 1, 2, 0, 2, 3];
+        int[] faceMats = [0, 0];
+        Vector2[] uvs = [new(0, 0), new(1, 0), new(1, 1), new(0, 1), new(0, 0), new(0, 1)];
+        // Author UV1 matching Unreal soft-body VAT layout: (sourceVertexIndex + 0.5) / texWidth
+        Vector2[] uvs1 = wedges.Select(wi => new Vector2((wi + 0.5f) / 4f, 0.5f)).ToArray();
+        exp.Extras = UncookedBulkMeshDecoder.EncodeFRawMesh(verts, wedges, faceMats, null, uvs, uvs1);
+        asset.Exports.Add(exp);
+        asset.Write(path);
+    }
+
+    private static void WriteUncookedVatTexture(string path, bool isFloat32)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        var asset = CreateBaseAsset(name);
+        var clsIdx = AddClassImport(asset, "/Script/Engine", "Texture2D");
+        var exp = MakeExport(asset, name, clsIdx, FPackageIndex.FromRawIndex(0));
+
+        const int w = 4, h = 4; // 4 vertices wide x 4 frames tall
+        string fmt = isFloat32 ? "TSF_RGBA32F" : "TSF_BGRA8";
+        var sourceStruct = new StructPropertyData(FName.FromString(asset, "Source"), FName.FromString(asset, "TextureSource"))
+        {
+            Value =
+            [
+                new IntPropertyData(FName.FromString(asset, "SizeX")) { Value = w },
+                new IntPropertyData(FName.FromString(asset, "SizeY")) { Value = h },
+                new BytePropertyData(FName.FromString(asset, "Format"))
+                {
+                    ByteType = BytePropertyType.FName,
+                    EnumType = FName.FromString(asset, "ETextureSourceFormat"),
+                    EnumValue = FName.FromString(asset, fmt)
+                }
+            ]
+        };
+        exp.Data.Add(sourceStruct);
+
+        if (isFloat32)
+        {
+            // Store signed UE cm deltas directly (including negative values!).
+            byte[] buf = new byte[w * h * 16];
+            for (int f = 0; f < h; f++)
+            {
+                for (int v = 0; v < w; v++)
+                {
+                    float dx = 0f;
+                    float dy = (f == 2 && v == 2) ? -25f : 0f;
+                    float dz = f switch { 0 => 0f, 1 => (v >= 2 ? 15f : 0f), 2 => (v >= 2 ? 40f : 0f), _ => (v == 3 ? -12f : 0f) };
+                    int o = (f * w + v) * 16;
+                    BitConverter.TryWriteBytes(buf.AsSpan(o, 4), dx);
+                    BitConverter.TryWriteBytes(buf.AsSpan(o + 4, 4), dy);
+                    BitConverter.TryWriteBytes(buf.AsSpan(o + 8, 4), dz);
+                    BitConverter.TryWriteBytes(buf.AsSpan(o + 12, 4), 1f);
+                }
+            }
+            exp.Extras = buf;
+        }
+        else
+        {
+            // BoundsMin=(-50,-50,-50), BoundsMax=(50,50,50) -> encode 0 -> 128, +50 -> 255, -50 -> 0 (BGRA8 order)
+            byte Enc(float cm) => (byte)System.Math.Clamp((int)MathF.Round((cm + 50f) / 100f * 255f), 0, 255);
+            byte[] bgra = new byte[w * h * 4];
+            for (int f = 0; f < h; f++)
+            {
+                for (int v = 0; v < w; v++)
+                {
+                    float dx = 0f, dy = 0f;
+                    float dz = f switch { 0 => 0f, 1 => (v == 2 ? 25f : 0f), 2 => (v == 2 ? 50f : 0f), _ => (v == 2 ? -25f : 0f) };
+                    int o = (f * w + v) * 4;
+                    bgra[o + 0] = Enc(dz); // B
+                    bgra[o + 1] = Enc(dy); // G
+                    bgra[o + 2] = Enc(dx); // R
+                    bgra[o + 3] = 255;     // A
+                }
+            }
+            exp.Extras = bgra;
+        }
+
+        asset.Exports.Add(exp);
+        asset.Write(path);
+    }
+
+    private static void WriteUncookedVatMaterialInstance(string path, string posTexName, bool includeBounds)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        var asset = CreateBaseAsset(name);
+        var miCls = AddClassImport(asset, "/Script/Engine", "MaterialInstanceConstant");
+        var texRef = AddAssetImport(asset, $"/Game/{posTexName}", "Texture2D", posTexName);
+        var exp = MakeExport(asset, name, miCls, FPackageIndex.FromRawIndex(0));
+
+        StructPropertyData MakeParamInfo(string pName) => new(FName.FromString(asset, "ParameterInfo"), FName.FromString(asset, "MaterialParameterInfo"))
+        {
+            Value = [new NamePropertyData(FName.FromString(asset, "Name")) { Value = FName.FromString(asset, pName) }]
+        };
+
+        var texEntry = new StructPropertyData(FName.FromString(asset, "TextureParameterValues"), FName.FromString(asset, "TextureParameterValue"))
+        {
+            Value =
+            [
+                MakeParamInfo("VAT_Position"),
+                new ObjectPropertyData(FName.FromString(asset, "ParameterValue")) { Value = texRef }
+            ]
+        };
+        exp.Data.Add(new ArrayPropertyData(FName.FromString(asset, "TextureParameterValues"))
+        {
+            ArrayType = FName.FromString(asset, "StructProperty"),
+            DummyStruct = new StructPropertyData(FName.FromString(asset, "TextureParameterValues"), FName.FromString(asset, "TextureParameterValue")),
+            Value = [texEntry]
+        });
+
+        var scalarEntries = new PropertyData[]
+        {
+            new StructPropertyData(FName.FromString(asset, "ScalarParameterValues"), FName.FromString(asset, "ScalarParameterValue"))
+            {
+                Value = [MakeParamInfo("NumFrames"), new FloatPropertyData(FName.FromString(asset, "ParameterValue")) { Value = 4f }]
+            },
+            new StructPropertyData(FName.FromString(asset, "ScalarParameterValues"), FName.FromString(asset, "ScalarParameterValue"))
+            {
+                Value = [MakeParamInfo("VAT_Fps"), new FloatPropertyData(FName.FromString(asset, "ParameterValue")) { Value = 24f }]
+            }
+        };
+        exp.Data.Add(new ArrayPropertyData(FName.FromString(asset, "ScalarParameterValues"))
+        {
+            ArrayType = FName.FromString(asset, "StructProperty"),
+            DummyStruct = new StructPropertyData(FName.FromString(asset, "ScalarParameterValues"), FName.FromString(asset, "ScalarParameterValue")),
+            Value = scalarEntries
+        });
+
+        if (includeBounds)
+        {
+            var vecEntries = new PropertyData[]
+            {
+                new StructPropertyData(FName.FromString(asset, "VectorParameterValues"), FName.FromString(asset, "VectorParameterValue"))
+                {
+                    Value =
+                    [
+                        MakeParamInfo("BoundsMin"),
+                        new LinearColorPropertyData(FName.FromString(asset, "ParameterValue")) { Value = new FLinearColor(-50f, -50f, -50f, 1f) }
+                    ]
+                },
+                new StructPropertyData(FName.FromString(asset, "VectorParameterValues"), FName.FromString(asset, "VectorParameterValue"))
+                {
+                    Value =
+                    [
+                        MakeParamInfo("BoundsMax"),
+                        new LinearColorPropertyData(FName.FromString(asset, "ParameterValue")) { Value = new FLinearColor(50f, 50f, 50f, 1f) }
+                    ]
+                }
+            };
+            exp.Data.Add(new ArrayPropertyData(FName.FromString(asset, "VectorParameterValues"))
+            {
+                ArrayType = FName.FromString(asset, "StructProperty"),
+                DummyStruct = new StructPropertyData(FName.FromString(asset, "VectorParameterValues"), FName.FromString(asset, "VectorParameterValue")),
+                Value = vecEntries
+            });
+        }
+
+        asset.Exports.Add(exp);
+        asset.Write(path);
+    }
 }

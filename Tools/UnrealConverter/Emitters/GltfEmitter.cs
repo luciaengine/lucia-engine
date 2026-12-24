@@ -20,7 +20,9 @@ public sealed record StaticMeshGeometry(
     Vector2[] Uvs,
     MeshSectionData[] Sections,
     Vector4[]? TangentsGltf = null,
-    Vector4[]? Colors = null);
+    Vector4[]? Colors = null,
+    MorphTargetData[]? MorphTargets = null,
+    Vector2[]? Uvs1 = null);
 
 public readonly record struct SkinWeight4(
     int Joint0, int Joint1, int Joint2, int Joint3,
@@ -133,6 +135,17 @@ public static class GltfEmitter
         var meshBuilder = new MeshBuilder<VertexPositionNormalTangent, VertexTexture1, VertexEmpty>(mesh.Name);
         var materials = new Dictionary<string, MaterialBuilder>(StringComparer.OrdinalIgnoreCase);
 
+        var geomVerts = new VertexPositionNormalTangent[mesh.PositionsGltf.Length];
+        var fullVerts = new VertexBuilder<VertexPositionNormalTangent, VertexTexture1, VertexEmpty>[mesh.PositionsGltf.Length];
+        for (int v = 0; v < mesh.PositionsGltf.Length; v++)
+        {
+            var geom = MakeGeomVertex(mesh.PositionsGltf, mesh.NormalsGltf, mesh.TangentsGltf, v);
+            geomVerts[v] = geom;
+            var uv = v < mesh.Uvs.Length ? mesh.Uvs[v] : Vector2.Zero;
+            fullVerts[v] = new VertexBuilder<VertexPositionNormalTangent, VertexTexture1, VertexEmpty>(
+                geom, new VertexTexture1(uv));
+        }
+
         for (int s = 0; s < mesh.Sections.Length; s++)
         {
             var sec = mesh.Sections[s];
@@ -150,18 +163,23 @@ public static class GltfEmitter
                 int i0 = sec.Indices[t * 3];
                 int i1 = sec.Indices[t * 3 + 1];
                 int i2 = sec.Indices[t * 3 + 2];
-                if ((uint)i0 >= (uint)mesh.PositionsGltf.Length ||
-                    (uint)i1 >= (uint)mesh.PositionsGltf.Length ||
-                    (uint)i2 >= (uint)mesh.PositionsGltf.Length)
+                if ((uint)i0 >= (uint)fullVerts.Length ||
+                    (uint)i1 >= (uint)fullVerts.Length ||
+                    (uint)i2 >= (uint)fullVerts.Length)
                     continue;
 
-                prim.AddTriangle(MakeVertex(mesh, i0), MakeVertex(mesh, i1), MakeVertex(mesh, i2));
+                prim.AddTriangle(fullVerts[i0], fullVerts[i1], fullVerts[i2]);
             }
         }
+
+        var meshTargetNames = new Dictionary<string, (string[] Names, float[] Weights)>(StringComparer.Ordinal);
+        if (AttachMorphTargets(meshBuilder, geomVerts, mesh.MorphTargets, out var targetInfo))
+            meshTargetNames[mesh.Name] = targetInfo;
 
         var scene = new SceneBuilder(mesh.Name);
         scene.AddRigidMesh(meshBuilder, Matrix4x4.Identity);
         var model = scene.ToGltf2();
+        StampMeshMorphTargets(model, meshTargetNames);
         model.SaveGLB(outputPath);
     }
 
@@ -437,48 +455,8 @@ public static class GltfEmitter
                 continue;
 
             // Attach unbaked morph targets / blendshapes
-            if (part.MorphTargets is { Length: > 0 })
-            {
-                var names = new List<string>(part.MorphTargets.Length);
-                var weights = new List<float>(part.MorphTargets.Length);
-                int targetSlot = 0;
-                foreach (var mt in part.MorphTargets)
-                {
-                    if (mt.Deltas.Length == 0)
-                        continue;
-                    var morphBuilder = meshBuilder.UseMorphTarget(targetSlot);
-                    bool anyDelta = false;
-                    foreach (var d in mt.Deltas)
-                    {
-                        if ((uint)d.VertexIndex >= (uint)geomVerts.Length)
-                            continue;
-                        if (d.PositionDeltaGltf.LengthSquared() < 1e-12f &&
-                            d.NormalDeltaGltf.LengthSquared() < 1e-12f)
-                            continue;
-                        var delta = new VertexGeometryDelta(d.PositionDeltaGltf, d.NormalDeltaGltf, Vector3.Zero);
-                        morphBuilder.SetVertexDelta(geomVerts[d.VertexIndex], delta);
-                        anyDelta = true;
-                    }
-                    if (!anyDelta)
-                    {
-                        // Keep target index aligned with targetNames even if deltas are subtle
-                        morphBuilder.SetVertexDelta(geomVerts[0], new VertexGeometryDelta(new Vector3(0, 1e-6f, 0), Vector3.Zero, Vector3.Zero));
-                    }
-                    names.Add(mt.Name);
-                    weights.Add(mt.DefaultWeight);
-                    targetSlot++;
-                }
-
-                if (names.Count > 0)
-                {
-                    var extras = new JsonObject
-                    {
-                        ["targetNames"] = new JsonArray(names.Select(n => (JsonNode)JsonValue.Create(n)!).ToArray())
-                    };
-                    meshBuilder.Extras = extras;
-                    meshTargetNames[part.Name] = (names.ToArray(), weights.ToArray());
-                }
-            }
+            if (AttachMorphTargets(meshBuilder, geomVerts, part.MorphTargets, out var targetInfo))
+                meshTargetNames[part.Name] = targetInfo;
 
             scene.AddSkinnedMesh(meshBuilder, Matrix4x4.Identity, jointNodes);
         }
@@ -487,16 +465,7 @@ public static class GltfEmitter
         var model = scene.ToGltf2(settings);
 
         // Stamp mesh targetNames & default morph weights onto Schema2 meshes
-        foreach (var lm in model.LogicalMeshes)
-        {
-            if (lm.Name is not null && meshTargetNames.TryGetValue(lm.Name, out var info))
-            {
-                var extras = lm.Extras as JsonObject ?? new JsonObject();
-                extras["targetNames"] = new JsonArray(info.Names.Select(n => (JsonNode)JsonValue.Create(n)!).ToArray());
-                lm.Extras = extras;
-                lm.SetMorphWeights(SharpGLTF.Transforms.SparseWeight8.Create(info.Weights));
-            }
-        }
+        StampMeshMorphTargets(model, meshTargetNames);
 
         // Stamp asset.extras (e.g., luciaProject, faceFeatures, luciaFace, metaHuman)
         if (doc.AssetExtras is not null)
@@ -507,6 +476,75 @@ public static class GltfEmitter
         using var ms = new MemoryStream();
         model.WriteGLB(ms);
         return ms.ToArray();
+    }
+
+    private static bool AttachMorphTargets<TvM, TvS>(
+        MeshBuilder<VertexPositionNormalTangent, TvM, TvS> meshBuilder,
+        VertexPositionNormalTangent[] geomVerts,
+        MorphTargetData[]? morphTargets,
+        out (string[] Names, float[] Weights) targetInfo)
+        where TvM : struct, IVertexMaterial
+        where TvS : struct, IVertexSkinning
+    {
+        targetInfo = ([], []);
+        if (morphTargets is not { Length: > 0 } || geomVerts.Length == 0)
+            return false;
+
+        var names = new List<string>(morphTargets.Length);
+        var weights = new List<float>(morphTargets.Length);
+        int targetSlot = 0;
+        foreach (var mt in morphTargets)
+        {
+            if (mt.Deltas.Length == 0)
+                continue;
+            var morphBuilder = meshBuilder.UseMorphTarget(targetSlot);
+            bool anyDelta = false;
+            foreach (var d in mt.Deltas)
+            {
+                if ((uint)d.VertexIndex >= (uint)geomVerts.Length)
+                    continue;
+                if (d.PositionDeltaGltf.LengthSquared() < 1e-12f &&
+                    d.NormalDeltaGltf.LengthSquared() < 1e-12f)
+                    continue;
+                var delta = new VertexGeometryDelta(d.PositionDeltaGltf, d.NormalDeltaGltf, Vector3.Zero);
+                morphBuilder.SetVertexDelta(geomVerts[d.VertexIndex], delta);
+                anyDelta = true;
+            }
+            if (!anyDelta)
+            {
+                // Keep target index aligned with targetNames even if deltas are subtle
+                morphBuilder.SetVertexDelta(geomVerts[0], new VertexGeometryDelta(new Vector3(0, 1e-6f, 0), Vector3.Zero, Vector3.Zero));
+            }
+            names.Add(mt.Name);
+            weights.Add(mt.DefaultWeight);
+            targetSlot++;
+        }
+
+        if (names.Count == 0)
+            return false;
+
+        meshBuilder.Extras = new JsonObject
+        {
+            ["targetNames"] = new JsonArray(names.Select(n => (JsonNode)JsonValue.Create(n)!).ToArray())
+        };
+        targetInfo = (names.ToArray(), weights.ToArray());
+        return true;
+    }
+
+    private static void StampMeshMorphTargets(
+        ModelRoot model,
+        IReadOnlyDictionary<string, (string[] Names, float[] Weights)> meshTargetNames)
+    {
+        foreach (var lm in model.LogicalMeshes)
+        {
+            if (lm.Name is not null && meshTargetNames.TryGetValue(lm.Name, out var info))
+            {
+                var extras = lm.Extras as JsonObject ?? new JsonObject();
+                extras["targetNames"] = new JsonArray(info.Names.Select(n => (JsonNode)JsonValue.Create(n)!).ToArray());
+                lm.Extras = extras;
+                lm.SetMorphWeights(SharpGLTF.Transforms.SparseWeight8.Create(info.Weights));
+            }
+        }
     }
 
     private static VertexPositionNormalTangent MakeGeomVertex(
@@ -535,15 +573,6 @@ public static class GltfEmitter
         }
 
         return new VertexPositionNormalTangent(pos, nrm, tan);
-    }
-
-    private static VertexBuilder<VertexPositionNormalTangent, VertexTexture1, VertexEmpty> MakeVertex(
-        StaticMeshGeometry mesh, int idx)
-    {
-        var geom = MakeGeomVertex(mesh.PositionsGltf, mesh.NormalsGltf, mesh.TangentsGltf, idx);
-        var uv = idx < mesh.Uvs.Length ? mesh.Uvs[idx] : Vector2.Zero;
-        return new VertexBuilder<VertexPositionNormalTangent, VertexTexture1, VertexEmpty>(
-            geom, new VertexTexture1(uv));
     }
 
     private static Vector4 DefaultTangent(Vector3 n)

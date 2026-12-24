@@ -42,4 +42,122 @@ public static class HdrWriter
             fs.Write(row);
         }
     }
+
+    /// <summary>
+    /// Clean-room Radiance RGBE (.hdr) reader supporting uncompressed and new-style RLE scanlines.
+    /// Rejects images larger than 4096x4096 to keep memory bounded.
+    /// </summary>
+    public static bool TryReadRgbFloat(string path, out int width, out int height, out float[] rgbaFloat)
+    {
+        width = 0;
+        height = 0;
+        rgbaFloat = [];
+        try
+        {
+            byte[] data = File.ReadAllBytes(path);
+            int pos = 0;
+            bool sawHeader = false;
+            string? resLine = null;
+            while (pos < data.Length)
+            {
+                int nl = Array.IndexOf(data, (byte)'\n', pos);
+                if (nl < 0) return false;
+                string line = Encoding.ASCII.GetString(data, pos, nl - pos).TrimEnd('\r');
+                pos = nl + 1;
+                if (!sawHeader)
+                {
+                    if (!line.StartsWith("#?RADIANCE", StringComparison.OrdinalIgnoreCase) &&
+                        !line.StartsWith("#?RGBE", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    sawHeader = true;
+                }
+                else if (line.Length == 0)
+                {
+                    int resNl = Array.IndexOf(data, (byte)'\n', pos);
+                    if (resNl < 0) return false;
+                    resLine = Encoding.ASCII.GetString(data, pos, resNl - pos).TrimEnd('\r');
+                    pos = resNl + 1;
+                    break;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(resLine))
+                return false;
+            var parts = resLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 4 || !int.TryParse(parts[1], out height) || !int.TryParse(parts[3], out width))
+                return false;
+            if (width <= 0 || height <= 0 || width > 4096 || height > 4096)
+                return false;
+
+            rgbaFloat = new float[width * height * 4];
+            byte[] scan = new byte[width * 4];
+            for (int y = 0; y < height; y++)
+            {
+                if (pos + 4 > data.Length) return false;
+                bool isRle = width >= 8 && width <= 0x7FFF &&
+                             data[pos] == 2 && data[pos + 1] == 2 &&
+                             ((data[pos + 2] << 8) | data[pos + 3]) == width;
+                if (isRle)
+                {
+                    pos += 4;
+                    for (int ch = 0; ch < 4; ch++)
+                    {
+                        int x = 0;
+                        while (x < width)
+                        {
+                            if (pos >= data.Length) return false;
+                            byte count = data[pos++];
+                            if (count > 128)
+                            {
+                                int run = count - 128;
+                                if (pos >= data.Length || x + run > width) return false;
+                                byte val = data[pos++];
+                                for (int k = 0; k < run; k++) scan[(x + k) * 4 + ch] = val;
+                                x += run;
+                            }
+                            else
+                            {
+                                if (count == 0 || pos + count > data.Length || x + count > width) return false;
+                                for (int k = 0; k < count; k++) scan[(x + k) * 4 + ch] = data[pos++];
+                                x += count;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    if (pos + width * 4 > data.Length) return false;
+                    Buffer.BlockCopy(data, pos, scan, 0, width * 4);
+                    pos += width * 4;
+                }
+
+                for (int x = 0; x < width; x++)
+                {
+                    int o = x * 4;
+                    int dst = (y * width + x) * 4;
+                    byte e = scan[o + 3];
+                    if (e == 0)
+                    {
+                        rgbaFloat[dst] = rgbaFloat[dst + 1] = rgbaFloat[dst + 2] = 0f;
+                    }
+                    else
+                    {
+                        float f = MathF.Pow(2f, e - 128 - 8);
+                        rgbaFloat[dst] = scan[o] * f;
+                        rgbaFloat[dst + 1] = scan[o + 1] * f;
+                        rgbaFloat[dst + 2] = scan[o + 2] * f;
+                    }
+                    rgbaFloat[dst + 3] = 1f;
+                }
+            }
+            return true;
+        }
+        catch
+        {
+            width = 0;
+            height = 0;
+            rgbaFloat = [];
+            return false;
+        }
+    }
 }

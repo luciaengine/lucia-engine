@@ -1059,4 +1059,128 @@ public sealed class UnrealConverterTests : IDisposable
                 Directory.Delete(tmpDir, true);
         }
     }
+
+    [Fact]
+    public void GeometryCacheAndVatVertexAnimations_ConvertToMorphTargetsAndAnimCurves()
+    {
+        string ueDir = SyntheticUnrealFixtures.WriteSyntheticVertexAnimProject(Path.Combine(_tempDir, "VatSrc"));
+        string outDir = Path.Combine(_tempDir, "VatOut");
+
+        // 1. Inventory classifies geometry_cache assets cleanly
+        var listLines = new List<string>();
+        int listRc = UnrealConversionPipeline.Execute(["--list", ueDir], listLines.Add, _ => { }, () => false);
+        Assert.Equal(0, listRc);
+        using (var invDoc = JsonDocument.Parse(string.Join("\n", listLines)))
+        {
+            var counts = invDoc.RootElement.GetProperty("assetCounts");
+            Assert.True(counts.GetProperty("geometry_cache").GetInt32() >= 2);
+        }
+
+        // 2. Full conversion succeeds without crashing on compressed codecs or missing VAT bounds
+        var outLines = new List<string>();
+        var errLines = new List<string>();
+        int rc = UnrealConversionPipeline.Execute(
+            ["--input", ueDir, "--project", outDir, "--json"],
+            outLines.Add, errLines.Add, () => false);
+        Assert.Equal(0, rc);
+        Assert.Empty(errLines);
+
+        string assetsDir = Path.Combine(outDir, "assets");
+        using var summaryDoc = JsonDocument.Parse(outLines.Last());
+        var diagnostics = summaryDoc.RootElement.GetProperty("diagnostics").EnumerateArray()
+            .Select(d => (Kind: d.GetProperty("kind").GetString() ?? "", Detail: d.GetProperty("detail").GetString() ?? ""))
+            .ToList();
+
+        // 2a. Raw UGeometryCache -> unskinned .glb with 3 morph targets (Frame_001..Frame_003) + linear crossfade .anim
+        string gcGlb = Path.Combine(assetsDir, "Models_Unreal", "GC_ClothWave.glb");
+        string gcAnim = Path.Combine(assetsDir, "Animations_Unreal", "GC_ClothWave.anim");
+        Assert.True(File.Exists(gcGlb), "Expected Models_Unreal/GC_ClothWave.glb");
+        Assert.True(File.Exists(gcAnim), "Expected Animations_Unreal/GC_ClothWave.anim");
+
+        var gcModel = ModelRoot.Load(gcGlb);
+        var gcPrim = gcModel.LogicalMeshes[0].Primitives[0];
+        Assert.Equal(3, gcPrim.MorphTargetsCount);
+        string gcExtras = gcModel.LogicalMeshes[0].Extras.ToJsonString();
+        Assert.Contains("Frame_001", gcExtras);
+        Assert.Contains("Frame_002", gcExtras);
+        Assert.Contains("Frame_003", gcExtras);
+
+        // Verify Frame_002 delta at vertex (100,100,0) -> (100,100,50) UE cm => (0, +0.5, 0) m glTF
+        var frame2Deltas = gcPrim.GetMorphTargetAccessors(1)["POSITION"].AsVector3Array();
+        Assert.Contains(frame2Deltas, d => MathF.Abs(d.Y - 0.5f) < 1e-4f);
+
+        using (var animDoc = JsonDocument.Parse(File.ReadAllText(gcAnim)))
+        {
+            var channels = animDoc.RootElement.GetProperty("channels");
+            Assert.Equal(3, channels.GetArrayLength());
+            Assert.Equal("MorphWeight", channels[0].GetProperty("path").GetString());
+            Assert.Equal("Frame_001", channels[0].GetProperty("targetName").GetString());
+            var keys = channels[0].GetProperty("keys");
+            Assert.Equal(4, keys.GetArrayLength());
+            Assert.Equal(0.0f, keys[0].GetProperty("translation")[0].GetSingle(), 4);
+            Assert.Equal(1.0f, keys[1].GetProperty("translation")[0].GetSingle(), 4);
+            Assert.Equal(0.0f, keys[2].GetProperty("translation")[0].GetSingle(), 4);
+        }
+
+        // 2b. Compressed GeometryCacheCodecV1 emits diagnostic and does not block sibling assets
+        Assert.Contains(diagnostics, d =>
+            d.Kind == "unsupported_vertex_anim_codec" && d.Detail.Contains("GeometryCacheCodecV1"));
+        Assert.True(File.Exists(Path.Combine(assetsDir, "Models_Unreal", "SM_Crate.glb")));
+
+        // 2c. 8-bit PNG VAT material + StaticMesh -> morph targets + _VAT.anim
+        string vatGlb = Path.Combine(assetsDir, "Models_Unreal", "SM_VatFlag.glb");
+        string vatAnim = Path.Combine(assetsDir, "Animations_Unreal", "SM_VatFlag_VAT.anim");
+        Assert.True(File.Exists(vatGlb), "Expected Models_Unreal/SM_VatFlag.glb");
+        Assert.True(File.Exists(vatAnim), "Expected Animations_Unreal/SM_VatFlag_VAT.anim");
+        var vatModel = ModelRoot.Load(vatGlb);
+        Assert.Equal(3, vatModel.LogicalMeshes[0].Primitives[0].MorphTargetsCount);
+        var vatFrame2 = vatModel.LogicalMeshes[0].Primitives[0].GetMorphTargetAccessors(1)["POSITION"].AsVector3Array();
+        Assert.Contains(vatFrame2, d => MathF.Abs(d.Y - 0.5f) < 0.01f); // 8-bit quantized +50 cm -> +0.5 m
+        Assert.Contains("\"path\": \"MorphWeight\"", File.ReadAllText(vatAnim));
+
+        // 2d. Signed Float32 VAT preserves exact negative deltas without BoundsMin/BoundsMax
+        string floatGlb = Path.Combine(assetsDir, "Models_Unreal", "SM_VatFloat.glb");
+        Assert.True(File.Exists(floatGlb), "Expected Models_Unreal/SM_VatFloat.glb");
+        var floatModel = ModelRoot.Load(floatGlb);
+        Assert.Equal(3, floatModel.LogicalMeshes[0].Primitives[0].MorphTargetsCount);
+        var floatFrame2 = floatModel.LogicalMeshes[0].Primitives[0].GetMorphTargetAccessors(1)["POSITION"].AsVector3Array();
+        // UE delta (0, -25, 40) cm -> glTF delta (+0.25, +0.40, 0) m; frame 3 has UE dz=-12 cm -> glTF -0.12 m
+        Assert.Contains(floatFrame2, d => MathF.Abs(d.X - 0.25f) < 1e-4f && MathF.Abs(d.Y - 0.40f) < 1e-4f);
+        var floatFrame3 = floatModel.LogicalMeshes[0].Primitives[0].GetMorphTargetAccessors(2)["POSITION"].AsVector3Array();
+        Assert.Contains(floatFrame3, d => MathF.Abs(d.Y - (-0.12f)) < 1e-4f);
+
+        // 2e. 8-bit PNG VAT without BoundsMin/BoundsMax emits vat_bounds_missing diagnostic cleanly
+        Assert.Contains(diagnostics, d => d.Kind == "vat_bounds_missing");
+        Assert.True(File.Exists(Path.Combine(assetsDir, "Models_Unreal", "SM_VatNoBounds.glb")));
+    }
+
+    [Fact]
+    public void VertexAnimOver64Frames_SubsamplesToMaxMorphTargetsWithDiagnostic()
+    {
+        var basePos = new[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitZ };
+        var baseNrm = new[] { Vector3.UnitY, Vector3.UnitY, Vector3.UnitY };
+        var uvs = new[] { Vector2.Zero, Vector2.UnitX, Vector2.UnitY };
+        var sections = new[] { new Emitters.MeshSectionData("Mat", [0, 1, 2]) };
+
+        var frames = new VertexAnimFrameData[80];
+        for (int f = 0; f < frames.Length; f++)
+        {
+            float dy = f * 0.01f;
+            frames[f] = new VertexAnimFrameData(
+                f / 30f,
+                [new Vector3(0, dy, 0), new Vector3(1, dy, 0), new Vector3(0, dy, 1)],
+                baseNrm);
+        }
+
+        var data = new VertexAnimGeometryData("LongWave", basePos, baseNrm, uvs, sections, 30f, frames, Looping: false);
+        var diags = new List<(string Asset, string Kind, string Detail)>();
+        var res = VertexAnimParser.BuildMorphTargetsAndAnimClip(data, "Models_Unreal/LongWave.glb", diags);
+
+        Assert.NotNull(res);
+        Assert.True(res!.MorphTargets.Length <= VertexAnimParser.MaxMorphTargets);
+        Assert.Equal(63, res.MorphTargets.Length); // Frame 0 equals base rest pose; 63 displaced frames retained
+        Assert.Equal(res.MorphTargets.Length, res.AnimClip.Channels.Length);
+        Assert.Contains(diags, d => d.Kind == "vertex_anim_frames_subsampled");
+        Assert.Equal(79f / 30f, res.AnimClip.Duration, 3);
+    }
 }

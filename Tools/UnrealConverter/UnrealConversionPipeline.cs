@@ -257,7 +257,7 @@ public static class UnrealConversionPipeline
                     "audio" or "metasound" => 2,
                     "groom" or "skeleton" => 2,
                     "model" or "skeletal_mesh" => 3,
-                    "animation" or "landscape_grass" => 4,
+                    "animation" or "landscape_grass" or "geometry_cache" => 4,
                     "procedural_graph" or "particlestack" => 5,
                     "timeline" => 6,
                     "humanoid" => 7,

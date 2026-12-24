@@ -35,6 +35,10 @@ public sealed class UncookedUAssetReader
     private readonly HashSet<string> _meshesWithEmbeddedMaterials = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<float>> _materialMeshHeights = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<LandscapeGrassVariety> _landscapeGrassVarieties = [];
+    private readonly Dictionary<string, VatMaterialMetadata> _vatMaterials = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (int Width, int Height, float[] RgbaFloat)> _vatSignedFloatTextures = new(StringComparer.OrdinalIgnoreCase);
+    private long _vatSignedFloatBytes;
+    private const long MaxVatSignedFloatCacheBytes = 64L * 1024 * 1024;
 
     public sealed record LandscapeGrassVariety(
         string GrassTypeName,
@@ -127,6 +131,9 @@ public sealed class UncookedUAssetReader
             if (cls is "SkeletalMesh") return "skeletal_mesh";
             if (cls is "Skeleton") return "skeleton";
             if (cls is "AnimSequence" or "AnimSequenceBase" or "AnimStreamable") return "animation";
+            if (cls is "GeometryCache" or "GeometryCacheTrack" or "GeometryCacheTrack_FlipbookAnimation" or
+                "GeometryCacheTrack_TransformAnimation" or "GeometryCacheTrack_TransformGroupAnimation" or
+                "GeometryCacheCodecRaw" or "GeometryCacheCodecV1") return "geometry_cache";
             if (cls is "GroomAsset") return "groom";
             if (cls is "DNAAsset") return "humanoid";
             if (cls is "NiagaraSystem" or "NiagaraEmitter") return "particlestack";
@@ -168,6 +175,8 @@ public sealed class UncookedUAssetReader
                 return ConvertSkeletalMesh(asset, safeRel, stageAssetsDir, summary, emittedAssetMap, collectedGrooms, collectedFaceClips);
             case "animation":
                 return ConvertAnimSequence(asset, safeRel, stageAssetsDir, summary, emittedAssetMap, collectedFaceClips);
+            case "geometry_cache":
+                return ConvertGeometryCache(asset, safeRel, stageAssetsDir, summary, emittedAssetMap);
             case "groom":
                 return ConvertGroomAsset(asset, safeRel, stageAssetsDir, summary, emittedAssetMap, collectedGrooms);
             case "humanoid":
@@ -1095,6 +1104,57 @@ public sealed class UncookedUAssetReader
         return emitted;
     }
 
+    private bool ConvertGeometryCache(
+        UAsset asset,
+        string safeRel,
+        string stageAssetsDir,
+        ConversionSummary summary,
+        Dictionary<string, string> emittedAssetMap)
+    {
+        var rootExport = asset.Exports.OfType<NormalExport>().FirstOrDefault(e =>
+        {
+            string cls = GetExportClassName(asset, e);
+            return cls is "GeometryCache" or "GeometryCacheTrack" or "GeometryCacheTrack_FlipbookAnimation" or
+                "GeometryCacheTrack_TransformAnimation" or "GeometryCacheTrack_TransformGroupAnimation" or
+                "GeometryCacheCodecRaw" or "GeometryCacheCodecV1";
+        });
+        if (rootExport is null)
+            return false;
+
+        string assetName = rootExport.ObjectName.Value.Value;
+        var geomAnim = VertexAnimParser.ExtractUncookedGeometryCache(asset, rootExport, assetName, summary.Diagnostics);
+        if (geomAnim is null)
+            return false;
+
+        string relGlb = $"Models_Unreal/{safeRel}.glb";
+        string absGlb = Path.Combine(stageAssetsDir, relGlb);
+        var converted = VertexAnimParser.BuildMorphTargetsAndAnimClip(geomAnim, relGlb, summary.Diagnostics);
+        if (converted is null)
+            return false;
+
+        var staticGeo = new StaticMeshGeometry(
+            geomAnim.Name,
+            geomAnim.BasePositionsGltf,
+            geomAnim.BaseNormalsGltf,
+            geomAnim.Uvs,
+            geomAnim.Sections,
+            MorphTargets: converted.MorphTargets);
+
+        GltfEmitter.WriteStaticMeshGlb(absGlb, staticGeo, _emittedMaterials, stageAssetsDir);
+        summary.Outputs.Add(new OutputFileRecord(absGlb, "model"));
+        summary.ModelsSeeded++;
+        summary.MorphTargetsPreserved += converted.MorphTargets.Length;
+        emittedAssetMap[assetName] = relGlb;
+
+        string relAnim = $"Animations_Unreal/{safeRel}.anim";
+        string absAnim = Path.Combine(stageAssetsDir, relAnim);
+        LuciaAnimationEmitter.WriteAnimClip(absAnim, converted.AnimClip);
+        summary.Outputs.Add(new OutputFileRecord(absAnim, "animation"));
+        summary.AnimationsConverted++;
+        emittedAssetMap[$"{assetName}_VertexAnim"] = relAnim;
+        return true;
+    }
+
     private bool ConvertGroomAsset(
         UAsset asset,
         string safeRel,
@@ -1464,8 +1524,39 @@ public sealed class UncookedUAssetReader
 
         bool hasEmbeddedMat = geo.Sections.Any(sec => HasMatchingEmittedMaterial(sec.MaterialName));
 
+        // Sample Vertex Animation Texture (VAT) data if any section material references VAT metadata
         string relOut = $"Models_Unreal/{safeRel}.glb";
         string absOut = Path.Combine(stageAssetsDir, relOut);
+        VatMaterialMetadata? vatMeta = null;
+        foreach (string secMat in validSectionMats)
+        {
+            string? resolvedMat = ResolveEmittedMaterialName(secMat);
+            if (resolvedMat is not null && _vatMaterials.TryGetValue(resolvedMat, out vatMeta))
+                break;
+            if (_vatMaterials.TryGetValue(secMat, out vatMeta))
+                break;
+        }
+        if (vatMeta is not null)
+        {
+            var sampledVat = VertexAnimParser.TrySampleVatIntoGeometry(
+                geo, vatMeta, stageAssetsDir, _vatSignedFloatTextures, summary.Diagnostics);
+            if (sampledVat is not null)
+            {
+                var vatRes = VertexAnimParser.BuildMorphTargetsAndAnimClip(sampledVat, relOut, summary.Diagnostics);
+                if (vatRes is not null)
+                {
+                    geo = geo with { MorphTargets = vatRes.MorphTargets };
+                    summary.MorphTargetsPreserved += vatRes.MorphTargets.Length;
+                    string animRel = $"Animations_Unreal/{safeRel}_VAT.anim";
+                    string animAbs = Path.Combine(stageAssetsDir, animRel);
+                    LuciaAnimationEmitter.WriteAnimClip(animAbs, vatRes.AnimClip);
+                    summary.Outputs.Add(new OutputFileRecord(animAbs, "animation"));
+                    summary.AnimationsConverted++;
+                    emittedAssetMap[$"{meshName}_VAT"] = animRel;
+                }
+            }
+        }
+
         GltfEmitter.WriteStaticMeshGlb(absOut, geo, _emittedMaterials, stageAssetsDir);
         if (hasEmbeddedMat)
             _meshesWithEmbeddedMaterials.Add(meshName);
@@ -1495,11 +1586,14 @@ public sealed class UncookedUAssetReader
         {
             isNormal = true;
         }
-        if (texName.EndsWith("_N", StringComparison.OrdinalIgnoreCase) ||
-            texName.Contains("Normal", StringComparison.OrdinalIgnoreCase))
+        bool isVatTex = VertexAnimParser.LooksLikeVatTextureName(texName);
+        if (!isVatTex && (texName.EndsWith("_N", StringComparison.OrdinalIgnoreCase) ||
+            texName.Contains("Normal", StringComparison.OrdinalIgnoreCase)))
         {
             isNormal = true;
         }
+        if (isVatTex)
+            isNormal = false;
 
         // Extract editor Source struct metadata (SizeX, SizeY, Format)
         int width = 0, height = 0;
@@ -1624,6 +1718,18 @@ public sealed class UncookedUAssetReader
             {
                 if (payload.Length >= pixelCount * 2) effectiveFormat = "TSF_G16";
                 else if (payload.Length >= pixelCount) effectiveFormat = "TSF_G8";
+            }
+
+            if ((isVatTex || ((long)width * height <= 262_144)) &&
+                _vatSignedFloatBytes < MaxVatSignedFloatCacheBytes &&
+                VertexAnimParser.TryDecodeSignedFloatPixels(effectiveFormat, width, height, payload, out float[] vatFloats))
+            {
+                long byteLen = (long)vatFloats.Length * sizeof(float);
+                if (_vatSignedFloatBytes + byteLen <= MaxVatSignedFloatCacheBytes)
+                {
+                    _vatSignedFloatTextures[texName] = (width, height, vatFloats);
+                    _vatSignedFloatBytes += byteLen;
+                }
             }
 
             var decoded = TextureDecoder.DecodePixels(effectiveFormat, width, height, payload, isNormal);
@@ -1837,6 +1943,9 @@ public sealed class UncookedUAssetReader
         summary.MaterialsGenerated++;
         emittedAssetMap[matName] = matRel;
         _emittedMaterials[matName] = matDesc;
+        var graphVat = VertexAnimParser.TryExtractVatMetadata(asset, matExport, matName, emittedAssetMap, summary.Diagnostics);
+        if (graphVat is not null)
+            _vatMaterials[matName] = graphVat;
         return true;
     }
 
@@ -2144,6 +2253,9 @@ public sealed class UncookedUAssetReader
         summary.MaterialsGenerated++;
         emittedAssetMap[matName] = matRel;
         _emittedMaterials[matName] = desc;
+        var instVat = VertexAnimParser.TryExtractVatMetadata(asset, miExport, matName, emittedAssetMap, summary.Diagnostics);
+        if (instVat is not null)
+            _vatMaterials[matName] = instVat;
         return true;
     }
 
