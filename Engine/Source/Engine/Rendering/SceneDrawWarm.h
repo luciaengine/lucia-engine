@@ -75,6 +75,19 @@ public:
     /// Noted draws not requested yet.
     size_t PendingCount() const { return m_Pending.size(); }
 
+    struct Progress
+    {
+        size_t PendingDraws = 0;
+        size_t AwaitingMaterials = 0;
+        bool IsWarming() const { return PendingDraws > 0 || AwaitingMaterials > 0; }
+    };
+    /// Current background shader/pipeline warming progress.
+    Progress GetProgress() const { return {m_Pending.size(), m_Awaiting.Size()}; }
+
+    /// Proactively warms all known scene draws (color + prepass + crossfade tails)
+    /// for a target sample count (for example, before or during a device profile switch).
+    size_t WarmForSampleCount(RenderServices& renderServices, uint32_t targetSampleCount);
+
 private:
     struct NotedDraw
     {
@@ -105,6 +118,11 @@ private:
     void SettleEpisode(RenderServices& renderServices);
 
     std::vector<NotedDraw> m_Pending;
+    // All noted (mesh, material) draws seen in the active scene so sample-count / profile switches can re-warm them.
+    std::vector<NotedDraw> m_KnownDraws;
+    FastHashSet<std::pair<uint64_t, GUID>, NotedDrawHash> m_KnownSet;
+    // Last sample count warmed per world view id, used to trigger automatic re-warm on AA/sample switches.
+    FlatMap<uint64_t, uint32_t> m_LastWarmedViewSamples;
     // Materials of requested draws whose pipelines still build (PipelineVariantCache::HasPipelineBuildsInFlight).
     FlatSet<GUID> m_Awaiting;
     std::chrono::steady_clock::time_point m_EpisodeStart{};

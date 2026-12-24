@@ -368,6 +368,14 @@ class MaterialSystem
     PipelineVariantCache& Variants() { return *m_PipelineVariants; }
     // The scene warm every scene resolve notes its draws into; stepped at each BeginFrame.
     SceneDrawWarm& SceneWarm() { return *m_SceneWarm; }
+    struct SceneWarmProgress
+    {
+        size_t PendingDraws = 0;
+        size_t AwaitingMaterials = 0;
+        bool IsWarming() const { return PendingDraws > 0 || AwaitingMaterials > 0; }
+    };
+    SceneWarmProgress GetSceneWarmProgress() const;
+    size_t WarmSceneDrawsForSampleCount(RenderServices& renderServices, uint32_t targetSampleCount);
     const PipelineVariantCache& Variants() const { return *m_PipelineVariants; }
 
     // The declared-property table of the program this document composes:

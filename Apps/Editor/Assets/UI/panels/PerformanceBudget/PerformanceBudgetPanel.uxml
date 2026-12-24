@@ -38,6 +38,8 @@
     <Label id="PerfBudgetDeviceRtSummary" class="perf-budget-device-profile-row" />
     <Label id="PerfBudgetDeviceFogOceanSummary" class="perf-budget-device-profile-row" />
     <Label id="PerfBudgetDeviceGrassAssetSummary" class="perf-budget-device-profile-row" />
+    <Label id="PerfBudgetDevicePostRainSummary" class="perf-budget-device-profile-row" />
+    <Label id="PerfBudgetDeviceShaderWarning" class="perf-budget-device-shader-warning hidden" />
   </UIElement>
 
   <ScrollView id="PerfBudgetScroll" class="perf-budget-scroll" />

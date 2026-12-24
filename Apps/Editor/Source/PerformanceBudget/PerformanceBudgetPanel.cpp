@@ -303,6 +303,8 @@ void PerformanceBudgetPanel::BindElements()
     m_DeviceRtSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceRtSummary"_sid)));
     m_DeviceFogOceanSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceFogOceanSummary"_sid)));
     m_DeviceGrassAssetSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceGrassAssetSummary"_sid)));
+    m_DevicePostRainSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDevicePostRainSummary"_sid)));
+    m_DeviceShaderWarning = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceShaderWarning"_sid)));
     m_Scroll = MakeWeakRef(dynamic_cast<ScrollView*>(FindById("PerfBudgetScroll"_sid)));
     m_PromptFoldout = MakeWeakRef(dynamic_cast<Foldout*>(FindById("PerfBudgetPromptFoldout"_sid)));
     m_PromptScroll = MakeWeakRef(dynamic_cast<ScrollView*>(FindById("PerfBudgetPromptScroll"_sid)));
@@ -689,6 +691,32 @@ void PerformanceBudgetPanel::Refresh()
                 p.Grass.DistanceScale * 100.0f,
                 p.AssetQuality.MaxTextureSize,
                 Settings::TextureCompressionFamilyToToken(p.AssetQuality.CompressionFamily)));
+        }
+        if (Label* postRainSummary = m_DevicePostRainSummary.Get())
+        {
+            postRainSummary->SetText(std::format(
+                "Rain: {} ({:.0f}%)  ·  Clouds: {}  ·  SSR: {}  ·  DoF: {}  ·  MB: {}  ·  SSS: {}",
+                p.Rain.Enabled ? "On" : "Off",
+                p.Rain.IntensityScale * 100.0f,
+                p.PostProcess.VolumetricCloudsAllowed ? "On" : "Off",
+                p.PostProcess.SsrAllowed ? "On" : "Off",
+                p.PostProcess.DofAllowed ? "On" : "Off",
+                p.PostProcess.MotionBlurAllowed ? "On" : "Off",
+                p.PostProcess.SubsurfaceAllowed ? "On" : "Off"));
+        }
+        const ShaderWarmupStatus warmup = state.GetShaderWarmupStatus();
+        if (Label* shaderWarning = m_DeviceShaderWarning.Get())
+        {
+            SetElementVisible(shaderWarning, warmup.Compiling);
+            if (warmup.Compiling)
+            {
+                shaderWarning->SetText(std::format(
+                    "Warning: shaders/materials still compiling for {} ({}/{} done, {} remaining). Visual artifacts may appear until complete.",
+                    DeviceTierDisplayName(*tier),
+                    warmup.Completed,
+                    warmup.Total,
+                    warmup.Remaining));
+            }
         }
     }
 

@@ -461,6 +461,7 @@ struct DepthBatchPreparation
     Rendering::MeshGPUEntryBindings Geometry;
     Rendering::VertexAttributeFlags DepthVertexFlags;
     Rendering::VertexAttributeFlags DrawVertexFlags;
+    Rendering::VertexAttributeFlags ColorVertexFlags;
     DepthSegmentPipelineChoice Head;
     Rendering::CullModeFlags CullMode;
     bool IsSkinned;
@@ -950,9 +951,12 @@ class DepthPassPreparation
             depthVertexFlags,
             Rendering::VertexAttributeFlags::HasJoints | Rendering::VertexAttributeFlags::HasWeights);
 
+        const Rendering::VertexAttributeFlags colorVertexFlags =
+            BoundStreamVertexFlags(*entry, entryBindings, material->IgnoresVertexColor());
         entryBindings.indexType = entry->indexType;
         const DepthBatchPreparation batch{key, material, entry, entryBindings, depthVertexFlags,
-                                          drawVertexFlags, head, depthCullMode, isSkinnedDepth, texturesReady};
+                                          drawVertexFlags, colorVertexFlags, head, depthCullMode, isSkinnedDepth,
+                                          texturesReady};
 
         // Compatibility profile: one direct instanced draw for each batch, from the frame's CPU instance list. A shadow
         // pass reads the caster set: without it, an instance that casts no shadow casts here.
@@ -1167,6 +1171,46 @@ class DepthPassPreparation
         const uint32_t maxDrawCount = segment.maxDrawCount;
         if (crossfading && m_Data.Params.PassType == DepthPassType::Prepass)
             m_Services.Streams->ReportImpostorTail(countOffset, Rendering::GPUDrawStreamBuilder::FadePass::Depth, false);
+        // Never write camera prepass depth while the view's corresponding world color pipeline is
+        // still compiling (e.g. after switching MSAA 4x <-> FXAA/TAA 1x): otherwise the prepass
+        // occludes geometry behind the mesh and exposes the sky pass in tree/crossfade silhouettes.
+        if (m_Data.Params.PassType == DepthPassType::Prepass)
+        {
+            const std::optional<Rendering::MaterialKeyword> worldPassKeywords =
+                m_Services.Views.GetViewDeclaredWorldPassKeywords(m_Data.Params.ViewId);
+            Rendering::PipelineFormatKey colorFormat =
+                m_Services.Views.GetViewWorldColorFormatKey(m_Data.Params.ViewId);
+            if (worldPassKeywords && colorFormat.ColorCount != 0)
+            {
+                const uint32_t samples = std::max(1u, m_Data.Params.RasterizationSamples);
+                colorFormat.RasterizationSamples = samples;
+                ReliefDepthSource relief = m_Services.Views.GetViewWorldReliefDepthSource(m_Data.Params.ViewId);
+                if (samples == 1u && relief == ReliefDepthSource::PrepassReadableMultisample)
+                    relief = ReliefDepthSource::PrepassReadable;
+                else if (samples > 1u && relief == ReliefDepthSource::PrepassReadable)
+                    relief = ReliefDepthSource::PrepassReadableMultisample;
+                const Rendering::MaterialKeyword headColorKeywords = WorldEntityColorKeywords(
+                    *worldPassKeywords, batch.Material->GetVariantKey().materialKeywords,
+                    batch.Material->GetAlphaMode(), relief);
+                const Rendering::MaterialKeyword segColorKeywords =
+                    crossfading ? (headColorKeywords | Rendering::MaterialKeyword::LodCrossfade)
+                                : headColorKeywords;
+                bool colorReady = m_Services.Materials.Variants().WarmColorVariant(
+                    *batch.Material, batch.ColorVertexFlags, batch.Mesh->topology, segColorKeywords,
+                    winding, colorFormat, PipelineVariantCache::VariantRequestKind::Draw);
+                if (!colorReady && crossfading)
+                {
+                    colorReady = m_Services.Materials.Variants().WarmColorVariant(
+                        *batch.Material, batch.ColorVertexFlags, batch.Mesh->topology, headColorKeywords,
+                        winding, colorFormat, PipelineVariantCache::VariantRequestKind::Draw);
+                }
+                if (!colorReady)
+                {
+                    MarkUnderDraw(DepthUnderDrawReason::DepthVariantPending, batch.Mesh);
+                    return;
+                }
+            }
+        }
         const ResolvedDepthPipeline resolved = ResolvePipeline(batch, winding, crossfading, withoutHexTiling);
         if (!resolved.Pipeline.IsValid())
         {

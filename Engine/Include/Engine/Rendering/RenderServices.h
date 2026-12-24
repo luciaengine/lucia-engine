@@ -30,6 +30,7 @@
 #include "Engine/Rendering/AntiAliasing.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
 #include "Engine/Rendering/DeformationMotionParams.h"
+#include "Engine/Rendering/DeviceRenderBudget.h"
 #include "Engine/Rendering/DynamicResolutionController.h"
 #include "Engine/Rendering/LodCrossfadeLiveness.h" // LodCrossfadeLivenessState member
 #include "Engine/Rendering/ViewLodPolicy.h"
@@ -1717,6 +1718,12 @@ class RenderServices
     void SetWorldPathTracingSettings(uint64 worldId, const ResolvedPathTracingSettings& settings);
     const ResolvedPathTracingSettings& GetWorldPathTracingSettings(uint64 worldId) const;
 
+    // Non-destructive device-tier render budget applied to post-process, fog, clouds, rain,
+    // shadows, path tracing, ocean, grass, and ambient occlusion.
+    void SetDeviceRenderBudget(const DeviceRenderBudget& budget);
+    void ClearDeviceRenderBudget();
+    const DeviceRenderBudget* GetDeviceRenderBudget() const;
+
     // Digest of a world's renderable MEMBERSHIP (mesh, material, flags per
     // extracted instance — not transforms), published by RenderExtractionSystem
     // each frame. Reflection probes fold it into their bake digest so a "Once"
@@ -2402,6 +2409,7 @@ class RenderServices
     static const ResolvedShadowSettings kDefaultShadowSettings;
     FlatMap<uint64, ResolvedPathTracingSettings> m_WorldPathTracingSettings;
     static const ResolvedPathTracingSettings kDefaultPathTracingSettings;
+    std::optional<DeviceRenderBudget> m_DeviceRenderBudget;
 
     // This frame's mover instances (see FrameMoverRecord above). The mutex
     // guards multi-world extraction appends; reads happen at declare time

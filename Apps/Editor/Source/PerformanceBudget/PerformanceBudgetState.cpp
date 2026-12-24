@@ -54,7 +54,9 @@ void PerformanceBudgetState::SetPlatform(TargetPlatform platform)
     if (m_Platform != TargetPlatform::None)
         m_Sample = CaptureWithHostTimings();
     RecomputeReport();
+    PrewarmActiveProfileShaders();
     SyncDevicePreview();
+    RefreshShaderWarmupStatus();
     m_Changed.Invoke();
 }
 
@@ -89,7 +91,9 @@ void PerformanceBudgetState::SetUpscaling(TargetUpscaling upscaling)
     m_Upscaling = upscaling;
     Persist();
     RecomputeReport();
+    PrewarmActiveProfileShaders();
     SyncDevicePreview();
+    RefreshShaderWarmupStatus();
     m_Changed.Invoke();
 }
 
@@ -109,7 +113,9 @@ void PerformanceBudgetState::SetScope(BudgetScope scope)
     if (m_Platform != TargetPlatform::None)
         m_Sample = CaptureWithHostTimings();
     RecomputeReport();
+    PrewarmActiveProfileShaders();
     SyncDevicePreview();
+    RefreshShaderWarmupStatus();
     m_Changed.Invoke();
 }
 
@@ -159,7 +165,10 @@ void PerformanceBudgetState::SetPreviewDeviceLook(bool enabled)
         return;
     m_PreviewDeviceLook = enabled;
     Persist();
+    if (m_PreviewDeviceLook)
+        PrewarmActiveProfileShaders();
     SyncDevicePreview();
+    RefreshShaderWarmupStatus();
     m_Changed.Invoke();
 }
 
@@ -190,6 +199,37 @@ std::optional<Settings::DeviceTierProfile> PerformanceBudgetState::GetActiveDevi
         }
     }
     return resolved;
+}
+
+ShaderWarmupStatus PerformanceBudgetState::GetShaderWarmupStatus()
+{
+    EnsureLoaded();
+    return m_ShaderWarmup;
+}
+
+void PerformanceBudgetState::PrewarmActiveProfileShaders()
+{
+    if (!m_HostServices.PrewarmPreviewShaders || m_Platform == TargetPlatform::None)
+        return;
+    const std::optional<Settings::DeviceTierProfile> profile = GetActiveDeviceTierProfile();
+    if (!profile.has_value())
+        return;
+    const uint32_t samples =
+        profile->Quality.AntiAliasing == Engine::Renderer::AntiAliasingMode::MSAA
+            ? std::max(1u, profile->Quality.MsaaSamples)
+            : 1u;
+    m_HostServices.PrewarmPreviewShaders(samples);
+}
+
+bool PerformanceBudgetState::RefreshShaderWarmupStatus()
+{
+    ShaderWarmupStatus next{};
+    if (m_HostServices.QueryShaderWarmupStatus)
+        next = m_HostServices.QueryShaderWarmupStatus();
+    if (next == m_ShaderWarmup)
+        return false;
+    m_ShaderWarmup = next;
+    return true;
 }
 
 void PerformanceBudgetState::RestoreDevicePreview()
@@ -389,8 +429,13 @@ bool PerformanceBudgetState::ApplyUnsupportedFeatureFix(const UnsupportedFeature
 void PerformanceBudgetState::RefreshFromEngine()
 {
     EnsureLoaded();
+    const bool warmupChanged = RefreshShaderWarmupStatus();
     if (m_Platform == TargetPlatform::None)
+    {
+        if (warmupChanged)
+            m_Changed.Invoke();
         return;
+    }
     m_Sample = CaptureWithHostTimings();
     RecomputeReport();
     m_Changed.Invoke();
@@ -417,6 +462,7 @@ void PerformanceBudgetState::ResetForTesting()
     m_TargetFps = kDefaultTargetFps;
     m_HostServices = {};
     m_Sample = {};
+    m_ShaderWarmup = {};
     RecomputeReport();
     m_Changed.Invoke();
 }

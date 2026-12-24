@@ -1585,19 +1585,24 @@ float ShadowMapRenderFeature::PcssWidestKernelTexels(Rendering::ViewId viewId,
 ShadowFilterQuality ShadowMapRenderFeature::ResolveRequestedFilterQuality(
     const RenderServices& rs, Rendering::ViewId viewId) const
 {
+    static_assert(static_cast<int>(Components::DirectionalShadowFilter::DilatedPCF) ==
+                      static_cast<int>(ShadowFilterQuality::DPCF),
+                  "DirectionalShadowFilter must mirror ShadowFilterQuality values");
+    ShadowFilterQuality requested = GetFilterQuality();
     const auto* view = rs.Views().FindViewDesc(viewId);
     if (view)
     {
         const auto& settings = rs.GetWorldShadowSettings(view->worldId);
         if (settings.HasOverride)
-        {
-            static_assert(static_cast<int>(Components::DirectionalShadowFilter::DilatedPCF) ==
-                              static_cast<int>(ShadowFilterQuality::DPCF),
-                          "DirectionalShadowFilter must mirror ShadowFilterQuality values");
-            return static_cast<ShadowFilterQuality>(static_cast<int>(settings.Filter));
-        }
+            requested = static_cast<ShadowFilterQuality>(static_cast<int>(settings.Filter));
     }
-    return GetFilterQuality();
+    if (const auto* budget = rs.GetDeviceRenderBudget())
+    {
+        const auto reqEnum = static_cast<Components::DirectionalShadowFilter>(static_cast<int>(requested));
+        if (ShadowFilterCostRank(reqEnum) > ShadowFilterCostRank(budget->ShadowFilter))
+            requested = static_cast<ShadowFilterQuality>(static_cast<int>(budget->ShadowFilter));
+    }
+    return requested;
 }
 
 ShadowFilterQuality ShadowMapRenderFeature::ResolveEffectiveFilterQuality(

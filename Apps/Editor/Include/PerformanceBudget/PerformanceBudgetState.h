@@ -17,6 +17,16 @@ class World;
 namespace GameEngine::Editor
 {
 
+struct ShaderWarmupStatus
+{
+    bool Compiling = false;
+    std::uint64_t Completed = 0;
+    std::uint64_t Total = 0;
+    std::uint64_t Remaining = 0;
+
+    bool operator==(const ShaderWarmupStatus&) const = default;
+};
+
 struct PerformanceBudgetHostServices
 {
     std::function<void(ECS::EntityHandle)> SelectEntity;
@@ -34,6 +44,8 @@ struct PerformanceBudgetHostServices
                        Settings::PerformancePreference)>
         ApplyDevicePreview;
     std::function<void()> RestoreDevicePreview;
+    std::function<void(std::uint32_t targetSampleCount)> PrewarmPreviewShaders;
+    std::function<ShaderWarmupStatus()> QueryShaderWarmupStatus;
 };
 
 /// Shared editor state backing both the Scene View toolbar widget and the dockable
@@ -65,6 +77,7 @@ public:
     bool GetPreviewDeviceLook();
     void SetPreviewDeviceLook(bool enabled);
     std::optional<Settings::DeviceTierProfile> GetActiveDeviceTierProfile();
+    ShaderWarmupStatus GetShaderWarmupStatus();
     void RestoreDevicePreview();
 
     void SetHostServices(PerformanceBudgetHostServices services);
@@ -94,6 +107,8 @@ private:
     PerformanceBudgetSample CaptureWithHostTimings() const;
     void RecomputeReport();
     void SyncDevicePreview();
+    void PrewarmActiveProfileShaders();
+    bool RefreshShaderWarmupStatus();
 
     bool m_Loaded = false;
     bool m_PersistEnabled = true;
@@ -107,6 +122,7 @@ private:
     PerformanceBudgetHostServices m_HostServices;
     PerformanceBudgetSample m_Sample;
     PerformanceBudgetReport m_Report;
+    ShaderWarmupStatus m_ShaderWarmup;
     Event<> m_Changed;
 };
 

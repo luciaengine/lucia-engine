@@ -3291,5 +3291,20 @@ Material* MaterialSystem::RegisterAndPrewarmMaterial(
     return mat;
 }
 
+MaterialSystem::SceneWarmProgress MaterialSystem::GetSceneWarmProgress() const
+{
+    if (!m_SceneWarm)
+        return {};
+    const auto progress = m_SceneWarm->GetProgress();
+    return {progress.PendingDraws, progress.AwaitingMaterials};
+}
+
+size_t MaterialSystem::WarmSceneDrawsForSampleCount(RenderServices& renderServices, uint32_t targetSampleCount)
+{
+    if (!m_SceneWarm)
+        return 0;
+    return m_SceneWarm->WarmForSampleCount(renderServices, targetSampleCount);
+}
+
 } // namespace Engine::Renderer
 } // namespace GameEngine

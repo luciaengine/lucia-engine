@@ -192,6 +192,17 @@
 	overflow-wrap: break-word;
 }
 
+.perf-budget-device-shader-warning {
+	padding: 6px 8px;
+	border-radius: var(--ui_radius_sm);
+	border-width: 1px;
+	border-color: var(--ui_color_warning_badge);
+	background-color: var(--ui_color_warning_background);
+	color: var(--ui_color_warning_text);
+	font-size: var(--ui_font_size_small);
+	overflow-wrap: break-word;
+}
+
 .perf-budget-scroll {
 	flex-grow: 1;
 	min-height: 0;

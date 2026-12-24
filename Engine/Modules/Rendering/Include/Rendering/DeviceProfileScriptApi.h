@@ -106,7 +106,7 @@ struct VolumetricFogQualitySettings
     /// Whether spatial filtering of fog froxels is permitted.
     bool FilterEnabled = true;
     /// Froxel lighting mode (0 = Off, 1 = Unified).
-    std::uint8_t FroxelLighting = 1u;
+    std::uint8_t FroxelLighting = 0u;
 };
 
 /// Active ocean quality values for the current device profile.

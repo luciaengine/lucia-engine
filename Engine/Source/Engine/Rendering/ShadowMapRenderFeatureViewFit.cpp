@@ -147,6 +147,14 @@ ShadowMapRenderFeature::ViewCascadeFitInputs ShadowMapRenderFeature::GatherFitIn
                           ? DirectionalShadowSettings{world.MaxShadowDistance, world.SplitLambda,
                                                       world.DepthBias, world.NormalBias}
                           : authored;
+    if (!world.HasOverride)
+    {
+        if (const auto* budget = rs.GetDeviceRenderBudget())
+        {
+            inputs.Settings.MaxShadowDistance =
+                std::max(1.0f, inputs.Settings.MaxShadowDistance * std::clamp(budget->ShadowDistanceScale, 0.1f, 1.0f));
+        }
+    }
     inputs.DistantClipmaps = world.HasOverride && world.Mode == Components::DirectionalShadowMode::DistantClipmaps;
     inputs.Settings.FitDistanceToScene = authored.FitDistanceToScene && !inputs.DistantClipmaps;
     inputs.DistanceFadeFraction = world.DistanceFadeFraction;

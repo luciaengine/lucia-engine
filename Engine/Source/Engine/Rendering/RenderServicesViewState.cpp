@@ -381,7 +381,10 @@ const ResolvedPathTracingSettings RenderServices::kDefaultPathTracingSettings{};
 
 void RenderServices::SetWorldPostProcessSettings(uint64 worldId, const PostProcessSettings& settings)
 {
-    m_WorldPostProcess[worldId] = settings;
+    PostProcessSettings effective = settings;
+    if (m_DeviceRenderBudget.has_value())
+        m_DeviceRenderBudget->ApplyTo(effective);
+    m_WorldPostProcess[worldId] = std::move(effective);
 }
 
 const PostProcessSettings& RenderServices::GetWorldPostProcessSettings(uint64 worldId) const
@@ -394,7 +397,13 @@ const PostProcessSettings& RenderServices::GetWorldPostProcessSettings(uint64 wo
 
 void RenderServices::SetWorldShadowSettings(uint64 worldId, const ResolvedShadowSettings& settings)
 {
-    m_WorldShadowSettings[worldId] = settings;
+    ResolvedShadowSettings effective = settings;
+    if (m_DeviceRenderBudget.has_value())
+    {
+        const bool supportsRT = m_Device && m_Device->GetCapabilities().supportsRayQuery;
+        m_DeviceRenderBudget->ApplyTo(effective, supportsRT);
+    }
+    m_WorldShadowSettings[worldId] = effective;
 }
 
 const ResolvedShadowSettings& RenderServices::GetWorldShadowSettings(uint64 worldId) const
@@ -407,7 +416,10 @@ const ResolvedShadowSettings& RenderServices::GetWorldShadowSettings(uint64 worl
 
 void RenderServices::SetWorldPathTracingSettings(uint64 worldId, const ResolvedPathTracingSettings& settings)
 {
-    m_WorldPathTracingSettings.InsertOrAssign(worldId, settings);
+    ResolvedPathTracingSettings effective = settings;
+    if (m_DeviceRenderBudget.has_value())
+        m_DeviceRenderBudget->ApplyTo(effective);
+    m_WorldPathTracingSettings.InsertOrAssign(worldId, effective);
 }
 
 const ResolvedPathTracingSettings& RenderServices::GetWorldPathTracingSettings(uint64 worldId) const
@@ -415,6 +427,21 @@ const ResolvedPathTracingSettings& RenderServices::GetWorldPathTracingSettings(u
     if (const auto* found = m_WorldPathTracingSettings.Find(worldId))
         return *found;
     return kDefaultPathTracingSettings;
+}
+
+void RenderServices::SetDeviceRenderBudget(const DeviceRenderBudget& budget)
+{
+    m_DeviceRenderBudget = budget;
+}
+
+void RenderServices::ClearDeviceRenderBudget()
+{
+    m_DeviceRenderBudget.reset();
+}
+
+const DeviceRenderBudget* RenderServices::GetDeviceRenderBudget() const
+{
+    return m_DeviceRenderBudget.has_value() ? &(*m_DeviceRenderBudget) : nullptr;
 }
 
 void RenderServices::SetWorldRenderContentDigest(uint64 worldId, uint64 digest)

@@ -550,6 +550,41 @@ TEST_F(DeviceTierProfileTest, GameConfigRoundTripsAndPreservesDefaultsWhenKeysAr
     EXPECT_EQ(loadedMobile.AssetQuality.MaxTextureSize, 512u);
     EXPECT_EQ(loaded.deviceProfiles.AssetOverrides.Resolve(baseAsset, DeviceTier::Mobile, false), replacementAsset);
 
+    // Rain, PostProcess, and shadow extras round-trip.
+    {
+        GameConfig richSaved;
+        richSaved.deviceProfiles = DeviceTierProfileSet::Defaults();
+        auto& handheld = richSaved.deviceProfiles.Tiers[static_cast<std::size_t>(DeviceTier::Handheld)];
+        handheld.Rain.Enabled = false;
+        handheld.Rain.IntensityScale = 0.25f;
+        handheld.Rain.LensRainAllowed = false;
+        handheld.PostProcess.VolumetricCloudsMaxQuality = 0;
+        handheld.PostProcess.SsrMaxSteps = 12;
+        handheld.PostProcess.BloomMaxOctaves = 2;
+        handheld.PostProcess.DofAllowed = false;
+        handheld.PostProcess.MotionBlurMaxSamples = 4;
+        handheld.PostProcess.SubsurfaceMaxHalfKernelTaps = 3;
+        handheld.ShadowAndPost.ScreenSpaceShadowsAllowed = false;
+        handheld.ShadowAndPost.DistanceFieldShadowsAllowed = false;
+        handheld.ShadowAndPost.DistanceFieldAoAllowed = false;
+        const std::filesystem::path richPath = temp.Path() / "rich.config";
+        ASSERT_TRUE(SaveGameConfig(richPath, richSaved));
+        const GameConfig richLoaded = LoadGameConfig(richPath);
+        const auto& lh = richLoaded.deviceProfiles.Tiers[static_cast<std::size_t>(DeviceTier::Handheld)];
+        EXPECT_FALSE(lh.Rain.Enabled);
+        EXPECT_FLOAT_EQ(lh.Rain.IntensityScale, 0.25f);
+        EXPECT_FALSE(lh.Rain.LensRainAllowed);
+        EXPECT_EQ(lh.PostProcess.VolumetricCloudsMaxQuality, 0);
+        EXPECT_EQ(lh.PostProcess.SsrMaxSteps, 12);
+        EXPECT_EQ(lh.PostProcess.BloomMaxOctaves, 2);
+        EXPECT_FALSE(lh.PostProcess.DofAllowed);
+        EXPECT_EQ(lh.PostProcess.MotionBlurMaxSamples, 4);
+        EXPECT_EQ(lh.PostProcess.SubsurfaceMaxHalfKernelTaps, 3);
+        EXPECT_FALSE(lh.ShadowAndPost.ScreenSpaceShadowsAllowed);
+        EXPECT_FALSE(lh.ShadowAndPost.DistanceFieldShadowsAllowed);
+        EXPECT_FALSE(lh.ShadowAndPost.DistanceFieldAoAllowed);
+    }
+
     // Backwards compatibility: missing keys keep defaults.
     const std::filesystem::path legacyPath = temp.Path() / "legacy.config";
     {
@@ -634,6 +669,158 @@ TEST_F(DeviceTierProfileTest, ScriptApiRoundTripsThroughGeneratedTable)
     ASSERT_EQ(table.ClearManualTierOverride(), GE_Result_Ok);
     ASSERT_EQ(table.GetActiveTier(&active), GE_Result_Ok);
     EXPECT_EQ(active, ScriptApi::DeviceTier::CompactDesktop);
+}
+
+TEST_F(DeviceTierProfileTest, DefaultsKeepExperimentalNextGenOffAndApplyNeverEnablesThem)
+{
+    ScopedNextGenRenderOptions restoreOptions;
+    ScopedEnvVar clearDenoiser("GE_DENOISER_MODE", nullptr);
+    ScopedEnvVar clearUpscale("GE_DENOISED_UPSCALE_MODE", nullptr);
+    ScopedEnvVar clearFroxel("GE_VOLUMETRIC_FROXEL_MODE", nullptr);
+
+    const DeviceTierProfileSet defaults = DeviceTierProfileSet::Defaults();
+    for (std::size_t i = 0; i < kDeviceTierCount; ++i)
+    {
+        const DeviceTierProfile& p = defaults.Tiers[i];
+        EXPECT_EQ(p.Denoiser.Mode, Rendering::Passes::DenoiserMode::Off) << "tier=" << i;
+        EXPECT_EQ(p.Denoiser.UpscaleMode, Rendering::Passes::DenoisedUpscaleMode::Off) << "tier=" << i;
+        EXPECT_EQ(p.VolumetricFog.FroxelLighting, Rendering::Passes::VolumetricFroxelLightingMode::Off)
+            << "tier=" << i;
+
+        const DeviceTierProfile q =
+            DeviceTierProfileSet::ApplyPerformancePreference(p, PerformancePreference::Quality);
+        EXPECT_EQ(q.Denoiser.Mode, Rendering::Passes::DenoiserMode::Off) << "quality tier=" << i;
+        EXPECT_EQ(q.Denoiser.UpscaleMode, Rendering::Passes::DenoisedUpscaleMode::Off) << "quality tier=" << i;
+        EXPECT_EQ(q.VolumetricFog.FroxelLighting, Rendering::Passes::VolumetricFroxelLightingMode::Off)
+            << "quality tier=" << i;
+    }
+
+    // Even a custom profile requesting experimental next-gen passes must never flip Off -> On.
+    Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::Off);
+    Rendering::Passes::SetDenoisedUpscaleMode(Rendering::Passes::DenoisedUpscaleMode::Off);
+    Rendering::Passes::SetVolumetricFroxelLightingMode(Rendering::Passes::VolumetricFroxelLightingMode::Off);
+
+    DeviceProfileManager& manager = EngineCore::GetInstance().GetDeviceProfileManager();
+    DeviceTierProfile custom = defaults.Tiers[static_cast<std::size_t>(DeviceTier::Desktop)];
+    custom.Denoiser.Mode = Rendering::Passes::DenoiserMode::SpatiotemporalSVGF;
+    custom.Denoiser.UpscaleMode = Rendering::Passes::DenoisedUpscaleMode::Auto;
+    custom.VolumetricFog.FroxelLighting = Rendering::Passes::VolumetricFroxelLightingMode::Unified;
+    manager.SetProfile(DeviceTier::Desktop, custom);
+    manager.SetManualTierOverride(DeviceTier::Desktop);
+
+    Engine::Renderer::RenderServices renderer;
+    manager.ApplyActiveProfile(nullptr, nullptr, &renderer);
+    EXPECT_EQ(Rendering::Passes::GetDenoiserMode(), Rendering::Passes::DenoiserMode::Off);
+    EXPECT_EQ(Rendering::Passes::GetDenoisedUpscaleMode(), Rendering::Passes::DenoisedUpscaleMode::Off);
+    EXPECT_EQ(Rendering::Passes::GetVolumetricFroxelLightingMode(),
+              Rendering::Passes::VolumetricFroxelLightingMode::Off);
+
+    // When a pass IS already enabled, a tier that sets Off must cap it down to Off.
+    Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::SpatiotemporalSVGF);
+    Rendering::Passes::SetDenoisedUpscaleMode(Rendering::Passes::DenoisedUpscaleMode::Auto);
+    Rendering::Passes::SetVolumetricFroxelLightingMode(Rendering::Passes::VolumetricFroxelLightingMode::Unified);
+    manager.SetManualTierOverride(DeviceTier::Mobile);
+    manager.ApplyActiveProfile(nullptr, nullptr, &renderer);
+    EXPECT_EQ(Rendering::Passes::GetDenoiserMode(), Rendering::Passes::DenoiserMode::Off);
+    EXPECT_EQ(Rendering::Passes::GetDenoisedUpscaleMode(), Rendering::Passes::DenoisedUpscaleMode::Off);
+    EXPECT_EQ(Rendering::Passes::GetVolumetricFroxelLightingMode(),
+              Rendering::Passes::VolumetricFroxelLightingMode::Off);
+}
+
+TEST_F(DeviceTierProfileTest, ApplyActiveProfilePublishesRenderBudgetAndClampsAllSubsystems)
+{
+    DeviceProfileManager& manager = EngineCore::GetInstance().GetDeviceProfileManager();
+    manager.SetManualTierOverride(DeviceTier::Mobile);
+    manager.SetPerformancePreference(PerformancePreference::Auto);
+
+    Engine::Renderer::RenderServices renderer;
+    manager.ApplyActiveProfile(nullptr, nullptr, &renderer);
+    const Engine::Renderer::DeviceRenderBudget* budget = renderer.GetDeviceRenderBudget();
+    ASSERT_NE(budget, nullptr);
+    EXPECT_FALSE(budget->RayTracingEnabled);
+    EXPECT_FALSE(budget->VolumetricCloudsAllowed);
+    EXPECT_FALSE(budget->SsrAllowed);
+    EXPECT_FALSE(budget->AoAllowed);
+    EXPECT_FALSE(budget->DofAllowed);
+    EXPECT_FALSE(budget->MotionBlurAllowed);
+    EXPECT_FALSE(budget->SubsurfaceAllowed);
+    EXPECT_FALSE(budget->LensRainAllowed);
+    EXPECT_FALSE(budget->OceanPlanarReflectionsAllowed);
+    EXPECT_FALSE(budget->OceanRefractionAllowed);
+    EXPECT_FALSE(budget->OceanUnderwaterCausticsAllowed);
+    EXPECT_FLOAT_EQ(budget->GrassDensityScale, 0.35f);
+    EXPECT_FLOAT_EQ(budget->GrassDistanceScale, 0.40f);
+
+    Engine::Renderer::PostProcessSettings pp{};
+    pp.VolumetricFogIntensity = 1.0f;
+    pp.VolumetricFogXYCellSizePixels = 8;
+    pp.VolumetricFogZSliceCount = 128;
+    pp.VolumetricFogMaxDistance = 200.0f;
+    pp.VolumetricFogTemporalEnabled = 1;
+    pp.FogGlowEnabled = 1;
+    pp.FogGlowIntensity = 0.5f;
+    pp.CloudsDensityMultiplier = 1.0f;
+    pp.CloudsQuality = 3;
+    pp.RainSettingsActive = 1;
+    pp.RainIntensity = 1.0f;
+    pp.LensRainIntensity = 0.8f;
+    pp.SSSRIntensity = 1.0f;
+    pp.ReflectionMode = 2;
+    pp.AOIntensity = 1.0f;
+    pp.AOMode = 1;
+    pp.BloomOctaves = 6;
+    pp.BloomDepthVeilEnabled = 1;
+    pp.DofIntensity = 1.0f;
+    pp.MotionBlurIntensity = 1.0f;
+    pp.SubsurfaceScatterScale = 1.0f;
+    pp.SurfaceBlendQuality = static_cast<int32>(Components::SurfaceBlendQuality::Ultra);
+    renderer.SetWorldPostProcessSettings(1u, pp);
+
+    const auto& clampedPp = renderer.GetWorldPostProcessSettings(1u);
+    EXPECT_GE(clampedPp.VolumetricFogXYCellSizePixels, 16);
+    EXPECT_LE(clampedPp.VolumetricFogZSliceCount, 48);
+    EXPECT_LT(clampedPp.VolumetricFogMaxDistance, 200.0f);
+    EXPECT_EQ(clampedPp.VolumetricFogTemporalEnabled, 0);
+    EXPECT_EQ(clampedPp.FogGlowEnabled, 0);
+    EXPECT_FLOAT_EQ(clampedPp.CloudsDensityMultiplier, 0.0f);
+    EXPECT_FLOAT_EQ(clampedPp.RainIntensity, 0.45f);
+    EXPECT_FLOAT_EQ(clampedPp.LensRainIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(clampedPp.SSSRIntensity, 0.0f);
+    EXPECT_EQ(clampedPp.ReflectionMode, 0);
+    EXPECT_FLOAT_EQ(clampedPp.AOIntensity, 0.0f);
+    EXPECT_LE(clampedPp.BloomOctaves, 3);
+    EXPECT_EQ(clampedPp.BloomDepthVeilEnabled, 0);
+    EXPECT_FLOAT_EQ(clampedPp.DofIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(clampedPp.MotionBlurIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(clampedPp.SubsurfaceScatterScale, 0.0f);
+    EXPECT_EQ(clampedPp.SurfaceBlendQuality, static_cast<int32>(Components::SurfaceBlendQuality::Low));
+
+    // ShadowSettings: Grid5x5 (enum 0) costs MORE than Grid3x3 (enum 1) and must still be clamped to Grid3x3.
+    Engine::Renderer::ResolvedShadowSettings shadows{};
+    shadows.HasOverride = true;
+    shadows.Mode = Components::DirectionalShadowMode::RayTraced;
+    shadows.Filter = Components::DirectionalShadowFilter::Grid5x5;
+    shadows.MaxShadowDistance = 200.0f;
+    shadows.ScreenSpaceShadows = true;
+    shadows.DistanceFieldShadows = true;
+    shadows.DistanceFieldAO = true;
+    renderer.SetWorldShadowSettings(1u, shadows);
+    const auto& clampedShadows = renderer.GetWorldShadowSettings(1u);
+    EXPECT_EQ(clampedShadows.Mode, Components::DirectionalShadowMode::Cascades);
+    EXPECT_EQ(clampedShadows.Filter, Components::DirectionalShadowFilter::Grid3x3);
+    EXPECT_NEAR(clampedShadows.MaxShadowDistance, 90.0f, 1e-3f);
+    EXPECT_FALSE(clampedShadows.ScreenSpaceShadows);
+    EXPECT_FALSE(clampedShadows.DistanceFieldShadows);
+    EXPECT_FALSE(clampedShadows.DistanceFieldAO);
+
+    // Path tracing disabled on Mobile.
+    Engine::Renderer::ResolvedPathTracingSettings pt{};
+    pt.Enabled = true;
+    renderer.SetWorldPathTracingSettings(1u, pt);
+    EXPECT_FALSE(renderer.GetWorldPathTracingSettings(1u).Enabled);
+
+    renderer.ClearDeviceRenderBudget();
+    EXPECT_EQ(renderer.GetDeviceRenderBudget(), nullptr);
 }
 
 } // namespace

@@ -70,6 +70,8 @@
 #include "Editor/Shortcuts/DiagnosticShortcuts.h"
 #include "Core/Engine.h"
 #include "Engine/Build/GameConfig.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "SceneLoadTracker/SceneLoadTracker.h"
 #include "Core/Time.h"
 #include "Core/WindowInputRouter.h"
 #if defined(__EMSCRIPTEN__)
@@ -2251,6 +2253,8 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         float PrevLodErrorBudgetPx = Rendering::kDefaultLodErrorBudgetPx;
         bool HadSurfaceBlend = false;
         Engine::Renderer::SurfaceBlendSettings PrevSurfaceBlend{};
+        bool HadDeviceRenderBudget = false;
+        Engine::Renderer::DeviceRenderBudget PrevDeviceRenderBudget{};
     };
     auto devicePreviewSnapshot = std::make_shared<DevicePreviewSnapshot>();
     const auto hasEnvOverride = [](const char* name) {
@@ -2308,6 +2312,15 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                     devicePreviewSnapshot->HadSurfaceBlend = true;
                     devicePreviewSnapshot->PrevSurfaceBlend = surfaceBlend->GetProjectSettings();
                 }
+                if (const auto* existingBudget = renderServices->GetDeviceRenderBudget())
+                {
+                    devicePreviewSnapshot->HadDeviceRenderBudget = true;
+                    devicePreviewSnapshot->PrevDeviceRenderBudget = *existingBudget;
+                }
+                else
+                {
+                    devicePreviewSnapshot->HadDeviceRenderBudget = false;
+                }
             }
         }
 
@@ -2342,13 +2355,30 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             renderQuality.ApplyRenderScaleTo(*renderServices);
             renderServices->SetDrawWorldAtFullDensity(profile.Quality.DrawWorldAtFullDensity);
             renderServices->SetLODErrorBudgetPx(profile.Quality.LodErrorBudgetPx);
+            renderServices->SetDeviceRenderBudget(profile.ToRenderBudget());
 
-            if (!hasEnvOverride("GE_DENOISER_MODE"))
-                Rendering::Passes::SetDenoiserMode(profile.Denoiser.Mode);
-            if (!hasEnvOverride("GE_DENOISED_UPSCALE_MODE"))
-                Rendering::Passes::SetDenoisedUpscaleMode(profile.Denoiser.UpscaleMode);
-            if (!hasEnvOverride("GE_VOLUMETRIC_FROXEL_MODE"))
-                Rendering::Passes::SetVolumetricFroxelLightingMode(profile.VolumetricFog.FroxelLighting);
+            // Treat opt-in experimental next-gen passes strictly as ceilings:
+            // never flip an Off pass On during Device Preview.
+            if (!hasEnvOverride("GE_DENOISER_MODE") &&
+                Rendering::Passes::GetDenoiserMode() != Rendering::Passes::DenoiserMode::Off &&
+                profile.Denoiser.Mode == Rendering::Passes::DenoiserMode::Off)
+            {
+                Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::Off);
+            }
+            if (!hasEnvOverride("GE_DENOISED_UPSCALE_MODE") &&
+                Rendering::Passes::GetDenoisedUpscaleMode() != Rendering::Passes::DenoisedUpscaleMode::Off &&
+                profile.Denoiser.UpscaleMode == Rendering::Passes::DenoisedUpscaleMode::Off)
+            {
+                Rendering::Passes::SetDenoisedUpscaleMode(Rendering::Passes::DenoisedUpscaleMode::Off);
+            }
+            if (!hasEnvOverride("GE_VOLUMETRIC_FROXEL_MODE") &&
+                Rendering::Passes::GetVolumetricFroxelLightingMode() !=
+                    Rendering::Passes::VolumetricFroxelLightingMode::Off &&
+                profile.VolumetricFog.FroxelLighting == Rendering::Passes::VolumetricFroxelLightingMode::Off)
+            {
+                Rendering::Passes::SetVolumetricFroxelLightingMode(
+                    Rendering::Passes::VolumetricFroxelLightingMode::Off);
+            }
 
             if (auto* surfaceBlend = renderServices->GetFeature<Engine::Renderer::SurfaceBlendFeature>())
             {
@@ -2422,9 +2452,66 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                 if (auto* surfaceBlend = renderServices->GetFeature<Engine::Renderer::SurfaceBlendFeature>())
                     surfaceBlend->SetProjectSettings(devicePreviewSnapshot->PrevSurfaceBlend);
             }
+            if (devicePreviewSnapshot->HadDeviceRenderBudget)
+                renderServices->SetDeviceRenderBudget(devicePreviewSnapshot->PrevDeviceRenderBudget);
+            else
+                renderServices->ClearDeviceRenderBudget();
         }
 
         devicePreviewSnapshot->Active = false;
+    };
+    perfBudgetServices.PrewarmPreviewShaders = [this](std::uint32_t targetSampleCount) {
+        Engine::Renderer::RenderServices* renderServices =
+            (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->renderCtx)
+                ? m_Windows[0]->renderCtx->GetRenderServices()
+                : nullptr;
+        if (renderServices == nullptr)
+            return;
+        renderServices->Materials().WarmSceneDrawsForSampleCount(*renderServices, targetSampleCount);
+        if (targetSampleCount != 1u)
+            renderServices->Materials().WarmSceneDrawsForSampleCount(*renderServices, 1u);
+    };
+    perfBudgetServices.QueryShaderWarmupStatus = [this]() -> Editor::ShaderWarmupStatus {
+        Editor::ShaderWarmupStatus status{};
+        EngineCore& engine = EngineCore::GetInstance();
+        if (!engine.IsInitialized())
+            return status;
+        if (Engine::Renderer::RenderServices* renderServices =
+                (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->renderCtx)
+                    ? m_Windows[0]->renderCtx->GetRenderServices()
+                    : nullptr)
+        {
+            const auto prewarm = renderServices->Materials().GetPrewarmProgress();
+            const std::uint64_t remaining = prewarm.submitted > prewarm.completed
+                ? (prewarm.submitted - prewarm.completed)
+                : 0u;
+            status.Completed += prewarm.completed;
+            status.Total += prewarm.submitted;
+            status.Remaining += remaining;
+
+            const auto warm = renderServices->Materials().GetSceneWarmProgress();
+            const std::uint64_t warmRemaining =
+                static_cast<std::uint64_t>(warm.PendingDraws + warm.AwaitingMaterials);
+            if (warmRemaining > 0u)
+            {
+                status.Total += warmRemaining;
+                status.Remaining += warmRemaining;
+            }
+        }
+        const SceneLoadTracker::LoadStatus loadStatus = engine.GetSceneLoadTracker().GetStatus();
+        for (const SceneLoadTracker::CategoryStatus& row : loadStatus.Categories)
+        {
+            if (row.Id == "shader.base-compile" || row.Id == "shader.variant" || row.Id == "gpu.pipeline")
+            {
+                const std::uint64_t pending =
+                    row.Queued + row.Running + row.Background + row.GatePending;
+                status.Completed += row.Done;
+                status.Total += row.Done + pending;
+                status.Remaining += pending;
+            }
+        }
+        status.Compiling = status.Remaining > 0u;
+        return status;
     };
     Editor::PerformanceBudgetState::Get().SetHostServices(std::move(perfBudgetServices));
     m_SceneEditor = std::make_unique<GameEngine::Editor::SceneEditorController>();

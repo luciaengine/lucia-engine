@@ -116,6 +116,20 @@
 	color: var(--ui_color_text_bright);
 }
 
+.perf-budget-shader-warn {
+	height: 22px;
+	padding: 0 6px;
+	border-radius: var(--ui_radius_sm);
+	border-width: 1px;
+	border-color: var(--ui_color_warning_badge);
+	background-color: var(--ui_color_warning_background);
+	color: var(--ui_color_warning_text);
+	font-family: var(--ui_font_mono);
+	font-size: var(--ui_font_size_small);
+	text-align: center;
+	flex-shrink: 0;
+}
+
 .perf-budget-warning-btn {
 	width: 24px;
 	height: 24px;

@@ -1694,6 +1694,8 @@ void ApplyPerViewPostProcess(RenderServices& rs, uint64 worldId, const ViewDesc&
         perView.LensRainIntensity = 0.0f;
     if (any)
     {
+        if (const auto* budget = rs.GetDeviceRenderBudget())
+            budget->ApplyTo(perView);
         rs.Views().SetViewPostProcessOverride(view.id, perView);
         rs.Views().SetViewVolumetricFogVolumesOverride(view.id, std::move(viewStack.FogVolumes));
     }

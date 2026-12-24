@@ -32,6 +32,7 @@ class World;
 namespace Engine::Renderer
 {
 class RenderServices;
+struct DeviceRenderBudget;
 struct ResolvedPathTracingSettings;
 struct VolumetricFogSettings;
 } // namespace Engine::Renderer
@@ -177,7 +178,7 @@ struct DeviceTierProfile
         bool TemporalEnabled = true;
         bool FilterEnabled = true;
         Rendering::Passes::VolumetricFroxelLightingMode FroxelLighting =
-            Rendering::Passes::VolumetricFroxelLightingMode::Unified;
+            Rendering::Passes::VolumetricFroxelLightingMode::Off;
 
         bool operator==(const VolumetricFogProfile&) const = default;
 
@@ -205,10 +206,46 @@ struct DeviceTierProfile
         bool operator==(const GrassProfile&) const = default;
     };
 
+    struct RainProfile
+    {
+        bool Enabled = true;
+        float IntensityScale = 1.0f;
+        bool LensRainAllowed = true;
+
+        bool operator==(const RainProfile&) const = default;
+    };
+
+    struct PostProcessProfile
+    {
+        bool VolumetricCloudsAllowed = true;
+        int32 VolumetricCloudsMaxQuality = 3; // 0=Low, 1=Medium, 2=High, 3=Ultra
+        bool SsrAllowed = true;
+        int32 SsrMaxSteps = 64;
+        int32 SsrMaxSampleQuality = 2; // 0=Low, 1=Medium, 2=High
+        bool SsrMultiBounceAllowed = true;
+        bool AoAllowed = true;
+        int32 BloomMaxOctaves = 6;
+        bool BloomDepthVeilAllowed = true;
+        bool FogGlowAllowed = true;
+        int32 FogGlowMaxQuality = 2;
+        int32 FogGlowMaxOctaves = 6;
+        bool DofAllowed = true;
+        int32 DofMaxSamplingQuality = 2;
+        bool MotionBlurAllowed = true;
+        int32 MotionBlurMaxSamples = 16;
+        bool SubsurfaceAllowed = true;
+        int32 SubsurfaceMaxHalfKernelTaps = 8;
+
+        bool operator==(const PostProcessProfile&) const = default;
+    };
+
     struct ShadowAndPostProfile
     {
         Components::DirectionalShadowFilter ShadowFilter = Components::DirectionalShadowFilter::PCSS;
         float ShadowDistanceScale = 1.0f;
+        bool ScreenSpaceShadowsAllowed = true;
+        bool DistanceFieldShadowsAllowed = true;
+        bool DistanceFieldAoAllowed = true;
         Engine::Renderer::GtaoQuality AmbientOcclusionQuality = Engine::Renderer::GtaoQuality::High;
         Components::SurfaceBlendQuality SurfaceBlendQuality = Components::SurfaceBlendQuality::High;
 
@@ -233,8 +270,12 @@ struct DeviceTierProfile
     VolumetricFogProfile VolumetricFog{};
     OceanProfile Ocean{};
     GrassProfile Grass{};
+    RainProfile Rain{};
+    PostProcessProfile PostProcess{};
     ShadowAndPostProfile ShadowAndPost{};
     AssetQualityProfile AssetQuality{};
+
+    Engine::Renderer::DeviceRenderBudget ToRenderBudget() const;
 };
 
 /// Per-tier asset substitution entry (shaders, materials, meshes, or textures).

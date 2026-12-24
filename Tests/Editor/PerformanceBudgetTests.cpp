@@ -1856,6 +1856,7 @@ TEST_F(PerformanceBudgetUiTests, ToolbarPreviewButtonAndPanelDeviceTierSectionSt
 
     PerformanceBudgetState& state = PerformanceBudgetState::Get();
     state.SetHostServices(std::move(services));
+    state.SetPlatform(TargetPlatform::None);
     state.SetPlatform(TargetPlatform::SteamDeck);
     state.CommitTargetFps(60);
 
@@ -1926,6 +1927,72 @@ TEST_F(PerformanceBudgetUiTests, ToolbarPreviewButtonAndPanelDeviceTierSectionSt
     state.SetPlatform(TargetPlatform::None);
     EXPECT_TRUE(previewBtn->HasClass("hidden"));
     EXPECT_TRUE(deviceCard->HasClass("hidden"));
+}
+
+TEST_F(PerformanceBudgetUiTests, SwitchingPlatformPrewarmsShadersAndDisplaysCompilationWarning)
+{
+    std::vector<std::uint32_t> prewarmedSamples;
+    ShaderWarmupStatus warmup{true, 12u, 30u, 18u};
+    PerformanceBudgetHostServices services;
+    services.PrewarmPreviewShaders = [&prewarmedSamples](std::uint32_t samples) {
+        prewarmedSamples.push_back(samples);
+    };
+    services.QueryShaderWarmupStatus = [&warmup]() { return warmup; };
+
+    PerformanceBudgetState& state = PerformanceBudgetState::Get();
+    state.SetHostServices(std::move(services));
+    state.SetPlatform(TargetPlatform::None);
+    state.SetPlatform(TargetPlatform::SteamDeck);
+    ASSERT_FALSE(prewarmedSamples.empty());
+    EXPECT_EQ(prewarmedSamples.back(), 1u);
+    EXPECT_TRUE(state.GetShaderWarmupStatus().Compiling);
+    EXPECT_EQ(state.GetShaderWarmupStatus().Remaining, 18u);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto widgetOwned = std::make_unique<ScenePerformanceBudgetWidget>();
+    ScenePerformanceBudgetWidget* widget = widgetOwned.get();
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+
+    auto rootOwned = std::make_unique<UIElement>();
+    rootOwned->AddChild(std::move(widgetOwned));
+    rootOwned->AddChild(std::move(panelOwned));
+    manager.SetRoot(std::move(rootOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    Label* panelWarn = nullptr;
+    Label* postRainSummary = nullptr;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        panelWarn = dynamic_cast<Label*>(panel->FindById("PerfBudgetDeviceShaderWarning"_sid));
+        postRainSummary = dynamic_cast<Label*>(panel->FindById("PerfBudgetDevicePostRainSummary"_sid));
+        if (panelWarn && postRainSummary)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    auto* toolbarWarn = dynamic_cast<Label*>(widget->FindById("PerfBudgetShaderWarnLabel"_sid));
+    ASSERT_NE(toolbarWarn, nullptr);
+    ASSERT_NE(panelWarn, nullptr);
+    ASSERT_NE(postRainSummary, nullptr);
+
+    EXPECT_FALSE(toolbarWarn->HasClass("hidden"));
+    EXPECT_NE(toolbarWarn->GetText().find("18"), std::string::npos);
+    EXPECT_FALSE(panelWarn->HasClass("hidden"));
+    EXPECT_NE(panelWarn->GetText().find("12/30"), std::string::npos);
+    EXPECT_NE(postRainSummary->GetText().find("Rain:"), std::string::npos);
+
+    // Draining shader compilation hides both warnings cleanly.
+    warmup = {false, 30u, 30u, 0u};
+    state.RefreshFromEngine();
+    manager.GetDispatcher()->Drain();
+    EXPECT_FALSE(state.GetShaderWarmupStatus().Compiling);
+    EXPECT_TRUE(toolbarWarn->HasClass("hidden"));
+    EXPECT_TRUE(panelWarn->HasClass("hidden"));
 }
 
 } // namespace GameEngine::Editor

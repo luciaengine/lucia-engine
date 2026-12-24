@@ -170,7 +170,10 @@ AONode::ViewState& AONode::ViewStateFor(uint32_t viewId)
 
 void AONode::DeclareForView(ViewDeclare& d)
 {
-    const auto quality = GetGtaoQualitySettings(m_Quality);
+    GtaoQuality effectiveQuality = m_Quality;
+    if (const auto* budget = d.Services.GetDeviceRenderBudget())
+        effectiveQuality = std::min(effectiveQuality, budget->AmbientOcclusionQuality);
+    const auto quality = GetGtaoQualitySettings(effectiveQuality);
     if (!m_Sampler.IsValid())
         return;
     const auto settings = d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
@@ -308,7 +311,7 @@ void AONode::DeclareForView(ViewDeclare& d)
         const auto* currentCamera = d.Services.Views().FindCameraData(d.View.cameraId);
         if (!currentCamera)
             return;
-        const GtaoHistoryKey historyKey{w, h, static_cast<uint32_t>(d.View.cameraId), m_Quality,
+        const GtaoHistoryKey historyKey{w, h, static_cast<uint32_t>(d.View.cameraId), effectiveQuality,
                                         settings.AORadius, settings.AOThickness, settings.AOIntensity, d.View.worldId};
         const uint32_t parity = view.Committed.Parity ^ 1u;
         bool freshAO = false;
@@ -668,7 +671,10 @@ void AONode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const auto settings = ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
     if (!settings.IsAOActive())
         return;
-    const auto quality = GetGtaoQualitySettings(m_Quality);
+    GtaoQuality effectiveQuality = m_Quality;
+    if (const auto* budget = ahead.Services.GetDeviceRenderBudget())
+        effectiveQuality = std::min(effectiveQuality, budget->AmbientOcclusionQuality);
+    const auto quality = GetGtaoQualitySettings(effectiveQuality);
     for (size_t i = 0; i < StageCount; ++i)
         if (DispatchesStage(i, quality) && !m_Shaders[i].Pipeline.IsValid())
             return;

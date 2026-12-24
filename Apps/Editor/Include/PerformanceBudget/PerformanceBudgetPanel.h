@@ -84,6 +84,8 @@ private:
     UIElement::WeakRef<Label> m_DeviceRtSummary;
     UIElement::WeakRef<Label> m_DeviceFogOceanSummary;
     UIElement::WeakRef<Label> m_DeviceGrassAssetSummary;
+    UIElement::WeakRef<Label> m_DevicePostRainSummary;
+    UIElement::WeakRef<Label> m_DeviceShaderWarning;
     UIElement::WeakRef<ScrollView> m_Scroll;
     UIElement::WeakRef<UIElement> m_ScrollContent;
     UIElement::WeakRef<Foldout> m_PromptFoldout;

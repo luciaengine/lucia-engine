@@ -158,6 +158,7 @@ void ScenePerformanceBudgetWidget::LoadLayout()
     m_LikelihoodBar = MakeWeakRef(dynamic_cast<ProgressBar*>(FindById("PerfBudgetLikelihoodBar"_sid)));
     m_LikelihoodLabel = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetLikelihoodLabel"_sid)));
     m_PreviewButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetPreviewBtn"_sid)));
+    m_ShaderWarnLabel = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetShaderWarnLabel"_sid)));
     m_WarningButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetWarningBtn"_sid)));
     m_OpenPanelButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetOpenPanelBtn"_sid)));
 }
@@ -309,8 +310,25 @@ void ScenePerformanceBudgetWidget::SyncFromState()
     {
         if (Button* previewBtn = m_PreviewButton.Get())
             previewBtn->RemoveClass("active");
+        PerformanceBudgetPanel::SetElementVisible(m_ShaderWarnLabel.Get(), false);
         PerformanceBudgetPanel::SetElementVisible(m_WarningButton.Get(), false);
         return;
+    }
+
+    const ShaderWarmupStatus warmup = state.GetShaderWarmupStatus();
+    if (Label* shaderWarn = m_ShaderWarnLabel.Get())
+    {
+        PerformanceBudgetPanel::SetElementVisible(shaderWarn, warmup.Compiling);
+        if (warmup.Compiling)
+        {
+            shaderWarn->SetText(warmup.Remaining > 0
+                ? std::format("Shaders: {} left", warmup.Remaining)
+                : std::string("Shaders compiling..."));
+            shaderWarn->SetTooltip(std::format(
+                "Warning: shaders and materials are still compiling for the selected device profile ({} / {}). Visual artifacts or missing meshes may appear until complete.",
+                warmup.Completed,
+                warmup.Total));
+        }
     }
 
     if (Button* previewBtn = m_PreviewButton.Get())
@@ -324,7 +342,7 @@ void ScenePerformanceBudgetWidget::SyncFromState()
         const std::optional<Settings::DeviceTier> tier = DeviceTierForTargetPlatform(report.Platform);
         const char* tierName = tier.has_value() ? Settings::DeviceTierToToken(*tier) : "none";
         previewBtn->SetTooltip(std::format(
-            "Preview {} device tier look in the viewport ({}): applies render scale, anti-aliasing, LOD error budget, denoiser, volumetric froxel lighting, surface blend quality, and update budgets.",
+            "Preview {} device tier look in the viewport ({}): applies render scale, anti-aliasing, LOD error budget, fog, clouds, rain, ocean, grass, shadows, post-process, ambient occlusion, surface blend, and update budgets.",
             tierName,
             previewActive ? "On" : "Off"));
     }

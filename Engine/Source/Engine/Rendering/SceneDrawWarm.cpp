@@ -38,7 +38,10 @@ void SceneDrawWarm::Note(Rendering::MeshGPUHandle mesh, const GUID& materialGuid
 {
     if (!mesh.IsValid() || materialGuid.IsNull())
         return;
-    if (!m_Noted.insert({static_cast<uint64_t>(mesh), materialGuid}).second)
+    const auto drawKey = std::make_pair(static_cast<uint64_t>(mesh), materialGuid);
+    if (m_KnownSet.insert(drawKey).second)
+        m_KnownDraws.push_back({mesh, materialGuid});
+    if (!m_Noted.insert(drawKey).second)
         return;
     m_Pending.push_back({mesh, materialGuid});
     if (m_EpisodeOpen)
@@ -51,16 +54,10 @@ void SceneDrawWarm::Note(Rendering::MeshGPUHandle mesh, const GUID& materialGuid
 
 size_t SceneDrawWarm::Step(RenderServices& renderServices)
 {
-    if (!m_EpisodeOpen)
-        return 0;
-    ++m_EpisodeFrames;
-    if (m_Pending.empty())
-    {
-        SettleEpisode(renderServices);
-        return 0;
-    }
-    // A view that has declared no world pass has neither keywords nor formats to warm for yet.
+    // Detect sample-count changes on any active world view (e.g. MSAA 4x <-> FXAA/TAA 1x)
+    // and automatically re-warm known scene draws for the new sample count.
     std::vector<WorldView> views;
+    bool sampleCountChanged = false;
     for (const Rendering::ViewDesc& view : renderServices.Views().GetViews())
     {
         const std::optional<Rendering::MaterialKeyword> keywords =
@@ -72,8 +69,46 @@ size_t SceneDrawWarm::Step(RenderServices& renderServices)
             const Rendering::PipelineFormatKey prepassFormats =
                 relief != ReliefDepthSource::NoPrepass ? renderServices.Views().GetViewPrepassFormatKey(view.id)
                                                        : Rendering::PipelineFormatKey{};
+            const uint32_t samples = std::max<uint32_t>(1u, formats.RasterizationSamples);
+            if (const uint32_t* prev = m_LastWarmedViewSamples.Find(static_cast<uint64_t>(view.id)))
+            {
+                if (*prev != samples)
+                    sampleCountChanged = true;
+            }
+            m_LastWarmedViewSamples.InsertOrAssign(static_cast<uint64_t>(view.id), samples);
             views.push_back({*keywords, relief, formats, prepassFormats});
         }
+    }
+    if (sampleCountChanged && !m_KnownDraws.empty())
+    {
+        const Rendering::MeshGPURegistry& meshes = renderServices.GetMeshGPURegistry();
+        std::erase_if(m_KnownDraws, [this, &meshes](const NotedDraw& draw) {
+            if (meshes.Find(draw.Mesh) != nullptr)
+                return false;
+            m_KnownSet.erase({static_cast<uint64_t>(draw.Mesh), draw.Material});
+            return true;
+        });
+        for (const NotedDraw& draw : m_KnownDraws)
+        {
+            if (m_Noted.insert({static_cast<uint64_t>(draw.Mesh), draw.Material}).second)
+                m_Pending.push_back(draw);
+        }
+        if (!m_Pending.empty() && !m_EpisodeOpen)
+        {
+            m_EpisodeOpen = true;
+            m_EpisodeStart = std::chrono::steady_clock::now();
+            m_EpisodeFrames = 0;
+            m_EpisodeDraws = 0;
+        }
+    }
+
+    if (!m_EpisodeOpen)
+        return 0;
+    ++m_EpisodeFrames;
+    if (m_Pending.empty())
+    {
+        SettleEpisode(renderServices);
+        return 0;
     }
     if (views.empty())
         return 0;
@@ -156,8 +191,80 @@ bool SceneDrawWarm::WarmDraw(const NotedDraw& draw, RenderServices& renderServic
             for (const WorldView& view : views)
                 variants.WarmPrepassVariant(*material, head.DrawVertexFlags, entry->topology, head.Choice.Keywords,
                                             frontFace, view.PrepassFormats);
+        if (fades && DepthPassDrawsCrossfadeTails(DepthPassType::Prepass))
+        {
+            const DepthSegmentPipelineChoice tail = ChooseDepthSegmentPipeline(
+                head.Choice.Keywords, head.Choice.UseSharedDepth, head.Choice.ComposesFragment, true);
+            for (const WorldView& view : views)
+                variants.WarmPrepassVariant(*material, head.DrawVertexFlags, entry->topology, tail.Keywords,
+                                            frontFace, view.PrepassFormats);
+        }
     }
     return true;
+}
+
+size_t SceneDrawWarm::WarmForSampleCount(RenderServices& renderServices, uint32_t targetSampleCount)
+{
+    uint32_t samples = targetSampleCount;
+    if (samples != 1u && samples != 2u && samples != 4u && samples != 8u)
+        samples = 1u;
+    std::vector<WorldView> views;
+    for (const Rendering::ViewDesc& view : renderServices.Views().GetViews())
+    {
+        const std::optional<Rendering::MaterialKeyword> keywords =
+            renderServices.Views().GetViewDeclaredWorldPassKeywords(view.id);
+        Rendering::PipelineFormatKey formats = renderServices.Views().GetViewWorldColorFormatKey(view.id);
+        if (keywords && formats.ColorCount != 0)
+        {
+            formats.RasterizationSamples = static_cast<uint8_t>(samples);
+            ReliefDepthSource relief = renderServices.Views().GetViewWorldReliefDepthSource(view.id);
+            if (samples == 1u && relief == ReliefDepthSource::PrepassReadableMultisample)
+                relief = ReliefDepthSource::PrepassReadable;
+            else if (samples > 1u && relief == ReliefDepthSource::PrepassReadable)
+                relief = ReliefDepthSource::PrepassReadableMultisample;
+            Rendering::PipelineFormatKey prepassFormats =
+                relief != ReliefDepthSource::NoPrepass ? renderServices.Views().GetViewPrepassFormatKey(view.id)
+                                                       : Rendering::PipelineFormatKey{};
+            prepassFormats.RasterizationSamples = static_cast<uint8_t>(samples);
+            views.push_back({*keywords, relief, formats, prepassFormats});
+        }
+    }
+    if (views.empty() || m_KnownDraws.empty())
+        return 0;
+
+    const Rendering::MeshGPURegistry& meshes = renderServices.GetMeshGPURegistry();
+    std::erase_if(m_KnownDraws, [this, &meshes](const NotedDraw& draw) {
+        if (meshes.Find(draw.Mesh) != nullptr)
+            return false;
+        m_KnownSet.erase({static_cast<uint64_t>(draw.Mesh), draw.Material});
+        return true;
+    });
+
+    size_t requested = 0;
+    for (const NotedDraw& draw : m_KnownDraws)
+    {
+        if (WarmDraw(draw, renderServices, views))
+        {
+            ++requested;
+            m_Awaiting.Insert(draw.Material);
+        }
+        else if (m_Noted.insert({static_cast<uint64_t>(draw.Mesh), draw.Material}).second)
+        {
+            m_Pending.push_back(draw);
+        }
+    }
+    if ((requested > 0 || !m_Pending.empty()) && !m_EpisodeOpen)
+    {
+        m_EpisodeOpen = true;
+        m_EpisodeStart = std::chrono::steady_clock::now();
+        m_EpisodeFrames = 0;
+        m_EpisodeDraws = static_cast<uint32_t>(requested);
+    }
+    else if (requested > 0)
+    {
+        m_EpisodeDraws += static_cast<uint32_t>(requested);
+    }
+    return requested;
 }
 
 } // namespace GameEngine::Engine::Renderer

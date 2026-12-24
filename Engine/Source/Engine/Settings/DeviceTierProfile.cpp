@@ -5,6 +5,7 @@
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
+#include "Engine/Rendering/DeviceRenderBudget.h"
 #include "Engine/Rendering/DynamicResolutionController.h"
 #include "Engine/Rendering/LodProjectSettings.h"
 #include "Engine/Rendering/NextGenRenderProjectSettings.h"
@@ -151,6 +152,16 @@ void ReadU8(const nlohmann::json& obj, const char* key, uint8& out)
         const int64_t raw = it->get<int64_t>();
         if (raw >= 0)
             out = static_cast<uint8>(std::min<int64_t>(raw, 255));
+    }
+}
+
+void ReadI32(const nlohmann::json& obj, const char* key, int32& out)
+{
+    if (const auto it = obj.find(key);
+        it != obj.end() && (it->is_number_integer() || it->is_number_unsigned()))
+    {
+        const int64_t raw = it->get<int64_t>();
+        out = static_cast<int32>(std::clamp<int64_t>(raw, -2147483647LL, 2147483647LL));
     }
 }
 
@@ -458,9 +469,39 @@ nlohmann::json WriteProfileJson(const DeviceTierProfile& profile)
     grass["swayDistanceScale"] = profile.Grass.SwayDistanceScale;
     out["grass"] = std::move(grass);
 
+    json rain = json::object();
+    rain["enabled"] = profile.Rain.Enabled;
+    rain["intensityScale"] = profile.Rain.IntensityScale;
+    rain["lensRainAllowed"] = profile.Rain.LensRainAllowed;
+    out["rain"] = std::move(rain);
+
+    json postProcess = json::object();
+    postProcess["volumetricCloudsAllowed"] = profile.PostProcess.VolumetricCloudsAllowed;
+    postProcess["volumetricCloudsMaxQuality"] = profile.PostProcess.VolumetricCloudsMaxQuality;
+    postProcess["ssrAllowed"] = profile.PostProcess.SsrAllowed;
+    postProcess["ssrMaxSteps"] = profile.PostProcess.SsrMaxSteps;
+    postProcess["ssrMaxSampleQuality"] = profile.PostProcess.SsrMaxSampleQuality;
+    postProcess["ssrMultiBounceAllowed"] = profile.PostProcess.SsrMultiBounceAllowed;
+    postProcess["aoAllowed"] = profile.PostProcess.AoAllowed;
+    postProcess["bloomMaxOctaves"] = profile.PostProcess.BloomMaxOctaves;
+    postProcess["bloomDepthVeilAllowed"] = profile.PostProcess.BloomDepthVeilAllowed;
+    postProcess["fogGlowAllowed"] = profile.PostProcess.FogGlowAllowed;
+    postProcess["fogGlowMaxQuality"] = profile.PostProcess.FogGlowMaxQuality;
+    postProcess["fogGlowMaxOctaves"] = profile.PostProcess.FogGlowMaxOctaves;
+    postProcess["dofAllowed"] = profile.PostProcess.DofAllowed;
+    postProcess["dofMaxSamplingQuality"] = profile.PostProcess.DofMaxSamplingQuality;
+    postProcess["motionBlurAllowed"] = profile.PostProcess.MotionBlurAllowed;
+    postProcess["motionBlurMaxSamples"] = profile.PostProcess.MotionBlurMaxSamples;
+    postProcess["subsurfaceAllowed"] = profile.PostProcess.SubsurfaceAllowed;
+    postProcess["subsurfaceMaxHalfKernelTaps"] = profile.PostProcess.SubsurfaceMaxHalfKernelTaps;
+    out["postProcess"] = std::move(postProcess);
+
     json shadowPost = json::object();
     shadowPost["shadowFilter"] = ShadowFilterToToken(profile.ShadowAndPost.ShadowFilter);
     shadowPost["shadowDistanceScale"] = profile.ShadowAndPost.ShadowDistanceScale;
+    shadowPost["screenSpaceShadowsAllowed"] = profile.ShadowAndPost.ScreenSpaceShadowsAllowed;
+    shadowPost["distanceFieldShadowsAllowed"] = profile.ShadowAndPost.DistanceFieldShadowsAllowed;
+    shadowPost["distanceFieldAoAllowed"] = profile.ShadowAndPost.DistanceFieldAoAllowed;
     shadowPost["ambientOcclusionQuality"] = GtaoQualityToToken(profile.ShadowAndPost.AmbientOcclusionQuality);
     shadowPost["surfaceBlendQuality"] = SurfaceBlendQualityToToken(profile.ShadowAndPost.SurfaceBlendQuality);
     out["shadowAndPost"] = std::move(shadowPost);
@@ -589,12 +630,56 @@ void ReadProfileJson(const nlohmann::json& src, DeviceTierProfile& profile)
         ReadFloat(grass, "swayDistanceScale", profile.Grass.SwayDistanceScale);
     }
 
+    if (const auto it = src.find("rain"); it != src.end() && it->is_object())
+    {
+        const auto& rain = *it;
+        ReadBool(rain, "enabled", profile.Rain.Enabled);
+        ReadFloat(rain, "intensityScale", profile.Rain.IntensityScale);
+        ReadBool(rain, "lensRainAllowed", profile.Rain.LensRainAllowed);
+    }
+
+    if (const auto it = src.find("postProcess"); it != src.end() && it->is_object())
+    {
+        const auto& pp = *it;
+        ReadBool(pp, "volumetricCloudsAllowed", profile.PostProcess.VolumetricCloudsAllowed);
+        ReadI32(pp, "volumetricCloudsMaxQuality", profile.PostProcess.VolumetricCloudsMaxQuality);
+        profile.PostProcess.VolumetricCloudsMaxQuality =
+            std::clamp(profile.PostProcess.VolumetricCloudsMaxQuality, 0, 3);
+        ReadBool(pp, "ssrAllowed", profile.PostProcess.SsrAllowed);
+        ReadI32(pp, "ssrMaxSteps", profile.PostProcess.SsrMaxSteps);
+        profile.PostProcess.SsrMaxSteps = std::max(0, profile.PostProcess.SsrMaxSteps);
+        ReadI32(pp, "ssrMaxSampleQuality", profile.PostProcess.SsrMaxSampleQuality);
+        profile.PostProcess.SsrMaxSampleQuality = std::clamp(profile.PostProcess.SsrMaxSampleQuality, 0, 2);
+        ReadBool(pp, "ssrMultiBounceAllowed", profile.PostProcess.SsrMultiBounceAllowed);
+        ReadBool(pp, "aoAllowed", profile.PostProcess.AoAllowed);
+        ReadI32(pp, "bloomMaxOctaves", profile.PostProcess.BloomMaxOctaves);
+        profile.PostProcess.BloomMaxOctaves = std::clamp(profile.PostProcess.BloomMaxOctaves, 1, 8);
+        ReadBool(pp, "bloomDepthVeilAllowed", profile.PostProcess.BloomDepthVeilAllowed);
+        ReadBool(pp, "fogGlowAllowed", profile.PostProcess.FogGlowAllowed);
+        ReadI32(pp, "fogGlowMaxQuality", profile.PostProcess.FogGlowMaxQuality);
+        profile.PostProcess.FogGlowMaxQuality = std::clamp(profile.PostProcess.FogGlowMaxQuality, 0, 2);
+        ReadI32(pp, "fogGlowMaxOctaves", profile.PostProcess.FogGlowMaxOctaves);
+        profile.PostProcess.FogGlowMaxOctaves = std::clamp(profile.PostProcess.FogGlowMaxOctaves, 1, 6);
+        ReadBool(pp, "dofAllowed", profile.PostProcess.DofAllowed);
+        ReadI32(pp, "dofMaxSamplingQuality", profile.PostProcess.DofMaxSamplingQuality);
+        profile.PostProcess.DofMaxSamplingQuality = std::clamp(profile.PostProcess.DofMaxSamplingQuality, 0, 2);
+        ReadBool(pp, "motionBlurAllowed", profile.PostProcess.MotionBlurAllowed);
+        ReadI32(pp, "motionBlurMaxSamples", profile.PostProcess.MotionBlurMaxSamples);
+        profile.PostProcess.MotionBlurMaxSamples = std::max(1, profile.PostProcess.MotionBlurMaxSamples);
+        ReadBool(pp, "subsurfaceAllowed", profile.PostProcess.SubsurfaceAllowed);
+        ReadI32(pp, "subsurfaceMaxHalfKernelTaps", profile.PostProcess.SubsurfaceMaxHalfKernelTaps);
+        profile.PostProcess.SubsurfaceMaxHalfKernelTaps = std::max(1, profile.PostProcess.SubsurfaceMaxHalfKernelTaps);
+    }
+
     if (const auto it = src.find("shadowAndPost"); it != src.end() && it->is_object())
     {
         const auto& sp = *it;
         if (const auto f = sp.find("shadowFilter"); f != sp.end() && f->is_string())
             TryParseShadowFilter(f->get_ref<const std::string&>(), profile.ShadowAndPost.ShadowFilter);
         ReadFloat(sp, "shadowDistanceScale", profile.ShadowAndPost.ShadowDistanceScale);
+        ReadBool(sp, "screenSpaceShadowsAllowed", profile.ShadowAndPost.ScreenSpaceShadowsAllowed);
+        ReadBool(sp, "distanceFieldShadowsAllowed", profile.ShadowAndPost.DistanceFieldShadowsAllowed);
+        ReadBool(sp, "distanceFieldAoAllowed", profile.ShadowAndPost.DistanceFieldAoAllowed);
         if (const auto ao = sp.find("ambientOcclusionQuality"); ao != sp.end() && ao->is_string())
         {
             const std::string lower = NormalizeToken(ao->get_ref<const std::string&>());
@@ -1010,7 +1095,9 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
                            Rendering::Passes::VolumetricFroxelLightingMode::Off};
         p.Ocean = {Ocean::OceanQuality::Low, 4u, false, false, false};
         p.Grass = {0.35f, 0.40f, false, 0.40f};
-        p.ShadowAndPost = {Components::DirectionalShadowFilter::Grid3x3, 0.45f,
+        p.Rain = {true, 0.45f, false};
+        p.PostProcess = {false, 0, false, 0, 0, false, false, 3, false, false, 0, 3, false, 0, false, 4, false, 4};
+        p.ShadowAndPost = {Components::DirectionalShadowFilter::Grid3x3, 0.45f, false, false, false,
                            Engine::Renderer::GtaoQuality::Medium,
                            Components::SurfaceBlendQuality::Low};
         p.AssetQuality = {ShaderQualityTier::Low, 1.5f, 1024u, TextureCompressionFamily::ASTC};
@@ -1053,7 +1140,9 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
                            Rendering::Passes::VolumetricFroxelLightingMode::Off};
         p.Ocean = {Ocean::OceanQuality::Low, 3u, false, true, false};
         p.Grass = {0.50f, 0.55f, false, 0.60f};
-        p.ShadowAndPost = {Components::DirectionalShadowFilter::PoissonPCF, 0.60f,
+        p.Rain = {true, 0.65f, false};
+        p.PostProcess = {true, 0, false, 16, 0, false, true, 4, false, true, 1, 4, true, 0, true, 6, true, 4};
+        p.ShadowAndPost = {Components::DirectionalShadowFilter::PoissonPCF, 0.60f, false, false, false,
                            Engine::Renderer::GtaoQuality::Medium,
                            Components::SurfaceBlendQuality::Low};
         p.AssetQuality = {ShaderQualityTier::Low, 1.0f, 1024u, TextureCompressionFamily::ASTC};
@@ -1075,7 +1164,7 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
         p.Quality.VirtualMaterialMipBias = 0.5f;
         p.UpdateBudget = Components::UpdateBudget::ForTier(ToUpdateDeviceTier(DeviceTier::Handheld));
         p.Denoiser = {Rendering::Passes::DenoiserMode::Off,
-                      Rendering::Passes::DenoisedUpscaleMode::Auto, 2u, true};
+                      Rendering::Passes::DenoisedUpscaleMode::Off, 2u, false};
         p.RayTracing.Enabled = false;
         p.RayTracing.ShadowsAllowed = false;
         p.RayTracing.ShadowQuality = Components::RayTracedShadowQuality::Performance;
@@ -1096,7 +1185,9 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
                            Rendering::Passes::VolumetricFroxelLightingMode::Off};
         p.Ocean = {Ocean::OceanQuality::Medium, 2u, false, true, true};
         p.Grass = {0.70f, 0.75f, false, 0.80f};
-        p.ShadowAndPost = {Components::DirectionalShadowFilter::PoissonPCF, 0.75f,
+        p.Rain = {true, 0.80f, true};
+        p.PostProcess = {true, 1, true, 32, 1, false, true, 5, true, true, 1, 5, true, 1, true, 8, true, 6};
+        p.ShadowAndPost = {Components::DirectionalShadowFilter::PoissonPCF, 0.75f, true, false, false,
                            Engine::Renderer::GtaoQuality::Medium,
                            Components::SurfaceBlendQuality::Medium};
         p.AssetQuality = {ShaderQualityTier::Medium, 0.5f, 2048u, TextureCompressionFamily::BCn};
@@ -1117,8 +1208,8 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
         p.Quality.VirtualMaterialPoolBudgetMB = 128u;
         p.Quality.VirtualMaterialMipBias = 0.0f;
         p.UpdateBudget = Components::UpdateBudget::ForTier(ToUpdateDeviceTier(DeviceTier::CompactDesktop));
-        p.Denoiser = {Rendering::Passes::DenoiserMode::SpatiotemporalSVGF,
-                      Rendering::Passes::DenoisedUpscaleMode::Auto, 3u, true};
+        p.Denoiser = {Rendering::Passes::DenoiserMode::Off,
+                      Rendering::Passes::DenoisedUpscaleMode::Off, 3u, false};
         p.RayTracing.Enabled = true;
         p.RayTracing.ShadowsAllowed = true;
         p.RayTracing.ShadowQuality = Components::RayTracedShadowQuality::Performance;
@@ -1136,10 +1227,12 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
         p.RayTracing.MaxTraceDistanceMeters = 96.0f;
         p.RayTracing.MaxBlasUpdatesPerFrame = 8u;
         p.VolumetricFog = {true, 8u, 96u, 0.90f, true, true,
-                           Rendering::Passes::VolumetricFroxelLightingMode::Unified};
+                           Rendering::Passes::VolumetricFroxelLightingMode::Off};
         p.Ocean = {Ocean::OceanQuality::High, 1u, true, true, true};
         p.Grass = {0.90f, 0.90f, true, 0.95f};
-        p.ShadowAndPost = {Components::DirectionalShadowFilter::PCSS, 0.90f,
+        p.Rain = {true, 1.0f, true};
+        p.PostProcess = {true, 2, true, 48, 1, false, true, 6, true, true, 2, 6, true, 2, true, 12, true, 8};
+        p.ShadowAndPost = {Components::DirectionalShadowFilter::PCSS, 0.90f, true, true, true,
                            Engine::Renderer::GtaoQuality::High,
                            Components::SurfaceBlendQuality::High};
         p.AssetQuality = {ShaderQualityTier::High, 0.0f, 2048u, TextureCompressionFamily::BCn};
@@ -1160,8 +1253,8 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
         p.Quality.VirtualMaterialPoolBudgetMB = 256u;
         p.Quality.VirtualMaterialMipBias = 0.0f;
         p.UpdateBudget = Components::UpdateBudget::ForTier(ToUpdateDeviceTier(DeviceTier::Desktop));
-        p.Denoiser = {Rendering::Passes::DenoiserMode::SpatiotemporalSVGF,
-                      Rendering::Passes::DenoisedUpscaleMode::Auto, 4u, true};
+        p.Denoiser = {Rendering::Passes::DenoiserMode::Off,
+                      Rendering::Passes::DenoisedUpscaleMode::Off, 4u, false};
         p.RayTracing.Enabled = true;
         p.RayTracing.ShadowsAllowed = true;
         p.RayTracing.ShadowQuality = Components::RayTracedShadowQuality::Quality;
@@ -1179,10 +1272,12 @@ DeviceTierProfileSet DeviceTierProfileSet::Defaults()
         p.RayTracing.MaxTraceDistanceMeters = 160.0f;
         p.RayTracing.MaxBlasUpdatesPerFrame = 16u;
         p.VolumetricFog = {true, 8u, 128u, 1.0f, true, true,
-                           Rendering::Passes::VolumetricFroxelLightingMode::Unified};
+                           Rendering::Passes::VolumetricFroxelLightingMode::Off};
         p.Ocean = {Ocean::OceanQuality::High, 1u, true, true, true};
         p.Grass = {1.0f, 1.0f, true, 1.0f};
-        p.ShadowAndPost = {Components::DirectionalShadowFilter::PCSS, 1.0f,
+        p.Rain = {true, 1.0f, true};
+        p.PostProcess = {true, 3, true, 64, 2, true, true, 6, true, true, 2, 6, true, 2, true, 16, true, 8};
+        p.ShadowAndPost = {Components::DirectionalShadowFilter::PCSS, 1.0f, true, true, true,
                            Engine::Renderer::GtaoQuality::Ultra,
                            Components::SurfaceBlendQuality::Ultra};
         p.AssetQuality = {ShaderQualityTier::Ultra, 0.0f, 4096u, TextureCompressionFamily::BCn};
@@ -1271,9 +1366,27 @@ DeviceTierProfile DeviceTierProfileSet::ApplyPerformancePreference(const DeviceT
         p.Grass.CastShadows = false;
         p.Grass.SwayDistanceScale = Math::Clamp01(std::max(0.1f, base.Grass.SwayDistanceScale * 0.70f));
 
+        p.Rain.IntensityScale = Math::Clamp01(base.Rain.IntensityScale * 0.75f);
+        p.Rain.LensRainAllowed = false;
+
+        p.PostProcess.VolumetricCloudsMaxQuality = std::max(0, base.PostProcess.VolumetricCloudsMaxQuality - 1);
+        p.PostProcess.SsrMaxSteps = std::min(base.PostProcess.SsrMaxSteps, 24);
+        p.PostProcess.SsrMaxSampleQuality = std::min(base.PostProcess.SsrMaxSampleQuality, 0);
+        p.PostProcess.SsrMultiBounceAllowed = false;
+        p.PostProcess.BloomMaxOctaves = std::min(base.PostProcess.BloomMaxOctaves, 4);
+        p.PostProcess.BloomDepthVeilAllowed = false;
+        p.PostProcess.FogGlowMaxQuality = std::min(base.PostProcess.FogGlowMaxQuality, 1);
+        p.PostProcess.FogGlowMaxOctaves = std::min(base.PostProcess.FogGlowMaxOctaves, 4);
+        p.PostProcess.DofMaxSamplingQuality = std::min(base.PostProcess.DofMaxSamplingQuality, 0);
+        p.PostProcess.MotionBlurMaxSamples = std::min(base.PostProcess.MotionBlurMaxSamples, 6);
+        p.PostProcess.SubsurfaceMaxHalfKernelTaps = std::min(base.PostProcess.SubsurfaceMaxHalfKernelTaps, 4);
+
         p.ShadowAndPost.ShadowFilter = Components::DirectionalShadowFilter::Grid3x3;
         p.ShadowAndPost.ShadowDistanceScale =
             Math::Clamp01(std::max(0.25f, base.ShadowAndPost.ShadowDistanceScale * 0.75f));
+        p.ShadowAndPost.ScreenSpaceShadowsAllowed = false;
+        p.ShadowAndPost.DistanceFieldShadowsAllowed = false;
+        p.ShadowAndPost.DistanceFieldAoAllowed = false;
         p.ShadowAndPost.AmbientOcclusionQuality = Engine::Renderer::GtaoQuality::Medium;
         p.ShadowAndPost.SurfaceBlendQuality = Components::SurfaceBlendQuality::Low;
 
@@ -1316,8 +1429,21 @@ DeviceTierProfile DeviceTierProfileSet::ApplyPerformancePreference(const DeviceT
         p.Grass.DistanceScale = Math::Clamp01(std::max(0.1f, base.Grass.DistanceScale * 0.85f));
         p.Grass.SwayDistanceScale = Math::Clamp01(std::max(0.1f, base.Grass.SwayDistanceScale * 0.85f));
 
+        p.Rain.IntensityScale = Math::Clamp01(base.Rain.IntensityScale * 0.90f);
+
+        p.PostProcess.VolumetricCloudsMaxQuality = std::min(base.PostProcess.VolumetricCloudsMaxQuality, 2);
+        p.PostProcess.SsrMaxSteps = std::min(base.PostProcess.SsrMaxSteps, 48);
+        p.PostProcess.SsrMaxSampleQuality = std::min(base.PostProcess.SsrMaxSampleQuality, 1);
+        p.PostProcess.SsrMultiBounceAllowed = false;
+        p.PostProcess.BloomMaxOctaves = std::min(base.PostProcess.BloomMaxOctaves, 5);
+        p.PostProcess.FogGlowMaxQuality = std::min(base.PostProcess.FogGlowMaxQuality, 1);
+        p.PostProcess.DofMaxSamplingQuality = std::min(base.PostProcess.DofMaxSamplingQuality, 1);
+        p.PostProcess.MotionBlurMaxSamples = std::min(base.PostProcess.MotionBlurMaxSamples, 10);
+        p.PostProcess.SubsurfaceMaxHalfKernelTaps = std::min(base.PostProcess.SubsurfaceMaxHalfKernelTaps, 6);
+
         p.ShadowAndPost.ShadowDistanceScale =
             Math::Clamp01(std::max(0.25f, base.ShadowAndPost.ShadowDistanceScale * 0.90f));
+        p.ShadowAndPost.DistanceFieldShadowsAllowed = false;
         if (base.ShadowAndPost.AmbientOcclusionQuality == Engine::Renderer::GtaoQuality::Ultra)
             p.ShadowAndPost.AmbientOcclusionQuality = Engine::Renderer::GtaoQuality::High;
         if (base.ShadowAndPost.SurfaceBlendQuality == Components::SurfaceBlendQuality::Ultra)
@@ -1348,12 +1474,14 @@ DeviceTierProfile DeviceTierProfileSet::ApplyPerformancePreference(const DeviceT
             group.MaxMinimal = ScaleBudgetUp(group.MaxMinimal);
         }
 
-        p.Denoiser.SpatialPasses = std::min(8u, base.Denoiser.SpatialPasses + 1u);
+        // Never promote an opt-in experimental denoiser from Off to On.
+        if (base.Denoiser.Mode != Rendering::Passes::DenoiserMode::Off)
+        {
+            p.Denoiser.SpatialPasses = std::min(8u, base.Denoiser.SpatialPasses + 1u);
+            p.Denoiser.TemporalAccumulation = true;
+        }
         if (base.RayTracing.Enabled)
         {
-            p.Denoiser.Mode = Rendering::Passes::DenoiserMode::SpatiotemporalSVGF;
-            p.Denoiser.TemporalAccumulation = true;
-
             p.RayTracing.ShadowQuality = Components::RayTracedShadowQuality::Quality;
             p.RayTracing.AoSamplesPerPixel = std::min(4u, base.RayTracing.AoSamplesPerPixel + 1u);
             if (base.RayTracing.ReflectionsAllowed)
@@ -1390,6 +1518,16 @@ DeviceTierProfile DeviceTierProfileSet::ApplyPerformancePreference(const DeviceT
         p.Grass.DensityScale = Math::Clamp01(base.Grass.DensityScale * 1.15f);
         p.Grass.DistanceScale = Math::Clamp01(base.Grass.DistanceScale * 1.15f);
         p.Grass.SwayDistanceScale = Math::Clamp01(base.Grass.SwayDistanceScale * 1.15f);
+
+        p.PostProcess.VolumetricCloudsMaxQuality = std::min(3, base.PostProcess.VolumetricCloudsMaxQuality + 1);
+        p.PostProcess.SsrMaxSteps = std::min(128, base.PostProcess.SsrMaxSteps + 16);
+        p.PostProcess.SsrMaxSampleQuality = std::min(2, base.PostProcess.SsrMaxSampleQuality + 1);
+        p.PostProcess.BloomMaxOctaves = std::min(8, base.PostProcess.BloomMaxOctaves + 1);
+        p.PostProcess.FogGlowMaxQuality = std::min(2, base.PostProcess.FogGlowMaxQuality + 1);
+        p.PostProcess.FogGlowMaxOctaves = std::min(6, base.PostProcess.FogGlowMaxOctaves + 1);
+        p.PostProcess.DofMaxSamplingQuality = std::min(2, base.PostProcess.DofMaxSamplingQuality + 1);
+        p.PostProcess.MotionBlurMaxSamples = std::min(32, base.PostProcess.MotionBlurMaxSamples + 4);
+        p.PostProcess.SubsurfaceMaxHalfKernelTaps = std::min(16, base.PostProcess.SubsurfaceMaxHalfKernelTaps + 2);
 
         p.ShadowAndPost.ShadowDistanceScale = Math::Clamp01(base.ShadowAndPost.ShadowDistanceScale * 1.15f);
         if (base.ShadowAndPost.ShadowFilter == Components::DirectionalShadowFilter::Grid3x3)
@@ -1477,6 +1615,74 @@ void DeviceTierProfileSet::WriteTo(nlohmann::json& doc) const
     doc["assetOverrides"] = std::move(overrides);
 }
 
+Engine::Renderer::DeviceRenderBudget DeviceTierProfile::ToRenderBudget() const
+{
+    Engine::Renderer::DeviceRenderBudget budget;
+    budget.RayTracingEnabled = RayTracing.Enabled;
+    budget.RayTracingShadowsAllowed = RayTracing.ShadowsAllowed;
+    budget.RayTracingShadowQuality = RayTracing.ShadowQuality;
+    budget.RayTracingAoAllowed = RayTracing.AmbientOcclusionAllowed;
+    budget.RayTracingAoSamplesPerPixel = RayTracing.AoSamplesPerPixel;
+    budget.RayTracingReflectionsAllowed = RayTracing.ReflectionsAllowed;
+    budget.RayTracingReflectionMode = RayTracing.ReflectionMode;
+    budget.RayTracingReflectionSamplesPerPixel = RayTracing.ReflectionSamplesPerPixel;
+    budget.RayTracingPathTracingAllowed = RayTracing.PathTracingAllowed;
+    budget.RayTracingPathTracingMaxBounces = RayTracing.PathTracingMaxBounces;
+    budget.RayTracingPathTracingSamplesPerPixel = RayTracing.PathTracingSamplesPerPixel;
+    budget.RayTracingPathTracingMaxDenoisePasses = RayTracing.PathTracingMaxDenoisePasses;
+
+    budget.VolumetricFogEnabled = VolumetricFog.Enabled;
+    budget.VolumetricFogXyCellSizePixels = VolumetricFog.XyCellSizePixels;
+    budget.VolumetricFogZSliceCount = VolumetricFog.ZSliceCount;
+    budget.VolumetricFogMaxDistanceScale = VolumetricFog.MaxDistanceScale;
+    budget.VolumetricFogTemporalEnabled = VolumetricFog.TemporalEnabled;
+    budget.VolumetricFogFilterEnabled = VolumetricFog.FilterEnabled;
+    budget.FogGlowAllowed = PostProcess.FogGlowAllowed;
+    budget.FogGlowMaxQuality = PostProcess.FogGlowMaxQuality;
+    budget.FogGlowMaxOctaves = PostProcess.FogGlowMaxOctaves;
+
+    budget.VolumetricCloudsAllowed = PostProcess.VolumetricCloudsAllowed;
+    budget.VolumetricCloudsMaxQuality = PostProcess.VolumetricCloudsMaxQuality;
+
+    budget.RainEnabled = Rain.Enabled;
+    budget.RainIntensityScale = Rain.IntensityScale;
+    budget.LensRainAllowed = Rain.LensRainAllowed;
+
+    budget.SsrAllowed = PostProcess.SsrAllowed;
+    budget.SsrMaxSteps = PostProcess.SsrMaxSteps;
+    budget.SsrMaxSampleQuality = PostProcess.SsrMaxSampleQuality;
+    budget.SsrMultiBounceAllowed = PostProcess.SsrMultiBounceAllowed;
+    budget.AoAllowed = PostProcess.AoAllowed;
+    budget.AmbientOcclusionQuality = ShadowAndPost.AmbientOcclusionQuality;
+    budget.BloomMaxOctaves = PostProcess.BloomMaxOctaves;
+    budget.BloomDepthVeilAllowed = PostProcess.BloomDepthVeilAllowed;
+    budget.DofAllowed = PostProcess.DofAllowed;
+    budget.DofMaxSamplingQuality = PostProcess.DofMaxSamplingQuality;
+    budget.MotionBlurAllowed = PostProcess.MotionBlurAllowed;
+    budget.MotionBlurMaxSamples = PostProcess.MotionBlurMaxSamples;
+    budget.SubsurfaceAllowed = PostProcess.SubsurfaceAllowed;
+    budget.SubsurfaceMaxHalfKernelTaps = PostProcess.SubsurfaceMaxHalfKernelTaps;
+    budget.SurfaceBlendQuality = ShadowAndPost.SurfaceBlendQuality;
+
+    budget.ShadowFilter = ShadowAndPost.ShadowFilter;
+    budget.ShadowDistanceScale = ShadowAndPost.ShadowDistanceScale;
+    budget.ScreenSpaceShadowsAllowed = ShadowAndPost.ScreenSpaceShadowsAllowed;
+    budget.DistanceFieldShadowsAllowed = ShadowAndPost.DistanceFieldShadowsAllowed;
+    budget.DistanceFieldAoAllowed = ShadowAndPost.DistanceFieldAoAllowed;
+
+    budget.OceanQuality = static_cast<uint32>(Ocean.Quality);
+    budget.OceanGeometryDownSampleFactor = Ocean.GeometryDownSampleFactor;
+    budget.OceanPlanarReflectionsAllowed = Ocean.PlanarReflectionsAllowed;
+    budget.OceanRefractionAllowed = Ocean.RefractionAllowed;
+    budget.OceanUnderwaterCausticsAllowed = Ocean.UnderwaterCausticsAllowed;
+
+    budget.GrassDensityScale = Grass.DensityScale;
+    budget.GrassDistanceScale = Grass.DistanceScale;
+    budget.GrassCastShadows = Grass.CastShadows;
+    budget.GrassSwayDistanceScale = Grass.SwayDistanceScale;
+    return budget;
+}
+
 DeviceProfileManager::DeviceProfileManager()
     : m_Profiles(DeviceTierProfileSet::Defaults())
 {
@@ -1562,13 +1768,30 @@ void DeviceProfileManager::ApplyActiveProfile(PlayerSettings* playerSettings,
         renderQuality.ApplyRenderScaleTo(*renderServices);
         renderServices->SetDrawWorldAtFullDensity(active.Quality.DrawWorldAtFullDensity);
         renderServices->SetLODErrorBudgetPx(active.Quality.LodErrorBudgetPx);
+        renderServices->SetDeviceRenderBudget(active.ToRenderBudget());
 
-        if (!HasEnvOverride("GE_DENOISER_MODE"))
-            Rendering::Passes::SetDenoiserMode(active.Denoiser.Mode);
-        if (!HasEnvOverride("GE_DENOISED_UPSCALE_MODE"))
-            Rendering::Passes::SetDenoisedUpscaleMode(active.Denoiser.UpscaleMode);
-        if (!HasEnvOverride("GE_VOLUMETRIC_FROXEL_MODE"))
-            Rendering::Passes::SetVolumetricFroxelLightingMode(active.VolumetricFog.FroxelLighting);
+        // Treat opt-in experimental next-gen passes strictly as ceilings:
+        // never flip an Off pass On when applying a device profile.
+        if (!HasEnvOverride("GE_DENOISER_MODE") &&
+            Rendering::Passes::GetDenoiserMode() != Rendering::Passes::DenoiserMode::Off &&
+            active.Denoiser.Mode == Rendering::Passes::DenoiserMode::Off)
+        {
+            Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::Off);
+        }
+        if (!HasEnvOverride("GE_DENOISED_UPSCALE_MODE") &&
+            Rendering::Passes::GetDenoisedUpscaleMode() != Rendering::Passes::DenoisedUpscaleMode::Off &&
+            active.Denoiser.UpscaleMode == Rendering::Passes::DenoisedUpscaleMode::Off)
+        {
+            Rendering::Passes::SetDenoisedUpscaleMode(Rendering::Passes::DenoisedUpscaleMode::Off);
+        }
+        if (!HasEnvOverride("GE_VOLUMETRIC_FROXEL_MODE") &&
+            Rendering::Passes::GetVolumetricFroxelLightingMode() !=
+                Rendering::Passes::VolumetricFroxelLightingMode::Off &&
+            active.VolumetricFog.FroxelLighting == Rendering::Passes::VolumetricFroxelLightingMode::Off)
+        {
+            Rendering::Passes::SetVolumetricFroxelLightingMode(
+                Rendering::Passes::VolumetricFroxelLightingMode::Off);
+        }
 
         if (auto* surfaceBlend = renderServices->GetFeature<Engine::Renderer::SurfaceBlendFeature>())
         {

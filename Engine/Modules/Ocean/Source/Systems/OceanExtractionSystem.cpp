@@ -575,11 +575,14 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     // Shadow settings are resolved here with the other live assets; the temporal
     // shadow cascade consumes this pointer once its render-graph stage is active.
     feature.GetShadows().SetSettings(shadowSettings ? shadowSettings->Shadows : OceanShadowSettings{});
-    const OceanQuality tier = haveRenderer
-                                  ? static_cast<OceanQuality>(renderer.QualityOverride > 2u
-                                                                  ? 2u
-                                                                  : renderer.QualityOverride)
-                                  : OceanQuality::High;
+    const auto* renderBudget = m_RenderServices->GetDeviceRenderBudget();
+    OceanQuality tier = haveRenderer
+                            ? static_cast<OceanQuality>(renderer.QualityOverride > 2u
+                                                            ? 2u
+                                                            : renderer.QualityOverride)
+                            : OceanQuality::High;
+    if (renderBudget && static_cast<uint32>(tier) > renderBudget->OceanQuality)
+        tier = static_cast<OceanQuality>(std::min<uint32>(renderBudget->OceanQuality, 2u));
     const DepthCacheStreamCamera depthCacheStreamCamera =
         ResolveDepthCacheStreamCamera(m_RenderServices, anchor);
     const uint32 maxActiveDepthCaches = haveRenderer ? renderer.MaxActiveDepthCaches : 0u;
@@ -776,7 +779,8 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             params.Roughness = ocean.Roughness;
             params.IorAir = ocean.IorAir;
             params.IorWater = ocean.IorWater;
-            params.PlanarReflections = ocean.PlanarReflections ? 1u : 0u;
+            params.PlanarReflections =
+                (ocean.PlanarReflections && (!renderBudget || renderBudget->OceanPlanarReflectionsAllowed)) ? 1u : 0u;
             params.PlanarReflectionStrength = std::clamp(ocean.PlanarReflectionStrength, 0.0f, 3.0f);
             feature.SetPlanarReflectionScale(ocean.PlanarReflectionScale);
             params.SkyDirectionality = ocean.SkyDirectionality;
@@ -789,7 +793,8 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             params.DepthFogFalloffPower = std::max(ocean.DepthFogFalloffPower, 0.01f);
             params.DepthFogFalloffMode =
                 static_cast<float32>(static_cast<uint32>(ocean.DepthFogFalloff));
-            params.RefractionStrength = ocean.RefractionStrength;
+            params.RefractionStrength =
+                (!renderBudget || renderBudget->OceanRefractionAllowed) ? ocean.RefractionStrength : 0.0f;
             params.ShallowRefractionReflectionSuppression =
                 Math::Clamp01(ocean.ShallowReflectionSuppression);
             PackShallowClarityWindow(ocean, params);
@@ -799,7 +804,8 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             // not here, so leave it at its default 0.
             params.CausticsScale = ocean.CausticsScale;
             params.CausticsAverage = ocean.CausticsAverage;
-            params.CausticsStrength = ocean.CausticsStrength;
+            params.CausticsStrength =
+                (!renderBudget || renderBudget->OceanUnderwaterCausticsAllowed) ? ocean.CausticsStrength : 0.0f;
             params.CausticsFocalDepth = ocean.CausticsFocalDepth;
             params.CausticsDepthOfField = ocean.CausticsDepthOfField;
             params.CausticsDistortionStrength = ocean.CausticsDistortionStrength;
@@ -2479,8 +2485,11 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         // Cascade scale (MinScale -> finest cascade extent) + texel resolution
         // (LodDataResolution) + grid density. Applied once per frame by
         // OceanRenderFeature::ApplyCascadeConfig.
+        const uint32 downSampleFactor =
+            renderBudget ? std::max(renderer.GeometryDownSampleFactor, renderBudget->OceanGeometryDownSampleFactor)
+                         : renderer.GeometryDownSampleFactor;
         const uint32 ringCellsPerTile = ResolveOceanRingCellsPerTile(
-            renderer.GeometryUpSampleFactor, renderer.GeometryDownSampleFactor);
+            renderer.GeometryUpSampleFactor, downSampleFactor);
         params.RingCellsPerTile = static_cast<float32>(ringCellsPerTile);
         feature.SetCascadeBaseScale(renderer.MinScale);
         feature.SetCascadeMaxScale(renderer.MaxScale);
@@ -2488,9 +2497,9 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         uint32 fftResolution = renderer.FFTResolution;
         if (fftResolution == 0u)
         {
-            fftResolution = (renderer.QualityOverride == 0u)
+            fftResolution = (tier == OceanQuality::Low)
                 ? 64u
-                : ((renderer.QualityOverride == 1u) ? 128u : 256u);
+                : ((tier == OceanQuality::Medium) ? 128u : 256u);
         }
         feature.SetFFTResolution(OceanFFT::SanitizeResolution(fftResolution));
         feature.SetRingCellsPerTile(ringCellsPerTile);

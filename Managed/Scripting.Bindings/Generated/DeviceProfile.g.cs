@@ -199,7 +199,7 @@ namespace GameEngine.Scripting
         [FieldOffset(17)]
         public bool FilterEnabled = true;
         [FieldOffset(18)]
-        public byte FroxelLighting = 1;
+        public byte FroxelLighting = 0;
     }
 
     /// <summary>

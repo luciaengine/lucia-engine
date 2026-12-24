@@ -598,7 +598,7 @@
           "name": "FroxelLighting",
           "kind": "UInt8",
           "offset": 18,
-          "default": "1"
+          "default": "0"
         }
       ]
     }
