@@ -1635,7 +1635,7 @@ TEST(GrassContactIdentity, TheCanopyDepthIsTheFieldsCoverageAndZeroWhereNoBladeS
 {
     Terrain::TerrainGPUParams meadow{};
     meadow.GrassEnabled = Terrain::kTerrainGrassBitEnabled;
-    const float32 cover = 21.0f * 0.036f * 0.72f;
+    const float32 cover = 64.0f * 0.016f * 0.30f;
     EXPECT_NEAR(Terrain::TerrainGrassCanopyOcclusionDepth(meadow, 1.0f),
                 cover * Terrain::kTerrainGrassCanopyOcclusionScale, 1e-6f);
     // Canopy Shade scales the physical depth: 0 is open ground under the grass, 2 twice the shade.
@@ -1645,6 +1645,8 @@ TEST(GrassContactIdentity, TheCanopyDepthIsTheFieldsCoverageAndZeroWhereNoBladeS
 
     Terrain::TerrainGPUParams dense = meadow;
     dense.GrassDensity = 256.0f;
+    dense.GrassBladeHeight = 0.8f;
+    dense.GrassBladeWidth = 0.03f;
     EXPECT_FLOAT_EQ(Terrain::TerrainGrassCanopyOcclusionDepth(dense, 1.0f), Terrain::kTerrainGrassCanopyOcclusionMax);
 
     Terrain::TerrainGPUParams disabled = meadow;

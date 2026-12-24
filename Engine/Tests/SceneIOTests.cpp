@@ -16232,7 +16232,7 @@ TEST(SceneIO, Load_RetiredTerrainGrassFieldsAreIgnoredAndDoNotDegradeTheScene)
     // ...and the retired ones fell back to the current defaults rather than being reinterpreted.
     // No value is carried across: the old Density was a fraction of a terrain-sized lattice, so it
     // names no particular blades/m2.
-    EXPECT_FLOAT_EQ(grass->BladesPerSquareMeter, 21.0f);
+    EXPECT_FLOAT_EQ(grass->BladesPerSquareMeter, 64.0f);
     EXPECT_FLOAT_EQ(grass->Range, 500.0f);
     EXPECT_FLOAT_EQ(grass->DensityFalloff, 2.0f);
 
@@ -16244,7 +16244,7 @@ TEST(SceneIO, Load_RetiredTerrainGrassFieldsAreIgnoredAndDoNotDegradeTheScene)
     EXPECT_EQ(resaved.find("TerrainGrass.density ="), std::string::npos);
     EXPECT_EQ(resaved.find("TerrainGrass.fadeStart ="), std::string::npos);
     EXPECT_EQ(resaved.find("TerrainGrass.distanceFadeEnabled ="), std::string::npos);
-    EXPECT_NE(resaved.find("TerrainGrass.bladesPerSquareMeter = 21"), std::string::npos);
+    EXPECT_NE(resaved.find("TerrainGrass.bladesPerSquareMeter = 64"), std::string::npos);
 }
 
 

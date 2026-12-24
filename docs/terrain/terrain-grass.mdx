@@ -18,13 +18,13 @@ Every setting stays editable after you pick a preset. When you change a setting 
 
 | Preset | Stored value | Density (blades / m²) | Height (m) | Width (m) | Tilt | Tip color |
 |---|---|---|---|---|---|---|
-| **Meadow** (the default) | `Meadow` | 21 | 0.72 | 0.036 | 14 degrees | leaf green |
-| **Lawn** | `Lawn` | 64 | 0.4 | 0.024 | 6 degrees | deeper green |
-| **Steppe** | `Steppe` | 12 | 0.9 | 0.02 | 20 degrees | dry straw green |
-| **Stylized** | `Stylized` | 128 | 0.5 | 0.032 | 11 degrees | moss green |
+| **Meadow** (the default) | `Meadow` | 64 | 0.30 | 0.016 | 14 degrees | leaf green |
+| **Lawn** | `Lawn` | 144 | 0.10 | 0.011 | 6 degrees | deeper green |
+| **Steppe** | `Steppe` | 32 | 0.46 | 0.014 | 20 degrees | dry straw green |
+| **Stylized** | `Stylized` | 160 | 0.22 | 0.020 | 11 degrees | moss green |
 | **Custom** | `Custom` | as set | as set | as set | as set | as set |
 
-Meadow, Lawn and Steppe keep the defaults for every other look setting. Stylized also sets an even color (**Random Brightness** 0.1, **Hue Variation** 0.035), larger clumps (**Clump Size** 1.8 m), a smaller flutter, less light through the blades (**Backlight** 0.35) and less canopy shade (**Canopy Shade** 0.85).
+Meadow keeps the component defaults for every look setting. Lawn also sets smaller clumps (**Clump Size** 0.55 m) and shorter ground spans (**Root Fade End** 0.02 m, **Ground Tint Height** 0.04 m) suited to mowed turf. Steppe uses wider clumps (**Clump Size** 0.95 m) and keeps the defaults for the other look settings. Stylized sets an even color (**Random Brightness** 0.1, **Hue Variation** 0.035), larger clumps (**Clump Size** 1.2 m), a taller soft root fade (**Root Fade End** 0.07 m), a smaller flutter, less light through the blades (**Backlight** 0.35), and less canopy shade (**Canopy Shade** 0.85).
 
 The scene stores the preset as `TerrainGrass.preset`. The preset is a label of where the settings came from: a scene loads it as it was saved.
 
@@ -40,7 +40,7 @@ The preset values and the default palette are provisional. The settings, the sto
 
 | Inspector | Stored field | Default | Range |
 |---|---|---|---|
-| **blades / m² (at camera)** | `BladesPerSquareMeter` | 21 | 0 to 256 |
+| **blades / m² (at camera)** | `BladesPerSquareMeter` | 64 | 0 to 256 |
 | **Range (m)** | `Range` | 500 | 0 or more (the slider goes to 2000) |
 | **Density Falloff** (Advanced) | `DensityFalloff` | 2 | 0 or more |
 | **Far Thinning** (Advanced) | `FarThinning` | 1 | 0 to 1 |
@@ -53,7 +53,7 @@ The maximum density is 256 blades per square meter. Placement divides the ground
 
 Each view has a fixed pool of 524,288 grass instances. The pool size does not change with the density, so a denser field uses no more memory. When the density and the range need more instances than the pool holds, placement keeps the density near the camera and shortens the range.
 
-The inspector shows a note under **Range** when this occurs. The note gives the range that the field actually reaches and names the fixes: raise **Density Falloff**, or lower the density. For example, the default 21 blades per square meter over 500 m reaches about 369 m. A density of 64 reaches about 211 m, and a density of 200 reaches about 120 m.
+The inspector shows a note under **Range** when this occurs. The note gives the range that the field actually reaches and names the fixes: raise **Density Falloff**, or lower the density. For example, the default 64 blades per square meter over 500 m reaches about 211 m. A density of 144 reaches about 141 m, and a density of 200 reaches about 120 m.
 
 :::tip[Dense short grass]
 
@@ -67,8 +67,8 @@ A blade is a leaf. It leaves the ground at an angle, it bends under its own weig
 
 | Inspector | Stored field | Default | What it does |
 |---|---|---|---|
-| **Blade Height (m)** | `BladeHeight` | 0.72 | The average height of a blade. |
-| **Blade Width (m)** | `BladeWidth` | 0.036 | The width of the whole leaf at its base. A meadow leaf is 3 mm to 8 mm wide. The default is wider so that the default 21 blades per square meter still cover the ground from eye height and from a strategy camera; at a real leaf's width the field reads as bare ground with a few lines in it. A game that places more blades, or that looks at grass from close up, sets a narrower width. A blade is never wider than a fifth of its height. |
+| **Blade Height (m)** | `BladeHeight` | 0.30 | The average height of a blade. |
+| **Blade Width (m)** | `BladeWidth` | 0.016 | The width of the whole leaf at its base. A wild meadow leaf is 3 mm to 8 mm wide. The default 16 mm stays slender at close range while letting the default 64 blades per square meter cover the ground from eye height and farther out. A game that places more blades, or that looks at grass from close up, sets a narrower width. A blade is never wider than a fifth of its height. |
 | **Blade Tilt (deg)** | `BladeTilt` | 0.25 rad (14 degrees) | The angle from vertical where the blade leaves the ground. The default suits a meadow of upright leaves. A lawn is near 6 degrees. A loose meadow is 17 to 29 degrees. |
 | **Blade Bend (deg)** | `BladeBend` | 0.35 rad (20 degrees) | How much the blade curves along its length. The tip bends by 0.6 of this value again. The wind adds more bend. |
 | **Blade Twist (turns)** | `BladeTwist` | 0.25 | How much the leaf turns about its length, from the root to the tip. A value of 0.25 turns the face of the leaf through 90 degrees. A value of 0 gives a flat ribbon. |
@@ -112,7 +112,7 @@ Blades stand on an even pattern of positions in each cell. An even field looks m
 
 | Inspector | Stored field | Default | What it does |
 |---|---|---|---|
-| **Clump Size** | `ClumpSize` | 1.1 | The edge of a tuft in meters. 0 turns clumps off. |
+| **Clump Size** | `ClumpSize` | 0.75 | The edge of a tuft in meters. 0 turns clumps off. |
 | **Clump Height Variance** (Advanced) | `ClumpHeightVariance` | 0.3 | How much the height of one tuft differs from the next, as a fraction of **Blade Height**. |
 | **Clump Alignment** (Advanced) | `ClumpAlignment` | 0.45 | How much the blades of a tuft turn to one common facing direction. |
 | **Clump Taper** (Advanced) | `ClumpTaper` | 0.35 | How much shorter the outer blades of a tuft are than its center blades. |
@@ -144,14 +144,14 @@ The ground color is one color for each blade. The renderer finds it at the root 
 | **Tip Color** | `TipColor` | leaf green, `0xFF79954D` | The color at the tip of the blade's own gradient. |
 | **Root Color** | `RootColor` | Auto (stored as 0) | The color at the root of the blade's own gradient. Auto starts the gradient from the ground color at the root of the blade; a **Grounding Strength** below 1 moves that start toward **Tip Color** at 40% of its brightness. With **Splat Root Color** off, Auto uses **Tip Color** at 40% of its brightness in linear light, with the same hue. Pick a color to set it, or select **Auto** to clear it. |
 | **Root Fade (m)**, low thumb | `RootFadeStart` | 0 m | The height above the root, in meters, where the blade starts to leave the ground color. |
-| **Root Fade (m)**, high thumb | `RootFadeEnd` | 0.05 m | The height above the root, in meters, where the blade has only its own color. A value above the blade's height gives the whole blade a share of the ground color. |
+| **Root Fade (m)**, high thumb | `RootFadeEnd` | 0.03 m | The height above the root, in meters, where the blade has only its own color. A value above the blade's height gives the whole blade a share of the ground color. |
 | **Grounding Strength** (Advanced) | `GroundingStrength` | 1 | How much the blade reads as growing out of its ground: the blend of its base into the ground color, and the light and dark waves that gusts send across the field. It does not change cast shadows. Below 1, with **Root Color** on Auto, the lower blade shows less of the ground's color and more of a darker shade of the leaf; both end at **Ground Tint Height**, and above it the blade is the leaf color at any strength. At 0 a blade takes none of its ground's color; use 0 for a stylized field. |
-| **Ground Tint Height (m)** (Advanced) | `GroundTintHeight` | 0.1 m | The height above the root, in meters, up to which the ground's color tints the blade when **Root Color** is Auto and **Splat Root Color** is on. At the default 0.1 m the root starts at the ground's color and the blade keeps the leaf color above 10 cm, on dark soil and on bright sand or snow alike, at any **Grounding Strength**. At the blade's height or more the tint reaches the tip: the ground's share is full at the root, half at mid-height and none at the tip, so the ground fills about half of the blade's color and the field looks duller. It does nothing with an authored **Root Color** or with **Splat Root Color** off. The range is 0.005 m to 1 m. |
+| **Ground Tint Height (m)** (Advanced) | `GroundTintHeight` | 0.06 m | The height above the root, in meters, up to which the ground's color tints the blade when **Root Color** is Auto and **Splat Root Color** is on. At the default 0.06 m the root starts at the ground's color and the blade keeps the leaf color above 6 cm, on dark soil and on bright sand or snow alike, at any **Grounding Strength**. At the blade's height or more the tint reaches the tip: the ground's share is full at the root, half at mid-height and none at the tip, so the ground fills about half of the blade's color and the field looks duller. It does nothing with an authored **Root Color** or with **Splat Root Color** off. The range is 0.005 m to 1 m. |
 | **Splat Root Color** (Advanced) | `UseSplatRootColor` | on | Off uses **Root Color** in place of the ground color at the base of the blade. |
 
-With the default **Root Fade**, the base of the blade changes from the ground color to its own color over the lowest 5 cm, on short and tall grass alike: the ground's color on a blade is soil contact, which does not grow with the blade. A **Root Fade End** at the blade's height spreads this change over the full blade, so the ground color reaches halfway up the blade. The lowest 2 cm of every blade also take a little shade, so the blade has a line where it meets the ground.
+With the default **Root Fade**, the base of the blade changes from the ground color to its own color over the lowest 3 cm, on short and tall grass alike: the ground's color on a blade is soil contact, which does not grow with the blade. A **Root Fade End** at the blade's height spreads this change over the full blade, so the ground color reaches halfway up the blade. The lowest 2 cm of every blade also take a little shade, so the blade has a line where it meets the ground.
 
-A scene keeps the **Root Fade** values that it was saved with. To use the default, set **Root Fade End** to 0.05 m.
+A scene keeps the **Root Fade** values that it was saved with. To use the default, set **Root Fade End** to 0.03 m.
 
 :::note[The root is the local average of the ground]
 

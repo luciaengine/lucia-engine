@@ -211,10 +211,10 @@ struct TerrainGPUParams
     uint32 NormalmapBindless = 0;      // bindless index for R16G16_FLOAT normal map (0 = none)
     uint32 HeightmapBindless = 0;      // bindless index for height map (0 = none)
     uint32 GrassEnabled = 1;           // kTerrainGrassBit*: bit0 enabled, bit1 splat root, bit2 texture card, bit3 blend mode, bit4 alpha needed, bit5 auto root
-    float32 GrassDensity = 21.0f;      // blades per square metre at the camera
-    // [22][23] The authored blade size in metres.
-    float32 GrassBladeHeight = 0.72f;
-    float32 GrassBladeWidth = 0.036f;
+    float32 GrassDensity = 64.0f;      // blades per square meter at the camera
+    // [22][23] The authored blade size in meters.
+    float32 GrassBladeHeight = 0.30f;
+    float32 GrassBladeWidth = 0.016f;
     float32 GrassMaskThreshold = 0.45f;
     // density falloff exponent: 1 = linear to Range, higher spends more of the budget near the camera
     float32 GrassDensityFalloff = 2.0f;
@@ -259,8 +259,8 @@ struct TerrainGPUParams
     float32 GrassBladeTwist = 0.25f;
     float32 GrassBladeTaperStart = 0.6f;
     float32 GrassTuftFan = 0.25f;
-    // clump lattice edge in metres; <= 0 disables clumping and restores the plain field
-    float32 GrassClumpSize = 1.1f;
+    // clump lattice edge in meters; <= 0 disables clumping and restores the plain field
+    float32 GrassClumpSize = 0.75f;
     float32 GrassClumpHeightVariance = 0.3f;
     float32 GrassClumpAlignment = 0.45f;      // yaw pull toward the clump's common facing
     float32 GrassClumpTaper = 0.35f;          // outer blades of a tuft shorter than its centre ones
@@ -269,12 +269,12 @@ struct TerrainGPUParams
     // depth of the canopy shade at a blade root and on the ground under a full field
     // (TerrainGrassCanopyOcclusionDepth); 0 on a row that places no blade
     float32 GrassCanopyOcclusion = 0.0f;
-    float32 GrassRootFadeStart = 0.0f;        // metres above the root where the ground colour starts to leave
-    float32 GrassRootFadeEnd = 0.05f;         // where the tip colour has fully arrived
+    float32 GrassRootFadeStart = 0.0f;        // meters above the root where the ground color starts to leave
+    float32 GrassRootFadeEnd = 0.03f;         // where the tip color has fully arrived
     uint32 GrassControlBindless = 0;         // optional RG8: height, density; absent means (1,1)
-    uint32 ColorMapBindless = 0;             // optional RGBA8 sRGB colour map; absent means identity
-    // metres above the root where the ground's share of an automatic root's gradient ends (GroundTintHeight)
-    float32 GrassGroundTintHeight = 0.1f;
+    uint32 ColorMapBindless = 0;             // optional RGBA8 sRGB color map; absent means identity
+    // meters above the root where the ground's share of an automatic root's gradient ends (GroundTintHeight)
+    float32 GrassGroundTintHeight = 0.06f;
     // Meters the lattice reaches past the terrain's authored edge on each axis: a tiled terrain's
     // WorldSizeX/Z covers whole tiles. Its ground ends at WorldSize - LatticeOverhang.
     float32 LatticeOverhangX = 0.0f;
@@ -356,10 +356,10 @@ inline float32 TerrainGrassBladeReach(const TerrainGPUParams& params)
 
 // The canopy shade a row's field casts on its blade bases and on the ground under it, sun and sky
 // alike (Includes/terrain_grass_canopy.glsl): the field's one-sided coverage at its near density,
-// blades per square metre x leaf width x blade height (0.54 for the shipped meadow, 0.92 for a
-// 64 /m2 lawn of 0.4 m blades with 36 mm leaves), times the scale below and the authored Canopy Shade
-// (1 is the shipped amount), and capped so the densest field still leaves its base lit. The scale is
-// set on the rendered default meadow.
+// blades per square meter x leaf width x blade height (0.31 for the shipped meadow, 0.70 for the
+// 160 /m2 stylized carpet), times the scale below and the authored Canopy Shade (1 is the shipped
+// amount), and capped so the densest field still leaves its base lit. The scale is set on the
+// rendered default meadow.
 inline constexpr float32 kTerrainGrassCanopyOcclusionScale = 0.2f;
 inline constexpr float32 kTerrainGrassCanopyOcclusionMax = 0.6f;
 

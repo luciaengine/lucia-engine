@@ -419,7 +419,7 @@ inline float32 ClampTerrainGrassEffectScale(float32 value)
 }
 
 // The height multiplier below which a region stops reading as short grass and starts reading as
-// the ground colour under it. Measured at the shipped 0.72 m blade over a fixed interior rect with
+// the ground color under it. Measured at a 0.72 m blade over a fixed interior rect with
 // density held at 100%: the interior's luminance contrast is 60% of the untouched field at 0.50
 // and 45% at 0.35, so the crossing sits between them.
 //

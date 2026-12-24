@@ -16,37 +16,42 @@ namespace GameEngine::TerrainGrass
 // the component's default. Colors are sRGB bytes, as the picker writes them; the linear albedo each
 // one decodes to is in its comment.
 inline const Components::TerrainGrass kTerrainGrassPresets[] = {
-    // Meadow, the component's defaults: a leaf green (0.19, 0.30, 0.075) on 0.72 m blades, 21 per
-    // square meter at 36 mm so the field covers the ground from eye height and from a strategy
-    // camera within the instance budget's 369 m.
+    // Meadow, the component's defaults: a leaf green (0.19, 0.30, 0.075) on 0.30 m blades, 64 per
+    // square meter at 16 mm so the field covers the ground naturally from eye height and farther
+    // out within the instance budget's 211 m.
     {.Preset = Components::TerrainGrassPreset::Meadow},
-    // Lawn: short, upright and dense, a deeper green (0.15, 0.27, 0.07). 64 per square meter fit
-    // the budget to about 211 m.
+    // Lawn: short mowed turf, upright and dense, a deeper green (0.15, 0.27, 0.07) on 0.10 m
+    // blades at 11 mm. 144 per square meter fit the budget to about 141 m.
     {.Preset = Components::TerrainGrassPreset::Lawn,
-     .BladesPerSquareMeter = 64.0f,
-     .BladeHeight = 0.4f,
-     .BladeWidth = 0.024f,
+     .BladesPerSquareMeter = 144.0f,
+     .ClumpSize = 0.55f,
+     .BladeHeight = 0.10f,
+     .BladeWidth = 0.011f,
      .BladeTilt = 0.1f,
+     .RootFadeEnd = 0.02f,
+     .GroundTintHeight = 0.04f,
      .TipColor = 0xFF6C8E4Bu,
      .BacklightColor = 0xFFAAC859u},
-    // Steppe: sparse, tall, wiry and dry, a straw green (0.36, 0.33, 0.12) that leans loosely.
+    // Steppe: sparse, tall, wiry and dry, a straw green (0.36, 0.33, 0.12) on 0.46 m blades at
+    // 14 mm that leans loosely. 32 per square meter fit the budget to about 299 m.
     {.Preset = Components::TerrainGrassPreset::Steppe,
-     .BladesPerSquareMeter = 12.0f,
-     .BladeHeight = 0.9f,
-     .BladeWidth = 0.02f,
+     .BladesPerSquareMeter = 32.0f,
+     .ClumpSize = 0.95f,
+     .BladeHeight = 0.46f,
+     .BladeWidth = 0.014f,
      .BladeTilt = 0.35f,
      .TipColor = 0xFFA29B61u,
      .BacklightColor = 0xFFCEC581u},
     // Stylized: short, dense and even. A moss green tip (0.08, 0.17, 0.04) over a set root
-    // (0.07, 0.16, 0.03), little color variation, large soft clumps, a small flutter and less light
-    // through the blades.
+    // (0.07, 0.16, 0.03), 0.22 m blades at 20 mm, 160 per square meter (about 134 m range), little
+    // color variation, large soft clumps, a small flutter and less light through the blades.
     {.Preset = Components::TerrainGrassPreset::Stylized,
-     .BladesPerSquareMeter = 128.0f,
-     .ClumpSize = 1.8f,
+     .BladesPerSquareMeter = 160.0f,
+     .ClumpSize = 1.2f,
      .ClumpHeightVariance = 0.45f,
      .ClumpAlignment = 0.3f,
-     .BladeHeight = 0.5f,
-     .BladeWidth = 0.032f,
+     .BladeHeight = 0.22f,
+     .BladeWidth = 0.02f,
      .BladeTilt = 0.2f,
      .BladeBend = 0.25f,
      .BladeTwist = 0.1f,
@@ -57,7 +62,7 @@ inline const Components::TerrainGrass kTerrainGrassPresets[] = {
      .WindFlutterAmount = 0.1f,
      .RandomBrightness = 0.1f,
      .HueVariation = 0.035f,
-     .RootFadeEnd = 0.15f,
+     .RootFadeEnd = 0.07f,
      .CanopyShade = 0.85f,
      .Translucency = 0.35f,
      .RootColor = 0xFF4C702Eu,

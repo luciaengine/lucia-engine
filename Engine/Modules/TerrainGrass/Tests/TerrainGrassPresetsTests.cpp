@@ -7,6 +7,7 @@
 
 #include "TerrainGrass/TerrainGrassPresets.h"
 #include "TerrainGrass/TerrainGrassRecipe.h"
+#include "Terrain/TerrainTypes.h"
 
 #include "Types/Color.h"
 
@@ -81,15 +82,18 @@ TEST(TerrainGrassPresets, MeadowIsTheComponentDefaults)
     ExpectSameLook(picked, defaults);
 }
 
-// Lawn and Steppe set their palette, density, height, width and tilt, and every other look dial is
-// the component's default.
+// Lawn and Steppe set their palette, density, clump size, blade size, tilt and (for Lawn) ground
+// spans, and every other look dial is the component's default.
 TEST(TerrainGrassPresets, LawnAndSteppeSetTheirPaletteAndBladesOverTheDefaults)
 {
     Components::TerrainGrass lawn{};
-    lawn.BladesPerSquareMeter = 64.0f;
-    lawn.BladeHeight = 0.4f;
-    lawn.BladeWidth = 0.024f;
+    lawn.BladesPerSquareMeter = 144.0f;
+    lawn.ClumpSize = 0.55f;
+    lawn.BladeHeight = 0.10f;
+    lawn.BladeWidth = 0.011f;
     lawn.BladeTilt = 0.1f;
+    lawn.RootFadeEnd = 0.02f;
+    lawn.GroundTintHeight = 0.04f;
     lawn.TipColor = 0xFF6C8E4Bu;
     lawn.BacklightColor = 0xFFAAC859u;
     Components::TerrainGrass picked{};
@@ -97,9 +101,10 @@ TEST(TerrainGrassPresets, LawnAndSteppeSetTheirPaletteAndBladesOverTheDefaults)
     ExpectSameLook(picked, lawn);
 
     Components::TerrainGrass steppe{};
-    steppe.BladesPerSquareMeter = 12.0f;
-    steppe.BladeHeight = 0.9f;
-    steppe.BladeWidth = 0.02f;
+    steppe.BladesPerSquareMeter = 32.0f;
+    steppe.ClumpSize = 0.95f;
+    steppe.BladeHeight = 0.46f;
+    steppe.BladeWidth = 0.014f;
     steppe.BladeTilt = 0.35f;
     steppe.TipColor = 0xFFA29B61u;
     steppe.BacklightColor = 0xFFCEC581u;
@@ -118,11 +123,11 @@ TEST(TerrainGrassPresets, StylizedIsAnEvenMossGreenFieldInSoftClumps)
     EXPECT_EQ(picked.TipColor, 0xFF507338u);
     EXPECT_EQ(picked.RootColor, 0xFF4C702Eu);
     EXPECT_EQ(picked.BacklightColor, 0xFF708E54u);
-    EXPECT_FLOAT_EQ(picked.BladesPerSquareMeter, 128.0f);
-    EXPECT_FLOAT_EQ(picked.BladeHeight, 0.5f);
-    EXPECT_FLOAT_EQ(picked.BladeWidth, 0.032f);
+    EXPECT_FLOAT_EQ(picked.BladesPerSquareMeter, 160.0f);
+    EXPECT_FLOAT_EQ(picked.BladeHeight, 0.22f);
+    EXPECT_FLOAT_EQ(picked.BladeWidth, 0.02f);
     EXPECT_FLOAT_EQ(picked.BladeTilt, 0.2f);
-    EXPECT_FLOAT_EQ(picked.ClumpSize, 1.8f);
+    EXPECT_FLOAT_EQ(picked.ClumpSize, 1.2f);
     EXPECT_FLOAT_EQ(picked.ClumpHeightVariance, 0.45f);
     EXPECT_FLOAT_EQ(picked.ClumpAlignment, 0.3f);
     EXPECT_FLOAT_EQ(picked.BladeBend, 0.25f);
@@ -135,8 +140,44 @@ TEST(TerrainGrassPresets, StylizedIsAnEvenMossGreenFieldInSoftClumps)
     EXPECT_FLOAT_EQ(picked.RandomBrightness, 0.1f);
     EXPECT_FLOAT_EQ(picked.HueVariation, 0.035f);
     EXPECT_FLOAT_EQ(picked.Translucency, 0.35f);
-    EXPECT_FLOAT_EQ(picked.RootFadeEnd, 0.15f);
+    EXPECT_FLOAT_EQ(picked.RootFadeEnd, 0.07f);
     EXPECT_FLOAT_EQ(picked.CanopyShade, 0.85f);
+}
+
+// Every built-in preset stays within realistic real-world proportions: blades sit clear of the
+// vertex stage's aspect cap, soil handover and ground tint end well below the tip, and height
+// order matches Lawn < Stylized < Meadow < Steppe while density rises for shorter fields.
+TEST(TerrainGrassPresets, BuiltInPresetsKeepRealisticProportionsAndOrdering)
+{
+    Components::TerrainGrass meadow{};
+    Components::TerrainGrass lawn{};
+    Components::TerrainGrass steppe{};
+    Components::TerrainGrass stylized{};
+    ApplyTerrainGrassPreset(meadow, Components::TerrainGrassPreset::Meadow);
+    ApplyTerrainGrassPreset(lawn, Components::TerrainGrassPreset::Lawn);
+    ApplyTerrainGrassPreset(steppe, Components::TerrainGrassPreset::Steppe);
+    ApplyTerrainGrassPreset(stylized, Components::TerrainGrassPreset::Stylized);
+
+    EXPECT_LT(lawn.BladeHeight, stylized.BladeHeight);
+    EXPECT_LT(stylized.BladeHeight, meadow.BladeHeight);
+    EXPECT_LT(meadow.BladeHeight, steppe.BladeHeight);
+
+    EXPECT_LT(steppe.BladesPerSquareMeter, meadow.BladesPerSquareMeter);
+    EXPECT_LT(meadow.BladesPerSquareMeter, lawn.BladesPerSquareMeter);
+    EXPECT_LE(lawn.BladesPerSquareMeter, stylized.BladesPerSquareMeter);
+
+    for (const Components::TerrainGrass& look : kTerrainGrassPresets)
+    {
+        EXPECT_GT(look.BladeHeight, 0.05f);
+        EXPECT_LE(look.BladeHeight, 0.55f);
+        EXPECT_LT(look.BladeWidth, look.BladeHeight * Terrain::kTerrainGrassMaxBladeAspect)
+            << "preset width exceeds vertex aspect cap";
+        EXPECT_LT(look.RootFadeEnd, look.BladeHeight * 0.5f)
+            << "root fade swallows half the blade";
+        EXPECT_LT(look.GroundTintHeight, look.BladeHeight * 0.6f)
+            << "ground tint washes out the upper blade";
+        EXPECT_GT(look.ClumpSize, 0.0f);
+    }
 }
 
 TEST(TerrainGrassPresets, APresetWritesItsLookAndNoSceneDialAndAnEditAwayFromItReadsCustom)

@@ -198,10 +198,10 @@ constexpr float kSunElevationCosine = 0.9659258f; // cos 15 degrees: the face-on
 constexpr float kSunElevationSine = 0.2588190f;   // sin 15 degrees: the ground's cosine
 constexpr float kSkyLight = 0.2f;
 
-// The meadow's canopy depth: 21 blades per square metre, 36 mm leaves, 0.72 m blades, Canopy Shade 1.
+// The meadow's canopy depth: 64 blades per square meter, 16 mm leaves, 0.30 m blades, Canopy Shade 1.
 float MeadowCanopyDepth()
 {
-    return std::min(21.0f * 0.036f * 0.72f * GameEngine::Terrain::kTerrainGrassCanopyOcclusionScale,
+    return std::min(64.0f * 0.016f * 0.30f * GameEngine::Terrain::kTerrainGrassCanopyOcclusionScale,
                     GameEngine::Terrain::kTerrainGrassCanopyOcclusionMax);
 }
 
@@ -326,8 +326,8 @@ TEST(GrassBladeLight, WetnessGlossesTheLeafOnlyWhereItsOwnNormalShadesIt)
     }
 }
 
-// The default blade's height in metres (TerrainGrass::BladeHeight).
-constexpr float kDefaultBladeHeight = 0.72f;
+// The default blade's height in meters (TerrainGrass::BladeHeight).
+constexpr float kDefaultBladeHeight = 0.30f;
 
 // The blade's albedo before lighting under Auto with Splat Root Color on, at height fraction t over
 // the shipped Root Fade on the default blade, composed as the surface composes it: the canopy from its
@@ -439,17 +439,17 @@ TEST(GrassBladeLight, AGroundTintHeightOfOneIsThePlainCanopyGradientBitForBit)
             }
 }
 
-// The default Ground Tint Height is 0.1 m (TerrainGPUParams' default, pinned to the component's by
+// The default Ground Tint Height is 0.06 m (TerrainGPUParams' default, pinned to the component's by
 // RenderPipelineDeclareTests.GrassGpuParamDefaultsMatchTheComponent). At the default the root is the
-// gradient's root end (the ground's color at Grounding Strength 1) and the blade above 10 cm is the
-// leaf color, on a short, the default and a tall blade, over the default turf and a dirt ground, at any
-// Grounding Strength.
+// gradient's root end (the ground's color at Grounding Strength 1) and the blade above 6 cm is the
+// leaf color, on a short lawn blade, the default meadow blade and a tall blade, over the default turf
+// and a dirt ground, at any Grounding Strength.
 TEST(GrassBladeLight, TheDefaultGroundTintHeightKeepsTheBladeAboveItTheLeafColor)
 {
     const float groundTintMetres = GameEngine::Terrain::TerrainGPUParams{}.GrassGroundTintHeight;
-    ASSERT_FLOAT_EQ(groundTintMetres, 0.1f);
+    ASSERT_FLOAT_EQ(groundTintMetres, 0.06f);
     const vec3 grounds[] = {vec3(0.10f, 0.16f, 0.035f), vec3(0.20f, 0.12f, 0.06f)};
-    for (const float bladeHeight : {0.2f, kDefaultBladeHeight, 1.1f})
+    for (const float bladeHeight : {0.1f, kDefaultBladeHeight, 1.1f})
     for (const vec3& ground : grounds)
         for (const float groundingStrength : {0.0f, 0.5f, 1.0f})
         {

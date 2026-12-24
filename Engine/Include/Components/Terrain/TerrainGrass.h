@@ -139,7 +139,7 @@ struct TerrainGrass
     // Ceiling: 256 blades/m² (TerrainGrass::kGrassMaxBladesPerSquareMeter, the per-cell slot
     // limit). A denser value costs no memory, because the instance pool is a fixed per-view budget;
     // it costs range, which the fit gives up to hold the near density.
-    float32 BladesPerSquareMeter = 21.0f;
+    float32 BladesPerSquareMeter = 64.0f;
     float32 Range = 500.0f;
     float32 DensityFalloff = 2.0f;
     // How much of the far floor-band thinning applies, 0 to 1. 1 saves the most frame time; 0 draws every blade.
@@ -153,7 +153,7 @@ struct TerrainGrass
     //
     // A clump never moves a blade and never removes one: every part of the ground keeps the
     // authored density, and a tuft reads by its shape (ClumpTaper), its height, facing and hue.
-    float32 ClumpSize = 1.1f;
+    float32 ClumpSize = 0.75f;
     // How far a clump's height departs from the authored one, +/- this fraction. 0 = every clump
     // the same height as every other.
     float32 ClumpHeightVariance = 0.3f;
@@ -166,14 +166,14 @@ struct TerrainGrass
     // height; 1 = the edge blades shrink to nothing, which bares the ground between tufts again.
     // Blade positions do not depend on it, so the density is the authored density everywhere.
     float32 ClumpTaper = 0.35f;
-    float32 BladeHeight = 0.72f;
-    // The whole leaf's width at its base, in metres. A meadow leaf is 3 to 8 mm wide on a 0.4 to
-    // 0.8 m blade; the default is wider so the default 21 blades per square metre still cover the
-    // ground from eye height and from a strategy camera. A game that places more blades, or looks
-    // from close up, narrows it. The sides stay parallel up to BladeTaperStart, which is what gives
-    // a narrow blade its coverage. Never wider than a fifth of the blade's height
-    // (kGrassMaxBladeAspect in the vertex stage), so a short blade cannot become a square.
-    float32 BladeWidth = 0.036f;
+    float32 BladeHeight = 0.30f;
+    // The whole leaf's width at its base, in meters. A wild meadow leaf is 3 to 8 mm wide; the
+    // default 16 mm stays slender at close range while letting the default 64 blades per square
+    // meter cover the ground cleanly from eye height and farther out. A game that places more
+    // blades, or looks from close up, narrows it. The sides stay parallel up to BladeTaperStart,
+    // which is what gives a narrow blade its coverage. Never wider than a fifth of the blade's
+    // height (kGrassMaxBladeAspect in the vertex stage), so a short blade cannot become a square.
+    float32 BladeWidth = 0.016f;
     // THE BLADE'S SHAPE: five physical dials. The spine's angle from the terrain normal at height
     // fraction t is BladeTilt + BladeBend t^2 + 0.6 BladeBend t^4: a tilted base, the cantilever
     // bend of a leaf under its own weight, and the tip's droop. Each blade draws its tilt and its
@@ -246,15 +246,15 @@ struct TerrainGrass
     // negative start begins the blend below the root, so the root already carries part of the tip
     // colour. This is a material lever over the blade's albedo
     // only: the shading normal still settles onto the terrain normal over the whole blade, whatever
-    // span is authored. The shipped span ends 5 cm above the root, the soil contact: a blade of any
-    // height shows its own colour above it.
+    // span is authored. The shipped span ends 3 cm above the root, the soil contact: a blade of any
+    // height shows its own color above it.
     //
-    // The ground colour is ONE colour per blade: the terrain's albedo resolved at the blade's ROOT
+    // The ground color is ONE color per blade: the terrain's albedo resolved at the blade's ROOT
     // over a 1 m footprint (terrain_grass_vertex_modifier.glsl, kGrassRootGroundFootprint), carried
     // to every fragment of the blade. It cannot draw the ground's pattern up the blade. The blade's
-    // root is therefore the ground's local average colour, not the exact texel beside it.
+    // root is therefore the ground's local average color, not the exact texel beside it.
     float32 RootFadeStart = 0.0f;
-    float32 RootFadeEnd = 0.05f;
+    float32 RootFadeEnd = 0.03f;
     // How much a blade reads as growing out of its ground, and nothing to do with cast shadows: it
     // scales the light and dark waves gusts send across the field and the blade's blend into the
     // ground color it grows out of (over the RootFade span, and under an automatic RootColor with
@@ -269,8 +269,8 @@ struct TerrainGrass
     // [kMinTerrainGrassGroundTintHeight, kMaxTerrainGrassGroundSpan]. An
     // authored RootColor, or UseSplatRootColor off, gives a gradient with no ground in it, and this
     // does nothing.
-    // @ge-tooltip The height above the root, in meters, up to which the ground's color tints the blade. At 0.1 the root starts at the ground's color and the blade keeps the leaf color above 10 cm, whatever its height. At the blade's height or more the tint fades out toward the tip. Applies while Root Color is Auto and Splat Root Color is on.
-    float32 GroundTintHeight = 0.1f;
+    // @ge-tooltip The height above the root, in meters, up to which the ground's color tints the blade. At 0.06 the root starts at the ground's color and the blade keeps the leaf color above 6 cm, whatever its height. At the blade's height or more the tint fades out toward the tip. Applies while Root Color is Auto and Splat Root Color is on.
+    float32 GroundTintHeight = 0.06f;
     // How much light the field keeps from its own lower blades and from the soil under it, sun and
     // sky alike. 1 is the physical amount for the authored density, width and height: under a
     // field the ground is darker than open ground and the blade base stays the ground's colour, so

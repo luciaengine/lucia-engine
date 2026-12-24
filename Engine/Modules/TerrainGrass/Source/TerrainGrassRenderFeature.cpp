@@ -1307,7 +1307,7 @@ GrassPlacementPlan TerrainGrassRenderFeature::ResolvePlan(
 
     GrassPlacementPlan plan = GrassFitPlacementToBudget(params, kMaxInstancesPerView);
     // Say it at INFO when the budget costs an author range, and again whenever that RESULT changes.
-    // Without this the only signal that 500 became 369 is behind a debug env var, and the number the
+    // Without this the only signal that 500 became 211 is behind a debug env var, and the number the
     // component shows is not the number the field is drawn at.
     //
     // Keyed on the fit's inputs AND its output rather than a once-per-process flag: an author who

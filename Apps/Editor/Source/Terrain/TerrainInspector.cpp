@@ -1379,12 +1379,12 @@ void RegisterTerrainInspector()
 
         // The authored range is a ceiling. Run this terrain's own authored numbers through the SAME
         // fit the renderer uses and say so when it comes back shorter, because nothing else in the
-        // editor does: the row would otherwise read 500 while the field stops at 369.
+        // editor does: the row would otherwise read 500 while the field stops at 211.
         //
         // The density fed in is the MODE's, matching TerrainRenderFeature's summary and the
         // placement compute. Reading BladesPerSquareMeter unconditionally made the card case say
         // the opposite of what shipped: a card terrain at 0.35 cards/m2 delivers its full 500 m,
-        // and the note claimed 369.
+        // and the note claimed 211.
         {
             TerrainGrass::GrassPlacementParams fitInput;
             fitInput.NearDensity = grass->TextureGrass ? grass->TextureCardsPerSquareMeter

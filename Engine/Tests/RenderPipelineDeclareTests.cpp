@@ -26977,13 +26977,13 @@ uint32 GrassCellColumnsOverlapping(float32 lo, float32 hi)
 }
 
 // A view looks straight down from 19 m over flat ground at 0. The right side plane meets the ground
-// 2.9 m short of a cell column, so the column is within the blade reach of the plane. The range fit
+// 1.3 m short of a cell column, so the column is within the blade reach of the plane. The range fit
 // counts the band box, which does not grow by the reach: the fit does not count that column, and the
 // fitted range does not depend on the blade reach.
 TEST(RenderPipelineDeclareTests, GrassRangeFitDoesNotCountTheCellsWithinTheBladeReachOfASidePlane)
 {
     constexpr float32 kEyeHeight = 19.0f;
-    constexpr float32 kEyeX = 513.6f;
+    constexpr float32 kEyeX = 515.2f;
     constexpr float32 kColumnPastThePlane = 536.0f;
     TerrainFixture f;
     if (!f.Up())
@@ -28066,33 +28066,34 @@ TEST(RenderPipelineDeclareTests, HzbRecoverDoesNotRedrawForwardContributors)
 TEST(RenderPipelineDeclareTests, GrassDefaultsCalibrated)
 {
     const GameEngine::Components::TerrainGrass g{};
-    EXPECT_FLOAT_EQ(g.BladesPerSquareMeter, 21.0f) << "default blades/m2 at the camera regressed";
+    EXPECT_FLOAT_EQ(g.BladesPerSquareMeter, 64.0f) << "default blades/m2 at the camera regressed";
     EXPECT_FLOAT_EQ(g.Range, 500.0f) << "default grass range regressed";
     EXPECT_FLOAT_EQ(g.DensityFalloff, 2.0f) << "default density falloff regressed";
-    EXPECT_FLOAT_EQ(g.BladeWidth, 0.036f) << "default blade width regressed";
-    EXPECT_FLOAT_EQ(g.BladeHeight, 0.72f) << "default blade height regressed";
+    EXPECT_FLOAT_EQ(g.BladeWidth, 0.016f) << "default blade width regressed";
+    EXPECT_FLOAT_EQ(g.BladeHeight, 0.30f) << "default blade height regressed";
     // The physical blade (grass-blade-silhouette design, section 3.1).
     EXPECT_FLOAT_EQ(g.BladeTilt, 0.25f) << "default blade tilt regressed";
     EXPECT_FLOAT_EQ(g.BladeBend, 0.35f) << "default blade bend regressed";
     EXPECT_FLOAT_EQ(g.BladeTwist, 0.25f) << "default blade twist regressed";
     EXPECT_FLOAT_EQ(g.BladeTaperStart, 0.6f) << "default blade taper start regressed";
     EXPECT_FLOAT_EQ(g.TuftFan, 0.25f) << "default tuft fan regressed";
-    EXPECT_FLOAT_EQ(g.ClumpSize, 1.1f) << "default clump size regressed";
+    EXPECT_FLOAT_EQ(g.ClumpSize, 0.75f) << "default clump size regressed";
     EXPECT_FLOAT_EQ(g.ClumpHeightVariance, 0.3f) << "default clump height variance regressed";
     EXPECT_FLOAT_EQ(g.ClumpAlignment, 0.45f) << "default clump alignment regressed";
     EXPECT_FLOAT_EQ(g.ClumpTaper, 0.35f) << "default clump taper regressed";
     // The two levers a noon field's blade-to-blade variety comes off, pinned together because they
     // are chosen together: RandomBrightness carries the tonal separation and HueVariation the
-    // chroma spread, and a field with one and not the other reads either as one colour lit unevenly
+    // chroma spread, and a field with one and not the other reads either as one color lit unevenly
     // or as two species mixed. Chosen by sweeping both, one at a time and then in combination, at
     // two noon and two low-sun poses over a fixed geometric grass mask; the numbers and the frames
     // are in the grass-look-design.html changelog under 2026-09-04.
     EXPECT_FLOAT_EQ(g.RandomBrightness, 0.42f) << "default per-blade value jitter regressed";
     EXPECT_FLOAT_EQ(g.HueVariation, 0.45f) << "default hue variation regressed";
-    // The gradient ships over the lowest 5 cm of the blade, the soil contact: the blade's ground colour
-    // is one root colour per blade, and above that the blade is its own colour.
+    // The gradient ships over the lowest 3 cm of the blade, the soil contact: the blade's ground color
+    // is one root color per blade, and above that the blade is its own color.
     EXPECT_FLOAT_EQ(g.RootFadeStart, 0.0f) << "default gradient start regressed";
-    EXPECT_FLOAT_EQ(g.RootFadeEnd, 0.05f) << "default gradient end regressed";
+    EXPECT_FLOAT_EQ(g.RootFadeEnd, 0.03f) << "default gradient end regressed";
+    EXPECT_FLOAT_EQ(g.GroundTintHeight, 0.06f) << "default ground tint height regressed";
     // Clumping ships ON: a zero size would leave the golf-lawn field the slice exists to end.
     EXPECT_GT(g.ClumpSize, 0.0f) << "clumping is off by default";
 }
@@ -28122,8 +28123,8 @@ TEST(RenderPipelineDeclareTests, GrassShippedDefaultsFitTheBudgetByShorteningRan
     // R_fit is where the planned candidate count meets the budget:
     //   2*pi*D*R^2 / ((p+1)(p+2)) * kGrassPlannedVisibleFraction = budget
     //   => R_fit = sqrt(budget * (p+1)(p+2) / (2*pi * D * f))
-    // At D = 21, p = 2, f = 0.35, budget = 524288 that is 369.10 m.
-    EXPECT_NEAR(plan.Params.FarRadius, 369.1f, 1.0f)
+    // At D = 64, p = 2, f = 0.35, budget = 524288 that is 211.43 m.
+    EXPECT_NEAR(plan.Params.FarRadius, 211.4f, 1.0f)
         << "effective grass range at the shipped defaults moved";
     EXPECT_LT(plan.Params.FarRadius, g.Range);
     EXPECT_LE(plan.PlannedCandidates, TerrainGrassRenderFeature::kMaxInstancesPerView);

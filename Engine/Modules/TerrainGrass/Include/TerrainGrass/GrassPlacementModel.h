@@ -24,11 +24,11 @@
 namespace GameEngine::TerrainGrass
 {
 
-// Cell edge in metres. The cell size trades per-cell overhead (frustum
-// test + terrain resolve) against how finely density tracks distance. A cell holds 1344 slots at
-// the shipped 21 blades/m². Density is constant across a cell, so the near field steps by
+// Cell edge in meters. The cell size trades per-cell overhead (frustum
+// test + terrain resolve) against how finely density tracks distance. A cell holds 4096 slots at
+// the shipped 64 blades/m². Density is constant across a cell, so the near field steps by
 // 1-(1-CellSize/FarRadius)^Falloff per cell. FarRadius here is the FITTED radius the compute runs
-// on, not the authored one: at the shipped defaults that is 369 m and a 4.3 % step (it would be
+// on, not the authored one: at the shipped defaults that is 211 m and a 7.4 % step (it would be
 // 3.2 % against the authored 500). Either way below the noise floor of the random scale.
 inline constexpr float32 kGrassCellSize = 8.0f;
 inline constexpr float32 kGrassCellArea = kGrassCellSize * kGrassCellSize;
@@ -120,7 +120,7 @@ struct GrassPlacementParams
     // production path assigns this field before the fit reads it. The value below only mirrors the
     // component so the header does not read as a second authority, and
     // GrassGpuParamDefaultsMatchTheComponent pins the two together.
-    float32 NearDensity = 21.0f;
+    float32 NearDensity = 64.0f;
     // Distance at which density reaches zero. Blades leave by not being spawned, so this is the
     // hard visibility range and there is no separate fade band.
     float32 FarRadius = 500.0f;

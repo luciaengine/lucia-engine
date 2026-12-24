@@ -5,24 +5,24 @@ a 1531 x 1033 frame).
 Scene: the Basic3D project template with a terrain added (Terrain BaseSource Flat, 256 x 256 m
 centered on the origin, no material) and TerrainGrass at its defaults. Sky Environment:
 TimeOfDayHours 10, AnimateTimeOfDay false; the Post Process Volume as the template ships it.
-Scene View camera: position (0, 0.15, -131.5), 3.5 m outside the terrain's edge at z -128, yaw 90
+Scene View camera: position (0, 0.08, -129.8), 1.8 m outside the terrain's edge at z -128, yaw 90
 (facing +Z, into the field), pitch 3, vertical field of view 60 degrees, the view's default auto
 exposure; gizmos off. The field is seen side on, so the blades stand against the sky and their height
 reads at the picture's size.
 
 grass-<preset>.png: the preset's values, set on the terrain's TerrainGrass in the scene file. A
-414 x 275 crop with its top-left corner at (497, 324) in the frame, scaled to 144 x 96 (Lanczos) with
+360 x 240 crop with its top-left corner at (340, 362) in the frame, scaled to 144 x 96 (Lanczos) with
 no gain. The crop ends on the terrain's front edge, and its top row holds Steppe's tallest tips.
 
-Build: the grounded-foot change on grass-root-contact-roughness, macOS, Metal. Retake a picture when its
-preset's values change.
+Build: the realistic default grass scale change on fix/realistic-default-grass-scale, macOS, Metal.
+Retake a picture when its preset's values change.
 
 The values each picture was taken with, one line per picture: the preset picked, the gain, then
 every look dial of the preset, keyed by the scene file's TerrainGrass field names (colors as the
 stored sRGB word in hex, auto for the automatic root color).
 TerrainGrassPresetRowTests compares these lines to the preset table, so a preset whose values change
 fails the test until its picture is retaken and its line updated.
-grass-meadow.png: preset=Meadow gain=1 rootColor=auto tipColor=FF79954D backlightColor=FFBCCE61 bladesPerSquareMeter=21 clumpSize=1.1 clumpHeightVariance=0.3 clumpAlignment=0.45 clumpTaper=0.35 bladeHeight=0.72 bladeWidth=0.036 bladeTilt=0.25 bladeBend=0.35 bladeTwist=0.25 bladeTaperStart=0.6 tuftFan=0.25 randomScale=0.35 windRestingLean=0.12 windFlutterAmount=0.16 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.42 hueVariation=0.45 rootFadeStart=0 rootFadeEnd=0.05 groundingStrength=1 groundTintHeight=0.1 canopyShade=1 translucency=0.7
-grass-lawn.png: preset=Lawn gain=1 rootColor=auto tipColor=FF6C8E4B backlightColor=FFAAC859 bladesPerSquareMeter=64 clumpSize=1.1 clumpHeightVariance=0.3 clumpAlignment=0.45 clumpTaper=0.35 bladeHeight=0.4 bladeWidth=0.024 bladeTilt=0.1 bladeBend=0.35 bladeTwist=0.25 bladeTaperStart=0.6 tuftFan=0.25 randomScale=0.35 windRestingLean=0.12 windFlutterAmount=0.16 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.42 hueVariation=0.45 rootFadeStart=0 rootFadeEnd=0.05 groundingStrength=1 groundTintHeight=0.1 canopyShade=1 translucency=0.7
-grass-steppe.png: preset=Steppe gain=1 rootColor=auto tipColor=FFA29B61 backlightColor=FFCEC581 bladesPerSquareMeter=12 clumpSize=1.1 clumpHeightVariance=0.3 clumpAlignment=0.45 clumpTaper=0.35 bladeHeight=0.9 bladeWidth=0.02 bladeTilt=0.35 bladeBend=0.35 bladeTwist=0.25 bladeTaperStart=0.6 tuftFan=0.25 randomScale=0.35 windRestingLean=0.12 windFlutterAmount=0.16 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.42 hueVariation=0.45 rootFadeStart=0 rootFadeEnd=0.05 groundingStrength=1 groundTintHeight=0.1 canopyShade=1 translucency=0.7
-grass-stylized.png: preset=Stylized gain=1 rootColor=FF4C702E tipColor=FF507338 backlightColor=FF708E54 bladesPerSquareMeter=128 clumpSize=1.8 clumpHeightVariance=0.45 clumpAlignment=0.3 clumpTaper=0.35 bladeHeight=0.5 bladeWidth=0.032 bladeTilt=0.2 bladeBend=0.25 bladeTwist=0.1 bladeTaperStart=0.55 tuftFan=0.15 randomScale=0.3 windRestingLean=0.19 windFlutterAmount=0.1 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.1 hueVariation=0.035 rootFadeStart=0 rootFadeEnd=0.15 groundingStrength=1 groundTintHeight=0.1 canopyShade=0.85 translucency=0.35
+grass-meadow.png: preset=Meadow gain=1 rootColor=auto tipColor=FF79954D backlightColor=FFBCCE61 bladesPerSquareMeter=64 clumpSize=0.75 clumpHeightVariance=0.3 clumpAlignment=0.45 clumpTaper=0.35 bladeHeight=0.3 bladeWidth=0.016 bladeTilt=0.25 bladeBend=0.35 bladeTwist=0.25 bladeTaperStart=0.6 tuftFan=0.25 randomScale=0.35 windRestingLean=0.12 windFlutterAmount=0.16 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.42 hueVariation=0.45 rootFadeStart=0 rootFadeEnd=0.03 groundingStrength=1 groundTintHeight=0.06 canopyShade=1 translucency=0.7
+grass-lawn.png: preset=Lawn gain=1 rootColor=auto tipColor=FF6C8E4B backlightColor=FFAAC859 bladesPerSquareMeter=144 clumpSize=0.55 clumpHeightVariance=0.3 clumpAlignment=0.45 clumpTaper=0.35 bladeHeight=0.1 bladeWidth=0.011 bladeTilt=0.1 bladeBend=0.35 bladeTwist=0.25 bladeTaperStart=0.6 tuftFan=0.25 randomScale=0.35 windRestingLean=0.12 windFlutterAmount=0.16 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.42 hueVariation=0.45 rootFadeStart=0 rootFadeEnd=0.02 groundingStrength=1 groundTintHeight=0.04 canopyShade=1 translucency=0.7
+grass-steppe.png: preset=Steppe gain=1 rootColor=auto tipColor=FFA29B61 backlightColor=FFCEC581 bladesPerSquareMeter=32 clumpSize=0.95 clumpHeightVariance=0.3 clumpAlignment=0.45 clumpTaper=0.35 bladeHeight=0.46 bladeWidth=0.014 bladeTilt=0.35 bladeBend=0.35 bladeTwist=0.25 bladeTaperStart=0.6 tuftFan=0.25 randomScale=0.35 windRestingLean=0.12 windFlutterAmount=0.16 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.42 hueVariation=0.45 rootFadeStart=0 rootFadeEnd=0.03 groundingStrength=1 groundTintHeight=0.06 canopyShade=1 translucency=0.7
+grass-stylized.png: preset=Stylized gain=1 rootColor=FF4C702E tipColor=FF507338 backlightColor=FF708E54 bladesPerSquareMeter=160 clumpSize=1.2 clumpHeightVariance=0.45 clumpAlignment=0.3 clumpTaper=0.35 bladeHeight=0.22 bladeWidth=0.02 bladeTilt=0.2 bladeBend=0.25 bladeTwist=0.1 bladeTaperStart=0.55 tuftFan=0.15 randomScale=0.3 windRestingLean=0.19 windFlutterAmount=0.1 windFlutterSpeed=2.2 brightness=1 randomBrightness=0.1 hueVariation=0.035 rootFadeStart=0 rootFadeEnd=0.07 groundingStrength=1 groundTintHeight=0.06 canopyShade=0.85 translucency=0.35
