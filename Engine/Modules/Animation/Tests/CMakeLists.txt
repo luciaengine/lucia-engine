@@ -35,6 +35,7 @@ gtest_discover_tests(AnimationCoreTests)
 
 add_executable(AnimationTimelineTests
     AnimationTimelineTests.cpp
+    SpriteAnimGraphTests.cpp
 )
 target_compile_features(AnimationTimelineTests PUBLIC cxx_std_20)
 target_link_libraries(AnimationTimelineTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)

@@ -6,7 +6,9 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Audio/AudioSystem.h"
+#include "Components/Animation/AnimatedSprite2D.h"
 #include "Components/Animation/AnimatorRef.h"
+#include "Sprite2D/SpriteFrames.h"
 #include "Components/Animation/SkeletonRef.h"
 #include "Components/Animation/TimelinePlaybackState.h"
 #include "Components/Hierarchy.h"
@@ -419,6 +421,62 @@ void ApplyTimelineEvaluation(const Animation::Timeline& timeline,
                                    clip.localTimeSeconds,
                                    context.speedScale,
                                    context.loop);
+    }
+
+    for (const auto& spriteSample : evaluation.SpriteSamples)
+    {
+        const Animation::TimelineTrack& track = timeline.Tracks[spriteSample.TrackIndex];
+        auto applyToEntity = [&](ECS::EntityHandle entity)
+        {
+            auto* sprite = world.GetComponentForWrite<AnimatedSprite2D>(entity);
+            if (!sprite)
+                return;
+            if (!spriteSample.SpriteFramesGuid.IsNull())
+                sprite->SpriteFrames.Set(spriteSample.SpriteFramesGuid);
+            if (!spriteSample.AnimationName.empty())
+                sprite->SetAnimationName(spriteSample.AnimationName);
+            sprite->SpeedScale = spriteSample.SpeedScale;
+            sprite->FlipX = spriteSample.FlipX;
+            sprite->FlipY = spriteSample.FlipY;
+            sprite->Playing = false;
+
+            float32 timeSeconds = std::max(0.0f, spriteSample.LocalTime);
+            if (spriteSample.FrameIndex >= 0 && !sprite->SpriteFrames.IsNull())
+            {
+                if (auto asset = context.assetManager->GetAsset(sprite->SpriteFrames.ToGuid()))
+                {
+                    if (const auto frames = std::dynamic_pointer_cast<Sprite2D::SpriteFrames>(asset))
+                    {
+                        if (const auto* anim = frames->FindAnimation(std::string(sprite->GetAnimationName()));
+                            anim && !anim->Frames.empty())
+                        {
+                            const size_t idx = std::min<size_t>(static_cast<size_t>(spriteSample.FrameIndex),
+                                                                anim->Frames.size() - 1);
+                            timeSeconds = 0.0f;
+                            for (size_t i = 0; i < idx; ++i)
+                                timeSeconds += std::max(0.0f, anim->Frames[i].DurationSeconds);
+                        }
+                    }
+                }
+            }
+            sprite->TimeSeconds = timeSeconds;
+        };
+
+        if (track.TargetPath.empty())
+        {
+            for (ECS::EntityHandle entity : *context.subtree)
+                applyToEntity(entity);
+        }
+        else
+        {
+            const ECS::EntityHandle target = ResolveEntityByTargetPath(world,
+                                                                       context.rootEntity,
+                                                                       track.TargetPath,
+                                                                       *context.subtree,
+                                                                       context.rootNodePath);
+            if (target.IsValid())
+                applyToEntity(target);
+        }
     }
 
     for (const auto& sample : evaluation.ValueSamples)

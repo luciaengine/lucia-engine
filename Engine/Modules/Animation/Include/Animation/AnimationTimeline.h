@@ -28,7 +28,8 @@ enum class TimelineTrackType : uint8
     BlendShape,
     Method,
     Event,
-    Bezier
+    Bezier,
+    SpriteFrames
 };
 
 enum class TimelineTrackUpdateMode : uint8
@@ -111,6 +112,18 @@ struct TimelineAnimationKey
     float32 SpeedScale = 1.0f;
 };
 
+struct TimelineSpriteKey
+{
+    float32 Time = 0.0f;
+    GUID SpriteFramesGuid;
+    std::filesystem::path SourcePath;
+    std::string AnimationName;
+    int32 FrameIndex = -1; // -1 = play animation continuously from key time
+    float32 SpeedScale = 1.0f;
+    bool FlipX = false;
+    bool FlipY = false;
+};
+
 struct TimelineClip
 {
     GUID ClipGuid;
@@ -137,6 +150,7 @@ struct TimelineTrack
     std::vector<TimelineMethodKey> MethodKeys;
     std::vector<TimelineAudioKey> AudioKeys;
     std::vector<TimelineAnimationKey> AnimationKeys;
+    std::vector<TimelineSpriteKey> SpriteKeys;
     std::vector<TimelineMarker> Markers;
     TimelineTrackUpdateMode UpdateMode = TimelineTrackUpdateMode::Continuous;
     TimelineTrackInterpolation Interpolation = TimelineTrackInterpolation::Linear;
@@ -225,12 +239,26 @@ struct TimelineClipSample
     float32 Weight = 1.0f;
 };
 
+struct TimelineSpriteSample
+{
+    uint32 TrackIndex = 0;
+    uint32 KeyIndex = 0;
+    GUID SpriteFramesGuid;
+    std::string AnimationName;
+    int32 FrameIndex = -1;
+    float32 LocalTime = 0.0f;
+    float32 SpeedScale = 1.0f;
+    bool FlipX = false;
+    bool FlipY = false;
+};
+
 struct TimelineEvaluationResult
 {
     std::vector<TimelineValueSample> ValueSamples;
     std::vector<TimelineMethodEvent> MethodEvents;
     std::vector<TimelineAudioEvent> AudioEvents;
     std::vector<TimelineClipSample> ActiveClips;
+    std::vector<TimelineSpriteSample> SpriteSamples;
 };
 
 const char* TimelineTrackTypeToString(TimelineTrackType type);
@@ -239,6 +267,7 @@ bool TimelineTrackTypeUsesValueKeys(TimelineTrackType type);
 bool TimelineTrackTypeUsesClips(TimelineTrackType type);
 bool TimelineTrackTypeUsesAudioKeys(TimelineTrackType type);
 bool TimelineTrackTypeUsesAnimationKeys(TimelineTrackType type);
+bool TimelineTrackTypeUsesSpriteKeys(TimelineTrackType type);
 
 /// The name of the clip or the animation key that `sample` names. `timeline` is the timeline of the
 /// EvaluateTimeline call that made `sample`.

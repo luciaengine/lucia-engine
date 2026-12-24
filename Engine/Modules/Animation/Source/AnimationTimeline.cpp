@@ -218,6 +218,42 @@ void SampleClipTrack(const TimelineTrack& track, uint32 trackIndex, float32 time
     }
 }
 
+void SampleSpriteKeyTrack(const TimelineTrack& track, uint32 trackIndex, float32 time, TimelineEvaluationResult& result)
+{
+    if (track.SpriteKeys.empty())
+        return;
+
+    uint32 selectedIndex = 0;
+    bool found = false;
+    for (uint32 i = 0; i < static_cast<uint32>(track.SpriteKeys.size()); ++i)
+    {
+        if (track.SpriteKeys[i].Time <= time)
+        {
+            selectedIndex = i;
+            found = true;
+        }
+        else
+        {
+            break;
+        }
+    }
+    if (!found)
+        return;
+
+    const TimelineSpriteKey& key = track.SpriteKeys[selectedIndex];
+    TimelineSpriteSample sample;
+    sample.TrackIndex = trackIndex;
+    sample.KeyIndex = selectedIndex;
+    sample.SpriteFramesGuid = key.SpriteFramesGuid;
+    sample.AnimationName = key.AnimationName;
+    sample.FrameIndex = key.FrameIndex;
+    sample.SpeedScale = key.SpeedScale;
+    sample.FlipX = key.FlipX;
+    sample.FlipY = key.FlipY;
+    sample.LocalTime = std::max(0.0f, time - key.Time) * key.SpeedScale;
+    result.SpriteSamples.push_back(std::move(sample));
+}
+
 } // namespace
 
 const char* TimelineTrackTypeToString(TimelineTrackType type)
@@ -234,6 +270,7 @@ const char* TimelineTrackTypeToString(TimelineTrackType type)
         case TimelineTrackType::Method: return "method";
         case TimelineTrackType::Event: return "event";
         case TimelineTrackType::Bezier: return "bezier";
+        case TimelineTrackType::SpriteFrames: return "sprite_frames";
     }
     return "animation";
 }
@@ -281,6 +318,11 @@ bool TimelineTrackTypeUsesAnimationKeys(TimelineTrackType type)
     return type == TimelineTrackType::Animation;
 }
 
+bool TimelineTrackTypeUsesSpriteKeys(TimelineTrackType type)
+{
+    return type == TimelineTrackType::SpriteFrames;
+}
+
 const std::string& GetTimelineClipName(const Timeline& timeline, const TimelineClipSample& sample)
 {
     const TimelineTrack& track = timeline.Tracks[sample.TrackIndex];
@@ -302,6 +344,8 @@ float32 GetTimelineDuration(const Timeline& timeline)
             duration = std::max(duration, key.Time);
         for (const auto& key : track.AnimationKeys)
             duration = std::max(duration, key.Time);
+        for (const auto& key : track.SpriteKeys)
+            duration = std::max(duration, key.Time);
         for (const auto& marker : track.Markers)
             duration = std::max(duration, marker.Time);
         for (const auto& clip : track.Clips)
@@ -320,6 +364,7 @@ void EvaluateTimeline(const Timeline& timeline,
     outResult.MethodEvents.clear();
     outResult.AudioEvents.clear();
     outResult.ActiveClips.clear();
+    outResult.SpriteSamples.clear();
     const float32 duration = options.DurationOverride > 0.0f ? options.DurationOverride : GetTimelineDuration(timeline);
     const float32 sampleTime = options.Loop ? Math::Wrap(currentTime, duration) : currentTime;
 
@@ -337,6 +382,9 @@ void EvaluateTimeline(const Timeline& timeline,
 
         if (TimelineTrackTypeUsesAnimationKeys(track.Type))
             SampleAnimationKeyTrack(track, trackIndex, sampleTime, outResult);
+
+        if (TimelineTrackTypeUsesSpriteKeys(track.Type))
+            SampleSpriteKeyTrack(track, trackIndex, sampleTime, outResult);
 
         if (track.Type == TimelineTrackType::Method || track.Type == TimelineTrackType::Event)
         {

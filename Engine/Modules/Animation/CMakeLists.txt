@@ -17,6 +17,7 @@ set(ANIMATION_SOURCES
     Source/AnimationPlayer.cpp
     Source/AnimationPose.cpp
     Source/AnimationTimeline.cpp
+    Source/SpriteAnimGraph.cpp
     Source/BoneEvaluationPlan.cpp
     Source/BoneSpringSolver.cpp
     Source/TimelineAsset.cpp

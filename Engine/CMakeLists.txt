@@ -4845,6 +4845,7 @@ if(BUILD_TESTING)
 	        Tests/SpriteRenderFeatureTests.cpp
 	        Tests/SpriteAnimationSystemTests.cpp
 	        Tests/Sprite2DLightingAndShadowTests.cpp
+	        Tests/SpriteTimelineAndGraphTests.cpp
 	        Tests/SpriteAtlasSamplingTests.cpp
 	        Tests/EngineTestShaderSetup.cpp)
 	    target_link_libraries(SpriteRuntimeTests PRIVATE Engine GTest::gtest GTest::gtest_main)

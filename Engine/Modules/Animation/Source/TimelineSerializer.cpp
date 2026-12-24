@@ -32,9 +32,9 @@ constexpr size_t kMaxComponentCount = 4;
 constexpr size_t kHandleComponentCount = 2;
 
 constexpr std::array<std::string_view, 4> kRootFields = {"schemaVersion", "assetType", "tracks", "editorOnly"};
-constexpr std::array<std::string_view, 17> kTrackFields = {
+constexpr std::array<std::string_view, 18> kTrackFields = {
     "type", "name", "targetPath", "propertyPath", "color", "enabled", "imported", "updateMode", "interpolation",
-    "loopWrap", "useBlend", "markers", "clips", "valueKeys", "methodKeys", "audioKeys", "animationKeys"};
+    "loopWrap", "useBlend", "markers", "clips", "valueKeys", "methodKeys", "audioKeys", "animationKeys", "spriteKeys"};
 constexpr std::array<std::string_view, 2> kMarkerFields = {"time", "name"};
 constexpr std::array<std::string_view, 7> kValueKeyFields = {
     "time", "value", "componentCount", "label", "inHandle", "outHandle", "handleMode"};
@@ -44,14 +44,17 @@ constexpr std::array<std::string_view, 8> kAudioKeyFields = {
     "time", "audioGuid", "sourcePath", "name", "startOffset", "endOffset", "volumeDb", "pitchScale"};
 constexpr std::array<std::string_view, 5> kAnimationKeyFields = {
     "time", "animationName", "animationGuid", "sourcePath", "speedScale"};
+constexpr std::array<std::string_view, 8> kSpriteKeyFields = {
+    "time", "spriteFramesGuid", "sourcePath", "animationName", "frameIndex", "speedScale", "flipX", "flipY"};
 constexpr std::array<std::string_view, 11> kClipFields = {
     "clipGuid", "assetType", "name", "sourcePath", "offsetOnTimeline", "inTime", "outTime", "muted",
     "fadeInDuration", "fadeOutDuration", "markers"};
 
-constexpr std::array<TimelineTrackType, 10> kTrackTypes = {
+constexpr std::array<TimelineTrackType, 11> kTrackTypes = {
     TimelineTrackType::Animation, TimelineTrackType::Audio, TimelineTrackType::Property,
     TimelineTrackType::Position3D, TimelineTrackType::Rotation3D, TimelineTrackType::Scale3D,
-    TimelineTrackType::BlendShape, TimelineTrackType::Method, TimelineTrackType::Event, TimelineTrackType::Bezier};
+    TimelineTrackType::BlendShape, TimelineTrackType::Method, TimelineTrackType::Event, TimelineTrackType::Bezier,
+    TimelineTrackType::SpriteFrames};
 constexpr std::array<std::string_view, 1> kTimelineAssetTypes = {"Timeline"};
 constexpr std::array<std::string_view, 3> kUpdateModes = {"continuous", "discrete", "capture"};
 constexpr std::array<std::string_view, 3> kInterpolations = {"nearest", "linear", "cubic"};
@@ -478,6 +481,45 @@ json SaveAnimationKey(const TimelineAnimationKey& key)
     };
 }
 
+TimelineSpriteKey LoadSpriteKey(TimelineLoad& load, const json& doc, std::string_view context)
+{
+    TimelineSpriteKey key;
+    if (!RequireObject(load, doc, context, "a sprite key"))
+        return key;
+    load.Fields.SetContext(std::string(context));
+    RefuseUnknownFields(load, doc, kSpriteKeyFields, context, "a sprite key");
+    key.Time = ReadTime(load, doc, context);
+    key.SpriteFramesGuid = ReadGuid(load, doc, "spriteFramesGuid", context);
+    std::string sourcePath;
+    load.Fields.Read(doc, "sourcePath", sourcePath);
+    key.SourcePath = sourcePath;
+    load.Fields.Read(doc, "animationName", key.AnimationName);
+    if (const auto frameField = doc.find("frameIndex"); frameField != doc.end())
+    {
+        const std::optional<float64> idx = ReadNumber(load, *frameField, context, "frameIndex");
+        if (idx)
+            key.FrameIndex = static_cast<int32>(*idx);
+    }
+    ReadFloatField(load, doc, "speedScale", context, key.SpeedScale);
+    load.Fields.Read(doc, "flipX", key.FlipX);
+    load.Fields.Read(doc, "flipY", key.FlipY);
+    return key;
+}
+
+json SaveSpriteKey(const TimelineSpriteKey& key)
+{
+    return json{
+        {"time", key.Time},
+        {"spriteFramesGuid", key.SpriteFramesGuid.ToString()},
+        {"sourcePath", key.SourcePath.string()},
+        {"animationName", key.AnimationName},
+        {"frameIndex", key.FrameIndex},
+        {"speedScale", key.SpeedScale},
+        {"flipX", key.FlipX},
+        {"flipY", key.FlipY}
+    };
+}
+
 TimelineClip LoadClip(TimelineLoad& load, const json& doc, std::string_view context)
 {
     TimelineClip clip;
@@ -565,6 +607,7 @@ void SortTrackKeys(TimelineTrack& track)
     SortByTime(track.MethodKeys);
     SortByTime(track.AudioKeys);
     SortByTime(track.AnimationKeys);
+    SortByTime(track.SpriteKeys);
     SortByTime(track.Markers);
     for (auto& clip : track.Clips)
         SortByTime(clip.Markers);
@@ -621,6 +664,8 @@ TimelineTrack LoadTrack(TimelineLoad& load, const json& trackJson, size_t index)
                   [&load](const json& doc, std::string_view context) { return LoadAudioKey(load, doc, context); });
     LoadTrackList(load, trackJson, "animationKeys", track.AnimationKeys,
                   [&load](const json& doc, std::string_view context) { return LoadAnimationKey(load, doc, context); });
+    LoadTrackList(load, trackJson, "spriteKeys", track.SpriteKeys,
+                  [&load](const json& doc, std::string_view context) { return LoadSpriteKey(load, doc, context); });
     load.TakeFieldRefusal();
     SortTrackKeys(track);
     return track;
@@ -728,6 +773,14 @@ nlohmann::json SaveTimelineToJson(const Timeline& timeline)
         for (const auto& key : track.AnimationKeys)
             animationKeys.push_back(SaveAnimationKey(key));
         trackJson["animationKeys"] = std::move(animationKeys);
+
+        if (!track.SpriteKeys.empty() || track.Type == TimelineTrackType::SpriteFrames)
+        {
+            json spriteKeys = json::array();
+            for (const auto& key : track.SpriteKeys)
+                spriteKeys.push_back(SaveSpriteKey(key));
+            trackJson["spriteKeys"] = std::move(spriteKeys);
+        }
 
         tracks.push_back(std::move(trackJson));
     }
