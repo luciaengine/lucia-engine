@@ -11,6 +11,8 @@
 #include "Components/Audio/AudioListener.h"
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Animation/AnimatedSprite2D.h"
+#include "Components/Rendering/Light2D.h"
+#include "Components/Rendering/ShadowOccluder2D.h"
 
 namespace GameEngine {
 namespace Components {

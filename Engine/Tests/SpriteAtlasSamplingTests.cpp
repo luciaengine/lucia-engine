@@ -53,6 +53,7 @@ protected:
             {1, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
             {2, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
             {3, DescriptorType::StorageBuffer, 1, kShaderStageFragment},
+            {4, DescriptorType::StorageBuffer, 1, kShaderStageFragment},
             {5, DescriptorType::UniformBuffer, 1, kShaderStageVertex}}, m_Layout);
         ASSERT_TRUE(m_Pipeline.IsValid());
         m_UnlitPipeline = CreateSpritePipeline("Shaders/sprite2d_unlit.shaderpkg", {
@@ -84,7 +85,7 @@ protected:
         pipeline.AddDynamicState(DynamicState::Scissor);
         pipeline.descriptorSetLayouts = {outLayout};
         pipeline.pushConstantSize = sizeof(Engine::Renderer::SpritePushConstants);
-        pipeline.pushConstantStagesMask = kShaderStageVertex;
+        pipeline.pushConstantStagesMask = kShaderStageVertex | kShaderStageFragment;
         pipeline.colorAttachmentFormats = {uint32(TextureFormat::R32G32B32A32_FLOAT)};
         return m_Device->CreatePipeline(pipeline);
     }
@@ -164,6 +165,8 @@ protected:
             constexpr float32 kPi = 3.14159265359f;
             light.ColorRange[0] = light.ColorRange[1] = light.ColorRange[2] = kPi;
             BindBuffer(3, &light, sizeof(light), BufferUsage::Storage);
+            Engine::Renderer::SpriteShadowSegment dummyShadow{};
+            BindBuffer(4, &dummyShadow, sizeof(dummyShadow), BufferUsage::Storage);
         }
 
         constexpr uint32 kWidth = 64;
@@ -211,6 +214,8 @@ protected:
         m_Device->UnmapBuffer(readback);
         return pixels;
     }
+
+    std::vector<ColorLinear> RenderShadowed(bool castShadow);
 
 private:
     TextureHandle Upload(const uint8* pixels, uint32 width)
@@ -262,6 +267,110 @@ private:
 };
 }
 
+std::vector<ColorLinear> SpriteAtlasSampling::RenderShadowed(bool castShadow)
+{
+    if (m_Set.IsValid())
+    {
+        m_Device->DestroyDescriptorSet(m_Set);
+        m_Set = {};
+    }
+    if (m_Sampler.IsValid())
+    {
+        m_Device->DestroySampler(m_Sampler);
+        m_Sampler = {};
+    }
+    m_Sampler = m_Device->CreateSampler(SamplerDesc::PointClamp());
+    m_Set = m_Device->CreateDescriptorSet({m_Layout, "SpriteShadow2DTest", true});
+    const std::array<uint8, 4> white = {255, 255, 255, 255};
+    const std::array<uint8, 4> flatNormal = {128, 128, 255, 255};
+    const auto atlas = Upload(white.data(), 1);
+    const auto normal = Upload(flatNormal.data(), 1);
+    m_Device->UpdateCombinedImageSamplerBinding(m_Set, 1, atlas, m_Sampler);
+    m_Device->UpdateCombinedImageSamplerBinding(m_Set, 2, normal, m_Sampler);
+
+    struct Instance
+    {
+        Mathematics::Vector4 Center{0, 0, 0.5f, 0};
+        Mathematics::Vector4 AxisX{1, 0, 0, 0};
+        Mathematics::Vector4 AxisY{0, 1, 0, 0};
+        Mathematics::Vector4 UVRect{0, 0, 1, 1};
+        ColorLinear Tint{1, 1, 1, 1};
+        Mathematics::Vector4 Surface{1, 0, 0, 1};
+    } instance;
+    BindBuffer(0, &instance, sizeof(instance), BufferUsage::Storage);
+    CameraData camera{};
+    Engine::Renderer::SetCameraEye(camera, Mathematics::WorldPosition{});
+    camera.proj = Mathematics::Matrix4x4(glm::mat4(1.0f));
+    camera.viewRel = Mathematics::Matrix4x4(glm::mat4(1.0f));
+    camera.viewProjRel = Mathematics::Matrix4x4(glm::mat4(1.0f));
+    BindBuffer(5, &camera, sizeof(camera), BufferUsage::Uniform);
+
+    Engine::Renderer::SpriteLight light{};
+    light.PositionType[0] = 2.0f;
+    light.PositionType[1] = 0.0f;
+    // Sprite face normal points along -Z in sprite2d.vert, so place the test light at z < 0.
+    light.PositionType[2] = -1.0f;
+    light.PositionType[3] = 1.0f;
+    constexpr float32 kPi = 3.14159265359f;
+    light.ColorRange[0] = light.ColorRange[1] = light.ColorRange[2] = kPi * 4.0f;
+    light.ColorRange[3] = 10.0f;
+    light.DirectionFalloff[3] = 1.0f;
+    light.SpotShadow[2] = castShadow ? 1.0f : 0.0f;
+    light.SpotShadow[3] = 0.0f;
+    BindBuffer(3, &light, sizeof(light), BufferUsage::Storage);
+
+    Engine::Renderer::SpriteShadowSegment shadow{};
+    shadow.Endpoints[0] = 0.5f;
+    shadow.Endpoints[1] = -2.0f;
+    shadow.Endpoints[2] = 0.5f;
+    shadow.Endpoints[3] = 2.0f;
+    shadow.Params[0] = -10.0f;
+    shadow.Params[1] = 10.0f;
+    shadow.Params[2] = 1.0f;
+    BindBuffer(4, &shadow, sizeof(shadow), BufferUsage::Storage);
+
+    constexpr uint32 kWidth = 32;
+    constexpr uint32 kHeight = 32;
+    TextureDesc targetDesc;
+    targetDesc.width = kWidth;
+    targetDesc.height = kHeight;
+    targetDesc.format = uint32(TextureFormat::R32G32B32A32_FLOAT);
+    targetDesc.usage = uint32(TextureUsage::RenderTarget | TextureUsage::TransferSrc);
+    const auto target = m_Device->CreateTexture(targetDesc);
+    m_Textures.push_back(target);
+    const auto readback = m_Device->CreateReadbackBuffer(kWidth * kHeight * sizeof(ColorLinear));
+    m_Buffers.push_back(readback);
+    auto commands = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    commands->Begin();
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::Undefined, ResourceState::RenderTarget));
+    RenderPassDesc pass;
+    pass.colorTargetCount = 1;
+    pass.colorTargets[0] = target;
+    pass.clearColor[0] = true;
+    pass.clearColorValue[0] = ColorLinear(0.0f, 0.0f, 0.0f, 0.0f);
+    pass.colorStoreOp[0] = RenderPassDesc::StoreOp::Store;
+    commands->BeginRenderPass(pass);
+    commands->SetViewport(0, 0, float32(kWidth), float32(kHeight));
+    commands->SetScissor(0, 0, kWidth, kHeight);
+    commands->SetPipeline(m_Pipeline);
+    commands->BindDescriptorSet(0, m_Set, m_Pipeline);
+    Engine::Renderer::SpritePushConstants push{};
+    push.Batch[1] = 1u;
+    commands->SetPushConstants(push);
+    commands->Draw(6);
+    commands->EndRenderPass();
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
+    commands->CopyTextureToBuffer(target, readback, kWidth, kHeight);
+    commands->End();
+    m_Device->ExecuteCommandLists({commands.get()});
+    m_Device->WaitForIdle();
+    const auto* mapped = static_cast<const ColorLinear*>(m_Device->MapBuffer(readback));
+    std::vector<ColorLinear> pixels;
+    if (mapped) pixels.assign(mapped, mapped + kWidth * kHeight);
+    m_Device->UnmapBuffer(readback);
+    return pixels;
+}
+
 TEST_F(SpriteAtlasSampling, LinearFilteringKeepsNeighboringFramesOutOfTheSprite)
 {
     ExpectBlue(Render(true, false, false, false));
@@ -287,4 +396,18 @@ TEST_F(SpriteAtlasSampling, UnlitFastPathKeepsNeighboringFramesOutWhenFilteredRo
     ExpectBlue(Render(true, false, false, false, true));
     ExpectBlue(Render(true, true, false, true, true));
     ExpectBlue(Render(false, false, false, false, true));
+}
+
+TEST_F(SpriteAtlasSampling, LitSpriteIsDarkenedBehindShadowOccluder2DSegment)
+{
+    const auto litPixels = RenderShadowed(false);
+    const auto shadowedPixels = RenderShadowed(true);
+    ASSERT_FALSE(litPixels.empty());
+    ASSERT_FALSE(shadowedPixels.empty());
+    const size_t center = 16u * 32u + 16u;
+    EXPECT_GT(litPixels[center].a, 0.99f);
+    EXPECT_GT(litPixels[center].r, 0.05f) << "lit=(" << litPixels[center].r << "," << litPixels[center].g << ","
+                                          << litPixels[center].b << "," << litPixels[center].a << ")";
+    EXPECT_GT(shadowedPixels[center].a, 0.99f);
+    EXPECT_NEAR(shadowedPixels[center].r, 0.0f, 0.001f);
 }

@@ -75,6 +75,7 @@ bool SpriteRenderFeature::Initialize(IDevice* device)
         {kAtlasBinding, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
         {2, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
         {3, DescriptorType::StorageBuffer, 1, kShaderStageFragment},
+        {4, DescriptorType::StorageBuffer, 1, kShaderStageFragment},
         {5, DescriptorType::UniformBuffer, 1, kShaderStageVertex},
     };
 
@@ -90,7 +91,7 @@ bool SpriteRenderFeature::Initialize(IDevice* device)
         pipeline.depthStencilState.depthWriteEnable = false;
         pipeline.EnableBlending(true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
         pipeline.pushConstantSize = sizeof(SpritePushConstants);
-        pipeline.pushConstantStagesMask = kShaderStageVertex;
+        pipeline.pushConstantStagesMask = kShaderStageVertex | kShaderStageFragment;
         pipeline.AddDynamicState(DynamicState::Viewport);
         pipeline.AddDynamicState(DynamicState::Scissor);
         pipeline.descriptorSetLayouts.push_back(layout);
@@ -178,6 +179,8 @@ void SpriteRenderFeature::ReleaseGpuState()
                 m_Device->DestroyBuffer(buffer);
     for (auto& [viewId, ring] : m_ViewRings)
         for (auto buffer : ring.Lights) if(buffer.IsValid()) m_Device->DestroyBuffer(buffer);
+    for (auto& [viewId, ring] : m_ViewRings)
+        for (auto buffer : ring.Shadows) if(buffer.IsValid()) m_Device->DestroyBuffer(buffer);
     m_ViewRings.clear();
 }
 
@@ -211,6 +214,8 @@ BufferHandle SpriteRenderFeature::AcquireInstanceBuffer(uint32 viewId, uint32 in
         ring.Capacity.assign(m_FramesInFlight, 0u);
         ring.Lights.assign(m_FramesInFlight, {});
         ring.LightCapacity.assign(m_FramesInFlight, 0);
+        ring.Shadows.assign(m_FramesInFlight, {});
+        ring.ShadowCapacity.assign(m_FramesInFlight, 0);
     }
 
     const uint32 slot = m_Device->GetFrameIndex() % m_FramesInFlight;
@@ -352,6 +357,8 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
                            m_InstanceScratch.data());
 
     BufferHandle lightsBuffer{};
+    BufferHandle shadowsBuffer{};
+    uint32 shadowCount = 0;
     const bool needLights = anyLit || (m_UnlitPipelineId == m_PipelineId);
     if (needLights)
     {
@@ -391,11 +398,54 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
             m_Device->UpdateBuffer(ring.Lights[slot], 0, m_LightScratch.size() * sizeof(SpriteLight),
                                    m_LightScratch.data());
         lightsBuffer = ring.Lights[slot];
+
+        const size_t segAllocCount = std::max(size_t(1), m_ShadowSegments.size());
+        if (!ring.Shadows[slot].IsValid() || ring.ShadowCapacity[slot] < segAllocCount)
+        {
+            if (ring.Shadows[slot].IsValid())
+                m_Device->DestroyBuffer(ring.Shadows[slot]);
+            BufferDesc bd{};
+            bd.size = segAllocCount * sizeof(SpriteShadowSegment);
+            bd.usage = static_cast<uint32>(BufferUsage::Storage);
+            bd.memoryUsage = BufferMemoryUsage::Upload;
+            bd.debugName = "Sprite2D_ShadowSegments";
+            ring.Shadows[slot] = m_Device->CreateBuffer(bd);
+            ring.ShadowCapacity[slot] = segAllocCount;
+        }
+        if (!ring.Shadows[slot].IsValid())
+        {
+            outBatches.clear();
+            return;
+        }
+        m_ShadowScratch.clear();
+        m_ShadowScratch.reserve(m_ShadowSegments.size());
+        for (const auto& seg : m_ShadowSegments)
+        {
+            const Vector3 relA = ViewRelativePoint(*camera, seg.A);
+            const Vector3 relB = ViewRelativePoint(*camera, seg.B);
+            SpriteShadowSegment gpu{};
+            gpu.Endpoints[0] = relA.x;
+            gpu.Endpoints[1] = relA.y;
+            gpu.Endpoints[2] = relB.x;
+            gpu.Endpoints[3] = relB.y;
+            gpu.Params[0] = seg.MinZ;
+            gpu.Params[1] = seg.MaxZ;
+            gpu.Params[2] = seg.Opacity;
+            gpu.Params[3] = 0.0f;
+            m_ShadowScratch.push_back(gpu);
+        }
+        if (!m_ShadowScratch.empty())
+            m_Device->UpdateBuffer(ring.Shadows[slot], 0, m_ShadowScratch.size() * sizeof(SpriteShadowSegment),
+                                   m_ShadowScratch.data());
+        shadowsBuffer = ring.Shadows[slot];
+        shadowCount = static_cast<uint32>(m_ShadowScratch.size());
     }
     for (SpriteBatch& batch : outBatches)
     {
         batch.Instances = buffer;
         batch.Lights = (batch.Lit || m_UnlitPipelineId == m_PipelineId) ? lightsBuffer : BufferHandle{};
+        batch.Shadows = (batch.Lit || m_UnlitPipelineId == m_PipelineId) ? shadowsBuffer : BufferHandle{};
+        batch.ShadowCount = (batch.Lit || m_UnlitPipelineId == m_PipelineId) ? shadowCount : 0u;
     }
 }
 
@@ -422,6 +472,7 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
     const bool useDedicatedUnlit = (m_UnlitPipelineId != m_PipelineId);
     BufferHandle importedInstances{};
     BufferHandle importedLights{};
+    BufferHandle importedShadows{};
     std::vector<TextureHandle> importedTextures;
     importedTextures.reserve(count);
     auto importTextureOnce = [&](TextureHandle tex) {
@@ -444,6 +495,7 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
         push.InvExposure[2] = 0.0f;
         push.InvExposure[3] = 0.0f;
         push.Batch[0] = batch.FirstInstance;
+        push.Batch[1] = batch.ShadowCount;
         const bool litBatch = batch.Lit || !useDedicatedUnlit;
         if (!litBatch)
         {
@@ -457,7 +509,8 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
         }
         auto& buffers = commands.Buffers[index];
         buffers = {{{HashStringId("Instances"), batch.Instances},
-                    {HashStringId("Lights"), batch.Lights}}};
+                    {HashStringId("Lights"), batch.Lights},
+                    {HashStringId("ShadowSegments"), batch.Shadows}}};
         const auto sampler = batch.LinearFiltering ? m_LinearSampler : m_Sampler;
         auto& textures = commands.Textures[index];
         textures = {{{HashStringId("uAtlas"), batch.Atlas, sampler},
@@ -474,7 +527,7 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
         command.Geometry.AltGeom.IndexType = IndexType::Uint16;
         command.IndexCount = 6;
         command.InstanceCount = batch.InstanceCount;
-        command.Bindings.Buffers = std::span(buffers.data(), litBatch ? 2u : 1u);
+        command.Bindings.Buffers = std::span(buffers.data(), litBatch ? 3u : 1u);
         command.Bindings.Textures = std::span(textures.data(), litBatch ? 2u : 1u);
         command.Bindings.PushConstants = std::as_bytes(std::span(&push, 1));
         services.EmitSortedTransparentCommand(context.ViewId, submission);
@@ -496,6 +549,14 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
             services.EmitForwardSampledBufferRead(
                 *context.Frame, context.ViewId,
                 context.Frame->ImportExternalBuffer("Sprite2D.Storage", importedLights),
+                RenderGraph::RGBufferRead::Storage, ForwardBufferReaders::WorldPass);
+        }
+        if (litBatch && !importedShadows.IsValid() && batch.Shadows.IsValid())
+        {
+            importedShadows = batch.Shadows;
+            services.EmitForwardSampledBufferRead(
+                *context.Frame, context.ViewId,
+                context.Frame->ImportExternalBuffer("Sprite2D.Storage", importedShadows),
                 RenderGraph::RGBufferRead::Storage, ForwardBufferReaders::WorldPass);
         }
     }

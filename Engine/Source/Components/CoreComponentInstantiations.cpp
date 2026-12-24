@@ -10,6 +10,8 @@
 #include "Components/Rendering/FarRepresentation.h"
 #include "Components/Rendering/LensFlareSource.h"
 #include "Components/Rendering/Light.h"
+#include "Components/Rendering/Light2D.h"
+#include "Components/Rendering/ShadowOccluder2D.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshGPUData.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -38,6 +40,8 @@ GE_INSTANTIATE_ENGINE_COMPONENT(Components::Transform);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::WorldTransform);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::Parent);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::Light);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::Light2D);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::ShadowOccluder2D);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::RuntimeOnlyEntity);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::LensFlareSource);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::Trail3D);

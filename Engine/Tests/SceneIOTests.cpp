@@ -3479,6 +3479,10 @@ TEST(SceneIO, SaveThenLoad_RoundTripAnimatedSprite2D)
     authored.SpeedScale = 1.5f;
     authored.Playing = false;
     authored.Visible = false;
+    authored.Lit = true;
+    authored.LinearFiltering = true;
+    authored.NormalStrength = 2.0f;
+    authored.NormalMap.Set(GUID("2b3c4d5e-6f70-8192-03a4-b5c6d7e8f901"));
     w1.AddComponentImmediate(entity, authored);
 
     ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
@@ -3493,6 +3497,10 @@ TEST(SceneIO, SaveThenLoad_RoundTripAnimatedSprite2D)
     EXPECT_EQ(loaded->SpeedScale, 1.5f);
     EXPECT_FALSE(loaded->Playing);
     EXPECT_FALSE(loaded->Visible);
+    EXPECT_TRUE(loaded->Lit);
+    EXPECT_TRUE(loaded->LinearFiltering);
+    EXPECT_FLOAT_EQ(loaded->NormalStrength, 2.0f);
+    EXPECT_EQ(loaded->NormalMap, authored.NormalMap);
 }
 
 // HumanoidRetargeterComponent is runtime playback state the animation system adds and rebuilds

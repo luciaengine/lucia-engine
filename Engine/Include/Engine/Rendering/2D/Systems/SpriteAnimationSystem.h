@@ -66,6 +66,7 @@ private:
     std::vector<SpriteDraw> m_Draws;
     std::vector<std::pair<uint64, SpriteLightDraw>> m_LightEntries;
     std::vector<SpriteLightDraw> m_PackedLights;
+    std::vector<SpriteShadowSegmentWorld> m_ShadowSegments;
     Rendering::SortingLayers m_SortingLayers;
     uint64 m_SortingLayersRevision = UINT64_MAX;
 };

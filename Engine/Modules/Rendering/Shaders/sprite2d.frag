@@ -1,21 +1,40 @@
 #version 450
 
+layout(push_constant) uniform SpritePush
+{
+    vec4 InvExposure;
+    uvec4 Batch; // x = first instance, y = shadow segment count
+} uPush;
+
 layout(set = 0, binding = 1) uniform sampler2D uAtlas;
 // The sprite's tangent-space normal atlas, laid out like uAtlas. Bound to the
 // atlas itself for sprites without one; only read when vSurface.z says so.
 layout(set = 0, binding = 2) uniform sampler2D uNormal;
 
-// Mirrors SpriteLight in SpriteRenderFeature.h (std430, 48 bytes).
+// Mirrors SpriteLight in SpriteRenderFeature.h (std430, 64 bytes).
 struct SpriteLight
 {
-    vec4 PositionType;     // xyz = point position relative to this view's render origin, w = Components::LightType
-    vec4 ColorRange;       // rgb = colour times intensity, w = range (point)
-    vec4 DirectionFalloff; // xyz = direction the light shines (directional), w = Components::LightFalloff
+    vec4 PositionType;     // xyz = position relative to view origin, w = Components::LightType
+    vec4 ColorRange;       // rgb = color times intensity, w = range (point/spot)
+    vec4 DirectionFalloff; // xyz = direction the light shines, w = Components::LightFalloff
+    vec4 SpotShadow;       // x = cos(inner), y = cos(outer), z = castShadows, w = shadowSoftness
 };
 
 layout(std430, set = 0, binding = 3) readonly buffer Lights
 {
     SpriteLight uLights[];
+};
+
+// Mirrors SpriteShadowSegment in Shadow2D.h (std430, 32 bytes).
+struct SpriteShadowSegment
+{
+    vec4 Endpoints; // (ax, ay, bx, by) relative to view origin
+    vec4 Params;    // (minZ, maxZ, opacity, flags)
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer ShadowSegments
+{
+    SpriteShadowSegment uShadows[];
 };
 
 layout(location = 0) in vec2 vUV;
@@ -32,10 +51,14 @@ layout(location = 0) out vec4 outColor;
 
 // Components::LightType and Components::LightFalloff values the lights carry.
 const int kLightPoint = 1;
+const int kLightSpot = 2;
 const int kLightAmbient = 3;
 const int kFalloffPhysicalInverseSquare = 0;
 const int kFalloffLinear = 1;
 const float PI = 3.14159265359;
+const float kRayEpsilon = 0.0001;
+const float kParallelEpsilon = 0.000001;
+const float kDirectionalRayLength = 1000.0;
 
 // Sample within base-level texel centers. Mipmapped atlases need padded frames.
 vec4 SampleFrame(sampler2D source)
@@ -55,6 +78,80 @@ vec3 SurfaceNormal()
     return normalize(normalize(vTangent) * n.x + normalize(vBitangent) * n.y + normalize(vNormal) * n.z);
 }
 
+bool RaySegmentIntersect2D(vec2 origin, vec2 target, vec2 segA, vec2 segB)
+{
+    const vec2 r = target - origin;
+    const vec2 s = segB - segA;
+    const float denom = r.x * s.y - r.y * s.x;
+    if (abs(denom) < kParallelEpsilon)
+        return false;
+    const vec2 qp = segA - origin;
+    const float t = (qp.x * s.y - qp.y * s.x) / denom;
+    const float u = (qp.x * r.y - qp.y * r.x) / denom;
+    return t > kRayEpsilon && t < 1.0 - kRayEpsilon && u >= 0.0 && u <= 1.0;
+}
+
+float TraceVisibilitySingleRay(vec2 receiverXY, float receiverZ, vec2 targetXY, uint shadowCount)
+{
+    float visibility = 1.0;
+    for (uint i = 0u; i < shadowCount; ++i)
+    {
+        const SpriteShadowSegment seg = uShadows[i];
+        if (receiverZ < seg.Params.x || receiverZ > seg.Params.y)
+            continue;
+        const float opacity = clamp(seg.Params.z, 0.0, 1.0);
+        if (opacity <= 0.0)
+            continue;
+        if (RaySegmentIntersect2D(receiverXY, targetXY, seg.Endpoints.xy, seg.Endpoints.zw))
+        {
+            visibility *= (1.0 - opacity);
+            if (visibility <= kRayEpsilon)
+                return 0.0;
+        }
+    }
+    return visibility;
+}
+
+float ShadowVisibility2D(vec2 receiverXY, float receiverZ, SpriteLight light, int type)
+{
+    const uint shadowCount = uPush.Batch.y;
+    if (light.SpotShadow.z < 0.5 || shadowCount == 0u)
+        return 1.0;
+
+    vec2 targetXY = light.PositionType.xy;
+    vec2 toLight = vec2(0.0);
+    const bool isDirectional = (type != kLightPoint && type != kLightSpot);
+    if (isDirectional)
+    {
+        const vec2 dirXY = light.DirectionFalloff.xy;
+        const float len = length(dirXY);
+        if (len < kParallelEpsilon)
+            return 1.0;
+        toLight = -dirXY / len;
+        targetXY = receiverXY + toLight * kDirectionalRayLength;
+        return TraceVisibilitySingleRay(receiverXY, receiverZ, targetXY, shadowCount);
+    }
+
+    const vec2 delta = light.PositionType.xy - receiverXY;
+    const float dist = length(delta);
+    if (dist < kParallelEpsilon)
+        return 1.0;
+    toLight = delta / dist;
+
+    const float softness = max(0.0, light.SpotShadow.w);
+    if (softness <= kRayEpsilon)
+        return TraceVisibilitySingleRay(receiverXY, receiverZ, targetXY, shadowCount);
+
+    const vec2 perp = vec2(-toLight.y, toLight.x);
+    float sum = 0.0;
+    sum += TraceVisibilitySingleRay(receiverXY, receiverZ, targetXY - perp * softness, shadowCount);
+    sum += TraceVisibilitySingleRay(receiverXY, receiverZ, targetXY - perp * (softness * 0.5), shadowCount);
+    sum += TraceVisibilitySingleRay(receiverXY, receiverZ, targetXY, shadowCount);
+    sum += TraceVisibilitySingleRay(receiverXY, receiverZ, targetXY + perp * (softness * 0.5), shadowCount);
+    sum += TraceVisibilitySingleRay(receiverXY, receiverZ, targetXY + perp * softness, shadowCount);
+    return sum * 0.2;
+}
+
 // Irradiance the frame's lights deliver to a surface facing N at vPosition.
 vec3 Irradiance(vec3 N)
 {
@@ -71,12 +168,12 @@ vec3 Irradiance(vec3 N)
         }
         vec3 L = -normalize(light.DirectionFalloff.xyz);
         float attenuation = 1.0;
-        if (type == kLightPoint)
+        if (type == kLightPoint || type == kLightSpot)
         {
             const vec3 delta = light.PositionType.xyz - vPosition;
             const float distanceToLight = length(delta);
             L = delta / max(distanceToLight, 0.0001);
-            const float rangeFade = max(0.0, 1.0 - distanceToLight / light.ColorRange.w);
+            const float rangeFade = max(0.0, 1.0 - distanceToLight / max(light.ColorRange.w, 0.0001));
             const int falloff = int(light.DirectionFalloff.w);
             if (falloff == kFalloffLinear)
                 attenuation = rangeFade;
@@ -84,8 +181,19 @@ vec3 Irradiance(vec3 N)
                 attenuation = rangeFade * rangeFade / max(distanceToLight * distanceToLight, 0.01);
             else
                 attenuation = rangeFade * rangeFade;
+
+            if (type == kLightSpot)
+            {
+                const float cosTheta = dot(-L, normalize(light.DirectionFalloff.xyz));
+                const float cosInner = light.SpotShadow.x;
+                const float cosOuter = light.SpotShadow.y;
+                attenuation *= smoothstep(cosOuter, max(cosInner, cosOuter + 0.0001), cosTheta);
+            }
         }
-        irradiance += light.ColorRange.rgb * max(dot(N, L), 0.0) * attenuation;
+        if (attenuation <= 0.0)
+            continue;
+        const float shadow = ShadowVisibility2D(vPosition.xy, vPosition.z, light, type);
+        irradiance += light.ColorRange.rgb * max(dot(N, L), 0.0) * attenuation * shadow;
     }
     return irradiance;
 }

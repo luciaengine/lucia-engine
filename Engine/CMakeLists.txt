@@ -1,5 +1,6 @@
 # Engine library
 set(ENGINE_SOURCES
+    Source/Engine/Rendering/2D/Shadow2D.cpp
     Source/Engine/Rendering/2D/Systems/SpriteAnimationSystem.cpp
     Source/Engine/Rendering/2D/SpriteRenderFeature.cpp
     Source/Engine/Rendering/Trail3DRibbon.cpp
@@ -4843,6 +4844,7 @@ if(BUILD_TESTING)
 	        Tests/RenderYSortingTests.cpp
 	        Tests/SpriteRenderFeatureTests.cpp
 	        Tests/SpriteAnimationSystemTests.cpp
+	        Tests/Sprite2DLightingAndShadowTests.cpp
 	        Tests/SpriteAtlasSamplingTests.cpp
 	        Tests/EngineTestShaderSetup.cpp)
 	    target_link_libraries(SpriteRuntimeTests PRIVATE Engine GTest::gtest GTest::gtest_main)

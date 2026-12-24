@@ -31,6 +31,10 @@ struct AnimatedSprite2D
 
     AssetRef<AssetType::SpriteFrames> SpriteFrames;
 
+    /** Optional normal atlas matching the sprite frame layout when Lit is enabled. */
+    // @ge-tooltip Normal atlas matching the sprite frames layout when Lit is enabled.
+    AssetRef<AssetType::Texture> NormalMap;
+
     /** Animation to play, by name within the asset. Empty = nothing renders. */
     // @ge-tooltip Animation to play, by name within the .spriteframes asset.
     char AnimationName[kAnimationNameCapacity] = {};
@@ -77,6 +81,17 @@ struct AnimatedSprite2D
     // @ge-tooltip Mirror the frame horizontally, without flipping the transform.
     bool FlipX = false;
     bool FlipY = false;
+
+    /** Normal-map strength multiplier when Lit is enabled. */
+    // @ge-range 0.0 4.0
+    float32 NormalStrength = 1.0f;
+
+    /** Respond to 2D/scene lights and 2D shadow occluders. */
+    // @ge-tooltip Use scene and 2D lighting with optional normal mapping and 2D shadow occluders.
+    bool Lit = false;
+
+    /** Use linear texture filtering instead of crisp point sampling. */
+    bool LinearFiltering = false;
 
     // [DoNotSerialize] Events from the most recent playback update, consumed by SpriteAnimationApi.
     uint32 PendingPlaybackEvents = 0;

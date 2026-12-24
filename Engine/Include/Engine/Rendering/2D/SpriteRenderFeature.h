@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Rendering/2D/Shadow2D.h"
 #include "Engine/Rendering/DrawCommandProducer.h"
 #include "Engine/Rendering/DrawBindings.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
@@ -38,9 +39,11 @@ struct SpriteLight
     float32 PositionType[4]{};
     float32 ColorRange[4]{};
     float32 DirectionFalloff[4]{};
+    // x = cos(innerAngle), y = cos(outerAngle), z = castShadows (0/1), w = shadowSoftness
+    float32 SpotShadow[4]{};
 };
 
-static_assert(sizeof(SpriteLight) == 48, "sprite light storage must match std430");
+static_assert(sizeof(SpriteLight) == 64, "sprite light storage must match std430");
 
 /** Exact CPU placement, rebased into SpriteLight for each view. */
 struct SpriteLightDraw
@@ -95,6 +98,8 @@ struct SpriteBatch
     ::GameEngine::Rendering::TextureHandle Atlas{};
     ::GameEngine::Rendering::TextureHandle Normal{};
     ::GameEngine::Rendering::BufferHandle Lights{};
+    ::GameEngine::Rendering::BufferHandle Shadows{};
+    uint32 ShadowCount = 0;
     bool LinearFiltering = false;
     bool Lit = false;
     ::GameEngine::Rendering::BufferHandle Instances{};
@@ -144,6 +149,7 @@ public:
 
     /** Extraction output for this frame; replaces the previous frame's list. */
     void SetSpriteLights(std::vector<SpriteLightDraw>& lights) { m_Lights.swap(lights); }
+    void SetShadowSegments(std::vector<SpriteShadowSegmentWorld>& segments) { m_ShadowSegments.swap(segments); }
     void SetSpriteDraws(uint64 worldId, std::vector<SpriteDraw>& draws);
     bool HasSpriteDraws(uint64 viewWorldId = 0) const
     {
@@ -165,7 +171,7 @@ private:
     {
         std::vector<SpriteBatch> Batches;
         std::vector<SpritePushConstants> Pushes;
-        std::vector<std::array<DrawBindings::BufferEntry, 2>> Buffers;
+        std::vector<std::array<DrawBindings::BufferEntry, 3>> Buffers;
         std::vector<std::array<DrawBindings::TextureEntry, 2>> Textures;
     };
     std::unordered_map<uint32, ViewCommands> m_ViewCommands;
@@ -191,6 +197,8 @@ private:
         std::vector<uint32> Capacity;
         std::vector<::GameEngine::Rendering::BufferHandle> Lights;
         std::vector<size_t> LightCapacity;
+        std::vector<::GameEngine::Rendering::BufferHandle> Shadows;
+        std::vector<size_t> ShadowCapacity;
     };
 
     /** Buffer for this view's current frame slot, grown to fit. Invalid on failure. */
@@ -198,6 +206,8 @@ private:
     void ReleaseGpuState();
     std::vector<SpriteLightDraw> m_Lights;
     std::vector<SpriteLight> m_LightScratch;
+    std::vector<SpriteShadowSegmentWorld> m_ShadowSegments;
+    std::vector<SpriteShadowSegment> m_ShadowScratch;
 
     ::GameEngine::Rendering::IDevice* m_Device = nullptr;
     bool m_Initialized = false;

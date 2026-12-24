@@ -7,7 +7,10 @@
 #include "Assets/MaterialAsset.h"
 #include "Components/Rendering/Sprite2D.h"
 #include "Components/Rendering/Light.h"
+#include "Components/Rendering/Light2D.h"
+#include "Components/Rendering/ShadowOccluder2D.h"
 #include "Components/Rendering/LightPhotometry.h"
+#include "Engine/Rendering/2D/Shadow2D.h"
 #include "Components/Animation/AnimatedSprite2D.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
@@ -156,6 +159,10 @@ void SpriteAnimationSystem::AdvanceAndExtractSprite(ECS::World& world, AssetMana
 
     SpriteDraw draw{};
     draw.Texture = frame.TextureGuid;
+    draw.NormalMap = sprite.Lit ? sprite.NormalMap.ToGuid() : GUID::Null();
+    draw.Lit = sprite.Lit;
+    draw.LinearFiltering = sprite.LinearFiltering;
+    draw.NormalStrength = std::isfinite(sprite.NormalStrength) ? std::max(0.0f, sprite.NormalStrength) : 1.0f;
     draw.RenderLayers = sprite.RenderLayers;
     draw.Entity = entity;
     draw.Sorting = ResolveRenderSortingForBatch(world, entity, m_SortingLayers, hasSortingGroups, sortingScanBudget);
@@ -267,19 +274,52 @@ void SpriteAnimationSystem::Update(ECS::World& world, float32 deltaTime)
 
     auto& lights = m_LightEntries;
     lights.clear();
+    m_ShadowSegments.clear();
     const bool needsLight=std::any_of(draws.begin(),draws.end(),[](const auto& d){return d.Lit;});
-    if(needsLight)world.Query<ECS::Read<Components::Light>,ECS::Read<Components::WorldTransform>>()
-      .Without<ECS::Disabled>().Each([&](ECS::EntityHandle entity,const Components::Light& light,const Components::WorldTransform& xf){
-        if(!light.CastsLight||light.Intensity<=0)return;
-        if(light.Type!=Components::LightType::Directional && light.Type!=Components::LightType::Point && light.Type!=Components::LightType::Ambient)return;
-        SpriteLightDraw out{};float color[3],intensity;
-        out.Position = xf.GetPosition();
-        Components::ResolveLightColorIntensity(light,color,intensity);
-        for(int i=0;i<3;++i){out.Gpu.DirectionFalloff[i]=xf.Basis[2][i];out.Gpu.ColorRange[i]=color[i]*intensity;}
-        out.Gpu.PositionType[3]=float(light.Type);out.Gpu.ColorRange[3]=std::max(.001f,light.Range);
-        out.Gpu.DirectionFalloff[3]=float(light.Falloff);
-        lights.emplace_back(entity.Bits(),out);
-      });
+    if(needsLight)
+    {
+        world.Query<ECS::Read<Components::Light>,ECS::Read<Components::WorldTransform>>()
+          .Without<ECS::Disabled>().Each([&](ECS::EntityHandle entity,const Components::Light& light,const Components::WorldTransform& xf){
+            if(!light.CastsLight||light.Intensity<=0)return;
+            if(light.Type!=Components::LightType::Directional && light.Type!=Components::LightType::Point && light.Type!=Components::LightType::Ambient)return;
+            SpriteLightDraw out{};float color[3],intensity;
+            out.Position = xf.GetPosition();
+            Components::ResolveLightColorIntensity(light,color,intensity);
+            for(int i=0;i<3;++i){out.Gpu.DirectionFalloff[i]=xf.Basis[2][i];out.Gpu.ColorRange[i]=color[i]*intensity;}
+            out.Gpu.PositionType[3]=float(light.Type);out.Gpu.ColorRange[3]=std::max(.001f,light.Range);
+            out.Gpu.DirectionFalloff[3]=float(light.Falloff);
+            lights.emplace_back(entity.Bits(),out);
+          });
+
+        world.Query<ECS::Read<Components::Light2D>,ECS::Read<Components::WorldTransform>>()
+          .Without<ECS::Disabled>().Each([&](ECS::EntityHandle entity,const Components::Light2D& light,const Components::WorldTransform& xf){
+            if(!light.Enabled||light.Intensity<=0)return;
+            if(light.Type!=Components::LightType::Directional && light.Type!=Components::LightType::Point &&
+               light.Type!=Components::LightType::Spot && light.Type!=Components::LightType::Ambient)return;
+            SpriteLightDraw out{};
+            out.Position = xf.GetPosition() + Mathematics::Vector3(0.0f, 0.0f, light.ZHeight);
+            for(int i=0;i<3;++i){out.Gpu.ColorRange[i]=light.Color[i]*light.Intensity;}
+            out.Gpu.ColorRange[3]=std::max(0.001f,light.Range);
+            out.Gpu.PositionType[3]=float(light.Type);
+            // Local +X defines the 2D facing direction for spot/directional 2D lights.
+            out.Gpu.DirectionFalloff[0]=xf.Basis[0][0];
+            out.Gpu.DirectionFalloff[1]=xf.Basis[0][1];
+            out.Gpu.DirectionFalloff[2]=xf.Basis[0][2];
+            out.Gpu.DirectionFalloff[3]=float(light.Falloff);
+            const float32 inner = std::clamp(light.InnerAngle, 0.0f, 3.14159265f);
+            const float32 outer = std::clamp(std::max(light.OuterAngle, inner), 0.0f, 3.14159265f);
+            out.Gpu.SpotShadow[0]=std::cos(inner);
+            out.Gpu.SpotShadow[1]=std::cos(outer);
+            out.Gpu.SpotShadow[2]=light.CastShadows ? 1.0f : 0.0f;
+            out.Gpu.SpotShadow[3]=std::max(0.0f, light.ShadowSoftness);
+            lights.emplace_back(entity.Bits(),out);
+          });
+
+        world.Query<ECS::Read<Components::ShadowOccluder2D>,ECS::Read<Components::WorldTransform>>()
+          .Without<ECS::Disabled>().Each([&](ECS::EntityHandle,const Components::ShadowOccluder2D& occluder,const Components::WorldTransform& xf){
+            ExtractOccluderSegments2D(occluder, xf, m_ShadowSegments);
+          });
+    }
     std::sort(lights.begin(),lights.end(),[](const auto& a,const auto& b){return a.first<b.first;});
     auto& packed = m_PackedLights;
     packed.clear();
@@ -291,6 +331,7 @@ void SpriteAnimationSystem::Update(ECS::World& world, float32 deltaTime)
     auto* feature = m_RenderServices->GetFeature<SpriteRenderFeature>();
     if (!feature) return;
     feature->SetSpriteLights(packed);
+    feature->SetShadowSegments(m_ShadowSegments);
     feature->SetSpriteDraws(world.GetWorldId(), draws);
 }
 
