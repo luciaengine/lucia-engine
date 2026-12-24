@@ -1,5 +1,6 @@
 #include "Editor/Registries/BuildExporterRegistry.h"
 
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
@@ -47,7 +48,7 @@ bool BuildExporterRegistry::TryFindForPlatform(std::string_view platformName,
 {
     for (const Entry& entry : m_Exporters)
     {
-        if (entry.Descriptor.HandlesPlatform(platformName))
+        if (IsEditorModuleActive(entry.Module) && entry.Descriptor.HandlesPlatform(platformName))
         {
             outDescriptor = entry.Descriptor;
             return true;

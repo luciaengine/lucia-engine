@@ -1,5 +1,6 @@
 #include "Editor/Registries/MarkupActionRegistry.h"
 
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
@@ -45,7 +46,8 @@ std::vector<const MarkupAction*> MarkupActionRegistry::GetActions() const
     std::vector<const MarkupAction*> actions;
     actions.reserve(m_Actions.size());
     for (const Entry& entry : m_Actions)
-        actions.push_back(&entry.Action);
+        if (IsEditorModuleActive(entry.Module))
+            actions.push_back(&entry.Action);
     return actions;
 }
 

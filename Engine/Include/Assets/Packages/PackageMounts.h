@@ -149,6 +149,12 @@ AssetSourceDesc MakeGitPackageMount(const ResolvedPackage& package,
 AssetSourceDesc MakeEnginePackageMount(const ResolvedPackage& package,
                                        const std::filesystem::path& cacheRoot);
 
+// Mount a single resolved package (returns true if its asset source mounted and
+// sets outAlias). Code-only packages and packages without an assets directory
+// return false without error.
+bool MountResolvedPackage(AssetManager& assetManager, const ResolvedPackage& package,
+                          const std::filesystem::path& cacheRoot, std::string& outAlias);
+
 // Mount every enabled package of a resolution (in resolver order) and log the
 // resolution's errors/warnings loudly. Packages whose assets dir does not
 // exist, or whose registration is rejected (e.g. overlapping roots), are

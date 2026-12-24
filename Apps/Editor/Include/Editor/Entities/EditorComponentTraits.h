@@ -155,6 +155,9 @@ public:
     // immutable list that Register replaces, so a call copies a pointer and never the traits.
     std::shared_ptr<const Entries> Snapshot() const;
 
+    // Rebuilds Snapshot after module activation changes.
+    void RefreshSnapshot();
+
     // C12 editor-kind unload refusal diagnostics: append a description of
     // every entry attributed to `moduleId` (the traits' accessor callables are
     // module code and pin its images mapped).

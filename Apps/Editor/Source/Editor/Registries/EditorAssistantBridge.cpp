@@ -1,5 +1,7 @@
 #include "Editor/Registries/EditorAssistantBridge.h"
 
+#include "Editor/Registries/EditorModuleActivation.h"
+
 #include <utility>
 
 namespace GameEngine::Editor
@@ -19,12 +21,12 @@ void EditorAssistantBridge::SetPromptHandler(PromptHandler handler)
 
 bool EditorAssistantBridge::HasPromptHandler() const
 {
-    return static_cast<bool>(m_PromptHandler);
+    return static_cast<bool>(m_PromptHandler) && IsEditorModuleActive(m_Module);
 }
 
 bool EditorAssistantBridge::OpenWithPrompt(std::string prompt) const
 {
-    if (!m_PromptHandler)
+    if (!m_PromptHandler || !IsEditorModuleActive(m_Module))
         return false;
     m_PromptHandler(std::move(prompt));
     return true;

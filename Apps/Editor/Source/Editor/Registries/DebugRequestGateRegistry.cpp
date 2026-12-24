@@ -1,6 +1,7 @@
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 
 #include "ECS/ModuleRegistration.h"
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
@@ -65,6 +66,8 @@ bool DebugRequestGateRegistry::IsClaimed(std::string_view method) const
 {
     for (const Entry& entry : m_Gates)
     {
+        if (!IsEditorModuleActive(entry.Module))
+            continue;
         const std::vector<std::string>& claimed = entry.Gate.ClaimedMethods;
         if (std::find(claimed.begin(), claimed.end(), method) != claimed.end())
             return true;
@@ -75,7 +78,7 @@ bool DebugRequestGateRegistry::IsClaimed(std::string_view method) const
 void DebugRequestGateRegistry::NotifyClientClosed(uint32_t clientId) const
 {
     for (const Entry& entry : m_Gates)
-        if (entry.Gate.ClientClosed)
+        if (IsEditorModuleActive(entry.Module) && entry.Gate.ClientClosed)
             entry.Gate.ClientClosed(clientId);
 }
 
@@ -83,14 +86,14 @@ void DebugRequestGateRegistry::NotifyAnswered(const DebugRequestGateContext& con
                                               const nlohmann::json* response) const
 {
     for (const Entry& entry : m_Gates)
-        if (entry.Gate.After)
+        if (IsEditorModuleActive(entry.Module) && entry.Gate.After)
             entry.Gate.After(context, response);
 }
 
 void DebugRequestGateRegistry::NotifyUpdate(UndoRedoService* undo) const
 {
     for (const Entry& entry : m_Gates)
-        if (entry.Gate.Update)
+        if (IsEditorModuleActive(entry.Module) && entry.Gate.Update)
             entry.Gate.Update(undo);
 }
 
@@ -133,9 +136,9 @@ DebugRequestGateRegistry::RequestScope::~RequestScope()
 {
     for (size_t index = m_Asked; index > 0; --index)
     {
-        const DebugRequestGate& gate = m_Registry.m_Gates[index - 1].Gate;
-        if (gate.Handled)
-            gate.Handled(m_Context);
+        const Entry& entry = m_Registry.m_Gates[index - 1];
+        if (IsEditorModuleActive(entry.Module) && entry.Gate.Handled)
+            entry.Gate.Handled(m_Context);
     }
     if (--m_Registry.m_OpenScopes > 0)
         return;
@@ -149,6 +152,11 @@ DebugRequestVerdict DebugRequestGateRegistry::RequestScope::Admit()
 {
     for (const Entry& entry : m_Registry.m_Gates)
     {
+        if (!IsEditorModuleActive(entry.Module))
+        {
+            ++m_Asked;
+            continue;
+        }
         const DebugRequestGate& gate = entry.Gate;
         DebugRequestVerdict verdict = gate.Before(m_Context);
         ++m_Asked;

@@ -514,12 +514,27 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
     toggle->AddClass("small");
     toggle->SetValueWithoutNotify(entry.Enabled);
     toggle->SetEnabled(static_cast<bool>(m_Actions.Toggle));
-    toggle->SetTooltip(std::string(entry.Enabled ? "Disable " : "Enable ") + entry.Name +
-                       " when the project reopens");
+    toggle->SetTooltip(std::string(entry.Enabled ? "Disable " : "Enable ") + entry.Name);
     toggle->SetOnValueChanged([this, name = entry.Name](const bool& enabled) {
         RunAction([this, name, enabled](std::string& error) {
-            return m_Actions.Toggle({name}, !enabled, error);
-        }, std::string(enabled ? "Enabled '" : "Disabled '") + name + "' — applies on project reopen.");
+            if (!m_Actions.Toggle({name}, !enabled, error))
+                return false;
+            std::string status = std::string(enabled ? "Enabled '" : "Disabled '") + name + "'.";
+            if (!enabled && m_Provider)
+            {
+                const PackageManagerSnapshot updated = m_Provider();
+                for (const PackageManagerEntry& e : updated.Entries)
+                {
+                    if (e.Name == name && !e.Missing && e.Enabled != e.Mounted)
+                    {
+                        status += " Runtime C++ module unloads on project reopen.";
+                        break;
+                    }
+                }
+            }
+            SetActionStatus(status, false);
+            return true;
+        }, std::string());
     });
     main->AddChild(std::move(toggle));
 
@@ -552,7 +567,9 @@ void PackageManagerPanel::RebuildDetail(const std::vector<PackageManagerEntry>& 
             actions->AddChild(std::move(button));
         }
         m_DetailContainer->AddChild(std::move(actions));
-        m_DetailContainer->AddChild(MakeLabel("pkg-detail-state", "Changes apply on project reopen."));
+        m_DetailContainer->AddChild(MakeLabel(
+            "pkg-detail-state",
+            "Toggling applies immediately (loaded runtime C++ modules unload on project reopen)."));
         return;
     }
 
@@ -622,7 +639,7 @@ void PackageManagerPanel::RebuildDetail(const std::vector<PackageManagerEntry>& 
                 box->SetOnValueChanged([this, key = option.Setting](const bool& enabled) {
                     RunAction([this, key, enabled](std::string& error) {
                         return m_Actions.SetOpenPencilOption(key, enabled, error);
-                    }, "Reopen the project to apply OpenPencil tab changes.");
+                    }, "Applied OpenPencil tab changes.");
                 });
             }
             m_DetailContainer->AddChild(std::move(options));
@@ -642,9 +659,26 @@ void PackageManagerPanel::ToggleSelectedPackages(bool disable)
         if (m_Selection.IsSelected(Hashing::Fnv1a64(entry.Name)) && entry.Enabled == disable)
             names.push_back(entry.Name);
     RunAction([this, names, disable](std::string& outError) {
-        return m_Actions.Toggle(names, disable, outError);
-    }, std::string(disable ? "Disabled " : "Enabled ") + std::to_string(names.size()) +
-        " package(s) — applies on project reopen.");
+        if (!m_Actions.Toggle(names, disable, outError))
+            return false;
+        std::string status = std::string(disable ? "Disabled " : "Enabled ") +
+                             std::to_string(names.size()) + " package(s).";
+        if (disable && m_Provider)
+        {
+            const PackageManagerSnapshot updated = m_Provider();
+            for (const PackageManagerEntry& e : updated.Entries)
+            {
+                if (!e.Missing && e.Enabled != e.Mounted &&
+                    std::find(names.begin(), names.end(), e.Name) != names.end())
+                {
+                    status += " Loaded runtime C++ modules unload on project reopen.";
+                    break;
+                }
+            }
+        }
+        SetActionStatus(status, false);
+        return true;
+    }, std::string());
 }
 
 void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManagerEntry& entry)
@@ -684,7 +718,7 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
     else if (entry.Enabled != entry.Mounted)
     {
         auto note = MakeLabel("pkg-detail-state", entry.Mounted
-                                                      ? "Still mounted until project reopen."
+                                                      ? "Loaded runtime C++ module unloads on project reopen."
                                                       : "Mounts on project reopen.");
         note->AddClass("notice");
         detail.AddChild(std::move(note));

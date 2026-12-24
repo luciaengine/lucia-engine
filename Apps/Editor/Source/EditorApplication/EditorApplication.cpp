@@ -309,10 +309,12 @@
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Editor/Registries/EditorModuleRegistries.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "Editor/Settings/EditorSettingsRegistry.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
 #include "Platform/ContextMenu.h"
 #include "Platform/Display.h"
@@ -3184,8 +3186,19 @@ bool EditorApplication::Initialize()
                 }
                 return panels;
             };
+            packageDeps.IsNativeModuleLoaded = [](std::string_view moduleId) -> bool {
+                auto* nativeScripts = EngineCore::GetInstance().GetNativeScriptManager();
+                return nativeScripts && nativeScripts->ModuleLoadGeneration(moduleId) > 0;
+            };
+            packageDeps.OnLivePackagesChanged =
+                [this](const Editor::PackageManagerController::LivePackageChange& change) {
+                    ApplyLivePackageChange(change);
+                };
             m_Packages = std::make_unique<Editor::PackageManagerController>();
             m_Packages->Initialize(std::move(packageDeps));
+            Editor::SetEditorModuleAvailabilityResolver([this](std::string_view moduleId) {
+                return !m_Packages || m_Packages->IsModuleActive(moduleId);
+            });
         }
         m_Packages->MountForProject(EngineCore::GetInstance().GetWorkspaceRoot());
     }
@@ -6112,8 +6125,146 @@ void EditorApplication::ConsumePackageOverlay(const Editor::EditorOverlayDescrip
         m_AttachedOverlayIds.Erase(descriptor.OverlayId);
         return;
     }
+    UIElement* rawOverlay = overlay.get();
+    m_AttachedOverlays.InsertOrAssign(descriptor.OverlayId, rawOverlay);
     rootEl->AddChild(std::move(overlay));
     Logger::Log::Info("Editor: package overlay '{}' attached to the UI root", descriptor.OverlayId);
+}
+
+void EditorApplication::ApplyLivePackageChange(
+    const Editor::PackageManagerController::LivePackageChange& change)
+{
+    bool uiChromeChanged = false;
+    bool needNativeConfigRefresh = false;
+    bool needNativeRebuild = false;
+    bool vcsMayHaveChanged = false;
+    std::vector<std::string> toggledModuleIds;
+
+    if (change.OpenPencilChanged)
+    {
+        RefreshOpenPencilPackagePanels();
+        uiChromeChanged = true;
+    }
+
+    auto* nativeScripts = EngineCore::GetInstance().GetNativeScriptManager();
+
+    for (const std::string& id : change.DeactivatedEditorModules)
+    {
+        Editor::EditorPluginRegistry::Get().DeactivateModulePlugins(id);
+        Editor::EditorVcsProviderRegistry::Get().ShutdownModuleIntegrations(id);
+        if (m_Docking)
+        {
+            for (const std::string& panelId : Editor::EditorPanelRegistry::Get().PanelIdsForModule(id))
+            {
+                UIElement* previous = m_Docking->GetPanel(panelId);
+                m_Docking->RemoveTab(panelId);
+                m_Docking->UnregisterPanel(panelId);
+                if (previous)
+                {
+                    if (m_PanelManager)
+                        m_PanelManager->UnregisterUpdateCallback(previous);
+                    std::erase_if(m_PanelStorage,
+                                  [previous](const std::unique_ptr<UIElement>& p) { return p.get() == previous; });
+                }
+            }
+        }
+        if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->ui)
+        {
+            if (UIElement* rootEl = m_Windows[0]->ui->GetRootElement())
+            {
+                for (const std::string& overlayId : Editor::EditorPanelRegistry::Get().OverlayIdsForModule(id))
+                {
+                    if (UIElement** found = m_AttachedOverlays.Find(overlayId))
+                    {
+                        if (*found)
+                            rootEl->RemoveChild(*found);
+                        m_AttachedOverlays.Erase(overlayId);
+                        m_AttachedOverlayIds.Erase(overlayId);
+                    }
+                }
+            }
+        }
+        toggledModuleIds.push_back(id);
+        uiChromeChanged = true;
+        needNativeConfigRefresh = true;
+        vcsMayHaveChanged = true;
+    }
+
+    for (const std::string& id : change.ActivatedEditorModules)
+    {
+        toggledModuleIds.push_back(id);
+        needNativeConfigRefresh = true;
+        vcsMayHaveChanged = true;
+        if (nativeScripts && nativeScripts->ModuleLoadGeneration(id) > 0)
+        {
+            Editor::EditorPanelRegistry::Get().RequeueModuleRegistrations(id);
+            Editor::EditorPluginRegistry::Get().InvalidateEnabledCache();
+            uiChromeChanged = true;
+        }
+        else
+        {
+            needNativeRebuild = true;
+        }
+    }
+
+    for (const std::string& id : change.ActivatedRuntimeCppModules)
+    {
+        toggledModuleIds.push_back(id);
+        needNativeConfigRefresh = true;
+        if (!nativeScripts || nativeScripts->ModuleLoadGeneration(id) == 0)
+            needNativeRebuild = true;
+    }
+
+    for (const std::string& id : change.DeactivatedRuntimeCppModules)
+    {
+        toggledModuleIds.push_back(id);
+        needNativeConfigRefresh = true;
+    }
+
+    if (needNativeConfigRefresh)
+    {
+        Editor::EditorComponentTraitsRegistry::Get().RefreshSnapshot();
+        Editor::EditorMenuRegistry::Get().MarkDirty();
+        Editor::EditorSettingsRegistry::Get().NotifyModulesChanged();
+        for (const auto& panel : m_PanelStorage)
+        {
+            if (auto* inspectorPanel = dynamic_cast<InspectorPanel*>(panel.get()))
+            {
+                for (const std::string& id : toggledModuleIds)
+                    inspectorPanel->RequestRefreshForInspectorModule(id);
+            }
+        }
+        RefreshNativeScriptingPackageConfigs(EngineCore::GetInstance().GetWorkspaceRoot(), needNativeRebuild);
+    }
+
+    if (uiChromeChanged)
+    {
+        Editor::EditorPanelRegistry::Get().DeliverPendingRegistrations();
+        if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->ui)
+        {
+            if (UIElement* rootEl = m_Windows[0]->ui->GetRootElement())
+            {
+                if (auto* dockspace = dynamic_cast<DockspaceElement*>(rootEl->FindById("dock"_sid)))
+                    dockspace->RequestRebuildFromModel();
+                if (m_TopToolbar)
+                    m_TopToolbar->SyncPanelButtons(rootEl);
+            }
+        }
+        if (m_EditorToolbar)
+            m_EditorToolbar->Refresh();
+    }
+
+    if (vcsMayHaveChanged && m_VcsService)
+        m_VcsService->RefreshForPackageChange();
+
+    if (change.AssetsChanged)
+    {
+        for (auto& panel : m_PanelStorage)
+        {
+            if (auto* assetsPanel = dynamic_cast<AssetsPanel*>(panel.get()))
+                assetsPanel->RefreshViews();
+        }
+    }
 }
 
 void EditorApplication::RefreshOpenPencilPackagePanels()
@@ -6636,6 +6787,72 @@ void EditorApplication::ApplyProjectLodImportPolicy(const std::filesystem::path&
     Editor::AutoLodImportSettings::ApplySaved(projectRoot);
 }
 
+void EditorApplication::RefreshNativeScriptingPackageConfigs(const std::filesystem::path& projectRoot,
+                                                             bool requestRebuild)
+{
+    auto* nativeScripts = EngineCore::GetInstance().GetNativeScriptManager();
+    if (!nativeScripts || projectRoot.empty() || !m_Packages)
+        return;
+
+    const std::filesystem::path sdkRoot = ApplicationPaths::GetExecutableDirectory() / "SDK";
+    GameEngine::NativeScripting::NativeBuildConfig cfg;
+    std::string manifestErr;
+    if (!GameEngine::NativeScripting::LoadSdkManifest(sdkRoot, cfg, manifestErr))
+        return;
+
+    const std::filesystem::path assetsDir = GameEngine::NativeScripting::ProjectNativeSourceRoot(projectRoot);
+    const std::string_view configuration = GameEngine::NativeScripting::EngineBuildConfiguration();
+    const std::filesystem::path projectCache =
+        GameEngine::NativeScripting::NativeModuleCacheDir(projectRoot / ".Cache", configuration);
+    cfg.SourceDir = assetsDir;
+    cfg.ProjectDir = projectRoot;
+    cfg.BuildDir = projectCache / "build";
+    cfg.ActiveDir = projectCache / "active";
+
+    std::vector<GameEngine::NativeScripting::NativeBuildConfig> packageConfigs;
+    for (const GameEngine::PackageCodeModule* nativeModule :
+         m_Packages->PrepareNativeModules(!cfg.EditorImportLib.empty()))
+    {
+        const GameEngine::PackageCodeModule& module = *nativeModule;
+        const bool isEditorModule =
+            module.Kind == GameEngine::PackageModuleRecord::ModuleKind::Editor;
+        GameEngine::NativeScripting::NativeBuildConfig pkgCfg = cfg;
+        pkgCfg.SourceDir = module.RootDir;
+        pkgCfg.PackageRootDir = module.PackageRootDir;
+        const std::filesystem::path moduleCache =
+            GameEngine::NativeScripting::NativeModuleCacheDir(module.CacheDir, configuration);
+        const auto cacheSubdir = [&moduleCache, isEditorModule](const char* leaf) {
+            return moduleCache / (isEditorModule ? std::string(leaf) + "-editor" : std::string(leaf));
+        };
+        pkgCfg.ProjectDir = cacheSubdir("project");
+        pkgCfg.BuildDir = cacheSubdir("build");
+        pkgCfg.ActiveDir = cacheSubdir("active");
+        pkgCfg.ModuleName = module.AssemblyName;
+        pkgCfg.PrebuiltDir = module.PrebuiltDir;
+        pkgCfg.PublicIncludeDirs = module.PublicIncludeDirs;
+        pkgCfg.Dependencies = GameEngine::NativeDependenciesOf(module, m_Packages->GetCodeModules());
+        if (!isEditorModule)
+        {
+            pkgCfg.EditorImportLib.clear();
+            pkgCfg.EditorBinary.clear();
+            pkgCfg.EditorIncludeDirs.clear();
+        }
+        GameEngine::NativeScripting::AppendPackageDefines(pkgCfg, module.Defines);
+        packageConfigs.push_back(std::move(pkgCfg));
+    }
+    nativeScripts->SetPackageModuleConfigs(std::move(packageConfigs));
+
+    cfg.EditorImportLib.clear();
+    cfg.EditorBinary.clear();
+    cfg.EditorIncludeDirs.clear();
+    GameEngine::NativeScripting::AppendPackageDefines(cfg, m_Packages->GetPackageDefines());
+    cfg.Dependencies = GameEngine::CollectProjectNativeDependencies(m_Packages->GetCodeModules());
+    nativeScripts->SetBuildConfig(cfg);
+
+    if (requestRebuild && Platform::SupportsDynamicNativeModules())
+        nativeScripts->RequestRebuild();
+}
+
 void EditorApplication::WireNativeScriptingForProject(const std::filesystem::path& projectRoot)
 {
     auto* nativeScripts = EngineCore::GetInstance().GetNativeScriptManager();
@@ -6651,77 +6868,8 @@ void EditorApplication::WireNativeScriptingForProject(const std::filesystem::pat
         return;
     }
 
-    // Native sources live anywhere under <project>/Assets, the tree the AssetManager watches.
-    // The user DLL builds in the cache of this engine's build configuration in <project>/.Cache,
-    // so it never touches the repository. Its workspace (CMakeLists.txt and the IDE presets) is at the
-    // project root, outside the asset tree, which an IDE opens as a folder.
     const std::filesystem::path assetsDir = GameEngine::NativeScripting::ProjectNativeSourceRoot(projectRoot);
-    const std::string_view configuration = GameEngine::NativeScripting::EngineBuildConfiguration();
-    const std::filesystem::path projectCache =
-        GameEngine::NativeScripting::NativeModuleCacheDir(projectRoot / ".Cache", configuration);
-    cfg.SourceDir = assetsDir;
-    cfg.ProjectDir = projectRoot;
-    cfg.BuildDir = projectCache / "build";
-    cfg.ActiveDir = projectCache / "active";
-    // One build config per package C++ module, in dependency order: the project's engine interface, the
-    // module's own sources, and its builds and copies in the package's own writable cache. Each module
-    // compiles with its own and its dependencies' defines only.
-    {
-        std::vector<GameEngine::NativeScripting::NativeBuildConfig> packageConfigs;
-        for (const GameEngine::PackageCodeModule* nativeModule :
-             m_Packages->PrepareNativeModules(!cfg.EditorImportLib.empty()))
-        {
-            const GameEngine::PackageCodeModule& module = *nativeModule;
-            const bool isEditorModule =
-                module.Kind == GameEngine::PackageModuleRecord::ModuleKind::Editor;
-            GameEngine::NativeScripting::NativeBuildConfig pkgCfg = cfg;
-            pkgCfg.SourceDir = module.RootDir;
-            pkgCfg.PackageRootDir = module.PackageRootDir;
-            // One generated-project/build/active triple per module half, all under
-            // the package's writable cache: package sources can sit in read-only or
-            // signed installs (generated files must never land there), and the
-            // runtime and editor halves of one package share a CacheDir — two
-            // generated projects must never share a CMake build tree.
-            const std::filesystem::path moduleCache =
-                GameEngine::NativeScripting::NativeModuleCacheDir(module.CacheDir, configuration);
-            const auto cacheSubdir = [&moduleCache, isEditorModule](const char* leaf) {
-                return moduleCache / (isEditorModule ? std::string(leaf) + "-editor" : std::string(leaf));
-            };
-            pkgCfg.ProjectDir = cacheSubdir("project");
-            pkgCfg.BuildDir = cacheSubdir("build");
-            pkgCfg.ActiveDir = cacheSubdir("active");
-            pkgCfg.ModuleName = module.AssemblyName;
-            pkgCfg.PrebuiltDir = module.PrebuiltDir; // P3: shipped binaries beat source builds
-            pkgCfg.PublicIncludeDirs = module.PublicIncludeDirs;
-            pkgCfg.Dependencies = GameEngine::NativeDependenciesOf(module, m_Packages->GetCodeModules());
-            if (!isEditorModule)
-            {
-                // Runtime modules must not fold the editor surface into their
-                // ABI digest (they never link it) — keep their digests
-                // editor-independent and Player-identical.
-                pkgCfg.EditorImportLib.clear();
-                pkgCfg.EditorBinary.clear();
-                pkgCfg.EditorIncludeDirs.clear();
-            }
-            GameEngine::NativeScripting::AppendPackageDefines(pkgCfg, module.Defines);
-            packageConfigs.push_back(std::move(pkgCfg));
-        }
-        nativeScripts->SetPackageModuleConfigs(std::move(packageConfigs));
-    }
-
-    // The project module compiles with the union of enabled-package defines, so
-    // game C++ can `#if GE_PACKAGE_OCEAN_PACK` (defines propagation). Shared
-    // helper: BuildPipeline recomputes the ABI digest from the same input.
-    // Project user scripts are runtime code — they never see the EditorSDK,
-    // and their ABI digest must stay editor-independent (BuildPipeline
-    // recomputes it without any editor interface).
-    cfg.EditorImportLib.clear();
-    cfg.EditorBinary.clear();
-    cfg.EditorIncludeDirs.clear();
-    GameEngine::NativeScripting::AppendPackageDefines(cfg, m_Packages->GetPackageDefines());
-    // The project module includes the public headers of every enabled package.
-    cfg.Dependencies = GameEngine::CollectProjectNativeDependencies(m_Packages->GetCodeModules());
-    nativeScripts->SetBuildConfig(cfg);
+    RefreshNativeScriptingPackageConfigs(projectRoot, /*requestRebuild=*/false);
 
 
     // Build STARTED (main thread): only fires for a real compile, not a cached no-op load.
@@ -9204,6 +9352,8 @@ void EditorApplication::OnShutdown()
     EngineCore::GetInstance().DisableRenderingLoop();
 
     // Unregister the native scripting domain-unload and module-purge hooks before editor state tears down.
+    Editor::SetEditorModuleAvailabilityResolver({});
+    m_AttachedOverlays.Clear();
     m_EditorModulePurgeSubscription.Reset();
     if (auto* nativeScripts = EngineCore::GetInstance().GetNativeScriptManager())
         nativeScripts->SetEditorModulePinReport({});

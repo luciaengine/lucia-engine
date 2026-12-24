@@ -1278,6 +1278,7 @@ set(EDITOR_SDK_SOURCES
 	Source/DebugServer/DebugServerReply.cpp
 	Source/Editor/Registries/EditorPluginRegistry.cpp
 	Source/Editor/Entities/EditorComponentTraits.cpp
+	Source/Editor/Registries/EditorModuleActivation.cpp
 	Source/Editor/Registries/EditorPanelRegistry.cpp
 	Source/Editor/Registries/EditorMenuRegistry.cpp
 	Source/Editor/Registries/EditorSceneCommands.cpp

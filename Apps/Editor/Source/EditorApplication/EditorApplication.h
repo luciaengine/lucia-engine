@@ -38,6 +38,8 @@
 #include "Events/Event.h"
 #include "JobSystem/TaskHandle.h"
 #include "Mathematics/RectInt.h"
+#include "Packages/PackageManagerController.h"
+#include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 #include "Types/ScopedSubscription.h"
 
@@ -102,7 +104,6 @@ enum class AnimationAssetWindow : uint8_t;
 class WindowDockingController;
 class ColorPickerPresenter;
 class SceneThumbnailCapture;
-class PackageManagerController;
 class MovieRecorderController;
 class PlayModeManager;
 class PlayModeGameViewFocus;
@@ -519,6 +520,7 @@ class EditorApplication : public Application
     // Overlay ids already attached to the UI root: attach-once per id — a
     // module reload's re-registration must not stack a second overlay.
     FlatSet<std::string> m_AttachedOverlayIds;
+    FlatMap<std::string, UIElement*> m_AttachedOverlays;
 
     // UI replay automation configuration (set via ConfigureFromCommandLine).
     std::optional<std::filesystem::path> m_UiReplayScenarioPath;
@@ -636,6 +638,7 @@ class EditorApplication : public Application
     // Gives the editor plugins their host services; they attach on the next Update.
     void AttachEditorPluginHost();
     void RefreshOpenPencilPackagePanels();
+    void ApplyLivePackageChange(const Editor::PackageManagerController::LivePackageChange& change);
     std::array<UIElement*, 2> m_OpenPencilPackagePanels{};
 
     // Play mode presentation flags (Game View fullscreen play).
@@ -815,6 +818,7 @@ class EditorApplication : public Application
     // Driven from Update() on workspace-root change so it covers every project-open path
     // (explicit --project, default exe-dir, auto-load-last, runtime switch).
     void WireNativeScriptingForProject(const std::filesystem::path& projectRoot);
+    void RefreshNativeScriptingPackageConfigs(const std::filesystem::path& projectRoot, bool requestRebuild);
 
     // Push the project's auto-LOD import policy (import.autoGenerateLODs, default on)
     // down to the engine import path. Driven from the same workspace-root-change hook

@@ -1,6 +1,7 @@
 #include "Editor/Entities/EditorComponentTraits.h"
 
 #include "ECS/Component/ComponentRegistry.h"
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 
 #include <string>
@@ -90,7 +91,8 @@ void EditorComponentTraitsRegistry::RebuildSnapshotLocked()
     auto entries = std::make_shared<Entries>();
     entries->reserve(m_Traits.Size());
     for (const auto& [typeId, entry] : m_Traits)
-        entries->emplace_back(typeId, entry.Traits);
+        if (IsEditorModuleActive(entry.Module))
+            entries->emplace_back(typeId, entry.Traits);
     m_Snapshot = std::move(entries);
 }
 
@@ -98,7 +100,7 @@ bool EditorComponentTraitsRegistry::TryGet(ECS::ComponentTypeId typeId, EditorCo
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     const Entry* entry = m_Traits.Find(typeId);
-    if (!entry)
+    if (!entry || !IsEditorModuleActive(entry->Module))
         return false;
     outTraits = entry->Traits;
     return true;
@@ -110,7 +112,7 @@ std::string EditorComponentTraitsRegistry::UntitledNameOf(const std::vector<ECS:
     for (const ECS::ComponentTypeId type : types)
     {
         const Entry* entry = m_Traits.Find(type);
-        if (entry && !entry->Traits.UntitledName.empty())
+        if (entry && IsEditorModuleActive(entry->Module) && !entry->Traits.UntitledName.empty())
             return entry->Traits.UntitledName;
     }
     return {};
@@ -127,7 +129,7 @@ bool EditorComponentTraitsRegistry::TryGetSectionHost(ECS::ComponentTypeId hoste
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (const auto& [typeId, entry] : m_Traits)
         {
-            if (entry.Traits.HostsInspectorSection)
+            if (IsEditorModuleActive(entry.Module) && entry.Traits.HostsInspectorSection)
                 hosts.emplace_back(typeId, entry.Traits);
         }
     }
@@ -147,6 +149,12 @@ std::shared_ptr<const EditorComponentTraitsRegistry::Entries> EditorComponentTra
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     return m_Snapshot;
+}
+
+void EditorComponentTraitsRegistry::RefreshSnapshot()
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    RebuildSnapshotLocked();
 }
 
 std::size_t EditorComponentTraitsRegistry::PurgeModuleRegistrations(std::string_view moduleId,

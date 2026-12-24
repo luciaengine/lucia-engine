@@ -150,6 +150,10 @@ public:
     void NotifyBadgeSettingsChanged() const;
     void SetBadgeSettingsChangedHandler(std::function<void()> handler);
 
+    // Shuts down every registered integration owned by `moduleId` regardless
+    // of whether that module is currently active.
+    void ShutdownModuleIntegrations(std::string_view moduleId);
+
     // C12 editor-kind unload refusal diagnostics: append a description of
     // every provider attributed to `moduleId` (descriptor callables + the
     // integration are module code and pin its images mapped).

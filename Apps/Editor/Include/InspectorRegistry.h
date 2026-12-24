@@ -15,6 +15,7 @@
 #include "AssetCore/GUID.h"
 #include "ECS/ECS.h"
 #include "ECS/ModuleRegistration.h"
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "AssetCore/AssetTypes.h"
 #include "Audio/AudioHandles.h"
 #include "Types/FlatMap.h"
@@ -242,7 +243,7 @@ public:
     InspectorFn* TryGetComponentInspector() {
         std::lock_guard<std::mutex> lock(m_Mutex);
         auto entryIt = m_ComponentInspectors.find(std::type_index(typeid(T)));
-        if (entryIt == m_ComponentInspectors.end()) {
+        if (entryIt == m_ComponentInspectors.end() || !Editor::IsEditorModuleActive(entryIt->second.Module)) {
             return nullptr;
         }
         return &entryIt->second.Fn;
@@ -253,7 +254,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         auto it = m_ComponentInspectorsById.find(typeId);
-        if (it == m_ComponentInspectorsById.end())
+        if (it == m_ComponentInspectorsById.end() || !Editor::IsEditorModuleActive(it->second.Module))
         {
             return nullptr;
         }
@@ -285,7 +286,7 @@ public:
         std::lock_guard<std::mutex> lock(m_Mutex);
         std::vector<InspectorFn> banners;
         for (const EntityBanner& banner : m_EntityBanners)
-            if (banner.Placement == placement)
+            if (banner.Placement == placement && Editor::IsEditorModuleActive(banner.Module))
                 banners.push_back(banner.Fn);
         return banners;
     }
@@ -313,7 +314,8 @@ public:
         std::lock_guard<std::mutex> lock(m_Mutex);
         std::vector<InspectorFn> rows;
         for (const AssetSelectionRow& row : m_AssetSelectionRows)
-            rows.push_back(row.Fn);
+            if (Editor::IsEditorModuleActive(row.Module))
+                rows.push_back(row.Fn);
         return rows;
     }
     // Set the one answerer the component sections and the default field rows ask how a component
@@ -333,7 +335,8 @@ public:
         ComponentOverridesFn answerer;
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
-            answerer = m_ComponentOverrides;
+            if (Editor::IsEditorModuleActive(m_ComponentOverridesOwner))
+                answerer = m_ComponentOverrides;
         }
         return answerer ? answerer(world, entity, typeId) : ComponentOverrides{};
     }
@@ -352,7 +355,8 @@ public:
         OverrideMenuFn answerer;
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
-            answerer = m_OverrideMenu;
+            if (Editor::IsEditorModuleActive(m_OverrideMenuOwner))
+                answerer = m_OverrideMenu;
         }
         return answerer ? answerer(target) : std::vector<OverrideMenuEntry>{};
     }
@@ -380,7 +384,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
             const AssetLoadingSuffixEntry* entry = m_AssetLoadingSuffixes.Find(static_cast<int>(type));
-            if (!entry)
+            if (!entry || !Editor::IsEditorModuleActive(entry->Module))
                 return {};
             fn = entry->Fn;
         }
@@ -392,7 +396,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         auto it = m_AssetInspectors.find(static_cast<int>(type));
-        if (it == m_AssetInspectors.end())
+        if (it == m_AssetInspectors.end() || !Editor::IsEditorModuleActive(it->second.Module))
         {
             return nullptr;
         }

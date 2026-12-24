@@ -3,6 +3,8 @@
 #include "Assets/Packages/PackageCodeDiscovery.h"
 #include "Assets/Packages/PackageCodeModules.h"
 #include "Assets/Packages/PackageResolver.h"
+#include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/Types.h"
 #include "Types/ScopedSubscription.h"
 
@@ -10,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine
@@ -23,18 +26,39 @@ namespace Editor
 /// <project>/Packages/manifest.json, the code modules those packages carry,
 /// and the Package Manager panel's snapshot/action wiring.
 ///
-/// Mounts follow the manifest only on the next project open (drift model) —
-/// panel actions edit the manifest/lock and re-resolve for display, and the
-/// panel surfaces per-row drift against what was mounted at open.
+/// Toggle and OpenPencil tab edits apply immediately; add/remove/re-pin/relocate
+/// still edit the manifest/lock and surface drift until the next project open.
 class PackageManagerController
 {
   public:
+    struct LivePackageChange
+    {
+        std::vector<std::string> ActivatedEditorModules;
+        std::vector<std::string> DeactivatedEditorModules;
+        std::vector<std::string> ActivatedRuntimeCppModules;
+        std::vector<std::string> DeactivatedRuntimeCppModules;
+        bool AssetsChanged = false;
+        bool OpenPencilChanged = false;
+
+        bool HasAny() const
+        {
+            return AssetsChanged || OpenPencilChanged || !ActivatedEditorModules.empty() ||
+                   !DeactivatedEditorModules.empty() || !ActivatedRuntimeCppModules.empty() ||
+                   !DeactivatedRuntimeCppModules.empty();
+        }
+    };
+
     struct Dependencies
     {
         std::function<void(const std::filesystem::path&)> PlacePrefab;
         // Package Manager panels to wire (app-lifetime panel storage; evaluated
         // lazily, so panels may be created after Initialize).
         std::function<std::vector<PackageManagerPanel*>()> GetPackageManagerPanels;
+        // Notifies the editor when a live toggle or OpenPencil option changed
+        // mounted assets, OpenPencil tabs, or active package code modules.
+        std::function<void(const LivePackageChange&)> OnLivePackagesChanged;
+        // True when the native module `moduleId` is already mapped in this process.
+        std::function<bool(std::string_view moduleId)> IsNativeModuleLoaded;
     };
 
     void Initialize(Dependencies deps);
@@ -66,11 +90,16 @@ class PackageManagerController
     const std::vector<PackageCodeModule>& GetCodeModules() const { return m_CodeModules; }
     const std::vector<std::string>& GetPackageDefines() const { return m_Defines; }
     bool IsOpenPencilEnabledAtMount() const { return m_OpenPencilEnabledAtMount; }
+    bool IsModuleActive(std::string_view moduleId) const;
 
   private:
     // Re-run PackageResolver::Resolve for panel display only (no mount, code
     // module, or script changes). Warm/locked resolves are offline.
     void RefreshResolution();
+
+    // Apply manifest toggle / OpenPencil option changes immediately without
+    // reopening the project.
+    void ApplyLivePackageChanges(bool forceOpenPencilRefresh = false);
 
     // Record the code modules every resolved package delivers, enabled or not
     // (ModulesDeliveredBy). Runs with the resolution, never per frame: the
@@ -82,9 +111,12 @@ class PackageManagerController
     const std::vector<DiscoveredPackageModule>& ModulesOf(const std::string& packageName) const;
 
     Dependencies m_Deps;
-    std::vector<ScopedSubscription> m_FeatureMenus;
+    FlatMap<std::string, std::vector<ScopedSubscription>> m_FeatureMenus;
     bool m_OpenPencilEnabledAtMount = false;
     std::vector<std::string> m_MountedAliases;
+    FlatSet<std::string> m_UnmountingAliases;
+    bool m_ReapplyAfterUnmount = false;
+    FlatSet<std::string> m_LoadedRuntimePendingUnload;
     std::vector<PackageCodeModule> m_CodeModules;
     std::vector<std::string> m_Defines;
     std::vector<std::string> m_NativeModuleErrors;

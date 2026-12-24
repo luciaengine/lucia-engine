@@ -196,6 +196,7 @@ public:
     // polls this to rebuild the native toolbar (packages load at project
     // open, long after the toolbar first builds).
     bool ConsumeDirty();
+    void MarkDirty();
 
     // C12 editor-kind unload refusal diagnostics: menu actions hold module
     // code and pin the module's images mapped.

@@ -1,6 +1,7 @@
 #include "Picking/EditorPickProviders.h"
 
 #include "ECS/Component/ComponentRegistry.h"
+#include "Editor/Registries/EditorModuleActivation.h"
 
 namespace GameEngine::Editor::Picking
 {
@@ -23,7 +24,8 @@ std::vector<EditorPickProvider> EditorPickProviderRegistry::Snapshot() const
     std::vector<EditorPickProvider> out;
     out.reserve(m_Providers.Size());
     for (const auto& [typeId, entry] : m_Providers)
-        out.push_back(entry.Provider);
+        if (IsEditorModuleActive(entry.Module))
+            out.push_back(entry.Provider);
     return out;
 }
 

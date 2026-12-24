@@ -65,6 +65,14 @@ void EditorVersionControlService::NotifyProvidersReady()
         ReinitializeProviders();
 }
 
+void EditorVersionControlService::RefreshForPackageChange()
+{
+    if (!m_ProvidersReady || m_ProjectRoot.empty())
+        return;
+    m_ReinitPending = false;
+    ReinitializeProviders();
+}
+
 void EditorVersionControlService::PumpDeferredWork()
 {
     if (m_PendingDisconnects.empty() && !m_ReinitPending)

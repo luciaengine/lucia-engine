@@ -133,6 +133,9 @@ void PackageManagerController::MountForProject(const std::filesystem::path& proj
     const PackageResolution resolution = PackageResolver::Resolve(projectRoot);
     m_MountedAliases = MountResolvedPackages(am, resolution, EngineCore::GetInstance().GetAssetDbCacheRoot());
     m_Resolution = resolution;
+    m_UnmountingAliases.Clear();
+    m_ReapplyAfterUnmount = false;
+    m_LoadedRuntimePendingUnload.Clear();
     m_OpenPencilEnabledAtMount = std::any_of(resolution.MountOrder.begin(), resolution.MountOrder.end(),
         [](const ResolvedPackage& pkg) {
             return pkg.SourceKind == PackageSourceKind::Engine && pkg.Manifest.Name == kOpenPencilPackageId;
@@ -142,7 +145,7 @@ void PackageManagerController::MountForProject(const std::filesystem::path& proj
 
     // What each mounted package pointed at when it mounted: the panel compares
     // this against the CURRENT resolution to show re-pin/relocate drift.
-    m_FeatureMenus.clear();
+    m_FeatureMenus.Clear();
     m_MountedRoots.clear();
     for (const ResolvedPackage& pkg : resolution.MountOrder)
     {
@@ -150,7 +153,7 @@ void PackageManagerController::MountForProject(const std::filesystem::path& proj
             m_MountedAliases.end())
         {
             m_MountedRoots.emplace(pkg.Manifest.Name, pkg.RootDir);
-            RegisterPackageFeatureMenus(pkg, m_Deps.PlacePrefab, m_FeatureMenus);
+            RegisterPackageFeatureMenus(pkg, m_Deps.PlacePrefab, m_FeatureMenus.GetOrInsert(pkg.Manifest.Name));
         }
     }
 
@@ -195,7 +198,7 @@ void PackageManagerController::MountForProject(const std::filesystem::path& proj
 
 void PackageManagerController::UnmountAll(Function<void()> onUnmounted)
 {
-    m_FeatureMenus.clear();
+    m_FeatureMenus.Clear();
     m_NativeModuleErrors.clear();
     if (m_MountedAliases.empty())
     {
@@ -209,6 +212,9 @@ void PackageManagerController::UnmountAll(Function<void()> onUnmounted)
     // rebind from the completion below.
     std::vector<std::string> aliases;
     aliases.swap(m_MountedAliases);
+    m_UnmountingAliases.Clear();
+    m_ReapplyAfterUnmount = false;
+    m_LoadedRuntimePendingUnload.Clear();
     m_MountedRoots.clear();
     m_ResolvedModules.clear();
     m_OpenTimeModules.clear();
@@ -257,6 +263,230 @@ std::vector<const PackageCodeModule*> PackageManagerController::PrepareNativeMod
             if (panel)
                 panel->RefreshList();
     return modules;
+}
+
+bool PackageManagerController::IsModuleActive(std::string_view moduleId) const
+{
+    if (moduleId.empty())
+        return true;
+    return std::any_of(m_CodeModules.begin(), m_CodeModules.end(),
+                       [moduleId](const PackageCodeModule& module) {
+                           return module.AssemblyName == moduleId;
+                       });
+}
+
+void PackageManagerController::ApplyLivePackageChanges(bool forceOpenPencilRefresh)
+{
+    if (m_ManifestFile.empty())
+        return;
+
+    LivePackageChange change;
+    auto& engine = EngineCore::GetInstance();
+    auto& am = engine.GetAssetManager();
+    const std::filesystem::path cacheRoot = engine.GetAssetDbCacheRoot();
+
+    // 1. Identify mounted aliases whose package is disabled.
+    FlatSet<std::string> enabledAliases;
+    for (const ResolvedPackage& pkg : m_Resolution.MountOrder)
+        enabledAliases.Insert(pkg.Alias);
+
+    std::vector<std::string> removedAliases;
+    for (auto it = m_MountedAliases.begin(); it != m_MountedAliases.end();)
+    {
+        if (enabledAliases.Contains(*it))
+        {
+            ++it;
+            continue;
+        }
+        removedAliases.push_back(*it);
+        m_UnmountingAliases.Insert(*it);
+        it = m_MountedAliases.erase(it);
+        change.AssetsChanged = true;
+    }
+    if (!removedAliases.empty())
+    {
+        for (auto it = m_MountedRoots.begin(); it != m_MountedRoots.end();)
+        {
+            const std::string& name = it->first;
+            const bool stillMounted = std::any_of(
+                m_Resolution.MountOrder.begin(), m_Resolution.MountOrder.end(),
+                [&](const ResolvedPackage& pkg) {
+                    return pkg.Manifest.Name == name &&
+                           std::find(m_MountedAliases.begin(), m_MountedAliases.end(), pkg.Alias) !=
+                               m_MountedAliases.end();
+                });
+            if (stillMounted)
+            {
+                ++it;
+            }
+            else
+            {
+                m_FeatureMenus.Erase(name);
+                it = m_MountedRoots.erase(it);
+            }
+        }
+    }
+
+    // 2. Mount newly enabled packages that have an assets directory.
+    for (const ResolvedPackage& pkg : m_Resolution.MountOrder)
+    {
+        if (pkg.AssetsDir.empty())
+            continue;
+        std::error_code ec;
+        if (!std::filesystem::is_directory(pkg.AssetsDir, ec))
+            continue;
+        if (std::find(m_MountedAliases.begin(), m_MountedAliases.end(), pkg.Alias) !=
+            m_MountedAliases.end())
+            continue;
+        if (m_UnmountingAliases.Contains(pkg.Alias))
+        {
+            // Rapid OFF -> ON while the old eject is still draining.
+            m_ReapplyAfterUnmount = true;
+            continue;
+        }
+        std::string mountedAlias;
+        if (MountResolvedPackage(am, pkg, cacheRoot, mountedAlias))
+        {
+            m_MountedAliases.push_back(std::move(mountedAlias));
+            m_MountedRoots.insert_or_assign(pkg.Manifest.Name, pkg.RootDir);
+            auto& menus = m_FeatureMenus.GetOrInsert(pkg.Manifest.Name);
+            menus.clear();
+            RegisterPackageFeatureMenus(pkg, m_Deps.PlacePrefab, menus);
+            change.AssetsChanged = true;
+        }
+    }
+
+    // 3. OpenPencil panel state.
+    const bool newOpenPencilEnabled = std::any_of(
+        m_Resolution.MountOrder.begin(), m_Resolution.MountOrder.end(),
+        [](const ResolvedPackage& pkg) {
+            return pkg.SourceKind == PackageSourceKind::Engine &&
+                   pkg.Manifest.Name == kOpenPencilPackageId;
+        });
+    if (newOpenPencilEnabled != m_OpenPencilEnabledAtMount || forceOpenPencilRefresh)
+    {
+        m_OpenPencilEnabledAtMount = newOpenPencilEnabled;
+        change.OpenPencilChanged = true;
+    }
+
+    // 4. Diff code modules & defines.
+    std::vector<PackageCodeModule> newCodeModules =
+        CollectPackageCodeModules(m_Resolution, /*editorContext=*/true);
+    std::vector<std::string> newDefines = CollectAllPackageDefines(m_Resolution);
+
+    std::vector<std::string> oldCSharp;
+    std::vector<std::string> newCSharp;
+    for (const PackageCodeModule& oldMod : m_CodeModules)
+    {
+        if (oldMod.Lang == PackageModuleRecord::ModuleLang::CSharp)
+            oldCSharp.push_back(oldMod.AssemblyName);
+        const bool kept = std::any_of(newCodeModules.begin(), newCodeModules.end(),
+                                      [&](const PackageCodeModule& n) {
+                                          return n.AssemblyName == oldMod.AssemblyName &&
+                                                 n.Kind == oldMod.Kind && n.Lang == oldMod.Lang;
+                                      });
+        if (!kept && oldMod.Lang == PackageModuleRecord::ModuleLang::Cpp)
+        {
+            if (oldMod.Kind == PackageModuleRecord::ModuleKind::Editor)
+                change.DeactivatedEditorModules.push_back(oldMod.AssemblyName);
+            else
+                change.DeactivatedRuntimeCppModules.push_back(oldMod.AssemblyName);
+        }
+    }
+    for (const PackageCodeModule& newMod : newCodeModules)
+    {
+        if (newMod.Lang == PackageModuleRecord::ModuleLang::CSharp)
+            newCSharp.push_back(newMod.AssemblyName);
+        const bool existed = std::any_of(m_CodeModules.begin(), m_CodeModules.end(),
+                                         [&](const PackageCodeModule& o) {
+                                             return o.AssemblyName == newMod.AssemblyName &&
+                                                    o.Kind == newMod.Kind && o.Lang == newMod.Lang;
+                                         });
+        if (!existed && newMod.Lang == PackageModuleRecord::ModuleLang::Cpp)
+        {
+            if (newMod.Kind == PackageModuleRecord::ModuleKind::Editor)
+                change.ActivatedEditorModules.push_back(newMod.AssemblyName);
+            else
+                change.ActivatedRuntimeCppModules.push_back(newMod.AssemblyName);
+        }
+    }
+
+    const bool definesChanged = (newDefines != m_Defines);
+    const std::vector<PackageCodeModule> previousCodeModules = std::move(m_CodeModules);
+    m_CodeModules = std::move(newCodeModules);
+    m_Defines = std::move(newDefines);
+
+    // Keep open-time module record aligned with live state, except when a disabled
+    // package owns a runtime C++ module that is already mapped in this process.
+    for (const ResolvedPackage& pkg : m_Resolution.MountOrder)
+    {
+        const auto& mods = ModulesOf(pkg.Manifest.Name);
+        if (!mods.empty())
+            m_OpenTimeModules.insert_or_assign(pkg.Manifest.Name, mods);
+        else
+            m_OpenTimeModules.erase(pkg.Manifest.Name);
+        m_LoadedRuntimePendingUnload.Erase(pkg.Manifest.Name);
+    }
+    for (const ResolvedPackage& pkg : m_Resolution.Disabled)
+    {
+        bool hasLoadedRuntimeCpp = false;
+        if (m_Deps.IsNativeModuleLoaded)
+        {
+            for (const PackageCodeModule& mod : previousCodeModules)
+            {
+                if (mod.PackageName == pkg.Manifest.Name &&
+                    mod.Lang == PackageModuleRecord::ModuleLang::Cpp &&
+                    mod.Kind == PackageModuleRecord::ModuleKind::Runtime &&
+                    m_Deps.IsNativeModuleLoaded(mod.AssemblyName))
+                {
+                    hasLoadedRuntimeCpp = true;
+                    break;
+                }
+            }
+            if (!hasLoadedRuntimeCpp && m_LoadedRuntimePendingUnload.Contains(pkg.Manifest.Name))
+                hasLoadedRuntimeCpp = true;
+        }
+        if (hasLoadedRuntimeCpp)
+        {
+            m_LoadedRuntimePendingUnload.Insert(pkg.Manifest.Name);
+        }
+        else
+        {
+            m_LoadedRuntimePendingUnload.Erase(pkg.Manifest.Name);
+            m_OpenTimeModules.erase(pkg.Manifest.Name);
+        }
+    }
+
+    auto& scriptManager = engine.GetScriptManager();
+    scriptManager.SetPackageCodeModules(m_CodeModules, m_Defines);
+    std::sort(oldCSharp.begin(), oldCSharp.end());
+    std::sort(newCSharp.begin(), newCSharp.end());
+    const bool csharpChanged = (oldCSharp != newCSharp) || (definesChanged && !newCSharp.empty());
+    if (csharpChanged && scriptManager.IsInitialized())
+        scriptManager.ReloadScriptAssemblies();
+
+    // 5. Notify EditorApplication synchronously for registries, panels, toolbars, VCS, native configs.
+    if (change.HasAny() && m_Deps.OnLivePackagesChanged)
+        m_Deps.OnLivePackagesChanged(change);
+
+    // 6. Drain unmounted asset sources asynchronously (re-apply if re-enabled mid-drain).
+    if (!removedAliases.empty())
+    {
+        UnmountPackageSources(am, removedAliases, [this, removedAliases]() {
+            for (const std::string& alias : removedAliases)
+                m_UnmountingAliases.Erase(alias);
+            if (m_ReapplyAfterUnmount)
+            {
+                m_ReapplyAfterUnmount = false;
+                ApplyLivePackageChanges();
+                return;
+            }
+            if (m_Deps.GetPackageManagerPanels)
+                for (PackageManagerPanel* panel : m_Deps.GetPackageManagerPanels())
+                    if (panel)
+                        panel->RefreshList();
+        });
+    }
 }
 
 void PackageManagerController::RefreshResolution()
@@ -368,6 +598,10 @@ void PackageManagerController::WirePanels()
                         (ModulesOf(pkg.Manifest.Name).empty() || modulesUnchangedSinceOpen(pkg)))
                         entry.Mounted = true;
                 }
+                else if (!entry.Enabled && m_LoadedRuntimePendingUnload.Contains(pkg.Manifest.Name))
+                {
+                    entry.Mounted = true;
+                }
                 if (const auto rootIt = m_MountedRoots.find(pkg.Manifest.Name);
                     rootIt != m_MountedRoots.end())
                     entry.MountDrift = rootIt->second != pkg.RootDir;
@@ -447,17 +681,21 @@ void PackageManagerController::WirePanels()
         settings.TryGetBool(key, enabled);
         return enabled;
     };
-    actions.SetOpenPencilOption = [projectRootOf](const char* key, bool enabled, std::string& error) {
+    actions.SetOpenPencilOption = [this, projectRootOf](const char* key, bool enabled, std::string& error) {
         auto settings = OpenProjectSettings(projectRootOf());
         if (!settings.Load(&error))
             return false;
         settings.SetBool(key, enabled);
-        return settings.Save(&error);
+        if (!settings.Save(&error))
+            return false;
+        ApplyLivePackageChanges(/*forceOpenPencilRefresh=*/true);
+        return true;
     };
     actions.Toggle = [this](const std::vector<std::string>& packageNames, bool disable, std::string& outError) {
         if (!SetPackageDisabledInProjectManifest(m_ManifestFile, packageNames, disable, outError))
             return false;
         RefreshResolution();
+        ApplyLivePackageChanges();
         return true;
     };
     actions.ImportThreeExample = [projectRootOf](const std::string& input, PackageImportMode mode,

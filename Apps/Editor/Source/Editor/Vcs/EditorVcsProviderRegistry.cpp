@@ -1,5 +1,6 @@
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
 
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 #include "VCSIntegration/IVCSIntegration.h"
 
@@ -68,7 +69,8 @@ std::vector<EditorVcsProviderDescriptor> EditorVcsProviderRegistry::Snapshot() c
     std::vector<EditorVcsProviderDescriptor> out;
     out.reserve(m_Providers.size());
     for (const Entry& entry : m_Providers)
-        out.push_back(entry.Descriptor);
+        if (IsEditorModuleActive(entry.Module))
+            out.push_back(entry.Descriptor);
     return out;
 }
 
@@ -76,7 +78,9 @@ bool EditorVcsProviderRegistry::TryGet(std::string_view typeId,
                                        EditorVcsProviderDescriptor& outDescriptor) const
 {
     const auto it = std::find_if(m_Providers.begin(), m_Providers.end(),
-                                 [&](const Entry& entry) { return entry.Descriptor.TypeId == typeId; });
+                                 [&](const Entry& entry) {
+                                     return entry.Descriptor.TypeId == typeId && IsEditorModuleActive(entry.Module);
+                                 });
     if (it == m_Providers.end())
         return false;
     outDescriptor = it->Descriptor;
@@ -90,7 +94,7 @@ std::string EditorVcsProviderRegistry::DetectWorkspace(const std::filesystem::pa
 
     for (const Entry& entry : m_Providers)
     {
-        if (entry.Descriptor.Detect(projectRoot))
+        if (IsEditorModuleActive(entry.Module) && entry.Descriptor.Detect(projectRoot))
             return entry.Descriptor.TypeId;
     }
     return {};
@@ -100,6 +104,8 @@ IVCSIntegration* EditorVcsProviderRegistry::ActiveIntegration() const
 {
     for (const Entry& entry : m_Providers)
     {
+        if (!IsEditorModuleActive(entry.Module))
+            continue;
         IVCSIntegration& integration = entry.Descriptor.Integration();
         if (integration.IsRepository())
             return &integration;
@@ -111,6 +117,8 @@ std::string EditorVcsProviderRegistry::ActiveTypeId() const
 {
     for (const Entry& entry : m_Providers)
     {
+        if (!IsEditorModuleActive(entry.Module))
+            continue;
         if (entry.Descriptor.Integration().IsRepository())
             return entry.Descriptor.TypeId;
     }
@@ -121,6 +129,8 @@ bool EditorVcsProviderRegistry::TryGetActiveProvider(EditorVcsProviderDescriptor
 {
     for (const Entry& entry : m_Providers)
     {
+        if (!IsEditorModuleActive(entry.Module))
+            continue;
         if (entry.Descriptor.Integration().IsRepository())
         {
             outDescriptor = entry.Descriptor;
@@ -138,7 +148,19 @@ void EditorVcsProviderRegistry::SetRegistrationObserver(RegistrationObserver obs
     // attach order never decides whether a provider is seen.
     if (m_Observer)
         for (const Entry& entry : m_Providers)
-            m_Observer(entry.Descriptor, nullptr);
+            if (IsEditorModuleActive(entry.Module))
+                m_Observer(entry.Descriptor, nullptr);
+}
+
+void EditorVcsProviderRegistry::ShutdownModuleIntegrations(std::string_view moduleId)
+{
+    if (moduleId.empty())
+        return;
+    for (const Entry& entry : m_Providers)
+    {
+        if (entry.Module.ModuleId == moduleId)
+            entry.Descriptor.Integration().Shutdown();
+    }
 }
 
 void EditorVcsProviderRegistry::NotifyBadgeSettingsChanged() const

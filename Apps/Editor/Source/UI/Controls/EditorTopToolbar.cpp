@@ -23,6 +23,7 @@
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/ToolbarDragDrop.h"
 #include "UI/UIElement.h"
+#include "Types/FlatSet.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 #include "Logger/Logger.h"
@@ -768,18 +769,69 @@ void EditorTopToolbar::SyncPanelButtons(UIElement* rootEl)
 {
     if (!rootEl || !m_GetPanelMenuEntries || !m_OpenPanel)
         return;
+
+    const std::vector<PanelMenuEntry> panelEntries = m_GetPanelMenuEntries();
+    FlatSet<std::string> currentButtonIds;
+    for (const PanelMenuEntry& panel : panelEntries)
+        currentButtonIds.Insert(MakePanelButtonId(panel.panelId));
+
+    bool changed = false;
+    const std::string_view prefix = "TopToolbarPanel.";
+    const auto findByClass = [](UIElement* root, const std::string& cls) -> UIElement* {
+        std::vector<UIElement*> stack{root};
+        while (!stack.empty())
+        {
+            UIElement* cur = stack.back();
+            stack.pop_back();
+            if (!cur)
+                continue;
+            if (cur->HasClass(cls))
+                return cur;
+            for (const auto& child : cur->GetChildren())
+                stack.push_back(child.get());
+        }
+        return nullptr;
+    };
+    for (const auto& containerCfg : TopToolbarContainers())
+    {
+        UIElement* container = findByClass(rootEl, containerCfg.cssClass);
+        if (!container)
+            continue;
+        std::vector<UIElement*> toRemove;
+        for (const auto& child : container->GetChildren())
+        {
+            if (!child || !child->HasClass("toolbar-panel-button"))
+                continue;
+            const std::string id = child->GetId();
+            if (!id.starts_with(prefix))
+                continue;
+            const std::string_view panelId = std::string_view(id).substr(prefix.size());
+            if (FindFixedPanelButton(panelId) || currentButtonIds.Contains(id))
+                continue;
+            toRemove.push_back(child.get());
+        }
+        for (UIElement* element : toRemove)
+        {
+            container->RemoveChild(element);
+            changed = true;
+        }
+    }
+
     UIElement* anchor = rootEl->FindById(HashStringId("TopToolbarPanel.LucAiCanvas"));
     if (!anchor || !anchor->GetParent())
         anchor = rootEl->FindById(HashStringId(EditorPanelIds::TopToolbarUniversalSearch));
     if (!anchor || !anchor->GetParent())
+    {
+        if (changed && m_DragDrop)
+            m_DragDrop->Setup(rootEl, TopToolbarContainers());
         return;
+    }
 
     auto prefs = Editor::OpenEditorPreferences();
     std::string err;
     (void)prefs.Load(&err);
-    bool added = false;
     bool addedSavedButton = false;
-    for (const PanelMenuEntry& panel : m_GetPanelMenuEntries())
+    for (const PanelMenuEntry& panel : panelEntries)
     {
         const std::string buttonId = MakePanelButtonId(panel.panelId);
         if (FindFixedPanelButton(panel.panelId) || rootEl->FindById(HashStringId(buttonId)))
@@ -794,10 +846,10 @@ void EditorTopToolbar::SyncPanelButtons(UIElement* rootEl)
             }
         }
         AddPanelButton(*insertBefore, panel, buttonId, prefs);
-        added = true;
+        changed = true;
         addedSavedButton = addedSavedButton || IsInSavedButtonOrder(prefs, buttonId);
     }
-    if (!added || !m_DragDrop)
+    if (!changed || !m_DragDrop)
         return;
     m_DragDrop->Setup(rootEl, TopToolbarContainers());
     // A button the user moved before goes back to its saved place; a new one stays before AI Board.

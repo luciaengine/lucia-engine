@@ -105,6 +105,7 @@ add_executable(EditorSdkRegistryTests
     # C12 editor-kind unload refusal: module-stamped registry pins and aborted-load purge.
     EditorSdkModulePinTests.cpp
     EditorModuleAbortPurgeTests.cpp
+    EditorModuleActivationTests.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorModuleRegistries.cpp
     EditorVcsFirstDetectGateTests.cpp
     # Status-subscription lifetime: outliving the service, and surviving the

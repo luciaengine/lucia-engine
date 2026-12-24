@@ -283,6 +283,7 @@ class EditorSettingsRegistry
     // constructed before package modules load at project open).
     using RegistrationObserver = std::function<void(const SettingsCategoryDescriptor&)>;
     void SetRegistrationObserver(RegistrationObserver observer);
+    void NotifyModulesChanged();
 
     // Opens the Settings panel at the registered category `categoryId`, as a notice's
     // "Set up..." action does. Does nothing until the editor sets its opener.

@@ -174,6 +174,47 @@ AssetSourceDesc MakeEnginePackageMount(const ResolvedPackage& package,
     return desc;
 }
 
+bool MountResolvedPackage(AssetManager& assetManager, const ResolvedPackage& package,
+                          const std::filesystem::path& cacheRoot, std::string& outAlias)
+{
+    outAlias.clear();
+    // Code-only package (manifest declared "assets": "") — no mount, by design.
+    if (package.AssetsDir.empty())
+        return false;
+
+    std::error_code ec;
+    if (!std::filesystem::is_directory(package.AssetsDir, ec))
+    {
+        Logger::Log::Warning("Packages: '{}' has no assets dir at '{}'; nothing to mount",
+                             package.Manifest.Name, package.AssetsDir.string());
+        return false;
+    }
+
+    // Three shapes, by where the package's tree comes from: a git package
+    // lives in the immutable content-addressed cache, an engine package is
+    // staged from the engine's own source tree, everything else is a
+    // directory the project owns.
+    AssetSourceDesc desc;
+    switch (package.SourceKind)
+    {
+    case PackageSourceKind::Git:    desc = MakeGitPackageMount(package, cacheRoot); break;
+    case PackageSourceKind::Engine: desc = MakeEnginePackageMount(package, cacheRoot); break;
+    default:                        desc = MakeEmbeddedPackageMount(package); break;
+    }
+    if (!assetManager.RegisterSource(desc))
+    {
+        Logger::Log::Error("Packages: failed to mount '{}' (alias '{}', root '{}') — see preceding "
+                           "registry error; package assets unavailable",
+                           package.Manifest.Name, desc.Alias, desc.Root.string());
+        return false;
+    }
+    Logger::Log::Info("Packages: mounted '{}' {} as '{}' (priority {}) from '{}'",
+                      package.Manifest.Name, package.Manifest.Version.ToString(), desc.Alias,
+                      desc.Priority, desc.Root.string());
+    outAlias = desc.Alias;
+    return true;
+}
+
 std::vector<std::string> MountResolvedPackages(AssetManager& assetManager,
                                                const PackageResolution& resolution,
                                                const std::filesystem::path& cacheRoot)
@@ -187,40 +228,9 @@ std::vector<std::string> MountResolvedPackages(AssetManager& assetManager,
     mounted.reserve(resolution.MountOrder.size());
     for (const ResolvedPackage& package : resolution.MountOrder)
     {
-        // Code-only package (manifest declared "assets": "") — no mount, by design.
-        if (package.AssetsDir.empty())
-            continue;
-
-        std::error_code ec;
-        if (!std::filesystem::is_directory(package.AssetsDir, ec))
-        {
-            Logger::Log::Warning("Packages: '{}' has no assets dir at '{}'; nothing to mount",
-                                 package.Manifest.Name, package.AssetsDir.string());
-            continue;
-        }
-
-        // Three shapes, by where the package's tree comes from: a git package
-        // lives in the immutable content-addressed cache, an engine package is
-        // staged from the engine's own source tree, everything else is a
-        // directory the project owns.
-        AssetSourceDesc desc;
-        switch (package.SourceKind)
-        {
-        case PackageSourceKind::Git:    desc = MakeGitPackageMount(package, cacheRoot); break;
-        case PackageSourceKind::Engine: desc = MakeEnginePackageMount(package, cacheRoot); break;
-        default:                        desc = MakeEmbeddedPackageMount(package); break;
-        }
-        if (!assetManager.RegisterSource(desc))
-        {
-            Logger::Log::Error("Packages: failed to mount '{}' (alias '{}', root '{}') — see preceding "
-                               "registry error; package assets unavailable",
-                               package.Manifest.Name, desc.Alias, desc.Root.string());
-            continue;
-        }
-        Logger::Log::Info("Packages: mounted '{}' {} as '{}' (priority {}) from '{}'",
-                          package.Manifest.Name, package.Manifest.Version.ToString(), desc.Alias,
-                          desc.Priority, desc.Root.string());
-        mounted.push_back(desc.Alias);
+        std::string alias;
+        if (MountResolvedPackage(assetManager, package, cacheRoot, alias))
+            mounted.push_back(std::move(alias));
     }
 
     for (const ResolvedPackage& package : resolution.Disabled)

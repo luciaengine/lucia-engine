@@ -1,4 +1,5 @@
 #include "Editor/Settings/EditorSettingsRegistry.h"
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "SettingsCategoryOpener.h"
 
 #include "Logger/Logger.h"
@@ -108,7 +109,8 @@ std::vector<SettingsCategoryDescriptor> EditorSettingsRegistry::Snapshot() const
     std::vector<SettingsCategoryDescriptor> result;
     result.reserve(m_Categories.size());
     for (const Entry& entry : m_Categories)
-        result.push_back(entry.Descriptor);
+        if (IsEditorModuleActive(entry.Module))
+            result.push_back(entry.Descriptor);
     return result;
 }
 
@@ -117,7 +119,7 @@ bool EditorSettingsRegistry::TryGet(std::string_view categoryId,
 {
     for (const Entry& entry : m_Categories)
     {
-        if (entry.Descriptor.CategoryId == categoryId)
+        if (entry.Descriptor.CategoryId == categoryId && IsEditorModuleActive(entry.Module))
         {
             outDescriptor = entry.Descriptor;
             return true;
@@ -134,7 +136,14 @@ void EditorSettingsRegistry::SetRegistrationObserver(RegistrationObserver observ
     // attach order never decides whether a category is seen.
     if (m_Observer)
         for (const Entry& entry : m_Categories)
-            m_Observer(entry.Descriptor);
+            if (IsEditorModuleActive(entry.Module))
+                m_Observer(entry.Descriptor);
+}
+
+void EditorSettingsRegistry::NotifyModulesChanged()
+{
+    if (m_Observer)
+        m_Observer(SettingsCategoryDescriptor{});
 }
 
 namespace

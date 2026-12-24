@@ -1,5 +1,6 @@
 #include "Editor/Registries/EditorMenuRegistry.h"
 
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
@@ -106,7 +107,7 @@ std::vector<EditorMenuItemSnapshot> EditorMenuRegistry::Snapshot() const
     out.reserve(m_Items.size());
     for (const Entry& entry : m_Items)
     {
-        if (entry.Descriptor.Action)
+        if (entry.Descriptor.Action && IsEditorModuleActive(entry.Module))
             out.push_back(EditorMenuItemSnapshot{entry.CommandId, entry.Descriptor.Path, entry.Descriptor.Priority,
                                                  entry.Descriptor.ShortcutGroup, entry.Descriptor.ShortcutName,
                                                  entry.Descriptor.SeparatorBefore});
@@ -124,7 +125,7 @@ bool EditorMenuRegistry::TryInvoke(uint32_t commandId) const
 {
     const auto it = std::find_if(m_Items.begin(), m_Items.end(),
                                  [&](const Entry& e) { return e.CommandId == commandId; });
-    if (it == m_Items.end() || !it->Descriptor.Action)
+    if (it == m_Items.end() || !it->Descriptor.Action || !IsEditorModuleActive(it->Module))
         return false;
     it->Descriptor.Action();
     return true;
@@ -162,7 +163,7 @@ std::vector<EditorDirectoryMenuItemSnapshot> EditorMenuRegistry::DirectoryMenuSn
     out.reserve(m_DirectoryItems.size());
     for (const DirectoryEntry& entry : m_DirectoryItems)
     {
-        if (entry.Descriptor.Action)
+        if (entry.Descriptor.Action && IsEditorModuleActive(entry.Module))
             out.push_back(EditorDirectoryMenuItemSnapshot{entry.CommandId, entry.Descriptor.Path,
                                                           entry.Descriptor.Priority, entry.Descriptor.Icon});
     }
@@ -176,7 +177,7 @@ bool EditorMenuRegistry::TryInvokeDirectoryItem(
 {
     const auto it = std::find_if(m_DirectoryItems.begin(), m_DirectoryItems.end(),
                                  [&](const DirectoryEntry& e) { return e.CommandId == commandId; });
-    if (it == m_DirectoryItems.end() || !it->Descriptor.Action)
+    if (it == m_DirectoryItems.end() || !it->Descriptor.Action || !IsEditorModuleActive(it->Module))
         return false;
     // The Action can register items, which moves the entries: copy what is needed before it runs.
     const std::string itemPath = it->Descriptor.Path;
@@ -228,7 +229,7 @@ std::vector<EditorAssetFileMenuItemSnapshot> EditorMenuRegistry::AssetFileMenuSn
     std::vector<EditorAssetFileMenuItemSnapshot> out;
     for (const AssetFileEntry& entry : m_AssetFileItems)
     {
-        if (entry.Descriptor.AppliesTo(file))
+        if (IsEditorModuleActive(entry.Module) && entry.Descriptor.AppliesTo(file))
             out.push_back(EditorAssetFileMenuItemSnapshot{entry.CommandId, entry.Descriptor.Path,
                                                           entry.Descriptor.Priority, entry.Descriptor.Icon});
     }
@@ -239,7 +240,7 @@ bool EditorMenuRegistry::TryInvokeAssetFileItem(uint32_t commandId, const std::f
 {
     const auto it = std::find_if(m_AssetFileItems.begin(), m_AssetFileItems.end(),
                                  [&](const AssetFileEntry& e) { return e.CommandId == commandId; });
-    if (it == m_AssetFileItems.end() || !it->Descriptor.AppliesTo(file))
+    if (it == m_AssetFileItems.end() || !IsEditorModuleActive(it->Module) || !it->Descriptor.AppliesTo(file))
         return false;
     it->Descriptor.Action(file);
     return true;
@@ -283,7 +284,7 @@ EditorCommandResult EditorMenuRegistry::InvokeCommand(uint32_t commandId, std::s
     const auto it = std::find_if(m_Commands.begin(), m_Commands.end(), [&](const CommandEntry& e) {
         return e.Descriptor.CommandId == commandId;
     });
-    if (it == m_Commands.end())
+    if (it == m_Commands.end() || !IsEditorModuleActive(it->Module))
         return EditorCommandResult::NotFound;
     return it->Descriptor.Invoke(outError) ? EditorCommandResult::Succeeded : EditorCommandResult::Failed;
 }
@@ -291,6 +292,11 @@ EditorCommandResult EditorMenuRegistry::InvokeCommand(uint32_t commandId, std::s
 bool EditorMenuRegistry::ConsumeDirty()
 {
     return std::exchange(m_Dirty, false);
+}
+
+void EditorMenuRegistry::MarkDirty()
+{
+    m_Dirty = true;
 }
 
 std::size_t EditorMenuRegistry::PurgeModuleRegistrations(std::string_view moduleId, std::uint64_t generation)

@@ -124,6 +124,9 @@ public:
     std::vector<EditorPanelDescriptor> PanelSnapshot() const;
     std::vector<EditorStyleSheetContribution> StyleSheetSnapshot() const;
     std::vector<EditorOverlayDescriptor> OverlaySnapshot() const;
+    std::vector<std::string> PanelIdsForModule(std::string_view moduleId) const;
+    std::vector<std::string> OverlayIdsForModule(std::string_view moduleId) const;
+    void RequeueModuleRegistrations(std::string_view moduleId);
 
     // Builds a panel of a registered type; null when no type is registered
     // under typeKey.

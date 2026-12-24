@@ -1,5 +1,6 @@
 #include "Editor/Registries/AssetOpenerRegistry.h"
 
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
 
@@ -45,7 +46,7 @@ bool AssetOpenerRegistry::Open(const std::filesystem::path& path) const
     const std::string extension = LowerCaseExtension(path);
     for (const Entry& entry : m_Openers)
     {
-        if (entry.Descriptor.HandlesExtension(extension))
+        if (IsEditorModuleActive(entry.Module) && entry.Descriptor.HandlesExtension(extension))
             return entry.Descriptor.Open(path);
     }
     return false;
@@ -58,7 +59,7 @@ bool AssetOpenerRegistry::CanOpen(const std::filesystem::path& path) const
     const std::string extension = LowerCaseExtension(path);
     for (const Entry& entry : m_Openers)
     {
-        if (entry.Descriptor.HandlesExtension(extension))
+        if (IsEditorModuleActive(entry.Module) && entry.Descriptor.HandlesExtension(extension))
             return true;
     }
     return false;
@@ -69,7 +70,7 @@ bool AssetOpenerRegistry::HasOpener(std::string_view openerId) const
     if (openerId.empty())
         return false;
     return std::any_of(m_Openers.begin(), m_Openers.end(), [openerId](const Entry& entry)
-                       { return entry.Descriptor.OpenerId == openerId; });
+                       { return entry.Descriptor.OpenerId == openerId && IsEditorModuleActive(entry.Module); });
 }
 
 bool AssetOpenerRegistry::OpenWith(std::string_view openerId, const std::filesystem::path& path) const
@@ -77,7 +78,7 @@ bool AssetOpenerRegistry::OpenWith(std::string_view openerId, const std::filesys
     if (openerId.empty() || path.empty())
         return false;
     const auto it = std::find_if(m_Openers.begin(), m_Openers.end(), [openerId](const Entry& entry)
-                                 { return entry.Descriptor.OpenerId == openerId; });
+                                 { return entry.Descriptor.OpenerId == openerId && IsEditorModuleActive(entry.Module); });
     if (it == m_Openers.end())
         return false;
     const std::string extension = LowerCaseExtension(path);

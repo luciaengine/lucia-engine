@@ -2,6 +2,7 @@
 
 #include "ECS/Components.h"
 #include "ECS/Entity.h"
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
@@ -80,8 +81,10 @@ void EditorPluginRegistry::Update()
     {
         IEditorPlugin* plugin = m_Plugins[index].Plugin;
         const auto& module = m_Plugins[index].Module;
-        const bool available = !module.IsSet() || !m_HostServices.IsModuleAvailable ||
-                               m_HostServices.IsModuleAvailable(module.ModuleId);
+        const bool available = !module.IsSet() ||
+                               (IsEditorModuleActive(module) &&
+                                (!m_HostServices.IsModuleAvailable ||
+                                 m_HostServices.IsModuleAvailable(module.ModuleId)));
         const bool enabled = available && IsEnabled(plugin->GetDescriptor());
         const bool attached = m_Plugins[index].Attached;
         m_Plugins[index].Attached = enabled;
@@ -128,8 +131,10 @@ void EditorPluginRegistry::Shutdown()
 bool EditorPluginRegistry::IsDispatchable(const Entry& entry) const
 {
     return entry.Attached && IsEnabled(entry.Plugin->GetDescriptor()) &&
-           (!entry.Module.IsSet() || !m_HostServices.IsModuleAvailable ||
-            m_HostServices.IsModuleAvailable(entry.Module.ModuleId));
+           (!entry.Module.IsSet() ||
+            (IsEditorModuleActive(entry.Module) &&
+             (!m_HostServices.IsModuleAvailable ||
+              m_HostServices.IsModuleAvailable(entry.Module.ModuleId))));
 }
 
 bool EditorPluginRegistry::TryInvokeCommand(std::string_view method,
@@ -169,10 +174,30 @@ std::vector<IEditorPlugin*> EditorPluginRegistry::GetEnabledPlugins() const
     out.reserve(m_Plugins.size());
     for (const Entry& entry : m_Plugins)
     {
-        if (entry.Plugin && IsEnabled(entry.Plugin->GetDescriptor()))
+        if (entry.Plugin && IsEditorModuleActive(entry.Module) &&
+            IsEnabled(entry.Plugin->GetDescriptor()))
             out.push_back(entry.Plugin);
     }
     return out;
+}
+
+void EditorPluginRegistry::DeactivateModulePlugins(std::string_view moduleId)
+{
+    if (moduleId.empty())
+        return;
+    std::vector<IEditorPlugin*> toShutdown;
+    for (Entry& entry : m_Plugins)
+    {
+        if (entry.Module.ModuleId != moduleId)
+            continue;
+        if (entry.Attached && entry.Plugin)
+            toShutdown.push_back(entry.Plugin);
+        entry.Attached = false;
+        m_EnabledCache.Erase(entry.PluginId);
+    }
+    m_MaskContributorsDirty = true;
+    for (IEditorPlugin* plugin : toShutdown)
+        plugin->OnEditorShutdown();
 }
 
 std::size_t EditorPluginRegistry::PurgeModulePlugins(std::string_view moduleId, std::uint64_t generation)
@@ -294,7 +319,8 @@ const std::vector<IEditorPlugin*>& EditorPluginRegistry::MaskContributors() cons
         m_MaskContributors.clear();
         for (const Entry& entry : m_Plugins)
         {
-            if (entry.Plugin && entry.Plugin->ContributesSelectionMask() &&
+            if (entry.Plugin && IsEditorModuleActive(entry.Module) &&
+                entry.Plugin->ContributesSelectionMask() &&
                 IsEnabled(entry.Plugin->GetDescriptor()))
                 m_MaskContributors.push_back(entry.Plugin);
         }

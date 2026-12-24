@@ -242,6 +242,9 @@ public:
     // settings from disk, which must never happen on per-frame paths.
     void InvalidateEnabledCache();
 
+    // Synchronously shuts down any attached plugins owned by `moduleId`.
+    void DeactivateModulePlugins(std::string_view moduleId);
+
     void RegisterInspectors();
     void BuildHierarchyContextMenu(ContextMenuBuilder& builder,
                                    const HierarchyContextMenuContext& context);

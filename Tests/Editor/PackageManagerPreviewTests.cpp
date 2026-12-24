@@ -14,6 +14,7 @@
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/TextField.h"
+#include "UI/Controls/Toggle.h"
 #include "UI/ResolvedStyle.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
@@ -282,6 +283,107 @@ TEST(PackageManagerPreviewTests, BundledScreenshotsMatchSixteenByTenFrame)
 
     EXPECT_GE(rasterChecked, 5);
     EXPECT_GE(svgChecked, 14);
+}
+
+TEST(PackageManagerPreviewTests, ToggleAppliesLiveWithoutReopenBadgeExceptLoadedRuntimeCpp)
+{
+    using namespace GameEngine;
+    SharedDeviceReleaseRetirement releaseRetirement;
+    GameEngine::Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless Vulkan device";
+
+    auto ui = std::make_unique<GameEngine::UIManager>(device);
+    ui->SetLayoutSizeOverride(960, 640);
+
+    std::string diagnostic;
+    ASSERT_TRUE(InspectorLayoutTesting::AddEditorSheets(*ui, kEditorSheets, diagnostic)) << diagnostic;
+
+    PackageManagerSnapshot snapshot;
+    PackageManagerEntry liveEntry;
+    liveEntry.Name = "allweather";
+    liveEntry.Version = "0.1.0";
+    liveEntry.SourceKind = "engine";
+    liveEntry.Enabled = true;
+    liveEntry.Mounted = true;
+    PackageManagerEntry runtimeEntry;
+    runtimeEntry.Name = "foil";
+    runtimeEntry.Version = "0.1.0";
+    runtimeEntry.SourceKind = "engine";
+    runtimeEntry.Enabled = true;
+    runtimeEntry.Mounted = true;
+    snapshot.Entries.push_back(liveEntry);
+    snapshot.Entries.push_back(runtimeEntry);
+
+    auto root = std::make_unique<UIElement>();
+    root->AddClass("dock-root");
+    auto panelOwned = std::make_unique<PackageManagerPanel>();
+    PackageManagerPanel* panel = panelOwned.get();
+    root->AddChild(std::move(panelOwned));
+    ui->SetRoot(std::move(root));
+
+    PackageManagerActions actions;
+    actions.Toggle = [&snapshot](const std::vector<std::string>& names, bool disable, std::string&) {
+        for (const std::string& name : names)
+        {
+            for (PackageManagerEntry& e : snapshot.Entries)
+            {
+                if (e.Name != name)
+                    continue;
+                e.Enabled = !disable;
+                if (name == "allweather")
+                    e.Mounted = !disable; // applied live
+                else if (name == "foil" && disable)
+                    e.Mounted = true; // loaded runtime C++ stays mapped until reopen
+            }
+        }
+        return true;
+    };
+    panel->SetDataSource([&snapshot] { return snapshot; }, std::move(actions));
+
+    auto settle = [&ui](int frames) {
+        for (int i = 0; i < frames; ++i)
+            ui->Update(kFrameSeconds, /*interactive=*/true);
+    };
+    settle(4);
+
+    const auto hasClass = [](UIElement* root, const std::string& cls) -> bool {
+        std::vector<UIElement*> stack{root};
+        while (!stack.empty())
+        {
+            UIElement* cur = stack.back();
+            stack.pop_back();
+            if (!cur)
+                continue;
+            if (cur->HasClass(cls))
+                return true;
+            for (const auto& child : cur->GetChildren())
+                stack.push_back(child.get());
+        }
+        return false;
+    };
+
+    auto* liveToggle = dynamic_cast<Toggle*>(panel->FindById("pkg-toggle-allweather"_sid));
+    ASSERT_NE(liveToggle, nullptr);
+    liveToggle->SetValue(false);
+    settle(4);
+
+    auto* liveRow = panel->FindById("pkg-row-allweather"_sid);
+    ASSERT_NE(liveRow, nullptr);
+    EXPECT_FALSE(hasClass(liveRow, "drift"));
+
+    auto* status = dynamic_cast<Label*>(panel->FindById("PackageManagerActionStatus"_sid));
+    if (status)
+        EXPECT_EQ(status->GetText(), "Disabled 'allweather'.");
+
+    auto* runtimeToggle = dynamic_cast<Toggle*>(panel->FindById("pkg-toggle-foil"_sid));
+    ASSERT_NE(runtimeToggle, nullptr);
+    runtimeToggle->SetValue(false);
+    settle(4);
+
+    auto* runtimeRow = panel->FindById("pkg-row-foil"_sid);
+    ASSERT_NE(runtimeRow, nullptr);
+    EXPECT_TRUE(hasClass(runtimeRow, "drift"));
 }
 
 } // namespace

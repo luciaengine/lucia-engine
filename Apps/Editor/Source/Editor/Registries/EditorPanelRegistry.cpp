@@ -1,5 +1,6 @@
 #include "Editor/Registries/EditorPanelRegistry.h"
 
+#include "Editor/Registries/EditorModuleActivation.h"
 #include "Logger/Logger.h"
 #include "UI/UIElement.h"
 
@@ -143,7 +144,9 @@ void EditorPanelRegistry::RegisterPanelType(EditorPanelTypeDescriptor descriptor
 std::unique_ptr<UIElement> EditorPanelRegistry::CreatePanelOfType(std::string_view typeKey) const
 {
     const auto it = std::find_if(m_PanelTypes.begin(), m_PanelTypes.end(),
-                                 [&](const PanelTypeEntry& e) { return e.Descriptor.TypeKey == typeKey; });
+                                 [&](const PanelTypeEntry& e) {
+                                     return e.Descriptor.TypeKey == typeKey && IsEditorModuleActive(e.Module);
+                                 });
     if (it == m_PanelTypes.end())
         return nullptr;
     return it->Descriptor.Factory();
@@ -153,7 +156,9 @@ bool EditorPanelRegistry::TryGetPanelType(std::string_view typeKey,
                                           EditorPanelTypeDescriptor& outDescriptor) const
 {
     const auto it = std::find_if(m_PanelTypes.begin(), m_PanelTypes.end(),
-                                 [&](const PanelTypeEntry& e) { return e.Descriptor.TypeKey == typeKey; });
+                                 [&](const PanelTypeEntry& e) {
+                                     return e.Descriptor.TypeKey == typeKey && IsEditorModuleActive(e.Module);
+                                 });
     if (it == m_PanelTypes.end())
         return false;
     outDescriptor = it->Descriptor;
@@ -164,7 +169,9 @@ bool EditorPanelRegistry::TryGetPanel(std::string_view panelId,
                                       EditorPanelDescriptor& outDescriptor) const
 {
     const auto it = std::find_if(m_Panels.begin(), m_Panels.end(),
-                                 [&](const PanelEntry& e) { return e.Descriptor.PanelId == panelId; });
+                                 [&](const PanelEntry& e) {
+                                     return e.Descriptor.PanelId == panelId && IsEditorModuleActive(e.Module);
+                                 });
     if (it == m_Panels.end())
         return false;
     outDescriptor = it->Descriptor;
@@ -176,7 +183,8 @@ std::vector<EditorPanelDescriptor> EditorPanelRegistry::PanelSnapshot() const
     std::vector<EditorPanelDescriptor> out;
     out.reserve(m_Panels.size());
     for (const PanelEntry& entry : m_Panels)
-        out.push_back(entry.Descriptor);
+        if (IsEditorModuleActive(entry.Module))
+            out.push_back(entry.Descriptor);
     return out;
 }
 
@@ -185,7 +193,8 @@ std::vector<EditorStyleSheetContribution> EditorPanelRegistry::StyleSheetSnapsho
     std::vector<EditorStyleSheetContribution> out;
     out.reserve(m_StyleSheets.size());
     for (const StyleSheetEntry& entry : m_StyleSheets)
-        out.push_back(entry.Contribution);
+        if (IsEditorModuleActive(entry.Module))
+            out.push_back(entry.Contribution);
     return out;
 }
 
@@ -194,8 +203,73 @@ std::vector<EditorOverlayDescriptor> EditorPanelRegistry::OverlaySnapshot() cons
     std::vector<EditorOverlayDescriptor> out;
     out.reserve(m_Overlays.size());
     for (const OverlayEntry& entry : m_Overlays)
-        out.push_back(entry.Descriptor);
+        if (IsEditorModuleActive(entry.Module))
+            out.push_back(entry.Descriptor);
     return out;
+}
+
+std::vector<std::string> EditorPanelRegistry::PanelIdsForModule(std::string_view moduleId) const
+{
+    std::vector<std::string> ids;
+    if (moduleId.empty())
+        return ids;
+    for (const PanelEntry& entry : m_Panels)
+        if (entry.Module.ModuleId == moduleId)
+            ids.push_back(entry.Descriptor.PanelId);
+    return ids;
+}
+
+std::vector<std::string> EditorPanelRegistry::OverlayIdsForModule(std::string_view moduleId) const
+{
+    std::vector<std::string> ids;
+    if (moduleId.empty())
+        return ids;
+    for (const OverlayEntry& entry : m_Overlays)
+        if (entry.Module.ModuleId == moduleId)
+            ids.push_back(entry.Descriptor.OverlayId);
+    return ids;
+}
+
+void EditorPanelRegistry::RequeueModuleRegistrations(std::string_view moduleId)
+{
+    if (moduleId.empty())
+        return;
+    if (m_Consumers.StyleSheet)
+    {
+        for (const StyleSheetEntry& entry : m_StyleSheets)
+        {
+            if (entry.Module.ModuleId != moduleId || !IsEditorModuleActive(entry.Module))
+                continue;
+            const auto samePending = [&](const EditorStyleSheetContribution& pending) {
+                return pending.AssetSourceAlias == entry.Contribution.AssetSourceAlias &&
+                       pending.StyleAssetPath == entry.Contribution.StyleAssetPath;
+            };
+            if (std::none_of(m_PendingStyleSheets.begin(), m_PendingStyleSheets.end(), samePending))
+                m_PendingStyleSheets.push_back(entry.Contribution);
+        }
+    }
+    if (m_Consumers.Panel)
+    {
+        for (const PanelEntry& entry : m_Panels)
+        {
+            if (entry.Module.ModuleId != moduleId || !IsEditorModuleActive(entry.Module))
+                continue;
+            if (std::find(m_PendingPanelIds.begin(), m_PendingPanelIds.end(),
+                          entry.Descriptor.PanelId) == m_PendingPanelIds.end())
+                m_PendingPanelIds.push_back(entry.Descriptor.PanelId);
+        }
+    }
+    if (m_Consumers.Overlay)
+    {
+        for (const OverlayEntry& entry : m_Overlays)
+        {
+            if (entry.Module.ModuleId != moduleId || !IsEditorModuleActive(entry.Module))
+                continue;
+            if (std::find(m_PendingOverlayIds.begin(), m_PendingOverlayIds.end(),
+                          entry.Descriptor.OverlayId) == m_PendingOverlayIds.end())
+                m_PendingOverlayIds.push_back(entry.Descriptor.OverlayId);
+        }
+    }
 }
 
 std::size_t EditorPanelRegistry::PurgeModuleRegistrations(std::string_view moduleId, std::uint64_t generation)
@@ -333,13 +407,16 @@ void EditorPanelRegistry::SetConsumers(Consumers consumers)
     // attach order never decides whether a panel appears.
     if (m_Consumers.StyleSheet)
         for (const StyleSheetEntry& entry : m_StyleSheets)
-            m_Consumers.StyleSheet(entry.Contribution);
+            if (IsEditorModuleActive(entry.Module))
+                m_Consumers.StyleSheet(entry.Contribution);
     if (m_Consumers.Panel)
         for (const PanelEntry& entry : m_Panels)
-            m_Consumers.Panel(entry.Descriptor);
+            if (IsEditorModuleActive(entry.Module))
+                m_Consumers.Panel(entry.Descriptor);
     if (m_Consumers.Overlay)
         for (const OverlayEntry& entry : m_Overlays)
-            m_Consumers.Overlay(entry.Descriptor);
+            if (IsEditorModuleActive(entry.Module))
+                m_Consumers.Overlay(entry.Descriptor);
 }
 
 void EditorPanelRegistry::DeliverPendingRegistrations()
@@ -352,7 +429,15 @@ void EditorPanelRegistry::DeliverPendingRegistrations()
 
     if (m_Consumers.StyleSheet)
         for (const EditorStyleSheetContribution& contribution : styleSheets)
-            m_Consumers.StyleSheet(contribution);
+        {
+            const auto entry = std::find_if(m_StyleSheets.begin(), m_StyleSheets.end(),
+                                            [&](const StyleSheetEntry& e) {
+                                                return e.Contribution.AssetSourceAlias == contribution.AssetSourceAlias &&
+                                                       e.Contribution.StyleAssetPath == contribution.StyleAssetPath;
+                                            });
+            if (entry != m_StyleSheets.end() && IsEditorModuleActive(entry->Module))
+                m_Consumers.StyleSheet(contribution);
+        }
     for (const std::string& panelId : panelIds)
     {
         EditorPanelDescriptor descriptor;
@@ -363,7 +448,7 @@ void EditorPanelRegistry::DeliverPendingRegistrations()
     {
         const auto entry = std::find_if(m_Overlays.begin(), m_Overlays.end(),
                                         [&](const OverlayEntry& e) { return e.Descriptor.OverlayId == overlayId; });
-        if (m_Consumers.Overlay && entry != m_Overlays.end())
+        if (m_Consumers.Overlay && entry != m_Overlays.end() && IsEditorModuleActive(entry->Module))
         {
             // A copy: the consumer may register an overlay and grow m_Overlays.
             const EditorOverlayDescriptor descriptor = entry->Descriptor;

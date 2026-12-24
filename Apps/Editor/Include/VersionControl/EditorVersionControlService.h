@@ -44,6 +44,9 @@ class EditorVersionControlService final
     // git-vcs package module registered. Runs the deferred detection itself.
     void NotifyProvidersReady();
 
+    // Re-run VCS workspace detection after a package module toggle.
+    void RefreshForPackageChange();
+
     // Executes work deferred from provider (re)registration: disconnecting a
     // replaced integration and re-running detection. Module registrations run
     // inside LoadLibrary static init (loader lock held) — integration
