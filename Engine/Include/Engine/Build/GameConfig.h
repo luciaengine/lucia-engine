@@ -9,6 +9,7 @@
 #include "Engine/Rendering/LodProjectSettings.h"
 #include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Settings/DeviceTierProfile.h"
 #include "Rendering/Core/Device.h"
 #include "Types/Types.h"
 #include "UI/UIScaleSettings.h"
@@ -71,6 +72,8 @@ struct GameConfig
     Rendering::AntiAliasingProjectSettings renderQuality;
     Rendering::VirtualMaterialProjectSettings virtualMaterials;
     Engine::Renderer::SurfaceBlendProjectSettings surfaceBlend;
+    Settings::DeviceTierProfileSet deviceProfiles = Settings::DeviceTierProfileSet::Defaults();
+    Settings::PerformancePreference defaultPerformancePreference = Settings::PerformancePreference::Auto;
     Rendering::SortingLayers sortingLayers = Rendering::SortingLayers::Defaults();
     Rendering::RenderLayerNames renderLayerNames;
 

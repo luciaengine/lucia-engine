@@ -318,6 +318,18 @@ GameConfig LoadGameConfig(const std::filesystem::path& path)
 
     cfg.sortingLayers = Rendering::SortingLayers::FromJson(doc);
 
+    if (const auto deviceProfiles = doc.find("deviceProfiles");
+        deviceProfiles != doc.end() && deviceProfiles->is_object())
+    {
+        cfg.deviceProfiles = Settings::DeviceTierProfileSet::ReadFrom(*deviceProfiles);
+    }
+    if (const auto perfPref = doc.find("defaultPerformancePreference");
+        perfPref != doc.end() && perfPref->is_string())
+    {
+        Settings::TryParsePerformancePreference(perfPref->get_ref<const std::string&>(),
+                                                cfg.defaultPerformancePreference);
+    }
+
     ClampWindowExtent("window.width", path, cfg.windowWidth);
     ClampWindowExtent("window.height", path, cfg.windowHeight);
 
@@ -397,6 +409,12 @@ bool SaveGameConfig(const std::filesystem::path& path, const GameConfig& cfg)
     cfg.renderLayerNames.WriteTo(rendering);
     doc["rendering"] = rendering;
     cfg.sortingLayers.WriteToJson(doc);
+
+    json deviceProfiles = json::object();
+    cfg.deviceProfiles.WriteTo(deviceProfiles);
+    doc["deviceProfiles"] = std::move(deviceProfiles);
+    doc["defaultPerformancePreference"] =
+        Settings::PerformancePreferenceToToken(cfg.defaultPerformancePreference);
 
     std::ofstream file(path);
     if (!file.is_open())
@@ -488,6 +506,17 @@ GameConfig LoadProjectGameConfig(const std::filesystem::path& projectRoot)
     }
     if (const auto uiScale = doc.find(UIScaleProjectSettings::kUIScaleKey); uiScale != doc.end())
         cfg.uiScale = UIScaleProjectSettings::ReadFrom(*uiScale);
+    if (const auto deviceProfiles = doc.find("deviceProfiles");
+        deviceProfiles != doc.end() && deviceProfiles->is_object())
+    {
+        cfg.deviceProfiles = Settings::DeviceTierProfileSet::ReadFrom(*deviceProfiles);
+    }
+    if (const auto perfPref = doc.find("defaultPerformancePreference");
+        perfPref != doc.end() && perfPref->is_string())
+    {
+        Settings::TryParsePerformancePreference(perfPref->get_ref<const std::string&>(),
+                                                cfg.defaultPerformancePreference);
+    }
     return cfg;
 }
 

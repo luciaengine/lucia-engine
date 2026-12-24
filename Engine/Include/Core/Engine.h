@@ -34,6 +34,7 @@ class FileReadQueue;
 }
 namespace Settings
 {
+class DeviceProfileManager;
 class PlayerSettings;
 }
 
@@ -433,6 +434,9 @@ class EngineCore
     /// The player's quality and display settings a game's settings screen changes
     /// (docs/scripting/player-settings.mdx). Lives as long as the engine instance.
     Settings::PlayerSettings& GetPlayerSettings() { return *m_PlayerSettings; }
+    /// Unified hardware tier profile manager controlling per-tier rendering, simulation, and asset budgets.
+    Settings::DeviceProfileManager& GetDeviceProfileManager() { return *m_DeviceProfileManager; }
+    const Settings::DeviceProfileManager& GetDeviceProfileManager() const { return *m_DeviceProfileManager; }
     // Control whether Engine::Update automatically steps the rendering loop.
     // Default is true; tools like the Editor can disable this and drive the
     // rendering loop explicitly at a more appropriate point in their frame.
@@ -544,6 +548,7 @@ class EngineCore
     UniquePtr<Scene::PrefabLibrary> m_PrefabLibrary;
     UniquePtr<SceneLoader> m_SceneLoader; // reports to m_SceneLoadTracker
     UniquePtr<Settings::PlayerSettings> m_PlayerSettings;
+    UniquePtr<Settings::DeviceProfileManager> m_DeviceProfileManager;
     // Engine-managed rendering loop state
     UniquePtr<Engine::Renderer::RenderingLoop> m_RenderingLoop;
     bool m_RenderingLoopEnabled = false;

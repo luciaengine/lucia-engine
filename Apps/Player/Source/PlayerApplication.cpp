@@ -437,6 +437,13 @@ bool PlayerApplication::Initialize()
     // The project's render layer names, before any game system starts and asks for a layer by name.
     Rendering::SetRenderLayerNames(m_GameConfig.renderLayerNames);
 
+    // Seed the engine's device profile manager from shipped project defaults before rendering init.
+    {
+        Settings::DeviceProfileManager& profileManager = EngineCore::GetInstance().GetDeviceProfileManager();
+        profileManager.SetProfileSet(m_GameConfig.deviceProfiles);
+        profileManager.SetPerformancePreference(m_GameConfig.defaultPerformancePreference);
+    }
+
     // Configure the Player's copy of the Rendering::Utils shader hooks (see
     // PlayerResolveEngineShaderPath above). Must run after the 'editor' asset
     // source is mounted so resolution can find staged engine shaders, and before

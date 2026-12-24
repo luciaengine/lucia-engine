@@ -3,6 +3,7 @@
 #include "Core/Engine.h"
 #include "Engine/Build/PackagedGameLayout.h"
 #include "Engine/Loading/SceneLoader.h"
+#include "Engine/Settings/DeviceTierProfile.h"
 #include "Engine/Settings/PlayerSettings.h"
 #include "FileSystem/FileReadQueue.h"
 #include "SceneLoadTracker/SceneLoadTracker.h"
@@ -527,6 +528,7 @@ EngineCore::EngineCore()
     m_SceneLoadTracker = MakeUnique<SceneLoadTracker>();
     m_SceneLoader = MakeUnique<SceneLoader>(*m_SceneLoadTracker);
     m_PlayerSettings = MakeUnique<Settings::PlayerSettings>();
+    m_DeviceProfileManager = MakeUnique<Settings::DeviceProfileManager>();
 }
 
 EngineCore::~EngineCore()

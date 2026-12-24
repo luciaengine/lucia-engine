@@ -2,16 +2,16 @@
 
 #include "Components/Rendering/Camera.h"
 #include "Components/Transform.h"
+#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/Query.h"
 #include "ECS/World.h"
+#include "Engine/Settings/DeviceTierProfile.h"
 #include "JobSystem/ParallelAlgorithms.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
-#include "Platform/DeviceScriptApi.h"
-#include "Platform/Display.h"
 
 #include <algorithm>
 #include <cmath>
@@ -102,18 +102,12 @@ namespace GameEngine::Components
 
 UpdateBudget UpdateBudget::ForCurrentDevice()
 {
-#if defined(GE_PLATFORM_MOBILE)
-    return Mobile();
-#elif defined(PLATFORM_STEAMDECK)
-    return Handheld();
-#else
-    const Platform::DeviceModel model = Platform::Script::GetModel();
-    if (model == Platform::DeviceModel::SteamDeck || Platform::IsSteamDeckSession())
-        return Handheld();
-    if (model == Platform::DeviceModel::SteamMachine)
-        return CompactDesktop();
-    return Desktop();
-#endif
+    const EngineCore& engine = EngineCore::GetInstance();
+    if (engine.HasEverInitialized())
+    {
+        return ForTier(Settings::ToUpdateDeviceTier(engine.GetDeviceProfileManager().GetActiveTier()));
+    }
+    return ForTier(Settings::ToUpdateDeviceTier(Settings::ResolveDetectedDeviceTier()));
 }
 
 } // namespace GameEngine::Components

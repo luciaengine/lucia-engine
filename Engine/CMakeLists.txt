@@ -1163,6 +1163,8 @@ target_sources(Engine PRIVATE
 
 # Player settings: the quality and display values a game's settings screen changes.
 target_sources(Engine PRIVATE
+    Source/Engine/Settings/DeviceTierProfile.cpp
+    Source/Engine/Settings/DeviceProfileScriptApi.cpp
     Source/Engine/Settings/PlayerSettings.cpp
     Source/Engine/Settings/PlayerSettingsScriptApi.cpp)
 
@@ -4012,6 +4014,23 @@ endif()
 			    ge_stage_runtime_dependencies(PlayerSettingsScriptApiTests)
 			    add_test(NAME PlayerSettingsScriptApiTests COMMAND $<TARGET_FILE:PlayerSettingsScriptApiTests>)
 			    set_tests_properties(PlayerSettingsScriptApiTests PROPERTIES
+			        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+			    add_executable(DeviceTierProfileTests
+			        Tests/DeviceTierProfileTests.cpp
+			        ${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
+			        )
+			    target_link_libraries(DeviceTierProfileTests PRIVATE Engine GameEngine.Native GTest::gtest GTest::gtest_main)
+			    target_include_directories(DeviceTierProfileTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)
+			    set_target_properties(DeviceTierProfileTests PROPERTIES
+			        CXX_STANDARD 20
+			        CXX_STANDARD_REQUIRED ON
+			        FOLDER "Engine/Tests"
+			    )
+			    ge_set_output_tests(DeviceTierProfileTests)
+			    ge_stage_runtime_dependencies(DeviceTierProfileTests)
+			    add_test(NAME DeviceTierProfileTests COMMAND $<TARGET_FILE:DeviceTierProfileTests>)
+			    set_tests_properties(DeviceTierProfileTests PROPERTIES
 			        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 			endif()
 

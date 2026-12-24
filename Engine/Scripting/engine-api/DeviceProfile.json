@@ -1,0 +1,606 @@
+{
+  "format": 1,
+  "name": "DeviceProfile",
+  "hash": "0x75b4fc8dd739b46c",
+  "constants": [],
+  "enums": [
+    {
+      "id": "DeviceProfile.DeviceTier",
+      "name": "DeviceTier",
+      "cpp": "GameEngine::Settings::Script::DeviceTier",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 15,
+      "doc": "Generic hardware capability tier matching Components::UpdateDeviceTier values 0..4.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Mobile",
+          "value": 0
+        },
+        {
+          "name": "HandheldLow",
+          "value": 1
+        },
+        {
+          "name": "Handheld",
+          "value": 2
+        },
+        {
+          "name": "CompactDesktop",
+          "value": 3
+        },
+        {
+          "name": "Desktop",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.PerformancePreference",
+      "name": "PerformancePreference",
+      "cpp": "GameEngine::Settings::Script::PerformancePreference",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 26,
+      "doc": "Runtime tuning preference layered over the active device tier preset.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Auto",
+          "value": 0
+        },
+        {
+          "name": "Performance",
+          "value": 1
+        },
+        {
+          "name": "Balanced",
+          "value": 2
+        },
+        {
+          "name": "Quality",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.ShaderQualityTier",
+      "name": "ShaderQualityTier",
+      "cpp": "GameEngine::Settings::Script::ShaderQualityTier",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 36,
+      "doc": "Target shader complexity tier selected for the active device profile.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Low",
+          "value": 0
+        },
+        {
+          "name": "Medium",
+          "value": 1
+        },
+        {
+          "name": "High",
+          "value": 2
+        },
+        {
+          "name": "Ultra",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.TextureCompressionFamily",
+      "name": "TextureCompressionFamily",
+      "cpp": "GameEngine::Settings::Script::TextureCompressionFamily",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 46,
+      "doc": "Preferred texture block-compression family selected for the active device profile.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "Auto",
+          "value": 0
+        },
+        {
+          "name": "BCn",
+          "value": 1
+        },
+        {
+          "name": "ASTC",
+          "value": 2
+        },
+        {
+          "name": "Uncompressed",
+          "value": 3
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "functions": [
+    {
+      "id": "DeviceProfile.ApplyActiveProfile",
+      "name": "ApplyActiveProfile",
+      "cpp": "GameEngine::Settings::Script::ApplyActiveProfile",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 210,
+      "doc": "Applies the active device profile to PlayerSettings, the primary ECS world, and RenderServices.",
+      "thread": "main",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.ClearManualTierOverride",
+      "name": "ClearManualTierOverride",
+      "cpp": "GameEngine::Settings::Script::ClearManualTierOverride",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 174,
+      "doc": "Removes any manual device tier override so detection controls the active tier again.",
+      "thread": "main",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetActiveAssetQuality",
+      "name": "GetActiveAssetQuality",
+      "cpp": "GameEngine::Settings::Script::GetActiveAssetQuality",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 206,
+      "doc": "Returns the asset quality values for the active device profile.",
+      "thread": "main",
+      "returns": {
+        "kind": "Record",
+        "type": "DeviceProfile.AssetQualitySettings"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetActiveGrassSettings",
+      "name": "GetActiveGrassSettings",
+      "cpp": "GameEngine::Settings::Script::GetActiveGrassSettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 202,
+      "doc": "Returns the grass quality values for the active device profile.",
+      "thread": "main",
+      "returns": {
+        "kind": "Record",
+        "type": "DeviceProfile.GrassQualitySettings"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetActiveOceanSettings",
+      "name": "GetActiveOceanSettings",
+      "cpp": "GameEngine::Settings::Script::GetActiveOceanSettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 198,
+      "doc": "Returns the ocean quality values for the active device profile.",
+      "thread": "main",
+      "returns": {
+        "kind": "Record",
+        "type": "DeviceProfile.OceanQualitySettings"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetActiveRayTracingBudget",
+      "name": "GetActiveRayTracingBudget",
+      "cpp": "GameEngine::Settings::Script::GetActiveRayTracingBudget",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 190,
+      "doc": "Returns the ray tracing budget values for the active device profile.",
+      "thread": "main",
+      "returns": {
+        "kind": "Record",
+        "type": "DeviceProfile.RayTracingBudgetSettings"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetActiveTargetFps",
+      "name": "GetActiveTargetFps",
+      "cpp": "GameEngine::Settings::Script::GetActiveTargetFps",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 186,
+      "doc": "Returns the target frame rate in frames per second for the active device profile.",
+      "thread": "main",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetActiveTier",
+      "name": "GetActiveTier",
+      "cpp": "GameEngine::Settings::Script::GetActiveTier",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 162,
+      "doc": "Returns the active device tier (manual override when set, otherwise detected tier).",
+      "thread": "main",
+      "returns": {
+        "kind": "Enum",
+        "type": "DeviceProfile.DeviceTier"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetActiveVolumetricFogSettings",
+      "name": "GetActiveVolumetricFogSettings",
+      "cpp": "GameEngine::Settings::Script::GetActiveVolumetricFogSettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 194,
+      "doc": "Returns the volumetric fog quality values for the active device profile.",
+      "thread": "main",
+      "returns": {
+        "kind": "Record",
+        "type": "DeviceProfile.VolumetricFogQualitySettings"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetDetectedTier",
+      "name": "GetDetectedTier",
+      "cpp": "GameEngine::Settings::Script::GetDetectedTier",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 158,
+      "doc": "Returns the auto-detected hardware capability tier for the current device.",
+      "thread": "main",
+      "returns": {
+        "kind": "Enum",
+        "type": "DeviceProfile.DeviceTier"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.GetPerformancePreference",
+      "name": "GetPerformancePreference",
+      "cpp": "GameEngine::Settings::Script::GetPerformancePreference",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 178,
+      "doc": "Returns the active performance preference applied over the current tier preset.",
+      "thread": "main",
+      "returns": {
+        "kind": "Enum",
+        "type": "DeviceProfile.PerformancePreference"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.HasManualTierOverride",
+      "name": "HasManualTierOverride",
+      "cpp": "GameEngine::Settings::Script::HasManualTierOverride",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 166,
+      "doc": "True when a manual device tier override is currently active.",
+      "thread": "main",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": []
+    },
+    {
+      "id": "DeviceProfile.SetManualTierOverride",
+      "name": "SetManualTierOverride",
+      "cpp": "GameEngine::Settings::Script::SetManualTierOverride",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 170,
+      "doc": "Forces the active device tier until ClearManualTierOverride is called.",
+      "thread": "main",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "tier",
+          "kind": "Enum",
+          "type": "DeviceProfile.DeviceTier"
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.SetPerformancePreference",
+      "name": "SetPerformancePreference",
+      "cpp": "GameEngine::Settings::Script::SetPerformancePreference",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 182,
+      "doc": "Sets the performance preference applied over the current tier preset.",
+      "thread": "main",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "preference",
+          "kind": "Enum",
+          "type": "DeviceProfile.PerformancePreference"
+        }
+      ]
+    }
+  ],
+  "handles": [],
+  "records": [
+    {
+      "id": "DeviceProfile.AssetQualitySettings",
+      "name": "AssetQualitySettings",
+      "cpp": "GameEngine::Settings::Script::AssetQualitySettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 144,
+      "doc": "Active asset quality values for the current device profile.",
+      "size": 16,
+      "align": 4,
+      "fields": [
+        {
+          "name": "ShaderTier",
+          "kind": "Enum",
+          "type": "DeviceProfile.ShaderQualityTier",
+          "offset": 0,
+          "default": "High"
+        },
+        {
+          "name": "MeshLodBias",
+          "kind": "Float",
+          "offset": 4,
+          "default": "0"
+        },
+        {
+          "name": "MaxTextureSize",
+          "kind": "UInt32",
+          "offset": 8,
+          "default": "4096"
+        },
+        {
+          "name": "CompressionFamily",
+          "kind": "Enum",
+          "type": "DeviceProfile.TextureCompressionFamily",
+          "offset": 12,
+          "default": "BCn"
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.GrassQualitySettings",
+      "name": "GrassQualitySettings",
+      "cpp": "GameEngine::Settings::Script::GrassQualitySettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 130,
+      "doc": "Active grass quality values for the current device profile.",
+      "size": 16,
+      "align": 4,
+      "fields": [
+        {
+          "name": "DensityScale",
+          "kind": "Float",
+          "offset": 0,
+          "default": "1"
+        },
+        {
+          "name": "DistanceScale",
+          "kind": "Float",
+          "offset": 4,
+          "default": "1"
+        },
+        {
+          "name": "CastShadows",
+          "kind": "Bool",
+          "offset": 8,
+          "default": "true"
+        },
+        {
+          "name": "SwayDistanceScale",
+          "kind": "Float",
+          "offset": 12,
+          "default": "1"
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.OceanQualitySettings",
+      "name": "OceanQualitySettings",
+      "cpp": "GameEngine::Settings::Script::OceanQualitySettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 114,
+      "doc": "Active ocean quality values for the current device profile.",
+      "size": 12,
+      "align": 4,
+      "fields": [
+        {
+          "name": "Quality",
+          "kind": "UInt32",
+          "offset": 0,
+          "default": "2"
+        },
+        {
+          "name": "GeometryDownSampleFactor",
+          "kind": "UInt32",
+          "offset": 4,
+          "default": "1"
+        },
+        {
+          "name": "PlanarReflectionsAllowed",
+          "kind": "Bool",
+          "offset": 8,
+          "default": "true"
+        },
+        {
+          "name": "RefractionAllowed",
+          "kind": "Bool",
+          "offset": 9,
+          "default": "true"
+        },
+        {
+          "name": "UnderwaterCausticsAllowed",
+          "kind": "Bool",
+          "offset": 10,
+          "default": "true"
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.RayTracingBudgetSettings",
+      "name": "RayTracingBudgetSettings",
+      "cpp": "GameEngine::Settings::Script::RayTracingBudgetSettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 56,
+      "doc": "Active ray tracing and global illumination budget values for the current device profile.",
+      "size": 56,
+      "align": 4,
+      "fields": [
+        {
+          "name": "Enabled",
+          "kind": "Bool",
+          "offset": 0,
+          "default": "false"
+        },
+        {
+          "name": "ShadowsAllowed",
+          "kind": "Bool",
+          "offset": 1,
+          "default": "false"
+        },
+        {
+          "name": "ShadowQuality",
+          "kind": "UInt32",
+          "offset": 4,
+          "default": "0"
+        },
+        {
+          "name": "AmbientOcclusionAllowed",
+          "kind": "Bool",
+          "offset": 8,
+          "default": "false"
+        },
+        {
+          "name": "AoSamplesPerPixel",
+          "kind": "UInt32",
+          "offset": 12,
+          "default": "1"
+        },
+        {
+          "name": "ReflectionsAllowed",
+          "kind": "Bool",
+          "offset": 16,
+          "default": "false"
+        },
+        {
+          "name": "ReflectionMode",
+          "kind": "UInt8",
+          "offset": 17,
+          "default": "0"
+        },
+        {
+          "name": "ReflectionSamplesPerPixel",
+          "kind": "UInt32",
+          "offset": 20,
+          "default": "1"
+        },
+        {
+          "name": "PathTracingAllowed",
+          "kind": "Bool",
+          "offset": 24,
+          "default": "false"
+        },
+        {
+          "name": "PathTracingMaxBounces",
+          "kind": "UInt32",
+          "offset": 28,
+          "default": "2"
+        },
+        {
+          "name": "PathTracingSamplesPerPixel",
+          "kind": "UInt32",
+          "offset": 32,
+          "default": "1"
+        },
+        {
+          "name": "PathTracingMaxDenoisePasses",
+          "kind": "UInt32",
+          "offset": 36,
+          "default": "2"
+        },
+        {
+          "name": "GiRaysPerProbe",
+          "kind": "UInt32",
+          "offset": 40,
+          "default": "64"
+        },
+        {
+          "name": "GiProbesUpdatedPerFrame",
+          "kind": "UInt32",
+          "offset": 44,
+          "default": "128"
+        },
+        {
+          "name": "MaxTraceDistanceMeters",
+          "kind": "Float",
+          "offset": 48,
+          "default": "64"
+        },
+        {
+          "name": "MaxBlasUpdatesPerFrame",
+          "kind": "UInt32",
+          "offset": 52,
+          "default": "8"
+        }
+      ]
+    },
+    {
+      "id": "DeviceProfile.VolumetricFogQualitySettings",
+      "name": "VolumetricFogQualitySettings",
+      "cpp": "GameEngine::Settings::Script::VolumetricFogQualitySettings",
+      "header": "Rendering/DeviceProfileScriptApi.h",
+      "line": 94,
+      "doc": "Active volumetric fog quality values for the current device profile.",
+      "size": 20,
+      "align": 4,
+      "fields": [
+        {
+          "name": "Enabled",
+          "kind": "Bool",
+          "offset": 0,
+          "default": "true"
+        },
+        {
+          "name": "XyCellSizePixels",
+          "kind": "UInt32",
+          "offset": 4,
+          "default": "8"
+        },
+        {
+          "name": "ZSliceCount",
+          "kind": "UInt32",
+          "offset": 8,
+          "default": "128"
+        },
+        {
+          "name": "MaxDistanceScale",
+          "kind": "Float",
+          "offset": 12,
+          "default": "1"
+        },
+        {
+          "name": "TemporalEnabled",
+          "kind": "Bool",
+          "offset": 16,
+          "default": "true"
+        },
+        {
+          "name": "FilterEnabled",
+          "kind": "Bool",
+          "offset": 17,
+          "default": "true"
+        },
+        {
+          "name": "FroxelLighting",
+          "kind": "UInt8",
+          "offset": 18,
+          "default": "1"
+        }
+      ]
+    }
+  ]
+}
