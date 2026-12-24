@@ -489,7 +489,9 @@ void main()
             {
                 GE_HitSurface hs;
                 bool bIsWater = false;
-                if (!PtTraceClosestHit(ro, rd, 0.002, 10000.0, hs, bIsWater))
+                bool diffB = !sampleTookPrimarySpec && prevLobeRoughness >= 0.5;
+                float bMip = diffB ? 2.0 : (prevLobeRoughness >= 0.15 ? prevLobeRoughness * 4.0 : 0.0);
+                if (!PtTraceClosestHitBounce(ro, rd, 0.002, 10000.0, diffB, bMip, hs, bIsWater))
                 {
                     if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !gIsGlass)
                         gBounce1Dist = PtSegmentLighting() ? kPtSkyDistance : 100.0;

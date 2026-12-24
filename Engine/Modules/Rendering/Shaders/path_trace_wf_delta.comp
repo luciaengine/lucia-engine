@@ -50,7 +50,7 @@ void main()
 
     GE_HitSurface hs;
     bool bIsWater = false;
-    bool hit = PtTraceClosestHit(ro, rd, kWfBounceTMin, 10000.0, hs, bIsWater);
+    bool hit = PtTraceClosestHitBounce(ro, rd, kWfBounceTMin, 10000.0, false, 0.0, hs, bIsWater);
     if (!hit)
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)

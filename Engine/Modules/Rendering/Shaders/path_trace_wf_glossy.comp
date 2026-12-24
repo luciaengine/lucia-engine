@@ -30,7 +30,7 @@ void WfTracePairedLight(uint pixel)
     vec3 weight = ge_wfState[WfIndex(pixel, kWfPairWeight)].xyz;
     vec3 diff = vec3(0.0);
     vec3 spec = vec3(0.0);
-    EvalExactNee(hs, weight, 1u, false, 1.0, seed, diff, spec);
+    EvalExactNeeWithMode(hs, weight, 1u, false, 1.0, false, seed, diff, spec);
     // The continuing ray will finish in the other slot. Preserve hit depth.
     vec3 finished = ge_wfState[WfIndex(pixel, kWfFrameDiff)].rgb;
     ge_wfState[WfIndex(pixel, kWfFrameDiff)].rgb = min(finished + diff, vec3(max(1.0, uScalarParams.y)));
@@ -79,7 +79,8 @@ void main()
 
     GE_HitSurface hs;
     bool bIsWater = false;
-    bool hit = PtTraceClosestHit(ro, rd, kWfBounceTMin, 10000.0, hs, bIsWater);
+    float bounceMip = prevLobeRoughness >= 0.35 ? 2.0 : 0.0;
+    bool hit = PtTraceClosestHitBounce(ro, rd, kWfBounceTMin, 10000.0, false, bounceMip, hs, bIsWater);
     if (!hit)
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)

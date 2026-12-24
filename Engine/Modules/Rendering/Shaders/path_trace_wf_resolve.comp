@@ -1216,5 +1216,8 @@ void main()
         ge_ptGuide[pxIdx].Material.Albedo |= uvec2(edgeDirection, min(3u, coverage)) << 30u;
     // Use the original ray depth. A mixed silhouette can inherit a foreground depth.
     if (cg0.w > 0.0)
-        ge_ptGiReservoirs[pxIdx] = outGiReservoir;
+    {
+        if (useRestirGi)
+            ge_ptGiReservoirs[pxIdx] = outGiReservoir;
+    }
 }
