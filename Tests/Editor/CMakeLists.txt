@@ -29,6 +29,8 @@ set(EDITOR_TEST_SOURCES
 	MarkupSceneViewTests.cpp
 	# The Mark-up tool menu's shape rows and their icons.
 	MarkupToolMenuTests.cpp
+	# Post-process effect registry icons: existence, uniqueness, and ThorVG rasterization.
+	PostProcessEffectIconsTests.cpp
 	# The debug server's request gates over a loopback connection, with the mark-ups' gate.
 	DebugServerRequestGatesTests.cpp
 	SceneLintHandlersTests.cpp
