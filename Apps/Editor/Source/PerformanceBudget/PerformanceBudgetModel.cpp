@@ -1332,6 +1332,56 @@ const PlatformProfile* FindPlatformProfile(TargetPlatform platform)
     return nullptr;
 }
 
+std::optional<Settings::DeviceTier> DeviceTierForTargetPlatform(TargetPlatform platform)
+{
+    switch (platform)
+    {
+    case TargetPlatform::None:
+        return std::nullopt;
+    case TargetPlatform::IOS:
+    case TargetPlatform::IOS_iPhone12:
+    case TargetPlatform::IOS_iPhone13:
+    case TargetPlatform::IOS_iPhone14:
+    case TargetPlatform::IOS_iPhone16Pro:
+    case TargetPlatform::IOS_iPhone17Pro:
+    case TargetPlatform::IOS_iPhone18Pro:
+    case TargetPlatform::Android:
+    case TargetPlatform::Android_GalaxyA55:
+    case TargetPlatform::Android_Pixel8:
+    case TargetPlatform::Android_Pixel9Pro:
+    case TargetPlatform::Android_GalaxyS24Ultra:
+    case TargetPlatform::Android_GalaxyS25Ultra:
+    case TargetPlatform::Web:
+        return Settings::DeviceTier::Mobile;
+    case TargetPlatform::Android_AynThor:
+    case TargetPlatform::Android_AynOdin2:
+    case TargetPlatform::Android_AynOdin3:
+        return Settings::DeviceTier::HandheldLow;
+    case TargetPlatform::SteamDeck:
+        return Settings::DeviceTier::Handheld;
+    case TargetPlatform::SteamMachine:
+    case TargetPlatform::DesktopLow:
+    case TargetPlatform::AppleSilicon_M1:
+        return Settings::DeviceTier::CompactDesktop;
+    case TargetPlatform::AppleSilicon:
+    case TargetPlatform::AppleSilicon_M2:
+    case TargetPlatform::AppleSilicon_M4:
+    case TargetPlatform::AppleSilicon_M5:
+    case TargetPlatform::DesktopMid:
+    case TargetPlatform::DesktopHigh:
+    case TargetPlatform::Desktop_NvidiaRtx3060:
+    case TargetPlatform::Desktop_NvidiaRtx4070:
+    case TargetPlatform::Desktop_NvidiaRtx5070Ti:
+    case TargetPlatform::Desktop_NvidiaRtx5090:
+    case TargetPlatform::Desktop_AmdRx6600:
+    case TargetPlatform::Desktop_AmdRx7800Xt:
+    case TargetPlatform::Desktop_AmdRx9070Xt:
+    case TargetPlatform::Desktop_AmdRx7900Xtx:
+        return Settings::DeviceTier::Desktop;
+    }
+    return std::nullopt;
+}
+
 std::string_view PlatformId(TargetPlatform platform)
 {
     if (const PlatformProfile* profile = FindPlatformProfile(platform))
@@ -1440,6 +1490,23 @@ const UpscalingPreset* FindUpscalingPreset(TargetUpscaling upscaling)
             return &preset;
     }
     return nullptr;
+}
+
+Settings::PerformancePreference PerformancePreferenceForUpscaling(TargetUpscaling upscaling)
+{
+    switch (upscaling)
+    {
+    case TargetUpscaling::Native:
+        return Settings::PerformancePreference::Auto;
+    case TargetUpscaling::UltraQuality:
+    case TargetUpscaling::Quality:
+        return Settings::PerformancePreference::Quality;
+    case TargetUpscaling::Balanced:
+        return Settings::PerformancePreference::Balanced;
+    case TargetUpscaling::Performance:
+        return Settings::PerformancePreference::Performance;
+    }
+    return Settings::PerformancePreference::Auto;
 }
 
 std::string_view UpscalingId(TargetUpscaling upscaling)

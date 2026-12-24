@@ -161,6 +161,37 @@
 	color: var(--ui_color_text_dim);
 }
 
+.perf-budget-device-profile-card {
+	row-gap: 4px;
+}
+
+.perf-budget-device-profile-header {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	column-gap: 8px;
+}
+
+.perf-budget-preview-toggle-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	column-gap: 6px;
+	flex-shrink: 0;
+}
+
+.perf-budget-preview-toggle {
+	flex-shrink: 0;
+}
+
+.perf-budget-device-profile-row {
+	font-family: var(--ui_font_mono);
+	font-size: var(--ui_font_size_small);
+	color: var(--ui_color_text);
+	overflow-wrap: break-word;
+}
+
 .perf-budget-scroll {
 	flex-grow: 1;
 	min-height: 0;

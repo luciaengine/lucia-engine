@@ -8,6 +8,7 @@
     <ProgressBar id="PerfBudgetLikelihoodBar" class="perf-budget-likelihood-bar" />
     <Label id="PerfBudgetLikelihoodLabel" class="perf-budget-likelihood-label" text="--%" />
   </UIElement>
+  <Button id="PerfBudgetPreviewBtn" class="button small secondary perf-budget-preview-btn hidden" text="Preview" />
   <Button id="PerfBudgetWarningBtn" class="perf-budget-warning-btn hidden" />
   <Button id="PerfBudgetOpenPanelBtn" class="button small secondary icon-button perf-budget-open-panel-btn" />
 </UIElement>

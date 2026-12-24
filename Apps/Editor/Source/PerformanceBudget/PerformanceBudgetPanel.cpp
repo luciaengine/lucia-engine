@@ -16,6 +16,7 @@
 #include "UI/Controls/ProgressBar.h"
 #include "UI/Controls/ScrollView.h"
 #include "UI/Controls/TextArea.h"
+#include "UI/Controls/Toggle.h"
 #include "UI/ElementBuilder.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
@@ -90,6 +91,56 @@ int DropdownIndexForUpscaling(TargetUpscaling upscaling)
 int DropdownIndexForScope(BudgetScope scope)
 {
     return scope == BudgetScope::GameView ? 1 : 0;
+}
+
+const char* DeviceTierDisplayName(Settings::DeviceTier tier)
+{
+    switch (tier)
+    {
+    case Settings::DeviceTier::Mobile:
+        return "Mobile";
+    case Settings::DeviceTier::HandheldLow:
+        return "Handheld Low";
+    case Settings::DeviceTier::Handheld:
+        return "Handheld";
+    case Settings::DeviceTier::CompactDesktop:
+        return "Compact Desktop";
+    case Settings::DeviceTier::Desktop:
+        return "Desktop";
+    }
+    return "Unknown";
+}
+
+const char* ReflectionModeLabel(std::uint8_t mode)
+{
+    switch (mode)
+    {
+    case 1u:
+        return "RayTraced";
+    case 2u:
+        return "Hybrid";
+    default:
+        return "ScreenSpace";
+    }
+}
+
+const char* OceanQualityLabel(Ocean::OceanQuality quality)
+{
+    switch (quality)
+    {
+    case Ocean::OceanQuality::Low:
+        return "Low";
+    case Ocean::OceanQuality::Medium:
+        return "Medium";
+    case Ocean::OceanQuality::High:
+        return "High";
+    }
+    return "Unknown";
+}
+
+const char* FroxelLightingLabel(Rendering::Passes::VolumetricFroxelLightingMode mode)
+{
+    return mode == Rendering::Passes::VolumetricFroxelLightingMode::Unified ? "Unified" : "Off";
 }
 
 void ApplyBannerState(UIElement* banner, UIElement* icon, const PerformanceBudgetReport& report)
@@ -246,6 +297,12 @@ void PerformanceBudgetPanel::BindElements()
     m_LikelihoodBar = MakeWeakRef(dynamic_cast<ProgressBar*>(FindById("PerfBudgetPanelLikelihoodBar"_sid)));
     m_LikelihoodValue = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetPanelLikelihoodValue"_sid)));
     m_Disclaimer = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDisclaimer"_sid)));
+    m_DeviceProfileCard = MakeWeakRef(FindById("PerfBudgetDeviceProfileCard"_sid));
+    m_PreviewToggle = MakeWeakRef(dynamic_cast<Toggle*>(FindById("PerfBudgetPreviewToggle"_sid)));
+    m_DeviceTierSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceTierSummary"_sid)));
+    m_DeviceRtSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceRtSummary"_sid)));
+    m_DeviceFogOceanSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceFogOceanSummary"_sid)));
+    m_DeviceGrassAssetSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDeviceGrassAssetSummary"_sid)));
     m_Scroll = MakeWeakRef(dynamic_cast<ScrollView*>(FindById("PerfBudgetScroll"_sid)));
     m_PromptFoldout = MakeWeakRef(dynamic_cast<Foldout*>(FindById("PerfBudgetPromptFoldout"_sid)));
     m_PromptScroll = MakeWeakRef(dynamic_cast<ScrollView*>(FindById("PerfBudgetPromptScroll"_sid)));
@@ -327,6 +384,19 @@ void PerformanceBudgetPanel::BindElements()
         }
     }
 
+    if (Toggle* previewToggle = m_PreviewToggle.Get())
+    {
+        if (previewToggle->GetInstanceId() != m_WiredPreviewToggleId)
+        {
+            m_WiredPreviewToggleId = previewToggle->GetInstanceId();
+            previewToggle->SetTooltip(
+                "Apply the resolved Device Tier Profile live in the Scene View viewport");
+            previewToggle->SetOnValueChanged([](const bool& enabled) {
+                PerformanceBudgetState::Get().SetPreviewDeviceLook(enabled);
+            });
+        }
+    }
+
     if (Foldout* foldout = m_PromptFoldout.Get())
     {
         if (foldout->GetInstanceId() != m_WiredPromptFoldoutId)
@@ -394,6 +464,7 @@ void PerformanceBudgetPanel::Refresh()
 
     ApplyBannerState(m_StatusBanner.Get(), m_StatusIcon.Get(), report);
     SetElementVisible(m_SummaryCard.Get(), hasPlatform);
+    SetElementVisible(m_DeviceProfileCard.Get(), hasPlatform);
     SetElementVisible(m_Scroll.Get(), hasPlatform);
     SetElementVisible(m_PromptFoldout.Get(), hasPlatform);
 
@@ -563,6 +634,62 @@ void PerformanceBudgetPanel::Refresh()
     if (Label* likelihoodLabel = m_LikelihoodValue.Get())
     {
         likelihoodLabel->SetText(std::format("{:.0f}% likely", report.LikelihoodPercent));
+    }
+
+    if (Toggle* previewToggle = m_PreviewToggle.Get())
+        previewToggle->SetValueWithoutNotify(state.GetPreviewDeviceLook());
+
+    const std::optional<Settings::DeviceTier> tier = DeviceTierForTargetPlatform(report.Platform);
+    const std::optional<Settings::DeviceTierProfile> tierProfile = state.GetActiveDeviceTierProfile();
+    if (tier.has_value() && tierProfile.has_value())
+    {
+        const Settings::DeviceTierProfile& p = *tierProfile;
+        if (Label* tierSummary = m_DeviceTierSummary.Get())
+        {
+            tierSummary->SetText(std::format("Tier: {}  ·  Target: {:.0f} FPS",
+                                             DeviceTierDisplayName(*tier),
+                                             p.TargetFps));
+        }
+        if (Label* rtSummary = m_DeviceRtSummary.Get())
+        {
+            const char* reflText = p.RayTracing.ReflectionsAllowed
+                ? ReflectionModeLabel(p.RayTracing.ReflectionMode)
+                : "Off";
+            rtSummary->SetText(std::format(
+                "RT: {} (Shadows: {}, AO: {}, Refl: {}, PT: {})",
+                p.RayTracing.Enabled ? "On" : "Off",
+                p.RayTracing.ShadowsAllowed ? "On" : "Off",
+                p.RayTracing.AmbientOcclusionAllowed ? "On" : "Off",
+                reflText,
+                p.RayTracing.PathTracingAllowed ? "On" : "Off"));
+        }
+        if (Label* fogOceanSummary = m_DeviceFogOceanSummary.Get())
+        {
+            if (p.VolumetricFog.Enabled)
+            {
+                fogOceanSummary->SetText(std::format(
+                    "Fog: {}px / {}z ({})  ·  Ocean: {}",
+                    p.VolumetricFog.XyCellSizePixels,
+                    p.VolumetricFog.ZSliceCount,
+                    FroxelLightingLabel(p.VolumetricFog.FroxelLighting),
+                    OceanQualityLabel(p.Ocean.Quality)));
+            }
+            else
+            {
+                fogOceanSummary->SetText(std::format(
+                    "Fog: Off  ·  Ocean: {}",
+                    OceanQualityLabel(p.Ocean.Quality)));
+            }
+        }
+        if (Label* grassAssetSummary = m_DeviceGrassAssetSummary.Get())
+        {
+            grassAssetSummary->SetText(std::format(
+                "Grass: {:.0f}% density / {:.0f}% dist  ·  Textures: {}px ({})",
+                p.Grass.DensityScale * 100.0f,
+                p.Grass.DistanceScale * 100.0f,
+                p.AssetQuality.MaxTextureSize,
+                Settings::TextureCompressionFamilyToToken(p.AssetQuality.CompressionFamily)));
+        }
     }
 
     RebuildCostDrivers(report, sample);

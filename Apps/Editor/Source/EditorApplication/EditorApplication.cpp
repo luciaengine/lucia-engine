@@ -137,7 +137,14 @@
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Engine/Rendering/AntiAliasingProjectSettings.h"
+#include "Engine/Rendering/SurfaceBlendFeature.h"
+#include "Engine/Settings/DeviceTierProfile.h"
+#include "Engine/Settings/PlayerSettings.h"
+#include "Engine/Settings/PlayerSettingsHost.h"
+#include "Engine/World/UpdateBudget.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 #include "Rendering/Passes/SRGBEncodePass.h"
 #include "Rendering/Passes/TemporalDither.h"
 
@@ -2222,6 +2229,202 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         *perfPlatformMenuHolder = std::move(menu);
         (*perfPlatformMenuHolder)->Show(window, anchorX, anchorY);
         return true;
+    };
+    struct DevicePreviewSnapshot
+    {
+        bool Active = false;
+        std::optional<Settings::DeviceTier> PrevManualTierOverride;
+        Settings::PerformancePreference PrevPerformancePreference = Settings::PerformancePreference::Auto;
+        bool HadUpdateBudget = false;
+        Components::UpdateBudget PrevUpdateBudget{};
+        Rendering::Passes::DenoiserMode PrevDenoiserMode = Rendering::Passes::DenoiserMode::Off;
+        Rendering::Passes::DenoisedUpscaleMode PrevDenoisedUpscaleMode = Rendering::Passes::DenoisedUpscaleMode::Off;
+        Rendering::Passes::VolumetricFroxelLightingMode PrevVolumetricFroxelLightingMode =
+            Rendering::Passes::VolumetricFroxelLightingMode::Off;
+        bool HadRenderServices = false;
+        Engine::Renderer::AntiAliasingMode PrevAaMode = Engine::Renderer::AntiAliasingMode::Off;
+        uint32_t PrevMsaaSamples = 1u;
+        Engine::Renderer::FxaaQuality PrevFxaaQuality = Engine::Renderer::FxaaQuality::Quality;
+        Engine::Renderer::DynamicResolutionMode PrevDrsMode = Engine::Renderer::DynamicResolutionMode::Off;
+        Engine::Renderer::DynamicResolutionConfig PrevDrsConfig{};
+        float PrevRenderScale = 1.0f;
+        float PrevLodErrorBudgetPx = Rendering::kDefaultLodErrorBudgetPx;
+        bool HadSurfaceBlend = false;
+        Engine::Renderer::SurfaceBlendSettings PrevSurfaceBlend{};
+    };
+    auto devicePreviewSnapshot = std::make_shared<DevicePreviewSnapshot>();
+    const auto hasEnvOverride = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value != nullptr && value[0] != '\0';
+    };
+    perfBudgetServices.ApplyDevicePreview =
+        [this, devicePreviewSnapshot, hasEnvOverride](const Settings::DeviceTierProfile& profile,
+                                                      Settings::DeviceTier tier,
+                                                      Settings::PerformancePreference preference) {
+        EngineCore& engine = EngineCore::GetInstance();
+        if (!engine.IsInitialized())
+            return;
+
+        ECS::World* world = engine.GetPrimaryWorld();
+        Engine::Renderer::RenderServices* renderServices =
+            (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->renderCtx)
+                ? m_Windows[0]->renderCtx->GetRenderServices()
+                : nullptr;
+
+        if (!devicePreviewSnapshot->Active)
+        {
+            devicePreviewSnapshot->Active = true;
+            auto& profileMgr = engine.GetDeviceProfileManager();
+            devicePreviewSnapshot->PrevManualTierOverride = profileMgr.GetManualTierOverride();
+            devicePreviewSnapshot->PrevPerformancePreference = profileMgr.GetPerformancePreference();
+            devicePreviewSnapshot->PrevDenoiserMode = Rendering::Passes::GetDenoiserMode();
+            devicePreviewSnapshot->PrevDenoisedUpscaleMode = Rendering::Passes::GetDenoisedUpscaleMode();
+            devicePreviewSnapshot->PrevVolumetricFroxelLightingMode =
+                Rendering::Passes::GetVolumetricFroxelLightingMode();
+
+            devicePreviewSnapshot->HadUpdateBudget = false;
+            if (world != nullptr)
+            {
+                if (const auto* existing = world->GetSingleton<Components::UpdateBudget>())
+                {
+                    devicePreviewSnapshot->HadUpdateBudget = true;
+                    devicePreviewSnapshot->PrevUpdateBudget = *existing;
+                }
+            }
+
+            devicePreviewSnapshot->HadRenderServices = (renderServices != nullptr);
+            devicePreviewSnapshot->HadSurfaceBlend = false;
+            if (renderServices != nullptr)
+            {
+                devicePreviewSnapshot->PrevAaMode = renderServices->GetDefaultAntiAliasingMode();
+                devicePreviewSnapshot->PrevMsaaSamples = renderServices->GetDefaultMSAASampleCount();
+                devicePreviewSnapshot->PrevFxaaQuality = renderServices->GetFxaaQuality();
+                devicePreviewSnapshot->PrevDrsMode = renderServices->GetDynamicResolutionMode();
+                devicePreviewSnapshot->PrevDrsConfig = renderServices->GetDynamicResolutionConfig();
+                devicePreviewSnapshot->PrevRenderScale = renderServices->GetDefaultRenderScale();
+                devicePreviewSnapshot->PrevLodErrorBudgetPx = renderServices->GetLODErrorBudgetPx();
+                if (auto* surfaceBlend = renderServices->GetFeature<Engine::Renderer::SurfaceBlendFeature>())
+                {
+                    devicePreviewSnapshot->HadSurfaceBlend = true;
+                    devicePreviewSnapshot->PrevSurfaceBlend = surfaceBlend->GetProjectSettings();
+                }
+            }
+        }
+
+        auto& profileMgr = engine.GetDeviceProfileManager();
+        profileMgr.SetManualTierOverride(tier);
+        profileMgr.SetPerformancePreference(preference);
+
+        auto& playerSettings = engine.GetPlayerSettings();
+        playerSettings.SetQuality(profile.Quality);
+        playerSettings.Apply();
+
+        if (world != nullptr)
+        {
+            Components::UpdateBudget budget = profile.UpdateBudget;
+            if (const auto* existing = world->GetSingleton<Components::UpdateBudget>())
+                budget.FrameCounter = existing->FrameCounter;
+            world->SetSingleton(budget);
+        }
+
+        if (renderServices != nullptr)
+        {
+            Rendering::AntiAliasingProjectSettings renderQuality;
+            renderQuality.ModeChosen = true;
+            renderQuality.AAMode = profile.Quality.AntiAliasing;
+            renderQuality.SamplesChosen = true;
+            renderQuality.MsaaSamples = profile.Quality.MsaaSamples;
+            renderQuality.FxaaQualityValue = profile.Quality.FxaaQuality;
+            renderQuality.ScaleMode = profile.Quality.RenderScaleMode;
+            renderQuality.RenderScale = profile.Quality.RenderScale;
+            renderQuality.DrsTargetFps = profile.Quality.DynamicResolutionTargetFps;
+            renderQuality.ApplyAntiAliasingTo(*renderServices);
+            renderQuality.ApplyRenderScaleTo(*renderServices);
+            renderServices->SetDrawWorldAtFullDensity(profile.Quality.DrawWorldAtFullDensity);
+            renderServices->SetLODErrorBudgetPx(profile.Quality.LodErrorBudgetPx);
+
+            if (!hasEnvOverride("GE_DENOISER_MODE"))
+                Rendering::Passes::SetDenoiserMode(profile.Denoiser.Mode);
+            if (!hasEnvOverride("GE_DENOISED_UPSCALE_MODE"))
+                Rendering::Passes::SetDenoisedUpscaleMode(profile.Denoiser.UpscaleMode);
+            if (!hasEnvOverride("GE_VOLUMETRIC_FROXEL_MODE"))
+                Rendering::Passes::SetVolumetricFroxelLightingMode(profile.VolumetricFog.FroxelLighting);
+
+            if (auto* surfaceBlend = renderServices->GetFeature<Engine::Renderer::SurfaceBlendFeature>())
+            {
+                Engine::Renderer::SurfaceBlendSettings sbSettings = surfaceBlend->GetProjectSettings();
+                sbSettings.Quality = profile.ShadowAndPost.SurfaceBlendQuality;
+                surfaceBlend->SetProjectSettings(sbSettings);
+            }
+        }
+    };
+    perfBudgetServices.RestoreDevicePreview = [this, devicePreviewSnapshot, hasEnvOverride]() {
+        EngineCore& engine = EngineCore::GetInstance();
+        if (!engine.IsInitialized())
+        {
+            devicePreviewSnapshot->Active = false;
+            return;
+        }
+
+        auto& profileMgr = engine.GetDeviceProfileManager();
+        profileMgr.SetManualTierOverride(std::nullopt);
+        if (devicePreviewSnapshot->Active)
+            profileMgr.SetPerformancePreference(devicePreviewSnapshot->PrevPerformancePreference);
+        else
+            profileMgr.SetPerformancePreference(Settings::PerformancePreference::Auto);
+
+        auto& playerSettings = engine.GetPlayerSettings();
+        Settings::PlayerSettingsHost::RestoreShippedValues(playerSettings);
+        playerSettings.Apply();
+
+        if (!devicePreviewSnapshot->Active)
+            return;
+
+        if (ECS::World* world = engine.GetPrimaryWorld())
+        {
+            if (devicePreviewSnapshot->HadUpdateBudget)
+            {
+                Components::UpdateBudget restored = devicePreviewSnapshot->PrevUpdateBudget;
+                if (const auto* existing = world->GetSingleton<Components::UpdateBudget>())
+                    restored.FrameCounter = existing->FrameCounter;
+                world->SetSingleton(restored);
+            }
+            else
+            {
+                world->RemoveSingleton<Components::UpdateBudget>();
+            }
+        }
+
+        if (!hasEnvOverride("GE_DENOISER_MODE"))
+            Rendering::Passes::SetDenoiserMode(devicePreviewSnapshot->PrevDenoiserMode);
+        if (!hasEnvOverride("GE_DENOISED_UPSCALE_MODE"))
+            Rendering::Passes::SetDenoisedUpscaleMode(devicePreviewSnapshot->PrevDenoisedUpscaleMode);
+        if (!hasEnvOverride("GE_VOLUMETRIC_FROXEL_MODE"))
+            Rendering::Passes::SetVolumetricFroxelLightingMode(
+                devicePreviewSnapshot->PrevVolumetricFroxelLightingMode);
+
+        Engine::Renderer::RenderServices* renderServices =
+            (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->renderCtx)
+                ? m_Windows[0]->renderCtx->GetRenderServices()
+                : nullptr;
+        if (renderServices != nullptr && devicePreviewSnapshot->HadRenderServices)
+        {
+            renderServices->SetDefaultAntiAliasingMode(devicePreviewSnapshot->PrevAaMode);
+            renderServices->SetDefaultMSAASampleCount(devicePreviewSnapshot->PrevMsaaSamples);
+            renderServices->SetFxaaQuality(devicePreviewSnapshot->PrevFxaaQuality);
+            renderServices->SetDynamicResolutionMode(Engine::Renderer::DynamicResolutionMode::Off);
+            renderServices->SetDefaultRenderScale(devicePreviewSnapshot->PrevRenderScale);
+            renderServices->SetDynamicResolutionMode(devicePreviewSnapshot->PrevDrsMode);
+            renderServices->SetDynamicResolutionConfig(devicePreviewSnapshot->PrevDrsConfig);
+            renderServices->SetLODErrorBudgetPx(devicePreviewSnapshot->PrevLodErrorBudgetPx);
+            if (devicePreviewSnapshot->HadSurfaceBlend)
+            {
+                if (auto* surfaceBlend = renderServices->GetFeature<Engine::Renderer::SurfaceBlendFeature>())
+                    surfaceBlend->SetProjectSettings(devicePreviewSnapshot->PrevSurfaceBlend);
+            }
+        }
+
+        devicePreviewSnapshot->Active = false;
     };
     Editor::PerformanceBudgetState::Get().SetHostServices(std::move(perfBudgetServices));
     m_SceneEditor = std::make_unique<GameEngine::Editor::SceneEditorController>();
@@ -8822,6 +9025,7 @@ void EditorApplication::OnShutdown()
         std::filesystem::remove_all(fixtureRoot, ec);
     }
 
+    Editor::PerformanceBudgetState::Get().RestoreDevicePreview();
     Editor::PerformanceBudgetState::Get().SetHostServices({});
     // Shut down Polyhaven download threads before tearing down subsystems.
     if (m_DownloadManager)

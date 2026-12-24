@@ -1,8 +1,10 @@
 #pragma once
 
 #include "ECS/ECS.h"
+#include "Engine/Settings/DeviceTierProfile.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -309,6 +311,7 @@ struct PerformanceBudgetReport
 };
 
 const PlatformProfile* FindPlatformProfile(TargetPlatform platform);
+std::optional<Settings::DeviceTier> DeviceTierForTargetPlatform(TargetPlatform platform);
 std::string_view PlatformId(TargetPlatform platform);
 TargetPlatform ParsePlatformId(std::string_view id);
 const ResolutionPreset* FindResolutionPreset(TargetResolution resolution);
@@ -317,6 +320,7 @@ TargetResolution ResolveEffectiveResolution(TargetPlatform platform, TargetResol
 std::string_view ResolutionId(TargetResolution resolution);
 TargetResolution ParseResolutionId(std::string_view id);
 const UpscalingPreset* FindUpscalingPreset(TargetUpscaling upscaling);
+Settings::PerformancePreference PerformancePreferenceForUpscaling(TargetUpscaling upscaling);
 std::string_view UpscalingId(TargetUpscaling upscaling);
 TargetUpscaling ParseUpscalingId(std::string_view id);
 std::string_view BudgetScopeId(BudgetScope scope);

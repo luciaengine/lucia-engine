@@ -5,6 +5,8 @@
 #include "Components/SceneViewHidden.h"
 #include "TerrainGrass/TerrainGrassPresets.h"
 #include "MarkupECS/MarkupService.h"
+#include "NetworkingECS/Components/NetIdentity.h"
+#include "NetworkingECS/Components/ReplicatedTransform.h"
 #include "Components/Navigation/NavigationSource.h"
 #include "SplineECS/SplineService.h"
 #include "Types/Fnv1a.h"
@@ -18128,4 +18130,69 @@ TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
         EXPECT_TRUE(lodWorld.GetComponent<Components::VolumetricClouds>(post)->Enabled);
         EXPECT_TRUE(lodWorld.GetComponent<Components::ScreenSpaceReflectionsEffect>(post)->Enabled);
     }
+}
+
+TEST(SceneIO, SaveThenLoad_NetIdentityAndReplicatedTransform)
+{
+    const auto scenePath = MakeTempPath("net_identity_and_replicated_transform.scene");
+
+    ECS::World originalWorld;
+    const auto entity = originalWorld.CreateEntity();
+    originalWorld.AddComponentImmediate(entity, Components::SceneEntityTag{{'u', 'n', 'i', 't', '\0'}});
+
+    NetworkingECS::NetIdentity identity{};
+    identity.NetId = 0x123456789abcdef0ull;
+    identity.OwnerPeerId = 42u;
+    identity.ArchetypeHash = 0xdeadbeefu;
+    identity.Authority = NetworkingECS::NetAuthority::ClientPredicted;
+    identity.AlwaysRelevant = true;
+    originalWorld.AddComponentImmediate(entity, identity);
+
+    NetworkingECS::ReplicatedTransform replicated{};
+    replicated.InterpolationSpeed = 24.5f;
+    replicated.ReplicateVelocity = false;
+    originalWorld.AddComponentImmediate(entity, replicated);
+
+    ASSERT_TRUE(Scene::WriteSceneFile(originalWorld, scenePath, Scene::SceneWriteOptions{}));
+
+    ECS::World loadedWorld;
+    const auto readResult = Scene::ReadSceneInto(loadedWorld, scenePath, Scene::SceneReadOptions{});
+    ASSERT_TRUE(readResult) << readResult.Error->message;
+    EXPECT_TRUE(readResult.Degradation.skips.empty());
+    EXPECT_TRUE(loadedWorld.GetUnresolvedComponents().Map().empty());
+
+    const auto loadedEntity = FindByTag(loadedWorld, "unit");
+    ASSERT_TRUE(loadedEntity.IsValid());
+
+    const auto* loadedIdentity = loadedWorld.GetComponent<NetworkingECS::NetIdentity>(loadedEntity);
+    ASSERT_NE(loadedIdentity, nullptr);
+    EXPECT_EQ(loadedIdentity->NetId, identity.NetId);
+    EXPECT_EQ(loadedIdentity->OwnerPeerId, identity.OwnerPeerId);
+    EXPECT_EQ(loadedIdentity->ArchetypeHash, identity.ArchetypeHash);
+    EXPECT_EQ(loadedIdentity->Authority, identity.Authority);
+    EXPECT_EQ(loadedIdentity->AlwaysRelevant, identity.AlwaysRelevant);
+
+    const auto* loadedReplicated = loadedWorld.GetComponent<NetworkingECS::ReplicatedTransform>(loadedEntity);
+    ASSERT_NE(loadedReplicated, nullptr);
+    EXPECT_FLOAT_EQ(loadedReplicated->InterpolationSpeed, replicated.InterpolationSpeed);
+    EXPECT_EQ(loadedReplicated->ReplicateVelocity, replicated.ReplicateVelocity);
+
+    // Accept numeric Authority tokens (0..2) in addition to enumerator names.
+    const auto numericPath = MakeTempPath("net_identity_numeric_authority.scene");
+    {
+        std::ofstream out(numericPath);
+        out << "[scene name=\"NumericAuthority\" version=1]\n"
+            << "[entity id=\"legacy_unit\"]\n"
+            << "NetIdentity.NetId = 7\n"
+            << "NetIdentity.Authority = 2\n";
+    }
+    ECS::World numericWorld;
+    const auto numericResult = Scene::ReadSceneInto(numericWorld, numericPath, Scene::SceneReadOptions{});
+    ASSERT_TRUE(numericResult) << numericResult.Error->message;
+    EXPECT_TRUE(numericResult.Degradation.skips.empty());
+    const auto* numericIdentity =
+        numericWorld.GetComponent<NetworkingECS::NetIdentity>(FindByTag(numericWorld, "legacy_unit"));
+    ASSERT_NE(numericIdentity, nullptr);
+    EXPECT_EQ(numericIdentity->NetId, 7ull);
+    EXPECT_EQ(numericIdentity->Authority, NetworkingECS::NetAuthority::LocalOnly);
 }

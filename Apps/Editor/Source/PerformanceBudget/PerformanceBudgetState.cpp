@@ -11,6 +11,7 @@
 #include "Editor/Settings/SceneViewSettings.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
+#include "Engine/Rendering/ViewRegistry.h"
 #include "PerformanceBudget/PerformanceBudgetSampler.h"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ constexpr std::string_view kResolutionPrefKey = "editor.performanceBudget.resolu
 constexpr std::string_view kUpscalingPrefKey = "editor.performanceBudget.upscaling";
 constexpr std::string_view kScopePrefKey = "editor.performanceBudget.scope";
 constexpr std::string_view kTargetFpsPrefKey = "editor.performanceBudget.targetFps";
+constexpr std::string_view kPreviewDeviceLookPrefKey = "editor.performanceBudget.previewDeviceLook";
 
 } // namespace
 
@@ -52,6 +54,7 @@ void PerformanceBudgetState::SetPlatform(TargetPlatform platform)
     if (m_Platform != TargetPlatform::None)
         m_Sample = CaptureWithHostTimings();
     RecomputeReport();
+    SyncDevicePreview();
     m_Changed.Invoke();
 }
 
@@ -86,6 +89,7 @@ void PerformanceBudgetState::SetUpscaling(TargetUpscaling upscaling)
     m_Upscaling = upscaling;
     Persist();
     RecomputeReport();
+    SyncDevicePreview();
     m_Changed.Invoke();
 }
 
@@ -105,6 +109,7 @@ void PerformanceBudgetState::SetScope(BudgetScope scope)
     if (m_Platform != TargetPlatform::None)
         m_Sample = CaptureWithHostTimings();
     RecomputeReport();
+    SyncDevicePreview();
     m_Changed.Invoke();
 }
 
@@ -122,6 +127,7 @@ void PerformanceBudgetState::PreviewTargetFps(int fps)
         return;
     m_TargetFps = clamped;
     RecomputeReport();
+    SyncDevicePreview();
     m_Changed.Invoke();
 }
 
@@ -133,8 +139,66 @@ void PerformanceBudgetState::CommitTargetFps(int fps)
     m_TargetFps = clamped;
     Persist();
     if (changed)
+    {
         RecomputeReport();
+        SyncDevicePreview();
+    }
     m_Changed.Invoke();
+}
+
+bool PerformanceBudgetState::GetPreviewDeviceLook()
+{
+    EnsureLoaded();
+    return m_PreviewDeviceLook;
+}
+
+void PerformanceBudgetState::SetPreviewDeviceLook(bool enabled)
+{
+    EnsureLoaded();
+    if (m_PreviewDeviceLook == enabled)
+        return;
+    m_PreviewDeviceLook = enabled;
+    Persist();
+    SyncDevicePreview();
+    m_Changed.Invoke();
+}
+
+std::optional<Settings::DeviceTierProfile> PerformanceBudgetState::GetActiveDeviceTierProfile()
+{
+    EnsureLoaded();
+    const std::optional<Settings::DeviceTier> tier = DeviceTierForTargetPlatform(m_Platform);
+    if (!tier.has_value())
+        return std::nullopt;
+
+    const Settings::PerformancePreference preference = PerformancePreferenceForUpscaling(m_Upscaling);
+    const Settings::DeviceTierProfile base = EngineCore::GetInstance().IsInitialized()
+        ? EngineCore::GetInstance().GetDeviceProfileManager().GetProfile(*tier)
+        : Settings::DeviceTierProfileSet::Defaults().Tiers[static_cast<std::size_t>(*tier)];
+    Settings::DeviceTierProfile resolved =
+        Settings::DeviceTierProfileSet::ApplyPerformancePreference(base, preference);
+    resolved.TargetFps = static_cast<float>(m_TargetFps);
+    resolved.Quality.DynamicResolutionTargetFps = static_cast<float>(m_TargetFps);
+    if (m_Upscaling != TargetUpscaling::Native)
+    {
+        if (const UpscalingPreset* preset = FindUpscalingPreset(m_Upscaling))
+        {
+            resolved.Quality.RenderScale = std::clamp(
+                std::min(resolved.Quality.RenderScale, preset->RenderScale),
+                Engine::Renderer::kMinRenderScale,
+                Engine::Renderer::kMaxRenderScale);
+            resolved.Quality.RenderScaleMode = Engine::Renderer::DynamicResolutionMode::Fixed;
+        }
+    }
+    return resolved;
+}
+
+void PerformanceBudgetState::RestoreDevicePreview()
+{
+    if (!m_DevicePreviewApplied)
+        return;
+    m_DevicePreviewApplied = false;
+    if (m_HostServices.RestoreDevicePreview)
+        m_HostServices.RestoreDevicePreview();
 }
 
 void PerformanceBudgetState::SetHostServices(PerformanceBudgetHostServices services)
@@ -344,6 +408,8 @@ void PerformanceBudgetState::ResetForTesting()
 {
     m_Loaded = true;
     m_PersistEnabled = false;
+    m_PreviewDeviceLook = false;
+    m_DevicePreviewApplied = false;
     m_Platform = kDefaultTargetPlatform;
     m_Resolution = TargetResolution::Native;
     m_Upscaling = TargetUpscaling::Native;
@@ -395,11 +461,17 @@ void PerformanceBudgetState::EnsureLoaded()
         int64_t fps = kDefaultTargetFps;
         if (prefs.TryGetInt64(kTargetFpsPrefKey, fps))
             m_TargetFps = ClampTargetFps(static_cast<int>(fps));
+
+        bool previewDeviceLook = false;
+        if (prefs.TryGetBool(kPreviewDeviceLookPrefKey, previewDeviceLook))
+            m_PreviewDeviceLook = previewDeviceLook;
     }
 
     if (m_Platform != TargetPlatform::None)
         m_Sample = CaptureWithHostTimings();
     RecomputeReport();
+    if (m_PreviewDeviceLook && m_Platform != TargetPlatform::None)
+        SyncDevicePreview();
 }
 
 void PerformanceBudgetState::Persist()
@@ -414,6 +486,7 @@ void PerformanceBudgetState::Persist()
     prefs.SetString(kUpscalingPrefKey, UpscalingId(m_Upscaling));
     prefs.SetString(kScopePrefKey, BudgetScopeId(m_Scope));
     prefs.SetInt64(kTargetFpsPrefKey, static_cast<int64_t>(m_TargetFps));
+    prefs.SetBool(kPreviewDeviceLookPrefKey, m_PreviewDeviceLook);
     prefs.Save();
 }
 
@@ -436,6 +509,28 @@ void PerformanceBudgetState::RecomputeReport()
 {
     m_Report = EvaluatePerformanceBudget(m_Platform, m_TargetFps, m_Sample, m_Resolution, m_Upscaling, m_Scope);
     SceneViewSettings::Get().SetPerformanceBudgetWarning(m_Platform != TargetPlatform::None && m_Report.HasWarnings());
+}
+
+void PerformanceBudgetState::SyncDevicePreview()
+{
+    if (m_PreviewDeviceLook && m_Platform != TargetPlatform::None)
+    {
+        const std::optional<Settings::DeviceTier> tier = DeviceTierForTargetPlatform(m_Platform);
+        const std::optional<Settings::DeviceTierProfile> profile = GetActiveDeviceTierProfile();
+        if (tier.has_value() && profile.has_value())
+        {
+            if (m_HostServices.ApplyDevicePreview)
+            {
+                m_HostServices.ApplyDevicePreview(
+                    *profile, *tier, PerformancePreferenceForUpscaling(m_Upscaling));
+                m_DevicePreviewApplied = true;
+            }
+            return;
+        }
+    }
+
+    if (m_DevicePreviewApplied)
+        RestoreDevicePreview();
 }
 
 } // namespace GameEngine::Editor

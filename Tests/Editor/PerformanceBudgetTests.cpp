@@ -29,6 +29,7 @@
 #include "UI/Controls/ProgressBar.h"
 #include "UI/Controls/Slider.h"
 #include "UI/Controls/TextArea.h"
+#include "UI/Controls/Toggle.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
@@ -1716,6 +1717,215 @@ TEST_F(PerformanceBudgetUiTests, SamplerAccountsForSkinnedMeshAndGaussianSplatGp
         EXPECT_GE(withSplat.VramBufferBytes, withSkinned.VramBufferBytes + expectedSplatBytes);
         renderServices->BeginWorldDrawFrame();
     }
+}
+
+TEST(PerformanceBudgetModelTests, DeviceTierAndPerformancePreferenceMappingsCoverAllTargetCategories)
+{
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::None), std::nullopt);
+
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::IOS), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::IOS_iPhone12), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::IOS_iPhone18Pro), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android_GalaxyA55), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android_GalaxyS25Ultra), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android_Pixel8), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android_Pixel9Pro), Settings::DeviceTier::Mobile);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Web), Settings::DeviceTier::Mobile);
+
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android_AynThor), Settings::DeviceTier::HandheldLow);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android_AynOdin2), Settings::DeviceTier::HandheldLow);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Android_AynOdin3), Settings::DeviceTier::HandheldLow);
+
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::SteamDeck), Settings::DeviceTier::Handheld);
+
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::SteamMachine), Settings::DeviceTier::CompactDesktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::DesktopLow), Settings::DeviceTier::CompactDesktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::AppleSilicon_M1), Settings::DeviceTier::CompactDesktop);
+
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::AppleSilicon), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::AppleSilicon_M2), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::AppleSilicon_M4), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::AppleSilicon_M5), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::DesktopMid), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::DesktopHigh), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Desktop_NvidiaRtx3060), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Desktop_NvidiaRtx5090), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Desktop_AmdRx6600), Settings::DeviceTier::Desktop);
+    EXPECT_EQ(DeviceTierForTargetPlatform(TargetPlatform::Desktop_AmdRx7900Xtx), Settings::DeviceTier::Desktop);
+
+    EXPECT_EQ(PerformancePreferenceForUpscaling(TargetUpscaling::Native),
+              Settings::PerformancePreference::Auto);
+    EXPECT_EQ(PerformancePreferenceForUpscaling(TargetUpscaling::UltraQuality),
+              Settings::PerformancePreference::Quality);
+    EXPECT_EQ(PerformancePreferenceForUpscaling(TargetUpscaling::Quality),
+              Settings::PerformancePreference::Quality);
+    EXPECT_EQ(PerformancePreferenceForUpscaling(TargetUpscaling::Balanced),
+              Settings::PerformancePreference::Balanced);
+    EXPECT_EQ(PerformancePreferenceForUpscaling(TargetUpscaling::Performance),
+              Settings::PerformancePreference::Performance);
+}
+
+TEST_F(PerformanceBudgetUiTests, DeviceTierPreviewResolvesProfileAndInvokesApplyAndRestore)
+{
+    int applyCount = 0;
+    int restoreCount = 0;
+    Settings::DeviceTier lastTier = Settings::DeviceTier::Desktop;
+    Settings::PerformancePreference lastPref = Settings::PerformancePreference::Auto;
+    Settings::DeviceTierProfile lastProfile{};
+
+    PerformanceBudgetHostServices services;
+    services.ApplyDevicePreview = [&applyCount, &lastProfile, &lastTier, &lastPref](
+                                      const Settings::DeviceTierProfile& profile,
+                                      Settings::DeviceTier tier,
+                                      Settings::PerformancePreference pref) {
+        ++applyCount;
+        lastProfile = profile;
+        lastTier = tier;
+        lastPref = pref;
+    };
+    services.RestoreDevicePreview = [&restoreCount]() { ++restoreCount; };
+
+    PerformanceBudgetState& state = PerformanceBudgetState::Get();
+    state.SetHostServices(std::move(services));
+
+    state.SetPlatform(TargetPlatform::None);
+    EXPECT_FALSE(state.GetActiveDeviceTierProfile().has_value());
+    EXPECT_FALSE(state.GetPreviewDeviceLook());
+
+    state.SetPlatform(TargetPlatform::SteamDeck);
+    state.CommitTargetFps(45);
+    state.SetUpscaling(TargetUpscaling::Balanced);
+    const std::optional<Settings::DeviceTierProfile> deckProfile = state.GetActiveDeviceTierProfile();
+    ASSERT_TRUE(deckProfile.has_value());
+    EXPECT_FLOAT_EQ(deckProfile->TargetFps, 45.0f);
+    EXPECT_EQ(deckProfile->Quality.RenderScaleMode, Engine::Renderer::DynamicResolutionMode::Fixed);
+    EXPECT_NEAR(deckProfile->Quality.RenderScale, 0.59f, 0.01f);
+    EXPECT_EQ(applyCount, 0);
+    EXPECT_EQ(restoreCount, 0);
+
+    state.SetPreviewDeviceLook(true);
+    EXPECT_TRUE(state.GetPreviewDeviceLook());
+    EXPECT_EQ(applyCount, 1);
+    EXPECT_EQ(lastTier, Settings::DeviceTier::Handheld);
+    EXPECT_EQ(lastPref, Settings::PerformancePreference::Balanced);
+    EXPECT_FLOAT_EQ(lastProfile.TargetFps, 45.0f);
+
+    state.SetPlatform(TargetPlatform::SteamMachine);
+    EXPECT_EQ(applyCount, 2);
+    EXPECT_EQ(lastTier, Settings::DeviceTier::CompactDesktop);
+
+    state.SetUpscaling(TargetUpscaling::Performance);
+    EXPECT_EQ(applyCount, 3);
+    EXPECT_EQ(lastPref, Settings::PerformancePreference::Performance);
+    EXPECT_NEAR(lastProfile.Quality.RenderScale, 0.50f, 0.01f);
+
+    state.PreviewTargetFps(90);
+    EXPECT_EQ(applyCount, 4);
+    EXPECT_FLOAT_EQ(lastProfile.TargetFps, 90.0f);
+
+    state.CommitTargetFps(120);
+    EXPECT_EQ(applyCount, 5);
+    EXPECT_FLOAT_EQ(lastProfile.TargetFps, 120.0f);
+
+    state.SetPlatform(TargetPlatform::None);
+    EXPECT_EQ(restoreCount, 1);
+
+    state.SetPlatform(TargetPlatform::IOS);
+    EXPECT_EQ(applyCount, 6);
+    EXPECT_EQ(lastTier, Settings::DeviceTier::Mobile);
+
+    state.SetPreviewDeviceLook(false);
+    EXPECT_EQ(restoreCount, 2);
+    EXPECT_FALSE(state.GetPreviewDeviceLook());
+
+    state.SetUpscaling(TargetUpscaling::Quality);
+    EXPECT_EQ(applyCount, 6);
+    EXPECT_EQ(restoreCount, 2);
+}
+
+TEST_F(PerformanceBudgetUiTests, ToolbarPreviewButtonAndPanelDeviceTierSectionStaySynced)
+{
+    int applyCount = 0;
+    int restoreCount = 0;
+    PerformanceBudgetHostServices services;
+    services.ApplyDevicePreview = [&applyCount](const Settings::DeviceTierProfile&,
+                                                Settings::DeviceTier,
+                                                Settings::PerformancePreference) { ++applyCount; };
+    services.RestoreDevicePreview = [&restoreCount]() { ++restoreCount; };
+
+    PerformanceBudgetState& state = PerformanceBudgetState::Get();
+    state.SetHostServices(std::move(services));
+    state.SetPlatform(TargetPlatform::SteamDeck);
+    state.CommitTargetFps(60);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto widgetOwned = std::make_unique<ScenePerformanceBudgetWidget>();
+    ScenePerformanceBudgetWidget* widget = widgetOwned.get();
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+
+    auto rootOwned = std::make_unique<UIElement>();
+    rootOwned->AddChild(std::move(widgetOwned));
+    rootOwned->AddChild(std::move(panelOwned));
+    manager.SetRoot(std::move(rootOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    Toggle* previewToggle = nullptr;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        previewToggle = dynamic_cast<Toggle*>(panel->FindById("PerfBudgetPreviewToggle"_sid));
+        if (previewToggle)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    ASSERT_NE(previewToggle, nullptr) << "PerformanceBudgetPanel device tier section did not bind";
+    auto* previewBtn = dynamic_cast<Button*>(widget->FindById("PerfBudgetPreviewBtn"_sid));
+    auto* deviceCard = panel->FindById("PerfBudgetDeviceProfileCard"_sid);
+    auto* tierSummary = dynamic_cast<Label*>(panel->FindById("PerfBudgetDeviceTierSummary"_sid));
+    auto* rtSummary = dynamic_cast<Label*>(panel->FindById("PerfBudgetDeviceRtSummary"_sid));
+    auto* fogOceanSummary = dynamic_cast<Label*>(panel->FindById("PerfBudgetDeviceFogOceanSummary"_sid));
+    auto* grassAssetSummary = dynamic_cast<Label*>(panel->FindById("PerfBudgetDeviceGrassAssetSummary"_sid));
+    ASSERT_NE(previewBtn, nullptr);
+    ASSERT_NE(deviceCard, nullptr);
+    ASSERT_NE(tierSummary, nullptr);
+    ASSERT_NE(rtSummary, nullptr);
+    ASSERT_NE(fogOceanSummary, nullptr);
+    ASSERT_NE(grassAssetSummary, nullptr);
+
+    EXPECT_FALSE(previewBtn->HasClass("hidden"));
+    EXPECT_FALSE(previewBtn->HasClass("active"));
+    EXPECT_FALSE(previewToggle->IsChecked());
+    EXPECT_FALSE(deviceCard->HasClass("hidden"));
+    EXPECT_NE(tierSummary->GetText().find("Handheld"), std::string::npos);
+    EXPECT_NE(tierSummary->GetText().find("60 FPS"), std::string::npos);
+    EXPECT_NE(rtSummary->GetText().find("RT:"), std::string::npos);
+    EXPECT_NE(fogOceanSummary->GetText().find("Fog:"), std::string::npos);
+    EXPECT_NE(fogOceanSummary->GetText().find("Ocean:"), std::string::npos);
+    EXPECT_NE(grassAssetSummary->GetText().find("Grass:"), std::string::npos);
+    EXPECT_NE(grassAssetSummary->GetText().find("Textures:"), std::string::npos);
+    EXPECT_NE(previewBtn->GetTooltip().find("handheld"), std::string::npos);
+
+    previewBtn->TriggerClick();
+    EXPECT_TRUE(state.GetPreviewDeviceLook());
+    EXPECT_TRUE(previewBtn->HasClass("active"));
+    EXPECT_TRUE(previewToggle->IsChecked());
+    EXPECT_EQ(applyCount, 1);
+
+    previewToggle->SetChecked(false);
+    EXPECT_FALSE(state.GetPreviewDeviceLook());
+    EXPECT_FALSE(previewBtn->HasClass("active"));
+    EXPECT_FALSE(previewToggle->IsChecked());
+    EXPECT_EQ(restoreCount, 1);
+
+    state.SetPlatform(TargetPlatform::None);
+    EXPECT_TRUE(previewBtn->HasClass("hidden"));
+    EXPECT_TRUE(deviceCard->HasClass("hidden"));
 }
 
 } // namespace GameEngine::Editor

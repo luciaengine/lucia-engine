@@ -19,6 +19,7 @@ class Label;
 class ProgressBar;
 class ScrollView;
 class TextArea;
+class Toggle;
 class UIElement;
 class UIManager;
 } // namespace GameEngine
@@ -77,6 +78,12 @@ private:
     UIElement::WeakRef<ProgressBar> m_LikelihoodBar;
     UIElement::WeakRef<Label> m_LikelihoodValue;
     UIElement::WeakRef<Label> m_Disclaimer;
+    UIElement::WeakRef<UIElement> m_DeviceProfileCard;
+    UIElement::WeakRef<Toggle> m_PreviewToggle;
+    UIElement::WeakRef<Label> m_DeviceTierSummary;
+    UIElement::WeakRef<Label> m_DeviceRtSummary;
+    UIElement::WeakRef<Label> m_DeviceFogOceanSummary;
+    UIElement::WeakRef<Label> m_DeviceGrassAssetSummary;
     UIElement::WeakRef<ScrollView> m_Scroll;
     UIElement::WeakRef<UIElement> m_ScrollContent;
     UIElement::WeakRef<Foldout> m_PromptFoldout;
@@ -95,6 +102,7 @@ private:
     std::uint64_t m_WiredScopeDropdownId = 0;
     std::uint64_t m_WiredResolutionDropdownId = 0;
     std::uint64_t m_WiredUpscalingDropdownId = 0;
+    std::uint64_t m_WiredPreviewToggleId = 0;
     TargetPlatform m_LastPromptPlatform = TargetPlatform::None;
     std::string m_LastGeneratedPrompt;
     bool m_UserEditedPrompt = false;

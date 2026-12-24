@@ -1,10 +1,12 @@
 #pragma once
 
 #include "ECS/ECS.h"
+#include "Engine/Settings/DeviceTierProfile.h"
 #include "Events/Event.h"
 #include "PerformanceBudget/PerformanceBudgetModel.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace GameEngine::ECS
@@ -27,6 +29,11 @@ struct PerformanceBudgetHostServices
                        TargetPlatform currentPlatform,
                        const std::function<void(TargetPlatform)>& onSelected)>
         ShowPlatformMenu;
+    std::function<void(const Settings::DeviceTierProfile&,
+                       Settings::DeviceTier,
+                       Settings::PerformancePreference)>
+        ApplyDevicePreview;
+    std::function<void()> RestoreDevicePreview;
 };
 
 /// Shared editor state backing both the Scene View toolbar widget and the dockable
@@ -55,6 +62,11 @@ public:
     void PreviewTargetFps(int fps);
     void CommitTargetFps(int fps);
 
+    bool GetPreviewDeviceLook();
+    void SetPreviewDeviceLook(bool enabled);
+    std::optional<Settings::DeviceTierProfile> GetActiveDeviceTierProfile();
+    void RestoreDevicePreview();
+
     void SetHostServices(PerformanceBudgetHostServices services);
     bool SelectEntity(ECS::EntityHandle entity);
     void HoverEntity(ECS::EntityHandle entity);
@@ -81,9 +93,12 @@ private:
     void Persist();
     PerformanceBudgetSample CaptureWithHostTimings() const;
     void RecomputeReport();
+    void SyncDevicePreview();
 
     bool m_Loaded = false;
     bool m_PersistEnabled = true;
+    bool m_PreviewDeviceLook = false;
+    bool m_DevicePreviewApplied = false;
     TargetPlatform m_Platform = kDefaultTargetPlatform;
     TargetResolution m_Resolution = TargetResolution::Native;
     TargetUpscaling m_Upscaling = TargetUpscaling::Native;

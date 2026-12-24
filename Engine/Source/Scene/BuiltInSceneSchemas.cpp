@@ -57,6 +57,8 @@
 #include "Spline/SplineData.h"
 #include "SplineECS/SplineService.h"
 
+#include "NetworkingECS/Components/NetIdentity.h"
+#include "NetworkingECS/Components/ReplicatedTransform.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
@@ -9145,6 +9147,193 @@ class MeasureComponentSchema final : public ISceneComponentSchema
     }
 };
 
+static const char* NetAuthorityName(NetworkingECS::NetAuthority authority)
+{
+    switch (authority)
+    {
+    case NetworkingECS::NetAuthority::ServerAuthoritative:
+        return "ServerAuthoritative";
+    case NetworkingECS::NetAuthority::ClientPredicted:
+        return "ClientPredicted";
+    case NetworkingECS::NetAuthority::LocalOnly:
+        return "LocalOnly";
+    }
+    return "ServerAuthoritative";
+}
+
+static bool ParseNetAuthority(std::string_view value, NetworkingECS::NetAuthority& out, std::string* outError)
+{
+    uint32_t numeric = 0;
+    if (ParseIntegerToken(value, numeric) == IntegerTokenResult::Ok)
+    {
+        if (numeric <= static_cast<uint32_t>(NetworkingECS::NetAuthority::LocalOnly))
+        {
+            out = static_cast<NetworkingECS::NetAuthority>(numeric);
+            return true;
+        }
+        if (outError)
+            *outError = "NetIdentity.Authority must be 0 (ServerAuthoritative), 1 (ClientPredicted), or 2 (LocalOnly)";
+        return false;
+    }
+
+    std::string token;
+    if (ParseSceneString(value, token, nullptr))
+    {
+        for (const NetworkingECS::NetAuthority candidate : {NetworkingECS::NetAuthority::ServerAuthoritative,
+                                                            NetworkingECS::NetAuthority::ClientPredicted,
+                                                            NetworkingECS::NetAuthority::LocalOnly})
+        {
+            if (EqualsIgnoreCase(token, NetAuthorityName(candidate)))
+            {
+                out = candidate;
+                return true;
+            }
+        }
+    }
+
+    if (outError)
+        *outError = "NetIdentity.Authority must be ServerAuthoritative, ClientPredicted, or LocalOnly";
+    return false;
+}
+
+class NetIdentitySchema final : public ISceneComponentSchema
+{
+  public:
+    std::string_view GetComponentName() const override { return "NetIdentity"; }
+    ECS::ComponentTypeId GetOwnedComponentType() const override
+    {
+        return ECS::GetComponentTypeId<NetworkingECS::NetIdentity>();
+    }
+
+    void Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx,
+                   std::vector<std::string>& outLines) const override
+    {
+        const auto* c = world.GetComponent<NetworkingECS::NetIdentity>(entity);
+        if (!c)
+            return;
+        outLines.push_back(std::string("NetIdentity.NetId = ") + std::to_string(c->NetId));
+        outLines.push_back(std::string("NetIdentity.OwnerPeerId = ") + std::to_string(c->OwnerPeerId));
+        outLines.push_back(std::string("NetIdentity.ArchetypeHash = ") + std::to_string(c->ArchetypeHash));
+        outLines.push_back(std::string("NetIdentity.Authority = ") + NetAuthorityName(c->Authority));
+        outLines.push_back(std::string("NetIdentity.AlwaysRelevant = ") + (c->AlwaysRelevant ? "true" : "false"));
+    }
+
+    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                       std::string_view property, std::string_view value, std::string* outError) const override
+    {
+        NetworkingECS::NetIdentity c{};
+        CopyStoredComponent(c, world.GetComponent<NetworkingECS::NetIdentity>(entity));
+
+        if (property == "netid")
+        {
+            if (!ParseInteger(value, c.NetId, outError))
+                return false;
+        }
+        else if (property == "ownerpeerid")
+        {
+            if (!ParseInteger(value, c.OwnerPeerId, outError))
+                return false;
+        }
+        else if (property == "archetypehash")
+        {
+            if (!ParseInteger(value, c.ArchetypeHash, outError))
+                return false;
+        }
+        else if (property == "authority")
+        {
+            if (!ParseNetAuthority(value, c.Authority, outError))
+                return false;
+        }
+        else if (property == "alwaysrelevant")
+        {
+            if (!ParseBool(value, c.AlwaysRelevant, outError))
+                return false;
+        }
+        else
+        {
+            return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        }
+
+        world.AddComponentImmediate(entity, c);
+        return true;
+    }
+
+    bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* /*outError*/) const override
+    {
+        if (world.GetComponent<NetworkingECS::NetIdentity>(entity))
+            return true;
+        world.AddComponentImmediate(entity, NetworkingECS::NetIdentity{});
+        return true;
+    }
+
+    bool Remove(ECS::World& world, ECS::EntityHandle entity) const override
+    {
+        world.RemoveComponentImmediate<NetworkingECS::NetIdentity>(entity);
+        return true;
+    }
+};
+
+class ReplicatedTransformSchema final : public ISceneComponentSchema
+{
+  public:
+    std::string_view GetComponentName() const override { return "ReplicatedTransform"; }
+    ECS::ComponentTypeId GetOwnedComponentType() const override
+    {
+        return ECS::GetComponentTypeId<NetworkingECS::ReplicatedTransform>();
+    }
+
+    void Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx,
+                   std::vector<std::string>& outLines) const override
+    {
+        const auto* c = world.GetComponent<NetworkingECS::ReplicatedTransform>(entity);
+        if (!c)
+            return;
+        outLines.push_back(std::string("ReplicatedTransform.InterpolationSpeed = ") +
+                           FormatFloat(c->InterpolationSpeed));
+        outLines.push_back(std::string("ReplicatedTransform.ReplicateVelocity = ") +
+                           (c->ReplicateVelocity ? "true" : "false"));
+    }
+
+    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                       std::string_view property, std::string_view value, std::string* outError) const override
+    {
+        NetworkingECS::ReplicatedTransform c{};
+        CopyStoredComponent(c, world.GetComponent<NetworkingECS::ReplicatedTransform>(entity));
+
+        if (property == "interpolationspeed")
+        {
+            if (!ParseFloat(value, c.InterpolationSpeed, outError))
+                return false;
+        }
+        else if (property == "replicatevelocity")
+        {
+            if (!ParseBool(value, c.ReplicateVelocity, outError))
+                return false;
+        }
+        else
+        {
+            return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        }
+
+        world.AddComponentImmediate(entity, c);
+        return true;
+    }
+
+    bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* /*outError*/) const override
+    {
+        if (world.GetComponent<NetworkingECS::ReplicatedTransform>(entity))
+            return true;
+        world.AddComponentImmediate(entity, NetworkingECS::ReplicatedTransform{});
+        return true;
+    }
+
+    bool Remove(ECS::World& world, ECS::EntityHandle entity) const override
+    {
+        world.RemoveComponentImmediate<NetworkingECS::ReplicatedTransform>(entity);
+        return true;
+    }
+};
+
 } // namespace
 
 SceneBlockCheck FindBuiltInBlockCheck(std::string_view componentName)
@@ -9202,6 +9391,8 @@ void RegisterBuiltInSceneSchemas()
     SceneSchemaRegistry::Register(std::make_unique<VideoTextureSchema>());
     SceneSchemaRegistry::Register(std::make_unique<SplineComponentSchema>());
     SceneSchemaRegistry::Register(std::make_unique<MeasureComponentSchema>());
+    SceneSchemaRegistry::Register(std::make_unique<NetIdentitySchema>());
+    SceneSchemaRegistry::Register(std::make_unique<ReplicatedTransformSchema>());
     });
 }
 

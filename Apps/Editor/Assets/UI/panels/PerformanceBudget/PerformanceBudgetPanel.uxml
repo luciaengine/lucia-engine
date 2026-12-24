@@ -26,6 +26,20 @@
     <Label id="PerfBudgetDisclaimer" class="perf-budget-disclaimer" text="Estimate based on scene complexity and live engine metrics." />
   </UIElement>
 
+  <UIElement id="PerfBudgetDeviceProfileCard" class="perf-budget-summary-card perf-budget-device-profile-card">
+    <UIElement class="perf-budget-device-profile-header">
+      <Label class="perf-budget-platform-summary" text="Device Tier Profile" />
+      <UIElement class="perf-budget-preview-toggle-row">
+        <Label class="perf-budget-resolution-label" text="Preview in Viewport" />
+        <Toggle id="PerfBudgetPreviewToggle" class="perf-budget-preview-toggle" />
+      </UIElement>
+    </UIElement>
+    <Label id="PerfBudgetDeviceTierSummary" class="perf-budget-device-profile-row" />
+    <Label id="PerfBudgetDeviceRtSummary" class="perf-budget-device-profile-row" />
+    <Label id="PerfBudgetDeviceFogOceanSummary" class="perf-budget-device-profile-row" />
+    <Label id="PerfBudgetDeviceGrassAssetSummary" class="perf-budget-device-profile-row" />
+  </UIElement>
+
   <ScrollView id="PerfBudgetScroll" class="perf-budget-scroll" />
 
   <Foldout id="PerfBudgetPromptFoldout" class="perf-budget-prompt-foldout">

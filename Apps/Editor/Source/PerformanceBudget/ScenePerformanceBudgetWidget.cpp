@@ -157,6 +157,7 @@ void ScenePerformanceBudgetWidget::LoadLayout()
     m_EstimateGroup = MakeWeakRef(FindById("PerfBudgetEstimateGroup"_sid));
     m_LikelihoodBar = MakeWeakRef(dynamic_cast<ProgressBar*>(FindById("PerfBudgetLikelihoodBar"_sid)));
     m_LikelihoodLabel = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetLikelihoodLabel"_sid)));
+    m_PreviewButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetPreviewBtn"_sid)));
     m_WarningButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetWarningBtn"_sid)));
     m_OpenPanelButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetOpenPanelBtn"_sid)));
 }
@@ -249,6 +250,14 @@ void ScenePerformanceBudgetWidget::WireControls()
     if (ProgressBar* bar = m_LikelihoodBar.Get())
         bar->SetMax(100.0f);
 
+    if (Button* previewBtn = m_PreviewButton.Get())
+    {
+        previewBtn->SetOnClick([](UIEvent&) {
+            PerformanceBudgetState& state = PerformanceBudgetState::Get();
+            state.SetPreviewDeviceLook(!state.GetPreviewDeviceLook());
+        });
+    }
+
     if (Button* warningBtn = m_WarningButton.Get())
     {
         warningBtn->SetOnClick([](UIEvent&) {
@@ -294,11 +303,30 @@ void ScenePerformanceBudgetWidget::SyncFromState()
         fpsLabel->SetText(std::format("{} fps", report.TargetFps));
 
     PerformanceBudgetPanel::SetElementVisible(m_EstimateGroup.Get(), hasPlatform);
+    PerformanceBudgetPanel::SetElementVisible(m_PreviewButton.Get(), hasPlatform);
 
     if (!hasPlatform)
     {
+        if (Button* previewBtn = m_PreviewButton.Get())
+            previewBtn->RemoveClass("active");
         PerformanceBudgetPanel::SetElementVisible(m_WarningButton.Get(), false);
         return;
+    }
+
+    if (Button* previewBtn = m_PreviewButton.Get())
+    {
+        const bool previewActive = state.GetPreviewDeviceLook();
+        if (previewActive)
+            previewBtn->AddClass("active");
+        else
+            previewBtn->RemoveClass("active");
+
+        const std::optional<Settings::DeviceTier> tier = DeviceTierForTargetPlatform(report.Platform);
+        const char* tierName = tier.has_value() ? Settings::DeviceTierToToken(*tier) : "none";
+        previewBtn->SetTooltip(std::format(
+            "Preview {} device tier look in the viewport ({}): applies render scale, anti-aliasing, LOD error budget, denoiser, volumetric froxel lighting, surface blend quality, and update budgets.",
+            tierName,
+            previewActive ? "On" : "Off"));
     }
 
     const PlatformProfile* profile = FindPlatformProfile(report.Platform);
@@ -325,6 +353,14 @@ void ScenePerformanceBudgetWidget::SyncFromState()
     }
 
     PerformanceBudgetPanel::SetElementVisible(m_WarningButton.Get(), report.HasWarnings());
+    if (Button* previewBtn = m_PreviewButton.Get())
+    {
+        previewBtn->SetOnClick([](UIEvent&) {
+            PerformanceBudgetState& state = PerformanceBudgetState::Get();
+            state.SetPreviewDeviceLook(!state.GetPreviewDeviceLook());
+        });
+    }
+
     if (Button* warningBtn = m_WarningButton.Get())
     {
         if (report.HasWarnings())

@@ -101,6 +101,21 @@
 	text-align: right;
 }
 
+.perf-budget-preview-btn {
+	height: 24px;
+	min-height: 24px;
+	padding: 0 8px;
+	font-size: var(--ui_font_size_small);
+	border-radius: var(--ui_radius_sm);
+	flex-shrink: 0;
+}
+
+.perf-budget-preview-btn.active {
+	background-color: var(--ui_color_accent_translucent);
+	border-color: var(--ui_color_accent);
+	color: var(--ui_color_text_bright);
+}
+
 .perf-budget-warning-btn {
 	width: 24px;
 	height: 24px;
