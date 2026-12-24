@@ -481,8 +481,10 @@ float GodRaySurfaceMask(vec2 entryXZ, float t, float density)
 
     float bands = sin((dot(entryXZ, normalize(vec2(0.62, -0.78))) * scale * 9.0 + t * 0.8) + uGodRayBandPhase.x);
     bands = bands * 0.5 + 0.5;
-    float shafts = mix(broad, broad * bands, 0.55);
-    return smoothstep(0.48, 0.86, shafts);
+    float sharpBands = bands * bands;
+    float shafts = mix(broad * 0.85, broad * sharpBands * 1.45, 0.72);
+    float mask = smoothstep(0.26, 0.72, shafts);
+    return mask * mask;
 }
 
 #ifndef OCEAN_UNDERWATER_SHADOWS
@@ -910,23 +912,23 @@ vec3 IntegrateUnderwaterGodRays(vec3 viewDir, float waterStart, float waterDist,
     if (belowMask <= 0.001 || sunAbove <= 0.001 || uGodRays.y <= 0.0)
         return vec3(0.0);
 
-    const int sampleCount = 16;
+    const int sampleCount = 32;
     float maxDist = min(waterDist, 80.0);
     if (maxDist <= 1.0e-3)
         return vec3(0.0);
     float stepLen = maxDist / float(sampleCount);
-    float jitter = OceanHash12(floor(gl_FragCoord.xy));
     vec3 lightDir = -refract(-sunDirW, vec3(0.0, 1.0, 0.0), 1.0 / max(uShape.y, 1.0));
     float viewTowardSun = clamp(dot(viewDir, lightDir), -1.0, 1.0);
     float phase = HgPhase(clamp(max(uInscatter.z, 0.35), -0.8, 0.85), viewTowardSun);
-    float extinction = GodRayExtinction(opticalFog);
-    float viewExtinction = max(extinction * 0.75, 0.018);
-    float lightExtinction = max(extinction * 1.15, 0.026);
+    vec3 fogSigma = max(opticalFog, vec3(0.008));
+    float extinction = GodRayExtinction(fogSigma);
+    vec3 viewExtinction = max(fogSigma * 0.70, vec3(0.012));
+    vec3 lightExtinction = max(fogSigma * 1.05, vec3(0.018));
 
     vec3 sum = vec3(0.0);
     for (int i = 0; i < sampleCount; ++i)
     {
-        float sampleT = (float(i) + 0.5 + jitter * 0.65) / float(sampleCount);
+        float sampleT = (float(i) + 0.5) / float(sampleCount);
         float localS = sampleT * maxDist;
         float s = waterStart + localS;
         vec3 p = uCameraPos.xyz + viewDir * s;
@@ -938,22 +940,22 @@ vec3 IntegrateUnderwaterGodRays(vec3 viewDir, float waterStart, float waterDist,
         vec2 entryXZ = p.xz + lightDir.xz * toSurface;
 
         float mask = GodRaySurfaceMask(entryXZ, uMisc.w, max(uGodRays.z, 1.0));
-        float depthBuild = 1.0 - exp(-depthBelow * 0.55);
-        float viewTransmittance = exp(-localS * viewExtinction);
-        float lightTransmittance = exp(-toSurface * lightExtinction);
+        float depthBuild = 1.0 - exp(-depthBelow * 0.85);
+        vec3 viewTransmittance = exp(-localS * viewExtinction);
+        vec3 lightTransmittance = exp(-toSurface * lightExtinction);
         float shadow = SampleGodRayShadow(p, GodRayViewDepth(p));
-        float surfaceModulation = mix(0.58, 1.18, mask);
-        float shadowVisibility = mix(0.16, 1.0, smoothstep(0.03, 0.92, shadow));
-        float marchWindow = smoothstep(0.00, 0.08, sampleT) * (1.0 - smoothstep(0.86, 1.00, sampleT));
-        float local = surfaceModulation * shadowVisibility * depthBuild
-                    * viewTransmittance * lightTransmittance * marchWindow;
+        float surfaceModulation = mix(0.02, 1.0, mask);
+        float shadowVisibility = mix(0.03, 1.0, smoothstep(0.04, 0.90, shadow));
+        float marchWindow = smoothstep(0.00, 0.04, sampleT) * (1.0 - smoothstep(0.88, 1.00, sampleT));
+        vec3 local = (surfaceModulation * shadowVisibility * depthBuild * marchWindow)
+                   * viewTransmittance * lightTransmittance;
         sum += uSunColor.rgb * local * phase;
     }
 
-    float forwardBoost = mix(0.55, 1.35, smoothstep(0.0, 0.85, viewTowardSun));
-    float waterClarity = exp(-extinction * min(maxDist, 30.0) * 0.18);
-    float energy = mix(0.75, 1.15, waterClarity);
-    return sum * (uGodRays.y * sunAbove * belowMask * stepLen * 0.22 * forwardBoost * energy);
+    float forwardBoost = mix(0.50, 1.25, smoothstep(-0.15, 0.85, viewTowardSun));
+    float waterClarity = exp(-extinction * min(maxDist, 30.0) * 0.14);
+    float energy = mix(0.80, 1.25, waterClarity);
+    return sum * (uGodRays.y * sunAbove * belowMask * stepLen * 0.40 * forwardBoost * energy);
 }
 
 void main()
