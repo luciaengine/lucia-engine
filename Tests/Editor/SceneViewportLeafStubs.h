@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Mathematics/Vector2.h"
+#include "Mathematics/Vector3.h"
+#include "SceneView/SceneViewEvents.h"
 #include "UI/Controls/Widgets/SceneView/SceneViewMeasureOverlay.h"
 
 #include <cstddef>
@@ -23,6 +25,31 @@ std::string& OverlayHoverText();
 /// The camera history steps SceneViewController took in SceneViewportTests: -1 for each step back, +1 for each step
 /// forward. A test that reads it sets it to 0 first.
 int& CameraHistorySteps();
+
+/// What SceneViewport::Tick last sent to SceneViewController in SceneViewportTests.
+struct CameraTickRecord
+{
+    int UpdateCalls = 0;
+    bool LastCameraMoved = false;
+    int UpdateCameraCalls = 0;
+    Mathematics::Vector3 LastMoveInput;
+    float LastSpeedMultiplier = 1.0f;
+    int PanCalls = 0;
+    Mathematics::Vector2 LastPanDelta;
+    float LastPanViewportHeight = 0.0f;
+    int DollyCalls = 0;
+    float LastDollyDelta = 0.0f;
+    int PixelZoomCalls = 0;
+    int LastPixelZoomDelta = 0;
+    int HoverCalls = 0;
+    Editor::SceneTools::ScenePointerEvent LastHoverEvent{};
+    int ClearHoverCalls = 0;
+    int PickCalls = 0;
+    Editor::SceneTools::ScenePointerEvent LastPickEvent{};
+    bool LastPickClearOnMiss = true;
+};
+
+CameraTickRecord& CameraTick();
 
 /// What one overlay of a pane last read in SceneViewportTests: the stub overlays of SceneViewportLeafStubs.cpp
 /// write it on Tick and on each setter call.

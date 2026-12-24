@@ -116,7 +116,12 @@ void HideHdrTestPatternOverlay(UIElement* viewport)
 
 void TickViewport(SceneViewport& viewport, SceneViewRenderCoordinator::InputFrame& frame)
 {
-    const bool interacting = viewport.Tick(frame.DeltaSeconds, frame.Input, !frame.InputConsumed);
+    std::uint32_t width = 1;
+    std::uint32_t height = 1;
+    const bool allowGamepad = frame.AllowGamepad && !frame.InputConsumed &&
+                              SceneViewRenderCoordinator::TryResolveRenderableViewportSize(viewport.GetOwnerManager(),
+                                                                                           &viewport, width, height);
+    const bool interacting = viewport.Tick(frame.DeltaSeconds, frame.Input, !frame.InputConsumed, allowGamepad);
     if (!interacting)
         return;
     if (!frame.ActiveInputController)
@@ -157,6 +162,20 @@ void SceneViewRenderCoordinator::ForEachLiveViewport(EditorWindowContext* ctx,
         if (viewport->GetOwnerManager() == ctx->ui.get())
             visit(*viewport);
     }
+}
+
+bool SceneViewRenderCoordinator::HasRenderableDrivingViewport(EditorWindowContext* ctx)
+{
+    bool found = false;
+    ForEachLiveViewport(ctx, [&](SceneViewport& viewport) {
+        if (found || !viewport.DrivesCamera())
+            return;
+        std::uint32_t width = 1;
+        std::uint32_t height = 1;
+        if (TryResolveRenderableViewportSize(ctx->ui.get(), &viewport, width, height))
+            found = true;
+    });
+    return found;
 }
 
 void SceneViewRenderCoordinator::TickLiveViewports(EditorWindowContext* ctx, InputFrame& frame)

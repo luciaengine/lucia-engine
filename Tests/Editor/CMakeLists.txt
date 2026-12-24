@@ -2619,6 +2619,7 @@ add_executable(SceneViewportTests
 	SceneViewportTests.cpp
 	SceneViewportDropTests.cpp
 	SceneViewCameraGestureTests.cpp
+	SceneViewGamepadNavigationTests.cpp
 	SceneViewHoverPillTests.cpp
 	SceneViewRulerLabelsTests.cpp
 	SceneViewRulerReadoutLayoutTests.cpp
@@ -2627,6 +2628,7 @@ add_executable(SceneViewportTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/PerformDropRequest.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewport/SceneViewHoverPill.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/Controls/Widgets/SceneView/SceneViewRulerLabels.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewport/SceneViewGamepadNavigation.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewport/SceneViewport.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewport/SceneViewportDrop.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewport/SceneViewportRegistry.cpp

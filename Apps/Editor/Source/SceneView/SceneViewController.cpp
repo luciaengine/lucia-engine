@@ -1927,6 +1927,9 @@ void SceneViewController::SetHoverEntity(GameEngine::ECS::EntityHandle entity,
     if (!m_HoveredEntity.IsValid())
     {
         m_HoverGizmo.Clear();
+        m_LastHoverX = -1.0f;
+        m_LastHoverY = -1.0f;
+        m_LastHoverRayValid = false;
     }
     else
     {
@@ -1978,9 +1981,10 @@ void SceneViewController::HandleHoverDetection(const Editor::SceneTools::ScenePo
     const bool revealHidden = modifierHeld(settings.GetRevealHiddenHoverModifier());
 
     auto mode = settings.GetHoverHighlightMode();
-    // The reveal-hidden modifier forces hover on, so "Never" still responds
-    // to it (otherwise the user couldn't inspect hidden objects at all).
-    if (!revealHidden)
+    const bool forceHover = event.forceHover;
+    // The reveal-hidden modifier and controller hover preview force hover on, so "Never" still responds
+    // to them (otherwise the user could not inspect hidden or aimed objects).
+    if (!revealHidden && !forceHover)
     {
         if (mode == GameEngine::Editor::HoverHighlightMode::Never)
         {
@@ -2004,7 +2008,7 @@ void SceneViewController::HandleHoverDetection(const Editor::SceneTools::ScenePo
     }
 
     // Cheap throttle: ignore tiny mouse moves.
-    if (m_LastHoverX >= 0.0f && m_LastHoverY >= 0.0f)
+    if (!forceHover && m_LastHoverX >= 0.0f && m_LastHoverY >= 0.0f)
     {
         const float dx = event.viewX - m_LastHoverX;
         const float dy = event.viewY - m_LastHoverY;
@@ -2163,7 +2167,7 @@ void SceneViewController::TweenUpdate(float deltaSeconds, bool cameraMoved)
         }
 
         // Update SceneView after running tween
-        UpdateCamera(0.0f, false, false, false, false);
+        UpdateCamera(0.0f);
     }
 }
 
@@ -2774,8 +2778,7 @@ void SceneViewController::ResolveDeferredPicks()
     m_ResolvingDeferredPicks = false;
 }
 
-void SceneViewController::Update(float deltaSeconds, bool moveForward, bool moveBackward, bool moveLeft, bool moveRight,
-                                 bool moveUp, bool moveDown, float speedMultiplier)
+void SceneViewController::Update(float deltaSeconds, bool cameraMoved)
 {
     ResolveDeferredPicks();
 
@@ -2806,8 +2809,7 @@ void SceneViewController::Update(float deltaSeconds, bool moveForward, bool move
             interactiveTransform);
 
     // Update Tween if called & SceneView camera not moving
-    TweenUpdate(deltaSeconds,
-                moveForward || moveBackward || moveLeft || moveRight || moveUp || moveDown);
+    TweenUpdate(deltaSeconds, cameraMoved);
 
     // Track camera-pose stability so [ / ] history can auto-record waypoints.
     UpdateCameraHistoryTracking(deltaSeconds);
@@ -2850,8 +2852,8 @@ bool SceneViewController::SnapSelectedEntitiesToSurface(bool alignNormal)
     return m_TransformTool->SnapSelectedToSurface(alignNormal).SnappedCount > 0;
 }
 
-void SceneViewController::UpdateCamera(float deltaSeconds, bool moveForward, bool moveBackward, bool moveLeft,
-                                       bool moveRight, bool moveUp, bool moveDown, float speedMultiplier)
+void SceneViewController::UpdateCamera(float deltaSeconds, const Mathematics::Vector3& moveInput,
+                                       float speedMultiplier)
 {
     if (deltaSeconds <= 0.0f)
         return;
@@ -2881,21 +2883,10 @@ void SceneViewController::UpdateCamera(float deltaSeconds, bool moveForward, boo
     // right = normalize(cross(worldUp, forwardFlat)) = (lookFlat.z, 0, -lookFlat.x).
     const Vector3 right(lookFlat.z, 0.0f, -lookFlat.x);
 
-    Vector3 moveDir(0.0f, 0.0f, 0.0f);
-    if (moveForward)
-        moveDir = moveDir + look;
-    if (moveBackward)
-        moveDir = moveDir - look;
-    if (moveRight)
-        moveDir = moveDir + right;
-    if (moveLeft)
-        moveDir = moveDir - right;
-    // World vertical, not camera-relative: Q/E must raise/lower the eye even
-    // when the look direction is pitched, matching WASD's flattened strafe.
-    if (moveUp)
-        moveDir.y += 1.0f;
-    if (moveDown)
-        moveDir.y -= 1.0f;
+    Vector3 moveDir = look * moveInput.z + right * moveInput.x;
+    // World vertical, not camera-relative: Q/E and triggers raise or lower the eye
+    // even when the look direction is pitched, matching horizontal strafing.
+    moveDir.y += moveInput.y;
 
     // Rest thresholds for the eased fly velocity (squared magnitudes).
     constexpr float kMoveInputEpsSq = 1e-6f;
@@ -2906,7 +2897,9 @@ void SceneViewController::UpdateCamera(float deltaSeconds, bool moveForward, boo
     if (inputLenSq > kMoveInputEpsSq)
     {
         m_MoveSpeed = GetSceneViewMoveSpeed();
-        targetVel = moveDir.Normalize() * (m_MoveSpeed * speedMultiplier);
+        if (inputLenSq > 1.0f)
+            moveDir = moveDir / std::sqrt(inputLenSq);
+        targetVel = moveDir * (m_MoveSpeed * speedMultiplier);
     }
 
     // Ease the velocity toward the input direction with the acceleration-time

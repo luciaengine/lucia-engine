@@ -36,6 +36,21 @@ description: The editor's keyboard and mouse shortcuts for the gizmo tools, the 
 | **D** (+ RMB) | Move Right | Move camera right |
 | **Shift** (+ WASD + RMB) | Fast Move | 3x faster camera movement |
 
+### Controller camera controls
+
+Controller navigation is active by default whenever a Scene View is visible and the editor is not sending gamepad input to the Game View. In Play Mode and the standalone Player, the same controls drive the active camera as a first-person controller when the game has no scripts yet, and yield automatically once C#, C++, or Game Logic Graph scripts are present. Without scripts in Play Mode or the Player, clicking the Game View also locks the mouse for first-person look (**Escape** releases the cursor), holding **RMB** looks without locking, and **WASD** or the **Arrow keys**, **Q** and **E** (or **Space**), and **Shift** move the camera.
+
+| Input | Free 3D view | 2D and fixed-axis views |
+|-------|--------------|-------------------------|
+| **Left Stick** | Move forward, backward, left, and right | Pan the view |
+| **Right Stick** | Look around | Zoom in (up) and out (down) |
+| **Right Trigger** | Move up | Zoom in |
+| **Left Trigger** | Move down | Zoom out |
+| **Right Bumper** or **Left Stick Click** | Fast move | Fast pan |
+| **Left Bumper** | Slow move | Slow pan |
+| **X** (Hold) | Hover preview and center dot | Hover preview and center dot |
+| **A** (while holding **X**) | Toggle selection of the aimed object | Toggle selection of the aimed object |
+
 ### Camera framing
 
 | Key | Action | Description |

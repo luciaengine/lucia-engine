@@ -108,6 +108,7 @@ public:
     const SceneViewCameraGesture& GetCameraGesture() const { return m_CameraGesture; }
     /// Sets whether Tick drives the bound controller's camera. The host sets it for its active pane only.
     void SetDrivesCamera(bool drives) { m_DrivesCamera = drives; }
+    bool DrivesCamera() const { return m_DrivesCamera; }
     /// Adds a look delta in degrees to the gesture. No effect during a camera tween or in a fixed-axis view.
     void ApplyLookDelta(float deltaYawDeg, float deltaPitchDeg);
 
@@ -120,10 +121,10 @@ public:
     /// Returns true and stops the event when the drag pans.
     bool ApplyImmediatePan(UIEvent& ev);
 
-    /// Drives the bound controller's camera for one frame from the gesture; reads the frame's input only when
-    /// `consumeInput` is true. Returns true while the gesture moves the camera; no effect on a pane that does
-    /// not drive its camera.
-    bool Tick(float deltaSeconds, Input::InputSystem* input, bool consumeInput);
+    /// Drives the bound controller's camera for one frame from the gesture and optional gamepad navigation; reads the
+    /// frame's input only when `consumeInput` is true. Returns true while the gesture or gamepad moves the camera;
+    /// no effect on a pane that does not drive its camera.
+    bool Tick(float deltaSeconds, Input::InputSystem* input, bool consumeInput, bool allowGamepad = false);
 
     /// IDropTarget: the pane's asset drop (SceneViewportDrop) in the bound world, at the drag position in this pane.
     bool AcceptsPayload(UI::Interaction::PayloadTypeId typeId) const override;
@@ -165,6 +166,7 @@ private:
 
     void ConstrainPanDeltaToShiftAxis(bool shiftHeld, Mathematics::Vector2& delta);
     void ClearPanAxisLock();
+    void SetGamepadReticleVisible(bool visible);
 
     SceneViewportBinding m_Binding;
     // The slot the children were built for; empty until the first SetSlot.
@@ -179,6 +181,10 @@ private:
     std::vector<CursorLabel> m_CollaborationCursors;
     SceneViewCameraGesture m_CameraGesture;
     bool m_DrivesCamera = false;
+    // Fractional pixel-perfect 2D zoom steps accumulated from held gamepad zoom input.
+    float m_GamepadPixelZoomAccum = 0.0f;
+    bool m_GamepadHoverPreviewActive = false;
+    bool m_GamepadToggleSelectWasDown = false;
     // The last pointer position of a camera drag, in window pixels.
     bool m_DragPointerValid = false;
     Mathematics::Vector2 m_DragPointer;
@@ -197,6 +203,7 @@ private:
     Mathematics::WorldPosition m_MeasureDragEnd;
     Label* m_Label = nullptr; // not owned
     SceneViewHoverPill* m_HoverPill = nullptr; // not owned
+    UIElement* m_GamepadReticle = nullptr; // not owned
     SceneViewMeasureOverlay* m_MeasureOverlay = nullptr; // not owned
     SceneViewRulerOverlay* m_RulerOverlay = nullptr; // not owned
     ViewportRotationGizmo* m_RotationGizmo = nullptr; // not owned

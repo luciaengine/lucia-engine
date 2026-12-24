@@ -679,6 +679,7 @@ set(EDITOR_SOURCES
 	Source/Editor/Assets/ShaderMaterialCreation.cpp
 	Source/Docking/FloatingWindowFullscreen.cpp
 	Source/SceneView/SceneViewport/SceneViewHoverPill.cpp
+	Source/SceneView/SceneViewport/SceneViewGamepadNavigation.cpp
 	Source/SceneView/SceneViewport/SceneViewport.cpp
 	Source/Collaboration/SceneCollaborationSession.cpp
 	Source/SceneView/SceneViewport/SceneViewportDrop.cpp

@@ -53,4 +53,7 @@ private:
 /// Adds the system that ticks the C# systems to `systems`. `owner` names who starts and stops the runner.
 void AddManagedSystemBridge(ECS::SystemManager& systems, ManagedRunnerOwner owner);
 
+/// True once a NativeAOT (or static mobile) managed scripts library has been loaded in this process.
+bool HasNativeAotScriptsLoaded();
+
 } // namespace GameEngine

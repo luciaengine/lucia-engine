@@ -21,6 +21,7 @@
 #include "ECSModules/Rendering/RenderingLoop.h"
 #include "ECSModules/Rendering/Systems/AnimationGraphSystem.h"
 #include "ECSModules/Rendering/Systems/AnimationSystem.h"
+#include "ECSModules/Rendering/Systems/GamepadCameraControllerSystem.h"
 #include "ECSModules/Rendering/Systems/TimelinePlaybackSystem.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "ECSModules/Rendering/Systems/ValueCurveSystem.h"
@@ -167,6 +168,7 @@ TEST(PlayModeSystemDeclarations, TheSystemsThatRunOnlyInPlayDeclareIt)
     EXPECT_TRUE(RunsInOf<PhysicsECS::CharacterControllerWritebackSystem>() == SystemRunsIn::PlayOnly);
     EXPECT_TRUE(RunsInOf<PhysicsECS::PhysicsWritebackSystem>() == SystemRunsIn::PlayOnly);
     EXPECT_TRUE(RunsInOf<Engine::Renderer::AnimationSystem>() == SystemRunsIn::PlayOnly);
+    EXPECT_TRUE(RunsInOf<Engine::Renderer::GamepadCameraControllerSystem>() == SystemRunsIn::PlayOnly);
     EXPECT_TRUE(RunsInOf<Engine::Renderer::TimelinePlaybackSystem>() == SystemRunsIn::PlayOnly);
     EXPECT_TRUE(RunsInOf<Engine::Renderer::AnimationGraphSystem>() == SystemRunsIn::PlayOnly);
     EXPECT_TRUE(RunsInOf<Engine::Renderer::ValueCurveSystem>() == SystemRunsIn::PlayOnly);

@@ -151,3 +151,29 @@
 
 .decal-guide-start { color: #ffcd73; }
 .decal-guide-end { color: #ffa3c6; }
+
+.scene-view-gamepad-reticle {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    pointer-events: none;
+    z-index: 74;
+}
+
+.scene-view-gamepad-reticle-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background-color: var(--ui_color_text_bright);
+    border-style: solid;
+    border-width: 1px;
+    border-color: var(--ui_color_viewport_label_background);
+    pointer-events: none;
+}

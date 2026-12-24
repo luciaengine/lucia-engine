@@ -51,6 +51,11 @@ int& Editor::TestStubs::CameraHistorySteps()
     static int s_Steps = 0;
     return s_Steps;
 }
+Editor::TestStubs::CameraTickRecord& Editor::TestStubs::CameraTick()
+{
+    static CameraTickRecord s_Record;
+    return s_Record;
+}
 
 namespace
 {
@@ -96,7 +101,22 @@ const std::string& SceneViewController::GetOverlayHoverText() const
 {
     return Editor::TestStubs::OverlayHoverText();
 }
-void SceneViewController::HandleHoverDetection(const Editor::SceneTools::ScenePointerEvent&) {}
+void SceneViewController::HandleHoverDetection(const Editor::SceneTools::ScenePointerEvent& event)
+{
+    auto& record = Editor::TestStubs::CameraTick();
+    ++record.HoverCalls;
+    record.LastHoverEvent = event;
+}
+Editor::SceneTools::ScenePickOutcome SceneViewController::PickViaClickThrough(
+    const Editor::SceneTools::ScenePointerEvent& event,
+    bool clearOnMiss)
+{
+    auto& record = Editor::TestStubs::CameraTick();
+    ++record.PickCalls;
+    record.LastPickEvent = event;
+    record.LastPickClearOnMiss = clearOnMiss;
+    return {};
+}
 bool SceneViewController::HasMeasureEndpointAtPointer(const Editor::SceneTools::ScenePointerEvent&)
 {
     return false;
@@ -114,18 +134,47 @@ bool SceneViewController::StepCameraHistoryForward()
     ++Editor::TestStubs::CameraHistorySteps();
     return false;
 }
-void SceneViewController::Update(float, bool, bool, bool, bool, bool, bool, float) {}
-void SceneViewController::UpdateCamera(float, bool, bool, bool, bool, bool, bool, float) {}
-void SceneViewController::UpdateDolly(float) {}
+void SceneViewController::SetFixedViewOrientation(FixedViewOrientation orientation)
+{
+    m_FixedViewOrientation = orientation;
+}
+void SceneViewController::Update(float, bool cameraMoved)
+{
+    auto& record = Editor::TestStubs::CameraTick();
+    ++record.UpdateCalls;
+    record.LastCameraMoved = cameraMoved;
+}
+void SceneViewController::UpdateCamera(float, const Mathematics::Vector3& moveInput, float speedMultiplier)
+{
+    auto& record = Editor::TestStubs::CameraTick();
+    ++record.UpdateCameraCalls;
+    record.LastMoveInput = moveInput;
+    record.LastSpeedMultiplier = speedMultiplier;
+}
+void SceneViewController::UpdateDolly(float deltaY)
+{
+    auto& record = Editor::TestStubs::CameraTick();
+    ++record.DollyCalls;
+    record.LastDollyDelta = deltaY;
+}
 void SceneViewController::UpdateOrbit(bool) {}
-void SceneViewController::UpdatePan(float, float, float) {}
+void SceneViewController::UpdatePan(float deltaX, float deltaY, float viewportHeightPx)
+{
+    auto& record = Editor::TestStubs::CameraTick();
+    ++record.PanCalls;
+    record.LastPanDelta = Mathematics::Vector2(deltaX, deltaY);
+    record.LastPanViewportHeight = viewportHeightPx;
+}
 bool SceneViewController::ZoomOrthographicStep(int)
 {
     return false;
 }
-bool SceneViewController::ZoomPixelPerfectAtCursor(int, float, float, float, float)
+bool SceneViewController::ZoomPixelPerfectAtCursor(int scaleDelta, float, float, float, float)
 {
-    return false;
+    auto& record = Editor::TestStubs::CameraTick();
+    ++record.PixelZoomCalls;
+    record.LastPixelZoomDelta = scaleDelta;
+    return scaleDelta != 0;
 }
 
 SceneViewportEdits::SceneViewportEdits(ECS::World& world, const SceneViewportBinding& binding)

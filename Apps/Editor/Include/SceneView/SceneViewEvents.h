@@ -49,6 +49,8 @@ struct ScenePointerEvent
     bool grave = false;
     // Raw key poll: true while S is held (rotate gizmo: snap to 45° increments).
     bool rotateSnap45 = false;
+    // Bypasses hover modifier gating and the 2 px mouse-move throttle (controller center hover preview).
+    bool forceHover = false;
 
     // The origin of the eye's render-origin sector, held from a button press to its release. Every 32-bit
     // field below is an offset from it. In sector (0,0,0) it is the world origin.

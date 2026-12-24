@@ -7995,8 +7995,14 @@ void EditorApplication::Update(float64 deltaTime)
         SceneViewController* firstSceneController = nullptr;
         Editor::SceneViewRenderCoordinator::InputFrame sceneInput{inputSystem, static_cast<float>(deltaTime)};
 
-        for (auto& win : m_Windows)
+        bool anyWindowFocused = false;
+        EditorWindowContext* focusedGamepadWindow = nullptr;
+        EditorWindowContext* fallbackGamepadWindow = nullptr;
+        std::vector<SceneViewPanel*> mountedScenePanels(m_Windows.size(), nullptr);
+
+        for (size_t i = 0; i < m_Windows.size(); ++i)
         {
+            auto& win = m_Windows[i];
             if (!win || !win->scene)
             {
                 continue;
@@ -8004,6 +8010,7 @@ void EditorApplication::Update(float64 deltaTime)
 
             SceneViewPanel* svPanel =
                 Editor::SceneViewRenderCoordinator::SyncMountedPanelControllers(win.get());
+            mountedScenePanels[i] = svPanel;
             if (!firstSceneController)
             {
                 firstSceneController = svPanel
@@ -8013,15 +8020,36 @@ void EditorApplication::Update(float64 deltaTime)
                     firstSceneController = win->scene.get();
             }
 
-            Editor::SceneViewRenderCoordinator::TickLiveViewports(win.get(), sceneInput);
-            if (!svPanel)
+            const bool focused = win->window && win->window->IsFocused();
+            anyWindowFocused = anyWindowFocused || focused;
+            if (!m_RuntimeInputActive && Editor::SceneViewRenderCoordinator::HasRenderableDrivingViewport(win.get()))
             {
-                constexpr bool kNoMove = false;
-                constexpr float kNormalSpeed = 1.0f;
-                win->scene->Update(static_cast<float>(deltaTime), kNoMove, kNoMove, kNoMove, kNoMove, kNoMove,
-                                   kNoMove, kNormalSpeed);
-                win->scene->UpdateCamera(static_cast<float>(deltaTime), kNoMove, kNoMove, kNoMove, kNoMove, kNoMove,
-                                         kNoMove, kNormalSpeed);
+                if (focused && !focusedGamepadWindow)
+                    focusedGamepadWindow = win.get();
+                if (!fallbackGamepadWindow)
+                    fallbackGamepadWindow = win.get();
+            }
+        }
+
+        EditorWindowContext* gamepadWindow =
+            (!m_RuntimeInputActive && anyWindowFocused)
+                ? (focusedGamepadWindow ? focusedGamepadWindow : fallbackGamepadWindow)
+                : nullptr;
+
+        for (size_t i = 0; i < m_Windows.size(); ++i)
+        {
+            auto& win = m_Windows[i];
+            if (!win || !win->scene)
+            {
+                continue;
+            }
+
+            sceneInput.AllowGamepad = (win.get() == gamepadWindow);
+            Editor::SceneViewRenderCoordinator::TickLiveViewports(win.get(), sceneInput);
+            if (!mountedScenePanels[i])
+            {
+                win->scene->Update(static_cast<float>(deltaTime), false);
+                win->scene->UpdateCamera(static_cast<float>(deltaTime));
                 if (auto* rs = win->scene->GetRenderServices())
                     rs->Views().SetViewpointCamera(win->scene->GetCameraId());
             }

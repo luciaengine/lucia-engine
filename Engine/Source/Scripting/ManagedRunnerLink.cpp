@@ -8,6 +8,7 @@
 #include "Scripting/PathResolver.h"
 #include "Logger/Logger.h"
 
+#include <atomic>
 #include <filesystem>
 
 #ifdef _WIN32
@@ -21,6 +22,11 @@
 
 namespace GameEngine
 {
+
+namespace
+{
+std::atomic<bool> s_NativeAotScriptsLoaded{false};
+} // namespace
 
 constexpr const char* kExportsTypeName =
     "GameEngine.Scripting.Runtime.GameSystemRunnerExports, GameEngine.Scripting.Runtime";
@@ -91,6 +97,7 @@ bool ManagedRunnerLink::TryLoadNativeAOT(InitializeFn& initialize, TickFn& tick,
     initialize = initFn;
     tick = tickFn;
     shutdown = shutdownFn;
+    s_NativeAotScriptsLoaded.store(true, std::memory_order_release);
 
     Logger::Log::Info("[ManagedSystemBridge] NativeAOT exports resolved successfully");
     return true;
@@ -206,6 +213,15 @@ ManagedRunnerLink::~ManagedRunnerLink()
         if (result != 0)
             Logger::Log::Warning("[ManagedSystemBridge] NativeShutdown returned {}", result);
     }
+}
+
+bool HasNativeAotScriptsLoaded()
+{
+#if defined(GE_MOBILE_MANAGED_GAME)
+    return true;
+#else
+    return s_NativeAotScriptsLoaded.load(std::memory_order_acquire);
+#endif
 }
 
 } // namespace GameEngine

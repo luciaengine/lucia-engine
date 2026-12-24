@@ -18,5 +18,9 @@
   <Label id="DecalStartAngleLabel" class="decal-guide-pill decal-guide-start" />
   <Label id="DecalEndAngleLabel" class="decal-guide-pill decal-guide-end" />
   <SceneViewHoverPill id="SceneViewHoverPill" class="scene-view-hover-pill view-overlay-follows-pointer" />
+  <!-- Center dot shown while the controller hover preview button is held -->
+  <UIElement id="SceneViewGamepadReticle" class="scene-view-gamepad-reticle hidden">
+    <UIElement class="scene-view-gamepad-reticle-dot" />
+  </UIElement>
   <UIElement id="SceneViewHdrTestPatternOverlay" class="scene-view-hdr-test-pattern-overlay" />
 </UIElement>

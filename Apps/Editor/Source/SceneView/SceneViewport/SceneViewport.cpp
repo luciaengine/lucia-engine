@@ -11,6 +11,7 @@
 #include "Mathematics/Rect.h"
 #include "Mathematics/Types.h"
 #include "SceneView/SceneViewport/SceneViewCameraGesture.h"
+#include "SceneView/SceneViewport/SceneViewGamepadNavigation.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewEvents.h"
 #include "SceneView/SceneViewProjection.h"
@@ -54,10 +55,11 @@ constexpr std::string_view kRulerBandLeftId = "SceneViewRulerBandLeft";
 constexpr std::string_view kRulerReadoutId = "SceneViewRulerReadout";
 constexpr std::string_view kMeasureOverlayId = "SceneViewMeasureOverlay";
 constexpr std::string_view kHoverPillId = "SceneViewHoverPill";
+constexpr std::string_view kGamepadReticleId = "SceneViewGamepadReticle";
 constexpr std::string_view kRotationGizmoId = "ViewportRotationGizmo";
-constexpr std::array<std::string_view, 9> kRequiredIds = {
+constexpr std::array<std::string_view, 10> kRequiredIds = {
     kLabelId, kRulerOverlayId, kRulerBandTopId, kRulerBandLeftId, kRulerReadoutId, kMeasureOverlayId,
-    kRotationGizmoId, "SceneViewHdrTestPatternOverlay", kHoverPillId};
+    kRotationGizmoId, "SceneViewHdrTestPatternOverlay", kHoverPillId, kGamepadReticleId};
 
 /// The names one slot gives its pane: the id suffix of every child, the label's id suffix and the label's text.
 struct SlotNames
@@ -110,6 +112,9 @@ std::uint32_t s_NextImageIndex = 0;
 constexpr float kMaxPitchDeg = 89.9f;
 // The pointer travel in pixels a Shift + pan sums before it locks to one axis.
 constexpr float kPanAxisDeadZonePx = 4.0f;
+constexpr float kGamepadPanViewportHeightsPerSec = 0.85f;
+constexpr float kGamepadZoomDollyUnitsPerSec = 100.0f;
+constexpr float kGamepadPixelZoomStepsPerSec = 4.0f;
 
 /// The camera input of one frame: the look and dolly deltas and the held move keys.
 struct CameraMotion
@@ -350,6 +355,7 @@ void SceneViewport::SetSlot(const std::string& slot)
                                  layout->FindById(HashStringId(kRulerBandLeftId)),
                                  dynamic_cast<Label*>(layout->FindById(HashStringId(kRulerReadoutId))));
     m_HoverPill = dynamic_cast<SceneViewHoverPill*>(layout->FindById(HashStringId(kHoverPillId)));
+    m_GamepadReticle = layout->FindById(HashStringId(kGamepadReticleId));
     m_RotationGizmo = dynamic_cast<ViewportRotationGizmo*>(layout->FindById(HashStringId(kRotationGizmoId)));
     if (m_RotationGizmo)
         m_RotationGizmo->SetPane(this, static_cast<size_t>(names - kSlotNames.data()));
@@ -369,6 +375,9 @@ void SceneViewport::Bind(const SceneViewportBinding& binding)
 {
     // The drag preview lives in the bound world: clear it while that binding is still the pane's.
     m_Drop->SetDropPreview(UI::Interaction::DropPreviewState{});
+    m_GamepadHoverPreviewActive = false;
+    m_GamepadToggleSelectWasDown = false;
+    SetGamepadReticleVisible(false);
     m_Binding = binding;
     if (binding.Controller && m_ImageName.empty())
         m_ImageName = std::string(kImageNamePrefix) + std::to_string(s_NextImageIndex++);
@@ -389,17 +398,31 @@ ECS::World* SceneViewport::GetWorld() const
     return m_Binding.Controller ? &m_Binding.Controller->GetWorld() : nullptr;
 }
 
+void SceneViewport::SetGamepadReticleVisible(bool visible)
+{
+    if (!m_GamepadReticle)
+        return;
+    if (visible)
+        m_GamepadReticle->RemoveClass("hidden");
+    else
+        m_GamepadReticle->AddClass("hidden");
+}
+
 void SceneViewport::UpdateHoverPill()
 {
     if (!m_HoverPill)
         return;
     const SceneViewController* controller = m_Binding.Controller;
+    const bool showForGamepad = m_GamepadHoverPreviewActive;
     // The pill covers the measure labels, so it hides while the measure tool is on.
-    if (!controller || !m_PointerInside || m_MeasureSettings.Enabled)
+    if (!controller || (!m_PointerInside && !showForGamepad) || m_MeasureSettings.Enabled)
     {
         m_HoverPill->Hide();
         return;
     }
+
+    const Mathematics::Vector2 pillAnchor =
+        showForGamepad ? Mathematics::Vector2(GetLayoutWidth() * 0.5f, GetLayoutHeight() * 0.5f) : m_PointerLocal;
 
     // The active tool's text (a snap), during the tool's own drags too, else the text of the overlay under a
     // resting pointer (a junction marker), takes the place of the pick's name.
@@ -409,14 +432,14 @@ void SceneViewport::UpdateHoverPill()
         toolText = &controller->GetOverlayHoverText();
     if (toolText && !toolText->empty())
     {
-        m_HoverPill->Show(*toolText, true, m_PointerLocal, HoverPillLabels());
+        m_HoverPill->Show(*toolText, true, pillAnchor, HoverPillLabels());
         return;
     }
 
     // The active tool's status (what its next click needs) takes the place of the pick's name, at the bottom center.
     if (const std::string_view status = activeTool ? activeTool->StatusText() : std::string_view{}; !status.empty())
     {
-        m_HoverPill->Show(std::string(status), false, m_PointerLocal, HoverPillLabels());
+        m_HoverPill->Show(std::string(status), false, pillAnchor, HoverPillLabels());
         return;
     }
 
@@ -433,7 +456,7 @@ void SceneViewport::UpdateHoverPill()
         m_HoverPill->Hide();
         return;
     }
-    m_HoverPill->Show(text, settings.GetHoverNamePillNearCursor(), m_PointerLocal, HoverPillLabels());
+    m_HoverPill->Show(text, settings.GetHoverNamePillNearCursor(), pillAnchor, HoverPillLabels());
 }
 
 SceneViewHoverPillLabels SceneViewport::HoverPillLabels() const
@@ -597,13 +620,19 @@ void SceneViewport::ConstrainPanDeltaToShiftAxis(bool shiftHeld, Mathematics::Ve
     m_PanAxisSum = Mathematics::Vector2();
 }
 
-bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool consumeInput)
+bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool consumeInput, bool allowGamepad)
 {
     SceneViewController* controller = m_Binding.Controller;
     if (!controller || !m_DrivesCamera)
+    {
+        m_GamepadHoverPreviewActive = false;
+        m_GamepadToggleSelectWasDown = false;
+        SetGamepadReticleVisible(false);
         return false;
+    }
     GE_CPU_PROFILE_SCOPE("SceneViewport.Tick");
 
+    const Editor::SceneViewSettings& settings = Editor::SceneViewSettings::Get();
     SceneViewCameraGesture& gesture = m_CameraGesture;
     const bool interacting = gesture.IsInteracting();
     const bool orbiting = gesture.IsOrbiting();
@@ -611,13 +640,32 @@ bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool con
     if (interacting && input && consumeInput)
         motion = ReadCameraMotion(*input, gesture);
 
+    SceneViewGamepadInput gamepad;
+    const bool gamepadAllowed = allowGamepad && input && consumeInput && !gesture.Dragging;
+    if (gamepadAllowed)
+    {
+        gamepad = SampleSceneViewGamepadNavigation(*input, deltaSeconds, controller->UsesFixedViewPanControls(),
+                                                   settings.GetLookSensitivity(), settings.GetInvertY(),
+                                                   settings.GetFastMoveMultiplier());
+    }
+
     // The first orbit frame skips the look delta, so the orbit pivot does not drift.
     const bool firstOrbitFrame = gesture.ConsumeFirstOrbitFrame();
     if ((gesture.IsLooking() || orbiting) && (motion.LookYawDelta != 0.0f || motion.LookPitchDelta != 0.0f) &&
         !firstOrbitFrame)
         ApplyLookDelta(motion.LookYawDelta, motion.LookPitchDelta);
+    if (gamepad.HasCameraMotion && (gamepad.LookYawDeltaDeg != 0.0f || gamepad.LookPitchDeltaDeg != 0.0f))
+        ApplyLookDelta(gamepad.LookYawDeltaDeg, gamepad.LookPitchDeltaDeg);
 
-    const float speedMultiplier = motion.Faster ? Editor::SceneViewSettings::Get().GetFastMoveMultiplier() : 1.0f;
+    Mathematics::Vector3 moveInput(
+        (motion.Right ? 1.0f : 0.0f) - (motion.Left ? 1.0f : 0.0f),
+        (motion.Up ? 1.0f : 0.0f) - (motion.Down ? 1.0f : 0.0f),
+        (motion.Forward ? 1.0f : 0.0f) - (motion.Backward ? 1.0f : 0.0f));
+    if (gamepad.HasCameraMotion)
+        moveInput = moveInput + gamepad.MoveInput;
+
+    const float speedMultiplier =
+        gamepad.HasCameraMotion ? gamepad.SpeedMultiplier : (motion.Faster ? settings.GetFastMoveMultiplier() : 1.0f);
 
     // The size is set before the camera update, so frustum culling uses this frame's layout size.
     std::uint32_t width = 1;
@@ -631,18 +679,100 @@ bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool con
     controller->UpdateOrbit(gesture.IsOrbiting());
     if (gesture.Dollying && motion.DollyDelta != 0.0f)
         controller->UpdateDolly(motion.DollyDelta);
-    controller->Update(deltaSeconds, motion.Forward, motion.Backward, motion.Left, motion.Right, motion.Up,
-                       motion.Down, speedMultiplier);
-    controller->UpdateCamera(deltaSeconds, motion.Forward, motion.Backward, motion.Left, motion.Right, motion.Up,
-                             motion.Down, speedMultiplier);
+    if (gamepad.HasCameraMotion && controller->UsesFixedViewPanControls())
+    {
+        const float viewportHeightPx = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : static_cast<float>(height);
+        if (gamepad.PanAxes.x != 0.0f || gamepad.PanAxes.y != 0.0f)
+        {
+            const float panPx =
+                viewportHeightPx * kGamepadPanViewportHeightsPerSec * gamepad.SpeedMultiplier * deltaSeconds;
+            // UpdatePan uses canvas-drag sign conventions (negative deltaX moves camera right).
+            controller->UpdatePan(-gamepad.PanAxes.x * panPx, gamepad.PanAxes.y * panPx, viewportHeightPx);
+        }
+        if (gamepad.ZoomAxis != 0.0f)
+        {
+            if (controller->Is2DMode() && settings.GetPixelPerfect2D())
+            {
+                if ((m_GamepadPixelZoomAccum > 0.0f && gamepad.ZoomAxis < 0.0f) ||
+                    (m_GamepadPixelZoomAccum < 0.0f && gamepad.ZoomAxis > 0.0f))
+                    m_GamepadPixelZoomAccum = 0.0f;
+                m_GamepadPixelZoomAccum += gamepad.ZoomAxis * kGamepadPixelZoomStepsPerSec * deltaSeconds;
+                const int step = static_cast<int>(std::trunc(m_GamepadPixelZoomAccum));
+                if (step != 0)
+                {
+                    m_GamepadPixelZoomAccum -= static_cast<float>(step);
+                    const float viewW = GetLayoutWidth() > 1.0f ? GetLayoutWidth() : static_cast<float>(width);
+                    controller->ZoomPixelPerfectAtCursor(step, viewW * 0.5f, viewportHeightPx * 0.5f, viewW,
+                                                         viewportHeightPx);
+                }
+            }
+            else
+            {
+                m_GamepadPixelZoomAccum = 0.0f;
+                // UpdateDolly zooms in on negative deltaY.
+                controller->UpdateDolly(-gamepad.ZoomAxis * kGamepadZoomDollyUnitsPerSec * deltaSeconds);
+            }
+        }
+        else
+        {
+            m_GamepadPixelZoomAccum = 0.0f;
+        }
+    }
+    else
+    {
+        m_GamepadPixelZoomAccum = 0.0f;
+    }
+
+    const bool cameraMoved = moveInput.LengthSquared() > 0.0f || gamepad.HasCameraMotion;
+    controller->Update(deltaSeconds, cameraMoved);
+    controller->UpdateCamera(deltaSeconds, moveInput, speedMultiplier);
     if (Engine::Renderer::RenderServices* renderServices = controller->GetRenderServices())
         renderServices->Views().SetViewpointCamera(controller->GetCameraId());
+
+    const bool hoverPreviewActive = gamepadAllowed && gamepad.HoverPreviewHeld && !m_MeasureSettings.Enabled;
+    SetGamepadReticleVisible(hoverPreviewActive);
+    if (hoverPreviewActive)
+    {
+        using namespace Editor::SceneTools;
+        const float viewW = GetLayoutWidth() > 1.0f ? GetLayoutWidth() : static_cast<float>(width);
+        const float viewH = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : static_cast<float>(height);
+        ScenePointerEvent hoverEv{};
+        hoverEv.viewX = viewW * 0.5f;
+        hoverEv.viewY = viewH * 0.5f;
+        hoverEv.viewW = viewW;
+        hoverEv.viewH = viewH;
+        hoverEv.button = PointerButton::None;
+        hoverEv.phase = PointerPhase::Move;
+        hoverEv.forceHover = true;
+        controller->PopulatePointerEvent(hoverEv);
+        controller->HandleHoverDetection(hoverEv);
+
+        if (gamepad.ToggleSelectionHeld && !m_GamepadToggleSelectWasDown)
+        {
+            ScenePointerEvent pickEv{};
+            pickEv.viewX = viewW * 0.5f;
+            pickEv.viewY = viewH * 0.5f;
+            pickEv.viewW = viewW;
+            pickEv.viewH = viewH;
+            pickEv.button = PointerButton::Left;
+            pickEv.phase = PointerPhase::Down;
+            pickEv.ctrl = true;
+            controller->PopulatePointerEvent(pickEv);
+            controller->PickViaClickThrough(pickEv, /*clearOnMiss=*/false);
+        }
+    }
+    else if (m_GamepadHoverPreviewActive)
+    {
+        controller->SetHoverEntity({});
+    }
+    m_GamepadHoverPreviewActive = hoverPreviewActive;
+    m_GamepadToggleSelectWasDown = gamepadAllowed ? gamepad.ToggleSelectionHeld : false;
 
     // A tween moves the controller's angles; the gesture follows them.
     const auto pose = controller->GetCameraPose();
     gesture.YawDeg = pose.YawDeg;
     gesture.PitchDeg = pose.PitchDeg;
-    return interacting;
+    return interacting || gamepad.Active;
 }
 
 void SceneViewport::SetMeasureSettings(const SceneViewportMeasureSettings& settings)

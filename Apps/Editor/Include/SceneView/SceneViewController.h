@@ -271,14 +271,12 @@ class SceneViewController
     void OnCameraTweenFinish();
 
     // General Update for scene view
-    void Update(float deltaSeconds, bool moveForward, bool moveBackward, bool moveLeft, bool moveRight,
-                bool moveUp, bool moveDown, float speedMultiplier);
+    void Update(float deltaSeconds, bool cameraMoved = false);
 
     // FPS-style camera integration step (called once per frame from the editor).
-    // speedMultiplier allows for faster movement (e.g., 2.0f when Shift is held).
-    // moveUp / moveDown are world +Y / -Y (Q/E while RMB look is held).
-    void UpdateCamera(float deltaSeconds, bool moveForward, bool moveBackward, bool moveLeft, bool moveRight,
-                      bool moveUp = false, bool moveDown = false, float speedMultiplier = 1.0f);
+    // moveInput is local right (x), world vertical (y), and forward (z), each in [-1, 1].
+    void UpdateCamera(float deltaSeconds, const Mathematics::Vector3& moveInput = Mathematics::Vector3(),
+                      float speedMultiplier = 1.0f);
 
     // Update cached viewport dimensions before UpdateCamera so frustum culling
     // uses the current frame's layout size during the ECS update phase.

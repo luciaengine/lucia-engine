@@ -49,6 +49,7 @@ public:
         float DeltaSeconds = 0.0f;
         SceneViewController* ActiveInputController = nullptr;
         bool InputConsumed = false;
+        bool AllowGamepad = false;
     };
 
     SceneViewRenderCoordinator() = delete;
@@ -57,6 +58,8 @@ public:
     static SceneViewPanel* SyncMountedPanelControllers(EditorWindowContext* ctx);
     /// Visits every live viewport (SceneViewportRegistry) mounted in the window's UI.
     static void ForEachLiveViewport(EditorWindowContext* ctx, FunctionRef<void(SceneViewport&)> visit);
+    /// True when the window has a live renderable viewport that drives its controller's camera.
+    static bool HasRenderableDrivingViewport(EditorWindowContext* ctx);
     /// Ticks the camera of every live viewport of the window; the first interacting viewport takes the input.
     static void TickLiveViewports(EditorWindowContext* ctx, InputFrame& frame);
     static void ForEachController(EditorWindowContext* windowContext,

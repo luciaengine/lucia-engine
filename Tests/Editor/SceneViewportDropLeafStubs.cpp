@@ -4,6 +4,7 @@
 // gizmos are built empty on a world.
 
 #include "SceneViewportDropLeafStubs.h"
+#include "SceneViewportLeafStubs.h"
 
 #include "Assets/AssetCreation.h"
 #include "Assets/DownloadPillOverlay.h"
@@ -105,7 +106,11 @@ Mathematics::WorldRay SceneViewController::MakePointerRay(float viewX, float vie
     Editor::TestStubs::PointerRayCalls().push_back({this, viewX, viewY, viewWidth, viewHeight});
     return {};
 }
-void SceneViewController::SetHoverEntity(ECS::EntityHandle, bool, HoverEntitySource) {}
+void SceneViewController::SetHoverEntity(ECS::EntityHandle entity, bool, HoverEntitySource)
+{
+    if (!entity.IsValid())
+        ++Editor::TestStubs::CameraTick().ClearHoverCalls;
+}
 void SceneViewportEdits::MarkStructureChanged() {}
 
 std::filesystem::path PolyhavenService::GetThumbnailPath(const std::string&)
