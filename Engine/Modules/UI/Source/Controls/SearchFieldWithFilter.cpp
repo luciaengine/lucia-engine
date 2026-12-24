@@ -53,7 +53,6 @@ SearchFieldWithFilter::SearchFieldWithFilter()
     m_Filter = filter.get();
     m_Filter->AddClass("search-field-with-filter-dropdown");
     m_Filter->AddClass("hidden");
-    m_Filter->SetFocusProxy(m_Field);
     m_Filter->SetAutoWidthPopup(true);
     m_Filter->SetOnValueChanged([this](const std::string& value) {
         if (value == m_DefaultFilterValue)

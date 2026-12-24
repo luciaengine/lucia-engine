@@ -699,7 +699,10 @@ void Dropdown::EnsureHeader()
         if (m_Mode == Mode::Native)
             OpenMenuNative();
         else
+        {
+            e.Capture(this);
             OpenMenuUi();
+        }
 
         e.Stop();
     });

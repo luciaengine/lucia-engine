@@ -8,6 +8,7 @@
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/EnumField.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/SearchFieldWithFilter.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 #include "UI/Internal/DropdownAccess.h"
@@ -2380,4 +2381,119 @@ TEST(DropdownTests, AStyleDisplayNoneScrollbarStopsWaitingAfterBoundedPasses)
     fixture.Settle();
     EXPECT_FLOAT_EQ(scroll->GetScrollY(), 0.0f)
         << "bounded settled passes did not clear pending open scroll when CSS kept the vertical scrollbar at display: none";
+}
+
+namespace
+{
+
+constexpr char kSearchFilterArrowCss[] = R"(
+#root { display: flex; flex-direction: column; width: 400px; height: 200px; padding: 20px; }
+.search-field-with-filter { position: relative; width: 240px; height: 26px; }
+.search-field-with-filter-input { width: 240px; height: 26px; }
+.search-field-with-filter-input TextInput { width: 100%; height: 100%; }
+.search-field-with-filter-dropdown { position: absolute; right: 24px; top: 4px; width: 16px; height: 18px; }
+.dropdown-header { width: 16px; height: 18px; }
+.dropdown-chevron { width: 8px; height: 8px; }
+.dropdown-items { display: none; position: absolute; right: 0; top: 20px; width: 120px; height: 60px; }
+.dropdown-items.open { display: flex; flex-direction: column; }
+)";
+
+SearchFieldWithFilter* BuildSearchFieldWithFilterFixture(UITesting::IsolatedUIFixture& fixture)
+{
+    const bool built = fixture.Build(1.0f, R"(<uielement id="root"></uielement>)", kSearchFilterArrowCss);
+    if (!fixture.DeviceAvailable())
+        return nullptr;
+    EXPECT_TRUE(built) << fixture.Diagnostic();
+    auto owned = std::make_unique<SearchFieldWithFilter>();
+    SearchFieldWithFilter* search = owned.get();
+    search->SetFieldId("search");
+    search->SetFilterOptions({
+        {"all", "All", ""},
+        {"name", "Name", ""},
+    }, 0);
+    fixture.Element("root")->AddChild(std::move(owned));
+    fixture.Settle();
+    return search;
+}
+
+void ClickAt(UITesting::IsolatedUIFixture& fixture, float x, float y)
+{
+    fixture.Manager().OnMouseMove(x, y);
+    fixture.StepFrame();
+    fixture.Manager().OnMouseButton(0, true);
+    fixture.StepFrame();
+    fixture.Manager().OnMouseButton(0, false);
+    fixture.Settle();
+}
+
+} // namespace
+
+TEST(DropdownTests, SearchFieldFilterArrowClickTogglesOpenOnRelease)
+{
+    UITesting::IsolatedUIFixture fixture;
+    SearchFieldWithFilter* search = BuildSearchFieldWithFilterFixture(fixture);
+    if (!fixture.DeviceAvailable())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_NE(search, nullptr);
+
+    Dropdown* filter = search->GetFilter();
+    UIElement* header = filter->GetHeaderContainer();
+    ASSERT_NE(header, nullptr);
+    const float cx = header->GetLayoutX() + header->GetLayoutWidth() * 0.5f;
+    const float cy = header->GetLayoutY() + header->GetLayoutHeight() * 0.5f;
+
+    EXPECT_FALSE(filter->IsMenuOpen());
+    ClickAt(fixture, cx, cy);
+    EXPECT_TRUE(filter->IsMenuOpen()) << "Filter popup closed when releasing the mouse button on its arrow";
+
+    ClickAt(fixture, cx, cy);
+    EXPECT_FALSE(filter->IsMenuOpen()) << "Second click on the filter arrow did not toggle the popup closed";
+}
+
+TEST(DropdownTests, SearchFieldFilterArrowDragOffHeaderBeforeReleaseStaysOpen)
+{
+    UITesting::IsolatedUIFixture fixture;
+    SearchFieldWithFilter* search = BuildSearchFieldWithFilterFixture(fixture);
+    if (!fixture.DeviceAvailable())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_NE(search, nullptr);
+
+    Dropdown* filter = search->GetFilter();
+    UIElement* header = filter->GetHeaderContainer();
+    UIElement* field = search->GetField();
+    ASSERT_NE(header, nullptr);
+    ASSERT_NE(field, nullptr);
+
+    fixture.Manager().OnMouseMove(header->GetLayoutX() + header->GetLayoutWidth() * 0.5f,
+                                  header->GetLayoutY() + header->GetLayoutHeight() * 0.5f);
+    fixture.StepFrame();
+    fixture.Manager().OnMouseButton(0, true);
+    fixture.StepFrame();
+    fixture.Manager().OnMouseMove(field->GetLayoutX() + 12.0f,
+                                  field->GetLayoutY() + field->GetLayoutHeight() * 0.5f);
+    fixture.StepFrame();
+    fixture.Manager().OnMouseButton(0, false);
+    fixture.Settle();
+
+    EXPECT_TRUE(filter->IsMenuOpen()) << "Releasing slightly off the filter arrow closed the popup";
+}
+
+TEST(DropdownTests, SearchFieldFilterArrowOutsideClickClosesMenu)
+{
+    UITesting::IsolatedUIFixture fixture;
+    SearchFieldWithFilter* search = BuildSearchFieldWithFilterFixture(fixture);
+    if (!fixture.DeviceAvailable())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_NE(search, nullptr);
+
+    Dropdown* filter = search->GetFilter();
+    UIElement* header = filter->GetHeaderContainer();
+    ASSERT_NE(header, nullptr);
+
+    ClickAt(fixture, header->GetLayoutX() + header->GetLayoutWidth() * 0.5f,
+            header->GetLayoutY() + header->GetLayoutHeight() * 0.5f);
+    ASSERT_TRUE(filter->IsMenuOpen());
+
+    ClickAt(fixture, 600.0f, 400.0f);
+    EXPECT_FALSE(filter->IsMenuOpen());
 }
