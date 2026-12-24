@@ -256,7 +256,8 @@ class WorkStealingThreadPool
      * @note JobPriority::Background publishes into the Background lane, polled
      *       last by every consumer, and JobPriority::Awaited into the Awaited
      *       lane, polled first; Cancel, Wait and shutdown cancellation
-     *       behave exactly as for Normal.
+     *       behave exactly as for Normal. Work published from a Background body
+     *       stays in the Background lane.
      */
     template <typename F, typename = std::enable_if_t<std::is_invocable_v<F&>>>
     TaskHandle Submit(F&& task, JobPriority priority = JobPriority::Normal);
@@ -309,7 +310,8 @@ class WorkStealingThreadPool
      * the queues on the calling thread: bare tasks (this one and possibly other
      * callers') execute, handle and graph tasks are cancelled. After Shutdown()
      * has returned, the callable therefore runs synchronously on the calling
-     * thread. The rule is the same for every priority class.
+     * thread. The rule is the same for every priority class. Work published
+     * from a Background body stays in the Background lane.
      */
     template <typename F, typename = std::enable_if_t<std::is_invocable_v<F&>>>
     void EnqueueWork(F&& func, JobPriority priority = JobPriority::Normal);
@@ -369,7 +371,8 @@ class WorkStealingThreadPool
      * returned the batch executes synchronously on the calling thread; a batch
      * racing Shutdown() re-checks after its publish and drains. Every callable
      * runs exactly once: on a worker, in Shutdown()'s post-join drain, or on
-     * this thread. The rule is the same for every priority class.
+     * this thread. The rule is the same for every priority class. Work
+     * published from a Background body stays in the Background lane.
      */
     template <typename F, typename = std::enable_if_t<std::is_invocable_v<F&>>>
     void EnqueueWorkBatch(F* funcs, size_t count, JobPriority priority = JobPriority::Normal);
@@ -887,6 +890,12 @@ class WorkStealingThreadPool
     // a job run on the caller's behalf (a participating Wait's tagged job, a
     // Run whose enqueue failed) runs as.
     static JobContext CallerContext();
+    // Work spawned from a Background body stays Background so background builds cannot
+    // escalate child tasks into the Normal or Awaited lanes.
+    static JobPriority ClampSubmittedPriority(JobPriority requested)
+    {
+        return CallerContext().Class == JobPriority::Background ? JobPriority::Background : requested;
+    }
 
     // The calling thread's scheduling class (Platform::GetCurrentThreadSchedulingClass), which a Run
     // stores on the counter's tagged queue; out of line, so that this header does not include the platform header.
@@ -1572,6 +1581,7 @@ TaskHandle WorkStealingThreadPool::Submit(F&& task, JobPriority priority)
     UniquePtr<Detail::SubmitTask<std::decay_t<F>>> envelope;
     TaskHandle handle = CreateHandleEnvelope(envelope, std::forward<F>(task));
     const TaskId taskId = handle.GetId();
+    priority = ClampSubmittedPriority(priority);
     EnqueueTaskGlobal(std::move(envelope), priority);
 
     // The gate above can pass just before Shutdown() sets the flag and runs
@@ -1655,6 +1665,7 @@ void WorkStealingThreadPool::EnqueueWork(F&& func, JobPriority priority)
 {
     // Slab-pooled envelope: a freelist pop on this thread, a freelist push on
     // the executing worker.
+    priority = ClampSubmittedPriority(priority);
     auto task = MakeTaskEnvelope<Detail::BareWorkTask<std::decay_t<F>>>(std::forward<F>(func));
     EnqueueTaskGlobal(std::move(task), priority);
 
@@ -1682,6 +1693,7 @@ void WorkStealingThreadPool::EnqueueWorkBatch(F* funcs, size_t count, JobPriorit
     {
         return;
     }
+    priority = ClampSubmittedPriority(priority);
 
     // Inline mode: batch work executes synchronously on the caller. Each
     // callable rides a slab-pooled envelope (the one threaded mode publishes)

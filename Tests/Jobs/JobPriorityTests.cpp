@@ -637,6 +637,56 @@ TEST(JobPriorityTest, AwaitedBodyForksStayAwaited)
 }
 
 /**
+ * @brief Submit(F&&), EnqueueWork and EnqueueWorkBatch called from a Background
+ * body stay in the Background lane, including when Normal or Awaited is passed,
+ * so background builds cannot escalate child work into Normal/Awaited lanes.
+ */
+TEST(JobPriorityTest, BackgroundBodySubmitsAndBatchesStayBackground)
+{
+    constexpr uint64_t kSmallBatch = 4;
+    constexpr uint64_t kBulkBatch = 64;
+    constexpr uint64_t kExpectedTotal = 3 + kSmallBatch + kBulkBatch;
+
+    std::atomic<uint64_t> completed{0};
+    std::atomic<uint64_t> mismatch{0};
+    std::atomic<bool> spawned{false};
+    WorkStealingThreadPool pool(4);
+    const auto before = pool.GetStatistics();
+
+    auto record = [&completed, &mismatch] {
+        if (std::string_view(WorkStealingThreadPool::GetCurrentJobForTests()) != "Background") {
+            mismatch.fetch_add(1, std::memory_order_relaxed);
+        }
+        completed.fetch_add(1, std::memory_order_relaxed);
+    };
+
+    pool.EnqueueWork(
+        [&] {
+            TaskHandle defaultSubmit = pool.Submit(record);
+            TaskHandle awaitedSubmit = pool.Submit(record, JobPriority::Awaited);
+            pool.EnqueueWork(record);
+
+            std::vector<decltype(record)> smallBatch(kSmallBatch, record);
+            pool.EnqueueWorkBatch(std::span(smallBatch));
+
+            std::vector<decltype(record)> bulkBatch(kBulkBatch, record);
+            pool.EnqueueWorkBatch(std::span(bulkBatch));
+
+            (void)defaultSubmit;
+            (void)awaitedSubmit;
+            spawned.store(true, std::memory_order_release);
+        },
+        JobPriority::Background);
+
+    ASSERT_TRUE(WaitUntil([&] { return spawned.load(std::memory_order_acquire); }, std::chrono::seconds(10)));
+    ASSERT_TRUE(WaitUntil([&] { return completed.load(std::memory_order_acquire) == kExpectedTotal; },
+                          std::chrono::seconds(10)));
+    EXPECT_EQ(mismatch.load(), 0u) << "a child task spawned from a Background body escaped the Background lane";
+    EXPECT_EQ(pool.GetStatistics().LocalPushes, before.LocalPushes);
+    pool.Shutdown();
+}
+
+/**
  * @brief The shutdown-contract decision, pinned for a class lane (design doc
  * §3): priority changes scheduling, never lifetime.
  *  - Queued BARE tasks on the lane EXECUTE in the F13 post-join drain (a

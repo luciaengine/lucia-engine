@@ -630,16 +630,14 @@ TEST(CurrentJobContextTest, AnInlinePoolRunsEachJobAsTheClassGivenAtPublish) {
     pool.EnqueueWorkBatch(&batch, 1, JobPriority::Background);
     (void)pool.Submit([&] { seen.Record(); }, std::span<const TaskHandle>{});
     channel.Enqueue([&] { seen.Record(); });
-    pool.EnqueueWork(
-        [&] {
-            seen.Record();
-            pool.EnqueueWork([&] { seen.Record(); });
-            seen.Record();
-        },
-        JobPriority::Background);
+    pool.EnqueueWork([&] {
+        seen.Record();
+        pool.EnqueueWork([&] { seen.Record(); }, JobPriority::Background);
+        seen.Record();
+    });
 
     EXPECT_EQ(seen.Jobs(), (std::vector<std::string>{"Normal", "Background", "Background", "Normal", kChannelName,
-                                                     "Background", "Normal", "Background"}));
+                                                     "Normal", "Background", "Normal"}));
     EXPECT_FALSE(WorkStealingThreadPool::IsExecutingJob());
 }
 
