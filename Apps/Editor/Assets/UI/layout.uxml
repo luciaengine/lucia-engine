@@ -62,6 +62,7 @@
         <DockablePanel id="GameLogicGraph" type="GameLogicGraphPanel" title="Game Logic Graph" />
         <DockablePanel id="TilePalette" type="TilePalettePanel" title="Tile Palette" />
         <DockablePanel id="TileSetEditor" type="TileSetEditorPanel" title="Tile Set Editor" />
+        <DockablePanel id="SpriteFramesEditor" type="SpriteFramesEditorPanel" title="Sprite Frames" />
         <DockablePanel id="Build" type="BuildPanel" title="Build" />
         <DockablePanel id="Animation" type="AnimationWindowPanel" title="Animation"
                       layout="panels/AnimationWindowPanel.uxml" style="panels/AnimationWindowPanel.css" />

@@ -174,6 +174,7 @@
 #include "MovieRecorderToolbarMenu.h"
 #include "Panels/TilePalettePanel.h"
 #include "Panels/TileSetEditorPanel.h"
+#include "Panels/SpriteFramesEditorPanel.h"
 #include "Thumbnails/SpriteFramesThumbnailHandler.h"
 #include "Thumbnails/TileThumbnailHandler.h"
 #include "TileMap/TileMapEditorIntegration.h"
@@ -4867,6 +4868,7 @@ bool EditorApplication::Initialize()
         openActions.ShowInInspector = std::bind_front(&EditorApplication::ShowAssetInInspector, this);
         openActions.OpenInAnimationWindow = std::bind_front(&EditorApplication::OpenAnimationAsset, this);
         openActions.OpenInTileSetEditor = std::bind_front(&EditorApplication::OpenTileSetAsset, this);
+        openActions.OpenInSpriteFramesEditor = std::bind_front(&EditorApplication::OpenSpriteFramesAsset, this);
         Editor::RegisterBuiltInAssetOpeners(Editor::AssetOpenerRegistry::Get(), std::move(openActions));
         const std::function<void(const std::filesystem::path&)> openAsset = [](const std::filesystem::path& path)
         {
@@ -5953,6 +5955,15 @@ bool EditorApplication::Initialize()
             tileMap.UI = main ? main->ui.get() : nullptr;
             m_TileMapEditor = std::make_unique<Editor::TileMapEditorIntegration>();
             m_TileMapEditor->Attach(tileMap);
+        }
+        if (SpriteFramesEditorPanel* spriteFramesPanel = FindFirstPanelOfType<SpriteFramesEditorPanel>(m_PanelStorage))
+        {
+            if (editorCtx)
+                spriteFramesPanel->SetContext(editorCtx);
+            if (m_PanelManager)
+                m_PanelManager->RegisterUpdateCallback(
+                    spriteFramesPanel,
+                    [spriteFramesPanel](const EditorPanelManager::PanelUpdateContext&) { spriteFramesPanel->Tick(); });
         }
         if (m_EditorToolbar)
             m_EditorToolbar->Refresh();
@@ -7279,6 +7290,16 @@ bool EditorApplication::OpenTileSetAsset(const std::filesystem::path& path)
         m_PanelManager->ShowOrActivatePanel(m_Windows[0].get(), EditorPanelIds::TileSetEditor);
     panel->OpenTileSetPath(path);
     return true;
+}
+
+bool EditorApplication::OpenSpriteFramesAsset(const std::filesystem::path& path)
+{
+    SpriteFramesEditorPanel* panel = FindFirstPanelOfType<SpriteFramesEditorPanel>(m_PanelStorage);
+    if (m_Windows.empty() || !panel)
+        return false;
+    if (m_PanelManager)
+        m_PanelManager->ShowOrActivatePanel(m_Windows[0].get(), EditorPanelIds::SpriteFramesEditor);
+    return panel->OpenSpriteFramesPath(path);
 }
 
 bool EditorApplication::OpenAnimationAsset(const std::filesystem::path& path, Editor::AnimationAssetWindow window)

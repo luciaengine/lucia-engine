@@ -12,6 +12,7 @@
 #include "Panels/BookmarksPanel.h"
 #include "Panels/TilePalettePanel.h"
 #include "Panels/TileSetEditorPanel.h"
+#include "Panels/SpriteFramesEditorPanel.h"
 #include "Panels/BuildPanel.h"
 #include "Panels/CpuProfilerPanel.h"
 #include "Panels/DiffPanel.h"
@@ -135,6 +136,7 @@ constexpr BuiltInPanelType kBuiltInPanelTypes[] = {
     {"UndoHistoryPanel", &MakePanel<UndoHistoryPanel>},
     {"TilePalettePanel", &MakePanel<TilePalettePanel>},
     {"TileSetEditorPanel", &MakePanel<TileSetEditorPanel>},
+    {"SpriteFramesEditorPanel", &MakePanel<SpriteFramesEditorPanel>},
     {"NodeGraphPanel", &MakeMaterialGraphPanel},
     {"ShaderGraphPanel", &MakeMaterialGraphPanel},
     {"AnimationGraphPanel", &MakeAnimationGraphPanel},
@@ -164,6 +166,7 @@ constexpr FallbackDockPanel kFallbackDockPanels[] = {
     {EditorPanelIds::GameLogicGraph, "GameLogicGraphPanel"},
     {EditorPanelIds::TilePalette, "TilePalettePanel"},
     {EditorPanelIds::TileSetEditor, "TileSetEditorPanel"},
+    {EditorPanelIds::SpriteFramesEditor, "SpriteFramesEditorPanel"},
 };
 
 } // namespace

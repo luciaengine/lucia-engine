@@ -38,6 +38,7 @@ class BuiltInAssetOpenersTest : public ::testing::Test
                                                                       : "Animation");
         };
         actions.OpenInTileSetEditor = [this](const std::filesystem::path&) { return Reach("TileSetEditor"); };
+        actions.OpenInSpriteFramesEditor = [this](const std::filesystem::path&) { return Reach("SpriteFramesEditor"); };
         GameEngine::Editor::RegisterBuiltInAssetOpeners(m_Registry, std::move(actions));
     }
 
@@ -183,6 +184,11 @@ TEST_F(BuiltInAssetOpenersTest, ScenesAndAnimationAssetsReachTheirPanels)
 TEST_F(BuiltInAssetOpenersTest, ATileSetOpensInTheTileSetEditor)
 {
     EXPECT_EQ(OpenTarget("Tiles/terrain.tileset"), "TileSetEditor");
+}
+
+TEST_F(BuiltInAssetOpenersTest, ASpriteFramesFileOpensInTheSpriteFramesEditor)
+{
+    EXPECT_EQ(OpenTarget("Sprites/hero.spriteframes"), "SpriteFramesEditor");
 }
 
 TEST_F(BuiltInAssetOpenersTest, AnythingElseGoesToTheOperatingSystem)

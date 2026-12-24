@@ -1888,6 +1888,32 @@ add_test(NAME NineSliceFieldTests
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 
+add_executable(SpriteFramesEditorPanelTests
+	SpriteFramesEditorPanelTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/SpriteFramesEditorPanel.cpp
+)
+target_include_directories(SpriteFramesEditorPanelTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+)
+target_link_libraries(SpriteFramesEditorPanelTests PRIVATE
+	Engine
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(SpriteFramesEditorPanelTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(SpriteFramesEditorPanelTests)
+ge_stage_runtime_dependencies(SpriteFramesEditorPanelTests)
+add_test(NAME SpriteFramesEditorPanelTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:SpriteFramesEditorPanelTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:SpriteFramesEditorPanelTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
+
 # The shared curve editor's axis, reference line and playback marker. Its own
 # target for the reason above; it links EditorSDK for the curve editor settings
 # the playback indicator reads its colour from.

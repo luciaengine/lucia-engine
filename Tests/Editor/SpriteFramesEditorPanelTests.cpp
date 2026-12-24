@@ -1,0 +1,184 @@
+#include <gtest/gtest.h>
+
+#include "Image/Decode.h"
+#include "Image/Encode.h"
+#include "Panels/SpriteFramesEditorPanel.h"
+
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+using namespace GameEngine;
+
+namespace
+{
+
+std::filesystem::path MakeTempDir(const char* prefix)
+{
+    const auto dir = std::filesystem::temp_directory_path() / (std::string(prefix) + "-" + GUID::Generate().ToString());
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+void FillRect(std::vector<uint8_t>& rgba, uint32_t imgW, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h,
+              uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    for (uint32_t y = y0; y < y0 + h; ++y)
+    {
+        for (uint32_t x = x0; x < x0 + w; ++x)
+        {
+            const size_t idx = (static_cast<size_t>(y) * imgW + x) * 4u;
+            rgba[idx + 0] = r;
+            rgba[idx + 1] = g;
+            rgba[idx + 2] = b;
+            rgba[idx + 3] = a;
+        }
+    }
+}
+
+bool WriteSolidPng(const std::filesystem::path& path, uint32_t w, uint32_t h,
+                   uint32_t x0, uint32_t y0, uint32_t rw, uint32_t rh,
+                   uint8_t r, uint8_t g, uint8_t b)
+{
+    std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4u, 0u);
+    FillRect(rgba, w, x0, y0, rw, rh, r, g, b, 255u);
+    return Image::WritePngFile(path, rgba, w, h);
+}
+
+class SpriteFramesEditorPanelTest : public ::testing::Test
+{
+protected:
+    void SetUp() override { m_Dir = MakeTempDir("ge-sf-editor-panel"); }
+    void TearDown() override
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(m_Dir, ec);
+    }
+
+    std::filesystem::path m_Dir;
+};
+
+} // namespace
+
+TEST_F(SpriteFramesEditorPanelTest, GridSlicePivotEditPlaybackAndSaveReload)
+{
+    const auto sheetPath = m_Dir / "sheet.png";
+    // 64x32 sheet with 3 opaque 16x16 cells in row 0, leaving cell (3,0) and row 1 empty.
+    std::vector<uint8_t> rgba(64u * 32u * 4u, 0u);
+    FillRect(rgba, 64, 0, 0, 16, 16, 255, 0, 0, 255);
+    FillRect(rgba, 64, 16, 0, 16, 16, 0, 255, 0, 255);
+    FillRect(rgba, 64, 32, 0, 16, 16, 0, 0, 255, 255);
+    ASSERT_TRUE(Image::WritePngFile(sheetPath, rgba, 64, 32));
+
+    SpriteFramesEditorPanel panel;
+    EXPECT_EQ(panel.DeclaredTabIconClass(), "dock-sprite-frames-editor-icon");
+
+    const GUID sheetGuid = GUID::Generate();
+    Sprite2D::GridSliceOptions opts{};
+    opts.CellWidthPx = 16;
+    opts.CellHeightPx = 16;
+    opts.SkipFullyTransparent = true;
+
+    ASSERT_TRUE(panel.SliceCurrentSheetGrid(sheetPath, sheetGuid, opts, "walk", 10.0f, true));
+    const auto* anim = panel.GetSpriteFrames().FindAnimation("walk");
+    ASSERT_NE(anim, nullptr);
+    ASSERT_EQ(anim->Frames.size(), 3u);
+    EXPECT_EQ(panel.SelectedAnimationName(), "walk");
+    EXPECT_EQ(panel.SelectedFrameIndex(), 0u);
+
+    ASSERT_TRUE(panel.ApplyPivotToSelectedFrame(0.5f, 0.0f));
+    EXPECT_TRUE(anim->Frames[0].HasPivot);
+    EXPECT_FLOAT_EQ(anim->Frames[0].PivotX, 0.5f);
+    EXPECT_FLOAT_EQ(anim->Frames[0].PivotY, 0.0f);
+
+    ASSERT_TRUE(panel.ApplyPivotToSelectedAnimation(0.25f, 0.75f));
+    for (const auto& frame : anim->Frames)
+    {
+        EXPECT_TRUE(frame.HasPivot);
+        EXPECT_FLOAT_EQ(frame.PivotX, 0.25f);
+        EXPECT_FLOAT_EQ(frame.PivotY, 0.75f);
+    }
+
+    // Playback stepping at 10 fps (0.1 s per frame).
+    panel.SetPlaying(true);
+    panel.Update(0.12f);
+    EXPECT_EQ(panel.SelectedFrameIndex(), 1u);
+    panel.Update(0.10f);
+    EXPECT_EQ(panel.SelectedFrameIndex(), 2u);
+
+    const auto outPath = m_Dir / "hero.spriteframes";
+    ASSERT_TRUE(panel.SaveToPath(outPath));
+
+    SpriteFramesEditorPanel reloaded;
+    ASSERT_TRUE(reloaded.OpenSpriteFramesPath(outPath));
+    const auto* rAnim = reloaded.GetSpriteFrames().FindAnimation("walk");
+    ASSERT_NE(rAnim, nullptr);
+    ASSERT_EQ(rAnim->Frames.size(), 3u);
+    EXPECT_FLOAT_EQ(rAnim->Frames[1].PivotX, 0.25f);
+    EXPECT_FLOAT_EQ(rAnim->Frames[1].PivotY, 0.75f);
+    EXPECT_EQ(rAnim->Frames[0].TextureGuid, sheetGuid);
+}
+
+TEST_F(SpriteFramesEditorPanelTest, AutoAlphaSliceFindsSeparateIslands)
+{
+    const auto sheetPath = m_Dir / "islands.png";
+    std::vector<uint8_t> rgba(48u * 24u * 4u, 0u);
+    FillRect(rgba, 48, 2, 2, 10, 12, 255, 128, 0, 255);
+    FillRect(rgba, 48, 22, 4, 8, 8, 0, 200, 255, 255);
+    ASSERT_TRUE(Image::WritePngFile(sheetPath, rgba, 48, 24));
+
+    SpriteFramesEditorPanel panel;
+    Sprite2D::AutoSliceOptions opts{};
+    opts.AlphaThreshold = 1;
+    opts.MergeDistancePx = 0;
+
+    ASSERT_TRUE(panel.SliceCurrentSheetAutoAlpha(sheetPath, GUID::Generate(), opts, "idle", 8.0f, true));
+    const auto* anim = panel.GetSpriteFrames().FindAnimation("idle");
+    ASSERT_NE(anim, nullptr);
+    ASSERT_EQ(anim->Frames.size(), 2u);
+    EXPECT_LT(anim->Frames[0].U0, anim->Frames[1].U0);
+}
+
+TEST_F(SpriteFramesEditorPanelTest, PackFolderBuildsTrimmedAtlasAndAnimation)
+{
+    const auto inputDir = m_Dir / "frames";
+    std::filesystem::create_directories(inputDir);
+    ASSERT_TRUE(WriteSolidPng(inputDir / "01_a.png", 16, 16, 4, 4, 6, 8, 255, 0, 0));
+    ASSERT_TRUE(WriteSolidPng(inputDir / "02_b.png", 16, 16, 2, 2, 10, 10, 0, 255, 0));
+    ASSERT_TRUE(WriteSolidPng(inputDir / "03_c.png", 16, 16, 6, 3, 4, 12, 0, 0, 255));
+
+    const auto outAtlas = m_Dir / "packed_atlas.png";
+    const GUID atlasGuid = GUID::Generate();
+
+    SpriteFramesEditorPanel panel;
+    Sprite2D::AtlasPackOptions opts{};
+    opts.PaddingPx = 2;
+    opts.ExtrudePx = 1;
+    opts.TrimTransparent = true;
+    opts.PowerOfTwo = true;
+
+    ASSERT_TRUE(panel.PackFolderIntoAnimation(inputDir, outAtlas, atlasGuid, "run", opts, 12.0f, true));
+    EXPECT_TRUE(std::filesystem::is_regular_file(outAtlas));
+
+    std::ifstream f(outAtlas, std::ios::binary | std::ios::ate);
+    ASSERT_TRUE(f.is_open());
+    std::vector<uint8_t> bytes(static_cast<size_t>(f.tellg()));
+    f.seekg(0);
+    ASSERT_TRUE(f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())));
+    const Image::Image8 decoded = Image::Decode8(bytes, outAtlas.string(), Image::DecodeChannels::Rgba);
+    ASSERT_TRUE(decoded.Valid);
+    EXPECT_GT(decoded.Width, 0u);
+    EXPECT_GT(decoded.Height, 0u);
+
+    const auto* anim = panel.GetSpriteFrames().FindAnimation("run");
+    ASSERT_NE(anim, nullptr);
+    ASSERT_EQ(anim->Frames.size(), 3u);
+    EXPECT_EQ(anim->Frames[0].Name, "01_a");
+    EXPECT_EQ(anim->Frames[1].Name, "02_b");
+    EXPECT_EQ(anim->Frames[2].Name, "03_c");
+    for (const auto& frame : anim->Frames)
+    {
+        EXPECT_EQ(frame.TextureGuid, atlasGuid);
+        EXPECT_TRUE(frame.HasPivot);
+    }
+}

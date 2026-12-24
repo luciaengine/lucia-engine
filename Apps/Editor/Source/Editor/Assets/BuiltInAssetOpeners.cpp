@@ -81,6 +81,8 @@ void RegisterBuiltInAssetOpeners(AssetOpenerRegistry& registry, BuiltInAssetOpen
                        { return shared->OpenInAnimationWindow(path, AnimationAssetWindow::Animation); }});
     registry.Register({"tileSet", [](std::string_view ext) { return ext == ".tileset"; },
                        [shared](const std::filesystem::path& path) { return shared->OpenInTileSetEditor(path); }});
+    registry.Register({"spriteFrames", [](std::string_view ext) { return ext == ".spriteframes"; },
+                       [shared](const std::filesystem::path& path) { return shared->OpenInSpriteFramesEditor(path); }});
 }
 
 } // namespace GameEngine::Editor
