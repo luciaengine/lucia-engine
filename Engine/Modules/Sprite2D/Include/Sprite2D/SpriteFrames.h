@@ -56,9 +56,17 @@ public:
     void Unload() override;
 
     bool SaveToData(Vector<uint8>& outData) const;
+    bool SaveToFile(const std::filesystem::path& path) const;
 
     const std::vector<SpriteFrameAnimation>& Animations() const { return m_Animations; }
+    std::vector<SpriteFrameAnimation>& Animations() { return m_Animations; }
     const SpriteFrameAnimation* FindAnimation(const std::string& name) const;
+    SpriteFrameAnimation* FindAnimation(const std::string& name);
+    SpriteFrameAnimation& AddOrReplaceAnimation(SpriteFrameAnimation animation);
+    bool RemoveAnimation(const std::string& name);
+    bool SetFramePivot(const std::string& animationName, size_t frameIndex, float32 pivotX, float32 pivotY);
+    bool ClearFramePivot(const std::string& animationName, size_t frameIndex);
+    bool SetFrameDuration(const std::string& animationName, size_t frameIndex, float32 durationSeconds);
     const SpriteFrame* Sample(const std::string& animationName, float32 timeSeconds) const;
 
     void SetAnimationsForTest(std::vector<SpriteFrameAnimation> animations) { m_Animations = std::move(animations); }

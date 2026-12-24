@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iterator>
 #include <nlohmann/json.hpp>
+#include <system_error>
 #include <utility>
 
 namespace GameEngine
@@ -56,6 +58,34 @@ bool SpriteFrames::SaveToData(Vector<uint8>& outData) const
     return true;
 }
 
+bool SpriteFrames::SaveToFile(const std::filesystem::path& path) const
+{
+    if (path.empty())
+        return false;
+    if (const auto parent = path.parent_path(); !parent.empty())
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(parent, ec);
+        if (ec)
+        {
+            Logger::Log::Error("SpriteFrames: cannot create directory '{}': {}", parent.string(), ec.message());
+            return false;
+        }
+    }
+    Vector<uint8> data;
+    if (!SaveToData(data))
+        return false;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+    {
+        Logger::Log::Error("SpriteFrames: cannot open '{}' for writing", path.string());
+        return false;
+    }
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    out.flush();
+    return out.good();
+}
+
 const SpriteFrameAnimation* SpriteFrames::FindAnimation(const std::string& name) const
 {
     for (const auto& animation : m_Animations)
@@ -64,6 +94,70 @@ const SpriteFrameAnimation* SpriteFrames::FindAnimation(const std::string& name)
             return &animation;
     }
     return nullptr;
+}
+
+SpriteFrameAnimation* SpriteFrames::FindAnimation(const std::string& name)
+{
+    for (auto& animation : m_Animations)
+    {
+        if (animation.Name == name)
+            return &animation;
+    }
+    return nullptr;
+}
+
+SpriteFrameAnimation& SpriteFrames::AddOrReplaceAnimation(SpriteFrameAnimation animation)
+{
+    if (auto* existing = FindAnimation(animation.Name))
+    {
+        *existing = std::move(animation);
+        return *existing;
+    }
+    m_Animations.push_back(std::move(animation));
+    return m_Animations.back();
+}
+
+bool SpriteFrames::RemoveAnimation(const std::string& name)
+{
+    const auto it = std::find_if(m_Animations.begin(), m_Animations.end(),
+                                 [&name](const SpriteFrameAnimation& anim) { return anim.Name == name; });
+    if (it == m_Animations.end())
+        return false;
+    m_Animations.erase(it);
+    return true;
+}
+
+bool SpriteFrames::SetFramePivot(const std::string& animationName, size_t frameIndex, float32 pivotX, float32 pivotY)
+{
+    auto* anim = FindAnimation(animationName);
+    if (!anim || frameIndex >= anim->Frames.size())
+        return false;
+    SpriteFrame& frame = anim->Frames[frameIndex];
+    frame.HasPivot = true;
+    frame.PivotX = pivotX;
+    frame.PivotY = pivotY;
+    return true;
+}
+
+bool SpriteFrames::ClearFramePivot(const std::string& animationName, size_t frameIndex)
+{
+    auto* anim = FindAnimation(animationName);
+    if (!anim || frameIndex >= anim->Frames.size())
+        return false;
+    SpriteFrame& frame = anim->Frames[frameIndex];
+    frame.HasPivot = false;
+    frame.PivotX = 0.5f;
+    frame.PivotY = 0.5f;
+    return true;
+}
+
+bool SpriteFrames::SetFrameDuration(const std::string& animationName, size_t frameIndex, float32 durationSeconds)
+{
+    auto* anim = FindAnimation(animationName);
+    if (!anim || frameIndex >= anim->Frames.size())
+        return false;
+    anim->Frames[frameIndex].DurationSeconds = std::max(0.0f, durationSeconds);
+    return true;
 }
 
 const SpriteFrame* SpriteFrames::Sample(const std::string& animationName, float32 timeSeconds) const
