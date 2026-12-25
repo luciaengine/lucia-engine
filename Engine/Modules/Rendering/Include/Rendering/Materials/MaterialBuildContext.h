@@ -26,6 +26,13 @@ struct MaterialBuildContext
     // vertex-modifier references.
     std::filesystem::path AdapterShaderDir;
 
+    // Optional immutable fallback for AdapterShaderDir (the app bundle's
+    // shipped Shaders/ directory when AdapterShaderDir points at a writable
+    // mirror). Probed strictly after AdapterShaderDir so live edits and intact
+    // mirrors keep identical probe order and cache keys, while a pruned mirror
+    // cannot drop shipped includes out from under a running editor.
+    std::filesystem::path FallbackAdapterShaderDir;
+
     // Source ROOT(s) of the open project mount (not Shaders/ subdirs — a
     // project's Shaders/ dir already rides PackageShaderDirs). Consulted for
     // surface / vertex-modifier references right after the material's own

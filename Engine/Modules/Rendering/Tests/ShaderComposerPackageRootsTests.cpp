@@ -976,3 +976,50 @@ TEST(ShaderReferenceRequests, AHeldReferenceAsksOnlyForTheCacheLookupAndThePathI
     GTEST_SKIP() << "On Windows the answer keeps the spelling of fs::absolute, which asks for its own buffers.";
 #endif
 }
+
+TEST(ShaderComposerPackageRoots, FallbackAdapterShaderDirRecoversMissingIncludeWithoutShadowingPrimary)
+{
+    TempTree tree("ge_fallback_adapter_shader_dir");
+    const fs::path primary = tree.Root / "Mirror" / "Shaders";
+    const fs::path fallback = tree.Root / "Bundle" / "Shaders";
+    const fs::path surface = tree.Root / "Pkg" / "Shaders" / "Surfaces" / "tree.glsl";
+
+    WriteTextFile(primary / "Adapters" / "adapter_forward.glsl", "// mirror adapter\n");
+    WriteTextFile(primary / "Includes" / "shared.glsl", "// mirror shared\n");
+    WriteTextFile(fallback / "Adapters" / "adapter_forward.glsl", "// bundle adapter\n");
+    WriteTextFile(fallback / "Includes" / "shared.glsl", "// bundle shared\n");
+    WriteTextFile(fallback / "Includes" / "tree_lod_silhouette.glsl", "// bundle silhouette\n");
+    WriteTextFile(surface,
+                  "#include \"Includes/shared.glsl\"\n"
+                  "#include \"Includes/tree_lod_silhouette.glsl\"\n");
+
+    MaterialBuildContext ctx{};
+    ctx.AdapterShaderDir = primary;
+    ctx.FallbackAdapterShaderDir = fallback;
+
+    const std::vector<fs::path> roots = BuildMaterialIncludeRoots(ctx, fs::path{});
+    const auto primaryIt = std::find(roots.begin(), roots.end(), primary);
+    const auto fallbackIt = std::find(roots.begin(), roots.end(), fallback);
+    ASSERT_NE(primaryIt, roots.end());
+    ASSERT_NE(fallbackIt, roots.end());
+    EXPECT_LT(primaryIt, fallbackIt) << "primary mirror must stay ahead of bundle fallback";
+
+    const std::vector<fs::path> includes = ResolveShaderIncludes(surface, roots);
+    ASSERT_EQ(includes.size(), 2u);
+    EXPECT_EQ(Norm(includes[0]), Norm(primary / "Includes" / "shared.glsl"))
+        << "existing mirror include must win over bundle fallback";
+    EXPECT_EQ(Norm(includes[1]), Norm(fallback / "Includes" / "tree_lod_silhouette.glsl"))
+        << "pruned mirror include must recover from bundle fallback";
+
+    const std::string fallbackIdentity =
+        ShaderSourceIdentity(fallback / "Includes" / "tree_lod_silhouette.glsl", ctx);
+    EXPECT_EQ(fallbackIdentity, "engine/Includes/tree_lod_silhouette.glsl");
+    EXPECT_EQ(Norm(ResolveShaderSourceIdentity(fallbackIdentity, ctx)),
+              Norm(fallback / "Includes" / "tree_lod_silhouette.glsl"));
+
+    const std::string primaryIdentity =
+        ShaderSourceIdentity(primary / "Includes" / "shared.glsl", ctx);
+    EXPECT_EQ(primaryIdentity, "engine/Includes/shared.glsl");
+    EXPECT_EQ(Norm(ResolveShaderSourceIdentity(primaryIdentity, ctx)),
+              Norm(primary / "Includes" / "shared.glsl"));
+}

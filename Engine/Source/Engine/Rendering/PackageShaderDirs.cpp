@@ -2,6 +2,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Core/ApplicationPaths.h"
 
 namespace GameEngine
 {
@@ -86,6 +87,18 @@ std::filesystem::path ResolveAdapterShaderDir(const AssetManager& assetManager)
 void FillMaterialSourceRoots(const AssetManager& assetManager, Rendering::MaterialBuildContext& context)
 {
     context.AdapterShaderDir = ResolveAdapterShaderDir(assetManager);
+    context.FallbackAdapterShaderDir.clear();
+    const std::filesystem::path installAssets = ApplicationPaths::GetInstallAssetsRoot();
+    if (!installAssets.empty())
+    {
+        std::error_code ec;
+        const std::filesystem::path installShaders = (installAssets / "Shaders").lexically_normal();
+        if (std::filesystem::is_directory(installShaders, ec) &&
+            installShaders != context.AdapterShaderDir.lexically_normal())
+        {
+            context.FallbackAdapterShaderDir = installShaders;
+        }
+    }
     context.IncludeDirs = {assetManager.GetAssetRoot()};
     context.ProjectRoots = CollectProjectRoots(assetManager);
     context.AssetSourceRoots = CollectAssetSourceRoots(assetManager);

@@ -46,6 +46,17 @@ std::vector<std::filesystem::path> BuildMaterialIncludeRoots(
     const auto includesDir = context.AdapterShaderDir / "Includes";
     if (std::filesystem::exists(includesDir, ec))
         roots.push_back(includesDir);
+    if (!context.FallbackAdapterShaderDir.empty() &&
+        NormalizeRoot(context.FallbackAdapterShaderDir) != NormalizeRoot(context.AdapterShaderDir))
+    {
+        roots.push_back(context.FallbackAdapterShaderDir);
+        const auto fallbackAdaptersDir = context.FallbackAdapterShaderDir / "Adapters";
+        if (std::filesystem::exists(fallbackAdaptersDir, ec))
+            roots.push_back(fallbackAdaptersDir);
+        const auto fallbackIncludesDir = context.FallbackAdapterShaderDir / "Includes";
+        if (std::filesystem::exists(fallbackIncludesDir, ec))
+            roots.push_back(fallbackIncludesDir);
+    }
     // Last, so a material-local surface or modifier can be NAMED without
     // shadowing any engine or package include under the same relative spelling.
     if (!shaderLocalDir.empty())

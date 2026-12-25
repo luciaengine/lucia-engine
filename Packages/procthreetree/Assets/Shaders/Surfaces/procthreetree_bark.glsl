@@ -149,7 +149,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = clamp(orm.g * Props.roughness, 0.04, 1.0);
     o.metallic = orm.b * Props.metallic;
     o.opacity = 1.0;
-#if defined(ALPHA_TEST) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+#if defined(ALPHA_TEST) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) && defined(GE_TREE_LOD_SILHOUETTE_GLSL)
     o.opacity = GE_TreeSilhouetteOpacity(
         1.0, youngSkin, pixelFootprint, 0.28, 0.015, 0.06, GE_MaskCoverageScreenThreshold(gl_FragCoord.xy));
 #endif

@@ -49,7 +49,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         o.opacity = GE_MaskCoverageLeafOpacity(
             albedo.a, Props.baseColor.a, clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, seed);
     }
-#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) && defined(GE_TREE_LOD_SILHOUETTE_GLSL)
     if (Props.silhouetteBranchBlend > 0.001 && o.opacity > 0.0)
     {
         float branchFineness = 0.65;

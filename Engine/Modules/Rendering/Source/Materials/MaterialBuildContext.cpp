@@ -41,10 +41,18 @@ constexpr std::string_view kEngineShaderLabel = "engine";
 std::string ShaderSourceIdentity(const std::filesystem::path& file, const MaterialBuildContext& context)
 {
     namespace fs = std::filesystem;
+    const fs::path target = fs::absolute(file).lexically_normal();
     if (!context.AdapterShaderDir.empty())
     {
-        const fs::path relative = fs::absolute(file).lexically_normal().lexically_relative(
+        const fs::path relative = target.lexically_relative(
             fs::absolute(context.AdapterShaderDir).lexically_normal());
+        if (!relative.empty() && *relative.begin() != "..")
+            return std::string(kEngineShaderLabel) + "/" + relative.generic_string();
+    }
+    if (!context.FallbackAdapterShaderDir.empty())
+    {
+        const fs::path relative = target.lexically_relative(
+            fs::absolute(context.FallbackAdapterShaderDir).lexically_normal());
         if (!relative.empty() && *relative.begin() != "..")
             return std::string(kEngineShaderLabel) + "/" + relative.generic_string();
     }
@@ -59,7 +67,23 @@ std::filesystem::path ResolveShaderSourceIdentity(const std::string& identity, c
     const std::string_view label = std::string_view(identity).substr(0, slash);
     const std::filesystem::path relative = identity.substr(slash + 1);
     if (label == kEngineShaderLabel)
-        return context.AdapterShaderDir.empty() ? std::filesystem::path{} : context.AdapterShaderDir / relative;
+    {
+        std::error_code ec;
+        if (!context.AdapterShaderDir.empty())
+        {
+            const std::filesystem::path candidate = context.AdapterShaderDir / relative;
+            if (context.FallbackAdapterShaderDir.empty() || std::filesystem::exists(candidate, ec))
+                return candidate;
+            ec.clear();
+            const std::filesystem::path fallback = context.FallbackAdapterShaderDir / relative;
+            if (std::filesystem::exists(fallback, ec))
+                return fallback;
+            return candidate;
+        }
+        if (!context.FallbackAdapterShaderDir.empty())
+            return context.FallbackAdapterShaderDir / relative;
+        return {};
+    }
     for (const MaterialBuildContext::AssetSourceRoot& source : context.AssetSourceRoots)
         if (source.Alias == label)
             return source.Root / relative;
