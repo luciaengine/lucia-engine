@@ -476,6 +476,9 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     static constexpr std::chrono::seconds kLoadWaitWarnAfter{10};
     static constexpr float kDefaultOrbitVelocityY = 0.02f;
     static constexpr float kOrbitVelocityEaseLerp = 0.12f;
+    static constexpr float kOrbitPitchReturnDelaySeconds = 0.5f;
+    static constexpr float kOrbitPitchReturnRate = 5.0f;
+    static constexpr float kOrbitPitchSnapEpsilon = 1e-3f;
 
     static inline bool s_RotatePreviewsEnabled = true;
     // Plain scroll dollies the focused Asset View 3D preview when true (default).
@@ -483,6 +486,13 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     static inline float s_OrbitVelocityY = kDefaultOrbitVelocityY;
     static inline float s_OrbitTargetVelocityY = kDefaultOrbitVelocityY;
     static inline float s_OrbitAngleY = 0.0f;
+    static inline float s_OrbitPitchRadians = 0.0f;
+    static inline bool s_OrbitPitchDragging = false;
+    static inline float s_OrbitReturnDelayRemainingSeconds = 0.0f;
+    static inline bool s_PendingAutoRotateResume = false;
+    static inline float s_PendingAutoRotateTargetVelocityY = 0.0f;
+    static inline bool s_OrbitPitchChangedThisFrame = false;
+    static void MarkFocusedPreviewDirty();
     static inline bool s_AngleAdvancedThisFrame = false;
     // Real frame time as a multiple of a 60 FPS reference frame, refreshed each
     // BeginFrame. Per-frame preview advances (orbit rotation, animation playback)
@@ -611,7 +621,8 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     Engine::Renderer::StagingWorldPassRG DeclareLaneWorldPass(const WindowState& ws, RenderLane& lane,
                                                               const Slot& slot,
                                                               Rendering::RenderGraph::RGFrame& frame,
-                                                              Rendering::MaterialKeyword keywords);
+                                                              Rendering::MaterialKeyword keywords,
+                                                              float orbitPitch = 0.0f);
 
     // Teardown the spawned material primitive entity (GPU instance removal).
     // Must be called before world->Clear().
@@ -622,7 +633,7 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     void SpawnOrUpdateMaterialEntity(RenderLane& lane, const GUID& materialGuid,
                                      const Mathematics::Matrix4x4& orbitMatrix);
     void SpawnOrUpdateLensFlareEntity(RenderLane& lane, const GUID& flareGuid,
-                                      float orbitYaw);
+                                      float orbitYaw, float orbitPitch = 0.0f);
 
     // Returns true when the material is compiled and ready for rendering.
     // Re-queues the slot and returns false if the material is not yet ready.
@@ -754,7 +765,8 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     // imported slot device texture → MarkOutput(ShaderReadOnly). Also starts
     // the disk-cache ticket readback when due.
     void SubmitThumbnailRenderRG(WindowState& ws, RenderLane& lane, Slot& slot, size_t slotIdx,
-                                 const GUID& guid, Rendering::RenderGraph::RGFrame& frame);
+                                 const GUID& guid, Rendering::RenderGraph::RGFrame& frame,
+                                 float orbitPitch = 0.0f);
 
     // True once the spawned model has a live GPU scene instance (extraction
     // done) so the world pass has geometry to draw — see SubmitThumbnailRenderRG.
@@ -904,7 +916,11 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     static void SetOrbitFocusFromEngineName(const std::string& engineName);
     static void ClearOrbitFocus()
     {
-        s_OrbitFocusGuid = GUID{};
+        if (!s_OrbitFocusGuid.IsNull())
+        {
+            s_OrbitFocusGuid = GUID{};
+            ResetFocusedPreviewPitch();
+        }
         ResetFocusedPreviewZoom();
     }
     // The window's focused preview renders into this staging view at the view's size. The preview lane
@@ -914,6 +930,13 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     static void SetOrbitVelocity(float velY);
     static void EaseToOrbitVelocity(float velY);
     static void PauseClickRotation();
+    static void BeginOrbitDrag();
+    static void AddOrbitPitch(float deltaRadians);
+    static void EndOrbitDrag(bool resumeAutoRotateAfterDelay, float resumeTargetVelocityY = 0.0f);
+    static void ResetFocusedPreviewPitch();
+    static void AdvanceOrbitState(float dtSeconds);
+    static float GetOrbitPitchRadians() { return s_OrbitPitchRadians; }
+    static float GetOrbitVelocityY() { return s_OrbitVelocityY; }
 
     // Dolly the focused Asset View 3D preview in/out. Positive scrollY dollies
     // out (model smaller); negative dollies in — same sign as Scene View dolly.
@@ -971,6 +994,8 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     static void SetMaterialOrbitFocusFromEngineName(const std::string& engineName);
     static void ClearMaterialOrbitFocus()
     {
+        if (!s_MaterialOrbitFocusGuid.IsNull() || !s_PendingMaterialFocusGuid.IsNull())
+            ResetFocusedPreviewPitch();
         s_MaterialOrbitFocusGuid = GUID{};
         s_MaterialOrbitFocusIblEnabled = true;
         s_PendingMaterialFocusGuid = GUID{};
@@ -978,7 +1003,14 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     }
 
     static void SetLensFlareFocusFromEngineName(const std::string& engineName);
-    static void ClearLensFlareFocus() { s_LensFlareFocusGuid = GUID{}; }
+    static void ClearLensFlareFocus()
+    {
+        if (!s_LensFlareFocusGuid.IsNull())
+        {
+            s_LensFlareFocusGuid = GUID{};
+            ResetFocusedPreviewPitch();
+        }
+    }
 
     /** Mark a material thumbnail slot dirty and re-enqueue rendering (e.g. live graph preview).
      *  When propertyValuesOnly is true, keep the spawned preview entity and only rerender

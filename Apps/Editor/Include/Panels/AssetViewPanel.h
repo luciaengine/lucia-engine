@@ -115,6 +115,7 @@ private:
 
     bool m_IsDragging = false;
     float m_LastDragX = 0.0f;
+    float m_LastDragY = 0.0f;
     float m_LastDragDeltaX = 0.0f;
     float m_LastDragOrbitSign = 0.0f;
     bool m_DidDrag = false;

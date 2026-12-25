@@ -4,6 +4,7 @@
 
 #include "AssetCore/GUID.h"
 #include "ECS/ECS.h"
+#include "Mathematics/Vector3.h"
 
 #include <cstdint>
 #include <memory>
@@ -51,6 +52,12 @@ inline constexpr uint32_t kThumbnailTextureReadyMaxRetries = 600u;
 // JobSystem — a thumbnail world holds one model, so systems (extraction,
 // TLAS) take their serial paths on it.
 std::unique_ptr<ECS::World> MakeThumbnailWorld();
+
+// Focused Asset View 3D preview vertical orbit (camera elevation around the origin).
+inline constexpr float kPreviewMaxElevationDegrees = 80.0f;
+float PreviewOrbitPitchMinRadians();
+float PreviewOrbitPitchMaxRadians();
+Mathematics::Vector3 ComputePreviewCameraEye(float pitchOffsetRadians);
 
 } // namespace ModelThumbnailShared
 } // namespace GameEngine

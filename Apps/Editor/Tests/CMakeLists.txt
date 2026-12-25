@@ -209,6 +209,7 @@ add_executable(EditorThumbnailRoutingTests
     ThumbnailServiceRoutingTests.cpp
     ThumbnailResultCacheTests.cpp
     ModelThumbnailDrawnMaterialsTests.cpp
+    ModelThumbnailOrbitTests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ThumbnailService.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Inspectors/CubeLut/CubeLutStripBands.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Inspectors/CubeLut/CubeLutStripRequest.cpp

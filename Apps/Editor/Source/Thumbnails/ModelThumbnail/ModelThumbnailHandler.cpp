@@ -242,6 +242,7 @@ void ModelThumbnailHandler::BeginFrame()
     // reference frame, so per-frame preview advances stay constant in wall-clock
     // time across render rates. Clamp the catch-up after a stall so resuming
     // doesn't produce a visible jump.
+    float dtSeconds = 1.0f / 60.0f;
     {
         static std::chrono::steady_clock::time_point s_LastFrameTime{};
         static bool s_HasLastFrameTime = false;
@@ -250,8 +251,9 @@ void ModelThumbnailHandler::BeginFrame()
         {
             constexpr float kReferenceFps = 60.0f;
             constexpr float kMaxFrameScale = 4.0f;
-            const float dtSeconds = std::chrono::duration<float>(now - s_LastFrameTime).count();
-            s_PreviewFrameScale = std::clamp(dtSeconds * kReferenceFps, 0.0f, kMaxFrameScale);
+            dtSeconds = std::clamp(std::chrono::duration<float>(now - s_LastFrameTime).count(),
+                                   0.0f, kMaxFrameScale / kReferenceFps);
+            s_PreviewFrameScale = dtSeconds * kReferenceFps;
         }
         else
         {
@@ -261,15 +263,7 @@ void ModelThumbnailHandler::BeginFrame()
         s_LastFrameTime = now;
     }
 
-    const float delta = s_OrbitTargetVelocityY - s_OrbitVelocityY;
-    if (std::fabs(delta) <= 1e-5f)
-    {
-        s_OrbitVelocityY = s_OrbitTargetVelocityY;
-    }
-    else
-    {
-        s_OrbitVelocityY += delta * kOrbitVelocityEaseLerp;
-    }
+    AdvanceOrbitState(dtSeconds);
 
     // Material shape change: mark all material slots dirty and re-enqueue.
     if (s_MaterialShapeChanged && s_Instance)
@@ -337,7 +331,11 @@ void ModelThumbnailHandler::SetOrbitFocusFromEngineName(const std::string& engin
     GUID guid;
     bool listStatic = false;
     if (TryParseGuidFromEngineName(engineName, guid, listStatic) && !listStatic)
+    {
+        if (guid != s_OrbitFocusGuid)
+            ResetFocusedPreviewPitch();
         s_OrbitFocusGuid = guid;
+    }
     ResetFocusedPreviewZoom();
 }
 
@@ -372,6 +370,128 @@ void ModelThumbnailHandler::PauseClickRotation()
         s_LastNonZeroOrbitVelocityY = s_OrbitVelocityY;
     s_OrbitVelocityY = 0.0f;
     s_OrbitTargetVelocityY = 0.0f;
+}
+
+void ModelThumbnailHandler::MarkFocusedPreviewDirty()
+{
+    if (!s_Instance)
+        return;
+    for (auto& [windowId, ws] : s_Instance->m_Windows)
+    {
+        (void)windowId;
+        const size_t slotIdx = FindFocusedSlot(ws);
+        if (slotIdx < ws.slots.size() && ws.slots[slotIdx].occupied)
+            ws.slots[slotIdx].needsOrbitRerender = true;
+    }
+}
+
+void ModelThumbnailHandler::BeginOrbitDrag()
+{
+    s_OrbitPitchDragging = true;
+    s_OrbitReturnDelayRemainingSeconds = 0.0f;
+    s_PendingAutoRotateResume = false;
+}
+
+void ModelThumbnailHandler::AddOrbitPitch(float deltaRadians)
+{
+    const float minPitch = ModelThumbnailShared::PreviewOrbitPitchMinRadians();
+    const float maxPitch = ModelThumbnailShared::PreviewOrbitPitchMaxRadians();
+    const float next = std::clamp(s_OrbitPitchRadians + deltaRadians, minPitch, maxPitch);
+    if (std::fabs(next - s_OrbitPitchRadians) <= 1e-6f)
+        return;
+    s_OrbitPitchRadians = next;
+    s_OrbitPitchChangedThisFrame = true;
+    MarkFocusedPreviewDirty();
+}
+
+void ModelThumbnailHandler::EndOrbitDrag(bool resumeAutoRotateAfterDelay, float resumeTargetVelocityY)
+{
+    s_OrbitPitchDragging = false;
+    const bool hasPitchOffset = std::fabs(s_OrbitPitchRadians) > kOrbitPitchSnapEpsilon;
+    if (hasPitchOffset || resumeAutoRotateAfterDelay)
+    {
+        s_OrbitReturnDelayRemainingSeconds = kOrbitPitchReturnDelaySeconds;
+        s_PendingAutoRotateResume = resumeAutoRotateAfterDelay;
+        s_PendingAutoRotateTargetVelocityY = resumeTargetVelocityY;
+    }
+    else
+    {
+        s_OrbitReturnDelayRemainingSeconds = 0.0f;
+        s_PendingAutoRotateResume = false;
+        s_PendingAutoRotateTargetVelocityY = 0.0f;
+    }
+}
+
+void ModelThumbnailHandler::ResetFocusedPreviewPitch()
+{
+    s_OrbitPitchRadians = 0.0f;
+    s_OrbitPitchDragging = false;
+    s_OrbitReturnDelayRemainingSeconds = 0.0f;
+    s_PendingAutoRotateResume = false;
+    s_PendingAutoRotateTargetVelocityY = 0.0f;
+    s_OrbitPitchChangedThisFrame = false;
+}
+
+void ModelThumbnailHandler::AdvanceOrbitState(float dtSeconds)
+{
+    s_OrbitPitchChangedThisFrame = false;
+    const float clampedDt = std::clamp(dtSeconds, 0.0f, 4.0f / 60.0f);
+
+    if (!s_OrbitPitchDragging)
+    {
+        float returnDt = clampedDt;
+        if (s_OrbitReturnDelayRemainingSeconds > 0.0f)
+        {
+            if (returnDt < s_OrbitReturnDelayRemainingSeconds)
+            {
+                s_OrbitReturnDelayRemainingSeconds -= returnDt;
+                returnDt = 0.0f;
+            }
+            else
+            {
+                returnDt -= s_OrbitReturnDelayRemainingSeconds;
+                s_OrbitReturnDelayRemainingSeconds = 0.0f;
+            }
+        }
+        if (s_OrbitReturnDelayRemainingSeconds == 0.0f)
+        {
+            if (s_PendingAutoRotateResume)
+            {
+                s_PendingAutoRotateResume = false;
+                if (s_RotatePreviewsEnabled && !s_ClickPaused)
+                    EaseToOrbitVelocity(s_PendingAutoRotateTargetVelocityY);
+            }
+            if (returnDt > 0.0f && std::fabs(s_OrbitPitchRadians) > kOrbitPitchSnapEpsilon)
+            {
+                const float prevPitch = s_OrbitPitchRadians;
+                const float alpha = 1.0f - std::exp(-kOrbitPitchReturnRate * returnDt);
+                s_OrbitPitchRadians += (0.0f - s_OrbitPitchRadians) * alpha;
+                if (std::fabs(s_OrbitPitchRadians) <= kOrbitPitchSnapEpsilon)
+                    s_OrbitPitchRadians = 0.0f;
+                if (std::fabs(s_OrbitPitchRadians - prevPitch) > 1e-6f)
+                {
+                    s_OrbitPitchChangedThisFrame = true;
+                    MarkFocusedPreviewDirty();
+                }
+            }
+            else if (returnDt > 0.0f && s_OrbitPitchRadians != 0.0f)
+            {
+                s_OrbitPitchRadians = 0.0f;
+                s_OrbitPitchChangedThisFrame = true;
+                MarkFocusedPreviewDirty();
+            }
+        }
+    }
+
+    const float delta = s_OrbitTargetVelocityY - s_OrbitVelocityY;
+    if (std::fabs(delta) <= 1e-5f)
+    {
+        s_OrbitVelocityY = s_OrbitTargetVelocityY;
+    }
+    else
+    {
+        s_OrbitVelocityY += delta * kOrbitVelocityEaseLerp;
+    }
 }
 
 void ModelThumbnailHandler::SetPreviewLightIntensity(float value)
@@ -822,6 +942,7 @@ void ModelThumbnailHandler::SetMaterialOrbitFocusFromEngineName(const std::strin
             guid == s_PendingMaterialFocusGuid && previewIblEnabled == s_PendingMaterialFocusIblEnabled;
         if (!focused && !pending)
         {
+            ResetFocusedPreviewPitch();
             s_MaterialOrbitFocusGuid = GUID{};
             s_PendingMaterialFocusGuid = guid;
             s_PendingMaterialFocusIblEnabled = previewIblEnabled;
@@ -835,7 +956,11 @@ void ModelThumbnailHandler::SetLensFlareFocusFromEngineName(const std::string& e
 {
     GUID guid;
     if (TryParseLensFlareGuidFromEngineName(engineName, guid))
+    {
+        if (guid != s_LensFlareFocusGuid)
+            ResetFocusedPreviewPitch();
         s_LensFlareFocusGuid = guid;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1816,7 +1941,7 @@ void ModelThumbnailHandler::TickRenderImpl(uint64_t windowId, RenderArm arm)
     // cached images stay bound.
     if (IsAssetBrowserScrolling())
     {
-        DispatchPreviewLane(ws, arm, shouldAdvanceAngle);
+        DispatchPreviewLane(ws, arm, shouldAdvanceAngle || s_OrbitPitchChangedThisFrame);
         return;
     }
 
@@ -1868,7 +1993,7 @@ void ModelThumbnailHandler::TickRenderImpl(uint64_t windowId, RenderArm arm)
     StartQueuedBakes(ws);
     PublishFolderBakeReport();
 
-    DispatchPreviewLane(ws, arm, shouldAdvanceAngle);
+    DispatchPreviewLane(ws, arm, shouldAdvanceAngle || s_OrbitPitchChangedThisFrame);
     DispatchQueueLanes(ws, arm);
 }
 

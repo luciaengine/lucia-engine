@@ -243,6 +243,13 @@ AssetViewPanel::AssetViewPanel()
 
 AssetViewPanel::~AssetViewPanel()
 {
+    if (m_IsDragging && !m_IsVideoPreview &&
+        (m_PreviewIsModel || m_PreviewIsMaterial || m_PreviewIsLensFlare))
+    {
+        ModelThumbnailHandler::EndOrbitDrag(/*resumeAutoRotateAfterDelay=*/false);
+    }
+    m_IsDragging = false;
+    m_DidDrag = false;
     ReleasePreviewStagingView();
     DrainRetiredVideoTextures(true);
     StopVideoPreview();
@@ -283,12 +290,17 @@ void AssetViewPanel::EnsureUi()
         m_IsDragging = true;
         m_DidDrag = false;
         m_LastDragX = e.X;
+        m_LastDragY = e.Y;
         m_LastDragDeltaX = 0.0f;
         e.Capture(m_Image);
         if (m_IsVideoPreview)
         {
             m_VideoScrubStartX    = e.X;
             m_VideoScrubStartTime = m_VideoPlayer.GetCurrentTime();
+        }
+        else if (m_PreviewIsModel || m_PreviewIsMaterial || m_PreviewIsLensFlare)
+        {
+            ModelThumbnailHandler::BeginOrbitDrag();
         }
         e.Stop();
     });
@@ -297,9 +309,11 @@ void AssetViewPanel::EnsureUi()
     {
         if (!m_IsDragging) return;
         const float dx = e.X - m_LastDragX;
+        const float dy = e.Y - m_LastDragY;
         m_LastDragX      = e.X;
+        m_LastDragY      = e.Y;
         m_LastDragDeltaX = dx;
-        if (std::fabs(dx) > 1e-3f)
+        if (std::fabs(dx) > 1e-3f || std::fabs(dy) > 1e-3f)
             m_DidDrag = true;
 
         if (m_IsVideoPreview)
@@ -318,10 +332,13 @@ void AssetViewPanel::EnsureUi()
         else if (m_PreviewIsModel || m_PreviewIsMaterial || m_PreviewIsLensFlare)
         {
             constexpr float kSensitivity = 0.0025f;
+            constexpr float kPitchSensitivity = 0.006f;
             const float scale = ModelThumbnailHandler::GetOrbitSpeedScale();
             ModelThumbnailHandler::SetOrbitVelocity(-dx * kSensitivity * scale);
             if (std::fabs(dx) > 1e-3f)
                 m_LastDragOrbitSign = dx > 0.0f ? -1.0f : 1.0f;
+            if (std::fabs(dy) > 1e-3f)
+                ModelThumbnailHandler::AddOrbitPitch(dy * kPitchSensitivity);
         }
         e.Stop();
     });
@@ -369,6 +386,7 @@ void AssetViewPanel::EnsureUi()
         if (!m_DidDrag)
         {
             ModelThumbnailHandler::PauseClickRotation();
+            ModelThumbnailHandler::EndOrbitDrag(/*resumeAutoRotateAfterDelay=*/false);
             m_IsDragging = false;
             e.Stop();
             return;
@@ -376,23 +394,27 @@ void AssetViewPanel::EnsureUi()
 
         m_IsDragging = false;
         constexpr float kReleaseMovementEpsilon = 1e-3f;
-        if (std::fabs(m_LastDragDeltaX) <= kReleaseMovementEpsilon)
-        {
-            ModelThumbnailHandler::SetOrbitVelocity(0.0f);
-            e.Stop();
-            return;
-        }
-
         if (ModelThumbnailHandler::GetRotatePreviewsEnabled())
         {
             constexpr float kDefaultSpeed = 0.02f;
             const float sign  = (std::fabs(m_LastDragOrbitSign) > 1e-3f) ? m_LastDragOrbitSign : 1.0f;
             const float scale = ModelThumbnailHandler::GetOrbitSpeedScale();
-            ModelThumbnailHandler::EaseToOrbitVelocity(sign * kDefaultSpeed * scale);
+            const float targetVelocity = sign * kDefaultSpeed * scale;
+            if (std::fabs(m_LastDragDeltaX) <= kReleaseMovementEpsilon)
+            {
+                ModelThumbnailHandler::SetOrbitVelocity(0.0f);
+                ModelThumbnailHandler::EndOrbitDrag(/*resumeAutoRotateAfterDelay=*/true, targetVelocity);
+            }
+            else
+            {
+                ModelThumbnailHandler::EaseToOrbitVelocity(targetVelocity);
+                ModelThumbnailHandler::EndOrbitDrag(/*resumeAutoRotateAfterDelay=*/false);
+            }
         }
         else
         {
             ModelThumbnailHandler::SetOrbitVelocity(0.0f);
+            ModelThumbnailHandler::EndOrbitDrag(/*resumeAutoRotateAfterDelay=*/false);
         }
         e.Stop();
     });
@@ -401,6 +423,14 @@ void AssetViewPanel::EnsureUi()
     {
         if (!m_IsDragging)
             return;
+        if (!m_IsVideoPreview && (m_PreviewIsModel || m_PreviewIsMaterial || m_PreviewIsLensFlare))
+        {
+            constexpr float kDefaultSpeed = 0.02f;
+            const float sign = (std::fabs(m_LastDragOrbitSign) > 1e-3f) ? m_LastDragOrbitSign : 1.0f;
+            const float scale = ModelThumbnailHandler::GetOrbitSpeedScale();
+            const bool resume = ModelThumbnailHandler::GetRotatePreviewsEnabled();
+            ModelThumbnailHandler::EndOrbitDrag(resume, resume ? sign * kDefaultSpeed * scale : 0.0f);
+        }
         m_IsDragging = false;
         m_DidDrag = false;
         e.Stop();
@@ -1271,6 +1301,13 @@ void AssetViewPanel::OnMountVisibilityChanged(bool isVisible)
     m_IsMounted = isVisible;
     if (!m_IsMounted)
     {
+        if (m_IsDragging && !m_IsVideoPreview &&
+            (m_PreviewIsModel || m_PreviewIsMaterial || m_PreviewIsLensFlare))
+        {
+            ModelThumbnailHandler::EndOrbitDrag(/*resumeAutoRotateAfterDelay=*/false);
+        }
+        m_IsDragging = false;
+        m_DidDrag = false;
         StopVideoPreview();
         ReleasePreviewStagingView();
         return;

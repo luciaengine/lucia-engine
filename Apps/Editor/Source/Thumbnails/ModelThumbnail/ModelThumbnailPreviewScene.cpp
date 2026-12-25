@@ -89,6 +89,57 @@ const Mathematics::Vector3 kCameraEye(0.9f, 0.9f, 1.8f);
 
 } // namespace
 
+namespace ModelThumbnailShared
+{
+
+namespace
+{
+float DefaultPreviewHorizontalRadius()
+{
+    return std::sqrt(kCameraEye.x * kCameraEye.x + kCameraEye.z * kCameraEye.z);
+}
+
+float DefaultPreviewCameraDistance()
+{
+    return std::sqrt(kCameraEye.x * kCameraEye.x + kCameraEye.y * kCameraEye.y +
+                     kCameraEye.z * kCameraEye.z);
+}
+
+float DefaultPreviewElevationRadians()
+{
+    return std::atan2(kCameraEye.y, DefaultPreviewHorizontalRadius());
+}
+} // namespace
+
+float PreviewOrbitPitchMinRadians()
+{
+    return -Mathematics::ToRadians(kPreviewMaxElevationDegrees) - DefaultPreviewElevationRadians();
+}
+
+float PreviewOrbitPitchMaxRadians()
+{
+    return Mathematics::ToRadians(kPreviewMaxElevationDegrees) - DefaultPreviewElevationRadians();
+}
+
+Mathematics::Vector3 ComputePreviewCameraEye(float pitchOffsetRadians)
+{
+    if (std::fabs(pitchOffsetRadians) <= 1e-6f)
+        return kCameraEye;
+
+    const float rXz = DefaultPreviewHorizontalRadius();
+    const float dist = DefaultPreviewCameraDistance();
+    const float maxElev = Mathematics::ToRadians(kPreviewMaxElevationDegrees);
+    const float elev = std::clamp(DefaultPreviewElevationRadians() + pitchOffsetRadians,
+                                  -maxElev, maxElev);
+    const float horiz = dist * std::cos(elev);
+    const float invR = 1.0f / rXz;
+    return Mathematics::Vector3(horiz * (kCameraEye.x * invR),
+                                dist * std::sin(elev),
+                                horiz * (kCameraEye.z * invR));
+}
+
+} // namespace ModelThumbnailShared
+
 std::unique_ptr<ECS::World> ModelThumbnailShared::MakeThumbnailWorld()
 {
     auto world = std::make_unique<ECS::World>();
@@ -633,7 +684,8 @@ bool ModelThumbnailHandler::AreSpawnedModelTexturesReady(const RenderLane& lane)
 void ModelThumbnailHandler::SubmitThumbnailRenderRG(WindowState& ws, RenderLane& lane, Slot& slot,
                                                     size_t slotIdx,
                                                     const GUID& guid,
-                                                    Rendering::RenderGraph::RGFrame& frame)
+                                                    Rendering::RenderGraph::RGFrame& frame,
+                                                    float orbitPitch)
 {
     namespace RenderGraph = Rendering::RenderGraph;
 
@@ -792,7 +844,7 @@ void ModelThumbnailHandler::SubmitThumbnailRenderRG(WindowState& ws, RenderLane&
     if (usePhotographicIbl)
         previewKeywords = previewKeywords | Rendering::MaterialKeyword::IBL;
     const Engine::Renderer::StagingWorldPassRG world =
-        DeclareLaneWorldPass(ws, lane, slot, frame, previewKeywords);
+        DeclareLaneWorldPass(ws, lane, slot, frame, previewKeywords, orbitPitch);
     if (!world.IsValid())
     {
         deferAndRetry();
@@ -925,16 +977,17 @@ void ModelThumbnailHandler::SubmitThumbnailRenderRG(WindowState& ws, RenderLane&
 
 Engine::Renderer::StagingWorldPassRG ModelThumbnailHandler::DeclareLaneWorldPass(
     const WindowState& ws, RenderLane& lane, const Slot& slot, Rendering::RenderGraph::RGFrame& frame,
-    Rendering::MaterialKeyword keywords)
+    Rendering::MaterialKeyword keywords, float orbitPitch)
 {
     namespace RenderGraph = Rendering::RenderGraph;
     if (lane.isPreviewLane)
     {
         // The pool writes the light buffer, the batch keys, the bucketer twin and its own targets.
         Engine::Renderer::Camera camera{};
+        const Mathematics::Vector3 eye = ModelThumbnailShared::ComputePreviewCameraEye(orbitPitch);
         const Mathematics::Vector3 target(0.0f, 0.0f, 0.0f);
         const Mathematics::Vector3 up(0.0f, 1.0f, 0.0f);
-        const Mathematics::Matrix4x4 pose = Mathematics::Inverse(Mathematics::MakeLookAtLH(kCameraEye, target, up));
+        const Mathematics::Matrix4x4 pose = Mathematics::Inverse(Mathematics::MakeLookAtLH(eye, target, up));
         camera.SetPose(pose, Mathematics::WorldPosition{pose[3][0], pose[3][1], pose[3][2]});
         camera.params.FovY = kCameraFovDegrees;
         camera.params.NearZ = kCameraNearZ;
@@ -1116,7 +1169,8 @@ void ModelThumbnailHandler::ReleaseLaneRowsAfterSceneReplace()
 
 void ModelThumbnailHandler::SpawnOrUpdateLensFlareEntity(RenderLane& lane,
                                                           const GUID& flareGuid,
-                                                          float orbitYaw)
+                                                          float orbitYaw,
+                                                          float orbitPitch)
 {
     if (!lane.world)
     {
@@ -1165,16 +1219,14 @@ void ModelThumbnailHandler::SpawnOrUpdateLensFlareEntity(RenderLane& lane,
     constexpr float baseSourceX = -0.32f;
     constexpr float sourceY = 0.075f;
     constexpr float baseSourceZ = 0.106f;
-    constexpr float eyeX = 0.9f;
-    constexpr float eyeY = 0.9f;
-    constexpr float eyeZ = 1.8f;
+    const Mathematics::Vector3 eye = ModelThumbnailShared::ComputePreviewCameraEye(orbitPitch);
     const float cosYaw = std::cos(orbitYaw);
     const float sinYaw = std::sin(orbitYaw);
     const float sourceX = baseSourceX * cosYaw + baseSourceZ * sinYaw;
     const float sourceZ = -baseSourceX * sinYaw + baseSourceZ * cosYaw;
-    const float dx = eyeX - sourceX;
-    const float dy = eyeY - sourceY;
-    const float dz = eyeZ - sourceZ;
+    const float dx = eye.x - sourceX;
+    const float dy = eye.y - sourceY;
+    const float dz = eye.z - sourceZ;
     const float invLength = 1.0f / std::sqrt(dx * dx + dy * dy + dz * dz);
 
     auto* worldTransform =

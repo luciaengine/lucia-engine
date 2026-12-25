@@ -175,6 +175,7 @@ void ModelThumbnailHandler::DispatchSlotRender(WindowState& ws, RenderLane& lane
             ? (!s_LensFlareFocusGuid.IsNull() && slot.guid == s_LensFlareFocusGuid)
             : (!s_OrbitFocusGuid.IsNull() && slot.guid == s_OrbitFocusGuid));
     float orbitYaw = (slot.listStaticThumb || !isFocusedSlotForOrbit) ? 0.0f : s_OrbitAngleY;
+    const float orbitPitch = (slot.listStaticThumb || !isFocusedSlotForOrbit) ? 0.0f : s_OrbitPitchRadians;
 
     // ---- Lens-flare preview path ----
     if (slot.isLensFlare)
@@ -190,7 +191,7 @@ void ModelThumbnailHandler::DispatchSlotRender(WindowState& ws, RenderLane& lane
             return;
         }
 
-        SpawnOrUpdateLensFlareEntity(lane, guid, orbitYaw);
+        SpawnOrUpdateLensFlareEntity(lane, guid, orbitYaw, orbitPitch);
         if (!lane.world || !lane.lensFlareEntity.IsValid())
             return;
 
@@ -199,7 +200,7 @@ void ModelThumbnailHandler::DispatchSlotRender(WindowState& ws, RenderLane& lane
         m_RenderServices->Views().SetViewWorldId(
             lane.viewId, lane.world->GetWorldId());
 
-        SubmitThumbnailRenderRG(ws, lane, slot, slotIdx, guid, *arm.frame);
+        SubmitThumbnailRenderRG(ws, lane, slot, slotIdx, guid, *arm.frame, orbitPitch);
         return;
     }
 
@@ -257,7 +258,7 @@ void ModelThumbnailHandler::DispatchSlotRender(WindowState& ws, RenderLane& lane
 
         TickMaterialThumbnailSystems(thumbWorld);
 
-        SubmitThumbnailRenderRG(ws, lane, slot, slotIdx, guid, *arm.frame);
+        SubmitThumbnailRenderRG(ws, lane, slot, slotIdx, guid, *arm.frame, orbitPitch);
         return;
     }
 
@@ -325,7 +326,7 @@ void ModelThumbnailHandler::DispatchSlotRender(WindowState& ws, RenderLane& lane
 
     TickThumbnailSystems(thumbWorld);
 
-    SubmitThumbnailRenderRG(ws, lane, slot, slotIdx, guid, *arm.frame);
+    SubmitThumbnailRenderRG(ws, lane, slot, slotIdx, guid, *arm.frame, orbitPitch);
 }
 
 void ModelThumbnailHandler::FinalizeInFlightRender(WindowState& ws, RenderLane& lane)
@@ -342,7 +343,10 @@ void ModelThumbnailHandler::FinalizeInFlightRender(WindowState& ws, RenderLane& 
         lane.inFlightSlot = kMaxResidentSlots;
         lane.inFlightFrame = 0;
         const bool keepOrbiting = (s_RotatePreviewsEnabled && !s_ClickPaused) ||
-                                  (std::fabs(s_OrbitVelocityY) > 1e-4f);
+                                  (std::fabs(s_OrbitVelocityY) > 1e-4f) ||
+                                  s_OrbitPitchDragging ||
+                                  (std::fabs(s_OrbitPitchRadians) > kOrbitPitchSnapEpsilon) ||
+                                  s_PendingAutoRotateResume;
         if (FindFocusedSlot(ws) != slotIdx || !keepOrbiting)
             m_RenderServices->GetWorldDrawBuilder().ClearView(lane.viewId);
         return;
