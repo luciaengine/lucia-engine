@@ -4,13 +4,33 @@
 #ifndef GE_TERRAIN_LAWN_IMPOSTOR_GLSL
 #define GE_TERRAIN_LAWN_IMPOSTOR_GLSL
 
+#include "Includes/integer_hash.glsl"
+
 const float kLawnAzimuthCount = 16.0;
 const float kLawnSlopeCount = 12.0;
 const float kLawnMinCot = 0.19438;
 const float kLawnMaxCot = 23.8593;
 const float kLawnTileWorldMeters = 1.5;
+const float kLawnHexCellMeters = kLawnTileWorldMeters * 2.4;
 const float kLawnSlabAspect = 0.30;
 const float kLawnMaxMip = 4.0;
+
+// Exact 90-degree increments preserve tile mip footprint and map cleanly onto the 16-azimuth atlas.
+vec2 LawnRot90(vec2 v, uint rot90)
+{
+    if (rot90 == 1u) return vec2(-v.y, v.x);
+    if (rot90 == 2u) return vec2(-v.x, -v.y);
+    if (rot90 == 3u) return vec2(v.y, -v.x);
+    return v;
+}
+
+vec2 LawnInvRot90(vec2 v, uint rot90)
+{
+    if (rot90 == 1u) return vec2(v.y, -v.x);
+    if (rot90 == 2u) return vec2(-v.x, -v.y);
+    if (rot90 == 3u) return vec2(-v.y, v.x);
+    return v;
+}
 
 float LawnSlopeToCot(float slopeCoord)
 {
@@ -69,36 +89,31 @@ struct LawnMarchSample
     float Coverage;
 };
 
-// Evaluates the 16x12 sheared-height lawn atlas at world XZ using pre-hoisted derivatives `tileDdx`/`tileDdy`.
-LawnMarchSample LawnMarchAtlas(uint map0Bindless, uint map1Bindless, vec2 worldXZ, vec3 viewDirLocal,
-                               vec2 tileDdx, vec2 tileDdy)
+// Marches one hash-rotated, hash-offset tile vertex in the 16x12 sheared-height lawn atlas.
+void LawnMarchTileVertex(uint map0Bindless, uint map1Bindless, vec2 worldXZ, vec2 hexCenterWS,
+                         ivec2 vertexId, vec3 viewDirLocal, float mipLevel, float mipTileTexels,
+                         out vec4 outMap0, out vec4 outMap1)
 {
-    LawnMarchSample result;
-    result.Map0 = vec4(0.0);
-    result.Map1 = vec4(0.5, 0.5, 0.0, 0.0);
-    result.HitHeight = 0.0;
-    result.Coverage = 0.0;
+    uint h = GE_HashU32(uint(vertexId.x) ^ (uint(vertexId.y) * 0x9E3779B9u) ^ 0x85EBCA6Bu);
+    uint rot90 = h & 3u;
+    vec2 hashOffset = vec2(GE_HashUnit(h ^ 0x27D4EB2Du), GE_HashUnit(h ^ 0x165667B1u));
 
-    ivec2 atlasSize = textureSize(GE_BTEX_UNIFORM(map0Bindless, GE_TS_CLAMP), 0);
-    float baseTileTexels = max(float(atlasSize.x) / kLawnAzimuthCount, 4.0);
-    vec2 dxTex = tileDdx * baseTileTexels;
-    vec2 dyTex = tileDdy * baseTileTexels;
-    float mipLevel = clamp(0.5 * log2(max(1.0, max(dot(dxTex, dxTex), dot(dyTex, dyTex)))), 0.0, kLawnMaxMip);
-    float mipTileTexels = max(baseTileTexels * exp2(-mipLevel), 4.0);
-
-    vec2 grid = LawnViewToGrid(viewDirLocal);
+    vec2 rotViewXZ = LawnRot90(viewDirLocal.xz, rot90);
+    vec3 rotViewLocal = vec3(rotViewXZ.x, viewDirLocal.y, rotViewXZ.y);
+    vec2 grid = LawnViewToGrid(rotViewLocal);
     float azIdx = mod(floor(grid.x + 0.5), kLawnAzimuthCount);
     float slIdx = clamp(floor(grid.y + 0.5), 0.0, kLawnSlopeCount - 1.0);
 
     float rayCot = LawnSlopeToCot(slIdx);
     float azRad = (azIdx / kLawnAzimuthCount) * 6.28318530718;
     vec2 viewHoriz = vec2(cos(azRad), sin(azRad));
-    vec2 trueHoriz = viewDirLocal.xz / max(viewDirLocal.y, 0.04);
-    vec2 topUv = worldXZ / kLawnTileWorldMeters + trueHoriz * kLawnSlabAspect;
+    vec2 trueHoriz = rotViewXZ / max(viewDirLocal.y, 0.04);
+    vec2 localTileUv = LawnRot90((worldXZ - hexCenterWS) / kLawnTileWorldMeters, rot90) + hashOffset;
+    vec2 topUv = localTileUv + trueHoriz * kLawnSlabAspect;
     // Residual shear offset between exact view ray and quantized atlas direction across the blade slab.
     vec2 shearDelta = (trueHoriz - viewHoriz * rayCot) * kLawnSlabAspect;
 
-    const int kMarchSteps = 4;
+    const int kMarchSteps = 3;
     vec2 bestAtlasUv = LawnTileAtlasUV(azIdx, slIdx, topUv - shearDelta, mipTileTexels);
     vec4 bestMap1 = textureLod(GE_BTEX_UNIFORM(map1Bindless, GE_TS_CLAMP), bestAtlasUv, mipLevel);
     float prevRayH = 1.0;
@@ -118,8 +133,7 @@ LawnMarchSample LawnMarchAtlas(uint map0Bindless, uint map1Bindless, vec2 worldX
             float gapAfter = max(m1.b - rayH, 0.0);
             float refine = clamp(gapBefore / (gapBefore + gapAfter), 0.0, 1.0);
             float refinedFrac = mix(float(stepIdx) / float(kMarchSteps), frac, refine);
-            vec2 refinedUv = LawnTileAtlasUV(azIdx, slIdx, topUv - shearDelta * refinedFrac, mipTileTexels);
-            bestAtlasUv = refinedUv;
+            bestAtlasUv = LawnTileAtlasUV(azIdx, slIdx, topUv - shearDelta * refinedFrac, mipTileTexels);
             bestMap1 = textureLod(GE_BTEX_UNIFORM(map1Bindless, GE_TS_CLAMP), bestAtlasUv, mipLevel);
             break;
         }
@@ -129,11 +143,106 @@ LawnMarchSample LawnMarchAtlas(uint map0Bindless, uint map1Bindless, vec2 worldX
         bestMap1 = m1;
     }
 
-    vec4 bestMap0 = textureLod(GE_BTEX_UNIFORM(map0Bindless, GE_TS_CLAMP), bestAtlasUv, mipLevel);
-    result.Map0 = bestMap0;
-    result.Map1 = bestMap1;
-    result.HitHeight = bestMap1.b;
-    result.Coverage = bestMap0.a;
+    outMap0 = textureLod(GE_BTEX_UNIFORM(map0Bindless, GE_TS_CLAMP), bestAtlasUv, mipLevel);
+    vec2 nXZ = bestMap1.rg * 2.0 - 1.0;
+    vec2 worldNXZ = LawnInvRot90(nXZ, rot90);
+    outMap1 = vec4(worldNXZ * 0.5 + 0.5, bestMap1.b, bestMap1.a);
+}
+
+// Evaluates the 16x12 sheared-height lawn atlas using hex-lattice stochastic tiling (random
+// offset + 90-degree rotation per hex vertex) and pre-hoisted derivatives `tileDdx`/`tileDdy`
+// so mid-range grass shows zero periodic grid stripes.
+LawnMarchSample LawnMarchAtlas(uint map0Bindless, uint map1Bindless, vec2 worldXZ, vec3 viewDirLocal,
+                               vec2 tileDdx, vec2 tileDdy)
+{
+    LawnMarchSample result;
+    result.Map0 = vec4(0.0);
+    result.Map1 = vec4(0.5, 0.5, 0.0, 0.0);
+    result.HitHeight = 0.0;
+    result.Coverage = 0.0;
+
+    ivec2 atlasSize = textureSize(GE_BTEX_UNIFORM(map0Bindless, GE_TS_CLAMP), 0);
+    float baseTileTexels = max(float(atlasSize.x) / kLawnAzimuthCount, 4.0);
+    vec2 dxTex = tileDdx * baseTileTexels;
+    vec2 dyTex = tileDdy * baseTileTexels;
+    float mipLevel = clamp(0.5 * log2(max(1.0, max(dot(dxTex, dxTex), dot(dyTex, dyTex)))), 0.0, kLawnMaxMip);
+    float mipTileTexels = max(baseTileTexels * exp2(-mipLevel), 4.0);
+
+    // Dual simplex triangle lattice covering the plane with ~3.6 m hex cells.
+    vec2 st = worldXZ / kLawnHexCellMeters;
+    vec2 skew = vec2(st.x - st.y * 0.57735026919, st.y * 1.15470053838);
+    ivec2 base = ivec2(floor(skew));
+    vec2 f = fract(skew);
+
+    ivec2 v0 = base;
+    ivec2 v1;
+    ivec2 v2 = base + ivec2(1, 1);
+    float bw0, bw1, bw2;
+    if (f.x >= f.y)
+    {
+        v1 = base + ivec2(1, 0);
+        bw0 = 1.0 - f.x;
+        bw1 = f.x - f.y;
+        bw2 = f.y;
+    }
+    else
+    {
+        v1 = base + ivec2(0, 1);
+        bw0 = 1.0 - f.y;
+        bw1 = f.y - f.x;
+        bw2 = f.x;
+    }
+
+    float w0 = pow(max(bw0, 0.0), 2.2);
+    float w1 = pow(max(bw1, 0.0), 2.2);
+    float w2 = pow(max(bw2, 0.0), 2.2);
+    float wNorm = max(w0 + w1 + w2, 1e-5);
+    w0 /= wNorm;
+    w1 /= wNorm;
+    w2 /= wNorm;
+
+    ivec2 verts[3] = ivec2[3](v0, v1, v2);
+    float weights[3] = float[3](w0, w1, w2);
+
+    vec4 accMap0 = vec4(0.0);
+    vec4 accMap1 = vec4(0.0);
+    vec4 plainMap0 = vec4(0.0);
+    vec4 plainMap1 = vec4(0.0);
+    float hWeightSum = 0.0;
+    float pWeightSum = 0.0;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        float wk = weights[i];
+        if (wk < 0.02)
+            continue;
+        ivec2 vid = verts[i];
+        vec2 centerWS = vec2(float(vid.x) + float(vid.y) * 0.5, float(vid.y) * 0.86602540378) * kLawnHexCellMeters;
+        vec4 m0;
+        vec4 m1;
+        LawnMarchTileVertex(map0Bindless, map1Bindless, worldXZ, centerWS, vid, viewDirLocal,
+                            mipLevel, mipTileTexels, m0, m1);
+        float hw = wk * (0.35 + m0.a * (0.4 + 0.6 * m0.r));
+        accMap0 += m0 * hw;
+        accMap1 += m1 * hw;
+        hWeightSum += hw;
+        plainMap0 += m0 * wk;
+        plainMap1 += m1 * wk;
+        pWeightSum += wk;
+    }
+
+    if (hWeightSum > 1e-4)
+    {
+        result.Map0 = accMap0 / hWeightSum;
+        result.Map1 = accMap1 / hWeightSum;
+    }
+    else if (pWeightSum > 1e-4)
+    {
+        result.Map0 = plainMap0 / pWeightSum;
+        result.Map1 = plainMap1 / pWeightSum;
+    }
+    result.HitHeight = result.Map1.b;
+    result.Coverage = result.Map0.a;
     return result;
 }
 

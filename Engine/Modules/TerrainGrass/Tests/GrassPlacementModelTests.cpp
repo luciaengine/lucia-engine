@@ -201,6 +201,35 @@ TEST(GrassPlacementModel, RadicalInverseGoldenValues)
     EXPECT_FLOAT_EQ(GrassRadicalInverse3(3u), 1.0f / 9.0f);
 }
 
+TEST(GrassPlacementModel, SlotJitterBreaksRawHaltonLatticeWhileStayingInUnitSquare)
+{
+    uint32 deviated = 0;
+    uint32 checked = 0;
+    for (int32 cellX : {-13, 0, 5, 41})
+    {
+        const GrassSlotSample s0 = GrassSampleSlot(cellX, -cellX + 2, 0u, 3u);
+        EXPECT_GE(s0.CellU, 0.0f);
+        EXPECT_LT(s0.CellU, 1.0f);
+        EXPECT_GE(s0.CellV, 0.0f);
+        EXPECT_LT(s0.CellV, 1.0f);
+        for (uint32 slot = 1u; slot <= 64u; ++slot)
+        {
+            const GrassSlotSample s = GrassSampleSlot(cellX, -cellX + 2, slot, 3u);
+            EXPECT_GE(s.CellU, 0.0f);
+            EXPECT_LT(s.CellU, 1.0f);
+            EXPECT_GE(s.CellV, 0.0f);
+            EXPECT_LT(s.CellV, 1.0f);
+            float32 du = s.CellU - s0.CellU;
+            du -= std::floor(du);
+            const float32 halton2 = GrassRadicalInverse2(slot);
+            if (std::fabs(du - halton2) > 1e-4f)
+                ++deviated;
+            ++checked;
+        }
+    }
+    EXPECT_EQ(deviated, checked);
+}
+
 // --- Scale invariance ---------------------------------------------------------------------------
 
 // The headline claim of the rewrite. Nothing about a terrain's size enters the density model, so

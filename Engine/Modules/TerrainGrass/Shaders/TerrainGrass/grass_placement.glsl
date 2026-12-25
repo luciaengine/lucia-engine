@@ -311,17 +311,28 @@ struct GrassSlotSample
 
 GrassSlotSample GrassSampleSlot(int cellX, int cellZ, uint slot, uint seed)
 {
-    // Cranley-Patterson rotation per cell: decorrelates neighbours without disturbing the
-    // low-discrepancy property inside a cell.
+    // Cranley-Patterson rotation with per-cell dihedral symmetry breaks cell-to-cell diagonal
+    // alignment while preserving prefix uniformity inside each cell.
     uint cellHash = GrassHashSite(cellX, cellZ, 0u, seed);
     uint cellHash2 = GrassHashNext(cellHash);
+    uint cellSym = cellHash2 & 7u;
     float rotU = GrassHashToUnit(cellHash);
     float rotV = GrassHashToUnit(cellHash2);
 
-    GrassSlotSample s;
-    s.CellU = fract(GrassRadicalInverse2(slot) + rotU);
-    s.CellV = fract(GrassRadicalInverse3(slot) + rotV);
+    float rawU = GrassRadicalInverse2(slot);
+    float rawV = GrassRadicalInverse3(slot);
+    if ((cellSym & 1u) != 0u)
+    {
+        float tmp = rawU;
+        rawU = rawV;
+        rawV = tmp;
+    }
+    if ((cellSym & 2u) != 0u)
+        rawU = 1.0 - rawU;
+    if ((cellSym & 4u) != 0u)
+        rawV = 1.0 - rawV;
 
+    GrassSlotSample s;
     uint h = GrassHashSite(cellX, cellZ, slot + 1u, seed);
     s.Yaw01 = GrassHashToUnit(h);
     h = GrassHashNext(h);
@@ -334,6 +345,19 @@ GrassSlotSample GrassSampleSlot(int cellX, int cellZ, uint slot, uint seed)
     s.TiltRand = GrassHashToUnit(h);
     h = GrassHashNext(h);
     s.TwistRand = GrassHashToUnit(h);
+
+    // Zero-mean per-slot micro-jitter decays with sqrt(slot + 1) to dissolve Halton diagonal rows
+    // without disturbing existing blades as slot counts change or letting blades bunch together.
+    h = GrassHashNext(h);
+    float jitterU = GrassHashToUnit(h);
+    h = GrassHashNext(h);
+    float jitterV = GrassHashToUnit(h);
+    float jitterAmp = min(0.03, 0.22 / sqrt(float(slot + 1u)));
+
+    float u = fract(rawU + rotU + (jitterU - 0.5) * jitterAmp);
+    float v = fract(rawV + rotV + (jitterV - 0.5) * jitterAmp);
+    s.CellU = (u >= 1.0) ? 0.0 : u;
+    s.CellV = (v >= 1.0) ? 0.0 : v;
     return s;
 }
 

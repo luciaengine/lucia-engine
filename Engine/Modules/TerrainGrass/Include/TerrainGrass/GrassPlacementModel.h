@@ -356,19 +356,28 @@ struct GrassSlotSample
 
 inline GrassSlotSample GrassSampleSlot(int32 cellX, int32 cellZ, uint32 slot, uint32 seed)
 {
-    // Cranley-Patterson rotation: a per-cell offset on the Halton pair decorrelates neighbouring
-    // cells without disturbing the low-discrepancy property inside one.
+    // Cranley-Patterson rotation with per-cell dihedral symmetry breaks cell-to-cell diagonal
+    // alignment while preserving prefix uniformity inside each cell.
     const uint32 cellHash = GrassHashSite(cellX, cellZ, 0u, seed);
     const uint32 cellHash2 = GrassHashNext(cellHash);
+    const uint32 cellSym = cellHash2 & 7u;
     const float32 rotU = GrassHashToUnit(cellHash);
     const float32 rotV = GrassHashToUnit(cellHash2);
 
-    GrassSlotSample s;
-    s.CellU = GrassRadicalInverse2(slot) + rotU;
-    s.CellU -= std::floor(s.CellU);
-    s.CellV = GrassRadicalInverse3(slot) + rotV;
-    s.CellV -= std::floor(s.CellV);
+    float32 rawU = GrassRadicalInverse2(slot);
+    float32 rawV = GrassRadicalInverse3(slot);
+    if ((cellSym & 1u) != 0u)
+    {
+        const float32 tmp = rawU;
+        rawU = rawV;
+        rawV = tmp;
+    }
+    if ((cellSym & 2u) != 0u)
+        rawU = 1.0f - rawU;
+    if ((cellSym & 4u) != 0u)
+        rawV = 1.0f - rawV;
 
+    GrassSlotSample s;
     uint32 h = GrassHashSite(cellX, cellZ, slot + 1u, seed);
     s.Yaw01 = GrassHashToUnit(h);
     h = GrassHashNext(h);
@@ -381,6 +390,25 @@ inline GrassSlotSample GrassSampleSlot(int32 cellX, int32 cellZ, uint32 slot, ui
     s.TiltRand = GrassHashToUnit(h);
     h = GrassHashNext(h);
     s.TwistRand = GrassHashToUnit(h);
+
+    // Zero-mean per-slot micro-jitter decays with sqrt(slot + 1) to dissolve Halton diagonal rows
+    // without disturbing existing blades as slot counts change or letting blades bunch together.
+    h = GrassHashNext(h);
+    const float32 jitterU = GrassHashToUnit(h);
+    h = GrassHashNext(h);
+    const float32 jitterV = GrassHashToUnit(h);
+    const float32 jitterAmp = std::min(0.03f, 0.22f / std::sqrt(static_cast<float32>(slot + 1u)));
+
+    float32 u = rawU + rotU + (jitterU - 0.5f) * jitterAmp;
+    u -= std::floor(u);
+    if (u >= 1.0f)
+        u = 0.0f;
+    float32 v = rawV + rotV + (jitterV - 0.5f) * jitterAmp;
+    v -= std::floor(v);
+    if (v >= 1.0f)
+        v = 0.0f;
+    s.CellU = u;
+    s.CellV = v;
     return s;
 }
 

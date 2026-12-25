@@ -319,7 +319,26 @@ if(BUILD_TESTING)
             COMMENT "Extracting the planar split demand block from cbt_planar_demand.glsl"
             VERBATIM)
 
+        # The screen-density-locked distant grass math (Includes/terrain_distant_grass.glsl),
+        # compiled directly on the host so anti-shimmer clamping, octave continuity, handoff,
+        # wind invariance and backlighting execute the shipped shader source.
+        set(TERRAIN_DISTANT_GRASS_GLSL
+            ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Shaders/Includes/terrain_distant_grass.glsl)
+        set(CBT_DISTANT_GRASS_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/DistantGrassExtracted.h)
+        add_custom_command(
+            OUTPUT ${CBT_DISTANT_GRASS_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${TERRAIN_DISTANT_GRASS_GLSL}
+                                     -DOUT=${CBT_DISTANT_GRASS_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_DISTANT_GRASS_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_DISTANT_GRASS_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${TERRAIN_DISTANT_GRASS_GLSL}
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the distant grass block from terrain_distant_grass.glsl"
+            VERBATIM)
+
         add_executable(CBTTerrainTests
+            ${CBT_DISTANT_GRASS_HEADER}
             ${CBT_PLANAR_DEMAND_HEADER}
             ${CBT_HEIGHT_CHAIN_HEADER}
             ${CBT_TERRAIN_SHADOW_HEADER}
@@ -369,6 +388,7 @@ if(BUILD_TESTING)
             Tests/CBTContentAwareSplitTests.cpp
             Tests/CBTHeightChainTests.cpp
             Tests/CBTPlanarDemandTests.cpp
+            Tests/DistantGrassShaderTests.cpp
             Tests/TerrainShadowMapTests.cpp
         )
         set_target_properties(CBTTerrainTests PROPERTIES FOLDER "CBTTerrain/Tests")
