@@ -147,6 +147,14 @@
 	min-width: 180px;
 }
 
+.ptt-lib-search-row {
+	flex-wrap: nowrap;
+}
+
+.ptt-lib-filter-row {
+	gap: 6px;
+}
+
 .ptt-filter-dd {
 	flex-grow: 0;
 	flex-shrink: 1;

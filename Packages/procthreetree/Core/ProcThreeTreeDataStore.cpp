@@ -16,6 +16,8 @@ struct StoredRecord
     std::string RecipeJson = R"({"species":"English Oak","seed":334})";
     std::string Species = "English Oak";
     std::string Kind = "tree";
+    bool InteractivePreview = false;
+    bool PreviewAffectsTextures = true;
 };
 
 class LocalProcThreeTreeDataStore final : public IProcThreeTreeDataStore
@@ -78,6 +80,29 @@ public:
         std::lock_guard<std::mutex> lock(m_Mutex);
         auto it = m_Records.find(id);
         return it != m_Records.end() ? it->second.Kind : std::string{};
+    }
+
+    void SetInteractivePreview(uint64_t id, bool active, bool affectsTextures) override
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        StoredRecord& rec = m_Records[id];
+        rec.InteractivePreview = active;
+        rec.PreviewAffectsTextures = affectsTextures;
+    }
+
+    bool IsInteractivePreview(uint64_t id, bool* outAffectsTextures) const override
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto it = m_Records.find(id);
+        if (it == m_Records.end() || !it->second.InteractivePreview)
+        {
+            if (outAffectsTextures)
+                *outAffectsTextures = true;
+            return false;
+        }
+        if (outAffectsTextures)
+            *outAffectsTextures = it->second.PreviewAffectsTextures;
+        return true;
     }
 
 private:

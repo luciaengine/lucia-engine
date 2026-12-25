@@ -84,6 +84,13 @@ public:
     virtual void SetRecipeJson(uint64_t id, std::string_view json) = 0;
     virtual std::string GetSpecies(uint64_t id) const = 0;
     virtual std::string GetKind(uint64_t id) const = 0;
+    virtual void SetInteractivePreview(uint64_t /*id*/, bool /*active*/, bool /*affectsTextures*/) {}
+    virtual bool IsInteractivePreview(uint64_t /*id*/, bool* outAffectsTextures) const
+    {
+        if (outAffectsTextures)
+            *outAffectsTextures = true;
+        return false;
+    }
 };
 
 IProcThreeTreeDataStore& GetLocalProcThreeTreeDataStore();
@@ -115,6 +122,20 @@ inline std::string GetSpecies(const Components::ProcThreeTree& comp)
 inline std::string GetKind(const Components::ProcThreeTree& comp)
 {
     return (comp.DataStore && comp.DataId != 0u) ? comp.DataStore->GetKind(comp.DataId) : std::string{};
+}
+
+inline void SetInteractivePreview(Components::ProcThreeTree& comp, bool active, bool affectsTextures = true)
+{
+    EnsureDataStore(comp).SetInteractivePreview(comp.DataId, active, affectsTextures);
+}
+
+inline bool IsInteractivePreview(const Components::ProcThreeTree& comp, bool* outAffectsTextures = nullptr)
+{
+    if (comp.DataStore && comp.DataId != 0u)
+        return comp.DataStore->IsInteractivePreview(comp.DataId, outAffectsTextures);
+    if (outAffectsTextures)
+        *outAffectsTextures = true;
+    return false;
 }
 
 } // namespace GameEngine::ProcThreeTree

@@ -118,10 +118,42 @@ void SetNestedJsonValue(nlohmann::json& obj, const std::string& key, const nlohm
     SetNestedJsonValue(obj[head], tail, value);
 }
 
+bool KeyAffectsTreeGenTextures(std::string_view key)
+{
+    if (key == "species" || key == "kind" || key == "variant" || key == "habit" ||
+        key == "preset" || key == "resolution" || key == "veins" || key == "spots" ||
+        key == "variation" || key == "autumn" || key == "weathering" || key == "scars" ||
+        key == "lichen" || key == "ridges" || key == "roughness" || key == "moss" ||
+        key == "snow" || key == "charred" || key == "clarity" || key == "facets")
+        return true;
+    return key.starts_with("bark") || key.starts_with("leaf") ||
+           key.starts_with("color") || key.starts_with("colour") ||
+           key.starts_with("shader") || key.starts_with("mineral") ||
+           key.find(".color") != std::string_view::npos ||
+           key.find(".colour") != std::string_view::npos ||
+           key.find("roughness") != std::string_view::npos;
+}
+
+void RestoreRecipeJson(const InspectorContext& ctx, const std::string& recipeJson)
+{
+    ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+    if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity))
+        return;
+    auto* comp = world->GetComponent<Components::ProcThreeTree>(ctx.Entity);
+    if (!comp)
+        return;
+    Components::ProcThreeTree updated = *comp;
+    ProcThreeTree::SetInteractivePreview(updated, false);
+    ProcThreeTree::SetRecipeJson(updated, recipeJson);
+    world->AddComponentImmediate(ctx.Entity, updated);
+    NotifyProcThreeTreePreview(ctx.ChangeNotifications, world, ctx.Entity);
+}
+
 void CommitRecipePatch(const InspectorContext& ctx,
                        const std::string& key,
                        const nlohmann::json& value,
-                       bool refreshInspector = false)
+                       bool refreshInspector = false,
+                       const std::string* undoOldJsonOverride = nullptr)
 {
     ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
     if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity))
@@ -130,12 +162,20 @@ void CommitRecipePatch(const InspectorContext& ctx,
     if (!comp)
         return;
 
-    const std::string oldJson = ProcThreeTree::GetRecipeJson(*comp);
-    nlohmann::json recipe = nlohmann::json::parse(oldJson, nullptr, false);
+    const std::string currentJson = ProcThreeTree::GetRecipeJson(*comp);
+    const std::string oldJson = (undoOldJsonOverride && !undoOldJsonOverride->empty())
+                                    ? *undoOldJsonOverride
+                                    : currentJson;
+    nlohmann::json recipe = nlohmann::json::parse(currentJson, nullptr, false);
     if (!recipe.is_object())
         recipe = nlohmann::json::object();
     SetNestedJsonValue(recipe, key, value);
     const std::string newJson = recipe.dump();
+
+    Components::ProcThreeTree cleared = *comp;
+    ProcThreeTree::SetInteractivePreview(cleared, false);
+    world->AddComponentImmediate(ctx.Entity, cleared);
+
     if (newJson == oldJson)
         return;
 
@@ -146,7 +186,7 @@ void CommitRecipePatch(const InspectorContext& ctx,
     }
     else
     {
-        Components::ProcThreeTree updated = *comp;
+        Components::ProcThreeTree updated = cleared;
         ProcThreeTree::SetRecipeJson(updated, newJson);
         world->AddComponentImmediate(ctx.Entity, updated);
         NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
@@ -169,8 +209,10 @@ void PreviewRecipePatch(const InspectorContext& ctx, const std::string& key, con
         recipe = nlohmann::json::object();
     SetNestedJsonValue(recipe, key, value);
     Components::ProcThreeTree updated = *comp;
+    ProcThreeTree::SetInteractivePreview(updated, true, KeyAffectsTreeGenTextures(key));
     ProcThreeTree::SetRecipeJson(updated, recipe.dump());
     world->AddComponentImmediate(ctx.Entity, updated);
+    NotifyProcThreeTreePreview(ctx.ChangeNotifications, world, ctx.Entity);
 }
 
 void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThreeTree::InspectorField& f)
@@ -187,7 +229,7 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
     UIElement* row = InspectorUI::AddRow(parent);
     if (!row)
         return;
-    InspectorUI::AddLabel(row, f.Label);
+    Label* rowLabel = InspectorUI::AddLabel(row, f.Label);
     UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
 
     if (f.Type == "toggle")
@@ -255,15 +297,51 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
     else if (f.Type == "int")
     {
         auto field = std::make_unique<IntField>();
-        field->SetValueWithoutNotify(static_cast<int>(std::llround(f.NumberValue)));
+        IntField* fieldRaw = field.get();
+        const int defaultVal = static_cast<int>(std::llround(f.NumberValue));
+        fieldRaw->SetValueWithoutNotify(defaultVal);
         const std::string key = f.Key;
         const double minV = f.Min;
         const double maxV = f.Max;
         const double scale = (f.Scale != 0.0) ? f.Scale : 1.0;
-        field->SetOnValueChanged([ctx, key, minV, maxV, scale](const int& v) {
+
+        struct IntDragSession
+        {
+            bool Active = false;
+            std::string InitialJson;
+        };
+        auto session = std::make_shared<IntDragSession>();
+
+        auto applyPreview = [ctx, key, minV, maxV, scale, session, fieldRaw]() {
+            if (!session->Active)
+            {
+                ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+                if (world && ctx.Entity.IsValid() && world->IsValid(ctx.Entity))
+                {
+                    if (const auto* comp = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+                        session->InitialJson = ProcThreeTree::GetRecipeJson(*comp);
+                }
+                session->Active = true;
+            }
+            const double clamped = std::clamp(static_cast<double>(fieldRaw->GetValue()), minV, maxV) / scale;
+            PreviewRecipePatch(ctx, key, static_cast<int>(std::llround(clamped)));
+        };
+        auto commitValue = [ctx, key, minV, maxV, scale, session](int v) {
             const double clamped = std::clamp(static_cast<double>(v), minV, maxV) / scale;
-            CommitRecipePatch(ctx, key, static_cast<int>(std::llround(clamped)));
-        });
+            const std::string oldCopy = session->Active ? session->InitialJson : std::string{};
+            session->Active = false;
+            session->InitialJson.clear();
+            CommitRecipePatch(ctx, key, static_cast<int>(std::llround(clamped)), false,
+                              oldCopy.empty() ? nullptr : &oldCopy);
+        };
+        fieldRaw->SetOnValueChanged([commitValue](const int& v) { commitValue(v); });
+        if (rowLabel)
+        {
+            InspectorDrag::SetupLabelDragInt(
+                rowLabel, fieldRaw, applyPreview,
+                [commitValue, fieldRaw]() { commitValue(fieldRaw->GetValue()); },
+                defaultVal);
+        }
         fieldCell->AddChild(std::move(field));
     }
     else // "slider"
@@ -279,11 +357,40 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
             true);
         if (slider)
         {
-            slider->SetOnValueChanging([ctx, key, scale](const float& v) {
+            struct SliderDragSession
+            {
+                bool Active = false;
+                std::string InitialJson;
+            };
+            auto session = std::make_shared<SliderDragSession>();
+
+            slider->SetOnValueChanging([ctx, key, scale, session](const float& v) {
+                if (!session->Active)
+                {
+                    ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+                    if (world && ctx.Entity.IsValid() && world->IsValid(ctx.Entity))
+                    {
+                        if (const auto* comp = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+                            session->InitialJson = ProcThreeTree::GetRecipeJson(*comp);
+                    }
+                    session->Active = true;
+                }
                 PreviewRecipePatch(ctx, key, static_cast<double>(v) / scale);
             });
-            slider->SetOnValueChanged([ctx, key, scale](const float& v) {
-                CommitRecipePatch(ctx, key, static_cast<double>(v) / scale);
+            slider->SetOnCancel([ctx, session]() {
+                const std::string restore = session->InitialJson;
+                const bool wasActive = session->Active;
+                session->Active = false;
+                session->InitialJson.clear();
+                if (wasActive && !restore.empty())
+                    RestoreRecipeJson(ctx, restore);
+            });
+            slider->SetOnValueChanged([ctx, key, scale, session](const float& v) {
+                const std::string oldCopy = session->Active ? session->InitialJson : std::string{};
+                session->Active = false;
+                session->InitialJson.clear();
+                CommitRecipePatch(ctx, key, static_cast<double>(v) / scale, false,
+                                  oldCopy.empty() ? nullptr : &oldCopy);
             });
         }
     }
@@ -326,7 +433,42 @@ void AddHostWindSection(UIElement* parent, const InspectorContext& ctx, const Co
         auto* s = InspectorDrag::AddInspectorSlider(fieldCell, initial, minV, maxV, 0.01f, true);
         if (s)
         {
-            s->SetOnValueChanged([ctx, setter](const float& v) {
+            auto initialVal = std::make_shared<float>(initial);
+            auto active = std::make_shared<bool>(false);
+            s->SetOnValueChanging([ctx, setter, initialVal, active](const float& v) {
+                ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+                if (!world || !world->IsValid(ctx.Entity))
+                    return;
+                if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+                {
+                    if (!*active)
+                    {
+                        *active = true;
+                        *initialVal = v;
+                    }
+                    Components::ProcThreeTree updated = *c;
+                    setter(updated, v);
+                    world->AddComponentImmediate(ctx.Entity, updated);
+                    NotifyProcThreeTreePreview(ctx.ChangeNotifications, world, ctx.Entity);
+                }
+            });
+            s->SetOnCancel([ctx, setter, initial, active]() {
+                if (!*active)
+                    return;
+                *active = false;
+                ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+                if (!world || !world->IsValid(ctx.Entity))
+                    return;
+                if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+                {
+                    Components::ProcThreeTree updated = *c;
+                    setter(updated, initial);
+                    world->AddComponentImmediate(ctx.Entity, updated);
+                    NotifyProcThreeTreePreview(ctx.ChangeNotifications, world, ctx.Entity);
+                }
+            });
+            s->SetOnValueChanged([ctx, setter, active](const float& v) {
+                *active = false;
                 ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
                 if (!world || !world->IsValid(ctx.Entity))
                     return;

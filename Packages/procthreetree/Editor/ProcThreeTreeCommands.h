@@ -31,6 +31,9 @@ struct EntityMutationCallbacks
 void NotifyProcThreeTreeChanged(Editor::EditorChangeNotifications* notifications,
                                 ECS::World* world,
                                 ECS::EntityHandle entity);
+void NotifyProcThreeTreePreview(Editor::EditorChangeNotifications* notifications,
+                                ECS::World* world,
+                                ECS::EntityHandle entity);
 
 class CreateProcThreeTreeCommand final : public Editor::IEditorCommand
 {

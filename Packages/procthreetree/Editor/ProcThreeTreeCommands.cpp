@@ -56,6 +56,20 @@ void NotifyProcThreeTreeChanged(Editor::EditorChangeNotifications* notifications
     notifications->NotifyComponentChanged(ev);
 }
 
+void NotifyProcThreeTreePreview(Editor::EditorChangeNotifications* notifications,
+                                ECS::World* world,
+                                ECS::EntityHandle entity)
+{
+    if (!notifications || !world)
+        return;
+    Editor::EditorChangeNotifications::ComponentChangedEvent ev{};
+    ev.world = world;
+    ev.entity = entity;
+    ev.componentType = ECS::GetComponentTypeId<Components::ProcThreeTree>();
+    ev.kind = Editor::EditorChangeNotifications::ChangeKind::Preview;
+    notifications->NotifyComponentChanged(ev);
+}
+
 CreateProcThreeTreeCommand::CreateProcThreeTreeCommand(ECS::World* world,
                                                        ECS::EntityHandle parent,
                                                        int32_t order,

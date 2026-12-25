@@ -32,6 +32,7 @@
 #include "SceneView/SceneViewDropPlacement.h"
 #include "SceneView/SceneViewNoticeOverlay.h"
 #include "SceneView/SceneViewport/SceneViewport.h"
+#include "SceneView/SceneViewport/SceneViewportDropRegistry.h"
 #include "SceneView/SceneViewport/SceneViewportDropServices.h"
 #include "SceneView/SceneViewport/SceneViewportEdits.h"
 #include "Types/StringUtils.h"
@@ -229,7 +230,8 @@ bool SceneViewportDrop::AcceptsPayload(UI::Interaction::PayloadTypeId typeId) co
         return false;
     return typeId == UI::Interaction::GetPayloadTypeId<Editor::AssetPathsDragPayload>() ||
            typeId == UI::Interaction::GetPayloadTypeId<Editor::BookmarkDragPayload>() ||
-           typeId == UI::Interaction::GetPayloadTypeId<Editor::OnlineAssetDragPayload>();
+           typeId == UI::Interaction::GetPayloadTypeId<Editor::OnlineAssetDragPayload>() ||
+           Editor::SceneViewportDropRegistry::Get().Accepts(typeId);
 }
 
 bool SceneViewportDrop::HitTestDropTarget(float x, float y, UI::Interaction::DropHit& out) const
@@ -249,6 +251,13 @@ UI::Interaction::DropFeedback SceneViewportDrop::CanDrop(const UI::Interaction::
         return {false, "No editor context"};
     if (!m_Pane.GetWorld())
         return {false, "No world"};
+
+    if (Editor::SceneViewportDropRegistry::Get().Accepts(request.payload.TypeId))
+    {
+        const Editor::SceneViewportCustomDrop customDrop{
+            request, m_Pane.GetWorld(), services->Context, {}, &m_Pane.GetBinding()};
+        return Editor::SceneViewportDropRegistry::Get().CanDrop(customDrop);
+    }
 
     // Bookmark drag: resolve to asset path and check if it's a model.
     if (const auto* bookmarkPayload = request.payload.TryGet<Editor::BookmarkDragPayload>())
@@ -615,6 +624,33 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
     const EditorContext& context = *services->Context;
     // A drop is a pointer action in the pane: the pane becomes the host's active pane, as a press does.
     m_Pane.Activate();
+
+    if (Editor::SceneViewportDropRegistry::Get().Accepts(request.payload.TypeId))
+    {
+        ECS::World* world = m_Pane.GetWorld();
+        UIManager* ui = m_Pane.GetOwnerManager();
+        UI::Interaction::DragDropManager* dragDrop = ui ? ui->GetDragDropManager() : nullptr;
+        if (!world || !dragDrop)
+            return;
+        ClearDropPreviewModel();
+        const Mathematics::WorldRay ray = PointerRay(*controller, DragPointerInPane(*dragDrop));
+        const Editor::SceneViewDropPoint dropPoint = Editor::ResolveSceneViewDropPoint(ray, *world, PreviewEntities());
+        if (dropPoint.OnPendingMesh)
+        {
+            Editor::ShowSceneViewNotice(Editor::kDropOnPendingMeshNotice);
+            return;
+        }
+        const SceneViewportEdits::DropSelection before = CaptureSelectionBefore();
+        const Editor::SceneViewportCustomDrop customDrop{
+            request, world, services->Context, dropPoint.Position, &binding};
+        const std::vector<ECS::EntityHandle> roots = Editor::SceneViewportDropRegistry::Get().PerformDrop(customDrop);
+        if (!roots.empty())
+        {
+            SceneViewportEdits(*world, binding).MarkStructureChanged();
+            CompleteSceneAssetDrop(*world, roots, before);
+        }
+        return;
+    }
 
     // Online asset (Polyhaven): create placeholder or load if already downloaded.
     if (const auto* onlinePayload = request.payload.TryGet<Editor::OnlineAssetDragPayload>())

@@ -1,5 +1,8 @@
 #include "ProcThreeTreeEditorPlugin.h"
 
+#include "Components/Hierarchy.h"
+#include "Components/Name.h"
+#include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -9,17 +12,24 @@
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "InspectorRegistry.h"
+#include "Mathematics/Quaternion.h"
+#include "Mathematics/Vector3.h"
 #include "Picking/EditorPickProviders.h"
 #include "PluginAPI/EnginePlugin.h"
 #include "ProcThreeTreeCommands.h"
 #include "ProcThreeTreeComponent.h"
+#include "ProcThreeTreeDragPayload.h"
 #include "ProcThreeTreeInspector.h"
+#include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeStudioPanel.h"
 #include "ProcThreeTreeViewportTools.h"
+#include "SceneView/SceneViewport/SceneViewportDropRegistry.h"
 #include "Types/ScopedSubscription.h"
+#include "UI/Interaction/DropTarget.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <mutex>
 
@@ -157,6 +167,51 @@ ActiveSelectionSnapshot GetLastActiveSelection()
     return g_LastSelection;
 }
 
+UI::Interaction::DropFeedback CanDropLibrarySpecies(const Editor::SceneViewportCustomDrop& drop)
+{
+    const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeLibraryDragPayload>();
+    if (!payload || payload->Species.empty())
+        return {false, "Empty Tree Generator item"};
+    if (!drop.World)
+        return {false, "No world"};
+    return {true, {}};
+}
+
+std::vector<ECS::EntityHandle> PerformDropLibrarySpecies(const Editor::SceneViewportCustomDrop& drop)
+{
+    const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeLibraryDragPayload>();
+    if (!payload || payload->Species.empty() || !drop.World)
+        return {};
+    std::string recipeJson;
+    std::string err;
+    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(payload->Species, "{}", recipeJson, err))
+        recipeJson = "{\"species\":\"" + payload->Species + "\",\"seed\":334}";
+
+    ECS::EntityHandle entity = drop.World->CreateEntity();
+    Components::Name name{};
+    std::strncpy(name.value, payload->Species.c_str(), sizeof(name.value) - 1u);
+    drop.World->AddComponent<Components::Name>(entity, name);
+    drop.World->AddComponent<Components::Transform>(
+        entity,
+        Components::Transform::FromTRS(drop.DropPosition,
+                                       Mathematics::Quaternion::Identity(),
+                                       Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+    Components::HierarchyOrder order{};
+    std::vector<ECS::EntityHandle> alive;
+    drop.World->GetAliveEntitiesSnapshot(alive);
+    for (const ECS::EntityHandle& e : alive)
+    {
+        if (const auto* existing = drop.World->GetComponent<Components::HierarchyOrder>(e))
+            order.order = std::max(order.order, existing->order + 1);
+    }
+    drop.World->AddComponent<Components::HierarchyOrder>(entity, order);
+
+    Components::ProcThreeTree comp{};
+    ProcThreeTree::SetRecipeJson(comp, recipeJson);
+    drop.World->AddComponent<Components::ProcThreeTree>(entity, comp);
+    return {entity};
+}
+
 void RegisterProcThreeTreeEditorPlugin()
 {
     const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::ProcThreeTree>();
@@ -203,12 +258,20 @@ void RegisterProcThreeTreeEditorPlugin()
              Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
          }, {}, {}, false});
 
+    Editor::SceneViewportDropAcceptor dropAcceptor{};
+    dropAcceptor.CanDrop = &CanDropLibrarySpecies;
+    dropAcceptor.PerformDrop = &PerformDropLibrarySpecies;
+    Editor::SceneViewportDropRegistry::Get().Register(
+        UI::Interaction::GetPayloadTypeId<ProcThreeTreeLibraryDragPayload>(), dropAcceptor);
+
     Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     RegisterProcThreeTreeViewportTools();
 }
 
 void UnregisterProcThreeTreeEditorPlugin()
 {
+    Editor::SceneViewportDropRegistry::Get().Unregister(
+        UI::Interaction::GetPayloadTypeId<ProcThreeTreeLibraryDragPayload>());
     UnregisterProcThreeTreeViewportTools();
     s_ToolsMenuSub = {};
 }

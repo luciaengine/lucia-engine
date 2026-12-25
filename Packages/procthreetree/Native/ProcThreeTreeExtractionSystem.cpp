@@ -318,6 +318,38 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
 
     std::vector<std::pair<ECS::EntityHandle, Components::LocalBounds>> madeBounds;
 
+    const std::vector<ProcThreeTreeService::AsyncBuildResult> completedBuilds =
+        service.TakeCompletedAsyncBuilds(world.GetWorldId());
+    for (const auto& result : completedBuilds)
+    {
+        if (!result.Entity.IsValid() || !world.IsValid(result.Entity))
+            continue;
+        auto* comp = world.GetComponent<Components::ProcThreeTree>(result.Entity);
+        if (!comp)
+            continue;
+        const std::string recipeJson = GetRecipeJson(*comp);
+        if (recipeJson.empty())
+            continue;
+        ProcThreeTreeRuntimeState state{};
+        if (const auto existing = service.FindRuntime(world.GetWorldId(), result.Entity))
+            state = *existing;
+        if (!result.Succeeded)
+        {
+            service.ApplyAsyncBuildResult(result, state, *comp, recipeJson);
+            continue;
+        }
+        service.ReleasePartInstances(*m_RenderServices, state, m_ChangedCasters);
+        const ProcThreeTreeVariant variant =
+            service.ApplyAsyncBuildResult(result, state, *comp, recipeJson);
+        if (variant.Hash != 0)
+        {
+            service.StoreRuntime(world.GetWorldId(), result.Entity, state);
+            Components::LocalBounds newBounds{};
+            newBounds.Box = variant.Bounds;
+            madeBounds.emplace_back(result.Entity, newBounds);
+        }
+    }
+
     world.Query<ECS::Write<Components::ProcThreeTree>, ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle entity, Components::ProcThreeTree& comp,
             const Components::WorldTransform& xf)
@@ -331,25 +363,49 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
             if (const auto existing = service.FindRuntime(world.GetWorldId(), entity))
                 state = *existing;
 
+            bool affectsTextures = true;
+            const bool isInteractive =
+                IsInteractivePreview(comp, &affectsTextures) ||
+                service.IsInteractivePreview(world.GetWorldId(), entity, &affectsTextures);
+
             if (state.VariantHash != desiredHash)
             {
-                service.ReleasePartInstances(*m_RenderServices, state, m_ChangedCasters);
-                if (state.VariantHash != 0)
-                    service.ReleaseVariant(state.VariantHash);
-                const ProcThreeTreeVariant variant = service.AcquireVariant(desiredHash, comp, recipeJson);
-                state.VariantHash = desiredHash;
-                state.MeshGuid = variant.MeshKey;
-                state.CombinedMeshHandleId = static_cast<uint64_t>(variant.Combined);
-                state.WoodMeshHandleId = static_cast<uint64_t>(variant.Wood);
-                state.CutWoodMeshHandleId = static_cast<uint64_t>(variant.CutWood);
-                state.FoliageMeshHandleId = static_cast<uint64_t>(variant.Foliage);
-                SyncComponentRuntimeFields(comp, state, variant);
-                Components::LocalBounds newBounds{};
-                newBounds.Box = variant.Bounds;
-                madeBounds.emplace_back(entity, newBounds);
+                if (!service.TryUpdateWindInPlace(world.GetWorldId(), entity, state, desiredHash, comp, recipeJson))
+                {
+                    if (state.VariantHash != 0)
+                    {
+                        const bool generateMaps = !isInteractive || affectsTextures || !state.HasFullMaps;
+                        service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
+                                                  isInteractive, generateMaps);
+                    }
+                    else
+                    {
+                        service.ReleasePartInstances(*m_RenderServices, state, m_ChangedCasters);
+                        const ProcThreeTreeVariant variant =
+                            service.AcquireVariant(desiredHash, comp, recipeJson);
+                        state.VariantHash = desiredHash;
+                        state.IsPreview = false;
+                        state.HasFullMaps = true;
+                        state.MeshGuid = variant.MeshKey;
+                        state.CombinedMeshHandleId = static_cast<uint64_t>(variant.Combined);
+                        state.WoodMeshHandleId = static_cast<uint64_t>(variant.Wood);
+                        state.CutWoodMeshHandleId = static_cast<uint64_t>(variant.CutWood);
+                        state.FoliageMeshHandleId = static_cast<uint64_t>(variant.Foliage);
+                        SyncComponentRuntimeFields(comp, state, variant);
+                        Components::LocalBounds newBounds{};
+                        newBounds.Box = variant.Bounds;
+                        madeBounds.emplace_back(entity, newBounds);
+                    }
+                }
+            }
+            else if (state.IsPreview && !isInteractive)
+            {
+                service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
+                                          false, true);
             }
 
-            const ProcThreeTreeVariant variant = service.FindVariant(state.VariantHash);
+            const ProcThreeTreeVariant variant =
+                service.FindRuntimeVariant(world.GetWorldId(), entity, state);
             if (variant.Hash == 0)
                 return;
 
@@ -380,7 +436,8 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                        variant.CutWoodMaterialGuid, windInflate, state.CutWoodInstanceIndex, m_ChangedCasters);
             SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.Foliage,
                        variant.FoliageMaterialGuid, windInflate, state.FoliageInstanceIndex, m_ChangedCasters);
-            SyncColliders(state, comp, variant, xf);
+            if (!isInteractive)
+                SyncColliders(state, comp, variant, xf);
 
             service.StoreRuntime(world.GetWorldId(), entity, state);
             SyncComponentRuntimeFields(comp, state, variant);

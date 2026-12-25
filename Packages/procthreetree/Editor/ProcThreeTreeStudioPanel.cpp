@@ -5,6 +5,7 @@
 #include "ProcThreeTreeAssetExporter.h"
 #include "ProcThreeTreeCommands.h"
 #include "ProcThreeTreeComponent.h"
+#include "ProcThreeTreeDragPayload.h"
 #include "ProcThreeTreeEditorPlugin.h"
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeThumbnails.h"
@@ -14,15 +15,22 @@
 #include "UI/Controls/IntField.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
+#include "UI/Controls/SearchFieldWithFilter.h"
 #include "UI/Controls/TextArea.h"
 #include "UI/Controls/TextField.h"
+#include "UI/EditorSearchBars.h"
+#include "UI/Interaction/DragDrop/DragDropManager.h"
+#include "UI/Interaction/Payload.h"
 #include "UI/StyleProperties.h"
+#include "UI/UIEvents.h"
+#include "UI/UIManager.h"
 #include "UI/UIStyle.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <random>
@@ -34,7 +42,70 @@ namespace GameEngine::ProcThreeTreeEditor
 namespace
 {
 
-constexpr uint32_t kPageSize = 30u;
+constexpr size_t kLibraryBatchSize = 60u;
+constexpr float kLibraryScrollPrefetchPx = 400.0f;
+constexpr float kLibraryDragThresholdPx = 5.0f;
+
+bool IsInsideActionsContainer(UIElement* target)
+{
+    for (UIElement* cur = target; cur; cur = cur->GetParent())
+    {
+        if (cur->HasClass("ptt-card-actions") || cur->HasClass("ptt-row-actions"))
+            return true;
+    }
+    return false;
+}
+
+void AttachLibraryDragHandlers(UIElement& itemEl, const ProcThreeTree::CatalogEntry& item)
+{
+    struct CardDragState
+    {
+        bool Pending = false;
+        bool Started = false;
+        float StartX = 0.0f;
+        float StartY = 0.0f;
+    };
+    auto dragState = std::make_shared<CardDragState>();
+    const std::string species = item.Name;
+    const std::string kind = item.Kind;
+    const int32_t catalogId = item.Id;
+
+    itemEl.RegisterEventHandler(kEventMouseDown, [dragState](UIEvent& e) {
+        if (e.Button != 0 || IsInsideActionsContainer(e.Target))
+            return;
+        dragState->Pending = true;
+        dragState->Started = false;
+        dragState->StartX = e.X;
+        dragState->StartY = e.Y;
+    });
+    itemEl.RegisterEventHandler(kEventMouseMove, [dragState, species, kind, catalogId, &itemEl](UIEvent& e) {
+        if (!dragState->Pending || dragState->Started)
+            return;
+        const float dx = e.X - dragState->StartX;
+        const float dy = e.Y - dragState->StartY;
+        if (dx * dx + dy * dy < kLibraryDragThresholdPx * kLibraryDragThresholdPx)
+            return;
+        UIManager* ui = itemEl.GetOwnerManager();
+        UI::Interaction::DragDropManager* dd = ui ? ui->GetDragDropManager() : nullptr;
+        if (!dd)
+            return;
+        dragState->Started = true;
+        dragState->Pending = false;
+        ProcThreeTreeLibraryDragPayload payload{};
+        payload.Species = species;
+        payload.Kind = kind;
+        payload.CatalogId = catalogId;
+        UI::Interaction::DragPayload dragPayload = UI::Interaction::DragPayload::Create(std::move(payload));
+        dragPayload.DisplayLabel = species;
+        UI::Interaction::DragSessionContext ctx{};
+        ctx.SourceWidgetId = itemEl.GetInstanceId();
+        dd->BeginDrag(std::move(dragPayload), ctx);
+    });
+    itemEl.RegisterEventHandler(kEventMouseUp, [dragState](UIEvent&) {
+        dragState->Pending = false;
+        dragState->Started = false;
+    });
+}
 
 std::filesystem::path ResolveProjectAssetsDir()
 {
@@ -121,6 +192,7 @@ ProcThreeTreeStudioPanel::ProcThreeTreeStudioPanel()
 void ProcThreeTreeStudioPanel::OnPostLayout()
 {
     AssetBoundDockPanel::OnPostLayout();
+    EnsureLibraryBatchLoaded();
 }
 
 void ProcThreeTreeStudioPanel::OnLayoutBound()
@@ -161,9 +233,8 @@ void ProcThreeTreeStudioPanel::BindControls()
     m_VersionLabel = FindById<Label>("ptt-studio-version"_sid);
     m_StatusLabel = FindById<Label>("ptt-studio-status"_sid);
     m_LibCountLabel = FindById<Label>("ptt-lib-count"_sid);
-    m_LibPageLabel = FindById<Label>("ptt-lib-page"_sid);
-    m_LibSearch = FindById<TextField>("ptt-lib-search"_sid);
-    m_LibKind = FindById<Dropdown>("ptt-lib-kind"_sid);
+    m_LibScroll = FindById<ScrollView>("ptt-page-library"_sid);
+    m_LibSearchBar = FindById<SearchFieldWithFilter>("ptt-lib-search-bar"_sid);
     m_LibVariant = FindById<Dropdown>("ptt-lib-variant"_sid);
     m_LibCategory = FindById<Dropdown>("ptt-lib-category"_sid);
     m_LibSort = FindById<Dropdown>("ptt-lib-sort"_sid);
@@ -213,21 +284,36 @@ void ProcThreeTreeStudioPanel::BindControls()
     }
 
     // Library controls
-    if (auto* s = m_LibSearch.Get())
-        s->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
-    if (auto* dd = m_LibKind.Get())
-        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+    if (auto* sb = m_LibSearchBar.Get())
+    {
+        if (auto* field = sb->GetField())
+            field->AddClass("panel-search-field");
+        if (auto* icon = sb->GetSearchIcon())
+            icon->AddClass("panel-search-icon");
+        if (auto* filter = sb->GetFilter())
+            filter->AddClass("panel-search-filter");
+        if (auto* clear = sb->GetClearButton())
+            clear->AddClass("panel-search-clear");
+        EditorSearchBars::RegisterHintTarget(sb);
+        sb->SetOnQueryChanging([this](const std::string&) { RefreshCatalog(); });
+        sb->SetOnQueryChanged([this](const std::string&) { RefreshCatalog(); });
+        sb->SetOnFilterChanged([this](const std::string& val) {
+            m_SelectedKind = (val == "all") ? std::string{} : val;
+            RefreshCatalog();
+        });
+    }
+    if (auto* sv = m_LibScroll.Get())
+        sv->SetOnScrollChanged([this](float, float) { EnsureLibraryBatchLoaded(); });
     if (auto* dd = m_LibVariant.Get())
-        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+        dd->SetOnValueChanged([this](const std::string&) { RefreshCatalog(); });
     if (auto* dd = m_LibCategory.Get())
-        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+        dd->SetOnValueChanged([this](const std::string&) { RefreshCatalog(); });
     if (auto* dd = m_LibSort.Get())
-        dd->SetOnValueChanged([this](const std::string&) { m_Page = 0; RefreshCatalog(); });
+        dd->SetOnValueChanged([this](const std::string&) { RefreshCatalog(); });
     if (auto* btn = m_LibFavToggle.Get())
     {
         btn->SetOnClick([this](UIEvent&) {
             m_OnlyFavourites = !m_OnlyFavourites;
-            m_Page = 0;
             RefreshCatalog();
         });
     }
@@ -244,24 +330,18 @@ void ProcThreeTreeStudioPanel::BindControls()
     if (auto* btn = FindById<Button>("ptt-lib-clear"_sid).Get())
     {
         btn->SetOnClick([this](UIEvent&) {
-            if (auto* s = m_LibSearch.Get()) s->SetValueWithoutNotify("");
-            if (auto* dd = m_LibKind.Get()) dd->SetSelectedIndexWithoutNotify(0);
+            if (auto* sb = m_LibSearchBar.Get())
+            {
+                sb->SetValue("");
+                if (auto* f = sb->GetFilter())
+                    f->SetSelectedIndexWithoutNotify(0);
+            }
+            m_SelectedKind.clear();
             if (auto* dd = m_LibVariant.Get()) dd->SetSelectedIndexWithoutNotify(0);
             if (auto* dd = m_LibCategory.Get()) dd->SetSelectedIndexWithoutNotify(0);
             m_OnlyFavourites = false;
-            m_Page = 0;
             RefreshCatalog();
         });
-    }
-    if (auto* btn = FindById<Button>("ptt-lib-prev"_sid).Get())
-    {
-        btn->SetOnClick([this](UIEvent&) {
-            if (m_Page > 0) { --m_Page; RefreshCatalog(); }
-        });
-    }
-    if (auto* btn = FindById<Button>("ptt-lib-next"_sid).Get())
-    {
-        btn->SetOnClick([this](UIEvent&) { ++m_Page; RefreshCatalog(); });
     }
 
     // Describe tab
@@ -607,9 +687,13 @@ void ProcThreeTreeStudioPanel::PopulateDropdowns()
     ProcThreeTree::ProcThreeTreeRuntime::Get().GetCatalogMeta(m_Meta, err);
     ProcThreeTree::ProcThreeTreeRuntime::Get().GetShaderPresets(m_ShaderPresets, err);
 
-    std::vector<std::string> kinds{"All types"};
-    for (const auto& k : m_Meta.Kinds) kinds.push_back(k);
-    SetDropdownLabels(m_LibKind.Get(), kinds, 0);
+    std::vector<Dropdown::Option> kindOptions;
+    kindOptions.reserve(m_Meta.Kinds.size() + 1u);
+    kindOptions.push_back(Dropdown::Option{"all", "All types"});
+    for (const auto& k : m_Meta.Kinds)
+        kindOptions.push_back(Dropdown::Option{k, k});
+    if (auto* sb = m_LibSearchBar.Get())
+        sb->SetFilterOptions(kindOptions, 0);
 
     SetDropdownLabels(m_LibVariant.Get(), {
         "All variants", "old", "winter", "dead", "charred", "lightning",
@@ -691,14 +775,13 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
     if (!list)
         return;
     list->RemoveAllChildren();
+    m_FilteredItems.clear();
+    m_RenderedCount = 0;
 
     ProcThreeTree::CatalogFilterQuery q{};
-    if (auto* s = m_LibSearch.Get()) q.Search = s->GetValue();
-    if (auto* dd = m_LibKind.Get(); dd && dd->GetSelectedIndex() > 0)
-    {
-        const size_t i = static_cast<size_t>(dd->GetSelectedIndex() - 1);
-        if (i < m_Meta.Kinds.size()) q.Kind = m_Meta.Kinds[i];
-    }
+    if (auto* sb = m_LibSearchBar.Get())
+        q.Search = sb->GetValue();
+    q.Kind = m_SelectedKind;
     if (auto* dd = m_LibVariant.Get(); dd && dd->GetSelectedIndex() > 0)
     {
         static const char* kVars[] = {"old", "winter", "dead", "charred", "lightning", "storm", "snow", "moss", "pollarded", "pruned", "uprooted"};
@@ -714,8 +797,8 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
         q.Sort = "name";
     q.OnlyFavourites = m_OnlyFavourites;
     q.Favourites.assign(m_Favourites.begin(), m_Favourites.end());
-    q.Offset = m_Page * kPageSize;
-    q.Limit = kPageSize;
+    q.Offset = 0u;
+    q.Limit = 0u;
 
     ProcThreeTree::CatalogFilterResult res{};
     std::string err;
@@ -725,18 +808,9 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
         return;
     }
 
-    const uint32_t totalPages = std::max(1u, (res.Total + kPageSize - 1u) / kPageSize);
-    if (m_Page >= totalPages)
-    {
-        m_Page = totalPages - 1u;
-        q.Offset = m_Page * kPageSize;
-        ProcThreeTree::ProcThreeTreeRuntime::Get().FilterCatalog(q, res, err);
-    }
-
+    m_FilteredItems = std::move(res.Items);
     if (auto* c = m_LibCountLabel.Get())
-        c->SetText(std::to_string(res.Total) + " models");
-    if (auto* p = m_LibPageLabel.Get())
-        p->SetText("Page " + std::to_string(m_Page + 1u) + " / " + std::to_string(totalPages));
+        c->SetText(std::to_string(m_FilteredItems.size()) + " models");
 
     if (auto* btn = m_LibFavToggle.Get())
     {
@@ -757,8 +831,37 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
         list->AddClass("ptt-list");
     }
 
-    for (const auto& item : res.Items)
+    if (auto* sv = m_LibScroll.Get())
+        sv->SetScrollY(0.0f);
+
+    AppendNextLibraryBatch(kLibraryBatchSize);
+}
+
+void ProcThreeTreeStudioPanel::EnsureLibraryBatchLoaded()
+{
+    if (m_RenderedCount >= m_FilteredItems.size())
+        return;
+    auto* sv = m_LibScroll.Get();
+    if (!sv)
+        return;
+    const float viewportH = sv->GetViewportHeight();
+    const float contentH = sv->GetContentHeight();
+    if (viewportH <= 0.0f || contentH <= 0.0f)
+        return;
+    if (sv->GetScrollY() + viewportH >= contentH - kLibraryScrollPrefetchPx)
+        AppendNextLibraryBatch(kLibraryBatchSize);
+}
+
+void ProcThreeTreeStudioPanel::AppendNextLibraryBatch(size_t batchSize)
+{
+    auto* list = m_LibList.Get();
+    if (!list || m_RenderedCount >= m_FilteredItems.size())
+        return;
+
+    const size_t end = std::min(m_FilteredItems.size(), m_RenderedCount + batchSize);
+    for (size_t idx = m_RenderedCount; idx < end; ++idx)
     {
+        const auto& item = m_FilteredItems[idx];
         const std::string species = item.Name;
         auto makeButtons = [&](UIElement& target) {
             auto applyBtn = std::make_unique<Button>();
@@ -825,6 +928,7 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
             actions->AddClass("ptt-card-actions");
             makeButtons(*actions);
             card->AddChild(std::move(actions));
+            AttachLibraryDragHandlers(*card, item);
             list->AddChild(std::move(card));
         }
         else
@@ -849,9 +953,11 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
             actions->AddClass("ptt-row-actions");
             makeButtons(*actions);
             row->AddChild(std::move(actions));
+            AttachLibraryDragHandlers(*row, item);
             list->AddChild(std::move(row));
         }
     }
+    m_RenderedCount = end;
 }
 
 void ProcThreeTreeStudioPanel::SpawnSpecies(const std::string& species, const std::string& recipeJson)

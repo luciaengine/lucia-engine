@@ -16,6 +16,7 @@
 #include "SceneView/SceneViewPanel.h"
 #include "SceneView/SceneViewport/SceneViewport.h"
 #include "SceneView/SceneViewport/SceneViewportBinding.h"
+#include "SceneView/SceneViewport/SceneViewportDropRegistry.h"
 #include "SceneView/SceneViewport/SceneViewportDropServices.h"
 #include "SceneView/SceneViewport/SceneViewportHost.h"
 #include "UI/Interaction/DragDrop/DragDropManager.h"
@@ -376,6 +377,62 @@ TEST(SceneViewportDropTests, TheSceneViewPanelIsNoDropTarget)
     EXPECT_FALSE((std::is_base_of_v<GameEngine::UI::Interaction::IDropTarget, GameEngine::SceneViewPanel>))
         << "the panel is a second drop path around its panes";
     EXPECT_TRUE((std::is_base_of_v<GameEngine::UI::Interaction::IDropTarget, SceneViewport>));
+}
+
+TEST(SceneViewportDropTests, CustomRegisteredPayloadIsAcceptedAndDroppedThroughRegistry)
+{
+    struct TestDropPayload
+    {
+        std::string Name;
+    };
+
+    static int s_CanDropCalls = 0;
+    static int s_PerformDropCalls = 0;
+    static std::string s_LastName;
+    s_CanDropCalls = 0;
+    s_PerformDropCalls = 0;
+    s_LastName.clear();
+
+    const auto typeId = GameEngine::UI::Interaction::GetPayloadTypeId<TestDropPayload>();
+    GameEngine::Editor::SceneViewportDropAcceptor acceptor{};
+    acceptor.CanDrop = [](const GameEngine::Editor::SceneViewportCustomDrop& drop) -> GameEngine::UI::Interaction::DropFeedback {
+        ++s_CanDropCalls;
+        const auto* p = drop.Request.payload.TryGet<TestDropPayload>();
+        if (!p || p->Name.empty())
+            return {false, "Empty test payload"};
+        return {true, {}};
+    };
+    acceptor.PerformDrop = [](const GameEngine::Editor::SceneViewportCustomDrop& drop) -> std::vector<GameEngine::ECS::EntityHandle> {
+        ++s_PerformDropCalls;
+        if (const auto* p = drop.Request.payload.TryGet<TestDropPayload>())
+            s_LastName = p->Name;
+        return {};
+    };
+    GameEngine::Editor::SceneViewportDropRegistry::Get().Register(typeId, acceptor);
+
+    SceneViewport pane;
+    EXPECT_FALSE(pane.AcceptsPayload(typeId));
+
+    BoundPanes bound;
+    bound.Context.Assets = UnreadObject<GameEngine::AssetManager>();
+    bound.Context.RenderServices = UnreadObject<GameEngine::Engine::Renderer::RenderServices>();
+    bound.Services.Context = &bound.Context;
+    pane.Bind(bound.BindingFor(bound.UpperController));
+    EXPECT_TRUE(pane.AcceptsPayload(typeId));
+
+    GameEngine::UI::Interaction::DropRequest req{};
+    req.payload = GameEngine::UI::Interaction::DragPayload::Create(TestDropPayload{"Oak"});
+    EXPECT_TRUE(pane.CanDrop(req).Allowed);
+    EXPECT_EQ(s_CanDropCalls, 1);
+
+    GameEngine::Editor::SceneViewportCustomDrop customDrop{req, pane.GetWorld(), nullptr, {}, &pane.GetBinding()};
+    GameEngine::Editor::SceneViewportDropRegistry::Get().PerformDrop(customDrop);
+    EXPECT_EQ(s_PerformDropCalls, 1);
+    EXPECT_EQ(s_LastName, "Oak");
+
+    GameEngine::Editor::SceneViewportDropRegistry::Get().Unregister(typeId);
+    EXPECT_FALSE(pane.AcceptsPayload(typeId));
+    pane.Bind(SceneViewportBinding{});
 }
 
 } // namespace

@@ -16,6 +16,8 @@ class Dropdown;
 class FloatField;
 class IntField;
 class Label;
+class ScrollView;
+class SearchFieldWithFilter;
 class TextArea;
 class TextField;
 class UIElement;
@@ -41,6 +43,8 @@ private:
     void PopulateDropdowns();
     void SwitchTab(const std::string& tabId);
     void RefreshCatalog();
+    void AppendNextLibraryBatch(size_t batchSize);
+    void EnsureLibraryBatchLoaded();
     void SetStatus(const std::string& msg);
     void SpawnSpecies(const std::string& species, const std::string& recipeJson);
     void ApplyRecipeToSelected(const std::string& recipeJson, const std::string& description);
@@ -50,9 +54,8 @@ private:
     WeakRef<Label> m_VersionLabel;
     WeakRef<Label> m_StatusLabel;
     WeakRef<Label> m_LibCountLabel;
-    WeakRef<Label> m_LibPageLabel;
-    WeakRef<TextField> m_LibSearch;
-    WeakRef<Dropdown> m_LibKind;
+    WeakRef<ScrollView> m_LibScroll;
+    WeakRef<SearchFieldWithFilter> m_LibSearchBar;
     WeakRef<Dropdown> m_LibVariant;
     WeakRef<Dropdown> m_LibCategory;
     WeakRef<Dropdown> m_LibSort;
@@ -84,11 +87,13 @@ private:
     WeakRef<Label> m_ExportStatus;
 
     ProcThreeTree::CatalogMeta m_Meta;
+    std::vector<ProcThreeTree::CatalogEntry> m_FilteredItems;
+    size_t m_RenderedCount = 0;
     std::vector<ProcThreeTree::ShaderPresetInfo> m_ShaderPresets;
     std::unordered_set<std::string> m_Favourites;
     bool m_OnlyFavourites = false;
     bool m_GridView = true;
-    uint32_t m_Page = 0;
+    std::string m_SelectedKind;
     std::string m_ForestBiome;
     std::string m_ActiveTab = "library";
 };

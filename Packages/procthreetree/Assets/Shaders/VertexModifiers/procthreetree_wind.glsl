@@ -76,9 +76,10 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     leafFlex = clamp(aColor.r, 0.0, 1.0);
 #endif
 
-    // Whole-tree sway matching upstream wind.js: weight^2 * min(1, height * 0.55).
+    // Whole-tree sway pinned strictly at the root base and lower trunk collar.
     float h = clamp((position.y - baseY) / heightScale, 0.0, 1.0);
-    float wSway = h * h * (1.0 - rootPin * 0.85);
+    float rootMask = smoothstep(0.08, 0.25, h) * (1.0 - rootPin);
+    float wSway = h * h * rootMask;
     float swayAmp = windMag * wSway * min(1.0, heightScale * 0.55);
     float gust = sin(t * 1.72 + offset + dot(position.xz, vec2(0.35, 0.22)));
     float sway = swayAmp * (0.084 + 0.112 * gust + 0.047 * sin(t * 2.45 + position.y + offset));
@@ -92,7 +93,8 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
         float fPhase = t * 4.2 + leafPhase * 6.2831853 + offset;
         float ripple = sin(fPhase) * 0.045 + sin(fPhase * 1.73 + 1.1) * 0.022;
         vec2 perp = vec2(-windDir.y, windDir.x);
-        float fAmp = windMag * flutter * leafWeight * max(leafFlex, 0.35);
+        float baseFlutterMask = smoothstep(0.04, 0.14, h) * (1.0 - rootPin);
+        float fAmp = windMag * flutter * leafWeight * max(leafFlex, 0.35) * baseFlutterMask;
         float rain = clamp(GE_WEATHER_LIGHT.uClimate.x, 0.0, 1.0);
         float rainDip = 0.0;
         if (rain > 0.001)

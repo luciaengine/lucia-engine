@@ -1086,6 +1086,7 @@ set(EDITOR_HEADERS
     Include/Assets/AssetsBrowserController.h
     Include/Assets/AssetsDropDestination.h
     Include/Assets/AssetsFolderDropRegistry.h
+    Include/SceneView/SceneViewport/SceneViewportDropRegistry.h
     Include/Editor/Assets/EditorAssetActionsInstall.h
     Include/Assets/AssetsDataProviders.h
 	Include/ExternalScriptEditorLauncher.h
@@ -1290,6 +1291,7 @@ set(EDITOR_SDK_SOURCES
 	Source/SceneView/SceneViewGizmos.cpp
 	Source/SceneView/ComponentGizmoRegistry.cpp
 	Source/SceneView/SceneViewToolStripRegistry.cpp
+	Source/SceneView/SceneViewport/SceneViewportDropRegistry.cpp
 	# The mark-up requests and actions package modules reach mark-ups through; the editor
 	# installs the requests (Markups/MarkupEditorSurfaces) and renders the actions.
 	Source/Editor/Registries/EditorMarkupRequests.cpp

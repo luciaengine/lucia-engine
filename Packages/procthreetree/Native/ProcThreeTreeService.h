@@ -16,10 +16,12 @@
 #include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 
+#include <condition_variable>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
@@ -81,6 +83,8 @@ struct ProcThreeTreeRuntimeState
     Mathematics::Quaternion ColliderRot = Mathematics::Quaternion::Identity();
     Mathematics::Vector3 ColliderScale{1.0f, 1.0f, 1.0f};
     bool HasColliderPose = false;
+    bool IsPreview = false;
+    bool HasFullMaps = false;
 };
 
 void ReleaseCollider(ProcThreeTreeRuntimeState& state);
@@ -108,13 +112,46 @@ public:
     void Initialize(Engine::Renderer::RenderServices* renderServices);
     void Shutdown();
 
+    struct AsyncBuildResult
+    {
+        uint64_t WorldId = 0;
+        ECS::EntityHandle Entity{};
+        uint64_t DesiredHash = 0;
+        bool InteractivePreview = false;
+        bool GeneratedMaps = true;
+        bool Succeeded = false;
+        GeneratedAsset Asset{};
+    };
+
     ProcThreeTreeVariant AcquireVariant(uint64_t hash, const Components::ProcThreeTree& comp,
                                         const std::string& recipeJson);
     void ReleaseVariant(uint64_t hash);
     void SweepUnusedVariants();
     ProcThreeTreeVariant FindVariant(uint64_t hash);
+    ProcThreeTreeVariant FindRuntimeVariant(uint64_t worldId, ECS::EntityHandle entity,
+                                            const ProcThreeTreeRuntimeState& state);
     VariantCacheStats GetCacheStats() const;
     void Refresh(uint64_t deviceRebuildGeneration);
+
+    void SetInteractivePreview(uint64_t worldId, ECS::EntityHandle entity, bool active,
+                               bool affectsTextures = true);
+    bool IsInteractivePreview(uint64_t worldId, ECS::EntityHandle entity,
+                              bool* outAffectsTextures = nullptr) const;
+    bool TryUpdateWindInPlace(uint64_t worldId, ECS::EntityHandle entity,
+                              ProcThreeTreeRuntimeState& state,
+                              uint64_t desiredHash,
+                              const Components::ProcThreeTree& comp,
+                              const std::string& recipeJson);
+    void EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle entity,
+                           uint64_t desiredHash, const Components::ProcThreeTree& comp,
+                           const std::string& recipeJson,
+                           bool interactivePreview, bool generateMaps);
+    std::vector<AsyncBuildResult> TakeCompletedAsyncBuilds(uint64_t worldId);
+    ProcThreeTreeVariant ApplyAsyncBuildResult(const AsyncBuildResult& result,
+                                               ProcThreeTreeRuntimeState& state,
+                                               const Components::ProcThreeTree& comp,
+                                               const std::string& recipeJson);
+    void ReleasePreviewResources(uint64_t worldId, ECS::EntityHandle entity);
 
     std::optional<ProcThreeTreeRuntimeState> FindRuntime(uint64_t worldId, ECS::EntityHandle entity) const;
     void StoreRuntime(uint64_t worldId, ECS::EntityHandle entity, const ProcThreeTreeRuntimeState& state);
@@ -159,8 +196,30 @@ private:
         float WindDirectionDeg = 0.0f;
     };
 
+    struct InteractivePreviewState
+    {
+        bool Active = false;
+        bool AffectsTextures = true;
+    };
+
+    struct AsyncBuildRequest
+    {
+        uint64_t WorldId = 0;
+        ECS::EntityHandle Entity{};
+        uint64_t DesiredHash = 0;
+        VariantBuildInputs Inputs{};
+        bool InteractivePreview = false;
+        bool GenerateMaps = true;
+    };
+
     void BuildVariant(ProcThreeTreeVariant& variant, const VariantBuildInputs& inputs);
+    void UploadVariantFromAsset(ProcThreeTreeVariant& variant, const VariantBuildInputs& inputs,
+                                GeneratedAsset& asset, bool hasMaps,
+                                const ProcThreeTreeVariant* reuseTexturesFrom);
     void FreeVariantResources(Engine::Renderer::RenderServices* renderServices, ProcThreeTreeVariant& variant);
+    void EnsureWorkerStartedLocked();
+    void StopWorker();
+    void WorkerLoop();
     Engine::Renderer::RenderServices* ResolveRenderServices() const;
 
     mutable std::mutex m_Mutex;
@@ -173,7 +232,18 @@ private:
     uint64_t m_BuildCount = 0;
     uint64_t m_DeviceRebuildGeneration = 0;
     FastHashMap<RuntimeKey, ProcThreeTreeRuntimeState, RuntimeKeyHash> m_Runtimes;
+    FastHashMap<RuntimeKey, ProcThreeTreeVariant, RuntimeKeyHash> m_PreviewVariants;
+    FastHashMap<RuntimeKey, VariantBuildInputs, RuntimeKeyHash> m_PreviewInputs;
+    FastHashMap<RuntimeKey, InteractivePreviewState, RuntimeKeyHash> m_InteractivePreviews;
+    FastHashMap<RuntimeKey, uint64_t, RuntimeKeyHash> m_InFlightHashes;
     FlatMap<uint64_t, std::vector<Engine::Renderer::ShadowCasterChangeSphere>> m_PendingCasterChanges;
+
+    std::mutex m_WorkerMutex;
+    std::condition_variable m_WorkerCv;
+    std::thread m_WorkerThread;
+    bool m_WorkerStop = false;
+    FastHashMap<RuntimeKey, AsyncBuildRequest, RuntimeKeyHash> m_PendingAsyncBuilds;
+    FastHashMap<RuntimeKey, AsyncBuildResult, RuntimeKeyHash> m_CompletedAsyncBuilds;
 };
 
 } // namespace GameEngine::ProcThreeTree

@@ -15,22 +15,18 @@
 
   <ScrollView id="ptt-page-library" class="ptt-page">
     <UIElement class="ptt-section">
-      <UIElement class="ptt-row">
-        <TextField id="ptt-lib-search" class="ptt-search-field" placeholder="Search species, scientific name, or tag..." />
-        <Dropdown id="ptt-lib-kind" class="ptt-filter-dd" />
+      <UIElement class="ptt-row ptt-lib-search-row">
+        <SearchFieldWithFilter id="ptt-lib-search-bar" class="panel-search-bar ptt-search-field" fieldid="ptt-lib-search" placeholder="Search" />
+      </UIElement>
+      <UIElement class="ptt-row ptt-lib-filter-row">
         <Dropdown id="ptt-lib-variant" class="ptt-filter-dd" />
         <Dropdown id="ptt-lib-category" class="ptt-filter-dd" />
         <Dropdown id="ptt-lib-sort" class="ptt-filter-dd" />
-      </UIElement>
-      <UIElement class="ptt-row">
-        <Label id="ptt-lib-count" class="ptt-meta" text="0 models" />
         <Button id="ptt-lib-fav-toggle" class="ptt-action-btn" text="Favorites" />
         <Button id="ptt-lib-view-toggle" class="ptt-action-btn" text="List view" />
         <Button id="ptt-lib-clear" class="ptt-action-btn" text="Clear filters" />
         <UIElement class="ptt-spacer" />
-        <Button id="ptt-lib-prev" class="ptt-action-btn" text="Prev" />
-        <Label id="ptt-lib-page" class="ptt-meta" text="Page 1" />
-        <Button id="ptt-lib-next" class="ptt-action-btn" text="Next" />
+        <Label id="ptt-lib-count" class="ptt-meta" text="0 models" />
       </UIElement>
       <UIElement id="ptt-lib-list" class="ptt-grid" />
     </UIElement>

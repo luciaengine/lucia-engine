@@ -15,12 +15,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 using namespace GameEngine;
 using namespace GameEngine::ProcThreeTree;
@@ -802,4 +804,73 @@ TEST_F(ProcThreeTreeTest, InspectorDescriptorResolvesCatalogId)
     ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
         std::string(R"({"species":")") + rocks.Items[0].Name + R"(","seed":1})", rockDesc, err)) << err;
     EXPECT_EQ(rockDesc.CatalogId, rocks.Items[0].Id);
+}
+
+TEST(ProcThreeTreeNativeTest, GeometryOnlyPreviewSkipsTextureSynthesis)
+{
+    GenerationOptions geomOpts{};
+    geomOpts.GenerateLODs = false;
+    geomOpts.GenerateColliders = false;
+    geomOpts.GenerateMaps = false;
+
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":256,"height":12})",
+        geomOpts, asset, err)) << err;
+    EXPECT_GT(asset.Wood.Vertices.size(), 0u);
+    EXPECT_GT(asset.Foliage.Vertices.size(), 0u);
+    EXPECT_FALSE(asset.BarkMaps.HasData());
+    EXPECT_FALSE(asset.LeafMaps.HasData());
+}
+
+TEST(ProcThreeTreeNativeTest, AsyncBuildCoalescesRapidDragRequestsAndCompletesLatest)
+{
+    ProcThreeTreeService& service = ProcThreeTreeService::Get();
+    const uint64_t worldId = 9001ull;
+    const ECS::EntityHandle entity{42u, 1u};
+    Components::ProcThreeTree comp{};
+
+    uint64_t lastHash = 0;
+    for (int i = 0; i < 6; ++i)
+    {
+        const std::string recipe =
+            std::string(R"({"species":"English Oak","seed":)") + std::to_string(100 + i) + "}";
+        lastHash = ComputeVariantHash(comp, recipe);
+        service.EnqueueAsyncBuild(worldId, entity, lastHash, comp, recipe,
+                                  /*interactivePreview=*/true, /*generateMaps=*/false);
+    }
+
+    std::vector<ProcThreeTreeService::AsyncBuildResult> completed;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        auto batch = service.TakeCompletedAsyncBuilds(worldId);
+        completed.insert(completed.end(), batch.begin(), batch.end());
+        bool sawLast = false;
+        for (const auto& r : completed)
+        {
+            if (r.DesiredHash == lastHash && r.Succeeded)
+                sawLast = true;
+        }
+        if (sawLast)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    bool sawLatest = false;
+    for (const auto& r : completed)
+    {
+        if (r.DesiredHash == lastHash)
+        {
+            EXPECT_TRUE(r.Succeeded);
+            EXPECT_TRUE(r.InteractivePreview);
+            EXPECT_FALSE(r.GeneratedMaps);
+            EXPECT_GT(r.Asset.Wood.Vertices.size(), 0u);
+            sawLatest = true;
+        }
+    }
+    EXPECT_TRUE(sawLatest);
+    service.ReleasePreviewResources(worldId, entity);
+    service.Shutdown();
 }
