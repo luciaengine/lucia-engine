@@ -3,13 +3,23 @@
 
 #include "Includes/screen_position.glsl"
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 #include "Includes/hair_lighting.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 2) uniform sampler2D uSceneDepth;
 layout(set = 0, binding = 7) uniform sampler2D uDeepOpacity;
+layout(std430, set = 0, binding = 8) readonly buffer TileCountsBlock
+{
+    uint counts[];
+} uTileCounts;
+layout(std430, set = 0, binding = 9) readonly buffer TileSegmentsBlock
+{
+    uint segments[];
+} uTileSegments;
+
+shared uint sTileSegs[kHairMaxStrandsPerTile];
 
 float HairTransmittance(vec3 position)
 {
@@ -104,87 +114,219 @@ vec3 EvaluateMarschnerHair(vec3 T, vec3 L, vec3 V, HairMaterialParamsGPU mat, fl
     return (R + TT + TRT) * sunRad + diffuseScatter;
 }
 
+vec3 EvaluatePackedSegmentRadiance(uint packedSeg, float tWorld, vec3 L, uint matCount)
+{
+    const uint sIdx = HairUnpackStrandIndex(packedSeg);
+    const uint segIdx = HairUnpackSegmentIndex(packedSeg);
+    const HairStrandHeaderGPU hdr = uHeaders.headers[sIdx];
+    const HairMaterialParamsGPU mat = uMaterials.materials[min(hdr.materialIndex, matCount - 1u)];
+    const HairStrandVertexGPU v0 = uVertices.vertices[hdr.firstVertex + segIdx];
+    const HairStrandVertexGPU v1 = uVertices.vertices[hdr.firstVertex + segIdx + 1u];
+
+    const vec3 worldPos = mix(v0.positionInvMass.xyz, v1.positionInvMass.xyz, tWorld);
+    const vec3 T = normalize(mix(v0.tangentAndCoord.xyz, v1.tangentAndCoord.xyz, tWorld) + vec3(0.0, -1e-5, 0.0));
+    const vec3 V = normalize(uCameraPosAndNear.xyz - worldPos + vec3(0.0, 0.0, 1e-5));
+    return EvaluateMarschnerHair(T, L, V, mat, HairTransmittance(worldPos));
+}
+
+void AccumulateTailFragment(
+    uint packedSeg,
+    float tWorld,
+    float cov,
+    vec3 L,
+    uint matCount,
+    inout vec3 tailWeightedColor,
+    inout float tailAlphaSum,
+    inout float tailTransmittance)
+{
+    const vec3 rad = EvaluatePackedSegmentRadiance(packedSeg, tWorld, L, matCount);
+    tailWeightedColor += rad * cov;
+    tailAlphaSum += cov;
+    tailTransmittance *= (1.0 - cov);
+}
+
 void main()
 {
     const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
     const uvec2 extent = uViewportAndCounts.xy;
+    const uvec2 tileGrid = HairComputeTileGrid(extent);
+    const uvec2 tileCoord = gl_WorkGroupID.xy;
+    const uint strandCount = uViewportAndCounts.z;
+    const bool validTile = (tileCoord.x < tileGrid.x && tileCoord.y < tileGrid.y && strandCount > 0u);
+    const uint tileIdx = validTile ? (tileCoord.y * tileGrid.x + tileCoord.x) : 0u;
+    const uint tileCount = validTile ? min(uTileCounts.counts[tileIdx], kHairMaxStrandsPerTile) : 0u;
+
+    // Cooperatively load this tile's binned segment list before any per-pixel early return.
+    const uint localIdx = gl_LocalInvocationIndex;
+    if (localIdx < tileCount)
+        sTileSegs[localIdx] = uTileSegments.segments[tileIdx * kHairMaxStrandsPerTile + localIdx];
+    barrier();
+
     if (px.x >= int(extent.x) || px.y >= int(extent.y))
         return;
 
     const vec4 sceneCol = texelFetch(uSceneColor, px, 0);
-    const float sceneDepth = (uAmbientAndFlags.w > 0.5) ? texelFetch(uSceneDepth, px, 0).r : 0.0;
-    const uint strandCount = uViewportAndCounts.z;
-    if (strandCount == 0u)
+    if (tileCount == 0u)
     {
         imageStore(oOutputColor, px, sceneCol);
         return;
     }
 
+    const float sceneDepth = (uAmbientAndFlags.w > 0.5) ? texelFetch(uSceneDepth, px, 0).r : 0.0;
     const uint matCount = max(uViewportAndCounts.w, 1u);
     const vec2 pxCenter = vec2(px) + vec2(0.5);
     const vec2 fExtent = vec2(extent);
     const vec3 L = normalize(uSunDirAndIntensity.xyz + vec3(0.0, 1e-5, 0.0));
 
-    vec3 accumColor = vec3(0.0);
-    float accumAlpha = 0.0;
+    // Front-to-back (descending reversed-Z depth) k-buffer for order-independent transparency.
+    float kDepth[kHairKBufferCapacity];
+    float kCov[kHairKBufferCapacity];
+    uint kPacked[kHairKBufferCapacity];
+    float kTWorld[kHairKBufferCapacity];
+    uint kCount = 0u;
 
-    for (uint s = 0u; s < strandCount; ++s)
+    vec3 tailWeightedColor = vec3(0.0);
+    float tailAlphaSum = 0.0;
+    float tailTransmittance = 1.0;
+
+    for (uint idx = 0u; idx < tileCount; ++idx)
     {
-        const HairStrandHeaderGPU hdr = uHeaders.headers[s];
-        if (hdr.vertexCount < 2u)
+        const uint packedSeg = sTileSegs[idx];
+        const uint sIdx = HairUnpackStrandIndex(packedSeg);
+        const uint segIdx = HairUnpackSegmentIndex(packedSeg);
+        if (sIdx >= strandCount)
             continue;
 
-        const HairMaterialParamsGPU mat = uMaterials.materials[min(hdr.materialIndex, matCount - 1u)];
-        for (uint i = 0u; i + 1u < hdr.vertexCount; ++i)
+        const HairStrandHeaderGPU hdr = uHeaders.headers[sIdx];
+        if (segIdx + 1u >= hdr.vertexCount)
+            continue;
+
+        const HairStrandVertexGPU v0 = uVertices.vertices[hdr.firstVertex + segIdx];
+        const HairStrandVertexGPU v1 = uVertices.vertices[hdr.firstVertex + segIdx + 1u];
+
+        vec2 p0;
+        vec2 p1;
+        vec3 ndc0;
+        vec3 ndc1;
+        float w0;
+        float w1;
+        float u0;
+        float u1;
+        if (!HairClipAndProjectSegment(
+                v0.positionInvMass.xyz,
+                v1.positionInvMass.xyz,
+                fExtent,
+                p0,
+                p1,
+                ndc0,
+                ndc1,
+                w0,
+                w1,
+                u0,
+                u1))
         {
-            const HairStrandVertexGPU v0 = uVertices.vertices[hdr.firstVertex + i];
-            const HairStrandVertexGPU v1 = uVertices.vertices[hdr.firstVertex + i + 1u];
-
-            const vec4 c0 = uViewProj * vec4(v0.positionInvMass.xyz, 1.0);
-            const vec4 c1 = uViewProj * vec4(v1.positionInvMass.xyz, 1.0);
-            if (c0.w <= 1e-4 || c1.w <= 1e-4)
-                continue;
-
-            const vec3 ndc0 = c0.xyz / c0.w;
-            const vec3 ndc1 = c1.xyz / c1.w;
-            const vec2 p0 = GE_YUpNdcToViewportUV(ndc0.xy) * fExtent;
-            const vec2 p1 = GE_YUpNdcToViewportUV(ndc1.xy) * fExtent;
-
-            const vec2 seg = p1 - p0;
-            const float segLenSq = dot(seg, seg);
-            float t = 0.0;
-            if (segLenSq > 1e-6)
-                t = clamp(dot(pxCenter - p0, seg) / segLenSq, 0.0, 1.0);
-            const vec2 closest = p0 + seg * t;
-            const float distPx = length(pxCenter - closest);
-            const float segDepth = mix(ndc0.z, ndc1.z, t);
-            if (segDepth <= 0.0 || segDepth < sceneDepth)
-                continue;
-
-            const float wClip = mix(c0.w, c1.w, t);
-            const float pixelRadius = max((v0.velocityThickness.w / max(wClip, 0.05)) * fExtent.y * 0.65, 0.85);
-            if (distPx > pixelRadius + 1.0)
-                continue;
-
-            const float cov = clamp(0.5 + (pixelRadius - distPx), 0.0, 1.0) * clamp(mat.baseColorAlpha.a, 0.0, 1.0);
-            if (cov <= 1e-4)
-                continue;
-
-            const vec3 worldPos = mix(v0.positionInvMass.xyz, v1.positionInvMass.xyz, t);
-            const vec3 T = normalize(mix(v0.tangentAndCoord.xyz, v1.tangentAndCoord.xyz, t) + vec3(0.0, -1e-5, 0.0));
-            const vec3 V = normalize(uCameraPosAndNear.xyz - worldPos + vec3(0.0, 0.0, 1e-5));
-            const vec3 hairRad = EvaluateMarschnerHair(T, L, V, mat, HairTransmittance(worldPos));
-
-            const float weight = (1.0 - accumAlpha) * cov;
-            accumColor += hairRad * weight;
-            accumAlpha += weight;
-            if (accumAlpha > 0.98)
-                break;
+            continue;
         }
-        if (accumAlpha > 0.98)
+
+        const vec2 seg = p1 - p0;
+        const float segLenSq = dot(seg, seg);
+        float tScreen = 0.0;
+        if (segLenSq > 1e-6)
+            tScreen = clamp(dot(pxCenter - p0, seg) / segLenSq, 0.0, 1.0);
+        const vec2 closest = p0 + seg * tScreen;
+        const float distPx = length(pxCenter - closest);
+        const float segDepth = mix(ndc0.z, ndc1.z, tScreen);
+        if (segDepth <= 0.0 || segDepth < sceneDepth)
+            continue;
+
+        const float tWorld = mix(u0, u1, tScreen);
+        const float wClip = mix(w0, w1, tScreen);
+        const float worldThick = mix(v0.velocityThickness.w, v1.velocityThickness.w, tWorld);
+        const float pixelRadius = HairComputePixelRadius(worldThick, wClip, fExtent.y);
+        if (distPx >= pixelRadius + kHairAaFilterWidthPx)
+            continue;
+
+        const float alpha = clamp(uMaterials.materials[min(hdr.materialIndex, matCount - 1u)].baseColorAlpha.a, 0.0, 1.0);
+        const float cov = HairAnalyticCoverage(distPx, pixelRadius, kHairAaFilterWidthPx) * alpha;
+        if (cov <= 1e-4)
+            continue;
+
+        // Merge adjacent segments from the same strand at shared endpoints to prevent joint double-blending.
+        bool merged = false;
+        for (uint m = 0u; m < kCount; ++m)
+        {
+            if (HairUnpackStrandIndex(kPacked[m]) == sIdx && abs(kDepth[m] - segDepth) < 1e-3)
+            {
+                if (cov > kCov[m])
+                    kCov[m] = cov;
+                if (segDepth > kDepth[m])
+                {
+                    kDepth[m] = segDepth;
+                    kPacked[m] = packedSeg;
+                    kTWorld[m] = tWorld;
+                }
+                merged = true;
+                break;
+            }
+        }
+        if (merged)
+            continue;
+
+        if (kCount == kHairKBufferCapacity && segDepth <= kDepth[kHairKBufferCapacity - 1u])
+        {
+            AccumulateTailFragment(
+                packedSeg, tWorld, cov, L, matCount, tailWeightedColor, tailAlphaSum, tailTransmittance);
+            continue;
+        }
+
+        if (kCount == kHairKBufferCapacity)
+        {
+            const uint last = kHairKBufferCapacity - 1u;
+            AccumulateTailFragment(
+                kPacked[last], kTWorld[last], kCov[last], L, matCount,
+                tailWeightedColor, tailAlphaSum, tailTransmittance);
+        }
+        else
+        {
+            ++kCount;
+        }
+
+        uint insertPos = kCount - 1u;
+        while (insertPos > 0u && segDepth > kDepth[insertPos - 1u])
+        {
+            kDepth[insertPos] = kDepth[insertPos - 1u];
+            kCov[insertPos] = kCov[insertPos - 1u];
+            kPacked[insertPos] = kPacked[insertPos - 1u];
+            kTWorld[insertPos] = kTWorld[insertPos - 1u];
+            --insertPos;
+        }
+        kDepth[insertPos] = segDepth;
+        kCov[insertPos] = cov;
+        kPacked[insertPos] = packedSeg;
+        kTWorld[insertPos] = tWorld;
+    }
+
+    vec3 accumColor = vec3(0.0);
+    float transmittance = 1.0;
+    for (uint k = 0u; k < kCount; ++k)
+    {
+        const vec3 hairRad = EvaluatePackedSegmentRadiance(kPacked[k], kTWorld[k], L, matCount);
+        const float cov = kCov[k];
+        accumColor += hairRad * (transmittance * cov);
+        transmittance *= (1.0 - cov);
+        if (transmittance < 0.01)
             break;
     }
 
-    const vec3 composited = accumColor + sceneCol.rgb * (1.0 - clamp(accumAlpha, 0.0, 1.0));
+    if (tailAlphaSum > 1e-4 && transmittance > 0.01)
+    {
+        const vec3 tailRad = tailWeightedColor / tailAlphaSum;
+        const float tailCov = clamp(1.0 - tailTransmittance, 0.0, 1.0);
+        accumColor += tailRad * (transmittance * tailCov);
+        transmittance *= (1.0 - tailCov);
+    }
+
+    const float accumAlpha = clamp(1.0 - transmittance, 0.0, 1.0);
+    const vec3 composited = accumColor + sceneCol.rgb * (1.0 - accumAlpha);
     imageStore(oOutputColor, px, vec4(composited, max(sceneCol.a, accumAlpha)));
 }

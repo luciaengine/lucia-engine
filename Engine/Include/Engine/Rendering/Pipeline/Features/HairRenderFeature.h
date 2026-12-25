@@ -68,7 +68,45 @@ struct HairGroomBuffers
     mutable uint64_t UploadedMaterialRevision = 0u;
 };
 
-/// Strand-based groom pipeline: XPBD simulation + Marschner dual-scattering compute rasterization.
+/// Shared tile-binning and k-buffer constants matching Includes/hair_lighting.glsl.
+struct HairTileBinConfig
+{
+    static constexpr uint32_t kTileSize = 16u;
+    static constexpr uint32_t kMaxStrandsPerTile = 256u;
+    static constexpr uint32_t kSegmentIndexBits = 10u;
+    static constexpr uint32_t kSegmentIndexMask = (1u << kSegmentIndexBits) - 1u;
+    static constexpr uint32_t kMaxStrandIndex = (1u << (32u - kSegmentIndexBits)) - 1u;
+    static constexpr uint32_t kKBufferCapacity = 8u;
+    static constexpr float kMinClipW = 1e-4f;
+    static constexpr float kAaFilterWidthPx = 1.0f;
+
+    static constexpr uint32_t PackBinnedSegment(uint32_t strandIndex, uint32_t segmentIndex)
+    {
+        return (strandIndex << kSegmentIndexBits) | (segmentIndex & kSegmentIndexMask);
+    }
+
+    static constexpr uint32_t UnpackStrandIndex(uint32_t packedSegment)
+    {
+        return packedSegment >> kSegmentIndexBits;
+    }
+
+    static constexpr uint32_t UnpackSegmentIndex(uint32_t packedSegment)
+    {
+        return packedSegment & kSegmentIndexMask;
+    }
+
+    static constexpr uint32_t ComputeTileCountX(uint32_t width)
+    {
+        return (width + kTileSize - 1u) / kTileSize;
+    }
+
+    static constexpr uint32_t ComputeTileCountY(uint32_t height)
+    {
+        return (height + kTileSize - 1u) / kTileSize;
+    }
+};
+
+/// Strand-based groom pipeline: XPBD simulation + tile-binned Marschner k-buffer rasterization.
 class HairRenderFeature final : public IRenderFeature
 {
   public:
@@ -108,9 +146,10 @@ class HairRenderFeature final : public IRenderFeature
     enum Program : size_t
     {
         Simulate = 0,
-        Shade = 1,
-        Opacity = 2,
-        ProgramCount = 3,
+        Bin = 1,
+        Shade = 2,
+        Opacity = 3,
+        ProgramCount = 4,
     };
 
     struct ComputeProgram

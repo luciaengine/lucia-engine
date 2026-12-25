@@ -66,6 +66,7 @@ set(ENGINE_SOURCES
     Source/Assets/ClusterLOD/MeshClusterLODGenerator.cpp
     Source/Assets/ClusterLOD/MeshClusterLODThinning.cpp
     Source/Assets/ClusterLOD/MeshClusterLODAsset.cpp
+    Source/Assets/ClusterLOD/MeshletCompression.cpp
     Source/Assets/MeshLODGeometry.cpp
     Source/Assets/MeshLODCache.cpp
     Source/Assets/FarRepresentationCache.cpp
@@ -2327,6 +2328,19 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     ge_stage_runtime_dependencies(MeshClusterLODTests)
     add_test(NAME MeshClusterLODTests COMMAND $<TARGET_FILE:MeshClusterLODTests>)
 
+    add_executable(MeshletCompressionTests
+        Tests/MeshletCompressionTests.cpp
+    )
+    target_link_libraries(MeshletCompressionTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    set_target_properties(MeshletCompressionTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests"
+    )
+    ge_set_output_tests(MeshletCompressionTests)
+    ge_stage_runtime_dependencies(MeshletCompressionTests)
+    add_test(NAME MeshletCompressionTests COMMAND $<TARGET_FILE:MeshletCompressionTests>)
+
     # Engine tests: HLOD offline pipeline (clustering, benefit heuristic, .gehlod).
     add_executable(EngineHlodBakeTests
         Tests/HlodClusteringTests.cpp
@@ -3112,6 +3126,15 @@ endif()
                 ge_set_output_tests(NextGenRenderPassesGpuTests)
                 ge_stage_runtime_dependencies(NextGenRenderPassesGpuTests)
                 add_test(NAME NextGenRenderPassesGpuTests COMMAND $<TARGET_FILE:NextGenRenderPassesGpuTests>)
+
+                add_executable(HairTileBinningTests
+                    Tests/HairTileBinningTests.cpp)
+                target_link_libraries(HairTileBinningTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+                set_target_properties(HairTileBinningTests PROPERTIES
+                    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+                ge_set_output_tests(HairTileBinningTests)
+                ge_stage_runtime_dependencies(HairTileBinningTests)
+                add_test(NAME HairTileBinningTests COMMAND $<TARGET_FILE:HairTileBinningTests>)
             endif()
 
 			endif()

@@ -1,0 +1,118 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/screen_position.glsl"
+#include "Includes/hair_lighting.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 8) buffer TileCountsBlock
+{
+    uint counts[];
+} uTileCounts;
+
+layout(std430, set = 0, binding = 9) buffer TileSegmentsBlock
+{
+    uint segments[];
+} uTileSegments;
+
+layout(std430, set = 0, binding = 10) buffer TileOverflowBlock
+{
+    uint overflowCount;
+} uTileOverflow;
+
+void main()
+{
+    const uint strandIdx = gl_GlobalInvocationID.x;
+    const uint strandCount = uViewportAndCounts.z;
+    if (strandIdx >= strandCount || strandIdx > kHairMaxStrandIndex)
+        return;
+
+    const uvec2 extent = uViewportAndCounts.xy;
+    if (extent.x == 0u || extent.y == 0u)
+        return;
+
+    const HairStrandHeaderGPU hdr = uHeaders.headers[strandIdx];
+    if (hdr.vertexCount < 2u)
+        return;
+
+    const vec2 fExtent = vec2(extent);
+    const uvec2 tileGrid = HairComputeTileGrid(extent);
+    const ivec2 maxTile = ivec2(tileGrid) - ivec2(1);
+    const float invTileSize = 1.0 / float(kHairTileSize);
+    const uint segLimit = min(hdr.vertexCount - 1u, kHairSegmentIndexMask + 1u);
+
+    for (uint segIdx = 0u; segIdx < segLimit; ++segIdx)
+    {
+        const HairStrandVertexGPU v0 = uVertices.vertices[hdr.firstVertex + segIdx];
+        const HairStrandVertexGPU v1 = uVertices.vertices[hdr.firstVertex + segIdx + 1u];
+
+        vec2 p0;
+        vec2 p1;
+        vec3 ndc0;
+        vec3 ndc1;
+        float w0;
+        float w1;
+        float u0;
+        float u1;
+        if (!HairClipAndProjectSegment(
+                v0.positionInvMass.xyz,
+                v1.positionInvMass.xyz,
+                fExtent,
+                p0,
+                p1,
+                ndc0,
+                ndc1,
+                w0,
+                w1,
+                u0,
+                u1))
+        {
+            continue;
+        }
+
+        // Reversed-Z far plane is 0.0; reject segments completely behind far plane.
+        if (max(ndc0.z, ndc1.z) <= 0.0)
+            continue;
+
+        // Radius / w is monotonic along a linear segment, so endpoints upper-bound pixel radius.
+        const float thick0 = mix(v0.velocityThickness.w, v1.velocityThickness.w, u0);
+        const float thick1 = mix(v0.velocityThickness.w, v1.velocityThickness.w, u1);
+        const float r0 = HairComputePixelRadius(thick0, w0, fExtent.y);
+        const float r1 = HairComputePixelRadius(thick1, w1, fExtent.y);
+        const float dilatePx = max(r0, r1) + kHairAaFilterWidthPx;
+
+        const vec2 minPx = min(p0, p1) - vec2(dilatePx);
+        const vec2 maxPx = max(p0, p1) + vec2(dilatePx);
+        if (maxPx.x < 0.0 || maxPx.y < 0.0 || minPx.x >= fExtent.x || minPx.y >= fExtent.y)
+            continue;
+
+        const ivec2 tileMin = clamp(ivec2(floor(minPx * invTileSize)), ivec2(0), maxTile);
+        const ivec2 tileMax = clamp(ivec2(floor(maxPx * invTileSize)), ivec2(0), maxTile);
+        const uint packedSeg = HairPackBinnedSegment(strandIdx, segIdx);
+
+        for (int ty = tileMin.y; ty <= tileMax.y; ++ty)
+        {
+            const float boxMinY = float(ty) * float(kHairTileSize) - dilatePx;
+            const float boxMaxY = float(ty + 1) * float(kHairTileSize) + dilatePx;
+            for (int tx = tileMin.x; tx <= tileMax.x; ++tx)
+            {
+                const vec2 rectMin = vec2(float(tx) * float(kHairTileSize) - dilatePx, boxMinY);
+                const vec2 rectMax = vec2(float(tx + 1) * float(kHairTileSize) + dilatePx, boxMaxY);
+                if (!HairSegmentIntersectsRect(p0, p1, rectMin, rectMax))
+                    continue;
+
+                const uint tileIdx = uint(ty) * tileGrid.x + uint(tx);
+                const uint slot = atomicAdd(uTileCounts.counts[tileIdx], 1u);
+                if (slot < kHairMaxStrandsPerTile)
+                {
+                    uTileSegments.segments[tileIdx * kHairMaxStrandsPerTile + slot] = packedSeg;
+                }
+                else
+                {
+                    atomicAdd(uTileOverflow.overflowCount, 1u);
+                }
+            }
+        }
+    }
+}

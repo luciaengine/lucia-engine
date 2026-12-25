@@ -9,12 +9,15 @@ void main()
 {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     vec2 resolution = vec2(imageSize(oOpacity));
+    if (pixel.x >= int(resolution.x) || pixel.y >= int(resolution.y))
+        return;
     vec2 center = vec2(pixel) + 0.5;
     vec4 opticalDepth = vec4(0.0);
+    const uint matCount = max(uViewportAndCounts.w, 1u);
     for (uint s = 0u; s < uViewportAndCounts.z; ++s)
     {
         HairStrandHeaderGPU header = uHeaders.headers[s];
-        float alpha = uMaterials.materials[min(header.materialIndex, uViewportAndCounts.w - 1u)].baseColorAlpha.a;
+        float alpha = clamp(uMaterials.materials[min(header.materialIndex, matCount - 1u)].baseColorAlpha.a, 0.0, 1.0);
         vec4 strand = vec4(0.0);
         for (uint i = 1u; i < header.vertexCount; ++i)
         {
@@ -29,12 +32,13 @@ void main()
             if (z < 0.0 || z >= 1.0)
                 continue;
             float radius = mix(a.velocityThickness.w, b.velocityThickness.w, t) * uOpacityBounds.w * resolution.x;
-            float coverage = clamp(radius + 0.5 - length(delta - segment * t), 0.0, min(1.0, max(0.0, 2.0 * radius)));
+            float distPx = length(delta - segment * t);
+            float coverage = HairAnalyticCoverage(distPx, radius, kHairAaFilterWidthPx);
             int layer = int(z * 4.0);
             // Adjacent segments share endpoints. Count their union once per strand and interval.
             strand[layer] = max(strand[layer], coverage);
         }
-        opticalDepth -= log(max(vec4(1e-4), 1.0 - strand * clamp(alpha, 0.0, 1.0)));
+        opticalDepth -= log(max(vec4(1e-4), 1.0 - strand * alpha));
     }
     imageStore(oOpacity, pixel, min(opticalDepth, vec4(16.0)));
 }

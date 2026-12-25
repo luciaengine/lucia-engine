@@ -88,11 +88,13 @@ bool HairRenderFeature::EnsureResources(IDevice& device)
 
     constexpr std::array<const char*, ProgramCount> paths = {
         "Shaders/hair_simulate.shaderpkg",
+        "Shaders/hair_bin.shaderpkg",
         "Shaders/hair_shade.shaderpkg",
         "Shaders/hair_opacity.shaderpkg",
     };
     constexpr std::array<const char*, ProgramCount> names = {
         "NextGen_HairSimulate",
+        "NextGen_HairBin",
         "NextGen_HairShade",
         "NextGen_HairOpacity",
     };
@@ -391,8 +393,92 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
     const uint64_t materialsBytes = inputs.MaterialsBytes;
     const BufferHandle paramsBuf = paramsUpload.Buffer;
     const uint64_t paramsOffset = paramsUpload.Offset;
-    const uint32_t groupsX = (inputs.Settings.Width + 7u) / 8u;
-    const uint32_t groupsY = (inputs.Settings.Height + 7u) / 8u;
+    const uint32_t tilesX = std::max(1u, HairTileBinConfig::ComputeTileCountX(inputs.Settings.Width));
+    const uint32_t tilesY = std::max(1u, HairTileBinConfig::ComputeTileCountY(inputs.Settings.Height));
+    const uint32_t tileCount = tilesX * tilesY;
+    const uint64_t tileCountsBytes = static_cast<uint64_t>(tileCount) * sizeof(uint32_t);
+    const uint64_t tileSegmentsBytes =
+        static_cast<uint64_t>(tileCount) * static_cast<uint64_t>(HairTileBinConfig::kMaxStrandsPerTile) *
+        sizeof(uint32_t);
+    const uint64_t tileOverflowBytes = sizeof(uint32_t);
+    const uint32_t binGroups = (inputs.StrandCount + 63u) / 64u;
+
+    const auto makeTileBuffer = [&](const char* name, uint64_t bytes)
+    {
+        return frame.CreateBuffer(name, BufferDesc{
+            .size = bytes,
+            .usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst),
+            .memoryUsage = BufferMemoryUsage::DeviceLocal,
+            .debugName = name,
+        });
+    };
+    const RenderGraph::RGBuffer tileCountsRg = makeTileBuffer("Hair.TileCounts", tileCountsBytes);
+    const RenderGraph::RGBuffer tileSegmentsRg = makeTileBuffer("Hair.TileSegments", tileSegmentsBytes);
+    const RenderGraph::RGBuffer tileOverflowRg = makeTileBuffer("Hair.TileOverflow", tileOverflowBytes);
+    if (!tileCountsRg.IsValid() || !tileSegmentsRg.IsValid() || !tileOverflowRg.IsValid())
+        return {};
+
+    frame.AddPass(
+        "Hair.TileBinClear", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.Write(tileCountsRg, RenderGraph::RGBufferWrite::CopyDst);
+            builder.Write(tileOverflowRg, RenderGraph::RGBufferWrite::CopyDst);
+        },
+        [tileCountsRg, tileOverflowRg, tileCountsBytes, tileOverflowBytes](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            ctx.Cmd->FillBuffer(ctx.GetBuffer(tileCountsRg), 0u, tileCountsBytes, 0u);
+            ctx.Cmd->FillBuffer(ctx.GetBuffer(tileOverflowRg), 0u, tileOverflowBytes, 0u);
+        });
+
+    frame.AddComputePass(
+        "Hair.TileBin", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_Programs[Bin].Pipeline);
+            builder.Read(headersBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(materialsBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Write(tileCountsRg, RenderGraph::RGBufferWrite::Storage);
+            builder.Write(tileSegmentsRg, RenderGraph::RGBufferWrite::Storage);
+            builder.Write(tileOverflowRg, RenderGraph::RGBufferWrite::Storage);
+        },
+        [this, headersBuf, headersBytes, verticesBuf, verticesBytes, materialsBuf, materialsBytes,
+         tileCountsRg, tileCountsBytes, tileSegmentsRg, tileSegmentsBytes, tileOverflowRg, tileOverflowBytes,
+         paramsBuf, paramsOffset, binGroups](RenderGraph::RGContext& ctx)
+        {
+            IDevice* dev = ctx.GetDevice();
+            CommandList* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const ComputeProgram& prog = m_Programs[Bin];
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = prog.Set0Layout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "Hair.TileBin.Set0";
+            const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+            wd.AddUniformBuffer("ShadeParamsBlock", paramsBuf, paramsOffset, sizeof(HairShadeParamsGPU));
+            wd.AddStorageBuffer("uHeaders", ctx.GetBuffer(headersBuf), 0u, headersBytes);
+            wd.AddStorageBuffer("uVertices", ctx.GetBuffer(verticesBuf), 0u, verticesBytes);
+            wd.AddStorageBuffer("uMaterials", ctx.GetBuffer(materialsBuf), 0u, materialsBytes);
+            wd.AddStorageBuffer("uTileCounts", ctx.GetBuffer(tileCountsRg), 0u, tileCountsBytes);
+            wd.AddStorageBuffer("uTileSegments", ctx.GetBuffer(tileSegmentsRg), 0u, tileSegmentsBytes);
+            wd.AddStorageBuffer("uTileOverflow", ctx.GetBuffer(tileOverflowRg), 0u, tileOverflowBytes);
+            wd.Flush();
+
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+            if (!pipe.IsValid())
+                return;
+            cl->SetPipeline(pipe);
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->Dispatch(binGroups, 1u, 1u);
+        });
 
     RenderGraph::RGTexture opacity = depthTex;
     if (inputs.OpacityBounds.w > 0.0f)
@@ -453,10 +539,13 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
             builder.Read(headersBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(materialsBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(tileCountsRg, RenderGraph::RGBufferRead::Storage);
+            builder.Read(tileSegmentsRg, RenderGraph::RGBufferRead::Storage);
             builder.Write(outTex, RenderGraph::RGTextureWrite::Storage);
         },
         [this, sceneColor, depthTex, opacity, headersBuf, headersBytes, verticesBuf, verticesBytes, materialsBuf, materialsBytes,
-         outTex, paramsBuf, paramsOffset, groupsX, groupsY](RenderGraph::RGContext& ctx)
+         tileCountsRg, tileCountsBytes, tileSegmentsRg, tileSegmentsBytes,
+         outTex, paramsBuf, paramsOffset, tilesX, tilesY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -479,6 +568,8 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
             wd.AddStorageBuffer("uHeaders", ctx.GetBuffer(headersBuf), 0u, headersBytes);
             wd.AddStorageBuffer("uVertices", ctx.GetBuffer(verticesBuf), 0u, verticesBytes);
             wd.AddStorageBuffer("uMaterials", ctx.GetBuffer(materialsBuf), 0u, materialsBytes);
+            wd.AddStorageBuffer("uTileCounts", ctx.GetBuffer(tileCountsRg), 0u, tileCountsBytes);
+            wd.AddStorageBuffer("uTileSegments", ctx.GetBuffer(tileSegmentsRg), 0u, tileSegmentsBytes);
             wd.Flush();
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oOutputColor", ctx.GetTexture(outTex));
 
@@ -487,7 +578,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
                 return;
             cl->SetPipeline(pipe);
             cl->BindDescriptorSet(0u, ds, pipe);
-            cl->Dispatch(groupsX, groupsY, 1u);
+            cl->Dispatch(tilesX, tilesY, 1u);
         });
 
     return outTex;

@@ -1912,6 +1912,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(eulerian_flow_pressure eulerian_flow_pressure.comp)
     _ge_add_shaderpkg_compute(eulerian_flow_project eulerian_flow_project.comp)
     _ge_add_shaderpkg_compute(hair_shade hair_shade.comp)
+    _ge_add_shaderpkg_compute(hair_bin hair_bin.comp)
     _ge_add_shaderpkg_compute(hair_opacity hair_opacity.comp)
     _ge_add_shaderpkg_compute(froxel_inject_lights froxel_inject_lights.comp)
     _ge_add_shaderpkg_compute(froxel_scatter froxel_scatter.comp)
