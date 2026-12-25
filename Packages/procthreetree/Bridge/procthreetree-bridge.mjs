@@ -1049,7 +1049,9 @@ const bridge = {
       tagGroups: assetTagGroups,
       collections: buildCollectionsList(),
       natureKinds,
-      hangingPlants: Object.keys(hangingPlants || {}),
+      hangingPlants: Array.isArray(hangingPlants)
+        ? hangingPlants.map((p) => (typeof p === 'string' ? p : p.name))
+        : Object.keys(hangingPlants || {}),
       grassPresets: Object.keys(grassPresets || {}),
       shaderPresets: Object.keys(shaderPresets || {}),
     }

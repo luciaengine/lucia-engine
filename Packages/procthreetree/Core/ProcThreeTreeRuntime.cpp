@@ -857,6 +857,8 @@ void ProcThreeTreeRuntime::Shutdown()
     }
 #endif
     m_Initialized = false;
+    m_SpeciesCatalogIds.Clear();
+    m_SpeciesCatalogIdsLoaded = false;
     m_DescribeModelLoaded = false;
 }
 
@@ -1105,6 +1107,7 @@ bool ProcThreeTreeRuntime::GetInspectorDescriptor(std::string_view recipeJson,
 
     outDescriptor = {};
     outDescriptor.Species = j.value("species", "English Oak");
+    outDescriptor.CatalogId = FindCatalogIdBySpeciesLocked(outDescriptor.Species);
     outDescriptor.BotanicalName = j.value("botanicalName", "");
     outDescriptor.Kind = j.value("kind", "tree");
     outDescriptor.Seed = j.value("seed", 334);
@@ -1636,6 +1639,49 @@ bool ProcThreeTreeRuntime::ExportAsset(std::string_view recipeJson, std::string_
     JS_FreeValue(ctx, res);
     return true;
 }
+
+int32_t ProcThreeTreeRuntime::FindCatalogIdBySpecies(std::string_view species)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return FindCatalogIdBySpeciesLocked(species);
+}
+
+int32_t ProcThreeTreeRuntime::FindCatalogIdBySpeciesLocked(std::string_view species)
+{
+    if (species.empty())
+        return -1;
+    if (!m_SpeciesCatalogIdsLoaded)
+    {
+        std::string err;
+        if (!EnsureInitializedLocked(err))
+            return -1;
+        JSContext* ctx = m_Runtime->Context();
+        const std::string queryJson = R"({"limit":0})";
+        JSValue arg = JS_NewStringLen(ctx, queryJson.data(), queryJson.size());
+        JSValueConst argv[1] = {arg};
+        JSValue res = JS_UNDEFINED;
+        const bool ok = CallBridge(*m_Runtime, "filterCatalog", 1, argv, res, err);
+        JS_FreeValue(ctx, arg);
+        if (!ok)
+            return -1;
+        const std::string jsonStr = JsValueToJson(ctx, res);
+        JS_FreeValue(ctx, res);
+        const auto j = nlohmann::json::parse(jsonStr, nullptr, false);
+        if (!j.is_object() || !j.contains("items") || !j["items"].is_array())
+            return -1;
+        m_SpeciesCatalogIds.Clear();
+        for (const auto& item : j["items"])
+        {
+            const std::string name = item.value("name", "");
+            const int32_t id = item.value("id", -1);
+            if (!name.empty() && id >= 0)
+                m_SpeciesCatalogIds.InsertOrAssign(name, id);
+        }
+        m_SpeciesCatalogIdsLoaded = true;
+    }
+    const int32_t* found = m_SpeciesCatalogIds.Find(std::string(species));
+    return found ? *found : -1;
+}
 #else // !GE_PROCTHREETREE_HAS_JS_RUNTIME
 
 bool ProcThreeTreeRuntime::EnsureInitialized(std::string& /*outError*/)
@@ -1687,7 +1733,11 @@ bool ProcThreeTreeRuntime::GetInspectorDescriptor(std::string_view recipeJson,
         outError.clear();
         return true;
     }
-    return GetNativeInspectorDescriptor(recipeJson, outDescriptor, outError);
+    if (!GetNativeInspectorDescriptor(recipeJson, outDescriptor, outError))
+        return false;
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    outDescriptor.CatalogId = FindCatalogIdBySpeciesLocked(outDescriptor.Species);
+    return true;
 }
 
 bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const GenerationOptions& options,
@@ -1762,6 +1812,33 @@ bool ProcThreeTreeRuntime::ExportAsset(std::string_view recipeJson, std::string_
                                        std::string& outError)
 {
     return ExportNativeAsset(recipeJson, format, optionsJson, outResult, outError);
+}
+
+int32_t ProcThreeTreeRuntime::FindCatalogIdBySpecies(std::string_view species)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return FindCatalogIdBySpeciesLocked(species);
+}
+
+int32_t ProcThreeTreeRuntime::FindCatalogIdBySpeciesLocked(std::string_view species)
+{
+    if (species.empty())
+        return -1;
+    if (!m_SpeciesCatalogIdsLoaded)
+    {
+        CatalogFilterResult all{};
+        if (!FilterNativeCatalog(CatalogFilterQuery{}, all))
+            return -1;
+        m_SpeciesCatalogIds.Clear();
+        for (const CatalogEntry& entry : all.Items)
+        {
+            if (!entry.Name.empty() && entry.Id >= 0)
+                m_SpeciesCatalogIds.InsertOrAssign(entry.Name, entry.Id);
+        }
+        m_SpeciesCatalogIdsLoaded = true;
+    }
+    const int32_t* found = m_SpeciesCatalogIds.Find(std::string(species));
+    return found ? *found : -1;
 }
 
 #endif // GE_PROCTHREETREE_HAS_JS_RUNTIME

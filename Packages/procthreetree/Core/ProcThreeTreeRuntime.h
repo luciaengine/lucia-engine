@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProcThreeTreeTypes.h"
+#include "Types/FlatMap.h"
 
 #include <filesystem>
 #include <memory>
@@ -63,8 +64,11 @@ public:
     bool CompareStudy(std::string_view recipeJson, std::string& outComparisonJson, std::string& outError);
     bool ExportAsset(std::string_view recipeJson, std::string_view format, std::string_view optionsJson,
                      ExportResult& outResult, std::string& outError);
+    /// Looks up the upstream numeric catalog ID for `species`, or -1 when absent.
+    int32_t FindCatalogIdBySpecies(std::string_view species);
 
 private:
+    int32_t FindCatalogIdBySpeciesLocked(std::string_view species);
 #if GE_PROCTHREETREE_HAS_JS_RUNTIME
     bool EnsureInitializedLocked(std::string& outError);
     std::filesystem::path ResolveRuntimeAssetsDirLocked() const;
@@ -74,6 +78,8 @@ private:
     mutable std::mutex m_Mutex;
     std::filesystem::path m_AssetsDirOverride;
     std::filesystem::path m_ResolvedAssetsDir;
+    FlatMap<std::string, int32_t> m_SpeciesCatalogIds;
+    bool m_SpeciesCatalogIdsLoaded = false;
 #if GE_PROCTHREETREE_HAS_JS_RUNTIME
     std::unique_ptr<ThreeJsRuntime::QuickJsRuntime> m_Runtime;
     std::unique_ptr<ThreeJsRuntime::BrowserShims> m_Shims;

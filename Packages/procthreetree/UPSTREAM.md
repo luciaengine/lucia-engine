@@ -24,6 +24,8 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 | `Packages/procthreetree/upstream/src/**` | `ProcThreeTree: src/**` |
 | `Packages/procthreetree/upstream/docs/phenology/michigan-phenology.json` | `ProcThreeTree: docs/phenology/michigan-phenology.json` |
 | `Packages/procthreetree/upstream/editor/catalog.js` | `ProcThreeTree: editor/catalog.js` |
+| `Packages/procthreetree/Assets/Editor/UI/Thumbnails/catalog_thumbs_{0..3}.png` | `ProcThreeTree: editor/images/{0..2136}.webp` (packed 24×24 RGBA PNG atlases, 80×80 tile with 2 px gutter) |
+| `Packages/procthreetree/Assets/Editor/UI/Thumbnails/presets/*.png` | Generated 144×96 preset thumbnails from `ground.js`, `hanging/plants.js`, `shader/presets.js`, and `editor/images/0.webp` |
 | `Packages/procthreetree/upstream/editor/tree-prompt/{encoder.js,recipe.js,design.js,settings.js,english.bin,LICENSE-2.0.txt,NOTICE.md}` | `ProcThreeTree: editor/tree-prompt/...` |
 | `Packages/procthreetree/upstream/{LICENSE,package.json}` | `ProcThreeTree: {LICENSE,package.json}` |
 | `Packages/procthreetree/upstream-native/{LICENSE,README.md,PORTING.md,pbr/README.md}` | `treegen-native: ...` |

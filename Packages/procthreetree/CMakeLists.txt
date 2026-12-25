@@ -49,6 +49,7 @@ add_library(ProcThreeTreeCore STATIC
     Core/ProcThreeTreeRuntimeMaterials.h
     Core/ProcThreeTreeSceneSchema.cpp
     Core/ProcThreeTreeSceneSchema.h
+    Core/ProcThreeTreeThumbnails.h
     Core/ProcThreeTreeTypes.h)
 set_target_properties(ProcThreeTreeCore PROPERTIES
     POSITION_INDEPENDENT_CODE ON

@@ -57,6 +57,7 @@ private:
     WeakRef<Dropdown> m_LibCategory;
     WeakRef<Dropdown> m_LibSort;
     WeakRef<Button> m_LibFavToggle;
+    WeakRef<Button> m_LibViewToggle;
     WeakRef<UIElement> m_LibList;
 
     WeakRef<TextArea> m_DescInput;
@@ -86,6 +87,7 @@ private:
     std::vector<ProcThreeTree::ShaderPresetInfo> m_ShaderPresets;
     std::unordered_set<std::string> m_Favourites;
     bool m_OnlyFavourites = false;
+    bool m_GridView = true;
     uint32_t m_Page = 0;
     std::string m_ForestBiome;
     std::string m_ActiveTab = "library";

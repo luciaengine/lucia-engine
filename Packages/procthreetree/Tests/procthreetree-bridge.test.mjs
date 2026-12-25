@@ -64,6 +64,8 @@ test('reports upstream version and full catalog >= 2137 models', () => {
   assert.ok(meta.kinds.includes('shrub'))
   assert.ok(meta.kinds.includes('rock'))
   assert.ok(meta.collections.length > 20)
+  assert.ok(meta.hangingPlants.includes('English Ivy'))
+  assert.ok(!meta.hangingPlants.includes('0'))
   const filtered = bridge.filterCatalog({ search: 'English Oak' })
   assert.ok(filtered.total >= 1)
   assert.equal(filtered.items[0].name, 'English Oak')

@@ -8,12 +8,18 @@
 #include "ProcThreeTreeRuntimeMaterials.h"
 #include "ProcThreeTreeSceneSchema.h"
 #include "ProcThreeTreeService.h"
+#include "ProcThreeTreeThumbnails.h"
 #include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 using namespace GameEngine;
@@ -576,4 +582,181 @@ TEST_F(ProcThreeTreeTest, NativeNoJsParityCoversForestCatalogInspectorAndExport)
         "obj", "{}", exported, err)) << err;
     EXPECT_FALSE(exported.Text.empty());
     EXPECT_NE(exported.Text.find("v "), std::string::npos);
+}
+
+namespace
+{
+
+bool ReadPngDimensions(const std::filesystem::path& path, uint32_t& outWidth, uint32_t& outHeight)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open())
+        return false;
+    unsigned char hdr[24]{};
+    in.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
+    if (in.gcount() != static_cast<std::streamsize>(sizeof(hdr)))
+        return false;
+    const unsigned char sig[8] = {0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au};
+    for (size_t i = 0; i < 8; ++i)
+    {
+        if (hdr[i] != sig[i])
+            return false;
+    }
+    if (hdr[12] != 'I' || hdr[13] != 'H' || hdr[14] != 'D' || hdr[15] != 'R')
+        return false;
+    outWidth = (uint32_t(hdr[16]) << 24) | (uint32_t(hdr[17]) << 16) | (uint32_t(hdr[18]) << 8) | uint32_t(hdr[19]);
+    outHeight = (uint32_t(hdr[20]) << 24) | (uint32_t(hdr[21]) << 16) | (uint32_t(hdr[22]) << 8) | uint32_t(hdr[23]);
+    return true;
+}
+
+std::string ReadAllText(const std::filesystem::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+} // namespace
+
+TEST_F(ProcThreeTreeTest, CatalogThumbnailSlotMappingAndAtlasFiles)
+{
+    EXPECT_FALSE(TryResolveCatalogThumbSlot(-1).has_value());
+    EXPECT_FALSE(TryResolveCatalogThumbSlot(kCatalogThumbCatalogCount).has_value());
+
+    const auto slot0 = TryResolveCatalogThumbSlot(0);
+    ASSERT_TRUE(slot0.has_value());
+    EXPECT_EQ(slot0->Page, 0);
+    EXPECT_EQ(slot0->Col, 0);
+    EXPECT_EQ(slot0->Row, 0);
+    EXPECT_FLOAT_EQ(slot0->PosXPercent, 0.0f);
+    EXPECT_FLOAT_EQ(slot0->PosYPercent, 0.0f);
+    EXPECT_EQ(slot0->AtlasClass, "ptt-catalog-atlas-0");
+
+    const auto slot23 = TryResolveCatalogThumbSlot(23);
+    ASSERT_TRUE(slot23.has_value());
+    EXPECT_EQ(slot23->Page, 0);
+    EXPECT_EQ(slot23->Col, 23);
+    EXPECT_EQ(slot23->Row, 0);
+    EXPECT_FLOAT_EQ(slot23->PosXPercent, 100.0f);
+    EXPECT_FLOAT_EQ(slot23->PosYPercent, 0.0f);
+
+    const auto slot24 = TryResolveCatalogThumbSlot(24);
+    ASSERT_TRUE(slot24.has_value());
+    EXPECT_EQ(slot24->Page, 0);
+    EXPECT_EQ(slot24->Col, 0);
+    EXPECT_EQ(slot24->Row, 1);
+
+    const auto slot575 = TryResolveCatalogThumbSlot(575);
+    ASSERT_TRUE(slot575.has_value());
+    EXPECT_EQ(slot575->Page, 0);
+    EXPECT_EQ(slot575->Col, 23);
+    EXPECT_EQ(slot575->Row, 23);
+    EXPECT_FLOAT_EQ(slot575->PosXPercent, 100.0f);
+    EXPECT_FLOAT_EQ(slot575->PosYPercent, 100.0f);
+
+    const auto slot576 = TryResolveCatalogThumbSlot(576);
+    ASSERT_TRUE(slot576.has_value());
+    EXPECT_EQ(slot576->Page, 1);
+    EXPECT_EQ(slot576->AtlasClass, "ptt-catalog-atlas-1");
+
+    const auto last = TryResolveCatalogThumbSlot(kCatalogThumbCatalogCount - 1);
+    ASSERT_TRUE(last.has_value());
+    EXPECT_EQ(last->Page, 3);
+    EXPECT_EQ(last->AtlasClass, "ptt-catalog-atlas-3");
+
+    const std::filesystem::path pkgAssets =
+        std::filesystem::path(GE_PROCTHREETREE_SOURCE_ROOT) / "Packages" / "procthreetree" / "Assets";
+    const std::string manifest = ReadAllText(pkgAssets / ".assetmanifest");
+    const std::string chromeCss = ReadAllText(pkgAssets / "Editor" / "UI" / "ProcThreeTreeEditorChrome.css");
+
+    for (int32_t page = 0; page < kCatalogThumbAtlasPageCount; ++page)
+    {
+        const std::string fileName = "catalog_thumbs_" + std::to_string(page) + ".png";
+        const std::filesystem::path atlasPath = pkgAssets / "Editor" / "UI" / "Thumbnails" / fileName;
+        uint32_t w = 0, h = 0;
+        ASSERT_TRUE(ReadPngDimensions(atlasPath, w, h)) << atlasPath.string();
+        EXPECT_EQ(w, static_cast<uint32_t>(kCatalogThumbAtlasSizePx));
+        EXPECT_EQ(h, static_cast<uint32_t>(kCatalogThumbAtlasSizePx));
+        EXPECT_NE(manifest.find("editor/ui/thumbnails/" + fileName), std::string::npos);
+        EXPECT_NE(chromeCss.find("." + std::string(kCatalogThumbAtlasClasses[static_cast<size_t>(page)])),
+                  std::string::npos);
+    }
+}
+
+TEST_F(ProcThreeTreeTest, PresetThumbnailsHaveCssFilesAndManifestEntries)
+{
+    std::string err;
+    CatalogMeta meta{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetCatalogMeta(meta, err)) << err;
+    std::vector<ShaderPresetInfo> shaders;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetShaderPresets(shaders, err)) << err;
+
+    const std::filesystem::path pkgAssets =
+        std::filesystem::path(GE_PROCTHREETREE_SOURCE_ROOT) / "Packages" / "procthreetree" / "Assets";
+    const std::string manifest = ReadAllText(pkgAssets / ".assetmanifest");
+    const std::string chromeCss = ReadAllText(pkgAssets / "Editor" / "UI" / "ProcThreeTreeEditorChrome.css");
+    EXPECT_EQ(chromeCss.find("option-picture--"), std::string::npos);
+
+    auto verifyVisual = [&](const PresetVisualInfo* visual, std::string_view label) {
+        ASSERT_NE(visual, nullptr) << "Missing visual metadata for " << label;
+        EXPECT_FALSE(visual->PictureClass.starts_with("option-picture--"));
+        EXPECT_NE(visual->PictureClass.find("ptt-"), std::string::npos);
+        const std::string ruleNeedle = "." + std::string(visual->PictureClass) + " {";
+        const size_t rulePos = chromeCss.find(ruleNeedle);
+        ASSERT_NE(rulePos, std::string::npos) << "Missing CSS rule " << ruleNeedle;
+        const size_t urlStart = chromeCss.find("procthreetree:", rulePos);
+        ASSERT_NE(urlStart, std::string::npos);
+        const size_t urlEnd = chromeCss.find('"', urlStart);
+        ASSERT_NE(urlEnd, std::string::npos);
+        const std::string relPath = chromeCss.substr(urlStart + 14u, urlEnd - (urlStart + 14u));
+        uint32_t w = 0, h = 0;
+        ASSERT_TRUE(ReadPngDimensions(pkgAssets / relPath, w, h)) << relPath;
+        EXPECT_EQ(w, static_cast<uint32_t>(kPresetThumbWidthPx));
+        EXPECT_EQ(h, static_cast<uint32_t>(kPresetThumbHeightPx));
+        std::string lowerRel = relPath;
+        std::transform(lowerRel.begin(), lowerRel.end(), lowerRel.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        EXPECT_NE(manifest.find(lowerRel), std::string::npos) << lowerRel;
+    };
+
+    ASSERT_FALSE(meta.GrassPresets.empty());
+    for (const std::string& grassKey : meta.GrassPresets)
+        verifyVisual(FindGrassPresetVisual(grassKey), grassKey);
+
+    ASSERT_FALSE(meta.HangingPlants.empty());
+    for (const std::string& plantName : meta.HangingPlants)
+        verifyVisual(FindHangingPlantVisual(plantName), plantName);
+
+    ASSERT_FALSE(shaders.empty());
+    for (const ShaderPresetInfo& preset : shaders)
+    {
+        const PresetVisualInfo* visual = FindShaderPresetVisual(preset.Id);
+        if (!visual)
+            visual = FindShaderPresetVisual(preset.Name);
+        verifyVisual(visual, preset.Id);
+    }
+}
+
+TEST_F(ProcThreeTreeTest, InspectorDescriptorResolvesCatalogId)
+{
+    std::string err;
+    InspectorDescriptor oak{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
+        R"({"species":"English Oak","seed":334})", oak, err)) << err;
+    EXPECT_EQ(oak.CatalogId, 0);
+    EXPECT_TRUE(TryResolveCatalogThumbSlot(oak.CatalogId).has_value());
+
+    CatalogFilterQuery rq{};
+    rq.Kind = "rock";
+    rq.Limit = 1;
+    CatalogFilterResult rocks{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().FilterCatalog(rq, rocks, err)) << err;
+    ASSERT_EQ(rocks.Items.size(), 1u);
+
+    InspectorDescriptor rockDesc{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
+        std::string(R"({"species":")") + rocks.Items[0].Name + R"(","seed":1})", rockDesc, err)) << err;
+    EXPECT_EQ(rockDesc.CatalogId, rocks.Items[0].Id);
 }

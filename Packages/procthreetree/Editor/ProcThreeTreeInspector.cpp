@@ -9,6 +9,7 @@
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeEditorPlugin.h"
 #include "ProcThreeTreeRuntime.h"
+#include "ProcThreeTreeThumbnails.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
@@ -18,6 +19,8 @@
 #include "UI/Controls/Slider.h"
 #include "UI/Controls/TextField.h"
 #include "UI/Controls/Toggle.h"
+#include "UI/StyleProperties.h"
+#include "UI/UIStyle.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <nlohmann/json.hpp>
@@ -207,7 +210,17 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
         int selected = 0;
         for (size_t i = 0; i < f.Options.size(); ++i)
         {
-            opts.push_back(Dropdown::Option{f.Options[i].Value, f.Options[i].Label});
+            Dropdown::Option opt{f.Options[i].Value, f.Options[i].Label};
+            if (f.Key == "preset")
+            {
+                if (const auto* visual = ProcThreeTree::FindGrassPresetVisual(f.Options[i].Value))
+                {
+                    opt.label = std::string(visual->Label);
+                    opt.pictureClass = std::string(visual->PictureClass);
+                    opt.description = std::string(visual->Description);
+                }
+            }
+            opts.push_back(std::move(opt));
             if (f.Options[i].Value == f.StringValue)
                 selected = static_cast<int>(i);
         }
@@ -396,11 +409,54 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
         return;
     }
 
-    // Native readouts for species identity and live mesh stats
-    const std::string speciesDisplay = desc.BotanicalName.empty()
-                                           ? desc.Species
-                                           : (desc.Species + " (" + desc.BotanicalName + ")");
-    InspectorUI::AddReadoutRow(ctx.Parent, "Species", nullptr, speciesDisplay, speciesDisplay.c_str());
+    // Visual species/preset hero preview card
+    auto hero = std::make_unique<UIElement>();
+    hero->AddClass("procthreetree-inspector-hero");
+    if (const auto slot = ProcThreeTree::TryResolveCatalogThumbSlot(desc.CatalogId))
+    {
+        auto thumb = std::make_unique<UIElement>();
+        thumb->AddClass("procthreetree-inspector-hero-thumb");
+        auto sprite = std::make_unique<UIElement>();
+        sprite->AddClass("procthreetree-inspector-hero-sprite");
+        sprite->AddClass(std::string(slot->AtlasClass));
+        sprite->Style().Set(Style::BackgroundPosition,
+                            BackgroundPositionValue::Percent(slot->PosXPercent, slot->PosYPercent));
+        thumb->AddChild(std::move(sprite));
+        hero->AddChild(std::move(thumb));
+    }
+    else if (desc.Kind == "grassTile")
+    {
+        if (const auto* visual = ProcThreeTree::FindGrassPresetVisual(desc.Species))
+        {
+            auto thumb = std::make_unique<UIElement>();
+            thumb->AddClass("procthreetree-inspector-hero-preset");
+            thumb->AddClass(std::string(visual->PictureClass));
+            hero->AddChild(std::move(thumb));
+        }
+    }
+    else if (desc.Kind == "hangingPlant")
+    {
+        if (const auto* visual = ProcThreeTree::FindHangingPlantVisual(desc.Species))
+        {
+            auto thumb = std::make_unique<UIElement>();
+            thumb->AddClass("procthreetree-inspector-hero-preset");
+            thumb->AddClass(std::string(visual->PictureClass));
+            hero->AddChild(std::move(thumb));
+        }
+    }
+
+    auto heroText = std::make_unique<UIElement>();
+    heroText->AddClass("procthreetree-inspector-hero-text");
+    auto heroName = std::make_unique<Label>();
+    heroName->AddClass("procthreetree-inspector-hero-name");
+    heroName->SetText(desc.Species);
+    auto heroSub = std::make_unique<Label>();
+    heroSub->AddClass("procthreetree-inspector-hero-sub");
+    heroSub->SetText(desc.BotanicalName.empty() ? desc.Kind : (desc.BotanicalName + " · " + desc.Kind));
+    heroText->AddChild(std::move(heroName));
+    heroText->AddChild(std::move(heroSub));
+    hero->AddChild(std::move(heroText));
+    ctx.Parent->AddChild(std::move(hero));
 
     const std::string meshSummary =
         comp->RuntimeVertexCount > 0u

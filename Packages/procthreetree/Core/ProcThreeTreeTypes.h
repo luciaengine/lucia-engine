@@ -109,6 +109,7 @@ struct InspectorTab
 
 struct InspectorDescriptor
 {
+    int32_t CatalogId = -1;
     std::string Species;
     std::string BotanicalName;
     std::string Kind;

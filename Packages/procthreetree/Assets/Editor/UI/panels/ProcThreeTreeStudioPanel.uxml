@@ -16,27 +16,23 @@
   <ScrollView id="ptt-page-library" class="ptt-page">
     <UIElement class="ptt-section">
       <UIElement class="ptt-row">
-        <TextField id="ptt-lib-search" class="ptt-grow" placeholder="Search species, scientific name, or tag..." />
-        <Button id="ptt-lib-fav-toggle" class="ptt-action-btn" text="Favorites" />
-      </UIElement>
-      <UIElement class="ptt-row">
-        <Dropdown id="ptt-lib-kind" class="ptt-grow" />
-        <Dropdown id="ptt-lib-variant" class="ptt-grow" />
-      </UIElement>
-      <UIElement class="ptt-row">
-        <Dropdown id="ptt-lib-category" class="ptt-grow" />
-        <Dropdown id="ptt-lib-sort" class="ptt-grow" />
+        <TextField id="ptt-lib-search" class="ptt-search-field" placeholder="Search species, scientific name, or tag..." />
+        <Dropdown id="ptt-lib-kind" class="ptt-filter-dd" />
+        <Dropdown id="ptt-lib-variant" class="ptt-filter-dd" />
+        <Dropdown id="ptt-lib-category" class="ptt-filter-dd" />
+        <Dropdown id="ptt-lib-sort" class="ptt-filter-dd" />
       </UIElement>
       <UIElement class="ptt-row">
         <Label id="ptt-lib-count" class="ptt-meta" text="0 models" />
+        <Button id="ptt-lib-fav-toggle" class="ptt-action-btn" text="Favorites" />
+        <Button id="ptt-lib-view-toggle" class="ptt-action-btn" text="List view" />
         <Button id="ptt-lib-clear" class="ptt-action-btn" text="Clear filters" />
-      </UIElement>
-      <UIElement id="ptt-lib-list" class="ptt-list" />
-      <UIElement class="ptt-row">
+        <UIElement class="ptt-spacer" />
         <Button id="ptt-lib-prev" class="ptt-action-btn" text="Prev" />
         <Label id="ptt-lib-page" class="ptt-meta" text="Page 1" />
         <Button id="ptt-lib-next" class="ptt-action-btn" text="Next" />
       </UIElement>
+      <UIElement id="ptt-lib-list" class="ptt-grid" />
     </UIElement>
   </ScrollView>
 
@@ -44,7 +40,7 @@
     <UIElement class="ptt-section">
       <Label class="ptt-heading" text="Describe a tree in English" />
       <Label class="ptt-meta" text="Runs locally with the embedded model. Mix species, bark, leaves, age, height, and seed." />
-      <TextArea id="ptt-desc-input" class="ptt-textarea" placeholder="A 12 m English Oak with Silver Birch bark and Japanese Maple leaves, seed 42" />
+      <TextArea id="ptt-desc-input" class="ptt-textarea" />
       <UIElement class="ptt-row">
         <Button id="ptt-desc-ex1" class="ptt-action-btn" text="Maple hybrid" />
         <Button id="ptt-desc-ex2" class="ptt-action-btn" text="Ancient oak" />
@@ -173,7 +169,7 @@
         <Button id="ptt-shader-apply" class="ptt-action-btn" text="Apply preset" />
         <Button id="ptt-shader-clear" class="ptt-action-btn" text="Clear" />
       </UIElement>
-      <TextArea id="ptt-shader-json" class="ptt-textarea" placeholder="Shader graph JSON..." />
+      <TextArea id="ptt-shader-json" class="ptt-textarea" />
     </UIElement>
     <UIElement class="ptt-section">
       <Label class="ptt-heading" text="Export selected asset" />

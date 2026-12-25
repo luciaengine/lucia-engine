@@ -7,13 +7,17 @@
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeEditorPlugin.h"
 #include "ProcThreeTreeRuntime.h"
+#include "ProcThreeTreeThumbnails.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
 #include "UI/Controls/IntField.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Controls/TextArea.h"
 #include "UI/Controls/TextField.h"
+#include "UI/StyleProperties.h"
+#include "UI/UIStyle.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <nlohmann/json.hpp>
@@ -46,6 +50,61 @@ void SetDropdownLabels(Dropdown* dd, const std::vector<std::string>& labels, int
     if (!dd)
         return;
     dd->SetOptionsFromLabels(labels, selectedIndex);
+}
+
+void AdoptScrollViewContent(ScrollView* sv)
+{
+    if (!sv)
+        return;
+    std::vector<UIElement*> toMove;
+    UIElement* hbar = sv->GetHorizontalScrollbar();
+    for (const auto& child : sv->GetChildren())
+    {
+        if (!child || child.get() == hbar || child->HasClass("scroll-row"))
+            continue;
+        toMove.push_back(child.get());
+    }
+    for (UIElement* child : toMove)
+        sv->AddContent(sv->TakeChild(child));
+}
+
+void AddCatalogThumbnail(UIElement& parent, int32_t catalogId, const char* frameClass, const char* spriteClass)
+{
+    auto frame = std::make_unique<UIElement>();
+    frame->AddClass(frameClass);
+    if (const auto slot = ProcThreeTree::TryResolveCatalogThumbSlot(catalogId))
+    {
+        auto sprite = std::make_unique<UIElement>();
+        sprite->AddClass(spriteClass);
+        sprite->AddClass(std::string(slot->AtlasClass));
+        sprite->Style().Set(Style::BackgroundPosition,
+                            BackgroundPositionValue::Percent(slot->PosXPercent, slot->PosYPercent));
+        frame->AddChild(std::move(sprite));
+    }
+    parent.AddChild(std::move(frame));
+}
+
+void SetPresetDropdownOptions(Dropdown* dd, const std::vector<std::string>& keys,
+                              const ProcThreeTree::PresetVisualInfo* (*lookup)(std::string_view))
+{
+    if (!dd)
+        return;
+    std::vector<Dropdown::Option> options;
+    options.reserve(keys.size());
+    for (const std::string& key : keys)
+    {
+        Dropdown::Option opt{};
+        opt.value = key;
+        opt.label = key;
+        if (const ProcThreeTree::PresetVisualInfo* visual = lookup(key))
+        {
+            opt.label = std::string(visual->Label);
+            opt.pictureClass = std::string(visual->PictureClass);
+            opt.description = std::string(visual->Description);
+        }
+        options.push_back(std::move(opt));
+    }
+    dd->SetOptions(options, options.empty() ? -1 : 0);
 }
 
 } // namespace
@@ -88,6 +147,17 @@ void ProcThreeTreeStudioPanel::SetStatus(const std::string& msg)
 
 void ProcThreeTreeStudioPanel::BindControls()
 {
+    static constexpr const char* kPageScrollIds[] = {
+        "ptt-page-library",
+        "ptt-page-describe",
+        "ptt-page-forest",
+        "ptt-page-branches",
+        "ptt-page-surface",
+        "ptt-page-export",
+    };
+    for (const char* pageId : kPageScrollIds)
+        AdoptScrollViewContent(FindById<ScrollView>(HashStringId(pageId)).Get());
+
     m_VersionLabel = FindById<Label>("ptt-studio-version"_sid);
     m_StatusLabel = FindById<Label>("ptt-studio-status"_sid);
     m_LibCountLabel = FindById<Label>("ptt-lib-count"_sid);
@@ -98,6 +168,7 @@ void ProcThreeTreeStudioPanel::BindControls()
     m_LibCategory = FindById<Dropdown>("ptt-lib-category"_sid);
     m_LibSort = FindById<Dropdown>("ptt-lib-sort"_sid);
     m_LibFavToggle = FindById<Button>("ptt-lib-fav-toggle"_sid);
+    m_LibViewToggle = FindById<Button>("ptt-lib-view-toggle"_sid);
     m_LibList = FindById<UIElement>("ptt-lib-list"_sid);
 
     m_DescInput = FindById<TextArea>("ptt-desc-input"_sid);
@@ -157,6 +228,16 @@ void ProcThreeTreeStudioPanel::BindControls()
         btn->SetOnClick([this](UIEvent&) {
             m_OnlyFavourites = !m_OnlyFavourites;
             m_Page = 0;
+            RefreshCatalog();
+        });
+    }
+    if (auto* btn = m_LibViewToggle.Get())
+    {
+        btn->SetText(m_GridView ? "List view" : "Grid view");
+        btn->SetOnClick([this](UIEvent&) {
+            m_GridView = !m_GridView;
+            if (auto* b = m_LibViewToggle.Get())
+                b->SetText(m_GridView ? "List view" : "Grid view");
             RefreshCatalog();
         });
     }
@@ -541,13 +622,30 @@ void ProcThreeTreeStudioPanel::PopulateDropdowns()
     SetDropdownLabels(m_LibCategory.Get(), cats, 0);
 
     SetDropdownLabels(m_LibSort.Get(), {"Library order", "Name (A-Z)"}, 0);
-    SetDropdownLabels(m_GrassPreset.Get(), m_Meta.GrassPresets, 0);
-    SetDropdownLabels(m_HangSpecies.Get(), m_Meta.HangingPlants, 0);
+    SetPresetDropdownOptions(m_GrassPreset.Get(), m_Meta.GrassPresets, &ProcThreeTree::FindGrassPresetVisual);
+    SetPresetDropdownOptions(m_HangSpecies.Get(), m_Meta.HangingPlants, &ProcThreeTree::FindHangingPlantVisual);
 
-    std::vector<std::string> shaderLabels;
-    shaderLabels.reserve(m_ShaderPresets.size());
-    for (const auto& p : m_ShaderPresets) shaderLabels.push_back(p.Name);
-    SetDropdownLabels(m_ShaderPreset.Get(), shaderLabels, 0);
+    if (auto* dd = m_ShaderPreset.Get())
+    {
+        std::vector<Dropdown::Option> shaderOptions;
+        shaderOptions.reserve(m_ShaderPresets.size());
+        for (const auto& p : m_ShaderPresets)
+        {
+            Dropdown::Option opt{};
+            opt.value = p.Id;
+            opt.label = p.Name;
+            const ProcThreeTree::PresetVisualInfo* visual = ProcThreeTree::FindShaderPresetVisual(p.Id);
+            if (!visual)
+                visual = ProcThreeTree::FindShaderPresetVisual(p.Name);
+            if (visual)
+            {
+                opt.pictureClass = std::string(visual->PictureClass);
+                opt.description = std::string(visual->Description);
+            }
+            shaderOptions.push_back(std::move(opt));
+        }
+        dd->SetOptions(shaderOptions, shaderOptions.empty() ? -1 : 0);
+    }
 }
 
 void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
@@ -640,57 +738,119 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
     if (auto* p = m_LibPageLabel.Get())
         p->SetText("Page " + std::to_string(m_Page + 1u) + " / " + std::to_string(totalPages));
 
+    if (auto* btn = m_LibFavToggle.Get())
+    {
+        if (m_OnlyFavourites)
+            btn->AddClass("ptt-action-btn-active");
+        else
+            btn->RemoveClass("ptt-action-btn-active");
+    }
+
+    if (m_GridView)
+    {
+        list->RemoveClass("ptt-list");
+        list->AddClass("ptt-grid");
+    }
+    else
+    {
+        list->RemoveClass("ptt-grid");
+        list->AddClass("ptt-list");
+    }
+
     for (const auto& item : res.Items)
     {
-        auto row = std::make_unique<UIElement>();
-        row->AddClass("ptt-catalog-row");
-
-        auto info = std::make_unique<UIElement>();
-        info->AddClass("ptt-catalog-info");
-        auto name = std::make_unique<Label>();
-        name->AddClass("ptt-catalog-name");
-        name->SetText(item.Name);
-        auto sub = std::make_unique<Label>();
-        sub->AddClass("ptt-catalog-sub");
-        sub->SetText(item.BotanicalName.empty() ? item.Kind : (item.BotanicalName + " · " + item.Kind));
-        info->AddChild(std::move(name));
-        info->AddChild(std::move(sub));
-        row->AddChild(std::move(info));
-
         const std::string species = item.Name;
-        auto applyBtn = std::make_unique<Button>();
-        applyBtn->AddClass("ptt-action-btn");
-        applyBtn->SetText("Apply");
-        applyBtn->SetOnClick([this, species](UIEvent&) {
-            std::string json;
-            std::string e;
-            if (ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", json, e))
-                ApplyRecipeToSelected(json, "Change Species to " + species);
-        });
-        row->AddChild(std::move(applyBtn));
+        auto makeButtons = [&](UIElement& target) {
+            auto applyBtn = std::make_unique<Button>();
+            applyBtn->AddClass("icon-button");
+            applyBtn->AddClass("ptt-icon-btn");
+            applyBtn->AddClass("ptt-icon-apply");
+            applyBtn->SetTooltip("Apply " + species + " to selected");
+            applyBtn->SetOnClick([this, species](UIEvent&) {
+                std::string json;
+                std::string e;
+                if (ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", json, e))
+                    ApplyRecipeToSelected(json, "Change Species to " + species);
+            });
+            target.AddChild(std::move(applyBtn));
 
-        auto spawnBtn = std::make_unique<Button>();
-        spawnBtn->AddClass("ptt-action-btn");
-        spawnBtn->SetText("Spawn");
-        spawnBtn->SetOnClick([this, species](UIEvent&) {
-            std::string json;
-            std::string e;
-            if (ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", json, e))
-                SpawnSpecies(species, json);
-        });
-        row->AddChild(std::move(spawnBtn));
+            auto spawnBtn = std::make_unique<Button>();
+            spawnBtn->AddClass("icon-button");
+            spawnBtn->AddClass("ptt-icon-btn");
+            spawnBtn->AddClass("ptt-icon-spawn");
+            spawnBtn->SetTooltip("Spawn " + species + " in scene");
+            spawnBtn->SetOnClick([this, species](UIEvent&) {
+                std::string json;
+                std::string e;
+                if (ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", json, e))
+                    SpawnSpecies(species, json);
+            });
+            target.AddChild(std::move(spawnBtn));
 
-        auto favBtn = std::make_unique<Button>();
-        favBtn->AddClass("ptt-action-btn");
-        favBtn->SetText(m_Favourites.count(species) ? "Unfav" : "Fav");
-        favBtn->SetOnClick([this, species](UIEvent&) {
-            if (m_Favourites.count(species)) m_Favourites.erase(species);
-            else m_Favourites.insert(species);
-            RefreshCatalog();
-        });
-        row->AddChild(std::move(favBtn));
+            const bool isFav = m_Favourites.count(species) != 0;
+            auto favBtn = std::make_unique<Button>();
+            favBtn->AddClass("icon-button");
+            favBtn->AddClass("ptt-icon-btn");
+            favBtn->AddClass("ptt-icon-fav");
+            if (isFav)
+                favBtn->AddClass("ptt-icon-fav-active");
+            favBtn->SetTooltip(isFav ? ("Remove " + species + " from favorites")
+                                     : ("Add " + species + " to favorites"));
+            favBtn->SetOnClick([this, species](UIEvent&) {
+                if (m_Favourites.count(species)) m_Favourites.erase(species);
+                else m_Favourites.insert(species);
+                RefreshCatalog();
+            });
+            target.AddChild(std::move(favBtn));
+        };
 
-        list->AddChild(std::move(row));
+        if (m_GridView)
+        {
+            auto card = std::make_unique<UIElement>();
+            card->AddClass("ptt-catalog-card");
+            if (!item.BotanicalName.empty())
+                card->SetTooltip(item.Name + " (" + item.BotanicalName + ")");
+            AddCatalogThumbnail(*card, item.Id, "ptt-card-thumb-frame", "ptt-thumb-sprite");
+
+            auto name = std::make_unique<Label>();
+            name->AddClass("ptt-card-name");
+            name->SetText(item.Name);
+            auto sub = std::make_unique<Label>();
+            sub->AddClass("ptt-card-sub");
+            sub->SetText(item.Kind);
+            card->AddChild(std::move(name));
+            card->AddChild(std::move(sub));
+
+            auto actions = std::make_unique<UIElement>();
+            actions->AddClass("ptt-card-actions");
+            makeButtons(*actions);
+            card->AddChild(std::move(actions));
+            list->AddChild(std::move(card));
+        }
+        else
+        {
+            auto row = std::make_unique<UIElement>();
+            row->AddClass("ptt-catalog-row");
+            AddCatalogThumbnail(*row, item.Id, "ptt-thumb-frame", "ptt-thumb-sprite");
+
+            auto info = std::make_unique<UIElement>();
+            info->AddClass("ptt-catalog-info");
+            auto name = std::make_unique<Label>();
+            name->AddClass("ptt-catalog-name");
+            name->SetText(item.Name);
+            auto sub = std::make_unique<Label>();
+            sub->AddClass("ptt-catalog-sub");
+            sub->SetText(item.BotanicalName.empty() ? item.Kind : (item.BotanicalName + " · " + item.Kind));
+            info->AddChild(std::move(name));
+            info->AddChild(std::move(sub));
+            row->AddChild(std::move(info));
+
+            auto actions = std::make_unique<UIElement>();
+            actions->AddClass("ptt-row-actions");
+            makeButtons(*actions);
+            row->AddChild(std::move(actions));
+            list->AddChild(std::move(row));
+        }
     }
 }
 
