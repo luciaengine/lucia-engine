@@ -264,6 +264,8 @@ public:
             outLines.push_back("Terrain.wetDarkening = " + FormatFloat(c->WetDarkening));
         if (c->WetGloss != 1.0f)
             outLines.push_back("Terrain.wetGloss = " + FormatFloat(c->WetGloss));
+        if (c->HeightBlendContrast != 0.65f)
+            outLines.push_back("Terrain.heightBlendContrast = " + FormatFloat(c->HeightBlendContrast));
         // The material library ref. The materials themselves live in the .terrainmatlib;
         // only the reference belongs in the scene, so two terrains can share one library.
         if (!c->MaterialLibraryGuid.IsNull())
@@ -562,6 +564,11 @@ public:
         {
             if (!ParseFloat(value, c.WetGloss, outError)) return false;
             c.WetGloss = Math::Clamp01(c.WetGloss);
+        }
+        else if (property == "heightblendcontrast")
+        {
+            if (!ParseFloat(value, c.HeightBlendContrast, outError)) return false;
+            c.HeightBlendContrast = Math::Clamp01(c.HeightBlendContrast);
         }
         else if (property == "materiallibrary")
         {

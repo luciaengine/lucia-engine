@@ -1065,8 +1065,22 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float porosity = 0.0;
     bool anyNormalMap = false;
     bool anyAlbedoTex = false;
+    vec3 layerCol[4];
+    vec3 layerNorm[4];
+    float layerRough[4];
+    float layerPorosity[4];
+    float layerAo[4];
+    float layerMetal[4];
+    vec4 layerHeights = vec4(0.5);
+    const vec3 kHeightLum = vec3(0.299, 0.587, 0.114);
     GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)
     {
+        layerCol[i] = vec3(0.0);
+        layerNorm[i] = normalWS;
+        layerRough[i] = 0.0;
+        layerPorosity[i] = 0.0;
+        layerAo[i] = 1.0;
+        layerMetal[i] = 0.0;
         // Zeroed entries are the floored and folded-away ones; the survivors carry the whole blend.
         float w = weights[i];
         if (w <= 0.0)
@@ -1081,35 +1095,59 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         // The blend ordinal, not the role: it is what selects a named binding on a profile with
         // no descriptor indexing (CBT_LAYER_SLOT), and it is ignored on the bindless one.
         const uint layerOrd = uint(i);
-        anyAlbedoTex = anyAlbedoTex || CBT_MAT_HAS_ALBEDO(mat);
+        const bool hasAlbedo = CBT_MAT_HAS_ALBEDO(mat);
+        const bool hasOrm = CBT_MAT_HAS_ORM(mat);
+        anyAlbedoTex = anyAlbedoTex || hasAlbedo;
         // The variation reads the point from the planet's center, so a planet's ground keeps its pattern
         // wherever its entity stands. A planar terrain's center is 0: there the point is the world position.
-        baseColor +=
-            CBT_MaterialAlbedo(layerOrd, mat, tpc, uv, planetLocal, pixelFootprintWS) * w;
+        vec3 col = CBT_MaterialAlbedo(layerOrd, mat, tpc, uv, planetLocal, pixelFootprintWS);
+        layerCol[i] = col;
 
         // Unbound ORM reads as (1, 1, 0), which leaves the paired scalars AS the value — the
         // record's texture-or-value contract. Bound, the scalars multiply the sampled channels.
         // Metallic has no scalar and no meaning without the author's opt-in, so an ORM whose blue
         // is padding stays dielectric.
-        //
-        // Roughness and metallic reproduce the pre-ORM shading exactly when nothing is bound.
-        // Ambient occlusion does NOT: it was emitted as a constant 1.0 and mat.Ao was never read,
-        // so a record authoring Ao < 1 darkens where it previously did not. That is the field
-        // becoming live, not a regression.
-        vec3 orm =
-            CBT_MAT_HAS_ORM(mat) ? CBT_MaterialOrm(layerOrd, mat, tpc, uv) : vec3(1.0, 1.0, 0.0);
-        roughness += mat.Roughness * orm.g * w;
-        porosity += TerrainWetPorosity(mat.Roughness, 0.0) * w;
-        ao += mat.Ao * orm.r * w;
-        if ((mat.Flags & CBT_MATFLAG_ORM_HAS_METALLIC) != 0u)
-            metallic += orm.b * w;
+        vec3 orm = hasOrm ? CBT_MaterialOrm(layerOrd, mat, tpc, uv) : vec3(1.0, 1.0, 0.0);
+        layerRough[i] = mat.Roughness * orm.g;
+        layerPorosity[i] = TerrainWetPorosity(mat.Roughness, 0.0);
+        layerAo[i] = mat.Ao * orm.r;
+        layerMetal[i] = ((mat.Flags & CBT_MATFLAG_ORM_HAS_METALLIC) != 0u) ? orm.b : 0.0;
 
         // A material with no normal map contributes the terrain's own normal, so a blend of
         // textured and untextured materials interpolates toward the surface rather than toward zero.
-        blendedNormal +=
-            w * (CBT_MAT_HAS_NORMAL(mat) ? CBT_MaterialNormal(layerOrd, mat, tpc, uv, normalWS)
-                                         : normalWS);
+        layerNorm[i] = CBT_MAT_HAS_NORMAL(mat) ? CBT_MaterialNormal(layerOrd, mat, tpc, uv, normalWS)
+                                               : normalWS;
         anyNormalMap = anyNormalMap || CBT_MAT_HAS_NORMAL(mat);
+
+        // Derive a zero-extra-tap micro-height in [0, 1] for continuous height-based blending.
+        float h = 0.5;
+        if (hasOrm)
+            h = mix(orm.r, clamp(dot(col, kHeightLum) * 1.4, 0.0, 1.0), 0.30);
+        else if (hasAlbedo)
+            h = clamp(dot(col, kHeightLum) * 1.5, 0.0, 1.0);
+        else
+        {
+            float tintLum = max(dot(vec3(mat.AlbedoR, mat.AlbedoG, mat.AlbedoB), kHeightLum), 1e-4);
+            h = clamp(0.5 + 0.5 * (dot(col, kHeightLum) / tintLum - 1.0) / max(mat.VariationStrength, 0.15),
+                      0.0, 1.0);
+        }
+        if (!isSphere)
+            h = clamp(h + erosionDetail.z * 0.18, 0.0, 1.0);
+        layerHeights[i] = h;
+    }
+
+    vec4 blendW = CBT_HeightBlendWeights(weights, layerHeights, tp.HeightBlendContrast);
+    for (int i = 0; i < 4; ++i)
+    {
+        float w = blendW[i];
+        if (w <= 0.0)
+            continue;
+        baseColor += layerCol[i] * w;
+        roughness += layerRough[i] * w;
+        porosity += layerPorosity[i] * w;
+        ao += layerAo[i] * w;
+        metallic += layerMetal[i] * w;
+        blendedNormal += layerNorm[i] * w;
     }
 
     // Micro-erosion cavity AO, alpine ridge/valley palette modulation for untextured
@@ -1118,6 +1156,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         if (!anyAlbedoTex)
         {
+            vec4 alpineW = CBT_HeightBlendWeights(rawChannelWeights, layerHeights, tp.HeightBlendContrast);
             float ridgePos = max(erosionDetail.z, 0.0);
             float elevUpper = smoothstep(8.0, 34.0, sIn.positionWS.y);
             float shoreBand = 1.0 - smoothstep(0.0, 3.2, abs(sIn.positionWS.y - 0.6));
@@ -1135,13 +1174,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             // Snow (w): crisp summit highlight without tinting.
             vec3 snowMul = vec3(1.0);
 
-            vec3 alpineMul = rawChannelWeights.x * grassMul +
-                             rawChannelWeights.y * rockMul +
-                             rawChannelWeights.z * dirtMul +
-                             rawChannelWeights.w * snowMul;
+            vec3 alpineMul = alpineW.x * grassMul +
+                             alpineW.y * rockMul +
+                             alpineW.z * dirtMul +
+                             alpineW.w * snowMul;
             baseColor *= alpineMul;
             // Matte natural rock on untextured slopes rather than shiny plastic.
-            roughness = mix(roughness, 0.84, rawChannelWeights.y);
+            roughness = mix(roughness, 0.84, alpineW.y);
         }
 
         if ((abs(erosionDetail.z) + erosionDetail.w) > 0.001)

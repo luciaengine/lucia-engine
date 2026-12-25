@@ -172,6 +172,9 @@ struct Terrain
     // grass roots on this terrain take the same response.
     float32 WetDarkening = 1.0f;
     float32 WetGloss = 1.0f;
+    // Height-based texture blending contrast (Includes/terrain_blend_resolve.glsl), in [0, 1].
+    // 0 = linear alpha blend, 1 = crisp height-lerp where raised detail pokes through transitions.
+    float32 HeightBlendContrast = 0.65f;
 
     // The terrain material library (.terrainmatlib) this terrain shades from: an ordered list of
     // authored materials, each carrying a stable slot ID. Referenced rather than inlined because
