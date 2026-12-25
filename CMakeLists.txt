@@ -1501,6 +1501,7 @@ add_subdirectory(Packages/procgen-worlds)
 add_subdirectory(Packages/botanical-growth)
 add_subdirectory(Packages/asset-bakers)
 add_subdirectory(Packages/specialty-showcase)
+add_subdirectory(Packages/sdf-and-procgeo)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because

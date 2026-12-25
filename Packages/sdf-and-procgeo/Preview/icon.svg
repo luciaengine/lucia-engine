@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>SDF &amp; ProcGeo</title>
+  <defs>
+    <linearGradient id="sp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#192531"/>
+      <stop offset="1" stop-color="#221F3B"/>
+    </linearGradient>
+    <linearGradient id="sp-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5CE1E6"/>
+      <stop offset="1" stop-color="#80ED99"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#sp-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#7AE5D2" stroke-opacity="0.28"/>
+  <polygon points="32,12 49,22 49,42 32,52 15,42 15,22" fill="url(#sp-accent)" fill-opacity="0.16" stroke="url(#sp-accent)" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M15 22 32 32 49 22M32 32v20" fill="none" stroke="#7AE5D2" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="5.5" fill="#5CE1E6" fill-opacity="0.88"/>
+  <circle cx="32" cy="32" r="2.2" fill="#192531"/>
+</svg>

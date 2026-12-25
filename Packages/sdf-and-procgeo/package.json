@@ -1,0 +1,26 @@
+{
+  "name": "sdf-and-procgeo",
+  "version": "0.1.0",
+  "displayName": "SDF & ProcGeo",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Flat CSG/SDF bytecode raymarching, watertight dual-grid rock formations, Bezier-kerb road junction meshing, bound-culled branching SDF growth, and genome-driven organism generation.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "SdfAndProcgeo",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "SdfAndProcgeo.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}
