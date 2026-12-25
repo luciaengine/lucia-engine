@@ -15,6 +15,9 @@ set(AUDIO_SOURCES
     Source/ProceduralAudioSynth.cpp
     Source/PhysicsAudioRouter.cpp
     Source/AcousticScene.cpp
+    Source/AcousticPropagation.cpp
+    Source/AdaptiveMusic.cpp
+    Source/MusicalPattern.cpp
     Source/AudioDiff.cpp
     Source/DeviceOutput.h
     Source/miniaudio_impl.c
@@ -103,4 +106,29 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     ge_set_output_tests(AudioAcousticsTests)
     ge_stage_runtime_dependencies(AudioAcousticsTests)
     add_test(NAME AudioAcousticsTests COMMAND AudioAcousticsTests)
+
+    add_executable(AdaptiveMusicAndAcousticsTests
+        Tests/AdaptiveMusicAndAcousticsTests.cpp
+        Source/AcousticPropagation.cpp
+        Source/AdaptiveMusic.cpp
+        Source/MusicalPattern.cpp
+    )
+    target_include_directories(AdaptiveMusicAndAcousticsTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Include
+    )
+    target_link_libraries(AdaptiveMusicAndAcousticsTests PRIVATE
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(AdaptiveMusicAndAcousticsTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(AdaptiveMusicAndAcousticsTests)
+    ge_stage_runtime_dependencies(AdaptiveMusicAndAcousticsTests)
+    add_test(NAME AdaptiveMusicAndAcousticsTests COMMAND AdaptiveMusicAndAcousticsTests)
 endif()
