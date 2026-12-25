@@ -2875,6 +2875,7 @@ add_test(NAME AssetsListDimensionsTests
 
 add_executable(AssetsVirtualLibraryTests
 	AssetsVirtualLibraryTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetPresetCategories.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorAssetsVirtualLibraryRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp
