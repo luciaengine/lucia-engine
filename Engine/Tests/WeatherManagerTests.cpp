@@ -291,6 +291,47 @@ TEST(WeatherManager, UnresolvedMeshGuidsDoNotForceFullRainShelterRescanEveryCall
     EXPECT_TRUE(moved.Covers({10.0f, 1.0f, 0.0f}));
 }
 
+TEST(WeatherManager, RainShelterCacheIsolatesMultipleWorldsWithoutThrashing)
+{
+    ECS::World worldA;
+    Components::MeshRenderer roofA{};
+    roofA.modelAssetGuid.Set(Engine::Renderer::PrimitiveGenerator::CubeGuid());
+    Components::WorldTransform poseA{};
+    poseA.Position = {0.0f, 3.0f, 0.0f};
+    worldA.Create(roofA, poseA);
+
+    ECS::World worldB;
+    Components::MeshRenderer roofB{};
+    roofB.modelAssetGuid.Set(Engine::Renderer::PrimitiveGenerator::CubeGuid());
+    Components::WorldTransform poseB{};
+    poseB.Position = {20.0f, 3.0f, 0.0f};
+    worldB.Create(roofB, poseB);
+
+    const Engine::RainShelterField& fieldA1 = Engine::CollectRainShelters(worldA);
+    const uint64 scanA1 = fieldA1.ScanCount;
+    const uint64 buildsA1 = fieldA1.RangeBuildCount;
+    EXPECT_TRUE(fieldA1.Covers({0.0f, 1.0f, 0.0f}));
+    EXPECT_FALSE(fieldA1.Covers({20.0f, 1.0f, 0.0f}));
+
+    const Engine::RainShelterField& fieldB1 = Engine::CollectRainShelters(worldB);
+    const uint64 scanB1 = fieldB1.ScanCount;
+    const uint64 buildsB1 = fieldB1.RangeBuildCount;
+    EXPECT_TRUE(fieldB1.Covers({20.0f, 1.0f, 0.0f}));
+    EXPECT_FALSE(fieldB1.Covers({0.0f, 1.0f, 0.0f}));
+
+    const Engine::RainShelterField& fieldA2 = Engine::CollectRainShelters(worldA);
+    EXPECT_EQ(fieldA2.ScanCount, scanA1);
+    EXPECT_EQ(fieldA2.RangeBuildCount, buildsA1);
+    EXPECT_TRUE(fieldA2.Covers({0.0f, 1.0f, 0.0f}));
+    EXPECT_FALSE(fieldA2.Covers({20.0f, 1.0f, 0.0f}));
+
+    const Engine::RainShelterField& fieldB2 = Engine::CollectRainShelters(worldB);
+    EXPECT_EQ(fieldB2.ScanCount, scanB1);
+    EXPECT_EQ(fieldB2.RangeBuildCount, buildsB1);
+    EXPECT_TRUE(fieldB2.Covers({20.0f, 1.0f, 0.0f}));
+    EXPECT_FALSE(fieldB2.Covers({0.0f, 1.0f, 0.0f}));
+}
+
 TEST(WeatherManager, WeatherDrivesFullVolumetricCloudMorphologyFromClearToStorm)
 {
     ECS::World world;

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <vector>
@@ -402,7 +403,7 @@ struct Preview
 
 struct Cache
 {
-    uint64 World = 0, Epoch = 0, MeshRevision = 0;
+    uint64 World = 0, Epoch = 0, MeshRevision = 0, LastUse = 0;
     size_t Structure = 0;
     ECS::ChangeGate Gate;
     FlatSet<GUID> PendingModels;
@@ -412,10 +413,40 @@ struct Cache
     SharedPtr<Preview> Next;
     JobSystem::TaskHandle Task;
 };
-Cache& LocalCache()
+
+struct CachePool
 {
-    static thread_local Cache cache;
-    return cache;
+    static constexpr size_t kMaxWorlds = 8;
+    uint64 UseCounter = 0;
+    std::vector<std::unique_ptr<Cache>> Entries;
+};
+
+Cache& LocalCache(uint64 worldId)
+{
+    static thread_local CachePool pool;
+    const uint64 stamp = ++pool.UseCounter;
+    for (const auto& entry : pool.Entries)
+    {
+        if (entry->World == worldId)
+        {
+            entry->LastUse = stamp;
+            return *entry;
+        }
+    }
+    if (pool.Entries.size() < CachePool::kMaxWorlds)
+    {
+        auto created = std::make_unique<Cache>();
+        created->LastUse = stamp;
+        Cache& ref = *created;
+        pool.Entries.push_back(std::move(created));
+        return ref;
+    }
+    auto oldest = std::min_element(
+        pool.Entries.begin(), pool.Entries.end(),
+        [](const std::unique_ptr<Cache>& a, const std::unique_ptr<Cache>& b)
+        { return a->LastUse < b->LastUse; });
+    (*oldest)->LastUse = stamp;
+    return **oldest;
 }
 
 void BuildMap(RainShelterField& field, std::span<const RainMesh> meshes, RangeTrees& trees, const Preview* next)
@@ -454,7 +485,7 @@ void BuildMap(RainShelterField& field, std::span<const RainMesh> meshes, RangeTr
 void PreviewTerrainRainCover(ECS::World& world, std::span<const Terrain::HybridTerrainBrick> bricks,
                              const Mathematics::Vector3& origin)
 {
-    auto& cache = LocalCache();
+    auto& cache = LocalCache(world.GetWorldId());
     const auto* patch = FindTerrainRainCover(world);
     auto* jobs = EngineCore::GetInstance().FindJobSystem();
     if (!jobs || !patch || patch->Owners.empty() || cache.World != world.GetWorldId() ||
@@ -611,7 +642,7 @@ bool RainShelterField::IntersectDrop(const Vector3& from, const Vector3& to, flo
 
 const RainShelterField& CollectRainShelters(ECS::World& world)
 {
-    auto& cache = LocalCache();
+    auto& cache = LocalCache(world.GetWorldId());
     // Physics-free hosts can always resolve primitives. Imported models enter the
     // map when their resident mesh arrives, including reimports and generated meshes.
     auto* services = EngineCore::GetInstance().GetRenderServices();

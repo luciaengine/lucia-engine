@@ -1644,9 +1644,9 @@ ResolvedVolumeStack ResolveVolumeStack(std::span<const PostProcessExtractedVolum
     return stack;
 }
 // Resolves per-view volume stack and camera exposure for a single view without touching world settings.
-void ApplyPerViewPostProcess(RenderServices& rs, uint64 worldId, const ViewDesc& view,
+void ApplyPerViewPostProcess(RenderServices& rs, ECS::World& world, uint64 worldId, const ViewDesc& view,
                              std::span<const PostProcessExtractedVolume> volumes,
-                             const RainShelterField& shelters, float dayCycleExposureEv)
+                             const RainShelterField*& cachedShelters, float dayCycleExposureEv)
 {
     if (view.worldId != 0 && view.worldId != worldId)
         return;
@@ -1690,8 +1690,13 @@ void ApplyPerViewPostProcess(RenderServices& rs, uint64 worldId, const ViewDesc&
         ApplyCameraExposure(perView, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
     }
 
-    if (cam && shelters.Covers({cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}))
-        perView.LensRainIntensity = 0.0f;
+    if (cam && perView.LensRainIntensity > 0.0f)
+    {
+        if (!cachedShelters)
+            cachedShelters = &CollectRainShelters(world);
+        if (cachedShelters->Covers({cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}))
+            perView.LensRainIntensity = 0.0f;
+    }
     if (any)
     {
         if (const auto* budget = rs.GetDeviceRenderBudget())
@@ -1791,7 +1796,7 @@ void GatherPostProcessVolumes(ECS::World& world, RenderServices* rs,
 
 void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64 worldId, RenderServices* rs)
 {
-    const auto& shelters = CollectRainShelters(world);
+    const RainShelterField* shelters = nullptr;
     const auto* sky = rs->GetFeature<SkyRenderFeature>();
     const float dayCycleExposureEv = sky ? sky->GetDayCycleExposureEv(worldId) : 0.0f;
 
@@ -1824,9 +1829,13 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
         // the blended world settings so a scene with post-processing auto-meters even though no volume
         // carries exposure. Camera-driven views override this per-view from their own sensor below.
         PostProcessSettings worldSettings = worldStack.Any ? worldStack.Settings : PostProcessSettings{};
-        if (worldCamData &&
-            shelters.Covers({worldCamData->cameraPos.x, worldCamData->cameraPos.y, worldCamData->cameraPos.z}))
-            worldSettings.LensRainIntensity = 0.0f;
+        if (worldCamData && worldSettings.LensRainIntensity > 0.0f)
+        {
+            if (!shelters)
+                shelters = &CollectRainShelters(world);
+            if (shelters->Covers({worldCamData->cameraPos.x, worldCamData->cameraPos.y, worldCamData->cameraPos.z}))
+                worldSettings.LensRainIntensity = 0.0f;
+        }
         ApplyCameraExposure(worldSettings, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
         rs->SetWorldPostProcessSettings(worldId, worldSettings);
         rs->SetWorldVolumetricFogVolumes(worldId, std::move(worldStack.FogVolumes));
@@ -1838,7 +1847,7 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
     // volume layers (e.g. the editor Scene View, which manages its own override) are
     // left untouched and fall back to the world-level settings.
     for (const auto& view : rs->Views().GetViews())
-        ApplyPerViewPostProcess(*rs, worldId, view, m_Volumes, shelters, dayCycleExposureEv);
+        ApplyPerViewPostProcess(*rs, world, worldId, view, m_Volumes, shelters, dayCycleExposureEv);
 }
 
 
@@ -3448,13 +3457,13 @@ void ExtractLateViews(ECS::World& world, RenderServices& rs,
     {
         std::vector<PostProcessExtractedVolume> volumes;
         GatherPostProcessVolumes(world, &rs, volumes);
-        const auto& shelters = CollectRainShelters(world);
+        const RainShelterField* shelters = nullptr;
         const auto* sky = rs.GetFeature<SkyRenderFeature>();
         const float dayCycleExposureEv = sky ? sky->GetDayCycleExposureEv(worldId) : 0.0f;
         for (const Rendering::ViewId viewId : postProcessViewIds)
         {
             if (const ViewDesc* view = rs.Views().FindViewDesc(viewId))
-                ApplyPerViewPostProcess(rs, worldId, *view, volumes, shelters, dayCycleExposureEv);
+                ApplyPerViewPostProcess(rs, world, worldId, *view, volumes, shelters, dayCycleExposureEv);
         }
     }
 

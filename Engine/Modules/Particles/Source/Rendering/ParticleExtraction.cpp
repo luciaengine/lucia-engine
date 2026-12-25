@@ -827,7 +827,7 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
     uint32 particleLights = 0;
 
     const Impl::FrameContext frame{rs, meshHandle, frameId, worldId, recordBudget, particleLights};
-    const auto& shelters = Engine::CollectRainShelters(world);
+    const Engine::RainShelterField* shelters = nullptr;
     const auto* patch = Engine::FindTerrainRainCover(world);
     // Entity handle order, the order the simulation ran in.
     for (const auto& [entity, slot] : m_Impl->m_ParticleState->Emitters)
@@ -842,7 +842,15 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
                           ECS::Entity(&world, entry.Entity).IsEnabled<Components::WeatherReceiver>();
         const bool patchRain = patch && !patch->Stack.IsNull() && patch->Stack == entry.Emitter.Stack.ToGuid();
         // Tagged weather emitters already use the full shelter map, including buildings.
-        const auto* cover = rain ? &shelters : (patchRain ? &patch->Field : nullptr);
+        const Engine::RainShelterField* cover = nullptr;
+        if (rain)
+        {
+            if (!shelters)
+                shelters = &Engine::CollectRainShelters(world);
+            cover = shelters;
+        }
+        else if (patchRain)
+            cover = &patch->Field;
         m_Impl->ProcessEmitter(frame, m_Impl->m_EmitterCaches, entry, renderer ? *renderer : kDefaultRenderer, cover);
     }
     m_Impl->m_EmitterCaches.EraseIf([this, frameId](ECS::EntityHandle, Impl::EmitterRenderCache& cache) {
