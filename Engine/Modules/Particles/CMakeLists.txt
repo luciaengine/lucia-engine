@@ -6,6 +6,7 @@ add_library(Particles OBJECT
     Include/Components/Rendering/Particles.h
     Include/Components/Rendering/ParticleRenderer.h
     Source/Particles.cpp
+    Source/ParticleBytecodeVm.cpp
     Source/ParticleChannels.cpp
     Source/ParticleValue.cpp
     Source/ParticleProcessor/ParticleProcessorRegistry.cpp
@@ -142,3 +143,23 @@ else()
 endif()
 
 message(STATUS "Particles: Configured as object module (Particles / ParticlesAuthoring / ParticlesAssets / ParticlesSystems / ParticlesRendering)")
+
+if(BUILD_TESTING)
+    find_package(GTest REQUIRED)
+    add_executable(ParticleVmTests
+        Tests/ParticleVmTests.cpp
+        Source/ParticleBytecodeVm.cpp
+    )
+    target_compile_features(ParticleVmTests PRIVATE cxx_std_20)
+    target_include_directories(ParticleVmTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+    target_link_libraries(ParticleVmTests PRIVATE Mathematics Types GTest::gtest GTest::gtest_main)
+    if(MSVC)
+        target_compile_options(ParticleVmTests PRIVATE /W4)
+    else()
+        target_compile_options(ParticleVmTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    set_target_properties(ParticleVmTests PROPERTIES FOLDER "Engine/Tests")
+    ge_set_output_tests(ParticleVmTests)
+    ge_stage_runtime_dependencies(ParticleVmTests)
+    add_test(NAME ParticleVmTests COMMAND ParticleVmTests)
+endif()

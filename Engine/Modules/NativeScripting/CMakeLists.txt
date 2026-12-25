@@ -18,6 +18,9 @@ set(NATIVE_SCRIPTING_SOURCES
     Source/MsvcToolchain.cpp
     Source/UserSystemRegistry.cpp
     Source/IdeWorkspaceFiles.cpp
+    Source/PluginFaultGuard.cpp
+    Source/ReloadStateSnapshot.cpp
+    Source/PdbPathPatcher.cpp
 )
 # NOTE: GameSDK/Source/UserModuleEntry.cpp is deliberately NOT compiled into the
 # engine — it defines the user-module ABI EXPORTS and is compiled into each user
@@ -113,3 +116,25 @@ add_executable(NativeBuildLock Tools/NativeBuildLockMain.cpp)
 set_target_properties(NativeBuildLock PROPERTIES UNITY_BUILD OFF FOLDER "Tools")
 target_include_directories(NativeBuildLock PRIVATE Include)
 target_link_libraries(NativeBuildLock PRIVATE FileSystemObjects Logger Types)
+
+if(BUILD_TESTING)
+    find_package(GTest REQUIRED)
+    add_executable(NativeScriptingRollbackTests
+        Tests/NativeScriptingRollbackTests.cpp
+        Source/PluginFaultGuard.cpp
+        Source/ReloadStateSnapshot.cpp
+        Source/PdbPathPatcher.cpp
+    )
+    target_compile_features(NativeScriptingRollbackTests PRIVATE cxx_std_20)
+    target_include_directories(NativeScriptingRollbackTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+    target_link_libraries(NativeScriptingRollbackTests PRIVATE Types GTest::gtest GTest::gtest_main)
+    if(MSVC)
+        target_compile_options(NativeScriptingRollbackTests PRIVATE /W4)
+    else()
+        target_compile_options(NativeScriptingRollbackTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    set_target_properties(NativeScriptingRollbackTests PROPERTIES FOLDER "Engine/Tests")
+    ge_set_output_tests(NativeScriptingRollbackTests)
+    ge_stage_runtime_dependencies(NativeScriptingRollbackTests)
+    add_test(NAME NativeScriptingRollbackTests COMMAND NativeScriptingRollbackTests)
+endif()
