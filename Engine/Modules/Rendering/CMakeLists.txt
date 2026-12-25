@@ -3400,6 +3400,21 @@ if(GTest_FOUND)
             COMMENT "Extracting the puddle hollow solver from puddle_volume.glsl"
             VERBATIM)
 
+        # Two-stage wet fabric drying math, run by WetFabricTests.
+        set(WET_FABRIC_GLSL ${CMAKE_CURRENT_SOURCE_DIR}/Shaders/Includes/wet_fabric.glsl)
+        set(WET_FABRIC_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/WetFabricExtracted.h)
+        add_custom_command(
+            OUTPUT ${WET_FABRIC_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${WET_FABRIC_GLSL}
+                                     -DOUT=${WET_FABRIC_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_WET_FABRIC_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_WET_FABRIC_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${WET_FABRIC_GLSL}
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the wet fabric response from wet_fabric.glsl"
+            VERBATIM)
+
         add_executable(ShaderVariantKeyTests
             ${PARALLAX_OCCLUSION_HEADER}
             ${PARALLAX_STEPS_VIEW_HEADER}
@@ -3410,10 +3425,12 @@ if(GTest_FOUND)
             ${FAR_DECISION_HEADER}
             ${COMIC_OUTLINE_HEADER}
             ${PUDDLE_VOLUME_HEADER}
+            ${WET_FABRIC_HEADER}
             Tests/ClusterProjectionTests.cpp
             Tests/ComicOutlineShaderTests.cpp
             Tests/FarDecisionShaderTests.cpp
             Tests/PuddleVolumeTests.cpp
+            Tests/WetFabricTests.cpp
             Tests/FrustumTestsShaderTests.cpp
             Tests/HzbTestsShaderTests.cpp
             Tests/OctahedralFramesTests.cpp

@@ -20,6 +20,7 @@ struct HairMaterialParamsGPU
     vec4 absorptionAndRoughnessM;  // xyz = melanin absorption, w = longitudinal beta_M
     vec4 azimuthalTiltIorScatter;  // x = beta_N, y = cuticleTilt, z = ior, w = dualScatterWeight
     vec4 sunColorAndIntensity;
+    vec4 wetnessParams;  // x = wetness, y = wet beta_M, z = water film IOR, w = clump darkening
 };
 
 layout(set = 0, binding = 0, std140) uniform ShadeParamsBlock

@@ -57,11 +57,15 @@ struct HairGroomBuffers
     std::vector<HairStrandHeaderGPU> Headers;
     std::vector<HairStrandVertexGPU> Vertices;
     std::vector<HairMaterialParamsGPU> Materials;
+    std::vector<float> BaseMaterialWetness;
+    std::vector<uint8_t> MaterialFollowsWeather;
     std::vector<HairCapsuleColliderGPU> Colliders;
     HairSimSettings SimSettings{};
     Mathematics::Vector4 OpacityBounds{};
     uint64_t Revision = 0u;
     mutable uint64_t UploadedRevision = 0u;
+    uint64_t MaterialRevision = 0u;
+    mutable uint64_t UploadedMaterialRevision = 0u;
 };
 
 /// Strand-based groom pipeline: XPBD simulation + Marschner dual-scattering compute rasterization.
@@ -91,7 +95,9 @@ class HairRenderFeature final : public IRenderFeature
         std::span<const HairStrandVertexGPU> vertices,
         std::span<const HairMaterialParamsGPU> materials,
         std::span<const HairCapsuleColliderGPU> colliders = {},
-        const HairSimSettings& simSettings = {});
+        const HairSimSettings& simSettings = {},
+        std::span<const uint8_t> materialFollowsWeather = {});
+    void UpdateViewWeatherWetness(Rendering::ViewId viewId, float weatherWetness);
     void ClearViewGrooms(Rendering::ViewId viewId);
     bool HasViewGrooms(Rendering::ViewId viewId) const;
     const HairGroomBuffers* GetViewGroom(Rendering::ViewId viewId) const;

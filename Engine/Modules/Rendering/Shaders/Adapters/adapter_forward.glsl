@@ -765,6 +765,13 @@ vec4 textureLod(GE_MaterialTexture t, vec2 uv, float lod)
 #include "../Includes/allweather_rain_skin.glsl"
 #endif
 
+#if defined(LIGHTING_MODEL_STANDARD_PBR) && (defined(GE_SHEEN_ENABLED) || defined(GE_FUZZ_ENABLED)) \
+    && defined(GE_SHADES_SCENE_COLOUR) && !defined(GE_SURFACE_HAS_CUSTOM_WATER) \
+    && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_SCENECOLOR_GRAB)
+#define GE_APPLY_WET_FABRIC
+#include "../Includes/wet_fabric.glsl"
+#endif
+
 // The sun shadow of the direct light (shadow_sampling.glsl). A surface that samples it itself defines
 // GE_SURFACE_SUN_SHADOW and its own GE_SurfaceSunShadow, so the fragment samples the cascade once.
 #if defined(HAS_SHADOWS) && !defined(GE_SURFACE_SUN_SHADOW)
@@ -1320,6 +1327,36 @@ void main()
     // Default the bent normal to the shading normal; GTAO refines it below. Keeps
     // GE_EvaluateIBL's irradiance lookup identical to N on non-GTAO pipelines.
     so.bentNormalWS = so.normalWS;
+
+#ifdef GE_APPLY_WET_FABRIC
+    // Uniform branch on world weather state keeps screen derivatives valid across quads.
+    if (Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
+    {
+        float wfExposure = smoothstep(-0.35, 0.25, so.normalWS.y);
+#ifdef GE_APPLY_ALLWEATHER_RAIN_SKIN
+        wfExposure *= GE_SurfaceRainExposure(vPosWS + so.normalWS * 0.05, 0.16);
+#endif
+        float wfWetness = clamp(Light.uClimate.y * wfExposure, 0.0, 1.0);
+        float wfPorosity = (1.0 - clamp(so.metallic, 0.0, 1.0)) * smoothstep(0.25, 0.75, so.roughness);
+        float wfSoak = GE_WetFabricWeaveSoak(wfWetness, wfPorosity);
+        float wfFilm = GE_WetFabricSurfaceFilm(wfWetness, clamp(Light.uClimate.x, 0.0, 1.0)) * wfExposure;
+        so.baseColor = GE_WetFabricAlbedo(so.baseColor, wfSoak);
+        so.roughness = GE_WetFabricRoughness(so.roughness, wfSoak, wfFilm);
+#ifdef GE_SHEEN_ENABLED
+        so.sheenColor = GE_WetFabricSheenTint(so.sheenColor, wfSoak);
+        so.sheenRoughness = GE_WetFabricSheenRoughness(so.sheenRoughness, wfSoak);
+#endif
+#ifdef GE_FUZZ_ENABLED
+        so.fuzzColor = GE_WetFabricSheenTint(so.fuzzColor, wfSoak);
+        so.fuzzRoughness = GE_WetFabricSheenRoughness(so.fuzzRoughness, wfSoak);
+#endif
+#ifdef GE_CLEARCOAT_ENABLED
+        so.clearCoat = max(so.clearCoat, wfFilm * 0.85);
+        so.clearCoatIor = mix(so.clearCoatIor, 1.333, wfFilm);
+        so.clearCoatRoughness = mix(so.clearCoatRoughness, 0.06, wfFilm);
+#endif
+    }
+#endif
 
     // Geometric + prefiltered normal-map specular AA: floor roughness by screen-space normal
     // variance and the cooked BC4 normal variance companion before any lobe / IBL-LOD read.

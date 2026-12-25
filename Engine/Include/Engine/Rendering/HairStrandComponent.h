@@ -26,6 +26,8 @@ struct HairStrandGroom
     float BendingStiffness = 0.35f;
     float Damping = 0.985f;
     float WindSensitivity = 1.0f;
+    float Wetness = 0.0f;
+    bool FollowWeatherWetness = true;
 };
 
 } // namespace GameEngine::Components

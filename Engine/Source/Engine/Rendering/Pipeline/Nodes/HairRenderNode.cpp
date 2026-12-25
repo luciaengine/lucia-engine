@@ -83,6 +83,13 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
     IDevice* device = d.Services.GetDevice();
     auto& feature = d.Services.EnsureFeature<HairRenderFeature>();
 
+    float weatherWetness = 0.0f;
+    if (const WeatherWindGPU* wind = d.Services.FindWorldWeatherWind(d.View.worldId))
+    {
+        if (wind->Climate.w > 0.5f)
+            weatherWetness = std::clamp(wind->Climate.y, 0.0f, 1.0f);
+    }
+
     // Synthesize persistent GPU buffers on first encounter if an ECS HairStrandGroom is present and no manual groom is set.
     if (!feature.HasViewGrooms(d.View.id))
     {
@@ -91,6 +98,7 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
             std::vector<HairStrandHeaderGPU> headers;
             std::vector<HairStrandVertexGPU> vertices;
             std::vector<HairMaterialParamsGPU> materials;
+            std::vector<uint8_t> materialFollowsWeather;
             HairSimSettings sim{};
             const CameraData* cam = d.Services.Views().FindCameraData(d.View.cameraId);
 
@@ -107,7 +115,9 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
                     groom.Absorption.x, groom.Absorption.y, groom.Absorption.z, groom.LongitudinalRoughness);
                 mat.AzimuthalTiltIorScatter = Mathematics::Vector4(
                     groom.AzimuthalRoughness, groom.CuticleTiltRadians, 1.55f, 0.35f);
+                mat.WetnessParams.x = std::clamp(groom.Wetness, 0.0f, 1.0f);
                 materials.push_back(mat);
+                materialFollowsWeather.push_back(groom.FollowWeatherWetness ? 1u : 0u);
 
                 const Mathematics::Vector3 originRel =
                     cam ? ViewRelativePoint(*cam, transform.Position)
@@ -154,9 +164,11 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
             });
 
             if (!headers.empty() && device)
-                feature.SetViewGroom(d.View.id, headers, vertices, materials, {}, sim);
+                feature.SetViewGroom(d.View.id, headers, vertices, materials, {}, sim, materialFollowsWeather);
         }
     }
+
+    feature.UpdateViewWeatherWetness(d.View.id, weatherWetness);
 
     const HairGroomBuffers* groom = feature.GetViewGroom(d.View.id);
     if (!device || !groom || groom->Headers.empty() || groom->Vertices.empty() || groom->Materials.empty() ||
@@ -197,7 +209,8 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
         ("Hair.Col." + viewTag).c_str(), makePersistentDesc(collidersBytes, "Hair.Colliders"), &colInit);
 
     const bool revisionChanged = (groom->UploadedRevision != groom->Revision);
-    if (revisionChanged || hdrInit || vtxInit || matInit || colInit)
+    const bool materialRevisionChanged = (groom->UploadedMaterialRevision != groom->MaterialRevision);
+    if (revisionChanged || materialRevisionChanged || hdrInit || vtxInit || matInit || colInit)
     {
         auto stageUpload = [&](const char* passName, const RenderGraph::RGBuffer dst, const void* srcData,
                                uint64_t bytes)
@@ -222,7 +235,7 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
             stageUpload("Hair.UploadHeaders", headersRg, groom->Headers.data(), headersBytes);
         if (revisionChanged || vtxInit)
             stageUpload("Hair.UploadVertices", verticesRg, groom->Vertices.data(), verticesBytes);
-        if (revisionChanged || matInit)
+        if (revisionChanged || materialRevisionChanged || matInit)
             stageUpload("Hair.UploadMaterials", materialsRg, groom->Materials.data(), materialsBytes);
         if (revisionChanged || colInit)
         {
@@ -230,6 +243,7 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
                         groom->Colliders.empty() ? nullptr : groom->Colliders.data(), collidersBytes);
         }
         groom->UploadedRevision = groom->Revision;
+        groom->UploadedMaterialRevision = groom->MaterialRevision;
     }
 
     HairSimulateInputs simIn{};

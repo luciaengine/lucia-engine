@@ -51,7 +51,10 @@ void HairRenderFeature::OnDeviceRebuilt(IDevice* device)
     {
         std::scoped_lock lock(m_GroomMutex);
         for (auto& [id, groom] : m_ViewGrooms)
+        {
             groom.UploadedRevision = 0u;
+            groom.UploadedMaterialRevision = 0u;
+        }
     }
     ResetCachedResources();
     m_Device = device;
@@ -163,7 +166,8 @@ void HairRenderFeature::SetViewGroom(
     std::span<const HairStrandVertexGPU> vertices,
     std::span<const HairMaterialParamsGPU> materials,
     std::span<const HairCapsuleColliderGPU> colliders,
-    const HairSimSettings& simSettings)
+    const HairSimSettings& simSettings,
+    std::span<const uint8_t> materialFollowsWeather)
 {
     if (headers.empty() || vertices.empty() || materials.empty())
         return;
@@ -173,6 +177,14 @@ void HairRenderFeature::SetViewGroom(
     groom.Headers.assign(headers.begin(), headers.end());
     groom.Vertices.assign(vertices.begin(), vertices.end());
     groom.Materials.assign(materials.begin(), materials.end());
+    groom.BaseMaterialWetness.reserve(materials.size());
+    groom.MaterialFollowsWeather.reserve(materials.size());
+    for (size_t i = 0; i < materials.size(); ++i)
+    {
+        groom.BaseMaterialWetness.push_back(std::clamp(materials[i].WetnessParams.x, 0.0f, 1.0f));
+        groom.MaterialFollowsWeather.push_back(
+            i < materialFollowsWeather.size() ? materialFollowsWeather[i] : 0u);
+    }
     groom.Colliders.assign(colliders.begin(), colliders.end());
     groom.SimSettings = simSettings;
     auto bounds = Mathematics::AABB::Empty();
@@ -187,7 +199,33 @@ void HairRenderFeature::SetViewGroom(
         groom.OpacityBounds = Mathematics::Vector4((bounds.min + bounds.max) * 0.5f, 1.0f / diameter);
     groom.Revision = m_NextRevision++;
     groom.UploadedRevision = 0u;
+    groom.MaterialRevision = groom.Revision;
+    groom.UploadedMaterialRevision = 0u;
     m_ViewGrooms.InsertOrAssign(static_cast<uint64_t>(viewId), std::move(groom));
+}
+
+void HairRenderFeature::UpdateViewWeatherWetness(ViewId viewId, float weatherWetness)
+{
+    const float clampedWeather = std::clamp(weatherWetness, 0.0f, 1.0f);
+    std::scoped_lock lock(m_GroomMutex);
+    HairGroomBuffers* groom = m_ViewGrooms.Find(static_cast<uint64_t>(viewId));
+    if (!groom)
+        return;
+    bool changed = false;
+    for (size_t i = 0; i < groom->Materials.size(); ++i)
+    {
+        if (i >= groom->MaterialFollowsWeather.size() || !groom->MaterialFollowsWeather[i])
+            continue;
+        const float base = i < groom->BaseMaterialWetness.size() ? groom->BaseMaterialWetness[i] : 0.0f;
+        const float target = std::max(base, clampedWeather);
+        if (std::abs(groom->Materials[i].WetnessParams.x - target) > 1.0e-3f)
+        {
+            groom->Materials[i].WetnessParams.x = target;
+            changed = true;
+        }
+    }
+    if (changed)
+        groom->MaterialRevision = m_NextRevision++;
 }
 
 void HairRenderFeature::ClearViewGrooms(ViewId viewId)

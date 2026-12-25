@@ -1203,6 +1203,111 @@ TEST(NextGenRenderPassesGpuTests, HairSimulateXpbdAndMarschnerShadingProducesRAn
     device->Shutdown();
 }
 
+TEST(NextGenRenderPassesGpuTests, HairWetnessAddsLockCurvedWaterFilmSpecularAndDarkensAbsorption)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 32u;
+    const glm::vec4 bg(0.05f, 0.05f, 0.08f, 1.0f);
+    const std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, bg);
+
+    HairStrandHeaderGPU shadeHdr{};
+    shadeHdr.FirstVertex = 0u;
+    shadeHdr.VertexCount = 2u;
+    shadeHdr.MaterialIndex = 0u;
+
+    std::vector<HairStrandVertexGPU> shadeVerts(2);
+    shadeVerts[0].PositionInvMass = Mathematics::Vector4(0.0f, 0.6f, 0.5f, 0.0f);
+    shadeVerts[0].VelocityThickness = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.12f);
+    shadeVerts[0].TangentAndCoord = Mathematics::Vector4(0.0f, -1.0f, 0.0f, 0.0f);
+    shadeVerts[1].PositionInvMass = Mathematics::Vector4(0.0f, -0.6f, 0.5f, 1.0f);
+    shadeVerts[1].VelocityThickness = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.12f);
+    shadeVerts[1].TangentAndCoord = Mathematics::Vector4(0.0f, -1.0f, 0.0f, 1.0f);
+    const std::vector<HairStrandHeaderGPU> shadeHeaders{shadeHdr};
+
+    HairRenderFeature feature;
+    auto runArm = [&](float wetness, const Mathematics::Vector3& sunDir, glm::vec4& outCenter)
+    {
+        HairMaterialParamsGPU mat{};
+        mat.BaseColorAlpha = Mathematics::Vector4(0.65f, 0.25f, 0.12f, 1.0f);
+        mat.SunColorAndIntensity = Mathematics::Vector4(1.0f, 0.95f, 0.90f, 4.0f);
+        mat.WetnessParams = Mathematics::Vector4(wetness, 0.08f, 1.333f, 0.55f);
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        frame.BeginFrame(1u);
+        const auto sceneRg = UploadRgba16fTexture(frame, *device, "HairWetBg", kSize, kSize, sceneColor);
+        auto makeSsbo = [&](const char* name, size_t bytes, const void* ptr)
+        {
+            BufferDesc bd{};
+            bd.size = bytes;
+            bd.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+            bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+            bd.debugName = name;
+            const auto rg = frame.CreateBuffer(name, bd);
+            const auto stg = frame.AllocUpload(bytes, 16u);
+            std::memcpy(stg.Ptr, ptr, bytes);
+            frame.AddPass(
+                name, PassPhase::kDefault,
+                [rg](RenderGraph::RGPassBuilder& b) { b.Write(rg, RenderGraph::RGBufferWrite::CopyDst); },
+                [stg, rg, bytes](RenderGraph::RGContext& ctx) {
+                    ctx.Cmd->CopyBuffer(stg.Buffer, ctx.GetBuffer(rg), bytes, stg.Offset, 0u);
+                });
+            return rg;
+        };
+
+        HairShadeInputs shadeIn{};
+        shadeIn.SceneColor = sceneRg;
+        shadeIn.HeadersBytes = sizeof(HairStrandHeaderGPU) * shadeHeaders.size();
+        shadeIn.VerticesBytes = sizeof(HairStrandVertexGPU) * shadeVerts.size();
+        shadeIn.MaterialsBytes = sizeof(HairMaterialParamsGPU);
+        shadeIn.HeadersBuffer = makeSsbo("HairWet.Hdr", shadeIn.HeadersBytes, shadeHeaders.data());
+        shadeIn.VerticesBuffer = makeSsbo("HairWet.Vtx", shadeIn.VerticesBytes, shadeVerts.data());
+        shadeIn.MaterialsBuffer = makeSsbo("HairWet.Mat", shadeIn.MaterialsBytes, &mat);
+        shadeIn.StrandCount = 1u;
+        shadeIn.MaterialCount = 1u;
+        shadeIn.Settings.ViewProj = Mathematics::Matrix4x4::Identity();
+        shadeIn.Settings.CameraPos = Mathematics::Vector3(0.0f, 0.0f, -2.0f);
+        shadeIn.Settings.SunDirection = sunDir;
+        shadeIn.Settings.SunIntensity = 4.0f;
+        shadeIn.Settings.Width = kSize;
+        shadeIn.Settings.Height = kSize;
+
+        const auto outRg = feature.DeclareShadePass(frame, *device, shadeIn);
+        ASSERT_TRUE(outRg.IsValid());
+        auto ticket = RequestTextureReadbackRG(device.get(), frame, outRg, "HairWetReadback");
+        ASSERT_NE(ticket, nullptr);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        device->WaitForIdle();
+
+        ViewReadbackResult rb{};
+        ASSERT_TRUE(ticket->TryGet(rb));
+        const auto pixels = UnpackRgba16fReadback(rb);
+        ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, "HairWetMarschnerShade"));
+        outCenter = pixels[16u * kSize + 16u];
+    };
+
+    auto luma = [](const glm::vec4& c) { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; };
+
+    glm::vec4 drySpec{}, wetSpec{}, dryBack{}, wetBack{};
+    ASSERT_NO_FATAL_FAILURE(runArm(0.0f, {0.0f, 0.0f, -1.0f}, drySpec));
+    ASSERT_NO_FATAL_FAILURE(runArm(1.0f, {0.0f, 0.0f, -1.0f}, wetSpec));
+    ASSERT_NO_FATAL_FAILURE(runArm(0.0f, {0.0f, 0.0f,  1.0f}, dryBack));
+    ASSERT_NO_FATAL_FAILURE(runArm(1.0f, {0.0f, 0.0f,  1.0f}, wetBack));
+
+    EXPECT_GT(luma(wetSpec), luma(drySpec)) << "Wet water film must sharpen lock-aligned specular highlight";
+    EXPECT_LT(luma(wetBack), luma(dryBack)) << "Wet hair must darken transmitted/diffuse scattering";
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
 TEST(NextGenRenderPassesGpuTests, VolumetricFroxelLightingScattersLocalLightAndAttenuatesBeerLambert)
 {
     auto device = CreateVulkanDeviceFast();

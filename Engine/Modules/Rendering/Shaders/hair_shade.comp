@@ -75,18 +75,32 @@ vec3 EvaluateMarschnerHair(vec3 T, vec3 L, vec3 V, HairMaterialParamsGPU mat, fl
     const float N_TT = HairGaussian(phi - kPi, betaN) * 0.85;
     const float N_TRT = (0.35 + 0.65 * HairGaussian(phi - 0.55 * kPi, 1.4 * betaN));
 
-    const vec3 sigmaA = max(mat.absorptionAndRoughnessM.xyz, vec3(0.01));
+    const float wetness = clamp(mat.wetnessParams.x, 0.0, 1.0);
+    const float wetClump = clamp(mat.wetnessParams.w, 0.0, 2.0);
+    const vec3 sigmaA = max(mat.absorptionAndRoughnessM.xyz, vec3(0.01)) * (1.0 + wetClump * 1.8 * wetness);
     const float pathScale = 1.0 / cosThetaD;
     const vec3 T_TT = exp(-sigmaA * (1.8 * pathScale));
     const vec3 T_TRT = exp(-sigmaA * (3.6 * pathScale));
 
-    const vec3 R = vec3(F * M_R * N_R);
+    vec3 R = vec3(F * M_R * N_R);
+    if (wetness > 0.0)
+    {
+        const float betaWet = clamp(mix(betaM, max(mat.wetnessParams.y, 0.03), wetness), 0.03, betaM);
+        const float wetIor = max(mat.wetnessParams.z, 1.1);
+        const float F_wet = FresnelSchlickDielectric(cosThetaD * cosHalfPhi, wetIor);
+        // Water film bridges cuticle scales, aligning the wet highlight with the lock tangent.
+        const float M_wet = HairGaussian(thetaH, betaWet);
+        const vec3 R_wet = vec3(F_wet * M_wet * N_R) * wetness;
+        R = R * mix(1.0, 1.0 - F_wet, wetness) + R_wet;
+    }
     const vec3 TT = (1.0 - F) * (1.0 - F) * T_TT * (M_TT * N_TT);
     const vec3 TRT = F * (1.0 - F) * (1.0 - F) * T_TRT * (M_TRT * N_TRT) * mat.baseColorAlpha.rgb;
 
     const vec3 sunRad = mat.sunColorAndIntensity.rgb * mat.sunColorAndIntensity.w * transmittance;
     const float dualScatter = mat.azimuthalTiltIorScatter.w * (0.35 + 0.65 * cosThetaD);
-    const vec3 diffuseScatter = mat.baseColorAlpha.rgb * uAmbientAndFlags.rgb + mat.baseColorAlpha.rgb * sunRad * (dualScatter * 0.12);
+    const float wetDiffuseDarken = mix(1.0, 1.0 - 0.42 * min(wetClump, 1.0), wetness);
+    const vec3 diffuseColor = mat.baseColorAlpha.rgb * wetDiffuseDarken;
+    const vec3 diffuseScatter = diffuseColor * uAmbientAndFlags.rgb + diffuseColor * sunRad * (dualScatter * 0.12);
     return (R + TT + TRT) * sunRad + diffuseScatter;
 }
 

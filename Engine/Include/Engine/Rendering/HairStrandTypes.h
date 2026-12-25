@@ -37,15 +37,16 @@ struct alignas(16) HairCapsuleColliderGPU
 };
 static_assert(sizeof(HairCapsuleColliderGPU) == 32u, "HairCapsuleColliderGPU must match std430");
 
-/// Marschner 2003 + dual-scattering hair material parameters (64 bytes).
+/// Marschner 2003 + dual-scattering hair material parameters (80 bytes).
 struct alignas(16) HairMaterialParamsGPU
 {
     Mathematics::Vector4 BaseColorAlpha{0.25f, 0.14f, 0.07f, 1.0f};
     Mathematics::Vector4 AbsorptionAndRoughnessM{0.35f, 0.72f, 1.25f, 0.22f};  // xyz = melanin sigma_a, w = beta_M
     Mathematics::Vector4 AzimuthalTiltIorScatter{0.32f, -0.052f, 1.55f, 0.35f}; // x = beta_N, y = cuticleTilt, z = ior, w = dualScatter
     Mathematics::Vector4 SunColorAndIntensity{1.0f, 0.96f, 0.90f, 3.0f};
+    Mathematics::Vector4 WetnessParams{0.0f, 0.08f, 1.333f, 0.55f}; // x = wetness, y = wet beta_M, z = film IOR, w = clump darkening
 };
-static_assert(sizeof(HairMaterialParamsGPU) == 64u, "HairMaterialParamsGPU must match std430");
+static_assert(sizeof(HairMaterialParamsGPU) == 80u, "HairMaterialParamsGPU must match std430");
 
 /// Runtime XPBD strand simulation settings.
 struct HairSimSettings
