@@ -1,0 +1,138 @@
+/* Fire Simulation Editor Panel stylesheet.
+   Rules: strictly one selector per rule, CSS theme variables only, font-size >= 12px. */
+
+.fire-sim-root {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+    background-color: var(--ui_color_bg_panel);
+    color: var(--ui_color_text_primary);
+}
+
+.fire-sim-toolbar {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 8px;
+    background-color: var(--ui_color_bg_toolbar);
+    border-bottom-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+}
+
+.fire-sim-button {
+    font-size: 12px;
+    flex-shrink: 0;
+}
+
+.fire-sim-preset-bar {
+    display: flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-bottom-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+}
+
+.fire-sim-caption {
+    font-size: 12px;
+    color: var(--ui_color_text_secondary);
+    flex-shrink: 0;
+}
+
+.fire-sim-preset-dropdown {
+    flex-grow: 1;
+    min-width: 140px;
+    font-size: 12px;
+}
+
+.fire-sim-metrics {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    gap: 6px;
+    padding: 8px;
+    border-bottom-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+}
+
+.fire-sim-metric-cell {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    min-width: 90px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+    background-color: var(--ui_color_bg_plate);
+    gap: 2px;
+}
+
+.fire-sim-metric-label {
+    font-size: 12px;
+    color: var(--ui_color_text_secondary);
+}
+
+.fire-sim-metric-value {
+    font-size: 13px;
+    color: var(--ui_color_text_bright);
+}
+
+.fire-sim-sample-card {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 4px;
+    margin: 8px 8px 0px 8px;
+    padding: 8px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+    background-color: var(--ui_color_bg_field);
+}
+
+.fire-sim-sample-title {
+    font-size: 12px;
+    color: var(--ui_color_accent);
+}
+
+.fire-sim-sample-readout {
+    font-size: 12px;
+    color: var(--ui_color_text_primary);
+}
+
+.fire-sim-scroll {
+    flex-grow: 1;
+    min-height: 0;
+    padding: 8px;
+}
+
+.fire-sim-inspector-host {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+}
+
+.fire-sim-footer {
+    display: flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    padding: 6px 8px;
+    border-top-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+    background-color: var(--ui_color_bg_toolbar);
+}
+
+.fire-sim-status {
+    font-size: 12px;
+    color: var(--ui_color_text_muted);
+}

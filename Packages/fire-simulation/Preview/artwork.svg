@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="preview-bg" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#191213"/>
+      <stop offset="1" stop-color="#2B1815"/>
+    </linearGradient>
+    <radialGradient id="ember-glow" cx="0.5" cy="0.52" r="0.38">
+      <stop offset="0" stop-color="#FF9B42" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#FF5E2B" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#preview-bg)"/>
+  <rect width="640" height="400" fill="url(#ember-glow)"/>
+  <g transform="translate(0 20)" fill="none" stroke="#FF9B54">
+    <path d="M-50 325 205 70h430M8 370 229 149h430M104 390 315 179h370" opacity="0.14"/>
+    <path d="M30 265 122 173h52m292 14h63l91-91" stroke-width="2" opacity="0.42"/>
+    <circle cx="174" cy="173" r="4" fill="#FFB85C" opacity="0.72"/>
+    <circle cx="466" cy="187" r="4" fill="#FF7B3D" opacity="0.72"/>
+    <rect x="208" y="68" width="224" height="224" rx="58" opacity="0.24"/>
+  </g>
+  <g transform="translate(224 104) scale(3)">
+    <defs>
+      <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#3B1D14"/>
+        <stop offset="1" stop-color="#21100C"/>
+      </linearGradient>
+      <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+        <stop offset="0" stop-color="#FF5E2B"/>
+        <stop offset="0.55" stop-color="#FFAE34"/>
+        <stop offset="1" stop-color="#FFF0A8"/>
+      </linearGradient>
+    </defs>
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#surface)"/>
+    <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#FF9B54" stroke-opacity="0.24"/>
+    <path d="M32 12c2.2 6.8 9.2 10.6 11.4 17.6 1.8 5.9 0.2 13.4-5.2 17.2-1.8 1.3-4.1 2.2-6.2 2.2-6.8 0-12.5-5.6-12.5-12.6 0-4.4 2.1-8.2 4.7-11.4-0.3 2.7 0.7 4.9 2.3 5.9-0.4-5.4 1.6-12.6 5.5-18.9Z" fill="url(#flame)" fill-opacity="0.92"/>
+    <path d="M32.4 28.5c1.5 3.6 4.7 5.5 5.4 9.1 0.6 3.2-1.5 6.8-5.3 7.2-3.5 0.3-6.4-2.5-6.4-6 0-2.6 1.3-4.8 2.9-6.6 0.3 1.4 0.9 2.3 1.8 2.8-0.1-2.2 0.5-4.4 1.6-6.5Z" fill="#FFF7D6" fill-opacity="0.88"/>
+    <circle cx="44" cy="18" r="1.8" fill="#FFD166"/>
+    <circle cx="20" cy="21" r="1.4" fill="#FF8C42"/>
+  </g>
+</svg>

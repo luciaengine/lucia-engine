@@ -1484,6 +1484,7 @@ if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
 endif()
 add_subdirectory(Packages/procthreetree)
 add_subdirectory(Packages/stylized-rendering)
+add_subdirectory(Packages/fire-simulation)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because

@@ -2097,6 +2097,17 @@ if(TARGET ProcThreeTreeCore)
 			${CMAKE_SOURCE_DIR}/Packages/procthreetree/Native)
 	target_link_libraries(GePkgModule_ProcThreeTreeEditor PRIVATE ProcThreeTreeCore)
 endif()
+if(TARGET FireSimulationCore AND NOT TARGET GePkgModule_FireSimulationEditor)
+	ge_add_engine_package_module(GePkgModule_FireSimulationEditor
+		PACKAGE fire-simulation
+		MODULE_NAME FireSimulation.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/fire-simulation/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/fire-simulation/Native)
+	target_link_libraries(GePkgModule_FireSimulationEditor PRIVATE FireSimulationCore)
+endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE
         Source/MediaWorkspaces/MediaWorkspacePanel.cpp
