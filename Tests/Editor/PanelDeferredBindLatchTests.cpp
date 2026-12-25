@@ -296,3 +296,68 @@ TEST(WebPanelInitialTabsTests, AddsBlueprintBinTabForGeneralBrowserWithoutDuplic
     ASSERT_EQ(fixedPanelTabs.size(), 1u);
     EXPECT_EQ(fixedPanelTabs[0].Url, "https://example.com/");
 }
+
+TEST(WebPanelFaviconTests, ParsesOriginHtmlLinksAndBgraIcoFrames)
+{
+    EXPECT_EQ(WebPanel::ExtractOrigin("https://blueprintbin.com/branch-collar-welding"),
+              "https://blueprintbin.com");
+    EXPECT_EQ(WebPanel::ExtractOrigin("http://localhost:8080/a?b=1"), "http://localhost:8080");
+    EXPECT_EQ(WebPanel::ExtractOrigin("about:blank"), "");
+    EXPECT_EQ(WebPanel::ExtractOrigin("file:///tmp/test.html"), "");
+
+    const std::string html =
+        R"(<head>
+            <link rel="stylesheet" href="/app.css">
+            <link rel="icon" href="/icon.svg" type="image/svg+xml">
+            <link rel="icon" href="/favicon.ico">
+            <link rel="apple-touch-icon" href="icons/touch.png">
+            <link rel="shortcut icon" href="//cdn.example.com/site.png">
+           </head>)";
+    const auto links = WebPanel::ExtractFaviconURLsFromHtml(html, "https://example.com/docs/page.html");
+    ASSERT_EQ(links.size(), 3u);
+    EXPECT_EQ(links[0], "https://example.com/favicon.ico");
+    EXPECT_EQ(links[1], "https://example.com/docs/icons/touch.png");
+    EXPECT_EQ(links[2], "https://cdn.example.com/site.png");
+
+    // Synthetic 2x2 uncompressed 32-bit BGRA ICO (bottom-up DIB with doubled height = 4).
+    std::vector<uint8_t> ico(6 + 16 + 40 + 16, 0);
+    auto putU16 = [&](size_t off, uint16_t v) {
+        ico[off] = static_cast<uint8_t>(v & 0xFF);
+        ico[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+    };
+    auto putU32 = [&](size_t off, uint32_t v) {
+        ico[off] = static_cast<uint8_t>(v & 0xFF);
+        ico[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+        ico[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+        ico[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+    };
+    putU16(2, 1); // type = ICO
+    putU16(4, 1); // 1 image
+    ico[6] = 2;   // width
+    ico[7] = 2;   // height
+    putU32(14, 40 + 16);
+    putU32(18, 22);
+    putU32(22, 40); // BITMAPINFOHEADER
+    putU32(26, 2);  // biWidth
+    putU32(30, 4);  // biHeight (2 * 2)
+    putU16(34, 1);  // biPlanes
+    putU16(36, 32); // biBitCount
+    // Bottom row (y=1 in top-down): blue, green
+    ico[62] = 255; ico[63] = 0;   ico[64] = 0;   ico[65] = 255;
+    ico[66] = 0;   ico[67] = 255; ico[68] = 0;   ico[69] = 255;
+    // Top row (y=0 in top-down): red, white
+    ico[70] = 0;   ico[71] = 0;   ico[72] = 255; ico[73] = 255;
+    ico[74] = 255; ico[75] = 255; ico[76] = 255; ico[77] = 255;
+
+    uint32_t w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+    ASSERT_TRUE(WebPanel::DecodeFaviconRgba(ico, "test.ico", w, h, rgba));
+    EXPECT_EQ(w, 2u);
+    EXPECT_EQ(h, 2u);
+    ASSERT_EQ(rgba.size(), 16u);
+    EXPECT_EQ(rgba[0], 255u); EXPECT_EQ(rgba[1], 0u);   EXPECT_EQ(rgba[2], 0u);   EXPECT_EQ(rgba[3], 255u);
+    EXPECT_EQ(rgba[8], 0u);   EXPECT_EQ(rgba[9], 0u);   EXPECT_EQ(rgba[10], 255u); EXPECT_EQ(rgba[11], 255u);
+
+    const std::vector<uint8_t> garbage = {0, 1, 2, 3};
+    EXPECT_FALSE(WebPanel::DecodeFaviconRgba(garbage, "bad.ico", w, h, rgba));
+}

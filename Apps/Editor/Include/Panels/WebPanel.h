@@ -6,11 +6,13 @@
 #include "Rendering/Core/Device.h"
 #include "UI/UIManagerRef.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +53,10 @@ class WebPanel : public DockPanel
     static std::string TabTitleForURL(std::string_view url);
     static std::vector<InitialTabSpec> InitialTabsForStartURL(std::string_view primaryURL,
                                                               std::string_view fixedStartURL);
+    static std::string ExtractOrigin(std::string_view url);
+    static std::vector<std::string> ExtractFaviconURLsFromHtml(std::string_view html, std::string_view pageURL);
+    static bool DecodeFaviconRgba(std::span<const uint8_t> bytes, std::string_view sourceName,
+                                  uint32_t& outWidth, uint32_t& outHeight, std::vector<uint8_t>& outRgba);
 
     explicit WebPanel(std::string title = "Web", std::string startURL = {},
                       std::filesystem::path bundledApp = {});
@@ -93,6 +99,9 @@ class WebPanel : public DockPanel
         std::unique_ptr<Platform::IWebView> view;
         std::string url;   // URL this tab last loaded; empty while blank
         std::string title; // short label shown in the tab bar
+        std::string faviconOrigin;
+        std::string faviconResourceName;
+        Rendering::TextureHandle faviconTexture;
     };
 
     void BindFromAssetsDeferred();
@@ -128,6 +137,10 @@ class WebPanel : public DockPanel
     void WithBundledDialogBackdrop(std::function<void(WebPanel&)> show);
     void BindWebViewBackdrop(const Platform::WebViewSnapshot& snapshot);
     void ClearWebViewBackdrop();
+    void RequestFaviconForTab(size_t tabIndex, const std::string& url);
+    void BindTabFavicon(size_t tabIndex, const std::string& origin,
+                        uint32_t width, uint32_t height, const std::vector<uint8_t>& rgba);
+    void ClearTabFavicon(WebTab& tab);
 
   private:
     // Deferred layout bind. m_BindPending covers the whole attempt — the queued action
@@ -155,6 +168,7 @@ class WebPanel : public DockPanel
 
     std::vector<WebTab> m_Tabs;
     size_t m_ActiveTab = 0;
+    std::shared_ptr<std::atomic<bool>> m_FaviconCancel = std::make_shared<std::atomic<bool>>(false);
     Platform::Window* m_ParentWindow = nullptr;
     const std::string m_StartURL;
     const std::filesystem::path m_BundledApp;

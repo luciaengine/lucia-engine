@@ -50,7 +50,7 @@ const std::array<ControlLayout, 58> kControlLayouts = {{
     {"HierarchyTags", "UI/controls/HierarchyTags/HierarchyTags.uxml", {}},
     {"EntityTagPill", "UI/inspectors/EntityHeader/EntityTagPill.uxml", {}},
     {"CollaborationCursor", "UI/controls/SceneViewport/CollaborationCursor.uxml", {}},
-    {"WebPanelTab", "UI/panels/WebPanelTab.uxml", {"web-tab-label", "web-tab-close"}},
+    {"WebPanelTab", "UI/panels/WebPanelTab.uxml", {"web-tab-favicon", "web-tab-label", "web-tab-close"}},
     {"ConfirmActionModal",
      "UI/controls/ConfirmActionModal/ConfirmActionModal.uxml",
      {"confirm-action-window", "confirm-action-title", "confirm-action-scroll", "confirm-action-content",

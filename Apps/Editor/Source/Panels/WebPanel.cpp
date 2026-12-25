@@ -14,6 +14,9 @@
 #include "Assets/TextureCook.h"
 #include "Engine/Rendering/TextureMipUpload.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Image/Decode.h"
+#include "Platform/HttpClient.h"
+#include "UI/UiDispatcher.h"
 #include "UI/ForegroundOverlayBounds.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/Assets/UILayoutAsset.h"
@@ -29,12 +32,17 @@
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
+#include <mutex>
 #include <regex>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <sstream>
 #include <filesystem>
@@ -102,6 +110,8 @@ WebPanel::~WebPanel()
 
     if (s_NativeDragPanel == this)
         s_NativeDragPanel = nullptr;
+    if (m_FaviconCancel)
+        m_FaviconCancel->store(true, std::memory_order_release);
     ClearWebViewBackdrop();
 
     if (auto* modal = m_BundledSaveModal.Get())
@@ -124,6 +134,7 @@ WebPanel::~WebPanel()
 
     for (auto& tab : m_Tabs)
     {
+        ClearTabFavicon(tab);
         if (tab.view)
         {
             tab.view->Destroy();
@@ -482,7 +493,7 @@ std::string NormalizeGenericURL(std::string url)
     return "https://" + url;
 }
 
-bool IsBlueprintBinURL(std::string_view url)
+std::string HostLower(std::string_view url)
 {
     std::string_view host = url;
     if (const size_t scheme = host.find("://"); scheme != std::string_view::npos)
@@ -491,12 +502,196 @@ bool IsBlueprintBinURL(std::string_view url)
         host = host.substr(0, end);
     if (const size_t port = host.find(':'); port != std::string_view::npos)
         host = host.substr(0, port);
-    std::string lower(host);
-    for (char& ch : lower)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    std::string lower = ToLowerAscii(host);
     if (lower.rfind("www.", 0) == 0)
         lower.erase(0, 4);
-    return lower == "blueprintbin.com";
+    return lower;
+}
+
+bool IsBlueprintBinURL(std::string_view url)
+{
+    return HostLower(url) == "blueprintbin.com";
+}
+
+bool IsLuciaDocsHost(std::string_view url)
+{
+    return HostLower(url) == "luciaengine.com";
+}
+
+struct CachedFavicon
+{
+    bool Valid = false;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    std::vector<uint8_t> Rgba;
+};
+
+std::mutex g_FaviconCacheMutex;
+std::unordered_map<std::string, CachedFavicon> g_FaviconCache;
+std::atomic<uint64_t> g_FaviconTextureSeq{1};
+
+uint16_t ReadU16LE(const uint8_t* p)
+{
+    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
+}
+
+uint32_t ReadU32LE(const uint8_t* p)
+{
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+int32_t ReadI32LE(const uint8_t* p)
+{
+    return static_cast<int32_t>(ReadU32LE(p));
+}
+
+bool DecodeIcoDibFrame(std::span<const uint8_t> frame, uint32_t& outWidth, uint32_t& outHeight,
+                       std::vector<uint8_t>& outRgba)
+{
+    if (frame.size() < 40)
+        return false;
+    const uint32_t headerSize = ReadU32LE(frame.data());
+    if (headerSize < 40 || headerSize > frame.size())
+        return false;
+    const int32_t rawWidth = ReadI32LE(frame.data() + 4);
+    const int32_t rawHeight = ReadI32LE(frame.data() + 8);
+    const uint16_t planes = ReadU16LE(frame.data() + 12);
+    const uint16_t bitCount = ReadU16LE(frame.data() + 14);
+    const uint32_t compression = ReadU32LE(frame.data() + 16);
+    if (rawWidth <= 0 || rawWidth > 512 || rawHeight == 0 || planes != 1 || bitCount != 32 || compression != 0)
+        return false;
+
+    const bool topDown = rawHeight < 0;
+    const uint32_t absH = static_cast<uint32_t>(std::abs(static_cast<int64_t>(rawHeight)));
+    const uint32_t width = static_cast<uint32_t>(rawWidth);
+    const size_t pixelBytes = static_cast<size_t>(width) * static_cast<size_t>(absH) * 4u;
+    const size_t available = frame.size() - headerSize;
+    uint32_t height = absH;
+    if (absH >= 2u && (absH % 2u) == 0u)
+    {
+        const uint32_t halfH = absH / 2u;
+        if (available < pixelBytes || halfH == width)
+            height = halfH;
+    }
+    if (height == 0 || height > 512)
+        return false;
+    const size_t needed = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    if (needed > available)
+        return false;
+
+    outWidth = width;
+    outHeight = height;
+    outRgba.resize(needed);
+    const uint8_t* src = frame.data() + headerSize;
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        const uint32_t srcRow = topDown ? y : (height - 1u - y);
+        const uint8_t* rowIn = src + static_cast<size_t>(srcRow) * width * 4u;
+        uint8_t* rowOut = outRgba.data() + static_cast<size_t>(y) * width * 4u;
+        for (uint32_t x = 0; x < width; ++x)
+        {
+            rowOut[x * 4u + 0u] = rowIn[x * 4u + 2u];
+            rowOut[x * 4u + 1u] = rowIn[x * 4u + 1u];
+            rowOut[x * 4u + 2u] = rowIn[x * 4u + 0u];
+            rowOut[x * 4u + 3u] = rowIn[x * 4u + 3u];
+        }
+    }
+    return true;
+}
+
+bool HasSvgExtension(std::string_view url)
+{
+    const size_t cut = url.find_first_of("?#");
+    const std::string_view path = (cut == std::string_view::npos) ? url : url.substr(0, cut);
+    return ToLowerAscii(path).ends_with(".svg");
+}
+
+std::string ResolveRelativeURL(std::string_view href, std::string_view pageURL, std::string_view origin)
+{
+    if (href.empty())
+        return {};
+    std::string trimmed(href);
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front())))
+        trimmed.erase(trimmed.begin());
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back())))
+        trimmed.pop_back();
+    if (trimmed.empty())
+        return {};
+    const std::string lower = ToLowerAscii(trimmed);
+    if (lower.starts_with("data:") || lower.starts_with("javascript:"))
+        return {};
+    if (lower.starts_with("http://") || lower.starts_with("https://"))
+        return trimmed;
+    if (trimmed.starts_with("//"))
+    {
+        const bool isHttp = ToLowerAscii(origin).starts_with("http://");
+        return std::string(isHttp ? "http:" : "https:") + trimmed;
+    }
+    if (origin.empty())
+        return {};
+    if (trimmed.front() == '/')
+        return std::string(origin) + trimmed;
+    std::string_view base = pageURL;
+    const size_t q = base.find_first_of("?#");
+    if (q != std::string_view::npos)
+        base = base.substr(0, q);
+    const size_t slash = base.rfind('/');
+    const size_t schemeEnd = base.find("://");
+    if (slash == std::string_view::npos || (schemeEnd != std::string_view::npos && slash < schemeEnd + 3))
+        return std::string(origin) + "/" + trimmed;
+    return std::string(base.substr(0, slash + 1)) + trimmed;
+}
+
+std::string ExtractHtmlAttr(std::string_view tag, std::string_view attrName)
+{
+    const std::string lowerTag = ToLowerAscii(tag);
+    const std::string needle = ToLowerAscii(attrName);
+    size_t pos = 0;
+    while (pos < lowerTag.size())
+    {
+        const size_t found = lowerTag.find(needle, pos);
+        if (found == std::string::npos)
+            return {};
+        const bool boundaryBefore = found == 0 || std::isspace(static_cast<unsigned char>(lowerTag[found - 1]));
+        size_t after = found + needle.size();
+        while (after < lowerTag.size() && std::isspace(static_cast<unsigned char>(lowerTag[after])))
+            ++after;
+        if (!boundaryBefore || after >= lowerTag.size() || lowerTag[after] != '=')
+        {
+            pos = found + 1;
+            continue;
+        }
+        ++after;
+        while (after < tag.size() && std::isspace(static_cast<unsigned char>(tag[after])))
+            ++after;
+        if (after >= tag.size())
+            return {};
+        const char quote = tag[after];
+        if (quote == '"' || quote == '\'')
+        {
+            const size_t end = tag.find(quote, after + 1);
+            return end == std::string_view::npos ? std::string{} : std::string(tag.substr(after + 1, end - after - 1));
+        }
+        size_t end = after;
+        while (end < tag.size() && !std::isspace(static_cast<unsigned char>(tag[end])) && tag[end] != '>')
+            ++end;
+        return std::string(tag.substr(after, end - after));
+    }
+    return {};
+}
+
+bool RelNamesIcon(std::string_view rel)
+{
+    const std::string lower = ToLowerAscii(rel);
+    std::istringstream iss(lower);
+    std::string token;
+    while (iss >> token)
+    {
+        if (token == "icon" || token == "apple-touch-icon" || token == "apple-touch-icon-precomposed")
+            return true;
+    }
+    return false;
 }
 
 std::string TabTitleForURL(const std::string& url)
@@ -504,6 +699,125 @@ std::string TabTitleForURL(const std::string& url)
     return GameEngine::WebPanel::TabTitleForURL(url);
 }
 } // namespace
+
+std::string WebPanel::ExtractOrigin(std::string_view url)
+{
+    const std::string lower = ToLowerAscii(url);
+    size_t schemeLen = 0;
+    if (lower.starts_with("https://"))
+        schemeLen = 8;
+    else if (lower.starts_with("http://"))
+        schemeLen = 7;
+    else
+        return {};
+    const size_t end = url.find_first_of("/?#", schemeLen);
+    const std::string_view host = (end == std::string_view::npos) ? url.substr(schemeLen)
+                                                                    : url.substr(schemeLen, end - schemeLen);
+    if (host.empty())
+        return {};
+    return std::string(url.substr(0, schemeLen + host.size()));
+}
+
+std::vector<std::string> WebPanel::ExtractFaviconURLsFromHtml(std::string_view html, std::string_view pageURL)
+{
+    const std::string origin = ExtractOrigin(pageURL);
+    const std::string lower = ToLowerAscii(html);
+    std::vector<std::string> out;
+    const auto addUnique = [&out](std::string url) {
+        if (url.empty() || HasSvgExtension(url))
+            return;
+        if (std::find(out.begin(), out.end(), url) == out.end())
+            out.push_back(std::move(url));
+    };
+
+    size_t pos = 0;
+    while (pos < lower.size())
+    {
+        const size_t open = lower.find("<link", pos);
+        if (open == std::string::npos)
+            break;
+        if (open + 5 < lower.size() && !std::isspace(static_cast<unsigned char>(lower[open + 5])) &&
+            lower[open + 5] != '>')
+        {
+            pos = open + 5;
+            continue;
+        }
+        const size_t close = html.find('>', open);
+        if (close == std::string_view::npos)
+            break;
+        const std::string_view tag = html.substr(open, close - open + 1);
+        pos = close + 1;
+        const std::string rel = ExtractHtmlAttr(tag, "rel");
+        if (!RelNamesIcon(rel))
+            continue;
+        addUnique(ResolveRelativeURL(ExtractHtmlAttr(tag, "href"), pageURL, origin));
+    }
+    return out;
+}
+
+bool WebPanel::DecodeFaviconRgba(std::span<const uint8_t> bytes, std::string_view sourceName,
+                                 uint32_t& outWidth, uint32_t& outHeight, std::vector<uint8_t>& outRgba)
+{
+    if (bytes.size() < 8)
+        return false;
+
+    const auto decodeImageBytes = [&](std::span<const uint8_t> imgBytes) -> bool {
+        const Image::Image8 decoded = Image::Decode8(imgBytes, sourceName, Image::DecodeChannels::Rgba);
+        if (!decoded.Valid || decoded.Width == 0 || decoded.Height == 0 ||
+            decoded.Width > 512 || decoded.Height > 512)
+            return false;
+        outWidth = decoded.Width;
+        outHeight = decoded.Height;
+        outRgba.assign(decoded.Pixels.begin(), decoded.Pixels.end());
+        return true;
+    };
+
+    // ICO container header: reserved=0, type=1 (icon), count>=1.
+    if (ReadU16LE(bytes.data()) == 0 && ReadU16LE(bytes.data() + 2) == 1)
+    {
+        const uint16_t count = ReadU16LE(bytes.data() + 4);
+        if (count == 0 || static_cast<size_t>(count) * 16u + 6u > bytes.size())
+            return false;
+        struct Entry { uint32_t size; uint32_t offset; uint32_t length; };
+        std::vector<Entry> entries;
+        entries.reserve(count);
+        for (uint16_t i = 0; i < count; ++i)
+        {
+            const uint8_t* e = bytes.data() + 6u + static_cast<size_t>(i) * 16u;
+            const uint32_t w = e[0] == 0 ? 256u : static_cast<uint32_t>(e[0]);
+            const uint32_t h = e[1] == 0 ? 256u : static_cast<uint32_t>(e[1]);
+            const uint32_t len = ReadU32LE(e + 8);
+            const uint32_t off = ReadU32LE(e + 12);
+            if (len == 0 || static_cast<size_t>(off) + static_cast<size_t>(len) > bytes.size())
+                continue;
+            entries.push_back({std::max(w, h), off, len});
+        }
+        std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+            const bool aSmall = a.size <= 64u;
+            const bool bSmall = b.size <= 64u;
+            if (aSmall != bSmall)
+                return aSmall;
+            return aSmall ? (a.size > b.size) : (a.size < b.size);
+        });
+        static constexpr uint8_t kPngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        for (const Entry& entry : entries)
+        {
+            const std::span<const uint8_t> frame = bytes.subspan(entry.offset, entry.length);
+            if (frame.size() >= 8 && std::memcmp(frame.data(), kPngSig, sizeof(kPngSig)) == 0)
+            {
+                if (decodeImageBytes(frame))
+                    return true;
+            }
+            else if (DecodeIcoDibFrame(frame, outWidth, outHeight, outRgba))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    return decodeImageBytes(bytes);
+}
 
 std::string WebPanel::TabTitleForURL(std::string_view url)
 {
@@ -625,6 +939,7 @@ void WebPanel::LoadURL(const std::string& url)
     {
         tab->url = normalized;
         tab->title = TabTitleForURL(normalized);
+        RequestFaviconForTab(m_ActiveTab, normalized);
         if (m_URLField)
             m_URLField->SetValueWithoutNotify(normalized);
         tab->view->SetVisible(true);
@@ -933,6 +1248,7 @@ void WebPanel::UpdateNavigationControls()
             tab->title = title;
             RebuildTabBar();
         }
+        RequestFaviconForTab(m_ActiveTab, navigation.URL);
         UIManager* ui = GetOwnerManager();
         const bool typing = ui && m_URLField && ui->GetFocusedElementId() == m_URLField->GetId();
         if (m_URLField && !typing)
@@ -1293,11 +1609,169 @@ void WebPanel::ActivateTab(size_t index)
     RebuildTabBar();
 }
 
+void WebPanel::ClearTabFavicon(WebTab& tab)
+{
+    if (!tab.faviconResourceName.empty())
+    {
+        if (auto* manager = GetOwnerManager())
+            manager->RemoveExternalTexture(tab.faviconResourceName);
+        tab.faviconResourceName.clear();
+    }
+    if (tab.faviconTexture.IsValid())
+    {
+        auto* services = EngineCore::GetInstance().GetRenderServices();
+        if (services && services->GetDevice())
+            services->Textures().DiscardTextureDeferred(tab.faviconTexture);
+        tab.faviconTexture = {};
+    }
+}
+
+void WebPanel::BindTabFavicon(size_t tabIndex, const std::string& origin,
+                              uint32_t width, uint32_t height, const std::vector<uint8_t>& rgba)
+{
+    if (tabIndex >= m_Tabs.size() || rgba.empty() || width == 0 || height == 0)
+        return;
+    WebTab& tab = m_Tabs[tabIndex];
+    if (tab.faviconOrigin != origin)
+        return;
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* device = services ? services->GetDevice() : nullptr;
+    auto* manager = GetOwnerManager();
+    if (!device || !manager)
+        return;
+
+    ClearTabFavicon(tab);
+    TextureCookSettings settings{};
+    settings.MipsEnabled = false;
+    uint32_t levels = 0;
+    tab.faviconTexture = UploadRgbaWithMips(device, rgba.data(), width, height,
+        Rendering::TextureFormat::RGBA8_SRGB, settings, true, "Web tab favicon", "Web tab favicon upload", levels);
+    if (!tab.faviconTexture.IsValid())
+        return;
+
+    tab.faviconResourceName = "web_tab_favicon_" + std::to_string(GetInstanceId()) + "_" +
+                              std::to_string(g_FaviconTextureSeq.fetch_add(1, std::memory_order_relaxed));
+    manager->SetExternalTexture(tab.faviconResourceName, tab.faviconTexture,
+        width, height, UI::UITextureSpace::SrgbAuthored());
+    RebuildTabBar();
+}
+
+void WebPanel::RequestFaviconForTab(size_t tabIndex, const std::string& url)
+{
+    if (tabIndex >= m_Tabs.size())
+        return;
+    WebTab& tab = m_Tabs[tabIndex];
+    if (IsLuciaDocsHost(url))
+    {
+        if (tab.faviconOrigin != "lucia://builtin")
+        {
+            ClearTabFavicon(tab);
+            tab.faviconOrigin = "lucia://builtin";
+        }
+        return;
+    }
+    const std::string origin = ExtractOrigin(url);
+    if (origin.empty())
+    {
+        if (!tab.faviconOrigin.empty())
+        {
+            ClearTabFavicon(tab);
+            tab.faviconOrigin.clear();
+        }
+        return;
+    }
+    if (tab.faviconOrigin == origin)
+        return;
+    ClearTabFavicon(tab);
+    tab.faviconOrigin = origin;
+
+    {
+        std::lock_guard<std::mutex> lock(g_FaviconCacheMutex);
+        const auto it = g_FaviconCache.find(origin);
+        if (it != g_FaviconCache.end())
+        {
+            if (it->second.Valid)
+                BindTabFavicon(tabIndex, origin, it->second.Width, it->second.Height, it->second.Rgba);
+            return;
+        }
+    }
+
+    if (!HttpClient::IsAvailable())
+        return;
+    UIManager* manager = GetOwnerManager();
+    auto* dispatcher = manager ? manager->GetDispatcher() : nullptr;
+    if (!dispatcher)
+        return;
+
+    const std::shared_ptr<std::atomic<bool>> cancel = m_FaviconCancel;
+    const std::string pageURL = url;
+    std::thread([this, dispatcher, cancel, origin, pageURL]() {
+        if (cancel->load(std::memory_order_acquire))
+            return;
+
+        std::vector<std::string> candidates;
+        HttpClient::GetOptions htmlOpts{};
+        htmlOpts.MaxResponseBytes = 64u * 1024u;
+        htmlOpts.Timeout = std::chrono::seconds(4);
+        htmlOpts.Cancellation = cancel.get();
+        const HttpClient::HttpResponse htmlResp = HttpClient::Get(pageURL, {}, htmlOpts);
+        if (htmlResp.success && htmlResp.statusCode >= 200 && htmlResp.statusCode < 300)
+            candidates = ExtractFaviconURLsFromHtml(htmlResp.body, pageURL);
+        for (const char* fallback : {"/favicon.ico", "/apple-touch-icon.png", "/favicon.png"})
+        {
+            const std::string fallbackUrl = origin + fallback;
+            if (std::find(candidates.begin(), candidates.end(), fallbackUrl) == candidates.end())
+                candidates.push_back(fallbackUrl);
+        }
+
+        CachedFavicon fetched{};
+        HttpClient::GetOptions iconOpts{};
+        iconOpts.MaxResponseBytes = 512u * 1024u;
+        iconOpts.Timeout = std::chrono::seconds(4);
+        iconOpts.Cancellation = cancel.get();
+        for (const std::string& candidate : candidates)
+        {
+            if (cancel->load(std::memory_order_acquire))
+                return;
+            const HttpClient::HttpResponse iconResp = HttpClient::Get(candidate, {}, iconOpts);
+            if (!iconResp.success || iconResp.statusCode < 200 || iconResp.statusCode >= 300 || iconResp.body.empty())
+                continue;
+            const std::span<const uint8_t> bytes(
+                reinterpret_cast<const uint8_t*>(iconResp.body.data()), iconResp.body.size());
+            if (DecodeFaviconRgba(bytes, candidate, fetched.Width, fetched.Height, fetched.Rgba))
+            {
+                fetched.Valid = true;
+                break;
+            }
+        }
+
+        if (cancel->load(std::memory_order_acquire))
+            return;
+        {
+            std::lock_guard<std::mutex> lock(g_FaviconCacheMutex);
+            g_FaviconCache[origin] = fetched;
+        }
+        if (!fetched.Valid)
+            return;
+
+        dispatcher->Post([this, cancel, origin, fetched = std::move(fetched)]() {
+            if (cancel->load(std::memory_order_acquire))
+                return;
+            for (size_t i = 0; i < m_Tabs.size(); ++i)
+            {
+                if (m_Tabs[i].faviconOrigin == origin)
+                    BindTabFavicon(i, origin, fetched.Width, fetched.Height, fetched.Rgba);
+            }
+        });
+    }).detach();
+}
+
 void WebPanel::CloseTab(size_t index)
 {
     if (index >= m_Tabs.size() || m_Tabs.size() < 2)
         return;
 
+    ClearTabFavicon(m_Tabs[index]);
     if (m_Tabs[index].view)
     {
         m_Tabs[index].view->Destroy();
@@ -1332,10 +1806,30 @@ void WebPanel::RebuildTabBar()
         auto* tab = Editor::ControlLayoutLoader::Mount(*m_TabBar, "UI/panels/WebPanelTab.uxml");
         if (!tab)
             continue;
+        auto* favicon = tab->FindById("web-tab-favicon"_sid);
         auto* label = dynamic_cast<Button*>(tab->FindById("web-tab-label"_sid));
         auto* close = dynamic_cast<Button*>(tab->FindById("web-tab-close"_sid));
         if (!label || !close)
             continue;
+        if (favicon)
+        {
+            favicon->RemoveClass("web-tab-favicon-default");
+            favicon->RemoveClass("web-tab-favicon-lucia");
+            if (!m_Tabs[i].faviconResourceName.empty())
+            {
+                UI::Layout::SetBackgroundResourceName(*favicon, m_Tabs[i].faviconResourceName);
+            }
+            else if (IsLuciaDocsHost(m_Tabs[i].url))
+            {
+                UI::Layout::DisableBackgroundOverride(*favicon);
+                favicon->AddClass("web-tab-favicon-lucia");
+            }
+            else
+            {
+                UI::Layout::DisableBackgroundOverride(*favicon);
+                favicon->AddClass("web-tab-favicon-default");
+            }
+        }
         if (i == m_ActiveTab)
             tab->AddClass("active");
         label->SetText(m_Tabs[i].title.empty() ? "New Tab" : m_Tabs[i].title);
@@ -1427,7 +1921,9 @@ void WebPanel::SetupWebView()
         extra.title = initialTabs[i].Title;
         extra.view->LoadURL(extra.url);
         MoveViewOffScreen(*extra.view);
+        const size_t newIndex = m_Tabs.size();
         m_Tabs.push_back(std::move(extra));
+        RequestFaviconForTab(newIndex, initialTabs[i].Url);
     }
     if (m_Tabs.size() > 1)
         RebuildTabBar();
