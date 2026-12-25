@@ -49,6 +49,7 @@ MaterialDocument MakeFoliageRuntimeMaterialShape()
     doc.properties["leafTransmission"] = 1.0f;
     doc.properties["undersideMix"] = 0.0f;
     doc.properties["underColour"] = std::vector<float>{1.0f, 1.0f, 1.0f};
+    doc.properties["petalUvMode"] = 0.0f;
     doc.properties["bothFaces"] = 0.0f;
     doc.properties["useVertexColor"] = 0.0f;
     doc.properties["unlit"] = 0.0f;

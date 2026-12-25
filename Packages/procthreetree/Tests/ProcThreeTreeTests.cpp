@@ -1101,3 +1101,81 @@ TEST(ProcThreeTreeNativeTest, AsyncBuildCoalescesRapidDragRequestsAndCompletesLa
     service.ReleasePreviewResources(worldId, entity);
     service.Shutdown();
 }
+
+TEST(ProcThreeTreeNativeTest, CherryBloomPreservesBrightBlossomAlbedoAndPetalGuard)
+{
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = true;
+
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"Cherry Bloom","seed":984,"resolution":256,"detail":"balanced"})",
+        opts, asset, err)) << err;
+
+    EXPECT_EQ(asset.Backend, "native-cpp23");
+    EXPECT_TRUE(asset.PbrFinished);
+    EXPECT_GE(asset.MatParams.PetalUvMode, 0.5f);
+    ASSERT_GT(asset.LeafMaps.Albedo.Mips.size(), 1u);
+    EXPECT_EQ(asset.LeafMaps.Albedo.Mips.back().Width, 1u);
+    EXPECT_EQ(asset.LeafMaps.Albedo.Mips.back().Height, 1u);
+
+    const GeneratedMip& mip0 = asset.LeafMaps.Albedo.Mips[0];
+    ASSERT_EQ(mip0.Width, 256u);
+    ASSERT_EQ(mip0.Height, 256u);
+    const uint32_t w = mip0.Width;
+    const uint32_t h = mip0.Height;
+
+    double topR = 0.0, topG = 0.0, topB = 0.0;
+    size_t topCount = 0;
+    for (uint32_t y = 0; y < h / 2u; ++y)
+    {
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+            if (mip0.Data[i + 3u] >= 128u)
+            {
+                topR += mip0.Data[i + 0u];
+                topG += mip0.Data[i + 1u];
+                topB += mip0.Data[i + 2u];
+                ++topCount;
+            }
+        }
+    }
+    ASSERT_GT(topCount, 0u);
+    EXPECT_GT(topG / topCount, topR / topCount);
+    EXPECT_GT(topG / topCount, topB / topCount);
+
+    double botR = 0.0;
+    uint8_t botMax = 0;
+    uint8_t botMinR = 255;
+    uint8_t botMaxR = 0;
+    size_t botCount = 0;
+    for (uint32_t y = h / 2u; y < h; ++y)
+    {
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+            if (mip0.Data[i + 3u] >= 128u)
+            {
+                const uint8_t r = mip0.Data[i + 0u];
+                const uint8_t g = mip0.Data[i + 1u];
+                const uint8_t b = mip0.Data[i + 2u];
+                botR += r;
+                botMax = std::max({botMax, r, g, b});
+                botMinR = std::min(botMinR, r);
+                botMaxR = std::max(botMaxR, r);
+                ++botCount;
+            }
+        }
+    }
+    ASSERT_GT(botCount, 0u);
+    EXPECT_GE(botMax, 235u);
+    EXPECT_GE(botR / botCount, 195.0);
+    EXPECT_GE(static_cast<int>(botMaxR) - static_cast<int>(botMinR), 40);
+
+    const auto foliageDoc = MakeFoliageRuntimeMaterialShape();
+    EXPECT_TRUE(foliageDoc.properties.contains("petalUvMode"));
+}

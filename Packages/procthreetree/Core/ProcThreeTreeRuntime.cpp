@@ -1341,6 +1341,7 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
         outAsset.MatParams.HasCutWood = JsPropBool(ctx, mpVal, "hasCutWood", false);
         outAsset.MatParams.Height = static_cast<float>(JsPropDouble(ctx, mpVal, "height", 10.0));
         outAsset.MatParams.Unlit = JsPropBool(ctx, mpVal, "unlit", false);
+        outAsset.MatParams.PetalUvMode = static_cast<float>(JsPropDouble(ctx, mpVal, "petalUvMode", 0.0));
         JSValue ucVal = JS_GetPropertyStr(ctx, mpVal, "underColour");
         const auto uc = nlohmann::json::parse(JsValueToJson(ctx, ucVal), nullptr, false);
         JS_FreeValue(ctx, ucVal);

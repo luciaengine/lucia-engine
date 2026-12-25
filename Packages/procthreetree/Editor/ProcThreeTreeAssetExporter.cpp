@@ -301,7 +301,7 @@ ExportOutputSummary ProcThreeTreeAssetExporter::BakeHangingPlant(const std::file
 
 std::filesystem::path ProcThreeTreeAssetExporter::ResolvePreviewCacheDir()
 {
-    const auto dir = std::filesystem::temp_directory_path() / "lucia-procthreetree-preview-v2";
+    const auto dir = std::filesystem::temp_directory_path() / "lucia-procthreetree-preview-v3";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir;

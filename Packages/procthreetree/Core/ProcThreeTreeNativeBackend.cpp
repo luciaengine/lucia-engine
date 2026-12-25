@@ -91,6 +91,105 @@ float SrgbByteToLinear(uint8_t b)
     return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
+uint8_t LinearToSrgbByte(float value)
+{
+    const float v = std::clamp(value, 0.0f, 1.0f);
+    const float s = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+    return static_cast<uint8_t>(std::lround(std::clamp(s, 0.0f, 1.0f) * 255.0f));
+}
+
+bool IsPetalShape(std::string_view shape)
+{
+    return shape == "bloom" || shape == "flame" || shape == "magnolia" || shape == "floss" ||
+           shape == "redbud" || shape == "raceme" || shape == "brush" || shape == "silk" ||
+           shape == "wattle" || shape == "firebush" || shape == "rhododendron" ||
+           shape == "apple" || shape == "citrus";
+}
+
+// treegen_pbr clamps TG_PBR_LEAF linear luminance to 0.25 (and TG_PBR_BARK to 0.50), which
+// crushes bright blossoms, white flowers, fruit, snow, autumn gold, and pale bark into flat dark
+// tones. Keep treegen_pbr's normal/ORM/scatter maps and coverage-preserved alpha mip chain, but
+// restore the exact upstream painted sRGB RGB at level 0 and downsample RGB in linear space.
+void RestorePaintedAlbedoRgbPreservingAlphaMips(GeneratedTexture& pbrAlbedo,
+                                                const uint8_t* rawLevel0Rgba,
+                                                uint32_t width,
+                                                uint32_t height,
+                                                bool weighByAlpha)
+{
+    if (!rawLevel0Rgba || width == 0u || height == 0u ||
+        width != pbrAlbedo.Width || height != pbrAlbedo.Height || pbrAlbedo.Mips.empty())
+    {
+        return;
+    }
+
+    GeneratedMip& mip0 = pbrAlbedo.Mips[0];
+    const size_t level0Texels = static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (mip0.Width != width || mip0.Height != height || mip0.Data.size() < level0Texels * 4u)
+        return;
+
+    std::vector<float> curr(level0Texels * 4u);
+    for (size_t i = 0u; i < level0Texels * 4u; i += 4u)
+    {
+        mip0.Data[i + 0u] = rawLevel0Rgba[i + 0u];
+        mip0.Data[i + 1u] = rawLevel0Rgba[i + 1u];
+        mip0.Data[i + 2u] = rawLevel0Rgba[i + 2u];
+        curr[i + 0u] = SrgbByteToLinear(rawLevel0Rgba[i + 0u]);
+        curr[i + 1u] = SrgbByteToLinear(rawLevel0Rgba[i + 1u]);
+        curr[i + 2u] = SrgbByteToLinear(rawLevel0Rgba[i + 2u]);
+        curr[i + 3u] = static_cast<float>(mip0.Data[i + 3u]) / 255.0f;
+    }
+
+    uint32_t prevW = width;
+    uint32_t prevH = height;
+    for (size_t level = 1u; level < pbrAlbedo.Mips.size(); ++level)
+    {
+        GeneratedMip& dst = pbrAlbedo.Mips[level];
+        const size_t dstTexels = static_cast<size_t>(dst.Width) * static_cast<size_t>(dst.Height);
+        if (dst.Width == 0u || dst.Height == 0u || dst.Data.size() < dstTexels * 4u)
+            break;
+
+        const uint32_t stepX = prevW > 1u ? 2u : 1u;
+        const uint32_t stepY = prevH > 1u ? 2u : 1u;
+        std::vector<float> next(dstTexels * 4u);
+        for (uint32_t y = 0u; y < dst.Height; ++y)
+        {
+            for (uint32_t x = 0u; x < dst.Width; ++x)
+            {
+                float sum[3] = {0.0f, 0.0f, 0.0f};
+                float plain[3] = {0.0f, 0.0f, 0.0f};
+                float weight = 0.0f;
+                for (uint32_t k = 0u; k < 4u; ++k)
+                {
+                    const uint32_t sx = std::min(x * stepX + (k & 1u), prevW - 1u);
+                    const uint32_t sy = std::min(y * stepY + (k >> 1u), prevH - 1u);
+                    const size_t si = (static_cast<size_t>(sy) * prevW + sx) * 4u;
+                    const float a = curr[si + 3u];
+                    const float w = weighByAlpha ? a : 1.0f;
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        sum[c] += curr[si + static_cast<size_t>(c)] * w;
+                        plain[c] += curr[si + static_cast<size_t>(c)] * 0.25f;
+                    }
+                    weight += w;
+                }
+                const size_t di = (static_cast<size_t>(y) * dst.Width + x) * 4u;
+                for (int c = 0; c < 3; ++c)
+                {
+                    const float val = weight > 1e-6f ? (sum[c] / weight)
+                                                     : (weighByAlpha ? plain[c] : 0.0f);
+                    next[di + static_cast<size_t>(c)] = val;
+                    dst.Data[di + static_cast<size_t>(c)] = LinearToSrgbByte(val);
+                }
+                // Preserve treegen_pbr's coverage-adjusted alpha mip byte.
+                next[di + 3u] = static_cast<float>(dst.Data[di + 3u]) / 255.0f;
+            }
+        }
+        curr = std::move(next);
+        prevW = dst.Width;
+        prevH = dst.Height;
+    }
+}
+
 std::array<float, 3> ParseHexColorLinear(std::string_view hex, std::array<float, 3> fallback)
 {
     if (hex.size() != 7 || hex[0] != '#')
@@ -504,6 +603,8 @@ bool FinishTextureSetWithPbr(GeneratedTextureSet& ioSet, bool isLeaf, bool isRoc
     const bool repeat = ioSet.Albedo.Repeat;
 
     GeneratedTextureSet finished = UnpackPbrMaterial(*mat, isLeaf ? "leaf" : isSoil ? "soil" : "bark", repeat);
+    if (!isSoil)
+        RestorePaintedAlbedoRgbPreservingAlphaMips(finished.Albedo, colourBuf.data(), w, h, isLeaf);
     if (!albedoName.empty()) finished.Albedo.Name = albedoName;
     if (!normalName.empty()) finished.Normal.Name = normalName;
     if (!ormName.empty()) finished.Orm.Name = ormName;
@@ -769,6 +870,8 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
                 const char* prefix = isLeaf ? "leaf" : isCutWood ? "cut" : "bark";
                 const bool repeat = !isLeaf && !isCutWood;
                 GeneratedTextureSet set = UnpackPbrMaterial(*mat, prefix, repeat);
+                RestorePaintedAlbedoRgbPreservingAlphaMips(
+                    set.Albedo, part.colour.texels, part.colour.width, part.colour.height, isLeaf);
                 if (isLeaf)
                     outAsset.LeafMaps = std::move(set);
                 else if (isCutWood)
@@ -788,12 +891,16 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
     const std::string shape = ReadRecipeText(recipe.get(), "shape");
     const std::string planes = ReadRecipeText(recipe.get(), "planes");
     const std::string undersideHex = ReadRecipeText(recipe.get(), "underside");
+    const std::string organ = ReadRecipeText(recipe.get(), "organ");
+    const std::string detail = ReadRecipeText(recipe.get(), "detail");
     const double ridges = ReadRecipeNumber(recipe.get(), "ridges", 1.0);
     const double height = ReadRecipeNumber(recipe.get(), "height", 10.0);
 
     outAsset.MatParams.LeafTransmission = static_cast<float>(ReadRecipeNumber(recipe.get(), "transmission", 1.0));
     outAsset.MatParams.UndersideMix = static_cast<float>(ReadRecipeNumber(recipe.get(), "undersideMix", 0.0));
     outAsset.MatParams.UnderColour = ParseHexColorLinear(undersideHex, {1.0f, 1.0f, 1.0f});
+    const bool hasPetalTiles = (organ != "none") && (IsPetalShape(shape) || (!organ.empty() && organ != "native"));
+    outAsset.MatParams.PetalUvMode = hasPetalTiles ? ((detail == "closeup") ? 2.0f : 1.0f) : 0.0f;
     outAsset.MatParams.BarkDepth = static_cast<float>((IsCoarseBarkType(barkType) ? 0.022 : 0.011) * ridges);
     outAsset.MatParams.AlphaCutoff = 0.43f;
     outAsset.MatParams.LeafOpacity =

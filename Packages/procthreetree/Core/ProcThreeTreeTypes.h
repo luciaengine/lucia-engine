@@ -175,6 +175,9 @@ struct MaterialParams
     bool HasCutWood = false;
     float Height = 10.0f;
     bool Unlit = false;
+    // 0 = apply undersideMix to all backfaces; 1 = skip on petal tiles (v >= 0.5);
+    // 2 = closeup tree mesh (skip on petal tiles v >= 0.5 && u >= 0.5).
+    float PetalUvMode = 0.0f;
 };
 
 struct CapsuleCollider

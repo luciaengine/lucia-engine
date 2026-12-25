@@ -979,6 +979,7 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     leafDoc.properties["undersideMix"] = asset.MatParams.UndersideMix;
     leafDoc.properties["underColour"] = std::vector<float>{
         asset.MatParams.UnderColour[0], asset.MatParams.UnderColour[1], asset.MatParams.UnderColour[2]};
+    leafDoc.properties["petalUvMode"] = asset.MatParams.PetalUvMode;
     leafDoc.properties["bothFaces"] = asset.MatParams.BothFaces ? 1.0f : 0.0f;
     leafDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsFoliage ? 1.0f : 0.0f;
     leafDoc.properties["unlit"] = unlitVal;

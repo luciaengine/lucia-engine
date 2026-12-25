@@ -18,6 +18,7 @@
 // @property float leafTransmission default=1.0
 // @property float undersideMix default=0.0
 // @property vec3 underColour default=1,1,1
+// @property float petalUvMode default=0.0
 // @property float bothFaces default=0.0
 // @property float useVertexColor default=0.0
 // @property float unlit default=0.0
@@ -73,9 +74,12 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         baseCol *= sIn.vertexColor.rgb;
 #endif
 
-    // Backface underside tint (matches upstream applyLeafLighting).
+    // Backface underside tint (matches upstream applyLeafLighting; skip on petal tiles).
     float underMix = clamp(Props.undersideMix, 0.0, 1.0);
-    if (!gl_FrontFacing && underMix > 0.001 && Props.bothFaces < 0.5)
+    bool allowUnderside = (Props.petalUvMode < 0.5)
+                       || (Props.petalUvMode < 1.5 && uvAlbedo.y < 0.5)
+                       || (Props.petalUvMode >= 1.5 && (uvAlbedo.y < 0.5 || uvAlbedo.x < 0.5));
+    if (!gl_FrontFacing && underMix > 0.001 && Props.bothFaces < 0.5 && allowUnderside)
     {
         float brightness = dot(baseCol, vec3(0.2126, 0.7152, 0.0722));
         vec3 shifted = Props.underColour * pow(max(0.0, brightness), 0.5 - 0.24 * underMix * underMix);
