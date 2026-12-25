@@ -1,0 +1,22 @@
+<UIElement class="inventory-root">
+  <UIElement class="inventory-header">
+    <Label id="InventoryTitle" class="inventory-title" text="Inventory System" />
+    <Button id="InventoryResetButton" class="small secondary" text="Reset" tooltip="Restore the default sample inventory loadout" />
+  </UIElement>
+  <Label id="InventorySubtitle" class="inventory-subtitle" text="Constraint-based 2D grid occupancy, rotation, weight enforcement, stack operations, and typed equipment slots." />
+  <UIElement class="inventory-metrics-card">
+    <UIElement class="inventory-metrics-row">
+      <Label id="InventoryMetricsOccupancy" class="inventory-metric-line" text="Cells: 0 / 40" />
+      <Label id="InventoryMetricsWeight" class="inventory-metric-line" text="Weight: 0.0 / 25.0 kg" />
+    </UIElement>
+    <UIElement class="inventory-weight-track">
+      <UIElement id="InventoryWeightFill" class="inventory-weight-fill" />
+    </UIElement>
+    <Label id="InventoryMetricsStatus" class="inventory-metric-status" text="Ready" />
+  </UIElement>
+  <UIElement class="inventory-scroll-host">
+    <ScrollView id="InventoryScroll" class="inspector-scrollview">
+      <UIElement id="InventoryFields" class="inventory-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>
