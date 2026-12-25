@@ -99,6 +99,13 @@ private:
     // Places the files once the point along `ray` is not on a mesh still being prepared for picking.
     void QueueDropOnPendingMesh(ECS::World& world, std::vector<std::filesystem::path> paths,
                                 const Mathematics::WorldRay& ray);
+    // Snaps immediately-placed dropped roots from their initial approximate/bounds hit
+    // to the exact surface point along `ray` once the target mesh finishes preparing for picking.
+    void SnapDroppedRootsWhenPickReady(ECS::World& world,
+                                       std::vector<ECS::EntityHandle> roots,
+                                       const Mathematics::WorldPosition& initialDropPos,
+                                       const Mathematics::WorldRay& ray,
+                                       std::string label);
     // Spawns a loaded model where a drop aimed: its entities, its exported materials, its place at the end of the
     // hierarchy. Returns the root, or an invalid handle (logged) when the model did not load.
     ECS::EntityHandle SpawnDroppedModel(ECS::World& world, Engine::Renderer::RenderServices& renderServices,

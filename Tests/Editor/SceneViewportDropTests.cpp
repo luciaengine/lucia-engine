@@ -7,6 +7,7 @@
 #include "../TestTempDir.h"
 #include "Assets/AssetManager.h"
 #include "Assets/DownloadPillOverlay.h"
+#include "Components/Transform.h"
 #include "DebugServer/PerformDropRequest.h"
 #include "ECS/World.h"
 #include "Editor/DragDropPayloads.h"
@@ -433,6 +434,76 @@ TEST(SceneViewportDropTests, CustomRegisteredPayloadIsAcceptedAndDroppedThroughR
     GameEngine::Editor::SceneViewportDropRegistry::Get().Unregister(typeId);
     EXPECT_FALSE(pane.AcceptsPayload(typeId));
     pane.Bind(SceneViewportBinding{});
+}
+
+TEST(SceneViewportDropTests, CustomRegisteredPayloadOnPendingMeshDropsImmediatelyAndSnapsWhenReady)
+{
+    struct PendingDropPayload
+    {
+        std::string Name;
+    };
+
+    static int s_SpawnCalls = 0;
+    s_SpawnCalls = 0;
+
+    const auto typeId = GameEngine::UI::Interaction::GetPayloadTypeId<PendingDropPayload>();
+    GameEngine::Editor::SceneViewportDropAcceptor acceptor{};
+    acceptor.CanDrop = [](const GameEngine::Editor::SceneViewportCustomDrop& drop)
+        -> GameEngine::UI::Interaction::DropFeedback
+    {
+        return {drop.World != nullptr, {}};
+    };
+    acceptor.PerformDrop = [](const GameEngine::Editor::SceneViewportCustomDrop& drop)
+        -> std::vector<GameEngine::ECS::EntityHandle>
+    {
+        ++s_SpawnCalls;
+        if (!drop.World)
+            return {};
+        const GameEngine::ECS::EntityHandle e = drop.World->CreateEntity();
+        GameEngine::Components::Transform xf{};
+        xf.Position = drop.DropPosition;
+        drop.World->AddComponent<GameEngine::Components::Transform>(e, xf);
+        return {e};
+    };
+    GameEngine::Editor::SceneViewportDropRegistry::Get().Register(typeId, acceptor);
+
+    GameEngine::Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+    {
+        GameEngine::Editor::SceneViewportDropRegistry::Get().Unregister(typeId);
+        GTEST_SKIP() << "no Vulkan device";
+    }
+    UIManager ui(device);
+    const TwoPanes panes = MountTwoPanes(ui);
+    BoundPanes bound;
+    bound.Bind(panes);
+
+    TestStubs::ReadyWaits().clear();
+    TestStubs::SceneViewNotices().clear();
+    TestStubs::DropPointIsOnPendingMesh() = true;
+
+    auto* dd = ui.GetDragDropManager();
+    ASSERT_NE(dd, nullptr);
+    GameEngine::UI::Interaction::DragPayload payload =
+        GameEngine::UI::Interaction::DragPayload::Create(PendingDropPayload{"English Oak"});
+    payload.DisplayLabel = "English Oak";
+    dd->BeginDrag(std::move(payload), {});
+    dd->UpdateHover(panes.Upper, kWindowWidth * 0.5f, kPaneHeight * 0.5f, 0);
+    dd->CommitDrop(0);
+
+    EXPECT_TRUE(TestStubs::SceneViewNotices().empty()) << "drop was refused with a notice";
+    EXPECT_EQ(s_SpawnCalls, 1) << "drop should place immediately instead of refusing";
+    const auto& waits = TestStubs::ReadyWaits();
+    ASSERT_EQ(waits.size(), 1u) << "drop did not queue exact-surface snap once picking finishes";
+    EXPECT_EQ(waits.front().Label, "English Oak");
+    EXPECT_FALSE(waits.front().IsReady()) << "should stay waiting while mesh is pending";
+    TestStubs::DropPointIsOnPendingMesh() = false;
+    EXPECT_TRUE(waits.front().IsReady()) << "should become ready once mesh finishes preparing";
+
+    TestStubs::ReadyWaits().clear();
+    GameEngine::Editor::SceneViewportDropRegistry::Get().Unregister(typeId);
+    for (SceneViewport* pane : {panes.Upper, panes.Lower})
+        pane->Bind(SceneViewportBinding{});
 }
 
 } // namespace

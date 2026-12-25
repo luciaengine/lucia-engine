@@ -377,10 +377,12 @@ void SceneViewportDrop::PerformOnlineAssetDrop(const Editor::OnlineAssetDragPayl
     bool texturedExistingMesh = false;
 
     // Texture drop: check if dropping on mesh and assign to material slot.
+    // Non-texture drops (models/placeholders) place immediately even on a pending mesh
+    // and auto-snap onto the exact surface once picking finishes.
     const bool isTextureDrop = (online.type == "textures");
     const Editor::SceneViewDropMesh dropMesh =
         isTextureDrop ? Editor::PickSceneViewDropMesh(ray, *world, PreviewEntities()) : Editor::SceneViewDropMesh{};
-    if (isTextureDrop ? dropMesh.Pending : dropPoint.OnPendingMesh)
+    if (isTextureDrop && dropMesh.Pending)
     {
         Editor::ShowSceneViewNotice(Editor::kDropOnPendingMeshNotice);
         return;
@@ -610,6 +612,11 @@ void SceneViewportDrop::PerformOnlineAssetDrop(const Editor::OnlineAssetDragPayl
             online.slug, items.size());
 
     CompleteSceneAssetDrop(*world, droppedRoots, before);
+    if (!isTextureDrop && dropPoint.OnPendingMesh && !droppedRoots.empty())
+    {
+        SnapDroppedRootsWhenPickReady(*world, std::move(droppedRoots), worldPos, ray,
+                                      online.name.empty() ? online.slug : online.name);
+    }
 }
 
 void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
@@ -635,11 +642,6 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
         ClearDropPreviewModel();
         const Mathematics::WorldRay ray = PointerRay(*controller, DragPointerInPane(*dragDrop));
         const Editor::SceneViewDropPoint dropPoint = Editor::ResolveSceneViewDropPoint(ray, *world, PreviewEntities());
-        if (dropPoint.OnPendingMesh)
-        {
-            Editor::ShowSceneViewNotice(Editor::kDropOnPendingMeshNotice);
-            return;
-        }
         const SceneViewportEdits::DropSelection before = CaptureSelectionBefore();
         const Editor::SceneViewportCustomDrop customDrop{
             request, world, services->Context, dropPoint.Position, &binding};
@@ -648,6 +650,8 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
         {
             SceneViewportEdits(*world, binding).MarkStructureChanged();
             CompleteSceneAssetDrop(*world, roots, before);
+            if (dropPoint.OnPendingMesh)
+                SnapDroppedRootsWhenPickReady(*world, roots, dropPoint.Position, ray, request.payload.DisplayLabel);
         }
         return;
     }
@@ -735,7 +739,37 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
             const Editor::SceneViewDropMesh dropMesh = Editor::PickSceneViewDropMesh(ray, *world, PreviewEntities());
             if (dropMesh.Pending)
             {
-                Editor::ShowSceneViewNotice(Editor::kDropOnPendingMeshNotice);
+                ECS::World* worldPtr = world;
+                Editor::RunWhenReady(
+                    [worldPtr, ray] { return !Editor::PickSceneViewDropMesh(ray, *worldPtr).Pending; },
+                    &m_Pane, worldPtr,
+                    [this, worldPtr, ray, filePath]
+                    {
+                        if (m_Pane.GetWorld() != worldPtr)
+                            return;
+                        const SceneViewportDropServices* svc = Services();
+                        if (!svc || !svc->Context || !svc->Context->Assets)
+                            return;
+                        const Editor::SceneViewDropMesh resolved =
+                            Editor::PickSceneViewDropMesh(ray, *worldPtr, PreviewEntities());
+                        if (!resolved.Entity.IsValid())
+                            return;
+                        auto& assetMgr = *svc->Context->Assets;
+                        const GUID materialGuid = assetMgr.ResolveAssetGuid(filePath);
+                        if (materialGuid.IsNull())
+                            return;
+                        if (!assetMgr.GetAsset(materialGuid))
+                            assetMgr.LoadAsset(materialGuid, AssetLoadResultCallback{});
+                        const SceneViewportBinding& b = m_Pane.GetBinding();
+                        auto command = std::make_unique<Editor::MaterialDropOnMeshCommand>(
+                            "Assign Material", worldPtr, resolved.Entity, materialGuid,
+                            b.OnDirty, b.Notifications);
+                        if (auto* undo = b.Undo)
+                            undo->Execute(std::move(command));
+                        else
+                            command->Do();
+                    },
+                    filePath.filename().string());
                 return;
             }
             const ECS::EntityHandle hitEntity = dropMesh.Entity;
@@ -766,7 +800,34 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
             const Editor::SceneViewDropMesh dropMesh = Editor::PickSceneViewDropMesh(ray, *world, PreviewEntities());
             if (dropMesh.Pending)
             {
-                Editor::ShowSceneViewNotice(Editor::kDropOnPendingMeshNotice);
+                ECS::World* worldPtr = world;
+                Editor::RunWhenReady(
+                    [worldPtr, ray] { return !Editor::PickSceneViewDropMesh(ray, *worldPtr).Pending; },
+                    &m_Pane, worldPtr,
+                    [this, worldPtr, ray, filePath]
+                    {
+                        if (m_Pane.GetWorld() != worldPtr)
+                            return;
+                        const SceneViewportDropServices* svc = Services();
+                        if (!svc || !svc->Context || !svc->Context->Assets)
+                            return;
+                        const Editor::SceneViewDropMesh resolved =
+                            Editor::PickSceneViewDropMesh(ray, *worldPtr, PreviewEntities());
+                        if (!resolved.Entity.IsValid())
+                            return;
+                        const GUID textureGuid = svc->Context->Assets->ResolveAssetGuid(filePath);
+                        if (textureGuid.IsNull())
+                            return;
+                        const SceneViewportBinding& b = m_Pane.GetBinding();
+                        auto command = std::make_unique<Editor::TextureDropOnMeshCommand>(
+                            "Assign Texture", worldPtr, resolved.Entity, textureGuid, "albedoMap", std::string(),
+                            b.OnDirty, b.Notifications);
+                        if (auto* undo = b.Undo)
+                            undo->Execute(std::move(command));
+                        else
+                            command->Do();
+                    },
+                    filePath.filename().string());
                 return;
             }
             const ECS::EntityHandle hitEntity = dropMesh.Entity;
@@ -847,6 +908,74 @@ void SceneViewportDrop::QueueDropOnPendingMesh(ECS::World& world, std::vector<st
             if (m_Pane.GetWorld() != worldPtr)
                 return;
             PlaceDroppedFiles(*worldPtr, paths, Editor::ResolveSceneViewDropPoint(ray, *worldPtr).Position);
+        },
+        std::move(label));
+}
+
+void SceneViewportDrop::SnapDroppedRootsWhenPickReady(ECS::World& world,
+                                                      std::vector<ECS::EntityHandle> roots,
+                                                      const Mathematics::WorldPosition& initialDropPos,
+                                                      const Mathematics::WorldRay& ray,
+                                                      std::string label)
+{
+    if (roots.empty())
+        return;
+
+    std::vector<Mathematics::WorldPosition> initialPositions;
+    std::vector<Mathematics::WorldPosition> offsets;
+    initialPositions.reserve(roots.size());
+    offsets.reserve(roots.size());
+    for (const ECS::EntityHandle& root : roots)
+    {
+        Mathematics::WorldPosition pos = initialDropPos;
+        if (root.IsValid() && world.IsValid(root))
+        {
+            if (const auto* xf = world.GetComponent<Components::Transform>(root))
+                pos = xf->Position;
+        }
+        initialPositions.push_back(pos);
+        offsets.push_back(Mathematics::WorldPosition{
+            pos.X - initialDropPos.X,
+            pos.Y - initialDropPos.Y,
+            pos.Z - initialDropPos.Z,
+        });
+    }
+
+    ECS::World* worldPtr = &world;
+    Editor::RunWhenReady(
+        [worldPtr, ray, roots] { return !Editor::ResolveSceneViewDropPoint(ray, *worldPtr, roots).OnPendingMesh; },
+        &m_Pane, worldPtr,
+        [this, worldPtr, ray, roots = std::move(roots),
+         initialPositions = std::move(initialPositions), offsets = std::move(offsets)]
+        {
+            if (m_Pane.GetWorld() != worldPtr)
+                return;
+            const Mathematics::WorldPosition exactPos =
+                Editor::ResolveSceneViewDropPoint(ray, *worldPtr, roots).Position;
+            bool anyMoved = false;
+            for (size_t i = 0; i < roots.size(); ++i)
+            {
+                const ECS::EntityHandle root = roots[i];
+                if (!root.IsValid() || !worldPtr->IsValid(root))
+                    continue;
+                auto* xf = worldPtr->GetComponentForWrite<Components::Transform>(root);
+                if (!xf)
+                    continue;
+                // Preserve manual user repositioning performed while the BVH was still building.
+                const double dx = xf->Position.X - initialPositions[i].X;
+                const double dy = xf->Position.Y - initialPositions[i].Y;
+                const double dz = xf->Position.Z - initialPositions[i].Z;
+                if (dx * dx + dy * dy + dz * dz > 1e-6)
+                    continue;
+                xf->Position = Mathematics::WorldPosition{
+                    exactPos.X + offsets[i].X,
+                    exactPos.Y + offsets[i].Y,
+                    exactPos.Z + offsets[i].Z,
+                };
+                anyMoved = true;
+            }
+            if (anyMoved)
+                SceneViewportEdits(*worldPtr, m_Pane.GetBinding()).MarkStructureChanged();
         },
         std::move(label));
 }
@@ -1146,6 +1275,17 @@ void SceneViewportDrop::SetDropPreview(const UI::Interaction::DropPreviewState& 
     }
 
     const auto& payload = dragDrop->GetPayload();
+
+    // Warm the picking BVH while dragging a custom registered item (e.g. Tree Generator) over the Scene View.
+    if (Editor::SceneViewportDropRegistry::Get().Accepts(payload.TypeId))
+    {
+        if (ECS::World* world = m_Pane.GetWorld())
+        {
+            const Mathematics::WorldRay ray = PointerRay(*controller, DragPointerInPane(*dragDrop));
+            (void)Editor::ResolveSceneViewDropPoint(ray, *world, PreviewEntities());
+        }
+        return;
+    }
 
     // Online asset (Polyhaven): show 3D model if downloaded, billboard if not.
     if (const auto* onlinePayload = payload.TryGet<Editor::OnlineAssetDragPayload>())
