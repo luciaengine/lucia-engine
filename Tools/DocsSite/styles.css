@@ -2,8 +2,8 @@
 :root {
   color-scheme: dark;
   --bg: #100e14;
-  --bg-elevated: #17141d;
-  --bg-card: #1b1723;
+  --bg-elevated: #202020;
+  --bg-card: #202020;
   --bg-code: #14111a;
   --bg-header: rgba(16, 14, 20, 0.78);
   --text: #eee9df;
@@ -804,7 +804,7 @@ a:hover { color: #99cbff; }
 
 .doc-card:hover {
   border-color: rgba(92, 168, 255, 0.48);
-  background: #1a2130;
+  background: #282828;
   transform: translateY(-1px);
 }
 
@@ -895,9 +895,10 @@ a:hover { color: #99cbff; }
   border-radius: var(--radius);
   border: 1px solid var(--line);
   background: var(--bg-elevated);
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.page-nav-link:hover { border-color: rgba(92, 168, 255, 0.48); }
+.page-nav-link:hover { border-color: rgba(92, 168, 255, 0.48); background: #282828; }
 .page-nav-link.next { text-align: right; }
 .page-nav-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .page-nav-title { font-family: var(--font-sans); font-size: 16px; font-weight: 600; color: var(--text); margin-top: 3px; }
