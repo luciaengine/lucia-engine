@@ -4,6 +4,13 @@
 
 # Lucia Engine
 
+[![Release](https://img.shields.io/github/v/release/luciaengine/lucia-engine?include_prereleases&label=Release&color=7B5CD6)](https://github.com/luciaengine/lucia-engine/releases)
+[![License](https://img.shields.io/github/license/luciaengine/lucia-engine?color=007ACC)](LICENSE)
+[![Weekly Release](https://img.shields.io/github/actions/workflow/status/luciaengine/lucia-engine/weekly-release.yml?label=Weekly%20Release)](https://github.com/luciaengine/lucia-engine/actions/workflows/weekly-release.yml)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
+![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
+![Vulkan | Metal](https://img.shields.io/badge/Vulkan%20%7C%20Metal-GPU%20Driven-AC162C?logo=vulkan&logoColor=white)
+
 **Website:** [luciaengine.com](https://luciaengine.com/)
 
 Lucia Engine is an open-source game engine sharing its foundations with [Open Engine](https://github.com/Game-Crafters-Guild/OpenEngine).

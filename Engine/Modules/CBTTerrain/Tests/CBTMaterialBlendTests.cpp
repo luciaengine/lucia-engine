@@ -315,3 +315,58 @@ TEST(CBTMaterialBlend, ThreeLayerSelectionHandlesTiedMinimaAndEmptyChannels)
         EXPECT_EQ(pair[i], i % 2 == 0 ? 0.0f : 0.5f);
     }
 }
+
+TEST(CBTMaterialBlend, HeightBlendZeroContrastIsExactIdentity)
+{
+    const vec4 w(0.35f, 0.45f, 0.20f, 0.0f);
+    const vec4 h(0.0f, 1.0f, 0.9f, 0.5f);
+    const vec4 out = K3::CBT_HeightBlendWeights(w, h, 0.0f);
+    for (int i = 0; i < 4; ++i)
+        EXPECT_FLOAT_EQ(out[i], w[i]);
+}
+
+TEST(CBTMaterialBlend, HeightBlendEqualHeightsPreservesLinearWeights)
+{
+    const vec4 w(0.30f, 0.50f, 0.20f, 0.0f);
+    const vec4 h(0.5f, 0.5f, 0.5f, 0.5f);
+    const vec4 out = K3::CBT_HeightBlendWeights(w, h, 0.85f);
+    for (int i = 0; i < 4; ++i)
+        EXPECT_NEAR(out[i], w[i], kSumTolerance);
+}
+
+TEST(CBTMaterialBlend, HeightBlendFavorsRaisedLayerAtBoundary)
+{
+    const vec4 w(0.5f, 0.5f, 0.0f, 0.0f);
+    const vec4 h(0.15f, 0.90f, 0.0f, 0.0f);
+    const vec4 out = K3::CBT_HeightBlendWeights(w, h, 0.8f);
+    EXPECT_GT(out[1], 0.85f) << "raised layer should dominate a 50/50 transition";
+    EXPECT_LT(out[0], 0.15f);
+    EXPECT_EQ(out[2], 0.0f);
+    EXPECT_EQ(out[3], 0.0f);
+    EXPECT_NEAR(Sum(out), 1.0f, kSumTolerance);
+}
+
+TEST(CBTMaterialBlend, HeightBlendZeroWeightNeverPopsIn)
+{
+    const vec4 w(0.99f, 0.01f, 0.0f, 0.0f);
+    const vec4 h(0.0f, 1.0f, 1.0f, 1.0f);
+    const vec4 out = K3::CBT_HeightBlendWeights(w, h, 1.0f);
+    EXPECT_EQ(out[2], 0.0f);
+    EXPECT_EQ(out[3], 0.0f);
+    EXPECT_GT(out[0], 0.95f) << "1% weight must stay small even at maximum height and contrast";
+    EXPECT_NEAR(Sum(out), 1.0f, kSumTolerance);
+}
+
+TEST(CBTMaterialBlend, HeightBlendOutputsAreFiniteAndNormalized)
+{
+    const vec4 w(0.4f, 0.3f, 0.2f, 0.1f);
+    const vec4 h(0.95f, 0.05f, 0.6f, 0.3f);
+    const vec4 out = K3::CBT_HeightBlendWeights(w, h, 0.65f);
+    for (int i = 0; i < 4; ++i)
+        EXPECT_TRUE(std::isfinite(out[i]));
+    EXPECT_NEAR(Sum(out), 1.0f, kSumTolerance);
+
+    const vec4 zero = K3::CBT_HeightBlendWeights(vec4(0.0f), h, 1.0f);
+    for (int i = 0; i < 4; ++i)
+        EXPECT_EQ(zero[i], 0.0f);
+}

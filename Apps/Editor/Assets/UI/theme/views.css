@@ -90,6 +90,69 @@
 	background-repeat: no-repeat;
 }
 
+.grid-cell.icon-preset .thumb {
+	background-image: url("editor:Icons/color-filter.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.grid-cell.icon-preset-grass .thumb {
+	background-image: url("editor:Icons/grass.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.grid-cell.icon-preset-ocean .thumb {
+	background-image: url("editor:Icons/ocean.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.grid-cell.icon-preset-terrain-materials .thumb {
+	background-image: url("editor:Icons/terrain.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.grid-cell.icon-preset-day-cycle .thumb {
+	background-image: url("editor:Icons/skyenvironment.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.grid-cell.icon-preset-particles .thumb {
+	background-image: url("editor:Icons/sparkles.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.grid-cell.icon-preset-graph .thumb {
+	background-image: url("editor:Icons/GameLogicGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
 .grid-cell .thumb {
 	width: 80px;
 	height: 80px;
@@ -1083,6 +1146,69 @@ ListView {
 	background-repeat: no-repeat;
 }
 
+.list-item.icon-preset .list-item-icon {
+	background-image: url("editor:Icons/color-filter.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.list-item.icon-preset-grass .list-item-icon {
+	background-image: url("editor:Icons/grass.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.list-item.icon-preset-ocean .list-item-icon {
+	background-image: url("editor:Icons/ocean.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.list-item.icon-preset-terrain-materials .list-item-icon {
+	background-image: url("editor:Icons/terrain.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.list-item.icon-preset-day-cycle .list-item-icon {
+	background-image: url("editor:Icons/skyenvironment.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.list-item.icon-preset-particles .list-item-icon {
+	background-image: url("editor:Icons/sparkles.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
+.list-item.icon-preset-graph .list-item-icon {
+	background-image: url("editor:Icons/GameLogicGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(170, 170, 170, 1.0);
+	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+}
+
 .list-item:hover,
 .list-item.hover {
 	background-color: var(--ui_color_bg_item_hover);
@@ -1236,6 +1362,45 @@ ListView {
 
 .tree .tree-item.asset-tree-materials-folder .tree-folder-icon {
 	background-image: url("editor:Icons/material.svg");
+	background-image-tint: rgba(255, 255, 255, 0.92);
+}
+
+.tree .tree-item.presets-section .tree-title {
+	font-weight: 500;
+}
+
+.tree .tree-item.icon-preset .tree-folder-icon {
+	background-image: url("editor:Icons/color-filter.svg");
+	background-image-tint: rgba(255, 255, 255, 0.92);
+}
+
+.tree .tree-item.icon-preset-grass .tree-folder-icon {
+	background-image: url("editor:Icons/grass.svg");
+	background-image-tint: rgba(255, 255, 255, 0.92);
+}
+
+.tree .tree-item.icon-preset-ocean .tree-folder-icon {
+	background-image: url("editor:Icons/ocean.svg");
+	background-image-tint: rgba(255, 255, 255, 0.92);
+}
+
+.tree .tree-item.icon-preset-terrain-materials .tree-folder-icon {
+	background-image: url("editor:Icons/terrain.svg");
+	background-image-tint: rgba(255, 255, 255, 0.92);
+}
+
+.tree .tree-item.icon-preset-day-cycle .tree-folder-icon {
+	background-image: url("editor:Icons/skyenvironment.svg");
+	background-image-tint: rgba(255, 255, 255, 0.92);
+}
+
+.tree .tree-item.icon-preset-particles .tree-folder-icon {
+	background-image: url("editor:Icons/sparkles.svg");
+	background-image-tint: rgba(255, 255, 255, 0.92);
+}
+
+.tree .tree-item.icon-preset-graph .tree-folder-icon {
+	background-image: url("editor:Icons/GameLogicGraph.svg");
 	background-image-tint: rgba(255, 255, 255, 0.92);
 }
 

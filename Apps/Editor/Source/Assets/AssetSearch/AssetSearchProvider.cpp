@@ -214,14 +214,25 @@ std::string AssetSearchProvider::GetIconClassForType(AssetType type)
     case AssetType::Font:           return "icon-font";
     case AssetType::Prefab:         return "icon-prefab";
     case AssetType::OceanDepthCache:
-    case AssetType::OceanWaveSpectrum:
     case AssetType::OceanFFTCollision:
+        return "icon-unknown";
+    case AssetType::OceanWaveSpectrum:
     case AssetType::OceanSettings:
     case AssetType::OceanPreset:
-        return "icon-unknown";
+        return "icon-preset-ocean";
+    case AssetType::TerrainMaterialLibrary:
+    case AssetType::TerrainHeightmap:
+    case AssetType::TerrainHeightLayer:
+        return "icon-preset-terrain-materials";
+    case AssetType::DayCycleProfile:
+        return "icon-preset-day-cycle";
+    case AssetType::ParticleStack:
+        return "icon-preset-particles";
     case AssetType::UILayout:       return "icon-unknown";
     case AssetType::UIStyle:        return "icon-unknown";
-    case AssetType::Graph:          return "icon-unknown";
+    case AssetType::Graph:
+    case AssetType::AnimationGraph:
+        return "icon-preset-graph";
     case AssetType::XML:            return "icon-unknown";
     default:                        return "icon-unknown";
     }

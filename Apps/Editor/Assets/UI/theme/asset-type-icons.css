@@ -59,4 +59,32 @@
 	background-image-tint: var(--ui_color_text_bright);
 }
 
+.asset-type-icon.icon-preset {
+	background-image: url("editor:Icons/color-filter.svg");
+}
+
+.asset-type-icon.icon-preset-grass {
+	background-image: url("editor:Icons/grass.svg");
+}
+
+.asset-type-icon.icon-preset-ocean {
+	background-image: url("editor:Icons/ocean.svg");
+}
+
+.asset-type-icon.icon-preset-terrain-materials {
+	background-image: url("editor:Icons/terrain.svg");
+}
+
+.asset-type-icon.icon-preset-day-cycle {
+	background-image: url("editor:Icons/skyenvironment.svg");
+}
+
+.asset-type-icon.icon-preset-particles {
+	background-image: url("editor:Icons/sparkles.svg");
+}
+
+.asset-type-icon.icon-preset-graph {
+	background-image: url("editor:Icons/GameLogicGraph.svg");
+}
+
 /* `icon-font` has no glyph in the editor's icon set and shows none. */

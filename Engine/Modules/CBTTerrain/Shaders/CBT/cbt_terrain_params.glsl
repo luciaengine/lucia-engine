@@ -87,6 +87,7 @@ struct TerrainParamsEntry
     float GrassGroomingStrength;
     float GrassGroomingDirection;
     float GrassStormFlatten;
+    float HeightBlendContrast;
 };
 
 layout(std430, set = 2, binding = 1) readonly buffer TerrainParamsBuffer

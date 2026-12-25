@@ -986,6 +986,11 @@ set(EDITOR_TEST_SOURCES
 	AssetPickerMountTests.cpp
 	# A replaced asset search's listing job adds nothing to the newer search (AssetSearchProvider).
 	AssetSearchGenerationTests.cpp
+	AssetPresetCategoriesTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetPresetCategories.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolderManager.cpp
 	# DeleteAssetPaths refuses a weakly-canonical path that is not strictly
 	# under AssetsRoot (symlink-to-Documents). Header-only guard, same helper
 	# the controller calls; AssetsBrowserController.cpp is not in this target.
@@ -2836,6 +2841,7 @@ add_test(NAME ProjectPickerModalTests
 # of DDS and KTX2 files, and no size for a header that is cut short.
 add_executable(AssetsListDimensionsTests
 	AssetsListDimensionsTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetPresetCategories.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorAssetsVirtualLibraryRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp

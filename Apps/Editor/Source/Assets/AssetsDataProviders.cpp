@@ -170,6 +170,8 @@ void AssetsTreeDataProvider::SetRootsFromDirectory(const std::filesystem::path& 
     m_Populated.clear();
     m_IndexById.clear();
     m_IdByPath.clear();
+    m_PresetCategories.clear();
+    m_PresetCategoryIds.clear();
     m_NextId = 1;
 
     std::error_code ec;
@@ -202,6 +204,7 @@ void AssetsTreeDataProvider::SetRootsFromDirectory(const std::filesystem::path& 
         m_IdByPath[root.key] = root.id;
 
     RefreshVirtualLibraries();
+    RefreshPresets();
     RefreshOnlineAssets();
     MarkAllChanged();
 }
@@ -308,6 +311,11 @@ void AssetsTreeDataProvider::EnsureChildrenBuilt(TreeId parent) const {
     
     // Skip smart folder nodes - they don't have filesystem children
     if (self->m_Nodes[parentIndex].isSmartFolder)
+    {
+        return;
+    }
+    // Skip preset nodes - children are built in RefreshPresets
+    if (self->m_Nodes[parentIndex].isPreset)
     {
         return;
     }
@@ -551,7 +559,7 @@ bool AssetsTreeDataProvider::IsAssetsRoot(TreeId id) const
     if (it == m_IndexById.end())
         return false;
     const Node& n = m_Nodes[it->second];
-    if (n.path.empty() || n.isSmartFolder)
+    if (n.path.empty() || n.isSmartFolder || n.isPreset || n.isOnlineAsset)
         return false;
     return std::find(m_Roots.begin(), m_Roots.end(), id) != m_Roots.end();
 }
@@ -580,6 +588,148 @@ void AssetsTreeDataProvider::SetSmartFoldersAtTop(bool atTop)
         m_SmartFoldersAtTop = atTop;
         RefreshSmartFolders();
     }
+}
+
+bool AssetsTreeDataProvider::RefreshPresets()
+{
+    std::vector<PresetCategoryInfo> discovered = DiscoverPresetCategories(m_RootDir);
+
+    bool unchanged = (discovered.size() == m_PresetCategories.size());
+    if (unchanged)
+    {
+        for (size_t i = 0; i < discovered.size(); ++i)
+        {
+            const auto& a = discovered[i];
+            const auto& b = m_PresetCategories[i];
+            if (a.Id != b.Id || a.Label != b.Label || a.IconClass != b.IconClass || a.Files != b.Files)
+            {
+                unchanged = false;
+                break;
+            }
+        }
+    }
+    if (unchanged)
+        return false;
+
+    m_PresetCategories = std::move(discovered);
+
+    m_Populated.erase(kPresetsSectionId);
+    for (TreeId cid : m_PresetCategoryIds)
+        m_Populated.erase(cid);
+
+    m_Roots.erase(
+        std::remove_if(m_Roots.begin(), m_Roots.end(),
+            [this](TreeId id) { return IsPresetsSection(id) || IsPresetCategory(id); }),
+        m_Roots.end());
+
+    m_PresetCategoryIds.clear();
+
+    m_Nodes.erase(
+        std::remove_if(m_Nodes.begin(), m_Nodes.end(),
+            [](const Node& n) { return n.isPreset; }),
+        m_Nodes.end());
+
+    m_IndexById.clear();
+    for (size_t i = 0; i < m_Nodes.size(); ++i)
+        m_IndexById[m_Nodes[i].id] = i;
+
+    if (m_PresetCategories.empty())
+    {
+        MarkAllChanged();
+        return true;
+    }
+
+    Node sectionNode{};
+    sectionNode.id = kPresetsSectionId;
+    sectionNode.label = "Presets";
+    sectionNode.expandable = true;
+    sectionNode.isPreset = true;
+    m_Nodes.push_back(std::move(sectionNode));
+    m_IndexById[kPresetsSectionId] = m_Nodes.size() - 1;
+
+    // Insert right before bottom-placed Online Assets so the tree reads:
+    // Smart Folders -> Assets -> Presets -> Online Assets.
+    auto onlineIt = std::find(m_Roots.begin(), m_Roots.end(), kOnlineAssetsSectionId);
+    if (onlineIt != m_Roots.end() && !m_OnlineAssetsAtTop)
+        m_Roots.insert(onlineIt, kPresetsSectionId);
+    else
+        m_Roots.push_back(kPresetsSectionId);
+
+    TreeId nextCategoryId = kPresetCategoryIdBase;
+    const size_t sectionIdx = m_IndexById[kPresetsSectionId];
+    for (const auto& cat : m_PresetCategories)
+    {
+        Node catNode{};
+        catNode.id = nextCategoryId++;
+        catNode.label = cat.Label;
+        catNode.expandable = false;
+        catNode.isPreset = true;
+        catNode.presetCategoryId = cat.Id;
+        catNode.presetIconClass = cat.IconClass;
+
+        const TreeId catId = catNode.id;
+        m_Nodes.push_back(std::move(catNode));
+        m_IndexById[catId] = m_Nodes.size() - 1;
+        m_PresetCategoryIds.push_back(catId);
+        m_Nodes[sectionIdx].children.push_back(catId);
+        m_Populated.insert(catId);
+    }
+
+    m_Populated.insert(kPresetsSectionId);
+    MarkAllChanged();
+    return true;
+}
+
+bool AssetsTreeDataProvider::IsPresetsSection(TreeId id) const
+{
+    return id == kPresetsSectionId;
+}
+
+bool AssetsTreeDataProvider::IsPresetCategory(TreeId id) const
+{
+    if (id == kPresetsSectionId)
+        return false;
+    auto it = m_IndexById.find(id);
+    if (it == m_IndexById.end())
+        return false;
+    const Node& node = m_Nodes[it->second];
+    return node.isPreset && !node.presetCategoryId.empty();
+}
+
+std::string AssetsTreeDataProvider::GetPresetCategoryId(TreeId id) const
+{
+    auto it = m_IndexById.find(id);
+    if (it == m_IndexById.end())
+        return {};
+    return m_Nodes[it->second].presetCategoryId;
+}
+
+std::string AssetsTreeDataProvider::GetPresetCategoryIconClass(TreeId id) const
+{
+    auto it = m_IndexById.find(id);
+    if (it == m_IndexById.end())
+        return {};
+    return m_Nodes[it->second].presetIconClass;
+}
+
+std::vector<std::filesystem::path> AssetsTreeDataProvider::GetPresetCategoryFiles(const std::string& categoryId) const
+{
+    for (const auto& cat : m_PresetCategories)
+    {
+        if (cat.Id == categoryId)
+            return cat.Files;
+    }
+    return {};
+}
+
+TreeId AssetsTreeDataProvider::GetTreeIdForPresetCategory(const std::string& categoryId) const
+{
+    for (const auto& node : m_Nodes)
+    {
+        if (node.isPreset && node.presetCategoryId == categoryId)
+            return node.id;
+    }
+    return 0;
 }
 
 void AssetsTreeDataProvider::SetOnlineAssetsAtTop(bool atTop)

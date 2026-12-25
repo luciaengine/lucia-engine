@@ -753,6 +753,14 @@ static void AddMaterialLayersSection(const InspectorContext& ctx, const Componen
         "How far a film of water makes wet ground glossy. 1 is physical. 0 keeps wet ground its "
         "dry gloss, for a look with fewer reflections. The grass on this terrain follows it.",
         {}, 0.0f, 1.0f);
+    AddComponentFloatRowWithDrag<Components::Terrain>(
+        content, "Height Blend", terrain.HeightBlendContrast, ctx.World, ctx.Entity,
+        ctx.ChangeNotifications, ctx.Undo, "Change Terrain Height Blend",
+        [](Components::Terrain& u, float v) { u.HeightBlendContrast = Math::Clamp01(v); }, 0.65f,
+        "Strength of height-based texture blending between terrain layers. 0 uses linear alpha "
+        "blending; higher values let raised rock, pebbles, and ridges poke through grass, dirt, "
+        "and snow transitions.",
+        {}, 0.0f, 1.0f);
 
     AssetField* libraryField = InspectorUI::AddAssetFieldRow(
         content, "Material Library", terrain.MaterialLibraryGuid.ToGuid(),

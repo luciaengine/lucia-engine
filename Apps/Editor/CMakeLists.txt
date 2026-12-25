@@ -150,6 +150,7 @@ set(EDITOR_SOURCES
     Source/Assets/AssetsFolderDropRegistry.cpp
     Source/Editor/Assets/EditorAssetActionsInstall.cpp
     Source/Editor/Assets/ElementThumbnails.cpp
+    Source/Assets/AssetPresetCategories.cpp
     Source/Assets/AssetsDataProviders.cpp
     Source/Assets/DownloadPillOverlay.cpp
     Source/Assets/Polyhaven/PolyhavenDownloadManager.cpp

@@ -94,6 +94,7 @@ struct TerrainParamsEntry
     float GrassGroomingStrength;
     float GrassGroomingDirection;
     float GrassStormFlatten;
+    float HeightBlendContrast;
 };
 
 struct GrassBladeInstance

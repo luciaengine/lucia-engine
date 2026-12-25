@@ -2206,6 +2206,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 params.MaterialTiling = terrain.MaterialTiling;
                 params.WetDarkening = terrain.WetDarkening;
                 params.WetGloss = terrain.WetGloss;
+                params.HeightBlendContrast = terrain.HeightBlendContrast;
                 params.LayerCount = Terrain::kMaxTerrainMaterialLayers;
                 AppendTerrainMaterials(params, materialTable, terrain,
                                        feature->MaterialLibraries().Get(
@@ -2644,6 +2645,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             params.MaterialTiling = terrain.MaterialTiling;
             params.WetDarkening = terrain.WetDarkening;
             params.WetGloss = terrain.WetGloss;
+            params.HeightBlendContrast = terrain.HeightBlendContrast;
             params.LayerCount = Terrain::kMaxTerrainMaterialLayers;
             AppendTerrainMaterials(params, materialTable, terrain,
                                    feature->MaterialLibraries().Get(

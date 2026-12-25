@@ -147,6 +147,8 @@ public:
     void SetSmartFolderController(SmartFolderController* controller);
     void RefreshSmartFolders();
     void SelectSmartFolder(const std::string& smartFolderId);
+    void RefreshPresets(bool forceReloadView = false);
+    void SelectPresetCategory(const std::string& categoryId);
     int GetVisibleItemCount() const;
     std::filesystem::path GetVisibleDirectory() const;
     void SetSmartFoldersAtTop(bool atTop);
@@ -320,6 +322,8 @@ private:
     void FirePendingInspectorSelect();
     void CheckPendingInspectorSelect();
     void ClearAssetItemSelectionForDatasetSwitch();
+    void ShowPresetsSectionInGrid();
+    void ClearPresetSelection();
     std::shared_ptr<void> HoldInspectorAssetFireSuppression();
 
     // The folder a drop on each view lands in.
@@ -381,6 +385,8 @@ private:
     bool m_ListFontSizePrefsLoaded = false;
     bool m_SmartFoldersExpandedOnStartup = false;
     bool m_SmartFoldersStartupExpansionApplied = false;
+    bool m_PresetsSectionSelected = false;
+    std::string m_SelectedPresetCategoryId;
 
     // Editor-level helper for native context menus in the Assets grid.
     std::unique_ptr<EditorContextMenu> m_ContextMenu;

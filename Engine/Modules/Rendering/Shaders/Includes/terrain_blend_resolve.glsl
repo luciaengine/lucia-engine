@@ -160,6 +160,77 @@ vec4 CBT_ResolveBlendWeights(vec4 weights, uint roles[4])
 {
     return CBT_SelectTopWeights(CBT_FoldDuplicateRoles(weights, roles));
 }
+
+// Continuous, zero-pop height-based texture blending (height-lerp). Modulates each active
+// layer's score by its micro-height within [0, 1] scaled by w * (1 - w) so zero-weight layers
+// stay strictly zero without popping, equal heights reduce to linear blending, and contrast 0
+// returns `weights` unmodified.
+vec4 CBT_HeightBlendWeights(vec4 weights, vec4 heights, float contrast)
+{
+    float c = min(max(contrast, 0.0f), 1.0f);
+    if (c <= 0.0f)
+        return weights;
+
+    float wSum = 0.0f;
+    float hMean = 0.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        float w = weights[i];
+        if (w <= 0.0f)
+            continue;
+        float h = min(max(heights[i], 0.0f), 1.0f);
+        wSum += w;
+        hMean += w * h;
+    }
+    if (wSum <= 0.0f)
+        return weights;
+    hMean /= wSum;
+
+    // Scale contrast by weighted height spread so equal-height layers preserve linear weights
+    // exactly and emerging zero-weight layers stay strictly continuous without popping.
+    float hDiff = 0.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        float w = weights[i];
+        if (w <= 0.0f)
+            continue;
+        float h = min(max(heights[i], 0.0f), 1.0f);
+        float d = h - hMean;
+        hDiff += w * (d < 0.0f ? -d : d);
+    }
+    float effC = c * min((hDiff / wSum) * 6.0f, 1.0f);
+    if (effC <= 0.0f)
+        return weights;
+
+    float maxScore = -1.0f;
+    vec4 score = vec4(0.0f);
+    for (int i = 0; i < 4; ++i)
+    {
+        float w = weights[i];
+        if (w <= 0.0f)
+            continue;
+        float h = min(max(heights[i], 0.0f), 1.0f);
+        float s = w + (h * 2.0f - 1.0f) * w * (1.0f - w) * (1.6f * effC);
+        score[i] = s;
+        maxScore = max(maxScore, s);
+    }
+    if (maxScore <= 0.0f)
+        return weights;
+
+    float depth = 1.0f + (0.22f - 1.0f) * effC;
+    float cutoff = maxScore - depth;
+    vec4 outW = vec4(0.0f);
+    float sum = 0.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (weights[i] <= 0.0f)
+            continue;
+        float v = max(score[i] - cutoff, 0.0f);
+        outW[i] = v;
+        sum += v;
+    }
+    return sum > 0.0f ? outW / sum : weights;
+}
 // GE_SHARED_BLEND_SELECTION_END
 
 #endif // GE_TERRAIN_BLEND_RESOLVE_DECLARED

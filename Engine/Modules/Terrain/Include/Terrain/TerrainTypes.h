@@ -294,9 +294,10 @@ struct TerrainGPUParams
     float32 GrassGroomingStrength = 0.0f;
     float32 GrassGroomingDirection = 0.0f;
     float32 GrassStormFlatten = 0.0f;
+    float32 HeightBlendContrast = 0.65f;
 };
 
-static_assert(sizeof(TerrainGPUParams) == 336, "TerrainGPUParams must be 336 bytes");
+static_assert(sizeof(TerrainGPUParams) == 340, "TerrainGPUParams must be 340 bytes");
 
 // Blades per square metre at the camera for this row, in the units the row's mode actually places:
 // cards for a texture-card terrain, blades otherwise. The placement kernels select the same way, so

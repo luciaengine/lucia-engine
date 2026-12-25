@@ -1,4 +1,5 @@
 #include "Assets/AssetsBrowserController.h"
+#include "Assets/AssetPresetCategories.h"
 #include "Assets/AssetsDropDestination.h"
 #include "Assets/AssetsFolderDropRegistry.h"
 #include "Assets/AssetDeletePathGuard.h"
@@ -235,6 +236,8 @@ namespace
             s.insert(7, "/");
         else if (s.rfind("polyhaven:/", 0) == 0 && s.rfind("polyhaven://", 0) != 0)
             s.insert(10, "/");
+        else if (s.rfind("preset:/", 0) == 0 && s.rfind("preset://", 0) != 0)
+            s.insert(7, "/");
         return s;
     }
 
@@ -260,6 +263,7 @@ namespace
         const std::string s = NormalizeVirtualAssetPathString(p);
         return s.rfind("online://", 0) == 0 ||
                s.rfind("polyhaven://", 0) == 0 ||
+               s.rfind("preset://", 0) == 0 ||
                Editor::EditorAssetsVirtualLibraryRegistry::Get().IsVirtualUri(s);
     }
 
@@ -537,6 +541,8 @@ AssetsBrowserController::ResolveTreeDropFolder(const UI::Interaction::DropReques
         row = Editor::AssetsTreeDropRow::None;
     else if (m_TreeProvider->IsSmartFolder(target) || m_TreeProvider->IsSmartFoldersSection(target))
         row = Editor::AssetsTreeDropRow::SmartFolder;
+    else if (m_TreeProvider->IsPresetsSection(target) || m_TreeProvider->IsPresetCategory(target))
+        row = Editor::AssetsTreeDropRow::None;
     else if (m_TreeProvider->IsOnlineAssetsSection(target) || m_TreeProvider->IsPolyhaven(target) ||
              m_TreeProvider->IsPolyhavenCategory(target) || m_TreeProvider->IsPolyhavenCategoryChild(target))
         row = Editor::AssetsTreeDropRow::OnlineAssets;
@@ -1188,6 +1194,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                     continue;
                 if (m_TreeProvider->IsSmartFolder(tid) || m_TreeProvider->IsSmartFoldersSection(tid))
                     continue;
+                if (m_TreeProvider->IsPresetsSection(tid) || m_TreeProvider->IsPresetCategory(tid))
+                    continue;
                 if (m_TreeProvider->IsOnlineAssetsSection(tid) || m_TreeProvider->IsPolyhaven(tid) || m_TreeProvider->IsPolyhavenCategory(tid) || m_TreeProvider->IsPolyhavenCategoryChild(tid))
                     continue;
                 p.paths.push_back(m_TreeProvider->GetPath(tid));
@@ -1255,9 +1263,31 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             
             // Check if this is the smart folders section (don't navigate, but clear inspector)
             if (m_TreeProvider->IsSmartFoldersSection(id)) {
+                ClearPresetSelection();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
                 return;
+            }
+
+            // Presets section: show discovered preset categories as visual virtual folders
+            if (m_TreeProvider->IsPresetsSection(id)) {
+                if (m_SmartFolderController)
+                    m_SmartFolderController->ClearSelection();
+                m_PolyhavenTypeKey.clear();
+                m_PresetsSectionSelected = true;
+                m_SelectedPresetCategoryId.clear();
+                ClearAssetItemSelectionForDatasetSwitch();
+                ShowPresetsSectionInGrid();
+                return;
+            }
+
+            // Individual preset category: list matching preset files across Assets/
+            if (m_TreeProvider->IsPresetCategory(id)) {
+                const std::string catId = m_TreeProvider->GetPresetCategoryId(id);
+                if (!catId.empty()) {
+                    SelectPresetCategory(catId);
+                    return;
+                }
             }
             
             // Virtual library node (registered via EditorAssetsVirtualLibraryRegistry)
@@ -1272,6 +1302,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             // Online Assets section: show child nodes (e.g. "Polyhaven") as virtual folders
             if (m_TreeProvider->IsOnlineAssetsSection(id)) {
                 ClearActiveVirtualLibrary();
+                ClearPresetSelection();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
                 m_PolyhavenTypeKey.clear();
@@ -1290,6 +1321,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             }
             // Polyhaven root: show type nodes (HDRIs, Textures, Models) as virtual folders
             if (m_TreeProvider->IsPolyhaven(id)) {
+                ClearPresetSelection();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
                 m_PolyhavenTypeKey.clear();
@@ -1309,6 +1341,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             }
             // Polyhaven type node (HDRIs, Textures, Models): show category children as virtual folders
             if (m_TreeProvider->IsPolyhavenCategory(id)) {
+                ClearPresetSelection();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
                 m_PolyhavenTypeKey.clear();
@@ -1340,7 +1373,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             
             auto path = m_TreeProvider->GetPath(id);
             if (!path.empty() && m_Tree) {
-                // Clear smart folder / Polyhaven / virtual library selection
+                // Clear smart folder / preset / Polyhaven / virtual library selection
+                ClearPresetSelection();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
                 m_PolyhavenTypeKey.clear();
@@ -1376,6 +1410,10 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         m_Tree->SetOnContextMenu([this](TreeId id, float x, float y)
                                  {
             if (!m_TreeProvider || !m_GridProvider || !m_ContextMenu || !m_Context) return;
+
+            // Presets section and categories have no directory context menu.
+            if (m_TreeProvider->IsPresetsSection(id) || m_TreeProvider->IsPresetCategory(id))
+                return;
 
             // Handle Smart Folders section header
             if (m_TreeProvider->IsSmartFoldersSection(id))
@@ -1438,7 +1476,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 return;
             m_Rename.OnRowBound(*row, m_TreeProvider->GetPath(id));
 
-            // Smart folder row styling
+            // Smart folder & preset row styling
             if (m_TreeProvider->IsSmartFolder(id))
             {
                 row->AddClass("smart-folder");
@@ -1453,6 +1491,27 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             {
                 row->RemoveClass("smart-folder");
                 row->RemoveClass("smart-folders-section");
+            }
+
+            for (const char* cls : AllPresetIconClasses())
+                row->RemoveClass(cls);
+            if (m_TreeProvider->IsPresetsSection(id))
+            {
+                row->AddClass("presets-section");
+                row->RemoveClass("preset-category");
+            }
+            else if (m_TreeProvider->IsPresetCategory(id))
+            {
+                row->AddClass("preset-category");
+                row->RemoveClass("presets-section");
+                const std::string presetIconClass = m_TreeProvider->GetPresetCategoryIconClass(id);
+                if (!presetIconClass.empty())
+                    row->AddClass(presetIconClass);
+            }
+            else
+            {
+                row->RemoveClass("presets-section");
+                row->RemoveClass("preset-category");
             }
 
             RefreshCachedVcsUiSettings();
@@ -1528,10 +1587,11 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 row->AddChild(std::move(newIcon));
             }
 
-            // Hide folder icon for top-level Assets and Smart Folders section
+            // Hide folder icon for top-level Assets, Presets section, and Smart Folders section
             if (folderIconElement)
             {
-                if (m_TreeProvider->IsSmartFoldersSection(id) || m_TreeProvider->IsAssetsRoot(id) || m_TreeProvider->IsOnlineAssetsSection(id))
+                if (m_TreeProvider->IsSmartFoldersSection(id) || m_TreeProvider->IsAssetsRoot(id) ||
+                    m_TreeProvider->IsPresetsSection(id) || m_TreeProvider->IsOnlineAssetsSection(id))
                     folderIconElement->AddClass("hidden");
                 else
                     folderIconElement->RemoveClass("hidden");
@@ -1850,6 +1910,12 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (isScene) cell->AddClass("scene"); else cell->RemoveClass("scene");
             if (isScript) cell->AddClass("script"); else cell->RemoveClass("script");
             if (isVideo) cell->AddClass("video"); else cell->RemoveClass("video");
+            const std::string presetIconClass = PresetIconClassForPath(filePath);
+            for (const char* cls : AllPresetIconClasses())
+                cell->RemoveClass(cls);
+            if (!presetIconClass.empty())
+                cell->AddClass(presetIconClass);
+            const bool isPresetFile = !isDir && !presetIconClass.empty();
 
             // Set up drag handlers for bookmark creation
             // Only set up once per cell (check if already initialized)
@@ -2134,9 +2200,9 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 else
                 {
                     cell->RemoveClass("has-thumbnail");
-                    if (isScene)
+                    if (isScene || isPresetFile)
                     {
-                        // No thumbnail yet — fall back to the CSS scene icon.
+                        // No thumbnail yet — fall back to the CSS scene/preset icon.
                         UI::Layout::DisableBackgroundOverride(*thumb);
                     }
                 }
@@ -2144,7 +2210,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             else
             {
                 cell->RemoveClass("has-thumbnail");
-                if (isScene)
+                if (isScene || isPresetFile)
                 {
                     UI::Layout::DisableBackgroundOverride(*thumb);
                 }
@@ -2202,6 +2268,26 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
 		            Logger::Log::Info("Grid double-click: id={} path='{}' isDir={}", id, ps, m_GridProvider->IsDirectory(id));
 		            if (ps == "polyhaven://loading")
 		                return;
+		            if (ps == "preset://") {
+		                if (m_Tree && m_TreeSelection) {
+		                    m_SuppressTreeSelectSideEffects = true;
+		                    m_TreeSelection->SetSingle(AssetsTreeDataProvider::kPresetsSectionId);
+		                    m_Tree->SetExpanded(AssetsTreeDataProvider::kPresetsSectionId, true);
+		                    m_Tree->SyncSelectionVisuals();
+		                    m_SuppressTreeSelectSideEffects = false;
+		                }
+		                if (m_SmartFolderController)
+		                    m_SmartFolderController->ClearSelection();
+		                m_PolyhavenTypeKey.clear();
+		                m_PresetsSectionSelected = true;
+		                m_SelectedPresetCategoryId.clear();
+		                ShowPresetsSectionInGrid();
+		                return;
+		            }
+		            if (ps.rfind("preset://", 0) == 0 && ps.size() > 9) {
+		                SelectPresetCategory(ps.substr(9));
+		                return;
+		            }
 		            // Navigate virtual online-asset folders by selecting the tree node
 		            if (ps == "online://polyhaven" && m_Tree && m_TreeSelection) {
 		                m_TreeSelection->SetSingle(AssetsTreeDataProvider::kPolyhavenId);
@@ -2636,6 +2722,26 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             std::string ps = NormalizeVirtualAssetPathString(p);
             if (ps == "polyhaven://loading")
                 return;
+            if (ps == "preset://") {
+                if (m_Tree && m_TreeSelection) {
+                    m_SuppressTreeSelectSideEffects = true;
+                    m_TreeSelection->SetSingle(AssetsTreeDataProvider::kPresetsSectionId);
+                    m_Tree->SetExpanded(AssetsTreeDataProvider::kPresetsSectionId, true);
+                    m_Tree->SyncSelectionVisuals();
+                    m_SuppressTreeSelectSideEffects = false;
+                }
+                if (m_SmartFolderController)
+                    m_SmartFolderController->ClearSelection();
+                m_PolyhavenTypeKey.clear();
+                m_PresetsSectionSelected = true;
+                m_SelectedPresetCategoryId.clear();
+                ShowPresetsSectionInGrid();
+                return;
+            }
+            if (ps.rfind("preset://", 0) == 0 && ps.size() > 9) {
+                SelectPresetCategory(ps.substr(9));
+                return;
+            }
             if (ps == "online://polyhaven" && m_Tree && m_TreeSelection) {
                 m_TreeSelection->SetSingle(AssetsTreeDataProvider::kPolyhavenId);
                 m_Tree->SetExpanded(AssetsTreeDataProvider::kPolyhavenId, true);
@@ -2801,6 +2907,7 @@ void AssetsBrowserController::SetAssetsRoot(const std::filesystem::path& dir)
     // can still run after the clear. The generation bump, under the queue's mutex,
     // makes every previous-root callback that pushes after this point drop its event.
     m_PendingNavigation = {};
+    ClearPresetSelection();
     uint64_t rootGeneration = 0;
     {
         std::lock_guard<std::mutex> lock(m_FsInbox->Mutex);
@@ -2959,6 +3066,10 @@ void AssetsBrowserController::ApplyInitialTreeExpansion()
     for (TreeId cid = AssetsTreeDataProvider::kPolyhavenCategoryIdBase;
          cid < AssetsTreeDataProvider::kPolyhavenCategoryIdBase + 3; ++cid)
         m_Tree->SetExpanded(cid, false);
+
+    // Expand discovered presets section so visual preset icons + labels are immediately visible.
+    if (m_TreeProvider && m_TreeProvider->GetChildCount(AssetsTreeDataProvider::kPresetsSectionId) > 0)
+        m_Tree->SetExpanded(AssetsTreeDataProvider::kPresetsSectionId, true);
 }
 
 void AssetsBrowserController::SetFoldersFirst(bool foldersFirst)
@@ -3044,6 +3155,11 @@ void AssetsBrowserController::BindListRow(UIElement* row, ListId id, int /*rowIn
     if (ext.IsScene)  row->AddClass("scene");  else row->RemoveClass("scene");
     if (ext.IsScript) row->AddClass("script"); else row->RemoveClass("script");
     if (ext.IsVideo)  row->AddClass("video");  else row->RemoveClass("video");
+    const std::string presetIconClass = PresetIconClassForPath(filePath);
+    for (const char* cls : AllPresetIconClasses())
+        row->RemoveClass(cls);
+    if (!presetIconClass.empty())
+        row->AddClass(presetIconClass);
 
     if (m_GridProvider->IsPhantom(static_cast<GridId>(id)))
         row->AddClass("missing-asset");
@@ -3159,8 +3275,9 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
         }
 
         const AssetExtensionKind extKind = isDir ? AssetExtensionKind{} : ClassifyAssetExtension(p);
-        const bool isScene  = extKind.IsScene;
-        const bool isScript = extKind.IsScript;
+        const bool isScene      = extKind.IsScene;
+        const bool isScript     = extKind.IsScript;
+        const bool isPresetFile = !isDir && !PresetIconClassForPath(p).empty();
 
         bool downloaded = false;
         if (!m_PolyhavenTypeKey.empty() && !isDir && m_Polyhaven)
@@ -3272,12 +3389,12 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
                     {
                         ApplyBrowserThumbnailResult(icon, icon, immediate);
                     }
-                    else if (isScene)
+                    else if (isScene || isPresetFile)
                     {
                         UI::Layout::DisableBackgroundOverride(*icon);
                     }
                 }
-                else if (isScene)
+                else if (isScene || isPresetFile)
                 {
                     UI::Layout::DisableBackgroundOverride(*icon);
                 }
@@ -3866,6 +3983,9 @@ void AssetsBrowserController::ProcessPendingFsEvents()
     // change can affect the selected set even when the current directory is empty.
     if (m_SmartFolderController && m_SmartFolderController->HasSelection())
         ShowSmartFolderInGrid(m_SmartFolderController->GetSelectedId());
+
+    // Auto-discover newly added, removed, or moved preset files and custom preset extensions.
+    RefreshPresets();
 }
 
 void AssetsBrowserController::SyncTreeSelectionToDirectory(const std::filesystem::path& dir)
@@ -3957,6 +4077,8 @@ void AssetsBrowserController::NavigateToDirectory(const std::filesystem::path& d
             onNavigated();
         return;
     }
+
+    ClearPresetSelection();
 
     // Skip grid reload if same directory as current, but still sync tree selection.
     std::error_code eq;
@@ -4945,6 +5067,7 @@ void AssetsBrowserController::BeginRenameOfTreeFolder(TreeId id)
     if (!m_Context || !m_Tree || !m_TreeProvider || id == 0)
         return;
     if (m_TreeProvider->IsSmartFolder(id) || m_TreeProvider->IsSmartFoldersSection(id) ||
+        m_TreeProvider->IsPresetsSection(id) || m_TreeProvider->IsPresetCategory(id) ||
         m_TreeProvider->IsOnlineAssetsSection(id) || m_TreeProvider->IsPolyhaven(id) ||
         m_TreeProvider->IsPolyhavenCategory(id) || m_TreeProvider->IsPolyhavenCategoryChild(id))
         return;
@@ -5173,6 +5296,7 @@ void AssetsBrowserController::SelectSmartFolder(const std::string& smartFolderId
         m_SuppressTreeSelectSideEffects = wasSuppressingTreeSelect;
     }
 
+    ClearPresetSelection();
     m_PolyhavenTypeKey.clear();
     ClearActiveVirtualLibrary();
     ClearAssetItemSelectionForDatasetSwitch();
@@ -5181,6 +5305,134 @@ void AssetsBrowserController::SelectSmartFolder(const std::string& smartFolderId
         m_SmartFolderController->SetSelected(smartFolderId);
 
     ShowSmartFolderInGrid(smartFolderId);
+}
+
+void AssetsBrowserController::ClearPresetSelection()
+{
+    m_PresetsSectionSelected = false;
+    m_SelectedPresetCategoryId.clear();
+}
+
+void AssetsBrowserController::ShowPresetsSectionInGrid()
+{
+    if (!m_TreeProvider || !m_GridProvider)
+        return;
+
+    std::vector<std::pair<std::string, std::filesystem::path>> folders;
+    const int childCount = m_TreeProvider->GetChildCount(AssetsTreeDataProvider::kPresetsSectionId);
+    folders.reserve(static_cast<size_t>(std::max(0, childCount)));
+    for (int i = 0; i < childCount; ++i)
+    {
+        const TreeId childId = m_TreeProvider->GetChildId(AssetsTreeDataProvider::kPresetsSectionId, i);
+        const char* label = m_TreeProvider->GetLabel(childId);
+        const std::string catId = m_TreeProvider->GetPresetCategoryId(childId);
+        if (label && !catId.empty())
+            folders.emplace_back(label, std::filesystem::path("preset://" + catId));
+    }
+
+    m_SearchQuery.clear();
+    m_GridProvider->SetSearchQuery("");
+    m_GridProvider->LoadVirtualFolders(folders);
+    if (m_Grid)
+        m_Grid->RefreshFromProvider();
+    if (m_List && m_ListProvider)
+        m_List->RefreshFromProvider();
+}
+
+void AssetsBrowserController::SelectPresetCategory(const std::string& categoryId)
+{
+    if (categoryId.empty() || !m_TreeProvider || !m_GridProvider)
+        return;
+
+    if (m_SmartFolderController)
+        m_SmartFolderController->ClearSelection();
+    m_PolyhavenTypeKey.clear();
+    m_PresetsSectionSelected = false;
+    m_SelectedPresetCategoryId = categoryId;
+
+    if (m_Tree && m_TreeSelection)
+    {
+        const bool wasSuppressing = m_SuppressTreeSelectSideEffects;
+        m_SuppressTreeSelectSideEffects = true;
+        const TreeId treeId = m_TreeProvider->GetTreeIdForPresetCategory(categoryId);
+        if (treeId != 0)
+        {
+            bool treeChanged = false;
+            if (!m_Tree->IsExpanded(AssetsTreeDataProvider::kPresetsSectionId))
+            {
+                m_Tree->SetExpanded(AssetsTreeDataProvider::kPresetsSectionId, true);
+                treeChanged = true;
+            }
+            const auto existing = m_TreeSelection->GetSelection();
+            if (existing.size() != 1 || existing.front() != treeId)
+            {
+                m_TreeSelection->SetSingle(treeId);
+                treeChanged = true;
+            }
+            if (treeChanged)
+                m_Tree->RefreshFromProvider();
+            m_Tree->SyncSelectionVisuals();
+        }
+        m_SuppressTreeSelectSideEffects = wasSuppressing;
+    }
+
+    ClearAssetItemSelectionForDatasetSwitch();
+
+    m_SearchQuery.clear();
+    m_GridProvider->SetSearchQuery("");
+    const std::vector<std::filesystem::path> files = m_TreeProvider->GetPresetCategoryFiles(categoryId);
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    m_GridProvider->LoadFiles(files, registry);
+    if (m_Grid)
+        m_Grid->RefreshFromProvider();
+    if (m_List && m_ListProvider)
+        m_List->RefreshFromProvider();
+}
+
+void AssetsBrowserController::RefreshPresets(bool forceReloadView)
+{
+    if (!m_TreeProvider)
+        return;
+
+    const bool hadSection = (m_TreeProvider->GetChildCount(AssetsTreeDataProvider::kPresetsSectionId) > 0);
+    const bool changed = m_TreeProvider->RefreshPresets();
+    const bool hasSection = (m_TreeProvider->GetChildCount(AssetsTreeDataProvider::kPresetsSectionId) > 0);
+
+    if (changed && m_Tree)
+    {
+        if (!hadSection && hasSection)
+            m_Tree->SetExpanded(AssetsTreeDataProvider::kPresetsSectionId, true);
+        m_Tree->RefreshFromProvider();
+    }
+
+    if (!changed && !forceReloadView)
+        return;
+
+    if (m_PresetsSectionSelected)
+    {
+        ShowPresetsSectionInGrid();
+    }
+    else if (!m_SelectedPresetCategoryId.empty())
+    {
+        const std::vector<std::filesystem::path> files =
+            m_TreeProvider->GetPresetCategoryFiles(m_SelectedPresetCategoryId);
+        if (files.empty())
+        {
+            m_SelectedPresetCategoryId.clear();
+            m_PresetsSectionSelected = hasSection;
+            if (hasSection)
+                ShowPresetsSectionInGrid();
+        }
+        else if (m_GridProvider)
+        {
+            AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+            m_GridProvider->LoadFiles(files, registry);
+            if (m_Grid)
+                m_Grid->RefreshFromProvider();
+            if (m_List && m_ListProvider)
+                m_List->RefreshFromProvider();
+        }
+    }
 }
 
 int AssetsBrowserController::GetVisibleItemCount() const
@@ -5773,6 +6025,7 @@ void AssetsBrowserController::SelectPolyhavenCategoryFilter(const std::string& t
     if (type.empty() || !m_GridProvider)
         return;
     ClearActiveVirtualLibrary();
+    ClearPresetSelection();
     m_PolyhavenManifest.clear();
     m_PolyhavenManifestFetchedEnd = 0;
     m_PolyhavenTypeKey.clear();
