@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 project(Scene LANGUAGES CXX)
 
 add_library(Scene OBJECT
+    Source/BlasSharingClassifier.cpp
     Source/SceneTlas.cpp
     Source/TlasBuilder.cpp
     Source/TlasRefit.cpp
@@ -77,4 +78,19 @@ if(BUILD_TESTING)
     ge_set_output_tests(SceneTests)
     ge_stage_runtime_dependencies(SceneTests)
     add_test(NAME SceneTests COMMAND SceneTests)
+
+    add_executable(BlasSharingTests
+        Tests/BlasSharingTests.cpp
+    )
+    target_include_directories(BlasSharingTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/Engine/Include
+    )
+    target_link_libraries(BlasSharingTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(BlasSharingTests)
+    ge_stage_runtime_dependencies(BlasSharingTests)
+    add_test(NAME BlasSharingTests COMMAND BlasSharingTests)
 endif()
