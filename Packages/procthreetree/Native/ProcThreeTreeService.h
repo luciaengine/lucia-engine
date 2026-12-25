@@ -279,9 +279,11 @@ private:
 
     std::mutex m_WorkerMutex;
     std::condition_variable m_WorkerCv;
-    std::thread m_WorkerThread;
+    std::vector<std::thread> m_WorkerThreads;
     bool m_WorkerStop = false;
     FastHashMap<RuntimeKey, AsyncBuildRequest, RuntimeKeyHash> m_PendingAsyncBuilds;
+    FastHashMap<RuntimeKey, uint64_t, RuntimeKeyHash> m_LatestRequestedTags;
+    FastHashSet<RuntimeKey, RuntimeKeyHash> m_InFlightEntities;
     FastHashMap<RuntimeKey, AsyncBuildResult, RuntimeKeyHash> m_CompletedAsyncBuilds;
 };
 

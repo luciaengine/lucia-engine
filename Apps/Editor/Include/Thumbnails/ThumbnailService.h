@@ -161,7 +161,11 @@ class ThumbnailService : public IThumbnailProvider
     void ClearResultCache();
 
     mutable std::mutex m_Mutex;
-    mutable std::mutex m_ResultCacheMutex;
+    struct ResultCacheState
+    {
+        std::mutex Mutex;
+        std::unordered_map<uint64_t, std::string> Map;
+    };
     struct PendingReadyCallback
     {
         uint64_t Generation;
@@ -175,12 +179,12 @@ class ThumbnailService : public IThumbnailProvider
     };
     // Workers own only a weak queue reference, never the service itself.
     std::shared_ptr<PendingReadyState> m_PendingReady = std::make_shared<PendingReadyState>();
+    std::shared_ptr<ResultCacheState> m_ResultCacheState = std::make_shared<ResultCacheState>();
     std::atomic<uint64_t> m_ProjectGeneration{0};
     AssetManager* m_AssetManager = nullptr; // not owned
     std::filesystem::path m_AssetsRoot;
     std::filesystem::path m_CacheRoot; // e.g. <ProjectRoot>/.Editor/Thumbnails
     HandlerMap m_Handlers;
-    std::unordered_map<uint64_t, std::string> m_ResultCache;
     // Paths whose routing decision has already been logged, so the per-cell
     // request path logs once instead of once per rebuild. Guarded by m_Mutex.
     std::unordered_set<std::string> m_LoggedPaths;

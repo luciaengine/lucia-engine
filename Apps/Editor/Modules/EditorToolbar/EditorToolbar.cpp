@@ -31,6 +31,8 @@ namespace GameEngine
 namespace
 {
 constexpr uint32_t kCmdWindowLayoutReset = 0x2001;
+constexpr uint32_t kWindowLayoutPresetFirst = 0x2100;
+constexpr uint32_t kWindowLayoutPresetLast = 0x21FF;
 #if defined(__APPLE__)
 constexpr uint32_t kCmdWindowToggleLuciaToolbar = 0x2002;
 constexpr char kLuciaToolbarVisiblePreference[] = "ui.luciaToolbarVisible";
@@ -120,6 +122,10 @@ bool EditorToolbar::Install(Platform::Window* window, EditorApplication* app, Ed
         if (!m_App)
             return;
         if (cmd == kCmdWindowLayoutReset) m_App->ResetLayoutToDefault();
+        else if (cmd >= kWindowLayoutPresetFirst && cmd <= kWindowLayoutPresetLast)
+        {
+            m_App->RequestSwitchLayoutPreset(static_cast<int>(cmd - kWindowLayoutPresetFirst));
+        }
 #if defined(__APPLE__)
         else if (cmd == kCmdWindowToggleLuciaToolbar)
         {
@@ -335,6 +341,23 @@ uint32_t EditorToolbar::FillWindowMenu(uint32_t windowMenu)
     const uint32_t layoutMenu = AddSubMenu(windowMenu, "Layout");
     constexpr const char* kLayoutIcon = "editor:Icons/layout3split.svg";
     m_Toolbar->SetSubMenuIcon(layoutMenu, kLayoutIcon, ResolveMenuIconTint(kLayoutIcon));
+    if (m_App)
+    {
+        const std::vector<std::string> presets = m_App->GetLayoutPresetNames();
+        const int activeIndex = m_App->GetActiveLayoutPresetIndex();
+        const std::size_t presetLimit = static_cast<std::size_t>(
+            kWindowLayoutPresetLast - kWindowLayoutPresetFirst + 1);
+        const std::size_t count = std::min(presets.size(), presetLimit);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const std::string title = (static_cast<int>(i) == activeIndex)
+                                          ? ("✓ " + presets[i])
+                                          : presets[i];
+            AddItem(layoutMenu, title, kWindowLayoutPresetFirst + static_cast<uint32_t>(i));
+        }
+        if (count > 0)
+            m_Toolbar->AddSeparator(layoutMenu);
+    }
     AddItem(layoutMenu, "Reset Layout", kCmdWindowLayoutReset);
     SetItemIcon(kCmdWindowLayoutReset, EditorIcons::kReset);
     return layoutMenu;

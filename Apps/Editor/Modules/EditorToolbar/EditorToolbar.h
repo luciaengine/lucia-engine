@@ -42,6 +42,8 @@ class EditorToolbar
 
     // Rebuild the menu structure (used to refresh Undo/Redo labels).
     void Refresh();
+    /// Mark the menu bar dirty so the next Update() rebuilds it (safe when a menu is open).
+    void RequestRefresh() { m_RefreshPending = true; }
     /// Per-frame update: rebuilds menus after registry changes, binds the title bar
     /// under root and synchronizes the caption state.
     void Update(UIElement* root);

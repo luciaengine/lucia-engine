@@ -46,12 +46,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
 #ifdef HAS_UV1
     // Compute junction derivatives in uniform control flow for WGSL / Tint conformance.
-    vec2 jDx = dFdx(sIn.uv1);
-    vec2 jDy = dFdy(sIn.uv1);
+    vec2 jUv = GE_TransformUV(sIn.uv1, sIn.textureST[0], sIn.textureST2[0]);
+    vec2 jDx = dFdx(jUv);
+    vec2 jDy = dFdy(jUv);
 #endif
 
-    // Packed vertex metadata (Color0) when no explicit vertex color is present:
-    //   x = branch junction blend weight, y = youngSkin smoothing, z = rootPin.
+    // Packed vertex metadata (Color0):
+    //   useVertexColor < 0.5: x = branch junction blend weight, y = youngSkin smoothing, z = rootPin.
+    //   useVertexColor >= 0.5: rgb = vertex color, a = 1.0 - branch junction blend weight.
     float useVC = clamp(Props.useVertexColor, 0.0, 1.0);
     float jointWeight = 0.0;
     float youngSkin = 0.0;
@@ -60,6 +62,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         jointWeight = clamp(sIn.vertexColor.r, 0.0, 1.0);
         youngSkin = clamp(sIn.vertexColor.g, 0.0, 1.0);
+    }
+    else
+    {
+        jointWeight = clamp(1.0 - sIn.vertexColor.a, 0.0, 1.0);
     }
 #endif
 
@@ -119,13 +125,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Branch junction UV blend (UV1 carries parent bark UV).
 #ifdef HAS_UV1
-    if (jointWeight > 0.001 && useVC < 0.5)
+    if (jointWeight > 0.001)
     {
         float blend = smoothstep(0.0, 1.0,
             jointWeight + (orm.a - 0.5) * jointWeight * (1.0 - jointWeight) * 2.5);
-        albedo = mix(albedo, textureGrad(albedoMap, sIn.uv1, jDx, jDy), blend);
-        orm = mix(orm, textureGrad(metallicRoughnessMap, sIn.uv1, jDx, jDy), blend);
-        normSample = mix(normSample, textureGrad(normalMap, sIn.uv1, jDx, jDy), blend);
+        albedo = mix(albedo, textureGrad(albedoMap, jUv, jDx, jDy), blend);
+        orm = mix(orm, textureGrad(metallicRoughnessMap, jUv, jDx, jDy), blend);
+        normSample = mix(normSample, textureGrad(normalMap, jUv, jDx, jDy), blend);
         barkShadow = mix(barkShadow, 1.0, blend);
     }
 #endif

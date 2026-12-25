@@ -7,6 +7,7 @@
 #include "EditorDockNodeJson.h"
 #include "EditorPanelIds.h"
 #include "EditorPanelManager.h"
+#include "EditorToolbar/EditorToolbar.h"
 #include "Logger/Logger.h"
 #include "Panels/RenameLayoutModal.h"
 #include "Panels/SaveSceneChangesModal.h"
@@ -216,6 +217,15 @@ void EditorApplication::ImportLayoutPresetsInteractive()
         ImportLayoutPresetsFromFile(picked);
 }
 
+std::vector<std::string> EditorApplication::GetLayoutPresetNames() const
+{
+    std::vector<std::string> names;
+    names.reserve(m_LayoutPresets.size());
+    for (const auto& p : m_LayoutPresets)
+        names.push_back(p.name);
+    return names;
+}
+
 void EditorApplication::InitializeLayoutPresets()
 {
     m_LayoutPresets.clear();
@@ -228,6 +238,8 @@ void EditorApplication::InitializeLayoutPresets()
         preset.layout = CloneDockNode(m_DefaultDockLayout.get());
         m_LayoutPresets.emplace_back(std::move(preset));
         m_ActiveLayoutPresetIndex = 0;
+        if (m_EditorToolbar)
+            m_EditorToolbar->RequestRefresh();
         return;
     }
 
@@ -239,10 +251,14 @@ void EditorApplication::InitializeLayoutPresets()
         preset.layout = CloneDockNode(m_Docking->GetRoot());
         m_LayoutPresets.emplace_back(std::move(preset));
         m_ActiveLayoutPresetIndex = 0;
+        if (m_EditorToolbar)
+            m_EditorToolbar->RequestRefresh();
         return;
     }
 
     m_ActiveLayoutPresetIndex = -1;
+    if (m_EditorToolbar)
+        m_EditorToolbar->RequestRefresh();
 }
 
 void EditorApplication::LoadLayoutPresetsFromPreferences()
@@ -362,6 +378,8 @@ void EditorApplication::OnLayoutPresetRestoreFailed()
         (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr;
     Editor::LayoutPresetController::SetActiveToolbarIndex(
         mainUi, m_ActiveLayoutPresetIndex);
+    if (m_EditorToolbar)
+        m_EditorToolbar->RequestRefresh();
 }
 
 void EditorApplication::SaveLayoutPresetsToPreferences() const
@@ -493,6 +511,8 @@ void EditorApplication::SyncLayoutPresetToolbar()
     }
     toolbar->SetPresets(std::move(names));
     toolbar->SetActiveIndex(m_ActiveLayoutPresetIndex);
+    if (m_EditorToolbar)
+        m_EditorToolbar->RequestRefresh();
 }
 
 void EditorApplication::RecallLayoutPreset(int index)
@@ -521,6 +541,8 @@ void EditorApplication::RecallLayoutPreset(int index)
 
     Editor::LayoutPresetController::SetActiveToolbarIndex(
         mainUi, m_ActiveLayoutPresetIndex);
+    if (m_EditorToolbar)
+        m_EditorToolbar->RequestRefresh();
 }
 
 bool EditorApplication::IsActiveLayoutDirty() const

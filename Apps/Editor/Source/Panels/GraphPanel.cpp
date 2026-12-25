@@ -5262,6 +5262,7 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
     constexpr uint32_t kCmdDisconnectNode = 42004;
     constexpr uint32_t kCmdPasteNodes = 42005;
     constexpr uint32_t kCmdFrameAll = 42006;
+    constexpr uint32_t kCmdAutoLayout = 42007;
     constexpr uint32_t kCmdAddNodeBase = 42100;
 
     bool hasCanvasActions = false;
@@ -5285,8 +5286,33 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
         if (m_Canvas->GetModel() && !m_Canvas->GetModel()->Nodes.empty())
         {
             builder.AddItem("Frame All", kCmdFrameAll, MenuItemFlag_None, -10, EditorIcons::kReset);
+            builder.AddItem("Auto Layout", kCmdAutoLayout, MenuItemFlag_None, -9, "editor:Icons/auto-layout.svg");
             hasCanvasActions = true;
         }
+        std::unordered_set<std::string> seenCategoryPrefixes;
+        auto emitCategoryPrefixIcons = [&](const std::string& categoryPath, const std::string& fallbackIcon)
+        {
+            size_t pos = 0;
+            while (!categoryPath.empty())
+            {
+                const size_t slash = categoryPath.find('/', pos);
+                const std::string prefix = (slash == std::string::npos)
+                                               ? categoryPath
+                                               : categoryPath.substr(0, slash);
+                if (seenCategoryPrefixes.insert(prefix).second)
+                {
+                    std::string prefixIcon = MenuIconPathForStem(
+                        GraphNodeRegistry::Get().CategoryIconStem(m_Model.KindId, prefix));
+                    if (prefixIcon.empty())
+                        prefixIcon = fallbackIcon;
+                    if (!prefixIcon.empty())
+                        builder.AddItem(prefix, 0, MenuItemFlag_None, 0, prefixIcon);
+                }
+                if (slash == std::string::npos)
+                    break;
+                pos = slash + 1;
+            }
+        };
         const std::vector<std::string> categories = GraphNodeRegistry::Get().GetCategories(m_Model.KindId);
         for (const std::string& category : categories)
         {
@@ -5314,14 +5340,7 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
                 addedInCategory = true;
             }
             if (addedInCategory && !category.empty())
-            {
-                std::string catIcon = MenuIconPathForStem(
-                    GraphNodeRegistry::Get().CategoryIconStem(m_Model.KindId, category));
-                if (catIcon.empty())
-                    catIcon = firstItemIcon;
-                if (!catIcon.empty())
-                    builder.AddItem(category, 0, MenuItemFlag_None, 0, catIcon);
-            }
+                emitCategoryPrefixIcons(category, firstItemIcon);
         }
     }
 
@@ -5361,6 +5380,11 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
         if (commandId == kCmdFrameAll)
         {
             m_Canvas->FrameNodesToFit();
+            return;
+        }
+        if (commandId == kCmdAutoLayout)
+        {
+            m_Canvas->AutoLayoutNodes();
             return;
         }
         if (commandId < kCmdAddNodeBase)
@@ -5453,11 +5477,34 @@ void GraphPanel::OnCanvasWireDropMenu(const GraphCanvas::WireDrop& drop)
         ContextMenuBuilder builder;
         constexpr uint32_t kWireDropCommandBase = 42000;
         uint32_t commandId = kWireDropCommandBase;
+        std::unordered_set<std::string> seenCategoryPrefixes;
         for (const auto& choice : choices)
         {
+            const std::string iconPath = MenuIconPathForStem(choice.IconStem);
             const std::string path = choice.Category.empty() ? choice.DisplayName :
                                      choice.Category + "/" + choice.DisplayName;
-            builder.AddItem(path, commandId++, MenuItemFlag_None, 0, MenuIconPathForStem(choice.IconStem));
+            builder.AddItem(path, commandId++, MenuItemFlag_None, 0, iconPath);
+
+            size_t pos = 0;
+            while (!choice.Category.empty())
+            {
+                const size_t slash = choice.Category.find('/', pos);
+                const std::string prefix = (slash == std::string::npos)
+                                               ? choice.Category
+                                               : choice.Category.substr(0, slash);
+                if (seenCategoryPrefixes.insert(prefix).second)
+                {
+                    std::string prefixIcon = MenuIconPathForStem(
+                        GraphNodeRegistry::Get().CategoryIconStem(m_Model.KindId, prefix));
+                    if (prefixIcon.empty())
+                        prefixIcon = iconPath;
+                    if (!prefixIcon.empty())
+                        builder.AddItem(prefix, 0, MenuItemFlag_None, 0, prefixIcon);
+                }
+                if (slash == std::string::npos)
+                    break;
+                pos = slash + 1;
+            }
         }
         if (m_ContextMenu->AddSearchField(0, "Search compatible nodes…", "", {}))
             m_ContextMenu->AddSeparator(0);

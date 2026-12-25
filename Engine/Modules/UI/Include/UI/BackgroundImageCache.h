@@ -92,8 +92,16 @@ class BackgroundImageCache
     Rendering::TextureHandle SvgTextureForTesting(const GUID& guid, SvgRasterSize size) const;
     /// Test-only: the GPU bytes the byte budget counts.
     uint64_t BytesForTesting() const;
+    /// Default cap on resident GPU textures so small thumbnails cannot exhaust
+    /// UITextureRegistry's fixed binding0 table before icons or viewports bind.
+    static constexpr size_t kDefaultMaxTextureSlots = 320;
+
     /// Test-only: replace the 256 MB byte budget so eviction runs in a test.
     void SetBudgetForTesting(uint64_t bytes);
+    /// Test-only: replace the resident texture slot cap so slot eviction runs in a test.
+    void SetMaxTextureSlotsForTesting(size_t slots);
+    /// Test-only: count of resident non-borrowed GPU textures tracked by the slot cap.
+    size_t ResidentTextureCountForTesting() const;
     /// Test-only: cache `handle` as the raster of `guid` without a load. The
     /// handle is treated as borrowed and never destroyed.
     void SeedRasterForTesting(const GUID& guid, Rendering::TextureHandle handle, uint32_t width = 1,

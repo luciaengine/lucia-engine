@@ -824,7 +824,7 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
     for (auto it = j.begin(); it != j.end(); ++it)
     {
         const std::string& key = it.key();
-        if (key == "species" || it.value().is_null())
+        if (key == "species" || key == "branchCollarWeld" || it.value().is_null())
             continue;
         if (studioKeys.contains(key))
             continue;
@@ -949,9 +949,15 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
 
     if (!isRock && !isNature && !isCard)
     {
-        BranchCollarWeldOptions weldOpts{};
-        weldOpts.PreserveVertexColors = outAsset.MatParams.HasVertexColorsWood;
-        (void)WeldBranchCollars(outAsset.Wood, weldOpts);
+        bool weldEnabled = true;
+        if (auto it = j.find("branchCollarWeld"); it != j.end() && it->is_boolean())
+            weldEnabled = it->get<bool>();
+        if (weldEnabled)
+        {
+            BranchCollarWeldOptions weldOpts{};
+            weldOpts.PreserveVertexColors = outAsset.MatParams.HasVertexColorsWood;
+            (void)WeldBranchCollars(outAsset.Wood, weldOpts);
+        }
     }
 
     outAsset.PbrFinished = pbrOk;

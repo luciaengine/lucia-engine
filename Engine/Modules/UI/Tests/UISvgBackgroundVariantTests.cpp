@@ -457,6 +457,30 @@ TEST(UISvgBackgroundVariants, IdleSizesAreEvictedAndTheDrawnSizeStays)
     EXPECT_EQ(fx.Sizes(), (Sizes{{17, 17}}));
 }
 
+// Slot-cap eviction trims off-screen textures before UITextureRegistry can hit
+// its fixed slot ceiling, even while bytes are far below the byte budget and
+// before the 600-frame byte-idle window expires. Visible handles stay pinned.
+TEST(UISvgBackgroundVariants, SlotCapEvictsIdleTextureEvenBeforeByteBudgetOrIdleWindow)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No device";
+    SvgIconFixture fx(1.0f);
+    ASSERT_TRUE(fx.Build(device, "ui_svg_variants_slot_cap", 1.0f));
+
+    fx.SetSizeClass("s16");
+    ASSERT_TRUE(fx.WaitForVariant({16, 16}));
+    fx.SetSizeClass("s17");
+    ASSERT_TRUE(fx.WaitForVariant({17, 17}));
+    fx.Frame();
+    ASSERT_EQ(fx.Ui->BackgroundImages().ResidentTextureCountForTesting(), 2u);
+
+    fx.Ui->BackgroundImages().SetMaxTextureSlotsForTesting(1u);
+    fx.Ui->EndBackgroundImageFrame();
+    EXPECT_EQ(fx.Sizes(), (Sizes{{17, 17}}));
+    EXPECT_EQ(fx.Ui->BackgroundImages().ResidentTextureCountForTesting(), 1u);
+}
+
 // A reload drops every size, and the next paint bakes the new picture.
 TEST(UISvgBackgroundVariants, ReloadEvictsEveryRungAndRebakesTheNewSource)
 {

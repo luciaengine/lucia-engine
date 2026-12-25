@@ -1402,13 +1402,23 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
 
     if (!outAsset.MatParams.IsRock && !outAsset.MatParams.IsNature && !outAsset.MatParams.IsCard)
     {
-        BranchCollarWeldOptions weldOpts{};
-        weldOpts.PreserveVertexColors = outAsset.MatParams.HasVertexColorsWood;
-        const BranchCollarWeldStats weldStats = WeldBranchCollars(outAsset.Wood, weldOpts);
-        if (weldStats.WeldedBranches > 0u)
+        bool weldEnabled = true;
+        const auto parsedWeld = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+        if (parsedWeld.is_object())
         {
-            outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
-            outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
+            if (auto it = parsedWeld.find("branchCollarWeld"); it != parsedWeld.end() && it->is_boolean())
+                weldEnabled = it->get<bool>();
+        }
+        if (weldEnabled)
+        {
+            BranchCollarWeldOptions weldOpts{};
+            weldOpts.PreserveVertexColors = outAsset.MatParams.HasVertexColorsWood;
+            const BranchCollarWeldStats weldStats = WeldBranchCollars(outAsset.Wood, weldOpts);
+            if (weldStats.WeldedBranches > 0u)
+            {
+                outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
+                outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
+            }
         }
     }
 

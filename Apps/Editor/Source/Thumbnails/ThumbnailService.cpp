@@ -459,8 +459,19 @@ void ThumbnailService::ProcessBrowserRequests()
         };
         auto delivery = std::make_shared<Delivery>();
         delivery->Callback = std::move(next.OnReady);
-        auto completed = [delivery](const std::string& value)
+        const uint64_t cacheKey = MakeResultCacheKey(next.Path, next.Size, false, next.Generation);
+        auto cacheState = m_ResultCacheState;
+        auto completed = [delivery, cacheState, cacheKey](const std::string& value)
         {
+            if (!value.empty())
+            {
+                constexpr size_t kMaxCachedResults = 8192;
+                std::lock_guard<std::mutex> cacheGuard(cacheState->Mutex);
+                if (cacheState->Map.size() >= kMaxCachedResults &&
+                    cacheState->Map.find(cacheKey) == cacheState->Map.end())
+                    cacheState->Map.erase(cacheState->Map.begin());
+                cacheState->Map[cacheKey] = value;
+            }
             std::lock_guard<std::mutex> guard(delivery->Mutex);
             delivery->HandlerCompleted = true;
             if (delivery->Callback)
@@ -554,11 +565,11 @@ uint64_t ThumbnailService::MakeResultCacheKey(const std::filesystem::path& asset
 
 bool ThumbnailService::TryGetCachedResult(uint64_t key, std::string& outResult) const
 {
-    std::unique_lock<std::mutex> lock(m_ResultCacheMutex, std::try_to_lock);
+    std::unique_lock<std::mutex> lock(m_ResultCacheState->Mutex, std::try_to_lock);
     if (!lock.owns_lock())
         return false;
-    const auto it = m_ResultCache.find(key);
-    if (it == m_ResultCache.end())
+    const auto it = m_ResultCacheState->Map.find(key);
+    if (it == m_ResultCacheState->Map.end())
         return false;
     outResult = it->second;
     return true;
@@ -570,16 +581,17 @@ void ThumbnailService::StoreCachedResult(uint64_t key, const std::string& result
         return;
 
     constexpr size_t kMaxCachedResults = 8192;
-    std::lock_guard<std::mutex> lock(m_ResultCacheMutex);
-    if (m_ResultCache.size() >= kMaxCachedResults && m_ResultCache.find(key) == m_ResultCache.end())
-        m_ResultCache.erase(m_ResultCache.begin());
-    m_ResultCache[key] = result;
+    std::lock_guard<std::mutex> lock(m_ResultCacheState->Mutex);
+    if (m_ResultCacheState->Map.size() >= kMaxCachedResults &&
+        m_ResultCacheState->Map.find(key) == m_ResultCacheState->Map.end())
+        m_ResultCacheState->Map.erase(m_ResultCacheState->Map.begin());
+    m_ResultCacheState->Map[key] = result;
 }
 
 void ThumbnailService::ClearResultCache()
 {
-    std::lock_guard<std::mutex> lock(m_ResultCacheMutex);
-    m_ResultCache.clear();
+    std::lock_guard<std::mutex> lock(m_ResultCacheState->Mutex);
+    m_ResultCacheState->Map.clear();
 }
 
 std::string ThumbnailService::GetOrRequestLocked(const std::filesystem::path& assetPath,

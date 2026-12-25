@@ -219,6 +219,10 @@ class EditorApplication : public Application
     void Redo();
     // Editor toolbar accessor
     EditorToolbar* GetToolbar() const { return m_EditorToolbar.get(); }
+    // Layout preset accessors used by the native Window > Layout submenu.
+    std::vector<std::string> GetLayoutPresetNames() const;
+    int GetActiveLayoutPresetIndex() const { return m_ActiveLayoutPresetIndex; }
+    void RequestSwitchLayoutPreset(int index);
 
     // Switches the open project: the boot auto-load, and OpenPickedProject once the scene is saved
     // or discarded.
@@ -884,7 +888,6 @@ class EditorApplication : public Application
     // backends block inside Show().
     std::unique_ptr<INativeContextMenu> m_TabContextMenu;
 
-    void RequestSwitchLayoutPreset(int index);
     bool IsActiveLayoutDirty() const;
     bool m_ProjectFolderSelected = false;
     std::filesystem::path m_SelectedProjectPath;

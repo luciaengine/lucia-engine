@@ -121,6 +121,9 @@ void SetNestedJsonValue(nlohmann::json& obj, const std::string& key, const nlohm
 
 bool KeyAffectsTreeGenTextures(std::string_view key)
 {
+    if (key == "branchCollarWeld" || key == "deadStubs" || key == "epiphytes" ||
+        key == "growth" || key.starts_with("growth."))
+        return false;
     if (key == "species" || key == "kind" || key == "variant" || key == "habit" ||
         key == "preset" || key == "resolution" || key == "barkResolution" ||
         key == "seed" || key == "veins" || key == "spots" ||
@@ -692,6 +695,27 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     });
     InspectorUI::AddFieldRow(ctx.Parent, "Seed", std::move(seedField),
                              "Deterministic seed for procedural growth.");
+
+    if (!desc.IsRock && !desc.IsNature && !desc.IsCard)
+    {
+        bool weldEnabled = true;
+        const nlohmann::json parsedWeld = nlohmann::json::parse(recipeJson, nullptr, false);
+        if (parsedWeld.is_object())
+        {
+            if (auto it = parsedWeld.find("branchCollarWeld"); it != parsedWeld.end() && it->is_boolean())
+                weldEnabled = it->get<bool>();
+        }
+        UIElement* weldRow = InspectorUI::AddRow(ctx.Parent);
+        InspectorUI::AddLabel(weldRow, "Branch Collar Welding");
+        UIElement* weldCell = InspectorUI::AddFieldContainer(weldRow);
+        auto weldToggle = std::make_unique<Toggle>();
+        weldToggle->SetChecked(weldEnabled);
+        weldToggle->SetTooltip("Weld primary branches into the trunk with smooth transition rings.");
+        weldToggle->SetOnValueChanged([ctx](const bool& v) {
+            CommitRecipePatch(ctx, "branchCollarWeld", v, false);
+        });
+        weldCell->AddChild(std::move(weldToggle));
+    }
 
     // Compact icon+text action button strip matching InspectorActionButton styling
     auto actionStrip = std::make_unique<UIElement>();

@@ -235,6 +235,7 @@ private:
     // Show context menu for a Polyhaven online asset (shared by grid and list views).
     void ShowPolyhavenContextMenu(const std::filesystem::path& itemPath, float x, float y);
     void SelectVirtualLibraryFolder(const std::string& libraryId, const std::string& folderPath);
+    void RequestVirtualItemThumbnailLazy(const std::string& virtualUri, const std::filesystem::path& itemPath);
     void SyncTreeToVirtualLibraryFolder(const std::string& libraryId, const std::string& folderPath, bool expandTarget);
     void ShowVirtualLibraryContextMenu(const std::string& virtualUri, float x, float y);
     bool HandleVirtualLibraryActivation(const std::string& virtualUri);
@@ -489,6 +490,8 @@ private:
     std::string m_ActiveVirtualLibraryId;
     std::string m_ActiveVirtualFolderPath;
     std::atomic<uint64_t> m_VirtualLibraryLoadGeneration{0};
+    FastHashSet<std::string, StringHash, std::equal_to<>> m_VirtualThumbRequested;
+    bool m_VirtualThumbRefreshPending = false;
     std::string m_ActiveVirtualPreviewUri;
     std::filesystem::path m_ActiveVirtualPreviewPath;
     uint64_t m_VirtualPreviewGeneration = 0;

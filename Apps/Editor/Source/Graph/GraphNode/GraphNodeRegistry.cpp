@@ -448,14 +448,14 @@ void GraphNodeRegistry::RegisterProceduralGeometryTypes()
     };
 
     // Samplers
-    addNode("TerrainSampler", "Terrain Sampler", "Sampling", "category-sampling",
+    addNode("TerrainSampler", "Terrain Sampler", "Sampling", "pg-terrain-sampler",
             {pOut()},
             {{"pointsPerSquareMeter", Graph::GraphValue(0.1f)},
              {"looseness", Graph::GraphValue(1.0f)},
              {"noiseScale", Graph::GraphValue(0.1f)},
              {"alignToNormal", Graph::GraphValue(0.0f)},
              {"heightOffset", Graph::GraphValue(0.0f)}});
-    addNode("CanopySampler", "Canopy Sampler", "Sampling", "category-sampling",
+    addNode("CanopySampler", "Canopy Sampler", "Sampling", "pg-canopy-sampler",
             {pIn(), pOut()},
             {{"nameFilter", Graph::GraphValue(std::string("Oak,Pine"))},
              {"categoryFilter", Graph::GraphValue(std::string("tree"))},
@@ -466,33 +466,33 @@ void GraphNodeRegistry::RegisterProceduralGeometryTypes()
              {"canopyRadiusScale", Graph::GraphValue(1.0f)},
              {"alignToNormal", Graph::GraphValue(0.0f)},
              {"outputTag", Graph::GraphValue(std::string("under_canopy"))}});
-    addNode("SurfaceSampler", "Surface Sampler", "Sampling", "category-sampling",
+    addNode("SurfaceSampler", "Surface Sampler", "Sampling", "pg-surface-sampler",
             {pOut()},
             {{"pointsPerSquareMeter", Graph::GraphValue(0.1f)},
              {"looseness", Graph::GraphValue(1.0f)}});
-    addNode("GridPoints", "Grid Points", "Sampling", "category-sampling",
+    addNode("GridPoints", "Grid Points", "Sampling", "pg-grid-points",
             {pOut()},
             {{"columns", Graph::GraphValue(3.0f)}, {"rows", Graph::GraphValue(3.0f)},
              {"stepX", Graph::GraphValue(2.0f)}, {"stepZ", Graph::GraphValue(2.0f)}});
-    addNode("LinearPoints", "Linear Points", "Sampling", "category-sampling",
+    addNode("LinearPoints", "Linear Points", "Sampling", "pg-linear-points",
             {pOut()}, {{"count", Graph::GraphValue(5.0f)}});
-    addNode("RadialPoints", "Radial Points", "Sampling", "category-sampling",
+    addNode("RadialPoints", "Radial Points", "Sampling", "pg-radial-points",
             {pOut()}, {{"count", Graph::GraphValue(8.0f)}, {"radius", Graph::GraphValue(3.0f)}});
-    addNode("SplineSampler", "Spline Sampler", "Sampling", "category-sampling",
+    addNode("SplineSampler", "Spline Sampler", "Sampling", "pg-spline-sampler",
             {pOut()}, {{"spacing", Graph::GraphValue(2.0f)}});
 
     // Filters
-    addNode("RandomFilter", "Random Filter", "Filtering", "random",
+    addNode("RandomFilter", "Random Filter", "Filtering", "pg-random-filter",
             {pIn(), pOut()},
             {{"keepProbability", Graph::GraphValue(0.25f)},
              {"maxPoints", Graph::GraphValue(0.0f)},
              {"invert", Graph::GraphValue(false)}});
-    addNode("DensityFilter", "Density Filter", "Filtering", "compare",
+    addNode("DensityFilter", "Density Filter", "Filtering", "pg-density-filter",
             {pIn(), pOut()},
             {{"lowerBound", Graph::GraphValue(0.5f)},
              {"upperBound", Graph::GraphValue(1.0f)},
              {"invert", Graph::GraphValue(false)}});
-    addNode("TerrainRuleFilter", "Terrain Rule Filter", "Filtering", "compare",
+    addNode("TerrainRuleFilter", "Terrain Rule Filter", "Filtering", "pg-terrain-rule-filter",
             {pIn(), pOut()},
             {{"minHeight", Graph::GraphValue(-10000.0f)},
              {"maxHeight", Graph::GraphValue(10000.0f)},
@@ -503,25 +503,25 @@ void GraphNodeRegistry::RegisterProceduralGeometryTypes()
              {"materialSlot", Graph::GraphValue(-1.0f)},
              {"minMaterialWeight", Graph::GraphValue(0.0f)},
              {"invert", Graph::GraphValue(false)}});
-    addNode("SpatialExclusionFilter", "Spatial Exclusion Filter", "Filtering", "compare",
+    addNode("SpatialExclusionFilter", "Spatial Exclusion Filter", "Filtering", "pg-spatial-exclusion-filter",
             {pIn(), pOut()},
             {{"nameFilter", Graph::GraphValue(std::string())},
              {"categoryFilter", Graph::GraphValue(std::string())},
              {"clearance", Graph::GraphValue(0.5f)},
              {"invert", Graph::GraphValue(false)}});
-    addNode("BoundsFilter", "Bounds Filter", "Filtering", "compare",
+    addNode("BoundsFilter", "Bounds Filter", "Filtering", "pg-bounds-filter",
             {pIn(), pOut()}, {{"invert", Graph::GraphValue(false)}});
-    addNode("DifferencePoints", "Difference Points", "Filtering", "compare",
+    addNode("DifferencePoints", "Difference Points", "Filtering", "pg-difference-points",
             {pIn("source", "Source"), pIn("difference", "Difference"), pOut()},
             {{"radius", Graph::GraphValue(1.0f)}});
 
     // Attributes & Clustering
-    addNode("AssignMeshAttribute", "Assign Mesh Attribute", "Attributes", "asset",
+    addNode("AssignMeshAttribute", "Assign Mesh Attribute", "Attributes", "pg-assign-mesh-attribute",
             {pIn(), pOut()},
             {{"meshes", Graph::GraphValue(std::string("Primitive:Sphere,Primitive:Cone,Primitive:Cylinder"))},
              {"materials", Graph::GraphValue(std::string())},
              {"weights", Graph::GraphValue(std::string("1,1,1"))}});
-    addNode("DuplicatePoints", "Duplicate Points (Cluster)", "Clustering", "organization",
+    addNode("DuplicatePoints", "Duplicate Points (Cluster)", "Clustering", "pg-duplicate-points",
             {pIn(), pOut()},
             {{"minCount", Graph::GraphValue(3.0f)},
              {"maxCount", Graph::GraphValue(7.0f)},
@@ -534,7 +534,7 @@ void GraphNodeRegistry::RegisterProceduralGeometryTypes()
              {"keepOriginal", Graph::GraphValue(true)},
              {"snapToSurface", Graph::GraphValue(true)},
              {"uniformArea", Graph::GraphValue(true)}});
-    addNode("RepelPoints", "Repel Points", "Clustering", "position",
+    addNode("RepelPoints", "Repel Points", "Clustering", "pg-repel-points",
             {pIn(), pOut()},
             {{"minDistance", Graph::GraphValue(0.25f)},
              {"iterations", Graph::GraphValue(8.0f)},
@@ -544,31 +544,31 @@ void GraphNodeRegistry::RegisterProceduralGeometryTypes()
              {"useBounds", Graph::GraphValue(false)},
              {"snapToSurface", Graph::GraphValue(true)},
              {"pruneRemainingOverlaps", Graph::GraphValue(false)}});
-    addNode("CopyPoints", "Copy Points", "Clustering", "organization",
+    addNode("CopyPoints", "Copy Points", "Clustering", "pg-copy-points",
             {pIn("source", "Source"), pIn("target", "Target"), pOut()});
-    addNode("MergePoints", "Merge Points", "Clustering", "organization",
+    addNode("MergePoints", "Merge Points", "Clustering", "pg-merge-points",
             {pIn("a", "A"), pIn("b", "B"), pOut()});
 
     // Transform
-    addNode("TransformPoints", "Transform Points", "Transform", "category-transform",
+    addNode("TransformPoints", "Transform Points", "Transform", "pg-transform-points",
             {pIn(), pOut()}, {{"uniformScale", Graph::GraphValue(true)}});
-    addNode("AlignToSurface", "Align To Surface", "Transform", "position",
+    addNode("AlignToSurface", "Align To Surface", "Transform", "pg-align-to-surface",
             {pIn(), pOut()},
             {{"heightOffset", Graph::GraphValue(0.0f)},
              {"alignStrength", Graph::GraphValue(1.0f)}});
 
     // Output
-    addNode("MeshInstanceSpawner", "Mesh Instance Spawner", "Output", "category-output",
+    addNode("MeshInstanceSpawner", "Mesh Instance Spawner", "Output", "pg-mesh-instance-spawner",
             {pIn(), {"instances", Graph::PortDirection::Out, "instances", "Instances"}},
             {{"meshPath", Graph::GraphValue(std::string())},
              {"materialPath", Graph::GraphValue(std::string())}});
-    addNode("GeometryOutput", "Geometry Output", "Output", "output",
+    addNode("GeometryOutput", "Geometry Output", "Output", "pg-geometry-output",
             {{"in", Graph::PortDirection::In, "instances", "In"}});
 
     RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Sampling", "category-sampling");
-    RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Filtering", "compare");
-    RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Attributes", "asset");
-    RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Clustering", "organization");
+    RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Filtering", "category-filtering");
+    RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Attributes", "category-attributes");
+    RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Clustering", "category-clustering");
     RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Transform", "category-transform");
     RegisterCategoryIcon(Graph::kKindIdProceduralGeometry, "Output", "category-output");
 }

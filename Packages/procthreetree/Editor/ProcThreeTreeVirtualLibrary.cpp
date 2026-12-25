@@ -529,6 +529,7 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
     std::string_view folderPath,
     std::string_view searchQuery) const
 {
+    EnsurePreviewSourceRegistered();
     const std::string needle = ToLowerCopy(searchQuery);
     std::vector<Editor::VirtualLibraryItem> out;
 

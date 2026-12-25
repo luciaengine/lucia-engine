@@ -2230,16 +2230,15 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 UI::Layout::ClearBackgroundOverride(*thumb);
             }
 
+            // Request/prioritize virtual library thumbnails lazily for visible items only.
+            if (!gridVUri.empty() && IsAssetBrowserVirtualPath(p))
+                RequestVirtualItemThumbnailLazy(gridVUri, p);
+            else if (!gridVUri.empty() && p.empty())
+                RequestVirtualItemThumbnailLazy(gridVUri, p);
+
             // p was already retrieved above for VCS status
             if (p.empty())
                 return;
-
-            // Prioritize visible virtual library items ahead of off-screen background thumbnails.
-            if (!gridVUri.empty() && IsAssetBrowserVirtualPath(p))
-            {
-                if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(gridVUri))
-                    lib->PrioritizeThumbnail(gridVUri, Editor::VirtualThumbnailPriority::Visible);
-            }
 
             const bool isTexture = IsTextureAssetPath(p);
 
@@ -3456,11 +3455,8 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
             if (!isDir && !isScript)
             {
                 const std::string rowVUri = m_ListProvider->GetVirtualUri(id);
-                if (!rowVUri.empty() && IsAssetBrowserVirtualPath(p))
-                {
-                    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(rowVUri))
-                        lib->PrioritizeThumbnail(rowVUri, Editor::VirtualThumbnailPriority::Visible);
-                }
+                if (!rowVUri.empty() && (p.empty() || IsAssetBrowserVirtualPath(p)))
+                    RequestVirtualItemThumbnailLazy(rowVUri, p);
             }
             if (isDir || isScript)
             {
@@ -6006,8 +6002,54 @@ void AssetsBrowserController::ClearActiveVirtualLibrary()
     m_ActiveVirtualFolderPath.clear();
     m_ActiveVirtualPreviewUri.clear();
     m_ActiveVirtualPreviewPath.clear();
+    m_VirtualThumbRequested.clear();
+    m_VirtualThumbRefreshPending = false;
     ++m_VirtualPreviewGeneration;
     ++m_VirtualLibraryLoadGeneration;
+}
+
+void AssetsBrowserController::RequestVirtualItemThumbnailLazy(
+    const std::string& virtualUri,
+    const std::filesystem::path& itemPath)
+{
+    auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(virtualUri);
+    if (!lib)
+        return;
+    lib->PrioritizeThumbnail(virtualUri, Editor::VirtualThumbnailPriority::Visible);
+    if (!itemPath.empty())
+        return;
+    if (!m_VirtualThumbRequested.insert(virtualUri).second)
+        return;
+
+    const uint64_t gen = m_VirtualLibraryLoadGeneration.load(std::memory_order_acquire);
+    const UI::UiPostHandle post = PostHandleFor(m_Grid ? static_cast<UIElement*>(m_Grid)
+                                                       : static_cast<UIElement*>(m_List));
+    auto alive = m_Alive;
+    lib->RequestThumbnailAsync(virtualUri, [this, alive, post, gen, virtualUri](const std::filesystem::path& thumbPath) {
+        if (thumbPath.empty() || !alive->load(std::memory_order_acquire))
+            return;
+        post.Post([this, alive, post, gen, virtualUri, thumbPath]() {
+            if (!alive->load(std::memory_order_acquire) || !m_GridProvider)
+                return;
+            if (m_VirtualLibraryLoadGeneration.load(std::memory_order_acquire) != gen)
+                return;
+            if (m_GridProvider->UpdateVirtualItemThumbnail(virtualUri, thumbPath) && !m_VirtualThumbRefreshPending)
+            {
+                m_VirtualThumbRefreshPending = true;
+                post.Post([this, alive, gen]() {
+                    if (!alive->load(std::memory_order_acquire))
+                        return;
+                    m_VirtualThumbRefreshPending = false;
+                    if (m_VirtualLibraryLoadGeneration.load(std::memory_order_acquire) != gen)
+                        return;
+                    if (m_Grid)
+                        m_Grid->RefreshFromProvider();
+                    if (m_List && m_ListProvider)
+                        m_List->RefreshFromProvider();
+                });
+            }
+        });
+    });
 }
 
 void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libraryId,
@@ -6026,7 +6068,9 @@ void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libr
 
     m_ActiveVirtualLibraryId = libraryId;
     m_ActiveVirtualFolderPath = folderPath;
-    const uint64_t gen = ++m_VirtualLibraryLoadGeneration;
+    m_VirtualThumbRequested.clear();
+    m_VirtualThumbRefreshPending = false;
+    ++m_VirtualLibraryLoadGeneration;
 
     const std::string scheme = lib->GetScheme();
     std::filesystem::path parentVirtual;
@@ -6059,34 +6103,7 @@ void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libr
         m_Grid->RefreshFromProvider();
     if (m_List && m_ListProvider)
         m_List->RefreshFromProvider();
-
-    // Request lazy thumbnails for items missing a local thumbnail file.
-    const UI::UiPostHandle post = PostHandleFor(m_Grid ? static_cast<UIElement*>(m_Grid)
-                                                       : static_cast<UIElement*>(m_List));
-    auto alive = m_Alive;
-    for (const auto& entry : listed)
-    {
-        if (entry.IsFolder || !entry.ThumbnailPath.empty())
-            continue;
-        const std::string uri = entry.VirtualUri;
-        lib->RequestThumbnailAsync(uri, [this, alive, post, gen, uri](const std::filesystem::path& thumbPath) {
-            if (thumbPath.empty() || !alive->load(std::memory_order_acquire))
-                return;
-            post.Post([this, alive, gen, uri, thumbPath]() {
-                if (!alive->load(std::memory_order_acquire) || !m_GridProvider)
-                    return;
-                if (m_VirtualLibraryLoadGeneration.load(std::memory_order_acquire) != gen)
-                    return;
-                if (m_GridProvider->UpdateVirtualItemThumbnail(uri, thumbPath))
-                {
-                    if (m_Grid)
-                        m_Grid->RefreshFromProvider();
-                    if (m_List && m_ListProvider)
-                        m_List->RefreshFromProvider();
-                }
-            });
-        });
-    }
+    // Thumbnails are requested lazily in BindGridCell/BindListCell only for visible items.
 }
 
 void AssetsBrowserController::SyncTreeToVirtualLibraryFolder(const std::string& libraryId,

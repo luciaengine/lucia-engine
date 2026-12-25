@@ -309,7 +309,7 @@ uint64_t ComputeTextureHash(const std::string& recipeJson)
         "branchCount", "subBranches", "bladeCount", "bladeScale", "coastalExposure",
         "windAngle", "frondWidth", "frondArch", "unfurl", "planes", "prairieMesh",
         "sterile", "arching", "roundness", "fractures", "heightCap", "widthCap",
-        "depthCap", "vigour", "heightMode", "branchSketch", "deadStubs", "rootSite",
+        "depthCap", "vigour", "heightMode", "branchSketch", "deadStubs", "epiphytes", "branchCollarWeld", "rootSite",
         "cutAngle", "cutBranches", "leafLow", "leafHigh", "regrowthYears",
         "cardLeaves", "cardFan", "cardSplits", "cardThickness", "cardRelief",
         "cardAlignment", "cardVariation", "cardDistribution", "cardDroop",
@@ -408,10 +408,14 @@ void ProcThreeTreeService::Shutdown()
 
 void ProcThreeTreeService::EnsureWorkerStartedLocked()
 {
-    if (m_WorkerThread.joinable())
+    if (!m_WorkerThreads.empty())
         return;
     m_WorkerStop = false;
-    m_WorkerThread = std::thread(&ProcThreeTreeService::WorkerLoop, this);
+    const unsigned int hw = std::thread::hardware_concurrency();
+    const std::size_t threadCount = std::clamp<std::size_t>(hw / 2u, 2u, 4u);
+    m_WorkerThreads.reserve(threadCount);
+    for (std::size_t i = 0; i < threadCount; ++i)
+        m_WorkerThreads.emplace_back(&ProcThreeTreeService::WorkerLoop, this);
 }
 
 void ProcThreeTreeService::StopWorker()
@@ -420,11 +424,17 @@ void ProcThreeTreeService::StopWorker()
         std::lock_guard<std::mutex> wlock(m_WorkerMutex);
         m_WorkerStop = true;
         m_PendingAsyncBuilds.clear();
+        m_LatestRequestedTags.clear();
+        m_InFlightEntities.clear();
         m_CompletedAsyncBuilds.clear();
     }
     m_WorkerCv.notify_all();
-    if (m_WorkerThread.joinable())
-        m_WorkerThread.join();
+    for (std::thread& t : m_WorkerThreads)
+    {
+        if (t.joinable())
+            t.join();
+    }
+    m_WorkerThreads.clear();
 }
 
 void ProcThreeTreeService::WorkerLoop()
@@ -433,17 +443,39 @@ void ProcThreeTreeService::WorkerLoop()
     {
         RuntimeKey key{};
         AsyncBuildRequest req{};
+        uint64_t reqTag = 0;
         {
             std::unique_lock<std::mutex> wlock(m_WorkerMutex);
             m_WorkerCv.wait(wlock, [this] {
-                return m_WorkerStop || !m_PendingAsyncBuilds.empty();
+                if (m_WorkerStop)
+                    return true;
+                for (const auto& [pendingKey, pendingReq] : m_PendingAsyncBuilds)
+                {
+                    (void)pendingReq;
+                    if (!m_InFlightEntities.contains(pendingKey))
+                        return true;
+                }
+                return false;
             });
-            if (m_WorkerStop && m_PendingAsyncBuilds.empty())
+            if (m_WorkerStop)
                 return;
-            auto it = m_PendingAsyncBuilds.begin();
-            key = it->first;
-            req = std::move(it->second);
-            m_PendingAsyncBuilds.erase(it);
+            auto chosen = m_PendingAsyncBuilds.end();
+            for (auto it = m_PendingAsyncBuilds.begin(); it != m_PendingAsyncBuilds.end(); ++it)
+            {
+                if (!m_InFlightEntities.contains(it->first))
+                {
+                    chosen = it;
+                    break;
+                }
+            }
+            if (chosen == m_PendingAsyncBuilds.end())
+                continue;
+            key = chosen->first;
+            req = std::move(chosen->second);
+            m_PendingAsyncBuilds.erase(chosen);
+            m_InFlightEntities.insert(key);
+            if (auto tagIt = m_LatestRequestedTags.find(key); tagIt != m_LatestRequestedTags.end())
+                reqTag = tagIt->second;
         }
 
         GenerationOptions opts{};
@@ -474,9 +506,21 @@ void ProcThreeTreeService::WorkerLoop()
             Logger::Log::Warning("[ProcThreeTree] Async generation failed: {}", error);
         }
 
-        std::lock_guard<std::mutex> wlock(m_WorkerMutex);
-        if (!m_WorkerStop)
-            m_CompletedAsyncBuilds.insert_or_assign(key, std::move(result));
+        bool notifyNext = false;
+        {
+            std::lock_guard<std::mutex> wlock(m_WorkerMutex);
+            m_InFlightEntities.erase(key);
+            if (!m_WorkerStop)
+            {
+                auto tagIt = m_LatestRequestedTags.find(key);
+                const bool stillLatest = (tagIt == m_LatestRequestedTags.end() || tagIt->second == reqTag);
+                if (stillLatest && !m_PendingAsyncBuilds.contains(key))
+                    m_CompletedAsyncBuilds.insert_or_assign(key, std::move(result));
+                notifyNext = m_PendingAsyncBuilds.contains(key);
+            }
+        }
+        if (notifyNext)
+            m_WorkerCv.notify_one();
     }
 }
 
@@ -612,11 +656,11 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
                                              bool interactivePreview, bool generateMaps)
 {
     const RuntimeKey key{worldId, entity.Bits()};
+    const uint64_t tag = desiredHash ^ (interactivePreview ? 0x1000000000000000ull : 0ull)
+                                     ^ (generateMaps ? 0x2000000000000000ull : 0ull);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         auto it = m_InFlightHashes.find(key);
-        const uint64_t tag = desiredHash ^ (interactivePreview ? 0x1000000000000000ull : 0ull)
-                                         ^ (generateMaps ? 0x2000000000000000ull : 0ull);
         if (it != m_InFlightHashes.end() && it->second == tag)
             return;
         m_InFlightHashes[key] = tag;
@@ -643,6 +687,7 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
     {
         std::lock_guard<std::mutex> wlock(m_WorkerMutex);
         EnsureWorkerStartedLocked();
+        m_LatestRequestedTags[key] = tag;
         m_PendingAsyncBuilds.insert_or_assign(key, std::move(req));
     }
     m_WorkerCv.notify_one();
@@ -703,7 +748,7 @@ ProcThreeTreeVariant ProcThreeTreeService::ApplyAsyncBuildResult(
         if (!result.GeneratedMaps)
         {
             if (auto pit = m_PreviewVariants.find(key); pit != m_PreviewVariants.end() &&
-                pit->second.BarkAlbedo.IsValid())
+                (pit->second.BarkAlbedo.IsValid() || pit->second.LeafAlbedo.IsValid()))
                 prevTexSource = &pit->second;
             else if (state.VariantHash != 0)
                 prevTexSource = m_Variants.Find(state.VariantHash);
@@ -1233,10 +1278,13 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     auto* woodMat = m_RenderServices->Materials().Registry().Find(variant.WoodMaterialGuid);
     auto* leafMat = m_RenderServices->Materials().Registry().Find(variant.FoliageMaterialGuid);
     auto* cutMat = hasCutWood ? m_RenderServices->Materials().Registry().Find(variant.CutWoodMaterialGuid) : nullptr;
+    // Skip recreating GPU materials when no new textures were uploaded; during interactive
+    // non-texture drags (!hasMaps), preserve the currently bound textures in place.
+    const bool hasBoundTextures = variant.BoundTextureHash != 0;
     const bool canUpdateInPlace =
         !uploadedNewTexture &&
-        variant.BoundTextureHash != 0 &&
-        variant.BoundTextureHash == textureHash &&
+        hasBoundTextures &&
+        (variant.BoundTextureHash == textureHash || !hasMaps) &&
         variant.MaterialPropsHash == matPropsHash &&
         variant.HasCutWood == hasCutWood &&
         woodMat && woodMat->GetGraphicsPipelineId().IsValid() &&
@@ -1314,9 +1362,12 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
         BindTextureSet(*m_RenderServices, cutMat, texSrc->CutAlbedo, texSrc->CutNormal, texSrc->CutOrm, false);
     }
 
-    variant.BoundTextureHash = (cachedTex && (cachedTex->BarkAlbedo.IsValid() || cachedTex->LeafAlbedo.IsValid()))
-                                   ? textureHash
-                                   : 0u;
+    if (cachedTex && (cachedTex->BarkAlbedo.IsValid() || cachedTex->LeafAlbedo.IsValid()))
+        variant.BoundTextureHash = textureHash;
+    else if (!hasMaps && reuseTexturesFrom && reuseTexturesFrom->BoundTextureHash != 0)
+        variant.BoundTextureHash = reuseTexturesFrom->BoundTextureHash;
+    else if (hasMaps)
+        variant.BoundTextureHash = 0u;
     variant.MaterialPropsHash = matPropsHash;
     variant.HasCutWood = hasCutWood;
     variant.MaterialsReady = (woodMat && woodMat->GetGraphicsPipelineId().IsValid()) ||

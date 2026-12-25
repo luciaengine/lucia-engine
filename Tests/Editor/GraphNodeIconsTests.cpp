@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unordered_set>
 
 using namespace GameEngine;
 
@@ -93,7 +94,8 @@ TEST(GraphNodeIconsTests, EveryRegisteredStemHasACssRule)
 
     auto& reg = GraphNodeRegistry::Get();
     for (std::string_view kind : {Graph::kKindIdMaterial, Graph::kKindIdGameLogic,
-                                  std::string_view("animation")})
+                                  std::string_view("animation"),
+                                  Graph::kKindIdProceduralGeometry})
     {
         for (const NodeTypeMeta& meta : reg.GetAllTypes(kind))
         {
@@ -102,6 +104,55 @@ TEST(GraphNodeIconsTests, EveryRegisteredStemHasACssRule)
             EXPECT_NE(sheet.find(".gn-icon--" + meta.IconStem), std::string::npos)
                 << kind << "/" << meta.TypeId << " stem '" << meta.IconStem
                 << "' has no CSS rule";
+        }
+    }
+}
+
+TEST(GraphNodeIconsTests, ProceduralGeometryNodesAndCategoriesHaveUniqueIconsAndSvgs)
+{
+    namespace fs = std::filesystem;
+    fs::path stagedConfigDir = TestPaths::ExecutableDirectory();
+    if (stagedConfigDir.filename() == "Tests")
+        stagedConfigDir = stagedConfigDir.parent_path();
+
+    fs::path iconsDir;
+    for (const char* relative :
+         {"Apps/Editor/Assets/Icons/GraphNodes",
+          "Apps/Editor/Editor.app/Contents/Resources/Assets/Icons/GraphNodes"})
+    {
+        const fs::path candidate = stagedConfigDir / relative;
+        if (fs::exists(candidate))
+        {
+            iconsDir = candidate;
+            break;
+        }
+    }
+
+    auto& reg = GraphNodeRegistry::Get();
+    const auto pgTypes = reg.GetAllTypes(Graph::kKindIdProceduralGeometry);
+    ASSERT_GE(pgTypes.size(), 22u);
+
+    std::unordered_set<std::string> seenStems;
+    for (const NodeTypeMeta& meta : pgTypes)
+    {
+        EXPECT_FALSE(meta.IconStem.empty()) << "Missing IconStem for " << meta.TypeId;
+        EXPECT_TRUE(seenStems.insert(meta.IconStem).second)
+            << "Duplicate IconStem '" << meta.IconStem << "' on " << meta.TypeId;
+        if (!iconsDir.empty())
+        {
+            EXPECT_TRUE(fs::exists(iconsDir / (meta.IconStem + ".svg")))
+                << "Missing SVG for " << meta.TypeId << " (" << meta.IconStem << ".svg)";
+        }
+    }
+
+    for (const std::string& category : reg.GetCategories(Graph::kKindIdProceduralGeometry))
+    {
+        const std::string catStem = reg.CategoryIconStem(Graph::kKindIdProceduralGeometry, category);
+        EXPECT_FALSE(catStem.empty()) << "Missing category icon for " << category;
+        if (!iconsDir.empty() && !catStem.empty())
+        {
+            EXPECT_TRUE(fs::exists(iconsDir / (catStem + ".svg")))
+                << "Missing category SVG for " << category << " (" << catStem << ".svg)";
         }
     }
 }

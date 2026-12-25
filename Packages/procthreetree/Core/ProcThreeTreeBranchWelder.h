@@ -19,8 +19,8 @@ struct BranchCollarWeldOptions
     uint32_t MinClearRing = 1u;
     float ClearSurfaceMargin = 0.18f;
     float ClearCenterMargin = 0.95f;
-    float Ring1T = 0.34f;
-    float Ring2T = 0.68f;
+    float Ring1T = 0.28f;
+    float Ring2T = 0.65f;
 };
 
 struct BranchCollarWeldStats

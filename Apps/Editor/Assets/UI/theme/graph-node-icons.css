@@ -551,3 +551,103 @@
 .gn-icon--video {
 	background-image: url("editor:Icons/GraphNodes/video.svg");
 }
+
+.gn-icon--category-filtering {
+	background-image: url("editor:Icons/GraphNodes/category-filtering.svg");
+}
+
+.gn-icon--category-attributes {
+	background-image: url("editor:Icons/GraphNodes/category-attributes.svg");
+}
+
+.gn-icon--category-clustering {
+	background-image: url("editor:Icons/GraphNodes/category-clustering.svg");
+}
+
+.gn-icon--pg-terrain-sampler {
+	background-image: url("editor:Icons/GraphNodes/pg-terrain-sampler.svg");
+}
+
+.gn-icon--pg-canopy-sampler {
+	background-image: url("editor:Icons/GraphNodes/pg-canopy-sampler.svg");
+}
+
+.gn-icon--pg-surface-sampler {
+	background-image: url("editor:Icons/GraphNodes/pg-surface-sampler.svg");
+}
+
+.gn-icon--pg-grid-points {
+	background-image: url("editor:Icons/GraphNodes/pg-grid-points.svg");
+}
+
+.gn-icon--pg-linear-points {
+	background-image: url("editor:Icons/GraphNodes/pg-linear-points.svg");
+}
+
+.gn-icon--pg-radial-points {
+	background-image: url("editor:Icons/GraphNodes/pg-radial-points.svg");
+}
+
+.gn-icon--pg-spline-sampler {
+	background-image: url("editor:Icons/GraphNodes/pg-spline-sampler.svg");
+}
+
+.gn-icon--pg-random-filter {
+	background-image: url("editor:Icons/GraphNodes/pg-random-filter.svg");
+}
+
+.gn-icon--pg-density-filter {
+	background-image: url("editor:Icons/GraphNodes/pg-density-filter.svg");
+}
+
+.gn-icon--pg-terrain-rule-filter {
+	background-image: url("editor:Icons/GraphNodes/pg-terrain-rule-filter.svg");
+}
+
+.gn-icon--pg-spatial-exclusion-filter {
+	background-image: url("editor:Icons/GraphNodes/pg-spatial-exclusion-filter.svg");
+}
+
+.gn-icon--pg-bounds-filter {
+	background-image: url("editor:Icons/GraphNodes/pg-bounds-filter.svg");
+}
+
+.gn-icon--pg-difference-points {
+	background-image: url("editor:Icons/GraphNodes/pg-difference-points.svg");
+}
+
+.gn-icon--pg-assign-mesh-attribute {
+	background-image: url("editor:Icons/GraphNodes/pg-assign-mesh-attribute.svg");
+}
+
+.gn-icon--pg-duplicate-points {
+	background-image: url("editor:Icons/GraphNodes/pg-duplicate-points.svg");
+}
+
+.gn-icon--pg-repel-points {
+	background-image: url("editor:Icons/GraphNodes/pg-repel-points.svg");
+}
+
+.gn-icon--pg-copy-points {
+	background-image: url("editor:Icons/GraphNodes/pg-copy-points.svg");
+}
+
+.gn-icon--pg-merge-points {
+	background-image: url("editor:Icons/GraphNodes/pg-merge-points.svg");
+}
+
+.gn-icon--pg-transform-points {
+	background-image: url("editor:Icons/GraphNodes/pg-transform-points.svg");
+}
+
+.gn-icon--pg-align-to-surface {
+	background-image: url("editor:Icons/GraphNodes/pg-align-to-surface.svg");
+}
+
+.gn-icon--pg-mesh-instance-spawner {
+	background-image: url("editor:Icons/GraphNodes/pg-mesh-instance-spawner.svg");
+}
+
+.gn-icon--pg-geometry-output {
+	background-image: url("editor:Icons/GraphNodes/pg-geometry-output.svg");
+}

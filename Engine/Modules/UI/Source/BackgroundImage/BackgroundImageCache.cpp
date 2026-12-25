@@ -239,6 +239,7 @@ struct BackgroundImageCache::State
     // Monotonic paint-frame counter the cache ages on, advanced by EndFrame.
     uint64_t Frame = 0;
     uint64_t BudgetBytes = kDefaultBudgetBytes;
+    size_t MaxTextureSlots = kDefaultMaxTextureSlots;
 
     // In-flight markers, stamped. The dedupe check reads this before issuing a
     // request, so a completion that never arrives would otherwise block every
@@ -422,11 +423,26 @@ uint64_t BackgroundImageCache::EntryBytes(const CachedTexture& entry)
     return bytes;
 }
 
+namespace
+{
+size_t CountEntryTextures(const auto& entry)
+{
+    size_t count = (entry.Handle.IsValid() && !entry.Borrowed) ? 1u : 0u;
+    for (const SvgBackgroundVariant& variant : entry.SvgVariants)
+        if (variant.Handle.IsValid())
+            ++count;
+    return count;
+}
+} // namespace
+
 void BackgroundImageCache::EndFrame(const std::function<std::vector<Rendering::TextureHandle>()>& drawnTextures)
 {
     constexpr uint64_t kSweepIntervalFrames = 120;
     ++m_State->Frame;
-    if ((m_State->Frame % kSweepIntervalFrames) == 0)
+    size_t residentCount = 0;
+    for (const auto& kv : m_State->Entries)
+        residentCount += CountEntryTextures(kv.second);
+    if (residentCount > m_State->MaxTextureSlots || (m_State->Frame % kSweepIntervalFrames) == 0)
         SweepIdle(drawnTextures);
     RepaintSettledSvgSizes();
 }
@@ -435,21 +451,27 @@ void BackgroundImageCache::SweepIdle(const std::function<std::vector<Rendering::
 {
     // The cache retains one GPU texture per distinct image and size ever
     // painted, so a long asset-browsing session grows it without bound. Once it
-    // exceeds the byte budget, textures idle past the grace window drop
-    // oldest-first. Textures the current draw binds are protected even when
-    // their primitives were retained without regenerating. The budget is soft
-    // when the visible working set alone exceeds it.
-    //
-    // Nothing painted this recently is evictable, whatever the budget says: it
-    // is likely still on screen (retained primitives don't re-touch).
+    // exceeds the byte budget (or the resident slot cap that keeps small
+    // thumbnails from exhausting UITextureRegistry's fixed slot table),
+    // textures drop oldest-first. Textures the current draw binds are protected
+    // even when their primitives were retained without regenerating.
     constexpr uint64_t kMinIdleFrames = 600;
 
     State& state = *m_State;
     uint64_t totalBytes = 0;
+    size_t residentCount = 0;
     for (const auto& kv : state.Entries)
+    {
         totalBytes += EntryBytes(kv.second);
-    if (totalBytes <= state.BudgetBytes)
+        residentCount += CountEntryTextures(kv.second);
+    }
+    const bool overBytes = totalBytes > state.BudgetBytes;
+    const bool overSlots = residentCount > state.MaxTextureSlots;
+    if (!overBytes && !overSlots)
         return;
+
+    const size_t slotTarget =
+        state.MaxTextureSlots > 8u ? (state.MaxTextureSlots * 7u) / 8u : state.MaxTextureSlots;
 
     std::unordered_set<uint64_t> visibleHandles;
     if (drawnTextures)
@@ -465,6 +487,7 @@ void BackgroundImageCache::SweepIdle(const std::function<std::vector<Rendering::
         SvgRasterSize Size;
         uint64_t LastUsed = 0;
         uint64_t Bytes = 0;
+        bool PastIdleGrace = false;
     };
     std::vector<Candidate> candidates;
     candidates.reserve(state.Entries.size());
@@ -474,9 +497,10 @@ void BackgroundImageCache::SweepIdle(const std::function<std::vector<Rendering::
         {
             if (visibleHandles.contains(static_cast<uint64_t>(entry.Handle.id)))
                 entry.LastUsedFrame = state.Frame;
-            else if (entry.LastUsedFrame + kMinIdleFrames <= state.Frame)
+            else
                 candidates.push_back({guid, SvgRasterSize{}, entry.LastUsedFrame,
-                                      Rgba8MipChainBytes(entry.Width, entry.Height, entry.MipLevels)});
+                                      Rgba8MipChainBytes(entry.Width, entry.Height, entry.MipLevels),
+                                      entry.LastUsedFrame + kMinIdleFrames <= state.Frame});
         }
         for (SvgBackgroundVariant& variant : entry.SvgVariants)
         {
@@ -484,9 +508,10 @@ void BackgroundImageCache::SweepIdle(const std::function<std::vector<Rendering::
                 continue;
             if (visibleHandles.contains(static_cast<uint64_t>(variant.Handle.id)))
                 variant.LastUsedFrame = state.Frame;
-            else if (variant.LastUsedFrame + kMinIdleFrames <= state.Frame)
+            else
                 candidates.push_back({guid, variant.Size, variant.LastUsedFrame,
-                                      Rgba8MipChainBytes(variant.Size.Width, variant.Size.Height, variant.MipLevels)});
+                                      Rgba8MipChainBytes(variant.Size.Width, variant.Size.Height, variant.MipLevels),
+                                      variant.LastUsedFrame + kMinIdleFrames <= state.Frame});
         }
     }
     if (candidates.empty())
@@ -499,10 +524,14 @@ void BackgroundImageCache::SweepIdle(const std::function<std::vector<Rendering::
     uint64_t evictedBytes = 0;
     for (const Candidate& c : candidates)
     {
-        if (totalBytes <= state.BudgetBytes)
-            break;
+        const bool needSlotEvict = overSlots && residentCount > slotTarget;
+        const bool needByteEvict = c.PastIdleGrace && totalBytes > state.BudgetBytes;
+        if (!needSlotEvict && !needByteEvict)
+            continue;
         EvictTexture(c.Guid, c.Size);
         totalBytes -= std::min(totalBytes, c.Bytes);
+        if (residentCount > 0u)
+            --residentCount;
         evictedBytes += c.Bytes;
         ++evictedCount;
     }
@@ -514,8 +543,8 @@ void BackgroundImageCache::SweepIdle(const std::function<std::vector<Rendering::
         // still-visible images re-resolve at once.
         if (m_Hooks.Repaint)
             m_Hooks.Repaint();
-        Logger::Log::Debug("[UI] Background texture cache over budget: evicted {} entries ({} KB)", evictedCount,
-                           evictedBytes / 1024);
+        Logger::Log::Debug("[UI] Background texture cache sweep: evicted {} entries ({} KB, {} resident left)",
+                           evictedCount, evictedBytes / 1024, residentCount);
     }
 }
 
@@ -1158,6 +1187,19 @@ uint64_t BackgroundImageCache::BytesForTesting() const
 void BackgroundImageCache::SetBudgetForTesting(uint64_t bytes)
 {
     m_State->BudgetBytes = bytes;
+}
+
+void BackgroundImageCache::SetMaxTextureSlotsForTesting(size_t slots)
+{
+    m_State->MaxTextureSlots = slots;
+}
+
+size_t BackgroundImageCache::ResidentTextureCountForTesting() const
+{
+    size_t count = 0;
+    for (const auto& kv : m_State->Entries)
+        count += CountEntryTextures(kv.second);
+    return count;
 }
 
 void BackgroundImageCache::SeedRasterForTesting(const GUID& guid, Rendering::TextureHandle handle, uint32_t width,

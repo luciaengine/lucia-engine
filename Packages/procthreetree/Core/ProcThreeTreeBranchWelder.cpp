@@ -528,35 +528,67 @@ Vec2 ComputeExtrapolatedTrunkUv(const Mesh& wood,
 {
     const Vec2 uv = LoadUv0(wood, vertIdx);
     const Vec3 p = LoadPos(wood, vertIdx);
-    Vec3 delta = targetPos - p;
-    // Project delta onto tangent plane of trunk vertex.
-    delta = delta - rimNormal * Dot(delta, rimNormal);
-    const float localRel = (vertIdx >= trunk.vStart) ? static_cast<float>(vertIdx - trunk.vStart) : 0.0f;
-    const uint32_t ring = std::min(static_cast<uint32_t>(localRel / static_cast<float>(trunk.cols)), trunk.rings);
-    const float r = std::max(trunk.radii[ring], 1e-3f);
-    const float circ = std::max(kTwoPi * r, 1e-3f);
-    const uint32_t prevR = (ring > 0u) ? (ring - 1u) : 0u;
-    const uint32_t nextR = std::min(ring + 1u, trunk.rings);
-    const float ringHeight = std::max(Length(trunk.centers[nextR] - trunk.centers[prevR]) * 0.5f, 1e-3f);
+    const Vec3 rawDelta = targetPos - p;
+    const float rawLen = Length(rawDelta);
+    if (rawLen <= 1e-6f)
+        return uv;
 
-    const Vec3 tUp = trunk.tangents[ring];
-    const Vec3 tSide = Normalize(Cross(tUp, rimNormal), {1.0f, 0.0f, 0.0f});
-    const float dSide = Dot(delta, tSide);
-    const float dUp = Dot(delta, tUp);
+    // Project onto the local trunk tangent plane, then unfold to preserve true 3D arc length
+    // across steep collar flares without collapsing bark UVs or inverting handedness.
+    Vec3 delta = rawDelta - rimNormal * Dot(rawDelta, rimNormal);
+    const float projLen = Length(delta);
+    if (projLen > 1e-6f)
+    {
+        const float arcScale = std::min(rawLen / std::max(projLen, 0.35f * rawLen), 3.0f);
+        delta = delta * arcScale;
+    }
 
-    const uint32_t col = static_cast<uint32_t>(vertIdx - trunk.vStart) % trunk.cols;
+    const uint32_t localRel = (vertIdx >= trunk.vStart) ? (vertIdx - trunk.vStart) : 0u;
+    const uint32_t ring = std::min(localRel / trunk.cols, trunk.rings);
+    const uint32_t col = localRel % trunk.cols;
     const uint32_t neighborCol = (col + 1u < trunk.cols) ? (col + 1u) : (col - 1u);
     const uint32_t neighborRing = (ring + 1u <= trunk.rings) ? (ring + 1u) : (ring - 1u);
-    const float duPerCol = LoadUv0(wood, trunk.Vert(ring, neighborCol)).x - uv.x;
-    const float dvPerRing = LoadUv0(wood, trunk.Vert(neighborRing, col)).y - uv.y;
-    const float uSign = ((neighborCol > col) ? 1.0f : -1.0f) * (duPerCol >= 0.0f ? 1.0f : -1.0f);
-    const float vSign = ((neighborRing > ring) ? 1.0f : -1.0f) * (dvPerRing >= 0.0f ? 1.0f : -1.0f);
-    const float uScale = std::max(std::fabs(duPerCol) * static_cast<float>(trunk.segs), 0.1f) / circ;
-    const float vScale = std::max(std::fabs(dvPerRing), 0.01f) / ringHeight;
+
+    const uint32_t colIdx = trunk.Vert(ring, neighborCol);
+    const uint32_t ringIdx = trunk.Vert(neighborRing, col);
+    const float colStepSign = (neighborCol > col) ? 1.0f : -1.0f;
+    const float ringStepSign = (neighborRing > ring) ? 1.0f : -1.0f;
+
+    const Vec3 eColRaw = (LoadPos(wood, colIdx) - p) * colStepSign;
+    const Vec3 eRingRaw = (LoadPos(wood, ringIdx) - p) * ringStepSign;
+    const Vec3 uTan = eColRaw - rimNormal * Dot(eColRaw, rimNormal);
+    const Vec3 vTan = eRingRaw - rimNormal * Dot(eRingRaw, rimNormal);
+
+    const float duPerCol = (LoadUv0(wood, colIdx).x - uv.x) * colStepSign;
+    const float dvPerRing = (LoadUv0(wood, ringIdx).y - uv.y) * ringStepSign;
+
+    const float g00 = Dot(uTan, uTan);
+    const float g01 = Dot(uTan, vTan);
+    const float g11 = Dot(vTan, vTan);
+    const float det = g00 * g11 - g01 * g01;
+
+    float du = 0.0f;
+    float dv = 0.0f;
+    if (det > 1e-10f)
+    {
+        const float rhs0 = Dot(delta, uTan);
+        const float rhs1 = Dot(delta, vTan);
+        const float alpha = (g11 * rhs0 - g01 * rhs1) / det;
+        const float beta = (g00 * rhs1 - g01 * rhs0) / det;
+        du = alpha * duPerCol;
+        dv = beta * dvPerRing;
+    }
+    else
+    {
+        if (g00 > 1e-8f)
+            du = (Dot(delta, uTan) / g00) * duPerCol;
+        if (g11 > 1e-8f)
+            dv = (Dot(delta, vTan) / g11) * dvPerRing;
+    }
 
     return {
-        uv.x + std::clamp(dSide * uScale * uSign, -0.18f, 0.18f),
-        uv.y + std::clamp(dUp * vScale * vSign, -0.18f, 0.18f),
+        uv.x + std::clamp(du, -1.5f, 1.5f),
+        uv.y + std::clamp(dv, -1.5f, 1.5f),
     };
 }
 
@@ -911,18 +943,21 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             continue;
         }
 
-        // Estimate branch UV v-rate around ring k.
+        // Estimate branch UV v-rate across a short window beyond ring k to avoid single-ring noise.
         const float vK = LoadUv0(wood, branchVert[0]).y;
-        const uint32_t bNextR = std::min(k + 1u, branch.rings);
-        const float bSegLen = std::max(Length(branch.centers[bNextR] - branch.centers[k]), 1e-3f);
-        const float vBranchStep = LoadUv0(wood, branch.Vert(bNextR, 0)).y - vK;
-        const float vRate = std::clamp(std::fabs(vBranchStep) / bSegLen, 0.05f, 4.0f);
+        const uint32_t bSampleR = std::min(k + 2u, branch.rings);
+        float bSegLen = 0.0f;
+        for (uint32_t r = k; r < bSampleR; ++r)
+            bSegLen += Length(branch.centers[r + 1u] - branch.centers[r]);
+        bSegLen = std::max(bSegLen, 1e-3f);
+        const float vBranchStep = LoadUv0(wood, branch.Vert(bSampleR, 0)).y - vK;
+        const float vRate = std::clamp(std::fabs(vBranchStep) / bSegLen, 0.05f, 16.0f);
         const float vSignBranch = (vBranchStep >= 0.0f) ? 1.0f : -1.0f;
 
         // Compute branch U range at ring k (supports non-[0,1] tiled U if present).
         const float branchU0 = LoadUv0(wood, branchVert[0]).x;
         const float branchUSpan = LoadUv0(wood, branchVert[K]).x - branchU0;
-        const bool branchUValid = std::fabs(branchUSpan) > 0.25f && std::fabs(branchUSpan) < 4.0f;
+        const bool branchUValid = std::fabs(branchUSpan) > 0.25f && std::fabs(branchUSpan) < 64.0f;
         const float u0Base = branchUValid ? branchU0 : 0.0f;
         const float uSpanUse = branchUValid ? branchUSpan : 1.0f;
 
@@ -951,7 +986,8 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
         std::vector<Vec3> p1(M);
         std::vector<Vec3> p2(M);
         std::vector<float> branchVTarget(M);
-        std::vector<float> chordLen(M);
+        std::vector<float> arc2(M);
+        std::vector<float> arcEnd(M);
         std::vector<std::array<float, 4>> rimCol(M);
         std::vector<std::array<float, 4>> branchColTarget(M);
 
@@ -975,12 +1011,11 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
                 allFinite = false;
                 break;
             }
-            chordLen[e] = chord;
             Vec3 tanStart = diff - n0[e] * Dot(diff, n0[e]);
             if (LengthSq(tanStart) <= 1e-6f)
                 tanStart = diff;
-            const Vec3 m0 = Normalize(tanStart) * (chord * 0.85f);
-            const Vec3 m1 = branchTangent * (chord * 0.85f);
+            const Vec3 m0 = Normalize(tanStart) * (chord * 0.55f);
+            const Vec3 m1 = branchTangent * (chord * 0.55f);
             p1[e] = CubicHermite(p0[e], m0, pTarget, m1, t1);
             p2[e] = CubicHermite(p0[e], m0, pTarget, m1, t2);
             if (!IsFinite(p1[e]) || !IsFinite(p2[e]))
@@ -988,6 +1023,8 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
                 allFinite = false;
                 break;
             }
+            arc2[e] = Length(p2[e] - p1[e]);
+            arcEnd[e] = Length(pTarget - p2[e]);
         }
         if (!allFinite)
         {
@@ -1017,7 +1054,8 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             std::rotate(p2.begin(), p2.begin() + static_cast<ptrdiff_t>(r2MinIdx), p2.end());
             std::rotate(branchVTarget.begin(), branchVTarget.begin() + static_cast<ptrdiff_t>(r2MinIdx),
                         branchVTarget.end());
-            std::rotate(chordLen.begin(), chordLen.begin() + static_cast<ptrdiff_t>(r2MinIdx), chordLen.end());
+            std::rotate(arc2.begin(), arc2.begin() + static_cast<ptrdiff_t>(r2MinIdx), arc2.end());
+            std::rotate(arcEnd.begin(), arcEnd.begin() + static_cast<ptrdiff_t>(r2MinIdx), arcEnd.end());
             std::rotate(rimCol.begin(), rimCol.begin() + static_cast<ptrdiff_t>(r2MinIdx), rimCol.end());
             std::rotate(branchColTarget.begin(), branchColTarget.begin() + static_cast<ptrdiff_t>(r2MinIdx),
                         branchColTarget.end());
@@ -1040,10 +1078,11 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             continue;
         }
 
-        // Reject if any trunk/branch UV delta on the collar would exceed safe seam threshold.
-        auto makeBranchUv = [&](float phi, float t, uint32_t e) -> Vec2 {
+        // Use piecewise meridian arc length so UV V spacing matches actual 3D strip geometry.
+        auto makeBranchUv = [&](float phi, uint32_t ringIdx, uint32_t e) -> Vec2 {
             const float u = u0Base + uSpanUse * phi;
-            const float v = branchVTarget[e] - vSignBranch * vRate * chordLen[e] * (1.0f - t);
+            const float distToBranch = (ringIdx == 1u) ? (arcEnd[e] + arc2[e]) : arcEnd[e];
+            const float v = branchVTarget[e] - vSignBranch * vRate * distToBranch;
             return {u, v};
         };
 
@@ -1056,7 +1095,12 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
 
         auto makeCollarColor = [&](uint32_t e, float t, float packedJointWeight) -> std::array<float, 4> {
             if (options.PreserveVertexColors)
-                return LerpColor4(rimCol[e], branchColTarget[e], t);
+            {
+                std::array<float, 4> col = LerpColor4(rimCol[e], branchColTarget[e], t);
+                // Pack inverse joint weight in alpha so opaque vertex-colored wood still blends UV1.
+                col[3] = 1.0f - std::clamp(packedJointWeight, 0.0f, 1.0f);
+                return col;
+            }
             return {packedJointWeight, 0.0f, 0.0f, 1.0f};
         };
 
@@ -1168,15 +1212,15 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
         {
             const Vec3 out1 = Normalize(p1[e] - collarMid, n0[e]);
             const Vec3 out2 = Normalize(p2[e] - branchCenter, n0[e]);
-            const Vec2 uv1B = makeBranchUv(r2Phi[e], t1, e);
-            const Vec2 uv2B = makeBranchUv(r2Phi[e], t2, e);
+            const Vec2 uv1B = makeBranchUv(r2Phi[e], 1u, e);
+            const Vec2 uv2B = makeBranchUv(r2Phi[e], 2u, e);
             r1BranchStart[e] = AppendVertex(wood, p1[e], out1, uv1B, r1TrunkUvStart[e], makeCollarColor(e, t1, 1.0f));
             r2Start[e] = AppendVertex(wood, p2[e], out2, uv2B, r2TrunkUvStart[e], makeCollarColor(e, t2, 0.5f));
         }
         // Seam closing vertex for Strip 3 at unwrapped phi = r2Phi[0] + 1.0.
         {
             const Vec3 out2 = Normalize(p2[0] - branchCenter, n0[0]);
-            const Vec2 uv2Close = makeBranchUv(r2Phi[M], t2, 0u);
+            const Vec2 uv2Close = makeBranchUv(r2Phi[M], 2u, 0u);
             r2Start[M] = AppendVertex(wood, p2[0], out2, uv2Close, r2TrunkUvStart[0], makeCollarColor(0u, t2, 0.5f));
         }
         for (uint32_t e = 0; e < M; ++e)
@@ -1192,7 +1236,7 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             else if (!trunkSeamBreak && wrapClose)
             {
                 const Vec3 out1 = Normalize(p1[0] - collarMid, n0[0]);
-                const Vec2 uv1Close = makeBranchUv(r2Phi[M], t1, 0u);
+                const Vec2 uv1Close = makeBranchUv(r2Phi[M], 1u, 0u);
                 r1BranchEnd[e] = AppendVertex(wood, p1[0], out1, uv1Close, r1TrunkUvEnd[e], makeCollarColor(0u, t1, 1.0f));
                 r2End[e] = r2Start[M];
             }
@@ -1201,8 +1245,8 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
                 const Vec3 out1 = Normalize(p1[eNext] - collarMid, n0[eNext]);
                 const Vec3 out2 = Normalize(p2[eNext] - branchCenter, n0[eNext]);
                 const float phiEnd = wrapClose ? r2Phi[M] : r2Phi[eNext];
-                const Vec2 uv1B = makeBranchUv(phiEnd, t1, eNext);
-                const Vec2 uv2B = makeBranchUv(phiEnd, t2, eNext);
+                const Vec2 uv1B = makeBranchUv(phiEnd, 1u, eNext);
+                const Vec2 uv2B = makeBranchUv(phiEnd, 2u, eNext);
                 r1BranchEnd[e] = AppendVertex(wood, p1[eNext], out1, uv1B, r1TrunkUvEnd[e], makeCollarColor(eNext, t1, 1.0f));
                 r2End[e] = AppendVertex(wood, p2[eNext], out2, uv2B, r2TrunkUvEnd[e], makeCollarColor(eNext, t2, 0.5f));
             }

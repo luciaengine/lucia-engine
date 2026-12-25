@@ -1916,3 +1916,44 @@ TEST(ProcThreeTreeNativeTest, TextureHashIgnoresGeometryAndUniformParamsButTrack
     EXPECT_EQ(cutA, cutB);
     EXPECT_NE(cutA, noCut);
 }
+
+TEST(ProcThreeTreeNativeTest, TextureHashIgnoresBranchCollarWeldAndStudioGeometryKeys)
+{
+    const uint64_t base = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512})");
+    const uint64_t diffWeld = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512,"branchCollarWeld":false,"deadStubs":0.5,"epiphytes":0.4})");
+    EXPECT_EQ(base, diffWeld);
+}
+
+TEST(ProcThreeTreeBranchWelderTest, PreservedVertexColorsPackJointWeightIntoAlpha)
+{
+    GeneratedAsset welded{};
+    GeneratedAsset unwelded{};
+    std::string err;
+    GenerationOptions opts{};
+    opts.GenerateMaps = false;
+
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":256,"branchCollarWeld":true})",
+        opts, welded, err)) << err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":256,"branchCollarWeld":false})",
+        opts, unwelded, err)) << err;
+
+    EXPECT_GT(welded.Wood.Vertices.size(), unwelded.Wood.Vertices.size());
+    if (welded.MatParams.HasVertexColorsWood && welded.Wood.Color0.size() == welded.Wood.Vertices.size() * 4u)
+    {
+        bool sawBlendedAlpha = false;
+        for (size_t i = 0; i < welded.Wood.Vertices.size(); ++i)
+        {
+            if (welded.Wood.Color0[i * 4u + 3u] < 0.99f)
+            {
+                sawBlendedAlpha = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(sawBlendedAlpha)
+            << "Expected welded vertex-colored collar vertices to pack (1 - jointWeight) into Color0.a";
+    }
+}
