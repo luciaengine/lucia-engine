@@ -6,6 +6,7 @@
 #include "Inspectors/InspectorComponent/InspectorColorPickerEdit.h"
 #include "Platform/SystemMetrics.h"
 #include "UI/Controls/Label.h"
+#include "UI/UIElement.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <chrono>
@@ -35,6 +36,9 @@ struct ComponentColorBinding
     /// used; above 1 the picker carries the brightness above 1 as its intensity, up to this value.
     float MaxIntensity = 1.0f;
     ColorSwatchRow Row;
+    // Weak refs keep deferred color-picker callbacks safe when the inspector rebuilds or changes selection.
+    UIElement::WeakRef<> SwatchRef;
+    UIElement::WeakRef<Label> ValueRef;
     /// When the label was last pressed; a second press within the double-click interval resets the color.
     std::chrono::steady_clock::time_point LastLabelClick{};
 };
@@ -51,12 +55,16 @@ ColorPickerState ComponentColorPickerState(const TComponent& component, const Co
 template<typename TComponent>
 void RefreshComponentColorRow(const ComponentColorBinding<TComponent>& binding)
 {
+    if (!binding.World || !binding.World->IsValid(binding.Entity))
+        return;
     const TComponent* component = binding.World->template GetComponent<TComponent>(binding.Entity);
-    if (!component || !binding.Row.Swatch || !binding.Row.Value)
+    UIElement* swatch = binding.SwatchRef.Get();
+    Label* value = binding.ValueRef.Get();
+    if (!component || !swatch || !value)
         return;
     const ColorLinear& color = component->*binding.Color;
-    StyleColorSwatch(binding.Row.Swatch, ComponentColorPickerState(*component, binding).Argb);
-    binding.Row.Value->SetText(FormatColorRgb(color.r, color.g, color.b));
+    StyleColorSwatch(swatch, ComponentColorPickerState(*component, binding).Argb);
+    value->SetText(FormatColorRgb(color.r, color.g, color.b));
 }
 
 template<typename TComponent>
@@ -73,10 +81,17 @@ void WriteComponentColor(TComponent& component, const ComponentColorBinding<TCom
 template<typename TComponent>
 void WriteComponentColorSelection(const ComponentColorBinding<TComponent>& binding, std::uint32_t argb, float intensity)
 {
-    if (auto* component = binding.World->template GetComponentForWrite<TComponent>(binding.Entity))
-        WriteComponentColor(*component, binding, argb, intensity);
+    if (!binding.World)
+        return;
+    if (binding.World->IsValid(binding.Entity))
+    {
+        if (auto* component = binding.World->template GetComponentForWrite<TComponent>(binding.Entity))
+            WriteComponentColor(*component, binding, argb, intensity);
+    }
     for (const auto entity : binding.AdditionalEntities)
     {
+        if (!binding.World->IsValid(entity))
+            continue;
         if (auto* component = binding.World->template GetComponentForWrite<TComponent>(entity))
             WriteComponentColor(*component, binding, argb, intensity);
     }
@@ -86,6 +101,8 @@ void WriteComponentColorSelection(const ComponentColorBinding<TComponent>& bindi
 template<typename TComponent>
 void OpenComponentColorPicker(const std::shared_ptr<ComponentColorBinding<TComponent>>& binding)
 {
+    if (!binding->World || !binding->World->IsValid(binding->Entity))
+        return;
     const TComponent* component = binding->World->template GetComponent<TComponent>(binding->Entity);
     if (!binding->OpenPicker || !component)
         return;
@@ -117,7 +134,7 @@ void HandleComponentColorLabelPress(ComponentColorBinding<TComponent>& binding, 
     const bool isDoubleClick = binding.LastLabelClick.time_since_epoch().count() != 0 &&
                                (now - binding.LastLabelClick) < Platform::GetDoubleClickInterval();
     binding.LastLabelClick = isDoubleClick ? std::chrono::steady_clock::time_point{} : now;
-    if (!isDoubleClick)
+    if (!isDoubleClick || !binding.World || !binding.World->IsValid(binding.Entity))
         return;
     event.Stop();
     const ColorLinear defaultColor = TComponent{}.*binding.Color;
@@ -146,6 +163,8 @@ void AddComponentColorRow(UIElement* parent, const std::string& label, const cha
     const ColorLinear& color = component->*shared->Color;
     shared->Row = AddColorSwatchRow(parent, label, tooltip, ComponentColorPickerState(*component, *shared).Argb,
                                     FormatColorRgb(color.r, color.g, color.b));
+    shared->SwatchRef = UIElement::MakeWeakRef(shared->Row.Swatch);
+    shared->ValueRef = UIElement::MakeWeakRef(shared->Row.Value);
     auto open = [shared](UIEvent& event)
     {
         if (event.Button != 0)
