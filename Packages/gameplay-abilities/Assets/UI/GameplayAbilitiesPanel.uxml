@@ -1,0 +1,16 @@
+<UIElement class="abilities-root">
+  <UIElement class="abilities-header">
+    <Label id="AbilitiesTitle" class="abilities-title" text="Gameplay Abilities" />
+    <Button id="AbilitiesResetButton" class="small secondary" text="Reset" tooltip="Reload the active character preset and clear effects" />
+  </UIElement>
+  <Label id="AbilitiesSubtitle" class="abilities-subtitle" text="Hierarchical tags, stacked attribute modifiers, duration/periodic effects, and auto-coerced visual ability graphs." />
+  <UIElement class="abilities-status-card">
+    <Label id="AbilitiesSummaryLine" class="abilities-status-primary" text="Preset: Arcanist | Time: 0.0s" />
+    <Label id="AbilitiesGraphStatus" class="abilities-status-accent" text="Graph: Compiling..." />
+  </UIElement>
+  <UIElement class="abilities-scroll-host">
+    <ScrollView id="AbilitiesScroll" class="inspector-scrollview">
+      <UIElement id="AbilitiesFields" class="abilities-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>
