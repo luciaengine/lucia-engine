@@ -638,19 +638,45 @@ void ToolbarDragDrop::LoadButtonOrder(UIElement* searchRoot, const std::vector<C
         for (size_t i = 0; i < children.size(); ++i)
             if (!children[i]->GetId().empty()) indexById.InsertOrAssign(children[i]->GetId(), i);
 
-        // Compute desired final order: saved ids first (filtered to present ids), then remainder.
+        // Compute desired final order: saved ids first (filtered to present ids), then anchor
+        // any unsaved children (e.g. newly added or pinned buttons) before their next authored
+        // saved neighbor instead of appending them to the far end.
         std::vector<size_t> newOrder;
         newOrder.reserve(children.size());
         std::vector<bool> used(children.size(), false);
         for (const auto& id : savedOrder)
         {
             const size_t* index = indexById.Find(id);
-            if (!index) continue;
+            if (!index || used[*index]) continue;
             newOrder.push_back(*index);
             used[*index] = true;
         }
-        for (size_t i = 0; i < children.size(); ++i)
-            if (!used[i]) newOrder.push_back(i);
+        for (size_t i = 0; i < children.size();)
+        {
+            if (used[i])
+            {
+                ++i;
+                continue;
+            }
+            const size_t runStart = i;
+            while (i < children.size() && !used[i])
+                ++i;
+            const size_t runEnd = i;
+
+            size_t anchor = runEnd;
+            while (anchor < children.size() && !used[anchor])
+                ++anchor;
+
+            auto insertPos = newOrder.end();
+            if (anchor < children.size())
+            {
+                auto it = std::find(newOrder.begin(), newOrder.end(), anchor);
+                if (it != newOrder.end())
+                    insertPos = it;
+            }
+            for (size_t k = runStart; k < runEnd; ++k)
+                insertPos = newOrder.insert(insertPos, k) + 1;
+        }
 
         if (newOrder.size() != children.size()) continue;
 

@@ -15,6 +15,9 @@
 // drag ghost and insertion indicator under the ghost root once the pointer passes the drag
 // threshold, and creates nothing at all for a button it never armed on.
 
+#include "Editor/Settings/SettingsStore.h"
+#include "ScopedEditorUserDataRoot.h"
+#include "TestTempDir.h"
 #include "UI/ToolbarDragDrop.h"
 #include "UI/Controls/Button.h"
 #include "UI/Internal/LayoutAccess.h"
@@ -812,4 +815,66 @@ TEST(ToolbarDragDropSetupTests, DragGhostAndIndicatorResolveStaticStylesFromCore
     EXPECT_EQ(overlayStyle.Layout.ZIndex, 0);
     EXPECT_FALSE(overlayStyle.Visual.PointerEvents);
     EXPECT_FLOAT_EQ(overlayStyle.Visual.Opacity, 0.9f);
+}
+
+TEST(ToolbarDragDropSetupTests, UnsavedPinnedAndNewButtonsStayAtAuthoredPositions)
+{
+    const auto tempRoot = GameEngine::TestUtils::MakeUniqueTempDirectory("toolbar-order-anchor");
+    ScopedEditorUserDataRoot userData(tempRoot);
+
+    {
+        GameEngine::Editor::SettingsStore prefs = GameEngine::Editor::OpenEditorPreferences();
+        std::string err;
+        ASSERT_TRUE(prefs.Load(&err)) << err;
+        // Simulate an older saved order missing the 3 leading pinned tools and PerformanceBudgetToggle,
+        // while also keeping a custom user swap (GridToggle placed before RenderStagesToggle).
+        prefs.SetJson(
+            kRegisteredSettingsKey,
+            std::vector<std::string>{
+                "ToolbarSpacer1",
+                "CameraSettingsBtn",
+                "GridToggle",
+                "RenderStagesToggle",
+                "SnapToggle",
+            });
+        ASSERT_TRUE(prefs.Save(&err)) << err;
+    }
+
+    auto root = std::make_unique<UIElement>();
+    auto container = std::make_unique<UIElement>();
+    container->AddClass(kRegisteredContainerClass);
+    UIElement* containerRaw = container.get();
+    for (const char* id : {
+             "PinnedToolStrip.mossPaint",
+             "PinnedToolStrip.surfaceBlend",
+             "PinnedToolStrip.surfaceAging",
+             "ToolbarSpacer1",
+             "CameraSettingsBtn",
+             "RenderStagesToggle",
+             "PerformanceBudgetToggle",
+             "GridToggle",
+             "SnapToggle",
+         })
+    {
+        auto button = std::make_unique<Button>();
+        button->SetId(id);
+        container->AddChild(std::move(button));
+    }
+    root->AddChild(std::move(container));
+
+    ToolbarDragDrop dragDrop;
+    dragDrop.LoadButtonOrder(root.get(), Containers());
+
+    EXPECT_EQ(ChildIds(containerRaw),
+              (std::vector<std::string>{
+                  "PinnedToolStrip.mossPaint",
+                  "PinnedToolStrip.surfaceBlend",
+                  "PinnedToolStrip.surfaceAging",
+                  "ToolbarSpacer1",
+                  "CameraSettingsBtn",
+                  "PerformanceBudgetToggle",
+                  "GridToggle",
+                  "RenderStagesToggle",
+                  "SnapToggle",
+              }));
 }
