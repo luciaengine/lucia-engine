@@ -1,0 +1,26 @@
+{
+  "name": "voxel-world",
+  "version": "0.1.0",
+  "displayName": "Voxel World",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room greedy voxel meshing, deterministic chunk streaming, 4x4x4 sparse voxel tree raymarching, RGB/sky flood-fill lighting, primitive column-interval voxelization, QEF dual-contouring remeshing, and sparse 8x8x8 volume file exchange.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "VoxelWorld",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "VoxelWorld.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

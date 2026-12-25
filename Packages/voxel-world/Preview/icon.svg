@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Voxel World</title>
+  <defs>
+    <linearGradient id="vw-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#172433"/>
+      <stop offset="1" stop-color="#1C2E2B"/>
+    </linearGradient>
+    <linearGradient id="vw-top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6EE7B7"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#vw-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#6EE7B7" stroke-opacity="0.24"/>
+  <polygon points="32 12 50 22 32 32 14 22" fill="url(#vw-top)" fill-opacity="0.9"/>
+  <polygon points="14 22 32 32 32 52 14 42" fill="#0EA5E9" fill-opacity="0.58"/>
+  <polygon points="50 22 32 32 32 52 50 42" fill="#10B981" fill-opacity="0.45"/>
+  <path d="M32 12 50 22 50 42 32 52 14 42 14 22Z" fill="none" stroke="#E0F2FE" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M32 32V52M14 22l18 10 18-10" fill="none" stroke="#E0F2FE" stroke-opacity="0.65" stroke-width="1.4"/>
+  <circle cx="43" cy="18" r="3" fill="#FDE68A"/>
+</svg>
