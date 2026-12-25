@@ -11,6 +11,10 @@ set(NETWORKING_SOURCES
     Source/LoopbackTransport.cpp
     Source/UdpTransport.cpp
     Source/NetConditioner.cpp
+    Source/NetCrypto.cpp
+    Source/ReplayProtection.cpp
+    Source/ConnectToken.cpp
+    Source/SecureHandshake.cpp
     Source/DeterministicMath.cpp
     Source/SimRecorder.cpp
     Source/PhysicsRollback.cpp
@@ -18,6 +22,12 @@ set(NETWORKING_SOURCES
     Source/SteamLobby.cpp
     Source/SteamTransport.cpp
     Source/NetworkSession.cpp
+    Source/RollbackSession.cpp
+    Source/LockstepDriver.cpp
+    Source/SpectatorStream.cpp
+    Source/RewindableReplay.cpp
+    Source/AuthorityHandoff.cpp
+    Source/BrowserRealtimeTransport.cpp
 )
 
 add_library(Networking OBJECT ${NETWORKING_PUBLIC_HEADERS} ${NETWORKING_SOURCES})
@@ -37,7 +47,7 @@ target_link_libraries(Networking
 )
 
 if(WIN32)
-    target_link_libraries(Networking PRIVATE ws2_32)
+    target_link_libraries(Networking PRIVATE ws2_32 bcrypt)
 elseif(UNIX AND NOT APPLE)
     target_link_libraries(Networking PRIVATE dl)
 endif()
@@ -69,4 +79,67 @@ if(BUILD_TESTING)
     ge_set_output_tests(NetworkingTests)
     ge_stage_runtime_dependencies(NetworkingTests)
     add_test(NAME NetworkingTests COMMAND NetworkingTests)
+
+    add_executable(NetSecurityTests
+        Tests/NetSecurityTests.cpp
+    )
+    target_link_libraries(NetSecurityTests PRIVATE
+        Networking
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(WIN32)
+        target_link_libraries(NetSecurityTests PRIVATE ws2_32 bcrypt)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(NetSecurityTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(NetSecurityTests)
+    ge_stage_runtime_dependencies(NetSecurityTests)
+    add_test(NAME NetSecurityTests COMMAND NetSecurityTests)
+
+    add_executable(RollbackAndReplayTests
+        Tests/RollbackAndReplayTests.cpp
+    )
+    target_link_libraries(RollbackAndReplayTests PRIVATE
+        Networking
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(WIN32)
+        target_link_libraries(RollbackAndReplayTests PRIVATE ws2_32 bcrypt)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(RollbackAndReplayTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(RollbackAndReplayTests)
+    ge_stage_runtime_dependencies(RollbackAndReplayTests)
+    add_test(NAME RollbackAndReplayTests COMMAND RollbackAndReplayTests)
+
+    add_executable(BrowserRealtimeTransportTests
+        Tests/BrowserRealtimeTransportTests.cpp
+    )
+    target_link_libraries(BrowserRealtimeTransportTests PRIVATE
+        Networking
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(WIN32)
+        target_link_libraries(BrowserRealtimeTransportTests PRIVATE ws2_32 bcrypt)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(BrowserRealtimeTransportTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(BrowserRealtimeTransportTests)
+    ge_stage_runtime_dependencies(BrowserRealtimeTransportTests)
+    add_test(NAME BrowserRealtimeTransportTests COMMAND BrowserRealtimeTransportTests)
 endif()
