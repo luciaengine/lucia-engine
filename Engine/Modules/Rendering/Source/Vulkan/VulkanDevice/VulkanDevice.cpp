@@ -28,6 +28,7 @@
 #include "VulkanAccelerationStructures.h"
 #include "VulkanCommandList.h"
 #include "VulkanDeviceFault.h"
+#include "../VulkanLowLatency.h"
 #include "../VulkanGpu/VulkanGpuHangShader.h"
 #include "VulkanMappings.h"
 #include "../VulkanPipelineCache/VulkanPipelineCache.h"
@@ -3176,6 +3177,14 @@ bool VulkanDevice::CreateLogicalDevice()
         deviceExtensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
         m_DeviceDiagnosticCheckpointsEnabledAtInit = true;
     }
+#if defined(VK_NV_low_latency2)
+    m_LowLatency2Enabled = false;
+    if (m_UseSwapchain && CheckExtensionSupport(VK_NV_LOW_LATENCY_2_EXTENSION_NAME))
+    {
+        deviceExtensions.push_back(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+        m_LowLatency2Enabled = true;
+    }
+#endif
     // Paired with the deviceFault feature chained above: the flag is only set when
     // both the extension and the feature bit are present.
     if (m_DeviceFaultEnabledAtInit)
@@ -3389,6 +3398,9 @@ bool VulkanDevice::CreateLogicalDevice()
         // The fallback does not enable checkpoint or device-fault extensions.
         // Clear their flags before resolving device entry points.
         m_DeviceDiagnosticCheckpointsEnabledAtInit = false;
+#if defined(VK_NV_low_latency2)
+        m_LowLatency2Enabled = false;
+#endif
         m_DeviceFaultEnabledAtInit = false;
         m_DynamicDepthClampEnabledAtInit = false;
         m_PushDescriptorEnabledAtInit = false;
@@ -3569,6 +3581,50 @@ bool VulkanDevice::CreateLogicalDevice()
         }
     }
 
+#if defined(VK_NV_low_latency2)
+    if (m_LowLatency2Enabled)
+    {
+        m_FpSetLatencySleepModeNV = reinterpret_cast<PFN_vkSetLatencySleepModeNV>(
+            vkGetDeviceProcAddr(m_Device, "vkSetLatencySleepModeNV"));
+        m_FpLatencySleepNV = reinterpret_cast<PFN_vkLatencySleepNV>(
+            vkGetDeviceProcAddr(m_Device, "vkLatencySleepNV"));
+        m_FpSetLatencyMarkerNV = reinterpret_cast<PFN_vkSetLatencyMarkerNV>(
+            vkGetDeviceProcAddr(m_Device, "vkSetLatencyMarkerNV"));
+        m_FpGetLatencyTimingsNV = reinterpret_cast<PFN_vkGetLatencyTimingsNV>(
+            vkGetDeviceProcAddr(m_Device, "vkGetLatencyTimingsNV"));
+        m_FpQueueNotifyOutOfBandNV = reinterpret_cast<PFN_vkQueueNotifyOutOfBandNV>(
+            vkGetDeviceProcAddr(m_Device, "vkQueueNotifyOutOfBandNV"));
+        if (!m_FpSetLatencySleepModeNV || !m_FpLatencySleepNV ||
+            !m_FpSetLatencyMarkerNV || !m_FpGetLatencyTimingsNV)
+        {
+            Logger::Log::Warning("VK_NV_low_latency2 enabled but function resolution failed — disabling low-latency mode");
+            m_FpSetLatencySleepModeNV = nullptr;
+            m_FpLatencySleepNV = nullptr;
+            m_FpSetLatencyMarkerNV = nullptr;
+            m_FpGetLatencyTimingsNV = nullptr;
+            m_FpQueueNotifyOutOfBandNV = nullptr;
+            m_LowLatency2Enabled = false;
+        }
+        else
+        {
+            VkSemaphoreTypeCreateInfo typeInfo{};
+            typeInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+            typeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+            typeInfo.initialValue = 0u;
+            VkSemaphoreCreateInfo semInfo{};
+            semInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            semInfo.pNext = &typeInfo;
+            if (CreateSemaphoreTracked(semInfo, m_LowLatencySleepSemaphore) != VK_SUCCESS)
+            {
+                Logger::Log::Warning("VK_NV_low_latency2 sleep semaphore creation failed — disabling low-latency mode");
+                m_LowLatencySleepSemaphore = VK_NULL_HANDLE;
+                m_LowLatency2Enabled = false;
+            }
+            m_LowLatencySleepValue = 0u;
+        }
+    }
+#endif
+
     // Per-family checkpoint support. The extension being present does NOT mean
     // every queue family can report checkpoints: a family whose
     // checkpointExecutionStageMask is 0 records nothing and returns nothing, and
@@ -3657,6 +3713,11 @@ bool VulkanDevice::CreateLogicalDevice()
                              "VulkanDevice: GPU device-loss checkpoints available; emission {} (GE_VK_GPU_CHECKPOINTS)",
                              m_GpuCheckpointsEnabled ? "ENABLED" : "off by default — set to 1 to localize a device loss");
     }
+#if defined(VK_NV_low_latency2)
+    LogStartupReportLine(m_StatesStartupReportAtInfo,
+                         "VulkanDevice: VK_NV_low_latency2 {}",
+                         m_LowLatency2Enabled ? "available" : "unavailable");
+#endif
 
     // An in-place rebuild keeps the backend (TeardownDeviceScopedForRebuild
     // emptied it against the old device) and rebinds it to this one.
@@ -8805,6 +8866,16 @@ VulkanDevice::ExecuteCommandListsTracked(const std::vector<CommandList*>& comman
             submitInfo.waitSemaphoreCount = submitWaitCount;
             submitInfo.pWaitSemaphores = submitWaitCount != 0 ? waitSemaphores : nullptr;
             submitInfo.pWaitDstStageMask = submitWaitCount != 0 ? waitStages : nullptr;
+#if defined(VK_NV_low_latency2)
+            VkLatencySubmissionPresentIdNV latencySubmit{};
+            if (m_LowLatency2Enabled && m_LowLatencyMode != LowLatencyMode::Off && m_LowLatencyPresentId > 0u)
+            {
+                latencySubmit.sType = VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV;
+                latencySubmit.pNext = submitInfo.pNext;
+                latencySubmit.presentID = m_LowLatencyPresentId;
+                submitInfo.pNext = &latencySubmit;
+            }
+#endif
             result = vkQueueSubmit(graphicsContext.Queue(), 1, &submitInfo, VK_NULL_HANDLE);
             if (result == VK_SUCCESS && uploadWait.Value != 0)
                 graphicsContext.NoteUploadWaited(uploadWait.Value);
@@ -9629,6 +9700,13 @@ bool VulkanDevice::BeginFrame()
     }
     if (m_Swapchain != VK_NULL_HANDLE)
     {
+#if defined(VK_NV_low_latency2)
+        if (m_LowLatency2Enabled && m_LowLatencyMode != LowLatencyMode::Off)
+        {
+            VulkanLowLatency::AdvanceLowLatencyPresentId(m_LowLatencyPresentId);
+            LowLatencySleep();
+        }
+#endif
         uint32_t imageIndex = 0;
         if (!AcquireNextImage(imageIndex))
         {
@@ -9640,6 +9718,7 @@ bool VulkanDevice::BeginFrame()
             return false;
         }
         m_AcquiredThisFrame = true;
+        SetLowLatencyMarker(LowLatencyMarker::RenderSubmitStart);
     }
     else
     {
@@ -10300,6 +10379,16 @@ void VulkanDevice::Present()
                 {
                     submit.signalSemaphoreCount = 1;
                 }
+#if defined(VK_NV_low_latency2)
+                VkLatencySubmissionPresentIdNV latencySubmit{};
+                if (m_LowLatency2Enabled && m_LowLatencyMode != LowLatencyMode::Off && m_LowLatencyPresentId > 0u)
+                {
+                    latencySubmit.sType = VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV;
+                    latencySubmit.pNext = submit.pNext;
+                    latencySubmit.presentID = m_LowLatencyPresentId;
+                    submit.pNext = &latencySubmit;
+                }
+#endif
                 submitRes = vkQueueSubmit(graphicsContext.Queue(), 1, &submit, fr.graphics.fence);
                 return submitRes == VK_SUCCESS;
             });
@@ -11233,13 +11322,27 @@ bool VulkanDevice::CreateAndActivateWindowTarget(void* windowHandle, uint32_t wi
 // The driver call alone. It reads no device member, so it may run on any thread while the owner thread does
 // other work; Vulkan needs external synchronization only on the plan's surface and its null oldSwapchain.
 static VkResult CreateSwapchainFromPlan(VkDevice device, const VkSwapchainCreateInfoKHR& planned,
-                                        const std::array<uint32_t, 2>& queueFamilyIndices, VkSwapchainKHR& outSwapchain)
+                                        const std::array<uint32_t, 2>& queueFamilyIndices,
+                                        bool enableLowLatency,
+                                        VkSwapchainKHR& outSwapchain)
 {
     // The plan is copied to the job by value, so its create info must chain nothing on the owner thread's stack.
     assert(planned.pNext == nullptr && "VulkanDevice: a swapchain plan must not carry a pNext chain");
     VkSwapchainCreateInfoKHR createInfo = planned;
     if (createInfo.queueFamilyIndexCount > 0)
         createInfo.pQueueFamilyIndices = queueFamilyIndices.data();
+#if defined(VK_NV_low_latency2)
+    VkSwapchainLatencyCreateInfoNV latencyInfo{};
+    if (enableLowLatency)
+    {
+        latencyInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV;
+        latencyInfo.pNext = createInfo.pNext;
+        latencyInfo.latencyModeEnable = VK_TRUE;
+        createInfo.pNext = &latencyInfo;
+    }
+#else
+    (void)enableLowLatency;
+#endif
     return vkCreateSwapchainKHR(device, &createInfo, nullptr, &outSwapchain);
 }
 
@@ -11249,7 +11352,8 @@ void VulkanDevice::RunPendingSwapchainCreation(PendingSwapchainCreation& pending
     // A forced failure carries the code the specification gives for an implementation-specific failure.
     const VkResult result = pending.forceFailure ? VK_ERROR_INITIALIZATION_FAILED
                                                  : CreateSwapchainFromPlan(pending.device, pending.plan.createInfo,
-                                                                           pending.plan.queueFamilyIndices, swapchain);
+                                                                           pending.plan.queueFamilyIndices,
+                                                                           pending.plan.enableLowLatency, swapchain);
     std::lock_guard lock(pending.mutex);
     pending.swapchain = swapchain;
     pending.result = result;
@@ -12439,7 +12543,8 @@ bool VulkanDevice::CreateSwapchain(uint32_t width, uint32_t height)
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     const VkResult result = m_FaultInjection.swapchainCreateFailure
                                 ? VK_ERROR_INITIALIZATION_FAILED
-                                : CreateSwapchainFromPlan(m_Device, plan.createInfo, plan.queueFamilyIndices, swapchain);
+                                : CreateSwapchainFromPlan(m_Device, plan.createInfo, plan.queueFamilyIndices,
+                                                          plan.enableLowLatency, swapchain);
     if (result != VK_SUCCESS)
     {
         Logger::Log::Error("Failed to create swapchain! Error: {} ({})", VkResultToString(result), static_cast<int>(result));
@@ -12603,6 +12708,11 @@ bool VulkanDevice::PrepareSwapchain(uint32_t width, uint32_t height, SwapchainCr
     outPlan.surfaceMinImageCount = surfaceCapabilities.minImageCount;
     outPlan.surfaceMaxImageCount = surfaceCapabilities.maxImageCount;
     outPlan.surfaceTransformAtCreation = surfaceCapabilities.currentTransform;
+#if defined(VK_NV_low_latency2)
+    outPlan.enableLowLatency = m_LowLatency2Enabled;
+#else
+    outPlan.enableLowLatency = false;
+#endif
     return true;
 }
 
@@ -12822,6 +12932,10 @@ bool VulkanDevice::AdoptSwapchain(VkSwapchainKHR swapchain, const SwapchainCreat
 
     // Create a render pass compatible with the actual swapchain format and framebuffers for each image
     GetOrCreateSwapchainRenderPass();
+#if defined(VK_NV_low_latency2)
+    if (m_LowLatency2Enabled && m_LowLatencyMode != LowLatencyMode::Off)
+        ApplyLowLatencySleepMode();
+#endif
     return true;
 }
 
@@ -13979,6 +14093,8 @@ bool VulkanDevice::PresentImage(uint32_t imageIndex)
     // Serialize presentation and its completion marker with graphics submissions.
     // The two roles can share one externally synchronized VkQueue.
     QueueSubmitContext& presentContext = SubmitContextFor(QueueType::Graphics);
+    SetLowLatencyMarker(LowLatencyMarker::RenderSubmitEnd);
+    SetLowLatencyMarker(LowLatencyMarker::PresentStart);
     const auto t0 = std::chrono::high_resolution_clock::now();
     VkResult result = presentContext.WithQueueLocked([&] {
         VkResult presentRes = vkQueuePresentKHR(m_PresentQueue, &presentInfo);
@@ -14024,6 +14140,7 @@ bool VulkanDevice::PresentImage(uint32_t imageIndex)
         return presentRes;
     });
     const auto t1 = std::chrono::high_resolution_clock::now();
+    SetLowLatencyMarker(LowLatencyMarker::PresentEnd);
     m_LastFrameSyncTimings.presentMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
     const bool compositorSuboptimal = PresentSuboptimalIsCompositorRotation(result);
@@ -14080,6 +14197,122 @@ bool VulkanDevice::PresentImage(uint32_t imageIndex)
         }
         return false;
     }
+}
+
+bool VulkanDevice::SupportsLowLatency() const
+{
+#if defined(VK_NV_low_latency2)
+    return m_LowLatency2Enabled && m_FpSetLatencySleepModeNV && m_FpLatencySleepNV &&
+           m_FpSetLatencyMarkerNV && m_FpGetLatencyTimingsNV && m_LowLatencySleepSemaphore != VK_NULL_HANDLE;
+#else
+    return false;
+#endif
+}
+
+#if defined(VK_NV_low_latency2)
+bool VulkanDevice::ApplyLowLatencySleepMode()
+{
+    if (!SupportsLowLatency() || m_Swapchain == VK_NULL_HANDLE)
+        return false;
+    const VkLatencySleepModeInfoNV info =
+        VulkanLowLatency::MakeLatencySleepModeInfo(m_LowLatencyMode, m_LowLatencyMinIntervalUs);
+    return m_FpSetLatencySleepModeNV(m_Device, m_Swapchain, &info) == VK_SUCCESS;
+}
+#endif
+
+bool VulkanDevice::SetLowLatencyMode(LowLatencyMode mode, uint32_t minimumIntervalUs)
+{
+#if defined(VK_NV_low_latency2)
+    if (!SupportsLowLatency())
+        return false;
+    m_LowLatencyMode = mode;
+    m_LowLatencyMinIntervalUs = minimumIntervalUs;
+    if (m_Swapchain != VK_NULL_HANDLE && !ApplyLowLatencySleepMode())
+    {
+        Logger::Log::Warning("VK_NV_low_latency2 vkSetLatencySleepModeNV failed — reverting to Off");
+        m_LowLatencyMode = LowLatencyMode::Off;
+        m_LowLatencyMinIntervalUs = 0u;
+        return false;
+    }
+    return true;
+#else
+    (void)mode;
+    (void)minimumIntervalUs;
+    return false;
+#endif
+}
+
+IDevice::LowLatencyMode VulkanDevice::GetLowLatencyMode() const
+{
+#if defined(VK_NV_low_latency2)
+    return m_LowLatencyMode;
+#else
+    return LowLatencyMode::Off;
+#endif
+}
+
+void VulkanDevice::LowLatencySleep()
+{
+#if defined(VK_NV_low_latency2)
+    if (!SupportsLowLatency() || m_LowLatencyMode == LowLatencyMode::Off || m_Swapchain == VK_NULL_HANDLE)
+        return;
+    const uint64_t signalValue = ++m_LowLatencySleepValue;
+    VkLatencySleepInfoNV sleepInfo{};
+    sleepInfo.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV;
+    sleepInfo.signalSemaphore = m_LowLatencySleepSemaphore;
+    sleepInfo.value = signalValue;
+    if (m_FpLatencySleepNV(m_Device, m_Swapchain, &sleepInfo) == VK_SUCCESS)
+    {
+        VkSemaphoreWaitInfo waitInfo{};
+        waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        waitInfo.semaphoreCount = 1u;
+        waitInfo.pSemaphores = &m_LowLatencySleepSemaphore;
+        waitInfo.pValues = &signalValue;
+        constexpr uint64_t kSleepWaitTimeoutNs = 100ull * 1000ull * 1000ull;
+        vkWaitSemaphores(m_Device, &waitInfo, kSleepWaitTimeoutNs);
+    }
+#endif
+}
+
+void VulkanDevice::SetLowLatencyMarker(LowLatencyMarker marker)
+{
+#if defined(VK_NV_low_latency2)
+    if (!SupportsLowLatency() || m_LowLatencyMode == LowLatencyMode::Off ||
+        m_Swapchain == VK_NULL_HANDLE || m_LowLatencyPresentId == 0u)
+        return;
+    VkSetLatencyMarkerInfoNV info{};
+    info.sType = VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV;
+    info.presentID = m_LowLatencyPresentId;
+    info.marker = VulkanLowLatency::ToVkLatencyMarker(marker);
+    m_FpSetLatencyMarkerNV(m_Device, m_Swapchain, &info);
+#else
+    (void)marker;
+#endif
+}
+
+bool VulkanDevice::GetLatestLowLatencyTimings(LowLatencyFrameTimings& outTimings) const
+{
+#if defined(VK_NV_low_latency2)
+    if (!SupportsLowLatency() || m_Swapchain == VK_NULL_HANDLE)
+        return false;
+    VkGetLatencyMarkerInfoNV query{};
+    query.sType = VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV;
+    m_FpGetLatencyTimingsNV(m_Device, m_Swapchain, &query);
+    if (query.timingCount == 0u)
+        return false;
+    std::vector<VkLatencyTimingsFrameReportNV> reports(query.timingCount);
+    for (auto& report : reports)
+        report.sType = VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV;
+    query.pTimings = reports.data();
+    m_FpGetLatencyTimingsNV(m_Device, m_Swapchain, &query);
+    if (query.timingCount == 0u)
+        return false;
+    outTimings = VulkanLowLatency::ConvertLatencyFrameReport(reports[query.timingCount - 1u]);
+    return true;
+#else
+    (void)outTimings;
+    return false;
+#endif
 }
 
 // Identity-transform Android swapchains can remain SUBOPTIMAL solely because
@@ -16998,6 +17231,22 @@ void VulkanDevice::CleanupVulkan()
         DestroySemaphoreTracked(kv.second.sem);
     }
     m_TimelineSemaphores.clear();
+
+#if defined(VK_NV_low_latency2)
+    if (m_LowLatencySleepSemaphore != VK_NULL_HANDLE)
+    {
+        DestroySemaphoreTracked(m_LowLatencySleepSemaphore);
+        m_LowLatencySleepSemaphore = VK_NULL_HANDLE;
+    }
+    m_LowLatencySleepValue = 0u;
+    m_LowLatencyPresentId = 0u;
+    m_LowLatency2Enabled = false;
+    m_FpSetLatencySleepModeNV = nullptr;
+    m_FpLatencySleepNV = nullptr;
+    m_FpSetLatencyMarkerNV = nullptr;
+    m_FpGetLatencyTimingsNV = nullptr;
+    m_FpQueueNotifyOutOfBandNV = nullptr;
+#endif
 
     // Destroy per-queue frame fences
     for (auto& fr : m_Frames)

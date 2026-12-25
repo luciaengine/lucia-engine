@@ -2777,6 +2777,20 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     add_dependencies(DeviceRecoveryTests CompileShaders)
     add_test(NAME DeviceRecoveryTests COMMAND DeviceRecoveryTests)
 
+    add_executable(VulkanLowLatencyTests Tests/VulkanLowLatencyTests.cpp)
+    set_target_properties(VulkanLowLatencyTests PROPERTIES FOLDER "Rendering/Tests")
+    target_link_libraries(VulkanLowLatencyTests PRIVATE
+        GameEngineRendering
+        FileSystemObjects
+        GTest::gtest
+        GTest::gtest_main
+    )
+    target_include_directories(VulkanLowLatencyTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source
+        ${CMAKE_SOURCE_DIR}/Tests)
+    rendering_test_shader_paths(VulkanLowLatencyTests)
+    add_test(NAME VulkanLowLatencyTests COMMAND VulkanLowLatencyTests)
+
     # Real acquired-image/semaphore regression, using a hidden window surface.
     add_executable(RenderingSwapchainAcquireTests Tests/SwapchainAcquireTests.cpp)
     set_target_properties(RenderingSwapchainAcquireTests PROPERTIES FOLDER "Rendering/Tests")

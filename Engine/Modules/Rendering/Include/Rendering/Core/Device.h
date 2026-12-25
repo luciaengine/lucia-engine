@@ -3348,6 +3348,47 @@ class IDevice
         return false;
     }
 
+    enum class LowLatencyMode : uint8_t
+    {
+        Off = 0,
+        On = 1,
+        OnPlusBoost = 2,
+    };
+
+    enum class LowLatencyMarker : uint8_t
+    {
+        SimulationStart = 0,
+        SimulationEnd = 1,
+        RenderSubmitStart = 2,
+        RenderSubmitEnd = 3,
+        PresentStart = 4,
+        PresentEnd = 5,
+        InputSample = 6,
+    };
+
+    struct LowLatencyFrameTimings
+    {
+        uint64_t presentId = 0u;
+        uint64_t inputSampleTimeUs = 0u;
+        uint64_t simStartTimeUs = 0u;
+        uint64_t simEndTimeUs = 0u;
+        uint64_t renderSubmitStartTimeUs = 0u;
+        uint64_t renderSubmitEndTimeUs = 0u;
+        uint64_t presentStartTimeUs = 0u;
+        uint64_t presentEndTimeUs = 0u;
+        uint64_t driverStartTimeUs = 0u;
+        uint64_t driverEndTimeUs = 0u;
+        uint64_t gpuRenderStartTimeUs = 0u;
+        uint64_t gpuRenderEndTimeUs = 0u;
+    };
+
+    virtual bool SupportsLowLatency() const { return false; }
+    virtual bool SetLowLatencyMode(LowLatencyMode /*mode*/, uint32_t /*minimumIntervalUs*/ = 0u) { return false; }
+    virtual LowLatencyMode GetLowLatencyMode() const { return LowLatencyMode::Off; }
+    virtual void LowLatencySleep() {}
+    virtual void SetLowLatencyMarker(LowLatencyMarker /*marker*/) {}
+    virtual bool GetLatestLowLatencyTimings(LowLatencyFrameTimings& /*outTimings*/) const { return false; }
+
     // Per-backend format support query: can this device create `format` with
     // every bit in `usageFlags` (bitwise OR of TextureUsage values, matching
     // TextureDesc::usage)? Every backend answers for itself; there is no

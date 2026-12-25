@@ -665,6 +665,13 @@ class VulkanDevice : public IDevice
         out = m_LastFrameSyncTimings;
         return true;
     }
+
+    bool SupportsLowLatency() const override;
+    bool SetLowLatencyMode(LowLatencyMode mode, uint32_t minimumIntervalUs = 0u) override;
+    LowLatencyMode GetLowLatencyMode() const override;
+    void LowLatencySleep() override;
+    void SetLowLatencyMarker(LowLatencyMarker marker) override;
+    bool GetLatestLowLatencyTimings(LowLatencyFrameTimings& outTimings) const override;
     /// Records a completed FrameEnd timestamp and updates frameGpuPeriodMs when the delta is valid.
     void RecordFrameEndTimestamp(uint64_t timestampTick);
     VkSurfaceKHR GetSurface() const { return m_Surface; }
@@ -1187,6 +1194,7 @@ class VulkanDevice : public IDevice
         uint32_t surfaceMinImageCount = 0;
         uint32_t surfaceMaxImageCount = 0;
         VkSurfaceTransformFlagBitsKHR surfaceTransformAtCreation = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        bool enableLowLatency = false;
     };
     // The vkCreateSwapchainKHR of a dispatched CreateAndActivateWindowTarget, shared with the job that makes the call. The job reads
     // only `device`, `plan` and `forceFailure`, writes `swapchain` and `result`, then sets `done` under `mutex`.
@@ -2208,6 +2216,21 @@ class VulkanDevice : public IDevice
     // Mirrors the extension enable across the QueryDeviceCapabilities reset, the
     // same stash pattern the descriptor-buffer flag uses.
     bool m_DeviceDiagnosticCheckpointsEnabledAtInit = false;
+
+#if defined(VK_NV_low_latency2)
+    bool ApplyLowLatencySleepMode();
+    bool m_LowLatency2Enabled = false;
+    LowLatencyMode m_LowLatencyMode = LowLatencyMode::Off;
+    uint32_t m_LowLatencyMinIntervalUs = 0u;
+    uint64_t m_LowLatencyPresentId = 0u;
+    uint64_t m_LowLatencySleepValue = 0u;
+    VkSemaphore m_LowLatencySleepSemaphore = VK_NULL_HANDLE;
+    PFN_vkSetLatencySleepModeNV m_FpSetLatencySleepModeNV = nullptr;
+    PFN_vkLatencySleepNV m_FpLatencySleepNV = nullptr;
+    PFN_vkSetLatencyMarkerNV m_FpSetLatencyMarkerNV = nullptr;
+    PFN_vkGetLatencyTimingsNV m_FpGetLatencyTimingsNV = nullptr;
+    PFN_vkQueueNotifyOutOfBandNV m_FpQueueNotifyOutOfBandNV = nullptr;
+#endif
 
     // VK_EXT_device_fault retrieval. Populated iff the extension was enabled and
     // its deviceFault feature accepted at device creation (see CreateLogicalDevice).
