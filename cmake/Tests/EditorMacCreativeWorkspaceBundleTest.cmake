@@ -1,9 +1,7 @@
 set(expected_files
     "Packages/editroom/Host/Editroom.app/Contents/MacOS/Editroom"
     "Packages/editroom/Host/Editroom.app/Contents/MacOS/EditroomAgent"
-    "Packages/compositor/Host/Compositor.app/Contents/MacOS/Compositor"
-    "../Resources/Packages/open-pencil/Host/index.html"
-    "../Resources/Packages/open-pencil/Host/LICENSE")
+    "Packages/compositor/Host/Compositor.app/Contents/MacOS/Compositor")
 
 set(missing_files)
 foreach(relative_path IN LISTS expected_files)
@@ -18,6 +16,9 @@ endif()
 
 if(EXISTS "${EDITOR_EXECUTABLE_DIR}/Packages/rapidraw")
     message(FATAL_ERROR "The Editor bundle contains the removed RapidRAW workspace")
+endif()
+if(EXISTS "${EDITOR_EXECUTABLE_DIR}/Packages/open-pencil" OR EXISTS "${EDITOR_EXECUTABLE_DIR}/../Resources/Packages/open-pencil")
+    message(FATAL_ERROR "The Editor bundle contains the removed OpenPencil workspace")
 endif()
 
 # Both Cocoa workspace hosts must support the same foreground clipping ABI.

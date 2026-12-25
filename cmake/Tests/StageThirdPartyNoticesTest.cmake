@@ -70,7 +70,6 @@ expect_copy("${SOURCE}/ThirdParty/GT7ToneMapper/LICENSE.txt" "${_out}/GT7-ToneMa
 expect_copy("${SOURCE}/Licenses/Solstice-MIT.txt" "${_out}/Solstice/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/foil/Licenses/Foil-MIT.txt" "${_out}/Foil/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/foil/Licenses/NOTICE.txt" "${_out}/Foil/NOTICE.txt")
-expect_copy("${SOURCE}/Packages/open-pencil/Preview/Screenshot-LICENSE.txt" "${_out}/OpenPencil/LICENSE.txt")
 expect_copy("${SOURCE}/THIRD_PARTY_NOTICES.md" "${_out}/LuciaEngine/THIRD_PARTY_NOTICES.md")
 file(READ "${_out}/THIRD_PARTY_NOTICES.md" _book)
 string(FIND "${_book}" "````\nCopyright transitive-only-port" _fenced)

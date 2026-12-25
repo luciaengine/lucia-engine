@@ -2481,58 +2481,6 @@ if(APPLE AND NOT GE_MOBILE AND VCPKG_TARGET_TRIPLET MATCHES "^arm64-osx($|-)" AN
     set(_ge_macos_media_workspaces ON)
 endif()
 
-set(GE_OPENPENCIL_WEB_ROOT "" CACHE PATH "Prebuilt OpenPencil web app to bundle with the desktop Editor")
-set(_ge_openpencil_root "${GE_OPENPENCIL_WEB_ROOT}")
-if(_ge_macos_media_workspaces AND NOT _ge_openpencil_root)
-    include("${CMAKE_SOURCE_DIR}/cmake/OpenPencilWeb.cmake")
-    ge_add_openpencil_web_bundle(_ge_openpencil_root)
-    add_dependencies(Editor OpenPencilWebBundle)
-endif()
-if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
-    set(_ge_openpencil_dest "$<TARGET_FILE_DIR:Editor>/Packages/open-pencil/Host")
-
-    set(_ge_openpencil_legacy "$<TARGET_FILE_DIR:Editor>/Tools/OpenPencil")
-    if(APPLE)
-        set(_ge_openpencil_legacy
-            "$<TARGET_FILE_DIR:Editor>/../Resources/Tools/OpenPencil"
-            "${_ge_openpencil_dest}")
-        set(_ge_openpencil_dest "$<TARGET_FILE_DIR:Editor>/../Resources/Packages/open-pencil/Host")
-    endif()
-    set(_ge_openpencil_stage
-        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_ge_openpencil_dest}" ${_ge_openpencil_legacy})
-    if(_ge_openpencil_root)
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT TARGET PlatformWebViewGtk)
-            message(FATAL_ERROR "Bundled OpenPencil requires WebKitGTK 4.1 (2.40 or newer) with GTK X11 support.")
-        endif()
-        if(NOT TARGET OpenPencilWebBundle AND NOT EXISTS "${_ge_openpencil_root}/index.html")
-            message(FATAL_ERROR "GE_OPENPENCIL_WEB_ROOT must contain the built OpenPencil index.html")
-        endif()
-        list(APPEND _ge_openpencil_stage
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_ge_openpencil_root}" "${_ge_openpencil_dest}")
-    endif()
-
-    if(APPLE)
-        # Bundle content must be staged before the final Editor signature.
-        if(TARGET OpenPencilWebBundle)
-            set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_openpencil_root}/index.html")
-        elseif(_ge_openpencil_root)
-            file(GLOB_RECURSE _ge_openpencil_files CONFIGURE_DEPENDS "${GE_OPENPENCIL_WEB_ROOT}/*")
-            set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_openpencil_files}")
-        endif()
-        add_custom_command(TARGET Editor POST_BUILD
-            ${_ge_openpencil_stage}
-            COMMENT "Staging the bundled OpenPencil editor"
-            VERBATIM)
-    else()
-        # Stage even when only the bundle changed and the editor needs no relink.
-        add_custom_target(StageOpenPencil
-            ${_ge_openpencil_stage}
-            COMMENT "Staging the bundled OpenPencil editor"
-            VERBATIM)
-        set_target_properties(StageOpenPencil PROPERTIES FOLDER "Apps/Editor")
-        add_dependencies(Editor StageOpenPencil)
-    endif()
-endif()
 if(APPLE AND NOT GE_MOBILE)
     foreach(_ge_workspace IN ITEMS Editroom Compositor)
         string(TOLOWER "${_ge_workspace}" _ge_workspace_package)

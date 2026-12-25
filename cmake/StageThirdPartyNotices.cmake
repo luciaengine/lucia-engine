@@ -291,9 +291,6 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/foil/Licenses/NOTICE.txt"
     "${GE_NOTICES_DEST}/Foil/NOTICE.txt")
 _ge_notice_copy(
-    "${GE_SOURCE_DIR}/Packages/open-pencil/Preview/Screenshot-LICENSE.txt"
-    "${GE_NOTICES_DEST}/OpenPencil/LICENSE.txt")
-_ge_notice_copy(
     "${GE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     "${GE_NOTICES_DEST}/LuciaEngine/THIRD_PARTY_NOTICES.md")
 
