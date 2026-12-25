@@ -177,11 +177,15 @@ void SurfaceBlendNode::DeclareForView(ViewDeclare& d)
             });
         d.PublishTexture(m_OutputKey, dstColor);
         d.PublishTexture(Names::View::EffectiveColor, dstColor);
+        if (d.ViewResolve.IsValid())
+            d.PublishTexture(Names::View::Resolve, dstColor);
         return;
     }
 
     d.PublishTexture(m_OutputKey, blended);
     d.PublishTexture(Names::View::EffectiveColor, blended);
+    if (d.ViewResolve.IsValid())
+        d.PublishTexture(Names::View::Resolve, blended);
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes
