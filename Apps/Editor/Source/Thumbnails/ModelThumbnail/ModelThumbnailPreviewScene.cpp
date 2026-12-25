@@ -162,6 +162,8 @@ void ModelThumbnailHandler::SpawnOrUpdateModel(RenderLane& lane, Slot& slot, con
     {
         lane.ownedWorld = ModelThumbnailShared::MakeThumbnailWorld();
         lane.world = lane.ownedWorld.get();
+        if (m_RenderServices)
+            m_RenderServices->SetWorldExcludedFromGlobalIdleElision(lane.world->GetWorldId(), true);
     }
     ECS::World& thumbWorld = *lane.world;
 
@@ -519,6 +521,13 @@ void ModelThumbnailHandler::TickThumbnailSystems(ECS::World& thumbWorld)
     m_AnimationSystem->Update(thumbWorld, 0.0f);
     m_HumanoidRetargetSystem->Update(thumbWorld, 0.0f);
     m_SkinningUploadSystem->Update(thumbWorld, 0.0f);
+    m_TransformSystem->Update(thumbWorld, 0.0f);
+    m_ExtractionSystem->Update(thumbWorld, 0.0f);
+}
+
+void ModelThumbnailHandler::TickMaterialThumbnailSystems(ECS::World& thumbWorld)
+{
+    // Material previews render static primitives with no rigs or skin palettes.
     m_TransformSystem->Update(thumbWorld, 0.0f);
     m_ExtractionSystem->Update(thumbWorld, 0.0f);
 }
@@ -1113,6 +1122,8 @@ void ModelThumbnailHandler::SpawnOrUpdateLensFlareEntity(RenderLane& lane,
     {
         lane.ownedWorld = ModelThumbnailShared::MakeThumbnailWorld();
         lane.world = lane.ownedWorld.get();
+        if (m_RenderServices)
+            m_RenderServices->SetWorldExcludedFromGlobalIdleElision(lane.world->GetWorldId(), true);
     }
 
     ECS::World& thumbWorld = *lane.world;
@@ -1183,6 +1194,8 @@ void ModelThumbnailHandler::SpawnOrUpdateMaterialEntity(RenderLane& lane,
     {
         lane.ownedWorld = ModelThumbnailShared::MakeThumbnailWorld();
         lane.world = lane.ownedWorld.get();
+        if (m_RenderServices)
+            m_RenderServices->SetWorldExcludedFromGlobalIdleElision(lane.world->GetWorldId(), true);
     }
     ECS::World& thumbWorld = *lane.world;
 

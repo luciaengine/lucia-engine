@@ -367,13 +367,19 @@ void RenderServices::UpdateIdleElisionFrameState()
     // that ever drifts.
     uint64_t content = 0;
     for (const auto& [worldId, version] : m_RenderContentVersions)
-        content += version;
-    content += m_ShadowCasterChanges.VersionSum();
+    {
+        if (!m_IdleElisionExcludedWorlds.Contains(worldId))
+            content += version;
+    }
+    content += m_ShadowCasterChanges.VersionSumExcluding(m_IdleElisionExcludedWorlds);
     m_IdleElision.ContentEpoch = content;
 
     uint64_t lights = 0;
     for (const auto& [worldId, version] : m_WorldLightVersions)
-        lights += version;
+    {
+        if (!m_IdleElisionExcludedWorlds.Contains(worldId))
+            lights += version;
+    }
     m_IdleElision.LightEpoch = lights;
 
     // Depth-dynamic term: content that rasters depth outside the GPU-driven
@@ -424,6 +430,29 @@ void RenderServices::UpdateIdleElisionFrameState()
         m_GpuCullingPipeline->SetElisionFrameContext(ctx);
     }
     RefreshScatterElisionContext();
+}
+
+RenderServices::IdleElisionFrameState RenderServices::GetIdleElisionFrameStateForWorld(uint64 worldId) const
+{
+    if (worldId == 0)
+        return m_IdleElision;
+    IdleElisionFrameState state = m_IdleElision;
+    state.ContentEpoch = RenderContentVersion(worldId) + m_ShadowCasterChanges.ReadVersion(worldId);
+    state.LightEpoch = WorldLightListVersion(worldId);
+    return state;
+}
+
+void RenderServices::SetWorldExcludedFromGlobalIdleElision(uint64 worldId, bool excluded)
+{
+    if (worldId == 0)
+        return;
+    bool changed = false;
+    if (excluded)
+        changed = m_IdleElisionExcludedWorlds.Insert(worldId);
+    else
+        changed = m_IdleElisionExcludedWorlds.Erase(worldId);
+    if (changed)
+        UpdateIdleElisionFrameState();
 }
 
 void RenderServices::RefreshScatterElisionContext()

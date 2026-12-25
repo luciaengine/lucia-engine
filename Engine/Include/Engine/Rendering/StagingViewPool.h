@@ -59,6 +59,8 @@ class StagingViewPool final : public IRenderFeature
     void SetCamera(StagingViewHandle handle, const Camera& camera);
     uint32 RenderWidth(StagingViewHandle handle) const;
     uint32 RenderHeight(StagingViewHandle handle) const;
+    void SetPreferredMaxSamples(StagingViewHandle handle, uint32 maxSamples);
+    uint32 PreferredMaxSamples(StagingViewHandle handle) const;
     StagingWorldPassRG DeclareWorldPass(StagingViewHandle handle, Rendering::RenderGraph::RGFrame& frame,
                                         Rendering::MaterialKeyword keywords);
     bool DeclareOutput(StagingViewHandle handle, Rendering::RenderGraph::RGFrame& frame,

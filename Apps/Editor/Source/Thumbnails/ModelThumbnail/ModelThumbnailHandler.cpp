@@ -1340,6 +1340,8 @@ ModelThumbnailHandler::WindowState& ModelThumbnailHandler::GetOrCreateWindowStat
         RenderLane& lane = ws.lanes[laneIdx];
         lane.ownedWorld = ModelThumbnailShared::MakeThumbnailWorld();
         lane.world = lane.ownedWorld.get();
+        if (m_RenderServices)
+            m_RenderServices->SetWorldExcludedFromGlobalIdleElision(lane.world->GetWorldId(), true);
     }
 
     auto [ins, _] = m_Windows.emplace(windowId, std::move(ws));

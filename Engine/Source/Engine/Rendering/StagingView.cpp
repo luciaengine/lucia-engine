@@ -68,6 +68,16 @@ uint32 StagingView::RenderHeight() const
     return m_Pool->RenderHeight(m_Handle);
 }
 
+void StagingView::SetPreferredMaxSamples(uint32 maxSamples)
+{
+    m_Pool->SetPreferredMaxSamples(m_Handle, maxSamples);
+}
+
+uint32 StagingView::PreferredMaxSamples() const
+{
+    return m_Pool->PreferredMaxSamples(m_Handle);
+}
+
 StagingWorldPassRG StagingView::DeclareWorldPass(Rendering::RenderGraph::RGFrame& frame,
                                                  Rendering::MaterialKeyword keywords)
 {

@@ -114,7 +114,7 @@ bool ShadowReceiverReduce::IsElided(ViewDeclare& d, const ShadowMapRenderFeature
     // keeps the pipeline's frames-in-flight lag: every elided frame's reduce
     // would have produced the result already retained.
     const ViewId viewId = d.View.id;
-    const auto& idle = d.Services.GetIdleElisionFrameState();
+    const auto& idle = d.Services.GetIdleElisionFrameStateForWorld(d.View.worldId);
     ElisionGate& gate = m_Elision[static_cast<uint32_t>(viewId)];
     ElisionInputBlob& blob = m_ElisionInputs;
     blob.Clear();

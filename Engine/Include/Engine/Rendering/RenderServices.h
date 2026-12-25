@@ -701,6 +701,12 @@ class RenderServices
                                         // producers (terrain/ocean/grass) are registered
     };
     const IdleElisionFrameState& GetIdleElisionFrameState() const { return m_IdleElision; }
+    /// Returns per-world idle-elision epochs so changes in an isolated preview world do not
+    /// invalidate static main-scene views. Falls back to global epochs when `worldId == 0`.
+    IdleElisionFrameState GetIdleElisionFrameStateForWorld(uint64 worldId) const;
+    /// Excludes or restores a world (such as an EditorPreview staging world) from global
+    /// idle-elision epoch sums and refreshes the global snapshot on change.
+    void SetWorldExcludedFromGlobalIdleElision(uint64 worldId, bool excluded);
 
     // Phase 4 indirect-draw bucketer driver. Owns per-(view, mesh, material)
     // stream slots; ScheduleWorldBucketerDispatches enumerates batches and
@@ -2731,6 +2737,7 @@ class RenderServices
     // culling elision gates key on.
     FlatMap<uint64, std::vector<ExtractedLight>> m_WorldLightSnapshots;
     FlatMap<uint64, uint64_t> m_WorldLightVersions;
+    FlatSet<uint64> m_IdleElisionExcludedWorlds;
     IdleElisionFrameState m_IdleElision;
     uint64_t m_IdleElisionDepthDynamicEpoch = 0;
     // Set by NotifySkinPaletteContentChanged; consumed + cleared once per app

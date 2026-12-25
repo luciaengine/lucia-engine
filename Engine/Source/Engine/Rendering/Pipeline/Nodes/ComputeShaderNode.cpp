@@ -889,7 +889,7 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
     if (elisionGate)
     {
         ElisionInputBlob& elisionBlob = elisionGate->Inputs;
-        const auto& idle = d.Services.GetIdleElisionFrameState();
+        const auto& idle = d.Services.GetIdleElisionFrameStateForWorld(d.View.worldId);
         const Rendering::CameraData cam = d.Services.Views().ResolveCameraData(d.View.id);
         static_assert(sizeof(Rendering::CameraData) == offsetof(Rendering::CameraData, Eye) + sizeof(Mathematics::WorldPosition),
                       "CameraData layout changed — padding-free memcmp assumption needs re-verify");

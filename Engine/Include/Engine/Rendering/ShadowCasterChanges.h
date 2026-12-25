@@ -2,6 +2,7 @@
 
 #include "Mathematics/WorldPosition.h"
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/Types.h"
 
 #include <cstddef>
@@ -126,6 +127,8 @@ class ShadowCasterChanges
     ShadowCasterChangeSet ReadChanges(uint64 worldId) const;
     /// The sum of every world's version. It is monotonic and ends no advance.
     uint64_t VersionSum() const;
+    /// The sum of every world's version except worlds where `isExcluded(worldId)` returns true.
+    uint64_t VersionSumExcluding(const FlatSet<uint64>& excludedWorlds) const;
 
   private:
     struct WorldAdvance

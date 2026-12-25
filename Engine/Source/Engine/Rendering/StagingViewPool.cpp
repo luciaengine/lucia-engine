@@ -48,6 +48,7 @@ struct StagingViewPool::Entry
     Renderer::Camera CameraPose{};
     uint32 Width = 0;
     uint32 Height = 0;
+    uint32 PreferredMaxSamples = 0;
     std::string DebugName;
     std::string UiTextureName;
     // Built when the name or the size changes, so a declared frame allocates no string.
@@ -88,6 +89,7 @@ StagingView StagingViewPool::Acquire(const StagingViewDesc& desc)
         auto entry = std::make_unique<Entry>();
         entry->World = std::make_unique<ECS::World>();
         RegisterRenderWorldHooks(*entry->World);
+        m_RenderServices.SetWorldExcludedFromGlobalIdleElision(entry->World->GetWorldId(), true);
         entry->UiTextureName = "staging_view_" + std::to_string(index);
         m_Entries.push_back(std::move(entry));
     }
@@ -95,6 +97,7 @@ StagingView StagingViewPool::Acquire(const StagingViewDesc& desc)
     Entry& entry = *m_Entries[index];
     entry.Width = desc.Width;
     entry.Height = desc.Height;
+    entry.PreferredMaxSamples = 0;
     entry.DebugName = desc.DebugName ? desc.DebugName : "Staging View";
     entry.OutputName = entry.DebugName + ".Output";
     entry.CameraPose = Camera{};
@@ -121,6 +124,8 @@ StagingView StagingViewPool::Acquire(const StagingViewDesc& desc)
 
 void StagingViewPool::RetireEntry(Entry& entry)
 {
+    if (entry.World)
+        m_RenderServices.SetWorldExcludedFromGlobalIdleElision(entry.World->GetWorldId(), false);
     ViewRegistry& views = m_RenderServices.Views();
     views.ReleaseView(entry.View);
     views.ReleaseCamera(entry.Camera);
@@ -197,6 +202,16 @@ uint32 StagingViewPool::RenderHeight(StagingViewHandle handle) const
     return Resolve(handle).Height;
 }
 
+void StagingViewPool::SetPreferredMaxSamples(StagingViewHandle handle, uint32 maxSamples)
+{
+    Resolve(handle).PreferredMaxSamples = maxSamples;
+}
+
+uint32 StagingViewPool::PreferredMaxSamples(StagingViewHandle handle) const
+{
+    return Resolve(handle).PreferredMaxSamples;
+}
+
 StagingWorldPassRG StagingViewPool::DeclareWorldPass(StagingViewHandle handle, Rendering::RenderGraph::RGFrame& frame,
                                                      Rendering::MaterialKeyword keywords)
 {
@@ -223,7 +238,10 @@ StagingWorldPassRG StagingViewPool::DeclareWorldPass(StagingViewHandle handle, R
     // depth at declaration for ge_sceneDepth.
     const uint32 width = entry.Width;
     const uint32 height = entry.Height;
-    const uint32 samples = std::max(1u, m_RenderServices.GetDefaultMSAASampleCount());
+    const uint32 defaultSamples = std::max(1u, m_RenderServices.GetDefaultMSAASampleCount());
+    const uint32 samples = entry.PreferredMaxSamples > 0
+                               ? std::max(1u, std::min(defaultSamples, entry.PreferredMaxSamples))
+                               : defaultSamples;
     const bool msaa = samples > 1u;
     // Without MSAA the single-sample colour is the HDR target.
     const Pipeline::ViewTargetNamesRG names{msaa ? entry.ColorMsaaTargetName.c_str() : entry.HdrTargetName.c_str(),

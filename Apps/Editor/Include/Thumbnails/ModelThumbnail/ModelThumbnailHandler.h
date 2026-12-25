@@ -747,6 +747,7 @@ class ModelThumbnailHandler : public AssetThumbnailHandler
     void UpdatePreviewLights(RenderLane& lane, float orbitYaw);
     void EnsureViewAndCamera(RenderLane& lane);
     void TickThumbnailSystems(ECS::World& thumbWorld);
+    void TickMaterialThumbnailSystems(ECS::World& thumbWorld);
     void SetupCameraMatrices(const RenderLane& lane, uint32_t attachmentW, uint32_t attachmentH);
     // RenderGraph arm: frame-transient MSAA/depth/resolve/tonemapped intermediates
     // sized to the slot; bucketer twin → world → tonemap → encode into the

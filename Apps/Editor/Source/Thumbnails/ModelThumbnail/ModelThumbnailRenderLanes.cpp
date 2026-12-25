@@ -92,6 +92,9 @@ void ModelThumbnailHandler::DispatchPreviewLane(WindowState& ws, RenderArm arm,
     // RunAnimationClipManagement advances the clip only on orbit re-renders.
     if (shown && animates)
         slot.needsOrbitRerender = true;
+    // Keep native displayed pixel resolution at every panel size (including full window);
+    // trim excess MSAA only while actively orbiting so both views hold 60 fps.
+    ws.previewView->SetPreferredMaxSamples((animates && !settling) ? 2u : 0u);
     DispatchSlotRender(ws, lane, arm, slot.guid, slotIdx);
 }
 
@@ -250,7 +253,7 @@ void ModelThumbnailHandler::DispatchSlotRender(WindowState& ws, RenderLane& lane
         m_RenderServices->Views().RequestViewFrame(lane.viewId);
         m_RenderServices->Views().SetViewWorldId(lane.viewId, thumbWorld.GetWorldId());
 
-        TickThumbnailSystems(thumbWorld);
+        TickMaterialThumbnailSystems(thumbWorld);
 
         SubmitThumbnailRenderRG(ws, lane, slot, slotIdx, guid, *arm.frame);
         return;
@@ -335,7 +338,10 @@ void ModelThumbnailHandler::FinalizeInFlightRender(WindowState& ws, RenderLane& 
         ws.previewShownGuid = slotIdx < ws.slots.size() ? ws.slots[slotIdx].guid : GUID{};
         lane.inFlightSlot = kMaxResidentSlots;
         lane.inFlightFrame = 0;
-        m_RenderServices->GetWorldDrawBuilder().ClearView(lane.viewId);
+        const bool keepOrbiting = (s_RotatePreviewsEnabled && !s_ClickPaused) ||
+                                  (std::fabs(s_OrbitVelocityY) > 1e-4f);
+        if (FindFocusedSlot(ws) != slotIdx || !keepOrbiting)
+            m_RenderServices->GetWorldDrawBuilder().ClearView(lane.viewId);
         return;
     }
     if (slotIdx < ws.slots.size())

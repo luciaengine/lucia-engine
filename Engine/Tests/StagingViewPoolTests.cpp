@@ -387,4 +387,51 @@ TEST(StagingViewPoolTests, AReleasedAndReacquiredViewRendersNothingStale)
     }
     services.Shutdown();
 }
+
+TEST(StagingViewPoolTests, PreviewWorldExclusionIsolatesGlobalAndMainWorldIdleElision)
+{
+    IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    RenderServices services;
+    ASSERT_TRUE(services.Initialize(device));
+    {
+        ECS::World sceneWorld;
+        StagingViewPool pool(services);
+        StagingView preview = pool.Acquire(StagingViewDesc{kSize, kSize, "Staging.Elision"});
+        const uint64_t sceneWorldId = sceneWorld.GetWorldId();
+        const uint64_t previewWorldId = preview.World().GetWorldId();
+
+        // Advance baseline once, then record both global and main-scene epochs.
+        // Toggling exclusion forces UpdateIdleElisionFrameState() without a full RGFrame.
+        services.NotifyRenderContentChanged(sceneWorldId);
+        services.SetWorldExcludedFromGlobalIdleElision(previewWorldId, false);
+        services.SetWorldExcludedFromGlobalIdleElision(previewWorldId, true);
+        const auto baseGlobal = services.GetIdleElisionFrameState();
+        const auto baseScene = services.GetIdleElisionFrameStateForWorld(sceneWorldId);
+
+        // Changes inside the excluded preview world must not perturb global or scene epochs.
+        services.NotifyRenderContentChanged(previewWorldId);
+        const uint64_t sentinelWorld = 987654321ull;
+        services.SetWorldExcludedFromGlobalIdleElision(sentinelWorld, true);
+        EXPECT_EQ(services.GetIdleElisionFrameState().ContentEpoch, baseGlobal.ContentEpoch);
+        EXPECT_EQ(services.GetIdleElisionFrameStateForWorld(sceneWorldId).ContentEpoch, baseScene.ContentEpoch);
+        EXPECT_GT(services.GetIdleElisionFrameStateForWorld(previewWorldId).ContentEpoch, 0u);
+        services.SetWorldExcludedFromGlobalIdleElision(sentinelWorld, false);
+
+        // Un-excluding the preview world immediately reflects its pending version in the global sum.
+        services.SetWorldExcludedFromGlobalIdleElision(previewWorldId, false);
+        EXPECT_GT(services.GetIdleElisionFrameState().ContentEpoch, baseGlobal.ContentEpoch);
+        services.SetWorldExcludedFromGlobalIdleElision(previewWorldId, true);
+
+        // Preferred max samples preserves native displayed pixel dimensions.
+        preview.SetPreferredMaxSamples(2u);
+        EXPECT_EQ(preview.PreferredMaxSamples(), 2u);
+        EXPECT_EQ(preview.RenderWidth(), kSize);
+        EXPECT_EQ(preview.RenderHeight(), kSize);
+        preview.SetPreferredMaxSamples(0u);
+        EXPECT_EQ(preview.PreferredMaxSamples(), 0u);
+    }
+    services.Shutdown();
+}
 } // namespace

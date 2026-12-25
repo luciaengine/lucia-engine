@@ -425,7 +425,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
         return;
     d.Frame.MarkOutput(requests);
 
-    const auto& idle = d.Services.GetIdleElisionFrameState();
+    const auto& idle = d.Services.GetIdleElisionFrameStateForWorld(d.View.worldId);
     static const bool reuseEnabled = Platform::EnvironmentSwitchEnabled("GE_VIRTUAL_SHADOW_REQUEST_REUSE", false);
     const bool allowReuse = reuseEnabled && idle.AllowCluster;
     ElisionInputBlob inputs;

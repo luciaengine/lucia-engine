@@ -76,6 +76,10 @@ class StagingView final
     /// StagingViewDesc size.
     uint32 RenderWidth() const;
     uint32 RenderHeight() const;
+    /// Caps MSAA sample count for this view without reducing native displayed pixel resolution.
+    /// Zero restores the renderer's default MSAA sample count.
+    void SetPreferredMaxSamples(uint32 maxSamples);
+    uint32 PreferredMaxSamples() const;
     /// Declares the world pass at the render size. It clears to alpha 0, so the subject composites over the
     /// panel. Invalid when the frame cannot take it (no device, no draw-stream spine); the host tries again later.
     StagingWorldPassRG DeclareWorldPass(Rendering::RenderGraph::RGFrame& frame, Rendering::MaterialKeyword keywords);

@@ -263,4 +263,15 @@ uint64_t ShadowCasterChanges::VersionSum() const
     return sum;
 }
 
+uint64_t ShadowCasterChanges::VersionSumExcluding(const FlatSet<uint64>& excludedWorlds) const
+{
+    uint64_t sum = 0;
+    for (const auto& [worldId, changes] : m_Worlds)
+    {
+        if (!excludedWorlds.Contains(worldId))
+            sum += changes.Version;
+    }
+    return sum;
+}
+
 } // namespace GameEngine::Engine::Renderer
