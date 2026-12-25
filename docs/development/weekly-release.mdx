@@ -10,7 +10,7 @@ Main takes one squash commit per pull request. Every Monday at 03:00 UTC, the wo
 ## What a run does
 
 1. **Pick.** It takes the head of main. If the last `weekly-*` tag already names that commit, the run stops and publishes nothing.
-2. **Build.** It builds the Release Editor and Player on hosted runners: Windows x64, Linux x64, macOS arm64 and x86-64, and the Steam Runtime 4 Player for Steam Deck and Steam Machine. Each job inspects its package: the executable architecture, the staged shaders, and the archive contents. The macOS arm64 job runs on the `xcode-27` runner with Xcode 27.2, because the Editroom workspace needs the Xcode 27 SDK; move it when GitHub's macOS image gains that Xcode.
+2. **Build.** It builds the Release Editor and Player on hosted runners: Windows x64, Linux x64, macOS arm64 and x86-64, and the Steam Runtime 4 Player for Steam Deck and Steam Machine. Each job inspects its package: the executable architecture, the staged shaders, and the archive contents. When Azure Artifact Signing is configured, the Windows job signs and verifies its binaries before archiving (see [Windows code signing](windows-code-signing.mdx)). The macOS arm64 job runs on the `xcode-27` runner with Xcode 27.2, because the Editroom workspace needs the Xcode 27 SDK; move it when GitHub's macOS image gains that Xcode.
 3. **Publish.** Only when every build passes, it moves the `release` branch to the built commit, tags it `weekly-<year>.<month>.<day>`, and publishes the packages with `SHA256SUMS.txt`. The notes list the commit titles since the previous weekly release. The release is marked latest.
 
 A failed build publishes nothing. The `release` branch then stays on the previous weekly build, and the next week's run tries again.

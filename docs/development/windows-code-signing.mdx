@@ -1,0 +1,61 @@
+---
+title: Windows code signing
+description: How Lucia Engine signs Windows release binaries with Authenticode and Azure Artifact Signing.
+---
+
+# Windows code signing
+
+Lucia Engine signs Windows release executables and libraries with SHA-256 Authenticode signatures and RFC 3161 timestamps from `http://timestamp.acs.microsoft.com`. Both `.github/workflows/weekly-release.yml` and `.github/workflows/steam-release.yml` run signing automatically when the repository variables and secrets below are configured. When any value is missing, the workflows emit a notice and package the Windows build unsigned so forks and unconfigured runs continue to pass.
+
+## Azure Artifact Signing setup
+
+Complete these steps in the Azure portal before enabling continuous integration signing.
+
+:::steps
+
+1. Create or choose a paid Azure subscription and enable Azure Artifact Signing in a supported region.
+2. Create an Artifact Signing account and record the account name and regional endpoint URL (for example, `https://eus.codesigning.azure.net/`).
+3. Complete organization or individual identity validation inside the signing account.
+4. Create a public trust certificate profile under the signing account and record its name.
+5. Create an Entra ID app registration, then add a federated credential for GitHub Actions with issuer `https://token.actions.githubusercontent.com` and a subject matching this repository and workflow ref (for example, `repo:luciaengine/lucia-engine:ref:refs/heads/main`).
+6. Assign the **Artifact Signing Certificate Profile Signer** role to that app registration on the certificate profile.
+
+:::
+
+## GitHub repository configuration
+
+Set all six values in repository settings under **Secrets and variables**, then **Actions**.
+
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `AZURE_SIGNING_ENDPOINT` | Variable | Regional endpoint URL of the signing account |
+| `AZURE_SIGNING_ACCOUNT` | Variable | Name of the Azure Artifact Signing account |
+| `AZURE_SIGNING_CERT_PROFILE` | Variable | Name of the public trust certificate profile |
+| `AZURE_CLIENT_ID` | Secret | Application (client) ID of the Entra ID app registration |
+| `AZURE_TENANT_ID` | Secret | Directory (tenant) ID of the Entra ID tenant |
+| `AZURE_SUBSCRIPTION_ID` | Secret | Subscription ID that owns the signing account |
+
+Both Windows release jobs request `id-token: write` permission so `azure/login@v3` authenticates with OpenID Connect without storing a client secret.
+
+## Binary selection rules
+
+`Tools/Release/Sign-WindowsArtifacts.ps1` generates a sorted catalog (`lucia-sign-catalog.txt`) of `.exe` and `.dll` files inside the staged package directory before `azure/artifact-signing-action@v2` runs.
+
+- Files under `Dotnet/`, `node_modules/`, and `mcp/` directories are excluded so bundled third-party runtimes keep their original signatures.
+- Files that already hold a valid Authenticode signature are skipped unless `-IncludeAlreadySigned` is passed, preserving vendor signatures and avoiding extra signing quota usage.
+- After signing, `-Mode Verify` checks every cataloged file plus `Apps\Editor\Editor.exe` and `Apps\Player\Player.exe` (when present) for a valid signature and an RFC 3161 timestamp certificate.
+- The workflow deletes `lucia-sign-catalog.txt` before archiving the weekly package or staging the Steam depot.
+
+## Local Windows signing and verification
+
+Use `Tools/Release/Sign-WindowsArtifacts.ps1` on Windows to catalog, sign, or verify a staged folder locally.
+
+```powershell title="Catalog and verify a staged Windows release folder"
+./Tools/Release/Sign-WindowsArtifacts.ps1 -RootDir D:\lucia-stage -Mode Catalog
+./Tools/Release/Sign-WindowsArtifacts.ps1 -RootDir D:\lucia-stage -Mode SignLocal -AzureDlibPath C:\path\Azure.CodeSigning.Dlib.dll -AzureMetadataPath C:\path\metadata.json
+./Tools/Release/Sign-WindowsArtifacts.ps1 -RootDir D:\lucia-stage -Mode Verify
+```
+
+`-Mode SignLocal` locates `signtool.exe` on `PATH` or under the latest installed Windows 10 or Windows 11 SDK. It also accepts `-PfxPath` (with optional `-PfxPassword`) or `-CertThumbprint` for local certificate signing instead of the Azure signing dlib.
+
+See [Weekly release](weekly-release.mdx) and [Steam release](steam-release.mdx) for the release workflows that call this script.

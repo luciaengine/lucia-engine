@@ -61,6 +61,9 @@ jobs:
     if: needs.prepare.outputs.skip != 'true' && inputs.web_editor_only != true
     runs-on: windows-2025-vs2026
     timeout-minutes: 300
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,7 +105,7 @@ jobs:
       - name: Build Release
         shell: pwsh
         run: cmake --build D:/lucia-release --config Release --target Editor Player --parallel 4
-      - name: Package and inspect
+      - name: Stage and inspect
         shell: pwsh
         env:
           RELEASE_NAME: ${{ needs.prepare.outputs.name }}
@@ -126,6 +129,79 @@ jobs:
                 [BitConverter]::ToUInt16($bytes, $header + 4) -ne 0x8664) { throw "Not an x86-64 executable: $exe" }
             if (-not (Test-Path "$stage/Apps/$app/Assets/Shaders")) { throw "Shaders missing for $app" }
           }
+          "STAGE_DIR=$stage" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ARCHIVE_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Check Windows signing configuration
+        id: signing
+        shell: pwsh
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_CERT_PROFILE: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          $required = @(
+            'AZURE_SIGNING_ENDPOINT',
+            'AZURE_SIGNING_ACCOUNT',
+            'AZURE_SIGNING_CERT_PROFILE',
+            'AZURE_CLIENT_ID',
+            'AZURE_TENANT_ID',
+            'AZURE_SUBSCRIPTION_ID'
+          )
+          $missing = @($required | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+          if ($missing.Count -eq 0) {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host 'Azure Artifact Signing is configured; Windows binaries will be signed.'
+          } else {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "::notice::Windows binaries will be packaged unsigned (missing signing configuration: $($missing -join ', '))."
+          }
+      - name: Select Windows binaries to sign
+        if: steps.signing.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          & ./Tools/Release/Sign-WindowsArtifacts.ps1 `
+            -RootDir $env:STAGE_DIR `
+            -Mode Catalog `
+            -CatalogPath (Join-Path $env:STAGE_DIR 'lucia-sign-catalog.txt')
+      - name: Azure login
+        if: steps.signing.outputs.enabled == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign Windows binaries
+        if: steps.signing.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          files-catalog: ${{ env.STAGE_DIR }}\lucia-sign-catalog.txt
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: 'Lucia Engine'
+          description-url: 'https://luciaengine.com'
+      - name: Verify Windows signatures
+        if: steps.signing.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $catalog = Join-Path $env:STAGE_DIR 'lucia-sign-catalog.txt'
+          & ./Tools/Release/Sign-WindowsArtifacts.ps1 `
+            -RootDir $env:STAGE_DIR `
+            -Mode Verify `
+            -CatalogPath $catalog
+          Remove-Item -LiteralPath $catalog -Force -ErrorAction SilentlyContinue
+      - name: Archive and verify package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $name = $env:ARCHIVE_NAME
           New-Item -ItemType Directory D:/lucia-artifacts -Force | Out-Null
           tar.exe -a -cf "D:/lucia-artifacts/$name.zip" -C $env:RUNNER_TEMP $name
           $members = @(tar.exe -tf "D:/lucia-artifacts/$name.zip")

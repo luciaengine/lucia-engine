@@ -51,6 +51,9 @@ jobs:
     needs: prepare
     runs-on: windows-2025-vs2026
     timeout-minutes: 300
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,22 +103,93 @@ jobs:
       - name: Build Release
         shell: pwsh
         run: cmake --build D:/lucia-steam-release --config Release --target Editor Player --parallel 4
-      - name: Stage and validate Windows depot
+      - name: Stage raw Windows depot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = 'D:/lucia-steam-release/bin/Release'
+          $raw = Join-Path $env:RUNNER_TEMP 'lucia-raw-win'
+          New-Item -ItemType Directory "$raw/Apps" -Force | Out-Null
+          Copy-Item "$bin/Apps/Editor", "$bin/Apps/Player" "$raw/Apps" -Recurse
+          if (Test-Path "$bin/Tools") { Copy-Item "$bin/Tools" "$raw/Tools" -Recurse }
+          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md "$raw/"
+          "RAW_DIR=$raw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Check Windows signing configuration
+        id: signing
+        shell: pwsh
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_CERT_PROFILE: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          $required = @(
+            'AZURE_SIGNING_ENDPOINT',
+            'AZURE_SIGNING_ACCOUNT',
+            'AZURE_SIGNING_CERT_PROFILE',
+            'AZURE_CLIENT_ID',
+            'AZURE_TENANT_ID',
+            'AZURE_SUBSCRIPTION_ID'
+          )
+          $missing = @($required | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+          if ($missing.Count -eq 0) {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host 'Azure Artifact Signing is configured; Windows depot binaries will be signed.'
+          } else {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "::notice::Windows depot binaries will be staged unsigned (missing signing configuration: $($missing -join ', '))."
+          }
+      - name: Select Windows binaries to sign
+        if: steps.signing.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          & ./Tools/Release/Sign-WindowsArtifacts.ps1 `
+            -RootDir $env:RAW_DIR `
+            -Mode Catalog `
+            -CatalogPath (Join-Path $env:RAW_DIR 'lucia-sign-catalog.txt')
+      - name: Azure login
+        if: steps.signing.outputs.enabled == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign Windows binaries
+        if: steps.signing.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          files-catalog: ${{ env.RAW_DIR }}\lucia-sign-catalog.txt
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: 'Lucia Engine'
+          description-url: 'https://luciaengine.com'
+      - name: Verify Windows signatures
+        if: steps.signing.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $catalog = Join-Path $env:RAW_DIR 'lucia-sign-catalog.txt'
+          & ./Tools/Release/Sign-WindowsArtifacts.ps1 `
+            -RootDir $env:RAW_DIR `
+            -Mode Verify `
+            -CatalogPath $catalog
+          Remove-Item -LiteralPath $catalog -Force -ErrorAction SilentlyContinue
+      - name: Validate Windows depot
         shell: pwsh
         env:
           SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $bin = 'D:/lucia-steam-release/bin/Release'
-          $raw = "$env:RUNNER_TEMP/lucia-raw-win"
-          New-Item -ItemType Directory "$raw/Apps" -Force | Out-Null
-          Copy-Item "$bin/Apps/Editor", "$bin/Apps/Player" "$raw/Apps" -Recurse
-          if (Test-Path "$bin/Tools") { Copy-Item "$bin/Tools" "$raw/Tools" -Recurse }
-          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md "$raw/"
           python3 Tools/Steam/stage_steam_depots.py `
             --output D:/lucia-steam-stage `
-            --windows-x64 "$raw" `
+            --windows-x64 "$env:RAW_DIR" `
             --require-bundled-dotnet `
             --desc "Lucia Engine Steam ($env:SOURCE_COMMIT)"
       - uses: actions/upload-artifact@v4
