@@ -1043,6 +1043,7 @@ set(RENDERING_CORE_SOURCES
 		    Source/Core/IndirectSlotStats.cpp
 		    Source/Core/ScatterStatsReadback.cpp
 		    Source/Core/RecomputeElision.cpp
+		    Source/Temporal/TemporalChangeMasks.cpp
 		    Source/Core/FrustumCullingStrategy.cpp
 		    Source/Core/HzbCullingStrategy.cpp
 		    Source/Camera/CameraDerivation.cpp
@@ -3291,6 +3292,15 @@ if(GTest_FOUND)
             FOLDER "Rendering/Tests"
         )
         add_test(NAME LtcAreaLightTests COMMAND $<TARGET_FILE:LtcAreaLightTests>)
+
+        add_executable(TemporalChangeMasksTests Tests/TemporalChangeMasksTests.cpp)
+        target_link_libraries(TemporalChangeMasksTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        set_target_properties(TemporalChangeMasksTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME TemporalChangeMasksTests COMMAND $<TARGET_FILE:TemporalChangeMasksTests>)
 
         # ShaderVariantKey + ShaderComposer tests (incl. package shader roots)
         # The relief march block of Shaders/Includes/parallax_occlusion.glsl, the steps view's colour

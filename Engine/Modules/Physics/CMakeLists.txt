@@ -6,6 +6,7 @@ add_library(Physics OBJECT
     Source/ClothCollision.cpp
     Source/ClothSimulation.cpp
     Source/ClothVbdSolver.cpp
+    Source/NeuralClothSolver.cpp
     Source/GeometryCollection.cpp
     Source/GranularSimulation.cpp
     Source/PhysicsBackend.cpp
@@ -116,4 +117,17 @@ if(BUILD_TESTING)
     ge_stage_runtime_dependencies(ClothVbdTests)
     add_test(NAME ClothVbdTests COMMAND $<TARGET_FILE:ClothVbdTests>)
     set_tests_properties(ClothVbdTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(NeuralClothSolverTests
+        Tests/NeuralClothSolverTests.cpp
+    )
+    target_link_libraries(NeuralClothSolverTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(NeuralClothSolverTests)
+    ge_stage_runtime_dependencies(NeuralClothSolverTests)
+    add_test(NAME NeuralClothSolverTests COMMAND $<TARGET_FILE:NeuralClothSolverTests>)
+    set_tests_properties(NeuralClothSolverTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()

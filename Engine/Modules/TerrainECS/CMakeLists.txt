@@ -89,6 +89,8 @@ add_library(TerrainECS OBJECT
     Source/Erosion/HydraulicErosion.cpp
     Source/TerrainDisplacementBuffer.cpp
     Source/GroundDeformationBuffer.cpp
+    Source/TrampledVegetationTrails.cpp
+    Source/GpuTerrainReadbackQueue.cpp
     # MPL-2.0, isolated: the description-derived erosion technique lives here
     # and nowhere else. See ThirdParty/RunevisionErosionFilter/UPSTREAM.md.
     Source/Erosion/ErosionFilter.cpp
@@ -210,4 +212,27 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     ge_set_output_tests(GroundDeformationTests)
     ge_stage_runtime_dependencies(GroundDeformationTests)
     add_test(NAME GroundDeformationTests COMMAND GroundDeformationTests)
+
+    add_executable(VegetationAndReadbackTests
+        Tests/VegetationAndReadbackTests.cpp
+        Source/TrampledVegetationTrails.cpp
+        Source/GpuTerrainReadbackQueue.cpp
+    )
+    target_include_directories(VegetationAndReadbackTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+    )
+    target_link_libraries(VegetationAndReadbackTests PRIVATE
+        Types
+        Mathematics
+        GTest::gtest
+        GTest::gtest_main
+    )
+    set_target_properties(VegetationAndReadbackTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests/TerrainECS"
+    )
+    ge_set_output_tests(VegetationAndReadbackTests)
+    ge_stage_runtime_dependencies(VegetationAndReadbackTests)
+    add_test(NAME VegetationAndReadbackTests COMMAND VegetationAndReadbackTests)
 endif()
