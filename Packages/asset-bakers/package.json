@@ -1,0 +1,26 @@
+{
+  "name": "asset-bakers",
+  "version": "0.1.0",
+  "displayName": "Asset Bakers",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room UV mesh texture baking (AO, curvature, emission/albedo), multiview projective texture baking with hole inpainting, layered 2D art auto-rigging, and CAD-to-primitive analytic fitting.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "AssetBakers",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "AssetBakers.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}
