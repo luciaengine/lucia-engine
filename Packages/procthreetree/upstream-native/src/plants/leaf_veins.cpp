@@ -69,22 +69,4 @@ void paintLeafVeins(Canvas& canvas, const LeafVeins& veins) {
   }
 }
 
-void foldedLeaf(Sink& sink, const V3& base, const V3& axis, const V3& side, double length, double width, Colour colour,
-                double scale, bool is_picture) {
-  constexpr int rows = 10, cols = 4;
-  const V3 normal = side.cross(axis).normalized();
-  for (int j = 0; j <= rows; j++)
-    for (int i = 0; i <= cols; i++) {
-      const double v = double(j) / rows, u = double(i) / cols, x = 2 * u - 1;
-      const double lift = width * 0.19 * abs(x) + length * 0.068 * sin(PI * v);
-      const V3 place = base + axis * (length * v) + side * (x * width) + normal * lift;
-      sink.vertex(place * scale, normal, 0.502 + 0.246 * u, 0.53 + 0.215 * v, colour);
-      // Whoever draws into a picture turns colours into sRGB in place there, and all corners share this one. So the
-      // leaf grows paler from corner to corner.
-      if (is_picture) colour = colour.toSrgb();
-      const uint32_t k = sink.count - 1;
-      if (i && j) sink.quad(k - cols - 2, k - cols - 1, k, k - 1);
-    }
-}
-
 }  // namespace treegen

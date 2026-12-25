@@ -1,10 +1,12 @@
 #include "leaf_blades.hpp"
 
+#include <array>
+
 namespace treegen::leaf {
 
 using std::abs, std::atan2, std::cos, std::exp, std::hypot, std::max, std::min, std::pow, std::sin;
 
-Blades::Blades(const Design& design) : design_(design) {
+Blades::Blades(const Design& design, int n) : design_(design), n_(n) {
   const LeafProfile& leaf = design.profile;
   for (int variant = 0; variant < 4; variant++) kinds_[variant] = kindOf(variant);
   switch (design.palm) {
@@ -24,7 +26,9 @@ Blades::Blades(const Design& design) : design_(design) {
   has_pointed_heart_ = design.blade == Blade::redbud || design.blade == Blade::lime || leaf.pointedHeart;
   const double half = (leaf.fingers.value_or(5) - 1) / 2;
   finger_width_ = 0.18 * leaf.fingerWidth.value_or(1) * pow(2 / half, 0.65);
-  split_ = design.recipe.split_tip ? design.recipe.split_tip : design.form == Form::bilobed ? 0.27 : 0;
+  split_ = design.recipe.split_tip                          ? design.recipe.split_tip
+           : design.form == Form::bilobed && !leaf.cleft ? 0.27
+                                                         : 0;
 }
 
 // What somebody chose may fit several of these. They lie on top of each other, the first one highest.
@@ -33,7 +37,7 @@ Blades::Kind Blades::kindOf(int variant) const {
   const Shape shape = design_.shape;
   const bool has_lobes = leaf.lobes.value_or(0) != 0, has_fingers = leaf.fingers.value_or(0) != 0;
   const bool has_stalks = leaf.petiolule.value_or(0) != 0;
-  if (leaf.scales || shape == Shape::needle || shape == Shape::pine) return Kind::needles;
+  if (leaf.scales || leaf.needled || shape == Shape::needle || shape == Shape::pine) return Kind::needles;
   if (shape == Shape::compound || shape == Shape::flame || shape == Shape::silk || leaf.pinnae.value_or(0) ||
       leaf.compound)
     return Kind::leaflets;
@@ -144,17 +148,21 @@ void Blades::drawPaddle(const Spot& p, Mark& mark) const {
   const Strand& s = p.strand;
   const double f = s.f, x = p.x, v = s.v;
   const double cut = (f - 0.069 * x) * 27 + s.variant * 0.7 + 0.018 * sin(35 * x), line = rounded(cut);
-  double edge;
-  bool is_tear;
-  if (design_.blade != Blade::none) {
-    edge = 0.862 * pow(s.arch, 0.24) * (1.05 - 0.16 * f + s.side * 0.055);
-    const double gap = cos(line * 14.9 + s.variant + s.side * 1.87);
-    is_tear = gap > 0.14 && x > 0.18 + 0.46 * (1 - gap) && abs(cut - line) < (0.053 + 0.28 * x * x) * gap;
-  } else {
-    edge = 0.94 * pow(s.arch, 0.38) * (0.83 + 0.27 * f);
-    is_tear = abs(cut - line) < 0.057 && x > 0.28 + 0.51 * cos(line * 14.9 + s.variant);
-  }
-  mark.is_leaf = (v > 0 && v < 0.83 && x < 0.058) || (f > 0 && f < 1 && x < edge && (x < 0.17 || !is_tear));
+  const bool is_named = design_.blade != Blade::none;
+  const double edge = is_named ? 0.862 * pow(s.arch, 0.24) * (1.05 - 0.16 * f + s.side * 0.055)
+                               : 0.94 * pow(s.arch, 0.38) * (0.83 + 0.27 * f);
+  const double gap = cos(line * 14.9 + s.variant + s.side * 1.87);
+  const auto [start, slope, narrow, spread, least] = is_named ? std::array{0.18, 0.46, 0.053, 0.28, 0.14}
+                                                              : std::array{0.19, 0.52, 0.048, 0.34, 0.12};
+  // The blade is metres long, so its edge fades over one texel. Hard ones would show as stairs along the stalk, the
+  // margin and the tears. All these are texels from an edge, positive on the leaf.
+  const double across = n_ * 0.24, up = n_ * 0.017;
+  const double tear = gap > least ? min((x - start - slope * (1 - gap)) * across,
+                                        ((narrow + spread * x * x) * gap - abs(cut - line)) * up)
+                                  : -9;
+  const double lamina = f > 0 ? min((edge - x) * across, max(-tear, (0.17 - x) * across)) : -9;
+  mark.cover = clamp(0.45 + max(lamina, v < 0.83 ? (0.058 - x) * across : -9));
+  mark.is_leaf = mark.cover > 0;
   mark.vein = 1.45 * p.midrib() + 0.47 * exp(-abs(sin(cut * PI)) * 8);
 }
 
@@ -174,9 +182,14 @@ void Blades::drawFern(const Spot& p, Mark& mark) const {
     const bool is_silver = design_.blade == Blade::silver_fern;
     const double y = (f - x * (is_silver ? 0.104 : 0.16)) * pairs + s.side * 0.22 + 0.064 * sin(10 * x + s.variant);
     const double distance = abs(y - rounded(y));
-    const double length = pow(s.arch, is_silver ? 0.5 : 0.41) * (1.2 - 0.73 * f), tip = x / max(0.001, length);
+    const auto& lobes = design_.profile.pinnule;
+    const double round = lobes ? lobes->round : is_silver ? 0.5 : 0.41;
+    const double length = pow(s.arch, round) * (1.2 - 0.73 * f), tip = x / max(0.001, length);
     const double groove = pow(0.5 + 0.5 * cos((x - distance * 0.074) * (is_silver ? 61 : 79) + s.side + y), 3);
-    const double edge = (is_silver ? 0.413 : 0.46) * (1 - pow(tip, 3)) - (is_silver ? 0.13 : 0.22) * groove;
+    const double edge =
+        lobes ? lobes->half * (1 - pow(tip, lobes->tip)) -
+                    lobes->depth * square(0.5 + 0.5 * cos((x - distance * 0.09) * lobes->lobes + y))
+              : (is_silver ? 0.413 : 0.46) * (1 - pow(tip, 3)) - (is_silver ? 0.13 : 0.22) * groove;
     mark.is_leaf = v > 0 && v < 1 && (x < 0.037 || (y > 0.43 && x < length && distance < edge));
     mark.vein = 0.91 * p.midrib() + 0.68 * exp(-distance * 16) + 0.18 * groove;
     return;
@@ -300,6 +313,8 @@ void Blades::drawHeart(const Spot& p, Mark& mark) const {
   } else {
     rim = 0.68 + 0.38 * cos(a) - 0.19 * cos(3 * a) + 0.077 * exp(-x * 16) + margin;
   }
+  // The shoulders of a balsa leaf end in two shallow corners.
+  if (design_.profile.angled) rim += 0.085 * exp(-abs(abs(a) - 0.95) * 7);
   mark.is_leaf = p.is_stem || (f > 0.035 + 0.203 * exp(-x * 6) && f < 1 && radius < rim);
   mark.vein = p.midrib() + 0.68 * exp(-abs(sin(5 * a)) * radius * 30) + 0.2 * exp(-network(p) * 9);
 }
@@ -383,6 +398,13 @@ void Blades::finish(const Spot& p, Mark& mark) const {
     mark.is_leaf = p.is_stem || (f > 0.023 + 0.117 * exp(-x * 6) && x < width);
   }
   if (recipe.basal_notch && !p.is_stem && f < recipe.basal_notch * exp(-x * 5)) mark.is_leaf = false;
+  if (design_.form == Form::bilobed && design_.profile.cleft) {
+    // One blade with two round lobes, and ribs that spread from the stalk.
+    const double lobe = (x - 0.43) / 0.53, round = std::sqrt(max(0.0, 1 - lobe * lobe));
+    const double top = min(0.51 + 0.48 * round, 1 - *design_.profile.cleft * exp(-x * 6));
+    mark.is_leaf = (p.is_stem && f < 0.3) || (f > 0.51 - 0.5 * round && f < top);
+    mark.vein = exp(-abs(sin(10 * atan2(x, (f - 0.16) * 1.8))) * 14);
+  }
   if (split_ && f > 1 - split_ * exp(-x * 5)) mark.is_leaf = false;
   if (design_.venation != Venation::native) {
     mark.vein = design_.veinPattern(p, mark.width);

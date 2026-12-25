@@ -7,10 +7,7 @@ namespace treegen {
 using std::abs, std::cos, std::sin, std::sqrt;
 
 bool hasBasalLeaves(std::string_view form) {
-  constexpr std::string_view forms[] = {"candelabra", "primrose",  "pasque",  "snowdrop", "corona",
-                                        "goblet",     "reflex",    "orchid",  "ball",     "lilyStar",
-                                        "lilyGlobe",  "starGlobe", "chalice", "cup"};
-  return std::ranges::find(forms, form) != std::end(forms);
+  return isOneOf(form, {"candelabra", "snowdrop", "corona", "goblet", "orchid", "lilyStar", "lilyGlobe", "chalice"});
 }
 
 namespace {
@@ -18,31 +15,6 @@ namespace {
 const BladeStyle petals{.panel = 1, .flare = 0.44, .ripple = 0.055, .rows = 7, .cols = 4};
 
 // --- Leaves -----------------------------------------------------------------
-
-// Pairs of leaves, each with a pale midrib.
-void drawPeriwinkleLeaves(Flower& f, const Stem& stem, double bearing) {
-  for (int i = 0; i < 6; i++) {
-    const V3 at = stem(0.11 + i * 0.15);
-    for (const double side : {0.0, PI}) {
-      const V3 out = ray(bearing + i * PI / 2 + side + 0.11 * f.random());
-      const double length = f.s.blade_length * (0.9 + 0.18 * f.random());
-      f.draw.blade(at, up, out, length, f.s.blade_width, 0.052, 0.021, f.leaf, {.shape = 0.7, .flare = 0.27});
-      f.draw.tube(at, at + out * (length * 0.73) + up * 0.054, 0.002, 0.001, f.leaf.lerp(Colour("#ebeca9"), 0.64));
-    }
-  }
-}
-
-// Three hearts on a stalk.
-void drawCloverLeaves(Flower& f, const Stem& stem, double bearing) {
-  for (int i = 0; i < 3; i++) {
-    const V3 out = ray(bearing + i * 2 * PI / 3);
-    const V3 tip = stem(0.03) + out * 0.176 + up * (0.19 + 0.18 * f.random());
-    f.draw.tube(stem(0.03), tip, 0.005, 0.003, f.leaf);
-    for (int j = 0; j < 3; j++)
-      f.draw.blade(tip, up, out.turned(up, j * 2 * PI / 3), f.s.blade_length, f.s.blade_width, 0.052, 0.013, f.leaf,
-                   {.notch = 0.32, .shape = 0.57, .flare = 1.07});
-  }
-}
 
 // A runner hugs the ground before each pair of Twinflower bells rises from it.
 void drawRunner(Flower& f, const Stem& stem, double bearing) {
@@ -80,40 +52,13 @@ void drawMayflowerLeaves(Flower& f, const Stem& stem, double bearing) {
   }
 }
 
-void drawDahliaLeaves(Flower& f, const Stem& stem, double bearing) {
-  for (int j = 0; j < 8; j++) {
-    const double t = 0.09 + 0.185 * (j / 2);
-    const V3 out = ray(bearing + (PI * j + 0.5 * PI * (j / 2))), root = stem(t);
-    const double reach = f.s.blade_length * (0.91 + 0.18 * f.random()) * (1.32 - 0.74 * t);
-    const Colour colour = f.leaf * (0.78 + 0.3 * f.random());
-    const V3 end = root + out * reach + up * (reach * 0.31);
-    f.draw.tube(root, end, 0.003, 0.001, colour, 4);
-    for (int i = 0; i < 3; i++)
-      for (const double side : {-1.0, 1.0})
-        f.draw.blade(root.lerp(end, 0.23 + 0.29 * i), up, out.turned(up, side * (1.14 - 0.29 * i)), reach * 0.49,
-                     f.s.blade_width * 0.64, 0.012, 0.014, colour, {.teeth = 7, .rows = 9});
-  }
-}
-
-// Ramsons: two blades from the ground, each on a short stalk.
-void drawRamsonLeaves(Flower& f, const Stem& stem, double bearing) {
-  const V3 root = stem(0.021);
-  for (int i = 0; i < 2; i++) {
-    const V3 out = ray(bearing + i * PI), foot = root + out * 0.088 + up * 0.132;
-    f.draw.tube(root, foot, 0.007, 0.0044, f.leaf);
-    f.draw.blade(foot, up, out, f.s.blade_length * (0.69 + 0.29 * f.random()), f.s.blade_width, 0.221, 0.142, f.leaf,
-                 {.fold = 0.341, .rows = 9, .cols = 5});
-  }
-}
-
 // Where the leaves of all other forms start.
 enum class Arrangement { alternate, basal, pairs, whorl };
 
 Arrangement arrangementOf(std::string_view form) {
   if (form == "whorl") return Arrangement::whorl;
   if (hasBasalLeaves(form)) return Arrangement::basal;
-  constexpr std::string_view paired[] = {"whorlTube", "lip", "gentian", "dianthus", "felicia"};
-  return std::ranges::find(paired, form) != std::end(paired) ? Arrangement::pairs : Arrangement::alternate;
+  return isOneOf(form, {"whorlTube", "lip", "felicia"}) ? Arrangement::pairs : Arrangement::alternate;
 }
 
 }  // namespace
@@ -121,28 +66,18 @@ Arrangement arrangementOf(std::string_view form) {
 void drawFieldLeaves(Flower& f, const Stem& stem, int index) {
   const std::string_view form = f.form;
   const double bearing = index * turn;
-  if (form == "periwinkle") return drawPeriwinkleLeaves(f, stem, bearing);
-  if (form == "oxalis") return drawCloverLeaves(f, stem, bearing);
   if (form == "twin") return drawRunner(f, stem, bearing);
   if (form == "bunchberry") return drawBunchberryLeaves(f, stem, bearing);
   if (form == "mayflower") return drawMayflowerLeaves(f, stem, bearing);
-  if (form == "dahlia") return drawDahliaLeaves(f, stem, bearing);
-  if (form == "starGlobe" && f.s.blade_width > 0.1) return drawRamsonLeaves(f, stem, bearing);
 
   const Arrangement kind = arrangementOf(form);
-  const bool is_basal = kind == Arrangement::basal, is_whorl = kind == Arrangement::whorl,
-             is_primrose = form == "primrose";
+  const bool is_basal = kind == Arrangement::basal, is_whorl = kind == Arrangement::whorl;
   const bool is_strap = is_basal && f.s.blade_width < 0.056;
-  constexpr std::string_view divided[] = {"star", "meadowRue", "buttercup", "swan",   "flannel",
-                                          "hat",  "spur",      "pasque",    "anemone"};
-  const bool is_divided = std::ranges::find(divided, form) != std::end(divided);
+  const bool is_divided = isOneOf(form, {"star", "meadowRue", "flannel", "hat"});
   const int count = is_whorl ? 3 : form == "snowdrop" ? 2 : is_basal ? 5 : kind == Arrangement::pairs ? 10 : 7;
   BladeStyle style;
   style.fold = is_strap ? 0.53 : 0.21;
   style.shape = is_strap ? 0.36 : 0.75;
-  style.flare = form == "ball" || is_primrose ? 0.75 : 0;
-  style.teeth = is_primrose ? 9 : 0;
-  style.rows = is_primrose ? 25 : 8;
   style.ripple = 0.048;
   for (int i = 0; i < count; i++) {
     double a = bearing + i * turn, at = 0.06 + i * 0.109;
@@ -172,38 +107,29 @@ namespace {
 
 // --- Heads ------------------------------------------------------------------
 
-// Balls and loose umbels. The stalks of an umbel can be seen. The head of a primrose is a tight ball, and bergamot
-// has a whorl of long narrow tubes around its disc.
+// African lilies have a loose umbel whose stalks can be seen, and bergamot has a whorl of long narrow tubes around its
+// disc.
 void drawGlobe(Flower& f, const V3& base, const V3&, double r, const Colour& colour) {
-  const bool is_ball = f.form == "ball", is_tuft = f.form == "whorlTube", is_lily = f.form == "lilyGlobe";
+  const bool is_tuft = f.form == "whorlTube";
   const Colour& stalk = is_tuft ? f.core : f.leaf;
-  const double radius = r * (is_ball ? 0.89 : is_tuft ? 0.62 : 1.04) * (is_tuft ? 0.69 : is_ball ? 0.73 : 0.83);
-  const int lobes = is_tuft ? 2 : is_ball ? 5 : 6;
+  const double radius = r * (is_tuft ? 0.62 : 1.04) * (is_tuft ? 0.69 : 0.83);
+  const int lobes = is_tuft ? 2 : 6;
   f.draw.bead(base, up, r * 0.29, r * 0.25, stalk);
   for (int i = 0; i < f.s.count; i++) {
     const double t = (i + 0.5) / f.s.count, a = i * turn;
-    const double y = 1 - (is_ball ? 1.89 : is_tuft ? 0.76 : 1.34) * t, level = sqrt(1 - y * y);
+    const double y = 1 - (is_tuft ? 0.76 : 1.34) * t, level = sqrt(1 - y * y);
     const V3 direction{level * cos(a), y, level * sin(a)}, joint = base + direction * radius;
     f.draw.tube(base, joint, r * 0.026, r * 0.013, stalk, 4);
-    const V3 axis = (direction + up * (is_tuft ? 0.62 : is_lily ? -0.24 : 0)).normalized();
-    const V3 mouth = joint + axis * (r * (is_tuft ? 0.74 : is_lily ? 0.43 : is_ball ? 0.17 : 0.25));
+    const V3 axis = (direction + up * (is_tuft ? 0.62 : -0.24)).normalized();
+    const V3 mouth = joint + axis * (r * (is_tuft ? 0.74 : 0.43));
     f.draw.tube(joint, mouth, 0.048 * r, r * (is_tuft ? 0.064 : 0.113), colour, 6);
     const Frame around(axis);
     for (int j = 0; j < lobes; j++)
       f.draw.blade(mouth, axis, around(j * 2 * PI / lobes + a),
-                   r * (is_tuft   ? 0.099
-                        : is_ball ? 0.156
-                        : is_lily ? 0.213
-                                  : 0.31),
-                   r * (is_tuft   ? 0.047
-                        : is_ball ? 0.08
-                                  : 0.071),
-                   r * (is_tuft   ? 0.23
-                        : is_lily ? 0.24
-                                  : 0.069),
-                   -r * 0.049, colour, {.panel = 1, .notch = is_ball ? 0.12 : 0.0, .rows = 4, .cols = 2});
+                   r * (is_tuft ? 0.099 : 0.213), r * (is_tuft ? 0.047 : 0.071), r * (is_tuft ? 0.23 : 0.24),
+                   -r * 0.049, colour, {.panel = 1, .rows = 4, .cols = 2});
     f.draw.bead(mouth, axis, r * 0.056, r * 0.066, f.core, 5, 3);
-    if (is_tuft || is_lily) f.draw.tube(mouth, mouth + axis * (0.36 * r), r * 0.013, r * 0.006, f.core, 3);
+    f.draw.tube(mouth, mouth + axis * (0.36 * r), r * 0.013, r * 0.006, f.core, 3);
   }
 }
 
@@ -248,31 +174,6 @@ void drawCorona(Flower& f, const V3& base, const V3& out, double r, const Colour
     }
   }
   drawStamens(f, h, r, 0.69);
-}
-
-// A columbine with its five spurs.
-void drawSpurs(Flower& f, const V3& base, const V3& out, double r, const Colour& colour) {
-  const Pendant h = drawNeck(f, base, out, r, false);
-  for (int i = 0; i < 5; i++) {
-    const V3 direction = h.around(2 * PI * i / 5), root = h.point + direction * (0.214 * r);
-    f.draw.tube(root, root + direction * (0.174 * r) + h.axis * (-0.91 * r), 0.13 * r, 0.036 * r, colour, 7);
-    f.draw.blade(h.point, h.axis, direction, 0.79 * r, 0.22 * r, 0.34 * r, 0.17 * r, colour, petals);
-    f.draw.blade(root, h.axis, direction, 0.14 * r, 0.146 * r, 0.47 * r, -0.04 * r, f.core, petals);
-  }
-  drawStamens(f, h, r, 0.98);
-}
-
-// The petals of a sowbread are turned back.
-void drawReflexed(Flower& f, const V3& base, const V3& out, double r, const Colour& colour) {
-  const Pendant h = drawNeck(f, base, out, r, false);
-  BladeStyle style = petals;
-  style.fold = 0.57;
-  for (int i = 0; i < 5; i++) {
-    const V3 direction = h.around(2 * PI * i / 5);
-    style.phase = i;
-    f.draw.blade(h.point + direction * (0.12 * r), h.axis, direction, 0.32 * r, 0.177 * r, -1.12 * r, 0.18 * r, colour,
-                 style);
-  }
 }
 
 void drawSnowdrop(Flower& f, const V3& base, const V3& out, double r, const Colour& colour) {
@@ -379,26 +280,6 @@ void drawCandelabra(Flower& f, const V3& base, const V3& out, double r, const Co
   }
 }
 
-// Gentians share a short shoot. Five lobes open at the top of each folded tube, which is paler inside.
-void drawGentians(Flower& f, const V3& base, const V3& out, double r, const Colour& colour) {
-  BladeStyle style = petals;
-  style.shape = 0.88;
-  style.flare = -0.26;
-  for (int j = 0; j < 3; j++) {
-    const V3 axis = (out.turned(up, j * turn) * (j == 0 ? 0.12 : 0.72) + up).normalized();
-    const V3 foot = base + axis * (r * 0.35), neck = foot + axis * (r * (j == 0 ? 1.68 : 1.22));
-    f.draw.tube(base, foot, r * 0.12, r * 0.23, f.leaf);
-    f.draw.tube(foot, neck, r * 0.22, r * 0.49, colour, 10);
-    const Frame around(axis);
-    f.draw.bead(neck, axis, r * 0.44, r * 0.081, f.core, 8, 3);
-    for (int i = 0; i < f.s.count; i++) {
-      const V3 direction = around(2 * PI * i / f.s.count);
-      f.draw.blade(neck + direction * (0.115 * r), axis, direction, r * 0.728, r * 0.369, r * 0.596, r * 0.082, colour,
-                   style);
-    }
-  }
-}
-
 // An airy panicle: every branch divides into short stalks.
 void drawMeadowRue(Flower& f, const V3& base, const V3& out, double r, const Colour& colour) {
   BladeStyle style = petals;
@@ -470,13 +351,11 @@ HeadDrawer fieldHead(std::string_view form) {
   static constexpr std::pair<std::string_view, HeadDrawer> heads[] = {
       {"petunia", drawPetunia},     {"verbena", drawVerbena},
       {"meadowRue", drawMeadowRue}, {"candelabra", drawCandelabra},
-      {"gentian", drawGentians},    {"mayflower", drawRaceme},
-      {"twin", drawTwins},          {"lip", drawRaceme},
-      {"orchid", drawRaceme},       {"lilyStar", drawRaceme},
-      {"starGlobe", drawGlobe},     {"lilyGlobe", drawGlobe},
-      {"whorlTube", drawGlobe},     {"ball", drawGlobe},
-      {"spur", drawSpurs},          {"snowdrop", drawSnowdrop},
-      {"reflex", drawReflexed},     {"corona", drawCorona},
+      {"mayflower", drawRaceme},    {"twin", drawTwins},
+      {"lip", drawRaceme},          {"orchid", drawRaceme},
+      {"lilyStar", drawRaceme},     {"lilyGlobe", drawGlobe},
+      {"whorlTube", drawGlobe},     {"snowdrop", drawSnowdrop},
+      {"corona", drawCorona},
   };
   for (const auto& [name, draw] : heads)
     if (name == form) return draw;

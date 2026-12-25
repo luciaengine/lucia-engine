@@ -1,4 +1,4 @@
-// Where branches leave the trunk, and the sheets of bark that peel off it. Ported from junction.js and peeling.js.
+// Where branches leave the trunk. Ported from junction.js.
 #include "junction.hpp"
 
 #include <algorithm>
@@ -79,50 +79,6 @@ void Wood::fit(const Junction& join, uint32_t start, int sides, const std::vecto
       mesh.setColour(id, base.tint.lerp(tint, w));
       mesh.uvs[id * 2] = mesh.uvs[end * 2];
       mesh.uvs[id * 2 + 1] = float(mesh.uvs[end * 2 + 1] - f * length / tile_height);
-    }
-  }
-}
-
-// Every sheet hangs from an edge between two corners of the trunk.
-void Wood::peel() {
-  const Recipe& p = p_;
-  const std::string_view type = p.bark_type;
-  const bool is_paper = type == "scroll" || type == "paper", is_shaggy = type == "shaggy";
-  const bool is_fibre = type == "stringybark" || type == "fibrous";
-  const int segments = int(trunk_.path.size()) - 1, sides = trunk_.sides;
-  if (!(is_paper || is_shaggy || is_fibre || type == "ribbon") || !p.peel_amount || !p.peel_lift || segments < 10) return;
-  Random draw(p.seed + 80731);
-  const Mesh& mesh = batch.mesh;
-  const int amount = int(rounded(p.peel_amount * (is_fibre ? 112 : is_paper ? 54 : 34) * (p.isCloseup() ? 1 : 0.57)));
-  for (int i = 0; i < amount; i++) {
-    const double t = p.bark_transition < 1 ? p.bark_transition * (0.5 + 0.54 * draw()) : 0.19 + 0.56 * draw();
-    const int row = std::min(segments - 1, std::max(2, int(rounded(t * segments))));
-    const int columns = is_paper ? 5 : is_fibre ? 1 : 3, rows = is_paper ? 10 : 7;
-    const int side = int(draw() * (sides - columns));
-    const double roll = is_paper ? 3.6 + draw() * 1.72 : is_shaggy ? 1.35 : 0.47;
-    const double width_of = is_paper ? 0.59 : is_shaggy ? 1.9 : is_fibre ? 2.2 : 3.75;
-    const double length = std::min({p.height * 0.21, p.radius * (0.6 + draw()) * width_of, p.height * t * 0.86});
-    const auto corner = [&](int at_row) { return size_t(at_row * (sides + 1) + side); };
-    const V3 axis = (mesh.position(corner(row + 1)) - mesh.position(corner(row - 1))).normalized();
-    const double fraction = (is_fibre ? 0.19 : is_paper ? 0.89 : 0.66) * (0.69 + 0.3 * draw());
-    const Colour shade = Colour(1.16, 0.95, 0.73) * (0.72 + draw() * 0.55);
-    for (int j = 0; j <= rows; j++) {
-      const double q = double(j) / rows;
-      for (int k = 0; k <= columns; k++) {
-        const size_t a = corner(row), b = a + size_t(k);
-        const double z = q * (0.93 + 0.07 * std::sin(k * 5.3 + i)), angle = z * roll;
-        const double width = fraction * (1 - z * (0.23 + 0.1 * std::sin(j * 4 + i)));
-        const V3 normal = mesh.normal(a).lerp(mesh.normal(b), width).normalized();
-        V3 point = mesh.position(a).lerp(mesh.position(b), width) + axis * (-length * std::sin(angle) / roll) +
-                   normal * (p.peel_lift * length * ((1 - std::cos(angle)) / roll * (is_shaggy ? 0.45 : 1) + 0.09 * z +
-                                                     0.042 * z * std::sin(PI * k / columns)));
-        if (p.habit != "uprooted") point.y = std::max(0.001, point.y);
-        const double u = mesh.uvs[2 * a] + width * (double(mesh.uvs[2 * b]) - mesh.uvs[2 * a]);
-        const double v = mesh.uvs[2 * a + 1] - length * z / p.bark_scale;
-        batch.vertex(point, (normal * std::cos(angle) + axis * std::sin(angle)).normalized(), u, v, shade);
-        const uint32_t last = batch.count - 1, wide = uint32_t(columns);
-        if (j && k) batch.quad(last - wide - 2, last - 1, last, last - wide - 1);
-      }
     }
   }
 }

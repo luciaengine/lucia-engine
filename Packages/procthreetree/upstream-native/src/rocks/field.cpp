@@ -45,6 +45,14 @@ StoneField::StoneField(const Recipe& recipe) : recipe_(recipe), data_(65536) {
   split_ = random() * 0.84 - 0.42;
   secondary_ = random() * 0.76 - 0.38;
   weather_ = std::pow(1 - round_, 1.2);
+  if (is_glass_)
+    for (int i = 0; i < 17; i++) {
+      const double y = 1 - (2 * i + 1) / 17.0, a = phase + i * 2.4 + 0.5 * random(), r = std::sqrt(1 - y * y);
+      const double size = 0.44 + 0.3 * random(), b = a + 1.1 * size;
+      scars_.push_back({{std::cos(a) * r, y, std::sin(a) * r},
+                        size,
+                        {std::cos(b) * r * 1.05, y + 0.6 * size, std::sin(b) * r * 1.05}});
+    }
 }
 
 double StoneField::noise(double x, double y, double z, double f) const {
@@ -89,9 +97,18 @@ StoneField::Sample StoneField::sample(const V3& d) const {
   const double flake = abs(chip + grit * 0.29) - 0.34;
   const double relief = (macro * (0.055 + weather_ * 0.056) + chip * 0.017 + grit * 0.008 - flake * weather_ * 0.07) *
                         (is_glass_ ? 0.13 : is_column_ ? 0.25 : 1) * (1 - round_ * 0.68);
-  const double radius =
-      shape * (1 + relief + weather_ * (step * fracture_ * 0.084 - 0.136 * cut - 0.043 * lip - 0.046 * pit));
-  return {a, b, c, warp, band, bed, cut, crack, lip, pit, macro, radius};
+  // Conchoidal fracture: shallow dishes that meet in thin, sharp ridges.
+  double dish = 0, ripple = 0;
+  for (const auto& [middle, size, blow] : scars_) {
+    const double q = d.distanceTo(middle) / size, depth = size * 0.3 * (1 - q * q);
+    if (depth <= dish) continue;
+    dish = depth;
+    // Ripples spread from a blow at the edge of the dish.
+    ripple = std::sin(d.distanceTo(blow) / size * 23) * q * q;
+  }
+  const double radius = shape * (1 + relief - dish * (1 - round_) +
+                                 weather_ * (step * fracture_ * 0.084 - 0.136 * cut - 0.043 * lip - 0.046 * pit));
+  return {a, b, c, warp, band, bed, cut, crack, lip, pit, macro, dish, ripple, radius};
 }
 
 }  // namespace treegen

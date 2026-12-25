@@ -19,22 +19,22 @@ class Organs {
 
  private:
   enum class Kind {
-    none, panicle, cone, fruit, gum, mimosa, wattle, firebush, banksia, plume, calyx, bell, pincushion, forsythia,
-    sickle, pendant, buttonbush, poinsettia, protea, ulmo, longstalk, corolla,
+    none, panicle, cone, fruit, gum, mimosa, wattle, firebush, plume, calyx, bell, pincushion, forsythia, sickle,
+    pendant, buttonbush, protea, ulmo, longstalk, corolla,
   };
   // How shrubs flower, as far as it changes the picture.
-  enum class Bloom { other, bells, lacecap, trumpets, pincushion, forsythia, pendant, bracts };
+  enum class Bloom { other, bells, lacecap, trumpets, pincushion, forsythia, pendant };
   // Plants whose flowers or fruit look like no other.
   enum class Plant {
-    other, elderberry, sumac, serviceberry, gooseberry, surinam_cherry, coast_banksia, firewood_banksia, brittlebush,
-    sickle_bush, dogwood, jungle_geranium, kerda, aak, rockrose, andean_fuchsia, red_trumpet, blushing_bride,
-    king_protea, manuka,
+    other, elderberry, sumac, gooseberry, surinam_cherry, brittlebush, sickle_bush, dogwood, jungle_geranium, kerda,
+    andean_fuchsia, red_trumpet, blushing_bride, king_protea,
   };
   Kind kindOf(int variant, const Design& design) const;
 
   void drawPanicle(const Spot& spot, Mark& mark) const;
   void drawCone(const Spot& spot, Mark& mark) const;
   void drawFruit(const Spot& spot, Mark& mark) const;
+  void drawFruitGroup(const Spot& spot, Mark& mark) const;
   void drawGum(const Spot& spot, Mark& mark) const;
   void drawFirebush(const Spot& spot, Mark& mark) const;
   void drawPlume(const Spot& spot, Mark& mark) const;
@@ -50,6 +50,7 @@ class Organs {
   bool has_berries_, has_funnel_, is_silk_, is_apple_;
   Colour own_colour_;
   double petals_;  // how many
+  int across_ = 0, down_ = 0;  // how many small fruit one card holds, 0 for a single large one
   bool has_bracts_;
 };
 

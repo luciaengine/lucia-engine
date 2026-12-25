@@ -14,6 +14,7 @@ import {
   designerLimits,
   profileKeys,
   integers,
+  crownLight,
 } from './designer.js'
 import { finish } from './plants/finishes.js'
 import { specimenPresets } from './plants/specimens.js'
@@ -23,7 +24,9 @@ import { isRock, rockRules, rockLimits } from './rocks/catalog.js'
 import { epiphyteSettings } from './epiphyte-settings.js'
 import { deadStubSettings } from './dead-stub-settings.js'
 import { cutColour } from './cut-wood.js'
+import { isFan, isFrond } from './plants/frond-cards.js'
 import { rootSiteSettings } from './root-site.js'
+import { supportsSurfaceRoots } from './surface-roots.js'
 import { phenologyId, dateOptions } from './phenology.js'
 import { growthSettings } from './growth-settings.js'
 import {
@@ -34,7 +37,7 @@ import {
   plantPresets,
   plantKind,
   plantVariants,
-  cardLayouts,
+  cardLayouts, hasPatchCards,
 } from './plants/catalog.js'
 import { resolveSpecies } from './plants/names.js'
 // Foliage dimensions use the species' reference height in 10 m units.
@@ -2320,6 +2323,8 @@ export const limits = {
 export const options = {
   heightMode: ['natural', 'legacy'],
   planes: Object.keys(cardLayouts),
+  patchCards: ['off', 'on'],
+  baseRoots: ['on', 'off'],
   detail: ['balanced', 'closeup'],
   shape: [
     'oak',
@@ -2434,12 +2439,15 @@ function baseRecipe(input) {
     Object.assign(r, cardDefaults)
     if (shrub) r.cardLeaves = 32
   }
+  // Palms and tree ferns put a whole frond on a card.
+  const fronds = woody && !plantKind[species] && (isFrond(species) || isFan(species))
+  if (fronds) Object.assign(r, { branchCards: 'off', cardLeaves: 17, cardThickness: 1, cardRelief: 1 })
   if (woody && (!plantKind[species] || shrub))
     Object.assign(r, {
       cutHeight: 0, cutAngle: 0, cutBranches: 'keep', cutColour: cutColour(species), cutWeathering: 0.25,
       leafLow: 0, leafHigh: 1,
     })
-  if (r.branchCards || shrub)
+  if ((r.branchCards && !fronds) || shrub)
     Object.assign(r, { regrowthYears: 3, heightCap: 0, widthCap: 0, depthCap: 0, vigour: 1 })
   // Depth-writing alpha cutout is the default. Explicit values below one
   // still select blended foliage in the viewer and glTF exports.
@@ -2474,6 +2482,19 @@ function baseRecipe(input) {
       r[key] = v
     else throw Error('Invalid ' + key)
   }
+  // Old recipes stay as they are, so the setting appears only while it is on.
+  if (input.cardSpan !== undefined && !options.cardSpan.includes(input.cardSpan)) throw Error('Invalid cardSpan')
+  if (input.cardSpan === 'branch' && shrub && r.branchCards) r.cardSpan = 'branch'
+  for (const [key, [lo, hi, usual]] of Object.entries(crownLight)) {
+    if (input[key] === undefined || !woody) continue
+    if (!Number.isFinite(input[key])) throw Error('Invalid ' + key)
+    const value = Math.max(lo, Math.min(hi, input[key]))
+    if (value !== usual) r[key] = value
+  }
+  if (input.baseRoots !== undefined && !options.baseRoots.includes(input.baseRoots)) throw Error('Invalid baseRoots')
+  if (input.baseRoots === 'off' && supportsSurfaceRoots(species, r.habit)) r.baseRoots = 'off'
+  if (input.patchCards !== undefined && !options.patchCards.includes(input.patchCards)) throw Error('Invalid patchCards')
+  if (input.patchCards === 'on' && hasPatchCards(species)) r.patchCards = 'on'
   if (input.prairieMesh === true && ['Big Bluestem', 'Wild Bergamot', 'Sideoats Grama', 'Switchgrass'].includes(species))
     r.prairieMesh = true
   if (species === 'Mayapple' && input.sterile === true) r.sterile = true

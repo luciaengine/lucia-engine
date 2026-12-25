@@ -38,7 +38,9 @@ void SpruceGrower::twig(const V3& a, const V3& b, int order, double fresh, bool 
   const double size = (b - a).length();
   const V3 dir = (b - a).normalized();
   const V3 side = dir.cross({0, 0, 1}).normalized(), face = side.cross(dir);
-  shoot_.stems.push_back({a, b, order == 0 ? 0.0032 - 0.0019 * fresh : order == 1 ? 0.0017 : 0.001});
+  // The brown twigs of spruces with short needles barely show between them.
+  shoot_.stems.push_back({a, b, order == 0 ? 0.0032 - 0.0019 * fresh : order == 1 ? 0.0017 : 0.001,
+                          order > 0 && kind_.max <= 15});
   if (is_tip) shoot_.buds.push_back({b, dir, order == 2 ? 0.0014 : 0.0021});
   // Every needle has a place of its own. They spiral down each twig.
   const double density = (1 + pairs_ * 0.02) * (order == 0 ? 0.54 : 1);

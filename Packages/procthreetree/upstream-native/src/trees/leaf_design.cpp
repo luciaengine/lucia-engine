@@ -42,6 +42,13 @@ constexpr Word<Form> forms[] = {
     {"mitten", Form::mitten},
     {"lobed", Form::lobed},
     {"mixed", Form::mixed},
+    {"redBeech", Form::red_beech},
+    {"hardBeech", Form::hard_beech},
+    {"mountainBeech", Form::mountain_beech},
+    {"blackBeech", Form::black_beech},
+    {"celery", Form::celery},
+    {"toatoa", Form::toatoa},
+    {"rewarewa", Form::rewarewa},
 };
 
 constexpr Word<Margin> margins[] = {
@@ -146,6 +153,8 @@ WidthCurve curveOf(Form form) {
 
 // How far a position is from the closest whole number.
 double fromWhole(double x) { return abs(x - rounded(x)); }
+
+double saw(double x) { return x - floor(x); }
 
 }  // namespace
 
@@ -343,6 +352,54 @@ bool Design::shapeForm(Strand& s) const {
       s.depth = profile.depth.value_or(0.49);
       s.rule = Rule::lobed;
       return true;
+    default: return shapeNative(s);
+  }
+}
+
+// Trees of New Zealand: `giantForms` in giants-models.js.
+bool Design::shapeNative(Strand& s) const {
+  const double f = s.f, side = s.side;
+  const int variant = s.variant;
+  switch (form) {
+    case Form::red_beech:
+      // Broad, with a few deep, sharp and unequal teeth that point forward.
+      s.width = 0.93 * std::sqrt(s.arch) * (1.12 - 0.26 * f);
+      s.phase = 0.21 * side + 0.13 * variant;
+      s.depth = (0.24 + 0.05 * sin(5 * f + variant)) * clamp(6 * f) * (1.05 - 0.3 * f);
+      s.rule = Rule::red_beech;
+      return true;
+    case Form::hard_beech: {
+      // Thicker and more even, with a blunt tip and shallow round teeth.
+      const double wave = pow(sin(PI * saw(f * 9 + 0.18 * side + 0.1 * variant)), 0.7);
+      s.width = 0.92 * pow(sin(PI * clamp(0.02 + 0.93 * f)), 0.44) * (0.95 + 0.12 * f) *
+                (1 - 0.105 * (1 - wave) * clamp(5 * f));
+      return true;
+    }
+    case Form::mountain_beech:
+      // A small, entire triangle with a heart-shaped foot, drawn out to a point.
+      s.width = 0.94 * std::sqrt(min(1.0, f / 0.16)) * pow(1 - pow(clamp((f - 0.12) / 0.88), 1.45), 0.92);
+      return true;
+    case Form::black_beech:
+      s.width = 0.93 * pow(s.arch, 0.37);
+      return true;
+    case Form::celery: {
+      // One wedge of the flat shoots of tānekaha, with lobes along the outer margin.
+      const double wedge = 0.97 * pow(min(1.0, f / (0.66 + 0.04 * side)), 1.12);
+      const double top = pow(clamp((1 - f) / 0.3), 0.55), lobe = saw(f * 4.4 + 0.24 * side + 0.17 * variant);
+      s.width = min(wedge, 0.97 * top) * (1 - 0.46 * pow(lobe, 1.3) * clamp((f - 0.24) * 4));
+      return true;
+    }
+    case Form::toatoa: {
+      const double lobe = 0.5 - 0.5 * cos(2 * PI * (f * 4.2 + 0.2 * side + 0.21 * variant));
+      s.width = 0.95 * pow(min(1.0, f / 0.64), 0.95) * pow(clamp((1 - f) / 0.36), 0.42) *
+                (1 - 0.24 * lobe * lobe * clamp((f - 0.34) * 5));
+      return true;
+    }
+    case Form::rewarewa:
+      // A stiff strap with parallel sides and coarse, blunt teeth.
+      s.width = 0.94 * pow(min(1.0, f / 0.2), 0.75) * pow(clamp((1 - f) / 0.17), 0.52) *
+                (1 - 0.25 * saw(f * 12 + 0.31 * side + 0.13 * variant) * clamp((f - 0.08) * 7));
+      return true;
     default: return false;
   }
 }
@@ -499,6 +556,7 @@ double Design::widthAt(const Spot& spot) const {
       // The longer leaflets are split a little at the tip.
       if (f > 0.983 - 0.138 * exp(-x * 24)) width = 0;
       break;
+    case Rule::red_beech: width *= 1 - s.depth * saw((f - 0.09 * x) * 6.6 + s.phase); break;
   }
   return min(0.974, (width * s.point + s.offset) * s.stretch * s.apex);
 }

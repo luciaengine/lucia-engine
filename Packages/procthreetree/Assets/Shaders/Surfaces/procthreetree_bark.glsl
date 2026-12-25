@@ -15,8 +15,26 @@
 // @property float roughness default=1.0
 // @property float metallic default=0.0
 // @property float barkDepth default=0.011
+// @property float mineralClarity default=0.0
+// @property float mineralPages default=0.0
+// @property float mineralFacets default=0.0
 // @property float useVertexColor default=0.0
 // @property float unlit default=0.0
+
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+vec3 GE_MineralSky(vec3 r, float blur, vec3 skyCol, vec3 groundCol)
+{
+    float turn = atan(r.z, r.x);
+    float soft = 0.06 + 0.5 * blur;
+    vec3 c = mix(groundCol * 0.3, skyCol * 0.46, smoothstep(-0.35 - soft, 0.45 + soft, r.y));
+    c *= 1.0 - 0.62 * (1.0 - blur) * (1.0 - smoothstep(0.0, 0.1 + soft, abs(r.y - 0.04)));
+    float window = smoothstep(0.1 - soft, 0.1 + soft, sin(turn * 3.0 + 0.7)) *
+                   smoothstep(0.12 - soft, 0.2 + soft, r.y) *
+                   smoothstep(0.98, 0.72, r.y);
+    float top = smoothstep(0.8 - soft, 0.9 + soft, r.y);
+    return c + skyCol * (0.95 * window + 0.8 * top) * mix(1.0, 0.5, blur);
+}
+#endif
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
@@ -144,6 +162,34 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
 
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+    if (Props.mineralClarity > 0.001)
+    {
+        float mPages = clamp(Props.mineralPages, 0.0, 1.0);
+        float mFacets = clamp(Props.mineralFacets, 0.0, 1.0);
+        float mGem = clamp(Props.mineralClarity, 0.0, 1.0) * mix(1.0, step(uvBase.y, 0.5), mPages) * (1.0 - o.metallic);
+        if (mGem > 0.001)
+        {
+            vec3 mFlat = normalize(sIn.normalWS);
+            vec3 mLook = normalize(sIn.viewDirWS);
+            float mFacing = clamp(dot(o.normalWS, mLook), 0.0, 1.0);
+            float mShade = mix(0.35, 1.0, o.ao);
+            vec3 mIn = refract(-mLook, mFlat, 0.65);
+            vec3 mCell = mIn * 2.6 + mFlat * 1.7 + uvBase.xyx * vec3(9.0, 7.0, 5.0);
+            vec3 mBack = mFacets > 0.5 ? normalize(floor(mCell) + 0.5) : normalize(mIn + 0.4 * mFlat);
+            vec3 mOut = reflect(mIn, mBack);
+            vec3 skyCol = max(Light.uAmbient.rgb * Light.uAmbient.w, vec3(0.42, 0.46, 0.52));
+            vec3 groundCol = skyCol * 0.45;
+            vec3 mBody = baseCol * (0.75 + 0.25 * baseCol);
+            float mThin = pow(1.0 - mFacing, 2.0);
+            o.baseColor *= 1.0 - 0.55 * mGem;
+            o.clearCoat = max(o.clearCoat, mGem * 0.85);
+            o.clearCoatRoughness = 0.05;
+            o.clearCoatIor = 1.55;
+            o.emissive += mGem * mShade * 0.31830989 *
+                          (mBody * GE_MineralSky(mOut, mix(0.7, 0.12, mFacets), skyCol, groundCol) * 2.4 +
+                           baseCol * GE_MineralSky(-mLook, 0.8, skyCol, groundCol) * mThin * 0.9);
+        }
+    }
     float wetness = clamp(Light.uClimate.y, 0.0, 1.0);
     if (wetness > 0.001 && Light.uRainFootprint.z > Light.uRainFootprint.x)
         wetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.30);

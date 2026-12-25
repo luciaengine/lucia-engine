@@ -22,22 +22,21 @@ struct Bed {
   Surfaces draw;
 
   const std::string_view form = s.text("form");
-  const bool orpine = form == "orpine", matrona = form == "matrona", autumn = form == "herbstfreude";
-  const bool stone = orpine || matrona || autumn;
+  const bool orpine = form == "orpine";
   const bool centaury = form == "centaury", nigella = form == "nigella";
   const bool primrose = form == "primrose", gaura = form == "gaura", willow = form == "willowherb";
   const bool dry = p.variant == "dry", closed = p.variant == "buds" || p.variant == "young";
   const double fade = dry ? 0.94 : p.variant == "faded" ? 0.45 : 0;
   const Colour leaf = Colour(p.leaf).lerp(Colour("#b49451"), fade);
-  const Colour tips = Colour(p.tips).lerp(Colour(autumn ? "#934023" : "#e3bc93"), autumn && fade ? 0.83 : fade);
+  const Colour tips = Colour(p.tips).lerp(Colour("#e3bc93"), fade);
   const Colour core = Colour(s.text("core"));
-  const Colour stem = leaf.lerp(Colour(matrona || gaura ? "#842d48" : "#c6d87e"),
-                                matrona ? 0.92 * (1 - fade) : gaura ? 0.53 * (1 - fade) : 0.27);
+  const Colour stem = leaf.lerp(Colour(gaura ? "#842d48" : "#c6d87e"),
+                                gaura ? 0.53 * (1 - fade) : 0.27);
   const Colour bud = gaura && !dry ? core : stem.lerp(tips, 0.26);
   const Colour seed = stem.lerp(Colour("#79442b"), dry ? 0.77 : 0.17);
   const double r = s.number("size"), florets = s.number("count");
   const double blade_length = s.number("bladeLength"), blade_width = s.number("bladeWidth");
-  const double radius = stone ? 0.0078 : centaury ? 0.005 : gaura ? 0.0022 : 0.0037;
+  const double radius = orpine ? 0.0078 : centaury ? 0.005 : gaura ? 0.0022 : 0.0037;
   // Small projected views need a continuous stem even between widely spaced nodes.
   const double line = p.detail == "balanced" ? 2.72 * s.number("spread") / p.resolution : 0;
 
@@ -76,15 +75,14 @@ struct Bed {
     const double rise = max(-node.y * 0.8, length * (slope + 0.61 * (random() - 0.5) - 0.1));
     if (nigella) return feather(node, a, length, rise, false);
     const Colour colour = leaf * vary(0.68);
-    const double arch = length * (stone ? 0.115 : 0.22);
-    BladeStyle style{.serration = willow ? 0.18 : stone ? 0.1 : 0,
-                     .shape = stone || centaury ? 0.47 : 0.78,
-                     .fold = stone ? 0.23 : 0.31,
-                     .flare = stone ? 0.45 : centaury ? 0.26 : -0.45,
+    const double arch = length * (orpine ? 0.115 : 0.22);
+    BladeStyle style{.serration = willow ? 0.18 : orpine ? 0.1 : 0,
+                     .shape = orpine || centaury ? 0.47 : 0.78,
+                     .fold = orpine ? 0.23 : 0.31,
+                     .flare = orpine ? 0.45 : centaury ? 0.26 : -0.45,
                      .ripple = primrose ? 0.13 : 0.033,
-                     .rows = stone || willow ? 12 : 8,
+                     .rows = orpine || willow ? 12 : 8,
                      .torsion = 1.48 * (random() - 0.5)};
-    if (matrona) style.tip_colour = colour.lerp(stem, 0.33);
     draw.blade(node, up, radial(a), length, blade_width * scale, rise, arch, colour, style);
     if (primrose)
       draw.blade(node, up, radial(a), length, 0.0012 * scale, rise + 0.0003, arch + 0.0004, stem * 1.38,
@@ -94,25 +92,25 @@ struct Bed {
   // Centaury carries long-tubed corollas with five protruding anthers.
   // Stonecrop packs minute stars into adjacent domes.
   void cyme(const V3& base, double a) {
-    const double reach = centaury ? 0.047 : orpine ? 0.058 : autumn ? 0.079 : 0.072;
+    const double reach = centaury ? 0.047 : orpine ? 0.058 : 0.072;
     const double height = centaury ? 0.067 : 0.086;
     const int branches = centaury ? 3 : orpine ? 6 : 8;
     for (int j = 0; j < branches; j++) {
       const double b = a + (j - 1) * 2 * PI / (branches - 1);
       const double distance = j ? reach * vary(0.27) : 0;
-      const double rise = height * (j ? (autumn ? 0.85 : 0.69) : 1) * vary(0.34);
+      const double rise = height * (j ? 0.69 : 1) * vary(0.34);
       const V3 cap = at(base, b, distance, rise);
       stalk(base, cap, radius * 0.51, radius * 0.26);
       if (j)
         draw.blade(base, up, radial(b), reach * 0.78, reach * 0.22, height * 0.43, 0.012, leaf,
-                   {.serration = stone ? 0.12 : 0, .rows = 6, .cols = 2});
+                   {.serration = orpine ? 0.12 : 0, .rows = 6, .cols = 2});
       for (int k = 0; k < florets; k++) {
         const double angle = b + k * turn, t = sqrt(k / florets);
         const double lift = 0.034 * (1 - 0.61 * t * t) * vary(0.7);
         const V3 flower = at(cap, angle, (centaury ? 0.041 : 0.54 * reach) * t, lift);
-        const V3 axis = (up + radial(angle) * ((stone ? 1.71 : 0.84) * t)).normalized();
+        const V3 axis = (up + radial(angle) * ((orpine ? 1.71 : 0.84) * t)).normalized();
         const double size = r * vary();
-        const Colour colour = tips.lerp(core, random() * (autumn ? 0.68 : 0.27));
+        const Colour colour = tips.lerp(core, random() * 0.27);
         draw.tube(cap, flower, 0.002, 0.0014, stem, 3);
         const V3 mouth = flower + axis * (centaury ? 0.024 : 0.003);
         draw.tube(flower, mouth, 0.002, 0.29 * size, dry ? seed : bud, 4);
@@ -238,7 +236,7 @@ struct Bed {
   }
 
   void head(const V3& base, double a, bool side) {
-    if (stone || centaury) cyme(base, a);
+    if (orpine || centaury) cyme(base, a);
     else if (nigella) mist(base, a, side);
     else raceme(base, a, side);
   }
@@ -246,9 +244,9 @@ struct Bed {
   void grow() {
     const double density = p.density * (p.variant == "sparse" ? 0.5 : p.variant == "peak" ? 1.4 : 1);
     const int count = density ? max(1, int(rounded(s.number("stems") * density))) : 0;
-    const int nodes = orpine ? 16 : primrose ? 29 : willow ? 24 : gaura ? 19 : nigella ? 13 : centaury ? 9 : 10;
-    const int branches = stone || gaura ? 0 : willow || primrose ? 4 : 2;
-    const bool paired = centaury || willow || matrona || autumn;
+    const int nodes = orpine ? 16 : primrose ? 29 : willow ? 24 : gaura ? 19 : nigella ? 13 : 9;
+    const int branches = orpine || gaura ? 0 : willow || primrose ? 4 : 2;
+    const bool paired = centaury || willow;
     const double phase = random() * PI * 2;
     const double wind = p.variant == "windswept" ? 0.18 * p.spread : 0;
     for (int i = 0; i < count; i++) {
@@ -257,7 +255,7 @@ struct Bed {
       const double spread = p.spread * sqrt((i + 0.08) / count) * vary(0.27);
       const double bend = 0.092 * (random() - 0.5);
       const auto point = [&](double t) {
-        const double reach = gaura ? 0.11 + 0.34 * t * t : 0.19 + (stone ? 0.4 : 0.22) * t + 0.086 * sin(PI * t);
+        const double reach = gaura ? 0.11 + 0.34 * t * t : 0.19 + (orpine ? 0.4 : 0.22) * t + 0.086 * sin(PI * t);
         V3 pos = at({}, a, reach * spread, height * t);
         pos.x += p.lean * height * t + wind * t * t;
         return pos + radial(a + PI / 2) * (bend * sin(PI * t));
@@ -270,7 +268,7 @@ struct Bed {
         stalk(start, end, radius * (1 - 0.35 * t), radius * (1 - 0.35 * (j + 1) / nodes));
         if (gaura && j > 12) continue;
         const double b = a + j * (paired ? PI / 2 : turn) + 0.51 * random();
-        const double size = (stone ? 0.72 + 0.35 * sin(PI * t) : 1) - (stone ? 0.11 : gaura ? 0.88 : 0.54) * t;
+        const double size = (orpine ? 0.72 + 0.35 * sin(PI * t) : 1) - (orpine ? 0.11 : gaura ? 0.88 : 0.54) * t;
         const V3 node = start.lerp(end, 0.22 + 0.57 * random());
         foliage(node, b, size, 0.17 + 0.39 * t);
         if (paired) foliage(node, b + PI, size, 0.17 + 0.39 * t);

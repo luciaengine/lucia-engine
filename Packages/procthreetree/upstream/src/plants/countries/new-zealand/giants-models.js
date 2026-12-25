@@ -264,7 +264,7 @@ export function paintSprig(stamp, profile, length, rand, foot) {
   }
 }
 export const sprigTwig = ({ sprig }) =>
-  sprig.twig && [1, 3, 5].map((i) => parseInt(sprig.twig.slice(i, i + 2), 16))
+  sprig?.twig && [1, 3, 5].map((i) => parseInt(sprig.twig.slice(i, i + 2), 16))
 
 // Paths of the roots that clasp the trunk of an old rātā. Each climbs the bole
 // in a slow twist, now sinking into the wood and now standing clear of it.

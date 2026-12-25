@@ -2,16 +2,16 @@
 
 This package uses a hybrid dual-backend architecture combining two MIT-licensed upstream repositories from SamG-Coder with native Lucia Engine UI, ECS runtime, shaders, and asset export:
 
-1. **Native C++23 fast path (`treegen-native` + `treegen_pbr`):** Generates 1,837 species, turf, and soil directly in C++23 without a JavaScript VM, and runs `treegen_pbr` to produce delighted albedo, Castaño alpha-coverage mip chains, unit normals, Toksvig roughness-from-normal-variance mips, and leaf/soil scatter maps.
-2. **Studio / full-parity fallback (`ProcThreeTree` JS):** Runs the verbatim upstream JavaScript bundle inside Lucia's JS runtime for newer catalog species beyond `v2.19.0`, LOD chains, branch colliders, growth simulation, dead stubs, epiphytes, branch sketches, phenology, root sites, shader graphs, hanging plants, forest planning, and the local English tree-prompt encoder.
+1. **Native C++23 fast path (`treegen-native` + `treegen_pbr`):** Generates 2,137 species, turf, and soil directly in C++23 without a JavaScript VM, and runs `treegen_pbr` to produce delighted albedo, Castaño alpha-coverage mip chains, unit normals, Toksvig roughness-from-normal-variance mips, and leaf/soil scatter maps.
+2. **Studio / full-parity fallback (`ProcThreeTree` JS):** Runs the verbatim upstream JavaScript bundle inside Lucia's JS runtime for minerals & ores beyond `v2.25.0`, LOD chains, branch colliders, growth simulation, dead stubs, epiphytes, branch sketches, phenology, root sites, shader graphs, hanging plants, forest planning, and the local English tree-prompt encoder.
 
 ## Pinned Upstreams
 
 - **JS upstream repository:** `https://github.com/SamG-Coder/ProcThreeTree`
-- **Upstream version:** `2.24.0`
-- **Pinned commit:** `ffd1b960b3c9f81afe7bac006042e3b5f5ddf658`
+- **Upstream version:** `2.26.0`
+- **Pinned commit:** `39400a2620d0b6c8db4d5d06a0174115b97958e3`
 - **Native upstream repository:** `https://github.com/SamG-Coder/treegen-native`
-- **Pinned native commit:** `bd580c71343e392be4e3b0e17b71cc99918298d3`
+- **Pinned native commit:** `6c5558c16d0b433b8cc844e9d5cb91a649b3ac57`
 - **Code licenses:** MIT (`Licenses/LICENSE.txt`, `Licenses/ProcThreeTree.txt`, `Licenses/TreeGenNative-MIT.txt`, `Licenses/TreeGenNative.txt`)
 - **English prompt model:** Fine-tuned Google BERT-Tiny, Apache 2.0 (`Licenses/BERT-Tiny-Apache-2.0.txt`, `Licenses/BERT-Tiny-NOTICE.md`)
 - **Field study reference data:** CC BY 4.0 (`Licenses/Studies-NOTICE.md`)
@@ -24,7 +24,7 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 | `Packages/procthreetree/upstream/src/**` | `ProcThreeTree: src/**` |
 | `Packages/procthreetree/upstream/docs/phenology/michigan-phenology.json` | `ProcThreeTree: docs/phenology/michigan-phenology.json` |
 | `Packages/procthreetree/upstream/editor/catalog.js` | `ProcThreeTree: editor/catalog.js` |
-| `Packages/procthreetree/Assets/Editor/UI/Thumbnails/catalog_thumbs_{0..3}.png` | `ProcThreeTree: editor/images/{0..2136}.webp` (packed 24×24 RGBA PNG atlases, 80×80 tile with 2 px gutter) |
+| `Packages/procthreetree/Assets/Editor/UI/Thumbnails/catalog_thumbs_{0..3}.png` | `ProcThreeTree: editor/images/{0..2236}.webp` (packed 24×24 RGBA PNG atlases, 80×80 tile with 2 px gutter) |
 | `Packages/procthreetree/Assets/Editor/UI/Thumbnails/presets/*.png` | Generated 144×96 preset thumbnails from `ground.js`, `hanging/plants.js`, `shader/presets.js`, and `editor/images/0.webp` |
 | `Packages/procthreetree/upstream/editor/tree-prompt/{encoder.js,recipe.js,design.js,settings.js,english.bin,LICENSE-2.0.txt,NOTICE.md}` | `ProcThreeTree: editor/tree-prompt/...` |
 | `Packages/procthreetree/upstream/{LICENSE,package.json}` | `ProcThreeTree: {LICENSE,package.json}` |
@@ -34,7 +34,7 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 ## Hybrid Routing Rules
 
 - `GenerateAsset` handles `asset: "grassTile"` (native `tg_grow_turf` + `tg_pbr_soil` with JS fallback) and `asset: "hangingPlant"` (JS runtime) as live ECS entities with vertex-colored foliage and fixed soil wind gating.
-- Tree/shrub/rock/nature assets route to `treegen-native` when the species exists in `tg_species_name`, `ColliderMode` is not `"branches"`, and the recipe contains no Studio-only keys (`branchSketch`, `growth`, `deadStubs`, `epiphytes`, `rootSite`, `cutHeight`, `shader`, `phenology`, `date`, `branchCards`, `vigour`, `heightCap`, `widthCap`, `depthCap`, `stemCount`, `stemThickness`, `branchCount`, `subBranches`, `bladeScale`) and no setting rejected by `tg_recipe_set_*`.
+- Tree/shrub/rock/nature assets route to `treegen-native` when the species exists in `tg_species_name`, `ColliderMode` is not `"branches"`, and the recipe contains no Studio-only keys (`branchSketch`, `growth`, `deadStubs`, `epiphytes`, `rootSite`, `cutHeight`, `shader`, `phenology`, `date`, `branchCards`, `vigour`, `heightCap`, `widthCap`, `depthCap`, `cardSpan`, `leafRounding`, `crownShade`, `baseRoots`, `patchCards`, `crystalSize`, `crystalCount`, `accent`, `clarity`, `metal`) and no setting rejected by `tg_recipe_set_*`.
 - `GenerateLODs` runs Lucia's `GenerateMeshLODsInto` (`MeshLODBorderRule::Free`, `balanced` / `game` / `mobile`) on `Wood`, `CutWood`, and `Foliage` meshes when authored LOD chains are absent.
 - `ColliderMode` supports `"trunk"` (single oriented `CapsuleShapeDef`) and `"branches"` (`Physics::CompoundShapeDef` with up to 64 oriented branch capsules) synchronized via `PhysicsECS::PhysicsWorldService`.
 - When cut wood is present (`cutMaps` and `joint.z < 0`), cut-wood triangles are partitioned into a dedicated 3rd `CutWood` submesh/material slot with atlas UVs and bark POM disabled.

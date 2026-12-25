@@ -17,7 +17,7 @@ struct Pond {
   double pixel;
   const Frame radial{up};
 
-  const bool penny = s.is("form", "pennywort"), frog = s.is("form", "frogbit");
+  const bool frog = s.is("form", "frogbit");
   const bool cup = s.is("form", "nuphar"), fringe = s.is("form", "fringeLily");
   const bool broad = s.is("form", "natans"), milfoil = s.is("form", "milfoil");
   const bool crisp = s.is("form", "crispus"), star = s.is("form", "starwort");
@@ -49,14 +49,13 @@ struct Pond {
 
   void stem(const V3& base, const V3& end, double r) { stem(base, end, r, stalk); }
 
-  // Sweep from one side of the sinus to the other. Only pennywort closes the circle,
-  // with the petiole inserted in the centre of the shield.
+  // Sweep from one side of the sinus to the other. The petiole joins at its inner end.
   void pad(const V3& base, double a, double scale) {
     const double length = blade_length * scale, width = blade_width * scale;
     const Colour colour = leaf * vary(0.86);
-    const double slope = (random() - 0.5) * (penny ? 0.86 : 0.35);
-    const double extent = penny ? PI : PI - (cup ? 0.15 : 0.065);
-    const double offset = penny ? 0 : cup ? 0.46 : 0.28;
+    const double slope = (random() - 0.5) * 0.35;
+    const double extent = PI - (cup ? 0.15 : 0.065);
+    const double offset = cup ? 0.46 : 0.28;
     const V3 forward = radial(a), side = radial(a + PI / 2);
     constexpr int steps = 80;
     Sink& sink = draw.sink();
@@ -65,9 +64,9 @@ struct Pond {
       for (int i = 0; i <= steps; i++) {
         const double angle = extent * (1 - 2.0 * i / steps);
         const double lobe = cos(10 * angle);
-        const double edge = penny ? 1 - 0.08 * pow((1 - lobe) / 2, 3) : 1 + 0.02 * sin(9 * angle + a);
+        const double edge = 1 + 0.02 * sin(9 * angle + a);
         const double x = sin(angle) * edge * t, z = (cos(angle) + offset) * edge * t;
-        const double ripple = penny ? 0.065 * lobe : (fringe ? 0.082 : 0.03) * sin(angle * 7 + a);
+        const double ripple = (fringe ? 0.082 : 0.03) * sin(angle * 7 + a);
         V3 pos = base + forward * (z * length) + side * (x * width);
         pos.y += length * (slope * x + t * (0.26 - 0.23 * t + ripple * t)) + pixel * 0.82 * z;
         const double vein = (i % 8 == 0 ? 0.22 : 0) * (1 - 0.67 * t);
@@ -115,28 +114,6 @@ struct Pond {
     }
   }
 
-  void pennywort(const V3& root, const V3& joint, double a, int i) {
-    const double height = stature * (0.61 + 0.39 * random());
-    V3 top = at(joint, a, 0.14, height - joint.y);
-    top.x += drift * (top.y - joint.y);
-    stem(joint, top, 0.006);
-    const double scale = vary();
-    pad(top, a, scale);
-    if (i % 3) return;
-    const V3 head = at(root, a + 0.92, 0.23, 0.42 * vary());
-    stem(root, head, 0.004);
-    for (int j = 0; j < 9; j++) {
-      const double b = a + turn * j;
-      const V3 floret = at(head, b, 0.021, 0.004 * j);
-      stem(head, floret, 0.002);
-      draw.bead(floret, up, 0.007, 0.007, buds ? stalk : core, 9, 6);
-      if (buds || spent) continue;
-      for (int k = 0; k < parts; k++)
-        draw.blade(floret + up * 0.006, up, radial(b + k * 2 * PI / parts), size, 0.005, 0.005, -0.001, tips,
-                   {.panel = 1, .shape = 0.51, .flare = 0.8, .rows = 6, .cols = 4});
-    }
-  }
-
   void floating(const V3& root, double a, int i) {
     V3 joint = root;
     if (frog) {
@@ -151,7 +128,6 @@ struct Pond {
       joint.x += drift * joint.y;
       stem(root, joint, cup ? 0.014 : 0.009);
     }
-    if (penny) return pennywort(root, joint, a, i);
     for (int j = 0; j < (frog ? 5 : 1); j++) {
       const double b = a + j * turn + sin(7 * i) * 1.1;
       const double reach = frog ? 0.21 * vary() : 0.23;
@@ -295,7 +271,7 @@ struct Pond {
     const int count = density ? max(1, int(rounded(s.number("stems") * density))) : 0;
     const double phase = random() * 2 * PI;
     const bool upright = broad || milfoil || crisp || star;
-    const double extent = star ? 0.68 : penny ? 0.58 : upright || frog ? 0.51 : 0.36;
+    const double extent = star ? 0.68 : upright || frog ? 0.51 : 0.36;
     std::vector<V3> runners;
     for (int i = 0; i < count; i++) {
       const double a = phase + turn * i + 0.24 * random();
@@ -305,8 +281,8 @@ struct Pond {
         shoot(root, a, i);
         continue;
       }
-      // Frogbit stolons link rosettes just under the surface. Pennywort and
-      // the rooted lilies spread along the bottom instead.
+      // Frogbit stolons link rosettes just under the surface.
+      // The rooted lilies spread along the bottom instead.
       if (frog) {
         root.y = 0.49;
         root.x += drift * root.y;

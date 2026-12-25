@@ -34,11 +34,10 @@ struct Meadow {
   double line;
 
   const bool knapweed = s.is("form", "jacea"), scabious = s.is("form", "ochroleuca");
-  const bool thistle = s.is("form", "palustre"), goldenrod = s.is("form", "virgaurea");
+  const bool thistle = s.is("form", "palustre");
   const bool eryngo = s.is("form", "campestre"), burnet = s.is("form", "saxifraga");
-  const bool clover = s.is("form", "pratense"), hare = s.is("form", "arvense");
-  const bool plantain = s.is("form", "lanceolata"), sorrel = s.is("form", "acetosa");
-  const bool clustered = eryngo || thistle || goldenrod;
+  const bool plantain = s.is("form", "lanceolata");
+  const bool clustered = eryngo || thistle;
   const bool dry = p.variant == "dry", buds = p.variant == "buds" || p.variant == "young";
   const double fade = dry ? 0.92 : p.variant == "faded" ? 0.5 : 0;
   const Colour leaf = Colour(p.leaf).lerp(Colour("#b89a59"), fade);
@@ -51,19 +50,15 @@ struct Meadow {
 
   Colour stemColour() const {
     const Colour colour = leaf.lerp(Colour(eryngo ? "#e3e2b8" : "#c7d281"), eryngo ? 0.62 : 0.22);
-    return sorrel || hare || thistle ? colour.lerp(Colour("#8e3a38"), 0.46) : colour;
+    return thistle ? colour.lerp(Colour("#8e3a38"), 0.46) : colour;
   }
 
   Branching branching() const {
     if (knapweed) return {12, 6, 2, 0.0035};
     if (scabious) return {8, 3, 2, 0.0028};
     if (thistle) return {17, 13, 2, 0.0033};
-    if (goldenrod) return {23, 15, 1, 0.0034};
     if (eryngo) return {9, 2, 2, 0.009};
-    if (clover) return {6, 6, 1, 0.0058};
-    if (hare) return {8, 3, 2, 0.0042};
     if (plantain) return {8, 8, 1, 0.0033};
-    if (sorrel) return {16, 9, 1, 0.0037};
     if (burnet) return {9, 4, 2, 0.0033};
     throw std::invalid_argument("Unknown meadow flower");
   }
@@ -76,52 +71,32 @@ struct Meadow {
 
   void stalk(const V3& from, const V3& to, double radius) { stalk(from, to, radius, radius * 0.72, 5); }
 
-  // Shape the grid around five parallel ribs, the clover's V or the two swept-back lobes of sorrel.
+  // Shape the grid around five parallel ribs.
   void markedLeaf(const V3& base, double angle, double len, double width, double rise, double arch) {
     const V3 across = radial(angle + PI / 2);
     const int cols = plantain ? 12 : 6;
     for (int j = 0; j <= 10; ++j) {
       const double t = j / 10.0;
-      const double half = width * (0.014 + pow(sin(PI * t), clover ? 0.52 : 0.78)) *
-                          (1 + (sorrel ? -1.5 : 0.59) * (t - 0.5));
+      const double half = width * (0.014 + pow(sin(PI * t), 0.78)) *
+                          (1 + 0.59 * (t - 0.5));
       for (int i = 0; i <= cols; ++i) {
         const double x = i * 2.0 / cols - 1, edge = abs(x);
         const bool rib = i == cols / 2 || (plantain && i % 2 == 0 && edge < 1);
-        const double back = sorrel ? 0.43 * square(edge) * exp(-140 * square(t - 0.2)) : 0;
-        const double u = t - back + (clover ? 0.48 * (0.5 - edge) * t * (1 - t) : 0);
-        V3 point = at(base, angle, len * u, rise * u + arch * 4 * t * (1 - t)) + across * (half * x);
+        V3 point = at(base, angle, len * t, rise * t + arch * 4 * t * (1 - t)) + across * (half * x);
         point.y += half * (0.32 * edge + (rib ? 0.06 : 0) + 0.22 * x * sin(7 * t + angle));
         Colour colour = leaf * ((rib ? 1.36 : 0.81) + 0.22 * t);
-        if (clover && j == 6) colour = colour.lerp(pollen, 0.4 * (1 - pow(edge, 3)));
         draw.sink().vertex(point * p.height, up, 0.514 + 0.222 * i / cols, 0.514 + 0.222 * t, colour);
         if (j && i) draw.stitch(draw.sink().count - 1, uint32_t(cols));
       }
     }
   }
 
-  void foliage(const V3& base, double angle, double scale, double pitch, bool terminal = false) {
+  void foliage(const V3& base, double angle, double scale, double pitch) {
     const double len = blade_length * scale * vary();
     const double width = blade_width * scale;
     // Let upper leaves droop while the basal blades rest above the soil.
     const double rise = max(len * (pitch - 0.25 * fade), -0.52 * base.y);
-    if (clover || hare) {
-      const double petiole = terminal ? 0.16 : clover ? 1.25 : 0.48;
-      const V3 joint = at(base, angle, len * petiole, len * (terminal ? -0.06 : 0.21 + pitch));
-      stalk(base, joint, 0.0032);
-      for (int side : {-1, 0, 1}) {
-        const double azimuth = angle + 1.16 * side;
-        if (clover)
-          markedLeaf(joint, azimuth, len, width, rise * 0.71, len * 0.13);
-        else
-          draw.blade(joint, up, radial(azimuth), len, width, rise, len * 0.14, leaf,
-                     {.shape = 0.55, .fold = 0.48, .flare = 0.42, .rows = 6, .cols = 2});
-      }
-    } else if (sorrel) {
-      const double petiole = base.y < 0.21 ? 0.4 : 0.055;
-      const V3 joint = at(base, angle, len * petiole, len * petiole * 0.58);
-      stalk(base, joint, 0.0037);
-      markedLeaf(joint, angle, len, width, rise, len * 0.16);
-    } else if (burnet || (scabious && base.y > 0.07)) {
+    if (burnet || (scabious && base.y > 0.07)) {
       const bool broad = burnet && base.y < 0.26;
       const V3 end = at(base, angle, 0.72 * len, rise);
       stalk(base, end, 0.0024, 0.0012, 4);
@@ -137,8 +112,8 @@ struct Meadow {
     } else {
       const bool spiny = thistle || eryngo;
       draw.blade(base, up, radial(angle), len, width, rise, 0.16 * len + (thistle ? line : 0), leaf,
-                 {.serration = spiny ? 0.75 : goldenrod ? 0.14 : 0.038,
-                  .shape = spiny ? 0.94 : 0.72, .fold = spiny ? 0.39 : 0.21, .flare = goldenrod ? 0.83 : -0.21,
+                 {.serration = spiny ? 0.75 : 0.038,
+                  .shape = spiny ? 0.94 : 0.72, .fold = spiny ? 0.39 : 0.21, .flare = -0.21,
                   .ripple = 0.18, .rows = thistle ? 26 : 12, .cols = eryngo ? 2 : 4, .torsion = 0.89 * sin(angle)});
       if (eryngo)
         for (int side : {-1, 1})
@@ -245,7 +220,7 @@ struct Meadow {
   }
 
   void spike(const V3& base, const V3& axis, double r, double phase) {
-    const double height = r * (plantain ? 3.33 : hare ? 1.98 : 0.91) * (buds ? 0.68 : 1);
+    const double height = r * (plantain ? 3.33 : 0.91) * (buds ? 0.68 : 1);
     const V3 centre = base + axis * height;
     if (buds && !plantain) {
       draw.bead(centre, axis, r * 0.78, height * 1.16, stem, 10, 6, "ribbed");
@@ -276,11 +251,10 @@ struct Meadow {
       }
       return;
     }
-    // Spiralling ranks of pea flowers on red clover, pale hairs on the longer calyces of hare's-foot clover.
     BladeStyle banner = petal;
     banner.fold = 0.69;
     BladeStyle narrow = fine;
-    narrow.tip_colour = hare ? core : tips * 0.77;
+    narrow.tip_colour = tips * 0.77;
     for (int k = 0; k < florets; ++k) {
       const double y = 2 * (k + 0.5) / florets - 1;
       const double angle = k * turn, girth = sqrt(1 - y * y);
@@ -288,16 +262,9 @@ struct Meadow {
       const V3 root = centre + axis * (y * height * 0.84) + dir * (width * 0.59 * girth);
       const double len = r * (0.67 * girth + 0.06 * sin(k * 13));
       const double lift = r * (0.2 + 0.38 * y);
-      if (hare) {
-        for (int side : {-1, 1})
-          draw.blade(root, axis, around(angle + side * 0.21), len * (1.12 + 0.17 * side), 0.05 * r,
-                     lift + r * (0.31 + 0.18 * side), -0.13 * r, tips, narrow);
-      } else {
-        banner.tip_colour = tips * (1.1 + 0.36 * sin(k));
-        draw.blade(root, axis, dir, len, 0.171 * r, lift, -0.122 * r, colour, banner);
-        draw.blade(root, axis, around(angle + 0.13), 0.92 * len, 0.111 * r, lift - 0.143 * r, -0.04 * r,
-                   colour, narrow);
-      }
+      banner.tip_colour = tips * (1.1 + 0.36 * sin(k));
+      draw.blade(root, axis, dir, len, 0.171 * r, lift, -0.122 * r, colour, banner);
+      draw.blade(root, axis, around(angle + 0.13), 0.92 * len, 0.111 * r, lift - 0.143 * r, -0.04 * r, colour, narrow);
     }
   }
 
@@ -343,9 +310,9 @@ struct Meadow {
   void head(const V3& base, double angle, double scale = 1, bool lateral = false) {
     const double phase = random() * circle;
     const V3 axis = (up + radial(angle) * ((0.19 + 0.12 * cos(phase)) * (plantain ? 0.6 : 1.6))).normalized();
-    const double floor = thistle || goldenrod ? 3.65 : plantain ? 1.15 : 2.14;
+    const double floor = thistle ? 3.65 : plantain ? 1.15 : 2.14;
     const double r = max(line * floor, size * scale * vary(0.28));
-    if (plantain || clover || hare) return spike(base, axis, r, phase);
+    if (plantain) return spike(base, axis, r, phase);
     if (eryngo) return globe(base, axis, r);
     if (burnet) return umbel(base, axis, r);
     const bool closed = buds || (lateral && !dry && phase < 1);
@@ -355,33 +322,10 @@ struct Meadow {
       radiate(base, axis, r, closed);
   }
 
-  void sorrelSpike(const V3& base, const V3& end, double angle) {
-    const double r = max(line * 1.37, size * vary());
-    BladeStyle style = fine;
-    style.shape = 0.45;
-    for (int k = 1; k <= 7; ++k) {
-      const V3 joint = base.lerp(end, k / 7.0);
-      const Colour colour = buds ? leaf : tips.lerp(leaf, k * 0.048);
-      for (int j = 0; j < florets; ++j) {
-        const double azimuth = angle + k * turn + j * circle / florets;
-        const V3 dir = radial(azimuth);
-        const V3 centre = at(joint, azimuth, r * (2.41 - k * 0.15), r * cos(7 * j + k));
-        draw.tube(joint, centre, 0.16 * r, 0.11 * r, stem, 3);
-        draw.bead(centre, dir, 0.64 * r, 0.76 * r, colour, 4, 2);
-        if (buds) continue;
-        const Frame around(dir);
-        for (int h = 0; h < 3; ++h) {
-          style.tip_colour = h ? colour : core;
-          draw.blade(centre, dir, around(h * circle / 3), r, 0.62 * r, 0.44 * r, 0.24 * r, colour, style);
-        }
-      }
-    }
-  }
-
-  // Thistle and goldenrod heads share a branch tip. Eryngo branches again, with a leaf at each wide fork.
+  // Thistle heads share a branch tip. Eryngo branches again, with a leaf at each wide fork.
   void cluster(const V3& base, double angle, double scale) {
     const int count = thistle ? 4 : 2;
-    const double reach = eryngo ? 0.16 * p.spread : size * (goldenrod ? 1.74 : 1.25);
+    const double reach = eryngo ? 0.16 * p.spread : size * 1.25;
     for (int k = 0; k < count; ++k) {
       const double azimuth = angle + k * circle / count;
       const double spread = reach * scale * vary();
@@ -404,7 +348,7 @@ struct Meadow {
         const double width = blade_width * vary();
         markedLeaf(base, angle + k * turn, len * cos(tilt), width, len * sin(tilt) * (1 - 0.53 * fade), len * 0.14);
       }
-    } else if (sorrel || burnet || thistle || scabious || eryngo) {
+    } else if (burnet || thistle || scabious || eryngo) {
       for (int k = 0; k < 4; ++k) {
         const double scale = vary();
         const double pitch = 0.21 + 0.57 * random();
@@ -416,17 +360,12 @@ struct Meadow {
   void branch(const V3& base, double angle, double radius, double height, double t) {
     const double spread = p.spread * (eryngo ? 0.52 : 0.4) * (1.3 - 0.88 * t) * vary();
     const double lift = random();
-    const double rise = height * (1 - t) * (goldenrod ? 0.32 + 0.23 * lift : 0.61 + 0.33 * lift);
+    const double rise = height * (1 - t) * (0.61 + 0.33 * lift);
     const V3 end = at(base, angle, spread, rise);
-    if (sorrel) {
-      stalk(base, end, 0.00164);
-      sorrelSpike(base, end, angle);
-      return;
-    }
     const V3 elbow = at(base, angle, spread * 0.69, rise * 0.44);
     stalk(base, elbow, radius);
     stalk(elbow, end, 0.77 * radius);
-    if (!thistle && !scabious) foliage(elbow, angle + 1.34, hare ? 0.79 : 0.36, 0.52);
+    if (!thistle && !scabious) foliage(elbow, angle + 1.34, 0.36, 0.52);
     if (clustered)
       cluster(end, angle, 0.89);
     else
@@ -441,7 +380,7 @@ struct Meadow {
     for (int i = 0; i < count; ++i) {
       const double angle = phase + turn * i + 0.31 * random();
       const double height = s.number("stature") * (i ? 0.68 + 0.31 * random() : 1);
-      const double reach = p.spread * sqrt((i + 0.32) / count) * (eryngo ? 0.21 : clover ? 0.53 : 0.48);
+      const double reach = p.spread * sqrt((i + 0.32) / count) * (eryngo ? 0.21 : 0.48);
       const double bend = p.spread * (random() - 0.5) * 0.21;
       const V3 forward = radial(angle), across = radial(angle + PI / 2);
       const auto node = [&](double t) {
@@ -468,8 +407,8 @@ struct Meadow {
                        base.distanceTo(next), -0.004, leaf, {.serration = 0.76, .fold = 0.81, .rows = 10, .cols = 2});
         }
         if (!j) continue;
-        if (t < (sorrel ? 0.55 : burnet || scabious ? 0.69 : 0.95)) {
-          const double scale = 1.12 - t * (hare || clover ? 0.47 : 0.84);
+        if (t < (burnet || scabious ? 0.69 : 0.95)) {
+          const double scale = 1.12 - t * 0.84;
           const double pitch = 0.56 * t + 0.26 * sin(azimuth);
           foliage(base, azimuth, scale, pitch);
           if (scabious) foliage(base, azimuth + PI, scale, pitch);
@@ -478,16 +417,9 @@ struct Meadow {
           branch(base, azimuth, radius, height, t);
       }
       const V3 tip = node(1);
-      if (clover) {
-        foliage(tip, angle, 0.81, 0.46, true);
-        foliage(tip, angle + PI, 0.78, 0.36, true);
-      }
       if (clustered)
         cluster(tip, angle, 1);
-      else if (sorrel)
-        sorrelSpike(node(0.88), tip, angle);
-      else
-        head(tip, angle);
+      else head(tip, angle);
     }
   }
 };

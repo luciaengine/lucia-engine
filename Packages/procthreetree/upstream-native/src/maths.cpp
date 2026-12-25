@@ -1,6 +1,8 @@
 #include "maths.hpp"
 
+#include <bit>
 #include <charconv>
+#include <utility>
 
 namespace treegen {
 
@@ -86,6 +88,69 @@ std::vector<V3> Curve::points(int divisions) const {
   for (int d = 0; d <= divisions; d++) all.push_back(at(double(d) / divisions));
   return all;
 }
+
+// --- Sine and cosine as in V8 -------------------------------------------------
+
+namespace exact {
+namespace {
+
+// The part of fdlibm that V8 uses, for angles up to some hundred thousand turns.
+double nearZeroSin(double x, double tail) {
+  const double z = x * x, v = z * x;
+  const double r = 8.33333333332248946124e-03 +
+                   z * (-1.98412698298579493134e-04 +
+                        z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 +
+                                                            z * 1.58969099521155010221e-10)));
+  constexpr double s1 = -1.66666666666666324348e-01;
+  return tail == 0 ? x + v * (s1 + z * r) : x - ((z * (0.5 * tail - v * r) - tail) - v * s1);
+}
+
+double nearZeroCos(double x, double tail) {
+  const double z = x * x;
+  const double r =
+      z * (4.16666666666666019037e-02 +
+           z * (-1.38888888888741095749e-03 +
+                z * (2.48015872894767294178e-05 +
+                     z * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 +
+                                                         z * -1.13596475577881948265e-11)))));
+  const uint64_t bits = std::bit_cast<uint64_t>(std::abs(x)), high = bits >> 32;
+  if (high < 0x3fd33333) return 1 - (0.5 * z - (z * r - x * tail));
+  const double q = high > 0x3fe90000 ? 0.28125 : std::bit_cast<double>((high - 0x00200000) << 32);
+  return (1 - q) - ((0.5 * z - q) - (z * r - x * tail));
+}
+
+double quarters(double angle, int turns) {
+  const double size = std::abs(angle);
+  double rest = size, tail = 0;
+  if (size > PI / 4) {
+    // Takes away quarters of a turn, with half a turn in pieces so that nothing is lost.
+    const double n = std::floor(size * 6.36619772367581382433e-01 + 0.5);
+    double from = size - n * 1.57079632673412561417e+00, low = n * 6.07710050650619224932e-11;
+    const auto exponent = [](double x) { return std::bit_cast<uint64_t>(std::abs(x)) >> 52; };
+    const auto lost = [&] { return exponent(size) - exponent(rest); };
+    rest = from - low;
+    for (const auto& [part, next] : {std::pair{6.07710050630396597660e-11, 2.02226624879595063154e-21},
+                                     std::pair{2.02226624871116645580e-21, 8.47842766036889956997e-32}}) {
+      if (lost() <= (part > 1e-15 ? 16u : 49u)) break;
+      const double before = from;
+      from = before - n * part;
+      low = n * next - ((before - from) - n * part);
+      rest = from - low;
+    }
+    tail = (from - rest) - low;
+    turns += (angle < 0 ? -1 : 1) * int(n);
+  }
+  if (angle < 0) rest = -rest, tail = -tail;
+  const double value = turns & 1 ? nearZeroCos(rest, tail) : nearZeroSin(rest, tail);
+  return turns & 2 ? -value : value;
+}
+
+}  // namespace
+
+double sin(double angle) { return quarters(angle, 0); }
+double cos(double angle) { return quarters(angle, 1); }
+
+}  // namespace exact
 
 // --- Noise ------------------------------------------------------------------
 

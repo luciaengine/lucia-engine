@@ -92,13 +92,13 @@ void Vine::broadLeaf(const V3& base, const V3& dir, double length, double width,
 
 void Vine::tendril(const V3& base, double angle, double length) {
   const V3 dir = radial(angle), side = radial(angle + PI / 2);
-  const int coils = bryony ? 4 : 2;
+  const int coils = bryony ? 3 : 2;
   V3 last = base;
   for (int j = 1; j <= 6 * coils; j++) {
     const double t = double(j) / (6 * coils), a = j * PI / 3;
     const V3 point = offset(base, dir, length * (0.35 + 0.65 * t), 0.12 * length * (1 - cos(a)))
                      + side * (0.12 * length * sin(a));
-    draw.tube(last, point, 0.00031, 0.00025, stalk, 3);
+    draw.tube(last, point, 0.0006, 0.0005, stalk, 3);
     last = point;
   }
 }
@@ -111,7 +111,7 @@ void Vine::foliage(const V3& base, double angle, double scale) {
   const V3 end = offset(base, dir, length * (legume || clematis ? 1 : honey ? 0.12 : 0.44), length * 0.19);
   draw.tube(base, end, max(0.00078, 0.64 * line), max(0.00048, 0.55 * line), stalk, 4);
   if (hop || spinach || bryony) broadLeaf(end, dir, length, width, rise - 0.36, colour);
-  if (bryony) tendril(base, angle + PI, 1.24 * length);
+  if (bryony && random() > 0.5) tendril(base, angle + PI, 1.24 * length);
   if (legume || clematis) {
     const int pairs = vetch ? 8 : pea ? 1 : 2;
     for (int j = 0; j < pairs; j++) {
@@ -190,12 +190,25 @@ void Vine::trumpet(const V3& base, const V3& dir, double r, bool closed) {
 void Vine::star(const V3& base, const V3& dir, double r) {
   const V3 axis = (dir + up * (kiwi ? -0.85 : 0.34)).normalized();
   const Frame around(axis);
-  const int petals = clematis ? 4 : 5;
-  for (int j = 0; j < petals; j++)
-    draw.blade(base, axis, around(2 * PI * j / petals), r, r * (kiwi ? 0.49 : 0.39),
-               (kiwi ? 0.33 : 0.18) * r, -0.12 * r, bryony ? stalk : tips,
-               {.panel = 1, .shape = bryony ? 0.85 : 0.46, .flare = bryony ? -0.58 : 0.52,
-                .ripple = 0.065, .rows = 6, .tip_colour = tips});
+  if (clematis) {
+    // Four reflexed sepals almost hidden by a burst of long, fine stamens.
+    for (int j = 0; j < 4; j++)
+      draw.blade(base, axis, around(PI * j / 2), 0.8 * r, 0.19 * r, -0.34 * r, 0.16 * r, tips,
+                 {.panel = 1, .shape = 0.5, .flare = 0.3, .rows = 4, .cols = 2});
+    for (int j = 0; j < 22; j++) {
+      const double spread = 0.25 + 0.8 * std::sqrt((j + 0.5) / 22);
+      const V3 stamen = (axis + around(turn * j) * (spread * 1.3)).normalized();
+      const double reach = r * (1 - 0.12 * spread) * vary(random, 0.3);
+      draw.blade(base, around(turn * j + PI / 2), stamen, reach, 0.055 * r, 0, 0.05 * r, tips,
+                 {.panel = 1, .shape = 0.7, .rows = 2, .cols = 1, .tip_colour = j % 3 ? tips : core});
+    }
+    return draw.bead(base, axis, 0.13 * r, 0.3 * r, core, 5, 3);
+  }
+  for (int j = 0; j < 5; j++)
+    draw.blade(base, axis, around(2 * PI * j / 5), r, r * (kiwi ? 0.49 : 0.39), (kiwi ? 0.33 : 0.18) * r, -0.12 * r,
+               bryony ? stalk.lerp(tips, 0.55) : tips,
+               {.panel = 1, .shape = bryony ? 0.85 : 0.46, .flare = bryony ? -0.58 : 0.52, .ripple = 0.065,
+                .rows = bryony ? 4 : 6, .cols = bryony ? 2 : 4, .tip_colour = tips});
   draw.bead(base, axis, 0.26 * r, 0.28 * r, kiwi ? leaf : core);
   if (bryony) return;
   for (int j = 0; j < 16; j++) {
@@ -221,12 +234,16 @@ void Vine::cone(const V3& base, double r) {
 
 void Vine::fruit(const V3& base, const V3& dir, double r) {
   if (clematis) {
-    for (int j = 0; j < 19; j++) {
-      const V3 axis = (radial(j * turn) + up * (j / 5.0 - 1.5)).normalized();
-      const V3 end = base + axis * (0.17 * r);
-      draw.bead(end, axis, 0.085 * r, 0.19 * r, core, 4, 2);
-      draw.blade(end, dir, axis, 1.66 * r, 0.119 * r, 0.52 * r, 0.26 * r, silk,
-                 {.panel = 1, .serration = 0.53, .cols = 2, .torsion = double(j)});
+    // Each achene trails one long, curling, feathery style.
+    draw.bead(base, up, 0.2 * r, 0.2 * r, core, 5, 3);
+    for (int j = 0; j < 26; j++) {
+      const double y = 1 - 1.85 * (j + 0.5) / 26;
+      const V3 out = radial(j * turn) * std::sqrt(1 - y * y) + up * y;
+      const double reach = 1.75 * r * vary(random, 0.4);
+      const double rise = (random() - 0.5) * 1.9 * r;
+      const double torsion = 2 * random();
+      draw.blade(base + out * (0.12 * r), radial(j * turn + PI / 2), out, reach, 0.075 * r, rise, 0.5 * r, silk,
+                 {.panel = 1, .shape = 0.6, .rows = 6, .cols = 1, .torsion = torsion});
     }
   } else if (legume) {
     const V3 axis = (dir - up * 1.38).normalized();
@@ -273,12 +290,17 @@ void Vine::cluster(const V3& base, double angle, bool mature) {
       spray(joint, dir, t, r, mature);
       continue;
     }
-    const double pedicel = honey ? 0.0028 : legume ? r * (vetch ? 0.72 : 1.1) * vary(random) : 0.009 + 0.01 * random();
-    const double rise = kiwi || hop ? -0.012 * vary(random, 1.8) : legume ? 0.19 * r : 0.014 * t;
+    const double pedicel = honey    ? 0.0028
+                         : legume   ? r * (vetch ? 0.72 : 1.1) * vary(random)
+                         : clematis ? 0.006 + 0.024 * random()
+                                    : 0.009 + 0.01 * random();
+    const double rise = kiwi || hop ? -0.012 * vary(random, 1.8) : legume ? 0.19 * r : (clematis ? 0.026 : 0.014) * t;
     const V3 point = offset(joint, dir, pedicel, rise);
     const double size = r * (0.89 + 0.15 * cos(j * turn) - (vetch ? 0.14 * t : 0));
     draw.tube(joint, point, 0.00047, 0.00031, stalk, 4);
-    const bool closed = buds || (legume && t >= 0.8) || (honey && j > 6) || (clematis && j == 6);
+    const bool closed = buds || (legume && t >= 0.8) || (honey && j > 6) || (clematis && j % 5 == 4);
+    // Seed heads are twice as wide as the flowers, so fewer fill the spray.
+    if (clematis && mature && j > 5) continue;
     if (hop && !buds) cone(point, size);
     else if (mature) fruit(point, dir, size);
     else if (honey) trumpet(point, dir, r, closed);
@@ -326,7 +348,18 @@ void Vine::grow() {
       const double scale = (1 - 0.31 * std::pow(t, 5)) * vary(random);
       foliage(node, a, scale);
       if (opposite) foliage(node, a + PI, scale);
-      if (t < 0.3 || (j != nodes && j % (woody ? 4 : 3))) continue;
+      const bool spent = dry || p.variant == "ripe" || (p.variant == "faded" && t < 0.8) ||
+                         // Lower sprays set seed while the tips still flower.
+                         (!buds && ((clematis && t < 0.4) || (kiwi && t < 0.6)));
+      if (t < 0.3 || (j != nodes && j % (woody ? 4 : 3))) {
+        // Panicles also stand out from the axils between the side shoots.
+        if (t > 0.3 && (bryony || clematis) && j % 2) {
+          const V3 axil = offset(node, radial(a + 0.4), p.spread * (bryony ? 0.16 : 0.3) * vary(random), 0.02);
+          branch(node, axil, 0.0007);
+          cluster(axil, a + 0.4, spent);
+        }
+        continue;
+      }
       const double direction = j == nodes ? angle + sweep : a;
       V3 base = node;
       if (j != nodes) {
@@ -344,7 +377,7 @@ void Vine::grow() {
           if (opposite) foliage(base, direction + 1.62, 0.71);
         }
       }
-      cluster(base, direction, dry || p.variant == "ripe" || (p.variant == "faded" && t < 0.8));
+      cluster(base, direction, spent);
     }
   }
 }

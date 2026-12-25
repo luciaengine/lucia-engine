@@ -14,7 +14,7 @@ export const channels = {
 export function textureSettings(images) {
   const result = {}
   let bytes = 0
-  for (const target of ['bark', 'leaf', 'card']) {
+  for (const target of ['bark', 'leaf', 'card', 'cut']) {
     if (!images[target]) continue
     const maps = {}
     for (const key of Object.keys(channels)) {

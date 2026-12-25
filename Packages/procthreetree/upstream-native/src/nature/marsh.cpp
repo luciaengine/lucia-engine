@@ -1,10 +1,10 @@
-// Plants of salt marshes and wet ground: glasswort, purslane, sea holly, sea lavender, sedge, papyrus, rush and
-// horsetail. Ported from nature/marsh.js.
+// Plants of salt marshes and wet ground: glasswort, sedge, papyrus, rush and horsetail. Ported from nature/marsh.js.
 #include "nature/forms.hpp"
+#include "nature/parts.hpp"
 
 namespace treegen {
 
-using std::abs, std::cos, std::pow, std::sin, std::sqrt;
+using std::cos, std::max, std::pow, std::sin, std::sqrt;
 
 namespace {
 
@@ -25,88 +25,12 @@ void addJoints(Brush& b, const V3& root, const V3& dir, int n, double size) {
   }
 }
 
-// Pairs of thick leaves along a creeping shoot, and a flower at its end.
-void dressPurslane(Brush& b, const Brush::Path& path, double a) {
-  for (int j = 0; j < 11; j++) {
-    const V3 at = path((j + 0.6) / 11);
-    for (const int side : {-1, 1}) {
-      const V3 dir = polar(a + side * 1.08, 0.76, 0.65).normalized();
-      BeadStyle leaf{.axis = dir, .shape = [](double z, double) { return 1 + 0.46 * z; }};
-      leaf.paint = [&](double t, double, const Colour& c, const V3&) { return c.lerp(b.accent, 0.47 * pow(t, 8)); };
-      b.bead(at + dir * 0.132, b.width, 0.147, b.varied(b.base), leaf);
-    }
-  }
-  b.bloom(path(1), 0.104, b.accent, 5, 1, 0.48);
-}
-
-// A cone of florets above a ruff of spines.
-void addHollyHead(Brush& b, const V3& at, double dir) {
-  for (int l = 0; l < 9; l++) {
-    const double rise = 0.015 + 0.041 * b.random();
-    b.blade(at, dir + tau * l / 9, 0.128, rise, 0.046, b.base.lerp(b.accent, 0.48),
-            {.rows = 10, .cols = 4, .fold = 0.45, .flare = -0.85,
-             .edge = [](double t, double) { return 0.71 + 0.41 * pow(cos(t * 5 * PI), 6); }});
-  }
-  const V3 top = at + upward * 0.078;
-  b.bead(top, 0.062, 0.099, b.accent);
-  for (int n = 0; n < 71; n++) {
-    const double y = 2.0 * n / 71 - 1;
-    const V3 d = polar(golden * n, sqrt(1 - y * y), y);
-    const V3 root = top + d * 0.061 + upward * (y * 0.03);
-    b.stem(root, root + d * 0.022, 0.013, 0.0014, b.accent.lerp(Colour("#e3edff"), 0.4 * b.rng()), {.cols = 4});
-  }
-}
-
-// Four twigs with small flowers along both sides.
-void addLavenderSpray(Brush& b, const V3& at, double dir) {
-  for (int m = 0; m < 4; m++) {
-    const V3 tip = at + polar(dir + m * golden) * (0.052 + b.rng() * 0.034) + upward * 0.049;
-    b.stem(at, tip, 0.0029, 0.0016, b.base);
-    for (int n = 0; n < 6; n++)
-      b.bead(at.lerp(tip, (n + 0.52) / 6) + polar(n * golden) * 0.009, 0.013, 0.022, b.varied(b.accent, 0.63),
-             {.rows = 3, .cols = 5, .shape = [](double z, double) { return 1 + 0.54 * z; }});
-  }
-}
-
-void saltmarsh(Brush& b) {
-  const bool is_glasswort = b.form == "glasswort", is_purslane = b.form == "purslane", is_holly = b.form == "eryngium";
+void glasswort(Brush& b) {
   for (int i = 0; i < b.count; i++) {
     const double a = i * golden + b.phase, k = sqrt(double(i) / b.count);
-    const double h = (0.74 + 0.28 * b.rng()) * (1 - 0.28 * k);
-    if (is_glasswort) {
-      const int joints = 9 + int(5 * b.rng());
-      addJoints(b, polar(a, k * 0.193), polar(a, k * 0.91, 1).normalized(), joints, b.width);
-      continue;
-    }
-    const Brush::Path path = [&](double t) {
-      return polar(a + 0.097 * sin(i + t * 6), k * 0.193 + t * (is_purslane ? 1.09 : 0.59 * k),
-                   is_purslane ? 0.032 + t * 0.148 + 0.036 * sin(9 * t) : t * h);
-    };
-    b.sweep(path, [&](double t) { return (is_purslane ? 0.021 : 0.014) * (1 - 0.58 * t); },
-            is_purslane ? Colour("#aa4440") : b.base, {.rows = 11, .cols = 6});
-    if (is_purslane) {
-      dressPurslane(b, path, a);
-      continue;
-    }
-    for (int j = 0; j < 6; j++) {
-      const double t = j / 6.0, length = b.width * (is_holly ? 3.07 : 4.8) * (1.02 - 0.46 * t);
-      LeafStyle leaf{.rows = b.close ? 21 : 14, .arch = length * 0.33, .fold = is_holly ? 0.47 : 0.18,
-                     .flare = is_holly ? 0.14 : 0.74, .ripple = 0.067};
-      if (is_holly) leaf.edge = [](double t, double) { return 0.81 + 0.58 * pow(abs(cos(t * PI * 5)), 8); };
-      leaf.paint = [](double, double x, const Colour& c) { return c * (1 + 0.58 * pow(x, 6)); };
-      b.blade(path(is_holly ? 0.049 + t * 0.653 : 0.033 * t), a + j * golden, length, 0.21 * length, b.width, b.base,
-              leaf);
-    }
-    const int heads = is_holly ? 3 : 9;
-    for (int j = 0; j < heads; j++) {
-      const double dir = a + j * golden;
-      const V3 node = path(0.59 + 0.39 * j / heads);
-      const double reach = j == 0 ? 0.003 : 0.14 + 0.09 * b.rng();
-      const V3 at = node + polar(dir) * reach + upward * (j == 0 ? h * 0.44 : 0.11);
-      b.stem(node, at, 0.0069, 0.0043, b.base);
-      if (is_holly) addHollyHead(b, at, dir);
-      else addLavenderSpray(b, at, dir);
-    }
+    b.rng();  // keeps the random order of older versions
+    const int joints = 9 + int(5 * b.rng());
+    addJoints(b, polar(a, k * 0.193), polar(a, k * 0.91, 1).normalized(), joints, b.width);
   }
 }
 
@@ -135,8 +59,8 @@ void dressSedge(Brush& b, const Brush::Path& path, const V3& foot, double a) {
   for (int j = 0; j < 5; j++) {
     const V3 at = path(0.672 + j * 0.081), dir = polar(a + j * golden);
     b.sweep(
-        [&](double t) { return at + dir * (0.103 * sin(t * 1.94)) + upward * (-0.253 * t * t); },
-        [](double t) { return 0.002 + 0.012 * pow(sin(PI * t), 0.69); }, b.accent,
+        [&](double t) { return at + dir * (0.085 * sin(t * 1.94)) + upward * (-0.27 * t * t); },
+        [](double t) { return 0.0018 + 0.0072 * pow(max(0.0, sin(PI * t)), 0.6); }, b.accent,
         {.rows = b.close ? 31 : 19, .cols = 6, .tile = 3, .paint = [](double t, double, const Colour& c, const V3&) {
            return c * (0.78 + 0.26 * cos(17 * PI * t));
          }});
@@ -159,16 +83,33 @@ void addSpurs(Brush& b, const Brush::Path& path, double a) {
   }
 }
 
+// The panicle bursts from one side of the stem. Slender rays of uneven length carry small pointed capsules.
+void addPanicle(Brush& b, const V3& at, double a) {
+  const double out = a + 2.4 * b.random();
+  for (int j = 0; j < 7; j++) {
+    const double turned = out + 0.95 * b.random();
+    const V3 ray = polar(turned, 1, 0.9 - 0.27 * j + 0.3 * b.random()).normalized();
+    const double length = 0.026 + 0.034 * b.rng();
+    const auto arm = [&](double t) { return at + ray * (length * t); };
+    addHair(b, arm, 0.0022, b.base.lerp(b.accent, 0.4), {.rows = 1, .taper = 0.4});
+    for (int k = 0; k < 4; k++) {
+      const V3 dir = (ray + polar(j + k * golden, 1, 0.3) * (k ? 0.75 : 0)).normalized();
+      b.bead(arm(1 - 0.21 * k) + dir * 0.0085, 0.0036, 0.0085, b.varied(b.accent, 0.7),
+             {.axis = dir, .rows = 3, .cols = 4, .shape = [](double z, double) { return 1 - 0.35 * z; }});
+    }
+  }
+}
+
 void marshes(Brush& b) {
   const bool is_sedge = b.form == "pendula", is_papyrus = b.form == "papyrus", is_rush = b.form == "rush";
-  if (!is_sedge && !is_papyrus && !is_rush && b.form != "horsetail") return saltmarsh(b);
+  if (!is_sedge && !is_papyrus && !is_rush && b.form != "horsetail") return glasswort(b);
   for (int i = 0; i < b.count; i++) {
     const double a = b.phase + golden * i, q = sqrt((i + 0.5) / b.count);
     const double h = (0.78 + 0.28 * b.rng()) * (1 - (is_rush ? 0.35 : 0.21) * q);
     const V3 foot = polar(a, q * (is_rush ? 0.114 : is_sedge || is_papyrus ? 0.177 : 0.32));
     const Brush::Path path = [&](double t) {
       return foot + polar(a) * (q * t * t * (is_sedge ? 0.572 : is_papyrus ? 0.374 : 0.234)) +
-             upward * (h * t * (1 - (is_sedge ? 0.53 : 0.092) * pow(t, 5)));
+             upward * (h * t * (1 - (is_sedge ? 0.34 : 0.092) * pow(t, 5)));
     };
     const double r = is_papyrus ? 0.0091 : is_sedge ? 0.005 : b.width;
     b.sweep(path, [&](double t) { return r * (1 - (is_rush ? 0.99 * pow(t, 5) : 0.45 * t)); }, b.varied(b.base),
@@ -181,14 +122,9 @@ void marshes(Brush& b) {
     else if (!is_rush) {
       addSpurs(b, path, a);
       if (i % 2 == 0) b.bead(path(1), 0.018, 0.047, b.accent);
-    } else if (i % 3 == 0)
-      for (int j = 0; j < 9; j++) {
-        const V3 at = path(0.73);
-        const double reach = 0.026 * b.rng() + 0.024, rise = 0.073 * b.rng();
-        const V3 end = at + polar(a + golden * j) * reach + upward * rise;
-        b.stem(at, end, 0.0018, 0.0011, b.base);
-        b.bead(end, 0.006, 0.012, b.varied(b.accent));
-      }
+    } else if (i % 3 == 0) {
+      addPanicle(b, path(0.73), a);
+    }
   }
 }
 

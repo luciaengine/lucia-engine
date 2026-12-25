@@ -1,5 +1,7 @@
 // The shoots of all conifers that are neither pines nor spruces: firs, cedars, larches, cypresses, yews and more.
 // Ported from branchlet.js.
+#include <span>
+
 #include "conifer.hpp"
 
 namespace treegen {
@@ -59,7 +61,12 @@ class BranchletGrower {
   const bool is_cypress_ = is("cypress") || is_trimerous_, is_fan_ = is("fan") || is_cypress_;
   const bool is_spur_ = is("spur") || is_larch_, is_awl_ = is("awl") || is_sequoia_;
   const bool is_feather_ = is_opposite_ || is("alternate") || is_coastal_ || is_yew_;
+  // Bunya pine has long ropes without branches that hang side by side.
+  const bool is_ropes_ = is("lance") && !kind_.forks;
   const double size_ = kind_.size, width_ = kind_.width;
+  const bool has_short_scales_ = is_awl_ && size_ < 0.007;
+  // The shoots of a low shrub are thinner in proportion, and still green.
+  const double girth_ = min(1.0, kind_.length / 0.3);
   const double density_ = profile_.pairs.value_or(10) / (is_whorl_ || is_spur_ ? 6 : 14);
   const double rise_ = profile_.rise.value_or(0.34);
   const double span_ = *profile_.width * kind_.aspect * kind_.length;
@@ -162,7 +169,7 @@ void BranchletGrower::rosettes(const Twig& twig, bool is_main) {
 // Single needles or blades along the twig.
 void BranchletGrower::needles(const Twig& twig) {
   const double step =
-      is_ranks_ ? 0.006 : is_awl_ ? 0.0033 : is_spur_ ? 0.008 : is_fir_ ? 0.00265 : width_ * 1.07;
+      is_ranks_ ? 0.006 : is_ropes_ ? 0.0075 : is_awl_ ? 0.0033 : is_spur_ ? 0.008 : is_fir_ ? 0.00265 : width_ * 1.07;
   const int sites = int(max(1.0, rounded(twig.run * min(density_, 1.6) / step)));
   const bool is_juvenile = recipe_.habit == "sapling";
   for (int i = 0; i < sites; i++) {
@@ -201,8 +208,9 @@ void BranchletGrower::twig(const V3& a, const V3& b, bool is_main, double start,
             .angle = phase_ + start * 19};
   twig.side = twig.axis.cross({0, 0, 1}).normalized();
   twig.face = twig.side.cross(twig.axis);
-  const double radius = (is_main ? 0.0037 : 0.0024) * (1 - 0.46 * end) * (is_fan_ ? 0.48 : 1);
-  const bool is_green = (is_fan_ || is_sequoia_ || (is_awl_ && profile_.scales)) && (!is_main || end > 0.46);
+  const double radius = (is_main ? 0.0037 : 0.0024) * (1 - 0.46 * end) * (is_fan_ ? 0.48 : 1) * girth_;
+  const bool turns_green = is_fan_ || is_sequoia_ || (is_awl_ && profile_.scales) || girth_ < 1;
+  const bool is_green = turns_green && (!is_main || end > 0.46);
   shoot_.stems.push_back({a, b, radius, is_green});
   if (end == 1 && (is_whorl_ || is_spur_ || is_fir_ || is_yew_)) shoot_.buds.push_back({b, twig.axis, radius * 1.6});
   if (is_feather_) return feather(twig);
@@ -212,9 +220,11 @@ void BranchletGrower::twig(const V3& a, const V3& b, bool is_main, double start,
   if (!is_whorl_) needles(twig);
 }
 
-// A shoot of a Wollemi pine does not branch. One card holds three of them side by side, each with a curve of its own.
+// A shoot of a Wollemi pine does not branch, nor does one of a bunya pine. One card holds three or five of them side by
+// side, each with a curve of its own.
 void BranchletGrower::sprays() {
-  for (const int row : {-1, 0, 1}) {
+  constexpr double rows[] = {-1, 0, 1, -0.45, 0.5};
+  for (const double row : std::span(rows).first(is_ropes_ ? 5 : 3)) {
     V3 last;
     const double extent = row == 0 ? 1 : 0.67 + 0.19 * random_();
     const double spread = 0.64 + 0.08 * jitter(), pitch = 0.19 * jitter();
@@ -255,15 +265,17 @@ void BranchletGrower::fork(int k, const V3& from, const V3& node, const V3& tip,
   end.x += flank * (tip.y - node.y) * (0.135 + 0.08 * random_());
   end.y -= flank * (tip.x - node.x) * 0.16;
   end.z += (is_cypress_ ? 0.24 : is_fan_ ? 0.048 : 0.31) * span_ * jitter();
-  if (!is_sequoia_ && !is_fan_) return twig(from, end, false, 0, 1);
-  // Sequoias have short, thick sprays. Scales divide once more within the spray: its tips end in short fingers, by
-  // which the fan can still be read from afar. Both leave from points on the twig, so that nothing comes loose.
+  const bool is_thick = is_sequoia_ || has_short_scales_;
+  if (!is_thick && !is_fan_) return twig(from, end, false, 0, 1);
+  // Sequoias, rimu and kahikatea have short, thick sprays. Scales divide once more within the spray: its tips end in
+  // short fingers, by which the fan can still be read from afar. Both leave from points on the twig, so that nothing
+  // comes loose.
   V3 base = from;
-  const int fingers = is_sequoia_ || k < 4 ? 3 : 2;
+  const int fingers = is_thick || k < 4 ? 3 : 2;
   for (int m = 0; m < fingers; m++) {
     const int sign = m % 2 ? 1 : -1;
     V3 socket, finger;
-    if (is_sequoia_) {
+    if (is_thick) {
       socket = from.lerp(end, 0.21 + 0.24 * m);
       finger = socket.lerp(end, 0.62);
       finger.x += sign * (0.024 + random_() * 0.035);
@@ -289,7 +301,7 @@ void BranchletGrower::sideShoot(int i, const V3& node, double t) {
   const double sideways = max(span_ * 0.12, span_ * 0.93 - size_ * (is_whorl_ ? 0.88 : 0.75));
   V3 tip;
   tip.x = node.x * 0.62 + sign * sideways * (0.74 + 0.24 * random_()) * (1 - 0.31 * t * t);
-  tip.y = node.y + (peak_ - node.y) * (0.25 + 0.32 * random_());
+  tip.y = node.y + (peak_ - node.y) * ((is_cypress_ ? 0.42 : 0.25) + 0.32 * random_());
   tip.z = node.z + span_ * (is_fan_ ? 0.09 * jitter() - 0.14 : 0.36 * jitter() + 0.08);
   // The scales of a cypress wrap a round spray, so its side shoots leave the plane in turn. Redcedar keeps a flat fan.
   if (is_cypress_) tip.z += (i % 3 - 1) * 0.56 * span_;
@@ -338,7 +350,7 @@ ConiferShoot BranchletGrower::grow() {
   shoot_.length = kind_.length;
   shoot_.span = span_;
   shoot_.has_joints = shoot_.is_flat = !is_spur_;
-  if (is_ranks_) sprays();
+  if (is_ranks_ || is_ropes_) sprays();
   else {
     int count = is_cypress_ && recipe_.scale_rows ? int(*recipe_.scale_rows) : kind_.forks;
     if (is_opposite_) count = kind_.forks / 2;

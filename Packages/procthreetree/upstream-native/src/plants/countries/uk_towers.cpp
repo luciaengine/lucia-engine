@@ -43,7 +43,7 @@ struct Towers {
   bool burnet = s.is("form", "burnet"), salad = p.species == "Salad Burnet";
   bool bistort = s.is("form", "bistort"), pink = p.species == "Bistort";
   bool figwort = s.is("form", "figwort"), water = p.species == "Water Figwort";
-  bool fox = s.is("form", "foxglove"), loose = s.is("form", "loosestrife");
+  bool loose = s.is("form", "loosestrife");
   bool tassels = s.is("form", "amaranth"), sorrel = s.is("form", "sorrel");
   bool buds = p.variant == "buds" || p.variant == "young", dry = p.variant == "dry";
   int count = int(s.number("count"));
@@ -68,8 +68,6 @@ struct Towers {
   void figwortFlower(const V3& base, const V3& face, double direction, double r, const Colour& colour);
   void loosestrifeFlower(const V3& base, const V3& face, double angle, double r, const Colour& colour);
   void tiers(const Stem& path);
-  void bells(const Stem& path);
-  void corolla(const V3& joint, const V3& axis, double r, int j);
   void tassel(const V3& base, double a, double scale);
   void branches(const Stem& path, double width);
   void grow();
@@ -83,7 +81,7 @@ void Towers::foliage(const V3& base, double a, double scale, double slope) {
   if (sorrel) {
     const V3 petiole = move(base, dir, length, rise);
     stem(base, petiole, 0.004, 0.0025);
-    draw.fanLeaf(petiole, dir, colour, false);
+    draw.fanLeaf(petiole, dir, colour);
     return;
   }
   if (burnet) {
@@ -115,11 +113,11 @@ void Towers::foliage(const V3& base, double a, double scale, double slope) {
   const double arch = length * (loose ? 0.1 : 0.21);
   const double twist = 1.65 * (random() - 0.5);
   draw.blade(root, up, dir, length, width, rise, arch, colour,
-             {.serration = figwort ? (water ? 0.084 : 0.16) : fox ? 0.067 : 0,
+             {.serration = figwort ? (water ? 0.084 : 0.16) : 0,
               .shape = water ? 0.46 : 0.7,
-              .flare = fox ? 0.36 : -0.64,
+              .flare = -0.64,
               .ripple = loose ? 0.04 : 0.16,
-              .rows = figwort || fox ? 18 : 10,
+              .rows = figwort ? 18 : 10,
               .cols = loose ? 2 : 4,
               .phase = a,
               .torsion = twist});
@@ -274,75 +272,6 @@ void Towers::tiers(const Stem& path) {
   }
 }
 
-// Alternate bells face a common side of the spike. Older capsules sit upright below them and
-// the youngest buds point up at the apex.
-void Towers::bells(const Stem& path) {
-  const double a = path.angle;
-  for (int j = 0; j < count; ++j) {
-    const double t = (j + 0.22 * sin(j + a)) / count;
-    const double angle = a + 1.31 * sin(j * turn) + 0.29 * cos(a + j);
-    const V3 dir = radial(angle), base = path(0.562 + 0.438 * t);
-    const double r = size * (1 - 0.41 * pow(t, 3)) * vary(0.36);
-    const bool pod = dry || (!buds && t < 0.076 + fade * 0.68);
-    const bool closed = buds || t > 0.81;
-    const V3 axis = move(dir, up, pod || closed ? 1.25 : -0.86 + 0.43 * t + 0.17 * sin(j)).normalized();
-    const V3 joint = move(base, dir, r * (0.41 - 0.25 * t), r * 0.29);
-    stem(base, joint, 0.0017, 0.0017);
-    draw.blade(base, up, dir, 0.48 * r, 0.093 * r, 0.35 * r, -0.12 * r, leaf, {.rows = 5, .cols = 2});
-    const Frame around(axis);
-    for (int k = 0; k < 5; ++k)
-      draw.blade(joint, around(k * 2 * PI / 5), axis, 0.31 * r, 0.077 * r, 0.16 * r, 0.043 * r, leaf,
-                 {.rows = 4, .cols = 2});
-    if (closed || pod) {
-      const Colour colour = pod ? stalk : leaf.lerp(tips, 0.75 * (1 - pow(t, 6)));
-      draw.bead(move(joint, axis, 0.22 * r), axis, 0.137 * r, 0.235 * r, colour, 8, 5, "cone");
-    } else {
-      corolla(joint, axis, r, j);
-    }
-  }
-}
-
-void Towers::corolla(const V3& joint, const V3& axis, double r, int j) {
-  const Colour colour = tips * (1.1 + 0.19 * sin(j));
-  const V3 down = (-up - axis * (axis.dot(-up) / axis.lengthSq())).normalized();
-  const V3 across = down.cross(axis);
-  const Colour rim = colour.lerp(Colour("#fff4f3"), 0.79);
-  draw.bead(move(joint, axis, 0.157 * r), axis, 0.149 * r, 0.16 * r, core * 0.63, 10, 5);
-  for (int sign : {-1, 1}) {
-    const V3 tip = move(joint, axis, r * 0.61) + down * (-0.14 * r) + across * (sign * r * 0.069);
-    draw.tube(joint, tip, 0.016 * r, 0.011 * r, rim, 4);
-    draw.bead(tip, axis, 0.029 * r, 0.059 * r, core, 6, 3);
-  }
-
-  // Loft a hollow corolla with a projecting lower lip. The pale throat and plum-coloured
-  // freckles follow the same curved wall.
-  const auto wall = [&](double t, double theta, double inset = 0) {
-    const double lip = max(0.0, cos(theta));
-    const double reach = t * (0.89 + pow(t, 4) * (0.16 * pow(lip, 4) + 0.026 * cos(5 * theta)));
-    const double radius = 0.078 + 0.184 * sin(t * 1.84) + 0.035 * pow(t, 6) - inset;
-    return move(joint, axis, reach * r) + down * (r * (radius * cos(theta) + 0.085 * t * t))
-           + across * (r * radius * sin(theta));
-  };
-  Sink& sink = draw.sink();
-  for (int row = 0; row <= 10; ++row) {
-    const double v = row / 10.0;
-    for (int k = 0; k <= 22; ++k) {
-      const double u = k / 22.0, theta = u * 2 * PI;
-      const double light = max(0.0, cos(theta)) * sin(PI * pow(v, 1.6));
-      const Colour shade = colour.lerp(rim, 0.91 * light + 0.075 * v);
-      sink.vertex(wall(v, theta) * p.height, up, 0.764 + 0.22 * u, 0.514 + 0.22 * v, shade);
-      if (k && row) draw.stitch(sink.count - 1, 22);
-    }
-  }
-  for (int m = 0; m < 17; ++m) {
-    const double theta = 1.17 * sin(m * turn + j * 1.82);
-    const V3 point = wall(0.37 + (m + 0.58 * sin(4 * m)) * 0.036, theta, 0.014);
-    const V3 normal = down * cos(theta) + across * sin(theta);
-    const double spot = 0.026 * r * (1 + 0.38 * sin(m + j));
-    draw.bead(point, normal, spot, 0.011 * r, core, 7, 3);
-  }
-}
-
 // Tassels turn over a rounded shoulder before the weight of the glomerules draws them down.
 // Shorter lateral ropes share that shoulder.
 void Towers::tassel(const V3& base, double a, double scale) {
@@ -407,8 +336,8 @@ void Towers::grow() {
   const double phase = random() * PI * 2;
   const double width = tassels || water ? 0.0085 : burnet ? 0.0034 : 0.005;
   const auto girth = [width](double t) { return width * (1 - 0.66 * t); };
-  const bool basal = sorrel || pink || burnet || fox;
-  const int rosette = fox ? 11 : sorrel ? 7 : 4;
+  const bool basal = sorrel || pink || burnet;
+  const int rosette = sorrel ? 7 : 4;
   const int nodes = sorrel ? 0 : pink ? 3 : burnet ? 4 : loose || tassels ? 14 : 8;
   const int leaves = loose ? 3 : figwort ? 2 : 1;
 
@@ -438,7 +367,7 @@ void Towers::grow() {
     }
     for (int j = 0; j < nodes; ++j) {
       const double t = (j + 0.32 * sin(a + j * turn)) / nodes;
-      const V3 base = path(0.094 + t * (fox || figwort ? 0.54 : 0.69));
+      const V3 base = path(0.094 + t * (figwort ? 0.54 : 0.69));
       for (int k = 0; k < leaves; ++k) {
         const double angle = a + (figwort ? PI / 2 : turn) * j + k * 2 * PI / leaves + 0.28 * sin(j);
         const double scale = (basal ? 0.76 : 1) * (1 - (tassels ? 0.18 : 0.56) * t) * vary(0.71);
@@ -447,10 +376,9 @@ void Towers::grow() {
     }
 
     const V3 top = path(1);
-    if (fox || figwort || sorrel || loose) {
+    if (figwort || sorrel || loose) {
       draw.bead(top, up, 0.29 * size, 0.45 * size, dry ? stalk : leaf, 7, 4);
-      if (fox) bells(path);
-      else tiers(path);
+      tiers(path);
     } else if (burnet || bistort) {
       const double scale = i ? 0.9 * vary(0.72) : 1;
       head(top, a, scale);

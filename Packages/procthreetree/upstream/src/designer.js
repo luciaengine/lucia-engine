@@ -83,6 +83,8 @@ export const cardLimits = {
   cardDroop: [-1, 1],
   cardLeaves: [5, 60],
 }
+// These appear in a recipe only once they differ from the usual look.
+export const crownLight = { leafRounding: [0, 1, 0], crownShade: [0, 2, 1] }
 export const designerLimits = {
   ...cardLimits,
   cutHeight: [0, 100],
@@ -153,6 +155,7 @@ export const integers = new Set([
 ])
 export const designerOptions = {
   branchCards: ['off', 'single', 'crossed'],
+  cardSpan: ['shoot', 'branch'],
   cutBranches: ['keep', 'clear'],
   barkType: [
     'furrowed',
@@ -225,6 +228,7 @@ export const coarse = new Set([
 export const leafMapKeys = [
   'branchCards',
   'legacyBranchCards',
+  'cardSpan',
   'cardFan', 'cardSplits', 'cardThickness', 'cardRelief',
   'cardLeaves',
   ...Object.keys(profileDefaults),

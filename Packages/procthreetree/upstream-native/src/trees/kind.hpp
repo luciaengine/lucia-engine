@@ -1,6 +1,7 @@
 // What sets the growth of one species apart from that of others. Ported from the names at the top of `growBase` in
 // grow.js and from its tables of crowns.
 #pragma once
+#include <array>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -18,9 +19,22 @@ struct CrownForm {
   std::vector<double> bole;  // how thick a bottle trunk is, if it is one
   double arch = 0, fork_lift = 1, lower_drop = 0;
   int tiers = 0;
-  bool has_buttress = false, is_spire = false;
+  double buttress = 0;                 // from low flutes to the planks of a kapok at 1
+  std::optional<double> dome;          // from an open vase at 0 to a dome at 1
+  double flat = 0;                     // gathers the branches of a dome in one high layer
+  std::optional<double> fork_start;    // from where on a branch carries forks
+  double curtain = 0, plates = 0, sag = 0;
+  int stems = 0;                       // several slender ones from one collar
+  int ropes = 0;                       // roots that clasp the trunk
+  int rosette = 0, tuft = 0, parasol = 0;  // leaves around the end of an arm, of the trunk or of a shoot
+  std::array<int, 2> blade_rows{};     // of corners along a leaf, from afar and up close
+  std::string_view draw;               // a skeleton of its own, see bare_crowns.cpp
+  bool is_spire = false, is_domed = false, is_pointed = false;
 };
 double branchReach(const std::vector<double>& widths, double u);
+// How much the outline of a crown is rounded: `crownDome`. Spires, palms, bottle trees, tiers and skirts keep their
+// own form.
+double crownDome(const CrownForm& form, const Recipe& recipe);
 
 // Several leaders that share the crown, as most Australian trees have.
 struct LeaderForm {
@@ -65,6 +79,10 @@ struct Kind {
   bool zigzag;   // twigs that turn at every bud
   bool layered;  // branches in flat storeys
   bool narrow;   // a column
+  bool domed;    // a conifer that does not end in a point
+  bool pillared;  // a fig that stands among its own roots
+  bool stilts;   // a palm that stands on a cone of roots
+  double plank;  // how far buttresses stick out of the trunk: `buttress` of its crown or 1
   bool swept;    // by the wind
   bool is_grounded;  // roots run along the surface, see roots.cpp
   bool is_woody;     // has leaves of its own from plants/woody.js

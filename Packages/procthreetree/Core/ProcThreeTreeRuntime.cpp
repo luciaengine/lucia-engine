@@ -1331,6 +1331,11 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
         outAsset.MatParams.IsNature = JsPropBool(ctx, mpVal, "isNature", false);
         outAsset.MatParams.IsRigid = JsPropBool(ctx, mpVal, "isRigid", false);
         outAsset.MatParams.IsCard = JsPropBool(ctx, mpVal, "isCard", false);
+        outAsset.MatParams.IsMineral = JsPropBool(ctx, mpVal, "isMineral", false);
+        outAsset.MatParams.DisableLeafFlutter = JsPropBool(ctx, mpVal, "disableLeafFlutter", false);
+        outAsset.MatParams.MineralClarity = static_cast<float>(JsPropDouble(ctx, mpVal, "mineralClarity", 0.0));
+        outAsset.MatParams.MineralPages = static_cast<float>(JsPropDouble(ctx, mpVal, "mineralPages", 0.0));
+        outAsset.MatParams.MineralFacets = static_cast<float>(JsPropDouble(ctx, mpVal, "mineralFacets", 0.0));
         outAsset.MatParams.HasVertexColorsWood = JsPropBool(ctx, mpVal, "hasVertexColorsWood", false);
         outAsset.MatParams.HasVertexColorsFoliage = JsPropBool(ctx, mpVal, "hasVertexColorsFoliage", false);
         outAsset.MatParams.HasCutWood = JsPropBool(ctx, mpVal, "hasCutWood", false);

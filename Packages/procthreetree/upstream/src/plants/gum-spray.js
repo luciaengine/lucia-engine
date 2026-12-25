@@ -1,6 +1,8 @@
 import { presetHeight, random } from '../rules.js'
 import { floweringShape, fruitShape, plantKind } from './catalog.js'
 import { paintShrubShoot } from './shrub-shoot.js'
+import { frondLeaflets, frondShape, isFan, isFrond } from './frond-cards.js'
+import { fronds } from './fronds.js'
 import { paintSprig, sprigTwig } from './countries/new-zealand/giants-models.js'
 
 export const sprayWidth = 0.42
@@ -305,6 +307,9 @@ const hasOrgans = (organ) => floweringShape(organ) || fruitShape(organ) || organ
 const ownBlooms = (p, organ) => plantKind[p.species] === 'shrub' && p.organ === 'native' && hasOrgans(organ)
 export function branchCardTiles(p, organ) {
   if (p.asset === 'nature') return [2, 3]
+  // Tile 2 keeps the dead leaflets of a tree fern, and tile 3 has their card.
+  if (isFan(p.species)) return []
+  if (isFrond(p.species)) return fronds[p.species]?.bole ? (fronds[p.species].dead ? [1, 3] : [1]) : [1, 2, 3]
   if (p.legacyBranchCards || ownBlooms(p, organ)) return [1]
   return hasOrgans(organ) ? [1, 3] : [1, 2, 3]
 }
@@ -317,6 +322,7 @@ export function paintBranchCards(p, profile, buffers, organ) {
 
 function paintBranchCard(p, profile, buffers, flowering, tile) {
   const rand = random(p.seed + 73129 * tile)
+  if (isFrond(p.species)) return paintFrond(p, profile, buffers, tile, rand)
   const gum = gumSprayScale(p, profile)
   const needles = profile.branchlet || profile.spruce || profile.pine
   if (plantKind[p.species] === 'shrub') return paintShrubShoot(p, profile, buffers, tile, flowering)
@@ -331,6 +337,8 @@ function paintBranchCard(p, profile, buffers, flowering, tile) {
     if (flowering) paintCardOrgans(p, profile, rand, stamp, branchlet.leaves, tile)
     return
   }
+  const sprays = profile.sprig || (profile.twigs >= 2 && !profile.divided && !profile.brush)
+  if (sprays && gum && !p.cardSplits) return paintSprigCard(p, profile, buffers, flowering, tile, rand)
   const width = needles ? 0.42 : Math.min(0.65, (profile.width ?? 0.36) * (gum ? 1.55 : 1))
   const count = p.cardLeaves
   const length = Math.min(0.36, (gum || needles ? 1.43 : 0.93) / Math.sqrt(count)) * (width < 0.18 ? 1.12 : 1)
@@ -386,6 +394,58 @@ function paintBranchCard(p, profile, buffers, flowering, tile) {
   for (const blade of leaves) stamp(...blade)
   stamp(lean, tip, -lean, length)
   if (flowering) paintCardOrgans(p, profile, rand, stamp, leaves, tile)
+}
+
+function paintFrond(p, profile, buffers, tile, rand) {
+  const { reach, total, pairs } = frondShape(p.species)
+  const room = sprayWidth - 0.008
+  // The tile is a few times higher than wide on the plant, which squeezes the
+  // leaflets. Leave daylight between them.
+  const half = Math.max(0.0045, (profile.width ?? 0.045) * reach / total)
+  const dead = fronds[p.species]?.bole && tile === 3
+  const fill = dead ? 0.8 : 1.35
+  const amount = Math.min(1, fill / (half * pairs * 2)) * Math.sqrt(p.cardLeaves / 17)
+  const { leaflets, tip } = frondLeaflets(p.species, amount, room, rand)
+  const stamp = sprayStamp(buffers, half / room, 0.5, rand, undefined, tile, p.cardThickness, undefined, 0.72, 0.3)
+  for (const leaflet of leaflets) stamp(...leaflet, false, dead ? 2 : 0)
+  // The dry stalk is drawn by the solid one behind it.
+  if (!dead) stamp(0, 0.003, 0, tip, 0.7)
+}
+
+// Beeches, rātā and Holm Oak carry sprays of small blades. A shoot long enough for a card
+// holds several of them, so set whole sprays along it with blades near their
+// real size.
+function paintSprigCard(p, profile, buffers, flowering, tile, rand) {
+  const { twigs, sprig = { forks: 5, gap: 0.72 } } = profile
+  // Length of one spray on the card, and of one blade. Below this a blade is
+  // lost in the smaller mipmaps.
+  const spray = Math.min(0.62, 0.44 * Math.sqrt(17 / p.cardLeaves))
+  const length = Math.max(0.05, spray / twigs)
+  const stamp = sprayStamp(buffers, profile.width, length, rand, sprigTwig(profile), tile, p.cardThickness, undefined, 0.72, 0.4)
+  const lean = (rand() - 0.5) * 0.1
+  const flip = tile === 3 ? -1 : 1
+  const sites = [[0, 0.99 - spray, 0]]
+  const pairs = Math.max(2, Math.round(1.75 / spray))
+  for (let i = 0; i < pairs; i++) {
+    const t = 0.03 + (0.93 - spray) * (i + 0.25 * rand()) / (pairs - 1 || 1)
+    for (const side of [-1, 1])
+      sites.push([lean * t, t + 0.05 * side * flip * (tile === 2 ? 0.4 : 1), side * (0.55 + 0.75 * p.cardFan) * (1 - 0.3 * t) + 0.16 * (rand() - 0.5)])
+  }
+  stamp(0, 2 / buffers.n, lean, 1 - spray, 1.6)
+  const blades = []
+  // The lowest sprays first, so that younger ones lie on top.
+  for (const [x, y, turn] of sites.sort((a, b) => a[1] - b[1])) {
+    const c = Math.cos(turn), s = Math.sin(turn)
+    // Keep the tip of a spreading spray on the card.
+    const k = spray * Math.min(1, (sprayWidth - 0.01 - Math.abs(x)) / (spray * (Math.abs(s) + 0.4 * c)), (0.985 - y) / (spray * (c + 0.4 * Math.abs(s))))
+    paintSprig((u, v, du, dv, stem) => {
+      const line = [x + k * (u * c + v * s), y + k * (v * c - u * s), k * (du * c + dv * s), k * (dv * c - du * s)]
+      if (line[1] < 0.004 || line[1] + line[3] < 0.004) return
+      if (!stem) blades.push(line)
+      stamp(...line, stem && 0.8 * stem)
+    }, { ...profile, sprig }, Math.max(1 / twigs, length / k), rand, 0.01)
+  }
+  if (flowering) paintCardOrgans(p, profile, rand, stamp, blades.filter((_, i) => i % 5 === 0).map(([x, y, dx, dy]) => [x, y, 2.4 * dx, 2.4 * dy]), tile)
 }
 
 function paintCardOrgans(p, profile, rand, stamp, leaves, tile) {

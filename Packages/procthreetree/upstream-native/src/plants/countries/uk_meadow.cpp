@@ -19,7 +19,6 @@ struct Meadow {
   const bool silene = ragged || s.is("form", "campion");
   const bool chicory = s.is("form", "chicory");
   const bool foam = s.is("form", "meadowfoam");
-  const bool mallow = s.is("form", "mallow");
   const bool dry = p.variant == "dry";
   const double fade = dry ? 0.93 : p.variant == "faded" ? 0.53 : 0;
   const Colour leaf = Colour(p.leaf).lerp(Colour("#b59455"), fade);
@@ -29,7 +28,7 @@ struct Meadow {
   const Colour pollen = foam ? Colour("#cb881a") : core;
   const Colour calyx = silene ? leaf.lerp(Colour("#88394d"), 0.48) : leaf;
   const Colour seed_coat{"#906c41"};
-  const Colour bud_colour = calyx.lerp(tips, mallow ? 0.73 : 0.46);
+  const Colour bud_colour = calyx.lerp(tips, 0.46);
   const double blade_length = s.number("bladeLength"), blade_width = s.number("bladeWidth");
   const int petals = int(s.number("count"));
   const double size = s.number("size");
@@ -68,13 +67,11 @@ void Meadow::corolla(const V3& centre, const V3& axis, const Frame& around, doub
         draw.blade(tip + around(a + PI / 2) * (k * r * 0.071), axis, dir, r * 0.08, r * 0.019, 0.013 * r, 0,
                    colour, {.panel = 1, .shape = 0, .fold = 0, .flare = -1.92, .rows = 2, .cols = 1});
     } else {
-      const Colour base = mallow ? colour.lerp(core, 0.56) : colour;
-      draw.blade(centre, axis, dir, length, r * (foam ? 0.446 : 0.546), 0.4 * r, -0.092 * r, base,
-                 {.panel = 1, .notch = 0.083, .shape = 0.38, .fold = 0.088, .flare = 0.84, .ripple = foam ? 0 : 0.05,
-                  .rows = 12, .cols = 8, .phase = a, .tip_colour = mallow ? std::optional(colour) : std::nullopt});
-      if (foam)
-        draw.blade(centre, axis, dir, length * 0.53, r * 0.205, r * 0.178, -r * 0.019, core,
-                   {.panel = 2, .notch = -0.198, .shape = 0, .fold = 0.131, .flare = 1.97, .cols = 8});
+      draw.blade(
+          centre, axis, dir, length, r * 0.446, 0.4 * r, -0.092 * r, colour,
+          {.panel = 1, .notch = 0.083, .shape = 0.38, .fold = 0.088, .flare = 0.84, .rows = 12, .cols = 8, .phase = a});
+      draw.blade(centre, axis, dir, length * 0.53, r * 0.205, r * 0.178, -r * 0.019, core,
+                 {.panel = 2, .notch = -0.198, .shape = 0, .fold = 0.131, .flare = 1.97, .cols = 8});
     }
   }
 }
@@ -98,10 +95,9 @@ void Meadow::bloom(const V3& base, const V3& dir, bool bud) {
     draw.blade(base, axis, out, r * reach, r * (chicory ? 0.09 : 0.135), r * (neck + (closed ? 0.31 : 0.05)),
                -0.065 * r, calyx, {.fold = 0.32, .flare = -0.38, .rows = 5, .cols = 2});
   }
-  if (dry && (mallow || foam)) {
-    const int seeds = mallow ? 12 : 5;
-    for (int k = 0; k < seeds; k++)
-      draw.bead(centre + around(k * 2 * PI / seeds) * (0.14 * r), axis, (mallow ? 0.05 : 0.092) * r, 0.09 * r,
+  if (dry && foam) {
+    for (int k = 0; k < 5; k++)
+      draw.bead(centre + around(k * 2 * PI / 5) * (0.14 * r), axis, 0.092 * r, 0.09 * r,
                 seed_coat, 5, 3);
     return;
   }
@@ -111,7 +107,7 @@ void Meadow::bloom(const V3& base, const V3& dir, bool bud) {
     return;
   }
   corolla(centre, axis, around, r, phase);
-  const double column = mallow ? 0.32 : 0.1;
+  constexpr double column = 0.1;
   draw.bead(centre + axis * (r * column * 0.5), axis, 0.124 * r, r * column * 0.68, core);
   for (int j = 0; j < (chicory ? petals : 10); j++) {
     const V3 tip = centre + around(j * turn) * (r * (foam ? 0.32 : chicory ? 0.23 : 0.15))
@@ -122,19 +118,19 @@ void Meadow::bloom(const V3& base, const V3& dir, bool bud) {
 }
 
 void Meadow::foliage(const V3& node, double angle, double t) {
-  const double scale = 1 - (mallow || foam ? 0.32 : 0.65) * t;
+  const double scale = 1 - (foam ? 0.32 : 0.65) * t;
   const double length = blade_length * scale * (0.88 + 0.23 * random());
   const double width = blade_width * scale;
-  if (foam || mallow) {
-    const V3 end = beside(node, angle, length * (mallow ? 0.42 : 0.62), length * 0.22);
+  if (foam) {
+    const V3 end = beside(node, angle, length * 0.62, length * 0.22);
     draw.tube(node, end, length * 0.025, length * 0.014, leaf, 4);
     for (int k = -3; k <= 3; k++) {
-      const V3 start = foam ? end.lerp(node, abs(k) * 0.22) : end;
+      const V3 start = end.lerp(node, abs(k) * 0.22);
       const double sign = (k > 0) - (k < 0);
-      const V3 lobe = ray(angle + (foam ? sign * 1.11 : k * 0.64));
-      draw.blade(start, up, lobe, length * (foam ? 0.38 : 0.63 - 0.07 * abs(k)), width * 0.78,
+      const V3 lobe = ray(angle + sign * 1.11);
+      draw.blade(start, up, lobe, length * 0.38, width * 0.78,
                  length * (0.09 + 0.24 * cos(angle + k)), length * 0.075, leaf,
-                 {.serration = foam ? 0.12 : 0.21 + t * 0.49, .cols = 2, .torsion = 0.66 * cos(k)});
+                 {.serration = 0.12, .cols = 2, .torsion = 0.66 * cos(k)});
     }
   } else {
     draw.blade(node, up, ray(angle), length, width, length * (0.12 + t * 0.67), length * 0.23, leaf,
@@ -184,7 +180,7 @@ void Meadow::grow() {
       }
       if (!foam && j >= (chicory ? 4 : 7) && j <= 9) {
         const V3 side = ray(angle);
-        const double reach = chicory ? 0.116 : silene ? 0.087 : 0.065;
+        const double reach = chicory ? 0.116 : 0.087;
         const V3 end = node + side * (reach * (0.63 + 0.37 * random())) + up * (height * (1 - t) * 0.66);
         draw.tube(node, end, max(minimum, girth * 0.68), max(minimum, girth * 0.39), leaf, 5);
         if (chicory) bloom(node, side, j % 2 == 0);

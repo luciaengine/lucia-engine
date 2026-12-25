@@ -135,7 +135,8 @@ typedef struct tg_part {
   tg_image orm;                /* occlusion, roughness, metal, and height in alpha */
 } tg_part;
 
-/* Wood or stone comes first, then leaves. Plants without wood have leaves only, bare trees wood only. */
+/* Wood or stone comes first, then leaves. Plants without wood have leaves only, bare trees wood only. The open ends of
+   broken or lopped limbs come last, with a picture of their own. */
 TG_API uint32_t tg_plant_part_count(const tg_plant* plant);
 /* The arrays live until the plant is destroyed. */
 TG_API tg_result tg_plant_part(const tg_plant* plant, uint32_t number, tg_part* part);

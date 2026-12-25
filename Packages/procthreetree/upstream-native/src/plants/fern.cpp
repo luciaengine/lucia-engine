@@ -162,19 +162,25 @@ void Fern::segment(const V3& root, const V3& axis, const V3& normal, double leng
   const int panel = bladeTile();
   const double phase = 57 * root.y + 31 * root.x - 23 * root.z;
   const double twist = p_.variation * sin(phase);
-  const int rows = is_saw ? 10 : is_round ? 6 : 5, columns = is_fan ? 12 : 2;
+  // The lobes of sensitive fern keep their full width down to the winged rachis.
+  const bool is_winged = form_ == sensitive && is_round && length > 0.03;
+  const int rows = is_winged ? 12 : is_saw ? 10 : is_round ? 6 : 5, columns = is_fan ? 12 : is_winged ? 4 : 2;
   for (int j = 0; j <= rows; j++) {
     const double t = is_round ? 0.5 - 0.5 * cos(PI * j / rows) : double(j) / rows;
-    const double span = is_fan ? 0.05 + 0.88 * sin(1.77 * t)
-                               : 0.025 + pow(max(0.0, sin(PI * t)), is_round ? 0.37 : is_saw ? 0.54 : 0.62) *
-                                             (1.19 - 0.46 * t) * (is_saw && j % 2 ? 0.81 : 1);
+    double span;
+    if (is_fan) span = 0.05 + 0.88 * sin(1.77 * t);
+    else if (is_winged)
+      span = sqrt(max(0.0004, 1 - pow(t, 2.6))) * (0.78 + 0.5 * pow(1 - t, 7) + 0.16 * sin(PI * t));
+    else
+      span = 0.025 + pow(max(0.0, sin(PI * t)), is_round ? 0.37 : is_saw ? 0.54 : 0.62) * (1.19 - 0.46 * t) *
+                         (is_saw && j % 2 ? 0.81 : 1);
     for (int i = 0; i <= columns; i++) {
       const double x = 2.0 * i / columns - 1;
       const double notch =
           is_fan ? 0.31 * x * x * t + 0.108 * pow(0.5 + 0.5 * cos(x * 4 * PI), 3) * pow(t, 4) : 0;
-      const double lobule = form_ == sensitive && is_round ? 1 + 0.14 * sin(5 * PI * t)
-                            : kind == Segment::small       ? 1 + 0.12 * sin(j * PI * 0.92 + x * 1.74 + roll * 4)
-                                                           : 1;
+      const double lobule = is_winged                ? 1 + 0.1 * sin(9 * PI * t + 1) * std::abs(x)
+                            : kind == Segment::small ? 1 + 0.12 * sin(j * PI * 0.92 + x * 1.74 + roll * 4)
+                                                     : 1;
       // A forward toe above the attachment, then a blade whose sides are almost parallel.
       const double ear = is_christmas_ ? (x > 0 && j == 2 ? 1.85 : 1) * (j > 0 && j < rows ? 1 / sqrt(span) : 1) : 1;
       const double edge = ear * width * x * span * lobule * (1 + 0.078 * twist * sin(9 * t + x));
@@ -335,7 +341,7 @@ void Fern::pinnae(const Frond& frond, const Colour& colour, double azimuth, doub
         feather(root, direction, normal, length, c, is_round ? Segment::round : Segment::small, divisions,
                 half * fullness);
       } else {
-        const double width = form_ == sensitive ? 0.044
+        const double width = form_ == sensitive ? 0.034
                              : is_christmas_    ? 0.023
                              : form_ == sword   ? 0.013
                              : form_ == deer    ? 0.018

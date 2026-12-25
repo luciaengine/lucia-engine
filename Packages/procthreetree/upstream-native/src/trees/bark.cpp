@@ -11,7 +11,20 @@ using std::abs, std::floor, std::max, std::min, std::sin;
 
 Recipe barkSettings(const Recipe& recipe) {
   Recipe p = recipe;
-  if (!p.bark_source.empty() && p.bark_source != "native") p.species = p.bark_source;
+  if (!p.bark_source.empty() && p.bark_source != "native") {
+    p.species = p.bark_source;
+  } else if (p.species == "Ant Tree" && p.bark_type == "shaggy") {
+    // The stem of the ant tree is smooth and sheds small thin plates.
+    p.bark_type = "mottled";
+    p.groove_depth = 0.6;
+  } else if (p.species == "Dahurian Birch" && p.bark_type == "scroll") {
+    // Plates like paper in no order, with dark gaps between them.
+    p.bark_type = "mottled";
+    p.groove_scale *= 0.4;
+    p.groove_depth *= 3;
+  } else if (p.bark_type == "ringed" && isOneOf(p.species, {"Licuri Palm", "Jelly Palm", "Caranday Palm"})) {
+    p.species = "Date Palm";
+  }
   return p;
 }
 
@@ -19,13 +32,13 @@ Recipe barkSettings(const Recipe& recipe) {
 
 BarkField::BarkField(std::string_view type, const Noise& noise, double scars, const Recipe& settings)
     : noise_(&noise), lean_(settings.grain_lean) {
-  const BarkKind kind{type, settings.species, settings.groove_scale, settings.groove_depth};
+  const BarkKind kind{type, settings.species, settings.groove_scale, settings.groove_depth, settings.seed};
   if (const GumSkin* skin = gumSkin(type, kind.species)) {
     is_gum_ = true;
     pattern_ = gumBark(*skin, kind, noise);
   } else {
-    pattern_ = evergreenBark(kind, noise);
-    if (!pattern_) pattern_ = woodyBark(kind, noise);
+    for (const auto& patternOf : {evergreenBark, sheetBark, flakeBark, caneBark, woodyBark})
+      if (!pattern_) pattern_ = patternOf(kind, noise);
   }
   const bool is_plate = type == "plate";
   face_columns_ = kind.period(is_plate ? 11 : 24);
@@ -103,8 +116,6 @@ const BarkSample& BarkField::sample(double u, double v, double drift, double gra
 
 namespace {
 
-using Tint = std::array<double, 3>;
-
 // The colour of layers of bark, as shares of its tint: above, and how much they differ below.
 struct LayerTint {
   std::string_view type, species;
@@ -113,17 +124,12 @@ struct LayerTint {
 constexpr LayerTint layer_tints[] = {
     {"smooth", "Quiver Tree", {1.02, 0.88, 0.74}, {0, 0.21, 0.52}},
     {"fibrous", "English Yew", {1.08, 0.96, 0.91}, {-0.24, 0.14, 0.24}},
-    {"fibrous", "Red Snakebark Maple", {1, 1, 1}, {0, -0.09, 0.65}},
+    {"fibrous", "Red Snakebark Maple", {1, 1, 1}, {0, 0, 0.55}},
     {"paper", "River Birch", {0.95, 1.18, 1.43}, {-0.09, -0.38, -0.61}},
-    {"lace", "Kauri", {0.975, 1, 0.982}, {0.041, 0, 0.041}},
-    {"lace", "American Sycamore", {1, 0.96, 0.86}, {0, 0.071, 0.29}},
-    {"lace", "Oriental Plane", {1, 0.96, 0.86}, {0, 0.071, 0.29}},
     {"lace", "", {0.98, 1, 0.98}, {0.13, 0, -0.22}},
     {"spotted", "", {0.98, 1, 0.98}, {0.13, 0, -0.22}},
     {"satin", "Tibetan Cherry", {1, 0.92, 0.89}, {0, 0.75, 0.93}},
     {"satin", "Striped Maple", {1, 1, 1}, {0, -0.09, 0.65}},
-    {"scroll", "Paperbark Maple", {0.94, 0.81, 0.78}, {0.092, 0.36, 0.48}},
-    {"scroll", "Andean Polylepis", {0.94, 0.81, 0.78}, {0.092, 0.36, 0.48}},
 };
 
 class BarkPainter {
@@ -150,9 +156,9 @@ class BarkPainter {
   Look carved(const Spot&) const;
   Look paper(const Spot&) const;
   Look rainbow(const Spot&) const;
-  Look mottled(const Spot&) const;
   Look ringed(const Spot&) const;
   Look plain(const Spot&) const;
+  void breakPlates(const Spot& spot, Look& look) const;
   void finish(const Spot& spot, Look look, size_t i);
 
   Canvas& canvas_;
@@ -163,7 +169,7 @@ class BarkPainter {
   const LayerTint* layer_tint_ = nullptr;
   Painter painter_;
   Colour tint_;
-  bool is_snake_, is_cherry_, is_ninebark_, is_powder_;
+  bool is_snake_, is_cherry_, is_aleppo_, is_ninebark_, is_powder_, is_dogwood_, is_willow_;
   double fibre_strength_, thread_strength_;  // how rough the fibres are
   double ash_strength_, damage_;             // damage is how much wears and breaks off
 };
@@ -174,20 +180,26 @@ BarkPainter::BarkPainter(Canvas& canvas, const Recipe& recipe)
   const std::string &type = p_.bark_type, &species = p_.species;
   is_snake_ = type == "fibrous" && species == "Red Snakebark Maple";
   is_cherry_ = type == "plate" && species == "Black Cherry";
+  is_aleppo_ = type == "plate" && species == "Aleppo Pine";
+  is_dogwood_ = (type == "satin" && species == "Red Osier Dogwood") ||
+                (type == "smooth" && species == "Common Dogwood");
+  is_willow_ = (type == "smooth" && (species == "Purple Willow" || species == "Creeping Willow")) ||
+               (type == "fine" && species == "Pussy Willow");
   is_ninebark_ = type == "paper" && species == "Common Ninebark";
   is_powder_ = skin_ && skin_->style == "powder";
   const bool is_birch =
       type == "paper" ? isOneOf(species, {"Silver Birch", "Paper Birch", "Mountain Birch", "River Birch"})
                       : type == "scroll" && species == "Himalayan Birch";
-  const bool is_fine =
-      is_snake_ || is_birch || isOneOf(type, {"smooth", "satin", "lenticel", "lace", "spotted", "scribbly"});
+  const bool is_sheet = isSheet(type, species);
+  const bool is_fine = is_snake_ || is_birch || is_sheet ||
+                       isOneOf(type, {"smooth", "satin", "lenticel", "lace", "spotted", "scribbly", "mottled"});
   fibre_strength_ = is_fine ? 0.24 : 1;
   thread_strength_ = type == "stringybark" ? 0.21 : 0.16;
-  ash_strength_ = type == "ironbark" ? 0.2 : 0.74;
-  damage_ = isOneOf(type, {"smooth", "lenticel", "satin", "spotted", "scribbly"}) ? 0.25
-            : type == "paper"                                                     ? 0.45
-            : type == "fine"                                                      ? 0.6
-                                                                                  : 1;
+  ash_strength_ = type == "ironbark" ? 0.2 : is_fine ? 0.45 : 0.74;
+  damage_ = is_sheet || isOneOf(type, {"smooth", "lenticel", "satin", "spotted", "scribbly", "mottled"}) ? 0.25
+            : type == "paper"                                                                            ? 0.45
+            : type == "fine"                                                                             ? 0.6
+                                                                                                         : 1;
   const auto found = std::ranges::find_if(layer_tints, [&](const LayerTint& layer) {
     return layer.type == type && (layer.species.empty() || layer.species == species);
   });
@@ -199,7 +211,6 @@ BarkPainter::Painter BarkPainter::painterOf(std::string_view type) const {
   if (field_.isCut()) return &BarkPainter::carved;
   if (type == "paper") return &BarkPainter::paper;
   if (type == "rainbow") return &BarkPainter::rainbow;
-  if (type == "mottled") return &BarkPainter::mottled;
   if (type == "ringed") return &BarkPainter::ringed;
   return &BarkPainter::plain;
 }
@@ -245,7 +256,8 @@ BarkPainter::Look BarkPainter::gum(const Spot& t) const {
                    0.033 * s.chip,
           .exposed = 0.09 + 0.24 * s.groove,
           .cavity = s.groove * 0.57,
-          .tint = {1 + warm - cool * 0.54, 1 - 0.4 * warm, 1 - warm + cool}};
+          .tint = {(1 + warm - cool * 0.54) * (1 - 0.1 * s.ink), (1 - 0.4 * warm) * (1 - 0.38 * s.ink),
+                   (1 - warm + cool) * (1 - 0.56 * s.ink)}};
 }
 
 // Every bark that a pattern cuts into.
@@ -258,14 +270,14 @@ BarkPainter::Look BarkPainter::carved(const Spot& t) const {
                      0.32 * s.relief,
             .exposed = clamp(0.48 * s.groove + 0.72 * s.fleck + 0.11 * s.grain),
             .cavity = clamp(0.51 * s.groove + 0.39 * fissure + 0.1 * fibre_strength_ * t.flake)};
-  look.ash = clamp(0.21 + 0.29 * s.grain + 0.27 * s.drift - 0.51 * look.cavity) * ash_strength_;
-  if (layer_tint_)
+  look.ash = clamp(0.21 + 0.29 * s.grain + 0.27 * s.drift - 0.51 * look.cavity) * (s.tint ? 0.22 : ash_strength_);
+  if (s.tint) look.tint = *s.tint;
+  else if (layer_tint_)
     for (size_t c = 0; c < 3; c++) look.tint[c] = layer_tint_->above[c] + layer_tint_->below[c] * s.fleck;
   if (is_snake_) {
     const double rust = eased((s.chip + 0.32 * s.grit - 0.36) * 8);
-    look.tint[0] += 0.42 * rust;
-    look.tint[1] -= 0.07 * rust;
-    look.tint[2] -= 0.2 * rust;
+    look.tint[0] += 0.09 * rust;
+    look.tint[2] -= 0.07 * rust;
   }
   return look;
 }
@@ -288,31 +300,28 @@ BarkPainter::Look BarkPainter::paper(const Spot& t) const {
           .cavity = clamp(0.88 * scar + 0.63 * slit + 0.24 * strip)};
 }
 
+// Fresh green skin turns blue, purple, orange and maroon as it ages. Strips peel one after another, each from its own
+// part of the stem. Every strip is long, tapers at both ends and covers the ones before.
 BarkPainter::Look BarkPainter::rainbow(const Spot& t) const {
   // Shares of each channel keep the chosen tint of the bark at every stage of peeling.
-  static constexpr Tint layers[] = {{0.61, 0.56, 0.77}, {0.88, 0.53, 0.36}, {1.09, 0.84, 0.49},
-                                    {0.81, 1.04, 0.57}, {0.43, 0.86, 0.69}, {0.68, 0.81, 0.82}};
+  static constexpr Tint layers[] = {{0.79, 1.03, 0.66}, {0.55, 0.82, 0.6},  {0.55, 0.74, 1.13},
+                                    {0.78, 0.63, 0.98}, {1.36, 0.77, 0.47}, {0.82, 0.48, 0.56}};
   const BarkSample& s = t.bark;
-  const double age = 0.64 * noise_.noise(s.x, s.y, 14, 3) + 0.36 * noise_.noise(s.x, s.y, 41, 5) + 0.18 * t.streak +
-                     0.09 * t.fibre + 0.062 * t.flake;
-  const double layer = clamp(1.2 * age - 0.1) * 5.999, edge = 1 - eased(abs(layer - rounded(layer)) * 5.5);
-  return {.height = 0.57 - 0.035 * floor(layer) + 0.12 * edge + 0.084 * t.fibre + 0.047 * t.thread,
-          .value = 0.94 + 0.16 * s.drift + 0.14 * s.grain + 0.19 * t.streak + 0.18 * edge,
-          .exposed = 0.24 * layer / 6,
-          .cavity = 0.18 * edge,
-          .tint = layers[size_t(layer)]};
-}
-
-BarkPainter::Look BarkPainter::mottled(const Spot& t) const {
-  const BarkSample& s = t.bark;
-  const double patch =
-      0.61 * noise_.noise(s.x, s.y, 7, 5) + 0.29 * s.grain + 0.097 * s.chip + 0.037 * s.grit + 0.02 * t.pore;
-  const double layer = patch * 8, rim = 1 - eased(abs(layer - rounded(layer)) * 7);
-  return {.height = 0.41 + 0.062 * floor(layer) - 0.105 * rim + 0.062 * t.fibre,
-          .value = 0.61 + 0.15 * floor(layer) + 0.11 * rim + 0.1 * s.drift + 0.12 * t.flake,
-          .exposed = 0.81 * eased(1.5 - layer * 0.52),
-          .cavity = 0.21 * rim,
-          .ash = 0.49 * eased(layer - 1.8)};
+  int top = 0;
+  double near = 1;
+  for (int i = 1; i < 6; i++) {
+    const double strip = 0.46 * noise_.noise(s.x + 0.171 * i, s.y + 0.37 * i, 9, 2) +
+                         0.54 * noise_.noise(s.x + 0.31 * i, s.y + 0.23 * i, 27, 2) + 0.13 * t.streak +
+                         0.09 * t.fibre + 0.02 * t.flake;
+    const double past = strip - 0.585 - 0.012 * i;
+    if (past > 0) top = i;
+    near = past > 0 ? past : min(near, -past);
+  }
+  const double edge = 1 - eased(near * 34);
+  return {.height = 0.57 - 0.021 * top + 0.08 * edge + 0.05 * t.fibre + 0.03 * t.thread,
+          .value = 0.99 + 0.2 * s.drift + 0.16 * s.grain + 0.42 * t.streak + 0.2 * t.fibre,
+          .cavity = 0.13 * edge,
+          .tint = layers[top]};
 }
 
 BarkPainter::Look BarkPainter::ringed(const Spot& t) const {
@@ -338,9 +347,21 @@ BarkPainter::Look BarkPainter::plain(const Spot& t) const {
           .ash = 0.31 + 0.43 * s.drift};
 }
 
+// The bleached outer plates of an Aleppo Pine split and show the rusty bark within.
+void BarkPainter::breakPlates(const Spot& t, Look& look) const {
+  const BarkSample& s = t.bark;
+  const double fissure = noise_.cells(s.x + 0.014 * t.streak, s.y + 0.012 * s.grain, 11, 5);
+  const double broken = eased((0.104 + 0.071 * s.chip + 0.087 * s.grit - fissure) * 15);
+  const double skin = eased(0.68 + 1.9 * t.mottling + 1.2 * t.fibre + 0.73 * t.flake - 1.27 * broken);
+  look.height += (0.12 * skin - 0.22 * broken) * p_.groove_depth;
+  look.cavity = max(look.cavity, 0.69 * broken);
+  look.ash += 0.42 * skin;
+  look.exposed += 0.89 * (1 - skin);
+}
+
 void BarkPainter::finish(const Spot& t, Look look, size_t i) {
   const BarkSample& s = t.bark;
-  double h = look.height + s.scar, value = look.value;
+  look.height += s.scar;
   // Short chips follow the grain. Pores break through the dry outer scales.
   const double fleck = noise_.noise(s.x * 2, s.y * 2, 223, 177) - 0.5;
   const double hair = noise_.noise((s.x + 0.0016 * t.pore) * 3, s.y, 227, 109) - 0.5;
@@ -352,10 +373,12 @@ void BarkPainter::finish(const Spot& t, Look look, size_t i) {
   const double scuff = eased((t.flake + 0.6 * t.pore + 0.62 * s.grit + fine * 0.62 - 0.31) * 10) * worn;
   const double splinters = 0.36 * hair + 0.28 * fleck + 0.18 * t.dust - 0.27 * crack - 0.39 * pit + 0.28 * scuff;
   const double damage = damage_ * (0.48 + 0.54 * worn) * (1 - 0.55 * look.cavity);
-  h += (0.26 * splinters + 0.11 * scuff) * damage + 0.09 * s.rings;
-  value += (splinters + 0.13 * scuff) * damage + 0.13 * s.rings + 0.17 * s.collar - 0.21 * s.core;
-  const double cavity = clamp(look.cavity + 0.42 * s.wound + 0.34 * s.core + 0.18 * pit * damage_);
-  const double exposed = clamp(look.exposed + 0.24 * scuff + 0.46 * s.core + 0.19 * s.collar);
+  look.height += (0.26 * splinters + 0.11 * scuff) * damage + 0.09 * s.rings;
+  look.value += (splinters + 0.13 * scuff) * damage + 0.13 * s.rings + 0.17 * s.collar - 0.21 * s.core;
+  look.cavity = clamp(look.cavity + 0.42 * s.wound + 0.34 * s.core + 0.18 * pit * damage_);
+  look.exposed = clamp(look.exposed + 0.24 * scuff + 0.46 * s.core + 0.19 * s.collar);
+  if (is_aleppo_) breakPlates(t, look);
+  const double cavity = look.cavity;
 
   // Pale crusts around smaller islands of green. Their broken margins are raised, and the pores and cracks of the
   // bark survive in between.
@@ -366,13 +389,21 @@ void BarkPainter::finish(const Spot& t, Look look, size_t i) {
   const double texture = 0.115 * s.grit + 0.16 * t.pore + 0.09 * t.dust + 0.09 * t.flake;
   const double faded =
       p_.weathering * eased(0.56 + 1.4 * s.drift + 0.85 * t.mottling + 0.66 * t.thread - 0.61 * cavity);
-  const double tone = (value + texture + 0.21 * look.ash + 0.17 * faded) * (1 - cavity * 0.58);
-  const double warmth = 0.19 * exposed - 0.115 * look.ash - 0.21 * faded;
+  const double tone = (look.value + texture + 0.21 * look.ash + 0.17 * faded) * (1 - cavity * 0.58);
+  const double warmth = 0.19 * look.exposed - 0.115 * look.ash - 0.21 * faded;
   double contrast = 1;
   if (is_cherry_) contrast = 0.44 + 0.83 * eased(s.edge * 5);
   if (is_ninebark_) {
     const double peel = noise_.cells(s.x + 0.008 * t.thread, s.y, 13, 1);
     contrast = 0.57 + 0.45 * eased(peel * 9) + 0.49 * std::exp(-abs(peel - 0.105) * 52);
+  }
+  // Small, pale pores interrupt the coloured skin of young stems.
+  double pores = 0;
+  if (is_dogwood_ || is_willow_) {
+    const double pore = noise_.noise(t.u + 0.008 * s.chip, t.v, is_dogwood_ ? 26 : 39, is_dogwood_ ? 48 : 64);
+    pores = eased((pore + 0.047 * s.grit - 0.824) * 13) * (is_dogwood_ ? 0.84 : 0.48);
+    look.height += 0.14 * pores;
+    if (is_willow_) look.exposed += 0.43 * eased(0.51 + 1.6 * s.grain + s.drift);
   }
   static constexpr double lichens[] = {0.28, 0.34, 0.18}, crusts[] = {0.71, 0.71, 0.625};
   uint8_t *albedo = &canvas_.albedo[i * 4], *orm = &canvas_.orm[i * 4];
@@ -380,13 +411,14 @@ void BarkPainter::finish(const Spot& t, Look look, size_t i) {
     const double base = tint_[c] * (1 + (1 - c) * warmth) * look.tint[size_t(c)];
     const double lichen = lichens[c] + 0.43 * chalk, crust = crusts[c] + 0.13 * fine;
     const double colour = tone * base * (1 - 0.89 * colony) + 0.89 * colony * (lichen + texture);
-    albedo[c] = toByte(255 * (colour + (crust - colour) * margin * 0.76) * contrast);
+    const double surface = (colour + (crust - colour) * margin * 0.76) * contrast;
+    albedo[c] = toByte(255 * (surface + pores * (0.89 - 0.074 * c - surface)));
   }
   albedo[3] = 255;
-  const double elevation = h + 0.14 * texture + 0.084 * margin + 0.138 * colony;
+  const double elevation = look.height + 0.14 * texture + 0.084 * margin + 0.138 * colony;
   canvas_.height[i] = float(elevation * p_.ridges);
   orm[0] = toByte(255 * clamp(0.99 - 0.39 * cavity + 0.05 * s.grit));
-  orm[1] = toByte(255 * clamp(p_.roughness + s.peel_roughness + 0.16 * cavity - 0.19 * exposed + 0.13 * look.ash +
+  orm[1] = toByte(255 * clamp(p_.roughness + s.peel_roughness + 0.16 * cavity - 0.19 * look.exposed + 0.13 * look.ash +
                               texture + 0.12 * fine - 0.12 * colony));
   // Shaders that shift the picture by its height read it from here.
   orm[3] = toByte(255 * clamp(0.23 + 0.61 * elevation));

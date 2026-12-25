@@ -89,19 +89,20 @@ constexpr struct {
   std::string_view name, layout;
   double length, size, width, aspect;
   int forks;
+  CordPlan cords{};
 } branchlets[] = {
     {"Norfolk Island Pine", "awl", 0.76, 12, 2.1, 0.95, 15},
-    {"Paraná Pine", "lance", 0.58, 49, 3.55, 1.83, 6},
-    {"Bunya Pine", "lance", 0.85, 27, 4.8, 1.08, 10},
+    {"Paraná Pine", "lance", 0.58, 49, 3.55, 1.83, 6, {.burst = true}},
+    {"Bunya Pine", "lance", 1.35, 52, 9, 1, 0, {.burst = true, .weep = 0.4}},
     {"Wollemi Pine", "ranks", 0.62, 49, 3.8, 0.74, 0},
     {"Japanese Umbrella Pine", "whorl", 0.61, 110, 1.72, 0.87, 6},
     {"Atlas Cedar", "spur", 0.65, 26, 0.94, 0.91, 10},
     {"Deodar Cedar", "spur", 0.75, 41, 0.94, 0.9, 8},
     {"Cedar of Lebanon", "spur", 0.73, 32, 0.95, 0.89, 10},
-    {"Douglas Fir", "fir", 0.57, 28, 0.98, 0.92, 8},
-    {"Western Hemlock", "fir", 0.372, 18, 0.87, 1.14, 9},
+    {"Douglas Fir", "fir", 0.71, 28, 0.98, 1.05, 12},
+    {"Western Hemlock", "fir", 0.62, 18, 0.87, 1.17, 15},
     {"European Silver Fir", "fir", 0.515, 27, 1.04, 1.03, 8},
-    {"Eastern Hemlock", "fir", 0.348, 15, 0.83, 1.16, 10},
+    {"Eastern Hemlock", "fir", 0.51, 15, 0.83, 1.16, 14},
     {"Subalpine Fir", "fir", 0.504, 32, 0.96, 0.92, 9},
     {"Balsam Fir", "fir", 0.545, 24, 1.03, 0.95, 8},
     {"Grand Fir", "fir", 0.57, 44, 1.22, 0.98, 7},
@@ -119,10 +120,10 @@ constexpr struct {
     {"Western Larch", "larch", 0.63, 35, 0.72, 0.96, 7},
     {"Siberian Larch", "larch", 0.58, 31, 0.62, 0.93, 8},
     {"Northern White Cedar", "fan", 0.34, 4.7, 1.2, 1.07, 11},
-    {"Western Redcedar", "fan", 0.39, 6, 1.25, 1.08, 10},
-    {"Japanese Cedar", "awl", 0.38, 14, 1.55, 1.05, 12},
+    {"Western Redcedar", "fan", 0.63, 6, 1.25, 1.14, 14},
+    {"Japanese Cedar", "awl", 0.64, 14, 1.55, 1.13, 16},
     {"Rocky Mountain Juniper", "cypress", 0.31, 3.1, 0.91, 1.14, 10},
-    {"Hinoki Cypress", "fan", 0.32, 3.2, 1.02, 1.04, 11},
+    {"Hinoki Cypress", "fan", 0.48, 3.2, 1.02, 1.04, 15},
     {"Chilean Cedar", "cypress", 0.33, 5.1, 1.36, 1.11, 11},
     {"Italian Cypress", "cypress", 0.342, 4.7, 1.06, 0.97, 10},
     {"Monterey Cypress", "cypress", 0.486, 5.5, 1.22, 1.22, 12},
@@ -131,17 +132,28 @@ constexpr struct {
     {"Japanese Fir", "fir", 0.563, 32, 1.233, 0.977, 9},
     {"Sacred Fir", "fir", 0.538, 28, 0.991, 0.954, 8},
     {"Pacific Silver Fir", "fir", 0.468, 24, 1.056, 0.92, 9},
-    {"Eastern Redcedar", "cypress", 0.361, 4.4, 1.2, 1.12, 11},
-    {"Atlantic White Cedar", "fan", 0.347, 4.3, 1.14, 0.953, 9},
+    {"Eastern Redcedar", "cypress", 0.361, 4.4, 1.2, 0.84, 9},
+    {"Atlantic White Cedar", "fan", 0.49, 4.3, 1.14, 1.06, 12},
     {"Alaska Yellow Cedar", "fan", 0.41, 5.9, 1.18, 1.24, 13},
     {"Siberian Fir", "fir", 0.53, 26, 0.855, 0.9, 9},
-    {"African Pencil Cedar", "cypress", 0.34, 2.9, 0.83, 1.13, 11},
-    {"Rimu", "awl", 0.33, 4.9, 0.76, 1.14, 10},
-    {"Kahikatea", "awl", 0.31, 5.8, 0.79, 1.07, 9},
-    {"Tōtara", "yew", 0.38, 26, 1.73, 1.13, 9},
-    {"Mataī", "yew", 0.31, 14, 0.99, 1.08, 8},
-    {"Chilean Plum Yew", "yew", 0.36, 19, 1.24, 1.07, 7},
+    {"African Pencil Cedar", "cypress", 0.52, 2.9, 0.83, 1.13, 15},
+    {"Rimu", "awl", 0.69, 4.9, 0.76, 1.14, 17},
+    {"Kahikatea", "awl", 0.63, 5.8, 0.79, 1.07, 17},
+    {"Tōtara", "yew", 0.38, 26, 1.73, 1.13, 9, {.burst = true}},
+    {"Mataī", "yew", 0.57, 14, 0.99, 1.08, 16},
+    {"Chilean Plum Yew", "yew", 0.53, 19, 1.24, 1.07, 13},
     {"English Yew", "yew", 0.386, 26, 1.36, 1.13, 7},
+    {"Cape Cypress", "cypress", 0.36, 3.4, 0.9, 1, 10},
+    {"Willowmore Cedar", "cypress", 0.62, 4.4, 1.15, 1.1, 14},
+    {"Flaky Juniper", "awl", 0.17, 6.4, 0.72, 0.82, 7},
+    {"Creeping Juniper", "awl", 0.15, 4.2, 0.72, 0.78, 8},
+    {"Miro", "yew", 0.46, 21, 1.35, 1.12, 11},
+    {"Hall’s Tōtara", "yew", 0.36, 29, 2.05, 1.16, 8, {.burst = true}},
+    {"Silver Pine", "cypress", 0.62, 4.2, 1.7, 1.1, 5, {.burst = true, .weep = 0.62, .plan = "cord"}},
+    {"Pink Pine", "cypress", 0.24, 3.4, 1.8, 1.1, 7, {.burst = true}},
+    {"Kawaka", "fan", 0.44, 5.6, 1.3, 1, 11, {.plan = "fern", .angle = 0.93, .fingers = 9, .tilt = 0.5, .gap = 3.1}},
+    {"Pāhautea", "fan", 0.32, 3.4, 1.15, 1, 9, {.plan = "fern", .angle = 0.72, .fingers = 7, .tilt = 1.12, .gap = 2.4,
+     .square = true}},
 };
 
 // --- Leaves -------------------------------------------------------------------
@@ -243,6 +255,9 @@ constexpr struct {
     {"terminalTeeth", &LeafProfile::terminalTeeth},
     {"lengthScale", &LeafProfile::lengthScale},
     {"joints", &LeafProfile::joints},
+    {"cleft", &LeafProfile::cleft},
+    {"twigs", &LeafProfile::twigs},
+    {"sunTile", &LeafProfile::sunTile},
 };
 constexpr struct {
   std::string_view name;
@@ -274,6 +289,9 @@ constexpr struct {
     {"largeUpperPair", &LeafProfile::largeUpperPair},
     {"waist", &LeafProfile::waist},
     {"butterfly", &LeafProfile::butterfly},
+    {"angled", &LeafProfile::angled},
+    {"needled", &LeafProfile::needled},
+    {"brush", &LeafProfile::brush},
 };
 constexpr struct {
   std::string_view name;
@@ -284,6 +302,8 @@ constexpr struct {
     {"palm", &LeafProfile::palm},
     {"axillary", &LeafProfile::axillary},
     {"blade", &LeafProfile::blade},
+    {"marks", &LeafProfile::marks},
+    {"dry", &LeafProfile::dry},
 };
 
 // Lays the cells of a row over a profile. Only those that start with `prefix`.
@@ -296,23 +316,90 @@ void apply(LeafProfile& profile, const Row& row, std::string_view prefix = {}) {
     else if (const auto* word = find(words, name)) profile.*word->field = cell.word;
     else if (name == "terminal") profile.terminal = cell.number != 0;
     else if (name == "gumWax") profile.gumWax = cell.number;
+    else if (name == "marble") profile.marble = cell.number;
+    else if (name == "thin") profile.thin = cell.number;
+    else if (name == "upright") profile.upright = cell.number;
+    else if (name == "dense") profile.dense = cell.number;
+    else if (name == "turned") profile.turned = int(cell.number);
+    else if (name == "wave") profile.wave = cell.number;
+    else if (name == "refine") profile.refine = cell.number;
+    else if (name == "keepGrid") profile.keepGrid = cell.number != 0;
   }
   if (row.has("flush.length")) profile.flush = {row.number("flush.0"), row.number("flush.1"), row.number("flush.2")};
 }
 
-std::optional<PineShoot> pineShoot(std::string_view name, const Recipe& usual) {
+std::optional<Pinnule> pinnule(const Row& row) {
+  if (!row.has("pinnule.half")) return {};
+  return Pinnule{row.number("pinnule.half"), row.number("pinnule.depth"), row.number("pinnule.lobes"),
+                 row.number("pinnule.tip"), row.number("pinnule.round")};
+}
+
+std::optional<Spray> flatSpray(const Row& row) {
+  if (!row.has("sprig.style")) return {};
+  Spray spray;
+  spray.style = row.text("sprig.style");
+  spray.twig = row.text("sprig.twig");
+  spray.span = row.number("sprig.span");
+  spray.forks = int(row.number("sprig.forks", spray.forks));
+  spray.angle = row.number("sprig.angle", spray.angle);
+  spray.gap = row.number("sprig.gap", spray.gap);
+  spray.turn = row.number("sprig.turn", spray.turn);
+  spray.rise = row.number("sprig.rise", spray.rise);
+  spray.thick = row.number("sprig.thick", spray.thick);
+  spray.opposite = row.number("sprig.opposite") != 0;
+  return spray;
+}
+
+std::optional<Sprig> cardSprig(const Row& row) {
+  if (!row.has("leafSpray.form")) return {};
+  Sprig sprig;
+  sprig.form = row.text("leafSpray.form");
+  sprig.twig = row.text("leafSpray.twig");
+  constexpr struct {
+    std::string_view name;
+    double Sprig::* field;
+  } fields[] = {
+      {"leafSpray.width", &Sprig::width},   {"leafSpray.first", &Sprig::first},
+      {"leafSpray.last", &Sprig::last},     {"leafSpray.length", &Sprig::length},
+      {"leafSpray.half", &Sprig::half},     {"leafSpray.angle", &Sprig::angle},
+      {"leafSpray.hub", &Sprig::hub},       {"leafSpray.belly", &Sprig::belly},
+      {"leafSpray.round", &Sprig::round},   {"leafSpray.stalk", &Sprig::stalk},
+      {"leafSpray.ribs", &Sprig::ribs},     {"leafSpray.teeth", &Sprig::teeth},
+      {"leafSpray.tooth", &Sprig::tooth},   {"leafSpray.veins", &Sprig::veins},
+      {"leafSpray.midrib", &Sprig::midrib}, {"leafSpray.twigEnd", &Sprig::twig_end},
+      {"leafSpray.twigWidth", &Sprig::twig_width}, {"leafSpray.wave", &Sprig::wave},
+      {"leafSpray.waves", &Sprig::waves},   {"leafSpray.whorl", &Sprig::whorl},
+      {"leafSpray.fold", &Sprig::fold},     {"leafSpray.arch", &Sprig::arch},
+      {"leafSpray.curl", &Sprig::curl},
+  };
+  for (const auto& [name, field] : fields) sprig.*field = row.number(name, sprig.*field);
+  sprig.pairs = int(row.number("leafSpray.pairs"));
+  sprig.count = int(row.number("leafSpray.count"));
+  sprig.rows = int(row.number("leafSpray.rows", sprig.rows));
+  sprig.coarse = int(row.number("leafSpray.coarse", sprig.coarse));
+  return sprig;
+}
+
+std::optional<PineShoot> pineShoot(std::string_view name, const Recipe& usual, double width) {
   const Number* reach = find(pines, name);
   if (!reach) return {};
   PineShoot shoot;
-  shoot.needle = reach->value / 1000;
+  const double needle = reach->value / 1000;
+  shoot.is_foxtail = needle <= 0.03;
+  shoot.burst = !shoot.is_foxtail;
   // As large as the crown of the usual recipe asks for, so that changing only the height leaves needles alone. The
   // stem is longer than the longest needles at its end, also on dwarf forms.
-  shoot.length = std::max({0.11, shoot.needle * 1.95, std::min(1.13, usual.height * usual.leaf_size * 0.151)});
+  const double usual_length = std::min(1.13, usual.height * usual.leaf_size * 0.151);
+  shoot.length = shoot.is_foxtail ? 0.3 : std::max({0.24, needle * 1.95, usual_length});
   // The species decides how limp the needles are. `droop` of the tree changes the direction of its branches, and
-  // must not change the picture.
-  shoot.weep = std::min(1.0, std::max(0.0, usual.droop - 0.27) * 2.4);
+  // must not change the picture. Longleaf pine holds even its long needles out in a round pompom.
+  shoot.weep = needle > 0.3 ? 0 : std::min(1.0, std::max(needle > 0.25 ? 0.4 : 0, (usual.droop - 0.27) * 2.4));
+  // One card stands for several real shoots of a tall tree. Its needles are longer in proportion, so that the tufts
+  // still show across the whole crown.
+  shoot.needle = shoot.is_foxtail ? needle : std::max(needle, std::min(needle * 2.5, shoot.length * 0.34));
   shoot.scale = shoot.length / usual.leaf_size;
-  shoot.aspect = shoot.needle < 0.07 ? 0.74 : 0.94;
+  // A round tuft needs a wide card. Hanging needles fold into tassels.
+  shoot.aspect = shoot.is_foxtail ? 1.15 : 0.5 / width * (1 - 0.4 * shoot.weep);
   return shoot;
 }
 
@@ -341,6 +428,9 @@ std::optional<Branchlet> branchlet(std::string_view name, const Recipe& usual) {
   shoot.size = kind->size / 1000;
   shoot.width = kind->width / 1000;
   shoot.forks = kind->forks;
+  shoot.cords = kind->cords;
+  shoot.burst = kind->cords.burst;
+  shoot.weep = kind->cords.weep;
   return shoot;
 }
 
@@ -364,14 +454,20 @@ LeafProfile leafProfile(const Recipe& p) {
   LeafProfile profile;
   const Row& leaves = tables::leaf_profiles(donor);
   apply(profile, leaves);
+  if (has_native_form) apply(profile, tables::shrub_leaves(donor));
+  profile.pinnule = pinnule(leaves);
+  profile.sprig = cardSprig(leaves);
   if (donor != p.species && p.shape == "bloom" && own.shape == "bloom") {
     const Row& host = tables::leaf_profiles(p.species);
     profile.axillary = host.text("axillary");
     profile.bloom = host.maybe("bloom");
     profile.bloomScale = host.maybe("bloomScale");
   }
+  // Leafy twigs belong to the crown of their species, so a grafted blade leaves them out.
+  if (donor != p.species) profile.twigs.reset();
+  if (profile.twigs) profile.spray = flatSpray(leaves);
   const Row& scaffold = tables::scaffolds(donor);
-  const bool is_gum = is_native && p.shape == "lance" && scaffold.has("adultLength");
+  const bool is_gum = is_native && (p.shape == "lance" || donor == "Dwarf Apple") && scaffold.has("adultLength");
   if (is_gum) profile.adultLength = scaffold.number("adultLength");
   if (is_native && tables::broadleaves(donor) && has_native_form) {
     apply(profile, tables::broadleaves(donor), "blade.");
@@ -393,7 +489,13 @@ LeafProfile leafProfile(const Recipe& p) {
     profile.bend = std::max(0.15, profile.bend.value_or(0));
     if (donor != "River Red Gum") {
       profile.gumBlade = true;
-      profile.gumWax = isOne(donor, {"Ghost Gum", "Mugga Ironbark", "Swamp Gum", "Tasmanian Blue Gum"}) ? 0.23 : 0.045;
+      profile.gumWax = isOne(donor, {"Ghost Gum", "Mugga Ironbark", "Tasmanian Blue Gum"}) ? 0.23 : 0.045;
+    }
+    if (donor == "Dwarf Apple") {
+      // This shrub keeps its broad pairs, which clasp the stem, for life.
+      profile.gumJuvenile = 0.95;
+      profile.petiole = profile.bend = 0.03;
+      profile.width = 0.3;
     }
     if (isOne(donor, {"Red Mallee", "Snow Gum", "Tasmanian Blue Gum"})) {
       const double maturity = p.leaf_age * (p.habit == "sapling" ? 0.19 : 1);
@@ -416,11 +518,13 @@ LeafProfile leafProfile(const Recipe& p) {
   }
   if (p.shape == "needle" && is_native) profile.spruce = spruceShoot(donor, usual);
   if (p.shape == "needle" || p.shape == "pine") {
-    if (is_native) profile.pine = pineShoot(donor, usual);
-    else if (p.shape == "pine") profile.pine = pineShoot(donor, recipeOf(donor));
+    const double width = profile.width.value_or(0.4);
+    if (is_native) profile.pine = pineShoot(donor, usual, width);
+    else if (p.shape == "pine") profile.pine = pineShoot(donor, recipeOf(donor), width);
     if (!profile.pine && leaves.has("pine.length")) {
-      profile.pine = PineShoot{{leaves.number("pine.length"), leaves.number("pine.scale"), leaves.number("pine.aspect")},
-                               leaves.number("pine.needle"), leaves.number("pine.weep")};
+      profile.pine = PineShoot{{leaves.number("pine.length"), leaves.number("pine.scale"), leaves.number("pine.aspect"),
+                                leaves.number("pine.burst") != 0, leaves.number("pine.weep")},
+                               leaves.number("pine.needle")};
     }
     if (!profile.pairs) profile.pairs = p.shape == "pine" ? 7 : 14;
     if (!profile.rise) profile.rise = 0.37;
@@ -460,6 +564,22 @@ LeafProfile leafProfile(const Recipe& p) {
     }
   }
   return profile;
+}
+
+const Row* treeFlower(const Recipe& p) {
+  const Row& row = tables::tree_flowers(p.species);
+  if (!row || !p.asset.empty()) return nullptr;
+  const bool has_own = row.has("own.length");
+  if (p.organ != (has_own ? "flower" : "native")) return nullptr;
+  if (!has_own && (!row.has("colour") || row.has("tips")) && !isFloweringShape(p.shape)) return nullptr;
+  return &row;
+}
+
+const Row* treeFruit(const Recipe& p) {
+  const Row& row = tables::tree_fruit(p.species);
+  if (!row || !p.asset.empty() || p.organ != "native" || p.density <= 0.05) return nullptr;
+  if (isOne(p.habit, {"sapling", "winter", "dead", "charred", "pollarded", "uprooted"})) return nullptr;
+  return &row;
 }
 
 std::string_view organShape(const Recipe& p) {

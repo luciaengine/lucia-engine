@@ -1,4 +1,4 @@
-// Scabious pincushions, hooked burrs and yellow ray flowers. Ported from plants/countries/uk-rosettes.js.
+// Scabious pincushions and yellow ray flowers. Ported from plants/countries/uk-rosettes.js.
 #include "plants/directions.hpp"
 #include "plants/flowers.hpp"
 #include "plants/surfaces.hpp"
@@ -20,12 +20,12 @@ struct Rosettes {
   const std::string_view form = s.text("form");
   const bool devil = form == "succisa", field = form == "knautia", wine = form == "scabiosa";
   const bool mouse = form == "pilosella", rough = form == "leontodon", cat = form == "hypochaeris";
-  const bool goat = form == "tragopogon", autumn = form == "scorzoneroides", burdock = form == "arctium";
+  const bool goat = form == "tragopogon", autumn = form == "scorzoneroides";
   const bool cushion = devil || field || wine;
   const bool dry = p.variant == "dry", buds = p.variant == "buds" || p.variant == "young";
   const double fade = dry ? .96 : p.variant == "faded" ? .48 : 0;
   const Colour leaf = Colour(p.leaf).lerp(Colour("#af8e51"), fade);
-  const Colour stalk = leaf.lerp(Colour(burdock ? "#985852" : "#c7d780"), .32);
+  const Colour stalk = leaf.lerp(Colour("#c7d780"), .32);
   const Colour tips = Colour(p.tips).lerp(Colour("#e2b083"), fade);
   const Colour core{s.text("core")}, straw{"#eee4c9"}, stripe{"#a14b32"};
   const double blade_length = s.number("bladeLength"), blade_width = s.number("bladeWidth");
@@ -53,35 +53,28 @@ struct Rosettes {
                   .flare = goat ? -1.56 : upper ? -.53 : .52, .rows = 14, .torsion = .57 * sin(angle)});
       return;
     }
-    if (burdock) {
-      const V3 joint = base + dir * (length * .43) + up * (length * .31);
-      draw.tube(base, joint, width * .062, width * .039, stalk);
-      base = joint;
-      rise -= length * .31;
-    }
     const V3 side = dir.cross(up);
-    const double depth = mouse || burdock ? 0 : cat ? .47 : rough ? .59 : field ? .81 : .94;
+    const double depth = mouse ? 0 : cat ? .47 : rough ? .59 : field ? .81 : .94;
     const int lobes = cat ? 4 : wine ? 7 : 5;
-    const int rows = depth ? lobes * 8 : burdock ? 26 : 14;
-    const int cols = burdock ? 10 : 6;
+    const int rows = depth ? lobes * 8 : 14;
+    constexpr int cols = 6;
     std::vector<V3> hairs;
     for (int j = 0; j <= rows; ++j) {
       const double t = double(j) / rows;
       const V3 mid = base + dir * (length * t) + up * (t * (rise + length * .48 * (1 - t)));
-      const double flare = 1 + (burdock ? -1.12 : mouse ? 1.4 : .66) * (t - .5);
-      const double span = width * (.012 + pow(sin(t * PI), burdock ? .47 : .64) * flare);
-      const double sweep = burdock ? -1.42 * pow(1 - t, 4) : wine || field ? .53 : autumn ? -.68 : -.32;
+      const double flare = 1 + (mouse ? 1.4 : .66) * (t - .5);
+      const double span = width * (.012 + pow(sin(t * PI), .64) * flare);
+      const double sweep = wine || field ? .53 : autumn ? -.68 : -.32;
       for (int i = 0; i <= cols; ++i) {
         const double x = 2.0 * i / cols - 1;
         const int sign = (x > 0) - (x < 0);
         const double cut = .5 + .5 * cos(circle * lobes * t + sign * .45 + .53 * sin(angle + 9 * t));
         const double y = x * span * (1 - depth * pow(cut, autumn || wine ? .55 : 1.5) * min(1.0, 6 * (1 - t)));
-        const double ripple = burdock ? .094 * sin(t * 28 + x * 4) : .04 * sin(angle + t * 9);
+        const double ripple = .04 * sin(angle + t * 9);
         V3 pos = mid + side * y + dir * (sweep * abs(y));
         pos.y += y * (.19 * x + ripple + .24 * t * sin(angle));
         if (mesh && (rough || mouse || cat) && j % 2 && i % 2) hairs.push_back(pos);
-        const double vein = burdock ? .115 * cos(34 * t - 5 * abs(x)) : 0;
-        point(pos, colour * (i == cols / 2 ? 1.42 : .75 + .38 * t + vein), i, j, cols, rows);
+        point(pos, colour * (i == cols / 2 ? 1.42 : .75 + .38 * t), i, j, cols, rows);
       }
     }
     for (const V3& start : hairs) {
@@ -129,30 +122,6 @@ struct Rosettes {
       const V3 anther = mouth + normal * (r * (.255 + .08 * sin(13 * j)));
       draw.tube(mouth, anther, .014 * r, .007 * r, core, 3);
       draw.bead(anther, normal, r * .027, r * .045, core, 4, 2);
-    }
-  }
-
-  void burr(V3 base, V3 axis, const Frame& around, double r, bool closed) {
-    const V3 centre = base + axis * (r * .73);
-    const Colour hook(dry ? "#805031" : "#958142");
-    draw.bead(centre, axis, .72 * r, .78 * r, leaf, 14, 8);
-    for (int j = 0; j < florets; ++j) {
-      const V3 dir = around(turn * j);
-      const double z = j / florets * 1.64 - .81;
-      const V3 start = centre + dir * (r * .65 * sqrt(1 - z * z)) + axis * (z * .74 * r);
-      const V3 outward = dir * (.44 - z * .24) + axis * (.24 + z * .49);
-      const V3 end = start + outward * r;
-      const V3 crook = end + dir * (.084 * r) + axis * (-.06 * r);
-      draw.tube(start, end, .117 * r, .024 * r, leaf.lerp(straw, .06 + .05 * sin(j)), 5);
-      draw.tube(end, crook, .024 * r, .02 * r, hook, 3);
-      draw.tube(crook, crook + outward * (-.19 * r), .02 * r, .003 * r, hook, 3);
-      if (closed || dry || j % 3) continue;
-      const V3 bud = centre + dir * (.38 * r * sqrt(j / florets)) + axis * (r * .59);
-      const V3 lip = bud + axis * ((.56 + .12 * sin(j)) * r) + dir * (.16 * r);
-      draw.tube(bud, lip, .085 * r, .073 * r, tips * (.89 + .22 * sin(j)), 6);
-      const V3 style = lip + axis * (.28 * r) + dir * (.084 * r);
-      draw.tube(lip, style, .026 * r, .012 * r, core, 3);
-      draw.bead(style, axis, .031 * r, .057 * r, core, 4, 2);
     }
   }
 
@@ -255,23 +224,13 @@ struct Rosettes {
     if (autumn) draw.tube(base - up * .005, base + axis * (radius * .37), radius * .1, radius * .29, stalk);
     const Frame around(axis);
     if (cushion) pincushion(base, axis, around, radius, closed);
-    else if (burdock) burr(base, axis, around, radius, closed);
     else rays(base, axis, around, radius, closed);
-  }
-
-  void cluster(V3 tip, V3 elbow, double angle, int heads) {
-    for (int k = 1; k <= heads; ++k) {
-      const V3 start = tip.lerp(elbow, k * .094);
-      const V3 bud = start + radial(angle + turn * k) * .014;
-      draw.tube(start, bud, max(line, .002), max(line, .0015), stalk, 4);
-      head(bud, angle + turn * k, size * .83, true);
-    }
   }
 
   void grow() {
     const double density = p.density * (p.variant == "sparse" ? .5 : p.variant == "peak" ? 1.4 : 1);
     const int count = density ? max(1, int(rounded(s.number("stems") * density))) : 0;
-    const int branches = burdock ? min(8, int(ceil(7 * density))) : autumn || cat || field || wine ? 2 : 0;
+    const int branches = autumn || cat || field || wine ? 2 : 0;
     for (int i = 0; i < count; ++i) {
       const double a = phase + i * turn + .29 * random();
       const double reach = p.spread * sqrt((i + .16) / count);
@@ -280,26 +239,26 @@ struct Rosettes {
       const double height = s.number("stature") * (i ? .61 + .29 * random() : 1);
       const double bow = (random() - .5) * .22 * p.spread;
       const auto stem = [&](double t) {
-        V3 pos = root + outward * (reach * t * (mouse || burdock ? .13 : .55)) + side * (bow * sin(PI * t));
+        V3 pos = root + outward * (reach * t * (mouse ? .13 : .55)) + side * (bow * sin(PI * t));
         pos.y = height * t;
         pos.x += p.lean * pos.y + (p.variant == "windswept" ? p.spread * .19 * t * t : 0);
         return pos;
       };
       if (mouse) draw.tube({}, root, .005, .003, stalk, 4);
       if (!i || mouse) {
-        const int leaves = mouse ? 7 : burdock ? 6 : 13;
+        const int leaves = mouse ? 7 : 13;
         const double lift = cat || mouse ? .24 : goat ? 1.18 : .59;
         for (int j = 0; j < leaves; ++j) {
           const double length = blade_length * vary(.51) * (1 - .26 * j / leaves);
           foliage(root, a + turn * j, length, length * (.066 + lift * j / leaves));
         }
       }
-      const auto radius = [&](double t) { return max(line, (burdock ? .009 : mouse ? .006 : .0045) * (1 - .58 * t)); };
+      const auto radius = [&](double t) { return max(line, (mouse ? .006 : .0045) * (1 - .58 * t)); };
       for (int j = 0; j < 12; ++j) {
         const double t = j / 12.0;
         const V3 joint = stem(t);
         draw.tube(joint, stem((j + 1) / 12.0), radius(t), radius((j + 1) / 12.0), stalk, 6);
-        if (j && j < 9 && (goat || burdock || (cushion && j % 2))) {
+        if (j && j < 9 && (goat || (cushion && j % 2))) {
           const double bearing = a + j * (cushion ? PI / 4 : turn);
           const double length = blade_length * (1 - t) * vary();
           foliage(joint, bearing, length, length * (goat ? 1.26 : .38), true);
@@ -307,23 +266,21 @@ struct Rosettes {
         }
       }
       head(stem(1), a, size, i > 0);
-      if (burdock) cluster(stem(1), stem(.81), a, 4);
       for (int j = 0; j < branches; ++j) {
-        const double t = burdock ? .28 + .09 * j : (cat ? .54 : .39) + .17 * j + .06 * sin(a);
+        const double t = (cat ? .54 : .39) + .17 * j + .06 * sin(a);
         const V3 from = stem(t);
-        const double angle = a + (burdock ? j * turn : (j ? -1 : 1) * 1.58);
+        const double angle = a + (j ? -1.58 : 1.58);
         const V3 dir = radial(angle);
-        const double span = p.spread * (burdock ? 1 - .72 * t : cat ? .37 : .28) * vary();
+        const double span = p.spread * (cat ? .37 : .28) * vary();
         const V3 tip = stem(t + (1 - t) * (.54 + .36 * random())) + dir * span;
         const V3 elbow = from.lerp(tip, .48) + dir * (span * (cat ? .11 : .21));
-        const double width = max(line, burdock ? .0046 : .0024);
+        const double width = max(line, .0024);
         const double mid_width = max(line, width * .89);
         draw.tube(from, elbow, width, mid_width, stalk, 5);
         draw.tube(elbow, tip, mid_width, max(line, .0019), stalk, 5);
-        if (burdock || cushion) foliage(elbow, angle, blade_length * .41, .042, true);
+        if (cushion) foliage(elbow, angle, blade_length * .41, .042, true);
         else draw.blade(from, up, dir, .022, .006, .038, 0, leaf, {.rows = 4, .cols = 2});
         head(tip, angle, size * .87, true);
-        if (burdock) cluster(tip, elbow, angle, 2 + j % 3);
       }
     }
   }

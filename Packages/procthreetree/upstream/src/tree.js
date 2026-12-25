@@ -6,6 +6,8 @@ import { leafMapKeys, barkMapKeys, cutMapKeys } from './designer.js'
 import { isRigid } from './nature/catalog.js'
 import { conditionMaterial } from './conditions.js'
 import { isRock } from './rocks/catalog.js'
+import { isMineral } from './rocks/minerals/catalog.js'
+import { mineralShader, mineralUniforms } from './rocks/minerals/shader.js'
 import { growthParameters } from './growth.js'
 import * as T from 'three'
 import { isTreeMesh, meshAtlas, plantKind, usesBranchCards } from './plants/catalog.js'
@@ -168,7 +170,7 @@ export class ThreeJSTreeGen extends T.Group {
           'shape',
           'variant',
           ...(this.recipe.frondWidth ? ['frondWidth', 'frondArch', 'unfurl'] : []),
-          ...(this.recipe.planes ? ['density', 'variation'] : []),
+          ...(this.recipe.planes ? ['density', 'variation', 'patchCards'] : []),
           'leaf',
           'tips',
           'bark',
@@ -212,7 +214,7 @@ export class ThreeJSTreeGen extends T.Group {
     ]) {
       const isLeaf = kind === 'leaf'
       const panel = isLeaf ? nativePanel(p) : ''
-      const needles = isLeaf && (!!foliage.userData.coniferShoots || ['kanuka', 'rangiora'].includes(foliageProfile(p).marks) || shootFaces(p))
+      const needles = isLeaf && (!!foliage.userData.coniferShoots || ['kanuka', 'rangiora'].includes(foliageProfile(p).marks) || shootFaces(p)) && !p.leafRounding
       const maps = (this.maps[kind] = prepared[kind] ?? generateMaps(this.recipe, kind))
       const material = new T.MeshStandardMaterial({
         name: kind,
@@ -242,6 +244,8 @@ export class ThreeJSTreeGen extends T.Group {
             '#include <opaque_fragment>',
             'if(graphUnlit>0.5) outgoingLight=diffuseColor.rgb;\n#include <opaque_fragment>',
           )
+        if (p.asset === 'rock') mineralUniforms(shader, p)
+        if (isMineral(p.species)) mineralShader(shader)
         if (p.asset === 'rock') return
         if (panel) {
           shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
@@ -270,7 +274,7 @@ export class ThreeJSTreeGen extends T.Group {
         }
       }
       material.customProgramCacheKey = () =>
-        p.asset === 'rock' ? 'stone' : (p.asset ?? '') + kind + panel + (needles ? 'needles' + (needles === true ? '' : needles) : '') +
+        isMineral(p.species) ? 'mineral' : p.asset === 'rock' ? 'stone' : (p.asset ?? '') + kind + panel + (needles ? 'needles' + (needles === true ? '' : needles) : '') +
         (isLeaf && petalled(p) ? 'flower' + isTreeMesh(p) : '') + (!isLeaf && this.maps.cut ? 'cut' : '')
       if (p.asset === 'rock' && !isLeaf) material.name = 'stone'
       const mesh = new T.Mesh(geo, material)
@@ -303,6 +307,7 @@ export class ThreeJSTreeGen extends T.Group {
       for (const pass of [bark.material, bark.customDepthMaterial, bark.customDistanceMaterial])
         if (pass) pass.needsUpdate = true
     }
+    if (isMineral(this.recipe.species) !== isMineral(recipe.species)) this.children[0].material.needsUpdate = true
     const effective = growthParameters(recipe)
     for (const [target, source] of [
       [this.recipe, recipe],

@@ -3,7 +3,7 @@
 
 namespace treegen {
 
-using std::sqrt;
+using std::max, std::sqrt;
 
 namespace {
 
@@ -40,6 +40,16 @@ struct Shoot {
   double angle, f, spread;  // f: how far out it is, from 0 to 1
 };
 
+// The least half width of a stroke that can be seen in the picture, or none in a model.
+double thinnest(const Herb& h) { return h.is_picture ? 1.1 * h.s.height * h.p.spread / h.p.resolution : 0; }
+
+// A pointed spikelet: a flat scale, turned at random about its stem.
+void drawGlume(Herb& h, const V3& from, const V3& direction, double length, double width, const Colour& colour) {
+  const double half = max(width, thinnest(h));
+  h.draw.strip({from, from + direction * (length * 0.42), from + direction * length}, {half * 0.3, half, half * 0.12},
+               ray(h.random() * 6.28).cross(direction).normalized(), colour);
+}
+
 void drawJuneGrass(Herb& h, const Shoot& shoot, int i) {
   Random& random = h.random;
   const double reach = shoot.spread * (0.21 + random() * 0.29);
@@ -48,36 +58,49 @@ void drawJuneGrass(Herb& h, const Shoot& shoot, int i) {
                h.leaf * (0.7 + random() * 0.68), {.flare = -0.7, .rows = 13, .cols = 2});
   if (i % 9) return;
   h.twig(shoot.base, shoot.end, 0.001);
-  for (int j = 0; j < 31; j++) {
-    const V3 at = shoot.base.lerp(shoot.end, 0.77 + 0.23 * j / 31);
-    h.draw.bead(at + ray(j * turn) * 0.003, up, 0.0034, 0.009, h.tips * (0.76 + random() * 0.45), 5, 3);
+  // Short branches hold shining scales in loose lobes that narrow to the tip.
+  for (int j = 0; j < 130; j++) {
+    const double t = j / 130.0;
+    const V3 out = ray(j * turn);
+    const double lobe = (0.0026 + 0.0062 * std::pow(std::sin(PI * (0.1 + 0.84 * t)), 0.8)) *
+                        (0.82 + 0.3 * std::sin(t * 38 + j * turn));
+    const V3 at = shoot.base.lerp(shoot.end, 0.77 + (0.99 - 0.77) * t) + out * (lobe * (0.2 + 0.6 * random()));
+    drawGlume(h, at, (up + out * 0.62).normalized(), 0.0088, 0.0017, h.tips * (1 + 0.5 * random()));
   }
 }
 
 void drawIndianGrass(Herb& h, const Shoot& shoot, int i) {
   Random& random = h.random;
   const auto& [base, end, out, a, f, spread] = shoot;
-  const double rise = 0.56 + 0.51 * random();
-  h.draw.blade(base, up, out, 0.085 + 0.25 * f, h.s.width / 2, rise, 0.12, h.leaf * (0.76 + random() * 0.56),
-               {.shape = 0.32, .flare = -1, .rows = 11, .cols = 2});
-  if (i % 13) return;
+  const double length = 0.5 + 0.5 * random();
+  const Colour colour = h.leaf * (0.76 + random() * 0.56);
+  h.draw.blade(base, up, out, (0.12 + 0.42 * f) * length, h.s.width * 0.36, 0.98 * length * (1 - 0.62 * f * f),
+               0.1 + 0.24 * f * length, colour,
+               {.shape = 0.32, .flare = -1, .rows = 11, .cols = 2, .torsion = random() - 0.5});
+  if (i % 9) return;
   h.twig(base, end, 0.003);
   for (int k = 1; k <= 3; k++)
     h.draw.blade(base.lerp(end, 0.18 * k), up, ray(a + k * turn), 0.24, 0.008, 0.31, 0.08, h.leaf);
-  for (int j = 0; j < 31; j++) {
-    const double u = j / 31.0;
-    const V3 at = base.lerp(end, 0.84 + 0.16 * u);
-    const V3 tip = at + ray(j * turn) * ((0.023 + 0.058 * random()) * sqrt(1 - u)) + up * (0.08 * (1 - u));
-    h.twig(at, tip, 0.0008, h.tips);
-    for (int k = 0; k < 4; k++) h.draw.bead(tip.lerp(at, k / 6.0), up, 0.0027, 0.008, h.tips, 5, 3);
+  // A dense, narrow plume of bronze.
+  const double thread = thinnest(h);
+  for (int j = 0; j < 44; j++) {
+    const double u = j / 44.0;
+    const V3 at = base.lerp(end, 0.82 + 0.18 * u);
+    const V3 direction = (up + ray(j * turn) * (0.34 + 0.2 * random())).normalized();
+    const V3 tip = at + direction * ((0.085 + 0.035 * random()) * (1 - 0.72 * u));
+    h.draw.strip({at, tip}, {max(0.0006, thread), max(0.0004, thread * 0.6)}, ray(j * turn + 1.57), h.tips);
+    for (int k = 0; k < 6; k++) {
+      const V3 along = (direction + ray(k * turn + j) * 0.3).normalized();
+      drawGlume(h, at.lerp(tip, 0.2 + 0.16 * k), along, 0.0155, 0.0022, h.tips * (0.8 + 0.5 * random()));
+    }
   }
 }
 
 void drawLowSedge(Herb& h, const Shoot& shoot, int i) {
   Random& random = h.random;
-  const double height = h.s.height, f = shoot.f;
-  const double reach = shoot.spread * (0.41 + 0.31 * random()), rise = height * (0.86 - 0.85 * f + 0.1 * random());
-  h.draw.blade(shoot.base, up, shoot.out, reach, h.s.width / 2, rise, height * (0.11 + 0.29 * f),
+  const double height = h.s.height, reach = height * h.p.spread * (0.12 + 0.4 * random());
+  const double rise = height * (0.2 + 0.42 * random() - 0.3 * shoot.f), arch = height * (0.2 + 0.3 * random());
+  h.draw.blade(shoot.base, up, shoot.out, reach, h.s.width / 2, rise, arch,
                (i % 19 ? h.leaf : h.tips) * (0.62 + 0.89 * random()),
                {.shape = 0.31, .flare = -1, .rows = 10, .cols = 1});
 }

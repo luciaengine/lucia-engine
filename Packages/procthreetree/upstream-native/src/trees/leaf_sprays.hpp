@@ -7,6 +7,7 @@ namespace treegen::leaf {
 // What a spot of a picture shows.
 struct Mark {
   bool is_leaf = false;  // or air
+  double cover = 1;      // how much of the spot the leaf fills
   double vein = 0;
   double tone = 0;    // moves the colour from the leaves towards the tips
   double pollen = 0;  // of flowers

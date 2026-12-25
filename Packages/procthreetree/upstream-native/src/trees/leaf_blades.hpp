@@ -6,7 +6,8 @@ namespace treegen::leaf {
 
 class Blades {
  public:
-  explicit Blades(const Design& design);
+  // `n` is how many texels wide the whole picture is.
+  Blades(const Design& design, int n);
   Mark draw(const Spot& spot) const;
 
  private:
@@ -35,6 +36,7 @@ class Blades {
   double network(const Spot& spot) const;
 
   const Design& design_;
+  const int n_;
   Kind kinds_[4];
   bool has_own_shape_;  // such as a paddle or a fan
   bool has_pointed_heart_;

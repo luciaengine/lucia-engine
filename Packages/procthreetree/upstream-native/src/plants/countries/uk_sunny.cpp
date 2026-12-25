@@ -22,10 +22,10 @@ struct SunnyPlant {
   Surfaces draw;
   bool is_picture;
 
-  const bool globe = s.is("form", "globe"), marsh = s.is("form", "cinquefoil");
+  const bool marsh = s.is("form", "cinquefoil");
   const bool sax = s.is("form", "saxifrage"), heart = s.is("form", "celandine");
   const bool runner = s.is("form", "runner"), tall = s.is("form", "loosestrife");
-  const bool winged = s.is("form", "winged"), wort = winged || s.is("form", "perforate");
+  const bool wort = s.is("form", "perforate");
   const double blade_length = s.number("bladeLength"), blade_width = s.number("bladeWidth");
   const double size = s.number("size");
   const int count = int(s.number("count"));
@@ -39,7 +39,7 @@ struct SunnyPlant {
 
   // Both balanced cards and reduced closeups sample the projected atlas.
   const double line = is_picture ? 2.25 * s.number("spread") * (1 / (p.resolution - 8)) : 0;
-  const double girth = runner ? 0.014 : sax || heart ? 0.009 : marsh ? 0.006 : globe ? 0.004 : 0.003;
+  const double girth = runner ? 0.014 : sax || heart ? 0.009 : marsh ? 0.006 : 0.003;
 
   double width(double factor) const { return max(girth * factor, line); }
   double vary(double range = 0.5) { return 1 + (random() - 0.5) * range * p.variation; }
@@ -73,23 +73,22 @@ struct SunnyPlant {
     const double half = blade_width * scale;
     const Colour shade = colour * vary(0.82);
     const double rise = len * lift;
-    if (heart || sax || globe || marsh) {
-      const double petiole = heart ? 1.2 : sax ? 0.22 : marsh ? 0.87 : 0.63;
+    if (heart || sax || marsh) {
+      const double petiole = heart ? 1.2 : sax ? 0.22 : 0.87;
       const V3 end = at(base, a, len * petiole, rise);
       draw.tube(base, end, width(0.53), width(0.36), stalk, 4);
       if (heart || sax) return fan(end, a, len, half, len * (0.77 * random() - 0.25), shade);
-      // Separate pairs down a rachis on Comarum, deeply split palmate lobes on Trollius.
+      // Separate pairs down a rachis on Comarum.
       const int pairs = scale < 0.64 ? 1 : 2;
       for (int j = -pairs; j <= pairs; ++j) {
         const int k = std::abs(j);
-        const V3 joint = marsh ? end.lerp(base, k * 0.31) : end;
+        const V3 joint = end.lerp(base, k * 0.31);
         const int sign = (j > 0) - (j < 0);
-        const V3 axis = radial(a + (marsh ? sign * (0.71 + 0.28 * k) : j * 0.81));
+        const V3 axis = radial(a + sign * (0.71 + 0.28 * k));
         const double length = len * (1 - 0.14 * k);
         const double height = length * (0.59 * random() - 0.21);
         draw.blade(joint, up, axis, length, half * (1 - 0.1 * k), height, length * 0.17, shade,
-                   {.serration = marsh ? 0.24 : 0.49, .flare = 0.46, .rows = marsh ? 16 : 10,
-                    .torsion = 0.58 * sin(j + a)});
+                   {.serration = 0.24, .flare = 0.46, .rows = 16, .torsion = 0.58 * sin(j + a)});
       }
       return;
     }
@@ -146,21 +145,21 @@ struct SunnyPlant {
         outer.torsion = wort ? 0.24 : 0.15;
         outer.ripple = wort ? 0 : 0.062;
         draw.blade(base, axis, dir, length, wide * r, rise, -0.075 * r, core, outer);
-        if (wort && !winged && !is_picture) glands(base, axis, around, angle, r, length, wide, rise);
+        if (wort && !is_picture) glands(base, axis, around, angle, r, length, wide, rise);
       }
     }
   }
 
   void bloom(const V3& base, double a, double scale = 1, bool late = false) {
     const double r = max(size, line * (wort ? 2.9 : 2.45)) * scale * vary(0.32);
-    const double tilt = globe || sax ? 0.25 : runner || heart || marsh ? 0.56 : 0.84;
+    const double tilt = sax ? 0.25 : runner || heart || marsh ? 0.56 : 0.84;
     const V3 axis = (up + radial(a) * (tilt * vary(1.5))).normalized();
     const Frame around(axis);
     const double phase = random() * PI * 2;
     const bool closed = buds || late;
-    const V3 centre = base + axis * ((globe ? 0.94 : 0.17) * r);
+    const V3 centre = base + axis * (0.17 * r);
     draw.bead(base, axis, 0.23 * r, 0.21 * r, stalk, 6, 3);
-    if (!globe && !sax) {
+    if (!sax) {
       const int sepals = heart ? 3 : 5;
       for (int j = 0; j < sepals; ++j) {
         const V3 dir = around(phase + (j + 0.5) * 2 * PI / sepals);
@@ -169,29 +168,17 @@ struct SunnyPlant {
       }
     }
     if (dry || closed) {
-      const Colour coat = dry ? core : stalk.lerp(tips, globe || marsh ? 0.64 : 0.24);
-      const int lobes = dry && (globe || heart || marsh) ? 11 : 1;
+      const Colour coat = dry ? core : stalk.lerp(tips, marsh ? 0.64 : 0.24);
+      const int lobes = dry && (heart || marsh) ? 11 : 1;
       for (int j = 0; j < lobes; ++j) {
         const V3 dir = (axis + around(j * turn) * (lobes > 1 ? 0.56 : 0)).normalized();
-        const double span = globe ? 0.64 : 0.34;
+        constexpr double span = 0.34;
         draw.bead(base + dir * (r * span), dir, (lobes > 1 ? 0.132 : span) * r, span * r, coat, 7, 4,
                   dry && !runner ? "cone" : "ribbed");
       }
       return;
     }
     const Colour colour = tips * (1 + 0.12 * sin(phase));
-    if (globe) {
-      // Bow outwards along the axis and curl back over the nectaries.
-      draw.bead(centre, axis, 0.54 * r, 0.6 * r, core);
-      for (int j = 0; j < count; ++j) {
-        const bool inner = j >= 6;
-        draw.blade(base, around(phase + j * turn), axis, (1.76 + 0.18 * sin(j)) * r, 0.63 * r,
-                   (inner ? 0.19 : 0.54) * r, (inner ? 0.58 : 0.71) * r, core,
-                   {.panel = 1, .shape = 0.56, .fold = -0.43, .ripple = 0.043, .rows = 14, .cols = 8,
-                    .torsion = 0.15, .tip_colour = colour * (1 + 0.14 * cos(j))});
-      }
-      return;
-    }
     petals(base, axis, around, phase, r, colour);
     draw.bead(centre, axis, (marsh ? 0.28 : 0.19) * r, (marsh ? 0.24 : 0.145) * r, core, 8, 4);
     if (marsh || heart) {
@@ -276,14 +263,7 @@ struct SunnyPlant {
         node += radial(a + PI / 2) * (bend * sin(t * PI));
         node.x += node.y * p.lean + drift * t * t;
         const double radius = width(1 - 0.53 * t);
-        draw.tube(prev, node, width(1 - 0.53 * (j - 1) / nodes), radius, stalk, winged || sax ? 4 : 6);
-        if (winged && !is_picture) {
-          const Frame corner((node - prev).normalized());
-          for (int k = 0; k < 4; ++k) {
-            const V3 offset = corner(k * PI / 2) * radius;
-            draw.tube(prev + offset, node + offset, radius * 0.39, radius * 0.35, leaf, 3);
-          }
-        }
+        draw.tube(prev, node, width(1 - 0.53 * (j - 1) / nodes), radius, stalk, sax ? 4 : 6);
         prev = node;
         const double angle = a + j * (wort || sax ? PI / 2 : turn);
         if (runner) {
@@ -297,9 +277,9 @@ struct SunnyPlant {
             draw.tube(node, tip, width(0.68), width(0.49), stalk, 5);
             bloom(tip, dir, 1, j == 5);
           }
-        } else if (heart || globe || marsh) {
+        } else if (heart || marsh) {
           if (j <= (heart ? 3 : 6)) foliage(node, angle, 1.29 - 0.93 * t, 0.14 + 0.97 * random());
-          if (j == 1 && (globe || heart)) foliage(node, angle + PI, 1.16, 0.22 + 0.33 * random());
+          if (j == 1 && heart) foliage(node, angle + PI, 1.16, 0.22 + 0.33 * random());
           if (marsh && j >= 5 && j <= 7) {
             const V3 tip = at(node, angle, 0.13 * vary(), (height - node.y) * 0.54);
             draw.tube(node, tip, width(0.68), width(0.44), stalk, 5);

@@ -29,7 +29,7 @@ Stem::Stem(const Recipe& recipe, std::string_view form, bool is_wild, double ang
       sweep_(recipe.variant == "windswept" ? 0.21 : 0) {
   // How far from the middle it starts, and how much further it leans out.
   if (form == "twin") foot_ = 0.84, reach_ = 0;
-  else if (is_wild) foot_ = 0.23, reach_ = form == "spire" ? 0.4 : 0.42;
+  else if (is_wild) foot_ = 0.23, reach_ = 0.42;
   else if (recipe.species == "Blue Flag Iris") foot_ = 0.37, reach_ = 0.065;
   else foot_ = 0.25, reach_ = 0.54;
 }
@@ -62,11 +62,9 @@ struct Foliage {
   std::string_view form;
   bool is_iris = form == "iris", is_torch = form == "torch";
   bool is_fan = is_iris || is_torch || form == "bells";   // straps that stand up
-  bool is_marsh = form == "marsh" || form == "fiveSpot";  // one round leaf on a stalk
-  bool is_fine = form == "cup" || form == "anemone";      // feathery
-  bool is_basal = is_fan || form == "gerbera" || form == "woodPoppy" || form == "anemone" || form == "marsh" ||
-                  form == "eye" || form == "wool";  // all from the ground
-  int count = is_torch ? 11 : is_fan ? 6 : form == "bract" ? 4 : is_basal ? 6 : form == "raceme" ? 13 : 8;
+  bool is_fine = form == "cup";                          // feathery
+  bool is_basal = is_fan || form == "eye";               // all from the ground
+  int count = is_torch ? 11 : is_basal ? 6 : form == "bract" ? 4 : 8;
 };
 
 class Leaf {
@@ -84,7 +82,6 @@ class Leaf {
 
  private:
   void threefold();
-  void lobed();
   void strap();
   void round();
   void simple();
@@ -99,15 +96,9 @@ class Leaf {
 
 void Leaf::draw() {
   const std::string_view form = f_.form;
-  if (form == "ice") {
-    for (const double angle : {angle_, angle_ + PI})
-      draw_.blade(root_, up, ray(angle), length_, 0.032, 0.069, 0.032, colour_, {.shape = 0.45, .fold = 0.9});
-  } else if (form == "primrose") {
-    draw_.blade(root_, up, side_, length_, 0.071, 0.021, 0.013, colour_, {.shape = 0.48, .fold = 0.16});
-  } else if (form == "tormentil" || form == "tickseed") threefold();
-  else if (form == "gerbera" || form == "woodPoppy") lobed();
+  if (form == "tickseed") threefold();
   else if (kind_.is_fan || form == "bract") strap();
-  else if (kind_.is_marsh) round();
+  else if (form == "fiveSpot") round();
   else simple();
 }
 
@@ -115,17 +106,8 @@ void Leaf::threefold() {
   const V3 joint = root_ + side_ * (length_ * 0.53) + up * 0.058;
   draw_.tube(root_, joint, 0.003, 0.002, f_.leaf);
   for (const double angle : {-0.84, 0.0, 0.84})
-    draw_.blade(joint, up, ray(angle_ + angle), length_ * 0.62, f_.form == "tormentil" ? 0.034 : 0.014, 0.032, 0.012,
-                colour_, {.ripple = 0.27, .rows = 7, .cols = 4});
-}
-
-void Leaf::lobed() {
-  const V3 end = root_ + side_ * (length_ * 1.32) + up * 0.13;
-  draw_.tube(root_, end, 0.005, 0.002, f_.leaf);
-  for (const double step : {0.33, 0.63, 0.92})
-    for (const double sign : {-1.0, 1.0})
-      draw_.blade(root_.lerp(end, step), up, ray(angle_ + sign * (1.27 - step * 0.68)), 0.105,
-                  f_.form == "gerbera" ? 0.038 : 0.055, 0.042, 0.012, colour_, {.ripple = 0.25, .rows = 6, .cols = 4});
+    draw_.blade(joint, up, ray(angle_ + angle), length_ * 0.62, 0.014, 0.032, 0.012, colour_,
+                {.ripple = 0.27, .rows = 7, .cols = 4});
 }
 
 void Leaf::strap() {
@@ -138,16 +120,16 @@ void Leaf::strap() {
               style);
 }
 
+// One round leaf on a stalk.
 void Leaf::round() {
-  const bool is_low = f_.form == "fiveSpot";
-  const V3 joint = root_ + side_ * length_ + up * (is_low ? 0.035 : 0.08 + f_.random() * 0.29);
+  const V3 joint = root_ + side_ * length_ + up * 0.035;
   draw_.tube(root_, joint, 0.004, 0.002, f_.leaf);
-  draw_.blade(joint, up, side_, is_low ? 0.085 : 0.18, is_low ? 0.05 : 0.103, 0.036, -0.018, colour_,
+  draw_.blade(joint, up, side_, 0.085, 0.05, 0.036, -0.018, colour_,
               {.shape = 0.38, .fold = 0.37, .flare = -0.56, .ripple = 0.07});
 }
 
 void Leaf::simple() {
-  const double width = kind_.is_fine ? 0.009 : f_.form == "raceme" ? 0.015 : kind_.is_basal ? 0.03 : 0.023;
+  const double width = kind_.is_fine ? 0.009 : kind_.is_basal ? 0.03 : 0.023;
   const double rise = kind_.is_basal ? 0.2 * f_.random() + 0.068 : length_ * 0.43;
   draw_.blade(root_, up, side_, length_, width, rise, 0.032, colour_, {.ripple = 0.1});
   if (!kind_.is_fine) return;
@@ -175,31 +157,26 @@ void drawFoliage(Flower& f, const Stem& stem, int index) {
     const double t = double(k) / kind.count;
     const double a = kind.is_fan ? index * turn + k * PI + 0.2 * random() : index * turn + k * turn;
     const V3 root = stem(kind.is_basal ? 0.035 : 0.08 + t * 0.73);
-    if (f.form == "wool" && k < 4)
-      f.draw.blade(stem(0.3 + 0.153 * k), up, ray(a), 0.072, 0.021, 0.13 - 0.019 * k, 0.011, f.leaf * 1.36);
     const double length = (0.14 + 0.093 * random()) * (1 - 0.62 * t);
     const Colour colour = f.leaf * ((0.64 + 0.7 * random()) * (0.88 + 0.36 * t));
     Leaf(f, kind, root, a, length, colour).draw();
   }
 }
 
-// A second flower of a poppy or cornflower that is still closed, on a stalk of its own.
+// A second flower of a cornflower that is still closed, on a stalk of its own.
 void drawBud(Flower& f, const Stem& stem, const V3& out, double height, double r) {
-  const bool is_erect = f.p.species == "California Poppy";
   const V3 origin = stem(0.59), bend = origin + out * 0.07 + up * (height * 0.27);
-  const V3 hook = bend + out * (is_erect ? 0.014 : 0.041) + up * (is_erect || f.form == "fringe" ? 0.046 : -0.04);
+  const V3 hook = bend + out * 0.041 + up * 0.046;
   f.draw.tube(origin, bend, 0.0031, 0.0026, f.leaf, 4);
   f.draw.tube(bend, hook, 0.0026, 0.0021, f.leaf, 4);
-  if (is_erect) f.draw.tube(hook, hook + up * (r * 0.69), r * 0.15, 0.0006, f.leaf * 1.16, 7);
-  else f.draw.bead(hook, up, r * 0.19, r * 0.29, f.leaf * 1.21, 7, 5, "ribbed");
+  f.draw.bead(hook, up, r * 0.19, r * 0.29, f.leaf * 1.21, 7, 5, "ribbed");
 }
 
 // The height of the stems, as a share of the whole plant.
 double statureOf(const Flower& f, bool is_clustered) {
   if (f.wild) return f.wild->stature;
   if (f.s.stature) return *f.s.stature;
-  if (f.form == "ice" || f.form == "primrose") return 0.55;
-  return f.form == "wool" ? 0.62 : is_clustered ? 0.6 : 0.86;
+  return is_clustered ? 0.6 : 0.86;
 }
 
 }  // namespace
@@ -225,7 +202,7 @@ void drawFlowers(const Recipe& p, Sink& sink, Random& random) {
   const double stature = statureOf(flower, head);
   const double girth = form == "bract" || form == "torch" ? 0.01 : 0.0043;
   // In the bed that was surveyed, a head of bergamot is 35 mm wide and not 14 cm.
-  const double size = (p.prairie_mesh ? 0.017 : s.size) * (form == "wool" ? 1.32 : wild && form == "daisy" ? 1.14 : 1);
+  const double size = (p.prairie_mesh ? 0.017 : s.size) * (wild && form == "daisy" ? 1.14 : 1);
   const double phase = random() * PI * 2;
   for (int i = 0; i < count; i++) {
     const V3 out = ray(i * turn + phase + 0.23 * random());
@@ -240,7 +217,7 @@ void drawFlowers(const Recipe& p, Sink& sink, Random& random) {
     const V3 top = stem(1);
     const double r = size * (0.9 + random() * 0.34);
     const Colour colour = tips * (1 + (random() - 0.5) * p.variation * 0.68);
-    if (wild && (form == "cup" || form == "fringe") && i % 3 == 1) drawBud(flower, stem, out, height, r);
+    if (form == "fringe" && i % 3 == 1) drawBud(flower, stem, out, height, r);
     if (p.variant == "buds" && i % 4 != 0) {
       draw.bead(top, up, r * 0.27, r * 0.52, colour);
       draw.bead(top + up * (-r * 0.27), up, r * 0.29, r * 0.32, flower.leaf);

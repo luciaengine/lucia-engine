@@ -21,7 +21,7 @@ struct FlowerRow {
   double blade_length, blade_width;
 };
 
-// Ten common wildflowers have leaves of their own: `profiles` in plants/wildflowers.js.
+// Six common wildflowers have leaves of their own: `profiles` in plants/wildflowers.js.
 struct WildHabit {
   std::string_view species;
   double stems, stature;  // how many, and the height of the first flower
@@ -52,16 +52,15 @@ struct Flower {
   Colour leaf, core;
 };
 
-// One flower with its petals around a centre. Those that make up a larger head are `small`.
-void drawBlossom(Flower& flower, const V3& base, const V3& axis, double radius, const Colour& colour,
-                 bool is_small = false);
+// One flower with its petals around a centre.
+void drawBlossom(Flower& flower, const V3& base, const V3& axis, double radius, const Colour& colour);
 
 // Heads of many florets, or of flowers that hang from the stem. `out` is level and points away from the plant.
-// Null for forms that have a single blossom or a head of those.
+// Null for forms that have a single blossom.
 using HeadDrawer = void (*)(Flower& flower, const V3& base, const V3& out, double radius, const Colour& colour);
 HeadDrawer fieldHead(std::string_view form);      // field_flowers.cpp
 HeadDrawer spireHead(std::string_view form);      // inflorescences.cpp
-HeadDrawer clusteredHead(std::string_view form);  // blossoms.cpp: heads of blossoms
+HeadDrawer clusteredHead(std::string_view form);  // blossoms.cpp
 
 // The leaves of one stem. `index` counts the stems.
 void drawFieldLeaves(Flower& flower, const Stem& stem, int index);  // field_flowers.cpp

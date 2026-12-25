@@ -21,7 +21,7 @@ struct Habit {
 struct HerbRow {
   explicit HerbRow(const Row& cover);
   std::string_view head, shape, arrangement;   // of its flowers and leaves
-  std::string_view tuft, wetland, understory;  // plants with a drawing function of their own
+  std::string_view tuft, understory;          // plants with a drawing function of their own
   double height, spread;
   double stems;
   int nodes, whorl;             // leaves along a stem, and how many share a place
@@ -64,14 +64,12 @@ struct Herb {
   const Recipe& p;
   const HerbRow s;
   Random& random;
-  const double scale;  // from the usual height to that of the recipe
   const bool is_picture;
   const bool has_buds;  // that are all still closed
   const int count;      // of stems
   Colour leaf, tips, core;
   double phase;   // the angle at which the first stem stands
   Recipe scaled;  // what the brush goes by
-  Sink& sink;
   Surfaces draw;
 };
 
@@ -86,7 +84,6 @@ bool drawInflorescence(Herb& herb, const Stalk& stem, double angle);  // herb_sp
 // A whole stem of a plant that covers the floor of a forest. False if the species is none of those.
 bool drawForestHerb(Herb& herb, const V3& base, const V3& end, double angle, int index);  // herb_woodland.cpp
 void drawUnderstory(Herb& herb);                                                          // herb_understory.cpp
-void drawWetland(Herb& herb);                                                             // herb_wetland.cpp
 void drawTuft(Herb& herb);  // herb_tufts.cpp: grasses and sedges
 
 }  // namespace treegen

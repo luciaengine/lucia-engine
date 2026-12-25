@@ -7,6 +7,7 @@ import { regions } from '../src/plants/regions.js'
 import { studyReference } from '../src/studies/index.js'
 import {
   assetCatalog,
+  mineralCatalog,
   countryCatalog,
   brazilBiomes,
   madagascarCollections,
@@ -28,6 +29,8 @@ export const canopyCollection = collection(56, 66)
 export const biomeCollection = collection(66, 86)
 export const centuryCollection = collection(86, 100)
 const byName = (names) => Object.fromEntries(names.map((name) => [name, catalog[name]]))
+const minerals = (type) =>
+  byName(mineralCatalog.filter((s) => !type || s.type === type).map((s) => s.name))
 export const natureCollections = {
   ...natureGroups,
   outback: {
@@ -46,7 +49,6 @@ export const natureCollections = {
     label: 'Wood, fungi and forest floor',
     names: ['fungi', 'deadwood', 'litter', 'mosses'].flatMap((k) => natureGroups[k].names),
   },
-  formations: { label: 'Rock formations', names: formations },
 }
 export const newCollections = Object.fromEntries(
   Object.entries(newGroups).map(([key, group]) => [key, byName(group.names)]),
@@ -145,7 +147,14 @@ export const collections = {
   ...Object.fromEntries(palettes.map(([key], i) => [key, collection(280 + 10 * i, 290 + 10 * i)])),
   regions: collection(230, 280),
   ...Object.fromEntries(regions.map(([key], i) => [key, collection(230 + i * 5, 235 + i * 5)])),
+  formations: byName(formations),
   rocks: { ...collection(210, 230), ...byName(formations) },
+  minerals: minerals(),
+  quartz: minerals('Quartz'),
+  geodes: minerals('Geode'),
+  crystals: minerals('Crystal'),
+  ores: minerals('Ore'),
+  nativeMetals: minerals('Native metal'),
   boulders: collection(210, 218),
   stones: collection(218, 224),
   pebbles: collection(224, 230),

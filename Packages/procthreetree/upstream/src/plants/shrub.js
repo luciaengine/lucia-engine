@@ -48,7 +48,7 @@ function floweringSpray(kind, tip, a, scale, light, blade, j, spike) {
 }
 // Several woody canes emerge from the same root collar. The outer canes
 // spread and arch, while the inner ones fill in the top of the mound.
-export function shrubStem(p, trunk, i, a, { at, limb, spray: dress, blade, r, j, leafRand, bloomCard, cards, tufted }) {
+export function shrubStem(p, trunk, i, a, { at, limb, spray: dress, blade, r, j, leafRand, bloomCard, cards, tufted, bough }) {
   const h = p.height,
     profile = shrubs[p.species],
     kind = profile.bloom
@@ -60,7 +60,20 @@ export function shrubStem(p, trunk, i, a, { at, limb, spray: dress, blade, r, j,
   // Mezereon flowers on bare wood, below one tuft of young leaves per shoot.
   const leafless = !!organs?.flower?.leafless
   const flowering = { at, card: bloomCard, rnd: leafRand, placed: [] }
+  // A card that holds a whole branch needs no wood behind it, only its path.
+  const sideBranch = bough ? bough.path : limb
+  // One card along the branch and a side branch that starts further back.
+  function boughs(line, light, turn) {
+    const step = line.at(-1).clone().sub(line[0]), long = step.length()
+    for (const [t, angle, share] of [[0, 0, 1], [0.34, 0.85 * turn, 0.82]]) {
+      const base = at(line, t), way = step.clone().applyAxisAngle(up, angle)
+      way.y += 0.16 * long * r()
+      way.setLength(Math.min(0.42 * h, Math.max(0.17 * h, share * long + 0.07 * h)))
+      bough.card([base, base.clone().addScaledVector(way, 0.5), base.clone().add(way)], light)
+    }
+  }
   function spray(line, cluster, light, amount, start = 0) {
+    if (bough) return bough.card([at(line, start), at(line, 0.5 + 0.5 * start), line.at(-1)], light)
     const parts = cards ? shareStem(line, (box ? 0.09 : 0.17) * h, at, start) : []
     // Cards with few leaves go on more of the twigs.
     if (cards) amount /= shootFill(p.species)
@@ -190,6 +203,7 @@ export function shrubStem(p, trunk, i, a, { at, limb, spray: dress, blade, r, j,
     if (bare) shrubBloom(p, profile, organs, { shoot: low, m: k, ...flowering })
     else if (!leafless) spray(low, base, 0.84 * lively, (p.variant === 'sparse' ? 0.4 : 1) * (kind === 'bracts' ? 0.6 : arch ? 1.6 : 1.3), 0.2)
   }
+  if (bough) bough.card([0.72, 1, 1.28].map((t) => at(cane, 0.72).lerp(cane.at(-1), (t - 0.72) / 0.28)), 1.1 * lively)
   for (let k = 0; k < p.forks; k++) {
     const v = (k + 0.72 + 0.2 * r()) / p.forks
     const start = at(cane, p.start + (1 - p.start) * v)
@@ -232,7 +246,7 @@ export function shrubStem(p, trunk, i, a, { at, limb, spray: dress, blade, r, j,
     }
     if (kerda) branch.y += h * (0.023 + 0.067 * r())
     if (pilu || ber) branch.y = Math.max(branch.y, 0.085 * h - start.y)
-    const fork = limb(
+    const fork = sideBranch(
       start,
       branch,
       radius * (0.56 - 0.35 * v) * (kerda ? 0.65 : 1),
@@ -273,6 +287,7 @@ export function shrubStem(p, trunk, i, a, { at, limb, spray: dress, blade, r, j,
       }
       continue
     }
+    if (bough) boughs(fork, (0.84 + 0.33 * v) * lively, k % 2 ? 1 : -1)
     const shoots = kerda ? 9 : gugal ? 3 : 5
     for (let m = 0; m < shoots; m++) {
       const base = at(fork, shoots === 5 ? 0.18 + 0.18 * m : (0.9 * (m + 1)) / shoots)
@@ -298,7 +313,7 @@ export function shrubStem(p, trunk, i, a, { at, limb, spray: dress, blade, r, j,
       // A card brings its own stem. Shoots keep theirs when it shows, below a
       // tuft at the tip or without any leaves.
       const leafy = !tufted && (kind === 'forsythia' ? !m : !leafless || m > 2)
-      const shoot = limb(
+      const shoot = sideBranch(
         base,
         twig,
         Math.max(0.0004, radius * (gugal ? 0.19 : 0.14)) * (build.twigs ?? 1),

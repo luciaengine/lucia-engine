@@ -1,4 +1,4 @@
-// UK violets, blue sprays and pendant flowers. Ported from plants/countries/uk-mist.js.
+// Blue sprays and pendant flowers. Ported from plants/countries/uk-mist.js.
 #include "plants/directions.hpp"
 #include "plants/flowers.hpp"
 #include "plants/surfaces.hpp"
@@ -28,14 +28,13 @@ struct Mist {
   double stroke;
 
   const std::string_view form = s.text("form");
-  const bool sweet = form == "sweet", violet = sweet || form == "dog";
   const bool borage = form == "borage", honey = form == "honey", bugloss = form == "bugloss";
-  const bool speedwell = form == "speedwell", barren = form == "barren", fringe = form == "fringe";
-  const bool heart_shaped = violet || barren || fringe || bugloss;
+  const bool speedwell = form == "speedwell", barren = form == "barren";
+  const bool heart_shaped = barren || bugloss;
   const bool buds = p.variant == "buds" || p.variant == "young", dry = p.variant == "dry";
   const double fade = dry ? 0.91 : p.variant == "faded" ? 0.49 : 0;
   const Colour leaf = Colour(p.leaf).lerp(Colour("#afa058"), fade);
-  const Colour stalk = leaf.lerp(Colour(barren || fringe ? "#a54738" : "#bccb80"), 0.32);
+  const Colour stalk = leaf.lerp(Colour(barren ? "#a54738" : "#bccb80"), 0.32);
   const Colour tips = Colour(p.tips).lerp(Colour("#eac6a3"), fade);
   const Colour core = Colour(s.text("core")).lerp(Colour("#925b35"), fade);
   const Colour cream{"#fffbed"}, guide_colour{"#391457"};
@@ -52,7 +51,6 @@ struct Mist {
   void arch(const V3& start, const V3& control, const V3& end, double radius);
   void heart(const V3& base, double a, double scale, double slope);
   void foliage(const V3& node, double a, double scale, double height);
-  void viola(const V3& base, const V3& axis, double r, const Colour& colour);
   void pendant(const V3& base, const V3& axis, double r, const Colour& colour);
   void openFlower(const V3& base, const V3& axis, double r, const Colour& colour);
   void bloom(const V3& base, const V3& axis, double r, double t = 0);
@@ -81,7 +79,7 @@ void Mist::arch(const V3& start, const V3& control, const V3& end, double radius
 }
 
 // Radiating veins meet at the petiole. Tuck the two basal lobes back around it,
-// shortening the midrib for kidney-shaped violet leaves.
+// shortening the midrib.
 void Mist::heart(const V3& base, double a, double scale, double slope) {
   const double length = blade_length * scale, width = blade_width * scale;
   const V3 forward = radial(a), side = radial(a + PI / 2);
@@ -95,11 +93,10 @@ void Mist::heart(const V3& base, double a, double scale, double slope) {
       const double u = 2.0 * i / steps - 1;
       const double angle = 3.06 * u, lobe = cos(7 * PI * u);
       const double vein = pow(max(0.0, lobe), 16);
-      const double edge = fringe ? 0.92 + 0.08 * lobe : 1;
       const double tooth = i % 2 ? (barren ? 0.083 : bugloss ? 0.017 : 0.049) : 0;
-      const double r = t * (edge - tooth) * (1 - 0.93 * pow(u, 12));
+      const double r = t * (1 - tooth) * (1 - 0.93 * pow(u, 12));
       const double x = width * r * sin(angle);
-      const double z = length * r * cos(angle) * (1 - (sweet || fringe ? 0.67 : 0.87) * u * u);
+      const double z = length * r * cos(angle) * (1 - 0.87 * u * u);
       const double lift = slope * z + tilt * x + length * t * (0.49 - 0.63 * t + 0.042 * lobe);
       const V3 pos = base + forward * z + side * x + up * lift;
       Colour colour = tint * (0.72 + 0.32 * t + 0.09 * lobe + 0.065 * cos(i * 3 + j));
@@ -113,7 +110,7 @@ void Mist::heart(const V3& base, double a, double scale, double slope) {
 
 void Mist::foliage(const V3& node, double a, double scale, double height) {
   if (heart_shaped) {
-    const V3 joint = at(node, a, scale * blade_length * (sweet ? 0.55 : 0.71), height);
+    const V3 joint = at(node, a, scale * blade_length * 0.71, height);
     arch(node, at(node, a, scale * 0.038, 0.8 * height), joint, 0.0045 * scale);
     const int sides = barren ? 1 : 0;
     for (int sign = -sides; sign <= sides; ++sign) {
@@ -156,77 +153,20 @@ void Mist::foliage(const V3& node, double a, double scale, double height) {
   }
 }
 
-// The lower violet lip bears nectar guides and continues backwards into a spur.
-void Mist::viola(const V3& base, const V3& axis, double r, const Colour& colour) {
-  const V3 down = lowerLip(axis);
-  const V3 heel = base + down * (0.13 * r);
-  const V3 spur = heel + axis * (sweet ? -0.56 * r : -0.71 * r);
-  const Colour tint = sweet ? colour : Colour("#ece4ff");
-  draw.tube(heel, spur, 0.18 * r, 0.139 * r, tint, 9);
-  draw.bead(spur, axis, 0.145 * r, 0.14 * r, tint);
-  for (int k : {0, -1, 1, -2, 2}) {
-    const bool lower = !k, top = abs(k) == 2;
-    const V3 dir = down.turned(axis, k * (top ? 1.282 : 1.31));
-    const double length = r * (lower ? 1.1 : top ? 1 : 0.94);
-    const double width = lower ? 0.51 : sweet ? 0.404 : 0.367;
-    const BladeStyle petal{.panel = 1,
-                           .notch = lower ? 0.069 : 0.0,
-                           .shape = sweet ? 0.55 : 0.72,
-                           .fold = 0.09,
-                           .flare = 0.96,
-                           .ripple = 0.059,
-                           .rows = 12,
-                           .cols = 8,
-                           .phase = double(k),
-                           .tip_colour = colour};
-    draw.blade(base, axis, dir, length, width * r, 0.19 * r, -0.097 * r,
-               top ? colour : colour.lerp(cream, lower ? 0.43 : 0.14), petal);
-    if (top) continue;
-    for (int m = -2; m <= 2; ++m) {
-      const V3 guide = dir.turned(axis, m * 0.19);
-      const double t = (lower ? 0.62 : 0.41) - 0.052 * abs(m);
-      draw.blade(base + axis * (0.027 * r), axis, guide, length * t, 0.013 * r,
-                 r * t * (0.19 - 0.388 * (1 - t)), -0.097 * r * t * t, guide_colour,
-                 {.panel = 1, .rows = 5, .cols = 2});
-    }
-  }
-  draw.bead(base + axis * (0.063 * r), axis, 0.108 * r, 0.12 * r, core);
-}
-
 void Mist::pendant(const V3& base, const V3& axis, double r, const Colour& colour) {
   const Frame around(axis);
   const V3 mouth = base + axis * (0.84 * r);
-  const Colour wall = fringe ? leaf.lerp(cream, 0.34) : colour;
-  const double width = (fringe ? 0.37 : 0.24) * r;
+  const double width = 0.24 * r;
   const V3 waist = base + axis * (0.48 * r);
-  draw.tube(base, waist, 0.16 * r, 1.13 * width, wall, 12);
-  draw.tube(waist, mouth, 1.13 * width, width, wall, 12);
-  draw.bead(waist, axis, width, 0.27 * r, fringe ? stalk : colour * 0.45);
+  draw.tube(base, waist, 0.16 * r, 1.13 * width, colour, 12);
+  draw.tube(waist, mouth, 1.13 * width, width, colour, 12);
+  draw.bead(waist, axis, width, 0.27 * r, colour * 0.45);
   for (int k = 0; k < 5; ++k) {
     const V3 side = around(2 * PI * k / 5);
     const V3 rim = mouth + side * width;
-    if (fringe) {
-      for (int sign : {-1, 1}) {
-        const V3 dir = around(2 * PI * k / 5 + sign * 0.31);
-        const V3 tip = mouth + dir * (0.29 * r) + axis * (0.162 * r);
-        draw.tube(mouth + dir * width, tip, 0.019 * r, 0.012 * r, cream, 3);
-        draw.bead(tip, axis, 0.032 * r, 0.046 * r, cream, 4, 2);
-      }
-      const V3 fan = rim + axis * (0.18 * r) + side * (0.13 * r);
-      draw.blade(rim, side, axis, 0.23 * r, 0.143 * r, 0.16 * r, -0.02 * r, colour, {.panel = 1, .rows = 4});
-      for (int j = -2; j <= 2; ++j) {
-        const V3 tooth = side.turned(axis, j * 0.31);
-        draw.blade(fan, axis, tooth, (0.41 - 0.058 * abs(j)) * r, 0.045 * r, 0.17 * r, 0.068 * r, colour,
-                   {.panel = 1, .rows = 4, .cols = 2});
-      }
-    } else {
-      draw.blade(rim, side, axis, 0.17 * r, 0.145 * r, -0.018 * r, 0.02 * r, colour,
+    draw.blade(rim, side, axis, 0.17 * r, 0.145 * r, -0.018 * r, 0.02 * r, colour,
                  {.panel = 1, .rows = 5, .tip_colour = colour * 1.7});
-    }
   }
-  if (fringe)
-    for (int sign : {-1, 1})
-      draw.tube(waist, mouth + axis * (0.45 * r) + around(0) * (sign * 0.151 * r), 0.031 * r, 0.018 * r, cream, 4);
 }
 
 void Mist::openFlower(const V3& base, const V3& axis, double r, const Colour& colour) {
@@ -279,9 +219,8 @@ void Mist::bloom(const V3& base, const V3& axis, double r, double t) {
   // Slightly enlarge subpixel flowers on small cards.
   if (stroke) r = max(r, 2.05 * stroke);
   Colour colour = tips * vary();
-  if (fringe) colour = colour.lerp(core, max(0.0, 0.89 - 1.48 * t));
   draw.bead(base - axis * (0.137 * r), axis, r * 0.207, r * 0.141, leaf, 6, 3);
-  if (borage || violet || dry) {
+  if (borage || dry) {
     const V3 down = lowerLip(axis);
     for (int j = 0; j < 5; ++j) {
       const V3 dir = down.turned(axis, (2 * j + 1) * PI / 5);
@@ -302,8 +241,7 @@ void Mist::bloom(const V3& base, const V3& axis, double r, double t) {
   } else if (closed) {
     const Colour tint = leaf.lerp(colour, buds ? 0.24 : 0.59);
     draw.bead(base + axis * (0.31 * r), axis, 0.257 * r, 0.42 * r, tint, 7, 4, "cone");
-  } else if (violet) viola(base, axis, r, colour);
-  else if (fringe || honey) pendant(base, axis, r, colour);
+  } else if (honey) pendant(base, axis, r, colour);
   else openFlower(base, axis, r, colour);
 }
 
@@ -337,16 +275,16 @@ void Mist::cyme(const V3& root, double a) {
 }
 
 void Mist::raceme(const V3& root, double a, double rise) {
-  const int flowers = fringe ? 19 : barren ? 7 : 8;
+  const int flowers = barren ? 7 : 8;
   V3 prev = root;
   for (int j = 0; j < flowers; ++j) {
     const double t = double(j) / (flowers - 1);
-    const V3 joint = at(root, a, (fringe ? 0.088 : 0.137) * t * (0.56 + 0.44 * t), rise * t);
+    const V3 joint = at(root, a, 0.137 * t * (0.56 + 0.44 * t), rise * t);
     if (j) stem(prev, joint, 0.0035 - 0.0018 * t);
     prev = joint;
     const double b = a + j * turn;
-    const double reach = (fringe ? 0.021 : barren ? 0.09 : 0.069) * (1 - 0.55 * t) * vary();
-    const double lift = (barren ? -0.86 : fringe ? 0.26 : 0.68) + 0.68 * (random() - 0.5);
+    const double reach = (barren ? 0.09 : 0.069) * (1 - 0.55 * t) * vary();
+    const double lift = (barren ? -0.86 : 0.68) + 0.68 * (random() - 0.5);
     const V3 axis = (radial(b) + up * lift).normalized();
     const V3 base = at(joint, b, reach, reach * (barren ? -0.26 : 0.57));
     if (barren) arch(joint, at(joint, b, reach * 0.92, 0.049), base, 0.00175);
@@ -366,20 +304,18 @@ void Mist::shoot(double a, double spread, double height) {
     if (p.variant == "windswept") pos.x += (0.21 * p.spread - 0.25 * pos.x) * t * t;
     return pos;
   };
-  const double girth = borage || honey ? 0.008 : violet ? 0.007 : 0.0049;
+  const double girth = borage || honey ? 0.008 : 0.0049;
   const auto radius = [girth](int j) { return girth * (1 - 0.051 * j); };
-  for (int j = 0; j < (fringe ? 5 : 10); ++j) {
+  for (int j = 0; j < 10; ++j) {
     const V3 node = point(j / 10.0);
     stem(node, point((j + 1) / 10.0), radius(j), radius(j + 1));
     const double b = a + j * (speedwell ? PI / 2 : turn);
     if (heart_shaped) {
       if (j < 2) {
-        const V3 base = sweet && !j ? at(node, a, spread * 0.19, 0.014) : point(0);
-        if (sweet && !j) arch(node, at(node, a, spread * 0.14, 0.035), base, 0.006);
         const double rise = (barren ? 0.26 : 0.17) + 0.24 * random();
         const double scale = vary();
-        foliage(base, b, scale, rise * (fringe ? 0.61 : 1));
-      } else if (((violet && !sweet) || bugloss) && (j == 3 || j == 6)) {
+        foliage(point(0), b, scale, rise);
+      } else if (bugloss && (j == 3 || j == 6)) {
         foliage(node, b, 0.74 - 0.063 * j, 0.091);
       }
     } else if (j > 0) {
@@ -389,16 +325,7 @@ void Mist::shoot(double a, double spread, double height) {
       if (speedwell) foliage(node, b + PI, scale, 0.26);
     }
   }
-  if (violet) {
-    const V3 top = point(1);
-    const V3 base = at(top, a, 0.081, -0.028);
-    const V3 axis = (radial(a) + up * (0.05 + 0.45 * random())).normalized();
-    arch(top, at(top, a, 0.044, 0.069), base - axis * 0.011, 0.005);
-    const double r = size * vary(0.32);
-    bloom(base, axis, r);
-  } else if (fringe) {
-    raceme(point(0.5), a, 0.5 * height);
-  } else if (speedwell) {
+  if (speedwell) {
     for (int sign : {-1, 1}) raceme(point(0.9), a + sign * 1.37, height * 0.78);
   } else {
     for (int side : {0, -1, 1}) {

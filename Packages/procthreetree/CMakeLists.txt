@@ -11,9 +11,34 @@ file(GLOB_RECURSE PROCTHREETREE_NATIVE_SRC CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/upstream-native/pbr/src/*.cpp")
 if(APPLE)
     # Apple libc++ gates floating-point std::from_chars(..., double&) on macOS 26.0+.
-    # Keep upstream-native/src/table.cpp verbatim and use a C-locale strtod_l shim on Apple.
+    # Keep upstream-native sources verbatim and use C-locale strtod_l shims on Apple.
     list(FILTER PROCTHREETREE_NATIVE_SRC EXCLUDE REGEX "upstream-native/src/table\\.cpp$")
     list(APPEND PROCTHREETREE_NATIVE_SRC "${CMAKE_CURRENT_SOURCE_DIR}/Core/TreeGenTableCompat.cpp")
+
+    set(_procthreetree_wild_plan_src "${CMAKE_CURRENT_SOURCE_DIR}/upstream-native/src/plants/wild_plan.cpp")
+    set(_procthreetree_wild_plan_compat "${CMAKE_CURRENT_BINARY_DIR}/TreeGenWildPlanCompat.cpp")
+    file(READ "${_procthreetree_wild_plan_src}" _procthreetree_wild_plan_text)
+    string(FIND "${_procthreetree_wild_plan_text}" "std::from_chars(at, end, value)" _procthreetree_wp_pos)
+    if(_procthreetree_wp_pos EQUAL -1)
+        message(FATAL_ERROR "Expected std::from_chars(at, end, value) in ${_procthreetree_wild_plan_src}")
+    endif()
+    string(REPLACE "std::from_chars(at, end, value)"
+                   "treegen_apple_compat::FromCharsDouble(at, end, value)"
+                   _procthreetree_wild_plan_patched
+                   "${_procthreetree_wild_plan_text}")
+    set(_procthreetree_wild_plan_out "#include \"TreeGenAppleFromChars.hpp\"\n${_procthreetree_wild_plan_patched}")
+    set(_procthreetree_wild_plan_write TRUE)
+    if(EXISTS "${_procthreetree_wild_plan_compat}")
+        file(READ "${_procthreetree_wild_plan_compat}" _procthreetree_wild_plan_existing)
+        if(_procthreetree_wild_plan_existing STREQUAL _procthreetree_wild_plan_out)
+            set(_procthreetree_wild_plan_write FALSE)
+        endif()
+    endif()
+    if(_procthreetree_wild_plan_write)
+        file(WRITE "${_procthreetree_wild_plan_compat}" "${_procthreetree_wild_plan_out}")
+    endif()
+    list(FILTER PROCTHREETREE_NATIVE_SRC EXCLUDE REGEX "upstream-native/src/plants/wild_plan\\.cpp$")
+    list(APPEND PROCTHREETREE_NATIVE_SRC "${_procthreetree_wild_plan_compat}")
 endif()
 add_library(ProcThreeTreeUpstreamNative STATIC ${PROCTHREETREE_NATIVE_SRC})
 set_target_properties(ProcThreeTreeUpstreamNative PROPERTIES
@@ -31,6 +56,9 @@ target_include_directories(ProcThreeTreeUpstreamNative
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/upstream-native/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/upstream-native/pbr/src")
+if(APPLE)
+    target_include_directories(ProcThreeTreeUpstreamNative PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Core")
+endif()
 target_compile_definitions(ProcThreeTreeUpstreamNative PUBLIC TG_BUILD TG_PBR_BUILD)
 if(MSVC)
     target_compile_options(ProcThreeTreeUpstreamNative PRIVATE /permissive- /utf-8 /fp:precise /bigobj /W3 /WX-)

@@ -1,6 +1,5 @@
 // The leaves of herbs: `foliage` in plants/herb.js.
 #include "plants/herb.hpp"
-#include "plants/leaf_veins.hpp"
 
 namespace treegen {
 
@@ -94,31 +93,6 @@ void drawLeaflets(Herb& h, const Leaf& leaf) {
   }
 }
 
-// Wild Geranium. The outer leaves of its rosette are lower, and the inner ones rise through them.
-void drawGeraniumLeaf(Herb& h, const Leaf& leaf) {
-  const double tier = h.random(), l = leaf.length;
-  const V3 hub = leaf.is_basal ? leaf.at + leaf.out * (l * (2.7 - 1.7 * tier)) + up * (h.s.height * (0.1 + 0.66 * tier))
-                               : leaf.at + leaf.out * (l * 0.96) + up * (l * (2.6 + 1.7 * tier));
-  h.twig(leaf.at, hub, 0.0014);
-  if (!h.p.isCloseup()) {
-    // Five toothed blades in place of the one with its lobes drawn on it.
-    for (int k = -2; k <= 2; k++)
-      h.draw.blade(hub, up, ray(leaf.angle + k * 1.05), l, leaf.width, l * 0.13, l * 0.12, leaf.colour,
-                   {.serration = 0.41, .shape = 0.37, .flare = 0.49, .rows = 10, .cols = 2});
-    return;
-  }
-  const V3 axis = leaf.out + up * 0.14;
-  foldedLeaf(h.sink, hub + axis * (-0.74 * l), axis, ray(leaf.angle + PI / 2), 2 * l, 1.08 * l, leaf.colour, h.scale,
-             h.is_picture);
-}
-
-void drawMilkweedLeaf(Herb& h, const Leaf& leaf, double rise) {
-  const V3 axis = leaf.out + up * (rise / leaf.length);
-  const V3 side = ray(leaf.angle + PI / 2).turned(axis.normalized(), (h.random() - 0.5) * 0.42);
-  h.twig(leaf.at, leaf.at + axis * (leaf.length * 0.103), 0.0027);
-  foldedLeaf(h.sink, leaf.at, axis, side, leaf.length, leaf.width, leaf.colour, h.scale, h.is_picture);
-}
-
 // Long leaves that rise at different angles: those of Rattlesnake Master and Ohio Spiderwort.
 void drawLongLeaf(Herb& h, const Leaf& leaf) {
   const HerbRow& s = h.s;
@@ -156,17 +130,6 @@ void drawLeaf(Herb& h, const Leaf& leaf) {
   const double l = leaf.length, w = leaf.width;
   if (species == "Prairie Dock" || s.head == "onion") return drawRosetteLeaf(h, leaf, s.head == "onion");
   if (s.head == "thimble" || s.head == "senna") return drawPinnate(h, leaf, s.head == "senna" ? 8 : 3);
-  if (species == "Cup Plant") {
-    // The leaves of a pair join into a cup around the stem.
-    if (!leaf.pair) h.draw.tube(leaf.at, leaf.at + up * 0.036, 0.014, 0.044, leaf.colour, 10);
-    return h.draw.blade(leaf.at, up, leaf.out, l, w, l * (0.19 + 0.3 * h.random()), l * 0.19, leaf.colour,
-                        {.serration = 0.16, .shape = 0.51, .flare = -0.34, .rows = 14, .cols = 4});
-  }
-  if (species == "Compass Plant") {
-    const double size = leaf.is_basal ? 0.44 + 0.16 * h.random() : l * (1 - 0.63 * leaf.t);
-    const double inclination = leaf.is_basal ? 0.24 + 0.92 * h.random() : 1.12;
-    return h.draw.compassLeaf(leaf.at, leaf.out, size, size * 0.23, inclination, leaf.colour);
-  }
   if (leaf.is_basal && species == "Sky-blue Aster") {
     const V3 foot = leaf.at + leaf.out * 0.065 + up * 0.04;
     h.twig(leaf.at, foot, 0.0014);
@@ -175,7 +138,6 @@ void drawLeaf(Herb& h, const Leaf& leaf) {
   }
   if (s.head == "smoke" && leaf.is_basal) return drawSmokeLeaf(h, leaf);
   if (s.divided > 1) return drawCutLeaf(h, leaf);
-  if (species == "Wild Geranium") return drawGeraniumLeaf(h, leaf);
 
   if (species == "Tall Coreopsis")
     for (const double sign : {-1.0, 1.0})
@@ -190,13 +152,9 @@ void drawLeaf(Herb& h, const Leaf& leaf) {
     if (!leaf.pair) h.draw.bead(leaf.at, up, w * 0.79, 0.002, leaf.colour, 10, 2);
   }
   if (s.leaflets || s.shape == "ternate") return drawLeaflets(h, leaf);
-  const double rise = l * ((s.is_clasping          ? 0.46
-                            : s.head == "axillary" ? -0.22
-                                                   : 0.08) +
-                           0.28 * leaf.t + 0.26 * (h.random() - 0.5));
+  const double rise = l * ((s.is_clasping ? 0.46 : 0.08) + 0.28 * leaf.t + 0.26 * (h.random() - 0.5));
   if (s.is_clasping) h.draw.bead(leaf.at, up, w * 0.38, w * 0.5, leaf.colour, 5, 2);
-  if (species == "Common Milkweed" && h.p.isCloseup()) drawMilkweedLeaf(h, leaf, rise);
-  else if (s.is_arched || s.head == "globe") drawLongLeaf(h, leaf);
+  if (s.is_arched || s.head == "globe") drawLongLeaf(h, leaf);
   else drawSimpleLeaf(h, leaf, rise);
 }
 
@@ -205,7 +163,7 @@ void drawLeaf(Herb& h, const Leaf& leaf) {
 void drawLeaves(Herb& h, const Stalk& stalk, int nodes, double angle, double scale, bool is_basal) {
   const HerbRow& s = h.s;
   const int count = is_basal ? 1 : s.arrangement == "opposite" ? 2 : s.whorl;
-  const double taper = is_basal || s.head == "axillary" ? 0 : s.head == "club" ? 0.75 : s.habit.taper;
+  const double taper = is_basal ? 0 : s.habit.taper;
   for (int i = 0; i < nodes; i++) {
     const double t = double(i) / nodes;
     const V3 at = stalk.at(is_basal ? 0.02 : s.habit.low + (s.habit.high - s.habit.low) * t);
@@ -214,11 +172,6 @@ void drawLeaves(Herb& h, const Stalk& stalk, int nodes, double angle, double sca
       const double size = scale * (0.9 + 0.17 * h.random()) * (1 - taper * t * t);
       const Colour colour = h.leaf * (0.76 + 0.53 * h.random());
       drawLeaf(h, {at, ray(a), a, s.length * size, s.width * size * 0.5, colour, j, t, scale, is_basal});
-      if (s.head == "axillary" && j == 0 && i >= nodes - 3) {
-        const V3 end = at + ray(a) * 0.086 + up * 0.04;
-        h.twig(at, end, 0.0025);
-        drawHead(h, end, s.radius);
-      }
     }
   }
 }

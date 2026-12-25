@@ -26,14 +26,11 @@ struct Glade {
 
   const bool cluster = s.is("form", "carthusian");
   const bool pink = cluster || s.is("form", "maiden");
-  const bool robert = s.is("form", "robert");
-  const bool geranium = robert || s.is("form", "cranesbill");
   const bool cinquefoil = s.is("form", "cinquefoil");
   const bool buttercup = s.is("form", "repens");
   const bool runner = cinquefoil || buttercup;
   const bool columbine = s.is("form", "columbine");
   const bool pasque = s.is("form", "pratensis");
-  const bool saxifrage = s.is("form", "granulata");
   const bool spurge = s.is("form", "cyparissias");
   const bool buds = p.variant == "buds" || p.variant == "young";
   const bool dry = p.variant == "dry" || p.variant == "ripe";
@@ -41,7 +38,7 @@ struct Glade {
   const Colour straw{"#c6a46c"}, silk{"#eee6d7"};
   const double fade = dry ? 0.94 : faded ? 0.39 : 0;
   const Colour leaf = Colour(p.leaf).lerp(straw, fade);
-  const Colour stem = robert ? Colour("#983c34").lerp(straw, fade) : leaf.lerp(Colour("#bcb876"), 0.32);
+  const Colour stem = leaf.lerp(Colour("#bcb876"), 0.32);
   const Colour tips = Colour(p.tips).lerp(spurge && faded ? Colour("#df7054") : straw, fade);
   const Colour core = Colour(s.text("core")).lerp(straw, fade);
   const double radius = max(s.number("size"), line * 1.88);
@@ -92,16 +89,15 @@ void Glade::fan(const V3& base, double angle, double scale, double rise, int lob
                 const Colour& colour) {
   const V3 dir = radial(angle), side = radial(angle + PI / 2);
   const double tilt = 0.45 * sin(7 * angle);
-  const int steps = geranium && !robert ? 12 : runner || (robert && scale > 0.55) ? 8 : 6;
-  const double width = blade_width * (robert ? 1.26 : geranium ? 2.36 : 1);
+  const int steps = runner ? 8 : 6;
   sheet(scale > 0.65 ? 4 : 3, lobes * steps, 0, [&](double x, double t, int i, int) {
     const double a = x * arc;
     const double wave = cos(x * PI * lobes);
     const double sinus = square((1 - wave) * 0.5);
-    const double tooth = geranium || runner ? 0.085 * (i % 2) + 0.15 * (i % (steps / 2) == steps / 4.0) : 0;
+    const double tooth = runner ? 0.085 * (i % 2) + 0.15 * (i % (steps / 2) == steps / 4.0) : 0;
     const double reach = scale * (0.012 + t) * (1 - cut * sinus - tooth) * (1 - 0.26 * pow(x, 6));
     const double y = blade_length * reach * (cos(a) + 0.17 * square(sin(a)));
-    const double z = width * reach * sin(a);
+    const double z = blade_width * reach * sin(a);
     V3 point = base + dir * y + up * (rise * y + z * tilt) + side * z;
     point.y += blade_length * scale * (0.17 * sin(PI * t) + 0.067 * t * wave);
     const double light = 0.74 + 0.29 * t + 0.13 * wave + (i % steps == steps / 2 ? 0.24 : 0);
@@ -112,12 +108,9 @@ void Glade::fan(const V3& base, double angle, double scale, double rise, int lob
 void Glade::foliage(const V3& base, double angle, double scale, double rise) {
   const double length = scale * blade_length;
   Colour colour = leaf * vary(1.19);
-  if (robert) colour = colour.lerp(stem, 0.11 * square(1 + sin(4 * angle)));
-  const double petiole = length * (saxifrage ? 1.48 : columbine ? 1.65 : 0.86);
+  const double petiole = length * (columbine ? 1.65 : 0.86);
   const V3 joint = base + radial(angle) * petiole + up * (petiole * rise);
   stalk(base, joint, 0.0027 * scale);
-  if (saxifrage) return fan(joint, angle, scale, 0.13, 9, 2.65, 0.18, colour);
-  if (geranium && !robert) return fan(joint, angle, scale, 0.06, 7, 2.77, 0.8, colour);
   if (cinquefoil) {
     for (int j = -2; j <= 2; j++) {
       const double size = scale * (1 - 0.062 * j * j);
@@ -130,7 +123,7 @@ void Glade::foliage(const V3& base, double angle, double scale, double rise) {
   // Buttercup has a long-stalked middle leaflet. Columbine branches
   // again, giving the lower leaves three groups of three leaflets.
   for (int k = -1; k <= 1; k++) {
-    const double a = angle + k * (robert ? 1.73 : 1.32);
+    const double a = angle + k * 1.32;
     const double reach = length * (columbine ? 1.13 : k ? 0.156 : 0.47);
     const V3 fork = joint + radial(a) * reach + up * (reach * (0.11 + 0.13 * k));
     stalk(joint, fork, scale * 0.0019);
@@ -142,7 +135,7 @@ void Glade::foliage(const V3& base, double angle, double scale, double rise) {
         fan(end, b, scale * 0.69, 0.15 * j, 3, 2.03, 0.35, colour);
       }
     } else {
-      fan(fork, a, scale * (k ? 0.83 : 1), 0.24 * k, robert ? 5 : 3, 1.59, robert ? 0.66 : 0.43, colour);
+      fan(fork, a, scale * (k ? 0.83 : 1), 0.24 * k, 3, 1.59, 0.43, colour);
     }
   }
 }
@@ -156,8 +149,7 @@ void Glade::anthers(const V3& base, const V3& axis, const Frame& around, double 
   }
 }
 
-// Clawed, serrate limbs on the pinks, radial veins on the geraniums,
-// and rounded, cupped or heart-shaped petals on the yellow runners.
+// Clawed, serrate limbs on the pinks, and rounded, cupped or heart-shaped petals on the yellow runners.
 void Glade::bloom(const V3& base, double angle, double rise, bool closed) {
   const V3 axis = (radial(angle) + up * rise).normalized();
   const Frame around(axis);
@@ -180,11 +172,10 @@ void Glade::bloom(const V3& base, double angle, double rise, bool closed) {
   }
   if (closed || buds || dry) {
     draw.bead(mouth + axis * (0.27 * r), axis, 0.236 * r, 0.41 * r, dry ? straw : colour, 7, 4, "ribbed");
-    if (dry && geranium) draw.tube(mouth, mouth + axis * (r * 1.83), 0.11 * r, 0.017 * r, stem);
     return;
   }
-  const double lift = saxifrage ? 0.71 : buttercup ? 0.48 : robert ? 0.35 : 0.17;
-  const double width = robert ? 0.306 : pink ? 0.474 : saxifrage ? 0.453 : 0.523;
+  const double lift = buttercup ? 0.48 : 0.17;
+  const double width = pink ? 0.474 : 0.523;
   for (int j = 0; j < petals; j++) {
     const double a = j * 2 * PI / petals + 0.025 * cos(angle + j * turn);
     const V3 dir = around(a), side = around(a + PI / 2);
@@ -202,10 +193,6 @@ void Glade::bloom(const V3& base, double angle, double rise, bool closed) {
         shade = shade.lerp(silk, 0.62 * pow(1 - t, 4));
         if (!cluster && row == 3) shade = shade.lerp(core, 0.96);
         if (!cluster && row == 4 + (i + j) % 2 && i % 3 == 1) shade = shade.lerp(silk, 0.86);
-      } else if (geranium || saxifrage) {
-        const bool vein = i % 3 == 2;
-        shade = shade.lerp(silk, robert && vein ? 1 - square(t) : square(1 - t));
-        if (!robert && vein) shade = shade.lerp(saxifrage ? leaf : core, 0.68 * (1 - t));
       } else {
         shade = shade.lerp(core, 0.85 * square(1 - t));
         if (!cinquefoil && row == 4) shade = shade.lerp(silk, 0.23 * (1 - x * x));
@@ -213,7 +200,7 @@ void Glade::bloom(const V3& base, double angle, double rise, bool closed) {
       return Sample{point, shade};
     });
   }
-  draw.bead(mouth, axis, 0.147 * r, 0.243 * r, runner || saxifrage ? stem : silk, 9, 5, "ribbed");
+  draw.bead(mouth, axis, 0.147 * r, 0.243 * r, runner ? stem : silk, 9, 5, "ribbed");
   anthers(mouth, axis, around, r, runner ? 18 : 10, runner ? 0.22 : 0.33, runner ? 0.32 : 0.234);
 }
 
@@ -348,29 +335,23 @@ void Glade::spray(const V3& top, double angle) {
   if (spurge) return spurgeHead(top, angle);
   if (pasque || columbine) return nodding(top, angle);
   if (runner || (pink && !cluster)) return bloom(top, angle, 1.54);
-  if (cluster) {
-    const Colour bract = Colour("#532b35").lerp(straw, fade);
-    for (int j = 0; j < 9; j++)
-      draw.blade(top, up, radial(angle + j * turn), 0.026, 0.008, 0.037, -0.009, bract,
-                 {.flare = -0.65, .rows = 5, .cols = 2, .tip_colour = straw * 0.49});
-  }
-  const int n = cluster ? 6 : saxifrage ? 4 : 2;
-  for (int j = 0; j < n; j++) {
-    const double a = angle + j * (geranium ? PI : turn);
-    const double reach = radius * (cluster ? 0.32 * sqrt(j) : saxifrage ? 0.87 * j : 1.17);
-    const double lift = cluster ? 0.7 : saxifrage ? 1.26 - 0.29 * j : 1.25;
-    const V3 end = top + radial(a) * reach + up * (radius * lift * vary());
+  const Colour bract = Colour("#532b35").lerp(straw, fade);
+  for (int j = 0; j < 9; j++)
+    draw.blade(top, up, radial(angle + j * turn), 0.026, 0.008, 0.037, -0.009, bract,
+               {.flare = -0.65, .rows = 5, .cols = 2, .tip_colour = straw * 0.49});
+  for (int j = 0; j < 6; j++) {
+    const double a = angle + j * turn;
+    const double reach = radius * (0.32 * sqrt(j));
+    const V3 end = top + radial(a) * reach + up * (radius * 0.7 * vary());
     stalk(top, end, 0.0019);
-    const bool closed = cluster ? j >= 3 : j && (saxifrage ? j == 3 : sin(angle * 3) < 0);
-    const double rise = (cluster ? 2.84 / (1 + j) : 0.94) * vary(1.84);
-    bloom(end, a, rise, closed);
+    const double rise = 2.84 / (1 + j) * vary(1.84);
+    bloom(end, a, rise, j >= 3);
   }
 }
 
 void Glade::basalLeaves(const V3& root, double a) {
-  if (geranium) return foliage(root, a, 1.05, 0.85);
   if (spurge) return;
-  const int number = pink ? 7 : saxifrage ? 6 : 3;
+  const int number = pink ? 7 : 3;
   for (int j = 0; j < number; j++) {
     const double angle = a + j * turn;
     const double scale = vary(0.85);
@@ -418,7 +399,7 @@ void Glade::grow() {
     const double height = s.number("stature") * (i ? 0.641 + 0.34 * random() : 1);
     const V3 root = dir * (spread * (runner ? 0.48 : 0.087));
     const V3 bow = radial(a + PI / 2) * ((random() - 0.5) * 0.136);
-    const double reach = spread * (runner ? 0.091 : robert || pink ? 0.56 : 0.45);
+    const double reach = spread * (runner ? 0.091 : pink ? 0.56 : 0.45);
     if (runner) {
       V3 middle = root * 0.51 + bow;
       middle.y = 0.026;
@@ -432,26 +413,20 @@ void Glade::grow() {
       const double t = j == nodes ? 1 : (j + 0.43 * (random() - 0.5)) / nodes;
       V3 joint = root + dir * (reach * (t + 0.21 * sin(t * PI))) + up * (height * t) + bow * sin(PI * t);
       joint.x += p.lean * joint.y + drift * t * t;
-      const double angle = a + j * (pink || geranium ? PI / 2 : turn);
+      const double angle = a + j * (pink ? PI / 2 : turn);
       const double scale = (1 - t * 0.72) * vary();
       const double width = girth * (1 - 0.56 * t);
       stalk(previous, joint, width, width * 0.94);
       if (spurge) spurgeLeaves(previous, joint, j, t, a, angle);
       previous = joint;
       if (j == nodes) break;
-      if (pink || (geranium && j != 4)) {
-        for (double b : {angle, angle + PI}) {
-          if (pink) {
-            draw.blade(joint, up, radial(b), blade_length * scale * 0.65, blade_width * scale, 0.102 * scale, 0.022,
-                       leaf, {.rows = 6, .cols = 2, .torsion = sin(b)});
-          } else {
-            const double rise = 0.26 + random() * 0.48;
-            foliage(joint, b, scale, rise);
-          }
-        }
+      if (pink) {
+        for (double b : {angle, angle + PI})
+          draw.blade(joint, up, radial(b), blade_length * scale * 0.65, blade_width * scale, 0.102 * scale, 0.022,
+                     leaf, {.rows = 6, .cols = 2, .torsion = sin(b)});
       } else if (pasque && j == 5) {
         for (int k = 0; k < 4; k++) ruff(joint, a + k * PI / 2, 0.139, 0.054, 0.14);
-      } else if ((saxifrage || columbine || buttercup) && j < 4) {
+      } else if ((columbine || buttercup) && j < 4) {
         foliage(joint, angle, scale * 0.77, 0.52);
       }
       if (cluster || cinquefoil || spurge || pasque || j < 3 || j > 4) continue;
@@ -464,9 +439,6 @@ void Glade::grow() {
       const bool closed = j == 3 && i % 2 == 1;
       if (columbine) {
         nodding(end, angle, closed);
-      } else if (geranium) {
-        foliage(elbow, angle + PI / 2, 0.45, 0.53);
-        spray(end, angle);
       } else {
         const double rise = 0.48 + random() * 1.31;
         bloom(end, angle, rise, closed);

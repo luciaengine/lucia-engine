@@ -1,134 +1,167 @@
-// Flowers of Madagascar: star orchids, the polka dot plant and crowns of thorns. Ported from
+// Flowers of Madagascar: star orchids, the jewel plant and crowns of thorns. Ported from
 // nature/madagascar-flowers.js.
 #include "nature/forms.hpp"
+#include "nature/orchid.hpp"
+#include "nature/organs.hpp"
 
 namespace treegen {
 
-using std::abs, std::cos, std::pow, std::sin;
+using std::abs, std::cos, std::max, std::min, std::pow, std::sin, std::sqrt;
 
 namespace {
 
 const Colour ivory("#fffbea"), pollen("#f6b82e");
 
-// One dorsal sepal, two lateral sepals, two petals, a lip and a column. The nectar spur originates behind the lip and
-// curves down under gravity.
-void addStar(Brush& b, const V3& at, double a, double r, double spur) {
-  const bool is_erect = b.form == "eburneum", is_warm = b.form == "viguieri", is_small = b.form == "citrata";
-  const bool is_broad = b.form == "magdalenae";
-  const V3 axis = polar(a, 1, is_small ? -0.23 : 0.171).normalized(), side = polar(a + PI / 2),
-           vertical = side.cross(axis);
-  constexpr double angles[] = {0, -2.39, 2.39, -1.24, 1.24, PI};
-  for (int i = 0; i < 6; i++) {
-    const bool is_lip = i == 5, is_petal = i > 2 && !is_lip;
-    const double angle = angles[i] + (is_erect ? PI : 0);
-    const double wide = is_lip                  ? (is_small ? 0.35 : 0.466)
-                        : is_warm               ? 0.077
-                        : is_small              ? 0.304
-                        : is_broad && is_petal  ? 0.418
-                        : is_erect              ? 0.108
-                                                : 0.149;
-    const double span = is_lip && (is_erect || is_warm) ? 0.854 : i > 2 ? 0.79 : 1;
-    LeafStyle petal{.tile = 2, .arch = r * (is_lip ? -0.13 : 0.11), .fold = is_lip ? 0.514 : 0.157,
-                    .twist = is_lip ? 0 : 0.191 * sin(angle), .power = is_lip || is_small ? 0.582 : 1.16,
-                    .flare = is_lip ? 0.71 : is_small ? 0.37 : -0.31, .axis = axis};
-    if (is_lip)
-      petal.paint = [&](double t, double, const Colour& c) {
-        return c.lerp(is_warm ? b.accent : pollen, pow(1 - t, 5));
-      };
-    b.blade(at, vertical * cos(angle) + side * sin(angle), r * span,
-            r * (is_lip     ? 0.483
-                 : is_petal ? 0.124
-                            : -0.121),
-            r * wide, is_lip ? ivory : b.accent, petal);
-  }
-  b.bead(at + axis * (0.143 * r), 0.107 * r, 0.179 * r, ivory, {.axis = axis, .rows = 6, .cols = 8});
+// Long-spurred orchids: how long and wide their tepals are, their lip and its width, the spur and the whole flower.
+struct Comet {
+  std::string_view form;
+  double length, width, lip, broad, spur, size, flip = 1;
+};
+constexpr Comet comets[] = {
+    {"sesquipedale", 1, 0.17, 0.82, 0.33, 0.62, 1.05}, {"eburneum", 0.92, 0.105, 0.86, 0.55, 0.12, 1.15, -1},
+    {"leonis", 1, 0.15, 0.85, 0.5, 0.34, 0.95},        {"magdalenae", 1, 0.24, 1, 0.46, 0.24, 0.9},
+    {"citrata", 0.8, 0.3, 0.85, 0.42, 0.055, 1},       {"articulata", 1, 0.22, 0.95, 0.28, 0.297, 1},
+    {"fastuosa", 1, 0.2, 1, 0.27, 0.24, 1.15},         {"viguieri", 1.05, 0.085, 0.85, 0.46, 0.214, 1},
+};
+
+void addStar(Brush& b, const V3& at, double a, double r) {
+  const Comet& comet = *std::ranges::find(comets, b.form, &Comet::form);
+  const V3 axis = polar(a, 1, b.form == "citrata" ? -0.2 : 0.1).normalized(), side = polar(a + PI / 2);
+  const bool is_plain = b.form == "viguieri" || b.form == "eburneum";
+  addOrchidFlower(b, at, axis, r * comet.size,
+                  {.sepal = {comet.length, comet.width, 0.3, 2.3},
+                   .petal = {comet.length * 0.92, comet.width * 0.95, 0.3, 1.24}, .lip = "shell",
+                   .tint = is_plain ? b.accent : b.accent.lerp(Colour("#ffffff"), 0.5),
+                   .lip_tint = Colour("#fffef4"), .curl = 0.05, .flip = comet.flip, .lip_length = comet.lip,
+                   .lip_width = comet.broad});
+  // The nectar spur leaves the back of the lip and falls in a slow curve.
   b.sweep(
       [&](double t) {
-        return at + axis * (-r * 0.521 * sin(PI * t)) + side * (spur * 0.139 * sin(5.92 * t)) +
-               upward * (-spur * pow(t, 1.28));
+        return at + axis * (-r * 0.4 * sin(PI * pow(t, 0.7)) * (1 - 0.6 * t)) +
+               side * (comet.spur * 0.07 * sin(4 * t)) + upward * (-comet.spur * pow(t, 1.2));
       },
-      [&](double t) { return r * (0.063 - 0.041 * t); }, b.accent.lerp(ivory, 0.61),
-      {.rows = 16, .cols = 5, .tile = 2});
+      [&](double t) { return r * (0.045 - 0.022 * t); }, ivory.lerp(Colour("#b8c98a"), 0.45),
+      {.rows = 11, .cols = 5, .tile = 3});
 }
 
 void starOrchids(Brush& b) {
   const std::string_view f = b.form;
-  const bool is_tiny = f == "citrata", is_chain = is_tiny || f == "fastuosa" || f == "articulata",
-             is_fan = f == "leonis";
-  const bool is_erect = f == "eburneum", is_low = f == "magdalenae";
-  const int leaves = is_fan ? 7 : is_chain ? 6 : is_erect ? 15 : 11;
-  const V3 top = upward * (is_chain ? 0.101 : is_fan || is_low ? 0.22 : 0.556);
-  b.stem({}, top, 0.031, 0.023, b.base);
+  const bool is_tiny = f == "citrata", is_wide = f == "fastuosa", is_chain = is_tiny || is_wide || f == "articulata";
+  const bool is_fan = f == "leonis", is_erect = f == "eburneum", is_low = f == "magdalenae";
+  const bool is_comet = f == "sesquipedale", is_short = is_chain || is_fan;
+  const int leaves = is_fan || is_low ? 9 : is_chain ? 7 : is_erect ? 15 : 12;
+  const V3 top = upward * (is_chain ? 0.09 : is_fan ? 0.14 : is_low ? 0.2 : 0.55);
+  // The woody lower stem sends silvery roots over its support.
+  b.stem({}, top, is_short ? 0.018 : 0.026, 0.016, b.base.lerp(Colour("#8a7f62"), 0.45));
+  for (int i = 0; i < (is_short ? 6 : 8); i++) {
+    const double a = b.phase + i * golden, h = top.y * (0.1 + 0.5 * b.rng());
+    const double reach = (is_short ? 0.12 : 0.17) * (0.7 + 0.6 * b.rng());
+    b.sweep(
+        [&](double t) {
+          return polar(a + 0.5 * sin(4 * t + i), 0.012 + reach * t, h * pow(1 - t, 1.6) + 0.02 * sin(PI * t));
+        },
+        [](double t) { return 0.0075 * (1 - 0.55 * t); }, Colour("#b9bba2"), {.rows = 7, .cols = 5, .tile = 3});
+  }
   for (int i = 0; i < leaves; i++) {
     const double q = double(i) / leaves;
+    const V3 at = top * (0.126 + 0.874 * q);
     const double dir =
-        b.phase + i % 2 * PI + 0.265 * b.random() + 0.24 * sin(i * 0.7) + (is_erect || f == "articulata" ? 1.09 : 0);
-    const double length = (is_chain ? 0.381 : is_fan ? 0.424 : 0.562) * (1 - 0.48 * q * q + 0.11 * b.random());
-    b.blade(top * (0.126 + 0.874 * q), dir, length, length * (q * (is_fan ? 1.67 : 1.14) - (is_chain ? 0.437 : 0.235)),
-            length * (is_chain ? 0.302 : is_fan ? 0.231 : 0.142), b.base,
-            {.rows = 14, .arch = length * (is_fan ? 0.36 : 0.244), .fold = 0.39, .twist = 0.266 * b.random(),
-             .power = is_fan ? 0.759 : 0.326, .flare = is_fan ? -0.448 : is_chain ? 0.43 : 0.107});
+        b.phase + i % 2 * PI + (is_fan ? 0.05 : 0.18) * b.random() + (is_erect || f == "articulata" ? 1.09 : 0);
+    if (is_fan) {
+      // Fleshy leaves are flattened sideways and curve like sickles.
+      addPulp(b, at, polar(dir, 1, 0.18 + 1.5 * q).normalized(), 0.34 * (0.85 + 0.25 * sin(PI * q)), 0.042, 0.011,
+              b.base,
+              {.face = polar(b.phase + PI / 2),
+               .shape = [](double y) { return (1.02 - 0.25 * y) * sqrt(max(0.0, 1 - pow(y, 2.6))); }, .neck = 0.95,
+               .keel = 0, .rows = 9, .cols = 8, .arc = i % 2 ? -0.3 : 0.3});
+      continue;
+    }
+    const double length = (is_chain ? 0.34 : is_low ? 0.4 : 0.52) * (1 - 0.4 * q * q + 0.09 * b.random());
+    b.blade(at, dir, length, length * (q * 1.14 - (is_chain ? 0.3 : 0.2)),
+            length * (is_chain ? 0.25 : is_low ? 0.13 : 0.105), b.base,
+            {.rows = 12, .cols = 6, .arch = length * 0.22, .fold = 0.5, .twist = 0.2 * b.random(), .power = 0.3,
+             .flare = is_chain ? 0.43 : 0.05});
   }
-  const V3 start = top * (is_chain ? 0.402 : 0.758);
-  const double reach = is_tiny ? 0.26 : is_chain ? 0.433 : is_fan ? 0.353 : is_erect ? 0.494 : 0.479;
-  const double rise = is_tiny ? -0.697 : is_chain ? -0.45 : is_low ? -0.083 : is_erect ? 0.551 : 0.19;
-  const double spur = f == "sesquipedale" ? 0.578
-                      : f == "articulata" ? 0.297
-                      : is_tiny           ? 0.053
-                      : is_fan            ? 0.296
-                      : is_erect          ? 0.104
-                                          : 0.214;
-  for (int j = 0; j < (is_tiny ? 3 : is_chain || is_erect ? 2 : 1); j++) {
-    const double a = b.phase + 1.19 + j * 2.32 + (is_low ? 1.786 : 0);
+  const int sprays = is_tiny ? 3 : f == "viguieri" ? 1 : 2;
+  const int flowers = is_fan || is_comet || is_low ? 2 : is_wide ? 3 : b.count;
+  const V3 start = top * (is_chain ? 0.5 : is_low ? 0.35 : 0.72);
+  const double reach = is_tiny || is_wide ? 0.24 : is_chain || is_low ? 0.34 : is_fan || is_erect ? 0.3 : 0.4;
+  const double rise = is_tiny ? -0.697 : is_wide ? 0.03 : is_chain ? -0.5 : is_erect ? 0.62 : 0.24;
+  const double spread = is_tiny ? 0.8 : is_chain || is_erect ? 0.72 : 0.42;
+  for (int j = 0; j < sprays; j++) {
+    const double a = b.phase + 1.19 + j * (sprays == 2 ? 2.6 : 2.32) + (is_low ? 0.4 : 0);
     const auto path = [&](double t) {
-      return start + polar(a, reach * pow(t, 0.786) + 0.121 * sin(PI * t), rise * t + 0.181 * sin(PI * t));
+      return start + polar(a, reach * sin(t * 1.45),
+                           rise * pow(t, is_chain ? 1.5 : 1) + (is_chain ? 0.1 : 0.07) * sin(PI * t));
     };
-    b.sweep(path, [](double t) { return 0.014 - 0.008 * t; }, b.base, {.rows = 15, .cols = 6});
-    for (int i = 0; i < b.count; i++) {
-      const V3 at = path(1 - double(i) / b.count * (is_chain ? 0.873 : is_erect ? 0.734 : 0.486));
-      const double facing = a + (i % 2 ? 1 : -1) * ((is_tiny ? 0.735 : 0.518) + 0.204 * b.random());
-      const V3 centre = at + polar(facing, 0.052, 0.016);
-      b.stem(at, centre, 0.006, 0.008, b.base);
-      addStar(b, centre, facing, b.width * (1 + 0.072 * b.random()), spur);
+    b.sweep(path, [](double t) { return 0.0065 - 0.0028 * t; }, b.base.lerp(Colour("#8f9a55"), 0.35),
+            {.rows = 14, .cols = 6, .tile = 3});
+    for (int i = 0; i < flowers; i++) {
+      const V3 at = path(flowers > 1 ? 1 - double(i) / (flowers - 1) * spread : 1);
+      const double facing = is_erect ? a + PI / 2 + (i % 2 ? PI : 0) + 0.12 * b.random()
+                                     : a + (i % 2 ? 1 : -1) * ((is_chain ? 0.75 : 0.62) + 0.15 * b.random());
+      const V3 centre = at + polar(facing, is_tiny ? 0.045 : is_erect ? 0.05 : 0.075, i % 2 ? 0.035 : 0.01);
+      b.stem(at, centre, 0.0035, 0.0045, b.base);
+      addStar(b, centre, facing, b.width * (1 - 0.07 * i * (is_chain ? 0 : 1)) * (1 + 0.05 * b.random()));
     }
   }
 }
 
-// Pairs of leaves with pink spots between green veins.
-void polkaDots(Brush& b) {
-  for (int k = 0; k < b.count; k++) {
-    const double a = b.phase + k * golden;
-    const V3 end = polar(a, 0.423 * k / b.count, 0.733 - 0.42 * k / b.count);
-    b.stem({}, end, 0.012, 0.007, b.base);
-    for (int j = 0; j < 6; j++) {
-      const double length = b.width * (1 + 0.18 * b.random());
-      for (const double side : {0.0, PI})
-        b.blade(end * (0.143 + 0.17 * j), a + side + j * PI / 2, length, length * (0.11 + 0.12 * j), length * 0.318,
-                b.base,
-                {.rows = 19, .cols = 20, .arch = 0.048, .twist = 0.37 * b.random(),
-                 .paint = [&](double t, double x, const Colour& c) {
-                   if (abs(x) < 0.065) return c;
-                   const double spot =
-                       cos(t * 33 + 5 * x + sin(x * 13)) * sin(x * 14 + t * 12) + 0.32 * sin(x * 17 + t * 7);
-                   return c.lerp(b.accent, spot > 0.225 ? 0.93 : 0.06);
-                 }});
+// Euphorbia leuconeura. A green, five-angled stem with bristly ridges ends in a crown of broad leaves with bright
+// white veins.
+void jewelPlant(Brush& b) {
+  const auto path = [&](double t) { return polar(b.phase, 0.03 * sin(3 * t), 0.62 * t); };
+  const auto radius = [](double t) { return 0.034 * (0.72 + 0.5 * sin(PI * min(1.0, 0.2 + 0.75 * t))); };
+  SweepStyle skin{.rows = 22, .cols = 15, .tile = 3};
+  skin.sculpt = [](const V3& at, const V3& centre, double, double a) {
+    return centre.lerp(at, 1 + 0.2 * cos(5 * a));
+  };
+  skin.paint = [scar = Colour("#8a7a58")](double t, double a, const Colour& c, const V3&) {
+    return (c * (0.9 + 0.16 * cos(5 * a)))
+        .lerp(scar, 0.65 * clamp(1 - 3.2 * t) + 0.25 * pow(max(0.0, cos(5 * a)), 8));
+  };
+  b.sweep(path, radius, b.base.lerp(Colour("#6f8a4c"), 0.55), skin);
+  for (int k = 0; k < 5; k++)
+    for (int j = 0; j < 17; j++) {
+      const double t = 0.12 + 0.86 * j / 17;
+      const V3 d = polar(k * 2 * PI / 5), at = path(t) + d * (radius(t) * 1.15);
+      for (int i = 0; i < 3; i++) {
+        const V3 dir = (d + polar(k * 1.257 + 1.57, i - 1, 0.6 * b.random()) * 0.7).normalized();
+        addNeedle(b, at, dir, 0.02, 0.0045, b.varied(Colour("#7b5138")));
+      }
     }
+  constexpr int leaves = 17;
+  for (int i = 0; i < leaves; i++) {
+    const double t = (i + 0.3) / leaves, a = b.phase + i * golden;
+    const V3 from = path(0.76 + 0.24 * t) + polar(a) * 0.02;
+    const V3 at = from + polar(a, 1, 0.2 + 2.2 * t * t).normalized() * 0.08;
+    addPetiole(b, from, at, 0.0055, Colour("#a8515a"), {.rows = 3, .cols = 5});
+    const double length = b.width * (1 - 0.3 * t) * (0.92 + 0.16 * b.rng());
+    LaminaStyle leaf{.rows = 18, .cols = 8, .droop = 0.32, .fold = 0.3, .quilt = 0.006, .wave = 0.05};
+    leaf.outline = [](double y, double, double) -> Rim {
+      return {y + 0.03 * (1 - y), 0.2 * pow(max(0.0, sin(PI * pow(y, 1.05))), 0.62)};
+    };
+    leaf.paint = [&](double, double x, const Colour& c, int j) {
+      if (abs(x) < 0.03) return c.lerp(b.accent, 0.9);
+      return j % 3 == 0 ? c.lerp(b.accent, 0.72 * (1 - 0.75 * abs(x))) : c;
+    };
+    addLamina(b, at, polar(a, 1, -0.12 + 1.75 * t).normalized(), length, b.varied(b.base, 0.3), leaf);
   }
 }
 
 // Ribbed stems, most of them with thorns, and flowers of two round bracts.
 void crownOfThorns(Brush& b) {
-  const bool is_jewel = b.form == "leuconeura", is_pink = b.form == "lophogona", is_spiny = b.form == "milii";
-  const bool has_thorns = is_jewel || is_pink || is_spiny;
-  const int stems = is_jewel ? 1 : is_pink ? 3 : b.count;
-  const Colour wood(is_jewel || is_pink ? "#866950" : is_spiny ? "#725344" : "#713f2b");
+  const bool is_pink = b.form == "lophogona", is_spiny = b.form == "milii";
+  const bool has_thorns = is_pink || is_spiny;
+  const int stems = is_pink ? 3 : b.count;
+  const Colour wood(is_pink ? "#866950" : is_spiny ? "#725344" : "#713f2b");
   for (int i = 0; i < stems; i++) {
     const double a = b.phase + i * golden, share = double(i) / stems;
     const auto path = [&](double t) {
       return polar(a, share * (is_spiny ? 0.558 : 0.423) * t + 0.038 * sin(t * 5.64),
                    t * (0.826 - 0.29 * share + 0.061 * sin(i * 11)));
     };
-    const double r = is_jewel ? 0.053 : is_pink ? 0.031 : is_spiny ? 0.021 : 0.013;
+    const double r = is_pink ? 0.031 : is_spiny ? 0.021 : 0.013;
     SweepStyle skin{.rows = 21, .cols = 10};
     skin.sculpt = [](const V3& at, const V3& centre, double t, double angle) {
       return centre.lerp(at, 1 + 0.163 * cos(5 * angle + 0.89 * t) + 0.064 * sin(37 * t));
@@ -141,28 +174,18 @@ void crownOfThorns(Brush& b) {
       const V3 d = polar(a + j * golden, 1, 0.38), at = path(j / 34.0) + d * (r * 0.73);
       b.stem(at, at + d * (is_spiny ? 0.065 : 0.026), 0.006, 0.00019, wood, {.cols = 4});
     }
-    const int leaves = is_jewel || is_pink ? b.count : is_spiny ? 11 : 17;
+    const int leaves = is_pink ? b.count : is_spiny ? 11 : 17;
     for (int j = 0; j < leaves; j++) {
       const double t = double(j) / leaves, dir = a + (has_thorns ? j * golden : j % 2 * PI + PI * 0.5 * (j / 2));
-      const double q = is_jewel ? 0.45 : is_pink ? 0.611 : is_spiny ? 0.67 : 0.29;
+      const double q = is_pink ? 0.611 : is_spiny ? 0.67 : 0.29;
       const V3 root = path(q + (1 - q) * (has_thorns ? t : 2.0 * (j / 2) / leaves));
       const double length = b.width * (1 + 0.14 * b.random() - 0.33 * pow(t, 4));
       const V3 at = root + polar(dir, length * 0.239, length * (0.51 * t - 0.16));
-      b.stem(root, at, 0.006, 0.004, is_jewel ? wood : b.base);
-      LeafStyle leaf{.rows = is_jewel ? 22 : 10, .cols = is_jewel ? 12 : 6, .arch = 0.172 * length, .power = 0.677,
-                     .flare = 0.589};
-      if (is_jewel)
-        leaf.paint = [&](double s, double x, const Colour& c) {
-          const bool is_vein = abs(x) < 0.068 || cos((s - abs(x) * 0.186) * PI * 16) > 0.86;
-          return is_vein ? c.lerp(b.accent, 0.776 - 0.5 * abs(x)) : c;
-        };
-      b.blade(at, dir, length, length * (t * 1.318 - 0.517),
-              length * (is_jewel  ? 0.184
-                        : is_pink ? 0.162
-                                  : 0.296),
-              b.base, leaf);
+      b.stem(root, at, 0.006, 0.004, b.base);
+      b.blade(at, dir, length, length * (t * 1.318 - 0.517), length * (is_pink ? 0.162 : 0.296), b.base,
+              {.rows = 10, .cols = 6, .arch = 0.172 * length, .power = 0.677, .flare = 0.589});
     }
-    for (int j = 0; !is_jewel && j < (is_pink ? 12 : 5); j++) {
+    for (int j = 0; j < (is_pink ? 12 : 5); j++) {
       const double dir = a + golden * j, reach = 0.065 + 0.036 * b.random();
       const V3 from = path(0.972), end = from + polar(dir, reach, 0.059 + 0.047 * b.random());
       b.stem(from, end, 0.005, 0.004, b.base);
@@ -181,8 +204,8 @@ Form madagascarFlowerForm(const Row& nature) {
   const std::string_view f = nature.text("form");
   if (isOneOf(f, {"sesquipedale", "eburneum", "leonis", "magdalenae", "citrata", "articulata", "fastuosa", "viguieri"}))
     return starOrchids;
-  if (f == "hypoestes") return polkaDots;
-  return isOneOf(f, {"milii", "leuconeura", "lophogona", "geroldii"}) ? crownOfThorns : nullptr;
+  if (f == "leuconeura") return jewelPlant;
+  return isOneOf(f, {"milii", "lophogona", "geroldii"}) ? crownOfThorns : nullptr;
 }
 
 }  // namespace treegen

@@ -1,64 +1,119 @@
-// What lies and grows on the ground of a wood: fungi, logs, stumps, litter and moss. Ported from
-// nature/forest-floor.js.
+// What lies and grows on the ground of a wood: fungi, logs, stumps, and litter. Ported from nature/forest-floor.js.
 #include "nature/forms.hpp"
+#include "nature/mast.hpp"
+#include "nature/reliefs.hpp"
+#include "nature/turned.hpp"
 
 namespace treegen {
 
-using std::abs, std::cos, std::max, std::pow, std::sin, std::sqrt;
+using std::abs, std::cos, std::max, std::min, std::pow, std::sin, std::sqrt;
 
 namespace {
 
 // --- Fungi ------------------------------------------------------------------
 
-// A shelf on a trunk, with rings above and pale below.
-void addBracket(Brush& b, int i, double a, double r, const Colour& cap) {
-  const V3 centre{0.038 * b.random(), i * 0.048, 0};
-  for (const int side : {-1, 1})
-    b.patch(b.close ? 15 : 10, b.close ? 36 : 22, 3, [&](double u, double t) -> Brush::Dot {
-      const double angle = a * 0.7 + (u - 0.5) * 2.44;
-      const double flute = 1 + 0.055 * sin(17 * angle + 2 * t) + 0.031 * sin(33 * angle);
-      const V3 at = centre + polar(angle) * ((0.012 + 0.96 * t) * flute * r) +
-                    upward * (r * (0.18 * t + 0.071 * sin(6 * angle) * t + side * (0.08 - 0.07 * t)));
-      const double x = t + 0.022 * sin(u * 21 + t);
-      const double ring =
-          b.form == "shelf" ? clamp(0.43 + 0.33 * cos(x * 33) + 0.17 * sin(57 * x) + pow(x, 14)) : pow(t, 6);
-      return {at, (side < 0 ? b.base : cap.lerp(b.base, ring)) * (0.58 + 0.55 * t)};
-    });
+// A pear: the round head runs into the sterile stalk without a joint.
+void addPuffball(Brush& b, const V3& foot, double h, double r) {
+  const Colour tint = b.varied(b.base.lerp(b.accent, 0.3));
+  b.bead(foot + upward * (h * 0.5), r * 0.98, h * 0.5, tint,
+         {.rows = b.close ? 34 : 22, .cols = b.close ? 44 : 28,
+          .shape = [](double z, double a) {
+            const double stalk = clamp((0.25 - z) / 0.75);
+            return (1 - 0.1 * z * z) * (1 - 0.42 * pow(stalk, 0.8)) * (1 + 0.45 * pow(stalk, 5)) *
+                   (1 + 0.02 * sin(3 * a + 5 * z));
+          },
+          .paint = [&](double t, double, const Colour& c, const V3&) {
+            return c.lerp(b.base, 1 - t) * (0.76 + 0.3 * t);
+          }});
 }
 
-// The caps of morels, ink caps and puffballs, which are taller than wide.
-void addTallCap(Brush& b, const V3& at, double h, double r, const Colour& colour) {
-  const bool is_morel = b.form == "morel", is_ink = b.form == "ink", is_puff = b.form == "puff";
-  const double length = is_puff ? 0.38 : 0.29;
-  BeadStyle cap{.rows = b.close ? 30 : 17, .cols = b.close ? 40 : 24};
-  cap.shape = [=](double z, double x) {
-    return is_morel ? 1 - 0.19 * z + 0.089 * sin(13 * x + z * 5) * cos(z * 13)
-           : is_ink ? 1 - 0.32 * z + 0.043 * sin(27 * x)
-                    : 1 + 0.1 * z;
+// Stem and cap are one trumpet, with ridges that run down it and a wavy margin.
+void addChanterelle(Brush& b, int i, const V3& foot, double a, double h, double r, const Colour& tint) {
+  const double lean = 0.13 * h;
+  addVessel(b, foot, [=](double k, double d) -> Turning {
+    const double fold = 0.62 * sin(3 * d + i) + 0.38 * sin(7 * d - 2 * i);
+    const double flare = r * (0.2 + 0.1 * pow(1 - k, 3) + 0.8 * pow(k, 3.4));
+    return {min(1.0, k / 0.09) * flare * (1 + 0.09 * fold * pow(k, 5)),
+            h * (0.98 * pow(max(0.0, (k - 0.09) / 0.91), 0.92) - 0.17 * pow(k, 9) + 0.07 * fold * pow(k, 7))};
+  }, h * 0.05,
+            {.rows = b.close ? 46 : 30, .cols = b.close ? 72 : 40, .tile = 2, .inner_tile = 3,
+             .warp = [&](V3& place, double k, double, double) { place += polar(a) * (lean * k * k); },
+             .paint = [&](double k, double, bool is_inner) {
+               return is_inner ? tint.lerp(b.accent, 0.5) * (0.8 + 0.3 * k)
+                               : b.base.lerp(tint, 0.25 + 0.3 * k) * (0.8 + 0.26 * k);
+             }});
+}
+
+// A tall bullet that opens a little at the inky margin with age.
+void addInkCap(Brush& b, int i, const V3& at, double h, double r) {
+  const Colour crown = b.accent.lerp(Colour("#8a5c34"), 0.75), ink("#2c2629"), white = b.base.lerp(Colour(), 0.55);
+  const bool is_old = i % 3 == 1;
+  const double top = 0.565 * h, bottom = -0.13 * h;
+  const auto place = [&](double t, double a) {
+    const double radius = r * (0.62 + 0.36 * pow(t, 0.7)) * sqrt(max(0.0, 1 - pow(1 - t, 3.1))) *
+                          (is_old ? 1 + 0.3 * pow(t, 7) : 1 - 0.13 * pow(t, 8));
+    return at + polar(a) * (radius * (1 + 0.02 * sin(5 * a))) +
+           upward * (top + (bottom - top) * (1 - pow(1 - t, 1.25)));
   };
-  cap.paint = [=](double t, double, const Colour& c, const V3&) {
-    return is_ink ? Colour("#2a2630").lerp(c, clamp(t * 4)) : c * (0.72 + 0.42 * t);
+  const auto colourAt = [&](double t) {
+    return crown.lerp(white, clamp((t - 0.06) * 9))
+        .lerp(ink, clamp((t - (is_old ? 0.72 : 0.93)) * (is_old ? 5 : 9)) * 0.85);
   };
-  b.bead(at + upward * (h * length * 0.79), r, h * length, is_puff ? b.base : colour, cap);
+  const int cols = b.close ? 34 : 22;
+  b.patch(b.close ? 22 : 14, cols, 3, [&](double u, double s) -> Brush::Dot {
+    const double t = pow(s, 1.7);
+    return {place(t, u * tau), colourAt(t) * (0.94 + 0.1 * (1 - t))};
+  }, true);
+  const V3 middle = at + upward * (bottom * 0.3);
+  b.patch(4, cols, 2, [&](double u, double t) -> Brush::Dot {
+    return {place(1, u * tau).lerp(middle, t), ink * (1.5 - 0.6 * t)};
+  }, true);
+  // Upturned scales in loose rows, browner toward the crown.
+  const int n = b.close ? 120 : 64;
+  for (int k = 0; k < n; k++) {
+    const double t = 0.1 + 0.82 * pow((k + b.rng()) / n, 0.85), a = k * golden + 0.4 * b.random();
+    const double size = r * (0.36 + 0.2 * b.rng()), rise = size * (0.16 + 0.24 * b.rng());
+    b.blade(place(t, a), polar(a, 0.25, -1).normalized(), size, rise, size * 0.27,
+            colourAt(t).lerp(crown, clamp(0.75 - t) * 0.6),
+            {.rows = 3, .cols = 2, .tile = 3, .arch = -size * 0.03, .power = 0.45,
+             .paint = [&](double y, double, const Colour& c) { return c.lerp(crown, 0.4 * y) * 1.1; },
+             .axis = polar(a)});
+  }
+}
+
+void addMorelCap(Brush& b, const V3& at, double h, double r, const Colour& colour) {
+  constexpr double length = 0.3;
+  const MorelPits pits(b.p.seed);
+  const double spin = b.rng();
+  const Colour tint = b.base.lerp(colour, 0.72);
+  b.bead(at + upward * (h * length * 0.82), r * 0.92, h * length, colour,
+         {.rows = b.close ? 44 : 30, .cols = b.close ? 64 : 36, .angle = spin * tau,
+          .shape = [&](double z, double x) {
+            return (1 - 0.2 * z) * (1 - 0.3 * pits(x / tau, std::asin(clamp((z + 1) / 2) * 2 - 1) / PI + 0.5));
+          },
+          .paint = [&](double t, double x, const Colour&, const V3&) {
+            return tint * (0.72 + 0.85 * square(1 - pits(x / tau, t)) + 0.12 * t);
+          }});
 }
 
 // Both sides of a wide cap. Fly agarics have warts on theirs.
 void addWideCap(Brush& b, int i, const V3& at, double h, double r, const Colour& colour) {
-  const bool is_funnel = b.form == "chanterelle", is_bolete = b.form == "bolete";
+  const bool is_bolete = b.form == "bolete";
   const auto cap = [&](double t, double a, bool is_below) {
     const double flute = 0.68 * sin(a * 6 + i) + 0.32 * cos(a * 13 - 2 * t);
-    const double radius = r * (0.003 + 0.997 * t) * (1 + (is_funnel ? 0.13 : 0.035) * flute);
-    const double above = is_funnel ? 0.21 * pow(t, 1.5) : (is_bolete ? 0.38 : 0.31) * sqrt(max(0.0, 1 - t * t));
-    const double below = (is_funnel ? 0.33 * pow(t, 1.7) - 0.12 : -0.043 * (1 - t)) + 0.024 * sin(a * 52) * (1 - t);
-    const double y = (is_below ? below : above) + (0.016 + (is_funnel ? 0.066 : 0.012) * t) * flute * t;
-    return at + polar(a) * radius + upward * (h * y);
+    const double radius = r * (0.003 + 0.997 * t) * (1 + 0.022 * flute);
+    const double y = is_below ? -0.043 * (1 - t) + 0.024 * sin(a * 52) * (1 - t)
+                              : (is_bolete ? 0.38 : 0.31) * sqrt(max(0.0, 1 - t * t));
+    return at + polar(a) * radius + upward * (h * (y + (0.01 + 0.008 * t) * flute * t));
   };
   for (const bool is_below : {false, true})
-    b.patch(b.close ? 19 : 12, b.close ? 64 : 32, 3, [&](double u, double t) -> Brush::Dot {
-      const double a = u * tau;
-      const double light = is_below ? 0.61 + 0.26 * t + 0.085 * cos(a * 37) : 1.14 - 0.27 * t + 0.06 * sin(a * 6);
-      return {cap(t, a, is_below), (is_below ? b.base : colour.lerp(b.base, pow(t, 23) * 0.5)) * light};
-    }, true);
+    b.patch(b.close ? 19 : 12, b.close ? 64 : 36, is_below && !is_bolete ? 2 : 3,
+            [&](double u, double t) -> Brush::Dot {
+              const double a = u * tau;
+              const double light =
+                  is_below ? 0.61 + 0.26 * t + 0.085 * cos(a * 37) : 1.14 - 0.27 * t + 0.06 * sin(a * 6);
+              return {cap(t, a, is_below), (is_below ? b.base : colour.lerp(b.base, pow(t, 23) * 0.5)) * light};
+            }, true);
   if (b.form != "agaric") return;
   for (int k = 0; k < 43; k++)
     b.bead(cap(sqrt((k + 0.28) / 44) * 0.96, golden * k, false), r * (0.038 + 0.039 * b.rng()), h * 0.022, b.base,
@@ -67,28 +122,35 @@ void addWideCap(Brush& b, int i, const V3& at, double h, double r, const Colour&
 
 void fungi(Brush& b) {
   const std::string_view f = b.form;
-  const bool is_tall = f == "morel" || f == "ink" || f == "puff";
+  const bool is_morel = f == "morel", is_ink = f == "ink";
+  const double shaft = is_ink ? 0.42 : is_morel ? 0.45 : f == "bolete" ? 0.57 : 0.76;
   for (int i = 0; i < b.count; i++) {
     const double a = b.phase + i * golden, h = i ? 0.52 + 0.41 * b.rng() : 1, r = b.width * h;
     const V3 foot = polar(a, sqrt(double(i)) * b.width * 0.99);
     const Colour cap = b.varied(b.accent);
-    if (f == "shelf" || f == "oyster") {
-      addBracket(b, i, a, r, cap);
+    if (f == "puff") {
+      addPuffball(b, foot, h, r);
       continue;
     }
-    const double shaft = f == "puff" ? 0.34 : is_tall ? 0.51 : f == "bolete" ? 0.57 : 0.76;
-    const double thick = (f == "bolete" || f == "puff" ? 0.169 : f == "ink" ? 0.037 : 0.078) * h;
+    if (f == "chanterelle") {
+      addChanterelle(b, i, foot, a, h, r, cap);
+      continue;
+    }
+    const double thick = (f == "bolete" ? 0.169 : is_ink ? 0.043 : 0.078) * h;
     const auto path = [&](double t) {
       return foot + polar(a) * (h * (0.09 * t + 0.046 * sin(t * PI))) + upward * (t * h * shaft);
     };
     b.sweep(path, [&](double t) { return thick * (1.25 - 0.58 * t + 0.16 * cos(t * 6)); }, b.base,
-            {.rows = 9, .cols = b.close ? 14 : 8});
+            {.rows = 9, .cols = b.close ? 18 : 12});
     if (f == "agaric")  // the ring around its stem
       b.sweep([&](double t) { return path(0.62 + 0.17 * t); }, [&](double t) { return thick * (2.06 - 1.22 * t); },
-              b.base, {.rows = 4, .cols = 14, .sculpt = [&](const V3& at, const V3&, double t, double x) {
-                         return at + upward * (0.017 * h * sin(8 * x) * (1 - t));
-                       }});
-    if (is_tall) addTallCap(b, path(1), h, r, cap);
+              b.base, {.rows = 4, .cols = 22,
+                       .sculpt = [&](const V3& at, const V3&, double t, double x) {
+                         return at + upward * (0.012 * h * sin(5 * x) * (1 - t));
+                       },
+                       .paint = [](double t, double, const Colour& c, const V3&) { return c * (1.12 - 0.12 * t); }});
+    if (is_ink) addInkCap(b, i, path(1), h, r);
+    else if (is_morel) addMorelCap(b, path(1), h, r, cap);
     else addWideCap(b, i, path(1), h, r, cap);
   }
 }
@@ -96,115 +158,254 @@ void fungi(Brush& b) {
 // --- Timber -----------------------------------------------------------------
 
 // Logs lie along x and stumps stand. Of a root plate only the roots are drawn.
-void timber(Brush& b) {
-  const std::string_view f = b.form;
-  const bool is_hollow = f == "hollow", is_mossy = f == "mossLog", is_log = f == "log" || is_hollow || is_mossy;
-  const bool is_root = f == "roots", is_torn = f == "shattered";
-  const V3 axis = is_log ? V3{1, 0, 0.13}.normalized() : upward;
-  const V3 across = is_log ? V3{-0.13, 0, 1}.normalized() : V3{1, 0, 0};
-  const V3 other = axis.cross(across);
-  const double radius = is_log ? 0.43 : is_root ? 0.21 : b.width, length = is_log ? b.width : is_root ? 0.24 : 1;
-  const V3 start = is_log ? V3{-b.width / 2, radius, 0} : is_root ? V3{0, 0.54, 0} : V3{};
-  const auto ring = [&](double a, double t, double share = 1) {
-    const double edge = radius * (1 + 0.046 * sin(7 * a + 2 * t) + 0.032 * sin(15 * a) + 0.017 * cos(41 * a + t) +
-                                  (is_log ? 0 : 0.41 * pow(1 - t, 4)));
-    const double tear = is_torn ? 0.37 : is_log ? 0.09 : 0.012;
-    return start + axis * (length * t + tear * (sin(9 * a) + 0.48 * cos(21 * a)) * pow(t, 9) * share) +
-           across * (edge * share * cos(a)) + other * (edge * share * sin(a));
+class Timber {
+ public:
+  explicit Timber(Brush& brush);
+  void addTrunk() const;
+  void addBranches() const;
+  void addMoss() const;
+
+ private:
+  double fissure(double a, double t) const;
+  double edge(double a, double t) const;
+  V3 ring(double a, double t, double share = 1) const;
+
+  Brush& b_;
+  const std::string_view form_;
+  const bool is_hollow_, is_mossy_, is_log_, is_root_;
+  V3 axis_ = upward, across_{1, 0, 0}, other_, start_;
+  double radius_, length_ = 1, tear_ = 0.012;
+  struct Knot {
+    double angle, place, size;
   };
-  if (!is_root) {
-    const int cols = b.close ? 80 : 44;
-    b.patch(b.close ? 30 : 17, cols, 0, [&](double u, double t) -> Brush::Dot {
-      const double a = u * tau;
-      return {ring(a, t), b.base * (0.93 + 0.142 * sin(19 * a + 4 * t) + 0.094 * sin(37 * a - 6 * t))};
-    }, true);
-    const double inner = is_hollow ? 0.656 : 0.006;
-    if (is_hollow)
-      b.patch(11, 36, 0, [&](double u, double t) -> Brush::Dot {
-        return {ring(tau * u, t, inner), b.base * (0.34 + 0.45 * pow(2 * t - 1, 4))};
-      }, true);
-    const Colour wood = is_mossy ? Colour("#ab8964") : b.accent;
-    for (const int end : {0, 1})
-      b.patch(b.close ? 28 : 17, cols, 3, [&](double u, double y) -> Brush::Dot {
-        const double r = inner + (1 - inner) * y, a = u * tau;
-        return {ring(a, end, r),
-                wood.lerp(b.base, pow(r, 13)) * (0.81 + 0.132 * sin(87 * r + sin(5 * a) * r) + 0.082 * sin(33 * r))};
-      }, true);
+  std::vector<Knot> knots_;
+};
+
+Timber::Timber(Brush& brush)
+    : b_(brush), form_(b_.form), is_hollow_(form_ == "hollow"), is_mossy_(form_ == "mossLog"),
+      is_log_(form_ == "log" || is_hollow_ || is_mossy_), is_root_(form_ == "roots"), radius_(b_.width) {
+  if (is_log_) {
+    // The hollow log is turned so that its open end can be seen.
+    const double yaw = is_hollow_ ? 0.85 : 0.13;
+    axis_ = V3{1, 0, yaw}.normalized();
+    across_ = V3{-yaw, 0, 1}.normalized();
+    radius_ = 0.43;
+    length_ = b_.width;
+    tear_ = is_hollow_ ? 0.32 : 0.5;
+    start_ = V3{0, radius_, 0} + axis_ * (-b_.width / 2);
+    for (int i = 0; i < 5; i++) {
+      const double angle = b_.rng() * tau, place = 0.1 + 0.8 * b_.rng();
+      knots_.push_back({angle, place, 0.1 + 0.16 * b_.rng()});
+    }
+  } else if (is_root_) {
+    radius_ = 0.21;
+    length_ = 0.24;
+    start_ = {0, 0.54, 0};
+  } else if (form_ == "shattered") {
+    tear_ = 0.37;
   }
+  other_ = axis_.cross(across_);
+}
+
+double Timber::fissure(double a, double t) const {
+  const double phase = 17 * a + 1.7 * sin(4 * a + t * 2) + 0.53 * sin(11 * a - 9 * t);
+  return pow(0.5 + 0.5 * cos(phase), 4) * (0.78 + 0.22 * sin(8 * a + 9 * t));
+}
+
+double Timber::edge(double a, double t) const {
+  double swelling = 0;
+  for (const auto& [angle, place, size] : knots_) {
+    const double da = std::atan2(sin(a - angle), cos(a - angle)), dt = (t - place) * length_;
+    swelling += size * std::exp(-7 * da * da - 14 * dt * dt);
+  }
+  return radius_ * (is_log_ ? 1.1 - 0.3 * t + 0.05 * sin(5 * t + b_.phase) : 1) *
+         (1 + swelling + 0.054 * sin(7 * a + 2 * t) + 0.028 * sin(15 * a) - 0.074 * fissure(a, t) +
+          (is_log_ ? 0 : (0.36 + 0.22 * sin(5 * a)) * pow(1 - t, 4)));
+}
+
+V3 Timber::ring(double a, double t, double s) const {
+  const double phase = b_.phase, reach = edge(a, t) * s;
+  double end, bend = 0, sag = 0;
+  if (is_log_) {
+    // Uneven splinters: a few long shards, short fibres and one lower side.
+    const auto shards = [&](double n, double q) { return abs(sin(n * a + q + 0.6 * sin(3 * a + q))); };
+    const double jagged = 0.5 * pow(shards(2.5, phase), 3) + 0.3 * square(shards(6.5, 1.7 * phase)) +
+                          0.2 * shards(14.5, phase) - 0.35 + 0.22 * sin(a + phase);
+    end = tear_ * (0.45 + 0.55 * s) * (jagged * pow(t, 24) - jagged * pow(1 - t, 24));
+    bend = 0.17 * sin(t * 3.3 + phase);
+    sag = 0.1 * sin(t * PI) + 0.3 * radius_ * t;
+  } else {
+    end = tear_ * ((sin(5 * a) + 0.38 * cos(17 * a) + 0.26 * sin(27 * a)) * s * pow(t, 24));
+  }
+  return start_ + axis_ * (length_ * t + end) + across_ * (reach * cos(a) + bend) + other_ * (reach * sin(a) + sag);
+}
+
+void Timber::addTrunk() const {
+  const Colour &base = b_.base, &accent = b_.accent;
+  const bool close = b_.close;
+  // The cut faces match the rings outside and inside, including the broken rim.
+  const int cols = close ? 144 : 88;
+  // Three lengths of bark keep its plates near their real proportions.
+  const int pieces = is_log_ ? 3 : 1;
+  const double groove = is_log_ && !is_hollow_ ? 0.2 : 0.66;
+  for (int piece = 0; piece < pieces; piece++)
+    b_.patch((close ? 45 : 27) / pieces, is_log_ ? (close ? 120 : 72) : cols, 0,
+             [&](double u, double y) -> Brush::Dot {
+               const double a = u * tau, s = (piece + y) / pieces, x = 1 - 2 * s;
+               const double t = is_log_ ? clamp(0.5 - 0.5 * ((x > 0) - (x < 0)) * pow(abs(x), 0.7)) : s;
+               return {ring(a, t), base * (1.11 + 0.19 * sin(9 * a + 3 * t) + 0.13 * sin(31 * a - 6 * t) -
+                                           groove * fissure(a, t))};
+             }, true);
+  const double inner = is_hollow_ ? 0.8 : 0.006;
+  if (is_hollow_)
+    b_.patch(close ? 24 : 14, cols, 0, [&](double u, double t) -> Brush::Dot {
+      return {ring(tau * u, t, inner * (1 - 0.05 * sin(5 * tau * u + 9 * t))),
+              base.lerp(accent, 0.5) * (0.16 + 0.75 * pow(abs(2 * t - 1), 5))};
+    }, true);
+  const Colour wood = is_mossy_ ? Colour("#ab8964") : accent;
+  for (const int end : {0, 1})
+    b_.patch(close ? 36 : 22, cols, 3, [&](double u, double y) -> Brush::Dot {
+      const double r = inner + (1 - inner) * y, a = u * tau;
+      const double check = pow(max(0.0, cos(6 * a + 2 * sin(3 * a) + 0.56 * r)), 15);
+      return {ring(a, end, r), wood.lerp(base, pow(r, 13)) * (0.92 + 0.12 * sin(64 * r + sin(5 * a) * r) +
+                                                              0.062 * sin(33 * r) - 0.51 * pow(r, 3) * check)};
+    }, true);
+}
+
+// Broken branches of a log, and the roots of everything else.
+void Timber::addBranches() const {
+  Brush& b = b_;
+  const double width = radius_ * (is_root_ ? 0.61 : is_log_ ? 0.23 : 0.39);
+  const double arch = is_root_ ? 0.087 : is_log_ ? 0.041 : -0.071;
   for (int i = 0; i < b.count; i++) {
-    const double a = i * golden + b.phase, t = is_log ? 0.11 + 0.78 * b.rng() : 0.1;
-    const V3 from = is_root ? start : ring(a, t, 0.66);
+    const double a = i * golden + b.phase, t = is_log_ ? 0.11 + 0.78 * b.rng() : 0.21 + b.rng() * 0.15;
+    const V3 from = is_root_ ? start_ : ring(a, t, 0.66), side = polar(a + PI / 2);
     V3 end;
-    if (is_root) {
+    if (is_root_) {
       const double reach = 0.53 + 0.48 * b.rng();
       end = {cos(a) * reach, 0.56 + 0.51 * sin(a), 0.5 * b.random()};
-    } else if (is_log) {
-      const double reach = 0.23 * b.random();
-      end = from + polar(a) * reach + upward * (0.18 + 0.56 * b.rng());
-    } else end = polar(a, radius * (1.55 + b.rng()), 0.02);
+    } else if (is_log_) {
+      const double place = t + 0.05 * b.random(), share = 1.3 + 0.7 * b.rng();
+      end = ring(a, place, share) + upward * (0.1 + 0.3 * b.rng());
+    } else {
+      const double angle = a + 0.19 * b.random();
+      end = polar(angle, radius_ * (1.65 + b.rng()), 0.005);
+    }
+    const double bend = b.random() * 0.105, girth = 0.72 + 0.5 * abs(sin(i * 2.7));
     const auto path = [&](double u) {
-      return from.lerp(end, u) + across * (0.053 * sin(u * 8) * u) + upward * ((is_root ? 0.087 : 0.06) * sin(u * PI));
+      return from.lerp(end, u) + side * (bend * sin(u * 7) * u) + upward * (arch * sin(u * PI));
     };
-    b.sweep(path, [&](double u) { return radius * (is_root ? 0.56 : 0.28) * (1.03 - 0.96 * u); }, b.varied(b.base),
-            {.rows = 11});
-    if (!is_root && !is_log) continue;
-    for (int k = 0; k < 3; k++) {
-      const V3 fork = path(0.48 + 0.17 * k);
-      b.stem(fork, fork + polar(a + k * golden) * 0.23 + upward * (0.22 * b.random()), 0.031, 0.003, b.base);
+    const auto thickness = [&](double u) {
+      return is_log_ ? width * (0.62 + 0.75 * pow(1 - u, 2.4)) * girth : width * (pow(1 - u, 1.37) + 0.043);
+    };
+    const int cols = b.close ? 20 : 13;
+    b.sweep(path, thickness, b.varied(b.base),
+            {.rows = b.close ? 22 : 16, .cols = cols,
+             .sculpt = [](const V3& at, const V3& centre, double u, double x) {
+               return at.lerp(centre, 0.083 * sin(5 * x + 4 * u));
+             }});
+    if (is_log_)
+      b.bead(path(1), thickness(1), 0.05, b.base.lerp(b.accent, 0.7),
+             {.axis = (path(1) - path(0.9)).normalized(), .rows = 5, .cols = cols,
+              .shape = [](double, double x) { return 1 + 0.1 * sin(5 * x); }});
+    for (int k = 0; is_root_ && k < 3; k++) {
+      const double u = 0.33 + 0.19 * k, reach = 0.12 + 0.15 * b.rng();
+      const V3 fork = path(u), tip = path(u + 0.26) + polar(a + k * golden) * reach + upward * (0.18 * b.random());
+      const double rise = 0.071 * b.random();
+      b.sweep([&](double v) {
+        return fork.lerp(tip, v) + upward * (rise * sin(5 * v) * v) + side * (bend * sin(PI * v));
+      }, [&](double v) { return thickness(u) * (0.46 - 0.43 * v); }, b.base, {.rows = 9, .cols = b.close ? 9 : 6});
     }
   }
-  if (!is_mossy) return;
-  for (int i = 0; i < 130; i++) {
-    const double a = -PI / 2 + b.random() * 0.72;
-    const V3 at = ring(a, b.rng());
-    const double size = 0.073 + 0.09 * b.rng();
-    b.bead(at, size, 0.046, b.varied(b.accent), {.rows = 4, .cols = 7});
+}
+
+// Moss is a continuous cushion that thins out down both flanks.
+void Timber::addMoss() const {
+  if (!is_mossy_) return;
+  Brush& b = b_;
+  // x is the angle from the top of the log.
+  const auto cushion = [&](double x, double t) {
+    const double a = -PI / 2 + x;
+    const double patchy = sin(3.1 * x + 9 * t + b.phase) + sin(17 * t - 2.3 * x) + 0.7 * sin(31 * t + 5 * x + b.phase);
+    return 0.075 + 0.022 * patchy - 0.05 * x * x + 0.012 * sin(9 * x + 40 * t) + 0.012 * sin(63 * t - 7 * a);
+  };
+  const auto point = [&](double x, double t, double share) {
+    const V3 at = ring(-PI / 2 + x, t), centre = ring(-PI / 2 + x, t, 0.001);
+    return at + (at - centre).normalized() * (max(-0.05, cushion(x, t)) * share);
+  };
+  for (int piece = 0; piece < 4; piece++)
+    b.patch(b.close ? 30 : 20, b.close ? 44 : 28, 1, [&](double u, double y) -> Brush::Dot {
+      const double x = 1.75 * (2 * u - 1), t = 0.015 + 0.965 * (piece + y) / 4, depth = clamp(cushion(x, t) * 9);
+      return {point(x, t, 1), b.base.lerp(b.accent, 0.45 + 0.55 * depth) * (0.5 + 0.55 * depth)};
+    });
+  const int tufts = b.close ? 2600 : 1500;
+  for (int i = 0; i < tufts; i++) {
+    const double x = 1.35 * b.random(), t = 0.03 + 0.93 * b.rng();
+    if (cushion(x, t) < 0.02) continue;
+    const double dir = b.rng() * tau, length = 0.02 + 0.03 * b.rng(), rise = 0.03 + 0.035 * b.rng();
+    b.blade(point(x, t, 0.9), dir, length, rise, 0.012, b.varied(b.accent), {.rows = 2, .cols = 1});
   }
+}
+
+void timber(Brush& b) {
+  const Timber wood(b);
+  if (b.form != "roots") wood.addTrunk();
+  wood.addBranches();
+  wood.addMoss();
 }
 
 // --- Litter -----------------------------------------------------------------
 
-// Cones, husks and acorns: something with scales around an axis.
-void addCone(Brush& b, int i, const V3& at, double dir, double length) {
-  const bool is_cone = b.form == "cones";
-  const V3 axis = polar(dir, i % 2 ? 0.94 : 0.45, i % 2 ? 0.341 : 0.89).normalized(), tip = at + axis * length;
-  b.stem(at, tip, 0.15, 0.086, b.base);
-  if (b.form == "acorns") {
-    b.bead(at + axis * (0.54 * length), 0.31, 0.449 * length, b.base, {.axis = axis});
-    b.bead(at + axis * (0.25 * length), 0.351, 0.212 * length, b.accent,
-           {.axis = axis, .shape = [](double z, double a) { return 1 + 0.028 * cos(26 * a + 54 * z); }});
-    return;
-  }
-  const V3 side = axis.cross(upward).normalized(), other = axis.cross(side);
-  const int n = is_cone ? 71 : 6;
-  for (int k = 0; k < n; k++) {
-    const double t = double(k) / n;
-    b.blade(at.lerp(tip, is_cone ? t * 0.94 : 0.1), side * cos(k * golden) + other * sin(k * golden),
-            (is_cone ? 0.244 : 0.51) * (0.54 + 0.46 * sin((t + 0.2) * PI * 0.85)), is_cone ? 0.21 : 0.63,
-            is_cone ? 0.068 : 0.23, b.varied(b.base.lerp(b.accent, 0.15 + t * 0.53)),
-            {.rows = 5, .cols = 4, .tile = 2, .fold = 0.57, .power = 0.5, .flare = 0.71, .axis = axis});
+// Pairs of two long needles, matted most thickly in the middle.
+void addNeedles(Brush& b) {
+  for (int j = 0; j < 8; j++) {
+    const double a = b.rng() * tau, reach = 0.93 * b.width * pow(b.rng(), 0.56);
+    const V3 at = polar(a, reach, 0.03 + 0.04 * b.rng());
+    const double dir = b.rng() * tau, length = 0.85 + 0.55 * b.rng();
+    const Colour tint = b.varied(b.base.lerp(b.accent, b.rng()), 0.5);
+    for (const int s : {-1, 1}) {
+      const double turned = dir + s * (0.05 + 0.09 * b.rng()), rise = 0.03 * b.random();
+      b.blade(at, turned, length, rise, 0.021, tint,
+              {.rows = j % 3 ? 2 : 3, .cols = 1, .tile = 2, .arch = 0.05 * b.rng(), .curve = 0.12 * b.random(),
+               .power = 0.3});
+    }
   }
 }
 
-void addTwig(Brush& b, const V3& at, double dir, double length, const Colour& colour) {
-  const bool is_twig = b.form == "twigs";
-  const double r = is_twig ? 0.047 : 0.012;
-  const V3 tip = at + polar(dir) * (length * 2.15) + upward * (r * b.random());
-  b.stem(at, tip, r, r * 0.24, colour, {.cols = 5});
-  for (int j = 0; is_twig && j < 3; j++) {
-    const V3 fork = at.lerp(tip, 0.31 + 0.22 * j), side = polar(dir + b.random());
-    b.stem(fork, fork + side * (length * 0.73) + upward * (b.rng() * 0.31), r * 0.61, r * 0.1, b.base);
+void addTwig(Brush& b, int i, const V3& at, double dir, double length, const Colour& colour) {
+  const double r = 0.047;
+  const V3 tip = at + polar(dir) * (length * 2.15) + upward * (r * b.random()), side = polar(dir + PI / 2);
+  const auto path = [&](double t) {
+    return at.lerp(tip, t) + side * (r * 1.6 * sin(7 * t + i) * sin(PI * t)) + upward * (r * sin(t * PI));
+  };
+  b.sweep(path, [&](double t) { return r * (1 - t * 0.76); }, colour, {.rows = 12, .cols = 9});
+  for (int j = 0; j < 3; j++) {
+    const V3 fork = path(0.31 + 0.22 * j), out = polar(dir + b.random());
+    b.stem(fork, fork + out * (length * 0.73) + upward * (b.rng() * 0.31), r * 0.61, r * 0.1, b.base);
   }
 }
 
 void addDeadLeaf(Brush& b, const V3& at, double dir, double length, const Colour& colour) {
   const bool is_maple = b.form == "mapleLitter";
   b.stem(at, at + polar(dir) * -0.31, 0.018, 0.009, b.base);
+  LeafStyle leaf{.rows = b.close ? 40 : 26, .cols = b.close ? 6 : 4, .arch = 0.115, .power = 0.6, .flare = 0.7,
+                 .ripple = 0.097};
+  // Rounded lobes of an oak with narrow notches, deepest at the middle of the leaf.
+  leaf.edge = [](double t, double x) {
+    return 0.36 + 0.64 * pow(abs(sin(13.4 * t + 0.35 + 0.3 * ((x > 0) - (x < 0)))), 0.62);
+  };
+  if (is_maple) {
+    leaf.rows = b.close ? 26 : 17;
+    leaf.cols.reset();
+    leaf.power = 0.72;
+    leaf.flare = 0;
+    leaf.edge = [](double t, double x) { return 0.78 + 0.207 * cos(28 * t + 0.86 * x); };
+  }
   for (int k = is_maple ? -2 : 0; k <= (is_maple ? 2 : 0); k++) {
     const double rise = 0.082 * b.random();
+    leaf.twist = b.random() * 0.64;
     b.blade(at, dir + k * 0.72, length * (is_maple ? 1 - 0.13 * abs(k) : 1.57), rise, is_maple ? 0.25 : 0.49, colour,
-            {.rows = b.close ? 26 : 17, .arch = 0.115, .twist = b.random() * 0.64, .ripple = 0.097,
-             .edge = [=](double t, double x) { return 0.78 + 0.207 * cos((is_maple ? 28 : 33) * t + 0.86 * x); }});
+            leaf);
   }
 }
 
@@ -216,32 +417,29 @@ void litter(Brush& b) {
     const V3 at = polar(a, reach, b.rng() * 0.074);
     const Colour c = b.varied(b.base.lerp(b.accent, b.rng()));
     const double length = 0.65 + b.rng() * 0.44;
-    if (f == "cones" || f == "husks" || f == "acorns") addCone(b, i, at, dir, length);
-    else if (f == "twigs" || f == "needles") addTwig(b, at, dir, length, c);
-    else if (f == "ribbons") {
+    if (f == "cones") {
+      // The first cone stands propped up. The others lie on their sides.
+      const V3 axis = polar(dir, i ? 1 : 0.42, i ? 0.13 : 0.9).normalized();
+      const double girth = 0.33 * (0.92 + 0.16 * b.rng());
+      addCone(b, {at.x, i ? girth * 0.72 : 0.03, at.z}, axis, 1.02 * length + 0.1, girth);
+    } else if (f == "acorns") {
+      addAcorn(b, at, polar(a + 0.38 * sin(dir), 1, i % 3 ? 0.12 : 0.55).normalized(), 0.78 + 0.18 * b.rng());
+    } else if (f == "husks") {
+      const V3 axis = polar(dir, i % 2 ? 0.8 : 0.3, i % 2 ? 0.5 : 0.95).normalized();
+      const double size = 0.95 + 0.15 * b.rng();
+      addHusk(b, {at.x, 0.24 * axis.y + 0.27 * (1 - axis.y), at.z}, axis, size, b.rng() * tau);
+    } else if (f == "needles") {
+      addNeedles(b);
+    } else if (f == "twigs") {
+      addTwig(b, i, at, dir, length, c);
+    } else if (f == "ribbons") {
       const double twist = b.random() * 4, curve = 1.2 * b.random();
       b.blade(at, dir, length * 2.8, 0.053, 0.188, c,
-              {.tile = 0, .arch = 0.14, .curve = curve, .twist = twist, .power = 0.27, .ripple = 0.23});
-    } else addDeadLeaf(b, at, dir, length, c);
-  }
-}
-
-void moss(Brush& b) {
-  for (int i = 0; i < b.count; i++) {
-    const double r = 0.55 + 0.44 * b.rng();
-    const V3 at = polar(i * golden + b.phase, b.width * sqrt(double(i) / b.count), 0.086 * b.rng());
-    b.bead(at, r, r * 0.57, b.varied(b.base),
-           {.rows = 10, .cols = 14, .shape = [](double z, double a) { return 1 + 0.079 * cos(a * 9 + z * 8); }});
-    for (int k = 0; k < 96; k++) {
-      const double q = sqrt(k / 97.0);
-      const V3 foot = at + polar(k * golden) * (r * q) + upward * (r * 0.56 * sqrt(1 - q * q));
-      const double h = 0.084 + b.rng() * 0.108;
-      b.blade(foot, k * golden, 0.088, h, 0.047, b.varied(b.base.lerp(b.accent, b.rng())), {.rows = 4, .cols = 2});
-      if (b.form != "haircap" || k % 13) continue;
-      const double lean = 0.18 * b.random();
-      const V3 tip = foot + polar(k) * lean + upward * (0.51 + b.rng() * 0.42);
-      b.stem(foot, tip, 0.008, 0.004, Colour("#974731"));
-      b.bead(tip, 0.032, 0.061, Colour("#c58b45"), {.rows = 4, .cols = 5});
+              {.rows = b.close ? 36 : 24, .cols = 8, .tile = 0, .arch = 0.14, .curve = curve, .twist = twist,
+               .power = 0.27, .ripple = 0.23,
+               .edge = [](double t, double x) { return 1 + 0.13 * sin(31 * t + 3 * x); }});
+    } else {
+      addDeadLeaf(b, at, dir, length, c);
     }
   }
 }
@@ -249,8 +447,8 @@ void moss(Brush& b) {
 }  // namespace
 
 Form forestFloorForm(const Row& nature) {
+  if (isOneOf(nature.text("form"), {"oyster", "shelf"})) return brackets;
   if (nature.is("kind", "fungus")) return fungi;
-  if (nature.is("kind", "moss")) return moss;
   if (nature.is("kind", "debris")) return nature.text("traits").starts_with("deadwood") ? timber : litter;
   return nullptr;
 }

@@ -12,6 +12,14 @@ double branchReach(const std::vector<double>& widths, double u) {
   return widths[i] + (t - double(i)) * (widths[i + 1] - widths[i]);
 }
 
+double crownDome(const CrownForm& form, const Recipe& p) {
+  if (form.flat) return form.flat;
+  if (form.dome) return *form.dome;
+  if (form.is_spire || form.rosette || form.tuft || !form.bole.empty() || form.tiers || form.lower_drop) return 0;
+  if (form.fork_start || form.arch > 0.195 || p.shape == "needle" || p.shape == "pine" || p.shape == "scale") return 0;
+  return 0.7;
+}
+
 double leaderRadius(const LeaderForm& form, double start, double t) {
   const double split = std::min(0.9, start / form.height), crown = std::max(0.0, (t - split) / (1 - split));
   return (0.99 - 0.26 * t) * (1 - 0.965 * std::pow(crown, 0.87));
@@ -22,7 +30,7 @@ bool hasSurfaceRoots(std::string_view species, std::string_view habit) {
   constexpr std::string_view specialised[] = {"Traveller’s Tree", "Cabbage Tree", "Mountain Cabbage Tree", "Joshua Tree",
                                               "Dragon's Blood Tree", "Quiver Tree", "Rhizophora racemosa", "Bald Cypress"};
   const std::string_view shape = tables::country_trees(species).text("shape");
-  return habit != "uprooted" && plantKind(species).empty() && std::ranges::find(specialised, species) == std::end(specialised) &&
+  return habit != "uprooted" && plantKind(species).empty() && !tables::shrubs(species) && std::ranges::find(specialised, species) == std::end(specialised) &&
          shape != "frond" && shape != "pleated" && !species.ends_with(" Palm") && !species.ends_with(" Tree Fern") &&
          !species.ends_with(" Mangrove");
 }
@@ -36,8 +44,23 @@ Kind::Kind(const Recipe& p) : name_(p.species) {
              .fork_lift = row.number("forkLift"),
              .lower_drop = row.number("lowerDrop"),
              .tiers = int(row.number("tiers")),
-             .has_buttress = row.number("buttress") != 0,
-             .is_spire = row.number("spire") != 0};
+             .buttress = row.number("buttress"),
+             .dome = row.maybe("dome"),
+             .flat = row.number("flat"),
+             .fork_start = row.maybe("forkStart"),
+             .curtain = row.number("curtain"),
+             .plates = row.number("plates"),
+             .sag = row.number("sag"),
+             .stems = int(row.number("stems")),
+             .ropes = int(row.number("ropes")),
+             .rosette = int(row.number("rosette")),
+             .tuft = int(row.number("tuft")),
+             .parasol = int(row.number("parasol")),
+             .blade_rows = {int(row.number("bladeRows.0")), int(row.number("bladeRows.1"))},
+             .draw = row.text("draw"),
+             .is_spire = row.number("spire") != 0,
+             .is_domed = row.number("domed") != 0,
+             .is_pointed = row.number("pointed") != 0};
   }
   if (const Row& row = tables::scaffolds(name_); row && p.habit != "pollarded") {
     leaders = {int(row.number("arms")), row.number("height"), row.number("reach"), row.number("drop"), row.number("bend"),
@@ -67,12 +90,12 @@ Kind::Kind(const Recipe& p) : name_(p.species) {
   coconut = is({"Coconut Palm"});
   fern = silver_fern || is({"Tasmanian Tree Fern"});
   fan_palm = doum || windmill || washingtonia || country == "pleated" || is({"Bismarck Palm"});
-  palm = wax_palm || country == "frond" || wine || traveller || royal || acai || desert_date || fern || date || fan_palm || coconut;
+  palm = wax_palm || country == "frond" || (feather && feather->has("frond")) || wine || traveller || royal || acai || desert_date || fern || date || fan_palm || coconut;
 
   cabbage = is({"Cabbage Tree"});
   joshua = cabbage || is({"Joshua Tree"});
   quiver = is({"Quiver Tree"});
-  dragon = is({"Dragon's Blood Tree"});
+  dragon = is({"Dragon's Blood Tree"}) || (crown && crown->rosette);
 
   spruce = (crown && crown->is_spire) ||
            is({"Mexican Weeping Pine", "Siberian Fir", "Blue Spruce", "Norway Spruce", "Black Spruce", "Douglas Fir"});
@@ -110,7 +133,7 @@ Kind::Kind(const Recipe& p) : name_(p.species) {
   alder = is({"Black Alder"});
   aspen = is({"Quaking Aspen"});
   ghaf = is({"Ghaf Tree"});
-  willow = ghaf || is({"Weeping Willow"});
+  willow = ghaf || (crown && crown->curtain) || is({"Weeping Willow"});
   ginkgo = is({"Ginkgo"});
   tulip = is({"American Tulip Tree"});
   snow = is({"Snow Gum"});
@@ -153,9 +176,13 @@ Kind::Kind(const Recipe& p) : name_(p.species) {
   tingle = is({"Red Tingle", "Yellow Tingle"});
   boab = is({"Australian Boab"});
 
-  zigzag = is({"Ber", "Gugal"});
+  pillared = is({"Hippo Fig"}) && p.habit != "uprooted";
+  stilts = is({"Walking Palm", "Iriartea deltoidea"});
+  zigzag = is({"Ber", "Gugal", "Kawakawa"});
   layered = white_pine || black_pine || deodar || cedar || is({"Japanese Maple"});
   narrow = p.spread < 0.2;
+  domed = (crown && crown->is_domed) || black_pine || stone || bristle || yew || cedar || coast || jack || is({"Scots Pine"});
+  plank = kapok || fig || tualang ? 1 : is({"Water Tupelo"}) ? 0.12 : crown ? crown->buttress : 0;
   swept = p.habit == "windswept";
   is_grounded = hasSurfaceRoots(name_, p.habit);
   is_woody = is({"Serviceberry", "Common Ninebark", "American Elderberry", "Winterberry", "Black Chokeberry", "Staghorn Sumac", "Black Cherry"});

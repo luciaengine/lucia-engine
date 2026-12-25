@@ -495,10 +495,14 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     const float height = std::max(0.25f, asset.Bounds.halfExtents.y * 2.0f);
     const float unlitVal = asset.MatParams.Unlit ? 1.0f : 0.0f;
 
-    // Wood / Rock / Soil Material
+    // Wood / Rock / Mineral / Soil Material
     MaterialDocument woodDoc = MakeWoodRuntimeMaterialShape();
     woodDoc.materialName = "ProcThreeTree Wood (" + asset.Species + ")";
     woodDoc.properties["barkDepth"] = asset.MatParams.BarkDepth;
+    woodDoc.properties["metallic"] = asset.MatParams.IsMineral ? 1.0f : 0.0f;
+    woodDoc.properties["mineralClarity"] = asset.MatParams.MineralClarity;
+    woodDoc.properties["mineralPages"] = asset.MatParams.MineralPages;
+    woodDoc.properties["mineralFacets"] = asset.MatParams.MineralFacets;
     woodDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsWood ? 1.0f : 0.0f;
     woodDoc.properties["unlit"] = unlitVal;
     ApplyWindToDocument(woodDoc, woodWindVec, woodWindScale, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
@@ -516,7 +520,8 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     leafDoc.properties["bothFaces"] = asset.MatParams.BothFaces ? 1.0f : 0.0f;
     leafDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsFoliage ? 1.0f : 0.0f;
     leafDoc.properties["unlit"] = unlitVal;
-    ApplyWindToDocument(leafDoc, windVec, scale * 1.15f, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
+    ApplyWindToDocument(leafDoc, windVec, scale * 1.15f, inputs.WindSpeed,
+                        asset.MatParams.DisableLeafFlutter ? 0.0f : inputs.WindFlutter, height, baseY,
                         inputs.UseSceneWindVolumes);
 
     m_RenderServices->Materials().RegisterMaterialFromDocument(variant.WoodMaterialGuid, woodDoc);

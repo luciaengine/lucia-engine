@@ -5,7 +5,9 @@ import { fieldHeads, fieldLeaves } from './field-flowers.js'
 import { bluebells, poker, troutLily } from './inflorescences.js'
 import { frame, surfaces } from './surfaces.js'
 import { Vector3, Color } from 'three'
-import { cover } from './catalog.js'
+import { cover, usesPatchCards } from './catalog.js'
+import { growFlowerCards, paintFlowerCards } from './patch-cards.js'
+import { random } from '../random.js'
 import { countryDraw } from './countries/index.js'
 import { drawPlan } from './wild-plan.js'
 import { cutoutReach, wildPlans } from './wild-plans.js'
@@ -661,7 +663,10 @@ function translucentPetals({ attributes: { uv, color } }) {
   }
 }
 
+export const paintPatchCards = (out, p, s) => paintFlowerCards(out, p, s.spread, drawFlowers, random)
+
 export function growFlowers(p, batch, rng) {
+  if (usesPatchCards(p)) return growFlowerCards(p, batch, rng, cover[p.species].spread, drawFlowers, random)
   const { count, bloomFocus } = drawFlowers(p, batch, rng)
   const foliageMesh = batch.geometry()
   translucentPetals(foliageMesh)

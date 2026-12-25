@@ -22,7 +22,7 @@ Set `TREEGEN` to the folder `src` of a copy of ProcThreeTree to work with anothe
 The C test runs without JavaScript: `ctest --test-dir build -C Release --output-on-failure`. It opens a recipe for
 every species, then checks the new plants at both detail settings for repeatable meshes, indices and pictures.
 
-To compare all 301 additions with the pinned JavaScript release, use a fresh golden folder: existing files are reused.
+To compare all 601 additions with the pinned JavaScript release, use a fresh golden folder: existing files are reused.
 On a single-configuration build such as Ninja:
 
 ```

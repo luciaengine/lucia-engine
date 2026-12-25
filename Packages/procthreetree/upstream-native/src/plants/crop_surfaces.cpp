@@ -46,32 +46,35 @@ double widthAt(std::string_view kind, double z) {
   return r;
 }
 
+// The outline of a leaf. It is widest where its rise from the stalk gives way to its fall to the tip.
 struct LeafKind {
   std::string_view name;
-  double crinkle = 0.052, teeth = 0.018;
-  int rows = 10, columns = 6, serrations = 7;
-  double tip = 0.69;     // the larger, the more pointed
-  double bulge = -0.17;  // widest beyond the middle, or before it
-  double cup = 0.13;
+  double rise, fall;
+  double half;  // of its width
+  int rows, columns;
+  double lobes = 0, cut = 0;  // how many teeth or lobes, and how deep the cuts between them are
 };
 constexpr LeafKind leaf_kinds[] = {
-    {"lettuce", 0.24, 0.09, 23, 12, 7, 0.37, 0.46, 0.25},
-    {"cabbage", 0.072, 0.018, 23, 12, 7, 0.37, 0.46, 0.28},
-    {"berry", 0.052, 0.112, 24, 8, 10, 0.48, 0.46},
-    {"beet", 0.125, 0.018, 10, 8},
-    {"tomato", 0.052, 0.14, 14, 6, 4},
-    {"eggplant", 0.052, 0.071, 14, 6, 4},
-    {""},
+    {"soy", 0.5, 0.95, 0.76, 10, 6},
+    {"bean", 0.42, 0.95, 0.84, 10, 6},
+    {"pea", 0.5, 0.56, 0.68, 8, 4},
+    {"peanut", 0.7, 0.45, 0.58, 8, 4},
+    {"lentil", 0.5, 0.55, 0.26, 4, 2},
+    {"chickpea", 0.45, 0.6, 0.5, 8, 2, 3.5, 0.3},
+    {"potato", 0.45, 0.8, 0.74, 9, 4},
+    {"tomato", 0.42, 0.8, 0.76, 14, 6, 3, 0.52},
+    {"eggplant", 0.45, 0.7, 0.9, 16, 6, 2.6, 0.2},
+    {"pepper", 0.6, 1.05, 0.95, 11, 6},
+    {"sunflower", 0.36, 0.92, 0.95, 18, 6, 6, 0.09},
+    {"rape", 0.85, 0.5, 1, 18, 6, 3.4, 0.42},
+    {"beet", 0.45, 0.62, 0.95, 14, 8},
+    {"radish", 0.8, 0.45, 0.95, 16, 6, 2.6, 0.32},
+    {"lettuce", 0.62, 0.42, 1, 20, 14},
+    {"cabbage", 0.5, 0.3, 1, 18, 12},
+    {"berry", 0.48, 0.48, 1, 24, 8, 10, 0.112},
 };
 
 }  // namespace
-
-// Leaves of squashes: how many lobes, how deep the cuts between them are, and how far they reach around the stalk.
-struct CropSurfaces::Cucurbit {
-  std::string_view name;
-  int lobes;
-  double depth, reach;
-};
 
 void CropSurfaces::corner(const V3& position, const Colour& colour, int panel, double u, double v, int column, int row,
                           int columns) {
@@ -116,57 +119,74 @@ void CropSurfaces::fruit(const V3& centre, const V3& axis, double radius, double
 // The veins of squashes spread from the stalk. Each lobe is shaped around its own, so that outline and fold agree
 // from both sides.
 void CropSurfaces::palmate(const V3& base, const V3& direction, double length, double width, double rise, double arch,
-                           const Colour& colour, const Cucurbit& kind, double phase) {
+                           const Colour& colour, std::string_view kind, double phase) {
+  const bool is_melon = kind == "melon";
+  constexpr int lobes = 5;
+  const int columns = lobes * (is_melon ? 14 : 10), rows = is_melon ? 6 : 9;
+  const double depth = is_melon ? 0.62 : kind == "squash" ? 0.36 : 0.19;
   const V3 side = direction.cross(up).normalized();
-  const int columns = kind.lobes * 10;
-  constexpr int rows = 9;
   for (int j = 0; j <= rows; j++) {
     const double v = (j + 0.01) / (rows + 0.01);
     for (int i = 0; i <= columns; i++) {
-      const double t = double(i) / columns * 2 - 1, a = t * kind.reach;
-      const double wave = 0.5 + 0.5 * cos(t * kind.lobes * PI);
-      const double edge = (1 - kind.depth * pow(1 - wave, 2.26)) * (1 - 0.52 * t * t) *
-                          (0.977 + 0.023 * cos(a * 41 + phase));
+      const double t = double(i) / columns * 2 - 1, a = t * (is_melon ? 2.32 : 2.65);
+      const double wave = 0.5 + 0.5 * cos(t * lobes * PI);
+      double edge = (1 - depth * pow(1 - wave, is_melon ? 1.9 : 2.26)) * (1 - (is_melon ? 0.42 : 0.52) * t * t);
+      // The lobes of melons are cut again into blunt side lobes.
+      if (is_melon) edge *= 1 - 0.36 * (0.5 - 0.5 * cos(t * lobes * 3 * PI)) * (0.35 + 0.65 * wave);
+      else edge *= 0.982 + 0.018 * cos(a * 23 + phase);
       const double reach = edge * v;
       V3 place = base + direction * (cos(a) * length * reach) + side * (sin(a) * width * reach * 1.26);
       const double roll = 0.113 * sin(phase + v * 2) * sin(a);
-      place.y += rise * reach + arch * 3.4 * reach * (1 - reach) +
-                 width * reach * (roll - 0.095 * wave + 0.041 * sin(17 * a + phase));
+      place.y += rise * reach * (is_melon ? 0.2 : 0.6) + arch * (is_melon ? 0.9 : 1.4) * reach * (1 - reach) +
+                 width * reach * (roll + 0.11 * (0.5 - wave) * v + 0.05 * sin(5 * a + phase) * v);
       const Colour shade = colour * (0.67 + 0.39 * v + 0.046 * wave);
-      corner(place, shade.lerp(pale, pow(wave, 14) * (0.21 - 0.114 * v)), 0, (t + 1) * 0.5, v, i, j, columns);
+      corner(place, shade.lerp(pale, pow(wave, 14) * (0.24 - 0.13 * v)), 0, (t + 1) * 0.5, v, i, j, columns);
     }
   }
 }
 
 void CropSurfaces::lamina(const V3& base, const V3& direction, double length, double width, double rise, double arch,
                           const Colour& colour, std::string_view kind, double phase) {
-  static constexpr Cucurbit cucurbits[] = {
-      {"squash", 5, 0.35, 2.65}, {"melon", 7, 0.65, 2.32}, {"cucumber", 5, 0.19, 2.65}};
-  for (const Cucurbit& cucurbit : cucurbits)
-    if (kind == cucurbit.name) return palmate(base, direction, length, width, rise, arch, colour, cucurbit, phase);
+  if (kind == "squash" || kind == "melon" || kind == "cucumber")
+    return palmate(base, direction, length, width, rise, arch, colour, kind, phase);
 
-  const auto& [name, crinkle, teeth, rows, columns, serrations, tip, bulge, cup] = kindNamed(leaf_kinds, kind);
-  const bool is_lettuce = kind == "lettuce", is_beet = kind == "beet";
-  const int veins = kind == "berry" ? 8 : 5;
+  const LeafKind& leaf = *std::ranges::find(leaf_kinds, kind, &LeafKind::name);
+  const bool is_lettuce = kind == "lettuce", is_cabbage = kind == "cabbage", is_beet = kind == "beet";
+  const bool is_head = is_lettuce || is_cabbage;
+  const int rows = leaf.rows, columns = leaf.columns, veins = kind == "berry" ? 8 : 5;
+  const double both = leaf.rise + leaf.fall;
+  const double peak = pow(leaf.rise / both, leaf.rise) * pow(leaf.fall / both, leaf.fall);
+  const double soft = is_lettuce ? 1 : is_cabbage ? 0.45 : is_beet ? 0.6 : 0.32;
+  const double cup = is_cabbage ? 0.34 : is_lettuce ? 0.3 : 0.17;
   const Colour& vein_colour = is_beet ? red : pale;
   const V3 across = direction.cross(up).normalized();
   for (int j = 0; j <= rows; j++) {
-    const double v = double(j) / rows;
-    const double edge = 0.012 + pow(max(0.0, sin(v * PI)), tip) * (1 + (v - 0.5) * bulge);
+    // Blunt tips need closer rows near the end to stay round.
+    const double v = leaf.fall < 0.47 ? 1 - pow(1 - double(j) / rows, 1.6) : double(j) / rows;
+    const double edge = 0.012 + pow(v, leaf.rise) * pow(max(0.0, 1 - v), leaf.fall) / peak;
     V3 middle = base + direction * (length * v);
     middle.y += rise * v + arch * 4 * v * (1 - v);
-    const double roll = sin(phase + v * 3) * 0.23;
+    const double roll = sin(phase + v * 2) * 0.16;
     for (int i = 0; i <= columns; i++) {
       const double u = double(i) / columns, x = 2 * u - 1, a = abs(x);
-      const double span = edge * width * (1 - a * a * square(sin(PI * serrations * v + 0.25 * x)) * teeth);
+      const double tooth = leaf.lobes != 0 ? pow(abs(cos(PI * leaf.lobes * v + 0.2 * x)), 1.4) : 0;
+      const double span = edge * width * leaf.half * (1 - pow(a, 1.6) * tooth * leaf.cut);
       V3 place = middle + across * (x * span);
       const double vein = cos(PI * 2 * (v * veins - a * 1.64 + x * 0.18));
-      if (is_lettuce) place += direction * (crinkle * width * sin(22 * x + v * 11 + phase) * pow(v, 5));
-      place.y += span * (cup * x * x + roll * x + 0.034 * vein * a);
-      place.y += crinkle * width * (sin(32 * v + phase + 6 * x) + 0.52 * cos(39 * x + v * 16)) * a * a * edge;
-      const Colour shade = colour * ((0.68 + 0.44 * v) * (0.96 + vein * 0.048 + sin(17 * v + phase + 7 * x) * 0.033));
-      const double rib = exp(-a * 23) * (1 - v * 0.84);
-      const double share = rib * (is_beet ? 0.94 : 0.29) + pow(max(0.0, vein), 12) * a * (is_beet ? 0.33 : 0.065);
+      // Long, soft waves, well above the distance between the corners.
+      const double wave = sin(9 * v + phase + 1.5 * x) + 0.4 * sin(15 * v - 2 * x - phase);
+      place.y += span * (cup * x * x + roll * x) + width * soft * 0.17 * wave * a * a * edge;
+      if (is_lettuce) {
+        // A loose frill that runs around the whole free rim.
+        const double sign = x > 0 ? 1 : x < 0 ? -1 : 0, end = pow(v, 5);
+        place.y += width * 0.27 * pow(a, 2.4) * edge * sin(14 * v * sign + 3 * x + phase);
+        place.y += width * 0.17 * end * sin(6.5 * x + phase * 2);
+        place += direction * (width * 0.09 * end * cos(6.5 * x + phase));
+      }
+      const Colour shade = colour * ((0.7 + 0.4 * v) * (0.97 + vein * 0.03 + soft * 0.05 * wave * a));
+      const double rib = exp(-a * (is_head ? 13 : 23)) * (1 - v * 0.8);
+      const double share =
+          rib * (is_beet ? 0.94 : is_head ? 0.62 : 0.29) + pow(max(0.0, vein), 12) * a * (is_beet ? 0.33 : 0.065);
       corner(place, shade.lerp(vein_colour, share), 0, u, v, i, j, columns);
     }
   }
@@ -174,16 +194,40 @@ void CropSurfaces::lamina(const V3& base, const V3& direction, double length, do
 
 void CropSurfaces::wrap(double phase, double radius, double reach, const Colour& colour) {
   const Frame around(up);
-  constexpr int rows = 14, columns = 16;
+  const V3 out = around(phase), side = around(phase + PI / 2);
+  constexpr int rows = 16, columns = 12;
   for (int j = 0; j <= rows; j++) {
-    const double t = double(j) / rows;
+    const double t = 1 - pow(1 - double(j) / rows, 1.5), latitude = -1.15 + t * (1.95 + reach);
+    const double wide = 1.25 * pow(0.06 + 0.94 * t, 0.42) * sqrt(max(0.0, 1 - pow(t, 4)));
+    const V3 spine = out * cos(latitude) + up * sin(latitude);
     for (int i = 0; i <= columns; i++) {
-      const double x = (i - 8) / 8.0;
-      const double latitude = -0.86 + t * (2.29 + reach - 0.68 * x * x + 0.035 * cos(x * 11 + phase));
-      V3 place = around(phase + x * (1.04 + 0.25 * t) + 0.4 * t) * (radius * cos(latitude));
-      place.y = 0.485 + radius * sin(latitude);
-      const Colour shade = colour * (0.83 + 0.24 * t);
-      corner(place, shade.lerp(pale, 0.39 * exp(-abs(x) * 13)), 0, double(i) / columns, t, i, j, columns);
+      const double x = double(i) / columns * 2 - 1, a = x * wide;
+      // The rim stands a little proud, so that every leaf keeps an edge that can be seen.
+      const double lift = radius * (1 + 0.035 * x * x + 0.015 * pow(t, 6) + 0.012 * sin(5 * x + 7 * t + phase));
+      V3 place = spine * (cos(a) * lift) + side * (sin(a) * lift);
+      place.y += 0.485;
+      const double vein = pow(max(0.0, cos(PI * 2 * (t * 4.5 - abs(x) * 1.5))), 10);
+      const double share = 0.75 * exp(-abs(x) * 12) * (1 - 0.6 * t) + 0.16 * vein * (1 - abs(x) * 0.5);
+      const Colour shade = colour * (0.8 + 0.24 * t + 0.06 * x * x);
+      corner(place, shade.lerp(pale, share), 0, double(i) / columns, t, i, j, columns);
+    }
+  }
+}
+
+void CropSurfaces::pod(const V3& base, const V3& direction, const V3& face, double length, double radius,
+                       const Colour& colour, const PodStyle& style) {
+  const auto& [flat, seeds, bend, beak, full] = style;
+  const V3 across = direction.cross(face).normalized(), normal = across.cross(direction).normalized();
+  constexpr int rows = 12, columns = 8;
+  for (int j = 0; j <= rows; j++) {
+    const double v = double(j) / rows, s = std::min(1.0, v / (1 - beak));
+    const double body = pow(max(0.0, sin(PI * pow(s, 0.9))), full) * (1 + 0.1 * cos(2 * PI * seeds * s - PI));
+    const double girth = radius * max(v > 1 - beak ? 0.14 * (1 - v) * 9 + 0.03 : 0.2, body);
+    const V3 middle = base + direction * (length * v) + normal * (length * bend * 4 * v * (1 - v));
+    for (int i = 0; i <= columns; i++) {
+      const double u = double(i) / columns, a = u * 2 * PI;
+      corner(middle + across * (cos(a) * girth) + normal * (sin(a) * girth * flat),
+             colour * (0.84 + 0.14 * body + 0.1 * abs(cos(a))), 3, u, v, i, j, columns);
     }
   }
 }
@@ -196,14 +240,20 @@ void paintCropSkins(Canvas& canvas, const Recipe& p, std::string_view form) {
   const bool is_waxy = isOneOf(form, {"cabbage", "canola", "leek"});
   const bool is_glossy = isOneOf(form, {"eggplant", "pepper", "strawberry", "tomato"});
   const bool is_stippled = isOneOf(form, {"cucumber", "courgette", "watermelon"});
-  const bool is_mottled = form == "courgette";
+  const bool is_courgette = form == "courgette", is_melon = form == "watermelon";
+  // These blades use u for the angle around the stalk and v for the distance from it.
+  const bool is_palmate = is_stippled || form == "pumpkin";
   for (const bool is_skin : {false, true}) {
     const int start = is_skin ? 3 * size : 2 * size;
     for (int y = 0; y < size; y++)
       for (int x = 0; x < size; x++) {
         const double u = (x + 0.5) / size, v = (y + 0.5) / size;
-        const double grain = field.noise(u, v, 161, 132) - 0.5, mottle = field.noise(u, v, 9, 12) - 0.5;
-        const double detail = field.noise(u, v, 39, 44) - 0.5;
+        // Those are read in their flat layout, so that nothing bends into rings.
+        const bool is_fan = is_palmate && !is_skin;
+        const double angle = (u * 2 - 1) * 2.5;
+        const double nu = is_fan ? 0.5 + 0.49 * v * cos(angle) : u, nv = is_fan ? 0.5 + 0.49 * v * sin(angle) : v;
+        const double grain = field.noise(nu, nv, 161, 132) - 0.5, mottle = field.noise(nu, nv, 9, 12) - 0.5;
+        const double detail = field.noise(nu, nv, 39, 44) - 0.5;
         // Height and roughness follow the same features as the colour.
         double shade, relief, roughness, yellow;
         if (is_skin) {
@@ -214,15 +264,24 @@ void paintCropSkins(Canvas& canvas, const Recipe& p, std::string_view form) {
           relief = 0.006 * grain + 0.005 * detail + (is_stippled ? 0.029 * spots : 0.003 * stripes);
           roughness = (is_glossy ? 0.13 : 0.29) + 0.39 * p.roughness + 0.075 * detail;
         } else {
-          const double half = abs(u - 0.5) * 2, rib = exp(-half * (31 + 22 * v)) * (1 - 0.78 * v);
+          const double lobe = (u - 0.5) * 5, half = (is_palmate ? abs(lobe - rounded(lobe)) : abs(u - 0.5)) * 2;
+          const double rib = is_palmate ? exp(-half * (4 + 26 * v)) * (1 - 0.5 * v)
+                                        : exp(-half * (31 + 22 * v)) * (1 - 0.78 * v);
+          // Side veins leave each main vein at an angle and run out to the rim.
           const double branch =
-              (is_straight ? u * 14 : 7 * (v - 0.234 * half - 0.073 * half * half)) + 0.12 * mottle;
+              is_palmate ? 5.6 * v * (cos(half * 0.52) - 1.1 * sin(half * 0.52)) + 0.08 * mottle
+                         : (is_straight ? u * 14 : 7 * (v - 0.234 * half - 0.073 * half * half)) + 0.12 * mottle;
           const double vein = pow(abs(cos(branch * PI)), 17) * (1 - 0.41 * half);
           const double net = pow(abs(cos(PI * (branch * 3.7 + half * 7 + 0.41 * detail))), 9);
+          const double mottling =
+              is_courgette ? 0.34 * clamp(4.5 * (field.noise(nu, nv, 23, 25) - 0.52)) * clamp(1.3 - 1.7 * half)
+              : is_melon   ? 0.2 * clamp(1 - 2.6 * half)
+              : is_palmate ? 0
+                           : 0.022 * net;
           yellow = 0.025 * detail + 0.046 * mottle;
-          shade = 0.857 + 0.133 * mottle + 0.065 * grain + 0.085 * detail + 0.16 * vein + 0.24 * rib +
-                  (is_mottled ? 0.25 * clamp(3 * mottle + 0.37) * net : 0.022 * net);
-          relief = 0.012 * grain + 0.026 * detail + 0.032 * vein + 0.087 * rib + 0.009 * net;
+          shade = 0.857 + 0.133 * mottle + 0.065 * grain + 0.085 * detail + (is_palmate ? 0.055 : 0.16) * vein +
+                  0.24 * rib + mottling;
+          relief = 0.012 * grain + 0.026 * detail + (is_palmate ? 0.018 : 0.032) * vein + 0.087 * rib + 0.009 * net;
           roughness = (is_waxy ? 0.22 : 0.32) + 0.5 * p.roughness + 0.087 * detail;
         }
         const size_t pixel = size_t(start + y) * size_t(n) + size_t(start + x), k = pixel * 4;

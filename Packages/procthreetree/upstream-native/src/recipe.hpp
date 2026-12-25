@@ -25,6 +25,7 @@ struct Recipe {
   double flare = 0.65, surface_roots = 0, irregularity = 0.5;
   double branches = 17, forks = 8, start = 0.27, tip_radius = 0.027, density = 1;
   std::optional<double> coastal_exposure, wind_angle;
+  std::optional<double> stem_count, stem_thickness, branch_count, sub_branches, blade_count, blade_scale;  // bamboo
   std::optional<double> frond_width, frond_arch, unfurl;  // ferns
   std::string planes;                                     // how the cards of a small plant stand: cross, star...
   bool prairie_mesh = false, sterile = false, arching = false;

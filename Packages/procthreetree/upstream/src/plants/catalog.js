@@ -158,6 +158,9 @@ export const hasPatchMesh = (name) => ['flower', 'crop', 'fern', 'grass'].includ
 export const isPatchMesh = (p) =>
   (p.detail === 'closeup' || (!!p.phenology && !countryDraw[p.species])) &&
   (p.prairieMesh || hasPatchMesh(p.species))
+// One stem of a flower, or one frond of a fern, on light cards.
+export const hasPatchCards = (name) => plantKind[name] === 'flower' || plantKind[name] === 'fern'
+export const usesPatchCards = (p) => p.patchCards === 'on' && hasPatchCards(p.species) && isPatchMesh(p)
 export const isTreeMesh = (p) =>
   !p.asset && p.detail === 'closeup' && !usesBranchCards(p) &&
   (!plantKind[p.species] || Object.hasOwn(woodyShrubs, p.species))

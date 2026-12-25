@@ -67,6 +67,14 @@ void drawPairs(const LeafProfile& leaf, double pairs, const Spot& p, Mark& mark)
   const double x = p.x, v = p.strand.v, side = p.strand.side;
   const int variant = p.strand.variant;
   const bool has_terminal = leaf.terminal.value_or(true);
+  if (leaf.bifoliate) {
+    // Two obovate blades part at the end of one stalk.
+    const double y = v - 0.22, along = 0.62 * x + 0.95 * y, across = abs(0.71 * x - 0.9 * y);
+    const double width = (0.12 + 0.23 * along) * pow(sin(PI * clamp(along)), 0.55);
+    mark.is_leaf = (x < 0.03 && y < 0.03) || (along > 0 && along < 1 && across < width);
+    mark.vein = exp(-across * 65) + 0.34 * exp(-abs(sin(23 * along - 9 * across)) * 8);
+    return;
+  }
   if (leaf.equalPairs) return drawEqualPairs(pairs, has_terminal, p, mark);
   const double pinnae = leaf.pinnae.value_or(0), stagger = leaf.stagger.value_or(0), tooth = leaf.tooth.value_or(0);
   const double start = pairs == 1 ? 0.334 : leaf.firstPair.value_or(0.117);
@@ -207,7 +215,7 @@ void drawNeedles(const Design& design, const Spot& p, Mark& mark) {
     if (x > length) continue;
     const double d = abs(local - id + 0.26 * jitter * x + 0.105 * sin(5.7 * id + variant));
     const double taper = leaf.blunt ? std::sqrt(clamp((length - x) * 26)) : clamp((length - x) * 8 + 0.03);
-    const double width = (tuft == 1 ? 0.37 : tuft == 2 ? 0.237 : 0.12) * taper;
+    const double width = leaf.thin * (tuft == 1 ? 0.37 : tuft == 2 ? 0.237 : 0.12) * taper;
     if (d >= width) continue;
     mark.is_leaf = true;
     mark.vein = max(mark.vein, 0.59 * (1 - d / width));

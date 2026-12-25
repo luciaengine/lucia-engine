@@ -1,4 +1,4 @@
-// Snowflakes, orchids, gladiolus, larkspur and yellow-eyed grass. Ported from plants/countries/uk-blades.js.
+// Snowflakes, orchids, gladiolus and yellow-eyed grass. Ported from plants/countries/uk-blades.js.
 #include "plants/directions.hpp"
 #include "plants/flowers.hpp"
 #include "plants/surfaces.hpp"
@@ -20,7 +20,7 @@ struct Blades {
   const Frame radial{up};
 
   const bool snow = s.is("form", "snowflake"), sword = s.is("form", "gladiolus");
-  const bool lark = s.is("form", "larkspur"), eye = s.is("form", "sisyrinchium");
+  const bool eye = s.is("form", "sisyrinchium");
   const bool marsh = s.is("form", "marshOrchid"), orchid = marsh || s.is("form", "spottedOrchid");
   const bool buds = p.variant == "buds" || p.variant == "young", dry = p.variant == "dry";
   const double fade = dry ? 0.94 : p.variant == "faded" ? 0.53 : 0;
@@ -28,7 +28,7 @@ struct Blades {
   const Colour stalk = leaf.lerp(Colour("#bdd272"), 0.27);
   const Colour tips = Colour(p.tips).lerp(Colour("#dcb88a"), fade);
   const Colour core = Colour(s.text("core")).lerp(Colour("#95612e"), fade);
-  const Colour ivory{"#fff7ec"}, pollen{lark ? "#9f9928" : "#f4be22"};
+  const Colour ivory{"#fff7ec"}, pollen{"#f4be22"};
   const double blade_length = s.number("bladeLength"), blade_width = s.number("bladeWidth");
   const double size = s.number("size");
   const int flowers = int(s.number("count"));
@@ -72,10 +72,7 @@ struct Blades {
           lift += half * (0.22 * x * x + 0.1 * t * sin(11 * x + 5 * t + phase));
           reach += length * 0.031 * t * sin(8 * x + phase);
           shade *= 0.93 + 0.09 * cos(13 * x + t);
-          if (lark) {
-            const double margin = max(pow(edge, 3), pow(t, 4));
-            shade = shade.lerp(core, min(1.0, margin * (1.45 + 0.53 * sin(6 * x + phase))));
-          } else if (sword) {
+          if (sword) {
             shade *= 0.52 + 0.73 * sqrt(t);
             if (pattern == Pattern::flash && t > 0.08 && t < 0.76 && edge < 0.49 - 0.39 * t) shade = core;
           } else if (eye) {
@@ -90,33 +87,17 @@ struct Blades {
     }
   }
 
-  // The palmate leaf splits first into rays and then into fine linear segments.
-  void dividedLeaf(const V3& node, double angle, double length, double width, const Colour& colour, int index) {
-    const V3 hub = node + radial(angle) * (length * 0.37) + up * (0.22 * length);
-    draw.tube(node, hub, max(0.002, line * 0.67), max(0.0011, line * 0.56), stalk, 4);
-    for (int k = -2; k <= 2; k++) {
-      const double a = angle + k * 0.51;
-      const V3 fork = hub + radial(a) * (0.29 * length) + up * (0.14 * length);
-      draw.tube(hub, fork, max(0.0014, line * 0.56), max(0.001, line * 0.43), colour, 3);
-      for (int sign : {-1, 0, 1})
-        draw.blade(fork, up, radial(a + sign * 0.34), length * 0.46, width,
-                   length * (0.24 + 0.39 * sin(index + k + sign)), 0.014, colour, {.rows = 4, .cols = 2});
-    }
-  }
-
   void foliage(const auto& stem, double a, double height) {
-    const int leaves = lark ? 9 : eye ? 8 : sword ? 5 : 6;
+    const int leaves = eye ? 8 : sword ? 5 : 6;
     for (int j = 0; j < leaves; j++) {
       const double f = double(j) / leaves;
-      const V3 node = stem(orchid ? 0.029 + 0.72 * pow(f, 1.58) : lark ? 0.038 + 0.65 * f : 0.012 + 0.065 * f);
-      const double angle = a + j * (orchid || lark ? turn : PI) + random() * (snow ? 1.3 : 0.32);
+      const V3 node = stem(orchid ? 0.029 + 0.72 * pow(f, 1.58) : 0.012 + 0.065 * f);
+      const double angle = a + j * (orchid ? turn : PI) + random() * (snow ? 1.3 : 0.32);
       const V3 dir = radial(angle);
-      const double length = blade_length * height * vary() * (1 - f * (lark || orchid ? 0.74 : 0.15));
+      const double length = blade_length * height * vary() * (1 - f * (orchid ? 0.74 : 0.15));
       const double width = blade_width * (1 - 0.6 * f);
       const Colour colour = leaf * vary(0.84);
-      if (lark) {
-        dividedLeaf(node, angle, length, width, colour, j);
-      } else if (orchid) {
+      if (orchid) {
         const double reach = length * (marsh ? 0.48 : 0.84) * (1 - 0.62 * f);
         const double rise = length * ((marsh ? 0.77 : 0.34) + 0.59 * f);
         if (!marsh && j < 5)
@@ -196,17 +177,13 @@ struct Blades {
 
   void flowerFace(const V3& base, const V3& axis, double r, const Colour& colour, double angle) {
     const V3 top = (up - axis * (up.dot(axis) / axis.lengthSq())).normalized();
-    if (lark) {
-      const V3 spur = base - axis * (0.86 * r) + up * (0.27 * r);
-      draw.tube(base, spur, 0.19 * r, 0.05 * r, core * 1.29);
-    }
-    for (int k = 0; k < (lark ? 10 : 6); k++) {
-      const bool lower = sword && k >= 2 && k <= 4, inner = lark && k >= 5;
-      const double rotation = lark ? k * 2 * PI / 5 + (inner ? 0.63 : 0) : k * PI / 3;
+    for (int k = 0; k < 6; k++) {
+      const bool lower = sword && k >= 2 && k <= 4;
+      const double rotation = k * PI / 3;
       const V3 side = top.turned(axis, rotation + 0.045 * sin(k + angle));
-      const double length = r * (inner ? 0.68 : lower ? 0.78 : k == 0 && sword ? 1.21 : 1);
-      const double width = length * (lark ? 0.51 : eye ? 0.41 : lower ? 0.36 : 0.45);
-      const double rise = r * ((inner ? 0.49 : sword ? 0.51 : 0.26) + 0.067 * cos(angle + 3 * k));
+      const double length = r * (lower ? 0.78 : k == 0 && sword ? 1.21 : 1);
+      const double width = length * (eye ? 0.41 : lower ? 0.36 : 0.45);
+      const double rise = r * ((sword ? 0.51 : 0.26) + 0.067 * cos(angle + 3 * k));
       sheet(base, axis, side, length, width, rise, -0.14 * r, colour,
             lower ? Pattern::flash : Pattern::petal, angle + k);
     }
@@ -215,7 +192,7 @@ struct Blades {
       const V3 tip = base + axis * (r * (sword ? 0.77 : 0.37)) + top * (sword ? 0.24 * r : 0)
                      + axis.cross(top) * (k * r * 0.11);
       draw.tube(base, tip, 0.034 * r, 0.024 * r, tips, 4);
-      draw.bead(tip, axis, 0.047 * r, 0.092 * r, lark ? pollen : core, 6, 4);
+      draw.bead(tip, axis, 0.047 * r, 0.092 * r, core, 6, 4);
     }
   }
 
@@ -226,7 +203,7 @@ struct Blades {
       const double angle = a + (sword ? (j % 2 ? 0.68 : -0.68) : j * (eye ? PI : turn)) + random() * 0.34;
       const double r = size * vary(0.29) * (1 - (orchid ? 0.4 : 0.23) * pow(t, 4));
       const Colour colour = tips * vary(0.57);
-      const double length = (eye ? 0.087 : lark ? 0.031 : sword ? 0.06 : marsh ? 0.052 : 0.034) * (1 - 0.51 * t);
+      const double length = (eye ? 0.087 : sword ? 0.06 : marsh ? 0.052 : 0.034) * (1 - 0.51 * t);
       if (eye)
         draw.blade(node, up, radial(angle + 0.86), length * 0.41, length * 0.15, 0.81 * length, -0.14 * length,
                    stalk, {.fold = 0.49, .flare = -0.81, .rows = 5, .cols = 2});
@@ -236,7 +213,7 @@ struct Blades {
       for (int k = 0; k < (eye ? 4 : 1); k++) {
         const V3 dir = radial(angle + k * 1.37);
         const bool closed = buds || t > (orchid ? 0.8 : 0.83) || k >= 2 || dry;
-        const double reach = r * (closed ? 0.54 : orchid ? 1.16 : lark ? 1.63 : 1.36);
+        const double reach = r * (closed ? 0.54 : orchid ? 1.16 : 1.36);
         const double rise = r * (closed ? 1.32 : orchid ? 0.65 : 0.89 + k * 0.43);
         const V3 base = node + dir * reach + up * rise;
         const V3 axis = (dir + up * (closed ? 2 : eye ? 0.84 : 0.25)).normalized();
@@ -278,7 +255,7 @@ struct Blades {
       foliage(stem, a, height);
       if (snow) snowflake(stem(1), a);
       else spike(stem, a, flowers, orchid ? 0.78 : eye ? 0.53 : 0.64);
-      if (!lark) continue;
+      continue;
       for (int sign : {-1, 1}) {
         const V3 root = stem(0.39 + 0.08 * sign), dir = radial(a + sign * 1.54);
         const auto branch = [&](double t) { return root + dir * (0.119 * t * (2 - t)) + up * (t * 0.391 * height); };

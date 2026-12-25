@@ -45,10 +45,11 @@ struct ConiferShoot {
 // There is a different one for each `tile`, a quarter of the picture.
 ConiferShoot coniferShoot(const Recipe& recipe, const LeafProfile& profile, int tile);
 
-// The three kinds, for profiles with `pine`, `spruce` and `branchlet`.
+// The kinds, for profiles with `pine`, `spruce` and `branchlet`.
 ConiferShoot pineShoot(const Recipe& recipe, const LeafProfile& profile, int tile);
 ConiferShoot spruceShoot(const Recipe& recipe, const LeafProfile& profile, int tile);
 ConiferShoot branchletShoot(const Recipe& recipe, const LeafProfile& profile, int tile);
+ConiferShoot cordShoot(const Recipe& recipe, const LeafProfile& profile, int tile);  // for those with a plan of cords
 
 // The card of a shoot in the crown. The three directions have length one and are square to each other.
 struct ShootCard {

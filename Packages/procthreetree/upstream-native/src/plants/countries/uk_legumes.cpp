@@ -23,9 +23,9 @@ struct Legumes {
   Random& random;
   bool is_picture;
 
-  bool medick = s.is("form", "medick"), vetch = s.is("form", "vetchling");
+  bool vetch = s.is("form", "vetchling");
   bool greater = s.is("form", "greaterTrefoil"), low = s.is("form", "trefoil");
-  bool legume = medick || vetch || greater || low;
+  bool legume = vetch || greater || low;
   bool rattle = s.is("form", "rattle"), flax = s.is("form", "toadflax"), snap = s.is("form", "snapdragon");
   bool buds = p.variant == "buds" || p.variant == "young";
   bool fruit = p.variant == "dry" || p.variant == "ripe";
@@ -35,13 +35,13 @@ struct Legumes {
   Colour tips = Colour(p.tips).lerp(Colour("#edc5a0"), fade);
   Colour core{s.text("core")};
   Colour stem = leaf.lerp(Colour(rattle ? "#893f4a" : "#c6cf74"), rattle ? 0.58 : 0.23);
-  Colour pod{medick ? "#302825" : vetch ? "#433424" : "#79542e"};
+  Colour pod{vetch ? "#433424" : "#79542e"};
   double blade_length = s.number("bladeLength"), blade_width = s.number("bladeWidth");
   double size = s.number("size"), stature = s.number("stature");
   int flowers = int(s.number("count"));
   // Keep slender stalks visible on projected cards, including reduced views of the mesh.
   double line = is_picture ? 2.25 * s.number("spread") / p.resolution : 0;
-  double girth = max(line, low || medick ? 0.005 : snap ? 0.0027 : 0.0036);
+  double girth = max(line, low ? 0.005 : snap ? 0.0027 : 0.0036);
 
   double vary(double range = 0.46) { return 1 + range * (random() - 0.5) * p.variation; }
 
@@ -54,20 +54,18 @@ struct Legumes {
 
 void Legumes::compound(const V3& node, double a, double scale, const Colour& colour) {
   const double len = blade_length * scale, width = blade_width * scale;
-  const V3 joint = at(node, a, len * (medick ? 0.97 : 0.56), len * 0.37);
+  const V3 joint = at(node, a, len * 0.56, len * 0.37);
   const double stalk = max(0.024 * len, line * 0.68);
   draw.tube(node, joint, stalk, stalk * 0.86, stem, 4);
-  const BladeStyle shape{.serration = medick ? 0.08 : 0, .shape = vetch ? 0.78 : 0.47, .fold = 0.24,
-                         .flare = vetch ? -0.27 : 0.64, .ripple = 0.05, .rows = medick ? 12 : 9,
+  const BladeStyle shape{.shape = vetch ? 0.78 : 0.47, .fold = 0.24,
+                         .flare = vetch ? -0.27 : 0.64, .ripple = 0.05, .rows = 9,
                          .tip_colour = colour * 1.18};
   for (int side : {-1, 1}) {
     // Lotus has a displaced basal pair. Vetchling has leafy stipules here.
-    if (!medick) {
-      auto basal = shape;
-      basal.flare = vetch ? -1.34 : 0.28;
-      basal.torsion = side * 0.5;
-      draw.blade(node, up, radial(a + side * 1.42), len * 0.62, width * 0.82, 0.24 * len, 0.08 * len, colour, basal);
-    }
+    auto basal = shape;
+    basal.flare = vetch ? -1.34 : 0.28;
+    basal.torsion = side * 0.5;
+    draw.blade(node, up, radial(a + side * 1.42), len * 0.62, width * 0.82, 0.24 * len, 0.08 * len, colour, basal);
     auto leaflet = shape;
     leaflet.torsion = side * 0.57;
     const double rise = len * (0.07 + 0.52 * random());
@@ -84,7 +82,7 @@ void Legumes::compound(const V3& node, double a, double scale, const Colour& col
       last = end;
     }
   } else {
-    const V3 foot = at(joint, a, len * (medick ? 0.22 : 0.07), len * 0.04);
+    const V3 foot = at(joint, a, len * 0.07, len * 0.04);
     draw.tube(joint, foot, stalk * 0.83, stalk * 0.68, stem, 4);
     const double rise = len * 0.34 * vary();
     draw.blade(foot, up, radial(a), len, width, rise, len * 0.12, colour, shape);
@@ -93,23 +91,13 @@ void Legumes::compound(const V3& node, double a, double scale, const Colour& col
 
 void Legumes::pea(const V3& base, double a, double r, bool closed, bool seeded, double age) {
   const double reach = greater ? 0.71 : low ? 0.56 : 0.32;
-  const double lift = vetch ? 0.18 : medick ? 0.31 : 0.28 + 0.39 * (1 - age);
+  const double lift = vetch ? 0.18 : 0.28 + 0.39 * (1 - age);
   const V3 cup = at(base, a, r * reach, r * lift);
   draw.tube(base, cup, r * 0.07, r * 0.17, stem, 5);
   if (seeded) {
-    if (medick) {
-      // Hook back towards the stalk to form a single kidney-shaped pod.
-      V3 last = cup;
-      for (int j = 1; j <= 5; ++j) {
-        const V3 end = at(cup, a, 0.28 * r * sin(0.76 * j), 0.26 * r * (1 - cos(0.76 * j)));
-        draw.tube(last, end, r * 0.18, r * (j == 5 ? 0.08 : 0.19), pod, 5);
-        last = end;
-      }
-    } else {
-      const V3 end = at(cup, a, r * (vetch ? 1.65 : 1.75), r * (vetch ? -1.4 : 0.57 + 0.74 * sin(3 * a)));
-      draw.bead(cup.lerp(end, 0.48), (end - cup).normalized(), r * (vetch ? 0.16 : 0.081),
-                cup.distanceTo(end) * 0.51, pod, 7, 6);
-    }
+    const V3 end = at(cup, a, r * (vetch ? 1.65 : 1.75), r * (vetch ? -1.4 : 0.57 + 0.74 * sin(3 * a)));
+    draw.bead(cup.lerp(end, 0.48), (end - cup).normalized(), r * (vetch ? 0.16 : 0.081), cup.distanceTo(end) * 0.51,
+              pod, 7, 6);
     return;
   }
   const V3 axis = (cup - base).normalized();
@@ -126,10 +114,10 @@ void Legumes::pea(const V3& base, double a, double r, bool closed, bool seeded, 
   // Erect standard, folded lateral wings and the boat-shaped keel between them.
   const Colour warm = low ? tips.lerp(core, 0.66 * age) : tips;
   const V3 dir = radial(a);
-  BladeStyle wing{.panel = 1, .shape = 0.36, .flare = 0.72, .rows = medick ? 5 : 9,
-                  .cols = medick ? 2 : 4, .tip_colour = tips};
+  BladeStyle wing{.panel = 1, .shape = 0.36, .flare = 0.72, .rows = 9,
+                  .cols = 4, .tip_colour = tips};
   auto standard = wing;
-  standard.cols = medick ? 4 : 8;
+  standard.cols = 8;
   standard.fold = 0.42;
   standard.ripple = 0.06;
   standard.notch = 0.062;
@@ -152,22 +140,22 @@ void Legumes::cluster(const V3& node, double a, double scale, const Colour& colo
     compound(fork, a + 1.14, scale * 0.82, colour);
   }
   const double reach = p.spread * 0.121 * vary();
-  const double height = 1 - stature - size * (vetch ? 4.1 : medick ? 2.41 : 1.12);
+  const double height = 1 - stature - size * (vetch ? 4.1 : 1.12);
   const double lift = lateral ? vary() : 1;
   const V3 top = at(fork, a, reach, height * lift);
   const V3 elbow = fork.lerp(top, 0.49) + radial(a) * (0.027 * vary());
   const double width = max(line, girth * 0.59);
   draw.tube(fork, elbow, width, width, stem, 5);
   draw.tube(elbow, top, width, width * 0.91, stem, 5);
-  const double rise = size * (medick ? 1.54 : vetch ? 3.24 : 0.16);
+  const double rise = size * (vetch ? 3.24 : 0.16);
   draw.tube(top, top + up * rise, 0.16 * size, 0.07 * size, stem, 5);
   const int total = flowers - int(std::floor(random() * (greater ? 3 : 2)));
   for (int i = 0; i < total; ++i) {
     const double t = double(i) / total;
     // A tight spiral in Medicago, two loose ranks in Lathyrus, a ring in Lotus.
-    const double offset = medick ? i * turn : vetch ? (i % 2 ? 0.89 : -0.89) + 0.41 * t : 2 * PI * t;
+    const double offset = vetch ? (i % 2 ? 0.89 : -0.89) + 0.41 * t : 2 * PI * t;
     const double angle = a + offset + 0.18 * random();
-    const bool seeded = fruit || (!buds && older && (faded || (medick && t < 0.25)));
+    const bool seeded = fruit || (!buds && older && faded);
     const double radius = size * vary();
     pea(top + up * (rise * t), angle, radius, buds || (i == total - 1 && !low), seeded, 1 - t);
   }
@@ -235,7 +223,7 @@ void Legumes::grow() {
   const int count = density ? max(1, int(rounded(s.number("stems") * density))) : 0;
   const double phase = random() * 2 * PI;
   const double wind = p.variant == "windswept" ? 0.18 * p.spread : 0;
-  const bool trailing = low || medick;
+  const bool trailing = low;
   const int nodes = legume ? 10 : flax ? 39 : snap ? 29 : 8;
   const double crown = legume ? 1 : rattle ? 0.69 : snap ? 0.68 : 0.73;
   for (int i = 0; i < count; ++i) {

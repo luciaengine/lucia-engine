@@ -33,6 +33,14 @@ std::vector<double> Row::numbers(std::string_view name) const {
   return list;
 }
 
+Row Row::part(std::string_view name) const {
+  Row inner;
+  for (const Cell& cell : cells_)
+    if (cell.name.size() > name.size() && cell.name.starts_with(name) && cell.name[name.size()] == '.')
+      inner.cells_.push_back({cell.name.substr(name.size() + 1), cell.word, cell.number, cell.is_text});
+  return inner;
+}
+
 Table::Table(std::span<const char* const> lines) {
   for (const std::string_view line : lines) {
     size_t at = line.find('\t');

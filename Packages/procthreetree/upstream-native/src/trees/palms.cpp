@@ -1,4 +1,4 @@
-// Palms, tree ferns and the traveller's tree: one large leaf for every branch. Ported from grow.js and
+// Palms, two tree ferns and the traveller's tree: one large leaf for every branch. Ported from grow.js and
 // plants/fronds.js.
 #include <algorithm>
 
@@ -9,20 +9,21 @@ namespace treegen {
 
 namespace {
 
-// Two ranks of long stalks that open like a fan. The picture brings the tears in their blades.
+// Two ranks of long stalks that open like a fan. Their blades are torn into strips.
 void growTravellerLeaf(Grower& grow, const Limb& trunk, int i, double u) {
   const Recipe& p = grow.p;
   const double sign = i % 2 == 0 ? 1 : -1;
-  const double angle = sign * (0.025 + 1.46 * u + 0.016 * grow.r());
+  const double angle = sign * (0.025 + 1.41 * u + 0.043 * grow.r());
   const Node base = trunk.at(0.992 - 0.083 * u);
   const V3 dir = V3{std::sin(angle), std::cos(angle), grow.r() * 0.14}.normalized();
   const double length = p.height * (0.359 - 0.147 * u + 0.019 * grow.r()) * p.spread / 0.568;
-  const V3 tip = grow.wood.limb(base, dir * length, p.radius * (0.31 - 0.09 * u), 10, 7, 1, 0.041, 0.51).end();
-  const double bend = angle + sign * (u * p.droop + 0.105 * grow.r());
+  // Broad sheaths clasp the stem and narrow into a stalk, which runs on as the midrib.
+  const V3 tip = grow.wood.limb(base, dir * length, p.radius * (0.47 - 0.12 * u), 10, 7, 1, 0.041, 0.2).end();
+  const double bend = angle + sign * (u * p.droop + 0.15 * grow.r());
   const V3 blade = V3{std::sin(bend), std::cos(bend), grow.r() * 0.21}.normalized();
   const V3 side = V3{std::cos(bend), -std::sin(bend), 0.85 * grow.r()}.normalized();
   if (i >= rounded(p.branches * std::min(1.0, p.density / 1.45))) return;
-  const double size = grow.leaves.scale * p.leaf_size * (10.54 - 3.15 * u + 0.59 * grow.j());
+  const double size = grow.leaves.scale * p.leaf_size * (10.54 - 2.56 * u + 1.18 * grow.j());
   grow.leaves.blade(tip, blade, side, size, base, 1.06 + 0.18 * grow.j());
 }
 

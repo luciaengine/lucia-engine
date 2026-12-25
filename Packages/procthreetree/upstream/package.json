@@ -1,6 +1,6 @@
 {
   "name": "threejs-tree-gen",
-  "version": "2.24.0",
+  "version": "2.26.0",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -16,6 +16,7 @@
     "dev": "vite",
     "bridge": "node scripts/bridge.js",
     "build:blender": "node scripts/blender-bridge.js",
+    "build:spawn": "node scripts/spawn.js",
     "fixture": "node scripts/engine-fixture.js",
     "test:bridge": "node test/bridge.js",
     "test:branches": "node test/branch-editor.js",

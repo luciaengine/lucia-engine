@@ -60,13 +60,13 @@ void drawParamo(const Recipe& p, const Row& cover, Sink& sink, Random& random) {
 
 }  // namespace
 
-void drawTussock(const Recipe& recipe, Sink& sink, Random& random) {
+void drawTussock(const Recipe& recipe, Sink& sink, Random& random, bool is_picture) {
   if (!recipe.density) return;
   Recipe unit = recipe;
   unit.height = 1;
   const Row& cover = tables::cover(recipe.species);
   if (cover.is("form", "paramo")) drawParamo(unit, cover, sink, random);
-  else drawMeadow(unit, cover, sink, random);
+  else drawMeadow(unit, cover, sink, random, is_picture);
 }
 
 }  // namespace treegen

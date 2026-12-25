@@ -24,6 +24,7 @@ struct Canvas {
   int n;
   std::vector<uint8_t> albedo, orm;
   std::vector<float> height;
+  bool has_fruit_patch = false;  // white texels in the corner, for fruit that are models with colours of their own
 };
 
 // The smaller copies of a picture of leaves that is cut out by its alpha. Thin needles keep their share of the
@@ -31,7 +32,7 @@ struct Canvas {
 std::vector<std::vector<uint8_t>> foliageMips(const std::vector<uint8_t>& texels, int size, bool is_tree);
 
 // Turns a painted canvas into the three pictures: the second half of `generateMaps` in maps.js.
-enum class Surface { bark, stone, leaf };
+enum class Surface { bark, stone, leaf, cut };  // `cut` is the end grain of wood
 Maps finishMaps(Canvas canvas, Surface surface, bool is_tree);
 
 // A single white texel, for parts that need no picture.

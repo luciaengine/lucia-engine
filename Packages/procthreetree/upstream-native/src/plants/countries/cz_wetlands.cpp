@@ -35,7 +35,7 @@ struct Wetland {
   const Colour leaf = Colour(p.leaf).lerp(straw, fade);
   const Colour stalk = leaf.lerp(Colour("#c6bb74"), rush ? 0.09 : 0.28);
   const Colour tips = closed ? stalk : Colour(p.tips).lerp(Colour("#dcbc8a"), fade);
-  const Colour husk = Colour("#794629").lerp(straw, fade * 0.58);
+  const Colour husk = Colour(rush ? "#75664a" : tussock ? "#66563f" : "#794629").lerp(straw, fade * 0.58);
   const Colour pale = Colour("#ffe1a0").lerp(stalk, closed ? 0.83 : 0.18);
 
   const double wind = p.lean + (p.variant == "windswept" ? 0.32 * p.spread : 0);
@@ -114,10 +114,24 @@ struct Wetland {
         // Old folded blades form a straw skirt below the living fountain.
         if (age > 0.52 + 0.16 * random()) colour = colour.lerp(husk, 0.27 + age * 0.54);
         else if (tussock) {
-          const V3 foot = root;
-          root.y = 0.112 * (1 - age);
+          // Dead roots and leaf bases build a broad fibrous trunk under the crown.
+          const V3 foot = root * (1.15 + 0.75 * random());
+          root *= 1.45;
+          root.y = 0.19 * (1 - 0.9 * age) * (0.8 + 0.4 * random());
           root.x += wind * root.y;
-          draw.tube(foot, root, 0.007, 0.004, husk * vary(), 3);
+          Colour fibre = husk.lerp(straw, 0.35 * random());
+          fibre *= vary(2.2);
+          draw.tube(foot, root, 0.0085, 0.006, fibre, 3);
+          if (i % 2) {
+            const V3 out = radial(a + random() - 0.5), from = root + out * 0.012 + up * -0.02;
+            const double length = 0.045 + 0.03 * random(), drop = from.y * (0.75 + 0.23 * random());
+            draw.strip({from, from + out * 0.035 - up * (0.35 * from.y), from + out * length - up * drop},
+                       {0.002, 0.0045, 0.0008}, out.cross(up), fibre * 1.2);
+          }
+        }
+        if (tussock && age > 0.52) {
+          root *= 1.3;
+          root.y = 0.1 + 0.07 * random();
         }
       }
       if (bent && i % 12 == 0) {
@@ -127,47 +141,53 @@ struct Wetland {
           ribbon(end * (j / 4.0), a + j * turn, 0.071, 0.068, 0.024, size, colour);
       }
       const double angle = a + 0.94 * (random() - 0.5);
-      const double bow = arch * outer * vary(1.39);
+      // Spent leaves lie down over the trunk and trail to the mud.
+      const bool spent = tussock && age > 0.46 && i % 6 > 0;
+      double bow = arch * outer * vary(1.39);
+      if (spent) bow *= 0.1 + 0.3 * random();
       const double width = size * vary(0.72);
-      ribbon(root, angle, reach, rise, bow, width, colour);
+      ribbon(root, angle, spent ? reach * 0.5 : reach, spent ? 0.012 - root.y : tussock ? rise - root.y : rise, bow,
+             width, colour);
     }
   }
 
   // Outward-facing scales form long beaks on Bohemian sedge and tight rusty heads on compact rush.
-  void globe(const V3& base, double radius) {
-    const int n = bohemian ? 94 : 43;
-    draw.bead(base, up, radius * 0.63, radius * 0.69, tips * 0.66, 7, 4);
+  void globe(const V3& base, double radius, const Colour& colour) {
+    const int n = bohemian ? 94 : 60;
+    draw.bead(base, up, radius * 0.63, radius * 0.69, colour * 0.66, 7, 4);
     for (int j = 0; j < n; j++) {
       const double y = 2 * (j + 0.5) / n - 1;
       V3 dir = radial(j * turn) * sqrt(1 - y * y);
       dir.y = y;
-      const double lobes = bohemian ? 1 : 1 + 0.14 * std::cos(j * turn * 3) + 0.19 * square(y);
-      const V3 tip = base + dir * (radius * lobes * vary(0.61));
-      const Colour shade = tips * vary();
-      draw.tube(base + dir * (radius * 0.48), tip, radius * (bohemian ? 0.13 : 0.24), radius * 0.023, shade, 3);
+      const double lobes = bohemian ? 1 : 0.96 + 0.1 * std::cos(j * turn * 3) + 0.12 * square(y);
+      const V3 tip = base + dir * (radius * lobes * vary(bohemian ? 0.61 : 0.35));
+      draw.tube(base + dir * (radius * 0.48), tip, radius * (bohemian ? 0.13 : 0.2), radius * (bohemian ? 0.023 : 0.08),
+                colour * vary(), 3);
     }
   }
 
+  // A loose ball of long silky hairs around a small dark flower head.
   void cottonHead(const V3& base, const V3& axis, double length) {
-    if (closed) length *= 0.69;
-    const V3 centre = base + axis * (length * 0.45);
-    draw.bead(centre, axis, length * (closed ? 0.15 : 0.253), length * 0.411,
-              closed ? stalk : tips * 0.81, 9, 6, "cone");
     const Frame around(axis);
-    for (int j = 0; j < 65; j++) {
-      const double t = j / 65.0;
+    const V3 centre = base + axis * (length * 0.38);
+    const Colour white = tips * (closed || is_picture ? 1 : 1.5);
+    draw.bead(centre, axis, length * (closed ? 0.15 : 0.33), length * (closed ? 0.3 : 0.34),
+              closed ? stalk : white * 0.86, 8, 5);
+    const int strands = closed ? 40 : 270;
+    for (int j = 0; j < strands; j++) {
+      const double z = 1 - 1.72 * (j + 0.5) / strands;
+      const V3 dir = around(j * turn) * sqrt(1 - z * z) + axis * z;
+      const double reach = length * (closed ? 0.3 : 0.28 + 0.27 * random());
+      // Hairs droop a little and spread at the tips, like wet wool drying.
+      const V3 root = centre + dir * (length * 0.15), middle = root + dir * (reach * 0.55);
+      const V3 across = Frame(dir)(6.28 * random());
+      draw.strip({root, middle, root + dir * reach - up * (0.1 * reach)},
+                 {length * 0.016, length * 0.017, length * 0.002}, across, closed ? stalk : white * vary(0.5));
+    }
+    for (int j = 0; j < 7; j++) {
       const V3 dir = around(j * turn);
-      const V3 root = base + axis * (t * length * 0.59);
-      const double reach = length * (0.429 - 0.31 * square(t)) * vary(0.67) * (closed ? 0.42 : 1);
-      const Colour shade = j < 8 ? husk : tips * vary(0.65);
-      const double rise = length * (0.18 + t * 0.28) * vary(0.63);
-      draw.blade(root, axis, dir, j < 8 ? 0.41 * reach : reach, length * (closed ? 0.047 : 0.076),
-                 rise, length * 0.024, shade,
-                 {.panel = 1, .shape = 0.44, .rows = 4, .cols = 1, .torsion = 1.17 * sin(j)});
-      if (!closed && j >= 8) {
-        const V3 hair = root + dir * (reach * 1.15) + axis * (length * (0.29 + 0.18 * t));
-        draw.tube(root, hair, length * 0.019, length * 0.002, shade, 3);
-      }
+      draw.strip({base, base + dir * (length * 0.13), base + dir * (length * 0.17) + axis * (length * 0.16)},
+                 {length * 0.02, length * 0.045, length * 0.004}, around(j * turn + 1.57), husk);
     }
   }
 
@@ -347,9 +367,8 @@ struct Wetland {
     if (rush) {
       const Colour colour = leaf * vary();
       rushStem(root, base, colour, true);
-      stem(base, base + axis * length, 0.0044, 0.00019, colour, 6);
-      const double radius = 0.012 * vary();
-      globe(base + dir * 0.009, radius);
+      stem(base, base + axis * length, 0.0026, 0.00019, colour, 6);
+      globe(base + dir * 0.009, 0.0125 * vary(), tips.lerp(Colour("#85704a"), 0.72));
       return;
     }
     const double width = bent || marsh ? 0.0016 : reed || club ? 0.0041 : 0.003;
@@ -359,7 +378,7 @@ struct Wetland {
     if (reed || club || wood || marsh || bent) stemLeaves(culm, a);
     if (bohemian || club || wood) bracts(base, a);
 
-    if (bohemian) globe(base + axis * (length * 0.32), length * 0.51);
+    if (bohemian) globe(base + axis * (length * 0.32), length * 0.51, tips);
     else if (cotton) {
       draw.tube(culm.at(0.53), culm.at(0.68), 0.0039, 0.0083, stalk, 6);
       draw.tube(culm.at(0.68), culm.at(0.717), 0.0083, 0.0034, straw, 6);

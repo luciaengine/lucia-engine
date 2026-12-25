@@ -1,6 +1,6 @@
 # TreeGen, native
 
-Grows trees, shrubs, flowers, ferns, crops, grasses, fungi, water plants and rocks: 1,837 species, each from a short
+Grows trees, shrubs, flowers, ferns, crops, grasses, fungi, water plants and rocks: 2,137 species, each from a short
 recipe. You get triangles with normals and colours, and painted pictures for bark and leaves. Nothing is scanned or
 downloaded. The same recipe grows the same plant on every computer.
 
@@ -11,13 +11,16 @@ half.
 
 It grows the world of [iso-native](https://github.com/SamG-Coder/iso-native), a path traced game engine on Vulkan.
 
-The catalog matches [ProcThreeTree v2.19.0](https://github.com/SamG-Coder/ProcThreeTree/releases/tag/v2.19.0).
+The catalog matches [ProcThreeTree v2.25.0](https://github.com/SamG-Coder/ProcThreeTree/releases/tag/v2.25.0).
 The first 1,536 native numbers are unchanged. Fuji Cherry and Longstalk Holly are 1536–1537, the UK wildlife farm
-plants are 1538–1736 and the Bohemian plants are 1737–1836. Use names to exchange older recipes with JavaScript:
-the earlier catalogs used different orders.
+plants are 1538–1736, the Bohemian plants are 1737–1836, the trees of southern Africa are 1837–2036 and the plants of
+New Zealand are 2037–2136. Use names to exchange older recipes with JavaScript: the earlier catalogs used different
+orders.
 
 The native library grows the model presets, not every Studio option. In particular, the optional Single and Crossed
-branch cards are not C recipe settings. Eucalypts use their own procedural sprays by default.
+branch cards, sawn trunks, pruning with regrowth, limits to where leaves grow and your own pictures are not C recipe
+settings. Eucalypts use their own procedural sprays by default. Trees that are pollarded, dead, charred or broken by a
+storm or lightning have a third part: the ends of their broken limbs, with a picture of the rings.
 
 ## Use it
 

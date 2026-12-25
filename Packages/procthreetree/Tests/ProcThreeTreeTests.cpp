@@ -45,11 +45,11 @@ TEST_F(ProcThreeTreeTest, LoadsBundleAndReportsFullCatalog)
     std::string err;
     const std::string version = ProcThreeTreeRuntime::Get().GetVersion(err);
     ASSERT_TRUE(err.empty()) << err;
-    EXPECT_EQ(version, "2.24.0");
+    EXPECT_EQ(version, "2.26.0");
 
     CatalogMeta meta{};
     ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetCatalogMeta(meta, err)) << err;
-    EXPECT_GE(meta.Total, 2137u);
+    EXPECT_GE(meta.Total, 2237u);
     EXPECT_FALSE(meta.Kinds.empty());
     EXPECT_GT(meta.Collections.size(), 20u);
     EXPECT_FALSE(meta.HangingPlants.empty());
@@ -211,7 +211,7 @@ TEST(ProcThreeTreeComponentTest, DataStoreAndSceneSchemaRoundTrip)
 
 TEST(ProcThreeTreeNativeTest, NativeFastPathGeneratesTreeWithPbrMips)
 {
-    EXPECT_GE(NativeSpeciesCount(), 1837u);
+    EXPECT_GE(NativeSpeciesCount(), 2137u);
     EXPECT_TRUE(IsNativeSpecies("English Oak"));
 
     GenerationOptions opts{};
@@ -545,6 +545,9 @@ TEST_F(ProcThreeTreeTest, UnlitShaderPresetSetsMaterialUnlitParam)
     const MaterialDocument woodDoc = MakeWoodRuntimeMaterialShape();
     const MaterialDocument leafDoc = MakeFoliageRuntimeMaterialShape();
     EXPECT_TRUE(woodDoc.properties.find("unlit") != woodDoc.properties.end());
+    EXPECT_TRUE(woodDoc.properties.find("mineralClarity") != woodDoc.properties.end());
+    EXPECT_TRUE(woodDoc.properties.find("mineralPages") != woodDoc.properties.end());
+    EXPECT_TRUE(woodDoc.properties.find("mineralFacets") != woodDoc.properties.end());
     EXPECT_TRUE(leafDoc.properties.find("unlit") != leafDoc.properties.end());
 
     GenerationOptions opts{};
@@ -556,6 +559,40 @@ TEST_F(ProcThreeTreeTest, UnlitShaderPresetSetsMaterialUnlitParam)
         R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced","shader":{"version":1,"output":{"unlit":true}}})",
         opts, asset, err)) << err;
     EXPECT_TRUE(asset.MatParams.Unlit);
+}
+
+TEST_F(ProcThreeTreeTest, MineralAndNativeCutWoodAndCrossedCardWind)
+{
+    std::string err;
+    GenerationOptions opts{};
+    opts.GenerateMaps = true;
+    opts.GenerateColliders = false;
+
+    GeneratedAsset crystal{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"Purple Fluorite","resolution":128})", opts, crystal, err)) << err;
+    EXPECT_TRUE(crystal.MatParams.IsMineral);
+    EXPECT_GT(crystal.MatParams.MineralClarity, 0.0f);
+    EXPECT_FLOAT_EQ(crystal.MatParams.BarkDepth, 0.0f);
+    EXPECT_FALSE(crystal.Wood.Vertices.empty());
+    EXPECT_TRUE(crystal.BarkMaps.HasData());
+
+    GeneratedAsset cutNative{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","habit":"pollarded","seed":334,"resolution":128,"detail":"balanced"})",
+        opts, cutNative, err)) << err;
+    EXPECT_EQ(cutNative.Backend, "native-cpp23");
+    EXPECT_TRUE(cutNative.MatParams.HasCutWood);
+    EXPECT_FALSE(cutNative.CutWood.Vertices.empty());
+    EXPECT_TRUE(cutNative.CutMaps.HasData());
+    EXPECT_EQ(cutNative.Combined.Indices.size(),
+              cutNative.Wood.Indices.size() + cutNative.CutWood.Indices.size() + cutNative.Foliage.Indices.size());
+
+    GeneratedAsset card{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"Meadow Fescue","planes":"cross","resolution":128,"detail":"balanced"})",
+        opts, card, err)) << err;
+    EXPECT_TRUE(card.MatParams.DisableLeafFlutter);
 }
 
 TEST_F(ProcThreeTreeTest, NativeNoJsParityCoversForestCatalogInspectorAndExport)
@@ -659,6 +696,12 @@ TEST_F(ProcThreeTreeTest, CatalogThumbnailSlotMappingAndAtlasFiles)
     ASSERT_TRUE(slot576.has_value());
     EXPECT_EQ(slot576->Page, 1);
     EXPECT_EQ(slot576->AtlasClass, "ptt-catalog-atlas-1");
+
+    const auto slot2236 = TryResolveCatalogThumbSlot(2236);
+    ASSERT_TRUE(slot2236.has_value());
+    EXPECT_EQ(slot2236->Page, 3);
+    EXPECT_EQ(slot2236->AtlasClass, "ptt-catalog-atlas-3");
+    EXPECT_FALSE(TryResolveCatalogThumbSlot(2237).has_value());
 
     const auto last = TryResolveCatalogThumbSlot(kCatalogThumbCatalogCount - 1);
     ASSERT_TRUE(last.has_value());

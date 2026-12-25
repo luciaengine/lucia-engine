@@ -23,7 +23,9 @@ struct LeafCard {
 // its colour.
 void growBloom(Surfaces& brush, const Recipe& recipe, const LeafCard& card, bool is_compact = false);
 
-// Puts the same simple flower in the place of many cards. All get as many corners.
-void appendBlossoms(Batch& crown, const Recipe& recipe, std::span<const LeafCard> cards);
+// Puts the same simple flower in the place of many cards. All get as many corners. `head` is the design of the tree, if
+// it has one.
+class FlowerHead;
+void appendBlossoms(Batch& crown, const Recipe& recipe, const FlowerHead* head, std::span<const LeafCard> cards);
 
 }  // namespace treegen

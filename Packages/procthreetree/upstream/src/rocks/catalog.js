@@ -1,3 +1,5 @@
+import { isMineral, mineralLimits, mineralPresets } from './minerals/catalog.js'
+
 // Dimensions in metres. Width and depth are ratios to height. Habitat tags
 // describe useful scene settings, not the origin of a geological sample.
 // prettier-ignore
@@ -45,6 +47,7 @@ export const rockLimits = {
   grain: [0.3, 3],
   relief: [0, 2],
   seed: [0, 999999],
+  ...mineralLimits,
 }
 export const rockPresets = Object.freeze(
   Object.fromEntries(
@@ -96,7 +99,8 @@ export const rockPresets = Object.freeze(
     ),
   ),
 )
-export const isRock = (name) => Object.hasOwn(rockPresets, name)
+// Minerals share the rock pipeline, its finishes and its single material.
+export const isRock = (name) => Object.hasOwn(rockPresets, name) || isMineral(name)
 export function rockRecords(start, modelDates, formationStart) {
   return rows.map(([name, family, pattern, locations], i) => {
     const type = i < 8 ? 'Boulder' : i < 14 ? 'Stone' : i < 20 ? 'Pebble' : 'Formation'
@@ -118,6 +122,7 @@ export function rockRecords(start, modelDates, formationStart) {
       kind: 'rock',
       isTree: false,
       type,
+      group: 'Rocks',
       botanicalName: family + ' · ' + type.toLowerCase(),
       family,
       regions: Object.freeze(['global']),
@@ -132,7 +137,7 @@ export function rockRecords(start, modelDates, formationStart) {
   })
 }
 export function rockRules(input, options) {
-  const result = { ...rockPresets[input.species] }
+  const result = { ...(rockPresets[input.species] ?? mineralPresets[input.species]) }
   for (const key of Object.keys(result)) {
     const value = input[key]
     if (value === undefined || ['asset', 'species', 'pattern'].includes(key)) continue

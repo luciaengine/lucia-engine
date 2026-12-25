@@ -165,6 +165,11 @@ struct MaterialParams
     bool IsNature = false;
     bool IsRigid = false;
     bool IsCard = false;
+    bool IsMineral = false;
+    bool DisableLeafFlutter = false;
+    float MineralClarity = 0.0f;
+    float MineralPages = 0.0f;
+    float MineralFacets = 0.0f;
     bool HasVertexColorsWood = false;
     bool HasVertexColorsFoliage = false;
     bool HasCutWood = false;

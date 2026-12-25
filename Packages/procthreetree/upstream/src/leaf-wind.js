@@ -16,7 +16,9 @@ export function leafWind(g, leaves, p) {
   const stride = g.userData.bladeStride ?? pos.count / leaves
   const grids = (p.asset === 'nature' || g.userData.epiphytes) && g.lodGrids
   if (!grids && (!g.rigLinks?.length || !Number.isInteger(stride))) {
-    // Crossed cards bend together, including vertices on intersecting planes.
+    // Crossed cards, and the full plant that shares their layout, bend together. One phase
+    // covers the whole plant, so leaf flutter would bounce it up and down. A span of 0
+    // leaves flutter out in every engine that reads this attribute. The plant still sways.
     if (p.planes)
       for (let i = 0; i < pos.count; i++)
         attr.setXYZW(
@@ -24,7 +26,7 @@ export function leafWind(g, leaves, p) {
           Math.max(0, Math.min(1, pos.getY(i) / p.height)),
           0.4,
           0.62,
-          Math.min(1, p.height),
+          0,
         )
     return
   }

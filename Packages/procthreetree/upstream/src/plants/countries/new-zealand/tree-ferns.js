@@ -74,7 +74,7 @@ function arc(foot, a, length, slope, steps, sway = 0) {
 const base = new Vector3(), along = new Vector3(), normal = new Vector3(), dir = new Vector3(), across = new Vector3()
 
 export function growTreeFern(p, form, index, tools) {
-  const { leaders, u: rank, width, at, limb, blade, r, j, wood, foliage } = tools
+  const { leaders, u: rank, width, at, limb, blade, r, j, wood, foliage, card } = tools
   const s = p.height / form.size, wide = p.spread / form.reach
   const leader = leaders[index % leaders.length], per = p.branches / leaders.length
   const order = floor(index / leaders.length), u = clamp((order + 0.5) / per), a = tools.a
@@ -93,6 +93,7 @@ export function growTreeFern(p, form, index, tools) {
   }
   // Pinnae stay in two ranks that follow the bend of the midrib.
   function pinnae(line, azimuth, origin, pairs, reach, start, light, old) {
+    if (card) return card(line, { azimuth, origin, start, reach: L * reach, bank: () => (old ? -0.5 : -form.hang - 0.1), light: old ? 0.42 : light, tile: old ? 3 : 1 })
     const count = p.density ? max(2, round(pairs * p.density)) : 0, first = foliage.count
     const lx = -sin(azimuth), lz = cos(azimuth)
     for (let k = 0; k < count; k++)

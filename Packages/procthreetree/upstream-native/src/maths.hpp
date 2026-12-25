@@ -22,6 +22,12 @@ constexpr double square(double x) { return x * x; }
 constexpr double smoothstep(double x, double from, double to) {
   return x <= from ? 0 : x >= to ? 1 : smooth((x - from) / (to - from));
 }
+// Math.sin and Math.cos to the last bit, where std::sin differs once in fifty times. Slower, so only for the few places
+// where the last bit decides something.
+namespace exact {
+double sin(double angle);
+double cos(double angle);
+}  // namespace exact
 // Math.round: halves go up.
 inline double rounded(double x) { return std::floor(x + 0.5); }
 // x % y of JavaScript keeps the sign of x, as std::fmod does.

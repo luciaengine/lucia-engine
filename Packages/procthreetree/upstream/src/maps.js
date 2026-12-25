@@ -10,6 +10,8 @@ import { outlineWidth, veinPattern, edgeOffset } from './leaf-design.js'
 import { conditionMaterial } from './conditions.js'
 import { paintNature } from './nature/texture.js'
 import { paintStone } from './rocks/material.js'
+import { isMineral } from './rocks/minerals/catalog.js'
+import { paintMineral } from './rocks/minerals/material.js'
 import { seasonalRecipe } from './phenology.js'
 import { growthParameters } from './growth.js'
 import { foliageMips } from './foliage-mips.js'
@@ -62,7 +64,9 @@ export function generateMaps(input = {}, kind = 'bark') {
     p.asset === 'nature'
       ? paintNature
       : p.asset === 'rock'
-        ? paintStone
+        ? isMineral(p.species)
+          ? paintMineral
+          : paintStone
         : wood
           ? paintBark
           : isCard(p.species)
@@ -145,6 +149,7 @@ function cutMaps(input) {
   const height = new Float32Array(n * n)
   const [albedo, normal, orm] = Array.from({ length: 3 }, () => new Uint8ClampedArray(n * n * 4))
   paintCutWood(p, ends === 'trunk', { albedo, orm, height, n })
+  if (p.images?.cut) applyImages(p, 'cut', { n, albedo, normal, orm, height }, null, true)
   const at = (x, y) => height[(y & (n - 1)) * n + (x & (n - 1))]
   for (let y = 0, i = 0; y < n; y++)
     for (let x = 0; x < n; x++, i += 4) {
@@ -157,6 +162,8 @@ function cutMaps(input) {
       normal[i + 3] = 255
     }
   bakeCavities(height, orm, n)
+  // The user's own maps have the last word, without any shading of ours.
+  if (p.images?.cut) applyImages(p, 'cut', { n, albedo, normal, orm, height })
   return createMaps({ albedo, normal, orm }, n, 'cut')
 }
 // Compare the height with the surrounding surface at three physical scales.

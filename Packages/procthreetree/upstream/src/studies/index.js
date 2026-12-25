@@ -13,12 +13,12 @@ const natural = (p) =>
   !p.growth && (!p.habit || p.habit === 'natural') && (!p.variant || p.variant === 'natural')
 
 function reference(asset) {
-  const { name, botanicalName, kind, type } = asset
+  const { name, botanicalName, kind, type, group } = asset
   const data = observations[botanicalName]
   const field = fieldHeights[name],
     garden = gardenReference(botanicalName)
   const note = context[name]
-  const stone = kind === 'rock' && type !== 'Formation'
+  const stone = kind === 'rock' && group !== 'Minerals' && type !== 'Formation'
   const match = data || garden ? 'taxon' : field ? 'managed' : stone ? 'size' : note ? 'context' : 'none'
   const refs = {}
   if (data?.tallo) refs.tallo = sources.tallo

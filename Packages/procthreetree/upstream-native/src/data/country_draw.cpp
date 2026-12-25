@@ -37,6 +37,7 @@ CountryDraw drawUkTowers;
 CountryDraw drawUkUmbels;
 CountryDraw drawUkVines;
 CountryDraw drawUkWhorls;
+CountryDraw drawNewZealandTussock;
 
 CountryDraw* countryDraw(std::string_view species) {
   static const std::unordered_map<std::string_view, CountryDraw*> drawings = {
@@ -295,6 +296,13 @@ CountryDraw* countryDraw(std::string_view species) {
       {"Marsh Valerian", drawUkWhorls},
       {"Sweet Woodruff", drawUkWhorls},
       {"Crosswort", drawUkWhorls},
+      {"Red Tussock", drawNewZealandTussock},
+      {"Toetoe", drawNewZealandTussock},
+      {"Hard Tussock", drawNewZealandTussock},
+      {"Silver Tussock", drawNewZealandTussock},
+      {"P\304\253ngao", drawNewZealandTussock},
+      {"Oioi", drawNewZealandTussock},
+      {"P\305\253kio", drawNewZealandTussock},
   };
   const auto found = drawings.find(species);
   return found == drawings.end() ? nullptr : found->second;

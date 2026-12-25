@@ -29,7 +29,7 @@ void addFlowerStalk(Brush& b, int i, const V3& centre, const Colour& stalk, cons
 // Espeletia keeps its old leaves down the stem. The overlapping skirt, the live rosette and the flowering axes are
 // separate surfaces.
 void frailejon(Brush& b) {
-  const Colour stalk("#aaa589"), dry("#392e2b"), pale("#d3d5c7");
+  const Colour stalk("#aaa589"), dry("#5a493d"), pale("#d3d5c7");
   const bool is_tall = b.form == "pycnophylla";
   V3 centre;
   centre.x = 0.035 * b.random();
@@ -71,11 +71,11 @@ void frailejon(Brush& b) {
 // Chusquea tessellata forms a thicket of fine canes. The lower internodes are bare, and short, stiff leaves stand in
 // fans at the upper nodes.
 void paramoBamboo(Brush& b) {
-  const Colour straw("#9b774c"), spike("#553a28");
+  const Colour straw("#9b774c"), spike("#553a28"), fresh = b.base.lerp(Colour("#5f8a3a"), 0.55);
   for (int i = 0; i < b.count; i++) {
     const double edge = sqrt(double(i) / b.count), a = b.phase + i * golden;
     const V3 foot = polar(a, 0.191 * edge);
-    const double h = 0.96 + b.random() * 0.14 - edge * 0.317, reach = (0.17 + b.rng() * 0.16) * edge;
+    const double h = 0.96 + b.random() * 0.14 - edge * 0.317, reach = (0.07 + b.rng() * 0.12) * edge;
     const auto path = [&](double t) {
       return foot + upward * (h * t) + polar(a, reach * pow(t, 1.32)) + polar(a + 1.57, 0.024 * sin(6 * t));
     };
@@ -89,13 +89,13 @@ void paramoBamboo(Brush& b) {
       if (j < nodes) b.stem(start, path(t + 0.009), r * (1.37 - 0.6 * t), r, straw * 1.24, {.cols = 5});
       if (j < 2 || (j < 5 && b.rng() < 0.18)) continue;
       const double dir = a + j * golden + 0.26 * b.random(), rise = 0.063 + 0.088 * b.rng();
-      const V3 end = start + upward * rise + polar(dir, 0.038 + 0.08 * b.rng());
+      const V3 end = start + upward * rise + polar(dir, 0.022 + 0.04 * b.rng());
       b.stem(start, end, r * 0.65, 0.0016, tint, {.cols = 4});
-      const Colour green = b.varied(b.base.lerp(b.accent, 0.13 + 0.66 * b.rng()));
+      const Colour green = b.varied(fresh.lerp(b.accent, 0.4 * b.rng()));
       for (int k = 0; k < 8; k++) {
-        const double side = dir + (k % 2 ? 1 : -1) * (0.36 + b.rng() * 1.14), length = 0.028 + 0.052 * b.rng();
-        const bool is_old = b.rng() < (k < 2 ? 0.53 : 0.12);
-        const double lift = (is_old ? 0.024 : 0.102) + 0.048 * b.rng(), wide = 0.0042 + b.rng() * 0.0048;
+        const double side = dir + (k % 2 ? 1 : -1) * (0.3 + b.rng() * 0.8), length = 0.016 + 0.026 * b.rng();
+        const bool is_old = b.rng() < (k < 2 ? 0.45 : 0.06);
+        const double lift = (is_old ? 0.03 : 0.112) + 0.05 * b.rng(), wide = 0.0036 + b.rng() * 0.0028;
         LeafStyle leaf{.rows = b.close ? 7 : 4, .cols = b.close ? 4 : 2, .arch = 0.011, .fold = 0.34, .power = 0.8};
         leaf.curve = 0.014 * b.random();
         leaf.twist = 0.28 * b.random();

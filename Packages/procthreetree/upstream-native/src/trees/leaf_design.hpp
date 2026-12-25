@@ -20,6 +20,8 @@ enum class Shape {
 enum class Form {
   none, other, hackberry, elm, chestnut, triangle, diamond, pointed, ovate, obovate, mucronate, oblong, lance, strap,
   cordate, notched, rhombic, fiddle, spoon, bilobed, mitten, lobed, mixed,
+  // Trees of New Zealand.
+  red_beech, hard_beech, mountain_beech, black_beech, celery, toatoa, rewarewa,
 };
 enum class Margin { native, entire, serrate, twice_serrate, scalloped, spiny, wavy };
 enum class Venation { native, pinnate, palmate, parallel, arcuate, marginal, forked };
@@ -60,7 +62,7 @@ struct WidthCurve {
 // What is left to do for the width once a spot along a strand is known.
 enum class Rule {
   fixed, serrated, narrow, gum, toothed, scalloped, pointed_lobes, deep_bays, round_bays, oak, lobed, sagebrush,
-  coconut,
+  coconut, red_beech,
 };
 
 // One half of one leaf at one height.
@@ -123,6 +125,7 @@ class Design {
   void shapeLobes(Strand& s) const;
   bool shapeBlade(Strand& s) const;
   bool shapeForm(Strand& s) const;
+  bool shapeNative(Strand& s) const;
   void shapeUsual(Strand& s) const;
   void shapeBays(Strand& s) const;
   void finishEdge(Strand& s) const;

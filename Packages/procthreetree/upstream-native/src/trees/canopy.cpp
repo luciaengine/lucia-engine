@@ -6,14 +6,17 @@
 #include "../plants/surfaces.hpp"
 #include "blooms.hpp"
 #include "conifer.hpp"
+#include "flower_heads.hpp"
+#include "leaf_sprig.hpp"
 #include "native_leaf.hpp"
 #include "pictures.hpp"
+#include "shrub_blooms.hpp"
 
 namespace treegen {
 
 namespace {
 
-constexpr uint32_t most_triangles = 64000;
+constexpr uint32_t fine_triangles = 14000;  // the first sprigs get more corners
 
 bool isOne(std::string_view word, std::initializer_list<std::string_view> list) {
   return std::ranges::find(list, word) != list.end();
@@ -35,7 +38,8 @@ void modelBlade(Batch& batch, const LeafCard& card, const Contour& outline, cons
     for (int k = 0; k <= cols; k++) {
       const double x = k * 2.0 / cols - 1, u = middle + std::abs(x) * ((x < 0 ? left : right) - middle), edge = u - middle;
       const double lift = (fold + p.leaf_fold) * std::abs(edge) + p.leaf_cup * edge * edge + p.leaf_twist * edge * t +
-                          edge * ((t - 0.4) * 0.32 * std::cos(card.phase) + 0.048 * std::sin(17 * t + card.phase));
+                          edge * ((t - 0.4) * 0.32 * std::cos(card.phase) + 0.048 * std::sin(17 * t + card.phase)) +
+                          profile.wave * edge * std::abs(edge) * std::sin(22 * t + card.phase + (x < 0 ? 1.6 : 0));
       const double pleat = 0.014 * std::sin(t * profile.ribs.value_or(9) * PI * 2 - std::abs(edge) * 7) * edge * edge;
       const V3 at = card.base + card.dir * (t * card.length) + card.side * (card.width * u) + card.axis * (card.length * arch + card.width * (lift + pleat));
       batch.vertex(at, card.axis, (card.tile % 2 + 0.5 + 0.495 * u) * 0.5, ((card.tile >> 1) + 0.005 + 0.99 * t) * 0.5, card.tint);
@@ -133,6 +137,45 @@ void modelSpray(Surfaces& brush, const Recipe& p, const LeafProfile& profile, co
     }
 }
 
+// A whole compound leaf or leafy twig, laid out as in its picture: `growSprig` in forest-leaves.js.
+void modelSprig(Batch& batch, Surfaces& brush, const Sprig& sprig, const LeafCard& card, bool is_fine) {
+  const auto& [base, dir, side, axis, len, width, tint, green, tile, phase, is_organ] = card;
+  const double whorl = sprig.whorl, read = sprig.teeth ? 1 : 0.9;
+  const int rows = is_fine ? sprig.rows : sprig.coarse, cols = is_fine ? 4 : 2;
+  if (sprig.form != "single")
+    brush.tube(base, base + dir * (len * sprig.twig_end), len * sprig.twig_width, len * sprig.twig_width * 0.55,
+               Colour(sprig.twig.empty() ? "#a8b860" : sprig.twig) * tint, is_fine ? 5 : 3);
+  const std::vector<SprigLeaf> leaves = sprigLeaves(sprig, tile);
+  for (int k = 0; k < int(leaves.size()); k++) {
+    const SprigLeaf& leaf = leaves[size_t(k)];
+    const double s = std::sin(leaf.angle), c = std::cos(leaf.angle), size = leaf.length * len;
+    const V3 outward = side * std::cos(leaf.roll) + axis * std::sin(leaf.roll), ray = (dir * c + outward * s).normalized();
+    V3 normal = axis * (1 - whorl) + dir * whorl;
+    normal = (normal + ray * -normal.dot(ray)).normalized();
+    const V3 across = ray.cross(normal), foot = base + dir * (leaf.y * len);
+    for (int j = 0; j <= rows; j++) {
+      // Closer rows round off the tip.
+      const double q = double(j) / rows, t = 0.35 * q + 0.65 * std::sin(PI / 2 * q);
+      const double along = clamp(t, 0.004, 0.985) * leaf.length;  // stays inside of the picture
+      const double edge = std::max(leaf.half * sprigWidth(sprig, t) * (sprig.teeth ? 1.03 : 1), t < 0.5 ? 0.0045 : 0.0008);
+      const double middle = leaf.bend(k, t);
+      for (int i = 0; i <= cols; i++) {
+        const double x = 2.0 * i / cols - 1, f = std::abs(x), flat = x * edge;
+        const double ripple = is_fine ? 0.5 * sprig.wave * f * f * std::sin(2 * PI * sprig.waves * t + (x < 0 ? -1 : 1) * 1.3 + k) : 0;
+        const double lift = size * (sprig.arch * std::sin(PI * t) - sprig.curl * t * t) + len * edge * (sprig.fold * f + ripple);
+        const V3 at = foot + ray * (size * t) + across * ((flat + middle) * len) + normal * lift;
+        const double u = middle + flat * read, right = along * s + u * c, high = leaf.y + along * c - u * s;
+        batch.vertex(at, normal, (tile % 2 + 0.5 + 0.495 * clamp(right / sprig.width, -1, 1)) * 0.5,
+                     ((tile >> 1) + 0.005 + 0.99 * clamp(high)) * 0.5, tint);
+        if (i && j) {
+          const uint32_t b = batch.count - 1, wide = uint32_t(cols);
+          batch.quad(b - wide - 2, b - wide - 1, b, b - 1);
+        }
+      }
+    }
+  }
+}
+
 // --- Which leaves -------------------------------------------------------------
 
 class Canopy {
@@ -148,7 +191,7 @@ class Canopy {
   }
   bool isOrgan(int tile) const { return is_mixed_ && tile == 2; }
   LeafCard card(size_t leaf) const;
-  void model(size_t leaf);
+  void model(size_t leaf, bool is_closest);
   void select(size_t leaf, bool is_organ) {
     selected_[leaf] = true;
     if (is_organ && is_fruit_) selected_[leaf + 1] = true;
@@ -159,8 +202,7 @@ class Canopy {
     return *shoot;
   }
 
-  static constexpr size_t stride_ = 9;  // corners of a card
-  static constexpr size_t root_ = 1, tip_ = 7;  // the middle of its foot and end
+  static constexpr size_t root_ = 1;  // the middle of the foot of a card
 
   const Recipe& p_;
   Foliage& crown_;
@@ -168,30 +210,34 @@ class Canopy {
   const LeafProfile& profile_;
   Recipe organ_recipe_, brush_recipe_;
   bool is_fruit_, is_mixed_;
+  const bool has_painted_flowers_;  // heads of a shrub are put together from cards, so they stay whole
   double season_;
   const NativeLeaf* native_;
+  std::optional<FlowerHead> head_;  // if its flowers have a design of their own
   Batch models_;
   Surfaces brush_;
   std::vector<char> selected_;
+  size_t stride_, tip_;  // corners of a card, and the middle of its end
   std::array<std::optional<ConiferShoot>, 4> shoots_;
   std::optional<std::array<Contour, 3>> contours_;
   std::array<double, 2> costs_{NAN, NAN};  // triangles of the last leaf and the last flower
 };
 
 Canopy::Canopy(const Recipe& p, Foliage& crown)
-    : p_(p), crown_(crown), cards_(crown.batch.mesh), profile_(crown.profile), organ_recipe_(p), season_(autumnMix(p)), native_(nativeLeaf(p)), brush_(models_, brush_recipe_), selected_(size_t(crown.leaves)) {
+    : p_(p), crown_(crown), cards_(crown.batch.mesh), profile_(crown.profile), organ_recipe_(p), has_painted_flowers_(shrubOrgans(p)), season_(autumnMix(p)), native_(nativeLeaf(p)), brush_(models_, brush_recipe_), selected_(size_t(crown.leaves)), stride_(crown.cornersPerLeaf()), tip_(stride_ - 2) {
   brush_recipe_.height = 1;
   brush_recipe_.species = p.species;
+  if (crown.blossoms) head_.emplace(*crown.blossoms, p);
   const std::string_view form = organShape(p);
-  const bool is_own = hasOwnOrgan(p);
+  const bool is_own = !crown.blossoms && hasOwnOrgan(p);
   if (is_own) {
     organ_recipe_.shape = form;
     organ_recipe_.tips = p.organ_colour;
   } else if (form == "bloom" && !profile_.axillary.empty()) {
     organ_recipe_.shape = profile_.axillary;
   }
-  is_fruit_ = !is_own && isFruitShape(form);
-  is_mixed_ = is_own || is_fruit_ || isFloweringShape(form);
+  is_fruit_ = !crown.blossoms && !is_own && isFruitShape(form);
+  is_mixed_ = crown.blossoms || is_own || is_fruit_ || isFloweringShape(form);
 }
 
 LeafCard Canopy::card(size_t leaf) const {
@@ -210,23 +256,29 @@ LeafCard Canopy::card(size_t leaf) const {
   const V3 tint = cards_.colour(first + root_);
   card.tint = {tint.x, tint.y, tint.z};
   card.green = Colour(p_.leaf);
-  if (!is_mixed_) card.green = card.green.lerp(Colour(p_.tips), 0.29);
+  // The needles in the pictures mix with the colour of the tips as sRGB.
+  if (profile_.conifer()) card.green = card.green.toSrgb().lerp(Colour(p_.tips).toSrgb(), 0.26).toLinear();
+  else if (!is_mixed_) card.green = card.green.lerp(Colour(p_.tips), 0.29);
   if (season_ && !card.is_organ) card.green = atlasColour(card.green, season_);
   card.green *= card.tint;
   card.phase = double(leaf) * 2.39996;
   return card;
 }
 
-void Canopy::model(size_t leaf) {
+void Canopy::model(size_t leaf, bool is_closest) {
   const LeafCard card = this->card(leaf);
   const uint32_t before = models_.triangles;
-  if (card.is_organ) {
+  if (card.is_organ && head_) {
+    head_->grow(models_, card, true);
+  } else if (card.is_organ) {
     growBloom(brush_, organ_recipe_, card);
   } else if (native_ && native_->leaflets) {
     addCompoundLeaf(brush_, *native_, card.base, card.dir, card.side, card.length, card.green, card.tint);
   } else if (native_) {
     addFoldedLeaf(models_, card.base, card.dir, card.side, card.length, card.width, card.tint, card.tile);
     brush_.tube(card.base, card.base + card.dir * (card.length * native_->petiole), card.length * 0.009, card.length * 0.006, card.green, 5);
+  } else if (profile_.sprig) {
+    modelSprig(models_, brush_, *profile_.sprig, card, is_closest || models_.triangles < fine_triangles);
   } else if (profile_.conifer()) {
     meshConifer(brush_, shoot(card.tile), {card.base, card.dir, card.side, card.axis, card.length, card.green});
   } else if (profile_.pairs.value_or(0) || profile_.scales) {
@@ -259,12 +311,13 @@ void Canopy::grow() {
     const size_t first = i * stride_;
     const int tile = tileAt(i);
     if (crown_.gum_scale && tile == 1) continue;  // A whole shoot must not turn into one giant blade.
+    if (has_painted_flowers_ && tile > 1) continue;
     const bool is_organ = isOrgan(tile);
     const V3 base = point(first + root_), run = point(first + tip_) - base, normal = (point(first + 2) - point(first)).cross(run).normalized();
     const double bonus = native_ && native_->is_trinerved && tile == 2 ? p_.height : 0;
     const double score = bonus + base.dot(view) + 0.55 * run.dot(view) + run.length() * 0.84 * std::abs(normal.dot(view));
     if (!best[is_organ] || score > best[is_organ]->score) best[is_organ] = {i, score};
-    candidates.push_back(i);
+    if (!profile_.keepGrid) candidates.push_back(i);
     if (is_organ) organs.push_back(i);
     if (is_organ && is_fruit_) i++;  // two crossed cards are one fruit
   }
@@ -272,7 +325,7 @@ void Canopy::grow() {
   std::vector<V3> centres;
   for (const auto& chosen : best)
     if (chosen) {
-      model(chosen->leaf);
+      model(chosen->leaf, true);
       centres.push_back(point(chosen->leaf * stride_ + 1));
     }
   const V3 origin{0, p_.height * 0.63, 0};
@@ -290,16 +343,16 @@ void Canopy::grow() {
     const int tile = tileAt(i);
     const bool is_shoot = profile_.conifer() && !isOrgan(tile);
     const double cost = is_shoot ? shoot(tile).triangles() : costs_[isOrgan(tile)];
-    if (models_.triangles + cost > most_triangles) {
+    if (models_.triangles + cost > profile_.refine) {
       // Shoots differ, so a smaller one may still fit.
       if (profile_.conifer()) continue;
       break;
     }
-    model(i);
+    model(i, false);
   }
   // All other flowers and fruit become simple models, but not without end if somebody asked for very many.
   std::erase_if(organs, [&](size_t i) { return selected_[i] != 0; });
-  if (hasOwnOrgan(p_) && organs.size() > 256) organs.resize(256);
+  if (hasOwnOrgan(p_) && !crown_.blossoms && organs.size() > 256) organs.resize(256);
   for (const size_t i : organs) select(i, true);
 
   // Closes the gaps that the cards leave behind.
@@ -319,14 +372,14 @@ void Canopy::grow() {
   const uint32_t first = crown_.batch.count;
   crown_.batch.mesh.append(models_.mesh);
   crown_.batch.count = first + models_.count;
-  if (!simple.empty()) appendBlossoms(crown_.batch, organ_recipe_, simple);
+  if (!simple.empty()) appendBlossoms(crown_.batch, organ_recipe_, head_ ? &*head_ : nullptr, simple);
 }
 
 }  // namespace
 
 void modelOuterLeaves(const Recipe& recipe, Foliage& crown) {
-  // The fans of palms are curved already.
-  if (crown.leaves && !crown.has_curved_fans) Canopy(recipe, crown).grow();
+  // The fans of palms and the torn leaves of the traveller's tree are curved already.
+  if (crown.leaves && !crown.has_curved_fans && !crown.is_paddle) Canopy(recipe, crown).grow();
 }
 
 }  // namespace treegen

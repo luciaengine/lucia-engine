@@ -2,6 +2,9 @@ import { fernSurfaces } from './fern-surfaces.js'
 import { Color, Vector3 } from 'three'
 import { fernCover } from './ferns.js'
 import { projectedAtlas } from './crop-atlas.js'
+import { usesPatchCards } from './catalog.js'
+import { recorder } from './patch-cards.js'
+import { random } from '../random.js'
 
 const { PI, sin, cos, pow, abs, max, min, sqrt } = Math
 const up = new Vector3(0, 1, 0)
@@ -16,11 +19,16 @@ const purple = new Color('#6b2942')
 
 // Work in units of mature height. Apply the same stem, pinna and blade
 // commands to a mesh buffer or the multi-angle atlas rasteriser.
-function drawFern(batch, p, s, rng) {
+const freshness = (form, age) =>
+  form === 'copper' ? clamp(1.2 - 3.4 * age) : form === 'painted' ? 0.74 : 0.025 + 0.29 * (1 - age) ** 1.4
+// `card` replaces the leaflets of each frond by a strip. `flat` draws a single
+// frond upright, towards the viewer, for the picture on that strip.
+function drawFern(batch, p, s, rng, { card, flat } = {}) {
   const f = s.form
   const fresh = p.variant === 'unfurling',
     dry = p.variant === 'dry'
-  const count = p.density
+  const sky = flat ? new Vector3(0, 0, 1) : up
+  const count = flat ? 1 : p.density
     ? max(
         1,
         Math.round(
@@ -49,17 +57,39 @@ function drawFern(batch, p, s, rng) {
   // Each row joins only the preceding row, so a projection needs no mesh
   // allocation. The four material panels stay clear of the three LOD views.
   function vertex(pos, col, panel, u, v, i, j, n) {
+    // Stalks on a card plant use the plain corner of its picture.
     batch.vertex(
       pos,
       up,
-      0.5 + 0.25 * ((panel % 2) + 0.05 + 0.9 * u),
-      0.5 + 0.25 * ((panel >> 1) + 0.05 + 0.9 * v),
+      card ? 0.985 : 0.5 + 0.25 * ((panel % 2) + 0.05 + 0.9 * u),
+      card ? 0.515 : 0.5 + 0.25 * ((panel >> 1) + 0.05 + 0.9 * v),
       col,
     )
     if (i && j) {
       const k = batch.count - 1
       batch.quad(k - n - 2, k - n - 1, k, k - 1)
     }
+  }
+  // Seven rows of two quads follow the frond and fold along its midrib.
+  function frondStrip({ path, tangent, normal, side, scale, open, color, age }) {
+    if (open <= 0.064) return
+    const rows = 7, first = batch.count
+    const shade = new Color(color.r / max(0.02, card.colour.r), color.g / max(0.02, card.colour.g), color.b / max(0.02, card.colour.b))
+    shade.r = min(1.7, shade.r); shade.g = min(1.7, shade.g); shade.b = min(1.7, shade.b)
+    for (let row = 0; row <= rows; row++) {
+      const v = row / rows, t = card.low + (card.high - card.low) * v
+      const u = clamp(t), n = normal(u)
+      const middle = path(u).addScaledVector(tangent(u), (t - u) * path(1).distanceTo(path(0)))
+      // The foot holds the stalk alone, beside the plain corner of the picture.
+      for (const x of row ? [-1, 0, 1] : [-0.3, 0, 0.3]) {
+        const pos = offset(middle, side, -x * card.wide * scale)
+        // Leaflets droop a little to either side.
+        pos.addScaledVector(n, -abs(x) * card.wide * scale * 0.16)
+        batch.vertex(pos, up, 0.75 + 0.247 * x, 0.503 + 0.494 * v, shade.clone().multiplyScalar(0.8 + 0.3 * v))
+        if (row && x >= 0) batch.quad(batch.count - 5, batch.count - 4, batch.count - 1, batch.count - 2)
+      }
+    }
+    return first
   }
   function stem(path, side, r0, r1, col, rows, sides = 5) {
     for (let j = 0; j <= rows; j++) {
@@ -269,10 +299,10 @@ function drawFern(batch, p, s, rng) {
             .addScaledVector(d, 0.36 + t * 0.65)
             .normalize()
       const length = (northern ? 0.44 : 0.34) * (1 - 0.33 * t) * open
-      const across = up.clone().cross(direction).normalize()
+      const across = sky.clone().cross(direction).normalize()
       const pinna = (u) =>
         offset(root, direction, length * u)
-          .addScaledVector(up, length * (0.132 * sin(PI * u) + (northern ? -0.08 : 0.17) * u))
+          .addScaledVector(sky, length * (0.132 * sin(PI * u) + (northern ? -0.08 : 0.17) * u))
           .addScaledVector(across, 0.14 * sign * length * u * u)
       stem(pinna, across, 0.0023, 0.0006, charcoal, 9, 4)
       const pairs = northern ? 10 : 5
@@ -292,7 +322,7 @@ function drawFern(batch, p, s, rng) {
           segment(
             base,
             axis,
-            up,
+            sky,
             size,
             size * (northern ? 0.57 : 0.77) * pWidth,
             col,
@@ -306,16 +336,16 @@ function drawFern(batch, p, s, rng) {
   const pWidth = p.frondWidth
   for (let i = 0; i < count; i++) {
     const indexStart = batch.pos ? batch.triangles * 3 : 0
-    const age = (i + 0.28) / count
-    const fertile = p.season?.fern ? (f === 'sensitive' ? p.season.resting || (p.season.seedFrac && i < 2)
+    const age = flat ? 0.45 : (i + 0.28) / count
+    const fertile = flat ? false : p.season?.fern ? (f === 'sensitive' ? p.season.resting || (p.season.seedFrac && i < 2)
       : p.season.seedFrac && i < Math.floor(count * .24)) : f === 'sensitive' ? i === 0 && rng() < .45
       : (f === 'deer' || f === 'royal' || f === 'ostrich') && i < Math.floor(count * (p.species === 'Cinnamon Fern' ? .24 : .19))
     const az = start + i * turn + jitter() * 0.25
-    const d = new Vector3(sin(az), 0, cos(az)),
-      side = new Vector3(cos(az), 0, -sin(az))
+    const d = flat ? up.clone() : new Vector3(sin(az), 0, cos(az)),
+      side = flat ? new Vector3(-1, 0, 0) : new Vector3(cos(az), 0, -sin(az))
     const juvenile = !p.season?.fern && p.species !== 'Cinnamon Fern' && count > 5 && i === Math.floor(count * 0.25) && !dry
-    const open = clamp(p.unfurl * (juvenile ? 0.25 : fresh ? 0.35 + 0.59 * age : 1))
-    const vigor = 1 + 0.115 * jitter()
+    const open = flat ? 1 : clamp(p.unfurl * (juvenile ? 0.25 : fresh ? 0.35 + 0.59 * age : 1))
+    const vigor = flat ? 1 : 1 + 0.115 * jitter()
     const base = d
       .clone()
       .multiplyScalar((f === 'sensitive' ? .23 : f === 'bracken' ? 0.244 : f === 'nest' ? 0.099 : 0.055) * sqrt(age))
@@ -352,7 +382,7 @@ function drawFern(batch, p, s, rng) {
       p.frondArch *
       open
     const skew = 0.124 * jitter()
-    const path = (t) =>
+    const path = (t) => flat ? new Vector3(0, t, 0) :
       offset(base, d, reach * t * (0.64 + 0.36 * t))
         .addScaledVector(up, max(0.018 * t, end * t + lift * sin(PI * t)))
         .addScaledVector(side, skew * sin(PI * t))
@@ -361,9 +391,17 @@ function drawFern(batch, p, s, rng) {
         .sub(path(max(0, t - 0.002)))
         .normalize()
     const normal = (t) => tangent(t).cross(side).normalize()
-    const freshMix =
-      f === 'copper' ? clamp(1.2 - 3.4 * age) : f === 'painted' ? 0.74 : 0.025 + 0.29 * (1 - age) ** 1.4
-    const color = mix(green, tip, freshMix).multiplyScalar(1.06 - 0.21 * age + 0.32 * jitter())
+    const freshMix = freshness(f, age)
+    const color = mix(green, tip, freshMix).multiplyScalar(flat ? 1 : 1.06 - 0.21 * age + 0.32 * jitter())
+    const scale = (0.25 + 0.75 * open) * pWidth * vigor
+    if (card) {
+      if (fertile) color.lerp(bronze, 0.75)
+      frondStrip({ path, tangent, normal, side, scale: scale / pWidth * (fertile ? 0.42 : 1), open, color, age })
+      if (open >= 0.99) {
+        focusOn()
+        continue
+      }
+    }
     const hue = sin(az * 3.1) * p.variation * (lobed ? 0.51 : 1)
     color.r *= 0.89 + 0.24 * hue
     color.b *= 1.13 - 0.27 * hue
@@ -376,7 +414,8 @@ function drawFern(batch, p, s, rng) {
           : mix(green, tip, 0.44)
     const thick = maiden ? 0.0025 : strap ? 0.008 : 0.0048
     const bare = (strap || lobed) && open > 0.064
-    if (bare)
+    if (card) stem(path, side, thick, thick * 0.5, tip, 6, 3)
+    else if (bare)
       stem(
         (t) => path(t * s.stipe),
         side,
@@ -386,7 +425,6 @@ function drawFern(batch, p, s, rng) {
         max(3, Math.ceil(28 * s.stipe)),
       )
     else stem(path, side, thick, thick * 0.19, stemColor, 28)
-    const scale = (0.25 + 0.75 * open) * pWidth * vigor
     if (open < 0.99) {
       const top = path(1),
         axis = tangent(1),
@@ -397,9 +435,9 @@ function drawFern(batch, p, s, rng) {
           r = radius * (1 - 0.89 * t)
         return offset(top, n, radius - r * cos(a)).addScaledVector(axis, r * sin(a))
       }
-      stem(curl, side, radius * 0.157, radius * 0.094, tip, 38, 6)
+      stem(curl, side, radius * 0.157, radius * 0.094, tip, card ? 14 : 38, card ? 3 : 6)
     }
-    if (open > 0.064) {
+    if (open > 0.064 && !card) {
       if (strap || lobed) simpleBlade(path, side, normal, s.stipe, color, az, scale)
       else if (maiden) maidenhair(path, side, d, color, open)
       else {
@@ -485,7 +523,9 @@ function drawFern(batch, p, s, rng) {
           }
       }
     }
-    if (batch.pos && !fertile && !juvenile) {
+    focusOn()
+    function focusOn() {
+      if (!batch.pos || fertile || juvenile) return
       const score = d.z - 0.48 * abs(age - 0.55)
       if (!focus || focus.score < score) {
         const t = maiden ? 0.86 : strap ? 0.51 : 0.62
@@ -511,9 +551,25 @@ function drawFern(batch, p, s, rng) {
   }
   return { count, focus, seams }
 }
+// Extent of the picture of one frond, in units of the frond's length.
+function frondPicture(p, s) {
+  const drawing = recorder()
+  drawFern(drawing, p, s, random(p.seed + 71), { flat: true })
+  let low = 0, high = 1, wide = 0.02
+  for (const [x, y] of drawing.vertices) {
+    low = min(low, y)
+    high = max(high, y)
+    wide = max(wide, abs(x))
+  }
+  const dry = p.variant === 'dry'
+  const colour = new Color(p.leaf).lerp(straw, dry ? 0.81 : 0)
+  const tip = new Color(p.tips).lerp(straw, dry ? 0.91 : 0)
+  return { drawing, low, high, wide, colour: mix(colour, tip, freshness(s.form, 0.45)) }
+}
 export function growFern(p, batch, rng) {
   const s = fernCover[p.species]
-  const { count, focus, seams } = drawFern(batch, p, s, rng)
+  const card = usesPatchCards(p) && frondPicture(p, s)
+  const { count, focus, seams } = drawFern(batch, p, s, rng, { card })
   const foliage = batch.geometry()
   const width = p.spread / s.spread
   const transform = (point) =>
@@ -553,4 +609,21 @@ export function growFern(p, batch, rng) {
 export function paintFern(out, p, s, rng, field, mesh) {
   const surface = fernSurfaces(out, p, s, field, mesh)
   drawFern(projectedAtlas(out, p, s.spread, mesh ? 3 : 4, surface), p, s, rng)
+  if (!usesPatchCards(p)) return
+  // The picture replaces the surfaces it is painted with, so copy those first.
+  const { n } = out, cell = n / 2
+  const swatch = { ...surface, albedo: surface.albedo.slice(), orm: surface.orm.slice() }
+  const corner = 0.05 * cell
+  for (let j = cell; j < n; j++)
+    for (let i = cell; i < n; i++) {
+      const k = j * n + i, plain = i >= n - corner && j < cell + corner
+      out.height[k] = 0
+      for (let c = 0; c < 4; c++) out.albedo[4 * k + c] = plain ? 235 : 0
+      if (plain) out.albedo[4 * k + 3] = 255
+    }
+  const { drawing, low, high, wide } = frondPicture(p, s)
+  const target = projectedAtlas(out, p, 1, [{ x: cell, y: cell, width: cell, height: cell }], swatch)
+  drawing.replay(target, (pos) => {
+    pos.set(pos.x / wide, (pos.y - low) / (high - low), pos.z)
+  })
 }

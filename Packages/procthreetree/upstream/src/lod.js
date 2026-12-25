@@ -127,7 +127,13 @@ function grids(tree, factor, emit, emitLeaf) {
   const supports = emit && crown.userData?.epiphytes ? [] : null
   const step = Math.sqrt(factor)
   const distant = factor < 0.03
-  const keepBranch = (index) => !distant || wood[index * 3 + 2] < 3 || hosts.has(index)
+  // Crystal facets are ranked from 16 up. Thin out the smallest crystals, which
+  // sit between larger neighbours, before touching any host or main crystal.
+  const crystals = Math.min(1, 1.25 * factor ** 0.3) * 100
+  const keepBranch = (index) => {
+    const level = wood[index * 3 + 2]
+    return level > 15 ? level - 16 <= crystals : !distant || level < 3 || hosts.has(index)
+  }
   // Two segments turn the crooked Polylepis forks into straight poles.
   const forkRows = tree.recipe.species?.startsWith('Polylepis') ? 6 : distant ? 2 : 3
   const minRows = [distant ? 5 : 9, forkRows]

@@ -42,7 +42,7 @@ struct Bulbs {
   Random& random;
   double line;
   bool buds = p.variant == "buds", dry = p.variant == "dry";
-  bool seal = s.form == "seal", saffron = s.form == "colchicum";
+  bool seal = s.form == "seal";
   double fade = dry ? 0.9 : p.variant == "faded" ? 0.47 : 0;
   Colour straw{"#bd9d62"}, ivory{"#fff5d8"};
   Colour leaf = Colour(p.leaf).lerp(straw, fade);
@@ -66,7 +66,6 @@ struct Bulbs {
   void martagon(const BulbStem& stem);
   void snowflake(const BulbStem& stem);
   void gagea(const BulbStem& stem);
-  void colchicum(const BulbStem& stem);
   void valley(const BulbStem& stem);
   void mayLily(const BulbStem& stem);
   void solomon(const BulbStem& stem);
@@ -210,30 +209,6 @@ void Bulbs::gagea(const BulbStem& stem) {
     const V3 base = end + side * reach + up * (0.12 + 0.032 * i);
     twig(end, base, 0.0039);
     star(base, (side + up * (0.65 + i * 0.38)).normalized(), stem.angle, i == 4);
-  }
-}
-
-void Bulbs::colchicum(const BulbStem& stem) {
-  const V3 axis = (up + stem.dir * (0.13 + 0.24 * random())).normalized();
-  const V3 base = stem(1);
-  const double opening = 0.416 + 0.268 * random();
-  // The fruit remains underground until the next spring's leafy shoot.
-  if (dry) {
-    for (int k = 0; k < s.count; k++)
-      draw.blade(base, up, radial(stem.angle + k * PI / 3), 0.061, 0.018, -0.043, 0.036, straw,
-                 {.ripple = 0.32, .rows = 6, .cols = 2, .torsion = double(k)});
-    return;
-  }
-  if (resting(base, axis, stem.index % 5 == 4)) return;
-  const Frame around(axis);
-  for (int k = 0; k < s.count; k++) {
-    const V3 side = around(stem.angle + k * PI / 3);
-    draw.blade(base, side, axis, (k % 2 ? 0.948 : 1) * r, 0.35 * r, opening * r, 0.105 * r, ivory,
-               {.panel = 1, .shape = 0.525, .fold = -0.51, .flare = 0.32, .rows = 14, .cols = 6,
-                .tip_colour = tips * (0.98 + 0.13 * sin(stem.angle + k))});
-    stamen(base, axis, side, 0.222 * r, (0.52 + 0.1 * (k % 2)) * r, 0.118 * r, core);
-    if (k % 2)
-      draw.tube(base, base + axis * (0.78 * r) + side * (0.147 * r), 0.016 * r, 0.013 * r, ivory, 5);
   }
 }
 
@@ -433,7 +408,6 @@ void Bulbs::grow() {
       {"lily", 0.004, &Bulbs::martagon},
       {"vernum", 0.011, &Bulbs::snowflake, 5, 0.39},
       {"gagea", 0.006, &Bulbs::gagea},
-      {"colchicum", 0.016, &Bulbs::colchicum},
       {"convallaria", 0.006, &Bulbs::valley},
       {"mayLily", 0.006, &Bulbs::mayLily},
       {"seal", 0.006, &Bulbs::solomon},
@@ -445,11 +419,11 @@ void Bulbs::grow() {
   const double scale = p.variant == "sparse" ? 0.5 : p.variant == "peak" ? 1.4 : 1;
   const int count = p.density ? max(1, int(rounded(*s.stems * p.density * scale))) : 0;
   const double phase = random() * 2 * PI;
-  const Colour colour = saffron && !dry ? ivory : stalk;
+  const Colour colour = stalk;
   const auto radius = [&](double t) {
-    return max(line, habit.girth * (saffron ? 1 + 0.36 * pow(t, 8) : 1 - 0.4 * t));
+    return max(line, habit.girth * (1 - 0.4 * t));
   };
-  const double stature = dry && saffron ? 0.17 : *s.stature;
+  const double stature = *s.stature;
   const int steps = seal ? 18 : 9;
   for (int i = 0; i < count; i++) {
     const double angle = phase + i * (seal ? 0.78 : turn) + random() * 0.247;

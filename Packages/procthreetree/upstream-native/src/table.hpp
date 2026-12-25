@@ -22,6 +22,8 @@ class Row {
   bool is(std::string_view name, std::string_view word) const { return text(name) == word; }
   // Numbers of a list.
   std::vector<double> numbers(std::string_view name) const;
+  // A thing inside of this one: `row.name` in JavaScript, or an empty row.
+  Row part(std::string_view name) const;
 
   struct Cell {
     std::string_view name, word;
@@ -60,12 +62,27 @@ const Row& cover(std::string_view species);    // `cover` in plants/catalog.js
 const Row& country_flowers(std::string_view species);  // `countryFlowers` in plants/countries/index.js, only the form
 const Row& plant_kind(std::string_view species);  // `plantKind` in plants/catalog.js, as "value"
 const Row& leaf_profiles(std::string_view species);  // `foliageProfiles` in foliage.js
+const Row& shrub_leaves(std::string_view species);   // `shrubLeaves` in plants/shrub-styles.js
+const Row& shrub_styles(std::string_view species);   // `shrubStyles` there: how its flowers and fruit look
+const Row& shrub_habits(std::string_view species);   // `shrubHabits` there: how its stems differ from others
 const Row& broadleaves(std::string_view species);    // crown and blade in plants/broadleaves.js
 const Row& evergreens(std::string_view species);     // which species plants/evergreens.js knows
 const Row& crowns(std::string_view species);         // `woodlandCrowns` in plants/woodlands.js
 const Row& scaffolds(std::string_view species);      // `australianCrowns` in plants/australian-trees.js
 const Row& fronds(std::string_view species);         // `fronds` in plants/fronds.js
+const Row& bark_sheets(std::string_view species);    // `skins` in plants/sheet-bark.js
+const Row& bark_flakes(std::string_view species);    // `flaked` there: colours of old, fresh and worn skin
+const Row& bark_plates(std::string_view species);    // `planes` there, with the same colours
+const Row& bark_canes(std::string_view species);     // `canes` there: scars of leaves, and how dark they are
+const Row& tree_flowers(std::string_view species);   // `flowers` in tree-flowers.js, with `flowerOrgans` as `own`
+const Row& tree_fruit(std::string_view species);     // `specs` in plants/tree-fruit.js
+const Row& timbers(std::string_view kind);           // `timbers` in cut-wood.js: what cut wood looks like
+const Row& timber_of(std::string_view species);      // which of them a species has, as "value". Nothing for plain wood
 const Row& country_trees(std::string_view species);  // shape in plants/countries/index.js
+const Row& seed_heads(std::string_view species);     // `seedHeads` in plants/seed-heads.js
+const Row& leafy_shoots(std::string_view species);   // `leafyShoots` in plants/seed-heads.js
+const Row& tussocks(std::string_view species);       // `tussocks` in plants/seed-heads.js
+const Row& wild_plans(std::string_view species);     // `wildPlans` in plants/wild-plans.js
 
 }  // namespace tables
 }  // namespace treegen

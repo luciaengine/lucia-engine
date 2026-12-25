@@ -7,6 +7,6 @@
 namespace treegen {
 
 // `recipe` has to be one unit high. `cover` is the row of its species in tables::cover.
-void drawMeadow(const Recipe& recipe, const Row& cover, Sink& sink, Random& random);
+void drawMeadow(const Recipe& recipe, const Row& cover, Sink& sink, Random& random, bool is_picture);
 
 }  // namespace treegen

@@ -1,6 +1,7 @@
 // What stands for a small plant that is seen from afar: one to four cards with its picture. Ported from
 // plants/cards.js.
 #include "plants/kinds.hpp"
+#include "plants/wild_plan.hpp"
 
 namespace treegen {
 
@@ -11,7 +12,8 @@ Mesh growCards(const Recipe& p) {
   Batch batch;
   if (!(p.density > 0)) return std::move(batch).geometry();
   Random random(p.seed);
-  const double height = p.height * (p.variant == "short" ? 0.58 : 1), width = height * p.spread;
+  const double height = p.height * (p.variant == "short" ? 0.58 : 1),
+               width = height * p.spread * cutoutReach(p.species);
   const int first = int(random() * 4);
   for (int i = 0; i < cards; i++) {
     const double angle = cards == 4 ? i % 2 * PI / 2 : i * PI / cards;

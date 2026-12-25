@@ -5,6 +5,11 @@
 
 namespace treegen {
 
+struct PodStyle {
+  double flat, seeds;  // its depth as a share of its width, and how many seeds swell it
+  double bend, beak, full;
+};
+
 // The model and its picture are made by the same calls. Kinds of fruit and leaves go by words such as "berry".
 class CropSurfaces : public Surfaces {
  public:
@@ -16,13 +21,15 @@ class CropSurfaces : public Surfaces {
   // A leaf with a midrib, side veins and a rim that may be toothed or crinkled.
   void lamina(const V3& base, const V3& direction, double length, double width, double rise, double arch,
               const Colour& colour, std::string_view kind, double phase);
-  // A cupped leaf that lies close to the head of a cabbage. Its veins meet at the top.
+  // A cupped leaf of a cabbage. It starts under the head, climbs one side and folds over the crown.
   void wrap(double phase, double radius, double reach, const Colour& colour);
+  // A smooth, flattened pod with gentle swellings and a beak, which bends towards `face`.
+  void pod(const V3& base, const V3& direction, const V3& face, double length, double radius, const Colour& colour,
+           const PodStyle& style);
 
  private:
-  struct Cucurbit;
   void palmate(const V3& base, const V3& direction, double length, double width, double rise, double arch,
-               const Colour& colour, const Cucurbit& kind, double phase);
+               const Colour& colour, std::string_view kind, double phase);
   // One corner of a grid, joined with those before it and below.
   void corner(const V3& position, const Colour& colour, int panel, double u, double v, int column, int row,
               int columns);

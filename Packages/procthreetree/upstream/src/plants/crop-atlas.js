@@ -4,8 +4,14 @@
 export function projectedAtlas({ albedo, orm, height, n }, p, spread, views, surface = null, heightScale = 1) {
   const cell = n / 2
   const stride = surface ? 8 : 6
+  const scale = ((cell - 4) * 0.49) / spread
+  const h = (cell - 4) * 0.95 * heightScale
   const depth = new Float32Array(n * n).fill(-Infinity)
-  const planes = Array.from({ length: views }, (_, i) => {
+  // A list of rectangles paints positions that are already flat: x from -1 to 1,
+  // y from 0 to 1 and z towards the viewer.
+  const planes = Array.isArray(views) ? views.map((view) => ({
+    ...view, c: 1, s: 0, across: view.width / 2 - 2, up: view.height - 4, points: new Float32Array(256 * stride),
+  })) : Array.from({ length: views }, (_, i) => {
     // A fourth card replaces the surface panel only in the card-only profile.
     const angle = i === 3 ? Math.PI / 2 : (i * Math.PI) / 3
     return {
@@ -13,19 +19,21 @@ export function projectedAtlas({ albedo, orm, height, n }, p, spread, views, sur
       y: (i >> 1) * cell,
       c: Math.cos(angle),
       s: Math.sin(angle),
+      width: cell,
+      height: cell,
+      across: scale,
+      up: h,
       points: new Float32Array(256 * stride),
     }
   })
-  const scale = ((cell - 4) * 0.49) / spread
-  const h = (cell - 4) * 0.95 * heightScale
   const buf = {
     count: 0,
     vertex(pos, normal, u, v, col) {
       const k = (buf.count++ % 256) * stride
       col.convertLinearToSRGB()
-      for (const { points: a, c, s } of planes) {
-        a[k] = cell * 0.5 + scale * (pos.x * c + pos.z * s)
-        a[k + 1] = 2 + h * pos.y
+      for (const { points: a, c, s, width, across, up } of planes) {
+        a[k] = width * 0.5 + across * (pos.x * c + pos.z * s)
+        a[k + 1] = 2 + up * pos.y
         a[k + 2] = pos.z * c - pos.x * s
         a[k + 3] = col.r * 255
         a[k + 4] = col.g * 255
@@ -44,7 +52,7 @@ export function projectedAtlas({ albedo, orm, height, n }, p, spread, views, sur
       }
     },
   }
-  function triangle({ x, y, points: v }, a, b, c) {
+  function triangle({ x, y, width, height: tall, across, up, points: v }, a, b, c) {
     a = (a % 256) * stride
     b = (b % 256) * stride
     c = (c % 256) * stride
@@ -57,13 +65,13 @@ export function projectedAtlas({ albedo, orm, height, n }, p, spread, views, sur
     const det = ux * vy - uy * vx
     if (Math.abs(det) < 1e-7) return
     const x0 = Math.max(1, Math.floor(Math.min(ax, v[b], v[c]))),
-      x1 = Math.min(cell - 2, Math.floor(Math.max(ax, v[b], v[c])))
+      x1 = Math.min(width - 2, Math.floor(Math.max(ax, v[b], v[c])))
     const y0 = Math.max(1, Math.floor(Math.min(ay, v[b + 1], v[c + 1]))),
-      y1 = Math.min(cell - 2, Math.floor(Math.max(ay, v[b + 1], v[c + 1])))
+      y1 = Math.min(tall - 2, Math.floor(Math.max(ay, v[b + 1], v[c + 1])))
     const dz = v[b + 2] - v[a + 2],
       ez = v[c + 2] - v[a + 2]
-    const nx = (uy * ez - vy * dz) * scale,
-      ny = (vx * dz - ux * ez) * h
+    const nx = (uy * ez - vy * dz) * across,
+      ny = (vx * dz - ux * ez) * up
     const light =
       0.81 + (0.21 * Math.abs(det + 0.32 * ny - 0.47 * nx)) / Math.sqrt(nx * nx + ny * ny + det * det)
     for (let j = y0; j <= y1; j++)
@@ -82,7 +90,7 @@ export function projectedAtlas({ albedo, orm, height, n }, p, spread, views, sur
         for (let m = 0; m < 3; m++)
           albedo[k + m] = light * (w * v[a + 3 + m] + s * v[b + 3 + m] + t * v[c + 3 + m])
         albedo[k + 3] = 255
-        orm[k] = 196 + (56 * j) / cell
+        orm[k] = 196 + (56 * j) / tall
         orm[k + 1] = 255 * (0.33 + 0.51 * p.roughness)
         orm[k + 3] = 255
         height[pixel] = 0.026 + 0.02 * z

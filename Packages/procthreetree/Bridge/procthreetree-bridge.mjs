@@ -72,19 +72,22 @@ import {
   isTreeMesh,
   usesBranchCards,
   hasPatchMesh,
+  hasPatchCards,
   shrubs,
   floweringShape,
   fruitShape,
 } from '../upstream/src/plants/catalog.js'
+import { hasBoughs } from '../upstream/src/plants/shrub-shoot.js'
 import { resolveSpecies, regionalNames } from '../upstream/src/plants/names.js'
 import { regions } from '../upstream/src/plants/regions.js'
 import { palettes } from '../upstream/src/plants/field.js'
 import { treeGroups } from '../upstream/src/plants/tree-records.js'
 import { natureKinds, newGroups, isRigid } from '../upstream/src/nature/catalog.js'
+import { isMineral, mineralLooks } from '../upstream/src/rocks/minerals/catalog.js'
 import { supportsSurfaceRoots } from '../upstream/src/surface-roots.js'
 import { cutEnds } from '../upstream/src/cut-wood.js'
 import { supportsAutumn } from '../upstream/src/autumn.js'
-import { coarse, organShape, designerLimits, designerOptions } from '../upstream/src/designer.js'
+import { coarse, crownLight, organShape, designerLimits, designerOptions } from '../upstream/src/designer.js'
 import { leafWind } from '../upstream/src/leaf-wind.js'
 import { growthParameters } from '../upstream/src/growth.js'
 import { impostorSettings } from '../upstream/src/impostor-settings.js'
@@ -192,6 +195,12 @@ function buildCollectionsList() {
     push(key, group.label, 'Countries', group.plants || [])
     push(key + '-native', group.label + ' (native)', 'Native range', group.native || [])
   }
+  for (const key of ['minerals', 'quartz', 'geodes', 'crystals', 'ores', 'nativeMetals']) {
+    const entry = collections[key]
+    if (entry) {
+      push(key, titleCase(key), 'Minerals & ores', Object.keys(entry))
+    }
+  }
   for (const key of [
     'studyTaxa',
     'studyContext',
@@ -199,6 +208,7 @@ function buildCollectionsList() {
     'bushes',
     'ferns',
     'crops',
+    'formations',
     'rocks',
     'boulders',
     'stones',
@@ -366,24 +376,56 @@ function getInspectorDescriptor(recipeJson) {
       title: 'Dimensions',
       open: true,
       fields: [
-        sliderField('height', 'Height', recipe, 0.01, 'm'),
+        sliderField('height', 'Height', recipe, 0.001, 'm'),
         sliderField('width', 'Width / height', recipe, 0.01, ''),
         sliderField('depth', 'Depth / height', recipe, 0.01, ''),
       ],
     })
-    shapeSections.push({
-      id: 'erosion',
-      title: 'Erosion',
-      open: true,
-      fields: [
-        sliderField('roundness', 'Roundness', recipe, 0.01, ''),
-        sliderField('fractures', 'Fractures', recipe, 0.01, ''),
-        sliderField('layers', 'Layering', recipe, 0.01, ''),
-        sliderField('pores', 'Porosity', recipe, 0.01, ''),
-      ],
-    })
+    const mineral = isMineral(recipe.species)
+    const mineralLayout = mineral ? mineralLooks[recipe.species]?.layout : ''
+    if (mineral && !['solid', 'nodule', 'twin'].includes(mineralLayout)) {
+      shapeSections.push({
+        id: 'crystals',
+        title: 'Crystals',
+        open: true,
+        fields: [
+          sliderField('crystalSize', 'Crystal size', recipe, 0.01, ''),
+          sliderField('crystalCount', 'Crystal count', recipe, 0.01, ''),
+        ],
+      })
+    }
+    const hideErosion =
+      mineral &&
+      (['mass', 'rosette', 'nodule', 'geode', 'hopper'].includes(mineralLayout) ||
+        recipe.pattern === 'nugget')
+    if (!hideErosion) {
+      shapeSections.push({
+        id: 'erosion',
+        title: 'Erosion',
+        open: true,
+        fields: [
+          sliderField('roundness', 'Roundness', recipe, 0.01, ''),
+          sliderField('fractures', 'Fractures', recipe, 0.01, ''),
+          sliderField('layers', 'Layering', recipe, 0.01, ''),
+          sliderField('pores', 'Porosity', recipe, 0.01, ''),
+        ],
+      })
+    }
   } else if (card) {
     const fields = []
+    if (hasPatchCards(recipe.species) && isPatchMesh(recipe)) {
+      fields.push(
+        choiceField(
+          'patchCards',
+          kind === 'fern' ? 'Frond cards' : 'Flower cards',
+          recipe.patchCards || 'off',
+          [
+            ['off', 'Off'],
+            ['on', 'On'],
+          ],
+        ),
+      )
+    }
     if (kind === 'fern') {
       fields.push(sliderField('unfurl', 'Unfurl', recipe, 0.01, ''))
       fields.push(sliderField('frondArch', 'Frond arch', recipe, 0.01, ''))
@@ -437,8 +479,17 @@ function getInspectorDescriptor(recipeJson) {
 
     // Roots
     const rootFields = [sliderField('flare', 'Root flare', recipe, 0.01, '')]
-    if (kind === 'tree' && supportsSurfaceRoots(recipe.species, recipe.habit)) {
-      rootFields.push(sliderField('surfaceRoots', 'Surface roots', recipe, 0.01, ''))
+    if (!recipe.rootSite && kind === 'tree' && supportsSurfaceRoots(recipe.species, recipe.habit)) {
+      const baseRoots = recipe.baseRoots || 'on'
+      rootFields.push(
+        choiceField('baseRoots', 'Roots above ground', baseRoots, [
+          ['on', 'On'],
+          ['off', 'Off'],
+        ]),
+      )
+      if (baseRoots !== 'off') {
+        rootFields.push(sliderField('surfaceRoots', 'Surface roots', recipe, 0.01, ''))
+      }
     }
     shapeSections.push({ id: 'roots', title: 'Roots', open: false, fields: rootFields })
 
@@ -465,16 +516,62 @@ function getInspectorDescriptor(recipeJson) {
       sliderField('leafSize', 'Leaf scale', recipe, 0.01, ''),
       sliderField('droop', 'Droop', recipe, 0.01, ''),
     ]
+    if (!recipe.asset && !recipe.planes) {
+      foliageFields.push(
+        sliderField(
+          'leafRounding',
+          'Rounded shading',
+          { leafRounding: recipe.leafRounding ?? crownLight.leafRounding[2] },
+          0.01,
+          '',
+          crownLight.leafRounding.slice(0, 2),
+        ),
+      )
+      foliageFields.push(
+        sliderField(
+          'crownShade',
+          'Inner shade',
+          { crownShade: recipe.crownShade ?? crownLight.crownShade[2] },
+          0.01,
+          '',
+          crownLight.crownShade.slice(0, 2),
+        ),
+      )
+    }
     if (recipe.leafOpacity != null) {
       foliageFields.push(sliderField('leafOpacity', 'Leaf opacity', recipe, 0.01, ''))
     }
     if (usesBranchCards(recipe)) {
-      foliageFields.push(
-        choiceField('branchCards', 'Branch cards', recipe.branchCards || 'single', [
-          ['single', 'Single'],
-          ['crossed', 'Crossed'],
-        ]),
-      )
+      const hasSplits = Object.hasOwn(recipe, 'cardSplits')
+      const cardOpts = [
+        ['off', 'Off'],
+        ['single', 'Single'],
+        ...(hasSplits ? [['crossed', 'Crossed']] : []),
+      ]
+      foliageFields.push(choiceField('branchCards', 'Branch cards', recipe.branchCards || 'single', cardOpts))
+      if (recipe.branchCards !== 'off') {
+        if (hasBoughs(recipe.species)) {
+          foliageFields.push(
+            choiceField('cardSpan', 'Each card holds', recipe.cardSpan || 'shoot', [
+              ['shoot', 'One shoot'],
+              ['branch', 'A whole branch'],
+            ]),
+          )
+        }
+        if (hasSplits) {
+          foliageFields.push(sliderField('cardLeaves', 'Leaves per card', recipe, 1, ''))
+          foliageFields.push(sliderField('cardFan', 'Fan width', recipe, 0.01, ''))
+          foliageFields.push(sliderField('cardSplits', 'Branch splits', recipe, 1, ''))
+        }
+        foliageFields.push(sliderField('cardThickness', 'Stem thickness', recipe, 0.01, ''))
+        foliageFields.push(sliderField('cardRelief', 'Normal strength', recipe, 0.01, ''))
+        if (hasSplits) {
+          foliageFields.push(sliderField('cardAlignment', 'Tip alignment', recipe, 0.01, ''))
+          foliageFields.push(sliderField('cardVariation', 'Scale variation', recipe, 0.01, ''))
+          foliageFields.push(sliderField('cardDistribution', 'Tip clustering', recipe, 0.01, ''))
+          foliageFields.push(sliderField('cardDroop', 'Card droop', recipe, 0.01, ''))
+        }
+      }
     }
     shapeSections.push({ id: 'foliage', title: 'Foliage', open: false, fields: foliageFields })
 
@@ -540,18 +637,27 @@ function getInspectorDescriptor(recipeJson) {
       ],
     })
   } else if (rock) {
+    const mineral = isMineral(recipe.species)
+    const stoneFields = [
+      colorField('matrix', 'Base color', recipe.matrix),
+      colorField('mineral', 'Mineral color', recipe.mineral),
+    ]
+    if (mineral) {
+      stoneFields.push(colorField('accent', 'Accent color', recipe.accent))
+      stoneFields.push(sliderField('clarity', 'Clarity', recipe, 0.01, ''))
+      stoneFields.push(sliderField('metal', 'Metallic', recipe, 0.01, ''))
+    }
+    stoneFields.push(sliderField('grain', 'Grain frequency', recipe, 0.05, ''))
+    stoneFields.push(sliderField('relief', 'Surface relief', recipe, 0.01, ''))
+    stoneFields.push(sliderField('roughness', 'Roughness', recipe, 0.01, ''))
+    if (!mineral) {
+      stoneFields.push(sliderField('lichen', 'Lichen', recipe, 0.01, ''))
+    }
     materialSections.push({
       id: 'stone',
       title: 'Stone surface',
       open: true,
-      fields: [
-        colorField('matrix', 'Base color', recipe.matrix),
-        colorField('mineral', 'Mineral color', recipe.mineral),
-        sliderField('grain', 'Grain frequency', recipe, 0.05, ''),
-        sliderField('relief', 'Surface relief', recipe, 0.01, ''),
-        sliderField('roughness', 'Roughness', recipe, 0.01, ''),
-        sliderField('lichen', 'Lichen', recipe, 0.01, ''),
-      ],
+      fields: stoneFields,
     })
   } else if (card) {
     materialSections.push({
@@ -884,11 +990,15 @@ function buildGeneratedAsset(recipeJson, optionsJson) {
   }
 
   const under = new T.Color(p.underside ?? '#ffffff')
+  const mineral = isMineral(p.species)
+  const mLook = mineral ? mineralLooks[p.species] : null
+  const mWhole = mLook ? (mLook.layout === 'solid' || mLook.layout === 'botryoid') : false
+  const mRounded = mLook ? (mLook.layout === 'balls' || mLook.layout === 'nodule' || mLook.form === 'puff') : false
   const materialParams = {
     leafTransmission: p.transmission ?? (p.species === 'Bloodroot' && p.detail === 'closeup' ? 0 : 1),
     undersideMix: p.shader?.output?.unlit ? 0 : (p.undersideMix ?? 0),
     underColour: [under.r, under.g, under.b],
-    barkDepth: (coarse.has(p.barkType) ? 0.022 : 0.011) * (p.ridges ?? 1),
+    barkDepth: mineral ? 0.0 : (coarse.has(p.barkType) ? 0.022 : 0.011) * (p.ridges ?? 1),
     alphaCutoff: 0.43,
     leafOpacity: p.leafOpacity != null ? p.leafOpacity : 1.0,
     bothFaces: Boolean(p.shape === 'needle' || p.shape === 'pine' || (usesBranchCards(p) && kind === 'shrub')),
@@ -896,6 +1006,11 @@ function buildGeneratedAsset(recipeJson, optionsJson) {
     isNature: p.asset === 'nature',
     isRigid: Boolean(isRigid(p)),
     isCard: Boolean(isCard(p.species)),
+    isMineral: mineral,
+    mineralClarity: mineral ? (p.clarity ?? 0) : 0,
+    mineralPages: mineral ? (mWhole ? 0 : 1) : 0,
+    mineralFacets: mineral ? (mWhole || mRounded ? 0 : 1) : 0,
+    disableLeafFlutter: Boolean(isCard(p.species) && p.planes),
     hasVertexColorsWood: wood.colors.length > 0,
     hasVertexColorsFoliage: foliage.colors.length > 0,
     hasCutWood: cutMaps != null,
@@ -1038,7 +1153,7 @@ let cachedPredict = null
 
 const bridge = {
   getVersion() {
-    return upstreamPkg.version || '2.24.0'
+    return upstreamPkg.version || '2.26.0'
   },
 
   getCatalogMeta() {

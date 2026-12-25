@@ -1,5 +1,5 @@
 import { countryFlowers } from './countries/index.js'
-import { paintWildflowers } from './flowers.js'
+import { paintPatchCards, paintWildflowers } from './flowers.js'
 import { wildPlans } from './wild-plans.js'
 import { wildflowerProfile } from './wildflowers.js'
 import { paintTussock } from './tussock.js'
@@ -10,7 +10,7 @@ import { paintCrop } from './crop-geometry.js'
 import { basalLeaves } from './field-flowers.js'
 import { seedHead } from './spikelets.js'
 import { flowerSurface } from './flower-surface.js'
-import { cover, plantKind, isPatchMesh } from './catalog.js'
+import { cover, plantKind, isPatchMesh, usesPatchCards } from './catalog.js'
 import { random } from '../rules.js'
 
 const { sin, cos, PI, abs, max, min } = Math
@@ -883,7 +883,10 @@ export function paintCover(p, field, tint, out) {
       paint(painter(out, id, p), p, preset, rng, lit(base, 1 + (rng() - 0.5) * p.variation * 0.42), tip)
     }
   padCutouts(out, preset.arrangement && (preset.stems ?? preset.count) <= 5)
-  if (mesh) {
+  if (usesPatchCards(p)) {
+    paintPatchCards(out, p, preset)
+    padCutouts(out)
+  } else if (mesh) {
     flowerSurface(p, preset.form, out, plantKind[p.species] === 'grass')
     if (plantKind[p.species] === 'crop' && !countryFlowers[p.species]) cropFinish(p, preset.form, field, out)
   }

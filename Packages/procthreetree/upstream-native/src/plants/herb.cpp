@@ -13,7 +13,6 @@ HerbRow::HerbRow(const Row& cover)
       shape(cover.text("shape")),
       arrangement(cover.text("arrangement")),
       tuft(cover.text("tuft")),
-      wetland(cover.text("wetland")),
       understory(cover.text("understory")),
       height(cover.number("height")),
       spread(cover.number("spread")),
@@ -48,7 +47,7 @@ HerbRow::HerbRow(const Row& cover)
       is_threelobed(cover.has("trilobe")),
       stem_colour(cover.text("stemColor")),
       has_habit(cover.has("habit.root")),
-      habit{cover.number("habit.root", tuft.empty() ? 0.13 : 0.22),
+      habit{cover.number("habit.root", tuft == "low" ? 0.5 : tuft.empty() ? 0.13 : 0.22),
             cover.number("habit.splay", is_spotted ? 0.34 : 0.22),
             cover.number("habit.low", 0.09),
             cover.number("habit.high", 0.95),
@@ -61,7 +60,6 @@ Herb::Herb(const Recipe& recipe, Sink& sink, Random& random, bool is_picture)
     : p(recipe),
       s(tables::cover(recipe.species)),
       random(random),
-      scale(recipe.height / s.height),
       is_picture(is_picture),
       has_buds(recipe.variant == "buds"),
       count(int(rounded(s.stems * recipe.density *
@@ -73,9 +71,8 @@ Herb::Herb(const Recipe& recipe, Sink& sink, Random& random, bool is_picture)
       core(tables::cover(recipe.species).text("core")),
       phase(random() * 6.28),
       scaled(recipe),
-      sink(sink),
       draw(sink, scaled) {
-  scaled.height = scale;
+  scaled.height = recipe.height / s.height;
   if (recipe.variant == "dry" || recipe.variant == "faded") {
     leaf = leaf.lerp(Colour("#b99452"), 0.75);
     tips = tips.lerp(Colour("#dec194"), 0.6);
@@ -100,8 +97,8 @@ void Herb::flower(const V3& at, const V3& axis, double radius, int petals, const
   const Frame around(axis);
   const BladeStyle style{.panel = 1, .notch = s.head == "phlox" ? 0.21 : 0.0, .shape = 0.48, .flare = 0.64, .rows = 6};
   for (int k = 0; k < petals; k++)
-    draw.blade(at, axis, around(k * 2 * PI / petals), radius, radius * (petals == 9 ? 0.25 : 0.43), radius * 0.22,
-               radius * 0.08, colour, style);
+    draw.blade(at, axis, around(k * 2 * PI / petals), radius, radius * 0.43, radius * 0.22, radius * 0.08,
+               colour, style);
   draw.bead(at, axis, radius * 0.24, radius * 0.26, core);
 }
 
@@ -156,7 +153,6 @@ void drawShoot(Herb& h, const V3& start, const V3& end, double a, bool is_branch
   const Stalk below{start, end, 0, 1 - s.spike};  // the flowers
   if (!is_branch) {
     drawLeaves(h, below, s.nodes, a, 1, is_basal);
-    if (s.shape == "lobed") drawLeaves(h, {start, end, 0.38, 0.22}, 2, a, 0.58, false);
     if (s.basal && (!s.spike || s.has_habit)) drawLeaves(h, stem, s.basal, a, s.basal_scale, true);
   } else if (!is_basal) drawLeaves(h, below, s.habit.side_nodes, a, s.habit.side_scale, false);
   if (drawInflorescence(h, stem, a)) return;
@@ -164,9 +160,7 @@ void drawShoot(Herb& h, const V3& start, const V3& end, double a, bool is_branch
   for (int j = 0; j < (is_branch ? 0 : s.branches); j++) {
     const double t = double(j) / s.branches, b = a + j * turn;
     const V3 base = stem.at((s.is_bushy ? 0.31 : 0.49) + t * (s.is_bushy ? 0.58 : 0.4));
-    const double drop = s.is_perfoliate                  ? 0.012 + 0.025 * h.random()
-                        : h.p.species == "Compass Plant" ? 0.32 + 0.05 * h.random()
-                                                         : 0.04 + 0.19 * h.random();
+    const double drop = s.is_perfoliate ? 0.012 + 0.025 * h.random() : 0.04 + 0.19 * h.random();
     const V3 tip = end + ray(b) * (s.reach * (1 - 0.52 * t)) + up * (-s.height * (1 - t) * drop);
     drawShoot(h, base, tip, b, true);
   }
@@ -198,7 +192,7 @@ void drawStems(Herb& h) {
   const HerbRow& s = h.s;
   Random& random = h.random;
   // Plants that creep cover all of their patch.
-  const double root = s.head == "strawberry" ? 1.39 : s.head == "ginger" || s.head == "anemone" ? 0.79 : s.habit.root;
+  const double root = s.head == "strawberry" ? 1.39 : s.head == "ginger" ? 0.79 : s.habit.root;
   for (int i = 0; i < h.count; i++) {
     const double a = i * turn + h.phase + 0.24 * random(), f = sqrt(double(i) / h.count);
     const V3 out = ray(a);
@@ -223,7 +217,6 @@ void drawHerb(const Recipe& recipe, Sink& sink, Random& random, bool is_picture)
   Herb herb(recipe, sink, random, is_picture);
   if (!herb.s.tuft.empty()) drawTuft(herb);
   else if (herb.s.head == "milkweed") drawWhorledMilkweed(herb);
-  else if (!herb.s.wetland.empty()) drawWetland(herb);
   else if (!herb.s.understory.empty()) drawUnderstory(herb);
   else drawStems(herb);
 }

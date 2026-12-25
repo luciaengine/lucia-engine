@@ -44,7 +44,7 @@ void growDragonFork(Grower& grow, const Node& origin, double angle, int depth, i
     growDragonFork(grow, tip, angle + 0.99 + grow.r() * 0.55, depth + 1, count - left, radius * 0.68, u);
     return;
   }
-  const int blades = int(rounded(38 * p.density));
+  const int blades = int(rounded((grow.kind.crown && grow.kind.crown->rosette ? grow.kind.crown->rosette : 38) * p.density));
   const double phase = grow.leaves.random() * 2 * PI;
   for (int k = 0; k < blades; k++) {
     const double v = double(k) / blades, az = k * 2.4 + phase, tilt = (1 - v) * 1.837 + p.droop + 0.16 * grow.j();
@@ -57,7 +57,9 @@ void growDragonBranch(Grower& grow, const Node& base, double a, double u) {
   const Recipe& p = grow.p;
   const double reach = p.height * p.spread * (1 - 0.794 * u) * (0.704 + 0.094 * grow.r() * p.irregularity);
   V3 delta = radial(a) * reach;
-  delta.y = p.height * (0.418 + 0.384 * std::pow(u, 0.913) + (p.lift - 0.5) * 0.24) - base.y;
+  // Cabbage trees carry a few large leaves at the end of each upright branch.
+  const bool is_upright = grow.kind.crown && grow.kind.crown->rosette;
+  delta.y = p.height * (is_upright ? 0.58 + 0.22 * u : 0.418 + 0.384 * std::pow(u, 0.913) + (p.lift - 0.5) * 0.24) - base.y;
   if (grow.kind.swept) delta.x += reach * 0.52;
   const Node end = grow.wood.limb(base, delta, p.radius * (0.49 - 0.24 * u), 9, 10, 1, -0.084, 0.64).end();
   for (const double sign : {-1, 1}) growDragonFork(grow, end, a + sign * 1.12, 0, int(p.forks), p.radius * 0.21, u);
@@ -141,6 +143,10 @@ void growRosetteArm(Grower& grow, const Limb& trunk, double a, double u) {
   if (grow.kind.quiver) growAloeFork(grow, trunk.at(p.start + (1 - p.start) * u), a, 0.503 * (1 - 0.75 * u), p.radius * (0.41 - 0.12 * u), p.forks >= 6 ? 3 : 2);
   else if (grow.kind.joshua) growYuccaArm(grow, trunk.at(p.start + (0.994 - p.start) * u), a, u);
   else growDragonBranch(grow, trunk.at(p.start + (0.986 - p.start) * u), a, u);
+}
+
+void growOffset(Grower& grow, const Limb& trunk, int i, double a, double u) {
+  if (i) growYuccaArm(grow, trunk.at(0.62 + 0.2 * u), a, 0.7 * u);
 }
 
 }  // namespace treegen

@@ -60,11 +60,16 @@ const std::unordered_set<std::string_view>& GetStudioOnlyKeys()
         "heightCap",
         "widthCap",
         "depthCap",
-        "stemCount",
-        "stemThickness",
-        "branchCount",
-        "subBranches",
-        "bladeScale",
+        "cardSpan",
+        "leafRounding",
+        "crownShade",
+        "baseRoots",
+        "patchCards",
+        "crystalSize",
+        "crystalCount",
+        "accent",
+        "clarity",
+        "metal",
     };
     return s_Keys;
 }
@@ -133,27 +138,32 @@ void UpdateMeshBounds(Mesh& mesh)
     }
 }
 
-Mesh BuildCombinedMesh(const Mesh& wood, const Mesh& foliage)
+Mesh BuildCombinedMesh(const Mesh& wood, const Mesh& foliage, const Mesh& cutWood = {})
 {
     Mesh combined{};
     combined.Name = "ProcThreeTreeCombined";
     combined.PrimitiveTopology = MeshPrimitiveTopology::Triangles;
-    combined.Vertices.reserve(wood.Vertices.size() + foliage.Vertices.size());
-    combined.Indices.reserve(wood.Indices.size() + foliage.Indices.size());
+    combined.Vertices.reserve(wood.Vertices.size() + foliage.Vertices.size() + cutWood.Vertices.size());
+    combined.Indices.reserve(wood.Indices.size() + foliage.Indices.size() + cutWood.Indices.size());
 
-    combined.Vertices.insert(combined.Vertices.end(), wood.Vertices.begin(), wood.Vertices.end());
-    combined.Indices.insert(combined.Indices.end(), wood.Indices.begin(), wood.Indices.end());
+    auto append = [&](const Mesh& part) {
+        if (part.Vertices.empty() || part.Indices.empty())
+            return;
+        const uint32_t base = static_cast<uint32_t>(combined.Vertices.size());
+        combined.Vertices.insert(combined.Vertices.end(), part.Vertices.begin(), part.Vertices.end());
+        for (uint32_t idx : part.Indices)
+            combined.Indices.push_back(idx + base);
+    };
 
-    const uint32_t base = static_cast<uint32_t>(wood.Vertices.size());
-    combined.Vertices.insert(combined.Vertices.end(), foliage.Vertices.begin(), foliage.Vertices.end());
-    for (uint32_t idx : foliage.Indices)
-        combined.Indices.push_back(idx + base);
+    append(wood);
+    append(cutWood);
+    append(foliage);
 
     UpdateMeshBounds(combined);
     return combined;
 }
 
-Mathematics::BoundingBox ComputeLhBounds(const Mesh& wood, const Mesh& foliage)
+Mathematics::BoundingBox ComputeLhBounds(const Mesh& wood, const Mesh& foliage, const Mesh& cutWood = {})
 {
     Mathematics::Vector3 minB(std::numeric_limits<float>::max(),
                               std::numeric_limits<float>::max(),
@@ -174,6 +184,7 @@ Mathematics::BoundingBox ComputeLhBounds(const Mesh& wood, const Mesh& foliage)
         maxB.z = std::max(maxB.z, m.MaxBounds[2]);
     };
     expand(wood);
+    expand(cutWood);
     expand(foliage);
     if (!any)
         return Mathematics::BoundingBox{Mathematics::Vector3(0.0f, 0.0f, 0.0f),
@@ -717,6 +728,7 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
     outAsset.RecipeJson = resolvedJson.dump();
 
     bool pbrOk = false;
+    bool hasWoodPart = false;
     const uint32_t partCount = tg_plant_part_count(plant.get());
     for (uint32_t i = 0; i < partCount; ++i)
     {
@@ -725,31 +737,42 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
             continue;
 
         const bool isLeaf = part.is_leaf != 0u;
+        const bool isCutWood = !isLeaf && hasWoodPart;
         bool hasColors = false;
-        if (!isLeaf)
+        if (isLeaf)
         {
+            outAsset.Foliage = ConvertNativePartToMesh(part, "ProcThreeTreeFoliage", true, hasColors);
+            outAsset.MatParams.HasVertexColorsFoliage = hasColors;
+        }
+        else if (!isCutWood)
+        {
+            hasWoodPart = true;
             outAsset.Wood = ConvertNativePartToMesh(part, "ProcThreeTreeWood", false, hasColors);
             outAsset.MatParams.HasVertexColorsWood = hasColors;
         }
         else
         {
-            outAsset.Foliage = ConvertNativePartToMesh(part, "ProcThreeTreeFoliage", true, hasColors);
-            outAsset.MatParams.HasVertexColorsFoliage = hasColors;
+            outAsset.CutWood = ConvertNativePartToMesh(part, "ProcThreeTreeCutWood", false, hasColors);
+            outAsset.MatParams.HasCutWood = !outAsset.CutWood.Vertices.empty() && !outAsset.CutWood.Indices.empty();
         }
 
         if (options.GenerateMaps &&
             part.colour.width > 0u && part.normal.width > 0u && part.orm.width > 0u)
         {
             tg_pbr_options pbrOpts = TG_INIT(tg_pbr_options);
-            pbrOpts.surface = isLeaf ? TG_PBR_LEAF : isRock ? TG_PBR_STONE : TG_PBR_BARK;
+            pbrOpts.surface = isLeaf ? TG_PBR_LEAF : (!isCutWood && isRock) ? TG_PBR_STONE : TG_PBR_BARK;
             pbrOpts.encoding = TG_PBR_RGBA8;
             tg_pbr_material* mat = nullptr;
             if (tg_pbr_from_part(&part, &pbrOpts, &mat) == TG_OK && mat)
             {
                 const std::unique_ptr<tg_pbr_material, decltype(&tg_pbr_destroy)> guard(mat, tg_pbr_destroy);
-                GeneratedTextureSet set = UnpackPbrMaterial(*mat, isLeaf ? "leaf" : "bark", !isLeaf);
+                const char* prefix = isLeaf ? "leaf" : isCutWood ? "cut" : "bark";
+                const bool repeat = !isLeaf && !isCutWood;
+                GeneratedTextureSet set = UnpackPbrMaterial(*mat, prefix, repeat);
                 if (isLeaf)
                     outAsset.LeafMaps = std::move(set);
+                else if (isCutWood)
+                    outAsset.CutMaps = std::move(set);
                 else
                     outAsset.BarkMaps = std::move(set);
                 pbrOk = true;
@@ -758,11 +781,12 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
     }
 
     outAsset.PbrFinished = pbrOk;
-    outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage);
-    outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage);
+    outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
+    outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
 
     const std::string barkType = ReadRecipeText(recipe.get(), "barkType");
     const std::string shape = ReadRecipeText(recipe.get(), "shape");
+    const std::string planes = ReadRecipeText(recipe.get(), "planes");
     const std::string undersideHex = ReadRecipeText(recipe.get(), "underside");
     const double ridges = ReadRecipeNumber(recipe.get(), "ridges", 1.0);
     const double height = ReadRecipeNumber(recipe.get(), "height", 10.0);
@@ -779,6 +803,7 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
     outAsset.MatParams.IsNature = isNature;
     outAsset.MatParams.IsRigid = isRock;
     outAsset.MatParams.IsCard = isCard;
+    outAsset.MatParams.DisableLeafFlutter = isCard && !planes.empty();
     outAsset.MatParams.Height = static_cast<float>(height);
 
     if (options.GenerateColliders && !outAsset.Wood.Vertices.empty())
@@ -798,11 +823,12 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
         outAsset.Colliders.push_back(std::move(trunk));
     }
 
+    const uint32_t cutWoodTris = static_cast<uint32_t>(outAsset.CutWood.Indices.size() / 3u);
     outAsset.Stats.WoodVertices = static_cast<uint32_t>(outAsset.Wood.Vertices.size());
     outAsset.Stats.WoodTriangles = static_cast<uint32_t>(outAsset.Wood.Indices.size() / 3u);
     outAsset.Stats.FoliageVertices = static_cast<uint32_t>(outAsset.Foliage.Vertices.size());
     outAsset.Stats.FoliageTriangles = static_cast<uint32_t>(outAsset.Foliage.Indices.size() / 3u);
-    outAsset.Stats.TotalTriangles = outAsset.Stats.WoodTriangles + outAsset.Stats.FoliageTriangles;
+    outAsset.Stats.TotalTriangles = outAsset.Stats.WoodTriangles + cutWoodTris + outAsset.Stats.FoliageTriangles;
     outAsset.Stats.Leaves = outAsset.Stats.FoliageTriangles / 2u;
     ApplyGeneratedLods(outAsset, options);
     return true;

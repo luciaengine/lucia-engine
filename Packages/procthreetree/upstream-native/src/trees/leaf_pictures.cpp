@@ -1,7 +1,9 @@
 // The pictures of leaves, with a different one in every quarter. If a tree flowers or bears fruit, that fills the two
 // upper ones. Ported from `paintLeaves` and `bladeContours` in maps.js.
 #include "../bands.hpp"
+#include "flower_heads.hpp"
 #include "leaf_blades.hpp"
+#include "leaf_marks.hpp"
 #include "leaf_organs.hpp"
 #include "pictures.hpp"
 
@@ -19,14 +21,19 @@ class Painter {
       : canvas_(canvas),
         design_(design),
         recipe_(design.recipe),
-        blades_(design),
+        blades_(design, canvas.n),
         organs_(organs),
         tint_(tint),
         tip_(tip),
         season_(autumnMix(design.recipe)),
         roughness_(design.recipe.leaf_roughness.value_or(0.55)),
         has_calm_leaves_((organs.areThere() || !design.profile.axillary.empty()) && !organs.areChosen()),
-        is_glossy_(design.recipe.species == "Black Chokeberry" || design.recipe.species == "Black Cherry") {}
+        marks_(readMarks(design.profile.marks)),
+        is_paddle_(design.shape == Shape::paddle),
+        foot_(is_paddle_ ? (2.0 / canvas.n - 0.021) / 0.958 : 0),
+        is_glossy_(design.recipe.species == "Black Chokeberry" || design.recipe.species == "Black Cherry") {
+    if (!design.profile.dry.empty()) dry_ = Colour(design.profile.dry).toSrgb();
+  }
 
   void paint(int first_row, int last_row) {
     const int n = canvas_.n, half = n / 2;
@@ -59,7 +66,7 @@ class Painter {
                           .serration = strand.serration + 0.014 * (speck - 0.5),
                           .is_stem = x < (design_.petiole ? 0.022 : 0.029) && along >= 0 && along < 0.49};
           // Air along all edges keeps the neighbours in the picture out of sight, however small it gets.
-          const bool is_edge = place < 2.0 / n || place > 1 - 2.0 / n || along <= 0 || along >= 1;
+          const bool is_edge = place < 2.0 / n || place > 1 - 2.0 / n || along <= foot_ || along >= 1;
           write(texel, spot, is_edge);
         }
       }
@@ -86,7 +93,11 @@ class Painter {
   const Colour tint_, tip_;  // sRGB
   const double season_, roughness_;
   const bool has_calm_leaves_;  // the colour of tips is kept for flowers
+  const Marks marks_;
+  const bool is_paddle_;
+  const double foot_;  // where the picture of a leaf begins. The stalk of a paddle stops one texel short of its petiole
   const bool is_glossy_;
+  std::optional<Colour> dry_;  // of a dead pinna
 };
 
 void Painter::write(size_t texel, const Spot& p, bool is_edge) {
@@ -95,7 +106,13 @@ void Painter::write(size_t texel, const Spot& p, bool is_edge) {
   const double f = s.f, x = p.x;
   const bool is_organ = organs_.areThere() && s.variant > 1;
   Mark mark = is_organ ? organs_.draw(p) : blades_.draw(p);
-  if (is_organ) mark.width = design_.widthAt(p);
+  Marking marking;
+  if (is_organ) {
+    mark.width = design_.widthAt(p);
+  } else if (marks_ != Marks::none) {
+    marking = markLeaf(marks_, p, mark.width, mark.is_leaf);
+    mark.is_leaf = marking.is_leaf;
+  }
   const double freckles =
       smooth(clamp((0.47 * p.mottled + 0.38 * p.mottling + 0.15 * p.speck - 0.69) * 12)) * recipe_.spots;
   const double vein = mark.vein * recipe_.veins;
@@ -120,19 +137,29 @@ void Painter::write(size_t texel, const Spot& p, bool is_edge) {
       rough = 0.44 + 0.07 * p.grain;
     }
   } else {
+    // The olive stalk of a paddle fades into the midrib of the blade.
+    if (is_paddle_) colour = colour.lerp({0.56, 0.58, 0.29}, clamp((0.075 - x) * 40) * clamp(1.35 - 5 * s.v));
+    if (leaf.marble) {
+      const double islands = smooth(clamp((0.55 * p.mottled + 0.45 * p.mottling - 0.43) * 7)) * clamp(1 - 1.2 * vein);
+      colour = colour.lerp(tip_ * 1.12, leaf.marble * islands);
+    }
     if (leaf.gumWax) {
       const double wax = leaf.gumWax * (0.57 + 0.37 * p.mottled + 0.11 * s.variant);
       rough += 0.17 * wax;
       colour = colour.lerp({0.53, 0.64, 0.68}, wax);
     }
     colour = leafColour(colour, p, vein, tone, mottle);
+    if (marks_ != Marks::none) colour = colour.lerp(marking.tint, marking.amount) * marking.light;
   }
   if (is_glossy_) rough *= 0.63;
-  colour = colour.lerp({0.47, 0.25, 0.106}, freckles * 0.84) * (255 * value);
+  colour = colour.lerp({0.47, 0.25, 0.106}, freckles * 0.84);
+  // The third quarter of some tree ferns holds a dead, brown pinna.
+  if (dry_ && s.variant == 2) colour = *dry_ * (0.8 + 0.4 * tone);
+  colour *= 255 * value;
 
   const size_t i = texel * 4;
   for (int c = 0; c < 3; c++) canvas_.albedo[i + size_t(c)] = toByte(colour[c]);
-  canvas_.albedo[i + 3] = mark.is_leaf && !is_edge ? 255 : 0;
+  canvas_.albedo[i + 3] = mark.is_leaf && !is_edge ? toByte(255 * mark.cover) : 0;
   canvas_.orm[i] = toByte((0.81 + 0.18 * f - 0.19 * freckles) * 255);
   canvas_.orm[i + 1] = toByte(rough * 255);
   canvas_.orm[i + 3] = 255;
@@ -160,7 +187,8 @@ Colour Painter::leafColour(Colour colour, const Spot& p, double vein, double ton
 
 }  // namespace leaf
 
-void paintTreeLeaves(Canvas& canvas, const Recipe& p) {
+// `paintLeaves` in maps.js.
+static void paintBlades(Canvas& canvas, const Recipe& p) {
   const leaf::Design design(p);
   const leaf::Organs organs(design);
   const Colour tint = Colour(p.leaf).toSrgb(), tip = Colour(p.tips).toSrgb();
@@ -171,13 +199,23 @@ void paintTreeLeaves(Canvas& canvas, const Recipe& p) {
   }
   inBands(is_conifer ? canvas.n / 2 : 0, canvas.n,
           [&](int from, int to) { leaf::Painter(canvas, design, organs, tint, tip).paint(from, to); });
-  if (design.profile.adultLength) paintGumSpray(canvas, p, design.profile);
+  if (design.profile.adultLength || design.profile.twigs) paintGumSpray(canvas, p, design.profile);
+}
+
+void paintTreeLeaves(Canvas& canvas, const Recipe& p) {
+  paintBlades(canvas, p);
+  const LeafProfile profile = leafProfile(p);
+  if (profile.sprig) paintSprigs(canvas, p, *profile.sprig);
+  // The two upper quarters.
+  paintShrubBlooms(canvas, p);
+  if (const Row* flower = treeFlower(p)) FlowerHead(*flower, p).paint(canvas);
+  canvas.has_fruit_patch = !isTreeMesh(p) && treeFruit(p);
 }
 
 std::array<Contour, 3> bladeContours(const Recipe& p, int rows) {
   constexpr int n = 128, side = n / 2;
   Canvas canvas(n);
-  paintTreeLeaves(canvas, p);
+  paintBlades(canvas, p);
   std::array<Contour, 3> contours;
   for (int tile = 0; tile < 3; tile++)
     for (int j = 0; j <= rows; j++) {

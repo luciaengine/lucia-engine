@@ -38,16 +38,6 @@ void drawThimble(Herb& h, const Stalk& stem) {
   }
 }
 
-// Cylindrical Blazing Star: four buttons of florets.
-void drawButtons(Herb& h, const Stalk& stem, double a) {
-  for (int k = 0; k < 4; k++) {
-    const V3 at = stem.at(1 - k * 0.092), hub = at + ray(a + k * turn) * (k ? 0.014 : 0);
-    if (k) h.twig(at, hub, 0.0016);
-    h.draw.bead(hub, up, 0.009, 0.011, h.leaf * 0.74);
-    h.fan(hub + up * 0.006, a + k * turn, 48);
-  }
-}
-
 // Open flowers at the end of a short tube: Hairy Beardtongue and Maryland Senna.
 void drawLoose(Herb& h, const Stalk& stem, double a) {
   const bool is_beard = h.s.head == "beard";
@@ -117,25 +107,6 @@ void drawSpikes(Herb& h, const Stalk& stem, double a) {
   }
 }
 
-// Goldenrods: many short branches, each a row of tiny heads. Those of the `plume` arch over.
-void drawGoldenrod(Herb& h, const Stalk& stem, double a) {
-  const bool is_plume = h.s.head == "plume";
-  for (int j = 0; j < 24; j++) {
-    const double t = j / 24.0;
-    const V3 base = stem.at(1 - h.s.spike * (1 - t)), out = ray(a + j * turn);
-    const double reach = is_plume ? 0.235 * (1 - 0.86 * t) : (0.044 + 0.019 * h.random()) * (1 - 0.68 * pow(t, 5));
-    V3 last = base;
-    for (int k = 1; k <= 10; k++) {
-      const double u = k / 10.0;
-      const V3 at =
-          base + out * (reach * u) + up * (is_plume ? reach * u * (1.35 - 1.59 * u) : (0.063 + 0.056 * t) * u);
-      h.twig(last, at, 0.001);
-      h.draw.bead(at + up * 0.008, up, h.s.radius * (0.42 + h.random() * 0.32), 0.011, h.tips, 5, 3);
-      last = at;
-    }
-  }
-}
-
 // Culver's Root: six candles.
 void drawCandles(Herb& h, const Stalk& stem, double a) {
   for (int j = 0; j < 6; j++) {
@@ -155,22 +126,6 @@ void drawBlazingStar(Herb& h, const Stalk& stem, double a) {
     const V3 at = stem.at(1 - h.s.spike * j / 10) + ray(a + j * turn) * 0.009;
     h.draw.bead(at, up, 0.009, 0.008, h.leaf * 0.74);
     h.fan(at + up * 0.006, a + j * turn, 48);
-  }
-}
-
-// Foxglove Beardtongue: tubes in pairs that face outwards, the lower ones on longer stalks.
-void drawTrumpets(Herb& h, const Stalk& stem, double a) {
-  for (int j = 0; j < 12; j++) {
-    const V3 base = stem.at(1 - h.s.spike * j / 12), out = ray(a + j * turn);
-    const V3 at = base + out * 0.037 + out * (0.064 * j / 12) + up * (0.021 + 0.034 * h.random());
-    h.twig(base, at, 0.0014);
-    for (const double sign : {-1.0, 1.0}) {
-      const V3 axis = ray(a + j * turn + sign * 0.49), mouth = at + axis * 0.026 + up * 0.005;
-      h.draw.tube(at, mouth, 0.003, 0.007, h.tips, 8);
-      for (const double lip : {-1.0, 1.0})
-        h.draw.blade(mouth, up, axis, lip > 0 ? 0.006 : 0.011, 0.007, lip * 0.006, 0, h.tips,
-                     {.panel = 1, .notch = 0.22, .rows = 4});
-    }
   }
 }
 
@@ -209,18 +164,14 @@ void drawDenseSpike(Herb& h, const Stalk& stem, double a) {
 
 bool drawInflorescence(Herb& h, const Stalk& stem, double a) {
   const std::string_view head = h.s.head;
-  if (head == "axillary") return true;  // between the leaves, where it is drawn with them
   if (head == "onion") drawOnion(h, stem, a);
   else if (head == "thimble") drawThimble(h, stem);
-  else if (head == "buttons") drawButtons(h, stem, a);
   else if (head == "beard" || head == "senna") drawLoose(h, stem, a);
   else if (head == "bells") drawBells(h, stem, a);
   else if (head == "phlox") drawPhlox(h, stem, a);
   else if (head == "vervain" || head == "obedient") drawSpikes(h, stem, a);
-  else if (head == "plume" || head == "club") drawGoldenrod(h, stem, a);
   else if (head == "spire") drawCandles(h, stem, a);
   else if (head == "button") drawBlazingStar(h, stem, a);
-  else if (head == "trumpet") drawTrumpets(h, stem, a);
   else if (h.s.spike) drawDenseSpike(h, stem, a);
   else return false;
   return true;

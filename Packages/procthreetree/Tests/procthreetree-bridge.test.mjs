@@ -56,14 +56,17 @@ function loadBridge() {
 
 const bridge = loadBridge()
 
-test('reports upstream version and full catalog >= 2137 models', () => {
-  assert.equal(bridge.getVersion(), '2.24.0')
+test('reports upstream version and full catalog >= 2237 models', () => {
+  assert.equal(bridge.getVersion(), '2.26.0')
   const meta = bridge.getCatalogMeta()
-  assert.ok(meta.total >= 2137, `expected >= 2137 catalog items, got ${meta.total}`)
+  assert.ok(meta.total >= 2237, `expected >= 2237 catalog items, got ${meta.total}`)
   assert.ok(meta.kinds.includes('tree'))
   assert.ok(meta.kinds.includes('shrub'))
   assert.ok(meta.kinds.includes('rock'))
   assert.ok(meta.collections.length > 20)
+  for (const colId of ['formations', 'minerals', 'quartz', 'geodes', 'crystals', 'ores', 'nativeMetals']) {
+    assert.ok(meta.collections.some((c) => c.id === colId && c.count > 0), `missing collection ${colId}`)
+  }
   assert.ok(meta.hangingPlants.includes('English Ivy'))
   assert.ok(!meta.hangingPlants.includes('0'))
   const filtered = bridge.filterCatalog({ search: 'English Oak' })
@@ -141,4 +144,33 @@ test('generates hanging plants, grass tiles, forest plans, shader presets, and e
 
   const stl = bridge.exportAsset({ species: 'English Oak', resolution: 128, detail: 'balanced' }, 'stl')
   assert.ok(stl.text.startsWith('solid TreeGen'))
+})
+
+test('supports v2.26.0 minerals and v2.25.0 recipe controls', () => {
+  const crystal = bridge.filterCatalog({ category: 'crystals', limit: 1 }).items[0]
+  assert.ok(crystal)
+  const cDesc = bridge.getInspectorDescriptor({ species: crystal.name })
+  assert.ok(cDesc.tabs[0].sections.some((s) => s.id === 'crystals'), 'crystal must expose Crystals section')
+  const stoneFields = cDesc.tabs[1].sections.find((s) => s.id === 'stone')?.fields.map((f) => f.key) || []
+  assert.ok(stoneFields.includes('accent'))
+  assert.ok(stoneFields.includes('clarity'))
+  assert.ok(stoneFields.includes('metal'))
+  assert.ok(!stoneFields.includes('lichen'), 'minerals must omit lichen field')
+
+  const cAsset = bridge.generateAsset(
+    { species: crystal.name, resolution: 128 },
+    { generateLODs: false, generateColliders: false, generateMaps: true },
+  )
+  assert.ok(cAsset.wood.vertexCount > 0)
+  assert.equal(cAsset.materialParams.isMineral, true)
+  assert.ok(cAsset.materialParams.mineralClarity >= 0)
+  assert.equal(cAsset.materialParams.barkDepth, 0)
+  assert.ok(cAsset.barkMaps?.albedo?.mips?.length >= 1)
+
+  const oakDesc = bridge.getInspectorDescriptor({ species: 'English Oak' })
+  const rootKeys = oakDesc.tabs[0].sections.find((s) => s.id === 'roots')?.fields.map((f) => f.key) || []
+  const folKeys = oakDesc.tabs[0].sections.find((s) => s.id === 'foliage')?.fields.map((f) => f.key) || []
+  assert.ok(rootKeys.includes('baseRoots'))
+  assert.ok(folKeys.includes('leafRounding'))
+  assert.ok(folKeys.includes('crownShade'))
 })

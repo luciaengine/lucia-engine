@@ -75,6 +75,7 @@ void growStump(Grower& grow, const Limb& trunk, double a, double u) {
   for (int k = 0; k < 4; k++) {
     const V3 splinter = delta.normalized() * (radius * (0.72 + 1.95 * wood.random())) + radial(k * 1.57) * (radius * 0.41);
     wood.limb(broken.at(0.964), splinter, radius * 0.168, 3, 4, 2);
+    wood.splinter();
   }
 }
 

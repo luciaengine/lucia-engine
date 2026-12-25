@@ -38,7 +38,8 @@ struct BeadStyle {
 };
 
 struct LeafStyle {
-  std::optional<int> rows{}, cols{};  // 12 and 6 from close by, 7 and 4 otherwise
+  // From close by 12 and 6, or 16 and 8 for broad ones. Otherwise 7 and 4, or 10 and 6.
+  std::optional<int> rows{}, cols{};
   int tile = 1;
   std::optional<double> arch{};  // a tenth of the length
   double fold = 0.18, curve = 0, twist = 0, power = 0.72, flare = 0, ripple = 0;
@@ -46,6 +47,7 @@ struct LeafStyle {
   std::function<Colour(double, double, const Colour&)> paint{};  // (t, x, colour)
   std::function<V3(double)> mid{};                               // the midvein
   V3 axis = upward;
+  bool is_fine = false;  // never counts as broad
 };
 
 struct BloomStyle {
@@ -68,7 +70,25 @@ class Brush {
     V3 place;
     Colour colour;
   };
-  void patch(int rows, int cols, int tile, const std::function<Dot(double, double)>& sample, bool wraps = false);
+  // Who also needs the number of the row and column takes `(u, t, j, i)`.
+  template <typename Sample>
+  void patch(int rows, int cols, int tile, const Sample& sample, bool wraps = false) {
+    const uint32_t start = batch.count, across = uint32_t(cols) + 1;
+    for (int j = 0; j <= rows; j++) {
+      const double t = double(j) / rows;
+      for (int i = 0; i <= cols; i++) {
+        const double u = double(i) / cols, around = wraps && i == cols ? 0 : u;
+        Dot dot;
+        if constexpr (std::is_invocable_v<Sample, double, double, int, int>) dot = sample(around, t, j, i);
+        else dot = sample(around, t);
+        const uint32_t k = batch.count;
+        batch.vertex(dot.place, upward, (tile % 2 + 0.024 + 0.952 * u) / 2, ((tile >> 1) + 0.024 + 0.952 * t) / 2,
+                     dot.colour);
+        if (j && i) batch.quad(k - across - 1, k - across, k, k - 1);
+      }
+      if (wraps) seams_.emplace_back(start + uint32_t(j) * across, start + uint32_t(j) * across + uint32_t(cols));
+    }
+  }
 
   void sweep(const Path& path, const Radius& radius, const Colour& colour, const SweepStyle& style = {});
   void sweep(const Path& path, double radius, const Colour& colour, const SweepStyle& style = {}) {

@@ -3,12 +3,16 @@
 #pragma once
 #include <array>
 #include <functional>
+#include <optional>
 #include <string_view>
 
 #include "../maths.hpp"
 #include "../recipe.hpp"
 
 namespace treegen {
+
+// Shares of the three channels of a colour.
+using Tint = std::array<double, 3>;
 
 // What the bark is like at one spot.
 struct BarkSample {
@@ -19,12 +23,15 @@ struct BarkSample {
   double wound = 0, core = 0, rings = 0, collar = 0, scar = 0;  // what is left of a lost branch, zero elsewhere
   double groove = 0, relief = 0;                  // depth of a crack, and how far the surface stands out
   double stain = 0, fleck = 0, peel_roughness = 0;  // lighter or darker, and how much of a lower layer shows
+  double ink = 0;                                 // where a larva has left its trail
+  std::optional<Tint> tint;                       // of the layer that shows, if its pattern colours it
 };
 
 // Finds the groove, relief and colour of a spot whose noise and scars are known already.
 using BarkPattern = std::function<void(BarkSample& sample, double u, double v)>;
 
-// Some species can wear the bark of another. Its pattern then goes by the name of that one.
+// Some species can wear the bark of another, or share it with a relative. Its pattern then goes by the name of that
+// one. The type can change as well.
 Recipe barkSettings(const Recipe& recipe);
 
 class BarkField {

@@ -1,7 +1,7 @@
 import { random } from '../random.js'
 import { shootLength } from '../shoot-layout.js'
 import { foliageProfile } from '../foliage.js'
-import { plantKind, usesBranchCards } from './catalog.js'
+import { plantKind, shrubs, usesBranchCards } from './catalog.js'
 import { caneBlade } from './woody-shoots.js'
 
 const { abs, ceil, cos, floor, hypot, log2, max, min, PI, round, sin, sqrt } = Math
@@ -12,6 +12,14 @@ const twigs = (profile) => profile.branchlet || profile.pine || profile.spruce
 export const bushBlade = (species) => species === 'Mānuka' ? 2.6
   : ['Common Heather', 'Rosemary', 'Aak'].includes(species) ? 2.25
   : 1.56
+// A card can hold a whole side branch, twigs and all, instead of one shoot.
+// Canes with one head, bare flowering wood and thorny frames need their own twigs.
+const ownTwigs = new Set(['Ber', 'Gugal', 'Pilu', 'Mezereon'])
+const ownFrame = new Set(['calotropis', 'capparis', 'catkin', 'forsythia'])
+export const hasBoughs = (species) => plantKind[species] === 'shrub' && !!shrubs[species] && !caneBlade[species] &&
+  !ownTwigs.has(species) && !ownFrame.has(shrubs[species].bloom)
+export const wholeBranch = (p) => p.cardSpan === 'branch' && hasBoughs(p.species) && usesBranchCards(p)
+export const boughLength = 0.27
 // Length of a blade, as a share of the plant's height.
 export function shrubBlade(p, profile) {
   const twig = twigs(profile)
@@ -21,8 +29,8 @@ export function shrubBlade(p, profile) {
 // The same as a share of the card. Shoots of one kind are all about as long.
 export function bladeShare(p, profile) {
   const leaf = shrubBlade(p, profile)
-  const shoot = p.species === 'Common Box' ? 0.09 : caneBlade[p.species] ? 0.115 : 0.146
-  const share = min(0.5, max(0.04, leaf / (shoot + 0.94 * leaf)))
+  const shoot = wholeBranch(p) ? boughLength : p.species === 'Common Box' ? 0.09 : caneBlade[p.species] ? 0.115 : 0.146
+  const share = min(0.5, max(wholeBranch(p) ? 0.03 : 0.04, leaf / (shoot + 0.94 * leaf)))
   // Go in small steps, so that a growing shrub seldom needs a new texture.
   return 2 ** (round(8 * log2(share)) / 8)
 }
@@ -60,7 +68,8 @@ export function paintShrubShoot(p, profile, buffers, tile, flowering) {
   const needles = twigs(profile)
   const length = bladeShare(p, profile)
   const edge = shootEdge(p, profile)
-  const total = round(p.cardLeaves * (profile.dense ?? 1) * shootFill(p.species))
+  const whole = wholeBranch(p)
+  const total = round(p.cardLeaves * (profile.dense ?? 1) * shootFill(p.species) * (whole ? 2.6 : 1))
   // Some hold all their leaves in a tuft at the tip.
   const tuft = profile.tipSpray
   const draw = canvas(buffers, tile, p, edge)
@@ -68,8 +77,8 @@ export function paintShrubShoot(p, profile, buffers, tile, flowering) {
   const lean = (rand() - 0.5) * 0.1, kink = (rand() - 0.5) * 0.07
   const axes = [{ x: 0, y: 0, dx: lean, dy: tip, kink }]
   // Small leaves leave room for side twigs between the stem and the edge.
-  const room = max(0.02, min(edge - 0.8 * length, 0.08 + 1.2 * length))
-  const splits = p.cardSplits || (tuft ? 0 : round(min(6, total / 11, (0.62 * tip) / length)))
+  const room = whole ? max(0.1, edge - 0.9 * length) : max(0.02, min(edge - 0.8 * length, 0.08 + 1.2 * length))
+  const splits = p.cardSplits || (tuft ? 0 : round(min(whole ? 9 : 6, total / 11, (0.62 * tip) / length)))
   const first = rand() < 0.5 ? 1 : -1
   for (let i = 0; i < splits; i++) {
     const t = 0.1 + (0.62 * (i + 0.6 * rand())) / splits
@@ -130,7 +139,7 @@ export function paintShrubShoot(p, profile, buffers, tile, flowering) {
   for (const [k, axis] of axes.entries())
     for (let i = 0; i < 4; i++) {
       const [x, y] = along(axis, i / 4), [u, v] = along(axis, (i + 1) / 4)
-      draw.stem(x, y, u - x, v - y, (k ? 0.004 : 0.0065) * (1 - 0.12 * i))
+      draw.stem(x, y, u - x, v - y, (k ? 0.004 : 0.0065) * (whole ? 0.6 : 1) * (1 - 0.12 * i))
     }
   for (const blade of blades.slice(behind.length)) draw.blade(blade, length)
 }

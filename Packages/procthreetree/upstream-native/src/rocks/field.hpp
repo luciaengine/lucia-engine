@@ -17,6 +17,7 @@ class StoneField {
   struct Sample {
     double x, y, z;
     double warp, band, bed, cut, crack, lip, pit, macro;
+    double dish, ripple;  // of broken glass
     double radius;
   };
   Sample sample(const V3& direction) const;
@@ -30,6 +31,13 @@ class StoneField {
   const Recipe recipe_;
   std::vector<float> data_;
   std::vector<V3> planes_;
+  // A dish that a blow broke out of glass, and the place of the blow.
+  struct Scar {
+    V3 middle;
+    double size;
+    V3 blow;
+  };
+  std::vector<Scar> scars_;
   double round_, fracture_, weather_;
   double lean_, tilt_, nx_, nz_, split_, secondary_;
   bool is_column_, is_glass_, is_slab_;

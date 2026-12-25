@@ -1,42 +1,63 @@
 // Corals and sponges. Ported from nature/reef.js.
-#include "nature/coral.hpp"
 #include "nature/forms.hpp"
+#include "nature/reliefs.hpp"
+#include "nature/sheets.hpp"
+#include "nature/turned.hpp"
 
 namespace treegen {
 
-using std::cos, std::pow, std::sin, std::sqrt;
+using std::cos, std::max, std::min, std::pow, std::sin, std::sqrt;
 
 namespace {
 
-// Tube and barrel sponges: hollow, with a lip.
-void chimneys(Brush& b) {
-  const bool is_barrel = b.form == "barrelSponge";
-  const double lip = is_barrel ? 0.083 : 0.139;
-  const int cols = is_barrel ? (b.close ? 128 : 84) : b.close ? 31 : 18;
+// The tubes rise from one encrusting base and end in smooth, rounded lips.
+void tubeSponge(Brush& b) {
+  const double w = b.width;
+  for (int i = 0; i < 5; i++)
+    b.bead(polar(b.phase + i * 1.26, w * (i ? 1.5 : 0), w * 0.12), w * 1.7, w * 0.42, b.base * 0.72,
+           {.rows = 7, .cols = 14, .shape = [&](double, double a) { return 1 + 0.1 * sin(3 * a + i); }});
   for (int i = 0; i < b.count; i++) {
-    const double a = b.phase + i * golden, q = sqrt(double(i) / b.count), r = b.width * (0.83 + 0.24 * b.rng());
-    const double h = (1 - 0.35 * q) * (0.68 + 0.32 * b.rng());
-    const V3 root = polar(a, r * sqrt(double(i)) * 1.41), lean = polar(a, q * h * 0.47, h);
-    // `inner` goes from 0 on the outside to 1 on the inside.
-    const auto point = [&](double t, double u, double inner) {
-      const double theta = u * tau;
-      const double ripple =
-          is_barrel ? 0.12 * cos(17 * theta + 2 * t) + 0.041 * sin(39 * theta + t) : 0.028 * cos(7 * theta + 2 * t);
-      const double k = t * (1 + 0.027 * cos(theta * 3 + i) + 0.013 * sin(theta * 5 + b.phase));
-      const double wide = r * (is_barrel ? 0.81 + 0.29 * sin(PI * t) : 0.942 + 0.13 * cos(5 * t));
-      return root + lean * k + polar(theta) * (wide * (1 + ripple - inner * lip * (1 + 1.18 * (1 - t))));
+    const double a = b.phase + i * golden, q = sqrt(double(i) / b.count), r = w * (0.74 + 0.36 * b.rng());
+    const double h = (1 - 0.42 * q) * (0.66 + 0.34 * b.rng());
+    const Colour tint = b.varied(b.base, 0.4);
+    const V3 bow = polar(b.rng() * tau, 0.05 * h);
+    const double seed = b.rng() * tau;
+    const auto wall = [&](double k, double d) -> Turning {
+      const double swell =
+          1 + 0.09 * sin(5 * k + seed) + 0.045 * sin(3 * d + 4 * k + seed) + 0.03 * sin(2 * d - 7 * k);
+      return {r * min(1.0, k * 14) * (0.78 + 0.2 * k) * swell * (1 - 0.12 * max(0.0, k - 0.93) * 14), h * k};
     };
-    for (const bool is_inside : {false, true})
-      b.patch(b.close ? 24 : 16, cols, 3, [&](double u, double t) -> Brush::Dot {
-        const double vein = 0.112 * cos(tau * u * 11 + 1.64 * t) + 0.067 * sin(u * tau * 15 - t);
-        return {point(t, u, is_inside), b.base.lerp(b.accent, clamp(pow(t, 5) + 0.26 * t + vein)) *
-                                            (is_inside ? 0.094 + 0.52 * pow(t, 6) : 0.45 + 0.65 * sqrt(t))};
-      }, true);
-    b.patch(
-        4, cols, 3, [&](double u, double t) -> Brush::Dot { return {point(1, u, t), b.accent * (1 - 0.39 * t)}; },
-        true);
-    b.bead(root, r * 0.81, r * 0.071, b.base * 0.109);
+    addVessel(b, polar(a, w * 2.35 * q, -0.02), wall, r * 0.27,
+              {.rows = b.close ? 44 : 28, .cols = b.close ? 34 : 20,
+               .warp = [&](V3& at, double k, double, double) {
+                 at += polar(a) * (q * h * 0.42 * k * k) + bow * sin(PI * k);
+               },
+               .paint = [&](double k, double d, bool is_inner) {
+                 return tint.lerp(b.accent, clamp(0.75 * pow(k, 5) + 0.1 + 0.07 * sin(4 * d + 9 * k))) *
+                        (is_inner ? 0.12 + 0.86 * pow(k, 9) : 0.66 + 0.38 * k);
+               }});
   }
+}
+
+// Thick, broken buttresses run up a rough wall into a deep bowl.
+void barrelSponge(Brush& b) {
+  const auto rib = [&](double k, double d) {
+    const double x = d * 13 + 1.1 * sin(2 * d + b.phase) + 0.5 * sin(5 * k + 3 * d);
+    const double broken = 0.74 + 0.26 * sin(7 * k + 2.4 * sin(3 * d + b.phase) + x * 0.31);
+    return pow(0.5 + 0.5 * cos(x), 1.3) * broken + 0.17 * sin(29 * d + 3 * sin(9 * k)) + 0.07 * sin(37 * k + 13 * d);
+  };
+  const auto wall = [&](double k, double d) -> Turning {
+    const double ridge = rib(k, d);
+    return {b.width * 0.86 * min(1.0, k * 12) * (0.74 + 0.36 * sin(PI * min(1.0, 0.12 + 0.78 * k))) *
+                (1 + 0.17 * ridge * min(1.0, 8 * (1 - k) + 0.35)),
+            0.98 * k + 0.035 * ridge * pow(k, 6)};
+  };
+  addVessel(b, {}, wall, b.width * 0.2,
+            {.rows = b.close ? 88 : 60, .cols = b.close ? 144 : 104, .paint = [&](double k, double d, bool is_inner) {
+               const double ridge = rib(k, d);
+               return b.base.lerp(b.accent, clamp(0.1 + 0.42 * ridge + 0.3 * pow(k, 8))) *
+                      (is_inner ? 0.1 + 0.85 * pow(k, 12) : 0.62 + 0.26 * k + 0.3 * ridge);
+             }});
 }
 
 void brain(Brush& b) {
@@ -50,7 +71,7 @@ void brain(Brush& b) {
   }, true);
 }
 
-// A branch of a staghorn or table coral, which forks as often as `level` says.
+// A branch of a staghorn coral, which forks as often as `level` says.
 void addBranch(Brush& b, const V3& from, const V3& dir, double length, double r, int level) {
   const V3 bend = polar(b.rng() * tau, length * 0.111);
   const auto path = [&](double t) { return from + dir * (t * length) + bend * sin(PI * t); };
@@ -63,7 +84,7 @@ void addBranch(Brush& b, const V3& from, const V3& dir, double length, double r,
   const int many = level == 2 ? 5 : 3;
   for (int j = 0; j < many; j++) {
     const double turned = j * golden + dir.x * 17 + b.random() * 0.65;
-    const V3 side = polar(turned, j ? 0.934 : 0.39, (b.form == "table" ? 1.7 : 0.48) + b.rng() * 0.56);
+    const V3 side = polar(turned, j ? 0.934 : 0.39, 0.48 + b.rng() * 0.56);
     const double reach = length * (0.36 + 0.39 * b.rng()), thick = r * (0.54 + 0.18 * b.rng());
     addBranch(b, path(j ? 0.26 + 0.66 * j / many : 1), (side + dir * 0.46).normalized(), reach, thick, level - 1);
   }
@@ -77,20 +98,42 @@ void staghorn(Brush& b) {
   }
 }
 
-// Arms from one foot, which carry a plate of small branches.
+// Acropora plates: a short stalk opens into a thin, broad table of fused branches that is covered with short upright
+// branchlets.
 void tableCoral(Brush& b) {
-  const double w = b.width;
-  b.stem({}, {0, 0.49, 0}, 0.123, 0.051, b.base * 0.59, {.cols = 12});
-  for (int i = 0; i < b.count; i++) {
-    const double a = b.phase + golden * i, span = 0.43 + 0.22 * b.rng();
-    const V3 foot{0, i * 0.024, 0}, tip = foot + polar(a) * span + upward * (0.42 + 0.12 * b.rng());
-    b.stem(foot, tip, 0.089, 0.059, b.base, {.cols = 9});
-    for (int j = 0; j < 19; j++) {
-      const double dir = a + golden * j, reach = (0.24 + 0.284 * b.rng()) * (0.76 + 0.21 * cos(dir - a));
-      const V3 end = tip + polar(dir) * reach + upward * 0.056;
-      b.stem(tip, end, w * 0.86, w * 0.47, b.base);
-      for (int s = 1; s < 7; s++)
-        addBranch(b, tip.lerp(end, s / 6.0), polar(dir, 0.31, 1), 0.061 + 0.058 * b.rng(), w * 0.469, 0);
+  struct Plate {
+    double offset, turned, height, radius;
+  };
+  for (const auto& [offset, turned, height, radius] :
+       {Plate{0, 0, 0.94, 0.8}, Plate{0.52, 2.4, 0.62, 0.42}, Plate{0.44, 4.7, 0.43, 0.36}}) {
+    const double a = b.phase + turned, seed = b.rng() * tau;
+    const V3 foot = polar(a, offset * 0.14);
+    const auto drift = [&](double k) { return polar(a) * (offset * 0.72 * k * k); };
+    const auto plate = [&](double k, double d) -> Turning {
+      const double rim = 1 + 0.09 * sin(3 * d + seed) + 0.06 * sin(7 * d - seed) + 0.045 * sin(17 * d);
+      return {radius * (0.2 * (1 - k) + pow(k, 2.5) * rim),
+              height * 0.92 * pow(min(1.0, max(0.0, k - 0.08) * 2), 0.62) + 0.03 * k * k * k};
+    };
+    addVessel(b, foot, plate, radius * 0.05,
+              {.rows = b.close ? 30 : 20, .cols = b.close ? 72 : 44,
+               .warp = [&](V3& at, double k, double, double) { at += drift(k); },
+               .paint = [&](double k, double, bool is_inner) {
+                 return b.base.lerp(b.accent, is_inner ? 0.3 : 0.25 * pow(k, 6)) * (is_inner ? 0.66 : 0.5 + 0.3 * k);
+               }});
+    const int n = int(rounded((b.close ? 1500 : 1150) * radius * radius));
+    for (int i = 0; i < n; i++) {
+      const double q = sqrt((i + 0.5) / n), d = i * golden, k = pow(0.01 + 0.99 * q, 0.4);
+      const auto [r, level] = plate(k, d);
+      const V3 at = foot + polar(d) * (r * 0.98) + drift(k) + upward * level;
+      const double lean = 0.18 + 0.75 * pow(q, 5);
+      const V3 dir = polar(d + 0.7 * b.random(), sin(lean), cos(lean));
+      const double length = (0.07 + 0.045 * b.rng()) * (1 - 0.15 * q), size = b.width * (0.3 + 0.1 * b.rng());
+      const Colour tint = b.varied(b.base, 0.3);
+      b.sweep([&](double t) { return at + dir * (length * (1 - pow(1 - t, 1.6))); },
+              [&](double t) { return size * (1 - 0.3 * t) * sqrt(max(0.0, 1 - pow(t, 5))); }, tint,
+              {.rows = 4, .cols = 5, .tile = 3, .paint = [&](double t, double, const Colour& c, const V3&) {
+                 return c.lerp(b.accent, 0.15 + 0.85 * t * t) * (0.7 + 0.36 * t);
+               }});
     }
   }
 }
@@ -126,29 +169,28 @@ void bubbleCoral(Brush& b) {
   for (int i = 0; i < b.count; i++) {
     const double a = b.phase + golden * i, k = sqrt(double(i) / b.count), r = b.width * (0.91 + 0.25 * b.rng());
     const V3 centre = polar(a, k * 0.467, 0.321 * (1 - k * k) + 0.148);
-    b.bead(centre, r * 1.15, 0.19, b.base);
+    b.bead(centre, r * 1.1, 0.18, b.base.lerp(b.accent, 0.35));
     for (int j = 0; j < 42; j++) {
       const double y = 1 - j / 42.0;
       const V3 d = polar(j * golden, sqrt(1 - y * y), y);
-      const double h = r * (0.72 + 0.25 * b.random());
-      b.bead(centre + d * (r * 1.14), r * 0.37, h, b.base.lerp(b.accent, 0.54 + 0.42 * b.rng()),
+      const double h = r * (0.5 + 0.08 * b.random());
+      b.bead(centre + d * (r * 1.14), r * 0.42, h, b.base.lerp(b.accent, 0.54 + 0.42 * b.rng()),
              {.axis = d, .rows = b.close ? 9 : 6, .cols = b.close ? 13 : 8});
     }
   }
 }
 
-// Wavy plates around a middle.
+// Overlapping whorls of thin plates, upright inside and shelving outward.
 void lettuceCoral(Brush& b) {
   for (int i = 0; i < b.count; i++) {
     const double a = b.phase + golden * i, k = sqrt(double(i) / b.count), r = b.width * (0.91 + 0.25 * b.rng());
-    const V3 root = polar(a, k * 0.287, k * 0.07);
-    b.patch(b.close ? 21 : 14, b.close ? 48 : 29, 3, [&](double u, double t) -> Brush::Dot {
-      const double ripple = 0.131 * sin(21 * u + i) + 0.062 * sin(45 * u + 3 * t);
-      const double reach = r * (0.031 + t * (0.34 + 0.799 * k) + t * ripple);
-      return {
-          root + polar(a + (u - 0.5) * 2.136) * reach + upward * (r * (1.33 - k * 0.91 + ripple) * t * t + 0.127 * t),
-          b.base.lerp(b.accent, pow(t, 7)) * (0.57 + 0.43 * t)};
-    });
+    addRuffle(b, polar(a, k * 0.2, 0.02), a + 0.25 * b.random(), r * (0.98 + 0.34 * k),
+              {.spread = 1.05, .rise = 1.42 - 0.95 * k, .curl = 0.34 * k, .fold = 0.085, .waves = 2.4,
+               .seed = i * 1.9 + b.phase, .tile = 3, .rows = b.close ? 20 : 12, .cols = b.close ? 48 : 32,
+               .paint = [&](double t, double, double wave) {
+                 return b.base.lerp(b.accent, clamp(0.08 + 0.1 * t + 0.9 * pow(t, 14))) *
+                        (0.5 + 0.5 * t + 0.07 * wave);
+               }});
   }
 }
 
@@ -159,7 +201,8 @@ Form reefForm(const Row& nature) {
   const std::string_view f = nature.text("form");
   if (f == "brain") return brain;
   if (f == "fan") return seaFan;
-  if (f == "tube" || f == "barrelSponge") return chimneys;
+  if (f == "tube") return tubeSponge;
+  if (f == "barrelSponge") return barrelSponge;
   if (f == "staghorn") return staghorn;
   if (f == "table") return tableCoral;
   return f == "bubble" ? bubbleCoral : lettuceCoral;

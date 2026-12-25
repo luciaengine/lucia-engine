@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "flower_heads.hpp"
 #include "leaves.hpp"
 
 namespace treegen {
@@ -21,7 +22,18 @@ constexpr struct {
               {"American Persimmon", "persimmon", 0.389, 0.371}, {"Pear Tree", "pear", 0.303, 0.423},
               {"Avocado Tree", "avocado", 0.318, 0.448},         {"Lemon Tree", "lemon", 0.326, 0.446},
               {"Peach Tree", "peach", 0.37, 0.38},               {"Almond Tree", "almond", 0.218, 0.303},
-              {"Apricot Tree", "apricot", 0.29, 0.302},          {"Sweet Cherry Tree", "cherry", 0.218, 0.229}};
+              {"Apricot Tree", "apricot", 0.29, 0.302},          {"Sweet Cherry Tree", "cherry", 0.218, 0.229},
+              {"Annona crassiflora", "scaled", 0.43, 0.42}};
+
+// Small fruit in groups on slender stalks.
+constexpr struct FruitGroup {
+  std::string_view species;
+  int full, few;  // seen from close by and from afar
+  double radius, half, spread, drop;
+  std::string_view unripe;
+} groups[] = {{"Brazilian Pepper Tree", 30, 13, 0.07, 0.07, 0.33, 1.05, "#dd4a38"},
+              {"Rio Grande Cherry", 4, 2, 0.12, 0.148, 0.24, 0.9, "#e5471f"},
+              {"Sweet Cherry Tree", 5, 3, 0.155, 0.15, 0.36, 0.95, "#e0321f"}};
 
 // Draws one flower. `at(along, out, angle)` says where things are: along the stalk from its start and away from it,
 // as shares of the length of the card.
@@ -29,7 +41,7 @@ class Bloom {
  public:
   Bloom(Surfaces& brush, const Recipe& p, const LeafCard& card, bool is_compact)
       : brush_(brush), p_(p), around_(card.dir), base_(card.base), dir_(card.dir), length_(card.length), phase_(card.phase),
-        green_(card.green), colour_(Colour(p.tips) * card.tint), is_compact_(is_compact) {
+        green_(card.green), tint_(card.tint), colour_(Colour(p.tips) * card.tint), is_compact_(is_compact) {
     start_ = base_ + dir_ * (length_ * 0.2);
   }
   void grow();
@@ -56,8 +68,7 @@ class Bloom {
   void flame();
   void cone();
   void fruit();
-  void banksia();
-  void fringe();
+  void fruitGroup(const FruitGroup& group);
   void wingnut();
   void stamens();
   void wattle();
@@ -69,7 +80,7 @@ class Bloom {
   Frame around_;
   V3 base_, dir_, start_;
   double length_, phase_;
-  Colour green_, colour_;
+  Colour green_, tint_, colour_;
   Colour pollen_{"#ffbf4d"};
   bool is_compact_;
 };
@@ -90,8 +101,6 @@ void Bloom::grow() {
   if (is_bloom && name == "Flame of the Forest") return flame();
   if (form == "cone") return cone();
   if (isFruitShape(form)) return fruit();
-  if (form == "brush" && isOne(name, {"Coast Banksia", "Firewood Banksia"})) return banksia();
-  if (form == "brush" && name == "Chinese Fringetree") return fringe();
   if (form == "raceme" && name == "Chinese Wingnut") return wingnut();
   if (form == "brush" || form == "silk") return stamens();
   if (form == "wattle") return wattle();
@@ -175,7 +184,32 @@ void Bloom::cone() {
   }
 }
 
+void Bloom::fruitGroup(const FruitGroup& group) {
+  const bool is_pepper = group.full > 9, is_far_pepper = is_compact_ && is_pepper;
+  // Dense heads need fewer berries from afar, which are a little fatter.
+  const int count = is_compact_ ? group.few : group.full;
+  const double size = is_far_pepper ? 1.24 : 1;
+  const Colour unripe = Colour(group.unripe) * tint_;
+  if (is_pepper) tube(start_, along(base_, group.drop), 0.012, 0.006, green_, 3);
+  for (int i = 0; i < count; i++) {
+    const double t = (i + 0.5) / count;
+    const double reach = group.spread * (is_pepper ? 1.12 - 0.8 * t : 0.62 + 0.38 * std::sin(i * 5 + phase_));
+    const double fall = is_pepper ? 0.24 + (group.drop - 0.24) * t
+                                  : group.drop * (0.72 + 0.28 * std::cos(i * 3 + phase_));
+    const V3 at = out(along(base_, fall), around_(phase_ + i * golden), reach);
+    if (!is_far_pepper) tube(along(base_, is_pepper ? fall * 0.82 : 0.06), at, 0.011, 0.008, green_, 3);
+    const Colour ripe = colour_.lerp(unripe, std::fmod(i * 0.618 + phase_, 1) > 0.72 ? 0.8 : 0.1);
+    bead(at, dir_, size * group.radius, size * group.half, ripe, is_compact_ ? (is_pepper ? 4 : 8) : 12,
+         is_compact_ ? (is_pepper ? 3 : 5) : 8);
+    if (group.species != "Rio Grande Cherry") continue;
+    for (int k = 0; k < 3; k++)
+      blade(along(at, size * group.half * 0.9), dir_, around_(k * 2.1), 0.07, 0.025, 0.03, 0, green_, {.rows = 2, .cols = 2});
+  }
+}
+
 void Bloom::fruit() {
+  const auto* group = std::ranges::find(groups, std::string_view(p_.species), &FruitGroup::species);
+  if (group != std::end(groups)) return fruitGroup(*group);
   const bool is_apple = p_.shape == "apple";
   std::string_view profile = p_.shape;
   double radius = is_apple ? 0.41 : 0.39, half = 0.39;
@@ -193,27 +227,6 @@ void Bloom::fruit() {
   BladeStyle sepal;
   if (is_compact_) sepal.rows = sepal.cols = 2;
   for (int i = 0; i < 5; i++) blade(is_apple ? along(start_, 0.063) : start_, dir_, around_(i * 2 * PI / 5), 0.16, 0.029, 0.018, -0.017, green_, sepal);
-}
-
-void Bloom::banksia() {
-  const bool is_firewood = p_.species == "Firewood Banksia";
-  const Colour style = is_firewood ? colour_.lerp(Colour("#ffe1cf"), 0.77) : colour_;
-  tube(start_, along(base_, 0.96), 0.109, 0.094, colour_, 9);
-  for (int i = 0; i < 66; i++) {
-    const double t = (i + 0.5) / 66;
-    const V3 foot = along(start_, 0.74 * t), ray = around_(phase_ + i * golden);
-    const V3 tip = along(out(foot, ray, (is_firewood ? 0.25 - 0.102 * t * t : 0.22) + 0.024 * std::sin(i * 19)), 0.057);
-    tube(foot, tip, 0.037, 0.019, colour_, 4);
-    bead(tip, ray, 0.024, 0.033, style, 4, 2);
-  }
-}
-
-void Bloom::fringe() {
-  for (int j = 0; j < 5; j++) {
-    const V3 root = along(out(start_, around_(phase_ + j * golden), 0.235), 0.25 + j * 0.055);
-    tube(start_, root, 0.014, 0.009, green_, 4);
-    for (int k = 0; k < 4; k++) blade(root, dir_, around_(phase_ + j * golden + k * PI / 2), 0.364, 0.041, 0.215, 0.094, colour_, {.rows = 5, .cols = 2});
-  }
 }
 
 void Bloom::wingnut() {
@@ -324,7 +337,7 @@ void drawSimple(Batch& batch, const Recipe& p) {
   const Colour green(p.leaf), colour(p.tips);
   const std::string_view form = p.shape, name = p.species;
   const bool is_bloom = form == "bloom";
-  const bool is_woody = isOne(name, {"Serviceberry", "Common Ninebark", "American Elderberry", "Winterberry", "Black Chokeberry", "Staghorn Sumac", "Black Cherry"});
+  const bool is_woody = isOne(name, {"Common Ninebark", "American Elderberry", "Winterberry", "Black Chokeberry", "Staghorn Sumac", "Black Cherry"});
   if (isFruitShape(form) || form == "cone" || form == "ulmo" || form == "longstalk" || (is_bloom && is_woody) ||
       isGumBlossom(p) || (is_bloom && name == "Flame of the Forest")) {
     const LeafCard card{.base = base, .dir = dir, .length = 1, .green = green};
@@ -400,9 +413,10 @@ void drawSimple(Batch& batch, const Recipe& p) {
 
 void growBloom(Surfaces& brush, const Recipe& recipe, const LeafCard& card, bool is_compact) { Bloom(brush, recipe, card, is_compact).grow(); }
 
-void appendBlossoms(Batch& crown, const Recipe& recipe, std::span<const LeafCard> cards) {
+void appendBlossoms(Batch& crown, const Recipe& recipe, const FlowerHead* head, std::span<const LeafCard> cards) {
   Batch flower;
-  drawSimple(flower, recipe);
+  if (head) head->grow(flower, {.dir = {0, 0, 1}, .length = 1, .tint = {1, 1, 1}, .green = Colour(recipe.leaf)}, false);
+  else drawSimple(flower, recipe);
   flower.mesh.computeNormals();
   const Mesh& mesh = flower.mesh;
   for (const LeafCard& card : cards) {

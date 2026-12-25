@@ -6,6 +6,7 @@
 #include "plants/kinds.hpp"
 #include "plants/leaf_veins.hpp"
 #include "plants/paint.hpp"
+#include "plants/wild_plan.hpp"
 
 namespace treegen {
 
@@ -29,19 +30,24 @@ void paintPlant(Canvas& canvas, const Recipe& recipe, const Row& cover, bool is_
   Random random(recipe.seed);
   if (is_grass && !isHerb(cover)) {
     // From afar, some species are still painted as they were before they had a model.
-    if (!recipe.isCloseup() && !cover.has("panicle") && !cover.is("form", "paramo")) return strokeGrass(recipe, canvas);
+    const bool is_drawn = cover.has("panicle") || cover.is("form", "paramo") || tables::seed_heads(recipe.species) ||
+                          tables::leafy_shoots(recipe.species);
+    if (!recipe.isCloseup() && !is_drawn) return strokeGrass(recipe, canvas);
     if (recipe.variant == "windswept") {
       WindsweptAtlas atlas(canvas, recipe, spread, views);
-      return drawTussock(recipe, atlas, random);
+      return drawTussock(recipe, atlas, random, true);
     }
     ProjectedAtlas atlas(canvas, recipe, spread, views);
-    return drawTussock(recipe, atlas, random);
+    return drawTussock(recipe, atlas, random, true);
   }
   Recipe upright = recipe;
   upright.height = 1;
   upright.spread = spread;
   upright.lean = 0;
-  if (auto* draw = countryDraw(recipe.species)) {
+  if (tables::wild_plans(recipe.species)) {
+    ProjectedAtlas atlas(canvas, upright, spread * cutoutReach(recipe.species), views);
+    drawWildPlan(upright, cover, atlas, random, true);
+  } else if (auto* draw = countryDraw(recipe.species)) {
     ProjectedAtlas atlas(canvas, upright, spread, views);
     draw(upright, cover, atlas, random, true);
   } else if (isHerb(cover)) {
@@ -70,13 +76,28 @@ Plant leafy(Mesh mesh, Maps maps) {
   return plant;
 }
 
+// Thin pale petals let the sky shine through. Without this, their shaded sides only catch the warm light from the
+// ground and turn beige.
+void brightenPetals(Mesh& mesh) {
+  for (size_t i = 0; i < mesh.corners(); i++) {
+    if (mesh.uvs[2 * i] < 0.75 || mesh.uvs[2 * i + 1] > 0.75) continue;
+    const V3 c = mesh.colour(i);
+    const double low = std::min({c.x, c.y, c.z}), high = std::max({c.x, c.y, c.z});
+    const double pale = clamp((low / std::max(high, 1e-4) - 0.45) / 0.35);
+    const double lift = 1 + 0.34 * pale * std::min(1.0, 2 * high);
+    if (pale) mesh.setColour(i, {c.x * lift, c.y * lift * (1 + 0.08 * pale), c.z * lift * (1 + 0.25 * pale)});
+  }
+}
+
 Mesh flowerModel(const Recipe& recipe, const Row& cover) {
   Batch batch;
   Random random(recipe.seed);
-  if (auto* draw = countryDraw(recipe.species)) draw(recipe, cover, batch, random, false);
+  if (tables::wild_plans(recipe.species)) drawWildPlan(recipe, cover, batch, random, false);
+  else if (auto* draw = countryDraw(recipe.species)) draw(recipe, cover, batch, random, false);
   else if (isHerb(cover)) drawHerb(recipe, batch, random, false);
   else drawFlowers(recipe, batch, random);
   Mesh mesh = std::move(batch).geometry();
+  brightenPetals(mesh);
   mesh.computeNormals();
   return mesh;
 }
@@ -85,7 +106,7 @@ Mesh grassModel(const Recipe& recipe, const Row& cover) {
   if (isHerb(cover)) return flowerModel(recipe, cover);
   Batch batch;
   Random random(recipe.seed);
-  drawTussock(recipe, batch, random);
+  drawTussock(recipe, batch, random, false);
   Mesh mesh = std::move(batch).geometry();
   const double height = recipe.height * (recipe.variant == "short" ? 0.58 : 1);
   const double width = height * recipe.spread / cover.number("spread");

@@ -20,6 +20,9 @@ MaterialDocument MakeWoodRuntimeMaterialShape()
     doc.properties["roughness"] = 1.0f;
     doc.properties["metallic"] = 0.0f;
     doc.properties["barkDepth"] = 0.011f;
+    doc.properties["mineralClarity"] = 0.0f;
+    doc.properties["mineralPages"] = 0.0f;
+    doc.properties["mineralFacets"] = 0.0f;
     doc.properties["useVertexColor"] = 0.0f;
     doc.properties["unlit"] = 0.0f;
     doc.properties["windStrength"] = std::vector<float>{0.0f, 0.0f, 0.0f, 0.0f};

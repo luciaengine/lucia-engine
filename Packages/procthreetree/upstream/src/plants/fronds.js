@@ -28,7 +28,7 @@ export const fronds = {
 // Follow the tangent of the curved frond instead of pitching every leaflet
 // from a single fixed world direction. Pinnae stay in two ranks even on
 // the nearly vertical fronds at the centre of the crown.
-export function featherFrond(p, form, origin, azimuth, u, width, fern, { at, limb, blade, r, j }) {
+export function featherFrond(p, form, origin, azimuth, u, width, fern, { at, limb, blade, r, j, card }) {
   const horizontal = new Vector3(cos(azimuth), 0, sin(azimuth))
   const lateral = new Vector3(-horizontal.z, 0, horizontal.x)
   const pitch =
@@ -43,7 +43,11 @@ export function featherFrond(p, form, origin, azimuth, u, width, fern, { at, lim
     .multiplyScalar(span * cos(pitch))
     .addScaledVector(up, span * sin(pitch))
   const arch = form.arch * (0.69 + 0.76 * p.droop) * (1 - 0.82 * u * u)
-  const line = limb(origin, step, p.radius * form.stalk, 22, 7, 1, arch, 0.055)
+  const line = limb(origin, step, p.radius * form.stalk, card ? 10 : 22, card ? 4 : 7, 1, arch, 0.055)
+  if (card) {
+    const reach = p.height * 0.1 * p.leafSize * (fern ? 5.16 : 3.09)
+    return card(line, { azimuth, origin, start: form.start, reach, bank: (t) => form.pitch - 0.43 * p.droop * t, light: 0.81 + u * 0.33 })
+  }
   const count = Math.round(p.density * (fern ? 12 + p.forks : 41 + 2 * p.forks))
   for (let m = 0; m < count; m++) {
     const h = (m + 0.5) / count

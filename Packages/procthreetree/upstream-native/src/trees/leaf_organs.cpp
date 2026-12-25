@@ -19,28 +19,21 @@ Organs::Organs(const Design& design) : shape_(design.shape) {
   static constexpr Word<Plant> plants[] = {
       {"American Elderberry", Plant::elderberry},
       {"Staghorn Sumac", Plant::sumac},
-      {"Serviceberry", Plant::serviceberry},
       {"Indian Gooseberry", Plant::gooseberry},
       {"Surinam Cherry", Plant::surinam_cherry},
-      {"Coast Banksia", Plant::coast_banksia},
-      {"Firewood Banksia", Plant::firewood_banksia},
       {"Brittlebush", Plant::brittlebush},
       {"Sickle Bush", Plant::sickle_bush},
       {"Flowering Dogwood", Plant::dogwood},
       {"Jungle Geranium", Plant::jungle_geranium},
       {"Kerda", Plant::kerda},
-      {"Aak", Plant::aak},
-      {"Sage-leaved Rockrose", Plant::rockrose},
       {"Andean Fuchsia", Plant::andean_fuchsia},
       {"Red Angel’s Trumpet", Plant::red_trumpet},
       {"Blushing Bride", Plant::blushing_bride},
       {"King Protea", Plant::king_protea},
-      {"Mānuka", Plant::manuka},
   };
   static constexpr Word<Bloom> blooms[] = {
       {"bells", Bloom::bells},           {"lacecap", Bloom::lacecap},     {"trumpets", Bloom::trumpets},
       {"pincushion", Bloom::pincushion}, {"forsythia", Bloom::forsythia}, {"pendant", Bloom::pendant},
-      {"bracts", Bloom::bracts},
   };
   const Recipe& p = design.recipe;
   const LeafProfile& profile = design.profile;
@@ -60,6 +53,8 @@ Organs::Organs(const Design& design) : shape_(design.shape) {
                                     : organ == "magnolia"              ? 8
                                     : plant_ == Plant::jungle_geranium ? 4
                                                                        : 5);
+  if (!are_chosen_ && p.species == "Brazilian Pepper Tree") across_ = 7, down_ = 8;
+  if (!are_chosen_ && (p.species == "Rio Grande Cherry" || p.species == "Sweet Cherry Tree")) across_ = down_ = 3;
   if (are_chosen_) own_colour_ = Colour(p.organ_colour).toSrgb();
   for (int variant = 0; variant < 4; variant++)
     kinds_[variant] = are_there_ && variant > 1 ? kindOf(variant, design) : Kind::none;
@@ -69,16 +64,15 @@ Organs::Kind Organs::kindOf(int variant, const Design& design) const {
   const Recipe& p = design.recipe;
   const std::string_view organ = organShape(p);
   const bool is_native = !are_chosen_, is_last = variant == 3;
-  if (organ == "bloom" && is_native && (p.species == "Serviceberry" || p.species == "Common Ninebark" ||
-                                        p.species == "American Elderberry" || p.species == "Staghorn Sumac"))
+  if (organ == "bloom" && is_native && (p.species == "Common Ninebark" || p.species == "American Elderberry" ||
+                                        p.species == "Staghorn Sumac"))
     return Kind::panicle;
   if (organ == "cone") return Kind::cone;
   if (are_round_) return Kind::fruit;
   if (isGumBlossom(p)) return Kind::gum;
   if (organ == "wattle") return p.species == "Babul" ? Kind::mimosa : Kind::wattle;
   if (organ == "firebush") return Kind::firebush;
-  if (is_native && (shape_ == Shape::brush || shape_ == Shape::silk))
-    return plant_ == Plant::coast_banksia || plant_ == Plant::firewood_banksia ? Kind::banksia : Kind::plume;
+  if (is_native && (shape_ == Shape::brush || shape_ == Shape::silk)) return Kind::plume;
   if (organ != "bloom") return Kind::corolla;
   if (is_last && (bloom_ == Bloom::bells || bloom_ == Bloom::lacecap || plant_ == Plant::brittlebush))
     return Kind::calyx;
@@ -88,7 +82,6 @@ Organs::Kind Organs::kindOf(int variant, const Design& design) const {
   if (plant_ == Plant::sickle_bush) return Kind::sickle;
   if (bloom_ == Bloom::pendant) return Kind::pendant;
   if (p.species == "Buttonbush") return Kind::buttonbush;
-  if (is_native && p.species == "Poinsettia") return Kind::poinsettia;
   if (plant_ == Plant::king_protea) return Kind::protea;
   if (is_native && design.profile.axillary == "ulmo") return Kind::ulmo;
   if (is_native && design.profile.axillary == "longstalk") return Kind::longstalk;
@@ -121,13 +114,6 @@ Mark Organs::draw(const Spot& p) const {
       break;
     }
     case Kind::firebush: drawFirebush(p, mark); break;
-    case Kind::banksia: {
-      const double edge = (plant_ == Plant::firewood_banksia ? 0.93 - 0.34 * f * f : 0.77) +
-                          0.09 * sin(f * 139 + p.strand.variant) + 0.054 * p.grain;
-      mark.is_leaf = p.is_stem || (f > 0.1 && f < 1 && x < edge * pow(clamp(sin((f - 0.1) * PI / 0.9)), 0.16));
-      mark.vein = 0.4 + 0.23 * cos(f * 163 + 3 * x) + 0.26 * (1 - x);
-      break;
-    }
     case Kind::plume: drawPlume(p, mark); break;
     case Kind::calyx:
       mark.is_leaf = isOnCard(p) && x < 0.47 - 0.21 * f;
@@ -162,11 +148,6 @@ Mark Organs::draw(const Spot& p) const {
       mark.is_leaf = isOnCard(p) && (x < 0.12 || hypot(p.across, (f - 0.93) * 7) < 0.33 || (f < 0.55 && x < 0.87));
       mark.vein = 0.6 * p.midrib();
       break;
-    case Kind::poinsettia:
-      mark.is_leaf =
-          p.is_stem || (isOnCard(p) && x < pow(arch, 0.761) * (1.15 - 0.41 * f) * (1 + 0.094 * sin(f * PI * 6)));
-      mark.vein = exp(-x * 41) + 0.41 * exp(-abs(sin(f * 18 - x * 4)) * 8);
-      break;
     case Kind::protea:
       mark.is_leaf = isOnCard(p) && x < (is_last ? 0.91 - 0.16 * f : 0.94 * pow(arch, 0.7) * (1.3 - 0.72 * f));
       mark.vein = is_last ? 0.39 * pow(abs(cos(18 * x)), 4) : 0.35 * p.midrib() + 0.2 * (1 - x);
@@ -187,8 +168,7 @@ Mark Organs::draw(const Spot& p) const {
 void Organs::drawPanicle(const Spot& p, Mark& mark) const {
   const double f = p.strand.f, x = p.x;
   const double edge =
-      plant_ == Plant::sumac          ? 0.8 * (1 - f * f)
-      : plant_ == Plant::serviceberry ? 0.48 + 0.25 * sin(f * 31)
+      plant_ == Plant::sumac ? 0.8 * (1 - f * f)
       : 0.94 * std::sqrt(max(0.0, 1 - square((f - 0.71) / (plant_ == Plant::elderberry ? 0.155 : 0.29))));
   mark.is_leaf = (x < 0.03 && f < 0.77) || (f > 0.13 && x < edge + 0.15 * (p.speck - 0.5) && edge > 0);
   mark.vein = 0.4 * p.speck;
@@ -208,7 +188,19 @@ void Organs::drawFruit(const Spot& p, Mark& mark) const {
                      : is_apple_                       ? 0.955 - 0.16 * exp(-p.x * 8) + 0.075 * sin(f * 6)
                                                        : 0.932;
   mark.is_leaf = p.is_stem || (isOnCard(p) && radius < rim);
+  if (across_) drawFruitGroup(p, mark);
   mark.vein = 1.32 * clamp(1 - radius * radius) + 0.22 * p.grain;
+}
+
+// Separate small fruit on stalks, like the solid groups that are seen from close by.
+void Organs::drawFruitGroup(const Spot& p, Mark& mark) const {
+  const double f = p.strand.f, row = std::floor(f * down_);
+  const double place = (p.across * 0.5 + 0.5) * across_ + std::fmod(row, 2) * 0.5 +
+                       (across_ > 3 ? 0.3 * sin(row * 5 + p.strand.variant) : 0);
+  const double distance = hypot((std::fmod(place, 1) - 0.5) / across_, (std::fmod(f * down_, 1) - 0.5) / down_) *
+                          max(across_, down_);
+  const bool is_inside = p.x * 0.5 * across_ < across_ * (across_ > 3 ? 0.3 : 0.4) * clamp(1.3 - 0.8 * f);
+  mark.is_leaf = p.is_stem || (isOnCard(p) && f > 0.2 && is_inside && distance < 0.47);
 }
 
 // A cup and stamens with pollen at their tips, as wide as the threads of the model that is seen from close by.
@@ -287,12 +279,9 @@ Colour Organs::petalColour(const Spot& p, const Mark& mark, Colour colour, const
   if (has_berries_) colour = tip * (is_last ? 1.12 : 0.85);
   if (has_bracts_ && fromMiddle(p) < 0.166) colour = {0.76, 0.72, 0.18};
   switch (bloom_) {
-    case Bloom::bracts:
-    case Bloom::forsythia: return tip * (0.85 + 0.28 * f);
     case Bloom::trumpets: return tip * (0.75 + 0.39 * f);
     case Bloom::pincushion: return is_last ? Colour(1, 0.74, 0.14) : tip * (0.76 + 0.35 * f);
-    case Bloom::bells:
-    case Bloom::lacecap: return is_last ? foliage : colour;
+    case Bloom::bells: return is_last ? foliage : colour;
     case Bloom::pendant:
       if (plant_ == Plant::andean_fuchsia) return tip * (is_last ? 0.67 : 1.1);
       if (!has_berries_ && has_funnel_)
@@ -304,15 +293,7 @@ Colour Organs::petalColour(const Spot& p, const Mark& mark, Colour colour, const
   switch (plant_) {
     case Plant::sickle_bush: return is_last ? Colour(1, 0.73, 0.096) : tip;
     case Plant::kerda: return tip * (0.88 + 0.42 * f);
-    case Plant::aak: {
-      const double radius = fromMiddle(p);
-      return Colour(1, 0.95, 0.84).lerp(tip, clamp((radius - 0.38) * 3.4 + 0.87 * exp(-radius * 10)));
-    }
-    case Plant::brittlebush: return is_last ? foliage : fromMiddle(p) < 0.235 ? Colour(0.66, 0.32, 0.042) : tip;
-    case Plant::rockrose: return fromMiddle(p) < 0.22 ? Colour(0.98, 0.68, 0.075) : colour;
     case Plant::blushing_bride: return is_last ? Colour(0.65, 0.24, 0.28) : tip;
-    case Plant::king_protea: return is_last ? colour.lerp({0.91, 0.89, 1}, 0.86) : colour;
-    case Plant::manuka: return colour * (0.44 + 0.56 * smooth(clamp((fromMiddle(p) - 0.11) * 5)));
     default: return colour;
   }
 }

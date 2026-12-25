@@ -125,18 +125,21 @@ bool isBroken(std::string_view habit, double u, double angle, double rank) {
 }
 
 // Snow gathers on what faces up, moss on low branches in the shade.
-void deposit(const Recipe& p, Mesh& mesh, bool is_foliage, const std::vector<uint32_t>& copies) {
+void deposit(const Recipe& p, Mesh& mesh, bool is_foliage, const std::vector<Cap>& caps) {
   const bool is_snow = p.habit == "snow";
   if (!is_snow && (is_foliage || p.habit != "moss")) return;
   const double h = p.height;
-  for (size_t i = 0; i < mesh.corners(); i++) {
+  const auto cover = [&](size_t i, bool is_cut) {
     const V3 at = mesh.position(i), n = mesh.normal(i), colour = mesh.colour(i);
+    // Cut wood has its snow and moss in the picture. Snow only piles up on it.
+    if (is_cut && !(is_snow && n.y > 0.35)) return;
     const double x = at.x / h, y = at.y / h, z = at.z / h;
     const double grain = std::sin(67 * x + 19 * z + std::sin(47 * y)) * std::cos(36 * z + 8 * y) + 0.38 * std::sin(145 * z + 39 * x);
     const double mask = is_snow ? clamp((n.y + (is_foliage ? 0.09 : -0.24) + 0.26 * grain) * 2.6)
                                 : clamp(0.68 - y * 1.23 + 0.57 * n.y + 0.72 * grain + 0.24 * n.z);
     const double thickness = mask * (is_snow ? 0.0031 : 0.0018) * h;
     if (y > 0.002) mesh.setPosition(i, at + V3{n.x, std::max(0.0, n.y), n.z} * thickness);
+    if (is_cut) return;
     const double fade = 1 - mask, light = clamp(0.84 + grain * 0.13 + 0.22 * y);
     if (is_snow) {
       const double tint = mask * light * (is_foliage ? 0.94 : 1.31);
@@ -145,10 +148,26 @@ void deposit(const Recipe& p, Mesh& mesh, bool is_foliage, const std::vector<uin
     } else {
       mesh.setColour(i, {fade * colour.x + mask * 0.51, fade * colour.y + mask * light * 1.55, fade * colour.z + mask * 0.29});
     }
+  };
+  const size_t sides_end = caps.empty() ? mesh.corners() : caps[0].first;
+  // The middle of a cut moves as far as its rim, below any snow of its own.
+  std::vector<V3> before;
+  for (size_t i = sides_end; i < mesh.corners(); i++) before.push_back(mesh.position(i));
+  for (size_t i = 0; i < sides_end; i++) cover(i, false);
+  for (const Cap& cap : caps) {
+    // An end has a normal of its own, but shares the rim that has just moved.
+    V3 shift;
+    for (uint32_t s = 0; s <= uint32_t(cap.sides); s++) {
+      cover(cap.first + s, cap.is_cut);
+      const V3 moved = mesh.position(cap.rim + s);
+      shift += moved - before[cap.first + s - sides_end];
+      mesh.setPosition(cap.first + s, moved);
+    }
+    if (!cap.is_cut) continue;
+    const uint32_t middle = cap.first + uint32_t(cap.sides) + 1;
+    cover(middle, true);
+    mesh.setPosition(middle, mesh.position(middle) + shift * (1.0 / (cap.sides + 1)));
   }
-  // A cut end has a normal of its own, but shares the rim that has just moved.
-  const size_t first = mesh.corners() - copies.size();
-  for (size_t i = 0; i < copies.size(); i++) mesh.setPosition(first + i, mesh.position(copies[i]));
 }
 
 // Turns the whole skeleton with its roots. Branches that touch the soil are pressed flat, or most of the crown

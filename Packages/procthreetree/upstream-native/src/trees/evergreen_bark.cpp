@@ -1,11 +1,12 @@
 // The bark of palms, tree ferns, cypresses, yew, kauri and a few more: those that plants/evergreens.js knows.
-// Ported from plants/evergreen-bark.js.
+// Ported from plants/evergreen-bark.js, and the tree ferns of New Zealand from the end of
+// plants/countries/new-zealand/tree-ferns.js.
 #include "../table.hpp"
 #include "bark_patterns.hpp"
 
 namespace treegen {
 
-using std::cos, std::floor, std::max, std::sin;
+using std::abs, std::cos, std::floor, std::max, std::min, std::sin;
 
 namespace {
 
@@ -38,9 +39,10 @@ BarkPattern rootMat(const BarkKind& kind, const Noise& noise) {
 // at the border of the picture.
 BarkPattern leafBases(const BarkKind& kind, const Noise& noise) {
   const bool is_silver = kind.species == "Silver Tree Fern", is_canary = kind.species == "Canary Island Date Palm";
-  const bool is_phoenix = is_canary || kind.species == "Date Palm";
-  const int rows = kind.period(is_silver ? 4 : is_canary ? 6 : 8);
-  const int columns = kind.period(is_silver ? 7 : is_canary ? 3 : 4);
+  const bool is_cycad = kind.species == "Madagascar Cycad";
+  const bool is_deep = is_canary || is_cycad || kind.species == "Date Palm" || kind.species == "Jelly Palm";
+  const int rows = kind.period(is_silver ? 4 : is_canary ? 6 : is_cycad ? 25 : 8);
+  const int columns = kind.period(is_silver ? 7 : is_canary ? 3 : is_cycad ? 7 : 4);
   const int fibre_columns = kind.period(85), fibre_rows = kind.period(7);
   return carved(kind, [=, &noise](const BarkSample& s, double u, double v) {
     const double across = columns * (u + 0.074 * s.grain + 0.037 * s.chip) + 0.06 * s.grit + 0.14 * s.drift;
@@ -60,9 +62,11 @@ BarkPattern leafBases(const BarkKind& kind, const Noise& noise) {
     }
     const double bevel = max(fadeWhole(a - 0.1, 0.18), fadeWhole(b - 0.1, 0.18));
     const double top = a - floor(a) + b - floor(b) - 1;
-    return BarkCut{.groove = (is_phoenix ? 0.76 : 0.46) * outer,
+    const double stain = 0.27 * top + 0.31 * bevel - 0.24 * outer + 0.43 * fibres + 0.53 * s.drift;
+    // Old stems of a cycad are dark, with the scars packed close together.
+    return BarkCut{.groove = (is_deep ? 0.76 : 0.46) * outer,
                    .lift = 0.186 * bevel + 0.194 * top + 0.19 * fibres,
-                   .stain = 0.27 * top + 0.31 * bevel - 0.24 * outer + 0.43 * fibres + 0.53 * s.drift,
+                   .stain = is_cycad ? 0.6 * stain - 0.36 : stain,
                    .fleck = clamp(0.5 + 0.46 * top - outer)};
   });
 }
@@ -114,17 +118,39 @@ BarkPattern folds(const BarkKind& kind, const Noise& noise) {
   });
 }
 
-// Thin flakes that fall off a kauri, and ochre sheets on a quiver tree.
+// The pale grey skin of a kauri is dimpled as if by a hammer. Small round flakes drop from it and leave darker or
+// rusty scars that soon turn grey again.
+BarkPattern hammered(const BarkKind& kind, const Noise& noise) {
+  const int columns = kind.period(12), rows = kind.period(16);
+  const int small_columns = kind.period(25), small_rows = kind.period(32);
+  const int dent_columns = kind.period(24), dent_rows = kind.period(27), lines = kind.period(9);
+  return carved(kind, [=, &noise](BarkSample& s, double u, double v) {
+    const double a = u + 0.02 * s.grain + 0.004 * s.chip, b = v + 0.016 * s.drift + 0.004 * s.grit;
+    const double dent = clamp(1.7 * noise.cells(a, b, dent_columns, dent_rows));
+    const double plate = max(markAt(noise, a, b, columns, rows, 0.36),
+                             markAt(noise, a + 0.27, b + 0.41, small_columns, small_rows, 0.3));
+    const double scar = clamp(6 * plate + 1.3 * s.chip), rim = plate > 0 ? fadeWhole(clamp(plate) - 0.1, 0.1) : 0;
+    const double rust = scar * clamp(2.6 * noise.noise(a, b, columns, rows) - 0.9);
+    const double line = fadeWhole(lines * v + 0.4 * s.drift + 0.1 * s.grain, 0.022) *
+                        clamp(3 * noise.noise(u, v, 7, lines) - 1.2);
+    s.tint = {1.26 + 0.17 * rust, 1.34 - 0.09 * rust, 1.49 - 0.36 * rust};
+    return BarkCut{.groove = 0.3 * rim + 0.3 * line,
+                   .lift = -0.07 * dent - 0.05 * scar + 0.05 * s.chip,
+                   .stain = 0.1 * s.drift + 0.08 * s.chip - 0.07 * dent - 0.12 * scar - 0.16 * line};
+  });
+}
+
+// Thin flakes that fall off a yellowwood, and ochre sheets on a quiver tree.
 BarkPattern flakes(const BarkKind& kind, const Noise& noise) {
-  const bool is_kauri = kind.species == "Kauri", is_quiver = kind.species == "Quiver Tree";
+  const bool is_quiver = kind.species == "Quiver Tree";
   const int columns = kind.period(is_quiver ? 9 : 8), rows = kind.period(is_quiver ? 7 : 8);
   return carved(kind, [=, &noise](const BarkSample& s, double, double) {
     const double islands = noise.noise(s.x, s.y, columns, rows) + 0.12 * s.chip + 0.049 * s.grit;
-    const double plate = islands * (is_kauri ? 3.7 : 3.1);
+    const double plate = islands * 3.1;
     const double seam = fadeWhole(plate, 0.112), lip = fadeWhole(plate - 0.09, 0.108), age = floor(plate) / 3;
-    return BarkCut{.groove = (is_quiver ? 0.72 : is_kauri ? 0.34 : 0.56) * seam,
+    return BarkCut{.groove = (is_quiver ? 0.72 : 0.56) * seam,
                    .lift = 0.155 * lip + 0.14 * age + 0.09 * s.chip,
-                   .stain = (age - 0.5) * (is_kauri ? 0.33 : 0.46) + 0.23 * lip - 0.21 * seam,
+                   .stain = (age - 0.5) * 0.46 + 0.23 * lip - 0.21 * seam,
                    .fleck = clamp(age + lip * 0.41)};
   });
 }
@@ -186,10 +212,50 @@ BarkPattern splits(const BarkKind& kind, const Noise& noise) {
   });
 }
 
+// Rows of six-sided scars of fronds on a mamaku, each with a pale rim and small pits.
+BarkPattern frondScars(const BarkKind& kind, const Noise& noise) {
+  return carved(kind, [&noise](const BarkSample& s, double u, double v) {
+    const double w = v * 6 + 0.05 * s.chip, foot = floor(w);
+    double hex = 9, across = 0, along = 0;
+    for (const double row : {foot, foot + 1}) {
+      const double q = u * 6 + (int(row) & 1) * 0.5 + 0.06 * s.grain, dx = q - floor(q) - 0.5, dy = w - row;
+      const double near = 2 * max(abs(dx), 0.5 * abs(dx) + 0.75 * abs(dy));
+      if (near < hex) hex = near, across = dx, along = dy;
+    }
+    const double scar = clamp((0.66 - hex) * 9), rim = clamp(1 - abs(hex - 0.7) * 8), gap = clamp((hex - 0.86) * 7);
+    const double pit =
+        clamp(1 - 8 * min(std::hypot(across, along + 0.12), std::hypot(abs(across) - 0.17, along - 0.04)));
+    const double fibre = noise.noise(s.x, s.y, 97, 23) - 0.5;
+    return BarkCut{.groove = 0.62 * gap + 0.34 * pit,
+                   .lift = 0.38 * rim + 0.12 * scar + 0.24 * fibre + 0.1 * s.grit,
+                   .stain = 0.75 * rim + 0.42 * scar - 0.28 * gap - 0.4 * pit + 0.4 * fibre + 0.2 * s.drift};
+  });
+}
+
+// Matted roots and fibres of the other tree ferns there. Whekī-ponga has the thickest and softest mat.
+BarkPattern mattedRoots(const BarkKind& kind, const Noise& noise) {
+  const bool is_thick = kind.species == "Whekī-ponga";
+  const int columns = is_thick ? 83 : 119, rows = is_thick ? 9 : 15, tangle_rows = is_thick ? 21 : 37;
+  return carved(kind, [=, &noise](const BarkSample& s, double, double) {
+    const double roots = noise.noise(s.x + 0.013 * s.grain, s.y, columns, rows) - 0.5;
+    const double tangle = noise.noise(s.x + 0.03 * s.chip, s.y, 47, tangle_rows) - 0.5;
+    const double line = clamp(1 - abs(roots + 0.15 * s.grit) * 7), knot = clamp(1 - abs(tangle) * 9);
+    return BarkCut{.groove = 0.42 * line + 0.24 * knot,
+                   .lift = 0.42 * roots + 0.3 * tangle + 0.2 * s.chip,
+                   .stain = 0.7 * roots + 0.42 * tangle + 0.2 * s.drift - 0.08};
+  });
+}
+
 }  // namespace
 
 BarkPattern evergreenBark(const BarkKind& kind, const Noise& noise) {
   const std::string_view name = kind.species;
+  if (kind.type == "fibrous") {
+    if (name == "Mamaku") return frondScars(kind, noise);
+    if (isOneOf(name, {"Whekī", "Whekī-ponga", "Kātote"})) return mattedRoots(kind, noise);
+  }
+  // A stout palm or cycad keeps the stubs of its old leaves down to the ground.
+  if (kind.type == "ringed" && isOneOf(name, {"Jelly Palm", "Madagascar Cycad"})) return leafBases(kind, noise);
   if (!tables::evergreens(name).is("barkType", kind.type)) return {};
   if (name == "Tasmanian Tree Fern") return rootMat(kind, noise);
   if (isOneOf(name, {"Canary Island Date Palm", "Date Palm", "Bismarck Palm", "Doum Palm", "Silver Tree Fern"}))
@@ -197,7 +263,8 @@ BarkPattern evergreenBark(const BarkKind& kind, const Noise& noise) {
   if (kind.type == "ringed" || isOneOf(name, {"Cuban Royal Palm", "Siberian Fir", "Dragon's Blood Tree"}))
     return rings(kind, noise);
   if (name == "Monkey Puzzle") return folds(kind, noise);
-  if (isOneOf(name, {"Kauri", "Quiver Tree", "Outeniqua Yellowwood"})) return flakes(kind, noise);
+  if (name == "Kauri") return hammered(kind, noise);
+  if (isOneOf(name, {"Quiver Tree", "Outeniqua Yellowwood"})) return flakes(kind, noise);
   if (name == "Windmill Palm") return sheaths(kind, noise);
   if (name == "English Yew") return yewBark(kind, noise);
   return splits(kind, noise);

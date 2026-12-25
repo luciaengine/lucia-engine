@@ -41,7 +41,6 @@ class FlowerPainter {
   void bells(const Bloom& b);
   void trout(const Bloom& b);
   void bracts(const Bloom& b);
-  void raceme(const Bloom& b);
   void iris(const Bloom& b);
   void open(const Bloom& b);
 
@@ -50,9 +49,9 @@ class FlowerPainter {
   const FlowerRow s_{cover_};
   const std::string_view form_ = s_.form;
   const bool is_torch_ = form_ == "torch", is_bells_ = form_ == "bells", is_trout_ = form_ == "trout";
-  const bool is_bract_ = form_ == "bract", is_raceme_ = form_ == "raceme";
+  const bool is_bract_ = form_ == "bract";
   const bool is_iris_ = form_ == "iris" || is_bells_ || is_torch_;
-  const bool has_rosette_ = is_trout_ || isOneOf(form_, {"eye", "wool", "gerbera", "ice", "primrose", "woodPoppy"});
+  const bool has_rosette_ = is_trout_ || form_ == "eye";
   const Colour core_ = bytesOf(cover_.text("core"));
   Painter draw_;
   Random random_;
@@ -60,11 +59,11 @@ class FlowerPainter {
 };
 
 void FlowerPainter::draw() {
-  const double usual = is_iris_ || is_raceme_ || is_bract_ || is_trout_ ? 4 : 7;
+  const double usual = is_iris_ || is_bract_ || is_trout_ ? 4 : 7;
   const double share = p_.variant == "peak" ? 1.66 : p_.variant == "sparse" ? 0.5 : 1;
   const int count = int(max(1.0, rounded(p_.density * s_.stems.value_or(usual) * share)));
   const double lean = p_.variant == "windswept" ? 0.19 : 0;
-  const bool is_low = is_raceme_ || is_bract_ || is_torch_ || is_bells_;
+  const bool is_low = is_bract_ || is_torch_ || is_bells_;
   for (int i = 0; i < count; i++) {
     const double d = (i + 0.18 + 0.64 * random_()) / count * 2 - 1;
     const double x = 0.5 + d * 0.35 + lean * (1 - 0.78 * abs(d));
@@ -117,18 +116,15 @@ void FlowerPainter::sideLeaves(double u, double v, double t, int k, const Colour
     }
     return;
   }
-  if (is_bract_ || form_ == "marsh" || form_ == "fiveSpot") {
+  if (is_bract_ || form_ == "fiveSpot") {
     if (k % 4 != 1 || k >= 11) return;
     const double dx = (k == 5 ? -1 : 1) * (0.09 + 0.1 * random_());
-    draw_.blade(u, v, dx, is_bract_ ? 0.31 : 0.084, 0.05,
-                is_bract_             ? 0.055
-                : form_ == "fiveSpot" ? 0.044
-                                      : 0.076,
+    draw_.blade(u, v, dx, is_bract_ ? 0.31 : 0.084, 0.05, is_bract_ ? 0.055 : 0.044,
                 stem * (0.7 + random_() * 0.62));
     return;
   }
   if (is_iris_ || has_rosette_ || k >= 12 || random_() <= 0.19) return;
-  const bool is_fine = form_ == "cup" || form_ == "anemone" || form_ == "tickseed";
+  const bool is_fine = form_ == "cup" || form_ == "tickseed";
   const double side = k % 2 ? 1 : -1, length = (0.066 + 0.145 * random_()) * (1 - 0.77 * t);
   const double width = is_fine ? 0.006 : 0.011 + 0.012 * random_();
   const Colour leaf = stem * (0.8 + 0.48 * random_());
@@ -144,13 +140,12 @@ void FlowerPainter::sideLeaves(double u, double v, double t, int k, const Colour
 
 void FlowerPainter::head(const Bloom& b) {
   if (isOneOf(form_, {"lip", "orchid", "lilyStar"})) return spike(b);
-  if (isOneOf(form_, {"lilyGlobe", "starGlobe", "ball", "whorlTube"})) return ball(b);
-  if (isOneOf(form_, {"snowdrop", "spur", "reflex"})) return hanging(b);
+  if (form_ == "lilyGlobe" || form_ == "whorlTube") return ball(b);
+  if (form_ == "snowdrop") return hanging(b);
   if (is_torch_) return torch(b);
   if (is_bells_) return bells(b);
   if (is_trout_) return trout(b);
   if (is_bract_) return bracts(b);
-  if (is_raceme_) return raceme(b);
   if (form_ == "iris") return iris(b);
   open(b);
 }
@@ -171,7 +166,7 @@ void FlowerPainter::spike(const Bloom& b) {
 void FlowerPainter::ball(const Bloom& b) {
   for (int i = 0; i < s_.count; i++) {
     const double t = sqrt((i + 1.0) / s_.count), a = i * 2.4 + b.angle;
-    const double u = b.x + b.size * t * cos(a), v = b.y + b.size * t * sin(a) * (form_ == "ball" ? 1 : 0.71);
+    const double u = b.x + b.size * t * cos(a), v = b.y + b.size * t * sin(a) * 0.71;
     draw_.stroke(b.x, b.y, u, v, 0.002, b.size * 0.093, b.stem, b.petals);
     for (int k = 0; k < 5; k++)
       draw_.stroke(u, v, u + b.size * 0.31 * cos(1.26 * k), v + b.size * 0.31 * sin(1.26 * k), b.size * 0.05,
@@ -181,14 +176,13 @@ void FlowerPainter::ball(const Bloom& b) {
 }
 
 void FlowerPainter::hanging(const Bloom& b) {
-  const double h = form_ == "reflex" ? 1 : -1, u = b.x + b.size * 0.64 * cos(b.angle), y = b.y - b.size * 0.22;
+  const double u = b.x + b.size * 0.64 * cos(b.angle), y = b.y - b.size * 0.22;
   draw_.stroke(b.x, b.y, u, y, 0.003, 0.003, b.stem);
   for (int k = 0; k < s_.count; k++) {
     const double dx = b.size * cos(k * 2 * PI / s_.count + b.angle) * 0.55;
-    draw_.blade(u, y, dx, h * b.size, 0.021, b.size * 0.184, b.petals);
-    if (form_ == "spur") draw_.stroke(u, b.y, u + dx * 0.54, b.y + b.size * 0.73, b.size * 0.128, 0.001, b.petals);
+    draw_.blade(u, y, dx, -b.size, 0.021, b.size * 0.184, b.petals);
   }
-  draw_.dot(u, y + b.size * h * 0.62, b.size * 0.15, core_);
+  draw_.dot(u, y - b.size * 0.62, b.size * 0.15, core_);
 }
 
 void FlowerPainter::torch(const Bloom& b) {
@@ -236,23 +230,6 @@ void FlowerPainter::bracts(const Bloom& b) {
   }
 }
 
-void FlowerPainter::raceme(const Bloom& b) {
-  for (int k = 0; k < 23; k++) {
-    const double t = k / 23.0, u = b.x + 0.058 * (1 - 0.81 * t) * sin(k * 2.4), v = b.y + t * 0.29;
-    draw_.stroke(b.x, b.y, b.x, v, 0.003, 0.001, b.stem, b.petals);
-    draw_.stroke(b.x, v - 0.01, u, v, 0.001, 0.002, b.stem, b.petals);
-    if (t > 0.73) {
-      draw_.dot(u, v, 0.006, b.petals);
-      continue;
-    }
-    for (int j = 0; j < 4; j++) {
-      const double a = j * PI / 2 + b.angle + k, r = b.size * (0.78 - 0.53 * t);
-      draw_.stroke(u, v, u + r * cos(a), v + r * sin(a), 0.003, r * 0.39, b.petals * 0.7, b.petals);
-      draw_.dot(u, v, 0.0035, core_);
-    }
-  }
-}
-
 void FlowerPainter::iris(const Bloom& b) {
   for (const double side : {-1.0, 0.0, 1.0}) {
     draw_.blade(b.x, b.y, side * b.size * 0.63, b.size * (side ? 0.86 : 1.11), 0, 0.016, b.petals);
@@ -264,10 +241,10 @@ void FlowerPainter::iris(const Bloom& b) {
 // Petals around a disc, seen at an angle.
 void FlowerPainter::open(const Bloom& b) {
   const auto& [x, y, size, angle, stem, petals] = b;
-  const bool is_cup = isOneOf(form_, {"goblet", "chalice", "cup", "lily", "fiveSpot", "woodPoppy"});
-  const bool is_hat = form_ == "hat", is_star = form_ == "star", is_wool = form_ == "wool", is_eye = form_ == "eye";
+  const bool is_cup = isOneOf(form_, {"goblet", "chalice", "cup", "fiveSpot"});
+  const bool is_hat = form_ == "hat", is_star = form_ == "star", is_eye = form_ == "eye";
   const bool has_white_tips = cover_.has("whiteTips");
-  const double width = size * (is_cup ? 0.45 : is_star || is_wool ? 0.27 : 2.2 / s_.count);
+  const double width = size * (is_cup ? 0.45 : is_star ? 0.27 : 2.2 / s_.count);
   const double tilt = 0.44 + 0.53 * random_();
   for (int k = 0; k < s_.count; k++) {
     const double a = k * 2 * PI / s_.count + angle;
@@ -280,18 +257,12 @@ void FlowerPainter::open(const Bloom& b) {
     draw_.stroke(x, y, x + dx * 0.87, y + dy * 0.87, 0.0016, 0.0004, shade * 0.52, shade * 1.02);
     if (form_ == "rayBand") draw_.stroke(x, y, x + dx * 0.63, y + dy * 0.63, 0.008, width, {95, 26, 18}, core_);
     if (form_ == "flannel") draw_.dot(x + dx, y + dy, width * 0.45, stem);
-    if (form_ == "ice")
-      draw_.stroke(x, y, x + dx * 0.46, y + dy * 0.46, size * 0.06, width * 1.4, {255, 240, 226}, shade);
     if (form_ == "fiveSpot") draw_.dot(x + dx * 0.5, y + dy * 0.5, size * 0.106, {88, 12, 55});
     if (is_eye) draw_.stroke(x, y, x + dx * 0.44, y + dy * 0.44, 0.003, 0.009, core_);
-    if (form_ == "lily")
-      for (int spot = 1; spot < 4; spot++) draw_.dot(x + dx * spot * 0.16, y + dy * spot * 0.16, 0.0025, core_);
   }
   const double r = size * (is_cup ? 0.19 : is_hat ? 0.34 : 0.255);
   if (is_hat) draw_.stroke(x, y, x, y + size * 1.09, size * 0.21, size * 0.117, core_);
   if (form_ == "corona") draw_.stroke(x, y, x + size * 0.57, y + 0.012, size * 0.17, size * 0.32, core_);
-  if (is_wool)
-    for (int j = 0; j < 6; j++) draw_.dot(x + r * cos(j * PI / 3), y + r * 0.78 * sin(j * PI / 3), 0.01, core_);
   draw_.dot(x, y, r, is_eye ? Colour(222, 140, 34) : core_);
   for (int k = 0; k < 24; k++) {
     const double u = x + r * 0.82 * cos(k * 2.4) * random_(), v = y + r * 0.72 * sin(k * 2.4) * random_();
