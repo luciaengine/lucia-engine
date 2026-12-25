@@ -1492,6 +1492,7 @@ add_subdirectory(Packages/gameplay-abilities)
 add_subdirectory(Packages/dialogue-and-cutscenes)
 add_subdirectory(Packages/inventory-system)
 add_subdirectory(Packages/llm-npcs)
+add_subdirectory(Packages/game-feel)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because

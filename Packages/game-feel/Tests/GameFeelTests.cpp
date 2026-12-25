@@ -1,0 +1,308 @@
+#include "GameFeel.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+
+namespace GameEngine::GameFeel
+{
+namespace
+{
+
+bool IsFiniteVector(const Mathematics::Vector3& v)
+{
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+void ExpectOutputFinite(const GameFeelOutput& out)
+{
+    EXPECT_TRUE(std::isfinite(out.EffectiveDt));
+    EXPECT_TRUE(std::isfinite(out.TimeScale));
+    EXPECT_TRUE(std::isfinite(out.HitstopRemainingSeconds));
+    EXPECT_TRUE(IsFiniteVector(out.VisualScale));
+    EXPECT_TRUE(std::isfinite(out.VisualVolume));
+    EXPECT_TRUE(IsFiniteVector(out.RecoilOffset));
+    EXPECT_TRUE(IsFiniteVector(out.ShakeOffset));
+    EXPECT_TRUE(std::isfinite(out.ShakeTrauma));
+    EXPECT_TRUE(std::isfinite(out.ShakeIntensity));
+    EXPECT_TRUE(std::isfinite(out.FlashIntensity));
+    EXPECT_TRUE(std::isfinite(out.CoyoteRemainingSeconds));
+}
+
+TEST(GameFeelHitstop, StackPoliciesExtendMaxAndReplace)
+{
+    HitstopController hitstop;
+
+    hitstop.Trigger(0.05f, 0.0f, 0.0f, HitstopStackPolicy::Extend);
+    EXPECT_TRUE(hitstop.IsActive());
+    EXPECT_NEAR(hitstop.GetFreezeRemainingSeconds(), 0.05f, 1e-5f);
+
+    // Extend adds durations together.
+    hitstop.Trigger(0.04f, 0.0f, 0.0f, HitstopStackPolicy::Extend);
+    EXPECT_NEAR(hitstop.GetFreezeRemainingSeconds(), 0.09f, 1e-5f);
+
+    // Max ignores a shorter trigger and keeps the longer remaining freeze.
+    hitstop.Trigger(0.03f, 0.0f, 0.0f, HitstopStackPolicy::Max);
+    EXPECT_NEAR(hitstop.GetFreezeRemainingSeconds(), 0.09f, 1e-5f);
+
+    // Max upgrades when the new trigger is longer.
+    hitstop.Trigger(0.12f, 0.0f, 0.0f, HitstopStackPolicy::Max);
+    EXPECT_NEAR(hitstop.GetFreezeRemainingSeconds(), 0.12f, 1e-5f);
+
+    // Replace overwrites remaining duration and freeze time scale directly.
+    hitstop.Trigger(0.02f, 0.01f, 0.25f, HitstopStackPolicy::Replace);
+    EXPECT_NEAR(hitstop.GetFreezeRemainingSeconds(), 0.02f, 1e-5f);
+    EXPECT_NEAR(hitstop.GetRecoveryRemainingSeconds(), 0.01f, 1e-5f);
+    EXPECT_NEAR(hitstop.GetTimeScale(), 0.25f, 1e-5f);
+}
+
+TEST(GameFeelHitstop, FreezeAndUnscaledRecoveryRampToOne)
+{
+    HitstopController hitstop;
+    hitstop.Trigger(0.03f, 0.08f, 0.05f, HitstopStackPolicy::Replace);
+
+    // During freeze, effective dt is scaled by freezeTimeScale (0.05).
+    const float firstDt = hitstop.Tick(0.016f);
+    EXPECT_NEAR(firstDt, 0.016f * 0.05f, 1e-6f);
+    EXPECT_TRUE(hitstop.IsFrozen());
+
+    // Finish freeze; transition into recovery ramp.
+    const float secondDt = hitstop.Tick(0.014f);
+    EXPECT_NEAR(secondDt, 0.014f * 0.05f, 1e-6f);
+    EXPECT_FALSE(hitstop.IsFrozen());
+    EXPECT_TRUE(hitstop.IsActive());
+
+    // Verify recovery ramp rises monotonically from freeze scale back to 1.0.
+    float previousScale = hitstop.GetTimeScale();
+    for (int i = 0; i < 6; ++i)
+    {
+        hitstop.Tick(0.016f);
+        const float nextScale = hitstop.GetTimeScale();
+        EXPECT_GE(nextScale, previousScale - 1e-6f);
+        previousScale = nextScale;
+    }
+
+    EXPECT_FALSE(hitstop.IsActive());
+    EXPECT_NEAR(hitstop.GetTimeScale(), 1.0f, 1e-5f);
+    EXPECT_NEAR(hitstop.Tick(0.016f), 0.016f, 1e-6f);
+}
+
+TEST(GameFeelCoyoteTime, GraceWindowAndSingleConsumption)
+{
+    CoyoteTimeTracker coyote;
+    coyote.SetGraceDuration(0.10f);
+
+    coyote.Update(true, 0.016f);
+    EXPECT_TRUE(coyote.CanJump());
+    EXPECT_NEAR(coyote.GetRemainingSeconds(), 0.10f, 1e-5f);
+
+    // Walk off ledge: still jumpable within grace duration.
+    coyote.Update(false, 0.04f);
+    EXPECT_TRUE(coyote.CanJump());
+    EXPECT_NEAR(coyote.GetRemainingSeconds(), 0.06f, 1e-5f);
+
+    // Jump consumes coyote window immediately and blocks a second mid-air jump.
+    EXPECT_TRUE(coyote.ConsumeJump());
+    EXPECT_FALSE(coyote.CanJump());
+    EXPECT_FALSE(coyote.ConsumeJump());
+    EXPECT_TRUE(coyote.WasConsumed());
+
+    // Advancing while airborne keeps it consumed until landing.
+    coyote.Update(false, 0.01f);
+    EXPECT_FALSE(coyote.CanJump());
+
+    // Landing restores the grace window.
+    coyote.Update(true, 0.016f);
+    EXPECT_TRUE(coyote.CanJump());
+    EXPECT_FALSE(coyote.WasConsumed());
+
+    // Leaving ground and waiting past grace duration expires eligibility.
+    coyote.Update(false, 0.12f);
+    EXPECT_FALSE(coyote.CanJump());
+    EXPECT_FALSE(coyote.ConsumeJump());
+}
+
+TEST(GameFeelInputBuffer, BuffersConsumesAndExpiresActions)
+{
+    InputBuffer buffer;
+    buffer.SetDefaultWindow(0.12f);
+
+    buffer.BufferAction("jump");
+    buffer.BufferAction("dash", 0.05f);
+    EXPECT_EQ(buffer.Size(), 2u);
+    EXPECT_TRUE(buffer.HasBufferedAction("jump"));
+    EXPECT_TRUE(buffer.HasBufferedAction("dash"));
+
+    // Shorter tick expires dash while keeping jump alive.
+    buffer.Tick(0.06f);
+    EXPECT_FALSE(buffer.HasBufferedAction("dash"));
+    EXPECT_FALSE(buffer.ConsumeBufferedAction("dash"));
+    EXPECT_TRUE(buffer.HasBufferedAction("jump"));
+    EXPECT_NEAR(buffer.GetRemainingTime("jump"), 0.06f, 1e-5f);
+
+    // Consuming jump removes it immediately so it cannot fire twice.
+    EXPECT_TRUE(buffer.ConsumeBufferedAction("jump"));
+    EXPECT_FALSE(buffer.ConsumeBufferedAction("jump"));
+    EXPECT_TRUE(buffer.Empty());
+
+    // Re-buffering with a shorter window keeps the longer active remaining window.
+    buffer.BufferAction("attack", 0.10f);
+    buffer.BufferAction("attack", 0.04f);
+    EXPECT_NEAR(buffer.GetRemainingTime("attack"), 0.10f, 1e-5f);
+
+    // Empty action names are ignored safely.
+    buffer.BufferAction("");
+    EXPECT_FALSE(buffer.HasBufferedAction(""));
+    EXPECT_FALSE(buffer.ConsumeBufferedAction(""));
+}
+
+TEST(GameFeelSquashStretch, PreservesVolumeAndDecaysToRest)
+{
+    SquashStretchSpring spring;
+    spring.Configure(260.0f, 20.0f, 0.45f, 1.95f);
+
+    // Jump impulse stretches Y > 1 and narrows X/Z < 1 while preserving unit volume.
+    spring.AddImpulse(6.0f);
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        const Mathematics::Vector3 s = spring.Tick(1.0f / 60.0f);
+        EXPECT_NEAR(s.x * s.y * s.z, 1.0f, 1e-4f);
+        EXPECT_GE(s.y, spring.GetMinScale() - 1e-4f);
+        EXPECT_LE(s.y, spring.GetMaxScale() + 1e-4f);
+    }
+    EXPECT_GT(spring.GetScale().y, 1.05f);
+    EXPECT_LT(spring.GetScale().x, 0.98f);
+
+    // Extreme negative impulse clamps cleanly at min scale without breaking volume conservation.
+    spring.AddImpulse(-100.0f);
+    const Mathematics::Vector3 clamped = spring.Tick(0.05f);
+    EXPECT_GE(clamped.y, spring.GetMinScale() - 1e-4f);
+    EXPECT_NEAR(clamped.x * clamped.y * clamped.z, 1.0f, 1e-4f);
+
+    // Over time, the damped spring settles cleanly back to (1, 1, 1).
+    for (int frame = 0; frame < 90; ++frame)
+    {
+        spring.Tick(1.0f / 60.0f);
+    }
+    const Mathematics::Vector3 settled = spring.GetScale();
+    EXPECT_NEAR(settled.x, 1.0f, 1e-2f);
+    EXPECT_NEAR(settled.y, 1.0f, 1e-2f);
+    EXPECT_NEAR(settled.z, 1.0f, 1e-2f);
+    EXPECT_NEAR(spring.GetVolume(), 1.0f, 1e-4f);
+}
+
+TEST(GameFeelImpactJuice, TraumaSquaredShakeBoundsAndFlashEnvelope)
+{
+    GameFeelSettings settings = MakePresetSettings(GameFeelPreset::HeavyBrawler);
+    settings.ShakeAmplitude = 0.40f;
+    settings.ShakeTrauma = 1.0f;
+    settings.FlashDurationMs = 100.0f;
+    ImpactJuiceController controller(settings);
+
+    controller.TriggerImpact(1.0f, Mathematics::Vector3(-1.0f, 0.0f, 0.0f), 1.0f);
+    const GameFeelOutput initial = controller.Evaluate();
+    ExpectOutputFinite(initial);
+    EXPECT_NEAR(initial.ShakeIntensity, initial.ShakeTrauma * initial.ShakeTrauma, 1e-5f);
+    EXPECT_GT(initial.FlashIntensity, 0.5f);
+    EXPECT_LE(std::abs(initial.ShakeOffset.x), settings.ShakeAmplitude + 1e-5f);
+    EXPECT_LE(std::abs(initial.ShakeOffset.y), settings.ShakeAmplitude + 1e-5f);
+    EXPECT_LE(std::abs(initial.ShakeOffset.z), settings.ShakeAmplitude + 1e-5f);
+
+    // Verify shake stays bounded and flash decays monotonically to zero.
+    float previousFlash = initial.FlashIntensity;
+    for (int frame = 0; frame < 40; ++frame)
+    {
+        const GameFeelOutput step = controller.Tick(1.0f / 60.0f);
+        ExpectOutputFinite(step);
+        EXPECT_LE(std::abs(step.ShakeOffset.x), settings.ShakeAmplitude + 1e-5f);
+        EXPECT_LE(std::abs(step.ShakeOffset.y), settings.ShakeAmplitude + 1e-5f);
+        EXPECT_LE(std::abs(step.ShakeOffset.z), settings.ShakeAmplitude + 1e-5f);
+        EXPECT_NEAR(step.VisualVolume, 1.0f, 1e-4f);
+        EXPECT_LE(step.FlashIntensity, previousFlash + 1e-5f);
+        previousFlash = step.FlashIntensity;
+    }
+
+    EXPECT_NEAR(controller.Evaluate().FlashIntensity, 0.0f, 1e-5f);
+    EXPECT_NEAR(controller.Evaluate().ShakeTrauma, 0.0f, 1e-5f);
+    EXPECT_NEAR(controller.Evaluate().ShakeOffset.Length(), 0.0f, 1e-5f);
+}
+
+TEST(GameFeelSafety, HandlesNaNInfAndNegativeDeltaTime)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float negInf = -std::numeric_limits<float>::infinity();
+
+    EXPECT_EQ(SanitizeDt(nan), 0.0f);
+    EXPECT_EQ(SanitizeDt(inf), 0.0f);
+    EXPECT_EQ(SanitizeDt(negInf), 0.0f);
+    EXPECT_EQ(SanitizeDt(-0.016f), 0.0f);
+
+    GameFeelSettings badSettings;
+    badSettings.HitstopMs = nan;
+    badSettings.CoyoteMs = -50.0f;
+    badSettings.BufferMs = inf;
+    badSettings.SpringStiffness = nan;
+    badSettings.SpringDamping = negInf;
+    badSettings.MinScale = 2.0f;
+    badSettings.MaxScale = 0.2f;
+    badSettings.ShakeTrauma = 99.0f;
+    badSettings.ShakeAmplitude = nan;
+    badSettings.FlashDurationMs = -10.0f;
+    badSettings.Sanitize();
+
+    EXPECT_TRUE(std::isfinite(badSettings.HitstopMs));
+    EXPECT_GE(badSettings.CoyoteMs, 0.0f);
+    EXPECT_TRUE(std::isfinite(badSettings.BufferMs));
+    EXPECT_TRUE(std::isfinite(badSettings.SpringStiffness));
+    EXPECT_TRUE(std::isfinite(badSettings.SpringDamping));
+    EXPECT_LT(badSettings.MinScale, badSettings.MaxScale);
+    EXPECT_LE(badSettings.ShakeTrauma, 1.0f);
+    EXPECT_TRUE(std::isfinite(badSettings.ShakeAmplitude));
+    EXPECT_GE(badSettings.FlashDurationMs, 0.0f);
+
+    ImpactJuiceController controller(badSettings);
+    controller.TriggerImpact(nan, Mathematics::Vector3(nan, inf, negInf), nan);
+    ExpectOutputFinite(controller.Tick(nan));
+    ExpectOutputFinite(controller.Tick(inf));
+    ExpectOutputFinite(controller.Tick(-1.0f));
+}
+
+TEST(GameFeelPresets, AllPresetsAreDistinctAndProduceResponsiveJuice)
+{
+    const GameFeelSettings crisp = MakePresetSettings(GameFeelPreset::CrispAction);
+    const GameFeelSettings heavy = MakePresetSettings(GameFeelPreset::HeavyBrawler);
+    const GameFeelSettings platformer = MakePresetSettings(GameFeelPreset::SnappyPlatformer);
+
+    EXPECT_NE(crisp, heavy);
+    EXPECT_NE(crisp, platformer);
+    EXPECT_NE(heavy, platformer);
+
+    // Heavy brawler hits harder with longer hitstop than snappy platformer.
+    EXPECT_GT(heavy.HitstopMs, crisp.HitstopMs);
+    EXPECT_GT(crisp.HitstopMs, platformer.HitstopMs);
+    // Snappy platformer grants a wider coyote window than heavy brawler.
+    EXPECT_GT(platformer.CoyoteMs, heavy.CoyoteMs);
+
+    ImpactJuiceController controller;
+    controller.ApplyPreset(GameFeelPreset::HeavyBrawler);
+    controller.TriggerHeavyCrit();
+    const GameFeelOutput critOut = controller.Tick(1.0f / 60.0f);
+    ExpectOutputFinite(critOut);
+    EXPECT_TRUE(critOut.HitstopActive);
+    EXPECT_GT(critOut.ShakeIntensity, 0.0f);
+    EXPECT_GT(critOut.FlashIntensity, 0.0f);
+    EXPECT_GT(critOut.RecoilOffset.Length(), 0.0f);
+
+    controller.Reset();
+    const GameFeelOutput resetOut = controller.Evaluate();
+    ExpectOutputFinite(resetOut);
+    EXPECT_FALSE(resetOut.HitstopActive);
+    EXPECT_NEAR(resetOut.ShakeTrauma, 0.0f, 1e-5f);
+    EXPECT_NEAR(resetOut.FlashIntensity, 0.0f, 1e-5f);
+    EXPECT_NEAR(resetOut.VisualVolume, 1.0f, 1e-5f);
+}
+
+} // namespace
+} // namespace GameEngine::GameFeel

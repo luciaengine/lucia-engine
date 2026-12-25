@@ -1,0 +1,25 @@
+<UIElement class="game-feel-root">
+  <UIElement class="game-feel-header">
+    <Label id="GameFeelTitle" class="game-feel-title" text="Game Feel" />
+    <Button id="GameFeelResetButton" class="small secondary" text="Reset" tooltip="Reset simulation state and restore default tuning" />
+  </UIElement>
+  <Label id="GameFeelSubtitle" class="game-feel-subtitle" text="Hitstop freeze-frames, coyote time, input buffer, volume-preserving squash-and-stretch, flash, and trauma-squared shake." />
+  <UIElement class="game-feel-trigger-row">
+    <Button id="GameFeelLightHitButton" class="small secondary" text="Light Hit" tooltip="Trigger a crisp light impact pulse" />
+    <Button id="GameFeelHeavyCritButton" class="small primary" text="Heavy Crit" tooltip="Trigger a heavy impact with hitstop, recoil, flash, and trauma shake" />
+    <Button id="GameFeelJumpButton" class="small secondary" text="Jump" tooltip="Consume coyote/ground window and stretch vertically" />
+    <Button id="GameFeelLandButton" class="small secondary" text="Land" tooltip="Mark grounded and squash horizontally on impact" />
+    <Button id="GameFeelStepButton" class="small secondary" text="Step 16ms" tooltip="Advance the workbench simulation by 16 milliseconds" />
+  </UIElement>
+  <UIElement class="game-feel-metrics-card">
+    <Label id="GameFeelMetricTiming" class="game-feel-metric-line" text="Effective Dt: 0 ms | Hitstop: 0 ms (Idle)" />
+    <Label id="GameFeelMetricScale" class="game-feel-metric-line" text="Scale: (1.00, 1.00, 1.00) | Vol: 1.000" />
+    <Label id="GameFeelMetricFlashShake" class="game-feel-metric-line" text="Flash: 0.0% | Shake: (0.000, 0.000, 0.000)" />
+    <Label id="GameFeelMetricCoyote" class="game-feel-metric-summary" text="Coyote Window: 110 ms (Ready)" />
+  </UIElement>
+  <UIElement class="game-feel-scroll-host">
+    <ScrollView id="GameFeelScroll" class="inspector-scrollview">
+      <UIElement id="GameFeelFields" class="game-feel-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

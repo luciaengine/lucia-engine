@@ -1,0 +1,26 @@
+{
+  "name": "game-feel",
+  "version": "0.1.0",
+  "displayName": "Game Feel",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Hitstop freeze-frame and recovery ramp controller, coyote time grace window, named input buffer, volume-preserving squash-and-stretch spring, directional recoil, flash envelope, and trauma-squared micro-shake.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "GameFeel",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "GameFeel.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}
