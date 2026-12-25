@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <numbers>
 
 namespace GameEngine::TerrainECS
 {
@@ -575,6 +576,136 @@ FinestSurfaceHeightRead SampleFinestSurfaceHeight(ECS::World& world, const Mathe
         return read;
     read.Sampled = query.SampleHeight(point, SurfaceHeightPolicy::AcceptCoarse, out);
     return read;
+}
+
+bool SurfaceHeightQuery::SampleSurfaceProperties(const Mathematics::WorldPosition& worldPoint,
+                                                 SurfaceHeightPolicy policy,
+                                                 TerrainSurfaceSample& out) const
+{
+    SurfaceHeightSample center{};
+    if (!SampleHeight(worldPoint, policy, center))
+        return false;
+
+    out = TerrainSurfaceSample{};
+    out.Height = center.Height;
+    out.Level = center.Level;
+    out.Detail = center.Detail;
+
+    if (IsSpherical())
+    {
+        const float64 dx = worldPoint.X - m_Sphere.Center.X;
+        const float64 dy = worldPoint.Y - m_Sphere.Center.Y;
+        const float64 dz = worldPoint.Z - m_Sphere.Center.Z;
+        const float64 len = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (len > 1.0e-6)
+            out.Normal = {static_cast<float32>(dx / len), static_cast<float32>(dy / len),
+                          static_cast<float32>(dz / len)};
+        return true;
+    }
+
+    const float32 stepX = std::max(LatticeSpacingX(), 0.25f);
+    const float32 stepZ = std::max(LatticeSpacingZ(), 0.25f);
+    const float32 stepAvg = 0.5f * (stepX + stepZ);
+
+    SurfaceHeightSample sPx{}, sNx{}, sPz{}, sNz{};
+    const bool hasPx = SampleHeight({worldPoint.X + stepX, worldPoint.Y, worldPoint.Z}, policy, sPx);
+    const bool hasNx = SampleHeight({worldPoint.X - stepX, worldPoint.Y, worldPoint.Z}, policy, sNx);
+    const bool hasPz = SampleHeight({worldPoint.X, worldPoint.Y, worldPoint.Z + stepZ}, policy, sPz);
+    const bool hasNz = SampleHeight({worldPoint.X, worldPoint.Y, worldPoint.Z - stepZ}, policy, sNz);
+
+    float32 dhdx = 0.0f;
+    if (hasPx && hasNx)
+        dhdx = (sPx.Height - sNx.Height) / (2.0f * stepX);
+    else if (hasPx)
+        dhdx = (sPx.Height - center.Height) / stepX;
+    else if (hasNx)
+        dhdx = (center.Height - sNx.Height) / stepX;
+
+    float32 dhdz = 0.0f;
+    if (hasPz && hasNz)
+        dhdz = (sPz.Height - sNz.Height) / (2.0f * stepZ);
+    else if (hasPz)
+        dhdz = (sPz.Height - center.Height) / stepZ;
+    else if (hasNz)
+        dhdz = (center.Height - sNz.Height) / stepZ;
+
+    const float32 invLen = 1.0f / std::sqrt(dhdx * dhdx + 1.0f + dhdz * dhdz);
+    out.Normal = {-dhdx * invLen, invLen, -dhdz * invLen};
+    const float32 gradMag = std::hypot(dhdx, dhdz);
+    out.SlopeDegrees = std::atan(gradMag) * (180.0f / std::numbers::pi_v<float32>);
+
+    const float32 hPx = hasPx ? sPx.Height : center.Height;
+    const float32 hNx = hasNx ? sNx.Height : center.Height;
+    const float32 hPz = hasPz ? sPz.Height : center.Height;
+    const float32 hNz = hasNz ? sNz.Height : center.Height;
+    const float32 neighborMean = 0.25f * (hPx + hNx + hPz + hNz);
+    // Positive = convex ridge/crest, negative = concave basin/gully.
+    out.Curvature = (center.Height - neighborMean) / stepAvg;
+
+    if (m_WholeMap != nullptr && m_WholeMap->SplatmapWidth >= 2u && m_WholeMap->SplatmapHeight >= 2u &&
+        m_FootprintSizeX > 0.0f && m_FootprintSizeZ > 0.0f)
+    {
+        const size_t required = static_cast<size_t>(m_WholeMap->SplatmapWidth) *
+                                static_cast<size_t>(m_WholeMap->SplatmapHeight) * 4u;
+        if (m_WholeMap->Splatmap.size() >= required)
+        {
+            const float32 u = std::clamp(
+                static_cast<float32>((worldPoint.X - m_Shape.Corner.ExactX()) / m_FootprintSizeX), 0.0f, 1.0f);
+            const float32 v = std::clamp(
+                static_cast<float32>((worldPoint.Z - m_Shape.Corner.ExactZ()) / m_FootprintSizeZ), 0.0f, 1.0f);
+            const float32 sx = u * static_cast<float32>(m_WholeMap->SplatmapWidth - 1u);
+            const float32 sz = v * static_cast<float32>(m_WholeMap->SplatmapHeight - 1u);
+            const uint32 x0 = static_cast<uint32>(std::floor(sx));
+            const uint32 z0 = static_cast<uint32>(std::floor(sz));
+            const uint32 x1 = std::min(x0 + 1u, m_WholeMap->SplatmapWidth - 1u);
+            const uint32 z1 = std::min(z0 + 1u, m_WholeMap->SplatmapHeight - 1u);
+            const float32 fx = sx - static_cast<float32>(x0);
+            const float32 fz = sz - static_cast<float32>(z0);
+
+            const auto tap = [this](uint32 x, uint32 z, uint32 c) -> float32
+            {
+                const size_t idx =
+                    (static_cast<size_t>(z) * static_cast<size_t>(m_WholeMap->SplatmapWidth) + x) * 4u + c;
+                return static_cast<float32>(m_WholeMap->Splatmap[idx]) * (1.0f / 255.0f);
+            };
+
+            float32 sum = 0.0f;
+            for (uint32 c = 0u; c < 4u; ++c)
+            {
+                const float32 w0 = Math::Lerp(tap(x0, z0, c), tap(x1, z0, c), fx);
+                const float32 w1 = Math::Lerp(tap(x0, z1, c), tap(x1, z1, c), fx);
+                out.SplatWeights[c] = Math::Lerp(w0, w1, fz);
+                sum += out.SplatWeights[c];
+            }
+            if (sum > 1.0e-5f)
+            {
+                const float32 invSum = 1.0f / sum;
+                uint32 bestSlot = 0u;
+                float32 bestWeight = -1.0f;
+                for (uint32 c = 0u; c < 4u; ++c)
+                {
+                    out.SplatWeights[c] *= invSum;
+                    if (out.SplatWeights[c] > bestWeight)
+                    {
+                        bestWeight = out.SplatWeights[c];
+                        bestSlot = c;
+                    }
+                }
+                out.DominantMaterialSlot = bestSlot;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool SampleTerrainSurface(ECS::World& world, const Mathematics::WorldPosition& point, SurfaceHeightPolicy policy,
+                          TerrainSurfaceSample& out)
+{
+    const SurfaceHeightQuery query = ResolveSurfaceHeightQuery(world, point);
+    if (!query.IsValid() && !query.IsSpherical())
+        return false;
+    return query.SampleSurfaceProperties(point, policy, out);
 }
 
 void RequestSurfaceHeightWindow(const Mathematics::WorldPosition& center)

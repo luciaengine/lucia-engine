@@ -14,6 +14,9 @@ void RegisterLakeSurfaceInspector();
 // Registers the dedicated component inspector for Shallow Water ponds.
 void RegisterShallowWaterInspector();
 
+// Registers the dedicated component inspector for ProceduralGraphRef scatter entities.
+void RegisterProceduralGraphInspector();
+
 // Registers the editor traits of the components that need only names, a category, a tooltip and style classes.
 void RegisterBuiltInComponentTraits();
 

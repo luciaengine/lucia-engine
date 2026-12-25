@@ -122,6 +122,7 @@ public:
 private:
     GraphNodeRegistry();
     void RegisterGameLogicTypes();
+    void RegisterProceduralGeometryTypes();
     void RegisterMaterialConstantsAndOrganization();
     void RegisterMaterialTypesFromShaderGraph(const std::shared_ptr<const ShaderGraph::SgNodeLibraryIndex>& index);
     std::weak_ptr<const ShaderGraph::SgNodeLibraryIndex> m_MaterialLibrary;

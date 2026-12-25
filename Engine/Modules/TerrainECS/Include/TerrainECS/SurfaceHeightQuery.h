@@ -10,6 +10,7 @@
 #include "Mathematics/WorldPosition.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <span>
 #include <vector>
 
@@ -53,6 +54,21 @@ struct SurfaceHeightSample
 {
     float32 Height = 0.0f; ///< world meters
     uint32 Level = 0;      ///< the pyramid level that answered (0 the finest)
+    SurfaceHeightDetail Detail = SurfaceHeightDetail::Finest;
+};
+
+/// Unified terrain surface sample for procedural placement, rules, and physics helpers:
+/// height, unit normal, slope in degrees, discrete curvature (positive = convex ridge,
+/// negative = concave valley/gully), and normalized 4-channel splat weights.
+struct TerrainSurfaceSample
+{
+    float32 Height = 0.0f;
+    Mathematics::Vector3 Normal{0.0f, 1.0f, 0.0f};
+    float32 SlopeDegrees = 0.0f;
+    float32 Curvature = 0.0f;
+    std::array<float32, 4> SplatWeights{1.0f, 0.0f, 0.0f, 0.0f};
+    uint32 DominantMaterialSlot = 0u;
+    uint32 Level = 0u;
     SurfaceHeightDetail Detail = SurfaceHeightDetail::Finest;
 };
 
@@ -147,6 +163,12 @@ public:
     /// error does not grow with that offset.
     bool SampleHeight(const Mathematics::WorldPosition& worldPoint, SurfaceHeightPolicy policy,
                       SurfaceHeightSample& out) const;
+
+    /// Samples height, normal, slope (degrees), curvature (discrete Laplacian), and whole-map
+    /// splat weights at `worldPoint`. Uses central differences at the finest lattice spacing
+    /// (clamped to >= 0.25 m), falling back to one-sided differences along footprint edges.
+    bool SampleSurfaceProperties(const Mathematics::WorldPosition& worldPoint, SurfaceHeightPolicy policy,
+                                 TerrainSurfaceSample& out) const;
 
     /// Whether `worldPoint` (its X and Z) lies on the footprint. Outside it there is no ground and never
     /// will be; inside it a false SampleHeight is a page still on its way, which a caller waits out.
@@ -353,6 +375,11 @@ struct FinestSurfaceHeightRead
 /// stays Coarse where the store has no level-0 page there.
 FinestSurfaceHeightRead SampleFinestSurfaceHeight(ECS::World& world, const Mathematics::WorldPosition& point,
                                                   const SurfaceHeightQuery& query, SurfaceHeightSample& out);
+
+/// Resolves the terrain covering `point` and samples height, normal, slope, curvature, and
+/// splat weights (when backed by a whole-map splatmap).
+bool SampleTerrainSurface(ECS::World& world, const Mathematics::WorldPosition& point, SurfaceHeightPolicy policy,
+                          TerrainSurfaceSample& out);
 
 /// Keeps a CPU window of finest height pages around `center` at the next height-page Update, for
 /// every paged terrain (TerrainPages::RequestReaderWindow): a reader that needs the finest

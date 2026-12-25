@@ -167,6 +167,7 @@ void RegisterBuiltInInspectors()
     RegisterTerrainInspector();
     RegisterTerrainModifierInspectors();
     RegisterTerrainColorZoneInspector();
+    RegisterProceduralGraphInspector();
     RegisterSplineInspectors();
     RegisterSplinePlacementInspector();
     RegisterSplineFenceInspector();

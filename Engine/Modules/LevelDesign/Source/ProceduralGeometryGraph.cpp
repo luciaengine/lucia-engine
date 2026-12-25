@@ -2,8 +2,11 @@
 
 #include "LevelDesign/MeshOps.h"
 #include "LevelDesign/SdfModel.h"
+#include "Mathematics/Interpolation.h"
+#include "Mathematics/Vector2.h"
 #include "Noise/ValueNoise2D.h"
 #include "Types/FlatMap.h"
+#include "Types/StringUtils.h"
 
 #include <nlohmann/json.hpp>
 
@@ -11,6 +14,8 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace GameEngine::LevelDesign
@@ -266,9 +271,219 @@ struct EvaluatorState
 
 float32 SampleGround(const ProceduralEvalContext& ctx, float32 x, float32 z)
 {
+    if (ctx.SampleSurface)
+    {
+        const ProceduralSurfaceSample s = ctx.SampleSurface(x, z);
+        if (s.Valid)
+            return s.Height;
+    }
     if (ctx.SampleSurfaceHeight)
         return ctx.SampleSurfaceHeight(x, z);
     return ctx.BoundsOrigin.y;
+}
+
+ProceduralSurfaceSample SampleSurfaceFull(const ProceduralEvalContext& ctx, float32 x, float32 z)
+{
+    if (ctx.SampleSurface)
+        return ctx.SampleSurface(x, z);
+
+    ProceduralSurfaceSample sample{};
+    if (!ctx.SampleSurfaceHeight)
+    {
+        sample.Height = ctx.BoundsOrigin.y;
+        return sample;
+    }
+
+    constexpr float32 kStep = 0.5f;
+    const float32 hC = ctx.SampleSurfaceHeight(x, z);
+    const float32 hPx = ctx.SampleSurfaceHeight(x + kStep, z);
+    const float32 hNx = ctx.SampleSurfaceHeight(x - kStep, z);
+    const float32 hPz = ctx.SampleSurfaceHeight(x, z + kStep);
+    const float32 hNz = ctx.SampleSurfaceHeight(x, z - kStep);
+
+    const float32 dhdx = (hPx - hNx) / (2.0f * kStep);
+    const float32 dhdz = (hPz - hNz) / (2.0f * kStep);
+    const float32 invLen = 1.0f / std::sqrt(dhdx * dhdx + 1.0f + dhdz * dhdz);
+
+    sample.Height = hC;
+    sample.Normal = {-dhdx * invLen, invLen, -dhdz * invLen};
+    sample.SlopeDegrees = std::atan(std::hypot(dhdx, dhdz)) * (180.0f / kPi);
+    sample.Curvature = (hC - 0.25f * (hPx + hNx + hPz + hNz)) / kStep;
+    sample.Valid = true;
+    return sample;
+}
+
+Mathematics::Quaternion RotationFromUpAligned(const Mathematics::Quaternion& baseRot,
+                                              const Mathematics::Vector3& targetNormal,
+                                              float32 alignStrength)
+{
+    const float32 strength = Math::Clamp01(alignStrength);
+    if (strength <= 1.0e-4f)
+        return baseRot;
+
+    const float32 nLen = targetNormal.Length();
+    if (nLen <= 1.0e-5f)
+        return baseRot;
+    const Mathematics::Vector3 up{0.0f, 1.0f, 0.0f};
+    const Mathematics::Vector3 n = targetNormal * (1.0f / nLen);
+    const float32 dot = std::clamp(up.x * n.x + up.y * n.y + up.z * n.z, -1.0f, 1.0f);
+    if (dot >= 0.9999f)
+        return baseRot;
+
+    Mathematics::Vector3 axis{up.y * n.z - up.z * n.y,
+                              up.z * n.x - up.x * n.z,
+                              up.x * n.y - up.y * n.x};
+    float32 axisLen = axis.Length();
+    if (axisLen <= 1.0e-5f)
+        axis = {1.0f, 0.0f, 0.0f};
+    else
+        axis = axis * (1.0f / axisLen);
+
+    const float32 angle = std::acos(dot) * strength;
+    return (Mathematics::Quaternion::FromAxisAngle(axis, angle) * baseRot).Normalized();
+}
+
+void ApplySurfaceToPoint(ProceduralPoint& pt, const ProceduralSurfaceSample& sample,
+                         float32 heightOffset, float32 alignStrength)
+{
+    pt.Position.y = sample.Height + heightOffset;
+    pt.Normal = sample.Normal;
+    pt.SlopeDegrees = sample.SlopeDegrees;
+    pt.Curvature = sample.Curvature;
+    pt.TerrainLayerWeights = sample.SplatWeights;
+    pt.DominantTerrainLayer = sample.DominantMaterialSlot;
+    if (alignStrength > 1.0e-4f)
+        pt.Rotation = RotationFromUpAligned(pt.Rotation, sample.Normal, alignStrength);
+}
+
+std::vector<std::string> SplitLowerTokens(std::string_view csv)
+{
+    std::vector<std::string> tokens;
+    size_t start = 0;
+    while (start <= csv.size())
+    {
+        const size_t comma = csv.find(',', start);
+        const std::string_view part = (comma == std::string_view::npos)
+            ? csv.substr(start)
+            : csv.substr(start, comma - start);
+        const std::string trimmed = ToLowerAscii(TrimWhitespace(std::string(part)));
+        if (!trimmed.empty())
+            tokens.push_back(trimmed);
+        if (comma == std::string_view::npos)
+            break;
+        start = comma + 1;
+    }
+    return tokens;
+}
+
+bool MatchesAnyToken(std::string_view value, const std::vector<std::string>& tokens)
+{
+    if (tokens.empty())
+        return true;
+    const std::string lower = ToLowerAscii(value);
+    for (const std::string& tok : tokens)
+    {
+        if (lower.find(tok) != std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+bool MatchesFootprintFilters(const ProceduralSceneFootprint& fp,
+                             const std::vector<std::string>& nameTokens,
+                             const std::vector<std::string>& categoryTokens,
+                             const std::vector<std::string>& tagTokens)
+{
+    return MatchesAnyToken(fp.Name, nameTokens) &&
+           MatchesAnyToken(fp.Category, categoryTokens) &&
+           MatchesAnyToken(fp.Tag, tagTokens);
+}
+
+std::vector<std::string> ParamStringList(const json& params, const char* arrayKey, const char* fallbackKey = nullptr)
+{
+    std::vector<std::string> out;
+    if (!params.is_object())
+        return out;
+    if (const auto it = params.find(arrayKey); it != params.end())
+    {
+        if (it->is_array())
+        {
+            for (const auto& entry : *it)
+            {
+                if (entry.is_string())
+                {
+                    const std::string trimmed(TrimWhitespace(entry.get<std::string>()));
+                    if (!trimmed.empty())
+                        out.push_back(trimmed);
+                }
+            }
+        }
+        else if (it->is_string())
+        {
+            const std::string raw = it->get<std::string>();
+            size_t start = 0;
+            while (start <= raw.size())
+            {
+                const size_t comma = raw.find(',', start);
+                const std::string_view part = (comma == std::string::npos)
+                    ? std::string_view(raw).substr(start)
+                    : std::string_view(raw).substr(start, comma - start);
+                const std::string trimmed = TrimWhitespace(std::string(part));
+                if (!trimmed.empty())
+                    out.push_back(trimmed);
+                if (comma == std::string::npos)
+                    break;
+                start = comma + 1;
+            }
+        }
+    }
+    if (out.empty() && fallbackKey != nullptr)
+    {
+        const std::string single = ParamString(params, fallbackKey);
+        if (!single.empty())
+            out.push_back(single);
+    }
+    return out;
+}
+
+std::vector<float32> ParamFloatList(const json& params, const char* key)
+{
+    std::vector<float32> out;
+    if (!params.is_object())
+        return out;
+    const auto it = params.find(key);
+    if (it == params.end())
+        return out;
+    if (it->is_array())
+    {
+        for (const auto& entry : *it)
+        {
+            if (entry.is_number())
+                out.push_back(entry.get<float32>());
+        }
+    }
+    else if (it->is_string())
+    {
+        std::stringstream ss(it->get<std::string>());
+        std::string item;
+        while (std::getline(ss, item, ','))
+        {
+            try
+            {
+                const std::string trimmed(TrimWhitespace(item));
+                if (!trimmed.empty())
+                    out.push_back(std::stof(trimmed));
+            }
+            catch (...) {}
+        }
+    }
+    return out;
+}
+
+uint64 CellKey2D(int32 cx, int32 cz)
+{
+    return (static_cast<uint64>(static_cast<uint32>(cx)) << 32u) |
+           static_cast<uint64>(static_cast<uint32>(cz));
 }
 
 const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
@@ -667,7 +882,116 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
             }
         }
     }
-    // ---- PCG point filters & transforms ----
+    // ---- Terrain & Canopy Samplers ----
+    else if (t == "TerrainSampler")
+    {
+        const float32 pointsPerSqM = std::max(0.0001f, ParamFloat(p, "pointsPerSquareMeter", 0.1f));
+        const float32 looseness = Math::Clamp01(ParamFloat(p, "looseness", 1.0f));
+        const auto extent = ParamVec3(p, "boundsExtent", ctx.BoundsExtent);
+        const auto origin = ParamVec3(p, "origin", ctx.BoundsOrigin);
+        const float32 noiseScale = std::max(0.001f, ParamFloat(p, "noiseScale", 0.1f));
+        const float32 alignToNormal = Math::Clamp01(ParamFloat(p, "alignToNormal", 0.0f));
+        const float32 heightOffset = ParamFloat(p, "heightOffset", 0.0f);
+        const float32 spacing = std::max(0.1f, 1.0f / std::sqrt(pointsPerSqM));
+        const uint32 nx = std::max(1u, static_cast<uint32>(std::floor((extent.x * 2.0f) / spacing)));
+        const uint32 nz = std::max(1u, static_cast<uint32>(std::floor((extent.z * 2.0f) / spacing)));
+
+        uint32 idx = 0u;
+        for (uint32 iz = 0u; iz < nz && out.Points.size() < ctx.MaxPointsPerNode; ++iz)
+        {
+            for (uint32 ix = 0u; ix < nx && out.Points.size() < ctx.MaxPointsPerNode; ++ix)
+            {
+                const uint32 ptSeed = CombineSeed(nodeSeed, idx++);
+                const float32 jx = HashSigned(ptSeed, 1u) * 0.45f * spacing * looseness;
+                const float32 jz = HashSigned(ptSeed, 2u) * 0.45f * spacing * looseness;
+                const float32 x = origin.x - extent.x + (static_cast<float32>(ix) + 0.5f) * spacing + jx;
+                const float32 z = origin.z - extent.z + (static_cast<float32>(iz) + 0.5f) * spacing + jz;
+                const ProceduralSurfaceSample surf = SampleSurfaceFull(ctx, x, z);
+                if (!surf.Valid)
+                    continue;
+
+                ProceduralPoint pt{};
+                pt.Position = {x, surf.Height + heightOffset, z};
+                pt.Density = Noise::ValueNoise2D(x * noiseScale, z * noiseScale, nodeSeed);
+                pt.Seed = ptSeed;
+                ApplySurfaceToPoint(pt, surf, heightOffset, alignToNormal);
+                out.Points.push_back(std::move(pt));
+            }
+        }
+    }
+    else if (t == "CanopySampler")
+    {
+        const auto nameTokens = SplitLowerTokens(ParamString(p, "nameFilter"));
+        const auto categoryTokens = SplitLowerTokens(ParamString(p, "categoryFilter"));
+        const auto tagTokens = SplitLowerTokens(ParamString(p, "tagFilter"));
+        const uint32 pointsPerCanopy = std::max(1u, ParamUint(p, "pointsPerCanopy", 12u));
+        const float32 innerFrac = Math::Clamp01(ParamFloat(p, "innerRadiusFraction", 0.18f));
+        const float32 outerFrac = std::max(innerFrac + 0.01f, ParamFloat(p, "outerRadiusFraction", 1.0f));
+        const float32 canopyScale = std::max(0.1f, ParamFloat(p, "canopyRadiusScale", 1.0f));
+        const float32 fallbackRadius = std::max(0.25f, ParamFloat(p, "canopyRadius", 3.0f));
+        const float32 alignToNormal = Math::Clamp01(ParamFloat(p, "alignToNormal", 0.0f));
+        const float32 heightOffset = ParamFloat(p, "heightOffset", 0.0f);
+        const std::string assignTag = ParamString(p, "outputTag", "under_canopy");
+
+        std::vector<ProceduralSceneFootprint> canopies;
+        if (const NodeOutput* in = evalInputOrAny("points"); in && !in->Points.empty())
+        {
+            canopies.reserve(in->Points.size());
+            for (const ProceduralPoint& src : in->Points)
+            {
+                ProceduralSceneFootprint fp{};
+                fp.Position = src.Position;
+                fp.CanopyRadius = std::max(0.25f, std::max(src.HalfExtents.x, src.HalfExtents.z) * src.Scale.x);
+                if (fp.CanopyRadius <= 0.51f)
+                    fp.CanopyRadius = fallbackRadius;
+                fp.Tag = src.Tag;
+                canopies.push_back(std::move(fp));
+            }
+        }
+        else
+        {
+            for (const ProceduralSceneFootprint& fp : ctx.SceneFootprints)
+            {
+                if (MatchesFootprintFilters(fp, nameTokens, categoryTokens, tagTokens))
+                    canopies.push_back(fp);
+            }
+        }
+
+        uint32 canopyIdx = 0u;
+        for (const ProceduralSceneFootprint& fp : canopies)
+        {
+            ++canopyIdx;
+            const float32 baseR = (fp.CanopyRadius > 0.05f ? fp.CanopyRadius : fallbackRadius) * canopyScale;
+            const float32 rMin = innerFrac * baseR;
+            const float32 rMax = outerFrac * baseR;
+            const float32 rMin2 = rMin * rMin;
+            const float32 rMax2 = rMax * rMax;
+
+            for (uint32 i = 0u; i < pointsPerCanopy && out.Points.size() < ctx.MaxPointsPerNode; ++i)
+            {
+                const uint32 ptSeed = CombineSeed(CombineSeed(nodeSeed, canopyIdx * 977u), i);
+                const float32 angle = HashFloat01(ptSeed, 1u) * 2.0f * kPi;
+                const float32 u = HashFloat01(ptSeed, 2u);
+                const float32 dist = std::sqrt(Math::Lerp(rMin2, rMax2, u));
+                const float32 x = fp.Position.x + std::cos(angle) * dist;
+                const float32 z = fp.Position.z + std::sin(angle) * dist;
+                const ProceduralSurfaceSample surf = SampleSurfaceFull(ctx, x, z);
+                if (!surf.Valid)
+                    continue;
+
+                ProceduralPoint pt{};
+                pt.Position = {x, surf.Height + heightOffset, z};
+                pt.Rotation = Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, HashFloat01(ptSeed, 3u) * 2.0f * kPi);
+                pt.Density = Noise::ValueNoise2D(x * 0.2f, z * 0.2f, nodeSeed);
+                pt.ClusterId = canopyIdx;
+                pt.Tag = assignTag;
+                pt.Seed = ptSeed;
+                ApplySurfaceToPoint(pt, surf, heightOffset, alignToNormal);
+                out.Points.push_back(std::move(pt));
+            }
+        }
+    }
+    // ---- PCG point filters, attributes, clustering & transforms ----
     else if (t == "TransformPoints")
     {
         if (const NodeOutput* in = evalInputOrAny("points"))
@@ -685,30 +1009,29 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
             {
                 ProceduralPoint pt = src;
                 const uint32 s = CombineSeed(src.Seed, nodeSeed);
-                auto lerpF = [](float32 a, float32 b, float32 u) { return a + (b - a) * u; };
-                pt.Position.x += lerpF(offsetMin.x, offsetMax.x, HashFloat01(s, 11u));
-                pt.Position.y += lerpF(offsetMin.y, offsetMax.y, HashFloat01(s, 12u));
-                pt.Position.z += lerpF(offsetMin.z, offsetMax.z, HashFloat01(s, 13u));
+                pt.Position.x += Math::Lerp(offsetMin.x, offsetMax.x, HashFloat01(s, 11u));
+                pt.Position.y += Math::Lerp(offsetMin.y, offsetMax.y, HashFloat01(s, 12u));
+                pt.Position.z += Math::Lerp(offsetMin.z, offsetMax.z, HashFloat01(s, 13u));
 
                 const Mathematics::Vector3 rotDeg{
-                    lerpF(rotMin.x, rotMax.x, HashFloat01(s, 21u)),
-                    lerpF(rotMin.y, rotMax.y, HashFloat01(s, 22u)),
-                    lerpF(rotMin.z, rotMax.z, HashFloat01(s, 23u)),
+                    Math::Lerp(rotMin.x, rotMax.x, HashFloat01(s, 21u)),
+                    Math::Lerp(rotMin.y, rotMax.y, HashFloat01(s, 22u)),
+                    Math::Lerp(rotMin.z, rotMax.z, HashFloat01(s, 23u)),
                 };
                 pt.Rotation = (pt.Rotation * QuaternionFromEulerDegrees(rotDeg)).Normalized();
 
                 if (uniformScale)
                 {
                     const float32 u = HashFloat01(s, 31u);
-                    const float32 sv = lerpF(scaleMin.x, scaleMax.x, u);
+                    const float32 sv = Math::Lerp(scaleMin.x, scaleMax.x, u);
                     pt.Scale = {pt.Scale.x * sv, pt.Scale.y * sv, pt.Scale.z * sv};
                 }
                 else
                 {
                     pt.Scale = {
-                        pt.Scale.x * lerpF(scaleMin.x, scaleMax.x, HashFloat01(s, 31u)),
-                        pt.Scale.y * lerpF(scaleMin.y, scaleMax.y, HashFloat01(s, 32u)),
-                        pt.Scale.z * lerpF(scaleMin.z, scaleMax.z, HashFloat01(s, 33u)),
+                        pt.Scale.x * Math::Lerp(scaleMin.x, scaleMax.x, HashFloat01(s, 31u)),
+                        pt.Scale.y * Math::Lerp(scaleMin.y, scaleMax.y, HashFloat01(s, 32u)),
+                        pt.Scale.z * Math::Lerp(scaleMin.z, scaleMax.z, HashFloat01(s, 33u)),
                     };
                 }
                 pt.Seed = s;
@@ -728,6 +1051,393 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
                 const bool inside = pt.Density >= lo && pt.Density <= hi;
                 if (inside != invert)
                     out.Points.push_back(pt);
+            }
+        }
+    }
+    else if (t == "RandomFilter")
+    {
+        if (const NodeOutput* in = evalInputOrAny("points"))
+        {
+            const float32 keepProb = Math::Clamp01(ParamFloat(p, "keepProbability", 0.25f));
+            const uint32 maxPoints = ParamUint(p, "maxPoints", 0u);
+            const bool invert = ParamBool(p, "invert", false);
+            for (const ProceduralPoint& pt : in->Points)
+            {
+                const float32 roll = HashFloat01(CombineSeed(pt.Seed, nodeSeed), 73u);
+                const bool keep = roll <= keepProb;
+                if (keep != invert)
+                    out.Points.push_back(pt);
+            }
+            if (maxPoints > 0u && out.Points.size() > maxPoints)
+            {
+                std::sort(out.Points.begin(), out.Points.end(),
+                          [nodeSeed](const ProceduralPoint& a, const ProceduralPoint& b)
+                          { return HashU32(CombineSeed(a.Seed, nodeSeed)) < HashU32(CombineSeed(b.Seed, nodeSeed)); });
+                out.Points.resize(maxPoints);
+            }
+        }
+    }
+    else if (t == "TerrainRuleFilter")
+    {
+        if (const NodeOutput* in = evalInputOrAny("points"))
+        {
+            const float32 minHeight = ParamFloat(p, "minHeight", -10000.0f);
+            const float32 maxHeight = ParamFloat(p, "maxHeight", 10000.0f);
+            const float32 minSlope = ParamFloat(p, "minSlopeDeg", 0.0f);
+            const float32 maxSlope = ParamFloat(p, "maxSlopeDeg", 90.0f);
+            const float32 minCurv = ParamFloat(p, "minCurvature", -100.0f);
+            const float32 maxCurv = ParamFloat(p, "maxCurvature", 100.0f);
+            const int32 matSlot = static_cast<int32>(std::lround(ParamFloat(p, "materialSlot", -1.0f)));
+            const float32 minMatWeight = Math::Clamp01(ParamFloat(p, "minMaterialWeight", 0.0f));
+            const bool invert = ParamBool(p, "invert", false);
+
+            for (const ProceduralPoint& pt : in->Points)
+            {
+                bool pass = pt.Position.y >= minHeight && pt.Position.y <= maxHeight &&
+                            pt.SlopeDegrees >= minSlope && pt.SlopeDegrees <= maxSlope &&
+                            pt.Curvature >= minCurv && pt.Curvature <= maxCurv;
+                if (pass && matSlot >= 0 && matSlot < 4)
+                    pass = pt.TerrainLayerWeights[static_cast<size_t>(matSlot)] >= minMatWeight;
+                if (pass != invert)
+                    out.Points.push_back(pt);
+            }
+        }
+    }
+    else if (t == "SpatialExclusionFilter")
+    {
+        if (const NodeOutput* in = evalInputOrAny("points"))
+        {
+            const auto nameTokens = SplitLowerTokens(ParamString(p, "nameFilter"));
+            const auto categoryTokens = SplitLowerTokens(ParamString(p, "categoryFilter"));
+            const auto tagTokens = SplitLowerTokens(ParamString(p, "tagFilter"));
+            const float32 clearance = std::max(0.0f, ParamFloat(p, "clearance", 0.5f));
+            const bool invert = ParamBool(p, "invert", false);
+
+            std::vector<const ProceduralSceneFootprint*> blockers;
+            for (const ProceduralSceneFootprint& fp : ctx.SceneFootprints)
+            {
+                if (MatchesFootprintFilters(fp, nameTokens, categoryTokens, tagTokens))
+                    blockers.push_back(&fp);
+            }
+
+            for (const ProceduralPoint& pt : in->Points)
+            {
+                bool blocked = false;
+                for (const ProceduralSceneFootprint* fp : blockers)
+                {
+                    const float32 r = std::max(0.05f, fp->Radius) + clearance;
+                    const float32 dx = pt.Position.x - fp->Position.x;
+                    const float32 dz = pt.Position.z - fp->Position.z;
+                    if (dx * dx + dz * dz <= r * r)
+                    {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if ((!blocked) != invert)
+                    out.Points.push_back(pt);
+            }
+        }
+    }
+    else if (t == "AssignMeshAttribute")
+    {
+        if (const NodeOutput* in = evalInputOrAny("points"))
+        {
+            const std::vector<std::string> meshes = ParamStringList(p, "meshes", "meshPath");
+            const std::vector<std::string> materials = ParamStringList(p, "materials", "materialPath");
+            const std::vector<float32> weights = ParamFloatList(p, "weights");
+
+            std::vector<float32> cdf;
+            float32 totalWeight = 0.0f;
+            if (!meshes.empty())
+            {
+                cdf.reserve(meshes.size());
+                for (size_t i = 0; i < meshes.size(); ++i)
+                {
+                    const float32 w = (i < weights.size() && weights[i] > 0.0f) ? weights[i] : 1.0f;
+                    totalWeight += w;
+                    cdf.push_back(totalWeight);
+                }
+            }
+
+            out.Points.reserve(in->Points.size());
+            for (const ProceduralPoint& src : in->Points)
+            {
+                ProceduralPoint pt = src;
+                if (!meshes.empty() && totalWeight > 0.0f)
+                {
+                    const float32 r = HashFloat01(CombineSeed(pt.Seed, nodeSeed), 91u) * totalWeight;
+                    size_t pick = meshes.size() - 1u;
+                    for (size_t i = 0; i < cdf.size(); ++i)
+                    {
+                        if (r <= cdf[i])
+                        {
+                            pick = i;
+                            break;
+                        }
+                    }
+                    pt.MeshPath = meshes[pick];
+                    pt.SpeciesIndex = static_cast<int32>(pick);
+                    if (!materials.empty())
+                        pt.MaterialPath = materials[std::min(pick, materials.size() - 1u)];
+                }
+                else if (!materials.empty())
+                {
+                    pt.MaterialPath = materials.front();
+                }
+                out.Points.push_back(std::move(pt));
+            }
+        }
+    }
+    else if (t == "DuplicatePoints")
+    {
+        if (const NodeOutput* in = evalInputOrAny("points"))
+        {
+            const uint32 minCount = ParamUint(p, "minCount", 3u);
+            const uint32 maxCount = std::max(minCount, ParamUint(p, "maxCount", 7u));
+            const float32 minRadius = std::max(0.0f, ParamFloat(p, "minRadius", 0.15f));
+            const float32 maxRadius = std::max(minRadius, ParamFloat(p, "maxRadius", 0.85f));
+            const float32 scaleMin = std::max(0.05f, ParamFloat(p, "scaleMin", 0.7f));
+            const float32 scaleMax = std::max(scaleMin, ParamFloat(p, "scaleMax", 1.25f));
+            const float32 yawJitterDeg = ParamFloat(p, "yawJitterDeg", 360.0f);
+            const float32 tiltJitterDeg = ParamFloat(p, "tiltJitterDeg", 8.0f);
+            const float32 heightOffset = ParamFloat(p, "heightOffset", 0.0f);
+            const float32 alignToNormal = Math::Clamp01(ParamFloat(p, "alignToNormal", 0.0f));
+            const bool keepOriginal = ParamBool(p, "keepOriginal", true);
+            const bool snapToSurface = ParamBool(p, "snapToSurface", true);
+            const bool uniformArea = ParamBool(p, "uniformArea", true);
+
+            uint32 parentIndex = 0u;
+            for (const ProceduralPoint& parent : in->Points)
+            {
+                if (out.Points.size() >= ctx.MaxPointsPerNode)
+                    break;
+                ++parentIndex;
+                const uint32 clusterId = parent.ClusterId != 0u ? parent.ClusterId : parentIndex;
+                if (keepOriginal)
+                {
+                    ProceduralPoint orig = parent;
+                    orig.ClusterId = clusterId;
+                    out.Points.push_back(std::move(orig));
+                }
+
+                const uint32 span = maxCount - minCount + 1u;
+                const uint32 count = minCount + (HashU32(CombineSeed(parent.Seed, nodeSeed)) % span);
+                const float32 rMin2 = minRadius * minRadius;
+                const float32 rMax2 = maxRadius * maxRadius;
+                for (uint32 i = 0u; i < count && out.Points.size() < ctx.MaxPointsPerNode; ++i)
+                {
+                    const uint32 dupSeed = CombineSeed(CombineSeed(parent.Seed, nodeSeed), i + 1u);
+                    const float32 angle = HashFloat01(dupSeed, 1u) * 2.0f * kPi;
+                    const float32 ru = HashFloat01(dupSeed, 2u);
+                    const float32 dist = uniformArea
+                        ? std::sqrt(Math::Lerp(rMin2, rMax2, ru))
+                        : Math::Lerp(minRadius, maxRadius, ru);
+
+                    // Inherit MeshPath, MaterialPath, SpeciesIndex, Tag, and ClusterId from parent.
+                    ProceduralPoint dup = parent;
+                    dup.ClusterId = clusterId;
+                    dup.Seed = dupSeed;
+                    dup.Position.x = parent.Position.x + std::cos(angle) * dist;
+                    dup.Position.z = parent.Position.z + std::sin(angle) * dist;
+                    const float32 sv = Math::Lerp(scaleMin, scaleMax, HashFloat01(dupSeed, 3u));
+                    dup.Scale = {parent.Scale.x * sv, parent.Scale.y * sv, parent.Scale.z * sv};
+
+                    const Mathematics::Vector3 jitterDeg{
+                        HashSigned(dupSeed, 4u) * tiltJitterDeg,
+                        HashFloat01(dupSeed, 5u) * yawJitterDeg,
+                        HashSigned(dupSeed, 6u) * tiltJitterDeg,
+                    };
+                    dup.Rotation = (parent.Rotation * QuaternionFromEulerDegrees(jitterDeg)).Normalized();
+
+                    if (snapToSurface)
+                    {
+                        const ProceduralSurfaceSample surf = SampleSurfaceFull(ctx, dup.Position.x, dup.Position.z);
+                        if (surf.Valid)
+                            ApplySurfaceToPoint(dup, surf, heightOffset, alignToNormal);
+                    }
+                    out.Points.push_back(std::move(dup));
+                }
+            }
+        }
+    }
+    else if (t == "RepelPoints")
+    {
+        if (const NodeOutput* in = evalInputOrAny("points"))
+        {
+            const float32 minDist = std::max(0.01f, ParamFloat(p, "minDistance", 0.25f));
+            const uint32 iterations = std::clamp(ParamUint(p, "iterations", 8u), 1u, 64u);
+            const float32 strength = Math::Clamp01(ParamFloat(p, "strength", 0.55f));
+            const float32 maxDisp = std::max(0.01f, ParamFloat(p, "maxDisplacement", 2.0f));
+            const bool sameClusterOnly = ParamBool(p, "sameClusterOnly", false);
+            const bool useBounds = ParamBool(p, "useBounds", false);
+            const bool snapToSurface = ParamBool(p, "snapToSurface", true);
+            const float32 alignToNormal = Math::Clamp01(ParamFloat(p, "alignToNormal", 0.0f));
+            const float32 heightOffset = ParamFloat(p, "heightOffset", 0.0f);
+            const bool pruneRemaining = ParamBool(p, "pruneRemainingOverlaps", false);
+
+            std::vector<ProceduralPoint> pts = in->Points;
+            std::vector<Mathematics::Vector2> originXZ(pts.size());
+            std::vector<Mathematics::Vector2> deltaXZ(pts.size());
+            for (size_t i = 0; i < pts.size(); ++i)
+                originXZ[i] = {pts[i].Position.x, pts[i].Position.z};
+
+            const float32 cellSize = minDist;
+            const float32 invCell = 1.0f / cellSize;
+            std::unordered_map<uint64, std::vector<size_t>> grid;
+            grid.reserve(pts.size() * 2u + 1u);
+
+            for (uint32 iter = 0u; iter < iterations && pts.size() > 1u; ++iter)
+            {
+                grid.clear();
+                for (size_t i = 0; i < pts.size(); ++i)
+                {
+                    const int32 cx = static_cast<int32>(std::floor(pts[i].Position.x * invCell));
+                    const int32 cz = static_cast<int32>(std::floor(pts[i].Position.z * invCell));
+                    grid[CellKey2D(cx, cz)].push_back(i);
+                    deltaXZ[i] = {0.0f, 0.0f};
+                }
+
+                for (size_t i = 0; i < pts.size(); ++i)
+                {
+                    const int32 cx = static_cast<int32>(std::floor(pts[i].Position.x * invCell));
+                    const int32 cz = static_cast<int32>(std::floor(pts[i].Position.z * invCell));
+                    for (int32 dz = -1; dz <= 1; ++dz)
+                    {
+                        for (int32 dx = -1; dx <= 1; ++dx)
+                        {
+                            const auto it = grid.find(CellKey2D(cx + dx, cz + dz));
+                            if (it == grid.end())
+                                continue;
+                            for (size_t j : it->second)
+                            {
+                                if (j <= i)
+                                    continue;
+                                if (sameClusterOnly && pts[i].ClusterId != pts[j].ClusterId)
+                                    continue;
+
+                                float32 req = minDist;
+                                if (useBounds)
+                                {
+                                    req = std::max(minDist,
+                                        pts[i].HalfExtents.x * pts[i].Scale.x +
+                                        pts[j].HalfExtents.x * pts[j].Scale.x);
+                                }
+
+                                float32 vx = pts[j].Position.x - pts[i].Position.x;
+                                float32 vz = pts[j].Position.z - pts[i].Position.z;
+                                float32 d2 = vx * vx + vz * vz;
+                                if (d2 >= req * req)
+                                    continue;
+
+                                float32 dist = std::sqrt(d2);
+                                if (dist < 1.0e-4f)
+                                {
+                                    const float32 a = HashFloat01(CombineSeed(pts[i].Seed, pts[j].Seed), iter + 1u) * 2.0f * kPi;
+                                    vx = std::cos(a);
+                                    vz = std::sin(a);
+                                    dist = 0.0f;
+                                }
+                                else
+                                {
+                                    vx /= dist;
+                                    vz /= dist;
+                                }
+                                const float32 push = 0.5f * (req - dist) * strength;
+                                deltaXZ[i].x -= vx * push;
+                                deltaXZ[i].y -= vz * push;
+                                deltaXZ[j].x += vx * push;
+                                deltaXZ[j].y += vz * push;
+                            }
+                        }
+                    }
+                }
+
+                for (size_t i = 0; i < pts.size(); ++i)
+                {
+                    pts[i].Position.x += deltaXZ[i].x;
+                    pts[i].Position.z += deltaXZ[i].y;
+                    const float32 ox = pts[i].Position.x - originXZ[i].x;
+                    const float32 oz = pts[i].Position.z - originXZ[i].y;
+                    const float32 od = std::hypot(ox, oz);
+                    if (od > maxDisp)
+                    {
+                        const float32 s = maxDisp / od;
+                        pts[i].Position.x = originXZ[i].x + ox * s;
+                        pts[i].Position.z = originXZ[i].y + oz * s;
+                    }
+                }
+            }
+
+            if (pruneRemaining && pts.size() > 1u)
+            {
+                const float32 pruneDist2 = (minDist * 0.95f) * (minDist * 0.95f);
+                grid.clear();
+                std::vector<ProceduralPoint> kept;
+                kept.reserve(pts.size());
+                for (const ProceduralPoint& cand : pts)
+                {
+                    const int32 cx = static_cast<int32>(std::floor(cand.Position.x * invCell));
+                    const int32 cz = static_cast<int32>(std::floor(cand.Position.z * invCell));
+                    bool overlap = false;
+                    for (int32 dz = -1; dz <= 1 && !overlap; ++dz)
+                    {
+                        for (int32 dx = -1; dx <= 1 && !overlap; ++dx)
+                        {
+                            const auto it = grid.find(CellKey2D(cx + dx, cz + dz));
+                            if (it == grid.end())
+                                continue;
+                            for (size_t idx : it->second)
+                            {
+                                if (sameClusterOnly && kept[idx].ClusterId != cand.ClusterId)
+                                    continue;
+                                const float32 ex = kept[idx].Position.x - cand.Position.x;
+                                const float32 ez = kept[idx].Position.z - cand.Position.z;
+                                if (ex * ex + ez * ez < pruneDist2)
+                                {
+                                    overlap = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!overlap)
+                    {
+                        const size_t newIdx = kept.size();
+                        kept.push_back(cand);
+                        grid[CellKey2D(cx, cz)].push_back(newIdx);
+                    }
+                }
+                pts = std::move(kept);
+            }
+
+            if (snapToSurface)
+            {
+                for (ProceduralPoint& pt : pts)
+                {
+                    const ProceduralSurfaceSample surf = SampleSurfaceFull(ctx, pt.Position.x, pt.Position.z);
+                    if (surf.Valid)
+                        ApplySurfaceToPoint(pt, surf, heightOffset, alignToNormal);
+                }
+            }
+
+            out.Points = std::move(pts);
+        }
+    }
+    else if (t == "AlignToSurface")
+    {
+        if (const NodeOutput* in = evalInputOrAny("points"))
+        {
+            const float32 heightOffset = ParamFloat(p, "heightOffset", 0.0f);
+            const float32 alignStrength = Math::Clamp01(ParamFloat(p, "alignStrength", 1.0f));
+            out.Points.reserve(in->Points.size());
+            for (const ProceduralPoint& src : in->Points)
+            {
+                ProceduralPoint pt = src;
+                const ProceduralSurfaceSample surf = SampleSurfaceFull(ctx, pt.Position.x, pt.Position.z);
+                if (surf.Valid)
+                    ApplySurfaceToPoint(pt, surf, heightOffset, alignStrength);
+                out.Points.push_back(std::move(pt));
             }
         }
     }
@@ -824,38 +1534,38 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
     // ---- Spawners & Output ----
     else if (t == "MeshInstanceSpawner")
     {
-        std::vector<std::string> meshes;
-        if (const auto it = p.find("meshes"); it != p.end() && it->is_array())
-        {
-            for (const auto& entry : *it)
-            {
-                if (entry.is_string() && !entry.get<std::string>().empty())
-                    meshes.push_back(entry.get<std::string>());
-            }
-        }
-        const std::string singleMesh = ParamString(p, "meshPath");
-        if (meshes.empty() && !singleMesh.empty())
-            meshes.push_back(singleMesh);
-        const std::string materialPath = ParamString(p, "materialPath");
+        const std::vector<std::string> meshes = ParamStringList(p, "meshes", "meshPath");
+        const std::vector<std::string> materials = ParamStringList(p, "materials", "materialPath");
+        const std::string defaultMaterial = materials.empty() ? std::string() : materials.front();
 
         if (const NodeOutput* in = evalInputOrAny("points"))
         {
-            if (!meshes.empty())
+            out.Instances.reserve(in->Points.size());
+            for (const ProceduralPoint& pt : in->Points)
             {
-                out.Instances.reserve(in->Points.size());
-                for (const ProceduralPoint& pt : in->Points)
+                std::string chosenMesh = pt.MeshPath;
+                std::string chosenMat = pt.MaterialPath;
+                if (chosenMesh.empty() && !meshes.empty())
                 {
                     const size_t pick = static_cast<size_t>(HashU32(pt.Seed)) % meshes.size();
-                    ProceduralInstance inst{};
-                    inst.MeshPath = meshes[pick];
-                    inst.MaterialPath = materialPath;
-                    inst.SourceNodeId = nodeId;
-                    inst.Position = pt.Position;
-                    inst.Rotation = pt.Rotation;
-                    inst.Scale = pt.Scale;
-                    inst.Seed = pt.Seed;
-                    out.Instances.push_back(std::move(inst));
+                    chosenMesh = meshes[pick];
+                    if (chosenMat.empty() && !materials.empty())
+                        chosenMat = materials[std::min(pick, materials.size() - 1u)];
                 }
+                if (chosenMesh.empty())
+                    continue;
+                if (chosenMat.empty())
+                    chosenMat = defaultMaterial;
+
+                ProceduralInstance inst{};
+                inst.MeshPath = std::move(chosenMesh);
+                inst.MaterialPath = std::move(chosenMat);
+                inst.SourceNodeId = nodeId;
+                inst.Position = pt.Position;
+                inst.Rotation = pt.Rotation;
+                inst.Scale = pt.Scale;
+                inst.Seed = pt.Seed;
+                out.Instances.push_back(std::move(inst));
             }
         }
     }

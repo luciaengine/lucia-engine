@@ -107,6 +107,102 @@ TerrainSurfaceRulesEffect MakeBarrenPlanetRules(float32 minHeightMeters, float32
     return fx;
 }
 
+inline Components::TerrainRuleCondition NoiseBand(float32 minVal, float32 maxVal, float32 feather,
+                                                  float32 frequency, uint32 seed)
+{
+    Components::TerrainRuleCondition c{};
+    c.Kind = Components::TerrainRuleConditionKind::Noise;
+    c.FalloffCurve = Components::TerrainRuleFalloffCurve::Smoothstep;
+    c.Min = minVal;
+    c.Max = maxVal;
+    c.Feather = feather;
+    c.NoiseFrequency = frequency;
+    c.NoiseSeed = seed;
+    return c;
+}
+
+Components::TerrainSurfaceRule LowlandGrassRule()
+{
+    Components::TerrainSurfaceRule rule{};
+    rule.MaterialSlot = kDefaultGrassSlot;
+    rule.ConditionCount = 1;
+    rule.Conditions[0] = SlopeBand(0.0f, kDefaultGrassSlopeMax, kDefaultGrassSlopeFeather);
+    return rule;
+}
+
+Components::TerrainSurfaceRule ForestSoilPatchRule()
+{
+    Components::TerrainSurfaceRule rule{};
+    rule.MaterialSlot = kDefaultDirtSlot;
+    rule.Strength = 0.85f;
+    rule.ConditionCount = 2;
+    rule.Conditions[0] = SlopeBand(0.0f, 24.0f, 8.0f);
+    rule.Conditions[1] = NoiseBand(0.52f, 1.0f, 0.14f, 0.035f, 409u);
+    return rule;
+}
+
+Components::TerrainSurfaceRule AlpineSnowCapRule()
+{
+    Components::TerrainSurfaceRule rule{};
+    rule.MaterialSlot = kDefaultSnowSlot;
+    rule.ConditionCount = 1;
+    rule.Conditions[0] = SlopeBand(0.0f, 26.0f, 8.0f);
+    return rule;
+}
+
+TerrainSurfaceRulesEffect MakeAlpinePlanarRules(float32 minHeightMeters, float32 maxHeightMeters)
+{
+    const float32 heightRange = maxHeightMeters - minHeightMeters;
+    TerrainSurfaceRulesEffect fx{};
+    fx.RuleCount = 4;
+    fx.Rules[0] = LowlandGrassRule();
+    fx.Rules[1].MaterialSlot = kDefaultDirtSlot;
+    fx.Rules[1].Strength = 0.9f;
+    fx.Rules[1].ConditionCount = 2;
+    fx.Rules[1].Conditions[0] = SlopeBand(14.0f, 29.0f, 7.0f);
+    fx.Rules[1].Conditions[1] = NoiseBand(0.35f, 1.0f, 0.18f, 0.025f, 101u);
+    fx.Rules[2].MaterialSlot = kDefaultRockSlot;
+    fx.Rules[2].ConditionCount = 1;
+    fx.Rules[2].Conditions[0] = SlopeBand(26.0f, kSlopeDegreesMax, 9.0f);
+    fx.Rules[3].MaterialSlot = kDefaultSnowSlot;
+    fx.Rules[3].ConditionCount = 2;
+    fx.Rules[3].Conditions[0] = HeightBandMeters(minHeightMeters + 0.72f * heightRange,
+                                                 kDefaultHeightDomainMaxMeters, 0.14f * heightRange);
+    fx.Rules[3].Conditions[1] = SlopeBand(0.0f, 28.0f, 8.0f);
+    return fx;
+}
+
+TerrainSurfaceRulesEffect MakeForestFloorPlanarRules(float32, float32)
+{
+    TerrainSurfaceRulesEffect fx{};
+    fx.RuleCount = 3;
+    fx.Rules[0].MaterialSlot = kDefaultGrassSlot;
+    fx.Rules[0].Replace = true;
+    fx.Rules[1] = ForestSoilPatchRule();
+    fx.Rules[2].MaterialSlot = kDefaultRockSlot;
+    fx.Rules[2].ConditionCount = 1;
+    fx.Rules[2].Conditions[0] = SlopeBand(28.0f, kSlopeDegreesMax, 8.0f);
+    return fx;
+}
+
+TerrainSurfaceRulesEffect MakeAridCanyonPlanarRules(float32 minHeightMeters, float32 maxHeightMeters)
+{
+    const float32 heightRange = maxHeightMeters - minHeightMeters;
+    TerrainSurfaceRulesEffect fx{};
+    fx.RuleCount = 3;
+    fx.Rules[0].MaterialSlot = kDefaultDirtSlot;
+    fx.Rules[0].Replace = true;
+    fx.Rules[1].MaterialSlot = kDefaultRockSlot;
+    fx.Rules[1].ConditionCount = 2;
+    fx.Rules[1].Conditions[0] = SlopeBand(20.0f, kSlopeDegreesMax, 7.0f);
+    fx.Rules[1].Conditions[1] = NoiseBand(0.28f, 1.0f, 0.20f, 0.03f, 707u);
+    fx.Rules[2].MaterialSlot = kDefaultRockSlot;
+    fx.Rules[2].ConditionCount = 1;
+    fx.Rules[2].Conditions[0] = HeightBandMeters(minHeightMeters + 0.78f * heightRange,
+                                                 kDefaultHeightDomainMaxMeters, 0.15f * heightRange);
+    return fx;
+}
+
 constexpr TerrainSurfaceRulePreset kPresets[] = {
     {"Temperate", "Grass on gentle ground, dirt on shoulders, rock on steep ground, snow on high ground.",
      TerrainDomain::Planar, MakeDefaultTerrainSurfaceRules},
@@ -118,6 +214,12 @@ constexpr TerrainSurfaceRulePreset kPresets[] = {
      TerrainDomain::Spherical, MakeIceMoonPlanetRules},
     {"Barren", "Rock everywhere, dirt in gentle lowlands.",
      TerrainDomain::Spherical, MakeBarrenPlanetRules},
+    {"Alpine", "Grass lowlands, noise-broken dirt shoulders, steep rock cliffs, and slope-limited summit snow.",
+     TerrainDomain::Planar, MakeAlpinePlanarRules},
+    {"Forest Floor", "Lush grass base with noise-mottled dirt litter patches and rock on steep banks.",
+     TerrainDomain::Planar, MakeForestFloorPlanarRules},
+    {"Arid Canyon", "Dry dirt flats with noise-varied rock strata on mid-to-steep slopes and ridges.",
+     TerrainDomain::Planar, MakeAridCanyonPlanarRules},
 };
 
 // A whole number of degrees: "57°".
@@ -144,6 +246,16 @@ std::span<const TerrainSurfaceRuleTemplate> TerrainSurfaceRuleTemplates()
          "Rock from " + Degrees(kSteepSlopeMinDegrees) + " of slope, fading in over "
              + Degrees(kSteepSlopeFeatherDegrees) + ".",
          false, SteepRock},
+        {"Lowland Grass",
+         "Grass on gentle slopes up to " + Degrees(kDefaultGrassSlopeMax) + ", fading over "
+             + Degrees(kDefaultGrassSlopeFeather) + ".",
+         false, LowlandGrassRule},
+        {"Forest Soil Patch (Noise)",
+         "Noise-mottled dirt litter patches on slopes under 24\xC2\xB0.",
+         false, ForestSoilPatchRule},
+        {"Alpine Snow Cap",
+         "Snow clinging to slopes gentler than 26\xC2\xB0.",
+         false, AlpineSnowCapRule},
     };
     return kTemplates;
 }

@@ -77,6 +77,11 @@ std::unique_ptr<UIElement> MakeGameLogicGraphPanel()
     return GraphPanel::CreateForKind(GameEngine::Graph::kKindIdGameLogic);
 }
 
+std::unique_ptr<UIElement> MakeProceduralGraphPanel()
+{
+    return GraphPanel::CreateForKind(GameEngine::Graph::kKindIdProceduralGeometry);
+}
+
 // Every panel type a dock-config row may name. Tests/Editor/PanelDefaultTabIconTests
 // reads this table's `{"Key", &MakePanel<Class>}` rows to check each type's tab icon.
 constexpr BuiltInPanelType kBuiltInPanelTypes[] = {
@@ -119,6 +124,7 @@ constexpr BuiltInPanelType kBuiltInPanelTypes[] = {
     {"ShaderGraphPanel", &MakeMaterialGraphPanel},
     {"AnimationGraphPanel", &MakeAnimationGraphPanel},
     {"GameLogicGraphPanel", &MakeGameLogicGraphPanel},
+    {"ProceduralGraphPanel", &MakeProceduralGraphPanel},
 };
 
 constexpr FallbackDockPanel kFallbackDockPanels[] = {
@@ -142,6 +148,7 @@ constexpr FallbackDockPanel kFallbackDockPanels[] = {
     {EditorPanelIds::ShaderErrors, "ShaderErrorsPanel"},
     {EditorPanelIds::AnimationGraph, "AnimationGraphPanel"},
     {EditorPanelIds::GameLogicGraph, "GameLogicGraphPanel"},
+    {EditorPanelIds::ProceduralGraph, "ProceduralGraphPanel"},
     {EditorPanelIds::TilePalette, "TilePalettePanel"},
     {EditorPanelIds::TileSetEditor, "TileSetEditorPanel"},
     {EditorPanelIds::SpriteFramesEditor, "SpriteFramesEditorPanel"},

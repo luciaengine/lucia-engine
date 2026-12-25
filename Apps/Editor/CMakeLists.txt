@@ -445,6 +445,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/OceanDepthCacheSourceInspector.cpp
 	Source/Inspectors/LakeSurfaceInspector.cpp
 	Source/Inspectors/ShallowWaterInspector.cpp
+	Source/Inspectors/ProceduralGraphInspector.cpp
 	Source/Ocean/OceanDepthCacheSave.cpp
 	Source/Inspectors/Particles/ParticleInspector.cpp
 	Source/Inspectors/Particles/Controls/ParticlePreviewControls.cpp
@@ -629,6 +630,7 @@ set(EDITOR_SOURCES
 	Source/ShaderGraph/ShaderGraphPanel.cpp
 	Source/Panels/Animation/AnimationGraphPanel.cpp
 	Source/Panels/GameLogicGraphPanel.cpp
+	Source/Panels/ProceduralGraphPanel.cpp
 		Source/ShaderGraph/MaterialGraph/MaterialGraphPreviewHost.cpp
 
 	# VCS glue (provider-agnostic; providers live in Packages/*-vcs)

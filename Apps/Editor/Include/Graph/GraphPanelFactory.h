@@ -29,6 +29,8 @@ inline const char* GraphDockPanelIdForKind(std::string_view kindId)
         return EditorPanelIds::AnimationGraph;
     if (kindId == Graph::kKindIdGameLogic)
         return EditorPanelIds::GameLogicGraph;
+    if (kindId == Graph::kKindIdProceduralGeometry)
+        return EditorPanelIds::ProceduralGraph;
     return nullptr;
 }
 

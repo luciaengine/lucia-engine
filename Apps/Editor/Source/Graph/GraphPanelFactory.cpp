@@ -4,6 +4,7 @@
 #include "Panels/Animation/AnimationGraphPanel.h"
 #include "Panels/GameLogicGraphPanel.h"
 #include "Panels/GraphPanel.h"
+#include "Panels/ProceduralGraphPanel.h"
 #include "ShaderGraph/ShaderGraphPanel.h"
 
 #include <string>
@@ -19,6 +20,8 @@ std::unique_ptr<GraphPanel> CreateGraphPanelForKind(std::string_view kindId)
         return std::make_unique<AnimationGraphPanel>();
     if (id == Graph::kKindIdGameLogic)
         return std::make_unique<GameLogicGraphPanel>();
+    if (id == Graph::kKindIdProceduralGeometry)
+        return std::make_unique<ProceduralGraphPanel>();
 
     Logger::Log::Error("CreateGraphPanelForKind: unknown kind '{}'", id);
     return nullptr;

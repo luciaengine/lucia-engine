@@ -194,6 +194,177 @@ TEST(ProceduralGeometryGraph, DetectsCyclesCleanly)
     EXPECT_FALSE(result.Diagnostics.empty());
 }
 
+TEST(ProceduralGeometryGraph, CanopyMushroomClustersInheritSpeciesAndRepelApart)
+{
+    const std::string graphJson = R"({
+        "version": 1,
+        "kind": "procedural_geometry",
+        "nodes": [
+            {
+                "id": "canopy",
+                "typeId": "CanopySampler",
+                "parameters": {
+                    "nameFilter": "Oak,Pine",
+                    "categoryFilter": "tree",
+                    "pointsPerCanopy": 20,
+                    "innerRadiusFraction": 0.2,
+                    "outerRadiusFraction": 0.9
+                }
+            },
+            {
+                "id": "thin",
+                "typeId": "RandomFilter",
+                "parameters": { "keepProbability": 0.5, "maxPoints": 6 }
+            },
+            {
+                "id": "slope",
+                "typeId": "TerrainRuleFilter",
+                "parameters": { "maxSlopeDeg": 45.0 }
+            },
+            {
+                "id": "species",
+                "typeId": "AssignMeshAttribute",
+                "parameters": {
+                    "meshes": ["ShroomRed", "ShroomCap", "ShroomMorel"],
+                    "weights": [1.0, 1.0, 1.0]
+                }
+            },
+            {
+                "id": "clusters",
+                "typeId": "DuplicatePoints",
+                "parameters": {
+                    "minCount": 3,
+                    "maxCount": 6,
+                    "minRadius": 0.05,
+                    "maxRadius": 0.35,
+                    "keepOriginal": true,
+                    "snapToSurface": true
+                }
+            },
+            {
+                "id": "repel",
+                "typeId": "RepelPoints",
+                "parameters": {
+                    "minDistance": 0.3,
+                    "iterations": 24,
+                    "strength": 0.7,
+                    "sameClusterOnly": true,
+                    "snapToSurface": true,
+                    "pruneRemainingOverlaps": true
+                }
+            },
+            { "id": "spawn", "typeId": "MeshInstanceSpawner", "parameters": {} },
+            { "id": "out", "typeId": "GeometryOutput", "parameters": {} }
+        ],
+        "links": [
+            { "id": "l1", "sourceNodeId": "canopy", "sourcePortId": "points", "targetNodeId": "thin", "targetPortId": "points" },
+            { "id": "l2", "sourceNodeId": "thin", "sourcePortId": "points", "targetNodeId": "slope", "targetPortId": "points" },
+            { "id": "l3", "sourceNodeId": "slope", "sourcePortId": "points", "targetNodeId": "species", "targetPortId": "points" },
+            { "id": "l4", "sourceNodeId": "species", "sourcePortId": "points", "targetNodeId": "clusters", "targetPortId": "points" },
+            { "id": "l5", "sourceNodeId": "clusters", "sourcePortId": "points", "targetNodeId": "repel", "targetPortId": "points" },
+            { "id": "l6", "sourceNodeId": "repel", "sourcePortId": "points", "targetNodeId": "spawn", "targetPortId": "points" },
+            { "id": "l7", "sourceNodeId": "spawn", "sourcePortId": "instances", "targetNodeId": "out", "targetPortId": "in" }
+        ]
+    })";
+
+    ProceduralEvalContext ctx{};
+    ctx.Seed = 42u;
+    ctx.SampleSurface = [](float32 x, float32 z) -> ProceduralSurfaceSample
+    {
+        ProceduralSurfaceSample s{};
+        s.Height = 0.05f * x + 0.02f * z;
+        s.Normal = {0.0f, 1.0f, 0.0f};
+        s.SlopeDegrees = 3.5f;
+        s.Valid = true;
+        return s;
+    };
+    ctx.SceneFootprints = {
+        {"Oak Tree A", "", "tree", {0.0f, 0.0f, 0.0f}, 0.4f, 3.0f, 5.0f},
+        {"Pine Tree B", "", "tree", {12.0f, 0.0f, 0.0f}, 0.4f, 2.5f, 6.0f},
+        {"Boulder", "", "entity", {-20.0f, 0.0f, 0.0f}, 2.0f, 4.0f, 2.0f},
+    };
+
+    const ProceduralEvalResult runA = EvaluateProceduralGeometryGraphJson(graphJson, ctx);
+    const ProceduralEvalResult runB = EvaluateProceduralGeometryGraphJson(graphJson, ctx);
+    ASSERT_TRUE(runA.Success);
+    ASSERT_GT(runA.Instances.size(), 6u);
+    ASSERT_EQ(runA.Instances.size(), runB.Instances.size());
+
+    for (size_t i = 0; i < runA.Instances.size(); ++i)
+    {
+        const auto& inst = runA.Instances[i];
+        EXPECT_EQ(inst.MeshPath, runB.Instances[i].MeshPath);
+        EXPECT_NEAR(inst.Position.y, 0.05f * inst.Position.x + 0.02f * inst.Position.z, 1.0e-4f);
+        // Must spawn under Oak (x~0) or Pine (x~12), never near Boulder (x~-20).
+        const float32 distOak = std::hypot(inst.Position.x - 0.0f, inst.Position.z - 0.0f);
+        const float32 distPine = std::hypot(inst.Position.x - 12.0f, inst.Position.z - 0.0f);
+        const float32 distBoulder = std::hypot(inst.Position.x + 20.0f, inst.Position.z - 0.0f);
+        EXPECT_GT(distBoulder, 10.0f);
+        EXPECT_TRUE(distOak <= 5.5f || distPine <= 5.0f);
+    }
+
+    // Verify all spawned instances sharing a tight neighborhood after repel respect minDistance * 0.95.
+    for (size_t i = 0; i < runA.Instances.size(); ++i)
+    {
+        for (size_t j = i + 1; j < runA.Instances.size(); ++j)
+        {
+            if (runA.Instances[i].MeshPath != runA.Instances[j].MeshPath)
+                continue;
+            const float32 d = std::hypot(runA.Instances[i].Position.x - runA.Instances[j].Position.x,
+                                         runA.Instances[i].Position.z - runA.Instances[j].Position.z);
+            // Separate trees are far apart; same-cluster pairs are repelled/pruned apart.
+            EXPECT_GE(d, 0.28f);
+        }
+    }
+}
+
+TEST(ProceduralGeometryGraph, TerrainRuleFilterAndSpatialExclusionWorkTogether)
+{
+    const std::string graphJson = R"({
+        "version": 1,
+        "kind": "procedural_geometry",
+        "nodes": [
+            { "id": "src", "typeId": "TerrainSampler", "parameters": { "pointsPerSquareMeter": 0.5, "boundsExtent": [4, 1, 4], "looseness": 0.0 } },
+            { "id": "rule", "typeId": "TerrainRuleFilter", "parameters": { "maxSlopeDeg": 20.0, "materialSlot": 0, "minMaterialWeight": 0.6 } },
+            { "id": "excl", "typeId": "SpatialExclusionFilter", "parameters": { "nameFilter": "Boulder", "clearance": 1.0 } },
+            { "id": "spawn", "typeId": "MeshInstanceSpawner", "parameters": { "meshPath": "Primitive:Sphere" } },
+            { "id": "out", "typeId": "GeometryOutput", "parameters": {} }
+        ],
+        "links": [
+            { "id": "l1", "sourceNodeId": "src", "sourcePortId": "points", "targetNodeId": "rule", "targetPortId": "points" },
+            { "id": "l2", "sourceNodeId": "rule", "sourcePortId": "points", "targetNodeId": "excl", "targetPortId": "points" },
+            { "id": "l3", "sourceNodeId": "excl", "sourcePortId": "points", "targetNodeId": "spawn", "targetPortId": "points" },
+            { "id": "l4", "sourceNodeId": "spawn", "sourcePortId": "instances", "targetNodeId": "out", "targetPortId": "in" }
+        ]
+    })";
+
+    ProceduralEvalContext ctx{};
+    ctx.SampleSurface = [](float32 x, float32 z) -> ProceduralSurfaceSample
+    {
+        ProceduralSurfaceSample s{};
+        s.Height = 0.0f;
+        s.SlopeDegrees = (x > 1.5f) ? 35.0f : 5.0f;
+        s.SplatWeights = (z > 1.5f) ? std::array<float32, 4>{0.1f, 0.9f, 0.0f, 0.0f}
+                                    : std::array<float32, 4>{0.9f, 0.1f, 0.0f, 0.0f};
+        s.Valid = true;
+        return s;
+    };
+    ctx.SceneFootprints = {
+        {"Boulder", "", "entity", {-2.0f, 0.0f, -2.0f}, 0.5f, 0.5f, 1.0f},
+    };
+
+    const ProceduralEvalResult result = EvaluateProceduralGeometryGraphJson(graphJson, ctx);
+    ASSERT_TRUE(result.Success);
+    ASSERT_FALSE(result.Instances.empty());
+    for (const auto& inst : result.Instances)
+    {
+        EXPECT_LE(inst.Position.x, 1.5f);
+        EXPECT_LE(inst.Position.z, 1.5f);
+        const float32 distBoulder = std::hypot(inst.Position.x + 2.0f, inst.Position.z + 2.0f);
+        EXPECT_GT(distBoulder, 1.49f);
+    }
+}
+
 } // namespace
 
 } // namespace GameEngine::LevelDesign

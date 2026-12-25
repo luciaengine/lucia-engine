@@ -131,6 +131,7 @@
 #include "Engine/Physics/GranularSimulationSystem.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
+#include "Engine/World/ProceduralGraphSystem.h"
 #include "Engine/World/ProceduralWorldSystems.h"
 #include "Engine/Rendering/2D/Systems/SpriteAnimationSystem.h"
 #include "Engine/Rendering/RenderWorldHooks.h"
@@ -1602,6 +1603,9 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
     PathfindingECS::AddPathfindingSystemsToSchedule(schedule);
     SpatialGridECS::AddSpatialGridSystemsToSchedule(schedule);
     WindECS::AddWindSystemsToSchedule(schedule);
+    schedule.Add<Engine::WorldSystems::ProceduralGraphSystem>(
+        "ProceduralGraph", ECS::SystemPhase::Extraction, 6,
+        {"TransformHierarchy", "TerrainExtraction"}, renderServices);
     schedule.Add<Engine::WorldSystems::FlockUpdateSystem>(
         "FlockUpdate", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
     schedule.Add<Engine::WorldSystems::DownwashUpdateSystem>(

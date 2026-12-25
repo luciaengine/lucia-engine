@@ -38,6 +38,7 @@
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/Lake.h"
+#include "Components/ProceduralGraphRef.h"
 #include "Components/Rendering/ShallowWater.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/WaterRipplePool.h"
@@ -244,6 +245,7 @@ constexpr uint32_t kCmdCreatePostProcessVolume = 0x4141;
 constexpr uint32_t kCmdCreateOcean = 0x4143;
 constexpr uint32_t kCmdCreateLake = HierarchyCommandIds::kCmdCreateLake;
 constexpr uint32_t kCmdCreateShallowWater = HierarchyCommandIds::kCmdCreateShallowWater;
+constexpr uint32_t kCmdCreateProceduralScatter = HierarchyCommandIds::kCmdCreateProceduralScatter;
 constexpr uint32_t kCmdCreateWaterRipplePool = HierarchyCommandIds::kCmdCreateWaterRipplePool;
 constexpr uint32_t kCmdCreateContactShadowReceiver = HierarchyCommandIds::kCmdCreateContactShadowReceiver;
 constexpr uint32_t kCmdCreateParticleEmitter = 0x4142;
@@ -1411,6 +1413,7 @@ HierarchyPanel::HierarchyPanel()
         builder.AddItem("Create/Ocean", kCmdCreateOcean, MenuItemFlag_None, -85, EditorIcons::kOcean);
         builder.AddItem("Create/Lake", kCmdCreateLake, MenuItemFlag_None, -84, EditorIcons::kLake);
         builder.AddItem("Create/Shallow Water", kCmdCreateShallowWater, MenuItemFlag_None, -84, EditorIcons::kLake);
+        builder.AddItem("Create/Procedural Scatter", kCmdCreateProceduralScatter, MenuItemFlag_None, -83, EditorIcons::kTerrain);
         builder.AddItem("Create/Water Ripple Pool", kCmdCreateWaterRipplePool, MenuItemFlag_None, -84, EditorIcons::kLake);
         builder.AddItem("Create/Contact Shadow Receiver", kCmdCreateContactShadowReceiver, MenuItemFlag_None, -84, kIconLightAmbient);
         builder.AddItem("Create/Sky Environment", kCmdCreateSkyEnvironment, MenuItemFlag_None, -85, kIconSkyEnvironment);
@@ -3030,6 +3033,33 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         world->AddComponentImmediate(h, MakeName("Lake"));
         world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
         world->AddComponentImmediate(h, Components::LakeSurface{});
+
+        if (m_Selection)
+            m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));
+
+        NotifyWorldStructure(m_ChangeNotifications, world);
+
+        if (m_OnSelectEntity)
+            m_OnSelectEntity(h);
+        if (m_OnEntityCreated)
+            m_OnEntityCreated(h);
+
+        return true;
+    }
+    case kCmdCreateProceduralScatter:
+    {
+        ECS::World* world = m_World;
+        if (!world)
+            return true;
+
+        ECS::EntityHandle h = world->CreateEntity();
+        if (!h.IsValid())
+            return true;
+
+        world->AddComponentImmediate(h, MakeIdentityTransform());
+        world->AddComponentImmediate(h, MakeName("Procedural Scatter"));
+        world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
+        world->AddComponentImmediate(h, Components::ProceduralGraphRef{});
 
         if (m_Selection)
             m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));

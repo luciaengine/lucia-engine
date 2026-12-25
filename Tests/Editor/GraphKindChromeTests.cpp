@@ -80,8 +80,10 @@ TEST(GraphKindChromeTests, ExtensionMapsToKindAndDock)
     EXPECT_STREQ(GraphDockPanelIdForKind(Graph::kKindIdMaterial), EditorPanelIds::NodeGraph);
     EXPECT_STREQ(GraphDockPanelIdForKind(Graph::kKindIdAnimation), EditorPanelIds::AnimationGraph);
     EXPECT_STREQ(GraphDockPanelIdForKind(Graph::kKindIdGameLogic), EditorPanelIds::GameLogicGraph);
+    EXPECT_STREQ(GraphDockPanelIdForKind(Graph::kKindIdProceduralGeometry), EditorPanelIds::ProceduralGraph);
     EXPECT_EQ(GraphDockPanelIdForKind("not_a_kind"), nullptr);
     EXPECT_TRUE(IsKnownGraphKindId(Graph::kKindIdMaterial));
+    EXPECT_TRUE(IsKnownGraphKindId(Graph::kKindIdProceduralGeometry));
     EXPECT_FALSE(IsKnownGraphKindId("not_a_kind"));
 }
 

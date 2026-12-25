@@ -87,6 +87,7 @@ add_library(TerrainECS OBJECT
     Source/Scene/TerrainSceneSchemas.cpp
     # MIT clean-room hydraulic/thermal erosion and multi-density displacement clipmap.
     Source/Erosion/HydraulicErosion.cpp
+    Source/Erosion/TerrainErosionBake.cpp
     Source/TerrainDisplacementBuffer.cpp
     # MPL-2.0, isolated: the description-derived erosion technique lives here
     # and nowhere else. See ThirdParty/RunevisionErosionFilter/UPSTREAM.md.

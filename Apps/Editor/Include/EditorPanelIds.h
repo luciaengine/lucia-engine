@@ -27,6 +27,7 @@ inline constexpr const char* SpriteFramesEditor = "SpriteFramesEditor";
 inline constexpr const char* PixelArtEditor = "PixelArtEditor";
 inline constexpr const char* AnimationGraph = "AnimationGraph";
 inline constexpr const char* GameLogicGraph = "GameLogicGraph";
+inline constexpr const char* ProceduralGraph = "ProceduralGraph";
 inline constexpr const char* ScriptEditor = "ScriptEditor";
 inline constexpr const char* Animation = "Animation";
 inline constexpr const char* Timeline = "Timeline";

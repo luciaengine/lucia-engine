@@ -9,6 +9,7 @@
 #include "Mathematics/Transcendental.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
+#include "TerrainECS/Erosion/TerrainErosionBake.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
 #include "TerrainECS/TerrainDefaultSurfaceRules.h"
 #include "TerrainECS/TerrainRuleNoise.h"
@@ -308,11 +309,14 @@ TEST(TerrainPlanetSurfaceRules, ThePresetsAreListedByNameAndDomain)
         std::string_view Name;
         TerrainDomain Domain;
     };
-    const std::array<Expected, 5> expected = {{{"Temperate", TerrainDomain::Planar},
+    const std::array<Expected, 8> expected = {{{"Temperate", TerrainDomain::Planar},
                                                {"Temperate", TerrainDomain::Spherical},
                                                {"Desert", TerrainDomain::Spherical},
                                                {"Ice Moon", TerrainDomain::Spherical},
-                                               {"Barren", TerrainDomain::Spherical}}};
+                                               {"Barren", TerrainDomain::Spherical},
+                                               {"Alpine", TerrainDomain::Planar},
+                                               {"Forest Floor", TerrainDomain::Planar},
+                                               {"Arid Canyon", TerrainDomain::Planar}}};
     const auto presets = TerrainSurfaceRulePresets();
     ASSERT_EQ(presets.size(), expected.size());
     for (size_t i = 0; i < presets.size(); ++i)
@@ -422,9 +426,12 @@ TEST(TerrainPlanetSurfaceRules, TheReadyMadeRulesAreTheRuleSetsOwnRows)
     const TerrainSurfaceRulesEffect temperate = TerrainSurfaceRulePresets()[1].Make(range.Min, range.Max);
     const TerrainSurfaceRulesEffect iceMoon = TerrainSurfaceRulePresets()[3].Make(range.Min, range.Max);
     const auto templates = TerrainSurfaceRuleTemplates();
-    ASSERT_EQ(templates.size(), 2u);
+    ASSERT_EQ(templates.size(), 5u);
     EXPECT_EQ(templates[0].Name, "Snow at the poles");
     EXPECT_EQ(templates[1].Name, "Rock on steep ground");
+    EXPECT_EQ(templates[2].Name, "Lowland Grass");
+    EXPECT_EQ(templates[3].Name, "Forest Soil Patch (Noise)");
+    EXPECT_EQ(templates[4].Name, "Alpine Snow Cap");
 
     const TerrainSurfaceRule polar = templates[0].Make();
     const TerrainSurfaceRule rock = templates[1].Make();
@@ -454,4 +461,49 @@ TEST(TerrainPlanetSurfaceRules, ThePlanetNoiseIsOneValueAtAPointInTheUnitRange)
         EXPECT_GE(v, 0.0f);
         EXPECT_LE(v, 1.0f);
     }
+}
+
+TEST(TerrainSurfacePropertiesAndErosion, SampleSurfacePropertiesAndErosionBakeWorkOnWholeMap)
+{
+    TerrainData wholeMap{};
+    constexpr uint32 kRes = 33u;
+    wholeMap.Heightfield = GameEngine::Terrain::HeightfieldData(kRes, kRes, 0.2f);
+    // Add a smooth ridge mound along the center.
+    for (uint32 z = 0u; z < kRes; ++z)
+    {
+        for (uint32 x = 0u; x < kRes; ++x)
+        {
+            const float32 fx = (static_cast<float32>(x) / (kRes - 1u)) * 2.0f - 1.0f;
+            const float32 fz = (static_cast<float32>(z) / (kRes - 1u)) * 2.0f - 1.0f;
+            const float32 peak = std::exp(-4.0f * (fx * fx + fz * fz));
+            wholeMap.Heightfield.SetSample(x, z, 0.2f + 0.6f * peak);
+        }
+    }
+    wholeMap.SplatmapWidth = kRes;
+    wholeMap.SplatmapHeight = kRes;
+    wholeMap.Splatmap.assign(static_cast<size_t>(kRes) * kRes * 4u, 0u);
+    for (size_t i = 0; i < static_cast<size_t>(kRes) * kRes; ++i)
+        wholeMap.Splatmap[i * 4u + 0u] = 255u;
+
+    PageRequestTerrain shape{};
+    shape.SamplesX = kRes;
+    shape.SamplesZ = kRes;
+    shape.LatticeSizeX = 64.0f;
+    shape.LatticeSizeZ = 64.0f;
+    shape.MinHeight = 0.0f;
+    shape.MaxHeight = 20.0f;
+    shape.Corner = TerrainCorner({32.0, 0.0, 32.0}, 64.0f, 64.0f);
+
+    SurfaceHeightQuery query(wholeMap, TerrainHandle{1u, 1u}, shape, 0.0f, 20.0f);
+    TerrainSurfaceSample crest{};
+    ASSERT_TRUE(query.SampleSurfaceProperties({32.0, 0.0, 32.0}, SurfaceHeightPolicy::AcceptCoarse, crest));
+    EXPECT_GT(crest.Height, 12.0f);
+    EXPECT_GT(crest.Curvature, 0.0f) << "Peak should report positive convex curvature";
+    EXPECT_NEAR(crest.SplatWeights[0], 1.0f, 1.0e-3f);
+    EXPECT_EQ(crest.DominantMaterialSlot, 0u);
+
+    TerrainSurfaceSample flank{};
+    ASSERT_TRUE(query.SampleSurfaceProperties({24.0, 0.0, 32.0}, SurfaceHeightPolicy::AcceptCoarse, flank));
+    EXPECT_GT(flank.SlopeDegrees, 10.0f);
+    EXPECT_NEAR(flank.Normal.Length(), 1.0f, 1.0e-3f);
 }

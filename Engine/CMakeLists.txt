@@ -908,6 +908,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Physics/GranularSimulationSystem.cpp
     Source/Engine/Rendering/Systems/GaussianSplatExtractionSystem.cpp
     Source/Engine/Rendering/Systems/LensFlareExtractionSystem.cpp
+    Source/Engine/World/ProceduralGraphSystem.cpp
     Source/Engine/World/ProceduralWorldSystems.cpp
     Source/Engine/World/UpdateBudgetSystem.cpp
     Source/Engine/Rendering/ModelEntityFactory.cpp

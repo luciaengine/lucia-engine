@@ -5,6 +5,7 @@
 #include "Mathematics/Vector3.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -14,14 +15,48 @@
 namespace GameEngine::LevelDesign
 {
 
-/// One point carried through PCG-style point sampling, filtering, and transform nodes.
+/// Terrain surface properties sampled by PCG placement, filtering, and alignment nodes.
+struct ProceduralSurfaceSample
+{
+    float32 Height = 0.0f;
+    Mathematics::Vector3 Normal{0.0f, 1.0f, 0.0f};
+    float32 SlopeDegrees = 0.0f;
+    float32 Curvature = 0.0f;
+    std::array<float32, 4> SplatWeights{1.0f, 0.0f, 0.0f, 0.0f};
+    uint32 DominantMaterialSlot = 0u;
+    bool Valid = true;
+};
+
+/// World-space entity footprint passed into CanopySampler and SpatialExclusionFilter nodes.
+struct ProceduralSceneFootprint
+{
+    std::string Name;
+    std::string Tag;
+    std::string Category;
+    Mathematics::Vector3 Position{0.0f, 0.0f, 0.0f};
+    float32 Radius = 0.5f;
+    float32 CanopyRadius = 2.0f;
+    float32 Height = 2.0f;
+};
+
+/// One point carried through PCG-style point sampling, filtering, clustering, and transform nodes.
 struct ProceduralPoint
 {
     Mathematics::Vector3 Position{0.0f, 0.0f, 0.0f};
     Mathematics::Quaternion Rotation = Mathematics::Quaternion::Identity();
     Mathematics::Vector3 Scale{1.0f, 1.0f, 1.0f};
     Mathematics::Vector3 HalfExtents{0.5f, 0.5f, 0.5f};
+    Mathematics::Vector3 Normal{0.0f, 1.0f, 0.0f};
     float32 Density = 1.0f;
+    float32 SlopeDegrees = 0.0f;
+    float32 Curvature = 0.0f;
+    std::array<float32, 4> TerrainLayerWeights{1.0f, 0.0f, 0.0f, 0.0f};
+    uint32 DominantTerrainLayer = 0u;
+    uint32 ClusterId = 0u;
+    int32 SpeciesIndex = -1;
+    std::string MeshPath;
+    std::string MaterialPath;
+    std::string Tag;
     uint32 Seed = 0u;
 };
 
@@ -61,6 +96,11 @@ struct ProceduralEvalContext
     Mathematics::Vector3 BoundsExtent{10.0f, 10.0f, 10.0f};
     /// Optional ground height sampler (e.g. Terrain height query). Defaults to y = BoundsOrigin.y.
     std::function<float32(float32 x, float32 z)> SampleSurfaceHeight;
+    /// Optional full surface sampler (height, normal, slope, curvature, splat weights).
+    /// When empty, falls back to SampleSurfaceHeight with finite-difference normal/slope.
+    std::function<ProceduralSurfaceSample(float32 x, float32 z)> SampleSurface;
+    /// Optional scene entity footprints for CanopySampler and SpatialExclusionFilter nodes.
+    std::vector<ProceduralSceneFootprint> SceneFootprints;
     /// Optional spline input for SplineSampler nodes.
     ProceduralSplineInput Spline;
     /// Hard cap on generated points per node so malformed parameters stay bounded.

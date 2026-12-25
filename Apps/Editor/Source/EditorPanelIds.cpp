@@ -19,7 +19,7 @@ const char* DefaultPanelLeafAnchor(std::string_view panelId)
        They belong with their kind tab in the centre workspace, not in whatever
        leaf happens to come first in the tree. */
     for (const char* graphTab : {NodeGraph, AnimationGraph,
-                                 GameLogicGraph})
+                                 GameLogicGraph, ProceduralGraph})
     {
         const std::size_t len = std::strlen(graphTab);
         if (panelId.size() > len && panelId.substr(0, len) == graphTab && panelId[len] == ':')
@@ -28,7 +28,7 @@ const char* DefaultPanelLeafAnchor(std::string_view panelId)
 
     if (panelId == SceneView || panelId == GameView ||
         panelId == Settings || panelId == NodeGraph || panelId == AnimationGraph ||
-        panelId == GameLogicGraph || panelId == "LucAiCanvas" || panelId == Web ||
+        panelId == GameLogicGraph || panelId == ProceduralGraph || panelId == "LucAiCanvas" || panelId == Web ||
         panelId == Diff || panelId == UiDemo ||
         panelId == ScriptEditor || panelId == VisualProfiler ||
         panelId == RenderGraph || panelId == Vram)

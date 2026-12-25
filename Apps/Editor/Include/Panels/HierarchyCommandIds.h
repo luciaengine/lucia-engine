@@ -35,6 +35,7 @@ inline constexpr std::uint32_t kCmdCreateWaterRipplePool = 0x414D;
 inline constexpr std::uint32_t kCmdCreateContactShadowReceiver = 0x414E;
 inline constexpr std::uint32_t kCmdCreateShallowWater = 0x414F;
 inline constexpr std::uint32_t kCmdNewScene = 0x4150;
+inline constexpr std::uint32_t kCmdCreateProceduralScatter = 0x4151;
 inline constexpr std::uint32_t kCmdDuplicate = 0x4160;
 inline constexpr std::uint32_t kCmdSortCustom = 0x4170;
 inline constexpr std::uint32_t kCmdSortAlphabetical = 0x4171;

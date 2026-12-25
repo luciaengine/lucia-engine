@@ -31,6 +31,7 @@
 #include "Terrain/TerrainRoleMaterials.h"
 #include "Terrain/TerrainRule/TerrainRuleConditionVocabulary.h"
 #include "Terrain/TerrainTypes.h"
+#include "TerrainECS/Erosion/TerrainErosionBake.h"
 #include "TerrainECS/Planet/PlanetPageRequester.h"
 #include "TerrainECS/TerrainGrass/TerrainGrassAlpha.h"
 #include "TerrainGrass/GrassPlacementModel.h"      // the fit the Range row reports
@@ -1205,6 +1206,94 @@ void RegisterTerrainInspector()
                 updated.DebugView = static_cast<Components::TerrainDebugView>(*view);
                 Editor::CommitComponentUpdate(w, e, n, updated);
             });
+        }
+
+        // ---- Erosion (whole-map planar terrains) ----
+        if (terrain->Domain == Components::TerrainDomain::Planar)
+        {
+            UIElement* erosion = AddSection(ctx.Parent, "Terrain", "Erosion", /*expandedByDefault=*/false);
+            auto statusLabel = std::make_unique<Label>();
+            statusLabel->SetText("Run deterministic hydraulic/thermal erosion on the CPU heightfield.");
+            Label* statusPtr = statusLabel.get();
+            erosion->AddChild(std::move(statusLabel));
+
+            auto runErosion = [w, e, n, statusPtr](const TerrainECS::Erosion::HydraulicErosionParams& hydro,
+                                                   const TerrainECS::Erosion::ThermalErosionParams& therm,
+                                                   const char* label)
+            {
+                auto* svc = TerrainECS::TerrainService::TryGet();
+                const auto* t = w ? w->GetComponent<Components::Terrain>(e) : nullptr;
+                if (!svc || !t)
+                    return;
+                const auto res = TerrainECS::ApplyErosionToWholeMapTerrain(*svc, *t, hydro, therm, true);
+                if (res.Applied)
+                {
+                    if (statusPtr)
+                    {
+                        statusPtr->SetText(std::string(label) + ": eroded " +
+                                           FormatFixed(static_cast<float>(res.Metrics.TotalMassEroded), 1) +
+                                           ", deposited " +
+                                           FormatFixed(static_cast<float>(res.Metrics.TotalSedimentDeposited), 1));
+                    }
+                    Editor::CommitComponentUpdate(w, e, n, *t);
+                }
+                else if (statusPtr)
+                {
+                    statusPtr->SetText(res.Message);
+                }
+            };
+
+            InspectorUI::AddActionButtonRow(
+                erosion, "Presets",
+                {
+                    {
+                        "Light Erosion",
+                        "Run gentle hydraulic droplets and light talus smoothing.",
+                        [runErosion]()
+                        {
+                            TerrainECS::Erosion::HydraulicErosionParams h{};
+                            h.DropletCount = 15000u;
+                            h.ErodeSpeed = 0.04f;
+                            h.DepositSpeed = 0.05f;
+                            TerrainECS::Erosion::ThermalErosionParams th{};
+                            th.Iterations = 12u;
+                            th.TalusAngleDegrees = 38.0f;
+                            th.Strength = 0.35f;
+                            runErosion(h, th, "Light Erosion");
+                        },
+                    },
+                    {
+                        "River Gullies",
+                        "Carve pronounced drainage gullies and blend sediment/rock splat weights.",
+                        [runErosion]()
+                        {
+                            TerrainECS::Erosion::HydraulicErosionParams h{};
+                            h.DropletCount = 45000u;
+                            h.ErodeSpeed = 0.08f;
+                            h.DepositSpeed = 0.06f;
+                            h.SedimentCapacityFactor = 3.0f;
+                            TerrainECS::Erosion::ThermalErosionParams th{};
+                            th.Iterations = 18u;
+                            th.TalusAngleDegrees = 35.0f;
+                            th.Strength = 0.45f;
+                            runErosion(h, th, "River Gullies");
+                        },
+                    },
+                    {
+                        "Thermal Smooth",
+                        "Relax steep slopes toward a 30 degree angle of repose.",
+                        [runErosion]()
+                        {
+                            TerrainECS::Erosion::HydraulicErosionParams h{};
+                            h.DropletCount = 0u;
+                            TerrainECS::Erosion::ThermalErosionParams th{};
+                            th.Iterations = 40u;
+                            th.TalusAngleDegrees = 30.0f;
+                            th.Strength = 0.55f;
+                            runErosion(h, th, "Thermal Smooth");
+                        },
+                    },
+                });
         }
 
         // ---- Rendering ----
