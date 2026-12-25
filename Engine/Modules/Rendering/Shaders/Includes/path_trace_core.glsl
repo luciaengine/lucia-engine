@@ -32,6 +32,7 @@ struct GE_PTMaterialData
     uint NormalVarianceIndex;
     uint AlbedoCoverageKept;
     uint VirtualMaterialBundleId;
+    uint HeightMaxSlabIndex; // bindless index of the height map's 64x64 max-height slab (white when none)
 };
 #include "Includes/material_row_index.glsl"
 

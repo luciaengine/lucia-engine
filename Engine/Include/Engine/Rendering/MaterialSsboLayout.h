@@ -24,10 +24,14 @@ inline constexpr uint32_t kNormalVarianceIndexOffset = kSamplerIndicesOffset + k
 inline constexpr uint32_t kAlbedoCoverageKeptOffset = kNormalVarianceIndexOffset + sizeof(uint32_t);
 // Virtual material bundle id (0 = conventional textures; >= 1 resolves through VirtualMaterialPageTableBuffer).
 inline constexpr uint32_t kVirtualMaterialBundleIdOffset = kAlbedoCoverageKeptOffset + sizeof(uint32_t);
+// Bindless index of the height map's 64x64 3x3-dilated R8 max-height slab (white when none).
+inline constexpr uint32_t kHeightMaxSlabIndexOffset = kVirtualMaterialBundleIdOffset + sizeof(uint32_t);
 // std430 rounds the MaterialData array stride up to vec4 alignment after the tail fields.
-inline constexpr uint32_t kMaterialEntryStride = ((kVirtualMaterialBundleIdOffset + sizeof(uint32_t) + 15u) & ~15u);
+inline constexpr uint32_t kMaterialEntryStride = ((kHeightMaxSlabIndexOffset + sizeof(uint32_t) + 15u) & ~15u);
 static_assert(kMaterialEntryStride % 16 == 0, "MaterialData std430 array stride must be 16-byte aligned");
-static_assert(kVirtualMaterialBundleIdOffset + sizeof(uint32_t) <= kMaterialEntryStride,
+static_assert(kHeightMaxSlabIndexOffset + sizeof(uint32_t) <= kMaterialEntryStride,
               "the tail fields must fit inside the std430 stride");
+static_assert(kMaterialEntryStride == ((kVirtualMaterialBundleIdOffset + sizeof(uint32_t) + 15u) & ~15u),
+              "HeightMaxSlabIndex must fit inside the existing std430 tail padding");
 
 } // namespace GameEngine::Engine::Renderer

@@ -3454,6 +3454,10 @@ TEST(RenderServicesRGPassTests, MaterialParamsRepackWritesOnlyTheChangedRow)
                 std::memcpy(&varianceIndex, row + kNormalVarianceIndexOffset, sizeof(varianceIndex));
                 EXPECT_EQ(varianceIndex, mat->GetNormalVarianceIndex())
                     << mat->GetName() << " row's normal-variance lane differs from its material " << when;
+                uint32_t slabIndex = 0;
+                std::memcpy(&slabIndex, row + kHeightMaxSlabIndexOffset, sizeof(slabIndex));
+                EXPECT_EQ(slabIndex, mat->GetHeightMaxSlabIndex())
+                    << mat->GetName() << " row's height-max-slab lane differs from its material " << when;
             }
             f.Device->UnmapBuffer(packed.Buffer);
         };

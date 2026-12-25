@@ -37,7 +37,8 @@ const int kParallaxLinearStepBudget = 12;
 const int kParallaxRefinementBudget = 0;
 const int kParallaxShadowStepBudget = 0;
 #elif defined(GE_PARALLAX_SILHOUETTE)
-const int kParallaxLinearStepBudget = 48;
+const int kParallaxLinearStepBudget = 72;
+const int kParallaxSilhouetteMinLinearSteps = 12;
 const int kParallaxRefinementBudget = 8;
 const int kParallaxShadowStepBudget = 16;
 #else
@@ -84,6 +85,22 @@ const float kParallaxShadowHorizonFade = 0.15f;
 // Caps osculating curvature so the inner core radius remains outside degenerate zero thickness.
 const float kParallaxMaxCurvatureRatio = 1.05f;
 const float kParallaxHalfPi = 1.5707963f;
+
+// Incidence-adaptive silhouette layer budget: light face-on (12 steps), full budget at grazing angles (72 steps).
+int GE_ParallaxIncidenceStepBudget(float viewCosineAbs)
+{
+#if defined(GE_COMPAT_PROFILE)
+    return kParallaxLinearStepBudget;
+#else
+    float grazing = pow(clamp(1.0f - clamp(viewCosineAbs, 0.0f, 1.0f), 0.0f, 1.0f), 1.35f);
+    float budget = mix(float(kParallaxSilhouetteMinLinearSteps), float(kParallaxLinearStepBudget), grazing);
+    return clamp(int(ceil(budget)), kParallaxSilhouetteMinLinearSteps, kParallaxLinearStepBudget);
+#endif
+}
+#endif
+#ifdef GE_PARALLAX_MAX_SLAB
+const float kParallaxMaxSlabCellSize = 1.0f / 64.0f;
+const int kParallaxMaxSlabSkipSteps = 32;
 #endif
 
 // The surface's texture-space frame at this pixel, solved from the screen-space derivatives.
@@ -523,7 +540,8 @@ GE_ParallaxRay GE_ParallaxSetupSilhouetteRay(GE_ParallaxFrame frame, vec3 viewDi
 #ifdef GE_PARALLAX_RELIEF_DEPTH
     ray.depthMetres = tEnd;
 #endif
-    ray.linearSteps = max(exitsShell ? 1 : 0, int(min(ceil(max(ray.shiftPixels, 1.0f)), float(kParallaxLinearStepBudget))));
+    int stepCap = GE_ParallaxIncidenceStepBudget(c);
+    ray.linearSteps = max(exitsShell ? 1 : 0, int(min(ceil(max(ray.shiftPixels, 1.0f)), float(stepCap))));
     return ray;
 }
 #endif
@@ -621,7 +639,95 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
     float belowDepth = 0.0f;
     float belowGap = 0.0f;
     bool crossed = false;
-    for (int first = 0; first <= steps && !crossed; first += 4)
+    int firstStart = 0;
+#ifdef GE_PARALLAX_MAX_SLAB
+    // Two-tier empty-space skipping against the conservative 64x64 3x3-dilated max-height slab.
+    // Every coarse probe bounds ray height across [uSkip, uNext] within one slab cell (<= 1/64 UV),
+    // guaranteeing that skipped regions are provably empty air above the full-resolution height field.
+    if (steps >= 8)
+    {
+        vec2 totalSpan = ray.heightUvEnd;
+#ifdef GE_PARALLAX_SILHOUETTE
+        if (ray.rayLengthMetres > 0.0f)
+        {
+            float totalArc = GE_ParallaxArcAtDistance(ray.rayLengthMetres, ray.curvature, ray.viewCosineRaw,
+                                                      ray.viewSineRaw);
+            totalSpan = ray.heightUvPerMetre * totalArc;
+        }
+#endif
+        float maxAxisSpan = max(abs(totalSpan.x), abs(totalSpan.y));
+        float rawCoarseStep = maxAxisSpan > 1.0e-5f
+                                  ? min((kParallaxMaxSlabCellSize * 0.99f) / maxAxisSpan, 0.25f)
+                                  : 0.25f;
+        if (rawCoarseStep >= stepDepth * 2.0f)
+        {
+            float uSkip = 0.0f;
+#ifdef GE_PARALLAX_SILHOUETTE
+            float uPeak = (ray.curvature > 1.0e-5f && ray.rayLengthMetres > 1.0e-6f)
+                              ? ((1.0f / ray.curvature) * ray.viewCosineRaw / ray.rayLengthMetres)
+                              : -1.0f;
+#endif
+            for (int probe = 0; probe < kParallaxMaxSlabSkipSteps; ++probe)
+            {
+                float uNext = min(uSkip + rawCoarseStep, 1.0f);
+#ifdef GE_PARALLAX_SILHOUETTE
+                vec2 uvCur = GE_ParallaxHeightUvAtParam(heightUv, ray, uSkip);
+                vec2 uvNext = GE_ParallaxHeightUvAtParam(heightUv, ray, uNext);
+                if (ray.curvature > 1.0e-5f)
+                {
+                    float segSpan = max(abs(uvNext.x - uvCur.x), abs(uvNext.y - uvCur.y));
+                    if (segSpan > kParallaxMaxSlabCellSize)
+                    {
+                        float shrink = (kParallaxMaxSlabCellSize * 0.99f) / segSpan;
+                        uNext = min(uSkip + max(rawCoarseStep * shrink, stepDepth), 1.0f);
+                        uvNext = GE_ParallaxHeightUvAtParam(heightUv, ray, uNext);
+                        if (max(abs(uvNext.x - uvCur.x), abs(uvNext.y - uvCur.y)) > kParallaxMaxSlabCellSize)
+                            break;
+                    }
+                }
+                float slabMax = GE_ParallaxSampleMaxSlab(uvCur);
+                hit.fetches += 1;
+                float hA = 1.0f - GE_ParallaxShellDepthAtParam(ray, uSkip);
+                float hB = 1.0f - GE_ParallaxShellDepthAtParam(ray, uNext);
+                float minRayH = min(hA, hB);
+                if (ray.canClip && uPeak > uSkip && uPeak < uNext)
+                    minRayH = min(minRayH, 1.0f - ray.maxShellDepth);
+#else
+                vec2 uvCur = heightUv + ray.heightUvEnd * uSkip;
+                float slabMax = GE_ParallaxSampleMaxSlab(uvCur);
+                hit.fetches += 1;
+                float minRayH = 1.0f - uNext;
+#endif
+                if (minRayH > slabMax)
+                {
+                    uSkip = uNext;
+                    if (uSkip >= 1.0f - 1.0e-5f)
+                        break;
+                }
+                else
+                {
+                    break;
+                }
+            }
+            if (uSkip >= 1.0f - 1.0e-5f)
+            {
+#ifdef GE_PARALLAX_SILHOUETTE
+                if (ray.canClip)
+                {
+                    hit.clipped = true;
+                    return hit;
+                }
+#endif
+                firstStart = max(steps - 3, 0);
+            }
+            else if (uSkip > 0.0f)
+            {
+                firstStart = max(int(floor(uSkip * float(steps))), 0);
+            }
+        }
+    }
+#endif
+    for (int first = firstStart; first <= steps && !crossed; first += 4)
     {
         vec4 depths = vec4(GE_ParallaxLayerDepth(first, steps, stepDepth),
                            GE_ParallaxLayerDepth(first + 1, steps, stepDepth),

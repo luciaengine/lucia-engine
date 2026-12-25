@@ -38,6 +38,8 @@ class TextureGPUCache
         Rendering::TextureHandle Texture;
         // The half-resolution normal-variance texture cooked with a normal map, or invalid.
         Rendering::TextureHandle NormalVarianceCompanion;
+        // The 64x64 R8_UNORM 3x3-dilated max-height slab built from a linear/mask texture, or invalid.
+        Rendering::TextureHandle HeightMaxSlabCompanion;
         // True when each mip keeps the alpha coverage of level 0 (TextureCookSettings::PreserveAlphaCoverage).
         bool AlphaCoverageKept = false;
 

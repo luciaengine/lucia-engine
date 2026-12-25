@@ -454,6 +454,7 @@ set(ENGINE_HEADERS
 # OBJECT so its symbols land in Engine.dll's export table alongside the rest of
 # the engine modules (see GE_ENGINE_MODULES below).
 add_library(RenderServices OBJECT
+	Source/Engine/Rendering/HeightMaxSlabBuilder.cpp
 	Source/Engine/Rendering/TextureMipUpload.cpp
 	Source/Engine/Rendering/RenderWorldHooks.cpp
 	Source/Engine/Rendering/StagingView.cpp
@@ -2559,6 +2560,7 @@ endif()
                 Tests/MaterialVariantCookTests.cpp
                 Tests/MaterialBlendTests.cpp
                 Tests/MaterialRegistryTests.cpp
+                Tests/HeightMaxSlabTests.cpp
                 Tests/MaterialDeformationMarginsTests.cpp
                 Tests/ParallaxShadingCompositionTests.cpp
                 Tests/ProjectMaterialPrewarmServiceTests.cpp

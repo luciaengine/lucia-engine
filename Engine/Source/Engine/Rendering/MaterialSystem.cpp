@@ -117,10 +117,12 @@ struct UnassignedRowIndices
 {
     std::array<uint32_t, kTextureSlotArraySize> Textures{};
     uint32_t NormalVariance = 0;
+    uint32_t HeightMaxSlab = 0;
 
     bool IsComplete() const
     {
-        return NormalVariance != 0u && std::find(Textures.begin(), Textures.end(), 0u) == Textures.end();
+        return NormalVariance != 0u && HeightMaxSlab != 0u &&
+               std::find(Textures.begin(), Textures.end(), 0u) == Textures.end();
     }
 };
 
@@ -130,6 +132,7 @@ UnassignedRowIndices ResolveUnassignedRowIndices(const TextureService& textures)
     for (uint32_t ordinal = 0; ordinal < kTextureSlotArraySize; ++ordinal)
         indices.Textures[ordinal] = textures.UnassignedSlotBindlessIndex(ordinal);
     indices.NormalVariance = textures.DefaultBlackBindlessIndex();
+    indices.HeightMaxSlab = textures.DefaultWhiteBindlessIndex();
     return indices;
 }
 
@@ -146,6 +149,7 @@ void WriteUnassignedRowDefaults(uint8_t* rowPtr, const UnassignedRowIndices& ind
         stPtr[(kTextureSlotArraySize + s) * 4 + 1] = 1.0f; // TextureST2[s].y (row1)
     }
     std::memcpy(rowPtr + kNormalVarianceIndexOffset, &indices.NormalVariance, sizeof(uint32_t));
+    std::memcpy(rowPtr + kHeightMaxSlabIndexOffset, &indices.HeightMaxSlab, sizeof(uint32_t));
 }
 
 // Write one whole MaterialParams row: the material's parameters, texture
@@ -191,6 +195,8 @@ void WriteMaterialRow(uint8_t* rowPtr, const Material* mat, const UnassignedRowI
     std::memcpy(rowPtr + kAlbedoCoverageKeptOffset, &albedoCoverageKept, sizeof(uint32_t));
     const uint32_t virtualBundleId = mat->GetVirtualMaterialBundleId();
     std::memcpy(rowPtr + kVirtualMaterialBundleIdOffset, &virtualBundleId, sizeof(uint32_t));
+    const uint32_t heightMaxSlabIndex = mat->GetHeightMaxSlabIndex();
+    std::memcpy(rowPtr + kHeightMaxSlabIndexOffset, &heightMaxSlabIndex, sizeof(uint32_t));
 }
 
 // Material recompiles a single shader-source drain runs before carrying the

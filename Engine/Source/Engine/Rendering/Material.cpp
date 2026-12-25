@@ -422,6 +422,8 @@ void Material::SetTextureSlotMap(std::vector<std::pair<std::string, uint8_t>> sl
             m_NormalVarianceIndex = m_DefaultBlackIndex;
         if (ordinal == static_cast<uint8_t>(TextureSlot::kAlbedo))
             m_AlbedoCoverageKept = false;
+        if (name == "heightMap"_sid)
+            m_HeightMaxSlabIndex = m_DefaultWhiteIndex;
         MarkDirty();
     }
 }
@@ -516,6 +518,8 @@ void Material::SetBindlessTextureIndex(StringId name, uint32_t descriptorIndex)
         m_NormalVarianceIndex = m_DefaultBlackIndex;
     if (slot == static_cast<uint32_t>(TextureSlot::kAlbedo))
         m_AlbedoCoverageKept = false;
+    if (IsHeightSlot(name))
+        m_HeightMaxSlabIndex = m_DefaultWhiteIndex;
     MarkDirty();
 }
 
@@ -537,6 +541,9 @@ void Material::SetBindlessTextureIndex(TextureSlot slot, uint32_t descriptorInde
         m_NormalVarianceIndex = m_DefaultBlackIndex;
     if (slot == TextureSlot::kAlbedo)
         m_AlbedoCoverageKept = false;
+    if (const uint8_t* hOrd = m_UserTextureSlotMap.Find("heightMap"_sid);
+        hOrd && static_cast<uint32_t>(slot) == *hOrd)
+        m_HeightMaxSlabIndex = m_DefaultWhiteIndex;
     MarkDirty();
 }
 
@@ -556,6 +563,22 @@ void Material::SetNormalVarianceIndex(uint32_t descriptorIndex)
     if (m_NormalVarianceIndex == descriptorIndex)
         return;
     m_NormalVarianceIndex = descriptorIndex;
+    MarkDirty();
+}
+
+bool Material::IsHeightSlot(StringId name) const
+{
+    if (name == "heightMap"_sid)
+        return true;
+    const uint8_t* hOrd = m_UserTextureSlotMap.Find("heightMap"_sid);
+    return hOrd && ResolveTextureSlotOrdinal(name) == *hOrd;
+}
+
+void Material::SetHeightMaxSlabIndex(uint32_t descriptorIndex)
+{
+    if (m_HeightMaxSlabIndex == descriptorIndex)
+        return;
+    m_HeightMaxSlabIndex = descriptorIndex;
     MarkDirty();
 }
 
@@ -650,6 +673,7 @@ void Material::InitBindlessDefaults(uint32_t whiteIdx, uint32_t flatNormalIdx, u
     m_DefaultWhiteIndex = whiteIdx;
     m_DefaultBlackIndex = blackIdx;
     m_NormalVarianceIndex = blackIdx;
+    m_HeightMaxSlabIndex = whiteIdx;
     m_AlbedoCoverageKept = false;
     m_HasBindlessDefaults = true;
 

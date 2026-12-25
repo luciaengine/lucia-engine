@@ -56,6 +56,31 @@ float GE_ParallaxSampleHeight(vec2 uvHeight, float lod)
     return textureLod(GE_USER_TEXTURE(heightMap), uvHeight, lod).r;
 }
 
+#ifndef GE_COMPAT_PROFILE
+#define GE_PARALLAX_MAX_SLAB
+float GE_ParallaxSampleMaxSlab(vec2 uvHeight)
+{
+    uint slabIdx = Mat.HeightMaxSlabIndex;
+    if (slabIdx == 0u)
+        return 1.0;
+#ifdef GE_CAN_SPECIALIZE_MATERIAL_ROW
+    if (GE_FORWARD_MATERIAL_ROW != kPerInstanceMaterialRow)
+    {
+        ivec2 sz = textureSize(ge_BindlessTextures[slabIdx], 0);
+        if (sz.x <= 1 || sz.y <= 1)
+            return 1.0;
+        ivec2 cell = ivec2(floor(fract(uvHeight) * vec2(sz))) & (sz - ivec2(1));
+        return texelFetch(ge_BindlessTextures[slabIdx], cell, 0).r;
+    }
+#endif
+    ivec2 sz = textureSize(ge_BindlessTextures[nonuniformEXT(slabIdx)], 0);
+    if (sz.x <= 1 || sz.y <= 1)
+        return 1.0;
+    ivec2 cell = ivec2(floor(fract(uvHeight) * vec2(sz))) & (sz - ivec2(1));
+    return texelFetch(ge_BindlessTextures[nonuniformEXT(slabIdx)], cell, 0).r;
+}
+#endif
+
 #ifdef GE_PARALLAX_SILHOUETTE
 #include "../Includes/interleaved_gradient_noise.glsl"
 #endif
@@ -180,7 +205,21 @@ GE_StandardRelief GE_StandardParallax(SurfaceInput sIn)
     relief.primaryLightOcclusion = shadow.light;
     relief.heightSamples = hit.fetches + shadow.fetches;
 #ifdef GE_PARALLAX_WRITES_DEPTH
+  #ifdef GE_PARALLAX_SILHOUETTE
+    if (ray.linearSteps == 0 && !hit.clipped && ray.reliefMetres > 0.0 && Mat.uParams3.w > 0.0)
+    {
+        // Straight-on extruded shell: write vertical relief depth even when lateral shift < 0.5 px.
+        float h0 = GE_ParallaxSampleHeight(heightUv, lod);
+        relief.depthMetres = max(1.0 - h0, 0.0) * ray.reliefMetres;
+        relief.heightSamples += 1;
+    }
+    else
+    {
+        relief.depthMetres = hit.rayDepth * ray.depthMetres;
+    }
+  #else
     relief.depthMetres = hit.rayDepth * ray.depthMetres;
+  #endif
 #endif
 #if defined(GE_PARALLAX_WRITES_DEPTH) && defined(GE_PARALLAX_DEPTH_TOLERANCE)
     relief.stepMetres = ray.depthMetres / float(max(ray.linearSteps, 1));

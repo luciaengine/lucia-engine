@@ -120,6 +120,41 @@ inline float GE_ParallaxSampleHeight(vec2 uvHeight, float lod)
 
 namespace
 {
+std::function<float(float, float)> s_MaxSlabField;
+int s_MaxSlabFetchCount = 0;
+
+float SampleMaxSlabField(float u, float v)
+{
+    ++s_MaxSlabFetchCount;
+    return s_MaxSlabField ? s_MaxSlabField(u, v) : 1.0f;
+}
+} // namespace
+
+// Silhouette relief march with the conservative 64x64 max-height slab empty-space skipping enabled.
+namespace GameEngine::GlslShim::ParallaxMaxSlab
+{
+inline float GE_ParallaxSampleHeight(vec2 uvHeight, float lod)
+{
+    return ::SampleHeightField(uvHeight.x, uvHeight.y, lod);
+}
+inline float GE_ParallaxSampleMaxSlab(vec2 uvHeight)
+{
+    return ::SampleMaxSlabField(uvHeight.x, uvHeight.y);
+}
+#define GE_PARALLAX_SILHOUETTE
+#define GE_PARALLAX_RELIEF_DEPTH
+#define GE_PARALLAX_MAX_SLAB
+#define precise
+#include "ParallaxOcclusionExtracted.h"
+#include "ParallaxDepthExtracted.h"
+#undef precise
+#undef GE_PARALLAX_MAX_SLAB
+#undef GE_PARALLAX_RELIEF_DEPTH
+#undef GE_PARALLAX_SILHOUETTE
+} // namespace GameEngine::GlslShim::ParallaxMaxSlab
+
+namespace
+{
 namespace Glsl = GameEngine::GlslShim;
 namespace Desktop = GameEngine::GlslShim::ParallaxDesktop;
 namespace Compat = GameEngine::GlslShim::ParallaxCompat;
@@ -1501,4 +1536,129 @@ TEST(ParallaxSilhouette, CornerTriplanarWeightsAndContactCoverageBehaveContinuou
     const float seamFade = Silhouette::GE_ParallaxContactCoverage(0.2f, 1.0f, false, 1.0f, 0.01f, 0.1f);
     EXPECT_GT(seamFade, 0.0f);
     EXPECT_LT(seamFade, 0.2f);
+}
+
+TEST(ParallaxSilhouette, IncidenceAdaptiveBudgetScalesFromTwelveFaceOnToSeventyTwoGrazing)
+{
+    EXPECT_EQ(Silhouette::kParallaxLinearStepBudget, 72);
+    EXPECT_EQ(Silhouette::GE_ParallaxIncidenceStepBudget(1.0f), 12);
+    EXPECT_LE(Silhouette::GE_ParallaxIncidenceStepBudget(0.9f), 16);
+    const int mid = Silhouette::GE_ParallaxIncidenceStepBudget(0.5f);
+    EXPECT_GT(mid, 30);
+    EXPECT_LT(mid, 42);
+    EXPECT_GE(Silhouette::GE_ParallaxIncidenceStepBudget(0.05f), 68);
+    EXPECT_EQ(Silhouette::GE_ParallaxIncidenceStepBudget(0.0f), 72);
+}
+
+TEST(ParallaxMaxSlab, EmptySpaceSkippingMatchesUnskippedHitAndCutsFetches)
+{
+    namespace Slab = GameEngine::GlslShim::ParallaxMaxSlab;
+    const vec4 idRow0(1.0f, 0.0f, 0.0f, 0.0f);
+    const vec4 idRow1(0.0f, 1.0f, 0.0f, 0.0f);
+
+    // Build a 64x64 toroidal 3x3 dilated slab directly from s_HeightField.
+    auto buildSlabFromField = [](const std::function<float(float, float)>& field)
+    {
+        std::array<float, 64u * 64u> raw{};
+        for (int cy = 0; cy < 64; ++cy)
+            for (int cx = 0; cx < 64; ++cx)
+            {
+                float best = 0.0f;
+                for (int sy = 0; sy < 4; ++sy)
+                    for (int sx = 0; sx < 4; ++sx)
+                    {
+                        const float u = (static_cast<float>(cx) + (static_cast<float>(sx) + 0.5f) * 0.25f) / 64.0f;
+                        const float v = (static_cast<float>(cy) + (static_cast<float>(sy) + 0.5f) * 0.25f) / 64.0f;
+                        best = std::max(best, field(u, v));
+                    }
+                raw[static_cast<size_t>(cy) * 64u + static_cast<size_t>(cx)] = best;
+            }
+        std::array<float, 64u * 64u> dilated{};
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+            {
+                float best = 0.0f;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                    {
+                        const int nx = (x + dx + 64) & 63;
+                        const int ny = (y + dy + 64) & 63;
+                        best = std::max(best, raw[static_cast<size_t>(ny) * 64u + static_cast<size_t>(nx)]);
+                    }
+                dilated[static_cast<size_t>(y) * 64u + static_cast<size_t>(x)] = best;
+            }
+        return [dilated](float u, float v)
+        {
+            const float wu = u - std::floor(u);
+            const float wv = v - std::floor(v);
+            const int cx = std::clamp(static_cast<int>(std::floor(wu * 64.0f)), 0, 63);
+            const int cy = std::clamp(static_cast<int>(std::floor(wv * 64.0f)), 0, 63);
+            return dilated[static_cast<size_t>(cy) * 64u + static_cast<size_t>(cx)];
+        };
+    };
+
+    // Case 1: deep carved cavity (floor at 0.08).
+    const float pixelMetres = 0.002f;
+    const auto frameSil = Silhouette::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 0.0f, 0.0f), vec3(pixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres, 0.0f), vec2(pixelMetres, 0.0f), vec2(0.0f, pixelMetres));
+    const auto frameSlab = Slab::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 0.0f, 0.0f), vec3(pixelMetres, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres, 0.0f), vec2(pixelMetres, 0.0f), vec2(0.0f, pixelMetres));
+    const float c = 0.35f;
+    const vec3 viewDir(-std::sqrt(1.0f - c * c), 0.0f, c);
+    const auto raySil = Silhouette::GE_ParallaxSetupSilhouetteRay(
+        frameSil, viewDir, 0.04f, vec2(0.5f, 0.5f), 1, vec3(0.0f, 0.0f, 0.0f),
+        vec3(0.0f, 0.0f, 0.0f), idRow0, idRow1);
+    const auto raySlab = Slab::GE_ParallaxSetupSilhouetteRay(
+        frameSlab, viewDir, 0.04f, vec2(0.5f, 0.5f), 1, vec3(0.0f, 0.0f, 0.0f),
+        vec3(0.0f, 0.0f, 0.0f), idRow0, idRow1);
+    ASSERT_GE(raySil.linearSteps, 24);
+
+    s_HeightField = [](float, float) { return 0.08f; };
+    s_MaxSlabField = buildSlabFromField(s_HeightField);
+
+    s_HeightFetchCount = 0;
+    const auto hitSil = Silhouette::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySil, 0.0f);
+    s_HeightFetchCount = 0;
+    s_MaxSlabFetchCount = 0;
+    const auto hitSlab = Slab::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySlab, 0.0f);
+
+    EXPECT_EQ(hitSlab.clipped, hitSil.clipped);
+    EXPECT_NEAR(hitSlab.rayDepth, hitSil.rayDepth, 1.0e-5f);
+    EXPECT_NEAR(hitSlab.surfaceUvOffset.x, hitSil.surfaceUvOffset.x, 1.0e-5f);
+    EXPECT_LT(hitSlab.fetches, static_cast<int>(hitSil.fetches * 0.65f))
+        << "deep cavity slab fetches=" << hitSlab.fetches << " unskipped=" << hitSil.fetches;
+    EXPECT_EQ(hitSlab.fetches, s_HeightFetchCount + s_MaxSlabFetchCount);
+
+    // Case 2: grazing curved shell exit over empty cavity.
+    const float cGraze = 0.25f;
+    const vec3 grazeDir(-std::sqrt(1.0f - cGraze * cGraze), 0.0f, cGraze);
+    const auto gRaySil = Silhouette::GE_ParallaxSetupSilhouetteRay(
+        frameSil, grazeDir, 0.08f, vec2(0.5f, 0.5f), 1, vec3(pixelMetres * 2.0f, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres * 2.0f, 0.0f), idRow0, idRow1);
+    const auto gRaySlab = Slab::GE_ParallaxSetupSilhouetteRay(
+        frameSlab, grazeDir, 0.08f, vec2(0.5f, 0.5f), 1, vec3(pixelMetres * 2.0f, 0.0f, 0.0f),
+        vec3(0.0f, pixelMetres * 2.0f, 0.0f), idRow0, idRow1);
+    ASSERT_TRUE(gRaySil.canClip);
+    const auto gHitSil = Silhouette::GE_ParallaxMarch(vec2(0.5f, 0.5f), gRaySil, 0.0f);
+    const auto gHitSlab = Slab::GE_ParallaxMarch(vec2(0.5f, 0.5f), gRaySlab, 0.0f);
+    EXPECT_TRUE(gHitSil.clipped);
+    EXPECT_TRUE(gHitSlab.clipped);
+    EXPECT_LT(gHitSlab.fetches, static_cast<int>(gHitSil.fetches * 0.40f))
+        << "grazing air exit slab fetches=" << gHitSlab.fetches << " unskipped=" << gHitSil.fetches;
+
+    // Case 3: thin protruding spike inside cavity must NEVER be skipped.
+    s_HeightField = [](float u, float) { return (u > 0.54f && u < 0.555f) ? 0.92f : 0.05f; };
+    s_MaxSlabField = buildSlabFromField(s_HeightField);
+    const auto sHitSil = Silhouette::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySil, 0.0f);
+    const auto sHitSlab = Slab::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySlab, 0.0f);
+    EXPECT_NEAR(sHitSlab.rayDepth, sHitSil.rayDepth, 1.0e-5f);
+    EXPECT_NEAR(sHitSlab.surfaceUvOffset.x, sHitSil.surfaceUvOffset.x, 1.0e-5f);
+
+    // Case 4: white fallback slab (1.0) matches unskipped hit with only 1 probe overhead.
+    s_MaxSlabField = [](float, float) { return 1.0f; };
+    const auto fHitSlab = Slab::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySlab, 0.0f);
+    EXPECT_NEAR(fHitSlab.rayDepth, sHitSil.rayDepth, 1.0e-6f);
+    EXPECT_EQ(fHitSlab.fetches, sHitSil.fetches + 1);
 }

@@ -92,6 +92,7 @@ struct GE_DDGIMaterialData
     uint NormalVarianceIndex; // bindless index of the normal map's BC4 variance companion (black when none)
     uint AlbedoCoverageKept; // 1 when the albedo map keeps its alpha coverage in each mip (TextureCook)
     uint VirtualMaterialBundleId;
+    uint HeightMaxSlabIndex; // bindless index of the height map's 64x64 max-height slab (white when none)
 };
 layout(std430, set = 0, binding = 1) readonly buffer DDGIMaterialBuffer
 {

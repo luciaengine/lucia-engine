@@ -33,6 +33,7 @@
 #include "Assets/TextureCookActivity.h"
 #include "Image/Decode.h"
 #include "Types/PathUtils.h"
+#include "Engine/Rendering/HeightMaxSlabBuilder.h"
 #include "Engine/Rendering/TextureMipUpload.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
@@ -681,7 +682,8 @@ void TextureService::Shutdown()
         {
             if (m_ExternalTextures.Contains(guid))
                 continue;
-            for (const Rendering::TextureHandle texture : {entry.Texture, entry.NormalVarianceCompanion})
+            for (const Rendering::TextureHandle texture :
+                 {entry.Texture, entry.NormalVarianceCompanion, entry.HeightMaxSlabCompanion})
             {
                 if (texture.IsValid())
                     m_Device->DestroyTexture(texture);
@@ -690,7 +692,9 @@ void TextureService::Shutdown()
 
         for (const auto& [guid, stream] : m_MaterialMipStreams)
         {
-            for (const TextureHandle texture : {stream.Resident.Texture, stream.Resident.NormalVarianceCompanion})
+            for (const TextureHandle texture :
+                 {stream.Resident.Texture, stream.Resident.NormalVarianceCompanion,
+                  stream.Resident.HeightMaxSlabCompanion})
                 if (texture.IsValid())
                     m_Device->DestroyTexture(texture);
         }
@@ -1882,6 +1886,10 @@ struct TextureService::PreparedTextureUpload
     // The cook settings keep the alpha coverage in each mip: the cooked container and the raw
     // levels use the same settings.
     bool AlphaCoverageKept = false;
+    // Conservative 64x64 R8_UNORM 3x3-dilated max-height slab (empty or 4096 bytes).
+    std::vector<uint8_t> HeightMaxSlab;
+    // True when this asset's usage/color-space warrants a max-height slab (used for released mip-0 builds).
+    bool WantsHeightMaxSlab = false;
     uint32_t Width = 0;
     uint32_t Height = 0;
     double LoadMs = 0.0;
@@ -1937,16 +1945,71 @@ static TextureGPUCache::Entry StageMaterialMipLevels(Rendering::IDevice& device,
     return {texture->Texture, companion ? companion->Texture : TextureHandle{}};
 }
 
+// Stages a 64x64 1-mip R8_UNORM max-height slab texture; nullopt if absent or refused (non-fatal).
+static std::optional<Rendering::StagedTextureUpload> StageHeightMaxSlab(
+    Rendering::IDevice& device, std::span<const uint8_t> slabBytes, const char*& refusal)
+{
+    if (slabBytes.size() != kHeightMaxSlabTexelCount)
+        return std::nullopt;
+    const Rendering::TextureMipUploadEntry level{
+        slabBytes.data(), slabBytes.size(), kHeightMaxSlabDimension, kHeightMaxSlabDimension};
+    return StageMipChain(device, Rendering::TextureFormat::R8_UNORM, {&level, 1},
+                         "HeightMaxSlabCompanion", refusal);
+}
+
+static void PopulateHeightMaxSlabFromContainer(const TextureAsset& texAsset, std::vector<uint8_t>& outSlab)
+{
+    const uint8_t* pixels = texAsset.GetPixelData();
+    const uint32_t w = texAsset.GetWidth();
+    const uint32_t h = texAsset.GetHeight();
+    if (!pixels || w == 0u || h == 0u)
+        return;
+
+    HeightMaxSlabData slab{};
+    if (texAsset.GetFormat() == GameEngine::TextureFormat::BC4)
+    {
+        size_t mip0Size = static_cast<size_t>(texAsset.GetDataSize());
+        if (!texAsset.GetMipChain().empty())
+            mip0Size = std::min(mip0Size, static_cast<size_t>(texAsset.GetMipChain().front().Size));
+        slab = BuildHeightMaxSlabFromBc4(pixels, mip0Size, w, h);
+    }
+    else if (!texAsset.IsBlockCompressed() && texAsset.GetFormat() == GameEngine::TextureFormat::RGBA32F)
+    {
+        slab = BuildHeightMaxSlabFromRgba32f(reinterpret_cast<const float*>(pixels), w, h);
+    }
+    else if (!texAsset.IsBlockCompressed() && texAsset.GetChannels() == 4u)
+    {
+        slab = BuildHeightMaxSlabFromRgba8(pixels, w, h);
+    }
+    else
+    {
+        return;
+    }
+    outSlab.assign(slab.begin(), slab.end());
+}
+
 // The levels `firstMip`..last of a new stream, staged from the pixels of the asset that the load gave.
 static TextureGPUCache::Entry StageMaterialMipStart(Rendering::IDevice& device, const MaterialMipStreamSource& source,
                                                     const TextureAsset& texture, uint32_t firstMip,
+                                                    std::span<const uint8_t> heightMaxSlab,
                                                     std::vector<Rendering::StagedTextureUpload>& batch,
                                                     const char*& refusal)
 {
     std::vector<Rendering::TextureMipUploadEntry> companionLevels;
     if (source.HasCompanion())
         companionLevels = AssetMipLevels(*texture.GetNormalVarianceCompanion(), source.CompanionMip(firstMip));
-    return StageMaterialMipLevels(device, source, AssetMipLevels(texture, firstMip), companionLevels, batch, refusal);
+    TextureGPUCache::Entry entry =
+        StageMaterialMipLevels(device, source, AssetMipLevels(texture, firstMip), companionLevels, batch, refusal);
+    if (entry.Texture.IsValid())
+    {
+        const char* slabRefusal = nullptr;
+        if (auto slab = StageHeightMaxSlab(device, heightMaxSlab, slabRefusal))
+        {
+            entry.HeightMaxSlabCompanion = slab->Texture;
+            batch.push_back(*slab);
+        }
+    }
+    return entry;
 }
 
 bool TextureService::TryGetMaterialTextureLocked(const GUID& guid, TextureGPUCache::Entry& out) const
@@ -2140,8 +2203,47 @@ std::optional<TextureGPUCache::Entry> TextureService::StageReleasedUpload(
     std::vector<Rendering::TextureMipUploadEntry> companionLevels;
     if (done.Source->HasCompanion())
         companionLevels = done.Source->CompanionLevels(*done.Read);
-    return StageMaterialMipLevels(*m_Device, *done.Source, done.Source->TextureLevels(*done.Read), companionLevels,
-                                  batch, refusal);
+    TextureGPUCache::Entry entry = StageMaterialMipLevels(*m_Device, *done.Source,
+                                                          done.Source->TextureLevels(*done.Read), companionLevels,
+                                                          batch, refusal);
+    if (entry.Texture.IsValid())
+    {
+        std::span<const uint8_t> slabSpan = prepared.HeightMaxSlab;
+        HeightMaxSlabData built{};
+        if (slabSpan.empty() && prepared.WantsHeightMaxSlab && done.Read->FirstMip == 0u)
+        {
+            const auto texLevels = done.Source->TextureLevels(*done.Read);
+            if (!texLevels.empty())
+            {
+                const auto& m0 = texLevels.front();
+                const auto fmt = done.Source->Format();
+                if (fmt == Rendering::TextureFormat::BC4_UNORM)
+                {
+                    built = BuildHeightMaxSlabFromBc4(static_cast<const uint8_t*>(m0.Pixels), m0.SizeBytes,
+                                                      m0.Width, m0.Height);
+                    slabSpan = built;
+                }
+                else if (fmt == Rendering::TextureFormat::RGBA8_UNORM)
+                {
+                    built = BuildHeightMaxSlabFromRgba8(static_cast<const uint8_t*>(m0.Pixels), m0.Width, m0.Height);
+                    slabSpan = built;
+                }
+                else if (fmt == Rendering::TextureFormat::R32G32B32A32_FLOAT)
+                {
+                    built = BuildHeightMaxSlabFromRgba32f(reinterpret_cast<const float*>(m0.Pixels),
+                                                          m0.Width, m0.Height);
+                    slabSpan = built;
+                }
+            }
+        }
+        const char* slabRefusal = nullptr;
+        if (auto slab = StageHeightMaxSlab(*m_Device, slabSpan, slabRefusal))
+        {
+            entry.HeightMaxSlabCompanion = slab->Texture;
+            batch.push_back(*slab);
+        }
+    }
+    return entry;
 }
 
 bool TextureService::HoldsUploadOf(std::span<const PendingGpuUpload> uploads, const GUID& guid)
@@ -2257,10 +2359,12 @@ void TextureService::FinishMaterialMipStep()
         if (replacement.Texture.IsValid())
         {
             replacement.AlphaCoverageKept = candidate.Resident.AlphaCoverageKept;
+            replacement.HeightMaxSlabCompanion = candidate.Resident.HeightMaxSlabCompanion;
             index = GetBindlessIndex(replacement.Texture);
         }
         if (replacement.Texture.IsValid() && m_IndexingMode != MaterialIndexingMode::Classic && index == 0u)
         {
+            replacement.HeightMaxSlabCompanion = {};
             RetireCacheEntry(replacement);
             replacement = {};
             failure = "the bindless table has no slot for it";
@@ -2276,6 +2380,7 @@ void TextureService::FinishMaterialMipStep()
             m_TextureEpochByGuid[step.Texture] != candidate.Epoch ||
             refs == m_TextureToMaterialBindings.end())
         {
+            replacement.HeightMaxSlabCompanion = {};
             RetireCacheEntry(replacement);
             return;
         }
@@ -2304,7 +2409,10 @@ void TextureService::FinishMaterialMipStep()
         entry->FirstMip = step.Read->FirstMip;
         ReportMaterialMipBytesLocked();
     }
-    RetireCacheEntry(candidate.Resident);
+    TextureGPUCache::Entry toRetire = candidate.Resident;
+    if (replacement.HeightMaxSlabCompanion == toRetire.HeightMaxSlabCompanion)
+        toRetire.HeightMaxSlabCompanion = {};
+    RetireCacheEntry(toRetire);
 }
 
 Rendering::TextureHandle TextureService::GetMaterialTexture(const GUID& textureGuid) const
@@ -2473,6 +2581,9 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
     const TextureColorSpace colorSpace =
         haveMeta ? ResolveTextureColorSpace(meta.Path, texAsset->GetColorSpace()) : texAsset->GetColorSpace();
     prepared->ColorSpace = colorSpace;
+    prepared->WantsHeightMaxSlab =
+        cookSettings.Usage == TextureCookUsage::Mask ||
+        (colorSpace == TextureColorSpace::Linear && cookSettings.Usage == TextureCookUsage::Auto);
     prepared->LoadMs = std::chrono::duration<double, std::milli>(Clock::now() - tLoad).count();
 
     const uint32_t w = texAsset->GetWidth();
@@ -2494,6 +2605,8 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
     // directly; everything else is expanded and mipped below.
     if (UsesContainerUpload(*texAsset, prepared->Path))
     {
+        if (prepared->WantsHeightMaxSlab)
+            PopulateHeightMaxSlabFromContainer(*texAsset, prepared->HeightMaxSlab);
         prepared->Container = std::move(texAsset);
         prepared->Result = Outcome::Ready;
         return prepared;
@@ -2551,6 +2664,13 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
     // under the SAME per-asset settings, so this upload is byte-comparable with the cooked
     // artifact that later replaces it (level count, filters, normal renormalization).
     const auto tMip = Clock::now();
+    if (prepared->WantsHeightMaxSlab)
+    {
+        const HeightMaxSlabData slab =
+            isFloatTexture ? BuildHeightMaxSlabFromRgba32f(reinterpret_cast<const float*>(level0.Bytes.data()), w, h)
+                           : BuildHeightMaxSlabFromRgba8(level0.Bytes.data(), w, h);
+        prepared->HeightMaxSlab.assign(slab.begin(), slab.end());
+    }
     prepared->MipChain.push_back(std::move(level0));
     const bool srgbChain = !isFloatTexture && colorSpace == TextureColorSpace::SRGB;
     std::string mipError;
@@ -2600,6 +2720,7 @@ TextureGPUCache::Entry TextureService::StagePreparedUpload(const PreparedTexture
 {
     std::optional<Rendering::StagedTextureUpload> texture;
     std::optional<Rendering::StagedTextureUpload> companion;
+    std::optional<Rendering::StagedTextureUpload> slab;
     if (prepared.Container)
     {
         texture = StageContainerMipChain(*m_Device, *prepared.Container, prepared.Path, prepared.ColorSpace,
@@ -2621,10 +2742,17 @@ TextureGPUCache::Entry TextureService::StagePreparedUpload(const PreparedTexture
     }
     if (!texture)
         return {};
+    const char* slabRefusal = nullptr;
+    if (!prepared.HeightMaxSlab.empty())
+        slab = StageHeightMaxSlab(*m_Device, prepared.HeightMaxSlab, slabRefusal);
     batch.push_back(*texture);
     if (companion)
         batch.push_back(*companion);
-    return {texture->Texture, companion ? companion->Texture : Rendering::TextureHandle{}};
+    if (slab)
+        batch.push_back(*slab);
+    return {texture->Texture,
+            companion ? companion->Texture : Rendering::TextureHandle{},
+            slab ? slab->Texture : Rendering::TextureHandle{}};
 }
 
 void TextureService::LogUploadTiming(const PreparedTextureUpload& prepared, const char* step, double stepMs) const
@@ -2663,6 +2791,7 @@ TextureGPUCache::Entry TextureService::PublishUploadedEntry(const GUID& textureG
     {
         ParkDuplicateTexture(uploaded.Texture);
         ParkDuplicateTexture(uploaded.NormalVarianceCompanion);
+        ParkDuplicateTexture(uploaded.HeightMaxSlabCompanion);
     }
     return published;
 }
@@ -2677,7 +2806,8 @@ void TextureService::ParkDuplicateTexture(Rendering::TextureHandle texture)
 
 void TextureService::RetireCacheEntry(const TextureGPUCache::Entry& entry)
 {
-    for (const Rendering::TextureHandle texture : {entry.Texture, entry.NormalVarianceCompanion})
+    for (const Rendering::TextureHandle texture :
+         {entry.Texture, entry.NormalVarianceCompanion, entry.HeightMaxSlabCompanion})
     {
         if (!texture.IsValid())
             continue;
@@ -3114,7 +3244,8 @@ void TextureService::FlushPendingUploads()
             if (streamSource)
                 streamFirstMip = FirstMaterialMipLevel(*streamSource, stagedStreamBytes);
             uploaded = streamSource
-                ? StageMaterialMipStart(*m_Device, *streamSource, *prepared->Container, streamFirstMip, batch, refusal)
+                ? StageMaterialMipStart(*m_Device, *streamSource, *prepared->Container, streamFirstMip,
+                                        prepared->HeightMaxSlab, batch, refusal)
                 : StagePreparedUpload(*prepared, batch, refusal);
         }
         if (!uploaded.Texture.IsValid())
@@ -4109,6 +4240,12 @@ void TextureService::ApplyMaterialSlotBinding(Material* mat, StringId slotName,
         const Rendering::TextureHandle companion = entry.NormalVarianceCompanion;
         const uint32_t varianceIndex = companion.IsValid() ? GetBindlessIndex(companion) : 0u;
         mat->SetNormalVarianceIndex(varianceIndex != 0u ? varianceIndex : m_DefaultBlackBindlessIndex);
+    }
+    if (m_IndexingMode == MaterialIndexingMode::Bindless && mat->IsHeightSlot(slotName))
+    {
+        const Rendering::TextureHandle slab = entry.HeightMaxSlabCompanion;
+        const uint32_t slabIndex = slab.IsValid() ? GetBindlessIndex(slab) : 0u;
+        mat->SetHeightMaxSlabIndex(slabIndex != 0u ? slabIndex : m_DefaultWhiteBindlessIndex);
     }
     // The far-mask tests of the surfaces read the albedo alpha. They skip their coverage term when
     // the cook already keeps the coverage in each mip.

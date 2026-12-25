@@ -343,6 +343,12 @@ class Material
     {
         return ResolveTextureSlotOrdinal(name) == static_cast<uint32_t>(TextureSlot::kAlbedo);
     }
+    // True when `name` resolves to the surface's heightMap slot on this material.
+    bool IsHeightSlot(StringId name) const;
+    // The bindless index of the height map's 64x64 3x3-dilated max-height slab companion;
+    // white (1.0, no empty-space skip) when absent. Any change to the height slot resets it to white.
+    void SetHeightMaxSlabIndex(uint32_t descriptorIndex);
+    uint32_t GetHeightMaxSlabIndex() const { return m_HeightMaxSlabIndex; }
     // True when the albedo slot's texture keeps its alpha coverage in each mip (TextureCook). The
     // far-mask tests of the surfaces then use the plain cutoff test. Any change of the albedo
     // slot's index resets it to false.
@@ -707,6 +713,8 @@ class Material
 
     // The variance companion of the normal slot's texture; black (sigma 0) when it has none.
     uint32_t m_NormalVarianceIndex = 0;
+    // The 64x64 R8 max-height slab companion of the heightMap slot; white (1.0) when it has none.
+    uint32_t m_HeightMaxSlabIndex = 0;
     // The albedo slot's texture keeps its alpha coverage in each mip.
     bool m_AlbedoCoverageKept = false;
     bool m_HasBindlessDefaults = false;
