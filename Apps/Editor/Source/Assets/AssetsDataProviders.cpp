@@ -559,7 +559,7 @@ bool AssetsTreeDataProvider::IsAssetsRoot(TreeId id) const
     if (it == m_IndexById.end())
         return false;
     const Node& n = m_Nodes[it->second];
-    if (n.path.empty() || n.isSmartFolder || n.isPreset || n.isOnlineAsset)
+    if (n.path.empty() || n.isSmartFolder || n.isPreset || n.isOnlineAsset || n.isVirtualLibrary)
         return false;
     return std::find(m_Roots.begin(), m_Roots.end(), id) != m_Roots.end();
 }
@@ -960,6 +960,13 @@ bool AssetsTreeDataProvider::IsVirtualLibraryNode(TreeId id) const
 {
     auto it = m_IndexById.find(id);
     return it != m_IndexById.end() && m_Nodes[it->second].isVirtualLibrary;
+}
+
+bool AssetsTreeDataProvider::IsVirtualLibraryRoot(TreeId id) const
+{
+    auto it = m_IndexById.find(id);
+    return it != m_IndexById.end() && m_Nodes[it->second].isVirtualLibrary &&
+           m_Nodes[it->second].virtualFolderPath.empty();
 }
 
 bool AssetsTreeDataProvider::GetVirtualLibraryNodeInfo(TreeId id,

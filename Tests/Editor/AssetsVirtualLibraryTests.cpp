@@ -96,13 +96,22 @@ TEST_F(AssetsVirtualLibraryTest, TreeProviderExposesAndRemovesVirtualLibraryNode
     const TreeId rootId = tree.FindVirtualLibraryNodeId("test_virtual_lib", "");
     ASSERT_NE(rootId, 0u);
     EXPECT_TRUE(tree.IsVirtualLibraryNode(rootId));
+    EXPECT_TRUE(tree.IsVirtualLibraryRoot(rootId));
+    EXPECT_FALSE(tree.IsAssetsRoot(rootId));
     EXPECT_STREQ(tree.GetLabel(rootId), "Test Virtual Library");
     EXPECT_EQ(tree.GetChildCount(rootId), 2);
+
+    const TreeId materialsId = tree.FindVirtualLibraryNodeId("test_virtual_lib", "materials");
+    ASSERT_NE(materialsId, 0u);
+    EXPECT_FALSE(tree.IsVirtualLibraryRoot(materialsId));
+    EXPECT_FALSE(tree.IsAssetsRoot(materialsId));
+    EXPECT_TRUE(tree.IsExpandable(materialsId));
 
     std::string libId;
     std::string folderPath;
     const TreeId barkId = tree.FindVirtualLibraryNodeId("test_virtual_lib", "materials/bark");
     ASSERT_NE(barkId, 0u);
+    EXPECT_FALSE(tree.IsVirtualLibraryRoot(barkId));
     EXPECT_TRUE(tree.GetVirtualLibraryNodeInfo(barkId, libId, folderPath));
     EXPECT_EQ(libId, "test_virtual_lib");
     EXPECT_EQ(folderPath, "materials/bark");

@@ -234,6 +234,7 @@ private:
     // Show context menu for a Polyhaven online asset (shared by grid and list views).
     void ShowPolyhavenContextMenu(const std::filesystem::path& itemPath, float x, float y);
     void SelectVirtualLibraryFolder(const std::string& libraryId, const std::string& folderPath);
+    void SyncTreeToVirtualLibraryFolder(const std::string& libraryId, const std::string& folderPath, bool expandTarget);
     void ShowVirtualLibraryContextMenu(const std::string& virtualUri, float x, float y);
     bool HandleVirtualLibraryActivation(const std::string& virtualUri);
     void ClearActiveVirtualLibrary();

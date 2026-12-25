@@ -1172,6 +1172,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                     continue;
                 if (m_TreeProvider->IsOnlineAssetsSection(tid) || m_TreeProvider->IsPolyhaven(tid) || m_TreeProvider->IsPolyhavenCategory(tid) || m_TreeProvider->IsPolyhavenCategoryChild(tid))
                     continue;
+                if (m_TreeProvider->IsVirtualLibraryNode(tid))
+                    continue;
                 p.paths.push_back(m_TreeProvider->GetPath(tid));
             }
             if (p.paths.empty())
@@ -1268,6 +1270,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (m_TreeProvider->IsVirtualLibraryNode(id)) {
                 std::string libId, folderPath;
                 if (m_TreeProvider->GetVirtualLibraryNodeInfo(id, libId, folderPath)) {
+                    if (folderPath.empty() && m_Tree && m_TreeProvider->IsExpandable(id))
+                        m_Tree->SetExpanded(id, true);
                     SelectVirtualLibraryFolder(libId, folderPath);
                     return;
                 }
@@ -1565,7 +1569,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (folderIconElement)
             {
                 if (m_TreeProvider->IsSmartFoldersSection(id) || m_TreeProvider->IsAssetsRoot(id) ||
-                    m_TreeProvider->IsPresetsSection(id) || m_TreeProvider->IsOnlineAssetsSection(id))
+                    m_TreeProvider->IsPresetsSection(id) || m_TreeProvider->IsOnlineAssetsSection(id) ||
+                    m_TreeProvider->IsVirtualLibraryRoot(id))
                     folderIconElement->AddClass("hidden");
                 else
                     folderIconElement->RemoveClass("hidden");
@@ -5897,6 +5902,42 @@ void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libr
     }
 }
 
+void AssetsBrowserController::SyncTreeToVirtualLibraryFolder(const std::string& libraryId,
+                                                             const std::string& folderPath,
+                                                             bool expandTarget)
+{
+    if (!m_Tree || !m_TreeProvider || !m_TreeSelection)
+        return;
+
+    if (const TreeId rootId = m_TreeProvider->FindVirtualLibraryNodeId(libraryId, ""); rootId != 0)
+        m_Tree->SetExpanded(rootId, true);
+
+    size_t pos = 0;
+    while (pos < folderPath.size())
+    {
+        const size_t slash = folderPath.find('/', pos);
+        if (slash == std::string::npos)
+            break;
+        const std::string prefix = folderPath.substr(0, slash);
+        if (const TreeId ancId = m_TreeProvider->FindVirtualLibraryNodeId(libraryId, prefix); ancId != 0)
+            m_Tree->SetExpanded(ancId, true);
+        pos = slash + 1;
+    }
+
+    const TreeId targetId = m_TreeProvider->FindVirtualLibraryNodeId(libraryId, folderPath);
+    if (targetId == 0)
+        return;
+    if (expandTarget && m_TreeProvider->IsExpandable(targetId))
+        m_Tree->SetExpanded(targetId, true);
+
+    const bool prevSuppress = m_SuppressTreeSelectSideEffects;
+    m_SuppressTreeSelectSideEffects = true;
+    m_TreeSelection->SetSingle(targetId);
+    m_Tree->SyncSelectionVisuals();
+    m_SuppressTreeSelectSideEffects = prevSuppress;
+    m_Tree->ScrollToItem(targetId);
+}
+
 bool AssetsBrowserController::HandleVirtualLibraryActivation(const std::string& virtualUri)
 {
     auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(virtualUri);
@@ -5912,16 +5953,8 @@ bool AssetsBrowserController::HandleVirtualLibraryActivation(const std::string& 
         const TreeId nodeId = m_TreeProvider->FindVirtualLibraryNodeId(libId, rel);
         if (nodeId != 0)
         {
-            if (m_Tree && m_TreeSelection)
-            {
-                m_TreeSelection->SetSingle(nodeId);
-                m_Tree->SetExpanded(nodeId, true);
-                m_Tree->SyncSelectionVisuals();
-            }
-            else
-            {
-                SelectVirtualLibraryFolder(libId, rel);
-            }
+            SyncTreeToVirtualLibraryFolder(libId, rel, /*expandTarget=*/true);
+            SelectVirtualLibraryFolder(libId, rel);
             return true;
         }
     }

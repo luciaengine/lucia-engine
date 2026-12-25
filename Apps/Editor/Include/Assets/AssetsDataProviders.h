@@ -106,6 +106,7 @@ public:
     static constexpr TreeId kVirtualLibraryIdBase = 0xC000000000000000ull;
     void RefreshVirtualLibraries();
     bool IsVirtualLibraryNode(TreeId id) const;
+    bool IsVirtualLibraryRoot(TreeId id) const;
     bool GetVirtualLibraryNodeInfo(TreeId id, std::string& outLibraryId, std::string& outFolderPath) const;
     TreeId FindVirtualLibraryNodeId(const std::string& libraryId, const std::string& folderPath) const;
 
