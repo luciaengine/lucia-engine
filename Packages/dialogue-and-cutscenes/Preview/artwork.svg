@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="dc-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#121726"/>
+      <stop offset="0.55" stop-color="#1B2238"/>
+      <stop offset="1" stop-color="#271C3A"/>
+    </linearGradient>
+    <linearGradient id="dc-band" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#60D9F2"/>
+      <stop offset="0.5" stop-color="#8FB8FF"/>
+      <stop offset="1" stop-color="#A98BFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#dc-canvas)"/>
+  <g fill="none" stroke="#8FB8FF" stroke-opacity="0.14" stroke-width="1.5">
+    <path d="M40 310h560M40 250h560M40 190h560M40 130h560"/>
+    <path d="M120 60v280M220 60v280M320 60v280M420 60v280M520 60v280"/>
+  </g>
+  <g transform="translate(76 116)">
+    <rect width="152" height="132" rx="14" fill="#171C2E" stroke="#60D9F2" stroke-opacity="0.4"/>
+    <rect x="18" y="20" width="116" height="14" rx="4" fill="#60D9F2" fill-opacity="0.75"/>
+    <rect x="18" y="46" width="94" height="10" rx="4" fill="#8FB8FF" fill-opacity="0.45"/>
+    <rect x="18" y="72" width="116" height="18" rx="6" fill="#25304F" stroke="#60D9F2" stroke-opacity="0.35"/>
+    <rect x="18" y="98" width="116" height="18" rx="6" fill="#25304F" stroke="#A98BFF" stroke-opacity="0.35"/>
+  </g>
+  <path d="M236 182h34" stroke="url(#dc-band)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M262 174l10 8-10 8" fill="none" stroke="url(#dc-band)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(284 116)">
+    <rect width="136" height="132" rx="14" fill="#171C2E" stroke="#A98BFF" stroke-opacity="0.42"/>
+    <path d="M18 36h100M18 68h100M18 100h100" stroke="#364266" stroke-width="4" stroke-linecap="round"/>
+    <rect x="18" y="28" width="44" height="16" rx="4" fill="#60D9F2"/>
+    <rect x="46" y="60" width="58" height="16" rx="4" fill="#8FB8FF"/>
+    <rect x="74" y="92" width="44" height="16" rx="4" fill="#A98BFF"/>
+  </g>
+  <path d="M428 182h30" stroke="url(#dc-band)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M450 174l10 8-10 8" fill="none" stroke="url(#dc-band)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(468 116)">
+    <rect width="96" height="132" rx="14" fill="#171C2E" stroke="#8FB8FF" stroke-opacity="0.4"/>
+    <rect x="16" y="22" width="64" height="22" rx="6" fill="#60D9F2" fill-opacity="0.88"/>
+    <rect x="16" y="54" width="64" height="22" rx="6" fill="#2A3555"/>
+    <rect x="16" y="86" width="64" height="22" rx="6" fill="#2A3555"/>
+  </g>
+  <g transform="translate(184 308)">
+    <rect width="272" height="36" rx="18" fill="#1D243B" stroke="#8FB8FF" stroke-opacity="0.28"/>
+    <text x="136" y="23" text-anchor="middle" fill="#E6ECFF" font-family="sans-serif" font-size="14" font-weight="600">Dialogue &amp; Cutscenes</text>
+  </g>
+</svg>

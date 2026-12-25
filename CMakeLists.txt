@@ -1489,6 +1489,7 @@ add_subdirectory(Packages/fluid-physics)
 add_subdirectory(Packages/active-ragdoll)
 add_subdirectory(Packages/garment-cloth)
 add_subdirectory(Packages/gameplay-abilities)
+add_subdirectory(Packages/dialogue-and-cutscenes)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because
