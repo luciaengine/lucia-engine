@@ -1387,14 +1387,14 @@ void main()
             float mipWeight = smoothstep(0.25, 1.0, varFootprint2);
             mapVariance = 2.0 * sigma * sigma * mipWeight;
         }
-        GE_ApplySpecularAAWithVariance(so, mapVariance);
+        GE_ApplySpecularAAWithVariance(so, mapVariance, si.viewDirWS);
     }
     else
     {
-        GE_ApplySpecularAA(so);
+        GE_ApplySpecularAA(so, si.viewDirWS);
     }
   #else
-    GE_ApplySpecularAA(so);
+    GE_ApplySpecularAA(so, si.viewDirWS);
   #endif
 #endif
 

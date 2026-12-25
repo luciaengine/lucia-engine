@@ -810,3 +810,31 @@ TEST_F(OceanSurfaceCompose, StandardPbrNormalVarianceCompilesInDesktopAndCompatP
         EXPECT_TRUE(FragmentCallsFunction(compat, "GE_ApplySpecularAA"));
     }
 }
+
+TEST_F(OceanSurfaceCompose, SpecularAANormalVarianceAttenuatesGrazingSilhouettes)
+{
+    const std::filesystem::path specAaPath = m_EngineShaderDir / "Includes" / "specular_aa.glsl";
+    std::ifstream in(specAaPath, std::ios::binary);
+    ASSERT_TRUE(in.is_open()) << specAaPath.string();
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string src = ss.str();
+
+    EXPECT_NE(src.find("float GE_NormalVarianceKernel(vec3 nrm, vec3 viewDirWS)"), std::string::npos);
+    EXPECT_NE(src.find("dFdxFine(nrm)"), std::string::npos);
+    EXPECT_NE(src.find("dFdyFine(nrm)"), std::string::npos);
+    EXPECT_NE(src.find("clamp(dot(nrm, viewDirWS), 0.0, 1.0)"), std::string::npos);
+    EXPECT_NE(src.find("(ndotv * ndotv)"), std::string::npos);
+
+    // Numerical contract: grazing NdotV -> 0 suppresses curved-silhouette derivative spikes
+    // while face-on NdotV = 1.0 preserves full normal-variance roughness widening.
+    auto evalFloor = [](float roughness, float derivSq, float ndotv) -> float {
+        const float variance = 0.5f * (ndotv * ndotv) * derivSq;
+        const float kernelRoughness2 = std::min(2.0f * variance, 0.18f);
+        const float alpha = roughness * roughness;
+        const float filteredAlpha2 = std::clamp(alpha * alpha + kernelRoughness2, 0.0f, 1.0f);
+        return std::max(roughness, std::sqrt(std::sqrt(filteredAlpha2)));
+    };
+    EXPECT_LT(evalFloor(0.04f, 1.032f, 0.03f), 0.18f);
+    EXPECT_GT(evalFloor(0.04f, 1.032f, 1.0f), 0.60f);
+}

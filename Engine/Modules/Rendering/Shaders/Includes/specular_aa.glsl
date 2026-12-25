@@ -46,17 +46,29 @@ float GE_SpecularAAFloor(float perceptualRoughness, float kernelRoughness2)
 // The normal is unit length, so dot(dN, dN) is the isotropic variance estimate. The 2.0 is the
 // Tokuyoshi isotropic NDF-filter factor; with kSpecularAAVariance it nets ~1x the raw derivative
 // sum (not a double-count). Threshold hard-clamps it on silhouettes / normal-map seams.
-float GE_NormalVarianceKernel(vec3 nrm)
+//
+// Screen-space normal derivatives on a curved mesh scale as curvature / NdotV and diverge at
+// silhouettes (amplified by 2x2 helper-lane extrapolation on sliver triangles), spiking roughness
+// on glossy rims so direct lights pop as bright edge speckles. Weighting by NdotV^2 cancels the
+// 1/NdotV^2 foreshortening factor while preserving face-on normal-map and curvature Specular AA.
+float GE_NormalVarianceKernel(vec3 nrm, vec3 viewDirWS)
 {
-    vec3  dNdx     = GE_DFDX(nrm);
-    vec3  dNdy     = GE_DFDY(nrm);
-    float variance = kSpecularAAVariance * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
+#if defined(GE_COMPAT_PROFILE)
+    vec3 dNdx = GE_DFDX(nrm);
+    vec3 dNdy = GE_DFDY(nrm);
+#else
+    vec3 dNdx = dFdxFine(nrm);
+    vec3 dNdy = dFdyFine(nrm);
+#endif
+    float ndotv = clamp(dot(nrm, viewDirWS), 0.0, 1.0);
+    float variance = kSpecularAAVariance * (ndotv * ndotv) * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
     return min(2.0 * variance, kSpecularAAThreshold);
 }
 
-void GE_ApplySpecularAAWithVariance(inout SurfaceOutput so, float mapVariance)
+void GE_ApplySpecularAAWithVariance(inout SurfaceOutput so, float mapVariance, vec3 viewDirWS)
 {
-    float kernelRoughness2 = min(GE_NormalVarianceKernel(so.normalWS) + max(mapVariance, 0.0), kSpecularAAThreshold);
+    float kernelRoughness2 =
+        min(GE_NormalVarianceKernel(so.normalWS, viewDirWS) + max(mapVariance, 0.0), kSpecularAAThreshold);
 
     so.roughness = GE_SpecularAAFloor(so.roughness, kernelRoughness2);
 
@@ -65,7 +77,8 @@ void GE_ApplySpecularAAWithVariance(inout SurfaceOutput so, float mapVariance)
     // The coat shades about its OWN normal, so estimate the coat normal's screen-space
     // variance independently — a high-frequency coat normal map shimmers on its own axis,
     // unrelated to the base normal's derivatives.
-    so.clearCoatRoughness = GE_SpecularAAFloor(so.clearCoatRoughness, GE_NormalVarianceKernel(so.coatNormalWS));
+    so.clearCoatRoughness =
+        GE_SpecularAAFloor(so.clearCoatRoughness, GE_NormalVarianceKernel(so.coatNormalWS, viewDirWS));
   #else
     // The coat lobe shades about the base normal, so the same variance applies to its
     // independent roughness.
@@ -74,9 +87,9 @@ void GE_ApplySpecularAAWithVariance(inout SurfaceOutput so, float mapVariance)
 #endif
 }
 
-void GE_ApplySpecularAA(inout SurfaceOutput so)
+void GE_ApplySpecularAA(inout SurfaceOutput so, vec3 viewDirWS)
 {
-    GE_ApplySpecularAAWithVariance(so, 0.0);
+    GE_ApplySpecularAAWithVariance(so, 0.0, viewDirWS);
 }
 
 #ifdef GE_CLEARCOAT_ENABLED
