@@ -10,8 +10,10 @@ add_library(Pathfinding OBJECT
     Source/AStarSolverPool.cpp
     Source/HexGridHelpers.cpp
     Source/DetourNavMap.cpp
+    Source/FlowField.cpp
     Source/NavSurfaceFile.cpp
     Source/ObstacleAvoidance.cpp
+    Source/OrcaCrowdSolver.cpp
     Source/NavigationWorld.cpp
     Source/PathSmoother.cpp
 )
@@ -102,4 +104,23 @@ if(BUILD_TESTING)
     ge_set_output_tests(PathfindingTests)
     ge_stage_runtime_dependencies(PathfindingTests)
     add_test(NAME PathfindingTests COMMAND PathfindingTests)
+
+    add_executable(CrowdAvoidanceTests
+        Tests/CrowdAvoidanceTests.cpp
+    )
+    target_link_libraries(CrowdAvoidanceTests PRIVATE
+        Pathfinding
+        Types
+        Mathematics
+        Logger
+        JobSystem
+        Memory
+        AssetCore
+        FileSystemObjects
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(CrowdAvoidanceTests)
+    ge_stage_runtime_dependencies(CrowdAvoidanceTests)
+    add_test(NAME CrowdAvoidanceTests COMMAND CrowdAvoidanceTests)
 endif()

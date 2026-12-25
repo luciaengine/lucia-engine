@@ -4,8 +4,10 @@ project(AI LANGUAGES CXX)
 
 # The decision core: response curves, utility option sets, memory records and the state tree. No World, no ECS.
 add_library(AI OBJECT
+    Source/ActionPlanners.cpp
     Source/FlockingSystem.cpp
     Source/OptionSet.cpp
+    Source/PerceptionSystem.cpp
     Source/RecordStore.cpp
     Source/ResponseCurve.cpp
     Source/StateTree/StateTreeInterpreter.cpp
@@ -41,4 +43,18 @@ if(BUILD_TESTING)
     ge_set_output_tests(AiCoreTests)
     ge_stage_runtime_dependencies(AiCoreTests)
     add_test(NAME AiCoreTests COMMAND AiCoreTests)
+
+    add_executable(AiPerceptionAndPlannersTests
+        Tests/AiPerceptionAndPlannersTests.cpp
+    )
+    target_link_libraries(AiPerceptionAndPlannersTests PRIVATE
+        AI
+        Types
+        Mathematics
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(AiPerceptionAndPlannersTests)
+    ge_stage_runtime_dependencies(AiPerceptionAndPlannersTests)
+    add_test(NAME AiPerceptionAndPlannersTests COMMAND AiPerceptionAndPlannersTests)
 endif()
