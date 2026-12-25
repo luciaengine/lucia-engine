@@ -48,8 +48,8 @@ vec3 SpherePoint(uint seg, uint ring)
 {
     const float kTau = 6.28318530718;
     const float kPi = 3.14159265359;
-    float phi = kTau * float(seg) / 9.0;
-    float theta = kPi * float(ring) / 7.0;
+    float phi = kTau * float(seg) / 6.0;
+    float theta = kPi * float(ring) / 4.0;
     float y = cos(theta);
     float s = sin(theta);
     float taper = 1.0 + 0.15 * y - 0.08 * y * y;
@@ -58,7 +58,7 @@ vec3 SpherePoint(uint seg, uint ring)
 
 void main()
 {
-    const uint kSegs = 9u;
+    const uint kSegs = 6u;
     uint quadIdx = uint(gl_VertexIndex) / 6u;
     uint corner = uint(gl_VertexIndex) % 6u;
     uint seg = quadIdx % kSegs;

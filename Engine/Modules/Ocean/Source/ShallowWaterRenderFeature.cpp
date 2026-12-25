@@ -4,7 +4,10 @@
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SkyBackdrop.h"
+#include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "Mathematics/MatrixOps.h"
@@ -110,6 +113,7 @@ void FillParamsGPU(const ShallowWaterSnapshot& snap,
                    const Mathematics::Matrix4x4& mirrorViewProjRel,
                    bool hasSunShadows,
                    bool hasHeightFog,
+                   float skyBackdropMode,
                    bool hasPrimaryBody,
                    const Mathematics::Vector3& primaryBodyWorldPos,
                    float primaryBodyRadius,
@@ -158,7 +162,7 @@ void FillParamsGPU(const ShallowWaterSnapshot& snap,
     out.OpeningBluePad = {std::max(0.0f, s.OpeningBlue.r),
                           std::max(0.0f, s.OpeningBlue.g),
                           std::max(0.0f, s.OpeningBlue.b),
-                          0.0f};
+                          skyBackdropMode};
     out.BodyPosRadius = {primaryBodyWorldPos.x, primaryBodyWorldPos.y, primaryBodyWorldPos.z,
                          std::max(0.02f, primaryBodyRadius)};
 
@@ -299,14 +303,16 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
             }
         }
 
-        // Advance synchronized 60 Hz simulation ticks (2 wave substeps + sheets + droplets).
+        // Advance synchronized 60 Hz simulation ticks (cap at 2/frame to prevent slow-frame death spirals).
         state.Accumulator += clampedDt;
         constexpr float kTick = ShallowWaterSimulation::kTickSeconds;
-        while (state.Accumulator >= kTick)
+        constexpr uint32_t kMaxTicksPerFrame = 2u;
+        uint32_t ticks = 0u;
+        while (state.Accumulator >= kTick && ticks < kMaxTicksPerFrame)
         {
             for (const auto& li : localHits)
             {
-                const float hLocal = state.Sim.SampleLocal(li.Lx, li.Lz);
+                const float hLocal = state.Sim.SampleWaveHeightOnlyLocal(li.Lx, li.Lz);
                 const float underSq = li.Radius * li.Radius - (li.Ly - hLocal) * (li.Ly - hLocal);
                 if (underSq <= 0.0f)
                     continue;
@@ -318,7 +324,10 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
             state.Sim.StepTick(kTick);
             state.Spray.Step(kTick, state.Sim, primaryLocalPos, primaryRadius, state.HasPrimaryBody);
             state.Accumulator -= kTick;
+            ++ticks;
         }
+        if (state.Accumulator > kTick)
+            state.Accumulator = kTick;
 
         if (state.PackedRevision != state.Sim.Revision())
         {
@@ -871,9 +880,20 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
     Mathematics::Matrix4x4 mirrorViewProjRel = Mathematics::Matrix4x4::Identity();
     if (mirrorReady)
     {
-        if (const auto* mirrorCam = d.Services.Views().FindCameraData(mirror->Capture.Camera))
+        // MakeMirrorCaptureCamera updates view/proj/viewProj without rebasing viewRel;
+        // compute mirrorViewRel explicitly in the main view's render-origin sector.
+        const auto* mainCam = d.Services.Views().FindCameraData(d.View.cameraId);
+        const auto* mirrorCam = d.Services.Views().FindCameraData(mirror->Capture.Camera);
+        if (mainCam && mirrorCam)
         {
-            const glm::mat4 mvp = mirrorCam->proj * mirrorCam->viewRel;
+            const auto origin = Engine::Renderer::SectorToWorld(Engine::Renderer::CameraRenderOriginSector(*mainCam));
+            const glm::dmat4 mView(mirrorCam->view.GetGLM());
+            const glm::dmat4 mProj(mirrorCam->proj.GetGLM());
+            glm::dmat4 mViewRel = mView;
+            mViewRel[3] = mView * glm::dvec4(static_cast<double>(origin.x),
+                                             static_cast<double>(origin.y),
+                                             static_cast<double>(origin.z), 1.0);
+            const glm::mat4 mvp(mProj * mViewRel);
             std::memcpy(&mirrorViewProjRel, &mvp, sizeof(mirrorViewProjRel));
         }
     }
@@ -886,6 +906,21 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
     const auto fogParams = d.ResolveBuffer(Engine::Renderer::Pipeline::Names::Res::HeightFogParams);
     const auto skyBackdropRG = d.ResolveTexture(Engine::Renderer::Pipeline::Names::Res::SkyBackdrop);
     const bool hasHeightFog = fogParams.IsValid() && skyBackdropRG.IsValid();
+
+    // Classify sky backdrop independently of height fog so water & spray always reflect the live sky.
+    float skyBackdropMode = 0.0f;
+    if (skyBackdropRG.IsValid())
+    {
+        if (const auto* sky = d.Services.GetFeature<Engine::Renderer::SkyRenderFeature>();
+            sky && sky->IsInitialized() && sky->HasActiveSettings())
+        {
+            const auto kind = Engine::Renderer::ClassifySkyBackdrop(sky->GetSettings());
+            if (kind == Engine::Renderer::SkyBackdropKind::Atmosphere)
+                skyBackdropMode = 1.0f;
+            else if (kind == Engine::Renderer::SkyBackdropKind::Hdri)
+                skyBackdropMode = 2.0f;
+        }
+    }
 
     std::vector<DrawBodyItem> drawItems;
     bool anySpray = false;
@@ -911,7 +946,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
             const bool sameElev = !capturedY || (std::abs(state.Snapshot.Center.y - *capturedY) <= kMultiElevationToleranceMeters);
             const bool usePlanar = mirrorReady && planarRG.IsValid() && state.Snapshot.Settings.PlanarReflections && sameElev;
             FillParamsGPU(state.Snapshot, lighting, state.Sim.Time(), usePlanar, mirrorViewProjRel,
-                          hasSunShadows, hasHeightFog, state.HasPrimaryBody,
+                          hasSunShadows, hasHeightFog, skyBackdropMode, state.HasPrimaryBody,
                           state.PrimaryBodyWorldPos, state.PrimaryBodyRadius,
                           *static_cast<ShallowWaterParamsGPU*>(paramsAlloc.Ptr));
 
@@ -968,7 +1003,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
     const auto grabRG = refractionSource.IsValid() ? m_SceneGrab.DeclareForView(d, refractionSource) : RenderGraph::RGTexture{};
     const RenderGraph::RGTexture sceneColorReadRG = grabRG.IsValid() ? grabRG : fallbackRG;
     const RenderGraph::RGTexture planarReadRG = planarRG.IsValid() ? planarRG : fallbackRG;
-    const RenderGraph::RGTexture skyBackdropReadRG = hasHeightFog ? skyBackdropRG : fallbackRG;
+    const RenderGraph::RGTexture skyBackdropReadRG = skyBackdropRG.IsValid() ? skyBackdropRG : fallbackRG;
     const RenderGraph::RGTexture depthReadRG =
         sceneDepthRG.IsValid()
             ? sceneDepthRG
@@ -1208,7 +1243,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
                         dev->UpdateBufferBinding(ds, 8u, item.ParamsBuf, item.ParamsOff, sizeof(ShallowWaterParamsGPU));
                         dev->UpdateStorageBufferBinding(ds, 9u, exposureHistory.Buffer, exposureHistory.Offset, exposureHistory.Size);
                         cl->BindDescriptorSet(0u, ds, dropPipe);
-                        constexpr uint32_t kDropletVerts = 9u * 7u * 6u;
+                        constexpr uint32_t kDropletVerts = 6u * 4u * 6u;
                         cl->Draw(kDropletVerts, item.ActiveDroplets, 0u, 0u);
                     }
                 }

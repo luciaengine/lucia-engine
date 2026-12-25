@@ -15,13 +15,13 @@
 namespace GameEngine::Ocean
 {
 
-inline constexpr uint32_t kShallowWaterSheetAround = 192u;
+inline constexpr uint32_t kShallowWaterSheetAround = 96u;
 inline constexpr uint32_t kShallowWaterSheetRows = 17u;
 inline constexpr uint32_t kShallowWaterSheetPoints = kShallowWaterSheetAround * kShallowWaterSheetRows;
 inline constexpr uint32_t kShallowWaterSheetQuadsPerSheet = kShallowWaterSheetAround * (kShallowWaterSheetRows - 1u);
 inline constexpr uint32_t kShallowWaterSheetVerticesPerSheet = kShallowWaterSheetQuadsPerSheet * 6u;
 inline constexpr uint32_t kShallowWaterMaxSheets = 6u;
-inline constexpr uint32_t kShallowWaterMaxDroplets = 1900u;
+inline constexpr uint32_t kShallowWaterMaxDroplets = 768u;
 
 struct alignas(16) ShallowWaterSheetVertexGPU
 {

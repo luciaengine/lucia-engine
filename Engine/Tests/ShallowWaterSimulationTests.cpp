@@ -5,6 +5,8 @@
 #include "Components/Transform.h"
 #include "ECS/ECS.h"
 #include "ECS/ECSTemplates.h"
+#include "Engine/Rendering/PlanarReflectionMath.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/HalfFloat.h"
 #include "Mathematics/WorldPosition.h"
@@ -258,4 +260,71 @@ TEST(ShallowWaterSimulationTests, SystemAutomaticallyDeformsWaterFromMovingMeshB
     ASSERT_TRUE(feature->SampleSurface(world.GetWorldId(), Mathematics::WorldPosition(0.25, 0.0, 0.0), sample));
     EXPECT_GT(std::abs(sample.Height), 1.0e-3f)
         << "Moving MeshRenderer crossing waterline must automatically deform ShallowWater";
+}
+
+TEST(ShallowWaterSimulationTests, SampleWaveHeightOnlyMatchesSampleLocalWithAndWithoutCrest)
+{
+    ShallowWaterSimulation sim;
+    ShallowWaterSimDesc desc{};
+    desc.Resolution = 97u;
+    desc.SwellAmplitude = 1.0f;
+    ASSERT_TRUE(sim.Configure(desc));
+
+    EXPECT_NEAR(sim.SampleWaveHeightOnlyLocal(0.25f, -0.35f), sim.SampleLocal(0.25f, -0.35f), 1.0e-6f);
+
+    sim.Impact(0.1f, -0.1f, 1.0f, 0.2f, 0.5f);
+    for (int i = 0; i < 6; ++i)
+        sim.StepTick();
+
+    for (float x : {-1.0f, 0.0f, 0.1f, 0.45f, 1.2f})
+    {
+        for (float z : {-0.8f, -0.1f, 0.2f, 0.9f})
+            EXPECT_NEAR(sim.SampleWaveHeightOnlyLocal(x, z), sim.SampleLocal(x, z), 1.0e-6f);
+    }
+}
+
+TEST(ShallowWaterSimulationTests, MirrorViewProjRelProjectsWaterPlanePointsWithNonZeroOrigin)
+{
+    constexpr double kWaterY = 3.0;
+    const Mathematics::WorldPosition eye(1030.0, 6.0, -512.0);
+    const Mathematics::WorldPosition target(1030.0, kWaterY, -504.0);
+    const glm::vec3 eyeF(static_cast<float>(eye.X), static_cast<float>(eye.Y), static_cast<float>(eye.Z));
+    const glm::vec3 targetF(static_cast<float>(target.X), static_cast<float>(target.Y), static_cast<float>(target.Z));
+    const glm::mat4 mainView = glm::lookAt(eyeF, targetF, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 mainProj = glm::perspective(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 500.0f);
+
+    Rendering::CameraData mainCam{};
+    mainCam.view = Mathematics::Matrix4x4(mainView);
+    mainCam.proj = Mathematics::Matrix4x4(mainProj);
+    mainCam.viewProj = Mathematics::Matrix4x4(mainProj * mainView);
+    Engine::Renderer::SetCameraEye(mainCam, eye);
+    int32 sector[4]{};
+    Engine::Renderer::ComputeRebasedView(mainCam.view, mainCam.proj, mainCam.viewProj, eye,
+                                         mainCam.viewRel, mainCam.viewProjRel, sector);
+    mainCam.renderOriginSector[0] = sector[0];
+    mainCam.renderOriginSector[1] = sector[1];
+    mainCam.renderOriginSector[2] = sector[2];
+    mainCam.renderOriginSector[3] = sector[3];
+
+    Rendering::CameraData mirrorCam{};
+    ASSERT_TRUE(Engine::Renderer::MakeMirrorCaptureCamera(
+        mainCam, glm::vec4(0.0f, 1.0f, 0.0f, static_cast<float>(-kWaterY)), 0.0f, true, mirrorCam));
+
+    const auto origin = Engine::Renderer::SectorToWorld(Engine::Renderer::CameraRenderOriginSector(mainCam));
+    const glm::dmat4 mView(mirrorCam.view.GetGLM());
+    const glm::dmat4 mProj(mirrorCam.proj.GetGLM());
+    glm::dmat4 mViewRel = mView;
+    mViewRel[3] = mView * glm::dvec4(static_cast<double>(origin.x), static_cast<double>(origin.y),
+                                     static_cast<double>(origin.z), 1.0);
+    const glm::mat4 mirrorViewProjRel(mProj * mViewRel);
+
+    // Points on the mirror plane must project to the exact same NDC XY in both main and mirror cameras.
+    const glm::vec3 pWS(1031.5f, static_cast<float>(kWaterY), -505.0f);
+    const glm::vec3 pRel = pWS - glm::vec3(origin.x, origin.y, origin.z);
+    const glm::vec4 mainClip = mainCam.viewProjRel.GetGLM() * glm::vec4(pRel, 1.0f);
+    const glm::vec4 mirrorClip = mirrorViewProjRel * glm::vec4(pRel, 1.0f);
+    const glm::vec2 mainNdc = glm::vec2(mainClip) / mainClip.w;
+    const glm::vec2 mirrorNdc = glm::vec2(mirrorClip) / mirrorClip.w;
+    EXPECT_NEAR(mirrorNdc.x, mainNdc.x, 1.0e-3f);
+    EXPECT_NEAR(mirrorNdc.y, mainNdc.y, 1.0e-3f);
 }

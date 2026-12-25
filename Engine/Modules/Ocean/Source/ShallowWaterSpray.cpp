@@ -125,7 +125,7 @@ void ShallowWaterSpray::Launch(float x, float z, float vx, float vy, float vz,
     Droplet d{};
     d.X = x;
     d.Z = z;
-    d.Y = hasY ? y : (sim.SampleLocal(x, z) + r * 0.48f);
+    d.Y = hasY ? y : (sim.SampleWaveHeightOnlyLocal(x, z) + r * 0.48f);
     d.Vx = vx;
     d.Vy = vy;
     d.Vz = vz;
@@ -143,7 +143,7 @@ void ShallowWaterSpray::Detach(float x, float y, float z, float vx, float vy, fl
         return;
     if (Random01() > (lip ? 0.76f : 0.079f))
         return;
-    if (y < sim.SampleLocal(x, z) + 0.006f)
+    if (y < sim.SampleWaveHeightOnlyLocal(x, z) + 0.006f)
         return;
 
     const float r = (0.0047f + 0.0045f * Random01()) / (1.0f + stretch * 0.113f);
@@ -470,7 +470,7 @@ void ShallowWaterSpray::Step(float dt, ShallowWaterSimulation& sim,
                 continue;
         }
 
-        const float h = sim.SampleLocal(d.X, d.Z);
+        const float h = sim.SampleWaveHeightOnlyLocal(d.X, d.Z);
         if ((d.Y < h && d.Age > 0.024f) || d.Age > 1.4f)
         {
             if (d.R > 0.0039f && d.Vy < -0.2f && oldY >= h - 0.016f)

@@ -27,7 +27,7 @@ struct ShallowWater
 
     // @ge-tooltip Heightfield simulation grid resolution per axis (mesh divisions = Resolution - 1).
     // @ge-range 65 481
-    uint32 GridResolution = 257u;
+    uint32 GridResolution = 161u;
 
     // @ge-tooltip Normalized border feather fraction where waves and opacity taper smoothly at the rim.
     // @ge-range 0 0.5

@@ -46,7 +46,7 @@ layout(location = 2) out vec3 vFilm;
 
 void main()
 {
-    const uint kAround = 192u;
+    const uint kAround = 96u;
     const uint kRows = 17u;
     const uint kPoints = kAround * kRows;
     const uint kQuadsPerSheet = kAround * (kRows - 1u);

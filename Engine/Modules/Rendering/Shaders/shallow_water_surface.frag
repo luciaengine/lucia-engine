@@ -8,6 +8,7 @@
 #include "Includes/view_params.glsl"
 #include "Includes/compat_profile.glsl"
 #include "Includes/view_origin.glsl"
+#include "Includes/sky_composite.glsl"
 
 #define GE_EXPOSURE_HISTORY_BINDING 9
 #define GE_EXPOSURE_HISTORY_NAME ExposureHistory
@@ -130,6 +131,23 @@ vec2 ProjectRelToMirrorUV(vec3 posRel)
     return (clip.xy / max(abs(clip.w), 1.0e-6)) * 0.5 + 0.5;
 }
 
+vec3 SampleShallowWaterEnvSky(vec3 dirWS, float viewExp)
+{
+    float mode = uSW.OpeningBluePad.w;
+    if (mode > 1.5)
+        return GE_TAP_LOD0(uSkyBackdrop, GE_SkyDirToHdriUv(dirWS)).rgb * viewExp;
+    if (mode > 0.5)
+        return GE_TAP_LOD0(uSkyBackdrop, GE_SkyDirToViewLutUv(dirWS)).rgb * viewExp;
+    return mix(uSW.SkyHorizon.rgb * viewExp, uSW.SkyZenith.rgb * viewExp,
+               pow(saturate(max(dirWS.y, 0.0)), 0.65));
+}
+
+vec3 SoftCompressHighlights(vec3 col, float knee, float slope)
+{
+    vec3 excess = max(col - vec3(knee), vec3(0.0));
+    return min(col, vec3(knee)) + excess / (vec3(1.0) + excess * slope);
+}
+
 void main()
 {
     // Compute derivatives in uniform control flow before any discard (WGSL/Metal compliance).
@@ -220,8 +238,8 @@ void main()
     vec3 bend = reflectedRay - reflect(ray, vec3(0.0, 1.0, 0.0));
     float z = length(endRel - vPosRel);
 
-    vec3 skyFallback = mix(uSW.SkyHorizon.rgb * viewExp, uSW.SkyZenith.rgb * viewExp, pow(saturate(max(reflectedRay.y, 0.0)), 0.65));
-    vec3 envSky = mix(vec3(0.004, 0.043, 0.046), min(skyFallback * 0.85, vec3(2.4)), smoothstep(-0.17, 0.25, reflectedRay.y));
+    vec3 skySample = SampleShallowWaterEnvSky(reflectedRay, viewExp);
+    vec3 envSky = mix(vec3(0.004, 0.043, 0.046), min(skySample, vec3(3.0)), smoothstep(-0.17, 0.25, reflectedRay.y));
     vec3 reflection = envSky;
 
     if (planarAvail > 0.5)
@@ -356,5 +374,6 @@ void main()
 
     float waterContactAlpha = haveBed ? smoothstep(0.0, 0.025, z) : 1.0;
     float alpha = saturate(edgeMask * waterContactAlpha);
-    oColor = vec4(max(col, vec3(0.0)) * fromDisplay, alpha);
+    vec3 finalDisplay = SoftCompressHighlights(max(col, vec3(0.0)), 1.5, 0.85);
+    oColor = vec4(finalDisplay * fromDisplay, alpha);
 }

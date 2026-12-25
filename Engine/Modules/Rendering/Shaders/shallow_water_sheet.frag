@@ -7,6 +7,7 @@
 #include "Includes/view_params.glsl"
 #include "Includes/compat_profile.glsl"
 #include "Includes/view_origin.glsl"
+#include "Includes/sky_composite.glsl"
 
 #define GE_EXPOSURE_HISTORY_BINDING 9
 #define GE_EXPOSURE_HISTORY_NAME ExposureHistory
@@ -42,6 +43,23 @@ layout(location = 2) in vec3 vFilm;
 
 layout(location = 0) out vec4 oColor;
 
+vec3 SampleSheetEnvSky(vec3 dirWS, float viewExp)
+{
+    float mode = uSW.OpeningBluePad.w;
+    if (mode > 1.5)
+        return GE_TAP_LOD0(uSkyBackdrop, GE_SkyDirToHdriUv(dirWS)).rgb * viewExp;
+    if (mode > 0.5)
+        return GE_TAP_LOD0(uSkyBackdrop, GE_SkyDirToViewLutUv(dirWS)).rgb * viewExp;
+    return mix(uSW.SkyHorizon.rgb * viewExp, uSW.SkyZenith.rgb * viewExp,
+               pow(clamp(max(dirWS.y, 0.0), 0.0, 1.0), 0.65));
+}
+
+vec3 SoftCompressHighlights(vec3 col, float knee, float slope)
+{
+    vec3 excess = max(col - vec3(knee), vec3(0.0));
+    return min(col, vec3(knee)) + excess / (vec3(1.0) + excess * slope);
+}
+
 void main()
 {
     // Compute derivatives in uniform control flow before discard (WGSL/Metal compliance).
@@ -70,8 +88,8 @@ void main()
 
     float f = clamp(abs(dot(normal, eye)), 0.0, 1.0);
     vec3 ray = reflect(-eye, normal);
-    vec3 skyCol = mix(uSW.SkyHorizon.rgb * viewExp, uSW.SkyZenith.rgb * viewExp, pow(clamp(max(ray.y, 0.0), 0.0, 1.0), 0.65));
-    vec3 light = mix(vec3(0.007, 0.047, 0.044), min(vec3(3.4), skyCol * 0.63), smoothstep(-0.62, 0.12, ray.y));
+    vec3 skyCol = SampleSheetEnvSky(ray, viewExp);
+    vec3 light = mix(vec3(0.007, 0.047, 0.044), min(vec3(1.6), skyCol * 0.72), smoothstep(-0.62, 0.12, ray.y));
 
     float bend = (0.038 + 0.052 * rim + 0.019 * (1.0 - f)) / (1.0 + 0.27 * vFilm.z);
     vec2 uv = clamp(gl_FragCoord.xy * ge_screenSize.zw, vec2(0.002), vec2(0.998));
@@ -79,17 +97,19 @@ void main()
     vec3 through = GE_TAP_LOD0(uSceneColor, clamp(uv - offset, vec2(0.002), vec2(0.998))).rgb * toDisplay;
 
     float sky = smoothstep(-0.17, 0.92, ray.y);
-    light += vec3(0.37, 0.51, 0.58) * sky * sky;
+    light += vec3(0.24, 0.34, 0.40) * sky * sky;
     float fresnel = 0.09 + 0.73 * pow(1.0 - f, 2.9);
     vec3 color = mix(through * vec3(0.93, 1.0, 1.0) + vec3(0.002, 0.008, 0.009), light, fresnel + 0.15 * rim);
 
+    float glintLayer = uSW.Layers2.x;
     vec3 sunDir = normalize(uSW.SunDir.xyz);
     float sun = max(0.0, dot(ray, sunDir));
-    color += vec3(1.0, 0.9, 0.72) * (0.44 * pow(sun, 41.0) + 4.5 * pow(sun, 420.0));
+    color += vec3(1.0, 0.9, 0.72) * (0.28 * pow(sun, 41.0) + 1.15 * pow(sun, 420.0)) * glintLayer;
     float facing = abs(dot(normal, sunDir));
-    color += vec3(0.46, 0.69, 0.71) * (0.024 + 0.13 * facing * facing) * (0.34 + 0.66 * sky);
-    color += vec3(0.75, 0.94, 1.0) * (0.42 * pow(sky, 5.0) + (0.092 + 0.58 * sky) * rim * rim);
+    color += vec3(0.36, 0.56, 0.59) * (0.02 + 0.09 * facing * facing) * (0.34 + 0.66 * sky);
+    color += vec3(0.65, 0.84, 0.92) * (0.24 * pow(sky, 5.0) + (0.05 + 0.30 * sky) * rim * rim);
 
     float alpha = mix(0.58, 0.93, min(1.0, fresnel + rim)) * smoothstep(0.0, width * 0.48, edge) * sprayLayer;
-    oColor = vec4(max(color, vec3(0.0)) * fromDisplay, alpha);
+    vec3 finalDisplay = SoftCompressHighlights(max(color, vec3(0.0)), 1.15, 0.75);
+    oColor = vec4(finalDisplay * fromDisplay, alpha);
 }

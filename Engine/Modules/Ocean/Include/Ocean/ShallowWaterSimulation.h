@@ -32,7 +32,7 @@ struct ShallowWaterSimDesc
 {
     Components::ShallowWaterShape Shape = Components::ShallowWaterShape::Ellipse;
     Mathematics::Vector2 HalfExtents{4.5f, 4.5f};
-    uint32_t Resolution = 257u;
+    uint32_t Resolution = 161u;
     float WaveSpeed = 1.48f;
     float SwellAmplitude = 1.0f;
     float FoamDecay = 0.934f;
@@ -97,6 +97,8 @@ public:
 
     // Samples combined height (limited wave + crest lip + ambient swells) in local meters.
     float SampleLocal(float localX, float localZ) const;
+    // Fast height-only query used by spray/droplet hot loops (skips foam and finite-difference slope).
+    float SampleWaveHeightOnlyLocal(float localX, float localZ) const;
     // Samples combined height and local world slope (dh/dx, dh/dz) for buoyancy queries.
     void SampleHeightAndSlopeLocal(float localX, float localZ, float& outHeight, float& outDx, float& outDz) const;
     // Packs (height, foam, dh/dx, dh/dz) as IEEE 754 binary16 RGBA texels.
@@ -129,6 +131,7 @@ private:
     uint64_t m_Revision = 1u;
     uint64_t m_NextImpactId = 1u;
     bool m_Quiescent = true;
+    bool m_HasCrest = false;
 
     std::vector<float> m_Now;
     std::vector<float> m_Last;

@@ -67,6 +67,7 @@ bool ShallowWaterSimulation::Configure(const ShallowWaterSimDesc& desc)
     m_PeakEnergy = 0.0f;
     m_PeakFoam = 0.0f;
     m_Quiescent = true;
+    m_HasCrest = false;
 
     for (uint32_t j = 0u; j < m_Stride; ++j)
     {
@@ -102,6 +103,7 @@ void ShallowWaterSimulation::Clear()
     m_PeakEnergy = 0.0f;
     m_PeakFoam = 0.0f;
     m_Quiescent = true;
+    m_HasCrest = false;
     ++m_Revision;
 }
 
@@ -216,18 +218,24 @@ void ShallowWaterSimulation::MoveBody(float localX, float localZ, float radius,
 void ShallowWaterSimulation::AdvanceSubstep()
 {
     const size_t stride = m_Stride;
+    const float* now = m_Now.data();
+    float* last = m_Last.data();
+    const float* ret = m_Retention.data();
+    const float k = m_K;
+    constexpr float kInvSix = 1.0f / 6.0f;
     for (size_t z = 1u; z < stride - 1u; ++z)
     {
         const size_t row = z * stride;
-        for (size_t i = row + 1u; i < row + stride - 1u; ++i)
+        const size_t end = row + stride - 1u;
+        for (size_t i = row + 1u; i < end; ++i)
         {
-            const float h = m_Now[i];
-            const float sides = m_Now[i - 1u] + m_Now[i + 1u] + m_Now[i - stride] + m_Now[i + stride];
-            const float corners = m_Now[i - stride - 1u] + m_Now[i - stride + 1u] +
-                                  m_Now[i + stride - 1u] + m_Now[i + stride + 1u];
-            const float laplace = (4.0f * sides + corners - 20.0f * h) / 6.0f;
-            const float velocity = h - m_Last[i];
-            m_Last[i] = h + m_Retention[i] * (velocity + m_K * laplace);
+            const float h = now[i];
+            const float sides = now[i - 1u] + now[i + 1u] + now[i - stride] + now[i + stride];
+            const float corners = now[i - stride - 1u] + now[i - stride + 1u] +
+                                  now[i + stride - 1u] + now[i + stride + 1u];
+            const float laplace = (4.0f * sides + corners - 20.0f * h) * kInvSix;
+            const float velocity = h - last[i];
+            last[i] = h + ret[i] * (velocity + k * laplace);
         }
     }
     m_Now.swap(m_Last);
@@ -240,50 +248,91 @@ void ShallowWaterSimulation::BreakCrest(const ShallowWaterImpact& a)
     const float rise = std::pow(std::sin(kPi * std::pow(life, 0.73f)), 1.48f);
     const float r0 = a.Radius + a.Speed * t;
     const float ext = r0 + 0.216f;
+    const float extSq = ext * ext;
     const float size = a.Entry ? 0.079f : 0.065f;
 
-    const float cx = a.X / m_SpacingX + m_Half;
-    const float cz = a.Z / m_SpacingZ + m_Half;
-    const int ix = std::max(1, static_cast<int>(std::floor(cx - ext / m_SpacingX)));
-    const int ex = std::min(static_cast<int>(m_Segments) - 1, static_cast<int>(std::ceil(cx + ext / m_SpacingX)));
-    const int iz = std::max(1, static_cast<int>(std::floor(cz - ext / m_SpacingZ)));
-    const int ez = std::min(static_cast<int>(m_Segments) - 1, static_cast<int>(std::ceil(cz + ext / m_SpacingZ)));
+    const float invSpacingX = 1.0f / m_SpacingX;
+    const float invSpacingZ = 1.0f / m_SpacingZ;
+    const float cx = a.X * invSpacingX + m_Half;
+    const float cz = a.Z * invSpacingZ + m_Half;
+    const int ix = std::max(1, static_cast<int>(std::floor(cx - ext * invSpacingX)));
+    const int ex = std::min(static_cast<int>(m_Segments) - 1, static_cast<int>(std::ceil(cx + ext * invSpacingX)));
+    const int iz = std::max(1, static_cast<int>(std::floor(cz - ext * invSpacingZ)));
+    const int ez = std::min(static_cast<int>(m_Segments) - 1, static_cast<int>(std::ceil(cz + ext * invSpacingZ)));
     if (ix > ex || iz > ez)
         return;
 
     const float shiftRamp = std::min(1.0f, t * 19.0f);
+    const float widthScale = 0.81f + life * 0.42f;
+    const float invWidthPos = 1.0f / (0.074f * widthScale);
+    const float invWidthNeg = 1.0f / (0.045f * widthScale);
+    const float troughRadius = a.Radius + 0.45f * t;
+    const float invTroughRad = 1.0f / std::max(troughRadius, 1.0e-4f);
+    const float troughCutoff = troughRadius * 2.6f;
+    const float rimCutoff = 0.25f * widthScale + 0.07f;
+    const float returnJetBase = a.Entry ? 0.0f : 0.093f * Bell((t - 0.167f) / 0.046f);
+    const bool hasReturnJet = returnJetBase > 1.0e-4f;
+    constexpr float kInvReturnRad = 1.0f / 0.058f;
+    const float riseSizePower = rise * size * a.Power;
+    const float riseTroughPower = rise * 0.039f * a.Power;
+    const float phaseHigh1 = 0.35f + life * 2.0f;
+    const float phaseHigh2 = 1.21f - life * 2.3f;
+    const float phaseHigh3 = -0.68f + life * 3.0f;
+    const float phaseWarp = a.Phase + life * 3.4f;
+    const float phaseFoam = t * 8.0f;
+
+    float* crestData = m_Crest.data();
+    float* foamData = m_Foam.data();
+    bool wroteCrest = false;
+
     for (int j = iz; j <= ez; ++j)
     {
         const float dz = (static_cast<float>(j) - cz) * m_SpacingZ;
+        const float dzSq = dz * dz;
         const size_t row = static_cast<size_t>(j) * m_Stride;
         for (int i = ix; i <= ex; ++i)
         {
             const float dx = (static_cast<float>(i) - cx) * m_SpacingX;
-            const float r = std::hypot(dx, dz);
-            if (r > ext)
+            const float distSq = dx * dx + dzSq;
+            if (distSq > extSq)
+                continue;
+            const float r = std::sqrt(distSq);
+            const bool nearRim = std::abs(r - r0) <= rimCutoff;
+            const bool nearTrough = r <= troughCutoff;
+            const bool nearJet = hasReturnJet && r <= 0.16f;
+            if (!nearRim && !nearTrough && !nearJet)
                 continue;
 
-            const float theta = std::atan2(dz, dx);
             const size_t q = row + static_cast<size_t>(i);
-            const float b = theta + a.Phase + 0.067f * std::sin(6.0f * theta + a.Phase + life * 3.4f);
+            const float trough = nearTrough ? Bell(r * invTroughRad) : 0.0f;
+            const float returnJet = nearJet ? returnJetBase * Bell(r * kInvReturnRad) : 0.0f;
+
+            if (!nearRim)
+            {
+                crestData[q] += returnJet - riseTroughPower * trough;
+                wroteCrest = true;
+                continue;
+            }
+
+            const float theta = std::atan2(dz, dx);
+            const float b = theta + a.Phase + 0.067f * std::sin(6.0f * theta + phaseWarp);
             const float low = 0.39f * std::cos(3.0f * b) + 0.24f * std::sin(5.0f * theta + a.Phase);
-            const float high = 0.23f * std::cos(9.0f * b + 0.35f + life * 2.0f) +
-                               0.16f * std::sin(14.0f * b + 1.21f - life * 2.3f) +
-                               0.13f * std::cos(23.0f * b - 0.68f + life * 3.0f);
+            const float high = 0.23f * std::cos(9.0f * b + phaseHigh1) +
+                               0.16f * std::sin(14.0f * b + phaseHigh2) +
+                               0.13f * std::cos(23.0f * b + phaseHigh3);
             const float shift = (low * 0.028f + high * 0.039f) * shiftRamp;
             const float d = r - r0 - shift;
-            const float width = (d > 0.0f ? 0.074f : 0.045f) * (0.81f + life * 0.42f);
-            const float rim = Bell(d / width);
+            const float rim = Bell(d * (d > 0.0f ? invWidthPos : invWidthNeg));
             const float crest = std::max(0.06f, 0.79f + low + 0.88f * high);
-            const float trough = Bell(r / (a.Radius + 0.45f * t));
-            const float returnJet = a.Entry ? 0.0f : 0.093f * Bell((t - 0.167f) / 0.046f) * Bell(r / 0.058f);
-            const float offset = rise * (size * a.Power * rim * crest - 0.039f * trough * a.Power) + returnJet;
-            m_Crest[q] += offset;
+            crestData[q] += riseSizePower * rim * crest - riseTroughPower * trough + returnJet;
+            wroteCrest = true;
 
-            const float turbulent = rim * rise * (0.66f + high * 0.77f + 0.18f * std::cos(36.0f * theta + t * 8.0f));
-            m_Foam[q] = std::max(m_Foam[q], std::min(0.86f, turbulent));
+            const float turbulent = rim * rise * (0.66f + high * 0.77f + 0.18f * std::cos(36.0f * theta + phaseFoam));
+            foamData[q] = std::max(foamData[q], std::min(0.86f, turbulent));
         }
     }
+    if (wroteCrest)
+        m_HasCrest = true;
 }
 
 void ShallowWaterSimulation::UpdateQuiescence()
@@ -314,7 +363,11 @@ void ShallowWaterSimulation::StepTick(float dt)
 
     for (float& f : m_Foam)
         f *= m_Desc.FoamDecay;
-    std::fill(m_Crest.begin(), m_Crest.end(), 0.0f);
+    if (m_HasCrest)
+    {
+        std::fill(m_Crest.begin(), m_Crest.end(), 0.0f);
+        m_HasCrest = false;
+    }
 
     size_t alive = 0u;
     for (size_t i = 0u; i < m_Impacts.size(); ++i)
@@ -402,6 +455,48 @@ float ShallowWaterSimulation::SampleLocal(float localX, float localZ) const
     return wind + h0 + (h1 - h0) * dz;
 }
 
+float ShallowWaterSimulation::SampleWaveHeightOnlyLocal(float localX, float localZ) const
+{
+    if (!IsConfigured())
+        return 0.0f;
+    const float maxCoord = static_cast<float>(m_Segments) - 0.001f;
+    const float u = std::clamp(localX / m_SpacingX + m_Half, 0.0f, maxCoord);
+    const float v = std::clamp(localZ / m_SpacingZ + m_Half, 0.0f, maxCoord);
+    const uint32_t i = static_cast<uint32_t>(std::floor(u));
+    const uint32_t j = static_cast<uint32_t>(std::floor(v));
+    const size_t q = static_cast<size_t>(j) * m_Stride + i;
+    const float dx = u - static_cast<float>(i);
+    const float dz = v - static_cast<float>(j);
+
+    float wind = 0.0f;
+    if (m_Desc.SwellAmplitude > 1.0e-4f)
+    {
+        for (const auto& s : kShallowWaterSwells)
+            wind += s.w * std::sin(localX * s.x + localZ * s.y + m_Time * s.z);
+        wind *= m_Desc.SwellAmplitude;
+    }
+
+    const float* now = m_Now.data();
+    if (m_HasCrest)
+    {
+        const float* crest = m_Crest.data();
+        const float h00 = LimitedHeight(now[q]) + crest[q];
+        const float h10 = LimitedHeight(now[q + 1u]) + crest[q + 1u];
+        const float h01 = LimitedHeight(now[q + m_Stride]) + crest[q + m_Stride];
+        const float h11 = LimitedHeight(now[q + m_Stride + 1u]) + crest[q + m_Stride + 1u];
+        const float h0 = h00 + (h10 - h00) * dx;
+        const float h1 = h01 + (h11 - h01) * dx;
+        return wind + h0 + (h1 - h0) * dz;
+    }
+    const float h00 = LimitedHeight(now[q]);
+    const float h10 = LimitedHeight(now[q + 1u]);
+    const float h01 = LimitedHeight(now[q + m_Stride]);
+    const float h11 = LimitedHeight(now[q + m_Stride + 1u]);
+    const float h0 = h00 + (h10 - h00) * dx;
+    const float h1 = h01 + (h11 - h01) * dx;
+    return wind + h0 + (h1 - h0) * dz;
+}
+
 void ShallowWaterSimulation::SampleHeightAndSlopeLocal(float localX, float localZ,
                                                        float& outHeight, float& outDx, float& outDz) const
 {
@@ -422,9 +517,16 @@ void ShallowWaterSimulation::PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f
     const size_t cells = static_cast<size_t>(m_Stride) * static_cast<size_t>(m_Stride);
     outRgba16f.resize(cells * 4u);
 
-    const float diamX = 2.0f * m_SpacingX;
-    const float diamZ = 2.0f * m_SpacingZ;
+    const float invDiamX = 1.0f / (2.0f * m_SpacingX);
+    const float invDiamZ = 1.0f / (2.0f * m_SpacingZ);
     const uint16_t zeroHalf = Mathematics::FloatToHalf(0.0f);
+    const float* now = m_Now.data();
+    const float* crest = m_HasCrest ? m_Crest.data() : nullptr;
+    const float* foam = m_Foam.data();
+    uint16_t* dst = outRgba16f.data();
+    const auto cellH = [now, crest](size_t idx) {
+        return LimitedHeight(now[idx]) + (crest ? crest[idx] : 0.0f);
+    };
 
     for (uint32_t j = 0u; j < m_Stride; ++j)
     {
@@ -436,19 +538,19 @@ void ShallowWaterSimulation::PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f
             const size_t out = q * 4u;
             if (borderZ || i == 0u || i == m_Segments)
             {
-                outRgba16f[out + 0u] = zeroHalf;
-                outRgba16f[out + 1u] = zeroHalf;
-                outRgba16f[out + 2u] = zeroHalf;
-                outRgba16f[out + 3u] = zeroHalf;
+                dst[out + 0u] = zeroHalf;
+                dst[out + 1u] = zeroHalf;
+                dst[out + 2u] = zeroHalf;
+                dst[out + 3u] = zeroHalf;
                 continue;
             }
-            const float h = DisplayHeightAtCell(q);
-            const float dx = (DisplayHeightAtCell(q + 1u) - DisplayHeightAtCell(q - 1u)) / diamX;
-            const float dz = (DisplayHeightAtCell(q + m_Stride) - DisplayHeightAtCell(q - m_Stride)) / diamZ;
-            outRgba16f[out + 0u] = Mathematics::FloatToHalf(h);
-            outRgba16f[out + 1u] = Mathematics::FloatToHalf(m_Foam[q]);
-            outRgba16f[out + 2u] = Mathematics::FloatToHalf(dx);
-            outRgba16f[out + 3u] = Mathematics::FloatToHalf(dz);
+            const float h = cellH(q);
+            const float dx = (cellH(q + 1u) - cellH(q - 1u)) * invDiamX;
+            const float dz = (cellH(q + m_Stride) - cellH(q - m_Stride)) * invDiamZ;
+            dst[out + 0u] = Mathematics::FloatToHalf(h);
+            dst[out + 1u] = Mathematics::FloatToHalf(foam[q]);
+            dst[out + 2u] = Mathematics::FloatToHalf(dx);
+            dst[out + 3u] = Mathematics::FloatToHalf(dz);
         }
     }
 }

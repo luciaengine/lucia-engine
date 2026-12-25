@@ -6,6 +6,7 @@
 
 #include "Includes/view_params.glsl"
 #include "Includes/compat_profile.glsl"
+#include "Includes/sky_composite.glsl"
 
 #define GE_EXPOSURE_HISTORY_BINDING 9
 #define GE_EXPOSURE_HISTORY_NAME ExposureHistory
@@ -41,6 +42,23 @@ layout(location = 2) in float vLustre;
 
 layout(location = 0) out vec4 oColor;
 
+vec3 SampleDropletEnvSky(vec3 dirWS, float viewExp)
+{
+    float mode = uSW.OpeningBluePad.w;
+    if (mode > 1.5)
+        return GE_TAP_LOD0(uSkyBackdrop, GE_SkyDirToHdriUv(dirWS)).rgb * viewExp;
+    if (mode > 0.5)
+        return GE_TAP_LOD0(uSkyBackdrop, GE_SkyDirToViewLutUv(dirWS)).rgb * viewExp;
+    return mix(uSW.SkyHorizon.rgb * viewExp, uSW.SkyZenith.rgb * viewExp,
+               pow(clamp(max(dirWS.y, 0.0), 0.0, 1.0), 0.65));
+}
+
+vec3 SoftCompressHighlights(vec3 col, float knee, float slope)
+{
+    vec3 excess = max(col - vec3(knee), vec3(0.0));
+    return min(col, vec3(knee)) + excess / (vec3(1.0) + excess * slope);
+}
+
 void main()
 {
     float preExp = max(GE_PreExposure(), 1.0e-6);
@@ -55,7 +73,8 @@ void main()
     vec3 sun = normalize(uSW.SunDir.xyz);
     vec3 rim = vec3(0.026, 0.102, 0.089);
     float sky = smoothstep(0.06, 0.76, bounce.y);
-    vec3 reflectance = mix(rim, vec3(0.43, 0.62, 0.75), sky);
+    vec3 skySample = min(SampleDropletEnvSky(bounce, viewExp), vec3(1.5));
+    vec3 reflectance = mix(rim, mix(vec3(0.35, 0.52, 0.64), skySample * 0.8, 0.7), sky);
 
     vec2 uv = clamp(gl_FragCoord.xy * ge_screenSize.zw, vec2(0.002), vec2(0.998));
     vec2 bend = (mat3(ge_viewRel) * normal).xy;
@@ -67,13 +86,15 @@ void main()
     vec3 leaving = refract(inside, -farSide, 1.331);
     float transmitted = smoothstep(0.2, 0.82, leaving.y);
     float fresnel = 0.035 + 0.9 * pow(1.0 - facing, 4.0);
+    float glintLayer = uSW.Layers2.x;
     float spot = pow(max(0.0, dot(bounce, sun)), 91.0);
     float glint = pow(max(0.0, dot(leaving, sun)), 20.0);
 
-    vec3 color = mix(liquid * 0.88 + vec3(0.12, 0.24, 0.28) * transmitted, reflectance, fresnel);
-    color += vec3(1.0, 0.94, 0.81) * (6.4 * spot + 1.04 * glint);
-    color += vec3(0.88, 1.0, 1.14) * (0.47 * pow(sky, 8.0) + 0.22 * pow(max(0.0, normal.y), 11.0));
+    vec3 color = mix(liquid * 0.88 + vec3(0.10, 0.20, 0.24) * transmitted, reflectance, fresnel);
+    color += vec3(1.0, 0.94, 0.81) * (1.25 * spot + 0.52 * glint) * glintLayer;
+    color += vec3(0.75, 0.90, 1.04) * (0.28 * pow(sky, 8.0) + 0.14 * pow(max(0.0, normal.y), 11.0));
 
-    float alpha = clamp(vLustre * (0.73 + 0.23 * sky + 0.35 * glint + 0.72 * spot), 0.0, 0.96) * sprayLayer;
-    oColor = vec4(max(color, vec3(0.0)) * fromDisplay, alpha);
+    float alpha = clamp(vLustre * (0.73 + 0.23 * sky + 0.30 * glint + 0.50 * spot), 0.0, 0.96) * sprayLayer;
+    vec3 finalDisplay = SoftCompressHighlights(max(color, vec3(0.0)), 1.15, 0.75);
+    oColor = vec4(finalDisplay * fromDisplay, alpha);
 }
