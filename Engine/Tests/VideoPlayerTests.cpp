@@ -43,6 +43,12 @@ std::filesystem::path StagedPacingVideo()
 {
     return TestPaths::StagedRoot() / "Engine" / "Tests" / "Fixtures" / "Video" / "playback-pacing.mp4";
 }
+
+// 1024 x 1024 VP9 MP4 intro loop used by the Editor Info button.
+std::filesystem::path StagedIntroVp9Video()
+{
+    return TestPaths::StagedRoot() / "Apps" / "Editor" / "Assets" / "Branding" / "LuciaFlameLoop.mp4";
+}
 } // namespace
 
 class VideoPlayerTest : public ::testing::Test
@@ -304,4 +310,33 @@ TEST_F(VideoPlayerTest, DroppedFramesAreThePublishedMinusAcquiredDifference)
     EXPECT_GT(published, acquired)
         << "the caller acquired every published frame despite never asking during the wait";
     EXPECT_GE(acquired, 1u);
+}
+
+TEST_F(VideoPlayerTest, LoadsAndDecodesVp9Mp4IntroVideo)
+{
+    LoadVideo(StagedIntroVp9Video());
+    if (IsSkipped() || HasFatalFailure()) return;
+
+    EXPECT_EQ(m_Player.GetWidth(), 1024);
+    EXPECT_EQ(m_Player.GetHeight(), 1024);
+    EXPECT_GT(m_Player.GetDuration(), 0.0f);
+
+    m_Player.SetLoop(true);
+    m_Player.Play();
+    ASSERT_TRUE(m_Player.WaitForFrame(kFirstFrameTimeoutSeconds));
+
+    const uint8_t* frame = m_Player.AcquireFramePointer();
+    ASSERT_NE(frame, nullptr);
+    const size_t pixelCount =
+        static_cast<size_t>(m_Player.GetWidth()) * static_cast<size_t>(m_Player.GetHeight());
+    bool anyNonZero = false;
+    for (size_t i = 0; i < pixelCount * 4u; i += 4u)
+    {
+        if (frame[i] != 0 || frame[i + 1u] != 0 || frame[i + 2u] != 0)
+        {
+            anyNonZero = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(anyNonZero) << "VP9 intro video decoded an all-black frame";
 }

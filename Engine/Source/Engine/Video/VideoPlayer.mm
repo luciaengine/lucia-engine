@@ -3,6 +3,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #include <algorithm>
 #include <chrono>
@@ -41,6 +42,17 @@ std::chrono::nanoseconds SecondsToDuration(double seconds)
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(seconds));
+}
+
+void RegisterSupplementalCodecsOnce()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 110000
+        if (@available(macOS 11.0, *))
+            VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
+#endif
+    });
 }
 } // namespace
 
@@ -375,6 +387,7 @@ VideoPlayer::~VideoPlayer() = default;
 bool VideoPlayer::Load(const std::string& path)
 {
     m_Impl->Unload();
+    RegisterSupplementalCodecsOnce();
 
     @autoreleasepool
     {

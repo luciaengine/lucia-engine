@@ -204,6 +204,9 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/Engine/Assets)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Sample/logo.mp4
             ${CMAKE_BINARY_DIR}/Apps/Editor/Assets/Sample/logo.mp4
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Branding/LuciaFlameLoop.mp4
+            ${CMAKE_BINARY_DIR}/Apps/Editor/Assets/Branding/LuciaFlameLoop.mp4
     COMMENT "Staging repo Assets + test fixtures into the test build root"
   )
   # Optional, gitignored dev fixtures (hand-extracted .blend samples). Guarded
