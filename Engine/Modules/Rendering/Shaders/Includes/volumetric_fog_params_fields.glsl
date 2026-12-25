@@ -24,4 +24,4 @@
     mat4 uPrevViewProj; // the previous frame's, moved into this frame's render origin sector
     vec4 uPrevCameraPos; // the previous frame's eye, relative to this frame's render origin
     vec4 uNoiseOriginPhase; // xyz = fract(render origin / noise scale), the phase of the periodic density noise
-    vec4 uIblUp; // xyz = the up the irradiance cube's sky and ground are read along (the sky bake eye's up, +Y on a flat planet)
+    vec4 uIblUp; // xyz = irradiance cube up (+Y on a flat planet), w = 1 enables grouped local shadow importance sampling

@@ -54,6 +54,7 @@ struct VolumetricFogSettings
     bool jitterMotion = false;
     float compositeDepthBias = 0.0f;
     float shadowBias = 0.0f;
+    bool importanceSampleLocalShadows = true;
     std::vector<VolumetricFogLocalVolume> localVolumes;
 };
 

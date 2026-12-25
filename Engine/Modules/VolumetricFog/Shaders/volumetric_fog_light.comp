@@ -211,9 +211,10 @@ vec3 FogEvaluateAreaLight(FogLocalLightPacked light, vec3 positionRel, vec3 view
     return total;
 }
 
-vec3 FogEvaluateLocalLight(FogLocalLightPacked light, uint lightIndex, vec3 positionRel,
-                           vec3 viewRay, float froxelFootprint, vec3 shadowStart, vec3 shadowStep)
+vec3 FogEvaluateLocalLightUnshadowed(FogLocalLightPacked light, vec3 positionRel,
+                                      vec3 viewRay, float froxelFootprint, out bool castsShadow)
 {
+    castsShadow = false;
     uint lightType = light.meta.x;
     if (light.meta.w == 0u)
         return vec3(0.0);
@@ -247,19 +248,77 @@ vec3 FogEvaluateLocalLight(FogLocalLightPacked light, uint lightIndex, vec3 posi
     float fogDensityBoost = max(light.spotParams.z, 0.0);
     if (attenuation <= 0.0 || fogContribution <= 0.0)
         return vec3(0.0);
-    if (light.meta.y != 0u)
-    {
-        float visibility = 0.0;
-        for (int sampleIndex = 0; sampleIndex < kFogShadowSamples; ++sampleIndex)
-            visibility += FogLocalShadow(light, lightIndex, shadowStart + shadowStep * float(sampleIndex));
-        attenuation *= visibility / float(kFogShadowSamples);
-    }
+    castsShadow = (light.meta.y != 0u);
     float phase = FogHenyeyGreenstein(dot(viewRay, fogToLight), clamp(light.areaRight.w, -0.95, 0.95));
     return light.colorAreaWidth.rgb * light.dirIntensity.w * fogContribution * attenuation * phase * (1.0 + fogDensityBoost);
 }
 
+float FogSampleLocalLightShadowFull(FogLocalLightPacked light, uint lightIndex, vec3 shadowStart, vec3 shadowStep)
+{
+    float visibility = 0.0;
+    for (int sampleIndex = 0; sampleIndex < kFogShadowSamples; ++sampleIndex)
+        visibility += FogLocalShadow(light, lightIndex, shadowStart + shadowStep * float(sampleIndex));
+    return visibility / float(kFogShadowSamples);
+}
+
+float FogSampleLocalLightShadowJittered(FogLocalLightPacked light, uint lightIndex,
+                                        vec3 rayOrigin, vec3 viewRay, float nearDist, float farDist, float u)
+{
+    vec3 samplePos = rayOrigin + viewRay * mix(nearDist, farDist, clamp(u, 0.0, 1.0));
+    return FogLocalShadow(light, lightIndex, samplePos);
+}
+
+void FogGroupRandom(ivec3 gid, uint groupIndex, out float xi, out float uDepth)
+{
+    uint frame = uint(max(fog.uJitterParams.x, 0.0));
+    xi = FogStbnStyleScalar(gid + ivec3(int(groupIndex * 11u), int(groupIndex * 5u), int(groupIndex * 7u)));
+    uint h = FogPcg(uint(gid.x) * 1973u ^ uint(gid.y) * 9277u ^ uint(gid.z) * 26699u ^
+                    (groupIndex + 1u) * 747796405u ^ (frame + 1u) * 2891336453u);
+    float depthBase = float(h & 0x00FFFFFFu) * (1.0 / 16777216.0);
+    uDepth = fract(depthBase + float(frame & 1023u) * 0.7548776662466927);
+}
+
+// Evaluates one representative shadow ray from up to three secondary lights, weighted by luminance.
+vec3 FogResolveShadowTriplet(ivec3 gid, uint groupIndex, vec3 rayOrigin, vec3 viewRay,
+                             float nearDist, float farDist,
+                             uint idx0, vec3 rad0, float w0,
+                             uint idx1, vec3 rad1, float w1,
+                             uint idx2, vec3 rad2, float w2)
+{
+    float totalW = w0 + w1 + w2;
+    if (totalW <= 0.0)
+        return vec3(0.0);
+    float xi = 0.0;
+    float uDepth = 0.5;
+    FogGroupRandom(gid, groupIndex, xi, uDepth);
+    float pick = xi * totalW;
+    uint winIdx = idx0;
+    vec3 winRad = rad0;
+    float winW = w0;
+    if (pick >= w0)
+    {
+        if ((w1 > 0.0 && pick < w0 + w1) || w2 <= 0.0)
+        {
+            if (w1 > 0.0)
+            {
+                winIdx = idx1;
+                winRad = rad1;
+                winW = w1;
+            }
+        }
+        else
+        {
+            winIdx = idx2;
+            winRad = rad2;
+            winW = w2;
+        }
+    }
+    float vis = FogSampleLocalLightShadowJittered(fog_lights[winIdx], winIdx, rayOrigin, viewRay, nearDist, farDist, uDepth);
+    return winRad * (vis * (totalW / max(winW, 1.0e-7)));
+}
+
 vec3 FogEvaluateLocalLights(vec3 positionRel, vec3 viewRay, ivec3 gid, float froxelFootprint,
-                            vec3 shadowStart, vec3 shadowStep)
+                            vec3 rayOrigin, float nearDist, float farDist, vec3 shadowStart, vec3 shadowStep)
 {
     uint lightCount = fog_lightHeader.x;
     if (lightCount == 0u)
@@ -283,13 +342,103 @@ vec3 FogEvaluateLocalLights(vec3 positionRel, vec3 viewRay, ivec3 gid, float fro
     }
 
     vec3 radiance = vec3(0.0);
+    if (fog.uIblUp.w < 0.5)
+    {
+        for (uint i = 0u; i < count; ++i)
+        {
+            uint index = fullScan ? i : fog_lightIndices[first + i];
+            if (index >= lightCount)
+                continue;
+            bool castsShadow = false;
+            vec3 baseRad = FogEvaluateLocalLightUnshadowed(
+                fog_lights[index], positionRel, viewRay, froxelFootprint, castsShadow);
+            if (castsShadow && any(greaterThan(baseRad, vec3(0.0))))
+                baseRad *= FogSampleLocalLightShadowFull(fog_lights[index], index, shadowStart, shadowStep);
+            radiance += baseRad;
+        }
+        return radiance;
+    }
+
+    // Protect the brightest shadowed emitter with full stratified taps; group secondary lights in threes.
+    uint bestIdx = 0u;
+    vec3 bestRad = vec3(0.0);
+    float bestW = 0.0;
+    uint gIdx0 = 0u, gIdx1 = 0u, gIdx2 = 0u;
+    vec3 gRad0 = vec3(0.0), gRad1 = vec3(0.0), gRad2 = vec3(0.0);
+    float gW0 = 0.0, gW1 = 0.0, gW2 = 0.0;
+    uint grpCount = 0u;
+    uint groupIndex = 0u;
+
     for (uint i = 0u; i < count; ++i)
     {
         uint index = fullScan ? i : fog_lightIndices[first + i];
-        if (index < lightCount)
-            radiance += FogEvaluateLocalLight(fog_lights[index], index, positionRel, viewRay,
-                                              froxelFootprint, shadowStart, shadowStep);
+        if (index >= lightCount)
+            continue;
+        bool castsShadow = false;
+        vec3 baseRad = FogEvaluateLocalLightUnshadowed(
+            fog_lights[index], positionRel, viewRay, froxelFootprint, castsShadow);
+        if (!castsShadow)
+        {
+            radiance += baseRad;
+            continue;
+        }
+        float weight = dot(baseRad, vec3(0.2126, 0.7152, 0.0722));
+        if (weight <= 0.0)
+            continue;
+
+        uint pushIdx = index;
+        vec3 pushRad = baseRad;
+        float pushW = weight;
+        if (weight > bestW)
+        {
+            pushIdx = bestIdx;
+            pushRad = bestRad;
+            pushW = bestW;
+            bestIdx = index;
+            bestRad = baseRad;
+            bestW = weight;
+        }
+        if (pushW <= 0.0)
+            continue;
+
+        if (grpCount == 0u)
+        {
+            gIdx0 = pushIdx;
+            gRad0 = pushRad;
+            gW0 = pushW;
+        }
+        else if (grpCount == 1u)
+        {
+            gIdx1 = pushIdx;
+            gRad1 = pushRad;
+            gW1 = pushW;
+        }
+        else
+        {
+            gIdx2 = pushIdx;
+            gRad2 = pushRad;
+            gW2 = pushW;
+        }
+        grpCount += 1u;
+        if (grpCount == 3u)
+        {
+            radiance += FogResolveShadowTriplet(gid, groupIndex, rayOrigin, viewRay, nearDist, farDist,
+                                                gIdx0, gRad0, gW0, gIdx1, gRad1, gW1, gIdx2, gRad2, gW2);
+            groupIndex += 1u;
+            grpCount = 0u;
+            gW0 = 0.0;
+            gW1 = 0.0;
+            gW2 = 0.0;
+        }
     }
+
+    if (grpCount > 0u)
+    {
+        radiance += FogResolveShadowTriplet(gid, groupIndex, rayOrigin, viewRay, nearDist, farDist,
+                                            gIdx0, gRad0, gW0, gIdx1, gRad1, gW1, gIdx2, gRad2, gW2);
+    }
+    if (bestW > 0.0)
+        radiance += bestRad * FogSampleLocalLightShadowFull(fog_lights[bestIdx], bestIdx, shadowStart, shadowStep);
     return radiance;
 }
 
@@ -369,6 +518,15 @@ void main()
 
     vec3 sampleCoord = (vec3(gid) + vec3(0.5)) / max(fog.uGridParams.xyz, vec3(1.0));
     vec4 media = texture(uMedia, sampleCoord);
+    // The grid is allocated only where a local volume changes emission; elsewhere
+    // every texel would equal the view's own emission, so read that instead.
+    vec3 emission = fog.uFogExtraParams.w > 0.5 ? texelFetch(uEmission, gid, 0).rgb
+                                                : fog.uEmissionAnisotropy.rgb;
+    if (all(lessThanEqual(media.rgb, vec3(0.0))))
+    {
+        imageStore(uOutLighting, gid, vec4(max(emission, vec3(0.0)), media.a));
+        return;
+    }
     vec2 uv = sampleCoord.xy;
     float slice01 = FogSliceCoord(gid.z, FogFrameJitter(gid));
     float distanceToCamera = FogSliceDistance(slice01);
@@ -388,8 +546,9 @@ void main()
     float phase = FogDualLobePhase(dot(viewRay, sunDir), fog.uEmissionAnisotropy.w);
     float nearDistance = FogSliceDistance(prevSlice01);
     float farDistance = FogSliceDistance(nextSlice01);
+    vec3 rayOrigin = FogRayOriginFromUv(uv);
     vec3 shadowStep = viewRay * ((farDistance - nearDistance) / float(kFogShadowSamples));
-    vec3 shadowStart = FogRayOriginFromUv(uv) + viewRay * nearDistance +
+    vec3 shadowStart = rayOrigin + viewRay * nearDistance +
                        shadowStep * (0.5 + FogFrameJitter(gid));
     vec3 direct = vec3(0.0);
     // A black sun contributes nothing, so its cascade taps are pure cost. A
@@ -416,7 +575,8 @@ void main()
         }
         direct = fog.uSunColor.rgb * phase * shadowVisibility * froxelSunWeight;
     }
-    direct += FogEvaluateLocalLights(positionRel, viewRay, gid, froxelFootprint, shadowStart, shadowStep);
+    direct += FogEvaluateLocalLights(positionRel, viewRay, gid, froxelFootprint,
+                                     rayOrigin, nearDistance, farDistance, shadowStart, shadowStep);
 
     // Indirect in-scatter. With IBL available (uDensityParams.w), sample the
     // baked irradiance cube ground->zenith across the froxel height so fog in
@@ -437,10 +597,6 @@ void main()
     {
         ambient = fog.uAmbientColor.rgb * 0.18;
     }
-    // The grid is allocated only where a local volume changes emission; elsewhere
-    // every texel would equal the view's own emission, so read that instead.
-    vec3 emission = fog.uFogExtraParams.w > 0.5 ? texelFetch(uEmission, gid, 0).rgb
-                                                : fog.uEmissionAnisotropy.rgb;
     vec3 radiance = media.rgb * (direct + ambient) + emission;
     // Absolute froxel radiance (P = 1 by construction); the composite applies P.
     imageStore(uOutLighting, gid, vec4(max(radiance, vec3(0.0)), media.a));

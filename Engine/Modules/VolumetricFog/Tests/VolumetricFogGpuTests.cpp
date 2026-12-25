@@ -1068,3 +1068,105 @@ TEST_F(VolumetricFogGpu, GodRaysModulatedByCloudShadowAndWorkWithoutCsm)
     EXPECT_LT(skySunlit, 2.0f);
     EXPECT_LE(skyShadowed, skySunlit + 0.01f);
 }
+
+TEST_F(VolumetricFogGpu, EmptyMediaSkipsDirectLightingButKeepsEmission)
+{
+    Inputs inputs{};
+    inputs.current = VolumeTexture(std::vector<Vec4>(kVoxelCount, {0.0f, 0.0f, 0.0f, 0.5f}));
+    params[10] = {50.0f, 50.0f, 50.0f, 0.0f};
+    params[11] = {5.0f, 5.0f, 5.0f, 0.0f};
+    params[13] = {0.25f, 0.5f, 0.75f, 0.0f};
+    params[22][3] = 0.0f;
+    const size_t center = 4 + 4 * kSize + 4 * kSize * kSize;
+    const Vec4 pixel = Read(Dispatch("light", inputs).color)[center];
+    EXPECT_NEAR(pixel[0], 0.25f, 0.002f);
+    EXPECT_NEAR(pixel[1], 0.5f, 0.002f);
+    EXPECT_NEAR(pixel[2], 0.75f, 0.002f);
+    EXPECT_NEAR(pixel[3], 0.5f, 0.002f);
+    params[13] = {0.0f, 0.0f, 0.0f, 0.0f};
+}
+
+TEST_F(VolumetricFogGpu, GroupedImportanceShadowProtectsBrightestLocalEmitter)
+{
+    Inputs inputs{};
+    inputs.current = VolumeTexture(std::vector<Vec4>(kVoxelCount, {1, 1, 1, 0.2f}));
+    SpotShadow spot{};
+    Identity(spot.vp);
+    inputs.spotData = Buffer(&spot, sizeof(spot));
+    inputs.spotMap = DepthTexture(1, 0.5f);
+    params[29][3] = 1.0f;
+    const size_t center = 4 + 4 * kSize + 4 * kSize * kSize;
+    for (int quarter = 0; quarter <= 4; ++quarter)
+    {
+        params[3][2] = float(quarter) / (4 * kSize);
+        auto lights = LocalLight(2);
+        lights.lights[1].meta[1] = 0;
+        inputs.lights = Buffer(&lights, sizeof(lights));
+        const float fullyLit = Read(Dispatch("light", inputs).color)[center][1];
+        ASSERT_GT(fullyLit, 0.01f);
+        lights.lights[1].meta[1] = 1;
+        inputs.lights = Buffer(&lights, sizeof(lights));
+        const float actual = Read(Dispatch("light", inputs).color)[center][1] / fullyLit;
+        EXPECT_NEAR(actual, float(quarter) * 0.25f, 0.02f) << "camera step " << quarter;
+    }
+    params[29][3] = 0.0f;
+}
+
+TEST_F(VolumetricFogGpu, GroupedImportanceShadowsStayUnbiasedAcrossMultipleLights)
+{
+    Inputs inputs{};
+    inputs.current = VolumeTexture(std::vector<Vec4>(kVoxelCount, {1, 1, 1, 0.2f}));
+    SpotShadow spot{};
+    Identity(spot.vp);
+    spot.params = {1, 1, 0, 0};
+    inputs.spotData = Buffer(&spot, sizeof(spot));
+    std::array<PointSlot, 2> slots{};
+    for (auto& matrix : slots[1].vp) Identity(matrix);
+    slots[1].params = {1, 6, 0, 0};
+    slots[1].extra = {8, 0.01f, 10, 1};
+    inputs.pointData = Buffer(slots.data(), sizeof(slots));
+    inputs.pointBytes = sizeof(slots);
+    inputs.spotMap = DepthTexture(1, 0.5f);
+    inputs.pointMap = DepthTexture(12, 0.5f);
+
+    std::vector<PackedLight> lights(6);
+    // Index 0 intentionally disabled.
+    lights[1] = LocalLight(2).lights[1]; // brightest protected spot emitter (red)
+    lights[1].dirIntensity = {0, 0, -1, 20.0f};
+    lights[1].colorAreaWidth = {1, 0, 0, 0};
+    for (size_t i = 2; i < lights.size(); ++i)
+    {
+        lights[i] = LocalLight(1).lights[1]; // secondary shadowed point emitters (green)
+        lights[i].dirIntensity = {0, 0, -1, float(i)};
+        lights[i].colorAreaWidth = {0, 1, 0, 0};
+    }
+    SetLights(inputs, lights);
+
+    // Offset camera so the depth plane z = 0.5 cuts halfway through the center froxel.
+    params[3][2] = 2.0f / (4 * kSize);
+    params[10] = {0, 0, 0, 0};
+    params[19] = {1, 1, 0.92f, 0};
+    const size_t center = 4 + 4 * kSize + 4 * kSize * kSize;
+
+    params[29][3] = 0.0f;
+    const Vec4 exhaustive = Read(Dispatch("light", inputs).color)[center];
+    ASSERT_GT(exhaustive[0], 0.05f);
+    ASSERT_GT(exhaustive[1], 0.05f);
+
+    params[29][3] = 1.0f;
+    constexpr int kSamples = 64;
+    double sumRed = 0.0;
+    double sumGreen = 0.0;
+    for (int frame = 0; frame < kSamples; ++frame)
+    {
+        params[21][0] = float(frame);
+        const Vec4 sample = Read(Dispatch("light", inputs).color)[center];
+        // The brightest shadowed emitter is evaluated deterministically on every frame.
+        EXPECT_NEAR(sample[0], exhaustive[0], exhaustive[0] * 0.02f) << "frame " << frame;
+        sumRed += sample[0];
+        sumGreen += sample[1];
+    }
+    params[29][3] = 0.0f;
+    EXPECT_NEAR(float(sumRed / kSamples), exhaustive[0], exhaustive[0] * 0.02f);
+    EXPECT_NEAR(float(sumGreen / kSamples), exhaustive[1], exhaustive[1] * 0.15f);
+}

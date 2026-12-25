@@ -1020,7 +1020,8 @@ void VolumetricFogRenderer::FillParams(
         iblUp = ibl->GetSkyBakeEyeUp();
     }
     out.ambientColor[3] = iblIntensity;
-    out.iblUp = Mathematics::Vector4(iblUp.x, iblUp.y, iblUp.z, 0.0f);
+    out.iblUp = Mathematics::Vector4(
+        iblUp.x, iblUp.y, iblUp.z, s.importanceSampleLocalShadows ? 1.0f : 0.0f);
     out.albedoDensity[0] = s.albedo.r;
     out.albedoDensity[1] = s.albedo.g;
     out.albedoDensity[2] = s.albedo.b;
