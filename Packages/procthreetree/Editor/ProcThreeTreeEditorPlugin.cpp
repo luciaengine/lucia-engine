@@ -170,7 +170,7 @@ ActiveSelectionSnapshot GetLastActiveSelection()
 UI::Interaction::DropFeedback CanDropLibrarySpecies(const Editor::SceneViewportCustomDrop& drop)
 {
     const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeLibraryDragPayload>();
-    if (!payload || payload->Species.empty())
+    if (!payload || (payload->Species.empty() && payload->SpeciesList.empty()))
         return {false, "Empty Tree Generator item"};
     if (!drop.World)
         return {false, "No world"};
@@ -180,36 +180,63 @@ UI::Interaction::DropFeedback CanDropLibrarySpecies(const Editor::SceneViewportC
 std::vector<ECS::EntityHandle> PerformDropLibrarySpecies(const Editor::SceneViewportCustomDrop& drop)
 {
     const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeLibraryDragPayload>();
-    if (!payload || payload->Species.empty() || !drop.World)
+    if (!payload || !drop.World)
         return {};
-    std::string recipeJson;
-    std::string err;
-    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(payload->Species, "{}", recipeJson, err))
-        recipeJson = "{\"species\":\"" + payload->Species + "\",\"seed\":334}";
 
-    ECS::EntityHandle entity = drop.World->CreateEntity();
-    Components::Name name{};
-    std::strncpy(name.value, payload->Species.c_str(), sizeof(name.value) - 1u);
-    drop.World->AddComponent<Components::Name>(entity, name);
-    drop.World->AddComponent<Components::Transform>(
-        entity,
-        Components::Transform::FromTRS(drop.DropPosition,
-                                       Mathematics::Quaternion::Identity(),
-                                       Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
-    Components::HierarchyOrder order{};
+    std::vector<std::string> speciesToSpawn;
+    if (!payload->SpeciesList.empty())
+        speciesToSpawn = payload->SpeciesList;
+    else if (!payload->Species.empty())
+        speciesToSpawn.push_back(payload->Species);
+    if (speciesToSpawn.empty())
+        return {};
+
+    const std::string overrides = payload->Variant.empty()
+        ? std::string("{}")
+        : (std::string("{\"habit\":\"") + payload->Variant + "\",\"variant\":\"" + payload->Variant + "\"}");
+
+    int32_t nextOrder = 0;
     std::vector<ECS::EntityHandle> alive;
     drop.World->GetAliveEntitiesSnapshot(alive);
     for (const ECS::EntityHandle& e : alive)
     {
         if (const auto* existing = drop.World->GetComponent<Components::HierarchyOrder>(e))
-            order.order = std::max(order.order, existing->order + 1);
+            nextOrder = std::max(nextOrder, existing->order + 1);
     }
-    drop.World->AddComponent<Components::HierarchyOrder>(entity, order);
 
-    Components::ProcThreeTree comp{};
-    ProcThreeTree::SetRecipeJson(comp, recipeJson);
-    drop.World->AddComponent<Components::ProcThreeTree>(entity, comp);
-    return {entity};
+    std::vector<ECS::EntityHandle> spawned;
+    spawned.reserve(speciesToSpawn.size());
+    for (size_t i = 0; i < speciesToSpawn.size(); ++i)
+    {
+        const std::string& species = speciesToSpawn[i];
+        if (species.empty())
+            continue;
+        std::string recipeJson;
+        std::string err;
+        if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, overrides, recipeJson, err))
+            recipeJson = "{\"species\":\"" + species + "\",\"seed\":334}";
+
+        ECS::EntityHandle entity = drop.World->CreateEntity();
+        Components::Name name{};
+        std::strncpy(name.value, species.c_str(), sizeof(name.value) - 1u);
+        drop.World->AddComponent<Components::Name>(entity, name);
+        Mathematics::WorldPosition pos = drop.DropPosition;
+        pos.X += static_cast<double>(i) * 3.0;
+        drop.World->AddComponent<Components::Transform>(
+            entity,
+            Components::Transform::FromTRS(pos,
+                                           Mathematics::Quaternion::Identity(),
+                                           Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+        Components::HierarchyOrder order{};
+        order.order = nextOrder++;
+        drop.World->AddComponent<Components::HierarchyOrder>(entity, order);
+
+        Components::ProcThreeTree comp{};
+        ProcThreeTree::SetRecipeJson(comp, recipeJson);
+        drop.World->AddComponent<Components::ProcThreeTree>(entity, comp);
+        spawned.push_back(entity);
+    }
+    return spawned;
 }
 
 void RegisterProcThreeTreeEditorPlugin()

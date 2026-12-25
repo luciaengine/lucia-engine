@@ -11,7 +11,7 @@
   </UIElement>
 
   <ScrollView id="ptt-page-library" class="ptt-page">
-    <UIElement class="ptt-section">
+    <UIElement id="ptt-lib-section" class="ptt-section">
       <UIElement class="ptt-row ptt-lib-filter-row">
         <Dropdown id="ptt-lib-variant" class="ptt-filter-dd" />
         <Dropdown id="ptt-lib-category" class="ptt-filter-dd ptt-category-dd" />
@@ -22,11 +22,11 @@
         <UIElement class="ptt-spacer" />
         <Label id="ptt-lib-count" class="ptt-meta" text="0 models" />
       </UIElement>
-      <UIElement class="ptt-virt-container">
-        <UIElement id="ptt-lib-top-spacer" class="ptt-virt-spacer" />
-        <UIElement id="ptt-lib-list" class="ptt-grid" />
-        <UIElement id="ptt-lib-bottom-spacer" class="ptt-virt-spacer" />
-      </UIElement>
+      <UIElement id="ptt-lib-list" class="ptt-lib-virtual-list" />
+      <UIElement class="ptt-atlas-warm ptt-catalog-atlas-0" />
+      <UIElement class="ptt-atlas-warm ptt-catalog-atlas-1" />
+      <UIElement class="ptt-atlas-warm ptt-catalog-atlas-2" />
+      <UIElement class="ptt-atlas-warm ptt-catalog-atlas-3" />
     </UIElement>
   </ScrollView>
 

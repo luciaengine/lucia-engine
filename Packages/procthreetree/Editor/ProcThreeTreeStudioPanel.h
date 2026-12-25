@@ -4,6 +4,7 @@
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/UIManagerRef.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -50,7 +51,11 @@ private:
     void PopulateDropdowns();
     void SwitchTab(const std::string& tabId);
     void RefreshCatalog();
-    void UpdateLibraryVirtualWindow(bool forceRebuild = false);
+    void UpdateLibraryVirtualWindow(bool forceRebind = false);
+    void EnsureCatalogPoolSize(size_t desired);
+    void BindCatalogSlot(size_t slotIdx, int itemIdx, float x, float y, float w, float h, bool forceRebind);
+    void ComputeLibraryGridMetrics(float& outAvailW, float& outViewportH, float& outListOffsetY,
+                                   size_t& outColumns, float& outRowStrideY, float& outItemW, float& outItemH) const;
     void QueuePrewarmForWindow(size_t startIdx, size_t endIdx);
     std::string GetActiveVariant() const;
     void SetStatus(const std::string& msg);
@@ -58,12 +63,19 @@ private:
     void ApplyRecipeToSelected(const std::string& recipeJson, const std::string& description);
     void ApplySelectedRecipePatch(const std::string& jsonPatch, const std::string& description);
     void SelectCatalogPreset(const std::string& species);
+    void SelectCatalogIndex(int index, bool extendRange, bool scrollIntoView, bool triggerPreview = true);
+    void ScrollCatalogIndexIntoView(int index);
+    void RequestPresetPreview(const std::string& species);
     void UpdateSelectedCatalogClasses();
+    void HandleCatalogKeyDown(UIEvent& e);
+    void HandleCatalogSlotMouseDown(size_t slotIdx, UIEvent& e);
+    void HandleCatalogSlotMouseMove(size_t slotIdx, UIEvent& e);
+    void HandleCatalogSlotMouseUp(size_t slotIdx, UIEvent& e);
+    void EndCatalogGesture();
     void EnsurePreviewSourceRegistered();
     void EnsurePreviewWorkerStarted();
     void StopPreviewWorker();
     void ApplyPreviewGlbOnUiThread(uint64_t seq, const std::filesystem::path& glbPath);
-    void RegisterPrewarmedGlbOnUiThread(const std::filesystem::path& glbPath);
 
     // Controls
     WeakRef<Label> m_LibCountLabel;
@@ -74,9 +86,8 @@ private:
     WeakRef<Dropdown> m_LibSort;
     WeakRef<Button> m_LibFavToggle;
     WeakRef<Button> m_LibViewToggle;
-    WeakRef<UIElement> m_LibTopSpacer;
+    WeakRef<UIElement> m_LibSection;
     WeakRef<UIElement> m_LibList;
-    WeakRef<UIElement> m_LibBottomSpacer;
 
     WeakRef<TextArea> m_DescInput;
     WeakRef<Label> m_DescOutput;
@@ -101,15 +112,31 @@ private:
     WeakRef<TextArea> m_ShaderJson;
     WeakRef<Label> m_ExportStatus;
 
+    struct CatalogSlot
+    {
+        UIElement* Root = nullptr;
+        UIElement* ThumbSprite = nullptr;
+        Label* NameLabel = nullptr;
+        Label* SubLabel = nullptr;
+        Button* ApplyBtn = nullptr;
+        Button* SpawnBtn = nullptr;
+        Button* FavBtn = nullptr;
+        int BoundIndex = -1;
+        std::string BoundAtlasClass;
+        bool BoundSelected = false;
+        bool BoundFav = false;
+        bool Visible = false;
+    };
+
     ProcThreeTree::CatalogMeta m_Meta;
     std::vector<ProcThreeTree::CatalogEntry> m_FilteredItems;
+    std::vector<CatalogSlot> m_CatalogPool;
+    bool m_CatalogPoolIsGrid = true;
     size_t m_VisibleStart = 0;
     size_t m_VisibleEnd = 0;
     size_t m_VisibleColumns = 0;
+    float m_VisibleAvailW = 0.0f;
     bool m_VisibleGridView = true;
-    float m_MeasuredCardWidth = 112.0f;
-    float m_MeasuredCardHeight = 172.0f;
-    float m_MeasuredRowHeight = 64.0f;
     bool m_PreviewCachePruned = false;
     std::vector<ProcThreeTree::ShaderPresetInfo> m_ShaderPresets;
     std::unordered_set<std::string> m_Favourites;
@@ -117,7 +144,16 @@ private:
     bool m_GridView = true;
     std::string m_SelectedKind;
     std::string m_SelectedSpecies;
-    std::vector<std::pair<std::string, WeakRef<UIElement>>> m_RenderedCatalogItems;
+    std::unordered_set<std::string> m_SelectedSpeciesSet;
+    int m_SelectedIndex = -1;
+    int m_ShiftAnchorIndex = -1;
+    bool m_PendingCollapseToSingle = false;
+    int m_PendingCollapseIndex = -1;
+    bool m_DragCandidate = false;
+    bool m_DragStartedThisGesture = false;
+    size_t m_DragSlotIndex = 0;
+    float m_DragStartX = 0.0f;
+    float m_DragStartY = 0.0f;
     std::string m_ForestBiome;
     std::string m_ActiveTab = "library";
 
@@ -133,6 +169,7 @@ private:
     std::thread m_PreviewWorker;
     std::optional<PreviewRequest> m_PendingPreview;
     std::deque<PreviewRequest> m_PrewarmQueue;
+    std::chrono::steady_clock::time_point m_PrewarmNotBefore{};
     bool m_PreviewStop = false;
     uint64_t m_PreviewRequestSeq = 0;
 };

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ECS/ECS.h"
+
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -25,10 +27,14 @@ public:
     // FileWatcher debounce. Returns how many files FAILED to register.
     using RegisterAssetsHandler = std::function<size_t(const std::vector<std::filesystem::path>&)>;
     using AssetPreviewHandler = std::function<void(const std::filesystem::path&, bool)>;
+    using WorldStructureChangedHandler = std::function<void(ECS::World*)>;
+    using SelectEntityHandler = std::function<void(ECS::EntityHandle)>;
 
     void SetOpenSceneHandler(OpenSceneHandler handler);
     void SetRegisterAssetsHandler(RegisterAssetsHandler handler);
     void SetAssetPreviewHandler(AssetPreviewHandler handler);
+    void SetWorldStructureChangedHandler(WorldStructureChangedHandler handler);
+    void SetSelectEntityHandler(SelectEntityHandler handler);
 
     // Open a scene in the editor's scene document flow. Loud no-op without an
     // installed handler.
@@ -43,6 +49,13 @@ public:
     // without an installed handler.
     void SetAssetPreview(const std::filesystem::path& assetPath, bool enabled) const;
 
+    // Notify the editor that entities/components were added or removed in world
+    // and mark the open scene dirty.
+    void NotifyWorldStructureChanged(ECS::World* world) const;
+
+    // Select an entity in the active Scene View / Hierarchy.
+    void SelectEntity(ECS::EntityHandle entity) const;
+
 private:
     EditorSceneCommands() = default;
 
@@ -50,6 +63,8 @@ private:
     OpenSceneHandler m_OpenScene;
     RegisterAssetsHandler m_RegisterAssets;
     AssetPreviewHandler m_SetAssetPreview;
+    WorldStructureChangedHandler m_NotifyWorldStructureChanged;
+    SelectEntityHandler m_SelectEntity;
 };
 
 } // namespace GameEngine::Editor

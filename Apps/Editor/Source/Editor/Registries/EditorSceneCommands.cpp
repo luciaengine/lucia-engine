@@ -31,6 +31,18 @@ void EditorSceneCommands::SetAssetPreviewHandler(AssetPreviewHandler handler)
     m_SetAssetPreview = std::move(handler);
 }
 
+void EditorSceneCommands::SetWorldStructureChangedHandler(WorldStructureChangedHandler handler)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_NotifyWorldStructureChanged = std::move(handler);
+}
+
+void EditorSceneCommands::SetSelectEntityHandler(SelectEntityHandler handler)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_SelectEntity = std::move(handler);
+}
+
 void EditorSceneCommands::OpenScene(const std::filesystem::path& scenePath) const
 {
     OpenSceneHandler handler;
@@ -81,6 +93,38 @@ void EditorSceneCommands::SetAssetPreview(const std::filesystem::path& assetPath
         return;
     }
     handler(assetPath, enabled);
+}
+
+void EditorSceneCommands::NotifyWorldStructureChanged(ECS::World* world) const
+{
+    WorldStructureChangedHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        handler = m_NotifyWorldStructureChanged;
+    }
+    if (!handler)
+    {
+        Logger::Log::Warning("EditorSceneCommands: NotifyWorldStructureChanged() before the "
+                             "editor installed a handler; ignored");
+        return;
+    }
+    handler(world);
+}
+
+void EditorSceneCommands::SelectEntity(ECS::EntityHandle entity) const
+{
+    SelectEntityHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        handler = m_SelectEntity;
+    }
+    if (!handler)
+    {
+        Logger::Log::Warning("EditorSceneCommands: SelectEntity() before the editor installed a "
+                             "handler; ignored");
+        return;
+    }
+    handler(entity);
 }
 
 } // namespace GameEngine::Editor

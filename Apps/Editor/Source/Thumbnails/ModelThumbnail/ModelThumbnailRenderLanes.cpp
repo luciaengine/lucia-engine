@@ -288,7 +288,8 @@ void ModelThumbnailHandler::DispatchSlotRender(WindowState& ws, RenderLane& lane
     // packed into a 256px-tall host). Padding shrinks the model inside that
     // cone so edge pixels and border-radius don't clip the mesh.
     constexpr float kGridFramingPadding = 1.25f;
-    constexpr float kPreviewFramingPadding = 1.15f;
+    // Tighter default framing in the Asset View preview pane so subjects fill more of the frame.
+    constexpr float kPreviewFramingPadding = 0.88f;
     float framingPadding = renderingAtPreviewSize ? kPreviewFramingPadding : kGridFramingPadding;
     if (renderingAtPreviewSize && previewAspect < 1.0f)
         framingPadding /= previewAspect;

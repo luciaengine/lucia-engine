@@ -6147,6 +6147,28 @@ void EditorApplication::AttachPackagePanelConsumers()
                     EditorApplication::FindAssetViewPanelById(m_Docking.get(), EditorPanelIds::AssetViewSceneCopy))
                 sceneAssetViewPanel->SetAssetPreview(assetPath, show);
         });
+    Editor::EditorSceneCommands::Get().SetWorldStructureChangedHandler(
+        [this](ECS::World* world) {
+            if (m_ChangeNotifications && world)
+            {
+                Editor::EditorChangeNotifications::WorldStructureChangedEvent ev{};
+                ev.world = world;
+                ev.kind = Editor::EditorChangeNotifications::ChangeKind::Commit;
+                ev.change = Editor::EditorChangeNotifications::StructureChange::Composition;
+                m_ChangeNotifications->NotifyWorldStructureChanged(ev);
+            }
+            if (m_SceneEditor)
+                m_SceneEditor->MarkSceneDirty();
+        });
+    Editor::EditorSceneCommands::Get().SetSelectEntityHandler(
+        [this](ECS::EntityHandle entity) {
+            if (!entity.IsValid())
+                return;
+            if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->scene)
+                m_Windows[0]->scene->OnEntityPicked(entity);
+            else if (HierarchyPanel* hierarchy = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
+                hierarchy->SelectEntity(entity);
+        });
 }
 
 void EditorApplication::ConsumePackageOverlay(const Editor::EditorOverlayDescriptor& descriptor)
