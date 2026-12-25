@@ -67,6 +67,8 @@ else()
 endif()
 
 add_library(ProcThreeTreeCore STATIC
+    Core/ProcThreeTreeBranchWelder.cpp
+    Core/ProcThreeTreeBranchWelder.h
     Core/ProcThreeTreeComponent.h
     Core/ProcThreeTreeDataStore.cpp
     Core/ProcThreeTreeGlbExporter.cpp

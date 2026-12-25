@@ -9,6 +9,7 @@
 #endif
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Logger/Logger.h"
+#include "ProcThreeTreeBranchWelder.h"
 #include "ProcThreeTreeNativeBackend.h"
 
 #include <nlohmann/json.hpp>
@@ -1351,15 +1352,30 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     }
     JS_FreeValue(ctx, mpVal);
 
+    if (!outAsset.MatParams.IsRock && !outAsset.MatParams.IsNature && !outAsset.MatParams.IsCard)
+    {
+        BranchCollarWeldOptions weldOpts{};
+        weldOpts.PreserveVertexColors = outAsset.MatParams.HasVertexColorsWood;
+        const BranchCollarWeldStats weldStats = WeldBranchCollars(outAsset.Wood, weldOpts);
+        if (weldStats.WeldedBranches > 0u)
+        {
+            outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
+            outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
+        }
+    }
+
     JSValue stVal = JS_GetPropertyStr(ctx, res, "stats");
     if (JS_IsObject(stVal))
     {
         outAsset.Stats.Leaves = JsPropUint32(ctx, stVal, "leaves", 0u);
-        outAsset.Stats.WoodVertices = JsPropUint32(ctx, stVal, "woodVertices", 0u);
-        outAsset.Stats.WoodTriangles = JsPropUint32(ctx, stVal, "woodTriangles", 0u);
+        outAsset.Stats.WoodVertices = static_cast<uint32_t>(outAsset.Wood.Vertices.size());
+        outAsset.Stats.WoodTriangles = static_cast<uint32_t>(outAsset.Wood.Indices.size() / 3u);
         outAsset.Stats.FoliageVertices = JsPropUint32(ctx, stVal, "foliageVertices", 0u);
         outAsset.Stats.FoliageTriangles = JsPropUint32(ctx, stVal, "foliageTriangles", 0u);
-        outAsset.Stats.TotalTriangles = JsPropUint32(ctx, stVal, "totalTriangles", 0u);
+        outAsset.Stats.TotalTriangles =
+            outAsset.Stats.WoodTriangles +
+            static_cast<uint32_t>(outAsset.CutWood.Indices.size() / 3u) +
+            outAsset.Stats.FoliageTriangles;
         outAsset.Stats.LodCount = JsPropUint32(ctx, stVal, "lodCount", 0u);
     }
     JS_FreeValue(ctx, stVal);

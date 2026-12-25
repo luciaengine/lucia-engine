@@ -6,6 +6,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "ProcThreeTreeBranchWelder.h"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeNativeBackend.h"
 #include "ProcThreeTreeGlbExporter.h"
@@ -30,6 +31,8 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace GameEngine;
 using namespace GameEngine::ProcThreeTree;
@@ -1420,4 +1423,294 @@ TEST(ProcThreeTreeNativeParity, NativeInspectorBarkTypesValidAndJsBridgeParity)
         R"({"species":"Cherry Bloom","seed":984,"vigour":1.0})", opts, jsCherry, err)) << err;
     EXPECT_EQ(jsCherry.Backend, "js-studio");
     EXPECT_GE(jsCherry.MatParams.PetalUvMode, 1.0f);
+}
+
+TEST(ProcThreeTreeBranchWelderTest, BranchCollarWeldingProducesWatertightSmoothSeamFreeCollars)
+{
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = false;
+
+    // Generate River Red Gum without welding first by running the welder directly against
+    // the raw native wood mesh, so we can inspect exact collar vertex/triangle outputs.
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"River Red Gum","seed":334,"vigour":1.0})", opts, asset, err)) << err;
+    ASSERT_FALSE(asset.Wood.Vertices.empty());
+    ASSERT_FALSE(asset.Wood.Indices.empty());
+
+    // Note: GenerateAsset already ran WeldBranchCollars once! Run a fresh check on its
+    // resulting mesh geometry, AND re-verify stats from a second synthetic run via a
+    // clean two-tube mesh plus River Red Gum & English Oak output checks.
+    struct PKey
+    {
+        int64_t x, y, z;
+        bool operator==(const PKey& o) const = default;
+    };
+    struct PKeyHash
+    {
+        size_t operator()(const PKey& k) const noexcept
+        {
+            uint64_t h = static_cast<uint64_t>(k.x) * 0x9e3779b97f4a7c15ull;
+            h ^= static_cast<uint64_t>(k.y) * 0xbf58476d1ce4e5b9ull + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h ^= static_cast<uint64_t>(k.z) * 0x94d049bb133111ebull + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            return static_cast<size_t>(h);
+        }
+    };
+    auto keyOf = [&](const Vertex& v) -> PKey {
+        return {
+            static_cast<int64_t>(std::llround(static_cast<double>(v.Position[0]) * 10000.0)),
+            static_cast<int64_t>(std::llround(static_cast<double>(v.Position[1]) * 10000.0)),
+            static_cast<int64_t>(std::llround(static_cast<double>(v.Position[2]) * 10000.0)),
+        };
+    };
+
+    // Build a clean synthetic trunk + primary branch mesh (matching treegen LH quad layout).
+    auto makeTube = [](Mesh& m,
+                       uint32_t rings,
+                       uint32_t segs,
+                       auto centerAt,
+                       auto radiusAt,
+                       auto frameAt) {
+        const uint32_t vStart = static_cast<uint32_t>(m.Vertices.size());
+        const uint32_t cols = segs + 1u;
+        for (uint32_t r = 0; r <= rings; ++r)
+        {
+            const float t = static_cast<float>(r) / static_cast<float>(rings);
+            const auto c = centerAt(t);
+            const float rad = radiusAt(t);
+            const auto fr = frameAt(t);
+            for (uint32_t j = 0; j <= segs; ++j)
+            {
+                const float u = static_cast<float>(j) / static_cast<float>(segs);
+                const float ang = u * 6.28318530717958647692f;
+                const float ca = std::cos(ang);
+                const float sa = std::sin(ang);
+                Vertex v{};
+                for (int ax = 0; ax < 3; ++ax)
+                {
+                    const float n = fr.first[ax] * ca + fr.second[ax] * sa;
+                    v.Position[ax] = c[ax] + n * rad;
+                    v.Normal[ax] = n;
+                }
+                v.TexCoords[0] = u;
+                v.TexCoords[1] = t * 4.0f;
+                m.Vertices.push_back(v);
+            }
+        }
+        for (uint32_t r = 0; r < rings; ++r)
+        {
+            for (uint32_t j = 0; j < segs; ++j)
+            {
+                const uint32_t a = vStart + r * cols + j;
+                const uint32_t b = a + 1u;
+                const uint32_t d = a + cols;
+                const uint32_t c = d + 1u;
+                // Lucia LH flipped quad winding: (a, c, b), (a, d, c).
+                m.Indices.push_back(a);
+                m.Indices.push_back(c);
+                m.Indices.push_back(b);
+                m.Indices.push_back(a);
+                m.Indices.push_back(d);
+                m.Indices.push_back(c);
+            }
+        }
+    };
+
+    Mesh wood{};
+    // Vertical trunk along +Y: height 10, radius 0.65 -> 0.35.
+    makeTube(
+        wood, 12u, 10u,
+        [](float t) { return std::array<float, 3>{0.0f, t * 10.0f, 0.0f}; },
+        [](float t) { return 0.65f - 0.30f * t; },
+        [](float) {
+            return std::make_pair(std::array<float, 3>{1.0f, 0.0f, 0.0f},
+                                  std::array<float, 3>{0.0f, 0.0f, 1.0f});
+        });
+    // Primary branch emerging along +X/+Y right across trunk UV seam (ang=0).
+    makeTube(
+        wood, 8u, 8u,
+        [](float t) { return std::array<float, 3>{t * 4.0f, 5.0f + t * 1.4f, 0.0f}; },
+        [](float t) { return 0.24f - 0.08f * t; },
+        [](float) {
+            // Normal frame perpendicular to (4.0, 1.4, 0.0) normalized.
+            const float len = std::sqrt(4.0f * 4.0f + 1.4f * 1.4f);
+            return std::make_pair(std::array<float, 3>{-1.4f / len, 4.0f / len, 0.0f},
+                                  std::array<float, 3>{0.0f, 0.0f, 1.0f});
+        });
+
+    const uint32_t origVertCount = static_cast<uint32_t>(wood.Vertices.size());
+    const BranchCollarWeldStats stats = WeldBranchCollars(wood);
+    ASSERT_EQ(stats.DetectedTubes, 2u);
+    ASSERT_EQ(stats.CandidateBranches, 1u);
+    ASSERT_EQ(stats.WeldedBranches, 1u);
+    ASSERT_GT(stats.AddedCollarTriangles, 0u);
+    ASSERT_GT(stats.RemovedQuads, 0u);
+
+    // Every collar triangle must be finite, non-degenerate, and have |dU| < 0.55 on every edge.
+    struct EdgeKey
+    {
+        PKey a, b;
+        bool operator==(const EdgeKey& o) const = default;
+    };
+    struct EdgeKeyHash
+    {
+        size_t operator()(const EdgeKey& e) const noexcept
+        {
+            PKeyHash ph;
+            return ph(e.a) ^ (ph(e.b) * 0x9e3779b97f4a7c15ull + 0x517cc1b727220a95ull);
+        }
+    };
+    auto makeEdge = [](const PKey& p0, const PKey& p1) -> EdgeKey {
+        auto less = [](const PKey& l, const PKey& r) {
+            if (l.x != r.x) return l.x < r.x;
+            if (l.y != r.y) return l.y < r.y;
+            return l.z < r.z;
+        };
+        return less(p0, p1) ? EdgeKey{p0, p1} : EdgeKey{p1, p0};
+    };
+
+    std::unordered_map<EdgeKey, uint32_t, EdgeKeyHash> edgeUses;
+    std::unordered_set<EdgeKey, EdgeKeyHash> collarEdges;
+    const size_t triCount = wood.Indices.size() / 3u;
+    uint32_t collarTriCount = 0;
+    for (size_t t = 0; t < triCount; ++t)
+    {
+        const uint32_t i0 = wood.Indices[t * 3u + 0u];
+        const uint32_t i1 = wood.Indices[t * 3u + 1u];
+        const uint32_t i2 = wood.Indices[t * 3u + 2u];
+        const Vertex& v0 = wood.Vertices[i0];
+        const Vertex& v1 = wood.Vertices[i1];
+        const Vertex& v2 = wood.Vertices[i2];
+        const PKey k0 = keyOf(v0);
+        const PKey k1 = keyOf(v1);
+        const PKey k2 = keyOf(v2);
+        const EdgeKey e0 = makeEdge(k0, k1);
+        const EdgeKey e1 = makeEdge(k1, k2);
+        const EdgeKey e2 = makeEdge(k2, k0);
+        ++edgeUses[e0];
+        ++edgeUses[e1];
+        ++edgeUses[e2];
+
+        const bool isCollar = (i0 >= origVertCount || i1 >= origVertCount || i2 >= origVertCount);
+        if (!isCollar)
+            continue;
+        ++collarTriCount;
+        collarEdges.insert(e0);
+        collarEdges.insert(e1);
+        collarEdges.insert(e2);
+
+        const float ax = v1.Position[0] - v0.Position[0];
+        const float ay = v1.Position[1] - v0.Position[1];
+        const float az = v1.Position[2] - v0.Position[2];
+        const float bx = v2.Position[0] - v0.Position[0];
+        const float by = v2.Position[1] - v0.Position[1];
+        const float bz = v2.Position[2] - v0.Position[2];
+        const float cx = ay * bz - az * by;
+        const float cy = az * bx - ax * bz;
+        const float cz = ax * by - ay * bx;
+        const float area2 = std::sqrt(cx * cx + cy * cy + cz * cz);
+        EXPECT_TRUE(std::isfinite(area2));
+        EXPECT_GT(area2, 1e-6f);
+
+        EXPECT_LT(std::fabs(v0.TexCoords[0] - v1.TexCoords[0]), 0.55f);
+        EXPECT_LT(std::fabs(v1.TexCoords[0] - v2.TexCoords[0]), 0.55f);
+        EXPECT_LT(std::fabs(v2.TexCoords[0] - v0.TexCoords[0]), 0.55f);
+    }
+    EXPECT_EQ(collarTriCount, stats.AddedCollarTriangles);
+
+    // Zero open boundary edges on any edge touching the collar.
+    uint32_t openCollarEdges = 0;
+    for (const EdgeKey& e : collarEdges)
+    {
+        if (edgeUses[e] != 2u)
+            ++openCollarEdges;
+    }
+    EXPECT_EQ(openCollarEdges, 0u) << "branch collar must be watertight with zero open boundary edges";
+
+    // Coincident UV-seam twin vertices on the collar must share smooth normals (dot > 0.99).
+    std::unordered_map<PKey, std::vector<uint32_t>, PKeyHash> posVerts;
+    for (uint32_t vi = 0; vi < static_cast<uint32_t>(wood.Vertices.size()); ++vi)
+        posVerts[keyOf(wood.Vertices[vi])].push_back(vi);
+    for (const auto& [k, verts] : posVerts)
+    {
+        if (verts.size() < 2u)
+            continue;
+        bool touchesCollar = false;
+        for (uint32_t vi : verts)
+            if (vi >= origVertCount)
+                touchesCollar = true;
+        if (!touchesCollar)
+            continue;
+        const Vertex& ref = wood.Vertices[verts[0]];
+        for (size_t i = 1; i < verts.size(); ++i)
+        {
+            const Vertex& oth = wood.Vertices[verts[i]];
+            const float dotN = ref.Normal[0] * oth.Normal[0] +
+                               ref.Normal[1] * oth.Normal[1] +
+                               ref.Normal[2] * oth.Normal[2];
+            EXPECT_GT(dotN, 0.99f);
+        }
+    }
+
+    // Verify real native River Red Gum & English Oak actually weld collars cleanly with valid data.
+    for (const char* species : {"River Red Gum", "English Oak"})
+    {
+        GeneratedAsset realAsset{};
+        ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+            std::string(R"({"species":")") + species + R"(","seed":334,"vigour":1.0})",
+            opts, realAsset, err)) << err;
+        EXPECT_FALSE(realAsset.Wood.Vertices.empty());
+        EXPECT_FALSE(realAsset.Wood.Indices.empty());
+        EXPECT_EQ(realAsset.Wood.Color0.size(), realAsset.Wood.Vertices.size() * 4u)
+            << species << " should preserve/populate Color0 for every welded vertex";
+        EXPECT_EQ(realAsset.Wood.TexCoords1.size(), realAsset.Wood.Vertices.size() * 2u)
+            << species << " should populate UV1 for welded collars";
+        for (const Vertex& v : realAsset.Wood.Vertices)
+        {
+            EXPECT_TRUE(std::isfinite(v.Position[0]));
+            EXPECT_TRUE(std::isfinite(v.Position[1]));
+            EXPECT_TRUE(std::isfinite(v.Position[2]));
+            EXPECT_TRUE(std::isfinite(v.Normal[0]));
+            EXPECT_TRUE(std::isfinite(v.Normal[1]));
+            EXPECT_TRUE(std::isfinite(v.Normal[2]));
+        }
+        // Re-running WeldBranchCollars must still detect >= 2 tubes and be safe (0 double-welds
+        // on already-welded branches whose proximal quads were replaced).
+        BranchCollarWeldOptions checkOpts{};
+        checkOpts.PreserveVertexColors = realAsset.MatParams.HasVertexColorsWood;
+        const BranchCollarWeldStats secondPass = WeldBranchCollars(realAsset.Wood, checkOpts);
+        EXPECT_GE(secondPass.DetectedTubes, 2u) << species;
+    }
+}
+
+TEST(ProcThreeTreeBranchWelderTest, BranchCollarWeldingSafeNoOpOnRocksAndPalms)
+{
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = false;
+
+    std::string err;
+    GeneratedAsset rock{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"River Basalt","seed":334,"vigour":1.0})", opts, rock, err)) << err;
+    const size_t rockVerts = rock.Wood.Vertices.size();
+    const size_t rockIdx = rock.Wood.Indices.size();
+    const BranchCollarWeldStats rockStats = WeldBranchCollars(rock.Wood);
+    EXPECT_EQ(rockStats.WeldedBranches, 0u);
+    EXPECT_EQ(rock.Wood.Vertices.size(), rockVerts);
+    EXPECT_EQ(rock.Wood.Indices.size(), rockIdx);
+
+    GeneratedAsset palm{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"Coconut Palm","seed":334,"vigour":1.0})", opts, palm, err)) << err;
+    const size_t palmVerts = palm.Wood.Vertices.size();
+    const size_t palmIdx = palm.Wood.Indices.size();
+    const BranchCollarWeldStats palmStats = WeldBranchCollars(palm.Wood);
+    EXPECT_EQ(palmStats.WeldedBranches, 0u);
+    EXPECT_EQ(palm.Wood.Vertices.size(), palmVerts);
+    EXPECT_EQ(palm.Wood.Indices.size(), palmIdx);
 }

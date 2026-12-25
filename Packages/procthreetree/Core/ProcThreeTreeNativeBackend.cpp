@@ -1,5 +1,6 @@
 #include "ProcThreeTreeNativeBackend.h"
 
+#include "ProcThreeTreeBranchWelder.h"
 #include "Assets/MeshLODGenerator.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
@@ -944,6 +945,13 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
                 pbrOk = true;
             }
         }
+    }
+
+    if (!isRock && !isNature && !isCard)
+    {
+        BranchCollarWeldOptions weldOpts{};
+        weldOpts.PreserveVertexColors = outAsset.MatParams.HasVertexColorsWood;
+        (void)WeldBranchCollars(outAsset.Wood, weldOpts);
     }
 
     outAsset.PbrFinished = pbrOk;
