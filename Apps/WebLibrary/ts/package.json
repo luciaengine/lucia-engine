@@ -15,7 +15,7 @@
     "esbuild": "0.28.2",
     "jolt-physics": "1.1.2",
     "three": "0.188.0",
-    "typescript": "5.9.3"
+    "typescript": "^6.0.3"
   },
   "engines": {
     "node": ">=20.0.0"

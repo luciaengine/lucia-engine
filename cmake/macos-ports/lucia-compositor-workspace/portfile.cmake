@@ -5,8 +5,8 @@ set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO robbietilton/Compositor
-    REF 56447ac7a2b1fee9630e6649072bd8844dd5869a
-    SHA512 41952d6008e23dbf21a5b80ce25b0f4d281f2f2492ac9b9a7600486b047867e9814012cbd4e89c4276188d33676ed7e84ea00ee18010278f50da07b1483dcf4c
+    REF bc83bd51e8b0e5c8c853dc5cfcdeba4edde6c558
+    SHA512 e53603842171f78b60f399ccff98885acc9f13bd0ce478b94b4b3aa55292afc66b98aa9044fcc7291c112d91be1f38ae353b9bc14fc111defd0658e2e3ea3bc9
     PATCHES lucia-workspace.patch lucia-editor-interaction.patch lucia-live-texture.patch lucia-hosted-controls.patch lucia-quit-prompt.patch lucia-document-tools.patch lucia-save-confirmation.patch lucia-swift-type-checking.patch lucia-macos15.patch lucia-foreground-overlays.patch
 )
 

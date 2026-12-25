@@ -17,13 +17,13 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "zod": "^3.25.76",
-    "zod-to-json-schema": "^3.24.0"
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "^24.19.5",
     "esbuild": "^0.28.2",
     "postject": "^1.0.0-alpha.6",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=20.0.0"

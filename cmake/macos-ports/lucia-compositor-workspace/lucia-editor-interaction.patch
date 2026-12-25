@@ -1,6 +1,8 @@
+diff --git a/Compositor/ContentView.swift b/Compositor/ContentView.swift
+index 3cbc948..67bb5bc 100644
 --- a/Compositor/ContentView.swift
 +++ b/Compositor/ContentView.swift
-@@ -166,6 +166,7 @@ struct ContentView: View {
+@@ -162,6 +162,7 @@ struct ContentView: View {
              }
          }
          .onAppear { applicationDelegate?.showEditor = { openWindow(id: "editor") } }
@@ -8,7 +10,7 @@
          // Canvas Only (F): the canvas runs up under where the title bar was, so no gray strip is left across the top.
          // The toolbar itself is hidden and shown by the window (see `toggleCanvasOnly`), which lays its buttons out
          // again properly; hidden here instead, it came back with the tabs over the window buttons.
-@@ -219,6 +220,7 @@ struct ContentView: View {
+@@ -217,6 +218,7 @@ struct ContentView: View {
              }
              .sharedBackgroundVisibility(.hidden)
          }
@@ -16,9 +18,11 @@
      }
  
      var body: some View {
+diff --git a/Compositor/Rendering/EditorCanvas.swift b/Compositor/Rendering/EditorCanvas.swift
+index 9fb90f2..7d20955 100644
 --- a/Compositor/Rendering/EditorCanvas.swift
 +++ b/Compositor/Rendering/EditorCanvas.swift
-@@ -2485,7 +2485,14 @@ final class CanvasView: NSView {
+@@ -2507,7 +2507,14 @@ final class CanvasView: NSView {
      override func scrollWheel(with event: NSEvent) {
          guard transformDrag == nil, cropDrag == nil, !guideDragging, session.brushStroke == nil, session.warpStroke == nil else { return }
          guard session.document != nil else { return }
@@ -34,7 +38,7 @@
              session.zoom(to: session.viewport.zoom * Self.wheelZoomFactor(deltaY: event.scrollingDeltaY,
                                                                           inverted: event.isDirectionInvertedFromDevice),
                           anchor: convert(event.locationInWindow, from: nil))
-@@ -2496,7 +2503,7 @@ final class CanvasView: NSView {
+@@ -2518,7 +2525,7 @@ final class CanvasView: NSView {
              redrawRulers()
          }
      }

@@ -2,7 +2,7 @@
   "default-registry": {
     "kind": "git",
     "repository": "https://github.com/microsoft/vcpkg",
-    "baseline": "a1a481ffa1643ace9c52b416a862a10537467ea1"
+    "baseline": "93b43bed9b476f9a4d0b49137cb3f419073f2dfe"
   },
   "registries": [],
   "overlay-ports": ["cmake/ports"],

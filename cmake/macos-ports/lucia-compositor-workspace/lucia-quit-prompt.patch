@@ -1,9 +1,11 @@
+diff --git a/Compositor/LuciaWorkspace.swift b/Compositor/LuciaWorkspace.swift
+index 237bb33..77934c3 100644
 --- a/Compositor/LuciaWorkspace.swift
 +++ b/Compositor/LuciaWorkspace.swift
-@@ -24,12 +24,11 @@
+@@ -24,12 +24,11 @@ private struct HostedCompositor: View {
      @State private var exportError: String?
      @State private var isLinking = false
-
+ 
 -    init(assetsRoot: URL?, publishTexture: @escaping LuciaTexturePreview) {
 +    init(session: EditorSession, projects: ProjectController, assetsRoot: URL?, publishTexture: @escaping LuciaTexturePreview) {
          self.assetsRoot = assetsRoot
@@ -13,9 +15,9 @@
 -        projects = ProjectController(session: session)
 +        self.projects = projects
      }
-
+ 
      var body: some View {
-@@ -178,7 +177,12 @@
+@@ -178,7 +177,12 @@ public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _ asse
          WorkspaceResources.bundle = bundle
          let path = String(cString: assetsPath)
          let assetsRoot = path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
@@ -28,8 +30,8 @@
 +        return Unmanaged.passRetained(workspace).toOpaque()
      }
  }
-
-@@ -188,7 +192,7 @@
+ 
+@@ -188,7 +192,7 @@ public func luciaPlaceMediaWorkspace(
      _ x: Double, _ y: Double, _ width: Double, _ height: Double
  ) {
      MainActor.assumeIsolated {
@@ -38,7 +40,7 @@
          guard let windowHandle,
                let content = Unmanaged<NSWindow>.fromOpaque(windowHandle).takeUnretainedValue().contentView
          else {
-@@ -209,7 +213,7 @@
+@@ -209,7 +213,7 @@ public func luciaPlaceMediaWorkspace(
  @_cdecl("LuciaDestroyMediaWorkspace")
  public func luciaDestroyMediaWorkspace(_ viewHandle: UnsafeMutableRawPointer) {
      MainActor.assumeIsolated {

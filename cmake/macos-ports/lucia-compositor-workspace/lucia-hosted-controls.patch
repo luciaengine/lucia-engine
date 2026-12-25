@@ -1,6 +1,8 @@
+diff --git a/Compositor/LuciaWorkspace.swift b/Compositor/LuciaWorkspace.swift
+index 723ffbe..237bb33 100644
 --- a/Compositor/LuciaWorkspace.swift
 +++ b/Compositor/LuciaWorkspace.swift
-@@ -50,6 +50,7 @@
+@@ -50,6 +50,7 @@ private struct HostedCompositor: View {
                  Spacer(minLength: 8)
                  Button("Export PNG…") { Task { await projects.exportPNG() } }.disabled(session.document == nil)
              }
@@ -8,6 +10,8 @@
              .padding(8)
              ContentView(session: session)
                  .defaultAppStorage(UserDefaults(suiteName: "lucia.workspace.compositor") ?? .standard)
+diff --git a/Compositor/UI/AppSlider.swift b/Compositor/UI/AppSlider.swift
+index 9db0f4f..0e82672 100644
 --- a/Compositor/UI/AppSlider.swift
 +++ b/Compositor/UI/AppSlider.swift
 @@ -45,7 +45,11 @@ struct AppSlider<Value: BinaryFloatingPoint>: View where Value.Stride: BinaryFlo

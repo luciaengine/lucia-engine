@@ -125,7 +125,13 @@ fn split_distorted_chart(
             if let Some(neighbor) = mesh.face_neighbors[global_f][corner] {
                 if let Some(&n_local) = global_to_local.get(&neighbor) {
                     let eid = mesh.face_edge_indices[global_f][corner];
-                    let dual_step_weight = cut_costs[eid].max(1e-6);
+                    // A locked diagonal is expensive to cut, but its triangles belong to
+                    // one polygon and must have the same distance from either seed.
+                    let dual_step_weight = if mesh.edges[eid].is_locked_interior {
+                        0.0
+                    } else {
+                        cut_costs[eid].max(1e-6)
+                    };
                     dual_adj[local_f].push((n_local, dual_step_weight));
                 }
             }
@@ -317,6 +323,13 @@ fn parameterize_single_disk_inner(disk: &ChartDisk, guard_boundary: bool) -> Par
     for &bv in &disk.boundary_loop {
         is_bnd_vert[bv] = true;
     }
+    if let Some(planar_uvs) = try_planar_projection(disk, &frames) {
+        let planar_chart = finalize_chart_metrics(disk, planar_uvs, &frames, total_3d_area);
+        if !planar_chart.has_defects {
+            return planar_chart;
+        }
+    }
+
     let interior_count = is_bnd_vert.iter().filter(|&&flag| !flag).count();
     if interior_count == 0 && face_count <= 32 {
         if let Some(strip_uvs) = try_isometric_strip_unfold(disk, &frames) {
@@ -1059,6 +1072,19 @@ fn segments_intersect_2d(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2])
         && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))
 }
 
+/// Evaluate a supplied chart at unit texel density for a possible join.
+/// Existing charts store an unordered boundary set, so only the newly solved
+/// disk can be tested for boundary crossings.
+pub(crate) fn measure_for_join(chart: &ParameterizedChart) -> ParameterizedChart {
+    let mut disk = chart.disk.clone();
+    disk.boundary_loop.clear();
+    let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+    let area = frames.iter().map(|frame| frame.area_3d).sum();
+    let origin = chart.uvs[0];
+    let points = chart.uvs.iter().map(|[x,y]| [x-origin[0],y-origin[1]]).collect();
+    finalize_chart_metrics(&disk, points, &frames, area)
+}
+
 fn finalize_chart_metrics(
     disk: &ChartDisk,
     mut uvs: Vec<[f64; 2]>,
@@ -1123,6 +1149,78 @@ fn finalize_chart_metrics(
         area_3d: total_3d_area,
         has_defects,
     }
+}
+
+/// Largest angle between a face normal and the chart's mean normal for the chart to count as flat.
+const PLANAR_NORMAL_TOLERANCE_DEGREES: f64 = 0.5;
+
+/// A flat chart maps exactly to its plane. Tutte plus a few SLIM steps only approximates that
+/// answer on charts with holes, where the cut that opens the hole leaves a long thin strip.
+fn try_planar_projection(disk: &ChartDisk, frames: &[TriFrame]) -> Option<Vec<[f64; 2]>> {
+    let mut weighted_normal_sum = [0.0f64; 3];
+    for (face, frame) in disk.local_faces.iter().zip(frames.iter()) {
+        if frame.area_3d <= 1e-12 {
+            continue;
+        }
+        let corner_a = disk.local_positions[face[0]];
+        let corner_b = disk.local_positions[face[1]];
+        let corner_c = disk.local_positions[face[2]];
+        let doubled_area_normal = cross3(sub3(corner_b, corner_a), sub3(corner_c, corner_a));
+        for axis in 0..3 {
+            weighted_normal_sum[axis] += doubled_area_normal[axis];
+        }
+    }
+    let mean_normal_length = norm_sq3(weighted_normal_sum).sqrt();
+    if mean_normal_length <= 1e-12 {
+        return None;
+    }
+    let mean_normal = [
+        weighted_normal_sum[0] / mean_normal_length,
+        weighted_normal_sum[1] / mean_normal_length,
+        weighted_normal_sum[2] / mean_normal_length,
+    ];
+
+    let minimum_cosine = PLANAR_NORMAL_TOLERANCE_DEGREES.to_radians().cos();
+    for (face, frame) in disk.local_faces.iter().zip(frames.iter()) {
+        if frame.area_3d <= 1e-12 {
+            continue;
+        }
+        let corner_a = disk.local_positions[face[0]];
+        let corner_b = disk.local_positions[face[1]];
+        let corner_c = disk.local_positions[face[2]];
+        let doubled_area_normal = cross3(sub3(corner_b, corner_a), sub3(corner_c, corner_a));
+        let face_normal_length = norm_sq3(doubled_area_normal).sqrt();
+        if dot3(doubled_area_normal, mean_normal) < minimum_cosine * face_normal_length {
+            return None;
+        }
+    }
+
+    // The axis least aligned with the normal keeps the basis well conditioned.
+    let mut least_aligned_axis = 0;
+    for axis in 1..3 {
+        if mean_normal[axis].abs() < mean_normal[least_aligned_axis].abs() {
+            least_aligned_axis = axis;
+        }
+    }
+    let mut seed_axis = [0.0f64; 3];
+    seed_axis[least_aligned_axis] = 1.0;
+    let tangent_raw = cross3(mean_normal, seed_axis);
+    let tangent_length = norm_sq3(tangent_raw).sqrt();
+    let tangent = [
+        tangent_raw[0] / tangent_length,
+        tangent_raw[1] / tangent_length,
+        tangent_raw[2] / tangent_length,
+    ];
+    // Normal, tangent, bitangent are right handed, so faces wound counter-clockwise around the
+    // mean normal keep a positive signed area in UV space.
+    let bitangent = cross3(mean_normal, tangent);
+
+    Some(
+        disk.local_positions
+            .iter()
+            .map(|position| [dot3(*position, tangent), dot3(*position, bitangent)])
+            .collect(),
+    )
 }
 
 fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<Vec<[f64; 2]>> {
@@ -1247,9 +1345,6 @@ fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<V
         for j in (i + 1)..face_count {
             let fa = disk.local_faces[i];
             let fb = disk.local_faces[j];
-            if fa.iter().any(|va| fb.contains(va)) {
-                continue;
-            }
             if triangles_overlap_2d(
                 [uvs[fa[0]], uvs[fa[1]], uvs[fa[2]]],
                 [uvs[fb[0]], uvs[fb[1]], uvs[fb[2]]],
@@ -1261,42 +1356,17 @@ fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<V
     Some(uvs)
 }
 
-fn triangles_overlap_2d(tri_a: [[f64; 2]; 3], tri_b: [[f64; 2]; 3]) -> bool {
-    let min_ax = tri_a[0][0].min(tri_a[1][0]).min(tri_a[2][0]);
-    let max_ax = tri_a[0][0].max(tri_a[1][0]).max(tri_a[2][0]);
-    let min_ay = tri_a[0][1].min(tri_a[1][1]).min(tri_a[2][1]);
-    let max_ay = tri_a[0][1].max(tri_a[1][1]).max(tri_a[2][1]);
-    let min_bx = tri_b[0][0].min(tri_b[1][0]).min(tri_b[2][0]);
-    let max_bx = tri_b[0][0].max(tri_b[1][0]).max(tri_b[2][0]);
-    let min_by = tri_b[0][1].min(tri_b[1][1]).min(tri_b[2][1]);
-    let max_by = tri_b[0][1].max(tri_b[1][1]).max(tri_b[2][1]);
-    if max_ax < min_bx || max_bx < min_ax || max_ay < min_by || max_by < min_ay {
-        return false;
-    }
-    let cent_a = [
-        (tri_a[0][0] + tri_a[1][0] + tri_a[2][0]) / 3.0,
-        (tri_a[0][1] + tri_a[1][1] + tri_a[2][1]) / 3.0,
-    ];
-    let cent_b = [
-        (tri_b[0][0] + tri_b[1][0] + tri_b[2][0]) / 3.0,
-        (tri_b[0][1] + tri_b[1][1] + tri_b[2][1]) / 3.0,
-    ];
-    point_in_tri_2d(cent_a, tri_b)
-        || point_in_tri_2d(cent_b, tri_a)
-        || tri_a.iter().any(|&pt| point_in_tri_2d(pt, tri_b))
-        || tri_b.iter().any(|&pt| point_in_tri_2d(pt, tri_a))
-}
-
-fn point_in_tri_2d(pt: [f64; 2], tri: [[f64; 2]; 3]) -> bool {
-    let sign = |p1: [f64; 2], p2: [f64; 2], p3: [f64; 2]| -> f64 {
-        (p1[0] - p3[0]) * (p2[1] - p3[1]) - (p2[0] - p3[0]) * (p1[1] - p3[1])
+fn triangles_overlap_2d(a: [[f64; 2]; 3], b: [[f64; 2]; 3]) -> bool {
+    // A strip has positive winding. An edge with the other triangle entirely
+    // outside it separates the two interiors, including at a shared vertex.
+    let separated = |first: [[f64; 2]; 3], second: [[f64; 2]; 3]| {
+        (0..3).any(|i| {
+            let start = first[i];
+            let end = first[(i + 1) % 3];
+            second.iter().all(|&point| orient2d(start, end, point) <= 0.0)
+        })
     };
-    let d1 = sign(pt, tri[0], tri[1]);
-    let d2 = sign(pt, tri[1], tri[2]);
-    let d3 = sign(pt, tri[2], tri[0]);
-    let has_neg = (d1 < 0.0) || (d2 < 0.0) || (d3 < 0.0);
-    let has_pos = (d1 > 0.0) || (d2 > 0.0) || (d3 > 0.0);
-    !(has_neg && has_pos)
+    !separated(a, b) && !separated(b, a)
 }
 
 fn flatten_triangle_2d(p0: [f64; 3], p1: [f64; 3], p2: [f64; 3]) -> [[f64; 2]; 3] {
@@ -1349,7 +1419,7 @@ fn build_tri_frames(positions: &[[f64; 3]], faces: &[[usize; 3]]) -> Vec<TriFram
 }
 
 #[inline]
-fn signed_uv_area(uvs: &[[f64; 2]], face: [usize; 3]) -> f64 {
+pub(crate) fn signed_uv_area(uvs: &[[f64; 2]], face: [usize; 3]) -> f64 {
     let q0 = uvs[face[0]];
     let q1 = uvs[face[1]];
     let q2 = uvs[face[2]];
@@ -1398,4 +1468,110 @@ fn triangle_svd_and_sd(uvs: &[[f64; 2]], face: &[usize; 3], frame: &TriFrame) ->
     let s2_sq = (det * det / s1_sq.max(1e-14)).max(1e-12);
     let sd = 0.5 * (s1_sq + 1.0 / s1_sq.max(1e-12) + s2_sq + 1.0 / s2_sq.max(1e-12));
     ([s1_sq.sqrt(), s2_sq.sqrt()], sd)
+}
+
+mod area;
+pub(crate) use area::{balance_area, balance_existing};
+
+/// A percentile alone can hide a single badly stretched triangle at a join.
+pub(crate) fn within_join_limits(chart: &ParameterizedChart) -> bool {
+    let disk = &chart.disk;
+    let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+    disk.local_faces.iter().zip(frames).all(|(face, frame)| {
+        let ([major, minor], _) = triangle_svd_and_sd(&chart.uvs, face, &frame);
+        frame.area_3d > 1e-12 && major <= 2.5 * minor && (0.5..=2.0).contains(&(major * minor))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEGMENT_COUNT: usize = 32;
+
+    #[test]
+    fn strips_can_touch_but_cannot_fold_over_a_shared_corner() {
+        let triangle = [[0., 0.], [1., 0.], [0., 1.]];
+        assert!(triangles_overlap_2d(triangle, [[0., 0.], [2., 0.1], [0.1, 2.]]));
+        assert!(triangles_overlap_2d(triangle, [[-1., 0.2], [2., 0.2], [2., 0.25]]));
+        assert!(!triangles_overlap_2d(triangle, [[0., 0.], [0., 1.], [-1., 0.]]));
+        assert!(!triangles_overlap_2d(triangle, [[0., 0.], [-1., 0.], [0., -1.]]));
+    }
+
+    /// A flat plate with an off-centre round hole, opened along one radial cut so it is a disk.
+    /// Vertex `i` of the outer ring and vertex `SEGMENT_COUNT + 1 + i` of the inner ring share
+    /// the cut, so the first and last vertex of each ring sit at the same place.
+    fn plate_with_hole(tilt_radians: f64) -> ChartDisk {
+        let mut local_positions = Vec::new();
+        for ring_radius in [1.0f64, 0.4] {
+            let center_x = if ring_radius < 1.0 { 0.2 } else { 0.0 };
+            for step in 0..=SEGMENT_COUNT {
+                let angle = std::f64::consts::TAU * step as f64 / SEGMENT_COUNT as f64;
+                let flat_x = center_x + ring_radius * angle.cos();
+                let flat_y = ring_radius * angle.sin();
+                local_positions.push([
+                    flat_x,
+                    flat_y * tilt_radians.cos(),
+                    flat_y * tilt_radians.sin(),
+                ]);
+            }
+        }
+        let inner_start = SEGMENT_COUNT + 1;
+        let mut local_faces = Vec::new();
+        for step in 0..SEGMENT_COUNT {
+            local_faces.push([step, step + 1, inner_start + step + 1]);
+            local_faces.push([step, inner_start + step + 1, inner_start + step]);
+        }
+        let mut boundary_loop: Vec<usize> = (0..=SEGMENT_COUNT).collect();
+        boundary_loop.extend((0..=SEGMENT_COUNT).rev().map(|step| inner_start + step));
+        let vertex_count = local_positions.len();
+        ChartDisk {
+            global_faces: (0..local_faces.len()).collect(),
+            local_positions,
+            local_faces,
+            local_to_global_vert: (0..vertex_count).collect(),
+            boundary_loop,
+            local_edge_cut_costs: HashMap::default(),
+        }
+    }
+
+    fn worst_anisotropy_and_flip_count(chart: &ParameterizedChart) -> (f64, usize) {
+        let disk = &chart.disk;
+        let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+        let mut worst_anisotropy = 1.0f64;
+        let mut flip_count = 0usize;
+        for (face, frame) in disk.local_faces.iter().zip(frames.iter()) {
+            let ([larger, smaller], _) = triangle_svd_and_sd(&chart.uvs, face, frame);
+            worst_anisotropy = worst_anisotropy.max(larger / smaller);
+            if signed_uv_area(&chart.uvs, *face) <= 0.0 {
+                flip_count += 1;
+            }
+        }
+        (worst_anisotropy, flip_count)
+    }
+
+    #[test]
+    fn flat_chart_with_a_hole_maps_isometrically() {
+        for tilt_degrees in [0.0f64, 37.0, 90.0] {
+            let disk = plate_with_hole(tilt_degrees.to_radians());
+            let chart = parameterize_single_disk(&disk);
+            let (worst_anisotropy, flip_count) = worst_anisotropy_and_flip_count(&chart);
+            assert_eq!(flip_count, 0, "tilt {tilt_degrees}: flipped triangles");
+            assert!(
+                worst_anisotropy < 1.001,
+                "tilt {tilt_degrees}: anisotropy {worst_anisotropy}"
+            );
+            assert!(!chart.has_defects);
+        }
+    }
+
+    #[test]
+    fn bent_chart_is_not_treated_as_flat() {
+        let mut disk = plate_with_hole(0.0);
+        for position in &mut disk.local_positions {
+            position[2] = 0.1 * (position[0] * position[0] + position[1] * position[1]);
+        }
+        let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+        assert!(try_planar_projection(&disk, &frames).is_none());
+    }
 }

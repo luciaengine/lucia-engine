@@ -33,6 +33,91 @@ index 97de93b..bcaeacf 100644
          guard let output = filter.outputImage else { return nil }
          if sixteenBit {
              return context.createCGImage(output, from: output.extent.integral, format: .RGBA16,
+diff --git a/Compositor/IO/MovieExporter.swift b/Compositor/IO/MovieExporter.swift
+--- a/Compositor/IO/MovieExporter.swift
++++ b/Compositor/IO/MovieExporter.swift
+@@ -55,33 +55,56 @@
+         // Read as the canvas reads them, so the colors match it, HDR included. Shorter movies hold their last frame.
+         let readers = movies.map { ($0.id, MovieFrameReader(asset: $0.asset), $0.range) }
+         let exporter = ImageExporter()
+-        let filtered = try await AVVideoComposition(applyingFiltersTo: main.asset) { frame in
++        // Encoders take even sides only. In standard range, as the canvas shows an HDR movie.
++        let renderSize = CGSize(width: max(2, width & ~1), height: max(2, height & ~1))
++        let renderFrame: @Sendable (CMTime, CGSize) async throws -> CIImage = { compositionTime, frameSize in
+             var images = snapshot.images
+             for (id, reader, range) in readers {
+-                let time = range.start + frame.compositionTime - main.range.start
++                let time = range.start + compositionTime - main.range.start
+                 let image = try await reader.image(at: MovieFramePicker.frameTime(time, in: range))
+                 images[id] = images[id].map { ImportedImage(image: image, thumbnail: $0.thumbnail, name: $0.name) }
+             }
+             let raster = try await exporter.render(ProjectSnapshot(manifest: snapshot.manifest, images: images,
+                                                                    masks: snapshot.masks, animations: snapshot.animations))
+-            let sized = try await exporter.resized(raster, width: Int(frame.renderSize.width), height: Int(frame.renderSize.height))
+-            return AVCIImageFilteringResult(resultImage: CIImage(cgImage: try await exporter.flattened(sized, over: background)))
++            let sized = try await exporter.resized(raster, width: Int(frameSize.width), height: Int(frameSize.height))
++            return CIImage(cgImage: try await exporter.flattened(sized, over: background))
+         }
+-        // Encoders take even sides only. In standard range, as the canvas shows an HDR movie.
+-        var composition = AVVideoComposition.Configuration()
+-        composition.customVideoCompositorClass = filtered.customVideoCompositorClass
+-        composition.instructions = filtered.instructions
+-        composition.frameDuration = filtered.frameDuration
+-        composition.sourceTrackIDForFrameTiming = filtered.sourceTrackIDForFrameTiming
+-        composition.renderSize = CGSize(width: max(2, width & ~1), height: max(2, height & ~1))
+-        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+-        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+-        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+         // H.264 plays everywhere, but its export shrinks what's larger than 4K.
+         let large = max(width, height) > 3840 || width * height > 9_000_000
+         let preset = large ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+         guard let session = AVAssetExportSession(asset: main.asset, presetName: preset) else { throw ExportError.encode }
+-        session.videoComposition = AVVideoComposition(configuration: composition)
++        if #available(macOS 26.0, *) {
++            let filtered = try await AVVideoComposition(applyingFiltersTo: main.asset) { frame in
++                AVCIImageFilteringResult(resultImage: try await renderFrame(frame.compositionTime, frame.renderSize))
++            }
++            var composition = AVVideoComposition.Configuration()
++            composition.customVideoCompositorClass = filtered.customVideoCompositorClass
++            composition.instructions = filtered.instructions
++            composition.frameDuration = filtered.frameDuration
++            composition.sourceTrackIDForFrameTiming = filtered.sourceTrackIDForFrameTiming
++            composition.renderSize = renderSize
++            composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
++            composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
++            composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
++            session.videoComposition = AVVideoComposition(configuration: composition)
++        } else {
++            let composition = try await AVMutableVideoComposition.videoComposition(with: main.asset) { request in
++                let box = UncheckedSendable(request)
++                Task {
++                    do {
++                        let image = try await renderFrame(box.value.compositionTime, box.value.renderSize)
++                        box.value.finish(with: image, context: nil)
++                    } catch {
++                        box.value.finish(with: error)
++                    }
++                }
++            }
++            composition.renderSize = renderSize
++            composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
++            composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
++            composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
++            session.videoComposition = composition
++        }
+         session.outputFileType = .mov
+         return try await body(session)
+     }
+@@ -133,3 +156,9 @@
+         LayerHierarchy.visibleLayers(manifest.layers).filter { $0.movie != nil }
+     }
+ }
++
++
++private struct UncheckedSendable<T>: @unchecked Sendable {
++    let value: T
++    init(_ value: T) { self.value = value }
++}
 diff --git a/Compositor/UI/BlendModePicker.swift b/Compositor/UI/BlendModePicker.swift
 index a6cafb0..33c15b4 100644
 --- a/Compositor/UI/BlendModePicker.swift

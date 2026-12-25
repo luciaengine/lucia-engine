@@ -1,7 +1,7 @@
 # Foil UV Unwrapper (`codepawl/foil`)
 
 Upstream repository: https://github.com/codepawl/foil
-Pinned commit: `0ab1d816331d7870a829746404ef6e0852ccd86e`
+Pinned commit: `3a525785a23092b85a918e7f5a3b9a31217c319a`
 
 Included component:
 

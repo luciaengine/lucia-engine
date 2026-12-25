@@ -1,6 +1,8 @@
+diff --git a/Compositor/LuciaWorkspace.swift b/Compositor/LuciaWorkspace.swift
+index ae98a73..4d6b7ea 100644
 --- a/Compositor/LuciaWorkspace.swift
 +++ b/Compositor/LuciaWorkspace.swift
-@@ -192,29 +192,16 @@
+@@ -303,29 +303,16 @@ public func luciaPlaceMediaWorkspace(
      _ x: Double, _ y: Double, _ width: Double, _ height: Double
  ) {
      MainActor.assumeIsolated {

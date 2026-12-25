@@ -1,8 +1,10 @@
+diff --git a/Compositor/IO/ProjectController.swift b/Compositor/IO/ProjectController.swift
+index fd8aa5f..a783dd9 100644
 --- a/Compositor/IO/ProjectController.swift
 +++ b/Compositor/IO/ProjectController.swift
-@@ -497,8 +497,12 @@
+@@ -521,8 +521,12 @@ final class ProjectController {
      }
-
+ 
      private func show(_ alert: NSAlert) async -> NSApplication.ModalResponse {
 +        #if LUCIA_HOSTED
 +        return LuciaMediaDialog.run(alert, over: window)
@@ -11,5 +13,5 @@
          return alert.runModal()
 +        #endif
      }
-
+ 
      private struct Incoming {

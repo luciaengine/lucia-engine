@@ -4,6 +4,9 @@ use crate::mesh::PreparedMesh;
 use crate::parameterize::ParameterizedChart;
 use crate::{UnwrapConfig, UvOutput};
 
+mod tiles;
+pub(crate) use tiles::place_tiles;
+
 const GRID_SIZE: usize = 1024;
 const WORDS_PER_ROW: usize = GRID_SIZE / 64; // 16 x u64 = 1024 bits per row
 const COARSE_GRID: usize = 64; // 16x16 cell coarse blocks (64 x 64 = 1024)
@@ -14,7 +17,7 @@ struct RasterMask {
     height_cells: usize,
     words: Vec<u64>,
     word_stride: usize,
-    /// Non-zero `(row, word_col, word)` entries sorted with densest rows first for fast early-reject.
+    /// Non-zero `(row, word_col, word)` entries ordered for early collision rejection.
     non_zero_words: Vec<(usize, usize, u64)>,
     probe_x: usize,
     probe_y: usize,
@@ -179,27 +182,98 @@ pub fn pack_charts(
     charts: Vec<ParameterizedChart>,
     config: &UnwrapConfig,
 ) -> (UvOutput, f64) {
+    pack_layout(&mesh.original_positions, &mesh.original_faces, charts, config, !config.fast_mode)
+}
+
+pub(crate) fn pack_layout(
+    positions: &[[f64; 3]],
+    faces: &[[usize; 3]],
+    charts: Vec<ParameterizedChart>,
+    config: &UnwrapConfig,
+    balance_area: bool,
+) -> (UvOutput, f64) {
+    pack_artist_layout(positions, faces, charts, config, balance_area, false)
+}
+
+pub(crate) fn pack_artist_layout(
+    positions: &[[f64; 3]],
+    faces: &[[usize; 3]],
+    charts: Vec<ParameterizedChart>,
+    config: &UnwrapConfig,
+    balance_area: bool,
+    compact: bool,
+) -> (UvOutput, f64) {
+    pack_constrained(positions, faces, charts, config, balance_area, compact, &PackRules::default())
+        .expect("Unconstrained layouts always have a grid fallback")
+}
+
+#[derive(Default)]
+pub(crate) struct PackRules<'a> {
+    /// A cleanup proposal gets one trial at the old footprint before it can grow.
+    pub minimum_coverage: Option<f64>,
+    pub lock_rotation: bool,
+    /// Consecutive charts are reflected copies, as produced by symmetric_charts.
+    pub paired: bool,
+    /// Triangles in atlas coordinates that cannot move.
+    pub reserved: &'a [[[f64; 2]; 3]],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PlacementGoal {
+    Square,
+    Area,
+    FirstRowArea,
+}
+
+struct Search {
+    defer_unplaced: bool,
+    lock_rotation: bool,
+    paired: bool,
+    reserved: Option<RasterMask>,
+    half_margin: usize,
+    fast_mode: bool,
+}
+
+pub(crate) fn pack_constrained(
+    positions: &[[f64; 3]],
+    faces: &[[usize; 3]],
+    mut charts: Vec<ParameterizedChart>,
+    config: &UnwrapConfig,
+    balance_area: bool,
+    compact: bool,
+    rules: &PackRules<'_>,
+) -> Result<(UvOutput, f64), String> {
     if charts.is_empty() {
-        return (
+        return Ok((
             UvOutput {
-                positions: mesh.original_positions.clone(),
+                positions: positions.to_vec(),
                 uvs: vec![[0.0, 0.0]],
-                face_positions: mesh.original_faces.clone(),
-                face_uvs: vec![[0, 0, 0]; mesh.original_faces.len()],
+                face_positions: faces.to_vec(),
+                face_uvs: vec![[0, 0, 0]; faces.len()],
             },
             0.0,
-        );
+        ));
+    }
+    if rules.paired && (charts.len() % 2 != 0 || balance_area) {
+        return Err("Prepare mirrored chart pairs and balance area before packing".into());
     }
 
     let mut base_rotations = Vec::with_capacity(charts.len());
+    let mut extents = Vec::new();
     let mut total_area_2d = 0.0f64;
+    let mut longest_side = 0.0f64;
     for chart in &charts {
-        let (angle, _, _) = min_area_box_stats(&chart.uvs);
-        base_rotations.push(angle);
+        let (angle, width, height) = min_area_box_stats(&chart.uvs);
+        longest_side = longest_side.max(width).max(height);
+        if compact {
+            extents.push(width.max(height));
+        }
+        base_rotations.push(if rules.lock_rotation { 0.0 } else { angle });
         total_area_2d += chart.area_3d.max(1e-8);
     }
 
-    let mut order: Vec<usize> = (0..charts.len()).collect();
+    let stride = if rules.paired { 2 } else { 1 };
+    let mut order: Vec<usize> = (0..charts.len()).step_by(stride).collect();
     order.sort_by(|&left_index, &right_index| {
         charts[right_index]
             .area_3d
@@ -217,46 +291,68 @@ pub fn pack_charts(
         .div_ceil(config.resolution.max(1));
     let half_margin = margin_cells.div_ceil(2).clamp(1, 8);
 
-    let theoretical_max_scale = (0.95 / total_area_2d.max(1e-12)).sqrt();
-    let initial_probe = 0.78 * theoretical_max_scale;
     let fast_mode = config.fast_mode;
     let mut board = BoardState::new();
     let mut rotated_scratch = Vec::new();
     let mut dilation_scratch = Vec::new();
+    let search = Search {
+        defer_unplaced: false,
+        lock_rotation: rules.lock_rotation,
+        paired: rules.paired,
+        reserved: reserved_mask(rules.reserved, half_margin, &mut dilation_scratch)?,
+        half_margin,
+        fast_mode,
+    };
+    let constrained = search.lock_rotation || search.paired || search.reserved.is_some();
+    // For thin strips, an area estimate can overshoot a feasible scale by
+    // orders of magnitude. No side can exceed the tile's diagonal.
+    let mut theoretical_max_scale = (0.95 / total_area_2d.max(1e-12)).sqrt();
+    if constrained && longest_side > 0.0 {
+        theoretical_max_scale = theoretical_max_scale.min(std::f64::consts::SQRT_2 / longest_side);
+    }
+    let initial_probe = 0.78 * theoretical_max_scale;
+    let mut try_scale = |order: &[usize], scale, goal| {
+        try_pack_at_scale(
+            &charts,
+            &base_rotations,
+            order,
+            scale,
+            &search,
+            goal,
+            &mut board,
+            &mut rotated_scratch,
+            &mut dilation_scratch,
+        )
+    };
 
     let mut low = initial_probe;
     let mut high = theoretical_max_scale;
     let mut best_scale = 0.02 * theoretical_max_scale;
     let mut best_placements: Vec<PlacedChart> = Vec::new();
 
-    if let Some(placements) = try_pack_at_scale(
-        &charts,
-        &base_rotations,
-        &order,
-        initial_probe,
-        half_margin,
-        fast_mode,
-        &mut board,
-        &mut rotated_scratch,
-        &mut dilation_scratch,
-    ) {
+    if let Some(coverage) = rules.minimum_coverage {
+        let required = (coverage / total_area_2d).sqrt();
+        for factor in [1.0, 1.01, 1.025, 1.05] {
+            let scale = required * factor;
+            let Some(placements) = try_scale(&order, scale, PlacementGoal::Square) else {
+                break;
+            };
+            best_scale = scale;
+            best_placements = placements;
+        }
+        if best_placements.is_empty() {
+            return Err("Cleanup would require a smaller layout".into());
+        }
+    } else if let Some(placements) = try_scale(&order, initial_probe, PlacementGoal::Square) {
         best_scale = initial_probe;
         best_placements = placements;
     } else {
         high = initial_probe;
         low = initial_probe * 0.75;
-        for _shrink in 0..10 {
-            if let Some(placements) = try_pack_at_scale(
-                &charts,
-                &base_rotations,
-                &order,
-                low,
-                half_margin,
-                fast_mode,
-                &mut board,
-                &mut rotated_scratch,
-                &mut dilation_scratch,
-            ) {
+        // Keep probing down to a single cell when fixed UVs leave a narrow gap.
+        let shrink_steps = if search.reserved.is_some() { 18 } else { 10 };
+        for _shrink in 0..shrink_steps {
+            if let Some(placements) = try_scale(&order, low, PlacementGoal::Square) {
                 best_scale = low;
                 best_placements = placements;
                 break;
@@ -266,20 +362,10 @@ pub fn pack_charts(
         }
     }
 
-    let binary_steps = if fast_mode { 5 } else { 7 };
+    let binary_steps = if rules.minimum_coverage.is_some() { 0 } else if fast_mode { 5 } else { 7 };
     for _step in 0..binary_steps {
         let mid = 0.5 * (low + high);
-        if let Some(placements) = try_pack_at_scale(
-            &charts,
-            &base_rotations,
-            &order,
-            mid,
-            half_margin,
-            fast_mode,
-            &mut board,
-            &mut rotated_scratch,
-            &mut dilation_scratch,
-        ) {
+        if let Some(placements) = try_scale(&order, mid, PlacementGoal::Square) {
             best_scale = mid;
             best_placements = placements;
             low = mid;
@@ -288,9 +374,56 @@ pub fn pack_charts(
         }
     }
 
+    // Keep both searches independent. Starting the pair trials at Compact's
+    // winning scale can skip a denser layout found by Balanced.
+    let original_scale = best_scale;
+
+    // Try long thin islands first. Only replace the original layout if
+    // the same gutter fits at a larger scale.
+    if compact && !best_placements.is_empty() {
+        let mut longest_first = order.clone();
+        longest_first.sort_by(|&a, &b| extents[b].total_cmp(&extents[a]));
+        if longest_first != order {
+            let mut upper = theoretical_max_scale;
+            for _ in 0..8 {
+                let scale = 0.5 * (best_scale + upper);
+                if let Some(placements) = try_scale(&longest_first, scale, PlacementGoal::Square) {
+                    best_scale = scale;
+                    best_placements = placements;
+                } else {
+                    upper = scale;
+                }
+            }
+        }
+    }
+
+    // A mirror pair can be twice as wide as a single island. Favor rotations
+    // that leave a smaller bounding rectangle, then try the first open row
+    // when the square search left fragmented space. Keep the original layout
+    // unless every pair fits at a larger common scale.
+    if rules.paired && rules.minimum_coverage.is_none() && !fast_mode && !best_placements.is_empty() {
+        let mut goal = PlacementGoal::Area;
+        for factor in [1.015, 1.025, 1.045, 1.075, 1.12] {
+            let scale = original_scale * factor;
+            let mut candidate = try_scale(&order, scale, goal);
+            if candidate.is_none() && goal == PlacementGoal::Area {
+                goal = PlacementGoal::FirstRowArea;
+                candidate = try_scale(&order, scale, goal);
+            }
+            let Some(placements) = candidate else { break };
+            if scale > best_scale {
+                best_scale = scale;
+                best_placements = placements;
+            }
+        }
+    }
+
     // No scale fits when there are more charts than the board has room for, or when a chart has
     // no area to size it by. Fall back to one grid cell per chart so the result is still valid.
     if best_placements.len() != charts.len() {
+        if constrained {
+            return Err("No room for these islands. Free UV space or reduce the margin".into());
+        }
         let (grid_scale, grid_placements) =
             grid_fallback_placements(&charts, &base_rotations, &mut rotated_scratch);
         best_scale = grid_scale;
@@ -303,12 +436,15 @@ pub fn pack_charts(
     }
 
     let mut out_uvs: Vec<[f64; 2]> = Vec::new();
-    let mut out_face_uvs: Vec<[usize; 3]> = vec![[0, 0, 0]; mesh.original_faces.len()];
+    let mut out_face_uvs: Vec<[usize; 3]> = vec![[0, 0, 0]; faces.len()];
 
-    for (chart_index, chart) in charts.iter().enumerate() {
+    for (chart_index, chart) in charts.iter_mut().enumerate() {
         let Some(placed) = placement_by_chart[chart_index] else {
             continue;
         };
+        if balance_area {
+            crate::parameterize::balance_area(chart);
+        }
         let uv_offset = out_uvs.len();
         let cos_a = placed.rotation_rad.cos();
         let sin_a = placed.rotation_rad.sin();
@@ -336,15 +472,15 @@ pub fn pack_charts(
     }
 
     let total_packed_area = total_area_2d * best_scale * best_scale;
-    (
+    Ok((
         UvOutput {
-            positions: mesh.original_positions.clone(),
+            positions: positions.to_vec(),
             uvs: out_uvs,
-            face_positions: mesh.original_faces.clone(),
+            face_positions: faces.to_vec(),
             face_uvs: out_face_uvs,
         },
         total_packed_area,
-    )
+    ))
 }
 
 /// Lays charts out one per cell of a square grid, all at one shared scale.
@@ -417,19 +553,26 @@ fn try_pack_at_scale(
     base_rotations: &[f64],
     order: &[usize],
     scale: f64,
-    half_margin: usize,
-    fast_mode: bool,
+    search: &Search,
+    goal: PlacementGoal,
     board: &mut BoardState,
     rotated_scratch: &mut Vec<[f64; 2]>,
     dilation_scratch: &mut Vec<u64>,
 ) -> Option<Vec<PlacedChart>> {
     board.reset();
+    let half_margin = search.half_margin;
+    let fast_mode = search.fast_mode;
+    if let Some(reserved) = &search.reserved {
+        board.stamp(reserved, 0, 0);
+    }
     let mut placements = Vec::with_capacity(charts.len());
 
     for (rank, &chart_index) in order.iter().enumerate() {
         let chart = &charts[chart_index];
         let base_angle = base_rotations[chart_index];
-        let (angle_offsets, first_fit_only): (&[f64], bool) = if fast_mode {
+        let (angle_offsets, first_fit_only): (&[f64], bool) = if search.lock_rotation {
+            (&[0.0], rank >= 36)
+        } else if fast_mode {
             if rank < 8 {
                 (&ANGLES_4, false)
             } else {
@@ -443,22 +586,61 @@ fn try_pack_at_scale(
             (&ANGLES_2, true)
         };
 
-        let mut best_choice: Option<(usize, usize, usize, f64, f64, f64, RasterMask)> = None;
+        let tight_pair = goal != PlacementGoal::Square;
+        let mut best_choice: Option<Placement> = None;
 
         for &delta_angle in angle_offsets {
             let rotation = base_angle + delta_angle;
             let (min_x, min_y, max_x, max_y) =
                 rotate_and_scale_uvs_into(&chart.uvs, rotation, scale, rotated_scratch);
-            let width_cells = ((max_x - min_x) * GRID_SIZE as f64).ceil() as usize + 1;
-            let height_cells = ((max_y - min_y) * GRID_SIZE as f64).ceil() as usize + 1;
+            let width = ((max_x - min_x) * GRID_SIZE as f64).ceil();
+            let height = ((max_y - min_y) * GRID_SIZE as f64).ceil();
+            if !(0.0..GRID_SIZE as f64).contains(&width) || !(0.0..GRID_SIZE as f64).contains(&height) {
+                continue;
+            }
+            let height_cells = height as usize + 1;
+            let single_width = width as usize + 1;
+            // Round the two halves together. Leave enough extra space for
+            // conversion of both UV coordinates to single precision.
+            let gap = (2 * half_margin) as f64 / GRID_SIZE as f64 + f32::EPSILON as f64;
+            let width_cells = if tight_pair {
+                ((2.0 * (max_x - min_x) + gap) * GRID_SIZE as f64).ceil() as usize + 1
+            } else if search.paired {
+                2 * single_width + 2 * half_margin
+            } else {
+                single_width
+            };
 
             if width_cells + 2 * half_margin > GRID_SIZE || height_cells + 2 * half_margin > GRID_SIZE {
                 continue;
             }
 
+            // Even at the origin this rotation cannot beat the current placement.
+            let minimum_score = if tight_pair {
+                (width_cells + 2 * half_margin) * (height_cells + 2 * half_margin)
+            } else {
+                (width_cells.max(height_cells) + 2 * half_margin) * 4
+            };
+            if best_choice.as_ref().is_some_and(|best| minimum_score >= best.cost) {
+                continue;
+            }
+
+            // Mirror the rotated footprint about a vertical line in the gap.
+            // The pair is tested and stamped as a unit. Opposite rotations
+            // preserve the reflection even when the packer picks a new angle.
+            let separation = if tight_pair {
+                max_x - min_x + gap
+            } else {
+                (single_width + 2 * half_margin) as f64 / GRID_SIZE as f64
+            };
+            let triangles = chart.disk.local_faces.iter().map(|face| face.map(|i| rotated_scratch[i]));
+            let reflected = search.paired.then(|| {
+                triangles.clone().map(|triangle| {
+                    triangle.map(|[x, y]| [min_x + separation + (max_x - x), y])
+                })
+            });
             let mask = rasterize_island_bitset(
-                rotated_scratch,
-                &chart.disk.local_faces,
+                triangles.chain(reflected.into_iter().flatten()),
                 min_x,
                 min_y,
                 width_cells,
@@ -467,9 +649,17 @@ fn try_pack_at_scale(
                 dilation_scratch,
             );
 
-            if let Some((gx, gy, cost)) = find_fit(board, &mask, first_fit_only, fast_mode) {
-                if best_choice.as_ref().is_none_or(|best| cost < best.2) {
-                    best_choice = Some((gx, gy, cost, rotation, min_x, min_y, mask));
+            let first_row = first_fit_only || goal == PlacementGoal::FirstRowArea;
+            if let Some((gx, gy, score)) = find_fit(board, &mask, first_row, fast_mode) {
+                let cost = if tight_pair {
+                    (gx + mask.width_cells) * (gy + mask.height_cells)
+                } else {
+                    score
+                };
+                if best_choice.as_ref().is_none_or(|best| cost < best.cost) {
+                    best_choice = Some(Placement {
+                        gx, gy, cost, rotation, min_x, min_y, max_x, separation, mask,
+                    });
                     if first_fit_only {
                         break;
                     }
@@ -477,24 +667,53 @@ fn try_pack_at_scale(
             }
         }
 
-        let (gx, gy, _, rotation, min_x, min_y, mask) = best_choice?;
+        let Some(Placement { gx, gy, rotation, min_x, min_y, max_x, separation, mask, .. }) = best_choice else {
+            if search.defer_unplaced {
+                continue;
+            }
+            return None;
+        };
         let bucket = size_bucket(mask.width_cells.max(mask.height_cells));
         board.stamp(&mask, gx, gy);
         if bucket < board.size_cursors.len() {
             board.size_cursors[bucket] = gy.saturating_sub(4);
         }
 
+        let offset_u = (gx + half_margin) as f64 / GRID_SIZE as f64;
+        let offset_v = (gy + half_margin) as f64 / GRID_SIZE as f64;
         placements.push(PlacedChart {
             chart_index,
             rotation_rad: rotation,
             min_x,
             min_y,
-            offset_u: (gx + half_margin) as f64 / GRID_SIZE as f64,
-            offset_v: (gy + half_margin) as f64 / GRID_SIZE as f64,
+            offset_u,
+            offset_v,
         });
+        if search.paired {
+            placements.push(PlacedChart {
+                chart_index: chart_index + 1,
+                rotation_rad: -rotation,
+                min_x: -max_x,
+                min_y,
+                offset_u: offset_u + separation,
+                offset_v,
+            });
+        }
     }
 
     Some(placements)
+}
+
+struct Placement {
+    gx: usize,
+    gy: usize,
+    cost: usize,
+    rotation: f64,
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    separation: f64,
+    mask: RasterMask,
 }
 
 #[inline]
@@ -676,10 +895,6 @@ fn rotate_and_scale_uvs_into(
     (min_x, min_y, max_x, max_y)
 }
 
-/// How far outside a triangle (in barycentric units) a cell centre may sit and still count as
-/// covered. Keeps the mask conservative so neighbouring islands never share a texel.
-const COVERAGE_SLACK: f64 = 0.02 + 1e-9;
-
 /// Sets cells `first_cell..=last_cell` in a row of 64-bit words.
 #[inline]
 fn fill_row_span(row_words: &mut [u64], first_cell: usize, last_cell: usize) {
@@ -698,9 +913,37 @@ fn fill_row_span(row_words: &mut [u64], first_cell: usize, last_cell: usize) {
     row_words[last_word] |= high_mask;
 }
 
+fn reserved_mask(
+    triangles: &[[[f64; 2]; 3]],
+    half_margin: usize,
+    scratch: &mut Vec<u64>,
+) -> Result<Option<RasterMask>, String> {
+    if triangles.is_empty() {
+        return Ok(None);
+    }
+    if triangles.iter().flatten().flatten().any(|value| !value.is_finite() || value.abs() > 1e140) {
+        return Err("Pass finite reserved UVs within the supported coordinate range".into());
+    }
+    // Rasterize the halo outside the tile too. Fixed triangles in an adjacent
+    // UDIM can come closer to the border than a movable island can.
+    // Ignore blank UV triangles on layers with partially initialized faces.
+    let occupied = triangles.iter().copied().filter(|[a, b, c]| {
+        (b[0] - a[0]) * (c[1] - a[1]) != (c[0] - a[0]) * (b[1] - a[1])
+    });
+    let padded = rasterize_island_bitset(occupied, 0.0, 0.0, GRID_SIZE, GRID_SIZE, half_margin, scratch);
+    let mut words = Vec::with_capacity(GRID_SIZE * WORDS_PER_ROW);
+    for row in half_margin..GRID_SIZE + half_margin {
+        for col in 0..WORDS_PER_ROW {
+            let i = row * padded.word_stride + col;
+            words.push((padded.words[i] >> half_margin) | (padded.words[i+1] << (64-half_margin)));
+        }
+    }
+    let mask = index_mask(words, GRID_SIZE, GRID_SIZE);
+    Ok((!mask.non_zero_words.is_empty()).then_some(mask))
+}
+
 fn rasterize_island_bitset(
-    rotated_uvs: &[[f64; 2]],
-    faces: &[[usize; 3]],
+    triangles: impl Iterator<Item = [[f64; 2]; 3]>,
     min_x: f64,
     min_y: f64,
     inner_w: usize,
@@ -716,75 +959,40 @@ fn rasterize_island_bitset(
     let pad = half_margin as f64;
     let scale = GRID_SIZE as f64;
 
-    for face in faces {
-        let p0 = [
-            (rotated_uvs[face[0]][0] - min_x) * scale + pad,
-            (rotated_uvs[face[0]][1] - min_y) * scale + pad,
-        ];
-        let p1 = [
-            (rotated_uvs[face[1]][0] - min_x) * scale + pad,
-            (rotated_uvs[face[1]][1] - min_y) * scale + pad,
-        ];
-        let p2 = [
-            (rotated_uvs[face[2]][0] - min_x) * scale + pad,
-            (rotated_uvs[face[2]][1] - min_y) * scale + pad,
-        ];
+    for triangle in triangles {
+        let [p0, p1, p2] = triangle.map(|[x, y]| {
+            [(x - min_x) * scale + pad, (y - min_y) * scale + pad]
+        });
 
-        for point in [p0, p1, p2] {
-            let vert_x = (point[0].floor().max(0.0) as usize).min(width_cells - 1);
-            let vert_y = (point[1].floor().max(0.0) as usize).min(height_cells - 1);
-            words[vert_y * word_stride + (vert_x >> 6)] |= 1u64 << (vert_x & 63);
-        }
-
-        let bx0 = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as usize;
-        let bx1 = (p0[0].max(p1[0]).max(p2[0]).ceil() as usize + 1).min(width_cells - 1);
-        let by0 = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as usize;
-        let by1 = (p0[1].max(p1[1]).max(p2[1]).ceil() as usize + 1).min(height_cells - 1);
-
-        let area2 = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
-        if area2.abs() <= 1e-10 {
-            continue;
-        }
-        let inv_a2 = 1.0 / area2;
-        let dw0_dx = (p1[1] - p2[1]) * inv_a2;
-        let dw1_dx = (p2[1] - p0[1]) * inv_a2;
-        let dw0_dy = (p2[0] - p1[0]) * inv_a2;
-        let dw1_dy = (p0[0] - p2[0]) * inv_a2;
-
-        let x_start_center = bx0 as f64 + 0.5;
-        let y_start_center = by0 as f64 + 0.5;
-        let mut row_w0 =
-            ((p1[0] - x_start_center) * (p2[1] - y_start_center) - (p2[0] - x_start_center) * (p1[1] - y_start_center)) * inv_a2;
-        let mut row_w1 =
-            ((p2[0] - x_start_center) * (p0[1] - y_start_center) - (p0[0] - x_start_center) * (p2[1] - y_start_center)) * inv_a2;
-
-        // Each barycentric weight is linear along a row, so the cells that pass the coverage test
-        // form one span. Solve for its ends instead of testing every cell of the bounding box.
-        let last_step = (bx1 - bx0) as f64;
-        let dw2_dx = -(dw0_dx + dw1_dx);
-        for cell_y in by0..=by1 {
-            let row_w2 = 1.0 - row_w0 - row_w1;
-            let mut span_low = 0.0f64;
-            let mut span_high = last_step;
-            for (row_weight, weight_step) in [(row_w0, dw0_dx), (row_w1, dw1_dx), (row_w2, dw2_dx)] {
-                let slack = row_weight + COVERAGE_SLACK;
-                if weight_step > 0.0 {
-                    span_low = span_low.max(-slack / weight_step);
-                } else if weight_step < 0.0 {
-                    span_high = span_high.min(-slack / weight_step);
-                } else if slack < 0.0 {
-                    span_high = -1.0;
+        // Intersect each edge with every horizontal strip it touches. Its two
+        // clipped endpoints bound the covered columns even for subpixel slivers.
+        let first_row = p0[1].min(p1[1]).min(p2[1]).floor() as usize;
+        let last_row = (p0[1].max(p1[1]).max(p2[1]).floor() as usize).min(height_cells - 1);
+        let edges = [(p0, p1), (p1, p2), (p2, p0)].map(|(start, end)| {
+            let (low, high) = if start[1] <= end[1] { (start, end) } else { (end, start) };
+            let height = high[1] - low[1];
+            let slope = if height > 0.0 { (high[0] - low[0]) / height } else { 0.0 };
+            (low, high, slope)
+        });
+        for row in first_row..=last_row {
+            let bottom = row as f64;
+            let top = bottom + 1.0;
+            let mut left = f64::INFINITY;
+            let mut right = f64::NEG_INFINITY;
+            for (low, high, slope) in edges {
+                if high[1] < bottom || low[1] > top {
+                    continue;
                 }
+                let start = if low[1] >= bottom { low[0] } else { low[0] + (bottom - low[1]) * slope };
+                let end = if high[1] <= top { high[0] } else { low[0] + (top - low[1]) * slope };
+                left = left.min(start.min(end));
+                right = right.max(start.max(end));
             }
-            if span_low <= span_high {
-                let first_cell = bx0 + span_low.ceil() as usize;
-                let last_cell = bx0 + span_high.floor() as usize;
-                if first_cell <= last_cell {
-                    fill_row_span(&mut words[cell_y * word_stride..], first_cell, last_cell);
-                }
+            if left <= right && left < width_cells as f64 && right >= 0.0 {
+                let first = (left.floor() as usize).min(width_cells - 1);
+                let last = (right.floor() as usize).min(width_cells - 1);
+                fill_row_span(&mut words[row * word_stride..], first, last);
             }
-            row_w0 += dw0_dy;
-            row_w1 += dw1_dy;
         }
     }
 
@@ -840,6 +1048,11 @@ fn rasterize_island_bitset(
         }
     }
 
+    index_mask(words, width_cells, height_cells)
+}
+
+fn index_mask(words: Vec<u64>, width_cells: usize, height_cells: usize) -> RasterMask {
+    let word_stride = width_cells.div_ceil(64);
     let mut row_counts = Vec::with_capacity(height_cells);
     let mut probe_x = 0usize;
     let mut probe_y = 0usize;
@@ -867,7 +1080,13 @@ fn rasterize_island_bitset(
         }
     }
 
-    row_counts.sort_unstable_by(|left, right| right.1.cmp(&left.1));
+    // A shallow collision often touches only the tip of a rotated island.
+    // Probe both extreme rows before scanning the dense interior.
+    if row_counts.len() > 2 {
+        let last = row_counts.len() - 1;
+        row_counts.swap(1, last);
+        row_counts[2..].sort_unstable_by(|left, right| right.1.cmp(&left.1));
+    }
     let mut non_zero_words = Vec::with_capacity(row_counts.len() * word_stride);
     for (row, _) in row_counts {
         let row_off = row * word_stride;
@@ -983,3 +1202,6 @@ fn convex_hull_2d(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     lower.extend(upper);
     lower
 }
+
+#[cfg(test)]
+mod tests;

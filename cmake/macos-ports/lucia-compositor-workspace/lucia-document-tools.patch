@@ -1,9 +1,11 @@
+diff --git a/Compositor/LuciaWorkspace.swift b/Compositor/LuciaWorkspace.swift
+index 77934c3..ae98a73 100644
 --- a/Compositor/LuciaWorkspace.swift
 +++ b/Compositor/LuciaWorkspace.swift
-@@ -158,6 +158,116 @@
+@@ -165,6 +165,116 @@ extension ImageExporter {
  }
-
-
+ 
+ 
 +private let compositorTools: [(name: String, description: String, fields: [String])] = [
 +    ("add_layer", "Add an empty raster layer above the selected layer.", []),
 +    ("rename_layer", "Rename a layer.", ["itemId", "name"]),
@@ -117,7 +119,7 @@
  private enum WorkspaceResources {
      static var bundle: Bundle = .main
  }
-@@ -175,6 +285,7 @@
+@@ -182,6 +292,7 @@ public func luciaCreateMediaWorkspace(_ bundlePath: UnsafePointer<CChar>, _ asse
          let view = NSHostingView(rootView: HostedCompositor(
              session: session, projects: projects, assetsRoot: assetsRoot, publishTexture: publishTexture))
          let workspace = LuciaMediaWorkspaceHost(view: view) { await projects.confirmQuit() }

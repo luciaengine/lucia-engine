@@ -1,3 +1,68 @@
+diff --git a/Compositor/Document/EditorSession+Projects.swift b/Compositor/Document/EditorSession+Projects.swift
+index 18f76d9..b74c263 100644
+--- a/Compositor/Document/EditorSession+Projects.swift
++++ b/Compositor/Document/EditorSession+Projects.swift
+@@ -3,11 +3,25 @@ import CoreGraphics
+ 
+ extension EditorSession {
+     func projectSnapshot() -> ProjectSnapshot? {
++        try? projectSnapshot(includingStroke: false)
++    }
++
++    func projectSnapshot(includingStroke: Bool) throws -> ProjectSnapshot? {
+         guard let document else { return nil }
+         var images: [UUID: ImportedImage] = [:]
+         var masks: [UUID: ImportedImage] = [:]
+         var animations: [UUID: GIFAnimation] = [:]
+-        let layers = document.layers.map { layer in
++        let layers = try document.layers.map { original in
++            var layer = original
++            if includingStroke, let stroke = brushStroke, stroke.layer.id == layer.id, !stroke.patches.isEmpty {
++                let result = try stroke.paintSnapshot()
++                if stroke.isMask {
++                    layer.mask = layer.mask?.replacing(result.asset)
++                } else {
++                    layer.asset = result.asset
++                    layer.transform = result.transform
++                }
++            }
+             let asset = savedAsset(for: layer)
+             if let asset { images[layer.id] = asset }
+             if let mask = layer.mask { masks[layer.id] = mask.asset }
+diff --git a/Compositor/IO/ProjectController.swift b/Compositor/IO/ProjectController.swift
+index 27ff7a6..fd8aa5f 100644
+--- a/Compositor/IO/ProjectController.swift
++++ b/Compositor/IO/ProjectController.swift
+@@ -440,6 +440,27 @@ final class ProjectController {
+         }
+     }
+ 
++    #if LUCIA_HOSTED
++    func openLiveTexture(_ url: URL) async -> Bool {
++        guard begin() else { return false }
++        defer { session.isProjectBusy = false }
++        do {
++            let asset = try await ImageImporter.shared.decode(url)
++            guard await confirmReplacement() else { return false }
++            session.clearProject()
++            stopWatchingProject()
++            session.insert(asset)
++            session.sourceImageURL = url
++            session.history.markSaved()
++            session.tool = .brush
++            return true
++        } catch {
++            await showError("Couldn’t open the project texture", error: error)
++            return false
++        }
++    }
++    #endif
++
+     func newCanvas() async {
+         if let workspace { workspace.newCanvas(); return }
+         guard begin() else { return }
+diff --git a/Compositor/LuciaWorkspace.swift b/Compositor/LuciaWorkspace.swift
+index 5488956..723ffbe 100644
 --- a/Compositor/LuciaWorkspace.swift
 +++ b/Compositor/LuciaWorkspace.swift
 @@ -1,13 +1,32 @@
@@ -5,18 +70,16 @@
 +import Accelerate
  import AppKit
  import SwiftUI
-+
+ 
 +public typealias LuciaTexturePreview = @convention(c) (
 +    UnsafePointer<CChar>, UnsafePointer<UInt8>?, UInt32, UInt32, Int
 +) -> Void
 +import UniformTypeIdentifiers
- 
++
  @MainActor
  private struct HostedCompositor: View {
      @State private var session: EditorSession
      private let projects: ProjectController
--
--    init() {
 +    private let assetsRoot: URL?
 +    private let publishTexture: LuciaTexturePreview
 +    private struct LiveTexture {
@@ -28,14 +91,15 @@
 +    @State private var liveTexture: LiveTexture?
 +    @State private var exportError: String?
 +    @State private var isLinking = false
-+
+ 
+-    init() {
 +    init(assetsRoot: URL?, publishTexture: @escaping LuciaTexturePreview) {
 +        self.assetsRoot = assetsRoot
 +        self.publishTexture = publishTexture
          let session = EditorSession()
          _session = State(initialValue: session)
          projects = ProjectController(session: session)
-@@ -20,13 +39,128 @@
+@@ -20,13 +39,128 @@ private struct HostedCompositor: View {
                  Button("Open…") { Task { await projects.open() } }
                  Button("Save") { Task { await projects.save() } }.disabled(session.document == nil)
                  Button("Import…") { session.showsImporter = true }
@@ -165,7 +229,7 @@
      }
  }
  
-@@ -35,12 +169,15 @@
+@@ -35,12 +169,15 @@ private enum WorkspaceResources {
      static var bundle: Bundle = .main
  }
  
@@ -184,62 +248,3 @@
      }
  }
  
---- a/Compositor/IO/ProjectController.swift
-+++ b/Compositor/IO/ProjectController.swift
-@@ -423,6 +423,27 @@
-         }
-     }
- 
-+    #if LUCIA_HOSTED
-+    func openLiveTexture(_ url: URL) async -> Bool {
-+        guard begin() else { return false }
-+        defer { session.isProjectBusy = false }
-+        do {
-+            let asset = try await ImageImporter.shared.decode(url)
-+            guard await confirmReplacement() else { return false }
-+            session.clearProject()
-+            stopWatchingProject()
-+            session.insert(asset)
-+            session.sourceImageURL = url
-+            session.history.markSaved()
-+            session.tool = .brush
-+            return true
-+        } catch {
-+            await showError("Couldn’t open the project texture", error: error)
-+            return false
-+        }
-+    }
-+    #endif
-+
-     func newCanvas() async {
-         if let workspace { workspace.newCanvas(); return }
-         guard begin() else { return }
---- a/Compositor/Document/EditorSession+Projects.swift
-+++ b/Compositor/Document/EditorSession+Projects.swift
-@@ -3,11 +3,25 @@
- 
- extension EditorSession {
-     func projectSnapshot() -> ProjectSnapshot? {
-+        try? projectSnapshot(includingStroke: false)
-+    }
-+
-+    func projectSnapshot(includingStroke: Bool) throws -> ProjectSnapshot? {
-         guard let document else { return nil }
-         var images: [UUID: ImportedImage] = [:]
-         var masks: [UUID: ImportedImage] = [:]
-         var animations: [UUID: GIFAnimation] = [:]
--        let layers = document.layers.map { layer in
-+        let layers = try document.layers.map { original in
-+            var layer = original
-+            if includingStroke, let stroke = brushStroke, stroke.layer.id == layer.id, !stroke.patches.isEmpty {
-+                let result = try stroke.paintSnapshot()
-+                if stroke.isMask {
-+                    layer.mask = layer.mask?.replacing(result.asset)
-+                } else {
-+                    layer.asset = result.asset
-+                    layer.transform = result.transform
-+                }
-+            }
-             let asset = savedAsset(for: layer)
-             if let asset { images[layer.id] = asset }
-             if let mask = layer.mask { masks[layer.id] = mask.asset }

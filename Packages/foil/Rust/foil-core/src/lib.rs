@@ -1,7 +1,17 @@
 #![forbid(unsafe_code)]
 
+mod artist;
+mod edit;
+pub use edit::{edit_uvs, EditOptions, UvOperation};
+mod join;
+mod symmetry;
+pub use artist::{ArtistOptions, Axis, Front, UnwrapPreset};
 mod fast_hash;
+mod existing;
+pub use existing::{optimize_uvs, pack_uvs};
 pub mod bvh;
+pub mod diagnostics;
+pub mod tools;
 pub mod mesh;
 pub mod pack;
 pub mod parameterize;
@@ -65,7 +75,7 @@ impl Default for UnwrapConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UnwrapStats {
     pub chart_count: usize,
     pub pack_scale: f64,
@@ -259,6 +269,30 @@ pub fn unwrap_and_pack(
     input: &MeshInput,
     config: &UnwrapConfig,
 ) -> Result<(UvOutput, UnwrapStats), String> {
+    unwrap_with_options(input, config, &ArtistOptions::default())
+}
+
+/// Unwrap with artist controls, leaving the original configuration and API intact.
+pub fn unwrap_with_options(
+    input: &MeshInput,
+    config: &UnwrapConfig,
+    options: &ArtistOptions,
+) -> Result<(UvOutput, UnwrapStats), String> {
+    let rules = pack::PackRules {
+        paired: options.symmetry.is_some(),
+        ..Default::default()
+    };
+    unwrap_constrained(input, config, options, &[], &rules, None)
+}
+
+fn unwrap_constrained(
+    input: &MeshInput,
+    config: &UnwrapConfig,
+    options: &ArtistOptions,
+    materials: &[u32],
+    rules: &pack::PackRules<'_>,
+    paint: Option<&tools::Paint>,
+) -> Result<(UvOutput, UnwrapStats), String> {
     if input.positions.is_empty() || input.faces.is_empty() {
         return Err("Input mesh has no vertices or faces".to_string());
     }
@@ -266,34 +300,120 @@ pub fn unwrap_and_pack(
 
     let mut timer = StageTimer::start();
     // Weld on the input coordinates: scaling can round two distinct places to one.
-    let pipeline_input = if config.weld_positions {
+    let mut pipeline_input = if config.weld_positions {
         normalize_to_unit_size(&weld_coincident_positions(input))
     } else {
         normalize_to_unit_size(input)
     };
-    let prepared = mesh::PreparedMesh::from_input(&pipeline_input);
-    let prep_ms = timer.elapsed_ms_and_reset();
-
-    let effective_rays = if config.fast_mode {
-        config.rays_per_edge.min(12)
+    edit::mark_material_seams(&mut pipeline_input, materials);
+    let mut prep_ms = 0.0;
+    let mut visibility_ms = 0.0;
+    let mut segment_ms = 0.0;
+    let mut parameterize_ms = 0.0;
+    // The solver only sees one half under symmetry. Report the original
+    // topology, including shared center edges and split non-manifold edges.
+    let mut edge_count = if options.symmetry.is_some() {
+        mesh::PreparedMesh::from_input(&pipeline_input).edges.len()
     } else {
-        config.rays_per_edge
+        0
     };
-    let edge_visibilities = visibility::compute_edge_visibility(&prepared, effective_rays);
-    let cut_costs = visibility::compute_cut_costs(&prepared, &edge_visibilities);
-    let visibility_ms = timer.elapsed_ms_and_reset();
+    let balance = !config.fast_mode && options.preset != UnwrapPreset::LowStretch;
+    let mut alternative = None;
+    let mut solve = |source: &MeshInput| {
+        let mut prepared = mesh::PreparedMesh::from_input(source);
+        if let Some(paint) = paint {
+            paint.lock(&mut prepared);
+        }
+        if options.symmetry.is_none() {
+            edge_count = prepared.edges.len();
+        }
+        prep_ms = timer.elapsed_ms_and_reset();
 
-    let initial_charts = segment::build_disk_charts(&prepared, &cut_costs);
-    let segment_ms = timer.elapsed_ms_and_reset();
+        let effective_rays = if config.fast_mode {
+            config.rays_per_edge.min(12)
+        } else {
+            config.rays_per_edge
+        };
+        let mut cut_costs = visibility::estimate_cut_costs(&prepared, effective_rays);
+        if let Some(front) = options.front {
+            // Symmetry solves the negative half and copies its cuts to the positive half.
+            let view = match front {
+                Front::Positive(axis) if Some(axis) == options.symmetry => Front::Negative(axis),
+                _ => front,
+            };
+            artist::protect_front(&prepared, &mut cut_costs, view);
+        }
+        if let Some(paint) = paint {
+            paint.bias(&prepared, &mut cut_costs);
+        }
+        visibility_ms = timer.elapsed_ms_and_reset();
 
-    let (parameterized_charts, split_count) =
-        parameterize::parameterize_charts(&prepared, initial_charts, &cut_costs, config);
-    let parameterize_ms = timer.elapsed_ms_and_reset();
+        let initial_charts = segment::build_disk_charts(&prepared, &cut_costs);
+        segment_ms = timer.elapsed_ms_and_reset();
 
-    let chart_count = parameterized_charts.len();
-    let (mut uv_output, pack_scale) = pack::pack_charts(&prepared, parameterized_charts, config);
-    uv_output.positions.clone_from(&input.positions);
-    uv_output.face_positions.clone_from(&input.faces);
+        let mut settings = config.clone();
+        // A half mesh has an open center line. Limit stretch before copying
+        // a distorted patch onto both sides of the model.
+        if options.symmetry.is_some() {
+            settings.sd_limit = settings.sd_limit.min(2.4);
+        }
+        if options.preset == UnwrapPreset::LowStretch {
+            settings.sd_limit = settings.sd_limit.min(2.25);
+        }
+        let (mut charts, splits) =
+            parameterize::parameterize_charts(&prepared, initial_charts, &cut_costs, &settings);
+        if options.preset == UnwrapPreset::FewerIslands {
+            charts = join::merge_small_charts(&prepared, charts, &cut_costs, join::SMALL, false);
+        } else if balance && paint.is_none() && charts.len() > 1 && charts.iter().any(|chart| chart.disk.global_faces.len() <= 4) {
+            let joined = join::merge_small_charts(&prepared, charts.clone(), &cut_costs, 4, true);
+            if joined.len() < charts.len() {
+                alternative = Some(joined);
+            }
+        }
+        // Correct area before reflection so different diagonals on the
+        // matching quads cannot move corresponding corners independently.
+        if balance && options.symmetry.is_some() {
+            for chart in charts.iter_mut().chain(alternative.iter_mut().flatten()) {
+                parameterize::balance_area(chart);
+            }
+        }
+        parameterize_ms = timer.elapsed_ms_and_reset();
+        (charts, splits)
+    };
+    let (charts, split_count) = match options.symmetry {
+        Some(axis) => symmetry::symmetric_charts(&pipeline_input, axis as usize, solve)?,
+        None => solve(&pipeline_input),
+    };
+    let mut chart_count = charts.len();
+    let (mut uv_output, mut pack_scale) = pack::pack_constrained(
+        &input.positions,
+        &input.faces,
+        charts,
+        config,
+        balance && options.symmetry.is_none(),
+        options.preset == UnwrapPreset::Compact,
+        rules,
+    )?;
+    // The joined islands may be harder to pack or relax than their originals.
+    // Compare the finished layouts, including mirrored faces and fixed obstacles.
+    let alternative = alternative.and_then(|charts| match options.symmetry {
+        Some(axis) => symmetry::symmetric_charts(&pipeline_input, axis as usize, |_| (charts,0))
+            .ok().map(|(paired,_)| paired),
+        None => Some(charts),
+    });
+    if let Some(charts) = alternative {
+        let count = charts.len();
+        let trial = pack::PackRules { minimum_coverage: Some(pack_scale), ..*rules };
+        if let Ok((candidate, coverage)) = pack::pack_constrained(
+            &input.positions, &input.faces, charts, config, options.symmetry.is_none(), false, &trial,
+        ) {
+            if join::safe_layout(&pipeline_input, &uv_output, &candidate) {
+                chart_count = count;
+                uv_output = candidate;
+                pack_scale = coverage;
+            }
+        }
+    }
     let pack_ms = timer.elapsed_ms_and_reset();
 
     Ok((
@@ -302,7 +422,7 @@ pub fn unwrap_and_pack(
             chart_count,
             pack_scale,
             runtime_ms: 0.0,
-            edge_count: prepared.edges.len(),
+            edge_count,
             split_count,
             prep_ms,
             visibility_ms,

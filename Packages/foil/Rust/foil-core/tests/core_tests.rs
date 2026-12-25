@@ -416,6 +416,39 @@ fn torus_mesh(major_steps: usize, minor_steps: usize) -> MeshInput {
     }
 }
 
+#[test]
+fn artist_presets_on_curved_meshes() {
+    use foil_core::{unwrap_with_options, ArtistOptions};
+    let mesh = torus_mesh(32, 16);
+    let run = |preset, front| {
+        let options = ArtistOptions::from_names(preset, "off", front).unwrap();
+        let (map, stats) = unwrap_with_options(&mesh, &UnwrapConfig::default(), &options).unwrap();
+        let mut stretch = 0.0;
+        for (face, indices) in mesh.faces.iter().zip(&map.face_uvs) {
+            let mut ratios = [0.0; 3];
+            for i in 0..3 {
+                let j = (i + 1) % 3;
+                let a = mesh.positions[face[i]];
+                let b = mesh.positions[face[j]];
+                let uv_a = map.uvs[indices[i]];
+                let uv_b = map.uvs[indices[j]];
+                let len = (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]);
+                ratios[i] = (uv_a[0] - uv_b[0]).hypot(uv_a[1] - uv_b[1]) / len;
+            }
+            ratios.sort_by(f64::total_cmp);
+            stretch += ratios[2] / ratios[0];
+        }
+        (map, stats, stretch)
+    };
+    let (balanced, base, stretch) = run("balanced", "auto");
+    let (_, compact, _) = run("compact", "auto");
+    let (_, _, low) = run("low-stretch", "auto");
+    let (view, _, _) = run("balanced", "z");
+    assert!(compact.pack_scale >= base.pack_scale);
+    assert!(low < stretch, "stretch {low} vs {stretch}");
+    assert_ne!(view.face_uvs, balanced.face_uvs);
+}
+
 fn scaled_and_moved(mesh: &MeshInput, factor: f64, offset: f64) -> MeshInput {
     let mut moved = mesh.clone();
     for position in &mut moved.positions {
@@ -491,6 +524,36 @@ fn sheet_with_private_vertices(quads_per_side: usize) -> MeshInput {
 }
 
 #[test]
+fn splitting_a_quad_sheet_keeps_both_halves_connected() {
+    let mut mesh = sheet_with_private_vertices(16);
+    for (index, pair) in mesh.faces.chunks_exact_mut(2).enumerate() {
+        let row = index / 16;
+        let column = index % 16;
+        // Vary the diagonal direction so the split cannot follow a uniform row of triangles.
+        if (row * column + row + column * column) % 9 < 4 {
+            let first = pair[0][0];
+            pair[0] = [first + 1, first + 2, first + 3];
+            pair[1] = [first + 1, first + 3, first];
+        }
+        mesh.face_groups.extend([index as u32; 2]);
+    }
+
+    // Force exactly one split even though the sheet is flat.
+    let config = UnwrapConfig {
+        sd_limit: 1.5,
+        max_split_depth: 1,
+        ..UnwrapConfig::default()
+    };
+    let (output, stats) = unwrap_and_pack(&mesh, &config).unwrap();
+    assert_eq!(stats.split_count, 1);
+    assert_eq!(stats.chart_count, 2);
+    for pair in output.face_uvs.chunks_exact(2) {
+        assert_eq!(pair[0][0], pair[1][0]);
+        assert_eq!(pair[0][2], pair[1][1]);
+    }
+}
+
+#[test]
 fn repeated_vertices_at_one_place_are_welded_into_one_chart() {
     let mesh = sheet_with_private_vertices(6);
     let (output, stats) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
@@ -541,4 +604,20 @@ fn stacked_copies_of_one_face_unwrap_without_pairing() {
     let (uv_output, stats) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).expect("stacked copies unwrap");
     assert_eq!(stats.chart_count, copy_count);
     assert_eq!(uv_output.face_uvs.len(), copy_count);
+}
+
+#[test]
+fn front_on_the_mirror_axis_protects_both_sides() {
+    use foil_core::{unwrap_with_options, ArtistOptions};
+    let mut mesh = torus_mesh(32, 16);
+    mesh.face_groups = (0..mesh.faces.len()).map(|i| (i / 2) as u32).collect();
+    let run = |front| {
+        let options = ArtistOptions::from_names("fewer-islands", "x", front).unwrap();
+        unwrap_with_options(&mesh, &UnwrapConfig::default(), &options).unwrap()
+    };
+    let (positive, stats) = run("x");
+    let (negative, _) = run("-x");
+    assert!(positive.face_uvs == negative.face_uvs);
+    assert!(positive.uvs == negative.uvs);
+    assert_eq!(stats.edge_count, 32 * 16 * 3);
 }

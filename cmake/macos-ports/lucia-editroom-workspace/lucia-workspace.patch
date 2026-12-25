@@ -1,5 +1,5 @@
 diff --git a/Editroom/App/EditroomApp.swift b/Editroom/App/EditroomApp.swift
-index 48e3f28..25184e7 100644
+index 20dd6b3..25184e7 100644
 --- a/Editroom/App/EditroomApp.swift
 +++ b/Editroom/App/EditroomApp.swift
 @@ -26,14 +26,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -39,7 +39,7 @@ index 48e3f28..25184e7 100644
          if let id = Bundle.main.bundleIdentifier,
             defaults.persistentDomain(forName: id)?.isEmpty ?? true,
             let old = defaults.persistentDomain(forName: "com.wonderassembly.CutAndPlay"), !old.isEmpty {
-@@ -245,116 +247,24 @@ struct EditroomApp: App {
+@@ -245,117 +247,24 @@ struct EditroomApp: App {
                  Button("Check for Updates…") { Updates.shared.check() }
              }
              CommandGroup(replacing: .newItem) {
@@ -71,6 +71,7 @@ index 48e3f28..25184e7 100644
              }
              CommandMenu("Clip") {
 -                Button("Split at Playhead") { model.splitAtPlayhead() }.keyboardShortcut(keys.menu(.split))
+-                Button("Join Clips") { model.joinClips() }.disabled(!model.canJoinClips)
 -                Button("Add Dissolve") { model.addTransitionAtPlayhead() }.keyboardShortcut(keys.menu(.addDissolve))
 -                    .disabled(!model.canAddDissolve)
 -                Button("Even Out Audio Levels") { model.evenOutLevels() }
@@ -162,7 +163,7 @@ index 48e3f28..25184e7 100644
                  Divider()
              }
          }
-@@ -363,8 +273,7 @@ struct EditroomApp: App {
+@@ -364,8 +273,7 @@ struct EditroomApp: App {
          }
      }
  
@@ -175,10 +176,10 @@ index 48e3f28..25184e7 100644
  }
 diff --git a/Editroom/App/EditroomCommandItems.swift b/Editroom/App/EditroomCommandItems.swift
 new file mode 100644
-index 0000000..5e57559
+index 0000000..1ae361d
 --- /dev/null
 +++ b/Editroom/App/EditroomCommandItems.swift
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,132 @@
 +import SwiftUI
 +
 +/// The same editing commands are available in the app menus and the hosted workspace.
@@ -218,6 +219,7 @@ index 0000000..5e57559
 +
 +    @ViewBuilder var clip: some View {
 +        Button("Split at Playhead") { model.splitAtPlayhead() }.keyboardShortcut(keys.menu(.split))
++        Button("Join Clips") { model.joinClips() }.disabled(!model.canJoinClips)
 +        Button("Add Dissolve") { model.addTransitionAtPlayhead() }.keyboardShortcut(keys.menu(.addDissolve))
 +            .disabled(!model.canAddDissolve)
 +        Button("Even Out Audio Levels") { model.evenOutLevels() }
@@ -372,7 +374,7 @@ index 0000000..0dceb89
 +#endif
 diff --git a/Editroom/App/LuciaWorkspace.swift b/Editroom/App/LuciaWorkspace.swift
 new file mode 100644
-index 0000000..3adee38
+index 0000000..92febad
 --- /dev/null
 +++ b/Editroom/App/LuciaWorkspace.swift
 @@ -0,0 +1,407 @@
@@ -784,7 +786,7 @@ index 0000000..3adee38
 +var luciaWorkspaceResourceBundle: Bundle { WorkspaceResources.bundle }
 +#endif
 diff --git a/Editroom/App/SelfTest.swift b/Editroom/App/SelfTest.swift
-index 5f88fe1..f0f8616 100644
+index 451d776..caeebc5 100644
 --- a/Editroom/App/SelfTest.swift
 +++ b/Editroom/App/SelfTest.swift
 @@ -2769,7 +2769,7 @@ enum SelfTest {
@@ -796,7 +798,7 @@ index 5f88fe1..f0f8616 100644
              let before = defaults.string(forKey: Transcripts.languageKey)
              defaults.set("vi_VN", forKey: Transcripts.languageKey)
              let vi = await Transcripts.resolve()
-@@ -3728,7 +3728,7 @@ enum SelfTest {
+@@ -3869,7 +3869,7 @@ enum SelfTest {
                  let launcher = out.appendingPathComponent("server/editroom-mcp")
                  let script = (try? String(contentsOf: launcher, encoding: .utf8)) ?? ""
                  let claudeOK = manifest["name"] as? String == "editroom" && manifest["manifest_version"] as? String == "0.3"
@@ -805,7 +807,7 @@ index 5f88fe1..f0f8616 100644
                      && script.contains("--mcp") && fm.isExecutableFile(atPath: launcher.path)
                      && fm.fileExists(atPath: out.appendingPathComponent("icon.png").path)
                  // The launcher really reaches the server (which answers on this thread, so wait elsewhere). With Claude
-@@ -4019,9 +4019,12 @@ enum SelfTest {
+@@ -4160,9 +4160,12 @@ enum SelfTest {
              p.clips += [t1, t2]
              // Sharp in the middle of each file, soft at the ends.
              func analysis() -> ClipAnalysis {
@@ -821,7 +823,7 @@ index 5f88fe1..f0f8616 100644
              }
              let music = MusicAnalysis(duration: 60, bpm: 120, beats: stride(from: 0.0, to: 60, by: 0.5).map { $0 }, barPhase: 0,
                                        energy: Array(repeating: 0.5, count: 120))
-@@ -4316,11 +4319,11 @@ enum SelfTest {
+@@ -4457,11 +4460,11 @@ enum SelfTest {
          // Shortcuts: key presses find their action; changing one takes it from whatever had it; resetting
          // brings the defaults back. The person's own shortcuts are put back afterwards.
          func testShortcuts() {
@@ -1370,7 +1372,7 @@ index 0000000..0c3290a
 +    }
 +}
 diff --git a/Editroom/MCP/MCPServer.swift b/Editroom/MCP/MCPServer.swift
-index 459533d..3ebb79f 100644
+index fd83f51..9a75cd4 100644
 --- a/Editroom/MCP/MCPServer.swift
 +++ b/Editroom/MCP/MCPServer.swift
 @@ -13,7 +13,11 @@ import Network
@@ -1463,10 +1465,10 @@ index 459533d..3ebb79f 100644
          func ok(_ result: [String: Any]) -> [String: Any] { ["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result] }
 diff --git a/Editroom/MCP/MCPToolCatalog.swift b/Editroom/MCP/MCPToolCatalog.swift
 new file mode 100644
-index 0000000..d643ba8
+index 0000000..ad84651
 --- /dev/null
 +++ b/Editroom/MCP/MCPToolCatalog.swift
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,229 @@
 +import Foundation
 +
 +/// The tool descriptions used by both the editor and its connection helper.
@@ -1528,7 +1530,7 @@ index 0000000..d643ba8
 +                 required: ["asset_id"]),
 +            tool("add_title", "Add title", "Adds a text title, typed in. What's underneath on that track is overwritten; the result lists any clips that were.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
 +            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind. What's underneath on that track is overwritten; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
-+            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge. An edge pulled out over another clip overwrites it; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
++            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge. An edge pulled out over another clip overwrites it; the result lists any clips that were. With ripple, every track moves instead of being overwritten: a longer clip pushes everything after it later, a shorter one closes the gap, and all tracks stay in sync.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge."), "ripple": ["type": "boolean", "description": "Move everything after the clip on every unlocked track by as much (default false). Pulling start earlier keeps the clip where it starts and adds the time after it. Clips already playing at that point, like music, aren't cut when it gets longer."]], required: ["clip_id"]),
 +            tool("set_speed", "Set speed", "Speeds a clip (and its linked sound) up or slows it down, keeping the same part of the file: 4 plays four times as fast and a quarter as long (a timelapse), 0.5 is slow motion. Clips after it on the track move to stay butted up.",
 +                 ["clip_id": str("A clip's id."), "speed": num("0.05...100; 1 is normal.")], required: ["clip_id", "speed"]),
 +            tool("set_speed_ramp", "Set speed ramp", "A speed ramp on a clip (and its linked sound): it plays at `around` speed, eases into `speed` for the part of the file from `from` to `to`, then eases back. For a slow-motion moment (speed 0.25, around 1), fast-normal-fast B-roll (speed 1, around 4), or ramping into a cut (`to` left out, `speed` 4: it eases up toward the clip's end). Times are seconds in the file, like source_start. The clip's length changes; clips after it on the track move to stay butted up. remove: true takes a clip's ramp away.",
@@ -1571,6 +1573,9 @@ index 0000000..d643ba8
 +            tool("remove_range", "Remove a stretch of time", "Takes the time from start to end out of the sequence and closes the gap on every track (or only the tracks given), so everything after it moves up together and stays in sync, as Ripple Trim does. Clips crossing start or end are cut there. Locked tracks are left alone.",
 +                 ["start": num("Where the stretch starts, in seconds."), "end": num("Where it ends."),
 +                  "tracks": ["type": "array", "items": ["type": "string"], "description": "Only these tracks (V1, A1…). Default: every track."]], required: ["start", "end"]),
++            tool("insert_gap", "Insert a gap", "Opens empty time at a point on every track (or only the tracks given), the reverse of remove_range: everything after it moves later together and stays in sync. Clips crossing the point are cut there; the result lists them. To make one clip longer, use trim_clip with ripple.",
++                 ["at": num("Where the gap starts, in seconds."), "duration": num("How long it is, in seconds."),
++                  "tracks": ["type": "array", "items": ["type": "string"], "description": "Only these tracks (V1, A1…). Default: every track."]], required: ["at", "duration"]),
 +            tool("set_grade", "Color", "The Color effect (look, exposure, contrast, saturation, temperature, wheels) for video and photo clips; titles and solids have their own color. Leave out what shouldn't change.",
 +                 ["clip_ids": ["type": "array", "items": ["type": "string"]], "look": str("A look from list_looks, a .cube file path, or \"none\"."),
 +                  "look_intensity": num("0...1."), "exposure": num("Stops, -2...2."), "contrast": num("-50...50."), "saturation": num("-100...100."),
@@ -1694,7 +1699,7 @@ index 0000000..d643ba8
 +
 +}
 diff --git a/Editroom/MCP/MCPTools.swift b/Editroom/MCP/MCPTools.swift
-index c6e889b..586d7ee 100644
+index 741eea7..b0b456e 100644
 --- a/Editroom/MCP/MCPTools.swift
 +++ b/Editroom/MCP/MCPTools.swift
 @@ -10,36 +10,10 @@ struct MCPToolError: Error {
@@ -1734,7 +1739,7 @@ index c6e889b..586d7ee 100644
      /// What an export with a loudness target came out at, measured from the file.
      static func loudnessJSON(_ r: LoudnessMeter.Result, target: Double?) -> [String: Any] {
          var d: [String: Any] = ["loudness_lufs": NSDecimalNumber(string: String(format: "%.1f", r.lufs)),
-@@ -50,108 +24,6 @@ enum MCPTools {
+@@ -50,111 +24,6 @@ enum MCPTools {
          return d
      }
  
@@ -1769,7 +1774,7 @@ index c6e889b..586d7ee 100644
 -                 required: ["asset_id"]),
 -            tool("add_title", "Add title", "Adds a text title, typed in. What's underneath on that track is overwritten; the result lists any clips that were.", ["text": str("The words."), "start": num("Default 0."), "duration": num("Default 3."), "track": str("A video track (default: one that's free there, above V1).")], required: ["text"]),
 -            tool("move_clip", "Move clip", "Moves a clip (and anything linked to it) in time, and optionally to another track of the same kind. What's underneath on that track is overwritten; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start."), "track": str("Optional new track.")], required: ["clip_id", "start"]),
--            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge. An edge pulled out over another clip overwrites it; the result lists any clips that were.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge.")], required: ["clip_id"]),
+-            tool("trim_clip", "Trim clip", "Moves a clip's start and/or end edge on the timeline (and its linked clip's). The source moves with the start edge. An edge pulled out over another clip overwrites it; the result lists any clips that were. With ripple, every track moves instead of being overwritten: a longer clip pushes everything after it later, a shorter one closes the gap, and all tracks stay in sync.", ["clip_id": str("A clip's id."), "start": num("New start edge."), "end": num("New end edge."), "ripple": ["type": "boolean", "description": "Move everything after the clip on every unlocked track by as much (default false). Pulling start earlier keeps the clip where it starts and adds the time after it. Clips already playing at that point, like music, aren't cut when it gets longer."]], required: ["clip_id"]),
 -            tool("set_speed", "Set speed", "Speeds a clip (and its linked sound) up or slows it down, keeping the same part of the file: 4 plays four times as fast and a quarter as long (a timelapse), 0.5 is slow motion. Clips after it on the track move to stay butted up.",
 -                 ["clip_id": str("A clip's id."), "speed": num("0.05...100; 1 is normal.")], required: ["clip_id", "speed"]),
 -            tool("set_speed_ramp", "Set speed ramp", "A speed ramp on a clip (and its linked sound): it plays at `around` speed, eases into `speed` for the part of the file from `from` to `to`, then eases back. For a slow-motion moment (speed 0.25, around 1), fast-normal-fast B-roll (speed 1, around 4), or ramping into a cut (`to` left out, `speed` 4: it eases up toward the clip's end). Times are seconds in the file, like source_start. The clip's length changes; clips after it on the track move to stay butted up. remove: true takes a clip's ramp away.",
@@ -1812,6 +1817,9 @@ index c6e889b..586d7ee 100644
 -            tool("remove_range", "Remove a stretch of time", "Takes the time from start to end out of the sequence and closes the gap on every track (or only the tracks given), so everything after it moves up together and stays in sync, as Ripple Trim does. Clips crossing start or end are cut there. Locked tracks are left alone.",
 -                 ["start": num("Where the stretch starts, in seconds."), "end": num("Where it ends."),
 -                  "tracks": ["type": "array", "items": ["type": "string"], "description": "Only these tracks (V1, A1…). Default: every track."]], required: ["start", "end"]),
+-            tool("insert_gap", "Insert a gap", "Opens empty time at a point on every track (or only the tracks given), the reverse of remove_range: everything after it moves later together and stays in sync. Clips crossing the point are cut there; the result lists them. To make one clip longer, use trim_clip with ripple.",
+-                 ["at": num("Where the gap starts, in seconds."), "duration": num("How long it is, in seconds."),
+-                  "tracks": ["type": "array", "items": ["type": "string"], "description": "Only these tracks (V1, A1…). Default: every track."]], required: ["at", "duration"]),
 -            tool("set_grade", "Color", "The Color effect (look, exposure, contrast, saturation, temperature, wheels) for video and photo clips; titles and solids have their own color. Leave out what shouldn't change.",
 -                 ["clip_ids": ["type": "array", "items": ["type": "string"]], "look": str("A look from list_looks, a .cube file path, or \"none\"."),
 -                  "look_intensity": num("0...1."), "exposure": num("Stops, -2...2."), "contrast": num("-50...50."), "saturation": num("-100...100."),
@@ -1843,7 +1851,7 @@ index c6e889b..586d7ee 100644
      // MARK: Calls
  
      static func call(_ name: String, _ args: [String: Any], model: EditorModel, client: MCPServer.Client?,
-@@ -1166,99 +1038,6 @@ enum MCPTools {
+@@ -1188,99 +1057,6 @@ enum MCPTools {
  // MARK: - Delivering, finding, marking, framing, and the rest
  
  extension MCPTools {
@@ -1943,7 +1951,7 @@ index c6e889b..586d7ee 100644
      static func hex(_ c: RGBA) -> String {
          String(format: "#%02X%02X%02X", Int((c.r * 255).rounded()), Int((c.g * 255).rounded()), Int((c.b * 255).rounded()))
      }
-@@ -1272,7 +1051,7 @@ extension MCPTools {
+@@ -1294,7 +1070,7 @@ extension MCPTools {
  
      private static func double(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) }
  
@@ -1953,7 +1961,7 @@ index c6e889b..586d7ee 100644
          func now() -> Project { draft?.project ?? model.project }
          func text(_ s: String) -> [[String: Any]] { [["type": "text", "text": s]] }
 diff --git a/Editroom/Magic/MagicAgent.swift b/Editroom/Magic/MagicAgent.swift
-index 46e6944..d48541e 100644
+index 9feb6ba..6ea6290 100644
 --- a/Editroom/Magic/MagicAgent.swift
 +++ b/Editroom/Magic/MagicAgent.swift
 @@ -69,8 +69,8 @@ final class MagicAgent: ObservableObject {
@@ -2008,7 +2016,7 @@ index 3c005a5..748cac0 100644
      /// The edit made at once, without the show: one undo step, the timeline fitted to it.
      static func applyAtOnce(model: EditorModel, plan: MagicPlan) {
 diff --git a/Editroom/Model/EditorModel.swift b/Editroom/Model/EditorModel.swift
-index b553ad7..5d0f8ec 100644
+index 1234c13..ed4913a 100644
 --- a/Editroom/Model/EditorModel.swift
 +++ b/Editroom/Model/EditorModel.swift
 @@ -6,12 +6,32 @@ import UniformTypeIdentifiers
@@ -2324,7 +2332,7 @@ index b553ad7..5d0f8ec 100644
          sourcePreview.clear()
          skimTime = nil
          if isPlaying {
-@@ -3249,8 +3359,8 @@ final class EditorModel: ObservableObject {
+@@ -3259,8 +3369,8 @@ final class EditorModel: ObservableObject {
  
      /// Before the project is closed (another opened, a new one, or quitting). With Auto-save on, a saved project
      /// is already on disk; untitled work asks before it's thrown away. With it off, any unsaved changes ask to be saved.
@@ -2335,7 +2343,7 @@ index b553ad7..5d0f8ec 100644
              // Quitting keeps untitled work in the recovery copy, which reopens next time.
              guard !quitting, isDirty, !project.clips.isEmpty else { return true }
              if fileURL != nil { autosaveNow(); return true }
-@@ -3264,10 +3374,12 @@ final class EditorModel: ObservableObject {
+@@ -3274,10 +3384,12 @@ final class EditorModel: ObservableObject {
              return true
          }
          commitLive()
@@ -2351,7 +2359,7 @@ index b553ad7..5d0f8ec 100644
          alert.addButton(withTitle: "Save")
          alert.addButton(withTitle: "Cancel")
          let dont = alert.addButton(withTitle: "Don't Save")
-@@ -3278,7 +3390,7 @@ final class EditorModel: ObservableObject {
+@@ -3288,7 +3400,7 @@ final class EditorModel: ObservableObject {
              save()
              return !isDirty
          case .alertThirdButtonReturn:
@@ -2398,7 +2406,7 @@ index 0000000..744d135
 +    var tint: Tint = .yellow
 +}
 diff --git a/Editroom/Model/Project.swift b/Editroom/Model/Project.swift
-index e9b4f61..209022e 100644
+index f55663e..698957c 100644
 --- a/Editroom/Model/Project.swift
 +++ b/Editroom/Model/Project.swift
 @@ -639,27 +639,6 @@ struct Project: Codable, Equatable {
@@ -2461,7 +2469,7 @@ index e9b4f61..209022e 100644
      }
  
      /// First track of a kind (bottom-up for video, top-down for audio) that is empty across a range.
-@@ -1237,6 +1209,37 @@ extension Project {
+@@ -1423,6 +1395,37 @@ extension Project {
          return plan
      }
  
@@ -2499,7 +2507,7 @@ index e9b4f61..209022e 100644
      // MARK: Gaps
  
      /// The empty stretch on a track around a time: from the end of the clip before (or the start of
-@@ -1338,7 +1341,7 @@ enum TimeStyle: String, CaseIterable, Identifiable {
+@@ -1524,7 +1527,7 @@ enum TimeStyle: String, CaseIterable, Identifiable {
      case timecode, simple
      var id: Self { self }
      static let key = "timeStyle"
@@ -2746,10 +2754,10 @@ index 1c62317..51f38e0 100644
              .frame(height: geo.size.height)
              .contentShape(Rectangle())
 diff --git a/Editroom/UI/LibraryView.swift b/Editroom/UI/LibraryView.swift
-index a95d60a..0de4441 100644
+index 6324562..6d17f01 100644
 --- a/Editroom/UI/LibraryView.swift
 +++ b/Editroom/UI/LibraryView.swift
-@@ -130,11 +130,10 @@ struct LibraryView: View {
+@@ -138,11 +138,10 @@ struct LibraryView: View {
                                          .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                  }
                                  ForEach(shown) { asset in
@@ -2762,7 +2770,7 @@ index a95d60a..0de4441 100644
                                  }
                                  // Files another app is still writing (Photos): where they'll land.
                                  if folder == nil && !searching {
-@@ -154,12 +153,11 @@ struct LibraryView: View {
+@@ -164,12 +163,11 @@ struct LibraryView: View {
                                          .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                  }
                                  ForEach(shown) { asset in
@@ -2776,7 +2784,7 @@ index a95d60a..0de4441 100644
                                  }
                                  if folder == nil && !searching {
                                      ForEach(model.incomingFiles, id: \.self) { id in
-@@ -390,7 +388,7 @@ private struct AddButton: View {
+@@ -400,7 +398,7 @@ private struct AddButton: View {
              .background(MagicAnchor(key: payload == .text ? "addText" : "addSolid"))
              .onDrag {
                  model.dragPayload = payload
@@ -2785,7 +2793,7 @@ index a95d60a..0de4441 100644
              }
              .help(help)
      }
-@@ -400,22 +398,37 @@ private struct AddButton: View {
+@@ -410,22 +408,37 @@ private struct AddButton: View {
  private struct AssetActions: ViewModifier {
      let model: EditorModel
      let asset: MediaAsset
@@ -2830,7 +2838,7 @@ index a95d60a..0de4441 100644
              .contextMenu {
                  if offline {
                      Button("Locate…") { model.locate(asset.id) }
-@@ -445,10 +458,118 @@ private struct AssetActions: ViewModifier {
+@@ -455,10 +468,118 @@ private struct AssetActions: ViewModifier {
      }
  }
  
@@ -2949,7 +2957,7 @@ index a95d60a..0de4441 100644
      /// Where it says what's being searched for.
      var snippet: (before: String, match: String, after: String)?
      /// The folder it's in, for search results from other folders.
-@@ -513,7 +634,7 @@ private struct AssetRow: View {
+@@ -523,7 +644,7 @@ private struct AssetRow: View {
          .onHover { hovering = $0 }
          .animation(.easeOut(duration: 0.12), value: hovering)
          .help(details)
@@ -2958,7 +2966,7 @@ index a95d60a..0de4441 100644
                                 matchesSequence: matchesSequence))
      }
  }
-@@ -531,6 +652,7 @@ private struct AssetTile: View {
+@@ -541,6 +662,7 @@ private struct AssetTile: View {
      let model: EditorModel
      let media: MediaStore
      let asset: MediaAsset
@@ -2966,7 +2974,7 @@ index a95d60a..0de4441 100644
      var snippet: (before: String, match: String, after: String)?
      var place: String?
      let offline: Bool
-@@ -574,7 +696,7 @@ private struct AssetTile: View {
+@@ -584,7 +706,7 @@ private struct AssetTile: View {
          .contentShape(Rectangle())
          .onHover { hovering = $0 }
          .animation(.easeOut(duration: 0.12), value: hovering)
@@ -3489,7 +3497,7 @@ index 5b284f3..dc8747d 100644
      }
  }
 diff --git a/Editroom/UI/TimelineCanvas.swift b/Editroom/UI/TimelineCanvas.swift
-index 2dbadba..ca7c197 100644
+index c3b6038..c21d4fd 100644
 --- a/Editroom/UI/TimelineCanvas.swift
 +++ b/Editroom/UI/TimelineCanvas.swift
 @@ -107,6 +107,8 @@ final class TimelineCanvas: NSView {
@@ -3548,7 +3556,7 @@ index 2dbadba..ca7c197 100644
      override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
  
      override func setFrameSize(_ newSize: NSSize) {
-@@ -788,6 +821,7 @@ final class TimelineCanvas: NSView {
+@@ -794,6 +827,7 @@ final class TimelineCanvas: NSView {
  
      override func mouseUp(with event: NSEvent) {
          stopAutoscroll()
@@ -3556,7 +3564,7 @@ index 2dbadba..ca7c197 100644
          let finished = drag
          drag = .none
          switch finished {
-@@ -864,6 +898,19 @@ final class TimelineCanvas: NSView {
+@@ -870,6 +904,19 @@ final class TimelineCanvas: NSView {
          (duplicating ? NSCursor.dragCopy : NSCursor.closedHand).set()
          let project = model.project
          let ids = Set(originals.map(\.id))
@@ -3576,7 +3584,7 @@ index 2dbadba..ca7c197 100644
          let minStart = originals.map(\.start).min() ?? 0
          var dt = max(time(atX: p.x) - startTime, -minStart)
          var candidates: [Double] = []
-@@ -973,7 +1020,7 @@ final class TimelineCanvas: NSView {
+@@ -979,7 +1026,7 @@ final class TimelineCanvas: NSView {
          }
          var lo = -Double.infinity, hi = Double.infinity
          for c in originals {
@@ -3585,7 +3593,7 @@ index 2dbadba..ca7c197 100644
              lo = max(lo, range.lowerBound)
              hi = min(hi, range.upperBound)
          }
-@@ -1319,28 +1366,23 @@ final class TimelineCanvas: NSView {
+@@ -1326,28 +1373,23 @@ final class TimelineCanvas: NSView {
  
      // MARK: Drag & drop
  
@@ -3625,7 +3633,7 @@ index 2dbadba..ca7c197 100644
          let project = model.project
          let vTracks = project.videoTracks, aTracks = project.audioTracks
          guard !vTracks.isEmpty, !aTracks.isEmpty else { return [] }
-@@ -1393,7 +1435,6 @@ final class TimelineCanvas: NSView {
+@@ -1400,7 +1442,6 @@ final class TimelineCanvas: NSView {
              }
          } else {
              ghosts = [Clip(trackID: overAudio ? aTrack : vTrack, kind: overAudio ? .audio : .video, start: start, duration: duration)]
@@ -3633,7 +3641,7 @@ index 2dbadba..ca7c197 100644
              fileGhostLabel = files.first.map { f in
                  let name = f.deletingPathExtension().lastPathComponent
                  return files.count > 1 ? "\(name) + \(files.count - 1) more" : name
-@@ -1404,6 +1445,43 @@ final class TimelineCanvas: NSView {
+@@ -1411,6 +1452,43 @@ final class TimelineCanvas: NSView {
          return .copy
      }
  
@@ -3677,7 +3685,7 @@ index 2dbadba..ca7c197 100644
      private func clearDrop() {
          ghosts = []
          fileGhostLabel = nil
-@@ -1418,25 +1496,12 @@ final class TimelineCanvas: NSView {
+@@ -1425,25 +1503,12 @@ final class TimelineCanvas: NSView {
      override func draggingEnded(_ sender: NSDraggingInfo) { clearDrop() }
  
      override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -3705,7 +3713,7 @@ index 2dbadba..ca7c197 100644
              return true
          }
          guard !pending.isEmpty else { return false }
-@@ -1448,6 +1513,22 @@ final class TimelineCanvas: NSView {
+@@ -1455,6 +1520,22 @@ final class TimelineCanvas: NSView {
          return true
      }
  
@@ -3728,7 +3736,7 @@ index 2dbadba..ca7c197 100644
      // MARK: Drawing
  
      private static let labelAttrs: [NSAttributedString.Key: Any] = [
-@@ -1627,6 +1708,20 @@ final class TimelineCanvas: NSView {
+@@ -1634,6 +1715,20 @@ final class TimelineCanvas: NSView {
              }
          }
  
