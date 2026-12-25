@@ -4,6 +4,7 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeNativeBackend.h"
+#include "ProcThreeTreeGlbExporter.h"
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeRuntimeMaterials.h"
 #include "ProcThreeTreeSceneSchema.h"
@@ -12,6 +13,8 @@
 #include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -804,6 +807,96 @@ TEST_F(ProcThreeTreeTest, InspectorDescriptorResolvesCatalogId)
     ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetInspectorDescriptor(
         std::string(R"({"species":")") + rocks.Items[0].Name + R"(","seed":1})", rockDesc, err)) << err;
     EXPECT_EQ(rockDesc.CatalogId, rocks.Items[0].Id);
+}
+
+TEST_F(ProcThreeTreeTest, GlbExporterProducesValidTexturedGlbForTreeAndRock)
+{
+    const auto tempDir = std::filesystem::temp_directory_path() / "lucia-procthreetree-glb-test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    auto readGlbJson = [](const std::filesystem::path& path, nlohmann::json& outJson, uint32_t& outBinSize) -> bool {
+        std::ifstream f(path, std::ios::binary);
+        if (!f.is_open())
+            return false;
+        uint32_t header[3]{};
+        f.read(reinterpret_cast<char*>(header), sizeof(header));
+        if (!f.good() || header[0] != 0x46546C67u || header[1] != 2u)
+            return false;
+        uint32_t jsonChunk[2]{};
+        f.read(reinterpret_cast<char*>(jsonChunk), sizeof(jsonChunk));
+        if (!f.good() || jsonChunk[1] != 0x4E4F534Au)
+            return false;
+        std::string jsonText(jsonChunk[0], '\0');
+        f.read(jsonText.data(), jsonChunk[0]);
+        outJson = nlohmann::json::parse(jsonText, nullptr, false);
+        if (outJson.is_discarded())
+            return false;
+        uint32_t binChunk[2]{};
+        f.read(reinterpret_cast<char*>(binChunk), sizeof(binChunk));
+        if (!f.good() || binChunk[1] != 0x004E4942u)
+            return false;
+        outBinSize = binChunk[0];
+        return header[2] == 12u + 8u + jsonChunk[0] + 8u + binChunk[0];
+    };
+
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = true;
+
+    std::string err;
+    GeneratedAsset oak{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":256,"height":10})",
+        opts, oak, err)) << err;
+    const auto oakGlb = tempDir / "oak.glb";
+    ASSERT_TRUE(ExportGeneratedAssetToGlb(oak, oakGlb, &err)) << err;
+
+    nlohmann::json oakJson;
+    uint32_t oakBin = 0;
+    ASSERT_TRUE(readGlbJson(oakGlb, oakJson, oakBin));
+    EXPECT_GT(oakBin, 0u);
+    ASSERT_TRUE(oakJson.contains("meshes") && !oakJson["meshes"].empty());
+    const auto& oakPrims = oakJson["meshes"][0]["primitives"];
+    EXPECT_GE(oakPrims.size(), 2u);
+    ASSERT_TRUE(oakJson.contains("images") && !oakJson["images"].empty());
+    ASSERT_TRUE(oakJson.contains("textures") && !oakJson["textures"].empty());
+    for (const auto& img : oakJson["images"])
+        EXPECT_EQ(img["mimeType"], "image/png");
+
+    bool foundFoliageMask = false;
+    for (const auto& mat : oakJson["materials"])
+    {
+        if (mat["name"] == "Foliage")
+        {
+            EXPECT_EQ(mat["alphaMode"], "MASK");
+            EXPECT_TRUE(mat["doubleSided"].get<bool>());
+            foundFoliageMask = true;
+        }
+    }
+    EXPECT_TRUE(foundFoliageMask);
+    // Tree wood/foliage Color0 carries wind/joint packing unless HasVertexColors* is true.
+    if (!oak.MatParams.HasVertexColorsWood)
+        EXPECT_FALSE(oakPrims[0]["attributes"].contains("COLOR_0"));
+
+    // Rock preset should also produce a valid GLB.
+    GeneratedAsset rock{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"River Basalt","seed":17})",
+        opts, rock, err)) << err;
+    const auto rockGlb = tempDir / "rock.glb";
+    ASSERT_TRUE(ExportGeneratedAssetToGlb(rock, rockGlb, &err)) << err;
+
+    nlohmann::json rockJson;
+    uint32_t rockBin = 0;
+    ASSERT_TRUE(readGlbJson(rockGlb, rockJson, rockBin));
+    EXPECT_GT(rockBin, 0u);
+    ASSERT_TRUE(rockJson.contains("meshes") && !rockJson["meshes"].empty());
+    EXPECT_FALSE(rockJson["meshes"][0]["primitives"].empty());
+
+    std::filesystem::remove_all(tempDir, ec);
 }
 
 TEST(ProcThreeTreeNativeTest, GeometryOnlyPreviewSkipsTextureSynthesis)

@@ -1,6 +1,7 @@
 #include "ProcThreeTreeAssetExporter.h"
 
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "ProcThreeTreeGlbExporter.h"
 #include "ProcThreeTreeRuntime.h"
 
 #include <algorithm>
@@ -294,6 +295,49 @@ ExportOutputSummary ProcThreeTreeAssetExporter::BakeHangingPlant(const std::file
                           summary.OutputDirectory.string();
     }
     return summary;
+}
+
+std::filesystem::path ProcThreeTreeAssetExporter::ResolvePreviewCacheDir()
+{
+    const auto dir = std::filesystem::temp_directory_path() / "lucia-procthreetree-preview";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+std::filesystem::path ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(const std::string& species,
+                                                                              const std::string& variant)
+{
+    const std::string slug = SlugifyName(species);
+    const std::string fileName = variant.empty() ? (slug + ".glb") : (slug + "_" + SlugifyName(variant) + ".glb");
+    return ResolvePreviewCacheDir() / fileName;
+}
+
+bool ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(const std::string& species,
+                                                        const std::string& variant,
+                                                        const std::string& recipeJson,
+                                                        std::filesystem::path& outGlbPath,
+                                                        std::string* outError)
+{
+    outGlbPath = ResolvePresetPreviewGlbPath(species, variant);
+    std::error_code ec;
+    if (std::filesystem::exists(outGlbPath, ec) && !ec && std::filesystem::file_size(outGlbPath, ec) > 0 && !ec)
+        return true;
+
+    ProcThreeTree::GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = true;
+
+    ProcThreeTree::GeneratedAsset asset{};
+    std::string error;
+    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GenerateAsset(recipeJson, opts, asset, error))
+    {
+        if (outError)
+            *outError = error;
+        return false;
+    }
+    return ProcThreeTree::ExportGeneratedAssetToGlb(asset, outGlbPath, outError);
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

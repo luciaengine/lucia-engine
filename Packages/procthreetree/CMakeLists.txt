@@ -69,6 +69,8 @@ endif()
 add_library(ProcThreeTreeCore STATIC
     Core/ProcThreeTreeComponent.h
     Core/ProcThreeTreeDataStore.cpp
+    Core/ProcThreeTreeGlbExporter.cpp
+    Core/ProcThreeTreeGlbExporter.h
     Core/ProcThreeTreeNativeBackend.cpp
     Core/ProcThreeTreeNativeBackend.h
     Core/ProcThreeTreeRuntime.cpp
@@ -94,6 +96,7 @@ target_link_libraries(ProcThreeTreeCore
         Engine
         nlohmann_json::nlohmann_json
     PRIVATE
+        Image
         ProcThreeTreeUpstreamNative)
 
 if(NOT EMSCRIPTEN AND NOT GE_MOBILE AND TARGET ThreeJsRuntimeCore)

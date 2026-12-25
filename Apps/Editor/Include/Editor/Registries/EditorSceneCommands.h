@@ -24,9 +24,11 @@ public:
     // path-form references resolve deterministically instead of racing the
     // FileWatcher debounce. Returns how many files FAILED to register.
     using RegisterAssetsHandler = std::function<size_t(const std::vector<std::filesystem::path>&)>;
+    using AssetPreviewHandler = std::function<void(const std::filesystem::path&, bool)>;
 
     void SetOpenSceneHandler(OpenSceneHandler handler);
     void SetRegisterAssetsHandler(RegisterAssetsHandler handler);
+    void SetAssetPreviewHandler(AssetPreviewHandler handler);
 
     // Open a scene in the editor's scene document flow. Loud no-op without an
     // installed handler.
@@ -37,12 +39,17 @@ public:
     // "resolves after the next scan", never as fatal).
     size_t RegisterImportedAssets(const std::vector<std::filesystem::path>& files) const;
 
+    // Show or clear an asset in the editor's Asset View panel(s). Loud no-op
+    // without an installed handler.
+    void SetAssetPreview(const std::filesystem::path& assetPath, bool enabled) const;
+
 private:
     EditorSceneCommands() = default;
 
     mutable std::mutex m_Mutex;
     OpenSceneHandler m_OpenScene;
     RegisterAssetsHandler m_RegisterAssets;
+    AssetPreviewHandler m_SetAssetPreview;
 };
 
 } // namespace GameEngine::Editor

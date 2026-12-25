@@ -4,9 +4,15 @@
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/UIManagerRef.h"
 
+#include <condition_variable>
 #include <cstdint>
+#include <filesystem>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace GameEngine
@@ -49,6 +55,11 @@ private:
     void SpawnSpecies(const std::string& species, const std::string& recipeJson);
     void ApplyRecipeToSelected(const std::string& recipeJson, const std::string& description);
     void ApplySelectedRecipePatch(const std::string& jsonPatch, const std::string& description);
+    void SelectCatalogPreset(const std::string& species);
+    void UpdateSelectedCatalogClasses();
+    void EnsurePreviewWorkerStarted();
+    void StopPreviewWorker();
+    void ApplyPreviewGlbOnUiThread(uint64_t seq, const std::filesystem::path& glbPath);
 
     // Controls
     WeakRef<Label> m_LibCountLabel;
@@ -92,8 +103,24 @@ private:
     bool m_OnlyFavourites = false;
     bool m_GridView = true;
     std::string m_SelectedKind;
+    std::string m_SelectedSpecies;
+    std::vector<std::pair<std::string, WeakRef<UIElement>>> m_RenderedCatalogItems;
     std::string m_ForestBiome;
     std::string m_ActiveTab = "library";
+
+    struct PreviewRequest
+    {
+        uint64_t Seq = 0;
+        std::string Species;
+        std::string Variant;
+        std::string RecipeJson;
+    };
+    std::mutex m_PreviewMutex;
+    std::condition_variable m_PreviewCv;
+    std::thread m_PreviewWorker;
+    std::optional<PreviewRequest> m_PendingPreview;
+    bool m_PreviewStop = false;
+    uint64_t m_PreviewRequestSeq = 0;
 };
 
 } // namespace GameEngine::ProcThreeTreeEditor

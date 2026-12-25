@@ -1,6 +1,9 @@
 #include "ProcThreeTreeStudioPanel.h"
 
+#include "Assets/AssetManager.h"
+#include "Core/Engine.h"
 #include "Editor/EditorPaths.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "EditorChangeNotifications.h"
 #include "ProcThreeTreeAssetExporter.h"
 #include "ProcThreeTreeCommands.h"
@@ -56,7 +59,8 @@ bool IsInsideActionsContainer(UIElement* target)
     return false;
 }
 
-void AttachLibraryDragHandlers(UIElement& itemEl, const ProcThreeTree::CatalogEntry& item)
+void AttachLibraryItemHandlers(UIElement& itemEl, const ProcThreeTree::CatalogEntry& item,
+                               std::function<void()> onClick)
 {
     struct CardDragState
     {
@@ -101,9 +105,13 @@ void AttachLibraryDragHandlers(UIElement& itemEl, const ProcThreeTree::CatalogEn
         ctx.SourceWidgetId = itemEl.GetInstanceId();
         dd->BeginDrag(std::move(dragPayload), ctx);
     });
-    itemEl.RegisterEventHandler(kEventMouseUp, [dragState](UIEvent&) {
+    itemEl.RegisterEventHandler(kEventMouseUp, [dragState, onClick = std::move(onClick)](UIEvent& e) {
+        const bool wasClick = dragState->Pending && !dragState->Started && e.Button == 0 &&
+                              !IsInsideActionsContainer(e.Target);
         dragState->Pending = false;
         dragState->Started = false;
+        if (wasClick && onClick)
+            onClick();
     });
 }
 
@@ -191,6 +199,7 @@ ProcThreeTreeStudioPanel::ProcThreeTreeStudioPanel()
 
 ProcThreeTreeStudioPanel::~ProcThreeTreeStudioPanel()
 {
+    StopPreviewWorker();
     if (auto* sb = m_LibSearchBar.Get())
         EditorSearchBars::Unregister(sb);
 }
@@ -797,6 +806,7 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
     if (!list)
         return;
     list->RemoveAllChildren();
+    m_RenderedCatalogItems.clear();
     m_FilteredItems.clear();
     m_RenderedCount = 0;
 
@@ -933,6 +943,8 @@ void ProcThreeTreeStudioPanel::AppendNextLibraryBatch(size_t batchSize)
         {
             auto card = std::make_unique<UIElement>();
             card->AddClass("ptt-catalog-card");
+            if (species == m_SelectedSpecies)
+                card->AddClass("ptt-catalog-card-selected");
             if (!item.BotanicalName.empty())
                 card->SetTooltip(item.Name + " (" + item.BotanicalName + ")");
             AddCatalogThumbnail(*card, item.Id, "ptt-card-thumb-frame", "ptt-thumb-sprite");
@@ -950,13 +962,16 @@ void ProcThreeTreeStudioPanel::AppendNextLibraryBatch(size_t batchSize)
             actions->AddClass("ptt-card-actions");
             makeButtons(*actions);
             card->AddChild(std::move(actions));
-            AttachLibraryDragHandlers(*card, item);
+            AttachLibraryItemHandlers(*card, item, [this, species]() { SelectCatalogPreset(species); });
+            m_RenderedCatalogItems.emplace_back(species, UIElement::MakeWeakRef(card.get()));
             list->AddChild(std::move(card));
         }
         else
         {
             auto row = std::make_unique<UIElement>();
             row->AddClass("ptt-catalog-row");
+            if (species == m_SelectedSpecies)
+                row->AddClass("ptt-catalog-row-selected");
             AddCatalogThumbnail(*row, item.Id, "ptt-thumb-frame", "ptt-thumb-sprite");
 
             auto info = std::make_unique<UIElement>();
@@ -975,7 +990,8 @@ void ProcThreeTreeStudioPanel::AppendNextLibraryBatch(size_t batchSize)
             actions->AddClass("ptt-row-actions");
             makeButtons(*actions);
             row->AddChild(std::move(actions));
-            AttachLibraryDragHandlers(*row, item);
+            AttachLibraryItemHandlers(*row, item, [this, species]() { SelectCatalogPreset(species); });
+            m_RenderedCatalogItems.emplace_back(species, UIElement::MakeWeakRef(row.get()));
             list->AddChild(std::move(row));
         }
     }
@@ -1045,6 +1061,135 @@ void ProcThreeTreeStudioPanel::ApplySelectedRecipePatch(const std::string& jsonP
     for (auto it = patch.begin(); it != patch.end(); ++it)
         base[it.key()] = it.value();
     ApplyRecipeToSelected(base.dump(), description);
+}
+
+void ProcThreeTreeStudioPanel::UpdateSelectedCatalogClasses()
+{
+    for (const auto& [species, weakEl] : m_RenderedCatalogItems)
+    {
+        UIElement* el = weakEl.Get();
+        if (!el)
+            continue;
+        const bool selected = (species == m_SelectedSpecies);
+        if (m_GridView)
+        {
+            if (selected)
+                el->AddClass("ptt-catalog-card-selected");
+            else
+                el->RemoveClass("ptt-catalog-card-selected");
+        }
+        else
+        {
+            if (selected)
+                el->AddClass("ptt-catalog-row-selected");
+            else
+                el->RemoveClass("ptt-catalog-row-selected");
+        }
+    }
+}
+
+void ProcThreeTreeStudioPanel::EnsurePreviewWorkerStarted()
+{
+    if (m_PreviewWorker.joinable())
+        return;
+    m_PreviewStop = false;
+    m_PreviewWorker = std::thread([this]() {
+        for (;;)
+        {
+            PreviewRequest req{};
+            {
+                std::unique_lock<std::mutex> lock(m_PreviewMutex);
+                m_PreviewCv.wait(lock, [this]() { return m_PreviewStop || m_PendingPreview.has_value(); });
+                if (m_PreviewStop)
+                    return;
+                req = std::move(*m_PendingPreview);
+                m_PendingPreview.reset();
+            }
+
+            std::filesystem::path glbPath;
+            std::string err;
+            if (!ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(
+                    req.Species, req.Variant, req.RecipeJson, glbPath, &err))
+                continue;
+
+            GetPostHandle().Post([this, seq = req.Seq, glbPath]() {
+                ApplyPreviewGlbOnUiThread(seq, glbPath);
+            });
+        }
+    });
+}
+
+void ProcThreeTreeStudioPanel::StopPreviewWorker()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_PreviewMutex);
+        m_PreviewStop = true;
+        m_PendingPreview.reset();
+    }
+    m_PreviewCv.notify_all();
+    if (m_PreviewWorker.joinable())
+        m_PreviewWorker.join();
+}
+
+void ProcThreeTreeStudioPanel::ApplyPreviewGlbOnUiThread(uint64_t seq, const std::filesystem::path& glbPath)
+{
+    if (seq != m_PreviewRequestSeq)
+        return;
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    constexpr const char* kPreviewSourceAlias = "procthreetree_preview";
+    if (assets.GetSourceRoot(kPreviewSourceAlias).empty())
+    {
+        AssetSourceDesc source{};
+        source.Alias = kPreviewSourceAlias;
+        source.Root = ProcThreeTreeAssetExporter::ResolvePreviewCacheDir();
+        source.DerivedIdentity = true;
+        (void)assets.RegisterSource(source);
+    }
+    Editor::EditorSceneCommands::Get().RegisterImportedAssets({glbPath});
+    Editor::EditorSceneCommands::Get().SetAssetPreview(glbPath, true);
+}
+
+void ProcThreeTreeStudioPanel::SelectCatalogPreset(const std::string& species)
+{
+    m_SelectedSpecies = species;
+    UpdateSelectedCatalogClasses();
+
+    std::string variant;
+    if (auto* dd = m_LibVariant.Get(); dd && dd->GetSelectedIndex() > 0)
+    {
+        static const char* kVars[] = {
+            "old", "winter", "dead", "charred", "lightning", "storm",
+            "snow", "moss", "pollarded", "pruned", "uprooted"};
+        const size_t i = static_cast<size_t>(dd->GetSelectedIndex() - 1);
+        if (i < std::size(kVars))
+            variant = kVars[i];
+    }
+
+    const std::string overrides = variant.empty()
+        ? std::string("{}")
+        : nlohmann::json({{"habit", variant}, {"variant", variant}}).dump();
+    std::string recipeJson;
+    std::string err;
+    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, overrides, recipeJson, err))
+        return;
+
+    const uint64_t seq = ++m_PreviewRequestSeq;
+    const std::filesystem::path cached =
+        ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(species, variant);
+    std::error_code ec;
+    if (std::filesystem::exists(cached, ec) && !ec && std::filesystem::file_size(cached, ec) > 0 && !ec)
+    {
+        ApplyPreviewGlbOnUiThread(seq, cached);
+        return;
+    }
+
+    EnsurePreviewWorkerStarted();
+    {
+        std::lock_guard<std::mutex> lock(m_PreviewMutex);
+        m_PendingPreview = PreviewRequest{seq, species, variant, std::move(recipeJson)};
+    }
+    m_PreviewCv.notify_one();
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

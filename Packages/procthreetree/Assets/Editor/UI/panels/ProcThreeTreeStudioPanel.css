@@ -295,6 +295,11 @@
 	border-color: var(--ui_color_dropdown_outline_hover);
 }
 
+.ptt-catalog-card-selected {
+	background-color: var(--ui_color_bg_selected);
+	border-color: var(--ui_color_accent);
+}
+
 .ptt-card-thumb-frame {
 	width: 88px;
 	height: 88px;
@@ -347,6 +352,15 @@
 	gap: 8px;
 	padding: 6px 8px;
 	border-top: 1px solid var(--ui_color_border_subtle);
+}
+
+.ptt-catalog-row:hover {
+	background-color: var(--ui_color_bg_item_hover);
+}
+
+.ptt-catalog-row-selected {
+	background-color: var(--ui_color_bg_selected);
+	border-color: var(--ui_color_accent);
 }
 
 .ptt-catalog-info {

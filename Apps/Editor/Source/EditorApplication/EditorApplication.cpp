@@ -6136,6 +6136,17 @@ void EditorApplication::AttachPackagePanelConsumers()
             }
             return failed;
         });
+    Editor::EditorSceneCommands::Get().SetAssetPreviewHandler(
+        [this](const std::filesystem::path& assetPath, bool enabled) {
+            const bool show = enabled && !assetPath.empty();
+            m_CurrentAssetPreviewPath = show ? assetPath : std::filesystem::path{};
+            m_CurrentAssetPreviewEnabled = show;
+            if (auto* assetViewPanel = FindFirstPanelOfType<AssetViewPanel>(m_PanelStorage))
+                assetViewPanel->SetAssetPreview(assetPath, show);
+            if (AssetViewPanel* sceneAssetViewPanel =
+                    EditorApplication::FindAssetViewPanelById(m_Docking.get(), EditorPanelIds::AssetViewSceneCopy))
+                sceneAssetViewPanel->SetAssetPreview(assetPath, show);
+        });
 }
 
 void EditorApplication::ConsumePackageOverlay(const Editor::EditorOverlayDescriptor& descriptor)

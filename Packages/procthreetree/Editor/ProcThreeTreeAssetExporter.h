@@ -42,6 +42,20 @@ public:
     static ExportOutputSummary BakeHangingPlant(const std::filesystem::path& projectAssetsDir,
                                                 const std::string& species,
                                                 const std::string& configJson);
+
+    /// Directory holding temporary GLB previews for Library preset selection (never under project Assets/).
+    static std::filesystem::path ResolvePreviewCacheDir();
+
+    /// Returns the cached preview GLB path for a species + variant pair.
+    static std::filesystem::path ResolvePresetPreviewGlbPath(const std::string& species,
+                                                             const std::string& variant);
+
+    /// Generates and caches a self-contained PBR GLB preview if not already present on disk.
+    static bool EnsurePresetPreviewGlb(const std::string& species,
+                                       const std::string& variant,
+                                       const std::string& recipeJson,
+                                       std::filesystem::path& outGlbPath,
+                                       std::string* outError = nullptr);
 };
 
 } // namespace GameEngine::ProcThreeTreeEditor
