@@ -236,7 +236,6 @@ void ProcThreeTreeStudioPanel::BindControls()
     for (const char* pageId : kPageScrollIds)
         AdoptScrollViewContent(FindById<ScrollView>(HashStringId(pageId)).Get());
 
-    m_VersionLabel = FindById<Label>("ptt-studio-version"_sid);
     m_StatusLabel = FindById<Label>("ptt-studio-status"_sid);
     m_LibCountLabel = FindById<Label>("ptt-lib-count"_sid);
     m_LibScroll = FindById<ScrollView>("ptt-page-library"_sid);
@@ -702,10 +701,6 @@ void ProcThreeTreeStudioPanel::BindControls()
 void ProcThreeTreeStudioPanel::PopulateDropdowns()
 {
     std::string err;
-    const std::string version = ProcThreeTree::ProcThreeTreeRuntime::Get().GetVersion(err);
-    if (auto* v = m_VersionLabel.Get())
-        v->SetText(version.empty() ? "unavailable" : ("v" + version));
-
     ProcThreeTree::ProcThreeTreeRuntime::Get().GetCatalogMeta(m_Meta, err);
     ProcThreeTree::ProcThreeTreeRuntime::Get().GetShaderPresets(m_ShaderPresets, err);
 
@@ -788,6 +783,13 @@ void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
             if (tabId == id) { b->RemoveClass("ptt-tab-btn"); b->AddClass("ptt-tab-btn-active"); }
             else { b->RemoveClass("ptt-tab-btn-active"); b->AddClass("ptt-tab-btn"); }
         }
+    }
+    if (auto* sb = m_LibSearchBar.Get())
+    {
+        if (tabId == "library")
+            sb->RemoveClass("ptt-hidden");
+        else
+            sb->AddClass("ptt-hidden");
     }
 }
 

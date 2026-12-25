@@ -51,7 +51,6 @@ private:
     void ApplySelectedRecipePatch(const std::string& jsonPatch, const std::string& description);
 
     // Controls
-    WeakRef<Label> m_VersionLabel;
     WeakRef<Label> m_StatusLabel;
     WeakRef<Label> m_LibCountLabel;
     WeakRef<ScrollView> m_LibScroll;

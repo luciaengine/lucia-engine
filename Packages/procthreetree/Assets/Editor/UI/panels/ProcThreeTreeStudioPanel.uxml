@@ -1,9 +1,4 @@
 <UIElement id="ptt-studio-root" class="ptt-studio-root">
-  <UIElement class="ptt-studio-header">
-    <Label id="ptt-studio-title" class="ptt-studio-title" text="Tree Generator" />
-    <Label id="ptt-studio-version" class="ptt-studio-meta" text="" />
-  </UIElement>
-
   <UIElement class="ptt-tab-bar">
     <Button id="ptt-tab-library" class="ptt-tab-btn" text="Library" />
     <Button id="ptt-tab-describe" class="ptt-tab-btn" text="Describe" />
@@ -11,13 +6,12 @@
     <Button id="ptt-tab-branches" class="ptt-tab-btn" text="Branches &amp; Roots" />
     <Button id="ptt-tab-surface" class="ptt-tab-btn" text="Grass &amp; Hanging" />
     <Button id="ptt-tab-export" class="ptt-tab-btn" text="Shader &amp; Export" />
+    <UIElement class="ptt-spacer" />
+    <SearchFieldWithFilter id="ptt-lib-search-bar" class="panel-search-bar ptt-search-field" fieldid="ptt-lib-search" placeholder="Search" />
   </UIElement>
 
   <ScrollView id="ptt-page-library" class="ptt-page">
     <UIElement class="ptt-section">
-      <UIElement class="ptt-row ptt-lib-search-row">
-        <SearchFieldWithFilter id="ptt-lib-search-bar" class="panel-search-bar ptt-search-field" fieldid="ptt-lib-search" placeholder="Search" />
-      </UIElement>
       <UIElement class="ptt-row ptt-lib-filter-row">
         <Dropdown id="ptt-lib-variant" class="ptt-filter-dd" />
         <Dropdown id="ptt-lib-category" class="ptt-filter-dd ptt-category-dd" />
