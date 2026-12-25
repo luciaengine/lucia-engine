@@ -20,7 +20,7 @@
       </UIElement>
       <UIElement class="ptt-row ptt-lib-filter-row">
         <Dropdown id="ptt-lib-variant" class="ptt-filter-dd" />
-        <Dropdown id="ptt-lib-category" class="ptt-filter-dd" />
+        <Dropdown id="ptt-lib-category" class="ptt-filter-dd ptt-category-dd" />
         <Dropdown id="ptt-lib-sort" class="ptt-filter-dd" />
         <Button id="ptt-lib-fav-toggle" class="ptt-action-btn" text="Favorites" />
         <Button id="ptt-lib-view-toggle" class="ptt-action-btn" text="List view" />

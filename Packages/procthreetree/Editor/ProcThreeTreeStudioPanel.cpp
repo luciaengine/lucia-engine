@@ -189,6 +189,12 @@ ProcThreeTreeStudioPanel::ProcThreeTreeStudioPanel()
     AddClass("procthreetree-studio-panel");
 }
 
+ProcThreeTreeStudioPanel::~ProcThreeTreeStudioPanel()
+{
+    if (auto* sb = m_LibSearchBar.Get())
+        EditorSearchBars::Unregister(sb);
+}
+
 void ProcThreeTreeStudioPanel::OnPostLayout()
 {
     AssetBoundDockPanel::OnPostLayout();
@@ -294,6 +300,7 @@ void ProcThreeTreeStudioPanel::BindControls()
             filter->AddClass("panel-search-filter");
         if (auto* clear = sb->GetClearButton())
             clear->AddClass("panel-search-clear");
+        EditorSearchBars::RegisterInToolbar(sb);
         EditorSearchBars::RegisterHintTarget(sb);
         sb->SetOnQueryChanging([this](const std::string&) { RefreshCatalog(); });
         sb->SetOnQueryChanged([this](const std::string&) { RefreshCatalog(); });
@@ -305,11 +312,26 @@ void ProcThreeTreeStudioPanel::BindControls()
     if (auto* sv = m_LibScroll.Get())
         sv->SetOnScrollChanged([this](float, float) { EnsureLibraryBatchLoaded(); });
     if (auto* dd = m_LibVariant.Get())
+    {
+        dd->SetAutoWidthPopup(true);
         dd->SetOnValueChanged([this](const std::string&) { RefreshCatalog(); });
+    }
     if (auto* dd = m_LibCategory.Get())
+    {
+        dd->SetAutoWidthPopup(true);
         dd->SetOnValueChanged([this](const std::string&) { RefreshCatalog(); });
+    }
     if (auto* dd = m_LibSort.Get())
+    {
+        dd->SetAutoWidthPopup(true);
         dd->SetOnValueChanged([this](const std::string&) { RefreshCatalog(); });
+    }
+    if (auto* dd = m_GrassPreset.Get())
+        dd->SetAutoWidthPopup(true);
+    if (auto* dd = m_HangSpecies.Get())
+        dd->SetAutoWidthPopup(true);
+    if (auto* dd = m_ShaderPreset.Get())
+        dd->SetAutoWidthPopup(true);
     if (auto* btn = m_LibFavToggle.Get())
     {
         btn->SetOnClick([this](UIEvent&) {

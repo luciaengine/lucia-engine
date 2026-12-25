@@ -30,7 +30,7 @@ class ProcThreeTreeStudioPanel final : public Editor::AssetBoundDockPanel
 {
 public:
     ProcThreeTreeStudioPanel();
-    ~ProcThreeTreeStudioPanel() override = default;
+    ~ProcThreeTreeStudioPanel() override;
 
     void OnPostLayout() override;
 

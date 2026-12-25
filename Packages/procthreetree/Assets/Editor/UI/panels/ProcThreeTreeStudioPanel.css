@@ -141,10 +141,21 @@
 	min-width: 0;
 }
 
-.ptt-search-field {
+.panel-search-bar.ptt-search-field {
+	display: flex;
+	flex-direction: row;
+	position: relative;
+	top: unset;
+	right: unset;
+	bottom: unset;
+	left: unset;
 	flex-grow: 1;
 	flex-shrink: 1;
 	min-width: 180px;
+}
+
+.panel-search-bar.ptt-search-field.hidden {
+	display: flex;
 }
 
 .ptt-lib-search-row {
@@ -157,8 +168,12 @@
 
 .ptt-filter-dd {
 	flex-grow: 0;
-	flex-shrink: 1;
-	min-width: 120px;
+	flex-shrink: 0;
+	min-width: 156px;
+}
+
+.ptt-category-dd {
+	min-width: 210px;
 }
 
 .ptt-spacer {
