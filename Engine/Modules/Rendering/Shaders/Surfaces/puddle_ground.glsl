@@ -98,8 +98,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 weather = GE_WaterWeather(sIn.positionWS, waterTime);
     vec2 worldPos = sIn.positionWS.xz;
     vec2 worldRel = sIn.positionRelWS.xz;
+    float field = PuddleField(worldPos / max(Props.puddleScale, 0.5));
     vec3 fieldOctaves = PuddleFieldOctaves(worldPos / max(Props.puddleScale, 0.5));
-    float field = fieldOctaves.x * 0.65 + fieldOctaves.y * 0.25 + fieldOctaves.z * 0.10;
     vec3 maskUvH = vec3(sIn.uv0, 1.0);
     uint maskSlot = uint(GE_TEXSLOT_puddleMask);
     vec2 maskUv = vec2(dot(sIn.textureST[maskSlot].xyz, maskUvH), dot(sIn.textureST2[maskSlot].xyz, maskUvH));
