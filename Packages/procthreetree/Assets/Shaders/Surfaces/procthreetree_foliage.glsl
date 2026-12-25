@@ -99,6 +99,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #else
     vec3 nWS = normalize(sIn.normalWS);
 #endif
+    // Pre-invert backfaces for bothFaces so adapter_forward.glsl's !gl_FrontFacing flip restores
+    // the upward normal; compute the true post-adapter normal for backlighting below.
+    vec3 litNormalWS = (!gl_FrontFacing && Props.bothFaces < 0.5) ? -nWS : nWS;
     if (Props.bothFaces > 0.5 && !gl_FrontFacing)
         nWS = -nWS;
     o.normalWS = nWS;
@@ -112,7 +115,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (Light.uLightDirWorld.w > 0.0 && trans > 0.001)
     {
         vec3 toLight = normalize(-Light.uLightDirWorld.xyz);
-        float backDiffuse = 0.098 * max(0.0, -dot(o.normalWS, toLight));
+        float backDiffuse = 0.098 * max(0.0, -dot(litNormalWS, toLight));
         float forwardScatter = 0.024 * pow(max(0.0, -dot(sIn.viewDirWS, toLight)), 4.0);
         o.emissive += o.subsurfaceColor * Light.uLightColorWorld.rgb
                     * (Light.uLightDirWorld.w * trans * (backDiffuse + forwardScatter) * o.ao * 0.22);

@@ -56,6 +56,10 @@ struct ProcThreeTreeVariant
     Rendering::TextureHandle LeafOrm;
     bool MaterialsReady = false;
     bool LeafCoverageKept = false;
+    uint64_t GeometryHash = 0;
+    bool IsRigid = false;
+    bool IsGrassTile = false;
+    bool DisableLeafFlutter = false;
     uint64_t IdleSinceSweep = 0;
     Mathematics::BoundingBox Bounds{};
     uint32_t VertexCount = 0;
@@ -92,6 +96,7 @@ void ReleaseCollider(ProcThreeTreeRuntimeState& state);
 void ResetComponentRuntimeFields(Components::ProcThreeTree& comp);
 void SyncComponentRuntimeFields(Components::ProcThreeTree& comp, const ProcThreeTreeRuntimeState& state,
                                 const ProcThreeTreeVariant& variant);
+uint64_t ComputeGeometryHash(const Components::ProcThreeTree& comp, const std::string& recipeJson);
 uint64_t ComputeVariantHash(const Components::ProcThreeTree& comp, const std::string& recipeJson);
 
 class ProcThreeTreeService

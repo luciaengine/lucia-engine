@@ -1257,7 +1257,7 @@ std::string WriteObjText(const GeneratedAsset& asset)
         for (const Vertex& v : m.Vertices)
             ss << "v " << v.Position[0] << ' ' << v.Position[1] << ' ' << -v.Position[2] << '\n';
         for (const Vertex& v : m.Vertices)
-            ss << "vt " << v.TexCoords[0] << ' ' << v.TexCoords[1] << '\n';
+            ss << "vt " << v.TexCoords[0] << ' ' << (1.0f - v.TexCoords[1]) << '\n';
         for (const Vertex& v : m.Vertices)
             ss << "vn " << v.Normal[0] << ' ' << v.Normal[1] << ' ' << -v.Normal[2] << '\n';
         for (size_t i = 0; i + 2 < m.Indices.size(); i += 3)
@@ -1272,14 +1272,16 @@ std::string WriteObjText(const GeneratedAsset& asset)
         vOffset += static_cast<uint32_t>(m.Vertices.size());
     };
     writePart("Wood", "bark", asset.Wood);
+    writePart("CutWood", "cut", asset.CutWood);
     writePart("Foliage", "leaf", asset.Foliage);
     return ss.str();
 }
 
 std::string WritePlyText(const GeneratedAsset& asset)
 {
-    const size_t totalV = asset.Wood.Vertices.size() + asset.Foliage.Vertices.size();
-    const size_t totalF = (asset.Wood.Indices.size() + asset.Foliage.Indices.size()) / 3u;
+    const size_t totalV = asset.Wood.Vertices.size() + asset.CutWood.Vertices.size() + asset.Foliage.Vertices.size();
+    const size_t totalF =
+        (asset.Wood.Indices.size() + asset.CutWood.Indices.size() + asset.Foliage.Indices.size()) / 3u;
     std::ostringstream ss;
     ss << "ply\nformat ascii 1.0\n"
        << "element vertex " << totalV << "\n"
@@ -1303,12 +1305,18 @@ std::string WritePlyText(const GeneratedAsset& asset)
         }
     };
     writeVerts(asset.Wood, 120, 96, 74);
+    writeVerts(asset.CutWood, 180, 145, 105);
     writeVerts(asset.Foliage, 90, 140, 60);
     for (size_t i = 0; i + 2 < asset.Wood.Indices.size(); i += 3)
         ss << "3 " << asset.Wood.Indices[i] << ' ' << asset.Wood.Indices[i + 2] << ' ' << asset.Wood.Indices[i + 1] << '\n';
-    const uint32_t base = static_cast<uint32_t>(asset.Wood.Vertices.size());
+    const uint32_t cutBase = static_cast<uint32_t>(asset.Wood.Vertices.size());
+    for (size_t i = 0; i + 2 < asset.CutWood.Indices.size(); i += 3)
+        ss << "3 " << (asset.CutWood.Indices[i] + cutBase) << ' ' << (asset.CutWood.Indices[i + 2] + cutBase) << ' '
+           << (asset.CutWood.Indices[i + 1] + cutBase) << '\n';
+    const uint32_t leafBase = cutBase + static_cast<uint32_t>(asset.CutWood.Vertices.size());
     for (size_t i = 0; i + 2 < asset.Foliage.Indices.size(); i += 3)
-        ss << "3 " << (asset.Foliage.Indices[i] + base) << ' ' << (asset.Foliage.Indices[i + 2] + base) << ' ' << (asset.Foliage.Indices[i + 1] + base) << '\n';
+        ss << "3 " << (asset.Foliage.Indices[i] + leafBase) << ' ' << (asset.Foliage.Indices[i + 2] + leafBase) << ' '
+           << (asset.Foliage.Indices[i + 1] + leafBase) << '\n';
     return ss.str();
 }
 
@@ -1334,6 +1342,7 @@ std::string WriteStlText(const GeneratedAsset& asset)
         }
     };
     writePart(asset.Wood);
+    writePart(asset.CutWood);
     writePart(asset.Foliage);
     ss << "endsolid TreeGen\n";
     return ss.str();
@@ -1573,8 +1582,13 @@ bool GetNativeInspectorDescriptor(std::string_view recipeJson, InspectorDescript
         }});
         matTab.Sections.push_back({"bark", "Bark", true, {
             MakeChoiceField("barkType", "Bark pattern", ReadRecipeText(recipe.get(), "barkType"),
-                {{"furrowed", "Furrowed"}, {"plated", "Plated"}, {"fissured", "Fissured"},
-                 {"scaly", "Scaly"}, {"smooth", "Smooth"}, {"paper", "Paper"}, {"ringed", "Ringed"}}),
+                {{"furrowed", "Furrowed"}, {"plate", "Plate"}, {"ironbark", "Ironbark"},
+                 {"stringybark", "Stringybark"}, {"box", "Box"}, {"block", "Block"},
+                 {"diamond", "Diamond"}, {"cork", "Cork"}, {"shaggy", "Shaggy"},
+                 {"reticulate", "Reticulate"}, {"fibrous", "Fibrous"}, {"scaly", "Scaly"},
+                 {"smooth", "Smooth"}, {"fine", "Fine"}, {"paper", "Paper"},
+                 {"ribbon", "Ribbon"}, {"scroll", "Scroll"}, {"ringed", "Ringed"},
+                 {"lace", "Lace"}}),
             MakeColorField(recipe.get(), "bark", "Bark color", "#6b5442"),
             MakeSliderField(recipe.get(), "ridges", "Relief depth", 1.0, 0.1, 2.0, 0.01),
             MakeSliderField(recipe.get(), "barkScale", "Pattern scale", 1.0, 0.45, 2.5, 0.05),

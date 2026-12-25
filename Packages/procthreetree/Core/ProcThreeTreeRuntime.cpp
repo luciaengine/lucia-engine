@@ -541,7 +541,7 @@ GeneratedTextureSet ReadJsTextureSet(JSContext* ctx, JSValueConst mapsObj)
     return set;
 }
 
-Mathematics::BoundingBox ComputeLhBounds(const Mesh& wood, const Mesh& foliage)
+Mathematics::BoundingBox ComputeLhBounds(const Mesh& wood, const Mesh& foliage, const Mesh& cutWood = {})
 {
     Mathematics::Vector3 minB(std::numeric_limits<float>::max(),
                               std::numeric_limits<float>::max(),
@@ -562,6 +562,7 @@ Mathematics::BoundingBox ComputeLhBounds(const Mesh& wood, const Mesh& foliage)
         maxB.z = std::max(maxB.z, m.MaxBounds[2]);
     };
     expand(wood);
+    expand(cutWood);
     expand(foliage);
     if (!any)
         return Mathematics::BoundingBox{Mathematics::Vector3(0.0f, 0.0f, 0.0f),
@@ -1288,7 +1289,7 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     }
 
     outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
-    outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage);
+    outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage, outAsset.CutWood);
 
     JSValue colVal = JS_GetPropertyStr(ctx, res, "colliders");
     if (IsJsArray(ctx, colVal))
@@ -1369,7 +1370,10 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     {
         const bool barkPbr = FinishTextureSetWithPbr(outAsset.BarkMaps, false, outAsset.MatParams.IsRock, false);
         const bool leafPbr = FinishTextureSetWithPbr(outAsset.LeafMaps, true, false, false);
-        outAsset.PbrFinished = barkPbr || leafPbr;
+        const bool cutPbr = outAsset.CutMaps.HasData()
+                                ? FinishTextureSetWithPbr(outAsset.CutMaps, false, false, false)
+                                : false;
+        outAsset.PbrFinished = barkPbr || leafPbr || cutPbr;
     }
     return true;
 }
@@ -1443,6 +1447,8 @@ bool ProcThreeTreeRuntime::GenerateHangingPlant(std::string_view configJson, Han
     JSValue mVal = JS_GetPropertyStr(ctx, res, "leafMaps");
     outAsset.LeafMaps = ReadJsTextureSet(ctx, mVal);
     JS_FreeValue(ctx, mVal);
+    if (outAsset.LeafMaps.HasData())
+        FinishTextureSetWithPbr(outAsset.LeafMaps, true, false, false);
     outAsset.Bounds = ComputeLhBounds(Mesh{}, outAsset.Foliage);
     JSValue stVal = JS_GetPropertyStr(ctx, res, "stats");
     if (JS_IsObject(stVal))
@@ -1484,6 +1490,8 @@ bool ProcThreeTreeRuntime::GenerateGrassTile(std::string_view configJson, GrassT
     JSValue mVal = JS_GetPropertyStr(ctx, res, "groundMaps");
     outAsset.GroundMaps = ReadJsTextureSet(ctx, mVal);
     JS_FreeValue(ctx, mVal);
+    if (outAsset.GroundMaps.HasData())
+        FinishTextureSetWithPbr(outAsset.GroundMaps, false, false, true);
     outAsset.Bounds = ComputeLhBounds(outAsset.Ground, outAsset.Foliage);
     JSValue stVal = JS_GetPropertyStr(ctx, res, "stats");
     if (JS_IsObject(stVal))

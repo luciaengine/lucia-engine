@@ -470,9 +470,9 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 return;
 
             float windInflate = 0.0f;
-            if (comp.WindEnabled && comp.WindStrength > 0.0001f)
+            if (comp.WindEnabled && !variant.IsRigid && comp.WindStrength > 0.0001f)
             {
-                float effectiveWindMag = comp.WindStrength * 1.15f;
+                float effectiveWindMag = comp.WindStrength;
                 if (comp.UseSceneWindVolumes)
                 {
                     const float angleRad = comp.WindDirectionDeg * (std::numbers::pi_v<float> / 180.0f);
@@ -485,7 +485,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                         std::sqrt(resolved.VelocityX * resolved.VelocityX +
                                   resolved.VelocityY * resolved.VelocityY +
                                   resolved.VelocityZ * resolved.VelocityZ) *
-                        comp.WindStrength * 1.15f;
+                        comp.WindStrength;
                     effectiveWindMag = std::max(effectiveWindMag, resolvedMag);
                 }
                 windInflate = effectiveWindMag * 0.40f;
@@ -576,7 +576,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
         {
             const ProcThreeTreeVariant& variant = wanted.Variant;
             Engine::Renderer::ImpostorBakeRequest request{};
-            request.Key.MeshHash = variant.Hash;
+            request.Key.MeshHash = (variant.GeometryHash != 0) ? variant.GeometryHash : variant.Hash;
             request.Key.MaterialHash = Hashing::kFnv1a64OffsetBasis;
             request.Key.Layout = Mathematics::OctahedralLayout::Hemisphere;
             request.Center = variant.Bounds.center;

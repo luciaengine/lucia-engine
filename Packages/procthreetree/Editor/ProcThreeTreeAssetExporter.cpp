@@ -86,17 +86,18 @@ std::string MeshToObj(const Mesh& mesh, const std::string& name, const std::stri
     ss << std::fixed << std::setprecision(5);
     ss << "o " << name << "\n";
     ss << "usemtl " << matName << "\n";
+    // Convert Lucia LH mesh to standard RH OBJ (mirror Z and flip triangle winding).
     for (const auto& v : mesh.Vertices)
-        ss << "v " << v.Position[0] << " " << v.Position[1] << " " << v.Position[2] << "\n";
+        ss << "v " << v.Position[0] << " " << v.Position[1] << " " << -v.Position[2] << "\n";
     for (const auto& v : mesh.Vertices)
         ss << "vt " << v.TexCoords[0] << " " << (1.0f - v.TexCoords[1]) << "\n";
     for (const auto& v : mesh.Vertices)
-        ss << "vn " << v.Normal[0] << " " << v.Normal[1] << " " << v.Normal[2] << "\n";
+        ss << "vn " << v.Normal[0] << " " << v.Normal[1] << " " << -v.Normal[2] << "\n";
     for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3)
     {
         const uint32_t a = mesh.Indices[i] + 1u;
-        const uint32_t b = mesh.Indices[i + 1] + 1u;
-        const uint32_t c = mesh.Indices[i + 2] + 1u;
+        const uint32_t b = mesh.Indices[i + 2] + 1u;
+        const uint32_t c = mesh.Indices[i + 1] + 1u;
         ss << "f " << a << "/" << a << "/" << a << " "
            << b << "/" << b << "/" << b << " "
            << c << "/" << c << "/" << c << "\n";
@@ -201,6 +202,12 @@ ExportOutputSummary ProcThreeTreeAssetExporter::BakeToProjectAssets(const std::f
     {
         const auto p = summary.OutputDirectory / (slug + "_wood.obj");
         if (WriteTextFile(p, MeshToObj(asset.Wood, "Wood", "bark")))
+            summary.WrittenFiles.push_back(p);
+    }
+    if (!asset.CutWood.Vertices.empty())
+    {
+        const auto p = summary.OutputDirectory / (slug + "_cutwood.obj");
+        if (WriteTextFile(p, MeshToObj(asset.CutWood, "CutWood", "cut")))
             summary.WrittenFiles.push_back(p);
     }
     if (!asset.Foliage.Vertices.empty())

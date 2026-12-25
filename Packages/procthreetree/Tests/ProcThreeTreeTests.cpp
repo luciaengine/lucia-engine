@@ -1326,3 +1326,98 @@ TEST(ProcThreeTreeNativeParity, RockBarkDepthZeroAndCoarseBarkAndScaleConiferFla
         EXPECT_TRUE(conifer.MatParams.BothFaces);
     }
 }
+
+TEST(ProcThreeTreeNativeParity, GeometryHashInvariantAcrossWindAndMaterialDefaultsSynced)
+{
+    Components::ProcThreeTree a{};
+    a.GenerateLODs = true;
+    a.LodProfile = Components::ProcThreeTreeLodProfile::Balanced;
+    a.WindEnabled = false;
+    a.WindStrength = 0.0f;
+    a.WindSpeed = 0.5f;
+    a.WindFlutter = 0.1f;
+    a.WindDirectionDeg = 0.0f;
+
+    Components::ProcThreeTree b = a;
+    b.WindEnabled = true;
+    b.WindStrength = 2.5f;
+    b.WindSpeed = 3.0f;
+    b.WindFlutter = 1.5f;
+    b.WindDirectionDeg = 135.0f;
+
+    const std::string recipe = R"({"species":"English Oak","seed":334})";
+    EXPECT_EQ(ComputeGeometryHash(a, recipe), ComputeGeometryHash(b, recipe));
+    EXPECT_NE(ComputeVariantHash(a, recipe), ComputeVariantHash(b, recipe));
+
+    Components::ProcThreeTree c = a;
+    c.LodProfile = Components::ProcThreeTreeLodProfile::Mobile;
+    EXPECT_NE(ComputeGeometryHash(a, recipe), ComputeGeometryHash(c, recipe));
+    EXPECT_NE(ComputeGeometryHash(a, recipe),
+              ComputeGeometryHash(a, R"({"species":"English Oak","seed":335})"));
+
+    const MaterialDocument woodDoc = MakeWoodRuntimeMaterialShape();
+    const MaterialDocument leafDoc = MakeFoliageRuntimeMaterialShape();
+    ASSERT_TRUE(woodDoc.properties.contains("metallic"));
+    ASSERT_TRUE(woodDoc.properties.contains("allowRootPin"));
+    ASSERT_TRUE(leafDoc.properties.contains("allowRootPin"));
+    EXPECT_FLOAT_EQ(std::get<float>(woodDoc.properties.at("metallic")), 1.0f);
+    EXPECT_FLOAT_EQ(std::get<float>(woodDoc.properties.at("allowRootPin")), 0.0f);
+    EXPECT_FLOAT_EQ(std::get<float>(leafDoc.properties.at("allowRootPin")), 0.0f);
+}
+
+TEST(ProcThreeTreeNativeParity, NativeInspectorBarkTypesValidAndJsBridgeParity)
+{
+    // Native inspector barkType dropdown must use valid upstream names ("plate", "ironbark"),
+    // not nonexistent "plated" or "fissured".
+    InspectorDescriptor desc{};
+    std::string err;
+    ASSERT_TRUE(GetNativeInspectorDescriptor(R"({"species":"English Oak","seed":334})", desc, err)) << err;
+    bool foundDropdown = false;
+    bool hasPlate = false;
+    bool hasIronbark = false;
+    bool hasPlated = false;
+    bool hasFissured = false;
+    for (const auto& tab : desc.Tabs)
+    {
+        for (const auto& sec : tab.Sections)
+        {
+            for (const auto& f : sec.Fields)
+            {
+                if (f.Key != "barkType")
+                    continue;
+                foundDropdown = true;
+                for (const auto& opt : f.Options)
+                {
+                    if (opt.Value == "plate") hasPlate = true;
+                    if (opt.Value == "ironbark") hasIronbark = true;
+                    if (opt.Value == "plated") hasPlated = true;
+                    if (opt.Value == "fissured") hasFissured = true;
+                }
+            }
+        }
+    }
+    EXPECT_TRUE(foundDropdown);
+    EXPECT_TRUE(hasPlate);
+    EXPECT_TRUE(hasIronbark);
+    EXPECT_FALSE(hasPlated);
+    EXPECT_FALSE(hasFissured);
+
+    // JS-studio path must zero BarkDepth on non-mineral rocks and emit PetalUvMode on blossoms.
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = false;
+
+    GeneratedAsset jsRock{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"River Basalt","seed":334,"vigour":1.0})", opts, jsRock, err)) << err;
+    EXPECT_EQ(jsRock.Backend, "js-studio");
+    EXPECT_TRUE(jsRock.MatParams.IsRock);
+    EXPECT_FLOAT_EQ(jsRock.MatParams.BarkDepth, 0.0f);
+
+    GeneratedAsset jsCherry{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"Cherry Bloom","seed":984,"vigour":1.0})", opts, jsCherry, err)) << err;
+    EXPECT_EQ(jsCherry.Backend, "js-studio");
+    EXPECT_GE(jsCherry.MatParams.PetalUvMode, 1.0f);
+}

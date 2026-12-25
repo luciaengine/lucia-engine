@@ -89,6 +89,7 @@ import { cutEnds } from '../upstream/src/cut-wood.js'
 import { supportsAutumn } from '../upstream/src/autumn.js'
 import { coarse, crownLight, organShape, designerLimits, designerOptions } from '../upstream/src/designer.js'
 import { leafWind } from '../upstream/src/leaf-wind.js'
+import { treeFlower } from '../upstream/src/tree-flowers.js'
 import { growthParameters } from '../upstream/src/growth.js'
 import { impostorSettings } from '../upstream/src/impostor-settings.js'
 import { groundControls } from '../upstream/src/ground.js'
@@ -994,14 +995,29 @@ function buildGeneratedAsset(recipeJson, optionsJson) {
   const mLook = mineral ? mineralLooks[p.species] : null
   const mWhole = mLook ? (mLook.layout === 'solid' || mLook.layout === 'botryoid') : false
   const mRounded = mLook ? (mLook.layout === 'balls' || mLook.layout === 'nodule' || mLook.form === 'puff') : false
+  const PETAL_SHAPES = new Set([
+    'bloom', 'flame', 'magnolia', 'floss', 'redbud', 'raceme', 'brush', 'silk',
+    'wattle', 'firebush', 'rhododendron', 'apple', 'citrus',
+  ])
+  const hasPetalTiles = p.organ !== 'none' && (
+    PETAL_SHAPES.has(p.shape) ||
+    Boolean(p.organ && p.organ !== 'native') ||
+    Boolean(treeFlower(p))
+  )
   const materialParams = {
     leafTransmission: p.transmission ?? (p.species === 'Bloodroot' && p.detail === 'closeup' ? 0 : 1),
     undersideMix: p.shader?.output?.unlit ? 0 : (p.undersideMix ?? 0),
     underColour: [under.r, under.g, under.b],
-    barkDepth: mineral ? 0.0 : (coarse.has(p.barkType) ? 0.022 : 0.011) * (p.ridges ?? 1),
+    petalUvMode: hasPetalTiles ? (p.detail === 'closeup' ? 2.0 : 1.0) : 0.0,
+    barkDepth: p.asset ? 0.0 : (coarse.has(p.barkType) ? 0.022 : 0.011) * (p.ridges ?? 1),
     alphaCutoff: 0.43,
     leafOpacity: p.leafOpacity != null ? p.leafOpacity : 1.0,
-    bothFaces: Boolean(p.shape === 'needle' || p.shape === 'pine' || (usesBranchCards(p) && kind === 'shrub')),
+    bothFaces: Boolean(
+      (p.shape === 'needle' || p.shape === 'pine' || p.shape === 'scale' ||
+        Boolean(foliageMesh?.geometry?.userData?.coniferShoots) ||
+        (usesBranchCards(p) && kind === 'shrub')) &&
+      !p.leafRounding
+    ),
     isRock: p.asset === 'rock',
     isNature: p.asset === 'nature',
     isRigid: Boolean(isRigid(p)),

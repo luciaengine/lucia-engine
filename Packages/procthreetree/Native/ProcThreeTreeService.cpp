@@ -222,13 +222,19 @@ void SyncComponentRuntimeFields(Components::ProcThreeTree& comp,
     comp.RuntimeLeafCount = variant.LeafCount;
 }
 
-uint64_t ComputeVariantHash(const Components::ProcThreeTree& comp, const std::string& recipeJson)
+uint64_t ComputeGeometryHash(const Components::ProcThreeTree& comp, const std::string& recipeJson)
 {
     uint64_t h = Hashing::Fnv1a64(recipeJson.data(), recipeJson.size());
     h = Hashing::HashCombine(h, comp.GenerateLODs ? 1ull : 0ull);
     h = Hashing::HashCombine(h, static_cast<uint64_t>(comp.LodProfile));
     h = Hashing::HashCombine(h, comp.GenerateColliders ? 1ull : 0ull);
     h = Hashing::HashCombine(h, static_cast<uint64_t>(comp.ColliderMode));
+    return h == 0 ? 1ull : h;
+}
+
+uint64_t ComputeVariantHash(const Components::ProcThreeTree& comp, const std::string& recipeJson)
+{
+    uint64_t h = ComputeGeometryHash(comp, recipeJson);
     h = Hashing::HashCombine(h, comp.WindEnabled ? 1ull : 0ull);
     h = Hashing::HashCombine(h, comp.UseSceneWindVolumes ? 1ull : 0ull);
     uint32_t bits = 0;
@@ -448,18 +454,22 @@ bool ProcThreeTreeService::TryUpdateWindInPlace(uint64_t worldId, ECS::EntityHan
         return false;
 
     const float angleRad = comp.WindDirectionDeg * (std::numbers::pi_v<float> / 180.0f);
-    const bool enableWind = comp.WindEnabled && comp.WindStrength > 0.0001f;
+    const bool enableWind = comp.WindEnabled && !variant->IsRigid && comp.WindStrength > 0.0001f;
     const float scale = enableWind ? comp.WindStrength : 0.0f;
+    const float woodWindScale = variant->IsGrassTile ? 0.0f : scale;
     const Mathematics::Vector3 windVec(std::cos(angleRad) * scale, 0.0f, -std::sin(angleRad) * scale);
+    const Mathematics::Vector3 woodWindVec(
+        std::cos(angleRad) * woodWindScale, 0.0f, -std::sin(angleRad) * woodWindScale);
     const float baseY = std::max(0.0f, variant->Bounds.center.y - variant->Bounds.halfExtents.y);
     const float topY = variant->Bounds.center.y + variant->Bounds.halfExtents.y;
     const float height = std::max(0.25f, topY - baseY);
 
-    ApplyWindToMaterial(woodMat, windVec, scale, comp.WindSpeed, 0.0f, height, baseY,
-                        comp.UseSceneWindVolumes);
-    ApplyWindToMaterial(cutMat, windVec, scale, comp.WindSpeed, 0.0f, height, baseY,
-                        comp.UseSceneWindVolumes);
-    ApplyWindToMaterial(leafMat, windVec, scale, comp.WindSpeed, comp.WindFlutter, height, baseY,
+    ApplyWindToMaterial(woodMat, woodWindVec, woodWindScale, comp.WindSpeed, 0.0f, height, baseY,
+                        comp.UseSceneWindVolumes && !variant->IsGrassTile);
+    ApplyWindToMaterial(cutMat, woodWindVec, woodWindScale, comp.WindSpeed, 0.0f, height, baseY,
+                        comp.UseSceneWindVolumes && !variant->IsGrassTile);
+    ApplyWindToMaterial(leafMat, windVec, scale, comp.WindSpeed,
+                        variant->DisableLeafFlutter ? 0.0f : comp.WindFlutter, height, baseY,
                         comp.UseSceneWindVolumes);
 
     inputs->WindEnabled = comp.WindEnabled;
@@ -906,6 +916,17 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     variant.VertexCount = static_cast<uint32_t>(asset.Combined.Vertices.size());
     variant.TriangleCount = static_cast<uint32_t>(asset.Combined.Indices.size() / 3u);
     variant.LeafCount = asset.Stats.Leaves;
+    variant.IsRigid = asset.MatParams.IsRigid;
+    variant.IsGrassTile = (asset.Kind == "grassTile");
+    variant.DisableLeafFlutter = asset.MatParams.DisableLeafFlutter;
+    {
+        uint64_t gh = Hashing::Fnv1a64(inputs.RecipeJson.data(), inputs.RecipeJson.size());
+        gh = Hashing::HashCombine(gh, inputs.GenerateLODs ? 1ull : 0ull);
+        gh = Hashing::HashCombine(gh, static_cast<uint64_t>(inputs.LodProfile));
+        gh = Hashing::HashCombine(gh, inputs.GenerateColliders ? 1ull : 0ull);
+        gh = Hashing::HashCombine(gh, static_cast<uint64_t>(inputs.ColliderMode));
+        variant.GeometryHash = gh == 0 ? 1ull : gh;
+    }
     variant.Colliders = std::move(asset.Colliders);
 
     if (!m_RenderServices)
