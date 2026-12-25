@@ -674,7 +674,7 @@ bool ge_ImpostorOwnerValid(uint owner, uint instanceIndex, uint impostorCard)
 // replaces every mesh LOD of the parts: a coarse mesh LOD of alpha-masked foliage loses far more.
 // With a history the card stays until the exit coverage; without one the switch is at the enter
 // coverage.
-bool ge_SelectImpostor(uint instanceIndex, uint meshIndex, uint owner)
+float ge_ImpostorCoverage(uint instanceIndex, uint meshIndex)
 {
     float dist = ge_LodDistance(ge_InstanceCenterRelativeToOrigin(instanceIndex));
     // The card's own sphere, not the culling sphere: the switch keeps one atlas texel per pixel even
@@ -684,54 +684,84 @@ bool ge_SelectImpostor(uint instanceIndex, uint meshIndex, uint owner)
                                     : instances[instanceIndex].boundingRadius;
     float coverage = radius * sliceLevel.projScaleY / dist;
     coverage *= exp2(instances[instanceIndex].lodBias + sliceLevel.lodBiasGlobal);
+    return coverage;
+}
+
+// Small deterministic per-placement offset (±12%) derived from the owner's quantized world
+// position so neighboring trees transition at staggered distances while every part of a single
+// tree (bark, cut wood, foliage) shares the exact same threshold. A placement at the world
+// origin evaluates to 0 so isolated centered assets honor the exact authored threshold.
+float ge_ImpostorDistanceJitter(uint owner)
+{
+#ifdef SCATTER_COMPACT
+    vec3 local = vec3(instances[owner].boundingCenterX, instances[owner].boundingCenterY,
+                      instances[owner].boundingCenterZ);
+#else
+    vec3 local = instances[owner].boundingCenter;
+#endif
+    ivec3 sector = ge_UnpackInstanceSector(instances[owner].sectorPacked0,
+                                           instances[owner].sectorPacked1);
+    ivec3 q = sector * 64 + ivec3(round(local * 4.0));
+    if (q == ivec3(0))
+        return 0.0;
+    uint h = uint(q.x) * 73856093u ^ uint(q.y) * 19349663u ^ uint(q.z) * 83492791u;
+    h ^= h >> 16u;
+    h *= 0x7feb352du;
+    h ^= h >> 15u;
+    h *= 0x846ca68bu;
+    h ^= h >> 16u;
+    return (float(h & 0xFFFFu) / 65535.0 * 2.0 - 1.0) * 0.12;
+}
+
+void ge_ImpostorThresholds(uint owner, uint ownerMesh, out float farCov, out float nearCov)
+{
+    // A model's own switch (0 = the view's default) keeps the view's hysteresis ratio.
+    float enter = meshes[ownerMesh].impostorSwitchCoverage;
+    if (enter <= 0.0)
+        enter = pc.impostorEnterCoverage;
+    float jitteredEnter = max(enter * (1.0 + ge_ImpostorDistanceJitter(owner)), 1e-6);
+    float hysteresis = (pc.impostorExitCoverage > pc.impostorEnterCoverage && pc.impostorEnterCoverage > 0.0)
+        ? (pc.impostorExitCoverage / pc.impostorEnterCoverage) : 1.0;
+    farCov = jitteredEnter;
+    nearCov = jitteredEnter * max(hysteresis, 1.0);
+}
+
+bool ge_SelectImpostor(uint instanceIndex, uint meshIndex, uint owner)
+{
+    float coverage = ge_ImpostorCoverage(instanceIndex, meshIndex);
     bool hasHistory = pc.renderedHistoryEnabled != 0u && pc.impostorExitCoverage > pc.impostorEnterCoverage;
     uint ownerRendered = hasHistory ? prevRendered[owner] : kLodNoHistory;
     bool wasCard = ownerRendered != kLodNoHistory
                    && (ownerRendered & kRenderedHistoryLevelMask) == kImpostorRenderedLevel;
-    // A model's own switch (0 = the view's default) keeps the view's hysteresis ratio.
-    float enter = meshes[meshIndex].impostorSwitchCoverage;
-    if (enter <= 0.0)
-        enter = pc.impostorEnterCoverage;
-    float hysteresis = pc.impostorExitCoverage / pc.impostorEnterCoverage;
-    return coverage < (wasCard ? enter * hysteresis : enter);
+    float farCov;
+    float nearCov;
+    ge_ImpostorThresholds(owner, meshIndex, farCov, nearCov);
+    return coverage < (wasCard ? nearCov : farCov);
 }
 
-// The owner publishes the same immutable fade stamp for every part to read next frame.
-const uint kImpostorFadeActiveBit = 0x400u;
-const uint kImpostorFadeTimeShift = 11u;
-const uint kImpostorFadeTimeMask = 0x1FFFFFu;
-const float kImpostorFadeTicksPerSecond = 256.0;
-
-uint ge_ImpostorFadeWeight(uint owner, bool drawCard, out uint stamp)
+// Pure distance/coverage-based crossfade across [farCov, nearCov] (no time progression):
+// moving closer smoothly favors the mesh, moving farther smoothly favors the card, and
+// holding distance keeps the blend weight fixed.
+uint ge_ImpostorDistanceFade(uint owner, uint ownerMesh, inout bool drawCard)
 {
-    stamp = 0u;
-    if (pc.crossfadeTailActive < 2u || pc.renderedHistoryEnabled == 0u || pc.invFadeDuration <= 0.0 ||
-        owner > kLodFadeIndexMask)
+    if (pc.crossfadeTailActive < 2u || owner > kLodFadeIndexMask)
         return 0u;
-
-    uint previous = prevRendered[owner];
-    if (previous == kLodNoHistory)
+    float farCov;
+    float nearCov;
+    ge_ImpostorThresholds(owner, ownerMesh, farCov, nearCov);
+    float bandNear = max(nearCov, farCov * 1.15);
+    float coverage = ge_ImpostorCoverage(owner, ownerMesh);
+    if (coverage >= bandNear) {
+        drawCard = false;
         return 0u;
-    bool wasTargetingCard = (previous & kRenderedHistoryLevelMask) == kImpostorRenderedLevel;
-    bool wasFading = (previous & kImpostorFadeActiveBit) != 0u;
-    if (!wasFading && wasTargetingCard == drawCard)
-        return 0u;
-
-    uint now = uint(mod(floor(pc.nowSeconds * kImpostorFadeTicksPerSecond),
-                       float(kImpostorFadeTimeMask + 1u)));
-    uint start = wasFading ? previous >> kImpostorFadeTimeShift : now;
-    uint duration = max(1u, uint(round(kImpostorFadeTicksPerSecond / pc.invFadeDuration)));
-    uint elapsed = min((now - start) & kImpostorFadeTimeMask, duration);
-    if (wasFading && wasTargetingCard != drawCard) {
-        elapsed = duration - elapsed;
-        start = (now - elapsed) & kImpostorFadeTimeMask;
     }
-    if (elapsed == duration)
+    if (coverage <= farCov) {
+        drawCard = true;
         return 0u;
-    stamp = kImpostorFadeActiveBit | (start << kImpostorFadeTimeShift);
-    float progress = float(elapsed) / float(duration);
-    float cardWeight = drawCard ? progress : 1.0 - progress;
-    return clamp(uint(cardWeight * float(kLodFadeMaxWeight) + 0.5), 1u, kLodFadeMaxWeight - 1u);
+    }
+    float t = clamp((bandNear - coverage) / max(bandNear - farCov, 1e-6), 0.0, 1.0);
+    drawCard = (t >= 0.5);
+    return clamp(uint(t * float(kLodFadeMaxWeight) + 0.5), 1u, kLodFadeMaxWeight - 1u);
 }
 
 uint ge_FindRepresentationBatch(uint meshIndex, uint materialIndex, uint flags)
@@ -868,9 +898,8 @@ void main() {
         drawCard = previous != kLodNoHistory && (previous & kRenderedHistoryLevelMask) == kImpostorRenderedLevel;
     }
     bool isPrimary = (impostorCard & kImpostorPrimaryBit) != 0u;
-    uint impostorStamp = 0u;
     uint impostorWeight = fadeReady && instanceIndex <= kLodFadeIndexMask
-        ? ge_ImpostorFadeWeight(owner, drawCard, impostorStamp) : 0u;
+        ? ge_ImpostorDistanceFade(owner, instances[owner].meshIndex, drawCard) : 0u;
     if (drawCard && !isPrimary && impostorWeight == 0u) {
         if (pc.crossfadeTailActive != 0u)
             lodFade[instanceIndex] = uvec2(kLodNoHistory, 0u);
@@ -1090,10 +1119,8 @@ void main() {
         uint level = drawCard ? kImpostorRenderedLevel : (lod & kRenderedHistoryLevelMask);
         uint state = level | (wroteTail ? kRenderedHistoryFadingBit : 0u);
         uint previous = prevRendered[instanceIndex];
-        bool continuous = impostorStamp == 0u && (previous & kImpostorFadeActiveBit) == 0u &&
-                          previous != kLodNoHistory
+        bool continuous = previous != kLodNoHistory
                           && (previous & kRenderedHistoryStateMask) == state;
-        uint ownerStamp = isPrimary && wroteTail ? impostorStamp : 0u;
-        currentRendered[instanceIndex] = state | ownerStamp | (continuous ? kRenderedHistoryContinuousBit : 0u);
+        currentRendered[instanceIndex] = state | (continuous ? kRenderedHistoryContinuousBit : 0u);
     }
 }

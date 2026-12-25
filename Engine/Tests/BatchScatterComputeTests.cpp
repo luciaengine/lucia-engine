@@ -5508,6 +5508,8 @@ TEST_P(BatchScatterComputeTest, ImpostorCrossfadeDithersAllMeshPartsAgainstOneCa
     EXPECT_EQ(InstancesInRows(table, near.cursors, near.records, near.indirection, leafMesh,
                               kImpostorSecondaryIndices), std::multiset<uint32_t>{leaves});
     SeedRenderedHistory(near.renderedCurrent);
+
+    // Cold impostor assets hold the last opaque representation (mesh) even inside/past the band.
     const auto cold = dispatch(kImpostorFarDist, kStartSeconds + 0.5f * kFadeDuration, false);
     EXPECT_EQ(InstancesInRows(table, cold.cursors, cold.records, cold.indirection, barkMesh, kImpostorPrimaryIndices),
               std::multiset<uint32_t>{bark});
@@ -5515,39 +5517,55 @@ TEST_P(BatchScatterComputeTest, ImpostorCrossfadeDithersAllMeshPartsAgainstOneCa
               std::multiset<uint32_t>{leaves});
     EXPECT_EQ(cold.renderedCurrent[bark], MakeRenderedEntry(0u, false, true));
     EXPECT_EQ(cold.renderedCurrent[leaves], MakeRenderedEntry(0u, false, true));
-    SeedRenderedHistory(cold.renderedCurrent);
-    const auto startFade = dispatch(kImpostorFarDist, kStartSeconds + kFadeDuration);
-    SeedRenderedHistory(startFade.renderedCurrent);
-    const auto quarter = dispatch(kImpostorFarDist, kStartSeconds + 1.25f * kFadeDuration);
 
-    SeedRenderedHistory(quarter.renderedCurrent);
-    const auto reversed = dispatch(kImpostorNearDist, kStartSeconds + 1.25f * kFadeDuration);
-    SeedRenderedHistory(reversed.renderedCurrent);
-    const auto returning = dispatch(kImpostorNearDist, kStartSeconds + 1.375f * kFadeDuration);
+    // Inside [enter, exit], crossfade is driven purely by distance/coverage: advancing nowSeconds
+    // while holding distance fixed keeps the exact same dither weight.
+    const auto bandT0 = dispatch(kImpostorBandDist, kStartSeconds);
+    const auto bandT1 = dispatch(kImpostorBandDist, kStartSeconds + 10.0f * kFadeDuration);
+    const float bandCov = 1.0f / kImpostorBandDist;
+    const float expectedT = (kImpostorExit - bandCov) / (kImpostorExit - kImpostorEnter);
+    const uint32_t expectedWeight =
+        std::clamp(static_cast<uint32_t>(expectedT * 64.0f + 0.5f), 1u, 63u);
+
     for (size_t row = 0; row < table.size(); ++row)
     {
         const bool isCard = table[row].meshIndex == cardMesh;
         const bool isLeaf = table[row].meshIndex == leafMesh;
         const uint32_t expectedIndices = isCard ? kImpostorCardIndices :
             (isLeaf ? kImpostorSecondaryIndices : kImpostorPrimaryIndices);
-        EXPECT_EQ(quarter.cursors[row], 0u);
-        ASSERT_EQ(quarter.cursors[rows + row], 1u);
+        EXPECT_EQ(bandT0.cursors[row], 0u);
+        ASSERT_EQ(bandT0.cursors[rows + row], 1u);
         const uint32_t slot = total + 2u * table[row].recordOffset;
-        const uint32_t word = quarter.indirection[slot];
-        EXPECT_EQ(quarter.records[slot * kDrawRecordUints], expectedIndices);
+        const uint32_t word = bandT0.indirection[slot];
+        EXPECT_EQ(bandT0.records[slot * kDrawRecordUints], expectedIndices);
         EXPECT_EQ(FadeInstanceOf(word), isLeaf ? leaves : bark);
         EXPECT_EQ(FadePhaseOf(word), !isCard);
-        EXPECT_EQ(FadeWeightOf(word), 32u);
-        EXPECT_EQ(reversed.cursors[row], 0u);
-        EXPECT_EQ(reversed.cursors[rows + row], 1u);
-        EXPECT_EQ(reversed.indirection[slot], word);
-        EXPECT_EQ(returning.cursors[row], 0u);
-        ASSERT_EQ(returning.cursors[rows + row], 1u);
-        EXPECT_EQ(FadeWeightOf(returning.indirection[slot]), 16u);
+        EXPECT_EQ(FadeWeightOf(word), expectedWeight);
+        // Weight must not drift over time when camera distance is unchanged.
+        EXPECT_EQ(bandT1.cursors[row], 0u);
+        ASSERT_EQ(bandT1.cursors[rows + row], 1u);
+        EXPECT_EQ(bandT1.indirection[slot], word);
     }
 
-    SeedRenderedHistory(quarter.renderedCurrent);
-    const auto settled = dispatch(kImpostorFarDist, kStartSeconds + 3.0f * kFadeDuration);
+    // Moving farther within the band smoothly shifts weight toward the card; moving closer
+    // reverses smoothly toward the mesh.
+    const auto closerInBand = dispatch(7.45f, kStartSeconds);
+    const auto fartherInBand = dispatch(8.10f, kStartSeconds);
+    uint32_t closerWeight = 0u;
+    uint32_t fartherWeight = 0u;
+    for (size_t row = 0; row < table.size(); ++row)
+    {
+        ASSERT_EQ(closerInBand.cursors[rows + row], 1u);
+        ASSERT_EQ(fartherInBand.cursors[rows + row], 1u);
+        const uint32_t slot = total + 2u * table[row].recordOffset;
+        closerWeight = FadeWeightOf(closerInBand.indirection[slot]);
+        fartherWeight = FadeWeightOf(fartherInBand.indirection[slot]);
+        EXPECT_LT(closerWeight, expectedWeight);
+        EXPECT_GT(fartherWeight, expectedWeight);
+    }
+
+    // Past the band the card draws cleanly with no tail records.
+    const auto settled = dispatch(kImpostorFarDist, kStartSeconds);
     EXPECT_EQ(InstancesInRows(table, settled.cursors, settled.records, settled.indirection, cardMesh,
                               kImpostorCardIndices), std::multiset<uint32_t>{bark});
     EXPECT_TRUE(InstancesInRows(table, settled.cursors, settled.records, settled.indirection, barkMesh,
@@ -5560,6 +5578,99 @@ TEST_P(BatchScatterComputeTest, ImpostorCrossfadeDithersAllMeshPartsAgainstOneCa
                               kImpostorCardIndices), std::multiset<uint32_t>{bark});
     for (uint32_t row = 0; row < rows; ++row)
         EXPECT_EQ(coldReturn.cursors[rows + row], 0u);
+}
+
+// Neighboring placements at distinct world positions receive deterministic per-placement distance
+// offsets so trees stagger naturally instead of crossfading in lockstep, while every part of a
+// single placement shares the exact same blend weight.
+TEST_P(BatchScatterComputeTest, ImpostorCrossfadeStaggersTransitionAcrossWorldPositions)
+{
+    const uint32_t barkMesh = AddMeshRow(kImpostorPrimaryIndices);
+    const uint32_t leafMesh = AddMeshRow(kImpostorSecondaryIndices);
+    const uint32_t cardMesh = AddMeshRow(kImpostorCardIndices);
+    const uint32_t parts[] = {barkMesh, leafMesh};
+    ASSERT_TRUE(m_Scene->SetMeshImpostorGroup(parts, 3u, cardMesh));
+
+    // Place 6 trees along X at equal distance along +Z from the camera so every tree has the exact
+    // same raw coverage while differing in world position.
+    constexpr uint32_t kTreeCount = 6u;
+    std::vector<uint32_t> barks;
+    std::vector<uint32_t> leaves;
+    for (uint32_t i = 0; i < kTreeCount; ++i)
+    {
+        const float x = 15.0f + static_cast<float>(i) * 17.0f;
+        GPUInstance b = MakeInstance(1u, barkMesh);
+        b.boundingCenter = Mathematics::Vector3(x, 0.0f, 0.0f);
+        b.transform[3][0] = x;
+        GPUInstance l = MakeInstance(2u, leafMesh);
+        l.boundingCenter = Mathematics::Vector3(x, 0.0f, 0.0f);
+        l.transform[3][0] = x;
+        const uint32_t bi = m_Scene->AddInstance(b);
+        const uint32_t li = m_Scene->AddInstance(l);
+        m_Scene->SetInstanceImpostorOwner(bi, bi);
+        m_Scene->SetInstanceImpostorOwner(li, bi);
+        barks.push_back(bi);
+        leaves.push_back(li);
+    }
+
+    uint32_t total = 0u;
+    const auto table = PairableFadeTable(m_Scene->GetBatchRegistry(), &total);
+    const uint32_t rows = static_cast<uint32_t>(table.size());
+    ASSERT_EQ(rows, 3u);
+    SeedLodFade(std::vector<LodFadeState>(kTreeCount * 2u, NoHistoryFadeState()));
+    SeedRenderedHistory(std::vector<uint32_t>(kTreeCount * 2u, GPUDrawStreamBuilder::kLodNoHistory));
+
+    auto lod = ImpostorLod(0.0f, cardMesh, true);
+    lod.crossfadeDuration = kFadeDuration;
+    lod.tailCursorBase = rows;
+    lod.tailRecordBase = total;
+    lod.renderedHistory = true;
+    lod.impostorCrossfade = true;
+    lod.impostorFadeReady.resize(cardMesh + 1u);
+    lod.impostorFadeReady[barkMesh] = true;
+
+    std::set<int32_t> distinctStates;
+    for (uint32_t i = 0; i < kTreeCount; ++i)
+    {
+        const float x = 15.0f + static_cast<float>(i) * 17.0f;
+        lod.cameraPos[0] = x;
+        lod.cameraPos[1] = 0.0f;
+        lod.cameraPos[2] = kImpostorBandDist;
+        const auto res = Dispatch(table, total, 0u, 0u, 2u * rows, 3u * total, 0u, {}, 0xFFFFFFFFu, {}, 0u, lod);
+
+        int32_t barkState = -2;
+        int32_t leafState = -2;
+        for (size_t row = 0; row < table.size(); ++row)
+        {
+            const uint32_t mesh = table[row].meshIndex;
+            if (mesh != barkMesh && mesh != leafMesh)
+                continue;
+            const uint32_t want = (mesh == barkMesh) ? barks[i] : leaves[i];
+            int32_t state = -2;
+            for (uint32_t k = 0; k < res.cursors[row]; ++k)
+            {
+                const uint32_t slot = table[row].recordOffset + k;
+                if (res.indirection[slot] == want)
+                    state = 0; // pure mesh
+            }
+            for (uint32_t k = 0; k < res.cursors[rows + row]; ++k)
+            {
+                const uint32_t slot = total + 2u * table[row].recordOffset + k;
+                if (FadeInstanceOf(res.indirection[slot]) == want)
+                    state = static_cast<int32_t>(FadeWeightOf(res.indirection[slot]));
+            }
+            if (state == -2)
+                state = 64; // pure card (dropped part)
+            if (mesh == barkMesh)
+                barkState = state;
+            else
+                leafState = state;
+        }
+        EXPECT_EQ(barkState, leafState) << "tree " << i << " bark and leaves must share exact transition weight";
+        distinctStates.insert(barkState);
+    }
+    EXPECT_GT(distinctStates.size(), 1u)
+        << "placements at distinct world positions must stagger their impostor transition";
 }
 
 // A placement switches as one: every part follows the owner that the impostor system names. A part
