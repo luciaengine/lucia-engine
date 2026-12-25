@@ -490,6 +490,72 @@ void AddHostWindSection(UIElement* parent, const InspectorContext& ctx, const Co
     makeFloat("Leaf Flutter", comp.WindFlutter, 0.0f, 2.0f, [](Components::ProcThreeTree& c, float v) { c.WindFlutter = v; });
     makeFloat("Wind Direction (deg)", comp.WindDirectionDeg, -180.0f, 180.0f, [](Components::ProcThreeTree& c, float v) { c.WindDirectionDeg = v; });
     makeToggle("Generate LODs", comp.GenerateLODs, [](Components::ProcThreeTree& c, bool v) { c.GenerateLODs = v; });
+    {
+        UIElement* row = InspectorUI::AddRow(body);
+        InspectorUI::AddLabel(row, "Far Impostor");
+        UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
+        auto t = std::make_unique<Toggle>();
+        t->SetChecked(comp.ImpostorEnabled);
+        t->SetTooltip("Far away, draw one baked octahedral impostor card for all parts of this tree.");
+        t->SetOnValueChanged([ctx](const bool& v) {
+            ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!world || !world->IsValid(ctx.Entity))
+                return;
+            if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+            {
+                Components::ProcThreeTree updated = *c;
+                updated.ImpostorEnabled = v;
+                world->AddComponentImmediate(ctx.Entity, updated);
+                NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
+                if (ctx.RequestInspectorRefresh)
+                    ctx.RequestInspectorRefresh();
+            }
+        });
+        fieldCell->AddChild(std::move(t));
+    }
+    if (comp.ImpostorEnabled)
+    {
+        const auto row = InspectorDrag::AddSliderWithIntValueRow(
+            body, "Impostor Screen Height (%)",
+            static_cast<int>(comp.ImpostorScreenHeightPercent), 0, 100,
+            "Set how small the tree must look before it draws its impostor card. Use 0 for automatic "
+            "(one atlas pixel per screen pixel).");
+        const auto applyPercent = [ctx](int value, bool preview) {
+            ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!world || !world->IsValid(ctx.Entity))
+                return;
+            if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+            {
+                const auto clamped = static_cast<uint8_t>(std::clamp(value, 0, 100));
+                if (c->ImpostorScreenHeightPercent == clamped)
+                    return;
+                Components::ProcThreeTree updated = *c;
+                updated.ImpostorScreenHeightPercent = clamped;
+                world->AddComponentImmediate(ctx.Entity, updated);
+                if (preview)
+                    NotifyProcThreeTreePreview(ctx.ChangeNotifications, world, ctx.Entity);
+                else
+                    NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
+            }
+        };
+        row.Slider->SetOnValueChanging([field = row.ValueField, applyPercent](const float& value) {
+            const int pct = std::clamp(static_cast<int>(std::lround(value)), 0, 100);
+            field->SetValueWithoutNotify(pct);
+            applyPercent(pct, true);
+        });
+        row.Slider->SetOnValueChanged([slider = row.Slider, field = row.ValueField, applyPercent](const float& value) {
+            const int pct = std::clamp(static_cast<int>(std::lround(value)), 0, 100);
+            slider->SetValueWithoutNotify(static_cast<float>(pct));
+            field->SetValueWithoutNotify(pct);
+            applyPercent(pct, false);
+        });
+        row.ValueField->SetOnValueChanged([slider = row.Slider, field = row.ValueField, applyPercent](const int& value) {
+            const int pct = std::clamp(value, 0, 100);
+            slider->SetValueWithoutNotify(static_cast<float>(pct));
+            field->SetValueWithoutNotify(pct);
+            applyPercent(pct, false);
+        });
+    }
     makeToggle("Generate Colliders", comp.GenerateColliders, [](Components::ProcThreeTree& c, bool v) { c.GenerateColliders = v; });
     {
         UIElement* row = InspectorUI::AddRow(body);

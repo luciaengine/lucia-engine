@@ -125,6 +125,9 @@ public:
         outLines.push_back("ProcThreeTree.lodProfile = " + std::to_string(static_cast<int>(comp->LodProfile)));
         outLines.push_back(std::string("ProcThreeTree.generateColliders = ") + (comp->GenerateColliders ? "true" : "false"));
         outLines.push_back("ProcThreeTree.colliderMode = " + std::to_string(static_cast<int>(comp->ColliderMode)));
+        outLines.push_back(std::string("ProcThreeTree.impostorEnabled = ") + (comp->ImpostorEnabled ? "true" : "false"));
+        outLines.push_back("ProcThreeTree.impostorScreenHeightPercent = " +
+                           std::to_string(static_cast<int>(comp->ImpostorScreenHeightPercent)));
     }
 
     bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity,
@@ -195,6 +198,15 @@ public:
             {
                 ok = false;
             }
+        }
+        else if (key == "impostorenabled")
+            ok = ParseBool(value, comp.ImpostorEnabled, outError);
+        else if (key == "impostorscreenheightpercent")
+        {
+            int raw = 0;
+            ok = ParseInt(value, raw, outError);
+            if (ok)
+                comp.ImpostorScreenHeightPercent = static_cast<uint8_t>(std::clamp(raw, 0, 100));
         }
         else
             return Scene::ReportUnknownField(ctx, GetComponentName(), property, outError);

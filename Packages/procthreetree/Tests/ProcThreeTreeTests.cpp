@@ -1179,3 +1179,55 @@ TEST(ProcThreeTreeNativeTest, CherryBloomPreservesBrightBlossomAlbedoAndPetalGua
     const auto foliageDoc = MakeFoliageRuntimeMaterialShape();
     EXPECT_TRUE(foliageDoc.properties.contains("petalUvMode"));
 }
+
+TEST(ProcThreeTreeComponentTest, ImpostorSettingsRoundTripSceneSchema)
+{
+    RegisterProcThreeTreeSceneSchemas();
+    ECS::World world;
+    ECS::EntityHandle src = world.CreateEntity();
+
+    Components::ProcThreeTree comp{};
+    EXPECT_FALSE(comp.ImpostorEnabled);
+    EXPECT_EQ(comp.ImpostorScreenHeightPercent, 0u);
+
+    comp.ImpostorEnabled = true;
+    comp.ImpostorScreenHeightPercent = 12u;
+    world.AddComponentImmediate(src, comp);
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("ProcThreeTree");
+    ASSERT_NE(schema, nullptr);
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, src, Scene::SceneWriteContext::WithoutWorld(), lines);
+
+    bool sawEnabled = false;
+    bool sawPercent = false;
+    ECS::EntityHandle dst = world.CreateEntity();
+    const Scene::SceneReadContext rctx{};
+    std::string err;
+    for (const std::string& line : lines)
+    {
+        const size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::string key = line.substr(0, eq);
+        const std::string val = line.substr(eq + 3);
+        const std::string prop = key.rfind("ProcThreeTree.", 0) == 0 ? key.substr(14) : key;
+        if (prop == "impostorEnabled")
+            sawEnabled = true;
+        if (prop == "impostorScreenHeightPercent")
+            sawPercent = true;
+        ASSERT_TRUE(schema->ApplyProperty(world, dst, rctx, prop, val, &err)) << err;
+    }
+    EXPECT_TRUE(sawEnabled);
+    EXPECT_TRUE(sawPercent);
+
+    const auto* restored = world.GetComponent<Components::ProcThreeTree>(dst);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_TRUE(restored->ImpostorEnabled);
+    EXPECT_EQ(restored->ImpostorScreenHeightPercent, 12u);
+
+    ASSERT_TRUE(schema->ApplyProperty(world, dst, rctx, "impostorScreenHeightPercent", "150", &err)) << err;
+    restored = world.GetComponent<Components::ProcThreeTree>(dst);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->ImpostorScreenHeightPercent, 100u);
+}

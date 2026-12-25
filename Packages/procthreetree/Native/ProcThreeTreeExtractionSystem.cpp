@@ -5,6 +5,8 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/Impostors/ImpostorBaker.h"
+#include "Engine/Rendering/Impostors/ImpostorStage.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialVertexAnimation.h"
@@ -14,6 +16,7 @@
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
+#include "Mathematics/Octahedral.h"
 #include "Physics/PhysicsShapes.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "ProcThreeTreeComponent.h"
@@ -23,6 +26,7 @@
 #include "Rendering/Core/GPUInstanceDepthClass.h"
 #include "Rendering/Core/GPUInstanceWorldKey.h"
 #include "Rendering/Core/GPUScene.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
@@ -290,6 +294,18 @@ void SyncColliders(ProcThreeTreeRuntimeState& state,
     }
 }
 
+bool IsImpostorMaterialReady(const Engine::Renderer::Material& material)
+{
+    if (!material.GetGraphicsPipelineId().IsValid())
+        return false;
+    for (uint32_t slot = 0; slot < Engine::Renderer::kTextureSlotArraySize; ++slot)
+    {
+        if (material.IsTextureAwaited(slot))
+            return false;
+    }
+    return true;
+}
+
 } // namespace
 
 ProcThreeTreeExtractionSystem::ProcThreeTreeExtractionSystem(
@@ -299,7 +315,35 @@ ProcThreeTreeExtractionSystem::ProcThreeTreeExtractionSystem(
 {
 }
 
-ProcThreeTreeExtractionSystem::~ProcThreeTreeExtractionSystem() = default;
+ProcThreeTreeExtractionSystem::~ProcThreeTreeExtractionSystem()
+{
+    ClearImpostorState();
+}
+
+void ProcThreeTreeExtractionSystem::UnlinkImpostor(VariantImpostorLink& link)
+{
+    if (m_RenderServices && !link.LinkedMeshes.empty())
+        Engine::Renderer::ImpostorStage::Unlink(*m_RenderServices, link.LinkedMeshes);
+    link.LinkedMeshes.clear();
+    link.LinkedMaterial = 0xFFFFFFFFu;
+    link.SwitchCoverage = -1.0f;
+}
+
+void ProcThreeTreeExtractionSystem::ClearImpostorState()
+{
+    if (m_RenderServices)
+    {
+        for (auto& [hash, link] : m_LinkedImpostors)
+            UnlinkImpostor(link);
+        if (Rendering::GPUScene* scene = m_RenderServices->GetGPUScene())
+        {
+            for (const auto& [instance, owner] : m_ImpostorOwners)
+                scene->SetInstanceImpostorOwner(instance, Rendering::GPUScene::kNoImpostorOwner);
+        }
+    }
+    m_LinkedImpostors.Clear();
+    m_ImpostorOwners.Clear();
+}
 
 void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
@@ -309,14 +353,30 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
     if (!device)
         return;
 
+    const uint64_t deviceGen = device->GetDeviceRebuildGeneration();
+    if (deviceGen != m_DeviceGeneration)
+    {
+        m_DeviceGeneration = deviceGen;
+        m_LinkedImpostors.Clear();
+        m_ImpostorOwners.Clear();
+    }
+
     auto& service = ProcThreeTreeService::Get();
     Rendering::MeshGPURegistry::TableScope registryScope(m_RenderServices->GetMeshGPURegistry());
-    service.Refresh(device->GetDeviceRebuildGeneration());
+    service.Refresh(deviceGen);
 
     m_ChangedCasters.clear();
     service.DrainPendingCasterChanges(world.GetWorldId(), m_ChangedCasters);
 
     std::vector<std::pair<ECS::EntityHandle, Components::LocalBounds>> madeBounds;
+
+    struct WantedImpostorVariant
+    {
+        ProcThreeTreeVariant Variant;
+        float SwitchCoverage = 0.0f;
+    };
+    FlatMap<uint64_t, WantedImpostorVariant> wantedImpostors;
+    FlatMap<uint32_t, uint32_t> desiredOwners;
 
     const std::vector<ProcThreeTreeService::AsyncBuildResult> completedBuilds =
         service.TakeCompletedAsyncBuilds(world.GetWorldId());
@@ -436,6 +496,38 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                        variant.CutWoodMaterialGuid, windInflate, state.CutWoodInstanceIndex, m_ChangedCasters);
             SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.Foliage,
                        variant.FoliageMaterialGuid, windInflate, state.FoliageInstanceIndex, m_ChangedCasters);
+
+            if (comp.ImpostorEnabled && !isInteractive)
+            {
+                std::size_t expectedParts = 0;
+                std::vector<uint32_t> entityInstances;
+                entityInstances.reserve(3);
+                auto trackPart = [&](Rendering::MeshGPUHandle handle, uint32_t instanceIdx) {
+                    if (!handle.IsValid())
+                        return;
+                    ++expectedParts;
+                    if (instanceIdx != Rendering::GPUScene::kInvalidInstanceIndex)
+                        entityInstances.push_back(instanceIdx);
+                };
+                trackPart(variant.Wood, state.WoodInstanceIndex);
+                trackPart(variant.CutWood, state.CutWoodInstanceIndex);
+                trackPart(variant.Foliage, state.FoliageInstanceIndex);
+
+                if (expectedParts > 0 && entityInstances.size() == expectedParts)
+                {
+                    const uint32_t owner = entityInstances.front();
+                    for (uint32_t instIdx : entityInstances)
+                        desiredOwners.InsertOrAssign(instIdx, owner);
+
+                    const float coverage =
+                        static_cast<float>(std::clamp<uint32_t>(comp.ImpostorScreenHeightPercent, 0u, 100u)) / 100.0f;
+                    if (WantedImpostorVariant* existing = wantedImpostors.Find(variant.Hash))
+                        existing->SwitchCoverage = std::max(existing->SwitchCoverage, coverage);
+                    else
+                        wantedImpostors.InsertOrAssign(variant.Hash, WantedImpostorVariant{variant, coverage});
+                }
+            }
+
             if (!isInteractive)
                 SyncColliders(state, comp, variant, xf);
 
@@ -446,6 +538,117 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
     for (const auto& [entity, bounds] : madeBounds)
     {
         world.AddComponent(entity, bounds);
+    }
+
+    if (Rendering::GPUScene* gpuScene = m_RenderServices->GetGPUScene())
+    {
+        for (const auto& [instIdx, owner] : m_ImpostorOwners)
+        {
+            if (!desiredOwners.Find(instIdx))
+                gpuScene->SetInstanceImpostorOwner(instIdx, Rendering::GPUScene::kNoImpostorOwner);
+        }
+        for (const auto& [instIdx, owner] : desiredOwners)
+            gpuScene->SetInstanceImpostorOwner(instIdx, owner);
+        m_ImpostorOwners = std::move(desiredOwners);
+    }
+
+    std::vector<uint64_t> staleLinks;
+    for (auto& [hash, link] : m_LinkedImpostors)
+    {
+        if (!wantedImpostors.Find(hash))
+        {
+            UnlinkImpostor(link);
+            staleLinks.push_back(hash);
+        }
+    }
+    for (uint64_t hash : staleLinks)
+        m_LinkedImpostors.Erase(hash);
+
+    if (!wantedImpostors.Empty())
+    {
+        auto& stage = m_RenderServices->EnsureFeature<Engine::Renderer::ImpostorStage>();
+        stage.EnsureCardMesh(*m_RenderServices);
+        auto& baker = m_RenderServices->EnsureFeature<Engine::Renderer::ImpostorBaker>();
+        const auto& materials = m_RenderServices->Materials().Registry();
+        std::vector<const Engine::Renderer::Material*> cards;
+
+        for (const auto& [hash, wanted] : wantedImpostors)
+        {
+            const ProcThreeTreeVariant& variant = wanted.Variant;
+            Engine::Renderer::ImpostorBakeRequest request{};
+            request.Key.MeshHash = variant.Hash;
+            request.Key.MaterialHash = Hashing::kFnv1a64OffsetBasis;
+            request.Key.Layout = Mathematics::OctahedralLayout::Hemisphere;
+            request.Center = variant.Bounds.center;
+            request.Radius = std::max(0.05f, variant.Bounds.Radius());
+
+            std::vector<Rendering::MeshGPUHandle> partHandles;
+            partHandles.reserve(3);
+            bool allReady = true;
+            bool hasTwoSidedCutout = false;
+            auto appendPart = [&](Rendering::MeshGPUHandle handle, const GUID& matGuid) {
+                if (!handle.IsValid())
+                    return;
+                const auto* mat = !matGuid.IsNull() ? materials.Find(matGuid) : nullptr;
+                if (!mat || !IsImpostorMaterialReady(*mat))
+                {
+                    allReady = false;
+                    return;
+                }
+                request.Key.MaterialHash = Hashing::Fnv1a64(
+                    matGuid.GetData().data(), matGuid.GetData().size(), request.Key.MaterialHash);
+                request.Key.MaterialHash = Hashing::HashCombine(request.Key.MaterialHash, mat->GetContentRevision());
+                request.Key.MaterialHash = Hashing::HashCombine(request.Key.MaterialHash, mat->GetVersion());
+                request.Parts.push_back({handle, matGuid});
+                partHandles.push_back(handle);
+                hasTwoSidedCutout |= mat->IsDoubleSided() && mat->GetAlphaMode() == MaterialAlphaMode::Mask;
+            };
+            appendPart(variant.Wood, variant.WoodMaterialGuid);
+            appendPart(variant.CutWood, variant.CutWoodMaterialGuid);
+            appendPart(variant.Foliage, variant.FoliageMaterialGuid);
+
+            if (!allReady || request.Parts.empty())
+            {
+                if (auto* link = m_LinkedImpostors.Find(hash))
+                    UnlinkImpostor(*link);
+                continue;
+            }
+
+            const Engine::Renderer::ImpostorAtlas atlas = baker.Request(request, *m_RenderServices);
+            const float normalCoherenceWeight = hasTwoSidedCutout ? 0.65f : 1.0f;
+            const GUID cardGuid = GUID::Derive(variant.MeshKey, "procthreetree-impostor-card");
+            const Engine::Renderer::Material* card =
+                Engine::Renderer::ImpostorStage::RegisterCardMaterial(
+                    *m_RenderServices, cardGuid, "ProcThreeTree Impostor", atlas,
+                    request.Center, request.Radius, request.Key.FramesPerSide,
+                    request.Key.Layout, Engine::Renderer::ImpostorCardSource::SceneInstance,
+                    normalCoherenceWeight);
+            const std::vector<uint32_t> meshes =
+                card ? Engine::Renderer::ImpostorStage::PartMeshIndices(*m_RenderServices, partHandles)
+                     : std::vector<uint32_t>{};
+            if (!card || meshes.empty())
+            {
+                if (auto* link = m_LinkedImpostors.Find(hash))
+                    UnlinkImpostor(*link);
+                continue;
+            }
+
+            VariantImpostorLink& link = m_LinkedImpostors.GetOrInsert(hash);
+            if (link.LinkedMaterial != card->GetGpuSceneMaterialIndex() ||
+                link.LinkedMeshes != meshes ||
+                link.SwitchCoverage != wanted.SwitchCoverage)
+            {
+                UnlinkImpostor(link);
+                if (!stage.Link(*m_RenderServices, meshes, *card, wanted.SwitchCoverage))
+                    continue;
+                link.LinkedMaterial = card->GetGpuSceneMaterialIndex();
+                link.LinkedMeshes = meshes;
+                link.SwitchCoverage = wanted.SwitchCoverage;
+            }
+            cards.push_back(card);
+        }
+
+        stage.SubmitCards(*m_RenderServices, world.GetWorldId(), cards);
     }
 
     service.SweepUnusedVariants();

@@ -7,13 +7,18 @@
 // @property vec4 windParams default=1,1,10,0
 // @property float useSceneWindVolumes default=1.0
 
+#ifndef GE_IMPOSTOR_BAKE
 #include "Includes/weather_wind_resolve.glsl"
 #include "Includes/foliage_shadow_sway.glsl"
 #include "Includes/foliage_rain_impact.glsl"
 #include "Includes/vegetation_interaction.glsl"
+#endif
 
 vec3 ModifyVertex(vec3 position, InstanceData inst)
 {
+#if defined(GE_IMPOSTOR_BAKE)
+    return position;
+#else
     if (GE_FoliageShadowIsStill(inst))
         return position;
 
@@ -113,4 +118,5 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     }
 
     return displaced;
+#endif
 }
