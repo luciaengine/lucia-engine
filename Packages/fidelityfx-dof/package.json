@@ -1,9 +1,9 @@
 {
   "name": "fidelityfx-dof",
   "version": "1.1.4",
-  "displayName": "FidelityFX Depth of Field",
+  "displayName": "Depth of Field",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Use AMD FidelityFX Depth of Field to blur scene geometry in front of and behind the camera focus distance.",
+  "description": "Blur scene geometry in front of and behind the camera focus distance. Derived from AMD FidelityFX Depth of Field (MIT License); not affiliated with or endorsed by AMD.",
   "assets": "Assets/"
 }

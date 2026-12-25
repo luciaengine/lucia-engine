@@ -4,7 +4,7 @@
   "displayName": "Compositor",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Create and edit layered images and game textures in a dockable workspace. Combine layers, masks, and adjustments, then export the result for use in your project.",
+  "description": "Create and edit layered images and game textures in a dockable workspace. Combine layers, masks, and adjustments, then export the result for use in your project. Built from MIT-licensed Compositor; not affiliated with its upstream author.",
   "enabledByDefault": true,
   "assets": "",
   "modules": [

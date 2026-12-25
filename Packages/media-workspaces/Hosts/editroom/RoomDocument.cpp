@@ -461,7 +461,14 @@ QStringList RoomDocument::RenderArguments(const QString& output, const QString& 
         arguments << "-map" << "[audio]" << "-c:a" << "aac";
     }
     filters = graph.join(";\n");
-    arguments << "-t" << Number(fullDuration) << "-c:v" << "libx264" << "-pix_fmt" << "yuv420p"
+#if defined(__APPLE__)
+    constexpr const char* kVideoEncoder = "h264_videotoolbox";
+#elif defined(_WIN32)
+    constexpr const char* kVideoEncoder = "h264_mf";
+#else
+    constexpr const char* kVideoEncoder = "libopenh264";
+#endif
+    arguments << "-t" << Number(fullDuration) << "-c:v" << kVideoEncoder << "-pix_fmt" << "yuv420p"
               << "-movflags" << "+faststart" << output;
     return arguments;
 }

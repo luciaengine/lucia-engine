@@ -36,6 +36,17 @@ struct LocalRuntime
     std::string Error;
 };
 
+constexpr const char* PlatformH264Encoder()
+{
+#if defined(__APPLE__)
+    return "h264_videotoolbox";
+#elif defined(_WIN32)
+    return "h264_mf";
+#else
+    return "libopenh264";
+#endif
+}
+
 std::filesystem::path FindLocalProgram(std::string_view name)
 {
     auto path = Platform::FindNativeProgramOnPath(name);
@@ -241,8 +252,8 @@ GenerationResult UpscaleCanvasMedia(const GenerationTask& task, const std::files
     else
         args.insert(args.end(), {"-i", source, "-map", "0:v:0", "-vf", "scale=iw*2:ih*2:flags=lanczos"});
     if (task.Video)
-        args.insert(args.end(), {"-map", anime ? "1:a?" : "0:a?", "-c:a", "copy", "-c:v", "libx264", "-crf", "16",
-                                 "-pix_fmt", "yuv420p", "-movflags", "+faststart"});
+        args.insert(args.end(), {"-map", anime ? "1:a?" : "0:a?", "-c:a", "copy", "-c:v", PlatformH264Encoder(),
+                                 "-b:v", "8000k", "-pix_fmt", "yuv420p", "-movflags", "+faststart"});
     else
         args.insert(args.end(), {"-frames:v", "1"});
     args.push_back(PathToUtf8(file));
@@ -365,7 +376,7 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
                       std::to_string(framing.Left) + ":" + std::to_string(framing.Top);
         filter += ",setsar=1";
         if (!RunFilter(runtime, {"-nostdin", "-v", "error", "-i", PathToUtf8(file), "-vf", filter,
-                "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                "-c:v", PlatformH264Encoder(), "-b:v", "8000k", "-pix_fmt", "yuv420p", "-c:a", "copy",
                 "-movflags", "+faststart", PathToUtf8(output)}, cancel))
             return {{}, cancel.load() ? "Stopped." : "Could not apply the video’s native framing."};
     }

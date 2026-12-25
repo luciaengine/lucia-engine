@@ -1,10 +1,10 @@
 {
   "name": "procthreetree",
   "version": "2.24.0",
-  "displayName": "TreeGen Studio (ProcThreeTree)",
+  "displayName": "TreeGen Studio",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Generate procedural trees, shrubs, wildflowers, crops, ferns, fungi, grass tiles, hanging plants, and rocks from editable recipes. Includes 2,137+ species presets, local English prompt generation, forest scattering, native PBR shaders, LODs, colliders, and asset export.",
+  "description": "Generate procedural trees, shrubs, wildflowers, crops, ferns, fungi, grass tiles, hanging plants, and rocks from editable recipes. Includes 2,137+ species presets, local English prompt generation, forest scattering, native PBR shaders, LODs, colliders, and asset export. Includes MIT-licensed modules from ProcThreeTree and treegen-native; not affiliated with their upstream authors.",
   "enabledByDefault": true,
   "assets": "Assets/",
   "modules": [

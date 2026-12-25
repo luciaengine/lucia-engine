@@ -291,6 +291,51 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/foil/Licenses/NOTICE.txt"
     "${GE_NOTICES_DEST}/Foil/NOTICE.txt")
 _ge_notice_copy(
+    "${GE_SOURCE_DIR}/Licenses/AllWeatherJS.txt"
+    "${GE_NOTICES_DEST}/AllWeatherJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Licenses/WaterShaderLab-MIT.txt"
+    "${GE_NOTICES_DEST}/WaterShaderLab/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Licenses/SierraWater-MIT.txt"
+    "${GE_NOTICES_DEST}/SierraWater/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Licenses/Editroom.txt"
+    "${GE_NOTICES_DEST}/Editroom/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/editroom/Preview/Screenshot-LICENSE.txt"
+    "${GE_NOTICES_DEST}/Editroom/Screenshot-LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Licenses/RaindropFx.txt"
+    "${GE_NOTICES_DEST}/RaindropFx/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Licenses/RaySynapse.txt"
+    "${GE_NOTICES_DEST}/RaySynapse/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/humanoid/Licenses/Humanoit.txt"
+    "${GE_NOTICES_DEST}/Humanoit/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/chromatic-aberration/LICENSE.txt"
+    "${GE_NOTICES_DEST}/ChromaticAberration/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/ThirdParty/MotionMatching/LICENSE.md"
+    "${GE_NOTICES_DEST}/MotionMatching/LICENSE.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Apps/Editor/Assets/Models/Moss/LICENSE.txt"
+    "${GE_NOTICES_DEST}/Moss/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Apps/Editor/Assets/Tools/ThreeJs/GeoloJS/LICENSE.txt"
+    "${GE_NOTICES_DEST}/GeoloJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Tools/Web/StandaloneThree/JOLT-LICENSE.txt"
+    "${GE_NOTICES_DEST}/StandaloneThree/JOLT-LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Tools/Web/StandaloneThree/RECAST-LICENSE.txt"
+    "${GE_NOTICES_DEST}/StandaloneThree/RECAST-LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Tools/Web/StandaloneThree/moss/upstream/LICENSE.txt"
+    "${GE_NOTICES_DEST}/StandaloneThree/Moss-LICENSE.txt")
+_ge_notice_copy(
     "${GE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     "${GE_NOTICES_DEST}/LuciaEngine/THIRD_PARTY_NOTICES.md")
 

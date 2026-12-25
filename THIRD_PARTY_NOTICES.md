@@ -341,3 +341,44 @@ The procedural hash functions used in `shallow_water_surface.frag` originate fro
 (`Copyright (c) 2014 David Hoskins`, MIT License). See
 [`Licenses/WaterShaderLab-MIT.txt`](Licenses/WaterShaderLab-MIT.txt) for both verbatim
 license notices.
+
+## Compositor
+
+Lucia Engine's macOS creative workspace optionally builds and bundles
+[robbietilton/Compositor](https://github.com/robbietilton/Compositor) under the MIT License;
+the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LICENSE.txt`.
+
+## AMD FidelityFX (Depth of Field, Lens, and Denoiser)
+
+- **Depth of Field (`Packages/fidelityfx-dof/`):** Derived from AMD FidelityFX SDK under the MIT License. See [`Packages/fidelityfx-dof/LICENSE.txt`](Packages/fidelityfx-dof/LICENSE.txt).
+- **Lens / Film Grain (`Packages/film-simulation/`):** Derived from AMD FidelityFX SDK under the MIT License. See [`Packages/film-simulation/LICENSE.txt`](Packages/film-simulation/LICENSE.txt).
+- **Denoiser (`ThirdParty/FidelityFX-Denoiser/`):** MIT License. See [`ThirdParty/FidelityFX-Denoiser/LICENSE.txt`](ThirdParty/FidelityFX-Denoiser/LICENSE.txt).
+
+## Runevision Erosion Filter (`ThirdParty/RunevisionErosionFilter/`)
+
+Applied under the Mozilla Public License 2.0 (file-scope copyleft) to
+`Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h` and
+`Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp`. Both files and the license
+text are staged verbatim in `ThirdPartyNotices/Runevision-Erosion-Filter/`.
+
+## Slug (`ThirdParty/Slug/`)
+
+MIT License. See [`ThirdParty/Slug/LICENSE-MIT`](ThirdParty/Slug/LICENSE-MIT) and
+[`ThirdParty/Slug/NOTICE`](ThirdParty/Slug/NOTICE).
+
+## Bundled Fonts (`Apps/Editor/Assets/Fonts/`)
+
+- **Roboto:** Apache License 2.0.
+- **Roboto Mono:** SIL Open Font License 1.1.
+See [`Apps/Editor/Assets/Fonts/LICENSE.txt`](Apps/Editor/Assets/Fonts/LICENSE.txt).
+
+## Test Content (`Tests/EditorHarness/rg2-gate1-content/Assets/Models/Duck/`)
+
+The `Duck.glb` test fixture is used under the SCEA Shared Source License 1.0 (test harness
+content only; not bundled in `Apps/Editor/Assets/`).
+
+## Trademarks
+
+All third-party product names, trademarks, and registered trademarks referenced in notices or
+compatibility documentation belong to their respective owners. Lucia Engine is not affiliated
+with, endorsed by, or sponsored by those third parties.

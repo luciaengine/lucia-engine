@@ -275,11 +275,18 @@ TransferResult ShareVideoPreview(const Connection& connection, const std::filesy
     const TemporaryVideo preview{folder / ("lucia-board-preview-" + GUID::Generate().ToCompactString() + ".mp4")};
     ProcessLaunch launch;
     launch.Executable = PathToUtf8(ffmpeg);
+#if defined(__APPLE__)
+    constexpr const char* kPreviewVideoEncoder = "h264_videotoolbox";
+#elif defined(_WIN32)
+    constexpr const char* kPreviewVideoEncoder = "h264_mf";
+#else
+    constexpr const char* kPreviewVideoEncoder = "libopenh264";
+#endif
     launch.Arguments = {"-nostdin", "-v", "error", "-n", "-i", PathToUtf8(original),
         "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
         "-vf", "setsar=sar=if(gt(sar\\,0)\\,sar\\,1),"
                "scale=w=min(iw\\,720):h=min(ih\\,720):force_original_aspect_ratio=decrease:force_divisible_by=2",
-        "-fpsmax", "30", "-c:v", "libx264", "-preset", "fast", "-crf", "29", "-maxrate", "1500k",
+        "-fpsmax", "30", "-c:v", kPreviewVideoEncoder, "-b:v", "1500k", "-maxrate", "1500k",
         "-bufsize", "3000k", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "80k",
         "-movflags", "+faststart", PathToUtf8(preview.File)};
     CancellableShellProcess process;

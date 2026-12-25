@@ -38,7 +38,7 @@ void EditorVideoPlayerController::OpenIntro()
     if (!m_Modal)
         return;
     auto& assets = EngineCore::GetInstance().GetAssetManager();
-    const auto path = assets.ResolveAssetPath("Branding/LuciaFlameLoop.mp4", "editor");
+    const auto path = assets.ResolveAssetPath("Branding/LuciaFlameLoop.webm", "editor");
     m_Modal->SetOnClose([modal = m_Modal]()
     {
         UIManager* manager = modal->GetOwnerManager();

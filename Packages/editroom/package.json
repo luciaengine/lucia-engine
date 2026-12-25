@@ -4,7 +4,7 @@
   "displayName": "Editroom",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/screenshot.jpg",
-  "description": "Edit video in a dockable timeline workspace. Trim and arrange clips, work with audio and captions, and export the finished edit.",
+  "description": "Edit video in a dockable timeline workspace. Trim and arrange clips, work with audio and captions, and export the finished edit. Built from MIT-licensed Editroom; not affiliated with its upstream author.",
   "enabledByDefault": true,
   "assets": "",
   "modules": [

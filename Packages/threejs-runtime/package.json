@@ -1,10 +1,10 @@
 {
   "name": "threejs-runtime",
   "version": "0.1.0",
-  "displayName": "Three.js Native Runtime",
+  "displayName": "JavaScript 3D Runtime",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Runs Three.js modules directly on Lucia Engine's native Vulkan/Metal renderer via an embedded QuickJS-NG JavaScript runtime, DOM/Web API shims, and shared PageResources bindings.",
+  "description": "Runs Three.js-compatible modules on Lucia Engine's native Vulkan/Metal renderer via an embedded QuickJS-NG JavaScript runtime, DOM/Web API shims, and shared PageResources bindings. Not affiliated with or endorsed by the Three.js project.",
   "enabledByDefault": true,
   "assets": "",
   "modules": [
