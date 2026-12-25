@@ -20,6 +20,18 @@ namespace
 // minutes; the server's own time limit sits above that.
 constexpr const char* kServerTimeoutMs = "660000";
 
+constexpr std::string_view kBlueprintBinTools[] = {
+    "list_goals",
+    "search_techniques",
+    "show_techniques",
+    "get_guide",
+    "get_prompt",
+    "compare_implementations",
+    "list_packs",
+    "list_changes",
+    "read_comments",
+};
+
 std::filesystem::path ConfigFile(uint64_t conversation)
 {
     std::error_code error;
@@ -38,6 +50,11 @@ std::string JoinNames(const std::vector<std::string>& names)
     return joined;
 }
 } // namespace
+
+std::span<const std::string_view> AssistantAttachment::BlueprintBinReadOnlyTools()
+{
+    return kBlueprintBinTools;
+}
 
 std::filesystem::path AssistantAttachment::StagedServerScript()
 {
@@ -84,16 +101,27 @@ std::optional<AgentToolAttachment> AssistantAttachment::Write(std::string node, 
     };
     attachment.ConfigFile = ConfigFile(conversation);
 
+    RemoteMcpServer blueprintBin;
+    blueprintBin.Name = std::string(kBlueprintBinServerName);
+    blueprintBin.Url = std::string(kBlueprintBinMcpUrl);
+    for (const std::string_view tool : kBlueprintBinTools)
+        blueprintBin.ToolNames.emplace_back(tool);
+    attachment.RemoteServers.push_back(std::move(blueprintBin));
+
     nlohmann::json environment = nlohmann::json::object();
     for (const auto& [name, value] : attachment.Environment)
         environment[name] = value;
-    const nlohmann::json config = {
-        {"mcpServers",
-         {{attachment.ServerName,
-           {{"type", "stdio"},
-            {"command", attachment.Node},
-            {"args", nlohmann::json::array({attachment.ServerScript})},
-            {"env", environment}}}}}};
+    nlohmann::json mcpServers = {
+        {attachment.ServerName,
+         {{"type", "stdio"},
+          {"command", attachment.Node},
+          {"args", nlohmann::json::array({attachment.ServerScript})},
+          {"env", environment}}}};
+    for (const RemoteMcpServer& remote : attachment.RemoteServers)
+    {
+        mcpServers[remote.Name] = {{"type", "http"}, {"url", remote.Url}};
+    }
+    const nlohmann::json config = {{"mcpServers", std::move(mcpServers)}};
 
     std::error_code error;
     std::filesystem::create_directories(attachment.ConfigFile.parent_path(), error);

@@ -38,7 +38,15 @@ namespace GameEngine
 namespace
 {
 constexpr const char* kSystemPrompt =
-    "You are the AI Assistant inside a game engine's editor. Answer concisely and practically.";
+    "You are the AI Assistant inside a game engine's editor. Answer concisely and practically. "
+    "Blueprint Bin (https://blueprintbin.com) is open in the editor's Web panel under the Blueprint Bin tab "
+    "as a catalog of game-engine techniques, implementation guides, algorithms, and handoff prompts you can "
+    "reference on demand when implementing features in Lucia Engine.";
+
+constexpr const char* kBlueprintBinToolsLine =
+    " You also have read-only access to Blueprint Bin through the blueprintbin MCP tools "
+    "(list_goals, search_techniques, show_techniques, get_guide, get_prompt, compare_implementations, "
+    "list_packs, list_changes, read_comments) to look up guides and implement techniques on demand.";
 
 // The system prompt's line for a turn that has the editor's tools, naming the mode and
 // what it lets run, so the model plans for it.
@@ -623,6 +631,11 @@ void AgentConversationController::AttachTools(TurnInFlight& turn)
     }
     turn.Request.Tools = &*turn.Tools;
     turn.Request.SystemPrompt += ModeLine(m_Mode);
+    const auto hasBlueprintBin = std::any_of(
+        turn.Tools->RemoteServers.begin(), turn.Tools->RemoteServers.end(),
+        [](const RemoteMcpServer& remote) { return remote.Name == AssistantAttachment::kBlueprintBinServerName; });
+    if (hasBlueprintBin)
+        turn.Request.SystemPrompt += kBlueprintBinToolsLine;
     gate.StartTurn(m_GateSession, turn.Turn);
 }
 

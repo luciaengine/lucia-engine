@@ -89,7 +89,10 @@ TEST(AssistantAttachmentTests, AClaudeTurnGetsTheEditorsServerAndOnlyTheAssistan
     EXPECT_NE(reply.find(" --tools  --strict-mcp-config "), std::string::npos) << reply;
     EXPECT_NE(reply.find(" --permission-prompts none "), std::string::npos) << reply;
     const std::vector<std::string> attachedNames = AssistantTools::AttachedNames();
-    EXPECT_EQ(ValueAfter(reply, "--allowedTools"), Joined(attachedNames, "mcp__editor_assistant__"));
+    std::string expectedAllowed = Joined(attachedNames, "mcp__editor_assistant__");
+    for (const std::string_view tool : AssistantAttachment::BlueprintBinReadOnlyTools())
+        expectedAllowed += ",mcp__blueprintbin__" + std::string(tool);
+    EXPECT_EQ(ValueAfter(reply, "--allowedTools"), expectedAllowed);
     const std::string configPath = ValueAfter(reply, "--mcp-config");
     ASSERT_EQ(std::filesystem::path(configPath), attached.Tools.ConfigFile);
 
@@ -105,6 +108,12 @@ TEST(AssistantAttachmentTests, AClaudeTurnGetsTheEditorsServerAndOnlyTheAssistan
     EXPECT_EQ(server["env"]["GE_MCP_IPC_TIMEOUT_MS"], "660000");
     EXPECT_EQ(server["env"]["GE_PROJECT_ROOT"], kProject.string());
     EXPECT_EQ(attachedNames.size(), AssistantTools::All().size() - 12u) << "every tool but the twelve denied ones";
+
+    const nlohmann::json& remote = config["mcpServers"]["blueprintbin"];
+    EXPECT_EQ(remote["type"], "http");
+    EXPECT_EQ(remote["url"], "https://blueprintbin.com/api/mcp");
+    EXPECT_EQ(expectedAllowed.find("mcp__blueprintbin__add_comment"), std::string::npos);
+    EXPECT_EQ(expectedAllowed.find("mcp__blueprintbin__vote_implementation"), std::string::npos);
 }
 
 TEST(AssistantAttachmentTests, ACodexTurnIgnoresTheUsersConfigurationAndDefinesTheServerInline)
@@ -120,6 +129,9 @@ TEST(AssistantAttachmentTests, ACodexTurnIgnoresTheUsersConfigurationAndDefinesT
     std::string enabled;
     for (const std::string& name : AssistantTools::AttachedNames())
         enabled += (enabled.empty() ? "\"" : ", \"") + name + "\"";
+    std::string remoteEnabled;
+    for (const std::string_view name : AssistantAttachment::BlueprintBinReadOnlyTools())
+        remoteEnabled += (remoteEnabled.empty() ? "\"" : ", \"") + std::string(name) + "\"";
     const std::vector<std::string> expected = {
         "exec", "--json", "--skip-git-repo-check", "-s", "read-only", "--ignore-user-config",
         "-c", key + "command=\"" + attached.Tools.Node + "\"",
@@ -131,6 +143,9 @@ TEST(AssistantAttachmentTests, ACodexTurnIgnoresTheUsersConfigurationAndDefinesT
         "-c", key + "enabled_tools=[" + enabled + "]",
         "-c", key + "default_tools_approval_mode=\"approve\"",
         "-c", key + "tool_timeout_sec=660",
+        "-c", "mcp_servers.blueprintbin.url=\"https://blueprintbin.com/api/mcp\"",
+        "-c", "mcp_servers.blueprintbin.enabled_tools=[" + remoteEnabled + "]",
+        "-c", "mcp_servers.blueprintbin.default_tools_approval_mode=\"approve\"",
         "-"};
     // TOML basic strings: a Windows path's backslashes are escaped.
     std::vector<std::string> escaped = expected;

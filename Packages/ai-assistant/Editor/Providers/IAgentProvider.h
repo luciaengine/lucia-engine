@@ -16,6 +16,17 @@ namespace GameEngine
 {
 class CancelToken;
 
+/// A remote HTTP MCP server attached alongside the editor's local stdio server.
+struct RemoteMcpServer
+{
+    /// The server's name in the CLI's configuration (for example `blueprintbin`).
+    std::string Name;
+    /// Streamable HTTP endpoint URL.
+    std::string Url;
+    /// Bare names of the tools allowed on this server.
+    std::vector<std::string> ToolNames;
+};
+
 /// The editor's MCP server, attached to a turn so the model can call the editor's
 /// tools. The provider adds it to the CLI's launch; the server lives as long as the turn.
 struct AgentToolAttachment
@@ -30,6 +41,8 @@ struct AgentToolAttachment
     std::vector<std::pair<std::string, std::string>> Environment;
     /// The tools the CLI may call, by their bare names.
     std::vector<std::string> ToolNames;
+    /// Additional remote read-only HTTP MCP servers attached alongside the editor server.
+    std::vector<RemoteMcpServer> RemoteServers;
     /// The configuration file holding the server's definition, written by the editor
     /// for this turn; a CLI that reads a file reads this one.
     std::filesystem::path ConfigFile;

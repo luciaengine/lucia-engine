@@ -59,6 +59,23 @@ std::vector<std::string> ServerOverrides(const AgentToolAttachment& tools)
         arguments.push_back("-c");
         arguments.push_back(entry);
     }
+    for (const RemoteMcpServer& remote : tools.RemoteServers)
+    {
+        const std::string remoteKey = "mcp_servers." + remote.Name + ".";
+        std::string remoteEnabled;
+        for (const std::string& tool : remote.ToolNames)
+            remoteEnabled += (remoteEnabled.empty() ? "\"" : ", \"") + tool + "\"";
+        const std::string remoteEntries[] = {
+            remoteKey + "url=" + TomlString(remote.Url),
+            remoteKey + "enabled_tools=[" + remoteEnabled + "]",
+            remoteKey + "default_tools_approval_mode=\"approve\"",
+        };
+        for (const std::string& entry : remoteEntries)
+        {
+            arguments.push_back("-c");
+            arguments.push_back(entry);
+        }
+    }
     return arguments;
 }
 

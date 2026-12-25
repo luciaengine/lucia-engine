@@ -28,8 +28,38 @@ std::string_view BareName(std::string_view name)
     return tool ? tool->Name : name;
 }
 
+constexpr std::string_view kBlueprintBinPrefix = "mcp__blueprintbin__";
+
+std::string_view BlueprintBinActionWords(std::string_view name)
+{
+    if (!name.starts_with(kBlueprintBinPrefix))
+        return {};
+    const std::string_view bare = name.substr(kBlueprintBinPrefix.size());
+    if (bare == "list_goals")
+        return "Blueprint Bin · List goals";
+    if (bare == "search_techniques")
+        return "Blueprint Bin · Search techniques";
+    if (bare == "show_techniques")
+        return "Blueprint Bin · Show techniques";
+    if (bare == "get_guide")
+        return "Blueprint Bin · Read guide";
+    if (bare == "get_prompt")
+        return "Blueprint Bin · Get prompt";
+    if (bare == "compare_implementations")
+        return "Blueprint Bin · Compare implementations";
+    if (bare == "list_packs")
+        return "Blueprint Bin · List packs";
+    if (bare == "list_changes")
+        return "Blueprint Bin · List changes";
+    if (bare == "read_comments")
+        return "Blueprint Bin · Read comments";
+    return {};
+}
+
 std::string ActionWords(std::string_view name)
 {
+    if (const std::string_view remote = BlueprintBinActionWords(name); !remote.empty())
+        return std::string(remote);
     const AssistantTool* tool = AssistantTools::Find(name);
     return std::string(tool ? tool->Action : name);
 }
@@ -332,6 +362,10 @@ AgentCallRowModel RowOfUnreceived(const ToolCall& call)
         row.Summary.push_back(AgentCallPiece::Words(outcome));
         row.Glyph = Mark::Refused;
         row.UndoState = "nothing changed";
+    }
+    else if (!BlueprintBinActionWords(call.Name).empty())
+    {
+        row.Glyph = Mark::ViewOnly;
     }
     row.Details = DetailLines(call.Name, call.InputJson, nullptr);
     if (!call.Error.empty())

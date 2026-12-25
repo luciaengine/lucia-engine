@@ -1195,6 +1195,21 @@ TEST(AiAssistantPanelTests, TheProgramsOwnReadOfAProjectImageShowsAsARowOfItsOwn
     EXPECT_EQ(rows[1].UndoState, "nothing changed");
 }
 
+TEST(AiAssistantPanelTests, BlueprintBinRemoteReadOnlyCallsFormatCleanly)
+{
+    constexpr uint64_t kTurn = 5;
+    const ToolCall reported[] = {
+        {"mcp__blueprintbin__get_guide", R"({"id":"branch-collar-welding"})", "bb1", ToolCallEnd::Unknown, ""},
+        {"mcp__blueprintbin__search_techniques", R"({"query":"water"})", "bb2", ToolCallEnd::Failed, "timeout"}};
+
+    const std::vector<AgentCallRowModel> rows = AgentCallRowModel::For(reported, {}, kTurn, {});
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[0].Action, "Blueprint Bin · Read guide");
+    EXPECT_EQ(rows[0].Glyph, AgentCallRowModel::Mark::ViewOnly);
+    EXPECT_EQ(rows[1].Action, "Blueprint Bin · Search techniques");
+    EXPECT_EQ(rows[1].Glyph, AgentCallRowModel::Mark::Refused);
+}
+
 // A call that ran because the user allowed it says so; calls folded into one row name a
 // subject they share once.
 TEST(AiAssistantPanelTests, AnAllowedCallSaysSoAndAFoldNamesARepeatedSubjectOnce)

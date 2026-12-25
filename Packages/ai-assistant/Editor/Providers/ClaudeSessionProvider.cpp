@@ -168,6 +168,11 @@ std::vector<std::string> ClaudeSessionProvider::TurnArguments(const AgentTurnReq
         std::string allowed;
         for (const std::string& tool : request.Tools->ToolNames)
             allowed += (allowed.empty() ? "" : ",") + ("mcp__" + request.Tools->ServerName + "__" + tool);
+        for (const RemoteMcpServer& remote : request.Tools->RemoteServers)
+        {
+            for (const std::string& tool : remote.ToolNames)
+                allowed += (allowed.empty() ? "" : ",") + ("mcp__" + remote.Name + "__" + tool);
+        }
         arguments.insert(arguments.end(),
                          {"--mcp-config", request.Tools->ConfigFile.string(), "--allowedTools", allowed});
     }

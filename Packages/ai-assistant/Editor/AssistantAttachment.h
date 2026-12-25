@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -19,6 +20,10 @@ class CliSessionProvider;
 class AssistantAttachment
 {
 public:
+    static constexpr std::string_view kBlueprintBinServerName = "blueprintbin";
+    static constexpr std::string_view kBlueprintBinMcpUrl = "https://blueprintbin.com/api/mcp";
+    static std::span<const std::string_view> BlueprintBinReadOnlyTools();
+
     /// The server script that the McpServer target stages in the editor's content root
     /// (ApplicationPaths::InstallContentRootFor: Contents/Resources inside a macOS bundle).
     static std::filesystem::path StagedServerScript();
