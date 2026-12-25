@@ -6,6 +6,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -49,17 +50,20 @@ private:
     void PopulateDropdowns();
     void SwitchTab(const std::string& tabId);
     void RefreshCatalog();
-    void AppendNextLibraryBatch(size_t batchSize);
-    void EnsureLibraryBatchLoaded();
+    void UpdateLibraryVirtualWindow(bool forceRebuild = false);
+    void QueuePrewarmForWindow(size_t startIdx, size_t endIdx);
+    std::string GetActiveVariant() const;
     void SetStatus(const std::string& msg);
     void SpawnSpecies(const std::string& species, const std::string& recipeJson);
     void ApplyRecipeToSelected(const std::string& recipeJson, const std::string& description);
     void ApplySelectedRecipePatch(const std::string& jsonPatch, const std::string& description);
     void SelectCatalogPreset(const std::string& species);
     void UpdateSelectedCatalogClasses();
+    void EnsurePreviewSourceRegistered();
     void EnsurePreviewWorkerStarted();
     void StopPreviewWorker();
     void ApplyPreviewGlbOnUiThread(uint64_t seq, const std::filesystem::path& glbPath);
+    void RegisterPrewarmedGlbOnUiThread(const std::filesystem::path& glbPath);
 
     // Controls
     WeakRef<Label> m_LibCountLabel;
@@ -70,7 +74,9 @@ private:
     WeakRef<Dropdown> m_LibSort;
     WeakRef<Button> m_LibFavToggle;
     WeakRef<Button> m_LibViewToggle;
+    WeakRef<UIElement> m_LibTopSpacer;
     WeakRef<UIElement> m_LibList;
+    WeakRef<UIElement> m_LibBottomSpacer;
 
     WeakRef<TextArea> m_DescInput;
     WeakRef<Label> m_DescOutput;
@@ -97,7 +103,14 @@ private:
 
     ProcThreeTree::CatalogMeta m_Meta;
     std::vector<ProcThreeTree::CatalogEntry> m_FilteredItems;
-    size_t m_RenderedCount = 0;
+    size_t m_VisibleStart = 0;
+    size_t m_VisibleEnd = 0;
+    size_t m_VisibleColumns = 0;
+    bool m_VisibleGridView = true;
+    float m_MeasuredCardWidth = 112.0f;
+    float m_MeasuredCardHeight = 172.0f;
+    float m_MeasuredRowHeight = 64.0f;
+    bool m_PreviewCachePruned = false;
     std::vector<ProcThreeTree::ShaderPresetInfo> m_ShaderPresets;
     std::unordered_set<std::string> m_Favourites;
     bool m_OnlyFavourites = false;
@@ -119,6 +132,7 @@ private:
     std::condition_variable m_PreviewCv;
     std::thread m_PreviewWorker;
     std::optional<PreviewRequest> m_PendingPreview;
+    std::deque<PreviewRequest> m_PrewarmQueue;
     bool m_PreviewStop = false;
     uint64_t m_PreviewRequestSeq = 0;
 };

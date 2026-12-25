@@ -145,7 +145,10 @@ ResolvedLodSettings ResolveLodSettings(AssetManager* assetManager,
         return ResolveLodSettings(LodAssetSettings{}, global);
     const LodAssetSettings perAsset =
         LodAssetSettings::Load(assetManager->GetRegistry(), assetPath);
-    return ResolveLodSettings(perAsset, global);
+    ResolvedLodSettings resolved = ResolveLodSettings(perAsset, global);
+    if (perAsset.UseGlobal && !assetManager->GetRegistry().GetSourceAutoGenerateModelLods(assetPath))
+        resolved.Generate = false;
+    return resolved;
 }
 
 } // namespace GameEngine

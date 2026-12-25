@@ -45,8 +45,10 @@ namespace GameEngine::ProcThreeTreeEditor
 namespace
 {
 
-constexpr size_t kLibraryBatchSize = 60u;
-constexpr float kLibraryScrollPrefetchPx = 400.0f;
+constexpr size_t kLibraryOverscanRows = 2u;
+constexpr size_t kLibraryPrewarmMaxQueued = 24u;
+constexpr size_t kLibraryPrewarmLookahead = 12u;
+constexpr float kLibraryGridGapPx = 6.0f;
 constexpr float kLibraryDragThresholdPx = 5.0f;
 
 bool IsInsideActionsContainer(UIElement* target)
@@ -207,7 +209,37 @@ ProcThreeTreeStudioPanel::~ProcThreeTreeStudioPanel()
 void ProcThreeTreeStudioPanel::OnPostLayout()
 {
     AssetBoundDockPanel::OnPostLayout();
-    EnsureLibraryBatchLoaded();
+    if (m_ActiveTab != "library")
+        return;
+
+    bool metricsChanged = false;
+    if (!m_RenderedCatalogItems.empty())
+    {
+        if (UIElement* first = m_RenderedCatalogItems.front().second.Get())
+        {
+            const float w = first->GetLayoutWidth();
+            const float h = first->GetLayoutHeight();
+            if (m_GridView)
+            {
+                if (w > 40.0f && std::fabs(w - m_MeasuredCardWidth) > 1.0f)
+                {
+                    m_MeasuredCardWidth = w;
+                    metricsChanged = true;
+                }
+                if (h > 40.0f && std::fabs(h - m_MeasuredCardHeight) > 2.0f)
+                {
+                    m_MeasuredCardHeight = h;
+                    metricsChanged = true;
+                }
+            }
+            else if (h > 20.0f && std::fabs(h - m_MeasuredRowHeight) > 2.0f)
+            {
+                m_MeasuredRowHeight = h;
+                metricsChanged = true;
+            }
+        }
+    }
+    UpdateLibraryVirtualWindow(metricsChanged);
 }
 
 void ProcThreeTreeStudioPanel::OnLayoutBound()
@@ -252,7 +284,9 @@ void ProcThreeTreeStudioPanel::BindControls()
     m_LibSort = FindById<Dropdown>("ptt-lib-sort"_sid);
     m_LibFavToggle = FindById<Button>("ptt-lib-fav-toggle"_sid);
     m_LibViewToggle = FindById<Button>("ptt-lib-view-toggle"_sid);
+    m_LibTopSpacer = FindById<UIElement>("ptt-lib-top-spacer"_sid);
     m_LibList = FindById<UIElement>("ptt-lib-list"_sid);
+    m_LibBottomSpacer = FindById<UIElement>("ptt-lib-bottom-spacer"_sid);
 
     m_DescInput = FindById<TextArea>("ptt-desc-input"_sid);
     m_DescOutput = FindById<Label>("ptt-desc-output"_sid);
@@ -316,7 +350,7 @@ void ProcThreeTreeStudioPanel::BindControls()
         });
     }
     if (auto* sv = m_LibScroll.Get())
-        sv->SetOnScrollChanged([this](float, float) { EnsureLibraryBatchLoaded(); });
+        sv->SetOnScrollChanged([this](float, float) { UpdateLibraryVirtualWindow(false); });
     if (auto* dd = m_LibVariant.Get())
     {
         dd->SetAutoWidthPopup(true);
@@ -800,6 +834,20 @@ void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
     }
 }
 
+std::string ProcThreeTreeStudioPanel::GetActiveVariant() const
+{
+    if (auto* dd = m_LibVariant.Get(); dd && dd->GetSelectedIndex() > 0)
+    {
+        static const char* kVars[] = {
+            "old", "winter", "dead", "charred", "lightning", "storm",
+            "snow", "moss", "pollarded", "pruned", "uprooted"};
+        const size_t i = static_cast<size_t>(dd->GetSelectedIndex() - 1);
+        if (i < std::size(kVars))
+            return kVars[i];
+    }
+    return {};
+}
+
 void ProcThreeTreeStudioPanel::RefreshCatalog()
 {
     auto* list = m_LibList.Get();
@@ -808,18 +856,23 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
     list->RemoveAllChildren();
     m_RenderedCatalogItems.clear();
     m_FilteredItems.clear();
-    m_RenderedCount = 0;
+    m_VisibleStart = 0;
+    m_VisibleEnd = 0;
+    m_VisibleColumns = 0;
+    if (auto* top = m_LibTopSpacer.Get())
+        top->Style().Set(Style::Height, StyleLength::Px(0.0f));
+    if (auto* bottom = m_LibBottomSpacer.Get())
+        bottom->Style().Set(Style::Height, StyleLength::Px(0.0f));
+    {
+        std::lock_guard<std::mutex> lock(m_PreviewMutex);
+        m_PrewarmQueue.clear();
+    }
 
     ProcThreeTree::CatalogFilterQuery q{};
     if (auto* sb = m_LibSearchBar.Get())
         q.Search = sb->GetValue();
     q.Kind = m_SelectedKind;
-    if (auto* dd = m_LibVariant.Get(); dd && dd->GetSelectedIndex() > 0)
-    {
-        static const char* kVars[] = {"old", "winter", "dead", "charred", "lightning", "storm", "snow", "moss", "pollarded", "pruned", "uprooted"};
-        const size_t i = static_cast<size_t>(dd->GetSelectedIndex() - 1);
-        if (i < std::size(kVars)) q.Variant = kVars[i];
-    }
+    q.Variant = GetActiveVariant();
     if (auto* dd = m_LibCategory.Get(); dd && dd->GetSelectedIndex() >= 0)
     {
         const size_t i = static_cast<size_t>(dd->GetSelectedIndex());
@@ -866,32 +919,78 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
     if (auto* sv = m_LibScroll.Get())
         sv->SetScrollY(0.0f);
 
-    AppendNextLibraryBatch(kLibraryBatchSize);
+    UpdateLibraryVirtualWindow(true);
 }
 
-void ProcThreeTreeStudioPanel::EnsureLibraryBatchLoaded()
-{
-    if (m_RenderedCount >= m_FilteredItems.size())
-        return;
-    auto* sv = m_LibScroll.Get();
-    if (!sv)
-        return;
-    const float viewportH = sv->GetViewportHeight();
-    const float contentH = sv->GetContentHeight();
-    if (viewportH <= 0.0f || contentH <= 0.0f)
-        return;
-    if (sv->GetScrollY() + viewportH >= contentH - kLibraryScrollPrefetchPx)
-        AppendNextLibraryBatch(kLibraryBatchSize);
-}
-
-void ProcThreeTreeStudioPanel::AppendNextLibraryBatch(size_t batchSize)
+void ProcThreeTreeStudioPanel::UpdateLibraryVirtualWindow(bool forceRebuild)
 {
     auto* list = m_LibList.Get();
-    if (!list || m_RenderedCount >= m_FilteredItems.size())
+    auto* sv = m_LibScroll.Get();
+    if (!list || !sv)
         return;
 
-    const size_t end = std::min(m_FilteredItems.size(), m_RenderedCount + batchSize);
-    for (size_t idx = m_RenderedCount; idx < end; ++idx)
+    const size_t total = m_FilteredItems.size();
+    if (total == 0u)
+    {
+        if (!m_RenderedCatalogItems.empty())
+        {
+            list->RemoveAllChildren();
+            m_RenderedCatalogItems.clear();
+        }
+        if (auto* top = m_LibTopSpacer.Get())
+            top->Style().Set(Style::Height, StyleLength::Px(0.0f));
+        if (auto* bottom = m_LibBottomSpacer.Get())
+            bottom->Style().Set(Style::Height, StyleLength::Px(0.0f));
+        m_VisibleStart = 0;
+        m_VisibleEnd = 0;
+        m_VisibleColumns = 0;
+        return;
+    }
+
+    float availW = list->GetLayoutWidth();
+    if (availW <= 1.0f)
+        availW = std::max(120.0f, sv->GetViewportWidth() - 14.0f);
+    if (availW <= 1.0f)
+        availW = 960.0f;
+
+    float viewportH = sv->GetViewportHeight();
+    if (viewportH <= 1.0f)
+        viewportH = 400.0f;
+    const float scrollY = std::max(0.0f, sv->GetScrollY());
+
+    size_t columns = 1u;
+    float rowStrideY = m_MeasuredRowHeight;
+    if (m_GridView)
+    {
+        const float cardStrideX = std::max(40.0f, m_MeasuredCardWidth) + kLibraryGridGapPx;
+        columns = std::max<size_t>(1u, static_cast<size_t>(std::floor((availW + kLibraryGridGapPx) / cardStrideX)));
+        rowStrideY = std::max(40.0f, m_MeasuredCardHeight) + kLibraryGridGapPx;
+    }
+
+    const size_t totalRows = (total + columns - 1u) / columns;
+    const size_t firstVisRow = static_cast<size_t>(std::floor(scrollY / rowStrideY));
+    const size_t visRows = static_cast<size_t>(std::ceil(viewportH / rowStrideY)) + 1u;
+    const size_t startRow = (firstVisRow > kLibraryOverscanRows) ? (firstVisRow - kLibraryOverscanRows) : 0u;
+    const size_t endRow = std::min(totalRows, firstVisRow + visRows + kLibraryOverscanRows);
+    const size_t startIdx = std::min(total, startRow * columns);
+    const size_t endIdx = std::min(total, endRow * columns);
+
+    const float topHeight = static_cast<float>(startRow) * rowStrideY;
+    const float bottomHeight = static_cast<float>(totalRows - endRow) * rowStrideY;
+    if (auto* top = m_LibTopSpacer.Get())
+        top->Style().Set(Style::Height, StyleLength::Px(topHeight));
+    if (auto* bottom = m_LibBottomSpacer.Get())
+        bottom->Style().Set(Style::Height, StyleLength::Px(bottomHeight));
+
+    if (!forceRebuild && startIdx == m_VisibleStart && endIdx == m_VisibleEnd &&
+        columns == m_VisibleColumns && m_GridView == m_VisibleGridView)
+        return;
+
+    list->RemoveAllChildren();
+    m_RenderedCatalogItems.clear();
+    m_RenderedCatalogItems.reserve(endIdx - startIdx);
+
+    for (size_t idx = startIdx; idx < endIdx; ++idx)
     {
         const auto& item = m_FilteredItems[idx];
         const std::string species = item.Name;
@@ -995,7 +1094,12 @@ void ProcThreeTreeStudioPanel::AppendNextLibraryBatch(size_t batchSize)
             list->AddChild(std::move(row));
         }
     }
-    m_RenderedCount = end;
+
+    m_VisibleStart = startIdx;
+    m_VisibleEnd = endIdx;
+    m_VisibleColumns = columns;
+    m_VisibleGridView = m_GridView;
+    QueuePrewarmForWindow(startIdx, endIdx);
 }
 
 void ProcThreeTreeStudioPanel::SpawnSpecies(const std::string& species, const std::string& recipeJson)
@@ -1088,6 +1192,62 @@ void ProcThreeTreeStudioPanel::UpdateSelectedCatalogClasses()
     }
 }
 
+void ProcThreeTreeStudioPanel::EnsurePreviewSourceRegistered()
+{
+    if (!m_PreviewCachePruned)
+    {
+        m_PreviewCachePruned = true;
+        ProcThreeTreeAssetExporter::PrunePreviewCacheIfNeeded();
+    }
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    constexpr const char* kPreviewSourceAlias = "procthreetree_preview";
+    if (assets.GetSourceRoot(kPreviewSourceAlias).empty())
+    {
+        AssetSourceDesc source{};
+        source.Alias = kPreviewSourceAlias;
+        source.Root = ProcThreeTreeAssetExporter::ResolvePreviewCacheDir();
+        source.DerivedIdentity = true;
+        source.RequiresScan = false;
+        source.RegisterFileWatcher = false;
+        source.TracksTombstones = false;
+        source.CooksDerivedArtifactsOnMiss = false;
+        source.AutoGenerateModelLods = false;
+        (void)assets.RegisterSource(source);
+    }
+}
+
+void ProcThreeTreeStudioPanel::QueuePrewarmForWindow(size_t startIdx, size_t endIdx)
+{
+    if (m_ActiveTab != "library" || m_FilteredItems.empty())
+        return;
+
+    const std::string variant = GetActiveVariant();
+    const size_t lookaheadEnd = std::min(m_FilteredItems.size(), endIdx + kLibraryPrewarmLookahead);
+    std::deque<PreviewRequest> nextQueue;
+    std::error_code ec;
+    for (size_t i = startIdx; i < lookaheadEnd && nextQueue.size() < kLibraryPrewarmMaxQueued; ++i)
+    {
+        const std::string& species = m_FilteredItems[i].Name;
+        const std::filesystem::path cached =
+            ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(species, variant);
+        if (std::filesystem::exists(cached, ec) && !ec && std::filesystem::file_size(cached, ec) > 0 && !ec)
+            continue;
+        ec.clear();
+        nextQueue.push_back(PreviewRequest{0u, species, variant, {}});
+    }
+
+    if (nextQueue.empty())
+        return;
+
+    EnsurePreviewWorkerStarted();
+    {
+        std::lock_guard<std::mutex> lock(m_PreviewMutex);
+        m_PrewarmQueue = std::move(nextQueue);
+    }
+    m_PreviewCv.notify_one();
+}
+
 void ProcThreeTreeStudioPanel::EnsurePreviewWorkerStarted()
 {
     if (m_PreviewWorker.joinable())
@@ -1099,11 +1259,33 @@ void ProcThreeTreeStudioPanel::EnsurePreviewWorkerStarted()
             PreviewRequest req{};
             {
                 std::unique_lock<std::mutex> lock(m_PreviewMutex);
-                m_PreviewCv.wait(lock, [this]() { return m_PreviewStop || m_PendingPreview.has_value(); });
+                m_PreviewCv.wait(lock, [this]() {
+                    return m_PreviewStop || m_PendingPreview.has_value() || !m_PrewarmQueue.empty();
+                });
                 if (m_PreviewStop)
                     return;
-                req = std::move(*m_PendingPreview);
-                m_PendingPreview.reset();
+                // Always prioritize explicit user click previews over background pre-warming.
+                if (m_PendingPreview.has_value())
+                {
+                    req = std::move(*m_PendingPreview);
+                    m_PendingPreview.reset();
+                }
+                else
+                {
+                    req = std::move(m_PrewarmQueue.front());
+                    m_PrewarmQueue.pop_front();
+                }
+            }
+
+            if (req.RecipeJson.empty())
+            {
+                const std::string overrides = req.Variant.empty()
+                    ? std::string("{}")
+                    : nlohmann::json({{"habit", req.Variant}, {"variant", req.Variant}}).dump();
+                std::string err;
+                if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(
+                        req.Species, overrides, req.RecipeJson, err))
+                    continue;
             }
 
             std::filesystem::path glbPath;
@@ -1112,9 +1294,18 @@ void ProcThreeTreeStudioPanel::EnsurePreviewWorkerStarted()
                     req.Species, req.Variant, req.RecipeJson, glbPath, &err))
                 continue;
 
-            GetPostHandle().Post([this, seq = req.Seq, glbPath]() {
-                ApplyPreviewGlbOnUiThread(seq, glbPath);
-            });
+            if (req.Seq > 0u)
+            {
+                GetPostHandle().Post([this, seq = req.Seq, glbPath]() {
+                    ApplyPreviewGlbOnUiThread(seq, glbPath);
+                });
+            }
+            else
+            {
+                GetPostHandle().Post([this, glbPath]() {
+                    RegisterPrewarmedGlbOnUiThread(glbPath);
+                });
+            }
         }
     });
 }
@@ -1125,10 +1316,17 @@ void ProcThreeTreeStudioPanel::StopPreviewWorker()
         std::lock_guard<std::mutex> lock(m_PreviewMutex);
         m_PreviewStop = true;
         m_PendingPreview.reset();
+        m_PrewarmQueue.clear();
     }
     m_PreviewCv.notify_all();
     if (m_PreviewWorker.joinable())
         m_PreviewWorker.join();
+}
+
+void ProcThreeTreeStudioPanel::RegisterPrewarmedGlbOnUiThread(const std::filesystem::path& glbPath)
+{
+    EnsurePreviewSourceRegistered();
+    Editor::EditorSceneCommands::Get().RegisterImportedAssets({glbPath});
 }
 
 void ProcThreeTreeStudioPanel::ApplyPreviewGlbOnUiThread(uint64_t seq, const std::filesystem::path& glbPath)
@@ -1136,16 +1334,7 @@ void ProcThreeTreeStudioPanel::ApplyPreviewGlbOnUiThread(uint64_t seq, const std
     if (seq != m_PreviewRequestSeq)
         return;
 
-    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
-    constexpr const char* kPreviewSourceAlias = "procthreetree_preview";
-    if (assets.GetSourceRoot(kPreviewSourceAlias).empty())
-    {
-        AssetSourceDesc source{};
-        source.Alias = kPreviewSourceAlias;
-        source.Root = ProcThreeTreeAssetExporter::ResolvePreviewCacheDir();
-        source.DerivedIdentity = true;
-        (void)assets.RegisterSource(source);
-    }
+    EnsurePreviewSourceRegistered();
     Editor::EditorSceneCommands::Get().RegisterImportedAssets({glbPath});
     Editor::EditorSceneCommands::Get().SetAssetPreview(glbPath, true);
 }
@@ -1155,17 +1344,7 @@ void ProcThreeTreeStudioPanel::SelectCatalogPreset(const std::string& species)
     m_SelectedSpecies = species;
     UpdateSelectedCatalogClasses();
 
-    std::string variant;
-    if (auto* dd = m_LibVariant.Get(); dd && dd->GetSelectedIndex() > 0)
-    {
-        static const char* kVars[] = {
-            "old", "winter", "dead", "charred", "lightning", "storm",
-            "snow", "moss", "pollarded", "pruned", "uprooted"};
-        const size_t i = static_cast<size_t>(dd->GetSelectedIndex() - 1);
-        if (i < std::size(kVars))
-            variant = kVars[i];
-    }
-
+    const std::string variant = GetActiveVariant();
     const std::string overrides = variant.empty()
         ? std::string("{}")
         : nlohmann::json({{"habit", variant}, {"variant", variant}}).dump();

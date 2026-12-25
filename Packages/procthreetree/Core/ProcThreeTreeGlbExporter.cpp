@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <limits>
@@ -205,15 +206,40 @@ void AppendPrimitive(const Mesh& mesh,
 
     if (emitVertexColors && mesh.Color0.size() == vCount * 4u)
     {
-        const int colBv =
-            AppendRaw(bin, bufferViews, mesh.Color0.data(), mesh.Color0.size() * sizeof(float), 34962);
-        const int colAcc = pushAccessor(colBv, 5126, vCount, "VEC4");
+        std::vector<uint8_t> colors(vCount * 4u);
+        for (size_t i = 0; i < vCount * 4u; ++i)
+        {
+            const float c = std::clamp(mesh.Color0[i], 0.0f, 1.0f);
+            colors[i] = static_cast<uint8_t>(std::lround(c * 255.0f));
+        }
+        const int colBv = AppendRaw(bin, bufferViews, colors.data(), colors.size(), 34962);
+        const int colAcc = static_cast<int>(accessors.size());
+        accessors.push_back({
+            {"bufferView", colBv},
+            {"componentType", 5121},
+            {"normalized", true},
+            {"count", vCount},
+            {"type", "VEC4"},
+        });
         attrs["COLOR_0"] = colAcc;
     }
 
-    const int idxBv =
-        AppendRaw(bin, bufferViews, mesh.Indices.data(), iCount * sizeof(uint32_t), 34963);
-    const int idxAcc = pushAccessor(idxBv, 5125, iCount, "SCALAR");
+    int idxAcc = -1;
+    if (vCount <= 65535u)
+    {
+        std::vector<uint16_t> idx16(iCount);
+        for (size_t i = 0; i < iCount; ++i)
+            idx16[i] = static_cast<uint16_t>(mesh.Indices[i]);
+        const int idxBv =
+            AppendRaw(bin, bufferViews, idx16.data(), idx16.size() * sizeof(uint16_t), 34963);
+        idxAcc = pushAccessor(idxBv, 5123, iCount, "SCALAR");
+    }
+    else
+    {
+        const int idxBv =
+            AppendRaw(bin, bufferViews, mesh.Indices.data(), iCount * sizeof(uint32_t), 34963);
+        idxAcc = pushAccessor(idxBv, 5125, iCount, "SCALAR");
+    }
 
     primitives.push_back({
         {"attributes", std::move(attrs)},

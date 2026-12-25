@@ -1,3 +1,7 @@
+#include "Assets/AssetManager.h"
+#include "Assets/AssetRegistry.h"
+#include "Assets/LodAssetSettings.h"
+#include "Assets/MeshLODGenerator.h"
 #include "Assets/Packages/PackageCodeDiscovery.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -881,6 +885,22 @@ TEST_F(ProcThreeTreeTest, GlbExporterProducesValidTexturedGlbForTreeAndRock)
     if (!oak.MatParams.HasVertexColorsWood)
         EXPECT_FALSE(oakPrims[0]["attributes"].contains("COLOR_0"));
 
+    // Verify compact GLB packing: normalized uint8 COLOR_0 (5121) and uint16 indices (5123) when vCount <= 65535.
+    const auto& accessors = oakJson["accessors"];
+    for (const auto& prim : oakPrims)
+    {
+        const auto& attrs = prim["attributes"];
+        const size_t posCount = accessors[attrs["POSITION"].get<size_t>()]["count"].get<size_t>();
+        const auto& idxAcc = accessors[prim["indices"].get<size_t>()];
+        EXPECT_EQ(idxAcc["componentType"].get<int>(), posCount <= 65535u ? 5123 : 5125);
+        if (attrs.contains("COLOR_0"))
+        {
+            const auto& colAcc = accessors[attrs["COLOR_0"].get<size_t>()];
+            EXPECT_EQ(colAcc["componentType"].get<int>(), 5121);
+            EXPECT_TRUE(colAcc.value("normalized", false));
+        }
+    }
+
     // Rock preset should also produce a valid GLB.
     GeneratedAsset rock{};
     ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
@@ -895,8 +915,113 @@ TEST_F(ProcThreeTreeTest, GlbExporterProducesValidTexturedGlbForTreeAndRock)
     EXPECT_GT(rockBin, 0u);
     ASSERT_TRUE(rockJson.contains("meshes") && !rockJson["meshes"].empty());
     EXPECT_FALSE(rockJson["meshes"][0]["primitives"].empty());
+    for (const auto& prim : rockJson["meshes"][0]["primitives"])
+    {
+        const auto& rockAccessors = rockJson["accessors"];
+        const auto& attrs = prim["attributes"];
+        const size_t posCount = rockAccessors[attrs["POSITION"].get<size_t>()]["count"].get<size_t>();
+        const auto& idxAcc = rockAccessors[prim["indices"].get<size_t>()];
+        EXPECT_EQ(idxAcc["componentType"].get<int>(), posCount <= 65535u ? 5123 : 5125);
+        if (attrs.contains("COLOR_0"))
+        {
+            const auto& colAcc = rockAccessors[attrs["COLOR_0"].get<size_t>()];
+            EXPECT_EQ(colAcc["componentType"].get<int>(), 5121);
+            EXPECT_TRUE(colAcc.value("normalized", false));
+        }
+    }
+
+    // Synthetic mesh with explicit vertex colors verifies uint8 normalized COLOR_0 packing even when
+    // the Oak/Rock recipe happens to leave HasVertexColors* false.
+    GeneratedAsset colored{};
+    colored.Species = "ColoredQuad";
+    colored.MatParams.IsRock = true;
+    colored.MatParams.HasVertexColorsFoliage = true;
+    colored.Foliage.Vertices.resize(3);
+    colored.Foliage.Vertices[0].Position[0] = 0.0f;
+    colored.Foliage.Vertices[0].Position[1] = 0.0f;
+    colored.Foliage.Vertices[0].Position[2] = 0.0f;
+    colored.Foliage.Vertices[1].Position[0] = 1.0f;
+    colored.Foliage.Vertices[1].Position[1] = 0.0f;
+    colored.Foliage.Vertices[1].Position[2] = 0.0f;
+    colored.Foliage.Vertices[2].Position[0] = 0.0f;
+    colored.Foliage.Vertices[2].Position[1] = 1.0f;
+    colored.Foliage.Vertices[2].Position[2] = 0.0f;
+    colored.Foliage.Indices = {0u, 1u, 2u};
+    colored.Foliage.Color0 = {
+        1.0f, 0.5f, 0.0f, 1.0f,
+        0.0f, 1.0f, 0.25f, 1.0f,
+        0.2f, 0.4f, 0.8f, 0.5f,
+    };
+    const auto coloredGlb = tempDir / "colored.glb";
+    ASSERT_TRUE(ExportGeneratedAssetToGlb(colored, coloredGlb, &err)) << err;
+    nlohmann::json coloredJson;
+    uint32_t coloredBin = 0;
+    ASSERT_TRUE(readGlbJson(coloredGlb, coloredJson, coloredBin));
+    const auto& coloredPrim = coloredJson["meshes"][0]["primitives"][0];
+    ASSERT_TRUE(coloredPrim["attributes"].contains("COLOR_0"));
+    const auto& colAcc = coloredJson["accessors"][coloredPrim["attributes"]["COLOR_0"].get<size_t>()];
+    EXPECT_EQ(colAcc["componentType"].get<int>(), 5121);
+    EXPECT_TRUE(colAcc.value("normalized", false));
+    const auto& idxAcc = coloredJson["accessors"][coloredPrim["indices"].get<size_t>()];
+    EXPECT_EQ(idxAcc["componentType"].get<int>(), 5123);
 
     std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(AssetSourceLodPolicyTest, SourceAutoGenerateModelLodsDisablesGlobalFallback)
+{
+    const LODImportSettings saved = GetLODImportSettings();
+    LODImportSettings enabled = saved;
+    enabled.AutoGenerateOnImport = true;
+    SetLODImportSettings(enabled);
+
+    const auto rootBase = std::filesystem::temp_directory_path() / "lucia-lod-policy-test";
+    const auto previewDir = rootBase / "preview";
+    const auto defaultDir = rootBase / "default";
+    std::error_code ec;
+    std::filesystem::remove_all(rootBase, ec);
+    std::filesystem::create_directories(previewDir, ec);
+    std::filesystem::create_directories(defaultDir, ec);
+
+    const auto previewGlb = previewDir / "oak.glb";
+    const auto defaultGlb = defaultDir / "oak.glb";
+    {
+        std::ofstream f(previewGlb, std::ios::binary);
+        f << "glb";
+    }
+    {
+        std::ofstream f(defaultGlb, std::ios::binary);
+        f << "glb";
+    }
+
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize());
+    AssetSourceDesc previewSource{};
+    previewSource.Alias = "test_preview_no_lods";
+    previewSource.Root = previewDir;
+    previewSource.DerivedIdentity = true;
+    previewSource.RequiresScan = false;
+    previewSource.RegisterFileWatcher = false;
+    previewSource.TracksTombstones = false;
+    previewSource.CooksDerivedArtifactsOnMiss = false;
+    previewSource.AutoGenerateModelLods = false;
+    ASSERT_TRUE(assets.RegisterSource(previewSource));
+
+    AssetSourceDesc defaultSource{};
+    defaultSource.Alias = "test_default_lods";
+    defaultSource.Root = defaultDir;
+    defaultSource.DerivedIdentity = true;
+    defaultSource.RequiresScan = false;
+    defaultSource.RegisterFileWatcher = false;
+    defaultSource.TracksTombstones = false;
+    ASSERT_TRUE(assets.RegisterSource(defaultSource));
+
+    EXPECT_FALSE(ResolveLodSettings(&assets, previewGlb).Generate);
+    EXPECT_TRUE(ResolveLodSettings(&assets, defaultGlb).Generate);
+
+    assets.Shutdown();
+    SetLODImportSettings(saved);
+    std::filesystem::remove_all(rootBase, ec);
 }
 
 TEST(ProcThreeTreeNativeTest, GeometryOnlyPreviewSkipsTextureSynthesis)

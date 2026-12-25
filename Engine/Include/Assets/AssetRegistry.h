@@ -169,6 +169,13 @@ struct AssetSourceDesc
     // through GetDerivedArtifactPolicy.
     bool CooksDerivedArtifactsOnMiss = true;
 
+    // Whether ModelAsset may generate missing LODs at runtime for assets owned by
+    // this source when the asset leaves LodAssetSettings::UseGlobal enabled.
+    // Transient preview mounts disable this so opening a preview GLB never stalls
+    // on mesh simplification. Wired: ResolveLodSettings queries
+    // GetSourceAutoGenerateModelLods.
+    bool AutoGenerateModelLods = true;
+
     // true for CI / headless / shared-volume scenarios. When true, the registry
     // skips persistent writes (no flush, no snapshot, no file-watcher subscription).
     // Already wired: TickPersistence + Shutdown snapshot write skip when IsReadOnly.
@@ -533,6 +540,11 @@ class AssetRegistry
     // lock take. Unknown or unmounted assets refuse both; explicit source
     // ownership wins over root overlap.
     DerivedArtifactPolicy GetDerivedArtifactPolicy(const GUID& guid) const;
+
+    // Whether assets owned by the source for absPath may auto-generate missing
+    // LODs at runtime when using global LOD settings. Defaults to true when
+    // the path is unmounted or unknown.
+    bool GetSourceAutoGenerateModelLods(const std::filesystem::path& absPath) const;
 
     /**
      * @brief Path-based variant of TryGetCacheRoot. Used by derived-artifact
@@ -1388,6 +1400,7 @@ class AssetRegistry
         bool StoreIsSharedAcrossProcesses = false;
         bool InfersTextureImportSettings = true;
         bool CooksDerivedArtifactsOnMiss = true;
+        bool AutoGenerateModelLods = true;
         bool IsReadOnly = false;
         bool TracksTombstones = true;
         bool AggressiveTombstoneCleanup = true;

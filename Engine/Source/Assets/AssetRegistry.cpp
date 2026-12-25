@@ -1873,6 +1873,7 @@ bool AssetRegistry::RegisterSource(const AssetSourceDesc& source)
         entry->StoreIsSharedAcrossProcesses = source.StoreIsSharedAcrossProcesses;
         entry->InfersTextureImportSettings = source.InfersTextureImportSettings;
         entry->CooksDerivedArtifactsOnMiss = source.CooksDerivedArtifactsOnMiss;
+        entry->AutoGenerateModelLods = source.AutoGenerateModelLods;
         entry->IsReadOnly = source.IsReadOnly;
         entry->TracksTombstones = source.TracksTombstones;
         entry->AggressiveTombstoneCleanup = source.AggressiveTombstoneCleanup;
@@ -2453,6 +2454,7 @@ bool AssetRegistry::RebindSource(std::string_view sourceAlias, const AssetSource
     newEntry->StoreIsSharedAcrossProcesses = oldEntry->StoreIsSharedAcrossProcesses;
     newEntry->InfersTextureImportSettings = oldEntry->InfersTextureImportSettings;
     newEntry->CooksDerivedArtifactsOnMiss = oldEntry->CooksDerivedArtifactsOnMiss;
+    newEntry->AutoGenerateModelLods = oldEntry->AutoGenerateModelLods;
     newEntry->IsReadOnly = oldEntry->IsReadOnly;
     newEntry->TracksTombstones = oldEntry->TracksTombstones;
     newEntry->AggressiveTombstoneCleanup = oldEntry->AggressiveTombstoneCleanup;
@@ -2760,6 +2762,20 @@ DerivedArtifactPolicy AssetRegistry::GetDerivedArtifactPolicy(const GUID& guid) 
     return {source->InfersTextureImportSettings, source->CooksDerivedArtifactsOnMiss};
 }
 
+bool AssetRegistry::GetSourceAutoGenerateModelLods(const std::filesystem::path& absPath) const
+{
+    if (absPath.empty())
+        return true;
+
+    std::shared_lock<std::shared_mutex> readLock(m_RegistryMutex);
+    const std::filesystem::path normPath = AssetPaths::NormalizePathForMap(absPath);
+    const auto owner = m_AssetSourceOwner.find(PathMapKey(normPath));
+    const SourceEntry* source = owner != m_AssetSourceOwner.end()
+        ? FindSourceByAlias(owner->second)
+        : FindSourceForPath(absPath);
+    return source ? source->AutoGenerateModelLods : true;
+}
+
 // ------------------------------------------------------------------
 // GetAssetsForSource
 // ------------------------------------------------------------------
@@ -2823,6 +2839,7 @@ std::vector<AssetSourceDesc> AssetRegistry::GetRegisteredSources() const
         desc.StoreIsSharedAcrossProcesses = src->StoreIsSharedAcrossProcesses;
         desc.InfersTextureImportSettings = src->InfersTextureImportSettings;
         desc.CooksDerivedArtifactsOnMiss = src->CooksDerivedArtifactsOnMiss;
+        desc.AutoGenerateModelLods = src->AutoGenerateModelLods;
         desc.IsReadOnly = src->IsReadOnly;
         desc.TracksTombstones = src->TracksTombstones;
         desc.AggressiveTombstoneCleanup = src->AggressiveTombstoneCleanup;

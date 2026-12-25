@@ -93,8 +93,10 @@ void ModelThumbnailHandler::DispatchPreviewLane(WindowState& ws, RenderArm arm,
     if (shown && animates)
         slot.needsOrbitRerender = true;
     // Keep native displayed pixel resolution at every panel size (including full window);
-    // trim excess MSAA only while actively orbiting so both views hold 60 fps.
-    ws.previewView->SetPreferredMaxSamples((animates && !settling) ? 2u : 0u);
+    // trim excess MSAA while orbiting or when auto-rotation is enabled so newly selected
+    // previews compile one pipeline variant instead of swapping samples=4 -> samples=2.
+    const bool wantsOrbitSamples = animates || (s_RotatePreviewsEnabled && !s_ClickPaused);
+    ws.previewView->SetPreferredMaxSamples(wantsOrbitSamples ? 2u : 0u);
     DispatchSlotRender(ws, lane, arm, slot.guid, slotIdx);
 }
 

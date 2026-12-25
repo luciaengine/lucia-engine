@@ -22,7 +22,11 @@
         <UIElement class="ptt-spacer" />
         <Label id="ptt-lib-count" class="ptt-meta" text="0 models" />
       </UIElement>
-      <UIElement id="ptt-lib-list" class="ptt-grid" />
+      <UIElement class="ptt-virt-container">
+        <UIElement id="ptt-lib-top-spacer" class="ptt-virt-spacer" />
+        <UIElement id="ptt-lib-list" class="ptt-grid" />
+        <UIElement id="ptt-lib-bottom-spacer" class="ptt-virt-spacer" />
+      </UIElement>
     </UIElement>
   </ScrollView>
 

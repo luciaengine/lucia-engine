@@ -4,6 +4,8 @@
 #include "ProcThreeTreeGlbExporter.h"
 #include "ProcThreeTreeRuntime.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -299,10 +301,60 @@ ExportOutputSummary ProcThreeTreeAssetExporter::BakeHangingPlant(const std::file
 
 std::filesystem::path ProcThreeTreeAssetExporter::ResolvePreviewCacheDir()
 {
-    const auto dir = std::filesystem::temp_directory_path() / "lucia-procthreetree-preview";
+    const auto dir = std::filesystem::temp_directory_path() / "lucia-procthreetree-preview-v2";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir;
+}
+
+void ProcThreeTreeAssetExporter::PrunePreviewCacheIfNeeded(uint64_t maxBytes)
+{
+    const std::filesystem::path dir = ResolvePreviewCacheDir();
+    struct CachedFile
+    {
+        std::filesystem::path Path;
+        uint64_t Size = 0;
+        std::filesystem::file_time_type Mtime{};
+    };
+    std::vector<CachedFile> files;
+    uint64_t totalBytes = 0;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec))
+    {
+        if (ec)
+            break;
+        if (!entry.is_regular_file(ec) || entry.path().extension() != ".glb")
+        {
+            ec.clear();
+            continue;
+        }
+        const uint64_t sz = entry.file_size(ec);
+        if (ec)
+        {
+            ec.clear();
+            continue;
+        }
+        const auto mtime = entry.last_write_time(ec);
+        if (ec)
+            ec.clear();
+        files.push_back(CachedFile{entry.path(), sz, mtime});
+        totalBytes += sz;
+    }
+    if (totalBytes <= maxBytes)
+        return;
+
+    std::sort(files.begin(), files.end(), [](const CachedFile& a, const CachedFile& b) {
+        return a.Mtime < b.Mtime;
+    });
+    for (const CachedFile& f : files)
+    {
+        if (totalBytes <= maxBytes)
+            break;
+        std::filesystem::remove(f.Path, ec);
+        if (!ec)
+            totalBytes = (totalBytes > f.Size) ? (totalBytes - f.Size) : 0u;
+        ec.clear();
+    }
 }
 
 std::filesystem::path ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(const std::string& species,
@@ -324,6 +376,14 @@ bool ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(const std::string& speci
     if (std::filesystem::exists(outGlbPath, ec) && !ec && std::filesystem::file_size(outGlbPath, ec) > 0 && !ec)
         return true;
 
+    std::string previewRecipe = recipeJson;
+    nlohmann::json parsed = nlohmann::json::parse(recipeJson, nullptr, false);
+    if (parsed.is_object())
+    {
+        parsed["resolution"] = 256;
+        previewRecipe = parsed.dump();
+    }
+
     ProcThreeTree::GenerationOptions opts{};
     opts.GenerateLODs = false;
     opts.GenerateColliders = false;
@@ -331,13 +391,16 @@ bool ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(const std::string& speci
 
     ProcThreeTree::GeneratedAsset asset{};
     std::string error;
-    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GenerateAsset(recipeJson, opts, asset, error))
+    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GenerateAsset(previewRecipe, opts, asset, error))
     {
         if (outError)
             *outError = error;
         return false;
     }
-    return ProcThreeTree::ExportGeneratedAssetToGlb(asset, outGlbPath, outError);
+    const bool ok = ProcThreeTree::ExportGeneratedAssetToGlb(asset, outGlbPath, outError);
+    if (ok)
+        PrunePreviewCacheIfNeeded();
+    return ok;
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

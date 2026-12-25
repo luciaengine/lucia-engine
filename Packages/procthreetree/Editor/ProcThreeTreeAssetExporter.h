@@ -2,6 +2,7 @@
 
 #include "ProcThreeTreeTypes.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -45,6 +46,9 @@ public:
 
     /// Directory holding temporary GLB previews for Library preset selection (never under project Assets/).
     static std::filesystem::path ResolvePreviewCacheDir();
+
+    /// Evicts oldest cached preview GLBs until total cache size is at or below maxBytes.
+    static void PrunePreviewCacheIfNeeded(uint64_t maxBytes = 256ull * 1024ull * 1024ull);
 
     /// Returns the cached preview GLB path for a species + variant pair.
     static std::filesystem::path ResolvePresetPreviewGlbPath(const std::string& species,
