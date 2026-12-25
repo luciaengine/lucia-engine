@@ -78,7 +78,7 @@ bool RemoveModuleBuild(const std::filesystem::path& entry, const std::string& mo
 // register nothing. A build that did not scan (no source changed) has no counts and logs nothing.
 void LogScanMisses(const ComponentScanStats& stats, const NativeBuildConfig& config)
 {
-    if (stats.Reflected == 0)
+    if (stats.Reflected == 0 && config.EditorImportLib.empty())
         Logger::Log::Warning("[NativeScripting] component scan of {} found 0 components — "
                              "check that components inherit {} and are declared in a header",
                              PathToUtf8(config.SourceDir), config.DetectBase);
@@ -784,6 +784,13 @@ NativeBuildResult NativeScriptManager::BuildAndLoad(const NativeBuildConfig& con
     NativeBuildResult result;
     if (!config.PrebuiltDir.empty() && TryLoadPrebuiltPackageModule(config, result))
         return result;
+    if (!config.PrebuiltDir.empty() && config.SourceDir.empty())
+    {
+        result = NativeBuildResult{};
+        LogFail(result, "module '" + config.ModuleName +
+                            "' ships prebuilt binaries only and no compatible binary was found");
+        return result;
+    }
     result = NativeBuildResult{};
     const std::filesystem::path dll = BuildOnly(config, result);
     if (!dll.empty())
@@ -1586,6 +1593,16 @@ void NativeScriptManager::KickBuild()
                     m_OnAfterReload();
                 if (m_OnBuildComplete)
                     m_OnBuildComplete(prebuilt);
+                continue;
+            }
+            if (isPackageModule && config.SourceDir.empty())
+            {
+                NativeBuildResult failed;
+                LogFail(failed, "module '" + config.ModuleName +
+                                    "' ships prebuilt binaries only and no compatible binary was found — skipping source build");
+                RecordModuleOutcomeLocked(config.ModuleName, false);
+                if (m_OnBuildComplete)
+                    m_OnBuildComplete(failed);
                 continue;
             }
         }

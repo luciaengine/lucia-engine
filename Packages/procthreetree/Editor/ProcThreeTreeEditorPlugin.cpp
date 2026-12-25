@@ -92,6 +92,11 @@ public:
             [](const InspectorContext& ctx) { BuildProcThreeTreeInspector(ctx); });
     }
 
+    void OnEditorShutdown() override
+    {
+        UnregisterProcThreeTreeEditorPlugin();
+    }
+
     void BuildHierarchyContextMenu(ContextMenuBuilder& builder,
                                    const Editor::HierarchyContextMenuContext& /*context*/) override
     {
@@ -155,6 +160,7 @@ ProcThreeTreeEditorPlugin& GetPlugin()
     return plugin;
 }
 
+bool s_Registered = false;
 ScopedSubscription s_ToolsMenuSub;
 std::shared_ptr<ProcThreeTreeVirtualLibrary> s_VirtualLibrary;
 
@@ -373,10 +379,15 @@ void RegisterProcThreeTreeEditorPlugin()
 
     Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     RegisterProcThreeTreeViewportTools();
+    s_Registered = true;
 }
 
 void UnregisterProcThreeTreeEditorPlugin()
 {
+    if (!s_Registered)
+        return;
+    s_Registered = false;
+
     Editor::EditorAssetsVirtualLibraryRegistry::Get().UnregisterLibrary(ProcThreeTreeVirtualLibrary::kLibraryId);
     if (s_VirtualLibrary)
     {
@@ -389,6 +400,7 @@ void UnregisterProcThreeTreeEditorPlugin()
         UI::Interaction::GetPayloadTypeId<ProcThreeTreeLibraryDragPayload>());
     UnregisterProcThreeTreeViewportTools();
     s_ToolsMenuSub = {};
+    SetLastActiveSelection(nullptr, {}, nullptr, nullptr);
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

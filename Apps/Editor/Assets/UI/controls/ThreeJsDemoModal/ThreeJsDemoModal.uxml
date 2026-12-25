@@ -12,8 +12,8 @@
           <UIElement class="threejs-demo-row">
             <UIElement class="threejs-demo-row-header">
               <Label class="threejs-demo-row-title" text="Demo script" />
-              <Label id="threejs-check-script-status" class="threejs-demo-badge" text="Missing" />
               <Button id="threejs-demo-choose-script" class="secondary small" text="Choose Script..." />
+              <Label id="threejs-check-script-status" class="threejs-demo-badge" text="Missing" />
             </UIElement>
             <Label id="threejs-check-script-detail" class="threejs-demo-detail" />
           </UIElement>

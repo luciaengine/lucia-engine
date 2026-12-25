@@ -9287,4 +9287,19 @@ TEST(ThreeJsDemoModalTests, MissingRuntimeOnlySchedulesBuildStep)
     EXPECT_NE(plan[0].Command.find("tsc -p tsconfig.build.json"), std::string::npos);
     std::filesystem::remove_all(tempRoot, ec);
 }
+
+TEST(ThreeJsDemoModalTests, ChooseScriptButtonAppearsLeftOfStatusBadge)
+{
+    const std::filesystem::path uxmlPath =
+        std::filesystem::path(GE_THREEJS_SOURCE_ROOT) /
+        "Apps" / "Editor" / "Assets" / "UI" / "controls" / "ThreeJsDemoModal" / "ThreeJsDemoModal.uxml";
+    std::ifstream file(uxmlPath);
+    ASSERT_TRUE(file.good()) << uxmlPath;
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::size_t choosePos = content.find("id=\"threejs-demo-choose-script\"");
+    const std::size_t badgePos = content.find("id=\"threejs-check-script-status\"");
+    ASSERT_NE(choosePos, std::string::npos);
+    ASSERT_NE(badgePos, std::string::npos);
+    EXPECT_LT(choosePos, badgePos);
+}
 #endif

@@ -2755,3 +2755,24 @@ TEST(NativeScriptManager, MultipleAbortPurgeHandlersRunInOrderAndRespectSubscrip
     // Subscription outliving NativeScriptManager resets as a safe no-op.
     survivingOutlived.Reset();
 }
+
+TEST(NativeScriptManager, PrebuiltOnlyPackageWithMissingBinaryFailsWithoutRunningCMake)
+{
+    const GameEngine::TestUtils::ScopedTempDir scratch(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("ge_prebuilt_only_fail"));
+    ns::NativeScriptManager manager;
+    ASSERT_TRUE(manager.Initialize(nullptr));
+
+    ns::NativeBuildConfig config;
+    config.ModuleName = "ClosedPrebuiltOnly";
+    config.PrebuiltDir = scratch.Path() / "missing_prebuilt";
+    config.SourceDir.clear();
+    config.BuildDir = scratch.Path() / "build";
+
+    const ns::NativeBuildResult result = manager.BuildAndLoad(config);
+    EXPECT_FALSE(result.Success());
+    EXPECT_NE(result.Error.find("prebuilt binaries only"), std::string::npos) << result.Error;
+    EXPECT_FALSE(std::filesystem::exists(config.BuildDir));
+
+    manager.Shutdown();
+}
