@@ -371,7 +371,7 @@ private:
             });
             return;
         }
-        const int choice = ShowNativeChoiceDialog("OpenPencil", "Save changes to “" + name + "”?",
+        const int choice = ShowNativeChoiceDialog("Save Changes", "Save changes to “" + name + "”?",
             {"Save", "Don't Save", "Cancel"}, 2);
         send(Json{{"value", choice == 0 ? "save" : choice == 1 ? "discard" : "cancel"}});
     }

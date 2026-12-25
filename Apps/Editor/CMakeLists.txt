@@ -2159,6 +2159,11 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         add_test(NAME RasterStudioBundle
             COMMAND "${CMAKE_COMMAND}" "-DEDITOR_EXECUTABLE_DIR=$<TARGET_FILE_DIR:Editor>"
                 -P "${CMAKE_SOURCE_DIR}/cmake/Tests/RasterStudioBundleTest.cmake")
+        find_program(_ge_node_executable node)
+        if(_ge_node_executable)
+            add_test(NAME RasterStudioBridgeProtocol
+                COMMAND "${_ge_node_executable}" "${CMAKE_SOURCE_DIR}/Tools/Scripts/test-raster-studio-bridge.mjs")
+        endif()
     endif()
 endif()
 ge_add_engine_package_module(GePkgModule_LocalizationEditor

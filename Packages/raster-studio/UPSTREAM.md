@@ -18,8 +18,14 @@
   (`window.luciaPrepareForQuit`) through Lucia's native `SaveSceneAsModal` and
   `SaveSceneChangesModal`.
 - Source maps (`*.map`), marketing preview photos, and the large optional
-  `onnxruntime-web` AI runtime/model chunks are omitted by default to keep the
-  package compact. Pass `--with-ai` to the build script to include them.
+  ONNX WebAssembly/model binaries (`ae86c793c46ed060a6f3.wasm` and `*.onnx`)
+  are omitted by default to keep the package compact. The small MIT-licensed
+  `onnxruntime-web` JavaScript loader chunks (`273.bundle.js`,
+  `a17666a14406a44c54a0.mjs`) remain bundled so **Settings > Raster Studio**
+  can download the runtime and Hugging Face models on demand (IS-Net,
+  Apache-2.0 / MIT ONNX export; MI-GAN, MIT) into the user cache for offline
+  execution. Pass `--with-ai` to the build script to pre-bundle the large
+  binaries locally.
 - Bundled JavaScript and WebAssembly dependency license notices are preserved
   alongside the chunks in `Assets/WebApp/dist/*.LICENSE.txt`.
 

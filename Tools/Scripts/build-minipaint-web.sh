@@ -62,7 +62,8 @@ mkdir -p "$stage/dist" "$stage/images"
 cp "$scratch/source/MIT-LICENSE.txt" "$stage/MIT-LICENSE.txt"
 cp "$scratch/source/index.html" "$stage/index.html"
 
-# Copy built assets, skipping source maps and (unless --with-ai) the large ONNX/AI chunks.
+# Copy built assets, skipping source maps and (unless --with-ai) the large ONNX WASM/model binaries.
+# Keep the tiny MIT onnxruntime-web JS loader chunks so 1-click user downloads work offline later.
 for file in "$scratch/source/dist/"*; do
     name="$(basename "$file")"
     case "$name" in
@@ -70,7 +71,7 @@ for file in "$scratch/source/dist/"*; do
     esac
     if [[ "$with_ai" -eq 0 ]]; then
         case "$name" in
-            *.onnx|ae86c793c46ed060a6f3.wasm|a17666a14406a44c54a0.mjs|a17666a14406a44c54a0.mjs.LICENSE.txt|273.bundle.js|273.bundle.js.LICENSE.txt)
+            *.onnx|ae86c793c46ed060a6f3.wasm)
                 continue
                 ;;
         esac
