@@ -135,6 +135,8 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UIManager/UIManager_Debug.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/WorldSpaceUI.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/SlotAllocator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Accessibility/AccessibilityTypes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Accessibility/AccessibilityTreeBuilder.cpp
 )
 
 # The default stylesheet is compiled into the module (Source/DefaultStylesheet.cpp includes the
@@ -890,6 +892,11 @@ if(BUILD_TESTING)
     #     dispatch. Its own process so a timing never shares a heap with a suite.
     ge_add_ui_test(UIRestyleRelayoutBench
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIRestyleRelayoutBench.cpp)
+
+    # --- UI Accessibility Tree snapshot, incremental diffing, action queue,
+    #     and control dispatch tests.
+    ge_add_ui_test(UIAccessibilityTreeTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIAccessibilityTreeTests.cpp)
 endif()
 
 # Localized controls are part of the engine UI contract.
