@@ -1,0 +1,26 @@
+{
+  "name": "active-ragdoll",
+  "version": "0.1.0",
+  "displayName": "Active Ragdoll",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Procedural multi-limb gait planning, capture-point balance recovery, and protective fall bracing for physically responsive character rigs.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "ActiveRagdoll",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "ActiveRagdoll.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}
