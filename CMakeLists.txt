@@ -1483,6 +1483,7 @@ if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
     add_subdirectory(Packages/threejs-runtime)
 endif()
 add_subdirectory(Packages/procthreetree)
+add_subdirectory(Packages/stylized-rendering)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because

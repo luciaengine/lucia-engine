@@ -1,0 +1,7 @@
+.stylized-rendering-tab-icon {
+    background-image: url("stylized-rendering:UI/stylized-icon.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--ui_color_icon);
+}
