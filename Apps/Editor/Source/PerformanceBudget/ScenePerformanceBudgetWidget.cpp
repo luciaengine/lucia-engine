@@ -33,6 +33,26 @@ constexpr const char* kLayoutAssetPath =
 constexpr const char* kStyleAssetPath =
     "UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css";
 
+std::string_view ShortResolutionTag(TargetResolution resolution)
+{
+    switch (resolution)
+    {
+    case TargetResolution::P720:
+        return "720p";
+    case TargetResolution::P800:
+        return "800p";
+    case TargetResolution::P1080:
+        return "1080p";
+    case TargetResolution::P1440:
+        return "1440p";
+    case TargetResolution::P2160:
+        return "4K";
+    case TargetResolution::Native:
+    default:
+        return {};
+    }
+}
+
 int DropdownIndexForPlatform(TargetPlatform platform)
 {
     switch (platform)
@@ -357,19 +377,31 @@ void ScenePerformanceBudgetWidget::SyncFromState()
         bar->SetValueWithoutNotify(report.LikelihoodPercent);
         PerformanceBudgetPanel::ApplySeverityBarClass(*bar, report.OverallSeverity);
         bar->SetTooltip(std::format(
-            "Estimated {:.0f}% likelihood to hit {} FPS ({:.2f} ms budget) on {} (est. {:.2f} ms)",
+            "Estimated {:.0f}% likelihood to hit {} FPS ({:.2f} ms budget) on {} at {}x{} (est. {:.2f} ms)",
             report.LikelihoodPercent,
             report.TargetFps,
             report.BudgetMs,
             platformName,
+            report.ResolutionWidth,
+            report.ResolutionHeight,
             report.EstimatedFrameMs));
     }
 
     if (Label* label = m_LikelihoodLabel.Get())
     {
-        label->SetText(std::format("{:.0f}%", report.LikelihoodPercent));
-        label->SetTooltip(std::format("Estimated {:.2f} ms / {:.2f} ms budget",
-                                      report.EstimatedFrameMs, report.BudgetMs));
+        const std::string_view resTag =
+            report.RequestedResolution != TargetResolution::Native
+                ? ShortResolutionTag(report.RequestedResolution)
+                : std::string_view{};
+        if (!resTag.empty())
+            label->SetText(std::format("{:.0f}% · {}", report.LikelihoodPercent, resTag));
+        else
+            label->SetText(std::format("{:.0f}%", report.LikelihoodPercent));
+        label->SetTooltip(std::format("Estimated {:.2f} ms / {:.2f} ms budget ({}x{})",
+                                      report.EstimatedFrameMs,
+                                      report.BudgetMs,
+                                      report.ResolutionWidth,
+                                      report.ResolutionHeight));
     }
 
     PerformanceBudgetPanel::SetElementVisible(m_WarningButton.Get(), report.HasWarnings());

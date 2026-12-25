@@ -1615,7 +1615,7 @@ bool IsEditorOverheadRenderPass(std::string_view passName)
     if (passName.empty())
         return false;
 
-    static constexpr std::array<std::string_view, 22> kExcludedSubstrings = {{
+    static constexpr std::array<std::string_view, 25> kExcludedSubstrings = {{
         "EditorUI",
         "Editor.",
         "ImGui",
@@ -1625,6 +1625,9 @@ bool IsEditorOverheadRenderPass(std::string_view passName)
         "Thumbnail",
         "Preview",
         "FinalComposite",
+        "FinalSRGBEncode",
+        "UI Overlay",
+        ".Finalized",
         "Picking",
         "Selection",
         "Outline",
@@ -2161,13 +2164,20 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         sample.SkinnedMeshCount);
 
     // 2. Shadows & Lighting
-    float shadowsLightingMs =
+    const float shadowCasterScale = sample.ShadowCastingMeshCount == 0u
+        ? 0.12f
+        : std::clamp(0.30f + 0.70f * (static_cast<float>(sample.ShadowCastingMeshCount) / 20.0f), 0.30f, 1.0f);
+    const float shadowMapMs =
         (static_cast<float>(sample.DirectionalShadowCascades) * profile->ShadowCascadeMs +
-         static_cast<float>(sample.PunctualShadowLightCount) * profile->PunctualShadowLightMs +
-         (static_cast<float>(sample.ShadowCastingMeshCount) / 100.0f) * profile->ShadowCasterPerHundredMs +
-         static_cast<float>(sample.ActiveLightCount) * profile->ActiveLightMs +
+         static_cast<float>(sample.PunctualShadowLightCount) * profile->PunctualShadowLightMs) *
+            shadowCasterScale +
+        (static_cast<float>(sample.ShadowCastingMeshCount) / 100.0f) * profile->ShadowCasterPerHundredMs;
+    const float screenLightingMs =
+        (static_cast<float>(sample.ActiveLightCount) * profile->ActiveLightMs +
          static_cast<float>(sample.DdgiVolumeCount) * profile->DdgiVolumeMs) *
         shadingFactor;
+    // Shadow map rasterization uses fixed atlas resolution; only the screen-space shadow resolve (~15%) scales with viewport pixels.
+    float shadowsLightingMs = shadowMapMs * (0.85f + 0.15f * shadingFactor) + screenLightingMs;
     std::string shadowsTip;
     if (sample.PunctualShadowLightCount > 0)
     {
@@ -2199,8 +2209,8 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
     // 3. Draw Calls & Passes
     const std::uint32_t effectiveDrawCalls = std::max(sample.DrawCalls, sample.MeshRendererCount);
     // Deduct the baseline empty-frame pass/barrier skeleton already folded into BaselineFrameMs.
-    constexpr std::uint32_t kBaselineEmptyPasses = 16u;
-    constexpr std::uint32_t kBaselineEmptyBarriers = 32u;
+    constexpr std::uint32_t kBaselineEmptyPasses = 42u;
+    constexpr std::uint32_t kBaselineEmptyBarriers = 104u;
     const std::uint32_t incrementalPasses =
         sample.RenderPasses > kBaselineEmptyPasses ? (sample.RenderPasses - kBaselineEmptyPasses) : 0u;
     const std::uint32_t incrementalBarriers =

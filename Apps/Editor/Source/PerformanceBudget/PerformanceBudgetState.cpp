@@ -25,6 +25,7 @@ namespace
 
 constexpr std::string_view kPlatformPrefKey = "editor.performanceBudget.platform";
 constexpr std::string_view kResolutionPrefKey = "editor.performanceBudget.resolution";
+constexpr std::string_view kResolutionPlatformPrefKey = "editor.performanceBudget.resolutionPlatform";
 constexpr std::string_view kUpscalingPrefKey = "editor.performanceBudget.upscaling";
 constexpr std::string_view kScopePrefKey = "editor.performanceBudget.scope";
 constexpr std::string_view kTargetFpsPrefKey = "editor.performanceBudget.targetFps";
@@ -83,6 +84,7 @@ void PerformanceBudgetState::SetPlatform(TargetPlatform platform)
     if (m_Platform == platform)
         return;
     m_Platform = platform;
+    m_Resolution = TargetResolution::Native;
     m_LiveGpuHistory.clear();
     Persist();
     if (m_Platform != TargetPlatform::None)
@@ -529,8 +531,17 @@ void PerformanceBudgetState::EnsureLoaded()
             m_Platform = ParsePlatformId(platformId);
 
         std::string resolutionId;
-        if (prefs.TryGetString(kResolutionPrefKey, resolutionId))
+        std::string resolutionPlatformId;
+        if (prefs.TryGetString(kResolutionPrefKey, resolutionId) &&
+            prefs.TryGetString(kResolutionPlatformPrefKey, resolutionPlatformId) &&
+            resolutionPlatformId == PlatformId(m_Platform))
+        {
             m_Resolution = ParseResolutionId(resolutionId);
+        }
+        else
+        {
+            m_Resolution = TargetResolution::Native;
+        }
 
         std::string upscalingId;
         if (prefs.TryGetString(kUpscalingPrefKey, upscalingId))
@@ -565,6 +576,7 @@ void PerformanceBudgetState::Persist()
         return;
     prefs.SetString(kPlatformPrefKey, PlatformId(m_Platform));
     prefs.SetString(kResolutionPrefKey, ResolutionId(m_Resolution));
+    prefs.SetString(kResolutionPlatformPrefKey, PlatformId(m_Platform));
     prefs.SetString(kUpscalingPrefKey, UpscalingId(m_Upscaling));
     prefs.SetString(kScopePrefKey, BudgetScopeId(m_Scope));
     prefs.SetInt64(kTargetFpsPrefKey, static_cast<int64_t>(m_TargetFps));

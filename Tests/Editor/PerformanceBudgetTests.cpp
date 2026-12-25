@@ -2194,4 +2194,63 @@ TEST_F(PerformanceBudgetUiTests, RollingMedianRejectsSingleFrameLiveGpuSpikeAndS
     EXPECT_GE(state.GetReport().LikelihoodPercent, 50.0f);
 }
 
+TEST_F(PerformanceBudgetUiTests, SwitchingPlatformResetsResolutionOverrideAndToolbarShowsActiveOverrideTag)
+{
+    PerformanceBudgetState& state = PerformanceBudgetState::Get();
+    state.SetPlatform(TargetPlatform::SteamMachine);
+    state.SetResolution(TargetResolution::P2160);
+    ASSERT_EQ(state.GetResolution(), TargetResolution::P2160);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto widgetOwned = std::make_unique<ScenePerformanceBudgetWidget>();
+    ScenePerformanceBudgetWidget* widget = widgetOwned.get();
+    manager.SetRoot(std::move(widgetOwned));
+
+    auto* likelihoodLabel = dynamic_cast<Label*>(widget->FindById("PerfBudgetLikelihoodLabel"_sid));
+    ASSERT_NE(likelihoodLabel, nullptr);
+    EXPECT_NE(likelihoodLabel->GetText().find("4K"), std::string::npos);
+
+    // Switching platform must reset stale resolution override back to Native.
+    state.SetPlatform(TargetPlatform::SteamDeck);
+    EXPECT_EQ(state.GetResolution(), TargetResolution::Native);
+    EXPECT_EQ(state.GetReport().EffectiveResolution, TargetResolution::P800);
+    EXPECT_EQ(state.GetReport().ResolutionWidth, 1280u);
+    EXPECT_EQ(state.GetReport().ResolutionHeight, 800u);
+    EXPECT_EQ(likelihoodLabel->GetText().find("4K"), std::string::npos);
+
+    // Explicit per-platform override on Steam Deck displays short resolution tag.
+    state.SetResolution(TargetResolution::P1080);
+    EXPECT_NE(likelihoodLabel->GetText().find("1080p"), std::string::npos);
+}
+
+TEST(PerformanceBudgetModelTests, EmptySceneWithDefaultLightingAndSkeletonPassesFitsSteamDeck60And120Fps)
+{
+    PerformanceBudgetSample emptyStarter;
+    emptyStarter.EntityCount = 4u;
+    emptyStarter.ActiveLightCount = 1u;
+    emptyStarter.ShadowCastingLightCount = 1u;
+    emptyStarter.DirectionalShadowCascades = 4u;
+    emptyStarter.PostProcessVolumeCount = 1u;
+    emptyStarter.RenderPasses = 42u;
+    emptyStarter.RenderBarriers = 104u;
+    emptyStarter.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(emptyStarter);
+
+    const PerformanceBudgetReport deck60 =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, emptyStarter);
+    EXPECT_FALSE(deck60.IsOverBudget) << "est=" << deck60.EstimatedFrameMs << " ms";
+    EXPECT_GE(deck60.LikelihoodPercent, 90.0f);
+    EXPECT_EQ(deck60.OverallSeverity, BudgetSeverity::Good);
+
+    const PerformanceBudgetReport deck120 =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 120, emptyStarter);
+    EXPECT_FALSE(deck120.IsOverBudget) << "est=" << deck120.EstimatedFrameMs << " ms";
+    EXPECT_GE(deck120.LikelihoodPercent, 90.0f);
+    EXPECT_EQ(deck120.OverallSeverity, BudgetSeverity::Good);
+
+    EXPECT_TRUE(IsEditorOverheadRenderPass("UI Overlay"));
+    EXPECT_TRUE(IsEditorOverheadRenderPass("FinalSRGBEncode"));
+    EXPECT_TRUE(IsEditorOverheadRenderPass("scene_main.Finalized"));
+}
+
 } // namespace GameEngine::Editor
