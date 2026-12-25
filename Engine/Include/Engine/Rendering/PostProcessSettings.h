@@ -749,9 +749,9 @@ struct PostProcessSettings
 
     // Full-scene hand-inked comic outline post-process (ComicOutlineEffect / comic_outline.frag).
     float32 ComicOutlineIntensity = 0.0f;
-    float32 ComicOutlineColorR = 0.05f;
-    float32 ComicOutlineColorG = 0.04f;
-    float32 ComicOutlineColorB = 0.06f;
+    float32 ComicOutlineColorR = 0.00303527f;
+    float32 ComicOutlineColorG = 0.00303527f;
+    float32 ComicOutlineColorB = 0.00303527f;
     float32 ComicOutlineColorA = 1.0f;
     float32 ComicOutlineMinWidth = 0.55f;
     float32 ComicOutlineMaxWidth = 2.4f;
@@ -780,6 +780,13 @@ struct PostProcessSettings
     float32 ComicOutlineHatchBreakup = 0.62f;
     float32 ComicOutlinePaperGrain = 0.14f;
     int32   ComicOutlineBlendMode = 0;
+    int32   ComicOutlineAnchorSpace = 0;
+    int32   ComicOutlineOutlineLayers = -1;
+    int32   ComicOutlineHatchLayers = -1;
+    float32 ComicOutlineLineSmoothing = 0.5f;
+    int32   ComicOutlineDistanceFadeEnabled = 0;
+    float32 ComicOutlineDistanceMinOpacity = 0.0f;
+    float32 ComicOutlineDistanceThinning = 1.0f;
 
     bool IsBloomActive(float32 epsilon = 1.0f / 1024.0f) const;
     void ResolveBloomPyramid(uint32 renderHeight);

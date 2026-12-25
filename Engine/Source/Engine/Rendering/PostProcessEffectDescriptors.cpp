@@ -885,6 +885,17 @@ constexpr EffectSettingsField kComicOutlineSettings[]{
     PP_SETTING("comicOutlinePaperGrain", ComicOutlinePaperGrain),
     PP_FIELD("comicOutlineBlendMode", ComicOutlineBlendMode,
              SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("comicOutlineAnchorSpace", ComicOutlineAnchorSpace,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("comicOutlineOutlineLayers", ComicOutlineOutlineLayers,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("comicOutlineHatchLayers", ComicOutlineHatchLayers,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_SETTING("comicOutlineLineSmoothing", ComicOutlineLineSmoothing),
+    PP_FIELD("comicOutlineDistanceFadeEnabled", ComicOutlineDistanceFadeEnabled,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_SETTING("comicOutlineDistanceMinOpacity", ComicOutlineDistanceMinOpacity),
+    PP_SETTING("comicOutlineDistanceThinning", ComicOutlineDistanceThinning),
 };
 
 constexpr EffectSettingsField kCrtSettings[]{
@@ -1585,6 +1596,13 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.ComicOutlineHatchBreakup = std::clamp(co->HatchBreakup, 0.0f, 1.0f);
                 out.Settings.ComicOutlinePaperGrain = std::clamp(co->PaperGrain, 0.0f, 1.0f);
                 out.Settings.ComicOutlineBlendMode = std::clamp(static_cast<int32>(co->BlendMode), 0, 1);
+                out.Settings.ComicOutlineAnchorSpace = std::clamp(static_cast<int32>(co->AnchorSpace), 0, 1);
+                out.Settings.ComicOutlineOutlineLayers = static_cast<int32>(co->OutlineLayers.Bits);
+                out.Settings.ComicOutlineHatchLayers = static_cast<int32>(co->HatchLayers.Bits);
+                out.Settings.ComicOutlineLineSmoothing = std::clamp(co->LineSmoothing, 0.0f, 1.0f);
+                out.Settings.ComicOutlineDistanceFadeEnabled = co->DistanceFadeEnabled ? 1 : 0;
+                out.Settings.ComicOutlineDistanceMinOpacity = std::clamp(co->DistanceMinOpacity, 0.0f, 1.0f);
+                out.Settings.ComicOutlineDistanceThinning = std::clamp(co->DistanceThinning, 0.0f, 1.0f);
             }
         },
     });

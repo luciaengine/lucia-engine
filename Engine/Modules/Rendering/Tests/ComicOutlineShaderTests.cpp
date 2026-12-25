@@ -57,14 +57,50 @@ TEST(ComicOutlineShaderTests, ThinLinesProduceCrispSubPixelCoverageAndWiderStrok
 
 TEST(ComicOutlineShaderTests, VariableStrokeWidthRespondsToSilhouettePressureShadowAndDistance)
 {
-    const float litCrease = GE_ComicStrokeWidth(0.5f, 3.5f, 0.6f, 0.0f, 0.8f, 0.35f, 1.0f, 0.2f, 1.0f);
-    const float shadowSilhouette = GE_ComicStrokeWidth(0.5f, 3.5f, 0.6f, 1.0f, 0.8f, 0.35f, 0.1f, 0.85f, 1.0f);
-    const float farSilhouette = GE_ComicStrokeWidth(0.5f, 3.5f, 0.6f, 1.0f, 0.8f, 0.35f, 0.1f, 0.85f, 0.0f);
+    const float litCrease = GE_ComicStrokeWidth(0.5f, 3.5f, 0.6f, 0.0f, 0.8f, 0.35f, 1.0f, 0.2f, 1.0f, 1.0f);
+    const float shadowSilhouette = GE_ComicStrokeWidth(0.5f, 3.5f, 0.6f, 1.0f, 0.8f, 0.35f, 0.1f, 0.85f, 1.0f, 1.0f);
+    const float farSilhouette = GE_ComicStrokeWidth(0.5f, 3.5f, 0.6f, 1.0f, 0.8f, 0.35f, 0.1f, 0.85f, 0.0f, 1.0f);
+    const float farNoThinning = GE_ComicStrokeWidth(0.5f, 3.5f, 0.6f, 1.0f, 0.8f, 0.35f, 0.1f, 0.85f, 0.0f, 0.0f);
 
     EXPECT_GT(shadowSilhouette, litCrease + 1.0f);
     EXPECT_LT(farSilhouette, shadowSilhouette);
+    EXPECT_FLOAT_EQ(farNoThinning, shadowSilhouette);
     EXPECT_GE(litCrease, 0.5f);
     EXPECT_LE(shadowSilhouette, 3.5f);
+}
+
+TEST(ComicOutlineShaderTests, DistanceOpacityScharrLightnessLayersAndHdrPaperGrainWorkIndependently)
+{
+    // Distance opacity fade is disabled by default and honors MinOpacity when enabled.
+    EXPECT_FLOAT_EQ(GE_ComicDistanceOpacity(500.0f, 45.0f, 180.0f, 0, 0.0f), 1.0f);
+    EXPECT_FLOAT_EQ(GE_ComicDistanceOpacity(10.0f, 45.0f, 180.0f, 1, 0.25f), 1.0f);
+    EXPECT_NEAR(GE_ComicDistanceOpacity(500.0f, 45.0f, 180.0f, 1, 0.25f), 0.25f, 1.0e-5f);
+
+    // Scharr smoothing monotonically boosts diagonal edge continuity without exceeding 1.0.
+    EXPECT_FLOAT_EQ(GE_ComicScharrSmooth(0.2f, 0.8f, 0.0f), 0.2f);
+    EXPECT_NEAR(GE_ComicScharrSmooth(0.2f, 0.8f, 0.5f), 0.5f, 1.0e-5f);
+    EXPECT_FLOAT_EQ(GE_ComicScharrSmooth(0.2f, 0.8f, 1.0f), 0.8f);
+
+    // Display lightness compresses HDR highlights cleanly instead of clipping hard at 1.0.
+    const float hdrMid = GE_ComicDisplayLightness(1.0f, 1.0f, 1);
+    const float hdrBright = GE_ComicDisplayLightness(10.0f, 1.0f, 1);
+    EXPECT_GT(hdrMid, 0.5f);
+    EXPECT_LT(hdrMid, 0.9f);
+    EXPECT_GT(hdrBright, hdrMid);
+    EXPECT_LT(hdrBright, 1.0f);
+
+    // Layer mask intersection rules.
+    EXPECT_TRUE(GE_ComicLayerAllowed(0x1u, 0xFFFFFFFFu));
+    EXPECT_TRUE(GE_ComicLayerAllowed(0x4u, 0x6u));
+    EXPECT_FALSE(GE_ComicLayerAllowed(0x1u, 0x6u));
+    EXPECT_FALSE(GE_ComicLayerAllowed(0x0u, 0xFFFFFFFFu));
+
+    // HDR paper grain does not clamp highlights above 1.0.
+    const vec3 hdrRgb(4.0f, 3.0f, 2.0f);
+    const vec3 gHdr = GE_ComicPaperGrainHDR(hdrRgb, 12.0f, 34.0f, 0.5f, 1.0f);
+    EXPECT_GT(gHdr.x, 3.5f);
+    EXPECT_GT(gHdr.y, 2.5f);
+    EXPECT_GT(gHdr.z, 1.5f);
 }
 
 TEST(ComicOutlineShaderTests, ConfigurableGapsBreakUpStrokesAndRespectSilhouettePriority)

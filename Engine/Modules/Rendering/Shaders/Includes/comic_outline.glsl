@@ -101,7 +101,8 @@ float GE_ComicStrokeWidth(float minWidth,
                           float shadowWeight,
                           float sceneLuma,
                           float nibPressure,
-                          float distanceFade)
+                          float distanceFade,
+                          float distanceThinning)
 {
     float lo = max(min(minWidth, maxWidth), 0.25f);
     float hi = max(max(minWidth, maxWidth), lo);
@@ -113,8 +114,48 @@ float GE_ComicStrokeWidth(float minWidth,
     float shadowOffset = clamp(shadowWeight, 0.0f, 1.0f) * (1.0f - clamp(sceneLuma, 0.0f, 1.0f)) * 0.6f;
     float weightT = clamp(baseT + pressureOffset + shadowOffset, 0.0f, 1.0f);
     float width = mix(lo, hi, weightT);
-    float distTaper = 0.25f + 0.75f * clamp(distanceFade, 0.0f, 1.0f);
+    float distTaper = mix(1.0f, 0.25f + 0.75f * clamp(distanceFade, 0.0f, 1.0f), clamp(distanceThinning, 0.0f, 1.0f));
     return clamp(mix(lo, width, distTaper), lo, hi);
+}
+
+// Opacity multiplier for distant outlines; returns 1.0 when distance fade is disabled.
+float GE_ComicDistanceOpacity(float linearDist,
+                              float fadeStart,
+                              float fadeEnd,
+                              int fadeEnabled,
+                              float minOpacity)
+{
+    if (fadeEnabled == 0)
+        return 1.0f;
+    float startDist = max(fadeStart, 0.0f);
+    float endDist = max(fadeEnd, startDist + 0.001f);
+    float t = 1.0f - smoothstep(startDist, endDist, linearDist);
+    return mix(clamp(minOpacity, 0.0f, 1.0f), 1.0f, t);
+}
+
+// Blends crisp 4-tap edge response with isotropic 3x3 Scharr magnitude for smoother curves.
+float GE_ComicScharrSmooth(float rawEdge, float scharrEdge, float lineSmoothing)
+{
+    return mix(clamp(rawEdge, 0.0f, 1.0f), max(clamp(rawEdge, 0.0f, 1.0f), clamp(scharrEdge, 0.0f, 1.0f)),
+               clamp(lineSmoothing, 0.0f, 1.0f));
+}
+
+// Perceptual display lightness for hatching/shadow thresholds in either LDR or pre-exposed HDR.
+float GE_ComicDisplayLightness(float luma, float toDisplay, int hdrInput)
+{
+    float d = max(luma, 0.0f);
+    if (hdrInput != 0)
+    {
+        d = d * max(toDisplay, 1.0e-6f);
+        d = d / (1.0f + d);
+    }
+    return pow(clamp(d, 0.0f, 1.0f), 0.454545f);
+}
+
+// True when a pixel's render layer mask intersects the effect's allowed mask.
+bool GE_ComicLayerAllowed(uint pixelLayerMask, uint allowedMask)
+{
+    return (pixelLayerMask & allowedMask) != 0u;
 }
 
 // Slot encoding (2 bits per slot, up to 8 slots): 0 = Empty, 1 = Stroke, 2 = Dot, 3 = Gap.
@@ -553,6 +594,7 @@ float GE_ComicTriplanarHatch(vec3 posRel,
 }
 
 // Subtle fine paper fiber tooth overlay mimicking illustrated print stock.
+// Non-HDR preserves [0, 1] clamping; HDR applies delta in pre-exposed units without crushing highlights.
 vec3 GE_ComicPaperGrain(vec3 rgb, float pxX, float pxY, float paperGrain)
 {
     float amt = clamp(paperGrain, 0.0f, 1.0f);
@@ -566,6 +608,21 @@ vec3 GE_ComicPaperGrain(vec3 rgb, float pxX, float pxY, float paperGrain)
     return vec3(clamp(rgb.x + delta * 1.05f, 0.0f, 1.0f),
                 clamp(rgb.y + delta, 0.0f, 1.0f),
                 clamp(rgb.z + delta * 0.90f, 0.0f, 1.0f));
+}
+
+vec3 GE_ComicPaperGrainHDR(vec3 rgb, float pxX, float pxY, float paperGrain, float fromDisplay)
+{
+    float amt = clamp(paperGrain, 0.0f, 1.0f);
+    if (amt <= 0.001f)
+        return rgb;
+
+    float fine = GE_ComicNoise3D(vec3(pxX * 0.58f, pxY * 0.58f, 2.3f));
+    float broad = GE_ComicNoise3D(vec3(pxX * 0.18f, pxY * 0.18f, 6.7f));
+    float tooth = (fine * 0.68f + broad * 0.32f) - 0.5f;
+    float delta = tooth * 0.068f * amt * max(fromDisplay, 1.0e-6f);
+    return vec3(max(rgb.x + delta * 1.05f, 0.0f),
+                max(rgb.y + delta, 0.0f),
+                max(rgb.z + delta * 0.90f, 0.0f));
 }
 
 vec3 GE_ComicInkBlend(vec3 sceneRgb, vec3 inkRgb, float inkAlpha, int blendMode)

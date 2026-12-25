@@ -1815,71 +1815,12 @@
     {
       "enabled": true,
       "id": "ComicOutline",
-      "inputs": {
-        "uSceneColor": "LDRBeforeFilter",
-        "uDepth": "View.DepthResolved",
-        "uNormalRoughness": "View.NormalRoughness.Written"
-      },
-      "optionalInputs": [
-        "uNormalRoughness"
-      ],
-      "inputUsages": {
-        "uDepth": "Sampled",
-        "uNormalRoughness": "Sampled"
-      },
-      "buffers": {
-        "ViewParams": "ViewParams"
-      },
-      "bufferUsages": {
-        "ViewParams": "ConstantBuffer"
-      },
+      "hdrInput": false,
+      "input": "LDRBeforeFilter",
+      "depth": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness.Written",
       "output": "LDRAfterComicOutline",
-      "passthroughInput": "uSceneColor",
-      "ppOverrides": true,
-      "pushConstants": {
-        "comicOutlineIntensity": 0.0,
-        "comicOutlineColorR": 0.05,
-        "comicOutlineColorG": 0.04,
-        "comicOutlineColorB": 0.06,
-        "comicOutlineColorA": 1.0,
-        "comicOutlineMinWidth": 0.55,
-        "comicOutlineMaxWidth": 2.4,
-        "comicOutlineWidthVariation": 0.65,
-        "comicOutlineDepthSensitivity": 1.25,
-        "comicOutlineNormalSensitivity": 1.0,
-        "comicOutlineLumaSensitivity": 0.0,
-        "comicOutlineGapAmount": 0.35,
-        "comicOutlineGapScale": 1.8,
-        "comicOutlineGapSoftness": 0.25,
-        "comicOutlineGapSpacingRandomness": 0.65,
-        "comicOutlineGapWidthRandomness": 0.65,
-        "comicOutlineGapPattern": 0,
-        "comicOutlineGapCustomPattern": 237,
-        "comicOutlineIrregularity": 0.35,
-        "comicOutlineDistanceFadeStart": 45.0,
-        "comicOutlineDistanceFadeEnd": 180.0,
-        "comicOutlineSilhouettePriority": 0.75,
-        "comicOutlineShadowWeight": 0.35,
-        "comicOutlinePencilGrain": 0.38,
-        "comicOutlineHatchIntensity": 0.0,
-        "comicOutlineHatchDensity": 11.0,
-        "comicOutlineHatchShadowThreshold": 0.64,
-        "comicOutlineHatchCrossThreshold": 0.28,
-        "comicOutlineHatchAngle": 36.0,
-        "comicOutlineHatchBreakup": 0.62,
-        "comicOutlinePaperGrain": 0.14,
-        "comicOutlineBlendMode": 0
-      },
-      "samplers": {
-        "uSceneColor": "LinearClamp",
-        "uDepth": "PointClamp",
-        "uNormalRoughness": "PointClamp"
-      },
-      "shaderPkg": "Shaders/comic_outline.shaderpkg",
-      "skipWhen": {
-        "comicOutlineActive": 0.0
-      },
-      "type": "FullscreenShader"
+      "type": "ComicOutline"
     },
     {
       "enabled": true,

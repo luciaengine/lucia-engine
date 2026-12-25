@@ -316,7 +316,10 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "comicOutlineSilhouettePriority", "comicOutlineShadowWeight",
     "comicOutlinePencilGrain", "comicOutlineHatchIntensity", "comicOutlineHatchDensity",
     "comicOutlineHatchShadowThreshold", "comicOutlineHatchCrossThreshold", "comicOutlineHatchAngle",
-    "comicOutlineHatchBreakup", "comicOutlinePaperGrain", "comicOutlineBlendMode"
+    "comicOutlineHatchBreakup", "comicOutlinePaperGrain", "comicOutlineBlendMode",
+    "comicOutlineAnchorSpace", "comicOutlineOutlineLayers", "comicOutlineHatchLayers",
+    "comicOutlineLineSmoothing", "comicOutlineDistanceFadeEnabled",
+    "comicOutlineDistanceMinOpacity", "comicOutlineDistanceThinning"
 };
 
     GameEngine::FlatSet<std::string> expected;
@@ -390,7 +393,7 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 239u + 40u + 8u + 5u + 5u + 5u + 8u + 28u + 32u); // shared + pixelation + rain + motion blur + local exposure + neural look + subsurface scattering + surface blend + comic outline
+    EXPECT_EQ(namedCount, 239u + 40u + 8u + 5u + 5u + 5u + 8u + 28u + 39u); // shared + pixelation + rain + motion blur + local exposure + neural look + subsurface scattering + surface blend + comic outline
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 7 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
@@ -476,8 +479,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 525u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 525u);
+    EXPECT_EQ(checked, 532u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 532u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -1554,10 +1557,10 @@ TEST(PostProcessAtmosphericCloudControls, AuthoredColorOwnsHueAndOpacityControls
 
     EXPECT_EQ(source.find("warmLight"), std::string::npos);
     EXPECT_EQ(source.find("coolLight"), std::string::npos);
-    EXPECT_NE(source.find("cloudColor * max(cloudLighting, 0.0)"), std::string::npos);
+    EXPECT_NE(source.find("cloudColor * (sunTint * (directLit + silverLining) + ambient)"), std::string::npos);
     EXPECT_NE(source.find("clamp(pc.atmosOpacity, 0.0, 8.0)"), std::string::npos);
     EXPECT_NE(source.find("vec3 rgb = scene.rgb * transmittance +"), std::string::npos);
-    EXPECT_NE(source.find("(scattering * fogTransmittance + fogScattering * (1.0 - transmittance)) * preExposure"),
+    EXPECT_NE(source.find("(scattering * displayWhite * fogTransmittance + fogScattering * (1.0 - transmittance)) * preExposure"),
               std::string::npos);
     EXPECT_EQ(source.find("mix(scene.rgb, rgb"), std::string::npos)
         << "Beer-Lambert transmittance must not be alpha-composited a second time";
@@ -2406,14 +2409,14 @@ constexpr std::size_t kPadBeforeLutGuid =
     offsetof(PostProcessSettings, LutAssetGuidWords) -
     offsetof(PostProcessSettings, LutStage) - sizeof(int32);
 constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
-    offsetof(PostProcessSettings, ComicOutlineBlendMode) - sizeof(int32);
+    offsetof(PostProcessSettings, ComicOutlineDistanceThinning) - sizeof(float32);
 // The pads are pinned to literals: a derived pad would silently absorb a NEW
 // member appended after the anchor it is measured from.
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// Adding AOMultiBounce (float32) aligns SubsurfaceHalfKernelTaps back onto the eight-byte boundary with zero trailing padding.
-static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// Seven 4-byte ComicOutline fields after ComicOutlineBlendMode shift the end by 28 bytes (4-byte tail pad to 8-byte alignment).
+static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2558,7 +2561,14 @@ constexpr std::size_t kComicOutlineFieldBytes =
     sizeof(PostProcessSettings::ComicOutlineHatchAngle) +
     sizeof(PostProcessSettings::ComicOutlineHatchBreakup) +
     sizeof(PostProcessSettings::ComicOutlinePaperGrain) +
-    sizeof(PostProcessSettings::ComicOutlineBlendMode);
+    sizeof(PostProcessSettings::ComicOutlineBlendMode) +
+    sizeof(PostProcessSettings::ComicOutlineAnchorSpace) +
+    sizeof(PostProcessSettings::ComicOutlineOutlineLayers) +
+    sizeof(PostProcessSettings::ComicOutlineHatchLayers) +
+    sizeof(PostProcessSettings::ComicOutlineLineSmoothing) +
+    sizeof(PostProcessSettings::ComicOutlineDistanceFadeEnabled) +
+    sizeof(PostProcessSettings::ComicOutlineDistanceMinOpacity) +
+    sizeof(PostProcessSettings::ComicOutlineDistanceThinning);
 static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kNeuralLookFieldBytes + kSubsurfaceScatteringFieldBytes + kSurfaceBlendFieldBytes + kRayTracingPostProcessFieldBytes + kComicOutlineFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
@@ -5091,20 +5101,33 @@ TEST(PostProcessComicOutline, GateExtractionBlendingAndRenderGraphContract)
     EXPECT_EQ(blended.ComicOutlineGapCustomPattern, 183);
     EXPECT_EQ(blended.ComicOutlineBlendMode, 1);
 
-    for (const char* relPath : {
-             "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph",
-             "Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph"})
     {
-        const std::filesystem::path fullPath = std::filesystem::path(GE_RENDERER_REPO_ROOT) / relPath;
+        const std::filesystem::path fullPath = std::filesystem::path(GE_RENDERER_REPO_ROOT) /
+            "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph";
         std::ifstream stream(fullPath);
         ASSERT_TRUE(stream.is_open()) << fullPath;
         const std::string source((std::istreambuf_iterator<char>(stream)),
                                  std::istreambuf_iterator<char>());
-        EXPECT_NE(source.find("\"id\": \"ComicOutline\""), std::string::npos) << relPath;
-        EXPECT_NE(source.find("\"uNormalRoughness\": \"View.NormalRoughness.Written\""), std::string::npos) << relPath;
-        EXPECT_NE(source.find("\"comicOutlineActive\": 0.0"), std::string::npos) << relPath;
-        EXPECT_NE(source.find("\"passthroughInput\": \"uSceneColor\""), std::string::npos) << relPath;
-        EXPECT_NE(source.find("\"uSceneColor\": \"LDRAfterComicOutline\""), std::string::npos) << relPath;
-        EXPECT_NE(source.find("\"LDRAfterComicOutline\": {"), std::string::npos) << relPath;
+        EXPECT_NE(source.find("\"id\": \"ComicOutline\""), std::string::npos);
+        EXPECT_NE(source.find("\"type\": \"ComicOutline\""), std::string::npos);
+        EXPECT_NE(source.find("\"hdrInput\": true"), std::string::npos);
+        EXPECT_NE(source.find("\"normalRoughness\": \"View.NormalRoughness.Written\""), std::string::npos);
+        EXPECT_NE(source.find("\"currentColor\": \"HDRComicOutline\""), std::string::npos);
+        EXPECT_NE(source.find("\"input\": \"HDRComicOutline\""), std::string::npos);
+        EXPECT_NE(source.find("\"HDRComicOutline\": {"), std::string::npos);
+        EXPECT_EQ(source.find("\"LDRAfterComicOutline\""), std::string::npos);
+    }
+    {
+        const std::filesystem::path fullPath = std::filesystem::path(GE_RENDERER_REPO_ROOT) /
+            "Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph";
+        std::ifstream stream(fullPath);
+        ASSERT_TRUE(stream.is_open()) << fullPath;
+        const std::string source((std::istreambuf_iterator<char>(stream)),
+                                 std::istreambuf_iterator<char>());
+        EXPECT_NE(source.find("\"id\": \"ComicOutline\""), std::string::npos);
+        EXPECT_NE(source.find("\"type\": \"ComicOutline\""), std::string::npos);
+        EXPECT_NE(source.find("\"hdrInput\": false"), std::string::npos);
+        EXPECT_NE(source.find("\"normalRoughness\": \"View.NormalRoughness.Written\""), std::string::npos);
+        EXPECT_NE(source.find("\"output\": \"LDRAfterComicOutline\""), std::string::npos);
     }
 }

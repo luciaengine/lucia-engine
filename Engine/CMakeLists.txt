@@ -751,6 +751,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/RainStreaksNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LightningBoltNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/ComicOutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp

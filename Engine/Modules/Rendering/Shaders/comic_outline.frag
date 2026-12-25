@@ -1,9 +1,9 @@
 #version 450
 
-// Full-scene hand-inked comic outline post-process pass.
-// Detects grazing-angle-safe foreground depth silhouettes, normal creases, and optional luminance
-// breaks, then modulates stroke width, edge wobble, and configurable ink gaps with floating-origin-safe
-// 3D world-space noise so lines stay locked to geometry without screen-space drift.
+// Full-scene hand-inked comic outline and pencil hatching pass.
+// Supports object-anchored ("sticky") coordinates + render layer masks via the on-demand
+// ComicAnchor depth-equal pass, isotropic 3x3 Scharr smoothing, pre-TAA HDR operation
+// for zero temporal jitter, and independent distance thinning / opacity fading.
 
 #include "Includes/compat_profile.glsl"
 #include "Includes/reverse_z.glsl"
@@ -12,14 +12,20 @@
 #include "Includes/view_origin.glsl"
 #include "Includes/comic_outline.glsl"
 
+#define GE_EXPOSURE_HISTORY_BINDING 7
+#define GE_EXPOSURE_HISTORY_NAME ExposureHistory
+#include "Includes/exposure_history.glsl"
+
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 oColor;
 
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 1) uniform sampler2D uDepth;
 layout(set = 0, binding = 2) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 3) uniform sampler2D uObjectAnchor;
+layout(set = 0, binding = 4) uniform usampler2D uLayerMask;
 
-layout(set = 0, binding = 3, std140) uniform ViewParamsBlock
+layout(set = 0, binding = 5, std140) uniform ViewParamsBlock
 {
 #define GE_VP_MAT4(name) mat4 name;
 #define GE_VP_VEC4(name) vec4 name;
@@ -28,40 +34,49 @@ layout(set = 0, binding = 3, std140) uniform ViewParamsBlock
 #undef GE_VP_MAT4
 } ViewParams;
 
-layout(push_constant) uniform ComicOutlinePC
+layout(set = 0, binding = 6, std140) uniform ComicOutlineParams
 {
-    float comicOutlineIntensity;
-    float comicOutlineColorR;
-    float comicOutlineColorG;
-    float comicOutlineColorB;
-    float comicOutlineColorA;
-    float comicOutlineMinWidth;
-    float comicOutlineMaxWidth;
-    float comicOutlineWidthVariation;
-    float comicOutlineDepthSensitivity;
-    float comicOutlineNormalSensitivity;
-    float comicOutlineLumaSensitivity;
-    float comicOutlineGapAmount;
-    float comicOutlineGapScale;
-    float comicOutlineGapSoftness;
-    float comicOutlineGapSpacingRandomness;
-    float comicOutlineGapWidthRandomness;
-    int comicOutlineGapPattern;
-    int comicOutlineGapCustomPattern;
-    float comicOutlineIrregularity;
-    float comicOutlineDistanceFadeStart;
-    float comicOutlineDistanceFadeEnd;
-    float comicOutlineSilhouettePriority;
-    float comicOutlineShadowWeight;
-    float comicOutlinePencilGrain;
-    float comicOutlineHatchIntensity;
-    float comicOutlineHatchDensity;
-    float comicOutlineHatchShadowThreshold;
-    float comicOutlineHatchCrossThreshold;
-    float comicOutlineHatchAngle;
-    float comicOutlineHatchBreakup;
-    float comicOutlinePaperGrain;
-    int comicOutlineBlendMode;
+    vec4 Color;                  // rgba linear
+    float Intensity;
+    float MinWidth;
+    float MaxWidth;
+    float WidthVariation;
+    float DepthSensitivity;
+    float NormalSensitivity;
+    float LumaSensitivity;
+    float GapAmount;
+    float GapScale;
+    float GapSoftness;
+    float GapSpacingRandomness;
+    float GapWidthRandomness;
+    int GapPattern;
+    int GapCustomPattern;
+    float Irregularity;
+    float DistanceFadeStart;
+    float DistanceFadeEnd;
+    float SilhouettePriority;
+    float ShadowWeight;
+    float PencilGrain;
+    float HatchIntensity;
+    float HatchDensity;
+    float HatchShadowThreshold;
+    float HatchCrossThreshold;
+    float HatchAngle;
+    float HatchBreakup;
+    float PaperGrain;
+    int BlendMode;
+    int AnchorSpace;             // 0 = Object (sticky), 1 = World
+    uint OutlineLayers;
+    uint HatchLayers;
+    float LineSmoothing;
+    int DistanceFadeEnabled;
+    float DistanceMinOpacity;
+    float DistanceThinning;
+    int HdrInput;                // 1 = pre-exposed HDR (pre-TAA), 0 = LDR
+    int HasAnchor;               // 1 = uObjectAnchor & uLayerMask populated
+    int Pad0;
+    int Pad1;
+    int Pad2;
 } pc;
 
 float LumaRec709(vec3 rgb)
@@ -131,9 +146,49 @@ vec3 SampleViewNormal(vec2 uv, vec2 texel, vec3 centerViewPos, float rawDepth, b
     return ReconstructViewNormalFromDepth(uv, texel, centerViewPos);
 }
 
+uint SampleLayerMask(vec2 uv)
+{
+    if (pc.HasAnchor == 0)
+        return 0xFFFFFFFFu;
+    ivec2 dims = max(textureSize(uLayerMask, 0), ivec2(1));
+    ivec2 px = clamp(ivec2(floor(uv * vec2(dims))), ivec2(0), dims - ivec2(1));
+    return texelFetch(uLayerMask, px, 0).r;
+}
+
+void ResolveAnchorAndNormal(vec2 uv,
+                            vec3 posRel,
+                            vec3 sectorOrigin,
+                            vec3 worldNormal,
+                            out vec3 outAnchorPos,
+                            out vec3 outAnchorOrigin,
+                            out vec3 outTriplanarNormal)
+{
+    vec4 objA = textureLod(uObjectAnchor, clamp(uv, vec2(0.0), vec2(1.0)), 0.0);
+    vec3 dxObj = dFdx(objA.xyz);
+    vec3 dyObj = dFdy(objA.xyz);
+
+    outAnchorPos = posRel;
+    outAnchorOrigin = sectorOrigin;
+    outTriplanarNormal = worldNormal;
+    if (pc.AnchorSpace != 0 || pc.HasAnchor == 0)
+        return;
+
+    if (objA.w > 0.5)
+    {
+        outAnchorPos = objA.xyz;
+        outAnchorOrigin = vec3(0.0);
+        vec3 objN = cross(dxObj, dyObj);
+        float lenSq = dot(objN, objN);
+        if (lenSq > 1.0e-10)
+            outTriplanarNormal = objN * inversesqrt(lenSq);
+    }
+}
+
 void EvaluateLocalEdgeAt(vec2 uv,
                          vec2 texel,
                          bool hasNormalBuffer,
+                         bool filterOutlineLayers,
+                         float toDisplay,
                          out float silhouetteEdge,
                          out float creaseEdge,
                          out float lumaEdge,
@@ -149,12 +204,23 @@ void EvaluateLocalEdgeAt(vec2 uv,
 
     vec2 clampedUv = clamp(uv, vec2(0.0), vec2(1.0));
     centerRawDepth = textureLod(uDepth, clampedUv, 0.0).r;
-    centerLuma = LumaRec709(textureLod(uSceneColor, clampedUv, 0.0).rgb);
+    centerLuma = GE_ComicDisplayLightness(LumaRec709(textureLod(uSceneColor, clampedUv, 0.0).rgb),
+                                          toDisplay, pc.HdrInput);
 
     if (IsBackgroundDepth(centerRawDepth))
     {
         centerLinearZ = ViewParams.ge_viewRanges.y;
         return;
+    }
+
+    if (filterOutlineLayers)
+    {
+        uint centerMask = SampleLayerMask(clampedUv);
+        if (!GE_ComicLayerAllowed(centerMask, pc.OutlineLayers))
+        {
+            centerLinearZ = max(LinearizeReverseZ(centerRawDepth, ViewParams.ge_depthTerms), 0.01);
+            return;
+        }
     }
 
     centerLinearZ = max(LinearizeReverseZ(centerRawDepth, ViewParams.ge_depthTerms), 0.01);
@@ -168,21 +234,33 @@ void EvaluateLocalEdgeAt(vec2 uv,
     vec3 bestNormal = centerNormal;
     vec2 silGradUv = vec2(0.0);
 
-    vec2 offsets[4] = vec2[4](
-        vec2(texel.x, 0.0),
-        vec2(-texel.x, 0.0),
-        vec2(0.0, texel.y),
-        vec2(0.0, -texel.y));
+    // 3x3 isotropic Scharr weights for smooth diagonal and curved edge gradients.
+    float scharrDepthX = 0.0;
+    float scharrDepthY = 0.0;
+    vec3 scharrNormX = vec3(0.0);
+    vec3 scharrNormY = vec3(0.0);
 
-    for (int i = 0; i < 4; ++i)
+    vec2 offsets[8] = vec2[8](
+        vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+        vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(-1.0, -1.0));
+    float wx[8] = float[8](10.0, -10.0, 0.0, 0.0, 3.0, -3.0, 3.0, -3.0);
+    float wy[8] = float[8](0.0, 0.0, 10.0, -10.0, 3.0, 3.0, -3.0, -3.0);
+
+    int tapCount = pc.LineSmoothing > 0.01 ? 8 : 4;
+    for (int i = 0; i < tapCount; ++i)
     {
-        vec2 nUv = clamp(clampedUv + offsets[i], vec2(0.0), vec2(1.0));
-        vec2 dirSign = offsets[i] / max(texel, vec2(1e-6));
+        vec2 dirSign = offsets[i];
+        vec2 nUv = clamp(clampedUv + dirSign * texel, vec2(0.0), vec2(1.0));
         float nDepth = textureLod(uDepth, nUv, 0.0).r;
         if (IsBackgroundDepth(nDepth))
         {
-            hitSky = true;
-            silGradUv += dirSign;
+            if (i < 4)
+            {
+                hitSky = true;
+                silGradUv += dirSign;
+            }
+            scharrDepthX += wx[i] * 1.0;
+            scharrDepthY += wy[i] * 1.0;
             continue;
         }
 
@@ -190,45 +268,60 @@ void EvaluateLocalEdgeAt(vec2 uv,
         vec3 nViewPos = ViewPosFromDepth(nUv, nDepth);
         float planeDev = abs(dot(nViewPos - centerViewPos, centerNormal)) / max(centerLinearZ, 0.05);
 
-        // One-sided foreground ownership keeps 1 px outlines crisp without doubling across silhouettes.
         if (nLinearZ > centerLinearZ)
         {
-            maxPlaneDev = max(maxPlaneDev, planeDev);
-            silGradUv += dirSign * clamp(planeDev * pc.comicOutlineDepthSensitivity, 0.0, 2.0);
+            if (i < 4)
+            {
+                maxPlaneDev = max(maxPlaneDev, planeDev);
+                silGradUv += dirSign * clamp(planeDev * pc.DepthSensitivity, 0.0, 2.0);
+            }
+            float clDev = clamp(planeDev * pc.DepthSensitivity, 0.0, 1.5);
+            scharrDepthX += wx[i] * clDev;
+            scharrDepthY += wy[i] * clDev;
         }
 
-        bool sameSurfaceDepth = (planeDev * pc.comicOutlineDepthSensitivity) < 0.035;
+        bool sameSurfaceDepth = (planeDev * pc.DepthSensitivity) < 0.035;
         if (sameSurfaceDepth)
         {
             vec3 nNormal = SampleViewNormal(nUv, texel, nViewPos, nDepth, hasNormalBuffer);
             float normalDelta = 1.0 - max(dot(centerNormal, nNormal), 0.0);
-            if (normalDelta > maxNormalDelta)
+            if (i < 4 && normalDelta > maxNormalDelta)
             {
                 maxNormalDelta = normalDelta;
                 bestNormal = nNormal;
             }
+            scharrNormX += wx[i] * nNormal;
+            scharrNormY += wy[i] * nNormal;
 
-            if (pc.comicOutlineLumaSensitivity > 0.001)
+            if (i < 4 && pc.LumaSensitivity > 0.001)
             {
-                float nLuma = LumaRec709(textureLod(uSceneColor, nUv, 0.0).rgb);
+                float nLuma = GE_ComicDisplayLightness(LumaRec709(textureLod(uSceneColor, nUv, 0.0).rgb),
+                                                       toDisplay, pc.HdrInput);
                 maxLumaDiff = max(maxLumaDiff, abs(centerLuma - nLuma));
             }
         }
     }
 
-    if (hitSky)
+    float rawSil = hitSky ? 1.0 : smoothstep(0.015, 0.075, maxPlaneDev * pc.DepthSensitivity);
+    float rawCrease = smoothstep(0.14, 0.48, maxNormalDelta * pc.NormalSensitivity);
+
+    if (pc.LineSmoothing > 0.01)
     {
-        silhouetteEdge = 1.0;
+        float sDepthMag = length(vec2(scharrDepthX, scharrDepthY)) / 16.0;
+        float sNormMag = (length(scharrNormX) + length(scharrNormY)) / 24.0;
+        float sSil = hitSky ? 1.0 : smoothstep(0.018, 0.095, sDepthMag);
+        float sCrease = smoothstep(0.16, 0.56, sNormMag * pc.NormalSensitivity);
+        silhouetteEdge = GE_ComicScharrSmooth(rawSil, sSil, pc.LineSmoothing);
+        creaseEdge = GE_ComicScharrSmooth(rawCrease, sCrease, pc.LineSmoothing);
     }
     else
     {
-        float depthScore = maxPlaneDev * pc.comicOutlineDepthSensitivity;
-        silhouetteEdge = smoothstep(0.015, 0.075, depthScore);
+        silhouetteEdge = rawSil;
+        creaseEdge = rawCrease;
     }
 
-    creaseEdge = smoothstep(0.14, 0.48, maxNormalDelta * pc.comicOutlineNormalSensitivity);
-    if (pc.comicOutlineLumaSensitivity > 0.001)
-        lumaEdge = smoothstep(0.18, 0.65, maxLumaDiff * pc.comicOutlineLumaSensitivity);
+    if (pc.LumaSensitivity > 0.001)
+        lumaEdge = smoothstep(0.18, 0.65, maxLumaDiff * pc.LumaSensitivity);
 
     vec3 edgeDirVS = vec3(1.0, 0.0, 0.0);
     if (creaseEdge >= silhouetteEdge && maxNormalDelta > 0.01)
@@ -261,15 +354,24 @@ void EvaluateLocalEdgeAt(vec2 uv,
 void main()
 {
     vec4 sceneColor = textureLod(uSceneColor, vUV, 0.0);
-    if (pc.comicOutlineIntensity <= 0.0005 || pc.comicOutlineColorA <= 0.0005)
+    if (pc.Intensity <= 0.0005 || pc.Color.a <= 0.0005)
     {
         oColor = sceneColor;
         return;
     }
 
+    float preExp = max(GE_PreExposure(), 1.0e-6);
+    float viewExp = max(GE_ResolveExposureScale(ViewParams.ge_exposureParams.x,
+                                                  int(ViewParams.ge_exposureParams.y),
+                                                  ExposureHistory.exposureScale), 1.0e-6);
+    float toDisplay = pc.HdrInput != 0 ? (viewExp / preExp) : 1.0;
+    float fromDisplay = pc.HdrInput != 0 ? (preExp / viewExp) : 1.0;
+
     vec2 screenSize = max(vec2(textureSize(uDepth, 0)), vec2(1.0));
     vec2 texel = vec2(1.0) / screenSize;
     bool hasNormalBuffer = dot(textureLod(uNormalRoughness, vUV, 0.0).rgb, vec3(1.0)) > 1e-4;
+    bool filterOutlineLayers = (pc.HasAnchor != 0) && (pc.OutlineLayers != 0xFFFFFFFFu);
+    bool filterHatchLayers = (pc.HasAnchor != 0) && (pc.HatchLayers != 0xFFFFFFFFu);
 
     float bestSilhouette = 0.0;
     float bestCrease = 0.0;
@@ -279,7 +381,7 @@ void main()
     vec2 anchorUv = vUV;
     float anchorRawDepth = 0.0;
     float anchorLinearZ = ViewParams.ge_viewRanges.y;
-    float anchorLuma = LumaRec709(sceneColor.rgb);
+    float anchorLuma = GE_ComicDisplayLightness(LumaRec709(sceneColor.rgb), toDisplay, pc.HdrInput);
     vec3 anchorEdgeDirWS = vec3(1.0, 0.0, 0.0);
 
     float cSil = 0.0;
@@ -289,7 +391,27 @@ void main()
     float cLinearZ = 0.0;
     float cLumaVal = 0.0;
     vec3 cEdgeDirWS = vec3(1.0, 0.0, 0.0);
-    EvaluateLocalEdgeAt(vUV, texel, hasNormalBuffer, cSil, cCrease, cLuma, cRawDepth, cLinearZ, cLumaVal, cEdgeDirWS);
+    EvaluateLocalEdgeAt(vUV, texel, hasNormalBuffer, filterOutlineLayers, toDisplay,
+                        cSil, cCrease, cLuma, cRawDepth, cLinearZ, cLumaVal, cEdgeDirWS);
+
+    // Precompute object-space anchor derivatives in uniform control flow for Metal/WGSL safety.
+    vec3 cSectorOrigin = GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    vec3 cPosRel = vec3(0.0);
+    vec3 cWorldNormal = vec3(0.0, 1.0, 0.0);
+    vec3 cHatchPos = vec3(0.0);
+    vec3 cHatchOrigin = cSectorOrigin;
+    vec3 cHatchNormal = vec3(0.0, 1.0, 0.0);
+    if (!IsBackgroundDepth(cRawDepth))
+    {
+        vec3 cViewPos = ViewPosFromDepth(vUV, cRawDepth);
+        cPosRel = (ViewParams.ge_invViewRel * vec4(cViewPos, 1.0)).xyz;
+        vec3 cNormalVS = SampleViewNormal(vUV, texel, cViewPos, cRawDepth, hasNormalBuffer);
+        cWorldNormal = (ViewParams.ge_invViewRel * vec4(cNormalVS, 0.0)).xyz;
+        float cNLenSq = dot(cWorldNormal, cWorldNormal);
+        cWorldNormal = cNLenSq > 1e-6 ? cWorldNormal * inversesqrt(cNLenSq) : vec3(0.0, 1.0, 0.0);
+    }
+    ResolveAnchorAndNormal(vUV, cPosRel, cSectorOrigin, cWorldNormal,
+                           cHatchPos, cHatchOrigin, cHatchNormal);
 
     float cCombined = max(cSil, max(cCrease, cLuma));
     if (cCombined > 0.02)
@@ -306,9 +428,7 @@ void main()
         anchorEdgeDirWS = cEdgeDirWS;
     }
 
-    float maxW = max(max(pc.comicOutlineMinWidth, pc.comicOutlineMaxWidth), 0.25);
-    // Always inspect the r=1 neighborhood for continuous sub-pixel anti-aliasing along
-    // diagonal silhouettes and creases, extending search radius up to 3 px for wider strokes.
+    float maxW = max(max(pc.MinWidth, pc.MaxWidth), 0.25);
     float cardEdgeSum = 0.0;
     float diagEdgeSum = 0.0;
     {
@@ -335,7 +455,8 @@ void main()
                 float sLinearZ = 0.0;
                 float sLumaVal = 0.0;
                 vec3 sEdgeDirWS = vec3(1.0, 0.0, 0.0);
-                EvaluateLocalEdgeAt(sUv, texel, hasNormalBuffer, sSil, sCrease, sLuma, sRawDepth, sLinearZ, sLumaVal, sEdgeDirWS);
+                EvaluateLocalEdgeAt(sUv, texel, hasNormalBuffer, filterOutlineLayers, toDisplay,
+                                    sSil, sCrease, sLuma, sRawDepth, sLinearZ, sLumaVal, sEdgeDirWS);
 
                 float sCombined = max(sSil, max(sCrease, sLuma));
                 if (r == 1)
@@ -371,129 +492,121 @@ void main()
         }
     }
 
-    if (bestCombined <= 0.02 || IsBackgroundDepth(anchorRawDepth))
-    {
-        vec3 outRgb = sceneColor.rgb;
-        if (pc.comicOutlineHatchIntensity > 0.0005 && !IsBackgroundDepth(cRawDepth))
-        {
-            vec3 cViewPos = ViewPosFromDepth(vUV, cRawDepth);
-            vec3 cPosRel = (ViewParams.ge_invViewRel * vec4(cViewPos, 1.0)).xyz;
-            vec3 cSectorOrigin = GE_ViewOriginOf(ViewParams.ge_renderOrigin);
-            vec3 cNormalVS = SampleViewNormal(vUV, texel, cViewPos, cRawDepth, hasNormalBuffer);
-            vec3 cWorldNormal = (ViewParams.ge_invViewRel * vec4(cNormalVS, 0.0)).xyz;
-            float cNLenSq = dot(cWorldNormal, cWorldNormal);
-            cWorldNormal = cNLenSq > 1e-6 ? cWorldNormal * inversesqrt(cNLenSq) : vec3(0.0, 1.0, 0.0);
-            float cPixelWorldSize = cLinearZ * (2.0 * abs(ViewParams.ge_invProj[1][1]) / max(screenSize.y, 1.0));
-            float cDistFade = GE_ComicDistanceFade(cLinearZ, pc.comicOutlineDistanceFadeStart, pc.comicOutlineDistanceFadeEnd);
-            float cLightness = pow(clamp(cLumaVal, 0.0, 1.0), 0.454545);
-            float hatch = GE_ComicTriplanarHatch(cPosRel, cSectorOrigin, cWorldNormal, cPixelWorldSize, cLightness,
-                                                 pc.comicOutlineHatchDensity, pc.comicOutlineHatchShadowThreshold,
-                                                 pc.comicOutlineHatchCrossThreshold, pc.comicOutlineHatchAngle,
-                                                 pc.comicOutlineHatchBreakup, pc.comicOutlinePencilGrain);
-            float hatchAlpha = clamp(hatch * cDistFade * pc.comicOutlineHatchIntensity * pc.comicOutlineColorA * pc.comicOutlineIntensity, 0.0, 1.0);
-            vec3 inkColor = vec3(pc.comicOutlineColorR, pc.comicOutlineColorG, pc.comicOutlineColorB);
-            outRgb = GE_ComicInkBlend(outRgb, inkColor, hatchAlpha, pc.comicOutlineBlendMode);
-        }
-        outRgb = GE_ComicPaperGrain(outRgb, gl_FragCoord.x, gl_FragCoord.y, pc.comicOutlinePaperGrain * pc.comicOutlineIntensity);
-        oColor = vec4(outRgb, sceneColor.a);
-        return;
-    }
-
-    vec3 anchorViewPos = ViewPosFromDepth(anchorUv, anchorRawDepth);
-    vec3 anchorPosRel = (ViewParams.ge_invViewRel * vec4(anchorViewPos, 1.0)).xyz;
-    vec3 sectorOrigin = GE_ViewOriginOf(ViewParams.ge_renderOrigin);
-    float pixelWorldSize = anchorLinearZ * (2.0 * abs(ViewParams.ge_invProj[1][1]) / max(screenSize.y, 1.0));
-    vec3 warpedPosRel = GE_ComicWarpPosition(anchorPosRel, sectorOrigin, pc.comicOutlineGapScale,
-                                             pc.comicOutlineGapSpacingRandomness, pixelWorldSize);
-
-    float dashNoise = GE_ComicOctaveNoise3D(warpedPosRel, sectorOrigin, pc.comicOutlineGapScale, pixelWorldSize);
-    float toothNoise = GE_ComicOctaveNoise3D(warpedPosRel + vec3(3.17, 7.31, 1.93), sectorOrigin,
-                                             pc.comicOutlineGapScale * 2.6, pixelWorldSize);
-    float clusterNoise = GE_ComicOctaveNoise3D(anchorPosRel + vec3(23.7, 5.3, 13.9), sectorOrigin,
-                                               max(pc.comicOutlineGapScale * 0.23, 0.02), pixelWorldSize);
-    float widthNoise = GE_ComicOctaveNoise3D(warpedPosRel + vec3(17.9, 29.3, 8.7), sectorOrigin,
-                                             max(pc.comicOutlineGapScale * 0.51, 0.02), pixelWorldSize);
-    float nibPressure = GE_ComicOctaveNoise3D(anchorPosRel + vec3(11.3, 4.7, 19.1), sectorOrigin,
-                                              pc.comicOutlineGapScale * 0.42, pixelWorldSize);
-
-    float distFade = GE_ComicDistanceFade(anchorLinearZ, pc.comicOutlineDistanceFadeStart, pc.comicOutlineDistanceFadeEnd);
-    float localWidth = GE_ComicStrokeWidth(pc.comicOutlineMinWidth,
-                                           pc.comicOutlineMaxWidth,
-                                           pc.comicOutlineWidthVariation,
-                                           bestSilhouette,
-                                           pc.comicOutlineSilhouettePriority,
-                                           pc.comicOutlineShadowWeight,
-                                           anchorLuma,
-                                           nibPressure,
-                                           distFade);
-
-    float wobbleNoise = GE_ComicOctaveNoise3D(warpedPosRel + vec3(6.41, 12.19, 2.73), sectorOrigin,
-                                              max(pc.comicOutlineGapScale * 0.85, 0.02), pixelWorldSize);
-    float neighborDensity = clamp((cardEdgeSum * 0.35 + diagEdgeSum * 0.14) / 1.5, 0.0, 1.0);
-    float aaEdgeDist = cCombined > 0.02 ? 0.0 : max(0.0, minEdgeDistPx - 0.28 * neighborDensity);
-    float coverage = GE_ComicThinEdgeCoverage(bestCombined, localWidth, aaEdgeDist,
-                                              pc.comicOutlineIrregularity, wobbleNoise);
-    if (cCombined <= 0.02)
-    {
-        float cornerPocket = smoothstep(0.95, 1.85, cardEdgeSum) * (localWidth < 1.0 ? 0.50 * localWidth : 0.62);
-        coverage = max(coverage, bestCombined * cornerPocket);
-    }
-    float gapMask = 1.0;
-    if (pc.comicOutlineGapPattern == 0)
-    {
-        gapMask = GE_ComicGapMask(pc.comicOutlineGapAmount,
-                                  pc.comicOutlineGapSoftness,
-                                  pc.comicOutlineGapSpacingRandomness,
-                                  pc.comicOutlineGapWidthRandomness,
-                                  bestSilhouette,
-                                  pc.comicOutlineSilhouettePriority,
-                                  dashNoise,
-                                  toothNoise,
-                                  clusterNoise,
-                                  widthNoise);
-    }
-    else
-    {
-        gapMask = GE_ComicPatternGapMask(anchorPosRel,
-                                         sectorOrigin,
-                                         abs(anchorEdgeDirWS),
-                                         pc.comicOutlineGapScale,
-                                         pixelWorldSize,
-                                         pc.comicOutlineGapAmount,
-                                         pc.comicOutlineGapSoftness,
-                                         pc.comicOutlineGapSpacingRandomness,
-                                         pc.comicOutlineGapWidthRandomness,
-                                         bestSilhouette,
-                                         pc.comicOutlineSilhouettePriority,
-                                         pc.comicOutlineGapPattern,
-                                         pc.comicOutlineGapCustomPattern);
-    }
-
-    float pencilTooth = GE_ComicPencilTooth(anchorPosRel, sectorOrigin, pc.comicOutlineGapScale,
-                                            pixelWorldSize, pc.comicOutlinePencilGrain,
-                                            anchorLuma, bestSilhouette);
-    float finalAlpha = clamp(coverage * gapMask * pencilTooth * distFade * pc.comicOutlineColorA * pc.comicOutlineIntensity, 0.0, 1.0);
-    vec3 inkColor = vec3(pc.comicOutlineColorR, pc.comicOutlineColorG, pc.comicOutlineColorB);
+    vec3 inkColor = pc.Color.rgb * fromDisplay;
     vec3 outRgb = sceneColor.rgb;
-    if (pc.comicOutlineHatchIntensity > 0.0005 && !IsBackgroundDepth(cRawDepth))
+
+    bool allowHatchPixel = !IsBackgroundDepth(cRawDepth) &&
+                           (!filterHatchLayers || GE_ComicLayerAllowed(SampleLayerMask(vUV), pc.HatchLayers));
+    if (pc.HatchIntensity > 0.0005 && allowHatchPixel)
     {
-        vec3 cViewPos = ViewPosFromDepth(vUV, cRawDepth);
-        vec3 cPosRel = (ViewParams.ge_invViewRel * vec4(cViewPos, 1.0)).xyz;
-        vec3 cNormalVS = SampleViewNormal(vUV, texel, cViewPos, cRawDepth, hasNormalBuffer);
-        vec3 cWorldNormal = (ViewParams.ge_invViewRel * vec4(cNormalVS, 0.0)).xyz;
-        float cNLenSq = dot(cWorldNormal, cWorldNormal);
-        cWorldNormal = cNLenSq > 1e-6 ? cWorldNormal * inversesqrt(cNLenSq) : vec3(0.0, 1.0, 0.0);
         float cPixelWorldSize = cLinearZ * (2.0 * abs(ViewParams.ge_invProj[1][1]) / max(screenSize.y, 1.0));
-        float cDistFade = GE_ComicDistanceFade(cLinearZ, pc.comicOutlineDistanceFadeStart, pc.comicOutlineDistanceFadeEnd);
-        float cLightness = pow(clamp(cLumaVal, 0.0, 1.0), 0.454545);
-        float hatch = GE_ComicTriplanarHatch(cPosRel, sectorOrigin, cWorldNormal, cPixelWorldSize, cLightness,
-                                             pc.comicOutlineHatchDensity, pc.comicOutlineHatchShadowThreshold,
-                                             pc.comicOutlineHatchCrossThreshold, pc.comicOutlineHatchAngle,
-                                             pc.comicOutlineHatchBreakup, pc.comicOutlinePencilGrain);
-        float hatchAlpha = clamp(hatch * cDistFade * pc.comicOutlineHatchIntensity * pc.comicOutlineColorA * pc.comicOutlineIntensity, 0.0, 1.0);
-        outRgb = GE_ComicInkBlend(outRgb, inkColor, hatchAlpha, pc.comicOutlineBlendMode);
+        float cDistOpacity = GE_ComicDistanceOpacity(cLinearZ, pc.DistanceFadeStart, pc.DistanceFadeEnd,
+                                                     pc.DistanceFadeEnabled, pc.DistanceMinOpacity);
+        float hatch = GE_ComicTriplanarHatch(cHatchPos, cHatchOrigin, cHatchNormal, cPixelWorldSize, cLumaVal,
+                                             pc.HatchDensity, pc.HatchShadowThreshold,
+                                             pc.HatchCrossThreshold, pc.HatchAngle,
+                                             pc.HatchBreakup, pc.PencilGrain);
+        float hatchAlpha = clamp(hatch * cDistOpacity * pc.HatchIntensity * pc.Color.a * pc.Intensity, 0.0, 1.0);
+        outRgb = GE_ComicInkBlend(outRgb, inkColor, hatchAlpha, pc.BlendMode);
     }
-    outRgb = GE_ComicInkBlend(outRgb, inkColor, finalAlpha, pc.comicOutlineBlendMode);
-    outRgb = GE_ComicPaperGrain(outRgb, gl_FragCoord.x, gl_FragCoord.y, pc.comicOutlinePaperGrain * pc.comicOutlineIntensity);
+
+    if (bestCombined > 0.02 && !IsBackgroundDepth(anchorRawDepth))
+    {
+        vec3 anchorViewPos = ViewPosFromDepth(anchorUv, anchorRawDepth);
+        vec3 anchorPosRel = (ViewParams.ge_invViewRel * vec4(anchorViewPos, 1.0)).xyz;
+        vec3 strokePos = anchorPosRel;
+        vec3 strokeOrigin = cSectorOrigin;
+        if (pc.AnchorSpace == 0 && pc.HasAnchor != 0)
+        {
+            vec4 objAnchor = textureLod(uObjectAnchor, clamp(anchorUv, vec2(0.0), vec2(1.0)), 0.0);
+            if (objAnchor.w > 0.5)
+            {
+                strokePos = objAnchor.xyz;
+                strokeOrigin = vec3(0.0);
+            }
+        }
+
+        float pixelWorldSize = anchorLinearZ * (2.0 * abs(ViewParams.ge_invProj[1][1]) / max(screenSize.y, 1.0));
+        vec3 warpedPos = GE_ComicWarpPosition(strokePos, strokeOrigin, pc.GapScale,
+                                              pc.GapSpacingRandomness, pixelWorldSize);
+
+        float dashNoise = GE_ComicOctaveNoise3D(warpedPos, strokeOrigin, pc.GapScale, pixelWorldSize);
+        float toothNoise = GE_ComicOctaveNoise3D(warpedPos + vec3(3.17, 7.31, 1.93), strokeOrigin,
+                                                 pc.GapScale * 2.6, pixelWorldSize);
+        float clusterNoise = GE_ComicOctaveNoise3D(strokePos + vec3(23.7, 5.3, 13.9), strokeOrigin,
+                                                   max(pc.GapScale * 0.23, 0.02), pixelWorldSize);
+        float widthNoise = GE_ComicOctaveNoise3D(warpedPos + vec3(17.9, 29.3, 8.7), strokeOrigin,
+                                                 max(pc.GapScale * 0.51, 0.02), pixelWorldSize);
+        float nibPressure = GE_ComicOctaveNoise3D(strokePos + vec3(11.3, 4.7, 19.1), strokeOrigin,
+                                                  pc.GapScale * 0.42, pixelWorldSize);
+
+        float distFade = GE_ComicDistanceFade(anchorLinearZ, pc.DistanceFadeStart, pc.DistanceFadeEnd);
+        float distOpacity = GE_ComicDistanceOpacity(anchorLinearZ, pc.DistanceFadeStart, pc.DistanceFadeEnd,
+                                                    pc.DistanceFadeEnabled, pc.DistanceMinOpacity);
+        float localWidth = GE_ComicStrokeWidth(pc.MinWidth,
+                                               pc.MaxWidth,
+                                               pc.WidthVariation,
+                                               bestSilhouette,
+                                               pc.SilhouettePriority,
+                                               pc.ShadowWeight,
+                                               anchorLuma,
+                                               nibPressure,
+                                               distFade,
+                                               pc.DistanceThinning);
+
+        float wobbleNoise = GE_ComicOctaveNoise3D(warpedPos + vec3(6.41, 12.19, 2.73), strokeOrigin,
+                                                  max(pc.GapScale * 0.85, 0.02), pixelWorldSize);
+        float neighborDensity = clamp((cardEdgeSum * 0.35 + diagEdgeSum * 0.14) / 1.5, 0.0, 1.0);
+        float aaEdgeDist = cCombined > 0.02 ? 0.0 : max(0.0, minEdgeDistPx - 0.34 * neighborDensity * (0.5 + 0.5 * pc.LineSmoothing));
+        float coverage = GE_ComicThinEdgeCoverage(bestCombined, localWidth, aaEdgeDist,
+                                                  pc.Irregularity, wobbleNoise);
+        if (cCombined <= 0.02)
+        {
+            float cornerPocket = smoothstep(0.90, 1.80, cardEdgeSum) * (localWidth < 1.0 ? 0.52 * localWidth : 0.65);
+            coverage = max(coverage, bestCombined * cornerPocket);
+        }
+
+        float gapMask = 1.0;
+        if (pc.GapPattern == 0)
+        {
+            gapMask = GE_ComicGapMask(pc.GapAmount,
+                                      pc.GapSoftness,
+                                      pc.GapSpacingRandomness,
+                                      pc.GapWidthRandomness,
+                                      bestSilhouette,
+                                      pc.SilhouettePriority,
+                                      dashNoise,
+                                      toothNoise,
+                                      clusterNoise,
+                                      widthNoise);
+        }
+        else
+        {
+            gapMask = GE_ComicPatternGapMask(strokePos,
+                                             strokeOrigin,
+                                             abs(anchorEdgeDirWS),
+                                             pc.GapScale,
+                                             pixelWorldSize,
+                                             pc.GapAmount,
+                                             pc.GapSoftness,
+                                             pc.GapSpacingRandomness,
+                                             pc.GapWidthRandomness,
+                                             bestSilhouette,
+                                             pc.SilhouettePriority,
+                                             pc.GapPattern,
+                                             pc.GapCustomPattern);
+        }
+
+        float pencilTooth = GE_ComicPencilTooth(strokePos, strokeOrigin, pc.GapScale,
+                                                pixelWorldSize, pc.PencilGrain,
+                                                anchorLuma, bestSilhouette);
+        float finalAlpha = clamp(coverage * gapMask * pencilTooth * distOpacity * pc.Color.a * pc.Intensity, 0.0, 1.0);
+        outRgb = GE_ComicInkBlend(outRgb, inkColor, finalAlpha, pc.BlendMode);
+    }
+
+    if (pc.HdrInput != 0)
+        outRgb = GE_ComicPaperGrainHDR(outRgb, gl_FragCoord.x, gl_FragCoord.y, pc.PaperGrain * pc.Intensity, fromDisplay);
+    else
+        outRgb = GE_ComicPaperGrain(outRgb, gl_FragCoord.x, gl_FragCoord.y, pc.PaperGrain * pc.Intensity);
     oColor = vec4(outRgb, sceneColor.a);
 }

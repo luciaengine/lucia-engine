@@ -9,6 +9,7 @@
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "Inspectors/RenderLayers/RenderLayersRow.h"
 #include "Mathematics/Interpolation.h"
 
 #include <algorithm>
@@ -28,6 +29,13 @@ using BlendMode = Components::ComicOutlineBlendMode;
 constexpr EnumEntry<BlendMode> kBlendModes[] = {
     {BlendMode::Alpha, "Alpha"},
     {BlendMode::Multiply, "Multiply"},
+};
+
+using AnchorSpace = Components::ComicOutlineAnchorSpace;
+
+constexpr EnumEntry<AnchorSpace> kAnchorSpaces[] = {
+    {AnchorSpace::Object, "Object (Sticky)"},
+    {AnchorSpace::World, "World"},
 };
 
 using GapPattern = Components::ComicOutlineGapPattern;
@@ -165,6 +173,23 @@ void RegisterComicOutlineEffectInspector()
                 [v](CO& u) { u.BlendMode = v; });
         });
 
+        auto* anchorField = InspectorUI::AddEnumRow(ctx.Parent, "Anchor Space", kAnchorSpaces, effect->AnchorSpace,
+            "Object anchors hatching and stroke modulation rigidly to moving geometry; World locks them to world space.");
+        anchorField->SetOnValueChanged([w, e, n, undo](AnchorSpace v) {
+            CommitComponentWithUndo<CO>(w, e, n, undo, "Change Comic Outline Anchor Space",
+                [v](CO& u) { u.AnchorSpace = v; });
+        });
+
+        AddComponentRenderLayersRow<CO>(ctx.Parent, "Outline Layers", &CO::OutlineLayers, w, e, n, undo,
+            "Change Comic Outline Layers",
+            "Render layers eligible for ink outlines.",
+            "No layers receive ink outlines.");
+
+        AddComponentRenderLayersRow<CO>(ctx.Parent, "Hatch Layers", &CO::HatchLayers, w, e, n, undo,
+            "Change Comic Outline Hatch Layers",
+            "Render layers eligible for pencil hatching and shadow stippling.",
+            "No layers receive pencil hatching.");
+
         AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Min Width", effect->MinWidth, w, e, n, undo,
             "Change Comic Outline Min Width",
             [](CO& u, float v) { u.MinWidth = std::clamp(v, 0.25f, 6.0f); },
@@ -232,16 +257,27 @@ void RegisterComicOutlineEffectInspector()
             "Up to 8 tokens: S (stroke), D (dot), G (gap) - e.g. S G D G or G S G D.");
         if (customPatternField)
         {
-            customPatternField->SetOnCommit([customPatternField, w, e, n, undo]() {
+            auto customPatternRef = UIElement::MakeWeakRef(customPatternField);
+            customPatternField->SetOnCommit([customPatternRef, w, e, n, undo]() {
+                if (!w || !w->IsValid(e))
+                    return;
+                auto* field = customPatternRef.Get();
+                if (!field)
+                    return;
                 if (auto* current = w->GetComponent<CO>(e))
                 {
-                    const int32 encoded = EncodePatternTokens(customPatternField->GetValue(), current->GapCustomPattern);
-                    customPatternField->SetValue(DecodePatternTokens(encoded));
+                    const int32 encoded = EncodePatternTokens(field->GetValue(), current->GapCustomPattern);
+                    field->SetValue(DecodePatternTokens(encoded));
                     CommitComponentWithUndo<CO>(w, e, n, undo, "Change Comic Outline Custom Pattern",
                         [encoded](CO& u) { u.GapCustomPattern = encoded; });
                 }
             });
         }
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Line Smoothing", effect->LineSmoothing, w, e, n, undo,
+            "Change Comic Outline Line Smoothing",
+            [](CO& u, float v) { u.LineSmoothing = Math::Clamp01(v); },
+            kDefaults.LineSmoothing, "Blends isotropic 3x3 Scharr edge detection for smoother diagonal and curved outlines", {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Irregularity", effect->Irregularity, w, e, n, undo,
             "Change Comic Outline Irregularity",
@@ -266,7 +302,24 @@ void RegisterComicOutlineEffectInspector()
         AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Fade End (m)", effect->DistanceFadeEnd, w, e, n, undo,
             "Change Comic Outline Fade End",
             [](CO& u, float v) { u.DistanceFadeEnd = std::clamp(v, 1.0f, 5000.0f); },
-            kDefaults.DistanceFadeEnd, "View distance in meters where outlines completely fade out", {}, 1.0f, 5000.0f);
+            kDefaults.DistanceFadeEnd, "View distance in meters where distance thinning and fading reach full strength", {}, 1.0f, 5000.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Distance Thinning", effect->DistanceThinning, w, e, n, undo,
+            "Change Comic Outline Distance Thinning",
+            [](CO& u, float v) { u.DistanceThinning = Math::Clamp01(v); },
+            kDefaults.DistanceThinning, "How strongly distant outlines thin toward Min Width between Fade Start and Fade End", {}, 0.0f, 1.0f);
+
+        AddToggleRow(ctx.Parent, "Distance Fade", effect->DistanceFadeEnabled,
+            [w, e, n, undo](bool v) {
+                CommitComponentWithUndo<CO>(w, e, n, undo, "Change Comic Outline Distance Fade",
+                    [v](CO& u) { u.DistanceFadeEnabled = v; });
+            },
+            "Enable opacity attenuation for distant outlines between Fade Start and Fade End.");
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Distance Min Opacity", effect->DistanceMinOpacity, w, e, n, undo,
+            "Change Comic Outline Distance Min Opacity",
+            [](CO& u, float v) { u.DistanceMinOpacity = Math::Clamp01(v); },
+            kDefaults.DistanceMinOpacity, "Minimum outline opacity retained past Fade End when Distance Fade is enabled", {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Pencil Grain", effect->PencilGrain, w, e, n, undo,
             "Change Comic Outline Pencil Grain",

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Rendering/RenderLayerMask.h"
 #include "Types/Color.h"
 #include "Types/Types.h"
 
@@ -10,6 +11,12 @@ enum class ComicOutlineBlendMode : int32
 {
     Alpha = 0,
     Multiply = 1,
+};
+
+enum class ComicOutlineAnchorSpace : int32
+{
+    Object = 0,
+    World = 1,
 };
 
 enum class ComicOutlineGapPattern : int32
@@ -33,7 +40,7 @@ struct ComicOutlineEffect {
     // @ge-range 0.0 1.0
     float32 Intensity{1.0f};
     // @ge-tooltip Ink color and alpha multiplier.
-    ColorLinear Color{0.05f, 0.04f, 0.06f, 1.0f};
+    ColorLinear Color{0.00303527f, 0.00303527f, 0.00303527f, 1.0f};
     // @ge-tooltip Minimum stroke width in screen pixels (below 1.0 yields delicate hairlines).
     // @ge-range 0.25 6.0
     float32 MinWidth{0.55f};
@@ -112,6 +119,23 @@ struct ComicOutlineEffect {
     // @ge-tooltip Subtle screen-space paper fiber tooth texture overlaid on the rendered frame.
     // @ge-range 0.0 1.0
     float32 PaperGrain{0.14f};
+    // @ge-tooltip Space in which hatching and ink stroke modulation anchor (Object follows moving geometry).
+    ComicOutlineAnchorSpace AnchorSpace{ComicOutlineAnchorSpace::Object};
+    // @ge-tooltip Render layers eligible for ink outlines.
+    Rendering::RenderLayerMask OutlineLayers = Rendering::RenderLayerMask::All();
+    // @ge-tooltip Render layers eligible for pencil hatching and shadow stippling.
+    Rendering::RenderLayerMask HatchLayers = Rendering::RenderLayerMask::All();
+    // @ge-tooltip Blends isotropic 3x3 Scharr edge detection for smoother diagonal and curved outlines.
+    // @ge-range 0.0 1.0
+    float32 LineSmoothing{0.5f};
+    // @ge-tooltip Enables opacity fading of distant outlines between Fade Start and Fade End.
+    bool DistanceFadeEnabled{false};
+    // @ge-tooltip Minimum outline opacity retained at or past Fade End when Distance Fade is enabled.
+    // @ge-range 0.0 1.0
+    float32 DistanceMinOpacity{0.0f};
+    // @ge-tooltip How strongly distant outlines thin toward Min Width between Fade Start and Fade End.
+    // @ge-range 0.0 1.0
+    float32 DistanceThinning{1.0f};
 };
 
 } // namespace Components

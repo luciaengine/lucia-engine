@@ -28,6 +28,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/TemporalSuperResolutionNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ComicOutlineNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/CpuTextureInputNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DDGINode.h"
@@ -487,6 +488,12 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "Outline",
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"output"}, .PublishKeys = {{"output", Names::View::Resolve}}});
+
+    (void)registry.RegisterNode<ComicOutlineNode>(
+        "ComicOutline",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "normalRoughness", "output"},
+                                         .PublishKeys = {{"output", "HDRComicOutline"}}});
 
     (void)registry.RegisterNode<VolumetricFogNode>(
         "VolumetricFog",
