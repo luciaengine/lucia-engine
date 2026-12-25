@@ -1,0 +1,1 @@
+import{Et as e,on as t}from"./index-BoT3gl8y.js";var n=(n,r,i,a,o=!0,s=``)=>{let c=()=>{n.commit(`updateLayer`,{index:r,opts:{filters:e(a)}})},l=`filters_${r}_${s}`;t(l,{undo(){n.commit(`updateLayer`,{index:r,opts:{filters:i}})},redo:c}),o&&c()};export{n as t};

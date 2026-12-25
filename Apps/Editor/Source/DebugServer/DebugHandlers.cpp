@@ -2618,7 +2618,15 @@ constexpr CreativeWorkspace kCreativeWorkspaces[] = {
     {"lighttable", "LightTable", "LightTable", "WebErrorLabel"},
     {"openpencil", "OpenPencil", Editor::kOpenPencilPackageOptions.front().PanelId, "WebErrorLabel"},
     {"raster-studio", "Raster Studio", "RasterStudio", "WebErrorLabel"},
+    {"bitmappery-studio", "Layer Studio", "BitmapperyStudio", "WebErrorLabel"},
+    {"paint-studio", "Paint Studio", "PaintStudio", "WebErrorLabel"},
 };
+
+bool IsBundledWebWorkspace(std::string_view id)
+{
+    return id == "openpencil" || id == "raster-studio" || id == "bitmappery-studio" ||
+           id == "paint-studio";
+}
 
 const CreativeWorkspace* FindCreativeWorkspace(const json& request)
 {
@@ -3486,7 +3494,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         }
 #endif
         if (auto* web = dynamic_cast<WebPanel*>(panel);
-            web && (workspace->Id == "openpencil" || workspace->Id == "raster-studio"))
+            web && IsBundledWebWorkspace(workspace->Id))
         {
             auto reply = std::make_shared<std::optional<std::string>>();
             const auto receive = [reply](std::string response) { reply->emplace(std::move(response)); };

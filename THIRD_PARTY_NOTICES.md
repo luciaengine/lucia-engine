@@ -361,6 +361,24 @@ and MI-GAN MIT — are downloaded into the user cache only when requested by the
 [`Packages/raster-studio/Licenses/miniPaint-MIT.txt`](Packages/raster-studio/Licenses/miniPaint-MIT.txt),
 and [`Packages/raster-studio/UPSTREAM.md`](Packages/raster-studio/UPSTREAM.md).
 
+### Layer Studio (`bitmappery-studio` package)
+
+The `bitmappery-studio` package (`Packages/bitmappery-studio/`) bundles a prebuilt offline build of
+[igorski/bitmappery](https://github.com/igorski/bitmappery) (commit
+`e613113c48a6ec37e61fc369df2d0781acffe406`), copyright Igor Zinken, under the MIT License. See
+[`Licenses/bitmappery-MIT.txt`](Licenses/bitmappery-MIT.txt),
+[`Packages/bitmappery-studio/Licenses/bitmappery-MIT.txt`](Packages/bitmappery-studio/Licenses/bitmappery-MIT.txt),
+and [`Packages/bitmappery-studio/UPSTREAM.md`](Packages/bitmappery-studio/UPSTREAM.md).
+
+### Paint Studio (`paint-studio` package)
+
+The `paint-studio` package (`Packages/paint-studio/`) bundles a prebuilt offline build of
+[bitbof/klecks](https://github.com/bitbof/klecks) (commit
+`65db2d35bba208813fc9117522844c476f435c34`), copyright bitbof, under the MIT License. See
+[`Licenses/klecks-MIT.txt`](Licenses/klecks-MIT.txt),
+[`Packages/paint-studio/Licenses/klecks-MIT.txt`](Packages/paint-studio/Licenses/klecks-MIT.txt),
+and [`Packages/paint-studio/UPSTREAM.md`](Packages/paint-studio/UPSTREAM.md).
+
 ## AMD FidelityFX (Depth of Field, Lens, and Denoiser)
 
 - **Depth of Field (`Packages/fidelityfx-dof/`):** Derived from AMD FidelityFX SDK under the MIT License. See [`Packages/fidelityfx-dof/LICENSE.txt`](Packages/fidelityfx-dof/LICENSE.txt).
