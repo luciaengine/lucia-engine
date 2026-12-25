@@ -553,4 +553,41 @@ TEST(MetalShippedPipelines, PersistentDevBinaryArchiveServesPipelinesAcrossDevic
         EXPECT_EQ(metal.GetPipelineArchiveCounts().Compiled, 1u);
     }
 }
+
+// Depth-only render pipelines (no fragment stage) are excluded from the dev binary archive so
+// MTLBinaryArchive::serializeToURL does not fail with "expecting 'fragment' stage".
+TEST(MetalShippedPipelines, DevBinaryArchiveSkipsFragmentlessDepthOnlyPipelines)
+{
+    const Stages stages = MakeStages();
+    const std::filesystem::path cacheDir = TestDirectory("dev-binary-archive-depth-only");
+
+    DeviceDesc devDesc{};
+    devDesc.preferredAPI = GraphicsAPI::Metal;
+    devDesc.enableSwapchain = false;
+    devDesc.pipelineCacheDirectory = cacheDir;
+    auto device = DeviceFactory::CreateDevice(devDesc);
+    ASSERT_NE(device, nullptr);
+    ASSERT_TRUE(device->Initialize(devDesc));
+    ASSERT_EQ(device->GetAPI(), GraphicsAPI::Metal);
+    auto& metal = static_cast<MetalDevice&>(*device);
+
+    ASSERT_TRUE(BuildTriangle(*device, stages).IsValid());
+
+    GraphicsPipelineDesc depthOnly{};
+    depthOnly.Kind = GraphicsPipelineKind::VertexFragment;
+    depthOnly.DebugName = "ShippedPipelineDepthOnly";
+    depthOnly.VertexShader = stages.Vertex;
+    depthOnly.DepthStencil.depthTestEnable = true;
+    depthOnly.DepthStencil.depthWriteEnable = true;
+    PipelineFormatKey depthFormats{};
+    depthFormats.DepthFormat = TextureFormat::D32_FLOAT;
+    ASSERT_TRUE(device->GetOrCreateGraphicsPipeline(device->InternGraphicsPipeline(depthOnly), depthFormats).IsValid());
+
+    const auto now = std::chrono::steady_clock::now();
+    EXPECT_TRUE(metal.MaybeFlushDevPipelineCache(now + std::chrono::seconds(10),
+                                                 std::chrono::seconds(5), std::chrono::seconds(60)));
+    EXPECT_EQ(metal.GetDevPipelineCacheDirtyCount(), 0u);
+    EXPECT_EQ(metal.GetDevPipelineCacheFlushCount(), 1u);
+    EXPECT_TRUE(std::filesystem::exists(metal.GetDevPipelineCachePath()));
+}
 #endif // RENDERING_HAS_SHADERC

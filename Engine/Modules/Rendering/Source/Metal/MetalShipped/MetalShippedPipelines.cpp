@@ -51,6 +51,23 @@ bool AddToBinaryArchive(MTL::BinaryArchive* archive, MTL::ComputePipelineDescrip
     return archive->addComputePipelineFunctions(descriptor, error);
 }
 
+// Apple's gpuarchiver inside serializeToURL rejects render/mesh pipelines with no fragment stage
+// ("expecting 'fragment' stage in pipeline no. 'N'"), failing the entire archive save.
+bool CanUseDevArchive(const MTL::RenderPipelineDescriptor* descriptor)
+{
+    return descriptor != nullptr && descriptor->fragmentFunction() != nullptr;
+}
+
+bool CanUseDevArchive(const MTL::MeshRenderPipelineDescriptor* descriptor)
+{
+    return descriptor != nullptr && descriptor->fragmentFunction() != nullptr;
+}
+
+bool CanUseDevArchive(const MTL::ComputePipelineDescriptor* descriptor)
+{
+    return descriptor != nullptr;
+}
+
 std::string SanitizeFilenameToken(std::string_view input)
 {
     std::string out;
@@ -335,7 +352,7 @@ State* MetalShippedPipelines::NewState(MTL::Device* device, const std::filesyste
         descriptor->setBinaryArchives(nullptr);
     }
 
-    const bool devEnabled = m_DevCacheEnabled.load(std::memory_order_acquire);
+    const bool devEnabled = m_DevCacheEnabled.load(std::memory_order_acquire) && CanUseDevArchive(descriptor);
     if (devEnabled)
     {
         std::shared_lock<std::shared_mutex> readLock(m_DevArchiveMutex);

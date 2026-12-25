@@ -10,6 +10,8 @@
 //
 // The card moves with the view, never with the animation clock:
 // @deformationClock none
+// Every strip corner lies inside the mesh's impostorBounds sphere (zero culling expansion):
+// @deformationEnvelope 0
 //
 // @property vec4 impostorBounds "Impostor Bounds" default=0,0,0,1 group=Impostor
 
