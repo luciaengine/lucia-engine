@@ -1834,6 +1834,7 @@ add_executable(HierarchyModelThumbnailTests
 	# What HierarchyEntityIcon.cpp reaches: the component traits registry for an
 	# entity's kind, and the Polyhaven cache directory for a placeholder's thumbnail.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Entities/EditorComponentTraits.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorModuleActivation.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/Polyhaven/PolyhavenService.cpp
 	# PolyhavenService reads its cache directory from the editor preferences.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/SettingsStore.cpp

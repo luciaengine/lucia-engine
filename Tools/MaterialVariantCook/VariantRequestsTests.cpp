@@ -324,7 +324,7 @@ bool IsDeclaredNotCooked(MaterialKeyword pass, const WorldPassViewState& state)
 TEST(MaterialCookVariants, EveryWorldPassTheRendererFormsIsCookedUnlessDeclaredNotCooked)
 {
     // A new member of WorldPassViewState stops this from compiling: enumerate the new state below, then fix the count.
-    [[maybe_unused]] const auto [reflections, ambientOcclusion, heightFog, ddgi, skyLight, parallaxStepsView] =
+    [[maybe_unused]] const auto [reflections, ambientOcclusion, heightFog, ddgi, skyLight, parallaxStepsView, surfaceBlend] =
         WorldPassViewState{};
     std::vector<VariantRequest> rows(std::begin(kMeshVariants), std::end(kMeshVariants));
     ExpandOptionalPassVariants(rows);
@@ -338,6 +338,9 @@ TEST(MaterialCookVariants, EveryWorldPassTheRendererFormsIsCookedUnlessDeclaredN
     EXPECT_TRUE(std::none_of(rows.begin(), rows.end(), [](const VariantRequest& row)
                              { return HasKeyword(row.PassKeywords, MaterialKeyword::RTShadowMask); }))
         << "a cooked row holds the ray-traced shadow mask keyword: decide the mode's rows and declare them here";
+    EXPECT_TRUE(std::none_of(rows.begin(), rows.end(), [](const VariantRequest& row)
+                             { return HasKeyword(row.PassKeywords, MaterialKeyword::SurfaceBlendId); }))
+        << "a cooked row holds the runtime surface blend keyword: decide the state's rows and declare them here";
     // The Parallax steps view is a debug view and is never cooked, so every state here has it off.
     for (const MaterialKeyword pass : {kForwardColor, kForwardColorIbl})
         for (const bool slices : {false, true})

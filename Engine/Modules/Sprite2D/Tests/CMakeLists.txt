@@ -16,7 +16,7 @@ add_executable(SpritePlaybackTests
     SpritePlaybackTests.cpp
 )
 target_compile_features(SpritePlaybackTests PUBLIC cxx_std_20)
-target_link_libraries(SpritePlaybackTests PRIVATE GTest::gtest GTest::gtest_main Sprite2D AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(SpritePlaybackTests PRIVATE GTest::gtest GTest::gtest_main Sprite2D Image AssetCore FileSystemObjects Logger GenerationalVector)
 ge_set_output_tests(SpritePlaybackTests)
 ge_stage_runtime_dependencies(SpritePlaybackTests)
 gtest_add_tests(TARGET SpritePlaybackTests)
