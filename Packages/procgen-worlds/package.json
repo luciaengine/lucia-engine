@@ -1,0 +1,26 @@
+{
+  "name": "procgen-worlds",
+  "version": "0.1.0",
+  "displayName": "Procgen Worlds",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Seeded world map biome generation with Voronoi regions and river tracing, seamless spherical procedural planets, Jump Flood border SDFs, and interior curved map label placement.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "ProcgenWorlds",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "ProcgenWorlds.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

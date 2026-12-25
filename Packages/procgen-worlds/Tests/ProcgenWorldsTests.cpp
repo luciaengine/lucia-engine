@@ -1,0 +1,353 @@
+#include "ProcgenWorlds.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace GameEngine::ProcgenWorlds
+{
+namespace
+{
+
+constexpr float kPi = 3.14159265358979323846f;
+
+std::vector<std::uint32_t> MakeSyntheticTerritoryGrid(std::uint32_t width, std::uint32_t height)
+{
+    std::vector<std::uint32_t> ids(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0u);
+    for (std::uint32_t y = 3u; y + 3u < height; ++y)
+    {
+        for (std::uint32_t x = 3u; x + 3u < width; ++x)
+        {
+            const std::uint32_t idx = y * width + x;
+            if (x < width / 2u && y < height / 2u)
+                ids[idx] = 1u;
+            else if (x >= width / 2u && y < height / 2u)
+                ids[idx] = 2u;
+            else if (x < width / 2u && y >= height / 2u)
+                ids[idx] = 3u;
+            else
+                ids[idx] = 4u;
+        }
+    }
+    return ids;
+}
+
+TEST(ProcgenWorldsTests, WorldMapGenerationIsDeterministicAndHasValidBiomesAndOceanFraction)
+{
+    WorldMapParams params;
+    params.Seed = 4242u;
+    params.Width = 64u;
+    params.Height = 40u;
+    params.RegionCount = 12u;
+    params.RiverCount = 6u;
+    params.SeaLevel = 0.44f;
+
+    const WorldMapData first = GenerateWorldMap(params);
+    const WorldMapData second = GenerateWorldMap(params);
+
+    ASSERT_TRUE(first.IsValid());
+    ASSERT_TRUE(second.IsValid());
+    EXPECT_EQ(first.Elevation, second.Elevation);
+    EXPECT_EQ(first.Moisture, second.Moisture);
+    EXPECT_EQ(first.Temperature, second.Temperature);
+    EXPECT_EQ(first.Biomes, second.Biomes);
+    EXPECT_EQ(first.RegionIds, second.RegionIds);
+    EXPECT_EQ(first.Rivers.size(), second.Rivers.size());
+
+    // Ocean fraction should lie in a realistic non-degenerate band.
+    const float oceanFraction = first.GetOceanFraction();
+    EXPECT_GT(oceanFraction, 0.15f);
+    EXPECT_LT(oceanFraction, 0.90f);
+
+    // Distinct seed produces distinct terrain.
+    WorldMapParams otherParams = params;
+    otherParams.Seed = 9001u;
+    const WorldMapData other = GenerateWorldMap(otherParams);
+    ASSERT_TRUE(other.IsValid());
+    EXPECT_NE(first.Elevation, other.Elevation);
+
+    // Elevation, moisture, and temperature stay finite and normalized in [0, 1].
+    for (std::size_t i = 0; i < first.Elevation.size(); ++i)
+    {
+        EXPECT_TRUE(std::isfinite(first.Elevation[i]));
+        EXPECT_GE(first.Elevation[i], 0.0f);
+        EXPECT_LE(first.Elevation[i], 1.0f);
+        EXPECT_GE(first.Moisture[i], 0.0f);
+        EXPECT_LE(first.Moisture[i], 1.0f);
+        EXPECT_GE(first.Temperature[i], 0.0f);
+        EXPECT_LE(first.Temperature[i], 1.0f);
+    }
+
+    EXPECT_GE(first.CountDistinctBiomes(), 3u);
+    EXPECT_EQ(first.Regions.size(), params.RegionCount);
+}
+
+TEST(ProcgenWorldsTests, WorldMapVoronoiAdjacencyAndRiversAreValid)
+{
+    WorldMapParams params;
+    params.Seed = 777u;
+    params.Width = 64u;
+    params.Height = 40u;
+    params.RegionCount = 10u;
+    params.RiverCount = 5u;
+
+    const WorldMapData map = GenerateWorldMap(params);
+    ASSERT_TRUE(map.IsValid());
+    ASSERT_EQ(map.Regions.size(), 10u);
+
+    // Every Voronoi region has cells and symmetric neighbor links.
+    for (const VoronoiRegion& region : map.Regions)
+    {
+        EXPECT_GT(region.CellCount, 0u);
+        for (std::uint32_t neighborId : region.Neighbors)
+        {
+            ASSERT_GE(neighborId, 1u);
+            ASSERT_LE(neighborId, map.Regions.size());
+            const auto& backLinks = map.Regions[neighborId - 1u].Neighbors;
+            EXPECT_NE(std::find(backLinks.begin(), backLinks.end(), region.Id), backLinks.end());
+        }
+    }
+
+    // Rivers flow monotonically downhill or terminate at ocean.
+    EXPECT_GT(map.Rivers.size(), 0u);
+    for (const RiverPath& river : map.Rivers)
+    {
+        ASSERT_GE(river.Points.size(), 3u);
+        float prevElevation = std::numeric_limits<float>::max();
+        for (const Mathematics::Vector2& pt : river.Points)
+        {
+            const auto x = static_cast<std::uint32_t>(std::clamp(pt.x, 0.0f, static_cast<float>(map.Width - 1u)));
+            const auto y = static_cast<std::uint32_t>(std::clamp(pt.y, 0.0f, static_cast<float>(map.Height - 1u)));
+            const float elev = map.Elevation[map.CellIndex(x, y)];
+            EXPECT_LE(elev, prevElevation + 1e-5f);
+            prevElevation = elev;
+        }
+    }
+}
+
+TEST(ProcgenWorldsTests, ProceduralPlanetHasZeroSeamDistortionPolarCapsAndSolvedOceanFraction)
+{
+    PlanetParams params;
+    params.Seed = 2027u;
+    params.Subdivisions = 3;
+    params.TargetOceanFraction = 0.65f;
+    params.SolveSeaLevelForOceanFraction = true;
+    params.PolarIceLatitude = 0.78f;
+
+    const ProceduralPlanetData planet = GenerateProceduralPlanet(params);
+    ASSERT_TRUE(planet.IsValid());
+
+    // Icosphere level 3: 10 * 4^3 + 2 = 642 vertices, 20 * 4^3 = 1280 triangles.
+    EXPECT_EQ(planet.Directions.size(), 642u);
+    EXPECT_EQ(planet.Triangles.size(), 1280u);
+
+    // Every vertex direction is unit-length.
+    for (const Mathematics::Vector3& dir : planet.Directions)
+        EXPECT_NEAR(dir.Length(), 1.0f, 1e-4f);
+
+    // Seamless 3D noise across ±pi longitude seam and polar convergence.
+    EXPECT_LT(planet.MaxSeamDelta, 1e-4f);
+    EXPECT_LT(MeasurePlanetSeamMaxDelta(params, 24u), 1e-4f);
+
+    // Sample explicitly on both sides of ±pi seam at equator and mid-latitudes.
+    for (float lat : {-0.9f, -0.35f, 0.0f, 0.45f, 0.9f})
+    {
+        const float c = std::cos(lat);
+        const float s = std::sin(lat);
+        const PlanetSample a = SamplePlanetDirection(
+            Mathematics::Vector3(c * std::cos(-kPi), s, c * std::sin(-kPi)), params, planet.ResolvedSeaLevel);
+        const PlanetSample b = SamplePlanetDirection(
+            Mathematics::Vector3(c * std::cos(kPi), s, c * std::sin(kPi)), params, planet.ResolvedSeaLevel);
+        EXPECT_NEAR(a.Elevation, b.Elevation, 1e-5f);
+        EXPECT_NEAR(a.Moisture, b.Moisture, 1e-5f);
+        EXPECT_NEAR(a.Temperature, b.Temperature, 1e-5f);
+    }
+
+    // Solved ocean fraction closely matches target.
+    EXPECT_NEAR(planet.OceanFraction, params.TargetOceanFraction, 0.02f);
+
+    // Polar caps classify north and south poles cleanly.
+    const PlanetSample northPole = SamplePlanetDirection(
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f), params, planet.ResolvedSeaLevel);
+    const PlanetSample southPole = SamplePlanetDirection(
+        Mathematics::Vector3(0.0f, -1.0f, 0.0f), params, planet.ResolvedSeaLevel);
+    EXPECT_TRUE(northPole.IsPolarCap);
+    EXPECT_EQ(northPole.Biome, PlanetBiome::IceCap);
+    EXPECT_TRUE(southPole.IsPolarCap);
+    EXPECT_EQ(southPole.Biome, PlanetBiome::IceCap);
+    EXPECT_GT(planet.IceCapFraction, 0.05f);
+    EXPECT_LT(planet.IceCapFraction, 0.60f);
+}
+
+TEST(ProcgenWorldsTests, JumpFloodBorderSdfMatchesBruteForceEuclideanDistance)
+{
+    constexpr std::uint32_t kWidth = 48u;
+    constexpr std::uint32_t kHeight = 36u;
+    const std::vector<std::uint32_t> territories = MakeSyntheticTerritoryGrid(kWidth, kHeight);
+
+    BorderSdfParams params;
+    params.MaxDistance = 24.0f;
+    params.EightConnectedBoundary = false;
+    params.IncludeRefinementPass = true;
+    params.TreatZeroAsUnclaimed = true;
+
+    const BorderSdfField jfa = ComputeBorderSdfJumpFlood(territories.data(), kWidth, kHeight, params);
+    const BorderSdfField ref = ComputeBorderSdfBruteForce(territories.data(), kWidth, kHeight, params);
+
+    ASSERT_TRUE(jfa.IsValid());
+    ASSERT_TRUE(ref.IsValid());
+    EXPECT_EQ(jfa.SeedCount, ref.SeedCount);
+    EXPECT_GT(jfa.SeedCount, 0u);
+    EXPECT_LE(jfa.FloodPasses, 8u); // O(log N) passes + optional refinement pass.
+
+    float maxUnsignedErr = 0.0f;
+    float maxSignedErr = 0.0f;
+    for (std::size_t i = 0; i < jfa.UnsignedDistance.size(); ++i)
+    {
+        maxUnsignedErr = std::max(maxUnsignedErr, std::abs(jfa.UnsignedDistance[i] - ref.UnsignedDistance[i]));
+        maxSignedErr = std::max(maxSignedErr, std::abs(jfa.SignedDistance[i] - ref.SignedDistance[i]));
+    }
+    EXPECT_NEAR(maxUnsignedErr, 0.0f, 1e-3f);
+    EXPECT_NEAR(maxSignedErr, 0.0f, 1e-3f);
+
+    // Unclaimed zero texels carry negative signed distance; interior owned texels carry positive signed distance.
+    EXPECT_LT(jfa.SignedDistance[0], 0.0f);
+    EXPECT_GT(jfa.SignedDistance[jfa.CellIndex(12u, 9u)], 1.0f);
+
+    // Outline alpha fades monotonically from 1 on boundary to 0 far inside territory.
+    const float borderAlpha = ComputeBorderOutlineAlpha(0.0f, 1.5f, 1.0f);
+    const float midAlpha = ComputeBorderOutlineAlpha(2.0f, 1.5f, 1.0f);
+    const float farAlpha = ComputeBorderOutlineAlpha(5.0f, 1.5f, 1.0f);
+    EXPECT_NEAR(borderAlpha, 1.0f, 1e-5f);
+    EXPECT_GT(midAlpha, 0.0f);
+    EXPECT_LT(midAlpha, 1.0f);
+    EXPECT_NEAR(farAlpha, 0.0f, 1e-5f);
+}
+
+TEST(ProcgenWorldsTests, MapLabelPlacementsStayInsideTerritoriesAndAvoidOverlaps)
+{
+    constexpr std::uint32_t kWidth = 56u;
+    constexpr std::uint32_t kHeight = 40u;
+    const std::vector<std::uint32_t> territories = MakeSyntheticTerritoryGrid(kWidth, kHeight);
+
+    BorderSdfParams sdfParams;
+    sdfParams.MaxDistance = 28.0f;
+    sdfParams.TreatZeroAsUnclaimed = true;
+    const BorderSdfField sdf = ComputeBorderSdfJumpFlood(territories.data(), kWidth, kHeight, sdfParams);
+    ASSERT_TRUE(sdf.IsValid());
+
+    LabelPlacementParams labelParams;
+    labelParams.MinBorderMargin = 1.5f;
+    labelParams.BaseFontScale = 1.0f;
+    labelParams.MinFontScale = 0.45f;
+    labelParams.MaxCurvature = 0.22f;
+    labelParams.AllowCurvedBaselines = true;
+    labelParams.AvoidOverlaps = true;
+
+    const MapLabelLayoutResult layout = ComputeMapLabelPlacements(
+        territories.data(), kWidth, kHeight, sdf, labelParams);
+
+    ASSERT_EQ(layout.Placements.size(), 4u);
+    EXPECT_EQ(layout.ValidCount, 4u);
+    EXPECT_EQ(layout.OverlapCount, 0u);
+
+    for (const MapLabelPlacement& placement : layout.Placements)
+    {
+        EXPECT_TRUE(placement.Valid);
+        EXPECT_FALSE(placement.OverlapsOther);
+        EXPECT_GT(placement.PoleRadius, 3.0f);
+        EXPECT_GE(placement.FontScaleFit, labelParams.MinFontScale);
+        EXPECT_LE(placement.FontScaleFit, 1.0f);
+        EXPECT_GE(placement.MinBorderClearance, 1.0f);
+
+        // Every sampled point along the fitted spline baseline lies inside its own territory.
+        const std::vector<Mathematics::Vector2> samples = SampleLabelBaseline(placement, 11u);
+        for (const Mathematics::Vector2& p : samples)
+        {
+            const auto ix = static_cast<std::int32_t>(std::floor(p.x + 0.5f));
+            const auto iy = static_cast<std::int32_t>(std::floor(p.y + 0.5f));
+            ASSERT_GE(ix, 0);
+            ASSERT_GE(iy, 0);
+            ASSERT_LT(ix, static_cast<std::int32_t>(kWidth));
+            ASSERT_LT(iy, static_cast<std::int32_t>(kHeight));
+            EXPECT_EQ(territories[static_cast<std::uint32_t>(iy) * kWidth + static_cast<std::uint32_t>(ix)],
+                      placement.TerritoryId);
+        }
+    }
+}
+
+TEST(ProcgenWorldsTests, MapLabelCurvedBaselineAndRealWorldMapIntegrationStayContained)
+{
+    // Build a curved L-shaped territory alongside a compact adjacent territory.
+    constexpr std::uint32_t kWidth = 48u;
+    constexpr std::uint32_t kHeight = 36u;
+    std::vector<std::uint32_t> grid(kWidth * kHeight, 0u);
+    for (std::uint32_t y = 4u; y < 30u; ++y)
+    {
+        for (std::uint32_t x = 4u; x < 18u; ++x)
+            grid[y * kWidth + x] = 1u;
+    }
+    for (std::uint32_t y = 18u; y < 30u; ++y)
+    {
+        for (std::uint32_t x = 18u; x < 42u; ++x)
+            grid[y * kWidth + x] = 1u;
+    }
+    for (std::uint32_t y = 6u; y < 16u; ++y)
+    {
+        for (std::uint32_t x = 22u; x < 40u; ++x)
+            grid[y * kWidth + x] = 2u;
+    }
+
+    const BorderSdfField sdf = ComputeBorderSdfJumpFlood(grid.data(), kWidth, kHeight, {});
+    const MapLabelLayoutResult layout = ComputeMapLabelPlacements(grid.data(), kWidth, kHeight, sdf, {});
+    ASSERT_EQ(layout.ValidCount, 2u);
+    EXPECT_EQ(layout.OverlapCount, 0u);
+
+    // End-to-end preview summary helper produces consistent finite metrics.
+    ProcgenWorldsSettings settings;
+    settings.Sanitize();
+    const ProcgenSummaryMetrics summary = EvaluatePreviewMetrics(settings);
+    EXPECT_GT(summary.PlanetVertexCount, 0u);
+    EXPECT_GT(summary.PlanetTriangleCount, 0u);
+    EXPECT_LT(summary.PlanetSeamDelta, 1e-4f);
+    EXPECT_GT(summary.BorderSeedCount, 0u);
+    EXPECT_LT(summary.BorderMaxErrorVsBruteForce, 0.5f);
+    EXPECT_GT(summary.LabelValidCount, 0u);
+}
+
+TEST(ProcgenWorldsTests, SanitizeHandlesNaNAndInfParametersSafely)
+{
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    const float infVal = std::numeric_limits<float>::infinity();
+
+    ProcgenWorldsSettings settings;
+    settings.WorldMap.Width = 0u;
+    settings.WorldMap.Height = 10000u;
+    settings.WorldMap.SeaLevel = nanVal;
+    settings.WorldMap.RadialFalloff = infVal;
+    settings.Planet.Subdivisions = 99;
+    settings.Planet.TargetOceanFraction = nanVal;
+    settings.BorderSdf.OutlineWidth = -infVal;
+    settings.BorderSdf.MaxDistance = nanVal;
+    settings.Labels.MinBorderMargin = infVal;
+    settings.Labels.MaxCurvature = nanVal;
+    settings.Sanitize();
+
+    EXPECT_GE(settings.WorldMap.Width, 8u);
+    EXPECT_LE(settings.WorldMap.Height, 256u);
+    EXPECT_TRUE(std::isfinite(settings.WorldMap.SeaLevel));
+    EXPECT_TRUE(std::isfinite(settings.WorldMap.RadialFalloff));
+    EXPECT_LE(settings.Planet.Subdivisions, 4);
+    EXPECT_TRUE(std::isfinite(settings.Planet.TargetOceanFraction));
+    EXPECT_TRUE(std::isfinite(settings.BorderSdf.OutlineWidth));
+    EXPECT_TRUE(std::isfinite(settings.BorderSdf.MaxDistance));
+    EXPECT_TRUE(std::isfinite(settings.Labels.MinBorderMargin));
+    EXPECT_TRUE(std::isfinite(settings.Labels.MaxCurvature));
+}
+
+} // namespace
+} // namespace GameEngine::ProcgenWorlds
