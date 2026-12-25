@@ -34,7 +34,10 @@ class Window;
 class WebPanel : public DockPanel
 {
   public:
-    std::string_view DeclaredTabIconClass() const override { return "dock-web-icon"; }
+    std::string_view DeclaredTabIconClass() const override
+    {
+        return m_CustomTabIconClass.empty() ? std::string_view{"dock-web-icon"} : std::string_view{m_CustomTabIconClass};
+    }
 
     /// Engine documentation; also the panel's first-run start page (afterwards the
     /// last user-entered URL is restored from editor preferences).
@@ -71,6 +74,11 @@ class WebPanel : public DockPanel
     void RunBundledDocumentCommand(const std::string& request, std::function<void(std::string)> done);
     bool HasBundledAppCloseConfirmation();
     void ConfirmBundledAppClose(std::function<void(bool)> done);
+
+    /// Configures allowed save extensions (lowercase with leading dot) and modal ID prefix for a bundled app.
+    /// Leaving allowedExtensions empty preserves the default ".fig" restriction.
+    void SetBundledSaveOptions(std::vector<std::string> allowedExtensions, std::string modalIdPrefix);
+    void SetTabIconClassOverride(std::string iconClass);
 
   protected:
     std::string CurrentPageURL() const;
@@ -146,6 +154,9 @@ class WebPanel : public DockPanel
     Platform::Window* m_ParentWindow = nullptr;
     const std::string m_StartURL;
     const std::filesystem::path m_BundledApp;
+    std::vector<std::string> m_AllowedSaveExtensions;
+    std::string m_SaveModalIdPrefix = "openpencil";
+    std::string m_CustomTabIconClass;
     std::string m_PendingURL;
     UIElement::WeakRef<SaveSceneChangesModal> m_BundledSaveModal;
     Platform::DocumentCloseReply m_BundledSaveReply;

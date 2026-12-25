@@ -393,10 +393,8 @@ using namespace UI;
 
 EditorApplication::EditorWindowContext::~EditorWindowContext()
 {
-#if !defined(_WIN32) && !defined(__APPLE__)
     if (window)
         UIContextMenu::Unregister(window.get());
-#endif
 }
 
 namespace
@@ -6109,6 +6107,15 @@ void EditorApplication::AttachPackagePanelConsumers()
         [this](const std::string& panelId) { OpenPanel(panelId); });
     Editor::EditorPanelRegistry::Get().SetPanelCloser(
         [this](const std::string& panelId) { ClosePanel(panelId); });
+    Editor::EditorPanelRegistry::Get().SetBundledWebAppPanelFactory(
+        [](const Editor::BundledWebAppPanelOptions& options) -> std::unique_ptr<UIElement> {
+            auto panel = std::make_unique<WebPanel>(options.Title, std::string{}, options.AppDirectory);
+            if (!options.AllowedSaveExtensions.empty() || !options.SaveModalIdPrefix.empty())
+                panel->SetBundledSaveOptions(options.AllowedSaveExtensions, options.SaveModalIdPrefix);
+            if (!options.TabIconClass.empty())
+                panel->SetTabIconClassOverride(options.TabIconClass);
+            return panel;
+        });
     Editor::EditorPanelRegistry::Get().SetConsumers(std::move(consumers));
 
     // Installed scene/asset services package modules reach through

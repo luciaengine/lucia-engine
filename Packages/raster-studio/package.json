@@ -1,0 +1,19 @@
+{
+  "name": "raster-studio",
+  "version": "0.1.0",
+  "displayName": "Raster Studio",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Cross-platform layered raster image and texture editor with layers, masks, selections, retouching tools, color adjustments, filters, and layered PSD import and export. Built from MIT-licensed miniPaint; not affiliated with its upstream author.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "RasterStudio.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

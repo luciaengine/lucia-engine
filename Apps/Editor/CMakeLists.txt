@@ -445,6 +445,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/OceanDepthCacheSourceInspector.cpp
 	Source/Inspectors/LakeSurfaceInspector.cpp
 	Source/Inspectors/ShallowWaterInspector.cpp
+	Source/Inspectors/ProceduralGraphInspector.cpp
 	Source/Ocean/OceanDepthCacheSave.cpp
 	Source/Inspectors/Particles/ParticleInspector.cpp
 	Source/Inspectors/Particles/Controls/ParticlePreviewControls.cpp
@@ -629,6 +630,7 @@ set(EDITOR_SOURCES
 	Source/ShaderGraph/ShaderGraphPanel.cpp
 	Source/Panels/Animation/AnimationGraphPanel.cpp
 	Source/Panels/GameLogicGraphPanel.cpp
+	Source/Panels/ProceduralGraphPanel.cpp
 		Source/ShaderGraph/MaterialGraph/MaterialGraphPreviewHost.cpp
 
 	# VCS glue (provider-agnostic; providers live in Packages/*-vcs)
@@ -2147,6 +2149,17 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
             KIND editor
             PREBUILT_SUBDIR Binaries/Editor)
     endforeach()
+    ge_add_engine_package_module(GePkgModule_RasterStudioEditor
+        PACKAGE raster-studio
+        MODULE_NAME RasterStudio.Editor
+        SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/raster-studio/Editor
+        KIND editor
+        PREBUILT_SUBDIR Binaries/Editor)
+    if(BUILD_TESTING)
+        add_test(NAME RasterStudioBundle
+            COMMAND "${CMAKE_COMMAND}" "-DEDITOR_EXECUTABLE_DIR=$<TARGET_FILE_DIR:Editor>"
+                -P "${CMAKE_SOURCE_DIR}/cmake/Tests/RasterStudioBundleTest.cmake")
+    endif()
 endif()
 ge_add_engine_package_module(GePkgModule_LocalizationEditor
 	PACKAGE localization

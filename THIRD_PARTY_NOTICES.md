@@ -348,6 +348,15 @@ Lucia Engine's macOS creative workspace optionally builds and bundles
 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) under the MIT License;
 the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LICENSE.txt`.
 
+## miniPaint (Raster Studio)
+
+The `raster-studio` package (`Packages/raster-studio/`) bundles a prebuilt offline build of
+[viliusle/miniPaint](https://github.com/viliusle/miniPaint) (`v5.0.1`, commit
+`fd51ccd31060dc7a3e6f6bf6682b217d4079d4f0`), copyright ViliusL, under the MIT License. See
+[`Licenses/miniPaint-MIT.txt`](Licenses/miniPaint-MIT.txt),
+[`Packages/raster-studio/Licenses/miniPaint-MIT.txt`](Packages/raster-studio/Licenses/miniPaint-MIT.txt),
+and [`Packages/raster-studio/UPSTREAM.md`](Packages/raster-studio/UPSTREAM.md).
+
 ## AMD FidelityFX (Depth of Field, Lens, and Denoiser)
 
 - **Depth of Field (`Packages/fidelityfx-dof/`):** Derived from AMD FidelityFX SDK under the MIT License. See [`Packages/fidelityfx-dof/LICENSE.txt`](Packages/fidelityfx-dof/LICENSE.txt).
@@ -357,8 +366,9 @@ the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LI
 ## Runevision Erosion Filter (`ThirdParty/RunevisionErosionFilter/`)
 
 Applied under the Mozilla Public License 2.0 (file-scope copyleft) to
-`Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h` and
-`Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp`. Both files and the license
+`Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h`,
+`Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp`, and
+`Engine/Modules/CBTTerrain/Shaders/CBT/cbt_erosion_detail.glsl`. These files and the license
 text are staged verbatim in `ThirdPartyNotices/Runevision-Erosion-Filter/`.
 
 ## Slug (`ThirdParty/Slug/`)

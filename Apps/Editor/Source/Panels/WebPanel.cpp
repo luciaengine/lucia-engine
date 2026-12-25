@@ -976,6 +976,20 @@ bool WebPanel::HasBundledAppCloseConfirmation()
     return !m_BundledApp.empty() && ActiveView();
 }
 
+void WebPanel::SetBundledSaveOptions(std::vector<std::string> allowedExtensions, std::string modalIdPrefix)
+{
+    m_AllowedSaveExtensions = std::move(allowedExtensions);
+    if (!modalIdPrefix.empty())
+        m_SaveModalIdPrefix = std::move(modalIdPrefix);
+}
+
+void WebPanel::SetTabIconClassOverride(std::string iconClass)
+{
+    m_CustomTabIconClass = std::move(iconClass);
+    if (!m_CustomTabIconClass.empty())
+        SetTabIcon(m_CustomTabIconClass);
+}
+
 void WebPanel::ConfirmBundledAppClose(std::function<void(bool)> done)
 {
     if (!HasBundledAppCloseConfirmation())
@@ -1000,7 +1014,7 @@ void WebPanel::ShowBundledSavePrompt(const std::string& name, Platform::Document
     auto* modal = m_BundledSaveModal.Get();
     if (!modal)
     {
-        auto prompt = std::make_unique<SaveSceneChangesModal>("openpencil");
+        auto prompt = std::make_unique<SaveSceneChangesModal>(m_SaveModalIdPrefix);
         modal = prompt.get();
         modal->SetOnSave([this]() { FinishBundledSavePrompt(Platform::DocumentCloseChoice::Save); });
         modal->SetOnDontSave([this]() { FinishBundledSavePrompt(Platform::DocumentCloseChoice::Discard); });
@@ -1034,7 +1048,11 @@ void WebPanel::ShowBundledSaveAs(const std::string& name, Platform::DocumentSave
     std::error_code error;
     const auto project = std::filesystem::canonical(EngineCore::GetInstance().GetWorkspaceRoot(), error);
     const auto filename = PathFromUtf8(name).filename();
-    if (!view || !root || error || project.empty() || LowerCaseExtension(filename) != ".fig" ||
+    const std::string ext = LowerCaseExtension(filename);
+    const bool extensionAllowed = m_AllowedSaveExtensions.empty()
+        ? (ext == ".fig")
+        : (std::find(m_AllowedSaveExtensions.begin(), m_AllowedSaveExtensions.end(), ext) != m_AllowedSaveExtensions.end());
+    if (!view || !root || error || project.empty() || !extensionAllowed ||
         m_BundledSaveReply || m_BundledSaveAsReply)
     {
         reply({});
@@ -1044,7 +1062,7 @@ void WebPanel::ShowBundledSaveAs(const std::string& name, Platform::DocumentSave
     auto* modal = m_BundledSaveAsModal.Get();
     if (!modal)
     {
-        auto prompt = std::make_unique<SaveSceneAsModal>("openpencil");
+        auto prompt = std::make_unique<SaveSceneAsModal>(m_SaveModalIdPrefix);
         modal = prompt.get();
         modal->SetOnSave([this](const std::filesystem::path& path) { FinishBundledSaveAs(path); });
         modal->SetOnCancel([this]() { FinishBundledSaveAs({}); });
