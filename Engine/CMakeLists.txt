@@ -547,6 +547,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/LightBvh.cpp
 	Source/Engine/Rendering/RestirDirectLightingFeature.cpp
 	Source/Engine/Rendering/WorldRadianceCacheFeature.cpp
+	Source/Engine/Rendering/RadianceCascades.cpp
 	Source/Engine/Rendering/SpatiotemporalDenoiserFeature.cpp
 	Source/Engine/Rendering/RestirSpecularGIFeature.cpp
 	Source/Engine/Rendering/DDGIGlossyResolve.cpp
@@ -718,6 +719,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/RadianceCascadesNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/RestirSpecularGINode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.cpp
@@ -1213,6 +1215,11 @@ target_sources(Engine PRIVATE
     Source/Engine/Build/DotnetHost.cpp
     Source/Engine/Rendering/Camera.cpp
     Source/Engine/Rendering/CameraAspectRatio.cpp
+    Source/Engine/Camera/VirtualCameraRig.cpp
+    Source/Engine/Camera/ThirdPersonCamera.cpp
+    Source/Engine/Camera/FollowCamera2D.cpp
+    Source/Engine/Camera/CameraShake.cpp
+    Source/Engine/Camera/SubjectFraming.cpp
     Source/Engine/Rendering/GameCameraScriptApi.cpp
     Source/Engine/Rendering/SurfaceBlendingScriptApi.cpp
     Source/Engine/Localization/LocalizationScriptApi.cpp
@@ -1530,7 +1537,7 @@ find_package(concurrentqueue CONFIG REQUIRED)
 
 # Link libraries
 find_package(nlohmann_json CONFIG REQUIRED)
-target_link_libraries(Engine PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(Engine PRIVATE nlohmann_json::nlohmann_json Noise)
 
 # RenderServices also uses JSON for RenderPipeline compilation.
 target_link_libraries(RenderServices PRIVATE nlohmann_json::nlohmann_json)
@@ -2341,6 +2348,17 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     ge_stage_runtime_dependencies(MeshletCompressionTests)
     add_test(NAME MeshletCompressionTests COMMAND $<TARGET_FILE:MeshletCompressionTests>)
 
+    add_executable(CameraRigTests Tests/CameraRigTests.cpp)
+    target_link_libraries(CameraRigTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    set_target_properties(CameraRigTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests"
+    )
+    ge_set_output_tests(CameraRigTests)
+    ge_stage_runtime_dependencies(CameraRigTests)
+    add_test(NAME CameraRigTests COMMAND $<TARGET_FILE:CameraRigTests>)
+
     # Engine tests: HLOD offline pipeline (clustering, benefit heuristic, .gehlod).
     add_executable(EngineHlodBakeTests
         Tests/HlodClusteringTests.cpp
@@ -2958,6 +2976,7 @@ endif()
                 Tests/DDGICameraIdleGateTests.cpp
                 Tests/DDGISolveBudgetTests.cpp
                 Tests/DDGIProbeWindowTests.cpp
+                Tests/RadianceCascadesTests.cpp
                 Tests/DDGIVolumeExtentsTests.cpp
                 Tests/DDGIDepthNormalComputeTests.cpp
                 Tests/DDGIBlendComputeTests.cpp
