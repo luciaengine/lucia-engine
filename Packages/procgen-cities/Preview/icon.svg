@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Procgen Cities</title>
+  <defs>
+    <linearGradient id="pc-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#192334"/>
+      <stop offset="1" stop-color="#221D38"/>
+    </linearGradient>
+    <linearGradient id="pc-tower" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6FE3E8"/>
+      <stop offset="1" stop-color="#5B8DEF"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#pc-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#8FB8FF" stroke-opacity="0.24"/>
+  <path d="M12 46h40M12 46l10 8M52 46l-10 8" stroke="#8FB8FF" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+  <rect x="14" y="29" width="11" height="17" rx="1.5" fill="#4669A8" fill-opacity="0.9"/>
+  <rect x="26" y="15" width="12" height="31" rx="1.5" fill="url(#pc-tower)"/>
+  <rect x="39" y="24" width="11" height="22" rx="1.5" fill="#8C7AE6" fill-opacity="0.9"/>
+  <path d="M26 15l6-4 6 4" fill="#6FE3E8" fill-opacity="0.8"/>
+  <g fill="#192334" fill-opacity="0.65">
+    <rect x="29" y="19" width="2.2" height="3" rx="0.5"/>
+    <rect x="33" y="19" width="2.2" height="3" rx="0.5"/>
+    <rect x="29" y="25" width="2.2" height="3" rx="0.5"/>
+    <rect x="33" y="25" width="2.2" height="3" rx="0.5"/>
+    <rect x="29" y="31" width="2.2" height="3" rx="0.5"/>
+    <rect x="33" y="31" width="2.2" height="3" rx="0.5"/>
+  </g>
+</svg>
