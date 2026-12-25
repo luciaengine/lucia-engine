@@ -1,0 +1,26 @@
+{
+  "name": "botanical-growth",
+  "version": "0.1.0",
+  "displayName": "Botanical Growth",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Procedural plant growth animation, causal morph-rig compilation, trellis-guided climbing stems, Hermite branch collar welding, analytic bark sculpting, and differential growth flora sheets.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "BotanicalGrowth",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "BotanicalGrowth.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}
