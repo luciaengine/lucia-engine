@@ -2,6 +2,10 @@
 // Derived from SamG-Coder/ProcThreeTree src/bark-shader.js (MIT License).
 // Copyright (c) 2026 SamG-Coder and contributors.
 
+#if defined(ALPHA_TEST) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+#include "Includes/mask_coverage.glsl"
+#include "Includes/tree_lod_silhouette.glsl"
+#endif
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
 #include "Includes/water_weather.glsl"
 #include "Includes/surface_rain_beads.glsl"
@@ -21,6 +25,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 uvBase = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
     vec2 barkDx = dFdx(uvBase);
     vec2 barkDy = dFdy(uvBase);
+    float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
 #ifdef HAS_UV1
     // Compute junction derivatives in uniform control flow for WGSL / Tint conformance.
     vec2 jDx = dFdx(sIn.uv1);
@@ -126,6 +131,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = clamp(orm.g * Props.roughness, 0.04, 1.0);
     o.metallic = orm.b * Props.metallic;
     o.opacity = 1.0;
+#if defined(ALPHA_TEST) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+    o.opacity = GE_TreeSilhouetteOpacity(
+        1.0, youngSkin, pixelFootprint, 0.28, 0.015, 0.06, GE_MaskCoverageScreenThreshold(gl_FragCoord.xy));
+#endif
 
 #ifdef HAS_TANGENT
     vec3 tn = GE_DecodeTangentNormal(normSample);

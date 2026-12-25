@@ -536,7 +536,54 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
     }
 
     if (!asset.Wood.Vertices.empty() && !asset.Wood.Indices.empty() && asset.Wood.ExtraLODs.empty())
-        GenerateMeshLODsInto(asset.Wood, cfg);
+    {
+        // Lock primary trunk-core vertices so the trunk silhouette stays anchored across LODs.
+        Vector<uint8> trunkLocks(asset.Wood.Vertices.size(), 0u);
+        float minX = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float minY = std::numeric_limits<float>::max();
+        float maxY = std::numeric_limits<float>::lowest();
+        float minZ = std::numeric_limits<float>::max();
+        float maxZ = std::numeric_limits<float>::lowest();
+        for (const Vertex& v : asset.Wood.Vertices)
+        {
+            minX = std::min(minX, v.Position[0]);
+            maxX = std::max(maxX, v.Position[0]);
+            minY = std::min(minY, v.Position[1]);
+            maxY = std::max(maxY, v.Position[1]);
+            minZ = std::min(minZ, v.Position[2]);
+            maxZ = std::max(maxZ, v.Position[2]);
+        }
+        const float centerX = 0.5f * (minX + maxX);
+        const float centerZ = 0.5f * (minZ + maxZ);
+        const float heightSpan = std::max(maxY - minY, 1.0e-3f);
+        float maxRadius = 1.0e-3f;
+        for (const Vertex& v : asset.Wood.Vertices)
+        {
+            const float dx = v.Position[0] - centerX;
+            const float dz = v.Position[2] - centerZ;
+            maxRadius = std::max(maxRadius, std::sqrt(dx * dx + dz * dz));
+        }
+        size_t lockedCount = 0u;
+        for (size_t i = 0; i < asset.Wood.Vertices.size(); ++i)
+        {
+            const Vertex& v = asset.Wood.Vertices[i];
+            const float normY = (v.Position[1] - minY) / heightSpan;
+            const float dx = v.Position[0] - centerX;
+            const float dz = v.Position[2] - centerZ;
+            const float normR = std::sqrt(dx * dx + dz * dz) / maxRadius;
+            if (normY <= 0.38f && normR <= 0.35f)
+            {
+                trunkLocks[i] = 1u;
+                ++lockedCount;
+            }
+        }
+        const Vector<uint8>* locksPtr =
+            (lockedCount > 0u && lockedCount * 100u <= asset.Wood.Vertices.size() * 55u)
+                ? &trunkLocks
+                : nullptr;
+        GenerateMeshLODsInto(asset.Wood, cfg, nullptr, locksPtr);
+    }
     if (!asset.CutWood.Vertices.empty() && !asset.CutWood.Indices.empty() && asset.CutWood.ExtraLODs.empty())
         GenerateMeshLODsInto(asset.CutWood, cfg);
     if (!asset.Foliage.Vertices.empty() && !asset.Foliage.Indices.empty() && asset.Foliage.ExtraLODs.empty())

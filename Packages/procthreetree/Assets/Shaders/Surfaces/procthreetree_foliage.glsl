@@ -4,6 +4,9 @@
 
 // @depthUv1X
 #include "Includes/mask_coverage.glsl"
+#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+#include "Includes/tree_lod_silhouette.glsl"
+#endif
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
 #include "Includes/water_weather.glsl"
 #include "Includes/surface_rain_beads.glsl"
@@ -18,6 +21,7 @@
 // @property float bothFaces default=0.0
 // @property float useVertexColor default=0.0
 // @property float unlit default=0.0
+// @property float silhouetteBranchBlend default=1.0
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
@@ -26,6 +30,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 uvAlbedo = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
     vec2 uvDx = dFdx(uvAlbedo);
     vec2 uvDy = dFdy(uvAlbedo);
+    float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
     vec4 albedo = textureGrad(albedoMap, uvAlbedo, uvDx, uvDy);
 
     if (Mat.AlbedoCoverageKept != 0u)
@@ -43,6 +48,20 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         o.opacity = GE_MaskCoverageLeafOpacity(
             albedo.a, Props.baseColor.a, clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, seed);
     }
+#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+    if (Props.silhouetteBranchBlend > 0.001 && o.opacity > 0.0)
+    {
+        float branchFineness = 0.65;
+        float silSeed = 0.5;
+#ifdef HAS_UV1
+        branchFineness = mix(0.35, 1.0, clamp(sIn.uv1.x, 0.0, 1.0));
+        silSeed = sIn.uv1.y;
+#endif
+        float silOpacity = GE_TreeSilhouetteOpacity(
+            o.opacity, branchFineness, pixelFootprint, 0.28, 0.015, 0.06, silSeed);
+        o.opacity = mix(o.opacity, silOpacity, clamp(Props.silhouetteBranchBlend, 0.0, 1.0));
+    }
+#endif
 
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
     vec2 uvMR = GE_TransformUV(sIn.uv0, sIn.textureST[2], sIn.textureST2[2]);

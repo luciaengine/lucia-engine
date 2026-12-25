@@ -3451,3 +3451,51 @@ TEST(MeshLODGeneratorCancel, PreemptsGenerationInProgress) {
         << "a cancel arriving mid-generation must cut the chain short (control "
         << control.LodCount() << " levels in " << controlMs << "ms)";
 }
+
+TEST(MeshLODGenerator, ExtraVertexLocksPreserveTrunkVerticesAcrossLods) {
+    if (!IsMeshLODGenerationAvailable()) GTEST_SKIP() << "meshoptimizer not compiled in";
+
+    Mesh mesh = MakeSeamedCylinder(24, 8);
+    float minY = mesh.Vertices[0].Position[1];
+    float maxY = minY;
+    for (const Vertex& v : mesh.Vertices) {
+        minY = std::min(minY, v.Position[1]);
+        maxY = std::max(maxY, v.Position[1]);
+    }
+    const float lockCeiling = minY + (maxY - minY) * 0.35f;
+    Vector<uint8> trunkLocks(mesh.Vertices.size(), 0u);
+    Vector<uint32> lockedIndices;
+    for (size_t i = 0; i < mesh.Vertices.size(); ++i) {
+        if (mesh.Vertices[i].Position[1] <= lockCeiling) {
+            trunkLocks[i] = 1u;
+            lockedIndices.push_back(static_cast<uint32>(i));
+        }
+    }
+    ASSERT_FALSE(lockedIndices.empty());
+
+    MeshLODConfig cfg{};
+    cfg.BorderRule = MeshLODBorderRule::Free;
+    cfg.AllowSloppy = false;
+    cfg.LodCount = 4u;
+    const MeshLODs lods = GenerateMeshLODs(mesh, cfg, &trunkLocks);
+    ASSERT_GT(lods.LodCount(), 1u);
+
+    for (uint32 lod = 1; lod < lods.LodCount(); ++lod) {
+        ASSERT_TRUE(lods.LodVertices[lod].empty());
+        EXPECT_LT(lods.LodIndices[lod].size(), lods.LodIndices[0].size());
+        std::vector<uint8> present(mesh.Vertices.size(), 0u);
+        for (uint32 idx : lods.LodIndices[lod])
+            present[idx] = 1u;
+        for (uint32 locked : lockedIndices) {
+            bool referencedInLod0 = false;
+            for (uint32 idx : lods.LodIndices[0]) {
+                if (idx == locked) {
+                    referencedInLod0 = true;
+                    break;
+                }
+            }
+            if (referencedInLod0)
+                EXPECT_EQ(present[locked], 1u) << "LOD " << lod << " dropped locked trunk vertex " << locked;
+        }
+    }
+}

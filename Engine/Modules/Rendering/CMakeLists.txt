@@ -3429,6 +3429,21 @@ if(GTest_FOUND)
             COMMENT "Extracting the wet fabric response from wet_fabric.glsl"
             VERBATIM)
 
+        # Trunk-stable tree LOD silhouette math, run by TreeLodSilhouetteTests.
+        set(TREE_LOD_SILHOUETTE_GLSL ${CMAKE_CURRENT_SOURCE_DIR}/Shaders/Includes/tree_lod_silhouette.glsl)
+        set(TREE_LOD_SILHOUETTE_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/TreeLodSilhouetteExtracted.h)
+        add_custom_command(
+            OUTPUT ${TREE_LOD_SILHOUETTE_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${TREE_LOD_SILHOUETTE_GLSL}
+                                     -DOUT=${TREE_LOD_SILHOUETTE_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_TREE_LOD_SILHOUETTE_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_TREE_LOD_SILHOUETTE_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${TREE_LOD_SILHOUETTE_GLSL}
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting tree LOD silhouette blending from tree_lod_silhouette.glsl"
+            VERBATIM)
+
         add_executable(ShaderVariantKeyTests
             ${PARALLAX_OCCLUSION_HEADER}
             ${PARALLAX_STEPS_VIEW_HEADER}
@@ -3440,11 +3455,13 @@ if(GTest_FOUND)
             ${COMIC_OUTLINE_HEADER}
             ${PUDDLE_VOLUME_HEADER}
             ${WET_FABRIC_HEADER}
+            ${TREE_LOD_SILHOUETTE_HEADER}
             Tests/ClusterProjectionTests.cpp
             Tests/ComicOutlineShaderTests.cpp
             Tests/FarDecisionShaderTests.cpp
             Tests/PuddleVolumeTests.cpp
             Tests/WetFabricTests.cpp
+            Tests/TreeLodSilhouetteTests.cpp
             Tests/FrustumTestsShaderTests.cpp
             Tests/HzbTestsShaderTests.cpp
             Tests/OctahedralFramesTests.cpp

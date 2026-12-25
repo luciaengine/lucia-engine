@@ -1233,7 +1233,8 @@ bool BuildSloppyShellForTest(const Mesh& mesh, const Vector<uint32>& sloppyIndic
     return true;
 }
 
-MeshLODs GenerateMeshLODs(const Mesh& mesh, const MeshLODConfig& config) {
+MeshLODs GenerateMeshLODs(const Mesh& mesh, const MeshLODConfig& config,
+                          const Vector<uint8>* extraVertexLocks) {
     MeshLODs result;
 
     // LOD0 is always the source index buffer (and always shares its vertices).
@@ -1284,8 +1285,16 @@ MeshLODs GenerateMeshLODs(const Mesh& mesh, const MeshLODConfig& config) {
 
     // Per-vertex flags: seam-plane border locks (SeamPlanes rule) + chromatic
     // chart-boundary Protect (every rule). LockAll adds the global option bit.
-    const Vector<uint8> vertexFlags =
+    Vector<uint8> vertexFlags =
         BuildVertexSimplifyFlags(mesh, simplifyPositions, meshBounds, config.BorderRule);
+    if (extraVertexLocks && extraVertexLocks->size() == vertexCount) {
+        if (vertexFlags.empty())
+            vertexFlags.assign(vertexCount, 0u);
+        for (size_t v = 0; v < vertexCount; ++v) {
+            if ((*extraVertexLocks)[v] != 0u)
+                vertexFlags[v] |= meshopt_SimplifyVertex_Lock;
+        }
+    }
     const unsigned char* vertexLocks =
         vertexFlags.empty() ? nullptr
                             : reinterpret_cast<const unsigned char*>(vertexFlags.data());
@@ -1544,8 +1553,9 @@ MeshLODs GenerateMeshLODs(const Mesh& mesh, const MeshLODConfig& config) {
 }
 
 uint32 GenerateMeshLODsInto(Mesh& mesh, const MeshLODConfig& config,
-                            MeshLODGenStats* outStats) {
-    MeshLODs lods = GenerateMeshLODs(mesh, config);
+                            MeshLODGenStats* outStats,
+                            const Vector<uint8>* extraVertexLocks) {
+    MeshLODs lods = GenerateMeshLODs(mesh, config, extraVertexLocks);
     mesh.ExtraLODs.clear();
     mesh.ExtraLODErrors.clear();
     mesh.ExtraLODSloppy.clear();

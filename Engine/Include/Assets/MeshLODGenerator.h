@@ -188,7 +188,8 @@ struct MeshLODs {
  * re-read the flag before adopting it, or it will key a truncated chain to the
  * full config; see ModelAsset::LoadOrGenerateLODs.
  */
-MeshLODs GenerateMeshLODs(const Mesh& mesh, const MeshLODConfig& config = {});
+MeshLODs GenerateMeshLODs(const Mesh& mesh, const MeshLODConfig& config = {},
+                          const Vector<uint8>* extraVertexLocks = nullptr);
 
 // Per-mesh generation counters the per-model cook log aggregates (+=).
 struct MeshLODGenStats {
@@ -210,7 +211,8 @@ struct MeshLODGenStats {
  * accumulates the shell counters for the per-model cook log.
  */
 uint32 GenerateMeshLODsInto(Mesh& mesh, const MeshLODConfig& config = {},
-                            MeshLODGenStats* outStats = nullptr);
+                            MeshLODGenStats* outStats = nullptr,
+                            const Vector<uint8>* extraVertexLocks = nullptr);
 
 /// @brief Reorder the triangles of LOD0 (when `orderLod0` is true) and every ExtraLODs level of each
 /// triangle-list submesh for the vertex cache, after the LOD chain is final. Triangles, winding and
