@@ -18,6 +18,8 @@
 #include "Input/KeyCodes.h"
 #include "Rendering/Core/Device.h"
 #include "TestTempDir.h"
+#include "UI/Interaction/DragDrop/DragDropManager.h"
+#include "UI/Interaction/Payload.h"
 #include "UI/Parsers/XMLParser.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/UIManager.h"
@@ -526,4 +528,64 @@ TEST(UIIdleGateTests, PassiveHostActiveTransitionsDeclineGateUntilComplete)
     EXPECT_NEAR(a->GetResolvedStyle().Visual.LocalOpacity, 0.2f, 0.02f);
     ui.Update(0.016f, /*interactive=*/false);
     EXPECT_TRUE(LastFrameWasIdle(ui));
+}
+
+// Starting a drag inside a MouseMove handler during a pointer-only frame must escalate out of
+// the pointer-only fast path and call DragDropManager::UpdateHover on that same frame so drop
+// targeting and the drag ghost never lag by a frame on the first drag.
+TEST(UIIdleGateTests, BeginDragInMouseMoveEscalatesAndUpdatesHoverSameFrame)
+{
+    auto dev = MakeHeadlessDevice();
+    if (!dev)
+        GTEST_SKIP() << "Device init failed";
+    UIRegistration::RegisterBuiltInControls();
+
+    const std::string xml = R"(<uielement id='root'>
+        <uielement id='dragSource' />
+    </uielement>)";
+    std::unique_ptr<UIElement> root;
+    ASSERT_TRUE(XMLParser::ParseLayoutFromString(xml, root));
+
+    UIManager ui(dev.get());
+    ui.SetRoot(std::move(root));
+
+    const auto cssPath = MakeTempCssPath("ui_idle_begin_drag_mousemove");
+    {
+        std::ofstream f(cssPath);
+        f << R"(
+#root { display: flex; width: 300px; height: 200px; }
+#dragSource { width: 120px; height: 120px; }
+)";
+    }
+    ASSERT_TRUE(ui.AttachStyleFromFile(cssPath.string()));
+    ConvergeToIdle(ui);
+
+    UIElement* src = ui.GetRootElement()->FindById("dragSource"_sid);
+    ASSERT_NE(src, nullptr);
+
+    struct TestDragPayload
+    {
+        int id = 1;
+    };
+    bool started = false;
+    src->RegisterEventHandler(kEventMouseMove, [&ui, &started](UIEvent&) {
+        if (started)
+            return;
+        auto* dd = ui.GetDragDropManager();
+        ASSERT_NE(dd, nullptr);
+        started = true;
+        UI::Interaction::DragSessionContext ctx{};
+        dd->BeginDrag(UI::Interaction::DragPayload::Create(TestDragPayload{}), ctx);
+    });
+
+    // Move inside dragSource; pointer-only frame runs MouseMove, which calls BeginDrag.
+    ui.OnMouseMove(42.0f, 57.0f);
+    ui.Update(0.016f, /*interactive=*/true);
+
+    ASSERT_TRUE(started);
+    auto* dd = ui.GetDragDropManager();
+    ASSERT_NE(dd, nullptr);
+    EXPECT_TRUE(dd->IsDragging());
+    EXPECT_FLOAT_EQ(dd->GetLastHoverMouseX(), 42.0f);
+    EXPECT_FLOAT_EQ(dd->GetLastHoverMouseY(), 57.0f);
 }

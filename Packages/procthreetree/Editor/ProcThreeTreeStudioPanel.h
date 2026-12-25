@@ -151,9 +151,14 @@ private:
     int m_PendingCollapseIndex = -1;
     bool m_DragCandidate = false;
     bool m_DragStartedThisGesture = false;
+    bool m_PendingPreviewOnMouseUp = false;
     size_t m_DragSlotIndex = 0;
     float m_DragStartX = 0.0f;
     float m_DragStartY = 0.0f;
+    std::string m_DragSpecies;
+    std::string m_DragKind;
+    int32_t m_DragCatalogId = -1;
+    std::string m_DragVariant;
     std::string m_ForestBiome;
     std::string m_ActiveTab = "library";
 

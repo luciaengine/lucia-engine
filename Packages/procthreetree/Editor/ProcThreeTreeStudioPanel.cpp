@@ -1310,8 +1310,13 @@ void ProcThreeTreeStudioPanel::EndCatalogGesture()
 {
     m_DragCandidate = false;
     m_DragStartedThisGesture = false;
+    m_PendingPreviewOnMouseUp = false;
     m_PendingCollapseToSingle = false;
     m_PendingCollapseIndex = -1;
+    m_DragSpecies.clear();
+    m_DragKind.clear();
+    m_DragCatalogId = -1;
+    m_DragVariant.clear();
 }
 
 void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEvent& e)
@@ -1322,17 +1327,11 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEven
     if (itemIdx < 0 || static_cast<size_t>(itemIdx) >= m_FilteredItems.size())
         return;
 
-    PostSafeAction([this]() {
-        if (auto* list = m_LibList.Get())
-        {
-            if (UIManager* ui = list->GetOwnerManager())
-                ui->FocusElement(list);
-        }
-    });
-
-    const std::string& species = m_FilteredItems[static_cast<size_t>(itemIdx)].Name;
+    const auto& item = m_FilteredItems[static_cast<size_t>(itemIdx)];
+    const std::string species = item.Name;
     const bool shift = (e.Mods & Input::kModShift) != 0;
     const bool primaryMod = Input::IsPrimaryShortcutModifier(e.Mods);
+    bool shouldPreviewOnMouseUp = false;
 
     if (shift)
     {
@@ -1351,7 +1350,7 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEven
         m_SelectedIndex = itemIdx;
         m_SelectedSpecies = species;
         UpdateSelectedCatalogClasses();
-        RequestPresetPreview(species);
+        shouldPreviewOnMouseUp = true;
     }
     else if (primaryMod)
     {
@@ -1365,8 +1364,7 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEven
         m_SelectedIndex = itemIdx;
         m_SelectedSpecies = species;
         UpdateSelectedCatalogClasses();
-        if (m_SelectedSpeciesSet.count(species) != 0)
-            RequestPresetPreview(species);
+        shouldPreviewOnMouseUp = (m_SelectedSpeciesSet.count(species) != 0);
     }
     else
     {
@@ -1388,17 +1386,24 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEven
             m_SelectedIndex = itemIdx;
             m_SelectedSpecies = species;
             UpdateSelectedCatalogClasses();
-            RequestPresetPreview(species);
+            shouldPreviewOnMouseUp = true;
         }
     }
 
+    // Snapshot drag payload data and avoid synchronous focus/GLB preview mutations on MouseDown
+    // so the very first drag gesture always captures cleanly without losing pointer state.
     const float px = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowX : e.X;
     const float py = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowY : e.Y;
     m_DragCandidate = true;
     m_DragStartedThisGesture = false;
+    m_PendingPreviewOnMouseUp = shouldPreviewOnMouseUp;
     m_DragSlotIndex = slotIdx;
     m_DragStartX = px;
     m_DragStartY = py;
+    m_DragSpecies = item.Name;
+    m_DragKind = item.Kind;
+    m_DragCatalogId = item.Id;
+    m_DragVariant = GetActiveVariant();
     e.Capture(m_CatalogPool[slotIdx].Root);
     e.Stop();
 }
@@ -1406,7 +1411,7 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEven
 void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseMove(size_t slotIdx, UIEvent& e)
 {
     if (!m_DragCandidate || m_DragStartedThisGesture || m_DragSlotIndex != slotIdx ||
-        slotIdx >= m_CatalogPool.size())
+        slotIdx >= m_CatalogPool.size() || m_DragSpecies.empty())
         return;
     const float px = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowX : e.X;
     const float py = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowY : e.Y;
@@ -1415,23 +1420,19 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseMove(size_t slotIdx, UIEven
     if (dx * dx + dy * dy < kLibraryDragThresholdPx * kLibraryDragThresholdPx)
         return;
 
-    const int itemIdx = m_CatalogPool[slotIdx].BoundIndex;
-    if (itemIdx < 0 || static_cast<size_t>(itemIdx) >= m_FilteredItems.size())
-        return;
     UIElement* root = m_CatalogPool[slotIdx].Root;
     UIManager* ui = root ? root->GetOwnerManager() : nullptr;
     UI::Interaction::DragDropManager* dd = ui ? ui->GetDragDropManager() : nullptr;
     if (!dd || dd->IsDragging())
         return;
 
-    const auto& item = m_FilteredItems[static_cast<size_t>(itemIdx)];
     ProcThreeTreeLibraryDragPayload payload{};
-    payload.Species = item.Name;
-    payload.Kind = item.Kind;
-    payload.CatalogId = item.Id;
-    payload.Variant = GetActiveVariant();
+    payload.Species = m_DragSpecies;
+    payload.Kind = m_DragKind;
+    payload.CatalogId = m_DragCatalogId;
+    payload.Variant = m_DragVariant;
 
-    if (m_SelectedSpeciesSet.size() > 1u && m_SelectedSpeciesSet.count(item.Name) != 0)
+    if (m_SelectedSpeciesSet.size() > 1u && m_SelectedSpeciesSet.count(m_DragSpecies) != 0)
     {
         for (const auto& entry : m_FilteredItems)
         {
@@ -1440,18 +1441,20 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseMove(size_t slotIdx, UIEven
         }
     }
 
-    UI::Interaction::DragPayload dragPayload{};
     const size_t dragCount = payload.SpeciesList.size();
-    dragPayload = UI::Interaction::DragPayload::Create(std::move(payload));
-    dragPayload.DisplayLabel = (dragCount > 1u)
+    const std::string displayLabel = (dragCount > 1u)
         ? (std::to_string(dragCount) + " items")
-        : item.Name;
+        : m_DragSpecies;
+    UI::Interaction::DragPayload dragPayload = UI::Interaction::DragPayload::Create(std::move(payload));
+    dragPayload.DisplayLabel = displayLabel;
+    dragPayload.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
 
     UI::Interaction::DragSessionContext ctx{};
     ctx.SourceWidgetId = root->GetInstanceId();
     dd->BeginDrag(std::move(dragPayload), ctx);
     m_DragCandidate = false;
     m_DragStartedThisGesture = true;
+    m_PendingPreviewOnMouseUp = false;
     m_PendingCollapseToSingle = false;
     m_PendingCollapseIndex = -1;
     e.Stop();
@@ -1470,9 +1473,20 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseUp(size_t slotIdx, UIEvent&
                           m_PendingCollapseIndex >= 0 &&
                           static_cast<size_t>(m_PendingCollapseIndex) < m_FilteredItems.size();
     const int collapseIdx = m_PendingCollapseIndex;
+    const bool triggerPreview = m_PendingPreviewOnMouseUp && m_DragSlotIndex == slotIdx &&
+                                !m_DragSpecies.empty();
+    const std::string previewSpecies = m_DragSpecies;
     EndCatalogGesture();
+
+    if (auto* list = m_LibList.Get())
+    {
+        if (UIManager* ui = list->GetOwnerManager())
+            ui->FocusElement(list);
+    }
     if (collapse)
         SelectCatalogIndex(collapseIdx, /*extendRange=*/false, /*scrollIntoView=*/false, /*triggerPreview=*/true);
+    else if (triggerPreview)
+        RequestPresetPreview(previewSpecies);
 }
 
 void ProcThreeTreeStudioPanel::HandleCatalogKeyDown(UIEvent& e)

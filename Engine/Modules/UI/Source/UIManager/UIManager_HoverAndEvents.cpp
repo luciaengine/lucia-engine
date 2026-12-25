@@ -1023,6 +1023,7 @@ UIManager::PointerFrameResult UIManager::TryPointerOnlyFrame(unsigned dirtyNow, 
         m_RequestRelayout || m_ScrollOffsetsChanged || m_ScrollWheelMoved ||
         m_KeyInputSinceLastUpdate ||
         captureChanged ||
+        (m_DragDrop && m_DragDrop->IsDragging()) ||
         (m_VirtualizationImpactFlags.load(std::memory_order_relaxed) != 0u) ||
         m_VirtualizationCoordinator.HasPending() ||
         (m_FocusId != m_LastFocusIdNotified);
@@ -1317,12 +1318,27 @@ void UIManager::DispatchEvents(UpdateContext& ctx)
             // dispatched this frame's mouse move before escalating here.
             if (!m_PointerMoveDispatchedThisFrame)
             {
+                const bool wasDragging = m_DragDrop && m_DragDrop->IsDragging();
                 UIElement* tgt = m_MouseCaptured ? m_CaptureElement : nullptr;
                 if (!tgt)
                     tgt = m_Hovered;
                 if (tgt)
                 {
                     DispatchBubbleEvent(tgt, kEventMouseMove, 0, /*bubble=*/true, ctx.treeMutatedDuringEvents, ctx.treeGenBeforeEvents);
+                }
+                // If the mouse-move handler just started a drag (e.g. crossing the threshold),
+                // update drop-target hover and the drag ghost on this very frame instead of
+                // waiting for the next pointer event.
+                if (!wasDragging && m_DragDrop && m_DragDrop->IsDragging())
+                {
+                    const int mods = m_Modifiers.Mask();
+                    UIElement* dropLeaf = IsMousePositionKnown() ? FindPointerTargetAt(m_MouseX, m_MouseY) : nullptr;
+                    UIElement* hoverForDrop = dropLeaf ? dropLeaf : m_Hovered;
+                    m_DragDrop->UpdateHover(hoverForDrop, m_MouseX, m_MouseY, mods);
+                    if (!m_DragDropOverlay)
+                        m_DragDropOverlay = std::make_unique<UI::Interaction::DragDropOverlay>();
+                    if (UIElement* root = GetRootElement())
+                        m_DragDropOverlay->Update(root, *m_DragDrop, m_MouseX, m_MouseY);
                 }
             }
             m_PointerMoveDispatchedThisFrame = false;
