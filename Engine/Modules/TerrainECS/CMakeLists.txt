@@ -85,6 +85,9 @@ add_library(TerrainECS OBJECT
     Source/TerrainZonePayload.cpp
     Source/TerrainZoneAuthoring.cpp
     Source/Scene/TerrainSceneSchemas.cpp
+    # MIT clean-room hydraulic/thermal erosion and multi-density displacement clipmap.
+    Source/Erosion/HydraulicErosion.cpp
+    Source/TerrainDisplacementBuffer.cpp
     # MPL-2.0, isolated: the description-derived erosion technique lives here
     # and nowhere else. See ThirdParty/RunevisionErosionFilter/UPSTREAM.md.
     Source/Erosion/ErosionFilter.cpp
@@ -153,3 +156,35 @@ target_compile_definitions(TerrainECS PRIVATE
 target_include_directories(TerrainECS PRIVATE
     $<TARGET_PROPERTY:CBTTerrain,INTERFACE_INCLUDE_DIRECTORIES>
 )
+
+# ---------------------------------------------------------------------------
+# Unit tests (standalone CPU tests; no Engine/Vulkan link needed)
+# ---------------------------------------------------------------------------
+if(BUILD_TESTING AND NOT TARGET GTest::gtest)
+    find_package(GTest CONFIG QUIET)
+endif()
+
+if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
+    add_executable(TerrainErosionTests
+        Tests/TerrainErosionTests.cpp
+        Source/Erosion/HydraulicErosion.cpp
+        Source/TerrainDisplacementBuffer.cpp
+    )
+    target_include_directories(TerrainErosionTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+    )
+    target_link_libraries(TerrainErosionTests PRIVATE
+        Types
+        Mathematics
+        GTest::gtest
+        GTest::gtest_main
+    )
+    set_target_properties(TerrainErosionTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests/TerrainECS"
+    )
+    ge_set_output_tests(TerrainErosionTests)
+    ge_stage_runtime_dependencies(TerrainErosionTests)
+    add_test(NAME TerrainErosionTests COMMAND TerrainErosionTests)
+endif()
