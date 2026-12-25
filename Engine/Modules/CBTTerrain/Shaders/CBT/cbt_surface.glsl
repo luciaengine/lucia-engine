@@ -47,6 +47,8 @@
 // the SAME resolve the compute height path runs (cbt_layout.glsl includes this file too). The surface
 // taps splat/normal at the resolved slot UV; the indirection rows ride set 2 (gAtlasRows) below.
 #include "cbt_atlas.glsl"
+// Pure-ALU per-pixel analytic erosion micro-detail (MPL-2.0, see file header).
+#include "cbt_erosion_detail.glsl"
 
 // Per-draw surface specialization (constants 312-315; 316-317 live in terrain_material_albedo.glsl).
 #ifdef GE_WGSL_COOK
@@ -919,6 +921,19 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         }
     }
 
+    // Per-pixel analytic erosion micro-detail on planar terrains: restores sub-meter
+    // branching gullies, sharp ridge creases, and cavity shading below the heightfield
+    // Nyquist limit without extra textures or samplers.
+    vec4 erosionDetail = !isSphere
+                             ? CBT_EvaluateErosionDetail(sIn.positionWS.xz, normalWS, pixelFootprintWS)
+                             : vec4(0.0);
+    if (!isSphere && (abs(erosionDetail.x) + abs(erosionDetail.y)) > 1e-5)
+    {
+        normalWS = normalize(vec3(normalWS.x - normalWS.y * erosionDetail.x,
+                                  normalWS.y,
+                                  normalWS.z - normalWS.y * erosionDetail.y));
+    }
+
     // Splat weights:
     //   * PAGED, planar or planet: the surface pages' splat.
     //   * PLANAR painted: sample the shared RGBA8 splatmap at the terrain UV (CDLOD parity).
@@ -979,6 +994,31 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     else
         weights.x = 1.0;
 
+    // Sharpen coarse splat transition bands along micro-eroded ridges and gullies:
+    // sharp ridges push rock (y) while wide concave gullies pull grass (x) and valley soil (z).
+    // Strictly gated to channels that already carry non-zero weight so authored
+    // surface rules remain authoritative and zeroed layers never leak in.
+    if (!isSphere)
+    {
+        float maxW = max(max(weights.x, weights.y), max(weights.z, weights.w));
+        float detailMag = abs(erosionDetail.z) + erosionDetail.w;
+        if (maxW < 0.995 && detailMag > 0.001)
+        {
+            vec4 present = step(vec4(0.001), weights);
+            vec4 bias = vec4(1.0);
+            float ridgePos = max(erosionDetail.z, 0.0);
+            bias.x += erosionDetail.w * 1.35 - ridgePos * 0.55;
+            bias.y += ridgePos * 1.75 - erosionDetail.w * 0.45;
+            bias.z += erosionDetail.w * 0.85 - ridgePos * 0.30;
+            bias.w += ridgePos * 0.85 + erosionDetail.w * 0.35;
+            vec4 shaped = pow(max(weights, vec4(0.0)), vec4(1.0 + 2.0 * clamp(detailMag, 0.0, 1.0)));
+            weights = shaped * max(bias, vec4(0.1)) * present;
+            float sSum = weights.x + weights.y + weights.z + weights.w;
+            if (sSum > 1e-5)
+                weights /= sSum;
+        }
+    }
+
     // The grass canopy over this ground: the field coverage here, the probability the placement
     // spawns a blade with. The splat half reads the CHANNEL weights (the placement's mask reads the
     // grass layer as a channel, before any role resolve) with the same splat-or-not answer the
@@ -1006,6 +1046,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     //
     // Resolved BEFORE the blend so the resolve can compare records: from here on a weight belongs
     // to a material, not to a channel.
+    vec4 rawChannelWeights = weights;
     uint roles[4] = uint[4](tp.LayerRole[0], tp.LayerRole[1], tp.LayerRole[2],
                             tp.LayerRole[3]);
     weights = CBT_ResolveBlendWeights(weights, roles);
@@ -1022,6 +1063,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // same value from the material table (terrain_grass_surface.glsl).
     float porosity = 0.0;
     bool anyNormalMap = false;
+    bool anyAlbedoTex = false;
     GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)
     {
         // Zeroed entries are the floored and folded-away ones; the survivors carry the whole blend.
@@ -1038,6 +1080,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         // The blend ordinal, not the role: it is what selects a named binding on a profile with
         // no descriptor indexing (CBT_LAYER_SLOT), and it is ignored on the bindless one.
         const uint layerOrd = uint(i);
+        anyAlbedoTex = anyAlbedoTex || CBT_MAT_HAS_ALBEDO(mat);
         // The variation reads the point from the planet's center, so a planet's ground keeps its pattern
         // wherever its entity stands. A planar terrain's center is 0: there the point is the world position.
         baseColor +=
@@ -1066,6 +1109,47 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             w * (CBT_MAT_HAS_NORMAL(mat) ? CBT_MaterialNormal(layerOrd, mat, tpc, uv, normalWS)
                                          : normalWS);
         anyNormalMap = anyNormalMap || CBT_MAT_HAS_NORMAL(mat);
+    }
+
+    // Micro-erosion cavity AO, alpine ridge/valley palette modulation for untextured
+    // planar terrain, and roughness contrast applied purely to the terrain's resolved output.
+    if (!isSphere)
+    {
+        if (!anyAlbedoTex)
+        {
+            float ridgePos = max(erosionDetail.z, 0.0);
+            float elevUpper = smoothstep(8.0, 34.0, sIn.positionWS.y);
+            float shoreBand = 1.0 - smoothstep(0.0, 3.2, abs(sIn.positionWS.y - 0.6));
+            float steepness = 1.0 - clamp(normalWS.y, 0.0, 1.0);
+
+            // Grass (x): richer moss green in sheltered gullies, brighter olive on sunlit meadows.
+            vec3 grassMul = mix(vec3(0.88, 1.05, 0.78), vec3(0.46, 0.58, 0.42), clamp(erosionDetail.w, 0.0, 1.0));
+            // Rock (y): deep charcoal-slate on steep carved faces/gullies, warming to earthy ochre on upper sunlit crests.
+            vec3 slateMul = vec3(0.17, 0.175, 0.20);
+            vec3 ochreMul = vec3(0.50, 0.39, 0.26);
+            float warmMask = clamp(ridgePos * 0.65 + elevUpper * 0.72 - steepness * 0.20, 0.0, 1.0);
+            vec3 rockMul = mix(slateMul, ochreMul, warmMask);
+            // Dirt (z): soft natural gravel/sand rim near water level (Y ~ 0), earthy dark brown scree higher up.
+            vec3 dirtMul = mix(vec3(0.42, 0.38, 0.33), vec3(0.56, 0.54, 0.50), shoreBand);
+            // Snow (w): crisp summit highlight without tinting.
+            vec3 snowMul = vec3(1.0);
+
+            vec3 alpineMul = rawChannelWeights.x * grassMul +
+                             rawChannelWeights.y * rockMul +
+                             rawChannelWeights.z * dirtMul +
+                             rawChannelWeights.w * snowMul;
+            baseColor *= alpineMul;
+            // Matte natural rock on untextured slopes rather than shiny plastic.
+            roughness = mix(roughness, 0.84, rawChannelWeights.y);
+        }
+
+        if ((abs(erosionDetail.z) + erosionDetail.w) > 0.001)
+        {
+            ao *= mix(1.0, 0.28, clamp(erosionDetail.w * 1.30, 0.0, 1.0));
+            baseColor *= clamp(1.0 + erosionDetail.z * 0.34 - erosionDetail.w * 0.42, 0.48, 1.38);
+            roughness = clamp(roughness + erosionDetail.w * 0.10 - max(erosionDetail.z, 0.0) * 0.06,
+                              0.08, 1.0);
+        }
     }
 
     // The color map over the blended ground: its premultiplied color mixes the ground toward the

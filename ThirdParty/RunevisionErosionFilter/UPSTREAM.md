@@ -30,17 +30,19 @@ nothing else.
 
 ## Where the derived code lives
 
-MPL v2 applies to exactly these three files, which carry the SPDX identifier:
+MPL v2 applies to exactly these four files, which carry the SPDX identifier:
 
 - `Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h`
 - `Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp`
 - `Engine/Modules/CBTTerrain/Shaders/CBT/erosion_filter.glsl`
+- `Engine/Modules/CBTTerrain/Shaders/CBT/cbt_erosion_detail.glsl`
 
-Every notice set carries a copy of these three files, as built: `ErosionFilter.h`,
-`ErosionFilter.cpp`, and `erosion_filter.glsl` in this folder, and the same text
-under their own headings in the combined `THIRD_PARTY_NOTICES.md`. The engine's
-public repository, https://github.com/luciaengine/lucia-engine, holds them too,
-at the three paths above.
+Every notice set carries a copy of these four files, as built: `ErosionFilter.h`,
+`ErosionFilter.cpp`, `erosion_filter.glsl`, and `cbt_erosion_detail.glsl` in
+this folder, and the same text under their own headings in the combined
+`THIRD_PARTY_NOTICES.md`. The engine's public repository,
+https://github.com/luciaengine/lucia-engine, holds them too, at the four paths
+above.
 
 Every modification to the technique stays inside them; callers include the
 header or shader file freely and are unaffected by the licence.

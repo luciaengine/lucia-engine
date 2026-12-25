@@ -17,6 +17,8 @@
 #include "Components/Terrain/Terrain.h"
 #include "Components/Terrain/TerrainGrass.h"
 #include "Components/Terrain/TerrainModifierEffects.h"
+#include "Components/Terrain/TerrainModifierVolume.h"
+#include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
@@ -144,28 +146,40 @@ TEST_F(EditorTerrainCreation, ATerrainSwitchesTheTemplateGroundOffInOneUndoStepT
     EXPECT_FALSE(IsOn(ground));
 }
 
-// A new planar terrain spawns an eroded Generated "Terrain Noise" volume and "Terrain Surface Rules".
-TEST_F(EditorTerrainCreation, ANewTerrainSpawnsErodedGeneratedNoiseAndSurfaceRules)
+// A new terrain keeps a flat base (no Generated noise) below Y = 0 and spawns an editable
+// eroded island modifier ahead of the default camera so oceans at Y = 0 render around it.
+TEST_F(EditorTerrainCreation, ANewTerrainIsFlatWithNoGeneratedNoise)
 {
     const ECS::EntityHandle terrain = CreateSmallTerrain();
     ASSERT_TRUE(World.IsValid(terrain));
     EXPECT_EQ(World.GetComponent<Components::Terrain>(terrain)->BaseSource, Components::TerrainBaseSource::Flat);
-    const ECS::EntityHandle noiseVolume =
-        TerrainECS::FindGeneratedNoiseVolume(World, TerrainECS::GeneratedNoiseCandidates::SwitchedOn);
-    ASSERT_TRUE(noiseVolume.IsValid());
-    const auto* noise = World.GetComponent<Components::TerrainNoiseEffect>(noiseVolume);
-    ASSERT_NE(noise, nullptr);
-    EXPECT_EQ(noise->Mode, Components::TerrainNoiseMode::Generated);
-    EXPECT_GT(noise->ErosionStrength, 0.0f);
-    EXPECT_GT(noise->ErosionOctaves, 0u);
-    EXPECT_EQ(World.GetComponent<Components::Name>(noiseVolume)->View(), "Terrain Noise");
+    const auto* terrainXf = World.GetComponent<Components::Transform>(terrain);
+    ASSERT_NE(terrainXf, nullptr);
+    EXPECT_LT(terrainXf->Position.Y, 0.0);
+
+    int islandCount = 0;
+    World.Query<ECS::Read<Components::TerrainModifierVolume>, ECS::Read<Components::TerrainHeightOffsetEffect>,
+                ECS::Read<Components::TerrainNoiseEffect>>()
+        .Each([&](ECS::EntityHandle e, const Components::TerrainModifierVolume& vol,
+                  const Components::TerrainHeightOffsetEffect& offset, const Components::TerrainNoiseEffect& noise) {
+            ++islandCount;
+            EXPECT_EQ(World.GetComponent<Components::Name>(e)->View(), "Terrain Island");
+            EXPECT_EQ(vol.Shape, Components::TerrainVolumeShape::Circle);
+            EXPECT_FLOAT_EQ(vol.Falloff, 0.0f);
+            EXPECT_GT(vol.FalloffInward, 0.0f);
+            EXPECT_GT(offset.Offset, 0.0f);
+            EXPECT_EQ(noise.Mode, Components::TerrainNoiseMode::Displace);
+            EXPECT_GT(noise.ErosionStrength, 0.0f);
+        });
+    EXPECT_EQ(islandCount, 1);
+    EXPECT_FALSE(
+        TerrainECS::FindGeneratedNoiseVolume(World, TerrainECS::GeneratedNoiseCandidates::SwitchedOn).IsValid());
 
     Undo.Undo();
-    EXPECT_FALSE(World.IsValid(terrain));
-    EXPECT_FALSE(World.IsValid(noiseVolume));
-    Undo.Redo();
-    EXPECT_TRUE(World.IsValid(terrain));
-    EXPECT_TRUE(World.IsValid(noiseVolume));
+    islandCount = 0;
+    World.Query<ECS::Read<Components::TerrainModifierVolume>, ECS::Read<Components::TerrainNoiseEffect>>().Each(
+        [&](const Components::TerrainModifierVolume&, const Components::TerrainNoiseEffect&) { ++islandCount; });
+    EXPECT_EQ(islandCount, 0);
 }
 
 // The notice's "Turn on" switches the ground back on as an undo step of its own, and the terrain stays.

@@ -5,6 +5,8 @@
 #include "Components/Name.h"
 #include "Components/TemplateGroundPlaceholder.h"
 #include "Components/Terrain/Terrain.h"
+#include "Components/Terrain/TerrainModifierEffects.h"
+#include "Components/Terrain/TerrainModifierVolume.h"
 #include "Components/Terrain/TerrainPlanetRelief.h"
 #include "Components/Transform.h"
 #include "Editor/Entities/EntityDisplayName.h"
@@ -12,6 +14,7 @@
 #include "Editor/Hierarchy/HierarchyOrdering.h"
 #include "SceneView/SceneViewNoticeOverlay.h"
 #include "Terrain/TerrainInView/TerrainInViewOverlay.h"
+#include "TerrainECS/TerrainDefaultSurfaceRules.h"
 #include "TerrainECS/TerrainEntityProvisioning.h"
 #include "UndoRedo/DuplicateEntitiesCommand.h"
 #include "UndoRedo/GenericEditUndo.h"
@@ -23,6 +26,7 @@
 #include "Logger/Logger.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -65,7 +69,14 @@ std::vector<ECS::EntityHandle> AddTerrainEntities(ECS::World& world, const Compo
 
     Components::Transform transform{};
     transform.SetIdentity();
-    const std::string_view text = config.Domain == Components::TerrainDomain::Spherical ? "Planet" : "Terrain";
+    const bool isPlanar = config.Domain == Components::TerrainDomain::Planar;
+    if (isPlanar)
+    {
+        // Place the planar seabed below Y = 0 so an ocean at sea level renders around the island and bays.
+        const float seabedDepth = std::min(config.HeightScale * 0.14f, 36.0f);
+        transform.Position.Y = -static_cast<float64>(seabedDepth);
+    }
+    const std::string_view text = isPlanar ? "Terrain" : "Planet";
     Components::Name name{};
     std::memcpy(name.value, text.data(), text.size());
     world.AddComponentImmediate(entity, transform);
@@ -80,10 +91,128 @@ std::vector<ECS::EntityHandle> AddTerrainEntities(ECS::World& world, const Compo
         Logger::Log::Error("Create Terrain: the terrain preset was refused: {}", provisioned.Error);
         return created;
     }
-    if (provisioned.NoiseVolume.IsValid())
-        created.push_back(provisioned.NoiseVolume);
     if (provisioned.SurfaceRulesVolume.IsValid())
         created.push_back(provisioned.SurfaceRulesVolume);
+
+    if (isPlanar)
+    {
+        // Replace the global Generated "Terrain Noise" volume with the curated alpine island modifier
+        // so the seabed stays below Y = 0 and oceans render naturally around the island and bays.
+        if (provisioned.NoiseVolume.IsValid())
+            world.DestroyEntityImmediate(provisioned.NoiseVolume);
+
+        const float seabedDepth = std::min(config.HeightScale * 0.14f, 36.0f);
+
+        // Configure alpine island surface rules so the seabed/shoreline, sheltered green valleys,
+        // dark charcoal-slate carved spurs, and summit snow dusting match the eroded mountain massif.
+        // HeightMeters is measured above the terrain base (seabedY), so sea level Y = 0 sits at seabedDepth.
+        if (provisioned.SurfaceRulesVolume.IsValid())
+        {
+            if (auto* rules = world.GetComponentForWrite<Components::TerrainSurfaceRulesEffect>(
+                    provisioned.SurfaceRulesVolume))
+            {
+                rules->ProvisionedDefaults = false;
+                rules->RuleCount = 4;
+
+                // 0 · Alpine slate rock base so high gentle peaks never revert to green grass.
+                rules->Rules[0] = {};
+                rules->Rules[0].MaterialSlot = TerrainECS::kDefaultRockSlot;
+                rules->Rules[0].Replace = true;
+                rules->Rules[0].ConditionCount = 0;
+
+                // 1 · Subtle sandy/pebble shoreline rim around ocean coastlines and shallow lagoons.
+                rules->Rules[1] = {};
+                rules->Rules[1].MaterialSlot = TerrainECS::kDefaultDirtSlot;
+                rules->Rules[1].Replace = true;
+                rules->Rules[1].ConditionCount = 1;
+                rules->Rules[1].Conditions[0] = TerrainECS::HeightBandMeters(0.0f, seabedDepth + 1.8f, 2.2f);
+
+                // 2 · Lush moss green grass strictly in sheltered lower valleys, saddles, and foothills.
+                rules->Rules[2] = {};
+                rules->Rules[2].MaterialSlot = TerrainECS::kDefaultGrassSlot;
+                rules->Rules[2].Replace = true;
+                rules->Rules[2].ConditionCount = 2;
+                rules->Rules[2].Conditions[0] = TerrainECS::HeightBandMeters(
+                    seabedDepth + 1.5f, seabedDepth + config.HeightScale * 0.14f, 6.0f);
+                rules->Rules[2].Conditions[1] = TerrainECS::SlopeBand(0.0f, 24.0f, 10.0f);
+
+                // 3 · Delicate crisp snow dusting restricted to the highest peaks and ridge crests.
+                rules->Rules[3] = {};
+                rules->Rules[3].MaterialSlot = TerrainECS::kDefaultSnowSlot;
+                rules->Rules[3].Replace = true;
+                rules->Rules[3].ConditionCount = 2;
+                rules->Rules[3].Conditions[0] = TerrainECS::HeightBandMeters(
+                    seabedDepth + config.HeightScale * 0.24f, TerrainECS::kDefaultHeightDomainMaxMeters,
+                    config.HeightScale * 0.09f);
+                rules->Rules[3].Conditions[1] = TerrainECS::SlopeBand(0.0f, 40.0f, 10.0f);
+            }
+        }
+
+        const ECS::EntityHandle island = world.CreateEntity();
+        if (island.IsValid())
+        {
+            const float minSide = std::min(config.SizeX, config.SizeZ);
+            const float radius = minSide * 0.25f;
+            const float centerZ = std::min(config.SizeZ * 0.24f, 340.0f);
+
+            Components::Transform islandXf{};
+            islandXf.SetIdentity();
+            islandXf.Position.Z = static_cast<float64>(centerZ);
+
+            constexpr std::string_view kIslandName = "Terrain Island";
+            Components::Name islandName{};
+            std::memcpy(islandName.value, kIslandName.data(), kIslandName.size());
+
+            // Falloff extends outside Radius; keep Falloff at 0 and taper inward so the outer
+            // shoreline stays ahead of the default camera at (0, 3, -10) with seabed below Y = 0.
+            Components::TerrainModifierVolume volume{};
+            volume.Shape = Components::TerrainVolumeShape::Circle;
+            volume.Radius = radius;
+            volume.Falloff = 0.0f;
+            volume.FalloffInward = radius * 0.58f;
+            volume.Weight = 1.0f;
+            volume.Priority = 0.0f;
+
+            Components::TerrainHeightOffsetEffect plateau{};
+            plateau.StackOrder = 0;
+            plateau.Blend = Components::TerrainModifierBlend::Add;
+            plateau.Offset = config.HeightScale * 0.27f;
+
+            // Sweeping 2-octave low-frequency macro massif with broad peaks and sunken basins
+            // dipping below Y = 0; multi-ridge 3D macro erosion carves radiating V-valleys
+            // without sign(sin) pinch seams while per-pixel detail adds fine feather-ribs.
+            Components::TerrainNoiseEffect erodedRelief{};
+            erodedRelief.StackOrder = 1;
+            erodedRelief.Mode = Components::TerrainNoiseMode::Displace;
+            erodedRelief.Blend = Components::TerrainModifierBlend::Add;
+            erodedRelief.FeatureSize = std::max(radius * 1.45f, 96.0f);
+            erodedRelief.Amplitude = config.HeightScale * 0.26f;
+            erodedRelief.Octaves = 2u;
+            erodedRelief.Seed = 17u;
+            erodedRelief.Lacunarity = 2.0f;
+            erodedRelief.Persistence = 0.35f;
+            erodedRelief.ErosionStrength = 0.30f;
+            erodedRelief.ErosionOctaves = 5u;
+            erodedRelief.ErosionFrequency = 6.5f;
+            erodedRelief.ErosionDetail = 0.62f;
+            erodedRelief.ErosionGullyWeight = 0.58f;
+            erodedRelief.ErosionEdgeRounding = 0.32f;
+            erodedRelief.ErosionFade = 0.35f;
+
+            world.AddComponentImmediate(island, islandXf);
+            world.AddComponentImmediate(island, islandName);
+            world.AddComponentImmediate(island, NextHierarchyOrderAtBottom(&world));
+            world.AddComponentImmediate(island, volume);
+            world.AddComponentImmediate(island, plateau);
+            world.AddComponentImmediate(island, erodedRelief);
+            created.push_back(island);
+        }
+    }
+    else if (provisioned.NoiseVolume.IsValid())
+    {
+        created.push_back(provisioned.NoiseVolume);
+    }
+
     outProvisioned = true;
     return created;
 }

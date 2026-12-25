@@ -55,6 +55,8 @@ expect_copy("${SOURCE}/Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cp
             "${_out}/Runevision-Erosion-Filter/ErosionFilter.cpp")
 expect_copy("${SOURCE}/Engine/Modules/CBTTerrain/Shaders/CBT/erosion_filter.glsl"
             "${_out}/Runevision-Erosion-Filter/erosion_filter.glsl")
+expect_copy("${SOURCE}/Engine/Modules/CBTTerrain/Shaders/CBT/cbt_erosion_detail.glsl"
+            "${_out}/Runevision-Erosion-Filter/cbt_erosion_detail.glsl")
 expect_copy("${SOURCE}/ThirdParty/SpeedballGi/LICENSE.md" "${_out}/Speedball-GI/LICENSE.md")
 expect_copy("${SOURCE}/Engine/Source/ThirdParty/miniz/LICENSE" "${_out}/miniz/LICENSE")
 expect_copy("${SOURCE}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE"
