@@ -172,6 +172,9 @@ public:
     bool PasteClipboardNodes();
     bool DuplicateSelectedNodes();
     bool DisconnectSelectedNodes();
+    /** Arrange all nodes left-to-right in a clean layered layout and frame them.
+        Returns false without creating an undo entry if no node moved. */
+    bool AutoLayoutNodes();
     bool HasClipboardNodes() const { return !m_CopyPasteClipboard.empty(); }
     bool SelectedNodesHaveLinks() const;
     /** Host calls once per frame, outside dispatch. */

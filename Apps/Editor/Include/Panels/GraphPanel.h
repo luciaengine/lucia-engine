@@ -379,6 +379,7 @@ private:
     Label* m_SaveDirtyIndicator = nullptr;
     Button* m_GridToggleButton = nullptr;
     Button* m_ConnectionStyleButton = nullptr;
+    Button* m_AutoLayoutButton = nullptr;
     Label* m_TitleLabel = nullptr;
     Label* m_SubgraphBackLabel = nullptr;
     Button* m_ExpandedNodesToggleButton = nullptr;

@@ -3514,6 +3514,21 @@ void GraphPanel::SetupUI()
     m_ConnectionStyleButton = connectionStyleBtn.get();
     toolbarRight->AddChild(std::move(connectionStyleBtn));
 
+    auto autoLayoutBtn = std::make_unique<Button>();
+    autoLayoutBtn->SetId("NodeGraphAutoLayoutButton");
+    autoLayoutBtn->AddClass("small");
+    autoLayoutBtn->AddClass("secondary");
+    autoLayoutBtn->AddClass("icon-button");
+    autoLayoutBtn->AddClass("node-graph-toolbar-auto-layout");
+    autoLayoutBtn->SetText("");
+    autoLayoutBtn->SetTooltip("Auto layout nodes");
+    autoLayoutBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+        if (m_Canvas)
+            m_Canvas->AutoLayoutNodes();
+    });
+    m_AutoLayoutButton = autoLayoutBtn.get();
+    toolbarRight->AddChild(std::move(autoLayoutBtn));
+
     const std::vector<GraphToolbarEntry> kindEntries =
         m_KindHooks.ToolbarEntries ? m_KindHooks.ToolbarEntries() : std::vector<GraphToolbarEntry>{};
     auto addEntries = [&toolbarRight](const std::vector<GraphToolbarEntry>& entries,

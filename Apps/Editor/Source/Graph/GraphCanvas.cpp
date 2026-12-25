@@ -6,6 +6,7 @@
 #include "Platform/Environment.h"
 
 #include "Graph/NodeColorSettings.h"
+#include "Graph/GraphNode/GraphAutoLayout.h"
 #include "Graph/GraphNode/GraphNodeOverlap.h"
 #include "Mathematics/Interpolation.h"
 #include "Platform/SystemMetrics.h"
@@ -1016,6 +1017,50 @@ void GraphCanvas::ResolveAllNodeOverlaps()
     const auto getWidth = [](const Graph::Node& n) { return GetNodeWidth(n); };
     const auto getHeight = [this](const Graph::Node& n) { return GetNodeRectHeight(n); };
     GraphNodeOverlap::ResolveAllNodeOverlaps(*m_Model, getWidth, getHeight);
+}
+
+bool GraphCanvas::AutoLayoutNodes()
+{
+    if (!m_Model || m_Model->Nodes.empty())
+        return false;
+
+    const auto nodeSize = [this](const Graph::Node& n)
+    {
+        return std::pair<float, float>{GetNodeWidth(n), GetNodeRectHeight(n)};
+    };
+    const auto positions = GraphAutoLayout::ComputePositions(*m_Model, nodeSize);
+    bool moved = false;
+    for (size_t i = 0; i < m_Model->Nodes.size(); ++i)
+    {
+        if (std::abs(m_Model->Nodes[i].PositionX - positions[i].first) > 0.5f ||
+            std::abs(m_Model->Nodes[i].PositionY - positions[i].second) > 0.5f)
+        {
+            moved = true;
+            break;
+        }
+    }
+    if (!moved)
+        return false;
+
+    auto apply = [this, positions]()
+    {
+        if (!m_Model || m_Model->Nodes.size() != positions.size())
+            return;
+        for (size_t i = 0; i < m_Model->Nodes.size(); ++i)
+        {
+            m_Model->Nodes[i].PositionX = positions[i].first;
+            m_Model->Nodes[i].PositionY = positions[i].second;
+        }
+        RebuildNodeWidgets();
+        MarkDirty(VisualDirty);
+        NotifyGraphChanged();
+        FrameNodesToFit();
+    };
+    if (m_UndoScope)
+        m_UndoScope("Auto Layout", std::move(apply));
+    else
+        apply();
+    return true;
 }
 
 float GraphCanvas::GetNodeRectHeight(const Graph::Node& node) const

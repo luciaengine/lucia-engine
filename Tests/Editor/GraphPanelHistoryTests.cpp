@@ -54,6 +54,7 @@ using EditorTesting::FindLabel;
 class HistoryGraphPanel final : public GraphPanel
 {
 public:
+    using GraphPanel::Canvas;
     using GraphPanel::RootModel;
     using GraphPanel::CommitLiveGraphMutation;
 
@@ -288,6 +289,73 @@ TEST_F(GraphPanelHistoryTests, CommittingTheSameParameterFinishesOneGesture)
     EXPECT_EQ(Panel->Value(), "0");
     History.Redo();
     EXPECT_EQ(Panel->Value(), "2");
+}
+
+TEST_F(GraphPanelHistoryTests, AutoLayoutButtonArrangesNodesWithUndoAndNoOpGuard)
+{
+    Graph::Model model;
+    model.KindId = Graph::kKindIdGameLogic;
+    Graph::Node src;
+    src.Id = "src";
+    src.TypeId = "HistoryTestNode";
+    src.PositionX = 600.0f;
+    src.PositionY = 300.0f;
+    Graph::Port outPort;
+    outPort.Id = "out";
+    outPort.Direction = Graph::PortDirection::Out;
+    outPort.DataType = "float";
+    src.Ports.push_back(outPort);
+
+    Graph::Node dst;
+    dst.Id = "dst";
+    dst.TypeId = "HistoryTestNode";
+    dst.PositionX = 0.0f;
+    dst.PositionY = 0.0f;
+    Graph::Port inPort;
+    inPort.Id = "in";
+    inPort.Direction = Graph::PortDirection::In;
+    inPort.DataType = "float";
+    dst.Ports.push_back(inPort);
+
+    Graph::Edge edge;
+    edge.Id = "e1";
+    edge.SourceNodeId = "src";
+    edge.SourcePortId = "out";
+    edge.TargetNodeId = "dst";
+    edge.TargetPortId = "in";
+
+    model.Nodes.push_back(src);
+    model.Nodes.push_back(dst);
+    model.Links.push_back(edge);
+
+    Panel->RootModel() = model;
+    Panel->Canvas()->SetModel(&Panel->RootModel());
+
+    UIElement* button = Panel->FindById("NodeGraphAutoLayoutButton"_sid);
+    ASSERT_NE(button, nullptr);
+
+    UIEvent click{};
+    click.Id = kEventButtonClick;
+    button->DispatchEvent(click);
+
+    EXPECT_LT(Panel->RootModel().FindNode("src")->PositionX,
+              Panel->RootModel().FindNode("dst")->PositionX);
+    EXPECT_EQ(History.GetUndoCount(), 1u);
+
+    const float laidOutSrcX = Panel->RootModel().FindNode("src")->PositionX;
+    const float laidOutDstX = Panel->RootModel().FindNode("dst")->PositionX;
+
+    // Clicking again when already laid out must be a no-op with no extra undo entry.
+    button->DispatchEvent(click);
+    EXPECT_EQ(History.GetUndoCount(), 1u);
+
+    History.Undo();
+    EXPECT_FLOAT_EQ(Panel->RootModel().FindNode("src")->PositionX, 600.0f);
+    EXPECT_FLOAT_EQ(Panel->RootModel().FindNode("dst")->PositionX, 0.0f);
+
+    History.Redo();
+    EXPECT_FLOAT_EQ(Panel->RootModel().FindNode("src")->PositionX, laidOutSrcX);
+    EXPECT_FLOAT_EQ(Panel->RootModel().FindNode("dst")->PositionX, laidOutDstX);
 }
 
 } // namespace

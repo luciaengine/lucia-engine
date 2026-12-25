@@ -3,6 +3,7 @@
 #include "Graph/GraphModel.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Graph/GraphPortedNode.h"
+#include "Mathematics/Rect.h"
 #include "Mathematics/Vector2.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/ResolvedStyle.h"
@@ -368,6 +369,115 @@ TEST_F(GraphCanvasTests, DuplicateDisconnectAndCopyPastePreserveLinksAndSupportU
     ASSERT_TRUE(Canvas->PasteClipboardNodes());
     EXPECT_EQ(Model.Nodes.size(), 7u);
     EXPECT_EQ(Model.Links.size(), 3u);
+}
+
+TEST_F(GraphCanvasTests, AutoLayoutPlacesDagLeftToRightWithoutOverlapsAndIsIdempotent)
+{
+    Graph::Model dag;
+    dag.Nodes.push_back(MakeNode("sink", 0.0f, 0.0f,
+                                 {MakePort("in1", Graph::PortDirection::In),
+                                  MakePort("in2", Graph::PortDirection::In)}));
+    dag.Nodes.push_back(MakeNode("mid_low", 20.0f, 10.0f,
+                                 {MakePort("in1", Graph::PortDirection::In),
+                                  MakePort("out", Graph::PortDirection::Out)}));
+    dag.Nodes.push_back(MakeNode("mid_high", 40.0f, 20.0f,
+                                 {MakePort("in1", Graph::PortDirection::In),
+                                  MakePort("out", Graph::PortDirection::Out)}));
+    dag.Nodes.push_back(MakeNode("src", 800.0f, 400.0f,
+                                 {MakePort("out", Graph::PortDirection::Out)}));
+    auto link = [](const char* id, const char* src, const char* sp, const char* dst, const char* dp) {
+        Graph::Edge e;
+        e.Id = id;
+        e.SourceNodeId = src;
+        e.SourcePortId = sp;
+        e.TargetNodeId = dst;
+        e.TargetPortId = dp;
+        return e;
+    };
+    dag.Links.push_back(link("l1", "src", "out", "mid_high", "in1"));
+    dag.Links.push_back(link("l2", "src", "out", "mid_low", "in1"));
+    dag.Links.push_back(link("l3", "mid_high", "out", "sink", "in1"));
+    dag.Links.push_back(link("l4", "mid_low", "out", "sink", "in2"));
+
+    Canvas->SetModel(&dag);
+    int undoCalls = 0;
+    Canvas->SetUndoScope([&](const std::string&, std::function<void()> mutate) {
+        ++undoCalls;
+        mutate();
+    });
+
+    EXPECT_TRUE(Canvas->AutoLayoutNodes());
+    EXPECT_EQ(undoCalls, 1);
+
+    const Graph::Node* src = dag.FindNode("src");
+    const Graph::Node* midHigh = dag.FindNode("mid_high");
+    const Graph::Node* midLow = dag.FindNode("mid_low");
+    const Graph::Node* sink = dag.FindNode("sink");
+    ASSERT_NE(src, nullptr);
+    ASSERT_NE(midHigh, nullptr);
+    ASSERT_NE(midLow, nullptr);
+    ASSERT_NE(sink, nullptr);
+
+    EXPECT_LT(src->PositionX, midHigh->PositionX);
+    EXPECT_FLOAT_EQ(midHigh->PositionX, midLow->PositionX);
+    EXPECT_LT(midHigh->PositionX, sink->PositionX);
+    EXPECT_LT(midHigh->PositionY, midLow->PositionY);
+
+    for (size_t i = 0; i < dag.Nodes.size(); ++i)
+    {
+        for (size_t j = i + 1; j < dag.Nodes.size(); ++j)
+        {
+            const auto& a = dag.Nodes[i];
+            const auto& b = dag.Nodes[j];
+            const Mathematics::Rect ra{a.PositionX, a.PositionY, GraphCanvas::GetNodeWidth(a), Canvas->GetNodeRectHeight(a)};
+            const Mathematics::Rect rb{b.PositionX, b.PositionY, GraphCanvas::GetNodeWidth(b), Canvas->GetNodeRectHeight(b)};
+            EXPECT_FALSE(ra.Overlaps(rb)) << a.Id << " overlaps " << b.Id;
+        }
+    }
+
+    EXPECT_FALSE(Canvas->AutoLayoutNodes());
+    EXPECT_EQ(undoCalls, 1);
+}
+
+TEST_F(GraphCanvasTests, AutoLayoutHandlesCyclesAndDisconnectedComponentsWithoutOverlap)
+{
+    Graph::Model graph;
+    graph.Nodes.push_back(MakeNode("c1", 0.0f, 0.0f,
+                                   {MakePort("in", Graph::PortDirection::In),
+                                    MakePort("out", Graph::PortDirection::Out)}));
+    graph.Nodes.push_back(MakeNode("c2", 0.0f, 0.0f,
+                                   {MakePort("in", Graph::PortDirection::In),
+                                    MakePort("out", Graph::PortDirection::Out)}));
+    graph.Nodes.push_back(MakeNode("c3", 0.0f, 0.0f,
+                                   {MakePort("in", Graph::PortDirection::In),
+                                    MakePort("out", Graph::PortDirection::Out)}));
+    graph.Nodes.push_back(MakeNode("iso", 0.0f, 0.0f, {MakePort("out", Graph::PortDirection::Out)}));
+    auto link = [](const char* id, const char* src, const char* dst) {
+        Graph::Edge e;
+        e.Id = id;
+        e.SourceNodeId = src;
+        e.SourcePortId = "out";
+        e.TargetNodeId = dst;
+        e.TargetPortId = "in";
+        return e;
+    };
+    graph.Links.push_back(link("ab", "c1", "c2"));
+    graph.Links.push_back(link("bc", "c2", "c3"));
+    graph.Links.push_back(link("ca", "c3", "c1"));
+
+    Canvas->SetModel(&graph);
+    EXPECT_TRUE(Canvas->AutoLayoutNodes());
+    for (size_t i = 0; i < graph.Nodes.size(); ++i)
+    {
+        for (size_t j = i + 1; j < graph.Nodes.size(); ++j)
+        {
+            const auto& a = graph.Nodes[i];
+            const auto& b = graph.Nodes[j];
+            const Mathematics::Rect ra{a.PositionX, a.PositionY, GraphCanvas::GetNodeWidth(a), Canvas->GetNodeRectHeight(a)};
+            const Mathematics::Rect rb{b.PositionX, b.PositionY, GraphCanvas::GetNodeWidth(b), Canvas->GetNodeRectHeight(b)};
+            EXPECT_FALSE(ra.Overlaps(rb)) << a.Id << " overlaps " << b.Id;
+        }
+    }
 }
 
 } // namespace
