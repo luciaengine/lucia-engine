@@ -1,0 +1,26 @@
+{
+  "name": "llm-npcs",
+  "version": "0.1.0",
+  "displayName": "LLM NPCs",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room memory stream, weighted retrieval, reflection synthesis, hierarchical planning, reactive re-planning, and budgeted conversation agent for autonomous NPCs.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "LlmNpcs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "LlmNpcs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

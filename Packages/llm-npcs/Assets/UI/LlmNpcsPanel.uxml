@@ -1,0 +1,17 @@
+<UIElement class="llm-npc-root">
+  <UIElement class="llm-npc-header">
+    <Label id="LlmNpcsTitle" class="llm-npc-title" text="LLM NPCs" />
+    <Button id="LlmNpcsResetButton" class="small secondary" text="Reset" tooltip="Reset the simulated town agents, clock, and conversation transcript" />
+  </UIElement>
+  <Label id="LlmNpcsSubtitle" class="llm-npc-subtitle" text="Memory streams, weighted retrieval, threshold reflections, hierarchical planning, and budgeted dialogue." />
+  <UIElement class="llm-npc-summary-card">
+    <Label id="LlmNpcsClockLabel" class="llm-npc-summary-accent" text="Clock: Day 1 - 09:00 | Backend: LocalRuleBackend" />
+    <Label id="LlmNpcsAgentLabel" class="llm-npc-summary-line" text="Active NPC: Elena (Apothecary) | Emotion: calm" />
+    <Label id="LlmNpcsStatsLabel" class="llm-npc-summary-line" text="Memories: 3 | Reflections: 0 | Pending Reflection Load: 18.0" />
+  </UIElement>
+  <UIElement class="llm-npc-scroll-host">
+    <ScrollView id="LlmNpcsScroll" class="inspector-scrollview">
+      <UIElement id="LlmNpcsFields" class="llm-npc-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>
