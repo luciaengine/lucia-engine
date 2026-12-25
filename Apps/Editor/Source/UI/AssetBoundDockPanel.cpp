@@ -70,6 +70,7 @@ void AssetBoundDockPanel::BindFromAssets()
 
     if (m_LayoutAssetPath.empty())
     {
+        m_PendingLayoutGuid = GUID{};
         AttachStyle();
         return;
     }
@@ -80,7 +81,9 @@ void AssetBoundDockPanel::BindFromAssets()
         return MarkBindFailed("layout", m_LayoutAssetPath);
 
     // Loads are asynchronous: a blocking future.get() here would stall the UI thread for
-    // the whole load, on the frame the panel first becomes visible.
+    // the whole load, on the frame the panel first becomes visible. Defer binding the
+    // loaded layout until the stylesheet also finishes loading so the panel never shows
+    // an unstyled frame.
     m_LoadHandle = std::make_unique<AssetLoadHandle>(am.LoadAsset(
         layoutGuid,
         [this, layoutGuid, post = GetPostHandle()](Result<SharedPtr<Asset>, AssetError> r)
@@ -93,17 +96,16 @@ void AssetBoundDockPanel::BindFromAssets()
                 {
                     if (!loaded)
                         return MarkBindFailed("layout", m_LayoutAssetPath);
-                    UIManager* ui2 = GetOwnerManager();
-                    if (!ui2)
+                    if (!GetOwnerManager())
                     {
                         m_BindPending = false;
+                        m_PendingLayoutGuid = GUID{};
                         return;
                     }
                     auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(layoutGuid);
-                    if (!asset || asset->GetType() != AssetType::UILayout ||
-                        !ui2->BindLayoutToSubtreeChildrenFromAsset(
-                            this, *static_cast<UILayoutAsset*>(asset.get())))
+                    if (!asset || asset->GetType() != AssetType::UILayout)
                         return MarkBindFailed("layout", m_LayoutAssetPath);
+                    m_PendingLayoutGuid = layoutGuid;
                     AttachStyle();
                 });
         },
@@ -113,7 +115,7 @@ void AssetBoundDockPanel::BindFromAssets()
 void AssetBoundDockPanel::AttachStyle()
 {
     if (m_StyleAssetPath.empty())
-        return FinishBind();
+        return ApplyLoadedAssets(GUID{});
 
     auto& am = EngineCore::GetInstance().GetAssetManager();
     const GUID styleGuid = am.ResolveAssetGuid(m_StyleAssetPath, m_AssetSourceAlias);
@@ -130,21 +132,45 @@ void AssetBoundDockPanel::AttachStyle()
                 {
                     if (!loaded)
                         return MarkBindFailed("stylesheet", m_StyleAssetPath);
-                    UIManager* ui = GetOwnerManager();
-                    if (!ui)
-                    {
-                        m_BindPending = false;
-                        return;
-                    }
-                    auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(styleGuid);
-                    if (!asset || asset->GetType() != AssetType::UIStyle ||
-                        !ui->AttachStyleToSubtreeFromAsset(
-                            this, *static_cast<UIStyleAsset*>(asset.get())))
-                        return MarkBindFailed("stylesheet", m_StyleAssetPath);
-                    FinishBind();
+                    ApplyLoadedAssets(styleGuid);
                 });
         },
         AssetLoadPriority::High));
+}
+
+void AssetBoundDockPanel::ApplyLoadedAssets(const GUID& styleGuid)
+{
+    UIManager* ui = GetOwnerManager();
+    if (!ui)
+    {
+        m_BindPending = false;
+        m_PendingLayoutGuid = GUID{};
+        return;
+    }
+
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    if (!styleGuid.IsNull())
+    {
+        auto styleAsset = am.GetAsset(styleGuid);
+        if (!styleAsset || styleAsset->GetType() != AssetType::UIStyle ||
+            !ui->AttachStyleToSubtreeFromAsset(
+                this, *static_cast<UIStyleAsset*>(styleAsset.get())))
+            return MarkBindFailed("stylesheet", m_StyleAssetPath);
+    }
+
+    const GUID layoutGuid = m_PendingLayoutGuid;
+    m_PendingLayoutGuid = GUID{};
+    if (!layoutGuid.IsNull())
+    {
+        auto layoutAsset = am.GetAsset(layoutGuid);
+        if (!layoutAsset || layoutAsset->GetType() != AssetType::UILayout ||
+            !ui->BindLayoutToSubtreeChildrenFromAsset(
+                this, *static_cast<UILayoutAsset*>(layoutAsset.get())))
+            return MarkBindFailed("layout", m_LayoutAssetPath);
+    }
+
+    FinishBind();
+    ui->RequestRelayout();
 }
 
 void AssetBoundDockPanel::FinishBind()
@@ -160,6 +186,7 @@ void AssetBoundDockPanel::MarkBindFailed(const char* what, const std::filesystem
     // re-resolving (and re-logging) every layout pass.
     m_BindPending = false;
     m_BindFailed = true;
+    m_PendingLayoutGuid = GUID{};
     Logger::Log::Error("AssetBoundDockPanel('{}'): {} '{}' did not resolve from source '{}'",
                        GetTitle(), what, path.string(), m_AssetSourceAlias);
 }

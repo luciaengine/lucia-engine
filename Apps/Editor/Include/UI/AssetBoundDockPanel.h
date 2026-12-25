@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetCore/GUID.h"
 #include "UI/Controls/DockPanel.h"
 
 #include <filesystem>
@@ -47,12 +48,14 @@ protected:
 private:
     void BindFromAssets();
     void AttachStyle();
+    void ApplyLoadedAssets(const GUID& styleGuid);
     void FinishBind();
     void MarkBindFailed(const char* what, const std::filesystem::path& path);
 
     std::string m_AssetSourceAlias;
     std::filesystem::path m_LayoutAssetPath;
     std::filesystem::path m_StyleAssetPath;
+    GUID m_PendingLayoutGuid{};
 
     // m_BindPending covers the whole attempt — the queued action AND the chained async
     // loads it starts — so a bind in flight is not re-armed by every layout pass. It is

@@ -161,10 +161,16 @@ class ProbeAssetBoundPanel final : public GameEngine::Editor::AssetBoundDockPane
                               std::filesystem::path("UI/panels") / (std::string(Stem) + ".css"))
     {
     }
+
+    int LayoutBoundCount = 0;
+
+  protected:
+    void OnLayoutBound() override { ++LayoutBoundCount; }
 };
 
 constexpr char kLivePanelStem[] = "ProbePanelLive";
 constexpr char kDestroyedPanelStem[] = "ProbePanelDestroyed";
+constexpr char kAtomicPanelStem[] = "ProbePanelAtomic";
 
 class PanelAssetLoadWithdrawalTests : public ::testing::Test
 {
@@ -186,7 +192,7 @@ class PanelAssetLoadWithdrawalTests : public ::testing::Test
         s_Root = GameEngine::TestUtils::MakeUniqueTempDirectory("panel_asset_load_withdrawal");
         const auto panels = s_Root / "UI" / "panels";
         std::filesystem::create_directories(panels);
-        for (const char* name : {"WebPanel", kLivePanelStem, kDestroyedPanelStem})
+        for (const char* name : {"WebPanel", kLivePanelStem, kDestroyedPanelStem, kAtomicPanelStem})
         {
             std::ofstream layout(panels / (std::string(name) + ".uxml"), std::ios::binary);
             layout << "<?xml version=\"1.0\"?>\n<UI id=\"root\"><Button id=\"b\" text=\"Test\"/></UI>\n";
@@ -225,10 +231,11 @@ class PanelAssetLoadWithdrawalTests : public ::testing::Test
         std::promise<void> Release;
         CountingDispatcher Deferred;
         GameEngine::UI::UiContextScope Scope{&Deferred, nullptr};
-        UIManager Manager{nullptr};
+        UIManager Manager;
         PanelT* Panel = nullptr;
 
-        explicit ArmedPanel(HeldUiAssetParser& parser)
+        explicit ArmedPanel(HeldUiAssetParser& parser, AssetManager* assets = nullptr)
+            : Manager(nullptr, assets)
         {
             parser.Arm(Release.get_future().share());
             auto owned = std::make_unique<PanelT>();
@@ -307,4 +314,39 @@ TEST_F(PanelAssetLoadWithdrawalTests, AssetBoundDockPanelDestroyedMidLoadIsNotCa
 TEST_F(PanelAssetLoadWithdrawalTests, WebPanelDestroyedMidLoadIsNotCalledBack)
 {
     DestroyingThePanelWithdrawsItsLoad<WebPanel>();
+}
+
+TEST_F(PanelAssetLoadWithdrawalTests, AssetBoundDockPanelDefersBindingChildrenUntilStyleLoads)
+{
+    ArmedPanel<ProbeAssetBoundPanel<kAtomicPanelStem>> armed(*s_Parser, &Assets());
+    armed.StartLoad(*s_Parser);
+    if (HasFatalFailure())
+        return;
+
+    // Gate the chained stylesheet load before letting the layout parse finish.
+    std::promise<void> styleRelease;
+    s_Parser->Arm(styleRelease.get_future().share());
+    armed.Release.set_value();
+    ASSERT_TRUE(WaitUntil([] { return Assets().GetInFlightLoadCount() == 0; }));
+
+    // Run the layout completion continuation, which should wait for the stylesheet before
+    // binding UXML children into the live panel tree.
+    ASSERT_NE(armed.Manager.GetDispatcher(), nullptr);
+    ASSERT_EQ(armed.Manager.GetDispatcher()->PendingCount(), 1u);
+    armed.Manager.GetDispatcher()->Drain();
+    ASSERT_TRUE(WaitUntil([] { return s_Parser->Entered() >= 1; }));
+
+    EXPECT_TRUE(armed.Panel->GetChildren().empty())
+        << "UXML children were bound before the panel stylesheet loaded (unstyled first-frame flash)";
+    EXPECT_TRUE(armed.Panel->GetStylesheets().empty());
+    EXPECT_EQ(armed.Panel->LayoutBoundCount, 0);
+
+    styleRelease.set_value();
+    ASSERT_TRUE(WaitUntil([] { return Assets().GetInFlightLoadCount() == 0; }));
+    for (int step = 0; step < 4 && armed.Manager.GetDispatcher()->PendingCount() > 0; ++step)
+        armed.Manager.GetDispatcher()->Drain();
+
+    EXPECT_FALSE(armed.Panel->GetStylesheets().empty());
+    EXPECT_FALSE(armed.Panel->GetChildren().empty());
+    EXPECT_EQ(armed.Panel->LayoutBoundCount, 1);
 }
