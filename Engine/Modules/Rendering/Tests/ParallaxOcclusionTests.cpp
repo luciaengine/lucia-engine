@@ -1674,7 +1674,9 @@ TEST(ParallaxMaxSlab, EmptySpaceSkippingMatchesUnskippedHitAndCutsFetches)
 
     // Case 6: conservative max-slab early-out in GE_ParallaxSelfShadow returns identical unoccluded
     // light with strictly fewer fetches when pointHeight >= slabMax, and matches occluded shadow otherwise.
-    const vec3 lowLight(-0.85f, 0.0f, 0.5268f);
+    // Choose a light whose rising path fits inside one 1/64 max-slab cell (0.5 * 0.04 * 0.42 / 0.9075 ~= 0.0093 <= 0.015625)
+    // while spanning > 4 screen pixels (0.0093 / 0.002 ~= 4.6 px -> 5 shadow steps).
+    const vec3 cellLight(-0.42f, 0.0f, 0.9075f);
     s_HeightField = [](float, float) { return 0.5f; };
     s_MaxSlabField = [](float, float) { return 0.45f; };
     Slab::GE_ParallaxHit midHit{};
@@ -1686,23 +1688,23 @@ TEST(ParallaxMaxSlab, EmptySpaceSkippingMatchesUnskippedHitAndCutsFetches)
 
     s_MaxSlabFetchCount = 0;
     const auto shSil = Silhouette::GE_ParallaxSelfShadow(
-        frameSil, raySil, midHitSil, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        frameSil, raySil, midHitSil, vec2(0.5f, 0.5f), cellLight, idRow0, idRow1,
         vec2(kHeightTexels, kHeightTexels), 0.0f);
     const auto shSlabFast = Slab::GE_ParallaxSelfShadow(
-        frameSlab, raySlab, midHit, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        frameSlab, raySlab, midHit, vec2(0.5f, 0.5f), cellLight, idRow0, idRow1,
         vec2(kHeightTexels, kHeightTexels), 0.0f);
     EXPECT_NEAR(shSlabFast.light, shSil.light, 1.0e-6f);
     EXPECT_LT(shSlabFast.fetches, shSil.fetches);
     EXPECT_EQ(s_MaxSlabFetchCount, 1);
 
     // When a tall wall exists inside the cell (slabMax > pointHeight), shadow still marches accurately.
-    s_HeightField = [](float u, float) { return (u < 0.495f) ? 0.95f : 0.5f; };
+    s_HeightField = [](float u, float) { return (u < 0.496f) ? 0.95f : 0.5f; };
     s_MaxSlabField = [](float, float) { return 0.95f; };
     const auto shSilOcc = Silhouette::GE_ParallaxSelfShadow(
-        frameSil, raySil, midHitSil, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        frameSil, raySil, midHitSil, vec2(0.5f, 0.5f), cellLight, idRow0, idRow1,
         vec2(kHeightTexels, kHeightTexels), 0.0f);
     const auto shSlabOcc = Slab::GE_ParallaxSelfShadow(
-        frameSlab, raySlab, midHit, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        frameSlab, raySlab, midHit, vec2(0.5f, 0.5f), cellLight, idRow0, idRow1,
         vec2(kHeightTexels, kHeightTexels), 0.0f);
     EXPECT_NEAR(shSlabOcc.light, shSilOcc.light, 1.0e-6f);
     EXPECT_LT(shSlabOcc.light, 0.5f);
