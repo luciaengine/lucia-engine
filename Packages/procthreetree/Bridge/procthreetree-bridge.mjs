@@ -815,7 +815,7 @@ function extractGeometry(geo, isFoliage) {
   const uv1 = new Float32Array(count * 2)
   const extraParams = new Float32Array(count * 4)
   if (isFoliage) {
-    const w = geo.attributes._wind
+    const w = geo.attributes.wind || geo.attributes._wind
     const h = geo.attributes._hang
     if (w) {
       for (let i = 0; i < count; i++) {

@@ -1231,3 +1231,98 @@ TEST(ProcThreeTreeComponentTest, ImpostorSettingsRoundTripSceneSchema)
     ASSERT_NE(restored, nullptr);
     EXPECT_EQ(restored->ImpostorScreenHeightPercent, 100u);
 }
+
+TEST(ProcThreeTreeNativeParity, FoliageWindUv1UsesCoherentComponentPhaseAndPinnedPetiole)
+{
+    for (const char* species : {"Cherry Bloom", "English Oak"})
+    {
+        SCOPED_TRACE(species);
+        const std::string recipeJson =
+            std::string("{\"species\":\"") + species + "\",\"seed\":334,\"detail\":\"balanced\"}";
+
+        ProcThreeTree::GenerationOptions opts{};
+        opts.GenerateLODs = false;
+        opts.GenerateColliders = false;
+        opts.GenerateMaps = false;
+        ProcThreeTree::GeneratedAsset asset{};
+        std::string fallback;
+        std::string genErr;
+        ASSERT_TRUE(ProcThreeTree::TryGenerateAssetNative(recipeJson, opts, asset, fallback, genErr))
+            << fallback << " " << genErr;
+        ASSERT_FALSE(asset.Foliage.Vertices.empty());
+        ASSERT_EQ(asset.Foliage.TexCoords1.size(), asset.Foliage.Vertices.size() * 2u);
+
+        // Every triangle's 3 vertices belong to the same connected component and MUST share the
+        // exact same flutter phase (TexCoords1.y) so petals/leaves never tear or warp.
+        for (size_t i = 0; i + 2u < asset.Foliage.Indices.size(); i += 3u)
+        {
+            const uint32_t i0 = asset.Foliage.Indices[i];
+            const uint32_t i1 = asset.Foliage.Indices[i + 1u];
+            const uint32_t i2 = asset.Foliage.Indices[i + 2u];
+            const float p0 = asset.Foliage.TexCoords1[i0 * 2u + 1u];
+            const float p1 = asset.Foliage.TexCoords1[i1 * 2u + 1u];
+            const float p2 = asset.Foliage.TexCoords1[i2 * 2u + 1u];
+            EXPECT_FLOAT_EQ(p0, p1);
+            EXPECT_FLOAT_EQ(p1, p2);
+        }
+
+        // At least one vertex is pinned at the petiole base (weight == 0.0) and at least one tip
+        // flutters (weight > 0.5).
+        float minW = 1.0f;
+        float maxW = 0.0f;
+        for (size_t i = 0; i < asset.Foliage.Vertices.size(); ++i)
+        {
+            const float w = asset.Foliage.TexCoords1[i * 2u];
+            EXPECT_GE(w, 0.0f);
+            EXPECT_LE(w, 1.0f);
+            minW = std::min(minW, w);
+            maxW = std::max(maxW, w);
+        }
+        EXPECT_FLOAT_EQ(minW, 0.0f);
+        EXPECT_GT(maxW, 0.5f);
+    }
+}
+
+TEST(ProcThreeTreeNativeParity, RockBarkDepthZeroAndCoarseBarkAndScaleConiferFlags)
+{
+    ProcThreeTree::GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = false;
+
+    // Rocks skip bark parallax occlusion mapping completely (matching upstream tree.js:244).
+    {
+        ProcThreeTree::GeneratedAsset rock{};
+        std::string fallback;
+        std::string genErr;
+        ASSERT_TRUE(ProcThreeTree::TryGenerateAssetNative(
+            R"({"species":"River Basalt","seed":334,"detail":"balanced"})", opts, rock, fallback, genErr))
+            << fallback << " " << genErr;
+        EXPECT_TRUE(rock.MatParams.IsRock);
+        EXPECT_FLOAT_EQ(rock.MatParams.BarkDepth, 0.0f);
+    }
+
+    // Coarse bark types from upstream designer.js:214 ("ironbark", "plate", "shaggy") get 0.022 * ridges.
+    {
+        ProcThreeTree::GeneratedAsset oak{};
+        std::string fallback;
+        std::string genErr;
+        ASSERT_TRUE(ProcThreeTree::TryGenerateAssetNative(
+            R"({"species":"English Oak","seed":334,"barkType":"ironbark","ridges":1,"detail":"balanced"})",
+            opts, oak, fallback, genErr))
+            << fallback << " " << genErr;
+        EXPECT_NEAR(oak.MatParams.BarkDepth, 0.022f, 1e-4f);
+    }
+
+    // Scale-leaf conifers light both faces like needle conifers.
+    {
+        ProcThreeTree::GeneratedAsset conifer{};
+        std::string fallback;
+        std::string genErr;
+        ASSERT_TRUE(ProcThreeTree::TryGenerateAssetNative(
+            R"({"species":"English Oak","seed":334,"shape":"scale","detail":"balanced"})",
+            opts, conifer, fallback, genErr))
+            << fallback << " " << genErr;
+        EXPECT_TRUE(conifer.MatParams.BothFaces);
+    }
+}

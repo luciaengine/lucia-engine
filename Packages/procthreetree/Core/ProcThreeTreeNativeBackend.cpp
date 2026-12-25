@@ -76,8 +76,10 @@ const std::unordered_set<std::string_view>& GetStudioOnlyKeys()
 
 bool IsCoarseBarkType(std::string_view barkType)
 {
-    return barkType == "furrowed" || barkType == "plated" ||
-           barkType == "fissured" || barkType == "scaly";
+    return barkType == "furrowed" || barkType == "plate" || barkType == "ironbark" ||
+           barkType == "stringybark" || barkType == "box" || barkType == "block" ||
+           barkType == "diamond" || barkType == "cork" || barkType == "shaggy" ||
+           barkType == "reticulate" || barkType == "fibrous" || barkType == "scaly";
 }
 
 bool IsPowerOfTwo(uint32_t v)
@@ -387,8 +389,6 @@ Mesh ConvertNativePartToMesh(const tg_part& part, const char* meshName, bool isF
         return mesh;
 
     mesh.Vertices.resize(part.vertex_count);
-    float minY = std::numeric_limits<float>::max();
-    float maxY = std::numeric_limits<float>::lowest();
     bool anyNonWhite = false;
 
     for (uint32_t i = 0; i < part.vertex_count; ++i)
@@ -397,8 +397,6 @@ Mesh ConvertNativePartToMesh(const tg_part& part, const char* meshName, bool isF
         v.Position[0] = part.positions[i * 3u];
         v.Position[1] = part.positions[i * 3u + 1u];
         v.Position[2] = -part.positions[i * 3u + 2u];
-        minY = std::min(minY, v.Position[1]);
-        maxY = std::max(maxY, v.Position[1]);
 
         if (part.normals)
         {
@@ -443,14 +441,79 @@ Mesh ConvertNativePartToMesh(const tg_part& part, const char* meshName, bool isF
 
     if (isFoliage)
     {
-        const float spanY = std::max(0.001f, maxY - minY);
-        mesh.TexCoords1.resize(static_cast<size_t>(part.vertex_count) * 2u);
-        for (uint32_t i = 0; i < part.vertex_count; ++i)
+        // Match upstream/src/leaf-wind.js: group connected leaf/flower components via union-find
+        // over triangles, assign ONE uniform flutter phase per component so petals/blades never
+        // tear or warp, and compute leafWeight from raw UV.v within each component (0.0 pinned at
+        // the petiole/attachment base, 1.0 at the tip).
+        const uint32_t vCount = part.vertex_count;
+        std::vector<uint32_t> parent(vCount);
+        std::vector<uint8_t> rank(vCount, 0u);
+        for (uint32_t i = 0; i < vCount; ++i)
+            parent[i] = i;
+        auto findRoot = [&](uint32_t x) {
+            uint32_t r = x;
+            while (parent[r] != r)
+                r = parent[r];
+            while (parent[x] != r)
+            {
+                const uint32_t next = parent[x];
+                parent[x] = r;
+                x = next;
+            }
+            return r;
+        };
+        auto unite = [&](uint32_t a, uint32_t b) {
+            if (a >= vCount || b >= vCount)
+                return;
+            a = findRoot(a);
+            b = findRoot(b);
+            if (a == b)
+                return;
+            if (rank[a] < rank[b])
+                std::swap(a, b);
+            parent[b] = a;
+            if (rank[a] == rank[b])
+                ++rank[a];
+        };
+        for (uint32_t i = 0; i + 2u < part.index_count; i += 3u)
         {
-            const Vertex& v = mesh.Vertices[i];
-            const float weight = std::clamp((v.Position[1] - minY) / spanY, 0.0f, 1.0f);
+            const uint32_t i0 = part.indices[i];
+            const uint32_t i1 = part.indices[i + 1u];
+            const uint32_t i2 = part.indices[i + 2u];
+            unite(i0, i1);
+            unite(i1, i2);
+        }
+
+        std::vector<float> compMinV(vCount, std::numeric_limits<float>::max());
+        std::vector<float> compMaxV(vCount, std::numeric_limits<float>::lowest());
+        std::vector<float> compPhase(vCount, -1.0f);
+        for (uint32_t i = 0; i < vCount; ++i)
+        {
+            const uint32_t r = findRoot(i);
+            const float tv = mesh.Vertices[i].TexCoords[1];
+            compMinV[r] = std::min(compMinV[r], tv);
+            compMaxV[r] = std::max(compMaxV[r], tv);
+        }
+        for (uint32_t i = 0; i < vCount; ++i)
+        {
+            const uint32_t r = findRoot(i);
+            if (compPhase[r] < 0.0f)
+            {
+                const Vertex& rv = mesh.Vertices[r];
+                compPhase[r] = DeterministicPhase(r, rv.Position[0], rv.Position[1], rv.Position[2]);
+            }
+        }
+
+        mesh.TexCoords1.resize(static_cast<size_t>(vCount) * 2u);
+        for (uint32_t i = 0; i < vCount; ++i)
+        {
+            const uint32_t r = findRoot(i);
+            const float spanV = compMaxV[r] - compMinV[r];
+            const float weight = (spanV > 1e-4f)
+                ? std::clamp((mesh.Vertices[i].TexCoords[1] - compMinV[r]) / spanV, 0.0f, 1.0f)
+                : 0.0f;
             mesh.TexCoords1[i * 2u] = weight;
-            mesh.TexCoords1[i * 2u + 1u] = DeterministicPhase(i, v.Position[0], v.Position[1], v.Position[2]);
+            mesh.TexCoords1[i * 2u + 1u] = compPhase[r];
         }
     }
 
@@ -901,11 +964,13 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
     outAsset.MatParams.UnderColour = ParseHexColorLinear(undersideHex, {1.0f, 1.0f, 1.0f});
     const bool hasPetalTiles = (organ != "none") && (IsPetalShape(shape) || (!organ.empty() && organ != "native"));
     outAsset.MatParams.PetalUvMode = hasPetalTiles ? ((detail == "closeup") ? 2.0f : 1.0f) : 0.0f;
-    outAsset.MatParams.BarkDepth = static_cast<float>((IsCoarseBarkType(barkType) ? 0.022 : 0.011) * ridges);
+    outAsset.MatParams.BarkDepth = (isRock || isNature)
+        ? 0.0f
+        : static_cast<float>((IsCoarseBarkType(barkType) ? 0.022 : 0.011) * ridges);
     outAsset.MatParams.AlphaCutoff = 0.43f;
     outAsset.MatParams.LeafOpacity =
         std::clamp(static_cast<float>(ReadRecipeNumber(recipe.get(), "leafOpacity", 1.0)), 0.0f, 1.0f);
-    outAsset.MatParams.BothFaces = (shape == "needle" || shape == "pine");
+    outAsset.MatParams.BothFaces = (shape == "needle" || shape == "pine" || shape == "scale");
     outAsset.MatParams.IsRock = isRock;
     outAsset.MatParams.IsNature = isNature;
     outAsset.MatParams.IsRigid = isRock;

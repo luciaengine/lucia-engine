@@ -92,7 +92,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         }
         barkUV = startUV - slope * hit;
 
-#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
         if (Light.uLightDirWorld.w > 0.0)
         {
             vec3 lightTS = transpose(sIn.TBN) * normalize(-Light.uLightDirWorld.xyz);

@@ -277,7 +277,7 @@ bool ExportGeneratedAssetToGlb(const GeneratedAsset& asset,
     {
         const int matIdx = AppendMaterial(
             "Bark", asset.BarkMaps, /*alphaMask=*/false, 0.5f,
-            asset.MatParams.BothFaces, bin, bufferViews, images, textures, materials);
+            /*doubleSided=*/true, bin, bufferViews, images, textures, materials);
         AppendPrimitive(asset.Wood, matIdx, asset.MatParams.HasVertexColorsWood,
                         bin, bufferViews, accessors, primitives);
     }
@@ -287,7 +287,7 @@ bool ExportGeneratedAssetToGlb(const GeneratedAsset& asset,
         const GeneratedTextureSet& cutMaps = asset.CutMaps.HasData() ? asset.CutMaps : asset.BarkMaps;
         const int matIdx = AppendMaterial(
             "CutWood", cutMaps, /*alphaMask=*/false, 0.5f,
-            asset.MatParams.BothFaces, bin, bufferViews, images, textures, materials);
+            /*doubleSided=*/true, bin, bufferViews, images, textures, materials);
         AppendPrimitive(asset.CutWood, matIdx, /*emitVertexColors=*/false,
                         bin, bufferViews, accessors, primitives);
     }

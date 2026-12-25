@@ -6,6 +6,7 @@
 // @property vec4 windStrength default=0,0,0,0
 // @property vec4 windParams default=1,1,10,0
 // @property float useSceneWindVolumes default=1.0
+// @property float allowRootPin default=0.0
 
 #ifndef GE_IMPOSTOR_BAKE
 #include "Includes/weather_wind_resolve.glsl"
@@ -68,17 +69,16 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     float rootPin = 0.0;
     float leafWeight = 0.0;
     float leafPhase = 0.0;
-    float leafFlex = 0.0;
 #ifdef HAS_COLOR
-    // Wood stores rootPin in color.b when explicit vertex colors are unused.
-    rootPin = clamp(aColor.b, 0.0, 1.0);
+    // Only wood without explicit vertex colors packs rootPin in color.b.
+    // Foliage and vertex-colored meshes store RGB color there (e.g. pink cherry blossoms have
+    // color.b ~ 0.8-1.0), which would otherwise pin petals frozen while branches sway away.
+    if (Props.allowRootPin > 0.5)
+        rootPin = clamp(aColor.b, 0.0, 1.0);
 #endif
 #ifdef HAS_UV1
     leafWeight = clamp(aUV1.x, 0.0, 1.0);
     leafPhase = aUV1.y;
-#endif
-#ifdef HAS_COLOR
-    leafFlex = clamp(aColor.r, 0.0, 1.0);
 #endif
 
     // Whole-tree sway pinned strictly at the root base and lower trunk collar.
@@ -99,7 +99,7 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
         float ripple = sin(fPhase) * 0.045 + sin(fPhase * 1.73 + 1.1) * 0.022;
         vec2 perp = vec2(-windDir.y, windDir.x);
         float baseFlutterMask = smoothstep(0.04, 0.14, h) * (1.0 - rootPin);
-        float fAmp = windMag * flutter * leafWeight * max(leafFlex, 0.35) * baseFlutterMask;
+        float fAmp = windMag * flutter * leafWeight * baseFlutterMask;
         float rain = clamp(GE_WEATHER_LIGHT.uClimate.x, 0.0, 1.0);
         float rainDip = 0.0;
         if (rain > 0.001)

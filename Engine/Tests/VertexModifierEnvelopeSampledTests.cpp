@@ -101,6 +101,7 @@ struct ProcThreeTreeWindProps
     vec4 windStrength;
     vec4 windParams;
     float useSceneWindVolumes;
+    float allowRootPin;
 };
 ProcThreeTreeWindProps Props;
 vec4 aColor;

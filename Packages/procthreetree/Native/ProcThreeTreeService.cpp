@@ -143,7 +143,7 @@ void ApplyWindToMaterial(Engine::Renderer::Material* mat,
 void ApplyWindToDocument(MaterialDocument& doc,
                          const Mathematics::Vector3& windVec, float strengthScale,
                          float speed, float flutter, float height, float baseY,
-                         bool useSceneWindVolumes)
+                         bool useSceneWindVolumes, bool allowRootPin)
 {
     doc.vertexModifier = "VertexModifiers/procthreetree_wind.glsl";
     doc.properties["windStrength"] = std::vector<float>{windVec.x, windVec.y, windVec.z, strengthScale};
@@ -153,6 +153,7 @@ void ApplyWindToDocument(MaterialDocument& doc,
         std::max(0.25f, height),
         baseY};
     doc.properties["useSceneWindVolumes"] = useSceneWindVolumes ? 1.0f : 0.0f;
+    doc.properties["allowRootPin"] = allowRootPin ? 1.0f : 0.0f;
 }
 
 void BindTextureSet(Engine::Renderer::RenderServices& rs,
@@ -454,11 +455,11 @@ bool ProcThreeTreeService::TryUpdateWindInPlace(uint64_t worldId, ECS::EntityHan
     const float topY = variant->Bounds.center.y + variant->Bounds.halfExtents.y;
     const float height = std::max(0.25f, topY - baseY);
 
-    ApplyWindToMaterial(woodMat, windVec, scale, comp.WindSpeed, comp.WindFlutter, height, baseY,
+    ApplyWindToMaterial(woodMat, windVec, scale, comp.WindSpeed, 0.0f, height, baseY,
                         comp.UseSceneWindVolumes);
-    ApplyWindToMaterial(cutMat, windVec, scale, comp.WindSpeed, comp.WindFlutter, height, baseY,
+    ApplyWindToMaterial(cutMat, windVec, scale, comp.WindSpeed, 0.0f, height, baseY,
                         comp.UseSceneWindVolumes);
-    ApplyWindToMaterial(leafMat, windVec, scale * 1.15f, comp.WindSpeed, comp.WindFlutter, height, baseY,
+    ApplyWindToMaterial(leafMat, windVec, scale, comp.WindSpeed, comp.WindFlutter, height, baseY,
                         comp.UseSceneWindVolumes);
 
     inputs->WindEnabled = comp.WindEnabled;
@@ -961,14 +962,17 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     MaterialDocument woodDoc = MakeWoodRuntimeMaterialShape();
     woodDoc.materialName = "ProcThreeTree Wood (" + asset.Species + ")";
     woodDoc.properties["barkDepth"] = asset.MatParams.BarkDepth;
-    woodDoc.properties["metallic"] = asset.MatParams.IsMineral ? 1.0f : 0.0f;
+    // Upstream tree.js always sets metalness=1 with metalnessMap=orm (bark/stone encode 0 in orm.b;
+    // metallic ores/minerals encode >0).
+    woodDoc.properties["metallic"] = 1.0f;
     woodDoc.properties["mineralClarity"] = asset.MatParams.MineralClarity;
     woodDoc.properties["mineralPages"] = asset.MatParams.MineralPages;
     woodDoc.properties["mineralFacets"] = asset.MatParams.MineralFacets;
     woodDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsWood ? 1.0f : 0.0f;
     woodDoc.properties["unlit"] = unlitVal;
-    ApplyWindToDocument(woodDoc, woodWindVec, woodWindScale, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
-                        inputs.UseSceneWindVolumes && asset.Kind != "grassTile");
+    ApplyWindToDocument(woodDoc, woodWindVec, woodWindScale, inputs.WindSpeed, 0.0f, height, baseY,
+                        inputs.UseSceneWindVolumes && asset.Kind != "grassTile",
+                        !asset.MatParams.HasVertexColorsWood);
 
     // Foliage Material
     MaterialDocument leafDoc = MakeFoliageRuntimeMaterialShape();
@@ -983,9 +987,9 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     leafDoc.properties["bothFaces"] = asset.MatParams.BothFaces ? 1.0f : 0.0f;
     leafDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsFoliage ? 1.0f : 0.0f;
     leafDoc.properties["unlit"] = unlitVal;
-    ApplyWindToDocument(leafDoc, windVec, scale * 1.15f, inputs.WindSpeed,
+    ApplyWindToDocument(leafDoc, windVec, scale, inputs.WindSpeed,
                         asset.MatParams.DisableLeafFlutter ? 0.0f : inputs.WindFlutter, height, baseY,
-                        inputs.UseSceneWindVolumes);
+                        inputs.UseSceneWindVolumes, false);
 
     m_RenderServices->Materials().RegisterMaterialFromDocument(variant.WoodMaterialGuid, woodDoc);
     m_RenderServices->Materials().RegisterMaterialFromDocument(variant.FoliageMaterialGuid, leafDoc);
@@ -1002,10 +1006,11 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
         MaterialDocument cutDoc = MakeWoodRuntimeMaterialShape();
         cutDoc.materialName = "ProcThreeTree CutWood (" + asset.Species + ")";
         cutDoc.properties["barkDepth"] = 0.0f;
+        cutDoc.properties["metallic"] = 0.0f;
         cutDoc.properties["useVertexColor"] = 0.0f;
         cutDoc.properties["unlit"] = unlitVal;
-        ApplyWindToDocument(cutDoc, woodWindVec, woodWindScale, inputs.WindSpeed, inputs.WindFlutter, height, baseY,
-                            inputs.UseSceneWindVolumes);
+        ApplyWindToDocument(cutDoc, woodWindVec, woodWindScale, inputs.WindSpeed, 0.0f, height, baseY,
+                            inputs.UseSceneWindVolumes, false);
         m_RenderServices->Materials().RegisterMaterialFromDocument(variant.CutWoodMaterialGuid, cutDoc);
         cutMat = m_RenderServices->Materials().Registry().Find(variant.CutWoodMaterialGuid);
         BindTextureSet(*m_RenderServices, cutMat, texSrc->CutAlbedo, texSrc->CutNormal, texSrc->CutOrm, false);
