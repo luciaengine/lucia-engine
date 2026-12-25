@@ -44,7 +44,7 @@ std::filesystem::path StagedPacingVideo()
     return TestPaths::StagedRoot() / "Engine" / "Tests" / "Fixtures" / "Video" / "playback-pacing.mp4";
 }
 
-// 1024 x 1024 VP9 MP4 intro loop used by the Editor Info button.
+// 1312 x 736 VP9 MP4 intro animation used by the Editor Info button.
 std::filesystem::path StagedIntroVp9Video()
 {
     return TestPaths::StagedRoot() / "Apps" / "Editor" / "Assets" / "Branding" / "LuciaFlameLoop.mp4";
@@ -317,9 +317,12 @@ TEST_F(VideoPlayerTest, LoadsAndDecodesVp9Mp4IntroVideo)
     LoadVideo(StagedIntroVp9Video());
     if (IsSkipped() || HasFatalFailure()) return;
 
-    EXPECT_EQ(m_Player.GetWidth(), 1024);
-    EXPECT_EQ(m_Player.GetHeight(), 1024);
-    EXPECT_GT(m_Player.GetDuration(), 0.0f);
+    EXPECT_EQ(m_Player.GetWidth(), 1312);
+    EXPECT_EQ(m_Player.GetHeight(), 736);
+    EXPECT_GE(m_Player.GetDuration(), 4.5f);
+#if defined(__APPLE__)
+    EXPECT_TRUE(m_Player.HasAudio());
+#endif
 
     m_Player.SetLoop(true);
     m_Player.Play();
