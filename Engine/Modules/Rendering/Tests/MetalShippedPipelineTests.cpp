@@ -531,12 +531,12 @@ TEST(MetalShippedPipelines, PersistentDevBinaryArchiveServesPipelinesAcrossDevic
 
         const auto counts = metal.GetPipelineArchiveCounts();
         EXPECT_EQ(counts.Archived, 0u);
-        EXPECT_EQ(counts.DevArchived, 3u);
-        EXPECT_EQ(counts.Compiled, 0u);
+        EXPECT_EQ(counts.DevArchived, 2u);
+        EXPECT_EQ(counts.Compiled, 1u);
 
         // A new unseen pipeline compiles and marks the dev cache dirty.
         ASSERT_TRUE(BuildKernel(*device, stages, 12).IsValid());
-        EXPECT_EQ(metal.GetPipelineArchiveCounts().Compiled, 1u);
+        EXPECT_EQ(metal.GetPipelineArchiveCounts().Compiled, 2u);
         EXPECT_GE(metal.GetDevPipelineCacheDirtyCount(), 1u);
     }
 
@@ -554,8 +554,9 @@ TEST(MetalShippedPipelines, PersistentDevBinaryArchiveServesPipelinesAcrossDevic
     }
 }
 
-// Depth-only render pipelines (no fragment stage) are excluded from the dev binary archive so
-// MTLBinaryArchive::serializeToURL does not fail with "expecting 'fragment' stage".
+// Depth-only render pipelines (no fragment stage) and mesh render pipelines (no vertex stage)
+// are excluded from the dev binary archive so MTLBinaryArchive::serializeToURL does not fail
+// with "expecting 'fragment' stage" or "missing 'vertex' stage".
 TEST(MetalShippedPipelines, DevBinaryArchiveSkipsFragmentlessDepthOnlyPipelines)
 {
     const Stages stages = MakeStages();
@@ -572,6 +573,7 @@ TEST(MetalShippedPipelines, DevBinaryArchiveSkipsFragmentlessDepthOnlyPipelines)
     auto& metal = static_cast<MetalDevice&>(*device);
 
     ASSERT_TRUE(BuildTriangle(*device, stages).IsValid());
+    ASSERT_TRUE(BuildMeshTriangle(*device, stages).IsValid());
 
     GraphicsPipelineDesc depthOnly{};
     depthOnly.Kind = GraphicsPipelineKind::VertexFragment;
