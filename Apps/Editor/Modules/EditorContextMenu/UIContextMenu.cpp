@@ -481,7 +481,12 @@ uint32_t ResolveMenuThemeColor(StringId token, Platform::Window* window)
 
 uint32_t ResolveMenuIconTint(std::string_view iconPath)
 {
-    return GetColoredContextMenuIcons() ? ResolveMenuThemeColor(IconColorToken(iconPath)) : 0;
+    return ResolveMenuIconTintForWindow(iconPath, nullptr);
+}
+
+uint32_t ResolveMenuIconTintForWindow(std::string_view iconPath, Platform::Window* window)
+{
+    return GetColoredContextMenuIcons() ? ResolveMenuThemeColor(IconColorToken(iconPath), window) : 0;
 }
 
 std::unique_ptr<INativeContextMenu> CreateSelectedContextMenuBackend()

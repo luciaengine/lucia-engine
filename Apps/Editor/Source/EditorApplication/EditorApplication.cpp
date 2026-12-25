@@ -393,10 +393,8 @@ using namespace UI;
 
 EditorApplication::EditorWindowContext::~EditorWindowContext()
 {
-#if !defined(_WIN32) && !defined(__APPLE__)
     if (window)
         UIContextMenu::Unregister(window.get());
-#endif
 }
 
 namespace

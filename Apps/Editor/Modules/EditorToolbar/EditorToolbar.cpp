@@ -225,7 +225,7 @@ void EditorToolbar::Update(UIElement* root)
     // Consume both flags even when one already asks for the rebuild.
     const bool scriptDirty = Editor::ScriptMenuRegistry::Get().ConsumeToolbarDirty();
     const bool nativeDirty = Editor::EditorMenuRegistry::Get().ConsumeDirty();
-    const uint32_t menuIconTint = m_Toolbar ? ResolveMenuIconTint(EditorIcons::kEye) : 0;
+    const uint32_t menuIconTint = m_Toolbar ? ResolveMenuIconTintForWindow(EditorIcons::kEye, m_Window) : 0;
     if (m_RefreshPending || scriptDirty || nativeDirty || menuIconTint != m_MenuIconTint)
     {
         m_MenuIconTint = menuIconTint;

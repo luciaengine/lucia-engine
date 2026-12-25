@@ -18,6 +18,8 @@ namespace GameEngine
 
     /// Returns the active menu icon tint for the editor theme, or zero for Current.
     uint32_t ResolveMenuIconTint(std::string_view iconPath);
+    /// Returns the active menu icon tint for a specific registered editor window.
+    uint32_t ResolveMenuIconTintForWindow(std::string_view iconPath, Platform::Window* window);
 
     /// Reads a theme color from a registered editor window.
     uint32_t ResolveMenuThemeColor(StringId token, Platform::Window* window = nullptr);

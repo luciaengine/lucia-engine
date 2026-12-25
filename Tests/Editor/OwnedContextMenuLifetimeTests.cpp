@@ -308,3 +308,16 @@ TEST(OwnedContextMenuLifetime, AMenuDestroyedAfterItsUIManagerDoesNotReachIt)
     EXPECT_TRUE(closed) << "destroying an open menu must still report it closed";
     SetContextMenuBackend(restoreBackend);
 }
+
+TEST(OwnedContextMenuLifetime, UnregisteredWindowThemeAndIconTintQueriesReturnZero)
+{
+    Platform::Window* window = FakeWindow(4);
+    auto manager = std::make_unique<UIManager>(nullptr);
+    manager->SetRoot(std::make_unique<UIElement>());
+    UIContextMenu::Register(window, manager.get());
+    UIContextMenu::Unregister(window);
+    manager.reset();
+
+    EXPECT_EQ(ResolveMenuThemeColor("--icon-color-view"_sid, window), 0u);
+    EXPECT_EQ(ResolveMenuIconTintForWindow("palette:view:eye.svg", window), 0u);
+}
