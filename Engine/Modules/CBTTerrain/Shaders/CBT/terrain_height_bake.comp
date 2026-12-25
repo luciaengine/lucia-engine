@@ -123,8 +123,9 @@ float SampleSpacing()
 #endif
 
 // Modifier type ids (mirror TerrainGpuBake.h ModifierGpuType).
-const uint MOD_FLATTEN = 0u;
-const uint MOD_NOISE   = 1u;
+const uint MOD_FLATTEN      = 0u;
+const uint MOD_NOISE        = 1u;
+const uint MOD_BASE_EROSION = 2u;
 // Shape ids (mirror Components::TerrainModifierShape ordering used by the packer).
 const uint SHAPE_CIRCLE    = 0u;
 const uint SHAPE_RECTANGLE = 1u;
@@ -417,11 +418,32 @@ float EvalHeightAt(BakeSample point)
     float wz = point.Frame.y;
     // The noise is world-anchored: it reads the frame's anchor and the frame position without rounding their sum,
     // as the CPU bake does.
-    float h = BaseFill(pc.NoiseAnchorX, pc.NoiseAnchorZ, wx, wz, pc.BaseFreq, pc.BaseGain, PushBaseOctaves(), pc.BaseSeed,
-                       pc.BaseAmplitude);
+    float h;
+    uint firstMod = 0u;
+    if (pc.ModifierCount > 0u && gModifiers.Items[0].Type == MOD_BASE_EROSION)
+    {
+        ModifierGpu baseRow = gModifiers.Items[0];
+        GEErosionParams ep;
+        ep.Strength = baseRow.ErosionParamsA.x;
+        ep.Octaves = baseRow.ErosionOctaves;
+        ep.Frequency = baseRow.ErosionParamsA.y;
+        ep.Detail = baseRow.ErosionParamsA.z;
+        ep.GullyWeight = baseRow.ErosionParamsA.w;
+        ep.EdgeRounding = baseRow.ErosionEdgeRounding;
+        ep.Fade = baseRow.ErosionFade;
+        h = GE_ErodedBaseNoise2D(pc.NoiseAnchorX, pc.NoiseAnchorZ, wx, wz,
+                                 pc.BaseFreq, pc.BaseGain, PushBaseOctaves(), pc.BaseSeed,
+                                 pc.BaseAmplitude, 0.0f, ep);
+        firstMod = 1u;
+    }
+    else
+    {
+        h = BaseFill(pc.NoiseAnchorX, pc.NoiseAnchorZ, wx, wz, pc.BaseFreq, pc.BaseGain, PushBaseOctaves(), pc.BaseSeed,
+                     pc.BaseAmplitude);
+    }
     bool inBand = CBT_InNearBand(point.Frame);
 
-    for (uint m = 0u; m < pc.ModifierCount; ++m)
+    for (uint m = firstMod; m < pc.ModifierCount; ++m)
     {
         ModifierGpu mod = gModifiers.Items[m];
         bool ownFrame = !inBand && mod.HasOwnFrame != 0u;
@@ -662,6 +684,20 @@ vec3 SplatNormal(CBTAtlasParams ap, int sx, int sz, float spacing)
     return n;
 }
 
+float SplatCurvature(CBTAtlasParams ap, int sx, int sz, float spacing, float heightScale)
+{
+    int xm = max(sx - 1, LatticeMinX());
+    int xp = min(sx + 1, LatticeMaxX());
+    int zm = max(sz - 1, LatticeMinZ());
+    int zp = min(sz + 1, LatticeMaxZ());
+    float hC = SplatHeight(ap, sx, sz);
+    float hL = SplatHeight(ap, xm, sz);
+    float hR = SplatHeight(ap, xp, sz);
+    float hD = SplatHeight(ap, sx, zm);
+    float hU = SplatHeight(ap, sx, zp);
+    return GE_ComputeTerrainCurvature(hC, hL, hR, hD, hU, spacing, spacing, heightScale);
+}
+
 void main()
 {
     SplatWindow window = MakeSplatWindow();
@@ -673,12 +709,14 @@ void main()
     int bx = window.MinX + int(invocation % uint(window.Width));
     int bz = window.MinZ + int(invocation / uint(window.Width));
     CBTAtlasParams ap = MakeAtlasParams();
-    vec3 normal = SplatNormal(ap, bx, bz, SampleSpacing());
+    float spacing = SampleSpacing();
+    vec3 normal = SplatNormal(ap, bx, bz, spacing);
+    float curvature = SplatCurvature(ap, bx, bz, spacing, pc.HeightScale);
     BakeSample point = LatticeSample(bx, bz);
     // The sample's frame X and Z feed the rule noise, with the frame's anchor, as the CPU splat reads them.
     GESurfaceRuleSample rs = GE_MakeSurfaceRuleSample(normal.x, normal.y, normal.z, SplatHeight(ap, bx, bz),
                                                       pc.HeightScale, pc.NoiseAnchorX, pc.NoiseAnchorZ, point.Frame.x,
-                                                      point.Frame.y);
+                                                      point.Frame.y, curvature);
     // The volume's shape weight goes into the box with the conditions, so a rule area's edge is a border.
     for (uint r = 0u; r < pc.SurfaceRuleCount; ++r)
         gSplatWeights.Items[r * total + invocation] =

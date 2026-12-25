@@ -42,6 +42,14 @@ struct GeneratedHeightLattice
     uint32 TilesX = 0;
     uint32 TilesZ = 0;
     Terrain::TerrainNoiseStack Noise; ///< the Noise source's stack, as the terrain's tile fill uses it
+    /// Optional override for the Noise source's row evaluation (e.g. eroded base noise): normalized
+    /// heights at (worldX[i], worldZ) in the bake frame, dropping relief under `minResolvedCell` meters.
+    /// Null evaluates plain `Terrain::SampleWorldSpaceNoise` from `Noise`. Thread-safe.
+    std::function<void(float32 worldZ, std::span<const float32> worldX, float32 minResolvedCell,
+                       std::span<float32> outNormalized)>
+        NoiseRow;
+    /// Changes when NoiseRow's parameters (such as erosion) change.
+    uint64 NoiseRowIdentity = 0;
     /// The Heightmap source's samples (mip 0) and their tent mips, spread over AuthoredSizeX x AuthoredSizeZ
     /// meters from the terrain's corner and clamped past them. Null or empty: zero everywhere. One chain for
     /// each decoded heightmap (TerrainService::ResolveHeightmapMips), shared by every lattice on it.

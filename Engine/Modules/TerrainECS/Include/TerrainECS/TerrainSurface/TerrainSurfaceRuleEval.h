@@ -54,7 +54,25 @@ struct TerrainRuleSample
     float32 WorldZ = 0.0f;
     // Absolute latitude in degrees over [0, 90]. A flat terrain has none and reads 0.
     float32 LatitudeDegrees = 0.0f;
+    // Signed local surface curvature remapped to [0, 1]: 0 = gully trough, 0.5 = neutral, 1 = ridge crest.
+    float32 Curvature = 0.5f;
 };
+
+// Half-saturation scale for ComputeTerrainCurvature (protrusion per meter).
+inline constexpr float32 kTerrainCurvatureHalfScale = 0.04f;
+
+// Signed local surface curvature from 5 heightfield samples, remapped to [0, 1]:
+// 0 = deep concave gully / trough, 0.5 = flat or straight slope, 1 = sharp convex ridge crest.
+inline float32 ComputeTerrainCurvature(float32 hC, float32 hL, float32 hR, float32 hD, float32 hU,
+                                       float32 spacingX, float32 spacingZ, float32 heightScale)
+{
+    const float32 avgNeighbors = 0.25f * (hL + hR + hD + hU);
+    const float32 avgSpacing = 0.5f * (spacingX + spacingZ);
+    if (!(avgSpacing > 0.0f))
+        return 0.5f;
+    const float32 protrusion = (hC - avgNeighbors) * heightScale / avgSpacing;
+    return 0.5f + 0.5f * (protrusion / (std::abs(protrusion) + kTerrainCurvatureHalfScale));
+}
 
 // Build a texel's measurements from what the bake already has in hand: the
 // heightfield normal at the texel, the normalized height sample, and the two
@@ -94,6 +112,7 @@ struct TerrainRuleMeasurements
     bool SlopeDegrees = true;
     bool HeightMeters = true;
     bool LatitudeDegrees = true;
+    bool Curvature = true;
     // The rows sample the noise field at the texel's position.
     bool Noise = true;
 };
@@ -102,7 +121,7 @@ struct TerrainRuleMeasurements
 inline TerrainRuleMeasurements TerrainRuleMeasurementsOf(std::span<const Components::TerrainSurfaceRule> rules)
 {
     using Kind = Components::TerrainRuleConditionKind;
-    TerrainRuleMeasurements read{false, false, false, false, false};
+    TerrainRuleMeasurements read{false, false, false, false, false, false};
     for (const Components::TerrainSurfaceRule& rule : rules)
     {
         const uint32 conditionCount = std::min<uint32>(rule.ConditionCount, Components::kMaxTerrainRuleConditions);
@@ -113,6 +132,7 @@ inline TerrainRuleMeasurements TerrainRuleMeasurementsOf(std::span<const Compone
             read.SlopeDegrees = read.SlopeDegrees || kind == Kind::SlopeDegrees;
             read.HeightMeters = read.HeightMeters || kind == Kind::HeightMeters;
             read.LatitudeDegrees = read.LatitudeDegrees || kind == Kind::LatitudeDegrees;
+            read.Curvature = read.Curvature || kind == Kind::Curvature;
             read.Noise = read.Noise || kind == Kind::Noise;
         }
     }
@@ -175,6 +195,8 @@ inline float32 TerrainRuleConditionValue(Components::TerrainRuleConditionKind ki
         return sample.HeightMeters;
     case Kind::LatitudeDegrees:
         return sample.LatitudeDegrees;
+    case Kind::Curvature:
+        return sample.Curvature;
     case Kind::Noise:
         break;
     }

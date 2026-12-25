@@ -69,6 +69,17 @@ inline Components::TerrainRuleCondition HeightBandMeters(float32 min, float32 ma
     return c;
 }
 
+inline Components::TerrainRuleCondition CurvatureBand(float32 min, float32 max, float32 feather)
+{
+    Components::TerrainRuleCondition c{};
+    c.Kind = Components::TerrainRuleConditionKind::Curvature;
+    c.FalloffCurve = Components::TerrainRuleFalloffCurve::ClampedLinear;
+    c.Min = min;
+    c.Max = max;
+    c.Feather = feather;
+    return c;
+}
+
 /// The default rows for a terrain whose height range is [minHeightMeters, maxHeightMeters]
 /// above its base (TerrainService::GetHeightRangeMeters). Returns the whole effect so the
 /// caller cannot forget RuleCount. The effect is marked ProvisionedDefaults.
@@ -76,7 +87,7 @@ inline Components::TerrainSurfaceRulesEffect MakeDefaultTerrainSurfaceRules(floa
                                                                             float32 maxHeightMeters)
 {
     Components::TerrainSurfaceRulesEffect fx{};
-    fx.RuleCount = 4;
+    fx.RuleCount = 6;
     fx.ProvisionedDefaults = true;
 
     // 0 · Grass — the base coverage. Everything flat enough to hold soil.
@@ -100,7 +111,7 @@ inline Components::TerrainSurfaceRulesEffect MakeDefaultTerrainSurfaceRules(floa
         SlopeBand(kDefaultRockSlopeMin, kDefaultSlopeDomainMax, kDefaultRockSlopeFeather);
 
     // 3 · Snow — altitude, capped by slope so it does not stick to cliff faces.
-    // Last, so the summit reads as snow over whatever else is live there.
+    // Kept at slot 3 so callers indexing the snow row stay stable.
     fx.Rules[3].MaterialSlot = kDefaultSnowSlot;
     fx.Rules[3].ConditionCount = 2;
     const float32 heightRange = maxHeightMeters - minHeightMeters;
@@ -109,6 +120,28 @@ inline Components::TerrainSurfaceRulesEffect MakeDefaultTerrainSurfaceRules(floa
                          kDefaultHeightDomainMaxMeters, kDefaultSnowRangeFractionFeather * heightRange);
     fx.Rules[3].Conditions[1] =
         SlopeBand(0.0f, kDefaultSnowSlopeMax, kDefaultSnowSlopeFeather);
+
+    // 4 · Dirt (gully sediment) — collects in concave eroded drainage creases below snowline.
+    fx.Rules[4].MaterialSlot = kDefaultDirtSlot;
+    fx.Rules[4].Strength = 0.65f;
+    fx.Rules[4].ConditionCount = 3;
+    fx.Rules[4].Conditions[0] = CurvatureBand(0.0f, 0.28f, 0.10f);
+    fx.Rules[4].Conditions[1] = SlopeBand(2.0f, 35.0f, 4.0f);
+    fx.Rules[4].Conditions[2] =
+        HeightBandMeters(-kDefaultHeightDomainMaxMeters,
+                         minHeightMeters + 0.82f * heightRange,
+                         0.10f * heightRange);
+
+    // 5 · Rock (ridge crests) — exposes bare rock on convex ridges below snowline.
+    fx.Rules[5].MaterialSlot = kDefaultRockSlot;
+    fx.Rules[5].Strength = 0.70f;
+    fx.Rules[5].ConditionCount = 3;
+    fx.Rules[5].Conditions[0] = CurvatureBand(0.72f, 1.0f, 0.10f);
+    fx.Rules[5].Conditions[1] = SlopeBand(12.0f, kDefaultSlopeDomainMax, 6.0f);
+    fx.Rules[5].Conditions[2] =
+        HeightBandMeters(-kDefaultHeightDomainMaxMeters,
+                         minHeightMeters + 0.88f * heightRange,
+                         0.08f * heightRange);
 
     return fx;
 }

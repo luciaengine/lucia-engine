@@ -132,6 +132,10 @@ TerrainProvisioningResult ProvisionTerrainEntity(ECS::World& world, ECS::EntityH
 
     // Rules evaluate on the planar bake only, so a planet gets none: an invisible modifier that
     // cannot fire would be worse than no modifier.
+    // Spawn the default eroded relief before the surface rules so the rules see its height range.
+    if (!spherical && config.BaseSource == Components::TerrainBaseSource::Flat &&
+        !FindGeneratedNoiseVolume(world, GeneratedNoiseCandidates::AsIfAllOn).IsValid())
+        result.NoiseVolume = SpawnGeneratedNoiseVolume(world);
     if (!spherical && !SceneHasGlobalSurfaceRules(world))
         result.SurfaceRulesVolume = SpawnDefaultSurfaceRulesVolume(world, config);
 
@@ -192,6 +196,13 @@ ECS::EntityHandle SpawnGeneratedNoiseVolume(ECS::World& world)
     Components::TerrainNoiseEffect noise{};
     noise.Mode = Components::TerrainNoiseMode::Generated;
     noise.Preset = Components::TerrainNoisePreset::Rolling;
+    noise.ErosionStrength = 0.55f;
+    noise.ErosionOctaves = 4u;
+    noise.ErosionFrequency = 4.0f;
+    noise.ErosionDetail = 0.50f;
+    noise.ErosionGullyWeight = 0.60f;
+    noise.ErosionEdgeRounding = 0.35f;
+    noise.ErosionFade = 0.65f;
     world.AddComponentImmediate(entity, noise);
     return entity;
 }

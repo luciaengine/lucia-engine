@@ -25,6 +25,7 @@ struct TerrainRuleSampleRow
     std::span<const float32> SlopeDegrees;
     std::span<const float32> HeightMeters;
     std::span<const float32> LatitudeDegrees;
+    std::span<const float32> Curvature;
 };
 
 // EvaluateTerrainSurfaceRuleWeight over a row of planet texels, eight at a time: `weights[i]` has the

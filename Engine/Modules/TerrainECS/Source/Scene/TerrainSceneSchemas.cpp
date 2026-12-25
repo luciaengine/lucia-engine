@@ -2033,7 +2033,8 @@ private:
                                v == static_cast<uint32>(Kind::SlopeNormalized) ||
                                v == static_cast<uint32>(Kind::HeightMeters) ||
                                v == static_cast<uint32>(Kind::Noise) ||
-                               v == static_cast<uint32>(Kind::LatitudeDegrees);
+                               v == static_cast<uint32>(Kind::LatitudeDegrees) ||
+                               v == static_cast<uint32>(Kind::Curvature);
             if (!known)
             {
                 cond.RefusedKind = static_cast<uint8>(std::min<uint32>(v, std::numeric_limits<uint8>::max()));

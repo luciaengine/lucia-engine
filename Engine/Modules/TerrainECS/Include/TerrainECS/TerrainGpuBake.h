@@ -100,8 +100,9 @@ struct TerrainHeightBakeReport
 // GPU-bakeable modifier kinds (slice 1). Mirror the branch ids in terrain_height_bake.comp.
 enum class ModifierGpuType : uint32
 {
-    Flatten = 0u,
-    Noise   = 1u,
+    Flatten     = 0u,
+    Noise       = 1u,
+    BaseErosion = 2u,
 };
 
 // GPU-bakeable shape kinds (slice 1: circle + rectangle; spline stays CPU). Mirror the

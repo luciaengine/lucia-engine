@@ -318,6 +318,11 @@ bool GeneratedHeightPageProvider::FillPage(const PageAddress& address, std::span
             }
             continue;
         }
+        if (m_Lattice.NoiseRow)
+        {
+            m_Lattice.NoiseRow(worldZ, rowWorldX, minResolvedCell, std::span<float32>(out, kPageStrideSamples));
+            continue;
+        }
         for (uint32 i = 0; i < kPageStrideSamples; ++i)
             out[i] = Terrain::SampleWorldSpaceNoise(m_NoiseFrame, {rowWorldX[i], worldZ}, minResolvedCell);
     }

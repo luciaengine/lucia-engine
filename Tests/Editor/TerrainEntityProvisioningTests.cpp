@@ -144,17 +144,28 @@ TEST_F(EditorTerrainCreation, ATerrainSwitchesTheTemplateGroundOffInOneUndoStepT
     EXPECT_FALSE(IsOn(ground));
 }
 
-// A new terrain is flat at its transform's height: no volume supplies a Generated noise.
-TEST_F(EditorTerrainCreation, ANewTerrainIsFlatWithNoGeneratedNoise)
+// A new planar terrain spawns an eroded Generated "Terrain Noise" volume and "Terrain Surface Rules".
+TEST_F(EditorTerrainCreation, ANewTerrainSpawnsErodedGeneratedNoiseAndSurfaceRules)
 {
     const ECS::EntityHandle terrain = CreateSmallTerrain();
     ASSERT_TRUE(World.IsValid(terrain));
     EXPECT_EQ(World.GetComponent<Components::Terrain>(terrain)->BaseSource, Components::TerrainBaseSource::Flat);
-    int noises = 0;
-    World.Query<ECS::Read<Components::TerrainNoiseEffect>>().Each([&](const Components::TerrainNoiseEffect&) { ++noises; });
-    EXPECT_EQ(noises, 0);
-    EXPECT_FALSE(
-        TerrainECS::FindGeneratedNoiseVolume(World, TerrainECS::GeneratedNoiseCandidates::SwitchedOn).IsValid());
+    const ECS::EntityHandle noiseVolume =
+        TerrainECS::FindGeneratedNoiseVolume(World, TerrainECS::GeneratedNoiseCandidates::SwitchedOn);
+    ASSERT_TRUE(noiseVolume.IsValid());
+    const auto* noise = World.GetComponent<Components::TerrainNoiseEffect>(noiseVolume);
+    ASSERT_NE(noise, nullptr);
+    EXPECT_EQ(noise->Mode, Components::TerrainNoiseMode::Generated);
+    EXPECT_GT(noise->ErosionStrength, 0.0f);
+    EXPECT_GT(noise->ErosionOctaves, 0u);
+    EXPECT_EQ(World.GetComponent<Components::Name>(noiseVolume)->View(), "Terrain Noise");
+
+    Undo.Undo();
+    EXPECT_FALSE(World.IsValid(terrain));
+    EXPECT_FALSE(World.IsValid(noiseVolume));
+    Undo.Redo();
+    EXPECT_TRUE(World.IsValid(terrain));
+    EXPECT_TRUE(World.IsValid(noiseVolume));
 }
 
 // The notice's "Turn on" switches the ground back on as an undo step of its own, and the terrain stays.

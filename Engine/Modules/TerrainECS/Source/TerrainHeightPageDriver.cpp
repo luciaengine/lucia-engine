@@ -1,5 +1,6 @@
 #include "TerrainECS/TerrainHeightPageDriver.h"
 
+#include "TerrainECS/Erosion/ErosionFilter.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
 #include "TerrainECS/TerrainDefaultSurfaceRules.h"
 
@@ -78,6 +79,26 @@ PageStreaming::GeneratedHeightLattice MakeGeneratedHeightLattice(const TiledTerr
     lattice.TilesZ = tiled.Config.TilesPerAxisZ;
     if (tiled.Config.Base.Noise)
         lattice.Noise = *tiled.Config.Base.Noise;
+    if (tiled.Config.Base.Noise && tiled.Config.Base.Erosion.Strength > 0.0f &&
+        tiled.Config.Base.Erosion.Octaves > 0u)
+    {
+        const Terrain::TerrainNoiseStack stack = *tiled.Config.Base.Noise;
+        const Erosion::ErosionParams erosion = tiled.Config.Base.Erosion;
+        const Mathematics::Vector2 anchor{lattice.NoiseAnchorX, lattice.NoiseAnchorZ};
+        lattice.NoiseRow = [stack, erosion, anchor](float32 worldZ, std::span<const float32> worldX,
+                                                    float32 minResolvedCell, std::span<float32> out) {
+            for (std::size_t i = 0; i < worldX.size(); ++i)
+                out[i] = Erosion::ErodedBaseNoise2D(stack, anchor, {worldX[i], worldZ}, minResolvedCell, erosion);
+        };
+        uint64 eHash = HashCombine(0x517CC1B727220A95ull, std::bit_cast<uint32>(erosion.Strength));
+        eHash = HashCombine(eHash, erosion.Octaves);
+        eHash = HashCombine(eHash, std::bit_cast<uint32>(erosion.Frequency));
+        eHash = HashCombine(eHash, std::bit_cast<uint32>(erosion.Detail));
+        eHash = HashCombine(eHash, std::bit_cast<uint32>(erosion.GullyWeight));
+        eHash = HashCombine(eHash, std::bit_cast<uint32>(erosion.EdgeRounding));
+        eHash = HashCombine(eHash, std::bit_cast<uint32>(erosion.Fade));
+        lattice.NoiseRowIdentity = eHash;
+    }
     return lattice;
 }
 
@@ -100,6 +121,7 @@ uint64 GeneratedHeightIdentity(const PageStreaming::GeneratedHeightLattice& latt
     hash = HashCombine(hash, std::bit_cast<uint32>(lattice.Noise.Gain));
     hash = HashCombine(hash, lattice.Noise.TopSeed);
     hash = HashCombine(hash, std::bit_cast<uint32>(lattice.Noise.Amplitude));
+    hash = HashCombine(hash, lattice.NoiseRowIdentity);
     return HashCombine(hash, lattice.FunctionIdentity);
 }
 

@@ -18,6 +18,8 @@
 #include "Mathematics/Transcendental.h"
 #include "Noise/FractalNoise.h"
 #include "Noise/Gradient/GradientNoise2D.h"
+#include "Terrain/Heightfield.h"
+#include "Terrain/TerrainNoiseStack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -149,65 +151,40 @@ void PartialNormalize(float32& waveCos, float32& waveSin)
     waveSin *= scale;
 }
 
-} // namespace
-
-float32 ErodedFBMNoise2D(const Noise::NoiseFramePoint2D& point, float32 frequency, float32 amplitude,
-                         uint32 octaves, uint32 seed, float32 lacunarity, float32 persistence,
-                         const ErosionParams& params)
+ErosionSample ApplyErosionOctaves(float32 baseValue, float32 centeredAltitude,
+                                  float32 baseGradX, float32 baseGradZ,
+                                  float32 envelope, float32 baseFrequency, uint32 seed,
+                                  const Noise::NoiseFramePoint2D& point,
+                                  float32 minResolvedCellMeters, const ErosionParams& params)
 {
-    const Noise::NoiseSample base = Noise::FBMNoise2DWithDerivatives(
-        point, frequency, amplitude, octaves, seed, lacunarity, persistence);
-    if (params.Strength <= 0.0f || params.Octaves == 0u || frequency <= 0.0f)
-        return base.Value;
+    if (params.Strength <= 0.0f || params.Octaves == 0u || baseFrequency <= 0.0f || envelope <= 0.0f)
+        return {baseValue, 0.5f};
 
-    // Peak envelope of the base fBM — the sum of its octave amplitudes. Every
-    // erosion quantity is measured against it, so one set of erosion parameters
-    // reads the same way at any terrain height scale or world size.
-    float32 envelope = 0.0f;
-    {
-        float32 amp = amplitude;
-        // Same bound the value loop above used, or the envelope would describe
-        // an fBM with more octaves than was actually summed.
-        const uint32 count = std::min(octaves, Noise::kMaxOctaves);
-        for (uint32 i = 0; i < count; ++i)
-        {
-            envelope += std::abs(amp);
-            amp *= persistence;
-        }
-    }
-    if (envelope <= 0.0f)
-        return base.Value;
-
-    // Altitude in [-1, 1]. Gullies fade toward both extremes: at a peak or a
-    // valley floor the gradient vanishes, so the flow direction the stripes are
-    // rotated by is undefined and unfaded stripes would read as pure noise.
-    const float32 altitude = std::clamp(base.Value / envelope, -1.0f, 1.0f);
+    const float32 altitude = std::clamp(centeredAltitude, -1.0f, 1.0f);
     const float32 altitudeFade = 1.0f - Math::Clamp01(params.Fade) * std::abs(altitude);
 
-    // Slope made dimensionless. A gradient of this basis runs about
-    // envelope * frequency, so dividing by that puts ordinary ground near 1 and
-    // lets one kSlopeReference serve every terrain scale.
-    const float32 slopeNorm = 1.0f / (envelope * frequency * kSlopeReference);
-    const float32 slope = std::sqrt(base.DValueDX * base.DValueDX +
-                                    base.DValueDZ * base.DValueDZ) * slopeNorm;
+    const float32 slopeNorm = 1.0f / (envelope * baseFrequency * kSlopeReference);
+    const float32 slope = std::sqrt(baseGradX * baseGradX + baseGradZ * baseGradZ) * slopeNorm;
     const float32 slopeMask = EaseOut(slope);
 
     const float32 detail = params.Detail > 0.0f ? params.Detail : 1.0f;
     const float32 rounding = Math::Clamp01(params.EdgeRounding);
 
-    float32 flowGX = base.DValueDX;
-    float32 flowGZ = base.DValueDZ;
+    float32 flowGX = baseGradX;
+    float32 flowGZ = baseGradZ;
     float32 combiMask = slopeMask * altitudeFade;
-    float32 eFreq = frequency * (params.Frequency > 0.0f ? params.Frequency : 1.0f);
+    float32 eFreq = baseFrequency * (params.Frequency > 0.0f ? params.Frequency : 1.0f);
     float32 eAmp = envelope * kErosionAmplitudeScale;
     float32 total = 0.0f;
+    float32 ridgeSum = 0.0f;
+    float32 ridgeWeightSum = 0.0f;
 
     const uint32 erosionOctaves = std::min(params.Octaves, Noise::kMaxOctaves);
     for (uint32 i = 0; i < erosionOctaves; ++i)
     {
-        // Water runs down the gradient, and a gully is a channel that follows it
-        // — so the height varies ACROSS the flow, not along it, and the wave
-        // axis is the flow's perpendicular.
+        if (minResolvedCellMeters > 0.0f && eFreq * minResolvedCellMeters > 1.0f)
+            break;
+
         const float32 len = std::sqrt(flowGX * flowGX + flowGZ * flowGZ);
         float32 axisX = 1.0f;
         float32 axisZ = 0.0f;
@@ -223,14 +200,15 @@ float32 ErodedFBMNoise2D(const Noise::NoiseFramePoint2D& point, float32 frequenc
                        seed + i * kOctaveSeedStride, waveCos, waveSin);
         PartialNormalize(waveCos, waveSin);
 
-        total += eAmp * waveCos * combiMask;
+        const float32 octaveContribution = eAmp * waveCos * combiMask;
+        total += octaveContribution;
+        ridgeSum += octaveContribution;
+        ridgeWeightSum += eAmp;
 
-        // Feed this gully's own slope back into the flow so the next, finer
-        // octave branches off it instead of repeating it. Upstream's "straight
-        // gullies" uses sign(sin) rather than sin: a constant slope from ridge
-        // to crease makes fine gullies meet at sharp angles instead of curling.
-        // EdgeRounding blends back toward the plain sine for softer ground.
-        const float32 straight = waveSin < 0.0f ? -1.0f : 1.0f;
+        // Smooth approximation of sign(waveSin) so flowG never jumps discontinuously
+        // across waveSin == 0 and tears subsequent octaves into razor creases.
+        const float32 softWidth = 0.12f + 0.38f * rounding;
+        const float32 straight = waveSin / std::sqrt(waveSin * waveSin + softWidth * softWidth);
         const float32 slopeTerm = straight * (1.0f - rounding) + waveSin * rounding;
         const float32 gullyGrad = -kTwoPi * eFreq * eAmp * combiMask *
                                   params.GullyWeight * slopeTerm;
@@ -242,7 +220,221 @@ float32 ErodedFBMNoise2D(const Noise::NoiseFramePoint2D& point, float32 frequenc
         eFreq *= kErosionLacunarity;
     }
 
-    return base.Value + params.Strength * total;
+    const float32 ridge = ridgeWeightSum > 0.0f
+        ? std::clamp(0.5f + 0.5f * (ridgeSum / ridgeWeightSum) * std::min(params.Strength, 1.5f), 0.0f, 1.0f)
+        : 0.5f;
+    return {baseValue + params.Strength * total, ridge};
+}
+
+// Mirror of Heightfield.cpp NoiseHash / SmoothNoise with exact analytic derivatives.
+float32 BaseNoiseHash(int32 x, int32 z, uint32 seed)
+{
+    uint32 h = static_cast<uint32>(x) * 374761393u +
+               static_cast<uint32>(z) * 668265263u +
+               seed * 1274126177u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h = h ^ (h >> 16);
+    return static_cast<float32>(h & 0x7FFFFFFFu) / static_cast<float32>(0x7FFFFFFFu);
+}
+
+Noise::NoiseSample BaseSmoothNoiseWithDerivatives(const Noise::NoiseLatticeCoordinate2D& coordinate, uint32 seed)
+{
+    const Noise::NoiseLatticeAxis axisX = Noise::LocateLatticeAxis(coordinate.BaseCellX, coordinate.OffsetX);
+    const Noise::NoiseLatticeAxis axisZ = Noise::LocateLatticeAxis(coordinate.BaseCellZ, coordinate.OffsetZ);
+    const int32 ix = axisX.Cell;
+    const int32 iz = axisZ.Cell;
+    const int32 ix1 = Noise::WrappedLatticeCell(ix, 1);
+    const int32 iz1 = Noise::WrappedLatticeCell(iz, 1);
+    const float32 fx = axisX.Fraction;
+    const float32 fz = axisZ.Fraction;
+
+    const float32 sx = fx * fx * (3.0f - 2.0f * fx);
+    const float32 sz = fz * fz * (3.0f - 2.0f * fz);
+    const float32 dsx = 6.0f * fx * (1.0f - fx);
+    const float32 dsz = 6.0f * fz * (1.0f - fz);
+
+    const float32 n00 = BaseNoiseHash(ix, iz, seed);
+    const float32 n10 = BaseNoiseHash(ix1, iz, seed);
+    const float32 n01 = BaseNoiseHash(ix, iz1, seed);
+    const float32 n11 = BaseNoiseHash(ix1, iz1, seed);
+
+    const float32 nx0 = n00 + sx * (n10 - n00);
+    const float32 nx1 = n01 + sx * (n11 - n01);
+    const float32 dnx0 = dsx * (n10 - n00);
+    const float32 dnx1 = dsx * (n11 - n01);
+
+    Noise::NoiseSample out{};
+    out.Value = nx0 + sz * (nx1 - nx0);
+    out.DValueDX = dnx0 + sz * (dnx1 - dnx0);
+    out.DValueDZ = dsz * (nx1 - nx0);
+    return out;
+}
+
+Noise::NoiseSample SampleWorldSpaceBaseNoiseWithDerivatives(const Terrain::TerrainNoiseStack& stack,
+                                                            const Noise::NoiseFramePoint2D& point,
+                                                            float32 minResolvedCellMeters,
+                                                            float32 maxGradFreq)
+{
+    constexpr float32 kValueNoiseMean = 0.5f;
+    const uint32 largeOctaves = stack.LargeOctaves();
+    float32 amp = 1.0f;
+    for (uint32 o = 0; o < largeOctaves; ++o)
+        amp *= Terrain::TerrainNoiseStack::kLargeOctaveGrowth;
+
+    float32 value = 0.0f;
+    float32 gradX = 0.0f;
+    float32 gradZ = 0.0f;
+    float32 freq = stack.TopFrequency;
+    float32 detailTotal = 0.0f;
+
+    for (uint32 o = 0; o < stack.Octaves; ++o)
+    {
+        if (o == largeOctaves)
+            amp = 1.0f;
+        if (freq * minResolvedCellMeters > 1.0f)
+        {
+            value += kValueNoiseMean * amp;
+        }
+        else
+        {
+            const Noise::NoiseSample s = BaseSmoothNoiseWithDerivatives(
+                Noise::NoiseLatticeCoordinate2D::FromFramePoint(point, freq), stack.TopSeed + o);
+            value += s.Value * amp;
+            if (maxGradFreq <= 0.0f || freq <= maxGradFreq)
+            {
+                gradX += s.DValueDX * freq * amp;
+                gradZ += s.DValueDZ * freq * amp;
+            }
+        }
+        freq *= 2.0f;
+        if (o < largeOctaves)
+        {
+            amp /= Terrain::TerrainNoiseStack::kLargeOctaveGrowth;
+            continue;
+        }
+        detailTotal += amp;
+        amp *= stack.Gain;
+    }
+
+    if (detailTotal <= 0.0f)
+        return {};
+    const float32 scale = stack.Amplitude / detailTotal;
+    return {value * scale, gradX * scale, gradZ * scale};
+}
+
+} // namespace
+
+ErosionSample ErodedFBMNoise2DWithRidge(const Noise::NoiseFramePoint2D& point, float32 frequency,
+                                       float32 amplitude, uint32 octaves, uint32 seed,
+                                       float32 lacunarity, float32 persistence,
+                                       const ErosionParams& params)
+{
+    const Noise::NoiseSample base = Noise::FBMNoise2DWithDerivatives(
+        point, frequency, amplitude, octaves, seed, lacunarity, persistence);
+    if (params.Strength <= 0.0f || params.Octaves == 0u || frequency <= 0.0f)
+        return {base.Value, 0.5f};
+
+    float32 envelope = 0.0f;
+    float32 amp = amplitude;
+    const uint32 count = std::min(octaves, Noise::kMaxOctaves);
+    for (uint32 i = 0; i < count; ++i)
+    {
+        envelope += std::abs(amp);
+        amp *= persistence;
+    }
+    if (envelope <= 0.0f)
+        return {base.Value, 0.5f};
+
+    const float32 altitude = std::clamp(base.Value / envelope, -1.0f, 1.0f);
+    return ApplyErosionOctaves(base.Value, altitude, base.DValueDX, base.DValueDZ,
+                               envelope, frequency, seed, point, 0.0f, params);
+}
+
+float32 ErodedFBMNoise2D(const Noise::NoiseFramePoint2D& point, float32 frequency, float32 amplitude,
+                         uint32 octaves, uint32 seed, float32 lacunarity, float32 persistence,
+                         const ErosionParams& params)
+{
+    return ErodedFBMNoise2DWithRidge(point, frequency, amplitude, octaves, seed,
+                                     lacunarity, persistence, params).Height;
+}
+
+ErosionSample ErodedBaseNoise2DWithRidge(const Terrain::TerrainNoiseStack& stack,
+                                         Mathematics::Vector2 anchor, Mathematics::Vector2 point,
+                                         float32 minResolvedCellMeters, const ErosionParams& params)
+{
+    const Noise::NoiseFramePoint2D framePoint{anchor, point};
+    if (params.Strength <= 0.0f || params.Octaves == 0u || stack.TopFrequency <= 0.0f)
+    {
+        const Noise::NoiseSample base = SampleWorldSpaceBaseNoiseWithDerivatives(
+            stack, framePoint, minResolvedCellMeters, 0.0f);
+        return {base.Value, 0.5f};
+    }
+
+    const uint32 largeOctaves = stack.LargeOctaves();
+    float32 detailFreq = stack.TopFrequency;
+    for (uint32 k = 0; k < largeOctaves; ++k)
+        detailFreq *= 2.0f;
+
+    const float32 freqRatio = std::max(params.Frequency > 0.0f ? params.Frequency : 1.0f, 1.0f);
+    const float32 erosionStartFreq = detailFreq * freqRatio;
+    const float32 maxGradFreq = std::max(detailFreq, erosionStartFreq * 0.5f);
+
+    const Noise::NoiseSample base = SampleWorldSpaceBaseNoiseWithDerivatives(
+        stack, framePoint, minResolvedCellMeters, maxGradFreq);
+    const float32 bandTop = stack.BandTop();
+    const float32 halfBand = 0.5f * bandTop;
+    if (halfBand <= 0.0f)
+        return {base.Value, 0.5f};
+
+    const float32 centeredAltitude = std::clamp((base.Value - halfBand) / halfBand, -1.0f, 1.0f);
+    const float32 erosionEnvelope = halfBand / freqRatio;
+    ErosionParams scaledParams = params;
+    scaledParams.Frequency = 1.0f;
+
+    return ApplyErosionOctaves(base.Value, centeredAltitude, base.DValueDX, base.DValueDZ,
+                               erosionEnvelope, erosionStartFreq, stack.TopSeed, framePoint,
+                               minResolvedCellMeters, scaledParams);
+}
+
+float32 ErodedBaseNoise2D(const Terrain::TerrainNoiseStack& stack, Mathematics::Vector2 anchor,
+                          Mathematics::Vector2 point, float32 minResolvedCellMeters,
+                          const ErosionParams& params)
+{
+    return ErodedBaseNoise2DWithRidge(stack, anchor, point, minResolvedCellMeters, params).Height;
+}
+
+void FillRegionWithErodedBaseNoise(Terrain::HeightfieldData& field,
+                                   const Terrain::TerrainNoiseStack& stack,
+                                   float32 anchorX, float32 anchorZ,
+                                   float32 worldOriginX, float32 worldOriginZ,
+                                   float32 worldSizeX, float32 worldSizeZ,
+                                   int32 minX, int32 minZ, int32 maxX, int32 maxZ,
+                                   float32 minResolvedCellMeters, const ErosionParams& params)
+{
+    const uint32 w = field.GetWidth();
+    const uint32 h = field.GetHeight();
+    if (w < 2u || h < 2u)
+        return;
+
+    const uint32 x0 = static_cast<uint32>(std::max(minX, 0));
+    const uint32 z0 = static_cast<uint32>(std::max(minZ, 0));
+    const uint32 x1 = static_cast<uint32>(std::min(maxX, static_cast<int32>(w) - 1));
+    const uint32 z1 = static_cast<uint32>(std::min(maxZ, static_cast<int32>(h) - 1));
+    if (x0 > x1 || z0 > z1)
+        return;
+
+    const float32 spacingX = worldSizeX / static_cast<float32>(w - 1);
+    const float32 spacingZ = worldSizeZ / static_cast<float32>(h - 1);
+    const Mathematics::Vector2 anchor{anchorX, anchorZ};
+    for (uint32 z = z0; z <= z1; ++z)
+    {
+        const float32 wz = worldOriginZ + static_cast<float32>(z) * spacingZ;
+        for (uint32 x = x0; x <= x1; ++x)
+        {
+            const float32 wx = worldOriginX + static_cast<float32>(x) * spacingX;
+            field.SetSample(x, z, ErodedBaseNoise2D(stack, anchor, {wx, wz}, minResolvedCellMeters, params));
+        }
+    }
 }
 
 } // namespace GameEngine::TerrainECS::Erosion

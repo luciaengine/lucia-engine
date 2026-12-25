@@ -30,6 +30,7 @@
 #include "Components/Terrain/TerrainModifierVolume.h"
 #include "Components/Terrain/TerrainSurfaceRules.h"
 #include "Terrain/TerrainTypes.h"
+#include "Terrain/TerrainNoiseStack.h"
 #include "TerrainECS/Erosion/ErosionFilter.h"
 #include "TerrainECS/TerrainModifierSystem.h"
 #include "TerrainECS/TerrainRuleNoise.h"
@@ -183,6 +184,7 @@ Glsl::GESurfaceRuleSample ToGlsl(const TerrainRuleSample& s)
     // The scalar CPU weight reads the noise in world 32 bits: a frame with the anchor 0.
     g.NoiseAnchorX = 0.0f;
     g.NoiseAnchorZ = 0.0f;
+    g.Curvature = s.Curvature;
     return g;
 }
 
@@ -299,7 +301,7 @@ TEST(TerrainSurfaceRuleGpuParity, SampleConstructionMatchesExactly)
     {
         const TerrainRuleSample cpu = MakeTerrainRuleSample(c.nx, c.ny, c.nz, c.h, c.scale, c.wx, c.wz);
         const Glsl::GESurfaceRuleSample gpu =
-            Glsl::GE_MakeSurfaceRuleSample(c.nx, c.ny, c.nz, c.h, c.scale, 1024.0f, -2048.0f, c.wx, c.wz);
+            Glsl::GE_MakeSurfaceRuleSample(c.nx, c.ny, c.nz, c.h, c.scale, 1024.0f, -2048.0f, c.wx, c.wz, 0.5f);
         EXPECT_EQ(cpu.SlopeNormalized, gpu.SlopeNormalized);
         EXPECT_EQ(cpu.SlopeDegrees, gpu.SlopeDegrees);
         EXPECT_EQ(cpu.HeightMeters, gpu.HeightMeters);
@@ -319,7 +321,7 @@ TEST(TerrainSurfaceRuleGpuParity, HeightMetersIsTerrainLocalNotWorldY)
     // would be handed the same numbers — this is the case that pins WHICH numbers.
     const float32 heightScale = 250.0f;
     const Glsl::GESurfaceRuleSample gpu =
-        Glsl::GE_MakeSurfaceRuleSample(0.0f, 1.0f, 0.0f, 0.4f, heightScale, 0.0f, 0.0f, 0.0f, 0.0f);
+        Glsl::GE_MakeSurfaceRuleSample(0.0f, 1.0f, 0.0f, 0.4f, heightScale, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f);
     EXPECT_FLOAT_EQ(gpu.HeightMeters, 0.4f * heightScale);
     EXPECT_FLOAT_EQ(gpu.HeightMeters, 100.0f);
 }
@@ -972,4 +974,74 @@ TEST(TerrainSurfaceRuleGpuParity, ErosionFilterMatchesCpuAcrossParametersAndFarF
 
     EXPECT_GT(maxDelta, 0.05f) << "erosion filter did not move the heightfield";
     EXPECT_LT(maxDiff, 1e-5f) << "max host GLSL vs C++ erosion diff=" << maxDiff;
+}
+
+TEST(TerrainSurfaceRuleGpuParity, ComputeTerrainCurvatureMatchesCpu)
+{
+    struct Case
+    {
+        float32 hC, hL, hR, hD, hU, sx, sz, hs;
+    };
+    const std::array<Case, 6> cases = {{
+        {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 128.0f},   // flat
+        {0.2f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 128.0f},   // deep gully
+        {0.8f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 128.0f},   // sharp ridge
+        {0.499f, 0.5f, 0.5f, 0.5f, 0.5f, 2.0f, 0.5f, 64.0f},  // subtle trough
+        {0.501f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 2.0f, 256.0f}, // subtle crest
+        {0.5f, 0.3f, 0.7f, 0.4f, 0.6f, 0.0f, 0.0f, 100.0f},   // zero spacing guard
+    }};
+    for (const Case& c : cases)
+    {
+        const float32 cpu = ComputeTerrainCurvature(c.hC, c.hL, c.hR, c.hD, c.hU, c.sx, c.sz, c.hs);
+        const float32 gpu = Glsl::GE_ComputeTerrainCurvature(c.hC, c.hL, c.hR, c.hD, c.hU, c.sx, c.sz, c.hs);
+        EXPECT_EQ(gpu, cpu);
+    }
+    EXPECT_FLOAT_EQ(ComputeTerrainCurvature(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 128.0f), 0.5f);
+    EXPECT_LT(ComputeTerrainCurvature(0.49f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 128.0f), 0.1f);
+    EXPECT_GT(ComputeTerrainCurvature(0.51f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 128.0f), 0.9f);
+}
+
+TEST(TerrainSurfaceRuleGpuParity, ErodedBaseNoiseAndRidgeOutputMatchCpu)
+{
+    const Erosion::ErosionParams cpuParams{0.75f, 4u, 2.0f, 0.5f, 0.65f, 0.30f, 0.70f};
+    const Glsl::GEErosionParams gpuParams{0.75f, 4u, 2.0f, 0.5f, 0.65f, 0.30f, 0.70f};
+    const std::array<float32, 2> terrainSizes = {512.0f, 4096.0f};
+    const std::array<float32, 2> anchors = {0.0f, 292.0f * 1024.0f};
+
+    float32 minRidge = 1.0f;
+    float32 maxRidge = 0.0f;
+    float32 maxHeightDiff = 0.0f;
+    float32 maxRidgeDiff = 0.0f;
+    for (float32 size : terrainSizes)
+    {
+        const Terrain::TerrainNoiseStack stack =
+            Terrain::TerrainNoiseStack::ForTerrainSize(size, Terrain::TerrainNoiseStack::kRollingGain);
+        for (float32 anchor : anchors)
+        {
+            for (int iz = 0; iz < 8; ++iz)
+            {
+                for (int ix = 0; ix < 8; ++ix)
+                {
+                    const float32 x = -90.0f + static_cast<float32>(ix) * 29.3f;
+                    const float32 z = -75.0f + static_cast<float32>(iz) * 31.7f;
+                    const Erosion::ErosionSample cpu =
+                        Erosion::ErodedBaseNoise2DWithRidge(stack, {anchor, -anchor}, {x, z}, 0.0f, cpuParams);
+                    const Glsl::GEErosionSample gpu =
+                        Glsl::GE_ErodedBaseNoise2DWithRidge(anchor, -anchor, x, z,
+                                                            stack.TopFrequency, stack.Gain, stack.Octaves,
+                                                            stack.TopSeed, stack.Amplitude, 0.0f, gpuParams);
+                    minRidge = std::min(minRidge, cpu.Ridge);
+                    maxRidge = std::max(maxRidge, cpu.Ridge);
+                    maxHeightDiff = std::max(maxHeightDiff, std::abs(gpu.Height - cpu.Height));
+                    maxRidgeDiff = std::max(maxRidgeDiff, std::abs(gpu.Ridge - cpu.Ridge));
+                    EXPECT_NEAR(gpu.Height, cpu.Height, 1e-5f);
+                    EXPECT_NEAR(gpu.Ridge, cpu.Ridge, 1e-5f);
+                }
+            }
+        }
+    }
+    EXPECT_LT(minRidge, 0.45f) << "no gully creases found in ridge output";
+    EXPECT_GT(maxRidge, 0.55f) << "no ridge crests found in ridge output";
+    EXPECT_LT(maxHeightDiff, 1e-5f);
+    EXPECT_LT(maxRidgeDiff, 1e-5f);
 }

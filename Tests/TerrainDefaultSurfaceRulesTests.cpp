@@ -318,3 +318,25 @@ TEST(TerrainDefaultSurfaceRules, SnowRowOnAMetersHeightmapStaysOffTheLowlands)
     EXPECT_FLOAT_EQ(EvaluateTerrainSurfaceRuleWeight(rules.Rules[3], lowland, TerrainTests::WorldRuleNoise), 0.0f);
     EXPECT_FLOAT_EQ(EvaluateTerrainSurfaceRuleWeight(rules.Rules[3], summit, TerrainTests::WorldRuleNoise), 1.0f);
 }
+
+TEST(TerrainDefaultSurfaceRules, CurvatureRulesPlaceDirtInGulliesAndRockOnRidges)
+{
+    const auto rules = MakeDefaultTerrainSurfaceRules(0.0f, 100.0f);
+    ASSERT_EQ(rules.RuleCount, 6u);
+    EXPECT_EQ(rules.Rules[4].MaterialSlot, kDefaultDirtSlot);
+    EXPECT_EQ(rules.Rules[4].Conditions[0].Kind, Components::TerrainRuleConditionKind::Curvature);
+    EXPECT_EQ(rules.Rules[5].MaterialSlot, kDefaultRockSlot);
+    EXPECT_EQ(rules.Rules[5].Conditions[0].Kind, Components::TerrainRuleConditionKind::Curvature);
+
+    TerrainRuleSample gully = MakeTerrainRuleSample(0.0f, 1.0f, 0.0f, 0.4f, 100.0f, 0.0f, 0.0f);
+    gully.SlopeDegrees = 14.0f;
+    gully.Curvature = 0.20f;
+    TerrainRuleSample ridge = MakeTerrainRuleSample(0.0f, 1.0f, 0.0f, 0.4f, 100.0f, 0.0f, 0.0f);
+    ridge.SlopeDegrees = 20.0f;
+    ridge.Curvature = 0.80f;
+
+    EXPECT_GT(EvaluateTerrainSurfaceRuleWeight(rules.Rules[4], gully, TerrainTests::WorldRuleNoise), 0.5f);
+    EXPECT_FLOAT_EQ(EvaluateTerrainSurfaceRuleWeight(rules.Rules[4], ridge, TerrainTests::WorldRuleNoise), 0.0f);
+    EXPECT_GT(EvaluateTerrainSurfaceRuleWeight(rules.Rules[5], ridge, TerrainTests::WorldRuleNoise), 0.5f);
+    EXPECT_FLOAT_EQ(EvaluateTerrainSurfaceRuleWeight(rules.Rules[5], gully, TerrainTests::WorldRuleNoise), 0.0f);
+}

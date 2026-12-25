@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TerrainECS/Erosion/ErosionFilter.h"
 #include "Types/Types.h"
 
 namespace GameEngine::Components
@@ -16,6 +17,7 @@ struct GeneratedNoiseRelief
 {
     Components::TerrainNoisePreset Preset{};
     float32 Weight = 1.0f;
+    Erosion::ErosionParams Erosion{};
 
     bool operator==(const GeneratedNoiseRelief&) const = default;
 };

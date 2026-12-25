@@ -267,6 +267,9 @@ TEST_F(TerrainNoiseEffectRowsTest, GeneratedModeShowsTheNoisePresetAndHidesTheDi
     ASSERT_NE(preset, nullptr) << "a Generated noise shows no Noise Preset row";
     EXPECT_EQ(preset->GetSelectedLabel(), "Rugged");
     EXPECT_FALSE(HasLabel(parent, "Feature Size")) << "a Generated noise shows the Displace rows it does not read";
+    EXPECT_TRUE(HasLabel(parent, "Erosion")) << "a Generated noise should expose the erosion controls";
+    EXPECT_TRUE(HasLabel(parent, "Erosion Octaves"));
+    EXPECT_TRUE(HasLabel(parent, "Gully Weight"));
     EXPECT_EQ(NoticeText(parent), "") << "a Global volume over a Flat terrain shows a notice";
 }
 

@@ -46,6 +46,8 @@ TerrainECS::TerrainProvisioningResult ProvisionTerrainAndPlaceRules(ECS::World& 
     TerrainECS::TerrainProvisioningResult provisioned = TerrainECS::ProvisionTerrainEntity(world, entity, config, relief);
     // Last, so the volume is complete before it takes a position in the hierarchy: below
     // everything already in the scene rather than wherever an unset order happens to sort.
+    if (provisioned.NoiseVolume.IsValid())
+        world.AddComponentImmediate(provisioned.NoiseVolume, NextHierarchyOrderAtBottom(&world));
     if (provisioned.SurfaceRulesVolume.IsValid())
         world.AddComponentImmediate(provisioned.SurfaceRulesVolume, NextHierarchyOrderAtBottom(&world));
     return provisioned;
@@ -78,6 +80,8 @@ std::vector<ECS::EntityHandle> AddTerrainEntities(ECS::World& world, const Compo
         Logger::Log::Error("Create Terrain: the terrain preset was refused: {}", provisioned.Error);
         return created;
     }
+    if (provisioned.NoiseVolume.IsValid())
+        created.push_back(provisioned.NoiseVolume);
     if (provisioned.SurfaceRulesVolume.IsValid())
         created.push_back(provisioned.SurfaceRulesVolume);
     outProvisioned = true;

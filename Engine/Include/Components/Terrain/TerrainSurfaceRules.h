@@ -57,6 +57,9 @@ enum class TerrainRuleConditionKind : uint8
     // Absolute latitude in DEGREES over [0, 90] about the planet's +Y: 0 at the
     // equator, 90 at a pole. A planet measure: a flat terrain reads 0.
     LatitudeDegrees = 5,
+    // Signed local surface curvature remapped to [0, 1]: 0 = deep concave gully /
+    // drainage trough, 0.5 = neutral or flat slope, 1 = sharp convex ridge crest.
+    Curvature = 6,
 };
 
 // The shape of a condition's edge ramp.

@@ -1088,6 +1088,9 @@ TiledTerrainConfig TerrainService::BuildTiledTerrainConfig(const Components::Ter
     config.StreamingRadius = terrain.StreamingRadius;
     config.Base = ResolveTiledTerrainBase(terrain.BaseSource, terrain.TerrainAssetGuid.ToGuid());
     config.Base.Noise = GeneratedNoiseOf(terrain, generatedNoise);
+    config.Base.Erosion = (terrain.BaseSource == Components::TerrainBaseSource::Flat && generatedNoise)
+                              ? generatedNoise->Erosion
+                              : Erosion::ErosionParams{};
     if (terrain.BaseSource != Components::TerrainBaseSource::Function)
         return config;
     config.Base.HeightFunctionKey = HeightFunctionKeyOf(terrain);
@@ -1132,9 +1135,14 @@ TiledTerrainEdit TerrainService::CompareTiledTerrainConfig(const TiledTerrainCon
     edit.ResolutionChanged =
         Terrain::ClampSamplesPerMeter(config.SamplesPerMeter) != Terrain::ClampSamplesPerMeter(terrain.SamplesPerMeter);
     edit.SizeChanged = config.WorldSizeX != terrain.SizeX || config.WorldSizeZ != terrain.SizeZ;
+    const Erosion::ErosionParams desiredErosion =
+        (terrain.BaseSource == Components::TerrainBaseSource::Flat && generatedNoise)
+            ? generatedNoise->Erosion
+            : Erosion::ErosionParams{};
     edit.BaseChanged =
         !IsTiledTerrainBaseCurrent(config.Base, terrain.BaseSource, terrain.TerrainAssetGuid.ToGuid()) ||
-        config.Base.Noise != GeneratedNoiseOf(terrain, generatedNoise);
+        config.Base.Noise != GeneratedNoiseOf(terrain, generatedNoise) ||
+        config.Base.Erosion != desiredErosion;
     if (terrain.BaseSource != Components::TerrainBaseSource::Function)
         return edit;
     // The old world stays drawn until the function instance for the new seed, name and size is built.
@@ -1493,8 +1501,13 @@ void FillTiledBaseRegion(Terrain::HeightfieldData& field, const TiledTerrainConf
     const TiledTerrainBase& base = config.Base;
     if (base.Noise)
     {
-        field.FillRegionWithNoiseWorldSpace(*base.Noise, noiseAnchorX, noiseAnchorZ, fieldOriginX, fieldOriginZ,
-                                            fieldSizeX, fieldSizeZ, minX, minZ, maxX, maxZ, minResolvedCellMeters);
+        if (base.Erosion.Strength > 0.0f && base.Erosion.Octaves > 0u)
+            Erosion::FillRegionWithErodedBaseNoise(field, *base.Noise, noiseAnchorX, noiseAnchorZ,
+                                                   fieldOriginX, fieldOriginZ, fieldSizeX, fieldSizeZ,
+                                                   minX, minZ, maxX, maxZ, minResolvedCellMeters, base.Erosion);
+        else
+            field.FillRegionWithNoiseWorldSpace(*base.Noise, noiseAnchorX, noiseAnchorZ, fieldOriginX, fieldOriginZ,
+                                                fieldSizeX, fieldSizeZ, minX, minZ, maxX, maxZ, minResolvedCellMeters);
         return;
     }
     switch (base.Source)

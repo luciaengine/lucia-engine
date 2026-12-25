@@ -15383,6 +15383,51 @@ TEST(TerrainRegionBake, AGlobalGeneratedNoiseFillsThePagesOfTheBaseNoise)
     svc.DestroyTiledTerrain(handle);
 }
 
+TEST(TerrainRegionBake, AGlobalGeneratedNoiseWithErosionFillsThePagesWithErodedHeights)
+{
+    ScopedTerrainService scoped;
+    auto& svc = TerrainService::Get();
+    const Components::Terrain terrain = MakeGeneratedNoiseTerrain();
+    GeneratedNoiseRelief plainRelief{Components::TerrainNoisePreset::Rolling, 1.0f};
+    GeneratedNoiseRelief erodedRelief{Components::TerrainNoisePreset::Rolling, 1.0f};
+    erodedRelief.Erosion.Strength = 0.55f;
+    erodedRelief.Erosion.Octaves = 4u;
+    erodedRelief.Erosion.Frequency = 4.0f;
+    erodedRelief.Erosion.Detail = 0.50f;
+    erodedRelief.Erosion.GullyWeight = 0.60f;
+    erodedRelief.Erosion.EdgeRounding = 0.35f;
+    erodedRelief.Erosion.Fade = 0.65f;
+
+    const TiledTerrainHandle plainHandle = svc.CreateTiledTerrain(svc.BuildTiledTerrainConfig(terrain, "", plainRelief));
+    const TiledTerrainHandle erodedHandle = svc.CreateTiledTerrain(svc.BuildTiledTerrainConfig(terrain, "", erodedRelief));
+    const TiledTerrainData* plainTiled = svc.GetTiledTerrainData(plainHandle);
+    const TiledTerrainData* erodedTiled = svc.GetTiledTerrainData(erodedHandle);
+    ASSERT_NE(plainTiled, nullptr);
+    ASSERT_NE(erodedTiled, nullptr);
+
+    const PageStreaming::GeneratedHeightLattice plainLattice = MakeGeneratedHeightLattice(*plainTiled);
+    const PageStreaming::GeneratedHeightLattice erodedLattice = MakeGeneratedHeightLattice(*erodedTiled);
+    EXPECT_FALSE(plainLattice.NoiseRow);
+    ASSERT_TRUE(erodedLattice.NoiseRow);
+    EXPECT_NE(GeneratedHeightIdentity(plainLattice), GeneratedHeightIdentity(erodedLattice));
+
+    const PageStreaming::GeneratedHeightPageProvider plainProvider(plainLattice);
+    const PageStreaming::GeneratedHeightPageProvider erodedProvider(erodedLattice);
+    std::vector<float32> plainPage(PageStreaming::kPageStrideSamples * PageStreaming::kPageStrideSamples);
+    std::vector<float32> erodedPage(plainPage.size());
+    const PageStreaming::PageAddress address{0, 0, 0, 0};
+    ASSERT_TRUE(plainProvider.FillPage(address, plainPage));
+    ASSERT_TRUE(erodedProvider.FillPage(address, erodedPage));
+
+    float32 maxDiff = 0.0f;
+    for (std::size_t i = 0; i < plainPage.size(); ++i)
+        maxDiff = std::max(maxDiff, std::abs(erodedPage[i] - plainPage[i]));
+    EXPECT_GT(maxDiff, 0.01f) << "paged height provider did not apply base-noise erosion";
+
+    svc.DestroyTiledTerrain(plainHandle);
+    svc.DestroyTiledTerrain(erodedHandle);
+}
+
 // The volume's Weight multiplies the Generated noise relief: at Weight 0.5 each page sample is half the
 // sample at Weight 1, at level 0 and at a coarse level.
 TEST(TerrainRegionBake, TheWeightOfAGeneratedNoiseVolumeScalesTheRelief)

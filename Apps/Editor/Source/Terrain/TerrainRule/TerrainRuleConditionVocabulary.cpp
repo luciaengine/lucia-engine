@@ -24,9 +24,10 @@ constexpr float32 kPolarLatitudeMinDegrees = 60.0f;
 
 // The Measures entries, in list order: the ground measures, then Noise. The kind numbers are not
 // contiguous: 3 is not a kind.
-constexpr Kind kPlanarKinds[] = {Kind::SlopeDegrees, Kind::SlopeNormalized, Kind::HeightMeters, Kind::Noise};
+constexpr Kind kPlanarKinds[] = {Kind::SlopeDegrees, Kind::SlopeNormalized, Kind::HeightMeters, Kind::Curvature,
+                                 Kind::Noise};
 constexpr Kind kPlanetKinds[] = {Kind::SlopeDegrees, Kind::SlopeNormalized, Kind::HeightMeters,
-                                 Kind::LatitudeDegrees, Kind::Noise};
+                                 Kind::LatitudeDegrees, Kind::Curvature, Kind::Noise};
 
 // Meters domain when the terrain's range is empty (no terrain bound to the
 // inspector yet): the component's default Height Scale.
@@ -86,6 +87,8 @@ std::string_view ConditionMeasureWord(Kind kind)
         return "noise";
     case Kind::LatitudeDegrees:
         return "latitude";
+    case Kind::Curvature:
+        return "ridge / gully";
     }
     return "slope";
 }
@@ -107,6 +110,7 @@ ConditionUnit ConditionUnitOf(Kind kind)
     case Kind::HeightMeters:
         return {" m", "meters"};
     case Kind::SlopeNormalized:
+    case Kind::Curvature:
     case Kind::Noise:
         break;
     }
@@ -129,6 +133,7 @@ int ConditionDecimals(Kind kind)
     case Kind::LatitudeDegrees:
         return 1;
     case Kind::SlopeNormalized:
+    case Kind::Curvature:
     case Kind::Noise:
         break;
     }
@@ -149,6 +154,8 @@ std::string_view ConditionKindLabel(Kind kind)
         return "Noise";
     case Kind::LatitudeDegrees:
         return "Latitude (degrees)";
+    case Kind::Curvature:
+        return "Ridge / Gully (0-1)";
     }
     return "Slope (degrees)";
 }
@@ -196,6 +203,9 @@ std::string_view ConditionKindHelp(Kind kind, Components::TerrainDomain domain)
             return "Degrees from the equator: 0 at the equator, 90 at either pole.";
         return "Degrees from the equator: 0 at the equator, 90 at either pole. A flat terrain has no "
                "latitude and reads 0.";
+    case Kind::Curvature:
+        return "Local ridge / gully curvature from 0 to 1: 0 in gullies and concave valleys, "
+               "0.5 on flat or straight slopes, 1 on convex ridge crests.";
     }
     return "";
 }
@@ -213,6 +223,7 @@ ConditionDomain ConditionAuthoringDomain(Kind kind, ConditionDomain heightRangeM
             return heightRangeMeters;
         return {0.0f, kFallbackHeightMeters};
     case Kind::SlopeNormalized:
+    case Kind::Curvature:
     case Kind::Noise:
         break;
     }

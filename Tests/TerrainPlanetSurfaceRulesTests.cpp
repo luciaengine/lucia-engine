@@ -287,9 +287,11 @@ TEST(TerrainPlanetSurfaceRules, ThePlanarSampleAndDefaultRowsAreUnchanged)
     EXPECT_EQ(sample.LatitudeDegrees, 0.0f);
 
     const TerrainSurfaceRulesEffect planar = MakeDefaultTerrainSurfaceRules(0.0f, 100.0f);
-    ASSERT_EQ(planar.RuleCount, 4u);
-    const std::array<uint32, 4> slots = {kDefaultGrassSlot, kDefaultDirtSlot, kDefaultRockSlot, kDefaultSnowSlot};
-    for (uint32 r = 0; r < 4; ++r)
+    ASSERT_EQ(planar.RuleCount, 6u);
+    const std::array<uint32, 6> slots = {
+        kDefaultGrassSlot, kDefaultDirtSlot, kDefaultRockSlot, kDefaultSnowSlot,
+        kDefaultDirtSlot, kDefaultRockSlot};
+    for (uint32 r = 0; r < 6; ++r)
     {
         EXPECT_EQ(planar.Rules[r].MaterialSlot, slots[r]);
         EXPECT_FALSE(planar.Rules[r].Replace);

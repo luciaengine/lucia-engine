@@ -60,6 +60,7 @@ void RuleRowWeights::Begin(std::span<const Components::TerrainSurfaceRule> rules
         m_SlopeDegrees.resize(m_Width);
         m_HeightMeters.resize(m_Width);
         m_LatitudeDegrees.resize(m_Width, 0.0f);
+        m_Curvature.resize(m_Width, 0.5f);
     }
 }
 
@@ -108,22 +109,31 @@ void RuleRowWeights::MeasureRow()
             m_SlopeNormalized[x] = 0.0f;
             m_SlopeDegrees[x] = 0.0f;
             m_HeightMeters[x] = 0.0f;
+            m_Curvature[x] = 0.5f;
             continue;
         }
+        const int32 lastX = static_cast<int32>(field.GetWidth()) - 1;
+        const int32 lastZ = static_cast<int32>(field.GetHeight()) - 1;
+        const float32 hC = field.GetSample(static_cast<uint32>(sx), static_cast<uint32>(sz));
+        const float32 hL = field.GetSample(static_cast<uint32>(std::max(sx - 1, 0)), static_cast<uint32>(sz));
+        const float32 hR = field.GetSample(static_cast<uint32>(std::min(sx + 1, lastX)), static_cast<uint32>(sz));
+        const float32 hD = field.GetSample(static_cast<uint32>(sx), static_cast<uint32>(std::max(sz - 1, 0)));
+        const float32 hU = field.GetSample(static_cast<uint32>(sx), static_cast<uint32>(std::min(sz + 1, lastZ)));
         const auto normal = field.ComputeNormal(sx, sz, lattice.SpacingX, lattice.SpacingZ);
         const TerrainRuleSample sample =
-            MakeTerrainRuleSample(normal.x, normal.y, normal.z,
-                                  field.GetSample(static_cast<uint32>(sx), static_cast<uint32>(sz)), m_HeightScale,
-                                  worldX[x], worldZ);
+            MakeTerrainRuleSample(normal.x, normal.y, normal.z, hC, m_HeightScale, worldX[x], worldZ);
         m_SlopeNormalized[x] = sample.SlopeNormalized;
         m_SlopeDegrees[x] = sample.SlopeDegrees;
         m_HeightMeters[x] = sample.HeightMeters;
+        m_Curvature[x] = ComputeTerrainCurvature(hC, hL, hR, hD, hU,
+                                                 lattice.SpacingX, lattice.SpacingZ, m_HeightScale);
     }
     // A planar sample has no latitude: MakeTerrainRuleSample leaves it 0.
     const TerrainRuleSampleRow samples{std::span<const float32>(m_SlopeNormalized).first(m_Width),
                                        std::span<const float32>(m_SlopeDegrees).first(m_Width),
                                        std::span<const float32>(m_HeightMeters).first(m_Width),
-                                       std::span<const float32>(m_LatitudeDegrees).first(m_Width)};
+                                       std::span<const float32>(m_LatitudeDegrees).first(m_Width),
+                                       std::span<const float32>(m_Curvature).first(m_Width)};
     for (std::size_t r = 0; r < m_Rules.size(); ++r)
     {
         const std::span<float32> weights = m_Boxes.WeightsToAdd(r);

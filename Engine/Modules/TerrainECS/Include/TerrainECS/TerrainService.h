@@ -439,6 +439,8 @@ struct TiledTerrainBase
     // Engaged for a Flat base under the scene's Generated noise effect: the stack FillTiledBaseRegion,
     // the generated pages and the GPU height bake all evaluate (GeneratedNoiseStackOf).
     std::optional<Terrain::TerrainNoiseStack> Noise;
+    // Erosion parameters applied over Noise when Strength > 0 and Octaves > 0.
+    Erosion::ErosionParams Erosion{};
     // Null for HeightmapAsset when the asset is missing or failed to decode: the
     // base is then flat, as it is on an untiled terrain.
     std::shared_ptr<const Terrain::HeightfieldData> Heightmap;

@@ -494,7 +494,7 @@ TEST(TerrainBakeOutputPin, TheAuthoredBakeOutputIsPinnedToTheBakeVersion)
 TEST(TerrainBakeOutputPin, TheFlatBaseBakeOutputIsPinnedToTheBakeVersion)
 {
     // One value on every platform: the eroded noise takes its sin, cos and pow from Math (Transcendental.h).
-    constexpr uint64 kPinnedOutput = 0x2de8266dd2b90ad8ull;
+    constexpr uint64 kPinnedOutput = 0x0e29f2a3f7650e5cull;
     const uint64 output = OutputHash(BakeFlatBaseScene());
     EXPECT_EQ(output, kPinnedOutput) << std::hex << "the flat-base bake output changed (now 0x" << output
                                      << "): bump kTerrainBakeVersion, then pin the new value";

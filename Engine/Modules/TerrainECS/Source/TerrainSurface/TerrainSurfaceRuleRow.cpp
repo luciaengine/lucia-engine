@@ -55,6 +55,8 @@ std::span<const float32> PlaneOf(const TerrainRuleSampleRow& samples, Components
         return samples.HeightMeters;
     case Kind::LatitudeDegrees:
         return samples.LatitudeDegrees;
+    case Kind::Curvature:
+        return samples.Curvature;
     case Kind::Noise:
         break;
     }
@@ -73,7 +75,8 @@ std::span<const float32> PlaneOf(const TerrainRuleSampleRow& samples, Components
     {
         const Kind kind = rule.Conditions[i].Kind;
         const bool hasField = kind == Kind::SlopeNormalized || kind == Kind::SlopeDegrees ||
-                              kind == Kind::HeightMeters || kind == Kind::LatitudeDegrees;
+                              kind == Kind::HeightMeters || kind == Kind::LatitudeDegrees ||
+                              kind == Kind::Curvature;
         if (kind == Kind::Noise && noiseLength != length)
             return false;
         if (hasField && PlaneOf(samples, kind).size() != length)

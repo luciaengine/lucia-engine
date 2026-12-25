@@ -80,6 +80,7 @@ struct SplatRowScratch
     std::vector<float32> SlopeDegrees;
     std::vector<float32> HeightMeters;
     std::vector<float32> LatitudeDegrees;
+    std::vector<float32> Curvature;
     // Empty when no row reads the noise.
     std::vector<Mathematics::WorldPosition> Positions;
 };
@@ -273,9 +274,10 @@ bool PlanetSurfacePageProvider::FillPage(const PageStreaming::PageAddress& addre
     for (std::vector<float32>* measurement : {&rowScratch.SlopeNormalized, &rowScratch.SlopeDegrees,
                                               &rowScratch.HeightMeters, &rowScratch.LatitudeDegrees})
         measurement->resize(measureStride);
+    rowScratch.Curvature.resize(measureStride, 0.5f);
     rowScratch.Positions.resize(measured.Noise ? measureStride : 0u);
     const TerrainRuleSampleRow samples{rowScratch.SlopeNormalized, rowScratch.SlopeDegrees, rowScratch.HeightMeters,
-                                       rowScratch.LatitudeDegrees};
+                                       rowScratch.LatitudeDegrees, rowScratch.Curvature};
     const std::span<const Components::TerrainSurfaceRule* const> splatRuleRows(splatRules.data(), splatRuleCount);
     for (uint32 row = measureFirst; row < measureFirst + measureStride; ++row)
     {

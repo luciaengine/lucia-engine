@@ -6380,6 +6380,21 @@ void TerrainModifierSystem::UpdateBakes(ECS::World& world)
                 // / splat; the GPU produces the sampled atlas height.
                 if (gpuEvalSkip && !tiled->GpuBakeBatch.Tiles.empty())
                 {
+                    if (tiled->Config.Base.Noise &&
+                        tiled->Config.Base.Erosion.Strength > 0.0f &&
+                        tiled->Config.Base.Erosion.Octaves > 0u)
+                    {
+                        ModifierGpu baseRow{};
+                        baseRow.Type = static_cast<uint32>(ModifierGpuType::BaseErosion);
+                        baseRow.ErosionStrength = tiled->Config.Base.Erosion.Strength;
+                        baseRow.ErosionFrequency = tiled->Config.Base.Erosion.Frequency;
+                        baseRow.ErosionDetail = tiled->Config.Base.Erosion.Detail;
+                        baseRow.ErosionGullyWeight = tiled->Config.Base.Erosion.GullyWeight;
+                        baseRow.ErosionEdgeRounding = tiled->Config.Base.Erosion.EdgeRounding;
+                        baseRow.ErosionFade = tiled->Config.Base.Erosion.Fade;
+                        baseRow.ErosionOctaves = tiled->Config.Base.Erosion.Octaves;
+                        gpuMods.insert(gpuMods.begin(), baseRow);
+                    }
                     tiled->GpuBakeBatch.Modifiers = std::move(gpuMods);
                     tiled->GpuBakeBatch.HeightScale = terrain.HeightScale;
                     tiled->GpuBakeBatch.TerrainOriginY = originY;

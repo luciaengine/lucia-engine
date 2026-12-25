@@ -45,6 +45,7 @@ const uint GE_RULE_KIND_SLOPE_DEGREES     = 0u;
 const uint GE_RULE_KIND_SLOPE_NORMALIZED  = 1u;
 const uint GE_RULE_KIND_HEIGHT_METERS     = 2u;
 const uint GE_RULE_KIND_NOISE             = 4u;
+const uint GE_RULE_KIND_CURVATURE         = 6u;
 
 // Mirror Components::TerrainRuleFalloffCurve.
 const uint GE_RULE_CURVE_CLAMPED_LINEAR = 0u;
@@ -122,6 +123,7 @@ struct GESurfaceRuleSample
     float WorldZ;
     float NoiseAnchorX;    // the bake frame's anchor: the noise reads it with the texel's frame position
     float NoiseAnchorZ;
+    float Curvature;       // signed local curvature remapped to [0, 1] (0 gully, 0.5 neutral, 1 ridge)
 };
 // GE_SURFACE_RULE_TYPES_END
 
@@ -391,12 +393,27 @@ float GE_SurfaceRuleNoise(float anchorX, float anchorZ, float x, float z, float 
 
 // ---- Row maths (mirror TerrainSurfaceRuleEval.h) -----------------------------
 
+const float GE_TERRAIN_CURVATURE_HALF_SCALE = 0.04f;
+
+// Mirror ComputeTerrainCurvature in TerrainSurfaceRuleEval.h.
+float GE_ComputeTerrainCurvature(float hC, float hL, float hR, float hD, float hU,
+                                 float spacingX, float spacingZ, float heightScale)
+{
+    float avgNeighbors = 0.25f * (hL + hR + hD + hU);
+    float avgSpacing = 0.5f * (spacingX + spacingZ);
+    if (!(avgSpacing > 0.0f))
+        return 0.5f;
+    float protrusion = (hC - avgNeighbors) * heightScale / avgSpacing;
+    return 0.5f + 0.5f * (protrusion / (abs(protrusion) + GE_TERRAIN_CURVATURE_HALF_SCALE));
+}
+
 // Build a texel's measurements from what the bake already has in hand (mirror
 // MakeTerrainRuleSample).
 GESurfaceRuleSample GE_MakeSurfaceRuleSample(float normalX, float normalY, float normalZ,
                                              float sampleHeight, float heightScale,
                                              float noiseAnchorX, float noiseAnchorZ,
-                                             float worldX, float worldZ)
+                                             float worldX, float worldZ,
+                                             float curvature)
 {
     GESurfaceRuleSample s;
     s.SlopeNormalized = 1.0f - max(normalY, 0.0f);
@@ -412,6 +429,7 @@ GESurfaceRuleSample GE_MakeSurfaceRuleSample(float normalX, float normalY, float
     s.WorldZ = worldZ;
     s.NoiseAnchorX = noiseAnchorX;
     s.NoiseAnchorZ = noiseAnchorZ;
+    s.Curvature = curvature;
     return s;
 }
 
@@ -422,6 +440,7 @@ float GE_SurfaceRuleConditionValue(uint kind, GESurfaceRuleSample s)
     if (kind == GE_RULE_KIND_SLOPE_NORMALIZED)  return s.SlopeNormalized;
     if (kind == GE_RULE_KIND_SLOPE_DEGREES)     return s.SlopeDegrees;
     if (kind == GE_RULE_KIND_HEIGHT_METERS)     return s.HeightMeters;
+    if (kind == GE_RULE_KIND_CURVATURE)         return s.Curvature;
     return 0.0f;
 }
 

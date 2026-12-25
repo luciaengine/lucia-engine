@@ -1079,8 +1079,48 @@ void RegisterTerrainModifierInspectors()
     });
 
     // ---- Noise effect ----
+    auto addErosionRows = [](const InspectorContext& ctx, const TerrainNoiseEffect* comp,
+                             ECS::World* w, ECS::EntityHandle e, Editor::EditorChangeNotifications* n) {
+        // Erosion block. Strength 0 leaves the noise untouched, so the rest of
+        // these rows only matter once it is raised off zero.
+        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
+            ctx.Parent, "Erosion", comp->ErosionStrength, w, e, n,
+            [](TerrainNoiseEffect& u, float v) { u.ErosionStrength = std::max(0.0f, v); },
+            "Gully carving strength (0 = off)");
+
+        AddComponentIntRowWithDrag<TerrainNoiseEffect>(
+            ctx.Parent, "Erosion Octaves", static_cast<int>(comp->ErosionOctaves), w, e, n,
+            [](TerrainNoiseEffect& u, int v) { u.ErosionOctaves = static_cast<uint32>(std::clamp(v, 0, 8)); },
+            "Gully octave count (more = finer branching)");
+
+        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
+            ctx.Parent, "Erosion Frequency", comp->ErosionFrequency, w, e, n,
+            [](TerrainNoiseEffect& u, float v) { u.ErosionFrequency = std::max(0.01f, v); },
+            "The largest gullies are the Feature Size divided by this value");
+
+        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
+            ctx.Parent, "Erosion Detail", comp->ErosionDetail, w, e, n,
+            [](TerrainNoiseEffect& u, float v) { u.ErosionDetail = std::clamp(v, 0.01f, 4.0f); },
+            "How tightly fine gullies keep to steep ground (lower = tighter)");
+
+        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
+            ctx.Parent, "Gully Weight", comp->ErosionGullyWeight, w, e, n,
+            [](TerrainNoiseEffect& u, float v) { u.ErosionGullyWeight = std::clamp(v, 0.0f, 2.0f); },
+            "How strongly gullies branch off each other");
+
+        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
+            ctx.Parent, "Edge Rounding", comp->ErosionEdgeRounding, w, e, n,
+            [](TerrainNoiseEffect& u, float v) { u.ErosionEdgeRounding = Math::Clamp01(v); },
+            "0 = crisp branching creases, 1 = rounded");
+
+        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
+            ctx.Parent, "Erosion Fade", comp->ErosionFade, w, e, n,
+            [](TerrainNoiseEffect& u, float v) { u.ErosionFade = Math::Clamp01(v); },
+            "Fade gullies out at peaks and valleys");
+    };
+
     InspectorRegistry::Get().RegisterComponentInspector<TerrainNoiseEffect>(
-        [](const InspectorContext& ctx)
+        [addErosionRows](const InspectorContext& ctx)
     {
         auto* comp = ctx.World->GetComponent<TerrainNoiseEffect>(ctx.Entity);
         if (!comp) return;
@@ -1095,6 +1135,7 @@ void RegisterTerrainModifierInspectors()
             AddOrphanEffectNotice(ctx);
             AddNoiseModeRow(ctx, comp->Mode);
             AddNoisePresetRow(ctx, comp->Preset);
+            addErosionRows(ctx, comp, w, e, n);
             AddGeneratedNoiseNoticeHost(ctx);
             return;
         }
@@ -1142,42 +1183,7 @@ void RegisterTerrainModifierInspectors()
             [](TerrainNoiseEffect& u, float v) { u.Persistence = Math::Clamp01(v); },
             "Amplitude multiplier per octave (typically 0.5)");
 
-        // Erosion block. Strength 0 leaves the noise untouched, so the rest of
-        // these rows only matter once it is raised off zero.
-        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
-            ctx.Parent, "Erosion", comp->ErosionStrength, w, e, n,
-            [](TerrainNoiseEffect& u, float v) { u.ErosionStrength = std::max(0.0f, v); },
-            "Gully carving strength (0 = off)");
-
-        AddComponentIntRowWithDrag<TerrainNoiseEffect>(
-            ctx.Parent, "Erosion Octaves", static_cast<int>(comp->ErosionOctaves), w, e, n,
-            [](TerrainNoiseEffect& u, int v) { u.ErosionOctaves = static_cast<uint32>(std::clamp(v, 0, 8)); },
-            "Gully octave count (more = finer branching)");
-
-        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
-            ctx.Parent, "Erosion Frequency", comp->ErosionFrequency, w, e, n,
-            [](TerrainNoiseEffect& u, float v) { u.ErosionFrequency = std::max(0.01f, v); },
-            "The largest gullies are the Feature Size divided by this value");
-
-        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
-            ctx.Parent, "Erosion Detail", comp->ErosionDetail, w, e, n,
-            [](TerrainNoiseEffect& u, float v) { u.ErosionDetail = std::clamp(v, 0.01f, 4.0f); },
-            "How tightly fine gullies keep to steep ground (lower = tighter)");
-
-        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
-            ctx.Parent, "Gully Weight", comp->ErosionGullyWeight, w, e, n,
-            [](TerrainNoiseEffect& u, float v) { u.ErosionGullyWeight = std::clamp(v, 0.0f, 2.0f); },
-            "How strongly gullies branch off each other");
-
-        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
-            ctx.Parent, "Edge Rounding", comp->ErosionEdgeRounding, w, e, n,
-            [](TerrainNoiseEffect& u, float v) { u.ErosionEdgeRounding = Math::Clamp01(v); },
-            "0 = crisp branching creases, 1 = rounded");
-
-        AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
-            ctx.Parent, "Erosion Fade", comp->ErosionFade, w, e, n,
-            [](TerrainNoiseEffect& u, float v) { u.ErosionFade = Math::Clamp01(v); },
-            "Fade gullies out at peaks and valleys");
+        addErosionRows(ctx, comp, w, e, n);
 
         AddClaimsRow(ctx, comp,
             "Stop at ground another volume has claimed, instead of roughening through it. Turn "

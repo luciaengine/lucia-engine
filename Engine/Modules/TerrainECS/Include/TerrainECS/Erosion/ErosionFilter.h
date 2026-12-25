@@ -17,9 +17,20 @@
 
 #include "Types/Types.h"
 
+namespace GameEngine::Mathematics
+{
+struct Vector2;
+}
+
 namespace GameEngine::Noise
 {
 struct NoiseFramePoint2D;
+}
+
+namespace GameEngine::Terrain
+{
+class HeightfieldData;
+struct TerrainNoiseStack;
 }
 
 namespace GameEngine::TerrainECS::Erosion
@@ -58,12 +69,47 @@ struct ErosionParams
     // How completely gullies fade out at peaks and valleys, where the flow
     // direction is undefined and unfaded stripes read as noise.
     float32 Fade;
+
+    bool operator==(const ErosionParams&) const = default;
 };
+
+// Result of evaluating the erosion filter at a point.
+// Ridge is in [0, 1]: < 0.5 marks concave gully creases, 0.5 is neutral, > 0.5 marks ridge crests.
+struct ErosionSample
+{
+    float32 Height = 0.0f;
+    float32 Ridge = 0.5f;
+};
+
+// fBM with the erosion filter applied, returning both height and ridge/gully mask.
+ErosionSample ErodedFBMNoise2DWithRidge(const Noise::NoiseFramePoint2D& point, float32 frequency,
+                                       float32 amplitude, uint32 octaves, uint32 seed,
+                                       float32 lacunarity, float32 persistence,
+                                       const ErosionParams& params);
 
 // fBM with the erosion filter applied, a pure function of the frame point. It is
 // the plain fBM when params.Strength <= 0; callers skip the call in that case.
 float32 ErodedFBMNoise2D(const Noise::NoiseFramePoint2D& point, float32 frequency, float32 amplitude,
                          uint32 octaves, uint32 seed, float32 lacunarity, float32 persistence,
                          const ErosionParams& params);
+
+// Base TerrainNoiseStack relief with the erosion filter applied, returning height and ridge/gully mask.
+ErosionSample ErodedBaseNoise2DWithRidge(const Terrain::TerrainNoiseStack& stack,
+                                         Mathematics::Vector2 anchor, Mathematics::Vector2 point,
+                                         float32 minResolvedCellMeters, const ErosionParams& params);
+
+// Base TerrainNoiseStack relief with the erosion filter applied.
+float32 ErodedBaseNoise2D(const Terrain::TerrainNoiseStack& stack, Mathematics::Vector2 anchor,
+                          Mathematics::Vector2 point, float32 minResolvedCellMeters,
+                          const ErosionParams& params);
+
+// Fills a region of a heightfield with ErodedBaseNoise2D (mirror HeightfieldData::FillRegionWithNoiseWorldSpace).
+void FillRegionWithErodedBaseNoise(Terrain::HeightfieldData& field,
+                                   const Terrain::TerrainNoiseStack& stack,
+                                   float32 anchorX, float32 anchorZ,
+                                   float32 worldOriginX, float32 worldOriginZ,
+                                   float32 worldSizeX, float32 worldSizeZ,
+                                   int32 minX, int32 minZ, int32 maxX, int32 maxZ,
+                                   float32 minResolvedCellMeters, const ErosionParams& params);
 
 } // namespace GameEngine::TerrainECS::Erosion

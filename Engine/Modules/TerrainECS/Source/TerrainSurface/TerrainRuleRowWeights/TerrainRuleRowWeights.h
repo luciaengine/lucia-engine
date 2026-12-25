@@ -71,6 +71,7 @@ class RuleRowWeights
     std::vector<float32> m_SlopeDegrees;
     std::vector<float32> m_HeightMeters;
     std::vector<float32> m_LatitudeDegrees;  // 0: a planar sample has no latitude
+    std::vector<float32> m_Curvature;        // 0.5: neutral curvature
 };
 
 } // namespace GameEngine::TerrainECS

@@ -202,8 +202,21 @@ std::optional<GeneratedNoiseRelief> ResolveGeneratedNoiseRelief(ECS::World& worl
     const ECS::EntityHandle volume = FindGeneratedNoiseVolume(world, GeneratedNoiseCandidates::SwitchedOn);
     if (!volume.IsValid())
         return std::nullopt;
-    return GeneratedNoiseRelief{world.GetComponent<Components::TerrainNoiseEffect>(volume)->Preset,
-                                world.GetComponent<Components::TerrainModifierVolume>(volume)->Weight};
+    const auto* noise = world.GetComponent<Components::TerrainNoiseEffect>(volume);
+    Erosion::ErosionParams erosion{};
+    if (noise->ErosionStrength > 0.0f && noise->ErosionOctaves > 0u)
+    {
+        erosion.Strength = noise->ErosionStrength;
+        erosion.Octaves = noise->ErosionOctaves;
+        erosion.Frequency = noise->ErosionFrequency;
+        erosion.Detail = noise->ErosionDetail;
+        erosion.GullyWeight = noise->ErosionGullyWeight;
+        erosion.EdgeRounding = noise->ErosionEdgeRounding;
+        erosion.Fade = noise->ErosionFade;
+    }
+    return GeneratedNoiseRelief{noise->Preset,
+                                world.GetComponent<Components::TerrainModifierVolume>(volume)->Weight,
+                                erosion};
 }
 
 } // namespace GameEngine::TerrainECS

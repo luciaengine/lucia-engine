@@ -25,6 +25,8 @@ struct TerrainProvisioningResult
 {
     /// Empty when the terrain was provisioned; otherwise why it was refused and how to fix it, and the entity is untouched.
     std::string Error;
+    /// The scene's default "Terrain Noise" volume, when this call spawned it; invalid otherwise.
+    ECS::EntityHandle NoiseVolume;
     /// The scene's default "Terrain Surface Rules" volume, when this call spawned it; invalid otherwise.
     ECS::EntityHandle SurfaceRulesVolume;
 };
