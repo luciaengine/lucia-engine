@@ -1165,6 +1165,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Hosting/HudPointer.cpp
     Source/Engine/Hosting/RuntimeHost.cpp)
 target_sources(Engine PRIVATE
+    Source/Engine/Loading/PortalPreloader.cpp
     Source/Engine/Loading/SceneLoader.cpp
     Source/Engine/Loading/SceneLoaderScriptApi.cpp
     Source/Engine/Loading/SceneLoadOperation.cpp)
@@ -2358,6 +2359,17 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     ge_set_output_tests(CameraRigTests)
     ge_stage_runtime_dependencies(CameraRigTests)
     add_test(NAME CameraRigTests COMMAND $<TARGET_FILE:CameraRigTests>)
+
+    add_executable(PortalPreloaderTests Tests/PortalPreloaderTests.cpp)
+    target_link_libraries(PortalPreloaderTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    set_target_properties(PortalPreloaderTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests"
+    )
+    ge_set_output_tests(PortalPreloaderTests)
+    ge_stage_runtime_dependencies(PortalPreloaderTests)
+    add_test(NAME PortalPreloaderTests COMMAND $<TARGET_FILE:PortalPreloaderTests>)
 
     # Engine tests: HLOD offline pipeline (clustering, benefit heuristic, .gehlod).
     add_executable(EngineHlodBakeTests
