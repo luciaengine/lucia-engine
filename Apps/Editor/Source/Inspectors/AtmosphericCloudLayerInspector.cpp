@@ -108,12 +108,12 @@ void RegisterAtmosphericCloudLayerInspector()
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Sky Fill", layer->SkyFill, w, e, n,
             undo, "Change Cloud Sky Fill",
             [](Layer& u, float v) { u.SkyFill = Math::Clamp01(v); },
-            0.48f, "How much of the open sky can be occupied", {}, 0.0f, 1.0f);
+            0.50f, "How much of the open sky can be occupied", {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Vapor Mass", layer->VaporMass, w, e, n,
             undo, "Change Cloud Vapor Mass",
             [](Layer& u, float v) { u.VaporMass = Math::Clamp01(v); },
-            0.62f, "Overall visual weight of the layer", {}, 0.0f, 1.0f);
+            0.58f, "Overall visual weight of the layer", {}, 0.0f, 1.0f);
 
         {
             const InspectorUI::ColorSwatchRow swatchRow = InspectorUI::AddColorSwatchRow(
@@ -173,27 +173,27 @@ void RegisterAtmosphericCloudLayerInspector()
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Floor Height (m)", layer->FloorHeight, w, e, n,
             undo, "Change Cloud Floor Height",
             [](Layer& u, float v) { u.FloorHeight = std::max(0.0f, v); },
-            900.0f, "Lower visual altitude for the volume", {}, 0.0f, 20000.0f);
+            1100.0f, "Lower visual altitude for the volume", {}, 0.0f, 20000.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Layer Depth (m)", layer->LayerDepth, w, e, n,
             undo, "Change Cloud Layer Depth",
             [](Layer& u, float v) { u.LayerDepth = std::max(1.0f, v); },
-            1800.0f, "Vertical span of the volume", {}, 1.0f, 40000.0f);
+            1600.0f, "Vertical span of the volume", {}, 1.0f, 40000.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Body Frequency", layer->BodyFrequency, w, e, n,
             undo, "Change Cloud Body Frequency",
             [](Layer& u, float v) { u.BodyFrequency = std::max(0.01f, v); },
-            0.72f, "Large form pattern frequency", {}, 0.01f, 12.0f);
+            0.68f, "Large form pattern frequency", {}, 0.01f, 12.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Edge Frequency", layer->EdgeFrequency, w, e, n,
             undo, "Change Cloud Edge Frequency",
             [](Layer& u, float v) { u.EdgeFrequency = std::max(0.01f, v); },
-            3.2f, "Smaller breakup pattern frequency", {}, 0.01f, 24.0f);
+            2.8f, "Smaller breakup pattern frequency", {}, 0.01f, 24.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Edge Breakup", layer->EdgeBreakup, w, e, n,
             undo, "Change Cloud Edge Breakup",
             [](Layer& u, float v) { u.EdgeBreakup = Math::Clamp01(v); },
-            0.58f, "How strongly small patterns carve the edges", {}, 0.0f, 1.0f);
+            0.62f, "How strongly small patterns carve the edges", {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Drift Angle (deg)", layer->DriftAngle, w, e, n,
             undo, "Change Cloud Drift Angle",
@@ -213,17 +213,17 @@ void RegisterAtmosphericCloudLayerInspector()
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Sky Bounce", layer->SkyBounce, w, e, n,
             undo, "Change Cloud Sky Bounce",
             [](Layer& u, float v) { u.SkyBounce = std::clamp(v, 0.0f, 2.0f); },
-            0.32f, "Ambient sky light mixed into the cloud color", {}, 0.0f, 2.0f);
+            0.45f, "Ambient sky light mixed into the cloud color", {}, 0.0f, 2.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Rim Boost", layer->RimBoost, w, e, n,
             undo, "Change Cloud Rim Boost",
             [](Layer& u, float v) { u.RimBoost = std::clamp(v, 0.0f, 2.0f); },
-            0.42f, "Brightening on thinner lit edges", {}, 0.0f, 2.0f);
+            0.55f, "Brightening on thinner lit edges", {}, 0.0f, 2.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "Occlusion", layer->Occlusion, w, e, n,
             undo, "Change Cloud Occlusion",
             [](Layer& u, float v) { u.Occlusion = Math::Clamp01(v); },
-            0.55f, "Self-shadowing amount for heavier regions", {}, 0.0f, 1.0f);
+            0.52f, "Self-shadowing amount for heavier regions", {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Layer>(ctx.Parent, "History Weight", layer->HistoryWeight, w, e, n,
             undo, "Change Cloud History Weight",
