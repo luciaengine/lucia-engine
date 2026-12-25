@@ -28,20 +28,28 @@ namespace GameEngine::Profiling
 
 #if GE_ENABLE_CPU_PROFILING
 
-// Lightweight CPU profiler intended for quick, opt-in editor diagnostics.
+// Lightweight lock-free CPU profiler for opt-in editor diagnostics and
+// multi-thread frame timelines.
+// Clean-room design inspired by the per-thread stream architecture in
+// EmbarkStudios/puffin (MIT OR Apache-2.0, https://github.com/EmbarkStudios/puffin).
 // - Disabled by default.
-// - Uses simple inclusive-time accumulation per named scope.
-// - Designed to be safe to call from any thread (internal mutex), but expected
-//   to be used primarily on the main thread.
+// - Each thread writes ScopeEvent records to its own lock-free SPSC ring buffer
+//   with zero mutex locks and zero heap allocations on the hot path.
+// - BeginFrame() drains every thread's ring into completed frame snapshots
+//   (flat aggregates, main-thread call tree, and per-thread timelines).
 //
 // Inline here: accessors that only read or write a scalar or atomic member.
-// In CpuProfiler.cpp: everything touching owned storage — the sample map, the
-// call tree, the frame history, the mutex — or the thread-local scope stack, so
-// one process has one set of state. See the Get() definition for why.
+// In CpuProfiler.cpp: everything touching owned storage — the stream registry,
+// the sample maps, the call tree, the frame history, the mutex — or the
+// thread-local stream/scope stack, so one process has one set of state. See
+// the Get() definition for why.
 class CpuProfiler
 {
   public:
     using Clock = std::chrono::steady_clock;
+
+    static constexpr std::size_t kThreadEventRingCapacity = 16384u;
+    static constexpr std::size_t kThreadNameCapacity = 64u;
 
     struct Sample
     {
@@ -50,10 +58,26 @@ class CpuProfiler
         // How many of `count` were recorded from a thread other than the main
         // one. Zero means the scope only ever ran on the main thread; equal to
         // count means it never did (an ECS system dispatched to a job worker);
-        // in between means both. Off-main scopes reach this aggregate and
-        // nothing else — the call tree is main-thread only — so without this a
-        // reader cannot tell a worker's cost from the main thread's.
+        // in between means both.
         std::uint32_t offMainCount = 0;
+    };
+
+    struct TimelineSpan
+    {
+        std::string name;
+        std::int64_t startNs = 0;
+        std::int64_t endNs = 0;
+        double durationMs = 0.0;
+        std::uint32_t depth = 0;
+    };
+
+    struct ThreadTimeline
+    {
+        std::uint64_t threadIdHash = 0;
+        std::string threadName;
+        bool isMainThread = false;
+        std::uint64_t droppedEvents = 0;
+        std::vector<TimelineSpan> spans;
     };
 
     // Node in the per-frame main-thread call tree. Children are kept in a
@@ -172,8 +196,32 @@ class CpuProfiler
     // is disabled, like the call tree and the history.
     void CopyFrameSamples(std::vector<std::pair<std::string_view, Sample>>& out);
 
+    // Copy the last completed frame's per-thread timeline lanes (main thread
+    // first, followed by worker threads ordered by thread hash).
+    void CopyFrameTimelines(std::vector<ThreadTimeline>& out) const;
+
+    // Total events dropped across all thread rings because a ring filled before
+    // BeginFrame() drained it.
+    std::uint64_t GetDroppedEventCount() const;
+
+    // Assign a human-readable name to the calling thread's event stream.
+    void SetCurrentThreadName(const char* name);
+
+    // Lock-free hot-path helpers used by ScopedCpuProfile.
+    std::uint32_t EnterThreadScope();
+    void ExitThreadScopeAndRecord(std::string_view name,
+                                  Clock::time_point start,
+                                  Clock::time_point end,
+                                  std::uint32_t depth,
+                                  bool offMainThread);
+
   private:
+    struct ThreadEventStream;
+
     CpuProfiler() = default;
+
+    std::shared_ptr<ThreadEventStream> AcquireCurrentThreadStream();
+    void DrainStreamsIntoCompletedFrame();
 
     // Preorder walk of the tree emitting a flat row per node. Children are
     // sorted by totalMs descending so hot paths land at the top of each
@@ -182,14 +230,18 @@ class CpuProfiler
 
     std::atomic<bool> m_Enabled{false};
     std::atomic<bool> m_DumpRequested{false};
+    std::atomic<std::uint64_t> m_DroppedEventsTotal{0};
 
     mutable std::mutex m_Mutex;
+    mutable std::mutex m_StreamRegistryMutex;
+    std::vector<std::shared_ptr<ThreadEventStream>> m_Streams;
+    std::vector<ThreadTimeline> m_LastFrameTimelines;
+    std::int64_t m_FrameAnchorNs = 0;
+    std::atomic<bool> m_FrameAnchorKnown{false};
 
     // Flat per-scope aggregate, double-buffered for the same reason as the
-    // call tree below: m_FrameSamples is the live frame, m_LastFrameSamples is
-    // the completed one every reader gets. BeginFrame swaps them rather than
-    // clearing, so both bucket arrays stay alive and a steady-state frame
-    // allocates nothing; a frame that adds a scope name still rehashes.
+    // call tree below: m_FrameSamples receives direct AddSample() calls while
+    // BeginFrame() merges drained lock-free thread rings into m_LastFrameSamples.
     std::unordered_map<std::string_view, Sample> m_FrameSamples;
     std::unordered_map<std::string_view, Sample> m_LastFrameSamples;
 
@@ -257,6 +309,24 @@ class CpuProfiler
         std::vector<TreeRow> rows;
     };
 
+    struct TimelineSpan
+    {
+        std::string name;
+        std::int64_t startNs = 0;
+        std::int64_t endNs = 0;
+        double durationMs = 0.0;
+        std::uint32_t depth = 0;
+    };
+
+    struct ThreadTimeline
+    {
+        std::uint64_t threadIdHash = 0;
+        std::string threadName;
+        bool isMainThread = false;
+        std::uint64_t droppedEvents = 0;
+        std::vector<TimelineSpan> spans;
+    };
+
     static constexpr std::size_t kFrameHistorySize = 600;
 
     // Out-of-line for the same single-instance reason as the enabled build; the
@@ -275,6 +345,11 @@ class CpuProfiler
     void PopScope(double) {}
     void CopyFrameSamples(std::vector<std::pair<std::string_view, Sample>>& out) { out.clear(); }
     void CopyFrameTree(std::vector<TreeRow>& out) { out.clear(); }
+    void CopyFrameTimelines(std::vector<ThreadTimeline>& out) const { out.clear(); }
+    std::uint64_t GetDroppedEventCount() const { return 0; }
+    void SetCurrentThreadName(const char*) {}
+    std::uint32_t EnterThreadScope() { return 0; }
+    void ExitThreadScopeAndRecord(std::string_view, Clock::time_point, Clock::time_point, std::uint32_t, bool) {}
 
     std::size_t GetFrameHistorySize() const { return 0; }
     void CopyFrameHistoryTotals(std::vector<float>& out) const { out.clear(); }
@@ -304,9 +379,10 @@ class ScopedCpuProfile
         if (!prof.IsEnabled())
             return;
         m_Active = true;
+        m_Depth = prof.EnterThreadScope();
         m_Start = CpuProfiler::Clock::now();
-        // Main-thread scopes also populate the call tree; off-main-thread
-        // scopes only feed the flat sample map.
+        // Main-thread scopes also populate the call tree; all threads emit into
+        // their own lock-free event stream with zero mutex contention.
         if (prof.IsMainThread())
         {
             prof.PushScope(m_Name);
@@ -319,11 +395,13 @@ class ScopedCpuProfile
         if (!m_Active)
             return;
         const auto end = CpuProfiler::Clock::now();
-        const double ms = std::chrono::duration<double, std::milli>(end - m_Start).count();
         auto& prof = CpuProfiler::Get();
         if (m_InTree)
+        {
+            const double ms = std::chrono::duration<double, std::milli>(end - m_Start).count();
             prof.PopScope(ms);
-        prof.AddSample(m_Name, ms, !m_InTree);
+        }
+        prof.ExitThreadScopeAndRecord(m_Name, m_Start, end, m_Depth, !m_InTree);
     }
 
     ScopedCpuProfile(const ScopedCpuProfile&) = delete;
@@ -336,6 +414,7 @@ class ScopedCpuProfile
     ScopedNvtxRange m_Nvtx;
     std::string_view m_Name;
     CpuProfiler::Clock::time_point m_Start{};
+    std::uint32_t m_Depth = 0;
     bool m_Active = false;
     bool m_InTree = false;
 };

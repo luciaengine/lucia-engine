@@ -1,32 +1,54 @@
 #include "Core/CpuProfiler.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
 #include <utility>
 
 namespace GameEngine::Profiling
 {
 
+namespace
+{
+constexpr std::size_t kThreadEventRingMask = CpuProfiler::kThreadEventRingCapacity - 1u;
+static_assert((CpuProfiler::kThreadEventRingCapacity & kThreadEventRingMask) == 0u,
+              "kThreadEventRingCapacity must be a power of two");
+
+std::int64_t ToNanoseconds(CpuProfiler::Clock::time_point tp)
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count();
+}
+} // namespace
+
+// Fixed-size single-producer single-consumer event ring owned by one thread
+// and drained by the main thread in BeginFrame().
+struct CpuProfiler::ThreadEventStream
+{
+    struct ScopeEvent
+    {
+        std::string_view name;
+        std::int64_t startNs = 0;
+        std::int64_t endNs = 0;
+        std::uint32_t depth = 0;
+        std::uint32_t offMain = 0;
+    };
+
+    std::uint64_t threadIdHash = 0;
+    std::thread::id threadId{};
+    std::array<char, kThreadNameCapacity> threadName{};
+    std::atomic<std::uint32_t> nameVersion{0};
+    std::atomic<bool> alive{true};
+    std::atomic<std::uint64_t> writeIndex{0};
+    std::atomic<std::uint64_t> readIndex{0};
+    std::atomic<std::uint64_t> droppedEvents{0};
+    std::array<ScopeEvent, kThreadEventRingCapacity> events{};
+};
+
 // Defined here rather than header-inline so the function-local static has
-// exactly ONE storage location: inside Engine.dll's data segment, exported via
-// the generated exports.def. Every module that links Engine's import lib
-// (Editor.exe, its panels, the debug server) resolves this same instance, so
-// scopes recorded from Engine.dll — UIManager, SceneTlas, AssetManager,
-// RenderServices, and every terrain system — are visible to the editor-side
-// panel and get_cpu_profiler handler that read them. When Get() was
-// header-inline each linked image compiled its own function-local static: the
-// editor armed and read its own instance while Application::MainLoop cleared
-// frames on Engine.dll's, so the flat list held only Apps/Editor scopes and
-// accumulated forever, and the call tree stayed empty because BeginFrame never
-// ran on the instance that was armed. Same failure and same fix as
-// DebugMetrics::Get() (see DebugMetrics.cpp).
-//
-// KNOWN LIMIT: GameEngine.Native.dll statically links its own copy of Engine
-// (GE_SCRIPTING_STATIC), so code executing inside that DLL still sees a separate
-// CpuProfiler instance. This is the pre-existing dual-static family; if a
-// script-side producer ever needs to publish into the shared instance, the
-// GE_SetHost* redirection pattern would apply. Intentionally not addressed here.
+// exactly ONE storage location: inside Engine.dll's data segment.
 CpuProfiler& CpuProfiler::Get()
 {
     static CpuProfiler s;
@@ -35,11 +57,105 @@ CpuProfiler& CpuProfiler::Get()
 
 #if GE_ENABLE_CPU_PROFILING
 
-// One definition, in Engine.dll, for the same reason as Get(): a header-inline
-// PushScope would give each image its own thread_local stack, so a nested
-// engine scope would attach to the tree root instead of the editor scope that
-// called it.
 thread_local std::vector<CpuProfiler::CallNode*> CpuProfiler::t_ScopeStack{};
+
+namespace
+{
+// Helper struct stored per-thread inside AcquireCurrentThreadStream()'s
+// function-local thread_local (which has access to private ThreadEventStream).
+struct ThreadStreamState
+{
+    std::shared_ptr<void> keepAlive;
+    void* raw = nullptr;
+    CpuProfiler* owner = nullptr;
+    std::uint32_t depth = 0;
+    std::atomic<bool>* aliveFlag = nullptr;
+
+    ~ThreadStreamState()
+    {
+        if (aliveFlag)
+            aliveFlag->store(false, std::memory_order_release);
+    }
+};
+
+thread_local ThreadStreamState t_ThreadStream{};
+} // namespace
+
+std::shared_ptr<CpuProfiler::ThreadEventStream> CpuProfiler::AcquireCurrentThreadStream()
+{
+    if (t_ThreadStream.raw && t_ThreadStream.owner == this)
+        return std::static_pointer_cast<ThreadEventStream>(t_ThreadStream.keepAlive);
+
+    auto stream = std::make_shared<ThreadEventStream>();
+    stream->threadId = std::this_thread::get_id();
+    stream->threadIdHash = std::hash<std::thread::id>{}(stream->threadId);
+    const char* defaultName = IsMainThread() ? "Main" : "Worker";
+    std::snprintf(stream->threadName.data(), stream->threadName.size(), "%s", defaultName);
+    stream->nameVersion.store(1u, std::memory_order_release);
+
+    {
+        std::scoped_lock lock(m_StreamRegistryMutex);
+        m_Streams.push_back(stream);
+    }
+    t_ThreadStream.keepAlive = stream;
+    t_ThreadStream.raw = stream.get();
+    t_ThreadStream.aliveFlag = &stream->alive;
+    t_ThreadStream.owner = this;
+    t_ThreadStream.depth = 0u;
+    return stream;
+}
+
+void CpuProfiler::SetCurrentThreadName(const char* name)
+{
+    if (!name || name[0] == '\0')
+        return;
+    if (!t_ThreadStream.raw || t_ThreadStream.owner != this)
+        (void)AcquireCurrentThreadStream();
+    auto* stream = static_cast<ThreadEventStream*>(t_ThreadStream.raw);
+    if (!stream)
+        return;
+    stream->nameVersion.fetch_add(1u, std::memory_order_acq_rel); // odd = writing
+    std::snprintf(stream->threadName.data(), stream->threadName.size(), "%s", name);
+    stream->nameVersion.fetch_add(1u, std::memory_order_release); // even = stable
+}
+
+std::uint32_t CpuProfiler::EnterThreadScope()
+{
+    if (!t_ThreadStream.raw || t_ThreadStream.owner != this)
+        (void)AcquireCurrentThreadStream();
+    return t_ThreadStream.depth++;
+}
+
+void CpuProfiler::ExitThreadScopeAndRecord(std::string_view name,
+                                           Clock::time_point start,
+                                           Clock::time_point end,
+                                           std::uint32_t depth,
+                                           bool offMainThread)
+{
+    if (t_ThreadStream.depth > 0u)
+        --t_ThreadStream.depth;
+    if (name.empty())
+        return;
+    auto* stream = static_cast<ThreadEventStream*>(t_ThreadStream.raw);
+    if (!stream || t_ThreadStream.owner != this)
+        return;
+
+    const std::uint64_t w = stream->writeIndex.load(std::memory_order_relaxed);
+    const std::uint64_t r = stream->readIndex.load(std::memory_order_acquire);
+    if (w - r >= kThreadEventRingCapacity)
+    {
+        stream->droppedEvents.fetch_add(1u, std::memory_order_relaxed);
+        return;
+    }
+
+    ThreadEventStream::ScopeEvent& slot = stream->events[w & kThreadEventRingMask];
+    slot.name = name;
+    slot.startNs = ToNanoseconds(start);
+    slot.endNs = ToNanoseconds(end);
+    slot.depth = depth;
+    slot.offMain = offMainThread ? 1u : 0u;
+    stream->writeIndex.store(w + 1u, std::memory_order_release);
+}
 
 CpuProfiler::CallNode* CpuProfiler::PushScope(std::string_view name)
 {
@@ -78,6 +194,17 @@ void CpuProfiler::CopyFrameTree(std::vector<TreeRow>& out)
     FlattenTreeInto(m_LastFrameRoot, 0, out);
 }
 
+void CpuProfiler::CopyFrameTimelines(std::vector<ThreadTimeline>& out) const
+{
+    std::scoped_lock lock(m_Mutex);
+    out = m_LastFrameTimelines;
+}
+
+std::uint64_t CpuProfiler::GetDroppedEventCount() const
+{
+    return m_DroppedEventsTotal.load(std::memory_order_relaxed);
+}
+
 std::size_t CpuProfiler::GetFrameHistorySize() const
 {
     std::scoped_lock lock(m_Mutex);
@@ -114,43 +241,134 @@ void CpuProfiler::ClearFrameHistory()
     m_FrameHistory.clear();
 }
 
+void CpuProfiler::DrainStreamsIntoCompletedFrame()
+{
+    std::vector<std::shared_ptr<ThreadEventStream>> snapshot;
+    {
+        std::scoped_lock lock(m_StreamRegistryMutex);
+        snapshot = m_Streams;
+    }
+
+    const std::int64_t anchorNs = m_FrameAnchorKnown.load(std::memory_order_acquire) ? m_FrameAnchorNs : 0;
+    std::vector<ThreadTimeline> timelines;
+    std::uint64_t totalDropped = 0u;
+
+    // m_Mutex is already held by BeginFrame().
+    for (const auto& stream : snapshot)
+    {
+        if (!stream)
+            continue;
+
+        const std::uint64_t dropped = stream->droppedEvents.load(std::memory_order_relaxed);
+        totalDropped += dropped;
+
+        const std::uint64_t r = stream->readIndex.load(std::memory_order_relaxed);
+        const std::uint64_t w = stream->writeIndex.load(std::memory_order_acquire);
+        const std::uint64_t count = w - r;
+        if (count == 0u)
+            continue;
+
+        ThreadTimeline timeline;
+        timeline.threadIdHash = stream->threadIdHash;
+        timeline.isMainThread = (stream->threadId == m_MainThreadId);
+        timeline.droppedEvents = dropped;
+        char nameBuf[kThreadNameCapacity]{};
+        std::memcpy(nameBuf, stream->threadName.data(), kThreadNameCapacity - 1u);
+        if (timeline.isMainThread && std::strcmp(nameBuf, "Worker") == 0)
+            timeline.threadName = "Main";
+        else
+            timeline.threadName = nameBuf;
+
+        timeline.spans.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(count, kThreadEventRingCapacity)));
+
+        for (std::uint64_t i = r; i < w; ++i)
+        {
+            const ThreadEventStream::ScopeEvent& ev = stream->events[i & kThreadEventRingMask];
+            const std::int64_t startRel = ev.startNs - anchorNs;
+            const std::int64_t endRel = ev.endNs - anchorNs;
+            const double ms = static_cast<double>(std::max<std::int64_t>(0, ev.endNs - ev.startNs)) * 1.0e-6;
+
+            Sample& s = m_LastFrameSamples[ev.name];
+            s.totalMs += ms;
+            s.count += 1u;
+            if (ev.offMain != 0u)
+                s.offMainCount += 1u;
+
+            TimelineSpan span;
+            span.name.assign(ev.name.data(), ev.name.size());
+            span.startNs = startRel;
+            span.endNs = endRel;
+            span.durationMs = ms;
+            span.depth = ev.depth;
+            timeline.spans.push_back(std::move(span));
+        }
+
+        stream->readIndex.store(w, std::memory_order_release);
+        std::sort(timeline.spans.begin(), timeline.spans.end(),
+                  [](const TimelineSpan& a, const TimelineSpan& b) {
+                      if (a.startNs != b.startNs)
+                          return a.startNs < b.startNs;
+                      return a.depth < b.depth;
+                  });
+        timelines.push_back(std::move(timeline));
+    }
+
+    std::sort(timelines.begin(), timelines.end(),
+              [](const ThreadTimeline& a, const ThreadTimeline& b) {
+                  if (a.isMainThread != b.isMainThread)
+                      return a.isMainThread;
+                  return a.threadIdHash < b.threadIdHash;
+              });
+
+    m_LastFrameTimelines = std::move(timelines);
+    m_DroppedEventsTotal.store(totalDropped, std::memory_order_relaxed);
+
+    // Reclaim fully drained dead worker streams.
+    {
+        std::scoped_lock lock(m_StreamRegistryMutex);
+        m_Streams.erase(
+            std::remove_if(m_Streams.begin(), m_Streams.end(),
+                           [](const std::shared_ptr<ThreadEventStream>& s) {
+                               if (!s)
+                                   return true;
+                               if (s->alive.load(std::memory_order_acquire))
+                                   return false;
+                               const std::uint64_t r = s->readIndex.load(std::memory_order_relaxed);
+                               const std::uint64_t w = s->writeIndex.load(std::memory_order_acquire);
+                               return r == w;
+                           }),
+            m_Streams.end());
+    }
+}
+
 void CpuProfiler::BeginFrame()
 {
-    // Record the main thread id the first time BeginFrame runs. The app
-    // loop is single-threaded and calls this from the main thread, which
-    // gives us a stable anchor for IsMainThread() without an explicit
-    // initialization step.
     if (!m_MainThreadKnown.load(std::memory_order_acquire))
     {
         m_MainThreadId = std::this_thread::get_id();
         m_MainThreadKnown.store(true, std::memory_order_release);
     }
+    if (!m_FrameAnchorKnown.load(std::memory_order_acquire))
+    {
+        m_FrameAnchorNs = ToNanoseconds(Clock::now());
+        m_FrameAnchorKnown.store(true, std::memory_order_release);
+    }
 
     if (!IsEnabled())
         return;
+
     std::scoped_lock lock(m_Mutex);
 
-    // Swap, don't clear: readers get the frame that just finished, because
-    // every one of them wants a whole frame and the debug server is pumped at
-    // the very top of the frame — microseconds after this point, with nothing
-    // yet recorded in the live map. The swap also hands m_FrameSamples the
-    // other map's buckets, so the clear below keeps that capacity and a
-    // steady-state frame costs no allocation.
+    // Swap direct AddSample() calls into the completed map, then merge every
+    // lock-free per-thread ring buffer into m_LastFrameSamples and timelines.
     m_LastFrameSamples.swap(m_FrameSamples);
     m_FrameSamples.clear();
+    DrainStreamsIntoCompletedFrame();
 
-    // Move the just-finished frame into the readable buffer so panels
-    // always see a fully-popped tree. Reset the live tree for the new
-    // frame. The scope stack should be empty at this point — BeginFrame
-    // is called between frames, outside any profiled scope.
     m_LastFrameRoot = std::move(m_FrameRoot);
     m_FrameRoot = CallNode{};
     t_ScopeStack.clear();
 
-    // Push the just-finished frame into the ring history so panels can
-    // scrub across past frames. Skip the very first BeginFrame after
-    // enable: at that moment m_LastFrameRoot is empty and would add a
-    // zero-entry spike.
     if (!m_LastFrameRoot.children.empty())
     {
         FrameHistoryEntry entry;
@@ -184,8 +402,6 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
     if (!enabled && !dumpPending)
         return false;
 
-    // Track worst frame since last dump (so users can dump *after* an interaction
-    // and still capture the spike).
     std::vector<std::pair<std::string_view, Sample>> worstSnap;
     double worstScore = 0.0;
     std::string worstMaxName;
@@ -197,11 +413,10 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
 
         if (enabled)
         {
-            // Compute score for the current frame. Prefer overall EditorApplication.Update time
-            // when present; otherwise use max single-scope time.
+            const auto& sourceSamples = m_FrameSamples.empty() ? m_LastFrameSamples : m_FrameSamples;
             double frameMaxMs = 0.0;
             std::string_view frameMaxName;
-            for (const auto& kv : m_FrameSamples)
+            for (const auto& kv : sourceSamples)
             {
                 if (kv.second.totalMs > frameMaxMs)
                 {
@@ -210,7 +425,7 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
                 }
             }
             double frameScore = frameMaxMs;
-            if (auto it = m_FrameSamples.find("EditorApplication.Update"); it != m_FrameSamples.end())
+            if (auto it = sourceSamples.find("EditorApplication.Update"); it != sourceSamples.end())
             {
                 frameScore = it->second.totalMs;
             }
@@ -222,16 +437,14 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
                 m_WorstFrameMaxMs = frameMaxMs;
                 m_WorstFrameMaxName.assign(frameMaxName.data(), frameMaxName.size());
                 m_WorstFrameSnap.clear();
-                m_WorstFrameSnap.reserve(m_FrameSamples.size());
-                for (const auto& kv : m_FrameSamples)
+                m_WorstFrameSnap.reserve(sourceSamples.size());
+                for (const auto& kv : sourceSamples)
                 {
                     m_WorstFrameSnap.emplace_back(kv.first, kv.second);
                 }
             }
         }
 
-        // Only consume the pending flag once there's data to dump, so a
-        // dump requested with an empty history doesn't get silently eaten.
         if (m_DumpRequested.load(std::memory_order_relaxed) && m_HasWorstFrame)
         {
             m_DumpRequested.store(false, std::memory_order_relaxed);
@@ -245,7 +458,6 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
             worstMaxMs = m_WorstFrameMaxMs;
             pendingContext = std::move(m_PendingDumpContext);
 
-            // Reset worst tracking so the next dump captures the next spike window.
             m_HasWorstFrame = false;
             m_WorstFrameScore = 0.0;
             m_WorstFrameMaxMs = 0.0;
@@ -255,18 +467,12 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
         }
     }
 
-    if (!doDump)
-        return false;
-
-    if (!logLine)
+    if (!doDump || !logLine)
         return false;
 
     if (!pendingContext.empty())
-    {
         logLine(pendingContext);
-    }
 
-    // Sort worst frame snapshot by total time (descending).
     std::sort(worstSnap.begin(), worstSnap.end(),
               [](const auto& a, const auto& b) { return a.second.totalMs > b.second.totalMs; });
 
@@ -280,8 +486,6 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
         logLine(hdr);
     }
 
-    // Limit output by default to keep logs usable; can be overridden with
-    // GE_CPU_PROF_MAX_LINES (e.g., 200). Use 0 to print all.
     std::size_t maxLines = 64;
     if (const char* env = std::getenv("GE_CPU_PROF_MAX_LINES"))
     {
@@ -290,9 +494,7 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
             char* end = nullptr;
             const long v = std::strtol(env, &end, 10);
             if (end != env && v >= 0)
-            {
-                maxLines = (std::size_t)v;
-            }
+                maxLines = static_cast<std::size_t>(v);
         }
     }
 
@@ -300,14 +502,11 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
     for (std::size_t i = 0; i < n; ++i)
     {
         const auto& [name, s] = worstSnap[i];
-        // Format without iostream (avoid allocations); caller can provide a logger that formats.
-        // We emit a simple line that can be pasted back to the assistant.
-        // Example: "  12.34 ms  x120  TransformTool.ApplyTranslationDelta"
         char buf[256];
         std::snprintf(buf, sizeof(buf), "  %7.2f ms  x%u  %.*s",
                       s.totalMs,
-                      (unsigned)s.count,
-                      (int)name.size(),
+                      static_cast<unsigned>(s.count),
+                      static_cast<int>(name.size()),
                       name.data());
         logLine(buf);
     }
@@ -323,9 +522,7 @@ bool CpuProfiler::EndFrameAndTryDumpToLog(std::function<void(std::string_view)> 
 
 void CpuProfiler::AddSample(std::string_view name, double ms, bool offMainThread)
 {
-    if (!IsEnabled())
-        return;
-    if (name.empty())
+    if (!IsEnabled() || name.empty())
         return;
     std::scoped_lock lock(m_Mutex);
     Sample& s = m_FrameSamples[name];
@@ -341,9 +538,7 @@ void CpuProfiler::CopyFrameSamples(std::vector<std::pair<std::string_view, Sampl
     std::scoped_lock lock(m_Mutex);
     out.reserve(m_LastFrameSamples.size());
     for (const auto& kv : m_LastFrameSamples)
-    {
         out.emplace_back(kv.first, kv.second);
-    }
 }
 
 void CpuProfiler::FlattenTreeInto(const CallNode& node, int depth, std::vector<TreeRow>& out)

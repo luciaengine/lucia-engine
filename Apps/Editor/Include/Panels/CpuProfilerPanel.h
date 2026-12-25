@@ -55,6 +55,7 @@ class CpuProfilerPanel : public DockPanel {
     void ClearCursor();
     void TogglePause();
     void UpdateHeaderLabel();
+    void RefreshThreadLanes();
     void UpdateSortHeaderLabels();
     void OnSortHeaderClicked(SortColumn column);
     void OnRowsKeyDown(UIEvent& e);
@@ -70,6 +71,7 @@ class CpuProfilerPanel : public DockPanel {
     Label* m_SortCallsLabel = nullptr;
     ScrollView* m_RowsScroll = nullptr;
     UIElement* m_RowsContainer = nullptr;
+    UIElement* m_ThreadLanesContainer = nullptr;
     ChartView* m_Chart = nullptr;
     std::string m_SelectedScopeName;
 

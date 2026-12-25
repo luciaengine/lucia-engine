@@ -131,6 +131,11 @@ void CpuProfilerPanel::BuildUI()
     AddChild(std::move(chart));
     AttachChartScrubHandlers();
 
+    auto threadLanes = std::make_unique<UIElement>();
+    threadLanes->AddClass("cpu-profiler-threads");
+    m_ThreadLanesContainer = threadLanes.get();
+    AddChild(std::move(threadLanes));
+
     // Scope list header row — clickable column labels for sorting.
     auto listHeader = std::make_unique<UIElement>();
     listHeader->AddClass("cpu-profiler-list-header");
@@ -329,6 +334,43 @@ void CpuProfilerPanel::Update()
     }
 
     RefreshRows();
+    RefreshThreadLanes();
+}
+
+void CpuProfilerPanel::RefreshThreadLanes()
+{
+    if (!m_ThreadLanesContainer)
+        return;
+    std::vector<Profiling::CpuProfiler::ThreadTimeline> timelines;
+    Profiling::CpuProfiler::Get().CopyFrameTimelines(timelines);
+    m_ThreadLanesContainer->RemoveAllChildren();
+    for (const auto& t : timelines)
+    {
+        auto lane = std::make_unique<UIElement>();
+        lane->AddClass("cpu-profiler-thread-lane");
+
+        auto nameLabel = std::make_unique<Label>();
+        nameLabel->AddClass("cpu-profiler-thread-name");
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%s (%zu spans)",
+                      t.threadName.empty() ? (t.isMainThread ? "Main" : "Worker") : t.threadName.c_str(),
+                      t.spans.size());
+        nameLabel->SetText(buf);
+        lane->AddChild(std::move(nameLabel));
+
+        double totalMs = 0.0;
+        for (const auto& sp : t.spans)
+        {
+            if (sp.depth == 0u)
+                totalMs += sp.durationMs;
+        }
+        auto timeLabel = std::make_unique<Label>();
+        timeLabel->AddClass("cpu-profiler-thread-time");
+        timeLabel->SetText(FormatMs(totalMs));
+        lane->AddChild(std::move(timeLabel));
+
+        m_ThreadLanesContainer->AddChild(std::move(lane));
+    }
 }
 
 void CpuProfilerPanel::UpdateHeaderLabel()
@@ -365,8 +407,24 @@ void CpuProfilerPanel::UpdateHeaderLabel()
         m_HeaderLabel->SetText(buf);
         return;
     }
-    m_HeaderLabel->SetText(prof.IsEnabled() ? "CPU profiler enabled"
-                                            : "CPU profiler disabled");
+    if (prof.IsEnabled())
+    {
+        std::vector<Profiling::CpuProfiler::ThreadTimeline> timelines;
+        prof.CopyFrameTimelines(timelines);
+        const std::uint64_t dropped = prof.GetDroppedEventCount();
+        char buf[128];
+        if (dropped > 0u)
+            std::snprintf(buf, sizeof(buf), "Lock-free profiler · %zu threads · %llu dropped",
+                          timelines.size(), static_cast<unsigned long long>(dropped));
+        else
+            std::snprintf(buf, sizeof(buf), "Lock-free profiler · %zu threads",
+                          timelines.size());
+        m_HeaderLabel->SetText(buf);
+    }
+    else
+    {
+        m_HeaderLabel->SetText("CPU profiler disabled");
+    }
 }
 
 void CpuProfilerPanel::TogglePause()

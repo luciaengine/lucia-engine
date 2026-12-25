@@ -215,4 +215,94 @@ TEST_F(CpuProfilerModuleBoundaryFixture, MainAndOffMainCallsToOneScopeStaySepara
         << "the main-thread call and the worker call did not stay separable";
 }
 
+TEST_F(CpuProfilerModuleBoundaryFixture, LockFreeMultiThreadBurstProducesValidTimelinesWithoutDrops)
+{
+    constexpr int kThreads = 4;
+    constexpr int kScopesPerThread = 200;
+    std::vector<std::thread> workers;
+    workers.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t)
+    {
+        workers.emplace_back([t]() {
+            CpuProfiler::Get().SetCurrentThreadName(t == 0 ? "JobWorkerA" : "JobWorkerB");
+            for (int i = 0; i < kScopesPerThread; ++i)
+            {
+                GE_CPU_PROFILE_SCOPE("ProfilerBurst.Outer");
+                {
+                    GE_CPU_PROFILE_SCOPE("ProfilerBurst.Inner");
+                }
+            }
+        });
+    }
+    for (auto& w : workers)
+        w.join();
+
+    CpuProfiler::Get().BeginFrame();
+
+    EXPECT_EQ(CpuProfiler::Get().GetDroppedEventCount(), 0u);
+
+    std::vector<std::pair<std::string_view, CpuProfiler::Sample>> flat;
+    CpuProfiler::Get().CopyFrameSamples(flat);
+    CpuProfiler::Sample outer{};
+    CpuProfiler::Sample inner{};
+    ASSERT_TRUE(FindFlatSample(flat, "ProfilerBurst.Outer", outer));
+    ASSERT_TRUE(FindFlatSample(flat, "ProfilerBurst.Inner", inner));
+    EXPECT_EQ(outer.count, static_cast<std::uint32_t>(kThreads * kScopesPerThread));
+    EXPECT_EQ(outer.offMainCount, outer.count);
+    EXPECT_EQ(inner.count, outer.count);
+
+    std::vector<CpuProfiler::ThreadTimeline> timelines;
+    CpuProfiler::Get().CopyFrameTimelines(timelines);
+    ASSERT_GE(timelines.size(), static_cast<std::size_t>(kThreads));
+    std::size_t workerSpans = 0;
+    for (const auto& lane : timelines)
+    {
+        if (lane.isMainThread)
+            continue;
+        workerSpans += lane.spans.size();
+        for (const auto& sp : lane.spans)
+        {
+            EXPECT_LE(sp.startNs, sp.endNs);
+            EXPECT_GE(sp.durationMs, 0.0);
+        }
+    }
+    EXPECT_EQ(workerSpans, static_cast<std::size_t>(kThreads * kScopesPerThread * 2));
+}
+
+TEST_F(CpuProfilerModuleBoundaryFixture, HotPathTimelineRecordsMainThreadDepth)
+{
+    CpuProfiler::Get().SetCurrentThreadName("MainThreadTest");
+    {
+        GE_CPU_PROFILE_SCOPE("MainTimeline.Root");
+        {
+            GE_CPU_PROFILE_SCOPE("MainTimeline.Child");
+        }
+    }
+    CpuProfiler::Get().BeginFrame();
+
+    std::vector<CpuProfiler::ThreadTimeline> timelines;
+    CpuProfiler::Get().CopyFrameTimelines(timelines);
+    ASSERT_FALSE(timelines.empty());
+    ASSERT_TRUE(timelines.front().isMainThread);
+    EXPECT_EQ(timelines.front().threadName, "MainThreadTest");
+
+    bool sawRoot = false;
+    bool sawChild = false;
+    for (const auto& sp : timelines.front().spans)
+    {
+        if (sp.name == "MainTimeline.Root")
+        {
+            EXPECT_EQ(sp.depth, 0u);
+            sawRoot = true;
+        }
+        else if (sp.name == "MainTimeline.Child")
+        {
+            EXPECT_EQ(sp.depth, 1u);
+            sawChild = true;
+        }
+    }
+    EXPECT_TRUE(sawRoot);
+    EXPECT_TRUE(sawChild);
+}
+
 } // namespace
