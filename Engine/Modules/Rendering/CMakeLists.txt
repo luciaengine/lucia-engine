@@ -3385,6 +3385,21 @@ if(GTest_FOUND)
             COMMENT "Extracting the comic outline helpers from comic_outline.glsl"
             VERBATIM)
 
+        # Volume-conserving puddle hollow solver, run by PuddleVolumeTests.
+        set(PUDDLE_VOLUME_GLSL ${CMAKE_CURRENT_SOURCE_DIR}/Shaders/Includes/puddle_volume.glsl)
+        set(PUDDLE_VOLUME_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/PuddleVolumeExtracted.h)
+        add_custom_command(
+            OUTPUT ${PUDDLE_VOLUME_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${PUDDLE_VOLUME_GLSL}
+                                     -DOUT=${PUDDLE_VOLUME_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_PUDDLE_VOLUME_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_PUDDLE_VOLUME_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${PUDDLE_VOLUME_GLSL}
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the puddle hollow solver from puddle_volume.glsl"
+            VERBATIM)
+
         add_executable(ShaderVariantKeyTests
             ${PARALLAX_OCCLUSION_HEADER}
             ${PARALLAX_STEPS_VIEW_HEADER}
@@ -3394,9 +3409,11 @@ if(GTest_FOUND)
             ${OCTAHEDRAL_FRAMES_HEADER}
             ${FAR_DECISION_HEADER}
             ${COMIC_OUTLINE_HEADER}
+            ${PUDDLE_VOLUME_HEADER}
             Tests/ClusterProjectionTests.cpp
             Tests/ComicOutlineShaderTests.cpp
             Tests/FarDecisionShaderTests.cpp
+            Tests/PuddleVolumeTests.cpp
             Tests/FrustumTestsShaderTests.cpp
             Tests/HzbTestsShaderTests.cpp
             Tests/OctahedralFramesTests.cpp

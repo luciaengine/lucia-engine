@@ -26,12 +26,19 @@
 #include "Includes/water_weather.glsl"
 #include "Includes/water_ripple_pool.glsl"
 #include "Includes/rain_impacts.glsl"
+#include "Includes/puddle_volume.glsl"
 
+vec3 PuddleFieldOctaves(vec2 p)
+{
+    // Low frequency basins with smaller bank and crack irregularities, no frame noise.
+    return vec3(GE_PuddleNoise(p),
+                GE_PuddleNoise(p * 2.13 + 4.7),
+                GE_PuddleNoise(p * 5.37 - 2.3));
+}
 float PuddleField(vec2 p)
 {
-    // Low frequency shapes with smaller bank irregularities, no frame noise.
-    return GE_PuddleNoise(p) * 0.65 + GE_PuddleNoise(p * 2.13 + 4.7) * 0.25 +
-           GE_PuddleNoise(p * 5.37 - 2.3) * 0.10;
+    vec3 octaves = PuddleFieldOctaves(p);
+    return octaves.x * 0.65 + octaves.y * 0.25 + octaves.z * 0.10;
 }
 // Each cell has a separate impact clock shared with its falling rain card.
 // Neighbor cells keep rings continuous across tile boundaries.
@@ -91,21 +98,24 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 weather = GE_WaterWeather(sIn.positionWS, waterTime);
     vec2 worldPos = sIn.positionWS.xz;
     vec2 worldRel = sIn.positionRelWS.xz;
-    float field = PuddleField(worldPos / max(Props.puddleScale, 0.5));
+    vec3 fieldOctaves = PuddleFieldOctaves(worldPos / max(Props.puddleScale, 0.5));
+    float field = fieldOctaves.x * 0.65 + fieldOctaves.y * 0.25 + fieldOctaves.z * 0.10;
     vec3 maskUvH = vec3(sIn.uv0, 1.0);
     uint maskSlot = uint(GE_TEXSLOT_puddleMask);
     vec2 maskUv = vec2(dot(sIn.textureST[maskSlot].xyz, maskUvH), dot(sIn.textureST2[maskSlot].xyz, maskUvH));
     vec2 maskDdx = dFdx(maskUv);
     vec2 maskDdy = dFdy(maskUv);
+    vec3 hollowProfile = GE_PuddleHollowProfileFromOctaves(fieldOctaves.x, fieldOctaves.y, fieldOctaves.z);
     if (Props.useMaskTexture)
+    {
         field = textureGrad(GE_USER_TEXTURE(puddleMask), maskUv, maskDdx, maskDdy).r;
-    float coverage = clamp(Props.puddleCoverage, 0.0, 1.0) * mix(1.0, Light.uClimate.y, Light.uClimate.w);
-    float threshold = 1.0 - coverage;
-    float width = max(Props.edgeSoftness, 0.01);
-    float puddle = smoothstep(threshold - width, threshold + width, field);
-    float damp = smoothstep(threshold - width * 3.0, threshold + width, field);
-    if (coverage <= 0.0) { puddle = 0.0; damp = 0.0; }
-    if (coverage >= 1.0) { puddle = 1.0; damp = 1.0; }
+        hollowProfile = vec3(0.35, 0.45, 0.20);
+    }
+    float waterVolume = clamp(Props.puddleCoverage, 0.0, 1.0) * mix(1.0, Light.uClimate.y, Light.uClimate.w);
+    float waterLine = GE_SolvePuddleWaterLine(waterVolume, hollowProfile.x, hollowProfile.y, hollowProfile.z);
+    vec2 submersion = GE_PuddleSubmersionAndDamp(field, waterLine, max(Props.edgeSoftness, 0.01));
+    float puddle = submersion.x;
+    float damp = submersion.y;
 
     float exposure = GE_SurfaceRainExposure(sIn.positionWS, 0.55);
     puddle *= exposure;
