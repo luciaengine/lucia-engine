@@ -32,6 +32,23 @@ class RenderServices;
 namespace GameEngine::ProcThreeTree
 {
 
+struct ProcThreeTreeTextureSet
+{
+    uint64_t TextureHash = 0;
+    uint32_t RefCount = 0;
+    uint64_t IdleSinceSweep = 0;
+    Rendering::TextureHandle BarkAlbedo;
+    Rendering::TextureHandle BarkNormal;
+    Rendering::TextureHandle BarkOrm;
+    Rendering::TextureHandle CutAlbedo;
+    Rendering::TextureHandle CutNormal;
+    Rendering::TextureHandle CutOrm;
+    Rendering::TextureHandle LeafAlbedo;
+    Rendering::TextureHandle LeafNormal;
+    Rendering::TextureHandle LeafOrm;
+    bool LeafCoverageKept = false;
+};
+
 struct ProcThreeTreeVariant
 {
     uint64_t Hash = 0;
@@ -56,6 +73,10 @@ struct ProcThreeTreeVariant
     Rendering::TextureHandle LeafOrm;
     bool MaterialsReady = false;
     bool LeafCoverageKept = false;
+    uint64_t TextureHash = 0;
+    uint64_t BoundTextureHash = 0;
+    uint64_t MaterialPropsHash = 0;
+    bool HasCutWood = false;
     uint64_t GeometryHash = 0;
     bool IsRigid = false;
     bool IsGrassTile = false;
@@ -97,6 +118,7 @@ void ResetComponentRuntimeFields(Components::ProcThreeTree& comp);
 void SyncComponentRuntimeFields(Components::ProcThreeTree& comp, const ProcThreeTreeRuntimeState& state,
                                 const ProcThreeTreeVariant& variant);
 uint64_t ComputeGeometryHash(const Components::ProcThreeTree& comp, const std::string& recipeJson);
+uint64_t ComputeTextureHash(const std::string& recipeJson);
 uint64_t ComputeVariantHash(const Components::ProcThreeTree& comp, const std::string& recipeJson);
 
 class ProcThreeTreeService
@@ -104,12 +126,16 @@ class ProcThreeTreeService
 public:
     static constexpr uint64_t kZeroRefGraceSweeps = 60u;
     static constexpr std::size_t kMaxIdleVariants = 32u;
+    static constexpr uint64_t kZeroRefTexGraceSweeps = 600u;
+    static constexpr std::size_t kMaxIdleTextureSets = 64u;
 
     struct VariantCacheStats
     {
         uint64_t BuildCount = 0;
         std::size_t CachedVariants = 0;
         std::size_t IdleVariants = 0;
+        std::size_t CachedTextureSets = 0;
+        uint64_t TextureUploadCount = 0;
     };
 
     static ProcThreeTreeService& Get();
@@ -132,6 +158,7 @@ public:
                                         const std::string& recipeJson);
     void ReleaseVariant(uint64_t hash);
     void SweepUnusedVariants();
+    bool HasTextureSet(uint64_t textureHash) const;
     ProcThreeTreeVariant FindVariant(uint64_t hash);
     ProcThreeTreeVariant FindRuntimeVariant(uint64_t worldId, ECS::EntityHandle entity,
                                             const ProcThreeTreeRuntimeState& state);
@@ -221,6 +248,11 @@ private:
     void UploadVariantFromAsset(ProcThreeTreeVariant& variant, const VariantBuildInputs& inputs,
                                 GeneratedAsset& asset, bool hasMaps,
                                 const ProcThreeTreeVariant* reuseTexturesFrom);
+    bool HasTextureSetLocked(uint64_t textureHash) const;
+    void AcquireTextureSetLocked(uint64_t textureHash);
+    void ReleaseTextureSetLocked(uint64_t textureHash);
+    static void DiscardTextureSetResources(Engine::Renderer::RenderServices* renderServices,
+                                           ProcThreeTreeTextureSet& texSet);
     void FreeVariantResources(Engine::Renderer::RenderServices* renderServices, ProcThreeTreeVariant& variant);
     void EnsureWorkerStartedLocked();
     void StopWorker();
@@ -231,10 +263,12 @@ private:
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
     FlatMap<uint64_t, ProcThreeTreeVariant> m_Variants;
     FlatMap<uint64_t, VariantBuildInputs> m_Inputs;
+    FlatMap<uint64_t, ProcThreeTreeTextureSet> m_TextureSets;
     std::vector<uint32_t> m_FreeSlots;
     uint32_t m_NextSlot = 0;
     uint64_t m_SweepTick = 0;
     uint64_t m_BuildCount = 0;
+    uint64_t m_TextureUploadCount = 0;
     uint64_t m_DeviceRebuildGeneration = 0;
     FastHashMap<RuntimeKey, ProcThreeTreeRuntimeState, RuntimeKeyHash> m_Runtimes;
     FastHashMap<RuntimeKey, ProcThreeTreeVariant, RuntimeKeyHash> m_PreviewVariants;

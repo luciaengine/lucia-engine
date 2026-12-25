@@ -1870,3 +1870,49 @@ TEST(ProcThreeTreeCatalogTest, AllCatalogNamesAreValidUtf8WithoutReplacementChar
         EXPECT_EQ(item.Name.find("\xEF\xBF\xBD"), std::string::npos) << item.Name;
     }
 }
+
+TEST(ProcThreeTreeNativeTest, RockGeometryOnlyPreviewSkipsStoneTextureSynthesis)
+{
+    GenerationOptions geomOpts{};
+    geomOpts.GenerateLODs = false;
+    geomOpts.GenerateColliders = false;
+    geomOpts.GenerateMaps = false;
+
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"River Basalt","seed":334,"resolution":256,"height":1.5})",
+        geomOpts, asset, err)) << err;
+    EXPECT_EQ(asset.Backend, "native-cpp23");
+    EXPECT_GT(asset.Wood.Vertices.size(), 0u);
+    EXPECT_FALSE(asset.BarkMaps.HasData());
+    EXPECT_FALSE(asset.LeafMaps.HasData());
+}
+
+TEST(ProcThreeTreeNativeTest, TextureHashIgnoresGeometryAndUniformParamsButTracksTextureParams)
+{
+    const uint64_t base = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512,"height":10,"radius":0.3,"spread":0.5,"size":1.0,"transmission":1.0,"leafOpacity":1.0,"undersideMix":0.15,"underside":"#d8ebbc"})");
+    const uint64_t diffHeight = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512,"height":18,"radius":0.55,"spread":0.8,"size":2.0,"transmission":0.4,"leafOpacity":0.8,"undersideMix":0.5,"underside":"#ffeedd"})");
+    const uint64_t diffBark = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512,"height":10,"bark":"#332211"})");
+    const uint64_t diffRes = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":256,"height":10})");
+    const uint64_t diffSeed = ComputeTextureHash(
+        R"({"species":"English Oak","seed":335,"resolution":512,"height":10})");
+    const uint64_t cutA = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512,"cutHeight":1.2})");
+    const uint64_t cutB = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512,"cutHeight":2.8})");
+    const uint64_t noCut = ComputeTextureHash(
+        R"({"species":"English Oak","seed":334,"resolution":512,"cutHeight":0.0})");
+
+    EXPECT_NE(base, 0u);
+    EXPECT_EQ(base, diffHeight);
+    EXPECT_NE(base, diffBark);
+    EXPECT_NE(base, diffRes);
+    EXPECT_NE(base, diffSeed);
+    EXPECT_EQ(cutA, cutB);
+    EXPECT_NE(cutA, noCut);
+}

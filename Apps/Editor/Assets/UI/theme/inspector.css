@@ -1055,6 +1055,9 @@ button.flare-element-header-menu,
 .inspector-section-icon.inspector-section-icon-measure {
 	background-image: url("editor:Icons/Ruler.svg");
 }
+.inspector-section-icon.inspector-section-icon-procedural-graph {
+	background-image: url("editor:Icons/ProceduralGraph.svg");
+}
 .inspector-section-icon.inspector-section-icon-physics,
 .inspector-section-icon.inspector-section-icon-physics-settings {
 	background-image: url("editor:Icons/PhysicsSettings.svg");

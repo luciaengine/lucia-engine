@@ -398,11 +398,40 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
             service.ApplyAsyncBuildResult(result, state, *comp, recipeJson);
             continue;
         }
-        service.ReleasePartInstances(*m_RenderServices, state, m_ChangedCasters);
         const ProcThreeTreeVariant variant =
             service.ApplyAsyncBuildResult(result, state, *comp, recipeJson);
         if (variant.Hash != 0)
         {
+            // Keep existing GPU scene instance slots alive for in-place updates; only drop slots
+            // whose submesh vanished (e.g. cut wood removed) and refresh colliders on commit.
+            if (!result.InteractivePreview)
+                ReleaseCollider(state);
+            if (auto* scene = m_RenderServices->GetGPUScene())
+            {
+                const std::span<const float> margins =
+                    m_RenderServices->Materials().MaterialDeformationMarginSpanAsLastCulled();
+                constexpr uint32_t kInvalid = Rendering::GPUScene::kInvalidInstanceIndex;
+                uint32_t dropSlots[3]{};
+                std::size_t dropCount = 0;
+                auto dropIfGone = [&](Rendering::MeshGPUHandle mesh, uint32_t& slot) {
+                    if (!mesh.IsValid() && slot != kInvalid)
+                    {
+                        if (slot < scene->GetInstances().size())
+                        {
+                            const Rendering::GPUInstance row = scene->GetInstances()[slot];
+                            m_ChangedCasters.push_back(
+                                Engine::Renderer::EnclosingCasterSphere(row, row, 1.0f, margins));
+                            dropSlots[dropCount++] = slot;
+                        }
+                        slot = kInvalid;
+                    }
+                };
+                dropIfGone(variant.Wood, state.WoodInstanceIndex);
+                dropIfGone(variant.CutWood, state.CutWoodInstanceIndex);
+                dropIfGone(variant.Foliage, state.FoliageInstanceIndex);
+                if (dropCount != 0)
+                    scene->RemoveInstances(std::span<const uint32_t>(dropSlots, dropCount));
+            }
             service.StoreRuntime(world.GetWorldId(), result.Entity, state);
             Components::LocalBounds newBounds{};
             newBounds.Box = variant.Bounds;
@@ -434,7 +463,10 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 {
                     if (state.VariantHash != 0)
                     {
-                        const bool generateMaps = !isInteractive || affectsTextures || !state.HasFullMaps;
+                        const uint64_t textureHash = ComputeTextureHash(recipeJson);
+                        const bool hasCachedTextures = service.HasTextureSet(textureHash);
+                        const bool generateMaps =
+                            !hasCachedTextures && (!isInteractive || affectsTextures || !state.HasFullMaps);
                         service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
                                                   isInteractive, generateMaps);
                     }
@@ -460,8 +492,10 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
             }
             else if (state.IsPreview && !isInteractive)
             {
+                const uint64_t textureHash = ComputeTextureHash(recipeJson);
+                const bool generateMaps = !service.HasTextureSet(textureHash);
                 service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
-                                          false, true);
+                                          false, generateMaps);
             }
 
             const ProcThreeTreeVariant variant =

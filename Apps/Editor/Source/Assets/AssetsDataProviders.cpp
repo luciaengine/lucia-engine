@@ -4,6 +4,7 @@
 #include "Assets/TextureAsset.h"
 #include "MissingAssetTracker.h"
 #include "UI/SmartFolder/SmartFolderManager.h"
+#include "UI/EditorTags.h"
 #include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
 #include "VCSIntegration/IVCSIntegration.h"
@@ -1230,7 +1231,10 @@ void AssetsGridDataProvider::ApplySort(const SortDescriptor& desc) {
             vcsPriorityById.reserve(m_Items.size());
             for (const auto& it : m_Items)
             {
-                const VCSFileStatus st = it.path.empty() ? VCSFileStatus::Clean : vcs->GetFileStatus(it.path);
+                const std::filesystem::path vcsTarget =
+                    !it.projectAssetPath.empty() ? it.projectAssetPath
+                                                 : (it.virtualUri.empty() ? it.path : std::filesystem::path{});
+                const VCSFileStatus st = vcsTarget.empty() ? VCSFileStatus::Clean : vcs->GetFileStatus(vcsTarget);
                 vcsPriorityById[it.id] = GetStatusPriority(st);
             }
         }
@@ -1299,8 +1303,15 @@ void AssetsGridDataProvider::ApplySort(const SortDescriptor& desc) {
         {
             if (m_TagSortKeyResolver)
             {
-                const std::string keyA = a.isDir ? std::string() : m_TagSortKeyResolver(a.path);
-                const std::string keyB = b.isDir ? std::string() : m_TagSortKeyResolver(b.path);
+                auto resolveTagKey = [&](const Item& it) -> std::string {
+                    if (it.isDir)
+                        return {};
+                    if (!it.virtualUri.empty())
+                        return EditorTags::GetVirtualItemTags(it.virtualUri);
+                    return m_TagSortKeyResolver(it.path);
+                };
+                const std::string keyA = resolveTagKey(a);
+                const std::string keyB = resolveTagKey(b);
                 const bool emptyA = keyA.empty();
                 const bool emptyB = keyB.empty();
                 if (emptyA != emptyB)
@@ -1421,8 +1432,24 @@ void AssetsGridDataProvider::IndexItemForSearch(Item& item, const TagSortKeyReso
     item.searchExtension = extension;
 
     item.searchTag.clear();
-    if (!item.isDir && tags)
-        item.searchTag = ToLowerAscii(tags(item.path));
+    if (!item.isDir)
+    {
+        if (!item.virtualUri.empty())
+        {
+            std::string combined = ToLowerAscii(EditorTags::GetVirtualItemTags(item.virtualUri));
+            if (!item.searchTagsExtra.empty())
+            {
+                if (!combined.empty())
+                    combined += ' ';
+                combined += ToLowerAscii(item.searchTagsExtra);
+            }
+            item.searchTag = std::move(combined);
+        }
+        else if (tags)
+        {
+            item.searchTag = ToLowerAscii(tags(item.path));
+        }
+    }
 
     item.searchAll = item.searchName + " " + item.searchType + " " + item.searchPath;
     if (!item.isDir)
@@ -2115,6 +2142,26 @@ void AssetsGridDataProvider::LoadVirtualItems(const std::vector<VirtualGridItem>
         item.type = src.TypeKey.empty() ? (src.IsDir ? "Folder" : "Preset") : src.TypeKey;
         item.isDir = src.IsDir;
         item.virtualUri = src.VirtualUri;
+        item.projectAssetPath = src.ProjectAssetPath;
+        item.searchTagsExtra = src.SearchTags;
+        if (!src.IsDir)
+        {
+            if (src.LastModified.has_value())
+            {
+                item.lastWriteTime = *src.LastModified;
+                item.hasLastWriteTime = true;
+            }
+            else if (!src.ProjectAssetPath.empty())
+            {
+                std::error_code ecWt;
+                const auto wt = std::filesystem::last_write_time(src.ProjectAssetPath, ecWt);
+                if (!ecWt)
+                {
+                    item.lastWriteTime = wt;
+                    item.hasLastWriteTime = true;
+                }
+            }
+        }
         item.path = (!src.IsDir && !src.ThumbnailPath.empty())
                         ? src.ThumbnailPath
                         : std::filesystem::path(src.VirtualUri);
@@ -2128,12 +2175,159 @@ void AssetsGridDataProvider::LoadVirtualItems(const std::vector<VirtualGridItem>
     MarkAllChanged();
 }
 
+void AssetsGridDataProvider::LoadFilesAndVirtualItems(const std::vector<std::filesystem::path>& files,
+                                                      const std::vector<VirtualGridItem>& virtualItems,
+                                                      AssetRegistry* registry)
+{
+    ++m_ListingGeneration;
+    m_CurrentDir.clear();
+    m_Items.clear();
+    m_IndexById.clear();
+    m_AllItems.clear();
+
+    FastHashSet<GridId> usedIds;
+    usedIds.reserve(files.size() + virtualItems.size() + 1);
+    usedIds.insert(kUpEntryId);
+
+    for (const auto& p : files)
+    {
+        AssetMetadata metadata;
+        const bool hasRegistryMetadata = registry && registry->TryGetAssetMetadata(p, metadata);
+
+        std::error_code statusEc;
+        const auto fileStatus = std::filesystem::status(p, statusEc);
+        if (statusEc || !std::filesystem::exists(fileStatus) ||
+            std::filesystem::is_directory(fileStatus))
+        {
+            continue;
+        }
+
+        std::string filename = p.filename().string();
+        if (!filename.empty() && filename[0] == '.')
+            continue;
+
+        Item item{};
+        uint64_t h = StableHashPath(p) & 0x7FFFFFFFFFFFFFFFull;
+        if (h == 0)
+            h = 1;
+        GridId gid = static_cast<GridId>(h);
+        while (usedIds.find(gid) != usedIds.end())
+        {
+            gid = (gid + 1ull) & 0x7FFFFFFFFFFFFFFFull;
+            if (gid == 0)
+                gid = 1;
+        }
+        usedIds.insert(gid);
+        item.id = gid;
+        item.label = filename;
+        item.isDir = false;
+        item.path = p;
+
+        const std::string ext = LowerCaseExtension(p);
+        item.type = !ext.empty() ? ext : std::string("File");
+
+        if (hasRegistryMetadata)
+        {
+            item.sizeBytes = metadata.FileSize;
+            item.hasSizeBytes = true;
+            item.lastWriteTime = metadata.LastModified;
+            item.hasLastWriteTime = true;
+        }
+        else
+        {
+            std::error_code ecSize;
+            const auto sz = std::filesystem::file_size(p, ecSize);
+            if (!ecSize)
+            {
+                item.sizeBytes = sz;
+                item.hasSizeBytes = true;
+            }
+            std::error_code ecWt;
+            const auto wt = std::filesystem::last_write_time(p, ecWt);
+            if (!ecWt)
+            {
+                item.lastWriteTime = wt;
+                item.hasLastWriteTime = true;
+            }
+        }
+        int imgW = 0, imgH = 0;
+        if (GetImageDimensions(p, imgW, imgH))
+        {
+            item.imgWidth = imgW;
+            item.imgHeight = imgH;
+            item.hasImageDimensions = true;
+        }
+        IndexItemForSearch(item, m_TagSortKeyResolver);
+        m_AllItems.emplace_back(std::move(item));
+    }
+
+    for (const auto& src : virtualItems)
+    {
+        Item item{};
+        const uint64_t rawHash = StableHashPath(std::filesystem::path(src.VirtualUri)) & 0x7FFFFFFFFFFFFFFFull;
+        GridId gid = rawHash == 0 ? 1 : static_cast<GridId>(rawHash);
+        while (usedIds.find(gid) != usedIds.end())
+        {
+            gid = (gid + 1ull) & 0x7FFFFFFFFFFFFFFFull;
+            if (gid == 0)
+                gid = 1;
+        }
+        usedIds.insert(gid);
+        item.id = gid;
+        item.label = src.Label;
+        item.type = src.TypeKey.empty() ? (src.IsDir ? "Folder" : "Preset") : src.TypeKey;
+        item.isDir = src.IsDir;
+        item.virtualUri = src.VirtualUri;
+        item.projectAssetPath = src.ProjectAssetPath;
+        item.searchTagsExtra = src.SearchTags;
+        if (!src.IsDir)
+        {
+            if (src.LastModified.has_value())
+            {
+                item.lastWriteTime = *src.LastModified;
+                item.hasLastWriteTime = true;
+            }
+            else if (!src.ProjectAssetPath.empty())
+            {
+                std::error_code ecWt;
+                const auto wt = std::filesystem::last_write_time(src.ProjectAssetPath, ecWt);
+                if (!ecWt)
+                {
+                    item.lastWriteTime = wt;
+                    item.hasLastWriteTime = true;
+                }
+            }
+        }
+        item.path = (!src.IsDir && !src.ThumbnailPath.empty())
+                        ? src.ThumbnailPath
+                        : std::filesystem::path(src.VirtualUri);
+        IndexItemForSearch(item, m_TagSortKeyResolver);
+        m_AllItems.emplace_back(std::move(item));
+    }
+
+    auto byNameAsc = [](const Item& a, const Item& b) { return a.label < b.label; };
+    std::sort(m_AllItems.begin(), m_AllItems.end(), byNameAsc);
+
+    ApplyFilter();
+    ApplySort(m_Sort);
+    RebuildIndexById();
+    MarkAllChanged();
+}
+
 std::string AssetsGridDataProvider::GetVirtualUri(GridId id) const
 {
     auto it = m_IndexById.find(id);
     if (it == m_IndexById.end())
         return {};
     return m_Items[it->second].virtualUri;
+}
+
+std::filesystem::path AssetsGridDataProvider::GetProjectAssetPath(GridId id) const
+{
+    auto it = m_IndexById.find(id);
+    if (it == m_IndexById.end())
+        return {};
+    return m_Items[it->second].projectAssetPath;
 }
 
 bool AssetsGridDataProvider::UpdateVirtualItemThumbnail(const std::string& virtualUri,
@@ -2319,6 +2513,12 @@ std::string AssetsListDataProvider::GetVirtualUri(ListId id) const {
     if (!m_GridProvider)
         return {};
     return m_GridProvider->GetVirtualUri(static_cast<GridId>(id));
+}
+
+std::filesystem::path AssetsListDataProvider::GetProjectAssetPath(ListId id) const {
+    if (!m_GridProvider)
+        return {};
+    return m_GridProvider->GetProjectAssetPath(static_cast<GridId>(id));
 }
 
 bool AssetsListDataProvider::IsDirectory(ListId id) const {

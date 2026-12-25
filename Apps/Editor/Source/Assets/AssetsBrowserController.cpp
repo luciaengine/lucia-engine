@@ -44,6 +44,7 @@
 #include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "SceneView/SceneViewport/SceneViewportDropRegistry.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "Platform/ContextMenu.h"
 
@@ -392,6 +393,12 @@ namespace
     {
         return typeId == UI::Interaction::GetPayloadTypeId<Editor::AssetPathsDragPayload>() ||
                Editor::AssetsFolderDropRegistry::Get().Accepts(typeId);
+    }
+
+    static bool AcceptsTreeDropPayload(UI::Interaction::PayloadTypeId typeId)
+    {
+        return AcceptsFolderDropPayload(typeId) ||
+               Editor::SceneViewportDropRegistry::Get().Accepts(typeId);
     }
 
     static bool IsNativeAssetDrop(const UI::Interaction::DropRequest& request)
@@ -1081,6 +1088,9 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             return;
         if (m_InspectorAssetFireSuppressionDepth != 0)
             return;
+        const uint64_t previewGen = ++m_VirtualPreviewGeneration;
+        m_ActiveVirtualPreviewUri.clear();
+        m_ActiveVirtualPreviewPath.clear();
         const std::vector<UI::Interaction::ItemId> ids = m_ItemSelection->GetSelection();
         std::vector<std::filesystem::path> paths;
         paths.reserve(ids.size());
@@ -1092,17 +1102,21 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             {
                 if (ids.size() == 1 && !m_GridProvider->IsDirectory(gid))
                 {
+                    m_ActiveVirtualPreviewUri = vUri;
                     if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(vUri))
                     {
                         const UI::UiPostHandle post = PostHandleFor(
                             m_Grid ? static_cast<UIElement*>(m_Grid) : static_cast<UIElement*>(m_List));
                         auto alive = m_Alive;
-                        lib->OnSelectItem(vUri, [post, alive](const std::filesystem::path& previewPath) {
+                        lib->OnSelectItem(vUri, [this, post, alive, previewGen, vUri](const std::filesystem::path& previewPath) {
                             if (previewPath.empty() || !alive->load(std::memory_order_acquire))
                                 return;
-                            post.Post([alive, previewPath]() {
+                            post.Post([this, alive, previewGen, vUri, previewPath]() {
                                 if (!alive->load(std::memory_order_acquire))
                                     return;
+                                if (previewGen != m_VirtualPreviewGeneration || m_ActiveVirtualPreviewUri != vUri)
+                                    return;
+                                m_ActiveVirtualPreviewPath = previewPath;
                                 Editor::EditorSceneCommands::Get().RegisterImportedAssets({previewPath});
                                 Editor::EditorSceneCommands::Get().SetAssetPreview(previewPath, true);
                             });
@@ -1212,11 +1226,60 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         // Asset files and registered drags dropped on folders. The folders are in name order, so a drop
         // lands in the folder under the pointer, never between two folders.
         m_Tree->SetDropsBetweenRows(false);
-        m_Tree->SetAcceptsPayload(&AcceptsFolderDropPayload);
+        m_Tree->SetAcceptsPayload(&AcceptsTreeDropPayload);
         m_Tree->SetOnCanDrop([this](const UI::Interaction::DropRequest& req) -> UI::Interaction::DropFeedback {
+            if (!req.payload.VirtualUris.empty() && m_TreeProvider && m_TreeProvider->IsSmartFolder(req.hit.TargetId))
+            {
+                const std::string sfId = m_TreeProvider->GetSmartFolderId(req.hit.TargetId);
+                const SmartFolder* sf = m_SmartFolderController ? m_SmartFolderController->GetManager().GetById(sfId) : nullptr;
+                if (!sf)
+                    return {false, "Smart Folder unavailable."};
+                bool hasTagFilter = false;
+                for (const auto& f : sf->Filters)
+                {
+                    if (f.FilterType == SmartFolderFilter::Type::Tag && !f.Value.empty())
+                    {
+                        hasTagFilter = true;
+                        break;
+                    }
+                }
+                if (!hasTagFilter)
+                    return {false, "Add a Tag filter to this Smart Folder to drop items here."};
+                return {true, ""};
+            }
             return CanDropOnFolder(req, ResolveTreeDropFolder(req));
         });
         m_Tree->SetOnPerformDrop([this](const UI::Interaction::DropRequest& req) {
+            if (!req.payload.VirtualUris.empty() && m_TreeProvider && m_TreeProvider->IsSmartFolder(req.hit.TargetId))
+            {
+                const std::string sfId = m_TreeProvider->GetSmartFolderId(req.hit.TargetId);
+                const SmartFolder* sf = m_SmartFolderController ? m_SmartFolderController->GetManager().GetById(sfId) : nullptr;
+                if (!sf)
+                    return;
+                bool applied = false;
+                for (const auto& f : sf->Filters)
+                {
+                    if (f.FilterType != SmartFolderFilter::Type::Tag || f.Value.empty())
+                        continue;
+                    for (const auto& uri : req.payload.VirtualUris)
+                    {
+                        if (EditorTags::AddVirtualItemTag(uri, f.Value))
+                            applied = true;
+                    }
+                }
+                if (applied)
+                {
+                    if (m_SmartFolderController)
+                        m_SmartFolderController->InvalidateResults();
+                    if (m_GridProvider)
+                        m_GridProvider->RefreshSearchIndex();
+                    if (m_Grid)
+                        m_Grid->RefreshFromProvider();
+                    if (m_List && m_ListProvider)
+                        m_List->RefreshFromProvider();
+                }
+                return;
+            }
             PerformDropOnFolder(req, ResolveTreeDropFolder(req));
         });
         // Selecting a folder in the tree drives the grid's directory
@@ -1702,7 +1765,6 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (ids.empty())
                 return {};
 
-            if (!m_ActiveVirtualLibraryId.empty())
             {
                 std::vector<std::string> uris;
                 std::filesystem::path firstThumbPath;
@@ -1728,7 +1790,10 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 }
                 if (!uris.empty())
                 {
-                    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId))
+                    auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(uris.front());
+                    if (!lib && !m_ActiveVirtualLibraryId.empty())
+                        lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId);
+                    if (lib)
                     {
                         UI::Interaction::DragPayload out = lib->BuildDragPayload(uris);
                         if (out.GhostThumbnailEngineName.empty() && !firstThumbPath.empty())
@@ -1737,7 +1802,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                         return out;
                     }
                 }
-                return {};
+                if (!m_ActiveVirtualLibraryId.empty())
+                    return {};
             }
 
             // When browsing Polyhaven online assets, support single and multi-select drag.
@@ -2015,10 +2081,13 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             const bool colorDotOnly = m_CachedVcsUiSettings.colorDotOnly;
             const bool colorWholeText = m_CachedVcsUiSettings.colorWholeText;
             
-            if (showStatusIcons && vcs && vcs->IsRepository() && !p.empty() && !isDir)
+            const std::string gridVUri = m_GridProvider->GetVirtualUri(id);
+            const std::filesystem::path vcsTarget =
+                !gridVUri.empty() ? m_GridProvider->GetProjectAssetPath(id) : p;
+            if (showStatusIcons && vcs && vcs->IsRepository() && !vcsTarget.empty() && !isDir)
             {
                 VCSFileStatus status = VCSFileStatus::Clean;
-                (void)TryGetCachedVcsStatus(p, status);
+                (void)TryGetCachedVcsStatus(vcsTarget, status);
                 const char* statusColor = Editor::VcsStatusToColor(status);
                 const uint32_t statusArgb = StatusColorToArgb(statusColor);
                 
@@ -2165,6 +2234,13 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (p.empty())
                 return;
 
+            // Prioritize visible virtual library items ahead of off-screen background thumbnails.
+            if (!gridVUri.empty() && IsAssetBrowserVirtualPath(p))
+            {
+                if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(gridVUri))
+                    lib->PrioritizeThumbnail(gridVUri, Editor::VirtualThumbnailPriority::Visible);
+            }
+
             const bool isTexture = IsTextureAssetPath(p);
 
             // All local asset types share the deferred browser path, including
@@ -2223,10 +2299,10 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             {
                 const char* statusClass = nullptr;
                 auto* activeVcs = Editor::EditorVcsProviderRegistry::Get().ActiveIntegration();
-                if (!isDir && m_CachedVcsUiSettings.showStatusIcons && activeVcs && activeVcs->IsRepository() && !p.empty())
+                if (!isDir && m_CachedVcsUiSettings.showStatusIcons && activeVcs && activeVcs->IsRepository() && !vcsTarget.empty())
                 {
                     VCSFileStatus st = VCSFileStatus::Clean;
-                    (void)TryGetCachedVcsStatus(p, st);
+                    (void)TryGetCachedVcsStatus(vcsTarget, st);
                     switch (st)
                     {
                     case VCSFileStatus::Modified:    statusClass = "git-status-modified"; break;
@@ -2409,9 +2485,9 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                                  {
 	            if (!m_GridProvider || !m_Context) return;
 
-                if (!m_ActiveVirtualLibraryId.empty())
+                const std::string vUri = (id != 0) ? m_GridProvider->GetVirtualUri(id) : std::string{};
+                if (!m_ActiveVirtualLibraryId.empty() || !vUri.empty())
                 {
-                    const std::string vUri = (id != 0) ? m_GridProvider->GetVirtualUri(id) : std::string{};
                     ShowVirtualLibraryContextMenu(vUri, x, y);
                     return;
                 }
@@ -2538,7 +2614,6 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (ids.empty())
                 return {};
 
-            if (!m_ActiveVirtualLibraryId.empty())
             {
                 std::vector<std::string> uris;
                 std::filesystem::path firstThumbPath;
@@ -2564,7 +2639,10 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 }
                 if (!uris.empty())
                 {
-                    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId))
+                    auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(uris.front());
+                    if (!lib && !m_ActiveVirtualLibraryId.empty())
+                        lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId);
+                    if (lib)
                     {
                         UI::Interaction::DragPayload out = lib->BuildDragPayload(uris);
                         if (out.GhostThumbnailEngineName.empty() && !firstThumbPath.empty())
@@ -2573,7 +2651,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                         return out;
                     }
                 }
-                return {};
+                if (!m_ActiveVirtualLibraryId.empty())
+                    return {};
             }
 
             // When browsing Polyhaven online assets in list view, same multi-select
@@ -2822,9 +2901,9 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         {
             if (!m_ListProvider || !m_Context) return;
 
-            if (!m_ActiveVirtualLibraryId.empty())
+            const std::string vUri = (id != 0) ? m_ListProvider->GetVirtualUri(id) : std::string{};
+            if (!m_ActiveVirtualLibraryId.empty() || !vUri.empty())
             {
-                const std::string vUri = (id != 0) ? m_ListProvider->GetVirtualUri(id) : std::string{};
                 ShowVirtualLibraryContextMenu(vUri, x, y);
                 return;
             }
@@ -3331,13 +3410,16 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
             // Gate on showStatusIcons too: the old binder only tinted the name when status icons
             // were enabled (the colour came from inside the icon block), and the grid view still
             // does. Without this, names tint with icons off but colorWholeText on.
-            if (m_CachedVcsUiSettings.showStatusIcons && m_CachedVcsUiSettings.colorWholeText && !p.empty())
+            const std::string listVUri = m_ListProvider->GetVirtualUri(id);
+            const std::filesystem::path listVcsTarget =
+                !listVUri.empty() ? m_ListProvider->GetProjectAssetPath(id) : p;
+            if (m_CachedVcsUiSettings.showStatusIcons && m_CachedVcsUiSettings.colorWholeText && !listVcsTarget.empty())
             {
                 auto* vcs = Editor::EditorVcsProviderRegistry::Get().ActiveIntegration();
                 if (vcs && vcs->IsRepository())
                 {
                     VCSFileStatus status = VCSFileStatus::Clean;
-                    (void)TryGetCachedVcsStatus(p, status);
+                    (void)TryGetCachedVcsStatus(listVcsTarget, status);
                     if (status != VCSFileStatus::Clean && status != VCSFileStatus::NotConfigured)
                     {
                         const char* statusColor = Editor::VcsStatusToColor(status);
@@ -3371,6 +3453,15 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
                 .Set(Style::MarginBottom, StyleLength::Px((float)gapPerSide))
                 .Set(Style::MarginLeft, StyleLength::Px(0.0f));
 
+            if (!isDir && !isScript)
+            {
+                const std::string rowVUri = m_ListProvider->GetVirtualUri(id);
+                if (!rowVUri.empty() && IsAssetBrowserVirtualPath(p))
+                {
+                    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(rowVUri))
+                        lib->PrioritizeThumbnail(rowVUri, Editor::VirtualThumbnailPriority::Visible);
+                }
+            }
             if (isDir || isScript)
             {
                 // Folder + script icons come from CSS (the row carries the folder/script class).
@@ -3538,10 +3629,13 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
             const bool colorDotOnly    = m_CachedVcsUiSettings.colorDotOnly;
             const bool hideDotForClean = m_CachedVcsUiSettings.hideDotForClean;
 
-            if (showStatusIcons && vcs && vcs->IsRepository() && !p.empty())
+            const std::string gitVUri = m_ListProvider->GetVirtualUri(id);
+            const std::filesystem::path gitVcsTarget =
+                !gitVUri.empty() ? m_ListProvider->GetProjectAssetPath(id) : p;
+            if (showStatusIcons && vcs && vcs->IsRepository() && !gitVcsTarget.empty())
             {
                 VCSFileStatus  status     = VCSFileStatus::Clean;
-                (void)TryGetCachedVcsStatus(p, status);
+                (void)TryGetCachedVcsStatus(gitVcsTarget, status);
                 const char*    statusStr   = Editor::VcsStatusToDisplayString(status);
                 const char*    statusColor = Editor::VcsStatusToColor(status);
                 const uint32_t statusArgb  = StatusColorToArgb(statusColor);
@@ -3592,6 +3686,8 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
                 dot->Style().Set(Style::Display, DisplayMode::None);
                 if (!vcs || !vcs->IsRepository())
                     text->SetText("not active");
+                else if (!isDir && !gitVUri.empty() && gitVcsTarget.empty())
+                    text->SetText("built-in");
                 else
                     text->SetText("-");
                 text->Style().Reset(Style::Color);
@@ -3643,10 +3739,20 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
                 dots->RemoveAllChildren();
             };
             std::string tagMeta;
+            const std::string tagVUri = m_ListProvider->GetVirtualUri(id);
             if (isDir)
             {
                 clearDots();
                 text->SetText("-");
+            }
+            else if (!tagVUri.empty())
+            {
+                tagMeta = EditorTags::GetVirtualItemTags(tagVUri);
+                if (tagMeta.empty())
+                {
+                    clearDots();
+                    text->SetText("-");
+                }
             }
             else if (auto& reg = EngineCore::GetInstance().GetAssetManager().GetRegistry();
                      !reg.TryGetMetaValue(p, "tags", tagMeta) || tagMeta.empty())
@@ -3654,7 +3760,7 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
                 clearDots();
                 text->SetText("-");
             }
-            else
+            if (!isDir && !tagMeta.empty())
             {
                 std::vector<std::string> tagParts;
                 for (size_t i = 0; i < tagMeta.size();)
@@ -5528,8 +5634,42 @@ void AssetsBrowserController::ShowSmartFolderInGrid(const std::string& smartFold
         m_GridProvider->SetSearchQuery("");
     }
     
-    // Load the matching files directly into the grid
-    m_GridProvider->LoadFiles(*filesToLoad, registry);
+    // Load the matching files (and any tagged virtual items) into the grid.
+    std::vector<std::filesystem::path> realFiles;
+    std::vector<AssetsGridDataProvider::VirtualGridItem> virtualItems;
+    auto& vreg = Editor::EditorAssetsVirtualLibraryRegistry::Get();
+    for (const auto& entry : *filesToLoad)
+    {
+        const std::string asUri = entry.generic_string();
+        if (vreg.IsVirtualUri(asUri))
+        {
+            if (auto lib = vreg.FindByUri(asUri))
+            {
+                Editor::VirtualLibraryItem vi{};
+                if (lib->TryGetItem(asUri, vi))
+                {
+                    AssetsGridDataProvider::VirtualGridItem gi{};
+                    gi.VirtualUri = std::move(vi.VirtualUri);
+                    gi.Label = std::move(vi.Label);
+                    gi.TypeKey = std::move(vi.TypeKey);
+                    gi.ThumbnailPath = std::move(vi.ThumbnailPath);
+                    gi.ProjectAssetPath = std::move(vi.ProjectAssetPath);
+                    gi.SearchTags = std::move(vi.SearchTags);
+                    gi.LastModified = vi.LastModified;
+                    gi.IsDir = vi.IsFolder;
+                    virtualItems.push_back(std::move(gi));
+                }
+            }
+        }
+        else
+        {
+            realFiles.push_back(entry);
+        }
+    }
+    if (virtualItems.empty())
+        m_GridProvider->LoadFiles(realFiles, registry);
+    else
+        m_GridProvider->LoadFilesAndVirtualItems(realFiles, virtualItems, registry);
     
     if (m_Grid) {
         m_Grid->RefreshFromProvider();
@@ -5864,6 +6004,9 @@ void AssetsBrowserController::ClearActiveVirtualLibrary()
 {
     m_ActiveVirtualLibraryId.clear();
     m_ActiveVirtualFolderPath.clear();
+    m_ActiveVirtualPreviewUri.clear();
+    m_ActiveVirtualPreviewPath.clear();
+    ++m_VirtualPreviewGeneration;
     ++m_VirtualLibraryLoadGeneration;
 }
 
@@ -5904,6 +6047,9 @@ void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libr
         gi.Label = entry.Label;
         gi.TypeKey = entry.TypeKey;
         gi.ThumbnailPath = entry.ThumbnailPath;
+        gi.ProjectAssetPath = entry.ProjectAssetPath;
+        gi.SearchTags = entry.SearchTags;
+        gi.LastModified = entry.LastModified;
         gi.IsDir = entry.IsFolder;
         gridItems.push_back(std::move(gi));
     }
@@ -6010,11 +6156,34 @@ void AssetsBrowserController::ShowVirtualLibraryContextMenu(const std::string& v
 {
     if (!m_Context || !m_Context->MainWindow)
         return;
-    auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId);
+    auto lib = !virtualUri.empty()
+                   ? Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(virtualUri)
+                   : nullptr;
+    if (!lib && !m_ActiveVirtualLibraryId.empty())
+        lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId);
     if (!lib)
         return;
     auto actions = lib->GetContextActions(virtualUri, m_AssetsRoot);
-    if (actions.empty())
+
+    std::vector<std::string> selectedUris;
+    if (!virtualUri.empty() && m_ItemSelection && m_GridProvider)
+    {
+        for (auto raw : m_ItemSelection->GetSelection())
+        {
+            const GridId gid = static_cast<GridId>(raw);
+            if (!m_GridProvider->IsDirectory(gid))
+            {
+                std::string u = m_GridProvider->GetVirtualUri(gid);
+                if (!u.empty())
+                    selectedUris.push_back(std::move(u));
+            }
+        }
+        if (selectedUris.empty() || std::find(selectedUris.begin(), selectedUris.end(), virtualUri) == selectedUris.end())
+            selectedUris = {virtualUri};
+    }
+
+    const bool showTagsMenu = !selectedUris.empty();
+    if (actions.empty() && !showTagsMenu)
         return;
 
     auto menu = CreateContextMenu();
@@ -6024,9 +6193,100 @@ void AssetsBrowserController::ShowVirtualLibraryContextMenu(const std::string& v
             menu->AddSeparator(0);
         menu->AddItem(0, actions[i].Label, static_cast<uint32_t>(i + 1u));
     }
-    menu->SetCommandHandler([actions = std::move(actions)](uint32_t cmdId) {
-        if (cmdId >= 1u && cmdId <= actions.size() && actions[cmdId - 1u].Action)
-            actions[cmdId - 1u].Action();
+
+    std::vector<EditorTagDefinition> tagDefs;
+    constexpr uint32_t kTagCmdBase = 10000u;
+    constexpr uint32_t kAddTagCmd = 20000u;
+    constexpr uint32_t kAllTagsCmd = 20001u;
+    if (showTagsMenu)
+    {
+        if (!actions.empty())
+            menu->AddSeparator(0);
+        const uint32_t tagsSub = menu->AddSubMenu(0, "Tags");
+        tagDefs = EditorTags::Load();
+
+        auto hasTag = [](const std::string& csv, const std::string& target) -> bool {
+            for (size_t i = 0; i < csv.size();)
+            {
+                size_t j = csv.find(',', i);
+                if (j == std::string::npos)
+                    j = csv.size();
+                size_t start = i;
+                while (start < j && (csv[start] == ' ' || csv[start] == '\t'))
+                    ++start;
+                size_t end = j;
+                while (end > start && (csv[end - 1] == ' ' || csv[end - 1] == '\t'))
+                    --end;
+                if (std::string_view(csv.data() + start, end - start) == target)
+                    return true;
+                i = j + (j < csv.size() ? 1 : 0);
+            }
+            return false;
+        };
+
+        for (size_t i = 0; i < tagDefs.size(); ++i)
+        {
+            const uint32_t cmdId = kTagCmdBase + static_cast<uint32_t>(i);
+            menu->AddItem(tagsSub, tagDefs[i].Name, cmdId);
+            if (!tagDefs[i].Color.empty())
+                menu->SetItemColor(cmdId, tagDefs[i].Color);
+            bool allHave = true;
+            for (const auto& uri : selectedUris)
+            {
+                if (!hasTag(EditorTags::GetVirtualItemTags(uri), tagDefs[i].Name))
+                {
+                    allHave = false;
+                    break;
+                }
+            }
+            if (allHave)
+                menu->SetItemChecked(cmdId, true);
+        }
+        if (!tagDefs.empty())
+            menu->AddSeparator(tagsSub);
+        if (m_OnAddTag)
+            menu->AddItem(tagsSub, "Add tag...", kAddTagCmd);
+        if (m_OnOpenSettingsToTags)
+            menu->AddItem(tagsSub, "All Tags...", kAllTagsCmd);
+    }
+
+    auto alive = m_Alive;
+    menu->SetCommandHandler([this, alive, actions = std::move(actions), tagDefs = std::move(tagDefs),
+                             selectedUris = std::move(selectedUris), virtualUri](uint32_t cmdId) {
+        if (cmdId >= 1u && cmdId <= actions.size())
+        {
+            if (actions[cmdId - 1u].Action)
+                actions[cmdId - 1u].Action();
+            return;
+        }
+        if (!alive->load(std::memory_order_acquire))
+            return;
+        if (cmdId >= kTagCmdBase && cmdId < kTagCmdBase + tagDefs.size())
+        {
+            const std::string& tagName = tagDefs[cmdId - kTagCmdBase].Name;
+            for (const auto& uri : selectedUris)
+                EditorTags::ToggleVirtualItemTag(uri, tagName);
+            if (m_SmartFolderController)
+                m_SmartFolderController->InvalidateResults();
+            if (m_GridProvider)
+                m_GridProvider->RefreshSearchIndex();
+            if (m_Grid)
+                m_Grid->RefreshFromProvider();
+            if (m_List && m_ListProvider)
+                m_List->RefreshFromProvider();
+            return;
+        }
+        if (cmdId == kAddTagCmd && m_OnAddTag)
+        {
+            std::vector<std::filesystem::path> uriPaths;
+            uriPaths.reserve(selectedUris.size());
+            for (const auto& uri : selectedUris)
+                uriPaths.emplace_back(uri);
+            m_OnAddTag(std::filesystem::path(virtualUri), uriPaths);
+            return;
+        }
+        if (cmdId == kAllTagsCmd && m_OnOpenSettingsToTags)
+            m_OnOpenSettingsToTags();
     });
     menu->Show(m_Context->MainWindow, static_cast<int>(x), static_cast<int>(y));
 }
@@ -6303,7 +6563,19 @@ std::filesystem::path AssetsBrowserController::GetPrimarySelectedAssetPath() con
     if (ids.size() != 1)
         return {};
 
-    const std::filesystem::path path = m_GridProvider->GetPath(static_cast<GridId>(ids.front()));
+    const GridId gid = static_cast<GridId>(ids.front());
+    const std::string vUri = m_GridProvider->GetVirtualUri(gid);
+    if (!vUri.empty())
+    {
+        if (!m_GridProvider->IsDirectory(gid) && vUri == m_ActiveVirtualPreviewUri &&
+            !m_ActiveVirtualPreviewPath.empty())
+        {
+            return m_ActiveVirtualPreviewPath;
+        }
+        return {};
+    }
+
+    const std::filesystem::path path = m_GridProvider->GetPath(gid);
     if (path.empty() || IsAssetBrowserVirtualPath(path))
         return {};
 
@@ -6312,6 +6584,17 @@ std::filesystem::path AssetsBrowserController::GetPrimarySelectedAssetPath() con
         return {};
 
     return path;
+}
+
+bool AssetsBrowserController::HasSelectedVirtualItem() const
+{
+    if (!m_ItemSelection || !m_GridProvider)
+        return false;
+    const std::vector<UI::Interaction::ItemId> ids = m_ItemSelection->GetSelection();
+    if (ids.size() != 1)
+        return false;
+    const GridId gid = static_cast<GridId>(ids.front());
+    return !m_GridProvider->IsDirectory(gid) && !m_GridProvider->GetVirtualUri(gid).empty();
 }
 
 void AssetsBrowserController::FirePendingInspectorSelect()
@@ -6329,6 +6612,9 @@ void AssetsBrowserController::ClearAssetItemSelectionForDatasetSwitch()
 {
     m_PendingInspectorSelectPaths.reset();
     m_DragObservedDuringPress = false;
+    m_ActiveVirtualPreviewUri.clear();
+    m_ActiveVirtualPreviewPath.clear();
+    ++m_VirtualPreviewGeneration;
 
     if (!m_ItemSelection)
         return;

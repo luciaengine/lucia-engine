@@ -122,11 +122,20 @@ void SetNestedJsonValue(nlohmann::json& obj, const std::string& key, const nlohm
 bool KeyAffectsTreeGenTextures(std::string_view key)
 {
     if (key == "species" || key == "kind" || key == "variant" || key == "habit" ||
-        key == "preset" || key == "resolution" || key == "veins" || key == "spots" ||
+        key == "preset" || key == "resolution" || key == "barkResolution" ||
+        key == "seed" || key == "veins" || key == "spots" ||
         key == "variation" || key == "autumn" || key == "weathering" || key == "scars" ||
         key == "lichen" || key == "ridges" || key == "roughness" || key == "moss" ||
-        key == "snow" || key == "charred" || key == "clarity" || key == "facets")
+        key == "snow" || key == "charred" || key == "clarity" || key == "facets" ||
+        key == "cutHeight" || key == "matsynthMaterial" || key == "matsynthSize" ||
+        key == "matsynthSeed")
         return true;
+    if (key == "leafSize" || key == "leafWidth" || key == "leafBend" || key == "leafRibs" ||
+        key == "leafTeeth" || key == "leafLobes" || key == "leafPairs" || key == "leafFingers" ||
+        key == "leafSpacing" || key == "leafCurl" || key == "leafTwist" || key == "leafFold" ||
+        key == "leafCup" || key == "leafOpacity" || key == "leafLow" || key == "leafHigh" ||
+        key == "transmission" || key == "undersideMix" || key == "underside")
+        return false;
     return key.starts_with("bark") || key.starts_with("leaf") ||
            key.starts_with("color") || key.starts_with("colour") ||
            key.starts_with("shader") || key.starts_with("mineral") ||

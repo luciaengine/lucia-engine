@@ -17,7 +17,10 @@
 #include <cctype>
 #include <fstream>
 #include <iomanip>
+#include <memory>
+#include <mutex>
 #include <sstream>
+#include <unordered_map>
 
 namespace GameEngine::ProcThreeTreeEditor
 {
@@ -745,25 +748,39 @@ bool ProcThreeTreeAssetExporter::EnsureSpeciesThumbnail(int32_t catalogId,
         return false;
     }
 
-    std::ifstream in(atlasPath, std::ios::binary | std::ios::ate);
-    if (!in.is_open())
-        return false;
-    const std::streamsize fileSize = in.tellg();
-    if (fileSize <= 0)
-        return false;
-    std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
-    in.seekg(0, std::ios::beg);
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), fileSize))
-        return false;
-
-    const Image::Image8 atlas = Image::Decode8(bytes, atlasPath.string(), Image::DecodeChannels::Rgba);
-    if (!atlas.Valid || atlas.Channels != 4)
+    const Image::Image8* atlasPtr = nullptr;
     {
-        if (outError)
-            *outError = "Failed to decode thumbnail atlas PNG.";
-        return false;
+        static std::mutex s_AtlasMutex;
+        static std::unordered_map<int32_t, std::shared_ptr<const Image::Image8>> s_AtlasCache;
+        std::lock_guard<std::mutex> lock(s_AtlasMutex);
+        auto it = s_AtlasCache.find(slot->Page);
+        if (it == s_AtlasCache.end())
+        {
+            std::ifstream in(atlasPath, std::ios::binary | std::ios::ate);
+            if (!in.is_open())
+                return false;
+            const std::streamsize fileSize = in.tellg();
+            if (fileSize <= 0)
+                return false;
+            std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
+            in.seekg(0, std::ios::beg);
+            if (!in.read(reinterpret_cast<char*>(bytes.data()), fileSize))
+                return false;
+
+            auto decoded = std::make_shared<Image::Image8>(
+                Image::Decode8(bytes, atlasPath.string(), Image::DecodeChannels::Rgba));
+            if (!decoded->Valid || decoded->Channels != 4)
+            {
+                if (outError)
+                    *outError = "Failed to decode thumbnail atlas PNG.";
+                return false;
+            }
+            it = s_AtlasCache.emplace(slot->Page, std::move(decoded)).first;
+        }
+        atlasPtr = it->second.get();
     }
 
+    const Image::Image8& atlas = *atlasPtr;
     const uint32_t tileSize = static_cast<uint32_t>(ProcThreeTree::kCatalogThumbTileSizePx);
     const uint32_t srcX = static_cast<uint32_t>(slot->Col) * tileSize;
     const uint32_t srcY = static_cast<uint32_t>(slot->Row) * tileSize;

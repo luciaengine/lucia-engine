@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -44,8 +45,8 @@ public:
         if (folderPath == "materials/bark")
         {
             return {
-                {"testvlib://materials/item/bark_willow", "Bark Willow", "PBR Material", {}, false},
-                {"testvlib://materials/item/bark_bluegum", "Bark Bluegum", "PBR Material", {}, false},
+                {"testvlib://materials/item/bark_willow", "Bark Willow", "PBR Material", {}, {}, {}, {}, false},
+                {"testvlib://materials/item/bark_bluegum", "Bark Bluegum", "PBR Material", {}, {}, {}, {}, false},
             };
         }
         return {};
@@ -125,8 +126,8 @@ TEST_F(AssetsVirtualLibraryTest, GridProviderLoadsVirtualItemsFiltersAndUpdatesT
 {
     AssetsGridDataProvider grid;
     std::vector<AssetsGridDataProvider::VirtualGridItem> items = {
-        {"testvlib://materials/item/bark_willow", "Bark Willow", "PBR Material", {}, false},
-        {"testvlib://materials/item/cliff_side", "Cliff Side", "PBR Material", {}, false},
+        {"testvlib://materials/item/bark_willow", "Bark Willow", "PBR Material", {}, {}, {}, {}, false},
+        {"testvlib://materials/item/cliff_side", "Cliff Side", "PBR Material", {}, {}, {}, {}, false},
     };
     grid.LoadVirtualItems(items, std::filesystem::path("testvlib://materials"));
     // ".." + 2 items
@@ -230,6 +231,57 @@ TEST_F(AssetsVirtualLibraryTest, MiddleTruncatePreservesUtf8CodepointsAndExtensi
     EXPECT_TRUE(IsValidUtf8(dottedVirtual));
     EXPECT_NE(dottedVirtual.find("..."), std::string::npos);
     EXPECT_LE(CountUtf8Codepoints(dottedVirtual), 12u);
+}
+
+TEST_F(AssetsVirtualLibraryTest, LoadFilesAndVirtualItemsPreservesMixedMetadataAndProjectPath)
+{
+    const std::filesystem::path realFile = m_Dir.Path() / "oak_bark.txt";
+    {
+        std::ofstream ofs(realFile);
+        ofs << "bark";
+    }
+    const std::filesystem::path bakedFile = m_Dir.Path() / "english_oak.recipe.json";
+    {
+        std::ofstream ofs(bakedFile);
+        ofs << "{}";
+    }
+
+    AssetsGridDataProvider grid;
+    AssetsGridDataProvider::VirtualGridItem vItem{};
+    vItem.VirtualUri = "testvlib://species/item/english_oak";
+    vItem.Label = "English Oak";
+    vItem.TypeKey = "Tree";
+    vItem.ProjectAssetPath = bakedFile;
+    vItem.SearchTags = "tree deciduous";
+    vItem.IsDir = false;
+
+    grid.LoadFilesAndVirtualItems({realFile}, {vItem}, nullptr);
+    ASSERT_EQ(grid.GetItemCount(), 2);
+
+    bool foundReal = false;
+    bool foundVirtual = false;
+    for (int i = 0; i < grid.GetItemCount(); ++i)
+    {
+        const GridId id = grid.GetItemId(i);
+        const std::string vUri = grid.GetVirtualUri(id);
+        if (vUri.empty())
+        {
+            foundReal = (grid.GetPath(id) == realFile);
+        }
+        else
+        {
+            foundVirtual = (vUri == vItem.VirtualUri);
+            EXPECT_EQ(grid.GetProjectAssetPath(id), bakedFile);
+            std::filesystem::file_time_type mtime{};
+            EXPECT_TRUE(grid.TryGetLastWriteTime(id, mtime));
+        }
+    }
+    EXPECT_TRUE(foundReal);
+    EXPECT_TRUE(foundVirtual);
+
+    grid.SetSearchQuery("deciduous");
+    ASSERT_EQ(grid.GetItemCount(), 1);
+    EXPECT_EQ(grid.GetVirtualUri(grid.GetItemId(0)), vItem.VirtualUri);
 }
 
 } // namespace

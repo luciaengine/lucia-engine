@@ -98,14 +98,84 @@ bool ParseSpeciesUri(std::string_view uri, std::string& outSpecies, int32_t& out
 
 std::string KindFilterForFolder(std::string_view folder)
 {
-    if (folder == "species/tree") return "tree";
-    if (folder == "species/shrub") return "shrub";
-    if (folder == "species/flower") return "flower";
-    if (folder == "species/fern") return "fern";
-    if (folder == "species/fungi") return "fungi";
-    if (folder == "rocks/rock") return "rock";
-    if (folder == "rocks/nature") return "nature";
+    if (folder == "objects/plants/tree") return "tree";
+    if (folder == "objects/plants/shrub") return "shrub";
+    if (folder == "objects/plants/fungi") return "fungus";
     return {};
+}
+
+bool MatchesObjectsFolder(const ProcThreeTree::CatalogEntry& item,
+                          std::string_view folderPath,
+                          const std::unordered_set<std::string>& mineralNames)
+{
+    if (folderPath == "objects" || folderPath == "objects/all" || folderPath.empty())
+        return true;
+
+    const std::string& k = item.Kind;
+    const bool isMineralItem = (mineralNames.find(item.Name) != mineralNames.end());
+    const bool isTree = (k == "tree");
+    const bool isShrub = (k == "shrub");
+    const bool isFlower = (k == "flower" || k == "herb" || k == "crop" ||
+                           k == "ornamental" || k == "berry" || k == "plantation");
+    const bool isFern = (k == "fern" || k == "grass" || k == "bamboo" || k == "marsh");
+    const bool isFungi = (k == "fungus");
+    const bool isRock = (k == "rock" && !isMineralItem);
+    const bool isPlant = isTree || isShrub || isFlower || isFern || isFungi;
+    const bool isNature = !isPlant && !isRock && !isMineralItem;
+
+    if (folderPath == "objects/plants") return isPlant;
+    if (folderPath == "objects/plants/tree") return isTree;
+    if (folderPath == "objects/plants/shrub") return isShrub;
+    if (folderPath == "objects/plants/flower") return isFlower;
+    if (folderPath == "objects/plants/fern") return isFern;
+    if (folderPath == "objects/plants/fungi") return isFungi;
+    if (folderPath == "objects/rocks-nature") return isRock || isMineralItem || isNature;
+    if (folderPath == "objects/rocks-nature/rock") return isRock;
+    if (folderPath == "objects/rocks-nature/minerals") return isMineralItem;
+    if (folderPath == "objects/rocks-nature/nature") return isNature;
+    return false;
+}
+
+std::string BuildSpeciesSearchTags(const ProcThreeTree::CatalogEntry& item)
+{
+    std::string out;
+    auto append = [&](std::string_view s) {
+        if (s.empty()) return;
+        if (!out.empty()) out.push_back(' ');
+        out.append(s);
+    };
+    append(item.Kind);
+    append(item.Type);
+    for (const auto& s : item.Tags) append(s);
+    for (const auto& s : item.Traits) append(s);
+    for (const auto& s : item.Habitats) append(s);
+    for (const auto& s : item.Regions) append(s);
+    return out;
+}
+
+std::filesystem::path FindBakedProjectAsset(std::string_view slug, bool isMaterial)
+{
+    const std::filesystem::path assetsRoot = EngineCore::GetInstance().GetAssetManager().GetSourceRoot("assets");
+    if (assetsRoot.empty())
+        return {};
+    std::error_code ec;
+    const std::filesystem::path candidate = isMaterial
+        ? (assetsRoot / "PresetLibrary" / "Materials" / slug / (std::string(slug) + ".material"))
+        : (assetsRoot / "TreeGen" / slug / (std::string(slug) + ".recipe.json"));
+    if (std::filesystem::exists(candidate, ec) && !ec)
+        return candidate;
+    return {};
+}
+
+std::optional<std::filesystem::file_time_type> TryGetFileMtime(const std::filesystem::path& path)
+{
+    if (path.empty())
+        return std::nullopt;
+    std::error_code ec;
+    const auto wt = std::filesystem::last_write_time(path, ec);
+    if (ec)
+        return std::nullopt;
+    return wt;
 }
 
 void SpawnSpeciesInActiveWorld(const std::string& species)
@@ -184,16 +254,50 @@ ProcThreeTreeVirtualLibrary::~ProcThreeTreeVirtualLibrary()
 
 void ProcThreeTreeVirtualLibrary::Shutdown()
 {
-    std::thread toJoin;
+    std::thread previewToJoin;
+    std::vector<std::thread> thumbToJoin;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_Stop = true;
-        m_Queue.clear();
-        toJoin = std::move(m_Worker);
+        m_ThumbQueue.clear();
+        m_PreviewQueue.clear();
+        previewToJoin = std::move(m_PreviewWorker);
+        thumbToJoin = std::move(m_ThumbWorkers);
     }
     m_Cv.notify_all();
-    if (toJoin.joinable())
-        toJoin.join();
+    if (previewToJoin.joinable())
+        previewToJoin.join();
+    for (std::thread& t : thumbToJoin)
+    {
+        if (t.joinable())
+            t.join();
+    }
+}
+
+void ProcThreeTreeVirtualLibrary::EnsureCatalogLoadedLocked() const
+{
+    if (m_CatalogLoaded)
+        return;
+    m_CatalogLoaded = true;
+    m_CatalogItems.clear();
+    m_MineralNames.clear();
+
+    std::string err;
+    ProcThreeTree::CatalogFilterQuery allQ{};
+    allQ.Limit = 5000u;
+    ProcThreeTree::CatalogFilterResult allRes{};
+    if (ProcThreeTree::ProcThreeTreeRuntime::Get().FilterCatalog(allQ, allRes, err))
+        m_CatalogItems = std::move(allRes.Items);
+
+    ProcThreeTree::CatalogFilterQuery minQ{};
+    minQ.Category = "minerals";
+    minQ.Limit = 1000u;
+    ProcThreeTree::CatalogFilterResult minRes{};
+    if (ProcThreeTree::ProcThreeTreeRuntime::Get().FilterCatalog(minQ, minRes, err))
+    {
+        for (const auto& entry : minRes.Items)
+            m_MineralNames.insert(entry.Name);
+    }
 }
 
 void ProcThreeTreeVirtualLibrary::EnsurePreviewSourceRegistered() const
@@ -218,78 +322,145 @@ void ProcThreeTreeVirtualLibrary::EnsurePreviewSourceRegistered() const
 void ProcThreeTreeVirtualLibrary::EnsureWorkerStarted() const
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    if (m_Worker.joinable() || m_Stop)
+    if (m_Stop)
         return;
-    m_Worker = std::thread([this]() {
-        for (;;)
-        {
-            WorkItem item{};
-            {
-                std::unique_lock<std::mutex> lk(m_Mutex);
-                m_Cv.wait(lk, [this]() { return m_Stop || !m_Queue.empty(); });
-                if (m_Stop)
-                    return;
-                item = std::move(m_Queue.front());
-                m_Queue.pop_front();
-            }
 
-            if (item.Type == WorkItem::Kind::Thumbnail)
+    if (!m_PreviewWorker.joinable())
+    {
+        m_PreviewWorker = std::thread([this]() {
+            for (;;)
             {
-                std::filesystem::path thumbPath;
-                bool ok = false;
-                if (item.CatalogId >= 0)
-                    ok = ProcThreeTreeAssetExporter::EnsureSpeciesThumbnail(item.CatalogId, thumbPath);
-                else if (!item.Name.empty())
-                    ok = ProcThreeTreeAssetExporter::EnsureMatsynthThumbnail(item.Name, item.Seed, thumbPath);
-                if (ok && item.OnReady)
-                    item.OnReady(thumbPath);
-            }
-            else if (item.Type == WorkItem::Kind::PreviewMaterial)
-            {
+                WorkItem item{};
+                {
+                    std::unique_lock<std::mutex> lk(m_Mutex);
+                    m_Cv.wait(lk, [this]() { return m_Stop || !m_PreviewQueue.empty(); });
+                    if (m_Stop)
+                        return;
+                    item = std::move(m_PreviewQueue.front());
+                    m_PreviewQueue.pop_front();
+                }
+
                 if (item.PreviewSeq != m_PreviewSeq.load(std::memory_order_acquire))
                     continue;
-                std::filesystem::path matPath;
-                if (ProcThreeTreeAssetExporter::EnsureMatsynthPreviewMaterial(
-                        item.Name, item.Size, item.Seed, matPath))
+
+                if (item.Type == WorkItem::Kind::PreviewMaterial)
                 {
-                    if (item.PreviewSeq == m_PreviewSeq.load(std::memory_order_acquire))
+                    std::filesystem::path matPath;
+                    if (ProcThreeTreeAssetExporter::EnsureMatsynthPreviewMaterial(
+                            item.Name, item.Size, item.Seed, matPath))
                     {
-                        EnsurePreviewSourceRegistered();
-                        Editor::EditorSceneCommands::Get().RegisterImportedAssets({matPath});
-                        if (item.OnReady)
+                        if (item.PreviewSeq == m_PreviewSeq.load(std::memory_order_acquire) && item.OnReady)
                             item.OnReady(matPath);
                     }
                 }
-            }
-            else if (item.Type == WorkItem::Kind::PreviewSpecies)
-            {
-                if (item.PreviewSeq != m_PreviewSeq.load(std::memory_order_acquire))
-                    continue;
-                std::string recipeJson;
-                std::string err;
-                if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(
-                        item.Name, "{}", recipeJson, err))
-                    continue;
-                std::filesystem::path glbPath;
-                if (ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(
-                        item.Name, {}, recipeJson, glbPath))
+                else if (item.Type == WorkItem::Kind::PreviewSpecies)
                 {
-                    if (item.PreviewSeq == m_PreviewSeq.load(std::memory_order_acquire))
+                    std::string recipeJson;
+                    std::string err;
+                    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(
+                            item.Name, "{}", recipeJson, err))
+                        continue;
+                    std::filesystem::path glbPath;
+                    if (ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(
+                            item.Name, {}, recipeJson, glbPath))
                     {
-                        EnsurePreviewSourceRegistered();
-                        Editor::EditorSceneCommands::Get().RegisterImportedAssets({glbPath});
-                        if (item.OnReady)
+                        if (item.PreviewSeq == m_PreviewSeq.load(std::memory_order_acquire) && item.OnReady)
                             item.OnReady(glbPath);
                     }
                 }
             }
+        });
+    }
+
+    if (m_ThumbWorkers.empty())
+    {
+        const unsigned int hw = std::thread::hardware_concurrency();
+        const unsigned int workerCount = std::clamp(hw / 2u, 2u, 4u);
+        m_ThumbWorkers.reserve(workerCount);
+        for (unsigned int w = 0; w < workerCount; ++w)
+        {
+            m_ThumbWorkers.emplace_back([this]() {
+                for (;;)
+                {
+                    WorkItem item{};
+                    std::string inflightKey;
+                    {
+                        std::unique_lock<std::mutex> lk(m_Mutex);
+                        m_Cv.wait(lk, [this]() { return m_Stop || !m_ThumbQueue.empty(); });
+                        if (m_Stop)
+                            return;
+                        item = std::move(m_ThumbQueue.front());
+                        m_ThumbQueue.pop_front();
+                        inflightKey = std::to_string(item.CatalogId) + ":" + item.Name;
+                        m_InFlightThumbs.insert(inflightKey);
+                    }
+
+                    std::filesystem::path thumbPath;
+                    bool ok = false;
+                    if (item.CatalogId >= 0)
+                        ok = ProcThreeTreeAssetExporter::EnsureSpeciesThumbnail(item.CatalogId, thumbPath);
+                    else if (!item.Name.empty())
+                        ok = ProcThreeTreeAssetExporter::EnsureMatsynthThumbnail(item.Name, item.Seed, thumbPath);
+
+                    {
+                        std::lock_guard<std::mutex> lk(m_Mutex);
+                        m_InFlightThumbs.erase(inflightKey);
+                    }
+                    if (ok && item.OnReady)
+                        item.OnReady(thumbPath);
+                }
+            });
         }
-    });
+    }
+}
+
+void ProcThreeTreeVirtualLibrary::InsertThumbLocked(WorkItem item) const
+{
+    // Queue order: Urgent (2) front -> Visible (1) middle -> Background (0) back.
+    // Within Urgent/Visible, place the newest promoted request ahead so what the user
+    // just clicked or scrolled to renders immediately.
+    auto it = m_ThumbQueue.begin();
+    if (item.Priority == static_cast<int>(Editor::VirtualThumbnailPriority::Urgent))
+    {
+        it = m_ThumbQueue.begin();
+    }
+    else if (item.Priority == static_cast<int>(Editor::VirtualThumbnailPriority::Visible))
+    {
+        while (it != m_ThumbQueue.end() &&
+               it->Priority > static_cast<int>(Editor::VirtualThumbnailPriority::Visible))
+        {
+            ++it;
+        }
+    }
+    else
+    {
+        it = m_ThumbQueue.end();
+    }
+    m_ThumbQueue.insert(it, std::move(item));
+}
+
+bool ProcThreeTreeVirtualLibrary::PromoteThumbLocked(int32_t catalogId, const std::string& name, int priority) const
+{
+    for (auto it = m_ThumbQueue.begin(); it != m_ThumbQueue.end(); ++it)
+    {
+        if (it->CatalogId == catalogId && it->Name == name)
+        {
+            if (it->Priority >= priority && priority < static_cast<int>(Editor::VirtualThumbnailPriority::Urgent))
+                return true;
+            WorkItem moved = std::move(*it);
+            m_ThumbQueue.erase(it);
+            moved.Priority = std::max(moved.Priority, priority);
+            InsertThumbLocked(std::move(moved));
+            return true;
+        }
+    }
+    return false;
 }
 
 void ProcThreeTreeVirtualLibrary::EnqueueWork(WorkItem item) const
 {
     EnsureWorkerStarted();
+    bool notifyAll = false;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         if (m_Stop)
@@ -297,20 +468,32 @@ void ProcThreeTreeVirtualLibrary::EnqueueWork(WorkItem item) const
         if (item.Type != WorkItem::Kind::Thumbnail)
         {
             // Keep only the latest preview request at the front.
-            m_Queue.erase(
-                std::remove_if(m_Queue.begin(), m_Queue.end(),
-                               [](const WorkItem& w) { return w.Type != WorkItem::Kind::Thumbnail; }),
-                m_Queue.end());
-            m_Queue.push_front(std::move(item));
+            m_PreviewQueue.clear();
+            m_PreviewQueue.push_front(std::move(item));
+            notifyAll = true;
         }
         else
         {
-            if (m_Queue.size() > 256)
+            const std::string key = std::to_string(item.CatalogId) + ":" + item.Name;
+            if (m_InFlightThumbs.find(key) != m_InFlightThumbs.end())
                 return;
-            m_Queue.push_back(std::move(item));
+            if (PromoteThumbLocked(item.CatalogId, item.Name, item.Priority))
+            {
+                m_Cv.notify_all();
+                return;
+            }
+            if (m_ThumbQueue.size() > 4096 &&
+                item.Priority == static_cast<int>(Editor::VirtualThumbnailPriority::Background))
+            {
+                return;
+            }
+            InsertThumbLocked(std::move(item));
         }
     }
-    m_Cv.notify_one();
+    if (notifyAll)
+        m_Cv.notify_all();
+    else
+        m_Cv.notify_one();
 }
 
 std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolders() const
@@ -322,18 +505,24 @@ std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolder
         {"materials/ground", "Ground & Litter", {}},
         {"materials/masonry", "Masonry & Paving", {}},
     }};
-    Editor::VirtualLibraryFolder species{"species", "Trees & Plants", {
-        {"species/tree", "Trees", {}},
-        {"species/shrub", "Shrubs", {}},
-        {"species/flower", "Flowers & Herbs", {}},
-        {"species/fern", "Ferns & Grasses", {}},
-        {"species/fungi", "Fungi", {}},
+    Editor::VirtualLibraryFolder plants{"objects/plants", "Trees & Plants", {
+        {"objects/plants/tree", "Trees", {}},
+        {"objects/plants/shrub", "Shrubs", {}},
+        {"objects/plants/flower", "Flowers & Herbs", {}},
+        {"objects/plants/fern", "Ferns & Grasses", {}},
+        {"objects/plants/fungi", "Fungi", {}},
     }};
-    Editor::VirtualLibraryFolder rocks{"rocks", "Rocks & Nature", {
-        {"rocks/rock", "Rocks", {}},
-        {"rocks/nature", "Nature & Minerals", {}},
+    Editor::VirtualLibraryFolder rocksNature{"objects/rocks-nature", "Rocks & Nature", {
+        {"objects/rocks-nature/rock", "Rocks", {}},
+        {"objects/rocks-nature/minerals", "Minerals", {}},
+        {"objects/rocks-nature/nature", "Nature", {}},
     }};
-    return {std::move(materials), std::move(species), std::move(rocks)};
+    Editor::VirtualLibraryFolder objects{"objects", "Procedural Objects", {
+        {"objects/all", "All", {}},
+        std::move(plants),
+        std::move(rocksNature),
+    }};
+    return {std::move(materials), std::move(objects)};
 }
 
 std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
@@ -343,44 +532,50 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
     const std::string needle = ToLowerCopy(searchQuery);
     std::vector<Editor::VirtualLibraryItem> out;
 
-    if (folderPath.empty())
+    if (needle.empty())
     {
-        if (needle.empty())
+        if (folderPath.empty())
         {
-            out.push_back({"presetlib://materials", "Materials", "Folder", {}, true});
-            out.push_back({"presetlib://species", "Trees & Plants", "Folder", {}, true});
-            out.push_back({"presetlib://rocks", "Rocks & Nature", "Folder", {}, true});
+            out.push_back({"presetlib://materials", "Materials", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects", "Procedural Objects", "Folder", {}, {}, {}, std::nullopt, true});
             return out;
         }
-        // Global search across materials and species when typing at root.
-    }
-    else if (folderPath == "materials" && needle.empty())
-    {
-        out.push_back({"presetlib://materials/core", "Core", "Folder", {}, true});
-        out.push_back({"presetlib://materials/bark", "Bark", "Folder", {}, true});
-        out.push_back({"presetlib://materials/rock", "Rock & Cliff", "Folder", {}, true});
-        out.push_back({"presetlib://materials/ground", "Ground & Litter", "Folder", {}, true});
-        out.push_back({"presetlib://materials/masonry", "Masonry & Paving", "Folder", {}, true});
-        return out;
-    }
-    else if (folderPath == "species" && needle.empty())
-    {
-        out.push_back({"presetlib://species/tree", "Trees", "Folder", {}, true});
-        out.push_back({"presetlib://species/shrub", "Shrubs", "Folder", {}, true});
-        out.push_back({"presetlib://species/flower", "Flowers & Herbs", "Folder", {}, true});
-        out.push_back({"presetlib://species/fern", "Ferns & Grasses", "Folder", {}, true});
-        out.push_back({"presetlib://species/fungi", "Fungi", "Folder", {}, true});
-        return out;
-    }
-    else if (folderPath == "rocks" && needle.empty())
-    {
-        out.push_back({"presetlib://rocks/rock", "Rocks", "Folder", {}, true});
-        out.push_back({"presetlib://rocks/nature", "Nature & Minerals", "Folder", {}, true});
-        return out;
+        if (folderPath == "materials")
+        {
+            out.push_back({"presetlib://materials/core", "Core", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://materials/bark", "Bark", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://materials/rock", "Rock & Cliff", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://materials/ground", "Ground & Litter", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://materials/masonry", "Masonry & Paving", "Folder", {}, {}, {}, std::nullopt, true});
+            return out;
+        }
+        if (folderPath == "objects")
+        {
+            out.push_back({"presetlib://objects/all", "All", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/plants", "Trees & Plants", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/rocks-nature", "Rocks & Nature", "Folder", {}, {}, {}, std::nullopt, true});
+            return out;
+        }
+        if (folderPath == "objects/plants")
+        {
+            out.push_back({"presetlib://objects/plants/tree", "Trees", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/plants/shrub", "Shrubs", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/plants/flower", "Flowers & Herbs", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/plants/fern", "Ferns & Grasses", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/plants/fungi", "Fungi", "Folder", {}, {}, {}, std::nullopt, true});
+            return out;
+        }
+        if (folderPath == "objects/rocks-nature")
+        {
+            out.push_back({"presetlib://objects/rocks-nature/rock", "Rocks", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/rocks-nature/minerals", "Minerals", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://objects/rocks-nature/nature", "Nature", "Folder", {}, {}, {}, std::nullopt, true});
+            return out;
+        }
     }
 
     const bool wantMaterials = folderPath.empty() || StartsWith(folderPath, "materials");
-    const bool wantSpecies = folderPath.empty() || StartsWith(folderPath, "species") || StartsWith(folderPath, "rocks");
+    const bool wantObjects = folderPath.empty() || StartsWith(folderPath, "objects");
 
     if (wantMaterials)
     {
@@ -398,43 +593,116 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
             std::filesystem::path cached = ProcThreeTreeAssetExporter::ResolveMatsynthThumbPath(preset.Name, 1u);
             if (!FileExistsNonEmpty(cached))
                 cached.clear();
+            const std::filesystem::path bakedPath =
+                FindBakedProjectAsset(ProcThreeTreeAssetExporter::SlugifyName(preset.Name), true);
             out.push_back({
                 "presetlib://materials/item/" + preset.Name,
                 preset.DisplayName,
                 "PBR Material",
                 std::move(cached),
+                bakedPath,
+                preset.Category + " " + preset.Name,
+                TryGetFileMtime(bakedPath),
                 false,
             });
         }
     }
 
-    if (wantSpecies)
+    if (wantObjects)
     {
-        ProcThreeTree::CatalogFilterQuery q{};
-        q.Kind = KindFilterForFolder(folderPath);
-        q.Search = std::string(searchQuery);
-        q.Limit = 250u;
-        ProcThreeTree::CatalogFilterResult res{};
-        std::string err;
-        if (ProcThreeTree::ProcThreeTreeRuntime::Get().FilterCatalog(q, res, err))
+        std::lock_guard<std::mutex> lock(m_CatalogMutex);
+        EnsureCatalogLoadedLocked();
+        for (const auto& item : m_CatalogItems)
         {
-            for (const auto& item : res.Items)
-            {
-                std::filesystem::path cached = ProcThreeTreeAssetExporter::ResolveSpeciesThumbPath(item.Id);
-                if (!FileExistsNonEmpty(cached))
-                    cached.clear();
-                out.push_back({
-                    "presetlib://species/item/" + std::to_string(item.Id) + ":" + item.Name,
-                    item.Name,
-                    item.Kind.empty() ? "Preset" : item.Kind,
-                    std::move(cached),
-                    false,
-                });
-            }
+            if (!MatchesObjectsFolder(item, folderPath, m_MineralNames))
+                continue;
+            const std::string searchTags = BuildSpeciesSearchTags(item);
+            if (!needle.empty() &&
+                !MatchesSearch(item.Name, needle) &&
+                !MatchesSearch(item.BotanicalName, needle) &&
+                !MatchesSearch(item.Kind, needle) &&
+                !MatchesSearch(searchTags, needle))
+                continue;
+            std::filesystem::path cached = ProcThreeTreeAssetExporter::ResolveSpeciesThumbPath(item.Id);
+            if (!FileExistsNonEmpty(cached))
+                cached.clear();
+            const std::filesystem::path bakedPath =
+                FindBakedProjectAsset(ProcThreeTreeAssetExporter::SlugifyName(item.Name), false);
+            const bool isMineralItem = (m_MineralNames.find(item.Name) != m_MineralNames.end());
+            out.push_back({
+                "presetlib://species/item/" + std::to_string(item.Id) + ":" + item.Name,
+                item.Name,
+                isMineralItem ? "mineral" : (item.Kind.empty() ? "Preset" : item.Kind),
+                std::move(cached),
+                bakedPath,
+                searchTags,
+                TryGetFileMtime(bakedPath),
+                false,
+            });
         }
     }
 
     return out;
+}
+
+bool ProcThreeTreeVirtualLibrary::TryGetItem(std::string_view virtualUri,
+                                             Editor::VirtualLibraryItem& outItem) const
+{
+    std::string matName;
+    if (ParseMaterialUri(virtualUri, matName))
+    {
+        const auto info = ProcThreeTree::FindMatsynthPreset(matName);
+        if (!info.has_value())
+            return false;
+        std::filesystem::path cached = ProcThreeTreeAssetExporter::ResolveMatsynthThumbPath(info->Name, 1u);
+        if (!FileExistsNonEmpty(cached))
+            cached.clear();
+        const std::filesystem::path bakedPath =
+            FindBakedProjectAsset(ProcThreeTreeAssetExporter::SlugifyName(info->Name), true);
+        outItem = {
+            std::string(virtualUri),
+            info->DisplayName,
+            "PBR Material",
+            std::move(cached),
+            bakedPath,
+            info->Category + " " + info->Name,
+            TryGetFileMtime(bakedPath),
+            false,
+        };
+        return true;
+    }
+
+    std::string species;
+    int32_t catalogId = -1;
+    if (ParseSpeciesUri(virtualUri, species, catalogId))
+    {
+        std::lock_guard<std::mutex> lock(m_CatalogMutex);
+        EnsureCatalogLoadedLocked();
+        for (const auto& item : m_CatalogItems)
+        {
+            if ((catalogId >= 0 && item.Id == catalogId) || item.Name == species)
+            {
+                std::filesystem::path cached = ProcThreeTreeAssetExporter::ResolveSpeciesThumbPath(item.Id);
+                if (!FileExistsNonEmpty(cached))
+                    cached.clear();
+                const std::filesystem::path bakedPath =
+                    FindBakedProjectAsset(ProcThreeTreeAssetExporter::SlugifyName(item.Name), false);
+                const bool isMineralItem = (m_MineralNames.find(item.Name) != m_MineralNames.end());
+                outItem = {
+                    std::string(virtualUri),
+                    item.Name,
+                    isMineralItem ? "mineral" : (item.Kind.empty() ? "Preset" : item.Kind),
+                    std::move(cached),
+                    bakedPath,
+                    BuildSpeciesSearchTags(item),
+                    TryGetFileMtime(bakedPath),
+                    false,
+                };
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void ProcThreeTreeVirtualLibrary::RequestThumbnailAsync(
@@ -466,13 +734,39 @@ void ProcThreeTreeVirtualLibrary::RequestThumbnailAsync(
     }
 }
 
+void ProcThreeTreeVirtualLibrary::PrioritizeThumbnail(
+    std::string_view virtualUri,
+    Editor::VirtualThumbnailPriority priority) const
+{
+    int32_t catalogId = -1;
+    std::string name;
+    std::string matName;
+    if (ParseMaterialUri(virtualUri, matName))
+    {
+        name = std::move(matName);
+    }
+    else
+    {
+        std::string species;
+        if (!ParseSpeciesUri(virtualUri, species, catalogId) || catalogId < 0)
+            return;
+    }
+
+    const int prio = static_cast<int>(priority);
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (PromoteThumbLocked(catalogId, name, prio))
+        m_Cv.notify_all();
+}
+
 void ProcThreeTreeVirtualLibrary::OnSelectItem(
     std::string_view virtualUri,
     std::function<void(const std::filesystem::path& previewPath)> onPreviewReady)
 {
+    PrioritizeThumbnail(virtualUri, Editor::VirtualThumbnailPriority::Urgent);
     std::string matName;
     if (ParseMaterialUri(virtualUri, matName))
     {
+        EnsurePreviewSourceRegistered();
         WorkItem w{};
         w.Type = WorkItem::Kind::PreviewMaterial;
         w.Name = std::move(matName);
@@ -487,6 +781,7 @@ void ProcThreeTreeVirtualLibrary::OnSelectItem(
     int32_t catalogId = -1;
     if (ParseSpeciesUri(virtualUri, species, catalogId))
     {
+        EnsurePreviewSourceRegistered();
         WorkItem w{};
         w.Type = WorkItem::Kind::PreviewSpecies;
         w.Name = std::move(species);
@@ -545,6 +840,7 @@ UI::Interaction::DragPayload ProcThreeTreeVirtualLibrary::BuildDragPayload(
         auto out = UI::Interaction::DragPayload::Create(std::move(payload));
         out.DisplayLabel = std::move(displayLabel);
         out.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+        out.VirtualUris = virtualUris;
         const std::filesystem::path thumb = ProcThreeTreeAssetExporter::ResolveMatsynthThumbPath(matName, 1u);
         if (FileExistsNonEmpty(thumb))
             out.GhostThumbnailEngineName = "file:" + thumb.string();
@@ -576,6 +872,7 @@ UI::Interaction::DragPayload ProcThreeTreeVirtualLibrary::BuildDragPayload(
     auto out = UI::Interaction::DragPayload::Create(std::move(payload));
     out.DisplayLabel = displayLabel;
     out.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+    out.VirtualUris = virtualUris;
     if (firstCatalogId >= 0)
     {
         std::filesystem::path thumb = ProcThreeTreeAssetExporter::ResolveSpeciesThumbPath(firstCatalogId);

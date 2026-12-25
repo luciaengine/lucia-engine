@@ -253,6 +253,26 @@ std::vector<ECS::EntityHandle> PerformDropLibrarySpecies(const Editor::SceneView
     return spawned;
 }
 
+std::filesystem::path ResolveLibrarySpeciesPreviewModel(const UI::Interaction::DragPayload& payload)
+{
+    const auto* libPayload = payload.TryGet<ProcThreeTreeLibraryDragPayload>();
+    if (!libPayload)
+        return {};
+    const std::string species = !libPayload->Species.empty()
+                                    ? libPayload->Species
+                                    : (!libPayload->SpeciesList.empty() ? libPayload->SpeciesList.front() : std::string{});
+    if (species.empty())
+        return {};
+    const std::filesystem::path glb = ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(
+        species, libPayload->Variant);
+    std::error_code ec;
+    if (!std::filesystem::exists(glb, ec) || ec || std::filesystem::file_size(glb, ec) == 0 || ec)
+        return {};
+    if (EngineCore::GetInstance().GetAssetManager().ResolveAssetGuid(glb).IsNull())
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets({glb});
+    return glb;
+}
+
 UI::Interaction::DropFeedback CanDropMatsynthMaterial(const Editor::SceneViewportCustomDrop& drop)
 {
     const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeMatsynthDragPayload>();
@@ -365,6 +385,7 @@ void RegisterProcThreeTreeEditorPlugin()
     Editor::SceneViewportDropAcceptor dropAcceptor{};
     dropAcceptor.CanDrop = &CanDropLibrarySpecies;
     dropAcceptor.PerformDrop = &PerformDropLibrarySpecies;
+    dropAcceptor.ResolvePreviewModelPath = &ResolveLibrarySpeciesPreviewModel;
     Editor::SceneViewportDropRegistry::Get().Register(
         UI::Interaction::GetPayloadTypeId<ProcThreeTreeLibraryDragPayload>(), dropAcceptor);
 

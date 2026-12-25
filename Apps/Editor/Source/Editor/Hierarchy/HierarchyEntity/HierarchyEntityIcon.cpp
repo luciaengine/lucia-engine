@@ -4,6 +4,7 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/Polyhaven/PolyhavenService.h"
 #include "Components/GameLogicGraphRef.h"
+#include "Components/ProceduralGraphRef.h"
 #include "Components/Hierarchy.h"
 #include "Components/TileMap/TileMapLayerRef.h"
 #include "TileMap/TileMapAsset.h"
@@ -206,6 +207,7 @@ bool EntityIconIsCssOnly(const UIElement& element)
         "hierarchy-entity-wind-volume",
         "hierarchy-entity-terrain-surface-rules",
         "hierarchy-entity-game-logic",
+        "hierarchy-entity-procedural-graph",
         "hierarchy-entity-empty",
     };
     for (const char* c : kCssOnly)
@@ -492,6 +494,7 @@ void ClearHierarchyEntityIconClasses(UIElement* row)
         "hierarchy-entity-sprite",
         "hierarchy-entity-tilemap",
         "hierarchy-entity-game-logic",
+        "hierarchy-entity-procedural-graph",
         "hierarchy-entity-physics",
         "hierarchy-entity-physics-settings",
         "hierarchy-entity-terrain",
@@ -750,6 +753,12 @@ void ApplyHierarchyEntityIconClasses(ECS::World* world, UIElement* row, ECS::Ent
     if (world->GetComponent<Components::GameLogicGraphRef>(handle) != nullptr)
     {
         row->AddClass("hierarchy-entity-game-logic");
+        return;
+    }
+
+    if (world->GetComponent<Components::ProceduralGraphRef>(handle) != nullptr)
+    {
+        row->AddClass("hierarchy-entity-procedural-graph");
         return;
     }
 

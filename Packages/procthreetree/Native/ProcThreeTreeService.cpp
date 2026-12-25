@@ -16,6 +16,8 @@
 #include "Types/Fnv1a.h"
 #include "Types/StringId.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -176,18 +178,75 @@ void BindTextureSet(Engine::Renderer::RenderServices& rs,
         rs.Textures().BindMaterialTexture(mat, kMetalRoughSlot, orm);
 }
 
-void UnbindAndDiscardTexture(Engine::Renderer::RenderServices& rs,
-                             Engine::Renderer::Material* mat,
-                             const GUID& matGuid,
-                             StringId slot,
-                             Rendering::TextureHandle& handle)
+void UnbindTextureSlot(Engine::Renderer::RenderServices& rs,
+                       Engine::Renderer::Material* mat,
+                       const GUID& matGuid,
+                       StringId slot,
+                       Rendering::TextureHandle handle)
 {
-    if (!handle.IsValid())
+    if (!handle.IsValid() || !mat)
         return;
-    if (mat)
-        rs.Textures().RestoreMaterialTextureBinding(mat, matGuid, slot);
-    rs.Textures().DiscardTextureDeferred(handle);
-    handle = {};
+    rs.Textures().RestoreMaterialTextureBinding(mat, matGuid, slot);
+}
+
+void CopyTextureHandlesFromSet(ProcThreeTreeVariant& dst, const ProcThreeTreeTextureSet& src)
+{
+    dst.BarkAlbedo = src.BarkAlbedo;
+    dst.BarkNormal = src.BarkNormal;
+    dst.BarkOrm = src.BarkOrm;
+    dst.CutAlbedo = src.CutAlbedo;
+    dst.CutNormal = src.CutNormal;
+    dst.CutOrm = src.CutOrm;
+    dst.LeafAlbedo = src.LeafAlbedo;
+    dst.LeafNormal = src.LeafNormal;
+    dst.LeafOrm = src.LeafOrm;
+    dst.LeafCoverageKept = src.LeafCoverageKept;
+}
+
+void ClearBorrowedTextureHandles(ProcThreeTreeVariant& v)
+{
+    v.BarkAlbedo = {};
+    v.BarkNormal = {};
+    v.BarkOrm = {};
+    v.CutAlbedo = {};
+    v.CutNormal = {};
+    v.CutOrm = {};
+    v.LeafAlbedo = {};
+    v.LeafNormal = {};
+    v.LeafOrm = {};
+    v.LeafCoverageKept = false;
+}
+
+uint64_t HashFloatBits(uint64_t h, float v)
+{
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return Hashing::HashCombine(h, bits);
+}
+
+uint64_t ComputeMaterialPropsHash(const GeneratedAsset& asset, bool hasCutWood)
+{
+    uint64_t h = Hashing::Fnv1a64(asset.Species.data(), asset.Species.size());
+    h = Hashing::HashCombine(h, Hashing::Fnv1a64(asset.Kind.data(), asset.Kind.size()));
+    h = Hashing::HashCombine(h, hasCutWood ? 1ull : 0ull);
+    h = HashFloatBits(h, asset.MatParams.BarkDepth);
+    h = HashFloatBits(h, asset.MatParams.MineralClarity);
+    h = HashFloatBits(h, asset.MatParams.MineralPages);
+    h = HashFloatBits(h, asset.MatParams.MineralFacets);
+    h = Hashing::HashCombine(h, asset.MatParams.HasVertexColorsWood ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, asset.MatParams.HasVertexColorsFoliage ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, asset.MatParams.Unlit ? 1ull : 0ull);
+    h = HashFloatBits(h, asset.MatParams.LeafOpacity);
+    h = HashFloatBits(h, asset.MatParams.AlphaCutoff);
+    h = HashFloatBits(h, asset.MatParams.LeafTransmission);
+    h = HashFloatBits(h, asset.MatParams.UndersideMix);
+    h = HashFloatBits(h, asset.MatParams.UnderColour[0]);
+    h = HashFloatBits(h, asset.MatParams.UnderColour[1]);
+    h = HashFloatBits(h, asset.MatParams.UnderColour[2]);
+    h = HashFloatBits(h, asset.MatParams.PetalUvMode);
+    h = Hashing::HashCombine(h, asset.MatParams.BothFaces ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, asset.MatParams.DisableLeafFlutter ? 1ull : 0ull);
+    return h == 0 ? 1ull : h;
 }
 
 } // namespace
@@ -232,6 +291,47 @@ uint64_t ComputeGeometryHash(const Components::ProcThreeTree& comp, const std::s
     return h == 0 ? 1ull : h;
 }
 
+uint64_t ComputeTextureHash(const std::string& recipeJson)
+{
+    nlohmann::json parsed = nlohmann::json::parse(recipeJson, nullptr, false);
+    if (!parsed.is_object())
+    {
+        const uint64_t raw = Hashing::Fnv1a64(recipeJson.data(), recipeJson.size());
+        return raw == 0 ? 1ull : raw;
+    }
+
+    static constexpr const char* kNonTextureKeys[] = {
+        // Pure geometry keys
+        "height", "radius", "width", "depth", "lean", "bend", "spread", "lift",
+        "twist", "droop", "curveRes", "ringRes", "trunkNoise", "trunkNoiseScale",
+        "trunkSmooth", "flare", "surfaceRoots", "irregularity", "branches", "forks",
+        "start", "tipRadius", "density", "leafSize", "stemCount", "stemThickness",
+        "branchCount", "subBranches", "bladeCount", "bladeScale", "coastalExposure",
+        "windAngle", "frondWidth", "frondArch", "unfurl", "planes", "prairieMesh",
+        "sterile", "arching", "roundness", "fractures", "heightCap", "widthCap",
+        "depthCap", "vigour", "heightMode", "branchSketch", "deadStubs", "rootSite",
+        "cutAngle", "cutBranches", "leafLow", "leafHigh", "regrowthYears",
+        "cardLeaves", "cardFan", "cardSplits", "cardThickness", "cardRelief",
+        "cardAlignment", "cardVariation", "cardDistribution", "cardDroop",
+        "amount", "size",
+        // Pure material shader-uniform keys (never baked into generated textures)
+        "transmission", "undersideMix", "underside", "leafOpacity",
+    };
+    for (const char* key : kNonTextureKeys)
+        parsed.erase(key);
+
+    if (auto it = parsed.find("cutHeight"); it != parsed.end())
+    {
+        const double cutVal = it->is_number() ? it->get<double>() : 0.0;
+        parsed.erase(it);
+        parsed["_hasCut"] = (cutVal > 0.001);
+    }
+
+    const std::string canonical = parsed.dump();
+    const uint64_t h = Hashing::Fnv1a64(canonical.data(), canonical.size());
+    return h == 0 ? 1ull : h;
+}
+
 uint64_t ComputeVariantHash(const Components::ProcThreeTree& comp, const std::string& recipeJson)
 {
     uint64_t h = ComputeGeometryHash(comp, recipeJson);
@@ -268,6 +368,7 @@ void ProcThreeTreeService::Shutdown()
     FastHashMap<RuntimeKey, ProcThreeTreeRuntimeState, RuntimeKeyHash> remainingRuntimes;
     FlatMap<uint64_t, ProcThreeTreeVariant> remainingVariants;
     FastHashMap<RuntimeKey, ProcThreeTreeVariant, RuntimeKeyHash> remainingPreviews;
+    FlatMap<uint64_t, ProcThreeTreeTextureSet> remainingTextureSets;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         rs = m_RenderServices;
@@ -275,8 +376,10 @@ void ProcThreeTreeService::Shutdown()
         remainingRuntimes.swap(m_Runtimes);
         remainingVariants = std::move(m_Variants);
         remainingPreviews.swap(m_PreviewVariants);
+        remainingTextureSets = std::move(m_TextureSets);
         m_Variants.Clear();
         m_Inputs.Clear();
+        m_TextureSets.Clear();
         m_PreviewInputs.clear();
         m_InteractivePreviews.clear();
         m_InFlightHashes.clear();
@@ -284,6 +387,7 @@ void ProcThreeTreeService::Shutdown()
         m_NextSlot = 0;
         m_SweepTick = 0;
         m_BuildCount = 0;
+        m_TextureUploadCount = 0;
         m_DeviceRebuildGeneration = 0;
         m_PendingCasterChanges.Clear();
     }
@@ -297,6 +401,8 @@ void ProcThreeTreeService::Shutdown()
             FreeVariantResources(rs, variant);
         for (auto& [hash, variant] : remainingVariants)
             FreeVariantResources(rs, variant);
+        for (auto& [texHash, texSet] : remainingTextureSets)
+            DiscardTextureSetResources(rs, texSet);
     }
 }
 
@@ -631,14 +737,9 @@ ProcThreeTreeVariant ProcThreeTreeService::ApplyAsyncBuildResult(
         return preview;
     }
 
-    // Full-quality result: commit into m_Variants and free any temporary preview slot.
-    if (auto pit = m_PreviewVariants.find(key); pit != m_PreviewVariants.end())
-    {
-        FreeVariantResources(m_RenderServices, pit->second);
-        m_PreviewVariants.erase(pit);
-        m_PreviewInputs.erase(key);
-    }
-
+    // Full-quality result: commit into m_Variants while keeping the preview alive so shared
+    // texture-set refcounts never drop to zero during the preview -> commit handoff.
+    ProcThreeTreeVariant committed{};
     if (ProcThreeTreeVariant* existing = m_Variants.Find(result.DesiredHash))
     {
         ++existing->RefCount;
@@ -651,53 +752,60 @@ ProcThreeTreeVariant ProcThreeTreeService::ApplyAsyncBuildResult(
                     oldV->IdleSinceSweep = m_SweepTick;
             }
         }
-        state.VariantHash = result.DesiredHash;
-        state.IsPreview = false;
-        state.HasFullMaps = true;
-        state.MeshGuid = existing->MeshKey;
-        state.CombinedMeshHandleId = static_cast<uint64_t>(existing->Combined);
-        state.WoodMeshHandleId = static_cast<uint64_t>(existing->Wood);
-        state.CutWoodMeshHandleId = static_cast<uint64_t>(existing->CutWood);
-        state.FoliageMeshHandleId = static_cast<uint64_t>(existing->Foliage);
-        return *existing;
+        committed = *existing;
     }
-
-    if (!state.IsPreview && state.VariantHash != 0)
-    {
-        if (ProcThreeTreeVariant* oldV = m_Variants.Find(state.VariantHash); oldV && oldV->RefCount > 0)
-        {
-            if (--oldV->RefCount == 0)
-                oldV->IdleSinceSweep = m_SweepTick;
-        }
-    }
-
-    ProcThreeTreeVariant variant{};
-    variant.Hash = result.DesiredHash;
-    if (m_FreeSlots.empty())
-        variant.Slot = m_NextSlot++;
     else
     {
-        variant.Slot = m_FreeSlots.back();
-        m_FreeSlots.pop_back();
+        if (!state.IsPreview && state.VariantHash != 0)
+        {
+            if (ProcThreeTreeVariant* oldV = m_Variants.Find(state.VariantHash); oldV && oldV->RefCount > 0)
+            {
+                if (--oldV->RefCount == 0)
+                    oldV->IdleSinceSweep = m_SweepTick;
+            }
+        }
+
+        ProcThreeTreeVariant variant{};
+        variant.Hash = result.DesiredHash;
+        if (m_FreeSlots.empty())
+            variant.Slot = m_NextSlot++;
+        else
+        {
+            variant.Slot = m_FreeSlots.back();
+            m_FreeSlots.pop_back();
+        }
+        variant.RefCount = 1u;
+        variant.MeshKey = VariantMeshKey(result.DesiredHash);
+        variant.WoodMaterialGuid = VariantMaterialKey(variant.Slot, "wood");
+        variant.CutWoodMaterialGuid = VariantMaterialKey(variant.Slot, "cutwood");
+        variant.FoliageMaterialGuid = VariantMaterialKey(variant.Slot, "foliage");
+
+        const ProcThreeTreeVariant* previewTexFallback = nullptr;
+        if (auto pit = m_PreviewVariants.find(key); pit != m_PreviewVariants.end())
+            previewTexFallback = &pit->second;
+        UploadVariantFromAsset(variant, inputs, assetCopy, result.GeneratedMaps, previewTexFallback);
+        m_Inputs.InsertOrAssign(result.DesiredHash, std::move(inputs));
+        committed = m_Variants.InsertOrAssign(result.DesiredHash, variant);
     }
-    variant.RefCount = 1u;
-    variant.MeshKey = VariantMeshKey(result.DesiredHash);
-    variant.WoodMaterialGuid = VariantMaterialKey(variant.Slot, "wood");
-    variant.CutWoodMaterialGuid = VariantMaterialKey(variant.Slot, "cutwood");
-    variant.FoliageMaterialGuid = VariantMaterialKey(variant.Slot, "foliage");
-    UploadVariantFromAsset(variant, inputs, assetCopy, true, nullptr);
-    m_Inputs.InsertOrAssign(result.DesiredHash, std::move(inputs));
-    m_Variants.InsertOrAssign(result.DesiredHash, variant);
+
+    if (auto pit = m_PreviewVariants.find(key); pit != m_PreviewVariants.end())
+    {
+        const uint64_t previewTexHash = pit->second.TextureHash;
+        FreeVariantResources(m_RenderServices, pit->second);
+        ReleaseTextureSetLocked(previewTexHash);
+        m_PreviewVariants.erase(pit);
+        m_PreviewInputs.erase(key);
+    }
 
     state.VariantHash = result.DesiredHash;
     state.IsPreview = false;
     state.HasFullMaps = true;
-    state.MeshGuid = variant.MeshKey;
-    state.CombinedMeshHandleId = static_cast<uint64_t>(variant.Combined);
-    state.WoodMeshHandleId = static_cast<uint64_t>(variant.Wood);
-    state.CutWoodMeshHandleId = static_cast<uint64_t>(variant.CutWood);
-    state.FoliageMeshHandleId = static_cast<uint64_t>(variant.Foliage);
-    return variant;
+    state.MeshGuid = committed.MeshKey;
+    state.CombinedMeshHandleId = static_cast<uint64_t>(committed.Combined);
+    state.WoodMeshHandleId = static_cast<uint64_t>(committed.Wood);
+    state.CutWoodMeshHandleId = static_cast<uint64_t>(committed.CutWood);
+    state.FoliageMeshHandleId = static_cast<uint64_t>(committed.Foliage);
+    return committed;
 }
 
 void ProcThreeTreeService::ReleasePreviewResources(uint64_t worldId, ECS::EntityHandle entity)
@@ -708,7 +816,9 @@ void ProcThreeTreeService::ReleasePreviewResources(uint64_t worldId, ECS::Entity
     m_InFlightHashes.erase(key);
     if (auto pit = m_PreviewVariants.find(key); pit != m_PreviewVariants.end())
     {
+        const uint64_t previewTexHash = pit->second.TextureHash;
         FreeVariantResources(m_RenderServices, pit->second);
+        ReleaseTextureSetLocked(previewTexHash);
         m_PreviewVariants.erase(pit);
         m_PreviewInputs.erase(key);
     }
@@ -808,12 +918,104 @@ void ProcThreeTreeService::SweepUnusedVariants()
     {
         if (ProcThreeTreeVariant* variant = m_Variants.Find(hash))
         {
+            const uint64_t texHash = variant->TextureHash;
             FreeVariantResources(m_RenderServices, *variant);
+            ReleaseTextureSetLocked(texHash);
             m_FreeSlots.push_back(variant->Slot);
             m_Variants.Erase(hash);
             m_Inputs.Erase(hash);
         }
     }
+
+    std::vector<uint64_t> texToEvict;
+    std::vector<std::pair<uint64_t, uint64_t>> remainingIdleTex;
+    for (const auto& [texHash, texSet] : m_TextureSets)
+    {
+        if (texSet.RefCount != 0)
+            continue;
+        if ((m_SweepTick - texSet.IdleSinceSweep) >= kZeroRefTexGraceSweeps)
+            texToEvict.push_back(texHash);
+        else
+            remainingIdleTex.emplace_back(texSet.IdleSinceSweep, texHash);
+    }
+    if (remainingIdleTex.size() > kMaxIdleTextureSets)
+    {
+        std::sort(remainingIdleTex.begin(), remainingIdleTex.end());
+        std::size_t remainingCount = remainingIdleTex.size();
+        for (const auto& [idleSince, texHash] : remainingIdleTex)
+        {
+            if (remainingCount <= kMaxIdleTextureSets)
+                break;
+            if ((m_SweepTick - idleSince) < kMinCapAgeSweeps)
+                continue;
+            texToEvict.push_back(texHash);
+            --remainingCount;
+        }
+    }
+    for (const uint64_t texHash : texToEvict)
+    {
+        if (ProcThreeTreeTextureSet* texSet = m_TextureSets.Find(texHash))
+        {
+            DiscardTextureSetResources(m_RenderServices, *texSet);
+            m_TextureSets.Erase(texHash);
+        }
+    }
+}
+
+bool ProcThreeTreeService::HasTextureSetLocked(uint64_t textureHash) const
+{
+    if (textureHash == 0)
+        return false;
+    const ProcThreeTreeTextureSet* set = m_TextureSets.Find(textureHash);
+    return set && (set->BarkAlbedo.IsValid() || set->LeafAlbedo.IsValid());
+}
+
+bool ProcThreeTreeService::HasTextureSet(uint64_t textureHash) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return HasTextureSetLocked(textureHash);
+}
+
+void ProcThreeTreeService::AcquireTextureSetLocked(uint64_t textureHash)
+{
+    if (textureHash == 0)
+        return;
+    if (ProcThreeTreeTextureSet* set = m_TextureSets.Find(textureHash))
+    {
+        ++set->RefCount;
+        set->IdleSinceSweep = 0;
+    }
+}
+
+void ProcThreeTreeService::ReleaseTextureSetLocked(uint64_t textureHash)
+{
+    if (textureHash == 0)
+        return;
+    ProcThreeTreeTextureSet* set = m_TextureSets.Find(textureHash);
+    if (!set || set->RefCount == 0)
+        return;
+    if (--set->RefCount == 0)
+        set->IdleSinceSweep = m_SweepTick;
+}
+
+void ProcThreeTreeService::DiscardTextureSetResources(Engine::Renderer::RenderServices* renderServices,
+                                                      ProcThreeTreeTextureSet& texSet)
+{
+    if (renderServices)
+    {
+        for (Rendering::TextureHandle* handle : {
+                 &texSet.BarkAlbedo, &texSet.BarkNormal, &texSet.BarkOrm,
+                 &texSet.CutAlbedo, &texSet.CutNormal, &texSet.CutOrm,
+                 &texSet.LeafAlbedo, &texSet.LeafNormal, &texSet.LeafOrm})
+        {
+            if (handle->IsValid())
+            {
+                renderServices->Textures().DiscardTextureDeferred(*handle);
+                *handle = {};
+            }
+        }
+    }
+    texSet.LeafCoverageKept = false;
 }
 
 ProcThreeTreeVariant ProcThreeTreeService::FindVariant(uint64_t hash)
@@ -847,7 +1049,7 @@ ProcThreeTreeService::VariantCacheStats ProcThreeTreeService::GetCacheStats() co
         if (variant.RefCount == 0)
             ++idle;
     }
-    return VariantCacheStats{m_BuildCount, m_Variants.Size(), idle};
+    return VariantCacheStats{m_BuildCount, m_Variants.Size(), idle, m_TextureSets.Size(), m_TextureUploadCount};
 }
 
 void ProcThreeTreeService::Refresh(uint64_t deviceRebuildGeneration)
@@ -869,12 +1071,23 @@ void ProcThreeTreeService::Refresh(uint64_t deviceRebuildGeneration)
     {
         if (ProcThreeTreeVariant* variant = m_Variants.Find(hash))
         {
+            const uint64_t texHash = variant->TextureHash;
             FreeVariantResources(m_RenderServices, *variant);
+            ReleaseTextureSetLocked(texHash);
             m_FreeSlots.push_back(variant->Slot);
             m_Variants.Erase(hash);
             m_Inputs.Erase(hash);
         }
     }
+    for (auto& [key, preview] : m_PreviewVariants)
+        FreeVariantResources(m_RenderServices, preview);
+    m_PreviewVariants.clear();
+    m_PreviewInputs.clear();
+    for (auto& [hash, variant] : m_Variants)
+        FreeVariantResources(m_RenderServices, variant);
+    for (auto& [texHash, texSet] : m_TextureSets)
+        DiscardTextureSetResources(m_RenderServices, texSet);
+    m_TextureSets.Clear();
     for (auto& [hash, variant] : m_Variants)
     {
         if (const VariantBuildInputs* inputs = m_Inputs.Find(hash))
@@ -886,6 +1099,9 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
 {
     ++m_BuildCount;
 
+    const uint64_t textureHash = ComputeTextureHash(inputs.RecipeJson);
+    const bool haveCachedTex = HasTextureSetLocked(textureHash);
+
     GenerationOptions opts{};
     opts.GenerateLODs = inputs.GenerateLODs;
     opts.LodProfile = LodProfileName(inputs.LodProfile);
@@ -893,7 +1109,7 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     opts.ColliderMode = (inputs.ColliderMode == Components::ProcThreeTreeColliderMode::Branches)
                             ? "branches"
                             : "trunk";
-    opts.GenerateMaps = true;
+    opts.GenerateMaps = !haveCachedTex;
 
     GeneratedAsset asset{};
     std::string error;
@@ -903,7 +1119,7 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
         return;
     }
     ApplyGeneratedLods(asset, opts);
-    UploadVariantFromAsset(variant, inputs, asset, true, nullptr);
+    UploadVariantFromAsset(variant, inputs, asset, !haveCachedTex, nullptr);
 }
 
 void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
@@ -941,30 +1157,64 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
         variant.Wood = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 1u}, asset.Wood);
     if (!asset.Foliage.Vertices.empty() && !asset.Foliage.Indices.empty())
         variant.Foliage = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 2u}, asset.Foliage);
+    const uint64_t textureHash = ComputeTextureHash(inputs.RecipeJson);
+    ProcThreeTreeTextureSet* cachedTex = m_TextureSets.Find(textureHash);
     const bool hasCutWood = !asset.CutWood.Vertices.empty() && !asset.CutWood.Indices.empty() &&
-                            (asset.CutMaps.HasData() || (reuseTexturesFrom && reuseTexturesFrom->CutAlbedo.IsValid()));
+                            (asset.CutMaps.HasData() ||
+                             (cachedTex && cachedTex->CutAlbedo.IsValid()) ||
+                             (reuseTexturesFrom && reuseTexturesFrom->CutAlbedo.IsValid()));
     if (hasCutWood)
         variant.CutWood = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 3u}, asset.CutWood);
 
-    // Upload CPU-synthesized PBR textures, or reuse already-uploaded GPU textures on geometry drags.
-    if (hasMaps)
+    // Upload CPU-synthesized PBR textures into the ref-counted texture cache, or reuse cached
+    // GPU textures so geometry-only edits (height/size/shape) and shader-uniform edits never
+    // recreate or re-attach GPU textures.
+    bool uploadedNewTexture = false;
+    if (hasMaps && (asset.BarkMaps.HasData() || asset.LeafMaps.HasData() || (hasCutWood && asset.CutMaps.HasData())))
     {
-        variant.BarkAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Albedo, "ProcThreeTree_BarkAlbedo");
-        variant.BarkNormal = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Normal, "ProcThreeTree_BarkNormal");
-        variant.BarkOrm = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Orm, "ProcThreeTree_BarkORM");
-        if (hasCutWood)
+        ProcThreeTreeTextureSet& texSet = m_TextureSets.GetOrInsert(textureHash);
+        texSet.TextureHash = textureHash;
+        const bool needsBaseMaps = !texSet.BarkAlbedo.IsValid() && !texSet.LeafAlbedo.IsValid() &&
+                                   (asset.BarkMaps.HasData() || asset.LeafMaps.HasData());
+        if (needsBaseMaps)
         {
-            variant.CutAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Albedo, "ProcThreeTree_CutAlbedo");
-            variant.CutNormal = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Normal, "ProcThreeTree_CutNormal");
-            variant.CutOrm = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Orm, "ProcThreeTree_CutORM");
+            texSet.BarkAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Albedo, "ProcThreeTree_BarkAlbedo");
+            texSet.BarkNormal = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Normal, "ProcThreeTree_BarkNormal");
+            texSet.BarkOrm = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Orm, "ProcThreeTree_BarkORM");
+            texSet.LeafAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Albedo, "ProcThreeTree_LeafAlbedo");
+            texSet.LeafNormal = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Normal, "ProcThreeTree_LeafNormal");
+            texSet.LeafOrm = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Orm, "ProcThreeTree_LeafORM");
+            texSet.LeafCoverageKept = asset.LeafMaps.Albedo.Mips.size() > 1u;
+            ++m_TextureUploadCount;
+            uploadedNewTexture = true;
         }
-        variant.LeafAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Albedo, "ProcThreeTree_LeafAlbedo");
-        variant.LeafNormal = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Normal, "ProcThreeTree_LeafNormal");
-        variant.LeafOrm = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Orm, "ProcThreeTree_LeafORM");
-        variant.LeafCoverageKept = asset.LeafMaps.Albedo.Mips.size() > 1u;
+        if (hasCutWood && !texSet.CutAlbedo.IsValid() && asset.CutMaps.HasData())
+        {
+            texSet.CutAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Albedo, "ProcThreeTree_CutAlbedo");
+            texSet.CutNormal = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Normal, "ProcThreeTree_CutNormal");
+            texSet.CutOrm = UploadGeneratedTexture(*m_RenderServices, asset.CutMaps.Orm, "ProcThreeTree_CutORM");
+            ++m_TextureUploadCount;
+            uploadedNewTexture = true;
+        }
+        cachedTex = &texSet;
     }
 
-    const ProcThreeTreeVariant* texSrc = hasMaps ? &variant : (reuseTexturesFrom ? reuseTexturesFrom : &variant);
+    if (cachedTex && (cachedTex->BarkAlbedo.IsValid() || cachedTex->LeafAlbedo.IsValid()))
+    {
+        if (variant.TextureHash != textureHash)
+        {
+            AcquireTextureSetLocked(textureHash);
+            if (variant.TextureHash != 0)
+                ReleaseTextureSetLocked(variant.TextureHash);
+            variant.TextureHash = textureHash;
+        }
+        CopyTextureHandlesFromSet(variant, *cachedTex);
+    }
+
+    const ProcThreeTreeVariant* texSrc =
+        (cachedTex && (cachedTex->BarkAlbedo.IsValid() || cachedTex->LeafAlbedo.IsValid()))
+            ? &variant
+            : (reuseTexturesFrom ? reuseTexturesFrom : &variant);
 
     const float angleRad = inputs.WindDirectionDeg * (std::numbers::pi_v<float> / 180.0f);
     const bool enableWind = inputs.WindEnabled && !asset.MatParams.IsRigid && inputs.WindStrength > 0.0001f;
@@ -978,6 +1228,33 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     const float topY = asset.Bounds.center.y + asset.Bounds.halfExtents.y;
     const float height = std::max(0.25f, topY - baseY);
     const float unlitVal = asset.MatParams.Unlit ? 1.0f : 0.0f;
+    const uint64_t matPropsHash = ComputeMaterialPropsHash(asset, hasCutWood);
+
+    auto* woodMat = m_RenderServices->Materials().Registry().Find(variant.WoodMaterialGuid);
+    auto* leafMat = m_RenderServices->Materials().Registry().Find(variant.FoliageMaterialGuid);
+    auto* cutMat = hasCutWood ? m_RenderServices->Materials().Registry().Find(variant.CutWoodMaterialGuid) : nullptr;
+    const bool canUpdateInPlace =
+        !uploadedNewTexture &&
+        variant.BoundTextureHash != 0 &&
+        variant.BoundTextureHash == textureHash &&
+        variant.MaterialPropsHash == matPropsHash &&
+        variant.HasCutWood == hasCutWood &&
+        woodMat && woodMat->GetGraphicsPipelineId().IsValid() &&
+        leafMat && leafMat->GetGraphicsPipelineId().IsValid() &&
+        (!hasCutWood || (cutMat && cutMat->GetGraphicsPipelineId().IsValid()));
+
+    if (canUpdateInPlace)
+    {
+        ApplyWindToMaterial(woodMat, woodWindVec, woodWindScale, inputs.WindSpeed, 0.0f, height, baseY,
+                            inputs.UseSceneWindVolumes && asset.Kind != "grassTile");
+        ApplyWindToMaterial(cutMat, woodWindVec, woodWindScale, inputs.WindSpeed, 0.0f, height, baseY,
+                            inputs.UseSceneWindVolumes && asset.Kind != "grassTile");
+        ApplyWindToMaterial(leafMat, windVec, scale, inputs.WindSpeed,
+                            asset.MatParams.DisableLeafFlutter ? 0.0f : inputs.WindFlutter, height, baseY,
+                            inputs.UseSceneWindVolumes);
+        variant.MaterialsReady = true;
+        return;
+    }
 
     // Wood / Rock / Mineral / Soil Material
     MaterialDocument woodDoc = MakeWoodRuntimeMaterialShape();
@@ -1015,13 +1292,13 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     m_RenderServices->Materials().RegisterMaterialFromDocument(variant.WoodMaterialGuid, woodDoc);
     m_RenderServices->Materials().RegisterMaterialFromDocument(variant.FoliageMaterialGuid, leafDoc);
 
-    auto* woodMat = m_RenderServices->Materials().Registry().Find(variant.WoodMaterialGuid);
-    auto* leafMat = m_RenderServices->Materials().Registry().Find(variant.FoliageMaterialGuid);
+    woodMat = m_RenderServices->Materials().Registry().Find(variant.WoodMaterialGuid);
+    leafMat = m_RenderServices->Materials().Registry().Find(variant.FoliageMaterialGuid);
     BindTextureSet(*m_RenderServices, woodMat, texSrc->BarkAlbedo, texSrc->BarkNormal, texSrc->BarkOrm, false);
     BindTextureSet(*m_RenderServices, leafMat, texSrc->LeafAlbedo, texSrc->LeafNormal, texSrc->LeafOrm,
                    texSrc->LeafCoverageKept);
 
-    Engine::Renderer::Material* cutMat = nullptr;
+    cutMat = nullptr;
     if (hasCutWood)
     {
         MaterialDocument cutDoc = MakeWoodRuntimeMaterialShape();
@@ -1037,6 +1314,11 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
         BindTextureSet(*m_RenderServices, cutMat, texSrc->CutAlbedo, texSrc->CutNormal, texSrc->CutOrm, false);
     }
 
+    variant.BoundTextureHash = (cachedTex && (cachedTex->BarkAlbedo.IsValid() || cachedTex->LeafAlbedo.IsValid()))
+                                   ? textureHash
+                                   : 0u;
+    variant.MaterialPropsHash = matPropsHash;
+    variant.HasCutWood = hasCutWood;
     variant.MaterialsReady = (woodMat && woodMat->GetGraphicsPipelineId().IsValid()) ||
                              (cutMat && cutMat->GetGraphicsPipelineId().IsValid()) ||
                              (leafMat && leafMat->GetGraphicsPipelineId().IsValid());
@@ -1050,19 +1332,24 @@ void ProcThreeTreeService::FreeVariantResources(Engine::Renderer::RenderServices
         auto* woodMat = renderServices->Materials().Registry().Find(variant.WoodMaterialGuid);
         auto* cutMat = renderServices->Materials().Registry().Find(variant.CutWoodMaterialGuid);
         auto* leafMat = renderServices->Materials().Registry().Find(variant.FoliageMaterialGuid);
-        // Precondition of DiscardTextureDeferred: repair every Material slot pointing at the texture first.
-        UnbindAndDiscardTexture(*renderServices, woodMat, variant.WoodMaterialGuid, kAlbedoSlot, variant.BarkAlbedo);
-        UnbindAndDiscardTexture(*renderServices, woodMat, variant.WoodMaterialGuid, kNormalSlot, variant.BarkNormal);
-        UnbindAndDiscardTexture(*renderServices, woodMat, variant.WoodMaterialGuid, kMetalRoughSlot, variant.BarkOrm);
-        UnbindAndDiscardTexture(*renderServices, cutMat, variant.CutWoodMaterialGuid, kAlbedoSlot, variant.CutAlbedo);
-        UnbindAndDiscardTexture(*renderServices, cutMat, variant.CutWoodMaterialGuid, kNormalSlot, variant.CutNormal);
-        UnbindAndDiscardTexture(*renderServices, cutMat, variant.CutWoodMaterialGuid, kMetalRoughSlot, variant.CutOrm);
-        UnbindAndDiscardTexture(*renderServices, leafMat, variant.FoliageMaterialGuid, kAlbedoSlot, variant.LeafAlbedo);
-        UnbindAndDiscardTexture(*renderServices, leafMat, variant.FoliageMaterialGuid, kNormalSlot, variant.LeafNormal);
-        UnbindAndDiscardTexture(*renderServices, leafMat, variant.FoliageMaterialGuid, kMetalRoughSlot, variant.LeafOrm);
+        // Unbind borrowed handles from materials without discarding the shared texture cache entry.
+        UnbindTextureSlot(*renderServices, woodMat, variant.WoodMaterialGuid, kAlbedoSlot, variant.BarkAlbedo);
+        UnbindTextureSlot(*renderServices, woodMat, variant.WoodMaterialGuid, kNormalSlot, variant.BarkNormal);
+        UnbindTextureSlot(*renderServices, woodMat, variant.WoodMaterialGuid, kMetalRoughSlot, variant.BarkOrm);
+        UnbindTextureSlot(*renderServices, cutMat, variant.CutWoodMaterialGuid, kAlbedoSlot, variant.CutAlbedo);
+        UnbindTextureSlot(*renderServices, cutMat, variant.CutWoodMaterialGuid, kNormalSlot, variant.CutNormal);
+        UnbindTextureSlot(*renderServices, cutMat, variant.CutWoodMaterialGuid, kMetalRoughSlot, variant.CutOrm);
+        UnbindTextureSlot(*renderServices, leafMat, variant.FoliageMaterialGuid, kAlbedoSlot, variant.LeafAlbedo);
+        UnbindTextureSlot(*renderServices, leafMat, variant.FoliageMaterialGuid, kNormalSlot, variant.LeafNormal);
+        UnbindTextureSlot(*renderServices, leafMat, variant.FoliageMaterialGuid, kMetalRoughSlot, variant.LeafOrm);
         if (!variant.MeshKey.IsNull())
             renderServices->GetMeshGPURegistry().UnregisterModel(variant.MeshKey);
     }
+    ClearBorrowedTextureHandles(variant);
+    variant.TextureHash = 0;
+    variant.BoundTextureHash = 0;
+    variant.MaterialPropsHash = 0;
+    variant.HasCutWood = false;
     variant.Combined = {};
     variant.Wood = {};
     variant.CutWood = {};

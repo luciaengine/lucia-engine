@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,12 @@ struct VirtualLibraryItem
     std::string TypeKey;
     /// Local cached thumbnail path when available (used by GridView/ListView ThumbnailService).
     std::filesystem::path ThumbnailPath;
+    /// Baked/materialized project asset path when this virtual preset exists in the project.
+    std::filesystem::path ProjectAssetPath;
+    /// Space-separated catalog metadata tags indexed for Assets search.
+    std::string SearchTags;
+    /// Optional modification timestamp (populated when baked or backed by a file).
+    std::optional<std::filesystem::file_time_type> LastModified;
     bool IsFolder = false;
 };
 
@@ -40,6 +47,13 @@ struct VirtualLibraryContextAction
     std::string Label;
     bool SeparatorBefore = false;
     std::function<void()> Action;
+};
+
+enum class VirtualThumbnailPriority
+{
+    Background = 0,
+    Visible = 1,
+    Urgent = 2,
 };
 
 /// Interface implemented by packages that expose offline or procedural preset collections
@@ -65,9 +79,21 @@ public:
     virtual std::vector<VirtualLibraryItem> ListItems(std::string_view folderPath,
                                                       std::string_view searchQuery) const = 0;
 
+    /// Optional fast lookup for a single leaf virtual item URI (used by Smart Folders and search).
+    virtual bool TryGetItem(std::string_view /*virtualUri*/, VirtualLibraryItem& /*outItem*/) const
+    {
+        return false;
+    }
+
     /// Optional asynchronous thumbnail generation/lookup for a virtual item URI.
     virtual void RequestThumbnailAsync(std::string_view /*virtualUri*/,
                                        std::function<void(const std::filesystem::path& /*thumbPath*/)> /*onReady*/) const
+    {
+    }
+
+    /// Optional hint to promote a queued (or missing) virtual item thumbnail ahead of lower-priority work.
+    virtual void PrioritizeThumbnail(std::string_view /*virtualUri*/,
+                                     VirtualThumbnailPriority /*priority*/) const
     {
     }
 

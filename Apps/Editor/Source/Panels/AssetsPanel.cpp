@@ -1,10 +1,12 @@
 #include "Panels/AssetsPanel.h"
 #include "Editor/EditorTreeTitleIconVars.h"
+#include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Settings/InterfaceSettingsPage.h"
 #include "EditorContextMenu/ContextMenuBackendPolicy.h"
 #include "Mathematics/Interpolation.h"
 #include "Panels/InspectorPanel.h"
 #include "Panels/AddTagModal.h"
+#include "UI/EditorTags.h"
 
 #include "Core/Engine.h"
 #include "Input/KeyCodes.h"
@@ -618,11 +620,19 @@ AssetsPanel::AssetsPanel()
             // Defer registry writes so the modal can close and the UI stays responsive.
             std::vector<std::filesystem::path> pathsCopy = paths;
             std::string tagNameCopy = tagName;
-            this->PostAction([pathsCopy, tagNameCopy]() {
+            this->PostAction([this, pathsCopy, tagNameCopy]() {
                 auto& reg = EngineCore::GetInstance().GetAssetManager().GetRegistry();
                 const std::string key = "tags";
+                bool touchedVirtual = false;
                 for (const auto& p : pathsCopy)
                 {
+                    const std::string uri = p.generic_string();
+                    if (Editor::EditorAssetsVirtualLibraryRegistry::Get().IsVirtualUri(uri))
+                    {
+                        EditorTags::AddVirtualItemTag(uri, tagNameCopy);
+                        touchedVirtual = true;
+                        continue;
+                    }
                     std::string existing;
                     reg.TryGetMetaValue(p, key, existing);
                     std::vector<std::string> parts;
@@ -651,6 +661,12 @@ AssetsPanel::AssetsPanel()
                         combined += (i ? "," : "") + parts[i];
                     reg.SetMetaValue(p, key, combined);
                 }
+                if (touchedVirtual)
+                {
+                    if (m_SmartFolderController)
+                        m_SmartFolderController->InvalidateResults();
+                    RefreshViews();
+                }
             });
         });
         if (m_OnOpenSettingsToTags)
@@ -676,6 +692,12 @@ AssetsPanel::AssetsPanel()
             const std::string key = "tags";
             for (const auto& p : pathsCopy)
             {
+                const std::string uri = p.generic_string();
+                if (Editor::EditorAssetsVirtualLibraryRegistry::Get().IsVirtualUri(uri))
+                {
+                    EditorTags::ToggleVirtualItemTag(uri, tagNameCopy);
+                    continue;
+                }
                 std::string existing;
                 reg.TryGetMetaValue(p, key, existing);
                 std::vector<std::string> parts;
@@ -707,6 +729,8 @@ AssetsPanel::AssetsPanel()
                     combined += (i ? "," : "") + parts[i];
                 reg.SetMetaValue(p, key, combined);
             }
+            if (m_SmartFolderController)
+                m_SmartFolderController->InvalidateResults();
             RefreshViews();
         });
     });
@@ -1422,6 +1446,9 @@ void AssetsPanel::UpdateAssetPreview()
         if (!std::filesystem::is_directory(m_LastSelectionPaths[0], ec))
             previewPath = m_LastSelectionPaths[0];
     }
+
+    if (previewPath.empty() && m_Controller && m_Controller->HasSelectedVirtualItem())
+        return;
 
     const bool enabled = m_AssetPreviewEnabled && !previewPath.empty();
     m_OnAssetPreviewChanged(previewPath, enabled);

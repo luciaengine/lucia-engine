@@ -3,6 +3,7 @@
 #include "Prefabs/PrefabService.h"
 #include "SceneView/SceneViewDropPlacement.h"
 #include "SceneView/SceneViewNoticeOverlay.h"
+#include "SceneView/SceneViewport/SceneViewportDropRegistry.h"
 #include "UndoRedo/SceneViewDropUndoCommand.h"
 #include "AssetCore/Asset.h"
 #include "AssetCore/AssetTypes.h"
@@ -1019,7 +1020,8 @@ HierarchyPanel::HierarchyPanel()
                               { return tid == UI::Interaction::GetPayloadTypeId<Editor::AssetPathsDragPayload>() ||
                                        tid == UI::Interaction::GetPayloadTypeId<Editor::HierarchyEntityDragPayload>() ||
                                        tid == UI::Interaction::GetPayloadTypeId<Editor::BookmarkDragPayload>() ||
-                                       tid == UI::Interaction::GetPayloadTypeId<Editor::OnlineAssetDragPayload>(); });
+                                       tid == UI::Interaction::GetPayloadTypeId<Editor::OnlineAssetDragPayload>() ||
+                                       Editor::SceneViewportDropRegistry::Get().Accepts(tid); });
     m_Tree->SetDragPayloadBuilder([this](TreeId dragSourceId) -> UI::Interaction::DragPayload
                                   {
         if (!m_Selection || !m_World || dragSourceId == 0)
@@ -1138,6 +1140,31 @@ HierarchyPanel::HierarchyPanel()
 
         if (req.payload.Is<Editor::OnlineAssetDragPayload>())
             return {true, {}};
+
+        if (Editor::SceneViewportDropRegistry::Get().Accepts(req.payload.TypeId))
+        {
+            ECS::EntityHandle target{};
+            if (req.hit.TargetId != 0 && req.hit.Location != UI::Interaction::DropLocation::OnEmptySpace)
+            {
+                target = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(req.hit.TargetId));
+                if (!target.IsValid() || !m_World->IsValid(target))
+                    target = {};
+            }
+            ECS::EntityHandle destParent{};
+            if (req.hit.Location == UI::Interaction::DropLocation::OnItem)
+                destParent = target;
+            else if (req.hit.Location == UI::Interaction::DropLocation::BeforeItem ||
+                     req.hit.Location == UI::Interaction::DropLocation::AfterItem)
+            {
+                if (target.IsValid())
+                    destParent = Editor::GetEffectiveParent(*m_World, target);
+            }
+            if (!Editor::CanAcceptAuthoredChildren(*m_World, destParent))
+                return {false, "Generated - drop onto its parent instead"};
+            const Editor::SceneViewportCustomDrop customDrop{
+                req, m_World, m_Context, Mathematics::WorldPosition{}, nullptr};
+            return Editor::SceneViewportDropRegistry::Get().CanDrop(customDrop);
+        }
 
         const auto* entPayload = req.payload.TryGet<Editor::HierarchyEntityDragPayload>();
         if (!entPayload)
@@ -1592,6 +1619,97 @@ void HierarchyPanel::HandleTreeDrop(const UI::Interaction::DropRequest& req)
 
     if (!m_World)
         return;
+
+    if (Editor::SceneViewportDropRegistry::Get().Accepts(req.payload.TypeId))
+    {
+        ECS::EntityHandle target{};
+        if (req.hit.TargetId != 0 && req.hit.Location != UI::Interaction::DropLocation::OnEmptySpace)
+        {
+            target = Editor::DecodeHierarchyTreeId(static_cast<TreeId>(req.hit.TargetId));
+            if (!target.IsValid() || !m_World->IsValid(target))
+                target = {};
+        }
+        ECS::EntityHandle dropParent{};
+        if (req.hit.Location == UI::Interaction::DropLocation::OnItem)
+            dropParent = target;
+        else if (req.hit.Location == UI::Interaction::DropLocation::BeforeItem ||
+                 req.hit.Location == UI::Interaction::DropLocation::AfterItem)
+        {
+            if (target.IsValid())
+                dropParent = Editor::GetEffectiveParent(*m_World, target);
+        }
+        if (!Editor::CanAcceptAuthoredChildren(*m_World, dropParent))
+            return;
+
+        const std::vector<UI::Interaction::ItemId> selectionBefore = GetSelectionItemIds();
+        const UI::Interaction::ItemId anchorBefore = GetSelectionAnchor();
+        std::vector<ECS::EntityHandle> aliveBeforeVec;
+        m_World->GetAliveEntitiesSnapshot(aliveBeforeVec);
+        std::unordered_set<uint64_t> aliveBefore;
+        aliveBefore.reserve(aliveBeforeVec.size());
+        for (const ECS::EntityHandle& e : aliveBeforeVec)
+            aliveBefore.insert(e.Bits());
+
+        const Editor::SceneViewportCustomDrop customDrop{
+            req, m_World, m_Context, Mathematics::WorldPosition{}, nullptr};
+        const std::vector<ECS::EntityHandle> roots = Editor::SceneViewportDropRegistry::Get().PerformDrop(customDrop);
+        if (roots.empty())
+            return;
+
+        std::vector<ECS::EntityHandle> spawnedRoots;
+        spawnedRoots.reserve(roots.size());
+        for (const ECS::EntityHandle& e : roots)
+        {
+            if (e.IsValid() && m_World->IsValid(e) && aliveBefore.find(e.Bits()) == aliveBefore.end())
+                spawnedRoots.push_back(e);
+        }
+
+        if (!spawnedRoots.empty())
+        {
+            if (dropParent.IsValid())
+            {
+                for (const ECS::EntityHandle& e : spawnedRoots)
+                    m_World->AddComponentImmediate(e, Components::Parent{dropParent});
+                if (req.hit.TargetId != 0 && req.hit.Location == UI::Interaction::DropLocation::OnItem)
+                    m_Tree->SetExpanded(static_cast<TreeId>(req.hit.TargetId), true);
+            }
+            std::vector<ECS::EntityHandle> dstList = Editor::ChildrenInHierarchyOrder(*m_World, dropParent);
+            dstList.erase(std::remove_if(dstList.begin(), dstList.end(), [&](const ECS::EntityHandle& e) {
+                return std::find(spawnedRoots.begin(), spawnedRoots.end(), e) != spawnedRoots.end();
+            }), dstList.end());
+            std::size_t insertIndex = dstList.size();
+            if ((req.hit.Location == UI::Interaction::DropLocation::BeforeItem ||
+                 req.hit.Location == UI::Interaction::DropLocation::AfterItem) &&
+                target.IsValid())
+            {
+                for (std::size_t i = 0; i < dstList.size(); ++i)
+                {
+                    if (dstList[i] == target)
+                    {
+                        insertIndex = (req.hit.Location == UI::Interaction::DropLocation::AfterItem) ? (i + 1) : i;
+                        break;
+                    }
+                }
+            }
+            insertIndex = std::min(insertIndex, dstList.size());
+            dstList.insert(dstList.begin() + static_cast<std::ptrdiff_t>(insertIndex),
+                           spawnedRoots.begin(), spawnedRoots.end());
+            Editor::WriteSiblingOrder(*m_World, dstList);
+
+            if (m_Provider)
+                m_Provider->Rebuild();
+            m_Tree->RefreshFromProvider();
+            SelectEntity(spawnedRoots.back());
+            if (m_Context && m_Context->OnSceneDirty)
+                m_Context->OnSceneDirty();
+            CommitDropStep(spawnedRoots, selectionBefore, anchorBefore);
+        }
+        else if (m_Context && m_Context->OnSceneDirty)
+        {
+            m_Context->OnSceneDirty();
+        }
+        return;
+    }
 
     // Resolve bookmark drag to asset path so it uses the same model-aware drop logic below.
     // For online asset bookmarks (polyhaven:slug), synthesize an OnlineAssetDragPayload and
@@ -4688,7 +4806,8 @@ void HierarchyPanel::ApplySearchFilter(const std::string& searchText)
 bool HierarchyPanel::AcceptsPayload(UI::Interaction::PayloadTypeId typeId) const
 {
     return typeId == UI::Interaction::GetPayloadTypeId<Editor::BookmarkDragPayload>() ||
-           typeId == UI::Interaction::GetPayloadTypeId<Editor::OnlineAssetDragPayload>();
+           typeId == UI::Interaction::GetPayloadTypeId<Editor::OnlineAssetDragPayload>() ||
+           Editor::SceneViewportDropRegistry::Get().Accepts(typeId);
 }
 
 bool HierarchyPanel::HitTestDropTarget(float x, float y, UI::Interaction::DropHit& out) const
@@ -4721,6 +4840,15 @@ UI::Interaction::DropFeedback HierarchyPanel::CanDrop(const UI::Interaction::Dro
         if (std::string refusal = Editor::DescribeRefusedDrop(pathsPl->paths); !refusal.empty())
             return {false, std::move(refusal)};
         return {true, {}};
+    }
+
+    if (Editor::SceneViewportDropRegistry::Get().Accepts(request.payload.TypeId))
+    {
+        if (!m_World)
+            return {false, "No world"};
+        const Editor::SceneViewportCustomDrop customDrop{
+            request, m_World, m_Context, Mathematics::WorldPosition{}, nullptr};
+        return Editor::SceneViewportDropRegistry::Get().CanDrop(customDrop);
     }
 
     return {false, "Wrong payload"};
@@ -4916,6 +5044,49 @@ void HierarchyPanel::PerformDrop(const UI::Interaction::DropRequest& request)
 {
     if (m_Undo)
         m_Undo->CommitPendingEdit();
+
+    if (Editor::SceneViewportDropRegistry::Get().Accepts(request.payload.TypeId))
+    {
+        if (!m_World)
+            return;
+        const std::vector<UI::Interaction::ItemId> selectionBefore = GetSelectionItemIds();
+        const UI::Interaction::ItemId anchorBefore = GetSelectionAnchor();
+        std::vector<ECS::EntityHandle> aliveBeforeVec;
+        m_World->GetAliveEntitiesSnapshot(aliveBeforeVec);
+        std::unordered_set<uint64_t> aliveBefore;
+        aliveBefore.reserve(aliveBeforeVec.size());
+        for (const ECS::EntityHandle& e : aliveBeforeVec)
+            aliveBefore.insert(e.Bits());
+
+        const Editor::SceneViewportCustomDrop customDrop{
+            request, m_World, m_Context, Mathematics::WorldPosition{}, nullptr};
+        const std::vector<ECS::EntityHandle> roots = Editor::SceneViewportDropRegistry::Get().PerformDrop(customDrop);
+        if (roots.empty())
+            return;
+
+        std::vector<ECS::EntityHandle> spawnedRoots;
+        spawnedRoots.reserve(roots.size());
+        for (const ECS::EntityHandle& e : roots)
+        {
+            if (e.IsValid() && m_World->IsValid(e) && aliveBefore.find(e.Bits()) == aliveBefore.end())
+                spawnedRoots.push_back(e);
+        }
+        if (!spawnedRoots.empty())
+        {
+            if (m_Provider)
+                m_Provider->Rebuild();
+            m_Tree->RefreshFromProvider();
+            SelectEntity(spawnedRoots.back());
+            if (m_Context && m_Context->OnSceneDirty)
+                m_Context->OnSceneDirty();
+            CommitDropStep(spawnedRoots, selectionBefore, anchorBefore);
+        }
+        else if (m_Context && m_Context->OnSceneDirty)
+        {
+            m_Context->OnSceneDirty();
+        }
+        return;
+    }
 
     // Asset paths drop (textures, models from Assets panel)
     if (const auto* pathsPl = request.payload.TryGet<Editor::AssetPathsDragPayload>())

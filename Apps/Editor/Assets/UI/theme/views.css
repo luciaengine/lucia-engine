@@ -686,6 +686,12 @@
 	background-image: url("editor:Icons/GameLogicGraph.svg");
 }
 
+/* Scene hierarchy: procedural graph scatter entity (colored SVG icon) */
+.entity-icon.hierarchy-entity-procedural-graph {
+	background-image: url("editor:Icons/ProceduralGraph.svg");
+	background-image-saturation: 1.0;
+}
+
 /* Scene hierarchy: imported model fallback while async thumbnails resolve */
 .entity-icon.hierarchy-entity-model {
 	background-image: url("editor:Icons/3d.svg");

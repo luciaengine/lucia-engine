@@ -183,13 +183,21 @@ public:
         std::string Label;
         std::string TypeKey;
         std::filesystem::path ThumbnailPath;
+        std::filesystem::path ProjectAssetPath;
+        std::string SearchTags;
+        std::optional<std::filesystem::file_time_type> LastModified;
         bool IsDir = false;
     };
     // Load virtual library items (folders and/or leaf presets). Each item keeps its
     // stable `VirtualUri` while `ThumbnailPath` drives ThumbnailService previewing.
     void LoadVirtualItems(const std::vector<VirtualGridItem>& items,
                           const std::filesystem::path& parentVirtualPath = {});
+    // Load mixed real files + virtual items (used by Smart Folders containing tagged virtual items).
+    void LoadFilesAndVirtualItems(const std::vector<std::filesystem::path>& files,
+                                  const std::vector<VirtualGridItem>& virtualItems,
+                                  AssetRegistry* registry = nullptr);
     std::string GetVirtualUri(GridId id) const;
+    std::filesystem::path GetProjectAssetPath(GridId id) const;
     bool UpdateVirtualItemThumbnail(const std::string& virtualUri, const std::filesystem::path& thumbPath);
 
     // Limit navigation so "go up" does not traverse above this root
@@ -240,6 +248,8 @@ private:
         uint64_t icon = 0;
         std::filesystem::path path;
         std::string virtualUri;
+        std::filesystem::path projectAssetPath;
+        std::string searchTagsExtra;
         bool isDir = false;
         bool isUp = false;
         bool isPhantom = false;
@@ -364,6 +374,7 @@ public:
     // Helper methods to access underlying grid provider data
     std::filesystem::path GetPath(ListId id) const;
     std::string GetVirtualUri(ListId id) const;
+    std::filesystem::path GetProjectAssetPath(ListId id) const;
     bool IsDirectory(ListId id) const;
     // The list shows the grid's rows under the grid's ids, the ".." row included.
     static bool IsUpEntry(ListId id) { return AssetsGridDataProvider::IsUpEntry(static_cast<GridId>(id)); }

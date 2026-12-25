@@ -3,9 +3,11 @@
 #include "UI/Interaction/Types.h"
 
 #include <any>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <typeinfo>
+#include <vector>
 
 namespace GameEngine::UI::Interaction
 {
@@ -70,6 +72,8 @@ struct DragPayload
     std::string GhostThumbnailEngineName;
     // When true, render thumbnail + label as a compact list-row plate instead of a floating card.
     bool GhostCompactRow = false;
+    // Optional virtual library item URIs carried by this drag (e.g. for Smart Folder tagging).
+    std::vector<std::string> VirtualUris;
 
     template<typename T>
     static DragPayload Create(T&& payload)

@@ -6,6 +6,7 @@
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Audio/AudioListener.h"
 #include "Components/Measure/MeasureComponent.h"
+#include "Components/ProceduralGraphRef.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/LODGroup.h"
 #include "Components/Rendering/LensFlareSource.h"
@@ -91,6 +92,7 @@ std::string ComponentIconClass(ECS::World* world, ECS::EntityHandle entity, ECS:
     static const ECS::ComponentTypeId cameraId = ECS::GetComponentTypeId<Camera>();
     static const ECS::ComponentTypeId lightId = ECS::GetComponentTypeId<Light>();
     static const ECS::ComponentTypeId measureId = ECS::GetComponentTypeId<MeasureComponent>();
+    static const ECS::ComponentTypeId proceduralGraphId = ECS::GetComponentTypeId<Components::ProceduralGraphRef>();
     static const ECS::ComponentTypeId skyEnvId = ECS::GetComponentTypeId<SkyEnvironment>();
     static const ECS::ComponentTypeId skyboxId = ECS::GetComponentTypeId<Skybox>();
     static const ECS::ComponentTypeId reflectionProbeId = ECS::GetComponentTypeId<Components::ReflectionProbe>();
@@ -169,6 +171,8 @@ std::string ComponentIconClass(ECS::World* world, ECS::EntityHandle entity, ECS:
         return "inspector-section-icon-sky";
     if (typeId == measureId)
         return "inspector-section-icon-measure";
+    if (typeId == proceduralGraphId)
+        return "inspector-section-icon-procedural-graph";
     if (typeId == skyboxId)
         return "inspector-section-icon-sky";
     if (typeId == reflectionProbeId)

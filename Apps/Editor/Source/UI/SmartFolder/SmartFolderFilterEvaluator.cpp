@@ -1,7 +1,9 @@
 #include "UI/SmartFolder/SmartFolderFilterEvaluator.h"
 #include "Assets/AssetRegistry.h"
 #include "AssetCore/AssetTypes.h"
+#include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
+#include "UI/EditorTags.h"
 #include "VCSIntegration/IVCSIntegration.h"
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
@@ -87,6 +89,13 @@ std::vector<std::filesystem::path> SmartFolderFilterEvaluator::Evaluate(
             CollectFilesFromFilesystem(searchRoot, allFiles);
         }
     }
+
+    // Project-wide smart folders also evaluate tagged virtual library items (e.g. Preset Library).
+    if (folder.DirectoryScope.empty()) {
+        const std::vector<std::string> virtualUris = EditorTags::ListTaggedVirtualItems();
+        for (const std::string& uri : virtualUris)
+            allFiles.emplace_back(uri);
+    }
     
     // Filter files
     struct PreparedFilter
@@ -149,9 +158,20 @@ std::vector<std::filesystem::path> SmartFolderFilterEvaluator::Evaluate(
         if (folder.CombineMode == FilterCombineMode::Or && hasAlwaysTrueFilter)
             return true;
 
-        const std::string filename = file.filename().string();
+        const std::string fileUri = file.generic_string();
+        const bool isVirtual = Editor::EditorAssetsVirtualLibraryRegistry::Get().IsVirtualUri(fileUri);
+        Editor::VirtualLibraryItem virtualItem{};
+        if (isVirtual)
+        {
+            if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(fileUri))
+                (void)lib->TryGetItem(fileUri, virtualItem);
+        }
+        const std::filesystem::path realPath = isVirtual ? virtualItem.ProjectAssetPath : file;
+        const std::string filename = isVirtual
+                                         ? (!virtualItem.Label.empty() ? virtualItem.Label : file.filename().string())
+                                         : file.filename().string();
         const std::string filenameLower = ToLowerAscii(filename);
-        const std::string extLower = LowerCaseExtension(file);
+        const std::string extLower = realPath.empty() ? std::string{} : LowerCaseExtension(realPath);
 
         auto matchesOne = [&](const PreparedFilter& pf) -> bool
         {
@@ -169,10 +189,17 @@ std::vector<std::filesystem::path> SmartFolderFilterEvaluator::Evaluate(
                     return std::regex_search(filename, *pf.regex);
                 case SmartFolderFilter::Type::Tag:
                 {
-                    if (!registry)
-                        return false;
                     std::string tagMeta;
-                    if (!registry->TryGetMetaValue(file, "tags", tagMeta) || tagMeta.empty())
+                    if (isVirtual)
+                    {
+                        tagMeta = EditorTags::GetVirtualItemTags(fileUri);
+                    }
+                    else
+                    {
+                        if (!registry || !registry->TryGetMetaValue(file, "tags", tagMeta))
+                            return false;
+                    }
+                    if (tagMeta.empty())
                         return false;
                     for (size_t i = 0; i < tagMeta.size(); )
                     {
@@ -196,9 +223,9 @@ std::vector<std::filesystem::path> SmartFolderFilterEvaluator::Evaluate(
                 }
                 case SmartFolderFilter::Type::VCSStatus:
                 {
-                    if (!vcs)
+                    if (!vcs || realPath.empty())
                         return false;
-                    return vcs->GetFileStatus(file) == pf.vcsStatus;
+                    return vcs->GetFileStatus(realPath) == pf.vcsStatus;
                 }
             }
             return false;

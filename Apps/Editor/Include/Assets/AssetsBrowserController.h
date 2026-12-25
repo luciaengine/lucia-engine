@@ -161,6 +161,7 @@ public:
                                   std::function<void()> onSelected = {});
     // Live selection from the shared item model (survives list/grid scroll rebind).
     std::filesystem::path GetPrimarySelectedAssetPath() const;
+    bool HasSelectedVirtualItem() const;
     // Same as NavigateToAndSelectAsset but does not fire m_OnSelectAssets — used when
     // restoring asset selection from inspector history so it does not record a new entry.
     void NavigateToAndSelectAssetSilent(const std::filesystem::path& assetPath);
@@ -488,6 +489,9 @@ private:
     std::string m_ActiveVirtualLibraryId;
     std::string m_ActiveVirtualFolderPath;
     std::atomic<uint64_t> m_VirtualLibraryLoadGeneration{0};
+    std::string m_ActiveVirtualPreviewUri;
+    std::filesystem::path m_ActiveVirtualPreviewPath;
+    uint64_t m_VirtualPreviewGeneration = 0;
 
     // Shared flag so detached background threads can detect controller destruction.
     // Serializes worker posting with destruction of the controller/UI tree.

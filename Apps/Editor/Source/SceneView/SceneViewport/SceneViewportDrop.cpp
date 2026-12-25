@@ -1276,9 +1276,17 @@ void SceneViewportDrop::SetDropPreview(const UI::Interaction::DropPreviewState& 
 
     const auto& payload = dragDrop->GetPayload();
 
-    // Warm the picking BVH while dragging a custom registered item (e.g. Tree Generator) over the Scene View.
+    // Show a 3D drag preview when a custom registered item already has a cached model,
+    // and warm the picking BVH while dragging over the Scene View.
     if (Editor::SceneViewportDropRegistry::Get().Accepts(payload.TypeId))
     {
+        const std::filesystem::path previewModel =
+            Editor::SceneViewportDropRegistry::Get().ResolvePreviewModelPath(payload);
+        if (!previewModel.empty())
+        {
+            SetAssetFilesDropPreview(*dragDrop, *controller, {previewModel});
+            return;
+        }
         if (ECS::World* world = m_Pane.GetWorld())
         {
             const Mathematics::WorldRay ray = PointerRay(*controller, DragPointerInPane(*dragDrop));

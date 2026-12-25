@@ -2844,6 +2844,12 @@ add_executable(AssetsListDimensionsTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetPresetCategories.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorAssetsVirtualLibraryRegistry.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/BuildSettingsStore.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectStartupScene.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Scene/SceneBackupRecovery.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/SettingsStore.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/EditorPaths.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/EditorTags.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolderManager.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/MissingAssetTracker.cpp
@@ -2878,6 +2884,12 @@ add_executable(AssetsVirtualLibraryTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetPresetCategories.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorAssetsVirtualLibraryRegistry.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/BuildSettingsStore.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectStartupScene.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Scene/SceneBackupRecovery.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/SettingsStore.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/EditorPaths.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/EditorTags.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolderManager.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/MissingAssetTracker.cpp

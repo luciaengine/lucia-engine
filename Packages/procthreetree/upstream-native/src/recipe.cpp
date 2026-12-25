@@ -214,9 +214,9 @@ void change(Recipe& recipe, std::string_view name, double value) {
     return;
   }
   if (name == "resolution" || name == "barkResolution") {
-    const bool is_tree = recipe.asset.empty() && !isCard(recipe.species);
+    const bool allows_no_maps = (recipe.asset.empty() && !isCard(recipe.species)) || recipe.asset == "rock";
     const bool is_power = value >= 128 && value <= 4096 && std::exp2(std::round(std::log2(value))) == value;
-    if (!is_power && !(is_tree && value == 0)) refuse(name);
+    if (!is_power && !(allows_no_maps && value == 0)) refuse(name);
   }
   const Row& limits = tables::limits(limitsOf(recipe));
   if (std::ranges::find(whole, name) != std::end(whole)) value = std::floor(value + 0.5);

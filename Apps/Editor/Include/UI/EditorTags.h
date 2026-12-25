@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine {
@@ -27,6 +28,15 @@ bool Save(const std::vector<EditorTagDefinition>& tags, std::string* outError = 
 // Save, and when it is refused, log one error that names `action` (such as "add the tag 'Red'"), the reason and the
 // fix. Nothing was changed then.
 bool SaveOrLog(const std::vector<EditorTagDefinition>& tags, const std::string& action);
+
+// Per-project tag storage for virtual library items (keyed by virtual URI, persisted under
+// "virtualAssetTags" in the same project settings file as `tags`).
+std::string GetVirtualItemTags(std::string_view virtualUri);
+bool SetVirtualItemTags(std::string_view virtualUri, std::string_view csvTags, std::string* outError = nullptr);
+bool AddVirtualItemTag(std::string_view virtualUri, std::string_view tagName, std::string* outError = nullptr);
+bool ToggleVirtualItemTag(std::string_view virtualUri, std::string_view tagName, std::string* outError = nullptr);
+std::vector<std::string> ListTaggedVirtualItems();
+void InvalidateVirtualItemTagsCache();
 
 } // namespace EditorTags
 

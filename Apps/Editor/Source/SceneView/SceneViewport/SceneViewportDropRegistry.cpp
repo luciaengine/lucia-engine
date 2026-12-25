@@ -43,4 +43,13 @@ std::vector<ECS::EntityHandle> SceneViewportDropRegistry::PerformDrop(const Scen
     return acceptor->PerformDrop(drop);
 }
 
+std::filesystem::path SceneViewportDropRegistry::ResolvePreviewModelPath(
+    const UI::Interaction::DragPayload& payload) const
+{
+    const SceneViewportDropAcceptor* acceptor = m_Acceptors.Find(payload.TypeId);
+    if (!acceptor || !acceptor->ResolvePreviewModelPath)
+        return {};
+    return acceptor->ResolvePreviewModelPath(payload);
+}
+
 } // namespace GameEngine::Editor

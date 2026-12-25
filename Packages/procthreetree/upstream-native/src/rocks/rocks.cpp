@@ -519,7 +519,8 @@ Plant growRock(const Recipe& recipe) {
   const Formation kind = formationOf(recipe.species);
   Part stone;
   stone.mesh = kind == Formation::none ? boulder(recipe, recipe.isCloseup() ? 96 : 44) : formation(recipe, kind);
-  stone.maps = finishMaps(paintStone(recipe, int(recipe.resolution)), Surface::stone, false);
+  if (recipe.resolution > 0)
+    stone.maps = finishMaps(paintStone(recipe, int(recipe.resolution)), Surface::stone, false);
   Plant plant;
   plant.push_back(std::move(stone));
   return plant;
