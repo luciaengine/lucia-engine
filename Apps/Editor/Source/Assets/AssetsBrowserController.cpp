@@ -1270,8 +1270,12 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (m_TreeProvider->IsVirtualLibraryNode(id)) {
                 std::string libId, folderPath;
                 if (m_TreeProvider->GetVirtualLibraryNodeInfo(id, libId, folderPath)) {
-                    if (folderPath.empty() && m_Tree && m_TreeProvider->IsExpandable(id))
+                    if (folderPath.empty() && m_Tree && m_TreeProvider->IsExpandable(id) &&
+                        !m_Tree->IsExpanded(id))
+                    {
                         m_Tree->SetExpanded(id, true);
+                        m_Tree->RefreshFromProvider();
+                    }
                     SelectVirtualLibraryFolder(libId, folderPath);
                     return;
                 }
@@ -5966,6 +5970,8 @@ void AssetsBrowserController::SyncTreeToVirtualLibraryFolder(const std::string& 
         return;
     if (expandTarget && m_TreeProvider->IsExpandable(targetId))
         m_Tree->SetExpanded(targetId, true);
+
+    m_Tree->RefreshFromProvider();
 
     const bool prevSuppress = m_SuppressTreeSelectSideEffects;
     m_SuppressTreeSelectSideEffects = true;
