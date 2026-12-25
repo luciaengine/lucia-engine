@@ -31,14 +31,19 @@
 #include "UI/Controls/TextArea.h"
 #include "UI/Controls/Toggle.h"
 #include "UI/Internal/LayoutAccess.h"
+#include "UI/Parsers/CSSParser.h"
+#include "UI/ResolvedStyle.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
+#include "UI/UIStyle.h"
 #include "UI/UiDispatcher.h"
 
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -2024,6 +2029,42 @@ TEST_F(PerformanceBudgetUiTests, SwitchingPlatformPrewarmsShadersAndDisplaysComp
     EXPECT_FALSE(state.GetShaderWarmupStatus().Compiling);
     EXPECT_TRUE(toolbarWarn->HasClass("hidden"));
     EXPECT_TRUE(panelWarn->HasClass("hidden"));
+}
+
+TEST(PerformanceBudgetCssTests, ToolbarButtonsAndShaderPillShareUniformHeight)
+{
+    const std::filesystem::path cssPath =
+        std::filesystem::path(GE_EDITOR_SOURCE_DIR) /
+        "Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css";
+    std::ifstream file(cssPath);
+    ASSERT_TRUE(file.is_open()) << "Missing CSS file: " << cssPath;
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+
+    Stylesheet sheet;
+    ASSERT_TRUE(UIParsing::CSSParser::ParseStylesFromString(buffer.str(), sheet));
+    const std::vector<const Stylesheet*> sheets{&sheet};
+
+    const auto resolve = [&](const char* className) {
+        UIElement el;
+        el.AddClass(className);
+        return UIParsing::CSSParser::ComputeStyleFor(
+            el, sheets, UIParsing::ElementState{}, static_cast<const ResolvedStyle*>(nullptr));
+    };
+
+    for (const char* className : {"perf-budget-preview-btn", "perf-budget-shader-warn",
+                                  "perf-budget-warning-btn", "perf-budget-open-panel-btn"})
+    {
+        const ResolvedStyle style = resolve(className);
+        EXPECT_EQ(style.Layout.Height.Unit, StyleLength::UnitType::Px) << className;
+        EXPECT_FLOAT_EQ(style.Layout.Height.Value, 24.0f) << className;
+        EXPECT_EQ(style.Layout.MinHeight.Unit, StyleLength::UnitType::Px) << className;
+        EXPECT_FLOAT_EQ(style.Layout.MinHeight.Value, 24.0f) << className;
+    }
+
+    const ResolvedStyle sliderStyle = resolve("perf-budget-fps-slider");
+    EXPECT_EQ(sliderStyle.Layout.Height.Unit, StyleLength::UnitType::Px);
+    EXPECT_FLOAT_EQ(sliderStyle.Layout.Height.Value, 24.0f);
 }
 
 } // namespace GameEngine::Editor
