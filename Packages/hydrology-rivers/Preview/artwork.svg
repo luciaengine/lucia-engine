@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="hr-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E1B2A"/>
+      <stop offset="0.55" stop-color="#14293D"/>
+      <stop offset="1" stop-color="#1B3647"/>
+    </linearGradient>
+    <linearGradient id="hr-stream" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7EE8FA"/>
+      <stop offset="0.6" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#hr-canvas)"/>
+  <g fill="none" stroke="#7EE8FA" stroke-opacity="0.12" stroke-width="1.5">
+    <path d="M40 310h560M40 245h560M40 180h560M40 115h560"/>
+    <path d="M120 60v280M220 60v280M320 60v280M420 60v280M520 60v280"/>
+  </g>
+  <path d="M60 280c70-55 120-40 175-10 48 26 95-35 160-20 60 14 115-60 185-70v160H60Z" fill="#1E3A50" fill-opacity="0.72"/>
+  <ellipse cx="265" cy="212" rx="58" ry="20" fill="url(#hr-stream)" fill-opacity="0.52" stroke="#7EE8FA" stroke-opacity="0.55"/>
+  <path d="M120 92c34 40 26 70 72 86s32 24 72 34" fill="none" stroke="#7EE8FA" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M350 88c-34 38-20 64-56 96-14 12-20 18-29 28" fill="none" stroke="#7EE8FA" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M265 232c18 28-40 44-12 68 30 26 112-8 148 16 28 18 68-8 134 10" fill="none" stroke="url(#hr-stream)" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M265 232c18 28-40 44-12 68 30 26 112-8 148 16 28 18 68-8 134 10" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="2" stroke-linecap="round"/>
+  <g transform="translate(185 322)">
+    <rect width="270" height="36" rx="18" fill="#102436" stroke="#7EE8FA" stroke-opacity="0.3"/>
+    <text x="135" y="23" text-anchor="middle" fill="#E6F4FF" font-family="sans-serif" font-size="14" font-weight="600">Hydrology &amp; Rivers</text>
+  </g>
+</svg>
