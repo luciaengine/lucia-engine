@@ -81,8 +81,11 @@ bool ReflectionsProvider::UsesPathTracingAlbedo(ViewDeclare& d)
 
 Rendering::MaterialKeyword ReflectionsProvider::WorldPassKeyword(ViewDeclare& d)
 {
+    const auto settings =
+        d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
     const bool needsGbuffer = UsesPathTracingAlbedo(d) ||
-        d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsSSSRActive() ||
+        settings.IsSSSRActive() ||
+        settings.IsComicOutlineActive() ||
         ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive();
     if (!needsGbuffer)
         return Rendering::MaterialKeyword::None;
@@ -94,20 +97,25 @@ Rendering::MaterialKeyword ReflectionsProvider::WorldPassKeyword(ViewDeclare& d)
     // Bailing here withholds the keyword from every contributor AND, in
     // ContributeWorldPassTargets, the attachments and the *Written publishes —
     // the SSR node consumes the G-buffer only through those names, so this
-    // positively disables it for the view.
+    // positively disables it for the view. ComicOutline can still request a
+    // resolved single-sample normal target under MSAA.
     const uint32_t colorSamples = d.Frame.Graph().ResourceDesc(colorTarget.Id).SampleCount;
     if (colorSamples != kSliceSampleCount)
     {
-        static bool warnedOnce = false;
-        if (!warnedOnce)
+        if (settings.IsSSSRActive())
         {
-            warnedOnce = true;
-            LOG_WARNING("SSSR: view {} renders the world color at {}x MSAA but the SSR G-buffer "
-                        "is single-sample — SSSR is disabled for this view. Disable MSAA or "
-                        "disable SSSR to resolve.",
-                        static_cast<uint32_t>(d.View.id), colorSamples);
+            static bool warnedOnce = false;
+            if (!warnedOnce)
+            {
+                warnedOnce = true;
+                LOG_WARNING("SSSR: view {} renders the world color at {}x MSAA but the SSR G-buffer "
+                            "is single-sample — SSSR is disabled for this view. Disable MSAA or "
+                            "disable SSSR to resolve.",
+                            static_cast<uint32_t>(d.View.id), colorSamples);
+            }
         }
-        return Rendering::MaterialKeyword::None;
+        if (!settings.IsComicOutlineActive())
+            return Rendering::MaterialKeyword::None;
     }
     return Rendering::MaterialKeyword::SSSRNormalRoughness;
 }
@@ -130,7 +138,8 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     const bool nextGenActive = ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive();
     const bool reflectionConsumer = settings.IsSSSRActive() || planarActive;
     const bool pathAlbedo = UsesPathTracingAlbedo(d);
-    if (!reflectionConsumer && !nextGenActive && !pathAlbedo && !normalTarget.IsValid())
+    const bool comicOutlineActive = settings.IsComicOutlineActive();
+    if (!reflectionConsumer && !nextGenActive && !pathAlbedo && !comicOutlineActive && !normalTarget.IsValid())
         return Rendering::MaterialKeyword::None;
 
     // A consumer-owned normal target wins over the blueprint's: the SSR node,
@@ -196,16 +205,19 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     Rendering::RenderGraph::RGTexture specularWeightResolve{}, specularRadianceResolve{};
     if (colorSamples != sliceSamples)
     {
-        if ((!normalTarget.IsValid() && !planarActive) || d.RenderWidth == 0 || d.RenderHeight == 0)
+        if ((!normalTarget.IsValid() && !planarActive && !comicOutlineActive) || d.RenderWidth == 0 || d.RenderHeight == 0)
         {
-            static bool warnedOnce = false;
-            if (!warnedOnce)
+            if (settings.IsSSSRActive())
             {
-                warnedOnce = true;
-                LOG_WARNING("SSSR: view {} renders the world color at {}x MSAA but the SSR "
-                            "G-buffer is {}x — SSSR is disabled for this view. Disable MSAA or "
-                            "disable SSSR to resolve.",
-                            static_cast<uint32_t>(d.View.id), colorSamples, sliceSamples);
+                static bool warnedOnce = false;
+                if (!warnedOnce)
+                {
+                    warnedOnce = true;
+                    LOG_WARNING("SSSR: view {} renders the world color at {}x MSAA but the SSR "
+                                "G-buffer is {}x — SSSR is disabled for this view. Disable MSAA or "
+                                "disable SSSR to resolve.",
+                                static_cast<uint32_t>(d.View.id), colorSamples, sliceSamples);
+                }
             }
             return Rendering::MaterialKeyword::None;
         }
@@ -267,7 +279,7 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     // single-sample slices are attached or resolved (cleared + written) this frame.
     // Mirrors the attach conditions above so the signal can never outrun the
     // data.
-    if (!multisampled || planarActive)
+    if (!multisampled || planarActive || comicOutlineActive)
     {
         if (multisampled)
         {
@@ -276,12 +288,15 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
             specularRadiance = specularRadianceResolve;
         }
         d.PublishTexture(Names::View::NormalRoughnessWritten, normalRoughness);
-        if (pathAlbedo)
-            d.PublishTexture(Names::View::PathTracingAlbedoWritten, specularWeight);
-        else
+        if (!multisampled || planarActive)
         {
-            d.PublishTexture(Names::View::SSRSpecularWeightWritten, specularWeight);
-            d.PublishTexture(Names::View::SSRSpecularRadianceWritten, specularRadiance);
+            if (pathAlbedo)
+                d.PublishTexture(Names::View::PathTracingAlbedoWritten, specularWeight);
+            else
+            {
+                d.PublishTexture(Names::View::SSRSpecularWeightWritten, specularWeight);
+                d.PublishTexture(Names::View::SSRSpecularRadianceWritten, specularRadiance);
+            }
         }
     }
     return Rendering::MaterialKeyword::SSSRNormalRoughness;

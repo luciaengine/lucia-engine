@@ -18,6 +18,7 @@
 #include "Inspectors/PostProcessEffects/DepthPixelationEffectInspector.h"
 #include "Inspectors/PostProcessEffects/ColorFilterEffectInspector.h"
 #include "Inspectors/PostProcessEffects/ColorGradeEffectInspector.h"
+#include "Inspectors/PostProcessEffects/ComicOutlineEffectInspector.h"
 #include "Inspectors/PostProcessEffects/ContrastAdaptiveSharpenEffectInspector.h"
 #include "Inspectors/PostProcessEffects/CrtEffectInspector.h"
 #include "Inspectors/CubeLut/CubeLutAssetInspector.h"
@@ -139,6 +140,7 @@ void RegisterBuiltInInspectors()
     RegisterContrastAdaptiveSharpenEffectInspector();
     RegisterExposureAdjustmentEffectInspector();
     RegisterCrtEffectInspector();
+    RegisterComicOutlineEffectInspector();
     RegisterFastBlurEffectInspector();
     RegisterHeatDistortionEffectInspector();
     RegisterMotionBlurEffectInspector();

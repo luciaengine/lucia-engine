@@ -2000,6 +2000,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(ffx_dof_blur ffx_dof_blur.comp)
     _ge_add_shaderpkg_compute(ffx_dof_composite ffx_dof_composite.comp)
     _ge_add_shaderpkg_graphics(crt fullscreen_noinput.vert crt.frag)
+    _ge_add_shaderpkg_graphics(comic_outline fullscreen_noinput.vert comic_outline.frag)
     _ge_add_shaderpkg_graphics(bloom_threshold fullscreen_noinput.vert bloom_threshold.frag)
     _ge_add_shaderpkg_graphics(bloom_blur_h fullscreen_noinput.vert bloom_blur_h.frag)
     _ge_add_shaderpkg_graphics(bloom_blur_v fullscreen_noinput.vert bloom_blur_v.frag)
@@ -3369,6 +3370,21 @@ if(GTest_FOUND)
             COMMENT "Extracting the far decision from lod_select.glsl"
             VERBATIM)
 
+        # Shared hand-inked comic outline math, run by ComicOutlineShaderTests.
+        set(COMIC_OUTLINE_GLSL ${CMAKE_CURRENT_SOURCE_DIR}/Shaders/Includes/comic_outline.glsl)
+        set(COMIC_OUTLINE_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/ComicOutlineExtracted.h)
+        add_custom_command(
+            OUTPUT ${COMIC_OUTLINE_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${COMIC_OUTLINE_GLSL}
+                                     -DOUT=${COMIC_OUTLINE_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_COMIC_OUTLINE_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_COMIC_OUTLINE_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${COMIC_OUTLINE_GLSL}
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the comic outline helpers from comic_outline.glsl"
+            VERBATIM)
+
         add_executable(ShaderVariantKeyTests
             ${PARALLAX_OCCLUSION_HEADER}
             ${PARALLAX_STEPS_VIEW_HEADER}
@@ -3377,7 +3393,9 @@ if(GTest_FOUND)
             ${HZB_TESTS_HEADER}
             ${OCTAHEDRAL_FRAMES_HEADER}
             ${FAR_DECISION_HEADER}
+            ${COMIC_OUTLINE_HEADER}
             Tests/ClusterProjectionTests.cpp
+            Tests/ComicOutlineShaderTests.cpp
             Tests/FarDecisionShaderTests.cpp
             Tests/FrustumTestsShaderTests.cpp
             Tests/HzbTestsShaderTests.cpp

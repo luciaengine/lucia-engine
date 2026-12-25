@@ -18,6 +18,7 @@ ChromaticAberrationEffect: game data, a full mirror
 ClipPlaybackState: engine-internal, no mirror (@ge-engine-internal)
 ColorFilterEffect: game data, a full mirror
 ColorGradeEffect: game data, a full mirror
+ComicOutlineEffect: game data, a full mirror
 ContactShadowCaster: game data, a full mirror
 ContactShadowReceiver: game data, a full mirror
 ContrastAdaptiveSharpenEffect: game data, a full mirror

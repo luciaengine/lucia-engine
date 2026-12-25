@@ -1,0 +1,315 @@
+#include "Inspectors/PostProcessEffects/ComicOutlineEffectInspector.h"
+
+#include "InspectorRegistry.h"
+
+#include "Components/Rendering/PostProcessEffects/ComicOutlineEffect.h"
+#include "Editor/Entities/EditorECSHelpers.h"
+
+#include "Inspectors/InspectorComponent/InspectorComponentColorRow.h"
+#include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
+#include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
+#include "Mathematics/Interpolation.h"
+
+#include <algorithm>
+#include <cctype>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace GameEngine
+{
+
+namespace
+{
+using CO = Components::ComicOutlineEffect;
+using BlendMode = Components::ComicOutlineBlendMode;
+
+constexpr EnumEntry<BlendMode> kBlendModes[] = {
+    {BlendMode::Alpha, "Alpha"},
+    {BlendMode::Multiply, "Multiply"},
+};
+
+using GapPattern = Components::ComicOutlineGapPattern;
+
+constexpr EnumEntry<GapPattern> kGapPatterns[] = {
+    {GapPattern::Organic, "Organic"},
+    {GapPattern::StrokeGap, "Stroke - Gap"},
+    {GapPattern::StrokeDotGap, "Stroke - Gap - Dot"},
+    {GapPattern::GapStrokeDot, "Gap - Stroke - Dot"},
+    {GapPattern::StrokeDoubleDot, "Stroke - Double Dot"},
+    {GapPattern::Custom, "Custom"},
+};
+
+std::string DecodePatternTokens(int32 packed)
+{
+    std::string out;
+    const uint32_t code = static_cast<uint32_t>(std::max(packed, 0)) & 0xFFFFu;
+    for (int i = 0; i < 8; ++i)
+    {
+        const uint32_t tok = (code >> static_cast<uint32_t>(i * 2)) & 3u;
+        if (tok == 0u)
+            continue;
+        if (!out.empty())
+            out.push_back(' ');
+        if (tok == 1u)
+            out.push_back('S');
+        else if (tok == 2u)
+            out.push_back('D');
+        else
+            out.push_back('G');
+    }
+    return out.empty() ? std::string("S G D G") : out;
+}
+
+int32 EncodePatternTokens(std::string_view text, int32 fallback)
+{
+    uint32_t code = 0u;
+    int slot = 0;
+    size_t i = 0;
+    while (i < text.size() && slot < 8)
+    {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (std::isspace(c) || c == ',' || c == ';')
+        {
+            ++i;
+            continue;
+        }
+        uint32_t tok = 0u;
+        if (c == '-')
+        {
+            tok = 1u;
+            ++i;
+        }
+        else if (c == '.')
+        {
+            tok = 2u;
+            ++i;
+        }
+        else if (c == '_')
+        {
+            tok = 3u;
+            ++i;
+        }
+        else
+        {
+            size_t end = i;
+            while (end < text.size())
+            {
+                const unsigned char e = static_cast<unsigned char>(text[end]);
+                if (std::isspace(e) || e == ',' || e == ';' || e == '-' || e == '.' || e == '_')
+                    break;
+                ++end;
+            }
+            std::string word;
+            word.reserve(end - i);
+            for (size_t k = i; k < end; ++k)
+                word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(text[k]))));
+            if (word == "s" || word == "stroke" || word == "dash")
+                tok = 1u;
+            else if (word == "d" || word == "dot")
+                tok = 2u;
+            else if (word == "g" || word == "gap" || word == "space")
+                tok = 3u;
+            i = end;
+        }
+        if (tok != 0u)
+        {
+            code |= (tok << static_cast<uint32_t>(slot * 2));
+            ++slot;
+        }
+    }
+    return slot > 0 ? static_cast<int32>(code) : fallback;
+}
+} // namespace
+
+void RegisterComicOutlineEffectInspector()
+{
+    using namespace InspectorDrag;
+
+    InspectorFn fn = [](const InspectorContext& ctx)
+    {
+        if (!ctx.Parent || !ctx.World || !ctx.Entity.IsValid())
+            return;
+
+        auto* effect = ctx.World->GetComponent<CO>(ctx.Entity);
+        if (!effect)
+            return;
+
+        ECS::World* w = ctx.World;
+        ECS::EntityHandle e = ctx.Entity;
+        Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+        Editor::UndoRedoService* undo = ctx.Undo;
+
+        constexpr CO kDefaults{};
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Intensity", effect->Intensity, w, e, n, undo,
+            "Change Comic Outline Intensity",
+            [](CO& u, float v) { u.Intensity = Math::Clamp01(v); },
+            kDefaults.Intensity, "Overall ink outline strength (0 = off)", {}, 0.0f, 1.0f);
+
+        InspectorUI::ComponentColorBinding<CO> color;
+        color.World = w;
+        color.Entity = e;
+        color.Notifications = n;
+        color.Undo = undo;
+        color.OpenPicker = ctx.OpenColorPickerWindow;
+        color.Color = &CO::Color;
+        color.ChangeLabel = "Change Comic Outline Color";
+        InspectorUI::AddComponentColorRow<CO>(ctx.Parent, "Ink Color",
+            "Ink color and alpha multiplier.", std::move(color));
+
+        auto* blendField = InspectorUI::AddEnumRow(ctx.Parent, "Blend Mode", kBlendModes, effect->BlendMode,
+            "How ink strokes composite over the scene color.");
+        blendField->SetOnValueChanged([w, e, n, undo](BlendMode v) {
+            CommitComponentWithUndo<CO>(w, e, n, undo, "Change Comic Outline Blend Mode",
+                [v](CO& u) { u.BlendMode = v; });
+        });
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Min Width", effect->MinWidth, w, e, n, undo,
+            "Change Comic Outline Min Width",
+            [](CO& u, float v) { u.MinWidth = std::clamp(v, 0.25f, 6.0f); },
+            kDefaults.MinWidth, "Minimum stroke width in pixels (below 1.0 draws fine hairlines)", {}, 0.25f, 6.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Max Width", effect->MaxWidth, w, e, n, undo,
+            "Change Comic Outline Max Width",
+            [](CO& u, float v) { u.MaxWidth = std::clamp(v, 0.25f, 6.0f); },
+            kDefaults.MaxWidth, "Maximum stroke width in pixels for outer silhouettes", {}, 0.25f, 6.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Width Variation", effect->WidthVariation, w, e, n, undo,
+            "Change Comic Outline Width Variation",
+            [](CO& u, float v) { u.WidthVariation = Math::Clamp01(v); },
+            kDefaults.WidthVariation, "World-anchored nib pressure variation between min and max width", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Depth Sensitivity", effect->DepthSensitivity, w, e, n, undo,
+            "Change Comic Outline Depth Sensitivity",
+            [](CO& u, float v) { u.DepthSensitivity = std::clamp(v, 0.0f, 10.0f); },
+            kDefaults.DepthSensitivity, "Sensitivity to foreground depth silhouettes", {}, 0.0f, 10.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Normal Sensitivity", effect->NormalSensitivity, w, e, n, undo,
+            "Change Comic Outline Normal Sensitivity",
+            [](CO& u, float v) { u.NormalSensitivity = std::clamp(v, 0.0f, 10.0f); },
+            kDefaults.NormalSensitivity, "Sensitivity to surface normal creases", {}, 0.0f, 10.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Luma Sensitivity", effect->LumaSensitivity, w, e, n, undo,
+            "Change Comic Outline Luma Sensitivity",
+            [](CO& u, float v) { u.LumaSensitivity = std::clamp(v, 0.0f, 5.0f); },
+            kDefaults.LumaSensitivity, "Optional luminance contrast edge contribution", {}, 0.0f, 5.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Gap Amount", effect->GapAmount, w, e, n, undo,
+            "Change Comic Outline Gap Amount",
+            [](CO& u, float v) { u.GapAmount = Math::Clamp01(v); },
+            kDefaults.GapAmount, "Breakup amount for hand-inked gaps (0 = solid lines)", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Gap Scale", effect->GapScale, w, e, n, undo,
+            "Change Comic Outline Gap Scale",
+            [](CO& u, float v) { u.GapScale = std::clamp(v, 0.05f, 16.0f); },
+            kDefaults.GapScale, "World-space frequency of ink gaps and variation (cycles per meter)", {}, 0.05f, 16.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Gap Softness", effect->GapSoftness, w, e, n, undo,
+            "Change Comic Outline Gap Softness",
+            [](CO& u, float v) { u.GapSoftness = Math::Clamp01(v); },
+            kDefaults.GapSoftness, "Transition softness at the ends of ink dashes", {}, 0.0f, 1.0f);
+
+        auto* patternField = InspectorUI::AddEnumRow(ctx.Parent, "Gap Pattern", kGapPatterns, effect->GapPattern,
+            "Organic noise breakup, rhythmic stroke/dot/gap preset, or custom sequence.");
+        patternField->SetOnValueChanged([w, e, n, undo](GapPattern v) {
+            CommitComponentWithUndo<CO>(w, e, n, undo, "Change Comic Outline Gap Pattern",
+                [v](CO& u) { u.GapPattern = v; });
+        });
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Gap Spacing Random", effect->GapSpacingRandomness, w, e, n, undo,
+            "Change Comic Outline Gap Spacing Random",
+            [](CO& u, float v) { u.GapSpacingRandomness = Math::Clamp01(v); },
+            kDefaults.GapSpacingRandomness, "Randomizes spacing between gaps and stroke lengths in world space", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Gap Width Random", effect->GapWidthRandomness, w, e, n, undo,
+            "Change Comic Outline Gap Width Random",
+            [](CO& u, float v) { u.GapWidthRandomness = Math::Clamp01(v); },
+            kDefaults.GapWidthRandomness, "Randomizes individual gap widths along the stroke", {}, 0.0f, 1.0f);
+
+        auto* customPatternField = InspectorUI::AddTextRow(
+            ctx.Parent, "Custom Pattern", DecodePatternTokens(effect->GapCustomPattern),
+            "Up to 8 tokens: S (stroke), D (dot), G (gap) - e.g. S G D G or G S G D.");
+        if (customPatternField)
+        {
+            customPatternField->SetOnCommit([customPatternField, w, e, n, undo]() {
+                if (auto* current = w->GetComponent<CO>(e))
+                {
+                    const int32 encoded = EncodePatternTokens(customPatternField->GetValue(), current->GapCustomPattern);
+                    customPatternField->SetValue(DecodePatternTokens(encoded));
+                    CommitComponentWithUndo<CO>(w, e, n, undo, "Change Comic Outline Custom Pattern",
+                        [encoded](CO& u) { u.GapCustomPattern = encoded; });
+                }
+            });
+        }
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Irregularity", effect->Irregularity, w, e, n, undo,
+            "Change Comic Outline Irregularity",
+            [](CO& u, float v) { u.Irregularity = Math::Clamp01(v); },
+            kDefaults.Irregularity, "World-anchored edge wobble along the ink stroke", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Silhouette Priority", effect->SilhouettePriority, w, e, n, undo,
+            "Change Comic Outline Silhouette Priority",
+            [](CO& u, float v) { u.SilhouettePriority = Math::Clamp01(v); },
+            kDefaults.SilhouettePriority, "Favors bolder, more continuous ink on outer silhouettes", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Shadow Weight", effect->ShadowWeight, w, e, n, undo,
+            "Change Comic Outline Shadow Weight",
+            [](CO& u, float v) { u.ShadowWeight = Math::Clamp01(v); },
+            kDefaults.ShadowWeight, "Thickens ink strokes along darker shadow-side edges", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Fade Start (m)", effect->DistanceFadeStart, w, e, n, undo,
+            "Change Comic Outline Fade Start",
+            [](CO& u, float v) { u.DistanceFadeStart = std::clamp(v, 0.0f, 2000.0f); },
+            kDefaults.DistanceFadeStart, "View distance in meters where outlines start tapering and fading", {}, 0.0f, 2000.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Fade End (m)", effect->DistanceFadeEnd, w, e, n, undo,
+            "Change Comic Outline Fade End",
+            [](CO& u, float v) { u.DistanceFadeEnd = std::clamp(v, 1.0f, 5000.0f); },
+            kDefaults.DistanceFadeEnd, "View distance in meters where outlines completely fade out", {}, 1.0f, 5000.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Pencil Grain", effect->PencilGrain, w, e, n, undo,
+            "Change Comic Outline Pencil Grain",
+            [](CO& u, float v) { u.PencilGrain = Math::Clamp01(v); },
+            kDefaults.PencilGrain, "Dry-nib graphite tooth grain along outlines", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Hatch Intensity", effect->HatchIntensity, w, e, n, undo,
+            "Change Comic Outline Hatch Intensity",
+            [](CO& u, float v) { u.HatchIntensity = Math::Clamp01(v); },
+            kDefaults.HatchIntensity, "Strength of world-anchored contour hatching in shadow roll-offs", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Hatch Density", effect->HatchDensity, w, e, n, undo,
+            "Change Comic Outline Hatch Density",
+            [](CO& u, float v) { u.HatchDensity = std::clamp(v, 1.0f, 32.0f); },
+            kDefaults.HatchDensity, "World-space frequency of contour hatch strokes (lines per meter)", {}, 1.0f, 32.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Hatch Shadow Threshold", effect->HatchShadowThreshold, w, e, n, undo,
+            "Change Comic Outline Hatch Shadow Threshold",
+            [](CO& u, float v) { u.HatchShadowThreshold = std::clamp(v, 0.05f, 0.95f); },
+            kDefaults.HatchShadowThreshold, "Luminance below which primary hatching and terminator stippling appear", {}, 0.05f, 0.95f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Hatch Cross Threshold", effect->HatchCrossThreshold, w, e, n, undo,
+            "Change Comic Outline Hatch Cross Threshold",
+            [](CO& u, float v) { u.HatchCrossThreshold = std::clamp(v, 0.0f, 0.85f); },
+            kDefaults.HatchCrossThreshold, "Luminance below which secondary cross-hatching enters core shadows", {}, 0.0f, 0.85f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Hatch Angle", effect->HatchAngle, w, e, n, undo,
+            "Change Comic Outline Hatch Angle",
+            [](CO& u, float v) { u.HatchAngle = std::clamp(v, -90.0f, 90.0f); },
+            kDefaults.HatchAngle, "Primary hatch stroke orientation in degrees", {}, -90.0f, 90.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Hatch Breakup", effect->HatchBreakup, w, e, n, undo,
+            "Change Comic Outline Hatch Breakup",
+            [](CO& u, float v) { u.HatchBreakup = Math::Clamp01(v); },
+            kDefaults.HatchBreakup, "Breaks hatch lines into short pencil ticks and feathered terminator dots", {}, 0.0f, 1.0f);
+
+        AddComponentFloatRowWithDrag<CO>(ctx.Parent, "Paper Grain", effect->PaperGrain, w, e, n, undo,
+            "Change Comic Outline Paper Grain",
+            [](CO& u, float v) { u.PaperGrain = Math::Clamp01(v); },
+            kDefaults.PaperGrain, "Subtle fine paper fiber tooth overlay", {}, 0.0f, 1.0f);
+    };
+
+    InspectorRegistry::Get().RegisterComponentInspector<CO>(std::move(fn));
+}
+
+} // namespace GameEngine

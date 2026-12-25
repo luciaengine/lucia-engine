@@ -468,6 +468,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/ContrastAdaptiveSharpenEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/ExposureAdjustmentEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/CrtEffectInspector.cpp
+	Source/Inspectors/PostProcessEffects/ComicOutlineEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/FastBlurEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeatDistortionEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/PostProcessAdvancedEffectInspectors.cpp

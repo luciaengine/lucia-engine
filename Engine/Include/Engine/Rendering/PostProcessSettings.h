@@ -747,6 +747,40 @@ struct PostProcessSettings
     int32   SurfaceBlendDebugMode = 0;
     float32 SurfaceBlendSplitPosition = 0.5f;
 
+    // Full-scene hand-inked comic outline post-process (ComicOutlineEffect / comic_outline.frag).
+    float32 ComicOutlineIntensity = 0.0f;
+    float32 ComicOutlineColorR = 0.05f;
+    float32 ComicOutlineColorG = 0.04f;
+    float32 ComicOutlineColorB = 0.06f;
+    float32 ComicOutlineColorA = 1.0f;
+    float32 ComicOutlineMinWidth = 0.55f;
+    float32 ComicOutlineMaxWidth = 2.4f;
+    float32 ComicOutlineWidthVariation = 0.65f;
+    float32 ComicOutlineDepthSensitivity = 1.25f;
+    float32 ComicOutlineNormalSensitivity = 1.0f;
+    float32 ComicOutlineLumaSensitivity = 0.0f;
+    float32 ComicOutlineGapAmount = 0.35f;
+    float32 ComicOutlineGapScale = 1.8f;
+    float32 ComicOutlineGapSoftness = 0.25f;
+    float32 ComicOutlineGapSpacingRandomness = 0.65f;
+    float32 ComicOutlineGapWidthRandomness = 0.65f;
+    int32   ComicOutlineGapPattern = 0;
+    int32   ComicOutlineGapCustomPattern = 0xED;
+    float32 ComicOutlineIrregularity = 0.35f;
+    float32 ComicOutlineDistanceFadeStart = 45.0f;
+    float32 ComicOutlineDistanceFadeEnd = 180.0f;
+    float32 ComicOutlineSilhouettePriority = 0.75f;
+    float32 ComicOutlineShadowWeight = 0.35f;
+    float32 ComicOutlinePencilGrain = 0.38f;
+    float32 ComicOutlineHatchIntensity = 0.0f;
+    float32 ComicOutlineHatchDensity = 11.0f;
+    float32 ComicOutlineHatchShadowThreshold = 0.64f;
+    float32 ComicOutlineHatchCrossThreshold = 0.28f;
+    float32 ComicOutlineHatchAngle = 36.0f;
+    float32 ComicOutlineHatchBreakup = 0.62f;
+    float32 ComicOutlinePaperGrain = 0.14f;
+    int32   ComicOutlineBlendMode = 0;
+
     bool IsBloomActive(float32 epsilon = 1.0f / 1024.0f) const;
     void ResolveBloomPyramid(uint32 renderHeight);
     // Switches bloom off as a whole: additive highlights, depth veil and
@@ -780,6 +814,7 @@ struct PostProcessSettings
     bool IsGradeLutActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsVignetteActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsOutlineActive(float32 epsilon = 1.0f / 1024.0f) const;
+    bool IsComicOutlineActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsLdrStackActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsVhsActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsCrtActive(float32 epsilon = 1.0f / 1024.0f) const;

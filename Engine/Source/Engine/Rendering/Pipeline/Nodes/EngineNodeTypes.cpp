@@ -104,6 +104,7 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{
             .StaticPublishNames = {Names::View::EffectiveColor, Names::View::NormalRoughness,
+                                   Names::View::NormalRoughnessWritten,
                                    Names::View::SSRSpecularWeight, Names::View::SSRSpecularRadiance,
                                    Names::View::DDGIResolveLobes, Names::View::DDGIResolveIrradiance,
                                    Names::View::DDGIResolveGatherNormal, Names::View::SurfaceBlendId,

@@ -48,6 +48,7 @@
 #include "Components/Rendering/PostProcessEffects/DepthPixelationEffect.h"
 #include "Components/Rendering/PostProcessEffects/ColorFilterEffect.h"
 #include "Components/Rendering/PostProcessEffects/ColorGradeEffect.h"
+#include "Components/Rendering/PostProcessEffects/ComicOutlineEffect.h"
 #include "Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h"
 #include "Components/Rendering/PostProcessEffects/CrtEffect.h"
 #include "Components/Rendering/PostProcessEffects/CubeLutEffect.h"
@@ -848,6 +849,44 @@ constexpr EffectSettingsField kOutlineSettings[]{
     PP_BLEND(OutlineHiddenStrength),
 };
 
+constexpr EffectSettingsField kComicOutlineSettings[]{
+    PP_SETTING("comicOutlineIntensity", ComicOutlineIntensity),
+    PP_SETTING("comicOutlineColorR", ComicOutlineColorR),
+    PP_SETTING("comicOutlineColorG", ComicOutlineColorG),
+    PP_SETTING("comicOutlineColorB", ComicOutlineColorB),
+    PP_SETTING("comicOutlineColorA", ComicOutlineColorA),
+    PP_SETTING("comicOutlineMinWidth", ComicOutlineMinWidth),
+    PP_SETTING("comicOutlineMaxWidth", ComicOutlineMaxWidth),
+    PP_SETTING("comicOutlineWidthVariation", ComicOutlineWidthVariation),
+    PP_SETTING("comicOutlineDepthSensitivity", ComicOutlineDepthSensitivity),
+    PP_SETTING("comicOutlineNormalSensitivity", ComicOutlineNormalSensitivity),
+    PP_SETTING("comicOutlineLumaSensitivity", ComicOutlineLumaSensitivity),
+    PP_SETTING("comicOutlineGapAmount", ComicOutlineGapAmount),
+    PP_SETTING("comicOutlineGapScale", ComicOutlineGapScale),
+    PP_SETTING("comicOutlineGapSoftness", ComicOutlineGapSoftness),
+    PP_SETTING("comicOutlineGapSpacingRandomness", ComicOutlineGapSpacingRandomness),
+    PP_SETTING("comicOutlineGapWidthRandomness", ComicOutlineGapWidthRandomness),
+    PP_FIELD("comicOutlineGapPattern", ComicOutlineGapPattern,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_FIELD("comicOutlineGapCustomPattern", ComicOutlineGapCustomPattern,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_SETTING("comicOutlineIrregularity", ComicOutlineIrregularity),
+    PP_SETTING("comicOutlineDistanceFadeStart", ComicOutlineDistanceFadeStart),
+    PP_SETTING("comicOutlineDistanceFadeEnd", ComicOutlineDistanceFadeEnd),
+    PP_SETTING("comicOutlineSilhouettePriority", ComicOutlineSilhouettePriority),
+    PP_SETTING("comicOutlineShadowWeight", ComicOutlineShadowWeight),
+    PP_SETTING("comicOutlinePencilGrain", ComicOutlinePencilGrain),
+    PP_SETTING("comicOutlineHatchIntensity", ComicOutlineHatchIntensity),
+    PP_SETTING("comicOutlineHatchDensity", ComicOutlineHatchDensity),
+    PP_SETTING("comicOutlineHatchShadowThreshold", ComicOutlineHatchShadowThreshold),
+    PP_SETTING("comicOutlineHatchCrossThreshold", ComicOutlineHatchCrossThreshold),
+    PP_SETTING("comicOutlineHatchAngle", ComicOutlineHatchAngle),
+    PP_SETTING("comicOutlineHatchBreakup", ComicOutlineHatchBreakup),
+    PP_SETTING("comicOutlinePaperGrain", ComicOutlinePaperGrain),
+    PP_FIELD("comicOutlineBlendMode", ComicOutlineBlendMode,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+};
+
 constexpr EffectSettingsField kCrtSettings[]{
     PP_SETTING("crtIntensity", CrtIntensity),
     PP_SETTING("crtCurvature", CrtCurvature),
@@ -1313,6 +1352,9 @@ constexpr EffectSettingsGate kBloomGates[]{
 constexpr EffectSettingsGate kCrtGates[]{
     {"crtActive", [](const PPS& s) { return s.IsCrtActive(); }},
 };
+constexpr EffectSettingsGate kComicOutlineGates[]{
+    {"comicOutlineActive", [](const PPS& s) { return s.IsComicOutlineActive(); }},
+};
 constexpr EffectSettingsGate kVhsGates[]{
     {"vhsActive", [](const PPS& s) { return s.IsVhsActive(); }},
 };
@@ -1488,6 +1530,61 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.CrtEmulatedResolutionDiv = (crt->EmulatedResolutionDiv > 1e-5f)
                                                        ? crt->EmulatedResolutionDiv
                                                        : 6.0f;
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<ComicOutlineEffect>(),
+        .ComponentName = "ComicOutlineEffect",
+        .DisplayName = "Comic Outline",
+        .Description = "World-anchored hand-inked depth and normal outlines with variable stroke width and configurable gaps",
+        .IconPath = "Icons/PostFX/ComicOutline.svg",
+        .SettingsFields = kComicOutlineSettings,
+        .Gates = kComicOutlineGates,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* co = world.GetComponent<GameEngine::Components::ComicOutlineEffect>(entity); co && co->Enabled)
+            {
+                const float minW = std::clamp(co->MinWidth, 0.25f, 6.0f);
+                const float maxW = std::clamp(co->MaxWidth, 0.25f, 6.0f);
+                const float fadeStart = std::clamp(co->DistanceFadeStart, 0.0f, 2000.0f);
+                const float fadeEnd = std::max(fadeStart + 0.001f, std::clamp(co->DistanceFadeEnd, 1.0f, 5000.0f));
+                out.Settings.ComicOutlineIntensity = std::clamp(co->Intensity, 0.0f, 1.0f);
+                out.Settings.ComicOutlineColorR = std::clamp(co->Color.r, 0.0f, 1.0f);
+                out.Settings.ComicOutlineColorG = std::clamp(co->Color.g, 0.0f, 1.0f);
+                out.Settings.ComicOutlineColorB = std::clamp(co->Color.b, 0.0f, 1.0f);
+                out.Settings.ComicOutlineColorA = std::clamp(co->Color.a, 0.0f, 1.0f);
+                out.Settings.ComicOutlineMinWidth = std::min(minW, maxW);
+                out.Settings.ComicOutlineMaxWidth = std::max(minW, maxW);
+                out.Settings.ComicOutlineWidthVariation = std::clamp(co->WidthVariation, 0.0f, 1.0f);
+                out.Settings.ComicOutlineDepthSensitivity = std::clamp(co->DepthSensitivity, 0.0f, 10.0f);
+                out.Settings.ComicOutlineNormalSensitivity = std::clamp(co->NormalSensitivity, 0.0f, 10.0f);
+                out.Settings.ComicOutlineLumaSensitivity = std::clamp(co->LumaSensitivity, 0.0f, 5.0f);
+                out.Settings.ComicOutlineGapAmount = std::clamp(co->GapAmount, 0.0f, 1.0f);
+                out.Settings.ComicOutlineGapScale = std::clamp(co->GapScale, 0.05f, 16.0f);
+                out.Settings.ComicOutlineGapSoftness = std::clamp(co->GapSoftness, 0.0f, 1.0f);
+                out.Settings.ComicOutlineGapSpacingRandomness = std::clamp(co->GapSpacingRandomness, 0.0f, 1.0f);
+                out.Settings.ComicOutlineGapWidthRandomness = std::clamp(co->GapWidthRandomness, 0.0f, 1.0f);
+                out.Settings.ComicOutlineGapPattern = std::clamp(static_cast<int32>(co->GapPattern), 0, 5);
+                out.Settings.ComicOutlineGapCustomPattern = co->GapCustomPattern & 0xFFFF;
+                out.Settings.ComicOutlineIrregularity = std::clamp(co->Irregularity, 0.0f, 1.0f);
+                out.Settings.ComicOutlineDistanceFadeStart = fadeStart;
+                out.Settings.ComicOutlineDistanceFadeEnd = fadeEnd;
+                out.Settings.ComicOutlineSilhouettePriority = std::clamp(co->SilhouettePriority, 0.0f, 1.0f);
+                out.Settings.ComicOutlineShadowWeight = std::clamp(co->ShadowWeight, 0.0f, 1.0f);
+                out.Settings.ComicOutlinePencilGrain = std::clamp(co->PencilGrain, 0.0f, 1.0f);
+                out.Settings.ComicOutlineHatchIntensity = std::clamp(co->HatchIntensity, 0.0f, 1.0f);
+                out.Settings.ComicOutlineHatchDensity = std::clamp(co->HatchDensity, 1.0f, 32.0f);
+                out.Settings.ComicOutlineHatchShadowThreshold = std::clamp(co->HatchShadowThreshold, 0.05f, 0.95f);
+                out.Settings.ComicOutlineHatchCrossThreshold = std::clamp(co->HatchCrossThreshold, 0.0f, 0.85f);
+                out.Settings.ComicOutlineHatchAngle = std::clamp(co->HatchAngle, -90.0f, 90.0f);
+                out.Settings.ComicOutlineHatchBreakup = std::clamp(co->HatchBreakup, 0.0f, 1.0f);
+                out.Settings.ComicOutlinePaperGrain = std::clamp(co->PaperGrain, 0.0f, 1.0f);
+                out.Settings.ComicOutlineBlendMode = std::clamp(static_cast<int32>(co->BlendMode), 0, 1);
             }
         },
     });

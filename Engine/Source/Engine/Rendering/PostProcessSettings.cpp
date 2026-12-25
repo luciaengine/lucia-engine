@@ -296,6 +296,11 @@ bool PostProcessSettings::IsOutlineActive(float32 epsilon) const
     return OutlineColorA > epsilon && (OutlineVisibleStrength > epsilon || OutlineHiddenStrength > epsilon);
 }
 
+bool PostProcessSettings::IsComicOutlineActive(float32 epsilon) const
+{
+    return ComicOutlineIntensity > epsilon;
+}
+
 bool PostProcessSettings::IsLdrStackActive(float32 epsilon) const
 {
     return IsCasActive(epsilon) || IsVignetteActive(epsilon);

@@ -352,6 +352,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/PostProcessEffects/PathTracingEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
     Include/Components/Rendering/PostProcessEffects/CrtEffect.h
+    Include/Components/Rendering/PostProcessEffects/ComicOutlineEffect.h
     Include/Components/Rendering/PostProcessEffects/VhsEffect.h
     Include/Components/Rendering/PostProcessEffects/ColorFilterEffect.h
     Include/Components/Rendering/PostProcessEffects/ColorGradeEffect.h
