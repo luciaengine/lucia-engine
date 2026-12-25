@@ -217,6 +217,10 @@
     background-image: url("editor:Icons/SettingsShortcuts.svg");
 }
 
+.settings-tree-pane .input-bindings-row .tree-title {
+    background-image: url("editor:Icons/SettingsInputBindings.svg");
+}
+
 .settings-tree-pane .gizmo-row .tree-title {
     background-image: url("editor:Icons/Gizmo.svg");
 }
