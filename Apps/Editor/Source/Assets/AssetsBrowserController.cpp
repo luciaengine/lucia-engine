@@ -1,4 +1,5 @@
 #include "Assets/AssetsBrowserController.h"
+#include "Assets/AssetNameTruncation.h"
 #include "Assets/AssetPresetCategories.h"
 #include "Assets/AssetsDropDestination.h"
 #include "Assets/AssetsFolderDropRegistry.h"
@@ -432,38 +433,11 @@ namespace
     }
 }
 
-// Helper: Middle-truncate a filename to fit in limited space
-// Shows beginning + "..." + end (preserving file extension)
-// Example: "MyVeryLongFileName.png" -> "MyVery...me.png"
-static std::string MiddleTruncate(const std::string& text, size_t maxChars)
+// Helper: Middle-truncate a filename or virtual label on UTF-8 codepoint boundaries
+// (see Assets/AssetNameTruncation.h).
+static std::string MiddleTruncate(const std::string& text, size_t maxChars, bool preserveExtension = true)
 {
-    if (text.length() <= maxChars || maxChars < 8)
-        return text;
-    
-    // Find the extension (if any)
-    size_t dotPos = text.rfind('.');
-    std::string ext;
-    std::string base = text;
-    if (dotPos != std::string::npos && dotPos > 0 && text.length() - dotPos <= 6)
-    {
-        ext = text.substr(dotPos);  // includes the dot
-        base = text.substr(0, dotPos);
-    }
-    
-    // Reserve space for "..." (3 chars) and extension
-    size_t availableForBase = maxChars - 3 - ext.length();
-    if (availableForBase < 4)
-        availableForBase = 4;
-    
-    // Split available space: more at beginning, less at end
-    size_t frontChars = (availableForBase * 2) / 3;
-    size_t backChars = availableForBase - frontChars;
-    if (backChars < 2)
-        backChars = 2;
-    if (frontChars + backChars > base.length())
-        return text;  // No truncation needed for base
-    
-    return base.substr(0, frontChars) + "..." + base.substr(base.length() - backChars) + ext;
+    return MiddleTruncateAssetName(text, maxChars, preserveExtension);
 }
 
 namespace
@@ -2108,9 +2082,10 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                     // Calculate max chars dynamically based on cell width
                     // Cell width = icon size + 16px padding, minus 4px for text padding
                     // Average char width at 14px font is ~7px
+                    const bool isVirtual = !m_GridProvider->GetVirtualUri(id).empty();
                     float cellWidth = iconSize + 16.0f - 4.0f;
                     size_t maxChars = std::max(10, (int)(cellWidth / 7.0f));
-                    titleEl->SetText(MiddleTruncate(displayName, maxChars));
+                    titleEl->SetText(MiddleTruncate(displayName, maxChars, !isVirtual));
                     titleEl->Style().Set(Style::MaxWidth, StyleLength::Px(textMaxWidth));
                 }
                 else
@@ -3292,14 +3267,15 @@ void AssetsBrowserController::BindListCell(UIElement* cell, StringId colKey, Lis
             nameLabel->Style().Set(Style::FontSize, StyleLength::Px(fontSize));
             const char* nm = m_ListProvider->GetLabel(id);
             std::string displayName = nm ? std::string(nm) : std::string();
-            if (!isDir)
+            const bool isVirtual = !m_ListProvider->GetVirtualUri(id).empty();
+            if (!isDir && !isVirtual)
             {
                 const size_t dot = displayName.rfind('.');
                 if (dot != std::string::npos && dot > 0)
                     displayName = displayName.substr(0, dot);
             }
             RefreshCachedTruncationSettings();
-            nameLabel->SetText(m_TruncationEnabled ? MiddleTruncate(displayName, 40) : displayName);
+            nameLabel->SetText(m_TruncationEnabled ? MiddleTruncate(displayName, 40, !isVirtual) : displayName);
 
             // Name colour: dim by default; colorWholeText paints it with the VCS status colour
             // (this column owns that, since the Git cell can no longer reach the name label);

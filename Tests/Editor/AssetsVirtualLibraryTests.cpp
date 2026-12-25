@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "Assets/AssetNameTruncation.h"
 #include "Assets/AssetsDataProviders.h"
 #include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 
@@ -142,6 +143,84 @@ TEST_F(AssetsVirtualLibraryTest, GridProviderLoadsVirtualItemsFiltersAndUpdatesT
     ASSERT_EQ(grid.GetItemCount(), 2);
     EXPECT_TRUE(AssetsGridDataProvider::IsUpEntry(grid.GetItemId(0)));
     EXPECT_EQ(grid.GetVirtualUri(grid.GetItemId(1)), "testvlib://materials/item/cliff_side");
+}
+
+namespace
+{
+bool IsValidUtf8(std::string_view s)
+{
+    for (size_t i = 0; i < s.size();)
+    {
+        const unsigned char b = static_cast<unsigned char>(s[i]);
+        if (b < 0x80u)
+        {
+            ++i;
+            continue;
+        }
+        size_t need = 0;
+        if ((b & 0xE0u) == 0xC0u && b >= 0xC2u)
+            need = 1;
+        else if ((b & 0xF0u) == 0xE0u)
+            need = 2;
+        else if ((b & 0xF8u) == 0xF0u && b <= 0xF4u)
+            need = 3;
+        else
+            return false;
+        if (i + need >= s.size())
+            return false;
+        for (size_t k = 1; k <= need; ++k)
+        {
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0u) != 0x80u)
+                return false;
+        }
+        i += need + 1;
+    }
+    return true;
+}
+
+size_t CountUtf8Codepoints(std::string_view s)
+{
+    size_t count = 0;
+    for (unsigned char b : s)
+    {
+        if ((b & 0xC0u) != 0x80u)
+            ++count;
+    }
+    return count;
+}
+} // namespace
+
+TEST_F(AssetsVirtualLibraryTest, MiddleTruncatePreservesUtf8CodepointsAndExtensions)
+{
+    const std::string_view samples[] = {
+        "Bird\xE2\x80\x99s Nest Fern",
+        "Hart\xE2\x80\x99s-tongue Fern",
+        "Hall\xE2\x80\x99s T\xC5\x8Dtara",
+        "Grandidier\xE2\x80\x99s Baobab",
+        "Paran\xC3\xA1 Pine Tree",
+        "A\xC3\xA7" "a\xC3\xAD Palm Tree",
+    };
+    for (std::string_view sample : samples)
+    {
+        for (size_t maxCps : {size_t{10}, size_t{12}, size_t{14}, size_t{16}})
+        {
+            const std::string truncated = MiddleTruncateAssetName(sample, maxCps, false);
+            EXPECT_TRUE(IsValidUtf8(truncated)) << sample << " @ " << maxCps << " -> " << truncated;
+            EXPECT_LE(CountUtf8Codepoints(truncated), maxCps) << sample << " @ " << maxCps;
+            EXPECT_EQ(truncated.find("?"), std::string::npos);
+            EXPECT_EQ(truncated.find("\xEF\xBF\xBD"), std::string::npos);
+        }
+    }
+
+    const std::string file = MiddleTruncateAssetName("MyVeryLongFileName.png", 15, true);
+    EXPECT_TRUE(IsValidUtf8(file));
+    EXPECT_TRUE(file.ends_with(".png")) << file;
+    EXPECT_LE(CountUtf8Codepoints(file), 15u);
+
+    const std::string dottedVirtual = MiddleTruncateAssetName("St. John\xE2\x80\x99s Wort", 12, false);
+    EXPECT_TRUE(IsValidUtf8(dottedVirtual));
+    EXPECT_NE(dottedVirtual.find("..."), std::string::npos);
+    EXPECT_LE(CountUtf8Codepoints(dottedVirtual), 12u);
 }
 
 } // namespace
