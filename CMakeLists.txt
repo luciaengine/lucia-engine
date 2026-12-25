@@ -1487,6 +1487,7 @@ add_subdirectory(Packages/stylized-rendering)
 add_subdirectory(Packages/fire-simulation)
 add_subdirectory(Packages/fluid-physics)
 add_subdirectory(Packages/active-ragdoll)
+add_subdirectory(Packages/garment-cloth)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because

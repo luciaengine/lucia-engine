@@ -3,7 +3,9 @@ cmake_minimum_required(VERSION 3.20)
 project(Physics LANGUAGES CXX)
 
 add_library(Physics OBJECT
+    Source/ClothCollision.cpp
     Source/ClothSimulation.cpp
+    Source/ClothVbdSolver.cpp
     Source/GeometryCollection.cpp
     Source/GranularSimulation.cpp
     Source/PhysicsBackend.cpp
@@ -101,4 +103,17 @@ if(BUILD_TESTING)
     ge_stage_runtime_dependencies(GeometryCollectionTests)
     add_test(NAME GeometryCollectionTests COMMAND $<TARGET_FILE:GeometryCollectionTests>)
     set_tests_properties(GeometryCollectionTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(ClothVbdTests
+        Tests/ClothVbdTests.cpp
+    )
+    target_link_libraries(ClothVbdTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(ClothVbdTests)
+    ge_stage_runtime_dependencies(ClothVbdTests)
+    add_test(NAME ClothVbdTests COMMAND $<TARGET_FILE:ClothVbdTests>)
+    set_tests_properties(ClothVbdTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()
