@@ -219,8 +219,7 @@ void ProcThreeTreeStudioPanel::OnLayoutReconciled()
 
 void ProcThreeTreeStudioPanel::SetStatus(const std::string& msg)
 {
-    if (auto* l = m_StatusLabel.Get())
-        l->SetText(msg);
+    (void)msg;
 }
 
 void ProcThreeTreeStudioPanel::BindControls()
@@ -236,7 +235,6 @@ void ProcThreeTreeStudioPanel::BindControls()
     for (const char* pageId : kPageScrollIds)
         AdoptScrollViewContent(FindById<ScrollView>(HashStringId(pageId)).Get());
 
-    m_StatusLabel = FindById<Label>("ptt-studio-status"_sid);
     m_LibCountLabel = FindById<Label>("ptt-lib-count"_sid);
     m_LibScroll = FindById<ScrollView>("ptt-page-library"_sid);
     m_LibSearchBar = FindById<SearchFieldWithFilter>("ptt-lib-search-bar"_sid);

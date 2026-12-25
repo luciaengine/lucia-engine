@@ -178,7 +178,4 @@
     </UIElement>
   </ScrollView>
 
-  <UIElement class="ptt-status-bar">
-    <Label id="ptt-studio-status" class="ptt-meta" text="Ready." />
-  </UIElement>
 </UIElement>
