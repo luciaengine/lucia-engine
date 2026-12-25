@@ -84,3 +84,21 @@ foreach(package IN ITEMS box2d box3d)
         endif()
     endif()
 endforeach()
+
+if(BUILD_TESTING)
+    find_package(GTest REQUIRED)
+    add_executable(GeometryCollectionTests
+        Tests/GeometryCollectionTests.cpp
+    )
+    # Engine alone: Physics is spliced into Engine, and a second copy here
+    # would fail the engine module duplication check.
+    target_link_libraries(GeometryCollectionTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(GeometryCollectionTests)
+    ge_stage_runtime_dependencies(GeometryCollectionTests)
+    add_test(NAME GeometryCollectionTests COMMAND $<TARGET_FILE:GeometryCollectionTests>)
+    set_tests_properties(GeometryCollectionTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
