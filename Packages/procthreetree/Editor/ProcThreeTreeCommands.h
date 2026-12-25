@@ -42,8 +42,8 @@ public:
                                std::string recipeJson,
                                EntityMutationCallbacks callbacks);
 
-    const char* GetName() const override { return "Create TreeGen Studio Plant"; }
-    std::string GetDescription() const override { return "Create TreeGen Studio Plant"; }
+    const char* GetName() const override { return "Create Tree Generator"; }
+    std::string GetDescription() const override { return "Create Tree Generator"; }
     void Do() override;
     void Undo() override;
 

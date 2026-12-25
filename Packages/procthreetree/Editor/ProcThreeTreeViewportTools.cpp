@@ -580,7 +580,7 @@ void RegisterProcThreeTreeViewportTools()
     entry.Tooltip = "TreeGen Sculpt (Branch Sketch / Root Obstacle / Saw Cut)";
     entry.Icon = kSculptIcon;
     entry.IsAvailable = &HasAnyProcThreeTreeEntity;
-    entry.UnavailableReason = "Add a TreeGen Studio Plant entity to sculpt in the Scene View";
+    entry.UnavailableReason = "Add a Tree Generator entity to sculpt in the Scene View";
     entry.CreateTool = [](SceneViewController& view) -> std::unique_ptr<Editor::SceneTools::ISceneTool> {
         return std::make_unique<ProcThreeTreeSculptTool>(view);
     };

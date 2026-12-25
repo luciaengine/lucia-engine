@@ -43,7 +43,7 @@ public:
     {
         static const Plugins::PluginDescriptor descriptor{
             kPluginId,
-            "TreeGen Studio (ProcThreeTree)",
+            "Tree Generator",
             "2.24.0",
             true,
         };

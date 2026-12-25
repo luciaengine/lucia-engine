@@ -1,6 +1,6 @@
 <UIElement id="ptt-studio-root" class="ptt-studio-root">
   <UIElement class="ptt-studio-header">
-    <Label id="ptt-studio-title" class="ptt-studio-title" text="TreeGen Studio" />
+    <Label id="ptt-studio-title" class="ptt-studio-title" text="Tree Generator" />
     <Label id="ptt-studio-version" class="ptt-studio-meta" text="" />
   </UIElement>
 

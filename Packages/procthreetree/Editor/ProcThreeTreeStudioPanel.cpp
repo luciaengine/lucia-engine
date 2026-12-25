@@ -110,7 +110,7 @@ void SetPresetDropdownOptions(Dropdown* dd, const std::vector<std::string>& keys
 } // namespace
 
 ProcThreeTreeStudioPanel::ProcThreeTreeStudioPanel()
-    : AssetBoundDockPanel("TreeGen Studio",
+    : AssetBoundDockPanel("Tree Generator",
                           "procthreetree",
                           "Editor/UI/panels/ProcThreeTreeStudioPanel.uxml",
                           "Editor/UI/panels/ProcThreeTreeStudioPanel.css")

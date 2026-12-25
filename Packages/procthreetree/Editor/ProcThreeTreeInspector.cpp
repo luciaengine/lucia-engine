@@ -404,7 +404,7 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     std::string error;
     if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetInspectorDescriptor(recipeJson, desc, error))
     {
-        InspectorUI::AddNotice(ctx.Parent, "TreeGen Studio error: " + error,
+        InspectorUI::AddNotice(ctx.Parent, "Tree Generator error: " + error,
                                EditorUI::InspectorNotice::Kind::Error);
         return;
     }
@@ -481,7 +481,7 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
 
     auto openStudio = MakeCompactActionButton(
         "Studio", "procthreetree-action-studio",
-        "Open the full TreeGen Studio panel.");
+        "Open the full Tree Generator panel.");
     openStudio->SetOnClick([](UIEvent&) {
         Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
     });

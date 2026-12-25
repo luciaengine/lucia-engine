@@ -62,7 +62,7 @@ public:
     {
         static const Plugins::PluginDescriptor descriptor{
             "com.lucia.procthreetree.editor",
-            "TreeGen Studio Editor",
+            "Tree Generator Editor",
             "2.24.0",
             true,
         };
@@ -78,8 +78,8 @@ public:
     void BuildHierarchyContextMenu(ContextMenuBuilder& builder,
                                    const Editor::HierarchyContextMenuContext& /*context*/) override
     {
-        builder.AddItem("Create/TreeGen Studio Plant", kCreatePlantCommand, MenuItemFlag_None, 42, kIconPath);
-        builder.AddItem("TreeGen Studio...", kOpenStudioCommand, MenuItemFlag_None, 43, kIconPath);
+        builder.AddItem("Create/Tree Generator", kCreatePlantCommand, MenuItemFlag_None, 42, kIconPath);
+        builder.AddItem("Tree Generator...", kOpenStudioCommand, MenuItemFlag_None, 43, kIconPath);
     }
 
     bool HandleHierarchyCommand(uint32_t commandId,
@@ -162,7 +162,7 @@ void RegisterProcThreeTreeEditorPlugin()
     const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::ProcThreeTree>();
 
     Editor::EditorComponentTraits traits;
-    traits.DisplayName = "TreeGen Studio Plant";
+    traits.DisplayName = "Tree Generator";
     traits.InspectorIconClass = "procthreetree-inspector-icon";
     traits.HierarchyRowClass = "procthreetree-entity-icon";
     traits.IsPickInstanceRoot = true;
@@ -188,7 +188,7 @@ void RegisterProcThreeTreeEditorPlugin()
 
     Editor::EditorPanelDescriptor panel;
     panel.PanelId = "ProcThreeTreeStudio";
-    panel.Title = "TreeGen Studio";
+    panel.Title = "Tree Generator";
     panel.TabIconClass = "procthreetree-studio-tab-icon";
     panel.AssetSourceAlias = "procthreetree";
     panel.LayoutAssetPath = "Editor/UI/panels/ProcThreeTreeStudioPanel.uxml";
@@ -199,7 +199,7 @@ void RegisterProcThreeTreeEditorPlugin()
     Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 
     s_ToolsMenuSub = Editor::EditorMenuRegistry::Get().RegisterMenuItem(
-        {"Tools/TreeGen Studio...", 0, []() {
+        {"Tools/Tree Generator...", 0, []() {
              Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
          }, {}, {}, false});
 
