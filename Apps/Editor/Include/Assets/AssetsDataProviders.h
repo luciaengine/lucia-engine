@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include "AssetCore/GUID.h"
+#include "Assets/AssetPresetCategories.h"
 #include "Types/Types.h"
 #include "UI/Controls/TreeView.h"
 #include "UI/Controls/GridView.h"
@@ -66,6 +67,18 @@ public:
     static constexpr TreeId kSmartFoldersSectionId = 0xF000000000000000ull;
     static constexpr TreeId kSmartFolderIdBase = 0xF000000000000001ull;
 
+    // Auto-discovered Presets section
+    static constexpr TreeId kPresetsSectionId = 0xD000000000000000ull;
+    static constexpr TreeId kPresetCategoryIdBase = 0xD000000000000001ull;
+
+    bool RefreshPresets();
+    bool IsPresetsSection(TreeId id) const;
+    bool IsPresetCategory(TreeId id) const;
+    std::string GetPresetCategoryId(TreeId id) const;
+    std::string GetPresetCategoryIconClass(TreeId id) const;
+    std::vector<std::filesystem::path> GetPresetCategoryFiles(const std::string& categoryId) const;
+    TreeId GetTreeIdForPresetCategory(const std::string& categoryId) const;
+
     // Online Assets section (e.g. Poly Haven)
     static constexpr TreeId kOnlineAssetsSectionId = 0xE000000000000000ull;
     static constexpr TreeId kPolyhavenId = 0xE000000000000001ull;
@@ -93,7 +106,7 @@ private:
     void EnsureChildrenBuilt(TreeId parent) const; // lazy child population
     void RefreshOnlineAssets();
     TreeId m_NextPolyhavenCategoryChildId = kPolyhavenCategoryChildIdBase;
-    struct Node { TreeId id; std::string label; std::filesystem::path path; std::string key; std::vector<TreeId> children; bool expandable = false; bool isSmartFolder = false; std::string smartFolderId; bool isOnlineAsset = false; std::string onlineAssetCategory; std::string polyhavenCategorySlug; };
+    struct Node { TreeId id; std::string label; std::filesystem::path path; std::string key; std::vector<TreeId> children; bool expandable = false; bool isSmartFolder = false; std::string smartFolderId; bool isPreset = false; std::string presetCategoryId; std::string presetIconClass; bool isOnlineAsset = false; std::string onlineAssetCategory; std::string polyhavenCategorySlug; };
     std::vector<Node> m_Nodes;
     std::vector<TreeId> m_Roots;
     std::filesystem::path m_RootDir;
@@ -107,6 +120,10 @@ private:
     SmartFolderManager* m_SmartFolderManager = nullptr;
     std::vector<TreeId> m_SmartFolderIds; // TreeIds for smart folder nodes
     bool m_SmartFoldersAtTop = true; // true = show at top of tree, false = at bottom
+
+    // Auto-discovered preset categories
+    std::vector<PresetCategoryInfo> m_PresetCategories;
+    std::vector<TreeId> m_PresetCategoryIds;
 
     // Online Assets (e.g. Poly Haven) - nodes stored in m_Nodes with isOnlineAsset = true
     bool m_OnlineAssetsAtTop = false; // false = show at bottom of tree (default)
