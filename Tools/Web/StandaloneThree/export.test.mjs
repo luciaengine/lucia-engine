@@ -263,6 +263,47 @@ test('bundles lucia:allweather and ships ALLWEATHERJS-LICENSE.txt', async () => 
     });
 });
 
+test('bundles lucia:shallow-water and ships WATER-SHADER-LAB-LICENSE.txt', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        const gamePath = join(project, 'Assets', 'Scripts', 'game.mjs');
+        const original = await readFile(gamePath, 'utf8');
+        await writeFile(
+            gamePath,
+            `import { createLuciaShallowWater } from 'lucia:shallow-water';\n` +
+            `export function startGame(context) {\n` +
+            `  globalThis.__sw = createLuciaShallowWater;\n` +
+            `  return (${original.match(/export\s+function\s+startGame\s*\([^)]*\)\s*\{[\s\S]*\}/)?.[0] ? 'origStart' : '() => {}'})(context);\n` +
+            `}\n` +
+            original.replace(/export\s+function\s+startGame/, 'function origStart'),
+        );
+        runExport();
+        assert.deepEqual((await readdir(output)).sort(), ['THREE-LICENSE.txt', 'WATER-SHADER-LAB-LICENSE.txt', 'game.js', 'index.html']);
+        const script = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(script, /SWCaustic|caustic/);
+    });
+});
+
+test('exports ShallowWater scene entity and ships WATER-SHADER-LAB-LICENSE.txt', async () => {
+    await withProject(async ({ scenePath, output, runExport }) => {
+        const original = await readFile(scenePath, 'utf8');
+        await writeFile(
+            scenePath,
+            original +
+            '\n[entity id="pond"]\n' +
+            'Name.value = "Pond"\n' +
+            'Transform.position = (0, 0, 0)\n' +
+            'ShallowWater.Shape = 0\n' +
+            'ShallowWater.HalfExtents = (4.5, 4.5)\n' +
+            'ShallowWater.AutoSplashPhysicsBodies = true\n',
+        );
+        runExport();
+        assert.deepEqual((await readdir(output)).sort(), ['THREE-LICENSE.txt', 'WATER-SHADER-LAB-LICENSE.txt', 'game.js', 'index.html']);
+        const script = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(script, /shallowWater:/);
+        assert.match(script, /createLuciaShallowWater|caustic/);
+    });
+});
+
 test('exports TopDownRTS2D tilemap, sprites, game logic graphs, audio, and multiplayer', async () => {
     await withProject(async ({ output, runExport }) => {
         runExport();

@@ -95,6 +95,7 @@ async function exportGame(args) {
     const joltModule = scene.simulation?.physics && require.resolve('jolt-physics/wasm-compat');
     const threeLicense = await readFile(join(packageDir, 'node_modules/three/LICENSE'), 'utf8');
     let usesAllWeather = false;
+    let usesShallowWater = scene.entities.some(entity => entity.shallowWater);
     const bundled = await build({
         entryPoints: [fileURLToPath(new URL('./browser.mjs', import.meta.url))],
         nodePaths: [join(packageDir, 'node_modules')],
@@ -119,6 +120,24 @@ async function exportGame(args) {
                     const mod = path.slice('allweatherjs/'.length);
                     return { path: fileURLToPath(new URL('../../../Packages/allweather/upstream/' + mod + '.js', import.meta.url)) };
                 });
+                context.onResolve({ filter: /^lucia:shallow-water$/ }, () => {
+                    usesShallowWater = true;
+                    return { path: fileURLToPath(new URL('../../../Packages/shallow-water/web/index.mjs', import.meta.url)) };
+                });
+                context.onResolve({ filter: /^water-shader-lab\/(waves|wave-grid|sheets|spray|pond|sun|breakdown)$/ }, ({ path }) => {
+                    usesShallowWater = true;
+                    const mod = path.slice('water-shader-lab/'.length);
+                    const ext = mod === 'waves' ? '.js' : '.mjs';
+                    return { path: fileURLToPath(new URL('../../../Packages/shallow-water/upstream/' + mod + ext, import.meta.url)) };
+                });
+                context.onResolve({ filter: /^lucia:local-shallow-water$/ }, () => {
+                    return usesShallowWater
+                        ? { path: fileURLToPath(new URL('../../../Packages/shallow-water/web/index.mjs', import.meta.url)) }
+                        : { path: 'shallow-water', namespace: 'lucia-no-shallow-water' };
+                });
+                context.onLoad({ filter: /.*/, namespace: 'lucia-no-shallow-water' }, () => ({
+                    contents: 'export const createLuciaShallowWater = null;',
+                }));
                 context.onResolve({ filter: /^lucia:session$/ }, () => ({
                     path: fileURLToPath(new URL('./session.mjs', import.meta.url)),
                 }));
@@ -165,6 +184,11 @@ async function exportGame(args) {
             const awLicense = await readFile(new URL('../../../Packages/allweather/Licenses/LICENSE.txt', import.meta.url), 'utf8');
             await writeFile(join(stage, 'ALLWEATHERJS-LICENSE.txt'), awLicense);
             files.push('ALLWEATHERJS-LICENSE.txt');
+        }
+        if (usesShallowWater) {
+            const swLicense = await readFile(new URL('../../../Packages/shallow-water/Licenses/LICENSE.txt', import.meta.url), 'utf8');
+            await writeFile(join(stage, 'WATER-SHADER-LAB-LICENSE.txt'), swLicense);
+            files.push('WATER-SHADER-LAB-LICENSE.txt');
         }
         for (const [kind, name] of [['physics', 'JOLT-LICENSE.txt'], ['navigation', 'RECAST-LICENSE.txt']]) {
             if (!scene.simulation?.[kind]) continue;

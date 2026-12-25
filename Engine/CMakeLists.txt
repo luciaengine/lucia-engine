@@ -2248,6 +2248,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         Tests/OceanPlanarReflectionKeywordsTests.cpp
         Tests/WaterRippleSimulationTests.cpp
         Tests/LakeSimulationTests.cpp
+        Tests/ShallowWaterSimulationTests.cpp
         )
     target_link_libraries(OceanQueryTests PRIVATE Engine GTest::gtest GTest::gtest_main)
     target_include_directories(OceanQueryTests PRIVATE
@@ -2976,6 +2977,7 @@ endif()
                 Tests/OceanSplineRasterTests.cpp
                 Tests/WaterRippleFeatureGpuTests.cpp
                 Tests/LakeFeatureGpuTests.cpp
+                Tests/ShallowWaterFeatureGpuTests.cpp
                 Tests/ContactShadowApplyGpuTests.cpp
                 Tests/LightPhotometryTests.cpp
                 Tests/IesProfileTests.cpp

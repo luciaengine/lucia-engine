@@ -1,5 +1,6 @@
 #include "Ocean/OceanRenderNode.h"
 #include "Ocean/LakeRenderFeature.h"
+#include "Ocean/ShallowWaterRenderFeature.h"
 #include "Ocean/OceanAnchor.h"
 #include "Ocean/OceanLightShafts.h"
 #include "Ocean/OceanRenderFeature.h"
@@ -277,6 +278,21 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
                     RequestDepthCopyPipelines(*device, formats->RasterizationSamples);
             }
         }
+        if (auto* shallowFeature = rs.GetFeature<ShallowWaterRenderFeature>();
+            shallowFeature && shallowFeature->HasShallowWatersInWorld(ahead.View.worldId))
+        {
+            const std::optional<::GameEngine::Rendering::PipelineFormatKey> formats = ahead.WorldColorTargetsKey();
+            const std::optional<::GameEngine::Rendering::PipelineFormatKey> grabSource =
+                ahead.SingleColorTargetKey(Engine::Renderer::Pipeline::Names::View::Color);
+            if (formats)
+            {
+                shallowFeature->RequestRenderPipelines(*device, *formats, grabSource ? &*grabSource : nullptr);
+                if (formats->RasterizationSamples > 1u)
+                    ahead.RequestMsaaColorResolvePipeline();
+                if (formats->DepthFormat != ::GameEngine::Rendering::TextureFormat{})
+                    RequestDepthCopyPipelines(*device, formats->RasterizationSamples);
+            }
+        }
     }
     auto& feature = rs.EnsureFeature<OceanRenderFeature>();
     if (!feature.HasOcean() || (!feature.IsInitialized() && !feature.Initialize(device)))
@@ -357,19 +373,35 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         {
             lakeFeature->DeclarePlanarReflectionForView(d);
         }
+        if (auto* shallowFeature = rs.GetFeature<ShallowWaterRenderFeature>();
+            shallowFeature && shallowFeature->HasShallowWatersInWorld(d.View.worldId))
+        {
+            shallowFeature->DeclarePlanarReflectionForView(d);
+        }
     }
 
     auto declareLakesPostWorld = [&](RenderGraph::RGTexture preSurfaceDepth)
     {
-        if (auto* lakeFeature = rs.GetFeature<LakeRenderFeature>();
-            lakeFeature && lakeFeature->HasLakesInWorld(d.View.worldId) &&
-            d.View.purpose != ::GameEngine::Rendering::ViewPurpose::UtilityCapture &&
-            !lakeFeature->IsPlanarReflectionView(d.View.id))
-        {
-            if (!preSurfaceDepth.IsValid() && d.ViewDepth.IsValid())
-                preSurfaceDepth = SurfaceSceneDepth(d);
-            lakeFeature->DeclareLakesRenderRG(d, RefractionSource(d), preSurfaceDepth);
-        }
+        auto* lakeFeature = rs.GetFeature<LakeRenderFeature>();
+        auto* shallowFeature = rs.GetFeature<ShallowWaterRenderFeature>();
+        const bool isPlanar =
+            (lakeFeature && lakeFeature->IsPlanarReflectionView(d.View.id)) ||
+            (shallowFeature && shallowFeature->IsPlanarReflectionView(d.View.id));
+        if (d.View.purpose == ::GameEngine::Rendering::ViewPurpose::UtilityCapture || isPlanar)
+            return;
+
+        const bool hasLakes = lakeFeature && lakeFeature->HasLakesInWorld(d.View.worldId);
+        const bool hasShallow = shallowFeature && shallowFeature->HasShallowWatersInWorld(d.View.worldId);
+        if (!hasLakes && !hasShallow)
+            return;
+
+        if (!preSurfaceDepth.IsValid() && d.ViewDepth.IsValid())
+            preSurfaceDepth = SurfaceSceneDepth(d);
+        const RenderGraph::RGTexture refrSrc = RefractionSource(d);
+        if (hasLakes)
+            lakeFeature->DeclareLakesRenderRG(d, refrSrc, preSurfaceDepth);
+        if (hasShallow)
+            shallowFeature->DeclareShallowWaterRenderRG(d, refrSrc, preSurfaceDepth);
     };
 
     // Initialize creates the FFT, the simulation cascades and the caustics texture. A world

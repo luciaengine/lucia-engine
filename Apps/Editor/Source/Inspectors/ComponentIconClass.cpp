@@ -13,6 +13,7 @@
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/Lake.h"
+#include "Components/Rendering/ShallowWater.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -105,6 +106,7 @@ std::string ComponentIconClass(ECS::World* world, ECS::EntityHandle entity, ECS:
     static const ECS::ComponentTypeId oceanSpectrumId = ECS::GetComponentTypeId<Components::OceanWaveSpectrum>();
     static const ECS::ComponentTypeId oceanBuoyancyId = ECS::GetComponentTypeId<Components::OceanBuoyancy>();
     static const ECS::ComponentTypeId lakeSurfaceId = ECS::GetComponentTypeId<Components::LakeSurface>();
+    static const ECS::ComponentTypeId shallowWaterId = ECS::GetComponentTypeId<Components::ShallowWater>();
     static const ECS::ComponentTypeId waterRipplePoolId = ECS::GetComponentTypeId<Components::WaterRipplePool>();
     static const ECS::ComponentTypeId waterRippleSplasherId = ECS::GetComponentTypeId<Components::WaterRippleSplasher>();
     static const ECS::ComponentTypeId contactShadowReceiverId = ECS::GetComponentTypeId<Components::ContactShadowReceiver>();
@@ -185,7 +187,7 @@ std::string ComponentIconClass(ECS::World* world, ECS::EntityHandle entity, ECS:
         return "inspector-section-icon-video-texture";
     if (typeId == oceanSurfaceId || typeId == oceanSpectrumId || typeId == oceanBuoyancyId)
         return "inspector-section-icon-ocean";
-    if (typeId == lakeSurfaceId || typeId == waterRipplePoolId || typeId == waterRippleSplasherId)
+    if (typeId == lakeSurfaceId || typeId == shallowWaterId || typeId == waterRipplePoolId || typeId == waterRippleSplasherId)
         return "inspector-section-icon-lake";
     if (typeId == contactShadowReceiverId || typeId == contactShadowCasterId)
         return "inspector-section-icon-light-ambient";

@@ -1,0 +1,132 @@
+[scene name="ShallowWaterLookdev" version=1]
+; Shallow Water pond lookdev: 11-layer optical breakdown, breaking crown sheets,
+; ballistic spray droplets, Voronoi caustics, planar reflections, and automatic body interaction.
+
+[entity id="sun"]
+Name.value = "Sun"
+Light.enabled = true
+Light.type = 0
+Light.color = (1, 0.93, 0.80)
+Light.intensity = 65000
+Light.intensityUnit = Lux
+Light.castsShadows = true
+Transform.rotation = (0.34, -0.35, 0.14, 0.86)
+
+[entity id="sky"]
+Name.value = "Pond Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 1
+SkyEnvironment.GradientSkyTopColor = (0.16, 0.31, 0.50)
+SkyEnvironment.GradientSkyHorizonColor = (0.62, 0.76, 0.79)
+SkyEnvironment.GradientSkyBottomColor = (0.08, 0.14, 0.13)
+SkyEnvironment.GradientSkyIntensity = 30000
+SkyEnvironment.AnimateTimeOfDay = false
+SkyEnvironment.AutoSunMoon = false
+SkyEnvironment.TimeOfDayDrivesSunLight = false
+SkyEnvironment.SunLight = "sun"
+SkyEnvironment.IblIntensity = 1
+SkyEnvironment.ShowSun = false
+
+[entity id="camera"]
+Name.value = "Main Camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 42
+Camera.nearZ = 0.05
+Camera.farZ = 200
+Camera.exposureControl = 1
+Camera.manualExposureEV = 14.4
+Transform.position = (-1.1, 0.95, -2.55)
+Transform.rotation = (0.14, 0.20, -0.03, 0.97)
+
+[entity id="post"]
+PostProcessVolume.enabled = true
+PostProcessVolume.weight = 1
+PostProcessVolume.isGlobal = true
+PostProcessVolume.look = Neutral
+
+[entity id="shallow-water"]
+Name.value = "Shallow Water"
+Transform.position = (0, 0, 0)
+ShallowWater.Shape = 0
+ShallowWater.HalfExtents = (4.5, 4.5)
+ShallowWater.GridResolution = 257
+ShallowWater.EdgeFeather = 0.04
+ShallowWater.WaveSpeed = 1.48
+ShallowWater.SwellAmplitude = 1.0
+ShallowWater.FoamDecay = 0.934
+ShallowWater.Transparency = 1
+ShallowWater.Absorption = 1
+ShallowWater.Reflections = 1
+ShallowWater.Fresnel = 1
+ShallowWater.Waves = 1
+ShallowWater.Refraction = 1
+ShallowWater.Caustics = 1
+ShallowWater.FineRipples = 1
+ShallowWater.Sunlight = 1
+ShallowWater.Foam = 1
+ShallowWater.Spray = 1
+ShallowWater.PlanarReflections = true
+ShallowWater.PlanarReflectionScale = 0.8
+ShallowWater.AutoSplashPhysicsBodies = true
+ShallowWater.InteractionHeightBand = 1.25
+ShallowWater.BodyRadius = 0.245
+ShallowWater.AmbientSplashInterval = 2.8
+
+[entity id="basin-floor"]
+Name.value = "Basin Floor"
+Transform.position = (0, -0.65, 0)
+Transform.scale = (14, 1, 14)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="float-ball"]
+Name.value = "Floating Ball"
+Transform.position = (0, 0.12, 0)
+Transform.scale = (0.49, 0.49, 0.49)
+MeshRenderer.meshPrimitive = Sphere
+PhysicsBody.motionType = 2
+PhysicsBody.mass = 1.0
+PhysicsBody.gravityScale = 1.0
+PhysicsCollider.isTrigger = false
+SphereColliderShape.radius = 0.5
+OceanBuoyancy.ProbeRadius = 0.18
+OceanBuoyancy.Draft = 0.245
+OceanBuoyancy.BuoyancyStrength = 44.0
+OceanBuoyancy.LinearDrag = 3.2
+OceanBuoyancy.AngularDrag = 2.0
+
+[entity id="rock-submerged-a"]
+Name.value = "Submerged Rock A"
+Transform.position = (0.95, -0.48, 0.65)
+Transform.scale = (0.85, 0.36, 0.68)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="rock-submerged-b"]
+Name.value = "Submerged Rock B"
+Transform.position = (-1.15, -0.50, 0.85)
+Transform.scale = (1.10, 0.40, 0.82)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="rock-shore-a"]
+Name.value = "Shoreline Rock A"
+Transform.position = (1.75, -0.10, 1.55)
+Transform.scale = (1.25, 0.78, 0.95)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="rock-shore-b"]
+Name.value = "Shoreline Rock B"
+Transform.position = (-1.95, -0.05, 1.35)
+Transform.scale = (1.05, 0.88, 1.15)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="rock-shore-c"]
+Name.value = "Shoreline Rock C"
+Transform.position = (0.35, -0.18, 2.35)
+Transform.scale = (1.45, 0.95, 1.05)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]

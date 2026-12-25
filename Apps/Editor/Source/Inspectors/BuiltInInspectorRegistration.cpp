@@ -111,6 +111,7 @@ void RegisterBuiltInInspectors()
     RegisterOceanDepthCacheSourceInspector();
     RegisterOceanWaveSpectrumInspector();
     RegisterLakeSurfaceInspector();
+    RegisterShallowWaterInspector();
     RegisterParticleInspector();
     Editor::RegisterSceneViewEyeTraits();
     RegisterPostProcessVolumeInspector();

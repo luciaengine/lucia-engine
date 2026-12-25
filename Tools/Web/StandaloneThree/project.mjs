@@ -23,6 +23,15 @@ const fields = {
     netidentity: ['netid', 'authority', 'alwaysrelevant', 'relevanceradius', 'ownerpeerid'],
     replicatedtransform: ['interpolationspeed', 'positionthreshold', 'rotationthreshold', 'syncscale', 'syncposition', 'syncrotation'],
     threejsscene: ['entryscript', 'autostart'],
+    shallowwater: [
+        'shape', 'halfextents', 'gridresolution', 'edgefeather',
+        'wavespeed', 'swellamplitude', 'foamdecay',
+        'transparency', 'absorption', 'reflections', 'fresnel', 'waves', 'refraction',
+        'caustics', 'fineripples', 'sunlight', 'foam', 'spray',
+        'absorptioncoefficients', 'hazedark', 'hazelight', 'openingblue',
+        'planarreflections', 'planarreflectionscale',
+        'autosplashphysicsbodies', 'interactionheightband', 'bodyradius', 'ambientsplashinterval',
+    ],
 };
 // These serialized options are inert in the portable rendering subset. Active
 // Lucia-specific options deliberately fail validation instead of disappearing.
@@ -405,6 +414,38 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 if (c.exposure !== undefined) exposure = number(c.exposure, 0) * 2 ** 15.4 / 203;
             }
 
+            if (props.shallowwater) {
+                const s = props.shallowwater;
+                const readRgb = (val, fallback) => (val === undefined ? fallback : tuple(val, 4).slice(0, 3));
+                object.shallowWater = {
+                    shape: number(s.shape ?? 0),
+                    halfExtents: s.halfextents === undefined ? [4.5, 4.5] : tuple(s.halfextents, 2),
+                    gridResolution: number(s.gridresolution ?? 257, 65, 481),
+                    edgeFeather: number(s.edgefeather ?? 0.04, 0, 0.5),
+                    layers: {
+                        transparency: number(s.transparency ?? 1, 0, 1),
+                        absorption: number(s.absorption ?? 1, 0, 1),
+                        reflections: number(s.reflections ?? 1, 0, 1),
+                        fresnel: number(s.fresnel ?? 1, 0, 1),
+                        waves: number(s.waves ?? 1, 0, 1),
+                        refraction: number(s.refraction ?? 1, 0, 1),
+                        caustics: number(s.caustics ?? 1, 0, 1),
+                        fineRipples: number(s.fineripples ?? 1, 0, 1),
+                        sunlight: number(s.sunlight ?? 1, 0, 1),
+                        foam: number(s.foam ?? 1, 0, 1),
+                        spray: number(s.spray ?? 1, 0, 1),
+                    },
+                    absorptionCoefficients: readRgb(s.absorptioncoefficients, [2.96, 1.1, 0.84]),
+                    hazeDark: readRgb(s.hazedark, [0.002, 0.048, 0.056]),
+                    hazeLight: readRgb(s.hazelight, [0.006, 0.137, 0.146]),
+                    openingBlue: readRgb(s.openingblue, [0.00273, 0.21223, 0.42327]),
+                    autoSplashPhysicsBodies: flag(s.autosplashphysicsbodies ?? true),
+                    interactionHeightBand: number(s.interactionheightband ?? 1.25, 0.1, 5),
+                    bodyRadius: number(s.bodyradius ?? 0.245, 0.05, 2),
+                    ambientSplashInterval: number(s.ambientsplashinterval ?? 0, 0, 10),
+                };
+            }
+
             if (props.threejsscene) {
                 if (entry !== undefined || !flag(props.threejsscene.autostart ?? true)) {
                     throw new Error('Expected one auto-start Three.js scene');
@@ -414,7 +455,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 hostId = row.id;
             }
             const renderableCount = Number(!!object.mesh) + Number(!!object.light) + Number(!!object.camera) +
-                Number(!!object.sprite) + Number(!!object.tileMap);
+                Number(!!object.sprite) + Number(!!object.tileMap) + Number(!!object.shallowWater);
             if (renderableCount > 1) throw new Error('More than one render component on an entity is unsupported');
             entities.push(object);
         } catch (error) {
@@ -422,7 +463,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
         }
     }
     if (!cameraId) throw new Error(sceneFile + ' needs one enabled camera');
-    if (!entry && !hasGameLogic) throw new Error(sceneFile + ' needs one Three.js entry or GameLogicGraph');
+    if (!entry && !hasGameLogic && !entities.some(e => e.shallowWater)) throw new Error(sceneFile + ' needs one Three.js entry or GameLogicGraph');
     const simulation = serverSimulation ? undefined : projectSimulation(catalog, entities, sceneFile);
     return {
         entry,

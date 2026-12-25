@@ -1,5 +1,6 @@
 #include "Ocean/Systems/OceanBuoyancySystem.h"
 #include "Ocean/LakeRenderFeature.h"
+#include "Ocean/ShallowWaterRenderFeature.h"
 #include "Ocean/OceanCollisionProvider.h"
 #include "Ocean/OceanRenderFeature.h"
 
@@ -42,9 +43,11 @@ void OceanBuoyancySystem::Update(ECS::World& world, float32 /*deltaTime*/)
         return;
     auto* oceanFeature = m_RenderServices->GetFeature<OceanRenderFeature>();
     auto* lakeFeature = m_RenderServices->GetFeature<LakeRenderFeature>();
+    auto* shallowFeature = m_RenderServices->GetFeature<ShallowWaterRenderFeature>();
     const bool hasOcean = oceanFeature && oceanFeature->HasOcean();
     const bool hasLakes = lakeFeature && lakeFeature->HasLakesInWorld(world.GetWorldId());
-    if (!hasOcean && !hasLakes)
+    const bool hasShallow = shallowFeature && shallowFeature->HasShallowWatersInWorld(world.GetWorldId());
+    if (!hasOcean && !hasLakes && !hasShallow)
         return;
     auto* physics = PhysicsECS::PhysicsWorldService::TryGet();
     if (!physics)
@@ -55,7 +58,8 @@ void OceanBuoyancySystem::Update(ECS::World& world, float32 /*deltaTime*/)
         [&](ECS::EntityHandle entity, const Components::OceanBuoyancy& buoyancy, const Components::PhysicsBody& body)
         {
             ApplyBuoyancy(entity, buoyancy, body, hasOcean ? oceanFeature : nullptr, collision,
-                          hasLakes ? lakeFeature : nullptr, world.GetWorldId(), *physics);
+                          hasLakes ? lakeFeature : nullptr, hasShallow ? shallowFeature : nullptr,
+                          world.GetWorldId(), *physics);
         });
     if (collision)
         CancelUnseenQueries(*collision);
@@ -77,6 +81,7 @@ void OceanBuoyancySystem::CancelUnseenQueries(IOceanCollisionProvider& collision
 void OceanBuoyancySystem::ApplyBuoyancy(ECS::EntityHandle entity, const Components::OceanBuoyancy& buoyancy,
                                         const Components::PhysicsBody& body, OceanRenderFeature* feature,
                                         IOceanCollisionProvider* collision, LakeRenderFeature* lakeFeature,
+                                        ShallowWaterRenderFeature* shallowFeature,
                                         uint64 worldId, Physics::PhysicsWorld& physics)
 {
     if (!body.body.IsValid())
@@ -134,6 +139,23 @@ void OceanBuoyancySystem::ApplyBuoyancy(ECS::EntityHandle entity, const Componen
                 water[i].Height = lakeSample.Height;
                 water[i].NormalWS = lakeSample.Normal;
                 water[i].VelocityWS = lakeSample.VelocityWS;
+                current[i] = {};
+            }
+        }
+    }
+
+    if (shallowFeature)
+    {
+        for (uint32 i = 0u; i < kProbeCount; ++i)
+        {
+            LakeSurfaceSample shallowSample{};
+            if (shallowFeature->SampleSurface(worldId, probes[i], shallowSample) &&
+                (!water[i].Valid || shallowSample.Height >= water[i].Height))
+            {
+                water[i].Valid = true;
+                water[i].Height = shallowSample.Height;
+                water[i].NormalWS = shallowSample.Normal;
+                water[i].VelocityWS = shallowSample.VelocityWS;
                 current[i] = {};
             }
         }

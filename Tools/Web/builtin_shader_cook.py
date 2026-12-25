@@ -166,6 +166,9 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "lens_flare": {"vs": "lens_flare.vert", "fs": "lens_flare.frag"},
     "lake_surface": {"vs": "lake_surface.vert", "fs": "lake_surface.frag"},
     "lake_underwater": {"vs": "fullscreen_noinput.vert", "fs": "lake_underwater.frag"},
+    "shallow_water_surface": {"vs": "shallow_water_surface.vert", "fs": "shallow_water_surface.frag"},
+    "shallow_water_sheet": {"vs": "shallow_water_sheet.vert", "fs": "shallow_water_sheet.frag"},
+    "shallow_water_droplet": {"vs": "shallow_water_droplet.vert", "fs": "shallow_water_droplet.frag"},
     "sun_glare": {"vs": "sun_glare.vert", "fs": "sun_glare.frag"},
     "sun_glare_ms": {"vs": "sun_glare_ms.vert", "fs": "sun_glare.frag"},
     "sun_glare_casters": {"cs": "sun_glare_casters.comp"},
@@ -463,6 +466,10 @@ def StripShaderPkgSpirv(reflector: Path, paths: list[Path], batch: int = 64) -> 
 
 def FindToolchain() -> tuple[Path, Path, Path | None]:
     glslc = shadercook.FindTool("glslc", None)
+    if glslc is None:
+        found = [p for p in kRepoRoot.glob("build/*/vcpkg_installed/*/tools/shaderc/glslc*") if p.is_file()]
+        if found:
+            glslc = max(found, key=lambda p: p.stat().st_mtime_ns)
     naga = shadercook.FindTool("naga", None)
     tint = shadercook.FindTool("tint", None)
     if glslc is None:

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="sw-card-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#071C24"/>
+      <stop offset="0.55" stop-color="#0B3B47"/>
+      <stop offset="1" stop-color="#125C68"/>
+    </linearGradient>
+    <radialGradient id="sw-glow" cx="50%" cy="62%" r="48%">
+      <stop offset="0" stop-color="#5CE1E6" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#071C24" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sw-icon-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0D4F5C"/>
+      <stop offset="1" stop-color="#08242E"/>
+    </linearGradient>
+    <linearGradient id="sw-icon-drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E6FBFF"/>
+      <stop offset="1" stop-color="#3EC6D6"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#sw-card-bg)"/>
+  <rect width="640" height="400" fill="url(#sw-glow)"/>
+  <g fill="none" stroke="#6CE8EE">
+    <ellipse cx="320" cy="278" rx="285" ry="76" stroke-opacity="0.14" stroke-width="2"/>
+    <ellipse cx="320" cy="278" rx="215" ry="56" stroke-opacity="0.22" stroke-width="2"/>
+    <ellipse cx="320" cy="278" rx="145" ry="36" stroke-opacity="0.30" stroke-width="2"/>
+    <path d="M90 296q48-26 98-4t102-8 104 6 106-10 50 4" stroke-opacity="0.16" stroke-width="1.8"/>
+    <path d="M40 338q64-18 128 4t128-6 128 8 128-10 52 2" stroke-opacity="0.12" stroke-width="1.5"/>
+  </g>
+  <g fill="#B8F6FF" fill-opacity="0.55">
+    <circle cx="154" cy="196" r="4"/>
+    <circle cx="182" cy="144" r="2.8"/>
+    <circle cx="486" cy="188" r="4.5"/>
+    <circle cx="454" cy="128" r="3"/>
+    <circle cx="518" cy="152" r="2.5"/>
+    <circle cx="122" cy="228" r="2.5"/>
+  </g>
+  <rect x="208" y="68" width="224" height="224" rx="58" fill="none" stroke="#5CE1E6" stroke-opacity="0.24" stroke-width="1.5"/>
+  <g transform="translate(224 104) scale(3)">
+    <title>Shallow Water (Water Shader Lab)</title>
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#sw-icon-bg)"/>
+    <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#5CE1E6" stroke-opacity="0.28"/>
+    <ellipse cx="32" cy="41" rx="22" ry="8" fill="#178B9C" fill-opacity="0.28" stroke="#5CE1E6" stroke-opacity="0.55" stroke-width="1.8"/>
+    <ellipse cx="32" cy="41" rx="13" ry="4.6" fill="none" stroke="#9FF3F7" stroke-opacity="0.8" stroke-width="1.8"/>
+    <path d="M23 39c1.5-6 3.5-8.5 5-9.5M41 39c-1.5-6-3.5-8.5-5-9.5" fill="none" stroke="#C9FAFF" stroke-width="2" stroke-linecap="round"/>
+    <path d="M32 14c4.5 7 7.5 11.2 7.5 15.2a7.5 7.5 0 0 1-15 0C24.5 25.2 27.5 21 32 14Z" fill="url(#sw-icon-drop)"/>
+    <circle cx="29.4" cy="28" r="1.8" fill="#FFFFFF" fill-opacity="0.8"/>
+    <circle cx="19" cy="25" r="2.2" fill="#B8F6FF" fill-opacity="0.9"/>
+    <circle cx="46" cy="24" r="1.9" fill="#B8F6FF" fill-opacity="0.85"/>
+    <circle cx="42" cy="18" r="1.4" fill="#E6FBFF" fill-opacity="0.75"/>
+  </g>
+</svg>

@@ -3,6 +3,7 @@ import { startGame } from 'lucia:game';
 import data from 'lucia:scene';
 import createPhysics from 'lucia:local-physics';
 import createNavigation from 'lucia:local-navigation';
+import { createLuciaShallowWater } from 'lucia:local-shallow-water';
 import { setAuthoredTransform } from './scene-values.mjs';
 
 const images = [];
@@ -245,10 +246,59 @@ async function start() {
     renderer.toneMappingExposure = data.exposure;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    const shallowWaters = [];
+    if (typeof createLuciaShallowWater === 'function') {
+        for (const row of data.entities) {
+            if (!row.shallowWater) continue;
+            const sw = row.shallowWater;
+            const pos = row.position ?? [0, 0, 0];
+            const scale = row.scale ?? [1, 1, 1];
+            const water = createLuciaShallowWater({
+                scene,
+                renderer,
+                position: pos,
+                halfExtents: [Math.abs(sw.halfExtents[0] * scale[0]), Math.abs(sw.halfExtents[1] * scale[2])],
+                shape: sw.shape === 1 ? 'rectangle' : 'ellipse',
+                edgeFeather: sw.edgeFeather,
+                layers: sw.layers,
+                absorptionCoefficients: sw.absorptionCoefficients,
+                hazeDark: sw.hazeDark,
+                hazeLight: sw.hazeLight,
+                openingBlue: sw.openingBlue,
+                autoInteractBodies: sw.autoSplashPhysicsBodies,
+                interactionHeightBand: sw.interactionHeightBand,
+                bodyRadius: sw.bodyRadius,
+                ambientSplashInterval: sw.ambientSplashInterval,
+            });
+            shallowWaters.push(water);
+        }
+    }
+    const rawRender = renderer.render.bind(renderer);
+    let swClock = 0;
+    let swLastMs;
+    const renderWithShallowWater = (targetScene, targetCamera) => {
+        if (shallowWaters.length > 0 && targetScene === scene && renderer.getRenderTarget() === null) {
+            const nowMs = performance.now();
+            const dt = swLastMs === undefined ? 1 / 60 : Math.min(0.05, Math.max(0, (nowMs - swLastMs) / 1000));
+            swLastMs = nowMs;
+            swClock += dt;
+            for (const water of shallowWaters) {
+                water.step(dt);
+                water.preRender(targetCamera, swClock);
+            }
+        }
+        return rawRender(targetScene, targetCamera);
+    };
+    if (shallowWaters.length > 0) {
+        renderer.render = renderWithShallowWater;
+    }
     const resize = () => {
         if (!canvas.clientWidth || !canvas.clientHeight) return;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+        for (const water of shallowWaters) {
+            water.resize(canvas.clientWidth, canvas.clientHeight);
+        }
         const aspect = canvas.clientWidth / canvas.clientHeight;
         if (camera.isOrthographicCamera) {
             const authoredHalfH = camera.userData.orthographicSize ?? 5;
@@ -279,7 +329,8 @@ async function start() {
     };
     resize();
     const simulation = await startSimulation(entities);
-    const startDefaultLoop = simulation && useSimulationLoop(renderer, simulation, () => renderer.render(scene, camera));
+    const startDefaultLoop = (simulation || shallowWaters.length > 0)
+        && useSimulationLoop(renderer, simulation ?? { advance() {}, dispose() {} }, () => renderer.render(scene, camera));
     try {
         await startGame({ scene, renderer, camera, entities, host, data,
             simulation: simulation && { setDestination: simulation.setDestination } });

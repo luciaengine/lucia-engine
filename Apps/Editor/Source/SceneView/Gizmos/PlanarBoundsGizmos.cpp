@@ -1,5 +1,6 @@
 #include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/Lake.h"
+#include "Components/Rendering/ShallowWater.h"
 #include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Spline/SplineComponent.h"
 #include "Components/Transform.h"
@@ -228,6 +229,58 @@ void DrawLakeSurfaceGizmo(GizmoRenderContext& context, const ECS::World& world, 
         }
     }
 }
+void DrawShallowWaterGizmo(GizmoRenderContext& context, const ECS::World& world, ECS::EntityHandle entity)
+{
+    const auto* sw = world.GetComponent<Components::ShallowWater>(entity);
+    const auto* xf = world.GetComponent<Components::WorldTransform>(entity);
+    if (!sw || !xf)
+        return;
+
+    const Mathematics::Vector3 scale = ResolveGizmoAxisScale(*xf);
+    const float hx = std::abs(sw->HalfExtents.x * scale.x);
+    const float hz = std::abs(sw->HalfExtents.y * scale.z);
+    if (!(hx > 1e-4f) || !(hz > 1e-4f))
+        return;
+
+    const glm::mat3& m = xf->Basis.GetGLM();
+    const glm::vec3 xAxis = m[0];
+    const float len = std::hypot(xAxis.x, xAxis.z);
+    const float cosYaw = (len > 1e-5f) ? (xAxis.x / len) : 1.0f;
+    const float sinYaw = (len > 1e-5f) ? (xAxis.z / len) : 0.0f;
+    auto toWorldOffset = [&](float lx, float lz) -> Mathematics::Vector3
+    {
+        return Mathematics::Vector3(cosYaw * lx - sinYaw * lz, 0.0f, sinYaw * lx + cosYaw * lz);
+    };
+
+    const GizmoPoint center = context.ToDrawFrame(xf->Position);
+    const Color kShallowWaterColor(0.22f, 0.86f, 0.94f, 0.95f);
+    GizmoLineBatch batch(context, kShallowWaterColor, kPrimaryThickness);
+
+    if (sw->Shape == Components::ShallowWaterShape::Rectangle)
+    {
+        const GizmoPoint c0 = center + toWorldOffset(-hx, -hz);
+        const GizmoPoint c1 = center + toWorldOffset(hx, -hz);
+        const GizmoPoint c2 = center + toWorldOffset(hx, hz);
+        const GizmoPoint c3 = center + toWorldOffset(-hx, hz);
+        batch.AddLine(c0, c1);
+        batch.AddLine(c1, c2);
+        batch.AddLine(c2, c3);
+        batch.AddLine(c3, c0);
+    }
+    else
+    {
+        constexpr int kSegments = 40;
+        constexpr float kTwoPi = 6.28318530718f;
+        for (int i = 0; i < kSegments; ++i)
+        {
+            const float a0 = (static_cast<float>(i) / static_cast<float>(kSegments)) * kTwoPi;
+            const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSegments)) * kTwoPi;
+            const GizmoPoint p0 = center + toWorldOffset(std::cos(a0) * hx, std::sin(a0) * hz);
+            const GizmoPoint p1 = center + toWorldOffset(std::cos(a1) * hx, std::sin(a1) * hz);
+            batch.AddLine(p0, p1);
+        }
+    }
+}
 } // namespace
 
 void RegisterPlanarBoundsGizmos()
@@ -236,6 +289,7 @@ void RegisterPlanarBoundsGizmos()
     registry.Register(ECS::GetComponentTypeId<Components::ContactShadowReceiver>(), DrawContactShadowReceiverGizmo);
     registry.Register(ECS::GetComponentTypeId<Components::WaterRipplePool>(), DrawWaterRipplePoolGizmo);
     registry.Register(ECS::GetComponentTypeId<Components::LakeSurface>(), DrawLakeSurfaceGizmo);
+    registry.Register(ECS::GetComponentTypeId<Components::ShallowWater>(), DrawShallowWaterGizmo);
 }
 
 } // namespace GameEngine::Editor::SceneTools

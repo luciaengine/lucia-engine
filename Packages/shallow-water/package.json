@@ -1,0 +1,10 @@
+{
+  "name": "shallow-water",
+  "version": "0.1.0",
+  "displayName": "Shallow Water (Water Shader Lab)",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Updatable Water Shader Lab package providing interactive shallow-water waves, breaking crown sheets, ballistic spray droplets, Voronoi caustics, planar reflections, refraction, absorption, Fresnel, meniscus, foam, and automatic body/pointer splash interaction for both native Lucia Engine and Three.js web exports.",
+  "enabledByDefault": true,
+  "assets": ""
+}

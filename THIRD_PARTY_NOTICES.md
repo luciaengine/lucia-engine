@@ -340,3 +340,18 @@ for sync instructions.
 - **Embedded English tree-prompt model (`english.bin`):** Fine-tuned modification of Google's BERT-Tiny (`google/bert_uncased_L-2_H-128_A-2`), Apache License 2.0. See [`Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt`](Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt) and [`Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md`](Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md).
 - **Field study reference data (`src/studies/`):** CC BY 4.0 datasets documented in [`Packages/procthreetree/Licenses/Studies-NOTICE.md`](Packages/procthreetree/Licenses/Studies-NOTICE.md).
 - **Bundled Three.js math/geometry library (`Assets/Runtime/procthreetree.bundle.js`):** Copyright (c) 2010-2026 three.js authors, MIT License. See [`Packages/procthreetree/Licenses/ThreeJS-MIT.txt`](Packages/procthreetree/Licenses/ThreeJS-MIT.txt).
+
+## Water Shader Lab (`dxu/water-shader-lab`)
+
+Portions and adaptations in the Shallow Water system (`ShallowWater`,
+`ShallowWaterSimulation`, `ShallowWaterSpray`, `ShallowWaterRenderFeature`,
+`Engine/Modules/Rendering/Shaders/shallow_water_surface.{vert,frag}`,
+`Engine/Modules/Rendering/Shaders/shallow_water_sheet.{vert,frag}`, and
+`Engine/Modules/Rendering/Shaders/shallow_water_droplet.{vert,frag}`) originate from
+[dxu/water-shader-lab](https://github.com/dxu/water-shader-lab) (commit
+`bf1067cab3e03102cfd21e085b76300ed6147f71`) under the MIT License (`Copyright (c) 2026 dxu`).
+The procedural hash functions used in `shallow_water_surface.frag` originate from
+[Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins
+(`Copyright (c) 2014 David Hoskins`, MIT License). See
+[`Licenses/WaterShaderLab-MIT.txt`](Licenses/WaterShaderLab-MIT.txt) for both verbatim
+license notices.

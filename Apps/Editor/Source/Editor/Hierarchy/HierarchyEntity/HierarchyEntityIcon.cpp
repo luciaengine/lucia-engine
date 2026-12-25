@@ -16,6 +16,7 @@
 #include "Components/Rendering/LensFlareSource.h"
 #include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/Lake.h"
+#include "Components/Rendering/ShallowWater.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Rendering/Particles.h"
@@ -668,6 +669,7 @@ void ApplyHierarchyEntityIconClasses(ECS::World* world, UIElement* row, ECS::Ent
     }
 
     if (world->GetComponent<Components::LakeSurface>(handle) != nullptr ||
+        world->GetComponent<Components::ShallowWater>(handle) != nullptr ||
         world->GetComponent<Components::WaterRipplePool>(handle) != nullptr)
     {
         row->AddClass("hierarchy-entity-lake");

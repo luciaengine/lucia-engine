@@ -443,6 +443,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/WaterRippleInspector.cpp
 	Source/Inspectors/OceanDepthCacheSourceInspector.cpp
 	Source/Inspectors/LakeSurfaceInspector.cpp
+	Source/Inspectors/ShallowWaterInspector.cpp
 	Source/Ocean/OceanDepthCacheSave.cpp
 	Source/Inspectors/Particles/ParticleInspector.cpp
 	Source/Inspectors/Particles/Controls/ParticlePreviewControls.cpp
