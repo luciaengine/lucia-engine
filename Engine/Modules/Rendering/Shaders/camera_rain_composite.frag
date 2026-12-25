@@ -54,9 +54,10 @@ vec2 Hash2(vec2 p)
 
 // One isotropic layer of ultra-fine lens-locked micro-spray beads cleared by sliding tracks.
 // Returns xy = outward hemispherical dome vector matching camera_rain_field.frag, z = mask.
-vec3 MicroSprayLayer(vec2 uv, float cellSize, float seed, float spawnChance, float minR, float maxR, float wipe)
+vec3 MicroSprayLayer(vec2 uv, vec2 centerIso, float cellSize, float seed, float spawnChance, float minR, float maxR, float wipe)
 {
-    vec2 p = uv / cellSize;
+    // Anchor micro-spray lattice to the viewport center so focal-length zoom expands radially instead of drifting from top-left.
+    vec2 p = (uv - centerIso) / cellSize;
     vec2 cell = floor(p);
     vec2 f = p - cell;
     float h = Hash(cell + vec2(seed, seed * 2.13));
@@ -83,10 +84,11 @@ vec3 FineMicroSpray(vec2 uv, float aspect, float intensity, float wipe, float up
     float edgeBias = mix(mix(0.35, 0.90, upExpose), 1.0, smoothstep(0.14, 1.12, length(centered)));
     float chance = clamp(smoothstep(0.10, 0.92, intensity) * edgeBias * (1.0 + 0.45 * upExpose), 0.0, 1.0);
     float s = clamp(opticalScale, 0.20, 4.5);
+    vec2 centerIso = vec2(aspect * 0.5, 0.5);
 
-    vec3 l0 = MicroSprayLayer(uv, 0.027 * s, 7.3, chance * 0.44, 0.070, 0.135, wipe);
-    vec3 l1 = MicroSprayLayer(uv, 0.016 * s, 29.1, chance * 0.42, 0.068, 0.130, wipe);
-    vec3 l2 = MicroSprayLayer(uv, 0.010 * s, 61.7, chance * 0.36, 0.065, 0.125, wipe);
+    vec3 l0 = MicroSprayLayer(uv, centerIso, 0.027 * s, 7.3, chance * 0.44, 0.070, 0.135, wipe);
+    vec3 l1 = MicroSprayLayer(uv, centerIso, 0.016 * s, 29.1, chance * 0.42, 0.068, 0.130, wipe);
+    vec3 l2 = MicroSprayLayer(uv, centerIso, 0.010 * s, 61.7, chance * 0.36, 0.065, 0.125, wipe);
     vec3 outSpray = l0;
     if (l1.z > outSpray.z)
         outSpray = l1;

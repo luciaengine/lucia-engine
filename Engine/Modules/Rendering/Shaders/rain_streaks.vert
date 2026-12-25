@@ -81,42 +81,12 @@ void main()
                                     vec2(-1, 0), vec2(1, 1), vec2(-1, 1));
     vec2 corner = corners[gl_VertexIndex % 6];
 
-    // Sub-quad 5: ground-aligned expanding splash ring with 5-point roof-margin check.
+    // Sub-quad 5 (expanding water rings) is intentionally skipped here because this pass has
+    // no surface-wetness/puddle mask; puddle_ground.glsl and rain_wet_object.glsl emit
+    // puddle-masked expanding rings strictly on wet water pools, while sub-quad 1 renders
+    // small impact splashes on all exposed surfaces.
     if (ring)
-    {
-        float age = impact.secondsSinceImpact;
-        float life = 0.34 + 0.16 * GE_RainHash(layerSeed + cycle + 3.7);
-        if (age < 0.0 || age >= life)
-            return;
-        float t = clamp(age / life, 0.0, 1.0);
-        float ringRadius = (0.047 + 0.28 * (1.0 - (1.0 - t) * (1.0 - t))) * (0.75 + 0.45 * GE_RainHash(layerSeed + cycle + 9.1)) * dropScale;
-        vec3 center = vec3(impact.center.x, landingHeight + 0.012, impact.center.y);
-        // 5-point roof margin check (mirrors AllWeatherJS sheltered()) so rings never draw under eaves.
-        if (GE_RainSheltered(center) ||
-            GE_RainSheltered(center + vec3(-ringRadius, 0.0, -ringRadius)) ||
-            GE_RainSheltered(center + vec3(ringRadius, 0.0, -ringRadius)) ||
-            GE_RainSheltered(center + vec3(-ringRadius, 0.0, ringRadius)) ||
-            GE_RainSheltered(center + vec3(ringRadius, 0.0, ringRadius)))
-            return;
-        vec2 local = vec2(corner.x, corner.y * 2.0 - 1.0);
-        vec3 worldPos = center + vec3(local.x * ringRadius, 0.0, local.y * ringRadius);
-        vec3 centerRel = center - origin;
-        vec4 centerClip = Project(centerRel);
-        vec4 clip = Project(worldPos - origin);
-        if (centerClip.w <= max(ViewParams.ge_viewRanges.x, 0.025) || clip.w <= max(ViewParams.ge_viewRanges.x, 0.025))
-            return;
-        float distanceToCamera = length(centerRel - ViewParams.ge_cameraPosRel.xyz);
-        float fade = smoothstep(0.15, 0.55, distanceToCamera) *
-                     (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
-        float blurPx = ComputeDefocusPx(centerClip.w, focalPixels);
-        vCoord = local;
-        vShape = vec4(ringRadius, 0.0, clamp(pc.opacity, 0.0, 1.0) * 0.24 * fade * pow(1.0 - t, 1.65), centerClip.w);
-        vPositionRel = centerRel;
-        vEffect = vec4(blurPx, 2.0, t, 1.0);
-        vFragViewDist = clip.w;
-        gl_Position = clip;
         return;
-    }
 
     vec3 tip, tail;
     float visibility;
@@ -141,7 +111,7 @@ void main()
         vec3 worldRel = baseRel + rightWS * (corner.x * crownW) + upWS * (corner.y * crownH);
         vec4 clip = Project(worldRel);
         float distanceToCamera = length(baseRel - ViewParams.ge_cameraPosRel.xyz);
-        float fade = smoothstep(0.15, 0.55, distanceToCamera) *
+        float fade = smoothstep(0.02, 0.14, distanceToCamera) *
                      (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
         float blurPx = ComputeDefocusPx(baseClip.w, focalPixels);
         vCoord = vec2(corner.x, corner.y * 2.0 - 1.0);
@@ -210,7 +180,7 @@ void main()
     float along = mix(-rasterRadius, drawnStreak + rasterRadius, corner.y);
     vec2 ndc = tipNdc + (side * corner.x * rasterRadius + axis * along) * 2.0 / screen;
     float distanceToCamera = length(tipRel - ViewParams.ge_cameraPosRel.xyz);
-    float fade = smoothstep(0.12, 0.65, distanceToCamera) *
+    float fade = smoothstep(0.03, 0.18, distanceToCamera) *
                  (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
     float dropOpacity = mix(0.65, 1.0, GE_RainHash(layerSeed + cycle + 5.1));
     vCoord = vec2(corner.x * rasterRadius, along);
