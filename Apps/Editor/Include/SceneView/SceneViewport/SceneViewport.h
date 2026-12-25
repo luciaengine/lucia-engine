@@ -167,6 +167,8 @@ private:
     void ConstrainPanDeltaToShiftAxis(bool shiftHeld, Mathematics::Vector2& delta);
     void ClearPanAxisLock();
     void SetGamepadReticleVisible(bool visible);
+    float AdvanceDollySpeedMultiplier(float deltaY, float elapsedSeconds);
+    void ResetDollyRamp();
 
     SceneViewportBinding m_Binding;
     // The slot the children were built for; empty until the first SetSlot.
@@ -184,6 +186,9 @@ private:
     // Fractional pixel-perfect 2D zoom steps accumulated from held gamepad zoom input.
     float m_GamepadPixelZoomAccum = 0.0f;
     float m_ShiftHoldSeconds = 0.0f;
+    float m_DollyHoldSeconds = 0.0f;
+    float m_DollyIdleSeconds = 0.0f;
+    int m_DollyLastSign = 0;
     bool m_GamepadHoverPreviewActive = false;
     bool m_GamepadToggleSelectWasDown = false;
     // The last pointer position of a camera drag, in window pixels.

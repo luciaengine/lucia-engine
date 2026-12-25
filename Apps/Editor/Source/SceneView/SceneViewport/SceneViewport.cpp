@@ -117,6 +117,10 @@ constexpr float kGamepadZoomDollyUnitsPerSec = 100.0f;
 constexpr float kGamepadPixelZoomStepsPerSec = 4.0f;
 constexpr float kShiftBoostRampSeconds = 2.0f;
 constexpr float kShiftBoostMaxMultiplier = 10.0f;
+constexpr float kDollyBoostDelaySeconds = 0.25f;
+constexpr float kDollyBoostRampSeconds = 2.0f;
+constexpr float kDollyBoostMaxMultiplier = 2.5f;
+constexpr float kDollyIdleResetSeconds = 0.35f;
 
 /// The camera input of one frame: the look and dolly deltas and the held move keys.
 struct CameraMotion
@@ -622,18 +626,53 @@ void SceneViewport::ConstrainPanDeltaToShiftAxis(bool shiftHeld, Mathematics::Ve
     m_PanAxisSum = Mathematics::Vector2();
 }
 
+void SceneViewport::ResetDollyRamp()
+{
+    m_DollyHoldSeconds = 0.0f;
+    m_DollyIdleSeconds = 0.0f;
+    m_DollyLastSign = 0;
+}
+
+float SceneViewport::AdvanceDollySpeedMultiplier(float deltaY, float elapsedSeconds)
+{
+    const int sign = deltaY > 0.0f ? 1 : (deltaY < 0.0f ? -1 : 0);
+    if (sign == 0)
+        return 1.0f;
+    if (sign != m_DollyLastSign || m_DollyIdleSeconds > kDollyIdleResetSeconds)
+    {
+        m_DollyHoldSeconds = 0.0f;
+        m_DollyLastSign = sign;
+        m_DollyIdleSeconds = 0.0f;
+        return 1.0f;
+    }
+    m_DollyHoldSeconds = std::min(m_DollyHoldSeconds + std::max(elapsedSeconds, 0.0f),
+                                  kDollyBoostDelaySeconds + kDollyBoostRampSeconds);
+    m_DollyIdleSeconds = 0.0f;
+    const float rampElapsed = std::max(m_DollyHoldSeconds - kDollyBoostDelaySeconds, 0.0f);
+    const float t = std::clamp(rampElapsed / kDollyBoostRampSeconds, 0.0f, 1.0f);
+    return 1.0f + (kDollyBoostMaxMultiplier - 1.0f) * t;
+}
+
 bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool consumeInput, bool allowGamepad)
 {
     SceneViewController* controller = m_Binding.Controller;
     if (!controller || !m_DrivesCamera)
     {
         m_ShiftHoldSeconds = 0.0f;
+        ResetDollyRamp();
         m_GamepadHoverPreviewActive = false;
         m_GamepadToggleSelectWasDown = false;
         SetGamepadReticleVisible(false);
         return false;
     }
     GE_CPU_PROFILE_SCOPE("SceneViewport.Tick");
+
+    if (m_DollyLastSign != 0)
+    {
+        m_DollyIdleSeconds += std::max(deltaSeconds, 0.0f);
+        if (m_DollyIdleSeconds > kDollyIdleResetSeconds)
+            ResetDollyRamp();
+    }
 
     const Editor::SceneViewSettings& settings = Editor::SceneViewSettings::Get();
     SceneViewCameraGesture& gesture = m_CameraGesture;
@@ -689,7 +728,10 @@ bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool con
     controller->SetCameraAnglesDeg(gesture.YawDeg, gesture.PitchDeg);
     controller->UpdateOrbit(gesture.IsOrbiting());
     if (gesture.Dollying && motion.DollyDelta != 0.0f)
-        controller->UpdateDolly(motion.DollyDelta);
+    {
+        const float dollyMultiplier = AdvanceDollySpeedMultiplier(motion.DollyDelta, deltaSeconds);
+        controller->UpdateDolly(motion.DollyDelta * dollyMultiplier);
+    }
     if (gamepad.HasCameraMotion && controller->UsesFixedViewPanControls())
     {
         const float viewportHeightPx = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : static_cast<float>(height);
@@ -721,7 +763,9 @@ bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool con
             {
                 m_GamepadPixelZoomAccum = 0.0f;
                 // UpdateDolly zooms in on negative deltaY.
-                controller->UpdateDolly(-gamepad.ZoomAxis * kGamepadZoomDollyUnitsPerSec * deltaSeconds);
+                const float rawDollyDelta = -gamepad.ZoomAxis * kGamepadZoomDollyUnitsPerSec * deltaSeconds;
+                const float dollyMultiplier = AdvanceDollySpeedMultiplier(rawDollyDelta, deltaSeconds);
+                controller->UpdateDolly(rawDollyDelta * dollyMultiplier);
             }
         }
         else
@@ -995,7 +1039,8 @@ void SceneViewport::OnScroll(UIEvent& ev)
         deltaY = -deltaY;
     if (controller->Is2DMode())
         deltaY = -deltaY;
-    controller->UpdateDolly(deltaY);
+    const float dollyMultiplier = AdvanceDollySpeedMultiplier(deltaY, m_DollyIdleSeconds);
+    controller->UpdateDolly(deltaY * dollyMultiplier);
     // Stopped, so a parent scroll view does not scroll too.
     ev.Stop();
 }

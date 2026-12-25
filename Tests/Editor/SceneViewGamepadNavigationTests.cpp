@@ -475,4 +475,127 @@ TEST(SceneViewGamepadNavigationTests, KeyboardShiftRampsSpeedToTenTimesOverTwoSe
     pane.GetCameraGesture().EndPress(GameEngine::Input::kMouseButton_Right);
 }
 
+TEST(SceneViewGamepadNavigationTests, ScrollDollyWaitsQuarterSecondThenRampsAndResets)
+{
+    SceneViewController* controller = MakeZeroedController();
+    SceneViewport pane;
+    pane.Bind(SceneViewportBinding{.Controller = controller});
+    pane.SetDrivesCamera(true);
+    GameEngine::UILayoutAccess::SetLastLayoutRect(pane, 0.0f, 0.0f, 800.0f, 600.0f);
+
+    InputSystem input;
+    auto& record = GameEngine::Editor::TestStubs::CameraTick();
+
+    auto sendScroll = [&](float scrollY) {
+        GameEngine::UIEvent ev(GameEngine::kEventScroll);
+        ev.ScrollY = scrollY;
+        ev.X = 400.0f;
+        ev.Y = 300.0f;
+        pane.DispatchEvent(ev);
+    };
+
+    // First scroll event establishes baseline 1.0x speed.
+    record = {};
+    sendScroll(1.0f);
+    ASSERT_EQ(record.DollyCalls, 1);
+    const float baseDelta = record.LastDollyDelta;
+    ASSERT_NE(baseDelta, 0.0f);
+
+    // Within the initial 0.25s delay, speed stays strictly at 1.0x.
+    pane.Tick(0.15f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    record = {};
+    sendScroll(1.0f);
+    EXPECT_FLOAT_EQ(record.LastDollyDelta, baseDelta);
+
+    pane.Tick(0.10f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    record = {};
+    sendScroll(1.0f);
+    EXPECT_FLOAT_EQ(record.LastDollyDelta, baseDelta);
+
+    // After 0.25s delay, 1.0s more reaches halfway (1.75x = 1.0 + 1.5 * 0.5).
+    for (int i = 0; i < 4; ++i)
+    {
+        pane.Tick(0.25f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+        record = {};
+        sendScroll(1.0f);
+    }
+    EXPECT_NEAR(record.LastDollyDelta / baseDelta, 1.75f, 1e-4f);
+
+    // 1.0s more reaches the 2.5x cap and stays capped.
+    for (int i = 0; i < 5; ++i)
+    {
+        pane.Tick(0.25f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+        record = {};
+        sendScroll(1.0f);
+    }
+    EXPECT_NEAR(record.LastDollyDelta / baseDelta, 2.5f, 1e-4f);
+
+    // Reversing direction immediately resets back to 1.0x and restarts the 0.25s delay.
+    pane.Tick(0.10f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    record = {};
+    sendScroll(-1.0f);
+    EXPECT_FLOAT_EQ(record.LastDollyDelta, -baseDelta);
+    pane.Tick(0.20f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    record = {};
+    sendScroll(-1.0f);
+    EXPECT_FLOAT_EQ(record.LastDollyDelta, -baseDelta);
+
+    // Pausing longer than 0.35s resets back to 1.0x even in the same direction.
+    pane.Tick(0.20f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    record = {};
+    sendScroll(-1.0f);
+    EXPECT_GT(std::abs(record.LastDollyDelta), std::abs(baseDelta));
+    pane.Tick(0.40f, &input, /*consumeInput=*/true, /*allowGamepad=*/false);
+    record = {};
+    sendScroll(-1.0f);
+    EXPECT_FLOAT_EQ(record.LastDollyDelta, -baseDelta);
+}
+
+TEST(SceneViewGamepadNavigationTests, GamepadDollyWaitsQuarterSecondThenRampsToCap)
+{
+    SceneViewController* controller = MakeZeroedController(SceneViewController::FixedViewOrientation::Top);
+
+    SceneViewport pane;
+    pane.Bind(SceneViewportBinding{.Controller = controller});
+    pane.SetDrivesCamera(true);
+    GameEngine::UILayoutAccess::SetLastLayoutRect(pane, 0.0f, 0.0f, 800.0f, 600.0f);
+
+    InputSystem input;
+    float axes[GameEngine::Input::kGamepadAxisCount] = {};
+    SetPadAxes(input, 0, axes);
+    input.OnGamepadButton(0, static_cast<int>(GamepadButton::Y), true);
+
+    auto& record = GameEngine::Editor::TestStubs::CameraTick();
+    record = {};
+    pane.Tick(0.10f, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
+    ASSERT_EQ(record.DollyCalls, 1);
+    const float basePerSec = record.LastDollyDelta / 0.10f;
+
+    // Still inside 0.25s delay (total 0.15s held after start tick).
+    record = {};
+    pane.Tick(0.15f, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
+    EXPECT_NEAR(record.LastDollyDelta / 0.15f, basePerSec, 1e-3f);
+
+    // Reaching exact 0.25s hold still holds at 1.0x.
+    record = {};
+    pane.Tick(0.10f, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
+    EXPECT_NEAR(record.LastDollyDelta / 0.10f, basePerSec, 1e-3f);
+
+    // 1.0s past delay (total 1.25s held): halfway up the ramp at 1.75x.
+    for (int i = 0; i < 4; ++i)
+    {
+        record = {};
+        pane.Tick(0.25f, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
+    }
+    EXPECT_NEAR((record.LastDollyDelta / 0.25f) / basePerSec, 1.75f, 1e-3f);
+
+    // Past 2.25s total, clamped to 2.5x.
+    for (int i = 0; i < 6; ++i)
+    {
+        record = {};
+        pane.Tick(0.25f, &input, /*consumeInput=*/true, /*allowGamepad=*/true);
+    }
+    EXPECT_NEAR((record.LastDollyDelta / 0.25f) / basePerSec, 2.5f, 1e-3f);
+}
+
 } // namespace
