@@ -914,12 +914,6 @@ add_executable(ScriptingAbiIntegrationTests
     Integration/ScriptingAbiResultParityTests.cpp
     # Opening a project loads its C# scripts and applies the kept components (#4050).
     Integration/ProjectScriptsOnOpenTests.cpp
-    # The unity-import package's converter assembly on the engine's CoreCLR,
-    # through the hosting seam the import modal calls (an EditorSDK TU, which
-    # needs only Engine).
-    Integration/UnityImportHostedConverterTests.cpp
-    Integration/UnrealImportHostedConverterTests.cpp
-    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Assets/UnityImportHostedConverter.cpp
     ${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
 )
 
@@ -940,20 +934,6 @@ ge_set_output_tests(ScriptingAbiIntegrationTests)
 # ProjectScriptsOnOpenTests compile C# components through the compile server.
 ge_stage_entity_system_generator(ScriptingAbiIntegrationTests)
 ge_managed_fixture_paths(ScriptingAbiIntegrationTests)
-# The converter assembly the unity-import package vendors lives in the shared
-# pruned TestData/Packages mirror.
-ge_stage_test_directory(ScriptingAbiIntegrationTests
-  "${CMAKE_SOURCE_DIR}/Packages"
-  "TestData/Packages")
-find_program(GE_TEST_UNREAL_CONVERTER_DOTNET dotnet)
-if(GE_TEST_UNREAL_CONVERTER_DOTNET AND EXISTS "${CMAKE_SOURCE_DIR}/Tools/UnrealConverter/UnrealConverter.csproj")
-  add_custom_command(TARGET ScriptingAbiIntegrationTests POST_BUILD
-    COMMAND "${GE_TEST_UNREAL_CONVERTER_DOTNET}" build
-      "${CMAKE_SOURCE_DIR}/Tools/UnrealConverter/UnrealConverter.csproj"
-      -c Release --nologo
-      -o "$<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/TestData/Packages/unreal-import/Tools"
-    COMMENT "Building and staging UnrealConverter.dll for ScriptingAbiIntegrationTests")
-endif()
 # ProjectScriptsOnOpenTests compile through the compile server staged beside this suite.
 if(TARGET StageTestCompileServerHost)
   add_dependencies(ScriptingAbiIntegrationTests StageTestCompileServerHost)

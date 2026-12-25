@@ -10,7 +10,7 @@ Welcome to the Game Engine documentation! This directory contains comprehensive 
 - [`input/`](input/): the input system
 - [`physics/`](physics/): how a body moves, physics events and queries, mesh colliders, and floating bodies
 - [`animation/`](animation/): retargeting, clip events, the glTF clip schema, and animation sources
-- [`assets/`](assets/): model extras, Unity import, texture compression, alpha coverage, and smart folders
+- [`assets/`](assets/): model extras, texture compression, alpha coverage, and smart folders
 - [`navigation/`](navigation/): the navigation surface and the agents that walk it
 - [`ai/`](ai/): AI agents, the AI tick, and the inputs, tasks, sensors, and commands a game registers
 - [`audio/`](audio/): playing sounds, the audio formats a project can import, and the audio mute
@@ -40,7 +40,6 @@ Welcome to the Game Engine documentation! This directory contains comprehensive 
 - **[Documentation hub (HTML)](index.html)** - Entry point for static docs and GitHub Pages
 - **[`CodingStyle.md`](../CodingStyle.md)** - Naming, headers, comments, C++20 idioms
 - **[Scripting](scripting/README.md)** - C# scripting, the ABI, hot reload, the compile server
-- **[Unity Import](Assets/unity-import.html)** - Converting the scenes of a Unity package into engine scenes from the Assets panel, and where the converter comes from
 - **[Model Extras](Assets/model-extras.html)** - Reading the custom data a glTF file attaches to its scenes, nodes, meshes, materials and animations from a script
 - **[glTF Clip Schema](Animation/gltf-clip-schema.html)** - Declaring a clip's loop, speed, root motion bone, translation mode and events in a glTF animation's extras
 - **[Humanoid Retargeting](Animation/HumanoidRetargeting.html)** - Playing a clip authored on one humanoid skeleton on another: assets, import, auto-bootstrap, what runs each frame

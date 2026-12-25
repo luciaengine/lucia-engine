@@ -312,20 +312,6 @@ Copyright (c) 2026 Max Liebscher and AllWeatherJS contributors.
 See the [MIT license and copyright notice](Licenses/AllWeatherJS.txt) and
 [upstream sync instructions](Packages/allweather/UPSTREAM.md).
 
-## Unreal Asset Importer (`Tools/UnrealConverter/` & `Packages/unreal-import/`)
-
-Lucia Engine's in-tree `.NET 10` Unreal asset converter links strictly permissive
-third-party libraries (zero GPL, LGPL, or split-license components; proprietary
-Oodle libraries are never bundled):
-
-- **UAssetAPI 1.1.0** ([atenfyr/UAssetAPI](https://github.com/atenfyr/UAssetAPI/tree/73530811a9d91ffa8959a1a4cb74cc3b9c5c6bed), Copyright (c) 2020 - 2026 atenfyr, MIT): [`Packages/unreal-import/Tools/Licenses/UAssetAPI-MIT.txt`](Packages/unreal-import/Tools/Licenses/UAssetAPI-MIT.txt).
-- **CUE4Parse 1.2.2.202612** core library only ([FabianFG/CUE4Parse](https://github.com/FabianFG/CUE4Parse/tree/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c), Copyright (c) 2026 FabianFG, Apache-2.0): [`Packages/unreal-import/Tools/Licenses/CUE4Parse-Apache-2.0.txt`](Packages/unreal-import/Tools/Licenses/CUE4Parse-Apache-2.0.txt) and [`Packages/unreal-import/Tools/Licenses/CUE4Parse-NOTICE.txt`](Packages/unreal-import/Tools/Licenses/CUE4Parse-NOTICE.txt).
-- **SharpGLTF 1.0.7** ([vpenades/SharpGLTF](https://github.com/vpenades/SharpGLTF/tree/acbc151e70d65ceb8bec24fa95f0067d0e5ed933), Copyright (c) 2019 Vicente Penades, MIT): [`Packages/unreal-import/Tools/Licenses/SharpGLTF-MIT.txt`](Packages/unreal-import/Tools/Licenses/SharpGLTF-MIT.txt).
-- **BCnEncoder.NET 2.3.0** ([Nominom/BCnEncoder.NET](https://github.com/Nominom/BCnEncoder.NET/tree/74eda8a330759d81e6307f19aefc547e40687825), MIT OR Unlicense): [`Packages/unreal-import/Tools/Licenses/BCnEncoder-MIT.txt`](Packages/unreal-import/Tools/Licenses/BCnEncoder-MIT.txt).
-- **OodleSharp 0.0.1** ([NotOfficer/OodleSharp](https://github.com/NotOfficer/OodleSharp), Copyright (c) 2026 NotOfficer, MIT, transitive dependency of `CUE4Parse` for pure-managed Oodle decompression): [`Packages/unreal-import/Tools/Licenses/OodleSharp-MIT.txt`](Packages/unreal-import/Tools/Licenses/OodleSharp-MIT.txt).
-
-See [`Packages/unreal-import/THIRD_PARTY_NOTICES.md`](Packages/unreal-import/THIRD_PARTY_NOTICES.md) for the package summary.
-
 ## ProcThreeTree (TreeGen Studio)
 
 Lucia Engine vendors the procedural tree, plant, grass, hanging-plant, rock, forest-planning,
