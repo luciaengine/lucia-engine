@@ -8,6 +8,7 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "ProcThreeTreeBranchWelder.h"
 #include "ProcThreeTreeComponent.h"
+#include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeNativeBackend.h"
 #include "ProcThreeTreeGlbExporter.h"
 #include "ProcThreeTreeRuntime.h"
@@ -1713,4 +1714,123 @@ TEST(ProcThreeTreeBranchWelderTest, BranchCollarWeldingSafeNoOpOnRocksAndPalms)
     EXPECT_EQ(palmStats.WeldedBranches, 0u);
     EXPECT_EQ(palm.Wood.Vertices.size(), palmVerts);
     EXPECT_EQ(palm.Wood.Indices.size(), palmIdx);
+}
+
+TEST(ProcThreeTreeMatsynthTest, PresetsAvailable)
+{
+    ASSERT_TRUE(IsMatsynthAvailable());
+    const auto& presets = ListMatsynthPresets();
+    EXPECT_GE(presets.size(), 124u);
+
+    size_t coreCount = 0;
+    bool foundBarkPreset = false;
+    bool foundRockPreset = false;
+    for (const auto& info : presets)
+    {
+        EXPECT_FALSE(info.Name.empty());
+        EXPECT_FALSE(info.DisplayName.empty());
+        EXPECT_FALSE(info.Category.empty());
+        if (info.IsCore)
+            ++coreCount;
+        if (info.Name == "bark_willow")
+            foundBarkPreset = true;
+        if (info.Name == "cliff_side")
+            foundRockPreset = true;
+    }
+    EXPECT_EQ(coreCount, 4u);
+    EXPECT_TRUE(foundBarkPreset);
+    EXPECT_TRUE(foundRockPreset);
+    EXPECT_TRUE(FindMatsynthPreset("bark").has_value());
+}
+
+TEST(ProcThreeTreeMatsynthTest, CoreAndPresetSynthesis)
+{
+    ASSERT_TRUE(IsMatsynthAvailable());
+    for (const char* name : {"bark", "bark_willow"})
+    {
+        MatsynthMaterialResult mat{};
+        std::string err;
+        ASSERT_TRUE(GenerateMatsynthMaterial(name, 64u, 7u, mat, err)) << name << ": " << err;
+        EXPECT_EQ(mat.Size, 64u);
+        ASSERT_TRUE(mat.Maps.HasData());
+        EXPECT_EQ(mat.Maps.Albedo.Width, 64u);
+        EXPECT_TRUE(mat.Maps.Albedo.Srgb);
+        EXPECT_TRUE(mat.Maps.Albedo.Repeat);
+        EXPECT_GE(mat.Maps.Albedo.Mips.size(), 7u);
+        EXPECT_EQ(mat.Maps.Normal.Width, 64u);
+        EXPECT_FALSE(mat.Maps.Normal.Srgb);
+        EXPECT_EQ(mat.Maps.Orm.Width, 64u);
+        EXPECT_EQ(mat.HeightU16.size(), 64u * 64u);
+
+        const auto& albedo = mat.Maps.Albedo.Mips.front().Data;
+        const auto& normal = mat.Maps.Normal.Mips.front().Data;
+        const auto& orm = mat.Maps.Orm.Mips.front().Data;
+        uint8_t minR = 255, maxR = 0;
+        uint16_t minH = 65535, maxH = 0;
+        for (size_t i = 0; i < 64u * 64u; ++i)
+        {
+            minR = std::min(minR, albedo[i * 4u]);
+            maxR = std::max(maxR, albedo[i * 4u]);
+            // OpenGL tangent-space normal Z should point outward (> 127).
+            EXPECT_GT(normal[i * 4u + 2u], 100u);
+            // Metallic channel packed in ORM.B should stay 0 for dielectrics.
+            EXPECT_EQ(orm[i * 4u + 2u], 0u);
+            minH = std::min(minH, mat.HeightU16[i]);
+            maxH = std::max(maxH, mat.HeightU16[i]);
+        }
+        EXPECT_GT(maxR, minR);
+        EXPECT_GT(maxH, minH);
+    }
+}
+
+TEST(ProcThreeTreeMatsynthTest, DeterministicAndSeedSensitive)
+{
+    ASSERT_TRUE(IsMatsynthAvailable());
+    MatsynthMaterialResult a{}, b{}, c{};
+    std::string err;
+    ASSERT_TRUE(GenerateMatsynthMaterial("bark", 64u, 11u, a, err)) << err;
+    ASSERT_TRUE(GenerateMatsynthMaterial("bark", 64u, 11u, b, err)) << err;
+    ASSERT_TRUE(GenerateMatsynthMaterial("bark", 64u, 99u, c, err)) << err;
+
+    EXPECT_EQ(a.Maps.Albedo.Mips.front().Data, b.Maps.Albedo.Mips.front().Data);
+    EXPECT_EQ(a.HeightU16, b.HeightU16);
+    EXPECT_NE(a.Maps.Albedo.Mips.front().Data, c.Maps.Albedo.Mips.front().Data);
+}
+
+TEST(ProcThreeTreeMatsynthTest, RecipeOverrideReplacesBarkMaps)
+{
+    ASSERT_TRUE(IsMatsynthAvailable());
+    GenerationOptions opts{};
+    opts.GenerateLODs = false;
+    opts.GenerateColliders = false;
+    opts.GenerateMaps = true;
+
+    GeneratedAsset asset{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":128,"matsynthMaterial":"bark","matsynthSize":64,"matsynthSeed":5})",
+        opts, asset, err)) << err;
+    ASSERT_TRUE(asset.BarkMaps.HasData());
+    EXPECT_EQ(asset.BarkMaps.Albedo.Width, 64u);
+    EXPECT_EQ(asset.BarkMaps.Normal.Width, 64u);
+    EXPECT_EQ(asset.BarkMaps.Orm.Width, 64u);
+    EXPECT_GT(asset.MatParams.BarkDepth, 0.0f);
+}
+
+TEST(ProcThreeTreeMatsynthTest, SurfaceReactiveEventsProduceDirtyRects)
+{
+    ASSERT_TRUE(IsMatsynthAvailable());
+    std::string err;
+    auto surface = MatsynthSurface::Create("forest_floor", 64u, 1u, err);
+    ASSERT_TRUE(surface.has_value()) << err;
+
+    MatsynthMaterialResult before{}, after{};
+    std::vector<MatsynthDirtyRect> dirtyBefore, dirtyAfter;
+    ASSERT_TRUE(surface->Bake(before, dirtyBefore, err)) << err;
+    ASSERT_TRUE(surface->Footstep(0.5f, 0.5f, 0.0f, 0.28f, 80.0f, err)) << err;
+    ASSERT_TRUE(surface->Rain(5.0f, err)) << err;
+    ASSERT_TRUE(surface->Advance(60.0f, err)) << err;
+    ASSERT_TRUE(surface->Bake(after, dirtyAfter, err)) << err;
+    EXPECT_FALSE(dirtyAfter.empty());
+    EXPECT_NE(before.HeightU16, after.HeightU16);
 }

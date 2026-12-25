@@ -1,6 +1,7 @@
 <UIElement id="ptt-studio-root" class="ptt-studio-root">
   <UIElement class="ptt-tab-bar">
     <Button id="ptt-tab-library" class="ptt-tab-btn" text="Library" />
+    <Button id="ptt-tab-materials" class="ptt-tab-btn" text="Materials" />
     <Button id="ptt-tab-describe" class="ptt-tab-btn" text="Describe" />
     <Button id="ptt-tab-forest" class="ptt-tab-btn" text="Forest" />
     <Button id="ptt-tab-branches" class="ptt-tab-btn" text="Branches &amp; Roots" />
@@ -27,6 +28,24 @@
       <UIElement class="ptt-atlas-warm ptt-catalog-atlas-1" />
       <UIElement class="ptt-atlas-warm ptt-catalog-atlas-2" />
       <UIElement class="ptt-atlas-warm ptt-catalog-atlas-3" />
+    </UIElement>
+  </ScrollView>
+
+  <ScrollView id="ptt-page-materials" class="ptt-page ptt-hidden">
+    <UIElement class="ptt-section">
+      <UIElement class="ptt-row ptt-lib-filter-row">
+        <Dropdown id="ptt-mat-category" class="ptt-filter-dd" />
+        <Dropdown id="ptt-mat-res" class="ptt-filter-dd" />
+        <IntField id="ptt-mat-seed" class="ptt-mat-seed-field" />
+        <Button id="ptt-mat-shuffle" class="ptt-action-btn" text="Shuffle" />
+        <Dropdown id="ptt-mat-channel" class="ptt-filter-dd" />
+        <Button id="ptt-mat-bake" class="ptt-action-btn" text="Bake Material" />
+        <Button id="ptt-mat-apply" class="ptt-action-btn" text="Apply to Selected" />
+        <UIElement class="ptt-spacer" />
+        <Label id="ptt-mat-count" class="ptt-meta" text="0 materials" />
+      </UIElement>
+      <Label id="ptt-mat-status" class="ptt-meta" text="" />
+      <UIElement id="ptt-mat-grid" class="ptt-mat-grid" />
     </UIElement>
   </ScrollView>
 

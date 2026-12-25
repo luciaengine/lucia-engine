@@ -8,6 +8,7 @@
 #include "ProcThreeTreeCommands.h"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeEditorPlugin.h"
+#include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeThumbnails.h"
 #include "UI/Controls/Button.h"
@@ -612,7 +613,7 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     std::string error;
     if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetInspectorDescriptor(recipeJson, desc, error))
     {
-        InspectorUI::AddNotice(ctx.Parent, "Tree Generator error: " + error,
+        InspectorUI::AddNotice(ctx.Parent, "Preset Library error: " + error,
                                EditorUI::InspectorNotice::Kind::Error);
         return;
     }
@@ -688,8 +689,8 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     actionStrip->AddClass("procthreetree-action-strip");
 
     auto openStudio = MakeCompactActionButton(
-        "Studio", "procthreetree-action-studio",
-        "Open the full Tree Generator panel.");
+        "Open Preset Library", "procthreetree-action-studio",
+        "Open the full Preset Library studio panel.");
     openStudio->SetOnClick([](UIEvent&) {
         Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
     });
@@ -721,7 +722,7 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
         const std::string old = ProcThreeTree::GetRecipeJson(*c);
         if (ctx.Undo)
             ctx.Undo->Execute(std::make_unique<ModifyProcThreeTreeRecipeCommand>(
-                w, ctx.Entity, old, freshJson, "Reset TreeGen Recipe", ctx.ChangeNotifications));
+                w, ctx.Entity, old, freshJson, "Reset Preset Library Recipe", ctx.ChangeNotifications));
         else
         {
             Components::ProcThreeTree updated = *c;
@@ -736,6 +737,48 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     actionStrip->AddChild(std::move(randBtn));
     actionStrip->AddChild(std::move(resetBtn));
     InspectorUI::AddActionRow(ctx.Parent, "procthreetree-actions-row")->AddChild(std::move(actionStrip));
+
+    // Matsynth procedural PBR surface material override
+    if (ProcThreeTree::IsMatsynthAvailable())
+    {
+        Foldout* matSection = AddNativeSection(ctx.Parent, "matsynth_surface", "Surface Material (Matsynth)", false);
+        if (UIElement* matBody = matSection ? matSection->GetContentContainer() : nullptr)
+        {
+            const nlohmann::json parsedRecipe = nlohmann::json::parse(recipeJson, nullptr, false);
+            const std::string currentMat =
+                (parsedRecipe.is_object() && parsedRecipe.contains("matsynthMaterial") &&
+                 parsedRecipe["matsynthMaterial"].is_string())
+                    ? parsedRecipe["matsynthMaterial"].get<std::string>()
+                    : std::string{};
+
+            UIElement* row = InspectorUI::AddRow(matBody);
+            InspectorUI::AddLabel(row, "Preset");
+            UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
+            auto dd = std::make_unique<Dropdown>();
+            dd->AddClass("inspector-dropdown");
+            std::vector<Dropdown::Option> opts;
+            opts.push_back(Dropdown::Option{"", "Default (TreeGen)"});
+            int selectedIdx = 0;
+            for (const auto& preset : ProcThreeTree::ListMatsynthPresets())
+            {
+                if (preset.Name == currentMat)
+                    selectedIdx = static_cast<int>(opts.size());
+                opts.push_back(Dropdown::Option{preset.Name, preset.DisplayName});
+            }
+            dd->SetOptions(opts, selectedIdx);
+            dd->SetOnValueChanged([ctx](const std::string& val) {
+                CommitRecipePatch(ctx, "matsynthMaterial", val, false);
+            });
+            fieldCell->AddChild(std::move(dd));
+
+            auto clearBtn = MakeCompactActionButton("Clear", "inspector-action-restart",
+                                                    "Revert to the default generated bark/rock material.");
+            clearBtn->SetOnClick([ctx](UIEvent&) {
+                CommitRecipePatch(ctx, "matsynthMaterial", "", true);
+            });
+            InspectorUI::AddActionRow(matBody, "procthreetree-matsynth-actions")->AddChild(std::move(clearBtn));
+        }
+    }
 
     // Data-driven native sections for all 4 upstream tabs (Shape, Material, LODs, Wind)
     for (const auto& tab : desc.Tabs)

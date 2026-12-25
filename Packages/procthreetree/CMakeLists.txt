@@ -73,6 +73,9 @@ add_library(ProcThreeTreeCore STATIC
     Core/ProcThreeTreeDataStore.cpp
     Core/ProcThreeTreeGlbExporter.cpp
     Core/ProcThreeTreeGlbExporter.h
+    Core/ProcThreeTreeMatsynth.cpp
+    Core/ProcThreeTreeMatsynth.h
+    Core/ProcThreeTreeMatsynthFFI.h
     Core/ProcThreeTreeNativeBackend.cpp
     Core/ProcThreeTreeNativeBackend.h
     Core/ProcThreeTreeRuntime.cpp
@@ -100,6 +103,59 @@ target_link_libraries(ProcThreeTreeCore
     PRIVATE
         Image
         ProcThreeTreeUpstreamNative)
+
+# Optional Rust matsynth-ffi static library (MPL-2.0, isolated under Rust/).
+set(_procthreetree_has_matsynth OFF)
+if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
+    find_program(GE_CARGO_EXECUTABLE cargo
+        HINTS "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin")
+    if(GE_CARGO_EXECUTABLE)
+        set(_matsynth_cargo_target_dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-target")
+        set(_matsynth_static_lib
+            "${_matsynth_cargo_target_dir}/release/${CMAKE_STATIC_LIBRARY_PREFIX}matsynth_ffi${CMAKE_STATIC_LIBRARY_SUFFIX}")
+        file(GLOB_RECURSE _matsynth_rust_sources CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/src/*.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/presets/*.preset"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/fits/*.calib"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth-ffi/src/*.rs")
+        add_custom_command(
+            OUTPUT "${_matsynth_static_lib}"
+            COMMAND "${GE_CARGO_EXECUTABLE}" build --release --package matsynth-ffi
+                    --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Rust/Cargo.toml"
+                    --target-dir "${_matsynth_cargo_target_dir}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Rust/Cargo.toml"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Rust/Cargo.lock"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/Cargo.toml"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/build.rs"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth-ffi/Cargo.toml"
+                    ${_matsynth_rust_sources}
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Rust"
+            COMMENT "Building Rust matsynth-ffi static library"
+            VERBATIM)
+        add_custom_target(MatsynthFFIBuild DEPENDS "${_matsynth_static_lib}")
+
+        add_library(MatsynthFFI STATIC IMPORTED GLOBAL)
+        set_target_properties(MatsynthFFI PROPERTIES
+            IMPORTED_LOCATION "${_matsynth_static_lib}")
+        if(WIN32)
+            set_target_properties(MatsynthFFI PROPERTIES
+                INTERFACE_LINK_LIBRARIES "ws2_32;userenv;bcrypt;ntdll;advapi32;synchronization")
+        elseif(UNIX AND NOT APPLE)
+            set_target_properties(MatsynthFFI PROPERTIES
+                INTERFACE_LINK_LIBRARIES "pthread;dl;m")
+        endif()
+        add_dependencies(ProcThreeTreeCore MatsynthFFIBuild)
+        target_link_libraries(ProcThreeTreeCore PRIVATE MatsynthFFI)
+        set(_procthreetree_has_matsynth ON)
+    else()
+        message(STATUS "Packages/procthreetree: cargo not found; building without Matsynth Rust FFI backend.")
+    endif()
+endif()
+if(_procthreetree_has_matsynth)
+    target_compile_definitions(ProcThreeTreeCore PUBLIC GE_PROCTHREETREE_HAS_MATSYNTH=1)
+else()
+    target_compile_definitions(ProcThreeTreeCore PUBLIC GE_PROCTHREETREE_HAS_MATSYNTH=0)
+endif()
 
 if(NOT EMSCRIPTEN AND NOT GE_MOBILE AND TARGET ThreeJsRuntimeCore)
     target_compile_definitions(ProcThreeTreeCore PUBLIC GE_PROCTHREETREE_HAS_JS_RUNTIME=1)

@@ -4,6 +4,7 @@
 #include "Assets/TextureAsset.h"
 #include "MissingAssetTracker.h"
 #include "UI/SmartFolder/SmartFolderManager.h"
+#include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
 #include "VCSIntegration/IVCSIntegration.h"
 #include "Types/Fnv1a.h"
@@ -200,6 +201,7 @@ void AssetsTreeDataProvider::SetRootsFromDirectory(const std::filesystem::path& 
     if (!root.key.empty())
         m_IdByPath[root.key] = root.id;
 
+    RefreshVirtualLibraries();
     RefreshOnlineAssets();
     MarkAllChanged();
 }
@@ -309,8 +311,8 @@ void AssetsTreeDataProvider::EnsureChildrenBuilt(TreeId parent) const {
     {
         return;
     }
-    // Skip online asset nodes - children are built in RefreshOnlineAssets
-    if (self->m_Nodes[parentIndex].isOnlineAsset)
+    // Skip online asset and virtual library nodes - children are built eagerly
+    if (self->m_Nodes[parentIndex].isOnlineAsset || self->m_Nodes[parentIndex].isVirtualLibrary)
     {
         return;
     }
@@ -700,6 +702,137 @@ void AssetsTreeDataProvider::RefreshOnlineAssets()
     else
         m_Roots.push_back(kOnlineAssetsSectionId);
     m_Populated.insert(kOnlineAssetsSectionId);
+}
+
+void AssetsTreeDataProvider::RefreshVirtualLibraries()
+{
+    m_Roots.erase(
+        std::remove_if(m_Roots.begin(), m_Roots.end(),
+            [this](TreeId id) { return IsVirtualLibraryNode(id); }),
+        m_Roots.end());
+
+    for (const auto& n : m_Nodes)
+    {
+        if (n.isVirtualLibrary)
+            m_Populated.erase(n.id);
+    }
+
+    m_Nodes.erase(
+        std::remove_if(m_Nodes.begin(), m_Nodes.end(),
+            [](const Node& n) { return n.isVirtualLibrary; }),
+        m_Nodes.end());
+
+    m_IndexById.clear();
+    for (size_t i = 0; i < m_Nodes.size(); ++i)
+        m_IndexById[m_Nodes[i].id] = i;
+
+    const auto libs = Editor::EditorAssetsVirtualLibraryRegistry::Get().GetLibraries();
+    if (libs.empty())
+    {
+        MarkAllChanged();
+        return;
+    }
+
+    auto addFolderRecursive = [&](auto&& self,
+                                  const std::string& libId,
+                                  const std::string& scheme,
+                                  const Editor::VirtualLibraryFolder& folder) -> TreeId
+    {
+        const TreeId nodeId = m_NextVirtualLibraryNodeId++;
+        Node node{};
+        node.id = nodeId;
+        node.label = folder.Label;
+        node.path = std::filesystem::path(scheme + folder.Path);
+        node.expandable = !folder.Children.empty();
+        node.isVirtualLibrary = true;
+        node.virtualLibraryId = libId;
+        node.virtualFolderPath = folder.Path;
+        const size_t nodeIdx = m_Nodes.size();
+        m_Nodes.push_back(std::move(node));
+        m_IndexById[nodeId] = nodeIdx;
+        m_Populated.insert(nodeId);
+
+        std::vector<TreeId> childIds;
+        childIds.reserve(folder.Children.size());
+        for (const auto& child : folder.Children)
+            childIds.push_back(self(self, libId, scheme, child));
+        m_Nodes[nodeIdx].children = std::move(childIds);
+        return nodeId;
+    };
+
+    // Place virtual library roots directly after the real Assets root (before Online Assets).
+    size_t insertPos = m_Roots.size();
+    for (size_t i = 0; i < m_Roots.size(); ++i)
+    {
+        if (IsOnlineAssetsSection(m_Roots[i]))
+        {
+            insertPos = i;
+            break;
+        }
+    }
+
+    for (const auto& lib : libs)
+    {
+        if (!lib)
+            continue;
+        const std::string libId = lib->GetId();
+        const std::string scheme = lib->GetScheme();
+        const auto folders = lib->GetFolders();
+
+        const TreeId rootId = m_NextVirtualLibraryNodeId++;
+        Node root{};
+        root.id = rootId;
+        root.label = lib->GetLabel();
+        root.path = std::filesystem::path(scheme);
+        root.expandable = !folders.empty();
+        root.isVirtualLibrary = true;
+        root.virtualLibraryId = libId;
+        root.virtualFolderPath.clear();
+        const size_t rootIdx = m_Nodes.size();
+        m_Nodes.push_back(std::move(root));
+        m_IndexById[rootId] = rootIdx;
+        m_Populated.insert(rootId);
+
+        std::vector<TreeId> childIds;
+        childIds.reserve(folders.size());
+        for (const auto& folder : folders)
+            childIds.push_back(addFolderRecursive(addFolderRecursive, libId, scheme, folder));
+        m_Nodes[rootIdx].children = std::move(childIds);
+
+        m_Roots.insert(m_Roots.begin() + static_cast<std::ptrdiff_t>(insertPos), rootId);
+        ++insertPos;
+    }
+
+    MarkAllChanged();
+}
+
+bool AssetsTreeDataProvider::IsVirtualLibraryNode(TreeId id) const
+{
+    auto it = m_IndexById.find(id);
+    return it != m_IndexById.end() && m_Nodes[it->second].isVirtualLibrary;
+}
+
+bool AssetsTreeDataProvider::GetVirtualLibraryNodeInfo(TreeId id,
+                                                       std::string& outLibraryId,
+                                                       std::string& outFolderPath) const
+{
+    auto it = m_IndexById.find(id);
+    if (it == m_IndexById.end() || !m_Nodes[it->second].isVirtualLibrary)
+        return false;
+    outLibraryId = m_Nodes[it->second].virtualLibraryId;
+    outFolderPath = m_Nodes[it->second].virtualFolderPath;
+    return true;
+}
+
+TreeId AssetsTreeDataProvider::FindVirtualLibraryNodeId(const std::string& libraryId,
+                                                        const std::string& folderPath) const
+{
+    for (const auto& n : m_Nodes)
+    {
+        if (n.isVirtualLibrary && n.virtualLibraryId == libraryId && n.virtualFolderPath == folderPath)
+            return n.id;
+    }
+    return 0;
 }
 
 void AssetsTreeDataProvider::SetPolyhavenTypeCategories(const std::string& type,
@@ -1782,6 +1915,97 @@ void AssetsGridDataProvider::LoadVirtualFolders(
     RebuildIndexById();
 }
 
+void AssetsGridDataProvider::LoadVirtualItems(const std::vector<VirtualGridItem>& items,
+                                              const std::filesystem::path& parentVirtualPath)
+{
+    ++m_ListingGeneration;
+    m_CurrentDir.clear();
+    m_Items.clear();
+    m_IndexById.clear();
+    m_AllItems.clear();
+
+    FastHashSet<GridId> usedIds;
+    usedIds.insert(kUpEntryId);
+
+    if (!parentVirtualPath.empty())
+    {
+        Item up{};
+        up.id = kUpEntryId;
+        up.label = "..";
+        up.type = "Up";
+        up.isDir = true;
+        up.isUp = true;
+        up.path = parentVirtualPath;
+        up.virtualUri = parentVirtualPath.generic_string();
+        IndexItemForSearch(up, m_TagSortKeyResolver);
+        m_AllItems.emplace_back(std::move(up));
+    }
+
+    for (const auto& src : items)
+    {
+        Item item{};
+        const uint64_t rawHash = StableHashPath(std::filesystem::path(src.VirtualUri)) & 0x7FFFFFFFFFFFFFFFull;
+        GridId gid = rawHash == 0 ? 1 : static_cast<GridId>(rawHash);
+        while (usedIds.find(gid) != usedIds.end())
+        {
+            gid = (gid + 1ull) & 0x7FFFFFFFFFFFFFFFull;
+            if (gid == 0)
+                gid = 1;
+        }
+        usedIds.insert(gid);
+        item.id = gid;
+        item.label = src.Label;
+        item.type = src.TypeKey.empty() ? (src.IsDir ? "Folder" : "Preset") : src.TypeKey;
+        item.isDir = src.IsDir;
+        item.virtualUri = src.VirtualUri;
+        item.path = (!src.IsDir && !src.ThumbnailPath.empty())
+                        ? src.ThumbnailPath
+                        : std::filesystem::path(src.VirtualUri);
+        IndexItemForSearch(item, m_TagSortKeyResolver);
+        m_AllItems.emplace_back(std::move(item));
+    }
+
+    ApplyFilter();
+    ApplySort(m_Sort);
+    RebuildIndexById();
+    MarkAllChanged();
+}
+
+std::string AssetsGridDataProvider::GetVirtualUri(GridId id) const
+{
+    auto it = m_IndexById.find(id);
+    if (it == m_IndexById.end())
+        return {};
+    return m_Items[it->second].virtualUri;
+}
+
+bool AssetsGridDataProvider::UpdateVirtualItemThumbnail(const std::string& virtualUri,
+                                                        const std::filesystem::path& thumbPath)
+{
+    if (virtualUri.empty() || thumbPath.empty())
+        return false;
+    bool updated = false;
+    for (auto& item : m_AllItems)
+    {
+        if (!item.isDir && item.virtualUri == virtualUri)
+        {
+            item.path = thumbPath;
+            updated = true;
+        }
+    }
+    for (auto& item : m_Items)
+    {
+        if (!item.isDir && item.virtualUri == virtualUri)
+        {
+            item.path = thumbPath;
+            updated = true;
+        }
+    }
+    if (updated)
+        RebuildIndexById();
+    return updated;
+}
+
 std::filesystem::path AssetsGridDataProvider::GetPath(GridId id) const {
     auto it = m_IndexById.find(id);
     if (it == m_IndexById.end())
@@ -1932,6 +2156,12 @@ std::filesystem::path AssetsListDataProvider::GetPath(ListId id) const {
         return {};
     GridId gridId = static_cast<GridId>(id);
     return m_GridProvider->GetPath(gridId);
+}
+
+std::string AssetsListDataProvider::GetVirtualUri(ListId id) const {
+    if (!m_GridProvider)
+        return {};
+    return m_GridProvider->GetVirtualUri(static_cast<GridId>(id));
 }
 
 bool AssetsListDataProvider::IsDirectory(ListId id) const {

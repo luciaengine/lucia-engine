@@ -74,6 +74,10 @@ expect_copy("${SOURCE}/ThirdParty/GT7ToneMapper/LICENSE.txt" "${_out}/GT7-ToneMa
 expect_copy("${SOURCE}/Licenses/Solstice-MIT.txt" "${_out}/Solstice/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/foil/Licenses/Foil-MIT.txt" "${_out}/Foil/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/foil/Licenses/NOTICE.txt" "${_out}/Foil/NOTICE.txt")
+expect_copy("${SOURCE}/Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt"
+            "${_out}/ProcThreeTree/Matsynth-MPL-2.0.txt")
+expect_copy("${SOURCE}/Packages/procthreetree/Licenses/Matsynth-NOTICE.txt"
+            "${_out}/ProcThreeTree/Matsynth-NOTICE.txt")
 expect_copy("${SOURCE}/Licenses/AllWeatherJS.txt" "${_out}/AllWeatherJS/LICENSE.txt")
 expect_copy("${SOURCE}/Licenses/WaterShaderLab-MIT.txt" "${_out}/WaterShaderLab/LICENSE.txt")
 expect_copy("${SOURCE}/Licenses/SierraWater-MIT.txt" "${_out}/SierraWater/LICENSE.txt")

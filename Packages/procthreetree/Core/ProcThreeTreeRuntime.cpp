@@ -10,6 +10,7 @@
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Logger/Logger.h"
 #include "ProcThreeTreeBranchWelder.h"
+#include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeNativeBackend.h"
 
 #include <nlohmann/json.hpp>
@@ -23,6 +24,50 @@
 
 namespace GameEngine::ProcThreeTree
 {
+namespace
+{
+
+void ApplyMatsynthOverrideIfRequested(std::string_view recipeJson,
+                                      const GenerationOptions& options,
+                                      GeneratedAsset& outAsset)
+{
+    if (!options.GenerateMaps || !IsMatsynthAvailable())
+        return;
+    const auto parsed = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+    if (!parsed.is_object())
+        return;
+    const auto it = parsed.find("matsynthMaterial");
+    if (it == parsed.end() || !it->is_string())
+        return;
+    const std::string presetName = it->get<std::string>();
+    if (presetName.empty())
+        return;
+
+    uint32_t size = 512u;
+    if (const auto sIt = parsed.find("matsynthSize"); sIt != parsed.end() && sIt->is_number())
+        size = ClampMatsynthSize(static_cast<uint32_t>(std::max(1, sIt->get<int>())));
+
+    uint64_t seed = 1u;
+    if (const auto sdIt = parsed.find("matsynthSeed"); sdIt != parsed.end() && sdIt->is_number())
+        seed = static_cast<uint64_t>(std::max<int64_t>(0, sdIt->get<int64_t>()));
+    else if (const auto rSeed = parsed.find("seed"); rSeed != parsed.end() && rSeed->is_number())
+        seed = static_cast<uint64_t>(std::max<int64_t>(0, rSeed->get<int64_t>()));
+
+    MatsynthMaterialResult mat{};
+    std::string matErr;
+    if (GenerateMatsynthMaterial(presetName, size, seed, mat, matErr) && mat.Maps.HasData())
+    {
+        outAsset.BarkMaps = std::move(mat.Maps);
+        if (outAsset.MatParams.BarkDepth <= 0.0f)
+            outAsset.MatParams.BarkDepth = 0.015f;
+    }
+    else if (!matErr.empty())
+    {
+        Logger::Log::Warning("ProcThreeTree: matsynthMaterial '{}' failed: {}", presetName, matErr);
+    }
+}
+
+} // namespace
 #if GE_PROCTHREETREE_HAS_JS_RUNTIME
 namespace
 {
@@ -1195,7 +1240,10 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     std::string fallbackReason;
     std::string nativeError;
     if (TryGenerateAssetNative(recipeJson, options, outAsset, fallbackReason, nativeError))
+    {
+        ApplyMatsynthOverrideIfRequested(recipeJson, options, outAsset);
         return true;
+    }
 
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (!EnsureInitializedLocked(outError))
@@ -1391,6 +1439,7 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
                                 : false;
         outAsset.PbrFinished = barkPbr || leafPbr || cutPbr;
     }
+    ApplyMatsynthOverrideIfRequested(recipeJson, options, outAsset);
     return true;
 }
 
@@ -1780,7 +1829,10 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     }
     std::string fallbackReason;
     if (TryGenerateAssetNative(recipeJson, options, outAsset, fallbackReason, outError))
+    {
+        ApplyMatsynthOverrideIfRequested(recipeJson, options, outAsset);
         return true;
+    }
     if (outError.empty())
         outError = fallbackReason.empty() ? "Requires desktop JS studio runtime" : fallbackReason;
     return false;

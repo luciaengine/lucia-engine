@@ -45,8 +45,8 @@ public:
                                std::string recipeJson,
                                EntityMutationCallbacks callbacks);
 
-    const char* GetName() const override { return "Create Tree Generator"; }
-    std::string GetDescription() const override { return "Create Tree Generator"; }
+    const char* GetName() const override { return "Create Preset Library Plant"; }
+    std::string GetDescription() const override { return "Create Preset Library Plant"; }
     void Do() override;
     void Undo() override;
 
@@ -67,7 +67,7 @@ public:
                                      ECS::EntityHandle entity,
                                      std::string oldRecipeJson,
                                      std::string newRecipeJson,
-                                     std::string description = "Edit TreeGen Recipe",
+                                     std::string description = "Edit Preset Library Recipe",
                                      Editor::EditorChangeNotifications* notifications = nullptr);
 
     const char* GetName() const override { return m_Description.c_str(); }
@@ -93,8 +93,8 @@ public:
                                       std::vector<ProcThreeTree::ForestPlacement> placements,
                                       EntityMutationCallbacks callbacks);
 
-    const char* GetName() const override { return "Scatter TreeGen Forest"; }
-    std::string GetDescription() const override { return "Scatter TreeGen Forest"; }
+    const char* GetName() const override { return "Scatter Preset Library Forest"; }
+    std::string GetDescription() const override { return "Scatter Preset Library Forest"; }
     void Do() override;
     void Undo() override;
 

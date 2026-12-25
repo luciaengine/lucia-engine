@@ -16,4 +16,11 @@ struct ProcThreeTreeLibraryDragPayload
     std::vector<std::string> SpeciesList;
 };
 
+struct ProcThreeTreeMatsynthDragPayload
+{
+    std::string PresetName;
+    uint32_t Size = 512;
+    uint64_t Seed = 1;
+};
+
 } // namespace GameEngine::ProcThreeTreeEditor

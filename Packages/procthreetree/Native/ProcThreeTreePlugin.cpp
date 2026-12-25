@@ -43,7 +43,7 @@ public:
     {
         static const Plugins::PluginDescriptor descriptor{
             kPluginId,
-            "Tree Generator",
+            "Preset Library",
             "2.24.0",
             true,
         };

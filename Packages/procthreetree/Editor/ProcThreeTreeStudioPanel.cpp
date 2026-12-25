@@ -12,6 +12,7 @@
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeDragPayload.h"
 #include "ProcThreeTreeEditorPlugin.h"
+#include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeThumbnails.h"
 #include "UI/Controls/Button.h"
@@ -151,7 +152,7 @@ void SetPresetDropdownOptions(Dropdown* dd, const std::vector<std::string>& keys
 } // namespace
 
 ProcThreeTreeStudioPanel::ProcThreeTreeStudioPanel()
-    : AssetBoundDockPanel("Tree Generator",
+    : AssetBoundDockPanel("Preset Library",
                           "procthreetree",
                           "Editor/UI/panels/ProcThreeTreeStudioPanel.uxml",
                           "Editor/UI/panels/ProcThreeTreeStudioPanel.css")
@@ -162,6 +163,7 @@ ProcThreeTreeStudioPanel::ProcThreeTreeStudioPanel()
 ProcThreeTreeStudioPanel::~ProcThreeTreeStudioPanel()
 {
     StopPreviewWorker();
+    StopMaterialWorker();
     if (auto* sb = m_LibSearchBar.Get())
         EditorSearchBars::Unregister(sb);
 }
@@ -178,16 +180,20 @@ void ProcThreeTreeStudioPanel::OnLayoutBound()
 {
     BindControls();
     PopulateDropdowns();
+    ConsumePendingFocusPreset();
     SwitchTab(m_ActiveTab);
     RefreshCatalog();
+    RefreshMaterials();
 }
 
 void ProcThreeTreeStudioPanel::OnLayoutReconciled()
 {
     BindControls();
     PopulateDropdowns();
+    ConsumePendingFocusPreset();
     SwitchTab(m_ActiveTab);
     RefreshCatalog();
+    RefreshMaterials();
 }
 
 void ProcThreeTreeStudioPanel::SetStatus(const std::string& msg)
@@ -199,6 +205,7 @@ void ProcThreeTreeStudioPanel::BindControls()
 {
     static constexpr const char* kPageScrollIds[] = {
         "ptt-page-library",
+        "ptt-page-materials",
         "ptt-page-describe",
         "ptt-page-forest",
         "ptt-page-branches",
@@ -254,9 +261,20 @@ void ProcThreeTreeStudioPanel::BindControls()
     m_ShaderJson = FindById<TextArea>("ptt-shader-json"_sid);
     m_ExportStatus = FindById<Label>("ptt-exp-status"_sid);
 
+    m_MatCategory = FindById<Dropdown>("ptt-mat-category"_sid);
+    m_MatRes = FindById<Dropdown>("ptt-mat-res"_sid);
+    m_MatSeed = FindById<IntField>("ptt-mat-seed"_sid);
+    m_MatChannel = FindById<Dropdown>("ptt-mat-channel"_sid);
+    m_MatCount = FindById<Label>("ptt-mat-count"_sid);
+    m_MatStatus = FindById<Label>("ptt-mat-status"_sid);
+    m_MatGrid = FindById<UIElement>("ptt-mat-grid"_sid);
+    m_MatCards.clear();
+    m_MatThumbs.clear();
+
     // Tab buttons
     const std::pair<const char*, const char*> tabs[] = {
         {"ptt-tab-library", "library"},
+        {"ptt-tab-materials", "materials"},
         {"ptt-tab-describe", "describe"},
         {"ptt-tab-forest", "forest"},
         {"ptt-tab-branches", "branches"},
@@ -285,8 +303,14 @@ void ProcThreeTreeStudioPanel::BindControls()
             clear->AddClass("panel-search-clear");
         EditorSearchBars::RegisterInToolbar(sb);
         EditorSearchBars::RegisterHintTarget(sb);
-        sb->SetOnQueryChanging([this](const std::string&) { RefreshCatalog(); });
-        sb->SetOnQueryChanged([this](const std::string&) { RefreshCatalog(); });
+        sb->SetOnQueryChanging([this](const std::string&) {
+            if (m_ActiveTab == "materials") RefreshMaterials();
+            else RefreshCatalog();
+        });
+        sb->SetOnQueryChanged([this](const std::string&) {
+            if (m_ActiveTab == "materials") RefreshMaterials();
+            else RefreshCatalog();
+        });
         sb->SetOnFilterChanged([this](const std::string& val) {
             m_SelectedKind = (val == "all") ? std::string{} : val;
             RefreshCatalog();
@@ -315,6 +339,95 @@ void ProcThreeTreeStudioPanel::BindControls()
         dd->SetAutoWidthPopup(true);
     if (auto* dd = m_ShaderPreset.Get())
         dd->SetAutoWidthPopup(true);
+
+    // Materials tab (Matsynth)
+    if (auto* dd = m_MatCategory.Get())
+    {
+        dd->SetAutoWidthPopup(true);
+        std::vector<Dropdown::Option> catOpts = {
+            {"", "All Categories"},
+            {"core", "Core"},
+            {"bark", "Bark"},
+            {"rock", "Rock & Cliff"},
+            {"ground", "Ground & Litter"},
+            {"masonry", "Masonry & Paving"},
+        };
+        dd->SetOptions(catOpts, 0);
+        dd->SetOnValueChanged([this](const std::string&) { RefreshMaterials(); });
+    }
+    if (auto* dd = m_MatRes.Get())
+    {
+        dd->SetAutoWidthPopup(true);
+        std::vector<Dropdown::Option> resOpts = {
+            {"256", "256 px"},
+            {"512", "512 px"},
+            {"1024", "1024 px"},
+            {"2048", "2048 px"},
+        };
+        dd->SetOptions(resOpts, 1);
+    }
+    if (auto* f = m_MatSeed.Get())
+        f->SetValueWithoutNotify(1);
+    if (auto* btn = FindById<Button>("ptt-mat-shuffle"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            static std::mt19937 rng{std::random_device{}()};
+            std::uniform_int_distribution<int> dist(1, 999999);
+            if (auto* f = m_MatSeed.Get())
+                f->SetValueWithoutNotify(dist(rng));
+            if (!m_SelectedMaterial.empty())
+                RequestMaterialPreview(m_SelectedMaterial);
+        });
+    }
+    if (auto* dd = m_MatChannel.Get())
+    {
+        dd->SetAutoWidthPopup(true);
+        std::vector<Dropdown::Option> chOpts = {
+            {"material", "3D Material"},
+            {"albedo", "Albedo"},
+            {"normal", "Normal"},
+            {"roughness", "Roughness"},
+            {"ao", "AO"},
+            {"height", "Height"},
+        };
+        dd->SetOptions(chOpts, 0);
+        dd->SetOnValueChanged([this](const std::string&) {
+            if (!m_SelectedMaterial.empty())
+                RequestMaterialPreview(m_SelectedMaterial);
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-mat-bake"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            if (m_SelectedMaterial.empty())
+            {
+                SetMaterialStatus("Select a material preset first.");
+                return;
+            }
+            const auto summary = ProcThreeTreeAssetExporter::BakeMatsynthMaterial(
+                ResolveProjectAssetsDir(),
+                m_SelectedMaterial,
+                GetSelectedMaterialResolution(),
+                GetSelectedMaterialSeed());
+            SetMaterialStatus(summary.Message);
+        });
+    }
+    if (auto* btn = FindById<Button>("ptt-mat-apply"_sid).Get())
+    {
+        btn->SetOnClick([this](UIEvent&) {
+            if (m_SelectedMaterial.empty())
+            {
+                SetMaterialStatus("Select a material preset first.");
+                return;
+            }
+            nlohmann::json patch;
+            patch["matsynthMaterial"] = m_SelectedMaterial;
+            patch["matsynthSize"] = GetSelectedMaterialResolution();
+            patch["matsynthSeed"] = GetSelectedMaterialSeed();
+            ApplySelectedRecipePatch(patch.dump(), "Apply Matsynth Material");
+            SetMaterialStatus("Applied " + m_SelectedMaterial + " to selected entity.");
+        });
+    }
     if (auto* btn = m_LibFavToggle.Get())
     {
         btn->SetOnClick([this](UIEvent&) {
@@ -741,6 +854,7 @@ void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
     m_ActiveTab = tabId;
     const std::pair<const char*, const char*> pages[] = {
         {"ptt-page-library", "library"},
+        {"ptt-page-materials", "materials"},
         {"ptt-page-describe", "describe"},
         {"ptt-page-forest", "forest"},
         {"ptt-page-branches", "branches"},
@@ -749,6 +863,7 @@ void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
     };
     const std::pair<const char*, const char*> btns[] = {
         {"ptt-tab-library", "library"},
+        {"ptt-tab-materials", "materials"},
         {"ptt-tab-describe", "describe"},
         {"ptt-tab-forest", "forest"},
         {"ptt-tab-branches", "branches"},
@@ -773,11 +888,13 @@ void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
     }
     if (auto* sb = m_LibSearchBar.Get())
     {
-        if (tabId == "library")
+        if (tabId == "library" || tabId == "materials")
             sb->RemoveClass("ptt-hidden");
         else
             sb->AddClass("ptt-hidden");
     }
+    if (tabId == "materials")
+        RefreshMaterials();
 }
 
 std::string ProcThreeTreeStudioPanel::GetActiveVariant() const
@@ -1908,6 +2025,300 @@ void ProcThreeTreeStudioPanel::SelectCatalogPreset(const std::string& species)
     }
     UpdateSelectedCatalogClasses();
     RequestPresetPreview(species);
+}
+
+namespace
+{
+std::mutex g_FocusMutex;
+std::string g_PendingFocusTab;
+std::string g_PendingFocusPreset;
+} // namespace
+
+void ProcThreeTreeStudioPanel::RequestFocusPreset(const std::string& tabId, const std::string& presetName)
+{
+    std::lock_guard<std::mutex> lock(g_FocusMutex);
+    g_PendingFocusTab = tabId;
+    g_PendingFocusPreset = presetName;
+}
+
+void ProcThreeTreeStudioPanel::ConsumePendingFocusPreset()
+{
+    std::string tabId;
+    std::string presetName;
+    {
+        std::lock_guard<std::mutex> lock(g_FocusMutex);
+        if (g_PendingFocusTab.empty() && g_PendingFocusPreset.empty())
+            return;
+        tabId = std::move(g_PendingFocusTab);
+        presetName = std::move(g_PendingFocusPreset);
+        g_PendingFocusTab.clear();
+        g_PendingFocusPreset.clear();
+    }
+    if (!tabId.empty())
+        m_ActiveTab = tabId;
+    if (tabId == "materials" && !presetName.empty())
+        m_SelectedMaterial = presetName;
+    else if (!presetName.empty())
+        m_SelectedSpecies = presetName;
+}
+
+uint32_t ProcThreeTreeStudioPanel::GetSelectedMaterialResolution() const
+{
+    if (auto* dd = m_MatRes.Get())
+    {
+        static constexpr uint32_t kRes[] = {256u, 512u, 1024u, 2048u};
+        const int idx = dd->GetSelectedIndex();
+        if (idx >= 0 && static_cast<size_t>(idx) < std::size(kRes))
+            return kRes[idx];
+    }
+    return 512u;
+}
+
+uint64_t ProcThreeTreeStudioPanel::GetSelectedMaterialSeed() const
+{
+    if (auto* f = m_MatSeed.Get())
+        return static_cast<uint64_t>(std::max(0, f->GetValue()));
+    return 1u;
+}
+
+std::string ProcThreeTreeStudioPanel::GetSelectedMaterialChannel() const
+{
+    if (auto* dd = m_MatChannel.Get())
+    {
+        static constexpr const char* kChannels[] = {"material", "albedo", "normal", "roughness", "ao", "height"};
+        const int idx = dd->GetSelectedIndex();
+        if (idx >= 0 && static_cast<size_t>(idx) < std::size(kChannels))
+            return kChannels[idx];
+    }
+    return "material";
+}
+
+void ProcThreeTreeStudioPanel::SetMaterialStatus(const std::string& msg)
+{
+    if (auto* lbl = m_MatStatus.Get())
+        lbl->SetText(msg);
+}
+
+void ProcThreeTreeStudioPanel::RefreshMaterials()
+{
+    auto* grid = m_MatGrid.Get();
+    if (!grid)
+        return;
+
+    std::string catFilter;
+    if (auto* dd = m_MatCategory.Get())
+    {
+        static constexpr const char* kCats[] = {"", "core", "bark", "rock", "ground", "masonry"};
+        const int idx = dd->GetSelectedIndex();
+        if (idx >= 0 && static_cast<size_t>(idx) < std::size(kCats))
+            catFilter = kCats[idx];
+    }
+
+    std::string queryLower;
+    if (auto* sb = m_LibSearchBar.Get())
+    {
+        queryLower = sb->GetValue();
+        std::transform(queryLower.begin(), queryLower.end(), queryLower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+
+    m_FilteredMaterials.clear();
+    for (const auto& info : ProcThreeTree::ListMatsynthPresets())
+    {
+        if (!catFilter.empty() && info.Category != catFilter)
+            continue;
+        if (!queryLower.empty())
+        {
+            std::string hay = info.DisplayName + " " + info.Name + " " + info.Category;
+            std::transform(hay.begin(), hay.end(), hay.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (hay.find(queryLower) == std::string::npos)
+                continue;
+        }
+        m_FilteredMaterials.push_back(info);
+    }
+
+    if (auto* lbl = m_MatCount.Get())
+    {
+        lbl->SetText(std::to_string(m_FilteredMaterials.size()) + " materials" +
+                     (ProcThreeTree::IsMatsynthAvailable() ? "" : " (Rust FFI unavailable)"));
+    }
+
+    grid->RemoveAllChildren();
+    m_MatCards.clear();
+    m_MatThumbs.clear();
+
+    if (m_ActiveTab == "materials" && !m_FilteredMaterials.empty())
+        EnsureMaterialWorkerStarted();
+
+    for (const auto& info : m_FilteredMaterials)
+    {
+        auto card = std::make_unique<UIElement>();
+        card->AddClass("ptt-mat-card");
+        if (info.Name == m_SelectedMaterial)
+            card->AddClass("ptt-mat-card-selected");
+
+        auto thumb = std::make_unique<UIElement>();
+        thumb->AddClass("ptt-mat-thumb");
+        UIElement* thumbPtr = thumb.get();
+
+        const std::filesystem::path cached = ProcThreeTreeAssetExporter::ResolveMatsynthThumbPath(info.Name, 1u);
+        std::error_code ec;
+        if (std::filesystem::exists(cached, ec) && !ec && std::filesystem::file_size(cached, ec) > 0 && !ec)
+        {
+            UI::Layout::SetBackgroundPath(*thumbPtr, cached.string());
+        }
+        else if (m_ActiveTab == "materials")
+        {
+            MaterialWorkItem w{};
+            w.IsPreview = false;
+            w.PresetName = info.Name;
+            w.Seed = 1u;
+            std::lock_guard<std::mutex> lock(m_MatMutex);
+            if (m_MatQueue.size() < 256)
+                m_MatQueue.push_back(std::move(w));
+            m_MatCv.notify_one();
+        }
+
+        auto nameLbl = std::make_unique<Label>();
+        nameLbl->AddClass("ptt-mat-name");
+        nameLbl->SetText(info.DisplayName);
+
+        auto catLbl = std::make_unique<Label>();
+        catLbl->AddClass("ptt-mat-cat");
+        catLbl->SetText(info.Category);
+
+        const std::string presetName = info.Name;
+        card->RegisterEventHandler(kEventMouseDown, [this, presetName](UIEvent& e) {
+            if (e.Button == 0)
+            {
+                SelectMaterialPreset(presetName);
+                e.Handled = true;
+            }
+        });
+
+        UIElement* cardPtr = card.get();
+        card->AddChild(std::move(thumb));
+        card->AddChild(std::move(nameLbl));
+        card->AddChild(std::move(catLbl));
+        grid->AddChild(std::move(card));
+
+        m_MatCards.emplace_back(info.Name, cardPtr);
+        m_MatThumbs.emplace_back(info.Name, thumbPtr);
+    }
+}
+
+void ProcThreeTreeStudioPanel::SelectMaterialPreset(const std::string& presetName)
+{
+    m_SelectedMaterial = presetName;
+    for (const auto& [name, card] : m_MatCards)
+    {
+        if (!card)
+            continue;
+        if (name == presetName)
+            card->AddClass("ptt-mat-card-selected");
+        else
+            card->RemoveClass("ptt-mat-card-selected");
+    }
+    SetMaterialStatus("Selected: " + presetName);
+    RequestMaterialPreview(presetName);
+}
+
+void ProcThreeTreeStudioPanel::RequestMaterialPreview(const std::string& presetName)
+{
+    EnsureMaterialWorkerStarted();
+    MaterialWorkItem w{};
+    w.IsPreview = true;
+    w.Seq = ++m_MatPreviewSeq;
+    w.PresetName = presetName;
+    w.Size = std::min(GetSelectedMaterialResolution(), 512u);
+    w.Seed = GetSelectedMaterialSeed();
+    w.Channel = GetSelectedMaterialChannel();
+    {
+        std::lock_guard<std::mutex> lock(m_MatMutex);
+        m_MatQueue.erase(
+            std::remove_if(m_MatQueue.begin(), m_MatQueue.end(),
+                           [](const MaterialWorkItem& item) { return item.IsPreview; }),
+            m_MatQueue.end());
+        m_MatQueue.push_front(std::move(w));
+    }
+    m_MatCv.notify_one();
+}
+
+void ProcThreeTreeStudioPanel::EnsureMaterialWorkerStarted()
+{
+    std::lock_guard<std::mutex> lock(m_MatMutex);
+    if (m_MatWorker.joinable() || m_MatStop)
+        return;
+    m_MatWorker = std::thread([this]() {
+        for (;;)
+        {
+            MaterialWorkItem item{};
+            {
+                std::unique_lock<std::mutex> lk(m_MatMutex);
+                m_MatCv.wait(lk, [this]() { return m_MatStop || !m_MatQueue.empty(); });
+                if (m_MatStop)
+                    return;
+                item = std::move(m_MatQueue.front());
+                m_MatQueue.pop_front();
+            }
+
+            if (item.IsPreview)
+            {
+                if (item.Seq != m_MatPreviewSeq)
+                    continue;
+                std::filesystem::path previewPath;
+                bool ok = false;
+                if (item.Channel == "material")
+                    ok = ProcThreeTreeAssetExporter::EnsureMatsynthPreviewMaterial(
+                        item.PresetName, item.Size, item.Seed, previewPath);
+                else
+                    ok = ProcThreeTreeAssetExporter::EnsureMatsynthChannelPreview(
+                        item.PresetName, item.Size, item.Seed, item.Channel, previewPath);
+                if (ok && item.Seq == m_MatPreviewSeq)
+                {
+                    GetPostHandle().Post([this, seq = item.Seq, previewPath]() {
+                        if (seq != m_MatPreviewSeq)
+                            return;
+                        EnsurePreviewSourceRegistered();
+                        Editor::EditorSceneCommands::Get().RegisterImportedAssets({previewPath});
+                        Editor::EditorSceneCommands::Get().SetAssetPreview(previewPath, true);
+                    });
+                }
+            }
+            else
+            {
+                std::filesystem::path thumbPath;
+                if (ProcThreeTreeAssetExporter::EnsureMatsynthThumbnail(item.PresetName, item.Seed, thumbPath))
+                {
+                    GetPostHandle().Post([this, presetName = item.PresetName, thumbPath]() {
+                        for (const auto& [name, thumb] : m_MatThumbs)
+                        {
+                            if (name == presetName && thumb)
+                            {
+                                UI::Layout::SetBackgroundPath(*thumb, thumbPath.string());
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    });
+}
+
+void ProcThreeTreeStudioPanel::StopMaterialWorker()
+{
+    std::thread toJoin;
+    {
+        std::lock_guard<std::mutex> lock(m_MatMutex);
+        m_MatStop = true;
+        m_MatQueue.clear();
+        toJoin = std::move(m_MatWorker);
+    }
+    m_MatCv.notify_all();
+    if (toJoin.joinable())
+        toJoin.join();
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

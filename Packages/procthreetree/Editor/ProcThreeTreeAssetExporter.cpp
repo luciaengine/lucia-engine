@@ -1,8 +1,15 @@
 #include "ProcThreeTreeAssetExporter.h"
 
+#include "Assets/MaterialAsset.h"
+#include "Core/ApplicationPaths.h"
+#include "Core/Engine.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "Image/Decode.h"
 #include "ProcThreeTreeGlbExporter.h"
+#include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeRuntime.h"
+#include "ProcThreeTreeThumbnails.h"
+#include "Rendering/Materials/MaterialDocument.h"
 
 #include <nlohmann/json.hpp>
 
@@ -408,6 +415,371 @@ bool ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(const std::string& speci
     if (ok)
         PrunePreviewCacheIfNeeded();
     return ok;
+}
+
+namespace
+{
+
+bool WriteRgba8Tga(const std::filesystem::path& path, uint32_t width, uint32_t height, const uint8_t* rgba8)
+{
+    if (!rgba8 || width == 0 || height == 0)
+        return false;
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+        return false;
+
+    uint8_t header[18]{};
+    header[2] = 2;
+    header[12] = static_cast<uint8_t>(width & 0xFFu);
+    header[13] = static_cast<uint8_t>((width >> 8) & 0xFFu);
+    header[14] = static_cast<uint8_t>(height & 0xFFu);
+    header[15] = static_cast<uint8_t>((height >> 8) & 0xFFu);
+    header[16] = 32;
+    header[17] = 0x28;
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+
+    const size_t pixels = static_cast<size_t>(width) * height;
+    std::vector<uint8_t> bgra(pixels * 4u);
+    for (size_t i = 0; i < pixels; ++i)
+    {
+        bgra[i * 4u + 0u] = rgba8[i * 4u + 2u];
+        bgra[i * 4u + 1u] = rgba8[i * 4u + 1u];
+        bgra[i * 4u + 2u] = rgba8[i * 4u + 0u];
+        bgra[i * 4u + 3u] = rgba8[i * 4u + 3u];
+    }
+    out.write(reinterpret_cast<const char*>(bgra.data()), static_cast<std::streamsize>(bgra.size()));
+    return out.good();
+}
+
+bool WriteHeightU16AsGrayTga(const std::filesystem::path& path,
+                             uint32_t width,
+                             uint32_t height,
+                             const std::vector<uint16_t>& heightU16)
+{
+    const size_t pixels = static_cast<size_t>(width) * height;
+    if (heightU16.size() < pixels || pixels == 0)
+        return false;
+    std::vector<uint8_t> rgba(pixels * 4u);
+    for (size_t i = 0; i < pixels; ++i)
+    {
+        const uint8_t g = static_cast<uint8_t>(heightU16[i] >> 8u);
+        rgba[i * 4u + 0u] = g;
+        rgba[i * 4u + 1u] = g;
+        rgba[i * 4u + 2u] = g;
+        rgba[i * 4u + 3u] = 255u;
+    }
+    return WriteRgba8Tga(path, width, height, rgba.data());
+}
+
+std::string MakeRelativeTexturePath(const std::filesystem::path& filePath,
+                                    const std::filesystem::path& projectAssetsDir)
+{
+    std::error_code ec;
+    if (!projectAssetsDir.empty())
+    {
+        const auto rel = std::filesystem::relative(filePath, projectAssetsDir.parent_path(), ec);
+        if (!ec && !rel.empty() && rel.generic_string().rfind("..", 0) != 0)
+            return rel.generic_string();
+    }
+    return filePath.filename().generic_string();
+}
+
+void BindTextureSlot(MaterialDocument& doc,
+                     const char* slot,
+                     const std::filesystem::path& filePath,
+                     const std::filesystem::path& projectAssetsDir)
+{
+    const std::string relPath = MakeRelativeTexturePath(filePath, projectAssetsDir);
+    doc.texturePaths[slot] = relPath;
+
+    if (auto guid = EngineCore::GetInstance().GetAssetManager().GetRegistry().GetAssetGUID(filePath); !guid.IsNull())
+    {
+        doc.textures[slot] = guid.ToString();
+        return;
+    }
+    doc.textures[slot] = relPath;
+}
+
+std::filesystem::path ResolvePackageCatalogAtlasPath(int32_t page)
+{
+    const std::string fileName = "catalog_thumbs_" + std::to_string(page) + ".png";
+    const std::filesystem::path rel = std::filesystem::path("Packages") / "procthreetree" /
+                                      "Assets" / "Editor" / "UI" / "Thumbnails" / fileName;
+    std::error_code ec;
+    const std::filesystem::path root = EngineCore::GetInstance().GetAssetManager().GetSourceRoot("procthreetree");
+    if (!root.empty())
+    {
+        const std::filesystem::path candidate = root / "Editor" / "UI" / "Thumbnails" / fileName;
+        if (std::filesystem::exists(candidate, ec) && !ec)
+            return candidate;
+    }
+    const std::filesystem::path fromSource = std::filesystem::path(GE_PROCTHREETREE_SOURCE_ROOT) / rel;
+    if (std::filesystem::exists(fromSource, ec) && !ec)
+        return fromSource;
+    return {};
+}
+
+} // namespace
+
+ExportOutputSummary ProcThreeTreeAssetExporter::BakeMatsynthMaterial(const std::filesystem::path& projectAssetsDir,
+                                                                     const std::string& presetName,
+                                                                     uint32_t size,
+                                                                     uint64_t seed,
+                                                                     const std::filesystem::path& customOutDir)
+{
+    ExportOutputSummary summary{};
+    if (!ProcThreeTree::IsMatsynthAvailable())
+    {
+        summary.Message = "Matsynth backend is not available in this build.";
+        return summary;
+    }
+
+    const std::string slug = SlugifyName(presetName);
+    const uint32_t clampedSize = ProcThreeTree::ClampMatsynthSize(size);
+    summary.OutputDirectory = customOutDir.empty()
+                                  ? (projectAssetsDir / "PresetLibrary" / "Materials" / slug)
+                                  : customOutDir;
+
+    ProcThreeTree::MatsynthMaterialResult mat{};
+    std::string error;
+    if (!ProcThreeTree::GenerateMatsynthMaterial(presetName, clampedSize, seed, mat, error))
+    {
+        summary.Message = "Matsynth bake failed: " + error;
+        return summary;
+    }
+
+    const auto albedoPath = summary.OutputDirectory / (slug + "_albedo.tga");
+    const auto normalPath = summary.OutputDirectory / (slug + "_normal.tga");
+    const auto ormPath = summary.OutputDirectory / (slug + "_orm.tga");
+    const auto heightPath = summary.OutputDirectory / (slug + "_height.tga");
+    const auto matPath = summary.OutputDirectory / (slug + ".material");
+
+    std::vector<std::filesystem::path> texFiles;
+    if (WriteTextureTga(albedoPath, mat.Maps.Albedo))
+        texFiles.push_back(albedoPath);
+    if (WriteTextureTga(normalPath, mat.Maps.Normal))
+        texFiles.push_back(normalPath);
+    if (WriteTextureTga(ormPath, mat.Maps.Orm))
+        texFiles.push_back(ormPath);
+    if (WriteHeightU16AsGrayTga(heightPath, mat.Size, mat.Size, mat.HeightU16))
+        texFiles.push_back(heightPath);
+
+    if (texFiles.empty())
+    {
+        summary.Message = "Failed to write Matsynth texture maps to " + summary.OutputDirectory.string();
+        return summary;
+    }
+
+    if (customOutDir.empty())
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(texFiles);
+
+    std::string displayName = presetName;
+    if (const auto info = ProcThreeTree::FindMatsynthPreset(presetName))
+        displayName = info->DisplayName;
+
+    MaterialDocument doc = MaterialDocument::CreateDefaultPBR(displayName);
+    doc.properties["metallic"] = 0.0f;
+    doc.properties["roughness"] = 1.0f;
+    doc.properties["reliefDepth"] = 0.02f;
+    BindTextureSlot(doc, "albedoMap", albedoPath, projectAssetsDir);
+    BindTextureSlot(doc, "normalMap", normalPath, projectAssetsDir);
+    BindTextureSlot(doc, "metallicRoughnessMap", ormPath, projectAssetsDir);
+    BindTextureSlot(doc, "aoMap", ormPath, projectAssetsDir);
+    BindTextureSlot(doc, "heightMap", heightPath, projectAssetsDir);
+
+    const std::string matText = SerializeMaterialDocument(doc).dump(2) + "\n";
+    summary.WrittenFiles = texFiles;
+    if (WriteTextFile(matPath, matText))
+    {
+        summary.WrittenFiles.push_back(matPath);
+        summary.PrimaryAssetPath = matPath;
+        if (customOutDir.empty())
+            Editor::EditorSceneCommands::Get().RegisterImportedAssets({matPath});
+        summary.Success = true;
+        summary.Message = "Baked " + displayName + " (" + std::to_string(clampedSize) + "px) to " +
+                          summary.OutputDirectory.string();
+    }
+    else
+    {
+        summary.Message = "Failed to write material file " + matPath.string();
+    }
+    return summary;
+}
+
+std::filesystem::path ProcThreeTreeAssetExporter::ResolveMatsynthThumbPath(const std::string& presetName, uint64_t seed)
+{
+    const std::string slug = SlugifyName(presetName);
+    return ResolvePreviewCacheDir() / "matsynth_thumbs" / (slug + "_" + std::to_string(seed) + ".tga");
+}
+
+bool ProcThreeTreeAssetExporter::EnsureMatsynthThumbnail(const std::string& presetName,
+                                                         uint64_t seed,
+                                                         std::filesystem::path& outThumbPath,
+                                                         std::string* outError)
+{
+    outThumbPath = ResolveMatsynthThumbPath(presetName, seed);
+    std::error_code ec;
+    if (std::filesystem::exists(outThumbPath, ec) && !ec && std::filesystem::file_size(outThumbPath, ec) > 0 && !ec)
+        return true;
+
+    ProcThreeTree::MatsynthMaterialResult mat{};
+    std::string err;
+    if (!ProcThreeTree::GenerateMatsynthMaterial(presetName, 128u, seed, mat, err))
+    {
+        if (outError)
+            *outError = err;
+        return false;
+    }
+    if (!WriteTextureTga(outThumbPath, mat.Maps.Albedo))
+    {
+        if (outError)
+            *outError = "Failed to write thumbnail TGA.";
+        return false;
+    }
+    return true;
+}
+
+bool ProcThreeTreeAssetExporter::EnsureMatsynthPreviewMaterial(const std::string& presetName,
+                                                               uint32_t size,
+                                                               uint64_t seed,
+                                                               std::filesystem::path& outMaterialPath,
+                                                               std::string* outError)
+{
+    const std::string slug = SlugifyName(presetName);
+    const uint32_t clampedSize = ProcThreeTree::ClampMatsynthSize(size);
+    const std::filesystem::path dir =
+        ResolvePreviewCacheDir() / "matsynth_preview" /
+        (slug + "_" + std::to_string(clampedSize) + "_" + std::to_string(seed));
+    outMaterialPath = dir / (slug + ".material");
+    std::error_code ec;
+    if (std::filesystem::exists(outMaterialPath, ec) && !ec && std::filesystem::file_size(outMaterialPath, ec) > 0 && !ec)
+        return true;
+
+    const ExportOutputSummary baked = BakeMatsynthMaterial({}, presetName, clampedSize, seed, dir);
+    if (!baked.Success)
+    {
+        if (outError)
+            *outError = baked.Message;
+        return false;
+    }
+    outMaterialPath = baked.PrimaryAssetPath;
+    return true;
+}
+
+bool ProcThreeTreeAssetExporter::EnsureMatsynthChannelPreview(const std::string& presetName,
+                                                              uint32_t size,
+                                                              uint64_t seed,
+                                                              const std::string& channel,
+                                                              std::filesystem::path& outImagePath,
+                                                              std::string* outError)
+{
+    const std::string slug = SlugifyName(presetName);
+    const uint32_t clampedSize = ProcThreeTree::ClampMatsynthSize(size);
+    const std::string ch = SlugifyName(channel);
+    outImagePath = ResolvePreviewCacheDir() / "matsynth_channels" /
+                   (slug + "_" + std::to_string(clampedSize) + "_" + std::to_string(seed) + "_" + ch + ".tga");
+    std::error_code ec;
+    if (std::filesystem::exists(outImagePath, ec) && !ec && std::filesystem::file_size(outImagePath, ec) > 0 && !ec)
+        return true;
+
+    ProcThreeTree::MatsynthMaterialResult mat{};
+    std::string err;
+    if (!ProcThreeTree::GenerateMatsynthMaterial(presetName, clampedSize, seed, mat, err))
+    {
+        if (outError)
+            *outError = err;
+        return false;
+    }
+
+    if (ch == "albedo")
+        return WriteTextureTga(outImagePath, mat.Maps.Albedo);
+    if (ch == "normal")
+        return WriteTextureTga(outImagePath, mat.Maps.Normal);
+    if (ch == "height")
+        return WriteHeightU16AsGrayTga(outImagePath, mat.Size, mat.Size, mat.HeightU16);
+
+    const auto& ormMip = mat.Maps.Orm.Mips.front();
+    const size_t pixels = static_cast<size_t>(ormMip.Width) * ormMip.Height;
+    const size_t srcOffset = (ch == "ao") ? 0u : 1u; // R=AO, G=Roughness
+    std::vector<uint8_t> gray(pixels * 4u);
+    for (size_t i = 0; i < pixels; ++i)
+    {
+        const uint8_t v = ormMip.Data[i * 4u + srcOffset];
+        gray[i * 4u + 0u] = v;
+        gray[i * 4u + 1u] = v;
+        gray[i * 4u + 2u] = v;
+        gray[i * 4u + 3u] = 255u;
+    }
+    return WriteRgba8Tga(outImagePath, ormMip.Width, ormMip.Height, gray.data());
+}
+
+std::filesystem::path ProcThreeTreeAssetExporter::ResolveSpeciesThumbPath(int32_t catalogId)
+{
+    return ResolvePreviewCacheDir() / "species_thumbs" / (std::to_string(catalogId) + ".tga");
+}
+
+bool ProcThreeTreeAssetExporter::EnsureSpeciesThumbnail(int32_t catalogId,
+                                                        std::filesystem::path& outThumbPath,
+                                                        std::string* outError)
+{
+    outThumbPath = ResolveSpeciesThumbPath(catalogId);
+    std::error_code ec;
+    if (std::filesystem::exists(outThumbPath, ec) && !ec && std::filesystem::file_size(outThumbPath, ec) > 0 && !ec)
+        return true;
+
+    const auto slot = ProcThreeTree::TryResolveCatalogThumbSlot(catalogId);
+    if (!slot.has_value())
+    {
+        if (outError)
+            *outError = "Catalog ID out of range.";
+        return false;
+    }
+
+    const std::filesystem::path atlasPath = ResolvePackageCatalogAtlasPath(slot->Page);
+    if (atlasPath.empty())
+    {
+        if (outError)
+            *outError = "Species thumbnail atlas not found.";
+        return false;
+    }
+
+    std::ifstream in(atlasPath, std::ios::binary | std::ios::ate);
+    if (!in.is_open())
+        return false;
+    const std::streamsize fileSize = in.tellg();
+    if (fileSize <= 0)
+        return false;
+    std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
+    in.seekg(0, std::ios::beg);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), fileSize))
+        return false;
+
+    const Image::Image8 atlas = Image::Decode8(bytes, atlasPath.string(), Image::DecodeChannels::Rgba);
+    if (!atlas.Valid || atlas.Channels != 4)
+    {
+        if (outError)
+            *outError = "Failed to decode thumbnail atlas PNG.";
+        return false;
+    }
+
+    const uint32_t tileSize = static_cast<uint32_t>(ProcThreeTree::kCatalogThumbTileSizePx);
+    const uint32_t srcX = static_cast<uint32_t>(slot->Col) * tileSize;
+    const uint32_t srcY = static_cast<uint32_t>(slot->Row) * tileSize;
+    if (srcX + tileSize > atlas.Width || srcY + tileSize > atlas.Height)
+    {
+        return false;
+    }
+
+    std::vector<uint8_t> tile(static_cast<size_t>(tileSize) * tileSize * 4u);
+    const uint8_t* srcData = atlas.Pixels.data();
+    const size_t srcStride = static_cast<size_t>(atlas.Width) * 4u;
+    const size_t dstStride = static_cast<size_t>(tileSize) * 4u;
+    for (uint32_t y = 0; y < tileSize; ++y)
+        std::memcpy(tile.data() + y * dstStride, srcData + (srcY + y) * srcStride + srcX * 4u, dstStride);
+
+    return WriteRgba8Tga(outThumbPath, tileSize, tileSize, tile.data());
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

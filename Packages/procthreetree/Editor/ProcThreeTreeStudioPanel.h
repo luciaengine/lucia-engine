@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeTypes.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/UIManagerRef.h"
@@ -42,6 +43,9 @@ public:
 
     void OnPostLayout() override;
 
+    /// Queues a tab + preset focus for the next bind/reconcile or active panel instance.
+    static void RequestFocusPreset(const std::string& tabId, const std::string& presetName);
+
 protected:
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
@@ -77,6 +81,18 @@ private:
     void StopPreviewWorker();
     void ApplyPreviewGlbOnUiThread(uint64_t seq, const std::filesystem::path& glbPath);
 
+    // Materials tab (Matsynth)
+    void RefreshMaterials();
+    void SelectMaterialPreset(const std::string& presetName);
+    void RequestMaterialPreview(const std::string& presetName);
+    void EnsureMaterialWorkerStarted();
+    void StopMaterialWorker();
+    uint32_t GetSelectedMaterialResolution() const;
+    uint64_t GetSelectedMaterialSeed() const;
+    std::string GetSelectedMaterialChannel() const;
+    void SetMaterialStatus(const std::string& msg);
+    void ConsumePendingFocusPreset();
+
     // Controls
     WeakRef<Label> m_LibCountLabel;
     WeakRef<ScrollView> m_LibScroll;
@@ -111,6 +127,14 @@ private:
     WeakRef<Dropdown> m_ShaderPreset;
     WeakRef<TextArea> m_ShaderJson;
     WeakRef<Label> m_ExportStatus;
+
+    WeakRef<Dropdown> m_MatCategory;
+    WeakRef<Dropdown> m_MatRes;
+    WeakRef<IntField> m_MatSeed;
+    WeakRef<Dropdown> m_MatChannel;
+    WeakRef<Label> m_MatCount;
+    WeakRef<Label> m_MatStatus;
+    WeakRef<UIElement> m_MatGrid;
 
     struct CatalogSlot
     {
@@ -177,6 +201,26 @@ private:
     std::chrono::steady_clock::time_point m_PrewarmNotBefore{};
     bool m_PreviewStop = false;
     uint64_t m_PreviewRequestSeq = 0;
+
+    struct MaterialWorkItem
+    {
+        bool IsPreview = false;
+        uint64_t Seq = 0;
+        std::string PresetName;
+        uint32_t Size = 512;
+        uint64_t Seed = 1;
+        std::string Channel;
+    };
+    std::vector<ProcThreeTree::MatsynthPresetInfo> m_FilteredMaterials;
+    std::vector<std::pair<std::string, UIElement*>> m_MatCards;
+    std::vector<std::pair<std::string, UIElement*>> m_MatThumbs;
+    std::string m_SelectedMaterial;
+    std::mutex m_MatMutex;
+    std::condition_variable m_MatCv;
+    std::thread m_MatWorker;
+    std::deque<MaterialWorkItem> m_MatQueue;
+    bool m_MatStop = false;
+    uint64_t m_MatPreviewSeq = 0;
 };
 
 } // namespace GameEngine::ProcThreeTreeEditor

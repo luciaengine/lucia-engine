@@ -63,6 +63,12 @@ _ge_notice_copy(
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/ThreeJS-MIT.txt"
     "${GE_NOTICES_DEST}/ProcThreeTree/ThreeJS-MIT.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt"
+    "${GE_NOTICES_DEST}/ProcThreeTree/Matsynth-MPL-2.0.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/procthreetree/Licenses/Matsynth-NOTICE.txt"
+    "${GE_NOTICES_DEST}/ProcThreeTree/Matsynth-NOTICE.txt")
 
 # The desktop WebGPU backend and SDK shader cook share the pinned web toolchain.
 # Keep its full permission texts with the shipped notices, including Rust dependencies.

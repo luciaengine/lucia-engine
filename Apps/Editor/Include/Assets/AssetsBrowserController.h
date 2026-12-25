@@ -21,6 +21,7 @@
 #include <optional>
 #include "Assets/Polyhaven/PolyhavenService.h"
 #include "Types/FlatMap.h"
+#include "Types/ScopedSubscription.h"
 #include "Types/StringHash.h"
 #include "Types/StringId.h"
 #include "Types/Types.h"
@@ -230,6 +231,10 @@ private:
 
     // Show context menu for a Polyhaven online asset (shared by grid and list views).
     void ShowPolyhavenContextMenu(const std::filesystem::path& itemPath, float x, float y);
+    void SelectVirtualLibraryFolder(const std::string& libraryId, const std::string& folderPath);
+    void ShowVirtualLibraryContextMenu(const std::string& virtualUri, float x, float y);
+    bool HandleVirtualLibraryActivation(const std::string& virtualUri);
+    void ClearActiveVirtualLibrary();
 
     // Reload the file's directory, then select and scroll to it; `onSelected` runs
     // once the selection landed. For files newer than the provider's listing.
@@ -470,6 +475,12 @@ private:
     /// Tracks manifest progress, not row count (thumbnail downloads can temporarily skip rows).
     size_t m_PolyhavenManifestFetchedEnd = 0;
     std::atomic<bool> m_PolyhavenLoadMoreInProgress{false};
+
+    // Active virtual library (registered via EditorAssetsVirtualLibraryRegistry)
+    ScopedSubscription m_VirtualLibrarySub;
+    std::string m_ActiveVirtualLibraryId;
+    std::string m_ActiveVirtualFolderPath;
+    std::atomic<uint64_t> m_VirtualLibraryLoadGeneration{0};
 
     // Shared flag so detached background threads can detect controller destruction.
     // Serializes worker posting with destruction of the controller/UI tree.

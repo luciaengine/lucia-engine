@@ -2837,6 +2837,7 @@ add_test(NAME ProjectPickerModalTests
 add_executable(AssetsListDimensionsTests
 	AssetsListDimensionsTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorAssetsVirtualLibraryRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolderManager.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/MissingAssetTracker.cpp
@@ -2863,6 +2864,39 @@ add_test(NAME AssetsListDimensionsTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:AssetsListDimensionsTests>
 		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:AssetsListDimensionsTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
+
+add_executable(AssetsVirtualLibraryTests
+	AssetsVirtualLibraryTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Registries/EditorAssetsVirtualLibraryRegistry.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolderManager.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/MissingAssetTracker.cpp
+)
+target_include_directories(AssetsVirtualLibraryTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Engine/Tests
+)
+target_link_libraries(AssetsVirtualLibraryTests PRIVATE
+	Engine
+	EditorSDK
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(AssetsVirtualLibraryTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(AssetsVirtualLibraryTests)
+ge_stage_runtime_dependencies(AssetsVirtualLibraryTests)
+add_dependencies(AssetsVirtualLibraryTests StageTestAssets)
+add_test(NAME AssetsVirtualLibraryTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:AssetsVirtualLibraryTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:AssetsVirtualLibraryTests>
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 

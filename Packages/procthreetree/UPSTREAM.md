@@ -16,6 +16,9 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 - **English prompt model:** Fine-tuned Google BERT-Tiny, Apache 2.0 (`Licenses/BERT-Tiny-Apache-2.0.txt`, `Licenses/BERT-Tiny-NOTICE.md`)
 - **Field study reference data:** CC BY 4.0 (`Licenses/Studies-NOTICE.md`)
 - **Bundled Three.js math/geometry library:** MIT (`Licenses/ThreeJS-MIT.txt`)
+- **Matsynth procedural PBR materials repository:** `https://github.com/xirtus/Matsynth`
+- **Pinned Matsynth commit:** `93e0d5363bc72dc871d7b28cd8d11668e48aa22f` (2026-12-25)
+- **Matsynth license:** MPL-2.0 file-scope copyleft isolated under `Rust/matsynth/` and `Rust/matsynth-ffi/` (`Licenses/Matsynth-MPL-2.0.txt`, `Licenses/Matsynth-NOTICE.txt`)
 
 ## Verbatim Synced Files
 

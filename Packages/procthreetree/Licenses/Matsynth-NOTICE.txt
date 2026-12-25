@@ -1,0 +1,34 @@
+Matsynth
+========
+
+Upstream repository: https://github.com/xirtus/Matsynth
+Pinned commit:       93e0d5363bc72dc871d7b28cd8d11668e48aa22f (2026-12-25)
+License:             Mozilla Public License Version 2.0 (MPL-2.0)
+
+Scope in Lucia Engine
+---------------------
+The MPL-2.0 license applies strictly at file level to the Rust crate and C ABI
+wrapper located under:
+
+  Packages/procthreetree/Rust/matsynth/
+  Packages/procthreetree/Rust/matsynth-ffi/
+
+Verbatim source files for all MPL-2.0 covered components are kept directly in
+those directories in this repository. The full text of the MPL-2.0 license is
+provided in Matsynth-MPL-2.0.txt alongside this notice.
+
+Local modifications to upstream packaging:
+- Omitted upstream binary targets, GPU example targets, and optional wgpu /
+  bytemuck dependencies from Rust/matsynth/Cargo.toml so the library builds
+  statically with minimal dependencies.
+- Added Rust/matsynth-ffi/ to expose a panic-safe C ABI for preset enumeration,
+  procedural PBR texture generation, and reactive surface events.
+
+Transitive Rust crate dependencies (via Cargo.lock)
+---------------------------------------------------
+Matsynth depends on `image` 0.25.10 (default-features = false, features =
+["png", "jpeg"]) and its transitive crates: adler2, autocfg, bitflags,
+byteorder-lite, bytemuck, cfg-if, crc32fast, fdeflate, flate2, miniz_oxide,
+moxcms, num-traits, png, pxfm, simd-adler32, zlib-rs, zune-core, zune-jpeg.
+These crates are licensed under MIT, Apache-2.0, Zlib, or BSD-compatible
+permissive licenses as declared in each crate's manifest.

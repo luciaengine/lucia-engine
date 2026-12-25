@@ -1,10 +1,10 @@
 {
   "name": "procthreetree",
   "version": "2.26.0",
-  "displayName": "Tree Generator",
+  "displayName": "Preset Library",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Generate procedural trees, shrubs, wildflowers, crops, ferns, fungi, grass tiles, hanging plants, rocks, and minerals from editable recipes. Includes 2,237+ species presets, local English prompt generation, forest scattering, native PBR shaders, LODs, colliders, and asset export. Includes MIT-licensed modules from ProcThreeTree and treegen-native; not affiliated with their upstream authors.",
+  "description": "Browse and generate procedural trees, shrubs, wildflowers, crops, ferns, fungi, grass tiles, hanging plants, rocks, minerals, and tileable PBR materials from editable recipes. Includes 2,237+ species presets, 124 offline Matsynth PBR material presets, local English prompt generation, forest scattering, native PBR shaders, LODs, colliders, and asset export. Includes MIT-licensed modules from ProcThreeTree and treegen-native and MPL-2.0-licensed Matsynth (Rust); not affiliated with their upstream authors.",
   "enabledByDefault": true,
   "assets": "Assets/",
   "modules": [

@@ -1281,6 +1281,7 @@ set(EDITOR_SDK_SOURCES
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
 	Source/Editor/Registries/EditorAssistantBridge.cpp
+	Source/Editor/Registries/EditorAssetsVirtualLibraryRegistry.cpp
 	Source/Editor/Registries/EditorModelGeneratorRegistry.cpp
 	# The debug-server reply format: package debug methods refuse with it too.
 	Source/DebugServer/DebugServerReply.cpp

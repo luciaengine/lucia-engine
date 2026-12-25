@@ -39,6 +39,7 @@
 #include "AssetCore/GUID.h"
 
 #include "Platform/Shell.h"
+#include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "EditorContextMenu/UIContextMenu.h"
@@ -257,7 +258,9 @@ namespace
     static bool IsAssetBrowserVirtualPath(const std::filesystem::path& p)
     {
         const std::string s = NormalizeVirtualAssetPathString(p);
-        return s.rfind("online://", 0) == 0 || s.rfind("polyhaven://", 0) == 0;
+        return s.rfind("online://", 0) == 0 ||
+               s.rfind("polyhaven://", 0) == 0 ||
+               Editor::EditorAssetsVirtualLibraryRegistry::Get().IsVirtualUri(s);
     }
 
     static bool IsCopyDrop(int mods)
@@ -1041,6 +1044,16 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
 
     m_Polyhaven = std::make_unique<PolyhavenService>();
     m_TreeProvider = std::make_unique<AssetsTreeDataProvider>();
+    m_VirtualLibrarySub = Editor::EditorAssetsVirtualLibraryRegistry::Get().SubscribeChanged(
+        [this, alive = m_Alive, post = PostHandleFor(m_Tree)]() {
+            post.Post([this, alive]() {
+                if (!alive->load(std::memory_order_acquire) || !m_TreeProvider)
+                    return;
+                m_TreeProvider->RefreshVirtualLibraries();
+                if (m_Tree)
+                    m_Tree->RefreshFromProvider();
+            });
+        });
     m_GridProvider = std::make_unique<AssetsGridDataProvider>();
     m_GridProvider->SetAssetRegistry(&EngineCore::GetInstance().GetAssetManager().GetRegistry());
     m_GridProvider->SetTagSortKeyResolver([](const std::filesystem::path& p) {
@@ -1093,7 +1106,32 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         paths.reserve(ids.size());
         for (auto raw : ids)
         {
-            std::filesystem::path p = m_GridProvider->GetPath(static_cast<GridId>(raw));
+            const GridId gid = static_cast<GridId>(raw);
+            const std::string vUri = m_GridProvider->GetVirtualUri(gid);
+            if (!vUri.empty())
+            {
+                if (ids.size() == 1 && !m_GridProvider->IsDirectory(gid))
+                {
+                    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(vUri))
+                    {
+                        const UI::UiPostHandle post = PostHandleFor(
+                            m_Grid ? static_cast<UIElement*>(m_Grid) : static_cast<UIElement*>(m_List));
+                        auto alive = m_Alive;
+                        lib->OnSelectItem(vUri, [post, alive](const std::filesystem::path& previewPath) {
+                            if (previewPath.empty() || !alive->load(std::memory_order_acquire))
+                                return;
+                            post.Post([alive, previewPath]() {
+                                if (!alive->load(std::memory_order_acquire))
+                                    return;
+                                Editor::EditorSceneCommands::Get().RegisterImportedAssets({previewPath});
+                                Editor::EditorSceneCommands::Get().SetAssetPreview(previewPath, true);
+                            });
+                        });
+                    }
+                }
+                continue;
+            }
+            std::filesystem::path p = m_GridProvider->GetPath(gid);
             if (IsAssetBrowserVirtualPath(p))
                 continue;
             // For downloaded Polyhaven items, resolve the actual model file
@@ -1222,8 +1260,18 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 return;
             }
             
+            // Virtual library node (registered via EditorAssetsVirtualLibraryRegistry)
+            if (m_TreeProvider->IsVirtualLibraryNode(id)) {
+                std::string libId, folderPath;
+                if (m_TreeProvider->GetVirtualLibraryNodeInfo(id, libId, folderPath)) {
+                    SelectVirtualLibraryFolder(libId, folderPath);
+                    return;
+                }
+            }
+
             // Online Assets section: show child nodes (e.g. "Polyhaven") as virtual folders
             if (m_TreeProvider->IsOnlineAssetsSection(id)) {
+                ClearActiveVirtualLibrary();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
                 m_PolyhavenTypeKey.clear();
@@ -1292,10 +1340,11 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             
             auto path = m_TreeProvider->GetPath(id);
             if (!path.empty() && m_Tree) {
-                // Clear smart folder / Polyhaven selection
+                // Clear smart folder / Polyhaven / virtual library selection
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
                 m_PolyhavenTypeKey.clear();
+                ClearActiveVirtualLibrary();
                 
                 // Show the selected folder in inspector
                 if (m_OnSelectAssets && m_InspectorAssetFireSuppressionDepth == 0) {
@@ -1609,6 +1658,27 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             const auto ids = m_ItemSelection->GetSelection();
             if (ids.empty())
                 return {};
+
+            if (!m_ActiveVirtualLibraryId.empty())
+            {
+                std::vector<std::string> uris;
+                uris.reserve(ids.size());
+                for (auto id : ids)
+                {
+                    const GridId gid = static_cast<GridId>(id);
+                    if (m_GridProvider->IsDirectory(gid))
+                        continue;
+                    std::string uri = m_GridProvider->GetVirtualUri(gid);
+                    if (!uri.empty())
+                        uris.push_back(std::move(uri));
+                }
+                if (!uris.empty())
+                {
+                    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId))
+                        return lib->BuildDragPayload(uris);
+                }
+                return {};
+            }
 
             // When browsing Polyhaven online assets, support single and multi-select drag.
             // If ALL selected items are already downloaded, create an AssetPathsDragPayload
@@ -2124,6 +2194,9 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         m_Grid->SetOnItemActivated([this](GridId id)
                                    {
 		            if (!m_GridProvider || (!m_Grid && !m_Tree)) return;
+		            const std::string vUri = m_GridProvider->GetVirtualUri(id);
+		            if (!vUri.empty() && HandleVirtualLibraryActivation(vUri))
+		                return;
 		            auto p = m_GridProvider->GetPath(id);
 		            std::string ps = NormalizeVirtualAssetPathString(p);
 		            Logger::Log::Info("Grid double-click: id={} path='{}' isDir={}", id, ps, m_GridProvider->IsDirectory(id));
@@ -2249,6 +2322,13 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                                  {
 	            if (!m_GridProvider || !m_Context) return;
 
+                if (!m_ActiveVirtualLibraryId.empty())
+                {
+                    const std::string vUri = (id != 0) ? m_GridProvider->GetVirtualUri(id) : std::string{};
+                    ShowVirtualLibraryContextMenu(vUri, x, y);
+                    return;
+                }
+
                 // Polyhaven remote items get a dedicated context menu (before m_ContextMenu guard).
                 if (id != 0 && !m_PolyhavenTypeKey.empty())
                 {
@@ -2370,6 +2450,27 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             const auto ids = m_ItemSelection->GetSelection();
             if (ids.empty())
                 return {};
+
+            if (!m_ActiveVirtualLibraryId.empty())
+            {
+                std::vector<std::string> uris;
+                uris.reserve(ids.size());
+                for (auto id : ids)
+                {
+                    const ListId lid = static_cast<ListId>(id);
+                    if (m_ListProvider->IsDirectory(lid))
+                        continue;
+                    std::string uri = m_ListProvider->GetVirtualUri(lid);
+                    if (!uri.empty())
+                        uris.push_back(std::move(uri));
+                }
+                if (!uris.empty())
+                {
+                    if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId))
+                        return lib->BuildDragPayload(uris);
+                }
+                return {};
+            }
 
             // When browsing Polyhaven online assets in list view, same multi-select
             // logic as grid: all-downloaded → AssetPathsDragPayload, otherwise → OnlineAssetDragPayload.
@@ -2528,6 +2629,9 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         m_List->SetOnItemActivated([this](ListId id)
         {
             if (!m_ListProvider) return;
+            const std::string vUri = m_ListProvider->GetVirtualUri(id);
+            if (!vUri.empty() && HandleVirtualLibraryActivation(vUri))
+                return;
             auto p = m_ListProvider->GetPath(id);
             std::string ps = NormalizeVirtualAssetPathString(p);
             if (ps == "polyhaven://loading")
@@ -2590,6 +2694,13 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
         m_List->SetOnContextMenu([this](ListId id, float x, float y)
         {
             if (!m_ListProvider || !m_Context) return;
+
+            if (!m_ActiveVirtualLibraryId.empty())
+            {
+                const std::string vUri = (id != 0) ? m_ListProvider->GetVirtualUri(id) : std::string{};
+                ShowVirtualLibraryContextMenu(vUri, x, y);
+                return;
+            }
 
             // Polyhaven remote items get a dedicated context menu.
             if (id != 0 && !m_PolyhavenTypeKey.empty())
@@ -3551,6 +3662,11 @@ void AssetsBrowserController::SetSearchQuery(const std::string& query,
             : std::filesystem::path{};
 
     m_SearchQuery = query;
+    if (!m_ActiveVirtualLibraryId.empty())
+    {
+        SelectVirtualLibraryFolder(m_ActiveVirtualLibraryId, m_ActiveVirtualFolderPath);
+        return;
+    }
     if (m_GridProvider)
         m_GridProvider->SetSearchQuery(m_SearchQuery);
     if (m_Grid)
@@ -5058,6 +5174,7 @@ void AssetsBrowserController::SelectSmartFolder(const std::string& smartFolderId
     }
 
     m_PolyhavenTypeKey.clear();
+    ClearActiveVirtualLibrary();
     ClearAssetItemSelectionForDatasetSwitch();
 
     if (m_SmartFolderController)
@@ -5469,6 +5586,147 @@ void AssetsBrowserController::ShowPolyhavenContextMenu(const std::filesystem::pa
     menu->Show(m_Context->MainWindow, static_cast<int>(x), static_cast<int>(y));
 }
 
+void AssetsBrowserController::ClearActiveVirtualLibrary()
+{
+    m_ActiveVirtualLibraryId.clear();
+    m_ActiveVirtualFolderPath.clear();
+    ++m_VirtualLibraryLoadGeneration;
+}
+
+void AssetsBrowserController::SelectVirtualLibraryFolder(const std::string& libraryId,
+                                                         const std::string& folderPath)
+{
+    if (!m_GridProvider)
+        return;
+    auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(libraryId);
+    if (!lib)
+        return;
+
+    if (m_SmartFolderController)
+        m_SmartFolderController->ClearSelection();
+    m_PolyhavenTypeKey.clear();
+    ClearAssetItemSelectionForDatasetSwitch();
+
+    m_ActiveVirtualLibraryId = libraryId;
+    m_ActiveVirtualFolderPath = folderPath;
+    const uint64_t gen = ++m_VirtualLibraryLoadGeneration;
+
+    const std::string scheme = lib->GetScheme();
+    std::filesystem::path parentVirtual;
+    if (!folderPath.empty())
+    {
+        const size_t slash = folderPath.rfind('/');
+        const std::string parentRel = (slash == std::string::npos) ? std::string{} : folderPath.substr(0, slash);
+        parentVirtual = std::filesystem::path(scheme + parentRel);
+    }
+
+    const auto listed = lib->ListItems(folderPath, m_SearchQuery);
+    std::vector<AssetsGridDataProvider::VirtualGridItem> gridItems;
+    gridItems.reserve(listed.size());
+    for (const auto& entry : listed)
+    {
+        AssetsGridDataProvider::VirtualGridItem gi{};
+        gi.VirtualUri = entry.VirtualUri;
+        gi.Label = entry.Label;
+        gi.TypeKey = entry.TypeKey;
+        gi.ThumbnailPath = entry.ThumbnailPath;
+        gi.IsDir = entry.IsFolder;
+        gridItems.push_back(std::move(gi));
+    }
+
+    m_GridProvider->LoadVirtualItems(gridItems, parentVirtual);
+    if (m_Grid)
+        m_Grid->RefreshFromProvider();
+    if (m_List && m_ListProvider)
+        m_List->RefreshFromProvider();
+
+    // Request lazy thumbnails for items missing a local thumbnail file.
+    const UI::UiPostHandle post = PostHandleFor(m_Grid ? static_cast<UIElement*>(m_Grid)
+                                                       : static_cast<UIElement*>(m_List));
+    auto alive = m_Alive;
+    for (const auto& entry : listed)
+    {
+        if (entry.IsFolder || !entry.ThumbnailPath.empty())
+            continue;
+        const std::string uri = entry.VirtualUri;
+        lib->RequestThumbnailAsync(uri, [this, alive, post, gen, uri](const std::filesystem::path& thumbPath) {
+            if (thumbPath.empty() || !alive->load(std::memory_order_acquire))
+                return;
+            post.Post([this, alive, gen, uri, thumbPath]() {
+                if (!alive->load(std::memory_order_acquire) || !m_GridProvider)
+                    return;
+                if (m_VirtualLibraryLoadGeneration.load(std::memory_order_acquire) != gen)
+                    return;
+                if (m_GridProvider->UpdateVirtualItemThumbnail(uri, thumbPath))
+                {
+                    if (m_Grid)
+                        m_Grid->RefreshFromProvider();
+                    if (m_List && m_ListProvider)
+                        m_List->RefreshFromProvider();
+                }
+            });
+        });
+    }
+}
+
+bool AssetsBrowserController::HandleVirtualLibraryActivation(const std::string& virtualUri)
+{
+    auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindByUri(virtualUri);
+    if (!lib)
+        return false;
+    const std::string scheme = lib->GetScheme();
+    const std::string libId = lib->GetId();
+    const std::string rel = virtualUri.size() >= scheme.size() ? virtualUri.substr(scheme.size()) : std::string{};
+
+    // Check if the URI corresponds to a folder node (including ".." navigation).
+    if (m_TreeProvider)
+    {
+        const TreeId nodeId = m_TreeProvider->FindVirtualLibraryNodeId(libId, rel);
+        if (nodeId != 0)
+        {
+            if (m_Tree && m_TreeSelection)
+            {
+                m_TreeSelection->SetSingle(nodeId);
+                m_Tree->SetExpanded(nodeId, true);
+                m_Tree->SyncSelectionVisuals();
+            }
+            else
+            {
+                SelectVirtualLibraryFolder(libId, rel);
+            }
+            return true;
+        }
+    }
+
+    lib->OnActivateItem(virtualUri, m_AssetsRoot);
+    return true;
+}
+
+void AssetsBrowserController::ShowVirtualLibraryContextMenu(const std::string& virtualUri, float x, float y)
+{
+    if (!m_Context || !m_Context->MainWindow)
+        return;
+    auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId);
+    if (!lib)
+        return;
+    auto actions = lib->GetContextActions(virtualUri, m_AssetsRoot);
+    if (actions.empty())
+        return;
+
+    auto menu = CreateContextMenu();
+    for (size_t i = 0; i < actions.size(); ++i)
+    {
+        if (actions[i].SeparatorBefore)
+            menu->AddSeparator(0);
+        menu->AddItem(0, actions[i].Label, static_cast<uint32_t>(i + 1u));
+    }
+    menu->SetCommandHandler([actions = std::move(actions)](uint32_t cmdId) {
+        if (cmdId >= 1u && cmdId <= actions.size() && actions[cmdId - 1u].Action)
+            actions[cmdId - 1u].Action();
+    });
+    menu->Show(m_Context->MainWindow, static_cast<int>(x), static_cast<int>(y));
+}
+
 void AssetsBrowserController::SyncTreeToPolyhavenCategory(const std::string& type, const std::string& category)
 {
     if (!m_Tree || !m_TreeProvider || !m_TreeSelection)
@@ -5514,6 +5772,7 @@ void AssetsBrowserController::SelectPolyhavenCategoryFilter(const std::string& t
 {
     if (type.empty() || !m_GridProvider)
         return;
+    ClearActiveVirtualLibrary();
     m_PolyhavenManifest.clear();
     m_PolyhavenManifestFetchedEnd = 0;
     m_PolyhavenTypeKey.clear();

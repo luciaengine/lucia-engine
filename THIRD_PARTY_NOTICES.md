@@ -326,6 +326,7 @@ for sync instructions.
 - **Embedded English tree-prompt model (`english.bin`):** Fine-tuned modification of Google's BERT-Tiny (`google/bert_uncased_L-2_H-128_A-2`), Apache License 2.0. See [`Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt`](Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt) and [`Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md`](Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md).
 - **Field study reference data (`src/studies/`):** CC BY 4.0 datasets documented in [`Packages/procthreetree/Licenses/Studies-NOTICE.md`](Packages/procthreetree/Licenses/Studies-NOTICE.md).
 - **Bundled Three.js math/geometry library (`Assets/Runtime/procthreetree.bundle.js`):** Copyright (c) 2010-2026 three.js authors, MIT License. See [`Packages/procthreetree/Licenses/ThreeJS-MIT.txt`](Packages/procthreetree/Licenses/ThreeJS-MIT.txt).
+- **Matsynth ([xirtus/Matsynth](https://github.com/xirtus/Matsynth), commit `93e0d5363bc72dc871d7b28cd8d11668e48aa22f`, `Packages/procthreetree/Rust/`):** Procedural PBR material synthesizer and reactive ground simulation applied under the Mozilla Public License 2.0 (file-scope copyleft, isolated inside `Packages/procthreetree/Rust/matsynth/` and `Packages/procthreetree/Rust/matsynth-ffi/`). See [`Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt`](Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt) and [`Packages/procthreetree/Licenses/Matsynth-NOTICE.txt`](Packages/procthreetree/Licenses/Matsynth-NOTICE.txt).
 
 ## Water Shader Lab (`dxu/water-shader-lab`)
 

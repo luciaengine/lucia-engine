@@ -14,6 +14,7 @@ struct ExportOutputSummary
 {
     bool Success = false;
     std::filesystem::path OutputDirectory;
+    std::filesystem::path PrimaryAssetPath;
     std::vector<std::filesystem::path> WrittenFiles;
     std::string Message;
 };
@@ -29,22 +30,31 @@ public:
                                             const std::string& recipeJson,
                                             const std::string& format);
 
-    /// Bakes wood & foliage meshes (OBJ), PBR PNG maps, and native Lucia .material files into Assets/TreeGen/<slug>/.
+    /// Bakes wood & foliage meshes (OBJ), PBR TGA maps, and recipe JSON into Assets/TreeGen/<slug>/.
     static ExportOutputSummary BakeToProjectAssets(const std::filesystem::path& projectAssetsDir,
                                                    const std::string& species,
                                                    const std::string& recipeJson);
 
-    /// Bakes a procedural grass tile (ground + blades OBJ + PBR PNG maps) into Assets/TreeGen/grass_<preset>/.
+    /// Bakes a procedural grass tile (ground + blades OBJ + PBR TGA maps) into Assets/TreeGen/grass_<preset>/.
     static ExportOutputSummary BakeGrassTile(const std::filesystem::path& projectAssetsDir,
                                              const std::string& preset,
                                              const std::string& configJson);
 
-    /// Bakes a procedural hanging plant (foliage OBJ + PBR PNG maps) into Assets/TreeGen/hanging_<species>/.
+    /// Bakes a procedural hanging plant (foliage OBJ + PBR TGA maps) into Assets/TreeGen/hanging_<species>/.
     static ExportOutputSummary BakeHangingPlant(const std::filesystem::path& projectAssetsDir,
                                                 const std::string& species,
                                                 const std::string& configJson);
 
-    /// Directory holding temporary GLB previews for Library preset selection (never under project Assets/).
+    /// Bakes a Matsynth procedural PBR material into Assets/PresetLibrary/Materials/<slug>/
+    /// (or `customOutDir` when non-empty): writes albedo, normal, ORM, height TGAs plus a native
+    /// Lucia `.material` binding all 5 StandardPBR slots (including heightMap for parallax).
+    static ExportOutputSummary BakeMatsynthMaterial(const std::filesystem::path& projectAssetsDir,
+                                                    const std::string& presetName,
+                                                    uint32_t size = 512,
+                                                    uint64_t seed = 1,
+                                                    const std::filesystem::path& customOutDir = {});
+
+    /// Directory holding temporary previews for Preset Library selection (never under project Assets/).
     static std::filesystem::path ResolvePreviewCacheDir();
 
     /// Evicts oldest cached preview GLBs until total cache size is at or below maxBytes.
@@ -59,6 +69,38 @@ public:
                                        const std::string& variant,
                                        const std::string& recipeJson,
                                        std::filesystem::path& outGlbPath,
+                                       std::string* outError = nullptr);
+
+    /// Cached 128x128 albedo thumbnail TGA path for a Matsynth preset + seed.
+    static std::filesystem::path ResolveMatsynthThumbPath(const std::string& presetName, uint64_t seed = 1);
+
+    /// Generates and caches a 128x128 albedo thumbnail TGA for a Matsynth preset.
+    static bool EnsureMatsynthThumbnail(const std::string& presetName,
+                                        uint64_t seed,
+                                        std::filesystem::path& outThumbPath,
+                                        std::string* outError = nullptr);
+
+    /// Generates and caches a `.material` + textures under the preview cache for 3D Asset View preview.
+    static bool EnsureMatsynthPreviewMaterial(const std::string& presetName,
+                                              uint32_t size,
+                                              uint64_t seed,
+                                              std::filesystem::path& outMaterialPath,
+                                              std::string* outError = nullptr);
+
+    /// Generates and caches a single PBR channel preview TGA ("albedo", "normal", "roughness", "ao", "height").
+    static bool EnsureMatsynthChannelPreview(const std::string& presetName,
+                                             uint32_t size,
+                                             uint64_t seed,
+                                             const std::string& channel,
+                                             std::filesystem::path& outImagePath,
+                                             std::string* outError = nullptr);
+
+    /// Cached 80x80 extracted species thumbnail TGA path.
+    static std::filesystem::path ResolveSpeciesThumbPath(int32_t catalogId);
+
+    /// Extracts and caches an 80x80 tile from catalog_thumbs_<page>.png for Assets panel browsing.
+    static bool EnsureSpeciesThumbnail(int32_t catalogId,
+                                       std::filesystem::path& outThumbPath,
                                        std::string* outError = nullptr);
 };
 

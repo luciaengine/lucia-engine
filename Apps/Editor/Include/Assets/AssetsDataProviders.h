@@ -89,11 +89,19 @@ public:
     void SetPolyHavenEnabled(bool enabled);
     bool GetPolyHavenEnabled() const { return m_PolyHavenEnabled; }
 
+    // Virtual library sections (registered via EditorAssetsVirtualLibraryRegistry)
+    static constexpr TreeId kVirtualLibraryIdBase = 0xD000000000000000ull;
+    void RefreshVirtualLibraries();
+    bool IsVirtualLibraryNode(TreeId id) const;
+    bool GetVirtualLibraryNodeInfo(TreeId id, std::string& outLibraryId, std::string& outFolderPath) const;
+    TreeId FindVirtualLibraryNodeId(const std::string& libraryId, const std::string& folderPath) const;
+
 private:
     void EnsureChildrenBuilt(TreeId parent) const; // lazy child population
     void RefreshOnlineAssets();
     TreeId m_NextPolyhavenCategoryChildId = kPolyhavenCategoryChildIdBase;
-    struct Node { TreeId id; std::string label; std::filesystem::path path; std::string key; std::vector<TreeId> children; bool expandable = false; bool isSmartFolder = false; std::string smartFolderId; bool isOnlineAsset = false; std::string onlineAssetCategory; std::string polyhavenCategorySlug; };
+    TreeId m_NextVirtualLibraryNodeId = kVirtualLibraryIdBase;
+    struct Node { TreeId id; std::string label; std::filesystem::path path; std::string key; std::vector<TreeId> children; bool expandable = false; bool isSmartFolder = false; std::string smartFolderId; bool isOnlineAsset = false; std::string onlineAssetCategory; std::string polyhavenCategorySlug; bool isVirtualLibrary = false; std::string virtualLibraryId; std::string virtualFolderPath; };
     std::vector<Node> m_Nodes;
     std::vector<TreeId> m_Roots;
     std::filesystem::path m_RootDir;
@@ -151,6 +159,21 @@ public:
     void LoadVirtualFolders(const std::vector<std::pair<std::string, std::filesystem::path>>& folders,
                             const std::filesystem::path& parentVirtualPath = {});
 
+    struct VirtualGridItem
+    {
+        std::string VirtualUri;
+        std::string Label;
+        std::string TypeKey;
+        std::filesystem::path ThumbnailPath;
+        bool IsDir = false;
+    };
+    // Load virtual library items (folders and/or leaf presets). Each item keeps its
+    // stable `VirtualUri` while `ThumbnailPath` drives ThumbnailService previewing.
+    void LoadVirtualItems(const std::vector<VirtualGridItem>& items,
+                          const std::filesystem::path& parentVirtualPath = {});
+    std::string GetVirtualUri(GridId id) const;
+    bool UpdateVirtualItemThumbnail(const std::string& virtualUri, const std::filesystem::path& thumbPath);
+
     // Limit navigation so "go up" does not traverse above this root
     void SetRootLimit(const std::filesystem::path& root) { m_RootLimit = root; }
 
@@ -198,6 +221,7 @@ private:
         std::string type;
         uint64_t icon = 0;
         std::filesystem::path path;
+        std::string virtualUri;
         bool isDir = false;
         bool isUp = false;
         bool isPhantom = false;
@@ -321,6 +345,7 @@ public:
 
     // Helper methods to access underlying grid provider data
     std::filesystem::path GetPath(ListId id) const;
+    std::string GetVirtualUri(ListId id) const;
     bool IsDirectory(ListId id) const;
     // The list shows the grid's rows under the grid's ids, the ".." row included.
     static bool IsUpEntry(ListId id) { return AssetsGridDataProvider::IsUpEntry(static_cast<GridId>(id)); }

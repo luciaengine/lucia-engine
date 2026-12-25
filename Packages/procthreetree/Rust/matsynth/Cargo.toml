@@ -1,0 +1,27 @@
+# Vendored library crate from https://github.com/xirtus/Matsynth (MPL-2.0)
+# Commit: 93e0d5363bc72dc871d7b28cd8d11668e48aa22f (2026-12-25)
+# Binaries, examples, and optional GPU backend dependencies are omitted for static FFI embedding.
+[package]
+name = "matsynth"
+description = "Matsynth: photoreal PBR materials grown by simulating how they form"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+repository = "https://github.com/xirtus/Matsynth"
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+[features]
+# Kept empty so upstream #[cfg(feature = "gpu")] gates compile without warnings or wgpu deps.
+gpu = []
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "warn"
+todo = "warn"

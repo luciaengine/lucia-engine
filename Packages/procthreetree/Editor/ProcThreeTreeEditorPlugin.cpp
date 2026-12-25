@@ -8,14 +8,18 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Entities/EditorComponentTraits.h"
+#include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "InspectorRegistry.h"
+#include "Logger/Logger.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Picking/EditorPickProviders.h"
 #include "PluginAPI/EnginePlugin.h"
+#include "ProcThreeTreeAssetExporter.h"
 #include "ProcThreeTreeCommands.h"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeDragPayload.h"
@@ -23,10 +27,13 @@
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeStudioPanel.h"
 #include "ProcThreeTreeViewportTools.h"
+#include "ProcThreeTreeVirtualLibrary.h"
 #include "SceneView/SceneViewport/SceneViewportDropRegistry.h"
 #include "Types/ScopedSubscription.h"
 #include "UI/Interaction/DropTarget.h"
 #include "UndoRedo/UndoRedoService.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -72,7 +79,7 @@ public:
     {
         static const Plugins::PluginDescriptor descriptor{
             "com.lucia.procthreetree.editor",
-            "Tree Generator Editor",
+            "Preset Library Editor",
             "2.24.0",
             true,
         };
@@ -88,8 +95,8 @@ public:
     void BuildHierarchyContextMenu(ContextMenuBuilder& builder,
                                    const Editor::HierarchyContextMenuContext& /*context*/) override
     {
-        builder.AddItem("Create/Tree Generator", kCreatePlantCommand, MenuItemFlag_None, 42, kIconPath);
-        builder.AddItem("Tree Generator...", kOpenStudioCommand, MenuItemFlag_None, 43, kIconPath);
+        builder.AddItem("Create/Preset Library Plant", kCreatePlantCommand, MenuItemFlag_None, 42, kIconPath);
+        builder.AddItem("Preset Library...", kOpenStudioCommand, MenuItemFlag_None, 43, kIconPath);
     }
 
     bool HandleHierarchyCommand(uint32_t commandId,
@@ -149,6 +156,7 @@ ProcThreeTreeEditorPlugin& GetPlugin()
 }
 
 ScopedSubscription s_ToolsMenuSub;
+std::shared_ptr<ProcThreeTreeVirtualLibrary> s_VirtualLibrary;
 
 } // namespace
 
@@ -171,7 +179,7 @@ UI::Interaction::DropFeedback CanDropLibrarySpecies(const Editor::SceneViewportC
 {
     const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeLibraryDragPayload>();
     if (!payload || (payload->Species.empty() && payload->SpeciesList.empty()))
-        return {false, "Empty Tree Generator item"};
+        return {false, "Empty Preset Library item"};
     if (!drop.World)
         return {false, "No world"};
     return {true, {}};
@@ -239,12 +247,75 @@ std::vector<ECS::EntityHandle> PerformDropLibrarySpecies(const Editor::SceneView
     return spawned;
 }
 
+UI::Interaction::DropFeedback CanDropMatsynthMaterial(const Editor::SceneViewportCustomDrop& drop)
+{
+    const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeMatsynthDragPayload>();
+    if (!payload || payload->PresetName.empty())
+        return {false, "Empty material preset"};
+    if (!drop.World)
+        return {false, "No world"};
+    return {true, {}};
+}
+
+std::vector<ECS::EntityHandle> PerformDropMatsynthMaterial(const Editor::SceneViewportCustomDrop& drop)
+{
+    const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeMatsynthDragPayload>();
+    if (!payload || !drop.World)
+        return {};
+
+    // Bake the material into Assets/PresetLibrary/Materials/<slug>/ so it is a real project asset.
+    {
+        const std::filesystem::path assetsRoot = EngineCore::GetInstance().GetAssetManager().GetSourceRoot("assets");
+        if (!assetsRoot.empty())
+        {
+            const ExportOutputSummary summary =
+                ProcThreeTreeAssetExporter::BakeMatsynthMaterial(assetsRoot, payload->PresetName, payload->Size, payload->Seed);
+            if (summary.Success)
+                Logger::Log::Info("Preset Library: {}", summary.Message);
+            else
+                Logger::Log::Warning("Preset Library: {}", summary.Message);
+        }
+    }
+
+    // If a Preset Library entity is currently selected, apply the procedural material to it.
+    const ActiveSelectionSnapshot sel = GetLastActiveSelection();
+    if (sel.World == drop.World && sel.Entity.IsValid() && drop.World->IsValid(sel.Entity))
+    {
+        if (auto* comp = drop.World->GetComponent<Components::ProcThreeTree>(sel.Entity))
+        {
+            const std::string oldJson = ProcThreeTree::GetRecipeJson(*comp);
+            nlohmann::json recipe = nlohmann::json::parse(oldJson, nullptr, false);
+            if (!recipe.is_object())
+                recipe = nlohmann::json::object();
+            recipe["matsynthMaterial"] = payload->PresetName;
+            recipe["matsynthSize"] = payload->Size;
+            recipe["matsynthSeed"] = payload->Seed;
+            const std::string newJson = recipe.dump();
+            if (sel.Undo)
+            {
+                sel.Undo->Execute(std::make_unique<ModifyProcThreeTreeRecipeCommand>(
+                    drop.World, sel.Entity, oldJson, newJson,
+                    "Apply Material " + payload->PresetName, sel.Notifications));
+            }
+            else
+            {
+                Components::ProcThreeTree updated = *comp;
+                ProcThreeTree::SetRecipeJson(updated, newJson);
+                drop.World->AddComponentImmediate(sel.Entity, updated);
+                NotifyProcThreeTreeChanged(sel.Notifications, drop.World, sel.Entity);
+            }
+            return {sel.Entity};
+        }
+    }
+    return {};
+}
+
 void RegisterProcThreeTreeEditorPlugin()
 {
     const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::ProcThreeTree>();
 
     Editor::EditorComponentTraits traits;
-    traits.DisplayName = "Tree Generator";
+    traits.DisplayName = "Preset Library";
     traits.InspectorIconClass = "procthreetree-inspector-icon";
     traits.HierarchyRowClass = "procthreetree-entity-icon";
     traits.IsPickInstanceRoot = true;
@@ -270,7 +341,7 @@ void RegisterProcThreeTreeEditorPlugin()
 
     Editor::EditorPanelDescriptor panel;
     panel.PanelId = "ProcThreeTreeStudio";
-    panel.Title = "Tree Generator";
+    panel.Title = "Preset Library";
     panel.TabIconClass = "procthreetree-studio-tab-icon";
     panel.AssetSourceAlias = "procthreetree";
     panel.LayoutAssetPath = "Editor/UI/panels/ProcThreeTreeStudioPanel.uxml";
@@ -281,7 +352,7 @@ void RegisterProcThreeTreeEditorPlugin()
     Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 
     s_ToolsMenuSub = Editor::EditorMenuRegistry::Get().RegisterMenuItem(
-        {"Tools/Tree Generator...", 0, []() {
+        {"Tools/Preset Library...", 0, []() {
              Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
          }, {}, {}, false});
 
@@ -291,12 +362,29 @@ void RegisterProcThreeTreeEditorPlugin()
     Editor::SceneViewportDropRegistry::Get().Register(
         UI::Interaction::GetPayloadTypeId<ProcThreeTreeLibraryDragPayload>(), dropAcceptor);
 
+    Editor::SceneViewportDropAcceptor matDropAcceptor{};
+    matDropAcceptor.CanDrop = &CanDropMatsynthMaterial;
+    matDropAcceptor.PerformDrop = &PerformDropMatsynthMaterial;
+    Editor::SceneViewportDropRegistry::Get().Register(
+        UI::Interaction::GetPayloadTypeId<ProcThreeTreeMatsynthDragPayload>(), matDropAcceptor);
+
+    s_VirtualLibrary = std::make_shared<ProcThreeTreeVirtualLibrary>();
+    Editor::EditorAssetsVirtualLibraryRegistry::Get().RegisterLibrary(s_VirtualLibrary);
+
     Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     RegisterProcThreeTreeViewportTools();
 }
 
 void UnregisterProcThreeTreeEditorPlugin()
 {
+    Editor::EditorAssetsVirtualLibraryRegistry::Get().UnregisterLibrary(ProcThreeTreeVirtualLibrary::kLibraryId);
+    if (s_VirtualLibrary)
+    {
+        s_VirtualLibrary->Shutdown();
+        s_VirtualLibrary.reset();
+    }
+    Editor::SceneViewportDropRegistry::Get().Unregister(
+        UI::Interaction::GetPayloadTypeId<ProcThreeTreeMatsynthDragPayload>());
     Editor::SceneViewportDropRegistry::Get().Unregister(
         UI::Interaction::GetPayloadTypeId<ProcThreeTreeLibraryDragPayload>());
     UnregisterProcThreeTreeViewportTools();
