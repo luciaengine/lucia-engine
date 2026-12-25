@@ -15,6 +15,7 @@
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Rendering/ReflectionProbe.h"
 #include "Components/Rendering/SkinnedMeshRenderer.h"
+#include "Components/Rendering/SkyEnvironment.h"
 #include "Core/DebugMetrics.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
@@ -440,10 +441,23 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
         if (chosenViewId != 0)
             sample.DrawCalls = static_cast<std::uint32_t>(renderServices->GetEntityBatchKeys(chosenViewId).size());
 
-        renderServices->Textures().DebugEnumerateResidentTextures(
-            [&sceneTextureBytes](const Engine::Renderer::ResidentTextureInfo& info) {
-                sceneTextureBytes += info.Texture.Bytes + info.Companion.Bytes;
+        bool hasSkyEnvironment = false;
+        world->Query<ECS::Read<Components::SkyEnvironment>>().Each(
+            [&hasSkyEnvironment](ECS::EntityHandle, const Components::SkyEnvironment&) {
+                hasSkyEnvironment = true;
             });
+        // Skip global TextureService cache enumeration when the scene has no visual or sky texture consumers.
+        const bool hasTextureConsumers =
+            sample.MeshRendererCount > 0 || sample.SkinnedMeshCount > 0 || sample.DecalCount > 0 ||
+            sample.ForestStandCount > 0 || sample.GaussianSplatCount > 0 || sample.ReflectionProbeCount > 0 ||
+            sample.PlanarReflectionCount > 0 || hasSkyEnvironment;
+        if (hasTextureConsumers)
+        {
+            renderServices->Textures().DebugEnumerateResidentTextures(
+                [&sceneTextureBytes](const Engine::Renderer::ResidentTextureInfo& info) {
+                    sceneTextureBytes += info.Texture.Bytes + info.Companion.Bytes;
+                });
+        }
 
         const auto splatSubs = renderServices->GetWorldGaussianSplats(world->GetWorldId());
         for (const auto& sub : splatSubs)

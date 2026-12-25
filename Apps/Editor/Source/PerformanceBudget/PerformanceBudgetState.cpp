@@ -30,6 +30,39 @@ constexpr std::string_view kScopePrefKey = "editor.performanceBudget.scope";
 constexpr std::string_view kTargetFpsPrefKey = "editor.performanceBudget.targetFps";
 constexpr std::string_view kPreviewDeviceLookPrefKey = "editor.performanceBudget.previewDeviceLook";
 
+float MedianOf(std::vector<float>& values)
+{
+    if (values.empty())
+        return 0.0f;
+    const std::size_t mid = values.size() / 2;
+    std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid), values.end());
+    const float upper = values[mid];
+    if ((values.size() & 1u) != 0u)
+        return upper;
+    const auto lowerIt = std::max_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid));
+    return 0.5f * (*lowerIt + upper);
+}
+
+void ApplyLiveGpuMedian(const std::vector<LiveGpuPassTimings>& history, LiveGpuPassTimings& outTimings)
+{
+    if (history.empty())
+        return;
+    std::vector<float> scratch;
+    scratch.reserve(history.size());
+    const auto medianField = [&](auto member) -> float {
+        scratch.clear();
+        for (const LiveGpuPassTimings& sample : history)
+            scratch.push_back(sample.*member);
+        return MedianOf(scratch);
+    };
+    outTimings.HasValidTimings = true;
+    outTimings.TotalGpuMs = medianField(&LiveGpuPassTimings::TotalGpuMs);
+    outTimings.GeometryMs = medianField(&LiveGpuPassTimings::GeometryMs);
+    outTimings.ShadowsLightingMs = medianField(&LiveGpuPassTimings::ShadowsLightingMs);
+    outTimings.DrawPassesMs = medianField(&LiveGpuPassTimings::DrawPassesMs);
+    outTimings.PostReflectionsMs = medianField(&LiveGpuPassTimings::PostReflectionsMs);
+}
+
 } // namespace
 
 PerformanceBudgetState& PerformanceBudgetState::Get()
@@ -50,6 +83,7 @@ void PerformanceBudgetState::SetPlatform(TargetPlatform platform)
     if (m_Platform == platform)
         return;
     m_Platform = platform;
+    m_LiveGpuHistory.clear();
     Persist();
     if (m_Platform != TargetPlatform::None)
         m_Sample = CaptureWithHostTimings();
@@ -109,6 +143,7 @@ void PerformanceBudgetState::SetScope(BudgetScope scope)
     if (m_Scope == scope)
         return;
     m_Scope = scope;
+    m_LiveGpuHistory.clear();
     Persist();
     if (m_Platform != TargetPlatform::None)
         m_Sample = CaptureWithHostTimings();
@@ -461,6 +496,7 @@ void PerformanceBudgetState::ResetForTesting()
     m_Scope = BudgetScope::WholeScene;
     m_TargetFps = kDefaultTargetFps;
     m_HostServices = {};
+    m_LiveGpuHistory.clear();
     m_Sample = {};
     m_ShaderWarmup = {};
     RecomputeReport();
@@ -536,7 +572,7 @@ void PerformanceBudgetState::Persist()
     prefs.Save();
 }
 
-PerformanceBudgetSample PerformanceBudgetState::CaptureWithHostTimings() const
+PerformanceBudgetSample PerformanceBudgetState::CaptureWithHostTimings()
 {
     PerformanceBudgetSample sample = PerformanceBudgetSampler::CaptureLiveSample(m_Scope);
     if (m_HostServices.ReadLiveGpuPassTimings)
@@ -546,6 +582,32 @@ PerformanceBudgetSample PerformanceBudgetState::CaptureWithHostTimings() const
         {
             sample.RenderPasses = sample.LiveGpu.FilteredRenderPasses;
             sample.RenderBarriers = sample.LiveGpu.FilteredRenderBarriers;
+        }
+        if (m_ShaderWarmup.Compiling)
+        {
+            // Skip compilation-stalled frames during shader warmup; keep the previous median if available.
+            if (!m_LiveGpuHistory.empty())
+            {
+                const bool hasStats = sample.LiveGpu.HasFilteredGraphStats;
+                const std::uint32_t filteredPasses = sample.LiveGpu.FilteredRenderPasses;
+                const std::uint32_t filteredBarriers = sample.LiveGpu.FilteredRenderBarriers;
+                sample.LiveGpu = m_LiveGpuHistory.back();
+                sample.LiveGpu.HasFilteredGraphStats = hasStats;
+                sample.LiveGpu.FilteredRenderPasses = filteredPasses;
+                sample.LiveGpu.FilteredRenderBarriers = filteredBarriers;
+                ApplyLiveGpuMedian(m_LiveGpuHistory, sample.LiveGpu);
+            }
+            else
+            {
+                sample.LiveGpu.HasValidTimings = false;
+            }
+        }
+        else if (sample.LiveGpu.HasValidTimings)
+        {
+            m_LiveGpuHistory.push_back(sample.LiveGpu);
+            if (m_LiveGpuHistory.size() > kLiveGpuHistoryCapacity)
+                m_LiveGpuHistory.erase(m_LiveGpuHistory.begin());
+            ApplyLiveGpuMedian(m_LiveGpuHistory, sample.LiveGpu);
         }
     }
     return sample;

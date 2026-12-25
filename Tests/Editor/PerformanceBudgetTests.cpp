@@ -2067,4 +2067,131 @@ TEST(PerformanceBudgetCssTests, ToolbarButtonsAndShaderPillShareUniformHeight)
     EXPECT_FLOAT_EQ(sliderStyle.Layout.Height.Value, 24.0f);
 }
 
+TEST(PerformanceBudgetModelTests, EditorOverheadPassFilterParsesBracketedNamedViewTagsAndEditorAuxPasses)
+{
+    EXPECT_TRUE(IsPassForTargetWorldView("RenderEntities[Scene View#2]", 2u, false));
+    EXPECT_FALSE(IsPassForTargetWorldView("RenderEntities[Probe.12884901981#3].Slice128", 2u, false));
+    EXPECT_TRUE(IsPassForTargetWorldView("ShadowMinMaxPyramid.Level0[View#2]", 2u, false));
+    EXPECT_FALSE(IsPassForTargetWorldView("ShadowMinMaxPyramid.Level0[View#4]", 2u, false));
+    EXPECT_FALSE(IsPassForTargetWorldView("PointShadow[View#4.Face0]", 2u, false));
+    EXPECT_TRUE(IsPassForTargetWorldView("PointShadow[View#2.Face0]", 2u, false));
+    EXPECT_TRUE(IsEditorOverheadRenderPass("VideoPlayer Upload"));
+    EXPECT_TRUE(IsEditorOverheadRenderPass("GraphPreview.Atlas"));
+}
+
+TEST(PerformanceBudgetModelTests, EmptySceneOnFastMetalHostStaysWithinSteamDeckBudgetDespiteEncoderFloorsAndSmallViewport)
+{
+    PerformanceBudgetSample emptyScene;
+    emptyScene.RenderPasses = 24u;
+    emptyScene.RenderBarriers = 64u;
+    emptyScene.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(emptyScene);
+    emptyScene.LiveGpu.HasValidTimings = true;
+    emptyScene.LiveGpu.HasHostHardwareProfile = true;
+    emptyScene.LiveGpu.HostArchitecture = GpuArchitectureClass::AppleTbdr;
+    emptyScene.LiveGpu.HostRelativeGpuThroughput = EstimateHostRelativeGpuThroughput("Apple M5 Ultra");
+    emptyScene.LiveGpu.HostBucketThroughputs = EstimateHostGpuThroughputs("Apple M5 Ultra");
+    emptyScene.LiveGpu.HostViewportWidth = 640u;
+    emptyScene.LiveGpu.HostViewportHeight = 400u;
+    emptyScene.LiveGpu.IsEncoderSpan = true;
+    emptyScene.LiveGpu.IsDebugBuild = true;
+    emptyScene.LiveGpu.GeometryMs = 0.8f;
+    emptyScene.LiveGpu.GeometryPassCount = 4u;
+    emptyScene.LiveGpu.ShadowsLightingMs = 1.4f;
+    emptyScene.LiveGpu.ShadowsLightingPassCount = 10u;
+    emptyScene.LiveGpu.DrawPassesMs = 1.2f;
+    emptyScene.LiveGpu.DrawPassesPassCount = 12u;
+    emptyScene.LiveGpu.PostReflectionsMs = 1.0f;
+    emptyScene.LiveGpu.PostReflectionsPassCount = 6u;
+    emptyScene.LiveGpu.TotalGpuMs = 4.4f;
+
+    const PerformanceBudgetReport deck60 =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, emptyScene);
+    EXPECT_FALSE(deck60.IsOverBudget)
+        << "Empty scene over budget on Steam Deck 60 FPS: " << deck60.EstimatedFrameMs << " ms";
+    EXPECT_LT(deck60.EstimatedFrameMs, 6.0f);
+    EXPECT_GE(deck60.LikelihoodPercent, 90.0f);
+    EXPECT_EQ(deck60.OverallSeverity, BudgetSeverity::Good);
+
+    const PerformanceBudgetReport deck120 =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 120, emptyScene);
+    EXPECT_FALSE(deck120.IsOverBudget)
+        << "Empty scene over budget on Steam Deck 120 FPS: " << deck120.EstimatedFrameMs << " ms";
+
+    for (int id = 1; id <= static_cast<int>(TargetPlatform::Desktop_AmdRx7900Xtx); ++id)
+    {
+        const auto platform = static_cast<TargetPlatform>(id);
+        const PlatformProfile* profile = FindPlatformProfile(platform);
+        ASSERT_NE(profile, nullptr);
+        const PerformanceBudgetReport report = EvaluatePerformanceBudget(platform, 60, emptyScene);
+        EXPECT_FALSE(report.IsOverBudget)
+            << "Empty scene over budget on " << profile->DisplayName << ": "
+            << report.EstimatedFrameMs << " ms vs " << report.BudgetMs << " ms";
+    }
+
+    PerformanceBudgetSample heavyScene = MakeHeavySceneSample();
+    heavyScene.LiveGpu = emptyScene.LiveGpu;
+    heavyScene.LiveGpu.GeometryMs = 3.5f;
+    heavyScene.LiveGpu.ShadowsLightingMs = 2.5f;
+    heavyScene.LiveGpu.DrawPassesMs = 1.8f;
+    heavyScene.LiveGpu.PostReflectionsMs = 1.6f;
+    heavyScene.LiveGpu.TotalGpuMs = 9.4f;
+    const PerformanceBudgetReport heavyDeck60 =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, heavyScene);
+    EXPECT_TRUE(heavyDeck60.IsOverBudget);
+}
+
+TEST_F(PerformanceBudgetUiTests, RollingMedianRejectsSingleFrameLiveGpuSpikeAndSkipsShaderWarmupFrames)
+{
+    float liveMs = 0.8f;
+    ShaderWarmupStatus warmup{false, 10u, 10u, 0u};
+
+    PerformanceBudgetHostServices services;
+    services.QueryShaderWarmupStatus = [&warmup]() { return warmup; };
+    services.ReadLiveGpuPassTimings = [&liveMs](BudgetScope, LiveGpuPassTimings& outTimings) {
+        outTimings = {};
+        outTimings.HasValidTimings = true;
+        outTimings.HasHostHardwareProfile = true;
+        outTimings.HostArchitecture = GpuArchitectureClass::DesktopImmediate;
+        outTimings.HostRelativeGpuThroughput = 1.0f;
+        outTimings.HostBucketThroughputs = {1.0f, 1.0f, 1.0f, 1.0f};
+        outTimings.HostViewportWidth = 1280u;
+        outTimings.HostViewportHeight = 800u;
+        outTimings.DrawPassesMs = liveMs;
+        outTimings.TotalGpuMs = liveMs;
+    };
+
+    PerformanceBudgetState& state = PerformanceBudgetState::Get();
+    state.SetHostServices(std::move(services));
+    state.SetPlatform(TargetPlatform::None);
+    state.SetPlatform(TargetPlatform::SteamDeck);
+    state.CommitTargetFps(60);
+
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    ASSERT_NE(world, nullptr);
+    ECS::Entity mesh = world->Create();
+    mesh.Set(Components::MeshRenderer{});
+    world->ProcessCommands();
+
+    // Seed three steady light frames, then inject a single 40 ms spike.
+    liveMs = 0.8f;
+    state.RefreshFromEngine();
+    state.RefreshFromEngine();
+    state.RefreshFromEngine();
+    const float steadyWithMeshMs = state.GetReport().EstimatedFrameMs;
+    const float steadyWithMeshLikelihood = state.GetReport().LikelihoodPercent;
+
+    liveMs = 40.0f;
+    state.RefreshFromEngine();
+    EXPECT_NEAR(state.GetReport().EstimatedFrameMs, steadyWithMeshMs, 1.0f);
+    EXPECT_GE(state.GetReport().LikelihoodPercent, steadyWithMeshLikelihood - 5.0f);
+    EXPECT_GE(state.GetReport().LikelihoodPercent, 50.0f);
+
+    // Compilation-stalled frames during shader warmup must be ignored.
+    warmup = {true, 2u, 10u, 8u};
+    liveMs = 60.0f;
+    state.RefreshFromEngine();
+    EXPECT_NEAR(state.GetReport().EstimatedFrameMs, steadyWithMeshMs, 1.0f);
+    EXPECT_GE(state.GetReport().LikelihoodPercent, 50.0f);
+}
+
 } // namespace GameEngine::Editor

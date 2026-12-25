@@ -2023,12 +2023,20 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         outTimings.HasFilteredGraphStats = true;
         outTimings.FilteredRenderPasses = filteredPasses;
         outTimings.FilteredRenderBarriers = filteredBarriers;
+        outTimings.IsEncoderSpan = (frame->TimingSemantics() == Rendering::TimestampSemantics::EncoderSpan);
+#if (defined(GE_DEBUG_INSTRUMENTATION) && GE_DEBUG_INSTRUMENTATION) || !defined(NDEBUG)
+        outTimings.IsDebugBuild = true;
+#endif
 
         float geomMs = 0.0f;
         float shadowLightMs = 0.0f;
         float drawPassMs = 0.0f;
         float postReflMs = 0.0f;
         float totalMs = 0.0f;
+        std::uint32_t geomPasses = 0;
+        std::uint32_t shadowLightPasses = 0;
+        std::uint32_t drawPasses = 0;
+        std::uint32_t postReflPasses = 0;
         for (const Rendering::RenderGraph::RGFrame::RGPassTiming& pass : profiling.Passes)
         {
             if (!pass.SpanCounted || pass.GpuSpanMs <= 0.0)
@@ -2042,24 +2050,37 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                 ContainsIgnoreCase(name, "ddgi"))
             {
                 shadowLightMs += spanMs;
+                ++shadowLightPasses;
             }
             else if (ContainsIgnoreCase(name, "post") || ContainsIgnoreCase(name, "bloom") ||
                      ContainsIgnoreCase(name, "tonemap") || ContainsIgnoreCase(name, "ssr") ||
                      ContainsIgnoreCase(name, "ao") || ContainsIgnoreCase(name, "fxaa") ||
                      ContainsIgnoreCase(name, "taa") || ContainsIgnoreCase(name, "reflection") ||
-                     ContainsIgnoreCase(name, "fog"))
+                     ContainsIgnoreCase(name, "fog") || ContainsIgnoreCase(name, "sky") ||
+                     ContainsIgnoreCase(name, "sunglare") || ContainsIgnoreCase(name, "autoexposure") ||
+                     ContainsIgnoreCase(name, "cloud") || ContainsIgnoreCase(name, "volumetric") ||
+                     ContainsIgnoreCase(name, "upscale") || ContainsIgnoreCase(name, "dof") ||
+                     ContainsIgnoreCase(name, "motionblur"))
             {
                 postReflMs += spanMs;
+                ++postReflPasses;
             }
             else if (ContainsIgnoreCase(name, "gbuffer") || ContainsIgnoreCase(name, "depth") ||
                      ContainsIgnoreCase(name, "opaque") || ContainsIgnoreCase(name, "mesh") ||
-                     ContainsIgnoreCase(name, "geometry") || ContainsIgnoreCase(name, "splat"))
+                     ContainsIgnoreCase(name, "geometry") || ContainsIgnoreCase(name, "splat") ||
+                     (ContainsIgnoreCase(name, "renderentities") && !ContainsIgnoreCase(name, "colorresolve")) ||
+                     ContainsIgnoreCase(name, "visbuffer") || ContainsIgnoreCase(name, "clusterlod") ||
+                     ContainsIgnoreCase(name, "terrain") || ContainsIgnoreCase(name, "grass") ||
+                     ContainsIgnoreCase(name, "foliage") || ContainsIgnoreCase(name, "hair") ||
+                     ContainsIgnoreCase(name, "ocean") || ContainsIgnoreCase(name, "water"))
             {
                 geomMs += spanMs;
+                ++geomPasses;
             }
             else
             {
                 drawPassMs += spanMs;
+                ++drawPasses;
             }
         }
         if (totalMs > 0.01f)
@@ -2071,6 +2092,10 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             outTimings.ShadowsLightingMs = shadowLightMs;
             outTimings.DrawPassesMs = drawPassMs;
             outTimings.PostReflectionsMs = postReflMs;
+            outTimings.GeometryPassCount = geomPasses;
+            outTimings.ShadowsLightingPassCount = shadowLightPasses;
+            outTimings.DrawPassesPassCount = drawPasses;
+            outTimings.PostReflectionsPassCount = postReflPasses;
         }
     };
     auto perfPlatformMenuHolder = std::make_shared<std::unique_ptr<INativeContextMenu>>();

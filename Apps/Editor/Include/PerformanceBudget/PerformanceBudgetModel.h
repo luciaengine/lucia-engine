@@ -154,6 +154,12 @@ struct LiveGpuPassTimings
     bool HasFilteredGraphStats = false;
     std::uint32_t FilteredRenderPasses = 0;
     std::uint32_t FilteredRenderBarriers = 0;
+    bool IsEncoderSpan = false;
+    bool IsDebugBuild = false;
+    std::uint32_t GeometryPassCount = 0;
+    std::uint32_t ShadowsLightingPassCount = 0;
+    std::uint32_t DrawPassesPassCount = 0;
+    std::uint32_t PostReflectionsPassCount = 0;
 };
 
 enum class BudgetSeverity : std::uint8_t

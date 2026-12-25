@@ -1291,19 +1291,37 @@ bool TryParseUnsigned(std::string_view text, std::size_t& pos, std::uint32_t& ou
 
 bool TryParseViewIdTag(std::string_view passName, std::uint32_t& outViewId)
 {
-    // Match "[#123]" or "[123]".
+    // Match "[#123]", "[123]", "[Scene View#2]", "[Probe.12884901981#3]", "[View#2.Face0]", and ".View2".
     for (std::size_t i = 0; i < passName.size(); ++i)
     {
         if (passName[i] == '[')
         {
+            const std::size_t close = passName.find(']', i + 1);
+            if (close == std::string_view::npos)
+                continue;
+
             std::size_t pos = i + 1;
-            if (pos < passName.size() && passName[pos] == '#')
+            if (pos < close && passName[pos] == '#')
                 ++pos;
             std::uint32_t parsed = 0;
-            if (TryParseUnsigned(passName, pos, parsed) && pos < passName.size() && passName[pos] == ']')
+            if (TryParseUnsigned(passName, pos, parsed) && pos == close)
             {
                 outViewId = parsed;
                 return true;
+            }
+
+            for (std::size_t hashPos = i + 1; hashPos < close; ++hashPos)
+            {
+                if (passName[hashPos] != '#')
+                    continue;
+                std::size_t idPos = hashPos + 1;
+                if (TryParseUnsigned(passName, idPos, parsed) &&
+                    (idPos == close || passName[idPos] == '.' ||
+                     std::isspace(static_cast<unsigned char>(passName[idPos])) != 0))
+                {
+                    outViewId = parsed;
+                    return true;
+                }
             }
         }
         else if (passName[i] == '.' && EqualsIgnoreCaseAt(passName, i, ".View"))
@@ -1318,6 +1336,23 @@ bool TryParseViewIdTag(std::string_view passName, std::uint32_t& outViewId)
         }
     }
     return false;
+}
+
+float ProjectLiveBucketMs(float hostMs,
+                          std::uint32_t passCount,
+                          float bucketScale,
+                          float resFactor,
+                          bool isEncoderSpan,
+                          bool sameAppleArch)
+{
+    const float perPassFloorMs = isEncoderSpan ? 0.06f : 0.015f;
+    const float fixedMs =
+        (passCount > 0u) ? std::min(hostMs, static_cast<float>(passCount) * perPassFloorMs) : 0.0f;
+    const float scalableMs = std::max(0.0f, hostMs - fixedMs);
+    const float overlapDiscount =
+        (isEncoderSpan && !sameAppleArch) ? 0.72f : (isEncoderSpan ? 0.88f : 1.0f);
+    return fixedMs * std::min(bucketScale, 1.0f) +
+           scalableMs * overlapDiscount * bucketScale * resFactor;
 }
 
 } // namespace
@@ -1580,7 +1615,7 @@ bool IsEditorOverheadRenderPass(std::string_view passName)
     if (passName.empty())
         return false;
 
-    static constexpr std::array<std::string_view, 16> kExcludedSubstrings = {{
+    static constexpr std::array<std::string_view, 22> kExcludedSubstrings = {{
         "EditorUI",
         "Editor.",
         "ImGui",
@@ -1597,6 +1632,12 @@ bool IsEditorOverheadRenderPass(std::string_view passName)
         "SwapchainBlit",
         "Markup",
         "NoCameraClear",
+        "VideoPlayer",
+        "GraphPreview",
+        "MaterialPreview",
+        "AssetPreview",
+        "IconAtlas",
+        "FontAtlas",
     }};
     for (std::string_view pattern : kExcludedSubstrings)
     {
@@ -2157,11 +2198,18 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
 
     // 3. Draw Calls & Passes
     const std::uint32_t effectiveDrawCalls = std::max(sample.DrawCalls, sample.MeshRendererCount);
+    // Deduct the baseline empty-frame pass/barrier skeleton already folded into BaselineFrameMs.
+    constexpr std::uint32_t kBaselineEmptyPasses = 16u;
+    constexpr std::uint32_t kBaselineEmptyBarriers = 32u;
+    const std::uint32_t incrementalPasses =
+        sample.RenderPasses > kBaselineEmptyPasses ? (sample.RenderPasses - kBaselineEmptyPasses) : 0u;
+    const std::uint32_t incrementalBarriers =
+        sample.RenderBarriers > kBaselineEmptyBarriers ? (sample.RenderBarriers - kBaselineEmptyBarriers) : 0u;
     float drawPassesMs =
         profile->BaselineFrameMs * pixelBoundFactor +
         static_cast<float>(effectiveDrawCalls) / profile->DrawCallsPerMs +
-        static_cast<float>(sample.RenderPasses) * profile->RenderPassMs +
-        static_cast<float>(sample.RenderBarriers) * profile->BarrierMs +
+        static_cast<float>(incrementalPasses) * profile->RenderPassMs +
+        static_cast<float>(incrementalBarriers) * profile->BarrierMs +
         static_cast<float>(sample.DecalCount) * profile->DecalMs * pixelBoundFactor;
     const std::string drawMetrics = std::format(
         "{} draws · {} passes · {} decals",
@@ -2236,6 +2284,8 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             liveWeight = ComputeLiveGpuBlendWeight(
                 sample.LiveGpu.HostArchitecture, hostThroughput, targetArch, targetThroughput);
         }
+        if (sample.LiveGpu.IsDebugBuild)
+            liveWeight = std::max(0.10f, liveWeight * 0.5f);
         const float staticWeight = 1.0f - liveWeight;
 
         float livePixelBoundFactor = pixelBoundFactor;
@@ -2244,13 +2294,33 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         {
             const double hostPixels = static_cast<double>(sample.LiveGpu.HostViewportWidth) *
                                       static_cast<double>(sample.LiveGpu.HostViewportHeight);
+            const double effectiveHostPixels =
+                (hostThroughput > 1.5f && internalPixels > hostPixels)
+                    ? std::max(hostPixels, 1280.0 * 720.0)
+                    : hostPixels;
             const float hostToTargetPixelScale =
-                std::clamp(static_cast<float>(internalPixels / hostPixels), 0.10f, 10.0f);
+                std::clamp(static_cast<float>(internalPixels / effectiveHostPixels), 0.10f, 10.0f);
             livePixelBoundFactor =
                 (1.0f - targetSlopes.PixelBoundSlope) + targetSlopes.PixelBoundSlope * hostToTargetPixelScale;
             liveShadingFactor =
                 (1.0f - targetSlopes.ShadingSlope) + targetSlopes.ShadingSlope * hostToTargetPixelScale;
         }
+
+        const bool sameAppleArch =
+            (sample.LiveGpu.HostArchitecture == GpuArchitectureClass::AppleTbdr) &&
+            (targetArch == GpuArchitectureClass::AppleTbdr);
+        const bool hasGeometryWork =
+            sample.MeshRendererCount > 0 || sample.SkinnedMeshCount > 0 || sample.GaussianSplatCount > 0 ||
+            sample.EstimatedSceneTriangles > 0 || sample.DrawCalls > 0;
+        const bool hasLightingWork =
+            sample.ActiveLightCount > 0 || sample.ShadowCastingLightCount > 0 ||
+            sample.DirectionalShadowCascades > 0 || sample.PunctualShadowLightCount > 0 ||
+            sample.DdgiVolumeCount > 0;
+        const bool hasPostReflWork =
+            sample.PostProcessVolumeCount > 0 || sample.PlanarReflectionCount > 0 ||
+            sample.ReflectionProbeCount > 0 || sample.ForestStandCount > 0;
+        const bool isEmptyScene =
+            !hasGeometryWork && !hasLightingWork && !hasPostReflWork && sample.DecalCount == 0;
 
         const float bucketSum = sample.LiveGpu.GeometryMs + sample.LiveGpu.ShadowsLightingMs +
                                 sample.LiveGpu.DrawPassesMs + sample.LiveGpu.PostReflectionsMs;
@@ -2259,25 +2329,37 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             report.UsedLiveGpuTimings = true;
             report.LiveGpuBlendWeight = liveWeight;
             report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs > 0.0f ? sample.LiveGpu.TotalGpuMs : bucketSum;
-            if (sample.LiveGpu.GeometryMs > 0.0f)
+            if (sample.LiveGpu.GeometryMs > 0.0f && hasGeometryWork)
             {
-                geometryMs = staticWeight * geometryMs +
-                    liveWeight * (sample.LiveGpu.GeometryMs * geomScale * liveShadingFactor);
+                const float projected = ProjectLiveBucketMs(
+                    sample.LiveGpu.GeometryMs, sample.LiveGpu.GeometryPassCount, geomScale,
+                    liveShadingFactor, sample.LiveGpu.IsEncoderSpan, sameAppleArch);
+                geometryMs = staticWeight * geometryMs + liveWeight * projected;
             }
-            if (sample.LiveGpu.ShadowsLightingMs > 0.0f)
+            if (sample.LiveGpu.ShadowsLightingMs > 0.0f && hasLightingWork)
             {
-                shadowsLightingMs = staticWeight * shadowsLightingMs +
-                    liveWeight * (sample.LiveGpu.ShadowsLightingMs * shadowScale * liveShadingFactor);
+                const float projected = ProjectLiveBucketMs(
+                    sample.LiveGpu.ShadowsLightingMs, sample.LiveGpu.ShadowsLightingPassCount, shadowScale,
+                    liveShadingFactor, sample.LiveGpu.IsEncoderSpan, sameAppleArch);
+                shadowsLightingMs = staticWeight * shadowsLightingMs + liveWeight * projected;
             }
             if (sample.LiveGpu.DrawPassesMs > 0.0f)
             {
-                drawPassesMs = staticWeight * drawPassesMs +
-                    liveWeight * (sample.LiveGpu.DrawPassesMs * drawScale * livePixelBoundFactor);
+                float projected = ProjectLiveBucketMs(
+                    sample.LiveGpu.DrawPassesMs, sample.LiveGpu.DrawPassesPassCount, drawScale,
+                    livePixelBoundFactor, sample.LiveGpu.IsEncoderSpan, sameAppleArch);
+                if (isEmptyScene)
+                    projected = std::min(projected, drawPassesMs * 2.0f);
+                drawPassesMs = staticWeight * drawPassesMs + liveWeight * projected;
             }
-            if (sample.LiveGpu.PostReflectionsMs > 0.0f)
+            if (sample.LiveGpu.PostReflectionsMs > 0.0f && !isEmptyScene)
             {
-                postReflMs = staticWeight * postReflMs +
-                    liveWeight * (sample.LiveGpu.PostReflectionsMs * postReflScale * livePixelBoundFactor);
+                float projected = ProjectLiveBucketMs(
+                    sample.LiveGpu.PostReflectionsMs, sample.LiveGpu.PostReflectionsPassCount, postReflScale,
+                    livePixelBoundFactor, sample.LiveGpu.IsEncoderSpan, sameAppleArch);
+                if (!hasPostReflWork)
+                    projected = std::min(projected, profile->BaselineFrameMs * pixelBoundFactor * 0.65f);
+                postReflMs = staticWeight * postReflMs + liveWeight * projected;
             }
         }
         else if (sample.LiveGpu.TotalGpuMs > 0.01f)
@@ -2287,13 +2369,16 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs;
             const float gpuStaticSum = std::max(0.01f, geometryMs + shadowsLightingMs + drawPassesMs + postReflMs);
             const float scaledTotal = sample.LiveGpu.TotalGpuMs * livePixelBoundFactor;
-            geometryMs = staticWeight * geometryMs + liveWeight * (scaledTotal * geomScale * (geometryMs / gpuStaticSum));
-            shadowsLightingMs = staticWeight * shadowsLightingMs +
-                liveWeight * (scaledTotal * shadowScale * (shadowsLightingMs / gpuStaticSum));
-            drawPassesMs = staticWeight * drawPassesMs +
-                liveWeight * (scaledTotal * drawScale * (drawPassesMs / gpuStaticSum));
-            postReflMs = staticWeight * postReflMs +
-                liveWeight * (scaledTotal * postReflScale * (postReflMs / gpuStaticSum));
+            const auto blendFallback = [&](float staticBucket, float scale) -> float {
+                float liveBucket = scaledTotal * scale * (staticBucket / gpuStaticSum);
+                if (isEmptyScene)
+                    liveBucket = std::min(liveBucket, staticBucket * 2.0f);
+                return staticWeight * staticBucket + liveWeight * liveBucket;
+            };
+            geometryMs = blendFallback(geometryMs, geomScale);
+            shadowsLightingMs = blendFallback(shadowsLightingMs, shadowScale);
+            drawPassesMs = blendFallback(drawPassesMs, drawScale);
+            postReflMs = blendFallback(postReflMs, postReflScale);
         }
     }
 
@@ -2324,10 +2409,11 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
     // HostRenderCpuMs ("Time/Render") includes the whole Editor render loop (UI, gizmos,
     // previews, multi-viewport) and is intentionally excluded; scene CPU submission cost
     // is modeled from scene-scoped effectiveDrawCalls and EntityCount.
+    const float physicsBlend = sample.LiveGpu.IsDebugBuild ? 0.25f : 0.5f;
     const float simulationMs =
         (static_cast<float>(sample.PhysicsBodyCount) / 100.0f) * profile->PhysicsBodyPerHundredMs +
         (static_cast<float>(sample.EntityCount) / 1000.0f) * profile->EntityPerThousandMs +
-        sample.HostPhysicsMs * 0.5f * cpuScale;
+        sample.HostPhysicsMs * physicsBlend * cpuScale;
     const std::string simMetrics = std::format(
         "{} entities · {} physics bodies",
         sample.EntityCount,

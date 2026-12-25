@@ -5,9 +5,11 @@
 #include "Events/Event.h"
 #include "PerformanceBudget/PerformanceBudgetModel.h"
 
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace GameEngine::ECS
 {
@@ -102,9 +104,11 @@ public:
 private:
     PerformanceBudgetState() = default;
 
+    static constexpr std::size_t kLiveGpuHistoryCapacity = 7;
+
     void EnsureLoaded();
     void Persist();
-    PerformanceBudgetSample CaptureWithHostTimings() const;
+    PerformanceBudgetSample CaptureWithHostTimings();
     void RecomputeReport();
     void SyncDevicePreview();
     void PrewarmActiveProfileShaders();
@@ -120,6 +124,7 @@ private:
     BudgetScope m_Scope = BudgetScope::WholeScene;
     int m_TargetFps = kDefaultTargetFps;
     PerformanceBudgetHostServices m_HostServices;
+    std::vector<LiveGpuPassTimings> m_LiveGpuHistory;
     PerformanceBudgetSample m_Sample;
     PerformanceBudgetReport m_Report;
     ShaderWarmupStatus m_ShaderWarmup;
