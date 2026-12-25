@@ -76,6 +76,7 @@ void DragDropOverlay::ResetIfDetached()
         m_LastGhostText.clear();
         m_LastGhostIconKind = DragGhostIconKind::None;
         m_LastGhostThumbnailEngineName.clear();
+        m_LastGhostCompactRow = false;
         m_LastGhostVisible = false;
         m_LastGhostX = 0;
         m_LastGhostY = 0;
@@ -259,7 +260,19 @@ void DragDropOverlay::Update(UIElement* root, const DragDropManager& dnd, float 
             if (m_GhostIcon)
             {
                 const bool plateChanges = m_LastGhostIconKind != p.GhostIconKind ||
-                                          m_LastGhostThumbnailEngineName != p.GhostThumbnailEngineName;
+                                          m_LastGhostThumbnailEngineName != p.GhostThumbnailEngineName ||
+                                          m_LastGhostCompactRow != p.GhostCompactRow;
+                if (m_LastGhostCompactRow != p.GhostCompactRow)
+                {
+                    m_LastGhostCompactRow = p.GhostCompactRow;
+                    if (m_Ghost)
+                    {
+                        if (m_LastGhostCompactRow)
+                            m_Ghost->AddClass("dnd-ghost-compact-row");
+                        else
+                            m_Ghost->RemoveClass("dnd-ghost-compact-row");
+                    }
+                }
                 if (m_LastGhostIconKind != p.GhostIconKind)
                 {
                     const char* prev = GhostIconClassFor(m_LastGhostIconKind);
@@ -335,10 +348,12 @@ void DragDropOverlay::Update(UIElement* root, const DragDropManager& dnd, float 
                         m_GhostIcon->Style().Reset(Style::BackgroundImage).Reset(Style::BackgroundSize);
                     }
                 }
-                // A thumbnail ghost floats its picture with no plate; an entity row keeps its row plate.
+                // A thumbnail ghost floats its picture with no plate; entity and compact list rows keep their row plate.
                 if (m_Ghost && plateChanges)
                 {
-                    if (!m_LastGhostThumbnailEngineName.empty() && m_LastGhostIconKind != DragGhostIconKind::Entity)
+                    if (!m_LastGhostThumbnailEngineName.empty() &&
+                        m_LastGhostIconKind != DragGhostIconKind::Entity &&
+                        !m_LastGhostCompactRow)
                         m_Ghost->AddClass("dnd-ghost-has-thumbnail");
                     else
                         m_Ghost->RemoveClass("dnd-ghost-has-thumbnail");

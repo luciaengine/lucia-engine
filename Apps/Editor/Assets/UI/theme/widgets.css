@@ -1636,6 +1636,41 @@ button.record-icon.secondary.active,
 	background-color: transparent;
 }
 
+/* List-view drags mirror a compact row: inline thumbnail/icon + name on the opaque row plate. */
+.dnd-ghost-compact-row {
+	height: 24px;
+	gap: 6px;
+	padding: 2px 8px;
+}
+
+.dnd-ghost.dnd-ghost-compact-row .dnd-ghost-icon {
+	width: 18px;
+	min-width: 18px;
+	height: 18px;
+	margin: 0;
+	border-radius: 2px;
+	opacity: 1.0;
+}
+
+.dnd-ghost.dnd-ghost-compact-row .dnd-ghost-icon.dnd-ghost-icon-thumbnail {
+	width: 18px;
+	min-width: 18px;
+	height: 18px;
+	margin: 0;
+	border-radius: 2px;
+	opacity: 1.0;
+}
+
+.dnd-ghost.dnd-ghost-compact-row .dnd-ghost-text {
+	height: 22px;
+	min-height: 22px;
+	line-height: 22px;
+	justify-content: flex-start;
+	margin: 0;
+	padding: 0;
+	background-color: transparent;
+}
+
 /* ── Script editor code completion popup ─────────────────────────────────── */
 .completion-popup {
 	background-color: #1e1e1e;

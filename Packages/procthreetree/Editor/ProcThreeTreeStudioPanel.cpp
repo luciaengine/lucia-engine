@@ -1565,6 +1565,19 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseMove(size_t slotIdx, UIEven
     UI::Interaction::DragPayload dragPayload = UI::Interaction::DragPayload::Create(std::move(payload));
     dragPayload.DisplayLabel = displayLabel;
     dragPayload.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+    if (m_DragCatalogId >= 0)
+    {
+        std::filesystem::path thumb = ProcThreeTreeAssetExporter::ResolveSpeciesThumbPath(m_DragCatalogId);
+        std::error_code ec;
+        if (!std::filesystem::exists(thumb, ec) || ec || std::filesystem::file_size(thumb, ec) == 0 || ec)
+            (void)ProcThreeTreeAssetExporter::EnsureSpeciesThumbnail(m_DragCatalogId, thumb);
+        ec.clear();
+        if (!thumb.empty() && std::filesystem::exists(thumb, ec) && !ec &&
+            std::filesystem::file_size(thumb, ec) > 0 && !ec)
+        {
+            dragPayload.GhostThumbnailEngineName = "file:" + thumb.string();
+        }
+    }
 
     UI::Interaction::DragSessionContext ctx{};
     ctx.SourceWidgetId = root->GetInstanceId();

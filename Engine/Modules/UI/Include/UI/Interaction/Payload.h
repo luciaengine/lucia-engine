@@ -68,6 +68,8 @@ struct DragPayload
     // This should remain UI-layer-agnostic (no direct TextureHandle). The overlay may interpret
     // it as an engine background image name or a UI-relative path depending on conventions.
     std::string GhostThumbnailEngineName;
+    // When true, render thumbnail + label as a compact list-row plate instead of a floating card.
+    bool GhostCompactRow = false;
 
     template<typename T>
     static DragPayload Create(T&& payload)

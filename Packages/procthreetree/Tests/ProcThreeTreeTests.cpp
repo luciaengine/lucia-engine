@@ -1834,3 +1834,39 @@ TEST(ProcThreeTreeMatsynthTest, SurfaceReactiveEventsProduceDirtyRects)
     EXPECT_FALSE(dirtyAfter.empty());
     EXPECT_NE(before.HeightU16, after.HeightU16);
 }
+
+TEST(ProcThreeTreeCatalogTest, AllCatalogNamesAreValidUtf8WithoutReplacementChars)
+{
+    CatalogFilterQuery q{};
+    q.Limit = 2000u;
+    CatalogFilterResult res{};
+    std::string err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().FilterCatalog(q, res, err)) << err;
+    ASSERT_GT(res.Items.size(), 100u);
+
+    auto isValidUtf8 = [](std::string_view s) {
+        for (size_t i = 0; i < s.size();)
+        {
+            const unsigned char b = static_cast<unsigned char>(s[i]);
+            if (b < 0x80u) { ++i; continue; }
+            size_t need = 0;
+            if ((b & 0xE0u) == 0xC0u && b >= 0xC2u) need = 1;
+            else if ((b & 0xF0u) == 0xE0u) need = 2;
+            else if ((b & 0xF8u) == 0xF0u && b <= 0xF4u) need = 3;
+            else return false;
+            if (i + need >= s.size()) return false;
+            for (size_t k = 1; k <= need; ++k)
+                if ((static_cast<unsigned char>(s[i + k]) & 0xC0u) != 0x80u) return false;
+            i += need + 1;
+        }
+        return true;
+    };
+
+    for (const auto& item : res.Items)
+    {
+        EXPECT_FALSE(item.Name.empty());
+        EXPECT_TRUE(isValidUtf8(item.Name)) << item.Name;
+        EXPECT_EQ(item.Name.find('?'), std::string::npos) << item.Name;
+        EXPECT_EQ(item.Name.find("\xEF\xBF\xBD"), std::string::npos) << item.Name;
+    }
+}

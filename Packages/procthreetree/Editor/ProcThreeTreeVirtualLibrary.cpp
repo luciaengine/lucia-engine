@@ -529,13 +529,25 @@ UI::Interaction::DragPayload ProcThreeTreeVirtualLibrary::BuildDragPayload(
     std::string matName;
     if (ParseMaterialUri(virtualUris.front(), matName))
     {
+        std::string displayLabel = matName;
+        if (const auto preset = ProcThreeTree::FindMatsynthPreset(matName);
+            preset.has_value() && !preset->DisplayName.empty())
+        {
+            displayLabel = preset->DisplayName;
+        }
+        if (virtualUris.size() > 1)
+            displayLabel += " + " + std::to_string(virtualUris.size() - 1);
+
         ProcThreeTreeMatsynthDragPayload payload{};
         payload.PresetName = matName;
         payload.Size = 512u;
         payload.Seed = 1u;
         auto out = UI::Interaction::DragPayload::Create(std::move(payload));
-        out.DisplayLabel = matName;
+        out.DisplayLabel = std::move(displayLabel);
         out.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+        const std::filesystem::path thumb = ProcThreeTreeAssetExporter::ResolveMatsynthThumbPath(matName, 1u);
+        if (FileExistsNonEmpty(thumb))
+            out.GhostThumbnailEngineName = "file:" + thumb.string();
         return out;
     }
 
@@ -556,11 +568,22 @@ UI::Interaction::DragPayload ProcThreeTreeVirtualLibrary::BuildDragPayload(
     }
     if (payload.Species.empty())
         return {};
+    // Capture label and catalog id before moving payload into DragPayload.
+    const std::string displayLabel = payload.SpeciesList.size() > 1
+                                         ? (payload.Species + " + " + std::to_string(payload.SpeciesList.size() - 1))
+                                         : payload.Species;
+    const int32_t firstCatalogId = payload.CatalogId;
     auto out = UI::Interaction::DragPayload::Create(std::move(payload));
-    out.DisplayLabel = payload.SpeciesList.size() > 1
-                           ? (payload.Species + " + " + std::to_string(payload.SpeciesList.size() - 1))
-                           : payload.Species;
+    out.DisplayLabel = displayLabel;
     out.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+    if (firstCatalogId >= 0)
+    {
+        std::filesystem::path thumb = ProcThreeTreeAssetExporter::ResolveSpeciesThumbPath(firstCatalogId);
+        if (!FileExistsNonEmpty(thumb))
+            (void)ProcThreeTreeAssetExporter::EnsureSpeciesThumbnail(firstCatalogId, thumb);
+        if (FileExistsNonEmpty(thumb))
+            out.GhostThumbnailEngineName = "file:" + thumb.string();
+    }
     return out;
 }
 

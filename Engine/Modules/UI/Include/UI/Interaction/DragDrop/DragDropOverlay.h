@@ -33,6 +33,7 @@ class DragDropOverlay final
     std::string m_LastGhostText;
     DragGhostIconKind m_LastGhostIconKind = DragGhostIconKind::None;
     std::string m_LastGhostThumbnailEngineName;
+    bool m_LastGhostCompactRow = false;
     bool m_LastGhostVisible = false;
     int m_LastGhostX = 0;
     int m_LastGhostY = 0;

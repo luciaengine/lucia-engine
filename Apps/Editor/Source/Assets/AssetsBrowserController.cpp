@@ -1701,6 +1701,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (!m_ActiveVirtualLibraryId.empty())
             {
                 std::vector<std::string> uris;
+                std::filesystem::path firstThumbPath;
                 uris.reserve(ids.size());
                 for (auto id : ids)
                 {
@@ -1709,12 +1710,28 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                         continue;
                     std::string uri = m_GridProvider->GetVirtualUri(gid);
                     if (!uri.empty())
+                    {
+                        if (firstThumbPath.empty())
+                        {
+                            const std::filesystem::path candidate = m_GridProvider->GetPath(gid);
+                            std::error_code ec;
+                            if (!candidate.empty() && !IsAssetBrowserVirtualPath(candidate) &&
+                                std::filesystem::exists(candidate, ec) && !ec)
+                                firstThumbPath = candidate;
+                        }
                         uris.push_back(std::move(uri));
+                    }
                 }
                 if (!uris.empty())
                 {
                     if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId))
-                        return lib->BuildDragPayload(uris);
+                    {
+                        UI::Interaction::DragPayload out = lib->BuildDragPayload(uris);
+                        if (out.GhostThumbnailEngineName.empty() && !firstThumbPath.empty())
+                            out.GhostThumbnailEngineName = "file:" + firstThumbPath.string();
+                        out.GhostCompactRow = false;
+                        return out;
+                    }
                 }
                 return {};
             }
@@ -2520,6 +2537,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             if (!m_ActiveVirtualLibraryId.empty())
             {
                 std::vector<std::string> uris;
+                std::filesystem::path firstThumbPath;
                 uris.reserve(ids.size());
                 for (auto id : ids)
                 {
@@ -2528,12 +2546,28 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                         continue;
                     std::string uri = m_ListProvider->GetVirtualUri(lid);
                     if (!uri.empty())
+                    {
+                        if (firstThumbPath.empty())
+                        {
+                            const std::filesystem::path candidate = m_ListProvider->GetPath(lid);
+                            std::error_code ec;
+                            if (!candidate.empty() && !IsAssetBrowserVirtualPath(candidate) &&
+                                std::filesystem::exists(candidate, ec) && !ec)
+                                firstThumbPath = candidate;
+                        }
                         uris.push_back(std::move(uri));
+                    }
                 }
                 if (!uris.empty())
                 {
                     if (auto lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId))
-                        return lib->BuildDragPayload(uris);
+                    {
+                        UI::Interaction::DragPayload out = lib->BuildDragPayload(uris);
+                        if (out.GhostThumbnailEngineName.empty() && !firstThumbPath.empty())
+                            out.GhostThumbnailEngineName = "file:" + firstThumbPath.string();
+                        out.GhostCompactRow = true;
+                        return out;
+                    }
                 }
                 return {};
             }
@@ -2606,6 +2640,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                         UI::Interaction::DragPayload out = UI::Interaction::DragPayload::Create(std::move(ap));
                         out.DisplayLabel = label;
                         out.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+                        out.GhostCompactRow = true;
                         if (!ghostThumb.empty())
                             out.GhostThumbnailEngineName = ghostThumb;
                         return out;
@@ -2622,6 +2657,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                     UI::Interaction::DragPayload out = UI::Interaction::DragPayload::Create(std::move(op));
                     out.DisplayLabel = onlineLabel;
                     out.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+                    out.GhostCompactRow = true;
                     if (!ghostThumb.empty())
                         out.GhostThumbnailEngineName = ghostThumb;
                     return out;
@@ -2641,6 +2677,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             }
             UI::Interaction::DragPayload out = UI::Interaction::DragPayload::Create(std::move(p));
             out.DisplayLabel = label;
+            out.GhostCompactRow = true;
             if (out.IsValid())
             {
                 std::error_code ec;

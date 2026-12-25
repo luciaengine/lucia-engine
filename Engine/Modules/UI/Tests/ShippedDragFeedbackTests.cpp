@@ -129,10 +129,15 @@ class DragOverRowFixture
     }
 
     // Starts a drag of a payload named `label` and holds the pointer at (x, y).
-    void DragTo(const char* label, float x, float y)
+    void DragTo(const char* label, float x, float y,
+                const std::string& thumbnail = {},
+                bool compactRow = false)
     {
         UI::Interaction::DragPayload payload = UI::Interaction::DragPayload::Create(1);
         payload.DisplayLabel = label;
+        payload.GhostIconKind = UI::Interaction::DragGhostIconKind::AssetFile;
+        payload.GhostThumbnailEngineName = thumbnail;
+        payload.GhostCompactRow = compactRow;
         Ui->GetDragDropManager()->BeginDrag(std::move(payload));
         Ui->OnMouseMove(x, y);
         Frames(4);
@@ -295,6 +300,49 @@ TEST(ShippedDragFeedbackTests, WithoutAThemeTheGhostAndTheRefusalHavePlates)
     EXPECT_NEAR(plate->GetLayoutX(), ghost->GetLayoutX(), kTolerance) << "the two plates do not share a left edge";
     EXPECT_EQ(plateLook.BorderRadius, ghostLook.BorderRadius) << "the two plates have two radii";
     EXPECT_EQ(plateLook.BorderColor.Left, kErrorTone) << "the reason's plate does not read as a refusal";
+    fixture.Ui->GetDragDropManager()->CancelDrag();
+}
+
+TEST(ShippedDragFeedbackTests, GridThumbnailGhostShowsLargeThumbnailAndLabel)
+{
+    DRAG_OVER_ROW_FIXTURE(fixture, Sheets::EditorTheme);
+    fixture.DragTo("English Oak", 120.0f, kRowTop + 4.0f, "editor:Icons/Cube.svg", false);
+
+    UIElement* ghost = fixture.Find("ui-dnd-ghost"_sid);
+    UIElement* icon = fixture.Find("ui-dnd-ghost-icon"_sid);
+    auto* label = dynamic_cast<Label*>(fixture.Find("ui-dnd-ghost-text"_sid));
+    ASSERT_NE(ghost, nullptr);
+    ASSERT_NE(icon, nullptr);
+    ASSERT_NE(label, nullptr);
+
+    EXPECT_TRUE(ghost->HasClass("dnd-ghost-has-thumbnail"));
+    EXPECT_FALSE(ghost->HasClass("dnd-ghost-compact-row"));
+    EXPECT_FLOAT_EQ(icon->GetLayoutWidth(), 64.0f);
+    EXPECT_FLOAT_EQ(icon->GetLayoutHeight(), 64.0f);
+    EXPECT_EQ(label->GetText(), "English Oak");
+    EXPECT_GT(label->GetLayoutWidth(), 0.0f);
+    fixture.Ui->GetDragDropManager()->CancelDrag();
+}
+
+TEST(ShippedDragFeedbackTests, ListCompactRowGhostKeepsOpaquePlateWithInlineIconAndLabel)
+{
+    DRAG_OVER_ROW_FIXTURE(fixture, Sheets::EditorTheme);
+    fixture.DragTo("English Oak", 120.0f, kRowTop + 4.0f, "editor:Icons/Cube.svg", true);
+
+    UIElement* ghost = fixture.Find("ui-dnd-ghost"_sid);
+    UIElement* icon = fixture.Find("ui-dnd-ghost-icon"_sid);
+    auto* label = dynamic_cast<Label*>(fixture.Find("ui-dnd-ghost-text"_sid));
+    ASSERT_NE(ghost, nullptr);
+    ASSERT_NE(icon, nullptr);
+    ASSERT_NE(label, nullptr);
+
+    EXPECT_TRUE(ghost->HasClass("dnd-ghost-compact-row"));
+    EXPECT_FALSE(ghost->HasClass("dnd-ghost-has-thumbnail"));
+    EXPECT_EQ(ghost->GetResolvedStyle().Visual.BackgroundColor >> 24, 0xFFu);
+    EXPECT_FLOAT_EQ(icon->GetLayoutWidth(), 18.0f);
+    EXPECT_FLOAT_EQ(icon->GetLayoutHeight(), 18.0f);
+    EXPECT_EQ(label->GetText(), "English Oak");
+    EXPECT_GT(label->GetLayoutWidth(), 0.0f);
     fixture.Ui->GetDragDropManager()->CancelDrag();
 }
 
