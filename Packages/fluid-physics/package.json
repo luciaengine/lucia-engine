@@ -1,0 +1,26 @@
+{
+  "name": "fluid-physics",
+  "version": "0.1.0",
+  "displayName": "Fluid & Granular Physics",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room C++20 solvers for spatially hashed SPH liquids, hybrid FLIP/PIC MAC-grid fluids with iso-surface extraction, source-anchored angle-of-repose granular soil deposition, and acyclic stiff rod chains solved by leaf-to-root 6D block elimination.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "fluid-physics-runtime",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "fluid-physics-editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

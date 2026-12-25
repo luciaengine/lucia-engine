@@ -2108,6 +2108,17 @@ if(TARGET FireSimulationCore AND NOT TARGET GePkgModule_FireSimulationEditor)
 			${CMAKE_SOURCE_DIR}/Packages/fire-simulation/Native)
 	target_link_libraries(GePkgModule_FireSimulationEditor PRIVATE FireSimulationCore)
 endif()
+if(TARGET FluidPhysicsCore AND NOT TARGET GePkgModule_FluidPhysicsEditor)
+	ge_add_engine_package_module(GePkgModule_FluidPhysicsEditor
+		PACKAGE fluid-physics
+		MODULE_NAME FluidPhysics.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/fluid-physics/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor
+		EXTRA_INCLUDE_DIRS
+			${CMAKE_SOURCE_DIR}/Packages/fluid-physics/Native)
+	target_link_libraries(GePkgModule_FluidPhysicsEditor PRIVATE FluidPhysicsCore)
+endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE
         Source/MediaWorkspaces/MediaWorkspacePanel.cpp

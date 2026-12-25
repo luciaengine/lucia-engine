@@ -1,0 +1,113 @@
+/* Fluid & Granular Physics dock panel stylesheet.
+   Rules follow strict single-selector, theme-variable-only, >= 12px font conventions. */
+
+.fluid-physics-root {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+    background-color: var(--ui_color_bg_panel);
+    color: var(--ui_color_text_primary);
+}
+
+.fluid-physics-toolbar {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 8px;
+    background-color: var(--ui_color_bg_toolbar);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--ui_color_border_subtle);
+}
+
+.fluid-physics-heading {
+    color: var(--ui_color_text_bright);
+    font-size: var(--ui_font_size_header);
+    white-space: nowrap;
+}
+
+.fluid-physics-toolbar-spacer {
+    flex-grow: 1;
+}
+
+.fluid-physics-action-button {
+    flex-shrink: 0;
+    font-size: var(--ui_font_size_small);
+}
+
+.fluid-physics-mode-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    gap: 4px;
+    padding: 6px;
+    background-color: var(--ui_color_bg_grid);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--ui_color_border_subtle);
+}
+
+.fluid-physics-mode-button {
+    flex-grow: 1;
+    min-width: 84px;
+    font-size: var(--ui_font_size_small);
+}
+
+.fluid-physics-scroll {
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.fluid-physics-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+}
+
+.fluid-physics-telemetry-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    background-color: var(--ui_color_bg_grid);
+    border-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+    border-radius: var(--ui_radius_sm);
+}
+
+.fluid-physics-telemetry-title {
+    color: var(--ui_color_text_bright);
+    font-size: var(--ui_font_size_list);
+}
+
+.fluid-physics-telemetry-line {
+    color: var(--ui_color_text_secondary);
+    font-size: var(--ui_font_size_small);
+    font-family: var(--ui_font_mono);
+}
+
+.fluid-physics-sections-host {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.fluid-physics-status-bar {
+    display: flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    padding: 6px;
+    background-color: var(--ui_color_bg_toolbar);
+    border-top-width: 1px;
+    border-top-color: var(--ui_color_border_subtle);
+}
+
+.fluid-physics-status-text {
+    color: var(--ui_color_text_dim);
+    font-size: var(--ui_font_size_small);
+}

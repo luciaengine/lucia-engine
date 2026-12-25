@@ -1485,6 +1485,7 @@ endif()
 add_subdirectory(Packages/procthreetree)
 add_subdirectory(Packages/stylized-rendering)
 add_subdirectory(Packages/fire-simulation)
+add_subdirectory(Packages/fluid-physics)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because
