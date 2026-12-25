@@ -39,6 +39,18 @@ class WebPanel : public DockPanel
     /// Engine documentation; also the panel's first-run start page (afterwards the
     /// last user-entered URL is restored from editor preferences).
     static constexpr const char* kHelpDocsURL = "https://luciaengine.com/docs/";
+    /// Blueprint Bin technique catalog, opened in a default tab alongside the start page.
+    static constexpr const char* kBlueprintBinURL = "https://blueprintbin.com/";
+
+    struct InitialTabSpec
+    {
+        std::string Url;
+        std::string Title;
+    };
+
+    static std::string TabTitleForURL(std::string_view url);
+    static std::vector<InitialTabSpec> InitialTabsForStartURL(std::string_view primaryURL,
+                                                              std::string_view fixedStartURL);
 
     explicit WebPanel(std::string title = "Web", std::string startURL = {},
                       std::filesystem::path bundledApp = {});

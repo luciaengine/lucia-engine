@@ -30,6 +30,7 @@
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <regex>
 #include <string>
@@ -481,22 +482,58 @@ std::string NormalizeGenericURL(std::string url)
     return "https://" + url;
 }
 
+bool IsBlueprintBinURL(std::string_view url)
+{
+    std::string_view host = url;
+    if (const size_t scheme = host.find("://"); scheme != std::string_view::npos)
+        host.remove_prefix(scheme + 3);
+    if (const size_t end = host.find_first_of("/?#"); end != std::string_view::npos)
+        host = host.substr(0, end);
+    if (const size_t port = host.find(':'); port != std::string_view::npos)
+        host = host.substr(0, port);
+    std::string lower(host);
+    for (char& ch : lower)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (lower.rfind("www.", 0) == 0)
+        lower.erase(0, 4);
+    return lower == "blueprintbin.com";
+}
+
 std::string TabTitleForURL(const std::string& url)
 {
-    if (url.rfind(GameEngine::WebPanel::kHelpDocsURL, 0) == 0)
+    return GameEngine::WebPanel::TabTitleForURL(url);
+}
+} // namespace
+
+std::string WebPanel::TabTitleForURL(std::string_view url)
+{
+    if (url.rfind(kHelpDocsURL, 0) == 0)
         return "Docs";
-    if (url.find("youtube.com") != std::string::npos || url.find("youtu.be") != std::string::npos)
+    if (IsBlueprintBinURL(url))
+        return "Blueprint Bin";
+    if (url.find("youtube.com") != std::string_view::npos || url.find("youtu.be") != std::string_view::npos)
         return "YouTube";
 
     // Host without scheme: "https://www.example.com/path" -> "www.example.com"
-    std::string host = url;
-    if (auto pos = host.find("://"); pos != std::string::npos)
-        host.erase(0, pos + 3);
-    if (auto pos = host.find('/'); pos != std::string::npos)
-        host.erase(pos);
-    return host.empty() ? "New Tab" : host;
+    std::string_view host = url;
+    if (const size_t pos = host.find("://"); pos != std::string_view::npos)
+        host.remove_prefix(pos + 3);
+    if (const size_t pos = host.find_first_of("/?#"); pos != std::string_view::npos)
+        host = host.substr(0, pos);
+    return host.empty() ? "New Tab" : std::string(host);
 }
-} // namespace
+
+std::vector<WebPanel::InitialTabSpec> WebPanel::InitialTabsForStartURL(std::string_view primaryURL,
+                                                                       std::string_view fixedStartURL)
+{
+    std::vector<InitialTabSpec> tabs;
+    if (primaryURL.empty())
+        return tabs;
+    tabs.push_back({std::string(primaryURL), TabTitleForURL(primaryURL)});
+    if (fixedStartURL.empty() && !IsBlueprintBinURL(primaryURL))
+        tabs.push_back({std::string(kBlueprintBinURL), "Blueprint Bin"});
+    return tabs;
+}
 
 void WebPanel::OnLoadButtonClicked()
 {
@@ -1375,9 +1412,25 @@ void WebPanel::SetupWebView()
         startURL.rfind("https://www.openengine.dev/docs", 0) == 0 ||
         startURL.rfind("https://openengine.dev/docs", 0) == 0)
         startURL = kHelpDocsURL;
+    const std::vector<InitialTabSpec> initialTabs = InitialTabsForStartURL(startURL, m_StartURL);
     if (m_URLField)
         m_URLField->SetValueWithoutNotify(startURL);
     LoadURL(startURL);
+
+    // Open companion default tabs (e.g. Blueprint Bin) in the background so the primary tab stays active.
+    for (size_t i = 1; i < initialTabs.size(); ++i)
+    {
+        WebTab extra;
+        if (!CreateTabWebView(extra))
+            break;
+        extra.url = initialTabs[i].Url;
+        extra.title = initialTabs[i].Title;
+        extra.view->LoadURL(extra.url);
+        MoveViewOffScreen(*extra.view);
+        m_Tabs.push_back(std::move(extra));
+    }
+    if (m_Tabs.size() > 1)
+        RebuildTabBar();
 }
 
 } // namespace GameEngine

@@ -271,3 +271,28 @@ TEST_F(PanelDeferredBindLatchTests, AssetBoundDockPanelSettledPanelLeavesNothing
     ManagedAssetBoundPanel fixture;
     ExpectSettledPanelLeavesNothingQueued(fixture, dispatcher);
 }
+
+TEST(WebPanelInitialTabsTests, AddsBlueprintBinTabForGeneralBrowserWithoutDuplicates)
+{
+    EXPECT_EQ(WebPanel::TabTitleForURL("https://blueprintbin.com/"), "Blueprint Bin");
+    EXPECT_EQ(WebPanel::TabTitleForURL("https://blueprintbin.com/branch-collar-welding"), "Blueprint Bin");
+    EXPECT_EQ(WebPanel::TabTitleForURL("https://www.blueprintbin.com/foo"), "Blueprint Bin");
+    EXPECT_EQ(WebPanel::TabTitleForURL("https://evil-blueprintbin.com/"), "evil-blueprintbin.com");
+
+    const auto defaultTabs = WebPanel::InitialTabsForStartURL(WebPanel::kHelpDocsURL, "");
+    ASSERT_EQ(defaultTabs.size(), 2u);
+    EXPECT_EQ(defaultTabs[0].Url, WebPanel::kHelpDocsURL);
+    EXPECT_EQ(defaultTabs[0].Title, "Docs");
+    EXPECT_EQ(defaultTabs[1].Url, WebPanel::kBlueprintBinURL);
+    EXPECT_EQ(defaultTabs[1].Title, "Blueprint Bin");
+
+    const auto alreadyBlueprintBin =
+        WebPanel::InitialTabsForStartURL("https://blueprintbin.com/branch-collar-welding", "");
+    ASSERT_EQ(alreadyBlueprintBin.size(), 1u);
+    EXPECT_EQ(alreadyBlueprintBin[0].Title, "Blueprint Bin");
+
+    const auto fixedPanelTabs =
+        WebPanel::InitialTabsForStartURL("https://example.com/", "https://example.com/");
+    ASSERT_EQ(fixedPanelTabs.size(), 1u);
+    EXPECT_EQ(fixedPanelTabs[0].Url, "https://example.com/");
+}
