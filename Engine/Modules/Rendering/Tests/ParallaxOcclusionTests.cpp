@@ -1661,4 +1661,49 @@ TEST(ParallaxMaxSlab, EmptySpaceSkippingMatchesUnskippedHitAndCutsFetches)
     const auto fHitSlab = Slab::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySlab, 0.0f);
     EXPECT_NEAR(fHitSlab.rayDepth, sHitSil.rayDepth, 1.0e-6f);
     EXPECT_EQ(fHitSlab.fetches, sHitSil.fetches + 1);
+
+    // Case 5: crossing at the first fine sample after uSkip > 0 must preserve a tight bracket
+    // [firstStart - 1, firstStart] instead of interpolating back toward depth 0.
+    // A flat plateau at height 0.55 starting right where uSkip stops causes crossing == 0.
+    s_HeightField = [](float u, float) { return u < 0.514f ? 0.0f : 0.55f; };
+    s_MaxSlabField = [](float u, float) { return u < 0.506f ? 0.25f : 0.60f; };
+    const auto bHitSil = Silhouette::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySil, 0.0f);
+    const auto bHitSlab = Slab::GE_ParallaxMarch(vec2(0.5f, 0.5f), raySlab, 0.0f);
+    EXPECT_NEAR(bHitSlab.rayDepth, bHitSil.rayDepth, 1.0e-4f);
+    EXPECT_GT(bHitSlab.rayDepth, 0.1f);
+
+    // Case 6: conservative max-slab early-out in GE_ParallaxSelfShadow returns identical unoccluded
+    // light with strictly fewer fetches when pointHeight >= slabMax, and matches occluded shadow otherwise.
+    const vec3 lowLight(-0.85f, 0.0f, 0.5268f);
+    s_HeightField = [](float, float) { return 0.5f; };
+    s_MaxSlabField = [](float, float) { return 0.45f; };
+    Slab::GE_ParallaxHit midHit{};
+    midHit.heightUvOffset = vec2(0.0f, 0.0f);
+    midHit.rayDepth = 0.5f;
+    Silhouette::GE_ParallaxHit midHitSil{};
+    midHitSil.heightUvOffset = vec2(0.0f, 0.0f);
+    midHitSil.rayDepth = 0.5f;
+
+    s_MaxSlabFetchCount = 0;
+    const auto shSil = Silhouette::GE_ParallaxSelfShadow(
+        frameSil, raySil, midHitSil, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        vec2(kHeightTexels, kHeightTexels), 0.0f);
+    const auto shSlabFast = Slab::GE_ParallaxSelfShadow(
+        frameSlab, raySlab, midHit, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        vec2(kHeightTexels, kHeightTexels), 0.0f);
+    EXPECT_NEAR(shSlabFast.light, shSil.light, 1.0e-6f);
+    EXPECT_LT(shSlabFast.fetches, shSil.fetches);
+    EXPECT_EQ(s_MaxSlabFetchCount, 1);
+
+    // When a tall wall exists inside the cell (slabMax > pointHeight), shadow still marches accurately.
+    s_HeightField = [](float u, float) { return (u < 0.495f) ? 0.95f : 0.5f; };
+    s_MaxSlabField = [](float, float) { return 0.95f; };
+    const auto shSilOcc = Silhouette::GE_ParallaxSelfShadow(
+        frameSil, raySil, midHitSil, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        vec2(kHeightTexels, kHeightTexels), 0.0f);
+    const auto shSlabOcc = Slab::GE_ParallaxSelfShadow(
+        frameSlab, raySlab, midHit, vec2(0.5f, 0.5f), lowLight, idRow0, idRow1,
+        vec2(kHeightTexels, kHeightTexels), 0.0f);
+    EXPECT_NEAR(shSlabOcc.light, shSilOcc.light, 1.0e-6f);
+    EXPECT_LT(shSlabOcc.light, 0.5f);
 }

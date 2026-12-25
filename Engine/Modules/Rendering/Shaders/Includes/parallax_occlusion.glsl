@@ -723,6 +723,18 @@ GE_ParallaxHit GE_ParallaxMarch(vec2 heightUv, GE_ParallaxRay ray, float lod)
             else if (uSkip > 0.0f)
             {
                 firstStart = max(int(floor(uSkip * float(steps))), 0);
+                if (firstStart > 0)
+                {
+                    aboveDepth = GE_ParallaxLayerDepth(firstStart - 1, steps, stepDepth);
+#ifdef GE_PARALLAX_SILHOUETTE
+                    aboveGap = GE_ParallaxSampleHeight(GE_ParallaxHeightUvAtParam(heightUv, ray, aboveDepth), lod) -
+                               (1.0f - GE_ParallaxShellDepthAtParam(ray, aboveDepth));
+#else
+                    aboveGap = GE_ParallaxSampleHeight(heightUv + ray.heightUvEnd * aboveDepth, lod) -
+                               (1.0f - aboveDepth);
+#endif
+                    hit.fetches += 1;
+                }
             }
         }
     }
@@ -1067,6 +1079,20 @@ GE_ParallaxShadow GE_ParallaxSelfShadow(GE_ParallaxFrame frame, GE_ParallaxRay r
 
     int steps = int(min(ceil(pathPixels), float(kParallaxShadowStepBudget)));
     vec2 heightUvPath = heightUvFullPath * rise;
+#ifdef GE_PARALLAX_MAX_SLAB
+    // Provably conservative 1-tap early-out: if the entire rising shadow ray stays inside one
+    // dilated max-height slab cell and starts at or above that cell's ceiling, nothing can occlude it.
+    if (steps >= 4 && max(abs(heightUvPath.x), abs(heightUvPath.y)) <= kParallaxMaxSlabCellSize)
+    {
+        float slabMax = GE_ParallaxSampleMaxSlab(start);
+        shadow.fetches += 1;
+        if (pointHeight >= slabMax)
+        {
+            shadow.light = horizonFade;
+            return shadow;
+        }
+    }
+#endif
     // The steepest occluder: its height above the ray (relief depths) per fraction of the path. Over
     // that fraction the ray climbs rise * along relief depths, so steepest / rise is the occluder's
     // height above the ray per relief depth of climb.
