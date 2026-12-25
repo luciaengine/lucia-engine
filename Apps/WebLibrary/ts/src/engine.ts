@@ -12,12 +12,12 @@ import type {
     QualityTierState,
     ResolvedQualityTier,
     ThreadsOption,
-} from '../opengine.js';
+} from '../lucia.js';
 import type { Abi, CoreBindingModule, CoreBuild } from './abi.js';
 import { Bridge } from './bridge.js';
 import { kCoreWasmBytes, kPackageVersion, kReflectionFingerprint } from './build-stamp.js';
 import { bindComponentTokens, Camera, Light, SkyEnvironment } from './components.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 import { browserHost, type Host, type WebGpuProbeResult } from './host.js';
 import { downloadTracker, type TrackDownload } from './progress.js';
 import { QualityTierController } from './quality.js';
@@ -44,7 +44,7 @@ export function selectBuild(threads: ThreadsOption, crossOriginIsolated: boolean
     if (threads === 'single') return { build: 'st', reason: "threads: 'single' was requested" };
     if (threads === 'multi') {
         if (!crossOriginIsolated) {
-            throw new OpenEngineError('InvalidArgument',
+            throw new LuciaError('InvalidArgument',
                 "threads: 'multi' needs a cross-origin isolated page (COOP same-origin and COEP require-corp headers, " +
                 "or coi-serviceworker.js served from a folder that holds the page and the engine module); use threads: 'auto' to fall back to the single-threaded build.");
         }
@@ -61,7 +61,7 @@ const kMobileDrawingBufferPixels = 1_000_000;
 let g_CanvasCount = 0;
 
 function canvasSelector(canvas: HTMLCanvasElement): string {
-    if (!canvas.id) canvas.id = `opengine-canvas-${++g_CanvasCount}`;
+    if (!canvas.id) canvas.id = `lucia-canvas-${++g_CanvasCount}`;
     return `#${canvas.id}`;
 }
 
@@ -310,7 +310,7 @@ export class EngineImpl implements EngineApi, SceneHost {
 function checkDrawingBufferCap(maxDrawingBufferPixels: unknown): void {
     if (maxDrawingBufferPixels === undefined) return;
     if (typeof maxDrawingBufferPixels !== 'number' || Number.isNaN(maxDrawingBufferPixels) || maxDrawingBufferPixels <= 0) {
-        throw new OpenEngineError('InvalidArgument',
+        throw new LuciaError('InvalidArgument',
             `maxDrawingBufferPixels takes a number of pixels above 0, or Infinity for no limit (got ${String(maxDrawingBufferPixels)}); ` +
             'leave it out for the default: 1,000,000 on a phone or tablet, no limit elsewhere.');
     }
@@ -322,7 +322,7 @@ function checkDrawingBufferCap(maxDrawingBufferPixels: unknown): void {
  */
 function checkCanvasShown(canvas: HTMLCanvasElement): void {
     if (canvas.clientWidth > 0 && canvas.clientHeight > 0) return;
-    throw new OpenEngineError('InvalidArgument',
+    throw new LuciaError('InvalidArgument',
         `The canvas measures ${canvas.clientWidth} x ${canvas.clientHeight} CSS pixels: it is hidden (display: none, ` +
         'or inside a hidden element) or has no size. Show it before Engine.create, or call Engine.create once it is shown.');
 }
@@ -335,13 +335,13 @@ export async function createEngine(options: EngineOptions, host: Host, loadCore:
         probe = await host.probeWebGPU();
         if (!probe.supported) {
             const message = `${probe.reason ?? 'This browser has no WebGPU.'} ${probe.fix ?? 'Use a current Chrome or Edge, or Safari or Firefox with WebGPU enabled.'}`.trim();
-            throw new OpenEngineError('NoWebGPU', message);
+            throw new LuciaError('NoWebGPU', message);
         }
     } else if (!host.hasWebGPU()) {
-        throw new OpenEngineError('NoWebGPU', 'This browser has no WebGPU. Use a current Chrome or Edge, or Safari or Firefox with WebGPU enabled.');
+        throw new LuciaError('NoWebGPU', 'This browser has no WebGPU. Use a current Chrome or Edge, or Safari or Firefox with WebGPU enabled.');
     }
     const { build, reason } = selectBuild(options.threads ?? 'auto', host.crossOriginIsolated());
-    host.log(`OpenEngine: using the ${build === 'mt' ? 'threaded' : 'single-threaded'} build because ${reason}.`);
+    host.log(`Lucia: using the ${build === 'mt' ? 'threaded' : 'single-threaded'} build because ${reason}.`);
     checkCanvasShown(options.canvas);
     const bridge = new Bridge(await loadCore(build, options.canvas, downloadTracker(options.onProgress)));
     const selector = canvasSelector(options.canvas);
@@ -373,13 +373,13 @@ function defaultCoreUrl(): string {
 
 function bindingLoader(coreUrl: string): CoreLoader {
     return async (build, canvas, track) => {
-        const bindingUrl = new URL('opengine-core-binding.js', coreUrl).href;
+        const bindingUrl = new URL('lucia-core-binding.js', coreUrl).href;
         let binding: CoreBindingModule;
         try {
             binding = (await import(bindingUrl)) as CoreBindingModule;
         } catch (error) {
-            throw new OpenEngineError('Engine', `Could not load the engine module from ${bindingUrl}: ${String(error)}. ` +
-                'Serve opengine-core-binding.js and opengine-core.st/mt.js and .wasm from that folder, or pass coreUrl to Engine.create.');
+            throw new LuciaError('Engine', `Could not load the engine module from ${bindingUrl}: ${String(error)}. ` +
+                'Serve lucia-core-binding.js and lucia-core.st/mt.js and .wasm from that folder, or pass coreUrl to Engine.create.');
         }
         return binding.loadCore({ build, coreUrl, canvas, wasmBytes: kCoreWasmBytes?.[build], track });
     };

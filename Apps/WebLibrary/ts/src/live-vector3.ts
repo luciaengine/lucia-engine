@@ -1,4 +1,4 @@
-import type { Vec3 as Vec3Value, Vector3View } from '../opengine.js';
+import type { Vec3 as Vec3Value, Vector3View } from '../lucia.js';
 import type { Vec3 } from './math.js';
 
 /** A Vector3View over a read and a write of three numbers. */

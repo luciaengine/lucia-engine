@@ -44,8 +44,8 @@ export PATH="$host_tools/shaderc:$host_tools/spirv-tools:$PATH"
 command -v glslc
 command -v spirv-opt
 run shader-toolchain python3 Tools/ShaderCook/toolchain/setup.py
-run engine-pack python3 Tools/Web/engine_pack.py --out "$artifacts/opengine-core.gepak" --build-tree "$out/host"
-run validate-engine-pack python3 Tools/Web/test_engine_pack.py --pack "$artifacts/opengine-core.gepak" \
+run engine-pack python3 Tools/Web/engine_pack.py --out "$artifacts/lucia-core.gepak" --build-tree "$out/host"
+run validate-engine-pack python3 Tools/Web/test_engine_pack.py --pack "$artifacts/lucia-core.gepak" \
     --build-tree "$out/host"
 
 # Activating the SDK exports the compiler and subprocess tools into this shell.
@@ -65,7 +65,7 @@ run abi node --test-reporter=spec --test-reporter-destination=stdout \
     --model Tests/EditorHarness/rg2-gate1-content/Assets/Models/Duck/Duck.glb \
     --report "$artifacts/abi-report.json"
 
-for file in opengine-core-binding.js opengine-core.mt.js opengine-core.mt.wasm; do
+for file in lucia-core-binding.js lucia-core.mt.js lucia-core.mt.wasm; do
     cp "$out/wasm/bin/$file" "$artifacts/$file"
 done
 rm -rf "$artifacts/facade"

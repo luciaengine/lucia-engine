@@ -114,7 +114,7 @@ TEST_F(WebEmitterTest, EmitsOneInterfacePerComponentWithEveryKindAndMarker)
 // One interface and one ComponentType value per reflected component; & NoAdd marks the ones a page
 // cannot add or remove. Each field's type follows its reflected kind.
 
-import type { AssetRef, Color, ComponentType, Entity, NoAdd, Quat, Vec2, Vec3, Vec4 } from './opengine';
+import type { AssetRef, Color, ComponentType, Entity, NoAdd, Quat, Vec2, Vec3, Vec4 } from './lucia';
 
 export type Falloff = 'Linear' | 'Smooth' | 'Sharp';
 
@@ -420,7 +420,7 @@ struct Beacon
     ASSERT_EQ(0, Scan(header)) << m_Err.str();
     EXPECT_EQ(std::string::npos, m_Err.str().find("Beacon.Point")) << m_Err.str();
     const std::string dts = ReadFile(DtsPath());
-    EXPECT_NE(std::string::npos, dts.find("import type { ComponentType } from './opengine';")) << dts;
+    EXPECT_NE(std::string::npos, dts.find("import type { ComponentType } from './lucia';")) << dts;
     EXPECT_NE(std::string::npos, dts.find("export interface Beacon {\n    point: [number, number, number];\n}\n")) << dts;
     const std::string json = ReadFile(JsonPath());
     EXPECT_NE(std::string::npos, json.find("\"name\": \"Point\",\n          \"tsName\": \"point\",\n          \"kind\": \"WorldPosition\""))

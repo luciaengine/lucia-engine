@@ -37,7 +37,7 @@ namespace
 
 // The engine's own content (shaders, the render pipeline, the cooked material variants),
 // fetched from beside the module's glue and unpacked into the module's file system root.
-constexpr const char* kEnginePackName = "opengine-core.gepak";
+constexpr const char* kEnginePackName = "lucia-core.gepak";
 constexpr const char* kContentRoot = "/";
 
 enum class LifecycleState : uint8_t
@@ -152,7 +152,7 @@ bool FetchEnginePack()
                          kEnginePackName);
         else
             SetLastError("ge_create could not fetch {} from beside the engine module: HTTP {}. Serve it from the "
-                         "folder that serves opengine-core.st.js and opengine-core.mt.js.",
+                         "folder that serves lucia-core.st.js and lucia-core.mt.js.",
                          kEnginePackName, status);
         return false;
     }

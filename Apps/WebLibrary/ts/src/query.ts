@@ -2,10 +2,10 @@
 // engine's own memory (design: workbench designs/web/web-api.md 3.4). One ge_query_next_chunk
 // call serves a chunk of entities; the page reads and writes their fields as typed arrays.
 
-import type { ComponentType, DoubleColumn, Entity, FloatColumn, Query, QueryChunk } from '../opengine.js';
+import type { ComponentType, DoubleColumn, Entity, FloatColumn, Query, QueryChunk } from '../lucia.js';
 import { kOk, type EntityId, type FieldKind } from './abi.js';
 import type { Bridge } from './bridge.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 import type { ComponentInfo, FieldInfo } from './reflection.js';
 
 const kFloatKinds = new Set<FieldKind>(['Float', 'Vec2', 'Vec3', 'Vec4', 'Quat', 'Color', 'Mat4']);
@@ -39,15 +39,15 @@ export class QueryImpl implements Query {
         this.m_Owner = owner;
         const reflection = owner.bridge.reflection;
         const columns = [...read.map((c) => ({ c, write: false })), ...write.map((c) => ({ c, write: true }))];
-        if (columns.length === 0) throw new OpenEngineError('InvalidArgument', 'scene.query needs at least one component.');
+        if (columns.length === 0) throw new LuciaError('InvalidArgument', 'scene.query needs at least one component.');
         if (columns.length > kMaxQueryColumns) {
-            throw new OpenEngineError('InvalidArgument',
+            throw new LuciaError('InvalidArgument',
                 `scene.query takes at most ${kMaxQueryColumns} components; this one lists ${columns.length}.`);
         }
         const names = new Set<string>();
         this.m_Columns = columns.map(({ c, write: isWrite }) => {
             if (names.has(c.name)) {
-                throw new OpenEngineError('InvalidArgument',
+                throw new LuciaError('InvalidArgument',
                     `scene.query lists ${c.name} twice; name it once, in read or in write (a written component can also be read).`);
             }
             names.add(c.name);
@@ -130,7 +130,7 @@ class ChunkImpl implements QueryChunk {
 
     entity(index: number): Entity {
         if (!Number.isInteger(index) || index < 0 || index >= this.count) {
-            throw new OpenEngineError('InvalidArgument', `chunk.entity takes 0 to ${this.count - 1}; got ${String(index)}.`);
+            throw new LuciaError('InvalidArgument', `chunk.entity takes 0 to ${this.count - 1}; got ${String(index)}.`);
         }
         const heap = this.m_Owner.bridge.abi.HEAPU8;
         return this.m_Owner.entityFor(new BigUint64Array(heap.buffer, this.m_Addresses[0], this.count)[index]);
@@ -140,15 +140,15 @@ class ChunkImpl implements QueryChunk {
         const { info, write, stride, field, address } = this.column(component, fieldName);
         if (!kFloatKinds.has(field.kind)) {
             const instead = kDoubleKinds.has(field.kind) ? `Use chunk.doubles(${info.name}, '${field.jsName}')` : `Use entity.get(${info.name})`;
-            throw new OpenEngineError('InvalidArgument',
+            throw new LuciaError('InvalidArgument',
                 `chunk.floats reads float fields; ${info.name}.${field.jsName} is ${field.kind}. ${instead} for it.`);
         }
         if (write && field.readOnly) {
-            throw new OpenEngineError('InvalidArgument',
+            throw new LuciaError('InvalidArgument',
                 `chunk.floats cannot write ${info.name}.${field.jsName}. List ${info.name} in the query's read components.`);
         }
         if (stride % 4 !== 0 || field.offset % 4 !== 0) {
-            throw new OpenEngineError('InvalidArgument', `${info.name} is not laid out in whole floats; use entity.get(${info.name}) for it.`);
+            throw new LuciaError('InvalidArgument', `${info.name} is not laid out in whole floats; use entity.get(${info.name}) for it.`);
         }
         const width = field.size / Float32Array.BYTES_PER_ELEMENT;
         const pending = this.m_Writes.get(field);
@@ -171,12 +171,12 @@ class ChunkImpl implements QueryChunk {
         const { info, write, stride, field, address } = this.column(component, fieldName);
         if (!kDoubleKinds.has(field.kind)) {
             const instead = kFloatKinds.has(field.kind) ? `Use chunk.floats(${info.name}, '${field.jsName}')` : `Use entity.get(${info.name})`;
-            throw new OpenEngineError('InvalidArgument',
+            throw new LuciaError('InvalidArgument',
                 `chunk.doubles reads double fields; ${info.name}.${field.jsName} is ${field.kind}. ${instead} for it.`);
         }
         // A Float64Array over the engine's memory needs an address on an 8-byte boundary.
         if (stride % 8 !== 0 || field.offset % 8 !== 0 || (write && address % 8 !== 0)) {
-            throw new OpenEngineError('InvalidArgument', `${info.name} is not laid out in whole doubles; use entity.get(${info.name}) for it.`);
+            throw new LuciaError('InvalidArgument', `${info.name} is not laid out in whole doubles; use entity.get(${info.name}) for it.`);
         }
         const heap = this.m_Owner.bridge.abi.HEAPU8;
         const bytes = this.count * stride;
@@ -191,7 +191,7 @@ class ChunkImpl implements QueryChunk {
         const at = this.m_Columns.findIndex((c) => c.info.name === component.name);
         if (at < 0) {
             const names = this.m_Columns.map((c) => c.info.name).join(', ');
-            throw new OpenEngineError('InvalidArgument', `This query's components are ${names}; ${component.name} is not one of them.`);
+            throw new LuciaError('InvalidArgument', `This query's components are ${names}; ${component.name} is not one of them.`);
         }
         const column = this.m_Columns[at];
         const field = this.m_Owner.bridge.reflection.field(column.info, fieldName);

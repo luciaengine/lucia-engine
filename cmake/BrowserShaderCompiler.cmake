@@ -22,9 +22,9 @@ function(ge_stage_browser_compiler_folder target)
         list(APPEND sources "${GE_WEB_SHADER_COMPILER_DIR}/${file}")
     endforeach()
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${target}>/opengine-core-shader-compiler
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${target}>/lucia-core-shader-compiler
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${sources}
-            $<TARGET_FILE_DIR:${target}>/opengine-core-shader-compiler
+            $<TARGET_FILE_DIR:${target}>/lucia-core-shader-compiler
         COMMENT "Staging the browser shader compiler beside ${target}")
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${sources})
 endfunction()

@@ -317,8 +317,8 @@ export interface ReflectionJson {
 export type CoreBuild = 'st' | 'mt';
 
 /**
- * The module the facade imports to obtain an Abi: `opengine-core-binding.js`, beside the
- * engine's glue files. It instantiates `opengine-core.<build>.js` and adapts its exports,
+ * The module the facade imports to obtain an Abi: `lucia-core-binding.js`, beside the
+ * engine's glue files. It instantiates `lucia-core.<build>.js` and adapts its exports,
  * reporting the downloads through `track`; `wasmBytes` is the build's wasm file size, when known.
  */
 export interface CoreBindingModule {

@@ -1,10 +1,10 @@
-// The binding's engine pack join (opengine-core-binding.js): a folder that serves the pack as
+// The binding's engine pack join (lucia-core-binding.js): a folder that serves the pack as
 // parts with an index gets one Blob of the parts in order; a folder without the index serves the
 // pack whole; a missing, resized or damaged part fails naming what does not match.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
-import { joinEnginePack } from '../../opengine-core-binding.js';
+import { joinEnginePack } from '../../lucia-core-binding.js';
 
 /** Serves `files` (name to bytes) on a local port; resolves to its base URL and closer. */
 function serve(files) {
@@ -30,13 +30,13 @@ function fnv1a64(bytes) {
 
 const kWhole = Buffer.concat(kParts);
 const kIndex = {
-    file: 'opengine-core.gepak', bytes: kWhole.length, fnv1a64: fnv1a64(kWhole),
-    parts: kParts.map((bytes, i) => ({ file: `opengine-core.gepak.part${i}`, bytes: bytes.length })),
+    file: 'lucia-core.gepak', bytes: kWhole.length, fnv1a64: fnv1a64(kWhole),
+    parts: kParts.map((bytes, i) => ({ file: `lucia-core.gepak.part${i}`, bytes: bytes.length })),
 };
 
 function partFiles(index = kIndex, parts = kParts) {
-    const files = new Map([['core/opengine-core.gepak.parts.json', Buffer.from(JSON.stringify(index))]]);
-    parts.forEach((bytes, i) => files.set(`core/opengine-core.gepak.part${i}`, bytes));
+    const files = new Map([['core/lucia-core.gepak.parts.json', Buffer.from(JSON.stringify(index))]]);
+    parts.forEach((bytes, i) => files.set(`core/lucia-core.gepak.part${i}`, bytes));
     return files;
 }
 
@@ -73,10 +73,10 @@ test('a folder without the index serves the pack whole', async () => {
 
 test('a missing part fails naming the file', async () => {
     const files = partFiles();
-    files.delete('core/opengine-core.gepak.part1');
+    files.delete('core/lucia-core.gepak.part1');
     const site = await serve(files);
     try {
-        await assert.rejects(joinEnginePack(new URL(site.base)), /Could not fetch opengine-core\.gepak\.part1 of the engine pack .*HTTP 404/);
+        await assert.rejects(joinEnginePack(new URL(site.base)), /Could not fetch lucia-core\.gepak\.part1 of the engine pack .*HTTP 404/);
     } finally {
         await site.close();
     }
@@ -84,7 +84,7 @@ test('a missing part fails naming the file', async () => {
 
 test('a part of another size fails naming it', async () => {
     const parts = [kParts[0], Buffer.from('second part!!'), kParts[2]];
-    await joinRejects(partFiles(kIndex, parts), /opengine-core\.gepak\.part1 of the engine pack is 13 bytes; the index says 12/);
+    await joinRejects(partFiles(kIndex, parts), /lucia-core\.gepak\.part1 of the engine pack is 13 bytes; the index says 12/);
 });
 
 test('a part of the right size with other bytes fails the pack checksum', async () => {

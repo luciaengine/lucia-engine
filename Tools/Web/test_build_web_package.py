@@ -133,7 +133,7 @@ class StubTree:
             self.dirs[build] = directory
         self.pack = root / "engine.gepak"
         WritePack(self.pack, {"Assets/stub.txt": b"stub"})
-        programs = root / "opengine-core-programs"
+        programs = root / "lucia-core-programs"
         programs.mkdir()
         (programs / "aa11.shaderpkg").write_bytes(b"program")
         self.dts = root / "components.d.ts"
@@ -165,9 +165,9 @@ class PackageTests(unittest.TestCase):
         package.Build(self.tree.Args(), self.out)
         files = sorted(path.relative_to(self.out).as_posix()
                        for path in self.out.rglob("*") if path.is_file())
-        self.assertEqual([name for name in files if not name.startswith(("examples/", "opengine-core-programs/"))],
+        self.assertEqual([name for name in files if not name.startswith(("examples/", "lucia-core-programs/"))],
                          package.PackageFiles())
-        self.assertIn("opengine-core-programs/aa11.shaderpkg", files)
+        self.assertIn("lucia-core-programs/aa11.shaderpkg", files)
         for page in ("model-viewer",):
             self.assertIn(f"examples/{page}/index.html", files)
             html = (self.out / "examples" / page / "index.html").read_text(encoding="utf-8")
@@ -179,31 +179,31 @@ class PackageTests(unittest.TestCase):
         self.assertIn("## coi-serviceworker", notices)
 
         manifest = json.loads((self.out / "package.json").read_text(encoding="utf-8"))
-        self.assertEqual((manifest["name"], manifest["version"]), ("@openengine/web", kSourceVersion))
-        self.assertEqual(manifest["exports"]["."]["default"], "./opengine.mjs")
+        self.assertEqual((manifest["name"], manifest["version"]), ("@lucia/web", kSourceVersion))
+        self.assertEqual(manifest["exports"]["."]["default"], "./lucia.mjs")
         self.assertIs(manifest["sideEffects"], False)
         self.assertEqual(sorted(manifest["files"]),
                          sorted([*(name for name in package.PackageFiles() if name != "package.json"),
-                                 "opengine-core-programs/", "examples/"]))
+                                 "lucia-core-programs/", "examples/"]))
         self.assertIn(f'var kPackageVersion = "{kSourceVersion}";',
-                      (self.out / "opengine.mjs").read_text(encoding="utf-8"))
+                      (self.out / "lucia.mjs").read_text(encoding="utf-8"))
 
     def test_a_prebuilt_pack_needs_its_programs_folder(self):
-        programs = self.tree.pack.parent / "opengine-core-programs"
+        programs = self.tree.pack.parent / "lucia-core-programs"
         for program in programs.iterdir():
             program.unlink()
         programs.rmdir()
-        with self.assertRaisesRegex(package.PackageError, "opengine-core-programs is missing"):
+        with self.assertRaisesRegex(package.PackageError, "lucia-core-programs is missing"):
             package.Build(self.tree.Args(), self.out)
 
     @unittest.skipUnless(kHasBundler, "the facade's bundler is not installed: npm ci in Apps/WebLibrary/ts")
     def test_the_facade_carries_each_build_wasm_size(self):
         header = b"\0asm\1\0\0\0"
-        (self.tree.dirs["st"] / "opengine-core.st.wasm").write_bytes(header + bytes(3))
-        (self.tree.dirs["mt"] / "opengine-core.mt.wasm").write_bytes(header + bytes(5))
+        (self.tree.dirs["st"] / "lucia-core.st.wasm").write_bytes(header + bytes(3))
+        (self.tree.dirs["mt"] / "lucia-core.mt.wasm").write_bytes(header + bytes(5))
         package.Build(self.tree.Args(), self.out)
         self.assertIn("var kCoreWasmBytes = { st: 11, mt: 13 };",
-                      (self.out / "opengine.mjs").read_text(encoding="utf-8"))
+                      (self.out / "lucia.mjs").read_text(encoding="utf-8"))
 
     @unittest.skipUnless(kHasBundler, "the facade's bundler is not installed: npm ci in Apps/WebLibrary/ts")
     def test_check_reports_each_build_download(self):
@@ -214,12 +214,12 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(package.Check(self.out, ArchiveTool(), allowStub=True, reportSizes=True), [])
         rows = {line[:32].strip(): [int(value.replace(",", "")) for value in line[32:].split()]
                 for line in report.getvalue().splitlines()[1:-1]}
-        pack = rows["opengine-core.gepak"]
-        self.assertEqual(pack[0], (self.out / "opengine-core.gepak").stat().st_size)
+        pack = rows["lucia-core.gepak"]
+        self.assertEqual(pack[0], (self.out / "lucia-core.gepak").stat().st_size)
         self.assertLess(pack[2], pack[1])  # brotli beats gzip on a run of zeros
         for build in package.kBuilds:
-            shared = [rows[name] for name in ("opengine.mjs", package.kBindingName,
-                                              "opengine-core.gepak", *package.ModuleFiles(build))]
+            shared = [rows[name] for name in ("lucia.mjs", package.kBindingName,
+                                              "lucia-core.gepak", *package.ModuleFiles(build))]
             self.assertEqual(rows[f"page download at {build}"],
                              [sum(row[column] for row in shared) for column in range(3)])
 
@@ -355,10 +355,10 @@ class PackageTests(unittest.TestCase):
         self.assertIn("GE_WEB_SHADER_COMPILER_DIR", str(refusal.exception))
 
     def test_missing_glue_is_refused_even_with_allow_stub(self):
-        (self.tree.dirs["mt"] / "opengine-core.mt.js").unlink()
+        (self.tree.dirs["mt"] / "lucia-core.mt.js").unlink()
         with self.assertRaises(package.PackageError) as refusal:
             package.CopyModules(self.tree.dirs, self.out, allowStub=True)
-        self.assertIn(f"{self.tree.dirs['mt'] / 'opengine-core.mt.js'} is missing", str(refusal.exception))
+        self.assertIn(f"{self.tree.dirs['mt'] / 'lucia-core.mt.js'} is missing", str(refusal.exception))
 
     def test_the_version_comes_from_the_version_file_and_the_release_tag(self):
         self.assertEqual(package.PackageVersion("v1.0.0", "abc1234567", "1.0.0"), "1.0.0")

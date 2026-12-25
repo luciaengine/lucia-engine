@@ -2,12 +2,12 @@
 // renderer line differs from a WebGLRenderer page. An AnimationMixer plays the run clip of the
 // skinned Fox from the glTF sample assets. A sphere blends two morph targets every frame. Add
 // ?t=<seconds> to the address to hold the animation at one time.
-// Needs: WebGPU; network access to the glTF sample assets; @openengine/web and three (the
+// Needs: WebGPU; network access to the glTF sample assets; @lucia/web and three (the
 // package's development dependency) served as the import map says.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const kFoxUrl = 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Fox/glTF-Binary/Fox.glb';
 const kFoxScale = 0.02;

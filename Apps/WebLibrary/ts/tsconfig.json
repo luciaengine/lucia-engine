@@ -10,11 +10,11 @@
     "checkJs": true,
     "skipLibCheck": false,
     "paths": {
-      "@openengine/web": ["./opengine.d.ts"],
+      "@lucia/web": ["./lucia.d.ts"],
       "three": ["./node_modules/@types/three/index.d.ts"],
       "three/webgpu": ["./node_modules/three/build/three.webgpu.js"],
       "three/addons/*": ["./node_modules/@types/three/examples/jsm/*"]
     }
   },
-  "include": ["opengine.d.ts", "components.d.ts", "three-webgpu.d.ts", "src/**/*", "test/types/**/*", "../examples/*/main.js"]
+  "include": ["lucia.d.ts", "components.d.ts", "three-webgpu.d.ts", "src/**/*", "test/types/**/*", "../examples/*/main.js"]
 }

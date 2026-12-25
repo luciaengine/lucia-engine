@@ -50,8 +50,8 @@ protected:
 
 private:
     std::unique_ptr<RuntimeHost> m_Host;
-    Engine::Renderer::CookedProgramFetches m_CookedPrograms{"opengine-core-programs"};
-    Engine::Renderer::WorkerShaderCompiles m_PageShaderCompiles{"opengine-core-shader-compiler"};
+    Engine::Renderer::CookedProgramFetches m_CookedPrograms{"lucia-core-programs"};
+    Engine::Renderer::WorkerShaderCompiles m_PageShaderCompiles{"lucia-core-shader-compiler"};
     float m_LastRenderDeltaTime = 1.0f / 60.0f;
 };
 

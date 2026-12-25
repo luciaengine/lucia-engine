@@ -2,10 +2,10 @@
 // from a WebGLRenderer page. Every image is drawn on a canvas here, so the page needs no files:
 // a tiled checker floor, lettering that shows which way up an image lands, a canvas redrawn every
 // frame, mirrored tiling, a generated normal map, packed roughness and metalness, and an alpha map.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the import map says.
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the import map says.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const renderer = new LuciaRenderer();
 renderer.setSize(window.innerWidth, window.innerHeight);

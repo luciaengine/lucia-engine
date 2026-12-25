@@ -3,10 +3,10 @@
 // coat, sheen, iridescence, anisotropy and transmission. The front row shows blending and depth
 // state: normal, additive and multiply blending, a sphere that does not write depth, and a box
 // seen from inside through its BackSide faces.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the import map says.
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the import map says.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const renderer = new LuciaRenderer();
 renderer.setSize(window.innerWidth, window.innerHeight);

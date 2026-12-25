@@ -1,9 +1,9 @@
 // Download progress for Engine.create's and scene.load's onProgress: counts each response's
 // bytes as its body is read and reports a phase's files together (the rule for which bytes is
-// LoadProgress's, in opengine.d.ts).
+// LoadProgress's, in lucia.d.ts).
 
-import type { LoadPhase, LoadProgress } from '../opengine.js';
-import { OpenEngineError } from './errors.js';
+import type { LoadPhase, LoadProgress } from '../lucia.js';
+import { LuciaError } from './errors.js';
 
 /** A file of a phase: its response, and its decompressed size when the page knows it beforehand. */
 export interface TrackedFile {
@@ -41,7 +41,7 @@ function fileNameOf(url: string): string | null {
 export async function downloadModel(url: string, onProgress: (progress: LoadProgress) => void): Promise<string | null> {
     const name = fileNameOf(url);
     if (!name) return null;
-    const failure = (why: string) => new OpenEngineError('Engine', `scene.load('${url}') failed: could not fetch '${url}': ${why}`);
+    const failure = (why: string) => new LuciaError('Engine', `scene.load('${url}') failed: could not fetch '${url}': ${why}`);
     let response: Response;
     try {
         response = await fetch(url);

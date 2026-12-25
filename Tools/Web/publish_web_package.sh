@@ -24,8 +24,8 @@ mode=${3:-}
 }
 here=$(cd "$(dirname "$0")" && pwd)
 
-if [ ! -f "$package/opengine-core.gepak" ] || [ -f "$package/opengine-core.gepak.parts.json" ]; then
-    echo "publish: $package does not hold the whole engine pack (opengine-core.gepak); build the package with --out, not --site" >&2
+if [ ! -f "$package/lucia-core.gepak" ] || [ -f "$package/lucia-core.gepak.parts.json" ]; then
+    echo "publish: $package does not hold the whole engine pack (lucia-core.gepak); build the package with --out, not --site" >&2
     exit 1
 fi
 python "$here/build_web_package.py" --check --pack-build-tree "$buildTree" --out "$package" > /dev/null
@@ -50,14 +50,14 @@ report=$(npm pack "$package" --dry-run --json)
 node -e "
 const [entry] = JSON.parse(process.argv[1]);
 const files = new Set(entry.files.map((f) => f.path));
-for (const name of ['opengine-core.gepak', 'opengine.mjs', 'opengine-core.st.wasm', 'opengine-core.mt.wasm'])
+for (const name of ['lucia-core.gepak', 'lucia.mjs', 'lucia-core.st.wasm', 'lucia-core.mt.wasm'])
     if (!files.has(name)) { console.error('publish: npm would not ship ' + name + '; refusing'); process.exit(1); }
-if (![...files].some((f) => f.startsWith('opengine-core-programs/')))
-    { console.error('publish: npm would ship no cooked program (opengine-core-programs/); refusing'); process.exit(1); }
+if (![...files].some((f) => f.startsWith('lucia-core-programs/')))
+    { console.error('publish: npm would ship no cooked program (lucia-core-programs/); refusing'); process.exit(1); }
 console.log('publish: npm would ship ' + files.size + ' files, ' + entry.size + ' bytes packed');" "$report"
 echo "publish: $version under the '$tag' dist-tag (dry run)"
 
 if [ "$mode" = --publish ]; then
     npm publish "$package" --access public --tag "$tag"
-    echo "publish: published $version under '$tag' (npm install @openengine/web@$tag)"
+    echo "publish: published $version under '$tag' (npm install @lucia/web@$tag)"
 fi

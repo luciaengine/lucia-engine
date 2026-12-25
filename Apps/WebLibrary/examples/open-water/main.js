@@ -6,10 +6,10 @@
 //   ?at=<seconds>&paused holds one moment; a direct jump matches playback at that time.
 //   ?view=split shows the boat's render pass beside the main view.
 // License: procedural geometry and textures; no external content.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the
 // import map says.
 import * as THREE from 'three';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 import { buildFilm } from './film.js';
 
 const renderer = new LuciaRenderer();

@@ -58,7 +58,7 @@ class ArtifactRefreshTests(unittest.TestCase):
         self.output = root / "build"
         wasm = self.output / "wasm/bin"
         wasm.mkdir(parents=True)
-        for name in ("opengine-core-binding.js", "opengine-core.mt.js", "opengine-core.mt.wasm"):
+        for name in ("lucia-core-binding.js", "lucia-core.mt.js", "lucia-core.mt.wasm"):
             (wasm / name).touch()
         self.facade = self.output / "artifacts/facade"
         self.facade.mkdir(parents=True)

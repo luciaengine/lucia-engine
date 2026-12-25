@@ -2,11 +2,11 @@
 // reads the engine at access; destroying it invalidates the handle. The id is a bigint inside the
 // facade; a page sees only its text, "index:version".
 
-import type { AddableComponentType, Bounds, ComponentType, ComponentView, Entity, NoAdd } from '../opengine.js';
+import type { AddableComponentType, Bounds, ComponentType, ComponentView, Entity, NoAdd } from '../lucia.js';
 import { entityText, kInvalidEntity, type EntityId } from './abi.js';
 import { AnimationViewImpl } from './animation-view.js';
 import type { Bridge } from './bridge.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 import { matrixFromPositionBasis, matrixMultiply, transformBox, type Mat3, type Mat4, type Vec3 } from './math.js';
 import type { ComponentInfo, FieldInfo } from './reflection.js';
 import { TransformViewImpl } from './transform-view.js';
@@ -24,7 +24,7 @@ export interface EntityOwner {
 /** Transform and the other @ge-no-add components are on every entity: plain JavaScript gets the type check at runtime. */
 function refuseFixed(component: ComponentType, call: 'add' | 'remove'): void {
     if ((component as Partial<NoAdd>).noAdd !== true) return;
-    throw new OpenEngineError('InvalidArgument',
+    throw new LuciaError('InvalidArgument',
         `Every entity has a ${component.name}, so entity.${call}(${component.name}) is refused; use entity.set(${component.name}, values) to change it.`);
 }
 
@@ -32,7 +32,7 @@ function refuseFixed(component: ComponentType, call: 'add' | 'remove'): void {
 function engineIdOf(value: unknown, what: string): EntityId {
     if (value === null) return kInvalidEntity;
     if (value instanceof EntityImpl) return value.engineId;
-    throw new OpenEngineError('InvalidArgument', `${what} takes an Entity or null; got ${String(value)}.`);
+    throw new LuciaError('InvalidArgument', `${what} takes an Entity or null; got ${String(value)}.`);
 }
 
 export class EntityImpl implements Entity, FieldAccess {
@@ -110,7 +110,7 @@ export class EntityImpl implements Entity, FieldAccess {
         refuseFixed(component, 'add');
         const info = this.component(component.name);
         if (this.hasInfo(info)) {
-            throw new OpenEngineError('InvalidArgument', `The entity already has ${info.name}; use entity.set(${info.name}, values) to change it.`);
+            throw new LuciaError('InvalidArgument', `The entity already has ${info.name}; use entity.set(${info.name}, values) to change it.`);
         }
         this.owner.bridge.check(this.owner.bridge.abi.ge_component_add(this.engineId, info.typeId), `add(${info.name})`);
         return componentView<T>(info, this);
@@ -196,6 +196,6 @@ export class EntityImpl implements Entity, FieldAccess {
     }
 
     private assertAlive(): void {
-        if (!this.m_Alive) throw new OpenEngineError('Disposed', `Entity ${this.id} was destroyed; create a new one with scene.create.`);
+        if (!this.m_Alive) throw new LuciaError('Disposed', `Entity ${this.id} was destroyed; create a new one with scene.create.`);
     }
 }

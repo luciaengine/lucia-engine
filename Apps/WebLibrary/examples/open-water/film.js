@@ -655,7 +655,7 @@ const kTurtleKeys = [
 
 /**
  * @param {import('three').Scene} scene
- * @param {import('@openengine/web').LuciaRenderer} renderer
+ * @param {import('@lucia/web').LuciaRenderer} renderer
  * @param {import('three').PerspectiveCamera} camera
  */
 export function buildFilm(scene, renderer, camera) {
@@ -962,7 +962,7 @@ export function buildFilm(scene, renderer, camera) {
     // ---- what the page and the gate reach.
     async function cacheKeys() {
         if (typeof caches === 'undefined') return ['Cache Storage is not available'];
-        const cache = await caches.open('opengine-shader-programs');
+        const cache = await caches.open('lucia-shader-programs');
         const keys = await cache.keys();
         return keys.map((key) => key.url.split('/').pop());
     }

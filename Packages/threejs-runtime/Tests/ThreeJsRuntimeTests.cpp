@@ -428,7 +428,7 @@ void RunThreeJsExampleAndVerify(const char* relativeEntry, const DemoExpectation
     if (!std::filesystem::is_regular_file(threeRoot / "build/three.module.js", ec))
         GTEST_SKIP() << "three.js npm package not installed at " << threeRoot.string();
     if (!std::filesystem::is_regular_file(webLibraryRoot / "index.js", ec))
-        GTEST_SKIP() << "@openengine/web dist output not built at " << webLibraryRoot.string();
+        GTEST_SKIP() << "@lucia/web dist output not built at " << webLibraryRoot.string();
 
     Rendering::IDevice* device = SharedHeadlessDevice();
     if (!device)
@@ -9235,13 +9235,31 @@ TEST(ThreeJsDemoModalTests, CustomScriptWithProjectDependenciesWorksWithoutSourc
     const std::filesystem::path customScript = projectRoot / "demo.mjs";
     WriteStubFile(customScript);
     WriteStubFile(projectRoot / "node_modules" / "three" / "build" / "three.module.js");
-    WriteStubFile(projectRoot / "node_modules" / "@openengine" / "web" / "dist" / "src" / "index.js");
+    WriteStubFile(projectRoot / "node_modules" / "@lucia" / "web" / "dist" / "src" / "index.js");
 
     const auto preflight =
         GameEngine::ThreeJsRuntime::InspectThreeJsDemoRequirements({}, projectRoot, customScript);
     EXPECT_TRUE(preflight.IsReady());
     EXPECT_EQ(preflight.DemoScriptPath, customScript.lexically_normal());
     EXPECT_TRUE(GameEngine::ThreeJsRuntime::BuildThreeJsInstallPlan(preflight).empty());
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
+TEST(ThreeJsDemoModalTests, LegacyOpenEngineWebFallbackStillResolves)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "threejs_demo_modal_legacy_web_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const std::filesystem::path projectRoot = tempRoot / "project";
+    const std::filesystem::path customScript = projectRoot / "demo.mjs";
+    WriteStubFile(customScript);
+    WriteStubFile(projectRoot / "node_modules" / "three" / "build" / "three.module.js");
+    WriteStubFile(projectRoot / "node_modules" / "@openengine" / "web" / "dist" / "src" / "index.js");
+
+    const auto preflight =
+        GameEngine::ThreeJsRuntime::InspectThreeJsDemoRequirements({}, projectRoot, customScript);
+    EXPECT_TRUE(preflight.IsReady());
     std::filesystem::remove_all(tempRoot, ec);
 }
 
@@ -9265,6 +9283,7 @@ TEST(ThreeJsDemoModalTests, MissingRuntimeOnlySchedulesBuildStep)
     EXPECT_FALSE(preflight.IsReady());
     const auto plan = GameEngine::ThreeJsRuntime::BuildThreeJsInstallPlan(preflight);
     ASSERT_EQ(plan.size(), 1u);
+    EXPECT_EQ(plan[0].Label, "Building @lucia/web runtime");
     EXPECT_NE(plan[0].Command.find("tsc -p tsconfig.build.json"), std::string::npos);
     std::filesystem::remove_all(tempRoot, ec);
 }

@@ -201,7 +201,7 @@ std::string Emit(const WebComponentModel& model)
             first = false;
             out += name;
         }
-        out += " } from './opengine';\n";
+        out += " } from './lucia';\n";
     }
 
     for (const EnumDecl* e : model.Enums)

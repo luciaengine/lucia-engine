@@ -35,11 +35,11 @@ def verify_browser_events(events, observations):
         if event.get("method") != "Network.responseReceived":
             continue
         response = event["params"]["response"]
-        if (urllib.parse.urlsplit(response["url"]).path.endswith("/opengine-core.mt.wasm")
+        if (urllib.parse.urlsplit(response["url"]).path.endswith("/lucia-core.mt.wasm")
                 and (200 <= response["status"] < 300 or response["status"] == 304)):
             observations["threadedBinary"] = True
             return
-    raise RuntimeError("No successful response for opengine-core.mt.wasm")
+    raise RuntimeError("No successful response for lucia-core.mt.wasm")
 
 
 def main() -> None:
@@ -64,9 +64,9 @@ def main() -> None:
     shutil.copy2(repo / "Apps/WebLibrary/coi-serviceworker.js", stage / "coi-serviceworker.js")
     core = stage / "ts/dist/src"
     shutil.copytree(artifact / "facade", core)
-    for name in ("opengine-core.mt.js", "opengine-core.mt.wasm", "opengine-core-binding.js", "opengine-core.gepak"):
+    for name in ("lucia-core.mt.js", "lucia-core.mt.wasm", "lucia-core-binding.js", "lucia-core.gepak"):
         shutil.copy2(artifact / name, core / name)
-    shutil.copytree(artifact / "opengine-core-programs", core / "opengine-core-programs")
+    shutil.copytree(artifact / "lucia-core-programs", core / "lucia-core-programs")
 
 
     class Handler(gate.WasmHandler):

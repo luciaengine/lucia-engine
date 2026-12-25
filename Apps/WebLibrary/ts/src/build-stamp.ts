@@ -6,7 +6,7 @@ export const kPackageVersion = '0.0.0';
 /** FNV-1a 64 of the reflection JSON this facade was built against, 16 hex digits, or null. */
 export const kReflectionFingerprint: string | null = null;
 /**
- * The size in bytes of each build's opengine-core.<build>.wasm in the package, or null in a
+ * The size in bytes of each build's lucia-core.<build>.wasm in the package, or null in a
  * source tree: the module's download progress counts a compressed response in its compressed
  * bytes by this size.
  */

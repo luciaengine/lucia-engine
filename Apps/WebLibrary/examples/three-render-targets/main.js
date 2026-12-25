@@ -6,9 +6,9 @@
 //   ?view=split: the left half of the canvas shows the scene from the front, the right half from
 //   above, with setViewport, setScissor and setScissorTest.
 // Add ?t=<seconds> to hold the scene at one time.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the import map says.
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the import map says.
 import * as THREE from 'three';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const params = new URLSearchParams(window.location.search);
 const split = params.get('view') === 'split';

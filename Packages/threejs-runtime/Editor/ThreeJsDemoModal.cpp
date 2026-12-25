@@ -147,6 +147,8 @@ ThreeJsDemoPreflight InspectThreeJsDemoRequirements(const std::filesystem::path&
 
     result.WebLibraryRoot = FirstExistingDirWithFile(
         {
+            projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@lucia" / "web" / "dist" / "src"),
+            entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@lucia" / "web" / "dist" / "src"),
             projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@openengine" / "web" / "dist" / "src"),
             entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@openengine" / "web" / "dist" / "src"),
             repoTsDir.empty() ? std::filesystem::path{} : (repoTsDir / "dist" / "src"),
@@ -185,7 +187,7 @@ std::vector<ThreeJsInstallStep> BuildThreeJsInstallPlan(const ThreeJsDemoPreflig
     if (!preflight.HasWebLibrary && preflight.CanBuildWebLibrary && !preflight.InstallWorkingDir.empty())
     {
         steps.push_back({
-            "Building @openengine/web runtime",
+            "Building @lucia/web runtime",
             WrapWithToolPath("npx --no-install tsc -p tsconfig.build.json"),
             preflight.InstallWorkingDir,
         });
@@ -340,7 +342,7 @@ void ThreeJsDemoModal::Recheck()
         else if (m_Preflight.CanBuildWebLibrary)
             m_WebDetail->SetText("Compiled output dist/src/index.js is missing. Build Runtime compiles Apps/WebLibrary/ts.");
         else
-            m_WebDetail->SetText("Missing @openengine/web/dist/src/index.js in the project and source root.");
+            m_WebDetail->SetText("Missing @lucia/web/dist/src/index.js in the project and source root.");
     }
 
     UpdateButtons();

@@ -4,28 +4,28 @@
     python Tools/Web/build_web_package.py \\
         --st-dir build/wasm-release-singlethread/bin --mt-dir build/wasm-release/bin \\
         --component-dts build/wasm-release/generated/components.d.ts \\
-        --engine-pack <opengine-core.gepak> --pack-build-tree <desktop build> --out <package dir>
+        --engine-pack <lucia-core.gepak> --pack-build-tree <desktop build> --out <package dir>
 
     python Tools/Web/build_web_package.py --check --pack-build-tree <desktop build> --out <package dir>
 
 The package, flat so the facade finds the engine module beside itself (its default
-`coreUrl` is the folder `opengine.mjs` is served from):
+`coreUrl` is the folder `lucia.mjs` is served from):
 
-    opengine.mjs                    the facade (Apps/WebLibrary/ts), bundled, version stamped
-    opengine.d.ts, components.d.ts  the facade's declarations
+    lucia.mjs                    the facade (Apps/WebLibrary/ts), bundled, version stamped
+    lucia.d.ts, components.d.ts  the facade's declarations
     types/components.d.ts           every reflected component (ComponentScanner --emit-dts)
-    opengine-core-binding.js        the binding the facade imports
-    opengine-core.st.js/.wasm       the single-threaded module
-    opengine-core.mt.js/.wasm       the threaded module
-    opengine-core.gepak             the engine pack ge_create fetches (Tools/Web/engine_pack.py
+    lucia-core-binding.js        the binding the facade imports
+    lucia-core.st.js/.wasm       the single-threaded module
+    lucia-core.mt.js/.wasm       the threaded module
+    lucia-core.gepak             the engine pack ge_create fetches (Tools/Web/engine_pack.py
                                     defines its contents: the built-in shaders, the engine GLSL)
-    opengine-core-programs/         the cooked material programs, one file each, which the module
+    lucia-core-programs/         the cooked material programs, one file each, which the module
                                     fetches when a material first needs one (engine_pack.py)
-    opengine-core-shader-compiler/  the browser shader compiler (Tools/ShaderCook/Browser), which
+    lucia-core-shader-compiler/  the browser shader compiler (Tools/ShaderCook/Browser), which
                                     the module loads in a Worker when a page first makes a shader
     coi-serviceworker.js, .LICENSE the isolation worker for hosts without headers: its scope is this
                                     folder, which must hold the engine module (the threaded
-                                    build's workers start from opengine-core.mt.js)
+                                    build's workers start from lucia-core.mt.js)
     THIRD_PARTY_NOTICES.md          the notices of the third-party code in the module and the
                                     third-party content in the pack
     README.md, llms.txt, LICENSE, package.json
@@ -33,7 +33,7 @@ The package, flat so the facade finds the engine module beside itself (its defau
 
 `--site <dir>` writes the same package to <dir>/package and the gallery to <dir>/index.html,
 the layout of the demo site, with the engine pack split into parts under 100 MB that the
-binding joins (opengine-core.gepak.parts.json lists them); `--site-models <dir>` adds the
+binding joins (lucia-core.gepak.parts.json lists them); `--site-models <dir>` adds the
 .glb files the site hosts itself under <dir>/models. `--check` verifies the file list; `--check --sizes` also prints the raw,
 gzip and brotli size of each file and of what a page downloads at each build.
 
@@ -75,19 +75,19 @@ kRepoRoot = Path(__file__).resolve().parents[2]
 kLibraryDir = kRepoRoot / "Apps" / "WebLibrary"
 kFacadeDir = kLibraryDir / "ts"
 
-kPackageName = "@openengine/web"
+kPackageName = "@lucia/web"
 kBuilds = ("st", "mt")
-kFacadeName = "opengine.mjs"
-kBindingName = "opengine-core-binding.js"
-kEnginePackName = "opengine-core.gepak"
+kFacadeName = "lucia.mjs"
+kBindingName = "lucia-core-binding.js"
+kEnginePackName = "lucia-core.gepak"
 # The browser shader compiler beside the module (WorkerShaderCompiles): the WebLibrary target stages it
 # when the wasm tree is configured with GE_WEB_SHADER_COMPILER_DIR. Both trees stage the same files.
-kCompilerFolder = "opengine-core-shader-compiler"
+kCompilerFolder = "lucia-core-shader-compiler"
 kCompilerFiles = ("worker.mjs", "compiler.mjs", "spirv.mjs", "glslc.mjs", "glslc.wasm", "spirv-opt.mjs",
                   "spirv-opt.wasm", "naga-browser.wasm")
 # On the site the pack is split: GitHub refuses a file over 100 MB, and a release asset, the
 # other place a large file can live, answers without CORS headers, so a page cannot read it.
-kPackPartsIndex = "opengine-core.gepak.parts.json"
+kPackPartsIndex = "lucia-core.gepak.parts.json"
 kPackPartBytes = 95 * 1024 * 1024
 # The material variant cache in the engine pack: one program.shaderpkg per cooked variant.
 kVariantCachePrefix = ".workspace/.Cache/Shaders/"
@@ -95,7 +95,7 @@ kVariantCachePrefix = ".workspace/.Cache/Shaders/"
 # path (Adapters/adapter_vertex.glsl, adapter_forward.glsl); no mesh program does.
 kParticleProgramMarker = b"vParticle"
 kComponentTypes = "types/components.d.ts"
-kDeclarations = ("opengine.d.ts", "components.d.ts")
+kDeclarations = ("lucia.d.ts", "components.d.ts")
 kDocuments = ("README.md", "llms.txt")
 # The isolation worker and its license sit in the package root, beside the engine module.
 kServiceWorker = ("coi-serviceworker.js", "coi-serviceworker.LICENSE")
@@ -158,8 +158,8 @@ kReleaseTag = re.compile(r"^v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0
 
 # The examples import the library by this specifier; in the source tree the import map points
 # it at the facade's tsc output, in the package at the bundled facade two folders up.
-kSourceImportTarget = '"@openengine/web": "../../ts/dist/src/index.js"'
-kPackageImportTarget = '"@openengine/web": "../../opengine.mjs"'
+kSourceImportTarget = '"@lucia/web": "../../ts/dist/src/index.js"'
+kPackageImportTarget = '"@lucia/web": "../../lucia.mjs"'
 # The gallery links the examples beside it in the source tree; on the site they sit in package/.
 kGalleryExamplesLink = 'href="../examples/'
 kSiteExamplesLink = 'href="package/examples/'
@@ -174,7 +174,7 @@ class PackageError(Exception):
 
 
 def ModuleFiles(build: str) -> tuple[str, str]:
-    return f"opengine-core.{build}.js", f"opengine-core.{build}.wasm"
+    return f"lucia-core.{build}.js", f"lucia-core.{build}.wasm"
 
 
 def CompilerFiles() -> list[str]:
@@ -325,7 +325,7 @@ def RewriteOnce(path: Path, old: str, new: str) -> None:
 
 # What carries the code and content of each notices file, by the name WriteNotices takes.
 kNoticeCarriers = {
-    "package": "The engine module (opengine-core.st/mt.wasm), the engine pack and the examples",
+    "package": "The engine module (lucia-core.st/mt.wasm), the engine pack and the examples",
     "game": "The web player (WebPlayer.wasm) and the engine shaders of this game",
     "editor": "The web editor's module (WebEditor.wasm) and its preloaded content (WebEditor.data)",
 }
@@ -374,9 +374,9 @@ def WritePackageJson(out: Path, version: str) -> None:
         "description": facade["description"],
         "license": "MIT",
         "type": "module",
-        "types": "./opengine.d.ts",
+        "types": "./lucia.d.ts",
         "exports": {
-            ".": {"types": "./opengine.d.ts", "default": f"./{kFacadeName}"},
+            ".": {"types": "./lucia.d.ts", "default": f"./{kFacadeName}"},
             "./package.json": "./package.json",
         },
         "files": [name for name in PackageFiles() if name != "package.json"]
@@ -601,7 +601,7 @@ def main() -> int:
     parser.add_argument("--mt-dir", type=Path, help="the threaded tree's bin directory")
     parser.add_argument("--component-dts", type=Path,
                         help="components.d.ts the Engine target's component scan wrote")
-    parser.add_argument("--engine-pack", type=Path, help="a built opengine-core.gepak")
+    parser.add_argument("--engine-pack", type=Path, help="a built lucia-core.gepak")
     parser.add_argument("--vcpkg-share", type=Path,
                         help="the wasm build's vcpkg_installed/<triplet>/share, whose port copyright "
                              "files THIRD_PARTY_NOTICES.md carries")

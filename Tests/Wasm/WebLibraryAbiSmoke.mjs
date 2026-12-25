@@ -17,7 +17,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { adaptModule } from '../../Apps/WebLibrary/opengine-core-binding.js';
+import { adaptModule } from '../../Apps/WebLibrary/lucia-core-binding.js';
 
 const kOk = 0;
 const kFailed = -1;
@@ -217,7 +217,7 @@ test('a call during a suspended ge_create is refused with the message, and ge_cr
         if (saved.navigator) Object.defineProperty(globalThis, 'navigator', saved.navigator);
         globalThis.fetch = saved.fetch;
     }
-    assert.match(lastError(), /ge_create could not fetch opengine-core\.gepak from beside the engine module: HTTP 404/);
+    assert.match(lastError(), /ge_create could not fetch lucia-core\.gepak from beside the engine module: HTTP 404/);
 });
 
 test('any suspended export refuses every other call until it returns (ge_shutdown waits on the GPU this way)', async () => {

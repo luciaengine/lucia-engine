@@ -25,7 +25,7 @@ The engine draws the frame with its own renderer: GPU-driven batching, clustered
 
 The rejected alternative is a second implementation of the three.js API on top of the engine's ECS. That alternative must track every three.js release by hand, and it drops the large part of three.js that has nothing to do with drawing.
 
-`LuciaRenderer` is an export of `@openengine/web`. The bridge never imports `three`: it reads the application's objects through their `is*` flags, so the application's own copy of three.js is the only one on the page. The tests use `three` as a pinned development dependency. Code lives in `Apps/WebLibrary/ts/src/three/`. The engine side is `Apps/WebLibrary/Source/AbiRenderResources.cpp` (the ABI calls) and `PageRenderResources.cpp` (the handle tables).
+`LuciaRenderer` is an export of `@lucia/web`. The bridge never imports `three`: it reads the application's objects through their `is*` flags, so the application's own copy of three.js is the only one on the page. The tests use `three` as a pinned development dependency. Code lives in `Apps/WebLibrary/ts/src/three/`. The engine side is `Apps/WebLibrary/Source/AbiRenderResources.cpp` (the ABI calls) and `PageRenderResources.cpp` (the handle tables).
 
 ## Desktop Shared Scene instancing
 

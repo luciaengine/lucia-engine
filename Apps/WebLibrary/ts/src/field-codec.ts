@@ -1,7 +1,7 @@
 // Field values to and from their bytes in module memory, in the layout abi.ts states.
 
 import type { FieldKind } from './abi.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 import type { FieldInfo } from './reflection.js';
 
 const kElementSize: Partial<Record<FieldKind, number>> = {
@@ -17,8 +17,8 @@ const kVectorKeys: Partial<Record<FieldKind, readonly string[]>> = {
     Vec2: ['x', 'y'], Vec3: ['x', 'y', 'z'], Vec4: ['x', 'y', 'z', 'w'], Quat: ['x', 'y', 'z', 'w'], Color: ['r', 'g', 'b', 'a'],
 };
 
-function invalidValue(field: FieldInfo, value: unknown, expected: string): OpenEngineError {
-    return new OpenEngineError('InvalidArgument', `${field.jsName} takes ${expected}; got ${String(value)}.`);
+function invalidValue(field: FieldInfo, value: unknown, expected: string): LuciaError {
+    return new LuciaError('InvalidArgument', `${field.jsName} takes ${expected}; got ${String(value)}.`);
 }
 
 /** The integer kind an enum field is stored as, from its size. */

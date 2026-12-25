@@ -1,9 +1,9 @@
 # The engine as a library a web page imports (design: workbench designs/web/web-api.md 3.1):
 # one static binary over the Engine graph, instantiated by the page through
-# opengine-core-binding.js and driven through the C ABI that ts/src/abi.ts specifies. The
-# configure tree decides the build: a threaded one writes opengine-core.mt.{js,wasm}, a
-# single-threaded one (GE_WASM_SINGLE_THREAD) opengine-core.st.{js,wasm}. The engine's own
-# content is not linked in: ge_create fetches opengine-core.gepak from beside the glue.
+# lucia-core-binding.js and driven through the C ABI that ts/src/abi.ts specifies. The
+# configure tree decides the build: a threaded one writes lucia-core.mt.{js,wasm}, a
+# single-threaded one (GE_WASM_SINGLE_THREAD) lucia-core.st.{js,wasm}. The engine's own
+# content is not linked in: ge_create fetches lucia-core.gepak from beside the glue.
 if(NOT EMSCRIPTEN)
     return()
 endif()
@@ -77,7 +77,7 @@ endif()
 add_executable(WebLibrary)
 target_link_libraries(WebLibrary PRIVATE WebLibraryAbi)
 set_target_properties(WebLibrary PROPERTIES
-    OUTPUT_NAME opengine-core.${_ge_web_library_build}
+    OUTPUT_NAME lucia-core.${_ge_web_library_build}
     SUFFIX ".js")
 target_link_options(WebLibrary PRIVATE
     ${_ge_web_library_env}
@@ -86,9 +86,9 @@ target_link_options(WebLibrary PRIVATE
 # The binding the facade imports sits beside the glue it instantiates.
 add_custom_command(TARGET WebLibrary POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/opengine-core-binding.js
-        $<TARGET_FILE_DIR:WebLibrary>/opengine-core-binding.js
-    COMMENT "Staging opengine-core-binding.js beside the engine module")
+        ${CMAKE_CURRENT_SOURCE_DIR}/lucia-core-binding.js
+        $<TARGET_FILE_DIR:WebLibrary>/lucia-core-binding.js
+    COMMENT "Staging lucia-core-binding.js beside the engine module")
 # The browser shader compiler beside the module: WorkerShaderCompiles loads it in a Worker when a page
 # first makes a shader that no cook has. Tools/ShaderCook/Browser builds it (BrowserShaderCompilerAssets).
 if(GE_WEB_SHADER_COMPILER_DIR)

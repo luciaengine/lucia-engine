@@ -340,7 +340,7 @@ export interface EngineOptions {
      * above 0 or `Infinity` is refused.
      */
     maxDrawingBufferPixels?: number;
-    /** URL of the folder holding opengine-core.st/mt.js and .wasm; defaults to the folder of the library's own module. */
+    /** URL of the folder holding lucia-core.st/mt.js and .wasm; defaults to the folder of the library's own module. */
     coreUrl?: string;
     /**
      * Reports the engine's download while `Engine.create` runs: the `'pack'` phase (the engine
@@ -535,7 +535,7 @@ export declare class LuciaRenderer {
      * task ends, so a render target that a material samples shows the render of the same task.
      * Before init resolves, starts it and draws nothing. PMREMGenerator results light the scene as
      * `scene.environment` with their source image. After `dispose()`, render throws an
-     * `OpenEngineError` whose code is `'Disposed'`.
+     * `LuciaError` whose code is `'Disposed'`.
      */
     render(scene: object, camera: object): void;
     /** Calls `loop` once per animation frame with the time in milliseconds; null stops it. */
@@ -597,10 +597,10 @@ export declare class LuciaRenderer {
  * component, field or value the engine does not have (a misspelled field, an unknown
  * enumerator).
  */
-export type OpenEngineErrorCode = 'NoWebGPU' | 'VersionMismatch' | 'Engine' | 'CallOrder' | 'Disposed' | 'InvalidArgument';
+export type LuciaErrorCode = 'NoWebGPU' | 'VersionMismatch' | 'Engine' | 'CallOrder' | 'Disposed' | 'InvalidArgument';
 
 /** Every error the library throws or rejects with. The message states the fix. */
-export declare class OpenEngineError extends Error {
-    constructor(code: OpenEngineErrorCode, message: string);
-    readonly code: OpenEngineErrorCode;
+export declare class LuciaError extends Error {
+    constructor(code: LuciaErrorCode, message: string);
+    readonly code: LuciaErrorCode;
 }

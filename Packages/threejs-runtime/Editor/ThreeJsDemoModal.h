@@ -43,7 +43,7 @@ struct ThreeJsInstallStep
     std::filesystem::path WorkingDir;
 };
 
-/// Inspects demo script, Three.js package, and @openengine/web runtime locations.
+/// Inspects demo script, Three.js package, and @lucia/web runtime locations.
 ThreeJsDemoPreflight InspectThreeJsDemoRequirements(const std::filesystem::path& sourceRoot,
                                                     const std::filesystem::path& projectRoot,
                                                     const std::filesystem::path& customScriptOverride = {});

@@ -234,9 +234,21 @@ void ThreeJsRuntimeSystem::Update(ECS::World& world, float32 deltaTime)
         webRoot = DiscoverRuntimeModuleRoot(
             entryPath, contentRoot,
             {
+                std::filesystem::path("Assets") / "node_modules" / "@lucia" / "web" / "dist" / "src",
+                std::filesystem::path("node_modules") / "@lucia" / "web" / "dist" / "src",
+                std::filesystem::path("Packages") / "threejs-runtime" / "Assets" / "web",
+            },
+            std::filesystem::path("node_modules") / "@lucia" / "web" / "dist" / "src",
+            "index.js");
+    }
+    if (!HasDirectory(webRoot, {}))
+    {
+        // Legacy fallback for projects that still install @openengine/web.
+        webRoot = DiscoverRuntimeModuleRoot(
+            entryPath, contentRoot,
+            {
                 std::filesystem::path("Assets") / "node_modules" / "@openengine" / "web" / "dist" / "src",
                 std::filesystem::path("node_modules") / "@openengine" / "web" / "dist" / "src",
-                std::filesystem::path("Packages") / "threejs-runtime" / "Assets" / "web",
             },
             std::filesystem::path("node_modules") / "@openengine" / "web" / "dist" / "src",
             "index.js");

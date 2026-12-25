@@ -10,7 +10,7 @@
 // equirectangular image and to a CubeTexture, and the bridge uploads a CubeTexture as an
 // equirectangular image (cube-equirect.ts).
 
-import type { ComponentType } from '../../opengine.js';
+import type { ComponentType } from '../../lucia.js';
 import { SkyEnvironment } from '../components.js';
 import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';

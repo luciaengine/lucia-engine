@@ -2,7 +2,7 @@
 // animation calls (the Animator component is not reflected, so entity.get/set cannot reach it).
 // The view holds the entity's id, never a playback state: the engine owns that.
 
-import type { AnimationView } from '../opengine.js';
+import type { AnimationView } from '../lucia.js';
 import type { EntityId } from './abi.js';
 import type { Bridge } from './bridge.js';
 

@@ -4,7 +4,7 @@
 // error naming the rule instead of a reentry into an unwound wasm stack.
 
 import type { Abi } from './abi.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 
 type SuspendingCall = 'ge_create' | 'ge_shutdown';
 
@@ -41,15 +41,15 @@ export class CallContract {
         if (this.m_Disposed) throw this.disposedError(call);
     }
 
-    disposedError(call: string): OpenEngineError {
-        return new OpenEngineError('Disposed', `${call} was called after engine.dispose(). Create a new engine with Engine.create.`);
+    disposedError(call: string): LuciaError {
+        return new LuciaError('Disposed', `${call} was called after engine.dispose(). Create a new engine with Engine.create.`);
     }
 
     /** Throws when `call` may not run now. */
     check(call: string): void {
         this.checkAlive(call);
         if (this.m_Suspended === null) return;
-        throw new OpenEngineError('CallOrder',
+        throw new LuciaError('CallOrder',
             `${call} was called while ${this.m_Suspended} is suspended: no engine call may run until Engine.create resolves; await it first.`);
     }
 }

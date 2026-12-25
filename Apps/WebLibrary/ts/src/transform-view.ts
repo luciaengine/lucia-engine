@@ -2,7 +2,7 @@
 // reflected position (three doubles) and basis (nine floats). Every access reads the engine; a
 // position write changes only the position, and a rotation or scale write only the basis.
 
-import type { Entity, TransformView } from '../opengine.js';
+import type { Entity, TransformView } from '../lucia.js';
 import {
     basisOf, composeMatrix, eulerDegreesFromQuat, matrixDeterminant3, matrixFromPositionBasis, matrixMultiply,
     matrixRotation, matrixScale, matrixSolveDirection, quatFromAxisDegrees, quatFromEulerDegrees, quatMultiply,

@@ -1,8 +1,8 @@
-import type { SkyView } from '../opengine.js';
+import type { SkyView } from '../lucia.js';
 import type { SkyEnvironment as SkyEnvironmentValues } from '../components.js';
 import { SkyEnvironment } from './components.js';
 import type { EntityImpl } from './entity.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 
 /** scene.sky: the default sky; the sun's direction follows its time and place. */
 export class SkyViewImpl implements SkyView {
@@ -23,7 +23,7 @@ export class SkyViewImpl implements SkyView {
 
     private sky(): SkyEnvironmentValues {
         const sky = this.entity.get(SkyEnvironment);
-        if (!sky) throw new OpenEngineError('InvalidArgument', `scene.sky's entity has no SkyEnvironment any more; add it back with entity.set(SkyEnvironment, {}).`);
+        if (!sky) throw new LuciaError('InvalidArgument', `scene.sky's entity has no SkyEnvironment any more; add it back with entity.set(SkyEnvironment, {}).`);
         return sky;
     }
 }

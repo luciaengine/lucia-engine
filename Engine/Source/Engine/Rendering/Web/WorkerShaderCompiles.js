@@ -8,9 +8,9 @@ addToLibrary({
 
     // A program is kept under its key, which names the program's content and the engine's compile
     // target, so a key never names two programs. Rejects where the page has no Cache Storage.
-    $geShaderProgramUrl: key => 'opengine-shader-programs/' + key + '.shaderpkg',
+    $geShaderProgramUrl: key => 'lucia-shader-programs/' + key + '.shaderpkg',
     $geShaderProgramStore: () => typeof caches === 'undefined' ? Promise.reject(new Error('no Cache Storage'))
-                                                               : caches.open('opengine-shader-programs'),
+                                                               : caches.open('lucia-shader-programs'),
 
     $geFailShaderCompile: (entry, error) => {
         entry.error = error;

@@ -3,10 +3,10 @@
 // background's color, over a ground that fades into it. The scene uses Fog, which thickens
 // from `near` to `far`; add ?fog=exp2 to the address for FogExp2, which thickens with the square
 // of the distance, or ?fog=none for no fog. Add ?t=<seconds> to hold the scene at one time.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the import map says.
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the import map says.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const renderer = new LuciaRenderer();
 renderer.setSize(window.innerWidth, window.innerHeight);

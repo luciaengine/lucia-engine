@@ -21,7 +21,7 @@ class BrowserShims;
 class QuickJsRuntime;
 
 /// Exposes globalThis.__luciaNativeHost ({ host, loadCore, stamp }) inside QuickJS-NG and
-/// implements the full @openengine/web C ABI (ge_*) over a bounds-checked linear byte heap,
+/// implements the full @lucia/web C ABI (ge_*) over a bounds-checked linear byte heap,
 /// forwarding every resource and ECS call to GameEngine::PageResources::PageResourceContext.
 class NativeAbiBridge
 {

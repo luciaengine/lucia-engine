@@ -8,7 +8,7 @@ import { register } from 'node:module';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import zlib from 'node:zlib';
-import { loadCore } from '../../opengine-core-binding.js';
+import { loadCore } from '../../lucia-core-binding.js';
 import { downloadTracker } from '../dist/src/progress.js';
 import { settle, startEngine } from '../dist/test/harness.js';
 
@@ -92,14 +92,14 @@ function engineFiles(serving) {
     const parts = [Buffer.alloc(900_000, 1), crypto.randomBytes(300_000)];
     const whole = Buffer.concat(parts);
     const wasm = wasmOf(700_000);
-    const index = { file: 'opengine-core.gepak', bytes: whole.length, fnv1a64: fnv1a64(whole),
-        parts: parts.map((bytes, i) => ({ file: `opengine-core.gepak.part${i}`, bytes: bytes.length })) };
+    const index = { file: 'lucia-core.gepak', bytes: whole.length, fnv1a64: fnv1a64(whole),
+        parts: parts.map((bytes, i) => ({ file: `lucia-core.gepak.part${i}`, bytes: bytes.length })) };
     const files = new Map([
-        ['/core/opengine-core.gepak.parts.json', { body: Buffer.from(JSON.stringify(index)) }],
-        ['/core/opengine-core.gepak.part0', { body: parts[0], ...serving.part0 }],
-        ['/core/opengine-core.gepak.part1', { body: parts[1], ...serving.part1 }],
-        ['/core/opengine-core.st.wasm', { body: wasm, ...serving.wasm }],
-        ['/core/opengine-core.st.js', { body: Buffer.from(kGlue) }],
+        ['/core/lucia-core.gepak.parts.json', { body: Buffer.from(JSON.stringify(index)) }],
+        ['/core/lucia-core.gepak.part0', { body: parts[0], ...serving.part0 }],
+        ['/core/lucia-core.gepak.part1', { body: parts[1], ...serving.part1 }],
+        ['/core/lucia-core.st.wasm', { body: wasm, ...serving.wasm }],
+        ['/core/lucia-core.st.js', { body: Buffer.from(kGlue) }],
     ]);
     return { parts, wasm, files };
 }

@@ -2,10 +2,10 @@
 // WebGLRenderer page: meshes with standard, Lambert, Phong and basic materials, a box with a
 // material per face, vertex colors, a directional light with shadows, a spot light, a
 // hemisphere light, a color background and OrbitControls from three/addons.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the import map says.
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the import map says.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const renderer = new LuciaRenderer();
 renderer.setSize(window.innerWidth, window.innerHeight);

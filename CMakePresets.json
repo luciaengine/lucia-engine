@@ -855,7 +855,7 @@
       "name": "wasm-release-singlethread",
       "inherits": "wasm-debug-singlethread",
       "displayName": "WebAssembly Release (single-threaded fallback)",
-      "description": "The single-threaded ABI in Release: the WebLibrary module's st build (opengine-core.st).",
+      "description": "The single-threaded ABI in Release: the WebLibrary module's st build (lucia-core.st).",
       "binaryDir": "build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"

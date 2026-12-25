@@ -1,11 +1,11 @@
 // The engine's world: entity handles by id, queries over its components, model loads (one at a
 // time, polled until the engine reports them done), and the default camera, sun and sky.
 
-import type { ComponentType, CreateOptions, LoadOptions, LoadProgress, Model, Query, Scene } from '../opengine.js';
+import type { ComponentType, CreateOptions, LoadOptions, LoadProgress, Model, Query, Scene } from '../lucia.js';
 import { AssetStatus, kInvalidAsset, kInvalidEntity, kOk, type EntityId } from './abi.js';
 import type { Bridge } from './bridge.js';
 import { EntityImpl, type EntityOwner } from './entity.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 import { downloadModel } from './progress.js';
 import { QueryImpl } from './query.js';
 import type { SkyViewImpl } from './sky-view.js';
@@ -80,7 +80,7 @@ export class SceneImpl implements Scene, EntityOwner {
         if (this.bridge.contract.disposed) return Promise.reject(this.bridge.contract.disposedError('scene.load'));
         const strength = options?.emissiveStrength;
         if (strength !== undefined && !(Number.isFinite(strength) && strength >= 0)) {
-            return Promise.reject(new OpenEngineError('InvalidArgument',
+            return Promise.reject(new LuciaError('InvalidArgument',
                 `scene.load('${url}'): emissiveStrength takes a finite number of 0 or more (1 shows the file's emission); got ${String(strength)}.`));
         }
         const absolute = this.m_Host.resolveUrl(url);

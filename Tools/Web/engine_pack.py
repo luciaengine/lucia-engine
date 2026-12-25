@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build opengine-core.gepak: the engine's own content the web library's module fetches.
+"""Build lucia-core.gepak: the engine's own content the web library's module fetches.
 
-ge_create (Apps/WebLibrary/Source/AbiLifecycle.cpp) fetches opengine-core.gepak from beside
+ge_create (Apps/WebLibrary/Source/AbiLifecycle.cpp) fetches lucia-core.gepak from beside
 the module's glue and unpacks it at the module's file system root "/", where the module runs
 with its asset root at /Assets and its workspace at /.workspace. This docstring is the one
 definition of what the pack holds; build_engine_pack writes exactly this, and
@@ -39,7 +39,7 @@ Layout:
     .workspace/.Cache/Shaders/**               the rest of that cache: what the index names no program for
 
 Every program the index names is not in the pack. It is its own file in the programs folder
-beside the pack, opengine-core-programs/<key>.shaderpkg, which the web library fetches when a
+beside the pack, lucia-core-programs/<key>.shaderpkg, which the web library fetches when a
 material first needs it (docs/development/web-cooked-program-fetch.mdx). <key> is the program's
 cache directory name.
 
@@ -49,7 +49,7 @@ SPIR-V only for a stage the cook gave no WGSL, because a browser reads nothing e
 The seed project's materials are cooked beside the engine's own documents. The library graph
 uses the shared web post-effect packages, with sky image-based lighting and software DDGI.
 
-    python3 Tools/Web/engine_pack.py --out opengine-core.gepak --build-tree build/vs2026-x64-local
+    python3 Tools/Web/engine_pack.py --out lucia-core.gepak --build-tree build/vs2026-x64-local
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ kSkeletonProfiles = Path("Assets") / "SkeletonProfiles"
 kMoonTexture = Path("Assets") / "Textures" / "Sky" / "MoonPhases" / "moon_full.png"
 kToolConfigs = ("DebugFast", "Release", "RelWithDebInfo", "Debug")
 # The folder beside the pack the web library fetches programs from (WebLibraryApplication's CookedProgramFetches).
-kProgramFolder = "opengine-core-programs"
+kProgramFolder = "lucia-core-programs"
 
 
 class EnginePackError(Exception):

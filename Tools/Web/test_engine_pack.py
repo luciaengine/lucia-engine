@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assert a built opengine-core.gepak holds what engine_pack.py's docstring says it holds.
+"""Assert a built lucia-core.gepak holds what engine_pack.py's docstring says it holds.
 
 Every file in the pack must match a pattern of the docstring's layout, and every pattern
 marked `!` must match at least one file: a pack that drops the render pipeline, an engine
@@ -14,8 +14,8 @@ Every shader source the pack's program index names that a third-party port cover
 (test_build_web_package.kShaderPortNotices) has its notice in the list a game and the web
 editor ship, and the port table's shipped marks agree with the index.
 
-    python3 Tools/Web/engine_pack.py --out C:/scratch/opengine-core.gepak --build-tree build/vs2026-x64-local
-    python3 Tools/Web/test_engine_pack.py --pack C:/scratch/opengine-core.gepak --build-tree build/vs2026-x64-local
+    python3 Tools/Web/engine_pack.py --out C:/scratch/lucia-core.gepak --build-tree build/vs2026-x64-local
+    python3 Tools/Web/test_engine_pack.py --pack C:/scratch/lucia-core.gepak --build-tree build/vs2026-x64-local
 
 `--program-index <cache>/program-index.bin` checks only the notices of a cooked cache that is
 not in a pack (the web editor's). The index names a source as `engine/<path>` (the engine
@@ -290,7 +290,7 @@ class ProgramFolderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cache = self.Stage(root / "staging")
-            programs = engine_pack.ProgramFolderFor(root / "out" / "opengine-core.gepak")
+            programs = engine_pack.ProgramFolderFor(root / "out" / "lucia-core.gepak")
             self.assertEqual(export_web_player.MoveIndexedPrograms(root / "staging", programs), 2)
             self.assertEqual(sorted(file.name for file in programs.iterdir()), ["aa11.shaderpkg", "bb22.shaderpkg"])
             self.assertEqual((programs / "aa11.shaderpkg").read_bytes(), b"aa11/program.shaderpkg")
@@ -313,7 +313,7 @@ class ProgramFolderTests(unittest.TestCase):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     inputs = parser.add_mutually_exclusive_group()
-    inputs.add_argument("--pack", type=Path, help="a built opengine-core.gepak")
+    inputs.add_argument("--pack", type=Path, help="a built lucia-core.gepak")
     inputs.add_argument("--program-index", type=Path, help="a cooked cache's program-index.bin")
     parser.add_argument("--build-tree", type=Path,
                         help="with --pack: the desktop build whose ContentArchiveTool reads the pack")

@@ -6,9 +6,9 @@
 // A render into a PMREMGenerator target draws nothing: it records the generator's source draws
 // (pmrem-sources.ts), so its results can light the scene.
 
-import type { Engine as EngineApi, ThreadsOption } from '../../opengine.js';
+import type { Engine as EngineApi, ThreadsOption } from '../../lucia.js';
 import { Engine, type EngineImpl } from '../engine.js';
-import { OpenEngineError } from '../errors.js';
+import { LuciaError } from '../errors.js';
 import { CameraCache } from './camera-cache.js';
 import { FrameRecorder, type FrameView, type ViewRect } from './frame-recorder.js';
 import { PmremSources } from './pmrem-sources.js';
@@ -130,7 +130,7 @@ export class LuciaRenderer {
      * task ends. Before init resolves, starts it and draws nothing.
      */
     render(scene: ThreeScene, camera: ThreeCamera): void {
-        if (this.m_Disposed) throw new OpenEngineError('Disposed', 'LuciaRenderer.render was called after dispose().');
+        if (this.m_Disposed) throw new LuciaError('Disposed', 'LuciaRenderer.render was called after dispose().');
         const target = this.m_RenderTarget;
         if (target && target.texture.mapping === kThreeCubeUVMapping) {
             this.m_Pmrem.record(target.texture, scene);
@@ -331,7 +331,7 @@ export class LuciaRenderer {
         const engine = await Engine.create({ canvas: canvas ?? this.domElement, coreUrl, threads });
         if (this.m_Disposed) {
             await engine.dispose();
-            throw new OpenEngineError('Disposed', 'LuciaRenderer.dispose() ran before init finished.');
+            throw new LuciaError('Disposed', 'LuciaRenderer.dispose() ran before init finished.');
         }
         this.adopt(engine as EngineImpl);
         return this;

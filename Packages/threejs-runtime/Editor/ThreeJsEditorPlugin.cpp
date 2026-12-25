@@ -436,6 +436,8 @@ void ResolveModuleRoots(const std::filesystem::path& entryScript, const std::fil
     });
     outWebLibraryRoot = FirstExistingDir({
         explicitWeb,
+        projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@lucia" / "web" / "dist" / "src"),
+        entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@lucia" / "web" / "dist" / "src"),
         projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@openengine" / "web" / "dist" / "src"),
         entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@openengine" / "web" / "dist" / "src"),
         sourceWeb,

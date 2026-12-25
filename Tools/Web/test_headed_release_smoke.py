@@ -5,7 +5,7 @@ from headed_release_smoke import verify_browser_events
 
 def response(status=200):
     return {"method": "Network.responseReceived", "params": {"response": {
-        "url": "http://localhost/core/opengine-core.mt.wasm?v=1", "status": status}}}
+        "url": "http://localhost/core/lucia-core.mt.wasm?v=1", "status": status}}}
 
 
 def console(message):

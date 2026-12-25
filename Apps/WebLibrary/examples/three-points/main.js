@@ -3,10 +3,10 @@
 // with one-pixel stars around it and a cluster of points that keep their size on screen. A helix
 // (Line), a ring (LineLoop), box edges and axes (LineSegments) and three sprites stand beside it.
 // Add ?t=<seconds> to the address to hold the scene at one time.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the import map says.
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the import map says.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const renderer = new LuciaRenderer();
 renderer.setSize(window.innerWidth, window.innerHeight);

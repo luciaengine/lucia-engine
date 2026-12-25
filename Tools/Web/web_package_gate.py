@@ -91,8 +91,8 @@ kCorsHeaders = {"Access-Control-Allow-Origin": "*"}
 kCorpHeaders = {"Cross-Origin-Resource-Policy": "cross-origin"}
 # What the gate copies beside a page for the same-origin bootstrap of the CDN form, with the
 # engine pack (whole, or split as on the site).
-kCoreFiles = ("opengine-core-binding.js", "opengine-core.st.js", "opengine-core.st.wasm",
-              "opengine-core.mt.js", "opengine-core.mt.wasm")
+kCoreFiles = ("lucia-core-binding.js", "lucia-core.st.js", "lucia-core.st.wasm",
+              "lucia-core.mt.js", "lucia-core.mt.wasm")
 kErrorMarkers = ("WebGPU error", "is invalid due to a previous error", "Validation",
                  "validation error")
 # A cooked-only runtime that has no program for a material it was asked to draw says so on the
@@ -237,8 +237,8 @@ class Origins:
 
 
 def WritePage(case: Case, root: Path, origins: Origins, modelName: str) -> str:
-    facade = (f"{origins.Url('cdn')}/opengine.mjs" if case.facadeOrigin == "cdn"
-              else "./package/opengine.mjs")
+    facade = (f"{origins.Url('cdn')}/lucia.mjs" if case.facadeOrigin == "cdn"
+              else "./package/lucia.mjs")
     coreUrl = ", coreUrl: new URL('./core/', location.href).href" if case.bootstrap else ""
     if case.modelOrigin == "chess":
         model = kChessUrl
@@ -312,7 +312,7 @@ def RunCase(cdp: browser_gate.Cdp, case: Case, url: str, seconds: float, out: Pa
             failures.append(f"centre pixel {centre} is black")
     return {"case": case.name, "rule": case.rule, "url": url, "outcome": outcome,
             "validationErrors": len(validation), "centrePixel": centre,
-            "build": next((line for line in lines if line.startswith("OpenEngine: using")), None),
+            "build": next((line for line in lines if line.startswith("Lucia: using")), None),
             "pass": not failures, "failures": failures}
 
 
@@ -325,7 +325,7 @@ kExposureNow = "globalThis.viewer?.engine.scene.camera.get({ name: 'Camera' })?.
 # fresh Sky Environment on a probe entity (destroyed before the frame draws), not from the sky the
 # page already wrote, so a page that pins an hour of its own fails this.
 kOpensAtSkyDefault = """(async () => {
-    const { SkyEnvironment } = await import('@openengine/web');
+    const { SkyEnvironment } = await import('@lucia/web');
     const probe = globalThis.viewer.engine.scene.create('sky default probe');
     const hours = probe.set(SkyEnvironment, {}).timeOfDayHours;
     probe.destroy();
@@ -473,7 +473,7 @@ def PageBuild(cdp: browser_gate.Cdp) -> str | None:
     reported none. The last: on a first visit at pages the page can start the single-threaded
     build before the service worker reloads it isolated."""
     lines = map(browser_gate.ConsoleText, cdp.events[kNavigationMark.get(id(cdp), 0):])
-    builds = [line for line in lines if line.startswith("OpenEngine: using")]
+    builds = [line for line in lines if line.startswith("Lucia: using")]
     return builds[-1] if builds else None
 
 
@@ -527,7 +527,7 @@ def ViewerStep(cdp: browser_gate.Cdp, name: str, rule: str, act, check: str, exp
 #   contactBand  the belly where the model meets the floor;
 #   crease       the fold under the head.
 kGiRegions = """(async () => {
-    const { Camera } = await import('@openengine/web');
+    const { Camera } = await import('@lucia/web');
     const v = globalThis.viewer; const { size } = v.model().bounds;
     const radius = 0.5 * Math.hypot(size.x, size.y, size.z);
     const halfFov = ((v.engine.scene.camera.get(Camera)?.fovY ?? 60) * Math.PI) / 360;
@@ -565,7 +565,7 @@ kGiMinLumaDelta = 2.0
 kGiLumaTolerance = 1.0
 # The GI cases' exposure: the camera's own default manual EV100, so no arm moves the meter.
 kGiExposureEv = 15.4
-kPinExposure = f"""(async () => {{ const {{ Camera }} = await import('@openengine/web');
+kPinExposure = f"""(async () => {{ const {{ Camera }} = await import('@lucia/web');
     globalThis.viewer.engine.scene.camera.set(Camera, {{ exposureControl: 'Manual', manualExposureEV: {kGiExposureEv} }});
     return 'ok'; }})()"""
 # Counts the page's frames from here on (globalThis.__giFrames).
@@ -971,7 +971,7 @@ kBoxInHull = """((box, hull) => {
         && box.top >= hull.top - slack && box.bottom <= hull.bottom + slack;
 })""".replace("HULL_POINTS", str(kHullPoints))
 kModelFramedIn = """(async (mode) => {
-    const { Camera } = await import('@openengine/web');
+    const { Camera } = await import('@lucia/web');
     const v = globalThis.viewer; const model = v?.model();
     if (!model) return 'no model';
     // The box the page fits: the model's box as shown (before any turn), which the page keeps (a
@@ -1403,7 +1403,7 @@ kTurntableFlag = "?turntable=1"
 kInstanceCount = 100_000
 # The copies the engine holds: the page's entities that carry a MeshRenderer, asked of the engine.
 kCountInstances = """(async () => {
-    const { MeshRenderer } = await import('@openengine/web');
+    const { MeshRenderer } = await import('@lucia/web');
     return globalThis.demo?.instances.filter((entity) => entity.has(MeshRenderer)).length ?? null;
 })()"""
 kSetInstanceCount = """(() => { const slider = document.querySelector('.panel [name=count]');
@@ -1879,7 +1879,7 @@ kCanvasSizingHtml = """<!doctype html>
 <html><head><meta charset="utf-8"><style id="styled"></style></head>
 <body style="margin:0"><canvas width="400" height="300"></canvas>
 <script type="module">
-import { Engine } from '../../opengine.mjs';
+import { Engine } from '../../lucia.mjs';
 const styled = new URLSearchParams(location.search).get('styled');
 if (styled === '1')
     document.getElementById('styled').textContent = 'canvas { display: block; width: 400px; height: 300px; }';

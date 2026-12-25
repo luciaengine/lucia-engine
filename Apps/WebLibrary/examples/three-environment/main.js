@@ -7,12 +7,12 @@
 //   color  the panorama as the environment, with a color background
 //   cube   a CubeTexture with a labeled color on each face, as environment and background
 // ?turn=<degrees> turns the environment and the background about Y.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the
 // import map says; the panorama loads from the three.js repository (ASSET_PROVENANCE.md).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const kPanoramaUrl = 'https://raw.githubusercontent.com/mrdoob/three.js/r170/examples/textures/equirectangular/royal_esplanade_1k.hdr';
 const kFaceSize = 256;

@@ -143,7 +143,7 @@ export const kRecipes: readonly Recipe[] = Object.freeze([
     steps: [
       "Ensure the target canvas is visible with non-zero CSS dimensions.",
       "Call Engine.create({ canvas, quality: 'auto', hdr: 'available' }).",
-      "Catch OpenEngineError with code 'NoWebGPU' to display recovery instructions.",
+      "Catch LuciaError with code 'NoWebGPU' to display recovery instructions.",
     ],
     snippet: "try {\n    const engine = await Engine.create({ canvas, quality: 'auto', hdr: 'available' });\n    engine.run();\n} catch (err) {\n    if (err?.code === 'NoWebGPU') showFallbackMessage(err.message);\n}",
     verify: "node Apps/WebLibrary/ts/test/run-tests.mjs && node Apps/WebLibrary/ts/test/check-declarations.mjs",
@@ -153,7 +153,7 @@ export const kRecipes: readonly Recipe[] = Object.freeze([
     title: "Expose manual and automatic WebGPU quality tiers",
     category: "web",
     summary: "Allow players to switch between auto, low, medium, and high presets on the web player.",
-    files: ["Apps/WebLibrary/ts/src/quality.ts", "Apps/WebLibrary/ts/opengine.d.ts"],
+    files: ["Apps/WebLibrary/ts/src/quality.ts", "Apps/WebLibrary/ts/lucia.d.ts"],
     steps: [
       "Pass quality: 'auto' to Engine.create so slow frames step down high -> medium -> low.",
       "Bind UI controls to engine.quality.setTier('low' | 'medium' | 'high' | 'auto').",

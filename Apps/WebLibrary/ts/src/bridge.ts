@@ -1,10 +1,10 @@
 // The facade's one door to the engine module: the contract-guarded ABI, the scratch arena
 // strings and field values cross through, the reflected registry, and the conversion of a
-// failed call into an OpenEngineError carrying the engine's message.
+// failed call into an LuciaError carrying the engine's message.
 
 import { kOk, type Abi, type EntityId, type Ptr, type ReflectionJson } from './abi.js';
 import { CallContract, guardAbi } from './contract.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 import { decodeField, encodeField } from './field-codec.js';
 import { kQueryBlockBytes } from './query.js';
 import { Reflection, type ComponentInfo, type FieldInfo } from './reflection.js';
@@ -86,9 +86,9 @@ export class Bridge {
 
     /** The engine's message for the call that just failed. It is read from the module itself, so a
      *  failed shutdown, which runs after the contract is marked disposed, reports its own message. */
-    failure(call: string): OpenEngineError {
+    failure(call: string): LuciaError {
         // The native diagnostic remains available after a failed shutdown.
-        return new OpenEngineError('Engine', `${call} failed: ${this.readString(this.m_Raw.ge_last_error())}`);
+        return new LuciaError('Engine', `${call} failed: ${this.readString(this.m_Raw.ge_last_error())}`);
     }
 
     hasComponent(entity: EntityId, component: ComponentInfo): boolean {

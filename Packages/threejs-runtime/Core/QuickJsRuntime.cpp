@@ -2659,11 +2659,17 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
     constexpr std::string_view kJsmPrefix = "three/examples/jsm/";
     if (clean.rfind(kJsmPrefix, 0) == 0 && !m_Config.ThreeRoot.empty())
         return (m_Config.ThreeRoot / "examples" / "jsm" / clean.substr(kJsmPrefix.size())).lexically_normal().string();
+    if (clean == "@lucia/web" && !m_Config.WebLibraryRoot.empty())
+        return (m_Config.WebLibraryRoot / "index.js").lexically_normal().string();
+    constexpr std::string_view kLuciaWebPrefix = "@lucia/web/";
+    if (clean.rfind(kLuciaWebPrefix, 0) == 0 && !m_Config.WebLibraryRoot.empty())
+        return (m_Config.WebLibraryRoot / clean.substr(kLuciaWebPrefix.size())).lexically_normal().string();
+    // Legacy alias kept for projects authored before the @openengine/web -> @lucia/web rename.
     if (clean == "@openengine/web" && !m_Config.WebLibraryRoot.empty())
         return (m_Config.WebLibraryRoot / "index.js").lexically_normal().string();
-    constexpr std::string_view kWebPrefix = "@openengine/web/";
-    if (clean.rfind(kWebPrefix, 0) == 0 && !m_Config.WebLibraryRoot.empty())
-        return (m_Config.WebLibraryRoot / clean.substr(kWebPrefix.size())).lexically_normal().string();
+    constexpr std::string_view kLegacyWebPrefix = "@openengine/web/";
+    if (clean.rfind(kLegacyWebPrefix, 0) == 0 && !m_Config.WebLibraryRoot.empty())
+        return (m_Config.WebLibraryRoot / clean.substr(kLegacyWebPrefix.size())).lexically_normal().string();
 
     // Relative specifiers
     std::string resolved;

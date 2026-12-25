@@ -6,7 +6,7 @@
 // that left the scene or were hidden. Mesh transforms go to the engine in one call per sync.
 
 import type { Light as LightValues } from '../../components.js';
-import type { ComponentType } from '../../opengine.js';
+import type { ComponentType } from '../../lucia.js';
 import { Light, MeshRenderer, Transform } from '../components.js';
 import type { EntityImpl } from '../entity.js';
 import type { SceneImpl } from '../scene.js';

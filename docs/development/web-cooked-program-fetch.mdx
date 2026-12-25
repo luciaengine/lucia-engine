@@ -7,7 +7,7 @@ Status: ACTIVE.
 
 ## Problem
 
-`ge_create` downloads the engine pack (`opengine-core.gepak`) and unpacks it before the engine starts. A pack that holds every cooked material program, each variant that `MaterialVariantCook --web` cooks over the seed project, makes a page wait for all of them, whatever materials it draws.
+`ge_create` downloads the engine pack (`lucia-core.gepak`) and unpacks it before the engine starts. A pack that holds every cooked material program, each variant that `MaterialVariantCook --web` cooks over the seed project, makes a page wait for all of them, whatever materials it draws.
 
 The pack cooked from main at `2d2dcdc61` measures as follows (macOS, DebugFast cook tools, 2026-12-09):
 
@@ -25,7 +25,7 @@ Each new kind of material grows the variant set. The three.js slices add physica
 
 ## Decision
 
-The engine pack holds only what the engine reads at start: the render pipeline, the engine shader sources, the built-in shader packages, the font and the other engine content, and the program index. Each cooked material program is its own file, `opengine-core-programs/<key>.shaderpkg` beside the engine module. `<key>` is the program's cache key, the directory name the shader cache already uses. A page fetches a program the first time a material needs it, and the browser's HTTP cache keeps it.
+The engine pack holds only what the engine reads at start: the render pipeline, the engine shader sources, the built-in shader packages, the font and the other engine content, and the program index. Each cooked material program is its own file, `lucia-core-programs/<key>.shaderpkg` beside the engine module. `<key>` is the program's cache key, the directory name the shader cache already uses. A page fetches a program the first time a material needs it, and the browser's HTTP cache keeps it.
 
 The rejected alternative is a smaller variant set. It removes features to save bytes, and the pack grows again with the next feature.
 
@@ -51,9 +51,9 @@ Programs that the program index does not name stay in the pack. Their callers do
 
 A web page can make its own shaders (a three.js `ShaderMaterial`). No cook has their programs, so the web library compiles them in the browser, off the main thread.
 
-1. The web library installs `WorkerShaderCompiles` (`Engine/Include/Engine/Rendering/Web/WorkerShaderCompiles.h`) as the compile service's deferred compiler. A program that the program index names is fetched as above: `MaterialBuildService` asks for it by `InputKey` before composing the variant, and if composition still falls through (for example a runtime or synthetic page material that missed `InputKey`), `ShaderCompileService::CompileProgramToCache` checks `programIndex->ContainsProgramKey(key)` and fetches `opengine-core-programs/<key>.shaderpkg` before calling the deferred compiler. Any remaining miss (or a fetch that settled unavailable) goes to the deferred compiler instead of the fetcher, so a custom page shader costs no failed request. The compile service builds the browser compiler's request for each stage (the stage source, its `#include` closure, the include directories and the defines) and reports the compile as pending.
-2. `WorkerShaderCompiles::Advance` looks each program up in the browser's Cache Storage (`opengine-shader-programs`). A program from an earlier visit is written to the shader cache, as a fetched program is.
-3. On a miss it posts the stages to a module Worker, `opengine-core-shader-compiler/worker.mjs` beside the engine module. The Worker loads the browser shader compiler (`Tools/ShaderCook/Browser`: glslc, spirv-opt and naga) on the first compile and returns the SPIR-V and the WGSL of each stage.
+1. The web library installs `WorkerShaderCompiles` (`Engine/Include/Engine/Rendering/Web/WorkerShaderCompiles.h`) as the compile service's deferred compiler. A program that the program index names is fetched as above: `MaterialBuildService` asks for it by `InputKey` before composing the variant, and if composition still falls through (for example a runtime or synthetic page material that missed `InputKey`), `ShaderCompileService::CompileProgramToCache` checks `programIndex->ContainsProgramKey(key)` and fetches `lucia-core-programs/<key>.shaderpkg` before calling the deferred compiler. Any remaining miss (or a fetch that settled unavailable) goes to the deferred compiler instead of the fetcher, so a custom page shader costs no failed request. The compile service builds the browser compiler's request for each stage (the stage source, its `#include` closure, the include directories and the defines) and reports the compile as pending.
+2. `WorkerShaderCompiles::Advance` looks each program up in the browser's Cache Storage (`lucia-shader-programs`). A program from an earlier visit is written to the shader cache, as a fetched program is.
+3. On a miss it posts the stages to a module Worker, `lucia-core-shader-compiler/worker.mjs` beside the engine module. The Worker loads the browser shader compiler (`Tools/ShaderCook/Browser`: glslc, spirv-opt and naga) on the first compile and returns the SPIR-V and the WGSL of each stage.
 4. On the main thread, `ShaderCompileService::FinishDeferredCompile` reflects the SPIR-V, validates the meta and saves the program in the shader cache, with the tail that every compile shares. The program also goes into Cache Storage. Then the generation moves, and the material gets its pipeline as after a fetch.
 
 A compile that fails logs the compiler's message once. The next request for the key fails with that message, and nothing that uses the program draws.

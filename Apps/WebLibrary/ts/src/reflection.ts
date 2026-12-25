@@ -2,7 +2,7 @@
 // from ge_reflection_json, and the release check.
 
 import type { FieldKind, ReflectionJson, TypeId } from './abi.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 
 export interface FieldInfo {
     /** The index ge_field_get / ge_field_set take. */
@@ -50,9 +50,9 @@ export function fingerprint(text: string): string {
  */
 export function checkRelease(json: string, engineVersion: string, expected: { version: string; fingerprint: string | null }): void {
     if (expected.fingerprint === null || fingerprint(json) === expected.fingerprint) return;
-    throw new OpenEngineError('VersionMismatch',
+    throw new LuciaError('VersionMismatch',
         `The engine module is release ${engineVersion} and this library is ${expected.version}; their component layouts differ. ` +
-        `Update @openengine/web to ${engineVersion}, or serve the engine module that ships with ${expected.version}.`);
+        `Update @lucia/web to ${engineVersion}, or serve the engine module that ships with ${expected.version}.`);
 }
 
 export class Reflection {
@@ -87,7 +87,7 @@ export class Reflection {
     component(name: string): ComponentInfo {
         const info = this.m_ByName.get(name);
         if (!info) {
-            throw new OpenEngineError('InvalidArgument',
+            throw new LuciaError('InvalidArgument',
                 `This engine module has no reflected component named '${name}'. Check the name against components.d.ts, ` +
                 `or serve the engine module that ships with this library.`);
         }
@@ -99,7 +99,7 @@ export class Reflection {
         const field = component.fieldsByJsName.get(jsName);
         if (!field) {
             const names = component.fields.map((f) => f.jsName).join(', ');
-            throw new OpenEngineError('InvalidArgument', `${component.name} has no field '${jsName}'. Its fields are: ${names}.`);
+            throw new LuciaError('InvalidArgument', `${component.name} has no field '${jsName}'. Its fields are: ${names}.`);
         }
         return field;
     }

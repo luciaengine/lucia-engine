@@ -1,5 +1,5 @@
 // The binding the facade imports to obtain the engine module's ABI (ts/src/abi.ts,
-// CoreBindingModule): it instantiates opengine-core.<build>.js from `coreUrl` on the page's
+// CoreBindingModule): it instantiates lucia-core.<build>.js from `coreUrl` on the page's
 // canvas and adapts the module's exports to the Abi interface. Served beside the glue files.
 
 // A wasm export's 32-bit result reaches JavaScript signed. These return unsigned values
@@ -106,12 +106,12 @@ const untracked = (phase, files) => files.map((file) => file.response);
 
 /**
  * The engine pack's parts, when the folder serves it as parts (a host that refuses large files):
- * the index beside the glue, opengine-core.gepak.parts.json, lists them in order with each part's
+ * the index beside the glue, lucia-core.gepak.parts.json, lists them in order with each part's
  * size, and the whole pack's size and FNV-1a 64. Resolves once every part's response has
  * started, to the index and the responses; null when the folder serves the pack whole.
  */
 async function requestPackParts(base) {
-    const response = await fetch(new URL('opengine-core.gepak.parts.json', base));
+    const response = await fetch(new URL('lucia-core.gepak.parts.json', base));
     if (!response.ok)
         return null;
     const index = await response.json();
@@ -126,7 +126,7 @@ async function requestPackParts(base) {
 
 /**
  * Reads the parts, checks every one against the index, and joins them into one Blob whose object
- * URL stands in for opengine-core.gepak.
+ * URL stands in for lucia-core.gepak.
  */
 async function joinPackParts({ parts, bytes, fnv1a64: expected }, responses) {
     const contents = await Promise.all(parts.map(async ({ file, bytes: size }, i) => {
@@ -172,7 +172,7 @@ function instantiateStreaming(response, imports) {
  */
 export async function loadCore({ build, coreUrl, canvas, wasmBytes, track = untracked }) {
     const base = new URL(coreUrl, globalThis.location?.href);
-    const wasmFile = `opengine-core.${build}.wasm`;
+    const wasmFile = `lucia-core.${build}.wasm`;
     const [wasmResponse, parts] = await Promise.all([
         fetch(new URL(wasmFile, base), { credentials: 'same-origin' }),
         requestPackParts(base),
@@ -181,7 +181,7 @@ export async function loadCore({ build, coreUrl, canvas, wasmBytes, track = untr
         throw new Error(`Could not fetch ${wasmFile} from ${base}: HTTP ${wasmResponse.status}.`);
     const packResponses = parts && trackPackParts(parts, track);
     const [wasm] = track('wasm', [{ response: wasmResponse, decodedBytes: wasmBytes }]);
-    const glue = new URL(`opengine-core.${build}.js`, base).href;
+    const glue = new URL(`lucia-core.${build}.js`, base).href;
     const { default: createLuciaEngine } = await import(glue);
     // The glue waits on instantiateWasm's callback alone: a failed compile rejects through here.
     let failInstantiation;
@@ -193,7 +193,7 @@ export async function loadCore({ build, coreUrl, canvas, wasmBytes, track = untr
             // The engine pack and the threaded build's worker script sit beside the glue, wherever
             // the page itself is served from; a pack served as parts is the joined Blob, which
             // the module fetches in ge_create.
-            locateFile: (path) => (path === 'opengine-core.gepak' && packUrl) || new URL(path, base).href,
+            locateFile: (path) => (path === 'lucia-core.gepak' && packUrl) || new URL(path, base).href,
             instantiateWasm(imports, receive) {
                 instantiateStreaming(wasm, imports).then(({ instance, module: compiled }) => receive(instance, compiled), failInstantiation);
                 return {};

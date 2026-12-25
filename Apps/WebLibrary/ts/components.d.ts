@@ -24,7 +24,7 @@
 //   a light's intensityUnit is 'Lux'. The hand-written views (`entity.transform`, `scene.sun`,
 //   `scene.sky`) use degrees where the engine uses radians.
 
-import type { AssetRef, ComponentType, Entity, NoAdd } from './opengine';
+import type { AssetRef, ComponentType, Entity, NoAdd } from './lucia';
 
 // ---------------------------------------------------------------------------------------
 // Transform (Components/Transform.h). @ge-no-add: every entity has one.

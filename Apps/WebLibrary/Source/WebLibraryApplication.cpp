@@ -89,7 +89,7 @@ bool WebLibraryApplication::Start(std::string& outError)
     if (m_Host->LoadRenderPipeline() != Engine::Renderer::PipelineResolveFailure::None)
     {
         outError = std::string("the render pipeline '") + kRenderPipeline +
-                   "' could not be loaded; serve opengine-core.gepak beside the engine module.";
+                   "' could not be loaded; serve lucia-core.gepak beside the engine module.";
         return false;
     }
     if (!engine.EnsurePrimaryWorld())

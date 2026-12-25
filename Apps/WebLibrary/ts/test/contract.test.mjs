@@ -33,7 +33,7 @@ test('Engine.create makes no other engine call until ge_create resolves', async 
     const creating = createEngine({ canvas: fakeCanvas() }, new FakeHost(), async () => abi, { version: '0.1.0', fingerprint: null });
     await settle();
     assert.equal(abi.calls.length, 1);
-    assert.match(abi.calls[0], /^ge_create\(#opengine-canvas-\d+, 0\)$/);
+    assert.match(abi.calls[0], /^ge_create\(#lucia-canvas-\d+, 0\)$/);
     abi.createGate.resolve(0);
     await creating;
     assert.ok(abi.calls.length > 1);

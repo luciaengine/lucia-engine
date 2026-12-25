@@ -1,7 +1,7 @@
 // The browser services an engine needs, faked for node: animation frames and timers the
 // test fires by hand, a visibility flag, a resize observer and the build-choice inputs.
 
-import type { EngineOptions } from '../opengine.js';
+import type { EngineOptions } from '../lucia.js';
 import { createEngine, type EngineImpl, type ReleaseStamp } from '../src/engine.js';
 import type { Host } from '../src/host.js';
 import { StubAbi } from './stub-abi.js';

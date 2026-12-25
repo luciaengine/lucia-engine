@@ -6,7 +6,7 @@ import type {
     Camera as CameraValues, DDGIVolume as DDGIVolumeValues, Light as LightValues, LocalBounds as LocalBoundsValues, MeshRenderer as MeshRendererValues,
     SkyEnvironment as SkyEnvironmentValues, Transform as TransformValues,
 } from '../components.js';
-import type { ComponentType, NoAdd } from '../opengine.js';
+import type { ComponentType, NoAdd } from '../lucia.js';
 import type { Reflection } from './reflection.js';
 
 class ComponentToken<T extends object> implements ComponentType<T> {

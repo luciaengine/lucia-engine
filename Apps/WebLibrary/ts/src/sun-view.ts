@@ -1,8 +1,8 @@
-import type { SunView } from '../opengine.js';
+import type { SunView } from '../lucia.js';
 import type { Light as LightValues } from '../components.js';
 import { Light } from './components.js';
 import type { EntityImpl } from './entity.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 
 /** scene.sun: the default directional light, its intensity in lux. */
 export class SunViewImpl implements SunView {
@@ -21,7 +21,7 @@ export class SunViewImpl implements SunView {
 
     private light(): LightValues {
         const light = this.entity.get(Light);
-        if (!light) throw new OpenEngineError('InvalidArgument', `scene.sun's entity has no Light any more; add it back with entity.set(Light, {}).`);
+        if (!light) throw new LuciaError('InvalidArgument', `scene.sun's entity has no Light any more; add it back with entity.set(Light, {}).`);
         return light;
     }
 }

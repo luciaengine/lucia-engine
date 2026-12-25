@@ -5,7 +5,7 @@ claude/open-water-test. Web module built from head 7eef81fa6 (origin/main 8db370
 origin/claude/three-page-vertex-programs (#1023, carries #1013) + origin/claude/three-tsl-node-
 materials), preset wasm-release, emsdk 6.0.5; native DebugFast tree (ComponentScanner,
 MaterialVariantCook, ContentArchiveTool, CompileShaderPkgs, ShaderReflect) for the pack;
-engine_pack: opengine-core.gepak 418 files, 8,626,556 bytes + 5,791 programs.
+engine_pack: lucia-core.gepak 418 files, 8,626,556 bytes + 5,791 programs.
 
 Browser: Brave (headless=new), 1280x720 window, capture 1280x583, cross-origin isolation from
 the gate's own headers. Example: Apps/WebLibrary/examples/open-water (main.js 39 lines,
@@ -38,7 +38,7 @@ film.js, index.html). Reference: the reference checkout's own ?at=SECONDS&paused
 
 - engine-split.jpg: ?view=split&at=4.1 — the main view in the left viewport and the boat-pass
   camera in the right (setViewport/setScissor, #1011), one reload in the run.
-- Cache Storage 'opengine-shader-programs': 14 programs after the cold run (the worker compiled
+- Cache Storage 'lucia-shader-programs': 14 programs after the cold run (the worker compiled
   the page materials the cook has not: the transmissive ocean, the layered foam, the drop and
   their depth/shadow variants); 12 keys after one reload — the warm read path served them.
 - TSL probe (demo.tsl(), three/webgpu + the slice 8b builder over a whale-skin node material):

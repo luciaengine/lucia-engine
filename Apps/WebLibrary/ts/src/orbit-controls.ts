@@ -3,10 +3,10 @@
 // yaw and pitch in degrees, look = (cos p cos y, sin p, cos p sin y), yaw 90 looks along +Z,
 // the camera at target - look * distance.
 
-import type { Entity, OrbitControls } from '../opengine.js';
+import type { Entity, OrbitControls } from '../lucia.js';
 import { Camera } from './components.js';
 import { EntityImpl } from './entity.js';
-import { OpenEngineError } from './errors.js';
+import { LuciaError } from './errors.js';
 import { quatFromAxisDegrees, quatMultiply, type Vec3 } from './math.js';
 import { Vector3 } from './vector3.js';
 
@@ -41,7 +41,7 @@ export class OrbitControlsImpl implements OrbitControls {
     private readonly m_Detach: Array<() => void> = [];
 
     constructor(camera: Entity, element: HTMLElement) {
-        if (!(camera instanceof EntityImpl)) throw new OpenEngineError('InvalidArgument', 'OrbitControls takes an entity from this engine, such as scene.camera.');
+        if (!(camera instanceof EntityImpl)) throw new LuciaError('InvalidArgument', 'OrbitControls takes an entity from this engine, such as scene.camera.');
         this.m_Camera = camera;
         this.m_Element = element;
         const p = camera.transform.position;
@@ -85,7 +85,7 @@ export class OrbitControlsImpl implements OrbitControls {
     }
 
     set pitch(degrees: number) {
-        if (!Number.isFinite(degrees)) throw new OpenEngineError('InvalidArgument', `OrbitControls.pitch takes a finite number of degrees, not ${degrees}.`);
+        if (!Number.isFinite(degrees)) throw new LuciaError('InvalidArgument', `OrbitControls.pitch takes a finite number of degrees, not ${degrees}.`);
         this.m_Pitch = Math.max(-kPitchLimit, Math.min(kPitchLimit, degrees));
         this.m_PitchDelta = 0;
     }

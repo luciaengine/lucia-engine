@@ -1,4 +1,4 @@
-import type { Vec3 } from '../opengine.js';
+import type { Vec3 } from '../lucia.js';
 
 /** A plain 3D vector owned by the page. */
 export class Vector3 implements Vec3 {

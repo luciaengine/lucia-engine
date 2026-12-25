@@ -27,7 +27,7 @@ struct VirtualViewportConfig
     bool EnableHardwareAudio = false;
 };
 
-/// Minimal browser/DOM/Web API shims installed into QuickJS-NG so upstream Three.js + @openengine/web
+/// Minimal browser/DOM/Web API shims installed into QuickJS-NG so upstream Three.js + @lucia/web
 /// execute unmodified without a browser or WebView.
 class BrowserShims
 {

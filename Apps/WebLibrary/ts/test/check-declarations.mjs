@@ -49,7 +49,7 @@ function toPosix(file) {
 // The README's and llms.txt's examples, compiled as written: each js block becomes a module
 // checked against the declarations, so the documentation cannot drift from them.
 function writeDocumentationExamples() {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'opengine-doc-examples-'));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lucia-doc-examples-'));
     const files = [];
     for (const document of ['README.md', 'llms.txt']) {
         const text = fs.readFileSync(path.join(packageDir, '..', document), 'utf8');

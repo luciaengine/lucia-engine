@@ -1,17 +1,17 @@
-# @openengine/web
+# @lucia/web
 
 The engine on a web page: a WebGPU renderer (clustered lighting, cascaded shadows, a physical sky) and an entity-component world behind a small TypeScript API.
 
-**Early access (alpha).** The engine and this API change between releases. Prereleases are published as `2026.10.0-alpha.1` and later under the `alpha` npm dist-tag (`npm install @openengine/web@alpha`); nothing is published as `latest` yet.
+**Early access (alpha).** The engine and this API change between releases. Prereleases are published as `2026.10.0-alpha.1` and later under the `alpha` npm dist-tag (`npm install @lucia/web@alpha`); nothing is published as `latest` yet.
 
 The engine module and the engine pack carry third-party code and content; `THIRD_PARTY_NOTICES.md` beside this file holds their licenses.
 
-Status: the engine module is built from source: the `WebLibrary` target writes `opengine-core.st.js` and `.wasm` in a `wasm-release-singlethread` build and `opengine-core.mt.js` and `.wasm` in a `wasm-release` build, beside `opengine-core-binding.js`, and `Tools/Web/engine_pack.py` builds the `opengine-core.gepak` the module fetches from the same folder, and the `opengine-core-programs/` folder beside it. The package that ships the module with this library is not published yet.
+Status: the engine module is built from source: the `WebLibrary` target writes `lucia-core.st.js` and `.wasm` in a `wasm-release-singlethread` build and `lucia-core.mt.js` and `.wasm` in a `wasm-release` build, beside `lucia-core-binding.js`, and `Tools/Web/engine_pack.py` builds the `lucia-core.gepak` the module fetches from the same folder, and the `lucia-core-programs/` folder beside it. The package that ships the module with this library is not published yet.
 
 ## A model with an orbit camera
 
 ```js
-import { Engine, OrbitControls, Light } from '@openengine/web';
+import { Engine, OrbitControls, Light } from '@lucia/web';
 
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
@@ -71,7 +71,7 @@ By default the camera draws with 4x MSAA at the drawing buffer's full resolution
 A render scale works with every anti-aliasing mode. With MSAA the camera draws and resolves its samples at the lower resolution, then scales the resolved image up to the canvas.
 
 ```js
-import { Camera, Engine } from '@openengine/web';
+import { Camera, Engine } from '@lucia/web';
 
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
@@ -96,7 +96,7 @@ On a Pixel 6 with a one-megapixel drawing buffer, TAA at a render scale of 0.5 m
 While `forEachChunk` runs, the world holds still. Creating or destroying entities, adding or removing components and reparenting throw; make them after it returns. The arrays are valid until the callback returns or calls into the engine. Make the query once and run it every frame.
 
 ```js
-import { Engine, MeshRenderer, Transform } from '@openengine/web';
+import { Engine, MeshRenderer, Transform } from '@lucia/web';
 
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
@@ -114,7 +114,7 @@ engine.run();
 A skinned model with animation clips plays them through `entity.animation` on the entity `scene.load` returned: `fox.animation.clips` lists the clip names in the model's order, `fox.animation.play('Run', { speed: 1.5 })` plays one, looping, at a multiple of its authored rate (default 1), and `fox.animation.pause()` holds the pose. Calling `play` for the clip that is already playing keeps its place, so it changes the speed or resumes after a pause; another clip starts from its beginning. A clip name the model does not have throws, naming the ones it has. A change takes effect on the next frame. The model rests in its bind pose until the page plays a clip.
 
 ```js
-import { Engine } from '@openengine/web';
+import { Engine } from '@lucia/web';
 
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
@@ -132,7 +132,7 @@ Meters; degrees in `transform`, `OrbitControls`, `scene.sun` and `scene.sky`; th
 
 The engine comes in two builds. The single-threaded build works on any host. The threaded build runs the engine's job system on a pool of Web Workers, which needs `SharedArrayBuffer`, which the browser grants only to a cross-origin isolated page: one served with the `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` headers. `Engine.create({ canvas, threads: 'auto' })`, the default, takes the threaded build when the page is isolated and the single-threaded one otherwise, and logs which it picked and why.
 
-On a host that cannot set headers, such as GitHub Pages, a small service worker adds them. Its scope is the folder it is served from, and it must cover the page and the engine module both, because the threaded build starts its workers from `opengine-core.mt.js`: a worker script outside the scope is not isolated and the threaded build never starts. The package ships `coi-serviceworker.js` beside the engine module, in the package's root folder, so serve your pages from that folder or below it and load the worker from there first, configured for `require-corp`. The examples, in `examples/<name>/`, load it as `../../coi-serviceworker.js`:
+On a host that cannot set headers, such as GitHub Pages, a small service worker adds them. Its scope is the folder it is served from, and it must cover the page and the engine module both, because the threaded build starts its workers from `lucia-core.mt.js`: a worker script outside the scope is not isolated and the threaded build never starts. The package ships `coi-serviceworker.js` beside the engine module, in the package's root folder, so serve your pages from that folder or below it and load the worker from there first, configured for `require-corp`. The examples, in `examples/<name>/`, load it as `../../coi-serviceworker.js`:
 
 ```html
 <script>window.coi = { coepCredentialless: () => false };</script>
@@ -152,7 +152,7 @@ The engine keeps running while a model loads: frames, `onFrame` callbacks, the o
 The engine is a download of some 20 MB, and a model can be more; on a slow connection that is minutes. `Engine.create({ canvas, onProgress })` and `scene.load(url, { onProgress })` report the downloads as `{ phase, loaded, total }`, so a page can draw a bar and say how far it is. The bytes are network bytes when the server sends `Content-Length` (a file it compresses counts its compressed size), and otherwise the file's decompressed bytes; `loaded / total` is the fraction done either way, so show a percentage rather than megabytes. `total` is 0 while a size is unknown: a model the server compresses has none until it has arrived (draw the bar without a value then).
 
 ```js
-import { Engine } from '@openengine/web';
+import { Engine } from '@lucia/web';
 
 const canvas = document.querySelector('canvas');
 const status = document.querySelector('output');
@@ -166,9 +166,9 @@ const engine = await Engine.create({ canvas, onProgress: ({ phase, loaded, total
 const model = await engine.scene.load('models/robot.glb', { onProgress: ({ loaded, total }) => { /* the 'model' phase */ } });
 ```
 
-`Engine.create` reports two phases, the engine module (`'wasm'`) and the engine pack (`'pack'`, when the folder serves it as parts), which download side by side: both report their totals, with `loaded` 0, before either reports bytes, so their sum is the whole download from the first report. `loaded` never decreases and each phase ends with `loaded` equal to `total`. With `onProgress`, `scene.load` fetches the model itself and hands the engine the bytes; a URL the engine already has reports nothing. A pack served whole (one `opengine-core.gepak`) is fetched by the engine module inside `Engine.create` and reports no progress.
+`Engine.create` reports two phases, the engine module (`'wasm'`) and the engine pack (`'pack'`, when the folder serves it as parts), which download side by side: both report their totals, with `loaded` 0, before either reports bytes, so their sum is the whole download from the first report. `loaded` never decreases and each phase ends with `loaded` equal to `total`. With `onProgress`, `scene.load` fetches the model itself and hands the engine the bytes; a URL the engine already has reports nothing. A pack served whole (one `lucia-core.gepak`) is fetched by the engine module inside `Engine.create` and reports no progress.
 
-The pack does not hold the shader programs of materials. The engine fetches each program from `opengine-core-programs/`, beside the engine module, the first time a material needs it, and the browser's HTTP cache keeps it. A mesh draws from the frame after its program arrives. Serve the `opengine-core-programs/` folder with the module: a program the server does not have is logged in the browser console with the file it needs, and its meshes do not draw.
+The pack does not hold the shader programs of materials. The engine fetches each program from `lucia-core-programs/`, beside the engine module, the first time a material needs it, and the browser's HTTP cache keeps it. A mesh draws from the frame after its program arrives. Serve the `lucia-core-programs/` folder with the module: a program the server does not have is logged in the browser console with the file it needs, and its meshes do not draw.
 
 ## Examples
 

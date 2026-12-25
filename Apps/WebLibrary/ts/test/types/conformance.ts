@@ -1,11 +1,11 @@
-// The implementation's exports have the types opengine.d.ts declares.
-import type * as Api from '../../opengine.js';
+// The implementation's exports have the types lucia.d.ts declares.
+import type * as Api from '../../lucia.js';
 import * as Impl from '../../src/index.js';
 
 export const conformance: {
     Engine: typeof Api.Engine;
     OrbitControls: typeof Api.OrbitControls;
-    OpenEngineError: typeof Api.OpenEngineError;
+    LuciaError: typeof Api.LuciaError;
     Vector3: typeof Api.Vector3;
     Transform: typeof Api.Transform;
     Light: typeof Api.Light;

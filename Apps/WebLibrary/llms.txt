@@ -1,8 +1,8 @@
-# @openengine/web
+# @lucia/web
 
 > A WebGPU engine on a web page: import it as an ES module, create an engine on a canvas, load glTF models, orbit a camera, light the scene with a physical sun and sky, and read or write any entity's components. Every object is a handle on an engine entity; every property reads and writes the engine directly.
 
-> Early access (alpha): the API changes between releases. Install with `npm install @openengine/web@alpha`.
+> Early access (alpha): the API changes between releases. Install with `npm install @lucia/web@alpha`.
 
 Write pages as one HTML file with a `<canvas>` and a `<script type="module">`. Use only the calls below; there are no `Mesh`, `Material`, `Object3D` or `WebGLRenderer` classes.
 
@@ -25,7 +25,7 @@ Write pages as one HTML file with a `<canvas>` and a `<script type="module">`. U
 ## Example
 
 ```js
-import { Engine, OrbitControls, Light } from '@openengine/web';
+import { Engine, OrbitControls, Light } from '@lucia/web';
 const canvas = document.querySelector('canvas');
 if (!canvas) throw new Error('The page needs a <canvas> element.');
 const engine = await Engine.create({ canvas });
@@ -41,5 +41,5 @@ engine.run();
 ## Reference
 
 - [README](README.md): the ten calls, adding components, threads and hosting.
-- [opengine.d.ts](ts/opengine.d.ts): Engine, Scene, Query, Entity, TransformView, AnimationView, OrbitControls, SunView, SkyView, OpenEngineError.
+- [lucia.d.ts](ts/lucia.d.ts): Engine, Scene, Query, Entity, TransformView, AnimationView, OrbitControls, SunView, SkyView, LuciaError.
 - [components.d.ts](ts/components.d.ts): the reflected components and their fields, with units (the first seven today; the generated file names every component).

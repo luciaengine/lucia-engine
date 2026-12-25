@@ -22,10 +22,10 @@ map points (ts/dist/src) and the facade finds the engine beside itself:
                                switch.js), driven by browser_gate.py --step
                                "geSwitchTo('<model>')"
     ts/dist/src/               the facade (built with Apps/WebLibrary/ts/test/run-tests.mjs)
-                               plus opengine-core-binding.js, opengine-core.{st,mt}.{js,wasm},
-                               opengine-core.gepak and opengine-core-programs/
+                               plus lucia-core-binding.js, lucia-core.{st,mt}.{js,wasm},
+                               lucia-core.gepak and lucia-core-programs/
 
-opengine-core.gepak and its programs folder are built by Tools/Web/engine_pack.py, whose
+lucia-core.gepak and its programs folder are built by Tools/Web/engine_pack.py, whose
 docstring defines them.
 """
 
@@ -42,7 +42,7 @@ import engine_pack  # noqa: E402
 kRepoRoot = Path(__file__).resolve().parents[2]
 kLibraryDir = kRepoRoot / "Apps" / "WebLibrary"
 kGatePages = Path(__file__).resolve().parent / "web-library-gate"
-kEnginePackName = "opengine-core.gepak"
+kEnginePackName = "lucia-core.gepak"
 
 
 class StageError(Exception):
@@ -51,7 +51,7 @@ class StageError(Exception):
 
 def CopyCore(binDir: Path, build: str, outDir: Path) -> None:
     for suffix in ("js", "wasm"):
-        source = binDir / f"opengine-core.{build}.{suffix}"
+        source = binDir / f"lucia-core.{build}.{suffix}"
         if not source.is_file():
             raise StageError(f"{source} is missing: build the WebLibrary target in that tree.")
         shutil.copy2(source, outDir / source.name)
@@ -86,7 +86,7 @@ def Stage(args: argparse.Namespace) -> None:
     StageGatePages(args.out / "examples")
     core = args.out / "ts" / "dist" / "src"
     shutil.copytree(facade, core)
-    shutil.copy2(kLibraryDir / "opengine-core-binding.js", core / "opengine-core-binding.js")
+    shutil.copy2(kLibraryDir / "lucia-core-binding.js", core / "lucia-core-binding.js")
     CopyCore(args.st_bin, "st", core)
     CopyCore(args.mt_bin, "mt", core)
     paths = engine_pack.build_engine_pack(core / kEnginePackName, args.build_tree)

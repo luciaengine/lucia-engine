@@ -1,4 +1,4 @@
-import type { QuaternionView } from '../opengine.js';
+import type { QuaternionView } from '../lucia.js';
 import type { Quat } from './math.js';
 
 /** A QuaternionView over a read and a write of a quaternion. */

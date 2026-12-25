@@ -70,7 +70,7 @@ enum class Phase
 
 struct SmokeState
 {
-    WorkerShaderCompiles Worker{"opengine-core-shader-compiler"};
+    WorkerShaderCompiles Worker{"lucia-core-shader-compiler"};
     ShaderProgramCompileRequest Request{};
     ShaderProgramCompileRequest BaselineRequest{};
     ShaderProgramCompileRequest UnoptimizedRequest{};
@@ -152,7 +152,7 @@ void KickValidation(const std::string& wgsl, const char* slot)
 void KickCacheKeys()
 {
     EM_ASM({
-        caches.open('opengine-shader-programs').then(cache => cache.keys()).then(keys => {
+        caches.open('lucia-shader-programs').then(cache => cache.keys()).then(keys => {
             globalThis.geCacheKeyCount = keys.length;
         }).catch(error => { globalThis.geCacheKeyCount = -1; });
     });

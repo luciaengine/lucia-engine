@@ -2,10 +2,10 @@
 // from a WebGLRenderer page. A field of 2,500 instanced boxes moves in a wave every frame, each with
 // its own color. A BatchedMesh draws a ring of three shapes from one buffer. Add ?camera=ortho to
 // the address to look through an orthographic camera.
-// Needs: WebGPU; @openengine/web and three (the package's development dependency) served as the import map says.
+// Needs: WebGPU; @lucia/web and three (the package's development dependency) served as the import map says.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LuciaRenderer } from '@openengine/web';
+import { LuciaRenderer } from '@lucia/web';
 
 const renderer = new LuciaRenderer();
 renderer.setSize(window.innerWidth, window.innerHeight);
