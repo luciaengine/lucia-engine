@@ -22,7 +22,7 @@
 // Varyings are emitted for all attributes; the fragment adapter reads what it needs.
 
 #ifdef GE_MOTION_VECTORS
-#ifndef GE_VERTEX_DEFORMATION
+#if !defined(GE_VERTEX_DEFORMATION) && !defined(GE_PARALLAX_SILHOUETTE)
 #error "GE_MOTION_VECTORS needs a vertex modifier. A rigid surface's motion is an instance transform delta and the per-instance mover pass already writes it exactly; the composed variant exists for the deformation the mover pass cannot reproduce."
 #endif
 #ifdef HAS_VERTEX_OUTPUT_MODIFIER
@@ -91,6 +91,10 @@ layout(location = 14) in vec2 aUV6;
 layout(location = 15) in vec2 aUV7;
 #endif
 
+#if defined(HAS_SMOOTH_NORMAL) && !defined(HAS_UV7) && !defined(GE_USER_PARTICLE_BUFFER)
+layout(location = 15) in vec4 aSmoothNormal;
+#endif
+
 #ifdef SKINNED
 layout(location = 6) in uvec4 aJoints;
 layout(location = 7) in vec4 aWeights;
@@ -139,7 +143,16 @@ layout(location = 0) GE_SURFACE_CENTROID out vec2 vUV0;
 #endif
 
 #if defined(HAS_NORMAL) || defined(HAS_VERTEX_OUTPUT_MODIFIER)
+  #if defined(GE_PARALLAX_SILHOUETTE) && defined(GE_COMPAT_PROFILE)
+layout(location = 1) GE_SURFACE_CENTROID out vec4 vNormalAndMiter;
+#define vNormalWS vNormalAndMiter.xyz
+#define vParallaxMiterFactor vNormalAndMiter.w
+  #else
 layout(location = 1) GE_SURFACE_CENTROID out vec3 vNormalWS;
+    #ifdef GE_PARALLAX_SILHOUETTE
+layout(location = 1, component = 3) GE_SURFACE_CENTROID out float vParallaxMiterFactor;
+    #endif
+  #endif
 #endif
 
 layout(location = 2) GE_SURFACE_CENTROID out vec3 vPosWS;
@@ -390,7 +403,9 @@ mat4 ge_FetchPreviousModelMatrix(uint sceneIdx)
 InstanceData ge_PreviousEndpoint(InstanceData inst)
 {
     inst.modelMatrix = ge_FetchPreviousModelMatrix(inst.instanceIndex);
+#ifdef GE_VERTEX_DEFORMATION
     ge_StampPreviousDeformationClock(inst);
+#endif
     return inst;
 }
 #endif
@@ -427,9 +442,9 @@ uint ge_ResolveSurfaceBlendPacked(uint instanceIdx, uint fallbackSeed)
 }
 #endif
 
-// Material data is shared by simple modifiers and compact particle modifiers.
+// Material data is shared by simple modifiers, compact particle modifiers, and silhouette shell extrusion.
 // Particle meshes use the same authored property table for deformation and shading.
-#if defined(HAS_VERTEX_MODIFIER) || defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_VERTEX_MODIFIER) || defined(GE_USER_PARTICLE_BUFFER) || defined(GE_PARALLAX_SILHOUETTE)
 struct MaterialData
 {
     // Keep the vertex-stage row byte-identical to adapter_forward.glsl and
@@ -460,7 +475,7 @@ MaterialData ge_MatData;
 // The composer replaces the marker line with the same GE_Props block the
 // fragment adapter gets, so a vertex modifier reads Props.<name> too.
 // GE_DECLARED_PROPERTIES
-#endif // HAS_VERTEX_MODIFIER
+#endif // HAS_VERTEX_MODIFIER || GE_USER_PARTICLE_BUFFER || GE_PARALLAX_SILHOUETTE
 
 // --- Skinning (optional) ---
 //
@@ -596,10 +611,12 @@ void main()
     InstanceData inst = ge_FetchInstanceData();
 #endif
 
-#if defined(HAS_VERTEX_MODIFIER) || defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_VERTEX_MODIFIER) || defined(GE_USER_PARTICLE_BUFFER) || defined(GE_PARALLAX_SILHOUETTE)
     ge_MatData = MaterialParams.ge_Materials[GE_MATERIAL_ROW_INDEX(
         MaterialParams.ge_Materials, inst.materialIndex)];
+  #if defined(HAS_VERTEX_MODIFIER) || defined(GE_USER_PARTICLE_BUFFER)
     GE_LoadDeclaredProperties();
+  #endif
 #endif
 
     // Clip position, set per path below: camera-relative reconstruction for the
@@ -641,6 +658,9 @@ void main()
         geClipPos = GE_ClipFromWorld(worldPos.xyz, vPosRel);
     }
     vNormalWS = normalize(vo.normal);
+#ifdef GE_PARALLAX_SILHOUETTE
+    vParallaxMiterFactor = 0.0;
+#endif
     vUV0 = vo.uv0;
     vCustom0 = vo.custom0;
 #ifdef GE_USER_PARTICLE_BUFFER
@@ -690,6 +710,33 @@ void main()
     ge_ThreeBeginVertex(localPos, localNormal, inst);
 #endif
 
+    // Outward silhouette shell extrusion in local space along welded angle-weighted miter normals.
+#ifdef GE_PARALLAX_SILHOUETTE
+    float geParallaxMiterFactor = 0.0;
+    {
+        float reliefDepthVS = Mat.uParams16.y;
+        float shellBiasVS = clamp(Mat.uParams3.w, 0.0, 1.0);
+        if (reliefDepthVS > 0.0 && shellBiasVS > 0.0)
+        {
+            float flatCapVS = clamp(Mat.uParams4.x, 0.0, 1.0);
+#if defined(HAS_SMOOTH_NORMAL) && !defined(HAS_UV7) && !defined(GE_USER_PARTICLE_BUFFER)
+            vec3 miterVecVS = aSmoothNormal.xyz;
+            float metersPerUvVS = max(aSmoothNormal.w, 0.0);
+#else
+            float nLenSqVS = dot(localNormal, localNormal);
+            vec3 miterVecVS = nLenSqVS > 1.0e-12 ? localNormal * inversesqrt(nLenSqVS) : vec3(0.0, 1.0, 0.0);
+            float metersPerUvVS = 1.0;
+#endif
+            // heightMap occupies texture slot 6 on standard_pbr.
+            float hDetVS = Mat.TextureST[6].x * Mat.TextureST2[6].y - Mat.TextureST[6].y * Mat.TextureST2[6].x;
+            float shellMetresVS = reliefDepthVS * shellBiasVS * metersPerUvVS * inversesqrt(max(abs(hDetVS), 1.0e-6));
+            vec3 appliedMiterVS = vec3(miterVecVS.x, miterVecVS.y * (1.0 - flatCapVS), miterVecVS.z);
+            localPos += appliedMiterVS * shellMetresVS;
+            geParallaxMiterFactor = clamp((length(miterVecVS) - 1.0) / 0.7320508, 0.0, 1.0);
+        }
+    }
+#endif
+
     // Simple vertex modifier (operates in local space).
 #if defined(HAS_VERTEX_MODIFIER) && !defined(GE_THREE_VERTEX_PROGRAM)
 #ifdef GE_VERTEX_MODIFIER_INSTANCE
@@ -715,6 +762,9 @@ void main()
 #else
     localPos = ModifyVertex(localPos, inst);
 #endif
+#elif defined(GE_MOTION_VECTORS) && defined(GE_PARALLAX_SILHOUETTE)
+    InstanceData gePrevInst = ge_PreviousEndpoint(inst);
+    vec3 gePrevLocalPos = localPos;
 #endif
 
     // Transform to sector-local world space, then reconstruct the camera-relative
@@ -745,6 +795,9 @@ void main()
 
 #ifdef HAS_NORMAL
     vNormalWS = normalize(inst.normalMatrix * localNormal);
+  #ifdef GE_PARALLAX_SILHOUETTE
+    vParallaxMiterFactor = geParallaxMiterFactor;
+  #endif
 #endif
 
 #if defined(GE_VERTEX_MODIFIER_UV0)

@@ -644,4 +644,29 @@ TEST_F(ParallaxShadingComposition, SilhouetteComposesAcrossShadingPrepassCascade
     EXPECT_TRUE(Names(compatSpv, "reliefClipped"));
 }
 
+TEST_F(ParallaxShadingComposition, SilhouetteComposesMotionVectorsAndSmoothNormalStream)
+{
+    MaterialDocument silDoc = StandardDocument(true);
+    silDoc.materialName = "ParallaxSilhouetteMotionProbe";
+    silDoc.properties["reliefSilhouette"] = 1.0f;
+    silDoc.properties["reliefShellBias"] = 0.5f;
+    silDoc.properties["reliefSlopeNormalStrength"] = 1.0f;
+    silDoc.properties["reliefCornerTriplanar"] = 0.5f;
+    silDoc.properties["reliefContactBlend"] = 0.25f;
+
+    const VertexAttributeFlags mesh = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasSmoothNormal;
+    const MaterialKeyword sil = MaterialKeyword::ParallaxSilhouette;
+    const MaterialKeyword motionKeywords = MaterialKeyword::Instanced | sil | MaterialKeyword::MotionVectors |
+                                           MaterialKeyword::ParallaxDepthOffset |
+                                           MaterialKeyword::ParallaxDepthTolerance;
+
+    const std::vector<uint8_t> motionSpv = Fragment(silDoc, motionKeywords, mesh);
+    EXPECT_FALSE(motionSpv.empty());
+    EXPECT_TRUE(Names(motionSpv, "reliefClipped"));
+
+    const std::vector<uint8_t> shadingSpv = Fragment(silDoc, kClusteredColour | sil, mesh);
+    EXPECT_FALSE(shadingSpv.empty());
+    EXPECT_TRUE(Names(shadingSpv, "slopeNormalWS"));
+}
+
 } // namespace

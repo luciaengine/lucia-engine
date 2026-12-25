@@ -49,16 +49,18 @@ namespace GameEngine::Engine::Renderer
 inline bool SupportsDeformationMotion(const Material& mat)
 {
     namespace R = ::GameEngine::Rendering;
+    if (mat.GetAlphaMode() == ::GameEngine::MaterialAlphaMode::Blend)
+        return false;
     const R::MaterialKeyword keywords = mat.GetVariantKey().materialKeywords;
+    if (R::HasKeyword(keywords, R::MaterialKeyword::ParallaxSilhouette) && !R::IsCompatShaderProfile())
+        return true;
     if (!MaterialDeformsVertices(mat) || !R::HasKeyword(keywords, R::MaterialKeyword::HasVertexMod))
         return false;
     if (R::HasKeyword(keywords, R::MaterialKeyword::HasVertexOutputMod))
         return false;
     if (R::HasKeyword(keywords, R::MaterialKeyword::CustomVertexShader))
         return false;
-    if (mat.GetDeformationEnvelope().ClockFree)
-        return false;
-    return mat.GetAlphaMode() != ::GameEngine::MaterialAlphaMode::Blend;
+    return !mat.GetDeformationEnvelope().ClockFree;
 }
 
 } // namespace GameEngine::Engine::Renderer

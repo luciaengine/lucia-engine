@@ -60,6 +60,21 @@ inline constexpr const char* kReliefDepthTooltip =
 inline constexpr const char* kReliefSilhouetteTooltip =
     "Clips relief rays that exit the mesh surface so edges carve into the silhouette. "
     "Curved clips rays exiting convex curved geometry; UV Edges clips rays leaving [0, 1] UV bounds.";
+inline constexpr const char* kReliefShellBiasTooltip =
+    "Extrudes silhouette relief outward along angle-weighted mitered smooth normals. "
+    "0 carves strictly inward; 1 pushes the shell out by the full relief depth.";
+inline constexpr const char* kReliefShellFlatCapTooltip =
+    "Flattens the vertical component of outward shell extrusion so flat top and bottom caps "
+    "stay flush while rims remain watertight.";
+inline constexpr const char* kReliefSlopeNormalTooltip =
+    "Reconstructs steep relief wall normals directly from the height map gradient and reorients "
+    "normal-map detail onto them.";
+inline constexpr const char* kReliefCornerTriplanarTooltip =
+    "Blends triplanar surface sampling onto stretched corner miters produced by outward shell "
+    "extrusion.";
+inline constexpr const char* kReliefContactBlendTooltip =
+    "Dithers silhouette exit and shell contact edges with interleaved gradient noise to soften "
+    "hard seams where displaced relief meets other geometry.";
 
 // The Emissive Exposure Weight row's tooltip: the two ends of the [0, 1] slider and what it leaves
 // alone (the light the emission casts and its reflections), and how a large one moves the exposure.

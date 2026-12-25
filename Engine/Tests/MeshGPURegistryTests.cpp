@@ -455,7 +455,8 @@ TEST(MeshVertexFlags, AFiniteColorStreamAddsColor)
 {
     Mesh mesh = MakeBareTriangle();
     mesh.Color0.assign(3 * 4, 0.5f);
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor | VertexAttributeFlags::HasSmoothNormal);
 }
 
 TEST(MeshVertexFlags, AColorStreamWithANonFiniteValueAddsNoColor)
@@ -463,14 +464,16 @@ TEST(MeshVertexFlags, AColorStreamWithANonFiniteValueAddsNoColor)
     Mesh mesh = MakeBareTriangle();
     mesh.Color0.assign(3 * 4, 0.5f);
     mesh.Color0[5] = std::numeric_limits<float>::quiet_NaN();
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::StandardMesh);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasSmoothNormal);
 }
 
 TEST(MeshVertexFlags, ASecondUvStreamAddsUV1)
 {
     Mesh mesh = MakeBareTriangle();
     mesh.TexCoords1.assign(3 * 2, 0.25f);
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasUV1);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasUV1 | VertexAttributeFlags::HasSmoothNormal);
 }
 
 TEST(MeshVertexFlags, AnExtraUvStreamAddsOnlyItsOwnFlag)
@@ -478,15 +481,27 @@ TEST(MeshVertexFlags, AnExtraUvStreamAddsOnlyItsOwnFlag)
     Mesh mesh = MakeBareTriangle();
     mesh.ExtraTexCoords.resize(3);
     mesh.ExtraTexCoords[2].assign(3 * 2, 0.25f);
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasUV4);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasUV4 | VertexAttributeFlags::HasSmoothNormal);
+}
+
+TEST(MeshVertexFlags, UV7SuppressesSmoothNormalStream)
+{
+    Mesh mesh = MakeBareTriangle();
+    mesh.ExtraTexCoords.resize(6);
+    mesh.ExtraTexCoords[5].assign(3 * 2, 0.25f);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasUV7);
 }
 
 TEST(MeshVertexFlags, OnlyANonZeroTangentAddsTangent)
 {
     Mesh mesh = MakeBareTriangle();
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::StandardMesh);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasSmoothNormal);
     mesh.Vertices[2].Tangent[1] = 1.0f;
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::StandardMeshWithTangent);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasSmoothNormal);
 }
 
 TEST(MeshVertexFlags, OneSkinSetAddsSkinned)
@@ -495,7 +510,8 @@ TEST(MeshVertexFlags, OneSkinSetAddsSkinned)
     mesh.Skinned = true;
     mesh.Joints0.assign(3 * 4, 1);
     mesh.Weights0.assign(3 * 4, 0.25f);
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::SkinnedMesh);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::SkinnedMesh | VertexAttributeFlags::HasSmoothNormal);
 }
 
 TEST(MeshVertexFlags, TwoSkinSetsAddTheSecondJointsAndWeights)
@@ -506,7 +522,8 @@ TEST(MeshVertexFlags, TwoSkinSetsAddTheSecondJointsAndWeights)
     mesh.Weights0.assign(3 * 4, 0.125f);
     mesh.Joints1.assign(3 * 4, 2);
     mesh.Weights1.assign(3 * 4, 0.125f);
-    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)), VertexAttributeFlags::StandardMesh | VertexAttributeFlags::Skinned8);
+    EXPECT_EQ(MeshVertexFlags(mesh, ResolveMeshLODGeometry(mesh)),
+              VertexAttributeFlags::StandardMesh | VertexAttributeFlags::Skinned8 | VertexAttributeFlags::HasSmoothNormal);
 }
 
 TEST_F(MeshGPURegistryTest, UnregisterSubmesh_RemovesRuntimeKey)
@@ -1365,4 +1382,22 @@ TEST_F(MeshGPURegistryTest, AFollowMaterialGainedAfterTheFirstWriteRaisesTheRelo
     gained->FollowMaterials = {GUID::Generate()};
     m_registry.KeepModelMaterials(model, gained);
     EXPECT_EQ(notifications, 1);
+}
+
+TEST_F(MeshGPURegistryTest, TriangleMeshAutomaticallyUploadsSmoothNormalStreamAndStripsByDefault)
+{
+    const GUID model = GUID::Generate();
+    const MeshGPUHandle handle = m_registry.RegisterSubmesh({model, 0}, MakeTriangleMesh());
+    const MeshGPUEntry* entry = m_registry.Find(handle);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_TRUE(HasFlag(entry->vertexFlags, VertexAttributeFlags::HasSmoothNormal));
+
+    MeshGPUEntryBindings bindings{};
+    ASSERT_TRUE(m_registry.TryGetDrawableBindings(*entry, bindings));
+    EXPECT_TRUE(bindings.smoothNormalVB.IsValid());
+
+    EXPECT_FALSE(HasFlag(BoundStreamVertexFlags(*entry, bindings, false, false),
+                         VertexAttributeFlags::HasSmoothNormal));
+    EXPECT_TRUE(HasFlag(BoundStreamVertexFlags(*entry, bindings, false, true),
+                        VertexAttributeFlags::HasSmoothNormal));
 }

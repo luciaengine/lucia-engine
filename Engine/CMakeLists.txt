@@ -77,6 +77,7 @@ set(ENGINE_SOURCES
     Source/Assets/MeshUVUnwrap.cpp
     Source/Assets/MeshGeometryUtils.cpp
     Source/Assets/WeightedNormalBaker.cpp
+    Source/Assets/MiteredNormalBaker.cpp
     Source/Assets/ConvexDecomposition.cpp
     Source/Assets/ExtendedImageDecoders.cpp
     Source/Assets/ModelFormatImporters.cpp

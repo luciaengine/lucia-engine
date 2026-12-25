@@ -23,8 +23,9 @@ const float GE_EMISSION_PAPERWHITE_NITS = 203.0;
 // glass-tint shapes decide coverage (or tint) on the polygon: a light cascade carries no camera view
 // to march along. The surface capture of a far representation bakes the polygon too. Coverage stays
 // on the polygon in every shape, so under an alpha test each reads it at the undisplaced UV.
-#if defined(GE_PARALLAX_ENABLED) && !defined(GE_MOTION_VECTORS) && !defined(GE_GLASS_SHADOW_COLOR) \
-    && !defined(GE_SURFACE_CAPTURE) && (!defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_PARALLAX_DEPTH_OFFSET))
+#if defined(GE_PARALLAX_ENABLED) && (!defined(GE_MOTION_VECTORS) || defined(GE_PARALLAX_SILHOUETTE)) \
+    && !defined(GE_GLASS_SHADOW_COLOR) && !defined(GE_SURFACE_CAPTURE) \
+    && (!defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_PARALLAX_DEPTH_OFFSET))
 #define GE_PARALLAX_MARCH
 #endif
 
@@ -140,6 +141,8 @@ struct SurfaceInput
     // Screen-space derivatives of the unit interpolated normal, taken in uniform control flow.
     vec3 normalFootprintX;
     vec3 normalFootprintY;
+    float parallaxMiterFactor; // normalized corner miter factor from vertex extrusion [0, 1]
+    vec2 fragCoordXY;          // window pixel coordinates for IGN contact dithering
   #endif
 #endif
 #if defined(GE_PRIMARY_LIGHT_OCCLUSION) || defined(GE_LIT_ALONG_RAY)
@@ -498,6 +501,8 @@ SurfaceInput DefaultSurfaceInput()
   #ifdef GE_PARALLAX_SILHOUETTE
     si.normalFootprintX = vec3(0.0);
     si.normalFootprintY = vec3(0.0);
+    si.parallaxMiterFactor = 0.0;
+    si.fragCoordXY = vec2(0.0);
   #endif
 #ifdef GE_PARALLAX_READS_DEPTH
     si.prepassDepthOffset = 0.0;

@@ -822,6 +822,47 @@ TEST(MaterialPrewarmVariantsTest, TheReliefPrepassHeadKeepsTheTangentStream)
         << "the flat polygon casts";
 }
 
+// A silhouette relief material extrudes along the smooth-normal stream in the prepass, the shadow cascade,
+// and the deformation-motion pass, matching the colour pass. Non-silhouette relief heads keep it stripped.
+TEST(MaterialPrewarmVariantsTest, ParallaxSilhouetteDepthHeadsKeepTheSmoothNormalStream)
+{
+    TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
+    constexpr VertexAttributeFlags stripped =
+        VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal | VertexAttributeFlags::HasUV0;
+    constexpr VertexAttributeFlags meshFlags =
+        stripped | VertexAttributeFlags::HasTangent | VertexAttributeFlags::HasSmoothNormal;
+    constexpr VertexAttributeFlags colorPassWithSmooth =
+        meshFlags; // what BoundStreamVertexFlags returns when wantsSmoothNormal == true
+    constexpr VertexAttributeFlags colorPassWithoutSmooth =
+        stripped | VertexAttributeFlags::HasTangent; // what BoundStreamVertexFlags returns when wantsSmoothNormal == false
+
+    const DepthSegmentPipelineChoice prepass =
+        ChooseDepthHeadPipeline(MaterialKeyword::Instanced, DepthPassType::Prepass, false, false, true, true,
+                                /*shadesAlongRay=*/false, /*parallaxSilhouette=*/true);
+    const DepthSegmentPipelineChoice cascade =
+        ChooseDepthHeadPipeline(MaterialKeyword::Instanced, DepthPassType::ShadowCascade, false, false, true, true,
+                                /*shadesAlongRay=*/false, /*parallaxSilhouette=*/true);
+    const DepthSegmentPipelineChoice motion =
+        ChooseDepthHeadPipeline(MaterialKeyword::Instanced, DepthPassType::DeformationMotion, false, false, true, true,
+                                /*shadesAlongRay=*/false, /*parallaxSilhouette=*/true);
+
+    EXPECT_EQ(DepthHeadVertexFlags(stripped, colorPassWithSmooth, false, false, prepass.Keywords),
+              colorPassWithSmooth);
+    EXPECT_EQ(DepthHeadVertexFlags(stripped, colorPassWithSmooth, false, false, cascade.Keywords),
+              colorPassWithSmooth);
+    EXPECT_EQ(DepthHeadVertexFlags(stripped, colorPassWithSmooth, false, false, motion.Keywords),
+              colorPassWithSmooth);
+
+    EXPECT_EQ(MaterialVertexFlags(meshFlags, false, /*wantsSmoothNormal=*/false), colorPassWithoutSmooth);
+    EXPECT_EQ(MaterialVertexFlags(meshFlags, false, /*wantsSmoothNormal=*/true), colorPassWithSmooth);
+    EXPECT_FALSE(HasFlag(DepthHeadVertexFlags(stripped, colorPassWithoutSmooth, false, false, prepass.Keywords),
+                         VertexAttributeFlags::HasSmoothNormal));
+    EXPECT_FALSE(HasFlag(DepthHeadVertexFlags(stripped, colorPassWithoutSmooth, false, false, cascade.Keywords),
+                         VertexAttributeFlags::HasSmoothNormal));
+    EXPECT_FALSE(HasFlag(DepthHeadVertexFlags(stripped, colorPassWithoutSmooth, false, false, motion.Keywords),
+                         VertexAttributeFlags::HasSmoothNormal));
+}
+
 // A vertex-modified material's modifier runs in every depth pass and may read any stream the colour pass binds
 // (the tree package's wind reads its per-leaf seed from UV1), so each of its depth heads, the prepass, the
 // shadow cascades and the deforming-motion pass, draws with the colour pass's layout. Without a modifier the
@@ -2533,4 +2574,30 @@ TEST(MaterialPrewarmVariantsTest, SceneColorKeysExcludeEqualToPrepassForImpostor
     }
     EXPECT_FALSE(ColorTestsPrepassCoverage(MaterialKeyword::AlphaTest, MaterialAlphaMode::Mask,
                                            ReliefDepthSource::PrepassReadable, true, /*writesCustomDepth=*/true));
+}
+
+TEST(MaterialDeformationClassifyTest, SilhouetteParallaxSupportsMotionVectorsWhenNotBlendOrCompat)
+{
+    Material sil = Material::TestFactory::Create(GUID::Derive(GUID{}, "sil/motion"), "SilMotion", 1u);
+    Material::TestFactory::SetAlphaMode(sil, MaterialAlphaMode::Opaque);
+    Material::TestFactory::SetVariantKey(
+        sil, {.materialKeywords = MaterialKeyword::Parallax | MaterialKeyword::ParallaxSilhouette});
+    {
+        TestSupport::ScopedShaderProfile full(TestSupport::ShaderProfile::Full);
+        EXPECT_TRUE(SupportsDeformationMotion(sil));
+        const DepthSegmentPipelineChoice choice = ChooseDepthHeadPipeline(
+            MaterialKeyword::Instanced, DepthPassType::DeformationMotion, false, false, true, true, false, true);
+        EXPECT_TRUE(HasKeyword(choice.Keywords, MaterialKeyword::MotionVectors));
+        EXPECT_TRUE(HasKeyword(choice.Keywords, MaterialKeyword::ParallaxDepthOffset));
+        EXPECT_TRUE(HasKeyword(choice.Keywords, MaterialKeyword::ParallaxDepthTolerance));
+    }
+    {
+        TestSupport::ScopedShaderProfile compat(TestSupport::ShaderProfile::Compat);
+        EXPECT_FALSE(SupportsDeformationMotion(sil));
+    }
+    Material::TestFactory::SetAlphaMode(sil, MaterialAlphaMode::Blend);
+    {
+        TestSupport::ScopedShaderProfile full(TestSupport::ShaderProfile::Full);
+        EXPECT_FALSE(SupportsDeformationMotion(sil));
+    }
 }

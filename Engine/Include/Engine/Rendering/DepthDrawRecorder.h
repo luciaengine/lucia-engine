@@ -217,7 +217,8 @@ inline Rendering::VertexAttributeFlags StrippedDepthVertexFlags(Rendering::Verte
     using Rendering::VertexAttributeFlags;
     return flags & ~(VertexAttributeFlags::HasTangent | VertexAttributeFlags::HasColor | VertexAttributeFlags::HasUV1 |
                      VertexAttributeFlags::HasUV2 | VertexAttributeFlags::HasUV3 | VertexAttributeFlags::HasUV4 |
-                     VertexAttributeFlags::HasUV5 | VertexAttributeFlags::HasUV6 | VertexAttributeFlags::HasUV7);
+                     VertexAttributeFlags::HasUV5 | VertexAttributeFlags::HasUV6 | VertexAttributeFlags::HasUV7 |
+                     VertexAttributeFlags::HasSmoothNormal);
 }
 
 // The pass keywords every entity depth head starts from. The recorder fetches instances through the
@@ -307,6 +308,11 @@ inline Rendering::VertexAttributeFlags DepthHeadVertexFlags(Rendering::VertexAtt
     const bool reliefHead = Rendering::HasKeyword(headKeywords, Rendering::MaterialKeyword::ParallaxDepthOffset);
     if (reliefHead && Rendering::HasFlag(colorPassVertexFlags, Rendering::VertexAttributeFlags::HasTangent))
         flags |= Rendering::VertexAttributeFlags::HasTangent;
+    const bool shellHead =
+        reliefHead || (Rendering::HasKeyword(headKeywords, Rendering::MaterialKeyword::MotionVectors) &&
+                       Rendering::HasKeyword(headKeywords, Rendering::MaterialKeyword::ParallaxSilhouette));
+    if (shellHead && Rendering::HasFlag(colorPassVertexFlags, Rendering::VertexAttributeFlags::HasSmoothNormal))
+        flags |= Rendering::VertexAttributeFlags::HasSmoothNormal;
     return flags;
 }
 
@@ -451,12 +457,18 @@ inline DepthSegmentPipelineChoice ChooseDepthHeadPipeline(
     const bool motion = passType == DepthPassType::DeformationMotion;
     const bool tint = passType == DepthPassType::TransmittanceCascade;
     const bool cascadeAlongRay = (shadesAlongRay || parallaxSilhouette) && passType == DepthPassType::ShadowCascade;
+    const bool motionRelief = motion && parallaxSilhouette && writesReliefDepth && !Rendering::IsCompatShaderProfile();
     const bool depthOffset = writesReliefDepth && (passType == DepthPassType::Prepass || cascadeAlongRay) &&
                              !Rendering::IsCompatShaderProfile();
     DepthSegmentPipelineChoice choice{};
     choice.Keywords = passKeywords & ~Rendering::MaterialKeyword::ParallaxDepthOffset;
     if (motion)
+    {
         choice.Keywords |= Rendering::MaterialKeyword::MotionVectors;
+        if (motionRelief)
+            choice.Keywords |= Rendering::MaterialKeyword::ParallaxDepthOffset |
+                               Rendering::MaterialKeyword::ParallaxDepthTolerance;
+    }
     else if (tint)
         choice.Keywords |= Rendering::MaterialKeyword::DepthOnlyTransmissionColor;
     else if (alphaTest || depthOffset)

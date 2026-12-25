@@ -1429,3 +1429,76 @@ TEST(ParallaxSilhouette, ShadowBudgetScalesToSixteenStepsWithoutAffectingDesktop
     EXPECT_EQ(shadow.fetches, 1 + 16);
     EXPECT_EQ(s_HeightFetchCount, 1 + 16);
 }
+
+TEST(ParallaxSilhouette, ShellExtrusionSupportsFlatCapPreservationAndMiterFactor)
+{
+    const vec3 cubeMiter(1.0f, 1.0f, 1.0f);
+    const vec3 full = Silhouette::GE_ParallaxShellExtrusionOffset(cubeMiter, 2.0f, 0.05f, 1.0f, 0.0f, 1.0f);
+    EXPECT_NEAR(full.x, 0.1f, 1.0e-5f);
+    EXPECT_NEAR(full.y, 0.1f, 1.0e-5f);
+    EXPECT_NEAR(full.z, 0.1f, 1.0e-5f);
+
+    const vec3 flatCap = Silhouette::GE_ParallaxShellExtrusionOffset(cubeMiter, 2.0f, 0.05f, 1.0f, 1.0f, 1.0f);
+    EXPECT_NEAR(flatCap.x, 0.1f, 1.0e-5f);
+    EXPECT_NEAR(flatCap.y, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(flatCap.z, 0.1f, 1.0e-5f);
+
+    const vec3 zeroBias = Silhouette::GE_ParallaxShellExtrusionOffset(cubeMiter, 2.0f, 0.05f, 0.0f, 0.0f, 1.0f);
+    EXPECT_FLOAT_EQ(zeroBias.x, 0.0f);
+    EXPECT_FLOAT_EQ(zeroBias.y, 0.0f);
+    EXPECT_FLOAT_EQ(zeroBias.z, 0.0f);
+
+    EXPECT_FLOAT_EQ(Silhouette::GE_ParallaxMiterFactor(cubeMiter, 0.0f), 0.0f);
+    EXPECT_NEAR(Silhouette::GE_ParallaxMiterFactor(vec3(0.0f, 1.0f, 0.0f), 0.5f), 0.0f, 1.0e-4f);
+    EXPECT_NEAR(Silhouette::GE_ParallaxMiterFactor(cubeMiter, 0.5f), 1.0f, 1.0e-3f);
+}
+
+TEST(ParallaxSilhouette, SlopeNormalReconstructsRampAndReorientsDetail)
+{
+    const float pixelMetres = 0.01f;
+    const auto frame = Silhouette::GE_ParallaxBuildFrame(
+        vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 0.0f, 0.0f),
+        vec3(pixelMetres, 0.0f, 0.0f), vec3(0.0f, pixelMetres, 0.0f),
+        vec2(pixelMetres, 0.0f), vec2(0.0f, pixelMetres));
+    const vec4 idRow0(1.0f, 0.0f, 0.0f, 0.0f);
+    const vec4 idRow1(0.0f, 1.0f, 0.0f, 0.0f);
+    const auto ray = Silhouette::GE_ParallaxSetupRay(frame, vec3(0.0f, 0.0f, 1.0f), 0.25f, idRow0, idRow1);
+
+    // Height rises linearly with u -> slope normal tilts toward -X.
+    s_HeightField = [](float u, float) { return u; };
+    const vec3 rampN = Silhouette::GE_ParallaxSlopeNormal(
+        frame, ray, vec2(0.5f, 0.5f), idRow0, idRow1, vec2(64.0f, 64.0f), 0.0f, 1.0f);
+    EXPECT_LT(rampN.x, -0.1f);
+    EXPECT_NEAR(rampN.y, 0.0f, 1.0e-4f);
+    EXPECT_GT(rampN.z, 0.0f);
+
+    const vec3 flatN = Silhouette::GE_ParallaxSlopeNormal(
+        frame, ray, vec2(0.5f, 0.5f), idRow0, idRow1, vec2(64.0f, 64.0f), 0.0f, 0.0f);
+    EXPECT_NEAR(flatN.x, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(flatN.y, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(flatN.z, 1.0f, 1.0e-5f);
+
+    const vec3 reoriented = Silhouette::GE_ParallaxOrientNormal(rampN, vec3(0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, 1.0f));
+    EXPECT_NEAR(reoriented.x, rampN.x, 1.0e-4f);
+    EXPECT_NEAR(reoriented.y, rampN.y, 1.0e-4f);
+    EXPECT_NEAR(reoriented.z, rampN.z, 1.0e-4f);
+}
+
+TEST(ParallaxSilhouette, CornerTriplanarWeightsAndContactCoverageBehaveContinuously)
+{
+    const auto flat = Silhouette::GE_ParallaxCornerTriplanarWeights(vec3(0.0f, 1.0f, 0.0f), 0.0f, 1.0f);
+    EXPECT_FLOAT_EQ(flat.blend, 0.0f);
+    EXPECT_NEAR(flat.axisWeights.y, 1.0f, 1.0e-4f);
+
+    const auto corner = Silhouette::GE_ParallaxCornerTriplanarWeights(vec3(1.0f, 1.0f, 1.0f), 1.0f, 1.0f);
+    EXPECT_NEAR(corner.blend, 1.0f, 1.0e-4f);
+    EXPECT_NEAR(corner.axisWeights.x + corner.axisWeights.y + corner.axisWeights.z, 1.0f, 1.0e-4f);
+
+    EXPECT_FLOAT_EQ(Silhouette::GE_ParallaxContactCoverage(0.99f, 1.0f, true, 0.0f, 0.0f, 0.1f), 1.0f);
+    const float edgeFade = Silhouette::GE_ParallaxContactCoverage(0.99f, 1.0f, true, 1.0f, -1.0f, 0.1f);
+    EXPECT_GT(edgeFade, 0.0f);
+    EXPECT_LT(edgeFade, 0.2f);
+    const float seamFade = Silhouette::GE_ParallaxContactCoverage(0.2f, 1.0f, false, 1.0f, 0.01f, 0.1f);
+    EXPECT_GT(seamFade, 0.0f);
+    EXPECT_LT(seamFade, 0.2f);
+}

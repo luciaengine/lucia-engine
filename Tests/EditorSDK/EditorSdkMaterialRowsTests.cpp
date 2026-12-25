@@ -307,9 +307,19 @@ TEST(MaterialRowsOrder, ReliefDepthIsLaidOutWithTheTexturesNotTheProperties)
     // property order, so its one row is the one under the Height map.
     EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefDepth"), 1u);
     EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefSilhouette"), 1u);
+    EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefShellBias"), 1u);
+    EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefShellFlatCap"), 1u);
+    EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefSlopeNormalStrength"), 1u);
+    EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefCornerTriplanar"), 1u);
+    EXPECT_EQ(Rows::BuiltInPropertyNames().count("reliefContactBlend"), 1u);
     const auto& order = Rows::BuiltInPropertyOrder();
     EXPECT_EQ(std::find(order.begin(), order.end(), "reliefDepth"), order.end());
     EXPECT_EQ(std::find(order.begin(), order.end(), "reliefSilhouette"), order.end());
+    EXPECT_EQ(std::find(order.begin(), order.end(), "reliefShellBias"), order.end());
+    EXPECT_EQ(std::find(order.begin(), order.end(), "reliefShellFlatCap"), order.end());
+    EXPECT_EQ(std::find(order.begin(), order.end(), "reliefSlopeNormalStrength"), order.end());
+    EXPECT_EQ(std::find(order.begin(), order.end(), "reliefCornerTriplanar"), order.end());
+    EXPECT_EQ(std::find(order.begin(), order.end(), "reliefContactBlend"), order.end());
 }
 
 // Relief Depth stops where the self-shadow's eight samples stop resolving a long shadow (the user

@@ -978,6 +978,140 @@ GE_ParallaxShadow GE_ParallaxSelfShadow(GE_ParallaxFrame frame, GE_ParallaxRay r
     shadow.light = (1.0f - clamp(occlusion, 0.0f, 1.0f) * fade) * horizonFade;
     return shadow;
 }
+
+#ifdef GE_PARALLAX_SILHOUETTE
+// Outward shell extrusion offset in local space along a welded angle-weighted miter normal.
+// Flat-cap preservation scales the vertical component on the shared miter vector so flat top and
+// bottom caps stay flush on their original plane while rim edges stay watertight.
+vec3 GE_ParallaxShellExtrusionOffset(vec3 miterVec, float metersPerUv, float reliefDepth,
+                                     float shellBias, float flatCapPreserve, float heightUvDet)
+{
+    if (!(reliefDepth > 0.0f) || !(shellBias > 0.0f) || !(metersPerUv > 0.0f))
+        return vec3(0.0f, 0.0f, 0.0f);
+    float bias = clamp(shellBias, 0.0f, 1.0f);
+    float keepCap = 1.0f - clamp(flatCapPreserve, 0.0f, 1.0f);
+    float shellMetres = reliefDepth * bias * metersPerUv / sqrt(max(abs(heightUvDet), 1.0e-6f));
+    vec3 appliedMiter = vec3(miterVec.x, miterVec.y * keepCap, miterVec.z);
+    return appliedMiter * shellMetres;
+}
+
+// Normalized corner-inflation factor in [0, 1] derived from the miter vector length.
+// A unit smooth normal gives 0; a 90-degree cube corner (sqrt(3) ~= 1.732) gives 1.
+float GE_ParallaxMiterFactor(vec3 miterVec, float shellBias)
+{
+    if (!(shellBias > 1.0e-5f))
+        return 0.0f;
+    return clamp((length(miterVec) - 1.0f) / 0.7320508f, 0.0f, 1.0f);
+}
+
+// Reconstructs a world-space relief slope normal from the heightfield central-difference gradient
+// chained through the height UV transform and the surface frame's dual basis.
+vec3 GE_ParallaxSlopeNormal(GE_ParallaxFrame frame, GE_ParallaxRay ray, vec2 hitHeightUv,
+                            vec4 heightTransformRow0, vec4 heightTransformRow1,
+                            vec2 heightTexels, float lod, float slopeStrength)
+{
+    if (!frame.valid || !(slopeStrength > 0.0f) || !(ray.reliefMetres > 0.0f))
+        return frame.normal;
+
+    float uu = dot(frame.axisU, frame.axisU);
+    float uv = dot(frame.axisU, frame.axisV);
+    float vv = dot(frame.axisV, frame.axisV);
+    float gram = uu * vv - uv * uv;
+    if (!(gram > 0.0f))
+        return frame.normal;
+
+    vec2 safeTexels = vec2(max(heightTexels.x, 1.0f), max(heightTexels.y, 1.0f));
+    float mipScale = exp2(max(lod, 0.0f));
+    vec2 stepUv = vec2(mipScale / safeTexels.x, mipScale / safeTexels.y);
+    float hR = GE_ParallaxSampleHeight(vec2(hitHeightUv.x + stepUv.x, hitHeightUv.y), lod);
+    float hL = GE_ParallaxSampleHeight(vec2(hitHeightUv.x - stepUv.x, hitHeightUv.y), lod);
+    float hU = GE_ParallaxSampleHeight(vec2(hitHeightUv.x, hitHeightUv.y + stepUv.y), lod);
+    float hD = GE_ParallaxSampleHeight(vec2(hitHeightUv.x, hitHeightUv.y - stepUv.y), lod);
+
+    // Heightfield gradient in height-space repeats (dH / dHeightUv).
+    float dHdx = (hR - hL) / (2.0f * stepUv.x);
+    float dHdy = (hU - hD) / (2.0f * stepUv.y);
+
+    // Chain rule to surface uv0 repeats (dH / dUv0 = J^T * dH / dHeightUv).
+    float dHdU0 = dHdx * heightTransformRow0.x + dHdy * heightTransformRow1.x;
+    float dHdV0 = dHdx * heightTransformRow0.y + dHdy * heightTransformRow1.y;
+
+    // Dual basis of (axisU, axisV) maps uv0 derivatives to a world-space tangent gradient.
+    float invGram = 1.0f / gram;
+    vec3 dualU = (frame.axisU * vv - frame.axisV * uv) * invGram;
+    vec3 dualV = (frame.axisV * uu - frame.axisU * uv) * invGram;
+    vec3 gradWorld = (dualU * dHdU0 + dualV * dHdV0) * (ray.reliefMetres * slopeStrength);
+    vec3 slopeN = frame.normal - gradWorld;
+    float lenSq = dot(slopeN, slopeN);
+    return lenSq > 1.0e-12f ? slopeN * (1.0f / sqrt(lenSq)) : frame.normal;
+}
+
+// Reorients detailNormal from baseUp onto targetUp via the minimal-arc rotation so normal-map
+// micro-detail rides cleanly across steep heightfield slope walls.
+vec3 GE_ParallaxOrientNormal(vec3 targetUp, vec3 baseUp, vec3 detailNormal)
+{
+    float cosTheta = dot(baseUp, targetUp);
+    if (cosTheta > 0.9999f)
+        return detailNormal;
+    if (cosTheta < -0.9999f)
+        return detailNormal - baseUp * (2.0f * dot(baseUp, detailNormal));
+    vec3 axis = cross(baseUp, targetUp);
+    float k = 1.0f / (1.0f + cosTheta);
+    vec3 rotated = detailNormal * cosTheta + cross(axis, detailNormal) + axis * (dot(axis, detailNormal) * k);
+    float lenSq = dot(rotated, rotated);
+    return lenSq > 1.0e-12f ? rotated * (1.0f / sqrt(lenSq)) : targetUp;
+}
+
+struct GE_ParallaxCornerTriplanar
+{
+    float blend;
+    vec3 axisWeights;
+};
+
+// Computes blend weight and normalized projection weights for the corner-miter triplanar fallback.
+GE_ParallaxCornerTriplanar GE_ParallaxCornerTriplanarWeights(vec3 worldNormal, float miterFactor,
+                                                             float triplanarStrength)
+{
+    GE_ParallaxCornerTriplanar result;
+    result.blend = clamp(triplanarStrength, 0.0f, 1.0f) *
+                   smoothstep(0.08f, 0.65f, clamp(miterFactor, 0.0f, 1.0f));
+    float ax = abs(worldNormal.x);
+    float ay = abs(worldNormal.y);
+    float az = abs(worldNormal.z);
+    float wx = ax * ax * ax * ax;
+    float wy = ay * ay * ay * ay;
+    float wz = az * az * az * az;
+    float sum = wx + wy + wz;
+    if (sum > 1.0e-6f)
+        result.axisWeights = vec3(wx / sum, wy / sum, wz / sum);
+    else
+        result.axisWeights = vec3(0.0f, 1.0f, 0.0f);
+    return result;
+}
+
+// Smooth coverage in [0, 1] used with interleaved gradient noise to soften silhouette shell exits
+// and contact seams where displaced relief approaches underlying geometry.
+float GE_ParallaxContactCoverage(float rayDepth, float maxShellDepth, bool canClip,
+                                 float contactBlend, float contactGapMetres, float reliefMetres)
+{
+    if (!(contactBlend > 0.0f))
+        return 1.0f;
+    float strength = clamp(contactBlend, 0.0f, 1.0f);
+    float silhouetteFade = 1.0f;
+    if (canClip)
+    {
+        float band = max(0.15f * strength, 1.0e-4f);
+        silhouetteFade = smoothstep(0.0f, band, max(maxShellDepth - rayDepth, 0.0f));
+    }
+    float contactFade = 1.0f;
+    if (contactGapMetres >= 0.0f)
+    {
+        float bandMetres = max(strength * max(reliefMetres, 1.0e-4f), 1.0e-5f);
+        contactFade = smoothstep(0.0f, bandMetres, contactGapMetres);
+    }
+    return clamp(min(silhouetteFade, contactFade), 0.0f, 1.0f);
+}
+#endif
 // GE_SHARED_PARALLAX_OCCLUSION_END
 
 #endif // GE_PARALLAX_OCCLUSION_GLSL

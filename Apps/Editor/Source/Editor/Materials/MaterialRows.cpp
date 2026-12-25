@@ -167,6 +167,11 @@ const std::unordered_set<std::string>& BuiltInPropertyNames()
         // property rows (IsReliefDepthVisible).
         "reliefDepth",
         "reliefSilhouette",
+        "reliefShellBias",
+        "reliefShellFlatCap",
+        "reliefSlopeNormalStrength",
+        "reliefCornerTriplanar",
+        "reliefContactBlend",
     };
     return names;
 }

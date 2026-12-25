@@ -93,7 +93,16 @@ layout(location = 0) GE_SURFACE_CENTROID in vec2 vUV0;
 #endif
 
 #if defined(HAS_NORMAL) || defined(HAS_VERTEX_OUTPUT_MODIFIER)
+  #if defined(GE_PARALLAX_SILHOUETTE) && defined(GE_COMPAT_PROFILE)
+layout(location = 1) GE_SURFACE_CENTROID in vec4 vNormalAndMiter;
+#define vNormalWS vNormalAndMiter.xyz
+#define vParallaxMiterFactor vNormalAndMiter.w
+  #else
 layout(location = 1) GE_SURFACE_CENTROID in vec3 vNormalWS;
+    #ifdef GE_PARALLAX_SILHOUETTE
+layout(location = 1, component = 3) GE_SURFACE_CENTROID in float vParallaxMiterFactor;
+    #endif
+  #endif
 #endif
 
 layout(location = 2) GE_SURFACE_CENTROID in vec3 vPosWS;
@@ -294,13 +303,17 @@ layout(location = 15, component = 3) GE_SURFACE_CENTROID in float vMotionPrevCli
 // The payload this fragment exports, from the one endpoint it carries and its
 // own position. Named so the two write sites — the opaque early-out and the
 // shared coverage block — cannot drift apart.
-vec4 ge_DeformationMotionPayload()
+vec4 ge_DeformationMotionPayloadFromPrevClip(vec4 prevClip)
 {
     GE_ScreenRect viewport;
     viewport.originPx = MotionParams.uMotionViewportRect.xy;
     viewport.sizePx = MotionParams.uMotionViewportRect.zw;
-    return GE_MotionVectorPayload(
-        viewport, MotionParams.uMotionJitterUv.xy,
+    return GE_MotionVectorPayload(viewport, MotionParams.uMotionJitterUv.xy, prevClip);
+}
+
+vec4 ge_DeformationMotionPayload()
+{
+    return ge_DeformationMotionPayloadFromPrevClip(
         vec4(vMotionPrevClipXY, vMotionPrevClipZ, vMotionPrevClipW));
 }
 #elif defined(GE_IMPOSTOR_BAKE)
@@ -905,7 +918,7 @@ void main()
         discard;
     return;
 #endif
-#if defined(GE_MOTION_VECTORS) && !defined(ALPHA_TEST)
+#if defined(GE_MOTION_VECTORS) && !defined(ALPHA_TEST) && !defined(GE_PARALLAX_SILHOUETTE)
     // Opaque motion draw. Coverage is the crossfade dither alone, so nothing
     // below this point can change it: no material fetch, no surface evaluation,
     // no varying use beyond the fade code and the previous endpoint.
@@ -1110,6 +1123,10 @@ void main()
   #ifdef GE_PARALLAX_SILHOUETTE
     si.normalFootprintX = parallaxNormalFootprintX;
     si.normalFootprintY = parallaxNormalFootprintY;
+    #if defined(HAS_NORMAL) || defined(HAS_VERTEX_OUTPUT_MODIFIER)
+    si.parallaxMiterFactor = vParallaxMiterFactor;
+    #endif
+    si.fragCoordXY = gl_FragCoord.xy;
   #endif
 #endif
 #if (defined(GE_PRIMARY_LIGHT_OCCLUSION) && !defined(GE_DEPTH_ONLY_FRAGMENT)) || defined(GE_LIT_ALONG_RAY)
@@ -1208,9 +1225,18 @@ void main()
     }
   #endif
   #ifdef GE_MOTION_VECTORS
-    // Masked motion draw: the payload is exported after the same cutoff the
-    // prepass ran, so the deforming surface and its depth agree on coverage.
+    // Masked or silhouette-relief motion draw: the payload is exported after the same cutoff and
+    // relief clip the prepass ran, so the surface and its depth agree on coverage.
+    #if defined(GE_PARALLAX_SILHOUETTE) && defined(GE_PARALLAX_WRITES_DEPTH)
+    {
+        vec4 prevClip = vec4(vMotionPrevClipXY, vMotionPrevClipZ, vMotionPrevClipW);
+        if (prevClip.w > 1e-6 && so.depthOffset > 0.0)
+            prevClip += MotionParams.uMotionPrevViewProj * vec4(-si.viewDirWS * so.depthOffset, 0.0);
+        oMotion = ge_DeformationMotionPayloadFromPrevClip(prevClip);
+    }
+    #else
     oMotion = ge_DeformationMotionPayload();
+    #endif
   #endif
   #if defined(GE_DEPTH_ONLY_FRAGMENT) && defined(GE_SURFACE_ALPHA_TO_COVERAGE)
     // The alpha the shading path writes (outputAlpha), which alpha-to-coverage turns into this

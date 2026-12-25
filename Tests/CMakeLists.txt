@@ -1430,6 +1430,13 @@ ge_stage_runtime_dependencies(WeightedNormalBakerTests)
 add_test(NAME WeightedNormalBakerTests COMMAND $<TARGET_FILE:WeightedNormalBakerTests>)
 set_tests_properties(WeightedNormalBakerTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+add_executable(MiteredNormalBakerTests MiteredNormalBakerTests.cpp)
+target_link_libraries(MiteredNormalBakerTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+ge_set_output_tests(MiteredNormalBakerTests)
+ge_stage_runtime_dependencies(MiteredNormalBakerTests)
+add_test(NAME MiteredNormalBakerTests COMMAND $<TARGET_FILE:MiteredNormalBakerTests>)
+set_tests_properties(MiteredNormalBakerTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 add_executable(ModelAndVectorMeshTests ModelAndVectorMeshTests.cpp)
 target_link_libraries(ModelAndVectorMeshTests PRIVATE Engine GTest::gtest GTest::gtest_main)
 target_compile_definitions(ModelAndVectorMeshTests PRIVATE GE_REPO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

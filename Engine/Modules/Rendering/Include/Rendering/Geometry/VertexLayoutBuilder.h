@@ -49,8 +49,10 @@ struct VertexLocation
     static constexpr uint32_t UV3      = 11;
     static constexpr uint32_t UV4      = 12;
     static constexpr uint32_t UV5      = 13;
-    static constexpr uint32_t UV6      = 14;
-    static constexpr uint32_t UV7      = 15;
+    static constexpr uint32_t UV6          = 14;
+    static constexpr uint32_t UV7          = 15;
+    // Shares location 15 with UV7 (never active together) so locations stay in 0..15.
+    static constexpr uint32_t SmoothNormal = 15;
 };
 
 // Vertex buffer binding indices matching the convention above.
@@ -69,18 +71,19 @@ struct VertexBinding
     static constexpr uint32_t UV4      = 10;
     static constexpr uint32_t UV5      = 11;
     static constexpr uint32_t UV6      = 12;
-    static constexpr uint32_t UV7      = 13;
+    static constexpr uint32_t UV7          = 13;
+    static constexpr uint32_t SmoothNormal = 14;
     // The number of bindings: every engine vertex binding is below it.
-    static constexpr uint32_t Count    = 14;
+    static constexpr uint32_t Count        = 15;
 };
 
 // The stream an engine vertex binding carries, as the convention above names it
-// ("Core", "Tangent", ..., "UV7"); "?" for a number that is not a binding.
+// ("Core", "Tangent", ..., "UV7", "SmoothNormal"); "?" for a number that is not a binding.
 inline const char* VertexBindingName(uint32_t binding)
 {
     static constexpr const char* kNames[VertexBinding::Count] = {
         "Core", "Tangent", "Color", "UV1", "Joints", "Weights", "Joints1",
-        "Weights1", "UV2", "UV3", "UV4", "UV5", "UV6", "UV7"};
+        "Weights1", "UV2", "UV3", "UV4", "UV5", "UV6", "UV7", "SmoothNormal"};
     return binding < VertexBinding::Count ? kNames[binding] : "?";
 }
 
@@ -209,6 +212,15 @@ inline uint32_t BuildVertexLayoutFromFlags(VertexAttributeFlags flags, GraphicsP
     addUv(VertexAttributeFlags::HasUV5, VertexLocation::UV5, VertexBinding::UV5);
     addUv(VertexAttributeFlags::HasUV6, VertexLocation::UV6, VertexBinding::UV6);
     addUv(VertexAttributeFlags::HasUV7, VertexLocation::UV7, VertexBinding::UV7);
+
+    if (HasFlag(flags, VertexAttributeFlags::HasSmoothNormal) && !HasFlag(flags, VertexAttributeFlags::HasUV7))
+    {
+        constexpr uint32_t smoothNormalStride = 4 * sizeof(float);
+        pd.VertexBindings.push_back({VertexBinding::SmoothNormal, smoothNormalStride, /*inputRate=*/0});
+        pd.VertexAttributes.push_back(
+            {VertexLocation::SmoothNormal, VertexBinding::SmoothNormal, Format::R32G32B32A32_FLOAT, 0});
+        ++bindingCount;
+    }
 
     return bindingCount;
 }

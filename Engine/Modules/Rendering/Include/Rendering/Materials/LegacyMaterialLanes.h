@@ -46,7 +46,7 @@ constexpr uint32_t LegacyLaneByteSize(const LegacyMaterialLane& lane)
 // Lane placements of every legacy name, grouped by the surface family that owns
 // them. Families that no shipped surface uses together deliberately overlap:
 // each addresses the block privately, and a material only ever runs one of them.
-inline constexpr std::array<LegacyMaterialLane, 116> kLegacyMaterialLanes = {{
+inline constexpr std::array<LegacyMaterialLane, 121> kLegacyMaterialLanes = {{
     {"baseColor", 0, 0, 4},
     {"metallic", 1, 0, 1},
     {"roughness", 1, 1, 1},
@@ -54,7 +54,12 @@ inline constexpr std::array<LegacyMaterialLane, 116> kLegacyMaterialLanes = {{
     {"hexBlend", 1, 3, 1},
     {"hexRotation", 4, 0, 1},
     {"alphaCutoff", 4, 1, 1},
-    {"reliefSilhouette", 4, 2, 1}, // uParams3.z: 0=Off, 1=Curved, 2=UV Edges, 3=Curved+UV Edges
+    {"reliefSilhouette", 4, 2, 1},          // uParams3.z: 0=Off, 1=Curved, 2=UV Edges, 3=Curved+UV Edges
+    {"reliefShellBias", 4, 3, 1},           // uParams3.w: [0..1] outward vertex shell extrusion fraction
+    {"reliefShellFlatCap", 5, 0, 1},        // uParams4.x: [0..1] flat-cap Y preservation on extruded rims
+    {"reliefSlopeNormalStrength", 5, 1, 1}, // uParams4.y: [0..2] heightfield slope normal reconstruction strength
+    {"reliefCornerTriplanar", 5, 2, 1},     // uParams4.z: [0..1] triplanar fallback blend on corner miters
+    {"reliefContactBlend", 5, 3, 1},        // uParams4.w: [0..1] IGN dithered contact/silhouette blend width
     {"windStrength", 2, 0, 4},
     {"windParams", 3, 0, 4},
     {"sixAxisScatter", 2, 0, 1},

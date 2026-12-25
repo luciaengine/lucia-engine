@@ -166,6 +166,9 @@ struct Mesh {
     Vector<float> Color0;                 // optional flattened RGBA, 4 per vertex
     Vector<float> TexCoords1;             // optional flattened UV1, 2 per vertex
     Vector<Vector<float>> ExtraTexCoords; // optional UV2..UV7, each flattened vec2
+    Vector<float> SmoothNormals;          // optional pre-baked mitered extrusion normals (vec4 per vertex: xyz=miter, w=metersPerUv)
+    Vector<Vector<float>> ExtraLODSmoothNormals; // optional own-vertex LOD smooth normals, parallel to ExtraLODVertices
+    bool HasSmoothNormals() const { return !Vertices.empty() && SmoothNormals.size() == Vertices.size() * 4; }
     Vector<MorphTarget> MorphTargets;
     Vector<float> MorphTargetDefaultWeights;
     uint32 MaterialIndex = 0;

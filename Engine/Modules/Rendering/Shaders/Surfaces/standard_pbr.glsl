@@ -56,6 +56,10 @@ float GE_ParallaxSampleHeight(vec2 uvHeight, float lod)
     return textureLod(GE_USER_TEXTURE(heightMap), uvHeight, lod).r;
 }
 
+#ifdef GE_PARALLAX_SILHOUETTE
+#include "../Includes/interleaved_gradient_noise.glsl"
+#endif
+
 #include "../Includes/parallax_occlusion.glsl"
 
 // What the relief march hands the rest of the surface: where every map samples, and what the
@@ -79,6 +83,10 @@ struct GE_StandardRelief
     vec3 rotAxisN;               // seen-face normal axis for curved tangent-frame rotation
     vec3 rotAxisT;               // tangent ray axis for curved tangent-frame rotation
     float rotAngle;              // radians rotated around the osculating shell
+    bool hasSlopeNormal;         // true when heightfield slope normal reconstruction ran
+    vec3 slopeNormalWS;          // world-space heightfield slope normal
+    float hitDepthMetres;        // ray distance to hit for triplanar projection
+    float uvPerMetre;            // uv repeats per world metre for triplanar scaling
 #endif
 };
 
@@ -121,10 +129,34 @@ GE_StandardRelief GE_StandardParallax(SurfaceInput sIn)
     relief.hidden = !check.onRelief;
 #endif
 #ifdef GE_PARALLAX_SILHOUETTE
+    float contactBlend = clamp(Mat.uParams4.w, 0.0, 1.0);
+    if (!hit.clipped && contactBlend > 0.0)
+    {
+        // Only soften silhouette shell exits (ray.canClip). Do not derive a contact gap from
+        // (1.0 - hit.rayDepth) or the relief's own prepass depth, which punches holes in solid mortar floors.
+        float contactGapMetres = -1.0;
+        float contactCov = GE_ParallaxContactCoverage(hit.rayDepth, ray.maxShellDepth, ray.canClip,
+                                                      contactBlend, contactGapMetres, ray.reliefMetres);
+        if (contactCov < 1.0 && contactCov <= GE_InterleavedGradientNoise(sIn.fragCoordXY))
+            hit.clipped = true;
+    }
     relief.clipped = hit.clipped;
     relief.rotAxisN = frame.normal * ray.faceSign;
     relief.rotAxisT = ray.tangentRayDir;
     relief.rotAngle = hit.normalRotationAngle;
+    relief.hasSlopeNormal = false;
+    relief.slopeNormalWS = frame.normal;
+    relief.hitDepthMetres = hit.rayDepth * (ray.rayLengthMetres > 0.0 ? ray.rayLengthMetres : ray.reliefMetres);
+    relief.uvPerMetre = 1.0 / max(sqrt(length(cross(frame.axisU, frame.axisV))), 1.0e-4);
+  #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+    float slopeStrength = clamp(Mat.uParams4.y, 0.0, 2.0);
+    if (!hit.clipped && slopeStrength > 0.0)
+    {
+        relief.slopeNormalWS = GE_ParallaxSlopeNormal(frame, ray, heightUv + hit.heightUvOffset,
+                                                      heightRow0, heightRow1, heightTexels, lod, slopeStrength);
+        relief.hasSlopeNormal = true;
+    }
+  #endif
 #endif
     relief.uv0 = sIn.uv0 + hit.surfaceUvOffset;
 #ifdef GE_PARALLAX_SILHOUETTE
@@ -163,6 +195,24 @@ vec4 GE_StandardSampleAt(GE_MaterialTexture map, vec4 st, vec4 st2, vec2 uv0, ve
     GE_StandardTiledFootprint(st, st2, uvFootprint, uvPerPixelX, uvPerPixelY);
     return textureGrad(map, GE_TransformUV(uv0, st, st2), uvPerPixelX, uvPerPixelY);
 }
+
+#if defined(GE_PARALLAX_SILHOUETTE) && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+vec4 GE_StandardSampleTriplanar(GE_MaterialTexture map, vec4 st, vec4 st2,
+                                vec3 hitPosRel, vec3 posDx, vec3 posDy,
+                                float uvPerMetre, vec3 weights)
+{
+    vec2 pX = hitPosRel.zy * uvPerMetre;
+    vec2 pY = hitPosRel.xz * uvPerMetre;
+    vec2 pZ = hitPosRel.xy * uvPerMetre;
+    vec2 dxX, dyX, dxY, dyY, dxZ, dyZ;
+    GE_StandardTiledFootprint(st, st2, vec4(posDx.zy * uvPerMetre, posDy.zy * uvPerMetre), dxX, dyX);
+    GE_StandardTiledFootprint(st, st2, vec4(posDx.xz * uvPerMetre, posDy.xz * uvPerMetre), dxY, dyY);
+    GE_StandardTiledFootprint(st, st2, vec4(posDx.xy * uvPerMetre, posDy.xy * uvPerMetre), dxZ, dyZ);
+    return textureGrad(map, GE_TransformUV(pX, st, st2), dxX, dyX) * weights.x
+         + textureGrad(map, GE_TransformUV(pY, st, st2), dxY, dyY) * weights.y
+         + textureGrad(map, GE_TransformUV(pZ, st, st2), dxZ, dyZ) * weights.z;
+}
+#endif
 #else
 // One map at `uv` through its own tiling and the material's hex blend.
 vec4 GE_StandardSampleHex(GE_MaterialTexture map, vec2 uv, vec4 st, vec4 st2)
@@ -343,6 +393,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
   #ifdef GE_PARALLAX_SILHOUETTE
     o.reliefClipped = relief.clipped;
   #endif
+  #if defined(GE_PARALLAX_SILHOUETTE) && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+    GE_ParallaxCornerTriplanar triplanar = GE_ParallaxCornerTriplanarWeights(
+        normalize(sIn.normalWS), sIn.parallaxMiterFactor, Mat.uParams4.z);
+    vec3 triHitPosRel = sIn.positionRelWS - sIn.viewDirWS * relief.hitDepthMetres;
+  #endif
   #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     vmUv = GE_TransformUV(reliefUv0, sIn.textureST[0], sIn.textureST2[0]);
     if (Mat.VirtualMaterialBundleId != 0u)
@@ -360,6 +415,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                       : GE_StandardSampleAt(albedoMap, sIn.textureST[0], sIn.textureST2[0], reliefUv0, sIn.uvFootprint);
   #else
     vec4 albedo = GE_StandardSampleAt(albedoMap, sIn.textureST[0], sIn.textureST2[0], reliefUv0, sIn.uvFootprint);
+  #endif
+  #if defined(GE_PARALLAX_SILHOUETTE) && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+    if (triplanar.blend > 0.001)
+    {
+        vec4 triAlbedo = GE_StandardSampleTriplanar(albedoMap, sIn.textureST[0], sIn.textureST2[0],
+                                                     triHitPosRel, sIn.positionFootprintX, sIn.positionFootprintY,
+                                                     relief.uvPerMetre, triplanar.axisWeights);
+        albedo.rgb = mix(albedo.rgb, triAlbedo.rgb, triplanar.blend);
+    }
   #endif
 #else
     // Albedo: texture * UBO tint
@@ -464,6 +528,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 mr = GE_StandardSampleAt(metallicRoughnessMap, sIn.textureST[2], sIn.textureST2[2], reliefUv0,
                                   sIn.uvFootprint);
   #endif
+  #ifdef GE_PARALLAX_SILHOUETTE
+    if (triplanar.blend > 0.001)
+    {
+        vec4 triMr = GE_StandardSampleTriplanar(metallicRoughnessMap, sIn.textureST[2], sIn.textureST2[2],
+                                                triHitPosRel, sIn.positionFootprintX, sIn.positionFootprintY,
+                                                relief.uvPerMetre, triplanar.axisWeights);
+        mr = mix(mr, triMr, triplanar.blend);
+    }
+  #endif
 #else
 #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     vec4 mr = vmResolved
@@ -559,6 +632,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
   #else
     o.ao = GE_StandardSampleAt(aoMap, sIn.textureST[4], sIn.textureST2[4], reliefUv0, sIn.uvFootprint).r;
   #endif
+  #ifdef GE_PARALLAX_SILHOUETTE
+    if (triplanar.blend > 0.001)
+    {
+        float triAo = GE_StandardSampleTriplanar(aoMap, sIn.textureST[4], sIn.textureST2[4],
+                                                 triHitPosRel, sIn.positionFootprintX, sIn.positionFootprintY,
+                                                 relief.uvPerMetre, triplanar.axisWeights).r;
+        o.ao = mix(o.ao, triAo, triplanar.blend);
+    }
+  #endif
     vec3 emissiveTex =
         GE_StandardSampleAt(emissiveMap, sIn.textureST[3], sIn.textureST2[3], reliefUv0, sIn.uvFootprint).rgb;
 #else
@@ -614,6 +696,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec3 tn = GE_DecodeTangentNormal(
         GE_StandardSampleAt(normalMap, sIn.textureST[1], sIn.textureST2[1], reliefUv0, sIn.uvFootprint));
     #endif
+    #ifdef GE_PARALLAX_SILHOUETTE
+    if (triplanar.blend > 0.001)
+    {
+        vec3 triTn = GE_DecodeTangentNormal(
+            GE_StandardSampleTriplanar(normalMap, sIn.textureST[1], sIn.textureST2[1],
+                                       triHitPosRel, sIn.positionFootprintX, sIn.positionFootprintY,
+                                       relief.uvPerMetre, triplanar.axisWeights));
+        tn = normalize(mix(tn, triTn, triplanar.blend));
+    }
+    #endif
   #else
     #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     vec3 tn = vmResolved
@@ -647,6 +739,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.normalWS = normalize(sIn.normalWS);
 #endif
 #if defined(GE_PARALLAX_MARCH) && defined(GE_PARALLAX_SILHOUETTE)
+    if (relief.hasSlopeNormal)
+        o.normalWS = GE_ParallaxOrientNormal(relief.slopeNormalWS, normalize(sIn.normalWS), o.normalWS);
     o.normalWS = normalize(GE_ParallaxRotateVector(o.normalWS, relief.rotAxisN, relief.rotAxisT, relief.rotAngle));
 #endif
 

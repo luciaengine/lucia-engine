@@ -292,8 +292,11 @@ EntityDepthHead ChooseEntityDepthHead(const Material& material, const Rendering:
         WritesReliefDepth(materialKeywords),
         Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::SurfaceShadesAlongRay),
         Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette));
+    const bool wantsSmoothNormal =
+        Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette);
     out.DrawVertexFlags = DepthHeadVertexFlags(
-        out.DepthVertexFlags, Rendering::BoundStreamVertexFlags(entry, bindings, material.IgnoresVertexColor()),
+        out.DepthVertexFlags,
+        Rendering::BoundStreamVertexFlags(entry, bindings, material.IgnoresVertexColor(), wantsSmoothNormal),
         vertexModified, DepthPassReadsVertexColor(passType, material.GetAlphaMode()), out.Choice.Keywords);
     return out;
 }
@@ -956,8 +959,10 @@ class DepthPassPreparation
             depthVertexFlags,
             Rendering::VertexAttributeFlags::HasJoints | Rendering::VertexAttributeFlags::HasWeights);
 
+        const bool wantsSmoothNormal =
+            Rendering::HasKeyword(material->GetVariantKey().materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette);
         const Rendering::VertexAttributeFlags colorVertexFlags =
-            BoundStreamVertexFlags(*entry, entryBindings, material->IgnoresVertexColor());
+            BoundStreamVertexFlags(*entry, entryBindings, material->IgnoresVertexColor(), wantsSmoothNormal);
         entryBindings.indexType = entry->indexType;
         const DepthBatchPreparation batch{key, material, entry, entryBindings, depthVertexFlags,
                                           drawVertexFlags, colorVertexFlags, head, depthCullMode, isSkinnedDepth,
@@ -1362,7 +1367,9 @@ class DepthPassPreparation
             }
             geometry.indexType = mesh->indexType;
             depthVertexFlags = EffectiveVertexFlagsForDepthPass(*mesh, geometry);
-            colorPassVertexFlags = Rendering::BoundStreamVertexFlags(*mesh, geometry, material.IgnoresVertexColor());
+            const bool wantsSmoothNormal =
+                Rendering::HasKeyword(material.GetVariantKey().materialKeywords, Rendering::MaterialKeyword::ParallaxSilhouette);
+            colorPassVertexFlags = Rendering::BoundStreamVertexFlags(*mesh, geometry, material.IgnoresVertexColor(), wantsSmoothNormal);
             topology = mesh->topology;
             // A draw without its own index range draws the whole mesh, as the world pass does.
             if (!draw.UseIndirect && draw.SubDraws.empty() && draw.IndexCount == 0)

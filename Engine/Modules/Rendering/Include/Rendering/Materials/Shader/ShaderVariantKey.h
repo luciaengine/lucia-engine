@@ -227,6 +227,7 @@ inline constexpr auto kVertexAttributeDefines = std::to_array<VertexAttributeDef
     {VertexAttributeFlags::HasUV5, "HAS_UV5"},
     {VertexAttributeFlags::HasUV6, "HAS_UV6"},
     {VertexAttributeFlags::HasUV7, "HAS_UV7"},
+    {VertexAttributeFlags::HasSmoothNormal, "HAS_SMOOTH_NORMAL"},
     {VertexAttributeFlags::HasColor, "HAS_COLOR"},
     {VertexAttributeFlags::Skinned, "SKINNED"},
     {VertexAttributeFlags::HasJoints1 | VertexAttributeFlags::HasWeights1, "SKINNED_8"},

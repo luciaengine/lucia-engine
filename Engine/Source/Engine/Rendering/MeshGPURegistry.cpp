@@ -7,6 +7,7 @@
 #include "Assets/ModelAsset.h"
 #include "Assets/MeshLODGeometry.h"
 #include "Assets/MeshLODGenerator.h"
+#include "Assets/MiteredNormalBaker.h"
 #include "Engine/Rendering/MeshLODThresholds.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Logger/Logger.h"
@@ -14,6 +15,7 @@
 #include "Rendering/Core/CommandList.h" // IndexType
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUScene.h"
+#include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -93,7 +95,9 @@ constexpr uint32_t kWeightsStream = 5u;
 constexpr uint32_t kJoints1Stream = 6u;
 constexpr uint32_t kWeights1Stream = 7u;
 constexpr uint32_t kFirstExtraUvStream = 8u;
-static_assert(kFirstExtraUvStream + kExtraUvFlags.size() == kMeshGPUVertexStreamCount);
+constexpr uint32_t kSmoothNormalStream = 14u;
+static_assert(kFirstExtraUvStream + kExtraUvFlags.size() == kSmoothNormalStream);
+static_assert(kSmoothNormalStream + 1u == kMeshGPUVertexStreamCount);
 
 struct VertexStreamLayout
 {
@@ -118,6 +122,7 @@ constexpr std::array<VertexStreamLayout, kMeshGPUVertexStreamCount> kVertexStrea
     {kBucketOtherInitialBytes, 8u, "MeshGPU.Bucket.UV5VB"},
     {kBucketOtherInitialBytes, 8u, "MeshGPU.Bucket.UV6VB"},
     {kBucketOtherInitialBytes, 8u, "MeshGPU.Bucket.UV7VB"},
+    {kBucketOtherInitialBytes, 16u, "MeshGPU.Bucket.SmoothNormalVB"},
 }};
 
 // A rewritten entry keeps at most this many vertex groups beside the one it
@@ -349,9 +354,10 @@ std::vector<GameEngine::Rendering::MeshGPUStreamPool>& BucketVertexPools(
     case kUv1Stream:      return bucket.uv1Pools;
     case kJointsStream:   return bucket.jointsPools;
     case kWeightsStream:  return bucket.weightsPools;
-    case kJoints1Stream:  return bucket.joints1Pools;
-    case kWeights1Stream: return bucket.weights1Pools;
-    default:              return bucket.extraUvPools[stream - kFirstExtraUvStream];
+    case kJoints1Stream:      return bucket.joints1Pools;
+    case kWeights1Stream:     return bucket.weights1Pools;
+    case kSmoothNormalStream: return bucket.smoothNormalPools;
+    default:                  return bucket.extraUvPools[stream - kFirstExtraUvStream];
     }
 }
 
@@ -360,15 +366,16 @@ GameEngine::Memory::RangeAllocator::Allocation& EntryVertexAlloc(GameEngine::Ren
 {
     switch (stream)
     {
-    case kCoreStream:     return entry.coreSubAlloc;
-    case kTangentStream:  return entry.tangentSubAlloc;
-    case kColorStream:    return entry.colorSubAlloc;
-    case kUv1Stream:      return entry.uv1SubAlloc;
-    case kJointsStream:   return entry.jointsSubAlloc;
-    case kWeightsStream:  return entry.weightsSubAlloc;
-    case kJoints1Stream:  return entry.joints1SubAlloc;
-    case kWeights1Stream: return entry.weights1SubAlloc;
-    default:              return entry.extraUvSubAlloc[stream - kFirstExtraUvStream];
+    case kCoreStream:         return entry.coreSubAlloc;
+    case kTangentStream:      return entry.tangentSubAlloc;
+    case kColorStream:        return entry.colorSubAlloc;
+    case kUv1Stream:          return entry.uv1SubAlloc;
+    case kJointsStream:       return entry.jointsSubAlloc;
+    case kWeightsStream:      return entry.weightsSubAlloc;
+    case kJoints1Stream:      return entry.joints1SubAlloc;
+    case kWeights1Stream:     return entry.weights1SubAlloc;
+    case kSmoothNormalStream: return entry.smoothNormalSubAlloc;
+    default:                  return entry.extraUvSubAlloc[stream - kFirstExtraUvStream];
     }
 }
 
@@ -376,15 +383,16 @@ uint32_t& EntryVertexPoolIndex(GameEngine::Rendering::MeshGPUEntry& entry, uint3
 {
     switch (stream)
     {
-    case kCoreStream:     return entry.corePoolIndex;
-    case kTangentStream:  return entry.tangentPoolIndex;
-    case kColorStream:    return entry.colorPoolIndex;
-    case kUv1Stream:      return entry.uv1PoolIndex;
-    case kJointsStream:   return entry.jointsPoolIndex;
-    case kWeightsStream:  return entry.weightsPoolIndex;
-    case kJoints1Stream:  return entry.joints1PoolIndex;
-    case kWeights1Stream: return entry.weights1PoolIndex;
-    default:              return entry.extraUvPoolIndex[stream - kFirstExtraUvStream];
+    case kCoreStream:         return entry.corePoolIndex;
+    case kTangentStream:      return entry.tangentPoolIndex;
+    case kColorStream:        return entry.colorPoolIndex;
+    case kUv1Stream:          return entry.uv1PoolIndex;
+    case kJointsStream:       return entry.jointsPoolIndex;
+    case kWeightsStream:      return entry.weightsPoolIndex;
+    case kJoints1Stream:      return entry.joints1PoolIndex;
+    case kWeights1Stream:     return entry.weights1PoolIndex;
+    case kSmoothNormalStream: return entry.smoothNormalPoolIndex;
+    default:                  return entry.extraUvPoolIndex[stream - kFirstExtraUvStream];
     }
 }
 
@@ -401,13 +409,14 @@ std::span<const std::byte> MeshStreamBytes(const GameEngine::Mesh& mesh, uint32_
     switch (stream)
     {
     case kCoreStream:
-    case kTangentStream:  return {};
-    case kColorStream:    return BytesOf(mesh.Color0);
-    case kUv1Stream:      return BytesOf(mesh.TexCoords1);
-    case kJointsStream:   return BytesOf(mesh.Joints0);
-    case kWeightsStream:  return BytesOf(mesh.Weights0);
-    case kJoints1Stream:  return BytesOf(mesh.Joints1);
-    case kWeights1Stream: return BytesOf(mesh.Weights1);
+    case kTangentStream:      return {};
+    case kColorStream:        return BytesOf(mesh.Color0);
+    case kUv1Stream:          return BytesOf(mesh.TexCoords1);
+    case kJointsStream:       return BytesOf(mesh.Joints0);
+    case kWeightsStream:      return BytesOf(mesh.Weights0);
+    case kJoints1Stream:      return BytesOf(mesh.Joints1);
+    case kWeights1Stream:     return BytesOf(mesh.Weights1);
+    case kSmoothNormalStream: return BytesOf(mesh.SmoothNormals);
     default:
     {
         const size_t extra = stream - kFirstExtraUvStream;
@@ -533,6 +542,7 @@ void MeshGPURegistry::Shutdown()
             DestroyPools(m_Device, bucket.weights1Pools);
             for (auto& pools : bucket.extraUvPools)
                 DestroyPools(m_Device, pools);
+            DestroyPools(m_Device, bucket.smoothNormalPools);
             DestroyPools(m_Device, bucket.ib16Pools);
             DestroyPools(m_Device, bucket.ib32Pools);
         }
@@ -572,6 +582,7 @@ void MeshGPURegistry::BeginFrame(uint64_t frameIndex)
         ReclaimPools(bucket.weights1Pools, frameIndex);
         for (auto& pools : bucket.extraUvPools)
             ReclaimPools(pools, frameIndex);
+        ReclaimPools(bucket.smoothNormalPools, frameIndex);
         ReclaimPools(bucket.ib16Pools, frameIndex);
         ReclaimPools(bucket.ib32Pools, frameIndex);
     }
@@ -1015,7 +1026,8 @@ bool MeshGPURegistry::RewriteSubmeshVertices(MeshGPUHandle handle,
                 continue;
             const uint32_t stride = VertexStreamStride(stream, coreStride);
             const size_t bytes = static_cast<size_t>(vertexCount) * stride;
-            if (stream != kCoreStream && stream != kTangentStream && MeshStreamBytes(source, stream).size() != bytes)
+            if (stream != kCoreStream && stream != kTangentStream && stream != kSmoothNormalStream &&
+                MeshStreamBytes(source, stream).size() != bytes)
                 return false;
             const VertexStreamLayout& layout = kVertexStreamLayouts[stream];
             requests[requestCount++] = VertexStreamRequest{
@@ -1034,6 +1046,26 @@ bool MeshGPURegistry::RewriteSubmeshVertices(MeshGPUHandle handle,
     m_RewriteTangents.resize(hasTangent ? static_cast<size_t>(vertexCount) * 4u : 0u);
     PackCoreVertices(vertices, reinterpret_cast<std::byte*>(m_RewriteCoreBytes.data()),
                      hasTangent ? m_RewriteTangents.data() : nullptr);
+    std::vector<float> rewriteSmoothNormals;
+    const bool hasSmoothNormal = HasFlag(entry->vertexFlags, VertexAttributeFlags::HasSmoothNormal);
+    if (hasSmoothNormal && target->allocs[kSmoothNormalStream].IsValid())
+    {
+        if (source.HasSmoothNormals())
+            rewriteSmoothNormals.assign(source.SmoothNormals.begin(), source.SmoothNormals.end());
+        else if (!ComputeMiteredSmoothNormals(
+                     vertices, std::span<const uint32_t>(source.Indices.data(), source.Indices.size()),
+                     rewriteSmoothNormals))
+        {
+            rewriteSmoothNormals.resize(static_cast<size_t>(vertexCount) * 4u);
+            for (size_t vi = 0; vi < vertexCount; ++vi)
+            {
+                rewriteSmoothNormals[vi * 4u + 0u] = vertices[vi].Normal[0];
+                rewriteSmoothNormals[vi * 4u + 1u] = vertices[vi].Normal[1];
+                rewriteSmoothNormals[vi * 4u + 2u] = vertices[vi].Normal[2];
+                rewriteSmoothNormals[vi * 4u + 3u] = 1.0f;
+            }
+        }
+    }
     // A new group takes every stream; a reused group already holds the streams
     // outside the Vertex struct.
     for (uint32_t stream = 0; stream < kMeshGPUVertexStreamCount; ++stream)
@@ -1043,9 +1075,11 @@ bool MeshGPURegistry::RewriteSubmeshVertices(MeshGPUHandle handle,
             bytes = std::as_bytes(std::span(m_RewriteCoreBytes));
         else if (stream == kTangentStream)
             bytes = std::as_bytes(std::span(m_RewriteTangents));
+        else if (stream == kSmoothNormalStream)
+            bytes = std::as_bytes(std::span(rewriteSmoothNormals));
         else if (newGroup)
             bytes = MeshStreamBytes(source, stream);
-        if (target->allocs[stream].IsValid())
+        if (target->allocs[stream].IsValid() && !bytes.empty())
             WritePoolStream(*m_Device, GetPool(BucketVertexPools(bucket, stream), target->poolIndices[stream]),
                             target->allocs[stream].Offset, bytes.size(), bytes.data(), /*coherentMapped=*/false);
     }
@@ -1309,7 +1343,7 @@ bool MeshGPURegistry::IsBufferInStorageDomain(BufferHandle handle, MeshGPUStorag
         const std::vector<MeshGPUStreamPool>* streams[] = {
             &bucket.corePools, &bucket.tangentPools, &bucket.colorPools, &bucket.uv1Pools,
             &bucket.jointsPools, &bucket.weightsPools, &bucket.joints1Pools, &bucket.weights1Pools,
-            &bucket.ib16Pools, &bucket.ib32Pools};
+            &bucket.smoothNormalPools, &bucket.ib16Pools, &bucket.ib32Pools};
         for (const auto* stream : streams)
             for (const auto& pool : *stream)
                 if (pool.buffer == handle)
@@ -1373,6 +1407,7 @@ std::vector<MeshGPUPoolStats> MeshGPURegistry::GetPoolStats() const
         appendStream("Weights1", bucket.weights1Pools);
         for (size_t set = 0; set < bucket.extraUvPools.size(); ++set)
             appendStream(kExtraUvStreamNames[set], bucket.extraUvPools[set]);
+        appendStream("SmoothNormal", bucket.smoothNormalPools);
         appendStream("IB16", bucket.ib16Pools);
         appendStream("IB32", bucket.ib32Pools);
     }
@@ -1432,6 +1467,8 @@ MeshGPURegistry::Drawability MeshGPURegistry::ClassifyDrawability(const MeshGPUE
         if (HasFlag(entry.vertexFlags, kExtraUvFlags[i]))
             out.extraUvVB[i] = GetPoolBuffer(bucket->extraUvPools[i], entry.extraUvPoolIndex[i]);
     }
+    if (HasFlag(entry.vertexFlags, VertexAttributeFlags::HasSmoothNormal))
+        out.smoothNormalVB = GetPoolBuffer(bucket->smoothNormalPools, entry.smoothNormalPoolIndex);
 
     const bool use16 = (entry.indexType == static_cast<uint32_t>(IndexType::Uint16));
     out.indexBuffer = use16
@@ -1943,10 +1980,13 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     const uint32_t lodCount = geometry.LevelCount;
     const bool hasColour = HasFlag(flags, VertexAttributeFlags::HasColor);
     const bool hasTangent = HasFlag(flags, VertexAttributeFlags::HasTangent);
+    const bool hasSmoothNormal = HasFlag(flags, VertexAttributeFlags::HasSmoothNormal);
 
     // The vertex blocks in upload order: LOD0's block, then the block of each own-vertex level.
     std::array<UploadVertexBlock, MeshGPUEntry::kMaxEntryLODs> vertexBlocks{};
+    std::array<uint32_t, MeshGPUEntry::kMaxEntryLODs> vertexBlockLod{};
     uint32_t vertexBlockCount = 0;
+    vertexBlockLod[vertexBlockCount] = 0u;
     vertexBlocks[vertexBlockCount++] = {mesh.Vertices,
                                         hasColour ? std::span<const float>(mesh.Color0) : std::span<const float>()};
 
@@ -1964,6 +2004,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
         const std::span<const float> blockColours =
             hasColour ? std::span<const float>(mesh.ExtraLODColor0[k - 1u]) : std::span<const float>();
         assert(vertexBlockCount < vertexBlocks.size() && "an upload has at most one vertex block per LOD level");
+        vertexBlockLod[vertexBlockCount] = k;
         vertexBlocks[vertexBlockCount++] = {block, blockColours};
     }
 
@@ -2001,6 +2042,57 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     }
     const float* colours = chainColours.empty() ? mesh.Color0.data() : chainColours.data();
     const size_t tBytes = tangents.size_bytes();
+
+    const std::span<float> smoothNormals =
+        hasSmoothNormal ? scratch.AllocateArrayForOverwrite<float>(static_cast<size_t>(vertCount) * 4u)
+                        : std::span<float>();
+    if (hasSmoothNormal)
+    {
+        std::vector<float> computed;
+        size_t outVert = 0;
+        for (uint32_t bi = 0; bi < vertexBlockCount; ++bi)
+        {
+            const auto& blockVerts = vertexBlocks[bi].Vertices;
+            const uint32_t lodIdx = vertexBlockLod[bi];
+            const size_t expected = blockVerts.size() * 4u;
+            const std::span<const float> prebaked =
+                (lodIdx == 0u)
+                    ? (mesh.HasSmoothNormals() ? std::span<const float>(mesh.SmoothNormals) : std::span<const float>())
+                    : ((lodIdx - 1u) < mesh.ExtraLODSmoothNormals.size() &&
+                               mesh.ExtraLODSmoothNormals[lodIdx - 1u].size() == expected
+                           ? std::span<const float>(mesh.ExtraLODSmoothNormals[lodIdx - 1u])
+                           : std::span<const float>());
+            if (prebaked.size() == expected)
+            {
+                std::copy(prebaked.begin(), prebaked.end(), smoothNormals.data() + outVert * 4u);
+            }
+            else
+            {
+                computed.clear();
+                const auto& lodIndices = mesh.LODIndices(lodIdx);
+                if (ComputeMiteredSmoothNormals(
+                        blockVerts, std::span<const uint32_t>(lodIndices.data(), lodIndices.size()), computed) &&
+                    computed.size() == expected)
+                {
+                    std::copy(computed.begin(), computed.end(), smoothNormals.data() + outVert * 4u);
+                }
+                else
+                {
+                    for (size_t vi = 0; vi < blockVerts.size(); ++vi)
+                    {
+                        const Vertex& v = blockVerts[vi];
+                        float* dst = smoothNormals.data() + (outVert + vi) * 4u;
+                        dst[0] = v.Normal[0];
+                        dst[1] = v.Normal[1];
+                        dst[2] = v.Normal[2];
+                        dst[3] = 1.0f;
+                    }
+                }
+            }
+            outVert += blockVerts.size();
+        }
+    }
+    const size_t snBytes = smoothNormals.size_bytes();
 
     // --- Build index data: all LODs concatenated into one allocation ---
     // Generated LODs share the vertex buffer (meshopt reuses indices); authored
@@ -2102,7 +2194,8 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
         &bucket.corePools, &bucket.tangentPools, &bucket.colorPools, &bucket.uv1Pools,
         &bucket.jointsPools, &bucket.weightsPools, &bucket.joints1Pools, &bucket.weights1Pools,
         &bucket.extraUvPools[0], &bucket.extraUvPools[1], &bucket.extraUvPools[2],
-        &bucket.extraUvPools[3], &bucket.extraUvPools[4], &bucket.extraUvPools[5]};
+        &bucket.extraUvPools[3], &bucket.extraUvPools[4], &bucket.extraUvPools[5],
+        &bucket.smoothNormalPools};
     std::array<size_t, kMeshGPUVertexStreamCount> originalVertexPoolCounts{};
     const size_t originalIb16Count = bucket.ib16Pools.size();
     const size_t originalIb32Count = bucket.ib32Pools.size();
@@ -2166,7 +2259,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
         return true;
     };
 
-    Memory::RangeAllocator::Allocation coreSub{}, indexSub{}, tangentSub{}, colorSub{}, uv1Sub{}, jointsSub{}, weightsSub{}, joints1Sub{}, weights1Sub{};
+    Memory::RangeAllocator::Allocation coreSub{}, indexSub{}, tangentSub{}, colorSub{}, uv1Sub{}, jointsSub{}, weightsSub{}, joints1Sub{}, weights1Sub{}, smoothNormalSub{};
     std::array<Memory::RangeAllocator::Allocation, 6> extraUvSub{};
     uint32_t corePoolIndex = kInvalidMeshGPUPoolIndex;
     uint32_t indexPoolIndex = kInvalidMeshGPUPoolIndex;
@@ -2177,6 +2270,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     uint32_t weightsPoolIndex = kInvalidMeshGPUPoolIndex;
     uint32_t joints1PoolIndex = kInvalidMeshGPUPoolIndex;
     uint32_t weights1PoolIndex = kInvalidMeshGPUPoolIndex;
+    uint32_t smoothNormalPoolIndex = kInvalidMeshGPUPoolIndex;
     std::array<uint32_t, 6> extraUvPoolIndex{
         kInvalidMeshGPUPoolIndex,
         kInvalidMeshGPUPoolIndex,
@@ -2208,6 +2302,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     addVertexStream(kWeights1Stream, w1Bytes, weights1Sub, weights1PoolIndex);
     for (uint32_t i = 0; i < static_cast<uint32_t>(extraUvBytes.size()); ++i)
         addVertexStream(kFirstExtraUvStream + i, extraUvBytes[i], extraUvSub[i], extraUvPoolIndex[i]);
+    addVertexStream(kSmoothNormalStream, snBytes, smoothNormalSub, smoothNormalPoolIndex);
 
     const bool vertexAllocated =
         AllocateVertexGroup(std::span(vertexStreamSlots.data(), vertexStreamCount), flags, domain);
@@ -2237,6 +2332,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
         FreeImmediately(bucket.weights1Pools, weights1PoolIndex, weights1Sub);
         for (size_t i = 0; i < extraUvSub.size(); ++i)
             FreeImmediately(bucket.extraUvPools[i], extraUvPoolIndex[i], extraUvSub[i]);
+        FreeImmediately(bucket.smoothNormalPools, smoothNormalPoolIndex, smoothNormalSub);
         if (domain == MeshGPUStorageDomain::ClusterFine)
         {
             for (size_t stream = 0; stream < vertexPools.size(); ++stream)
@@ -2284,6 +2380,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     entry.joints1PoolIndex = joints1PoolIndex;
     entry.weights1PoolIndex = weights1PoolIndex;
     entry.extraUvPoolIndex = extraUvPoolIndex;
+    entry.smoothNormalPoolIndex = smoothNormalPoolIndex;
 
     bool writesValid = true;
     auto updateStream = [&](std::vector<MeshGPUStreamPool>& pools,
@@ -2292,6 +2389,8 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
                             size_t size,
                             const void* data)
     {
+        if (domain == MeshGPUStorageDomain::ClusterFine && !writesValid)
+            return;
         writesValid = WritePoolStream(*m_Device, GetPool(pools, poolIndex), alloc.Offset, size, data,
             domain == MeshGPUStorageDomain::ClusterFine) && writesValid;
     };
@@ -2308,6 +2407,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     for (size_t i = 0; i < extraUvBytes.size(); ++i)
         updateStream(bucket.extraUvPools[i], extraUvPoolIndex[i], extraUvSub[i],
                      extraUvBytes[i], i < mesh.ExtraTexCoords.size() ? mesh.ExtraTexCoords[i].data() : nullptr);
+    updateStream(bucket.smoothNormalPools, smoothNormalPoolIndex, smoothNormalSub, snBytes, smoothNormals.data());
 
     if (domain == MeshGPUStorageDomain::ClusterFine && !writesValid)
     {
@@ -2328,6 +2428,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     entry.joints1SubAlloc  = joints1Sub;
     entry.weights1SubAlloc = weights1Sub;
     entry.extraUvSubAlloc  = extraUvSub;
+    entry.smoothNormalSubAlloc = smoothNormalSub;
 
     entry.vertexOffset = static_cast<uint32_t>(coreSub.Offset / coreStride);
     entry.firstIndex   = static_cast<uint32_t>(indexSub.Offset / indexStride);
@@ -2674,6 +2775,7 @@ void MeshGPURegistry::ReleaseEntryToBucket(MeshGPUHandle handle, MeshGPUEntry& e
     freeDeferred(bucket.weights1Pools, entry.weights1PoolIndex, entry.weights1SubAlloc);
     for (size_t i = 0; i < entry.extraUvSubAlloc.size(); ++i)
         freeDeferred(bucket.extraUvPools[i], entry.extraUvPoolIndex[i], entry.extraUvSubAlloc[i]);
+    freeDeferred(bucket.smoothNormalPools, entry.smoothNormalPoolIndex, entry.smoothNormalSubAlloc);
     if (entry.indexSubAlloc.IsValid())
     {
         const bool use16 = (entry.indexType == static_cast<uint32_t>(IndexType::Uint16));
@@ -2710,13 +2812,15 @@ OptionalStreamBinds CollectOptionalStreamBinds(VertexAttributeFlags drawVertexFl
         if (HasFlag(drawVertexFlags, uvFlag))
             binds.Items[binds.Count++] = {bindings.extraUvVB[i], 8u + i};
     }
+    if (HasFlag(drawVertexFlags, VertexAttributeFlags::HasSmoothNormal))
+        binds.Items[binds.Count++] = {bindings.smoothNormalVB, VertexBinding::SmoothNormal};
     return binds;
 }
 
 VertexAttributeFlags BoundStreamVertexFlags(const MeshGPUEntry& entry, const MeshGPUEntryBindings& bindings,
-                                            bool ignoreVertexColor)
+                                            bool ignoreVertexColor, bool wantsSmoothNormal)
 {
-    VertexAttributeFlags flags = MaterialVertexFlags(entry.vertexFlags, ignoreVertexColor);
+    VertexAttributeFlags flags = MaterialVertexFlags(entry.vertexFlags, ignoreVertexColor, wantsSmoothNormal);
     if (!bindings.tangentVB.IsValid())
         flags &= ~VertexAttributeFlags::HasTangent;
     if (!bindings.colorVB.IsValid())
@@ -2728,6 +2832,8 @@ VertexAttributeFlags BoundStreamVertexFlags(const MeshGPUEntry& entry, const Mes
         if (!bindings.extraUvVB[i].IsValid())
             flags &= ~kExtraUvFlags[i];
     }
+    if (!bindings.smoothNormalVB.IsValid())
+        flags &= ~VertexAttributeFlags::HasSmoothNormal;
     if (!bindings.jointsVB.IsValid())
         flags &= ~VertexAttributeFlags::HasJoints;
     if (!bindings.weightsVB.IsValid())
@@ -2739,9 +2845,14 @@ VertexAttributeFlags BoundStreamVertexFlags(const MeshGPUEntry& entry, const Mes
     return flags;
 }
 
-VertexAttributeFlags MaterialVertexFlags(VertexAttributeFlags flags, bool ignoreVertexColor)
+VertexAttributeFlags MaterialVertexFlags(VertexAttributeFlags flags, bool ignoreVertexColor,
+                                         bool wantsSmoothNormal)
 {
-    return ignoreVertexColor ? flags & ~VertexAttributeFlags::HasColor : flags;
+    if (ignoreVertexColor)
+        flags &= ~VertexAttributeFlags::HasColor;
+    if (!wantsSmoothNormal || HasFlag(flags, VertexAttributeFlags::HasUV7))
+        flags &= ~VertexAttributeFlags::HasSmoothNormal;
+    return flags;
 }
 
 VertexAttributeFlags MeshVertexFlags(const Mesh& mesh, const MeshLODGeometry& geometry)
@@ -2790,6 +2901,14 @@ VertexAttributeFlags MeshVertexFlags(const Mesh& mesh, const MeshLODGeometry& ge
     // composed shader compiles with. A mesh without normals or UVs gets zeros there: flat shading, no UVs.
     flags |= VertexAttributeFlags::HasNormal;
     flags |= VertexAttributeFlags::HasUV0;
+
+    // Automatically attach angle-weighted mitered smooth normals to triangle meshes when UV7 is free
+    // (they share location 15). Non-silhouette materials strip HasSmoothNormal in MaterialVertexFlags.
+    if (mesh.PrimitiveTopology == MeshPrimitiveTopology::Triangles && mesh.Indices.size() >= 3 &&
+        !HasFlag(flags, VertexAttributeFlags::HasUV7))
+    {
+        flags |= VertexAttributeFlags::HasSmoothNormal;
+    }
     return flags;
 }
 

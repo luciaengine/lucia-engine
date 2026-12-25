@@ -578,7 +578,7 @@ TEST(ShaderVariantKeyTest, GenerateDefinesEmitsEveryRowInTableOrder)
     const MaterialKeyword shadingKeywords = key.materialKeywords;
     const std::vector<std::string> shading = {
         "HAS_POSITION", "HAS_NORMAL", "HAS_UV0", "HAS_TANGENT", "HAS_UV1", "HAS_UV2", "HAS_UV3", "HAS_UV4", "HAS_UV5",
-        "HAS_UV6", "HAS_UV7", "HAS_COLOR", "SKINNED", "SKINNED_8", "ALPHA_TEST", "GE_ALPHA_BLEND", "GE_INSTANCED",
+        "HAS_UV6", "HAS_UV7", "HAS_SMOOTH_NORMAL", "HAS_COLOR", "SKINNED", "SKINNED_8", "ALPHA_TEST", "GE_ALPHA_BLEND", "GE_INSTANCED",
         "GE_FOREST_MESH_INSTANCES", "HAS_VERTEX_MODIFIER", "HAS_VERTEX_OUTPUT_MODIFIER", "HAS_NORMAL", "GE_PROCEDURAL_VERTEX_OUTPUT",
         "FORWARD_PLUS", "HAS_SHADOWS", "GE_IBL_ENABLED", "GE_CLEARCOAT_ENABLED", "GE_SHEEN_ENABLED",
         "GE_ANISOTROPY_ENABLED", "GE_SUBSURFACE_ENABLED", "GE_DIFFUSE_TRANSMISSION_ENABLED",
@@ -603,7 +603,7 @@ TEST(ShaderVariantKeyTest, GenerateDefinesEmitsEveryRowInTableOrder)
     key.materialKeywords = key.materialKeywords | MaterialKeyword::DepthOnlyFragment;
     const std::vector<std::string> depthOnly = {
         "HAS_POSITION", "HAS_NORMAL", "HAS_UV0", "HAS_TANGENT", "HAS_UV1", "HAS_UV2", "HAS_UV3", "HAS_UV4", "HAS_UV5",
-        "HAS_UV6", "HAS_UV7", "HAS_COLOR", "SKINNED", "SKINNED_8", "ALPHA_TEST", "GE_ALPHA_BLEND", "GE_INSTANCED",
+        "HAS_UV6", "HAS_UV7", "HAS_SMOOTH_NORMAL", "HAS_COLOR", "SKINNED", "SKINNED_8", "ALPHA_TEST", "GE_ALPHA_BLEND", "GE_INSTANCED",
         "GE_FOREST_MESH_INSTANCES", "HAS_VERTEX_MODIFIER", "HAS_VERTEX_OUTPUT_MODIFIER", "HAS_NORMAL", "GE_PROCEDURAL_VERTEX_OUTPUT",
         "FORWARD_PLUS", "HAS_SHADOWS", "GE_IBL_ENABLED", "GE_CLEARCOAT_ENABLED", "GE_SHEEN_ENABLED",
         "GE_ANISOTROPY_ENABLED", "GE_SUBSURFACE_ENABLED", "GE_DIFFUSE_TRANSMISSION_ENABLED",
@@ -626,7 +626,7 @@ TEST(ShaderVariantKeyTest, GenerateDefinesEmitsEveryRowInTableOrder)
     key.materialKeywords = shadingKeywords | MaterialKeyword::SurfaceCapture;
     const std::vector<std::string> capture = {
         "HAS_POSITION", "HAS_NORMAL", "HAS_UV0", "HAS_TANGENT", "HAS_UV1", "HAS_UV2", "HAS_UV3", "HAS_UV4", "HAS_UV5",
-        "HAS_UV6", "HAS_UV7", "HAS_COLOR", "SKINNED", "SKINNED_8", "ALPHA_TEST", "GE_ALPHA_BLEND", "GE_INSTANCED",
+        "HAS_UV6", "HAS_UV7", "HAS_SMOOTH_NORMAL", "HAS_COLOR", "SKINNED", "SKINNED_8", "ALPHA_TEST", "GE_ALPHA_BLEND", "GE_INSTANCED",
         "GE_FOREST_MESH_INSTANCES", "HAS_VERTEX_MODIFIER", "HAS_VERTEX_OUTPUT_MODIFIER", "HAS_NORMAL", "GE_PROCEDURAL_VERTEX_OUTPUT",
         "GE_CLEARCOAT_ENABLED", "GE_SHEEN_ENABLED", "GE_ANISOTROPY_ENABLED", "GE_SUBSURFACE_ENABLED",
         "GE_DIFFUSE_TRANSMISSION_ENABLED", "GE_SURFACE_INPUTS_AT_PIXEL_CENTER", "GE_SURFACE_SHADES_ALONG_RAY", "GE_DIRECTIONAL_CASCADE",
@@ -765,6 +765,36 @@ TEST(VertexLayoutBuilderTest, StandardMeshFlags_StillProducesCoreBinding)
         if (attr.location == VertexLocation::Position)
             hasPosition = true;
     EXPECT_TRUE(hasPosition) << "standard mesh layout must still bind the position attribute";
+}
+
+TEST(VertexLayoutBuilderTest, SmoothNormalBindsLocation15AndYieldsToUV7)
+{
+    GraphicsPipelineDesc withSmooth{};
+    BuildVertexLayoutFromFlags(VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasSmoothNormal,
+                               withSmooth);
+    bool foundSmooth = false;
+    for (const auto& attr : withSmooth.VertexAttributes)
+    {
+        if (attr.location == VertexLocation::SmoothNormal && attr.binding == VertexBinding::SmoothNormal)
+            foundSmooth = true;
+    }
+    EXPECT_TRUE(foundSmooth);
+
+    GraphicsPipelineDesc withUv7{};
+    BuildVertexLayoutFromFlags(
+        VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasUV7 | VertexAttributeFlags::HasSmoothNormal,
+        withUv7);
+    bool foundSmoothBinding = false;
+    bool foundUv7Binding = false;
+    for (const auto& attr : withUv7.VertexAttributes)
+    {
+        if (attr.binding == VertexBinding::SmoothNormal)
+            foundSmoothBinding = true;
+        if (attr.binding == VertexBinding::UV7)
+            foundUv7Binding = true;
+    }
+    EXPECT_TRUE(foundUv7Binding);
+    EXPECT_FALSE(foundSmoothBinding);
 }
 
 TEST(ShaderComposerTest, Compose_InstancedWithVertexModifier_InjectsModifierPath)

@@ -43,6 +43,11 @@ enum class VertexAttributeFlags : uint32_t
     HasUV6      = 1u << 14,
     HasUV7      = 1u << 15,
 
+    // Optional mitered smooth extrusion normal (vec4: xyz=miter normal, w=metersPerUv).
+    // Shares location 15 with UV7 and is emitted only when HasUV7 is absent so vertex
+    // attribute locations remain within 0..15 across Vulkan, Metal, and WebGPU.
+    HasSmoothNormal = 1u << 16,
+
     // Convenience combos
     Skinned = HasJoints | HasWeights,
     Skinned8 = Skinned | HasJoints1 | HasWeights1,

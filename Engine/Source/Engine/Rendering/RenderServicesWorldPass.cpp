@@ -321,10 +321,14 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
             return std::nullopt;
         if (!meshRegistry.TryGetDrawableBindings(*meshEntry, meshBindings))
             return std::nullopt;
+        const bool wantsSmoothNormal =
+            material && Rendering::HasKeyword(material->GetVariantKey().materialKeywords,
+                                              Rendering::MaterialKeyword::ParallaxSilhouette);
         effectiveFlags =
             (command.InternedPipeline.IsValid() && command.VertexFlags != Rendering::VertexAttributeFlags::None)
                 ? command.VertexFlags
-                : BoundStreamVertexFlags(*meshEntry, meshBindings, material && material->IgnoresVertexColor());
+                : BoundStreamVertexFlags(*meshEntry, meshBindings, material && material->IgnoresVertexColor(),
+                                         wantsSmoothNormal);
     }
 
     Rendering::PipelineHandle pipeline{};
@@ -1962,8 +1966,11 @@ class RenderServices::WorldPassPreparation
             return;
         }
 
+        const bool wantsSmoothNormal =
+            Rendering::HasKeyword(material->GetVariantKey().materialKeywords,
+                                  Rendering::MaterialKeyword::ParallaxSilhouette);
         const Rendering::VertexAttributeFlags effectiveFlags =
-            BoundStreamVertexFlags(*entry, entryBindings, material->IgnoresVertexColor());
+            BoundStreamVertexFlags(*entry, entryBindings, material->IgnoresVertexColor(), wantsSmoothNormal);
 
         const Rendering::MaterialKeyword entityKeywords =
             m_PassKeywords | Rendering::MaterialKeyword::Instanced | WorldPassReliefDepthKeywords(material->GetVariantKey().materialKeywords, material->GetAlphaMode(), m_ReliefDepthSource);

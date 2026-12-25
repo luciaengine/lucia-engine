@@ -94,8 +94,8 @@ enum class MeshGPUStorageDomain : uint8_t
 inline constexpr uint32_t kInvalidMeshGPUPoolIndex = UINT32_MAX;
 
 // The per-vertex streams of a bucket: core, tangent, color, UV1, joints,
-// weights, joints1, weights1 and the 6 extra UV channels.
-inline constexpr size_t kMeshGPUVertexStreamCount = 14;
+// weights, joints1, weights1, the 6 extra UV channels, and smooth normal.
+inline constexpr size_t kMeshGPUVertexStreamCount = 15;
 
 // A model's material state: the materials its parts with no material of their own draw.
 struct ModelMaterialState
@@ -147,6 +147,7 @@ struct MeshGPUBucket
     std::vector<MeshGPUStreamPool> joints1Pools;
     std::vector<MeshGPUStreamPool> weights1Pools;
     std::array<std::vector<MeshGPUStreamPool>, 6> extraUvPools;
+    std::vector<MeshGPUStreamPool> smoothNormalPools;
 
     // Index buffer pools, lazily created. A bucket can have both 16- and
     // 32-bit indices, with sibling pools per index type.
@@ -269,6 +270,7 @@ struct MeshGPUEntry
     Memory::RangeAllocator::Allocation joints1SubAlloc{};
     Memory::RangeAllocator::Allocation weights1SubAlloc{};
     std::array<Memory::RangeAllocator::Allocation, 6> extraUvSubAlloc{};
+    Memory::RangeAllocator::Allocation smoothNormalSubAlloc{};
     Memory::RangeAllocator::Allocation indexSubAlloc{};
 
     // Per-stream pool selectors into the owning bucket. Optional streams keep
@@ -288,6 +290,7 @@ struct MeshGPUEntry
         kInvalidMeshGPUPoolIndex,
         kInvalidMeshGPUPoolIndex,
         kInvalidMeshGPUPoolIndex};
+    uint32_t smoothNormalPoolIndex = kInvalidMeshGPUPoolIndex;
     uint32_t indexPoolIndex = kInvalidMeshGPUPoolIndex;
 
     // Slot in GPUScene's mesh SSBO (~0u when no GPUScene is wired). The
@@ -338,6 +341,7 @@ struct MeshGPUEntryBindings
     BufferHandle joints1VB{};
     BufferHandle weights1VB{};
     std::array<BufferHandle, 6> extraUvVB{};
+    BufferHandle smoothNormalVB{};
     BufferHandle indexBuffer{};
     uint32_t     indexType = 0;
 
@@ -349,14 +353,15 @@ struct MeshGPUEntryBindings
 
 // The vertex layout `entry` provides with `bindings` at fixed slots: `entry.vertexFlags`
 // without streams that have no valid buffer, so pipelines and CollectOptionalStreamBinds agree on
-// every bound stream. The material's colour rule applies too (MaterialVertexFlags).
+// every bound stream. The material's colour and smooth-normal rules apply too (MaterialVertexFlags).
 VertexAttributeFlags BoundStreamVertexFlags(const MeshGPUEntry& entry, const MeshGPUEntryBindings& bindings,
-                                            bool ignoreVertexColor);
+                                            bool ignoreVertexColor, bool wantsSmoothNormal = false);
 
 // `flags` as a material draws them: without HasColor when it ignores vertex colour (MaterialDocument::
-// ignoreVertexColor). The variant then compiles without HAS_COLOR and the bound colour stream goes unread at
-// its fixed slot. It needs no device.
-VertexAttributeFlags MaterialVertexFlags(VertexAttributeFlags flags, bool ignoreVertexColor);
+// ignoreVertexColor), and without HasSmoothNormal unless the material opts into silhouette relief extrusion.
+// The variant then compiles without unused attributes and the bound streams go unread. It needs no device.
+VertexAttributeFlags MaterialVertexFlags(VertexAttributeFlags flags, bool ignoreVertexColor,
+                                         bool wantsSmoothNormal = false);
 
 // The vertex layout of the GPU entry the registry makes for `mesh`: Position, Normal, UV0 and each optional stream
 // with a full set of values per vertex (a non-zero tangent, finite colours), bound at every level. None when

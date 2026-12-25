@@ -1128,6 +1128,43 @@ static void AddHeightMapRows(UIElement* content, const MaterialDocument& doc,
             Editor::MakeMaterialRowInactive(row);
             silhouetteDD->SetEnabled(false);
         }
+        if (silhouetteMode > 0)
+        {
+            auto readScalar = [&doc](const char* key) {
+                float value = 0.0f;
+                if (auto it = doc.properties.find(key); it != doc.properties.end())
+                    (void)TryGetScalarFromMaterialValue(it->second, value);
+                return value;
+            };
+            const auto shellRow = AddMaterialSliderRow(
+                content, "Shell Extrusion", readScalar("reliefShellBias"), 0.0f, 1.0f, root, mat,
+                "reliefShellBias", openPicker, undo, inlineEmbed, openAsset,
+                Editor::MaterialRows::kReliefShellBiasTooltip);
+            const auto flatCapRow = AddMaterialSliderRow(
+                content, "Flat Cap Preserve", readScalar("reliefShellFlatCap"), 0.0f, 1.0f, root, mat,
+                "reliefShellFlatCap", openPicker, undo, inlineEmbed, openAsset,
+                Editor::MaterialRows::kReliefShellFlatCapTooltip);
+            const auto slopeRow = AddMaterialSliderRow(
+                content, "Slope Normals", readScalar("reliefSlopeNormalStrength"), 0.0f, 2.0f, root, mat,
+                "reliefSlopeNormalStrength", openPicker, undo, inlineEmbed, openAsset,
+                Editor::MaterialRows::kReliefSlopeNormalTooltip);
+            const auto triplanarRow = AddMaterialSliderRow(
+                content, "Corner Triplanar", readScalar("reliefCornerTriplanar"), 0.0f, 1.0f, root, mat,
+                "reliefCornerTriplanar", openPicker, undo, inlineEmbed, openAsset,
+                Editor::MaterialRows::kReliefCornerTriplanarTooltip);
+            const auto contactRow = AddMaterialSliderRow(
+                content, "Contact Blend", readScalar("reliefContactBlend"), 0.0f, 1.0f, root, mat,
+                "reliefContactBlend", openPicker, undo, inlineEmbed, openAsset,
+                Editor::MaterialRows::kReliefContactBlendTooltip);
+            if (!refusal.empty())
+            {
+                Editor::MakeMaterialRowInactive(shellRow);
+                Editor::MakeMaterialRowInactive(flatCapRow);
+                Editor::MakeMaterialRowInactive(slopeRow);
+                Editor::MakeMaterialRowInactive(triplanarRow);
+                Editor::MakeMaterialRowInactive(contactRow);
+            }
+        }
     }
 
     if (!refusal.empty())

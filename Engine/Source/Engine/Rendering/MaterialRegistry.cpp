@@ -363,6 +363,11 @@ void MaterialRegistry::ApplyLegacySurfaceProperties(Material& mat, const Materia
         mat.SetFloat(HashStringId("refractionDistance"), 1.0f);         // world units; thick-lens path length
         mat.SetFloat(HashStringId("reliefDepth"), kDefaultReliefDepth); // fraction of one height repeat; binding a height map is the opt-in
         mat.SetFloat(HashStringId("reliefSilhouette"), 0.0f);           // 0=Off, 1=Curved, 2=UV Edges, 3=Curved+UV Edges
+        mat.SetFloat(HashStringId("reliefShellBias"), 0.0f);            // [0..1] outward vertex shell extrusion
+        mat.SetFloat(HashStringId("reliefShellFlatCap"), 0.0f);         // [0..1] preserve flat caps along Y
+        mat.SetFloat(HashStringId("reliefSlopeNormalStrength"), 0.0f);  // [0..2] slope normal reconstruction
+        mat.SetFloat(HashStringId("reliefCornerTriplanar"), 0.0f);      // [0..1] triplanar fallback at corner miters
+        mat.SetFloat(HashStringId("reliefContactBlend"), 0.0f);         // [0..1] IGN contact/silhouette blend
         // Thick-glass Beer–Lambert volume absorption: white colour + distance 0 = inert (no-op), so
         // existing glass is byte-identical until the artist dials in an absorption colour and distance.
         const float defaultAttenuationColor[3] = {1.0f, 1.0f, 1.0f};
