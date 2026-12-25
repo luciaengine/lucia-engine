@@ -30,6 +30,7 @@
 #include "Components/Terrain/TerrainModifierVolume.h"
 #include "Components/Terrain/TerrainSurfaceRules.h"
 #include "Terrain/TerrainTypes.h"
+#include "TerrainECS/Erosion/ErosionFilter.h"
 #include "TerrainECS/TerrainModifierSystem.h"
 #include "TerrainECS/TerrainRuleNoise.h"
 #include "TerrainECS/TerrainSplatComposite.h"
@@ -55,9 +56,11 @@ using GameEngine::GlslShim::clamp;
 using GameEngine::GlslShim::cos;
 using GameEngine::GlslShim::floatBitsToUint;
 using GameEngine::GlslShim::floor;
+using GameEngine::GlslShim::fma;
 using GameEngine::GlslShim::imulExtended;
 using GameEngine::GlslShim::max;
 using GameEngine::GlslShim::min;
+using GameEngine::GlslShim::pow;
 using GameEngine::GlslShim::sin;
 using GameEngine::GlslShim::sqrt;
 using GameEngine::GlslShim::uint;
@@ -82,6 +85,7 @@ SurfaceRuleBufferHost gSurfaceRules;
 SurfaceRuleConditionBufferHost gSurfaceRuleConditions;
 
 #include "TerrainSurfaceRuleMathExtracted.h"
+#include "TerrainErosionFilterExtracted.h"
 #include "TerrainSurfaceRuleRowsExtracted.h"
 } // namespace Glsl
 
@@ -876,4 +880,96 @@ TEST(TerrainSurfaceRuleGpuParity, MaterialSlotIsClampedTheSameWayTheCpuClampsIt)
     ASSERT_TRUE(PackSurfaceRulesForGpuSplat({vol.Mod}, rules, conditions));
     ASSERT_EQ(rules.size(), 1u);
     EXPECT_EQ(rules[0].MaterialSlot, Terrain::kMaxTerrainMaterialLayers - 1u);
+}
+
+TEST(TerrainSurfaceRuleGpuParity, GradientNoise2DWithDerivativesMatchesCpu)
+{
+    const std::array<float32, 3> anchors = {0.0f, 1024.0f, 292.0f * 1024.0f};
+    const std::array<float32, 4> coords = {-37.25f, -0.125f, 3.3f, 41.75f};
+    const std::array<uint32, 2> seeds = {17u, 4242u};
+    const std::array<uint32, 3> octaveCounts = {1u, 4u, 8u};
+
+    for (float32 anchor : anchors)
+    {
+        for (float32 x : coords)
+        {
+            for (float32 z : coords)
+            {
+                for (uint32 seed : seeds)
+                {
+                    const Noise::NoiseFramePoint2D pt{{anchor, -anchor}, {x, z}};
+                    const Noise::NoiseLatticeCoordinate2D lc =
+                        Noise::NoiseLatticeCoordinate2D::FromFramePoint(pt, 0.08f);
+                    const Glsl::GENoiseLatticeCoordinate glc =
+                        Glsl::GE_NoiseLatticeCoordinate(anchor, -anchor, x, z, 0.08f);
+                    const Noise::NoiseSample cpuN = Noise::GradientNoise2DWithDerivatives(lc, seed);
+                    const Glsl::GENoiseSample gpuN = Glsl::GE_GradientNoise2DWithDerivatives(glc, seed);
+                    EXPECT_EQ(gpuN.Value, cpuN.Value);
+                    EXPECT_EQ(gpuN.DValueDX, cpuN.DValueDX);
+                    EXPECT_EQ(gpuN.DValueDZ, cpuN.DValueDZ);
+
+                    for (uint32 octaves : octaveCounts)
+                    {
+                        const Noise::NoiseSample cpuFbm =
+                            Noise::FBMNoise2DWithDerivatives(pt, 0.05f, 0.4f, octaves, seed, 2.0f, 0.5f);
+                        const Glsl::GENoiseSample gpuFbm =
+                            Glsl::GE_FBMNoise2DWithDerivatives(anchor, -anchor, x, z, 0.05f, 0.4f,
+                                                               octaves, seed, 2.0f, 0.5f);
+                        EXPECT_EQ(gpuFbm.Value, cpuFbm.Value);
+                        EXPECT_EQ(gpuFbm.DValueDX, cpuFbm.DValueDX);
+                        EXPECT_EQ(gpuFbm.DValueDZ, cpuFbm.DValueDZ);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(TerrainSurfaceRuleGpuParity, ErosionFilterMatchesCpuAcrossParametersAndFarFrames)
+{
+    const std::array<float32, 2> anchors = {0.0f, 292.0f * 1024.0f};
+    const std::array<float32, 4> coords = {-23.4f, -0.75f, 11.2f, 52.8f};
+    const std::array<uint32, 4> erosionOctaves = {0u, 1u, 4u, 8u};
+    const std::array<float32, 3> roundings = {0.0f, 0.5f, 1.0f};
+    const std::array<float32, 3> fades = {0.0f, 0.5f, 1.0f};
+    const std::array<float32, 3> details = {0.5f, 1.0f, 2.0f};
+    const std::array<float32, 3> gullyWeights = {0.0f, 0.8f, 1.5f};
+    const std::array<float32, 3> strengths = {0.0f, 0.6f, 1.2f};
+
+    float32 maxDelta = 0.0f;
+    float32 maxDiff = 0.0f;
+
+    auto check = [&](float32 anchor, float32 x, float32 z, uint32 octaves,
+                     float32 strength, float32 detail, float32 gullyWeight,
+                     float32 rounding, float32 fade) {
+        const Erosion::ErosionParams cpuParams{strength, octaves, 1.5f, detail, gullyWeight, rounding, fade};
+        const Glsl::GEErosionParams gpuParams{strength, octaves, 1.5f, detail, gullyWeight, rounding, fade};
+        const Noise::NoiseFramePoint2D pt{{anchor, -anchor}, {x, z}};
+        const float32 base = Noise::FBMNoise2D(pt, 0.05f, 0.4f, 4u, 4242u, 2.0f, 0.5f);
+        const float32 cpu = Erosion::ErodedFBMNoise2D(pt, 0.05f, 0.4f, 4u, 4242u, 2.0f, 0.5f, cpuParams);
+        const float32 gpu = Glsl::GE_ErodedFBMNoise2D(anchor, -anchor, x, z, 0.05f, 0.4f, 4u, 4242u,
+                                                      2.0f, 0.5f, gpuParams);
+        maxDelta = std::max(maxDelta, std::abs(cpu - base));
+        maxDiff = std::max(maxDiff, std::abs(gpu - cpu));
+        EXPECT_NEAR(gpu, cpu, 1e-5f)
+            << "anchor=" << anchor << " x=" << x << " z=" << z << " oct=" << octaves
+            << " str=" << strength << " det=" << detail << " gw=" << gullyWeight
+            << " rnd=" << rounding << " fade=" << fade;
+    };
+
+    for (float32 anchor : anchors)
+        for (float32 x : coords)
+            for (float32 z : coords)
+                for (uint32 oct : erosionOctaves)
+                    check(anchor, x, z, oct, 0.8f, 0.7f, 1.0f, 0.25f, 0.6f);
+
+    for (float32 rnd : roundings)
+        for (float32 fade : fades)
+            for (float32 det : details)
+                for (float32 gw : gullyWeights)
+                    for (float32 str : strengths)
+                        check(0.0f, 11.2f, -23.4f, 4u, str, det, gw, rnd, fade);
+
+    EXPECT_GT(maxDelta, 0.05f) << "erosion filter did not move the heightfield";
+    EXPECT_LT(maxDiff, 1e-5f) << "max host GLSL vs C++ erosion diff=" << maxDiff;
 }

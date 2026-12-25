@@ -357,9 +357,10 @@ the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LI
 ## Runevision Erosion Filter (`ThirdParty/RunevisionErosionFilter/`)
 
 Applied under the Mozilla Public License 2.0 (file-scope copyleft) to
-`Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h` and
-`Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp`. Both files and the license
-text are staged verbatim in `ThirdPartyNotices/Runevision-Erosion-Filter/`.
+`Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h`,
+`Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp`, and
+`Engine/Modules/CBTTerrain/Shaders/CBT/erosion_filter.glsl`. All three files and
+the license text are staged verbatim in `ThirdPartyNotices/Runevision-Erosion-Filter/`.
 
 ## Slug (`ThirdParty/Slug/`)
 

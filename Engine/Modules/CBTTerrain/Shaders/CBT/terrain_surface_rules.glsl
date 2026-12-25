@@ -276,6 +276,109 @@ float GE_GradientNoise2D(GENoiseLatticeCoordinate c, uint seed)
     return fma(v, nx1 - nx0, nx0);
 }
 
+// A noise sample with its analytic gradient (mirror Noise::NoiseSample).
+struct GENoiseSample
+{
+    float Value;
+    float DValueDX;
+    float DValueDZ;
+};
+
+// Mirror Noise::CornerGradient signs.
+float GE_GradSignX(uint h)
+{
+    uint q = h & 3u;
+    if (q == 0u || q == 2u) return  1.0f;
+    return -1.0f;
+}
+
+float GE_GradSignZ(uint h)
+{
+    uint q = h & 3u;
+    if (q == 0u || q == 1u) return  1.0f;
+    return -1.0f;
+}
+
+// Mirror Noise::GradientNoise2DWithDerivatives expression for expression.
+GENoiseSample GE_GradientNoise2DWithDerivatives(GENoiseLatticeCoordinate c, uint seed)
+{
+    GENoiseLatticeAxis axisX = GE_LocateLatticeAxis(c.BaseCellX, c.OffsetX);
+    GENoiseLatticeAxis axisZ = GE_LocateLatticeAxis(c.BaseCellZ, c.OffsetZ);
+    int ix = axisX.Cell;
+    int iz = axisZ.Cell;
+    float fx = axisX.Fraction;
+    float fz = axisZ.Fraction;
+    int ix1 = int(uint(ix) + 1u);
+    int iz1 = int(uint(iz) + 1u);
+
+    uint h00 = GE_GradHash(ix,  iz,  seed);
+    uint h10 = GE_GradHash(ix1, iz,  seed);
+    uint h01 = GE_GradHash(ix,  iz1, seed);
+    uint h11 = GE_GradHash(ix1, iz1, seed);
+
+    float g00x = GE_GradSignX(h00);
+    float g00z = GE_GradSignZ(h00);
+    float g10x = GE_GradSignX(h10);
+    float g10z = GE_GradSignZ(h10);
+    float g01x = GE_GradSignX(h01);
+    float g01z = GE_GradSignZ(h01);
+    float g11x = GE_GradSignX(h11);
+    float g11z = GE_GradSignZ(h11);
+
+    float n00 = fma(g00x, fx,        g00z * fz);
+    float n10 = fma(g10x, fx - 1.0f, g10z * fz);
+    float n01 = fma(g01x, fx,        g01z * (fz - 1.0f));
+    float n11 = fma(g11x, fx - 1.0f, g11z * (fz - 1.0f));
+
+    float u = fx * fx * fma(-2.0f, fx, 3.0f);
+    float v = fz * fz * fma(-2.0f, fz, 3.0f);
+    float du = 6.0f * fx * (1.0f - fx);
+    float dv = 6.0f * fz * (1.0f - fz);
+
+    float nx0 = fma(u, n10 - n00, n00);
+    float nx1 = fma(u, n11 - n01, n01);
+
+    float dx0 = fma(du, n10 - n00, fma(u, g10x - g00x, g00x));
+    float dx1 = fma(du, n11 - n01, fma(u, g11x - g01x, g01x));
+    float dz0 = fma(u, g10z - g00z, g00z);
+    float dz1 = fma(u, g11z - g01z, g01z);
+
+    GENoiseSample outSample;
+    outSample.Value = fma(v, nx1 - nx0, nx0);
+    outSample.DValueDX = fma(v, dx1 - dx0, dx0);
+    outSample.DValueDZ = fma(dv, nx1 - nx0, fma(v, dz1 - dz0, dz0));
+    return outSample;
+}
+
+// Mirror Noise::kMaxOctaves and Noise::kOctaveSeedStride.
+const uint GE_NOISE_MAX_OCTAVES = 8u;
+const uint GE_NOISE_OCTAVE_SEED_STRIDE = 31u;
+
+// Mirror Noise::FBMNoise2DWithDerivatives expression for expression.
+GENoiseSample GE_FBMNoise2DWithDerivatives(float anchorX, float anchorZ, float x, float z,
+                                           float frequency, float amplitude, uint octaves,
+                                           uint seed, float lacunarity, float persistence)
+{
+    GENoiseSample outSample;
+    outSample.Value = 0.0f;
+    outSample.DValueDX = 0.0f;
+    outSample.DValueDZ = 0.0f;
+    float freq = frequency;
+    float amp = amplitude;
+    uint count = min(octaves, GE_NOISE_MAX_OCTAVES);
+    for (uint i = 0u; i < count; ++i)
+    {
+        GENoiseLatticeCoordinate coordinate = GE_NoiseLatticeCoordinate(anchorX, anchorZ, x, z, freq);
+        GENoiseSample n = GE_GradientNoise2DWithDerivatives(coordinate, seed + i * GE_NOISE_OCTAVE_SEED_STRIDE);
+        outSample.Value = fma(n.Value, amp, outSample.Value);
+        outSample.DValueDX = fma(n.DValueDX * freq, amp, outSample.DValueDX);
+        outSample.DValueDZ = fma(n.DValueDZ * freq, amp, outSample.DValueDZ);
+        freq *= lacunarity;
+        amp *= persistence;
+    }
+    return outSample;
+}
+
 // The field a Noise condition bands (mirror SurfaceRuleNoiseSample): ONE octave at unit
 // amplitude, remapped from roughly [-1, 1] into [0, 1] so a band has a fixed domain. A
 // second scale is a second condition, not a second octave. The point is the frame's anchor

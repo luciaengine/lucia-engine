@@ -17,6 +17,9 @@
 #define GE_SURFACE_RULES_BIND_BUFFERS
 #endif
 #include "terrain_surface_rules.glsl"
+#if !defined(KERNEL_NORMAL) && !defined(KERNEL_SPLAT_ROWS) && !defined(KERNEL_SPLAT)
+#include "erosion_filter.glsl"
+#endif
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -156,6 +159,11 @@ struct ModifierGpu
     uint  Pad1;
     vec2  OwnCenter;      // the center in the modifier's own frame
     ivec2 OwnSector;      // that frame's sector: its anchor is OwnSector * CBT_SECTOR_SIZE
+    vec4  ErosionParamsA;      // x=strength (0 = off), y=frequency, z=detail, w=gullyWeight
+    float ErosionEdgeRounding;
+    float ErosionFade;
+    uint  ErosionOctaves;
+    uint  Pad2;
 };
 
 layout(std430, set = 0, binding = GE_MODIFIER_BINDING) readonly buffer ModifierBuffer
@@ -440,10 +448,28 @@ float EvalHeightAt(BakeSample point)
         {
             // The row's frequency is the CPU bake's own float: world meters times cycles per meter.
             uint seed = mod.Seed != 0u ? mod.Seed : 12345u;
-            float noiseVal = FBMNoise2D(noiseAnchor.x, noiseAnchor.y, p.x, p.y,
-                mod.NoiseParams.x,
-                mod.NoiseParams.y / pc.HeightScale,
-                mod.Octaves, seed, mod.NoiseParams.z, mod.NoiseParams.w);
+            float ampNorm = mod.NoiseParams.y / pc.HeightScale;
+            float noiseVal;
+            if (mod.ErosionParamsA.x > 0.0 && mod.ErosionOctaves > 0u)
+            {
+                GEErosionParams ep;
+                ep.Strength = mod.ErosionParamsA.x;
+                ep.Octaves = mod.ErosionOctaves;
+                ep.Frequency = mod.ErosionParamsA.y;
+                ep.Detail = mod.ErosionParamsA.z;
+                ep.GullyWeight = mod.ErosionParamsA.w;
+                ep.EdgeRounding = mod.ErosionEdgeRounding;
+                ep.Fade = mod.ErosionFade;
+                noiseVal = GE_ErodedFBMNoise2D(noiseAnchor.x, noiseAnchor.y, p.x, p.y,
+                    mod.NoiseParams.x, ampNorm, mod.Octaves, seed,
+                    mod.NoiseParams.z, mod.NoiseParams.w, ep);
+            }
+            else
+            {
+                noiseVal = FBMNoise2D(noiseAnchor.x, noiseAnchor.y, p.x, p.y,
+                    mod.NoiseParams.x, ampNorm, mod.Octaves, seed,
+                    mod.NoiseParams.z, mod.NoiseParams.w);
+            }
             h = BlendHeight(h, noiseVal, w, mod.Blend, smoothingNorm);
         }
     }

@@ -2832,6 +2832,7 @@ list(APPEND _GE_STAGE_INPUTS
 	"${CMAKE_SOURCE_DIR}/ThirdParty/RunevisionErosionFilter/UPSTREAM.md"
 	"${CMAKE_SOURCE_DIR}/Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h"
 	"${CMAKE_SOURCE_DIR}/Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp"
+	"${CMAKE_SOURCE_DIR}/Engine/Modules/CBTTerrain/Shaders/CBT/erosion_filter.glsl"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/PunikontaVhs/LICENSE.md"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/PunikontaVhs/UPSTREAM.md"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/BendScreenSpaceShadows/LICENSE.txt"

@@ -1560,6 +1560,20 @@ foreach(_i RANGE ${_GE_SURFACE_RULE_LAST})
   list(APPEND _GE_SURFACE_RULE_HEADERS ${_out})
 endforeach()
 
+set(_GE_EROSION_FILTER_GLSL ${CMAKE_SOURCE_DIR}/Engine/Modules/CBTTerrain/Shaders/CBT/erosion_filter.glsl)
+set(_GE_EROSION_FILTER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/TerrainErosionFilterExtracted.h)
+add_custom_command(
+  OUTPUT ${_GE_EROSION_FILTER_HEADER}
+  COMMAND ${CMAKE_COMMAND} -DSRC=${_GE_EROSION_FILTER_GLSL}
+                           -DOUT=${_GE_EROSION_FILTER_HEADER}
+                           "-DBEGIN_MARKER=// GE_EROSION_FILTER_BEGIN"
+                           "-DEND_MARKER=// GE_EROSION_FILTER_END"
+                           -P ${_GE_EXTRACT_SHADER_BLOCK}
+  DEPENDS ${_GE_EROSION_FILTER_GLSL} ${_GE_EXTRACT_SHADER_BLOCK}
+  COMMENT "Extracting the erosion filter block from erosion_filter.glsl"
+  VERBATIM)
+list(APPEND _GE_SURFACE_RULE_HEADERS ${_GE_EROSION_FILTER_HEADER})
+
 # Terrain region-bake parity: region-scoped modifier re-bakes must match a
 # fresh full bake bit-exactly (heightfield, splatmap, normalmap).
 # DirtyRegionLogTests: per-consumer dirty-region journal semantics (cursors,

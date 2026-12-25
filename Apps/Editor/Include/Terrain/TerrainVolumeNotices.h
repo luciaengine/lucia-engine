@@ -56,7 +56,7 @@ void AddGlobalVolumeScopeNotice(UIElement* parent, ECS::World& world, ECS::Entit
 void AddStampInGlobalVolumeNotice(UIElement* parent, ECS::World& world, ECS::EntityHandle entity);
 
 // The slow-edit notice of one effect row, under `ctx.Parent`. `rowCause` is the refusal the row holds
-// (PooledBlend, Stamp, Erosion) or None. The notice shows only while the last bake of a terrain that
+// (PooledBlend, Stamp) or None. The notice shows only while the last bake of a terrain that
 // passes its own checks names `ctx.Entity` with that reason, and follows each new bake decision.
 void AddCpuHeightBakeNotice(const InspectorContext& ctx, TerrainECS::GpuHeightBakeRefusalReason rowCause);
 

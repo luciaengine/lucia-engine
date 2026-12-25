@@ -53,7 +53,6 @@ const char* GpuHeightBakeRefusalName(GpuHeightBakeRefusalReason reason)
     case GpuHeightBakeRefusalReason::InwardFeatherOrWeight: return "Falloff Inward or Weight";
     case GpuHeightBakeRefusalReason::PooledBlend:           return "Average blend";
     case GpuHeightBakeRefusalReason::HeightFromVolume:      return "Relative To Volume";
-    case GpuHeightBakeRefusalReason::Erosion:               return "erosion";
     case GpuHeightBakeRefusalReason::HeightOffset:          return "height offset";
     case GpuHeightBakeRefusalReason::Stamp:                 return "stamp";
     case GpuHeightBakeRefusalReason::GroundClaim:           return "ground claim";

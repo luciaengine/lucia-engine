@@ -115,10 +115,6 @@ std::string DescribeCpuHeightBake(const TerrainECS::TerrainHeightBakeReport& rep
         text = "Terrain edits show more slowly while this effect is on, because the heights are computed on the "
                "CPU. To edit at full speed, turn the effect off while you shape the terrain.";
         break;
-    case Reason::Erosion:
-        text = "Terrain edits show more slowly while erosion is on, because the heights are computed on the CPU. "
-               "To edit at full speed, set Erosion to 0 while you shape the terrain.";
-        break;
     default:
         return {};
     }

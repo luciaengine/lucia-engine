@@ -208,16 +208,40 @@ TEST_F(TerrainGpuBakeRefusal, EachCheckReportsItsReasonInOrder)
                                                                        Components::TerrainGroundClaimEffect{});
     ExpectRefusalThenRemove(fromVolume, Reason::HeightFromVolume);
 
-    const ECS::EntityHandle eroded = Circle(0.0f);
-    Components::TerrainNoiseEffect noise{};
-    noise.Blend = TerrainModifierBlend::Add;
-    noise.ErosionStrength = 0.5f;
-    m_World.AddComponentImmediate<Components::TerrainNoiseEffect>(eroded, noise);
-    ExpectRefusalThenRemove(eroded, Reason::Erosion);
-
     const ECS::EntityHandle claimed = Flatten(0.0f, TerrainModifierBlend::Set);
     m_World.AddComponentImmediate<Components::TerrainGroundClaimEffect>(claimed, Components::TerrainGroundClaimEffect{});
     ExpectRefusalThenRemove(claimed, Reason::GroundClaim);
+}
+
+TEST_F(TerrainGpuBakeRefusal, AnErodedNoiseModifierBakesOnTheGpuAndPacksErosionParams)
+{
+    const ECS::EntityHandle eroded = Circle(0.0f);
+    Components::TerrainNoiseEffect noise{};
+    noise.Blend = TerrainModifierBlend::Add;
+    noise.ErosionStrength = 0.65f;
+    noise.ErosionOctaves = 4u;
+    noise.ErosionFrequency = 1.75f;
+    noise.ErosionDetail = 0.6f;
+    noise.ErosionGullyWeight = 1.1f;
+    noise.ErosionEdgeRounding = 0.25f;
+    noise.ErosionFade = 0.8f;
+    m_World.AddComponentImmediate<Components::TerrainNoiseEffect>(eroded, noise);
+
+    const TerrainHeightBakeReport& report = Bake();
+    EXPECT_EQ(report.Path, TerrainHeightBakePath::Gpu);
+    EXPECT_EQ(report.FirstRefusal(), GpuHeightBakeRefusal{});
+
+    const GpuHeightBakeBatch& batch = Tiled()->GpuBakeBatch;
+    ASSERT_EQ(batch.Modifiers.size(), 1u);
+    const ModifierGpu& row = batch.Modifiers[0];
+    EXPECT_EQ(row.Type, static_cast<uint32>(ModifierGpuType::Noise));
+    EXPECT_FLOAT_EQ(row.ErosionStrength, 0.65f);
+    EXPECT_EQ(row.ErosionOctaves, 4u);
+    EXPECT_FLOAT_EQ(row.ErosionFrequency, 1.75f);
+    EXPECT_FLOAT_EQ(row.ErosionDetail, 0.6f);
+    EXPECT_FLOAT_EQ(row.ErosionGullyWeight, 1.1f);
+    EXPECT_FLOAT_EQ(row.ErosionEdgeRounding, 0.25f);
+    EXPECT_FLOAT_EQ(row.ErosionFade, 0.8f);
 }
 
 // The kernel evaluates a sample past the near band (16,384 m from the frame's anchor) in the modifier's own frame, as

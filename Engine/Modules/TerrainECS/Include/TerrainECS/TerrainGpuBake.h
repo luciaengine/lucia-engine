@@ -43,7 +43,6 @@ enum class GpuHeightBakeRefusalReason : uint8
     InwardFeatherOrWeight, // an inward feather, or a master weight other than 1
     PooledBlend,           // an effect with the Average blend
     HeightFromVolume,      // a flatten that takes its height from the volume
-    Erosion,               // a noise effect with erosion armed
     HeightOffset,
     Stamp,
     GroundClaim,
@@ -127,7 +126,7 @@ struct GpuSectorSplit
 // std430 GPU twin of the slice-1 subset of ResolvedModifier (mirror ModifierGpu in
 // terrain_height_bake.comp). Rows are pre-sorted by priority CPU-side; the kernel applies
 // them in array order exactly as TerrainModifierSystem::ApplyHeightModifiers iterates the
-// sorted vector. 96 bytes, std430-compatible (each vec4 group is naturally 16-aligned).
+// sorted vector. 128 bytes, std430-compatible (each vec4 group is naturally 16-aligned).
 struct ModifierGpu
 {
     uint32 Type;      // ModifierGpuType
@@ -168,8 +167,20 @@ struct ModifierGpu
     float OwnCenterZ;
     int32 OwnSectorX;
     int32 OwnSectorZ;
+
+    // vec4 ErosionParamsA: x=strength (0 = off), y=frequency, z=detail, w=gullyWeight.
+    float ErosionStrength;
+    float ErosionFrequency;
+    float ErosionDetail;
+    float ErosionGullyWeight;
+
+    // ErosionParamsB: edgeRounding, fade, octaves, pad.
+    float ErosionEdgeRounding;
+    float ErosionFade;
+    uint32 ErosionOctaves;
+    uint32 Pad2;
 };
-static_assert(sizeof(ModifierGpu) == 96, "ModifierGpu must match terrain_height_bake.comp std430 layout");
+static_assert(sizeof(ModifierGpu) == 128, "ModifierGpu must match terrain_height_bake.comp std430 layout");
 
 // How a bake's modifier rows become the height pass's storage binding and its push count.
 //

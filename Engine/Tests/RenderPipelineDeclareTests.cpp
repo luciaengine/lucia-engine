@@ -30849,6 +30849,76 @@ TEST(TerrainGpuHeightBake, AFarTileKeepsTheNoiseDetailOfOneMillimeter)
     EXPECT_LT(maxErr, 1e-5) << "the far GPU bake diverged from the CPU bake (max=" << maxErr << ")";
 }
 
+TEST(TerrainGpuHeightBake, ErodedNoiseModifierMatchesCpuErosionFilter)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    HeightBakeHarness h;
+    std::string skip;
+    if (!h.Init(device, skip))
+        GTEST_SKIP() << skip;
+
+    const float originX = 0.0f, originZ = 0.0f, tileSize = 93.0f, heightScale = 50.0f;
+    const float featureSize = 16.0f, amplitude = 20.0f;
+    constexpr uint32_t kOctaves = 3u;
+    constexpr uint32_t kSeed = 4242u;
+
+    ModifierGpu m{};
+    m.Type = static_cast<uint32>(ModifierGpuType::Noise);
+    m.Shape = static_cast<uint32>(ModifierGpuShape::Circle);
+    m.Blend = 1u; // ADD
+    m.Octaves = kOctaves;
+    m.CenterX = 46.5f;
+    m.CenterZ = 46.5f;
+    m.Radius = 80.0f;
+    m.Falloff = 0.0f;
+    m.NoiseFreqOrTarget = 1.0f / featureSize;
+    m.NoiseAmp = amplitude;
+    m.NoiseLacunarity = 2.0f;
+    m.NoisePersistence = 0.5f;
+    m.Seed = kSeed;
+    m.ErosionStrength = 0.75f;
+    m.ErosionFrequency = 1.5f;
+    m.ErosionDetail = 0.7f;
+    m.ErosionGullyWeight = 1.0f;
+    m.ErosionEdgeRounding = 0.3f;
+    m.ErosionFade = 0.5f;
+    m.ErosionOctaves = 4u;
+
+    const GameEngine::TerrainECS::Erosion::ErosionParams ep{
+        m.ErosionStrength, m.ErosionOctaves, m.ErosionFrequency, m.ErosionDetail,
+        m.ErosionGullyWeight, m.ErosionEdgeRounding, m.ErosionFade};
+
+    const auto push = HeightBakeHarness::FullTilePush(originX, originZ, tileSize, heightScale, 1u);
+    const std::vector<float> gpu = h.Bake(push, {m});
+
+    GameEngine::Terrain::HeightfieldData hf(HeightBakeHarness::kTileRes, HeightBakeHarness::kTileRes);
+    hf.FillWithNoiseWorldSpace(HeightBakeHarness::BaseNoise(), originX, originZ, tileSize, tileSize);
+    const float spacing = tileSize / static_cast<float>(HeightBakeHarness::kTileRes - 1u);
+    double maxErr = 0.0;
+    double maxErosionDelta = 0.0;
+    for (uint32_t z = 0; z < HeightBakeHarness::kTileRes; ++z)
+        for (uint32_t x = 0; x < HeightBakeHarness::kTileRes; ++x)
+        {
+            const float wx = originX + static_cast<float>(x) * spacing;
+            const float wz = originZ + static_cast<float>(z) * spacing;
+            const GameEngine::Noise::NoiseFramePoint2D pt{{0.0f, 0.0f}, {wx, wz}};
+            const float plain = GameEngine::Noise::FBMNoise2D(
+                pt, m.NoiseFreqOrTarget, amplitude / heightScale, kOctaves, kSeed,
+                m.NoiseLacunarity, m.NoisePersistence);
+            const float eroded = GameEngine::TerrainECS::Erosion::ErodedFBMNoise2D(
+                pt, m.NoiseFreqOrTarget, amplitude / heightScale, kOctaves, kSeed,
+                m.NoiseLacunarity, m.NoisePersistence, ep);
+            const float ref = hf.GetSample(x, z) + eroded;
+            maxErosionDelta = std::max(maxErosionDelta, std::abs(static_cast<double>(eroded - plain)));
+            maxErr = std::max(maxErr, std::abs(static_cast<double>(gpu[HeightBakeHarness::InteriorIndex(x, z)]) - ref));
+        }
+    EXPECT_GT(maxErosionDelta, 0.02) << "erosion did not materially change the tile";
+    EXPECT_LT(maxErr, 1e-3) << "GPU eroded noise diverged from CPU ErodedFBMNoise2D (max=" << maxErr << ")";
+}
+
 namespace
 {
 // The t in [0, 1] whose smoothstep t * t * (3 - 2 t) is `weight`, by bisection in double.

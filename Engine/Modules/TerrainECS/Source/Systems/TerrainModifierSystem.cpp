@@ -359,8 +359,7 @@ GpuHeightBakeRefusalReason EffectGpuRefusal(const ResolvedEffect& fx)
         // The kernel has no reference-height lookup: only an absolute target is expressible.
         return fx.Flatten.UseVolumeHeight ? Reason::HeightFromVolume : Reason::None;
     case ResolvedEffect::Kind::Noise:
-        // The kernel has no erosion twin (no erosion_filter.glsl).
-        return fx.Noise.Erosion.Strength > 0.0f ? Reason::Erosion : Reason::None;
+        return Reason::None;
     default:
         return HeightEffectRefusal(fx.EffectKind);
     }
@@ -415,6 +414,13 @@ ModifierGpu PackEffectRow(const ResolvedModifier& modifier, const ResolvedEffect
     row.NoiseLacunarity = fx.Noise.Lacunarity;
     row.NoisePersistence = fx.Noise.Persistence;
     row.Seed = fx.Noise.Seed;
+    row.ErosionStrength = fx.Noise.Erosion.Strength;
+    row.ErosionFrequency = fx.Noise.Erosion.Frequency;
+    row.ErosionDetail = fx.Noise.Erosion.Detail;
+    row.ErosionGullyWeight = fx.Noise.Erosion.GullyWeight;
+    row.ErosionEdgeRounding = fx.Noise.Erosion.EdgeRounding;
+    row.ErosionFade = fx.Noise.Erosion.Fade;
+    row.ErosionOctaves = fx.Noise.Erosion.Octaves;
     return row;
 }
 

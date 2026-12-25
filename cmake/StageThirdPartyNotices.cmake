@@ -184,13 +184,16 @@ _ge_notice_copy(
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/ThirdParty/RunevisionErosionFilter/UPSTREAM.md"
     "${GE_NOTICES_DEST}/Runevision-Erosion-Filter/UPSTREAM.md")
-# MPL-2.0 section 3.2(a): every notice set carries the source of the two covered files.
+# MPL-2.0 section 3.2(a): every notice set carries the source of the three covered files.
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/Engine/Modules/TerrainECS/Include/TerrainECS/Erosion/ErosionFilter.h"
     "${GE_NOTICES_DEST}/Runevision-Erosion-Filter/ErosionFilter.h")
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cpp"
     "${GE_NOTICES_DEST}/Runevision-Erosion-Filter/ErosionFilter.cpp")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Engine/Modules/CBTTerrain/Shaders/CBT/erosion_filter.glsl"
+    "${GE_NOTICES_DEST}/Runevision-Erosion-Filter/erosion_filter.glsl")
 
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/lightmap-baking/Licenses/Godot-MIT.txt"

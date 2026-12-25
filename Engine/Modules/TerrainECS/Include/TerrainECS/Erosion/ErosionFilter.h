@@ -7,11 +7,11 @@
 // analytic gradient and an authorable edge-rounding knob; the modifications are
 // listed in ThirdParty/RunevisionErosionFilter/UPSTREAM.md.
 //
-// MPL v2 covers this file and ErosionFilter.cpp and nothing else — every
-// modification to the technique stays inside the pair. Including this header
-// does not place the including file under MPL. The fBM basis this filter carves
-// is the engine's own (Engine/Modules/Noise) and stays under the engine's
-// licence; calling it from here does not extend MPL to it.
+// MPL v2 covers this file, ErosionFilter.cpp, and erosion_filter.glsl and
+// nothing else — every modification to the technique stays inside them.
+// Including this header does not place the including file under MPL. The fBM
+// basis this filter carves is the engine's own (Engine/Modules/Noise) and stays
+// under the engine's licence; calling it from here does not extend MPL to it.
 
 #pragma once
 

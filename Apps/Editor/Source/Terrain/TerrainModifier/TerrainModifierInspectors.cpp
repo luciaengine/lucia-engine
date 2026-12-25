@@ -332,7 +332,7 @@ void AddPoolingRows(const InspectorContext& ctx, const TEffect* comp)
 
 // The slow-edit notice under the Blend row. It reads the refusal each bake records, never a field: a
 // row shows it only when this volume is the first refusal of a terrain that would otherwise bake on
-// the GPU. `ownCause` is the refusal the row holds apart from pooling (Stamp, Erosion), or None.
+// the GPU. `ownCause` is the refusal the row holds apart from pooling (Stamp), or None.
 void AddCpuHeightBakeRowNotice(const InspectorContext& ctx, TerrainModifierBlend blend,
                                TerrainECS::GpuHeightBakeRefusalReason ownCause)
 {
@@ -1111,9 +1111,7 @@ void RegisterTerrainModifierInspectors()
             },
             true);
         AddBlendSmoothingRow(ctx.Parent, comp, w, e, n);
-        AddCpuHeightBakeRowNotice(ctx, comp->Blend,
-                                  comp->ErosionStrength > 0.0f ? TerrainECS::GpuHeightBakeRefusalReason::Erosion
-                                                               : TerrainECS::GpuHeightBakeRefusalReason::None);
+        AddCpuHeightBakeRowNotice(ctx, comp->Blend, TerrainECS::GpuHeightBakeRefusalReason::None);
 
         AddComponentFloatRowWithDrag<TerrainNoiseEffect>(
             ctx.Parent, "Feature Size", comp->FeatureSize, w, e, n, ctx.Undo, "Change Noise Feature Size",
