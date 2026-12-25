@@ -333,27 +333,11 @@ std::shared_ptr<void> RetainDialogBlock(Block block)
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    (void)navigation;
     NSView* view = (NSView*)webView;
     if (view && view.layer) {
         view.layer.backgroundColor = [[NSColor colorWithRed:39.0/255.0 green:39.0/255.0 blue:39.0/255.0 alpha:1.0] CGColor];
     }
-    
-    // Inject JavaScript to ensure dark background persists and check for YouTube errors
-    // Re-assert after navigation: some pages replace <head> during load.
-    NSString* script = [GameEngine::Platform::Detail::kPageStyleScript stringByAppendingString:@""
-        "(function() {"
-        "  var iframes = document.querySelectorAll('iframe');"
-        "  for (var i = 0; i < iframes.length; i++) {"
-        "    iframes[i].style.backgroundColor = '#272727';"
-        "  }"
-        "})();"];
-    
-    [webView evaluateJavaScript:script completionHandler:^(id result, NSError* error) {
-        if (error) {
-            Logger::Log::Warning("JavaScript injection error: {}", ErrorDescription(error));
-        }
-        // Webview visibility is managed by the panel, don't force show here
-    }];
 }
 
 - (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -446,8 +430,8 @@ public:
         // Create user content controller to inject referrer policy
         WKUserContentController* userContentController = [[WKUserContentController alloc] init];
         
-        // Inject referrer policy and dark background script at document start
-        NSString* injectScript = [GameEngine::Platform::Detail::kPageStyleScript stringByAppendingString:@""
+        // Inject referrer policy at document start without overriding page CSS backgrounds.
+        NSString* injectScript = @""
             "(function() {"
             "  if (document.querySelector('meta[name=\"referrer\"]') !== null) {"
             "    return;"
@@ -465,7 +449,7 @@ public:
             "  } else {"
             "    document.addEventListener('DOMContentLoaded', attachMeta);"
             "  }"
-            "})();"];
+            "})();";
         
         WKUserScript* userScript = [[WKUserScript alloc] initWithSource:injectScript
                                                            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
@@ -483,13 +467,6 @@ public:
 
         m_WebView = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
         
-        // Enable layer-backed view for proper background color rendering
-        NSView* webViewAsView = (NSView*)m_WebView;
-        webViewAsView.wantsLayer = YES;
-        if (webViewAsView.layer) {
-            webViewAsView.layer.backgroundColor = [[NSColor colorWithRed:39.0/255.0 green:39.0/255.0 blue:39.0/255.0 alpha:1.0] CGColor];
-        }
-        
         // Set user agent to match latest Safari to avoid "browser not secure" errors
         // Use a modern Safari user agent string that YouTube recognizes as secure
         NSString* safariUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
@@ -501,14 +478,8 @@ public:
         [m_WebView setHidden:YES]; // Start hidden until positioned and content loaded
         [m_WebView setAllowsBackForwardNavigationGestures:NO];
         
-        // Make the web content area non-opaque so the dark layer background
-        // shows through until the page actually renders (prevents white flash).
-        [m_WebView setValue:@NO forKey:@"drawsBackground"];
-
-        if (@available(macOS 12.0, *)) {
-            NSColor* underPage = [NSColor colorWithRed:39.0/255.0 green:39.0/255.0 blue:39.0/255.0 alpha:1.0];
-            [m_WebView setUnderPageBackgroundColor:underPage];
-        }
+        // Apply dark layer backdrop without mutating page CSS backgrounds.
+        GameEngine::Platform::Detail::ApplyDefaultWebViewBackdrop(m_WebView);
         
         // Enable media playback features
         if (@available(macOS 10.12.2, *)) {
@@ -521,7 +492,7 @@ public:
 
         // Add to content view. Clip to bounds so the web view never draws outside the YouTube panel area.
         [contentView addSubview:m_WebView];
-        [webViewAsView setClipsToBounds:YES];
+        [(NSView*)m_WebView setClipsToBounds:YES];
 
         // WKWebView receives native input before the editor's input router.
         const NSEventMask mouseEvents = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |

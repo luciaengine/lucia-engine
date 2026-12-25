@@ -9,23 +9,28 @@
 
 namespace
 {
-TEST(WebViewPageStyle, OverridesPageBackgroundBeforeDOMContentLoaded)
+TEST(WebViewPageStyle, PreservesPageBackgroundWhileProvidingDarkBackdrop)
 {
     @autoreleasepool
     {
         WKUserContentController* controller = [[WKUserContentController alloc] init];
-        WKUserScript* style = [[WKUserScript alloc]
-            initWithSource:GameEngine::Platform::Detail::kPageStyleScript
-            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-            forMainFrameOnly:YES];
-        [controller addUserScript:style];
+        if (GameEngine::Platform::Detail::kPageStyleScript.length > 0)
+        {
+            WKUserScript* style = [[WKUserScript alloc]
+                initWithSource:GameEngine::Platform::Detail::kPageStyleScript
+                injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                forMainFrameOnly:YES];
+            [controller addUserScript:style];
+        }
         WKWebViewConfiguration* configuration = [[WKWebViewConfiguration alloc] init];
         configuration.userContentController = controller;
         configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
         WKWebView* view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200) configuration:configuration];
-        // The inline script records the color during parsing, before the
-        // DOMContentLoaded handler has an opportunity to hide a first-paint flash.
-        [view loadHTMLString:@"<!doctype html><html><head><style>body { background: #171717; }</style></head>"
+        GameEngine::Platform::Detail::ApplyDefaultWebViewBackdrop(view);
+        EXPECT_FALSE([[view valueForKey:@"drawsBackground"] boolValue]);
+        EXPECT_NE(view.layer.backgroundColor, nullptr);
+
+        [view loadHTMLString:@"<!doctype html><html><head><style>body { background: #100e14; }</style></head>"
             "<body><script>window.initialBackground = getComputedStyle(document.body).backgroundColor;</script></body></html>"
             baseURL:nil];
 
@@ -49,7 +54,7 @@ TEST(WebViewPageStyle, OverridesPageBackgroundBeforeDOMContentLoaded)
         }
         [view stopLoading];
         ASSERT_TRUE(finished) << "The off-screen WKWebView did not finish its probe.";
-        EXPECT_STREQ([background UTF8String], "rgb(39, 39, 39)");
+        EXPECT_STREQ([background UTF8String], "rgb(16, 14, 20)");
     }
 }
 }

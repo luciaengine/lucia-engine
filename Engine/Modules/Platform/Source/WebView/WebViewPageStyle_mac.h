@@ -1,52 +1,35 @@
 #pragma once
 
+#import <Cocoa/Cocoa.h>
 #import <Foundation/Foundation.h>
+#import <WebKit/WebKit.h>
 
 namespace GameEngine::Platform::Detail
 {
-// Dark background injected into every loaded page so a light page never flashes white
-// before it paints. At document-start the parser may not have created a root yet;
-// observe its creation and attach before the next paint. Reapply after navigation
-// for pages that rebuild <head> during load.
-//
-// The page scrollbar is deliberately left alone: macOS WebKit draws it as a native
-// scroller, which ignores ::-webkit-scrollbar and scrollbar-color (scrollbar-width is
-// the only property that takes effect), so it cannot be themed to match the editor.
-inline NSString* const kPageStyleScript = @""
-    "(function() {"
-    "  var root = document.documentElement;"
-    "  if (root) {"
-    "    root.style.backgroundColor = '#272727';"
-    "  }"
-    "  if (document.body) {"
-    "    document.body.style.backgroundColor = '#272727';"
-    "  }"
-    "  var style = document.getElementById('ge-injected-style');"
-    "  if (style) {"
-    "    if (document.head) {"
-    "      document.head.appendChild(style);"  // move last so it outranks page styles
-    "    }"
-    "    return;"
-    "  }"
-    "  style = document.createElement('style');"
-    "  style.id = 'ge-injected-style';"
-    "  style.textContent = 'html, body { background-color: #272727 !important; }';"
-    "  var attach = function() {"
-    "    var parent = document.head || document.documentElement;"
-    "    if (!parent) {"
-    "      return false;"
-    "    }"
-    "    parent.appendChild(style);"
-    "    return true;"
-    "  };"
-    "  if (!attach()) {"
-    "    var observer = new MutationObserver(function() {"
-    "      if (attach()) {"
-    "        observer.disconnect();"
-    "      }"
-    "    });"
-    "    observer.observe(document, { childList: true, subtree: true });"
-    "  }"
-    "})();";
+// Keep page CSS untouched so websites render their own authored backgrounds.
+// The dark fallback backdrop is applied at the WKWebView layer below (matching
+// Windows' DefaultBackgroundColor and Linux's webkit_web_view_set_background_color).
+inline NSString* const kPageStyleScript = @"";
+
+inline void ApplyDefaultWebViewBackdrop(WKWebView* webView)
+{
+    if (!webView)
+        return;
+
+    NSColor* backdrop = [NSColor colorWithRed:39.0 / 255.0
+                                        green:39.0 / 255.0
+                                         blue:39.0 / 255.0
+                                        alpha:1.0];
+    NSView* webViewAsView = (NSView*)webView;
+    webViewAsView.wantsLayer = YES;
+    if (webViewAsView.layer)
+        webViewAsView.layer.backgroundColor = [backdrop CGColor];
+
+    // Keep the web content area non-opaque so the dark layer backdrop shows
+    // through until the page paints (prevents white flash without mutating CSS).
+    [webView setValue:@NO forKey:@"drawsBackground"];
+    if (@available(macOS 12.0, *))
+        [webView setUnderPageBackgroundColor:backdrop];
+}
 
 }
