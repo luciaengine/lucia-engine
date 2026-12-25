@@ -8,8 +8,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
+#include <string>
 #include <unordered_map>
+
+#include <nlohmann/json.hpp>
 
 namespace GameEngine {
 namespace Input {
@@ -48,6 +52,86 @@ struct ListenerRecord {
     ActionId       actionId;
     ActionCallback callback;
 };
+
+struct DeviceChangeListenerRecord {
+    uint32_t                               handleId = 0;
+    std::function<void(InputDeviceKind)>   callback;
+};
+
+// Version of the serialized input bindings JSON schema.
+constexpr int kBindingsJsonVersion = 1;
+
+// Analog stick deflection below this threshold is ignored for active-device
+// detection so resting stick drift does not steal focus from keyboard/mouse.
+constexpr float kGamepadAxisActivityThreshold = 0.25f;
+
+inline bool BindingsConflict(const ActionBinding& a, const ActionBinding& b)
+{
+    return a.device == b.device &&
+           a.code == b.code &&
+           a.requiredMods == b.requiredMods &&
+           a.forbiddenMods == b.forbiddenMods;
+}
+
+const char* DeviceTypeToString(DeviceType device)
+{
+    switch (device)
+    {
+    case DeviceType::Keyboard: return "Keyboard";
+    case DeviceType::Mouse:    return "Mouse";
+    case DeviceType::Gamepad:  return "Gamepad";
+    case DeviceType::Unknown:  return "Unknown";
+    default:                   return "Unknown";
+    }
+}
+
+bool TryParseDeviceType(const std::string& value, DeviceType& outDevice)
+{
+    if (value == "Keyboard")
+    {
+        outDevice = DeviceType::Keyboard;
+        return true;
+    }
+    if (value == "Mouse")
+    {
+        outDevice = DeviceType::Mouse;
+        return true;
+    }
+    if (value == "Gamepad")
+    {
+        outDevice = DeviceType::Gamepad;
+        return true;
+    }
+    if (value == "Unknown")
+    {
+        outDevice = DeviceType::Unknown;
+        return true;
+    }
+    return false;
+}
+
+bool TryReadInt32(const nlohmann::json& value, std::int32_t& out)
+{
+    constexpr std::int64_t kMin = std::numeric_limits<std::int32_t>::min();
+    constexpr std::int64_t kMax = std::numeric_limits<std::int32_t>::max();
+    if (value.is_number_unsigned())
+    {
+        const std::uint64_t u = value.get<std::uint64_t>();
+        if (u > static_cast<std::uint64_t>(kMax))
+            return false;
+        out = static_cast<std::int32_t>(u);
+        return true;
+    }
+    if (value.is_number_integer())
+    {
+        const std::int64_t s = value.get<std::int64_t>();
+        if (s < kMin || s > kMax)
+            return false;
+        out = static_cast<std::int32_t>(s);
+        return true;
+    }
+    return false;
+}
 
 inline bool IsValidKeyCode(int key) { return key >= 0 && key < kMaxKeyCode; }
 inline bool IsValidMouseButton(int btn) { return btn >= 0 && btn < kMaxMouseButton; }
@@ -159,10 +243,26 @@ public:
     std::vector<ContextId>                     m_ContextStack;
 
     std::unordered_map<ActionId, std::vector<ListenerRecord>> m_Listeners; // by action id
+    std::vector<DeviceChangeListenerRecord>                   m_DeviceChangeListeners;
+    InputDeviceKind                                           m_ActiveDevice = InputDeviceKind::Unknown;
     uint32_t                                                  m_NextListenerId = 1;
 
     SinkRole m_Role = SinkRole::Application;
     bool m_ClaimsSuspended = false;
+
+    void SetActiveDevice(InputDeviceKind device)
+    {
+        if (m_ActiveDevice == device)
+            return;
+        m_ActiveDevice = device;
+        // Snapshot listeners so callbacks may safely add/remove listeners.
+        const std::vector<DeviceChangeListenerRecord> snapshot = m_DeviceChangeListeners;
+        for (const DeviceChangeListenerRecord& rec : snapshot)
+        {
+            if (rec.callback)
+                rec.callback(device);
+        }
+    }
 
     // Frame in which each code was last polled; 0 = never. Update() advances
     // m_Frame, so a claim ages out on its own once nothing reads the code.
@@ -398,6 +498,7 @@ void InputSystem::ClearRegistrations()
     m_Impl->m_Contexts.clear();
     m_Impl->m_ContextStack.clear();
     m_Impl->m_Listeners.clear();
+    m_Impl->m_DeviceChangeListeners.clear();
     m_Impl->m_NextListenerId = 1;
 
     // Poll claims belong to the session that made them: the code that was
@@ -527,10 +628,18 @@ void InputSystem::OnGamepadState(int gamepadIndex, const float* axes, int axisCo
     pad.connected = connected && axes != nullptr;
 
     const int axisCopy = pad.connected ? std::min(axisCount, kGamepadAxisCount) : 0;
+    bool hasAxisActivity = false;
     for (int i = 0; i < axisCopy; ++i)
+    {
         pad.axes[i] = axes[i];
+        if (std::isfinite(axes[i]) && std::fabs(axes[i]) >= kGamepadAxisActivityThreshold)
+            hasAxisActivity = true;
+    }
     for (int i = axisCopy; i < kGamepadAxisCount; ++i)
         pad.axes[i] = 0.0f;
+
+    if (pad.connected && hasAxisActivity)
+        m_Impl->SetActiveDevice(InputDeviceKind::Gamepad);
 
     // Buttons are not cleared here: a pad that leaves releases the buttons it
     // held first, so each sink clears exactly the buttons it was holding and one
@@ -557,6 +666,7 @@ bool InputSystem::OnGamepadButton(int gamepadIndex, int button, bool down)
         return false;
 
     pad.buttons[button] = true;
+    m_Impl->SetActiveDevice(InputDeviceKind::Gamepad);
     return true;
 }
 
@@ -670,6 +780,152 @@ void InputSystem::ClearBindings(const ContextId &context, const ActionId &id) {
     actIt->second.bindings.clear();
 }
 
+std::optional<RebindConflict> InputSystem::FindBindingConflict(const ContextId& context,
+                                                               const ActionId& excludeAction,
+                                                               const ActionBinding& binding) const
+{
+    const auto ctxIt = m_Impl->m_Contexts.find(context);
+    if (ctxIt == m_Impl->m_Contexts.end())
+        return std::nullopt;
+
+    for (const auto& [actionId, desc] : ctxIt->second.actions)
+    {
+        if (actionId == excludeAction)
+            continue;
+        for (std::size_t i = 0; i < desc.bindings.size(); ++i)
+        {
+            if (BindingsConflict(desc.bindings[i], binding))
+            {
+                return RebindConflict{context, actionId, i, desc.bindings[i]};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+RebindResult InputSystem::RebindAction(const ContextId& context,
+                                       const ActionId& id,
+                                       const ActionBinding& newBinding,
+                                       ConflictPolicy policy,
+                                       std::size_t bindingIndex)
+{
+    RebindResult result{};
+
+    auto ctxIt = m_Impl->m_Contexts.find(context);
+    if (ctxIt == m_Impl->m_Contexts.end())
+        return result;
+
+    auto targetIt = ctxIt->second.actions.find(id);
+    if (targetIt == ctxIt->second.actions.end())
+        return result;
+
+    ActionDesc& targetDesc = targetIt->second;
+    if (bindingIndex > targetDesc.bindings.size())
+        return result;
+
+    const bool hasPrevious = bindingIndex < targetDesc.bindings.size();
+    const ActionBinding previousBinding = hasPrevious ? targetDesc.bindings[bindingIndex] : ActionBinding{};
+    result.PreviousBinding = previousBinding;
+
+    const std::optional<RebindConflict> conflict = FindBindingConflict(context, id, newBinding);
+    if (!conflict.has_value())
+    {
+        if (hasPrevious)
+            targetDesc.bindings[bindingIndex] = newBinding;
+        else
+            targetDesc.bindings.push_back(newBinding);
+        result.Applied = true;
+        return result;
+    }
+
+    result.ConflictDetected = true;
+    result.Conflict = *conflict;
+
+    auto conflictIt = ctxIt->second.actions.find(conflict->Action);
+    if (conflictIt == ctxIt->second.actions.end())
+        return result;
+
+    ActionDesc& conflictDesc = conflictIt->second;
+
+    // Host-reserved actions are protected from accidental overwrite or swap.
+    if (conflictDesc.hostReserved || policy == ConflictPolicy::Reject)
+    {
+        result.Applied = false;
+        result.Swapped = false;
+        return result;
+    }
+
+    if (policy == ConflictPolicy::Overwrite)
+    {
+        if (conflict->BindingIndex < conflictDesc.bindings.size())
+        {
+            conflictDesc.bindings.erase(
+                conflictDesc.bindings.begin() + static_cast<std::ptrdiff_t>(conflict->BindingIndex));
+        }
+        if (hasPrevious)
+            targetDesc.bindings[bindingIndex] = newBinding;
+        else
+            targetDesc.bindings.push_back(newBinding);
+        result.Applied = true;
+        result.Swapped = false;
+        return result;
+    }
+
+    // ConflictPolicy::Swap
+    if (hasPrevious)
+    {
+        conflictDesc.bindings[conflict->BindingIndex] = previousBinding;
+        targetDesc.bindings[bindingIndex] = newBinding;
+        result.Applied = true;
+        result.Swapped = true;
+    }
+    else
+    {
+        // Target had no previous binding to give back; transfer the binding cleanly.
+        if (conflict->BindingIndex < conflictDesc.bindings.size())
+        {
+            conflictDesc.bindings.erase(
+                conflictDesc.bindings.begin() + static_cast<std::ptrdiff_t>(conflict->BindingIndex));
+        }
+        targetDesc.bindings.push_back(newBinding);
+        result.Applied = true;
+        result.Swapped = false;
+    }
+    return result;
+}
+
+std::vector<ActionBinding> InputSystem::GetBindings(const ContextId& context, const ActionId& id) const
+{
+    const auto ctxIt = m_Impl->m_Contexts.find(context);
+    if (ctxIt == m_Impl->m_Contexts.end())
+        return {};
+    const auto actIt = ctxIt->second.actions.find(id);
+    if (actIt == ctxIt->second.actions.end())
+        return {};
+    return actIt->second.bindings;
+}
+
+InputDeviceKind InputSystem::GetActiveInputDevice() const
+{
+    return m_Impl->m_ActiveDevice;
+}
+
+InputSystem::ListenerHandle InputSystem::AddDeviceChangeListener(std::function<void(InputDeviceKind)> callback)
+{
+    ListenerHandle handle{m_Impl->m_NextListenerId++};
+    m_Impl->m_DeviceChangeListeners.push_back(DeviceChangeListenerRecord{handle.id, std::move(callback)});
+    return handle;
+}
+
+void InputSystem::RemoveDeviceChangeListener(ListenerHandle handle)
+{
+    auto& vec = m_Impl->m_DeviceChangeListeners;
+    auto it = std::find_if(vec.begin(), vec.end(),
+        [handle](const DeviceChangeListenerRecord& rec) { return rec.handleId == handle.id; });
+    if (it != vec.end())
+        vec.erase(it);
+}
+
 void InputSystem::PushContext(const ContextId &context) {
     // Avoid duplicates; treat this as raising priority if already present.
     auto it = std::find(m_Impl->m_ContextStack.begin(), m_Impl->m_ContextStack.end(), context);
@@ -749,14 +1005,188 @@ void InputSystem::RemoveActionListener(ListenerHandle handle) {
     }
 }
 
-bool InputSystem::SerializeBindingsToJson(std::string &/*outJson*/) const {
-    // Not implemented yet.
-    return false;
+bool InputSystem::SerializeBindingsToJson(std::string& outJson) const
+{
+    nlohmann::json root;
+    root["version"] = kBindingsJsonVersion;
+
+    std::vector<ContextId> sortedContextIds;
+    sortedContextIds.reserve(m_Impl->m_Contexts.size());
+    for (const auto& [contextId, ctx] : m_Impl->m_Contexts)
+        sortedContextIds.push_back(contextId);
+    std::sort(sortedContextIds.begin(), sortedContextIds.end());
+
+    nlohmann::json contextsJson = nlohmann::json::array();
+    for (const ContextId contextId : sortedContextIds)
+    {
+        const ContextData& ctx = m_Impl->m_Contexts.at(contextId);
+        nlohmann::json ctxJson;
+        ctxJson["id"] = contextId;
+        ctxJson["enabled"] = ctx.enabled;
+
+        std::vector<ActionId> sortedActionIds;
+        sortedActionIds.reserve(ctx.actions.size());
+        for (const auto& [actionId, desc] : ctx.actions)
+            sortedActionIds.push_back(actionId);
+        std::sort(sortedActionIds.begin(), sortedActionIds.end());
+
+        nlohmann::json actionsJson = nlohmann::json::array();
+        for (const ActionId actionId : sortedActionIds)
+        {
+            const ActionDesc& desc = ctx.actions.at(actionId);
+            nlohmann::json actionJson;
+            actionJson["id"] = desc.id;
+            actionJson["isAxis"] = desc.isAxis;
+            actionJson["hostReserved"] = desc.hostReserved;
+
+            nlohmann::json bindingsJson = nlohmann::json::array();
+            for (const ActionBinding& binding : desc.bindings)
+            {
+                if (!std::isfinite(binding.scale))
+                    return false;
+                nlohmann::json bindingJson;
+                bindingJson["device"] = DeviceTypeToString(binding.device);
+                bindingJson["code"] = binding.code;
+                bindingJson["scale"] = binding.scale;
+                bindingJson["requiredMods"] = static_cast<std::int32_t>(binding.requiredMods);
+                bindingJson["forbiddenMods"] = static_cast<std::int32_t>(binding.forbiddenMods);
+                bindingsJson.push_back(std::move(bindingJson));
+            }
+            actionJson["bindings"] = std::move(bindingsJson);
+            actionsJson.push_back(std::move(actionJson));
+        }
+        ctxJson["actions"] = std::move(actionsJson);
+        contextsJson.push_back(std::move(ctxJson));
+    }
+
+    root["contexts"] = std::move(contextsJson);
+    outJson = root.dump(2);
+    return true;
 }
 
-bool InputSystem::DeserializeBindingsFromJson(const std::string &/*json*/) {
-    // Not implemented yet.
-    return false;
+bool InputSystem::DeserializeBindingsFromJson(const std::string& json)
+{
+    const nlohmann::json root = nlohmann::json::parse(json, nullptr, /*allow_exceptions=*/false);
+    if (root.is_discarded() || !root.is_object())
+        return false;
+
+    const auto versionIt = root.find("version");
+    if (versionIt == root.end())
+        return false;
+    std::int32_t version = 0;
+    if (!TryReadInt32(*versionIt, version) || version != kBindingsJsonVersion)
+        return false;
+
+    const auto contextsIt = root.find("contexts");
+    if (contextsIt == root.end() || !contextsIt->is_array())
+        return false;
+
+    std::unordered_map<ContextId, ContextData> parsedContexts;
+    for (const nlohmann::json& ctxJson : *contextsIt)
+    {
+        if (!ctxJson.is_object())
+            return false;
+
+        const auto ctxIdIt = ctxJson.find("id");
+        if (ctxIdIt == ctxJson.end() || !ctxIdIt->is_number_unsigned())
+            return false;
+        const ContextId contextId = ctxIdIt->get<std::uint64_t>();
+
+        ContextData ctxData{};
+        const auto enabledIt = ctxJson.find("enabled");
+        if (enabledIt != ctxJson.end())
+        {
+            if (!enabledIt->is_boolean())
+                return false;
+            ctxData.enabled = enabledIt->get<bool>();
+        }
+
+        const auto actionsIt = ctxJson.find("actions");
+        if (actionsIt == ctxJson.end() || !actionsIt->is_array())
+            return false;
+
+        for (const nlohmann::json& actionJson : *actionsIt)
+        {
+            if (!actionJson.is_object())
+                return false;
+
+            const auto actionIdIt = actionJson.find("id");
+            if (actionIdIt == actionJson.end() || !actionIdIt->is_number_unsigned())
+                return false;
+
+            ActionDesc desc{};
+            desc.id = actionIdIt->get<std::uint64_t>();
+
+            const auto isAxisIt = actionJson.find("isAxis");
+            if (isAxisIt != actionJson.end())
+            {
+                if (!isAxisIt->is_boolean())
+                    return false;
+                desc.isAxis = isAxisIt->get<bool>();
+            }
+
+            const auto hostReservedIt = actionJson.find("hostReserved");
+            if (hostReservedIt != actionJson.end())
+            {
+                if (!hostReservedIt->is_boolean())
+                    return false;
+                desc.hostReserved = hostReservedIt->get<bool>();
+            }
+
+            const auto bindingsIt = actionJson.find("bindings");
+            if (bindingsIt == actionJson.end() || !bindingsIt->is_array())
+                return false;
+
+            desc.bindings.reserve(bindingsIt->size());
+            for (const nlohmann::json& bindingJson : *bindingsIt)
+            {
+                if (!bindingJson.is_object())
+                    return false;
+
+                const auto deviceIt = bindingJson.find("device");
+                const auto codeIt = bindingJson.find("code");
+                const auto scaleIt = bindingJson.find("scale");
+                const auto requiredModsIt = bindingJson.find("requiredMods");
+                const auto forbiddenModsIt = bindingJson.find("forbiddenMods");
+
+                if (deviceIt == bindingJson.end() || !deviceIt->is_string() ||
+                    codeIt == bindingJson.end() || scaleIt == bindingJson.end() ||
+                    requiredModsIt == bindingJson.end() || forbiddenModsIt == bindingJson.end())
+                    return false;
+
+                ActionBinding binding{};
+                if (!TryParseDeviceType(deviceIt->get<std::string>(), binding.device))
+                    return false;
+
+                std::int32_t code = 0;
+                std::int32_t requiredMods = 0;
+                std::int32_t forbiddenMods = 0;
+                if (!TryReadInt32(*codeIt, code) ||
+                    !scaleIt->is_number() ||
+                    !TryReadInt32(*requiredModsIt, requiredMods) ||
+                    !TryReadInt32(*forbiddenModsIt, forbiddenMods))
+                    return false;
+
+                const double scaleValue = scaleIt->get<double>();
+                if (!std::isfinite(scaleValue))
+                    return false;
+
+                binding.code = code;
+                binding.scale = static_cast<float>(scaleValue);
+                binding.requiredMods = static_cast<ModifierFlags>(requiredMods);
+                binding.forbiddenMods = static_cast<ModifierFlags>(forbiddenMods);
+                desc.bindings.push_back(binding);
+            }
+
+            ctxData.states[desc.id] = ActionState{};
+            ctxData.actions[desc.id] = std::move(desc);
+        }
+
+        parsedContexts[contextId] = std::move(ctxData);
+    }
+
+    m_Impl->m_Contexts = std::move(parsedContexts);
+    return true;
 }
 
 bool InputSystem::OnKey(int key, int action, int mods) {
@@ -777,6 +1207,7 @@ bool InputSystem::OnKey(int key, int action, int mods) {
 
     if (isPressEvent)
     {
+        m_Impl->SetActiveDevice(InputDeviceKind::KeyboardMouse);
         if (isNewPress)
         {
             st.down = true;
@@ -849,6 +1280,7 @@ bool InputSystem::OnMouseButton(int button, bool down, int mods) {
         return false;
 
     if (down) {
+        m_Impl->SetActiveDevice(InputDeviceKind::KeyboardMouse);
         if (!st.down) {
             st.down        = true;
             st.pressedThis = true;
@@ -873,11 +1305,15 @@ bool InputSystem::OnMouseButton(int button, bool down, int mods) {
 }
 
 void InputSystem::OnMouseMove(Mathematics::Vector2 position) {
+    const bool moved = !m_Impl->m_PointerInWindow ||
+                       (position.x != m_Impl->m_MousePosition.x || position.y != m_Impl->m_MousePosition.y);
     if (m_Impl->m_PointerInWindow && !m_Impl->m_MouseDeltaRestarts)
         m_Impl->m_MouseDelta = m_Impl->m_MouseDelta + (position - m_Impl->m_MousePosition);
     m_Impl->m_MousePosition = position;
     m_Impl->m_PointerInWindow = true;
     m_Impl->m_MouseDeltaRestarts = false;
+    if (moved)
+        m_Impl->SetActiveDevice(InputDeviceKind::KeyboardMouse);
 }
 
 void InputSystem::OnMouseLeave() {
@@ -904,6 +1340,8 @@ bool InputSystem::OnMouseScroll(Mathematics::Vector2 delta, int mods) {
         return false;
 
     m_Impl->m_Scroll = m_Impl->m_Scroll + delta;
+    if (delta.x != 0.0f || delta.y != 0.0f)
+        m_Impl->SetActiveDevice(InputDeviceKind::KeyboardMouse);
     return true;
 }
 
@@ -1178,6 +1616,8 @@ void InputSystem::SetTouchPoint(std::int32_t id, Mathematics::Vector2 position, 
             tp.position = position;
             tp.phase = phase;
             tp.pressure = clampedPressure;
+            if (phase == TouchPhase::Began || phase == TouchPhase::Moved)
+                m_Impl->SetActiveDevice(InputDeviceKind::Touch);
             return;
         }
     }
@@ -1190,6 +1630,8 @@ void InputSystem::SetTouchPoint(std::int32_t id, Mathematics::Vector2 position, 
     tp.phase = phase;
     tp.pressure = clampedPressure;
     touches.push_back(tp);
+    if (phase == TouchPhase::Began || phase == TouchPhase::Moved)
+        m_Impl->SetActiveDevice(InputDeviceKind::Touch);
 }
 
 void InputSystem::ClearTouches()

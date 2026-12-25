@@ -63,7 +63,9 @@ if(TARGET Platform)
     target_link_libraries(Input PUBLIC Platform)
 endif()
 # JobSystem: the poller starts its backend on a blocking channel; Logger: the backend's start line.
-target_link_libraries(Input PRIVATE JobSystem Logger)
+# nlohmann_json: versioned JSON persistence for InputSystem bindings.
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(Input PRIVATE JobSystem Logger nlohmann_json::nlohmann_json)
 target_include_directories(Input PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 if(WIN32)
     # GameInput.lib loads the GameInput runtime when GameInputCreate first runs; a PC without the
@@ -95,6 +97,7 @@ if(BUILD_TESTING)
 
     add_executable(InputSystemTests
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/GamepadPollerTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/InputRebindingTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/InputScriptApiTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/InputSystemTests.cpp
     )

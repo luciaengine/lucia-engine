@@ -12,6 +12,7 @@
 #include "Editor/Settings/InterfaceSettingsPage.h"
 #include "Editor/Settings/SearchBarSettingsPage.h"
 #include "Editor/Settings/StartupSettingsPage.h"
+#include "Editor/Settings/InputBindingsSettingsPage.h"
 #include "Editor/Settings/AssetPreviewSettings.h"
 #include "Editor/Settings/InfoCardAppearanceSettings.h"
 #include "Editor/Settings/GameUIScaleSettingsPage.h"
@@ -490,6 +491,7 @@ void EditorApplication::InitializeAssetsGridAndSmartFolderSettings(SettingsPanel
     Editor::RegisterSearchBarSettingsCategory();
     // Startup: what the editor opens on start.
     Editor::RegisterStartupSettingsCategory();
+    Editor::RegisterInputBindingsSettingsCategory();
     // Prefabs: the pick climb, the Hierarchy glyph and rows, the context menu entries, the Assets tile.
     Editor::RegisterPrefabEditor(*m_ChangeNotifications, m_UndoRedo.get(), m_ThumbnailProvider.get(),
                                  [this]() { return m_PlayMode && m_PlayMode->IsPlayingOrPaused(); },

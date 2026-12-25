@@ -77,6 +77,7 @@ set(EDITOR_SOURCES
     Source/Editor/Settings/InterfaceSettingsPage.cpp
     Source/Editor/Settings/SearchBarSettingsPage.cpp
     Source/Editor/Settings/StartupSettingsPage.cpp
+    Source/Editor/Settings/InputBindingsSettingsPage.cpp
     Source/Editor/Settings/AssetPreviewSettings.cpp
     Source/Editor/Settings/ControlAppearanceSettings.cpp
     Source/Editor/Settings/AudioEnabledSettings.cpp

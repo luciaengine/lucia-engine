@@ -92,6 +92,44 @@ struct ActionEvent
 
 using ActionCallback = std::function<void(ActionEvent&)>;
 
+// Policy applied when RebindAction encounters another action in the same context
+// that already owns the requested binding.
+enum class ConflictPolicy
+{
+    Swap,
+    Overwrite,
+    Reject,
+};
+
+// Describes an existing binding that conflicts with a requested rebind.
+struct RebindConflict
+{
+    ContextId Context = 0;
+    ActionId Action = 0;
+    std::size_t BindingIndex = 0;
+    ActionBinding Binding{};
+};
+
+// Outcome of InputSystem::RebindAction, carrying enough state for callers to
+// undo or redo swaps and overwrites in a single step.
+struct RebindResult
+{
+    bool Applied = false;
+    bool ConflictDetected = false;
+    bool Swapped = false;
+    ActionBinding PreviousBinding{};
+    RebindConflict Conflict{};
+};
+
+// Most recently active input device family reported by raw input events.
+enum class InputDeviceKind
+{
+    Unknown,
+    KeyboardMouse,
+    Gamepad,
+    Touch,
+};
+
 // Where a sink sits in a window's input chain.
 //
 // A Gameplay sink runs ahead of the rest of the chain (editor focus navigation
@@ -324,6 +362,23 @@ class InputSystem : public IRawInputSink
     void BindKey(const ContextId& context, const ActionId& id, const ActionBinding& binding);
     void ClearBindings(const ContextId& context, const ActionId& id);
 
+    // Runtime rebinding with configurable conflict handling.
+    // Conflicting hostReserved actions are always protected from Swap/Overwrite.
+    RebindResult RebindAction(const ContextId& context,
+                              const ActionId& id,
+                              const ActionBinding& newBinding,
+                              ConflictPolicy policy = ConflictPolicy::Swap,
+                              std::size_t bindingIndex = 0);
+    std::optional<RebindConflict> FindBindingConflict(const ContextId& context,
+                                                      const ActionId& excludeAction,
+                                                      const ActionBinding& binding) const;
+    std::vector<ActionBinding> GetBindings(const ContextId& context, const ActionId& id) const;
+
+    // Active input device tracking for UI glyph/prompt switching.
+    InputDeviceKind GetActiveInputDevice() const;
+    ListenerHandle AddDeviceChangeListener(std::function<void(InputDeviceKind)> callback);
+    void RemoveDeviceChangeListener(ListenerHandle handle);
+
     // --- Context management ---
     void PushContext(const ContextId& context);
     void PopContext(const ContextId& context);
@@ -343,7 +398,7 @@ class InputSystem : public IRawInputSink
     ListenerHandle AddActionListener(const ActionId& id, ActionCallback cb);
     void RemoveActionListener(ListenerHandle handle);
 
-    // --- Persistence (sketch) ---
+    // --- Persistence ---
     bool SerializeBindingsToJson(std::string& outJson) const;
     bool DeserializeBindingsFromJson(const std::string& json);
 
