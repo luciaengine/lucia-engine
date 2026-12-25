@@ -235,15 +235,29 @@ void PolyhavenDownloadManager::PollAndProcess()
     // main thread and is the authoritative source.
     {
         std::lock_guard<std::mutex> lock(m_Shared->Mutex);
+        std::vector<CompletedDownload> extraCompleted;
         for (auto& dl : completed)
         {
             auto it = m_Shared->PlaceholderAssignments.find(dl.slug);
-            if (it != m_Shared->PlaceholderAssignments.end())
+            if (it == m_Shared->PlaceholderAssignments.end() || it->second.empty())
+                continue;
+            const auto& list = it->second;
+            dl.Placeholder = list[0].Placeholder;
+            std::memcpy(dl.savedTransform, list[0].savedTransform, sizeof(dl.savedTransform));
+            for (size_t i = 1; i < list.size(); ++i)
             {
-                dl.Placeholder = it->second.Placeholder;
-                std::memcpy(dl.savedTransform, it->second.savedTransform, sizeof(dl.savedTransform));
-                m_Shared->PlaceholderAssignments.erase(it);
+                CompletedDownload copy = dl;
+                copy.Placeholder = list[i].Placeholder;
+                std::memcpy(copy.savedTransform, list[i].savedTransform, sizeof(copy.savedTransform));
+                extraCompleted.push_back(std::move(copy));
             }
+            m_Shared->PlaceholderAssignments.erase(it);
+        }
+        if (!extraCompleted.empty())
+        {
+            completed.insert(completed.end(),
+                             std::make_move_iterator(extraCompleted.begin()),
+                             std::make_move_iterator(extraCompleted.end()));
         }
     }
 
@@ -661,9 +675,12 @@ void PolyhavenDownloadManager::GetActivePlaceholderDownloads(
     // an already-running download); it overrides the request placeholder, so it wins.
     for (const auto& kv : m_Shared->PlaceholderAssignments)
     {
-        const ECS::EntityHandle e = kv.second.Placeholder.Resolve(world);
-        if (e.IsValid())
-            out.emplace_back(kv.first, e);
+        for (const auto& entry : kv.second)
+        {
+            const ECS::EntityHandle e = entry.Placeholder.Resolve(world);
+            if (e.IsValid())
+                out.emplace_back(kv.first, e);
+        }
     }
 
     // A fresh drop starts via StartDownloadForPlaceholder, which carries the
@@ -859,47 +876,65 @@ void PolyhavenDownloadManager::AssignPlaceholder(const std::string& slug,
         return;
     }
 
-    // Destroying a superseded placeholder prevents an orphaned "(downloading...)"
-    // entity: when the same asset is registered a second time before its first
-    // download finishes, PollAndProcess replaces only the latest placeholder, so
-    // the earlier one would otherwise linger in the scene forever.
-    const ECS::EntityHandle keep = entity;
-    auto destroySuperseded = [&](const ScopedEntity& prev)
-    {
-        if (!world)
-            return;
-        const ECS::EntityHandle old = prev.Resolve(world);
-        if (old.IsValid() && old != keep)
-            world->DestroyEntityImmediate(old);
-    };
-
-    // Download still in progress — store in the durable map so PollAndProcess
-    // picks up the correct entity when the download finishes.
-    auto existing = m_Shared->PlaceholderAssignments.find(slug);
-    if (existing != m_Shared->PlaceholderAssignments.end())
-        destroySuperseded(existing->second.Placeholder);
-
-    PlaceholderAssignment& assignment = m_Shared->PlaceholderAssignments[slug];
+    // Keep every placeholder dropped while a download is in flight so placing the
+    // same online asset multiple times spawns one instance per drop rather than
+    // destroying earlier placeholders.
+    PlaceholderAssignment assignment{};
     assignment.Placeholder = ScopedEntity::Capture(entity, TargetWorld());
     std::memcpy(assignment.savedTransform, savedTransform, sizeof(assignment.savedTransform));
 
-    // Also update m_Shared->Active and m_Shared->Completed for consistency with status queries.
-    for (auto& r : m_Shared->Active)
-    {
-        if (r.slug == slug)
-        {
-            destroySuperseded(r.Placeholder);
-            r.Placeholder = assignment.Placeholder;
-            std::memcpy(r.savedTransform, assignment.savedTransform, sizeof(r.savedTransform));
-            return;
-        }
-    }
     for (auto& c : m_Shared->Completed)
     {
         if (c.slug == slug)
         {
-            c.Placeholder = assignment.Placeholder;
-            std::memcpy(c.savedTransform, assignment.savedTransform, sizeof(c.savedTransform));
+            if (!c.Placeholder.WasRecorded())
+            {
+                c.Placeholder = assignment.Placeholder;
+                std::memcpy(c.savedTransform, assignment.savedTransform, sizeof(c.savedTransform));
+            }
+            else if (c.Placeholder.Resolve(world) != entity)
+            {
+                CompletedDownload copy = c;
+                copy.Placeholder = assignment.Placeholder;
+                std::memcpy(copy.savedTransform, assignment.savedTransform, sizeof(copy.savedTransform));
+                m_Shared->Completed.push_back(std::move(copy));
+            }
+            return;
+        }
+    }
+
+    auto& list = m_Shared->PlaceholderAssignments[slug];
+    const bool alreadyListed = std::any_of(
+        list.begin(), list.end(),
+        [world, entity](const PlaceholderAssignment& existing) { return existing.Placeholder.Resolve(world) == entity; });
+    if (!alreadyListed)
+        list.push_back(assignment);
+
+    // Preserve any distinct placeholder already attached directly to the active request
+    // by moving it into the list before storing the latest handle.
+    for (auto& r : m_Shared->Active)
+    {
+        if (r.slug == slug)
+        {
+            const ECS::EntityHandle existingHandle = r.Placeholder.Resolve(world);
+            if (existingHandle.IsValid() && existingHandle != entity)
+            {
+                const bool prevListed = std::any_of(
+                    list.begin(), list.end(),
+                    [world, existingHandle](const PlaceholderAssignment& existing) { return existing.Placeholder.Resolve(world) == existingHandle; });
+                if (!prevListed)
+                {
+                    PlaceholderAssignment prev{};
+                    prev.Placeholder = r.Placeholder;
+                    std::memcpy(prev.savedTransform, r.savedTransform, sizeof(prev.savedTransform));
+                    list.insert(list.begin(), prev);
+                }
+            }
+            if (list.size() == 1)
+            {
+                r.Placeholder = assignment.Placeholder;
+                std::memcpy(r.savedTransform, assignment.savedTransform, sizeof(r.savedTransform));
+            }
             return;
         }
     }

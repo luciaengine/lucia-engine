@@ -260,7 +260,9 @@ private:
         uint32_t NextId = 1;
         std::vector<DownloadRequest> Active;
         std::vector<CompletedDownload> Completed;
-        std::unordered_map<std::string, PlaceholderAssignment> PlaceholderAssignments;
+        // Multiple drops of the same slug while its download is in flight share one
+        // transfer and each placeholder is replaced with its own model instance.
+        std::unordered_map<std::string, std::vector<PlaceholderAssignment>> PlaceholderAssignments;
         std::unordered_map<std::string, CompletedDownload> CompletedSlugs;
         std::unordered_map<std::string, MultiTextureAssignment> MultiTextureAssignments;
         std::unordered_map<std::string, HDRISkyboxAssignment> HDRISkyboxAssignments;
