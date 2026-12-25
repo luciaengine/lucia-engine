@@ -1024,6 +1024,15 @@ TEST(AssetSourceLodPolicyTest, SourceAutoGenerateModelLodsDisablesGlobalFallback
     std::filesystem::remove_all(rootBase, ec);
 }
 
+TEST(ProcThreeTreeMaterialsTest, FoliageRuntimeMaterialKeepsDistantLeavesWithoutSilhouetteDissolve)
+{
+    const MaterialDocument leafDoc = MakeFoliageRuntimeMaterialShape();
+    const auto it = leafDoc.properties.find("silhouetteBranchBlend");
+    ASSERT_NE(it, leafDoc.properties.end());
+    ASSERT_TRUE(std::holds_alternative<float>(it->second));
+    EXPECT_FLOAT_EQ(std::get<float>(it->second), 0.0f);
+}
+
 TEST(ProcThreeTreeNativeTest, GeometryOnlyPreviewSkipsTextureSynthesis)
 {
     GenerationOptions geomOpts{};

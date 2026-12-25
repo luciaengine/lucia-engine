@@ -52,6 +52,8 @@ MaterialDocument MakeFoliageRuntimeMaterialShape()
     doc.properties["bothFaces"] = 0.0f;
     doc.properties["useVertexColor"] = 0.0f;
     doc.properties["unlit"] = 0.0f;
+    // Keep coverage-preserved foliage mips intact at distance instead of dissolving leaves by footprint.
+    doc.properties["silhouetteBranchBlend"] = 0.0f;
     doc.properties["windStrength"] = std::vector<float>{0.0f, 0.0f, 0.0f, 0.0f};
     doc.properties["windParams"] = std::vector<float>{1.0f, 1.0f, 10.0f, 0.0f};
     doc.properties["useSceneWindVolumes"] = 1.0f;

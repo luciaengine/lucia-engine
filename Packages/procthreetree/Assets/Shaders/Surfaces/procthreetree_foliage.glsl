@@ -21,7 +21,7 @@
 // @property float bothFaces default=0.0
 // @property float useVertexColor default=0.0
 // @property float unlit default=0.0
-// @property float silhouetteBranchBlend default=1.0
+// @property float silhouetteBranchBlend default=0.0
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {

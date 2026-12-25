@@ -368,8 +368,13 @@ bool UIManager::DispatchMouseButtonRelease()
                  : false;
 
     // Commit any active drag/drop session on mouse up (after the UI event bubbles).
+    // Refresh hover at the release pointer first so a fast drag that crossed into a
+    // target on the same frame as MouseUp never commits against a stale null target.
     if (m_DragDrop && m_DragDrop->IsDragging())
     {
+        UIElement* dropLeaf = IsMousePositionKnown() ? FindPointerTargetAt(m_MouseX, m_MouseY) : nullptr;
+        UIElement* hoverForDrop = dropLeaf ? dropLeaf : m_Hovered;
+        m_DragDrop->UpdateHover(hoverForDrop, m_MouseX, m_MouseY, m_Modifiers.Mask());
         m_DragDrop->CommitDrop(m_Modifiers.Mask());
     }
 

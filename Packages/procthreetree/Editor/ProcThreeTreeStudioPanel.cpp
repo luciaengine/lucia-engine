@@ -1322,11 +1322,13 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEven
     if (itemIdx < 0 || static_cast<size_t>(itemIdx) >= m_FilteredItems.size())
         return;
 
-    if (auto* list = m_LibList.Get())
-    {
-        if (UIManager* ui = list->GetOwnerManager())
-            ui->FocusElement(list);
-    }
+    PostSafeAction([this]() {
+        if (auto* list = m_LibList.Get())
+        {
+            if (UIManager* ui = list->GetOwnerManager())
+                ui->FocusElement(list);
+        }
+    });
 
     const std::string& species = m_FilteredItems[static_cast<size_t>(itemIdx)].Name;
     const bool shift = (e.Mods & Input::kModShift) != 0;
@@ -1390,12 +1392,15 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseDown(size_t slotIdx, UIEven
         }
     }
 
+    const float px = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowX : e.X;
+    const float py = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowY : e.Y;
     m_DragCandidate = true;
     m_DragStartedThisGesture = false;
     m_DragSlotIndex = slotIdx;
-    m_DragStartX = e.X;
-    m_DragStartY = e.Y;
+    m_DragStartX = px;
+    m_DragStartY = py;
     e.Capture(m_CatalogPool[slotIdx].Root);
+    e.Stop();
 }
 
 void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseMove(size_t slotIdx, UIEvent& e)
@@ -1403,8 +1408,10 @@ void ProcThreeTreeStudioPanel::HandleCatalogSlotMouseMove(size_t slotIdx, UIEven
     if (!m_DragCandidate || m_DragStartedThisGesture || m_DragSlotIndex != slotIdx ||
         slotIdx >= m_CatalogPool.size())
         return;
-    const float dx = e.X - m_DragStartX;
-    const float dy = e.Y - m_DragStartY;
+    const float px = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowX : e.X;
+    const float py = (e.WindowX != 0.0f || e.WindowY != 0.0f) ? e.WindowY : e.Y;
+    const float dx = px - m_DragStartX;
+    const float dy = py - m_DragStartY;
     if (dx * dx + dy * dy < kLibraryDragThresholdPx * kLibraryDragThresholdPx)
         return;
 
@@ -1852,12 +1859,6 @@ void ProcThreeTreeStudioPanel::ApplyPreviewGlbOnUiThread(uint64_t seq, const std
 void ProcThreeTreeStudioPanel::RequestPresetPreview(const std::string& species)
 {
     const std::string variant = GetActiveVariant();
-    std::string recipeJson;
-    std::string err;
-    if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(
-            species, BuildVariantOverridesJson(variant), recipeJson, err))
-        return;
-
     const uint64_t seq = ++m_PreviewRequestSeq;
     const std::filesystem::path cached =
         ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(species, variant);
@@ -1871,7 +1872,7 @@ void ProcThreeTreeStudioPanel::RequestPresetPreview(const std::string& species)
     EnsurePreviewWorkerStarted();
     {
         std::lock_guard<std::mutex> lock(m_PreviewMutex);
-        m_PendingPreview = PreviewRequest{seq, species, variant, std::move(recipeJson)};
+        m_PendingPreview = PreviewRequest{seq, species, variant, {}};
     }
     m_PreviewCv.notify_one();
 }
