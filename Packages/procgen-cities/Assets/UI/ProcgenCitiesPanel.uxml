@@ -1,0 +1,19 @@
+<UIElement class="procgen-cities-root">
+  <UIElement class="procgen-cities-header">
+    <Label id="ProcgenCitiesTitle" class="procgen-cities-title" text="Procgen Cities" />
+    <Button id="ProcgenCitiesRegenerateButton" class="small secondary" text="Regenerate" tooltip="Rebuild the procedural city preview from current parameters" />
+    <Button id="ProcgenCitiesResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default procedural city parameters" />
+  </UIElement>
+  <Label id="ProcgenCitiesSubtitle" class="procgen-cities-subtitle" text="Tensor-field roads, block lot filling, lane graphs, building grammars, irregular quad grids, and modular voxel assembly." />
+  <UIElement class="procgen-cities-metrics-card">
+    <Label id="ProcgenCitiesMetricsRoads" class="procgen-cities-metric-line" text="Roads: 0 segments, 0 intersections" />
+    <Label id="ProcgenCitiesMetricsBlocks" class="procgen-cities-metric-line" text="Urban: 0 blocks, 0 lots, 0 buildings" />
+    <Label id="ProcgenCitiesMetricsLanes" class="procgen-cities-metric-line" text="Lanes: 0 lanes, 0 connectors, 0 crosswalks" />
+    <Label id="ProcgenCitiesMetricsGeometry" class="procgen-cities-metric-summary" text="Grid &amp; Assembly: 0 quads, 0 modules" />
+  </UIElement>
+  <UIElement class="procgen-cities-scroll-host">
+    <ScrollView id="ProcgenCitiesScroll" class="inspector-scrollview">
+      <UIElement id="ProcgenCitiesFields" class="procgen-cities-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

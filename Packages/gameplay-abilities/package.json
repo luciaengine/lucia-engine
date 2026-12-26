@@ -1,0 +1,26 @@
+{
+  "name": "gameplay-abilities",
+  "version": "0.1.0",
+  "displayName": "Gameplay Abilities",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Hierarchical gameplay tags, stacked attribute modifiers, instant/duration/periodic/infinite effects, tag-gated ability specs, and compiled visual ability graphs with automatic numeric type coercion.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "GameplayAbilities",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "GameplayAbilities.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

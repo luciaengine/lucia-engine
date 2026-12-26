@@ -1,0 +1,26 @@
+{
+  "name": "garment-cloth",
+  "version": "0.1.0",
+  "displayName": "Garment Cloth",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Automatic cloth rig building, proxy mesh skinning, hand-cloth interaction probes, and constrained Delaunay sewing pattern triangulation powered by Vertex Block Descent.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "GarmentCloth",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "GarmentCloth.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

@@ -1,0 +1,172 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/world_pos_depth.glsl"
+
+// Clean-room Radiance Cascades interval ray-march compute pass (Vulkan GLSL 450).
+// Traces a constant-size 2D atlas of probe intervals [tStart, tEnd] against scene
+// depth/world-position and scene color, outputting vec4(radiance.rgb, transmittance).
+// Transmittance = 1.0 indicates an open miss for coarse-to-fine merge; 0.0 indicates occlusion.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uDepthOrWorldPosTex;
+layout(set = 0, binding = 1) uniform sampler2D uNormalTex;
+layout(set = 0, binding = 2) uniform sampler2D uSceneColorTex;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D oCascadeOut;
+
+layout(std140, set = 0, binding = 4) uniform RadianceCascadesParamsBlock
+{
+    mat4 viewProj;
+    mat4 invViewProj;
+    vec4 cameraPosAndBaseSpacing; // xyz = cameraPos, w = baseProbeSpacing
+    vec4 skyRadianceAndMaxDist;   // xyz = skyRadiance, w = maxTraceDistance
+    vec4 intervalParams;          // x = baseIntervalLength, y = intervalBranching, z = overlap, w = rayBias
+    uvec4 screenAndCascades;      // xy = screenSize, z = cascadeCount, w = baseRayCount
+    vec4 traceFlags;              // x = raySteps, y = depthThickness, z = useDepth, w = is3D
+    vec4 colorParams;             // x = radianceClamp, y = giIntensity, z = frameIndex, w = pad
+} uParams;
+
+layout(push_constant) uniform PushConstants
+{
+    uint cascadeIndex;
+    uint cascadeCount;
+    uint probeGridX;
+    uint probeGridY;
+    uint raysPerProbe;
+    uint upperProbeGridX;
+    uint upperProbeGridY;
+    uint upperRaysPerProbe;
+    float tStart;
+    float tEnd;
+    float probeSpacing;
+    uint atlasWidth;
+} pc;
+
+const float kTwoPi = 6.28318530717958647692;
+
+float GE_RC_SanitizeFloat(float value, float maxVal)
+{
+    if (!(value >= 0.0))
+        return 0.0;
+    if (value > maxVal)
+        return maxVal;
+    return value;
+}
+
+vec3 GE_RC_SanitizeRadiance(vec3 radiance, float maxVal)
+{
+    return vec3(
+        GE_RC_SanitizeFloat(radiance.x, maxVal),
+        GE_RC_SanitizeFloat(radiance.y, maxVal),
+        GE_RC_SanitizeFloat(radiance.z, maxVal));
+}
+
+vec2 GE_RC_ProbeDirection2D(uint rayIndex, uint rayCount)
+{
+    float safeCount = float(max(rayCount, 1u));
+    float angle = (float(rayIndex) + 0.5) / safeCount * kTwoPi;
+    return vec2(cos(angle), sin(angle));
+}
+
+vec3 GE_RC_SkyRadiance(vec2 rayDir)
+{
+    float upFactor = clamp(0.5 - 0.5 * rayDir.y, 0.0, 1.0);
+    float horizonTint = mix(0.65, 1.15, upFactor);
+    return uParams.skyRadianceAndMaxDist.xyz * horizonTint;
+}
+
+void main()
+{
+    uvec2 texel = gl_GlobalInvocationID.xy;
+    uint raySide = max(1u, uint(floor(sqrt(float(max(pc.raysPerProbe, 1u))) + 0.5)));
+    uint atlasHeight = pc.probeGridY * raySide;
+    if (texel.x >= pc.atlasWidth || texel.y >= atlasHeight)
+        return;
+
+    uvec2 probeCoord = texel / raySide;
+    uvec2 rayCoord = texel - probeCoord * raySide;
+    if (probeCoord.x >= pc.probeGridX || probeCoord.y >= pc.probeGridY)
+    {
+        imageStore(oCascadeOut, ivec2(texel), vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+
+    uint rayIndex = rayCoord.y * raySide + rayCoord.x;
+    vec2 rayDir = GE_RC_ProbeDirection2D(rayIndex, pc.raysPerProbe);
+    float radClamp = max(uParams.colorParams.x, 0.01);
+    bool isTopCascade = (pc.cascadeIndex + 1u >= pc.cascadeCount);
+
+    uvec2 screenSize = max(uParams.screenAndCascades.xy, uvec2(1u));
+    vec2 screenSizeF = vec2(screenSize);
+    vec2 probePx = (vec2(probeCoord) + vec2(0.5)) * pc.probeSpacing;
+    vec2 probeUV = probePx / screenSizeF;
+
+    if (!GE_ViewportUVInside(probeUV))
+    {
+        vec3 missRad = isTopCascade ? GE_RC_SanitizeRadiance(GE_RC_SkyRadiance(rayDir), radClamp) : vec3(0.0);
+        imageStore(oCascadeOut, ivec2(texel), vec4(missRad, isTopCascade ? 0.0 : 1.0));
+        return;
+    }
+
+    bool useDepth = (uParams.traceFlags.z > 0.5);
+    vec3 cameraPos = uParams.cameraPosAndBaseSpacing.xyz;
+    ivec2 probeIpx = clamp(ivec2(floor(probePx)), ivec2(0), ivec2(screenSize) - ivec2(1));
+    vec4 probeWorldPosDepth = GE_FetchWorldPosDepth(
+        uDepthOrWorldPosTex, probeIpx, screenSize, uParams.invViewProj, cameraPos, useDepth);
+    vec3 probeNormal = texture(uNormalTex, probeUV).xyz;
+
+    if (probeWorldPosDepth.w <= 1e-4 || dot(probeNormal, probeNormal) < 1e-4)
+    {
+        vec3 skyRad = isTopCascade ? GE_RC_SanitizeRadiance(GE_RC_SkyRadiance(rayDir), radClamp) : vec3(0.0);
+        imageStore(oCascadeOut, ivec2(texel), vec4(skyRad, isTopCascade ? 0.0 : 1.0));
+        return;
+    }
+
+    uint stepCount = clamp(uint(floor(uParams.traceFlags.x + 0.5)), 1u, 64u);
+    float rayBias = max(uParams.intervalParams.w, 0.0);
+    float tStart = max(pc.tStart, pc.cascadeIndex == 0u ? max(rayBias, 0.5) : 0.0);
+    float tEnd = max(pc.tEnd, tStart + 1e-3);
+    float dt = (tEnd - tStart) / float(stepCount);
+    float thickness = max(uParams.traceFlags.y, 0.05);
+    float probeDepth = probeWorldPosDepth.w;
+
+    vec3 outRadiance = vec3(0.0);
+    float outTransmittance = 1.0;
+
+    for (uint s = 0u; s < stepCount; ++s)
+    {
+        float t = tStart + (float(s) + 0.5) * dt;
+        vec2 samplePx = probePx + rayDir * t;
+        vec2 sampleUV = samplePx / screenSizeF;
+
+        if (!GE_ViewportUVInside(sampleUV))
+            break;
+
+        ivec2 sampleIpx = clamp(ivec2(floor(samplePx)), ivec2(0), ivec2(screenSize) - ivec2(1));
+        vec4 sampleWorldPosDepth = GE_FetchWorldPosDepth(
+            uDepthOrWorldPosTex, sampleIpx, screenSize, uParams.invViewProj, cameraPos, useDepth);
+        if (sampleWorldPosDepth.w <= 1e-4)
+            continue;
+
+        float depthDelta = abs(sampleWorldPosDepth.w - probeDepth);
+        float maxRelativeDelta = thickness + 0.12 * max(probeDepth, 1.0);
+        bool isOccluder = (sampleWorldPosDepth.w + 1e-3 < probeDepth) || (depthDelta <= maxRelativeDelta);
+
+        if (isOccluder && s > 0u)
+        {
+            vec3 sceneColor = texture(uSceneColorTex, sampleUV).rgb;
+            outRadiance = GE_RC_SanitizeRadiance(sceneColor, radClamp);
+            outTransmittance = 0.0;
+            break;
+        }
+    }
+
+    if (isTopCascade && outTransmittance > 0.0)
+    {
+        outRadiance = GE_RC_SanitizeRadiance(GE_RC_SkyRadiance(rayDir), radClamp);
+        outTransmittance = 0.0;
+    }
+
+    imageStore(oCascadeOut, ivec2(texel), vec4(outRadiance, clamp(outTransmittance, 0.0, 1.0)));
+}

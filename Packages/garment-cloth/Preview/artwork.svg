@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="gc-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111726"/>
+      <stop offset="0.55" stop-color="#192136"/>
+      <stop offset="1" stop-color="#271C3B"/>
+    </linearGradient>
+    <linearGradient id="gc-flow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5FD4E8"/>
+      <stop offset="0.5" stop-color="#8FB8FF"/>
+      <stop offset="1" stop-color="#C084FC"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#gc-canvas)"/>
+  <g fill="none" stroke="#8FB8FF" stroke-opacity="0.14" stroke-width="1.5">
+    <path d="M40 310h560M40 250h560M40 190h560M40 130h560"/>
+    <path d="M120 60v280M220 60v280M320 60v280M420 60v280M520 60v280"/>
+  </g>
+  <g transform="translate(88 106)">
+    <rect width="144" height="164" rx="14" fill="#171E30" stroke="#5FD4E8" stroke-opacity="0.4"/>
+    <polygon points="36,24 108,24 124,140 20,140" fill="#5FD4E8" fill-opacity="0.12" stroke="#5FD4E8" stroke-width="2"/>
+    <path d="M36 24l36 58 36-58M28 82h88M72 82l-52 58M72 82l52 58M72 82v58" stroke="#8FB8FF" stroke-opacity="0.7" stroke-width="1.4"/>
+    <circle cx="36" cy="24" r="4" fill="#5FD4E8"/>
+    <circle cx="108" cy="24" r="4" fill="#5FD4E8"/>
+    <circle cx="72" cy="82" r="4" fill="#C084FC"/>
+    <circle cx="20" cy="140" r="3.5" fill="#5FD4E8"/>
+    <circle cx="124" cy="140" r="3.5" fill="#5FD4E8"/>
+  </g>
+  <path d="M258 188h36" stroke="url(#gc-flow)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M286 179l12 9-12 9" fill="none" stroke="url(#gc-flow)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(320 106)">
+    <rect width="144" height="164" rx="14" fill="#171E30" stroke="#C084FC" stroke-opacity="0.4"/>
+    <path d="M34 26Q72 34 110 26Q126 88 118 140Q72 150 26 140Q18 88 34 26Z" fill="#C084FC" fill-opacity="0.16" stroke="#C084FC" stroke-width="2.2"/>
+    <path d="M52 29Q56 86 48 142M72 31Q74 88 72 146M92 29Q90 86 96 142" fill="none" stroke="#5FD4E8" stroke-opacity="0.7" stroke-width="1.4"/>
+    <circle cx="108" cy="88" r="16" fill="#5FD4E8" fill-opacity="0.15" stroke="#5FD4E8" stroke-width="2" stroke-dasharray="4 3"/>
+    <path d="M104 88h-18" stroke="#5FD4E8" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M92 82l-7 6 7 6" fill="none" stroke="#5FD4E8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(490 106)">
+    <rect width="74" height="164" rx="14" fill="#171E30" stroke="#8FB8FF" stroke-opacity="0.35"/>
+    <rect x="14" y="22" width="46" height="18" rx="4" fill="#5FD4E8"/>
+    <rect x="14" y="50" width="46" height="18" rx="4" fill="#77BDFB"/>
+    <rect x="14" y="78" width="46" height="18" rx="4" fill="#A78BFA"/>
+    <rect x="14" y="106" width="46" height="36" rx="6" fill="#2A2444" stroke="#8FB8FF" stroke-opacity="0.3"/>
+  </g>
+  <g transform="translate(190 310)">
+    <rect width="260" height="36" rx="18" fill="#1D243B" stroke="#8FB8FF" stroke-opacity="0.28"/>
+    <text x="130" y="23" text-anchor="middle" fill="#E6ECFF" font-family="sans-serif" font-size="14" font-weight="600">Garment Cloth &amp; VBD Rig</text>
+  </g>
+</svg>

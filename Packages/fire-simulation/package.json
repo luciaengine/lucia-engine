@@ -1,0 +1,26 @@
+{
+  "name": "fire-simulation",
+  "version": "0.1.0",
+  "displayName": "Fire Simulation",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room volumetric fire rendering and 60 Hz double-buffered fire-spread simulation. Features sheared bounding-box ray integration with blackbody color ramps, per-cell fuel and moisture dynamics, semi-Lagrangian smoke advection, wind drift, deterministic ember hops, and an Editor tuning panel.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "fire-simulation-runtime",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "fire-simulation-editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

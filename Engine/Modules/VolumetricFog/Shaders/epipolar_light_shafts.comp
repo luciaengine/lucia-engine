@@ -1,0 +1,535 @@
+#version 450
+
+// Clean-room epipolar light shaft compute shader matching EpipolarLightShafts.cpp.
+// Design reference: https://blueprintbin.com/epipolar-light-shafts (MIT, clean-room).
+//
+// Stage dispatch (uParams.stage):
+//   0 = Build epipolar slice rays fanning from screen-space light position across viewport borders.
+//   1 = Reduce one level of the per-slice 1D min/max shadow-depth skip pyramid.
+//   2 = Hierarchical skip-tree raymarch with closed-form uniform-step Beer-Lambert integration.
+//   3 = Depth-aware bilateral upsample back to screen coordinates.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform EpipolarParams
+{
+    vec4 uLightScreen;     // xy = lightUv, z = behindSign (+1/-1), w = lightOnScreen (0/1)
+    vec4 uLightColorInt;   // rgb = lightColor, w = lightIntensity
+    vec4 uShaftParams;     // x = maxRayDistance, y = extinction, z = scatteringStrength, w = anisotropy
+    vec4 uFilterParams;    // x = shadowBias, y = depthBreakThreshold, z = bilateralSigmaDepth, w = phaseValue
+    uvec4 uDims;           // x = sliceCount, y = samplesPerSlice, z = screenWidth, w = screenHeight
+    uvec4 uTreeParams;     // x = levelIndex, y = levelInputOffset, z = levelOutputOffset, w = levelOutputSize
+    uvec4 uDispatch;       // x = stage, y = skipTreeMinLevel, z = treeLevelCount, w = enableSkipTree
+} uParams;
+
+struct EpipolarSliceGpu
+{
+    vec4 startEndUv;   // xy = startUv, zw = endUv
+    vec4 dirLenValid;  // xy = direction, z = length, w = valid (0/1)
+};
+
+// vec4(minShadowDepth, maxShadowDepth, minRayDepth, maxRayDepth)
+layout(set = 0, binding = 1, std430) buffer EpipolarSliceBuffer
+{
+    EpipolarSliceGpu uSlices[];
+};
+
+layout(set = 0, binding = 2, std430) buffer EpipolarPyramidBuffer
+{
+    vec4 uPyramidNodes[];
+};
+
+// vec4(inScattering.rgb, sceneDepth)
+layout(set = 0, binding = 3, std430) buffer EpipolarSampleBuffer
+{
+    vec4 uEpipolarSamples[];
+};
+
+layout(set = 0, binding = 4) uniform sampler2D uSceneDepth;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uOutputRadiance;
+
+const float kEpsilon = 1.0e-6;
+
+float WrapPerimeter(float perimeterT)
+{
+    float wrapped = mod(perimeterT, 4.0);
+    return (wrapped < 0.0) ? (wrapped + 4.0) : wrapped;
+}
+
+vec2 ViewportPerimeterPoint(float perimeterT)
+{
+    float t = WrapPerimeter(perimeterT);
+    if (t < 1.0)
+        return vec2(t, 0.0);
+    if (t < 2.0)
+        return vec2(1.0, t - 1.0);
+    if (t < 3.0)
+        return vec2(3.0 - t, 1.0);
+    return vec2(0.0, 4.0 - t);
+}
+
+float ViewportPointToPerimeter(vec2 borderUv)
+{
+    vec2 p = clamp(borderUv, vec2(0.0), vec2(1.0));
+    float dBottom = p.y;
+    float dRight = 1.0 - p.x;
+    float dTop = 1.0 - p.y;
+    float dLeft = p.x;
+
+    float best = dBottom;
+    float t = p.x;
+    if (dRight < best)
+    {
+        best = dRight;
+        t = 1.0 + p.y;
+    }
+    if (dTop < best)
+    {
+        best = dTop;
+        t = 2.0 + (1.0 - p.x);
+    }
+    if (dLeft < best)
+    {
+        t = 3.0 + (1.0 - p.y);
+    }
+    return WrapPerimeter(t);
+}
+
+bool IntersectRayWithUnitViewport(vec2 origin, vec2 dir, out float outEnter, out float outExit)
+{
+    float tMin = -1.0e30;
+    float tMax = 1.0e30;
+
+    if (abs(dir.x) <= 1.0e-8)
+    {
+        if (origin.x < 0.0 || origin.x > 1.0)
+            return false;
+    }
+    else
+    {
+        float invDx = 1.0 / dir.x;
+        float t0 = (0.0 - origin.x) * invDx;
+        float t1 = (1.0 - origin.x) * invDx;
+        tMin = max(tMin, min(t0, t1));
+        tMax = min(tMax, max(t0, t1));
+    }
+
+    if (abs(dir.y) <= 1.0e-8)
+    {
+        if (origin.y < 0.0 || origin.y > 1.0)
+            return false;
+    }
+    else
+    {
+        float invDy = 1.0 / dir.y;
+        float t0 = (0.0 - origin.y) * invDy;
+        float t1 = (1.0 - origin.y) * invDy;
+        tMin = max(tMin, min(t0, t1));
+        tMax = min(tMax, max(t0, t1));
+    }
+
+    outEnter = tMin;
+    outExit = tMax;
+    return tMax >= tMin;
+}
+
+void AccumulateUniformSpan(
+    float visibility,
+    uint spanCount,
+    float stepLength,
+    float extinction,
+    vec3 baseSource,
+    inout float ioTransmittance,
+    inout vec3 ioScattering)
+{
+    if (spanCount == 0u || ioTransmittance <= 0.0)
+        return;
+
+    float sigmaDs = max(extinction, 0.0) * max(stepLength, 0.0);
+    float stepT = exp(-sigmaDs);
+    float spanT = exp(-sigmaDs * float(spanCount));
+
+    if (visibility > 0.0)
+    {
+        float weightSum;
+        if (sigmaDs < 1.0e-5)
+        {
+            weightSum = stepLength * float(spanCount);
+        }
+        else
+        {
+            float denom = 1.0 - stepT;
+            weightSum = (denom > 1.0e-12)
+                ? (stepLength * ((1.0 - spanT) / denom))
+                : (stepLength * float(spanCount));
+        }
+        ioScattering += baseSource * (ioTransmittance * visibility * weightSum);
+    }
+
+    ioTransmittance *= spanT;
+}
+
+void StageBuildSlices(uint sliceIdx)
+{
+    uint sliceCount = uParams.uDims.x;
+    if (sliceIdx >= sliceCount)
+        return;
+
+    vec2 lightUv = uParams.uLightScreen.xy;
+    float behindSign = uParams.uLightScreen.z;
+    bool lightOnScreen = (uParams.uLightScreen.w > 0.5);
+
+    float perimeterT = (float(sliceIdx) + 0.5) / float(sliceCount) * 4.0;
+    vec2 borderUv = ViewportPerimeterPoint(perimeterT);
+
+    EpipolarSliceGpu slice;
+    slice.startEndUv = vec4(0.0);
+    slice.dirLenValid = vec4(1.0, 0.0, 0.0, 0.0);
+
+    if (lightOnScreen)
+    {
+        vec2 delta = borderUv - lightUv;
+        float len = length(delta);
+        vec2 dir = (len > kEpsilon) ? (delta / len) : vec2(1.0, 0.0);
+        slice.startEndUv = vec4(lightUv, borderUv);
+        slice.dirLenValid = vec4(dir, len, 1.0);
+    }
+    else
+    {
+        vec2 rawDir = (borderUv - lightUv) * behindSign;
+        float rawLen = length(rawDir);
+        if (rawLen > kEpsilon)
+        {
+            vec2 unitDir = rawDir / rawLen;
+            float tEnter = 0.0;
+            float tExit = 0.0;
+            if (IntersectRayWithUnitViewport(lightUv, unitDir, tEnter, tExit))
+            {
+                float clampedEnter = max(tEnter, 0.0);
+                if (tExit > clampedEnter + kEpsilon)
+                {
+                    vec2 startUv = clamp(lightUv + unitDir * clampedEnter, vec2(0.0), vec2(1.0));
+                    vec2 endUv = clamp(lightUv + unitDir * tExit, vec2(0.0), vec2(1.0));
+                    vec2 delta = endUv - startUv;
+                    float len = length(delta);
+                    if (len > kEpsilon)
+                    {
+                        slice.startEndUv = vec4(startUv, endUv);
+                        slice.dirLenValid = vec4(delta / len, len, 1.0);
+                    }
+                }
+            }
+        }
+    }
+
+    uSlices[sliceIdx] = slice;
+}
+
+void StageReducePyramid(uint globalIdx)
+{
+    uint outSize = uParams.uTreeParams.w;
+    uint sliceCount = uParams.uDims.x;
+    uint totalOutputs = sliceCount * outSize;
+    if (globalIdx >= totalOutputs)
+        return;
+
+    uint sliceIdx = globalIdx / outSize;
+    uint nodeIdx = globalIdx % outSize;
+    uint inStride = outSize * 2u;
+
+    uint inBase = uParams.uTreeParams.y + sliceIdx * inStride + nodeIdx * 2u;
+    vec4 a = uPyramidNodes[inBase];
+    vec4 b = uPyramidNodes[inBase + 1u];
+
+    uint outBase = uParams.uTreeParams.z + globalIdx;
+    uPyramidNodes[outBase] = vec4(
+        min(a.x, b.x),
+        max(a.y, b.y),
+        min(a.z, b.z),
+        max(a.w, b.w));
+}
+
+void StageRaymarchSkipTree(uint sliceIdx)
+{
+    uint sliceCount = uParams.uDims.x;
+    uint sampleCount = uParams.uDims.y;
+    if (sliceIdx >= sliceCount || sampleCount == 0u)
+        return;
+
+    EpipolarSliceGpu slice = uSlices[sliceIdx];
+    if (slice.dirLenValid.w < 0.5)
+    {
+        for (uint i = 0u; i < sampleCount; ++i)
+            uEpipolarSamples[sliceIdx * sampleCount + i] = vec4(0.0, 0.0, 0.0, -1.0);
+        return;
+    }
+
+    float maxRayDist = uParams.uShaftParams.x;
+    float extinction = uParams.uShaftParams.y;
+    float scattering = uParams.uShaftParams.z;
+    float shadowBias = uParams.uFilterParams.x;
+    float phaseVal = max(uParams.uFilterParams.w, 0.0);
+    vec3 baseSource = max(uParams.uLightColorInt.rgb, vec3(0.0))
+        * max(uParams.uLightColorInt.w, 0.0)
+        * max(scattering, 0.0)
+        * phaseVal;
+
+    float rayLen = min(maxRayDist, max(slice.dirLenValid.z * maxRayDist, kEpsilon));
+    float stepLength = rayLen / float(sampleCount);
+
+    // Explicit iterative stack traversal over the per-slice 1D min/max pyramid.
+    uint levelCount = max(uParams.uDispatch.z, 1u);
+    uint minSkipLevel = min(uParams.uDispatch.y, levelCount - 1u);
+    bool useSkip = (uParams.uDispatch.w != 0u);
+
+    // Base offsets assume compact binary layout per slice: 2 * sampleCount - 1 nodes.
+    uint sliceNodeBase = sliceIdx * (sampleCount * 2u - 1u);
+
+    uint stackLevel[16];
+    uint stackNode[16];
+    int stackTop = 0;
+    stackLevel[0] = levelCount - 1u;
+    stackNode[0] = 0u;
+
+    float transmittance = 1.0;
+    vec3 inScattering = vec3(0.0);
+
+    while (stackTop >= 0)
+    {
+        uint level = stackLevel[stackTop];
+        uint nodeIdx = stackNode[stackTop];
+        --stackTop;
+
+        uint span = 1u << level;
+        uint rangeStart = nodeIdx * span;
+        if (rangeStart >= sampleCount)
+            continue;
+        uint validCount = min(rangeStart + span, sampleCount) - rangeStart;
+
+        // Compute compact level offset: leaves at level 0 occupy [0, sampleCount).
+        uint levelOffset = 0u;
+        uint lvlSize = sampleCount;
+        for (uint l = 0u; l < level; ++l)
+        {
+            levelOffset += lvlSize;
+            lvlSize = max(lvlSize >> 1u, 1u);
+        }
+
+        vec4 node = uPyramidNodes[sliceNodeBase + levelOffset + nodeIdx];
+        if (useSkip && level >= minSkipLevel && validCount > 1u)
+        {
+            if (node.w <= node.x + shadowBias)
+            {
+                float preT = transmittance;
+                vec3 preScat = inScattering;
+                for (uint k = 0u; k < validCount; ++k)
+                {
+                    float sampleT = preT;
+                    vec3 sampleScat = preScat;
+                    AccumulateUniformSpan(1.0, k + 1u, stepLength, extinction, baseSource, sampleT, sampleScat);
+                    uint sIdx = rangeStart + k;
+                    float frac = float(sIdx) / float(max(sampleCount - 1u, 1u));
+                    vec2 uv = mix(slice.startEndUv.xy, slice.startEndUv.zw, frac);
+                    float sd = texelFetch(
+                        uSceneDepth,
+                        ivec2(clamp(uv * vec2(uParams.uDims.zw), vec2(0.0), vec2(uParams.uDims.zw - uvec2(1u)))),
+                        0).r;
+                    uEpipolarSamples[sliceIdx * sampleCount + sIdx] = vec4(sampleScat, sd);
+                    if (k + 1u == validCount)
+                    {
+                        transmittance = sampleT;
+                        inScattering = sampleScat;
+                    }
+                }
+                continue;
+            }
+            if (node.z > node.y + shadowBias)
+            {
+                AccumulateUniformSpan(0.0, validCount, stepLength, extinction, baseSource, transmittance, inScattering);
+                for (uint k = 0u; k < validCount; ++k)
+                {
+                    uint sIdx = rangeStart + k;
+                    float frac = float(sIdx) / float(max(sampleCount - 1u, 1u));
+                    vec2 uv = mix(slice.startEndUv.xy, slice.startEndUv.zw, frac);
+                    float sd = texelFetch(
+                        uSceneDepth,
+                        ivec2(clamp(uv * vec2(uParams.uDims.zw), vec2(0.0), vec2(uParams.uDims.zw - uvec2(1u)))),
+                        0).r;
+                    uEpipolarSamples[sliceIdx * sampleCount + sIdx] = vec4(inScattering, sd);
+                }
+                continue;
+            }
+        }
+
+        if (level == 0u)
+        {
+            float vis = (node.z <= node.x + shadowBias) ? 1.0 : 0.0;
+            AccumulateUniformSpan(vis, 1u, stepLength, extinction, baseSource, transmittance, inScattering);
+            float sampleDepth = texelFetch(
+                uSceneDepth,
+                ivec2(clamp(
+                    mix(slice.startEndUv.xy, slice.startEndUv.zw, float(rangeStart) / float(max(sampleCount - 1u, 1u)))
+                        * vec2(uParams.uDims.zw),
+                    vec2(0.0),
+                    vec2(uParams.uDims.zw - uvec2(1u)))),
+                0).r;
+            uEpipolarSamples[sliceIdx * sampleCount + rangeStart] = vec4(inScattering, sampleDepth);
+            continue;
+        }
+
+        // Push right first so left is popped and integrated strictly front-to-back.
+        if (stackTop + 2 < 16)
+        {
+            stackLevel[stackTop + 1] = level - 1u;
+            stackNode[stackTop + 1] = nodeIdx * 2u + 1u;
+            stackLevel[stackTop + 2] = level - 1u;
+            stackNode[stackTop + 2] = nodeIdx * 2u;
+            stackTop += 2;
+        }
+    }
+}
+
+int WrapSlice(int idx, int count)
+{
+    int r = idx % count;
+    return (r < 0) ? (r + count) : r;
+}
+
+float ComputeDepthWeight(float candidateDepth, float referenceDepth, float threshold, float sigma)
+{
+    float relDiff = abs(candidateDepth - referenceDepth) / max(abs(referenceDepth), 1.0e-4);
+    if (relDiff > threshold)
+        return 0.0;
+    float z = relDiff / max(sigma, 1.0e-4);
+    return exp(-0.5 * z * z);
+}
+
+void StageBilateralUpsample(uint globalIdx)
+{
+    uint width = uParams.uDims.z;
+    uint height = uParams.uDims.w;
+    uint totalPixels = width * height;
+    if (globalIdx >= totalPixels)
+        return;
+
+    uint px = globalIdx % width;
+    uint py = globalIdx / width;
+    vec2 uv = (vec2(px, py) + vec2(0.5)) / vec2(width, height);
+    float sceneDepth = texelFetch(uSceneDepth, ivec2(px, py), 0).r;
+
+    vec2 lightUv = uParams.uLightScreen.xy;
+    float behindSign = uParams.uLightScreen.z;
+    vec2 delta = uv - lightUv;
+    float dist = length(delta);
+
+    float sliceCoord = 0.0;
+    float sampleCoord = 0.0;
+    uint sliceCountU = uParams.uDims.x;
+    uint sampleCountU = uParams.uDims.y;
+    int sliceCount = int(sliceCountU);
+    int sampleCount = int(sampleCountU);
+
+    if (dist > kEpsilon)
+    {
+        vec2 rayDir = (delta / dist) * behindSign;
+        float tEnter = 0.0;
+        float tExit = 0.0;
+        vec2 borderUv = uv;
+        if (IntersectRayWithUnitViewport(lightUv, rayDir, tEnter, tExit) && tExit > kEpsilon)
+            borderUv = clamp(lightUv + rayDir * tExit, vec2(0.0), vec2(1.0));
+        float perimeterT = ViewportPointToPerimeter(borderUv);
+        sliceCoord = perimeterT * 0.25 * float(sliceCount) - 0.5;
+
+        int nearestSlice = WrapSlice(int(floor(sliceCoord + 0.5)), sliceCount);
+        EpipolarSliceGpu sl = uSlices[nearestSlice];
+        if (sl.dirLenValid.w > 0.5 && sl.dirLenValid.z > kEpsilon)
+        {
+            float along = dot(uv - sl.startEndUv.xy, sl.dirLenValid.xy);
+            sampleCoord = clamp(along / sl.dirLenValid.z, 0.0, 1.0);
+        }
+    }
+
+    float sFloorF = floor(sliceCoord);
+    int s0 = WrapSlice(int(sFloorF), sliceCount);
+    int s1 = WrapSlice(s0 + 1, sliceCount);
+    float sf = clamp(sliceCoord - sFloorF, 0.0, 1.0);
+
+    float scaledT = sampleCoord * float(max(sampleCount - 1, 0));
+    float tFloorF = floor(scaledT);
+    int t0 = clamp(int(tFloorF), 0, sampleCount - 1);
+    int t1 = clamp(t0 + 1, 0, sampleCount - 1);
+    float tf = clamp(scaledT - tFloorF, 0.0, 1.0);
+
+    float threshold = uParams.uFilterParams.y;
+    float sigma = uParams.uFilterParams.z;
+
+    vec3 accum = vec3(0.0);
+    float wSum = 0.0;
+
+    int sIdx[2] = int[2](s0, s1);
+    int tIdx[2] = int[2](t0, t1);
+    float sW[2] = float[2](1.0 - sf, sf);
+    float tW[2] = float[2](1.0 - tf, tf);
+
+    for (int si = 0; si < 2; ++si)
+    {
+        for (int ti = 0; ti < 2; ++ti)
+        {
+            vec4 sampleVal = uEpipolarSamples[uint(sIdx[si]) * sampleCountU + uint(tIdx[ti])];
+            if (sampleVal.w < 0.0)
+                continue;
+            float dw = ComputeDepthWeight(sampleVal.w, sceneDepth, threshold, sigma);
+            float w = sW[si] * tW[ti] * dw;
+            if (w > 0.0)
+            {
+                accum += max(sampleVal.rgb, vec3(0.0)) * w;
+                wSum += w;
+            }
+        }
+    }
+
+    vec3 finalColor = vec3(0.0);
+    if (wSum > 1.0e-6)
+    {
+        finalColor = accum / wSum;
+    }
+    else
+    {
+        float bestDiff = 1.0e30;
+        int baseS = WrapSlice(int(floor(sliceCoord + 0.5)), sliceCount);
+        int baseT = clamp(int(floor(scaledT + 0.5)), 0, sampleCount - 1);
+        for (int ds = -2; ds <= 2; ++ds)
+        {
+            int s = WrapSlice(baseS + ds, sliceCount);
+            for (int dt = -2; dt <= 2; ++dt)
+            {
+                int t = clamp(baseT + dt, 0, sampleCount - 1);
+                vec4 sampleVal = uEpipolarSamples[uint(s) * sampleCountU + uint(t)];
+                if (sampleVal.w < 0.0)
+                    continue;
+                float diff = abs(sampleVal.w - sceneDepth);
+                if (diff < bestDiff)
+                {
+                    bestDiff = diff;
+                    finalColor = max(sampleVal.rgb, vec3(0.0));
+                }
+            }
+        }
+    }
+
+    imageStore(uOutputRadiance, ivec2(px, py), vec4(max(finalColor, vec3(0.0)), 1.0));
+}
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    uint stage = uParams.uDispatch.x;
+    if (stage == 0u)
+        StageBuildSlices(idx);
+    else if (stage == 1u)
+        StageReducePyramid(idx);
+    else if (stage == 2u)
+        StageRaymarchSkipTree(idx);
+    else if (stage == 3u)
+        StageBilateralUpsample(idx);
+}

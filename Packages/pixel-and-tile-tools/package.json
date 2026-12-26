@@ -1,0 +1,26 @@
+{
+  "name": "pixel-and-tile-tools",
+  "version": "0.1.0",
+  "displayName": "Pixel & Tile Tools",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Hex and diamond tile coordinate mapping, multi-frame pixel-art drawing tools, sprite auto-meshing with bone skin weights, and sparse rule-based tile automapping.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "PixelAndTileTools",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "PixelAndTileTools.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

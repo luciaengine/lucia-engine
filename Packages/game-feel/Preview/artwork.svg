@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="gf-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#131624"/>
+      <stop offset="0.55" stop-color="#201A30"/>
+      <stop offset="1" stop-color="#2E1826"/>
+    </linearGradient>
+    <linearGradient id="gf-pulse" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5CE1E6"/>
+      <stop offset="0.5" stop-color="#FF9F43"/>
+      <stop offset="1" stop-color="#FF5E7E"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#gf-canvas)"/>
+  <g fill="none" stroke="#FF9F43" stroke-opacity="0.12" stroke-width="1.5">
+    <path d="M40 310h560M40 250h560M40 190h560M40 130h560"/>
+    <path d="M120 60v280M220 60v280M320 60v280M420 60v280M520 60v280"/>
+  </g>
+  <g transform="translate(80 120)">
+    <rect width="144" height="132" rx="14" fill="#1B1D30" stroke="#5CE1E6" stroke-opacity="0.35"/>
+    <rect x="28" y="34" width="18" height="64" rx="4" fill="#5CE1E6"/>
+    <rect x="56" y="34" width="18" height="64" rx="4" fill="#5CE1E6" fill-opacity="0.65"/>
+    <path d="M90 66h28M104 52l14 14-14 14" fill="none" stroke="#FFCF70" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(248 120)">
+    <rect width="144" height="132" rx="14" fill="#1B1D30" stroke="#FF9F43" stroke-opacity="0.4"/>
+    <ellipse cx="72" cy="96" rx="40" ry="12" fill="#FF9F43" fill-opacity="0.22"/>
+    <rect x="34" y="64" width="76" height="32" rx="10" fill="#FF9F43"/>
+    <rect x="54" y="22" width="36" height="74" rx="12" fill="none" stroke="#FFCF70" stroke-width="2.5" stroke-dasharray="6 5"/>
+  </g>
+  <g transform="translate(416 120)">
+    <rect width="144" height="132" rx="14" fill="#1B1D30" stroke="#FF5E7E" stroke-opacity="0.4"/>
+    <path d="M18 68h18l10-34 14 68 12-54 10 26 10-16 8 10h26" fill="none" stroke="url(#gf-pulse)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(200 310)">
+    <rect width="240" height="36" rx="18" fill="#231D33" stroke="#FF9F43" stroke-opacity="0.32"/>
+    <text x="120" y="23" text-anchor="middle" fill="#FFEFE0" font-family="sans-serif" font-size="14" font-weight="600">Game Feel Workbench</text>
+  </g>
+</svg>

@@ -1043,6 +1043,7 @@ set(RENDERING_CORE_SOURCES
 		    Source/Core/IndirectSlotStats.cpp
 		    Source/Core/ScatterStatsReadback.cpp
 		    Source/Core/RecomputeElision.cpp
+		    Source/Temporal/TemporalChangeMasks.cpp
 		    Source/Core/FrustumCullingStrategy.cpp
 		    Source/Core/HzbCullingStrategy.cpp
 		    Source/Camera/CameraDerivation.cpp
@@ -1282,6 +1283,7 @@ find_package(nlohmann_json CONFIG QUIET)
             Source/Materials/MaterialDocument.cpp
             Source/Materials/MaterialBuilder.cpp
             Source/Materials/MaterialHelper.cpp
+            Source/Materials/LtcAreaLight.cpp
             Source/Materials/MaterialBuildContext.cpp
             Source/Materials/MaterialBuildService.cpp
             Source/Materials/MaterialKeywordDerivation.cpp
@@ -1928,6 +1930,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(gi_screen_probes_trace gi_screen_probes_trace.comp)
     _ge_add_shaderpkg_compute(gi_screen_probes_trace_rt gi_screen_probes_trace_rt.comp)
     _ge_add_shaderpkg_compute(gi_screen_probes_interpolate gi_screen_probes_interpolate.comp)
+    _ge_add_shaderpkg_compute(radiance_cascades_trace radiance_cascades_trace.comp)
+    _ge_add_shaderpkg_compute(radiance_cascades_merge radiance_cascades_merge.comp)
     _ge_add_shaderpkg_compute(svgf_temporal svgf_temporal.comp)
     _ge_add_shaderpkg_compute(svgf_atrous svgf_atrous.comp)
     _ge_add_shaderpkg_compute(restir_specular_trace restir_specular_trace.comp)
@@ -3280,6 +3284,24 @@ if(GTest_FOUND)
         target_link_libraries(MaterialValidationTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
         add_test(NAME MaterialValidationTests COMMAND $<TARGET_FILE:MaterialValidationTests>)
 
+        add_executable(LtcAreaLightTests Tests/LtcAreaLightTests.cpp)
+        target_link_libraries(LtcAreaLightTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        set_target_properties(LtcAreaLightTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME LtcAreaLightTests COMMAND $<TARGET_FILE:LtcAreaLightTests>)
+
+        add_executable(TemporalChangeMasksTests Tests/TemporalChangeMasksTests.cpp)
+        target_link_libraries(TemporalChangeMasksTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        set_target_properties(TemporalChangeMasksTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME TemporalChangeMasksTests COMMAND $<TARGET_FILE:TemporalChangeMasksTests>)
+
         # ShaderVariantKey + ShaderComposer tests (incl. package shader roots)
         # The relief march block of Shaders/Includes/parallax_occlusion.glsl, the steps view's colour
         # block of Shaders/Includes/parallax_steps_view.glsl and the relief's depth block of
@@ -3586,6 +3608,16 @@ if(GTest_FOUND)
             FOLDER "Rendering/Tests"
         )
         add_test(NAME EulerianFlowSolverTests COMMAND $<TARGET_FILE:EulerianFlowSolverTests>)
+
+        add_executable(CpuShaderUnitTests Tests/CpuShaderUnitTests.cpp)
+        target_link_libraries(CpuShaderUnitTests PRIVATE GameEngineRendering FileSystemObjects GTest::gtest GTest::gtest_main)
+        rendering_test_shader_paths(CpuShaderUnitTests)
+        set_target_properties(CpuShaderUnitTests PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            FOLDER "Rendering/Tests"
+        )
+        add_test(NAME CpuShaderUnitTests COMMAND $<TARGET_FILE:CpuShaderUnitTests>)
 
     # Push constants unit tests
     add_executable(RenderingPushConstantsTests Tests/PushConstantsTests.cpp)

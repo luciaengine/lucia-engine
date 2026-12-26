@@ -6,6 +6,8 @@ add_library(VolumetricFog OBJECT
     Include/Engine/Rendering/VolumetricFogRenderer.h
     Include/Engine/Rendering/VolumetricFogSettings.h
     Include/Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h
+    Include/VolumetricFog/EpipolarLightShafts.h
+    Source/EpipolarLightShafts.cpp
     Source/VolumetricFogRenderer.cpp
     Source/Pipeline/Nodes/VolumetricFogNode.cpp
 )
@@ -65,4 +67,20 @@ if(BUILD_TESTING)
     ge_stage_runtime_dependencies(VolumetricFogGpuTests)
     add_test(NAME VolumetricFogGpuTests COMMAND VolumetricFogGpuTests)
     set_tests_properties(VolumetricFogGpuTests PROPERTIES LABELS "Headless;GPU" TIMEOUT 120)
+
+    add_executable(EpipolarLightShaftsTests
+        Tests/EpipolarLightShaftsTests.cpp
+        Source/EpipolarLightShafts.cpp
+    )
+    target_include_directories(EpipolarLightShaftsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+    target_link_libraries(EpipolarLightShaftsTests PRIVATE Mathematics GTest::gtest_main)
+    target_compile_features(EpipolarLightShaftsTests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(EpipolarLightShaftsTests PRIVATE /W4)
+    else()
+        target_compile_options(EpipolarLightShaftsTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    ge_set_output_tests(EpipolarLightShaftsTests)
+    add_test(NAME EpipolarLightShaftsTests COMMAND EpipolarLightShaftsTests)
+    set_tests_properties(EpipolarLightShaftsTests PROPERTIES LABELS "Headless;CPU" TIMEOUT 60)
 endif()

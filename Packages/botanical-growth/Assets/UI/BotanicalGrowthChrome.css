@@ -1,0 +1,6 @@
+/* Editor-chrome classes contributed by the botanical-growth package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.botanical-growth-inspector-icon {
+    background-image: url("botanical-growth:UI/botanical-growth-icon.svg");
+}

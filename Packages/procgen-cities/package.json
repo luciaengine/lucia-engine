@@ -1,0 +1,26 @@
+{
+  "name": "procgen-cities",
+  "version": "0.1.0",
+  "displayName": "Procgen Cities",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room procedural city and town toolkit: tensor-field street networks, planar block lot filling, lane graphs with junction connectors, building massing and facade grammars, irregular relaxed quad grids, and modular voxel structure assembly.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "ProcgenCities",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "ProcgenCities.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

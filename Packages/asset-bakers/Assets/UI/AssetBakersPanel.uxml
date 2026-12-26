@@ -1,0 +1,17 @@
+<UIElement class="asset-bakers-root">
+  <UIElement class="asset-bakers-header">
+    <Label id="AssetBakersTitle" class="asset-bakers-title" text="Asset Bakers" />
+    <Button id="AssetBakersResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default asset baker parameters" />
+  </UIElement>
+  <Label id="AssetBakersSubtitle" class="asset-bakers-subtitle" text="UV mesh texture baking, multiview projection with hole inpainting, layered 2D auto-rigging, and CAD primitive fitting." />
+  <UIElement class="asset-bakers-metrics-card">
+    <Label id="AssetBakersMetricsPrimary" class="asset-bakers-metric-line" text="Atlas: 64x64 (0 covered)" />
+    <Label id="AssetBakersMetricsSecondary" class="asset-bakers-metric-line" text="Quality: --" />
+    <Label id="AssetBakersMetricsSummary" class="asset-bakers-metric-summary" text="Pipeline: Mesh Texture Baking" />
+  </UIElement>
+  <UIElement class="asset-bakers-scroll-host">
+    <ScrollView id="AssetBakersScroll" class="inspector-scrollview">
+      <UIElement id="AssetBakersFields" class="asset-bakers-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

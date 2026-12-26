@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="vw-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E1721"/>
+      <stop offset="0.55" stop-color="#142331"/>
+      <stop offset="1" stop-color="#162C28"/>
+    </linearGradient>
+    <linearGradient id="vw-accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="0.5" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#FBBF24"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#vw-canvas)"/>
+  <g fill="none" stroke="#6EE7B7" stroke-opacity="0.12" stroke-width="1.5">
+    <path d="M40 300h560M40 240h560M40 180h560M40 120h560"/>
+    <path d="M120 60v280M220 60v280M320 60v280M420 60v280M520 60v280"/>
+  </g>
+  <g transform="translate(88 118)">
+    <rect width="136" height="136" rx="14" fill="#132230" stroke="#34D399" stroke-opacity="0.35"/>
+    <polygon points="68 24 108 46 68 68 28 46" fill="#6EE7B7" fill-opacity="0.88"/>
+    <polygon points="28 46 68 68 68 112 28 90" fill="#0EA5E9" fill-opacity="0.55"/>
+    <polygon points="108 46 68 68 68 112 108 90" fill="#10B981" fill-opacity="0.45"/>
+    <path d="M48 35l40 22M88 35l-40 22M48 57v44M88 57v44" stroke="#E0F2FE" stroke-opacity="0.35" stroke-width="1.2"/>
+  </g>
+  <path d="M248 186h36" stroke="url(#vw-accent)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M276 177l11 9-11 9" fill="none" stroke="url(#vw-accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(306 118)">
+    <rect width="136" height="136" rx="14" fill="#132230" stroke="#38BDF8" stroke-opacity="0.4"/>
+    <rect x="24" y="24" width="38" height="38" rx="4" fill="#38BDF8" fill-opacity="0.22" stroke="#38BDF8"/>
+    <rect x="74" y="24" width="38" height="38" rx="4" fill="#34D399" fill-opacity="0.36" stroke="#34D399"/>
+    <rect x="24" y="74" width="38" height="38" rx="4" fill="#FBBF24" fill-opacity="0.3" stroke="#FBBF24"/>
+    <rect x="74" y="74" width="38" height="38" rx="4" fill="#38BDF8" fill-opacity="0.16" stroke="#38BDF8" stroke-dasharray="4 3"/>
+    <path d="M20 112L116 26" stroke="#FDE68A" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="88" cy="51" r="5" fill="#FDE68A"/>
+  </g>
+  <g transform="translate(466 118)">
+    <rect width="88" height="136" rx="14" fill="#132230" stroke="#FBBF24" stroke-opacity="0.35"/>
+    <rect x="16" y="22" width="56" height="22" rx="4" fill="#34D399"/>
+    <rect x="16" y="52" width="56" height="22" rx="4" fill="#38BDF8"/>
+    <rect x="16" y="82" width="56" height="30" rx="4" fill="#FBBF24" fill-opacity="0.8"/>
+  </g>
+  <g transform="translate(200 306)">
+    <rect width="240" height="36" rx="18" fill="#162838" stroke="#6EE7B7" stroke-opacity="0.3"/>
+    <text x="120" y="23" text-anchor="middle" fill="#E6F4F1" font-family="sans-serif" font-size="14" font-weight="600">Voxel World</text>
+  </g>
+</svg>

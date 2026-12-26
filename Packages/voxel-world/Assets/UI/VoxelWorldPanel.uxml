@@ -1,0 +1,24 @@
+<UIElement class="voxel-root">
+  <UIElement class="voxel-header">
+    <Label id="VoxelTitle" class="voxel-title" text="Voxel World" />
+    <Button id="VoxelResetButton" class="small secondary" text="Reset" tooltip="Restore default voxel world settings" />
+  </UIElement>
+  <Label id="VoxelSubtitle" class="voxel-subtitle" text="Greedy meshing, chunk streaming, 4x4x4 SVT raymarching, flood-fill light, QEF remeshing, and sparse 8x8x8 volume exchange." />
+  <UIElement class="voxel-actions">
+    <Button id="VoxelRegenerateButton" class="small primary" text="Regenerate Chunk" tooltip="Rebuild terrain chunk and derived metrics from the active seed" />
+    <Button id="VoxelRebuildSvtButton" class="small secondary" text="Rebuild SVT" tooltip="Rebuild the 4x4x4 sparse voxel tree from the active chunk" />
+    <Button id="VoxelCastRaysButton" class="small secondary" text="Cast Test Rays" tooltip="Cast a diagnostic grid of rays against the sparse voxel tree" />
+  </UIElement>
+  <UIElement class="voxel-metrics-card">
+    <Label id="VoxelMetricsChunks" class="voxel-metric-line" text="Loaded Chunks: 0" />
+    <Label id="VoxelMetricsMeshing" class="voxel-metric-line" text="Quads: 0 naive -> 0 greedy (0% saved)" />
+    <Label id="VoxelMetricsSvt" class="voxel-metric-line" text="SVT: 0 nodes | Ray Hit Rate: 0%" />
+    <Label id="VoxelMetricsLighting" class="voxel-metric-line" text="Illuminated Voxels: 0 (0 sky)" />
+    <Label id="VoxelMetricsSparse" class="voxel-metric-summary" text="Sparse Volume: 0 B (0 leaves)" />
+  </UIElement>
+  <UIElement class="voxel-scroll-host">
+    <ScrollView id="VoxelScroll" class="inspector-scrollview">
+      <UIElement id="VoxelFields" class="voxel-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

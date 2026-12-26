@@ -1,0 +1,18 @@
+<UIElement class="procgen-root">
+  <UIElement class="procgen-header">
+    <Label id="ProcgenTitle" class="procgen-title" text="Procgen Dungeons" />
+    <Button id="ProcgenResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default procedural dungeon parameters" />
+  </UIElement>
+  <Label id="ProcgenSubtitle" class="procgen-subtitle" text="Wave function collapse, Markov rewrite rules, connected dungeon generation, graph chain decomposition, door configuration spaces, and rectilinear partitioning." />
+  <UIElement class="procgen-metrics-card">
+    <Label id="ProcgenMetricsDungeon" class="procgen-metric-line" text="Dungeon: --" />
+    <Label id="ProcgenMetricsSolvers" class="procgen-metric-line" text="WFC: -- | Markov: --" />
+    <Label id="ProcgenMetricsLayout" class="procgen-metric-line" text="Chains: -- | Door Segments: -- | Rects: --" />
+    <Label id="ProcgenMetricsSummary" class="procgen-metric-summary" text="Reachability: --" />
+  </UIElement>
+  <UIElement class="procgen-scroll-host">
+    <ScrollView id="ProcgenScroll" class="inspector-scrollview">
+      <UIElement id="ProcgenFields" class="procgen-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

@@ -2617,7 +2617,13 @@ constexpr CreativeWorkspace kCreativeWorkspaces[] = {
     {"compositor", "Compositor", "Compositor", "WorkspaceStatus"},
     {"lighttable", "LightTable", "LightTable", "WebErrorLabel"},
     {"openpencil", "OpenPencil", Editor::kOpenPencilPackageOptions.front().PanelId, "WebErrorLabel"},
+    {"raster-studio", "Raster Studio", "RasterStudio", "WebErrorLabel"},
 };
+
+bool IsBundledWebWorkspace(std::string_view id)
+{
+    return id == "openpencil" || id == "raster-studio";
+}
 
 const CreativeWorkspace* FindCreativeWorkspace(const json& request)
 {
@@ -3484,15 +3490,17 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             return EditorDebugServer::DeferredMarker();
         }
 #endif
-        if (auto* web = dynamic_cast<WebPanel*>(panel); web && workspace->Id == "openpencil")
+        if (auto* web = dynamic_cast<WebPanel*>(panel);
+            web && IsBundledWebWorkspace(workspace->Id))
         {
             auto reply = std::make_shared<std::optional<std::string>>();
             const auto receive = [reply](std::string response) { reply->emplace(std::move(response)); };
             const std::string requestId = GUID::Generate().ToString();
             request["bridgeRequestId"] = requestId;
             web->RunBundledDocumentCommand(request.dump(), receive);
+            const std::string panelTitle = workspace->Title;
             server.EnqueueDeferredResponse(ctx.id,
-                [reply, receive, panel = UIElement::MakeWeakRef(web), requestId](json& result)
+                [reply, receive, panel = UIElement::MakeWeakRef(web), requestId, panelTitle](json& result)
                 {
                     if (!*reply)
                         return false;
@@ -3506,7 +3514,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
                                 json{{"operation", "poll"}, {"bridgeRequestId", requestId}}.dump(), receive);
                             return false;
                         }
-                        result = Editor::RefuseRequest("The OpenPencil panel closed before the action finished.");
+                        result = Editor::RefuseRequest("The " + panelTitle + " panel closed before the action finished.");
                         return true;
                     }
                     result = CreativeDocumentResult(response);

@@ -22,6 +22,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/RadianceCascadesNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RestirSpecularGINode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.h"
@@ -246,6 +247,13 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         RenderPipelineNodeResourceFields{.RefKeys = {"depth", "worldPos", "worldNormal", "albedoMetallic",
                                                      "directLight", "sceneColor", "hzb", "output"},
                                          .PublishKeys = {{"output", "IndirectGI"}}});
+
+    (void)registry.RegisterNode<RadianceCascadesNode>(
+        "RadianceCascades",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {"depth", "worldPos", "worldNormal", "sceneColor", "output"},
+            .PublishKeys = {{"output", "IndirectGI"}}});
 
     (void)registry.RegisterNode<SpatiotemporalDenoiserNode>(
         "SpatiotemporalDenoiser",
