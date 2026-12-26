@@ -1,2 +1,6 @@
 #pragma once
-namespace GameEngine { void RegisterSnowEffectInspector(); }
+
+namespace GameEngine
+{
+void RegisterSnowEffectInspector();
+}

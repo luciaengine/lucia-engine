@@ -26,7 +26,7 @@ void RegisterSnowEffectInspector()
         InspectorUI::AddInfoCard(ctx.Parent, "Use a global volume. The highest priority controls snow in every view. Warm above 0 C to thaw.");
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Snowfall", snow->Snowfall, w, e, n, undo,
             "Change Snowfall",
-            [](Snow& u, float v) { u.Snowfall = std::clamp(v, 0.0f, 1.0f); },
+            [](Snow& u, float v) { u.Snowfall = Math::Clamp01(v); },
             0.75f, "Density of falling flakes. Set to zero to stop the storm without removing settled snow.", {}, 0.0f, 1.0f);
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Temperature (C)", snow->Temperature, w, e, n, undo,
             "Change Snow Temperature (C)",
@@ -58,11 +58,11 @@ void RegisterSnowEffectInspector()
             1.0f, "Directional reflection from small crystal facets.", {}, 0.0f, 3.0f);
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Window frost", snow->Frost, w, e, n, undo,
             "Change Snow Window frost",
-            [](Snow& u, float v) { u.Frost = std::clamp(v, 0.0f, 1.0f); },
+            [](Snow& u, float v) { u.Frost = Math::Clamp01(v); },
             0.92f, "Maximum frost coverage on transmissive glass, growing from its edges.", {}, 0.0f, 1.0f);
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Water ice", snow->Freeze, w, e, n, undo,
             "Change Snow Water ice",
-            [](Snow& u, float v) { u.Freeze = std::clamp(v, 0.0f, 1.0f); },
+            [](Snow& u, float v) { u.Freeze = Math::Clamp01(v); },
             1.0f, "Maximum frozen fraction of shallow water. Zero keeps ponds liquid.", {}, 0.0f, 1.0f);
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Freeze time (s)", snow->FreezeSeconds, w, e, n, undo,
             "Change Snow Freeze time (s)",
@@ -71,7 +71,7 @@ void RegisterSnowEffectInspector()
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Footprint depth (m)", snow->Tracks, w, e, n, undo,
             "Change Snow Footprint depth (m)",
             [](Snow& u, float v) { u.Tracks = std::clamp(v, 0.0f, 0.16f); },
-            0.065f, "Compression by grounded character controllers. Zero disables footprints.", {}, 0.0f, 0.16f);
+            0.065f, "Compression by grounded character controllers using Jolt. Zero disables footprints.", {}, 0.0f, 0.16f);
     });
 }
 }
