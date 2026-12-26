@@ -3,37 +3,58 @@
 #include "snow_relief.glsl"
 #include "water_weather.glsl"
 
-// Interlocking sixfold crystals grow from irregular seeds as the freeze front advances.
+// Each seed grows a curved blade with paired ribs and finer needles.
+// Jitter seeds across cell boundaries and vary their size independently.
 float GE_FrostFern(vec2 p)
 {
-    vec2 id = floor(p);
-    vec2 delta = fract(p) - 0.5;
-    float seed = GE_SnowHash(id);
-    delta -= 0.25 * (vec2(seed, GE_SnowHash(id + 19.0)) - 0.5);
-    float r = length(delta);
-    float angle = atan(delta.y, delta.x + 0.00001) + seed * 4.0;
-    float sector = abs(mod(angle + 0.523599, 1.047198) - 0.523599);
-    vec2 ray = r * vec2(cos(sector), sin(sector));
-    float offset = ray.x - 0.58 * ray.y;
-    float branch = abs(fract(offset * (15.0 + seed * 9.0)) - 0.5);
-    float extent = (1.0 - smoothstep(0.0, 0.44, ray.x)) * 0.15;
-    float trunk = exp(-96.0 * ray.y);
-    float frond = exp(-8.0 * branch) * (1.0 - smoothstep(extent, extent + 0.025, ray.y));
-    return (trunk + frond) * (1.0 - smoothstep(0.21, 0.37, r));
+    vec2 cell = floor(p);
+    float fern = 0.0;
+    for (int j = 0; j < 2; ++j)
+    for (int i = 0; i < 2; ++i)
+    {
+        vec2 id = cell + vec2(i, j);
+        vec2 seed = vec2(GE_SnowHash(id), GE_SnowHash(id + 19.0));
+        vec2 d = p - id - (seed - 0.5) * 0.54;
+        float radius = 0.14 + 0.53 * GE_SnowHash(id + 37.0);
+        if (dot(d,d) >= radius * radius)
+            continue;
+
+        float angle = seed.x * 6.2831853;
+        vec2 axis = vec2(cos(angle), sin(angle));
+        vec2 q = vec2(dot(d, axis), dot(d, vec2(-axis.y, axis.x))) / radius;
+        float t = q.x * 0.5 + 0.5;
+        float bend = (seed.y - 0.5) * 0.87;
+        float side = q.y - bend * (q.x * q.x - 0.33);
+        float width = (0.25 + 0.23 * seed.x) * (1.0 - q.x * q.x);
+        float y = abs(side);
+        float along = q.x - y * (0.55 + t * 0.94) - 0.33 * y * y;
+        float rib = along * (9.0 + 8.0 * seed.y) + 0.37 * sign(side);
+        float lengthScale = 0.56 + 0.55 * GE_SnowHash(id + vec2(floor(rib + 0.5), 71.0));
+        float fray = abs(fract(rib + 0.5) - 0.5);
+        float quill = exp(-y * 55.0);
+        float needles = exp(-7.0 * abs(fract(y * 33.0 - fray * 1.6) - 0.5));
+        float ribs = exp(-8.0 * fray) + 0.44 * needles;
+        float tip = width * lengthScale;
+        float taper = 1.0 - smoothstep(tip * 0.55, tip + 0.015, y);
+        float shape = (1.0 - smoothstep(0.73, 1.0, length(q))) * smoothstep(0.0, 0.15, t);
+        fern = max(fern, shape * (quill + ribs * taper));
+    }
+    return fern;
 }
 
 float GE_SnowFrost(vec2 uv, float growth)
 {
     vec2 p = min(fract(uv), 1.0 - fract(uv));
     float edge = min(p.x, p.y);
-    float mist = GE_SnowNoise(uv * 9.0) * 0.55 + GE_SnowNoise(uv * 34.0) * 0.3
-               + GE_SnowNoise(uv * 126.0) * 0.15;
-    vec2 q = uv * 6.0 + 0.16 * mist;
-    float crystal = GE_FrostFern(q) + 0.72 * GE_FrostFern(mat2(1.7,-1.2,1.2,1.7) * q + 0.4);
-    float front = growth * 0.54 + 0.22 * (mist - 0.5) + 0.055 * crystal;
-    float layer = 1.0 - smoothstep(front - 0.095, front + 0.025, edge);
+    vec2 warp = vec2(GE_SnowNoise(uv * 5.3), GE_SnowNoise(uv * 6.1 + 29.0));
+    float mist = warp.x * 0.48 + GE_SnowNoise(uv * 24.0) * 0.32 + GE_SnowNoise(uv * 105.0) * 0.2;
+    vec2 q = mat2(2.9, 1.4, -1.05, 2.18) * uv + 0.19 * warp + 5.8;
+    float crystal = GE_FrostFern(q) + 0.74 * GE_FrostFern(mat2(1.7,-1.2,1.2,1.7) * q + 0.4);
+    float front = growth * 0.53 + 0.29 * (mist - 0.5) + 0.075 * crystal;
+    float layer = 1.0 - smoothstep(front - 0.10, front + 0.025, edge);
+    float grain = GE_SnowNoise(uv * 430.0);
     return smoothstep(0.0, 0.09, growth) * layer
-         * clamp(0.19 + 0.68 * mist + 0.59 * crystal + 0.17 * GE_SnowNoise(uv * 430.0), 0.0, 1.0);
+         * clamp(0.07 + 0.62 * mist + 0.94 * crystal + 0.2 * grain, 0.0, 1.0);
 }
 
 void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float dist, out float sparkle)
