@@ -1,10 +1,13 @@
 <UIElement class="procgen-root">
   <UIElement class="procgen-header">
     <Label id="ProcgenTitle" class="procgen-title" text="Procgen Dungeons" />
-    <Button id="ProcgenResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default procedural dungeon parameters" />
+    <Button id="ProcgenGenerateButton" class="small primary" text="Generate in Scene" tooltip="Create 3D floors, walls, doors, and markers in the active scene" />
+    <Button id="ProcgenClearButton" class="small secondary" text="Clear" tooltip="Remove the last generated dungeon from the scene" />
+    <Button id="ProcgenResetButton" class="small secondary" text="Reset" tooltip="Restore default procedural dungeon parameters" />
   </UIElement>
-  <Label id="ProcgenSubtitle" class="procgen-subtitle" text="Wave function collapse, Markov rewrite rules, connected dungeon generation, graph chain decomposition, door configuration spaces, and rectilinear partitioning." />
+  <Label id="ProcgenSubtitle" class="procgen-subtitle" text="Generate connected 3D dungeons with floors, walls, doors, and start/end markers. Assign Models, Prefabs, or Materials below to replace any piece." />
   <UIElement class="procgen-metrics-card">
+    <Label id="ProcgenStatus" class="procgen-status" text="Click Generate in Scene to create a 3D dungeon." />
     <Label id="ProcgenMetricsDungeon" class="procgen-metric-line" text="Dungeon: --" />
     <Label id="ProcgenMetricsSolvers" class="procgen-metric-line" text="WFC: -- | Markov: --" />
     <Label id="ProcgenMetricsLayout" class="procgen-metric-line" text="Chains: -- | Door Segments: -- | Rects: --" />

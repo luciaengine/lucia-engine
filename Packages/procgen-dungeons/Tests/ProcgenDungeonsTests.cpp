@@ -1,8 +1,17 @@
 #include "ProcgenDungeons.h"
+#include "ProcgenDungeonsSceneBuilder.h"
+
+#include "Components/Rendering/MeshRenderer.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 using namespace GameEngine::ProcgenDungeons;
@@ -411,6 +420,81 @@ TEST(ProcgenDungeonsTests, SuiteTelemetry_AllSixSolversReportValidMetrics)
     EXPECT_TRUE(telemetry.PartitionValid);
     EXPECT_EQ(telemetry.PartitionRectangleCount, telemetry.PartitionTheoreticalMin);
     EXPECT_FALSE(telemetry.DungeonAsciiPreview.empty());
+}
+
+TEST(ProcgenDungeonsTests, SpawnDungeonInWorldCreatesFloorsWallsDoorsAndMarkers)
+{
+    const GameEngine::TestUtils::ScopedTempDir temp(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("procgen-dungeons-spawn"));
+    GameEngine::ECS::World world;
+    ProcgenDungeonsSettings settings;
+    settings.Mode = DungeonMode::PoissonRooms;
+    settings.Seed = 1337;
+    settings.MarkDoors = true;
+    DungeonSceneOverrides overrides;
+
+    std::size_t registeredCount = 0;
+    const DungeonSceneSpawnReport report = SpawnDungeonInWorld(
+        world, settings, overrides, temp.Path(),
+        [&](const std::vector<std::filesystem::path>& files) { registeredCount = files.size(); },
+        nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_GT(report.WalkableTiles, 0);
+    EXPECT_GT(report.WallTiles, 0);
+    EXPECT_GT(registeredCount, 0u);
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "dungeon_1337_floor.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "dungeon_1337_walls.obj"));
+    EXPECT_FALSE(report.Summary.empty());
+}
+
+TEST(ProcgenDungeonsTests, SpawnDungeonInWorldUsesCustomFloorWallAndDoorOverrides)
+{
+    const GameEngine::TestUtils::ScopedTempDir temp(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("procgen-dungeons-overrides"));
+    GameEngine::ECS::World world;
+    ProcgenDungeonsSettings settings;
+    settings.Mode = DungeonMode::BspRooms;
+    settings.Seed = 777;
+    settings.MapWidth = 24;
+    settings.MapHeight = 20;
+    settings.TargetRooms = 5;
+    settings.MarkDoors = true;
+
+    const GameEngine::GUID floorGuid = GameEngine::GUID::Generate();
+    const GameEngine::GUID wallGuid = GameEngine::GUID::Generate();
+    const GameEngine::GUID doorGuid = GameEngine::GUID::Generate();
+    const GameEngine::GUID startGuid = GameEngine::GUID::Generate();
+    const GameEngine::GUID endGuid = GameEngine::GUID::Generate();
+    DungeonSceneOverrides overrides;
+    overrides.FloorTileAsset = floorGuid;
+    overrides.WallTileAsset = wallGuid;
+    overrides.DoorAsset = doorGuid;
+    overrides.StartPropAsset = startGuid;
+    overrides.EndPropAsset = endGuid;
+
+    const DungeonSceneSpawnReport report = SpawnDungeonInWorld(
+        world, settings, overrides, temp.Path(), nullptr, nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_EQ(report.ReplacedInstances, report.WalkableTiles + report.WallTiles + report.DoorsSpawned + 2);
+
+    int floorMatches = 0;
+    int wallMatches = 0;
+    int startMatches = 0;
+    int endMatches = 0;
+    world.Query<GameEngine::ECS::Read<GameEngine::Components::MeshRenderer>>().Each(
+        [&](GameEngine::ECS::EntityHandle, const GameEngine::Components::MeshRenderer& mr) {
+            const GameEngine::GUID g = mr.modelAssetGuid.ToGuid();
+            if (g == floorGuid) ++floorMatches;
+            else if (g == wallGuid) ++wallMatches;
+            else if (g == startGuid) ++startMatches;
+            else if (g == endGuid) ++endMatches;
+        });
+    EXPECT_EQ(floorMatches, report.WalkableTiles);
+    EXPECT_EQ(wallMatches, report.WallTiles);
+    EXPECT_EQ(startMatches, 1);
+    EXPECT_EQ(endMatches, 1);
 }
 
 } // namespace
