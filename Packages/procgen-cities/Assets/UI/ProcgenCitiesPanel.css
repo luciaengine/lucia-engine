@@ -8,6 +8,7 @@
 }
 .procgen-cities-header {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     flex-shrink: 0;
@@ -16,7 +17,7 @@
 .procgen-cities-title {
     flex-grow: 1;
     flex-shrink: 1;
-    min-width: 0;
+    min-width: 110px;
     color: var(--ui_color_text_bright);
     font-size: 14px;
     overflow: hidden;
@@ -37,6 +38,11 @@
     border-width: 1px;
     border-color: var(--ui_color_border_subtle);
     background-color: var(--ui_color_bg_grid);
+}
+.procgen-cities-status {
+    color: var(--ui_color_text_bright);
+    font-size: 12px;
+    white-space: normal;
 }
 .procgen-cities-metric-line {
     color: var(--ui_color_text_primary);
