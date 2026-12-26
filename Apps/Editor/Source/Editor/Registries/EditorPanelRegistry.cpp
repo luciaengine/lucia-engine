@@ -5,6 +5,7 @@
 #include "UI/UIElement.h"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace GameEngine::Editor
@@ -467,6 +468,70 @@ void EditorPanelRegistry::DeliverPendingRegistrations()
             m_Consumers.Overlay(descriptor);
         }
     }
+}
+
+bool EditorPanelRegistry::DeliverPendingRegistrationsBudgeted(std::size_t maxPanels,
+                                                              std::chrono::milliseconds timeBudget)
+{
+    const auto start = std::chrono::steady_clock::now();
+
+    // Stylesheets are small and should land before the panels that rely on them.
+    const std::vector<EditorStyleSheetContribution> styleSheets = std::exchange(m_PendingStyleSheets, {});
+    if (m_Consumers.StyleSheet)
+    {
+        for (const EditorStyleSheetContribution& contribution : styleSheets)
+        {
+            const auto entry = std::find_if(m_StyleSheets.begin(), m_StyleSheets.end(),
+                                            [&](const StyleSheetEntry& e) {
+                                                return e.Contribution.AssetSourceAlias == contribution.AssetSourceAlias &&
+                                                       e.Contribution.StyleAssetPath == contribution.StyleAssetPath;
+                                            });
+            if (entry != m_StyleSheets.end() && IsEditorModuleActive(entry->Module))
+                m_Consumers.StyleSheet(contribution);
+        }
+    }
+
+    const std::size_t panelLimit = std::max<std::size_t>(1u, maxPanels);
+    std::size_t deliveredPanels = 0;
+    while (!m_PendingPanelIds.empty() && deliveredPanels < panelLimit)
+    {
+        if (deliveredPanels > 0 && timeBudget.count() > 0 &&
+            (std::chrono::steady_clock::now() - start) >= timeBudget)
+            break;
+
+        const std::string panelId = std::move(m_PendingPanelIds.front());
+        m_PendingPanelIds.erase(m_PendingPanelIds.begin());
+        EditorPanelDescriptor descriptor;
+        if (m_Consumers.Panel && TryGetPanel(panelId, descriptor))
+        {
+            m_Consumers.Panel(descriptor);
+            ++deliveredPanels;
+        }
+    }
+
+    if (m_PendingPanelIds.empty())
+    {
+        std::size_t deliveredOverlays = 0;
+        while (!m_PendingOverlayIds.empty())
+        {
+            if (deliveredOverlays > 0 && timeBudget.count() > 0 &&
+                (std::chrono::steady_clock::now() - start) >= timeBudget)
+                break;
+
+            const std::string overlayId = std::move(m_PendingOverlayIds.front());
+            m_PendingOverlayIds.erase(m_PendingOverlayIds.begin());
+            const auto entry = std::find_if(m_Overlays.begin(), m_Overlays.end(),
+                                            [&](const OverlayEntry& e) { return e.Descriptor.OverlayId == overlayId; });
+            if (m_Consumers.Overlay && entry != m_Overlays.end() && IsEditorModuleActive(entry->Module))
+            {
+                const EditorOverlayDescriptor descriptor = entry->Descriptor;
+                m_Consumers.Overlay(descriptor);
+                ++deliveredOverlays;
+            }
+        }
+    }
+
+    return !m_PendingStyleSheets.empty() || !m_PendingPanelIds.empty() || !m_PendingOverlayIds.empty();
 }
 
 } // namespace GameEngine::Editor

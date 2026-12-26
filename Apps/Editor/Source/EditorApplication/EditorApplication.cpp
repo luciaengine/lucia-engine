@@ -6445,10 +6445,17 @@ void EditorApplication::ConsumePackagePanelDescriptor(const Editor::EditorPanelD
                       [previous](const std::unique_ptr<UIElement>& p) { return p.get() == previous; });
     }
 
-    if (m_EditorToolbar)
-        m_EditorToolbar->Refresh();
-    if (m_TopToolbar && !m_Windows.empty() && m_Windows[0] && m_Windows[0]->ui)
-        m_TopToolbar->SyncPanelButtons(m_Windows[0]->ui->GetRootElement());
+    if (m_DeferToolbarRefreshForPanelBatch)
+    {
+        m_ToolbarRefreshNeededAfterPanelBatch = true;
+    }
+    else
+    {
+        if (m_EditorToolbar)
+            m_EditorToolbar->Refresh();
+        if (m_TopToolbar && !m_Windows.empty() && m_Windows[0] && m_Windows[0]->ui)
+            m_TopToolbar->SyncPanelButtons(m_Windows[0]->ui->GetRootElement());
+    }
 }
 
 void EditorApplication::ConsumePackageEditorStyleSheet(
@@ -6478,7 +6485,9 @@ void EditorApplication::ConsumePackageEditorStyleSheet(
     // theme (the cascade is file order), so packages extend rather than
     // preempt it.
     m_Windows[0]->ui->AttachStyleFromAsset(*static_cast<UIStyleAsset*>(asset.get()));
-    if (m_EditorToolbar)
+    if (m_DeferToolbarRefreshForPanelBatch)
+        m_ToolbarRefreshNeededAfterPanelBatch = true;
+    else if (m_EditorToolbar)
         m_EditorToolbar->Refresh();
 }
 
@@ -6574,6 +6583,7 @@ void EditorApplication::SetProjectFolder(const std::filesystem::path& projectPat
     rebindDesc.CacheRoot = newCacheRoot;
 
     m_ProjectSwitchPending = true;
+    m_PendingProjectSwitchSceneOpen.reset();
 
     // The outgoing project's package mounts belong to that project, so they are
     // unmounted before the project source rebinds. Both steps eject assets, and
@@ -6617,6 +6627,7 @@ void EditorApplication::RollBackProjectFolderSwitch(const ProjectSwitch& pending
                                                       EngineCore::GetInstance().GetWorkspaceRoot());
                                                   if (m_ProjectPickerModal)
                                                       m_ProjectPickerModal->HideLoading();
+                                                  m_PendingProjectSwitchSceneOpen.reset();
                                                   m_ProjectSwitchPending = false;
                                               });
     if (started)
@@ -6627,6 +6638,7 @@ void EditorApplication::RollBackProjectFolderSwitch(const ProjectSwitch& pending
     m_Packages->MountForProject(EngineCore::GetInstance().GetWorkspaceRoot());
     if (m_ProjectPickerModal)
         m_ProjectPickerModal->HideLoading();
+    m_PendingProjectSwitchSceneOpen.reset();
     m_ProjectSwitchPending = false;
 }
 
@@ -6802,8 +6814,14 @@ void EditorApplication::ApplyProjectFolderUiAsync(const std::filesystem::path& p
 
     Logger::Log::Info("Editor: Project folder updated successfully. New asset root: {}", newAssetRoot.string());
 
+    // Defer startup scene load and VCS init by one frame so the switched
+    // project's refreshed UI (Assets root, layout, title, dismissed picker)
+    // renders and presents first before heavy project loading starts.
     if (m_SceneEditor)
-        m_SceneEditor->OpenProjectStartupScene(projectPath, outgoingChangesDiscarded);
+    {
+        m_PendingProjectSwitchSceneOpen = PendingProjectSwitchSceneOpen{
+            projectPath, outgoingChangesDiscarded, /*DelayFrames=*/1};
+    }
 
     // Save the project path to preferences for next launch
     {
@@ -6834,15 +6852,10 @@ void EditorApplication::ApplyProjectFolderUiAsync(const std::filesystem::path& p
     if (SceneViewPanel* sceneViewPanel = FindFirstPanelOfType<SceneViewPanel>(m_PanelStorage))
         sceneViewPanel->FocusSceneViewViewport();
 
-    // Reinitialize VCS integration for the new project folder (quiet; UI will reflect status).
+    // Defer VCS initialization alongside the startup scene open above so the
+    // UI frame paints before git/VCS subprocesses run.
     if (m_VcsService)
-    {
-        if (m_VcsUi)
-            m_VcsUi->InitializeForProject(
-                *m_VcsService, projectPath, m_EditorContext.get());
-        else
-            m_VcsService->InitializeForProject(projectPath);
-    }
+        m_PendingVcsInit = true;
 
     // Native C++ hot-reload is wired from Update() on workspace-root change (covers this
     // UI-switch path plus explicit --project / default exe-dir / auto-load-last), so it is
@@ -7534,11 +7547,10 @@ void EditorApplication::Update(float64 deltaTime)
     }
 
     // Wire per-project services (native C++ hot-reload, LOD import policy) whenever the
-    // workspace root changes. This single check covers every project-open path — explicit
-    // --project, default exe-dir, auto-load-last, and runtime project switch — without
-    // depending on which startup branch ran. Cheap (a path compare); both wires are
-    // idempotent per path.
-    if (!m_IsShuttingDown)
+    // workspace root changes. Hold off on frame 0 so the editor shell renders and
+    // presents its first UI frame before registering package modules and watchers;
+    // subsequent runtime project switches wire immediately.
+    if (!m_IsShuttingDown && m_StartupFrameCount >= 1)
     {
         const std::filesystem::path& workspaceRoot = EngineCore::GetInstance().GetWorkspaceRoot();
         if (!workspaceRoot.empty() && workspaceRoot != m_WiredProjectRoot)
@@ -7579,9 +7591,24 @@ void EditorApplication::Update(float64 deltaTime)
 
     // Package panels, overlays and editor stylesheets register from module
     // static init under the loader lock too: building a panel and destroying
-    // the one it replaces happen here.
-    if (!m_IsShuttingDown)
-        Editor::EditorPanelRegistry::Get().DeliverPendingRegistrations();
+    // the one it replaces happen here. Hold off until frame 0 has presented,
+    // and slice delivery across frames while refreshing toolbars once per batch.
+    if (!m_IsShuttingDown && m_StartupFrameCount >= 1)
+    {
+        m_DeferToolbarRefreshForPanelBatch = true;
+        m_ToolbarRefreshNeededAfterPanelBatch = false;
+        Editor::EditorPanelRegistry::Get().DeliverPendingRegistrationsBudgeted(
+            /*maxPanels=*/2u, std::chrono::milliseconds(8));
+        m_DeferToolbarRefreshForPanelBatch = false;
+        if (m_ToolbarRefreshNeededAfterPanelBatch)
+        {
+            m_ToolbarRefreshNeededAfterPanelBatch = false;
+            if (m_EditorToolbar)
+                m_EditorToolbar->Refresh();
+            if (m_TopToolbar && !m_Windows.empty() && m_Windows[0] && m_Windows[0]->ui)
+                m_TopToolbar->SyncPanelButtons(m_Windows[0]->ui->GetRootElement());
+        }
+    }
 
     // Panel construction can finish after the second startup frame (notably
     // while package editor modules are loading).  Keep the deferred request
@@ -7640,6 +7667,27 @@ void EditorApplication::Update(float64 deltaTime)
     if (m_ProjectPickerModal)
     {
         m_ProjectPickerModal->Update();
+    }
+
+    if (m_PendingProjectSwitchSceneOpen && !m_IsShuttingDown)
+    {
+        if (m_PendingProjectSwitchSceneOpen->DelayFrames > 0)
+        {
+            --m_PendingProjectSwitchSceneOpen->DelayFrames;
+        }
+        else
+        {
+            const PendingProjectSwitchSceneOpen pending = std::move(*m_PendingProjectSwitchSceneOpen);
+            m_PendingProjectSwitchSceneOpen.reset();
+            const std::filesystem::path workspace =
+                EngineCore::GetInstance().GetWorkspaceRoot().lexically_normal();
+            if (m_SceneEditor && !workspace.empty() &&
+                workspace == pending.ProjectPath.lexically_normal())
+            {
+                m_SceneEditor->OpenProjectStartupScene(
+                    pending.ProjectPath, pending.OutgoingChangesDiscarded);
+            }
+        }
     }
 
     TryOpenDeferredStartupScene();

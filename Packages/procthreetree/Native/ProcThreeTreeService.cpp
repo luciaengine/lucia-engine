@@ -697,12 +697,14 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
 }
 
 std::vector<ProcThreeTreeService::AsyncBuildResult> ProcThreeTreeService::TakeCompletedAsyncBuilds(
-    uint64_t worldId)
+    uint64_t worldId, std::size_t maxCount)
 {
     std::vector<AsyncBuildResult> out;
     std::lock_guard<std::mutex> wlock(m_WorkerMutex);
     for (auto it = m_CompletedAsyncBuilds.begin(); it != m_CompletedAsyncBuilds.end();)
     {
+        if (maxCount > 0 && out.size() >= maxCount)
+            break;
         if (it->first.WorldId == worldId)
         {
             out.push_back(std::move(it->second));
@@ -845,6 +847,7 @@ ProcThreeTreeVariant ProcThreeTreeService::ApplyAsyncBuildResult(
         m_PreviewInputs.erase(key);
     }
 
+    m_InFlightHashes.erase(key);
     state.VariantHash = result.DesiredHash;
     state.IsPreview = false;
     state.HasFullMaps = true;
@@ -917,6 +920,17 @@ ProcThreeTreeVariant ProcThreeTreeService::AcquireVariant(uint64_t hash,
     BuildVariant(variant, inputs);
     m_Inputs.InsertOrAssign(hash, std::move(inputs));
     return m_Variants.InsertOrAssign(hash, variant);
+}
+
+ProcThreeTreeVariant ProcThreeTreeService::TryAcquireCachedVariant(uint64_t hash)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    ProcThreeTreeVariant* existing = m_Variants.Find(hash);
+    if (!existing)
+        return {};
+    ++existing->RefCount;
+    existing->IdleSinceSweep = 0;
+    return *existing;
 }
 
 void ProcThreeTreeService::ReleaseVariant(uint64_t hash)

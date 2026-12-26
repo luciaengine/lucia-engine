@@ -379,7 +379,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
     FlatMap<uint32_t, uint32_t> desiredOwners;
 
     const std::vector<ProcThreeTreeService::AsyncBuildResult> completedBuilds =
-        service.TakeCompletedAsyncBuilds(world.GetWorldId());
+        service.TakeCompletedAsyncBuilds(world.GetWorldId(), /*maxCount=*/2u);
     for (const auto& result : completedBuilds)
     {
         if (!result.Entity.IsValid() || !world.IsValid(result.Entity))
@@ -473,20 +473,31 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                     else
                     {
                         service.ReleasePartInstances(*m_RenderServices, state, m_ChangedCasters);
-                        const ProcThreeTreeVariant variant =
-                            service.AcquireVariant(desiredHash, comp, recipeJson);
-                        state.VariantHash = desiredHash;
-                        state.IsPreview = false;
-                        state.HasFullMaps = true;
-                        state.MeshGuid = variant.MeshKey;
-                        state.CombinedMeshHandleId = static_cast<uint64_t>(variant.Combined);
-                        state.WoodMeshHandleId = static_cast<uint64_t>(variant.Wood);
-                        state.CutWoodMeshHandleId = static_cast<uint64_t>(variant.CutWood);
-                        state.FoliageMeshHandleId = static_cast<uint64_t>(variant.Foliage);
-                        SyncComponentRuntimeFields(comp, state, variant);
-                        Components::LocalBounds newBounds{};
-                        newBounds.Box = variant.Bounds;
-                        madeBounds.emplace_back(entity, newBounds);
+                        const ProcThreeTreeVariant cached = service.TryAcquireCachedVariant(desiredHash);
+                        if (cached.Hash != 0)
+                        {
+                            state.VariantHash = desiredHash;
+                            state.IsPreview = false;
+                            state.HasFullMaps = true;
+                            state.MeshGuid = cached.MeshKey;
+                            state.CombinedMeshHandleId = static_cast<uint64_t>(cached.Combined);
+                            state.WoodMeshHandleId = static_cast<uint64_t>(cached.Wood);
+                            state.CutWoodMeshHandleId = static_cast<uint64_t>(cached.CutWood);
+                            state.FoliageMeshHandleId = static_cast<uint64_t>(cached.Foliage);
+                            SyncComponentRuntimeFields(comp, state, cached);
+                            Components::LocalBounds newBounds{};
+                            newBounds.Box = cached.Bounds;
+                            madeBounds.emplace_back(entity, newBounds);
+                        }
+                        else
+                        {
+                            const uint64_t textureHash = ComputeTextureHash(recipeJson);
+                            const bool hasCachedTextures = service.HasTextureSet(textureHash);
+                            service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
+                                                      /*interactivePreview=*/false,
+                                                      /*generateMaps=*/!hasCachedTextures);
+                            return;
+                        }
                     }
                 }
             }
