@@ -1,4 +1,5 @@
 #include "ProcThreeTreeVirtualLibrary.h"
+#include "ECS/ECSTemplates.h"
 
 #include "Core/Engine.h"
 #include "Editor/Registries/EditorPanelRegistry.h"

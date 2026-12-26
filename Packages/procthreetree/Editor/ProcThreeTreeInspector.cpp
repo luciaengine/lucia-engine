@@ -2,6 +2,7 @@
 
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "EditorChangeNotifications.h"
+#include "ECS/ECSTemplates.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"

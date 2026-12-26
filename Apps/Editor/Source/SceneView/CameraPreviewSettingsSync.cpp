@@ -2,6 +2,7 @@
 
 #include "Components/Rendering/Camera.h"
 #include "Components/Transform.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/RenderServices.h"

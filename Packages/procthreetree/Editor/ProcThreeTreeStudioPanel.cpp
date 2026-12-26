@@ -1,4 +1,5 @@
 #include "ProcThreeTreeStudioPanel.h"
+#include "ECS/ECSTemplates.h"
 
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
