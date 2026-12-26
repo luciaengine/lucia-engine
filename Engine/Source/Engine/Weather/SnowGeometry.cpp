@@ -215,13 +215,13 @@ struct SnowVolume
                     // spray, then let some of the snowfall reach lower levels.
                     Vector3 support(Origin.x + x * Cell, hit, Origin.z + z * Cell);
                     if (foliage)
-                        support.y -= 1.4f * Cell;
+                        support.y -= 1.28f * Cell;
                     const float variation = std::sin(3.2f * support.x + 2.7f * support.z + support.y) *
                                             std::cos(5.3f * support.z - 1.7f * support.y);
-                    const float amount = exposure * (1 + (foliage ? 0.48f : 0.16f) * variation);
+                    const float amount = exposure * (1 + (foliage ? 0.40f : 0.16f) * variation);
                     const float center = (support.y - Origin.y) / Cell + (foliage ? 0.25f : 1.05f);
-                    const float radius = foliage ? 2.38f : 3.1f;
-                    const float thickness = foliage ? 2.3f : 3.5f;
+                    const float radius = foliage ? 2.62f : 3.1f;
+                    const float thickness = foliage ? 2.47f : 3.5f;
                     // Reconstruct a continuous density from neighboring samples,
                     // retaining their weighted support positions for the thaw.
                     for (int dz = -3; dz <= 3; ++dz)
@@ -364,8 +364,26 @@ Mesh BuildSnowCover(const Mesh& source, const Mathematics::Matrix3x3& basis, boo
                 const float dx = lo.x + x * step - a.x, dz = lo.z + z * step - a.z;
                 const float s = (dx * v.z - dz * v.x) / area;
                 const float t = (dz * u.x - dx * u.z) / area;
-                if (s >= 0 && t >= 0 && s + t <= 1.0f)
+                // Allow roundoff on shared edges. A lost row of hits can
+                // puncture an otherwise solid sheet after thresholding.
+                constexpr float tolerance = 1e-5f;
+                if (s >= -tolerance && t >= -tolerance && s + t <= 1.0f + tolerance)
                 {
+                    if (foliage)
+                    {
+                        // The rectangular margins of a leaf card are mostly
+                        // transparent. Keep the core of each broad spray.
+                        const auto* ua = source.Vertices[source.Indices[i - 2]].TexCoords;
+                        const auto* ub = source.Vertices[source.Indices[i - 1]].TexCoords;
+                        const auto* uc = source.Vertices[source.Indices[i]].TexCoords;
+                        if (std::max({ua[0], ub[0], uc[0]}) - std::min({ua[0], ub[0], uc[0]}) > 0.5f)
+                        {
+                            const float du = ua[0] * (1 - s - t) + ub[0] * s + uc[0] * t - 0.5f;
+                            const float dv = ua[1] * (1 - s - t) + ub[1] * s + uc[1] * t - 0.5f;
+                            if (du * du * 1.6f + dv * dv > 0.20f)
+                                continue;
+                        }
+                    }
                     volume.Hit(x, z, std::clamp(a.y + s * u.y + t * v.y, lo.y, hi.y), strength);
                 }
             }
@@ -373,7 +391,7 @@ Mesh BuildSnowCover(const Mesh& source, const Mathematics::Matrix3x3& basis, boo
     volume.Accumulate(foliage);
     volume.Extract(cover);
     cover.Smooth();
-    if (foliage && cover.Result.Vertices.size() < 56000)
+    if (foliage && cover.Result.Vertices.size() < 120000)
         cover.Refine();
     cover.Smooth();
     cover.Smooth();
