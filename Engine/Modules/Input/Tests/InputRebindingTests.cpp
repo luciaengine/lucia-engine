@@ -428,3 +428,44 @@ TEST(InputRebindingTests, DeserializeRejectsMalformedAndWrongVersionJsonWithoutM
     ASSERT_EQ(jumpBindings.size(), 1u);
     EXPECT_EQ(jumpBindings[0].code, kKeySpace);
 }
+
+TEST(InputRebindingTests, ConfiguredPolicyAppliesOnlyWhenCallerOmitsPolicy)
+{
+    InputSystem input(SinkRole::Gameplay);
+    RegisterSimpleKeyAction(input, kGameplayContext, kJumpAction, kKeySpace);
+    RegisterSimpleKeyAction(input, kGameplayContext, kInteractAction, kKeyE);
+    input.SetBindingPreferences({ConflictPolicy::Reject, true, 0.25f});
+    EXPECT_FALSE(input.RebindAction(kGameplayContext, kJumpAction, MakeKeyBinding(kKeyE)).Applied);
+    EXPECT_TRUE(input.RebindAction(kGameplayContext, kJumpAction, MakeKeyBinding(kKeyE), ConflictPolicy::Swap).Swapped);
+    input.SetBindingPreferences({ConflictPolicy::Overwrite, true, 0.25f});
+    EXPECT_TRUE(input.RebindAction(kGameplayContext, kJumpAction, MakeKeyBinding(kKeySpace)).Applied);
+    EXPECT_TRUE(input.GetBindings(kGameplayContext, kInteractAction).empty());
+}
+
+TEST(InputRebindingTests, LivePromptPreferencesLeaveRawAxesAndTriggerThresholdAlone)
+{
+    InputSystem input(SinkRole::Gameplay);
+    RegisterSimpleKeyAction(input, kGameplayContext, kJumpAction, kKeyA);
+    input.PushContext(kGameplayContext);
+    ASSERT_TRUE(input.OnKey(kKeyA, kKeyActionPress, 0));
+    int changes = 0;
+    input.AddDeviceChangeListener([&changes](InputDeviceKind) { ++changes; });
+    input.SetBindingPreferences({ConflictPolicy::Swap, false, 0.5f});
+    float axes[kGamepadAxisCount] = {0.75f};
+    input.OnGamepadState(0, axes, kGamepadAxisCount, true);
+    EXPECT_EQ(input.GetActiveInputDevice(), InputDeviceKind::KeyboardMouse);
+    EXPECT_EQ(changes, 0);
+    EXPECT_FLOAT_EQ(input.GetGamepadAxis(0, GamepadAxis::LeftX), 0.75f);
+    input.SetBindingPreferences({ConflictPolicy::Swap, true, 0.5f});
+    axes[0] = -0.49f;
+    input.OnGamepadState(0, axes, kGamepadAxisCount, true);
+    EXPECT_EQ(changes, 0);
+    axes[0] = -0.5f;
+    input.OnGamepadState(0, axes, kGamepadAxisCount, true);
+    EXPECT_EQ(changes, 1);
+    input.OnKey(kKeyA, kKeyActionPress, 0);
+    axes[0] = 0.0f;
+    axes[static_cast<int>(GamepadAxis::LeftTrigger)] = 0.3f;
+    input.OnGamepadState(0, axes, kGamepadAxisCount, true);
+    EXPECT_EQ(input.GetActiveInputDevice(), InputDeviceKind::Gamepad);
+}

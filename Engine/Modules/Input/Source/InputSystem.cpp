@@ -61,10 +61,6 @@ struct DeviceChangeListenerRecord {
 // Version of the serialized input bindings JSON schema.
 constexpr int kBindingsJsonVersion = 1;
 
-// Analog stick deflection below this threshold is ignored for active-device
-// detection so resting stick drift does not steal focus from keyboard/mouse.
-constexpr float kGamepadAxisActivityThreshold = 0.25f;
-
 inline bool BindingsConflict(const ActionBinding& a, const ActionBinding& b)
 {
     return a.device == b.device &&
@@ -247,12 +243,13 @@ public:
     InputDeviceKind                                           m_ActiveDevice = InputDeviceKind::Unknown;
     uint32_t                                                  m_NextListenerId = 1;
 
+    BindingPreferences m_BindingPreferences;
     SinkRole m_Role = SinkRole::Application;
     bool m_ClaimsSuspended = false;
 
     void SetActiveDevice(InputDeviceKind device)
     {
-        if (m_ActiveDevice == device)
+        if (!m_BindingPreferences.AutoSwitchDevicePrompts || m_ActiveDevice == device)
             return;
         m_ActiveDevice = device;
         // Snapshot listeners so callbacks may safely add/remove listeners.
@@ -632,7 +629,10 @@ void InputSystem::OnGamepadState(int gamepadIndex, const float* axes, int axisCo
     for (int i = 0; i < axisCopy; ++i)
     {
         pad.axes[i] = axes[i];
-        if (std::isfinite(axes[i]) && std::fabs(axes[i]) >= kGamepadAxisActivityThreshold)
+        const float threshold = i < static_cast<int>(GamepadAxis::LeftTrigger)
+                                    ? m_Impl->m_BindingPreferences.GamepadStickThreshold
+                                    : BindingPreferences{}.GamepadStickThreshold;
+        if (std::isfinite(axes[i]) && std::fabs(axes[i]) >= threshold)
             hasAxisActivity = true;
     }
     for (int i = axisCopy; i < kGamepadAxisCount; ++i)
@@ -801,6 +801,16 @@ std::optional<RebindConflict> InputSystem::FindBindingConflict(const ContextId& 
         }
     }
     return std::nullopt;
+}
+
+void InputSystem::SetBindingPreferences(const BindingPreferences& preferences)
+{
+    m_Impl->m_BindingPreferences = preferences;
+}
+
+RebindResult InputSystem::RebindAction(const ContextId& context, const ActionId& id, const ActionBinding& newBinding)
+{
+    return RebindAction(context, id, newBinding, m_Impl->m_BindingPreferences.Policy);
 }
 
 RebindResult InputSystem::RebindAction(const ContextId& context,

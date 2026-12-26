@@ -101,6 +101,13 @@ enum class ConflictPolicy
     Reject,
 };
 
+struct BindingPreferences
+{
+    ConflictPolicy Policy = ConflictPolicy::Swap;
+    bool AutoSwitchDevicePrompts = true;
+    float GamepadStickThreshold = 0.25f;
+};
+
 // Describes an existing binding that conflicts with a requested rebind.
 struct RebindConflict
 {
@@ -362,12 +369,15 @@ class InputSystem : public IRawInputSink
     void BindKey(const ContextId& context, const ActionId& id, const ActionBinding& binding);
     void ClearBindings(const ContextId& context, const ActionId& id);
 
-    // Runtime rebinding with configurable conflict handling.
+    // Per-sink defaults. Explicit rebind policies take precedence.
+    void SetBindingPreferences(const BindingPreferences& preferences);
+    RebindResult RebindAction(const ContextId& context, const ActionId& id, const ActionBinding& newBinding);
+
     // Conflicting hostReserved actions are always protected from Swap/Overwrite.
     RebindResult RebindAction(const ContextId& context,
                               const ActionId& id,
                               const ActionBinding& newBinding,
-                              ConflictPolicy policy = ConflictPolicy::Swap,
+                              ConflictPolicy policy,
                               std::size_t bindingIndex = 0);
     std::optional<RebindConflict> FindBindingConflict(const ContextId& context,
                                                       const ActionId& excludeAction,

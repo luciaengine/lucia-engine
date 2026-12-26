@@ -1,6 +1,8 @@
 #include "Editor/Settings/InputBindingsSettingsPage.h"
 
+#include "Core/Engine.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
+#include "Input/InputSystem.h"
 #include "Editor/Settings/SettingsStore.h"
 
 #include <algorithm>
@@ -21,16 +23,19 @@ constexpr const char* kPolicySwap = "swap";
 constexpr const char* kPolicyOverwrite = "overwrite";
 constexpr const char* kPolicyReject = "reject";
 
-constexpr Input::ConflictPolicy kDefaultConflictPolicy = Input::ConflictPolicy::Swap;
-constexpr bool kDefaultAutoSwitchDevicePrompts = true;
-constexpr float kDefaultGamepadStickThreshold = 0.25f;
+constexpr Input::BindingPreferences kDefaults{};
 constexpr float kMinGamepadStickThreshold = 0.05f;
 constexpr float kMaxGamepadStickThreshold = 0.90f;
 constexpr float kGamepadStickThresholdStep = 0.05f;
 
-Input::ConflictPolicy s_ConflictPolicy = kDefaultConflictPolicy;
-bool s_AutoSwitchDevicePrompts = kDefaultAutoSwitchDevicePrompts;
-float s_GamepadStickThreshold = kDefaultGamepadStickThreshold;
+Input::BindingPreferences s_Preferences;
+
+void ApplyToGameplay()
+{
+    auto& engine = EngineCore::GetInstance();
+    if (auto* input = engine.GetRuntimeInput(); input && input != engine.GetInputSystem())
+        input->SetBindingPreferences(s_Preferences);
+}
 
 const char* PolicyToValue(Input::ConflictPolicy policy)
 {
@@ -59,54 +64,39 @@ float ClampThreshold(float value)
 
 void ApplyStoredValues()
 {
+    s_Preferences = kDefaults;
     SettingsStore prefs = OpenEditorPreferences();
     std::string error;
     prefs.Load(&error);
 
     std::string policyValue;
     if (prefs.TryGetString(kConflictPolicyPrefKey, policyValue))
-        s_ConflictPolicy = PolicyFromValue(policyValue);
+        s_Preferences.Policy = PolicyFromValue(policyValue);
 
-    bool autoSwitch = kDefaultAutoSwitchDevicePrompts;
+    bool autoSwitch = kDefaults.AutoSwitchDevicePrompts;
     if (prefs.TryGetBool(kAutoSwitchDevicePromptsPrefKey, autoSwitch))
-        s_AutoSwitchDevicePrompts = autoSwitch;
+        s_Preferences.AutoSwitchDevicePrompts = autoSwitch;
 
-    double threshold = static_cast<double>(kDefaultGamepadStickThreshold);
+    double threshold = static_cast<double>(kDefaults.GamepadStickThreshold);
     if (prefs.TryGetDouble(kGamepadStickThresholdPrefKey, threshold))
-        s_GamepadStickThreshold = ClampThreshold(static_cast<float>(threshold));
+        s_Preferences.GamepadStickThreshold = ClampThreshold(static_cast<float>(threshold));
 }
 
 void ResetDefaults()
 {
-    s_ConflictPolicy = kDefaultConflictPolicy;
-    s_AutoSwitchDevicePrompts = kDefaultAutoSwitchDevicePrompts;
-    s_GamepadStickThreshold = kDefaultGamepadStickThreshold;
+    s_Preferences = kDefaults;
+    ApplyToGameplay();
 
     SettingsStore prefs = OpenEditorPreferences();
     std::string error;
     prefs.Load(&error);
-    prefs.SetString(kConflictPolicyPrefKey, PolicyToValue(kDefaultConflictPolicy));
-    prefs.SetBool(kAutoSwitchDevicePromptsPrefKey, kDefaultAutoSwitchDevicePrompts);
-    prefs.SetDouble(kGamepadStickThresholdPrefKey, static_cast<double>(kDefaultGamepadStickThreshold));
+    prefs.SetString(kConflictPolicyPrefKey, PolicyToValue(kDefaults.Policy));
+    prefs.SetBool(kAutoSwitchDevicePromptsPrefKey, kDefaults.AutoSwitchDevicePrompts);
+    prefs.SetDouble(kGamepadStickThresholdPrefKey, static_cast<double>(kDefaults.GamepadStickThreshold));
     prefs.Save(&error);
 }
 
 } // namespace
-
-Input::ConflictPolicy GetInputConflictPolicy()
-{
-    return s_ConflictPolicy;
-}
-
-bool GetAutoSwitchDevicePrompts()
-{
-    return s_AutoSwitchDevicePrompts;
-}
-
-float GetGamepadStickThreshold()
-{
-    return s_GamepadStickThreshold;
-}
 
 void RegisterInputBindingsSettingsCategory()
 {
@@ -137,9 +127,13 @@ void RegisterInputBindingsSettingsCategory()
             {kPolicyReject, "Reject"},
         };
     };
-    policyDropdown.DefaultValue = PolicyToValue(kDefaultConflictPolicy);
-    policyDropdown.Get = [] { return std::string(PolicyToValue(s_ConflictPolicy)); };
-    policyDropdown.Set = [](const std::string& value) { s_ConflictPolicy = PolicyFromValue(value); };
+    policyDropdown.DefaultValue = PolicyToValue(kDefaults.Policy);
+    policyDropdown.Get = [] { return std::string(PolicyToValue(s_Preferences.Policy)); };
+    policyDropdown.Set = [](const std::string& value)
+    {
+        s_Preferences.Policy = PolicyFromValue(value);
+        ApplyToGameplay();
+    };
     policyField.Control = std::move(policyDropdown);
     category.Fields.push_back(std::move(policyField));
 
@@ -150,13 +144,14 @@ void RegisterInputBindingsSettingsCategory()
     autoSwitchField.SearchKeywords = "auto switch device prompt glyphs keyboard mouse gamepad touch";
     autoSwitchField.PrefKey = kAutoSwitchDevicePromptsPrefKey;
     SettingsFieldDescriptor::ToggleField autoSwitchToggle;
-    autoSwitchToggle.DefaultValue = kDefaultAutoSwitchDevicePrompts;
-    autoSwitchToggle.Get = GetAutoSwitchDevicePrompts;
+    autoSwitchToggle.DefaultValue = kDefaults.AutoSwitchDevicePrompts;
+    autoSwitchToggle.Get = [] { return s_Preferences.AutoSwitchDevicePrompts; };
     autoSwitchToggle.Set = [](bool enabled)
     {
-        if (s_AutoSwitchDevicePrompts == enabled)
+        if (s_Preferences.AutoSwitchDevicePrompts == enabled)
             return;
-        s_AutoSwitchDevicePrompts = enabled;
+        s_Preferences.AutoSwitchDevicePrompts = enabled;
+        ApplyToGameplay();
     };
     autoSwitchField.Control = std::move(autoSwitchToggle);
     category.Fields.push_back(std::move(autoSwitchField));
@@ -169,12 +164,16 @@ void RegisterInputBindingsSettingsCategory()
     thresholdField.SearchKeywords = "gamepad stick deadzone threshold drift active device";
     thresholdField.PrefKey = kGamepadStickThresholdPrefKey;
     SettingsFieldDescriptor::SliderField thresholdSlider;
-    thresholdSlider.DefaultValue = kDefaultGamepadStickThreshold;
+    thresholdSlider.DefaultValue = kDefaults.GamepadStickThreshold;
     thresholdSlider.MinValue = kMinGamepadStickThreshold;
     thresholdSlider.MaxValue = kMaxGamepadStickThreshold;
     thresholdSlider.Step = kGamepadStickThresholdStep;
-    thresholdSlider.Get = GetGamepadStickThreshold;
-    thresholdSlider.Set = [](float value) { s_GamepadStickThreshold = ClampThreshold(value); };
+    thresholdSlider.Get = [] { return s_Preferences.GamepadStickThreshold; };
+    thresholdSlider.Set = [](float value)
+    {
+        s_Preferences.GamepadStickThreshold = ClampThreshold(value);
+        ApplyToGameplay();
+    };
     thresholdField.Control = std::move(thresholdSlider);
     category.Fields.push_back(std::move(thresholdField));
 
@@ -188,6 +187,7 @@ void RegisterInputBindingsSettingsCategory()
 
     EditorSettingsRegistry::Get().RegisterCategory(std::move(category));
     ApplyStoredValues();
+    ApplyToGameplay();
 }
 
 } // namespace GameEngine::Editor

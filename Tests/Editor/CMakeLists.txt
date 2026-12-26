@@ -1385,6 +1385,8 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/Controls/ItemSizeSlider.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/SearchBarSettingsPage.cpp
 	SearchBarSettingsTests.cpp
+	InputBindingsSettingsTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/InputBindingsSettingsPage.cpp
 	PanelSearchBarLookTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/EditorSearchBars.cpp
 	# The accent sheet a picked accent color writes: the active tool's fill follows the accent.

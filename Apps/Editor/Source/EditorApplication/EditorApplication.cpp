@@ -84,6 +84,7 @@
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Core/WindowUiBootstrap.h"
 #include "Editor/Settings/BuildSettingsPage.h"
+#include "Editor/Settings/InputBindingsSettingsPage.h"
 #include "Editor/Settings/EditorHiDpiPlatformSettings.h"
 #include "Editor/EditorPaths.h"
 #include "Editor/EditorTreeTitleIconVars.h"
@@ -3313,6 +3314,7 @@ bool EditorApplication::Initialize()
     // rest keep travelling to the editor.
     m_RuntimeInput = std::make_unique<Input::InputSystem>(Input::SinkRole::Gameplay);
     EngineCore::GetInstance().SetRuntimeInput(m_RuntimeInput.get());
+    Editor::RegisterInputBindingsSettingsCategory();
     m_GameViewPointerLock = std::make_unique<Editor::GameViewPointerLock>(m_RefusePointerLock);
     Logger::Log::Info("[Startup] InputSystem config: {:.1f}ms", MsSince(tPhase));
 
