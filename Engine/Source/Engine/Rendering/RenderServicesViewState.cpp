@@ -598,6 +598,8 @@ void RenderServices::PackViewMaterialGlobals(ViewId viewId, uint64 worldId, Forw
     ubo.WeatherWind = wind ? *wind : WeatherWindGPU{};
     if (const auto* values = m_WorldMaterialCollectionValues.Find(worldId))
         ubo.CollectionOverrides = *values;
+    // The free fourth lane follows the same per-view override as RainStreaks.
+    ubo.uSecondaryCount[3] = settings.RainSettingsActive ? Math::Clamp01(settings.RainIntensity) : 0.0f;
     ubo.WeatherWind.Count[1] = std::clamp(settings.WaterDropSize, 0.25f, 2.0f);
     ubo.WeatherWind.Count[2] = std::clamp(settings.WaterRippleSpeed, 0.0f, 4.0f);
     ubo.WeatherWind.Shelter.Elevation.z = std::clamp(settings.SurfaceDropSize, 0.25f, 6.0f);

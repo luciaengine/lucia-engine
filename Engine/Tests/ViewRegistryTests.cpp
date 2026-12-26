@@ -1047,3 +1047,26 @@ TEST(ViewRegistryTests, EveryCopyOfACameraCarriesTheEyeItWasSetWith)
             << "eye x " << eye.X;
     }
 }
+
+TEST(ViewRegistryTests, PuddleImpactsUseTheSameRainIntensityAsTheView)
+{
+    RenderServices services;
+    const auto camera = services.Views().AllocateCamera("Rain");
+    const auto view = services.Views().AllocateView("Rain", camera, ViewPurpose::EditorScene);
+    services.Views().SetViewWorldId(view, 42);
+    PostProcessSettings settings{};
+    settings.RainSettingsActive = 1;
+    settings.RainIntensity = 0.94f;
+    services.SetWorldPostProcessSettings(42, settings);
+    ForwardLightUBO ubo{};
+    services.PackViewMaterialGlobals(view, 42, ubo);
+    EXPECT_FLOAT_EQ(ubo.uSecondaryCount[3], 0.94f);
+    settings.RainIntensity = 0.23f;
+    services.Views().SetViewPostProcessOverride(view, settings);
+    services.PackViewMaterialGlobals(view, 42, ubo);
+    EXPECT_FLOAT_EQ(ubo.uSecondaryCount[3], 0.23f);
+    settings.RainSettingsActive = 0;
+    services.Views().SetViewPostProcessOverride(view, settings);
+    services.PackViewMaterialGlobals(view, 42, ubo);
+    EXPECT_FLOAT_EQ(ubo.uSecondaryCount[3], 0.0f);
+}

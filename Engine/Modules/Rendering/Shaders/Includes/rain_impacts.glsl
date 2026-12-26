@@ -24,6 +24,7 @@ struct GE_RainImpact
     float phase;
     float cycle;
     float secondsSinceImpact;
+    float rate;
 };
 GE_RainImpact GE_SampleRainImpact(vec2 id, float seconds, float speed)
 {
@@ -35,7 +36,18 @@ GE_RainImpact GE_SampleRainImpact(vec2 id, float seconds, float speed)
     impact.phase = fract(clock);
     impact.cycle = floor(clock);
     impact.secondsSinceImpact = impact.phase / rate;
+    impact.rate = rate;
     return impact;
+}
+// Only layer zero leaves a ring. Its incoming streak targets the next
+// cycle, then both the crown and the surface read the just-landed cycle.
+GE_RainImpact GE_PrimaryRainImpact(vec2 id, float seconds)
+{
+    return GE_SampleRainImpact(id, seconds, 0.95);
+}
+float GE_RainDiameterFactor(vec2 seed, float cycle)
+{
+    return mix(0.7, 1.3, GE_RainHash(seed + cycle));
 }
 float GE_RainActive(vec2 id, float cycle, float intensity)
 {

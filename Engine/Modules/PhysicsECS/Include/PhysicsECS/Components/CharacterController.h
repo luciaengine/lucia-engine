@@ -45,6 +45,9 @@ struct CharacterController
     float32 groundNormalZ = 0.0f;
     bool refusedBecausePhysicsBody = false;
 
+    // Ground response sampled after the last physics step, consumed once.
+    float32 groundSpeedScale = 1.0f;
+
     // Animation root-motion displacement this tick, already rotated by the
     // entity's Transform. Applied as XZ velocity = delta / dt, then cleared.
     float32 animationDisplacementX = 0.0f;
@@ -66,6 +69,7 @@ inline void ClearCharacterControllerRuntimeState(CharacterController& c)
     c.groundNormalY = 1.0f;
     c.groundNormalZ = 0.0f;
     c.refusedBecausePhysicsBody = false;
+    c.groundSpeedScale = 1.0f;
     c.animationDisplacementX = 0.0f;
     c.animationDisplacementY = 0.0f;
     c.animationDisplacementZ = 0.0f;

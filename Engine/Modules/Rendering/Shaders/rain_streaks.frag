@@ -70,6 +70,9 @@ vec3 ComputeDropRadiance(vec3 toEye)
 
 void main()
 {
+    // Pixel-space axes follow the projected flight even in crosswinds.
+    vec2 across = vec2(dFdx(vCoord.x), dFdy(vCoord.x));
+    vec2 alongFlight = vec2(dFdx(vCoord.y), dFdy(vCoord.y));
     float blurPx = vEffect.x;
     float kind = vEffect.y;
     float alpha = 0.0;
@@ -117,20 +120,32 @@ void main()
     }
     else if (kind > 0.5)
     {
-        // Multi-jet ballistic splash crown (AllWeatherJS splash particleMap formula).
-        float x = vCoord.x;
-        float y = vCoord.y;
-        float soft = 1.0 / (1.0 + 0.2 * blurPx);
-        float jets = 0.0;
-        for (int n = -2; n <= 2; ++n)
+        // Short expanding crown followed by detached beads. All heights
+        // and horizontal offsets vanish at contact. Each bead has its own
+        // launch speed and returns to the surface under gravity.
+        float age = vEffect.z;
+        float seed = vEffect.w;
+        vec2 pixel = max(vec2(length(across), length(alongFlight)), vec2(0.001));
+        vec2 width = max(vec2(0.028, 0.065), pixel * 0.60);
+        float radius = 0.035 + 0.52 * age;
+        float lip = 0.34 * sin(3.14159 * min(age * 2.3, 1.0));
+        vec2 rim = vec2(abs(vCoord.x) - radius, max(vCoord.y - lip, 0.0));
+        float crown = Bell(rim.x / (width.x + 0.035)) * Bell(rim.y / width.y) *
+                      (1.0 - smoothstep(0.18, 0.44, age));
+        float beads = 0.0;
+        for (int n = 0; n < 6; ++n)
         {
-            float fn = float(n);
-            float h = 0.46 + 0.35 * sin(8.9 * fn + 4.0);
-            float ridge = fn * (0.18 + 0.09 * y);
-            jets += Bell((x - ridge) * 16.0 * soft) * (Bell((y - h) * 9.0 * soft) + 0.73 * Bell((y - h + 0.42) * 3.0 * soft));
+            float k = float(n);
+            float launch = fract(seed * (k + 1.0) + k * 0.618);
+            float duration = 0.55 + 0.45 * launch;
+            float drift = (mod(k, 2.0) * 2.0 - 1.0) * (0.22 + 0.72 * fract(launch * 3.7 + k * 0.31));
+            vec2 bead = vec2(drift * age, 3.63 * age * (duration - age));
+            vec2 d = (vCoord - bead) / width;
+            beads += exp(-dot(d, d)) * (1.0 - smoothstep(duration - 0.08, duration, age));
         }
-        jets += 0.5 * Bell(x * 2.0 * soft) * Bell((y + 0.7) * 5.5 * soft);
-        alpha = clamp(jets, 0.0, 1.0) * vShape.z * mix(1.0, 0.65, smoothstep(1.0, 8.0, blurPx));
+        float resolve = min(1.0, 0.045 / width.x) * min(1.0, 0.10 / width.y);
+        alpha = min(crown + beads * resolve, 1.0) * vShape.z / (1.0 + 0.2 * blurPx);
+        tone = 2.1;
     }
     else
     {
@@ -139,7 +154,11 @@ void main()
         float t = clamp(vCoord.y / max(vShape.y, 1.0), 0.0, 1.0) * isStreak;
         float along = vCoord.y - clamp(vCoord.y, 0.0, vShape.y);
         float r = length(vec2(vCoord.x, along));
-        filterRadius = max(vShape.x, 0.45) * mix(1.0, 0.72, t);
+        // Filter the tapered streak over a pixel footprint so diagonal
+        // subpixel drops stay continuous as they cross pixel centers.
+        float taper = mix(1.0, 0.72, t);
+        float radius = vShape.x * taper;
+        filterRadius = sqrt(radius * radius + 0.58);
         float sharpCov = exp2(-2.5 * r * r / (filterRadius * filterRadius));
         float xNorm = clamp(vCoord.x / max(filterRadius, 0.45), -1.5, 1.5);
         float optCov = Bell(xNorm * (2.14 + t * 0.61)) * pow(max(sin(3.14159265 * t), 0.0), 0.82) * (1.0 - 0.39 * t);
@@ -150,7 +169,7 @@ void main()
         float shimmerPhase = fract(vPositionRel.x * 13.7 + vPositionRel.z * 7.3) * 6.2831853;
         float shimmer = mix(1.0, 0.78 + 0.22 * sin(t * 15.0 + shimmerPhase), step(4.0, vShape.y));
         float blurScale = 1.0 / (1.0 + vShape.y * 0.004);
-        alpha = coverage * min(vShape.x / max(filterRadius, 0.45), 1.0) * vShape.z *
+        alpha = coverage * (radius / filterRadius) * vShape.z *
                 mix(longFade, 1.0, opticalBlend) * shimmer * blurScale * vEffect.w;
     }
 
@@ -168,9 +187,9 @@ void main()
     // spheres or the underside of canopies.
     if (depth > 0.000001)
     {
-        float testDist = kind > 1.5 ? vFragViewDist : vShape.w;
-        float lo = kind > 1.5 ? -0.025 : 0.0;
-        float hi = kind > 1.5 ? 0.055 : 0.12;
+        float testDist = kind > 0.5 ? vFragViewDist : vShape.w;
+        float lo = kind > 1.5 ? -0.025 : (kind > 0.5 ? -0.003 : 0.0);
+        float hi = kind > 1.5 ? 0.055 : (kind > 0.5 ? 0.012 : 0.12);
         alpha *= smoothstep(lo, hi, sceneDistance - testDist);
     }
     if (alpha < 0.002)
@@ -179,19 +198,43 @@ void main()
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
     vec3 radiance = ComputeDropRadiance(toEye) * tone;
 
-    // Most streaks only scatter light. Close sharp drops retain a restrained lens cue.
     if (kind < 0.5)
     {
-        float lens = (1.0 - smoothstep(1.0, 3.0, vShape.w)) * (1.0 - smoothstep(1.0, 4.0, blurPx));
+        float lens = (1.0 - smoothstep(1.0, 3.5, vShape.w)) *
+                     (1.0 - smoothstep(0.7, 3.5, blurPx)) * smoothstep(0.35, 1.15, vShape.x);
         if (lens > 0.0)
         {
-            vec2 bend = vec2(clamp(vCoord.x / filterRadius, -1.0, 1.0), 0.0) /
-                        vec2(textureSize(uSceneColor, 0));
-            vec3 refracted = textureLod(uSceneColor, clamp(uv + bend, vec2(0.0), vec2(1.0)), 0.0).rgb;
-            vec3 background = textureLod(uSceneColor, uv, 0.0).rgb;
-            radiance += max(refracted - background, vec3(0.0)) * lens * 0.5;
+            // A rounded head swept along the exposure. Bend toward the
+            // opposite side of the drop and reject foreground silhouettes.
+            float endOffset = vCoord.y - clamp(vCoord.y, 0.0, vShape.y);
+            vec2 radial = (across * vCoord.x + alongFlight * endOffset) / filterRadius;
+            float r2 = dot(radial, radial);
+            lens *= 1.0 - smoothstep(0.9, 1.5, r2);
+            radial *= inversesqrt(max(r2, 1.0));
+            float cosine = sqrt(max(1.0 - r2, 0.0));
+            float fresnel = 0.0204 + 0.9796 * pow(1.0 - cosine, 5.0);
+            vec2 bend = radial * min(2.4 * filterRadius, 8.0) / vec2(textureSize(uSceneColor, 0));
+            vec2 sampleUv = uv - bend;
+            float bentDepth = textureLod(uDepth, depthUv - bend, 0.0).r;
+            vec4 bentView = ViewParams.ge_invProj * vec4(ndc - bend * vec2(2.0, -2.0), bentDepth, 1.0);
+            float behind = abs(bentView.z) - vShape.w * abs(bentView.w);
+            if (behind > 0.0 && all(lessThan(abs(sampleUv - 0.5), vec2(0.5))))
+            {
+                vec3 refracted = textureLod(uSceneColor, sampleUv, 0.0).rgb;
+                float replacement = min(alpha, 1.0) * lens * 0.46;
+                radiance *= 1.0 + lens * (1.4 * fresnel - 0.25);
+                if (RainLights.direction.w > 0.0)
+                {
+                    vec3 lateral = transpose(mat3(ViewParams.ge_viewRel)) * vec3(radial.x, -radial.y, 0.0);
+                    vec3 normal = normalize(lateral + cosine * toEye);
+                    float glint = max(dot(reflect(RainLights.direction.xyz, normal), toEye), 0.0);
+                    radiance += RainLights.color.rgb * RainLights.direction.w * GE_PreExposure() *
+                                (0.32 * lens * fresnel * pow(min(glint, 1.0), 24.0));
+                }
+                oColor = vec4(max(radiance, vec3(0.0)) * alpha + refracted * replacement, replacement);
+                return;
+            }
         }
     }
-    // Additive, premultiplied coverage; preserve destination alpha.
     oColor = vec4(max(radiance, vec3(0.0)) * alpha, 0.0);
 }

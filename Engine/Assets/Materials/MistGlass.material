@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Mist Glass",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": true,
+  "surfaceShader": "Surfaces/rain_window.glsl",
+  "properties": {
+    "glassTint": [
+      0.91,
+      0.97,
+      1
+    ],
+    "rainIntensity": 0.22,
+    "rainSpeed": 0.52,
+    "dropNormalStrength": 0.23,
+    "enableTransmission": true,
+    "enableTransmissionThick": false,
+    "transmissionWeight": 1,
+    "staticDropStrength": 0.72,
+    "frostEdgeWidth": 0.085,
+    "waterDropSizeOffset": -0.22,
+    "waterRippleStrength": 0.035,
+    "waterRippleSize": 0.1,
+    "dryingTime": 6
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Damp Stone",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "surfaceShader": "Surfaces/rain_wet_object.glsl",
+  "properties": {
+    "surfaceColor": [
+      0.28,
+      0.25,
+      0.21
+    ],
+    "surfaceRoughness": 0.82,
+    "surfaceMetallic": 0,
+    "rainIntensity": 0.32,
+    "rainSpeed": 0.6,
+    "runoffDensity": 0.18,
+    "runoffStrength": 0.38,
+    "dryingTime": 7,
+    "waterDropSizeOffset": -0.18,
+    "waterRippleStrength": 0.1,
+    "waterRippleSize": 0.1,
+    "enableClearCoat": true,
+    "enableCoatNormal": true
+  }
+}

@@ -194,7 +194,11 @@ bool RainStreaksNode::EnsurePipeline(IDevice& device)
     pipe.rasterizationSamples = 1;
     pipe.EnableDepthTest(false);
     pipe.SetCullingMode(CullModeFlagBits::None);
-    pipe.EnableBlending(true, BlendFactor::One, BlendFactor::One);
+    // Only resolved drops replace a fraction of the background. Snow and
+    // splashes output zero coverage and remain additive. Keep scene alpha.
+    pipe.EnableBlending(true, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
+    pipe.colorBlendState.attachments[0].srcAlphaBlendFactor = BlendFactor::Zero;
+    pipe.colorBlendState.attachments[0].dstAlphaBlendFactor = BlendFactor::One;
     pipe.AddDynamicState(DynamicState::Viewport);
     pipe.AddDynamicState(DynamicState::Scissor);
     pipe.debugName = "RainStreaks_Pipe";
@@ -289,7 +293,8 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const auto* weather = ahead.Services.FindWorldWeatherWind(ahead.View.worldId);
     const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
     const bool blowing = HasBlowingSnow(weather, ahead.Services.HasActiveWeatherWind(ahead.View.worldId));
-    const bool drawStreaks = drawSnow || blowing || streakRainIntensity > 0.0f;
+    const bool kicked = weather && (weather->Snow.Kicks[0].x > 0 || weather->Snow.Kicks[1].x > 0);
+    const bool drawStreaks = kicked || drawSnow || blowing || streakRainIntensity > 0.0f;
     if (!drawStreaks && !hasWeatherContacts)
         return;
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
@@ -311,7 +316,9 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     WeatherContactFrameBuffers wcBuffers{};
     if (auto* wc = rs.GetFeature<WeatherContactFeature>(); wc && wc->HasWorldData(d.View.worldId))
     {
-        const RenderGraph::RGTexture depthTex = d.ResolveTexture(m_DepthRef);
+        // The streak pass owns rain impacts. Omit the independent random
+        // depth splashes while retaining contact wetness and ledge drips.
+        const auto depthTex = pp.RainSettingsActive ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthRef);
         const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
         if (device && camera)
         {
@@ -339,7 +346,8 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     const auto* weather = rs.FindWorldWeatherWind(d.View.worldId);
     const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
     const bool blowing = HasBlowingSnow(weather, rs.HasActiveWeatherWind(d.View.worldId));
-    const bool drawStreaks = drawSnow || blowing || streakRainIntensity > 0.0f;
+    const bool kicked = weather && (weather->Snow.Kicks[0].x > 0 || weather->Snow.Kicks[1].x > 0);
+    const bool drawStreaks = kicked || drawSnow || blowing || streakRainIntensity > 0.0f;
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
     {
@@ -498,7 +506,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
-             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing,
+             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing, kicked,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -526,7 +534,13 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                 if (pc.rainIntensity > 0.0f)
                 {
                     cl->SetPushConstants(pc);
-                    cl->Draw(36u, instanceCount);
+                    // Four drops and one splash per cell. Each downpour group adds
+                    // five fine drops and a splash for the first of those drops.
+                    constexpr uint32_t baseQuads = 5u;
+                    constexpr uint32_t groupQuads = 6u;
+                    const float density = Math::Clamp01((pc.rainIntensity - 0.60f) / 0.34f);
+                    const auto groups = static_cast<uint32_t>(std::ceil(density * 6.0f));
+                    cl->Draw(6u * (baseQuads + groupQuads * groups), instanceCount);
                 }
                 if (blowing)
                 {
@@ -534,6 +548,13 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     powder.rainIntensity = -2.0f;
                     cl->SetPushConstants(powder);
                     cl->Draw(36u, instanceCount);
+                }
+                if (kicked)
+                {
+                    auto powder = pc;
+                    powder.rainIntensity = -3.0f;
+                    cl->SetPushConstants(powder);
+                    cl->Draw(36u, 24u);
                 }
                 if (drawSnow)
                 {

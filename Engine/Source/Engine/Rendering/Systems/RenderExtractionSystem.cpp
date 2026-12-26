@@ -2752,12 +2752,23 @@ RenderExtractionSystem::StructuralDeltaResult RenderExtractionSystem::RunStructu
 void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
 {
     RenderServices* rs = m_RenderServices;
-    if (!rs)
-        return;
-
-    auto* scene = rs->GetGPUScene();
+    const auto extractSnow = [&]()
+    {
+        GatherPostProcessVolumes(world, rs, m_Volumes);
+        // The extracted list is sorted by priority. All views share the winning global volume.
+        ECS::EntityHandle snowOwner{};
+        for (const auto& volume : m_Volumes)
+            if (volume.SnowOwner.IsValid())
+                snowOwner = volume.SnowOwner;
+        return m_ParallelState->snow.Extract(world, deltaTime, snowOwner);
+    };
+    auto* scene = rs ? rs->GetGPUScene() : nullptr;
     if (!scene)
+    {
+        // Ground resistance must also advance when the Player has no render device.
+        extractSnow();
         return;
+    }
 
     const uint64 worldId = world.GetWorldId();
     if (Rendering::IDevice* device = rs->GetDevice())
@@ -2936,7 +2947,6 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     }
     lightsMs = elapsedMs(lightsStart, ExtractionClock::now());
 
-    GatherPostProcessVolumes(world, rs, m_Volumes);
     if (rs)
     {
         auto wind = WindVolumeResolver::ExtractForGpu(world);
@@ -2946,12 +2956,7 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             const auto* weather = world.GetComponent<Components::WeatherManager>(manager);
             wind.Climate = {weather->Rain, weather->Wetness, weather->Snow, 1.0f};
         }
-        // The extracted list is sorted by priority. All views share the winning global volume.
-        ECS::EntityHandle snowOwner{};
-        for (const auto& volume : m_Volumes)
-            if (volume.SnowOwner.IsValid())
-                snowOwner = volume.SnowOwner;
-        wind.Snow = m_ParallelState->snow.Extract(world, deltaTime, snowOwner);
+        wind.Snow = extractSnow();
         if (wind.Snow.Optics.w > 0.0f)
             wind.Shelter = CollectRainShelters(world).Map;
         rs->SetWorldWeatherWind(worldId, wind);

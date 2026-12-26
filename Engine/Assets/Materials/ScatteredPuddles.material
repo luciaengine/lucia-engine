@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Scattered Puddles",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/puddle_ground.glsl",
+  "properties": {
+    "groundColor": [
+      0.2,
+      0.18,
+      0.15
+    ],
+    "groundRoughness": 0.9,
+    "puddleCoverage": 0.36,
+    "puddleScale": 2.1,
+    "edgeSoftness": 0.052,
+    "wetDarkening": 0.61,
+    "waterRoughness": 0.066,
+    "grainStrength": 0.36,
+    "useMaskTexture": false,
+    "rainIntensity": 0.62,
+    "rainSpeed": 1,
+    "rippleStrength": 0.4,
+    "waterDropSizeOffset": 0.0,
+    "waterNormalStrength": 0.022
+  },
+  "textures": {
+    "puddleMask": ""
+  }
+}

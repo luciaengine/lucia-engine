@@ -1,5 +1,6 @@
 #include "Engine/Rendering/WindVolumeResolver.h"
 
+#include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
 #include "Components/Rendering/WindVolume.h"
 #include "Components/Transform.h"
 #include "ECS/Components.h"
@@ -325,6 +326,15 @@ WeatherWindGPU WindVolumeResolver::ExtractForGpu(ECS::World& world, uint32 layer
             hasRain = true;
             break;
         }
+    }
+    // A still day can have falling rain without any wind volumes.
+    if (!hasRain)
+    {
+        world.Query<ECS::Read<Components::RainSettingsEffect>>().Each(
+            [&hasRain](const Components::RainSettingsEffect& rain)
+            {
+                hasRain |= rain.Enabled && rain.RainIntensity > 0.0f;
+            });
     }
     if (hasRain)
         result.Shelter = CollectRainShelters(world).Map;

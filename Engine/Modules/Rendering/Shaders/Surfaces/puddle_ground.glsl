@@ -25,7 +25,7 @@
 
 #include "Includes/water_weather.glsl"
 #include "Includes/water_ripple_pool.glsl"
-#include "Includes/rain_impacts.glsl"
+#include "Includes/surface_rain_ripples.glsl"
 #include "Includes/puddle_volume.glsl"
 
 vec3 PuddleFieldOctaves(vec2 p)
@@ -39,56 +39,6 @@ float PuddleField(vec2 p)
 {
     vec3 octaves = PuddleFieldOctaves(p);
     return octaves.x * 0.65 + octaves.y * 0.25 + octaves.z * 0.10;
-}
-// Each cell has a separate impact clock shared with its falling rain card.
-// Neighbor cells keep rings continuous across tile boundaries.
-vec4 PuddleRain(vec2 world, vec2 worldRel, float seconds, float dropSize, float groundY)
-{
-    vec2 cell = floor(world / GE_RAIN_CELL_SIZE);
-    // Different loop iterations address different hashed centers on either side
-    // of a cell boundary. Derive filtering from continuous relative coordinates,
-    // never from per-cell distance or 32-bit world coordinates, or quad derivatives step/reveal the grid.
-    float pixelWidth = max(length(dFdx(worldRel)), length(dFdy(worldRel)));
-    vec2 slope = vec2(0);
-    float rings = 0.0, roadSplash = 0.0;
-    int reach = dropSize > 1.0 ? 2 : 1;
-    for (int y = -reach; y <= reach; ++y)
-    for (int x = -reach; x <= reach; ++x)
-    {
-        vec2 id = cell + vec2(x, y);
-        GE_RainImpact impact = GE_SampleRainImpact(id, seconds, Props.rainSpeed);
-        vec2 center = impact.center;
-        // Match the authored rain field so every shader impact has a falling
-        // drop and a splash at the same position; outer dry cells stay quiet.
-        if (center.x < Props.rainFieldMinX || center.x >= Props.rainFieldMaxX ||
-            center.y < Props.rainFieldMinZ || center.y >= Props.rainFieldMaxZ)
-            continue;
-        float age = impact.phase, cycle = impact.cycle;
-        float impactEnabled = GE_RainActive(id, cycle, Props.rainIntensity *
-            GE_WaterWeather(vec3(center.x, groundY, center.y), seconds).w);
-        vec2 delta = world - center;
-        float d = length(delta);
-        float radius = age * 0.48 * dropSize;
-        float fade = (1.0 - age) * (1.0 - age) * smoothstep(0.0, 0.045, age) * impactEnabled;
-        float width = max(0.018 * dropSize, pixelWidth * 1.25);
-        float ring = exp(-pow((d - radius) / width, 2.0));
-        float second = exp(-pow((d - radius + 0.065 * dropSize) / width, 2.0)) * 0.45;
-        rings += (ring + second) * fade;
-        float waveWidth = max(0.04 * dropSize, pixelWidth * 1.5);
-        float q = (d - radius) / waveWidth;
-        float q2 = (d - radius + 0.09 * dropSize) / waveWidth;
-        float wave = -q * exp(-q * q) - q2 * exp(-q2 * q2) * 0.45;
-        slope += delta / max(d, 0.001) * wave * fade;
-        // Dry-ground marks fade continuously over 120 ms. Keep their energy
-        // bounded when filtering a small impact at a grazing view angle.
-        float splashLife = clamp(impact.secondsSinceImpact / 0.12, 0.0, 1.0);
-        float splashRadius = (0.012 + impact.secondsSinceImpact * 0.20) * dropSize;
-        float splashWidth = max(0.008 * dropSize, pixelWidth);
-        float splashFade = (1.0 - splashLife) * (1.0 - splashLife);
-        roadSplash += exp(-pow((d - splashRadius) / splashWidth, 2.0)) *
-                      (0.008 * dropSize / splashWidth) * splashFade * impactEnabled;
-    }
-    return vec4(slope, min(rings, 1.0), min(roadSplash, 1.0));
 }
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
@@ -129,14 +79,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.metallic = 0.0;
     o.roughness = mix(Props.groundRoughness, Props.waterRoughness, puddle);
     o.specularIor = mix(1.5, 1.333, puddle);
-    vec4 rain = PuddleRain(worldPos, worldRel, waterTime, dropSize, sIn.positionWS.y);
+    vec3 rain = GE_SurfaceRainRipples(sIn.positionWS, sIn.positionRelWS, sIn.viewVectorWS, Props.rainIntensity, dropSize,
+        Props.rainSpeed * Light.uWeatherWindCount.z,
+        vec4(Props.rainFieldMinX, Props.rainFieldMinZ, Props.rainFieldMaxX, Props.rainFieldMaxZ));
     vec2 microNormal = GE_WaterRippleNormal(worldRel, weather.xz, waterTime,
                                            Props.waterNormalScale * dropSize);
     vec2 poolSlope = GE_SampleWaterRipplePoolSlope(sIn.positionWS);
     vec2 slope = (rain.xy * Props.rippleStrength + microNormal * Props.waterNormalStrength - poolSlope) * puddle;
     slope *= min(1.0, 0.35 / max(length(slope), 0.0001));
     o.normalWS = normalize(sIn.normalWS + vec3(-slope.x, 0, -slope.y));
-    o.baseColor += vec3(0.14, 0.15, 0.16) * rain.w * (1.0 - puddle);
+    o.baseColor += vec3(0.14, 0.15, 0.16) * rain.z * (1.0 - puddle);
     o.planarReflectionMask = puddle;
     return o;
 }

@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
 #include "Components/Rendering/WindVolume.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Components/Transform.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
@@ -108,4 +111,27 @@ TEST(WeatherWind, GpuCapacityRetainsHighestPrioritiesAndClearsEmptyWorld)
     ECS::World empty;
     EXPECT_FLOAT_EQ(WindVolumeResolver::ExtractForGpu(empty).Count[0], 0.0f);
     EXPECT_FLOAT_EQ(WindVolumeResolver::ResolveAt(empty, 0, 0, 0).RainAmount, 1.0f);
+}
+
+TEST(WeatherWind, FallingRainFindsTheLandingSurfaceWithoutWind)
+{
+    ECS::World world;
+    Components::MeshRenderer mesh{};
+    mesh.modelAssetGuid.Set(PrimitiveGenerator::CubeGuid());
+    Components::WorldTransform floor{};
+    floor.Position.Y = -1.5;
+    floor.Basis[0].x = floor.Basis[2].z = 40.0f;
+    world.Create(mesh, floor);
+    Components::RainSettingsEffect rain{};
+    rain.RainIntensity = 0.94f;
+    world.Create(rain);
+    const auto gpu = WindVolumeResolver::ExtractForGpu(world);
+    EXPECT_FLOAT_EQ(gpu.Count[0], 0.0f);
+    EXPECT_LT(gpu.Shelter.Footprint.x, -1.0f);
+    EXPECT_GT(gpu.Shelter.Footprint.z, 1.0f);
+    Engine::RainShelterField field{};
+    field.Map = gpu.Shelter;
+    Mathematics::Vector3 hit{};
+    ASSERT_TRUE(field.IntersectDrop({0, 3, 0}, {0, -3, 0}, 0, hit));
+    EXPECT_NEAR(hit.y, -1.0f, 0.01f);
 }
