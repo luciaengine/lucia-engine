@@ -474,6 +474,67 @@ TEST_F(ProcThreeTreeServiceTest, ReleaseForEntityRetainsVariantAcrossImmediateRe
     EXPECT_EQ(stats.IdleVariants, 0u);
 }
 
+TEST_F(ProcThreeTreeServiceTest, TryAcquireCachedVariantReturnsEmptyOnMissAndBumpsRefCountOnHit)
+{
+    auto& service = ProcThreeTreeService::Get();
+    const std::string recipe = R"({"species":"English Oak","seed":335,"resolution":64,"detail":"balanced"})";
+    Components::ProcThreeTree comp{};
+    comp.GenerateColliders = false;
+    const uint64_t hash = ComputeVariantHash(comp, recipe);
+
+    EXPECT_EQ(service.TryAcquireCachedVariant(hash).Hash, 0u);
+    EXPECT_EQ(service.GetCacheStats().BuildCount, 0u);
+
+    const ProcThreeTreeVariant built = service.AcquireVariant(hash, comp, recipe);
+    ASSERT_EQ(built.Hash, hash);
+    service.ReleaseVariant(hash);
+    EXPECT_EQ(service.GetCacheStats().IdleVariants, 1u);
+
+    const ProcThreeTreeVariant hit = service.TryAcquireCachedVariant(hash);
+    EXPECT_EQ(hit.Hash, hash);
+    EXPECT_EQ(hit.Slot, built.Slot);
+    EXPECT_EQ(service.GetCacheStats().BuildCount, 1u);
+    EXPECT_EQ(service.GetCacheStats().IdleVariants, 0u);
+
+    service.ReleaseVariant(hash);
+    EXPECT_EQ(service.GetCacheStats().IdleVariants, 1u);
+}
+
+TEST(ProcThreeTreeNativeTest, TakeCompletedAsyncBuildsRespectsMaxCount)
+{
+    ProcThreeTreeService& service = ProcThreeTreeService::Get();
+    const uint64_t worldId = 9002ull;
+    Components::ProcThreeTree comp{};
+
+    std::vector<uint64_t> hashes;
+    for (int i = 0; i < 3; ++i)
+    {
+        const ECS::EntityHandle entity{static_cast<uint32_t>(100 + i), 1u};
+        const std::string recipe =
+            std::string(R"({"species":"English Oak","seed":)") + std::to_string(200 + i) + "}";
+        const uint64_t hash = ComputeVariantHash(comp, recipe);
+        hashes.push_back(hash);
+        service.EnqueueAsyncBuild(worldId, entity, hash, comp, recipe,
+                                  /*interactivePreview=*/true, /*generateMaps=*/false);
+    }
+
+    // Drain in slices of 1; each slice must return at most 1 result until all 3 arrive.
+    std::size_t total = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (total < hashes.size() && std::chrono::steady_clock::now() < deadline)
+    {
+        auto slice = service.TakeCompletedAsyncBuilds(worldId, /*maxCount=*/1u);
+        EXPECT_LE(slice.size(), 1u);
+        total += slice.size();
+        if (slice.empty())
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(total, hashes.size());
+    for (int i = 0; i < 3; ++i)
+        service.ReleasePreviewResources(worldId, ECS::EntityHandle{static_cast<uint32_t>(100 + i), 1u});
+    service.Shutdown();
+}
+
 TEST_F(ProcThreeTreeTest, CutWoodSplitPopulatesCutWoodMeshAndMaps)
 {
     GenerationOptions opts{};

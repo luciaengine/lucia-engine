@@ -80,10 +80,11 @@ struct ApplicationConfig {
     // cannot open a project during its first frames sets this false and boots
     // to the project picker instead.
     bool AutoOpenLastProjectOnBoot = true;
-    // Editor: the first frame on which a deferred startup scene may open. A host
-    // whose project storage mounts asynchronously during boot sets this past
-    // the frame that mount lands on; desktop storage is ready from frame 1.
-    uint32_t StartupSceneOpenFrame = 1;
+    // Editor: the first frame on which a deferred startup scene may open.
+    // Desktop opens on frame 3 so frame 0 renders and presents the editor UI
+    // before native package wiring and startup scene loading begin; hosts
+    // whose project storage mounts asynchronously set this higher.
+    uint32_t StartupSceneOpenFrame = 3;
     // No window, render device, audio device or input device: the main loop pumps
     // no window events and polls no gamepad, the engine opens no audio device, and
     // a fixed frame rate (SetFixedFrameRate) holds each frame to wall-clock time

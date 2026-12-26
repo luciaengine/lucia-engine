@@ -2151,22 +2151,6 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
             KIND editor
             PREBUILT_SUBDIR Binaries/Editor)
     endforeach()
-    ge_add_engine_package_module(GePkgModule_RasterStudioEditor
-        PACKAGE raster-studio
-        MODULE_NAME RasterStudio.Editor
-        SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/raster-studio/Editor
-        KIND editor
-        PREBUILT_SUBDIR Binaries/Editor)
-    if(BUILD_TESTING)
-        add_test(NAME RasterStudioBundle
-            COMMAND "${CMAKE_COMMAND}" "-DEDITOR_EXECUTABLE_DIR=$<TARGET_FILE_DIR:Editor>"
-                -P "${CMAKE_SOURCE_DIR}/cmake/Tests/RasterStudioBundleTest.cmake")
-        find_program(_ge_node_executable node)
-        if(_ge_node_executable)
-            add_test(NAME RasterStudioBridgeProtocol
-                COMMAND "${_ge_node_executable}" "${CMAKE_SOURCE_DIR}/Tools/Scripts/test-raster-studio-bridge.mjs")
-        endif()
-    endif()
 endif()
 ge_add_engine_package_module(GePkgModule_LocalizationEditor
 	PACKAGE localization

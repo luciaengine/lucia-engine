@@ -525,6 +525,9 @@ class EditorApplication : public Application
     // module reload's re-registration must not stack a second overlay.
     FlatSet<std::string> m_AttachedOverlayIds;
     FlatMap<std::string, UIElement*> m_AttachedOverlays;
+    // Batches toolbar refresh across multiple package panels delivered in one frame.
+    bool m_DeferToolbarRefreshForPanelBatch = false;
+    bool m_ToolbarRefreshNeededAfterPanelBatch = false;
 
     // UI replay automation configuration (set via ConfigureFromCommandLine).
     std::optional<std::filesystem::path> m_UiReplayScenarioPath;
@@ -895,6 +898,15 @@ class EditorApplication : public Application
     // first render after the project picker closes is not composited mid-invalidation (avoids a
     // brief wrong background / "flash" in the scene view region).
     bool m_PendingProjectFolderStyleRelayout = false;
+    // Defers opening the switched project's startup scene until at least one UI
+    // frame has painted the refreshed workspace (Assets root, layout, title).
+    struct PendingProjectSwitchSceneOpen
+    {
+        std::filesystem::path ProjectPath;
+        bool OutgoingChangesDiscarded = false;
+        uint32_t DelayFrames = 0;
+    };
+    std::optional<PendingProjectSwitchSceneOpen> m_PendingProjectSwitchSceneOpen;
 
     // Set true as soon as teardown begins to prevent late callback re-entry
     // (e.g. framebuffer resize events firing during toolbar uninstall).

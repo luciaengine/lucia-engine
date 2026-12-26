@@ -464,11 +464,11 @@ TEST(EditorPanelRegistry, BundledWebAppPanelFactoryRoundTripsOptionsAndReturnsNu
 
     registry.SetBundledWebAppPanelFactory(nullptr);
     ed::BundledWebAppPanelOptions options;
-    options.Title = "Raster Studio";
-    options.TabIconClass = "dock-raster-studio-icon";
-    options.AppDirectory = std::filesystem::path("Packages/raster-studio/Assets/WebApp");
+    options.Title = "Sample Web Panel";
+    options.TabIconClass = "dock-sample-web-icon";
+    options.AppDirectory = std::filesystem::path("Packages/sample-web/Assets/WebApp");
     options.AllowedSaveExtensions = {".png", ".psd"};
-    options.SaveModalIdPrefix = "raster-studio";
+    options.SaveModalIdPrefix = "sample-web";
     EXPECT_EQ(registry.CreateBundledWebAppPanel(options), nullptr);
 
     ed::BundledWebAppPanelOptions captured;
@@ -481,7 +481,7 @@ TEST(EditorPanelRegistry, BundledWebAppPanelFactoryRoundTripsOptionsAndReturnsNu
     ASSERT_NE(created, nullptr);
     auto* dockPanel = dynamic_cast<GameEngine::DockPanel*>(created.get());
     ASSERT_NE(dockPanel, nullptr);
-    EXPECT_EQ(dockPanel->GetTitle(), "Raster Studio");
+    EXPECT_EQ(dockPanel->GetTitle(), "Sample Web Panel");
     EXPECT_EQ(captured.Title, options.Title);
     EXPECT_EQ(captured.TabIconClass, options.TabIconClass);
     EXPECT_EQ(captured.AppDirectory, options.AppDirectory);
@@ -489,4 +489,37 @@ TEST(EditorPanelRegistry, BundledWebAppPanelFactoryRoundTripsOptionsAndReturnsNu
     EXPECT_EQ(captured.SaveModalIdPrefix, options.SaveModalIdPrefix);
 
     registry.SetBundledWebAppPanelFactory(nullptr);
+}
+
+TEST(EditorPanelRegistry, DeliverPendingRegistrationsBudgetedSlicesPanelsInOrder)
+{
+    auto& registry = ed::EditorPanelRegistry::Get();
+    ConsumerDetachGuard detach;
+
+    std::vector<std::string> deliveredIds;
+    ed::EditorPanelRegistry::Consumers consumers;
+    consumers.Panel = [&](const ed::EditorPanelDescriptor& d) {
+        if (d.PanelId.starts_with("sdkTest.budget."))
+            deliveredIds.push_back(d.PanelId);
+    };
+    registry.SetConsumers(std::move(consumers));
+
+    for (int i = 0; i < 5; ++i)
+    {
+        const std::string id = "sdkTest.budget." + std::to_string(i);
+        const std::string title = "Panel " + std::to_string(i);
+        registry.RegisterPanel(MakeDescriptor(id.c_str(), title.c_str()));
+    }
+
+    EXPECT_TRUE(registry.DeliverPendingRegistrationsBudgeted(2, std::chrono::milliseconds(1000)));
+    EXPECT_EQ(deliveredIds, (std::vector<std::string>{"sdkTest.budget.0", "sdkTest.budget.1"}));
+
+    EXPECT_TRUE(registry.DeliverPendingRegistrationsBudgeted(2, std::chrono::milliseconds(1000)));
+    EXPECT_EQ(deliveredIds, (std::vector<std::string>{"sdkTest.budget.0", "sdkTest.budget.1",
+                                                      "sdkTest.budget.2", "sdkTest.budget.3"}));
+
+    EXPECT_FALSE(registry.DeliverPendingRegistrationsBudgeted(2, std::chrono::milliseconds(1000)));
+    EXPECT_EQ(deliveredIds, (std::vector<std::string>{"sdkTest.budget.0", "sdkTest.budget.1",
+                                                      "sdkTest.budget.2", "sdkTest.budget.3",
+                                                      "sdkTest.budget.4"}));
 }

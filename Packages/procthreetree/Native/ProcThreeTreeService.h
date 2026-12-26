@@ -158,6 +158,9 @@ public:
 
     ProcThreeTreeVariant AcquireVariant(uint64_t hash, const Components::ProcThreeTree& comp,
                                         const std::string& recipeJson);
+    /// Returns a cached variant and increments its refcount without triggering a build.
+    /// Returns an empty variant (Hash == 0) on cache miss.
+    ProcThreeTreeVariant TryAcquireCachedVariant(uint64_t hash);
     void ReleaseVariant(uint64_t hash);
     void SweepUnusedVariants();
     bool HasTextureSet(uint64_t textureHash) const;
@@ -180,7 +183,10 @@ public:
                            uint64_t desiredHash, const Components::ProcThreeTree& comp,
                            const std::string& recipeJson,
                            bool interactivePreview, bool generateMaps);
-    std::vector<AsyncBuildResult> TakeCompletedAsyncBuilds(uint64_t worldId);
+    /// Drains completed async builds for `worldId`. When `maxCount > 0`, returns
+    /// at most that many results so GPU uploads stay spread across frames.
+    std::vector<AsyncBuildResult> TakeCompletedAsyncBuilds(uint64_t worldId,
+                                                           std::size_t maxCount = 0);
     ProcThreeTreeVariant ApplyAsyncBuildResult(const AsyncBuildResult& result,
                                                ProcThreeTreeRuntimeState& state,
                                                const Components::ProcThreeTree& comp,

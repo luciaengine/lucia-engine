@@ -349,19 +349,6 @@ Lucia Engine's macOS creative workspace optionally builds and bundles
 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) under the MIT License;
 the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LICENSE.txt`.
 
-## miniPaint (Raster Studio)
-
-The `raster-studio` package (`Packages/raster-studio/`) bundles a prebuilt offline build of
-[viliusle/miniPaint](https://github.com/viliusle/miniPaint) (`v5.0.1`, commit
-`fd51ccd31060dc7a3e6f6bf6682b217d4079d4f0`), copyright ViliusL, under the MIT License
-(including the `onnxruntime-web` 1.31.1 MIT JavaScript loader chunks; the large ONNX
-WebAssembly runtime and optional Hugging Face models — IS-Net Apache-2.0 / MIT ONNX export
-and MI-GAN MIT — are downloaded into the user cache only when requested by the user from
-**Settings > Raster Studio**). See
-[`Licenses/miniPaint-MIT.txt`](Licenses/miniPaint-MIT.txt),
-[`Packages/raster-studio/Licenses/miniPaint-MIT.txt`](Packages/raster-studio/Licenses/miniPaint-MIT.txt),
-and [`Packages/raster-studio/UPSTREAM.md`](Packages/raster-studio/UPSTREAM.md).
-
 ## AMD FidelityFX (Depth of Field, Lens, and Denoiser)
 
 - **Depth of Field (`Packages/depth-of-field/`):** Compute implementation adapted from AMD FidelityFX Depth of Field under the MIT License. See [`Packages/depth-of-field/LICENSE.txt`](Packages/depth-of-field/LICENSE.txt).

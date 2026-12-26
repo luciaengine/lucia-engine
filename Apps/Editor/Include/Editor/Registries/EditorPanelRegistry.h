@@ -3,6 +3,7 @@
 #include "ECS/ModuleRegistration.h"
 #include "Editor/Registries/PanelUpdateContext.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -165,6 +166,12 @@ public:
     // a same-id re-registration is delivered once, with its latest descriptor.
     // The editor calls it once per update, on the main thread.
     void DeliverPendingRegistrations();
+    // Same delivery contract as DeliverPendingRegistrations, but bounds panel
+    // and overlay work per call so loading many packages does not stall one UI
+    // frame. Always makes forward progress when work is pending. Returns true
+    // when pending registrations remain for a subsequent call.
+    bool DeliverPendingRegistrationsBudgeted(std::size_t maxPanels,
+                                             std::chrono::milliseconds timeBudget);
 
     // Editor-installed service that shows/activates or closes a registered panel in the
     // dock. Modules call OpenPanel/ClosePanel from their own affordances (context menus,
