@@ -32,9 +32,10 @@ bool SaveOrLog(const std::vector<EditorTagDefinition>& tags, const std::string& 
 // Per-project tag storage for virtual library items (keyed by virtual URI, persisted under
 // "virtualAssetTags" in the same project settings file as `tags`).
 std::string GetVirtualItemTags(std::string_view virtualUri);
-bool SetVirtualItemTags(std::string_view virtualUri, std::string_view csvTags, std::string* outError = nullptr);
-bool AddVirtualItemTag(std::string_view virtualUri, std::string_view tagName, std::string* outError = nullptr);
-bool ToggleVirtualItemTag(std::string_view virtualUri, std::string_view tagName, std::string* outError = nullptr);
+bool AllVirtualItemsHaveTag(const std::vector<std::string>& uris, std::string_view tagName);
+bool AddVirtualItemTags(const std::vector<std::string>& uris, const std::vector<std::string>& tags);
+// Remove only when the whole selection has this tag. A mixed selection is an add.
+bool ToggleVirtualItemTag(const std::vector<std::string>& uris, std::string_view tagName);
 std::vector<std::string> ListTaggedVirtualItems();
 void InvalidateVirtualItemTagsCache();
 

@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
 #include "Assets/AssetNameTruncation.h"
+#include "Core/Engine.h"
+#include "Editor/Settings/SettingsStore.h"
+#include "UI/EditorTags.h"
 #include "UI/SmartFolder/SmartFolder.h"
 #include "Assets/AssetsDataProviders.h"
 #include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
@@ -91,6 +94,42 @@ TEST_F(AssetsVirtualLibraryTest, PresetDropsRequireProjectWideTagFilters)
     EXPECT_FALSE(folder.VirtualDropError());
     folder.DirectoryScope = "Assets/Models";
     EXPECT_TRUE(folder.VirtualDropError());
+}
+
+TEST_F(AssetsVirtualLibraryTest, MixedTagSelectionAddsToAllThenRemovesFromAll)
+{
+    EngineCore::GetInstance().SetWorkspaceRoot(m_Dir.Path());
+    const std::vector<std::string> items{"testvlib://oak", "testvlib://pine"};
+    ASSERT_TRUE(EditorTags::AddVirtualItemTags({items.front()}, {"Blue", "Red"}));
+    ASSERT_TRUE(EditorTags::ToggleVirtualItemTag(items, "Red"));
+    EditorTags::InvalidateVirtualItemTagsCache();
+    EXPECT_EQ(EditorTags::GetVirtualItemTags(items.front()), "Blue,Red");
+    EXPECT_EQ(EditorTags::GetVirtualItemTags(items.back()), "Red");
+    ASSERT_TRUE(EditorTags::ToggleVirtualItemTag(items, "Red"));
+    EditorTags::InvalidateVirtualItemTagsCache();
+    EXPECT_EQ(EditorTags::GetVirtualItemTags(items.front()), "Blue");
+    EXPECT_TRUE(EditorTags::GetVirtualItemTags(items.back()).empty());
+}
+
+TEST_F(AssetsVirtualLibraryTest, FailedTagWriteKeepsTheLastSavedSelection)
+{
+    EngineCore::GetInstance().SetWorkspaceRoot(m_Dir.Path());
+    const std::vector<std::string> items{"testvlib://oak", "testvlib://pine"};
+    ASSERT_TRUE(EditorTags::AddVirtualItemTags(items, {"Blue"}));
+    const auto file = Editor::OpenProjectSettings(m_Dir.Path()).GetFilePath();
+    const auto backup = m_Dir.Path() / "saved.json";
+    std::filesystem::rename(file, backup);
+    std::filesystem::create_directory(file);
+    EXPECT_FALSE(EditorTags::ToggleVirtualItemTag(items, "Blue"));
+    EXPECT_FALSE(EditorTags::AddVirtualItemTags(items, {"Red"}));
+    for (const auto& uri : items)
+        EXPECT_EQ(EditorTags::GetVirtualItemTags(uri), "Blue");
+    std::filesystem::remove(file);
+    std::filesystem::rename(backup, file);
+    ASSERT_TRUE(EditorTags::AddVirtualItemTags(items, {"Green"}));
+    EditorTags::InvalidateVirtualItemTagsCache();
+    for (const auto& uri : items)
+        EXPECT_EQ(EditorTags::GetVirtualItemTags(uri), "Blue,Green");
 }
 
 TEST_F(AssetsVirtualLibraryTest, RegistryLifecycleAndUriLookup)

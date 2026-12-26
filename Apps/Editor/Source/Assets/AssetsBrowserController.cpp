@@ -1247,18 +1247,13 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 const SmartFolder* sf = m_SmartFolderController ? m_SmartFolderController->GetManager().GetById(sfId) : nullptr;
                 if (!sf || sf->VirtualDropError())
                     return;
-                bool applied = false;
-                for (const auto& f : sf->Filters)
+                std::vector<std::string> tags;
+                for (const auto& filter : sf->Filters)
                 {
-                    if (f.FilterType != SmartFolderFilter::Type::Tag || f.Value.empty())
-                        continue;
-                    for (const auto& uri : req.payload.VirtualUris)
-                    {
-                        if (EditorTags::AddVirtualItemTag(uri, f.Value))
-                            applied = true;
-                    }
+                    if (filter.FilterType == SmartFolderFilter::Type::Tag)
+                        tags.push_back(filter.Value);
                 }
-                if (applied)
+                if (EditorTags::AddVirtualItemTags(req.payload.VirtualUris, tags))
                 {
                     if (m_SmartFolderController)
                         m_SmartFolderController->InvalidateResults();
@@ -6213,41 +6208,13 @@ void AssetsBrowserController::ShowVirtualLibraryContextMenu(const std::string& v
         const uint32_t tagsSub = menu->AddSubMenu(0, "Tags");
         tagDefs = EditorTags::Load();
 
-        auto hasTag = [](const std::string& csv, const std::string& target) -> bool {
-            for (size_t i = 0; i < csv.size();)
-            {
-                size_t j = csv.find(',', i);
-                if (j == std::string::npos)
-                    j = csv.size();
-                size_t start = i;
-                while (start < j && (csv[start] == ' ' || csv[start] == '\t'))
-                    ++start;
-                size_t end = j;
-                while (end > start && (csv[end - 1] == ' ' || csv[end - 1] == '\t'))
-                    --end;
-                if (std::string_view(csv.data() + start, end - start) == target)
-                    return true;
-                i = j + (j < csv.size() ? 1 : 0);
-            }
-            return false;
-        };
-
         for (size_t i = 0; i < tagDefs.size(); ++i)
         {
             const uint32_t cmdId = kTagCmdBase + static_cast<uint32_t>(i);
             menu->AddItem(tagsSub, tagDefs[i].Name, cmdId);
             if (!tagDefs[i].Color.empty())
                 menu->SetItemColor(cmdId, tagDefs[i].Color);
-            bool allHave = true;
-            for (const auto& uri : selectedUris)
-            {
-                if (!hasTag(EditorTags::GetVirtualItemTags(uri), tagDefs[i].Name))
-                {
-                    allHave = false;
-                    break;
-                }
-            }
-            if (allHave)
+            if (EditorTags::AllVirtualItemsHaveTag(selectedUris, tagDefs[i].Name))
                 menu->SetItemChecked(cmdId, true);
         }
         if (!tagDefs.empty())
@@ -6272,8 +6239,8 @@ void AssetsBrowserController::ShowVirtualLibraryContextMenu(const std::string& v
         if (cmdId >= kTagCmdBase && cmdId < kTagCmdBase + tagDefs.size())
         {
             const std::string& tagName = tagDefs[cmdId - kTagCmdBase].Name;
-            for (const auto& uri : selectedUris)
-                EditorTags::ToggleVirtualItemTag(uri, tagName);
+            if (!EditorTags::ToggleVirtualItemTag(selectedUris, tagName))
+                return;
             if (m_SmartFolderController)
                 m_SmartFolderController->InvalidateResults();
             if (m_GridProvider)

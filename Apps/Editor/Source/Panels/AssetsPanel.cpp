@@ -623,14 +623,13 @@ AssetsPanel::AssetsPanel()
             this->PostAction([this, pathsCopy, tagNameCopy]() {
                 auto& reg = EngineCore::GetInstance().GetAssetManager().GetRegistry();
                 const std::string key = "tags";
-                bool touchedVirtual = false;
+                std::vector<std::string> virtualUris;
                 for (const auto& p : pathsCopy)
                 {
                     const std::string uri = p.generic_string();
                     if (Editor::EditorAssetsVirtualLibraryRegistry::Get().IsVirtualUri(uri))
                     {
-                        EditorTags::AddVirtualItemTag(uri, tagNameCopy);
-                        touchedVirtual = true;
+                        virtualUris.push_back(uri);
                         continue;
                     }
                     std::string existing;
@@ -661,7 +660,7 @@ AssetsPanel::AssetsPanel()
                         combined += (i ? "," : "") + parts[i];
                     reg.SetMetaValue(p, key, combined);
                 }
-                if (touchedVirtual)
+                if (!virtualUris.empty() && EditorTags::AddVirtualItemTags(virtualUris, {tagNameCopy}))
                 {
                     if (m_SmartFolderController)
                         m_SmartFolderController->InvalidateResults();
@@ -690,12 +689,13 @@ AssetsPanel::AssetsPanel()
         this->PostAction([this, pathsCopy, tagNameCopy]() {
             auto& reg = EngineCore::GetInstance().GetAssetManager().GetRegistry();
             const std::string key = "tags";
+            std::vector<std::string> virtualUris;
             for (const auto& p : pathsCopy)
             {
                 const std::string uri = p.generic_string();
                 if (Editor::EditorAssetsVirtualLibraryRegistry::Get().IsVirtualUri(uri))
                 {
-                    EditorTags::ToggleVirtualItemTag(uri, tagNameCopy);
+                    virtualUris.push_back(uri);
                     continue;
                 }
                 std::string existing;
@@ -729,6 +729,8 @@ AssetsPanel::AssetsPanel()
                     combined += (i ? "," : "") + parts[i];
                 reg.SetMetaValue(p, key, combined);
             }
+            if (!virtualUris.empty())
+                EditorTags::ToggleVirtualItemTag(virtualUris, tagNameCopy);
             if (m_SmartFolderController)
                 m_SmartFolderController->InvalidateResults();
             RefreshViews();

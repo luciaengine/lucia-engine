@@ -95,26 +95,71 @@ void EnsureVirtualTagsLoadedLocked(VirtualTagCache& cache)
     }
 }
 
-bool PersistVirtualTagsLocked(const VirtualTagCache& cache, std::string* outError)
+bool AllHaveTag(const VirtualTagCache& cache, const std::vector<std::string>& uris, const std::string& tag)
 {
+    if (uris.empty() || tag.empty())
+        return false;
+    for (const auto& uri : uris)
+    {
+        const auto it = cache.TagsByUri.find(uri);
+        if (it == cache.TagsByUri.end())
+            return false;
+        const auto parts = SplitTagsCsv(it->second);
+        if (std::find(parts.begin(), parts.end(), tag) == parts.end())
+            return false;
+    }
+    return true;
+}
+
+bool EditVirtualTags(const std::vector<std::string>& uris, const std::vector<std::string>& tags, bool toggle)
+{
+    if (uris.empty() || tags.empty())
+        return false;
+    VirtualTagCache& cache = GetVirtualTagCache();
+    std::lock_guard<std::mutex> lock(cache.Mutex);
+    EnsureVirtualTagsLoadedLocked(cache);
     if (!Editor::IsProjectOpen())
     {
-        if (outError)
-            *outError = "no project is open";
+        Logger::Log::Error("Open a project before assigning preset tags.");
         return false;
     }
-    Editor::SettingsStore store = Editor::OpenProjectSettings(cache.WorkspaceRoot);
-    std::string loadError;
-    store.Load(&loadError);
 
-    nlohmann::json obj = nlohmann::json::object();
-    for (const auto& [uri, csv] : cache.TagsByUri)
+    Editor::SettingsStore store = Editor::OpenProjectSettings(cache.WorkspaceRoot);
+    std::string error;
+    if (!store.Load(&error))
     {
-        if (!csv.empty())
-            obj[uri] = csv;
+        Logger::Log::Error("Could not read preset tags. Check the project settings file and retry. {}", error);
+        return false;
     }
-    store.SetJson("virtualAssetTags", obj);
-    return store.Save(outError);
+
+    const bool remove = toggle && AllHaveTag(cache, uris, tags.front());
+    auto updated = cache.TagsByUri;
+    for (const auto& uri : uris)
+    {
+        if (uri.empty())
+            return false;
+        auto parts = SplitTagsCsv(updated[uri]);
+        for (const auto& tag : tags)
+        {
+            const auto found = std::find(parts.begin(), parts.end(), tag);
+            if (remove && found != parts.end())
+                parts.erase(found);
+            else if (!remove && found == parts.end())
+                parts.push_back(tag);
+        }
+        if (parts.empty())
+            updated.erase(uri);
+        else
+            updated[uri] = JoinTagsCsv(parts);
+    }
+    store.SetJson("virtualAssetTags", updated);
+    if (!store.Save(&error))
+    {
+        Logger::Log::Error("Preset tags were not changed. Check project settings write access and retry. {}", error);
+        return false;
+    }
+    cache.TagsByUri.swap(updated);
+    return true;
 }
 
 } // namespace
@@ -219,66 +264,23 @@ std::string EditorTags::GetVirtualItemTags(std::string_view virtualUri)
     return (it != cache.TagsByUri.end()) ? it->second : std::string{};
 }
 
-bool EditorTags::SetVirtualItemTags(std::string_view virtualUri, std::string_view csvTags, std::string* outError)
+bool EditorTags::AllVirtualItemsHaveTag(const std::vector<std::string>& uris, std::string_view tagName)
 {
-    if (virtualUri.empty())
-        return false;
     VirtualTagCache& cache = GetVirtualTagCache();
     std::lock_guard<std::mutex> lock(cache.Mutex);
     EnsureVirtualTagsLoadedLocked(cache);
-    const std::string normalized = JoinTagsCsv(SplitTagsCsv(csvTags));
-    const std::string key(virtualUri);
-    if (normalized.empty())
-        cache.TagsByUri.erase(key);
-    else
-        cache.TagsByUri[key] = normalized;
-    return PersistVirtualTagsLocked(cache, outError);
+    return AllHaveTag(cache, uris, TrimTagPart(tagName));
 }
 
-bool EditorTags::AddVirtualItemTag(std::string_view virtualUri, std::string_view tagName, std::string* outError)
+bool EditorTags::AddVirtualItemTags(const std::vector<std::string>& uris, const std::vector<std::string>& tags)
 {
-    const std::string trimmed = TrimTagPart(tagName);
-    if (virtualUri.empty() || trimmed.empty())
-        return false;
-    VirtualTagCache& cache = GetVirtualTagCache();
-    std::lock_guard<std::mutex> lock(cache.Mutex);
-    EnsureVirtualTagsLoadedLocked(cache);
-    const std::string key(virtualUri);
-    std::vector<std::string> parts;
-    if (auto it = cache.TagsByUri.find(key); it != cache.TagsByUri.end())
-        parts = SplitTagsCsv(it->second);
-    if (std::find(parts.begin(), parts.end(), trimmed) == parts.end())
-        parts.push_back(trimmed);
-    const std::string normalized = JoinTagsCsv(parts);
-    if (normalized.empty())
-        cache.TagsByUri.erase(key);
-    else
-        cache.TagsByUri[key] = normalized;
-    return PersistVirtualTagsLocked(cache, outError);
+    return EditVirtualTags(uris, SplitTagsCsv(JoinTagsCsv(tags)), false);
 }
 
-bool EditorTags::ToggleVirtualItemTag(std::string_view virtualUri, std::string_view tagName, std::string* outError)
+bool EditorTags::ToggleVirtualItemTag(const std::vector<std::string>& uris, std::string_view tagName)
 {
-    const std::string trimmed = TrimTagPart(tagName);
-    if (virtualUri.empty() || trimmed.empty())
-        return false;
-    VirtualTagCache& cache = GetVirtualTagCache();
-    std::lock_guard<std::mutex> lock(cache.Mutex);
-    EnsureVirtualTagsLoadedLocked(cache);
-    const std::string key(virtualUri);
-    std::vector<std::string> parts;
-    if (auto it = cache.TagsByUri.find(key); it != cache.TagsByUri.end())
-        parts = SplitTagsCsv(it->second);
-    if (auto found = std::find(parts.begin(), parts.end(), trimmed); found != parts.end())
-        parts.erase(found);
-    else
-        parts.push_back(trimmed);
-    const std::string normalized = JoinTagsCsv(parts);
-    if (normalized.empty())
-        cache.TagsByUri.erase(key);
-    else
-        cache.TagsByUri[key] = normalized;
-    return PersistVirtualTagsLocked(cache, outError);
+    const std::string tag = TrimTagPart(tagName);
+    return !tag.empty() && EditVirtualTags(uris, {tag}, true);
 }
 
 std::vector<std::string> EditorTags::ListTaggedVirtualItems()
