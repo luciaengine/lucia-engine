@@ -1,0 +1,26 @@
+{
+  "name": "procgen-dungeons",
+  "version": "0.1.0",
+  "displayName": "Procgen Dungeons",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room procedural dungeon and level-layout toolkit: wave function collapse, Markov 2D rewrite rules, BSP/Poisson/cavern generators with guaranteed connectivity, room graph chain decomposition, door configuration spaces, and minimum rectilinear polygon partitioning.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "ProcgenDungeons",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "ProcgenDungeons.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

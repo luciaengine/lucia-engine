@@ -17,6 +17,7 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <cerrno>
 #endif
 
@@ -54,9 +55,11 @@ static constexpr int kWakeDrainBufferSize = 16;
 // a small cap. A rejected connect surfaces as an opaque ECONNRESET that
 // callers misread as an editor crash, so keep this comfortably high.
 static constexpr int kMaxClients = 64;
+#ifdef _WIN32
 // listen + wake + kMaxClients sockets must fit the fd_set or FD_SET silently
 // drops the overflow (the FD_SETSIZE define at the top of this file).
 static_assert(kMaxClients + 2 <= FD_SETSIZE, "raise FD_SETSIZE alongside kMaxClients");
+#endif
 static constexpr auto kStartupTimeout = std::chrono::seconds(2);
 
 // The refusal for a request whose handler threw. It is also logged: only the caller reads the reply.
@@ -572,6 +575,7 @@ try
 
     while (!m_ShutdownRequested.load(std::memory_order_relaxed))
     {
+#ifdef _WIN32
         // Build fd_set: listen socket + wake socket + all client sockets.
         fd_set readSet;
         FD_ZERO(&readSet);
@@ -595,6 +599,25 @@ try
         timeout.tv_usec = kSelectTimeoutMs * 1000;
 
         int selectResult = select(nfds, &readSet, nullptr, nullptr, &timeout);
+#else
+        // Use poll() on POSIX so high file-descriptor counts (>= FD_SETSIZE, e.g. 1024)
+        // never overflow fd_set or fail with EINVAL.
+        std::vector<pollfd> pollFds;
+        pollFds.reserve(clients.size() + 2);
+        pollFds.push_back({listenSock, POLLIN, 0});
+        size_t wakePollIdx = std::numeric_limits<size_t>::max();
+        if (wakeSock != kInvalidSock)
+        {
+            wakePollIdx = pollFds.size();
+            pollFds.push_back({wakeSock, POLLIN, 0});
+        }
+        const size_t clientPollStart = pollFds.size();
+        const size_t polledClientCount = clients.size();
+        for (auto& c : clients)
+            pollFds.push_back({c.socket, POLLIN, 0});
+
+        int selectResult = ::poll(pollFds.data(), static_cast<nfds_t>(pollFds.size()), kSelectTimeoutMs);
+#endif
         if (SocketError(selectResult))
         {
             const int err = LastSocketError();
@@ -667,8 +690,19 @@ try
         }
         consecutiveSelectFailures = 0;
 
-        // Drain wake datagrams — their only job was to interrupt select().
-        if (wakeSock != kInvalidSock && selectResult > 0 && FD_ISSET(wakeSock, &readSet))
+#ifdef _WIN32
+        const bool wakeReady = wakeSock != kInvalidSock && selectResult > 0 && FD_ISSET(wakeSock, &readSet);
+        const bool listenReady = selectResult > 0 && FD_ISSET(listenSock, &readSet);
+#else
+        const bool wakeReady = wakeSock != kInvalidSock && selectResult > 0 &&
+                               wakePollIdx < pollFds.size() &&
+                               (pollFds[wakePollIdx].revents & (POLLIN | POLLERR | POLLHUP)) != 0;
+        const bool listenReady = selectResult > 0 &&
+                                 (pollFds[0].revents & (POLLIN | POLLERR | POLLHUP)) != 0;
+#endif
+
+        // Drain wake datagrams — their only job was to interrupt select()/poll().
+        if (wakeReady)
         {
             char drainBuf[kWakeDrainBufferSize];
             while (recv(wakeSock, drainBuf, sizeof(drainBuf), 0) > 0)
@@ -681,7 +715,7 @@ try
         m_WakePending.store(false, std::memory_order_relaxed);
 
         // Accept new connections.
-        if (selectResult > 0 && FD_ISSET(listenSock, &readSet))
+        if (listenReady)
         {
             SocketType newSock = accept(listenSock, nullptr, nullptr);
             if (newSock != kInvalidSock)
@@ -714,10 +748,21 @@ try
         }
 
         // Read from clients.
+#ifndef _WIN32
+        size_t pollOffset = 0;
+#endif
         for (size_t i = 0; i < clients.size(); )
         {
             auto& c = clients[i];
-            if (selectResult > 0 && FD_ISSET(c.socket, &readSet))
+#ifdef _WIN32
+            const bool clientReady = selectResult > 0 && FD_ISSET(c.socket, &readSet);
+#else
+            const bool clientReady = selectResult > 0 && pollOffset < polledClientCount &&
+                                     (pollFds[clientPollStart + pollOffset].revents &
+                                      (POLLIN | POLLERR | POLLHUP)) != 0;
+            ++pollOffset;
+#endif
+            if (clientReady)
             {
                 auto bytesRead = recv(c.socket, recvBuf, kRecvBufferSize, 0);
                 if (bytesRead <= 0)

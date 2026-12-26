@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -106,6 +107,18 @@ struct EditorOverlayDescriptor
     std::function<std::unique_ptr<UIElement>()> Factory;
 };
 
+// Options for creating a dockable panel backed by a bundled offline web app
+// (WebPanel with LoadBundledApp). Keeps WebPanel out of EditorSDK's public headers.
+struct BundledWebAppPanelOptions
+{
+    std::string Title;
+    std::string TabIconClass;
+    std::filesystem::path AppDirectory;
+    // Lowercase extensions with leading dot (e.g. ".png"). Empty keeps the default ".fig" restriction.
+    std::vector<std::string> AllowedSaveExtensions;
+    std::string SaveModalIdPrefix;
+};
+
 // Registration is main-thread (module loads + editor startup), matching the
 // other editor registries. Module lifetime is loud no-unload: a module
 // rebuild re-registers under the same id and the NEW descriptor wins
@@ -163,6 +176,12 @@ public:
     void SetPanelCloser(PanelCloser closer);
     void ClosePanel(std::string_view panelId) const;
 
+    // Editor-installed factory that constructs a bundled offline web app panel
+    // for Editor-kind package modules. Returns nullptr when unset.
+    using BundledWebAppPanelFactory = std::function<std::unique_ptr<UIElement>(const BundledWebAppPanelOptions&)>;
+    void SetBundledWebAppPanelFactory(BundledWebAppPanelFactory factory);
+    std::unique_ptr<UIElement> CreateBundledWebAppPanel(const BundledWebAppPanelOptions& options) const;
+
     // C12 editor-kind unload refusal diagnostics: append a description of
     // every entry attributed to `moduleId` (registrations are stamped from the
     // loader's active-module bracket, ECS/ModuleRegistration.h). These entries
@@ -212,6 +231,7 @@ private:
     std::vector<std::string> m_PendingOverlayIds;
     PanelOpener m_PanelOpener;
     PanelCloser m_PanelCloser;
+    BundledWebAppPanelFactory m_BundledWebAppPanelFactory;
 };
 
 } // namespace GameEngine::Editor

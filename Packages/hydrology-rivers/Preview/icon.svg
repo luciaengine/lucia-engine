@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Hydrology and Rivers</title>
+  <defs>
+    <linearGradient id="hr-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#132234"/>
+      <stop offset="1" stop-color="#1A3242"/>
+    </linearGradient>
+    <linearGradient id="hr-water" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5CE1E6"/>
+      <stop offset="1" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#hr-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#5CE1E6" stroke-opacity="0.28"/>
+  <path d="M12 46l12-16 8 10 10-14 10 20Z" fill="#2A465C" fill-opacity="0.8"/>
+  <ellipse cx="26" cy="40" rx="10" ry="4.5" fill="url(#hr-water)" fill-opacity="0.55"/>
+  <path d="M40 16c-6 8 8 12 0 20-5 5-14 4-22 14" fill="none" stroke="url(#hr-water)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M22 18c2 5 6 7 12 9" fill="none" stroke="#8BD8FF" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

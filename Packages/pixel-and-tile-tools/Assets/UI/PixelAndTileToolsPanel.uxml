@@ -1,0 +1,24 @@
+<UIElement class="ptt-root">
+  <UIElement class="ptt-header">
+    <Label id="PttTitle" class="ptt-title" text="Pixel &amp; Tile Tools" />
+    <Button id="PttResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default pixel and tile tool parameters" />
+  </UIElement>
+  <Label id="PttSubtitle" class="ptt-subtitle" text="Hex &amp; diamond mapping, multi-frame pixel-art tools, sprite auto-meshing, and sparse tile automapping." />
+  <UIElement class="ptt-metrics-card">
+    <Label id="PttMetricsCoords" class="ptt-metric-line" text="Grid: Hex spiral 0 cells | Diamond visible 0 cells" />
+    <Label id="PttMetricsCanvas" class="ptt-metric-line" text="Canvas: 16x16 | Frame 1/1 | L-corner pruned 0" />
+    <Label id="PttMetricsMesh" class="ptt-metric-line" text="Mesh: 0 verts | 0 tris | Max weights 0" />
+    <Label id="PttMetricsAutomap" class="ptt-metric-summary" text="Automap: 0 matches | 0 tiles stamped" />
+  </UIElement>
+  <UIElement class="ptt-action-row">
+    <Button id="PttAddFrameButton" class="small secondary" text="Add Frame" tooltip="Append a blank frame to the preview pixel canvas" />
+    <Button id="PttDuplicateFrameButton" class="small secondary" text="Duplicate Frame" tooltip="Duplicate the active frame in the preview pixel canvas" />
+    <Button id="PttStepFrameButton" class="small secondary" text="Next Frame" tooltip="Advance active frame playback by one step" />
+    <Button id="PttRerunAutomapButton" class="small secondary" text="Re-run Automap" tooltip="Re-evaluate sparse automapping rules with the current seed" />
+  </UIElement>
+  <UIElement class="ptt-scroll-host">
+    <ScrollView id="PttScroll" class="inspector-scrollview">
+      <UIElement id="PttFields" class="ptt-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

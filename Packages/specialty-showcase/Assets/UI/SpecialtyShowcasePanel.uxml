@@ -1,0 +1,27 @@
+<UIElement class="specialty-root">
+  <UIElement class="specialty-header">
+    <Label id="SpecialtyTitle" class="specialty-title" text="Specialty Showcase" />
+    <UIElement class="specialty-header-actions">
+      <Button id="SpecialtyRunSelectedButton" class="small secondary" text="Run Selected Demo" tooltip="Execute the currently selected evaluator and update its live output" />
+      <Button id="SpecialtyRunAllButton" class="small primary" text="Run All 38 Checks" tooltip="Run deterministic verification across all 38 clean-room evaluators" />
+    </UIElement>
+  </UIElement>
+  <Label id="SpecialtySubtitle" class="specialty-subtitle" text="38 clean-room C++20 evaluators across optical, spectral, media, sprite, physics, camera, geometry, and gameplay systems." />
+  <UIElement id="SpecialtyFilterRow" class="specialty-filter-row">
+    <Button id="FilterAllButton" class="small secondary specialty-filter-btn" text="All" />
+    <Button id="FilterOpticalButton" class="small secondary specialty-filter-btn" text="Optical &amp; Spectral" />
+    <Button id="FilterMediaButton" class="small secondary specialty-filter-btn" text="Media &amp; Sprites" />
+    <Button id="FilterPhysicsButton" class="small secondary specialty-filter-btn" text="Physics &amp; Geometry" />
+    <Button id="FilterGameplayButton" class="small secondary specialty-filter-btn" text="Gameplay &amp; Tools" />
+  </UIElement>
+  <UIElement class="specialty-summary-card">
+    <Label id="SpecialtySummaryStatus" class="specialty-summary-status" text="Checks: 0 / 38 passed (click Run All 38 Checks)" />
+    <Label id="SpecialtySelectedTitle" class="specialty-summary-detail" text="Selected: Black Hole Lensing (/black-hole-lensing)" />
+    <Label id="SpecialtySelectedOutput" class="specialty-summary-metrics" text="Output: Not yet executed." />
+  </UIElement>
+  <UIElement class="specialty-list-host">
+    <ScrollView id="SpecialtyScroll" class="inspector-scrollview">
+      <UIElement id="SpecialtyModuleList" class="specialty-module-list inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

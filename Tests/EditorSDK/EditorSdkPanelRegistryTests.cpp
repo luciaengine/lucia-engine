@@ -457,3 +457,36 @@ TEST(EditorPanelRegistry, PanelTypesBuildReplaceForwardAndRejectUnknownKeys)
     EXPECT_EQ(registry.CreatePanelOfType("SdkTestNoFactoryType"), nullptr)
         << "a type without a factory must not enter the registry";
 }
+
+TEST(EditorPanelRegistry, BundledWebAppPanelFactoryRoundTripsOptionsAndReturnsNullWhenUnset)
+{
+    auto& registry = ed::EditorPanelRegistry::Get();
+
+    registry.SetBundledWebAppPanelFactory(nullptr);
+    ed::BundledWebAppPanelOptions options;
+    options.Title = "Raster Studio";
+    options.TabIconClass = "dock-raster-studio-icon";
+    options.AppDirectory = std::filesystem::path("Packages/raster-studio/Assets/WebApp");
+    options.AllowedSaveExtensions = {".png", ".psd"};
+    options.SaveModalIdPrefix = "raster-studio";
+    EXPECT_EQ(registry.CreateBundledWebAppPanel(options), nullptr);
+
+    ed::BundledWebAppPanelOptions captured;
+    registry.SetBundledWebAppPanelFactory([&](const ed::BundledWebAppPanelOptions& in) -> std::unique_ptr<GameEngine::UIElement> {
+        captured = in;
+        return std::make_unique<GameEngine::DockPanel>(in.Title);
+    });
+
+    auto created = registry.CreateBundledWebAppPanel(options);
+    ASSERT_NE(created, nullptr);
+    auto* dockPanel = dynamic_cast<GameEngine::DockPanel*>(created.get());
+    ASSERT_NE(dockPanel, nullptr);
+    EXPECT_EQ(dockPanel->GetTitle(), "Raster Studio");
+    EXPECT_EQ(captured.Title, options.Title);
+    EXPECT_EQ(captured.TabIconClass, options.TabIconClass);
+    EXPECT_EQ(captured.AppDirectory, options.AppDirectory);
+    EXPECT_EQ(captured.AllowedSaveExtensions, options.AllowedSaveExtensions);
+    EXPECT_EQ(captured.SaveModalIdPrefix, options.SaveModalIdPrefix);
+
+    registry.SetBundledWebAppPanelFactory(nullptr);
+}

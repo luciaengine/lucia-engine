@@ -395,6 +395,18 @@ void EditorPanelRegistry::ClosePanel(std::string_view panelId) const
     m_PanelCloser(std::string(panelId));
 }
 
+void EditorPanelRegistry::SetBundledWebAppPanelFactory(BundledWebAppPanelFactory factory)
+{
+    m_BundledWebAppPanelFactory = std::move(factory);
+}
+
+std::unique_ptr<UIElement> EditorPanelRegistry::CreateBundledWebAppPanel(const BundledWebAppPanelOptions& options) const
+{
+    if (!m_BundledWebAppPanelFactory)
+        return nullptr;
+    return m_BundledWebAppPanelFactory(options);
+}
+
 void EditorPanelRegistry::SetConsumers(Consumers consumers)
 {
     m_Consumers = std::move(consumers);

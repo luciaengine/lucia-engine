@@ -1,0 +1,26 @@
+{
+  "name": "dialogue-and-cutscenes",
+  "version": "0.1.0",
+  "displayName": "Dialogue & Cutscenes",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Branching dialogue script parser and virtual machine, per-line timed cutscene cue sequencer, and condition-filtered salient content selector.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "DialogueAndCutscenes",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "DialogueAndCutscenes.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

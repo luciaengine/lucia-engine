@@ -1,0 +1,26 @@
+{
+  "name": "specialty-showcase",
+  "version": "0.1.0",
+  "displayName": "Specialty Showcase",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room C++20 evaluators for 38 optical, spectral, media, sprite, physics, camera, geometry, and gameplay systems.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "SpecialtyShowcase",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "SpecialtyShowcase.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

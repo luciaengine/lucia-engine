@@ -1,0 +1,26 @@
+{
+  "name": "inventory-system",
+  "version": "0.1.0",
+  "displayName": "Inventory System",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Constraint-based 2D grid inventory with prototype inheritance, per-instance overrides, 90-degree rotation, weight limits, stack merging/splitting, typed equipment slots, atomic cross-container transfers, and deterministic snapshots.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "InventorySystem",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "InventorySystem.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+<UIElement class="procgen-worlds-root">
+  <UIElement class="procgen-worlds-header">
+    <Label id="ProcgenWorldsTitle" class="procgen-worlds-title" text="Procgen Worlds" />
+    <Button id="ProcgenWorldsResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default procedural world generation parameters" />
+  </UIElement>
+  <Label id="ProcgenWorldsSubtitle" class="procgen-worlds-subtitle" text="World biome maps, seamless spherical planets, Jump Flood territory border SDFs, and interior curved map labels." />
+  <UIElement class="procgen-worlds-metrics-card">
+    <Label id="ProcgenWorldsMetricsWorld" class="procgen-worlds-metric-line" text="World Map: 0.0% ocean | 0 biomes | 0 regions | 0 rivers" />
+    <Label id="ProcgenWorldsMetricsPlanet" class="procgen-worlds-metric-line" text="Planet: 0 verts | 0.0% ocean | 0.0% ice | seam delta 0.0000" />
+    <Label id="ProcgenWorldsMetricsBorder" class="procgen-worlds-metric-line" text="Border SDF: 0 seeds | 0 JFA passes | max err 0.000" />
+    <Label id="ProcgenWorldsMetricsLabels" class="procgen-worlds-metric-summary" text="Labels: 0 valid | 0 overlaps | avg scale 0.00" />
+  </UIElement>
+  <UIElement class="procgen-worlds-scroll-host">
+    <ScrollView id="ProcgenWorldsScroll" class="inspector-scrollview">
+      <UIElement id="ProcgenWorldsFields" class="procgen-worlds-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

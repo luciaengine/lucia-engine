@@ -1,0 +1,775 @@
+#include "PixelAndTileToolsPanel.h"
+
+#include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/Label.h"
+#include "UI/Controls/ScrollView.h"
+#include "UI/Controls/Toggle.h"
+#include "UI/InspectorSection.h"
+#include "UI/StyleProperties.h"
+#include "UndoRedo/History/EditChangeKind.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace GameEngine::PixelAndTileTools
+{
+namespace
+{
+
+static_assert(std::is_trivially_copyable_v<PixelAndTileToolSettings>,
+              "PixelAndTileToolSettings snapshots rely on trivial byte-copying for undo/redo.");
+
+std::uint32_t PackRgba8Argb(Rgba8 color)
+{
+    return (static_cast<std::uint32_t>(color.A) << 24u) |
+           (static_cast<std::uint32_t>(color.R) << 16u) |
+           (static_cast<std::uint32_t>(color.G) << 8u) |
+           static_cast<std::uint32_t>(color.B);
+}
+
+void MountScrollContent(ScrollView* scroll, UIElement* content)
+{
+    if (!scroll)
+        return;
+    scroll->AddClass("inspector-scrollview");
+    if (auto* hbar = scroll->GetHorizontalScrollbar())
+        hbar->AddClass("inspector-scroll-horizontal-bar");
+    if (content && content->GetParent() == scroll)
+    {
+        if (auto owned = scroll->TakeChild(content))
+            scroll->AddContent(std::move(owned));
+    }
+}
+
+UIElement& AddSection(UIElement& parent, const std::string& title)
+{
+    auto section = std::make_unique<InspectorSection>(title);
+    section->SetShowEnabledToggle(false);
+    section->HideOptions();
+    UIElement* body = section->GetContentRoot();
+    parent.AddChild(std::move(section));
+    return *body;
+}
+
+void AddHintLine(UIElement& parent, const std::string& text)
+{
+    auto label = std::make_unique<Label>();
+    label->AddClass("ptt-note");
+    label->SetText(text);
+    parent.AddChild(std::move(label));
+}
+
+TileMapDocument BuildSampleTileMap()
+{
+    TileMapDocument map(10, 8);
+    TileGridLayer& terrain = map.AddOrGetLayer("Terrain", 0);
+    map.AddOrGetLayer("Edge", kEmptyTileId);
+    map.AddOrGetLayer("Props", kEmptyTileId);
+
+    for (int y = 2; y <= 5; ++y)
+    {
+        for (int x = 2; x <= 7; ++x)
+        {
+            terrain.Set(x, y, 1);
+        }
+    }
+    return map;
+}
+
+std::vector<AutomapRule> BuildSampleAutomapRules(float probability, bool scatter)
+{
+    AutomapRule northShore;
+    northShore.Name = "North Shore Trim";
+    northShore.Priority = 10;
+    northShore.Probability = 1.0f;
+    northShore.Conditions = {
+        {"Terrain", {0, 0}, TilePredicateOp::AnyOf, {1}},
+        {"Terrain", {0, -1}, TilePredicateOp::NoneOf, {1}},
+    };
+    northShore.Outputs = {
+        {"Edge", {0, 0}, 10, false, 1.0f},
+    };
+
+    AutomapRule grassTuft;
+    grassTuft.Name = "Interior Prop Scatter";
+    grassTuft.Priority = 5;
+    grassTuft.Probability = probability;
+    grassTuft.Conditions = {
+        {"Terrain", {0, 0}, TilePredicateOp::AnyOf, {1}},
+        {"Terrain", {0, -1}, TilePredicateOp::AnyOf, {1}},
+    };
+    grassTuft.Outputs = {
+        {"Props", {0, 0}, 20, scatter, 2.0f},
+        {"Props", {0, 0}, 21, scatter, 1.0f},
+    };
+
+    return {northShore, grassTuft};
+}
+
+} // namespace
+
+void PixelAndTileToolSettings::Sanitize()
+{
+    HexSize = std::clamp(std::isfinite(HexSize) ? HexSize : 28.0f, 4.0f, 128.0f);
+    HexSpiralRadius = std::clamp(HexSpiralRadius, 0, 12);
+    DiamondTileWidth = std::clamp(std::isfinite(DiamondTileWidth) ? DiamondTileWidth : 64.0f, 8.0f, 256.0f);
+    DiamondTileHeight = std::clamp(std::isfinite(DiamondTileHeight) ? DiamondTileHeight : 32.0f, 4.0f, 128.0f);
+    AlphaThreshold = std::clamp(AlphaThreshold, 1, 255);
+    MeshPaddingPixels = std::clamp(std::isfinite(MeshPaddingPixels) ? MeshPaddingPixels : 0.5f, 0.0f, 8.0f);
+    MeshSimplifyEpsilon = std::clamp(std::isfinite(MeshSimplifyEpsilon) ? MeshSimplifyEpsilon : 1.0f, 0.0f, 8.0f);
+    SkinSmoothIterations = std::clamp(SkinSmoothIterations, 0, 12);
+    SkinPruneThreshold = std::clamp(std::isfinite(SkinPruneThreshold) ? SkinPruneThreshold : 0.02f, 0.0f, 0.4f);
+    AutomapSeed = std::clamp(AutomapSeed, 0, 99999);
+    AutomapProbability = std::clamp(std::isfinite(AutomapProbability) ? AutomapProbability : 0.85f, 0.0f, 1.0f);
+}
+
+struct PixelAndTileToolsPanel::SettingsSnapshotState
+{
+    std::weak_ptr<PixelAndTileToolSettings> Target;
+    std::weak_ptr<bool> Alive;
+    PixelAndTileToolsPanel* Panel = nullptr;
+
+    static bool Capture(const SettingsSnapshotState& state,
+                        Editor::UndoRedoService::SnapshotTarget::Snapshot& outBytes)
+    {
+        const auto settings = state.Target.lock();
+        if (!settings)
+            return false;
+        outBytes.resize(sizeof(PixelAndTileToolSettings));
+        std::memcpy(outBytes.data(), settings.get(), sizeof(PixelAndTileToolSettings));
+        return true;
+    }
+
+    static bool Apply(const SettingsSnapshotState& state,
+                      const Editor::UndoRedoService::SnapshotTarget::Snapshot& bytes)
+    {
+        const auto settings = state.Target.lock();
+        if (!settings || bytes.size() != sizeof(PixelAndTileToolSettings))
+            return false;
+        std::memcpy(settings.get(), bytes.data(), sizeof(PixelAndTileToolSettings));
+        settings->Sanitize();
+        return true;
+    }
+
+    static void Notify(const SettingsSnapshotState& state, Editor::EditChangeKind kind)
+    {
+        if (!state.Alive.lock() || !state.Panel)
+            return;
+        state.Panel->RefreshMetrics();
+        if (kind == Editor::EditChangeKind::UndoRedo)
+            state.Panel->PostSafeAction([alive = state.Alive, panel = state.Panel] {
+                if (alive.lock())
+                    panel->RebuildControls();
+            });
+    }
+};
+
+PixelAndTileToolsPanel::PixelAndTileToolsPanel()
+    : AssetBoundDockPanel("Pixel & Tile Tools", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
+      m_Settings(std::make_shared<PixelAndTileToolSettings>()),
+      m_Alive(std::make_shared<bool>(true)),
+      m_PreviewCanvas(16, 16, PixelColorMode::Rgba, 1)
+{
+    m_Settings->Sanitize();
+    SeedSampleCanvas();
+}
+
+PixelAndTileToolsPanel::~PixelAndTileToolsPanel()
+{
+    if (m_ActiveEdit)
+        m_ActiveEdit.Commit();
+    if (m_Alive)
+        *m_Alive = false;
+}
+
+void PixelAndTileToolsPanel::SeedSampleCanvas()
+{
+    m_PreviewCanvas.SetSymmetry(m_Settings->Symmetry);
+    const Rgba8 outline{24, 28, 40, 255};
+    const Rgba8 accent{92, 225, 230, 255};
+    m_PreviewCanvas.DrawLineStroke({3, 3}, {12, 3}, outline, true);
+    m_PreviewCanvas.DrawLineStroke({3, 3}, {3, 12}, outline, true);
+    m_PreviewCanvas.DrawLineStroke({3, 12}, {12, 12}, outline, true);
+    m_PreviewCanvas.DrawLineStroke({12, 3}, {12, 12}, outline, true);
+    m_PreviewCanvas.FloodFill({7, 7}, accent, 0, false);
+    m_PreviewCanvas.ClearHistory();
+}
+
+void PixelAndTileToolsPanel::OnLayoutBound()
+{
+    MountScrollContent(FindById<ScrollView>("PttScroll"_sid).Get(),
+                       FindById<UIElement>("PttFields"_sid).Get());
+
+    if (auto* resetButton = FindById<Button>("PttResetButton"_sid).Get())
+    {
+        resetButton->SetOnClick([this](UIEvent&) {
+            PixelAndTileToolSettings defaults;
+            defaults.Sanitize();
+            ApplyImmediateEdit("Reset Pixel & Tile Tool Defaults", defaults);
+            PostSafeAction([alive = m_Alive, this] {
+                if (alive && *alive)
+                    RebuildControls();
+            });
+        });
+    }
+
+    if (auto* addFrameButton = FindById<Button>("PttAddFrameButton"_sid).Get())
+    {
+        addFrameButton->SetOnClick([this](UIEvent&) {
+            m_PreviewCanvas.AddFrame(false);
+            RefreshMetrics();
+        });
+    }
+
+    if (auto* dupFrameButton = FindById<Button>("PttDuplicateFrameButton"_sid).Get())
+    {
+        dupFrameButton->SetOnClick([this](UIEvent&) {
+            m_PreviewCanvas.DuplicateFrame(m_PreviewCanvas.ActiveFrameIndex());
+            RefreshMetrics();
+        });
+    }
+
+    if (auto* stepFrameButton = FindById<Button>("PttStepFrameButton"_sid).Get())
+    {
+        stepFrameButton->SetOnClick([this](UIEvent&) {
+            m_PreviewCanvas.StepFrame(1, true);
+            RefreshMetrics();
+        });
+    }
+
+    if (auto* rerunAutomapButton = FindById<Button>("PttRerunAutomapButton"_sid).Get())
+    {
+        rerunAutomapButton->SetOnClick([this](UIEvent&) {
+            RefreshMetrics();
+        });
+    }
+
+    RebuildControls();
+}
+
+void PixelAndTileToolsPanel::OnLayoutReconciled()
+{
+    OnLayoutBound();
+}
+
+void PixelAndTileToolsPanel::BeginEdit(const std::string& label)
+{
+    if (!m_Undo || m_ActiveEdit)
+        return;
+
+    SettingsSnapshotState state{m_Settings, m_Alive, this};
+    Editor::UndoRedoService::SnapshotTarget target(
+        state,
+        &SettingsSnapshotState::Capture,
+        &SettingsSnapshotState::Apply,
+        &SettingsSnapshotState::Notify);
+    m_ActiveEdit = m_Undo->BeginInteractiveEdit(label, std::move(target));
+}
+
+void PixelAndTileToolsPanel::CommitEdit()
+{
+    if (m_ActiveEdit)
+        m_ActiveEdit.Commit();
+}
+
+void PixelAndTileToolsPanel::ApplyImmediateEdit(const std::string& label,
+                                                const PixelAndTileToolSettings& nextSettings)
+{
+    if (*m_Settings == nextSettings)
+        return;
+
+    if (m_Undo)
+    {
+        SettingsSnapshotState state{m_Settings, m_Alive, this};
+        Editor::UndoRedoService::SnapshotTarget target(
+            state,
+            &SettingsSnapshotState::Capture,
+            &SettingsSnapshotState::Apply,
+            &SettingsSnapshotState::Notify);
+        auto edit = m_Undo->BeginInteractiveEdit(label, std::move(target));
+        edit.Preview([this, &nextSettings] {
+            *m_Settings = nextSettings;
+            m_Settings->Sanitize();
+        });
+        edit.Commit();
+    }
+    else
+    {
+        *m_Settings = nextSettings;
+        m_Settings->Sanitize();
+    }
+
+    m_PreviewCanvas.SetSymmetry(m_Settings->Symmetry);
+    RefreshMetrics();
+}
+
+void PixelAndTileToolsPanel::RefreshMetrics()
+{
+    ToolPreviewMetrics metrics;
+
+    const HexGridLayout hexLayout{
+        m_Settings->Orientation,
+        {m_Settings->HexSize, m_Settings->HexSize},
+        {0.0f, 0.0f}};
+    const std::vector<HexCube> spiral = HexSpiral({0, 0, 0}, m_Settings->HexSpiralRadius);
+    metrics.HexSpiralCells = spiral.size();
+    (void)HexToPixel(HexAxial{1, -1}, hexLayout);
+
+    const DiamondGridLayout diamondLayout{
+        m_Settings->DiamondTileWidth,
+        m_Settings->DiamondTileHeight,
+        {0.0f, 0.0f},
+        m_Settings->StaggerAxis,
+        m_Settings->StaggerIndex};
+    const std::vector<DiamondCell> visible =
+        EnumerateVisibleDiamondCells({0.0f, 0.0f, 320.0f, 200.0f}, diamondLayout, 0, 0, 16, 16);
+    metrics.VisibleDiamondCells = visible.size();
+
+    const std::array<PixelPoint, 5> sampleStroke = {
+        PixelPoint{1, 1}, PixelPoint{2, 1}, PixelPoint{2, 2}, PixelPoint{3, 2}, PixelPoint{3, 3}};
+    metrics.RawStrokePoints = sampleStroke.size();
+    metrics.CleanStrokePoints = m_Settings->PixelPerfectStroke
+        ? RemovePixelPerfectCorners(sampleStroke).size()
+        : sampleStroke.size();
+    metrics.OpaquePixels = m_PreviewCanvas.CountOpaquePixels(m_PreviewCanvas.ActiveFrameIndex(),
+                                                             static_cast<std::uint8_t>(m_Settings->AlphaThreshold));
+
+    const std::vector<std::uint8_t> alphaMask =
+        m_PreviewCanvas.ExtractAlphaMask(m_PreviewCanvas.ActiveFrameIndex());
+    const SpriteImageView view{
+        static_cast<std::uint32_t>(m_PreviewCanvas.Width()),
+        static_cast<std::uint32_t>(m_PreviewCanvas.Height()),
+        alphaMask};
+    const AutoMeshSettings meshSettings{
+        static_cast<std::uint8_t>(m_Settings->AlphaThreshold),
+        m_Settings->MeshPaddingPixels,
+        m_Settings->MeshSimplifyEpsilon,
+        false};
+    const SpriteTriangleMesh mesh = BuildSpriteAutoMesh(view, meshSettings);
+    metrics.MeshContourCount = mesh.Contours.size();
+    metrics.MeshVertexCount = mesh.Vertices.size();
+    metrics.MeshTriangleCount = mesh.TriangleCount();
+
+    const std::array<BoneSegment2D, 2> bones = {
+        BoneSegment2D{0, {8.0f, 3.0f}, {8.0f, 8.0f}, 0.0f},
+        BoneSegment2D{1, {8.0f, 8.0f}, {8.0f, 13.0f}, 0.0f},
+    };
+    const SkinWeightSettings weightSettings{
+        2.0f, 0.25f, m_Settings->SkinPruneThreshold, m_Settings->SkinSmoothIterations, 0.35f};
+    const std::vector<SkinWeightEntry> weights = ComputeBoneSkinWeights(mesh, bones, weightSettings);
+    for (const SkinWeightEntry& entry : weights)
+    {
+        metrics.MaxBoneInfluences = std::max(metrics.MaxBoneInfluences, entry.InfluenceCount);
+    }
+
+    TileMapDocument map = BuildSampleTileMap();
+    const std::vector<AutomapRule> rules =
+        BuildSampleAutomapRules(m_Settings->AutomapProbability, m_Settings->AutomapEnableScatter);
+    const CompiledRuleSet compiled = CompileAutomapRules(rules, map);
+    const AutomapRunSettings runSettings{
+        static_cast<std::uint64_t>(std::max(0, m_Settings->AutomapSeed)),
+        true,
+        true,
+        m_Settings->AutomapEnableScatter};
+    const AutomapResult automap = ApplyAutomapRules(map, compiled, runSettings);
+    metrics.AutomapRules = compiled.Rules.size();
+    metrics.AutomapMatches = automap.MatchesFound;
+    metrics.AutomapTilesStamped = automap.TilesStamped;
+
+    m_LastMetrics = metrics;
+
+    if (auto* coordsLabel = FindById<Label>("PttMetricsCoords"_sid).Get())
+    {
+        coordsLabel->SetText(
+            "Grid: Hex spiral " + std::to_string(metrics.HexSpiralCells) +
+            " cells | Diamond visible " + std::to_string(metrics.VisibleDiamondCells) + " cells");
+    }
+
+    if (auto* canvasLabel = FindById<Label>("PttMetricsCanvas"_sid).Get())
+    {
+        const std::size_t pruned = metrics.RawStrokePoints - metrics.CleanStrokePoints;
+        canvasLabel->SetText(
+            "Canvas: " + std::to_string(m_PreviewCanvas.Width()) + "x" +
+            std::to_string(m_PreviewCanvas.Height()) +
+            " | Frame " + std::to_string(m_PreviewCanvas.ActiveFrameIndex() + 1u) + "/" +
+            std::to_string(m_PreviewCanvas.FrameCount()) +
+            " | Opaque " + std::to_string(metrics.OpaquePixels) +
+            " | L-corners pruned " + std::to_string(pruned));
+    }
+
+    if (auto* meshLabel = FindById<Label>("PttMetricsMesh"_sid).Get())
+    {
+        meshLabel->SetText(
+            "Mesh: " + std::to_string(metrics.MeshContourCount) + " contours | " +
+            std::to_string(metrics.MeshVertexCount) + " verts | " +
+            std::to_string(metrics.MeshTriangleCount) + " tris | Max weights " +
+            std::to_string(metrics.MaxBoneInfluences));
+    }
+
+    if (auto* automapLabel = FindById<Label>("PttMetricsAutomap"_sid).Get())
+    {
+        automapLabel->SetText(
+            "Automap: " + std::to_string(metrics.AutomapRules) + " rules | " +
+            std::to_string(metrics.AutomapMatches) + " matches | " +
+            std::to_string(metrics.AutomapTilesStamped) + " tiles stamped");
+    }
+}
+
+void PixelAndTileToolsPanel::RebuildControls()
+{
+    auto* fields = FindById<UIElement>("PttFields"_sid).Get();
+    if (!fields)
+        return;
+
+    InspectorDrag::FinalizeAndClearLabelDragState();
+    fields->RemoveAllChildren();
+
+    BuildHexDiamondSection(*fields);
+    BuildPixelArtSection(*fields);
+    BuildSpriteMeshSection(*fields);
+    BuildAutomapSection(*fields);
+    RefreshMetrics();
+}
+
+void PixelAndTileToolsPanel::BuildHexDiamondSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Hex & Diamond Coordinates");
+    AddHintLine(body, "Axial/cube hex picking, offset parity conversions, rings/spirals, and staggered diamond bounds.");
+
+    const std::vector<Dropdown::Option> orientOptions = {
+        {"0", "Pointy-Top"},
+        {"1", "Flat-Top"},
+    };
+    if (Dropdown* orientDrop = InspectorUI::AddDropdownRow(
+            &body, "Hex Orientation", orientOptions, static_cast<int>(m_Settings->Orientation),
+            "Select pointy-top or flat-top hexagonal basis vectors."))
+    {
+        orientDrop->SetOnValueChanged([this](const std::string& value) {
+            PixelAndTileToolSettings next = *m_Settings;
+            next.Orientation = (value == "1") ? HexOrientation::FlatTop : HexOrientation::PointyTop;
+            ApplyImmediateEdit("Change Hex Orientation", next);
+        });
+    }
+
+    const std::vector<Dropdown::Option> offsetOptions = {
+        {"0", "Odd-R"},
+        {"1", "Even-R"},
+        {"2", "Odd-Q"},
+        {"3", "Even-Q"},
+    };
+    if (Dropdown* offsetDrop = InspectorUI::AddDropdownRow(
+            &body, "Offset Layout", offsetOptions, static_cast<int>(m_Settings->OffsetLayout),
+            "Select staggered row/column offset parity layout."))
+    {
+        offsetDrop->SetOnValueChanged([this](const std::string& value) {
+            PixelAndTileToolSettings next = *m_Settings;
+            if (value == "0")
+                next.OffsetLayout = HexOffsetLayout::OddR;
+            else if (value == "1")
+                next.OffsetLayout = HexOffsetLayout::EvenR;
+            else if (value == "2")
+                next.OffsetLayout = HexOffsetLayout::OddQ;
+            else if (value == "3")
+                next.OffsetLayout = HexOffsetLayout::EvenQ;
+            ApplyImmediateEdit("Change Hex Offset Layout", next);
+        });
+    }
+
+    auto addFloatSlider = [this, &body](const std::string& label,
+                                        float current,
+                                        float low,
+                                        float high,
+                                        float* memberPtr,
+                                        const char* tooltip) {
+        auto onPreview = [this, label, memberPtr](float value) {
+            BeginEdit("Grid: " + label);
+            if (m_ActiveEdit)
+                m_ActiveEdit.Preview([memberPtr, value] { *memberPtr = value; });
+            else
+            {
+                *memberPtr = value;
+                RefreshMetrics();
+            }
+        };
+        auto onCommit = [this, memberPtr](float value) {
+            if (m_ActiveEdit)
+                m_ActiveEdit.Preview([memberPtr, value] { *memberPtr = value; });
+            else
+                *memberPtr = value;
+            m_Settings->Sanitize();
+            CommitEdit();
+            RefreshMetrics();
+        };
+        auto row = InspectorDrag::AddFloatSliderRow(&body, label, current, low, high, onPreview, onCommit, tooltip);
+        InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, current);
+    };
+
+    addFloatSlider("Hex Size", m_Settings->HexSize, 8.0f, 96.0f, &m_Settings->HexSize,
+                   "Outer radius of hex tiles in pixels.");
+
+    auto onRadiusPreview = [this](float value) {
+        BeginEdit("Grid: Spiral Radius");
+        const int radius = std::clamp(static_cast<int>(value + 0.5f), 0, 12);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, radius] { m_Settings->HexSpiralRadius = radius; });
+        else
+        {
+            m_Settings->HexSpiralRadius = radius;
+            RefreshMetrics();
+        }
+    };
+    auto onRadiusCommit = [this](float value) {
+        const int radius = std::clamp(static_cast<int>(value + 0.5f), 0, 12);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, radius] { m_Settings->HexSpiralRadius = radius; });
+        else
+            m_Settings->HexSpiralRadius = radius;
+        m_Settings->Sanitize();
+        CommitEdit();
+        RefreshMetrics();
+    };
+    auto radiusRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Spiral Radius", static_cast<float>(m_Settings->HexSpiralRadius), 0.0f, 8.0f,
+        onRadiusPreview, onRadiusCommit, "Radius used for spiral hex enumeration.");
+    InspectorDrag::SetupLabelDragSlider(radiusRow.Label, radiusRow.Slider, nullptr, nullptr,
+                                        static_cast<float>(m_Settings->HexSpiralRadius));
+
+    addFloatSlider("Diamond Width", m_Settings->DiamondTileWidth, 16.0f, 160.0f, &m_Settings->DiamondTileWidth,
+                   "Full diamond tile width in pixels.");
+    addFloatSlider("Diamond Height", m_Settings->DiamondTileHeight, 8.0f, 96.0f, &m_Settings->DiamondTileHeight,
+                   "Full diamond tile height in pixels.");
+}
+
+void PixelAndTileToolsPanel::BuildPixelArtSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Pixel-Art Canvas & Palette");
+    AddHintLine(body, "Multi-frame RGBA/indexed canvas with L-corner removal, scanline flood fill, and symmetry.");
+
+    const std::vector<Dropdown::Option> symmetryOptions = {
+        {"0", "None"},
+        {"1", "Horizontal"},
+        {"2", "Vertical"},
+        {"3", "Both"},
+    };
+    if (Dropdown* symDrop = InspectorUI::AddDropdownRow(
+            &body, "Symmetry", symmetryOptions, static_cast<int>(m_Settings->Symmetry),
+            "Mirror strokes and fills horizontally, vertically, or on both axes."))
+    {
+        symDrop->SetOnValueChanged([this](const std::string& value) {
+            PixelAndTileToolSettings next = *m_Settings;
+            if (value == "0")
+                next.Symmetry = SymmetryMode::None;
+            else if (value == "1")
+                next.Symmetry = SymmetryMode::Horizontal;
+            else if (value == "2")
+                next.Symmetry = SymmetryMode::Vertical;
+            else if (value == "3")
+                next.Symmetry = SymmetryMode::Both;
+            ApplyImmediateEdit("Change Pixel Symmetry", next);
+        });
+    }
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Pixel-Perfect L-Corners", "Strip redundant orthogonal L-corner pixels on diagonal strokes.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Settings->PixelPerfectStroke))
+        {
+            toggle->SetOnValueChanged([this](bool enabled) {
+                PixelAndTileToolSettings next = *m_Settings;
+                next.PixelPerfectStroke = enabled;
+                ApplyImmediateEdit("Toggle Pixel-Perfect Stroke", next);
+            });
+        }
+    }
+
+    auto strip = std::make_unique<UIElement>();
+    strip->AddClass("ptt-swatch-strip");
+    for (const Rgba8& entry : m_PreviewCanvas.Palette().Colors())
+    {
+        auto chip = std::make_unique<UIElement>();
+        chip->AddClass("ptt-swatch-chip");
+        chip->Style().Set(Style::BackgroundColor, PackRgba8Argb(entry));
+        strip->AddChild(std::move(chip));
+    }
+    body.AddChild(std::move(strip));
+}
+
+void PixelAndTileToolsPanel::BuildSpriteMeshSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Sprite Auto-Meshing & Skin Weights");
+    AddHintLine(body, "Alpha contour extraction, outward padding, RDP simplification, ear-clipping, and normalized bone weights.");
+
+    auto addSlider = [this, &body](const std::string& label,
+                                   float current,
+                                   float low,
+                                   float high,
+                                   float* memberPtr,
+                                   const char* tooltip) {
+        auto onPreview = [this, label, memberPtr](float value) {
+            BeginEdit("AutoMesh: " + label);
+            if (m_ActiveEdit)
+                m_ActiveEdit.Preview([memberPtr, value] { *memberPtr = value; });
+            else
+            {
+                *memberPtr = value;
+                RefreshMetrics();
+            }
+        };
+        auto onCommit = [this, memberPtr](float value) {
+            if (m_ActiveEdit)
+                m_ActiveEdit.Preview([memberPtr, value] { *memberPtr = value; });
+            else
+                *memberPtr = value;
+            m_Settings->Sanitize();
+            CommitEdit();
+            RefreshMetrics();
+        };
+        auto row = InspectorDrag::AddFloatSliderRow(&body, label, current, low, high, onPreview, onCommit, tooltip);
+        InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, current);
+    };
+
+    auto onAlphaPreview = [this](float value) {
+        BeginEdit("AutoMesh: Alpha Threshold");
+        const int threshold = std::clamp(static_cast<int>(value + 0.5f), 1, 255);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, threshold] { m_Settings->AlphaThreshold = threshold; });
+        else
+        {
+            m_Settings->AlphaThreshold = threshold;
+            RefreshMetrics();
+        }
+    };
+    auto onAlphaCommit = [this](float value) {
+        const int threshold = std::clamp(static_cast<int>(value + 0.5f), 1, 255);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, threshold] { m_Settings->AlphaThreshold = threshold; });
+        else
+            m_Settings->AlphaThreshold = threshold;
+        m_Settings->Sanitize();
+        CommitEdit();
+        RefreshMetrics();
+    };
+    auto alphaRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Alpha Threshold", static_cast<float>(m_Settings->AlphaThreshold), 1.0f, 255.0f,
+        onAlphaPreview, onAlphaCommit, "Minimum alpha byte considered solid during contour extraction.");
+    InspectorDrag::SetupLabelDragSlider(alphaRow.Label, alphaRow.Slider, nullptr, nullptr,
+                                        static_cast<float>(m_Settings->AlphaThreshold));
+
+    addSlider("Outward Padding", m_Settings->MeshPaddingPixels, 0.0f, 4.0f, &m_Settings->MeshPaddingPixels,
+              "Miter-clamped outward normal expansion in pixels.");
+    addSlider("RDP Epsilon", m_Settings->MeshSimplifyEpsilon, 0.0f, 4.0f, &m_Settings->MeshSimplifyEpsilon,
+              "Ramer-Douglas-Peucker simplification tolerance in pixels.");
+
+    auto onSmoothPreview = [this](float value) {
+        BeginEdit("AutoMesh: Weight Smoothing");
+        const int iterations = std::clamp(static_cast<int>(value + 0.5f), 0, 12);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, iterations] { m_Settings->SkinSmoothIterations = iterations; });
+        else
+        {
+            m_Settings->SkinSmoothIterations = iterations;
+            RefreshMetrics();
+        }
+    };
+    auto onSmoothCommit = [this](float value) {
+        const int iterations = std::clamp(static_cast<int>(value + 0.5f), 0, 12);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, iterations] { m_Settings->SkinSmoothIterations = iterations; });
+        else
+            m_Settings->SkinSmoothIterations = iterations;
+        m_Settings->Sanitize();
+        CommitEdit();
+        RefreshMetrics();
+    };
+    auto smoothRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Smooth Passes", static_cast<float>(m_Settings->SkinSmoothIterations), 0.0f, 8.0f,
+        onSmoothPreview, onSmoothCommit, "Laplacian neighbor smoothing passes over bone weights.");
+    InspectorDrag::SetupLabelDragSlider(smoothRow.Label, smoothRow.Slider, nullptr, nullptr,
+                                        static_cast<float>(m_Settings->SkinSmoothIterations));
+
+    addSlider("Prune Threshold", m_Settings->SkinPruneThreshold, 0.0f, 0.25f, &m_Settings->SkinPruneThreshold,
+              "Minimum normalized bone weight kept before re-normalizing.");
+}
+
+void PixelAndTileToolsPanel::BuildAutomapSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Rule-Based Tile Automapping");
+    AddHintLine(body, "Sparse AnyOf/NoneOf multi-layer pattern matching with deterministic seeded stamping.");
+
+    auto onSeedPreview = [this](float value) {
+        BeginEdit("Automap: Seed");
+        const int seed = std::clamp(static_cast<int>(value + 0.5f), 0, 99999);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, seed] { m_Settings->AutomapSeed = seed; });
+        else
+        {
+            m_Settings->AutomapSeed = seed;
+            RefreshMetrics();
+        }
+    };
+    auto onSeedCommit = [this](float value) {
+        const int seed = std::clamp(static_cast<int>(value + 0.5f), 0, 99999);
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, seed] { m_Settings->AutomapSeed = seed; });
+        else
+            m_Settings->AutomapSeed = seed;
+        m_Settings->Sanitize();
+        CommitEdit();
+        RefreshMetrics();
+    };
+    auto seedRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Random Seed", static_cast<float>(m_Settings->AutomapSeed), 0.0f, 4096.0f,
+        onSeedPreview, onSeedCommit, "Deterministic seed for probability checks and scatter selection.");
+    InspectorDrag::SetupLabelDragSlider(seedRow.Label, seedRow.Slider, nullptr, nullptr,
+                                        static_cast<float>(m_Settings->AutomapSeed));
+
+    auto onProbPreview = [this](float value) {
+        BeginEdit("Automap: Rule Probability");
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, value] { m_Settings->AutomapProbability = value; });
+        else
+        {
+            m_Settings->AutomapProbability = value;
+            RefreshMetrics();
+        }
+    };
+    auto onProbCommit = [this](float value) {
+        if (m_ActiveEdit)
+            m_ActiveEdit.Preview([this, value] { m_Settings->AutomapProbability = value; });
+        else
+            m_Settings->AutomapProbability = value;
+        m_Settings->Sanitize();
+        CommitEdit();
+        RefreshMetrics();
+    };
+    auto probRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Rule Probability", m_Settings->AutomapProbability, 0.0f, 1.0f,
+        onProbPreview, onProbCommit, "Probability for optional scatter prop rules.");
+    InspectorDrag::SetupLabelDragSlider(probRow.Label, probRow.Slider, nullptr, nullptr,
+                                        m_Settings->AutomapProbability);
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Enable Scatter", "Allow weighted random selection among scatter output candidates.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Settings->AutomapEnableScatter))
+        {
+            toggle->SetOnValueChanged([this](bool enabled) {
+                PixelAndTileToolSettings next = *m_Settings;
+                next.AutomapEnableScatter = enabled;
+                ApplyImmediateEdit("Toggle Automap Scatter", next);
+            });
+        }
+    }
+}
+
+} // namespace GameEngine::PixelAndTileTools

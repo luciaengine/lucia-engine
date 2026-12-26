@@ -4,6 +4,7 @@ project(Scene LANGUAGES CXX)
 
 add_library(Scene OBJECT
     Source/BlasSharingClassifier.cpp
+    Source/CityMeshStreamer.cpp
     Source/SceneTlas.cpp
     Source/TlasBuilder.cpp
     Source/TlasRefit.cpp
@@ -93,4 +94,19 @@ if(BUILD_TESTING)
     ge_set_output_tests(BlasSharingTests)
     ge_stage_runtime_dependencies(BlasSharingTests)
     add_test(NAME BlasSharingTests COMMAND BlasSharingTests)
+
+    add_executable(CityMeshStreamingTests
+        Tests/CityMeshStreamingTests.cpp
+    )
+    target_include_directories(CityMeshStreamingTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/Engine/Include
+    )
+    target_link_libraries(CityMeshStreamingTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(CityMeshStreamingTests)
+    ge_stage_runtime_dependencies(CityMeshStreamingTests)
+    add_test(NAME CityMeshStreamingTests COMMAND CityMeshStreamingTests)
 endif()

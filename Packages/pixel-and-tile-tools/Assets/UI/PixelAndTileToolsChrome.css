@@ -1,0 +1,7 @@
+.pixel-and-tile-tools-tab-icon {
+    background-image: url("pixel-and-tile-tools:UI/pixel-and-tile-tools-icon.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--ui_color_icon);
+}

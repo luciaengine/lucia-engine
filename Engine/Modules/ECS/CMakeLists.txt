@@ -19,6 +19,7 @@ set(ECS_SOURCES
     Source/Component/ComponentLayoutReloadMigrator.cpp
     Source/BlobComponent.cpp
     Source/CachedQuery.cpp
+    Source/CompiledRelationQuery.cpp
     Source/UnresolvedComponentStore.cpp
     Source/OrderedHandleSet.cpp
     Source/SystemWaveTrace.cpp
@@ -50,6 +51,7 @@ set(ECS_HEADERS
     Include/ECS/Component/ComponentBase.h
     Include/ECS/BlobComponent.h
     Include/ECS/CachedQuery.h
+    Include/ECS/CompiledRelationQuery.h
     Include/ECS/ChangeFilter.h
     Include/ECS/Component/ComponentConcepts.h
     Include/ECS/QueryAccessProbe.h
@@ -156,3 +158,34 @@ message(STATUS "ECS: Configured as static library")
 message(STATUS "ECS: Include directory: ${CMAKE_CURRENT_SOURCE_DIR}/Include")
 message(STATUS "ECS: Source files: ${ECS_SOURCES}")
 message(STATUS "ECS: Header files: ${ECS_HEADERS}")
+
+if(BUILD_TESTING AND NOT EMSCRIPTEN)
+    find_package(GTest REQUIRED)
+    add_executable(EcsRelationQueryTests
+        Tests/EcsRelationQueryTests.cpp
+    )
+    # Link ECS and its direct module dependencies (matching Tests/ECS/ECSCoreTests).
+    # ECS is an OBJECT library, so Memory/Logger/JobSystem are listed explicitly.
+    target_link_libraries(EcsRelationQueryTests PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        Logger
+        JobSystem
+        ECS
+        Memory
+        Types
+        Mathematics
+    )
+    set_target_properties(EcsRelationQueryTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests"
+    )
+    if(COMMAND ge_set_output_tests)
+        ge_set_output_tests(EcsRelationQueryTests)
+    endif()
+    if(COMMAND ge_stage_runtime_dependencies)
+        ge_stage_runtime_dependencies(EcsRelationQueryTests)
+    endif()
+    add_test(NAME EcsRelationQueryTests COMMAND $<TARGET_FILE:EcsRelationQueryTests>)
+endif()

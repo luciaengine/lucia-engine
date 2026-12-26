@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="ptt-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111824"/>
+      <stop offset="0.55" stop-color="#172432"/>
+      <stop offset="1" stop-color="#1B2E2B"/>
+    </linearGradient>
+    <linearGradient id="ptt-line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5CE1E6"/>
+      <stop offset="1" stop-color="#7AE582"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#ptt-canvas)"/>
+  <g fill="none" stroke="#5CE1E6" stroke-opacity="0.12" stroke-width="1.5">
+    <path d="M40 310h560M40 250h560M40 190h560M40 130h560"/>
+    <path d="M120 60v280M220 60v280M320 60v280M420 60v280M520 60v280"/>
+  </g>
+  <g transform="translate(56 124)">
+    <rect width="124" height="124" rx="14" fill="#14202E" stroke="#5CE1E6" stroke-opacity="0.35"/>
+    <polygon points="62,22 92,39 92,73 62,90 32,73 32,39" fill="#5CE1E6" fill-opacity="0.18" stroke="#5CE1E6" stroke-width="2.2"/>
+    <polygon points="62,38 78,47 78,65 62,74 46,65 46,47" fill="none" stroke="#7AE582" stroke-width="1.6"/>
+  </g>
+  <g transform="translate(194 124)">
+    <rect width="124" height="124" rx="14" fill="#14202E" stroke="#7AE582" stroke-opacity="0.35"/>
+    <rect x="22" y="22" width="18" height="18" fill="#5CE1E6"/>
+    <rect x="40" y="40" width="18" height="18" fill="#5CE1E6"/>
+    <rect x="58" y="58" width="18" height="18" fill="#7AE582"/>
+    <rect x="76" y="76" width="18" height="18" fill="#7AE582"/>
+    <rect x="40" y="22" width="18" height="18" fill="#23374B"/>
+    <rect x="58" y="40" width="18" height="18" fill="#23374B"/>
+    <rect x="76" y="58" width="18" height="18" fill="#23374B"/>
+  </g>
+  <g transform="translate(332 124)">
+    <rect width="124" height="124" rx="14" fill="#14202E" stroke="#8FB8FF" stroke-opacity="0.35"/>
+    <polygon points="62,20 98,52 84,96 40,96 26,52" fill="#8FB8FF" fill-opacity="0.14" stroke="#8FB8FF" stroke-width="2"/>
+    <line x1="62" y1="20" x2="40" y2="96" stroke="#5CE1E6" stroke-width="1.4"/>
+    <line x1="62" y1="20" x2="84" y2="96" stroke="#5CE1E6" stroke-width="1.4"/>
+    <line x1="26" y1="52" x2="84" y2="96" stroke="#7AE582" stroke-width="1.4"/>
+    <circle cx="62" cy="36" r="4" fill="#7AE582"/>
+    <circle cx="62" cy="76" r="4" fill="#5CE1E6"/>
+  </g>
+  <g transform="translate(470 124)">
+    <rect width="114" height="124" rx="14" fill="#14202E" stroke="#7AE582" stroke-opacity="0.35"/>
+    <polygon points="57,26 88,42 57,58 26,42" fill="#5CE1E6" fill-opacity="0.45" stroke="#5CE1E6" stroke-width="1.5"/>
+    <polygon points="57,46 88,62 57,78 26,62" fill="#7AE582" fill-opacity="0.38" stroke="#7AE582" stroke-width="1.5"/>
+    <polygon points="57,66 88,82 57,98 26,82" fill="#8FB8FF" fill-opacity="0.32" stroke="#8FB8FF" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(190 308)">
+    <rect width="260" height="36" rx="18" fill="#182736" stroke="url(#ptt-line)" stroke-opacity="0.45"/>
+    <text x="130" y="23" text-anchor="middle" fill="#E6F4F1" font-family="sans-serif" font-size="14" font-weight="600">Pixel &amp; Tile Tools</text>
+  </g>
+</svg>

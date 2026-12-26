@@ -1,0 +1,26 @@
+{
+  "name": "hydrology-rivers",
+  "version": "0.1.0",
+  "displayName": "Hydrology & Rivers",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Clean-room priority-flood drainage, lake water-balance classification, vector river network extraction, confined curvature meander migration, and valley carving.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "HydrologyRivers",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "HydrologyRivers.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

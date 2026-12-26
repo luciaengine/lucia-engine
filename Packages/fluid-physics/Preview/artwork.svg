@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="fp-art-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F1B29"/>
+      <stop offset="1" stop-color="#1C2E45"/>
+    </linearGradient>
+    <linearGradient id="fp-art-water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5AC8FA" stop-opacity="0.48"/>
+      <stop offset="1" stop-color="#1E6FD9" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="fp-art-soil" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#D99B58" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#8A5A2B" stop-opacity="0.22"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#fp-art-bg)"/>
+  <g stroke="#64D2FF" stroke-opacity="0.12" stroke-width="1">
+    <path d="M0 80h640M0 160h640M0 240h640M0 320h640"/>
+    <path d="M80 0v400M160 0v400M240 0v400M320 0v400M400 0v400M480 0v400M560 0v400"/>
+  </g>
+  <path d="M0 295c70-36 140 28 210-4s140-44 210-8 140 32 220-12v129H0V295Z" fill="url(#fp-art-water)" stroke="#64D2FF" stroke-width="2" stroke-opacity="0.55"/>
+  <path d="M40 340L155 245l115 95H40Z" fill="url(#fp-art-soil)" stroke="#F4B266" stroke-width="2" stroke-opacity="0.6" stroke-linejoin="round"/>
+  <g fill="#9CE5FF" fill-opacity="0.72">
+    <circle cx="340" cy="145" r="7"/>
+    <circle cx="372" cy="132" r="5"/>
+    <circle cx="395" cy="160" r="8"/>
+    <circle cx="358" cy="182" r="6"/>
+    <circle cx="424" cy="148" r="5"/>
+    <circle cx="416" cy="196" r="7"/>
+    <circle cx="380" cy="214" r="6"/>
+    <circle cx="445" cy="180" r="4"/>
+  </g>
+  <g fill="none" stroke="#F4B266" stroke-width="4" stroke-linecap="round">
+    <path d="M495 100c36 22 60 66 72 126"/>
+  </g>
+  <g fill="#F9D09D">
+    <circle cx="495" cy="100" r="6"/>
+    <circle cx="525" cy="126" r="5"/>
+    <circle cx="549" cy="168" r="5"/>
+    <circle cx="567" cy="226" r="5"/>
+  </g>
+  <g transform="translate(224 104) scale(3)" opacity="0.92">
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="#132539" fill-opacity="0.88"/>
+    <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#64D2FF" stroke-opacity="0.28"/>
+    <path d="M12 40c5-5 10-5 15 0s10 5 15 0 7-4 10-1v11a6 6 0 0 1-6 6H18a6 6 0 0 1-6-6V40Z" fill="#2D8CFF" fill-opacity="0.34" stroke="#64D2FF" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M18 33c0-5 4-9 8-14 4 5 8 9 8 14a8 8 0 0 1-16 0Z" fill="#64D2FF" fill-opacity="0.24" stroke="#9CE5FF" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M36 16c4 4 8 11 12 20" fill="none" stroke="#F4B266" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="36" cy="16" r="2.6" fill="#F4B266"/>
+    <circle cx="42" cy="24" r="2.2" fill="#F4B266"/>
+    <circle cx="48" cy="36" r="2.2" fill="#F4B266"/>
+  </g>
+</svg>

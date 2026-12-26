@@ -48,6 +48,7 @@ set(ANIMATION_SOURCES
     Source/Skeleton/SkeletonModifierStack.cpp
     Source/Skeleton/SkeletonProfile.cpp
     Source/TweenService.cpp
+    Source/VertexAnimationTexture.cpp
     Source/VRM1Importer.cpp
     Source/Nodes/AdditiveBlendNode.cpp
     Source/Nodes/Blend2Node.cpp

@@ -111,7 +111,9 @@ add_executable(EditorSdkRegistryTests
     # Status-subscription lifetime: outliving the service, and surviving the
     # Shutdown() that every project switch runs.
     EditorVcsSubscriptionLifetimeTests.cpp
-    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/VersionControl/EditorVersionControlService.cpp)
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/VersionControl/EditorVersionControlService.cpp
+    RasterStudioAiManagerTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/raster-studio/Editor/RasterStudioAiManager.cpp)
 set_target_properties(EditorSdkRegistryTests PROPERTIES UNITY_BUILD OFF)
 target_include_directories(EditorSdkRegistryTests PRIVATE
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Include
@@ -120,7 +122,8 @@ target_include_directories(EditorSdkRegistryTests PRIVATE
     # public in Include/.
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source
     # TestTempDir.h, the shared per-test temporary directory.
-    ${CMAKE_SOURCE_DIR}/Tests)
+    ${CMAKE_SOURCE_DIR}/Tests
+    ${CMAKE_SOURCE_DIR}/Packages/raster-studio/Editor)
 target_link_libraries(EditorSdkRegistryTests PRIVATE
     Engine EditorSDK GTest::gtest GTest::gtest_main)
 

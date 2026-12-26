@@ -1,0 +1,6 @@
+/* Editor-chrome classes contributed by the stylized-rendering package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.stylized-rendering-inspector-icon {
+    background-image: url("stylized-rendering:UI/stylized-icon.svg");
+}

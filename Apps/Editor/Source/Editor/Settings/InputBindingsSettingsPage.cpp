@@ -104,6 +104,7 @@ void RegisterInputBindingsSettingsCategory()
     category.CategoryId = "inputBindings";
     category.Title = "Input Bindings";
     category.Group = SettingsCategoryGroup::UserSettings;
+    category.TreeRowClass = "input-bindings-row";
     category.SearchKeywords =
         "input bindings rebind conflict swap overwrite reject device prompt gamepad stick deadzone threshold";
     category.Description =

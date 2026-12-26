@@ -1,0 +1,17 @@
+<UIElement class="dialogue-root">
+  <UIElement class="dialogue-header">
+    <Label id="DialogueTitle" class="dialogue-title" text="Dialogue &amp; Cutscenes" />
+    <Button id="DialogueResetAllButton" class="small secondary" text="Reset All" tooltip="Reset dialogue VM, cutscene cues, and salient view counts" />
+  </UIElement>
+  <Label id="DialogueSubtitle" class="dialogue-subtitle" text="Branching dialogue VM, timed cutscene cue sequencer, and condition-filtered salient content selector." />
+  <UIElement class="dialogue-summary-card">
+    <Label id="DialogueStatusNode" class="dialogue-summary-line" text="Node: intro (visits: 1)" />
+    <Label id="DialogueStatusCues" class="dialogue-summary-line" text="Cues: 0 live | 0 completed | 0 cancelled" />
+    <Label id="DialogueStatusSalient" class="dialogue-summary-accent" text="Salient: 0 commits" />
+  </UIElement>
+  <UIElement class="dialogue-scroll-host">
+    <ScrollView id="DialogueScroll" class="inspector-scrollview">
+      <UIElement id="DialogueFields" class="dialogue-fields inspector-panel" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

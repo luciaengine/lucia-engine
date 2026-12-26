@@ -1,0 +1,6 @@
+/* Editor-chrome classes contributed by the hydrology-rivers package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.hydrology-rivers-inspector-icon {
+    background-image: url("hydrology-rivers:UI/hydrology-rivers-icon.svg");
+}

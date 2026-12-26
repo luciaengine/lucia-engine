@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Specialty Showcase</title>
+  <defs>
+    <linearGradient id="ss-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#172033"/>
+      <stop offset="1" stop-color="#221933"/>
+    </linearGradient>
+    <linearGradient id="ss-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5CD6FF"/>
+      <stop offset="0.5" stop-color="#9A8CFF"/>
+      <stop offset="1" stop-color="#FF9A62"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#ss-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#89B4FA" stroke-opacity="0.25"/>
+  <polygon points="32,12 49,22 49,42 32,52 15,42 15,22" fill="url(#ss-ring)" fill-opacity="0.16" stroke="url(#ss-ring)" stroke-width="2.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="8.5" fill="none" stroke="#5CD6FF" stroke-width="2.2"/>
+  <circle cx="32" cy="32" r="3.2" fill="#FF9A62"/>
+  <path d="M32 12v11.5M49 42l-9.6-5.5M15 42l9.6-5.5" stroke="#E2ECFF" stroke-opacity="0.55" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

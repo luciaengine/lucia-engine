@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="sp-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101822"/>
+      <stop offset="0.55" stop-color="#182233"/>
+      <stop offset="1" stop-color="#221D36"/>
+    </linearGradient>
+    <linearGradient id="sp-line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5CE1E6"/>
+      <stop offset="0.5" stop-color="#80ED99"/>
+      <stop offset="1" stop-color="#8FB8FF"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#sp-canvas)"/>
+  <g fill="none" stroke="#7AE5D2" stroke-opacity="0.12" stroke-width="1.4">
+    <path d="M40 310h560M40 250h560M40 190h560M40 130h560"/>
+    <path d="M120 60v280M220 60v280M320 60v280M420 60v280M520 60v280"/>
+  </g>
+  <g transform="translate(70 116)">
+    <rect width="144" height="144" rx="14" fill="#15202E" stroke="#5CE1E6" stroke-opacity="0.35"/>
+    <circle cx="58" cy="72" r="34" fill="#5CE1E6" fill-opacity="0.28" stroke="#5CE1E6" stroke-width="2.2"/>
+    <circle cx="88" cy="72" r="28" fill="#80ED99" fill-opacity="0.24" stroke="#80ED99" stroke-width="2.2"/>
+  </g>
+  <g transform="translate(248 116)">
+    <rect width="144" height="144" rx="14" fill="#15202E" stroke="#80ED99" stroke-opacity="0.35"/>
+    <polygon points="32,110 42,62 72,38 106,54 114,96 102,110" fill="#80ED99" fill-opacity="0.22" stroke="#80ED99" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M36 92h74M40 76h68M52 60h48" stroke="#5CE1E6" stroke-opacity="0.55" stroke-width="1.6"/>
+  </g>
+  <g transform="translate(426 116)">
+    <rect width="144" height="144" rx="14" fill="#15202E" stroke="#8FB8FF" stroke-opacity="0.35"/>
+    <path d="M72 118V66M72 78 46 52M72 72 100 46M72 94 48 80" fill="none" stroke="url(#sp-line)" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="46" cy="52" r="7" fill="#5CE1E6" fill-opacity="0.8"/>
+    <circle cx="100" cy="46" r="8" fill="#80ED99" fill-opacity="0.8"/>
+    <circle cx="48" cy="80" r="6" fill="#8FB8FF" fill-opacity="0.8"/>
+  </g>
+  <g transform="translate(190 306)">
+    <rect width="260" height="36" rx="18" fill="#182436" stroke="#7AE5D2" stroke-opacity="0.3"/>
+    <text x="130" y="23" text-anchor="middle" fill="#E6ECFF" font-family="sans-serif" font-size="14" font-weight="600">SDF &amp; Procedural Geometry</text>
+  </g>
+</svg>

@@ -1,0 +1,26 @@
+{
+  "name": "stylized-rendering",
+  "version": "0.1.0",
+  "displayName": "Stylized Rendering",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Contour-preserving pixel-art scaling, perceptual contrast-aware downsampling, gradient-steered spatial upscaling, cel shading ramps, and quantized retro palettes.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "StylizedRendering",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "StylizedRendering.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

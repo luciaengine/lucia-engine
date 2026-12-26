@@ -3,7 +3,10 @@ cmake_minimum_required(VERSION 3.20)
 project(Physics LANGUAGES CXX)
 
 add_library(Physics OBJECT
+    Source/ClothCollision.cpp
     Source/ClothSimulation.cpp
+    Source/ClothVbdSolver.cpp
+    Source/NeuralClothSolver.cpp
     Source/GeometryCollection.cpp
     Source/GranularSimulation.cpp
     Source/PhysicsBackend.cpp
@@ -84,3 +87,47 @@ foreach(package IN ITEMS box2d box3d)
         endif()
     endif()
 endforeach()
+
+if(BUILD_TESTING)
+    find_package(GTest REQUIRED)
+    add_executable(GeometryCollectionTests
+        Tests/GeometryCollectionTests.cpp
+    )
+    # Engine alone: Physics is spliced into Engine, and a second copy here
+    # would fail the engine module duplication check.
+    target_link_libraries(GeometryCollectionTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(GeometryCollectionTests)
+    ge_stage_runtime_dependencies(GeometryCollectionTests)
+    add_test(NAME GeometryCollectionTests COMMAND $<TARGET_FILE:GeometryCollectionTests>)
+    set_tests_properties(GeometryCollectionTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(ClothVbdTests
+        Tests/ClothVbdTests.cpp
+    )
+    target_link_libraries(ClothVbdTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(ClothVbdTests)
+    ge_stage_runtime_dependencies(ClothVbdTests)
+    add_test(NAME ClothVbdTests COMMAND $<TARGET_FILE:ClothVbdTests>)
+    set_tests_properties(ClothVbdTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(NeuralClothSolverTests
+        Tests/NeuralClothSolverTests.cpp
+    )
+    target_link_libraries(NeuralClothSolverTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(NeuralClothSolverTests)
+    ge_stage_runtime_dependencies(NeuralClothSolverTests)
+    add_test(NAME NeuralClothSolverTests COMMAND $<TARGET_FILE:NeuralClothSolverTests>)
+    set_tests_properties(NeuralClothSolverTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()

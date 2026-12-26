@@ -1,0 +1,206 @@
+#version 450
+
+// Clean-room Radiance Cascades hierarchical bilinear merge and resolve compute pass (Vulkan GLSL 450).
+// Two modes controlled by pc.upperRaysPerProbe:
+//   - Merge mode (pc.upperRaysPerProbe > 0): merges cascade (c + 1) down into cascade c using
+//     bilinear spatial interpolation across the 4 neighboring upper probes and averaging the 4
+//     nested child angular rays per parent direction with front-to-back radiance/transmittance:
+//       L = L_near + T_near * L_far,   T = T_near * T_far
+//   - Resolve mode (pc.upperRaysPerProbe == 0): bilinearly interpolates merged cascade 0 and
+//     integrates all angular rays into the full-resolution indirect GI output scaled by giIntensity.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uCurrentCascadeTex;
+layout(set = 0, binding = 1) uniform sampler2D uUpperCascadeTex;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D oMergedCascadeOut;
+
+layout(std140, set = 0, binding = 3) uniform RadianceCascadesParamsBlock
+{
+    mat4 viewProj;
+    mat4 invViewProj;
+    vec4 cameraPosAndBaseSpacing; // xyz = cameraPos, w = baseProbeSpacing
+    vec4 skyRadianceAndMaxDist;   // xyz = skyRadiance, w = maxTraceDistance
+    vec4 intervalParams;          // x = baseIntervalLength, y = intervalBranching, z = overlap, w = rayBias
+    uvec4 screenAndCascades;      // xy = screenSize, z = cascadeCount, w = baseRayCount
+    vec4 traceFlags;              // x = raySteps, y = depthThickness, z = useDepth, w = is3D
+    vec4 colorParams;             // x = radianceClamp, y = giIntensity, z = frameIndex, w = pad
+} uParams;
+
+layout(push_constant) uniform PushConstants
+{
+    uint cascadeIndex;
+    uint cascadeCount;
+    uint probeGridX;
+    uint probeGridY;
+    uint raysPerProbe;
+    uint upperProbeGridX;
+    uint upperProbeGridY;
+    uint upperRaysPerProbe;
+    float tStart;
+    float tEnd;
+    float probeSpacing;
+    uint atlasWidth;
+} pc;
+
+float GE_RC_SanitizeFloat(float value, float maxVal)
+{
+    if (!(value >= 0.0))
+        return 0.0;
+    if (value > maxVal)
+        return maxVal;
+    return value;
+}
+
+vec4 GE_RC_SanitizeInterval(vec4 sampleVal, float maxVal)
+{
+    float t = sampleVal.a;
+    if (!(t >= 0.0))
+        t = 1.0;
+    else if (t > 1.0)
+        t = 1.0;
+    return vec4(
+        GE_RC_SanitizeFloat(sampleVal.r, maxVal),
+        GE_RC_SanitizeFloat(sampleVal.g, maxVal),
+        GE_RC_SanitizeFloat(sampleVal.b, maxVal),
+        t);
+}
+
+vec4 GE_RC_MergeInterval(vec4 nearVal, vec4 farVal, float maxVal)
+{
+    vec4 safeNear = GE_RC_SanitizeInterval(nearVal, maxVal);
+    vec4 safeFar = GE_RC_SanitizeInterval(farVal, maxVal);
+    vec3 mergedRad = safeNear.rgb + safeNear.a * safeFar.rgb;
+    float mergedTrans = safeNear.a * safeFar.a;
+    return GE_RC_SanitizeInterval(vec4(mergedRad, mergedTrans), maxVal);
+}
+
+vec4 GE_RC_FetchProbeRay(sampler2D atlasTex, uvec2 probeCoord, uvec2 probeGrid, uint rayIndex, uint raySide,
+                         float maxVal)
+{
+    uvec2 clampedProbe = clamp(probeCoord, uvec2(0u), max(probeGrid, uvec2(1u)) - uvec2(1u));
+    uint rx = rayIndex % raySide;
+    uint ry = rayIndex / raySide;
+    ivec2 texel = ivec2(clampedProbe.x * raySide + rx, clampedProbe.y * raySide + ry);
+    ivec2 texSize = textureSize(atlasTex, 0);
+    texel = clamp(texel, ivec2(0), max(texSize, ivec2(1)) - ivec2(1));
+    return GE_RC_SanitizeInterval(texelFetch(atlasTex, texel, 0), maxVal);
+}
+
+void main()
+{
+    uvec2 outCoord = gl_GlobalInvocationID.xy;
+    float radClamp = max(uParams.colorParams.x, 0.01);
+    uint raySide = max(1u, uint(floor(sqrt(float(max(pc.raysPerProbe, 1u))) + 0.5)));
+
+    // Resolve mode: bilinearly upsample merged cascade 0 and integrate over all angular rays.
+    if (pc.upperRaysPerProbe == 0u)
+    {
+        uvec2 screenSize = max(uParams.screenAndCascades.xy, uvec2(1u));
+        if (outCoord.x >= screenSize.x || outCoord.y >= screenSize.y)
+            return;
+
+        vec2 probePos = (vec2(outCoord) + vec2(0.5)) / max(pc.probeSpacing, 1e-4) - vec2(0.5);
+        vec2 maxProbe = vec2(max(pc.probeGridX, 1u) - 1u, max(pc.probeGridY, 1u) - 1u);
+        vec2 clampedPos = clamp(probePos, vec2(0.0), maxProbe);
+        uvec2 p0 = uvec2(floor(clampedPos));
+        uvec2 p1 = min(p0 + uvec2(1u), max(uvec2(pc.probeGridX, pc.probeGridY), uvec2(1u)) - uvec2(1u));
+        vec2 frac = clampedPos - vec2(p0);
+
+        float weights[4] = float[4](
+            (1.0 - frac.x) * (1.0 - frac.y),
+            frac.x * (1.0 - frac.y),
+            (1.0 - frac.x) * frac.y,
+            frac.x * frac.y);
+        uvec2 coords[4] = uvec2[4](
+            uvec2(p0.x, p0.y),
+            uvec2(p1.x, p0.y),
+            uvec2(p0.x, p1.y),
+            uvec2(p1.x, p1.y));
+
+        float invRays = 1.0 / float(max(pc.raysPerProbe, 1u));
+        vec3 integrated = vec3(0.0);
+        for (uint b = 0u; b < 4u; ++b)
+        {
+            if (weights[b] <= 0.0)
+                continue;
+            vec3 probeSum = vec3(0.0);
+            for (uint r = 0u; r < pc.raysPerProbe; ++r)
+            {
+                vec4 sampleVal = GE_RC_FetchProbeRay(
+                    uCurrentCascadeTex, coords[b], uvec2(pc.probeGridX, pc.probeGridY), r, raySide, radClamp);
+                probeSum += sampleVal.rgb;
+            }
+            integrated += (weights[b] * invRays) * probeSum;
+        }
+
+        float giIntensity = max(uParams.colorParams.y, 0.0);
+        vec3 finalColor = vec3(
+            GE_RC_SanitizeFloat(integrated.x * giIntensity, radClamp),
+            GE_RC_SanitizeFloat(integrated.y * giIntensity, radClamp),
+            GE_RC_SanitizeFloat(integrated.z * giIntensity, radClamp));
+        imageStore(oMergedCascadeOut, ivec2(outCoord), vec4(finalColor, 1.0));
+        return;
+    }
+
+    // Merge mode: combine cascade c with bilinearly interpolated upper cascade (c + 1).
+    uint atlasHeight = pc.probeGridY * raySide;
+    if (outCoord.x >= pc.atlasWidth || outCoord.y >= atlasHeight)
+        return;
+
+    uvec2 probeCoord = outCoord / raySide;
+    uvec2 rayCoord = outCoord - probeCoord * raySide;
+    if (probeCoord.x >= pc.probeGridX || probeCoord.y >= pc.probeGridY)
+    {
+        imageStore(oMergedCascadeOut, ivec2(outCoord), vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+
+    uint rayIndex = rayCoord.y * raySide + rayCoord.x;
+    vec4 nearVal = GE_RC_FetchProbeRay(
+        uCurrentCascadeTex, probeCoord, uvec2(pc.probeGridX, pc.probeGridY), rayIndex, raySide, radClamp);
+
+    // Map this probe center into the upper cascade's probe-grid coordinates (spacing doubles per cascade).
+    float upperSpacing = max(pc.probeSpacing * 2.0, 1e-4);
+    vec2 currWorldPx = (vec2(probeCoord) + vec2(0.5)) * pc.probeSpacing;
+    vec2 upperLocal = currWorldPx / upperSpacing - vec2(0.5);
+    vec2 upperMax = vec2(max(pc.upperProbeGridX, 1u) - 1u, max(pc.upperProbeGridY, 1u) - 1u);
+    vec2 upperClamped = clamp(upperLocal, vec2(0.0), upperMax);
+    uvec2 up0 = uvec2(floor(upperClamped));
+    uvec2 up1 = min(up0 + uvec2(1u), max(uvec2(pc.upperProbeGridX, pc.upperProbeGridY), uvec2(1u)) - uvec2(1u));
+    vec2 ufrac = upperClamped - vec2(up0);
+
+    float weights[4] = float[4](
+        (1.0 - ufrac.x) * (1.0 - ufrac.y),
+        ufrac.x * (1.0 - ufrac.y),
+        (1.0 - ufrac.x) * ufrac.y,
+        ufrac.x * ufrac.y);
+    uvec2 upperCoords[4] = uvec2[4](
+        uvec2(up0.x, up0.y),
+        uvec2(up1.x, up0.y),
+        uvec2(up0.x, up1.y),
+        uvec2(up1.x, up1.y));
+
+    uint upperRaySide = max(1u, uint(floor(sqrt(float(max(pc.upperRaysPerProbe, 1u))) + 0.5)));
+    uint branch = max(1u, pc.upperRaysPerProbe / max(pc.raysPerProbe, 1u));
+    float invBranch = 1.0 / float(branch);
+
+    vec4 accum = vec4(0.0);
+    for (uint b = 0u; b < 4u; ++b)
+    {
+        float wb = weights[b];
+        if (wb <= 0.0)
+            continue;
+        vec4 upperAvg = vec4(0.0);
+        for (uint k = 0u; k < branch; ++k)
+        {
+            uint childRay = min(rayIndex * branch + k, pc.upperRaysPerProbe - 1u);
+            upperAvg += invBranch * GE_RC_FetchProbeRay(
+                uUpperCascadeTex, upperCoords[b], uvec2(pc.upperProbeGridX, pc.upperProbeGridY),
+                childRay, upperRaySide, radClamp);
+        }
+        accum += wb * GE_RC_MergeInterval(nearVal, upperAvg, radClamp);
+    }
+
+    imageStore(oMergedCascadeOut, ivec2(outCoord), GE_RC_SanitizeInterval(accum, radClamp));
+}

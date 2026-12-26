@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="preview-bg" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#101824"/>
+      <stop offset="1" stop-color="#1C2C42"/>
+    </linearGradient>
+    <linearGradient id="icon-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E354D"/>
+      <stop offset="1" stop-color="#122130"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#preview-bg)"/>
+  <g fill="none" stroke="#74C0FC">
+    <line x1="40" y1="324" x2="600" y2="324" stroke-width="2" opacity="0.28"/>
+    <path d="M120 324 Q200 245 280 324" stroke="#69DB7C" stroke-width="2" stroke-dasharray="6 6" opacity="0.45"/>
+    <path d="M360 324 Q440 245 520 324" stroke="#69DB7C" stroke-width="2" stroke-dasharray="6 6" opacity="0.45"/>
+    <path d="M72 190 L146 190" stroke="#F5A36D" stroke-width="2.5" opacity="0.55"/>
+    <path d="M138 182 L150 190 L138 198" stroke="#F5A36D" stroke-width="2.5" opacity="0.55"/>
+    <line x1="560" y1="90" x2="560" y2="324" stroke="#74C0FC" stroke-width="3" opacity="0.35"/>
+    <rect x="208" y="68" width="224" height="224" rx="54" opacity="0.2"/>
+  </g>
+  <g transform="translate(224 88) scale(3)">
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#icon-bg)"/>
+    <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#74C0FC" stroke-opacity="0.22"/>
+    <g fill="none" stroke="#74C0FC" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="12" y1="50" x2="52" y2="50" stroke-opacity="0.45"/>
+      <path d="M22 48 Q30 34 38 48" stroke="#69DB7C" stroke-width="1.8" stroke-dasharray="3 3" stroke-opacity="0.8"/>
+      <circle cx="33" cy="17" r="4.5" fill="#74C0FC" fill-opacity="0.25"/>
+      <line x1="32" y1="22" x2="29" y2="35"/>
+      <line x1="31" y1="26" x2="43" y2="23"/>
+      <line x1="31" y1="26" x2="20" y2="30"/>
+      <line x1="29" y1="35" x2="22" y2="49"/>
+      <line x1="29" y1="35" x2="39" y2="42"/>
+      <line x1="39" y1="42" x2="42" y2="49"/>
+      <circle cx="29" cy="35" r="2.2" fill="#69DB7C" stroke="none"/>
+    </g>
+  </g>
+</svg>
