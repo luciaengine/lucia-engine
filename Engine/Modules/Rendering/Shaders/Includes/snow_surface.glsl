@@ -98,7 +98,7 @@ void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float 
     if (Light.uRainFootprint.z > Light.uRainFootprint.x)
         exposure = GE_SurfaceRainExposure(world + vec3(0.0,0.07,0.0), 0.16);
     float depth = cover.x * Light.uSnowOptics.w * GE_SnowDrift(world.xz);
-    float impression = GE_SnowPrint(world);
+    float impression = Light.uSnowOptics.w * GE_SnowPrint(world);
     float compressed = clamp(-impression / max(depth,0.001), 0.0, 1.0);
     float amount = smoothstep(0.0, 0.027, max(0.0, depth + 0.86 * impression)) * facing * exposure;
     if (amount <= 0.0)
@@ -109,8 +109,8 @@ void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float 
     vec2 tilt = grain * (0.16 * detail);
     if (Light.uSnowOptics.z > 0.0 && dist < 22.0)
     {
-        tilt += vec2(impression - GE_SnowPrint(world + vec3(0.012,0.0,0.0)),
-                     impression - GE_SnowPrint(world + vec3(0.0,0.0,0.012))) * 12.0;
+        tilt += vec2(impression - Light.uSnowOptics.w * GE_SnowPrint(world + vec3(0.012,0.0,0.0)),
+                     impression - Light.uSnowOptics.w * GE_SnowPrint(world + vec3(0.0,0.0,0.012))) * 12.0;
     }
     vec3 n = normalize(o.normalWS + vec3(tilt.x, 0.0, tilt.y));
     vec3 powder = mix(vec3(0.83,0.89,0.96), vec3(0.39,0.52,0.65), compressed);

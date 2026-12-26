@@ -34,6 +34,59 @@ float ComputeDefocusPx(float viewDepth, float focalPixels)
     return blurWorld * focalPixels / max(viewDepth, 0.025);
 }
 
+void EmitPowder(vec3 point, float radius, float alpha, float phase, float seed, float age)
+{
+    vPositionRel = point - GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    float d = length(vPositionRel - ViewParams.ge_cameraPosRel.xyz);
+    if (d >= 11.8 || GE_RainSheltered(point))
+        return;
+    vec4 clip = Project(vPositionRel);
+    if (clip.w < 0.12)
+        return;
+    vec2 dims = vec2(textureSize(uSceneColor, 0));
+    float focal = 0.5 * dims.y * abs(ViewParams.ge_proj[1][1]);
+    float blur = ComputeDefocusPx(clip.w, focal);
+    float px = radius * focal / clip.w;
+    float size = clamp(px + blur, 0.75, 22.0);
+    alpha *= smoothstep(0.12, 0.75, d)
+           * (1.0 - smoothstep(8.0, 11.8, d)) * min(1.0, px * px / (size * size));
+    const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+    vCoord = quad[gl_VertexIndex % 6];
+    vShape = vec4(size, 0.0, alpha, clip.w);
+    vEffect = vec4(blur, 4.0, phase + age * 3.7, seed);
+    vFragViewDist = clip.w;
+    clip.xy += vCoord * (2.0 * size / dims) * clip.w;
+    gl_Position = clip;
+}
+
+// Twelve instances of six grains per contact. Follow the boot heading and let gravity settle the spray.
+void FootPowder(int subQuad)
+{
+    vec4 kick = RainLights.uSnowKicks[gl_InstanceIndex / 12];
+    if (kick.x < 1.0)
+        return;
+    vec4 mark = RainLights.uSnowPrints[int(kick.x) - 1];
+    vec2 key = vec2(gl_InstanceIndex, subQuad) + floor(mark.xz * 29.0);
+    float age = kick.y - 0.045 * GE_RainHash(key);
+    if (age < 0.0)
+        return;
+    float seed = GE_RainHash(key + 3.0);
+    float phase = GE_RainHash(key + 17.0) * 6.2831853;
+    float angle = floor(mark.w) * 0.09817477;
+    vec2 forward = vec2(sin(angle), cos(angle));
+    vec2 side = vec2(forward.y, -forward.x) * kick.w;
+    float height = age * (kick.z * (0.32 + 0.68 * seed) - 4.905 * age);
+    if (height < 0.0)
+        return;
+    vec3 point = mark.xyz;
+    vec2 scatter = forward * (0.42 + 0.52 * cos(phase)) + side * (0.18 + 0.54 * sin(phase));
+    vec2 wind = GE_ResolveWeatherWind(point, GE_DefaultWind()).velocity.xz;
+    point.xz += forward * (0.09 + 0.06 * cos(phase)) + side * 0.055 * sin(phase)
+              + kick.z * scatter * age + wind * (0.18 * age * age);
+    point.y += 0.015 + height + max(0.0, RainLights.uSnowCover.x - fract(mark.w)) * RainLights.uSnowOptics.w;
+    EmitPowder(point, 0.003 + 0.011 * GE_RainHash(key + 9.0), smoothstep(0.0, 0.018, height), phase, seed, age);
+}
+
 // The first 128 instances carry up to four simultaneous branch releases.
 // Remaining grid cells entrain loose grains on exposed, snow-covered surfaces.
 void BlowingSnow(vec2 id, int subQuad)
@@ -98,27 +151,7 @@ void BlowingSnow(vec2 id, int subQuad)
         radius = 0.003 + 0.008 * GE_RainHash(key + 2.1);
         alpha = 0.91 * lift * arc;
     }
-    vPositionRel = point - GE_ViewOriginOf(ViewParams.ge_renderOrigin);
-    float d = length(vPositionRel - ViewParams.ge_cameraPosRel.xyz);
-    if (d >= 11.8 || GE_RainSheltered(point))
-        return;
-    vec4 clip = Project(vPositionRel);
-    if (clip.w < 0.12)
-        return;
-    vec2 dims = vec2(textureSize(uSceneColor, 0));
-    float focal = 0.5 * dims.y * abs(ViewParams.ge_proj[1][1]);
-    float blur = ComputeDefocusPx(clip.w, focal);
-    float px = radius * focal / clip.w;
-    float size = clamp(px + blur, 0.75, 22.0);
-    alpha *= smoothstep(0.012, 0.065, depth) * smoothstep(0.12, 0.75, d)
-           * (1.0 - smoothstep(8.0, 11.8, d)) * min(1.0, px * px / (size * size));
-    const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
-    vCoord = quad[gl_VertexIndex % 6];
-    vShape = vec4(size, 0.0, alpha, clip.w);
-    vEffect = vec4(blur, 4.0, phase + age * 3.7, seed);
-    vFragViewDist = clip.w;
-    clip.xy += vCoord * (2.0 * size / dims) * clip.w;
-    gl_Position = clip;
+    EmitPowder(point, radius, alpha * smoothstep(0.012, 0.065, depth), phase, seed, age);
 }
 
 void main()
@@ -129,6 +162,11 @@ void main()
     vEffect = vec4(0.0);
     vFragViewDist = 0.0;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    if (pc.rainIntensity < -2.5)
+    {
+        FootPowder(gl_VertexIndex / 6);
+        return;
+    }
     int columns = max(pc.cellCountX, 1);
     if (gl_InstanceIndex >= columns * max(pc.cellCountZ, 0))
         return;

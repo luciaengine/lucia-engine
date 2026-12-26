@@ -17,13 +17,15 @@ struct alignas(16) SnowGPU
     Mathematics::Vector4 Optics{}; // diameter, glitter, number of prints, volume weight
     std::array<Mathematics::Vector4, 24> Prints{}; // world XYZ, integer heading bin + compression in meters
     std::array<Mathematics::Vector4, 4> Releases{}; // branch XYZ, age in seconds plus one (zero if idle)
+    std::array<Mathematics::Vector4, 2> Kicks{}; // print index + 1, age, launch speed, side
 };
 
 class Snowpack
 {
 public:
     void Advance(const Components::SnowEffect& settings, float32 seconds, float32 weight);
-    void Step(const Mathematics::Vector3& foot, float32 heading, float32 compression);
+    void Step(const Mathematics::Vector3& foot, float32 heading, float32 compression, float32 speed = 0, float32 side = 1);
+    float32 GroundSpeedScale(const Mathematics::Vector3& foot) const;
     const SnowGPU& Data() const { return m_Data; }
 
 private:

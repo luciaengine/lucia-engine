@@ -2,6 +2,7 @@
 
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
+#include "Engine/Weather/RainShelter.h"
 #include "ECS/Query.h"
 #include "ECS/World.h"
 #include "Mathematics/Interpolation.h"
@@ -33,6 +34,8 @@ void Snowpack::Advance(const Components::SnowEffect& s, float32 seconds, float32
     m_Ice = Math::Clamp01(m_Ice + phase);
     m_Frost = Math::Clamp01(m_Frost + phase * 2.5f);
     m_Data.Cover = {depth, snow, w * m_Frost * Math::Clamp01(s.Frost), w * m_Ice * Math::Clamp01(s.Freeze)};
+    const auto kicks = m_Data.Kicks;
+    m_Data.Kicks = {};
     uint32 count = 0;
     for (uint32 i = 0; i < static_cast<uint32>(m_Data.Optics.z); ++i)
     {
@@ -41,6 +44,16 @@ void Snowpack::Advance(const Components::SnowEffect& s, float32 seconds, float32
         const float compression = std::min(depth, print.w - bin - gain - loss);
         if (compression > 0.001f && s.Tracks > 0.0f)
         {
+            for (size_t j = 0; j < kicks.size(); ++j)
+            {
+                auto kick = kicks[j];
+                if (kick.x == static_cast<float>(i + 1) && kick.y + dt < 0.7f)
+                {
+                    kick.x = static_cast<float>(count + 1);
+                    kick.y += dt;
+                    m_Data.Kicks[j] = kick;
+                }
+            }
             print.w = bin + compression;
             m_Data.Prints[count++] = print;
         }
@@ -49,20 +62,66 @@ void Snowpack::Advance(const Components::SnowEffect& s, float32 seconds, float32
                      std::clamp(s.Glitter, 0.0f, 3.0f), static_cast<float>(count), w};
 }
 
-void Snowpack::Step(const Vector3& foot, float32 heading, float32 compression)
+void Snowpack::Step(const Vector3& foot, float32 heading, float32 compression, float32 speed, float32 side)
 {
-    const float depth = std::min(compression, m_Data.Cover.x);
-    if (depth <= 0.001f)
+    if (compression <= 0.001f || m_Data.Cover.x <= 0.001f)
         return;
+
     auto& prints = m_Data.Prints;
-    if (m_Data.Optics.z >= static_cast<float>(prints.size()))
+    auto& kicks = m_Data.Kicks;
+    const auto count = static_cast<uint32>(m_Data.Optics.z);
+    uint32 drop = count == prints.size() ? 0 : count;
+    float packed = 0;
+    for (uint32 i = 0; i < count; ++i)
     {
-        std::move(prints.begin() + 1, prints.end(), prints.begin());
-        --m_Data.Optics.z;
+        const auto& mark = prints[i];
+        if (std::abs(foot.y - mark.y) < 0.15f && std::hypot(foot.x - mark.x, foot.z - mark.z) < 0.075f)
+        {
+            packed = mark.w - std::floor(mark.w);
+            drop = i;
+            break;
+        }
     }
+    // Refresh a compacted print at the end of the history. Keep airborne powder tied to its source.
+    if (drop < count)
+    {
+        std::move(prints.begin() + drop + 1, prints.begin() + count, prints.begin() + drop);
+        --m_Data.Optics.z;
+        for (auto& kick : kicks)
+        {
+            if (kick.x == static_cast<float>(drop + 1))
+                kick = {};
+            else if (kick.x > static_cast<float>(drop + 1))
+                --kick.x;
+        }
+    }
+    const float depth = std::min(m_Data.Cover.x, packed + compression * (1.0f - packed / m_Data.Cover.x));
     const float bin = std::round(heading * (32.0f / std::numbers::pi_v<float>));
     prints[static_cast<uint32>(m_Data.Optics.z)] = {foot.x, foot.y, foot.z, bin + depth};
     ++m_Data.Optics.z;
+    const float displaced = (depth - packed) * m_Data.Optics.w;
+    if (speed > 0 && displaced > 0.001f)
+    {
+        const float launch = std::min(2.7f, 0.6f + 0.33f * speed) * std::sqrt(Math::Clamp01(displaced / 0.055f));
+        auto& slot = kicks[0].x == 0 || (kicks[1].x != 0 && kicks[0].y >= kicks[1].y) ? kicks[0] : kicks[1];
+        slot = {m_Data.Optics.z, 0, launch, side};
+    }
+}
+
+float32 Snowpack::GroundSpeedScale(const Vector3& foot) const
+{
+    // Sample the width of the stride so alternating soles make a continuous packed path.
+    float packed = 0;
+    for (uint32 i = 0; i < static_cast<uint32>(m_Data.Optics.z); ++i)
+    {
+        const auto& mark = m_Data.Prints[i];
+        if (std::abs(foot.y - mark.y) > 0.18f)
+            continue;
+        const float distance = std::hypot(foot.x - mark.x, foot.z - mark.z);
+        packed = std::max(packed, (mark.w - std::floor(mark.w)) * Math::Clamp01((0.42f - distance) / 0.19f));
+    }
+    const float loose = std::max(0.0f, m_Data.Cover.x - packed) * m_Data.Optics.w;
+    return 1.0f / (1.0f + 1.6f * loose);
 }
 
 SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityHandle owner)
@@ -87,16 +146,21 @@ SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityH
         pair.second.Seen = false;
     if (settings.Tracks > 0 && state.Pack.Data().Cover.x > 0.001f)
     {
-        world.Query<ECS::Read<Components::CharacterController>, ECS::Read<Components::WorldTransform>>()
-            .Each([&](ECS::EntityHandle e, const Components::CharacterController& motor, const Components::WorldTransform& xf)
+        const auto& shelters = CollectRainShelters(world);
+        world.Query<ECS::Write<Components::CharacterController>, ECS::Read<Components::WorldTransform>>()
+            .Each([&](ECS::EntityHandle e, Components::CharacterController& motor, const Components::WorldTransform& xf)
             {
+                motor.groundSpeedScale = 1.0f;
                 if (!motor.grounded)
                     return;
                 const auto p = xf.GetPosition();
                 const Vector3 foot(static_cast<float>(p.X), static_cast<float>(p.Y), static_cast<float>(p.Z));
+                if (shelters.Covers(foot + Vector3(0, 0.15f, 0), e.Bits()))
+                    return;
                 auto* walker = state.Walkers.Find(e);
                 if (!walker)
                 {
+                    motor.groundSpeedScale = state.Pack.GroundSpeedScale(foot);
                     state.Walkers.GetOrInsert(e) = {foot, 0, false, true};
                     return;
                 }
@@ -109,14 +173,20 @@ SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityH
                     walker->Distance = 0.0f;
                     return;
                 }
+                const Vector3 ahead = distance > 0.001f ? delta * (0.25f / distance) : Vector3{};
+                motor.groundSpeedScale = state.Pack.GroundSpeedScale(foot + ahead);
                 walker->Distance += distance;
                 while (walker->Distance >= 0.52f && distance > 0.0f)
                 {
                     walker->Distance -= 0.52f;
                     const float side = walker->Left ? -0.105f : 0.105f;
                     const Vector3 offset = Vector3(delta.z, 0.0f, -delta.x) * (side / distance);
-                    state.Pack.Step(foot - delta * (walker->Distance / distance) + offset,
-                                    std::atan2(delta.x, delta.z), settings.Tracks);
+                    const Vector3 contact = foot - delta * (walker->Distance / distance) + offset;
+                    const float speed = std::min(8.0f, distance / std::max(0.001f, seconds));
+                    const float load = std::clamp(motor.mass / 80.0f, 0.25f, 2.0f) * (0.72f + speed * 0.1f);
+                    if (!shelters.Covers(contact + Vector3(0, 0.15f, 0), e.Bits()))
+                        state.Pack.Step(contact, std::atan2(delta.x, delta.z), settings.Tracks * load,
+                                        speed, walker->Left ? -1.0f : 1.0f);
                     walker->Left = !walker->Left;
                 }
             });

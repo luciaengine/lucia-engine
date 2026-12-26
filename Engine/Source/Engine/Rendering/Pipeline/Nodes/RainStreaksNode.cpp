@@ -289,7 +289,8 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const auto* weather = ahead.Services.FindWorldWeatherWind(ahead.View.worldId);
     const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
     const bool blowing = HasBlowingSnow(weather, ahead.Services.HasActiveWeatherWind(ahead.View.worldId));
-    const bool drawStreaks = drawSnow || blowing || streakRainIntensity > 0.0f;
+    const bool kicked = weather && (weather->Snow.Kicks[0].x > 0 || weather->Snow.Kicks[1].x > 0);
+    const bool drawStreaks = kicked || drawSnow || blowing || streakRainIntensity > 0.0f;
     if (!drawStreaks && !hasWeatherContacts)
         return;
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
@@ -339,7 +340,8 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     const auto* weather = rs.FindWorldWeatherWind(d.View.worldId);
     const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
     const bool blowing = HasBlowingSnow(weather, rs.HasActiveWeatherWind(d.View.worldId));
-    const bool drawStreaks = drawSnow || blowing || streakRainIntensity > 0.0f;
+    const bool kicked = weather && (weather->Snow.Kicks[0].x > 0 || weather->Snow.Kicks[1].x > 0);
+    const bool drawStreaks = kicked || drawSnow || blowing || streakRainIntensity > 0.0f;
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
     {
@@ -498,7 +500,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
-             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing,
+             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing, kicked,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -534,6 +536,13 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     powder.rainIntensity = -2.0f;
                     cl->SetPushConstants(powder);
                     cl->Draw(36u, instanceCount);
+                }
+                if (kicked)
+                {
+                    auto powder = pc;
+                    powder.rainIntensity = -3.0f;
+                    cl->SetPushConstants(powder);
+                    cl->Draw(36u, 24u);
                 }
                 if (drawSnow)
                 {

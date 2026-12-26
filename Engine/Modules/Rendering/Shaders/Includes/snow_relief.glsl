@@ -17,7 +17,7 @@ float GE_SnowPrint(vec3 world)
     {
         vec4 mark = Light.uSnowPrints[i];
         vec3 d = world - mark.xyz;
-        if (dot(d.xz, d.xz) > 0.053 || abs(d.y) > 0.8)
+        if (dot(d.xz, d.xz) > 0.068 || abs(d.y) > 0.8)
             continue;
         float a = floor(mark.w) * 0.09817477;
         vec2 f = vec2(sin(a), cos(a));
@@ -28,7 +28,11 @@ float GE_SnowPrint(vec3 world)
         float relief = fract(mark.w) * (1.0 - smoothstep(0.24, 0.8, abs(d.y)));
         float tread = 0.93 + 0.07 * cos((p.y + abs(p.x) * 0.45) * 220.0);
         press = max(press, relief * (1.0 - smoothstep(0.72, 1.10, edge)) * tread);
-        rim = max(rim, relief * 0.13 * (1.0 - smoothstep(0.0, 0.36, abs(edge - 1.12))));
+        // The toe plows loose snow forward and the sides squeeze out smaller ridges.
+        float ridge = (1.0 - smoothstep(0.0, 0.54, abs(edge - 1.22))) * smoothstep(0.83, 1.15, edge);
+        float mound = length((p - vec2(0.0, 0.174)) / vec2(0.09, 0.069));
+        float pushed = 0.32 * (1.0 - smoothstep(0.1, 1.0, mound));
+        rim = max(rim, relief * (0.22 * ridge + pushed) * (0.87 + 0.13 * sin(59.0 * p.x + 37.0 * p.y)));
     }
     return rim - press;
 }

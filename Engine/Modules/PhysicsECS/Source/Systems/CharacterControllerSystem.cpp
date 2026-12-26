@@ -134,6 +134,12 @@ void CharacterControllerSystem::Update(ECS::World& world, float32 deltaTime)
                       vel.x = cc.desiredVelocityX;
                       vel.z = cc.desiredVelocityZ;
                   }
+                  if (cc.grounded && cc.desiredVelocityY <= 0.0f)
+                  {
+                      vel.x *= cc.groundSpeedScale;
+                      vel.z *= cc.groundSpeedScale;
+                  }
+                  cc.groundSpeedScale = 1.0f;
                   if (cc.desiredVelocityY > 0.0f)
                   {
                       vel.y = cc.desiredVelocityY;

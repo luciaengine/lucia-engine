@@ -481,6 +481,73 @@ TEST(GlobalSnow, TracksFollowGroundedStrideAndResetOnDisable)
     EXPECT_EQ(extraction.Extract(world, 0.1f, volume.GetHandle()).Optics.z, 0);
 }
 
+TEST(GlobalSnow, CompactionEasesTravelAndReducesTheNextSpray)
+{
+    Engine::Snowpack pack;
+    Components::SnowEffect settings{};
+    settings.StartDepth = 0.12f;
+    settings.Snowfall = 0;
+    pack.Advance(settings, 0, 1);
+    const Mathematics::Vector3 point{0, 0, 0};
+    const float loose = pack.GroundSpeedScale(point);
+    EXPECT_LT(loose, 1);
+    pack.Step(point, -1, 0.06f, 3, -1);
+    const auto first = pack.Data().Kicks[0];
+    EXPECT_GT(first.z, 0);
+    EXPECT_EQ(first.w, -1);
+    const float packed = pack.GroundSpeedScale(point);
+    EXPECT_GT(packed, loose);
+    EXPECT_EQ(pack.GroundSpeedScale({0, 1, 0}), loose);
+    pack.Step(point, -1, 0.06f, 3, 1);
+    EXPECT_EQ(pack.Data().Optics.z, 1);
+    EXPECT_GT(pack.GroundSpeedScale(point), packed);
+    EXPECT_LT(pack.Data().Kicks[0].z, first.z);
+    EXPECT_GT(pack.Data().Kicks[0].z, 0);
+    for (int i = 1; i <= 24; ++i)
+        pack.Step({static_cast<float>(i), 0, 0}, 0, 0.05f);
+    EXPECT_EQ(pack.Data().Kicks[0].x, 0);
+    EXPECT_EQ(pack.GroundSpeedScale(point), loose);
+    pack.Step(point, 0, 0.04f, 3);
+    pack.Step({30, 0, 0}, 0, 0.04f, 3);
+    EXPECT_EQ(pack.Data().Kicks[0].x, 23);
+    EXPECT_EQ(pack.Data().Kicks[1].x, 24);
+    for (int i = 0; i < 3; ++i)
+        pack.Advance(settings, 0.25f, 1);
+    EXPECT_EQ(pack.Data().Kicks[0].x, 0);
+    EXPECT_EQ(pack.Data().Kicks[1].x, 0);
+    EXPECT_EQ(pack.Data().Optics.z, 24);
+}
+
+TEST(GlobalSnow, RoofAndTeleportDoNotPlowSnow)
+{
+    ECS::World world;
+    Components::MeshRenderer mesh{};
+    mesh.modelAssetGuid.Set(Engine::Renderer::PrimitiveGenerator::CubeGuid());
+    Components::WorldTransform roof{};
+    roof.Position.Y = 3;
+    roof.Basis[2].z = 4;
+    world.Create(mesh, roof);
+    auto volume = world.Create(Components::PostProcessVolume{}, Components::SnowEffect{});
+    Components::CharacterController controller{};
+    controller.grounded = true;
+    auto walker = world.Create(controller, Components::WorldTransform{});
+    Engine::SnowExtraction extraction;
+    const auto sample = [&]() { return extraction.Extract(world, 0.2f, volume.GetHandle()); };
+    sample();
+    walker.GetForWrite<Components::WorldTransform>()->Position.Z = 0.6;
+    EXPECT_EQ(sample().Optics.z, 0);
+    EXPECT_EQ(walker.Get<Components::CharacterController>()->groundSpeedScale, 1);
+    walker.GetForWrite<Components::WorldTransform>()->Position.X = 5;
+    sample();
+    EXPECT_LT(walker.Get<Components::CharacterController>()->groundSpeedScale, 1);
+    walker.GetForWrite<Components::WorldTransform>()->Position.X = 12;
+    EXPECT_EQ(sample().Optics.z, 0);
+    walker.GetForWrite<Components::WorldTransform>()->Position.Z = 1.2;
+    EXPECT_GT(sample().Kicks[0].z, 0);
+    volume.GetForWrite<Components::SnowEffect>()->Tracks = 0;
+    EXPECT_EQ(sample().Kicks[0].x, 0);
+}
+
 TEST(GlobalSnow, CapsRaiseTheProfileAndDoNotCrossAirBetweenLedges)
 {
     Mesh source;

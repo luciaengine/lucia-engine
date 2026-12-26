@@ -11,3 +11,4 @@ vec4 uSnowCover; // depth, snowfall, frost, ice
 vec4 uSnowOptics; // diameter, glitter, print count, weight
 vec4 uSnowPrints[24];
 vec4 uSnowReleases[4]; // branch XYZ, age + 1 in seconds, zero when inactive
+vec4 uSnowKicks[2]; // one-based print index, age, launch speed, side

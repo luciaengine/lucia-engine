@@ -467,6 +467,25 @@ TEST(CharacterController, EcsWritebackAndPhysicsBodyRefusal)
     EXPECT_EQ(world.GetEntityColumnVersion(e, controllerType), controllerStamp)
         << "an idle writeback write-granted CharacterController";
 
+    // A ground resistance sample affects one step without modifying the requested movement.
+    auto* moving = world.GetComponentForWrite<CharacterController>(e);
+    moving->desiredVelocityZ = 3.0f;
+    moving->groundSpeedScale = 0.6f;
+    const auto start = t->Position.Z;
+    init.Update(world, dt);
+    step.Update(world, dt);
+    writeback.Update(world, dt);
+    EXPECT_NEAR(t->Position.Z - start, 1.8f * dt, 1e-4);
+    EXPECT_FLOAT_EQ(cc->desiredVelocityZ, 3.0f);
+    EXPECT_FLOAT_EQ(cc->groundSpeedScale, 1.0f);
+    moving->groundSpeedScale = 0.6f;
+    moving->desiredVelocityY = 4;
+    init.Update(world, dt);
+    step.Update(world, dt);
+    writeback.Update(world, dt);
+    EXPECT_NEAR(t->Position.Z - start, 4.8f * dt, 1e-4);
+    EXPECT_FALSE(cc->grounded);
+
     auto blocked = world.CreateEntity();
     world.AddComponentImmediate<Transform>(blocked, pose);
     world.AddComponentImmediate<WorldTransform>(blocked, wt);
