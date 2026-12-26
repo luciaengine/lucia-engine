@@ -32,10 +32,11 @@ public:
     std::vector<Editor::VirtualLibraryFolder> GetFolders() const override
     {
         return {
+            {"species", "Trees & Plants", {}},
             {"materials", "Materials", {
+                {"materials/wood", "Wood", {}},
                 {"materials/bark", "Bark", {}},
             }},
-            {"species", "Trees & Plants", {}},
         };
     }
 
@@ -66,6 +67,20 @@ protected:
         Editor::EditorAssetsVirtualLibraryRegistry::Get().UnregisterLibrary("test_virtual_lib");
     }
 };
+
+TEST_F(AssetsVirtualLibraryTest, VirtualFoldersMatchAscendingListOrderAtEveryDepth)
+{
+    Editor::EditorAssetsVirtualLibraryRegistry::Get().RegisterLibrary(std::make_shared<FakeVirtualLibrary>());
+    AssetsTreeDataProvider tree;
+    tree.SetRootsFromDirectory(m_Dir.Path());
+    tree.RefreshVirtualLibraries();
+    const TreeId root = tree.FindVirtualLibraryNodeId("test_virtual_lib", "");
+    const TreeId materials = tree.FindVirtualLibraryNodeId("test_virtual_lib", "materials");
+    ASSERT_NE(root, 0u);
+    ASSERT_NE(materials, 0u);
+    EXPECT_STREQ(tree.GetLabel(tree.GetChildId(root, 0)), "Materials");
+    EXPECT_STREQ(tree.GetLabel(tree.GetChildId(materials, 0)), "Bark");
+}
 
 TEST_F(AssetsVirtualLibraryTest, RegistryLifecycleAndUriLookup)
 {

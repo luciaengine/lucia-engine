@@ -884,6 +884,15 @@ void AssetsTreeDataProvider::RefreshVirtualLibraries()
         return;
     }
 
+    // Match the file list's ascending name order, independent of registration order.
+    auto sortChildren = [this](std::vector<TreeId>& ids)
+    {
+        std::stable_sort(ids.begin(), ids.end(), [this](TreeId left, TreeId right)
+        {
+            return std::string_view(GetLabel(left)) < std::string_view(GetLabel(right));
+        });
+    };
+
     auto addFolderRecursive = [&](auto&& self,
                                   const std::string& libId,
                                   const std::string& scheme,
@@ -907,6 +916,7 @@ void AssetsTreeDataProvider::RefreshVirtualLibraries()
         childIds.reserve(folder.Children.size());
         for (const auto& child : folder.Children)
             childIds.push_back(self(self, libId, scheme, child));
+        sortChildren(childIds);
         m_Nodes[nodeIdx].children = std::move(childIds);
         return nodeId;
     };
@@ -948,6 +958,7 @@ void AssetsTreeDataProvider::RefreshVirtualLibraries()
         childIds.reserve(folders.size());
         for (const auto& folder : folders)
             childIds.push_back(addFolderRecursive(addFolderRecursive, libId, scheme, folder));
+        sortChildren(childIds);
         m_Nodes[rootIdx].children = std::move(childIds);
 
         m_Roots.insert(m_Roots.begin() + static_cast<std::ptrdiff_t>(insertPos), rootId);
