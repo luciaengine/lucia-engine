@@ -399,6 +399,7 @@ void ProcThreeTreeStudioPanel::BindControls()
     }
     if (auto* btn = FindById<Button>("ptt-mat-bake"_sid).Get())
     {
+        btn->SetTooltip("Generate PBR textures (Albedo, Normal, ORM, Height) and save a .material asset to Assets/PresetLibrary/Materials/.");
         btn->SetOnClick([this](UIEvent&) {
             if (m_SelectedMaterial.empty())
             {
