@@ -35,12 +35,14 @@ void AddOceanSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
     // the edge that puts buoyancy before the step it feeds, never concurrent with it.
     builder.Add<OceanBuoyancySystem>("OceanBuoyancy", ECS::SystemPhase::Extraction, 6,
                                      {"OceanExtraction"}, renderServices);
-    builder.Add<WaterRippleSystem>("WaterRipple", ECS::SystemPhase::Extraction, 2,
-                                   {"TransformHierarchy"}, renderServices);
-    builder.Add<LakeExtractionSystem>("LakeExtraction", ECS::SystemPhase::Extraction, 2,
-                                      {"TransformHierarchy"}, renderServices);
-    builder.Add<ShallowWaterSystem>("ShallowWater", ECS::SystemPhase::Extraction, 2,
-                                    {"TransformHierarchy"}, renderServices);
+    // Render extraction publishes this frame's rain, shelter and wind fields.
+    // Pool controls must be current before the other surfaces process contacts.
+    builder.Add<WaterRippleSystem>("WaterRipple", ECS::SystemPhase::Extraction, 7,
+                                   {"TransformHierarchy", "RenderExtraction"}, renderServices);
+    builder.Add<LakeExtractionSystem>("LakeExtraction", ECS::SystemPhase::Extraction, 8,
+                                      {"WaterRipple"}, renderServices);
+    builder.Add<ShallowWaterSystem>("ShallowWater", ECS::SystemPhase::Extraction, 8,
+                                    {"WaterRipple"}, renderServices);
 }
 
 void RegisterOceanPipelineNodes(Engine::Renderer::Pipeline::RenderPipelineNodeRegistry& registry)

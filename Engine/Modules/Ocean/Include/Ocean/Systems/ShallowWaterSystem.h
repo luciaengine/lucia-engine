@@ -33,6 +33,7 @@ private:
         Mathematics::Vector3 Pos{0.0f, 0.0f, 0.0f};
     };
 
+    float m_LastRainTime = -1;
     Engine::Renderer::RenderServices* m_Services = nullptr;
     FlatMap<uint64_t, PrevBodyState> m_PrevBodies;
     float m_Time = 0.0f;

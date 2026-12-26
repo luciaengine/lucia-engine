@@ -19,6 +19,7 @@ layout(set = 0, binding = 3) uniform sampler2D uPlanarReflection;
 layout(set = 0, binding = 4) uniform sampler2DArrayShadow shadowMap;
 layout(set = 0, binding = 5) uniform sampler2D uSkyBackdrop;
 layout(set = 0, binding = 6) uniform sampler2D uWaterRipplePool;
+layout(set = 0, binding = 12) uniform sampler2D uRainWaves;
 
 layout(set = 0, binding = 8, std140) uniform LakeParams
 {
@@ -39,6 +40,7 @@ layout(set = 0, binding = 8, std140) uniform LakeParams
     vec4 WhirlpoolCtrl;          // x = enabled (0/1), y = strength, zw = reserved
     vec4 RippleBoundsXZ;         // (minX, minZ, 1/spanX, 1/spanZ)
     vec4 RippleParams;           // (waterY, heightBand, normalStrength, peakAmplitude)
+    vec4 RainBounds;
     vec4 PolygonInfo;            // x = pointCount, y = localOffsetX, z = localOffsetZ, w = featherMeters
     vec4 PolygonPts[16];         // packed polygon vertices (xy = pt 2i, zw = pt 2i+1)
 } uLake;
@@ -388,6 +390,12 @@ void main()
     vec3 worldPos = vPosRel + GE_ViewOrigin();
     float rippleFoam = 0.0;
     worldSlopeXZ += SampleWaterRipplePoolSlope(worldPos, rippleFoam) * vShoreFade;
+    vec2 rainUV = (worldPos.xz - uLake.RainBounds.xy) * uLake.RainBounds.zw;
+    if (uLake.RainBounds.z > 0.0 && all(greaterThanEqual(rainUV, vec2(0))) && all(lessThanEqual(rainUV, vec2(1))))
+    {
+        vec3 n = textureLod(uRainWaves, rainUV, 0.0).rgb * 2.0 - 1.0;
+        worldSlopeXZ -= (n.xz - 1.0 / 255.0) * vShoreFade / max(n.y, 0.15);
+    }
 
     bool underwaterSide = (dot(V, vBaseNormal) < 0.0);
     vec3 N = normalize(vBaseNormal + vec3(-worldSlopeXZ.x, 0.0, -worldSlopeXZ.y));

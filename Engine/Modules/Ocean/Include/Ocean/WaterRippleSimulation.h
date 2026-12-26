@@ -37,6 +37,8 @@ public:
 
     bool Configure(const WaterRipplePoolDesc& desc);
     void Clear();
+    bool ScrollRainDomain(const WaterRipplePoolDesc& next);
+    bool DisplaceDrop(float x, float z, float size, float strength);
 
     /// Replaces the per-cell wet mask (size must equal Width * Height; non-zero = wet, 0 = dry wall/obstacle).
     bool SetWetMask(std::span<const uint8_t> wetMask);

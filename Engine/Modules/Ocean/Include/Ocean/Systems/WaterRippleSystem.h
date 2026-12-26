@@ -30,6 +30,7 @@ private:
         float DropAccumulator = 0.0f;
     };
 
+    float m_LastRainTime = -1;
     Engine::Renderer::RenderServices* m_Services = nullptr;
     FlatMap<uint64_t, Mathematics::Vector3> m_PrevSplasherPos;
     FlatMap<uint64_t, PoolRainState> m_PoolRainState;

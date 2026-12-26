@@ -9,7 +9,8 @@
 #include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "Ocean/LakeSimulationMath.h"
-#include "Ocean/WaterRippleFeature.h"
+#include "Ocean/RainImpact.h"
+#include "Engine/Rendering/PostProcessSettings.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -304,10 +305,64 @@ void FillUnderwaterParamsGPU(const LakeSnapshot& snap,
 } // namespace
 
 void LakeRenderFeature::SyncLakes(Engine::Renderer::RenderServices& services, uint64_t worldId,
-                                  std::span<const LakeSnapshot> lakes, const LakeLightingState& lighting)
+                                  std::span<const LakeSnapshot> lakes, const LakeLightingState& lighting,
+                                  const RainFrame* rain, float dt)
 {
     std::lock_guard lock(m_Mutex);
     m_Services = &services;
+    if (rain)
+    {
+        std::vector<WaterRipplePoolSnapshot> domains;
+        std::vector<WaterRippleImpulse> impacts;
+        const auto* pools = services.GetFeature<WaterRippleFeature>();
+        for (const auto& lake : lakes)
+        {
+            const size_t first = impacts.size();
+            for (const auto& drop : rain->Drops)
+            {
+                float x, z, fade, shore;
+                const auto p = drop.Position;
+                if (!EvaluateFootprintAtWorldXZ(lake, p.x, p.y, x, z, fade, shore) ||
+                    !drop.Exposed(rain->World, lake.Center.y))
+                    continue;
+                WaterRippleImpulse hit{};
+                hit.ToX = p.x;
+                hit.ToZ = p.y;
+                hit.RainTarget = lake.EntityBits;
+                hit.DropDiameter = drop.Diameter;
+                hit.Strength = fade;
+                // An authored pool already contributes its displacement to this lake.
+                if (pools && pools->ResolveRainResponse(worldId, p.x, lake.Center.y, p.y, drop.Selection,
+                                                        hit.DropDiameter, hit.Strength))
+                    continue;
+                impacts.push_back(hit);
+            }
+            if (first == impacts.size() && !m_RainWaves.HasPool(worldId, lake.EntityBits))
+                continue;
+            WaterRipplePoolSnapshot domain{};
+            domain.EntityBits = lake.EntityBits;
+            domain.WaterY = lake.Center.y;
+            domain.LakeRain = true;
+            domain.RenderStandaloneSurface = false;
+            domain.NormalStrength = 1.0f;
+            domain.Desc.MaxAmplitude = 0.04f;
+            domain.Desc.WaveSpeed = 0.64f;
+            domain.Desc.Damping = 3.6f;
+            // Keep a stable grid on small lakes and bound memory on large ones.
+            const float span = std::clamp(2.0f * lake.ScaledHalfExtents.Length() + 2.0f, 4.0f, 36.0f);
+            const auto anchor = [span](float center, float eye) {
+                return span < 36.0f ? center : std::round(eye / 6.0f) * 6.0f;
+            };
+            const Mathematics::Vector2 center{anchor(lake.Center.x, rain->Focus.x), anchor(lake.Center.z, rain->Focus.y)};
+            const Mathematics::Vector2 half{span * 0.5f, span * 0.5f};
+            domain.Desc.BoundsMinXZ = center - half;
+            domain.Desc.BoundsMaxXZ = center + half;
+            domain.Desc.Width = domain.Desc.Height = static_cast<uint32_t>(std::ceil(span * 9));
+            domains.push_back(domain);
+        }
+        const float speed = std::clamp(services.GetWorldPostProcessSettings(worldId).WaterRippleSpeed, 0.0f, 4.0f);
+        m_RainWaves.SyncPools(services, worldId, domains, impacts, dt * speed);
+    }
     if (lakes.empty())
     {
         m_Worlds.Erase(worldId);
@@ -320,6 +375,7 @@ void LakeRenderFeature::SyncLakes(Engine::Renderer::RenderServices& services, ui
 
 void LakeRenderFeature::ClearWorld(uint64_t worldId)
 {
+    m_RainWaves.ClearWorld(worldId);
     std::lock_guard lock(m_Mutex);
     m_Worlds.Erase(worldId);
 }
@@ -405,6 +461,7 @@ bool LakeRenderFeature::SampleSurface(uint64_t worldId,
         if (rippleFeature && rippleFeature->HasPoolsInWorld(worldId))
             disp += rippleFeature->SampleAnyHeightWorld(worldId, wx, snap.Center.y, wz) * shoreFade;
 
+        disp += m_RainWaves.SampleHeightWorld(worldId, snap.EntityBits, wx, wz) * shoreFade;
         const float y = snap.Center.y + disp;
         if (!hit || y >= bestHeight)
         {
@@ -414,8 +471,16 @@ bool LakeRenderFeature::SampleSurface(uint64_t worldId,
             const float slz = (hzPlus - hzMinus) / (2.0f * kEps);
             const float cYaw = std::cos(snap.YawRadians);
             const float sYaw = std::sin(snap.YawRadians);
-            const float wSlopeX = cYaw * slx - sYaw * slz;
-            const float wSlopeZ = sYaw * slx + cYaw * slz;
+            float wSlopeX = cYaw * slx - sYaw * slz;
+            float wSlopeZ = sYaw * slx + cYaw * slz;
+            if (m_RainWaves.HasPool(worldId, snap.EntityBits))
+            {
+                const auto wave = [&](float x, float z) {
+                    return m_RainWaves.SampleHeightWorld(worldId, snap.EntityBits, x, z);
+                };
+                wSlopeX += (wave(wx + kEps, wz) - wave(wx - kEps, wz)) * shoreFade / (2 * kEps);
+                wSlopeZ += (wave(wx, wz + kEps) - wave(wx, wz - kEps)) * shoreFade / (2 * kEps);
+            }
             Mathematics::Vector3 n{-wSlopeX, 1.0f, -wSlopeZ};
             const float nLen = std::max(1e-5f, n.Length());
             outSample.Valid = true;
@@ -509,7 +574,9 @@ bool LakeRenderFeature::EnsureRenderPipeline(Rendering::IDevice& device)
         {9u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},       // ExposureHistory
         {10u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},      // LakeShadowData
         {11u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},      // LakeHeightFogParamsBlock
+        {12u, DescriptorType::CombinedImageSampler, 1u, kVertFrag},          // uRainWaves
     };
+    set0.bindings[12].imageFilterableFloat = true;
     for (size_t i = 0; i < 7u; ++i)
         set0.bindings[i].imageFilterableFloat = (i != 4u);
     set0.debugName = "LakeSurface.Set0";
@@ -952,6 +1019,7 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         uint64_t Offset = 0u;
         uint32_t VertexCount = 0u;
         RenderGraph::RGTexture RippleRG{};
+        RenderGraph::RGTexture RainRG{};
     };
     std::vector<DrawLakeItem> drawItems;
     drawItems.reserve(lakes.size());
@@ -970,6 +1038,11 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         const bool usePlanar = mirrorReady && snap.Surface.PlanarReflections && planarRG.IsValid() && sameElevation;
         FillLakeParamsGPU(snap, lighting, usePlanar, hasSunShadows, hasHeightFog, rippleBinding,
                           *static_cast<LakeParamsGPU*>(alloc.Ptr));
+        WaterRippleGpuBinding waves{};
+        const bool hasWaves = m_RainWaves.DeclareUploadRG(d.Frame, d.View.worldId, snap.EntityBits, waves) &&
+                              waves.Texture.IsValid();
+        if (hasWaves)
+            static_cast<LakeParamsGPU*>(alloc.Ptr)->RainBounds = waves.BoundsXZ;
         if (rain)
         {
             const auto& params = *static_cast<const LakeParamsGPU*>(alloc.Ptr);
@@ -984,12 +1057,15 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
                 if (snap.Surface.WhirlpoolEnabled)
                     height += fade * EvaluateLakeWhirlpoolDrop(std::hypot(x - params.WhirlpoolPose.x,
                         z - params.WhirlpoolPose.y), params.WhirlpoolPose.z, params.WhirlpoolPose.w, params.WhirlpoolCtrl.y);
+                if (hasWaves)
+                    height += fade * m_RainWaves.SampleHeightWorld(d.View.worldId, snap.EntityBits, p.x, p.y);
                 rain->Hits[i].SetSurface(snap.Center.y + height, shore, fade);
             }
         }
         const uint32_t divs = std::clamp(snap.Surface.GridDivisions, 16u, 192u);
         drawItems.push_back({alloc.Buffer, alloc.Offset, divs * divs * 6u,
-                             hasLakeRipple ? rippleBinding.Texture : fallbackRG});
+                             hasLakeRipple ? rippleBinding.Texture : fallbackRG,
+                             hasWaves ? waves.Texture : fallbackRG});
     }
     if (drawItems.empty())
         return;
@@ -1041,6 +1117,8 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
             {
                 if (item.RippleRG.IsValid())
                     p.Read(item.RippleRG, RenderGraph::RGTextureRead::SampledVertex);
+                if (item.RainRG.IsValid() && item.RainRG.Id != item.RippleRG.Id)
+                    p.Read(item.RainRG, RenderGraph::RGTextureRead::SampledVertex);
             }
             if (hasSunShadows)
             {
@@ -1128,7 +1206,8 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
             for (const auto& item : drawItems)
             {
                 const auto rippleTex = ctx.GetTexture(item.RippleRG);
-                if (!rippleTex.IsValid())
+                const auto wavesTex = ctx.GetTexture(item.RainRG);
+                if (!rippleTex.IsValid() || !wavesTex.IsValid())
                     continue;
                 auto ds = dev->CreateDescriptorSet(set0Desc);
                 if (!ds.IsValid())
@@ -1140,6 +1219,7 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
                 dev->UpdateCombinedImageSamplerBinding(ds, 4u, shadowTex, shadowSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 5u, skyTex, linearClampSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 6u, rippleTex, linearClampSampler);
+                dev->UpdateCombinedImageSamplerBinding(ds, 12u, wavesTex, linearClampSampler);
                 dev->UpdateBufferBinding(ds, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
                 dev->UpdateBufferBinding(ds, 8u, item.Buffer, item.Offset, sizeof(LakeParamsGPU));
                 dev->UpdateStorageBufferBinding(ds, 9u, exposureHistory.Buffer,

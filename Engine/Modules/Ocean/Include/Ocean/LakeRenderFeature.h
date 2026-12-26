@@ -9,6 +9,7 @@
 #include "Mathematics/WorldPosition.h"
 #include "Ocean/LakeSimulationMath.h"
 #include "Ocean/OceanPlanarReflection.h"
+#include "Ocean/WaterRippleFeature.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -33,6 +34,7 @@ struct ViewDeclare;
 namespace GameEngine::Ocean
 {
 
+struct RainFrame;
 struct LakeSnapshot
 {
     uint64_t EntityBits = 0u;
@@ -72,10 +74,11 @@ struct alignas(16) LakeParamsGPU
     Mathematics::Vector4 WhirlpoolCtrl{0.0f, 1.0f, 0.0f, 0.0f};
     Mathematics::Vector4 RippleBoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
     Mathematics::Vector4 RippleParams{0.0f, 1.0f, 2.0f, 0.0f};
+    Mathematics::Vector4 RainBounds{};
     Mathematics::Vector4 PolygonInfo{0.0f, 0.0f, 0.0f, 0.0f};
     Mathematics::Vector4 PolygonPts[kMaxLakeSplinePolygonPoints / 2u]{};
 };
-static_assert(sizeof(LakeParamsGPU) == 34u * 16u, "LakeParamsGPU must match std140 LakeParams block");
+static_assert(sizeof(LakeParamsGPU) == 35u * 16u, "LakeParamsGPU must match std140 LakeParams block");
 
 struct alignas(16) LakeUnderwaterParamsGPU
 {
@@ -101,7 +104,8 @@ public:
     ~LakeRenderFeature() override = default;
 
     void SyncLakes(Engine::Renderer::RenderServices& services, uint64_t worldId,
-                   std::span<const LakeSnapshot> lakes, const LakeLightingState& lighting);
+                   std::span<const LakeSnapshot> lakes, const LakeLightingState& lighting,
+                   const RainFrame* rain = nullptr, float dt = 0);
     void ClearWorld(uint64_t worldId);
     bool HasLakesInWorld(uint64_t worldId) const;
     bool IsPlanarReflectionView(::GameEngine::Rendering::ViewId viewId) const;
@@ -143,6 +147,7 @@ private:
 
     Engine::Renderer::RenderServices* m_Services = nullptr;
     mutable std::mutex m_Mutex;
+    WaterRippleFeature m_RainWaves;
     FlatMap<uint64_t, WorldLakes> m_Worlds;
     FlatMap<::GameEngine::Rendering::ViewId, float> m_ViewPlanarY;
 

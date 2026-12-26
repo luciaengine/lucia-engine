@@ -9,6 +9,7 @@
 
 layout(set = 0, binding = 0) uniform sampler2D uSurfaceAtlas;
 layout(set = 0, binding = 6) uniform sampler2D uWaterRipplePool;
+layout(set = 0, binding = 12) uniform sampler2D uRainWaves;
 
 layout(set = 0, binding = 8, std140) uniform LakeParams
 {
@@ -29,6 +30,7 @@ layout(set = 0, binding = 8, std140) uniform LakeParams
     vec4 WhirlpoolCtrl;          // x = enabled (0/1), y = strength, zw = reserved
     vec4 RippleBoundsXZ;         // (minX, minZ, 1/spanX, 1/spanZ)
     vec4 RippleParams;           // (waterY, heightBand, normalStrength, peakAmplitude)
+    vec4 RainBounds;
     vec4 PolygonInfo;            // x = pointCount, y = localOffsetX, z = localOffsetZ, w = featherMeters
     vec4 PolygonPts[16];         // packed polygon vertices (xy = pt 2i, zw = pt 2i+1)
 } uLake;
@@ -222,6 +224,12 @@ void main()
                          uLake.CenterYaw.y + heightDisp,
                          uLake.CenterYaw.z + worldOffsetXZ.y);
     worldPos.y += SampleWaterRippleHeight(worldPos) * shoreFade;
+    vec2 rainUV = (worldPos.xz - uLake.RainBounds.xy) * uLake.RainBounds.zw;
+    if (uLake.RainBounds.z > 0.0 && all(greaterThanEqual(rainUV, vec2(0))) && all(lessThanEqual(rainUV, vec2(1))))
+    {
+        float height = textureLod(uRainWaves, rainUV, 0.0).a - 128.0 / 255.0;
+        worldPos.y += height * 0.08 * shoreFade;
+    }
     vec3 posRel = worldPos - GE_ViewOrigin();
 
     vUv = uv;

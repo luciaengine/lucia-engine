@@ -21,6 +21,7 @@ public:
 
 private:
     Engine::Renderer::RenderServices* m_Services = nullptr;
+    float m_LastRainTime = -1;
     float32 m_Time = 0.0f;
     bool m_HoldsLakes = false;
 };

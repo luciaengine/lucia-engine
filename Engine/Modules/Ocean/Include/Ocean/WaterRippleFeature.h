@@ -34,6 +34,10 @@ struct PoolRainResponse
     float Rate = 8.0f;
     float Radius = 0.16f;
     float Strength = 0.035f;
+
+    float Probability(const WaterRipplePoolDesc& desc) const;
+    float SizeScale() const;
+    float StrengthScale() const;
 };
 
 struct WaterRipplePoolSnapshot
@@ -45,6 +49,7 @@ struct WaterRipplePoolSnapshot
     float InteractionHeightBand = 1.0f;
     bool RenderStandaloneSurface = true;
     PoolRainResponse Rain{};
+    bool LakeRain = false;
 };
 
 struct WaterRippleImpulse
@@ -57,6 +62,8 @@ struct WaterRippleImpulse
     float RadiusMeters = 0.35f;
     float Strength = 0.08f;
     bool IsTrail = false;
+    uint64_t RainTarget = 0;
+    float DropDiameter = 0;
 };
 
 struct WaterRippleGpuBinding
@@ -97,6 +104,8 @@ public:
     uint64_t GetRevision(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPool(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPoolsInWorld(uint64_t worldId) const;
+    bool ResolveRainResponse(uint64_t worldId, float x, float y, float z, float selection,
+                             float& diameter, float& strength) const;
     void ApplyRainContacts(uint64_t worldId, Engine::Renderer::RainWaterGrid& grid) const;
 
     bool DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,

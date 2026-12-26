@@ -1,4 +1,5 @@
 #include "Ocean/Systems/WaterRippleSystem.h"
+#include "Ocean/RainImpact.h"
 
 #include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Transform.h"
@@ -278,6 +279,31 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
     const Engine::Renderer::PostProcessSettings& pp = m_Services->GetWorldPostProcessSettings(world.GetWorldId());
     const float rippleSpeed = std::clamp(pp.WaterRippleSpeed, 0.0f, 4.0f);
     const float dropSizeScale = std::clamp(pp.WaterDropSize, 0.25f, 2.0f);
+
+    if (anyRainReactive && pp.RainSettingsActive)
+    {
+        const RainFrame rain(world, *m_Services, deltaTime, m_LastRainTime);
+        for (const auto& pool : pools)
+        {
+            const float probability = pool.Rain.Probability(pool.Desc);
+            for (const auto& drop : rain.Drops)
+            {
+                const auto p = drop.Position;
+                if (drop.Selection >= probability || p.x <= pool.Desc.BoundsMinXZ.x ||
+                    p.y <= pool.Desc.BoundsMinXZ.y || p.x >= pool.Desc.BoundsMaxXZ.x ||
+                    p.y >= pool.Desc.BoundsMaxXZ.y || !drop.Exposed(world, pool.WaterY))
+                    continue;
+                WaterRippleImpulse hit{};
+                hit.ToX = p.x;
+                hit.ToZ = p.y;
+                hit.RainTarget = pool.EntityBits;
+                hit.DropDiameter = drop.Diameter * pool.Rain.SizeScale();
+                hit.Strength = pool.Rain.StrengthScale();
+                if (hit.DropDiameter > 0)
+                    impulses.push_back(hit);
+            }
+        }
+    }
 
     // Visual rain supplies its own timed contacts. Keep the simulation-only
     // weather path for worlds without the falling rain effect.

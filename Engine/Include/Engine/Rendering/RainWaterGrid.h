@@ -38,6 +38,14 @@ struct RainWaterGrid
 
     static int FirstCell(double eye) { return static_cast<int>(std::floor(eye / CellSize)) - Radius; }
 
+    static Mathematics::Vector2 Center(int x, int z)
+    {
+        uint32_t hash = static_cast<uint32_t>(x) * 1664525u ^ static_cast<uint32_t>(z) * 1013904223u;
+        hash ^= hash >> 16u;
+        return {(static_cast<float>(x) + 0.15f + 0.70f * ((hash & 65535u) / 65535.0f)) * CellSize,
+                  (static_cast<float>(z) + 0.15f + 0.70f * ((hash >> 16u) / 65535.0f)) * CellSize};
+    }
+
     RainWaterGrid(double eyeX, double eyeZ)
     {
         const int firstX = FirstCell(eyeX);
@@ -46,10 +54,7 @@ struct RainWaterGrid
         {
             const int x = firstX + i % Side;
             const int z = firstZ + i / Side;
-            uint32_t hash = static_cast<uint32_t>(x) * 1664525u ^ static_cast<uint32_t>(z) * 1013904223u;
-            hash ^= hash >> 16u;
-            Centers[i] = {(static_cast<float>(x) + 0.15f + 0.70f * ((hash & 65535u) / 65535.0f)) * CellSize,
-                          (static_cast<float>(z) + 0.15f + 0.70f * ((hash >> 16u) / 65535.0f)) * CellSize};
+            Centers[i] = Center(x, z);
         }
     }
 };

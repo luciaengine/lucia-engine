@@ -1,3 +1,8 @@
+#include "Core/Time.h"
+#include "Ocean/LakeRenderFeature.h"
+#include "Ocean/ShallowWaterRenderFeature.h"
+#include "Ocean/Systems/LakeExtractionSystem.h"
+#include "Ocean/Systems/ShallowWaterSystem.h"
 #include "Ocean/WaterRippleSimulation.h"
 #include "Ocean/WaterRippleFeature.h"
 #include "Ocean/WaterRipplesScriptApi.h"
@@ -187,24 +192,33 @@ TEST(WaterRippleSystemTests, SplasherTrailPerturbsPoolWithinHeightBandAndSkipsQu
 
 TEST(WaterRippleSystemTests, RegisteredInOceanSchedule)
 {
+    struct Extract : ECS::ISystem
+    {
+        const char* GetName() const override { return "RenderExtraction"; }
+        void Update(ECS::World&, float32) override {}
+    };
     ECS::SystemScheduleBuilder builder;
+    builder.Add<Extract>("RenderExtraction", ECS::SystemPhase::Extraction, 6);
     AddOceanSystemsToSchedule(builder, nullptr);
     ECS::SystemManager manager;
     builder.BuildAndRegisterWithWaves(manager, ECS::ScheduleCompleteness::Partial);
-    ASSERT_TRUE(manager.GetExecutionPlan().IsValid());
-
-    bool found = false;
     const auto& plan = manager.GetExecutionPlan();
-    for (const auto& wave : plan.Waves)
-    {
-        for (size_t idx : wave.SystemIndices)
+    ASSERT_TRUE(plan.IsValid());
+    const auto waveOf = [&](std::string_view name) {
+        int waveIndex = 0;
+        for (const auto& wave : plan.Waves)
         {
-            const char* name = manager.GetSequentialSystemName(idx);
-            if (name && std::string_view(name) == "WaterRipple")
-                found = true;
+            for (size_t idx : wave.SystemIndices)
+                if (name == manager.GetSequentialSystemName(idx))
+                    return waveIndex;
+            ++waveIndex;
         }
-    }
-    EXPECT_TRUE(found);
+        return -1;
+    };
+    ASSERT_GE(waveOf("RenderExtraction"), 0);
+    EXPECT_GT(waveOf("WaterRipple"), waveOf("RenderExtraction"));
+    EXPECT_GT(waveOf("LakeExtraction"), waveOf("WaterRipple"));
+    EXPECT_GT(waveOf("ShallowWater"), waveOf("WaterRipple"));
 }
 
 TEST(WaterRippleSystemTests, AutoSplashPhysicsBodiesAndCharactersInjectRipplesWithoutSplasherTag)
@@ -311,6 +325,117 @@ TEST(WaterRippleSystemTests, RainContactsRespectPoolControlsAndKeepTheHighestWat
     EXPECT_FLOAT_EQ(enabled.Hits[center + 1].Strength, 1.0f);
 }
 
+TEST(WaterRippleSimulationTests, RainConservesVolumeAndWavesSurviveCameraMovement)
+{
+    WaterRippleSimulation sim;
+    WaterRipplePoolDesc pool;
+    ASSERT_TRUE(sim.Configure(pool));
+    ASSERT_TRUE(sim.DisplaceDrop(0, 0, 1.6f, 1));
+    EXPECT_LT(sim.SampleHeightWorld(0, 0), 0);
+    float sum = 0;
+    for (int z = 0; z < 128; ++z)
+        for (int x = 0; x < 128; ++x)
+            sum += sim.SampleHeightWorld((x + 0.5f) / 16 - 4, (z + 0.5f) / 16 - 4);
+    EXPECT_NEAR(sum, 0, 1e-6f);
+    EXPECT_FLOAT_EQ(sim.SampleHeightWorld(0.375f, 0), 0);
+    float peak = 0;
+    for (int i = 0; i < 21; ++i)
+    {
+        sim.Step(1.0f / 60);
+        peak = std::max(peak, std::abs(sim.SampleHeightWorld(0.375f, 0)));
+        if (i == 6)
+        {
+            const float height = sim.SampleHeightWorld(0.125f, 0);
+            pool.BoundsMinXZ = {-3, -5};
+            pool.BoundsMaxXZ = {5, 3};
+            ASSERT_TRUE(sim.ScrollRainDomain(pool));
+            EXPECT_FLOAT_EQ(sim.SampleHeightWorld(0.125f, 0), height);
+        }
+    }
+    EXPECT_GT(peak, 0.0001f);
+}
+
+TEST(WaterRippleSystemTests, FallingRainDisplacesPondsAndLakesByDropSize)
+{
+    struct Scene
+    {
+        Engine::Renderer::RenderServices Services;
+        ECS::World World;
+        LakeExtractionSystem Lake{&Services};
+        WaterRippleSystem Ripples{&Services};
+        ShallowWaterSystem Pond{&Services};
+
+        void Init(float size, float intensity)
+        {
+            Engine::Renderer::PostProcessSettings rain{};
+            rain.RainSettingsActive = 1;
+            rain.RainIntensity = intensity;
+            rain.WaterDropSize = size;
+            Services.SetWorldPostProcessSettings(World.GetWorldId(), rain);
+            Components::LakeSurface lake{};
+            lake.HalfExtents = {2, 2};
+            lake.SwellAmplitude = 0;
+            Components::WorldTransform transform{};
+            transform.Position.X = -3;
+            World.Create(lake, transform);
+            Components::ShallowWater pond{};
+            pond.HalfExtents = {2, 2};
+            pond.GridResolution = 65;
+            pond.SwellAmplitude = 0;
+            transform.Position.X = 3;
+            World.Create(pond, transform);
+        }
+
+        void Tick()
+        {
+            Ripples.Update(World, 1.0f / 60);
+            Lake.Update(World, 1.0f / 60);
+            Pond.Update(World, 1.0f / 60);
+        }
+
+        float Peak(bool lake)
+        {
+            float peak = 0;
+            for (int x = -12; x <= 12; ++x)
+                for (int z = -12; z <= 12; ++z)
+                {
+                    Mathematics::WorldPosition p{(lake ? -3.0 : 3.0) + x * 0.1, 0, z * 0.1};
+                    LakeSurfaceSample sample{};
+                    const auto id = World.GetWorldId();
+                    const bool found = lake ? Services.GetFeature<LakeRenderFeature>()->SampleSurface(id, p, sample)
+                                            : Services.GetFeature<ShallowWaterRenderFeature>()->SampleSurface(id, p, sample);
+                    if (found)
+                        peak = std::max(peak, std::abs(sample.Height));
+                }
+            return peak;
+        }
+    };
+    auto small = std::make_unique<Scene>();
+    auto large = std::make_unique<Scene>();
+    auto dry = std::make_unique<Scene>();
+    small->Init(0.5f, 1);
+    large->Init(1.7f, 1);
+    dry->Init(1, 0);
+    for (int i = 0; i < 24; ++i)
+    {
+        Time::Detail::SetFrameDeltaTime(1.0f / 60);
+        small->Tick();
+        large->Tick();
+        dry->Tick();
+    }
+    for (bool lake : {true, false})
+    {
+        SCOPED_TRACE(lake ? "lake" : "pond");
+        const float low = small->Peak(lake);
+        const float high = large->Peak(lake);
+        EXPECT_FLOAT_EQ(dry->Peak(lake), 0);
+        EXPECT_GT(low, 0.00001f);
+        EXPECT_GT(high, low * 1.5f);
+        RecordProperty(lake ? "lakeSmall" : "pondSmall", std::to_string(low));
+        RecordProperty(lake ? "lakeLarge" : "pondLarge", std::to_string(high));
+    }
+}
+
 TEST(WaterRippleSystemTests, VisibleStreaksDoNotAlsoSpawnRandomPoolImpacts)
 {
     Engine::Renderer::RenderServices services;
@@ -327,15 +452,24 @@ TEST(WaterRippleSystemTests, VisibleStreaksDoNotAlsoSpawnRandomPoolImpacts)
     rain.RainIntensity = 1.0f;
     const auto id = world.GetWorldId();
     services.SetWorldPostProcessSettings(id, rain);
-    system.Update(world, 1.0f / 30.0f);
+    // Establish a calm baseline at the current clock without simulating an earlier interval.
+    system.Update(world, 0.0f);
     auto* feature = services.GetFeature<WaterRippleFeature>();
     ASSERT_NE(feature, nullptr);
     const auto revision = feature->GetRevision(id, pond.GetHandle().Bits());
+    // Repeated extractions without a clock crossing must never emit a second drop.
     for (int step = 0; step < 12; ++step)
         system.Update(world, 1.0f / 30.0f);
     EXPECT_EQ(feature->GetRevision(id, pond.GetHandle().Bits()), revision);
+    for (int step = 0; step < 15; ++step)
+    {
+        Time::Detail::SetFrameDeltaTime(1.0f / 30);
+        system.Update(world, 1.0f / 30);
+    }
+    const auto afterRain = feature->GetRevision(id, pond.GetHandle().Bits());
+    EXPECT_GT(afterRain, revision);
     EXPECT_TRUE(feature->InjectPoolSplash(id, pond.GetHandle().Bits(), 0, 0, 0.3f, 0.1f));
-    EXPECT_GT(feature->GetRevision(id, pond.GetHandle().Bits()), revision);
+    EXPECT_GT(feature->GetRevision(id, pond.GetHandle().Bits()), afterRain);
 }
 
 TEST(WaterRippleSystemTests, WeatherRainInjectsRipplesAndRainShelterSuppressesCoveredPools)
@@ -391,6 +525,7 @@ TEST(WaterRippleSystemTests, WeatherRainInjectsRipplesAndRainShelterSuppressesCo
     const uint64_t disabledRev0 = feature->GetRevision(world.GetWorldId(), disabledPool.Bits());
     const uint64_t shelteredRev0 = feature->GetRevision(world.GetWorldId(), shelteredPool.Bits());
 
+    // Repeated extractions without a clock crossing must never emit a second drop.
     for (int step = 0; step < 12; ++step)
         system.Update(world, 1.0f / 30.0f);
 

@@ -77,6 +77,7 @@ public:
 
     bool Configure(const ShallowWaterSimDesc& desc);
     void Clear();
+    bool DisplaceDrop(float x, float z, float size, float strength);
 
     bool IsConfigured() const { return m_Stride > 0u; }
     const ShallowWaterSimDesc& Desc() const { return m_Desc; }

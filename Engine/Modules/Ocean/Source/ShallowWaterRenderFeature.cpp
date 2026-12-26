@@ -1,4 +1,6 @@
 #include "Ocean/ShallowWaterRenderFeature.h"
+#include "Ocean/RainImpact.h"
+#include "Ocean/WaterRippleFeature.h"
 #include "Engine/Rendering/RainWaterGrid.h"
 
 #include "Engine/Rendering/HeightFogParamsUBO.h"
@@ -196,7 +198,8 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
                                                   std::span<const ShallowWaterSnapshot> bodies,
                                                   std::span<const ShallowWaterInteractor> interactors,
                                                   const ShallowWaterLightingState& lighting,
-                                                  float deltaSeconds, JobSystem::WorkStealingThreadPool* pool)
+                                                  float deltaSeconds, JobSystem::WorkStealingThreadPool* pool,
+                                                  const RainFrame* rain)
 {
     std::lock_guard lock(m_Mutex);
     m_Services = &services;
@@ -236,6 +239,23 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
         // Clear stored impulses at freeze-up so they cannot erupt on thaw.
         if (state.IceFraction >= 1.0f && !state.PendingRgba16f.empty())
             continue;
+
+        if (rain && state.IceFraction < 1.0f && snap.Settings.Waves > 0)
+        {
+            const auto* pools = services.GetFeature<WaterRippleFeature>();
+            for (const auto& drop : rain->Drops)
+            {
+                float x, z;
+                if (!InsideFootprint(snap, drop.Position.x, drop.Position.y, x, z) ||
+                    !drop.Exposed(rain->World, snap.Center.y))
+                    continue;
+                float size = drop.Diameter, strength = 1.0f - state.IceFraction;
+                if (pools)
+                    pools->ResolveRainResponse(worldId, drop.Position.x, snap.Center.y, drop.Position.y,
+                                               drop.Selection, size, strength);
+                state.Sim.DisplaceDrop(x, z, size, strength);
+            }
+        }
 
         // Track closest interacting body for meniscus, contact shadow, and reflection echo.
         state.HasPrimaryBody = false;

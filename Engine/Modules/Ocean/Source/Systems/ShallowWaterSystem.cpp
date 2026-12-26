@@ -1,4 +1,5 @@
 #include "Ocean/Systems/ShallowWaterSystem.h"
+#include "Ocean/RainImpact.h"
 
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LightPhotometry.h"
@@ -264,7 +265,9 @@ void ShallowWaterSystem::Update(ECS::World& world, float32 deltaTime)
         lighting.SkyZenith = {0.16f * skyScale, 0.29f * skyScale, 0.48f * skyScale};
     }
 
-    feature->SyncShallowWaters(*m_Services, world.GetWorldId(), bodies, interactors, lighting, dt, world.GetJobSystem());
+    RainFrame rain(world, *m_Services, dt, m_LastRainTime);
+    feature->SyncShallowWaters(*m_Services, world.GetWorldId(), bodies, interactors, lighting, dt,
+                               world.GetJobSystem(), &rain);
 }
 
 } // namespace GameEngine::Ocean

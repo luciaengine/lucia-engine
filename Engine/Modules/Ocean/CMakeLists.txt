@@ -62,6 +62,7 @@ add_library(Ocean OBJECT
     Source/OceanShader/OceanShaderDirectory.cpp
     Source/Systems/OceanExtractionSystem.cpp
     Source/Systems/OceanBuoyancySystem.cpp
+    Source/RainImpact.cpp
     Source/Systems/WaterRippleSystem.cpp
     Source/Systems/LakeExtractionSystem.cpp
     Source/Systems/ShallowWaterSystem.cpp

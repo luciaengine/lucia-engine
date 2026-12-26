@@ -36,6 +36,7 @@ struct ViewDeclare;
 namespace GameEngine::Ocean
 {
 
+struct RainFrame;
 struct ShallowWaterSnapshot
 {
     uint64_t EntityBits = 0u;
@@ -100,7 +101,8 @@ public:
                            std::span<const ShallowWaterSnapshot> bodies,
                            std::span<const ShallowWaterInteractor> interactors,
                            const ShallowWaterLightingState& lighting,
-                           float deltaSeconds, JobSystem::WorkStealingThreadPool* pool = nullptr);
+                           float deltaSeconds, JobSystem::WorkStealingThreadPool* pool = nullptr,
+                           const RainFrame* rain = nullptr);
     void ClearWorld(uint64_t worldId);
     bool HasShallowWatersInWorld(uint64_t worldId) const;
     bool IsPlanarReflectionView(::GameEngine::Rendering::ViewId viewId) const;

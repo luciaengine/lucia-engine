@@ -10,6 +10,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Ocean/LakeRenderFeature.h"
+#include "Ocean/RainImpact.h"
 #include "Ocean/LakeSimulationMath.h"
 #include "Spline/SplineData.h"
 #include "Spline/SplineEvaluator.h"
@@ -233,7 +234,8 @@ void LakeExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         lighting.SkyZenith = {0.16f * skyScale, 0.29f * skyScale, 0.48f * skyScale};
     }
 
-    feature->SyncLakes(*m_Services, world.GetWorldId(), lakes, lighting);
+    const RainFrame rain(world, *m_Services, deltaTime, m_LastRainTime);
+    feature->SyncLakes(*m_Services, world.GetWorldId(), lakes, lighting, &rain, deltaTime);
 }
 
 } // namespace GameEngine::Ocean

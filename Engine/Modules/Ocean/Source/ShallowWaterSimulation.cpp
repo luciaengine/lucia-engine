@@ -3,6 +3,7 @@
 // (Copyright (c) 2026 dxu).
 
 #include "Ocean/ShallowWaterSimulation.h"
+#include "RainDisplacement.h"
 
 #include "JobSystem/ParallelAlgorithms.h"
 #include "Mathematics/HalfFloat.h"
@@ -106,6 +107,25 @@ void ShallowWaterSimulation::Clear()
     m_Quiescent = true;
     m_HasCrest = false;
     ++m_Revision;
+}
+
+bool ShallowWaterSimulation::DisplaceDrop(float x, float z, float size, float strength)
+{
+    if (!IsConfigured())
+        return false;
+    const bool changed = DisplaceRain(x / m_SpacingX + m_Half, z / m_SpacingZ + m_Half,
+        m_SpacingX, m_SpacingZ, m_Stride, m_Stride, size, strength,
+        [&](int i, int j) { return i > 0 && j > 0 && i < int(m_Segments) && j < int(m_Segments); },
+        [&](int i, float h) {
+            m_Now[i] += h;
+            m_Last[i] += h;
+        });
+    if (changed)
+    {
+        m_Quiescent = false;
+        ++m_Revision;
+    }
+    return changed;
 }
 
 void ShallowWaterSimulation::Push(float localX, float localZ, float radius, float speed, float air)

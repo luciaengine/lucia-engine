@@ -1,4 +1,5 @@
 #include "Ocean/WaterRippleSimulation.h"
+#include "RainDisplacement.h"
 
 #include "Mathematics/Interpolation.h"
 
@@ -50,6 +51,33 @@ bool WaterRippleSimulation::Configure(const WaterRipplePoolDesc& desc)
     m_Curr.assign(count, 0.0f);
     m_Next.assign(count, 0.0f);
     m_PeakAmplitude = 0.0f;
+    return true;
+}
+
+// The large lake rain grid moves in whole cells. Preserve both time levels
+// over the overlap so a camera crossing cannot erase a moving wave.
+bool WaterRippleSimulation::ScrollRainDomain(const WaterRipplePoolDesc& next)
+{
+    if (!IsConfigured() || next.Width != m_Width || next.Height != m_Height ||
+        next.BoundsMaxXZ - next.BoundsMinXZ != m_Desc.BoundsMaxXZ - m_Desc.BoundsMinXZ)
+        return false;
+    const auto shift = next.BoundsMinXZ - m_Desc.BoundsMinXZ;
+    const float dx = shift.x / m_CellSizeX, dz = shift.y / m_CellSizeZ;
+    if (std::abs(dx) >= m_Width || std::abs(dz) >= m_Height ||
+        std::abs(dx - std::round(dx)) > 0.001f || std::abs(dz - std::round(dz)) > 0.001f)
+        return false;
+    const int sx = static_cast<int>(std::round(dx));
+    const int sz = static_cast<int>(std::round(dz));
+    const int w = static_cast<int>(m_Width), h = static_cast<int>(m_Height);
+    for (auto* field : {&m_Prev, &m_Curr})
+    {
+        std::fill(m_Next.begin(), m_Next.end(), 0.0f);
+        for (int z = std::max(0, -sz); z < std::min(h, h - sz); ++z)
+            std::copy_n(field->begin() + (z + sz) * w + std::max(0, sx), w - std::abs(sx),
+                        m_Next.begin() + z * w + std::max(0, -sx));
+        field->swap(m_Next);
+    }
+    m_Desc = next;
     return true;
 }
 
@@ -110,6 +138,21 @@ bool WaterRippleSimulation::IsWetWorld(float worldX, float worldZ) const
     const uint32_t x = std::min(m_Width - 1u, static_cast<uint32_t>((worldX - m_Desc.BoundsMinXZ.x) / m_CellSizeX));
     const uint32_t z = std::min(m_Height - 1u, static_cast<uint32_t>((worldZ - m_Desc.BoundsMinXZ.y) / m_CellSizeZ));
     return IsWetCell(x, z);
+}
+
+bool WaterRippleSimulation::DisplaceDrop(float x, float z, float size, float strength)
+{
+    if (!IsConfigured() || !IsWetWorld(x, z))
+        return false;
+    return DisplaceRain((x - m_Desc.BoundsMinXZ.x) / m_CellSizeX - 0.5f,
+                        (z - m_Desc.BoundsMinXZ.y) / m_CellSizeZ - 0.5f,
+                        m_CellSizeX, m_CellSizeZ, m_Width, m_Height, size, strength,
+                        [&](int i, int j) { return IsWetCell(i, j); },
+                        [&](int i, float h) {
+                            m_Curr[i] = std::clamp(m_Curr[i] + h, -m_Desc.MaxAmplitude, m_Desc.MaxAmplitude);
+                            m_Prev[i] = std::clamp(m_Prev[i] + h, -m_Desc.MaxAmplitude, m_Desc.MaxAmplitude);
+                            m_PeakAmplitude = std::max(m_PeakAmplitude, std::abs(m_Curr[i]));
+                        });
 }
 
 bool WaterRippleSimulation::AddSplashWorld(float worldX, float worldZ, float radiusMeters, float strength)
