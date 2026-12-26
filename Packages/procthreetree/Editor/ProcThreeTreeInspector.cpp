@@ -121,8 +121,8 @@ void SetNestedJsonValue(nlohmann::json& obj, const std::string& key, const nlohm
 
 bool KeyAffectsTreeGenTextures(std::string_view key)
 {
-    if (key == "branchCollarWeld" || key == "deadStubs" || key == "epiphytes" ||
-        key == "growth" || key.starts_with("growth."))
+    if (key == "branchCollarWeld" || key == "branchCollarWeldRadius" || key == "deadStubs" ||
+        key == "epiphytes" || key == "growth" || key.starts_with("growth."))
         return false;
     if (key == "species" || key == "kind" || key == "variant" || key == "habit" ||
         key == "preset" || key == "resolution" || key == "barkResolution" ||
@@ -699,11 +699,14 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     if (!desc.IsRock && !desc.IsNature && !desc.IsCard)
     {
         bool weldEnabled = true;
+        float weldRadius = 1.0f;
         const nlohmann::json parsedWeld = nlohmann::json::parse(recipeJson, nullptr, false);
         if (parsedWeld.is_object())
         {
             if (auto it = parsedWeld.find("branchCollarWeld"); it != parsedWeld.end() && it->is_boolean())
                 weldEnabled = it->get<bool>();
+            if (auto it = parsedWeld.find("branchCollarWeldRadius"); it != parsedWeld.end() && it->is_number())
+                weldRadius = std::clamp(it->get<float>(), 0.3f, 2.5f);
         }
         UIElement* weldRow = InspectorUI::AddRow(ctx.Parent);
         InspectorUI::AddLabel(weldRow, "Branch Collar Welding");
@@ -715,6 +718,52 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
             CommitRecipePatch(ctx, "branchCollarWeld", v, false);
         });
         weldCell->AddChild(std::move(weldToggle));
+
+        if (weldEnabled)
+        {
+            UIElement* radRow = InspectorUI::AddRow(ctx.Parent);
+            InspectorUI::AddLabel(radRow, "Welding Radius");
+            UIElement* radCell = InspectorUI::AddFieldContainer(radRow);
+            auto* radSlider = InspectorDrag::AddInspectorSlider(radCell, weldRadius, 0.3f, 2.5f, 0.05f, true);
+            if (radSlider)
+            {
+                radSlider->SetTooltip("Scale the branch collar cutout and blend radius (0.3x - 2.5x).");
+                struct WeldSliderSession
+                {
+                    bool Active = false;
+                    std::string InitialJson;
+                };
+                auto session = std::make_shared<WeldSliderSession>();
+                radSlider->SetOnValueChanging([ctx, session](const float& v) {
+                    if (!session->Active)
+                    {
+                        ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+                        if (world && ctx.Entity.IsValid() && world->IsValid(ctx.Entity))
+                        {
+                            if (const auto* comp = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
+                                session->InitialJson = ProcThreeTree::GetRecipeJson(*comp);
+                        }
+                        session->Active = true;
+                    }
+                    PreviewRecipePatch(ctx, "branchCollarWeldRadius", static_cast<double>(std::clamp(v, 0.3f, 2.5f)));
+                });
+                radSlider->SetOnCancel([ctx, session]() {
+                    const std::string restore = session->InitialJson;
+                    const bool wasActive = session->Active;
+                    session->Active = false;
+                    session->InitialJson.clear();
+                    if (wasActive && !restore.empty())
+                        RestoreRecipeJson(ctx, restore);
+                });
+                radSlider->SetOnValueChanged([ctx, session](const float& v) {
+                    const std::string oldCopy = session->Active ? session->InitialJson : std::string{};
+                    session->Active = false;
+                    session->InitialJson.clear();
+                    CommitRecipePatch(ctx, "branchCollarWeldRadius", static_cast<double>(std::clamp(v, 0.3f, 2.5f)), false,
+                                      oldCopy.empty() ? nullptr : &oldCopy);
+                });
+            }
+        }
     }
 
     // Compact icon+text action button strip matching InspectorActionButton styling

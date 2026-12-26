@@ -520,76 +520,124 @@ void UpdateMeshBounds(Mesh& mesh)
     }
 }
 
-Vec2 ComputeExtrapolatedTrunkUv(const Mesh& wood,
-                                const TubeInfo& trunk,
-                                uint32_t vertIdx,
-                                const Vec3& targetPos,
-                                const Vec3& rimNormal)
+struct TrunkUvChart
 {
-    const Vec2 uv = LoadUv0(wood, vertIdx);
-    const Vec3 p = LoadPos(wood, vertIdx);
-    const Vec3 rawDelta = targetPos - p;
-    const float rawLen = Length(rawDelta);
-    if (rawLen <= 1e-6f)
-        return uv;
+    const Mesh* wood = nullptr;
+    const TubeInfo* trunk = nullptr;
+    float u0 = 0.0f;
+    float uSpan = 1.0f;
+    float azSign = 1.0f;
+    float centerPhi = 0.0f;
+    float centerU = 0.5f;
 
-    // Project onto the local trunk tangent plane, then unfold to preserve true 3D arc length
-    // across steep collar flares without collapsing bark UVs or inverting handedness.
-    Vec3 delta = rawDelta - rimNormal * Dot(rawDelta, rimNormal);
-    const float projLen = Length(delta);
-    if (projLen > 1e-6f)
+    Frame3 RingFrame(uint32_t r) const
     {
-        const float arcScale = std::min(rawLen / std::max(projLen, 0.35f * rawLen), 3.0f);
-        delta = delta * arcScale;
+        const uint32_t rc = std::min(r, trunk->rings);
+        const Vec3 ref = LoadPos(*wood, trunk->Vert(rc, 0u)) - trunk->centers[rc];
+        Frame3 f = BuildFrame(trunk->tangents[rc], ref);
+        if (azSign < 0.0f)
+            f.b = f.b * -1.0f;
+        return f;
     }
 
-    const uint32_t localRel = (vertIdx >= trunk.vStart) ? (vertIdx - trunk.vStart) : 0u;
-    const uint32_t ring = std::min(localRel / trunk.cols, trunk.rings);
-    const uint32_t col = localRel % trunk.cols;
-    const uint32_t neighborCol = (col + 1u < trunk.cols) ? (col + 1u) : (col - 1u);
-    const uint32_t neighborRing = (ring + 1u <= trunk.rings) ? (ring + 1u) : (ring - 1u);
-
-    const uint32_t colIdx = trunk.Vert(ring, neighborCol);
-    const uint32_t ringIdx = trunk.Vert(neighborRing, col);
-    const float colStepSign = (neighborCol > col) ? 1.0f : -1.0f;
-    const float ringStepSign = (neighborRing > ring) ? 1.0f : -1.0f;
-
-    const Vec3 eColRaw = (LoadPos(wood, colIdx) - p) * colStepSign;
-    const Vec3 eRingRaw = (LoadPos(wood, ringIdx) - p) * ringStepSign;
-    const Vec3 uTan = eColRaw - rimNormal * Dot(eColRaw, rimNormal);
-    const Vec3 vTan = eRingRaw - rimNormal * Dot(eRingRaw, rimNormal);
-
-    const float duPerCol = (LoadUv0(wood, colIdx).x - uv.x) * colStepSign;
-    const float dvPerRing = (LoadUv0(wood, ringIdx).y - uv.y) * ringStepSign;
-
-    const float g00 = Dot(uTan, uTan);
-    const float g01 = Dot(uTan, vTan);
-    const float g11 = Dot(vTan, vTan);
-    const float det = g00 * g11 - g01 * g01;
-
-    float du = 0.0f;
-    float dv = 0.0f;
-    if (det > 1e-10f)
+    float UnwrapPhiNear(float phi, float refPhi) const
     {
-        const float rhs0 = Dot(delta, uTan);
-        const float rhs1 = Dot(delta, vTan);
-        const float alpha = (g11 * rhs0 - g01 * rhs1) / det;
-        const float beta = (g00 * rhs1 - g01 * rhs0) / det;
-        du = alpha * duPerCol;
-        dv = beta * dvPerRing;
-    }
-    else
-    {
-        if (g00 > 1e-8f)
-            du = (Dot(delta, uTan) / g00) * duPerCol;
-        if (g11 > 1e-8f)
-            dv = (Dot(delta, vTan) / g11) * dvPerRing;
+        float d = phi - refPhi;
+        while (d > 0.5f)
+            d -= 1.0f;
+        while (d < -0.5f)
+            d += 1.0f;
+        return refPhi + d;
     }
 
-    return {
-        uv.x + std::clamp(du, -1.5f, 1.5f),
-        uv.y + std::clamp(dv, -1.5f, 1.5f),
-    };
+    float WrapDeltaU(float du) const
+    {
+        const float absSpan = std::fabs(uSpan);
+        if (absSpan <= 1e-5f)
+            return 0.0f;
+        float d = du;
+        while (d > 0.5f * absSpan)
+            d -= absSpan;
+        while (d < -0.5f * absSpan)
+            d += absSpan;
+        return d;
+    }
+
+    Vec2 EvalRaw(const Vec3& pos) const
+    {
+        const TrunkProjection proj = ProjectOntoTube(*trunk, pos);
+        const uint32_t r0 = std::min(static_cast<uint32_t>(std::floor(proj.ringS)), trunk->rings - 1u);
+        const uint32_t r1 = std::min(r0 + 1u, trunk->rings);
+        const float frac = std::clamp(proj.ringS - static_cast<float>(r0), 0.0f, 1.0f);
+
+        const float v0 = LoadUv0(*wood, trunk->Vert(r0, 0u)).y;
+        const float v1 = LoadUv0(*wood, trunk->Vert(r1, 0u)).y;
+        const float v = v0 * (1.0f - frac) + v1 * frac;
+
+        const Frame3 f0 = RingFrame(r0);
+        const Frame3 f1 = RingFrame(r1);
+        const Vec3 interpN = Normalize(f0.n * (1.0f - frac) + f1.n * frac, f0.n);
+        const Vec3 interpT = Normalize(f0.t * (1.0f - frac) + f1.t * frac, f0.t);
+        Frame3 localFrame = BuildFrame(interpT, interpN);
+        if (Dot(localFrame.b, f0.b) < 0.0f)
+            localFrame.b = localFrame.b * -1.0f;
+
+        const float phi = UnwrapPhiNear(Angle01(pos, proj.point, localFrame), centerPhi);
+        const float u = u0 + uSpan * phi;
+        return {u, v};
+    }
+
+    Vec2 EvalAnchored(const Vec3& pos, uint32_t rimVertIdx) const
+    {
+        const Vec2 uvRim = LoadUv0(*wood, rimVertIdx);
+        const Vec2 rawTarget = EvalRaw(pos);
+        const Vec2 rawRim = EvalRaw(LoadPos(*wood, rimVertIdx));
+        return {
+            uvRim.x + WrapDeltaU(rawTarget.x - rawRim.x),
+            uvRim.y + (rawTarget.y - rawRim.y),
+        };
+    }
+};
+
+TrunkUvChart BuildTrunkUvChart(const Mesh& wood,
+                               const TubeInfo& trunk,
+                               uint32_t iCenter,
+                               const Vec3& refWorldPos)
+{
+    TrunkUvChart chart{};
+    chart.wood = &wood;
+    chart.trunk = &trunk;
+
+    const float uStart = LoadUv0(wood, trunk.Vert(iCenter, 0u)).x;
+    const float uSpanRaw = LoadUv0(wood, trunk.Vert(iCenter, trunk.segs)).x - uStart;
+    if (std::fabs(uSpanRaw) > 0.1f && std::fabs(uSpanRaw) < 64.0f)
+    {
+        chart.u0 = uStart;
+        chart.uSpan = uSpanRaw;
+    }
+
+    const Vec3 refDir = LoadPos(wood, trunk.Vert(iCenter, 0u)) - trunk.centers[iCenter];
+    const Frame3 baseFrame = BuildFrame(trunk.tangents[iCenter], refDir);
+    float signedSpan = 0.0f;
+    for (uint32_t j = 0; j < trunk.segs; ++j)
+    {
+        const float a0 = (j == 0u) ? 0.0f : Angle01(LoadPos(wood, trunk.Vert(iCenter, j)), trunk.centers[iCenter], baseFrame);
+        const float a1 = (j + 1u == trunk.segs) ? 0.0f
+                                                : Angle01(LoadPos(wood, trunk.Vert(iCenter, j + 1u)),
+                                                          trunk.centers[iCenter], baseFrame);
+        float d = a1 - a0;
+        if (d > 0.5f)
+            d -= 1.0f;
+        if (d < -0.5f)
+            d += 1.0f;
+        signedSpan += d;
+    }
+    chart.azSign = (signedSpan < 0.0f) ? -1.0f : 1.0f;
+
+    const Frame3 cFrame = chart.RingFrame(iCenter);
+    chart.centerPhi = Angle01(refWorldPos, trunk.centers[iCenter], cFrame);
+    chart.centerU = chart.u0 + chart.uSpan * chart.centerPhi;
+    return chart;
 }
 
 } // namespace
@@ -632,6 +680,10 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
     if (trunkQuadCount == 0u)
         return stats;
 
+    const float radiusScale = std::clamp(options.RadiusScale, 0.3f, 2.5f);
+    const float clearSurfaceMargin = options.ClearSurfaceMargin * std::max(0.6f, radiusScale);
+    const float clearCenterMargin = options.ClearCenterMargin * std::max(0.6f, radiusScale);
+
     // Collect candidate primary branches whose base originates inside or on the trunk.
     std::vector<CandidateBranch> candidates;
     for (size_t ti = 0; ti < tubes.size(); ++ti)
@@ -660,7 +712,7 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
         {
             const float rb = std::max(branch.radii[k], 1e-4f);
             const TrunkProjection cProj = ProjectOntoTube(trunk, branch.centers[k]);
-            if (cProj.dist < cProj.radius + options.ClearCenterMargin * rb)
+            if (cProj.dist < cProj.radius + clearCenterMargin * rb)
                 continue;
 
             bool allClear = true;
@@ -668,7 +720,7 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             {
                 const Vec3 vp = LoadPos(wood, branch.Vert(k, j));
                 const TrunkProjection vProj = ProjectOntoTube(trunk, vp);
-                if (vProj.dist < vProj.radius + options.ClearSurfaceMargin * rb)
+                if (vProj.dist < vProj.radius + clearSurfaceMargin * rb)
                 {
                     allClear = false;
                     break;
@@ -748,11 +800,12 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             }
         }
 
-        // Estimate cutout size from branch radius vs trunk cell dimensions.
+        // Estimate cutout size from branch radius and RadiusScale vs trunk cell dimensions.
         const float ringH = std::max(Length(trunk.centers[iCenter + 1u] - trunk.centers[iCenter]), 1e-3f);
         const float cellW = std::max(kTwoPi * std::max(cand.attach.radius, 1e-3f) / static_cast<float>(trunk.segs), 1e-3f);
-        int halfI = std::clamp(static_cast<int>(std::ceil((cand.clearRadius * 1.15f) / ringH)), 1, 3);
-        int halfJ = std::clamp(static_cast<int>(std::ceil((cand.clearRadius * 1.15f) / cellW)), 1, 3);
+        const float cutRadius = cand.clearRadius * 1.15f * radiusScale;
+        int halfI = std::clamp(static_cast<int>(std::ceil(cutRadius / ringH)), 1, 4);
+        int halfJ = std::clamp(static_cast<int>(std::ceil(cutRadius / cellW)), 1, 4);
         const int maxHalfJ = std::max(1, static_cast<int>(trunk.segs) / 2 - 1);
         halfJ = std::min(halfJ, maxHalfJ);
 
@@ -1014,8 +1067,9 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             Vec3 tanStart = diff - n0[e] * Dot(diff, n0[e]);
             if (LengthSq(tanStart) <= 1e-6f)
                 tanStart = diff;
-            const Vec3 m0 = Normalize(tanStart) * (chord * 0.55f);
-            const Vec3 m1 = branchTangent * (chord * 0.55f);
+            const float tanLen = chord * std::clamp(0.45f * (0.85f + 0.15f * radiusScale), 0.30f, 0.60f);
+            const Vec3 m0 = Normalize(tanStart) * tanLen;
+            const Vec3 m1 = branchTangent * tanLen;
             p1[e] = CubicHermite(p0[e], m0, pTarget, m1, t1);
             p2[e] = CubicHermite(p0[e], m0, pTarget, m1, t2);
             if (!IsFinite(p1[e]) || !IsFinite(p2[e]))
@@ -1151,24 +1205,24 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
         for (uint32_t j = 0; j < K; ++j)
             collarPosKeys.insert(MakePosKey(LoadPos(wood, branchVert[j])));
 
+        // Build one continuous cylindrical trunk UV chart anchored around the cutout center so
+        // adjacent collar vertices never disagree on tangent planes or jump across the trunk seam.
+        const TrunkUvChart trunkChart = BuildTrunkUvChart(wood, trunk, iCenter, branchCenter);
+
         // Emit per-segment trunk-chart vertices for Strip 1 (Ring1_trunk).
         std::vector<uint32_t> r1TrunkStart(M);
         std::vector<uint32_t> r1TrunkEnd(M);
-        std::vector<Vec2> r1TrunkUvStart(M);
-        std::vector<Vec2> r1TrunkUvEnd(M);
-        std::vector<Vec2> r2TrunkUvStart(M);
-        std::vector<Vec2> r2TrunkUvEnd(M);
+        std::vector<Vec2> r1TrunkUvRaw(M);
+        std::vector<Vec2> r2TrunkUvRaw(M);
 
         for (uint32_t e = 0; e < M; ++e)
         {
-            const uint32_t eNext = (e + 1u) % M;
             const Vec3 outGuess = Normalize(p1[e] - collarMid, n0[e]);
-            r1TrunkUvStart[e] = ComputeExtrapolatedTrunkUv(wood, trunk, rim[e].startVert, p1[e], n0[e]);
-            r1TrunkUvEnd[e] = ComputeExtrapolatedTrunkUv(wood, trunk, rim[e].endVert, p1[eNext], n0[eNext]);
-            r2TrunkUvStart[e] = ComputeExtrapolatedTrunkUv(wood, trunk, rim[e].startVert, p2[e], n0[e]);
-            r2TrunkUvEnd[e] = ComputeExtrapolatedTrunkUv(wood, trunk, rim[e].endVert, p2[eNext], n0[eNext]);
+            const Vec2 uv1Start = trunkChart.EvalAnchored(p1[e], rim[e].startVert);
+            r1TrunkUvRaw[e] = trunkChart.EvalRaw(p1[e]);
+            r2TrunkUvRaw[e] = trunkChart.EvalRaw(p2[e]);
 
-            r1TrunkStart[e] = AppendVertex(wood, p1[e], outGuess, r1TrunkUvStart[e], r1TrunkUvStart[e],
+            r1TrunkStart[e] = AppendVertex(wood, p1[e], outGuess, uv1Start, uv1Start,
                                            makeCollarColor(e, t1, 0.0f));
         }
         for (uint32_t e = 0; e < M; ++e)
@@ -1182,7 +1236,8 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             {
                 // Trunk UV-seam break: emit coincident twin on rim[e].endVert's UV chart.
                 const Vec3 outGuess = Normalize(p1[eNext] - collarMid, n0[eNext]);
-                r1TrunkEnd[e] = AppendVertex(wood, p1[eNext], outGuess, r1TrunkUvEnd[e], r1TrunkUvEnd[e],
+                const Vec2 uv1End = trunkChart.EvalAnchored(p1[eNext], rim[e].endVert);
+                r1TrunkEnd[e] = AppendVertex(wood, p1[eNext], outGuess, uv1End, uv1End,
                                              makeCollarColor(eNext, t1, 0.0f));
             }
         }
@@ -1200,13 +1255,14 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             EmitOutwardTriangle(wood, collarIndices, u, r1v, r1u, outDir);
         }
 
-        // Emit branch-chart vertices for Strip 2 & Strip 3 (Ring1_branch & Ring2).
-        // Ring1_branch shares exact 3D positions with Ring1_trunk and sets Color0.r = 1.0
-        // so procthreetree_bark.glsl blends 100% to trunk UV1 at the seam.
+        // Emit branch-chart vertices for Strip 2 & Strip 3 (Ring1_branch, Ring2, and BranchEnd twins).
+        // All three rings share the single continuous trunkChart.EvalRaw() field in UV1 so UV1
+        // never collapses to (0, 0) on branchVert and never jumps across trunk quad faces.
         std::vector<uint32_t> r1BranchStart(M);
         std::vector<uint32_t> r1BranchEnd(M);
         std::vector<uint32_t> r2Start(M + 1u);
         std::vector<uint32_t> r2End(M);
+        std::vector<uint32_t> bEndVert(K + 1u);
 
         for (uint32_t e = 0; e < M; ++e)
         {
@@ -1214,14 +1270,14 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             const Vec3 out2 = Normalize(p2[e] - branchCenter, n0[e]);
             const Vec2 uv1B = makeBranchUv(r2Phi[e], 1u, e);
             const Vec2 uv2B = makeBranchUv(r2Phi[e], 2u, e);
-            r1BranchStart[e] = AppendVertex(wood, p1[e], out1, uv1B, r1TrunkUvStart[e], makeCollarColor(e, t1, 1.0f));
-            r2Start[e] = AppendVertex(wood, p2[e], out2, uv2B, r2TrunkUvStart[e], makeCollarColor(e, t2, 0.5f));
+            r1BranchStart[e] = AppendVertex(wood, p1[e], out1, uv1B, r1TrunkUvRaw[e], makeCollarColor(e, t1, 1.0f));
+            r2Start[e] = AppendVertex(wood, p2[e], out2, uv2B, r2TrunkUvRaw[e], makeCollarColor(e, t2, 0.45f));
         }
         // Seam closing vertex for Strip 3 at unwrapped phi = r2Phi[0] + 1.0.
         {
             const Vec3 out2 = Normalize(p2[0] - branchCenter, n0[0]);
             const Vec2 uv2Close = makeBranchUv(r2Phi[M], 2u, 0u);
-            r2Start[M] = AppendVertex(wood, p2[0], out2, uv2Close, r2TrunkUvStart[0], makeCollarColor(0u, t2, 0.5f));
+            r2Start[M] = AppendVertex(wood, p2[0], out2, uv2Close, r2TrunkUvRaw[0], makeCollarColor(0u, t2, 0.45f));
         }
         for (uint32_t e = 0; e < M; ++e)
         {
@@ -1237,7 +1293,7 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             {
                 const Vec3 out1 = Normalize(p1[0] - collarMid, n0[0]);
                 const Vec2 uv1Close = makeBranchUv(r2Phi[M], 1u, 0u);
-                r1BranchEnd[e] = AppendVertex(wood, p1[0], out1, uv1Close, r1TrunkUvEnd[e], makeCollarColor(0u, t1, 1.0f));
+                r1BranchEnd[e] = AppendVertex(wood, p1[0], out1, uv1Close, r1TrunkUvRaw[0], makeCollarColor(0u, t1, 1.0f));
                 r2End[e] = r2Start[M];
             }
             else
@@ -1247,9 +1303,25 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
                 const float phiEnd = wrapClose ? r2Phi[M] : r2Phi[eNext];
                 const Vec2 uv1B = makeBranchUv(phiEnd, 1u, eNext);
                 const Vec2 uv2B = makeBranchUv(phiEnd, 2u, eNext);
-                r1BranchEnd[e] = AppendVertex(wood, p1[eNext], out1, uv1B, r1TrunkUvEnd[e], makeCollarColor(eNext, t1, 1.0f));
-                r2End[e] = AppendVertex(wood, p2[eNext], out2, uv2B, r2TrunkUvEnd[e], makeCollarColor(eNext, t2, 0.5f));
+                r1BranchEnd[e] = AppendVertex(wood, p1[eNext], out1, uv1B, r1TrunkUvRaw[eNext], makeCollarColor(eNext, t1, 1.0f));
+                r2End[e] = AppendVertex(wood, p2[eNext], out2, uv2B, r2TrunkUvRaw[eNext], makeCollarColor(eNext, t2, 0.45f));
             }
+        }
+        // Coincident branch-ring twins carrying continuous trunk UV1 and jointWeight = 0.0 so
+        // Strip 3 blends seamlessly into the branch without interpolating UV1 toward (0, 0).
+        for (uint32_t j = 0; j <= K; ++j)
+        {
+            const uint32_t origIdx = branchVert[j];
+            const Vec3 bp = LoadPos(wood, origIdx);
+            const Vec3 bn = Normalize(LoadNormal(wood, origIdx), bp - branchCenter);
+            const Vec2 bUv0 = LoadUv0(wood, origIdx);
+            const Vec2 bUv1 = trunkChart.EvalRaw(bp);
+            std::array<float, 4> bCol = options.PreserveVertexColors
+                ? LoadColor0(wood, origIdx, true)
+                : std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f};
+            if (options.PreserveVertexColors)
+                bCol[3] = 1.0f;
+            bEndVert[j] = AppendVertex(wood, bp, bn, bUv0, bUv1, bCol);
         }
 
         // Strip 2: Ring1_branch -> Ring2 (2M triangles, blends trunk bark to branch bark).
@@ -1265,10 +1337,7 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             EmitOutwardTriangle(wood, collarIndices, a, c, d, outDir);
         }
 
-        // Strip 3: advancing-front zip from Ring2 (M segments) to BranchRing_k (K segments).
-        // Notice: branch angles are anchored at branchVert[0] (phi=0) .. branchVert[K] (phi=1),
-        // while Ring2 angles start at r2Phi[0] .. r2Phi[M] = r2Phi[0] + 1.0.
-        // We keep branch U near [0, 1] and Ring2 U near [r2Phi[0], r2Phi[0]+1] with zero wraps.
+        // Strip 3: advancing-front zip from Ring2 (M segments) to BranchEnd twins (K segments).
         uint32_t i = 0;
         uint32_t j = 0;
         while (i < M || j < K)
@@ -1279,7 +1348,7 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             {
                 const uint32_t v0 = r2Start[i];
                 const uint32_t v1 = r2End[i];
-                const uint32_t v2 = branchVert[j];
+                const uint32_t v2 = bEndVert[j];
                 const Vec3 center = (LoadPos(wood, v0) + LoadPos(wood, v1) + LoadPos(wood, v2)) * (1.0f / 3.0f);
                 EmitOutwardTriangle(wood, collarIndices, v0, v1, v2, collarOutDir(center));
                 ++i;
@@ -1287,8 +1356,8 @@ BranchCollarWeldStats WeldBranchCollars(Mesh& wood, const BranchCollarWeldOption
             else
             {
                 const uint32_t v0 = r2Start[i];
-                const uint32_t v1 = branchVert[j + 1u];
-                const uint32_t v2 = branchVert[j];
+                const uint32_t v1 = bEndVert[j + 1u];
+                const uint32_t v2 = bEndVert[j];
                 const Vec3 center = (LoadPos(wood, v0) + LoadPos(wood, v1) + LoadPos(wood, v2)) * (1.0f / 3.0f);
                 EmitOutwardTriangle(wood, collarIndices, v0, v1, v2, collarOutDir(center));
                 ++j;

@@ -432,11 +432,7 @@ private:
             stroke.Mode = SurfaceAgingBrushMode::Smooth;
 
         if (::GameEngine::SurfaceAging::AppendBrushStroke(world, host, stroke))
-        {
             m_StrokeDirty = true;
-            if (auto* changes = m_View.GetChangeNotifications())
-                changes->NotifyComponentCommit<SurfaceAging>(&world, host);
-        }
     }
 
     void CommitStroke()

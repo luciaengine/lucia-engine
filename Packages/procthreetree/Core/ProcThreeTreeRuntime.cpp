@@ -1403,16 +1403,20 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     if (!outAsset.MatParams.IsRock && !outAsset.MatParams.IsNature && !outAsset.MatParams.IsCard)
     {
         bool weldEnabled = true;
+        float weldRadius = 1.0f;
         const auto parsedWeld = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
         if (parsedWeld.is_object())
         {
             if (auto it = parsedWeld.find("branchCollarWeld"); it != parsedWeld.end() && it->is_boolean())
                 weldEnabled = it->get<bool>();
+            if (auto it = parsedWeld.find("branchCollarWeldRadius"); it != parsedWeld.end() && it->is_number())
+                weldRadius = std::clamp(it->get<float>(), 0.3f, 2.5f);
         }
         if (weldEnabled)
         {
             BranchCollarWeldOptions weldOpts{};
             weldOpts.PreserveVertexColors = outAsset.MatParams.HasVertexColorsWood;
+            weldOpts.RadiusScale = weldRadius;
             const BranchCollarWeldStats weldStats = WeldBranchCollars(outAsset.Wood, weldOpts);
             if (weldStats.WeldedBranches > 0u)
             {

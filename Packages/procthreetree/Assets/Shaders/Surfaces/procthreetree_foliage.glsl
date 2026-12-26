@@ -2,7 +2,6 @@
 // Derived from SamG-Coder/ProcThreeTree src/tree.js (applyLeafLighting, bothFaces) (MIT License).
 // Copyright (c) 2026 SamG-Coder and contributors.
 
-// @depthUv1X
 #include "Includes/mask_coverage.glsl"
 #if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
 #include "Includes/tree_lod_silhouette.glsl"

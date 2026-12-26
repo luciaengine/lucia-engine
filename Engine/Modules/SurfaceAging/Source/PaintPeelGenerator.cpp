@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <numbers>
+#include <unordered_map>
 
 namespace GameEngine::SurfaceAging
 {
@@ -54,8 +56,8 @@ void AppendCurledFlakePatch(Mesh& outMesh, const PaintPeelAnchor& anchor, uint32
     forward = SafeUnit(forward, Vector3(1.0f, 0.0f, 0.0f));
     const Vector3 right = SafeUnit(Vector3::Cross(normal, forward), Vector3(0.0f, 0.0f, 1.0f));
 
-    // Tiny base offset (0.6 mm) prevents Z-fighting where the attached root meets the underlying mesh.
-    const float32 baseOffset = std::min(0.0008f, anchor.LiftMeters * 0.08f);
+    // Keep the attached root 2-4 mm above the host surface so flakes never Z-fight when dollying.
+    const float32 baseOffset = std::max(0.002f, std::min(0.004f, anchor.LiftMeters * 0.15f));
     const float32 curlAngle = std::clamp(anchor.CurlAngleRad, 0.15f, 2.95f);
     const float32 cupStrength = (0.12f + 0.18f * Hashing::UnitDraw(seed, flakeIndex, 7u, 1u)) * anchor.LiftMeters;
     const float32 twistAngle = (Hashing::UnitDraw(seed, flakeIndex, 7u, 2u) - 0.5f) * 0.45f;
@@ -264,6 +266,33 @@ GeneratedPaintPeels GeneratePaintPeelGeometry(
 
     out.Anchors.reserve(targetMax);
 
+    // O(1) spatial hash grid for minSpacing rejection (replaces O(N^2) linear scan over anchors).
+    struct CellKey
+    {
+        int32 x = 0;
+        int32 y = 0;
+        int32 z = 0;
+        bool operator==(const CellKey& o) const = default;
+    };
+    struct CellKeyHash
+    {
+        size_t operator()(const CellKey& k) const noexcept
+        {
+            const uint64 hx = static_cast<uint64>(static_cast<uint32>(k.x)) * 0x9E3779B185EBCA87ull;
+            const uint64 hy = static_cast<uint64>(static_cast<uint32>(k.y)) * 0xC2B2AE3D27D4EB4Full;
+            const uint64 hz = static_cast<uint64>(static_cast<uint32>(k.z)) * 0x165667B19E3779F9ull;
+            return static_cast<size_t>(hx ^ hy ^ hz);
+        }
+    };
+    const float32 invCellSize = 1.0f / minSpacing;
+    auto cellOf = [invCellSize](const Vector3& p) -> CellKey {
+        return {static_cast<int32>(std::floor(p.x * invCellSize)),
+                static_cast<int32>(std::floor(p.y * invCellSize)),
+                static_cast<int32>(std::floor(p.z * invCellSize))};
+    };
+    std::unordered_map<CellKey, std::vector<uint32>, CellKeyHash> spatialGrid;
+    spatialGrid.reserve(targetMax);
+
     for (uint32 sampleIdx = 0u; sampleIdx < candidateBudget && out.Anchors.size() < targetMax; ++sampleIdx)
     {
         const float32 rTri = Hashing::UnitDraw(config.Seed, 901u, sampleIdx, 0u) * totalArea;
@@ -411,12 +440,25 @@ GeneratedPaintPeels GeneratePaintPeelGeometry(
             continue;
 
         bool tooClose = false;
-        for (const PaintPeelAnchor& existing : out.Anchors)
+        const CellKey ck = cellOf(worldPos);
+        for (int32 dz = -1; dz <= 1 && !tooClose; ++dz)
         {
-            if ((existing.WorldPosition - worldPos).LengthSquared() < minSpacingSq)
+            for (int32 dy = -1; dy <= 1 && !tooClose; ++dy)
             {
-                tooClose = true;
-                break;
+                for (int32 dx = -1; dx <= 1 && !tooClose; ++dx)
+                {
+                    const auto git = spatialGrid.find({ck.x + dx, ck.y + dy, ck.z + dz});
+                    if (git == spatialGrid.end())
+                        continue;
+                    for (uint32 idx : git->second)
+                    {
+                        if ((out.Anchors[idx].WorldPosition - worldPos).LengthSquared() < minSpacingSq)
+                        {
+                            tooClose = true;
+                            break;
+                        }
+                    }
+                }
             }
         }
         if (tooClose)
@@ -446,6 +488,7 @@ GeneratedPaintPeels GeneratePaintPeelGeometry(
                             sizeJitter * (0.25f + 0.75f * peelRamp);
 
         AppendCurledFlakePatch(out.FlakeMesh, anchor, static_cast<uint32>(out.Anchors.size()), config.Seed);
+        spatialGrid[ck].push_back(static_cast<uint32>(out.Anchors.size()));
         out.Anchors.push_back(anchor);
     }
 

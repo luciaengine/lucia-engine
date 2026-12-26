@@ -28,6 +28,7 @@
 #include "SurfaceAging/MossPlacementGenerator.h"
 #include "SurfaceAging/PaintPeelGenerator.h"
 #include "SurfaceAging/SurfaceAgingPresets.h"
+#include "SurfaceAging/SurfaceMaskEvaluator.h"
 #include "TerrainECS/TerrainService.h"
 #include "Types/Fnv1a.h"
 #include "Types/StringId.h"
@@ -62,16 +63,9 @@ uint64 HashShaderParams(const AgingComponent& cfg)
     return Hashing::Fnv1a64(&cfg, sizeof(AgingComponent), Hashing::kFnv1a64OffsetBasis);
 }
 
-uint64 HashAnalysisInputs(const AgingComponent& cfg, const SurfaceAgingBrushMask* mask,
-                          const GUID& modelGuid, uint32 submesh)
+uint64 HashBrushMask(const SurfaceAgingBrushMask* mask)
 {
     uint64 h = Hashing::kFnv1a64OffsetBasis;
-    h = Hashing::Fnv1a64Value(h, modelGuid);
-    h = Hashing::Fnv1a64Value(h, submesh);
-    h = Hashing::Fnv1a64Value(h, cfg.Curvature.RadiusMeters);
-    h = Hashing::Fnv1a64Value(h, cfg.Height.GroundHeight);
-    h = Hashing::Fnv1a64Value(h, cfg.Dirt.GroundFadeHeight);
-    h = Hashing::Fnv1a64Value(h, cfg.Orientation.UpDirection);
     if (mask)
     {
         h = Hashing::Fnv1a64Value(h, mask->StrokeCount);
@@ -80,10 +74,23 @@ uint64 HashAnalysisInputs(const AgingComponent& cfg, const SurfaceAgingBrushMask
     return h;
 }
 
+uint64 HashAnalysisInputs(const AgingComponent& cfg, const GUID& modelGuid, uint32 submesh)
+{
+    uint64 h = Hashing::kFnv1a64OffsetBasis;
+    h = Hashing::Fnv1a64Value(h, modelGuid);
+    h = Hashing::Fnv1a64Value(h, submesh);
+    h = Hashing::Fnv1a64Value(h, cfg.Curvature.RadiusMeters);
+    h = Hashing::Fnv1a64Value(h, cfg.Height.GroundHeight);
+    h = Hashing::Fnv1a64Value(h, cfg.Dirt.GroundFadeHeight);
+    h = Hashing::Fnv1a64Value(h, cfg.Orientation.UpDirection);
+    return h;
+}
+
 uint64 HashGeometryInputs(const AgingComponent& cfg, const SurfaceAgingBrushMask* mask,
                           const GUID& modelGuid, uint32 submesh)
 {
-    uint64 h = HashAnalysisInputs(cfg, mask, modelGuid, submesh);
+    uint64 h = HashAnalysisInputs(cfg, modelGuid, submesh);
+    h = Hashing::Fnv1a64Value(h, HashBrushMask(mask));
     h = Hashing::Fnv1a64Value(h, cfg.Enabled);
     h = Hashing::Fnv1a64Value(h, cfg.Seed);
     h = Hashing::Fnv1a64Value(h, cfg.GlobalIntensity);
@@ -366,7 +373,7 @@ void SurfaceAgingSystem::CleanupEntity(ECS::World& world, ECS::EntityHandle host
         world.RemoveComponentImmediate<SurfaceAgingOverride>(host);
 }
 
-void SurfaceAgingSystem::Update(ECS::World& world, float /*deltaTime*/)
+void SurfaceAgingSystem::Update(ECS::World& world, float deltaTime)
 {
     if (!m_RenderServices)
         return;
@@ -411,11 +418,14 @@ void SurfaceAgingSystem::Update(ECS::World& world, float /*deltaTime*/)
             continue;
 
         auto& state = m_States.GetOrInsert(host);
+        state.TimeSinceGeometryRebuild = std::min(10.0f, state.TimeSinceGeometryRebuild + std::max(0.0f, deltaTime));
         if (!cfg->Enabled)
         {
             CleanupEntity(world, host, state);
             state.ShaderHash = 0u;
+            state.BrushMaskHash = 0u;
             state.GeometryHash = 0u;
+            state.TimeSinceGeometryRebuild = 10.0f;
             continue;
         }
 
@@ -433,7 +443,8 @@ void SurfaceAgingSystem::Update(ECS::World& world, float /*deltaTime*/)
                 continue;
 
             const GUID modelGuid = mr->modelAssetGuid.ToGuid();
-            const uint64 analysisHash = HashAnalysisInputs(*cfg, brushMask, modelGuid, submeshIdx);
+            const uint64 analysisHash = HashAnalysisInputs(*cfg, modelGuid, submeshIdx);
+            const uint64 brushMaskHash = HashBrushMask(brushMask);
             const uint64 shaderHash = HashShaderParams(*cfg);
             const uint64 geometryHash = HashGeometryInputs(*cfg, brushMask, modelGuid, submeshIdx);
 
@@ -463,7 +474,8 @@ void SurfaceAgingSystem::Update(ECS::World& world, float /*deltaTime*/)
             bool overrideChanged = false;
             MeshGPUHandle overlayMeshHandle{};
 
-            if (state.AnalysisHash != analysisHash || state.CachedAttributes.Empty())
+            if (state.AnalysisHash != analysisHash || state.CachedAttributes.Empty() ||
+                state.CachedOverlayMesh.Vertices.size() != sourceMesh->Vertices.size())
             {
                 SurfaceAging::SurfaceGeometryAnalysisOptions opts;
                 opts.Up = cfg->Orientation.UpDirection;
@@ -472,13 +484,43 @@ void SurfaceAgingSystem::Update(ECS::World& world, float /*deltaTime*/)
                 opts.GroundFadeDistance = cfg->Dirt.GroundFadeHeight;
                 state.CachedAttributes = SurfaceAging::AnalyzeMeshSurface(*sourceMesh, opts);
 
-                const Mesh overlayMesh =
+                state.CachedOverlayMesh =
                     SurfaceAging::BuildAnalyzedOverlayMesh(*sourceMesh, state.CachedAttributes, brushMask);
-                overlayMeshHandle = meshReg.RegisterSubmesh({state.OverlayMeshGuid, 0u}, overlayMesh);
+                overlayMeshHandle = meshReg.RegisterSubmesh({state.OverlayMeshGuid, 0u}, state.CachedOverlayMesh);
                 state.AnalysisHash = analysisHash;
+                state.BrushMaskHash = brushMaskHash;
                 state.SourceModelGuid = modelGuid;
                 state.SourceSubmeshIndex = submeshIdx;
                 overrideChanged = true;
+            }
+            else if (state.BrushMaskHash != brushMaskHash)
+            {
+                // Fast brush-mask update: reuse cached curvature analysis and overlay mesh geometry,
+                // updating only Color0.a without re-running PolyMesh curvature or cloning the mesh.
+                const size_t n = state.CachedOverlayMesh.Vertices.size();
+                if (state.CachedOverlayMesh.Color0.size() == n * 4u)
+                {
+                    for (size_t i = 0u; i < n; ++i)
+                    {
+                        float32 brush01 = 0.5f;
+                        if (brushMask && brushMask->StrokeCount > 0u)
+                        {
+                            const Vertex& v = state.CachedOverlayMesh.Vertices[i];
+                            const Vector3 localPos(v.Position[0], v.Position[1], v.Position[2]);
+                            const float32 delta = SurfaceAging::EvaluateLocalBrushDelta(
+                                localPos, brushMask, Components::SurfaceAgingMaskLayer::Global);
+                            brush01 = Math::Clamp01(0.5f + 0.5f * delta);
+                        }
+                        state.CachedOverlayMesh.Color0[i * 4u + 3u] = brush01;
+                    }
+                    overlayMeshHandle = meshReg.RegisterSubmesh({state.OverlayMeshGuid, 0u}, state.CachedOverlayMesh);
+                    overrideChanged = true;
+                }
+                else
+                {
+                    overlayMeshHandle = meshReg.FindHandle({state.OverlayMeshGuid, 0u});
+                }
+                state.BrushMaskHash = brushMaskHash;
             }
             else
             {
@@ -518,8 +560,10 @@ void SurfaceAgingSystem::Update(ECS::World& world, float /*deltaTime*/)
             uint32 mossCount = 0u;
             uint32 scatterCount = 0u;
 
-            if (state.GeometryHash != geometryHash)
+            if (state.GeometryHash != geometryHash &&
+                (state.GeometryHash == 0u || state.TimeSinceGeometryRebuild >= 0.20f))
             {
+                state.TimeSinceGeometryRebuild = 0.0f;
                 DestroyGeneratedChildren(world, state);
                 const Matrix4x4 localToWorld = BuildLocalToWorld(wt);
 
@@ -655,8 +699,10 @@ void SurfaceAgingSystem::Update(ECS::World& world, float /*deltaTime*/)
                 continue;
 
             const uint64 geometryHash = HashGeometryInputs(*cfg, brushMask, GUID::Null(), terrain->TerrainDataHandle);
-            if (state.GeometryHash == geometryHash)
+            if (state.GeometryHash == geometryHash ||
+                (state.GeometryHash != 0u && state.TimeSinceGeometryRebuild < 0.20f))
                 continue;
+            state.TimeSinceGeometryRebuild = 0.0f;
 
             DestroyGeneratedChildren(world, state);
 

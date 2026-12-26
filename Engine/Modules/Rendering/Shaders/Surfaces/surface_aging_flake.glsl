@@ -33,13 +33,20 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
 
-    // Smooth distance fade using screen-space dither so flakes never pop harshly at LOD distance.
+    // Smooth per-flake distance fade (no screen-space hash dither so flakes never blink when dollying).
     float dist = length(sIn.viewVectorWS);
     float fadeStart = max(Props.flakePbr.z, 1.0);
     float fadeEnd = max(Props.flakePbr.w, fadeStart + 1.0);
-    float fade = 1.0 - smoothstep(fadeStart, fadeEnd, dist);
-    float dither = GE_FlakeHash(floor(gl_FragCoord.xy));
-    o.opacity = (fade > dither) ? 1.0 : 0.0;
+    if (dist <= fadeStart)
+    {
+        o.opacity = 1.0;
+    }
+    else
+    {
+        float fade = 1.0 - smoothstep(fadeStart, fadeEnd, dist);
+        float flakeThreshold = mix(0.05, 0.95, clamp(sIn.vertexColor.g * 0.8 + sIn.vertexColor.r * 0.2, 0.0, 1.0));
+        o.opacity = (fade > flakeThreshold) ? 1.0 : 0.0;
+    }
 
 #if defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS)
     return o;

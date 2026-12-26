@@ -309,7 +309,7 @@ uint64_t ComputeTextureHash(const std::string& recipeJson)
         "branchCount", "subBranches", "bladeCount", "bladeScale", "coastalExposure",
         "windAngle", "frondWidth", "frondArch", "unfurl", "planes", "prairieMesh",
         "sterile", "arching", "roundness", "fractures", "heightCap", "widthCap",
-        "depthCap", "vigour", "heightMode", "branchSketch", "deadStubs", "epiphytes", "branchCollarWeld", "rootSite",
+        "depthCap", "vigour", "heightMode", "branchSketch", "deadStubs", "epiphytes", "branchCollarWeld", "branchCollarWeldRadius", "rootSite",
         "cutAngle", "cutBranches", "leafLow", "leafHigh", "regrowthYears",
         "cardLeaves", "cardFan", "cardSplits", "cardThickness", "cardRelief",
         "cardAlignment", "cardVariation", "cardDistribution", "cardDroop",

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Assets/ModelAsset.h"
 #include "ECS/ECS.h"
 #include "ECS/Systems.h"
 #include "SurfaceAging/GeometryAnalysis.h"
@@ -37,7 +38,9 @@ private:
     {
         uint64 ShaderHash = 0u;
         uint64 AnalysisHash = 0u;
+        uint64 BrushMaskHash = 0u;
         uint64 GeometryHash = 0u;
+        float32 TimeSinceGeometryRebuild = 10.0f;
         uint64 BaseMaterialRevision = 0u;
         GUID SourceModelGuid{};
         uint32 SourceSubmeshIndex = 0u;
@@ -46,6 +49,7 @@ private:
         GUID PeelMeshGuid{};
         GUID PeelMaterialGuid{};
         SurfaceAging::AnalyzedMeshAttributes CachedAttributes{};
+        Mesh CachedOverlayMesh{};
         std::vector<ECS::EntityHandle> GeneratedChildren;
     };
 

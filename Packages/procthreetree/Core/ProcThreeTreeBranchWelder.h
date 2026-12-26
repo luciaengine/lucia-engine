@@ -13,6 +13,8 @@ struct BranchCollarWeldOptions
     /// When true, Color0 holds linear RGB vertex colors (AO/moss/weathering) instead of
     /// packed shader blend weights (x=jointWeight, y=youngSkin, z=rootPin).
     bool PreserveVertexColors = false;
+    /// Scales cutout size and collar transition margins around the branch base (default 1.0).
+    float RadiusScale = 1.0f;
     float MinRadiusRatio = 0.16f;
     float MaxParallelDot = 0.80f;
     float MinLengthRatio = 2.0f;

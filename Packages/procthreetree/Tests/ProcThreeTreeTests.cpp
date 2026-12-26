@@ -1922,8 +1922,43 @@ TEST(ProcThreeTreeNativeTest, TextureHashIgnoresBranchCollarWeldAndStudioGeometr
     const uint64_t base = ComputeTextureHash(
         R"({"species":"English Oak","seed":334,"resolution":512})");
     const uint64_t diffWeld = ComputeTextureHash(
-        R"({"species":"English Oak","seed":334,"resolution":512,"branchCollarWeld":false,"deadStubs":0.5,"epiphytes":0.4})");
+        R"({"species":"English Oak","seed":334,"resolution":512,"branchCollarWeld":false,"branchCollarWeldRadius":1.8,"deadStubs":0.5,"epiphytes":0.4})");
     EXPECT_EQ(base, diffWeld);
+}
+
+TEST(ProcThreeTreeBranchWelderTest, Strip3CollarTwinsCarryContinuousUv1AndRadiusScales)
+{
+    GeneratedAsset smallRad{};
+    GeneratedAsset largeRad{};
+    std::string err;
+    GenerationOptions opts{};
+    opts.GenerateMaps = false;
+
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":256,"branchCollarWeld":true,"branchCollarWeldRadius":0.5})",
+        opts, smallRad, err)) << err;
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"species":"English Oak","seed":334,"resolution":256,"branchCollarWeld":true,"branchCollarWeldRadius":2.0})",
+        opts, largeRad, err)) << err;
+
+    ASSERT_EQ(largeRad.Wood.TexCoords1.size(), largeRad.Wood.Vertices.size() * 2u);
+    ASSERT_GT(largeRad.Wood.Vertices.size(), 0u);
+    EXPECT_NE(smallRad.Wood.Indices.size(), largeRad.Wood.Indices.size())
+        << "Expected branchCollarWeldRadius to adjust collar cutout size";
+
+    // Collar branch-ring twins sit at the end of the vertex buffer and must not have default (0,0) UV1.
+    const size_t nVerts = largeRad.Wood.Vertices.size();
+    const size_t tailCheck = std::min<size_t>(nVerts, 12u);
+    bool anyNonZeroUv1 = false;
+    for (size_t i = nVerts - tailCheck; i < nVerts; ++i)
+    {
+        const float u1 = largeRad.Wood.TexCoords1[i * 2u + 0u];
+        const float v1 = largeRad.Wood.TexCoords1[i * 2u + 1u];
+        EXPECT_TRUE(std::isfinite(u1) && std::isfinite(v1));
+        if (std::fabs(u1) > 1e-4f || std::fabs(v1) > 1e-4f)
+            anyNonZeroUv1 = true;
+    }
+    EXPECT_TRUE(anyNonZeroUv1) << "Branch-end collar twins should carry continuous trunk UV1";
 }
 
 TEST(ProcThreeTreeBranchWelderTest, PreservedVertexColorsPackJointWeightIntoAlpha)
