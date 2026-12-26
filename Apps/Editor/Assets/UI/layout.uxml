@@ -63,7 +63,6 @@
         <DockablePanel id="TilePalette" type="TilePalettePanel" title="Tile Palette" />
         <DockablePanel id="TileSetEditor" type="TileSetEditorPanel" title="Tile Set Editor" />
         <DockablePanel id="SpriteFramesEditor" type="SpriteFramesEditorPanel" title="Sprite Frames" />
-        <DockablePanel id="PixelArtEditor" type="PixelArtEditorPanel" title="Pixel Art" />
         <DockablePanel id="Build" type="BuildPanel" title="Build" />
         <DockablePanel id="Animation" type="AnimationWindowPanel" title="Animation"
                       layout="panels/AnimationWindowPanel.uxml" style="panels/AnimationWindowPanel.css" />

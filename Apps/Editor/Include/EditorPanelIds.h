@@ -24,7 +24,6 @@ inline constexpr const char* NodeGraph = "NodeGraph";
 inline constexpr const char* TilePalette = "TilePalette";
 inline constexpr const char* TileSetEditor = "TileSetEditor";
 inline constexpr const char* SpriteFramesEditor = "SpriteFramesEditor";
-inline constexpr const char* PixelArtEditor = "PixelArtEditor";
 inline constexpr const char* AnimationGraph = "AnimationGraph";
 inline constexpr const char* GameLogicGraph = "GameLogicGraph";
 inline constexpr const char* ProceduralGraph = "ProceduralGraph";

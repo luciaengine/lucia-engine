@@ -23,7 +23,6 @@ set(EDITOR_SOURCES
     Source/Panels/TileSetCollisionEditor.cpp
     Source/Panels/TileSetEditorPanel.cpp
     Source/Panels/SpriteFramesEditorPanel.cpp
-    Source/Panels/PixelArtEditorPanel.cpp
     Source/Panels/TileSetTerrainBitEditor.cpp
     Source/SceneView/TileMapPaintOverlay.cpp
     Source/SceneView/TileMapPaintTool.cpp
