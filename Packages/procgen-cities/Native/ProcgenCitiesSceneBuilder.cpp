@@ -14,6 +14,7 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Quaternion.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
@@ -602,7 +603,7 @@ CitySceneSpawnReport SpawnCityInWorld(
             const auto edge = end - start;
             const float lengthSquared = Dot2(edge, edge);
             const float t = lengthSquared > 0.0f
-                                ? std::clamp(Dot2(block.Centroid - start, edge) / lengthSquared, 0.0f, 1.0f)
+                                ? Math::Clamp01(Dot2(block.Centroid - start, edge) / lengthSquared)
                                 : 0.0f;
             clearance = std::min(clearance, Length2(block.Centroid - (start + edge * t)));
             start = end;

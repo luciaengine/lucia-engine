@@ -7,6 +7,7 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
+#include "Mathematics/Interpolation.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "PhysicsECS/Systems/PhysicsInitSystem.h"
@@ -574,13 +575,13 @@ TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
         const auto current = route[progress];
         const auto edge = next - current;
         const float fraction = Dot2(position - current, edge) / Dot2(edge, edge);
-        const auto closest = current + edge * std::clamp(fraction, 0.0f, 1.0f);
+        const auto closest = current + edge * Math::Clamp01(fraction);
         ASSERT_LT(Length2(position - closest), 5.0f) << "segment " << progress << " tick " << tick;
         const auto forward = pose.rotation.Rotate({0.0f, 0.0f, 1.0f});
         const auto target = route[(progress + 3) % route.size()] - position;
         const float steering = (target.y * forward.x - target.x * forward.z) / Length2(target);
         const float speed = physics.GetLinearVelocity(car.chassisBody).Length();
-        const float throttle = std::clamp((12.0f - speed) * 0.5f, 0.0f, 1.0f);
+        const float throttle = Math::Clamp01((12.0f - speed) * 0.5f);
         physics.SetVehicleInput(vehicle, {throttle, std::clamp(steering * 1.5f, -1.0f, 1.0f), 0.0f, 0.0f});
         physics.Step(1.0f / 60.0f, 1);
         if (fraction >= 1.0f)
