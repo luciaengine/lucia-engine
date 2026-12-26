@@ -39,6 +39,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float side = 1.0 - smoothstep(0.1, 0.65, abs(n.y));
     float horizontal = worldSurface.x;
     float pixelWidth = max(fwidth(relSurface.x), 0.001);
+    float pixelHeight = max(fwidth(relSurface.y), 0.0001);
     float wet = 0.0, film = 0.0;
     vec2 waterSlope = vec2(0.0);
     // Short, intermittent trickles share the surface with longer drainage paths.
@@ -56,22 +57,33 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             continue;
 
         float size = GE_RainHash(id + 27.0);
-        float frequency = mix(6.0, 13.0, size);
-        float phase = p.y * frequency + 32.0 * seed;
-        float bend = 0.009 * sin(phase) + 0.003 * sin(phase * 2.71 + seed)
-                   + 0.0009 * sin(phase * 7.83);
-        float bulgePhase = phase * 5.37 + 19.0 * size + sin(phase * 3.2);
-        float bulge = smoothstep(0.52, 1.0, sin(bulgePhase));
-        float pinch = 0.88 + 0.23 * sin(phase * 4.13 + 19.0 * size) + 0.46 * bulge;
+        // A fixed sequence of attachment points guides the water. Use the same
+        // interpolant for the center of the stream and its reflecting normal.
+        float frequency = mix(3.1, 6.4, size);
+        float path = p.y * frequency + seed;
+        vec2 knot = id + vec2(7.0, floor(path) * 13.0 + 7.0);
+        float start = GE_RainHash(knot);
+        float end = GE_RainHash(knot + vec2(0.0, 13.0));
+        float t = fract(path);
+        float bend = (mix(start, end, smoothstep(0.0, 1.0, t)) - 0.5) * 0.023;
+        float gradient = (end - start) * 0.138 * frequency * t * (1.0 - t);
+        float phase = p.y * (31.0 + 19.0 * seed) + size * 17.0;
+        bend += 0.0015 * sin(phase);
+        gradient += 0.0015 * (31.0 + 19.0 * seed) * cos(phase);
+        float pinch = mix(0.7, 1.2, GE_PuddleNoise(vec2(p.y * 24.0, lane + seed)));
         float radius = (longRun ? mix(0.0011, 0.0024, size) : mix(0.0005, 0.00135, size)) * dropSize;
         float width = max(radius * pinch, pixelWidth * 0.72);
         float across = (horizontal - center - bend) / width;
         if (abs(across) > 3.2)
             continue;
-        float column = exp(-across * across) * min(1.0, radius / width);
-        // Tilt the water normal across each bend and along the raised edge of a pinned bulge.
-        float gradient = frequency * (0.009 * cos(phase) + 0.00813 * cos(phase * 2.71 + seed)
-                                      + 0.007047 * cos(phase * 7.83));
+        // Residual drops pin to the wall at irregular distances. Their centers
+        // stay in place as the connecting film recedes.
+        float pocketRate = mix(16.0, 32.0, seed);
+        float pocket = p.y * pocketRate;
+        float pin = GE_RainHash(id + vec2(71.0, floor(pocket)));
+        float along = (fract(pocket) - mix(0.22, 0.78, pin)) / clamp(pixelHeight * pocketRate, 0.052, 0.09);
+        float bulge = exp(-along * along) * smoothstep(0.20, 0.82, pin) *
+                      (1.0 - smoothstep(0.065, 0.24, pixelHeight * pocketRate));
         float span = mix(0.38, 0.91, GE_RainHash(id + 48.0)) * (longRun ? 3.2 : 1.0);
         float height = p.y / span + GE_RainHash(id + 95.0);
         float rate = mix(0.16, 0.36, GE_RainHash(id + 72.0)) * Props.rainSpeed;
@@ -87,7 +99,12 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             GE_RunoffMotion motion = GE_SampleRunoff(beadId, waterTime, rate);
             float activeDrop = GE_RainActive(beadId, motion.cycle, density);
             float headOffset = (motion.travel - progress) * span / headRadius;
-            float bead = column * exp(-headOffset * headOffset) * activeDrop *
+            // The moving tip gathers water and spreads while it is held on the wall.
+            float hold = smoothstep(motion.intervals.y - 0.06, motion.intervals.y, motion.age) *
+                         (1.0 - smoothstep(motion.intervals.z, motion.intervals.z + 0.08, motion.age));
+            float cap = 0.79 + 0.40 * motion.travel + 0.28 * hold;
+            float headX = across / cap;
+            float bead = min(1.0, radius / width) * exp(-headX * headX - headOffset * headOffset) * activeDrop *
                          smoothstep(0.0, 0.04, motion.age) * (1.0 - smoothstep(0.96, 1.0, motion.age));
 
             // Keep the preceding trace while a new drop forms. Only wet points
@@ -108,14 +125,19 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                     float age = elapsed + GE_RunoffTimeSincePass(previous, progress);
                     trace = max(trace, 1.0 - smoothstep(0.0, Props.dryingTime, age));
                 }
-                trace *= smoothstep(0.0, 0.026, min(progress, 1.0 - progress));
+                // Taper at the source. Keep a wet bridge to the tip until it releases.
+                trace *= smoothstep(0.0, 0.026, progress) *
+                         smoothstep(0.0, headRadius, (1.0 - progress) * span);
             }
-            float neck = across / mix(0.32, 0.91, trace);
-            float streak = exp(-neck * neck) * trace * min(1.0, radius / width);
-            wet += streak * 0.34 + bead * 0.42;
+            float breakup = 1.0 - smoothstep(0.20, 0.70, trace);
+            float neck = across / (mix(0.22, 0.86, trace) + 0.54 * bulge * breakup);
+            float residue = bulge * breakup * smoothstep(0.0, 0.28, trace);
+            float streak = exp(-neck * neck) * min(1.0, radius / width) *
+                           mix(trace, residue, breakup * 0.92);
+            wet += streak * 0.29 + bead * 0.38;
             film += streak + bead;
-            float lateral = neck * streak + across * bead;
-            float vertical = headOffset * bead - gradient * lateral - bulge * cos(bulgePhase) * streak * 0.55;
+            float lateral = neck * streak + headX * bead;
+            float vertical = headOffset * bead - gradient * lateral + along * bulge * breakup * streak;
             waterSlope += vec2(lateral, vertical);
         }
     }
@@ -145,10 +167,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float retention = smoothstep(0.12, 0.75, GE_PuddleNoise(beadUV * 7.3));
     beadWetness *= mix(0.36, 1.0, retention) * (1.0 - film);
     GE_SurfaceBeadField beads = GE_SurfaceRainBeadsRich(
-        beadUV, relBeadUV, downDir2D, side, Props.rainIntensity * beadWetness, beadScale);
+        beadUV, relBeadUV, downDir2D, side, Props.rainIntensity * beadWetness, beadScale, waterTime * Props.rainSpeed);
     o.baseColor *= 1.0 - beads.contactShadow * 0.28;
     float sharpness = clamp(Light.uRainElevation.w - 1.0, 0.0, 1.0);
-    o.baseColor *= 1.0 + beads.internalCaustic * mix(0.35, 0.92, sharpness);
+    o.baseColor *= 1.0 + beads.internalCaustic * mix(0.45, 1.5, sharpness);
     film = max(film, beads.coverage);
     slope += beads.normalSlope;
     float puddleMask = smoothstep(0.15, 0.7, damp) * smoothstep(0.5, 0.85, n.y);
@@ -172,7 +194,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = mix(o.roughness, o.roughness * 0.75, wet);
 #ifdef GE_COAT_NORMAL_ENABLED
     // Approximate the shift in the reflected environment seen through a curved water layer.
-    o.normalWS = normalize(mix(n, waterNormal, o.metallic * film * mix(0.18, 0.48, sharpness)));
+    o.normalWS = normalize(mix(n, waterNormal, o.metallic * film * mix(0.24, 0.65, sharpness)));
 #else
     o.normalWS = waterNormal;
 #endif
