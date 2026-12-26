@@ -71,6 +71,9 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
         nrm = normalize(nrm + vec3(dynN.x, 0.0, dynN.z));
     }
 
+#ifdef GE_SCENE_WEATHER
+    pos = mix(pos, vec3(pointXZ.x, uSeaLevel, pointXZ.y), Light.uSnowCover.w);
+#endif
     OceanWriteVertexSectorPath(v, pos);
     v.normal   = nrm;
     v.uv0      = pointXZ;                       // XZ relative to the view's sector, for every pattern read

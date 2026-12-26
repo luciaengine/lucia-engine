@@ -4188,7 +4188,7 @@ TEST(PostProcessExtractHooks, EveryDescriptorRegistersExtractAndFogOrderHolds)
             ++index;
             ++count;
         });
-    EXPECT_EQ(count, 32u);
+    EXPECT_EQ(count, 33u);
     ASSERT_GE(volumetricIndex, 0);
     ASSERT_GE(heightIndex, 0);
     EXPECT_LT(volumetricIndex, heightIndex)
@@ -4219,7 +4219,7 @@ TEST(PostProcessEffectRegistry, EveryDescriptorIsFactoryCreatable)
             EXPECT_TRUE(world.HasComponent(entity, d.Type)) << d.ComponentName;
         });
 
-    EXPECT_EQ(count, 32u);
+    EXPECT_EQ(count, 33u);
 }
 
 #if GTEST_HAS_DEATH_TEST

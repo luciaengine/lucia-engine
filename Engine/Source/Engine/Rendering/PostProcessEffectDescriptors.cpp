@@ -64,6 +64,7 @@
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeatDistortionEffect.h"
+#include "Components/Rendering/PostProcessEffects/SnowEffect.h"
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffectPresets.h"
@@ -418,6 +419,21 @@ constexpr EffectFieldIO kSurfaceBlendIO[]{
     {.FieldName = "Quality", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kQualityMax)},
     {.FieldName = "DebugMode", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = static_cast<float>(Components::SurfaceBlendEffect::kDebugModeMax)},
     {.FieldName = "SplitPosition", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+};
+
+constexpr EffectFieldIO kSnowIO[]{
+    {.FieldName = "Snowfall", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "Temperature", .HasClamp = true, .ClampMin = -35.0f, .ClampMax = 25.0f},
+    {.FieldName = "StartDepth", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 0.6f},
+    {.FieldName = "MaxDepth", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 0.6f},
+    {.FieldName = "Accumulation", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 20.0f},
+    {.FieldName = "MeltRate", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 30.0f},
+    {.FieldName = "FlakeSize", .HasClamp = true, .ClampMin = 1.0f, .ClampMax = 30.0f},
+    {.FieldName = "Glitter", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 3.0f},
+    {.FieldName = "Frost", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "Freeze", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "FreezeSeconds", .HasClamp = true, .ClampMin = 1.0f, .ClampMax = 600.0f},
+    {.FieldName = "Tracks", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 0.16f},
 };
 
 constexpr EffectFieldIO kRainSettingsIO[]{
@@ -2115,6 +2131,25 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.SurfaceBlendQuality = std::clamp(sb->Quality, 0, E::kQualityMax);
                 out.Settings.SurfaceBlendDebugMode = std::clamp(sb->DebugMode, 0, E::kDebugModeMax);
                 out.Settings.SurfaceBlendSplitPosition = std::clamp(sb->SplitPosition, 0.0f, 1.0f);
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<SnowEffect>(),
+        .ComponentName = "SnowEffect",
+        .DisplayName = "Snow & Ice",
+        .Description = "Use a global volume for snowfall, accumulating snow, tracks, window frost and pond ice.",
+        .IconPath = "Icons/PostFX/Snow.svg",
+        .FieldIO = kSnowIO,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext&,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            if (out.IsGlobal && out.BaseWeight > 0.0f)
+            {
+                if (const auto* snow = world.GetComponent<SnowEffect>(entity); snow && snow->Enabled)
+                    out.SnowOwner = entity;
             }
         },
     });

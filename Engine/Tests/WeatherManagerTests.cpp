@@ -1,3 +1,6 @@
+#include "Engine/Weather/Snowpack.h"
+#include "Components/Rendering/PostProcessVolume.h"
+#include "PhysicsECS/Components/CharacterController.h"
 #include "Components/Weather/WeatherManager.h"
 #include "Components/Weather/SurfaceWeathering.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -426,4 +429,53 @@ TEST(WeatherManager, SteadyWeatherDoesNotOverwriteManualRainEditAndLeavesLensRai
     system.Update(world, 0.0f);
     EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->RainIntensity, 1.0f);
     EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.35f);
+}
+
+TEST(GlobalSnow, DepositsRefillsTracksFreezesAndThaws)
+{
+    Engine::Snowpack pack;
+    Components::SnowEffect settings{};
+    settings.StartDepth = 0.08f;
+    settings.Accumulation = 10.0f;
+    settings.Snowfall = 1.0f;
+    settings.FreezeSeconds = 4;
+    settings.Temperature = -5;
+    pack.Advance(settings, 0.0f, 1);
+    pack.Step({1, 0, 2}, -1.5f, 0.03f);
+    ASSERT_EQ(pack.Data().Optics.z, 1);
+    for (int i = 0; i < 16; ++i)
+        pack.Advance(settings, 0.25f, 1);
+    EXPECT_NEAR(pack.Data().Cover.x, 0.12f, 1e-5f);
+    EXPECT_EQ(pack.Data().Optics.z, 0);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.w, 1);
+    EXPECT_GT(pack.Data().Cover.z, 0.9f);
+    settings.Temperature = 10;
+    for (int i = 0; i < 80; ++i)
+        pack.Advance(settings, 0.25f, 1);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.x, 0);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.y, 0);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.z, 0);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.w, 0);
+}
+
+TEST(GlobalSnow, TracksFollowGroundedStrideAndResetOnDisable)
+{
+    ECS::World world;
+    Engine::SnowExtraction extraction;
+    Components::CharacterController controller{};
+    controller.grounded = true;
+    auto walker = world.Create(controller, Components::WorldTransform{});
+    auto volume = world.Create(Components::PostProcessVolume{}, Components::SnowEffect{});
+    extraction.Extract(world, 0.1f, volume.GetHandle());
+    walker.GetForWrite<Components::WorldTransform>()->Position.Z = 1.12;
+    auto snow = extraction.Extract(world, 0.1f, volume.GetHandle());
+    ASSERT_EQ(snow.Optics.z, 2);
+    EXPECT_LT(snow.Prints[0].x * snow.Prints[1].x, 0);
+    walker.GetForWrite<Components::CharacterController>()->grounded = false;
+    walker.GetForWrite<Components::WorldTransform>()->Position.Z = 2.24;
+    EXPECT_EQ(extraction.Extract(world, 0.1f, volume.GetHandle()).Optics.z, 2);
+    volume.GetForWrite<Components::SnowEffect>()->Enabled = false;
+    EXPECT_EQ(extraction.Extract(world, 0.1f, volume.GetHandle()).Cover.x, 0);
+    volume.GetForWrite<Components::SnowEffect>()->Enabled = true;
+    EXPECT_EQ(extraction.Extract(world, 0.1f, volume.GetHandle()).Optics.z, 0);
 }

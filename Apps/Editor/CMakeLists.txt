@@ -474,6 +474,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/FastBlurEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeatDistortionEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/PostProcessAdvancedEffectInspectors.cpp
+    Source/Inspectors/PostProcessEffects/SnowEffectInspector.cpp
     Source/Inspectors/PostProcessEffects/RainSettingsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/VhsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeightFogEffectInspector.cpp

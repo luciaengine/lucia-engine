@@ -756,6 +756,11 @@ vec4 textureLod(GE_MaterialTexture t, vec2 uv, float lod)
 #endif
 #include GE_SURFACE_SHADER_PATH
 
+#if defined(LIGHTING_MODEL_STANDARD_PBR) && defined(GE_SHADES_SCENE_COLOUR) && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_WATER_SHADING_GLSL)
+#define GE_SNOW_RECEIVER
+#include "../Includes/snow_surface.glsl"
+#endif
+
 // AllWeatherJS wet dielectric film and capillary microdroplets on exposed PBR surfaces.
 // Custom water surfaces define GE_SURFACE_HAS_CUSTOM_WATER to skip double application.
 #if defined(LIGHTING_MODEL_STANDARD_PBR) && defined(GE_SHADES_SCENE_COLOUR) && !defined(GE_USER_PARTICLE_LIT) \
@@ -1324,6 +1329,11 @@ void main()
         so.coatNormalWS = -so.coatNormalWS;
   #endif
 #endif
+#ifdef GE_SNOW_RECEIVER
+    float snowSparkle = 0.0;
+    if (Light.uSnowOptics.w > 0.0)
+        GE_SnowSurface(so, vPosWS, si.uv0, si.viewDirWS, length(si.viewVectorWS), snowSparkle);
+#endif
     // Default the bent normal to the shading normal; GTAO refines it below. Keeps
     // GE_EvaluateIBL's irradiance lookup identical to N on non-GTAO pipelines.
     so.bentNormalWS = so.normalWS;
@@ -1505,6 +1515,9 @@ void main()
                      * primaryColor * Light.uLightDirWorld.w * shadowFactor * shadowTint
                      + GE_SubsurfaceTransmission(so, V, L)
                      * primaryColor * Light.uLightDirWorld.w;
+    #ifdef GE_SNOW_RECEIVER
+        finalColor += primaryColor * Light.uLightDirWorld.w * shadowFactor * shadowTint * snowSparkle;
+    #endif
     #ifdef HAS_SHADOWS
         // Glass caustics: focused-light dapple (see GE_GlassCaustic) — gated by presence + NdotL,
         // tinted by the glass, x the shadow factor so there is no caustic in an opaque shadow, and

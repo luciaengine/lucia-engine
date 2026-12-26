@@ -344,6 +344,7 @@ struct RenderExtractionParallelState
                                    const Components::InstanceColor*,
                                    const Components::SurfaceAgingOverride*>;
     std::vector<RefreshRead> refreshReads;
+    SnowExtraction snow;
     TerrainECS::GrassInteractionVolumeExtractor vegetationInteractionExtractor;
 };
 
@@ -1800,7 +1801,6 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
     const auto* sky = rs->GetFeature<SkyRenderFeature>();
     const float dayCycleExposureEv = sky ? sky->GetDayCycleExposureEv(worldId) : 0.0f;
 
-    GatherPostProcessVolumes(world, rs, m_Volumes);
 
     if (m_Volumes.empty())
     {
@@ -2936,6 +2936,7 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     }
     lightsMs = elapsedMs(lightsStart, ExtractionClock::now());
 
+    GatherPostProcessVolumes(world, rs, m_Volumes);
     if (rs)
     {
         auto wind = WindVolumeResolver::ExtractForGpu(world);
@@ -2945,6 +2946,14 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             const auto* weather = world.GetComponent<Components::WeatherManager>(manager);
             wind.Climate = {weather->Rain, weather->Wetness, weather->Snow, 1.0f};
         }
+        // The extracted list is sorted by priority. All views share the winning global volume.
+        ECS::EntityHandle snowOwner{};
+        for (const auto& volume : m_Volumes)
+            if (volume.SnowOwner.IsValid())
+                snowOwner = volume.SnowOwner;
+        wind.Snow = m_ParallelState->snow.Extract(world, deltaTime, snowOwner);
+        if (wind.Snow.Optics.w > 0.0f)
+            wind.Shelter = CollectRainShelters(world).Map;
         rs->SetWorldWeatherWind(worldId, wind);
         const auto& vegInteractions =
             m_ParallelState->vegetationInteractionExtractor.Extract(world, Mathematics::WorldPosition{}, deltaTime);

@@ -7,6 +7,7 @@
 // registration.
 
 #include "AssetCore/GUID.h"
+#include "ECS/ECS.h"
 #include "Components/Rendering/SkyDayKeys.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/ResolvedPathTracingSettings.h"
@@ -44,6 +45,7 @@ struct PostProcessExtractedVolume
     float32 AxisZ[3]{};
     float32 HalfExtents[3]{};
     bool ValidSpatial = false;
+    ECS::EntityHandle SnowOwner{};
     bool HasColorGrade = false;
     bool HasHeightFog = false;
     bool HasVolumetricFog = false;

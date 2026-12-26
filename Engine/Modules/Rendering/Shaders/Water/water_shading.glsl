@@ -6,6 +6,7 @@
 #define GE_WATER_SHADING_GLSL
 
 #include "Includes/quad_any.glsl"
+#include "Includes/winter_ice.glsl"
 #include "Includes/screen_space.glsl"
 #include "Water/water_intersection_gap.glsl"
 #include "Water/water_optics.glsl"
@@ -941,6 +942,21 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     }
     o.subsurfaceColor = inputs.Look.Shallow.rgb;
     o.thickness = clamp(0.3 + waveHeight * 0.5, 0.0, 1.0);
+#ifdef GE_SCENE_WEATHER
+    if (Light.uSnowCover.w > 0.0 && !inputs.Underwater)
+    {
+        float frozen = Light.uSnowCover.w;
+        float powder;
+        vec3 ice = GE_IceColor(sIn.positionWS.xz, Light.uSnowCover.x * Light.uSnowOptics.w * frozen, powder);
+        o.baseColor = mix(o.baseColor, ice, frozen);
+        o.normalWS = normalize(mix(o.normalWS, vec3(0,1,0), frozen));
+        o.emissive *= 1.0 - frozen;
+        o.environmentReflectionWeight *= 1.0 - frozen;
+        o.emittedReflection *= 1.0 - frozen;
+        o.environmentSpecularCoverage = mix(o.environmentSpecularCoverage, 1.0, frozen);
+        o.roughness = mix(o.roughness, mix(0.23,0.78,powder), frozen);
+    }
+#endif
 
     return o;
 }

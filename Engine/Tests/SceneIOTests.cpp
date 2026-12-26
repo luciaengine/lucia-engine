@@ -16,6 +16,7 @@
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Animation/ValueCurve.h"
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
+#include "Components/Rendering/PostProcessEffects/SnowEffect.h"
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
 #include "Components/Rendering/WindVolume.h"
 #include "PhysicsECS/Components/MovingPlatform.h"
@@ -17613,6 +17614,31 @@ TEST(SceneIO, SaveThenLoad_RoundTripMovingPlatform)
     EXPECT_FALSE(back->finished);
 }
 
+
+TEST(SceneIO, SnowVolumeRoundTripAndClamp)
+{
+    ECS::World world;
+    const auto scene = MakeTempPath("snow_volume.scene");
+    ASSERT_TRUE(WriteFile(scene,
+        "[scene name=\"Winter\" version=1]\n"
+        "[entity id=\"winter\"]\n"
+        "PostProcessVolume.isGlobal = true\n"
+        "SnowEffect.snowfall = 1.4\n"
+        "SnowEffect.temperature = -12\n"
+        "SnowEffect.startDepth = 0.12\n"
+        "SnowEffect.freezeSeconds = 0\n"));
+    ASSERT_TRUE(Scene::ReadSceneInto(world, scene, {}));
+    const auto saved = MakeTempPath("snow_volume_saved.scene");
+    ASSERT_TRUE(Scene::WriteSceneFile(world, saved));
+    ECS::World loaded;
+    ASSERT_TRUE(Scene::ReadSceneInto(loaded, saved, {}));
+    const auto* snow = loaded.GetComponent<Components::SnowEffect>(FindByTag(loaded, "winter"));
+    ASSERT_NE(snow, nullptr);
+    EXPECT_FLOAT_EQ(snow->Temperature, -12);
+    EXPECT_FLOAT_EQ(snow->Snowfall, 1);
+    EXPECT_FLOAT_EQ(snow->StartDepth, 0.12f);
+    EXPECT_FLOAT_EQ(snow->FreezeSeconds, 1);
+}
 
 TEST(SceneIO, RainSettingsRoundTripAndClamp)
 {

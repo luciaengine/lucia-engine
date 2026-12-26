@@ -1,0 +1,8 @@
+{
+  "name": "global-snow",
+  "version": "1.0.0",
+  "displayName": "Global Snow & Ice",
+  "icon": "Preview/icon.svg",
+  "description": "Global weather volumes for falling snow, ground accumulation, footprints, window frost and freezing water.",
+  "assets": "Assets/"
+}

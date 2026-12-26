@@ -1,0 +1,26 @@
+# Global Snow & Ice
+
+Select a **Post Process Volume** in the scene, make it global, and choose **Add Post FX → Snow & Ice**. Set the volume weight to 1. The highest priority enabled global snow volume sets the weather for the world. Local volumes have no effect.
+
+Alternatively, drag one prefab from the Global Snow & Ice package into the scene.
+
+| Prefab | Initial conditions |
+| --- | --- |
+| Snowfall | 4.5 cm of powder, steady flakes, −6 °C |
+| DeepSnow | 20 cm of snow, light flurries, −10 °C |
+| SpringThaw | 15 cm of snow melting at +6 °C |
+
+## Try a winter cycle
+
+1. Set **Starting depth** to 0, **Depth limit** to 0.2 m, **Fall rate** to 10 mm/s, **Snowfall** to 1 and **Temperature** to −5 °C. Watch the first 20 seconds of snowfall. Use low directional light and move the camera close to see crystal glints.
+2. Use a Standard PBR window with transmission enabled and UVs spanning one pane. Set **Window frost** to 1. The frost grows from the UV edges. For a pond, use **Shallow Water**, set **Water ice** to 1 and **Freeze time** to 12 seconds. At −5 °C the window frosts in about five seconds and the pond freezes in twelve.
+3. Set **Snowfall** to 0 to see tracks last. Walk a grounded **Character Controller** across the snow in Play mode. Every 52 cm of travel leaves an alternating boot impression. The latest 24 prints are shared across characters. New snow fills them in.
+4. To thaw the same scene, raise **Temperature** to +5 °C on that volume. **Thaw rate** controls snow loss in mm/s at that temperature. A warmer setting speeds it up. Leave the effect enabled during thaw.
+
+## Coverage
+
+Planar CBT terrain gains geometric height. Fine tread detail depends on terrain vertex density. Other opaque Standard PBR surfaces receive a shaded snow layer on upward-facing areas. Use rain shelters to keep covered areas dry. A pane needs transmission for frost. Custom and unlit shaders may need their own weather response.
+
+Fully frozen shallow water stops waves and rejects splashes. Ocean waves flatten visually. The effect leaves physics collision shapes unchanged. Add gameplay colliders separately for walkable ice.
+
+The simulation runs in memory. Changing **Starting depth** resets the snow depth and prints. Disabling the effect, reducing weight to zero, switching the controlling volume or reopening a scene starts a fresh simulation.

@@ -28,6 +28,11 @@
 #define CBT_DESCRIPTOR_SET 2
 #include "cbt_layout.glsl"
 #include "cbt_terrain_params.glsl"
+#ifdef GE_SCENE_WEATHER
+#define GE_WATER_WEATHER_VERTEX
+#include "Includes/water_weather.glsl"
+#include "Includes/snow_relief.glsl"
+#endif
 
 // GE_SHARED_CBT_INSTANCE_FLAGS_BEGIN
 // The terrain params flags set bit 0 for receive shadows (Terrain/TerrainTypes.h). The instance
@@ -118,6 +123,17 @@ void ModifyVertex(inout VertexOutput v, inout InstanceData inst)
     {
         vec3 sector = deep ? vec3(v.sector) : vec3(0.0);
         v.position.y = CBT_DrawnCornerHeight(CBT_DrawnCornerChainPosition(pos, sector, deep), uv);
+    }
+#endif
+#ifdef GE_SCENE_WEATHER
+    if (Light.uSnowCover.x > 0.0 && vd.meta.w > -0.5)
+    {
+        vec3 point = v.position + (deep ? vec3(v.sector) * GE_SECTOR_SIZE : vec3(0.0));
+        if (!GE_RainSheltered(point + vec3(0.0, 0.07, 0.0)))
+        {
+            float packHeight = Light.uSnowCover.x * GE_SnowDrift(point.xz) + GE_SnowPrint(point);
+            v.position.y += Light.uSnowOptics.w * max(0.0, packHeight);
+        }
     }
 #endif
     v.normal = vec3(0.0, 1.0, 0.0);              // placeholder; the surface samples the normalmap

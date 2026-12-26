@@ -40,6 +40,7 @@ layout(set = 0, binding = 8, std140) uniform ShallowWaterParams
     vec4 SkyHorizon;
     vec4 SkyZenith;
     vec4 Swells[3];
+    vec4 Winter;
 } uSW;
 
 layout(set = 0, binding = 10, std140) uniform ShallowShadowData
@@ -147,6 +148,8 @@ vec3 SoftCompressHighlights(vec3 col, float knee, float slope)
     vec3 excess = max(col - vec3(knee), vec3(0.0));
     return min(col, vec3(knee)) + excess / (vec3(1.0) + excess * slope);
 }
+
+#include "Includes/winter_ice.glsl"
 
 void main()
 {
@@ -362,6 +365,19 @@ void main()
         col = mix(col, vec3(0.87, 1.02, 1.0), foam);
         if (foamLayer < 1.0)
             col = mix(beforeFoam, col, foamLayer);
+    }
+
+    if (uSW.Winter.w > 0.0)
+    {
+        float powder;
+        vec3 ice = GE_IceColor(x, uSW.Winter.x * uSW.Winter.w, powder);
+        float front = 0.5 + 0.47 * (SWNoise(x * 0.7) - 0.5) + 0.15 * (shore - 0.5);
+        float frozen = smoothstep(front - 0.16, front + 0.16, uSW.Winter.w);
+        vec3 reflected = SampleShallowWaterEnvSky(reflect(ray,vec3(0,1,0)), viewExp);
+        float reflectionWeight = (1.0 - powder) * (0.07 + 0.62 * pow(1.0 - abs(ray.y), 5.0));
+        vec3 incident = max(vec3(0.06), uSW.SkyZenith.rgb * viewExp * 0.45)
+                      + sunRad * (viewExp * max(0.0,sunDir.y) * sunVis * 0.31831);
+        col = mix(col, mix(ice * incident, reflected, reflectionWeight), frozen);
     }
 
     if (uSW.HazeDarkPad.w > 0.5)

@@ -125,6 +125,7 @@ void FillParamsGPU(const ShallowWaterSnapshot& snap,
     const uint32_t res = std::clamp(s.GridResolution, kShallowWaterMinResolution, kShallowWaterMaxResolution);
     const float divs = static_cast<float>(res - 1u);
 
+    out.Winter = {};
     out.MirrorViewProjRel = mirrorViewProjRel;
     out.CenterYaw = {snap.Center.x, snap.Center.y, snap.Center.z, cosYaw};
     out.ExtentsSin = {std::max(0.5f, snap.ScaledHalfExtents.x),
@@ -229,6 +230,11 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
             state.Accumulator = 0.0f;
             state.AmbientSplashTimer = 0.0f;
         }
+
+        // The last rendered surface supplies the phase to the following simulation tick.
+        // Clear stored impulses at freeze-up so they cannot erupt on thaw.
+        if (state.IceFraction >= 1.0f && !state.PendingRgba16f.empty())
+            continue;
 
         // Track closest interacting body for meniscus, contact shadow, and reflection echo.
         state.HasPrimaryBody = false;
@@ -371,7 +377,7 @@ bool ShallowWaterRenderFeature::InjectSplash(uint64_t worldId, uint64_t entityBi
 {
     std::lock_guard lock(m_Mutex);
     auto* state = m_Bodies.Find({worldId, entityBits});
-    if (!state || !state->Sim.IsConfigured())
+    if (!state || !state->Sim.IsConfigured() || state->IceFraction >= 1.0f)
         return false;
     float lx = 0.0f, lz = 0.0f;
     WorldToLocalXZ(state->Snapshot, worldX, worldZ, lx, lz);
@@ -416,7 +422,7 @@ bool ShallowWaterRenderFeature::SampleSurface(uint64_t worldId,
             continue;
         float h = 0.0f, dx = 0.0f, dz = 0.0f;
         state.Sim.SampleHeightAndSlopeLocal(lx, lz, h, dx, dz);
-        const float waveScale = std::clamp(state.Snapshot.Settings.Waves, 0.0f, 1.0f);
+        const float waveScale = std::clamp(state.Snapshot.Settings.Waves, 0.0f, 1.0f) * (1.0f - state.IceFraction);
         const float worldH = state.Snapshot.Center.y + h * waveScale;
         if (!found || worldH > bestHeight)
         {
@@ -935,6 +941,17 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
             if (key.WorldId != d.View.worldId || !state.Sim.IsConfigured())
                 continue;
 
+            const auto* weather = d.Services.FindWorldWeatherWind(d.View.worldId);
+            const float ice = weather ? weather->Snow.Cover.w : 0.0f;
+            if (ice >= 1.0f && state.IceFraction < 1.0f)
+            {
+                state.Sim.Clear();
+                state.Spray.Clear();
+                state.Sim.PackHalfFloatRGBA(state.PendingRgba16f);
+                state.PackedRevision = state.Sim.Revision();
+                state.HasPrimaryBody = false;
+            }
+            state.IceFraction = ice;
             RenderGraph::RGTexture waveFieldRG{};
             if (!DeclareWaveFieldUploadLocked(d.Frame, *device, state, waveFieldRG))
                 continue;
@@ -950,6 +967,14 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
                           state.PrimaryBodyWorldPos, state.PrimaryBodyRadius,
                           *static_cast<ShallowWaterParamsGPU*>(paramsAlloc.Ptr));
 
+            auto& params = *static_cast<ShallowWaterParamsGPU*>(paramsAlloc.Ptr);
+            if (weather)
+            {
+                params.Winter = weather->Snow.Cover;
+                params.Winter.x *= weather->Snow.Optics.w;
+                params.Layers1.x *= 1.0f - params.Winter.w;
+                params.Layers1.w *= 1.0f - params.Winter.w;
+            }
             const uint32_t divs = state.Sim.Segments();
             DrawBodyItem item{};
             item.WaveFieldRG = waveFieldRG;
@@ -957,7 +982,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
             item.ParamsOff = paramsAlloc.Offset;
             item.SurfaceVertexCount = divs * divs * 6u;
 
-            if (state.Snapshot.Settings.Spray > 0.001f && state.Spray.HasVisibleGeometry())
+            if (params.Winter.w < 0.95f && state.Snapshot.Settings.Spray > 0.001f && state.Spray.HasVisibleGeometry())
             {
                 const auto sheets = state.Spray.SheetVertices();
                 if (!sheets.empty() && state.Spray.ActiveSheetCount() > 0u)
@@ -1102,7 +1127,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
          shadowArray, shadowData, fogParams, viewParams, exposureHistory,
          hasSunShadows, hasHeightFog, shadowFallbackTex, shadowSampler,
          dummyShadowBuf, dummyShadowOff, dummyFogBuf, dummyFogOff,
-         linearRepeatSampler, linearClampSampler, pointClampSampler,
+         linearClampSampler, pointClampSampler,
          vpW, vpH, surfPipeId, surfSet0Desc](RenderGraph::RGContext& ctx)
         {
             auto* dev = ctx.GetDevice();

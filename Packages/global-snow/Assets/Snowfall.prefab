@@ -1,0 +1,15 @@
+[prefab name="Snowfall" version=1]
+
+[entity id="winter"]
+Name.value = "Snowfall"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+PostProcessVolume.isGlobal = true
+PostProcessVolume.priority = 10
+PostProcessVolume.weight = 1
+SnowEffect.enabled = true
+SnowEffect.snowfall = 0.75
+SnowEffect.temperature = -6
+SnowEffect.startDepth = 0.045
+SnowEffect.maxDepth = 0.3

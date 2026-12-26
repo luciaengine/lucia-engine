@@ -28,6 +28,7 @@ layout(set = 0, binding = 8, std140) uniform ShallowWaterParams
     vec4 SkyHorizon;
     vec4 SkyZenith;
     vec4 Swells[3];
+    vec4 Winter;
 } uSW;
 
 layout(location = 0) out vec2 vUv;

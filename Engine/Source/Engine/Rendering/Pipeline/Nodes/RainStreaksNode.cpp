@@ -278,7 +278,9 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const auto* wc = ahead.Services.GetFeature<WeatherContactFeature>();
     const bool hasWeatherContacts = wc && wc->HasWorldData(ahead.View.worldId);
     const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
-    const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
+    const auto* weather = ahead.Services.FindWorldWeatherWind(ahead.View.worldId);
+    const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
+    const bool drawStreaks = drawSnow || streakRainIntensity > 0.0f;
     if (!drawStreaks && !hasWeatherContacts)
         return;
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
@@ -325,7 +327,9 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     };
 
     const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
-    const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
+    const auto* weather = rs.FindWorldWeatherWind(d.View.worldId);
+    const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
+    const bool drawStreaks = drawSnow || streakRainIntensity > 0.0f;
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
     {
@@ -484,7 +488,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
-             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount,
+             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -509,8 +513,18 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                 cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
                 cl->SetScissor(0, 0, static_cast<int32_t>(vpW), static_cast<int32_t>(vpH));
                 cl->BindDescriptorSet(0u, ds, pipe);
-                cl->SetPushConstants(pc);
-                cl->Draw(36u, instanceCount);
+                if (pc.rainIntensity > 0.0f)
+                {
+                    cl->SetPushConstants(pc);
+                    cl->Draw(36u, instanceCount);
+                }
+                if (drawSnow)
+                {
+                    auto flakes = pc;
+                    flakes.rainIntensity = -1.0f;
+                    cl->SetPushConstants(flakes);
+                    cl->Draw(36u, instanceCount);
+                }
             });
     }
 

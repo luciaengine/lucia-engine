@@ -75,7 +75,17 @@ void main()
     float filterRadius = max(vShape.x, 0.45);
     float tone = 1.0;
 
-    if (kind > 1.5)
+    if (kind > 2.5)
+    {
+        float r = length(vCoord);
+        float a = atan(vCoord.y, vCoord.x) + vEffect.z;
+        float spokes = pow(abs(cos(a * 3.0)), 9.0);
+        float arms = smoothstep(2.0, 6.0, vShape.x) / (1.0 + blurPx);
+        float falloff = mix(1.0, 0.48 + 0.5 * spokes, arms);
+        alpha = (1.0 - smoothstep(0.15, falloff, r)) * vShape.z;
+        tone = 0.62 + 0.22 * cos(vEffect.z * 2.0);
+    }
+    else if (kind > 1.5)
     {
         // Expanding ground-aligned splash ring (AllWeatherJS ring wave formula).
         float x = vCoord.x;

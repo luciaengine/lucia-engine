@@ -48,6 +48,48 @@ void main()
     vec2 id = vec2(pc.cellMinX + gl_InstanceIndex % columns,
                    pc.cellMinZ + gl_InstanceIndex / columns);
     int subQuad = gl_VertexIndex / 6;
+    if (pc.rainIntensity < 0.0)
+    {
+        // Six independent trajectories per cell. Wrap vertically in world space, outside the visible band.
+        vec2 key = id + float(subQuad) * vec2(53.3,17.7);
+        float seed = GE_RainHash(key);
+        float coverage = smoothstep(seed, seed + 0.045, RainLights.uSnowCover.y);
+        if (coverage <= 0.0)
+            return;
+        float t = pc.shaderAnimationTime;
+        vec3 camera = ViewParams.ge_cameraPosRel.xyz + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+        float phase = GE_RainHash(key + 11.0) * 6.2831853;
+        float speed = mix(0.55,1.65, GE_RainHash(key + 19.0));
+        float relativeY = mod(phase * 2.0 - t * speed - camera.y + 6.0, 12.0) - 6.0;
+        vec2 xz = (id + vec2(GE_RainHash(key + 1.0), GE_RainHash(key + 3.0))) * GE_RAIN_CELL_SIZE;
+        vec3 point = vec3(xz.x, camera.y + relativeY, xz.y);
+        vec2 wind = GE_ResolveWeatherWind(point, GE_DefaultWind()).velocity.xz;
+        point.xz += 0.27 * vec2(sin(t * 1.1 + phase), cos(t * 1.31 + phase))
+                  + 0.08 * vec2(cos(phase + t * 2.7),sin(phase + t * 2.1))
+                  - clamp(wind,vec2(-4.0),vec2(4.0)) * (0.57 * sin(phase - t * speed * 0.35));
+        float d = length(point - camera);
+        if (d > 11.8 || GE_RainSheltered(point))
+            return;
+        vPositionRel = point - GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+        vec4 clip = Project(vPositionRel);
+        if (clip.w < 0.12)
+            return;
+        vec2 dims = vec2(textureSize(uSceneColor, 0));
+        float focal = 0.5 * dims.y * abs(ViewParams.ge_proj[1][1]);
+        float blur = ComputeDefocusPx(clip.w, focal);
+        float radius = RainLights.uSnowOptics.x * mix(0.38,0.95,GE_RainHash(key + 35.0)) * focal / clip.w;
+        float pixels = clamp(radius + blur, 0.85, 30.0);
+        float fade = smoothstep(0.12,0.6,d) * (1.0 - smoothstep(7.5,11.8,d))
+                   * (1.0 - smoothstep(4.6,6.0,abs(relativeY)));
+        const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+        vCoord = quad[gl_VertexIndex % 6];
+        vShape = vec4(pixels, 0.0, coverage * fade * min(1.0, radius*radius/(pixels*pixels)), clip.w);
+        vEffect = vec4(blur, 3.0, phase + t * (seed - 0.5), 1.0);
+        vFragViewDist = clip.w;
+        clip.xy += vCoord * (2.0 * pixels / dims) * clip.w;
+        gl_Position = clip;
+        return;
+    }
     bool splash = (subQuad == 1);
     bool ring = (subQuad == 5);
     int layer = (subQuad >= 2 && subQuad <= 4) ? (subQuad - 1) : 0;

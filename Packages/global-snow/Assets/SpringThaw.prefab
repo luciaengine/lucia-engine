@@ -1,0 +1,15 @@
+[prefab name="SpringThaw" version=1]
+
+[entity id="winter"]
+Name.value = "SpringThaw"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+PostProcessVolume.isGlobal = true
+PostProcessVolume.priority = 10
+PostProcessVolume.weight = 1
+SnowEffect.enabled = true
+SnowEffect.snowfall = 0
+SnowEffect.temperature = 6
+SnowEffect.startDepth = 0.15
+SnowEffect.maxDepth = 0.3

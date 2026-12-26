@@ -2,6 +2,7 @@
 
 #include "Types/Types.h"
 #include "Engine/Weather/RainShelter.h"
+#include "Engine/Weather/Snowpack.h"
 #include "Rendering/Core/WindVolumeGPU.h"
 #include <vector>
 
@@ -50,9 +51,10 @@ struct alignas(16) WeatherWindGPU
     Mathematics::Vector4 Climate{}; // rain, surface wetness, snow, manager present
     WeatherWindVolumeGPU Volumes[kMaxWeatherWindVolumes]{};
     RainShelterGPU Shelter{};
+    SnowGPU Snow{};
 };
 static_assert(sizeof(WeatherWindVolumeGPU) == 112);
-static_assert(sizeof(WeatherWindGPU) == 3616 + sizeof(RainShelterGPU));
+static_assert(sizeof(WeatherWindGPU) == 3616 + sizeof(RainShelterGPU) + sizeof(SnowGPU));
 
 class WindVolumeResolver
 {

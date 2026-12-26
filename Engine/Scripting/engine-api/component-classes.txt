@@ -149,6 +149,7 @@ SkyScalarCubicBezier: element struct, mirrored inside its owner
 SkyScalarDayKeys: element struct, mirrored inside its owner
 SkyVec3DayKeys: element struct, mirrored inside its owner
 Skybox: game data, a full mirror
+SnowEffect: game data, a full mirror
 SpatialGridMover: game data, a full mirror
 SpatialGridSettings: game data, a full mirror
 SplineComponent: game data, a full mirror

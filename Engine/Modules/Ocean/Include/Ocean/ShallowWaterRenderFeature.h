@@ -81,8 +81,9 @@ struct alignas(16) ShallowWaterParamsGPU
     Mathematics::Vector4 SkyHorizon{0.48f, 0.58f, 0.66f, 1.0f};
     Mathematics::Vector4 SkyZenith{0.16f, 0.29f, 0.48f, 1.0f};
     Mathematics::Vector4 Swells[kShallowWaterSwellCount]{};
+    Mathematics::Vector4 Winter{};
 };
-static_assert(sizeof(ShallowWaterParamsGPU) == 22u * 16u,
+static_assert(sizeof(ShallowWaterParamsGPU) == 23u * 16u,
               "ShallowWaterParamsGPU must match std140 ShallowWaterParams block");
 
 // Standalone interactive Shallow Water render feature (adapted from dxu/water-shader-lab):
@@ -142,6 +143,7 @@ private:
         std::string TextureName;
         Rendering::TextureHandle LastPhysicalHandle{};
         float Accumulator = 0.0f;
+        float IceFraction = 0.0f;
         float AmbientSplashTimer = 0.0f;
         uint32_t SplashNumber = 0u;
         bool HasPrimaryBody = false;
