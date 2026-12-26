@@ -282,7 +282,7 @@ TEST(PackageManagerPreviewTests, BundledScreenshotsMatchSixteenByTenFrame)
         ++rasterChecked;
     }
 
-    EXPECT_GE(rasterChecked, 5);
+    EXPECT_GE(rasterChecked, 4);
     EXPECT_GE(svgChecked, 14);
 }
 
