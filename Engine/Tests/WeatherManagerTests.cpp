@@ -506,6 +506,14 @@ TEST(GlobalSnow, CapsRaiseTheProfileAndDoNotCrossAirBetweenLedges)
     // Each connected shelf produces one closed surface (two sphere topologies).
     EXPECT_EQ(canopy.Indices.size() / 3 + 8, 2 * canopy.Vertices.size());
     EXPECT_EQ(canopy.Color0.size(), 4 * canopy.Vertices.size());
+    for (const auto& v : canopy.Vertices)
+    {
+        const float support = 0.2f * v.Position[2];
+        EXPECT_NEAR(v.Position[1], support, 0.055f);
+        EXPECT_FLOAT_EQ(v.TexCoords[1], 1.0f);
+    }
+    for (const auto& v : cap.Vertices)
+        EXPECT_FLOAT_EQ(v.TexCoords[1], 0.0f);
     for (auto index : canopy.Indices)
         ASSERT_LT(index, canopy.Vertices.size());
     for (auto& vertex : source.Vertices)

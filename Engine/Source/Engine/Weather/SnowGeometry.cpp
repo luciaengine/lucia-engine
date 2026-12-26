@@ -197,6 +197,30 @@ struct SnowVolume
         return glm::smoothstep(3.5f, 6.8f, support) * (0.65f + 0.35f * center.Strength);
     }
 
+    // Estimate the tangent of this spray from the nearest supported height
+    // on either side. Ignore hits on a different tier of the canopy.
+    float SpraySlope(int i, int stride, float hit) const
+    {
+        float rise = 0;
+        int count = 0;
+        for (int side : {-1, 1})
+        {
+            float nearest = 2 * Cell;
+            for (int row = -2; row <= 2; ++row)
+            {
+                const float delta = Hits[i + side * stride + row * Width] - hit;
+                if (std::abs(delta) < std::abs(nearest))
+                    nearest = delta;
+            }
+            if (std::abs(nearest) < 1.5f * Cell)
+            {
+                rise += nearest * side;
+                ++count;
+            }
+        }
+        return count ? rise / (Cell * count) : 0;
+    }
+
     void Accumulate(bool foliage)
     {
         for (int z = 7; z < Width - 7; ++z)
@@ -215,20 +239,25 @@ struct SnowVolume
                     // spray, then let some of the snowfall reach lower levels.
                     Vector3 support(Origin.x + x * Cell, hit, Origin.z + z * Cell);
                     if (foliage)
-                        support.y -= 1.28f * Cell;
+                        support.y -= 0.52f * Cell;
                     const float variation = std::sin(3.2f * support.x + 2.7f * support.z + support.y) *
                                             std::cos(5.3f * support.z - 1.7f * support.y);
-                    const float amount = exposure * (1 + (foliage ? 0.40f : 0.16f) * variation);
+                    const int index = x + Width * (y + Height * z);
+                    const float slopeX = foliage ? SpraySlope(index, 1, hit) : 0;
+                    const float slopeZ = foliage ? SpraySlope(index, Width * Height, hit) : 0;
+                    const float slope = slopeX * slopeX + slopeZ * slopeZ;
+                    const float retention = 1 - 0.68f * glm::smoothstep(0.45f, 1.8f, slope);
+                    const float amount = exposure * (foliage ? retention * (1.44f + 0.39f * variation) : 1 + 0.16f * variation);
                     const float center = (support.y - Origin.y) / Cell + (foliage ? 0.25f : 1.05f);
-                    const float radius = foliage ? 2.62f : 3.1f;
-                    const float thickness = foliage ? 2.47f : 3.5f;
+                    const float radius = foliage ? 1.76f : 3.1f;
+                    const float thickness = foliage ? 1.55f : 3.5f;
                     // Reconstruct a continuous density from neighboring samples,
                     // retaining their weighted support positions for the thaw.
                     for (int dz = -3; dz <= 3; ++dz)
                         for (int dy = -4; dy <= 5; ++dy)
                             for (int dx = -3; dx <= 3; ++dx)
                             {
-                                const float h = (y + dy - center) / thickness;
+                                const float h = (y + dy - center - std::clamp(dx * slopeX + dz * slopeZ, -1.5f, 1.5f)) / thickness;
                                 const float k = 1 - (dx * dx + dz * dz) / (radius * radius) - h * h;
                                 if (k <= 0)
                                     continue;
@@ -240,7 +269,7 @@ struct SnowVolume
                     if (!foliage)
                         break;
                     last = y;
-                    exposure *= 0.57f;
+                    exposure *= 0.46f;
                     if (exposure < 0.13f)
                         break;
                 }
@@ -278,7 +307,7 @@ struct SnowVolume
         }
     }
 
-    void Extract(CoverBuilder& cover) const
+    void Extract(CoverBuilder& cover, bool foliage) const
     {
         // Surface nets: share one vertex per intersected cell. An edge that
         // changes sign connects the four surrounding cells in cyclic order.
@@ -319,10 +348,19 @@ struct SnowVolume
                         }
                     }
                     const auto location = glm::vec3(x, y, z) + sum / float(hits);
-                    const auto p = Origin + Vector3(location.x, location.y, location.z) * Cell;
-                    const auto delta = p - moment * (1 / total);
+                    const auto support = moment * (1 / total);
+                    auto delta = Origin + Vector3(location.x, location.y, location.z) * Cell - support;
+                    // Bound the overhang in meters even on large trees. Collapse
+                    // toward the sloping support rather than a horizontal plane.
+                    if (foliage)
+                    {
+                        delta.x *= 0.62f;
+                        delta.z *= 0.62f;
+                        delta.y *= std::min(0.52f, 0.032f / Cell);
+                    }
+                    const auto p = support + delta;
                     ids[i] = static_cast<uint32>(cover.Result.Vertices.size());
-                    cover.Point(p, Vector3(normal.x, normal.y, normal.z), delta.y, 1);
+                    cover.Point(p, Vector3(normal.x, normal.y, normal.z), delta.y, foliage ? 1 : 0);
                     // Collapse toward the supporting sprays during a thaw.
                     for (float c : {delta.x, delta.z})
                         cover.Result.Color0.push_back(0.5f + 0.5f * std::clamp(c, -1.0f, 1.0f));
@@ -420,7 +458,7 @@ Mesh BuildSnowCover(const Mesh& source, const Mathematics::Matrix3x3& basis, boo
     }
     volume.Accumulate(foliage);
     volume.ResolveDiagonals();
-    volume.Extract(cover);
+    volume.Extract(cover, foliage);
     cover.Smooth();
     if (foliage && cover.Result.Vertices.size() < 120000)
         cover.Refine();
