@@ -907,9 +907,9 @@ std::vector<Editor::VirtualLibraryContextAction> ProcThreeTreeVirtualLibrary::Ge
                     Logger::Log::Warning("Preset Library: {}", summary.Message);
             };
         };
-        actions.push_back({"Bake Material (512px)", false, makeBake(512u)});
-        actions.push_back({"Bake Material (1024px)", false, makeBake(1024u)});
-        actions.push_back({"Bake Material (2048px)", false, makeBake(2048u)});
+        actions.push_back({"Save PBR Material to Project Assets (512px)", false, makeBake(512u)});
+        actions.push_back({"Save PBR Material to Project Assets (1024px)", false, makeBake(1024u)});
+        actions.push_back({"Save PBR Material to Project Assets (2048px)", false, makeBake(2048u)});
         actions.push_back({"Apply to Selected Tree/Rock", true, [matName]() {
             ApplyMaterialToSelectedTreeOrRock(matName, 512u, 1u);
         }});

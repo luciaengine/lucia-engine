@@ -601,7 +601,7 @@ ExportOutputSummary ProcThreeTreeAssetExporter::BakeMatsynthMaterial(const std::
         if (customOutDir.empty())
             Editor::EditorSceneCommands::Get().RegisterImportedAssets({matPath});
         summary.Success = true;
-        summary.Message = "Baked " + displayName + " (" + std::to_string(clampedSize) + "px) to " +
+        summary.Message = "Saved PBR material " + displayName + " (" + std::to_string(clampedSize) + "px) to " +
                           summary.OutputDirectory.string();
     }
     else
