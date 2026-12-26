@@ -160,8 +160,11 @@ bool SurfaceBlendFeature::EnsureResources(IDevice& device)
                 return;
             for (auto& binding : layout.bindings)
             {
-                if (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture)
+                if ((binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture) &&
+                    !binding.imageIsUnsignedInteger && !binding.imageIsDepth && !binding.imageMultisample)
+                {
                     binding.imageFilterableFloat = true;
+                }
             }
             outLayout = layout;
         };

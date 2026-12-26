@@ -9,7 +9,9 @@
 #include "ECS/ECS.h"
 #include "ECS/ECSTemplates.h"
 #include "EditorChangeNotifications.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Input/KeyCodes.h"
+#include "Picking/ScenePick.h"
 #include "Scene/SceneRaycast.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewEvents.h"
@@ -244,7 +246,7 @@ public:
         auto& world = m_View.GetWorld();
         Scene::PickOptions options;
         options.WaitForMeshBvh = event.phase == PointerPhase::Down;
-        const auto result = Scene::RaycastScene(event.Ray, world, options);
+        const auto result = Editor::Picking::PickScene(event.Ray, world, options);
         if (!result.Hit || result.Best.MeshBvhPending)
         {
             m_Hover.reset();
@@ -252,8 +254,11 @@ public:
         }
         m_Hover = result.Best;
         const ECS::EntityHandle host = ResolveAgingHost(world, m_Hover->Entity);
+        Engine::Renderer::ExternalProceduralMeshInfo extInfo{};
         if (!world.IsValid(host) ||
-            (!world.HasComponent<Components::MeshRenderer>(host) && !world.HasComponent<Components::Terrain>(host)))
+            (!world.HasComponent<Components::MeshRenderer>(host) &&
+             !world.HasComponent<Components::Terrain>(host) &&
+             !Engine::Renderer::ResolveExternalCpuMesh(world, host, extInfo)))
             return;
 
         if (event.phase == PointerPhase::Down && event.button == PointerButton::Left)

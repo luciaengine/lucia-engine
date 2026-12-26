@@ -1251,57 +1251,58 @@ void RegisterTerrainInspector()
                 }
             };
 
-            InspectorUI::AddActionButtonRow(
-                erosion, "Presets",
+            static const std::vector<Dropdown::Option> kErosionPresetOptions = {
+                {"", "Select Preset..."},
+                {"light", "Light Erosion"},
+                {"gullies", "River Gullies"},
+                {"thermal", "Thermal Smooth"},
+            };
+            auto* presetDD = InspectorUI::AddDropdownRow(
+                erosion, "Erosion Preset", kErosionPresetOptions, 0,
+                "Choose an erosion preset to run hydraulic droplets and/or talus smoothing.");
+            const UIElement::WeakRef<Dropdown> presetRef = UIElement::MakeWeakRef(presetDD);
+            presetDD->SetOnValueChanged([runErosion, presetRef](const std::string& value) {
+                if (value == "light")
                 {
-                    {
-                        "Light Erosion",
-                        "Run gentle hydraulic droplets and light talus smoothing.",
-                        [runErosion]()
-                        {
-                            TerrainECS::Erosion::HydraulicErosionParams h{};
-                            h.DropletCount = 15000u;
-                            h.ErodeSpeed = 0.04f;
-                            h.DepositSpeed = 0.05f;
-                            TerrainECS::Erosion::ThermalErosionParams th{};
-                            th.Iterations = 12u;
-                            th.TalusAngleDegrees = 38.0f;
-                            th.Strength = 0.35f;
-                            runErosion(h, th, "Light Erosion");
-                        },
-                    },
-                    {
-                        "River Gullies",
-                        "Carve pronounced drainage gullies and blend sediment/rock splat weights.",
-                        [runErosion]()
-                        {
-                            TerrainECS::Erosion::HydraulicErosionParams h{};
-                            h.DropletCount = 45000u;
-                            h.ErodeSpeed = 0.08f;
-                            h.DepositSpeed = 0.06f;
-                            h.SedimentCapacityFactor = 3.0f;
-                            TerrainECS::Erosion::ThermalErosionParams th{};
-                            th.Iterations = 18u;
-                            th.TalusAngleDegrees = 35.0f;
-                            th.Strength = 0.45f;
-                            runErosion(h, th, "River Gullies");
-                        },
-                    },
-                    {
-                        "Thermal Smooth",
-                        "Relax steep slopes toward a 30 degree angle of repose.",
-                        [runErosion]()
-                        {
-                            TerrainECS::Erosion::HydraulicErosionParams h{};
-                            h.DropletCount = 0u;
-                            TerrainECS::Erosion::ThermalErosionParams th{};
-                            th.Iterations = 40u;
-                            th.TalusAngleDegrees = 30.0f;
-                            th.Strength = 0.55f;
-                            runErosion(h, th, "Thermal Smooth");
-                        },
-                    },
-                });
+                    TerrainECS::Erosion::HydraulicErosionParams h{};
+                    h.DropletCount = 15000u;
+                    h.ErodeSpeed = 0.04f;
+                    h.DepositSpeed = 0.05f;
+                    TerrainECS::Erosion::ThermalErosionParams th{};
+                    th.Iterations = 12u;
+                    th.TalusAngleDegrees = 38.0f;
+                    th.Strength = 0.35f;
+                    runErosion(h, th, "Light Erosion");
+                }
+                else if (value == "gullies")
+                {
+                    TerrainECS::Erosion::HydraulicErosionParams h{};
+                    h.DropletCount = 45000u;
+                    h.ErodeSpeed = 0.08f;
+                    h.DepositSpeed = 0.06f;
+                    h.SedimentCapacityFactor = 3.0f;
+                    TerrainECS::Erosion::ThermalErosionParams th{};
+                    th.Iterations = 18u;
+                    th.TalusAngleDegrees = 35.0f;
+                    th.Strength = 0.45f;
+                    runErosion(h, th, "River Gullies");
+                }
+                else if (value == "thermal")
+                {
+                    TerrainECS::Erosion::HydraulicErosionParams h{};
+                    h.DropletCount = 0u;
+                    TerrainECS::Erosion::ThermalErosionParams th{};
+                    th.Iterations = 40u;
+                    th.TalusAngleDegrees = 30.0f;
+                    th.Strength = 0.55f;
+                    runErosion(h, th, "Thermal Smooth");
+                }
+                if (!value.empty())
+                {
+                    if (Dropdown* dd = presetRef.Get())
+                        dd->SetSelectedIndexWithoutNotify(0);
+                }
+            });
         }
 
         // ---- Rendering ----
@@ -1804,6 +1805,17 @@ void RegisterTerrainInspector()
             "the most frame time; 0 draws every blade. Lower it if the far grass looks thin or washed "
             "out. With several grass terrains in the scene, the lowest value applies to all.",
             {}, 0.0f, 1.0f);
+
+        AddToggleRow(advanced, "Distant Grass", grass->DistantGrass,
+            [w, e, n](bool enabled) {
+                if (const auto* comp = w->GetComponent<Components::TerrainGrass>(e))
+                {
+                    Components::TerrainGrass updated = *comp;
+                    updated.DistantGrass = enabled;
+                    Editor::CommitComponentUpdate(w, e, n, updated);
+                }
+            },
+            "Extend world-anchored procedural meadow grass from Range to the horizon.");
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
             advanced, "Placement Seed", grass->PlacementSeed, w, e, n,

@@ -1,6 +1,8 @@
 #include "ProcThreeTreeService.h"
 
+#include "Components/Transform.h"
 #include "Core/Engine.h"
+#include "ECS/Entity.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -16,6 +18,7 @@
 #include "Types/Fnv1a.h"
 #include "Types/StringId.h"
 
+#include <glm/geometric.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -1195,6 +1198,10 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
 
     auto& meshes = m_RenderServices->GetMeshGPURegistry();
     variant.Combined = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 0u}, asset.Combined, true);
+    if (!asset.Combined.Vertices.empty() && !asset.Combined.Indices.empty())
+        variant.CpuSurfaceMesh = std::make_shared<Mesh>(asset.Combined);
+    else
+        variant.CpuSurfaceMesh.reset();
     variant.Wood = {};
     variant.CutWood = {};
     variant.Foliage = {};
@@ -1405,6 +1412,7 @@ void ProcThreeTreeService::FreeVariantResources(Engine::Renderer::RenderServices
     variant.Wood = {};
     variant.CutWood = {};
     variant.Foliage = {};
+    variant.CpuSurfaceMesh.reset();
 }
 
 std::optional<ProcThreeTreeRuntimeState> ProcThreeTreeService::FindRuntime(uint64_t worldId,
@@ -1428,6 +1436,80 @@ void ProcThreeTreeService::EraseRuntime(uint64_t worldId, ECS::EntityHandle enti
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_Runtimes.erase(RuntimeKey{worldId, entity.Bits()});
+}
+
+bool ProcThreeTreeService::ResolveExternalMesh(ECS::World& world, ECS::EntityHandle entity,
+                                               std::shared_ptr<const Mesh>& outMesh,
+                                               GUID& outGuid,
+                                               uint64_t& outGeometryRevision,
+                                               bool& outIsTreeOrFoliage,
+                                               float& outLocalRadius) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const RuntimeKey key{world.GetWorldId(), entity.Bits()};
+    auto it = m_Runtimes.find(key);
+    if (it == m_Runtimes.end())
+        return false;
+    const ProcThreeTreeRuntimeState& state = it->second;
+    const ProcThreeTreeVariant* variant = nullptr;
+    if (state.IsPreview)
+    {
+        if (auto pit = m_PreviewVariants.find(key); pit != m_PreviewVariants.end())
+            variant = &pit->second;
+    }
+    if (!variant && state.VariantHash != 0)
+        variant = m_Variants.Find(state.VariantHash);
+    if (!variant || !variant->CpuSurfaceMesh || variant->CpuSurfaceMesh->Indices.empty())
+        return false;
+    outMesh = variant->CpuSurfaceMesh;
+    outGuid = state.MeshGuid.IsNull() ? variant->MeshKey : state.MeshGuid;
+    outGeometryRevision = variant->GeometryHash;
+    outIsTreeOrFoliage = !variant->IsGrassTile;
+    const float extLen = variant->Bounds.halfExtents.Length();
+    outLocalRadius = (std::isfinite(extLen) && extLen > 0.05f) ? extLen : 0.5f;
+    return true;
+}
+
+void ProcThreeTreeService::CollectSurfaceBlendInstances(
+    ECS::World& world,
+    std::vector<std::tuple<ECS::EntityHandle, uint32_t, bool, float>>& outInstances) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const uint64_t worldId = world.GetWorldId();
+    constexpr uint32_t kInvalid = Rendering::GPUScene::kInvalidInstanceIndex;
+    for (const auto& [key, state] : m_Runtimes)
+    {
+        if (key.WorldId != worldId)
+            continue;
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(key.EntityBits);
+        if (!world.IsValid(entity))
+            continue;
+        const ProcThreeTreeVariant* variant = nullptr;
+        if (state.IsPreview)
+        {
+            if (auto pit = m_PreviewVariants.find(key); pit != m_PreviewVariants.end())
+                variant = &pit->second;
+        }
+        if (!variant && state.VariantHash != 0)
+            variant = m_Variants.Find(state.VariantHash);
+        const bool isTree = variant ? !variant->IsGrassTile : true;
+        float radius = (variant && variant->Bounds.halfExtents.Length() > 0.05f)
+                           ? variant->Bounds.halfExtents.Length()
+                           : 0.5f;
+        if (const auto* wt = world.GetComponent<Components::WorldTransform>(entity))
+        {
+            const auto& b = wt->Basis.GetGLM();
+            const float sx = glm::length(b[0]);
+            const float sy = glm::length(b[1]);
+            const float sz = glm::length(b[2]);
+            radius *= std::max({sx, sy, sz, 0.001f});
+        }
+        for (uint32_t idx : {state.WoodInstanceIndex, state.CutWoodInstanceIndex, state.FoliageInstanceIndex})
+        {
+            if (idx != kInvalid)
+                outInstances.emplace_back(entity, idx, isTree, radius);
+        }
+    }
 }
 
 void ReleaseCollider(ProcThreeTreeRuntimeState& state)

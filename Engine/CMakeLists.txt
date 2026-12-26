@@ -540,6 +540,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/DDGIProbeFeature.cpp
 	Source/Engine/Rendering/VariableRateShadingFeature.cpp
 	Source/Engine/Rendering/SubsurfaceScatteringFeature.cpp
+	Source/Engine/Rendering/ExternalProceduralProviders.cpp
 	Source/Engine/Rendering/SurfaceBlend.cpp
 	Source/Engine/Rendering/SurfaceBlendBridgeGeometry.cpp
 	Source/Engine/Rendering/SurfaceBlendFeature.cpp

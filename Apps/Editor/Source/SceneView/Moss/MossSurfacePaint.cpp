@@ -13,10 +13,12 @@
 #include "ECS/ECSTemplates.h"
 #include "EditorChangeNotifications.h"
 #include "Engine/Build/CancellableShellProcess.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
+#include "Picking/ScenePick.h"
 #include "Platform/Process.h"
 #include "Scene/SceneRaycast.h"
 #include "SceneView/Moss/MossBakeQueue.h"
@@ -27,8 +29,11 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
+#include <mutex>
 #include <nlohmann/json.hpp>
+#include <unordered_map>
 
 namespace GameEngine::Editor
 {
@@ -83,7 +88,11 @@ struct SurfaceBake
             return;
         auto& world = *ECS::World::FindLiveWorld(Run.WorldId);
         auto* rock = world.GetComponent<Components::MeshRenderer>(Receiver);
-        if (!rock || rock->modelAssetGuid.ToGuid() != Rock)
+        Engine::Renderer::ExternalProceduralMeshInfo extRock{};
+        const bool isExternalRock = !rock && Engine::Renderer::ResolveExternalCpuMesh(world, Receiver, extRock);
+        if ((rock && rock->modelAssetGuid.ToGuid() != Rock)
+            || (!rock && (!isExternalRock || extRock.MeshGuid != Rock))
+            || (!rock && !isExternalRock))
             return;
         if (active)
         {
@@ -152,19 +161,37 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     auto& world = view.GetWorld();
     const auto* renderer = world.GetComponent<Components::MeshRenderer>(receiver);
     const auto* host = world.GetComponent<Components::WorldTransform>(receiver);
-    if (!renderer || !host)
+    if (!host)
         return;
     auto& engine = EngineCore::GetInstance();
     auto& assets = engine.GetAssetManager();
-    const auto guid = renderer->modelAssetGuid.ToGuid();
-    const auto asset = assets.GetAsset(guid);
-    const auto* model = dynamic_cast<const ModelAsset*>(asset.get());
-    const Mesh* mesh = Engine::Renderer::PrimitiveGenerator::CachedMeshByGuid(guid);
-    if (!mesh && model && model->IsLoaded())
+    GUID guid{};
+    uint64_t geometryRevision = 0u;
+    const ModelAsset* model = nullptr;
+    SharedPtr<Asset> asset;
+    const Mesh* mesh = nullptr;
+    if (renderer)
     {
-        const auto submesh = Engine::Renderer::ResolveSubmeshIndex(guid, *model, *renderer);
-        if (submesh < model->GetMeshCount())
-            mesh = &model->GetMesh(submesh);
+        guid = renderer->modelAssetGuid.ToGuid();
+        asset = assets.GetAsset(guid);
+        model = dynamic_cast<const ModelAsset*>(asset.get());
+        mesh = Engine::Renderer::PrimitiveGenerator::CachedMeshByGuid(guid);
+        if (!mesh && model && model->IsLoaded())
+        {
+            const auto submesh = Engine::Renderer::ResolveSubmeshIndex(guid, *model, *renderer);
+            if (submesh < model->GetMeshCount())
+                mesh = &model->GetMesh(submesh);
+        }
+    }
+    if (!mesh)
+    {
+        Engine::Renderer::ExternalProceduralMeshInfo extInfo{};
+        if (Engine::Renderer::ResolveExternalCpuMesh(world, receiver, extInfo) && extInfo.CpuMesh)
+        {
+            mesh = extInfo.CpuMesh.get();
+            guid = extInfo.MeshGuid;
+            geometryRevision = extInfo.GeometryRevision;
+        }
     }
     if (!mesh || mesh->Indices.empty())
         return;
@@ -212,19 +239,55 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     }
     else
     {
-        auto& positions = request["position"] = nlohmann::json::array();
-        for (const auto& vertex : mesh->Vertices)
+        // Cache transformed mesh geometry per (guid, revision, basis) so repeated brush dabs
+        // avoid re-serializing dense meshes across the Node IPC boundary.
+        static std::mutex s_MeshCacheMutex;
+        static std::unordered_map<std::string, std::filesystem::path> s_MeshCachePaths;
+        std::string cacheKey = guid.ToString() + "#" + std::to_string(geometryRevision);
+        const auto& hostBasis = host->Basis.GetGLM();
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                cacheKey += "," + std::to_string(static_cast<int>(std::lround(hostBasis[i][j] * 1000.0f)));
+        std::filesystem::path cachedMeshPath;
         {
-            const auto p = host->Basis.GetGLM() * glm::vec3(vertex.Position[0], vertex.Position[1], vertex.Position[2]);
-            positions.push_back(p.x);
-            positions.push_back(p.y);
-            positions.push_back(p.z);
+            std::lock_guard<std::mutex> lock(s_MeshCacheMutex);
+            auto it = s_MeshCachePaths.find(cacheKey);
+            std::error_code cacheEc;
+            if (it != s_MeshCachePaths.end() && std::filesystem::exists(it->second, cacheEc))
+            {
+                cachedMeshPath = it->second;
+            }
+            else
+            {
+                nlohmann::json meshJson;
+                auto& positions = meshJson["position"] = nlohmann::json::array();
+                for (const auto& vertex : mesh->Vertices)
+                {
+                    const auto p = hostBasis * glm::vec3(vertex.Position[0], vertex.Position[1], vertex.Position[2]);
+                    positions.push_back(p.x);
+                    positions.push_back(p.y);
+                    positions.push_back(p.z);
+                }
+                auto indices = mesh->Indices;
+                if (glm::determinant(hostBasis) < 0)
+                    for (size_t i = 0; i + 2 < indices.size(); i += 3)
+                        std::swap(indices[i + 1], indices[i + 2]);
+                meshJson["indices"] = std::move(indices);
+                const auto path = std::filesystem::temp_directory_path() /
+                                  ("lucia-moss-mesh-" + GUID::Generate().ToString() + ".json");
+                std::ofstream out(path, std::ios::binary);
+                out << meshJson;
+                if (out)
+                {
+                    cachedMeshPath = path;
+                    s_MeshCachePaths[cacheKey] = path;
+                }
+            }
         }
-        auto indices = mesh->Indices;
-        if (glm::determinant(host->Basis.GetGLM()) < 0)
-            for (size_t i = 0; i + 2 < indices.size(); i += 3)
-                std::swap(indices[i + 1], indices[i + 2]);
-        request["indices"] = std::move(indices);
+        if (!cachedMeshPath.empty())
+            request["meshFile"] = PathToUtf8(cachedMeshPath);
+        else
+            return;
     }
     auto& stamps = request["stamps"] = nlohmann::json::array();
     for (const auto& dab : dabs)
@@ -255,7 +318,7 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
             Scene::PickOptions options;
             options.RestrictToEntity = receiver;
             options.MaxDistance = .008f;
-            const auto pick = Scene::RaycastScene({dab.Pose.Position + normal * .004f, normal * -1.0f}, world, options);
+            const auto pick = Editor::Picking::PickScene({dab.Pose.Position + normal * .004f, normal * -1.0f}, world, options);
             if (pick.Hit && pick.Best.TriangleIndex < mesh->Indices.size() / 3)
                 stamp["face"] = pick.Best.TriangleIndex;
         }
@@ -272,7 +335,7 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     result->Changes = view.GetChangeNotifications();
     result->Directory = directory;
     view.GetUndoRedoService()->Execute(std::make_unique<SurfaceBakeCommand>(result));
-    QueueMossBake(world.GetWorldId(), [request = std::move(request), directory, script, result, dabs = std::move(dabs)]() -> std::function<void()>
+    QueueMossBake(world.GetWorldId(), receiver.Bits(), [request = std::move(request), directory, script, result, dabs = std::move(dabs)]() -> std::function<void()>
                   {
     const BakeRequest scratch{std::filesystem::temp_directory_path() / ("lucia-moss-" + GUID::Generate().ToString() + ".json")};
     {

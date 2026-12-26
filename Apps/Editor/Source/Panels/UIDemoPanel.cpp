@@ -6,11 +6,15 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "AssetCore/AssetTypes.h"
+#include "Inspectors/InspectorUIHelpers.h"
 #include "Logger/Logger.h"
 #include "UI/Controls/Checkbox.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/MarkdownText.h"
+#include "UI/Controls/Slider.h"
 #include "UI/Controls/Toggle.h"
+#include "UI/InspectorSection.h"
 #include "UI/UIManager.h"
 #include "UI/UIElement.h"
 #include "UI/Assets/UILayoutAsset.h"
@@ -204,6 +208,51 @@ void UIDemoPanel::RefreshControlPointers()
     m_Toggle         = dynamic_cast<Toggle*>(FindById("UIDemoToggle"_sid));
     m_UiDropdown     = dynamic_cast<Dropdown*>(FindById("UIDemoDropdownUi"_sid));
     m_NativeDropdown = dynamic_cast<Dropdown*>(FindById("UIDemoDropdownNative"_sid));
+
+    if (auto* md = dynamic_cast<MarkdownText*>(FindById("UIDemoMarkdown"_sid)))
+    {
+        md->SetMarkdown(
+            "**Rich Markdown Control**\n\n"
+            "- Supports *emphasis*, `inline code`, and lists.\n"
+            "- Scrolls inside the shared `ScrollView` alongside `InspectorSection` foldouts.");
+    }
+
+    if (auto* sectionsHost = FindById("UIDemoInspectorSections"_sid);
+        sectionsHost && sectionsHost->GetChildren().empty())
+    {
+        auto primary = std::make_unique<InspectorSection>("Transform (Inspector Foldout)");
+        primary->SetHeaderBadge("Sample", "Matches InspectorSection chrome", InspectorSection::BadgeKind::Neutral);
+        primary->SetOverridden(true);
+        primary->SetShowEnabledToggle(true);
+        primary->SetEnabled(true);
+        UIElement* primaryBody = primary->GetContentRoot();
+        InspectorUI::AddInfoCard(
+            primaryBody,
+            "Built with the live InspectorSection widget: click the header or bottom chevron to collapse.");
+        static const std::vector<Dropdown::Option> kSpaceOptions = {
+            {"0", "World"},
+            {"1", "Local"},
+        };
+        InspectorUI::AddDropdownRow(primaryBody, "Space", kSpaceOptions, 0,
+                                    "Standard inspector dropdown row inside an InspectorSection.");
+        sectionsHost->AddChild(std::move(primary));
+
+        auto secondary = std::make_unique<InspectorSection>("Rendering (Collapsed Default)");
+        secondary->SetShowEnabledToggle(true);
+        secondary->SetEnabled(false);
+        secondary->SetCollapsed(true);
+        secondary->SetHeaderBadge("Override", "Example override badge", InspectorSection::BadgeKind::Override);
+        UIElement* secBody = secondary->GetContentRoot();
+        auto toggle = std::make_unique<Toggle>();
+        toggle->SetChecked(true);
+        secBody->AddChild(std::move(toggle));
+        auto slider = std::make_unique<Slider>();
+        slider->SetMin(0.0f);
+        slider->SetMax(1.0f);
+        slider->SetValue(0.6f);
+        secBody->AddChild(std::move(slider));
+        sectionsHost->AddChild(std::move(secondary));
+    }
 }
 
 } // namespace GameEngine

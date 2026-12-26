@@ -384,6 +384,7 @@ const FlatMap<std::string, GrassBoolMember>& BoolFieldMap()
     static const FlatMap<std::string, GrassBoolMember> kMap =
         MakeFieldMap<GrassBoolMember>({
         {"texturegrass", &Components::TerrainGrass::TextureGrass},
+        {"distantgrass", &Components::TerrainGrass::DistantGrass},
         {"usesplatrootcolor", &Components::TerrainGrass::UseSplatRootColor},
         {"colorusesplatrootcolor", &Components::TerrainGrass::UseSplatRootColor},
     });
@@ -614,6 +615,7 @@ std::string SerializeTerrainGrassRecipe(const Components::TerrainGrass& grass, c
         {"range", grass.Range},
         {"densityFalloff", grass.DensityFalloff},
         {"farThinning", grass.FarThinning},
+        {"distantGrass", grass.DistantGrass},
         {"placementSeed", grass.PlacementSeed},
         {"layerIndex", grass.LayerIndex},
         {"maskThreshold", grass.MaskThreshold},

@@ -140,6 +140,7 @@ public:
         outLines.push_back("TerrainGrass.range = " + FormatFloat(c->Range));
         outLines.push_back("TerrainGrass.densityFalloff = " + FormatFloat(c->DensityFalloff));
         outLines.push_back("TerrainGrass.farThinning = " + FormatFloat(c->FarThinning));
+        outLines.push_back(std::string("TerrainGrass.distantGrass = ") + (c->DistantGrass ? "true" : "false"));
         outLines.push_back("TerrainGrass.placementSeed = " + FormatFloat(c->PlacementSeed));
         outLines.push_back("TerrainGrass.clumpSize = " + FormatFloat(c->ClumpSize));
         outLines.push_back("TerrainGrass.clumpHeightVariance = " + FormatFloat(c->ClumpHeightVariance));
@@ -213,6 +214,7 @@ public:
         else if (property == "range") { if (!ParseFiniteFloat(value, c.Range, outError)) return false; }
         else if (property == "densityfalloff") { if (!ParseFiniteFloat(value, c.DensityFalloff, outError)) return false; }
         else if (property == "farthinning") { if (!ParseFiniteFloat(value, c.FarThinning, outError)) return false; }
+        else if (property == "distantgrass") { if (!ParseBool(value, c.DistantGrass, outError)) return false; }
         else if (property == "placementseed") { if (!ParseFloat(value, c.PlacementSeed, outError)) return false; }
         else if (property == "clumpsize") { if (!ParseFiniteFloat(value, c.ClumpSize, outError)) return false; }
         else if (property == "clumpheightvariance") { if (!ParseFiniteFloat(value, c.ClumpHeightVariance, outError)) return false; }

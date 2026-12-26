@@ -5,9 +5,10 @@
     <Button id="AnimationWindowSave" class="secondary icon-button save-icon" />
     <Label id="AnimationWindowUnsavedIndicator" class="anim-unsaved-indicator hidden" text="*" />
     <Dropdown id="AnimationWindowClipDropdown" class="small secondary animationwindow-clip-dropdown" />
-    <Button id="AnimationWindowAnimationMenu" class="small secondary animationwindow-menu-button" text="Animation" />
+    <Button id="AnimationWindowAnimationMenu" class="small secondary animationwindow-menu-button animationwindow-dropdown-menu-button" text="Animation" />
     <UIElement id="AnimationWindowViewButtons" class="animationwindow-view-buttons">
       <Button id="AnimationWindowDopeSheetView" class="small secondary animationwindow-view-button" text="Dope Sheet" />
+      <UIElement class="animationwindow-view-divider" />
       <Button id="AnimationWindowCurvesView" class="small secondary animationwindow-view-button" text="Curves" />
     </UIElement>
 
@@ -16,16 +17,9 @@
       <Button id="AnimationWindowPaste" class="secondary icon-button paste-icon" />
     </UIElement>
 
-    <UIElement class="animationwindow-toolbar-group anim-toolbar-view">
-      <Button id="AnimationWindowFolderOpen" class="secondary icon-button link-icon" />
-    </UIElement>
-
     <UIElement class="animationwindow-toolbar-group anim-toolbar-frame">
       <Button id="AnimationWindowFrameAll" class="secondary icon-button frame-all-icon" />
-      <Button id="AnimationWindowFrameSelectedCurves" class="secondary icon-button frame-selected-curves-icon" />
-      <Button id="AnimationWindowFitHeight" class="secondary icon-button fit-height-icon" />
-      <Button id="AnimationWindowFramePlaybackRange" class="secondary icon-button frame-playback-range-icon" />
-      <Button id="AnimationWindowCenterPlayhead" class="secondary icon-button center-playhead-icon" />
+      <Button id="AnimationWindowViewMenu" class="small secondary animationwindow-menu-button animationwindow-dropdown-menu-button" text="View" />
       <Slider id="AnimationWindowTimelineZoomSlider" class="animationwindow-zoom-slider" min="1.0" max="4.0" value="1.0" step="0.05" valuebubble="true" />
     </UIElement>
 
@@ -34,22 +28,7 @@
       <Button id="AnimationWindowCurveStepped" class="secondary icon-button stepped-curve-icon" />
       <Button id="AnimationWindowCurveSpline" class="secondary icon-button spline-curve-icon" />
       <Dropdown id="AnimationWindowDefaultTangentDropdown" class="small secondary animationwindow-mode-dropdown" />
-      <UIElement class="toolbar-gap" />
-      <Button id="AnimationWindowSmoothLowpass" class="secondary icon-button smooth-lowpass-icon" />
-      <Button id="AnimationWindowSmoothPeak" class="secondary icon-button smooth-peak-icon" />
-      <Button id="AnimationWindowAddNoise" class="secondary icon-button add-noise-icon" />
-      <Button id="AnimationWindowCurveSimplify" class="secondary icon-button simplify-curve-icon" />
-      <UIElement class="toolbar-gap" />
-      <Button id="AnimationWindowCurveDraw" class="secondary icon-button retime-icon" />
-      <Button id="AnimationWindowDrawCurve" class="secondary icon-button draw-curve-icon" />
-    </UIElement>
-
-    <UIElement id="AnimationWindowEaseGroup" class="animationwindow-toolbar-group anim-toolbar-ease">
-      <Button id="AnimationWindowEaseIn" class="secondary icon-button ease-in-icon" />
-      <Button id="AnimationWindowEaseEase" class="secondary icon-button ease-ease-icon" />
-      <Button id="AnimationWindowEaseOut" class="secondary icon-button ease-out-icon" />
-      <Button id="AnimationWindowBreakTangents" class="secondary icon-button break-tangents-icon" />
-      <Button id="AnimationWindowUnifyTangents" class="secondary icon-button unify-tangents-icon" />
+      <Button id="AnimationWindowCurveToolsMenu" class="small secondary animationwindow-menu-button animationwindow-dropdown-menu-button" text="Curve" />
     </UIElement>
 
     <UIElement id="AnimationWindowCurveViewGroup" class="animationwindow-toolbar-group anim-toolbar-view2">
@@ -60,15 +39,34 @@
     </UIElement>
 
     <UIElement id="AnimationWindowCurveToolsGroup" class="animationwindow-toolbar-group anim-toolbar-tools">
-      <UIElement class="toolbar-gap" />
+      <Button id="AnimationWindowPreviousKeyframe" class="secondary icon-button prev-keyframe-icon" />
+      <Button id="AnimationWindowAddKeyframe" class="secondary icon-button add-keyframe-icon" />
+      <Button id="AnimationWindowDeleteKeyframe" class="secondary icon-button delete-keyframe-icon" />
+      <Button id="AnimationWindowNextKeyframe" class="secondary icon-button next-keyframe-icon" />
+      <Button id="AnimationWindowKeysMenu" class="small secondary animationwindow-menu-button animationwindow-dropdown-menu-button" text="Keys" />
+    </UIElement>
+
+    <UIElement id="AnimationWindowOverflowTools" class="animationwindow-overflow-hidden">
+      <Button id="AnimationWindowFolderOpen" class="secondary icon-button link-icon" />
+      <Button id="AnimationWindowFrameSelectedCurves" class="secondary icon-button frame-selected-curves-icon" />
+      <Button id="AnimationWindowFitHeight" class="secondary icon-button fit-height-icon" />
+      <Button id="AnimationWindowFramePlaybackRange" class="secondary icon-button frame-playback-range-icon" />
+      <Button id="AnimationWindowCenterPlayhead" class="secondary icon-button center-playhead-icon" />
+      <Button id="AnimationWindowSmoothLowpass" class="secondary icon-button smooth-lowpass-icon" />
+      <Button id="AnimationWindowSmoothPeak" class="secondary icon-button smooth-peak-icon" />
+      <Button id="AnimationWindowAddNoise" class="secondary icon-button add-noise-icon" />
+      <Button id="AnimationWindowCurveSimplify" class="secondary icon-button simplify-curve-icon" />
+      <Button id="AnimationWindowCurveDraw" class="secondary icon-button retime-icon" />
+      <Button id="AnimationWindowDrawCurve" class="secondary icon-button draw-curve-icon" />
+      <Button id="AnimationWindowEaseIn" class="secondary icon-button ease-in-icon" />
+      <Button id="AnimationWindowEaseEase" class="secondary icon-button ease-ease-icon" />
+      <Button id="AnimationWindowEaseOut" class="secondary icon-button ease-out-icon" />
+      <Button id="AnimationWindowBreakTangents" class="secondary icon-button break-tangents-icon" />
+      <Button id="AnimationWindowUnifyTangents" class="secondary icon-button unify-tangents-icon" />
       <Button id="AnimationWindowSelectAllKeys" class="secondary icon-button select-all-keys-icon" />
       <Button id="AnimationWindowDeselectKeys" class="secondary icon-button deselect-keys-icon" />
       <Button id="AnimationWindowToggleKeytool" class="secondary icon-button toggle-keytool-icon" />
-      <Button id="AnimationWindowPreviousKeyframe" class="secondary icon-button prev-keyframe-icon" />
-      <Button id="AnimationWindowAddKeyframe" class="secondary icon-button add-keyframe-icon" />
       <Button id="AnimationWindowDuplicateKeyframe" class="secondary icon-button duplicate-keyframe-icon" />
-      <Button id="AnimationWindowDeleteKeyframe" class="secondary icon-button delete-keyframe-icon" />
-      <Button id="AnimationWindowNextKeyframe" class="secondary icon-button next-keyframe-icon" />
       <Button id="AnimationWindowEulerFilter" class="secondary icon-button euler-filter-icon" />
       <Button id="AnimationWindowLattice" class="secondary icon-button lattice-icon" />
       <Button id="AnimationWindowAddMarker" class="secondary icon-button add-marker-icon" />

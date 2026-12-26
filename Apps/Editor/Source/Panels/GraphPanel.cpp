@@ -24,6 +24,7 @@
 #include "Input/InputSystem.h"
 #include "Mathematics/Vector2.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Editor/Settings/InterfaceSettingsPage.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "UndoRedo/IEditorCommand.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -39,6 +40,7 @@
 #include "Types/FlatSet.h"
 #include "Types/StringUtils.h"
 #include <string_view>
+#include "EditorContextMenu/ContextMenuBackendPolicy.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "UI/PanelSearchBar.h"
 #include "UI/EditorSearchBars.h"
@@ -965,6 +967,14 @@ GraphPanel::GraphPanel(std::string_view kindId)
     m_Model.KindId = m_PanelKindId;
     m_ColorPaletteNodes = LoadColorPaletteNodesPreference();
     AddClass("node-graph-panel");
+    auto updateGraphIcons = [this](bool colored) {
+        if (colored)
+            RemoveClass("gn-icons-monochrome");
+        else
+            AddClass("gn-icons-monochrome");
+    };
+    updateGraphIcons(GetColoredContextMenuIcons());
+    m_ColoredIconsSubscription = Editor::InterfaceColoredIconsChanged().Subscribe(updateGraphIcons);
 }
 
 void GraphPanel::ForEachLive(const std::function<void(GraphPanel&)>& fn)

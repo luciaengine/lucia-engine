@@ -1244,6 +1244,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     }
 
     float preLawnGrassCanopy = grassCanopy;
+    vec3 groundBaseColor = baseColor;
     float activeLawnWeight = 0.0;
 #if !defined(GE_COMPAT_PROFILE)
     // Mid-range sheared-height lawn impostor (adapted from SamG-Coder/SmartImposter): marches a
@@ -1281,7 +1282,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                     float lawnWeight = clamp(lawnFieldCoverage * lawn.Coverage * handoff, 0.0, 1.0);
                     if (lawnWeight > 0.001)
                     {
-                        vec3 rootCol = ((tp.GrassEnabled & 2u) != 0u) ? baseColor : GrassDecodeSrgbColor(tp.GrassRootColor);
+                        vec3 rootCol = ((tp.GrassEnabled & 2u) != 0u) ? groundBaseColor : GrassDecodeSrgbColor(tp.GrassRootColor);
                         vec3 tipCol = GrassDecodeSrgbColor(tp.GrassTipColor);
                         vec3 bladeCol = mix(rootCol, tipCol, smoothstep(0.05, 0.85, lawn.Map0.r)) *
                                         tp.GrassBrightness * lawn.Map0.g * mix(0.88, 1.12, lawn.Map0.b);
@@ -1305,10 +1306,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Spatially stable, screen-density-locked distant grass extending seamlessly from GrassRange
     // to the horizon (Includes/terrain_distant_grass.glsl). Pure ALU: runs in both profiles.
-    if (!isSphere && (tp.GrassEnabled & 1u) != 0u && tp.GrassRange > 0.0)
+    // Bit 0 (1) = grass enabled, bit 6 (64) = distant grass enabled.
+    if (!isSphere && (tp.GrassEnabled & 65u) == 65u && tp.GrassRange > 0.0)
     {
         float dgDistToCam = length(sIn.viewVectorWS);
-        float dgMinStart = max(tp.GrassRange * 0.34, 6.0);
+        // Stay below the lowest jittered handoff edge (startBase - 0.11 * Range) so clump jitter
+        // never gets clipped into a circular ring around the camera.
+        float dgMinStart = max(tp.GrassRange * 0.12, 4.0);
         if (dgDistToCam >= dgMinStart)
         {
             float dgFieldCoverage = tp.GrassCanopyOcclusion > 0.0
@@ -1321,20 +1325,20 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                       (GE_CBT_SURFACE_PAGES && surfPages.Resolved) ? surfPages.Grass : CBT_GrassRegionControls(tp, sIn.uv0));
             if (dgFieldCoverage > 0.001)
             {
-                DistantGrassField dg = DistantGrassSampleField(sIn.positionWS.xz, sIn.viewDirWS.xz,
-                                                               pixelFootprintWS, tp.GrassBladeWidth);
+                DistantGrassField dg = DistantGrassSampleField(sIn.positionWS.xz, pixelFootprintWS,
+                                                               tp.GrassBladeWidth);
                 float dgHandoff = DistantGrassHandoffWeight(dgDistToCam, tp.GrassRange,
                                                              tp.GrassBladeHeight, dg.Clump);
                 float dgWeight = clamp(dgFieldCoverage * dgHandoff * (1.0 - activeLawnWeight * 0.30), 0.0, 1.0);
                 if (dgWeight > 0.001)
                 {
-                    vec3 rootCol = ((tp.GrassEnabled & 2u) != 0u) ? baseColor : GrassDecodeSrgbColor(tp.GrassRootColor);
+                    vec3 rootCol = ((tp.GrassEnabled & 2u) != 0u) ? groundBaseColor : GrassDecodeSrgbColor(tp.GrassRootColor);
                     vec3 tipCol = GrassDecodeSrgbColor(tp.GrassTipColor);
                     vec3 backlightCol = GrassDecodeSrgbColor(tp.GrassBacklightColor);
 
                     float ndotv = clamp(dot(surfaceNormalWS, sIn.viewDirWS), 0.0, 1.0);
                     float grazing = pow(1.0 - ndotv, 1.45);
-                    float tipMix = clamp(mix(dg.BladeTip, 0.78, grazing * 0.36), 0.0, 1.0);
+                    float tipMix = clamp(mix(dg.BladeTip, 0.84, grazing * 0.38), 0.0, 1.0);
 
                     float gust = DistantGrassWindGust(sIn.positionWS.xz, tp.GrassWindDirection,
                                                       tp.GrassWindGustSpeed, tp.GrassWindGustScale,
@@ -1342,11 +1346,26 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                                                       Light.uTimeParams.z);
                     float windGate = clamp(tp.GrassWindStrength, 0.0, 1.0);
 
-                    vec3 meadowCol = mix(rootCol, tipCol, smoothstep(0.08, 0.92, tipMix)) * tp.GrassBrightness;
-                    meadowCol *= mix(1.0, mix(0.91, 1.09, dg.Clump), clamp(tp.GrassRandomBrightness, 0.0, 0.65));
-                    meadowCol *= mix(1.0, mix(0.84, 1.12, gust), windGate);
+                    // Match the 3D blade canopy gradient (terrain_grass_surface.glsl): under Auto +
+                    // Splat Root Color, the blade transitions to tipCol across GroundTintHeight so
+                    // most of the visible upper meadow matches tipCol rather than darkening toward soil.
+                    bool dgRootFromGround = (tp.GrassEnabled & 34u) == 34u;
+                    float dgTintFrac = clamp(tp.GrassGroundTintHeight / max(tp.GrassBladeHeight, 0.001), 0.01, 1.0);
+                    float dgTintRise = dgRootFromGround
+                        ? smoothstep(0.0, dgTintFrac, mix(0.18, 1.0, tipMix))
+                        : smoothstep(0.06, 0.90, tipMix);
+                    vec3 dgCanopyCol = mix(rootCol, tipCol, dgTintRise);
+                    vec3 meadowCol = mix(rootCol, dgCanopyCol, mix(0.58, 1.0, tipMix)) * tp.GrassBrightness;
+                    meadowCol *= mix(1.0, mix(0.90, 1.10, dg.Clump), clamp(tp.GrassRandomBrightness, 0.0, 0.65));
+                    meadowCol *= mix(1.0, mix(0.78, 1.10, gust), windGate);
                     if (wetness > 0.0)
                         meadowCol *= mix(1.0, 0.72, clamp(wetness * tp.WetDarkening, 0.0, 1.0));
+
+                    // Match the two-face sky-gather tint lift that 3D blades carry through diffuse transmission.
+                    const vec3 kDgLuma = vec3(0.2126, 0.7152, 0.0722);
+                    float dgThrough = clamp(tp.GrassTranslucency, 0.0, 1.0) * smoothstep(0.16, 0.95, tipMix);
+                    vec3 dgTransAlbedo = backlightCol * (dot(meadowCol, kDgLuma) / max(dot(backlightCol, kDgLuma), 1e-4));
+                    meadowCol += dgTransAlbedo * (dgThrough * 0.14);
 
                     if (dot(Light.uLightDirWorld.xyz, Light.uLightDirWorld.xyz) > 0.0)
                     {
@@ -1358,21 +1377,21 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                     }
 
                     vec2 windDir = vec2(cos(tp.GrassWindDirection), sin(tp.GrassWindDirection));
-                    vec2 pertXZ = dg.GradXZ * (0.07 * dg.DetailFade) + windDir * ((gust - 0.5) * 0.09 * windGate);
+                    vec2 pertXZ = dg.GradXZ * (0.11 * dg.DetailFade) + windDir * ((gust - 0.5) * 0.10 * windGate);
                     vec3 dgNormalWS = normalize(vec3(surfaceNormalWS.x - pertXZ.x,
                                                      max(surfaceNormalWS.y, 0.05),
                                                      surfaceNormalWS.z - pertXZ.y));
-                    // Keep dry meadow grass velvety matte so grazing low-sun ridges show warm
-                    // subsurface sheen instead of blown-out plastic specular glare.
-                    float dgRoughness = mix(0.94, 0.84, tipMix);
+                    // Blend smoothly from canopy soil matte toward upper-leaf velvet to match 3D blades.
+                    float dgRoughness = mix(0.95, 0.80, tipMix);
                     if (wetness > 0.0)
                         dgRoughness = mix(dgRoughness, 0.38, clamp(wetness * tp.WetGloss, 0.0, 1.0));
-                    float dgSpecIor = mix(1.14, 1.333, clamp(wetness, 0.0, 1.0));
-                    float dgCanopyTarget = mix(1.0, 0.76, clamp(tp.GrassCanopyOcclusion, 0.0, 1.0));
-                    float dgCanopy = mix(grassCanopy, dgCanopyTarget, smoothstep(0.18, 0.90, tipMix) * 0.75 + grazing * 0.15);
+                    float dgSpecIor = mix(1.16, 1.333, clamp(wetness, 0.0, 1.0));
+                    // Match 3D blade tips lifting canopy shade toward 1.0 so the handoff never darkens.
+                    float dgCanopy = mix(preLawnGrassCanopy, 1.0,
+                                         clamp(smoothstep(0.12, 0.85, tipMix) * 0.85 + grazing * 0.15, 0.0, 1.0));
 
                     baseColor = mix(baseColor, meadowCol, dgWeight);
-                    surfaceNormalWS = normalize(mix(surfaceNormalWS, dgNormalWS, dgWeight * 0.70));
+                    surfaceNormalWS = normalize(mix(surfaceNormalWS, dgNormalWS, dgWeight * 0.72));
                     roughness = mix(roughness, dgRoughness, dgWeight);
                     specularIor = mix(specularIor, dgSpecIor, dgWeight);
                     grassCanopy = mix(grassCanopy, dgCanopy, dgWeight);

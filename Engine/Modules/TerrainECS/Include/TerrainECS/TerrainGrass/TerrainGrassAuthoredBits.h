@@ -19,7 +19,8 @@ inline uint32 TerrainGrassAuthoredBits(const Components::TerrainGrass* grass)
         | (grass->UseSplatRootColor ? Terrain::kTerrainGrassBitSplatRootColor : 0u)
         | (grass->RootColor == Components::kTerrainGrassAutoRootColor ? Terrain::kTerrainGrassBitAutoRootColor : 0u)
         | (grass->TextureGrass ? Terrain::kTerrainGrassBitTextureCard : 0u)
-        | (grass->RenderMode == Components::TerrainGrassRenderMode::Blend ? Terrain::kTerrainGrassBitBlendMode : 0u);
+        | (grass->RenderMode == Components::TerrainGrassRenderMode::Blend ? Terrain::kTerrainGrassBitBlendMode : 0u)
+        | (grass->DistantGrass ? Terrain::kTerrainGrassBitDistantGrass : 0u);
 }
 
 } // namespace GameEngine::TerrainECS

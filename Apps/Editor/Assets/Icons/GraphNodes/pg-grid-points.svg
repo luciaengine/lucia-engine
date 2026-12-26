@@ -1,3 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">
-  <circle cx="3.5" cy="3.5" r="1.15" fill="#FFFFFF"/><circle cx="8" cy="3.5" r="1.15" fill="#FFFFFF"/><circle cx="12.5" cy="3.5" r="1.15" fill="#FFFFFF"/><circle cx="3.5" cy="8" r="1.15" fill="#FFFFFF"/><circle cx="8" cy="8" r="1.15" fill="#FFFFFF"/><circle cx="12.5" cy="8" r="1.15" fill="#FFFFFF"/><circle cx="3.5" cy="12.5" r="1.15" fill="#FFFFFF"/><circle cx="8" cy="12.5" r="1.15" fill="#FFFFFF"/><circle cx="12.5" cy="12.5" r="1.15" fill="#FFFFFF"/>
+  <circle cx="3.5" cy="3.5" r="1.25" fill="#38BDF8"/><circle cx="8" cy="3.5" r="1.25" fill="#34D399"/><circle cx="12.5" cy="3.5" r="1.25" fill="#A78BFA"/>
+  <circle cx="3.5" cy="8" r="1.25" fill="#34D399"/><circle cx="8" cy="8" r="1.25" fill="#FBBF24"/><circle cx="12.5" cy="8" r="1.25" fill="#38BDF8"/>
+  <circle cx="3.5" cy="12.5" r="1.25" fill="#A78BFA"/><circle cx="8" cy="12.5" r="1.25" fill="#F472B6"/><circle cx="12.5" cy="12.5" r="1.25" fill="#34D399"/>
 </svg>

@@ -181,6 +181,8 @@ static constexpr uint32 kTerrainGrassBitAlphaNeeded = 16u;
 // the ground colour at its root (GrassBladeCanopyRoot in terrain_grass_surface.glsl); without it the
 // uploaded GrassRootColor, the tip in shade, is the root.
 static constexpr uint32 kTerrainGrassBitAutoRootColor = 32u;
+// World-anchored procedural distant meadow grass beyond GrassRange (Includes/terrain_distant_grass.glsl).
+static constexpr uint32 kTerrainGrassBitDistantGrass = 64u;
 
 // Per-terrain GPU constants stored in an SSBO array (one entry per terrain).
 // 280 bytes (70 words). Lighting is in the View UBO, not here; the per-material shading inputs
@@ -210,7 +212,7 @@ struct TerrainGPUParams
     uint32 Flags = 0;                  // bit 0 = receive shadows
     uint32 NormalmapBindless = 0;      // bindless index for R16G16_FLOAT normal map (0 = none)
     uint32 HeightmapBindless = 0;      // bindless index for height map (0 = none)
-    uint32 GrassEnabled = 1;           // kTerrainGrassBit*: bit0 enabled, bit1 splat root, bit2 texture card, bit3 blend mode, bit4 alpha needed, bit5 auto root
+    uint32 GrassEnabled = 1;           // kTerrainGrassBit*: bit0 enabled, bit1 splat root, bit2 texture card, bit3 blend mode, bit4 alpha needed, bit5 auto root, bit6 distant grass
     float32 GrassDensity = 64.0f;      // blades per square meter at the camera
     // [22][23] The authored blade size in meters.
     float32 GrassBladeHeight = 0.30f;

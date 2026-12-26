@@ -11,6 +11,7 @@
 #include "ECSModules/Rendering/Systems/SurfaceBlendBridgeSystem.h"
 #include "Editor/Settings/Render/RenderProjectSettings.h"
 #include "Editor/Settings/Render/SurfaceBlendSettingsPage.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Logger/Logger.h"
@@ -107,9 +108,11 @@ bool IsBlendableSceneEntity(ECS::World& world, ECS::EntityHandle entity)
 {
     if (!entity.IsValid() || !world.IsValid(entity))
         return false;
+    Engine::Renderer::ExternalProceduralMeshInfo extInfo{};
     return world.HasComponent<Components::MeshRenderer>(entity) ||
            world.HasComponent<Components::Terrain>(entity) ||
-           world.HasComponent<Components::SurfaceBlend>(entity);
+           world.HasComponent<Components::SurfaceBlend>(entity) ||
+           Engine::Renderer::ResolveExternalCpuMesh(world, entity, extInfo);
 }
 
 } // namespace
@@ -181,6 +184,13 @@ bool BulkApplySurfaceBlendPresetToWorld(SceneViewController& view, Components::S
         .Each([&](ECS::EntityHandle entity, const Components::Terrain&) {
             allTargets.push_back(entity);
         });
+    std::vector<Engine::Renderer::ExternalSurfaceBlendInstance> extInstances;
+    Engine::Renderer::CollectExternalSurfaceBlendInstances(world, extInstances);
+    for (const auto& ext : extInstances)
+    {
+        if (ext.Entity.IsValid() && world.IsValid(ext.Entity))
+            allTargets.push_back(ext.Entity);
+    }
     std::sort(allTargets.begin(), allTargets.end(),
               [](ECS::EntityHandle a, ECS::EntityHandle b) { return a.Bits() < b.Bits(); });
     allTargets.erase(std::unique(allTargets.begin(), allTargets.end()), allTargets.end());

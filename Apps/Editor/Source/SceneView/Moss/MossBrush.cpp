@@ -11,6 +11,7 @@
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "EditorChangeNotifications.h"
+#include "Picking/ScenePick.h"
 #include "Scene/SceneRaycast.h"
 #include "Input/KeyCodes.h"
 #include "SceneView/Moss/MossBakeQueue.h"
@@ -245,7 +246,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         Scene::PickOptions options;
         options.WaitForMeshBvh = event.phase == PointerPhase::Down;
         auto& world = m_View.GetWorld();
-        auto result = Scene::RaycastScene(event.Ray, world, options);
+        auto result = Editor::Picking::PickScene(event.Ray, world, options);
         // Trace through shoots already painted here so an overlapping stroke keeps its original host.
         std::vector<ECS::EntityHandle> painted;
         while (result.Hit)
@@ -260,7 +261,7 @@ class MossBrush final : public ISceneTool, public IGizmo
                 break;
             painted.push_back(result.Best.Entity);
             options.IgnoreEntities = painted;
-            result = Scene::RaycastScene(event.Ray, world, options);
+            result = Editor::Picking::PickScene(event.Ray, world, options);
         }
         if (!result.Hit || result.Best.MeshBvhPending)
         {
@@ -499,7 +500,7 @@ class MossBrush final : public ISceneTool, public IGizmo
             const float distance = radius * std::sqrt((sample + 0.5f) / static_cast<float>(samples));
             const float angle = (sample + m_Settings->Seed % 4096u) * 2.399963f;
             const auto offset = tangent * (distance * std::cos(angle)) + side * (distance * std::sin(angle));
-            const auto hit = Scene::RaycastScene({center.Point + offset + normal * radius, normal * -1.0f}, m_View.GetWorld(), options);
+            const auto hit = Editor::Picking::PickScene({center.Point + offset + normal * radius, normal * -1.0f}, m_View.GetWorld(), options);
             if (!hit.Hit || hit.Best.MeshBvhPending || Vector3::Dot(hit.Best.WorldNormal, normal) < 0.25f)
                 continue;
             const auto local = hit.Best.Point - origin;

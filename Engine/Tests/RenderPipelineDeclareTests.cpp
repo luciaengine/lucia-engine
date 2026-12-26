@@ -28264,7 +28264,8 @@ constexpr GrassUintTwin kGrassUintTwins[] = {
 // GroundDarkening and SoilColor are the bake's: they write the terrain's colour map on the CPU and
 // reach no shader of their own. FarThinning is a value for the view: the placement plan takes the
 // lowest over the grass terrains (GrassPlaceParamsGPU::FloorThinning[1]), not a per-terrain field.
-constexpr size_t kGrassFieldsWithoutAScalarTwin = 12;
+// DistantGrass packs into GrassEnabled bit 6 (kTerrainGrassBitDistantGrass).
+constexpr size_t kGrassFieldsWithoutAScalarTwin = 13;
 } // namespace
 
 // Every authored default and its GPU twin are the same number. A drift here is invisible at runtime
@@ -28306,21 +28307,24 @@ TEST(RenderPipelineDeclareTests, GrassRowCarriesTheAutoRootBitOnlyForAnAutoRootC
     Components::TerrainGrass grass{};
     ASSERT_EQ(grass.RootColor, Components::kTerrainGrassAutoRootColor) << "the default Root Color is no longer Auto";
     EXPECT_EQ(TerrainECS::TerrainGrassAuthoredBits(&grass),
-              kTerrainGrassBitEnabled | kTerrainGrassBitSplatRootColor | kTerrainGrassBitAutoRootColor)
-        << "the default component: enabled, Splat Root Color, Auto";
+              kTerrainGrassBitEnabled | kTerrainGrassBitSplatRootColor | kTerrainGrassBitAutoRootColor
+                  | kTerrainGrassBitDistantGrass)
+        << "the default component: enabled, Splat Root Color, Auto, Distant Grass";
 
     grass.UseSplatRootColor = false;
-    EXPECT_EQ(TerrainECS::TerrainGrassAuthoredBits(&grass), kTerrainGrassBitEnabled | kTerrainGrassBitAutoRootColor)
+    EXPECT_EQ(TerrainECS::TerrainGrassAuthoredBits(&grass),
+              kTerrainGrassBitEnabled | kTerrainGrassBitAutoRootColor | kTerrainGrassBitDistantGrass)
         << "Auto without Splat Root Color";
 
     grass.UseSplatRootColor = true;
     grass.RootColor = 0xFF233712u;
     grass.TextureGrass = true;
     grass.RenderMode = Components::TerrainGrassRenderMode::Blend;
+    grass.DistantGrass = false;
     EXPECT_EQ(TerrainECS::TerrainGrassAuthoredBits(&grass),
               kTerrainGrassBitEnabled | kTerrainGrassBitSplatRootColor | kTerrainGrassBitTextureCard
                   | kTerrainGrassBitBlendMode)
-        << "an authored root with the card and blend bits";
+        << "an authored root with the card and blend bits and distant grass off";
 
     EXPECT_EQ(TerrainECS::TerrainGrassAuthoredBits(nullptr), 0u) << "no TerrainGrass";
 }

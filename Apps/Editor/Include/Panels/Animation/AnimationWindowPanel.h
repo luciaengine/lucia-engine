@@ -453,6 +453,9 @@ private:
     std::unique_ptr<INativeContextMenu> m_PropertiesTreeContextMenu;
     std::unique_ptr<INativeContextMenu> m_KeyframeContextMenu;
     std::unique_ptr<INativeContextMenu> m_AnimationMenuContextMenu;
+    std::unique_ptr<INativeContextMenu> m_ViewMenuContextMenu;
+    std::unique_ptr<INativeContextMenu> m_CurveToolsMenuContextMenu;
+    std::unique_ptr<INativeContextMenu> m_KeysMenuContextMenu;
     std::unique_ptr<INativeContextMenu> m_AddTrackContextMenu;
     std::unique_ptr<INativeContextMenu> m_SequencerTrackContextMenu;
     std::unique_ptr<INativeContextMenu> m_SequencerLaneContextMenu;

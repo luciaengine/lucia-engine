@@ -14,6 +14,7 @@
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
@@ -346,6 +347,12 @@ SurfaceBlendBridgeResult SurfaceBlendBridgeSystem::GenerateBridgeForEntity(
                 }
             }
         }
+    }
+    if (!input.SourceMesh)
+    {
+        ExternalProceduralMeshInfo extInfo{};
+        if (ResolveExternalCpuMesh(world, entity, extInfo) && extInfo.CpuMesh && !extInfo.CpuMesh->Vertices.empty())
+            input.SourceMesh = extInfo.CpuMesh.get();
     }
 
     return GenerateSurfaceBlendBridgeMesh(input);

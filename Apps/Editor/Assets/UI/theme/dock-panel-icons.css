@@ -104,7 +104,8 @@
 }
 
 .dock-scribe-icon {
-	background-image: url("editor:Icons/person.svg");
+	background-image: url("editor:Icons/state-tree.svg");
+	background-image-tint: #FFFFFF;
 }
 
 /* Primary workspace tabs read clearly from their labels alone. Keep these

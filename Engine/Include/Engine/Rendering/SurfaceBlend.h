@@ -69,7 +69,7 @@ struct SurfaceBlendSettings
     /// True when the pass can visibly modify scene pixels or emit a diagnostic view.
     bool IsEffectivelyActive() const
     {
-        return Enabled && (BlendStrength > 1e-4f || DebugMode != Components::SurfaceBlendDebugMode::Off);
+        return (Enabled && BlendStrength > 1e-4f) || DebugMode != Components::SurfaceBlendDebugMode::Off;
     }
 };
 

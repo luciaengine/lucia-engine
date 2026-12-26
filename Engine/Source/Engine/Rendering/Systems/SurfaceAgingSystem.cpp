@@ -14,6 +14,7 @@
 #include "Core/Engine.h"
 #include "ECS/ECS.h"
 #include "ECS/ECSTemplates.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
@@ -434,15 +435,19 @@ void SurfaceAgingSystem::Update(ECS::World& world, float deltaTime)
         const auto* mr = world.GetComponent<Components::MeshRenderer>(host);
         const auto* terrain = world.GetComponent<Components::Terrain>(host);
 
-        // --- Branch A: MeshRenderer host ---
-        if (mr)
+        // --- Branch A: MeshRenderer or ExternalProceduralMesh host ---
+        ExternalProceduralMeshInfo extMesh{};
+        const bool isExternalMesh = !mr && ResolveExternalCpuMesh(world, host, extMesh) && extMesh.CpuMesh != nullptr;
+        if (mr || isExternalMesh)
         {
             uint32 submeshIdx = 0u;
-            const Mesh* sourceMesh = ResolveSourceMesh(*mr, submeshIdx);
+            const Mesh* sourceMesh = mr ? ResolveSourceMesh(*mr, submeshIdx) : extMesh.CpuMesh.get();
             if (!sourceMesh || sourceMesh->Vertices.empty() || sourceMesh->Indices.size() < 3u)
                 continue;
 
-            const GUID modelGuid = mr->modelAssetGuid.ToGuid();
+            const GUID modelGuid = mr ? mr->modelAssetGuid.ToGuid() : extMesh.MeshGuid;
+            if (!mr)
+                submeshIdx = static_cast<uint32>(extMesh.GeometryRevision & 0xFFFFFFFFu);
             const uint64 analysisHash = HashAnalysisInputs(*cfg, modelGuid, submeshIdx);
             const uint64 brushMaskHash = HashBrushMask(brushMask);
             const uint64 shaderHash = HashShaderParams(*cfg);
@@ -450,14 +455,17 @@ void SurfaceAgingSystem::Update(ECS::World& world, float deltaTime)
 
             // Resolve original host material (read-only) to inherit its PBR textures & scalars.
             const Material* baseMat = nullptr;
-            if (!mr->materialAssetGuid.IsNull())
-                baseMat = matReg.Find(mr->materialAssetGuid.ToGuid());
-            else if (mr->meshGpuHandleId != 0u)
+            if (mr)
             {
-                if (const auto* entry = meshReg.Find(MeshGPUHandle(mr->meshGpuHandleId)))
+                if (!mr->materialAssetGuid.IsNull())
+                    baseMat = matReg.Find(mr->materialAssetGuid.ToGuid());
+                else if (mr->meshGpuHandleId != 0u)
                 {
-                    if (!entry->FollowMaterial.IsNull())
-                        baseMat = matReg.Find(entry->FollowMaterial);
+                    if (const auto* entry = meshReg.Find(MeshGPUHandle(mr->meshGpuHandleId)))
+                    {
+                        if (!entry->FollowMaterial.IsNull())
+                            baseMat = matReg.Find(entry->FollowMaterial);
+                    }
                 }
             }
             const uint64 baseMatRev = baseMat ? baseMat->GetContentRevision() : 0u;

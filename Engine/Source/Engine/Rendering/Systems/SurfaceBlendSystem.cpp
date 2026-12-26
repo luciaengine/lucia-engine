@@ -13,6 +13,7 @@
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 
@@ -226,6 +227,48 @@ SurfaceBlendWorldState SurfaceBlendSystem::ResolveWorld(ECS::World& world, const
                 ++state.ActiveEntityCount;
             }
         });
+
+    // Pass 3: Resolve packed SurfaceBlendIds for procedural GPU instances (e.g. ProcThreeTree).
+    std::vector<ExternalSurfaceBlendInstance> externalInstances;
+    CollectExternalSurfaceBlendInstances(world, externalInstances);
+    for (const ExternalSurfaceBlendInstance& ext : externalInstances)
+    {
+        if (!ext.Entity.IsValid() || !world.IsValid(ext.Entity) || ext.GpuInstanceIndex == 0xFFFFFFFFu)
+            continue;
+        const auto* explicitSb = world.GetComponent<Components::SurfaceBlend>(ext.Entity);
+        if (explicitSb && explicitSb->ExcludeFromAutoBlend && !explicitSb->Enabled)
+        {
+            if (ext.GpuInstanceIndex >= state.InstancePackedIds.size())
+                state.InstancePackedIds.resize(static_cast<size_t>(ext.GpuInstanceIndex) + 1u, 0u);
+            state.InstancePackedIds[ext.GpuInstanceIndex] =
+                PackSurfaceBlendId(DeterministicSurfaceBlendId(ext.Entity.Bits()),
+                                   Components::SurfaceBlendPreset::None, 0u, 0.0f);
+            continue;
+        }
+        AutoBlendEntityHints hints{};
+        hints.IsTreeOrFoliage = ext.IsTreeOrFoliage;
+        hints.WorldBoundingRadiusMeters = std::max(ext.WorldBoundingRadiusMeters, 0.1f);
+        const bool useExplicit = explicitSb != nullptr &&
+                                 !(explicitSb->ExcludeFromAutoBlend &&
+                                   explicitSb->Preset == Components::SurfaceBlendPreset::None);
+        ResolvedEntitySurfaceBlend resolved{};
+        if (explicitSb && explicitSb->ExcludeFromAutoBlend)
+            resolved = ResolveEntitySurfaceBlend(explicitSb, hints, settings, false);
+        else
+            resolved = ResolveEntitySurfaceBlend(useExplicit ? explicitSb : nullptr, hints, settings,
+                                                 state.HasTerrain);
+        const uint16_t surfId = DeterministicSurfaceBlendId(ext.Entity.Bits());
+        const uint32_t packed =
+            PackSurfaceBlendId(surfId, resolved.Preset, resolved.EffectiveGroupMask, resolved.CustomRadiusMeters);
+        if (ext.GpuInstanceIndex >= state.InstancePackedIds.size())
+            state.InstancePackedIds.resize(static_cast<size_t>(ext.GpuInstanceIndex) + 1u, 0u);
+        state.InstancePackedIds[ext.GpuInstanceIndex] = packed;
+        if (resolved.Preset != Components::SurfaceBlendPreset::None && resolved.EffectiveGroupMask != 0u)
+        {
+            state.HasActiveBlendEntities = true;
+            ++state.ActiveEntityCount;
+        }
+    }
 
     return state;
 }

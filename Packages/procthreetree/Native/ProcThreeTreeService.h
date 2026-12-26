@@ -17,6 +17,7 @@
 #include "Types/Fnv1a.h"
 
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -86,6 +87,7 @@ struct ProcThreeTreeVariant
     uint32_t VertexCount = 0;
     uint32_t TriangleCount = 0;
     uint32_t LeafCount = 0;
+    std::shared_ptr<const Mesh> CpuSurfaceMesh;
     std::vector<CapsuleCollider> Colliders;
 };
 
@@ -188,6 +190,15 @@ public:
     std::optional<ProcThreeTreeRuntimeState> FindRuntime(uint64_t worldId, ECS::EntityHandle entity) const;
     void StoreRuntime(uint64_t worldId, ECS::EntityHandle entity, const ProcThreeTreeRuntimeState& state);
     void EraseRuntime(uint64_t worldId, ECS::EntityHandle entity);
+    bool ResolveExternalMesh(ECS::World& world, ECS::EntityHandle entity,
+                             std::shared_ptr<const Mesh>& outMesh,
+                             GUID& outGuid,
+                             uint64_t& outGeometryRevision,
+                             bool& outIsTreeOrFoliage,
+                             float& outLocalRadius) const;
+    void CollectSurfaceBlendInstances(
+        ECS::World& world,
+        std::vector<std::tuple<ECS::EntityHandle, uint32_t, bool, float>>& outInstances) const;
 
     uint32_t ReleasePartInstances(Engine::Renderer::RenderServices& renderServices,
                                   ProcThreeTreeRuntimeState& state,

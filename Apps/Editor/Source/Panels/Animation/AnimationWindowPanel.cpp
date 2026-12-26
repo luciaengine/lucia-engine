@@ -6989,6 +6989,98 @@ void AnimationWindowPanel::WireAnimationControls()
             ShowContextMenuKeepingFocus(m_AnimationMenuContextMenu.get(), static_cast<int>(x), static_cast<int>(y));
         });
     }
+    auto wireOverflowMenu = [this](const char* triggerId,
+                                   std::unique_ptr<INativeContextMenu>& menu,
+                                   std::vector<std::tuple<const char*, const char*, const char*, bool>> entries)
+    {
+        auto* btn = dynamic_cast<Button*>(FindUnwired(HashStringId(triggerId)));
+        if (!btn)
+            return;
+        btn->RegisterEventHandler(kEventButtonClick, [this, btn, &menu, entries = std::move(entries)](UIEvent&)
+        {
+            if (!m_Window)
+                return;
+            if (!menu)
+            {
+                menu = CreateContextMenu();
+                if (!menu)
+                    return;
+                menu->SetCommandHandler([this, entries](uint32_t cmd)
+                {
+                    if (cmd == 0 || cmd > entries.size())
+                        return;
+                    const char* targetId = std::get<1>(entries[cmd - 1]);
+                    if (auto* target = dynamic_cast<Button*>(FindById(HashStringId(targetId))))
+                        target->TriggerClick();
+                });
+            }
+            menu->Clear();
+            uint32_t id = 1;
+            for (const auto& [label, targetId, icon, checkable] : entries)
+            {
+                if (!label)
+                {
+                    menu->AddSeparator(0);
+                    ++id;
+                    continue;
+                }
+                const bool curveOnly = std::strcmp(targetId, "AnimationWindowFrameSelectedCurves") == 0
+                                       || std::strcmp(targetId, "AnimationWindowFitHeight") == 0;
+                uint32_t flags = (curveOnly && m_ActiveView != ActiveView::Curves)
+                                     ? MenuItemFlag_Disabled
+                                     : MenuItemFlag_None;
+                if (checkable)
+                {
+                    if (auto* target = dynamic_cast<Button*>(FindById(HashStringId(targetId)));
+                        target && target->HasClass("active"))
+                    {
+                        flags |= MenuItemFlag_Checked;
+                    }
+                }
+                menu->AddItem(0, label, id, flags);
+                if (icon && icon[0] != '\0')
+                    menu->SetItemIcon(id, icon);
+                ++id;
+            }
+            const float x = btn->GetLayoutX();
+            const float y = btn->GetLayoutY() + btn->GetLayoutHeight();
+            ShowContextMenuKeepingFocus(menu.get(), static_cast<int>(x), static_cast<int>(y));
+        });
+    };
+    wireOverflowMenu("AnimationWindowViewMenu", m_ViewMenuContextMenu, {
+        {"Frame Selected Curves", "AnimationWindowFrameSelectedCurves", EditorIcons::kSearch, false},
+        {"Fit Height", "AnimationWindowFitHeight", EditorIcons::kMove, true},
+        {"Frame Playback Range", "AnimationWindowFramePlaybackRange", EditorIcons::kMove, false},
+        {"Center Playhead", "AnimationWindowCenterPlayhead", EditorIcons::kAlarm, false},
+        {nullptr, "", "", false},
+        {"Reveal in Assets", "AnimationWindowFolderOpen", EditorIcons::kFolderOpen, false},
+    });
+    wireOverflowMenu("AnimationWindowCurveToolsMenu", m_CurveToolsMenuContextMenu, {
+        {"Smooth (Low-Pass)", "AnimationWindowSmoothLowpass", EditorIcons::kBrush, false},
+        {"Smooth (Peak-Preserving)", "AnimationWindowSmoothPeak", EditorIcons::kBrush, false},
+        {"Add Noise", "AnimationWindowAddNoise", EditorIcons::kBrush, false},
+        {"Simplify Curve", "AnimationWindowCurveSimplify", EditorIcons::kBrush, false},
+        {nullptr, "", "", false},
+        {"Retime Tool", "AnimationWindowCurveDraw", EditorIcons::kAlarm, true},
+        {"Draw Curve", "AnimationWindowDrawCurve", EditorIcons::kDrawCurve, true},
+        {nullptr, "", "", false},
+        {"Ease In", "AnimationWindowEaseIn", EditorIcons::kEase, false},
+        {"Ease", "AnimationWindowEaseEase", EditorIcons::kEase, false},
+        {"Ease Out", "AnimationWindowEaseOut", EditorIcons::kEase, false},
+        {"Break Tangents", "AnimationWindowBreakTangents", EditorIcons::kBreakTangents, false},
+        {"Unify Tangents", "AnimationWindowUnifyTangents", EditorIcons::kUnifyTangents, false},
+    });
+    wireOverflowMenu("AnimationWindowKeysMenu", m_KeysMenuContextMenu, {
+        {"Select All Keys", "AnimationWindowSelectAllKeys", EditorIcons::kAddKeyMarker, false},
+        {"Deselect Keys", "AnimationWindowDeselectKeys", EditorIcons::kClose, false},
+        {"Toggle Key Tool", "AnimationWindowToggleKeytool", EditorIcons::kSettings, true},
+        {nullptr, "", "", false},
+        {"Duplicate Keyframe", "AnimationWindowDuplicateKeyframe", EditorIcons::kCopy, false},
+        {"Euler Filter", "AnimationWindowEulerFilter", EditorIcons::kReset, false},
+        {"Lattice", "AnimationWindowLattice", EditorIcons::kLattice, true},
+        {nullptr, "", "", false},
+        {"Add Marker", "AnimationWindowAddMarker", EditorIcons::kAddMarker, false},
+    });
     if (auto* playBtn = dynamic_cast<Button*>(FindUnwired("AnimationWindowPlay"_sid)))
     {
         playBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&)

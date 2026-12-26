@@ -333,6 +333,7 @@ private:
     // A changed-file batch that names an asset a node references rebinds the bound nodes once.
     UI::UiCoalescedPost m_AssetFilesRebind;
     EventSubscription m_AssetFilesSubscription;
+    EventSubscription m_ColoredIconsSubscription;
     Editor::UndoRedoService::InteractiveEdit m_GraphDragEdit{};
 
     Editor::UndoRedoService::InteractiveEdit m_GraphParameterEdit{};

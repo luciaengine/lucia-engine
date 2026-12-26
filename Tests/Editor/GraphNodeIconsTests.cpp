@@ -8,6 +8,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <string>
 #include <unordered_set>
 
@@ -154,5 +155,29 @@ TEST(GraphNodeIconsTests, ProceduralGeometryNodesAndCategoriesHaveUniqueIconsAnd
             EXPECT_TRUE(fs::exists(iconsDir / (catStem + ".svg")))
                 << "Missing category SVG for " << category << " (" << catStem << ".svg)";
         }
+    }
+
+    if (!iconsDir.empty())
+    {
+        static const std::regex kHexColor(R"(#[0-9A-Fa-f]{6})");
+        auto countColors = [&](const fs::path& svgPath) {
+            std::ifstream in(svgPath);
+            std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::unordered_set<std::string> colors;
+            for (std::sregex_iterator it(body.begin(), body.end(), kHexColor), end; it != end; ++it)
+            {
+                std::string hex = it->str();
+                for (char& ch : hex)
+                    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (hex != "#ffffff" && hex != "#000000")
+                    colors.insert(hex);
+            }
+            return colors.size();
+        };
+        for (const std::string& stem : seenStems)
+            EXPECT_GE(countColors(iconsDir / (stem + ".svg")), 2u) << "Expected multi-colored SVG: " << stem;
+        for (const char* cat : {"category-attributes", "category-clustering", "category-filtering"})
+            EXPECT_GE(countColors(iconsDir / (std::string(cat) + ".svg")), 2u) << "Expected multi-colored SVG: " << cat;
+        EXPECT_GE(countColors(iconsDir.parent_path() / "state-tree.svg"), 2u);
     }
 }

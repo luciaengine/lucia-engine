@@ -12,9 +12,10 @@ import { CoatCharts, encodePatch } from './surface-glb.mjs';
 
 const [requestPath, directory] = process.argv.slice(2);
 const input = JSON.parse(readFileSync(requestPath, 'utf8'));
+const meshData = input.meshFile ? JSON.parse(readFileSync(input.meshFile, 'utf8')) : input;
 const geometry = new BufferGeometry();
-geometry.setAttribute('position', new Float32BufferAttribute(input.position, 3));
-geometry.setIndex(input.indices);
+geometry.setAttribute('position', new Float32BufferAttribute(meshData.position, 3));
+geometry.setIndex(meshData.indices);
 const bounds = new Box3(),
     species = ['cushionMoss', 'featherMoss', 'starMoss', 'goldenLichen', 'silverLichen'];
 const stamps = input.stamps.map((s) => {
@@ -36,14 +37,17 @@ const stamps = input.stamps.map((s) => {
     };
 });
 const options = { geometry, spacing: 0.034, coverage: 0, seed: 713 };
-// Keep the host sampling network and detail anchors stable as the brush moves.
-// Upstream's bounded sampler can also author a local region of a dense scan.
+// Author locally upfront on dense meshes instead of walking the full mesh before overflowing budget.
 let field;
-try {
-    field = createSurfaceField(options);
-} catch (error) {
-    if (!(error instanceof RangeError) || !error.message.includes('Surface sample budget exceeded')) throw error;
+if (geometry.attributes.position.count > 4500 && !bounds.isEmpty()) {
     field = createSurfaceField({ ...options, bounds });
+} else {
+    try {
+        field = createSurfaceField(options);
+    } catch (error) {
+        if (!(error instanceof RangeError) || !error.message.includes('Surface sample budget exceeded')) throw error;
+        field = createSurfaceField({ ...options, bounds });
+    }
 }
 const targets = stamps.filter(s => s.bake !== false);
 const coatStamps = stamps.filter((s) => !s.mossOnly);

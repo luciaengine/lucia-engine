@@ -1,74 +1,151 @@
 <!-- UIDemoPanel layout: mirrors the structure previously built in UIDemoPanel.cpp
      so we can attach it as a subtree under the panel. -->
 <UIElement id="UIDemoPanelRoot" class="ui-demo-panel-root">
-    <Label id="UIDemoHeader" class="ui-demo-header">UI Controls Demo</Label>
+    <scrollview id="UIDemoScrollView" class="ui-demo-scroll">
+        <UIElement class="ui-demo-content">
+            <Label id="UIDemoHeader" class="ui-demo-header">UI Controls Demo</Label>
 
-    <Checkbox id="UIDemoCheckbox" class="ui-demo-checkbox" checked="true" text="Enable debug flag" />
+            <!-- Real InspectorSection foldouts populated from UIDemoPanel.cpp to match Inspector 1:1 -->
+            <Label class="ui-demo-section-header">Inspector Foldouts</Label>
+            <UIElement id="UIDemoInspectorSections" class="ui-demo-inspector-sections" />
 
-    <UIElement class="ui-demo-row">
-        <Label class="ui-demo-label">Toggle sample</Label>
-        <Toggle id="UIDemoToggle" class="ui-demo-toggle" />
-    </UIElement>
+            <Label class="ui-demo-section-header">Buttons &amp; Segmented Controls</Label>
+            <UIElement class="ui-demo-row ui-demo-wrap">
+                <Button class="primary" text="Primary" />
+                <Button class="secondary" text="Secondary" />
+                <Button class="danger" text="Danger" />
+                <Button class="small secondary" text="Small" />
+                <Button class="secondary" text="Disabled" disabled="true" />
+            </UIElement>
+            <UIElement class="inspector-subtab-row ui-demo-segmented-row">
+                <Button class="segmented-button segmented-button-selected" text="Overview" />
+                <Button class="segmented-button" text="Details" />
+                <Button class="segmented-button" text="Advanced" />
+            </UIElement>
+            <UIElement class="inspector-subtab-row ui-demo-segmented-row">
+                <Button class="segmented-button segmented-button-accent segmented-button-selected" text="Raise" />
+                <Button class="segmented-button segmented-button-accent" text="Lower" />
+                <Button class="segmented-button segmented-button-accent" text="Paint" />
+            </UIElement>
 
-	    <UIElement class="ui-demo-row">
-	        <Label class="ui-demo-label">Slider</Label>
-	        <Slider id="UIDemoSliderContinuous" class="ui-demo-slider" min="0" max="100" value="40" />
-	    </UIElement>
+            <Label class="ui-demo-section-header">Selection &amp; Dropdowns</Label>
+            <Checkbox id="UIDemoCheckbox" class="ui-demo-checkbox" checked="true" text="Enable debug flag" />
 
-	    <UIElement class="ui-demo-row">
-	        <Label class="ui-demo-label">Discrete slider</Label>
-	        <Slider id="UIDemoSliderDiscrete" class="ui-demo-slider" min="0" max="10" step="1" ticks="true" value="5" />
-	    </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Toggle sample</Label>
+                <Toggle id="UIDemoToggle" class="ui-demo-toggle" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Enable dot</Label>
+                <EnableDot checked="true" />
+            </UIElement>
 
-	    <UIElement class="ui-demo-row">
-	        <Label class="ui-demo-label">Centered slider</Label>
-	        <Slider id="UIDemoSliderCentered" class="ui-demo-slider centered" min="-100" max="100" value="0" centered="true" />
-	    </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">UI Dropdown</Label>
+                <Dropdown id="UIDemoDropdownUi" class="dropdown-ui ui-demo-field" options="Low, Medium, High" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Native Dropdown</Label>
+                <Dropdown id="UIDemoDropdownNative" class="dropdown-native ui-demo-field" mode="native" options="Option A, Option B, Option C" />
+            </UIElement>
 
-	    <UIElement class="ui-demo-row">
-	        <Label class="ui-demo-label">Range slider</Label>
-	        <Slider id="UIDemoSliderRange" class="ui-demo-slider" min="0" max="100" range="true" rangestart="20" value="80" />
-	    </UIElement>
+            <Label class="ui-demo-section-header">Sliders &amp; Progress</Label>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Slider</Label>
+                <Slider id="UIDemoSliderContinuous" class="ui-demo-slider" min="0" max="100" value="40" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Discrete slider</Label>
+                <Slider id="UIDemoSliderDiscrete" class="ui-demo-slider" min="0" max="10" step="1" ticks="true" value="5" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Centered slider</Label>
+                <Slider id="UIDemoSliderCentered" class="ui-demo-slider centered" min="-100" max="100" value="0" centered="true" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Range slider</Label>
+                <Slider id="UIDemoSliderRange" class="ui-demo-slider" min="0" max="100" range="true" rangestart="20" value="80" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Progress (65%)</Label>
+                <ProgressBar class="ui-demo-progress" min="0" max="100" value="65" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Indeterminate</Label>
+                <ProgressBar class="ui-demo-progress" indeterminate="true" />
+            </UIElement>
 
-		<Dropdown id="UIDemoDropdownUi" class="dropdown-ui" options="Low, Medium, High" />
-		<Dropdown id="UIDemoDropdownNative" class="dropdown-native" mode="native" options="Option A, Option B, Option C" />
+            <Label class="ui-demo-section-header">Text &amp; Numeric Inputs</Label>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Search</Label>
+                <SearchFieldWithFilter fieldid="UIDemoSearchField" placeholder="Filter controls..." class="panel-search-bar ui-demo-field" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">TextField</Label>
+                <TextField value="Editable text" placeholder="Enter value" class="ui-demo-field" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Masked</Label>
+                <TextField value="secret-token" masked="true" class="ui-demo-field" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">IntField</Label>
+                <IntField class="ui-demo-field" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">FloatField</Label>
+                <FloatField class="ui-demo-field" />
+            </UIElement>
+            <UIElement class="ui-demo-row">
+                <Label class="ui-demo-label">Vector3Field</Label>
+                <Vector3Field class="ui-demo-field" />
+            </UIElement>
+            <UIElement class="ui-demo-row ui-demo-row-top">
+                <Label class="ui-demo-label">TextArea</Label>
+                <textarea value="Multi-line editable notes and descriptions." class="ui-demo-textarea" />
+            </UIElement>
 
-    <!-- Foldout Demo -->
-    <Label class="ui-demo-section-header">Foldout</Label>
-    <Foldout id="UIDemoFoldout" title="Collapsible Section" expanded="true">
-        <Label>This content can be collapsed by clicking the header.</Label>
-        <Checkbox text="Option inside foldout" />
-        <Toggle />
-    </Foldout>
+            <Label class="ui-demo-section-header">Markdown</Label>
+            <MarkdownText id="UIDemoMarkdown" class="ui-demo-markdown" />
 
-    <!-- Accordion Demo (Multiple Mode) -->
-    <Label class="ui-demo-section-header">Accordion (Multiple)</Label>
-    <Accordion id="UIDemoAccordionMultiple" mode="multiple">
-        <AccordionItem title="General Settings" expanded="true">
-            <Label>Configure general application settings here.</Label>
-            <Checkbox text="Enable notifications" checked="true" />
-        </AccordionItem>
-        <AccordionItem title="Display Options">
-            <Label>Adjust display and appearance settings.</Label>
-            <Slider min="0" max="100" value="75" />
-        </AccordionItem>
-        <AccordionItem title="Advanced">
-            <Label>Advanced configuration options for power users.</Label>
-            <Toggle />
-        </AccordionItem>
-    </Accordion>
+            <!-- Legacy Foldout Demo -->
+            <Label class="ui-demo-section-header">Foldout</Label>
+            <Foldout id="UIDemoFoldout" title="Collapsible Section" expanded="true">
+                <Label>This content can be collapsed by clicking the header.</Label>
+                <Checkbox text="Option inside foldout" />
+                <Toggle />
+            </Foldout>
 
-    <!-- Accordion Demo (Exclusive Mode) -->
-    <Label class="ui-demo-section-header">Accordion (Exclusive)</Label>
-    <Accordion id="UIDemoAccordionExclusive" mode="exclusive">
-        <AccordionItem title="Section A" expanded="true">
-            <Label>Only one section can be open at a time.</Label>
-        </AccordionItem>
-        <AccordionItem title="Section B">
-            <Label>Opening this will close Section A.</Label>
-        </AccordionItem>
-        <AccordionItem title="Section C">
-            <Label>And this will close whatever is open.</Label>
-        </AccordionItem>
-    </Accordion>
+            <!-- Accordion Demo (Multiple Mode) -->
+            <Label class="ui-demo-section-header">Accordion (Multiple)</Label>
+            <Accordion id="UIDemoAccordionMultiple" mode="multiple">
+                <AccordionItem title="General Settings" expanded="true">
+                    <Label>Configure general application settings here.</Label>
+                    <Checkbox text="Enable notifications" checked="true" />
+                </AccordionItem>
+                <AccordionItem title="Display Options">
+                    <Label>Adjust display and appearance settings.</Label>
+                    <Slider min="0" max="100" value="75" />
+                </AccordionItem>
+                <AccordionItem title="Advanced">
+                    <Label>Advanced configuration options for power users.</Label>
+                    <Toggle />
+                </AccordionItem>
+            </Accordion>
+
+            <!-- Accordion Demo (Exclusive Mode) -->
+            <Label class="ui-demo-section-header">Accordion (Exclusive)</Label>
+            <Accordion id="UIDemoAccordionExclusive" mode="exclusive">
+                <AccordionItem title="Section A" expanded="true">
+                    <Label>Only one section can be open at a time.</Label>
+                </AccordionItem>
+                <AccordionItem title="Section B">
+                    <Label>Opening this will close Section A.</Label>
+                </AccordionItem>
+                <AccordionItem title="Section C">
+                    <Label>And this will close whatever is open.</Label>
+                </AccordionItem>
+            </Accordion>
+        </UIElement>
+    </scrollview>
 </UIElement>

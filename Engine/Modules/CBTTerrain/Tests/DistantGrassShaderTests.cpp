@@ -65,15 +65,14 @@ TEST(DistantGrassShader, OctaveScaleClampsToMinimumPixelFloor)
 TEST(DistantGrassShader, OctaveBlendIsContinuousAcrossPowerOfTwoBoundaries)
 {
     const vec2 worldPos{123.4f, -87.2f};
-    const vec2 viewDir{0.6f, 0.8f};
     constexpr float kBladeWidth = 0.02f;
 
-    float prevTip = Shader::DistantGrassSampleField(worldPos, viewDir, 0.08f, kBladeWidth).BladeTip;
+    float prevTip = Shader::DistantGrassSampleField(worldPos, 0.08f, kBladeWidth).BladeTip;
     float maxJump = 0.0f;
     for (int step = 1; step <= 240; ++step)
     {
         const float footprint = 0.08f * std::pow(2.0f, static_cast<float>(step) / 40.0f);
-        const auto field = Shader::DistantGrassSampleField(worldPos, viewDir, footprint, kBladeWidth);
+        const auto field = Shader::DistantGrassSampleField(worldPos, footprint, kBladeWidth);
         EXPECT_TRUE(std::isfinite(field.BladeTip));
         EXPECT_TRUE(std::isfinite(field.Clump));
         EXPECT_GE(field.BladeTip, 0.0f);
@@ -115,15 +114,14 @@ TEST(DistantGrassShader, HandoffTransitionsSmoothlyAndPersistsToHorizon)
 
 TEST(DistantGrassShader, FarFieldAttenuatesHighContrastVarianceToPreventSpots)
 {
-    const vec2 viewDir{0.6f, 0.8f};
     constexpr float kBladeWidth = 0.024f;
     float nearMin = 1.0f, nearMax = 0.0f;
     float farMin = 1.0f, farMax = 0.0f;
     for (int i = 0; i < 64; ++i)
     {
         const vec2 p{10.0f + static_cast<float>(i) * 0.73f, -25.0f + static_cast<float>(i) * 1.19f};
-        const float nearVal = Shader::DistantGrassSampleField(p, viewDir, 0.05f, kBladeWidth).BladeTip;
-        const float farVal = Shader::DistantGrassSampleField(p, viewDir, 2.5f, kBladeWidth).BladeTip;
+        const float nearVal = Shader::DistantGrassSampleField(p, 0.05f, kBladeWidth).BladeTip;
+        const float farVal = Shader::DistantGrassSampleField(p, 2.5f, kBladeWidth).BladeTip;
         nearMin = std::min(nearMin, nearVal);
         nearMax = std::max(nearMax, nearVal);
         farMin = std::min(farMin, farVal);
@@ -175,6 +173,9 @@ TEST(DistantGrassShader, CbtSurfaceWiresDistantGrassBeyondGrassRangeInRelativeFr
     ASSERT_FALSE(src.empty());
     EXPECT_NE(src.find("Includes/terrain_distant_grass.glsl"), std::string::npos);
     EXPECT_NE(src.find("DistantGrassSampleField("), std::string::npos);
+    EXPECT_NE(src.find("(tp.GrassEnabled & 65u) == 65u"), std::string::npos);
+    EXPECT_NE(src.find("max(tp.GrassRange * 0.12, 4.0)"), std::string::npos);
+    EXPECT_EQ(src.find("DistantGrassSampleField(sIn.positionWS.xz, sIn.viewDirWS.xz"), std::string::npos);
     EXPECT_NE(src.find("DistantGrassHandoffWeight("), std::string::npos);
     EXPECT_NE(src.find("DistantGrassWindGust("), std::string::npos);
     EXPECT_NE(src.find("DistantGrassBacklightFactor("), std::string::npos);
@@ -182,6 +183,18 @@ TEST(DistantGrassShader, CbtSurfaceWiresDistantGrassBeyondGrassRangeInRelativeFr
     EXPECT_EQ(src.find("fwidth(sIn.positionWS)"), std::string::npos);
 #else
     GTEST_SKIP() << "CBT_SHADER_SOURCE_DIR not defined";
+#endif
+}
+
+TEST(DistantGrassShader, FieldIsAnchoredInWorldSpaceAndHandoffUnclipped)
+{
+#if defined(RENDERING_SHADER_INCLUDES_DIR)
+    const std::string src = ReadText(std::filesystem::path(RENDERING_SHADER_INCLUDES_DIR) / "terrain_distant_grass.glsl");
+    ASSERT_FALSE(src.empty());
+    EXPECT_EQ(src.find("viewHorizDir"), std::string::npos);
+    EXPECT_EQ(src.find("kDistantGrassAlongViewScale"), std::string::npos);
+#else
+    GTEST_SKIP() << "RENDERING_SHADER_INCLUDES_DIR not defined";
 #endif
 }
 

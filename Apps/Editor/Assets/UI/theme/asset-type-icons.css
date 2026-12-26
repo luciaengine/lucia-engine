@@ -87,4 +87,9 @@
 	background-image: url("editor:Icons/GameLogicGraph.svg");
 }
 
+.asset-type-icon.icon-state-tree {
+	background-image: url("editor:Icons/state-tree.svg");
+	background-image-tint: #FFFFFF;
+}
+
 /* `icon-font` has no glyph in the editor's icon set and shows none. */

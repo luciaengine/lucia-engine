@@ -4,8 +4,85 @@
 .ui-demo-panel {
     display: flex;
     flex-direction: column;
+    flex: 1 1 0px;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+}
+
+.ui-demo-panel-root {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0px;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.ui-demo-scroll {
+    flex: 1 1 0px;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    overflow-x: hidden;
+    overflow-y: visible;
+    --ui_scrollview_measure_horizontal: 0;
+}
+
+.ui-demo-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px 24px 12px;
+    min-width: 0;
+}
+
+.ui-demo-inspector-sections {
+    display: flex;
+    flex-direction: column;
     gap: 6px;
-    padding: 8px;
+    width: 100%;
+    min-width: 0;
+}
+
+.ui-demo-wrap {
+    flex-wrap: wrap;
+}
+
+.ui-demo-field {
+    flex: 1 1 0px;
+    min-width: 120px;
+}
+
+.ui-demo-row-top {
+    align-items: flex-start;
+}
+
+.ui-demo-textarea {
+    flex: 1 1 0px;
+    min-width: 120px;
+    min-height: 54px;
+}
+
+.ui-demo-progress {
+    flex: 1 1 0px;
+    min-width: 120px;
+    height: 10px;
+}
+
+.ui-demo-segmented-row {
+    max-width: 360px;
+}
+
+.ui-demo-markdown {
+    padding: 8px 10px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-style: solid;
+    border-color: rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.03);
 }
 
 .ui-demo-header {

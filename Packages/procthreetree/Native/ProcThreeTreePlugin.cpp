@@ -4,6 +4,7 @@
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/SystemScheduling.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeExtractionSystem.h"
 #include "ProcThreeTreeRuntime.h"
@@ -87,10 +88,37 @@ public:
     void OnRuntimeInitialized(Plugins::EnginePluginContext& context) override
     {
         ProcThreeTreeService::Get().Initialize(context.RenderServices);
+        Engine::Renderer::RegisterExternalCpuMeshProvider(
+            "ProcThreeTree",
+            [](ECS::World& world, ECS::EntityHandle entity,
+               Engine::Renderer::ExternalProceduralMeshInfo& outInfo) -> bool {
+                std::shared_ptr<const Mesh> mesh;
+                if (!ProcThreeTreeService::Get().ResolveExternalMesh(
+                        world, entity, mesh, outInfo.MeshGuid, outInfo.GeometryRevision,
+                        outInfo.IsTreeOrFoliage, outInfo.LocalBoundingRadiusMeters)
+                    || !mesh)
+                {
+                    return false;
+                }
+                outInfo.CpuMesh = std::move(mesh);
+                return true;
+            });
+        Engine::Renderer::RegisterExternalSurfaceBlendInstanceProvider(
+            "ProcThreeTree",
+            [](ECS::World& world,
+               std::vector<Engine::Renderer::ExternalSurfaceBlendInstance>& outInstances) {
+                std::vector<std::tuple<ECS::EntityHandle, uint32_t, bool, float>> raw;
+                ProcThreeTreeService::Get().CollectSurfaceBlendInstances(world, raw);
+                outInstances.reserve(outInstances.size() + raw.size());
+                for (const auto& [entity, idx, isTree, radius] : raw)
+                    outInstances.push_back({entity, idx, isTree, radius});
+            });
     }
 
     void OnRuntimeShutdown() override
     {
+        Engine::Renderer::UnregisterExternalCpuMeshProvider("ProcThreeTree");
+        Engine::Renderer::UnregisterExternalSurfaceBlendInstanceProvider("ProcThreeTree");
         m_Hooks.Clear();
         ProcThreeTreeService::Get().Shutdown();
         ProcThreeTreeRuntime::Get().Shutdown();

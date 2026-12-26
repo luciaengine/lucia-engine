@@ -37,28 +37,39 @@
     text-align: left;
 }
 
-/* Animation view switch.
-
-   The gap has to clear the focus ring, which inflates 4px beyond the border box
-   (outline-offset 2px + outline-width 2px). Outlines paint in tree order here,
-   not in a final pass over the stacking context as CSS 2.1 specifies, so a
-   sibling closer than that inflate paints its own background over the focused
-   button's ring. 8px is what every other editor toolbar uses. */
+/* Connected segmented view switch (Dope Sheet | Curves) with vertical center divider. */
 .animationwindow-view-buttons {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 8px;
+    gap: 0;
     flex: 0 0 auto;
     height: 24px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-style: solid;
+    border-color: #3f3f3f;
+    background-color: var(--ui_color_segmented_plate);
+    overflow: hidden;
+}
+
+.animationwindow-view-divider {
+    width: 1px;
+    min-width: 1px;
+    height: 14px;
+    background-color: #525252;
+    flex: 0 0 1px;
 }
 
 .animationwindow-view-button {
-    height: 24px;
+    height: 22px;
     min-width: 58px;
-    padding: 2px 8px;
+    padding: 2px 10px;
     font-size: 11px;
     flex: 0 0 auto;
+    border-width: 0;
+    border-radius: 0;
+    background-color: transparent;
 }
 
 /* With the base class, this rule ties the Button sheet's .button.secondary.active and wins as a host rule. */
@@ -73,6 +84,23 @@
     padding: 2px 8px;
     font-size: 11px;
     flex: 0 0 auto;
+}
+
+.button.animationwindow-dropdown-menu-button {
+    padding-right: 22px;
+    background-image: url("editor:Icons/arrow-down.svg");
+    background-size: 10px 10px;
+    background-repeat: no-repeat;
+    background-position: right 6px center;
+    background-image-tint: rgba(255, 255, 255, 0.72);
+}
+
+.button.animationwindow-dropdown-menu-button:hover {
+    background-image-tint: var(--ui_icon_tint_hover);
+}
+
+.animationwindow-overflow-hidden {
+    display: none;
 }
 
 .animationwindow-mode-dropdown {
