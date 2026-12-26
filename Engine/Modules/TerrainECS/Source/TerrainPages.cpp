@@ -444,6 +444,17 @@ bool TerrainPages::NeedsSource(uint32 terrain, uint64 sourceIdentity) const
     return !paged || paged->Identity != sourceIdentity;
 }
 
+void TerrainPages::KeepHiddenTerrain(uint32 index, uint32 generation)
+{
+    PagedTerrain* terrain = m_Terrains.Find(index);
+    if (!terrain || terrain->Generation != generation)
+        return;
+
+    // Residency keeps the previous footprint until the next real camera request.
+    terrain->Requested = true;
+    m_Surface.KeepLastRequest(index);
+}
+
 void TerrainPages::Request(const PagedTerrainRequest& request, std::span<const Mathematics::WorldPosition> cameras,
                            const PageLevelView& view)
 {

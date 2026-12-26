@@ -133,6 +133,7 @@ public:
     /// page table and keeps each stream's loaded pages.
     void ConfigureField(uint32 framesInFlight);
     /// Before the residency's Update: ends the streams of the terrains not requested since the last call.
+    void KeepLastRequest(uint32 terrain);
     void ForgetUnrequested();
     /// After the residency's Update: brings each terrain's page table up to date and gathers the uploads.
     void Collect();
@@ -200,7 +201,6 @@ private:
                             const PlanetSurfaceHeights& heights, bool rulesChanged);
     void ResetTable(uint32 terrain, PagedSurface& surface);
     // A frame with no camera: the stream of `terrain`, if it has one, stays requested with its last request.
-    void KeepLastRequest(uint32 terrain);
     void CollectStreamChanges(uint32 terrain, PagedSurface& surface);
     // Gives the field `slots` and restarts its cache when the count changes. Every stream stays configured;
     // its slots and table entries are gone, so its wanted pages load again.

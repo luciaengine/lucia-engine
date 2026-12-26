@@ -357,6 +357,34 @@ TEST(TerrainPages, ATableThatFitsItsDenseBudgetPacksTheDenseWordsByteForByte)
     EXPECT_EQ(words, expected);
 }
 
+TEST(TerrainPages, HiddenTerrainReturnsWithSettledPagesAndRetiredGenerationIsForgotten)
+{
+    TerrainPages pages(nullptr, HeightPageProfile{64, kDesktopHeightPages.DenseTableWords},
+                       DesktopSurfacePageProfile());
+    const PagedTerrainRequest request = FlatTileRequest(257);
+    const Mathematics::WorldPosition camera{128.0f, 10.0f, 128.0f};
+    const PageLevelView view = MakePageLevelView(kPageLevelReferenceRows, 1.0f, 11.0f);
+    pages.Update(1, 1.0f / 60.0f, false, 2);
+    for (uint64 frame = 2; frame <= 65; ++frame)
+    {
+        pages.HeightChanges().clear();
+        if (frame == 61 || frame == 63)
+            pages.KeepHiddenTerrain(request.Terrain, request.TerrainGeneration);
+        else if (frame == 65)
+            pages.KeepHiddenTerrain(request.Terrain, request.TerrainGeneration + 1);
+        else
+            pages.Request(request, {&camera, 1}, view);
+        pages.Update(frame, 1.0f / 60.0f, false, 2);
+        if (frame >= 60 && frame < 65)
+        {
+            EXPECT_NE(pages.PackedTable(request.Terrain), nullptr);
+            EXPECT_TRUE(pages.HeightChanges().empty());
+            EXPECT_TRUE(pages.Uploads().empty());
+        }
+    }
+    EXPECT_EQ(pages.PackedTable(request.Terrain), nullptr);
+}
+
 TEST(TerrainPages, ATerrainDirtiesItsRectWhenItsSourceSwitchesOrItsPagesChangeAndNothingOnceSettled)
 {
     TerrainPages pages(nullptr, HeightPageProfile{64, kDesktopHeightPages.DenseTableWords},

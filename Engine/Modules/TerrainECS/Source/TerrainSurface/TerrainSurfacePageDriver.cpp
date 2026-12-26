@@ -16,6 +16,7 @@
 #include "Components/Terrain/Terrain.h"
 #include "Components/Transform.h"
 #include "Core/CpuProfiler.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/ScopedFileLock.h"
@@ -269,6 +270,7 @@ struct TerrainSurfacePageDriver::TerrainStores
     // The open job ended: every plane left holds its pinned levels.
     bool PinnedLevelsBaked = false;
     bool Seen = false;
+    bool Hidden = false;
 };
 
 struct TerrainSurfacePageDriver::TerrainFrame
@@ -944,6 +946,24 @@ void TerrainSurfacePageDriver::UpdateTerrain(ECS::World& world, ECS::EntityHandl
     }
 
     TerrainStores& stores = **found;
+    // Restoring visibility can invalidate the whole surface as modifiers rejoin
+    // the gather. Consume only that notification when every baked input still
+    // matches, including the absence of optional planes. Keep pending edits.
+    if (stores.Hidden && !stores.Unsettled && stores.PinnedLevelsBaked &&
+        tiled->SurfaceChangedSince != tiled->SurfaceVersion &&
+        CoversTheWholeSurface(*tiled, tiled->SurfaceChanged) &&
+        std::ranges::all_of(kSurfacePlanes, [&](PageFieldKind plane)
+        {
+            const auto prior = std::ranges::find_if(stores.Planes, [plane](const auto& store)
+            {
+                return store->Plane == plane;
+            });
+            const uint64 key = system.SurfaceStoreKey(*tiled, plane, stores.HeightKey, frame.HeightScale,
+                                                       originY, frame.Write);
+            return key == (prior == stores.Planes.end() ? 0u : (*prior)->InputsKey);
+        }))
+        tiled->SurfaceChangedSince = tiled->SurfaceVersion;
+    stores.Hidden = false;
     const bool edited = NoteEdits(stores, *tiled, frame.Write);
     if (edited || service.IsInteractiveModifierEdit())
     {
@@ -1058,9 +1078,23 @@ void TerrainSurfacePageDriver::Update(ECS::World& world, TerrainService& service
     for (std::unique_ptr<TerrainStores>& stores : m_Terrains)
         stores->Seen = false;
 
-    world.Query<ECS::Read<Components::Terrain>, ECS::Read<Components::WorldTransform>>().Each(
+    world.Query<ECS::Read<Components::Terrain>, ECS::Read<Components::WorldTransform>>().IncludeDisabled().Each(
         [&](ECS::EntityHandle entity, const Components::Terrain& terrain, const Components::WorldTransform& transform)
         {
+            const ECS::Entity owner(&world, entity);
+            if (!owner.IsEnabledInHierarchy() || !owner.IsEnabled<Components::Terrain>())
+            {
+                // Keep the open stores without starting new bakes while hidden. A removed
+                // terrain still goes through the normal close and session cleanup below.
+                const TiledTerrainHandle handle{terrain.TiledTerrainHandle, terrain.TiledTerrainGeneration};
+                for (const auto& stores : m_Terrains)
+                    if (stores->Handle == handle && service.GetTiledTerrainData(handle))
+                    {
+                        stores->Seen = true;
+                        stores->Hidden = true;
+                    }
+                return;
+            }
             UpdateTerrain(world, entity, terrain, (transform.GetPosition() - Mathematics::WorldPosition{}).y, service,
                           system, pool, directory);
         });

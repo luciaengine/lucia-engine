@@ -292,6 +292,9 @@ public:
     /// The pages `request`'s terrain needs for the exact eyes `cameras` this frame: its GPU pages, and
     /// its CPU window pages around `cameras` and the ground points (SetGroundPoints). A terrain not
     /// requested between two Updates is forgotten at the second.
+    // Visibility alone must not restart the page arrival fades. A retired handle is ignored.
+    void KeepHiddenTerrain(uint32 index, uint32 generation);
+
     void Request(const PagedTerrainRequest& request, std::span<const Mathematics::WorldPosition> cameras,
                  const PageLevelView& view);
 

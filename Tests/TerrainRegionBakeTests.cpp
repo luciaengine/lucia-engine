@@ -5362,6 +5362,23 @@ std::string StoreFailureDetails(const std::filesystem::path& cache, std::span<co
     return details;
 }
 
+TEST(TerrainRegionBake, HidingATerrainKeepsItsBakedSurfaceWithoutReopeningTheStores)
+{
+    SplatStoreTerrain terrain;
+    ASSERT_NE(terrain.Tiled, nullptr);
+    ScopedStoreFolder folder("visibility");
+    UseStoreCache(terrain, folder.Path());
+    terrain.System.Update(terrain.World, 1.0f / 60.0f);
+    ASSERT_TRUE(terrain.Tiled->SurfacePages.PinnedLevelsBaked);
+    for (bool visible : {false, true, false, true})
+    {
+        ECS::Entity(&terrain.World, terrain.Entity).SetEnabled(visible);
+        terrain.System.Update(terrain.World, 1.0f / 60.0f);
+        EXPECT_TRUE(terrain.Tiled->SurfacePages.PinnedLevelsBaked);
+        EXPECT_EQ(terrain.Tiled->SurfacePages.Planes.size(), 2u);
+    }
+}
+
 // A terrain whose scene is not saved bakes its surface stores into the session of the driver, apart
 // from every other terrain. A save moves the terrain to its scene's stores and deletes its session
 // stores; a deleted terrain deletes its session stores.

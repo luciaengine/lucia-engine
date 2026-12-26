@@ -2737,6 +2737,24 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             activeDrawOrder.push_back(DrawOrderKey(terrain, entity));
         });
 
+    // Keep an existing page stream through a visibility toggle without publishing a draw,
+    // creating new terrain data or treating a deleted entity as a hidden one.
+    world.Query<ECS::Read<Components::Terrain>>().IncludeDisabled().Each(
+        [&](ECS::EntityHandle entity, const Components::Terrain& terrain)
+        {
+            const ECS::Entity owner(&world, entity);
+            if (terrain.Domain != Components::TerrainDomain::Planar ||
+                (owner.IsEnabledInHierarchy() && owner.IsEnabled<Components::Terrain>()))
+                return;
+
+            TerrainHandle handle{terrain.TerrainDataHandle, terrain.TerrainDataGeneration};
+            if (const auto* tiled = terrainService->GetTiledTerrainData(
+                    TiledTerrainHandle{terrain.TiledTerrainHandle, terrain.TiledTerrainGeneration}))
+                handle = TerrainHandle{tiled->GlobalGpuHandleIndex, tiled->GlobalGpuHandleGeneration};
+            if (terrainService->GetTerrainData(handle))
+                terrainService->GetTerrainPages().KeepHiddenTerrain(handle.Index, handle.Generation);
+        });
+
     PublishInDrawnTerrainOrder(world, activeDrawOrder, activeEntities, activeInfos, paramsArray);
 
     // Upload the params array (one entry per terrain) and the material table its LayerRole
