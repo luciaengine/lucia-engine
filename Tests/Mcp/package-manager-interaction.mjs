@@ -93,6 +93,10 @@ detailContains(`${packageCount} packages selected`);
 key('Home');
 key('Down');
 eventually(selectedCount, count => count === 1);
+// The bundled set grows over time. Select the preview fixture by name.
+call('input_text', { elementId: 'PackageSearchField', text: 'chromatic-aberration', clear: true });
+eventually(panel, tree => tree.some(node => node.id === 'pkg-row-chromatic-aberration' && node.h > 0));
+click('pkg-row-chromatic-aberration');
 detailContains('chromatic-aberration');
 const detail = panel().find(node => node.id === 'PackageDetails');
 assert(!nodes(detail).some(node => node.id?.startsWith('pkg-toggle-')));
