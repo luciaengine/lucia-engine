@@ -1,4 +1,5 @@
 #include "Assets/Packages/PackageGitFetcher.h"
+#include "PackageUpstream.h"
 
 #include "FileSystem/SharedFileRead.h"
 
@@ -6,6 +7,7 @@
 #include "Assets/Packages/PackagesLockFile.h"
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Logger/Logger.h"
+#include "Types/FlatMap.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
@@ -27,6 +29,9 @@ namespace fs = std::filesystem;
 // Network fetches of small package repos finish in seconds; five minutes is a
 // hung remote, not a slow one.
 constexpr std::chrono::milliseconds kGitTimeout{300000};
+// Lightweight ls-remote probes for update checks should fail promptly when a
+// remote is slow or unreachable.
+constexpr std::chrono::milliseconds kGitRemoteQueryTimeout{15000};
 
 std::string Trimmed(std::string text)
 {
@@ -38,15 +43,23 @@ std::string Trimmed(std::string text)
     return text.substr(start);
 }
 
-bool RunGit(const std::string& gitExe,
-            const std::vector<std::string>& args,
-            std::string& outOutput,
-            std::string& outError)
+bool RunGitWithTimeout(const std::string& gitExe,
+                       const std::vector<std::string>& args,
+                       std::chrono::milliseconds timeout,
+                       std::string& outOutput,
+                       std::string& outError)
 {
-    const ShellProcessResult result = RunProcessCaptured(gitExe, args, kGitTimeout);
+    const ShellProcessResult result = RunProcessCaptured(gitExe, args, timeout);
     outOutput = result.output;
     if (result.exitCode == 0 && !result.cancelled)
         return true;
+
+    if (timeout == kGitRemoteQueryTimeout)
+    {
+        outError = result.cancelled ? "Repository check timed out."
+                                    : "Cannot read the repository. Check its URL and network access.";
+        return false;
+    }
 
     std::string commandText = "git";
     for (const std::string& arg : args)
@@ -59,6 +72,14 @@ bool RunGit(const std::string& gitExe,
     if (!trimmedOutput.empty())
         outError += ": " + trimmedOutput;
     return false;
+}
+
+bool RunGit(const std::string& gitExe,
+            const std::vector<std::string>& args,
+            std::string& outOutput,
+            std::string& outError)
+{
+    return RunGitWithTimeout(gitExe, args, kGitTimeout, outOutput, outError);
 }
 
 // remove_all refuses read-only files on Windows, and .git objects are exactly
@@ -296,9 +317,13 @@ bool QueryGitRemoteRefCommit(const std::string& gitExe,
 
     // Ask for the ref and its peeled form: annotated tags list the tag object
     // first and the commit as "<ref>^{}" — the peeled sha is what a fetch of
-    // the ref checks out, so prefer it when present.
+    // the ref checks out, so prefer it when present. Disable credential prompts
+    // so unreachable or private remotes fail quickly instead of stalling.
     std::string output;
-    if (!RunGit(gitExe, {"ls-remote", url, ref, ref + "^{}"}, output, outError))
+    if (!RunGitWithTimeout(gitExe,
+                           {"-c", "credential.helper=", "-c", "core.askPass=", "ls-remote", "--",
+                            url, ref, ref + "^{}"},
+                           kGitRemoteQueryTimeout, output, outError))
         return false;
 
     std::string plainSha;
@@ -322,6 +347,87 @@ bool QueryGitRemoteRefCommit(const std::string& gitExe,
     if (outCommit.empty())
     {
         outError = "ref '" + ref + "' not found on remote '" + url + "'";
+        return false;
+    }
+    return true;
+}
+
+bool QueryGitRemoteLatestSemverTag(const std::string& gitExe,
+                                   const std::string& url,
+                                   bool includePrerelease,
+                                   GitRemoteTagInfo& outLatest,
+                                   std::string& outError)
+{
+    outLatest = GitRemoteTagInfo{};
+    outError.clear();
+
+    std::string output;
+    if (!RunGitWithTimeout(gitExe,
+                           {"-c", "credential.helper=", "-c", "core.askPass=", "ls-remote",
+                            "--tags", "--", url},
+                           kGitRemoteQueryTimeout, output, outError))
+        return false;
+
+    constexpr std::string_view kTagsPrefix = "refs/tags/";
+    struct TagEntry
+    {
+        std::string PlainSha;
+        std::string PeeledSha;
+    };
+    FlatMap<std::string, TagEntry> tags;
+
+    std::istringstream lines(output);
+    std::string line;
+    while (std::getline(lines, line))
+    {
+        const size_t tab = line.find('\t');
+        if (tab == std::string::npos || tab < 40)
+            continue;
+        const std::string sha = line.substr(0, 40);
+        std::string refName = TrimWhitespace(line.substr(tab + 1));
+        if (!refName.starts_with(kTagsPrefix))
+            continue;
+        refName.erase(0, kTagsPrefix.size());
+
+        bool isPeeled = false;
+        if (refName.size() >= 3 && refName.compare(refName.size() - 3, 3, "^{}") == 0)
+        {
+            isPeeled = true;
+            refName.resize(refName.size() - 3);
+        }
+        if (refName.empty())
+            continue;
+
+        TagEntry& entry = tags.GetOrInsert(refName);
+        if (isPeeled)
+            entry.PeeledSha = sha;
+        else
+            entry.PlainSha = sha;
+    }
+
+    bool found = false;
+    for (const auto& [tagName, entry] : tags)
+    {
+        PackageVersion parsed;
+        if (!PackageUpstream::TryParseSemverTag(tagName, parsed) || parsed.SpecifiedParts != 3)
+            continue;
+        if (!includePrerelease && !parsed.PreRelease.empty())
+            continue;
+        const std::string& commit = entry.PeeledSha.empty() ? entry.PlainSha : entry.PeeledSha;
+        if (commit.empty())
+            continue;
+        if (!found || parsed.Compare(outLatest.Version) > 0)
+        {
+            found = true;
+            outLatest.TagName = tagName;
+            outLatest.Version = parsed;
+            outLatest.Commit = commit;
+        }
+    }
+
+    if (!found)
+    {
+        outError = "no semver tags found on remote '" + url + "'";
         return false;
     }
     return true;

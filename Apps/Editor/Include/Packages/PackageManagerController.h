@@ -2,6 +2,7 @@
 
 #include "Assets/Packages/PackageCodeDiscovery.h"
 #include "Assets/Packages/PackageCodeModules.h"
+#include "Assets/Packages/PackageManagementActions.h"
 #include "Assets/Packages/PackageResolver.h"
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
@@ -10,7 +11,7 @@
 
 #include <filesystem>
 #include <functional>
-#include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -110,8 +111,20 @@ class PackageManagerController
     // delivers none or is not in the current resolution.
     const std::vector<DiscoveredPackageModule>& ModulesOf(const std::string& packageName) const;
 
+    // Launch non-blocking upstream checks on the job system for the requested
+    // packages (empty = all git and upstream-tracked packages).
+    void StartUpstreamChecks(const std::string& packageName);
+    void FinishUpstreamCheck(PackageUpstreamCheckResult result, bool single);
+    void NotifyPanelsRefresh(const std::string& statusMessage = {}, bool isError = false);
+
     Dependencies m_Deps;
     FlatMap<std::string, std::vector<ScopedSubscription>> m_FeatureMenus;
+    // Only the controller owns the active request. Refresh, unmount and destruction
+    // invalidate pending main-thread callbacks without waiting on network jobs.
+    struct CheckRequest {};
+    std::shared_ptr<CheckRequest> m_CheckRequest;
+    int m_UpstreamChecksInFlight = 0;
+    FlatMap<std::string, PackageUpstreamCheckResult> m_UpstreamResults;
     bool m_OpenPencilEnabledAtMount = false;
     std::vector<std::string> m_MountedAliases;
     FlatSet<std::string> m_UnmountingAliases;

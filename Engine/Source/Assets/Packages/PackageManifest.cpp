@@ -1,4 +1,5 @@
 #include "Assets/Packages/PackageManifest.h"
+#include "PackageUpstream.h"
 
 #include "FileSystem/SharedFileRead.h"
 
@@ -297,6 +298,225 @@ bool TryParsePublicInclude(const nlohmann::json& doc,
     return true;
 }
 
+bool HasControlOrWhitespace(std::string_view text)
+{
+    for (unsigned char c : text)
+    {
+        if (c <= 0x20 || c == 0x7F)
+            return true;
+    }
+    return false;
+}
+
+bool IsSafeGitUrl(std::string_view url)
+{
+    if (HasControlOrWhitespace(url) || url.find_first_of("@?#") != std::string_view::npos)
+        return false;
+    if (!url.starts_with("https://") && !url.starts_with("http://"))
+        return false;
+    const auto host = url.substr(url.find("://") + 3);
+    return !host.empty() && host.front() != '/';
+}
+
+bool IsSafeGitRef(std::string_view ref)
+{
+    return !ref.empty() && ref.front() != '-' && !HasControlOrWhitespace(ref) &&
+           ref.find_first_of("*?[") == std::string_view::npos;
+}
+
+bool IsLowerHexSha40(std::string_view text)
+{
+    if (text.size() != 40)
+        return false;
+    for (char c : text)
+    {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return false;
+    }
+    return true;
+}
+
+bool TryParseUpstreamEntry(const nlohmann::json& node,
+                           const std::string& fieldPrefix,
+                           const std::filesystem::path& manifestPath,
+                           PackageUpstreamSource& out,
+                           std::string& outError)
+{
+    out = PackageUpstreamSource{};
+    if (!node.is_object())
+    {
+        outError = MakeError(manifestPath, fieldPrefix, "must be an object");
+        return false;
+    }
+
+    if (!node.contains("url") || !node["url"].is_string())
+    {
+        outError = MakeError(manifestPath, fieldPrefix + ".url", "required git repository URL string");
+        return false;
+    }
+    out.Url = node["url"].get<std::string>();
+    if (!IsSafeGitUrl(out.Url))
+    {
+        outError = MakeError(manifestPath, fieldPrefix + ".url",
+                             "must be an HTTP(S) repository URL without credentials, query, or fragment");
+        return false;
+    }
+
+    if (node.contains("name"))
+    {
+        if (!node["name"].is_string())
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".name", "must be a string");
+            return false;
+        }
+        out.Name = node["name"].get<std::string>();
+    }
+    if (out.Name.empty())
+        out.Name = PackageUpstream::DeriveUpstreamLabel(out.Url);
+
+    if (node.contains("ref"))
+    {
+        if (!node["ref"].is_string())
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".ref", "must be a string");
+            return false;
+        }
+        out.Ref = node["ref"].get<std::string>();
+        if (!IsSafeGitRef(out.Ref))
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".ref",
+                                 "'" + out.Ref + "' must be a non-empty ref without whitespace or leading '-'");
+            return false;
+        }
+    }
+    else
+    {
+        out.Ref = "HEAD";
+    }
+
+    if (node.contains("commit"))
+    {
+        if (!node["commit"].is_string())
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".commit", "must be a 40-character lowercase hex SHA string");
+            return false;
+        }
+        out.Commit = node["commit"].get<std::string>();
+        if (!IsLowerHexSha40(out.Commit))
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".commit",
+                                 "'" + out.Commit + "' must be a 40-character lowercase hex commit SHA");
+            return false;
+        }
+    }
+
+    if (node.contains("version"))
+    {
+        if (!node["version"].is_string())
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".version", "must be a string");
+            return false;
+        }
+        out.Version = node["version"].get<std::string>();
+    }
+
+    if (node.contains("track"))
+    {
+        if (!node["track"].is_string())
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".track", "must be \"ref\" or \"tags\"");
+            return false;
+        }
+        out.Track = node["track"].get<std::string>();
+        if (out.Track != "ref" && out.Track != "tags")
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".track",
+                                 "unknown track mode '" + out.Track + "' (expected \"ref\" or \"tags\")");
+            return false;
+        }
+    }
+    else if (!out.Commit.empty())
+    {
+        out.Track = "ref";
+    }
+    else if (!out.Version.empty())
+    {
+        out.Track = "tags";
+    }
+    else
+    {
+        outError = MakeError(manifestPath, fieldPrefix,
+                             "must specify 'commit' (for track \"ref\") or 'version' (for track \"tags\")");
+        return false;
+    }
+
+    if (out.Track == "ref")
+    {
+        if (out.Commit.empty())
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".commit",
+                                 "required when track is \"ref\"");
+            return false;
+        }
+    }
+    else
+    {
+        const std::string_view versionText = out.Version.empty() ? std::string_view(out.Ref) : std::string_view(out.Version);
+        PackageVersion parsed;
+        if (!PackageUpstream::TryParseSemverTag(versionText, parsed))
+        {
+            outError = MakeError(manifestPath, fieldPrefix + ".version",
+                                 "'" + std::string(versionText) +
+                                     "' must be a valid semver version (optional leading 'v') when track is \"tags\"");
+            return false;
+        }
+        if (out.Version.empty())
+            out.Version = parsed.ToString();
+    }
+    return true;
+}
+
+bool TryParseUpstreams(const nlohmann::json& doc,
+                       const std::filesystem::path& manifestPath,
+                       std::vector<PackageUpstreamSource>& out,
+                       std::string& outError)
+{
+    const bool hasSingle = doc.contains("upstream");
+    const bool hasMulti = doc.contains("upstreams");
+    if (hasSingle && hasMulti)
+    {
+        outError = MakeError(manifestPath, "upstreams",
+                             "specify either 'upstream' or 'upstreams', not both");
+        return false;
+    }
+    if (hasSingle)
+    {
+        PackageUpstreamSource entry;
+        if (!TryParseUpstreamEntry(doc["upstream"], "upstream", manifestPath, entry, outError))
+            return false;
+        out.push_back(std::move(entry));
+        return true;
+    }
+    if (hasMulti)
+    {
+        const auto& arr = doc["upstreams"];
+        if (!arr.is_array() || arr.empty())
+        {
+            outError = MakeError(manifestPath, "upstreams", "must be a non-empty array of upstream objects");
+            return false;
+        }
+        for (size_t i = 0; i < arr.size(); ++i)
+        {
+            PackageUpstreamSource entry;
+            if (!TryParseUpstreamEntry(arr[i], "upstreams[" + std::to_string(i) + "]", manifestPath,
+                                       entry, outError))
+                return false;
+            out.push_back(std::move(entry));
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool IsValidPackageName(std::string_view name)
@@ -485,6 +705,9 @@ bool TryParsePackageManifest(std::string_view jsonText,
         return false;
 
     if (!TryReadStringArray(doc, "platforms", manifestPathForErrors, out.Platforms, outError))
+        return false;
+
+    if (!TryParseUpstreams(doc, manifestPathForErrors, out.Upstreams, outError))
         return false;
 
     // enabledByDefault

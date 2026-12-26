@@ -13,6 +13,7 @@
 #include "Types/StringId.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
+#include "UI/Controls/Label.h"
 #include "UI/Controls/TextField.h"
 #include "UI/Controls/Toggle.h"
 #include "UI/ResolvedStyle.h"
@@ -384,6 +385,169 @@ TEST(PackageManagerPreviewTests, ToggleAppliesLiveWithoutReopenBadgeExceptLoaded
     auto* runtimeRow = panel->FindById("pkg-row-foil"_sid);
     ASSERT_NE(runtimeRow, nullptr);
     EXPECT_TRUE(hasClass(runtimeRow, "drift"));
+}
+
+TEST(PackageManagerPreviewTests, UpstreamUpdateBadgesDetailSectionAndActions)
+{
+    SharedDeviceReleaseRetirement releaseRetirement;
+    GameEngine::Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless Vulkan device";
+
+    auto ui = std::make_unique<GameEngine::UIManager>(device);
+    ui->SetLayoutSizeOverride(1280, 720);
+
+    std::string diagnostic;
+    ASSERT_TRUE(InspectorLayoutTesting::AddEditorSheets(*ui, kEditorSheets, diagnostic)) << diagnostic;
+
+    auto root = std::make_unique<UIElement>();
+    root->AddClass("dock-root");
+    auto panelOwned = std::make_unique<PackageManagerPanel>();
+    PackageManagerPanel* panel = panelOwned.get();
+    root->AddChild(std::move(panelOwned));
+    ui->SetRoot(std::move(root));
+
+    PackageManagerEntry engineUpdate{};
+    engineUpdate.Name = "allweather";
+    engineUpdate.DisplayName = "AllWeatherJS";
+    engineUpdate.Version = "0.1.0";
+    engineUpdate.SourceKind = "engine";
+    engineUpdate.Enabled = true;
+    engineUpdate.Mounted = true;
+    engineUpdate.HasUpstream = true;
+    engineUpdate.UpstreamState = GameEngine::PackageUpstreamState::UpdateAvailable;
+    engineUpdate.UpstreamSummary = "allweather: 1 upstream update(s) available";
+    {
+        GameEngine::PackageUpstreamEntryStatus up;
+        up.Name = "AllWeatherJS";
+        up.Url = "https://github.com/maxliebscher/AllWeatherJS.git";
+        up.Ref = "HEAD";
+        up.Track = "ref";
+        up.PinnedCommit = "4876307de96e7be156c8932195aa4bba9bb71f4f";
+        up.RemoteCommit = "9999999999999999999999999999999999999999";
+        up.State = GameEngine::PackageUpstreamState::UpdateAvailable;
+        engineUpdate.Upstreams.push_back(std::move(up));
+    }
+
+    PackageManagerEntry gitUpdate{};
+    gitUpdate.Name = "sample-water";
+    gitUpdate.DisplayName = "Sample Water";
+    gitUpdate.Version = "0.1.0";
+    gitUpdate.SourceKind = "git";
+    gitUpdate.Spec = "git+https://example.invalid/repo.git#v0.1.0";
+    gitUpdate.GitRef = "v0.1.0";
+    gitUpdate.GitCommit = "1111111111111111111111111111111111111111";
+    gitUpdate.Enabled = true;
+    gitUpdate.Mounted = true;
+    gitUpdate.HasUpstream = true;
+    gitUpdate.UpstreamState = GameEngine::PackageUpstreamState::UpdateAvailable;
+    gitUpdate.UpstreamLatestRef = "v0.2.0";
+    gitUpdate.UpstreamSummary = "sample-water: update available — latest tag 'v0.2.0'";
+    {
+        GameEngine::PackageUpstreamEntryStatus up;
+        up.Name = "repo";
+        up.Url = "https://example.invalid/repo.git";
+        up.Ref = "v0.1.0";
+        up.Track = "tags";
+        up.PinnedVersion = "0.1.0";
+        up.LatestVersion = "0.2.0";
+        up.LatestRef = "v0.2.0";
+        up.PinnedCommit = "1111111111111111111111111111111111111111";
+        up.RemoteCommit = "2222222222222222222222222222222222222222";
+        up.State = GameEngine::PackageUpstreamState::UpdateAvailable;
+        gitUpdate.Upstreams.push_back(std::move(up));
+    }
+
+    PackageManagerEntry upToDate{};
+    upToDate.Name = "foil";
+    upToDate.DisplayName = "Foil";
+    upToDate.Version = "0.1.0";
+    upToDate.SourceKind = "engine";
+    upToDate.Enabled = true;
+    upToDate.Mounted = true;
+    upToDate.HasUpstream = true;
+    upToDate.UpstreamState = GameEngine::PackageUpstreamState::UpToDate;
+    upToDate.UpstreamSummary = "foil: up to date with upstream";
+
+    bool checkAllCalled = false;
+    std::string checkedPackage;
+    std::string repinnedPackage;
+    std::string repinnedRef;
+
+    PackageManagerActions actions;
+    actions.CheckAllUpdates = [&checkAllCalled]() { checkAllCalled = true; };
+    actions.CheckPackageUpdates = [&checkedPackage](const std::string& name) { checkedPackage = name; };
+    actions.Repin = [&repinnedPackage, &repinnedRef](const std::string& name, const std::string& ref,
+                                                     std::string&) {
+        repinnedPackage = name;
+        repinnedRef = ref;
+        return true;
+    };
+
+    panel->SetDataSource(
+        [engineUpdate, gitUpdate, upToDate]() {
+            PackageManagerSnapshot snapshot{};
+            snapshot.Entries = {engineUpdate, gitUpdate, upToDate};
+            snapshot.UpstreamUpdateCount = 2;
+            return snapshot;
+        },
+        std::move(actions));
+
+    auto settle = [&ui](int frames) {
+        for (int i = 0; i < frames; ++i)
+            ui->Update(kFrameSeconds, /*interactive=*/true);
+    };
+    settle(4);
+
+    // UPDATE badges appear only on rows with UpdateAvailable.
+    auto* engineBadge =
+        dynamic_cast<GameEngine::Label*>(panel->FindById("pkg-badge-update-allweather"_sid));
+    ASSERT_NE(engineBadge, nullptr);
+    EXPECT_EQ(engineBadge->GetText(), "UPDATE");
+    auto* gitBadge =
+        dynamic_cast<GameEngine::Label*>(panel->FindById("pkg-badge-update-sample-water"_sid));
+    ASSERT_NE(gitBadge, nullptr);
+    EXPECT_EQ(gitBadge->GetText(), "UPDATE");
+    EXPECT_EQ(panel->FindById("pkg-badge-update-foil"_sid), nullptr);
+
+    // Toolbar Check Updates button calls CheckAllUpdates.
+    auto* checkAllBtn = dynamic_cast<GameEngine::Button*>(panel->FindById("PackageCheckUpdatesButton"_sid));
+    ASSERT_NE(checkAllBtn, nullptr);
+    checkAllBtn->TriggerClick();
+    EXPECT_TRUE(checkAllCalled);
+
+    // Helper to select a row by clicking its center.
+    auto clickRow = [&](const GameEngine::StringId& rowId) {
+        UIElement* row = panel->FindById(rowId);
+        ASSERT_NE(row, nullptr);
+        ui->OnMouseMove(row->GetLayoutX() + row->GetLayoutWidth() * 0.5f,
+                        row->GetLayoutY() + row->GetLayoutHeight() * 0.5f);
+        settle(1);
+        ui->OnMouseButton(0, true);
+        settle(1);
+        ui->OnMouseButton(0, false);
+        settle(4);
+    };
+
+    // Selecting engine package shows upstream status + Check updates button, no Remove button.
+    clickRow("pkg-row-allweather"_sid);
+    auto* status = dynamic_cast<GameEngine::Label*>(panel->FindById("PackageDetailUpstreamStatus"_sid));
+    ASSERT_NE(status, nullptr);
+    EXPECT_NE(status->GetText().find("update"), std::string::npos);
+    EXPECT_EQ(panel->FindById("pkg-remove-allweather"_sid), nullptr);
+    auto* checkEngineBtn = dynamic_cast<GameEngine::Button*>(panel->FindById("pkg-check-allweather"_sid));
+    ASSERT_NE(checkEngineBtn, nullptr);
+    checkEngineBtn->TriggerClick();
+    EXPECT_EQ(checkedPackage, "allweather");
+
+    // Selecting git package with newer semver tag labels Update button with target tag and calls Repin.
+    clickRow("pkg-row-sample-water"_sid);
+    auto* updateGitBtn = dynamic_cast<GameEngine::Button*>(panel->FindById("pkg-update-sample-water"_sid));
+    ASSERT_NE(updateGitBtn, nullptr);
+    EXPECT_EQ(updateGitBtn->GetText(), "Update to v0.2.0");
+    updateGitBtn->TriggerClick();
+    EXPECT_EQ(repinnedPackage, "sample-water");
+    EXPECT_EQ(repinnedRef, "v0.2.0");
 }
 
 } // namespace

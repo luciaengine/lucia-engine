@@ -145,10 +145,22 @@ void PackageManagerPanel::BuildToolbar(UIElement& root)
     auto* mode = dynamic_cast<Dropdown*>(toolbar->FindById(HashStringId("PackageImportMode")));
     auto* addButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageAddButton")));
     auto* browseButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageAddBrowseButton")));
+    m_CheckUpdatesButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageCheckUpdatesButton")));
     auto* refreshButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageRefreshButton")));
     m_RefreshStatusLabel = dynamic_cast<Label*>(toolbar->FindById(HashStringId("PackageRefreshStatus")));
     if (!m_AddField || !mode || !addButton || !browseButton || !refreshButton)
         return;
+    if (m_CheckUpdatesButton)
+    {
+        m_CheckUpdatesButton->SetTooltip(
+            "Check upstream repositories for newer commits or releases");
+        m_CheckUpdatesButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+            if (!m_Actions.CheckAllUpdates)
+                return;
+            SetActionStatus("Checking upstream repositories...", false);
+            m_Actions.CheckAllUpdates();
+        });
+    }
     m_AddField->SetTooltip("Package folder, Git package spec or Three.js repository URL");
     mode->SetOptionsFromLabels({"Lucia package", "Three.js → Native Lucia", "Keep Three.js"}, 0);
     mode->SetTooltip("Choose how to import the repository in the package field");
@@ -290,6 +302,12 @@ void PackageManagerPanel::SetActionStatus(const std::string& text, bool isError)
         Logger::Log::Error("PackageManager: {}", text);
 }
 
+void PackageManagerPanel::SetActionStatusAndRefresh(const std::string& text, bool isError)
+{
+    SetActionStatus(text, isError);
+    PostAction([this]() { RefreshList(); });
+}
+
 void PackageManagerPanel::RunAction(const std::function<bool(std::string& outError)>& action,
                                     const std::string& successText)
 {
@@ -382,6 +400,15 @@ void PackageManagerPanel::RefreshList()
     const PackageManagerSnapshot snapshot = m_Provider();
     const auto& entries = snapshot.Entries;
 
+    m_CheckInProgress = snapshot.UpstreamCheckInProgress;
+    if (m_CheckUpdatesButton)
+    {
+        m_CheckUpdatesButton->SetText(snapshot.UpstreamCheckInProgress ? "Checking..."
+                                                                         : "Check Updates");
+        m_CheckUpdatesButton->SetEnabled(static_cast<bool>(m_Actions.CheckAllUpdates) &&
+                                         !snapshot.UpstreamCheckInProgress);
+    }
+
     // The reopen notice reflects real manifest-vs-mount drift: a pending
     // enable/disable, an added package not yet mounted, re-pinned/relocated
     // content, or a removed package still mounted.
@@ -392,14 +419,23 @@ void PackageManagerPanel::RefreshList()
         });
     if (m_StatusLabel)
     {
+        std::string statusText;
         if (entries.empty())
-            m_StatusLabel->SetText("No packages in Packages/manifest.json.");
+            statusText = "No packages in Packages/manifest.json.";
         else if (anyDrift)
-            m_StatusLabel->SetText(std::to_string(entries.size()) +
-                                   " package(s) — changes saved; REOPEN the project to apply "
-                                   "(mounts and code modules update on open).");
+            statusText = std::to_string(entries.size()) +
+                         " package(s) — changes saved; REOPEN the project to apply "
+                         "(mounts and code modules update on open).";
         else
-            m_StatusLabel->SetText(std::to_string(entries.size()) + " package(s) resolved.");
+            statusText = std::to_string(entries.size()) + " package(s) resolved.";
+
+        if (snapshot.UpstreamUpdateCount > 0)
+            statusText += " · " + std::to_string(snapshot.UpstreamUpdateCount) +
+                          " upstream update(s) available";
+        if (snapshot.UpstreamCheckInProgress)
+            statusText += " · checking upstream...";
+
+        m_StatusLabel->SetText(statusText);
         m_StatusLabel->RemoveClass("notice");
         if (anyDrift)
             m_StatusLabel->AddClass("notice");
@@ -488,10 +524,21 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
     // Status badges share the main row and keep its height stable.
     const bool showDrift =
         !entry.Missing && (entry.MountDrift || (entry.Enabled != entry.Mounted));
-    if (entry.Missing || showDrift)
+    const bool showUpdate = entry.UpstreamState == PackageUpstreamState::UpdateAvailable;
+    if (entry.Missing || showDrift || showUpdate)
     {
         auto badges = std::make_unique<UIElement>();
         badges->AddClass("pkg-row-badges");
+        if (showUpdate)
+        {
+            auto badge = MakeLabel("pkg-badge", "UPDATE");
+            badge->SetId("pkg-badge-update-" + entry.Name);
+            badge->AddClass("update");
+            badge->SetTooltip(entry.UpstreamSummary.empty()
+                                  ? "An upstream update is available for this package"
+                                  : entry.UpstreamSummary);
+            badges->AddChild(std::move(badge));
+        }
         if (entry.Missing)
         {
             auto badge = MakeLabel("pkg-badge", "MISSING");
@@ -646,7 +693,7 @@ void PackageManagerPanel::RebuildDetail(const std::vector<PackageManagerEntry>& 
         }
     }
     BuildDetailInfo(*m_DetailContainer, entry);
-    if (entry.SourceKind != "engine")
+    if (entry.SourceKind != "engine" || entry.HasUpstream)
         BuildDetailActions(*m_DetailContainer, entry);
 }
 
@@ -723,6 +770,113 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
         note->AddClass("notice");
         detail.AddChild(std::move(note));
     }
+
+    if (entry.HasUpstream)
+    {
+        auto section = std::make_unique<UIElement>();
+        section->AddClass("pkg-upstream-section");
+        section->AddChild(MakeLabel("pkg-section-title", "Upstream"));
+
+        std::string statusText;
+        std::string statusClass;
+        switch (entry.UpstreamState)
+        {
+            case PackageUpstreamState::Checking:
+                statusText = "Checking upstream...";
+                break;
+            case PackageUpstreamState::UpToDate:
+                statusText = entry.UpstreamSummary.empty() ? "Up to date with upstream."
+                                                           : entry.UpstreamSummary;
+                statusClass = "uptodate";
+                break;
+            case PackageUpstreamState::UpdateAvailable:
+                statusText = entry.UpstreamSummary.empty() ? "Update available upstream."
+                                                           : entry.UpstreamSummary;
+                statusClass = "update";
+                break;
+            case PackageUpstreamState::Error:
+                statusText = entry.UpstreamSummary.empty()
+                                 ? (entry.UpstreamError.empty() ? "Upstream check failed."
+                                                                : entry.UpstreamError)
+                                 : entry.UpstreamSummary;
+                statusClass = "error";
+                break;
+            case PackageUpstreamState::Unknown:
+            default:
+                statusText = entry.UpstreamSummary.empty() ? "Not checked yet." : entry.UpstreamSummary;
+                break;
+        }
+        auto statusLabel = MakeLabel("pkg-detail-state", statusText);
+        statusLabel->SetId("PackageDetailUpstreamStatus");
+        if (!statusClass.empty())
+            statusLabel->AddClass(statusClass);
+        section->AddChild(std::move(statusLabel));
+
+        const bool multiple = entry.Upstreams.size() > 1;
+        for (const PackageUpstreamEntryStatus& up : entry.Upstreams)
+        {
+            if (multiple)
+            {
+                std::string heading = up.Name;
+                if (up.State == PackageUpstreamState::UpdateAvailable)
+                    heading += " — update available";
+                else if (up.State == PackageUpstreamState::UpToDate)
+                    heading += " — up to date";
+                else if (up.State == PackageUpstreamState::Error)
+                    heading += " — error";
+                else if (up.State == PackageUpstreamState::Checking)
+                    heading += " — checking...";
+                auto sub = MakeLabel("pkg-upstream-name", heading);
+                if (up.State == PackageUpstreamState::UpdateAvailable)
+                    sub->AddClass("update");
+                section->AddChild(std::move(sub));
+            }
+            if (!up.Url.empty())
+                section->AddChild(MakeInfoRow("upstream", up.Url));
+            const std::string tracked =
+                up.Track == "tags"
+                    ? (up.PinnedVersion.empty() ? up.Ref : up.PinnedVersion) + " (tags)"
+                    : (up.Ref.empty() ? std::string("HEAD") : up.Ref);
+            section->AddChild(MakeInfoRow("tracked", tracked));
+            if (!up.PinnedCommit.empty())
+                section->AddChild(MakeInfoRow("pinned", up.PinnedCommit.substr(0, kGitCommitShortLen)));
+
+            std::string latest;
+            if (!up.LatestRef.empty() && up.Track == "tags")
+            {
+                latest = up.LatestRef;
+                if (!up.RemoteCommit.empty())
+                    latest += " (" + up.RemoteCommit.substr(0, kGitCommitShortLen) + ")";
+            }
+            else if (!up.RemoteCommit.empty())
+            {
+                latest = up.RemoteCommit.substr(0, kGitCommitShortLen);
+            }
+            if (!latest.empty())
+            {
+                if (up.State == PackageUpstreamState::UpdateAvailable)
+                    latest += " — update available";
+                section->AddChild(MakeInfoRow("latest", latest));
+            }
+            if (up.State == PackageUpstreamState::Error && !up.Error.empty())
+            {
+                auto err = MakeLabel("pkg-detail-state", up.Error);
+                err->AddClass("error");
+                section->AddChild(std::move(err));
+            }
+        }
+
+        if (entry.SourceKind == "engine" &&
+            entry.UpstreamState == PackageUpstreamState::UpdateAvailable)
+        {
+            auto note = MakeLabel(
+                "pkg-detail-state",
+                "Bundled engine package — update upstream in the engine repository.");
+            note->AddClass("notice");
+            section->AddChild(std::move(note));
+        }
+        detail.AddChild(std::move(section));
+    }
 }
 
 void PackageManagerPanel::BuildDetailActions(UIElement& detail, const PackageManagerEntry& entry)
@@ -732,6 +886,7 @@ void PackageManagerPanel::BuildDetailActions(UIElement& detail, const PackageMan
 
     const std::string name = entry.Name;
 
+    if (entry.SourceKind != "engine")
     {
         const bool confirming = m_ConfirmRemovePackage == name;
         auto remove =
@@ -758,35 +913,44 @@ void PackageManagerPanel::BuildDetailActions(UIElement& detail, const PackageMan
         actions->AddChild(std::move(remove));
     }
 
-    if (entry.SourceKind == "git")
+    if (entry.HasUpstream)
     {
-        auto check = MakeActionButton("pkg-check-" + name, "Check updates");
-        check->SetTooltip("Compare the locked pin against the ref's current remote commit");
+        const bool checking = entry.UpstreamState == PackageUpstreamState::Checking;
+        auto check =
+            MakeActionButton("pkg-check-" + name, checking ? "Checking..." : "Check updates");
+        check->SetEnabled(!m_CheckInProgress && static_cast<bool>(m_Actions.CheckPackageUpdates));
+        check->SetTooltip("Check for newer commits or releases without changing the package");
         check->RegisterEventHandler(kEventButtonClick, [this, name](UIEvent&) {
-            if (!m_Actions.CheckUpdates)
-                return;
-            RunAction(
-                [this, name](std::string& outError) {
-                    std::string status;
-                    if (!m_Actions.CheckUpdates(name, status, outError))
-                        return false;
-                    SetActionStatus(status, false);
-                    return true;
-                },
-                std::string());
+            if (m_Actions.CheckPackageUpdates)
+                m_Actions.CheckPackageUpdates(name);
         });
         actions->AddChild(std::move(check));
+    }
 
+    if (entry.SourceKind == "git")
+    {
         const std::string currentRef = entry.GitRef;
-        auto update = MakeActionButton("pkg-update-" + name, "Update to latest");
-        update->SetTooltip("Drop the lock pin and re-acquire the newest commit on '" + currentRef +
-                           "'");
-        update->RegisterEventHandler(kEventButtonClick, [this, name, currentRef](UIEvent&) {
+        const bool hasUpdate = entry.UpstreamState == PackageUpstreamState::UpdateAvailable;
+        const std::string targetRef =
+            (hasUpdate && !entry.UpstreamLatestRef.empty()) ? entry.UpstreamLatestRef : currentRef;
+        const std::string updateLabel =
+            targetRef != currentRef ? "Update to " + targetRef : "Update to latest";
+        auto update = MakeActionButton("pkg-update-" + name, updateLabel);
+        if (hasUpdate)
+        {
+            update->RemoveClass("secondary");
+            update->AddClass("primary");
+        }
+        update->SetTooltip(targetRef != currentRef
+                               ? "Re-pin to '" + targetRef + "' and re-acquire on next resolve"
+                               : "Drop the lock pin and re-acquire the newest commit on '" +
+                                     currentRef + "'");
+        update->RegisterEventHandler(kEventButtonClick, [this, name, targetRef](UIEvent&) {
             if (!m_Actions.Repin)
                 return;
-            RunAction([this, name, currentRef](std::string& outError)
-                      { return m_Actions.Repin(name, currentRef, outError); },
-                      "Re-pinned '" + name + "' to latest on '" + currentRef +
+            RunAction([this, name, targetRef](std::string& outError)
+                      { return m_Actions.Repin(name, targetRef, outError); },
+                      "Re-pinned '" + name + "' to '" + targetRef +
                           "' — applies on project reopen.");
         });
         actions->AddChild(std::move(update));

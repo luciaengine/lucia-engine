@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Assets/Packages/PackageManagementActions.h"
 #include "UI/Controls/DockPanel.h"
 #include "UI/Interaction/Selection.h"
 #include "Events/Event.h"
@@ -12,6 +13,7 @@
 namespace GameEngine
 {
 
+class Button;
 class Label;
 class TextField;
 class UIElement;
@@ -45,6 +47,14 @@ struct PackageManagerEntry
     std::string Error; // resolver error owned by this row (Missing rows)
     int32_t Priority = 0;
     int ModuleCount = 0;
+    // Upstream update tracking (git dependencies and packages declaring
+    // "upstream" / "upstreams" in package.json).
+    bool HasUpstream = false;
+    PackageUpstreamState UpstreamState = PackageUpstreamState::Unknown;
+    std::string UpstreamSummary;
+    std::string UpstreamError;
+    std::string UpstreamLatestRef;
+    std::vector<PackageUpstreamEntryStatus> Upstreams;
 };
 
 // Full panel snapshot: rows plus the resolution errors/warnings that are not
@@ -57,6 +67,8 @@ struct PackageManagerSnapshot
     // Mounted aliases whose package left the resolution entirely (removed
     // dependencies) — still mounted until reopen.
     int StaleMountCount = 0;
+    int UpstreamUpdateCount = 0;
+    bool UpstreamCheckInProgress = false;
 };
 
 enum class PackageImportMode
@@ -87,9 +99,9 @@ struct PackageManagerActions
     // Re-run the resolver over the whole set (git: refill at locked pins;
     // file/embedded: re-scan package.json edits).
     std::function<bool(std::string& outError)> Refresh;
-    // Read-only ls-remote compare of the locked pin vs the ref's current head.
-    std::function<bool(const std::string& name, std::string& outStatus, std::string& outError)>
-        CheckUpdates;
+    // Non-blocking upstream checks wired by PackageManagerController.
+    std::function<void(const std::string& name)> CheckPackageUpdates;
+    std::function<void()> CheckAllUpdates;
     // Re-pin a git dependency to a ref (tag/branch/sha). Passing its current
     // ref means "update to latest on that ref" (the pin is dropped either way).
     std::function<bool(const std::string& name, const std::string& ref, std::string& outError)> Repin;
@@ -121,6 +133,7 @@ class PackageManagerPanel : public DockPanel
     // Called by EditorApplication during panel wiring (both outlive the panel).
     void SetDataSource(SnapshotProvider provider, PackageManagerActions actions);
     void RefreshList();
+    void SetActionStatusAndRefresh(const std::string& text, bool isError);
 
   private:
     void BuildLayout();
@@ -157,6 +170,8 @@ class PackageManagerPanel : public DockPanel
     Label* m_StatusLabel = nullptr;
     Label* m_ActionStatusLabel = nullptr;
     Label* m_RefreshStatusLabel = nullptr;
+    bool m_CheckInProgress = false;
+    Button* m_CheckUpdatesButton = nullptr;
     TextField* m_AddField = nullptr;
     UIElement* m_IssuesBox = nullptr;
     UIElement* m_DetailContainer = nullptr; // ScrollView viewport for detail

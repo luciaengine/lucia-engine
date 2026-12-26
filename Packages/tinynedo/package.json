@@ -4,6 +4,13 @@
   "displayName": "Neural Cloth Solver",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/cloth.png",
+  "upstream": {
+    "name": "tinyNeDO",
+    "url": "https://github.com/wrong-nebula/tinyNeDO.git",
+    "ref": "HEAD",
+    "commit": "4add69b0a58375a8cace0a77036ca5d99e071dfa",
+    "track": "ref"
+  },
   "description": "Simulate cloth and soft bodies in C++ with a GPU-accelerated neural solver for Metal and Vulkan. Includes Apache-2.0 licensed components from tinyNeDO; not affiliated with its upstream authors.",
   "enabledByDefault": false,
   "assets": "Assets/"
