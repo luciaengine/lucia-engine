@@ -250,7 +250,7 @@ if(GLSLC_EXECUTABLE)
     # into the common staged Shaders directory so runtime package removal is a
     # manifest/build choice, while the renderer keeps one bytecode resolver.
     list(APPEND GE_SHADER_SOURCE_DIRS
-        "${CMAKE_SOURCE_DIR}/Packages/fidelityfx-dof/Assets/Shaders"
+        "${CMAKE_SOURCE_DIR}/Packages/depth-of-field/Assets/Shaders"
         "${CMAKE_SOURCE_DIR}/Packages/film-simulation/Assets/Shaders"
         "${CMAKE_SOURCE_DIR}/Packages/chromatic-aberration/Assets/Shaders")
     # Probe shaders that only test executables load. Compiled into the same

@@ -14823,6 +14823,18 @@ TEST(RenderPipelineDeclareTests, SkipWhenWithoutPassthroughInputPublishesNothing
     f.Down();
 }
 
+TEST(RenderPipelineDeclareTests, FidelityFXDofNodeNormalizesLegacyPackageId)
+{
+    Nodes::FidelityFXDofNode node;
+    std::string error;
+    ASSERT_TRUE(node.Initialize(
+        "PhysicalDoF",
+        R"({"id":"PhysicalDoF","type":"FidelityFXDepthOfField","requiresPackage":"fidelityfx-dof"})",
+        &error))
+        << error;
+    EXPECT_EQ(node.GetRequiredPackage(), "depth-of-field");
+}
+
 TEST(RenderPipelineDeclareTests, PhysicalDofFollowsPackageAvailabilityAtZeroIntensity)
 {
     FxChainFixture f;
@@ -14832,7 +14844,7 @@ TEST(RenderPipelineDeclareTests, PhysicalDofFollowsPackageAvailabilityAtZeroInte
         bool packageAvailable = true;
         f.Rs->SetPackageAvailabilityQuery(
             [&packageAvailable](std::string_view name)
-            { return name != "fidelityfx-dof" || packageAvailable; });
+            { return name != "depth-of-field" || packageAvailable; });
         ASSERT_TRUE(f.Registry.Register(
             "ViewParamsUpload", [] { return std::make_unique<Nodes::ViewParamsUploadNode>(); }, true));
         ASSERT_TRUE(f.Registry.Register(

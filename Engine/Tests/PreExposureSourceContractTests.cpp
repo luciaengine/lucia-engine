@@ -72,7 +72,7 @@ TEST(PreExposureSourceContract, EveryWriterStoresItsRadianceAtThePreExposure)
         "Engine/Modules/Rendering/Shaders/sun_glare.frag",
         "Engine/Modules/Rendering/Shaders/rain_streaks.frag",
         "Engine/Modules/Rendering/Shaders/weather_particles.frag",
-        "Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_composite.comp",
+        "Packages/depth-of-field/Assets/Shaders/ffx_dof_composite.comp",
     };
     for (const char* path : writers)
         EXPECT_TRUE(ReadsThePreExposure(ReadSource(path))) << path << " writes scene colour without P";
@@ -91,7 +91,7 @@ TEST(PreExposureSourceContract, EveryAbsoluteReaderDividesByThePreExposure)
         const std::string path = std::string(kRenderingShaders) + name;
         EXPECT_TRUE(ReadsThePreExposure(ReadSource(path.c_str()))) << path;
     }
-    EXPECT_TRUE(ReadsThePreExposure(ReadSource("Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_blur.comp")));
+    EXPECT_TRUE(ReadsThePreExposure(ReadSource("Packages/depth-of-field/Assets/Shaders/ffx_dof_blur.comp")));
 }
 
 TEST(PreExposureSourceContract, TheHistoriesAreRescaledByTheRatioOfPreExposures)

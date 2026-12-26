@@ -203,7 +203,7 @@ def CopyEngineRuntimeAssets(engineShaders: Path, font: Path, staging: Path) -> N
             raise ExportError(f"package shader source directory missing: {source}")
         shutil.copytree(source, staging / kShaderAssetDir / mountName, dirs_exist_ok=True)
     # The effect descriptors check the mounted package alias before enabling their passes.
-    for name in ("chromatic-aberration", "fidelityfx-dof", "film-simulation"):
+    for name in ("chromatic-aberration", "depth-of-field", "film-simulation"):
         source = kRepoRoot / "Packages" / name
         destination = staging / "Packages" / name
         if (destination / "package.json").is_file():

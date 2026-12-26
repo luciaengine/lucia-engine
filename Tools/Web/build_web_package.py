@@ -124,7 +124,7 @@ kRepoNotices = (
     Notice("OpenColorIO (the ACES 2 tone mapper tables)", "ThirdParty/OpenColorIO/LICENSE.txt"),
     Notice("Bend Screen Space Shadows", "ThirdParty/BendScreenSpaceShadows/LICENSE.txt"),
     Notice("AMD FidelityFX Denoiser", "ThirdParty/FidelityFX-Denoiser/LICENSE.txt"),
-    Notice("AMD FidelityFX Depth of Field", "Packages/fidelityfx-dof/LICENSE.txt"),
+    Notice("Depth of field (adapted from AMD FidelityFX Depth of Field)", "Packages/depth-of-field/LICENSE.txt"),
     Notice("ProcThreeTree (TreeGen Studio shaders)", "Packages/procthreetree/Licenses/LICENSE.txt"),
     Notice("TreeGen Native and PBR (C++23 procedural vegetation)", "Packages/procthreetree/Licenses/TreeGenNative-MIT.txt"),
     Notice("Tailfin Clouds (the volumetric clouds)",

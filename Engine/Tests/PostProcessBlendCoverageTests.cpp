@@ -1815,7 +1815,7 @@ TEST(PostProcessDofControls, FocusVisualizerShaderPreservesNearFocusFarConventio
 {
     const std::filesystem::path shader =
         std::filesystem::path(GE_RENDERER_REPO_ROOT) /
-        "Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_composite.comp";
+        "Packages/depth-of-field/Assets/Shaders/ffx_dof_composite.comp";
     std::ifstream stream(shader);
     ASSERT_TRUE(stream.is_open()) << shader;
     const std::string source((std::istreambuf_iterator<char>(stream)),
@@ -1838,7 +1838,7 @@ TEST(PostProcessDofControls, ReverseZSkyUsesPhysicalInfinityCoc)
 {
     const std::filesystem::path shaderRoot =
         std::filesystem::path(GE_RENDERER_REPO_ROOT) /
-        "Packages/fidelityfx-dof/Assets/Shaders";
+        "Packages/depth-of-field/Assets/Shaders";
     for (const char* shaderName : {"ffx_dof_prepare.comp", "ffx_dof_composite.comp"})
     {
         const std::filesystem::path shader = shaderRoot / shaderName;
@@ -1873,7 +1873,7 @@ TEST(PostProcessDofControls, NearFieldDilationFadesAcrossItsActivationThreshold)
 {
     const std::filesystem::path shader =
         std::filesystem::path(GE_RENDERER_REPO_ROOT) /
-        "Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_blur.comp";
+        "Packages/depth-of-field/Assets/Shaders/ffx_dof_blur.comp";
     std::ifstream stream(shader);
     ASSERT_TRUE(stream.is_open()) << shader;
     const std::string source((std::istreambuf_iterator<char>(stream)),
@@ -1891,7 +1891,7 @@ TEST(PostProcessDofControls, QualityUsesDecorrelatedFidelityFxStyleRings)
 {
     const std::filesystem::path shader =
         std::filesystem::path(GE_RENDERER_REPO_ROOT) /
-        "Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_blur.comp";
+        "Packages/depth-of-field/Assets/Shaders/ffx_dof_blur.comp";
     std::ifstream stream(shader);
     ASSERT_TRUE(stream.is_open()) << shader;
     const std::string source((std::istreambuf_iterator<char>(stream)),
