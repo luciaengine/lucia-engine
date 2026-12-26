@@ -20,12 +20,11 @@
     min-width: 0;
     gap: 8px;
 }
-.city-track-tools {
-    margin-top: 6px;
+.city-plan-row {
+    margin-top: 8px;
 }
 .city-plan-host {
     flex-shrink: 0;
-    margin-top: 6px;
     margin-bottom: 6px;
     background-color: #15202a;
     border-radius: 6px;
