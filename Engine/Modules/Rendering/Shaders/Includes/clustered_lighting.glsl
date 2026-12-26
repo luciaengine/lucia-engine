@@ -501,7 +501,8 @@ vec3 GE_AccumulateClusteredLighting(
     vec3 V,           // world-space view direction (surface -> camera)
     vec3 posRel,      // render-origin-relative position: local lights, their shadows, the cascades, the caustic
     vec2 screenPos,   // gl_FragCoord.xy
-    float linearDepth)
+    float linearDepth,
+    float snowSparkle)
 {
     vec3 totalLight = vec3(0.0);
 #if defined(HAS_SHADOWS) && defined(GE_VIRTUAL_SHADOW_MAPS)
@@ -575,7 +576,7 @@ vec3 GE_AccumulateClusteredLighting(
             // The front-lit BRDF is shadowed AND glass-tinted; subsurface transmission is NOT
             // shadowed (light through a thin object must survive the object's own back-shadow)
             // — added outside dirAtten/dirTint.
-            totalLight += brdf * dirCol * dirTint * dirI * dirAtten
+            totalLight += (brdf + vec3(snowSparkle)) * dirCol * dirTint * dirI * dirAtten
                         + GE_SubsurfaceTransmission(so, V, dirL) * dirCol * dirI;
 #ifdef HAS_SHADOWS
             // Glass caustics: focused-light dapple where glass concentrates the directional light

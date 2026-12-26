@@ -1329,8 +1329,8 @@ void main()
         so.coatNormalWS = -so.coatNormalWS;
   #endif
 #endif
-#ifdef GE_SNOW_RECEIVER
     float snowSparkle = 0.0;
+#ifdef GE_SNOW_RECEIVER
     if (Light.uSnowOptics.w > 0.0)
         GE_SnowSurface(so, vPosWS, si.uv0, si.viewDirWS, length(si.viewVectorWS), snowSparkle);
 #endif
@@ -1479,7 +1479,7 @@ void main()
     float linearDepth = (ge_viewRel * vec4(vPosRel, 1.0)).z;
     finalColor = GE_AccumulateClusteredLighting(
         so, V, vPosRel,
-        gl_FragCoord.xy, linearDepth);
+        gl_FragCoord.xy, linearDepth, snowSparkle);
   #else
     // Fallback: single directional light.
     g_BaseMultiscatter = GE_ComputeBaseMultiscatter(
