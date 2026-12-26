@@ -93,10 +93,14 @@ detailContains(`${packageCount} packages selected`);
 key('Home');
 key('Down');
 eventually(selectedCount, count => count === 1);
+// The bundled set grows over time. Select the preview fixture by name.
+call('input_text', { elementId: 'PackageSearchField', text: 'chromatic-aberration', clear: true });
+eventually(panel, tree => tree.some(node => node.id === 'pkg-row-chromatic-aberration' && node.h > 0));
+click('pkg-row-chromatic-aberration');
 detailContains('chromatic-aberration');
 const detail = panel().find(node => node.id === 'PackageDetails');
 assert(!nodes(detail).some(node => node.id?.startsWith('pkg-toggle-')));
-assert(!nodes(detail).some(node => node.id === 'PackageDetailScreenshot'));
+assert(nodes(detail).some(node => node.id === 'PackageDetailScreenshot'));
 click('pkg-toggle-chromatic-aberration');
 statusContains("Disabled 'chromatic-aberration'");
 detailContains('disabled');
@@ -107,7 +111,12 @@ call('input_text', { elementId: 'PackageSearchField', text: 'tinynedo', clear: t
 eventually(panel, tree => tree.some(node => node.id === 'pkg-row-tinynedo' && node.h > 0));
 click('pkg-row-tinynedo');
 detailContains('Simulate cloth and soft bodies');
-eventually(panel, tree => tree.some(node => node.id === 'PackageDetailScreenshot' && node.h > 0));
+const withScreenshot = eventually(panel, tree =>
+    tree.some(node => node.id === 'PackageDetailScreenshot' && node.h > 0));
+const screenshot = withScreenshot.find(node => node.id === 'PackageDetailScreenshot');
+assert(screenshot.w > 0 && screenshot.w <= 481 && screenshot.h <= 301 &&
+    Math.abs(screenshot.h - screenshot.w * 10 / 16) <= 1,
+    `Expected a 16:10 package preview up to 480 × 300, got ${screenshot.w} × ${screenshot.h}`);
 const state = call('get_editor_state');
 assert.equal(state.pendingMaterialTextureBinds, 0);
 const capture = call('take_screenshot', { target: 'panel', panelId: 'PackageManager' });

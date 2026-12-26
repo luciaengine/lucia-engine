@@ -287,6 +287,11 @@
 
 .package-manager-panel .pkg-badge.missing  { background-color: #5A2020; color: #FF9090; }
 .package-manager-panel .pkg-badge.drift    { background-color: #3A2E12; color: #E0BC66; }
+.package-manager-panel .pkg-badge.update {
+    font-size: 12px;
+    background-color: #1F3D4D;
+    color: #7FD4FF;
+}
 
 /* ---- Right: detail view ---- */
 
@@ -399,6 +404,40 @@
 
 .package-manager-panel .pkg-detail-state.notice { color: #E0BC66; }
 .package-manager-panel .pkg-detail-state.error  { color: #E06060; }
+.package-manager-panel .pkg-detail-state.update {
+    color: #7FD4FF;
+}
+.package-manager-panel .pkg-detail-state.uptodate {
+    color: #70C080;
+}
+
+.package-manager-panel .pkg-upstream-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top-width: 1px;
+    border-top-color: var(--ui_color_border_subtle);
+    min-width: 0;
+}
+
+.package-manager-panel .pkg-section-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ui_color_text_bright);
+}
+
+.package-manager-panel .pkg-upstream-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ui_color_text);
+    padding-top: 4px;
+}
+
+.package-manager-panel .pkg-upstream-name.update {
+    color: #7FD4FF;
+}
 
 /* Info rows: fixed-width dim label + monospace value */
 .package-manager-panel .pkg-info-row {

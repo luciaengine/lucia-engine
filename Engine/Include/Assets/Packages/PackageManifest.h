@@ -38,6 +38,21 @@ struct PackageModuleRecord
     std::string Prebuilt; // optional package-relative prebuilt-binaries dir
 };
 
+// Optional upstream Git repository tracked by a package manifest via
+// "upstream" (single object) or "upstreams" (non-empty array of objects).
+// Lets the Package Manager check bundled/local/embedded packages for newer
+// commits on a tracked ref or newer semver tags without changing how the
+// package resolves or mounts.
+struct PackageUpstreamSource
+{
+    std::string Name;    // display label (defaults to repo name derived from Url)
+    std::string Url;     // HTTP(S) repository URL without credentials
+    std::string Ref;     // tracked ref (default "HEAD", or branch / pinned tag)
+    std::string Commit;  // optional 40-char lowercase hex commit SHA pinned locally
+    std::string Version; // optional pinned version string (e.g. "2.24.0" or "v1.1.4")
+    std::string Track;   // "ref" (commit on Ref) or "tags" (latest semver tag)
+};
+
 // Parsed package.json (decision 2026-07-15: plain npm-schema-compatible
 // package.json; engine fields are top-level and npm tooling ignores them;
 // unknown fields are ignored here for the same forward compatibility).
@@ -70,6 +85,7 @@ struct PackageManifest
     // segment is of the editor half. Absent: "Include" under each C++ module root. Empty: none.
     std::optional<std::vector<std::string>> PublicInclude;
     std::vector<std::string> Platforms;
+    std::vector<PackageUpstreamSource> Upstreams;
     bool EnabledByDefault = true;
 };
 

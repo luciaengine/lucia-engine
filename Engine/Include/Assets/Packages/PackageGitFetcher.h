@@ -7,6 +7,7 @@
 // resolver's loud per-package reporting.
 
 #include "Assets/Packages/PackageGitSource.h"
+#include "Assets/Packages/PackageVersion.h"
 
 #include <filesystem>
 #include <string>
@@ -54,5 +55,21 @@ bool QueryGitRemoteRefCommit(const std::string& gitExe,
                              const std::string& ref,
                              std::string& outCommit,
                              std::string& outError);
+
+struct GitRemoteTagInfo
+{
+    std::string TagName;    // e.g. "v1.1.4"
+    PackageVersion Version; // parsed semver
+    std::string Commit;     // peeled commit sha (or direct sha for lightweight tags)
+};
+
+// Query all tags on the remote (git ls-remote --tags) and return the highest
+// semver tag (optional leading 'v'/'V'). Non-semver tags are skipped; prerelease
+// tags are skipped unless `includePrerelease` is true.
+bool QueryGitRemoteLatestSemverTag(const std::string& gitExe,
+                                   const std::string& url,
+                                   bool includePrerelease,
+                                   GitRemoteTagInfo& outLatest,
+                                   std::string& outError);
 
 } // namespace GameEngine

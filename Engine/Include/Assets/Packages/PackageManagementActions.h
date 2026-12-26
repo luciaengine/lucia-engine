@@ -7,11 +7,48 @@
 // pins are involved) — mounts follow on the next project open (the P3 drift
 // model); callers re-resolve for display and surface the reopen notice.
 
+#include "Assets/Packages/PackageManifest.h"
+
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace GameEngine
 {
+
+enum class PackageUpstreamState
+{
+    Unknown,
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    Error,
+};
+
+struct PackageUpstreamEntryStatus
+{
+    std::string Name;
+    std::string Url;
+    std::string Ref;
+    std::string Track;         // "ref" or "tags"
+    std::string PinnedCommit;
+    std::string RemoteCommit;
+    std::string PinnedVersion;
+    std::string LatestVersion;
+    std::string LatestRef;
+    PackageUpstreamState State = PackageUpstreamState::Unknown;
+    std::string Summary;
+    std::string Error;
+};
+
+struct PackageUpstreamCheckResult
+{
+    std::string PackageName;
+    PackageUpstreamState State = PackageUpstreamState::Unknown;
+    std::vector<PackageUpstreamEntryStatus> Upstreams;
+    std::string Summary;
+    std::string Error;
+};
 
 // What an Add-flow free-text input is: a git spec ("git+https://...#ref" or
 // bare http(s) URL) or a filesystem path (everything else).
@@ -72,6 +109,23 @@ bool RelocatePackageInProject(const std::filesystem::path& projectRoot,
                               const std::filesystem::path& newDir,
                               std::string& outError);
 
+// Read-only "check for updates" against a git remote URL/ref and optional
+// locked commit. Also discovers newer semver tags when `ref` parses as a
+// semver tag (optional leading 'v'/'V'). Writes nothing.
+bool CheckGitRemoteRefForUpdates(const std::string& packageName,
+                                 const std::string& url,
+                                 const std::string& ref,
+                                 const std::string& lockedCommit,
+                                 PackageUpstreamCheckResult& outResult,
+                                 std::string& outError);
+
+// Read-only structured "check for updates" for a git dependency declared in
+// Packages/manifest.json. Writes nothing.
+bool CheckGitPackageForUpdatesDetailed(const std::filesystem::path& projectRoot,
+                                       const std::string& packageName,
+                                       PackageUpstreamCheckResult& outResult,
+                                       std::string& outError);
+
 // Read-only "check for updates" for a git dependency: resolve the ref's
 // current remote commit (git ls-remote) and compare against the locked pin.
 // Writes nothing; outStatus is a human sentence for the panel status line.
@@ -79,5 +133,15 @@ bool CheckGitPackageForUpdates(const std::filesystem::path& projectRoot,
                                const std::string& packageName,
                                std::string& outStatus,
                                std::string& outError);
+
+// Read-only "check for updates" for a package's manifest-declared upstream
+// Git repositories (bundled engine, embedded, or local packages). Returns
+// true when checks ran (even if an individual remote failed and recorded
+// State == Error); returns false only when `upstreams` is empty or git is
+// unavailable.
+bool CheckManifestUpstreamsForUpdates(const std::string& packageName,
+                                      const std::vector<PackageUpstreamSource>& upstreams,
+                                      PackageUpstreamCheckResult& outResult,
+                                      std::string& outError);
 
 } // namespace GameEngine

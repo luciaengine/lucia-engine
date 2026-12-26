@@ -4,6 +4,13 @@
   "displayName": "Film Simulation",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "FidelityFX-SDK",
+    "url": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git",
+    "ref": "v1.1.3",
+    "version": "1.1.3",
+    "track": "tags"
+  },
   "description": "Give rendered frames a film look with adjustable grain, dust, scratches, and gate weave. Tune the grain response in shadows, midtones, and highlights.",
   "assets": "Assets/"
 }

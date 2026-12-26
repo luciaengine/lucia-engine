@@ -21,8 +21,10 @@
 #include "Types/PathUtils.h"
 
 #include <algorithm>
+#include <atomic>
 #include <format>
 #include <set>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -125,6 +127,151 @@ void PackageManagerController::Initialize(Dependencies deps)
     m_Deps = std::move(deps);
 }
 
+void PackageManagerController::NotifyPanelsRefresh(const std::string& statusMessage, bool isError)
+{
+    if (!m_Deps.GetPackageManagerPanels)
+        return;
+    for (PackageManagerPanel* panel : m_Deps.GetPackageManagerPanels())
+    {
+        if (!panel)
+            continue;
+        if (!statusMessage.empty())
+            panel->SetActionStatusAndRefresh(statusMessage, isError);
+        else
+            panel->RefreshList();
+    }
+}
+
+void PackageManagerController::StartUpstreamChecks(const std::string& packageName)
+{
+    if (m_ManifestFile.empty() || m_UpstreamChecksInFlight > 0)
+        return;
+
+    const std::filesystem::path projectRoot = m_ManifestFile.parent_path().parent_path();
+    struct CheckTarget
+    {
+        std::string Name;
+        bool IsGit;
+        std::vector<PackageUpstreamSource> Upstreams;
+    };
+
+    std::vector<CheckTarget> targets;
+    auto maybeAdd = [&targets, &packageName](const ResolvedPackage& pkg) {
+        if (!packageName.empty() && packageName != pkg.Manifest.Name)
+            return;
+        const bool isGit = pkg.SourceKind == PackageSourceKind::Git;
+        if (isGit || !pkg.Manifest.Upstreams.empty())
+            targets.push_back({pkg.Manifest.Name, isGit, pkg.Manifest.Upstreams});
+    };
+
+    for (const ResolvedPackage& pkg : m_Resolution.MountOrder)
+        maybeAdd(pkg);
+    for (const ResolvedPackage& pkg : m_Resolution.Disabled)
+        maybeAdd(pkg);
+
+    if (targets.empty())
+    {
+        NotifyPanelsRefresh("No packages declare an upstream repository to check.");
+        return;
+    }
+
+    if (packageName.empty())
+        m_UpstreamResults.Clear();
+    for (const CheckTarget& target : targets)
+    {
+        auto& entry = m_UpstreamResults.GetOrInsert(target.Name);
+        entry = {};
+        entry.State = PackageUpstreamState::Checking;
+    }
+
+    m_UpstreamChecksInFlight += static_cast<int>(targets.size());
+    NotifyPanelsRefresh("Checking upstream repositories...");
+
+    m_CheckRequest = std::make_shared<CheckRequest>();
+    std::weak_ptr<CheckRequest> request = m_CheckRequest;
+    const bool single = !packageName.empty();
+    auto sharedTargets = std::make_shared<std::vector<CheckTarget>>(std::move(targets));
+    auto nextIndex = std::make_shared<std::atomic<size_t>>(0);
+    const size_t workerCount = std::min<size_t>(sharedTargets->size(), 4);
+
+    for (size_t w = 0; w < workerCount; ++w)
+    {
+        EngineCore::GetInstance().GetJobSystem().EnqueueWork(
+            [this, request, single, sharedTargets, nextIndex, projectRoot] {
+                while (!request.expired())
+                {
+                    const size_t index = nextIndex->fetch_add(1, std::memory_order_relaxed);
+                    if (index >= sharedTargets->size())
+                        break;
+                    const CheckTarget& target = (*sharedTargets)[index];
+                    PackageUpstreamCheckResult result;
+                    std::string error;
+                    if (target.IsGit)
+                    {
+                        (void)CheckGitPackageForUpdatesDetailed(projectRoot, target.Name, result, error);
+                    }
+                    else
+                    {
+                        (void)CheckManifestUpstreamsForUpdates(target.Name, target.Upstreams,
+                                                               result, error);
+                    }
+                    if (result.PackageName.empty())
+                        result.PackageName = target.Name;
+                    if (result.State == PackageUpstreamState::Error && result.Summary.empty() &&
+                        !error.empty())
+                        result.Summary = target.Name + ": upstream check failed — " + error;
+
+                    EngineCore::GetInstance().PostMainThreadTask(
+                        [this, request, single, result = std::move(result)]() mutable {
+                            if (!request.expired())
+                                FinishUpstreamCheck(std::move(result), single);
+                        });
+                }
+            });
+    }
+}
+
+void PackageManagerController::FinishUpstreamCheck(PackageUpstreamCheckResult result, bool single)
+{
+    const std::string name = result.PackageName;
+    if (auto* entry = m_UpstreamResults.Find(name))
+        *entry = std::move(result);
+    if (--m_UpstreamChecksInFlight > 0)
+    {
+        NotifyPanelsRefresh();
+        return;
+    }
+
+    m_CheckRequest.reset();
+    if (single)
+    {
+        if (const auto* checked = m_UpstreamResults.Find(name))
+            NotifyPanelsRefresh(checked->Summary, !checked->Error.empty());
+        else
+            NotifyPanelsRefresh("Package changed during check.");
+        return;
+    }
+
+    int updates = 0;
+    int errors = 0;
+    int unknown = 0;
+    for (const auto& [packageName, checked] : m_UpstreamResults)
+    {
+        if (checked.State == PackageUpstreamState::Unknown)
+            ++unknown;
+        if (checked.State == PackageUpstreamState::UpdateAvailable)
+            ++updates;
+        if (checked.State == PackageUpstreamState::Error || !checked.Error.empty())
+            ++errors;
+    }
+    std::string summary = "Packages with updates: " + std::to_string(updates);
+    if (errors)
+        summary += " · Checks failed: " + std::to_string(errors);
+    if (unknown)
+        summary += " · Unknown: " + std::to_string(unknown);
+    NotifyPanelsRefresh(summary, errors > 0);
+}
+
 void PackageManagerController::MountForProject(const std::filesystem::path& projectRoot)
 {
     if (projectRoot.empty())
@@ -142,6 +289,9 @@ void PackageManagerController::MountForProject(const std::filesystem::path& proj
         });
     m_ManifestFile = projectRoot / "Packages" / "manifest.json";
     m_NativeModuleErrors.clear();
+    m_CheckRequest.reset();
+    m_UpstreamChecksInFlight = 0;
+    m_UpstreamResults.Clear();
 
     // What each mounted package pointed at when it mounted: the panel compares
     // this against the CURRENT resolution to show re-pin/relocate drift.
@@ -200,6 +350,9 @@ void PackageManagerController::UnmountAll(Function<void()> onUnmounted)
 {
     m_FeatureMenus.Clear();
     m_NativeModuleErrors.clear();
+    m_CheckRequest.reset();
+    m_UpstreamChecksInFlight = 0;
+    m_UpstreamResults.Clear();
     if (m_MountedAliases.empty())
     {
         if (onUnmounted)
@@ -607,6 +760,60 @@ void PackageManagerController::WirePanels()
                     entry.MountDrift = rootIt->second != pkg.RootDir;
                 entry.Priority = pkg.Priority;
                 entry.ModuleCount = static_cast<int>(ModulesOf(pkg.Manifest.Name).size());
+
+                entry.HasUpstream =
+                    pkg.SourceKind == PackageSourceKind::Git || !pkg.Manifest.Upstreams.empty();
+                if (entry.HasUpstream)
+                {
+                    if (const auto* cached = m_UpstreamResults.Find(entry.Name))
+                    {
+                        entry.UpstreamState = cached->State;
+                        entry.UpstreamSummary = cached->Summary;
+                        entry.UpstreamError = cached->Error;
+                        entry.Upstreams = cached->Upstreams;
+                        for (const PackageUpstreamEntryStatus& u : entry.Upstreams)
+                        {
+                            if (u.State == PackageUpstreamState::UpdateAvailable &&
+                                !u.LatestRef.empty())
+                            {
+                                entry.UpstreamLatestRef = u.LatestRef;
+                                break;
+                            }
+                        }
+                    }
+                    if (entry.Upstreams.empty() && pkg.SourceKind == PackageSourceKind::Git)
+                    {
+                        GitPackageSpec parsed;
+                        std::string specErr;
+                        if (TryParseGitPackageSpec(pkg.Manifest.Name, entry.Spec, parsed, specErr))
+                        {
+                            PackageUpstreamEntryStatus status;
+                            status.Name = pkg.Manifest.Name;
+                            status.Url = parsed.Url;
+                            status.Ref = parsed.Ref;
+                            status.Track = "ref";
+                            status.PinnedCommit = pkg.GitCommit;
+                            entry.Upstreams.push_back(std::move(status));
+                        }
+                    }
+                    else if (entry.Upstreams.empty())
+                    {
+                        for (const PackageUpstreamSource& src : pkg.Manifest.Upstreams)
+                        {
+                            PackageUpstreamEntryStatus status;
+                            status.Name = src.Name;
+                            status.Url = src.Url;
+                            status.Ref = src.Ref;
+                            status.Track = src.Track;
+                            status.PinnedCommit = src.Commit;
+                            status.PinnedVersion = src.Version;
+                            entry.Upstreams.push_back(std::move(status));
+                        }
+                    }
+                }
+                if (entry.UpstreamState == PackageUpstreamState::UpdateAvailable)
+                    ++snapshot.UpstreamUpdateCount;
+
                 resolvedNames.insert(entry.Name);
                 snapshot.Entries.push_back(std::move(entry));
             }
@@ -661,6 +868,7 @@ void PackageManagerController::WirePanels()
         snapshot.Errors = std::move(unclaimedErrors);
         snapshot.Errors.insert(snapshot.Errors.end(), m_NativeModuleErrors.begin(), m_NativeModuleErrors.end());
         snapshot.Warnings = m_Resolution.Warnings;
+        snapshot.UpstreamCheckInProgress = m_UpstreamChecksInFlight > 0;
         return snapshot;
     };
 
@@ -733,22 +941,29 @@ void PackageManagerController::WirePanels()
     actions.Remove = [this, projectRootOf](const std::string& packageName, std::string& outError) {
         if (!RemovePackageFromProject(projectRootOf(), packageName, outError))
             return false;
+        m_UpstreamResults.Erase(packageName);
         RefreshResolution();
         return true;
     };
     actions.Refresh = [this](std::string& outError) {
         (void)outError;
+        m_CheckRequest.reset();
+        m_UpstreamChecksInFlight = 0;
+        m_UpstreamResults.Clear();
         RefreshResolution();
         return true;
     };
-    actions.CheckUpdates = [projectRootOf](const std::string& packageName,
-                                           std::string& outStatus, std::string& outError) {
-        return CheckGitPackageForUpdates(projectRootOf(), packageName, outStatus, outError);
+    actions.CheckPackageUpdates = [this](const std::string& packageName) {
+        StartUpstreamChecks(packageName);
+    };
+    actions.CheckAllUpdates = [this]() {
+        StartUpstreamChecks({});
     };
     actions.Repin = [this, projectRootOf](const std::string& packageName, const std::string& ref,
                                           std::string& outError) {
         if (!RepinGitPackageToRef(projectRootOf(), packageName, ref, outError))
             return false;
+        m_UpstreamResults.Erase(packageName);
         RefreshResolution();
         return true;
     };

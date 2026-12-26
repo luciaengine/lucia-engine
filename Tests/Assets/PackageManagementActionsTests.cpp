@@ -6,17 +6,22 @@
 
 #include "Assets/Packages/PackageGitFetcher.h"
 #include "Assets/Packages/PackageManagementActions.h"
+#include "Assets/Packages/PackageManifest.h"
 #include "AssetCore/PathNormalization.h"
 #include "Assets/Packages/PackageResolver.h"
 #include "Assets/Packages/PackagesLockFile.h"
 #include "Assets/Packages/ProjectPackagesManifest.h"
+#include "Core/ApplicationPaths.h"
+#include "Engine/Build/CancellableShellProcess.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 
 using namespace GameEngine;
@@ -407,6 +412,369 @@ TEST(GitRemoteRefQuery, FullShaIsItsOwnPin)
                                         error))
         << error;
     EXPECT_EQ(commit, sha);
+}
+
+// ---------------------------------------------------------------------------
+// Manifest upstream metadata parsing & validation
+// ---------------------------------------------------------------------------
+
+TEST(PackageUpstreamManifest, ParsesSingleMultiAndTagUpstreams)
+{
+    const fs::path dummy = "pkg/package.json";
+    PackageManifest manifest;
+    std::string error;
+
+    ASSERT_TRUE(TryParsePackageManifest(
+        R"({
+          "name": "single-ref",
+          "version": "1.0.0",
+          "upstream": {
+            "url": "https://github.com/example/cool-lib.git",
+            "commit": "0123456789abcdef0123456789abcdef01234567"
+          }
+        })",
+        dummy, manifest, error))
+        << error;
+    ASSERT_EQ(manifest.Upstreams.size(), 1u);
+    EXPECT_EQ(manifest.Upstreams[0].Name, "cool-lib");
+    EXPECT_EQ(manifest.Upstreams[0].Ref, "HEAD");
+    EXPECT_EQ(manifest.Upstreams[0].Track, "ref");
+    EXPECT_EQ(manifest.Upstreams[0].Commit, "0123456789abcdef0123456789abcdef01234567");
+
+    ASSERT_TRUE(TryParsePackageManifest(
+        R"({
+          "name": "single-tag",
+          "version": "1.0.0",
+          "upstream": {
+            "url": "https://github.com/example/sdk.git",
+            "ref": "v1.1.4",
+            "version": "1.1.4",
+            "track": "tags"
+          }
+        })",
+        dummy, manifest, error))
+        << error;
+    ASSERT_EQ(manifest.Upstreams.size(), 1u);
+    EXPECT_EQ(manifest.Upstreams[0].Track, "tags");
+    EXPECT_EQ(manifest.Upstreams[0].Version, "1.1.4");
+    EXPECT_EQ(manifest.Upstreams[0].Ref, "v1.1.4");
+
+    ASSERT_TRUE(TryParsePackageManifest(
+        R"({
+          "name": "multi-upstream",
+          "version": "1.0.0",
+          "upstreams": [
+            {
+              "name": "js-core",
+              "url": "https://github.com/example/js-core.git",
+              "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "name": "native-core",
+              "url": "https://github.com/example/native-core.git",
+              "ref": "main",
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        })",
+        dummy, manifest, error))
+        << error;
+    ASSERT_EQ(manifest.Upstreams.size(), 2u);
+    EXPECT_EQ(manifest.Upstreams[0].Name, "js-core");
+    EXPECT_EQ(manifest.Upstreams[1].Name, "native-core");
+    EXPECT_EQ(manifest.Upstreams[1].Ref, "main");
+}
+
+TEST(PackageUpstreamManifest, RejectsInvalidUpstreamDefinitions)
+{
+    const fs::path dummy = "pkg/package.json";
+    PackageManifest manifest;
+    std::string error;
+
+    // Both upstream and upstreams
+    EXPECT_FALSE(TryParsePackageManifest(
+        R"({
+          "name": "both",
+          "version": "1.0.0",
+          "upstream": { "url": "https://example.com/a.git", "commit": "0123456789abcdef0123456789abcdef01234567" },
+          "upstreams": [{ "url": "https://example.com/b.git", "commit": "0123456789abcdef0123456789abcdef01234567" }]
+        })",
+        dummy, manifest, error));
+
+    // Leading dash in URL (option injection guard)
+    EXPECT_FALSE(TryParsePackageManifest(
+        R"({
+          "name": "dash-url",
+          "version": "1.0.0",
+          "upstream": { "url": "--upload-pack=evil", "commit": "0123456789abcdef0123456789abcdef01234567" }
+        })",
+        dummy, manifest, error));
+
+    EXPECT_FALSE(TryParsePackageManifest(
+        R"({"name":"private-url","version":"1.0.0",
+            "upstream":{"url":"https://user@example.com/lib.git","version":"1.0.0"}})",
+        dummy, manifest, error));
+    EXPECT_EQ(error.find("user@"), std::string::npos);
+
+    // Invalid commit length
+    EXPECT_FALSE(TryParsePackageManifest(
+        R"({
+          "name": "short-sha",
+          "version": "1.0.0",
+          "upstream": { "url": "https://example.com/a.git", "commit": "012345" }
+        })",
+        dummy, manifest, error));
+
+    // Missing commit for track=ref
+    EXPECT_FALSE(TryParsePackageManifest(
+        R"({
+          "name": "no-commit",
+          "version": "1.0.0",
+          "upstream": { "url": "https://example.com/a.git", "track": "ref" }
+        })",
+        dummy, manifest, error));
+
+    // Invalid track mode
+    EXPECT_FALSE(TryParsePackageManifest(
+        R"({
+          "name": "bad-track",
+          "version": "1.0.0",
+          "upstream": { "url": "https://example.com/a.git", "track": "magic", "version": "1.0.0" }
+        })",
+        dummy, manifest, error));
+}
+
+TEST(PackageUpstreamManifest, BundledEnginePackagesParseAndExposeUpstreams)
+{
+    const fs::path packagesDir =
+        ApplicationPaths::GetExecutableDirectory() / "TestData" / "Packages";
+    ASSERT_TRUE(fs::is_directory(packagesDir)) << packagesDir;
+
+    std::set<std::string> withUpstreams;
+    for (const auto& entry : fs::directory_iterator(packagesDir))
+    {
+        if (!entry.is_directory())
+            continue;
+        const fs::path manifestPath = entry.path() / "package.json";
+        if (!fs::is_regular_file(manifestPath))
+            continue;
+        PackageManifest manifest;
+        std::string error;
+        ASSERT_TRUE(TryLoadPackageManifest(manifestPath, manifest, error))
+            << manifestPath << ": " << error;
+        if (!manifest.Upstreams.empty())
+            withUpstreams.insert(manifest.Name);
+    }
+
+    for (const char* expected : {
+             "allweather",
+             "procthreetree",
+             "foil",
+             "tinynedo",
+             "editroom",
+             "compositor",
+             "depth-of-field",
+             "film-simulation",
+         })
+    {
+        EXPECT_EQ(withUpstreams.count(expected), 1u)
+            << "expected bundled package '" << expected << "' to declare upstream metadata";
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Offline upstream checks against local bare git repositories
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+std::string RunGitOrFail(const std::vector<std::string>& args)
+{
+    const ShellProcessResult res =
+        RunProcessCaptured("git", args, std::chrono::milliseconds(15000));
+    EXPECT_EQ(res.exitCode, 0) << res.output;
+    std::string out = res.output;
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
+        out.pop_back();
+    return out;
+}
+
+struct LocalGitRepo
+{
+    fs::path BareDir;
+    fs::path WorkDir;
+    std::string Url;
+    std::string FirstCommit;
+};
+
+LocalGitRepo CreateLocalGitRepo(const fs::path& parent, const std::string& name)
+{
+    LocalGitRepo repo;
+    repo.BareDir = parent / (name + ".git");
+    repo.WorkDir = parent / (name + "-work");
+    fs::create_directories(repo.BareDir);
+    fs::create_directories(repo.WorkDir);
+
+    RunGitOrFail({"init", "--bare", "-q", repo.BareDir.string()});
+    RunGitOrFail({"init", "-q", "-b", "main", repo.WorkDir.string()});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "config", "user.email", "test@example.invalid"});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "config", "user.name", "Test User"});
+    WriteTextFile(repo.WorkDir / "README.md", "v1\n");
+    RunGitOrFail({"-C", repo.WorkDir.string(), "add", "README.md"});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "commit", "-q", "-m", "initial"});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "remote", "add", "origin", repo.BareDir.string()});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "push", "-q", "origin", "main"});
+    RunGitOrFail({"-C", repo.BareDir.string(), "symbolic-ref", "HEAD", "refs/heads/main"});
+    repo.FirstCommit = RunGitOrFail({"-C", repo.WorkDir.string(), "rev-parse", "HEAD"});
+    repo.Url = "file://" + repo.BareDir.generic_string();
+    return repo;
+}
+
+std::string PushNewCommit(const LocalGitRepo& repo, const std::string& content)
+{
+    WriteTextFile(repo.WorkDir / "README.md", content);
+    RunGitOrFail({"-C", repo.WorkDir.string(), "add", "README.md"});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "commit", "-q", "-m", "update"});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "push", "-q", "origin", "main"});
+    return RunGitOrFail({"-C", repo.WorkDir.string(), "rev-parse", "HEAD"});
+}
+
+void PushTag(const LocalGitRepo& repo, const std::string& tag, bool annotated = false)
+{
+    if (annotated)
+        RunGitOrFail({"-C", repo.WorkDir.string(), "tag", "-a", tag, "-m", tag});
+    else
+        RunGitOrFail({"-C", repo.WorkDir.string(), "tag", tag});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "push", "-q", "origin", tag});
+}
+
+} // namespace
+
+TEST(PackageUpstreamCheckOffline, DetectsBranchCommitAndSemverTagUpdatesForGitRefs)
+{
+    std::string gitExe;
+    std::string gitErr;
+    if (!TryFindGitExecutable(gitExe, gitErr))
+        GTEST_SKIP() << gitErr;
+
+    const fs::path root = TestUtils::MakeUniqueTempDirectory("pkg_upstream_git");
+    const LocalGitRepo repo = CreateLocalGitRepo(root, "sample");
+    PushTag(repo, "v0.1.0", /*annotated=*/true);
+
+    PackageUpstreamCheckResult result;
+    std::string error;
+
+    // Matching branch commit -> UpToDate
+    ASSERT_TRUE(CheckGitRemoteRefForUpdates("sample", repo.Url, "main", repo.FirstCommit, result,
+                                            error))
+        << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpToDate);
+
+    // Matching tag -> UpToDate (ignore non-semver and older tags)
+    PushTag(repo, "notes");
+    PushTag(repo, "v0.0.9");
+    ASSERT_TRUE(CheckGitRemoteRefForUpdates("sample", repo.Url, "v0.1.0", repo.FirstCommit, result,
+                                            error))
+        << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpToDate);
+
+    // Push a new commit on main -> branch check sees UpdateAvailable
+    const std::string secondCommit = PushNewCommit(repo, "v2\n");
+    ASSERT_TRUE(CheckGitRemoteRefForUpdates("sample", repo.Url, "main", repo.FirstCommit, result,
+                                            error))
+        << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpdateAvailable);
+    ASSERT_EQ(result.Upstreams.size(), 1u);
+    EXPECT_EQ(result.Upstreams[0].PinnedCommit, repo.FirstCommit);
+    EXPECT_EQ(result.Upstreams[0].RemoteCommit, secondCommit);
+    EXPECT_EQ(result.Upstreams[0].LatestRef, "main");
+
+    // Push newer semver tag -> tag-pinned check discovers v0.2.0
+    PushTag(repo, "v0.2.0", /*annotated=*/true);
+    ASSERT_TRUE(CheckGitRemoteRefForUpdates("sample", repo.Url, "v0.1.0", repo.FirstCommit, result,
+                                            error))
+        << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpdateAvailable);
+    ASSERT_EQ(result.Upstreams.size(), 1u);
+    EXPECT_EQ(result.Upstreams[0].LatestRef, "v0.2.0");
+    EXPECT_EQ(result.Upstreams[0].LatestVersion, "0.2.0");
+    EXPECT_EQ(result.Upstreams[0].RemoteCommit, secondCommit);
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST(PackageUpstreamCheckOffline, ChecksManifestRefTagMultiAndBadRemotes)
+{
+    std::string gitExe;
+    std::string gitErr;
+    if (!TryFindGitExecutable(gitExe, gitErr))
+        GTEST_SKIP() << gitErr;
+
+    const fs::path root = TestUtils::MakeUniqueTempDirectory("pkg_upstream_manifest");
+    const LocalGitRepo repoA = CreateLocalGitRepo(root, "repo-a");
+    const LocalGitRepo repoB = CreateLocalGitRepo(root, "repo-b");
+    PushTag(repoB, "v1.1.3");
+
+    PackageUpstreamSource srcA;
+    srcA.Name = "repo-a";
+    srcA.Url = repoA.Url;
+    srcA.Ref = "HEAD";
+    srcA.Commit = repoA.FirstCommit;
+    srcA.Track = "ref";
+
+    PackageUpstreamSource srcB;
+    srcB.Name = "repo-b";
+    srcB.Url = repoB.Url;
+    srcB.Ref = "v1.1.3";
+    srcB.Version = "1.1.3";
+    srcB.Track = "tags";
+
+    PackageUpstreamCheckResult result;
+    std::string error;
+
+    // Both up to date
+    ASSERT_TRUE(CheckManifestUpstreamsForUpdates("combo", {srcA, srcB}, result, error)) << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpToDate);
+    ASSERT_EQ(result.Upstreams.size(), 2u);
+    EXPECT_EQ(result.Upstreams[0].State, PackageUpstreamState::UpToDate);
+    EXPECT_EQ(result.Upstreams[1].State, PackageUpstreamState::UpToDate);
+
+    // Advance only repoB with a new semver tag (repoA stays up to date)
+    PushNewCommit(repoB, "v1.1.4\n");
+    PushTag(repoB, "v1.1.4");
+    PushTag(repoB, "not-a-version");
+    PushTag(repoB, "v2.0.0-beta.1");
+    ASSERT_TRUE(CheckManifestUpstreamsForUpdates("combo", {srcA, srcB}, result, error)) << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpdateAvailable);
+    ASSERT_EQ(result.Upstreams.size(), 2u);
+    EXPECT_EQ(result.Upstreams[0].State, PackageUpstreamState::UpToDate);
+    EXPECT_EQ(result.Upstreams[1].State, PackageUpstreamState::UpdateAvailable);
+    EXPECT_EQ(result.Upstreams[1].LatestRef, "v1.1.4");
+    EXPECT_EQ(result.Upstreams[1].LatestVersion, "1.1.4");
+
+    // Bad/missing local remote records Error without failing the process
+    PackageUpstreamSource bad;
+    bad.Name = "missing";
+    bad.Url = "file://" + (root / "does-not-exist.git").generic_string();
+    bad.Ref = "HEAD";
+    bad.Commit = repoA.FirstCommit;
+    bad.Track = "ref";
+    ASSERT_TRUE(CheckManifestUpstreamsForUpdates("broken", {bad}, result, error)) << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::Error);
+    ASSERT_EQ(result.Upstreams.size(), 1u);
+    EXPECT_FALSE(result.Upstreams[0].Error.empty());
+
+    ASSERT_TRUE(CheckManifestUpstreamsForUpdates("partial", {bad, srcB}, result, error)) << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpdateAvailable);
+    EXPECT_FALSE(result.Error.empty());
+    ASSERT_EQ(result.Upstreams.size(), 2u);
+    EXPECT_EQ(result.Upstreams[0].State, PackageUpstreamState::Error);
+    EXPECT_EQ(result.Upstreams[1].LatestVersion, "1.1.4");
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
 }
 
 // ---------------------------------------------------------------------------
