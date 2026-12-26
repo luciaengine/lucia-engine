@@ -70,6 +70,9 @@ vec3 ComputeDropRadiance(vec3 toEye)
 
 void main()
 {
+    // Pixel-space axes follow the projected flight even in crosswinds.
+    vec2 across = vec2(dFdx(vCoord.x), dFdy(vCoord.x));
+    vec2 alongFlight = vec2(dFdx(vCoord.y), dFdy(vCoord.y));
     float blurPx = vEffect.x;
     float kind = vEffect.y;
     float alpha = 0.0;
@@ -139,7 +142,11 @@ void main()
         float t = clamp(vCoord.y / max(vShape.y, 1.0), 0.0, 1.0) * isStreak;
         float along = vCoord.y - clamp(vCoord.y, 0.0, vShape.y);
         float r = length(vec2(vCoord.x, along));
-        filterRadius = max(vShape.x, 0.45) * mix(1.0, 0.72, t);
+        // Filter the tapered streak over a pixel footprint so diagonal
+        // subpixel drops stay continuous as they cross pixel centers.
+        float taper = mix(1.0, 0.72, t);
+        float radius = vShape.x * taper;
+        filterRadius = sqrt(radius * radius + 0.58);
         float sharpCov = exp2(-2.5 * r * r / (filterRadius * filterRadius));
         float xNorm = clamp(vCoord.x / max(filterRadius, 0.45), -1.5, 1.5);
         float optCov = Bell(xNorm * (2.14 + t * 0.61)) * pow(max(sin(3.14159265 * t), 0.0), 0.82) * (1.0 - 0.39 * t);
@@ -150,7 +157,7 @@ void main()
         float shimmerPhase = fract(vPositionRel.x * 13.7 + vPositionRel.z * 7.3) * 6.2831853;
         float shimmer = mix(1.0, 0.78 + 0.22 * sin(t * 15.0 + shimmerPhase), step(4.0, vShape.y));
         float blurScale = 1.0 / (1.0 + vShape.y * 0.004);
-        alpha = coverage * min(vShape.x / max(filterRadius, 0.45), 1.0) * vShape.z *
+        alpha = coverage * (radius / filterRadius) * vShape.z *
                 mix(longFade, 1.0, opticalBlend) * shimmer * blurScale * vEffect.w;
     }
 
@@ -179,19 +186,43 @@ void main()
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
     vec3 radiance = ComputeDropRadiance(toEye) * tone;
 
-    // Most streaks only scatter light. Close sharp drops retain a restrained lens cue.
     if (kind < 0.5)
     {
-        float lens = (1.0 - smoothstep(1.0, 3.0, vShape.w)) * (1.0 - smoothstep(1.0, 4.0, blurPx));
+        float lens = (1.0 - smoothstep(1.0, 3.5, vShape.w)) *
+                     (1.0 - smoothstep(0.7, 3.5, blurPx)) * smoothstep(0.35, 1.15, vShape.x);
         if (lens > 0.0)
         {
-            vec2 bend = vec2(clamp(vCoord.x / filterRadius, -1.0, 1.0), 0.0) /
-                        vec2(textureSize(uSceneColor, 0));
-            vec3 refracted = textureLod(uSceneColor, clamp(uv + bend, vec2(0.0), vec2(1.0)), 0.0).rgb;
-            vec3 background = textureLod(uSceneColor, uv, 0.0).rgb;
-            radiance += max(refracted - background, vec3(0.0)) * lens * 0.5;
+            // A rounded head swept along the exposure. Bend toward the
+            // opposite side of the drop and reject foreground silhouettes.
+            float endOffset = vCoord.y - clamp(vCoord.y, 0.0, vShape.y);
+            vec2 radial = (across * vCoord.x + alongFlight * endOffset) / filterRadius;
+            float r2 = dot(radial, radial);
+            lens *= 1.0 - smoothstep(0.9, 1.5, r2);
+            radial *= inversesqrt(max(r2, 1.0));
+            float cosine = sqrt(max(1.0 - r2, 0.0));
+            float fresnel = 0.0204 + 0.9796 * pow(1.0 - cosine, 5.0);
+            vec2 bend = radial * min(2.4 * filterRadius, 8.0) / vec2(textureSize(uSceneColor, 0));
+            vec2 sampleUv = uv - bend;
+            float bentDepth = textureLod(uDepth, depthUv - bend, 0.0).r;
+            vec4 bentView = ViewParams.ge_invProj * vec4(ndc - bend * vec2(2.0, -2.0), bentDepth, 1.0);
+            float behind = abs(bentView.z) - vShape.w * abs(bentView.w);
+            if (behind > 0.0 && all(lessThan(abs(sampleUv - 0.5), vec2(0.5))))
+            {
+                vec3 refracted = textureLod(uSceneColor, sampleUv, 0.0).rgb;
+                float replacement = min(alpha, 1.0) * lens * 0.46;
+                radiance *= 1.0 + lens * (1.4 * fresnel - 0.25);
+                if (RainLights.direction.w > 0.0)
+                {
+                    vec3 lateral = transpose(mat3(ViewParams.ge_viewRel)) * vec3(radial.x, -radial.y, 0.0);
+                    vec3 normal = normalize(lateral + cosine * toEye);
+                    float glint = max(dot(reflect(RainLights.direction.xyz, normal), toEye), 0.0);
+                    radiance += RainLights.color.rgb * RainLights.direction.w * GE_PreExposure() *
+                                (0.32 * lens * fresnel * pow(min(glint, 1.0), 24.0));
+                }
+                oColor = vec4(max(radiance, vec3(0.0)) * alpha + refracted * replacement, replacement);
+                return;
+            }
         }
     }
-    // Additive, premultiplied coverage; preserve destination alpha.
     oColor = vec4(max(radiance, vec3(0.0)) * alpha, 0.0);
 }

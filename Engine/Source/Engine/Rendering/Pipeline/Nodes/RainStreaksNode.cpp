@@ -194,7 +194,11 @@ bool RainStreaksNode::EnsurePipeline(IDevice& device)
     pipe.rasterizationSamples = 1;
     pipe.EnableDepthTest(false);
     pipe.SetCullingMode(CullModeFlagBits::None);
-    pipe.EnableBlending(true, BlendFactor::One, BlendFactor::One);
+    // Only resolved drops replace a fraction of the background. Snow and
+    // splashes output zero coverage and remain additive. Keep scene alpha.
+    pipe.EnableBlending(true, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
+    pipe.colorBlendState.attachments[0].srcAlphaBlendFactor = BlendFactor::Zero;
+    pipe.colorBlendState.attachments[0].dstAlphaBlendFactor = BlendFactor::One;
     pipe.AddDynamicState(DynamicState::Viewport);
     pipe.AddDynamicState(DynamicState::Scissor);
     pipe.debugName = "RainStreaks_Pipe";
