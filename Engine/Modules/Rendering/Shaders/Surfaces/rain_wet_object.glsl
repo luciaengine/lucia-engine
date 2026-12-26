@@ -47,7 +47,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     for (int laneNeighbor = -1; laneNeighbor <= 1; ++laneNeighbor)
     {
         bool longRun = layer == 0;
-        float spacing = longRun ? 0.125 : 0.083;
+        float spacing = longRun ? 0.19 : 0.135;
         float lane = floor(horizontal / spacing) + float(laneNeighbor);
         vec2 id = vec2(lane, float(layer) * 31.0);
         float seed = GE_RainHash(id + 13.0);
@@ -63,7 +63,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         float bulgePhase = phase * 5.37 + 19.0 * size + sin(phase * 3.2);
         float bulge = smoothstep(0.52, 1.0, sin(bulgePhase));
         float pinch = 0.88 + 0.23 * sin(phase * 4.13 + 19.0 * size) + 0.46 * bulge;
-        float radius = (longRun ? mix(0.0016, 0.0034, size) : mix(0.0007, 0.0019, size)) * dropSize;
+        float radius = (longRun ? mix(0.0011, 0.0024, size) : mix(0.0005, 0.00135, size)) * dropSize;
         float width = max(radius * pinch, pixelWidth * 0.72);
         float across = (horizontal - center - bend) / width;
         if (abs(across) > 3.2)
@@ -138,7 +138,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 downDir2D = top ? vec2(0.25, -0.96) : vec2(0.0, -1.0);
     // Keep falling streak size independent from the surface bead preset.
     float surfaceSize = Light.uRainElevation.z > 0.0 ? Light.uRainElevation.z : 1.0;
-    float beadScale = pow(dropSize * surfaceSize, 0.28);
+    // Steep faces shed larger drops, leaving smaller, more isolated beads.
+    float beadScale = pow(dropSize * surfaceSize, 0.28) * mix(1.0, 0.65, side);
+    beadWetness *= mix(1.0, 0.46, side);
     // Uneven adhesion and freshly swept paths break up otherwise uniform coverage.
     float retention = smoothstep(0.12, 0.75, GE_PuddleNoise(beadUV * 7.3));
     beadWetness *= mix(0.36, 1.0, retention) * (1.0 - film);
