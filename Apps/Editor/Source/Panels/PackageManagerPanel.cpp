@@ -430,8 +430,8 @@ void PackageManagerPanel::RefreshList()
             statusText = std::to_string(entries.size()) + " package(s) resolved.";
 
         if (snapshot.UpstreamUpdateCount > 0)
-            statusText += " · " + std::to_string(snapshot.UpstreamUpdateCount) +
-                          " upstream update(s) available";
+            statusText += " · Updates available for " + std::to_string(snapshot.UpstreamUpdateCount) +
+                          (snapshot.UpstreamUpdateCount == 1 ? " package" : " packages");
         if (snapshot.UpstreamCheckInProgress)
             statusText += " · checking upstream...";
 
@@ -525,7 +525,8 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
     const bool showDrift =
         !entry.Missing && (entry.MountDrift || (entry.Enabled != entry.Mounted));
     const bool showUpdate = entry.UpstreamState == PackageUpstreamState::UpdateAvailable;
-    if (entry.Missing || showDrift || showUpdate)
+    const bool checkFailed = entry.UpstreamState == PackageUpstreamState::Error;
+    if (entry.Missing || showDrift || showUpdate || checkFailed)
     {
         auto badges = std::make_unique<UIElement>();
         badges->AddClass("pkg-row-badges");
@@ -537,6 +538,14 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
             badge->SetTooltip(entry.UpstreamSummary.empty()
                                   ? "An upstream update is available for this package"
                                   : entry.UpstreamSummary);
+            badges->AddChild(std::move(badge));
+        }
+        if (checkFailed)
+        {
+            auto badge = MakeLabel("pkg-badge", "FAILED");
+            badge->SetId("pkg-badge-failed-" + entry.Name);
+            badge->AddClass("missing");
+            badge->SetTooltip(entry.UpstreamSummary);
             badges->AddChild(std::move(badge));
         }
         if (entry.Missing)
@@ -790,8 +799,7 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
                 statusClass = "uptodate";
                 break;
             case PackageUpstreamState::UpdateAvailable:
-                statusText = entry.UpstreamSummary.empty() ? "Update available upstream."
-                                                           : entry.UpstreamSummary;
+                statusText = "An upstream update is available.";
                 statusClass = "update";
                 break;
             case PackageUpstreamState::Error:
@@ -832,7 +840,11 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
                 section->AddChild(std::move(sub));
             }
             if (!up.Url.empty())
-                section->AddChild(MakeInfoRow("upstream", up.Url));
+            {
+                auto source = MakeInfoRow("source", up.Name.empty() ? entry.Name : up.Name);
+                source->SetTooltip(up.Url);
+                section->AddChild(std::move(source));
+            }
             const std::string tracked =
                 up.Track == "tags"
                     ? (up.PinnedVersion.empty() ? up.Ref : up.PinnedVersion) + " (tags)"
@@ -858,7 +870,7 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
                     latest += " — update available";
                 section->AddChild(MakeInfoRow("latest", latest));
             }
-            if (up.State == PackageUpstreamState::Error && !up.Error.empty())
+            if (multiple && up.State == PackageUpstreamState::Error && !up.Error.empty())
             {
                 auto err = MakeLabel("pkg-detail-state", up.Error);
                 err->AddClass("error");
@@ -871,7 +883,7 @@ void PackageManagerPanel::BuildDetailInfo(UIElement& detail, const PackageManage
         {
             auto note = MakeLabel(
                 "pkg-detail-state",
-                "Bundled engine package — update upstream in the engine repository.");
+                "This package ships with the engine. Update it in the engine repository.");
             note->AddClass("notice");
             section->AddChild(std::move(note));
         }

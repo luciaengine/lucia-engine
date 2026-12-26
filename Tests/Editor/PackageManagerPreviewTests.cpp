@@ -469,6 +469,11 @@ TEST(PackageManagerPreviewTests, UpstreamUpdateBadgesDetailSectionAndActions)
     upToDate.UpstreamState = GameEngine::PackageUpstreamState::UpToDate;
     upToDate.UpstreamSummary = "foil: up to date with upstream";
 
+    PackageManagerEntry failed = upToDate;
+    failed.Name = "unreachable";
+    failed.UpstreamState = GameEngine::PackageUpstreamState::Error;
+    failed.UpstreamSummary = "Repository check failed.";
+
     bool checkAllCalled = false;
     std::string checkedPackage;
     std::string repinnedPackage;
@@ -485,9 +490,9 @@ TEST(PackageManagerPreviewTests, UpstreamUpdateBadgesDetailSectionAndActions)
     };
 
     panel->SetDataSource(
-        [engineUpdate, gitUpdate, upToDate]() {
+        [engineUpdate, gitUpdate, upToDate, failed]() {
             PackageManagerSnapshot snapshot{};
-            snapshot.Entries = {engineUpdate, gitUpdate, upToDate};
+            snapshot.Entries = {engineUpdate, gitUpdate, upToDate, failed};
             snapshot.UpstreamUpdateCount = 2;
             return snapshot;
         },
@@ -510,6 +515,9 @@ TEST(PackageManagerPreviewTests, UpstreamUpdateBadgesDetailSectionAndActions)
     EXPECT_EQ(gitBadge->GetText(), "UPDATE");
     EXPECT_EQ(panel->FindById("pkg-badge-update-foil"_sid), nullptr);
 
+    EXPECT_NE(panel->FindById("pkg-badge-failed-unreachable"_sid), nullptr);
+    EXPECT_EQ(panel->FindById("pkg-badge-update-unreachable"_sid), nullptr);
+
     // Toolbar Check Updates button calls CheckAllUpdates.
     auto* checkAllBtn = dynamic_cast<GameEngine::Button*>(panel->FindById("PackageCheckUpdatesButton"_sid));
     ASSERT_NE(checkAllBtn, nullptr);
@@ -517,7 +525,7 @@ TEST(PackageManagerPreviewTests, UpstreamUpdateBadgesDetailSectionAndActions)
     EXPECT_TRUE(checkAllCalled);
 
     // Helper to select a row by clicking its center.
-    auto clickRow = [&](const GameEngine::StringId& rowId) {
+    auto clickRow = [panel, &ui, &settle](const GameEngine::StringId& rowId) {
         UIElement* row = panel->FindById(rowId);
         ASSERT_NE(row, nullptr);
         ui->OnMouseMove(row->GetLayoutX() + row->GetLayoutWidth() * 0.5f,
