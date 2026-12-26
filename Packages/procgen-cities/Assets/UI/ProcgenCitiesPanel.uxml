@@ -8,16 +8,9 @@
     <ScrollView id="ProcgenCitiesScroll" class="inspector-scrollview">
       <UIElement id="ProcgenCitiesContent" class="procgen-cities-content">
         <Foldout class="rp-foldout" title="City and track plans" expanded="true">
-          <UIElement class="procgen-cities-header" tooltip="Load a sample plan and reset zoning. The current scene stays in place.">
-            <Button id="ProcgenCitiesResetButton" class="small secondary" text="Downtown" tooltip="Restore the original street circuit and downtown settings" />
-            <Button id="CityBoulevard" class="small secondary" text="High-rise" tooltip="Load broad avenues and a taller commercial skyline" />
-            <Button id="CityGarden" class="small secondary" text="Garden" tooltip="Load low-rise neighborhoods with curved streets and parks" />
-          </UIElement>
-          <UIElement class="procgen-cities-header city-track-presets">
-            <Button id="CityRaceTrack" class="small secondary" text="Race Track" tooltip="Wide speedway with a starting grid and spectator stands" />
-            <Button id="CityCircuit" class="small secondary" text="City Circuit" tooltip="A closed street course between two rows of buildings" />
-            <Button id="CityCountry" class="small secondary" text="Countryside" tooltip="Long sweeping bends through fenced meadows" />
-            <Button id="CityForest" class="small secondary" text="Forest" tooltip="A winding road through evergreen woodland" />
+          <UIElement class="procgen-cities-header">
+            <Dropdown id="CityPreset" class="inspector-dropdown city-preset" tooltip="Preview a plan. Generate to apply it to the scene." />
+            <Button id="ProcgenCitiesResetButton" class="small secondary" text="Reset" tooltip="Restore this plan and reset zoning. Keep asset replacements." />
           </UIElement>
           <UIElement id="CityPlanHost" class="city-plan-host" />
           <Label id="CityPlanStats" class="procgen-cities-metric-line" />

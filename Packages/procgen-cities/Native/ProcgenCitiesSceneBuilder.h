@@ -29,6 +29,8 @@ struct CitySceneOverrides
     GUID CommercialBuildingAsset;
     GUID ResidentialBuildingAsset;
     GUID ParkPropAsset;
+    std::array<GUID, kVergeLayers> VergeAssets{};
+    float VergeScale = 1.0f;
     GUID RoadMaterialAsset;
     GUID BuildingMaterialAsset;
     float ReplacementScale = 1.0f;

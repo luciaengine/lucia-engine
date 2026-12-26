@@ -72,6 +72,25 @@ protected:
     }
 };
 
+TEST_F(AssetsVirtualLibraryTest, PackagePresetsShareAUniqueScopedFolder)
+{
+    auto& registry = Editor::EditorAssetsVirtualLibraryRegistry::Get();
+    const auto count = registry.GetPresetFolders().size();
+    int opened = 0;
+    Editor::EditorPresetFolder folder{"test-plans", "Plans", "test", {}};
+    folder.Items.push_back({"loop", "Loop", "Short lap", "loop-image", "loop.png", [&] { ++opened; }});
+    {
+        auto registration = registry.RegisterPresetFolder(folder);
+        auto duplicate = registry.RegisterPresetFolder(folder);
+        const auto folders = registry.GetPresetFolders();
+        ASSERT_EQ(folders.size(), count + 1);
+        ASSERT_EQ(folders.back()->Items.size(), 1u);
+        folders.back()->Items.front().Open();
+        EXPECT_EQ(opened, 1);
+    }
+    EXPECT_EQ(registry.GetPresetFolders().size(), count);
+}
+
 TEST_F(AssetsVirtualLibraryTest, VirtualFoldersMatchAscendingListOrderAtEveryDepth)
 {
     Editor::EditorAssetsVirtualLibraryRegistry::Get().RegisterLibrary(std::make_shared<FakeVirtualLibrary>());

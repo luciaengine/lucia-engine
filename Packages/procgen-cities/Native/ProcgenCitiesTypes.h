@@ -511,21 +511,64 @@ enum class CircuitStyle : std::uint8_t
     RaceTrack,
     CityCircuit,
     Countryside,
-    Forest
+    Forest,
+    Midtown
 };
+
+enum class CityPlan : std::uint8_t
+{
+    Downtown,
+    HighRise,
+    CityCircuit,
+    Midtown,
+    RaceTrack,
+    Parkland,
+    Airfield,
+    Valley,
+    Endurance,
+    Countryside,
+    Forest,
+    Quarry,
+    Orchard,
+    PineRun,
+    Garden,
+    OldTown,
+    Market,
+    Civic,
+    WestEnd,
+    Greenbelt,
+    Count
+};
+
+enum class RoadSurface : std::uint8_t
+{
+    Asphalt, Race, Worn, Concrete, Pavers, Gravel, Dirt, Count
+};
+
+enum class VergeLayer : std::uint8_t
+{
+    Trees, Stones, Leaves, Grass, Count
+};
+
+constexpr std::size_t kVergeLayers = static_cast<std::size_t>(VergeLayer::Count);
 
 struct CitySettings
 {
     std::uint32_t Seed = 2026u;
+    CityPlan Plan = CityPlan::Downtown;
+    RoadSurface Surface = RoadSurface::Asphalt;
+    float Wear = 0.35f;
+    float VergeOffset = 0.0f;
+    std::array<float, kVergeLayers> Coverage{0.65f, 0.18f, 0.32f, 0.45f};
     bool RaceCircuit = false;
     CircuitStyle Circuit = CircuitStyle::Downtown;
 
     bool TrackOnly() const
     {
-        return RaceCircuit && Circuit != CircuitStyle::Downtown && Circuit != CircuitStyle::CityCircuit;
+        return RaceCircuit && Circuit != CircuitStyle::Downtown &&
+               Circuit != CircuitStyle::CityCircuit && Circuit != CircuitStyle::Midtown;
     }
 
-    float TreeCoverage = 0.65f;
     RoadFieldParams Roads;
     BlockLotParams Lots;
     LaneGraphParams Lanes;
@@ -536,7 +579,14 @@ struct CitySettings
     bool operator==(const CitySettings&) const = default;
     void Sanitize()
     {
-        TreeCoverage = ClampFinite(TreeCoverage, 0.0f, 1.0f, 0.65f);
+        if (Plan >= CityPlan::Count)
+            Plan = CityPlan::Downtown;
+        if (Surface >= RoadSurface::Count)
+            Surface = RoadSurface::Asphalt;
+        Wear = ClampFinite(Wear, 0.0f, 1.0f, 0.35f);
+        VergeOffset = ClampFinite(VergeOffset, 0.0f, 20.0f, 0.0f);
+        for (auto& density : Coverage)
+            density = ClampFinite(density, 0.0f, 1.0f, 0.0f);
         Roads.Sanitize();
         Lots.Sanitize();
         Lanes.Sanitize();

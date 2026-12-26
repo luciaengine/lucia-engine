@@ -69,7 +69,8 @@ RoadGraph GenerateRoadNetwork(
     std::uint32_t seed,
     const TerrainQuery& terrain = {});
 
-void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style = CircuitStyle::Downtown);
+void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style = CircuitStyle::Downtown,
+                    CityPlan plan = CityPlan::Downtown);
 
 // Splits crossing segments and snaps/merges close nodes within snapRadius.
 void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius);

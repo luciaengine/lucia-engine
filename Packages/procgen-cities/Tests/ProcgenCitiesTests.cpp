@@ -1,3 +1,4 @@
+#include "CityTextures.h"
 #include "ProcgenCitiesPipeline.h"
 #include "ProcgenCitiesSceneBuilder.h"
 
@@ -16,6 +17,7 @@
 
 #include <gtest/gtest.h>
 #include <filesystem>
+#include <fstream>
 
 #include <algorithm>
 #include <cmath>
@@ -535,6 +537,10 @@ TEST(ProcgenCitiesTests, DowntownSampleSpawnsAPopulatedDistrict)
     EXPECT_GT(report.RoadSegmentsBuilt, 0);
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_sidewalks.obj"));
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_trees.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_stones.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_leaves.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_grass.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_road.material"));
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_markings.obj"));
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_curbs.obj"));
     EXPECT_GE(report.BuildingsSpawned, 40);
@@ -611,20 +617,112 @@ class CityDrivingTest : public testing::Test
     }
 };
 
-class CircuitDrivingTest : public CityDrivingTest, public testing::WithParamInterface<CircuitStyle>
+TEST(ProcgenCitiesTests, CatalogHasTwentyUniquePopulatedPlans)
+{
+    ASSERT_EQ(kCityPresets.size(), 20u);
+    std::set<std::string> keys;
+    std::set<std::uint32_t> seeds;
+    for (std::size_t i = 0; i < kCityPresets.size(); ++i)
+    {
+        const auto plan = static_cast<CityPlan>(i);
+        const auto settings = LoadCityPlan(plan);
+        SCOPED_TRACE(kCityPresets[i].Key);
+        EXPECT_TRUE(keys.insert(kCityPresets[i].Key).second);
+        EXPECT_TRUE(seeds.insert(settings.Seed).second);
+        EXPECT_EQ(settings.Plan, plan);
+        EXPECT_EQ(settings.Circuit, kCityPresets[i].Circuit);
+        if (!settings.RaceCircuit)
+        {
+            const auto city = GenerateCityPipeline(settings);
+            EXPECT_GT(city.Buildings.size(), 10u);
+            EXPECT_LE(city.Buildings.size(), 160u);
+            EXPECT_TRUE(city.Roads.ValidateConnectivity());
+            EXPECT_TRUE(VerifyLotsOverlapFree(city.BlocksAndLots.Lots, 0.0f));
+        }
+    }
+}
+
+TEST(ProcgenCitiesTests, SurfaceTilesRepeatDeterministicallyAndRespondToWear)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-road"));
+    std::set<std::string> tiles;
+    auto tile = [&](RoadSurface type, float wear) {
+        const auto path = temp.Path() / "road.png";
+        EXPECT_TRUE(WriteRoadSurface(path, type, wear, 784u));
+        std::ifstream input(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input), {});
+    };
+    for (std::size_t i = 0; i < kRoadSurfaceNames.size(); ++i)
+        EXPECT_TRUE(tiles.insert(tile(static_cast<RoadSurface>(i), 0.5f)).second);
+    EXPECT_TRUE(tiles.contains(tile(RoadSurface::Asphalt, 0.5f)));
+    EXPECT_FALSE(tiles.contains(tile(RoadSurface::Asphalt, 0.9f)));
+}
+
+TEST(ProcgenCitiesTests, ReplacementLayersKeepTheirSitesAndClearTheCityRoads)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-verge"));
+    CitySceneOverrides overrides;
+    for (auto& asset : overrides.VergeAssets)
+        asset = GUID::Generate();
+    auto settings = LoadCityPlan(CityPlan::Downtown);
+    settings.Coverage.fill(0.65f);
+    const auto city = GenerateCityPipeline(settings);
+    auto sites = [&] {
+        ECS::World world;
+        const auto report = SpawnCityInWorld(world, settings, overrides, temp.Path(), {}, nullptr);
+        EXPECT_TRUE(report.RootEntity.IsValid());
+        std::array<std::set<std::pair<float, float>>, kVergeLayers> result;
+        world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::Transform>>().Each(
+            [&](ECS::EntityHandle, const Components::MeshRenderer& mr, const Components::Transform& xf) {
+                for (std::size_t i = 0; i < result.size(); ++i)
+                {
+                    if (mr.modelAssetGuid.ToGuid() != overrides.VergeAssets[i])
+                        continue;
+                    const Mathematics::Vector2 p(static_cast<float>(xf.Position.X), static_cast<float>(xf.Position.Z));
+                    result[i].emplace(p.x, p.y);
+                    for (const auto& road : city.Roads.Segments)
+                    {
+                        const auto a = city.Roads.Nodes[road.StartNode].Position;
+                        const auto edge = city.Roads.Nodes[road.EndNode].Position - a;
+                        const auto closest = a + edge * Math::Clamp01(Dot2(p - a, edge) / LengthSquared2(edge));
+                        const float half = road.Tier == RoadTier::Highway ?
+                            settings.Lanes.HighwayLanesPerDirection * settings.Lanes.LaneWidth :
+                            settings.Lanes.LocalLanesPerDirection * settings.Lanes.LaneWidth;
+                        EXPECT_GT(Distance2(p, closest), half + 3.7f);
+                    }
+                }
+            });
+        return result;
+    };
+    const auto before = sites();
+    for (const auto& layer : before)
+        EXPECT_FALSE(layer.empty());
+    overrides.VergeAssets[1] = GUID::Generate();
+    settings.Coverage[3] = 0;
+    const auto after = sites();
+    EXPECT_TRUE(after[3].empty());
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(before[i], after[i]);
+}
+
+class CircuitDrivingTest : public CityDrivingTest, public testing::WithParamInterface<CityPlan>
 {
 };
 
 INSTANTIATE_TEST_SUITE_P(GeneratedTracks, CircuitDrivingTest,
-    testing::Values(CircuitStyle::Downtown, CircuitStyle::RaceTrack, CircuitStyle::CityCircuit,
-                    CircuitStyle::Countryside, CircuitStyle::Forest));
+    testing::Values(CityPlan::Downtown, CityPlan::HighRise, CityPlan::CityCircuit,
+                    CityPlan::Midtown, CityPlan::RaceTrack, CityPlan::Parkland,
+                    CityPlan::Airfield, CityPlan::Valley, CityPlan::Endurance,
+                    CityPlan::Countryside, CityPlan::Forest, CityPlan::Quarry,
+                    CityPlan::Orchard, CityPlan::PineRun),
+    [](const auto& info) { return kCityPresets[static_cast<std::size_t>(info.param)].Key; });
 
 TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
 {
     const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-lap"));
     ECS::World world;
     PhysicsECS::RegisterPhysicsWorldHooks(world);
-    const auto settings = CircuitSample(GetParam());
+    const auto settings = LoadCityPlan(GetParam());
     const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
     ASSERT_TRUE(report.RootEntity.IsValid());
     Engine::Renderer::TransformHierarchySystem hierarchy;
@@ -708,7 +806,7 @@ TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
     float flyingSpeedSum = 0.0f;
     float flyingPeak = 0.0f;
     int flyingTicks = 0;
-    for (int tick = 0; tick < 7200 && progress < 2 * count; ++tick)
+    for (int tick = 0; tick < 27000 && progress < 2 * count; ++tick)
     {
         const auto pose = physics.GetBodyTransform(car.chassisBody);
         const Mathematics::Vector2 position(static_cast<float>(pose.position.X), static_cast<float>(pose.position.Z));
@@ -849,7 +947,7 @@ TEST(ProcgenCitiesTests, SpawnCityInWorldCreatesRoadsBuildingsAndParks)
     EXPECT_EQ(report.ReplacedBuildingsSpawned, 0);
     EXPECT_GT(registeredCount, 0u);
     EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_4242_roads.obj"));
-    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_road.material"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_4242_road.material"));
     EXPECT_FALSE(report.Summary.empty());
 }
 

@@ -39,6 +39,7 @@ public:
     const CitySceneOverrides& GetOverrides() const { return m_Overrides; }
     const CityMetrics& GetLastMetrics() const { return m_LastMetrics; }
 
+    static void OpenPreset(CityPlan plan);
     void GenerateInScene();
     void ClearGenerated();
 
@@ -49,7 +50,10 @@ private:
 
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
+    void ApplyPreset(CityPlan plan);
     void RebuildControls();
+    void BuildSurfaceSection(UIElement& fields);
+    void BuildVergeSection(UIElement& fields);
     void RefreshMetrics();
     void RefreshBrush();
     void SetStatus(const std::string& message);

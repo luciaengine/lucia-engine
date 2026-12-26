@@ -1,5 +1,6 @@
 #include "ProcgenCitiesPanel.h"
 
+#include "CityTextures.h"
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Components/HierarchyQueries.h"
@@ -10,6 +11,7 @@
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
 #include "UI/Controls/Toggle.h"
@@ -31,6 +33,9 @@ namespace GameEngine::ProcgenCities
 namespace
 {
 
+ProcgenCitiesPanel* s_CityPanel = nullptr;
+std::optional<CityPlan> s_PendingPlan;
+
 static_assert(std::is_trivially_copyable_v<CitySettings>,
               "CitySettings snapshots rely on trivial byte-copying for undo/redo.");
 
@@ -46,9 +51,16 @@ public:
         m_Blocks = std::move(plan.BlocksAndLots.Blocks);
         m_Lots = std::move(plan.BlocksAndLots.Lots);
         m_Lots.resize(std::min(limit, m_Lots.size()));
-        m_Extent = 1.0f;
+        Point lo{}, hi{};
         for (const auto& node : m_Roads.Nodes)
-            m_Extent = std::max({m_Extent, std::abs(node.Position.x), std::abs(node.Position.y)});
+        {
+            lo.x = std::min(lo.x, node.Position.x);
+            lo.y = std::min(lo.y, node.Position.y);
+            hi.x = std::max(hi.x, node.Position.x);
+            hi.y = std::max(hi.y, node.Position.y);
+        }
+        m_Center = (hi + lo) * 0.5f;
+        m_Extent = {std::max(hi.x - lo.x, 1.0f), std::max(hi.y - lo.y, 1.0f)};
         MarkDirty(VisualDirty);
     }
 
@@ -56,11 +68,12 @@ private:
     RoadGraph m_Roads;
     std::vector<CityBlock> m_Blocks;
     std::vector<BuildingLot> m_Lots;
-    float m_Extent = 1.0f;
+    Point m_Center{};
+    Point m_Extent{1, 1};
 
     float Scale() const
     {
-        return 0.46f * std::min(GetLayoutWidth(), GetLayoutHeight()) / m_Extent;
+        return 0.89f * std::min(GetLayoutWidth() / m_Extent.x, GetLayoutHeight() / m_Extent.y);
     }
 
     void OnEvent(UIEvent& event) override
@@ -72,9 +85,9 @@ private:
                           (GetLayoutY() + GetLayoutHeight() * 0.5f - event.Y) / Scale());
         for (const auto& block : m_Blocks)
         {
-            if (PointInPolygon(block.OuterBoundary, point))
+            if (PointInPolygon(block.OuterBoundary, point + m_Center))
             {
-                Paint(block, point);
+                Paint(block, point + m_Center);
                 return;
             }
         }
@@ -100,7 +113,7 @@ private:
         const auto bright = UI::PackFromARGB(style.Visual.Color);
         const float scale = Scale() * ctx.ContentScale;
         const Point origin(x + width * 0.5f, y + height * 0.5f);
-        auto project = [&](Point p) { return origin + Point(p.x, -p.y) * scale; };
+        auto project = [&](Point p) { return origin + Point(p.x - m_Center.x, m_Center.y - p.y) * scale; };
         auto line = [&](Point a, Point b, float weight, std::uint32_t tint) {
             ctx.Emit(UI::MakeLine(a.x, a.y, b.x, b.y, weight, tint));
         };
@@ -361,7 +374,7 @@ struct ProcgenCitiesPanel::ClearCityCommand final : public Editor::IEditorComman
 
 ProcgenCitiesPanel::ProcgenCitiesPanel()
     : AssetBoundDockPanel("Procgen Cities", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
-      m_Settings(std::make_shared<CitySettings>(DowntownSample())),
+      m_Settings(std::make_shared<CitySettings>(LoadCityPlan(CityPlan::Downtown))),
       m_Alive(std::make_shared<bool>(true))
 {
     m_Settings->Sanitize();
@@ -370,14 +383,42 @@ ProcgenCitiesPanel::ProcgenCitiesPanel()
 
 ProcgenCitiesPanel::~ProcgenCitiesPanel()
 {
+    if (s_CityPanel == this)
+        s_CityPanel = nullptr;
     if (m_ActiveEdit)
         m_ActiveEdit.Commit();
     if (m_Alive)
         *m_Alive = false;
 }
 
+void ProcgenCitiesPanel::OpenPreset(CityPlan plan)
+{
+    s_PendingPlan = plan;
+    Editor::EditorPanelRegistry::Get().OpenPanel(kPanelId);
+    if (s_CityPanel && s_PendingPlan)
+    {
+        s_PendingPlan.reset();
+        s_CityPanel->ApplyPreset(plan);
+    }
+}
+
+void ProcgenCitiesPanel::ApplyPreset(CityPlan plan)
+{
+    ApplyImmediateEdit("Load city plan", LoadCityPlan(plan));
+    PostSafeAction([alive = m_Alive, this] {
+        if (*alive)
+            RebuildControls();
+    });
+}
+
 void ProcgenCitiesPanel::OnLayoutBound()
 {
+    s_CityPanel = this;
+    if (s_PendingPlan)
+    {
+        *m_Settings = LoadCityPlan(*s_PendingPlan);
+        s_PendingPlan.reset();
+    }
     MountScrollContent(
         FindById<ScrollView>("ProcgenCitiesScroll"_sid).Get(),
         FindById<UIElement>("ProcgenCitiesContent"_sid).Get());
@@ -441,23 +482,27 @@ void ProcgenCitiesPanel::OnLayoutBound()
             ApplyImmediateEdit("Clear zoning overrides", next);
         });
 
-    auto preset = [this](StringId id, CitySettings settings) {
-        if (auto* button = FindById<Button>(id).Get())
-            button->SetOnClick([this, settings](UIEvent&) {
-                ApplyImmediateEdit("Load city plan", settings);
-                PostSafeAction([alive = m_Alive, this] {
-                    if (alive && *alive)
-                        RebuildControls();
-                });
-            });
-    };
-    preset("ProcgenCitiesResetButton"_sid, DowntownSample());
-    preset("CityBoulevard"_sid, HighRiseSample());
-    preset("CityGarden"_sid, GardenSample());
-    preset("CityRaceTrack"_sid, CircuitSample(CircuitStyle::RaceTrack));
-    preset("CityCircuit"_sid, CircuitSample(CircuitStyle::CityCircuit));
-    preset("CityCountry"_sid, CircuitSample(CircuitStyle::Countryside));
-    preset("CityForest"_sid, CircuitSample(CircuitStyle::Forest));
+    if (auto* dropdown = FindById<Dropdown>("CityPreset"_sid).Get())
+    {
+        std::vector<Dropdown::Option> options;
+        for (const auto& preset : kCityPresets)
+        {
+            Dropdown::Option opt{};
+            opt.value = preset.Key;
+            opt.label = preset.Label;
+            opt.description = preset.Description;
+            opt.pictureClass = std::string("city-preset-") + preset.Key;
+            options.push_back(std::move(opt));
+        }
+        dropdown->SetMode(Dropdown::Mode::Ui);
+        dropdown->SetOnValueChanged({});
+        dropdown->SetOptions(options, static_cast<int>(m_Settings->Plan));
+        dropdown->SetOnValueChanged([this, dropdown](const std::string&) {
+            ApplyPreset(static_cast<CityPlan>(dropdown->GetSelectedIndex()));
+        });
+    }
+    if (auto* reset = FindById<Button>("ProcgenCitiesResetButton"_sid).Get())
+        reset->SetOnClick([this](UIEvent&) { ApplyPreset(m_Settings->Plan); });
 
     RebuildControls();
 }
@@ -680,7 +725,8 @@ void ProcgenCitiesPanel::RefreshMetrics()
         if (road.Circuit)
             distance += Distance2(preview.Roads.Nodes[road.StartNode].Position, preview.Roads.Nodes[road.EndNode].Position);
     }
-    const auto style = m_Settings->Circuit;
+    if (auto* dropdown = FindById<Dropdown>("CityPreset"_sid).Get())
+        dropdown->SetSelectedIndexWithoutNotify(static_cast<int>(m_Settings->Plan));
     const bool trackOnly = m_Settings->TrackOnly();
     const std::string length = FormatFixed(distance / 1000.0f, 2) + " km";
     if (auto* generate = FindById<Button>("ProcgenCitiesGenerateButton"_sid).Get())
@@ -706,13 +752,12 @@ void ProcgenCitiesPanel::RefreshMetrics()
         else
             stats->SetText((distance > 0.0f ? length + "  ·  " : "") + std::to_string(m_LastMetrics.ResidentialBlocks) + " residential  ·  " +
                        std::to_string(m_LastMetrics.CommercialBlocks) + " commercial  ·  " +
-                       std::to_string(m_LastMetrics.ParkBlocks) + " parks  ·  " +
+                       std::to_string(m_LastMetrics.ParkBlocks) + (m_LastMetrics.ParkBlocks == 1 ? " park  ·  " : " parks  ·  ") +
                        FormatFixed(tallest, 0) + " m tallest");
     }
     if (trackOnly)
     {
-        const std::string plan = style == CircuitStyle::Forest ? "Forest" :
-                                 style == CircuitStyle::Countryside ? "Countryside" : "Race Track";
+        const std::string plan = kCityPresets[static_cast<std::size_t>(m_Settings->Plan)].Label;
         SetStatus(plan + "  ·  " + length + " lap. Generate Track to update the scene.");
     }
     else if (!count)
@@ -771,16 +816,19 @@ void ProcgenCitiesPanel::RebuildControls()
         UIElement& body = AddSection(*fields, "Course layout");
         AddFloatSlider(body, "Course Size", m_Settings->Roads.WorldRadius, 120.0f, 220.0f,
                        &m_Settings->Roads.WorldRadius, "Increase the length and radius of the course.");
-        AddFloatSlider(body, "Tree Coverage", m_Settings->TreeCoverage, 0.0f, 1.0f,
-                       &m_Settings->TreeCoverage, "Density of roadside groves.");
         AddFloatSlider(body, "Lane Width", m_Settings->Lanes.LaneWidth, 2.4f, 5.0f,
                        &m_Settings->Lanes.LaneWidth, "Width of each lane. The circuit has a minimum width of 9 meters.");
         AddIntSlider(body, "Lanes Per Side", m_Settings->Lanes.HighwayLanesPerDirection, 1, 3,
                      &m_Settings->Lanes.HighwayLanesPerDirection, "Expand the running surface on both sides.");
+        BuildSurfaceSection(*fields);
+        BuildVergeSection(*fields);
         RefreshMetrics();
         return;
     }
     BuildRoadSection(*fields);
+    BuildSurfaceSection(*fields);
+    if (m_Settings->RaceCircuit)
+        BuildVergeSection(*fields);
     BuildBlockLotSection(*fields);
     BuildBuildingSection(*fields);
     BuildSceneOutputSection(*fields);
@@ -790,17 +838,70 @@ void ProcgenCitiesPanel::RebuildControls()
     RefreshMetrics();
 }
 
+void ProcgenCitiesPanel::BuildSurfaceSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Road surface");
+    std::vector<Dropdown::Option> options;
+    for (std::size_t i = 0; i < kRoadSurfaceNames.size(); ++i)
+    {
+        Dropdown::Option option{};
+        option.value = kRoadSurfaceNames[i];
+        option.label = option.value;
+        option.pictureClass = "city-preset-Road" + std::to_string(i);
+        options.push_back(std::move(option));
+    }
+    auto* surface = InspectorUI::AddDropdownRow(&body, "Surface", options, static_cast<int>(m_Settings->Surface),
+                                               "Generate a tileable road texture. Grip stays the same.");
+    surface->SetId("CitySurface");
+    surface->SetMode(Dropdown::Mode::Ui);
+    surface->SetOnValueChanged([this, surface](const std::string&) {
+        CitySettings next = *m_Settings;
+        next.Surface = static_cast<RoadSurface>(surface->GetSelectedIndex());
+        ApplyImmediateEdit("Change road surface", next);
+    });
+    AddFloatSlider(body, "Wear", m_Settings->Wear, 0, 1, &m_Settings->Wear, "Add weathering, patches and cracks.");
+    auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    InspectorUI::AddAssetFieldRow(&body, "Road Material", m_Overrides.RoadMaterialAsset, {AssetType::Material},
+                                  &registry, [this](const GUID& g) { m_Overrides.RoadMaterialAsset = g; },
+                                  nullptr, "Overrides the generated road surface. Clear to use the texture above.");
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous", "Replace the last generated plan in place instead of spawning another root.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ReplacePrevious = enabled; });
+    }
+}
+
+void ProcgenCitiesPanel::BuildVergeSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Trackside scenery");
+    AddHintLine(body, "Set coverage to zero to remove a layer. Assign a model or prefab to replace it.");
+    AddFloatSlider(body, "Extra Setback", m_Settings->VergeOffset, 0, 20, &m_Settings->VergeOffset,
+                   "Move scenery farther from the road in meters. Allow room for large replacements.");
+    auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    constexpr std::array names{"Trees", "Stones", "Leaf Litter", "Grass"};
+    static_assert(names.size() == kVergeLayers);
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        AddFloatSlider(body, names[i], m_Settings->Coverage[i], 0, 1, &m_Settings->Coverage[i],
+                       "Control how often this layer appears alongside the circuit.");
+        InspectorUI::AddAssetFieldRow(&body, std::string(names[i]) + " Asset", m_Overrides.VergeAssets[i],
+                                      {AssetType::Model, AssetType::Prefab}, &registry,
+                                      [this, i](const GUID& asset) { m_Overrides.VergeAssets[i] = asset; },
+                                      nullptr, "Clear to restore procedural scenery.");
+    }
+    auto scale = InspectorDrag::AddFloatSliderRow(
+        &body, "Asset Scale", m_Overrides.VergeScale, 0.1f, 5.0f,
+        [this](float v) { m_Overrides.VergeScale = v; },
+        [this](float v) { m_Overrides.VergeScale = v; m_Overrides.Sanitize(); },
+        "Uniform scale for all trackside replacements.");
+    InspectorDrag::SetupLabelDragSlider(scale.Label, scale.Slider, nullptr, nullptr, m_Overrides.VergeScale);
+}
+
 void ProcgenCitiesPanel::BuildSceneOutputSection(UIElement& fields)
 {
     UIElement& body = AddSection(fields, "Scene Output & Object Overrides");
     AddHintLine(body, "Leave slots empty to generate procedural 3D meshes. Assign any Model, Prefab, or Material to replace generated objects.");
-
-    if (UIElement* row = InspectorUI::AddRow(&body))
-    {
-        InspectorUI::AddLabel(row, "Replace Previous City", "Replace the last generated city in place instead of spawning another root.");
-        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ReplacePrevious))
-            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ReplacePrevious = enabled; });
-    }
 
     AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
     const std::vector<AssetType> objectTypes = {AssetType::Model, AssetType::Prefab};
@@ -818,10 +919,6 @@ void ProcgenCitiesPanel::BuildSceneOutputSection(UIElement& fields)
                                   objectTypes, registry,
                                   [this](const GUID& g) { m_Overrides.ParkPropAsset = g; },
                                   nullptr, "Optional Model or Prefab placed at the center of each park block.");
-    InspectorUI::AddAssetFieldRow(&body, "Road Material", m_Overrides.RoadMaterialAsset,
-                                  materialTypes, registry,
-                                  [this](const GUID& g) { m_Overrides.RoadMaterialAsset = g; },
-                                  nullptr, "Optional Material override for the generated road network.");
     InspectorUI::AddAssetFieldRow(&body, "Building Material", m_Overrides.BuildingMaterialAsset,
                                   materialTypes, registry,
                                   [this](const GUID& g) { m_Overrides.BuildingMaterialAsset = g; },
@@ -856,13 +953,15 @@ void ProcgenCitiesPanel::BuildRoadSection(UIElement& fields)
                 CitySettings next = *m_Settings;
                 next.RaceCircuit = enabled;
                 ApplyImmediateEdit("Toggle Race Circuit", next);
+                PostSafeAction([alive = m_Alive, this] {
+                    if (*alive)
+                        RebuildControls();
+                });
             });
         }
     }
     AddFloatSlider(body, "Street Bend", m_Settings->Roads.StreetBend, 0.0f, 1.0f,
                    &m_Settings->Roads.StreetBend, "Curve street corridors together through the center of the city.");
-    AddFloatSlider(body, "Track Trees", m_Settings->TreeCoverage, 0.0f, 1.0f,
-                   &m_Settings->TreeCoverage, "Tree cover on the approaches and alongside the race circuit.");
     AddFloatSlider(body, "World Radius", m_Settings->Roads.WorldRadius, 40.0f, 220.0f,
                    &m_Settings->Roads.WorldRadius, "Outer radius for street growth and density falloff.");
     AddFloatSlider(body, "Grid Angle", m_Settings->Roads.GridAngleDegrees, -90.0f, 90.0f,

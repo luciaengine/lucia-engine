@@ -5,6 +5,7 @@
 #include "Core/Engine.h"
 #include "Editor/EditorPaths.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "EditorChangeNotifications.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
@@ -273,6 +274,45 @@ void ProcThreeTreeStudioPanel::BindControls()
     m_MatGrid = FindById<UIElement>("ptt-mat-grid"_sid);
     m_MatCards.clear();
     m_MatThumbs.clear();
+
+    if (auto* host = FindById<UIElement>("ptt-package-presets"_sid).Get())
+    {
+        host->RemoveAllChildren();
+        const auto folders = Editor::EditorAssetsVirtualLibraryRegistry::Get().GetPresetFolders();
+        if (folders.empty())
+            host->AddClass("ptt-hidden");
+        else
+            host->RemoveClass("ptt-hidden");
+        for (const auto& folder : folders)
+        {
+            auto dropdown = std::make_unique<Dropdown>();
+            dropdown->SetId("ptt-presets-" + folder->Path);
+            dropdown->AddClass("inspector-dropdown");
+            dropdown->SetMode(Dropdown::Mode::Ui);
+            dropdown->SetMaxPopupHeight(464.0f);
+            std::vector<Dropdown::Option> options;
+            Dropdown::Option title{};
+            title.label = folder->Label;
+            options.push_back(title);
+            for (const auto& item : folder->Items)
+            {
+                Dropdown::Option opt{};
+                opt.value = item.Key;
+                opt.label = item.Label;
+                opt.pictureClass = item.PictureClass;
+                opt.description = item.Description;
+                opt.action = true;
+                options.push_back(std::move(opt));
+            }
+            dropdown->SetOptions(options, 0);
+            dropdown->SetOnAction([folder](const std::string& key) {
+                for (const auto& item : folder->Items)
+                    if (item.Key == key && item.Open)
+                        item.Open();
+            });
+            host->AddChild(std::move(dropdown));
+        }
+    }
 
     // Tab buttons
     const std::pair<const char*, const char*> tabs[] = {

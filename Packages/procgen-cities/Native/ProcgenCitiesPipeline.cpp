@@ -37,6 +37,7 @@ CitySettings HighRiseSample()
     boulevard.Lots.CommercialRadiusRatio = 0.72f;
     boulevard.Buildings.CommercialMinFloors = 8;
     boulevard.Buildings.CommercialMaxFloors = 20;
+    boulevard.Plan = CityPlan::HighRise;
     return boulevard;
 }
 
@@ -51,6 +52,7 @@ CitySettings GardenSample()
     garden.Lots.ParkAreaThreshold = 350.0f;
     garden.Buildings.ResidentialMaxFloors = 3;
     garden.RaceCircuit = false;
+    garden.Plan = CityPlan::Garden;
     return garden;
 }
 
@@ -64,26 +66,127 @@ CitySettings CircuitSample(CircuitStyle style)
     case CircuitStyle::RaceTrack:
         settings.Roads.WorldRadius = 154.0f;
         settings.Lanes.LaneWidth = 3.8f;
-        settings.TreeCoverage = 0.18f;
+        settings.Coverage[0] = 0.18f;
         break;
+    case CircuitStyle::Midtown:
     case CircuitStyle::CityCircuit:
-        settings.TreeCoverage = 0.0f;
+        settings.Coverage[0] = 0.0f;
         settings.Buildings.CommercialMinFloors = 4;
         settings.Buildings.CommercialMaxFloors = 14;
         break;
     case CircuitStyle::Countryside:
         settings.Roads.WorldRadius = 200.0f;
         settings.Lanes.HighwayLanesPerDirection = 1;
-        settings.TreeCoverage = 0.32f;
+        settings.Coverage[0] = 0.32f;
         break;
     case CircuitStyle::Forest:
         settings.Roads.WorldRadius = 168.0f;
         settings.Lanes.HighwayLanesPerDirection = 1;
-        settings.TreeCoverage = 1.0f;
+        settings.Coverage[0] = 1.0f;
         break;
     case CircuitStyle::Downtown:
         break;
     }
+    return settings;
+}
+
+CitySettings LoadCityPlan(CityPlan plan)
+{
+    if (plan >= CityPlan::Count)
+        return DowntownSample();
+    const auto index = static_cast<std::size_t>(plan);
+    const auto& preset = kCityPresets[index];
+    auto settings = CircuitSample(preset.Circuit);
+    auto& roads = settings.Roads;
+    auto& lots = settings.Lots;
+    auto& buildings = settings.Buildings;
+    if (plan >= CityPlan::Garden)
+        settings = GardenSample();
+    switch (plan)
+    {
+    case CityPlan::HighRise:
+        settings = HighRiseSample();
+        break;
+    case CityPlan::Midtown:
+        roads.WorldRadius = 135;
+        roads.GridAngleDegrees = 38;
+        roads.StreetBend = 0.32f;
+        lots.CommercialRadiusRatio = 0.48f;
+        settings.Coverage = {0.24f, 0.04f, 0.09f, 0.17f};
+        break;
+    case CityPlan::Parkland:
+    case CityPlan::Airfield:
+    case CityPlan::Valley:
+    case CityPlan::Endurance:
+        roads.WorldRadius = plan == CityPlan::Endurance ? 220 : 205;
+        settings.Coverage = {plan == CityPlan::Airfield ? 0.04f : 0.38f, 0.06f, 0.12f, 0.36f};
+        break;
+    case CityPlan::Quarry:
+        roads.WorldRadius = 190;
+        settings.Coverage = {0.14f, 0.97f, 0.08f, 0.2f};
+        break;
+    case CityPlan::PineRun:
+        roads.WorldRadius = 210;
+        settings.Coverage = {0.88f, 0.54f, 0.95f, 0.8f};
+        break;
+    case CityPlan::Orchard:
+        roads.WorldRadius = 170;
+        settings.Coverage = {0.61f, 0.08f, 0.55f, 0.85f};
+        break;
+    case CityPlan::OldTown:
+        roads.WorldRadius = 98;
+        roads.LocalSpacing = 23;
+        roads.HighwaySpacing = 44;
+        roads.StreetBend = 0.62f;
+        lots.ParkAreaThreshold = 190;
+        lots.MinLotWidth = 4;
+        lots.MinLotDepth = 4;
+        buildings.ResidentialMaxFloors = 4;
+        break;
+    case CityPlan::Market:
+        roads.GridAngleDegrees = 45;
+        roads.RadialBlend = 0.1f;
+        roads.StreetBend = 0.18f;
+        lots.CommercialRadiusRatio = 0.63f;
+        roads.LocalSpacing = 36;
+        roads.HighwaySpacing = 72;
+        lots.ParkAreaThreshold = 230;
+        buildings.CommercialMaxFloors = 5;
+        buildings.CommercialMinFloors = 2;
+        break;
+    case CityPlan::Civic:
+        settings = HighRiseSample();
+        settings.RaceCircuit = false;
+        roads.WorldRadius = 125;
+        roads.HighwaySpacing = 62;
+        roads.StreetBend = 0.03f;
+        buildings.CommercialMinFloors = 5;
+        buildings.CommercialMaxFloors = 9;
+        break;
+    case CityPlan::WestEnd:
+        roads.WorldRadius = 130;
+        roads.RadialBlend = 0.88f;
+        roads.LocalSpacing = 40;
+        lots.CommercialRadiusRatio = 0.1f;
+        lots.ParkAreaThreshold = 390;
+        buildings.ResidentialMaxFloors = 2;
+        break;
+    case CityPlan::Greenbelt:
+        roads.WorldRadius = 132;
+        roads.GridAngleDegrees = -18;
+        roads.StreetBend = 0.46f;
+        roads.HighwaySpacing = 65;
+        lots.ParkAreaThreshold = 290;
+        break;
+    default:
+        break;
+    }
+    settings.Plan = plan;
+    settings.Seed = plan == CityPlan::WestEnd ? 2144u : 2026u + static_cast<std::uint32_t>(index);
+    settings.Surface = preset.Surface;
+    settings.Wear = preset.Surface == RoadSurface::Race ? 0.08f :
+                    preset.Surface == RoadSurface::Worn ? 0.8f : 0.35f;
+    settings.Sanitize();
     return settings;
 }
 
@@ -177,7 +280,7 @@ CityGenerationResult GenerateCityPipeline(
             node.Elevation = 0.0f;
         if (settings.RaceCircuit)
         {
-            AddRaceCircuit(result.Roads, settings.Roads.WorldRadius, settings.Circuit);
+            AddRaceCircuit(result.Roads, settings.Roads.WorldRadius, settings.Circuit, settings.Plan);
             if (settings.Circuit == CircuitStyle::CityCircuit)
                 AddStreetFronts(result, settings);
         }

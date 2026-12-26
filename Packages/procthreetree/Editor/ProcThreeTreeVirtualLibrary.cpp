@@ -1,6 +1,7 @@
 #include "ProcThreeTreeVirtualLibrary.h"
 #include "ECS/ECSTemplates.h"
 
+#include "Assets/AssetManager.h"
 #include "Core/Engine.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorSceneCommands.h"
@@ -242,6 +243,37 @@ void OpenStudioTo(const std::string& tabId, const std::string& presetName)
 {
     ProcThreeTreeStudioPanel::RequestFocusPreset(tabId, presetName);
     Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
+}
+
+Editor::VirtualLibraryItem PresetItem(const Editor::EditorPresetFolder& folder,
+                                      const Editor::EditorPresetFolder::Item& item)
+{
+    const auto path = EngineCore::GetInstance().GetAssetManager().ResolveAssetPath(item.Thumbnail, folder.AssetSourceAlias);
+    return {"presetlib://" + folder.Path + "/item/" + item.Key, item.Label, folder.Label, path, {},
+            folder.Label + " " + item.Description, std::nullopt, false};
+}
+
+std::optional<Editor::EditorPresetFolder::Item> FindPreset(std::string_view uri,
+                                                           Editor::VirtualLibraryItem* out = nullptr)
+{
+    if (!uri.starts_with("presetlib://") || uri.starts_with("presetlib://species/") ||
+        uri.starts_with("presetlib://materials/"))
+        return std::nullopt;
+    for (const auto& folder : Editor::EditorAssetsVirtualLibraryRegistry::Get().GetPresetFolders())
+    {
+        const auto prefix = "presetlib://" + folder->Path + "/item/";
+        if (!uri.starts_with(prefix))
+            continue;
+        for (const auto& item : folder->Items)
+        {
+            if (uri.substr(prefix.size()) != item.Key)
+                continue;
+            if (out)
+                *out = PresetItem(*folder, item);
+            return item;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -524,7 +556,10 @@ std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolder
         std::move(plants),
         std::move(rocksNature),
     }};
-    return {std::move(materials), std::move(objects)};
+    std::vector<Editor::VirtualLibraryFolder> folders{std::move(materials), std::move(objects)};
+    for (const auto& folder : Editor::EditorAssetsVirtualLibraryRegistry::Get().GetPresetFolders())
+        folders.push_back({folder->Path, folder->Label, {}});
+    return folders;
 }
 
 std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
@@ -534,6 +569,19 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
     EnsurePreviewSourceRegistered();
     const std::string needle = ToLowerCopy(searchQuery);
     std::vector<Editor::VirtualLibraryItem> out;
+
+    for (const auto& folder : Editor::EditorAssetsVirtualLibraryRegistry::Get().GetPresetFolders())
+    {
+        if (folderPath.empty() && needle.empty())
+            out.push_back({"presetlib://" + folder->Path, folder->Label, "Folder", {}, {}, {}, std::nullopt, true});
+        else if (folderPath.empty() || folderPath == folder->Path)
+        {
+            for (const auto& item : folder->Items)
+                if (MatchesSearch(item.Label, needle) || MatchesSearch(item.Description, needle) ||
+                    MatchesSearch(folder->Label, needle))
+                    out.push_back(PresetItem(*folder, item));
+        }
+    }
 
     if (needle.empty())
     {
@@ -652,6 +700,8 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
 bool ProcThreeTreeVirtualLibrary::TryGetItem(std::string_view virtualUri,
                                              Editor::VirtualLibraryItem& outItem) const
 {
+    if (FindPreset(virtualUri, &outItem))
+        return true;
     std::string matName;
     if (ParseMaterialUri(virtualUri, matName))
     {
@@ -713,6 +763,12 @@ void ProcThreeTreeVirtualLibrary::RequestThumbnailAsync(
     std::string_view virtualUri,
     std::function<void(const std::filesystem::path& thumbPath)> onReady) const
 {
+    Editor::VirtualLibraryItem preset;
+    if (onReady && FindPreset(virtualUri, &preset))
+    {
+        onReady(preset.ThumbnailPath);
+        return;
+    }
     if (!onReady)
         return;
     std::string matName;
@@ -766,6 +822,12 @@ void ProcThreeTreeVirtualLibrary::OnSelectItem(
     std::string_view virtualUri,
     std::function<void(const std::filesystem::path& previewPath)> onPreviewReady)
 {
+    Editor::VirtualLibraryItem preset;
+    if (onPreviewReady && FindPreset(virtualUri, &preset))
+    {
+        onPreviewReady(preset.ThumbnailPath);
+        return;
+    }
     PrioritizeThumbnail(virtualUri, Editor::VirtualThumbnailPriority::Urgent);
     std::string matName;
     if (ParseMaterialUri(virtualUri, matName))
@@ -799,6 +861,11 @@ void ProcThreeTreeVirtualLibrary::OnSelectItem(
 void ProcThreeTreeVirtualLibrary::OnActivateItem(std::string_view virtualUri,
                                                  const std::filesystem::path& projectAssetsRoot)
 {
+    if (auto preset = FindPreset(virtualUri); preset && preset->Open)
+    {
+        preset->Open();
+        return;
+    }
     std::string matName;
     if (ParseMaterialUri(virtualUri, matName))
     {
@@ -892,6 +959,8 @@ std::vector<Editor::VirtualLibraryContextAction> ProcThreeTreeVirtualLibrary::Ge
     std::string_view virtualUri,
     const std::filesystem::path& projectAssetsRoot)
 {
+    if (auto preset = FindPreset(virtualUri); preset && preset->Open)
+        return {{"Open preset", false, std::move(preset->Open)}};
     std::vector<Editor::VirtualLibraryContextAction> actions;
 
     std::string matName;

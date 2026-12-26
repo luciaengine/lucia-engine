@@ -1,6 +1,9 @@
 #include "RoadNetwork.h"
 
+#include "Mathematics/BezierCurve.h"
 #include "Types/FlatMap.h"
+
+#include <span>
 
 #include <algorithm>
 #include <cmath>
@@ -482,14 +485,143 @@ void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius)
     PruneIsolatedNodes(graph);
 }
 
-void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style)
+namespace
 {
+using Point = Mathematics::Vector2;
 
-    // Join the four outermost streets to a closed course outside the buildable district.
-    constexpr std::uint32_t kSamples = 256;
-    const auto first = static_cast<std::uint32_t>(graph.Nodes.size());
+struct Bend
+{
+    Point Out, In, End;
+};
+
+// Each lap starts on the pit straight. The last endpoint also starts the first curve.
+std::span<const Bend> CourseBends(CityPlan plan)
+{
+    static const Bend kParkland[] = {
+        {{-140, -160}, {-20, -160}, {100, -160}},
+        {{167, -160}, {151, -94}, {218, -94}},
+        {{310, -94}, {404, -80}, {404, 45}},
+        {{404, 135}, {300, 184}, {224, 142}},
+        {{170, 112}, {206, 36}, {128, 36}},
+        {{51, 36}, {90, 128}, {12, 128}},
+        {{-70, 128}, {-86, 42}, {-185, 42}},
+        {{-297, 42}, {-402, 78}, {-402, -49}},
+        {{-402, -122}, {-346, -160}, {-260, -160}},
+    };
+    static const Bend kAirfield[] = {
+        {{-75, -238}, {20, -238}, {115, -238}},
+        {{239, -238}, {275, -118}, {181, -74}},
+        {{117, -44}, {8, -87}, {8, 7}},
+        {{8, 97}, {138, 67}, {210, 89}},
+        {{329, 125}, {287, 278}, {164, 258}},
+        {{92, 246}, {69, 179}, {10, 180}},
+        {{-58, 181}, {-62, 246}, {-123, 234}},
+        {{-188, 221}, {-164, 130}, {-219, 101}},
+        {{-274, 72}, {-340, 91}, {-340, 2}},
+        {{-340, -86}, {-236, -48}, {-236, -126}},
+        {{-236, -186}, {-226, -238}, {-145, -238}},
+    };
+    static const Bend kValley[] = {
+        {{-114, -225}, {-5, -225}, {104, -225}},
+        {{175, -225}, {180, -200}, {203, -128}},
+        {{233, -34}, {253, 26}, {283, 120}},
+        {{316, 224}, {260, 266}, {155, 240}},
+        {{69, 219}, {-61, 195}, {-150, 161}},
+        {{-252, 122}, {-208, 8}, {-120, 12}},
+        {{-35, 16}, {7, 93}, {76, 45}},
+        {{143, -2}, {99, -89}, {20, -89}},
+        {{-74, -89}, {-139, -13}, {-219, -13}},
+        {{-359, -13}, {-395, -225}, {-223, -225}},
+    };
+    static const Bend kQuarry[] = {
+        {{-120, -150}, {40, -150}, {175, -150}},
+        {{349, -150}, {337, 56}, {200, 56}},
+        {{100, 56}, {135, -34}, {29, -34}},
+        {{-61, -34}, {-19, 153}, {-153, 153}},
+        {{-238, 153}, {-364, 37}, {-364, -49}},
+        {{-364, -110}, {-311, -150}, {-235, -150}},
+    };
+    static const Bend kOrchard[] = {
+        {{-58, -160}, {80, -160}, {180, -160}},
+        {{304, -160}, {300, -25}, {220, 16}},
+        {{138, 58}, {118, 184}, {22, 184}},
+        {{-74, 184}, {-70, 104}, {-180, 104}},
+        {{-336, 104}, {-327, -160}, {-164, -160}},
+    };
+    static const Bend kPineRun[] = {
+        {{-63, -310}, {3, -310}, {112, -310}},
+        {{265, -310}, {265, -93}, {121, -93}},
+        {{-33, -93}, {-12, 58}, {85, 58}},
+        {{187, 58}, {230, 84}, {230, 166}},
+        {{230, 294}, {16, 326}, {-62, 219}},
+        {{-119, 141}, {-266, 166}, {-266, 37}},
+        {{-266, -45}, {-133, -52}, {-133, -127}},
+        {{-133, -191}, {-237, -175}, {-237, -240}},
+        {{-237, -280}, {-205, -310}, {-155, -310}},
+    };
+    static const Bend kEndurance[] = {
+        {{-160, -204}, {178, -204}, {322, -204}},
+        {{489, -204}, {491, -6}, {351, -6}},
+        {{264, -6}, {245, -102}, {148, -102}},
+        {{13, -102}, {20, 82}, {150, 82}},
+        {{246, 82}, {360, 61}, {360, 164}},
+        {{360, 270}, {141, 268}, {37, 206}},
+        {{-72, 141}, {-164, 257}, {-286, 257}},
+        {{-448, 257}, {-481, 60}, {-300, 47}},
+        {{-203, 40}, {-120, 62}, {-120, -17}},
+        {{-120, -138}, {-430, -33}, {-430, -138}},
+        {{-430, -175}, {-404, -204}, {-345, -204}},
+    };
+    switch (plan)
+    {
+    case CityPlan::Parkland: return kParkland;
+    case CityPlan::Airfield: return kAirfield;
+    case CityPlan::Valley: return kValley;
+    case CityPlan::Quarry: return kQuarry;
+    case CityPlan::Orchard: return kOrchard;
+    case CityPlan::PineRun: return kPineRun;
+    case CityPlan::Endurance: return kEndurance;
+    default: return {};
+    }
+}
+
+std::vector<Point> CoursePoints(float worldRadius, CircuitStyle style, CityPlan plan)
+{
+    std::vector<Point> points;
+    const auto bends = CourseBends(plan);
+    if (!bends.empty())
+    {
+        std::vector<Point> curve;
+        Point start = bends.back().End;
+        curve.reserve(96 * bends.size() + 1);
+        for (const auto& bend : bends)
+        {
+            Math::SubdivideCubicBezier(start, bend.Out, bend.In, bend.End, curve, 96);
+            curve.pop_back();
+            start = bend.End;
+        }
+        curve.push_back(start);
+
+        // Space the barrier joints by arc length. Omit the duplicate finish point.
+        std::vector<float> distances(curve.size());
+        for (std::size_t i = 1; i < curve.size(); ++i)
+            distances[i] = distances[i - 1] + Distance2(curve[i - 1], curve[i]);
+        constexpr int kSections = 448;
+        std::size_t next = 1;
+        for (int i = 0; i < kSections; ++i)
+        {
+            const float distance = distances.back() * (static_cast<float>(i) / kSections);
+            while (distances[next] < distance)
+                ++next;
+            const float t = (distance - distances[next - 1]) / (distances[next] - distances[next - 1]);
+            points.push_back(Mathematics::Lerp(curve[next - 1], curve[next], t) * (worldRadius / 140.0f));
+        }
+        return points;
+    }
+
+    constexpr int kSamples = 256;
     const float radius = worldRadius + 40.0f;
-    for (std::uint32_t i = 0; i < kSamples; ++i)
+    for (int i = 0; i < kSamples; ++i)
     {
         const float angle = 360.0f * kDegToRad * static_cast<float>(i) / kSamples;
         const Mathematics::Vector2 direction(std::cos(angle), std::sin(angle));
@@ -508,13 +640,29 @@ void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style)
         case CircuitStyle::Forest:
             bend = 0.14f * std::sin(3 * angle) - 0.065f * std::cos(6 * angle);
             break;
+        case CircuitStyle::Midtown:
+            bend = 0.13f * std::cos(2 * angle) + 0.065f * std::sin(4 * angle);
+            break;
         case CircuitStyle::Downtown:
             bend = 0.10f * std::sin(3 * angle) + 0.06f * std::sin(5 * angle);
             break;
         }
-        const auto id = AddNode(graph, direction * (radius * (1.0f + bend)), {});
+        points.push_back(direction * (radius * (1.0f + bend)));
+    }
+    return points;
+}
+} // namespace
+
+void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style, CityPlan plan)
+{
+    const auto points = CoursePoints(worldRadius, style, plan);
+    const auto count = static_cast<std::uint32_t>(points.size());
+    const auto first = static_cast<std::uint32_t>(graph.Nodes.size());
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const auto id = AddNode(graph, points[i], {});
         graph.Nodes[id].Elevation = 0.0f;
-        if (first > 0 && i % (kSamples / 4) == 0)
+        if (first > 0 && i % (count / 4) == 0)
         {
             std::uint32_t nearest = 0;
             for (std::uint32_t j = 1; j < first; ++j)
@@ -527,10 +675,10 @@ void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style)
         }
     }
 
-    for (std::uint32_t i = 0; i < kSamples; ++i)
+    for (std::uint32_t i = 0; i < count; ++i)
     {
-        const auto prev = first + (i + kSamples - 1) % kSamples;
-        const auto next = first + (i + 1) % kSamples;
+        const auto prev = first + (i + count - 1) % count;
+        const auto next = first + (i + 1) % count;
         // A shared cross section keeps both edges watertight through turns and the finish seam.
         graph.Nodes[first + i].CircuitRight = PerpRight(NormalizeOr2(
             graph.Nodes[next].Position - graph.Nodes[prev].Position, {1.0f, 0.0f}));

@@ -467,7 +467,7 @@ void BuildBackdrop(StreetMesh& ridges, float radius)
         const float phase = angle * 5 + ring * 0.7f;
         const float ridge = 0.56f + 0.21f * std::sin(phase) + 0.11f * std::cos(angle * 13 + ring) +
                             0.07f * std::sin(29 * angle + ring);
-        const float distance = (radius + 40.0f) * 1.16f + 42.0f + ring * 24.0f + ridge * 14.0f;
+        const float distance = radius + 64.0f + ring * 24.0f + ridge * 14.0f;
         const float height = ring == 0 ? -0.5f : ridge * (ring == 3 ? 33.0f : ring * 17.0f);
         return Mathematics::Vector3(std::cos(angle) * distance, height, std::sin(angle) * distance);
     };
@@ -481,16 +481,74 @@ void BuildBackdrop(StreetMesh& ridges, float radius)
 void PlantTree(StreetMesh& trunks, StreetMesh& trees, Mathematics::Vector2 base, float radius, float crown)
 {
     trunks.Ring(base, 0.0f, crown + 0.4f, 0.16f, 0.10f);
-    trees.Ring(base, crown, crown + radius * 0.55f, 0.1f, radius);
-    trees.Ring(base, crown + radius * 0.55f, crown + radius * 1.42f, radius, radius * 0.79f);
-    trees.Ring(base, crown + radius * 1.42f, crown + radius * 1.95f, radius * 0.79f, 0.01f);
+    auto canopy = [&](Mathematics::Vector2 center, float bottom, float r) {
+        trees.Ring(center, bottom, bottom + r * 0.39f, r * 0.09f, r);
+        trees.Ring(center, bottom + r * 0.39f, bottom + r * 1.24f, r, r * 0.76f);
+        trees.Ring(center, bottom + r * 1.24f, bottom + r * 1.57f, r * 0.76f, 0.01f);
+    };
+    canopy(base, crown, radius * 0.83f);
+    for (int lobe = 0; lobe < 3; ++lobe)
+    {
+        const float angle = crown * 4.0f + lobe * 2.0944f;
+        const Mathematics::Vector2 dir(std::cos(angle), std::sin(angle));
+        canopy(base + dir * (0.53f * radius), crown + lobe * radius * 0.18f, radius * (0.57f - lobe * 0.05f));
+    }
 }
 
-void BuildCircuitDetails(const RoadGraph& graph, const CitySettings& settings, StreetMesh& white,
+struct Trackside
+{
+    StreetMesh Stones, Leaves, Grass;
+    struct Instance
+    {
+        Mathematics::Vector2 Position;
+        float Yaw;
+        float Scale;
+    };
+    std::array<std::vector<Instance>, kVergeLayers> Replacements;
+
+    void Scatter(VergeLayer layer, Mathematics::Vector2 base, DeterministicRng& rng)
+    {
+        using Point = Mathematics::Vector2;
+        const bool grass = layer == VergeLayer::Grass;
+        const int count = layer == VergeLayer::Stones ? 3 : grass ? 32 : 20;
+        for (int i = 0; i < count; ++i)
+        {
+            const float angle = rng.Range(0.0f, 2.0f * std::numbers::pi_v<float>);
+            const Point along(std::cos(angle), std::sin(angle));
+            const Point p = base + along * rng.Range(0.0f, grass ? 1.24f : 0.86f);
+            if (layer == VergeLayer::Stones)
+            {
+                const float r = rng.Range(0.13f, i == 0 ? 0.88f : 0.39f);
+                const float h = r * rng.Range(0.45f, 1.4f);
+                Stones.Ring(p, -0.07f, h * 0.58f, r, r * 0.8f);
+                Stones.Ring(p, h * 0.58f, h, r * 0.8f, r * 0.48f);
+                Stones.Ring(p, h, h + 0.03f, r * 0.48f, 0.001f);
+                continue;
+            }
+
+            const auto across = PerpLeft(along) * (grass ? 0.068f : 0.085f);
+            const auto tip = p + along * rng.Range(0.13f, 0.26f);
+            const float y = grass ? 0.0f : rng.Range(0.018f, 0.036f);
+            const float height = grass ? rng.Range(0.23f, 0.78f) : y + 0.015f;
+            const Mathematics::Vector3 a(p.x - across.x, y, p.y - across.y);
+            const Mathematics::Vector3 b(p.x + across.x, y, p.y + across.y);
+            const Mathematics::Vector3 c(tip.x + across.x * 0.2f, height, tip.y + across.y * 0.2f);
+            const Mathematics::Vector3 d(tip.x - across.x * 0.2f, height, tip.y - across.y * 0.2f);
+            auto& mesh = grass ? Grass : Leaves;
+            mesh.Face(a, b, c, d);
+            if (grass)
+                mesh.Face(d, c, b, a);
+        }
+    }
+};
+
+void BuildCircuitDetails(const CityGenerationResult& city, const CitySettings& settings,
+                         const CitySceneOverrides& overrides, Trackside& verge, StreetMesh& white,
                          StreetMesh& red, StreetMesh& steel, StreetMesh& trunks, StreetMesh& trees,
                          StreetMesh& wheat, std::vector<std::pair<Mathematics::Vector2, Mathematics::Vector2>>& rails)
 {
     using Point = Mathematics::Vector2;
+    const auto& graph = city.Roads;
     const float half = RoadHalfWidth(RoadTier::Highway, settings.Lanes);
     auto lift = [](Point p, float y) { return Mathematics::Vector3(p.x, y, p.y); };
     auto wall = [&](StreetMesh& mesh, Point a, Point b, float bottom, float top) {
@@ -515,7 +573,26 @@ void BuildCircuitDetails(const RoadGraph& graph, const CitySettings& settings, S
         }
         return true;
     };
-    DeterministicRng rng(settings.Seed ^ 0x7C225u);
+    auto available = [&](Point p, float gap) {
+        if ((!settings.TrackOnly() && Length2(p) < settings.Roads.WorldRadius) || !clear(p, gap, true))
+            return false;
+        for (const auto& lot : city.BlocksAndLots.Lots)
+        {
+            const auto& box = lot.Footprint;
+            const auto delta = p - box.Center;
+            if (std::abs(Dot2(delta, box.AxisU)) < box.HalfWidth + gap &&
+                std::abs(Dot2(delta, box.AxisV)) < box.HalfDepth + gap)
+                return false;
+        }
+        return true;
+    };
+    auto replaced = [&](std::size_t layer, Point base, DeterministicRng variation) {
+        if (overrides.VergeAssets[layer].IsNull())
+            return false;
+        verge.Replacements[layer].push_back({base, variation.Range(-3.14f, 3.14f),
+                                              overrides.VergeScale * variation.Range(0.8f, 1.2f)});
+        return true;
+    };
     const bool forest = settings.Circuit == CircuitStyle::Forest;
     const bool rural = forest || settings.Circuit == CircuitStyle::Countryside;
     std::size_t index = 0;
@@ -626,25 +703,47 @@ void BuildCircuitDetails(const RoadGraph& graph, const CitySettings& settings, S
                 }
             }
 
+            if (settings.Circuit == CircuitStyle::RaceTrack && side > 0.0f && index >= 13 && index <= 43)
+                continue;
+
+            // A stable stream per site keeps other layers fixed when one model or slider changes.
+            const auto seed = settings.Seed ^ (index * 0x91E10DA5ull) ^ (side > 0 ? 0x7C225u : 0u);
+            for (std::size_t layer = 1; layer < kVergeLayers; ++layer)
+            {
+                DeterministicRng scatter(seed + layer);
+                if (scatter.NextFloat01() >= settings.Coverage[layer])
+                    continue;
+                const auto base = outerA + a.CircuitRight * (side * (settings.VergeOffset + scatter.Range(4.0f, 5.4f))) +
+                                  tangent * scatter.Range(-1.6f, 1.6f);
+                if (available(base, 3.8f) && !replaced(layer, base, scatter))
+                    verge.Scatter(static_cast<VergeLayer>(layer), base, scatter);
+            }
+
             // Break the tree line into groves and leave sight lines to the city.
             for (int row = 0; row < (side > 0.0f || forest ? 5 : 2); ++row)
             {
+                DeterministicRng rng(seed + 12 + row);
                 const float grove = 0.65f + 0.3f * std::sin(0.15f * index + row * 0.7f);
-                if ((!forest && index % 2 != 0) || rng.NextFloat01() > settings.TreeCoverage * (forest ? 0.86f : grove))
+                if ((!forest && index % 2 != 0) || rng.NextFloat01() >= settings.Coverage[0] * (forest ? 0.86f : grove))
                     continue;
-                const auto base = outerA + a.CircuitRight * (side * (6.0f + row * 7.5f + rng.Range(-1, 1))) +
+                const auto base = outerA + a.CircuitRight * (side * (settings.VergeOffset + 8.5f + row * 7.5f + rng.Range(-2, 2))) +
                                   tangent * rng.Range(-2.2f, 2.2f);
-                if ((settings.TrackOnly() || Length2(base) > settings.Roads.WorldRadius) && clear(base, 4.0f, true))
+                if (available(base, 5.5f) && !replaced(0, base, rng))
                 {
                     const float radius = rng.Range(1.4f, 3.8f);
                     if (forest)
                     {
                         const float height = rng.Range(8.0f, 17.0f);
                         trunks.Ring(base, 0, height * 0.68f, 0.24f, 0.1f);
-                        for (int tier = 0; tier < 3; ++tier)
+                        const int tiers = rng.RangeInt(4, 6);
+                        const float step = height * 0.72f / tiers;
+                        for (int tier = 0; tier < tiers; ++tier)
                         {
-                            const float bottom = height * (0.18f + tier * 0.2f);
-                            trees.Ring(base, bottom, bottom + height * 0.42f, radius * (1.0f - tier * 0.2f), 0.01f);
+                            const float bottom = height * 0.12f + tier * step;
+                            const float span = radius * (1.0f - 0.72f * tier / tiers);
+                            const auto center = base + Point(rng.Range(-0.2f, 0.2f), rng.Range(-0.2f, 0.2f));
+                            trees.Ring(center, bottom, bottom + 0.26f * step, span * 0.6f, span);
+                            trees.Ring(center, bottom + 0.26f * step, bottom + 2.1f * step, span, 0.01f);
                         }
                     }
                     else
@@ -729,6 +828,7 @@ void BuildStreetDetails(const CityGenerationResult& city, const CitySettings& se
 
 void CitySceneOverrides::Sanitize()
 {
+    VergeScale = ClampFinite(VergeScale, 0.1f, 5.0f, 1.0f);
     ReplacementScale = ClampFinite(ReplacementScale, 0.1f, 5.0f, 1.0f);
     MaxBuildings = std::clamp(MaxBuildings, 10, 200);
 }
@@ -905,18 +1005,18 @@ CitySceneSpawnReport SpawnCityInWorld(
 
     // Register the atlas before serializing its material so the binding uses the project GUID.
     const auto facade = outputAssetDir / "city_facades.png";
-    const auto asphalt = outputAssetDir / "city_asphalt.png";
-    if (!WriteFacadeAtlas(facade) || !WriteRoadSurface(asphalt))
+    const auto surfacePath = outputAssetDir / (seedPrefix + "_road.png");
+    if (!WriteFacadeAtlas(facade) || !WriteRoadSurface(surfacePath, settings.Surface, settings.Wear, settings.Seed))
     {
         report.Summary = "Could not write city textures. Check the generated asset folder.";
         return report;
     }
-    report.WrittenFiles = {facade, asphalt};
+    report.WrittenFiles = {facade, surfacePath};
     if (registerAssets)
         registerAssets(report.WrittenFiles);
     const GUID facadeId = registry ? registry->GetAssetGUID(facade) : GUID::Null();
-    const GUID asphaltId = registry ? registry->GetAssetGUID(asphalt) : GUID::Null();
-    if (registry && (facadeId.IsNull() || asphaltId.IsNull()))
+    const GUID surfaceId = registry ? registry->GetAssetGUID(surfacePath) : GUID::Null();
+    if (registry && (facadeId.IsNull() || surfaceId.IsNull()))
     {
         report.Summary = "City texture import failed. Check the asset log before generating again.";
         return report;
@@ -924,12 +1024,18 @@ CitySceneSpawnReport SpawnCityInWorld(
     const auto groundMatPath = outputAssetDir / (seedPrefix + "_ground.material");
     if (WriteTextFile(groundMatPath, MakePbrMaterialJson("City Ground", 0.19f, 0.31f, 0.16f, 0.95f, 0.0f)))
         report.WrittenFiles.push_back(groundMatPath);
-    const auto roadMatPath = outputAssetDir / "city_road.material";
+    const auto roadMatPath = outputAssetDir / (seedPrefix + "_road.material");
     const auto commMatPath = outputAssetDir / "city_commercial.material";
     const auto resMatPath = outputAssetDir / "city_residential.material";
     const auto parkMatPath = outputAssetDir / "city_park.material";
-    if (WriteTextFile(roadMatPath, MakePbrMaterialJson("City Road", 1.0f, 1.0f, 1.0f, 0.85f, 0.0f, asphalt.filename().string(), asphaltId)))
-        report.WrittenFiles.push_back(roadMatPath);
+    const float roughness = settings.Surface == RoadSurface::Race ? 0.69f : 0.85f + 0.1f * settings.Wear;
+    if (!WriteTextFile(roadMatPath, MakePbrMaterialJson(kRoadSurfaceNames[static_cast<std::size_t>(settings.Surface)],
+                       1.0f, 1.0f, 1.0f, roughness, 0.0f, surfacePath.filename().string(), surfaceId)))
+    {
+        report.Summary = "Could not write the road material.";
+        return report;
+    }
+    report.WrittenFiles.push_back(roadMatPath);
     if (WriteTextFile(commMatPath, MakePbrMaterialJson("City Commercial", 0.49f, 0.54f, 0.60f, 0.45f, 0.15f, facade.filename().string(), facadeId)))
         report.WrittenFiles.push_back(commMatPath);
     if (WriteTextFile(resMatPath, MakePbrMaterialJson("City Residential", 0.79f, 0.70f, 0.61f, 0.78f, 0.0f, facade.filename().string(), facadeId)))
@@ -937,6 +1043,7 @@ CitySceneSpawnReport SpawnCityInWorld(
     if (WriteTextFile(parkMatPath, MakePbrMaterialJson("City Park", 0.29f, 0.48f, 0.30f, 0.90f, 0.0f)))
         report.WrittenFiles.push_back(parkMatPath);
 
+    Trackside verge;
     StreetMesh paving, trunks, trees, markings, curbs, steel, ridges, wheat;
     std::vector<std::pair<Mathematics::Vector2, Mathematics::Vector2>> rails;
     Mathematics::Vector3 roadMin{}, roadMax{};
@@ -972,9 +1079,13 @@ CitySceneSpawnReport SpawnCityInWorld(
     {
         BuildStreetDetails(result, settings, overrides.ParkPropAsset.IsNull(), paving, trunks, trees);
         if (settings.RaceCircuit)
-            BuildCircuitDetails(result.Roads, settings, markings, curbs, steel, trunks, trees, wheat, rails);
-        if (settings.RaceCircuit)
-            BuildBackdrop(ridges, settings.Roads.WorldRadius);
+        {
+            BuildCircuitDetails(result, settings, overrides, verge, markings, curbs, steel, trunks, trees, wheat, rails);
+            float radius = 0;
+            for (const auto& node : result.Roads.Nodes)
+                radius = std::max(radius, Length2(node.Position));
+            BuildBackdrop(ridges, radius);
+        }
         auto writeDetail = [&](StreetMesh& mesh, const std::string& name, float r, float g, float b) {
             if (!mesh.Writer.VertexCount)
                 return true;
@@ -993,6 +1104,9 @@ CitySceneSpawnReport SpawnCityInWorld(
             !writeDetail(steel, "steel", 0.12f, 0.15f, 0.18f) ||
             !writeDetail(paving, "sidewalks", 0.54f, 0.53f, 0.49f) ||
             !writeDetail(trunks, "trunks", 0.24f, 0.13f, 0.07f) ||
+            !writeDetail(verge.Stones, "stones", 0.36f, 0.34f, 0.29f) ||
+            !writeDetail(verge.Leaves, "leaves", 0.62f, 0.31f, 0.065f) ||
+            !writeDetail(verge.Grass, "grass", 0.24f, 0.43f, 0.105f) ||
             !writeDetail(wheat, "harvest", 0.8f, 0.55f, 0.16f) ||
             !writeDetail(trees, "trees", 0.09f, settings.Circuit == CircuitStyle::Forest ? 0.23f : 0.36f, 0.15f))
         {
@@ -1133,6 +1247,31 @@ CitySceneSpawnReport SpawnCityInWorld(
     spawnDetail(trunks, "Tree trunks", parksGroup, 0);
     spawnDetail(wheat, "Harvest fields", parksGroup, -2);
     spawnDetail(trees, "Tree canopies", parksGroup, 1);
+
+    if (settings.RaceCircuit && !terrain)
+    {
+        const auto group = CreateGroupEntity(world, report.RootEntity, "Trackside", 3);
+        spawnDetail(verge.Stones, "Stones", group, 0);
+        spawnDetail(verge.Leaves, "Leaf litter", group, 1);
+        spawnDetail(verge.Grass, "Grass", group, 2);
+        constexpr const char* kNames[] = {"Trees", "Stones", "Leaf litter", "Grass"};
+        for (std::size_t i = 0; i < kVergeLayers; ++i)
+        {
+            if (verge.Replacements[i].empty())
+                continue;
+            const auto layer = CreateGroupEntity(world, group, kNames[i], static_cast<int>(i + 3));
+            int order = 0;
+            for (const auto& item : verge.Replacements[i])
+            {
+                const auto xf = Components::Transform::FromTRS(
+                    Mathematics::WorldPosition::FromVector3({item.Position.x, 0, item.Position.y}),
+                    Mathematics::Quaternion::FromAxisAngle({0, 1, 0}, item.Yaw),
+                    {item.Scale, item.Scale, item.Scale});
+                SpawnModelOrPrefab(world, registry, layer, kNames[i], order++, overrides.VergeAssets[i], {}, xf,
+                                   MakeBounds({-0.5f, 0, -0.5f}, {0.5f, 1, 0.5f}));
+            }
+        }
+    }
 
     if (!rails.empty())
     {

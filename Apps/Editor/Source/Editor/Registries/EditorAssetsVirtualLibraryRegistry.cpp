@@ -84,6 +84,34 @@ bool EditorAssetsVirtualLibraryRegistry::IsVirtualUri(std::string_view uri) cons
     return FindByUri(uri) != nullptr;
 }
 
+ScopedSubscription EditorAssetsVirtualLibraryRegistry::RegisterPresetFolder(EditorPresetFolder folder)
+{
+    if (folder.Path.empty() || folder.Items.empty())
+        return {};
+    auto entry = std::make_shared<const EditorPresetFolder>(std::move(folder));
+    {
+        std::lock_guard lock(m_Mutex);
+        for (const auto& existing : m_PresetFolders)
+            if (existing->Path == entry->Path)
+                return {};
+        m_PresetFolders.push_back(entry);
+    }
+    NotifyChanged();
+    return ScopedSubscription(m_Keepalive, [this, entry] {
+        {
+            std::lock_guard lock(m_Mutex);
+            std::erase(m_PresetFolders, entry);
+        }
+        NotifyChanged();
+    });
+}
+
+std::vector<EditorAssetsVirtualLibraryRegistry::PresetFolder> EditorAssetsVirtualLibraryRegistry::GetPresetFolders() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_PresetFolders;
+}
+
 ScopedSubscription EditorAssetsVirtualLibraryRegistry::SubscribeChanged(std::function<void()> callback)
 {
     if (!callback)
