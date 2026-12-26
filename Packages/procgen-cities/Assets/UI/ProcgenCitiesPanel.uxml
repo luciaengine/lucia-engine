@@ -12,6 +12,13 @@
             <Dropdown id="CityPreset" class="inspector-dropdown city-preset" tooltip="Preview a plan. Generate to apply it to the scene." />
             <Button id="ProcgenCitiesResetButton" class="small secondary" text="Reset" tooltip="Restore this plan and reset zoning. Keep asset replacements." />
           </UIElement>
+          <UIElement id="TrackTools" class="procgen-cities-header city-track-tools">
+            <Button id="TrackEdit" class="small secondary" text="Edit points" tooltip="Drag spline anchors and tangent handles. Click again to leave editing." />
+            <Button id="TrackDraw" class="small secondary" text="Draw 2D" tooltip="Draw a new circuit in a single stroke. Click again to cancel." />
+            <Button id="TrackRemove" class="small secondary" text="Remove point" tooltip="Remove the selected anchor. Keep at least four points." />
+            <Button id="TrackSmooth" class="small secondary" text="Smooth" tooltip="Align all tangent handles automatically as points move." />
+            <Button id="TrackReset" class="small secondary" text="Reset shape" tooltip="Restore only the original route, keeping road and scenery settings." />
+          </UIElement>
           <UIElement id="CityPlanHost" class="city-plan-host" />
           <Label id="CityPlanStats" class="procgen-cities-metric-line" />
           <Label id="CityPlanHelp" class="procgen-cities-subtitle" text="Choose a zone and click a block. Auto restores its original zoning." />

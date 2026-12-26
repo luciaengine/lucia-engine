@@ -705,6 +705,92 @@ TEST(ProcgenCitiesTests, ReplacementLayersKeepTheirSitesAndClearTheCityRoads)
         EXPECT_EQ(before[i], after[i]);
 }
 
+std::vector<Mathematics::Vector2> DrawOval()
+{
+    std::vector<Mathematics::Vector2> stroke;
+    for (int i = 0; i < 80; ++i)
+    {
+        const float angle = -i * 0.078539816f;
+        stroke.emplace_back(260 * std::cos(angle), 158 * std::sin(angle) + 22 * std::sin(angle * 2));
+    }
+    return stroke;
+}
+
+TEST(ProcgenCitiesTests, AllCircuitPresetsCanBeEditedAndSubdivided)
+{
+    for (std::size_t i = 0; i < kCityPresets.size(); ++i)
+    {
+        const auto settings = LoadCityPlan(static_cast<CityPlan>(i));
+        if (!settings.RaceCircuit)
+            continue;
+        SCOPED_TRACE(kCityPresets[i].Key);
+        auto curve = EditableTrack(settings);
+        EXPECT_EQ(CheckTrack(curve, settings), "");
+        ASSERT_TRUE(SplitTrackBend(curve, 0, 0.5f));
+        EXPECT_EQ(CheckTrack(curve, settings), "");
+    }
+}
+
+TEST(ProcgenCitiesTests, EditedSplineDrivesRoadsAndCanResetToTheOriginalPlan)
+{
+    auto settings = LoadCityPlan(CityPlan::Parkland);
+    const auto original = GenerateCityPipeline(settings);
+    settings.Track = EditableTrack(settings);
+    ASSERT_GT(settings.Track.Count, 3u);
+    settings.Track.Knots[0].Position.x -= 24;
+    ASSERT_TRUE(CheckTrack(settings.Track, settings).empty());
+    const auto edited = GenerateCityPipeline(settings);
+    ASSERT_EQ(edited.Roads.Nodes.size(), original.Roads.Nodes.size());
+    EXPECT_NEAR(edited.Roads.Nodes[0].Position.x, original.Roads.Nodes[0].Position.x - 24, 0.1f);
+    settings.Roads.WorldRadius *= 0.8f;
+    const auto resized = GenerateCityPipeline(settings);
+    EXPECT_NEAR(resized.Roads.Nodes[0].Position.x, edited.Roads.Nodes[0].Position.x * 0.8f, 0.1f);
+    settings.Roads.WorldRadius = settings.Track.ReferenceRadius;
+    settings.Track = {};
+    EXPECT_EQ(GenerateCityPipeline(settings).Roads.Nodes[0].Position, original.Roads.Nodes[0].Position);
+}
+
+TEST_F(CityDrivingTest, DrawnVariantsKeepTheirOwnRoadMeshes)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-drawn"));
+    ECS::World world;
+    PhysicsECS::RegisterPhysicsWorldHooks(world);
+    auto settings = LoadCityPlan(CityPlan::RaceTrack);
+    settings.Track = FitTrackStroke(DrawOval(), settings);
+    for (float scale : {1.0f, 1.1f, 1.0f})
+    {
+        settings.Roads.WorldRadius = settings.Track.ReferenceRadius * scale;
+        ASSERT_TRUE(SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr).RootEntity.IsValid());
+    }
+    int roads = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(temp.Path()))
+        if (entry.path().filename().string().ends_with("_roads.obj"))
+            ++roads;
+    EXPECT_EQ(roads, 2);
+}
+
+TEST(ProcgenCitiesTests, FreehandLoopClosesAndSplittingTheSeamKeepsItsShape)
+{
+    auto settings = LoadCityPlan(CityPlan::RaceTrack);
+    auto curve = FitTrackStroke(DrawOval(), settings);
+    ASSERT_TRUE(CheckTrack(curve, settings).empty());
+    const auto points = SampleTrack(curve, 448);
+    ASSERT_EQ(points.size(), 448u);
+    EXPECT_GT(PolygonSignedArea(points), 0);
+    ASSERT_TRUE(SplitTrackBend(curve, curve.Count - 1, 0.35f));
+    const auto split = SampleTrack(curve, points.size());
+    ASSERT_EQ(points.size(), split.size());
+    for (std::size_t i = 0; i < points.size(); ++i)
+        EXPECT_LT(Distance2(points[i], split[i]), 0.06f);
+    EXPECT_FALSE(CheckTrack(FitTrackStroke({{0, 0}, {2, 0}}, settings), settings).empty());
+    auto crossed = DrawOval();
+    for (auto& p : crossed)
+        p.y *= p.x / 110.0f;
+    EXPECT_FALSE(CheckTrack(FitTrackStroke(crossed, settings), settings).empty());
+    curve.Knots[0].Position.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(CheckTrack(curve, settings).empty());
+}
+
 class CircuitDrivingTest : public CityDrivingTest, public testing::WithParamInterface<CityPlan>
 {
 };
@@ -717,15 +803,14 @@ INSTANTIATE_TEST_SUITE_P(GeneratedTracks, CircuitDrivingTest,
                     CityPlan::Orchard, CityPlan::PineRun),
     [](const auto& info) { return kCityPresets[static_cast<std::size_t>(info.param)].Key; });
 
-TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
+void DriveFlyingLap(const CitySettings& settings)
 {
     const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-lap"));
     ECS::World world;
     PhysicsECS::RegisterPhysicsWorldHooks(world);
-    const auto settings = LoadCityPlan(GetParam());
     const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
     ASSERT_TRUE(report.RootEntity.IsValid());
-    if (GetParam() == CityPlan::PineRun)
+    if (settings.Plan == CityPlan::PineRun)
     {
         const auto canopy = temp.Path() / ("city_" + std::to_string(settings.Seed) + "_trees.obj");
         ASSERT_TRUE(std::filesystem::exists(canopy));
@@ -874,6 +959,37 @@ TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
     ASSERT_GT(flyingTicks, 0);
     EXPECT_GT(flyingSpeedSum / static_cast<float>(flyingTicks), 25.0f); // Average above 90 km/h.
     EXPECT_GT(flyingPeak, 30.0f);
+}
+
+TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
+{
+    DriveFlyingLap(LoadCityPlan(GetParam()));
+}
+
+TEST_F(CityDrivingTest, FreehandLoopSupportsFlyingLaps)
+{
+    auto settings = LoadCityPlan(CityPlan::RaceTrack);
+    settings.Track = FitTrackStroke(DrawOval(), settings);
+    ASSERT_GT(settings.Track.Count, 0u);
+    DriveFlyingLap(settings);
+}
+
+TEST_F(CityDrivingTest, EditedCityCircuitSupportsFlyingLaps)
+{
+    auto settings = LoadCityPlan(CityPlan::Downtown);
+    settings.Track = EditableTrack(settings);
+    settings.Track.Knots[0].Position.x += 8;
+    SmoothTrack(settings.Track);
+    DriveFlyingLap(settings);
+}
+
+TEST_F(CityDrivingTest, AdjustedBezierHandleSupportsFlyingLaps)
+{
+    auto settings = LoadCityPlan(CityPlan::Parkland);
+    settings.Track = EditableTrack(settings);
+    settings.Track.Knots[0].Outgoing.y = 5;
+    settings.Track.Knots[0].Incoming.y = -2.4f;
+    DriveFlyingLap(settings);
 }
 
 TEST_F(CityDrivingTest, CircuitClosesWithClearWheelPathsAndFourCityConnections)

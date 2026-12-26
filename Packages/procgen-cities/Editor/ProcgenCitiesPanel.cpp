@@ -9,6 +9,7 @@
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "Mathematics/BezierCurve.h"
 #include "Types/FormatNumber.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
@@ -17,6 +18,7 @@
 #include "UI/Controls/Toggle.h"
 #include "UI/InspectorSection.h"
 #include "UI/ResolvedStyle.h"
+#include "UI/UIManager.h"
 #include "UI/UIPrimitive.h"
 #include "UndoRedo/History/EditChangeKind.h"
 #include "UndoRedo/IEditorCommand.h"
@@ -45,8 +47,55 @@ public:
     using Point = Mathematics::Vector2;
     std::function<void(const CityBlock&, Point)> Paint;
 
+    enum class Mode { View, Edit, Draw };
+    std::shared_ptr<const CitySettings> Settings;
+    std::function<void(const TrackSpline&)> Apply;
+    std::function<void()> RefreshTools;
+    std::function<void(std::string_view)> Message;
+
+    Mode Tool() const { return m_Mode; }
+    bool CanRemove() const { return m_Selected < m_Curve.Count && m_Curve.Count > 4; }
+
+    void SetMode(Mode mode)
+    {
+        m_Mode = mode;
+        m_Selected = 0;
+        CancelGesture();
+        RefreshTools();
+    }
+
+    void RemovePoint()
+    {
+        if (!CanRemove())
+            return;
+        auto next = m_Curve;
+        auto begin = next.Knots.begin();
+        std::move(begin + m_Selected + 1, begin + next.Count, begin + m_Selected);
+        next.Knots[--next.Count] = {};
+        if (next.AutoTangents)
+            SmoothTrack(next);
+        Commit(next);
+    }
+
+    void Smooth()
+    {
+        auto next = m_Curve;
+        SmoothTrack(next);
+        Commit(next);
+    }
+
     void SetPlan(CityGenerationResult& plan, std::size_t limit)
     {
+        if (m_Plan != Settings->Plan || !Settings->RaceCircuit)
+        {
+            m_Mode = Mode::View;
+            m_Selected = 0;
+        }
+        m_Plan = Settings->Plan;
+        m_Curve = Settings->RaceCircuit ? EditableTrack(*Settings) : TrackSpline{};
+        if (m_Selected >= m_Curve.Count)
+            m_Selected = 0;
+        CancelGesture();
         m_Roads = std::move(plan.Roads);
         m_Blocks = std::move(plan.BlocksAndLots.Blocks);
         m_Lots = std::move(plan.BlocksAndLots.Lots);
@@ -73,24 +122,206 @@ private:
 
     float Scale() const
     {
-        return 0.89f * std::min(GetLayoutWidth() / m_Extent.x, GetLayoutHeight() / m_Extent.y);
+        const float fit = m_Mode == Mode::Draw ? 0.68f : m_Mode == Mode::Edit ? 0.78f : 0.89f;
+        return fit * std::min(GetLayoutWidth() / m_Extent.x, GetLayoutHeight() / m_Extent.y);
+    }
+
+    enum class Drag { None, Anchor, Incoming, Outgoing, Stroke };
+    Mode m_Mode = Mode::View;
+    Drag m_Drag = Drag::None;
+    TrackSpline m_Curve, m_Draft;
+    std::vector<Point> m_Ink, m_Preview;
+    std::size_t m_Selected = 0;
+    Point m_Press{};
+    CityPlan m_Plan = CityPlan::Downtown;
+
+    void CancelGesture()
+    {
+        m_Drag = Drag::None;
+        m_Ink.clear();
+        m_Preview.clear();
+        m_Draft = m_Curve;
+        MarkDirty(VisualDirty);
+    }
+
+    void Commit(const TrackSpline& curve)
+    {
+        if (const auto error = CheckTrack(curve, *Settings); !error.empty())
+        {
+            if (m_Selected >= m_Curve.Count)
+                m_Selected = 0;
+            CancelGesture();
+            Message(error);
+            return;
+        }
+        m_Mode = Mode::Edit;
+        m_Selected = std::min(m_Selected, curve.Count - 1);
+        m_Drag = Drag::None;
+        m_Ink.clear();
+        m_Preview.clear();
+        Apply(curve);
+        RefreshTools();
+        MarkDirty(VisualDirty);
+    }
+
+    void InsertAt(Point point)
+    {
+        // Pick the closest location on the cubic, including the closing span.
+        float best = 9.0f / Scale();
+        float t = 0;
+        std::size_t span = 0;
+        for (std::size_t i = 0; i < m_Curve.Count; ++i)
+        {
+            const auto& a = m_Curve.Knots[i];
+            const auto& b = m_Curve.Knots[(i + 1) % m_Curve.Count];
+            for (int step = 1; step < 64; ++step)
+            {
+                const float u = static_cast<float>(step) / 64;
+                const auto p = Math::CubicBezier(a.Position, a.Position + a.Outgoing,
+                                                 b.Position + b.Incoming, b.Position, u);
+                const float distance = Distance2(point, p);
+                if (distance < best)
+                {
+                    best = distance;
+                    span = i;
+                    t = u;
+                }
+            }
+        }
+        if (t == 0)
+            return;
+        auto next = m_Curve;
+        if (!SplitTrackBend(next, span, t))
+        {
+            Message("Point limit reached. Remove a point before adding another.");
+            return;
+        }
+        m_Selected = span + 1;
+        Commit(next);
+    }
+
+    void Press(Point point, UIEvent& event)
+    {
+        m_Press = point;
+        m_Draft = m_Curve;
+        if (m_Mode == Mode::Draw)
+        {
+            m_Drag = Drag::Stroke;
+            m_Ink = {point};
+        }
+        else
+        {
+            const float hit = 9.0f / Scale();
+            const auto& knot = m_Curve.Knots[m_Selected];
+            if (Distance2(point, knot.Position) < hit)
+                m_Drag = Drag::Anchor;
+            else if (Distance2(point, knot.Position + knot.Incoming) < hit)
+                m_Drag = Drag::Incoming;
+            else if (Distance2(point, knot.Position + knot.Outgoing) < hit)
+                m_Drag = Drag::Outgoing;
+            else
+            {
+                for (std::size_t i = 0; i < m_Curve.Count; ++i)
+                {
+                    if (Distance2(point, m_Curve.Knots[i].Position) < hit)
+                    {
+                        m_Selected = i;
+                        m_Drag = Drag::Anchor;
+                        break;
+                    }
+                }
+            }
+            if (m_Drag == Drag::None)
+            {
+                InsertAt(point);
+                return;
+            }
+        }
+        event.Capture(this);
+        RefreshTools();
+        MarkDirty(VisualDirty);
+    }
+
+    void Move(Point point)
+    {
+        if (m_Drag == Drag::Stroke)
+        {
+            if (Distance2(point, m_Ink.back()) * Scale() >= 2.0f)
+                m_Ink.push_back(point);
+        }
+        else
+        {
+            m_Draft = m_Curve;
+            auto& knot = m_Draft.Knots[m_Selected];
+            const auto delta = point - m_Press;
+            if (m_Drag == Drag::Anchor)
+            {
+                knot.Position = knot.Position + delta;
+                if (m_Draft.AutoTangents)
+                    SmoothTrack(m_Draft);
+            }
+            else
+            {
+                // Keep both handles collinear while retaining the other handle's length.
+                auto& handle = m_Drag == Drag::Incoming ? knot.Incoming : knot.Outgoing;
+                auto& opposite = m_Drag == Drag::Incoming ? knot.Outgoing : knot.Incoming;
+                const auto direction = NormalizeOr2(handle + delta, NormalizeOr2(handle, {1, 0}));
+                handle = direction * std::max(Length2(handle + delta), 5.0f / Scale());
+                opposite = direction * -Length2(opposite);
+                m_Draft.AutoTangents = false;
+            }
+            m_Preview = SampleTrack(m_Draft, 256);
+        }
+        MarkDirty(VisualDirty);
     }
 
     void OnEvent(UIEvent& event) override
     {
-        if (event.Id != kEventMouseDown || event.Button != 0 || !Paint || Scale() <= 0.0f)
+        if (event.Id == kEventMouseCancel)
+        {
+            CancelGesture();
+            return;
+        }
+        const bool press = event.Id == kEventMouseDown && event.Button == 0;
+        const bool release = event.Id == kEventMouseUp && event.Button == 0;
+        if (Scale() <= 0 || (!press && (m_Drag == Drag::None || (!release && event.Id != kEventMouseMove))))
             return;
         event.Stop();
-        const Point point((event.X - GetLayoutX() - GetLayoutWidth() * 0.5f) / Scale(),
-                          (GetLayoutY() + GetLayoutHeight() * 0.5f - event.Y) / Scale());
-        for (const auto& block : m_Blocks)
+        const float dx = GetLayoutWidth() * 0.5f;
+        const float dy = GetLayoutHeight() * 0.5f;
+        const Point point = m_Center + Point(std::clamp(event.X - GetLayoutX() - dx, -dx, dx),
+                                             std::clamp(GetLayoutY() + dy - event.Y, -dy, dy)) / Scale();
+        if (m_Mode == Mode::View)
         {
-            if (PointInPolygon(block.OuterBoundary, point + m_Center))
+            for (const auto& block : m_Blocks)
             {
-                Paint(block, point + m_Center);
-                return;
+                if (PointInPolygon(block.OuterBoundary, point))
+                {
+                    Paint(block, point);
+                    return;
+                }
             }
+            return;
         }
+        if (press)
+        {
+            Press(point, event);
+            return;
+        }
+        if (auto* manager = GetOwnerManager())
+            manager->CancelCaptureOnEscape();
+        Move(point);
+        if (!release)
+            return;
+        if (m_Drag == Drag::Stroke)
+        {
+            m_Selected = 0;
+            Commit(FitTrackStroke(m_Ink, *Settings));
+        }
+        else if (Distance2(point, m_Press) * Scale() >= 1.0f)
+            Commit(m_Draft);
+        else
+            CancelGesture();
     }
 
     void OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const ResolvedStyle& style,
@@ -138,7 +369,10 @@ private:
             const auto a = project(m_Roads.Nodes[road.StartNode].Position);
             const auto b = project(m_Roads.Nodes[road.EndNode].Position);
             const float size = road.Tier == RoadTier::Highway ? 4.0f : 1.8f;
-            line(a, b, std::max(ctx.ContentScale, size * scale), road.Circuit ? circuit : roads);
+            const bool ghost = m_Mode == Mode::Draw || !m_Preview.empty();
+            const auto weight = road.Circuit && m_Mode != Mode::View ? 2.5f * ctx.ContentScale :
+                                std::max(ctx.ContentScale, size * scale);
+            line(a, b, weight, road.Circuit && !ghost ? circuit : roads);
             if (road.Circuit && sample++ == 32)
             {
                 const auto normal = PerpLeft(NormalizeOr2(b - a, {1, 0})) * (7.0f * ctx.ContentScale);
@@ -150,6 +384,49 @@ private:
             const auto& box = lot.Footprint;
             line(project(box.Center - box.AxisU * (box.HalfWidth * 0.65f)),
                  project(box.Center + box.AxisU * (box.HalfWidth * 0.65f)), box.HalfDepth * scale, bright);
+        }
+        if (m_Mode == Mode::View)
+            return;
+        const auto accent = color("--city-handle"_sid);
+        const auto outline = color("--city-outline"_sid);
+        auto dot = [&](Point center, float radius, std::uint32_t tint) {
+            const float r = radius * ctx.ContentScale;
+            ctx.Emit(UI::MakeRect(center.x - r, center.y - r, r * 2, r * 2, tint, r, r, r, r));
+        };
+        if (m_Mode == Mode::Draw)
+        {
+            for (std::size_t i = 1; i < m_Ink.size(); ++i)
+                line(project(m_Ink[i - 1]), project(m_Ink[i]), 3 * ctx.ContentScale, circuit);
+            if (!m_Ink.empty())
+            {
+                const auto start = project(m_Ink.front());
+                line(project(m_Ink.back()), start, ctx.ContentScale, roads);
+                dot(start, 6, accent);
+                dot(start, 3, outline);
+                dot(project(m_Ink.back()), 4, bright);
+            }
+            return;
+        }
+        for (std::size_t i = 0; i < m_Preview.size(); ++i)
+            line(project(m_Preview[i]), project(m_Preview[(i + 1) % m_Preview.size()]), 3 * ctx.ContentScale, circuit);
+        if (!m_Draft.Count)
+            return;
+        const auto& active = m_Draft.Knots[m_Selected];
+        const auto center = project(active.Position);
+        for (const auto& offset : {active.Incoming, active.Outgoing})
+        {
+            const auto handle = project(active.Position + offset);
+            line(center, handle, 1.5f * ctx.ContentScale, accent);
+            dot(handle, 5, outline);
+            dot(handle, 3.5f, accent);
+        }
+        for (std::size_t i = 0; i < m_Draft.Count; ++i)
+        {
+            const auto p = project(m_Draft.Knots[i].Position);
+            dot(p, 6, outline);
+            dot(p, 4.5f, i == m_Selected ? accent : bright);
+            if (i != m_Selected)
+                dot(p, 2.5f, outline);
         }
     }
 };
@@ -435,6 +712,17 @@ void ProcgenCitiesPanel::OnLayoutBound()
         auto map = std::make_unique<CityPlanView>();
         map->SetId("CityPlan");
         map->AddClass("city-plan");
+        map->Settings = m_Settings;
+        map->RefreshTools = [this] { RefreshTrackTools(); };
+        map->Message = [this](std::string_view text) {
+            if (auto* help = FindById<Label>("CityPlanHelp"_sid).Get())
+                help->SetText(std::string(text));
+        };
+        map->Apply = [this](const TrackSpline& curve) {
+            auto next = *m_Settings;
+            next.Track = curve;
+            ApplyImmediateEdit("Edit track spline", next);
+        };
         map->Paint = [this](const CityBlock& block, Mathematics::Vector2 point) {
             CitySettings next = *m_Settings;
             auto& lots = next.Lots;
@@ -458,6 +746,29 @@ void ProcgenCitiesPanel::OnLayoutBound()
         };
         host->AddChild(std::move(map));
     }
+
+    auto trackButton = [this](StringId id, auto action) {
+        if (auto* button = FindById<Button>(id).Get())
+            button->SetOnClick([this, action](UIEvent&) {
+                if (auto* map = FindById<CityPlanView>("CityPlan"_sid).Get())
+                    action(*map);
+            });
+    };
+    using Mode = CityPlanView::Mode;
+    trackButton("TrackEdit"_sid, [](CityPlanView& map) {
+        map.SetMode(map.Tool() == Mode::Edit ? Mode::View : Mode::Edit);
+    });
+    trackButton("TrackDraw"_sid, [](CityPlanView& map) {
+        map.SetMode(map.Tool() == Mode::Draw ? Mode::View : Mode::Draw);
+    });
+    trackButton("TrackSmooth"_sid, [](CityPlanView& map) { map.Smooth(); });
+    trackButton("TrackRemove"_sid, [](CityPlanView& map) { map.RemovePoint(); });
+    trackButton("TrackReset"_sid, [this](CityPlanView& map) {
+        auto next = *m_Settings;
+        next.Track = {};
+        map.SetMode(Mode::View);
+        ApplyImmediateEdit("Reset track shape", next);
+    });
 
     auto brush = [this](StringId id, std::optional<ZoneType> zone) {
         if (auto* button = FindById<Button>(id).Get())
@@ -711,6 +1022,54 @@ void ProcgenCitiesPanel::RefreshBrush()
     select("CityAuto"_sid, std::nullopt);
 }
 
+void ProcgenCitiesPanel::RefreshTrackTools()
+{
+    auto* map = FindById<CityPlanView>("CityPlan"_sid).Get();
+    if (!map)
+        return;
+    const bool enabled = m_Settings->RaceCircuit;
+    const bool edit = enabled && map->Tool() == CityPlanView::Mode::Edit;
+    const bool draw = enabled && map->Tool() == CityPlanView::Mode::Draw;
+    auto visible = [this](StringId id, bool show) {
+        if (auto* element = FindById<UIElement>(id).Get())
+        {
+            if (show)
+                element->RemoveClass("city-plan-hidden");
+            else
+                element->AddClass("city-plan-hidden");
+        }
+    };
+    auto active = [this](StringId id, bool selected) {
+        if (auto* button = FindById<Button>(id).Get())
+        {
+            button->RemoveClass(selected ? "secondary" : "primary");
+            button->AddClass(selected ? "primary" : "secondary");
+        }
+    };
+    visible("TrackTools"_sid, enabled);
+    visible("CityBrushes"_sid, !m_Settings->TrackOnly() && !edit && !draw);
+    visible("TrackRemove"_sid, edit);
+    visible("TrackSmooth"_sid, edit);
+    active("TrackEdit"_sid, edit);
+    active("TrackDraw"_sid, draw);
+    if (auto* remove = FindById<Button>("TrackRemove"_sid).Get())
+        remove->SetEnabled(map->CanRemove());
+    if (auto* reset = FindById<Button>("TrackReset"_sid).Get())
+        reset->SetEnabled(m_Settings->Track.Count != 0);
+    if (auto* help = FindById<Label>("CityPlanHelp"_sid).Get())
+    {
+        if (draw)
+            help->SetText(m_Settings->TrackOnly() ?
+                "Draw one loop and release near the start. Escape cancels the stroke." :
+                "Draw a loop around the city. The track expands to clear the district.");
+        else if (edit)
+            help->SetText("Drag a point or its gold handles. Click the curve to add a point. Generate to apply.");
+        else
+            help->SetText(m_Settings->TrackOnly() ? "Edit the course or sketch a new loop. White marks the finish." :
+                          "Choose a zone and click a block. Auto restores its original zoning.");
+    }
+}
+
 void ProcgenCitiesPanel::RefreshMetrics()
 {
     auto preview = GenerateCityPipeline(*m_Settings);
@@ -729,20 +1088,16 @@ void ProcgenCitiesPanel::RefreshMetrics()
         dropdown->SetSelectedIndexWithoutNotify(static_cast<int>(m_Settings->Plan));
     const bool trackOnly = m_Settings->TrackOnly();
     const std::string length = FormatFixed(distance / 1000.0f, 2) + " km";
+    const auto error = m_Settings->RaceCircuit && m_Settings->Track.Count ?
+        CheckTrack(EditableTrack(*m_Settings), *m_Settings) : std::string_view{};
     if (auto* generate = FindById<Button>("ProcgenCitiesGenerateButton"_sid).Get())
-        generate->SetText(trackOnly ? "Generate Track" : "Generate City");
-    if (auto* brushes = FindById<UIElement>("CityBrushes"_sid).Get())
     {
-        if (trackOnly)
-            brushes->AddClass("city-plan-hidden");
-        else
-            brushes->RemoveClass("city-plan-hidden");
+        generate->SetEnabled(error.empty());
+        generate->SetText(trackOnly ? "Generate Track" : "Generate City");
     }
-    if (auto* help = FindById<Label>("CityPlanHelp"_sid).Get())
-        help->SetText(trackOnly ? "Adjust the course below. The white mark shows the starting line." :
-                      "Choose a zone and click a block. Auto restores its original zoning.");
     if (auto* map = FindById<CityPlanView>("CityPlan"_sid).Get())
         map->SetPlan(preview, count);
+    RefreshTrackTools();
     if (auto* stats = FindById<Label>("CityPlanStats"_sid).Get())
     {
         if (trackOnly)
@@ -755,7 +1110,9 @@ void ProcgenCitiesPanel::RefreshMetrics()
                        std::to_string(m_LastMetrics.ParkBlocks) + (m_LastMetrics.ParkBlocks == 1 ? " park  ·  " : " parks  ·  ") +
                        FormatFixed(tallest, 0) + " m tallest");
     }
-    if (trackOnly)
+    if (!error.empty())
+        SetStatus(std::string(error));
+    else if (trackOnly)
     {
         const std::string plan = kCityPresets[static_cast<std::size_t>(m_Settings->Plan)].Label;
         SetStatus(plan + "  ·  " + length + " lap. Generate Track to update the scene.");

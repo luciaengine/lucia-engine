@@ -20,6 +20,7 @@
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Scene/PrefabAuthoring.h"
+#include "Types/Fnv1a.h"
 
 #include <clipper2/clipper.h>
 #include <clipper2/clipper.triangulation.h>
@@ -1038,10 +1039,33 @@ CitySceneSpawnReport SpawnCityInWorld(
     CitySceneOverrides overrides = rawOverrides;
     overrides.Sanitize();
 
-    const CityGenerationResult result = GenerateCityPipeline(settings, terrain);
     CitySceneSpawnReport report{};
+    if (settings.RaceCircuit && settings.Track.Count && !terrain)
+    {
+        const auto error = CheckTrack(EditableTrack(settings), settings);
+        if (!error.empty())
+        {
+            report.Summary = error;
+            return report;
+        }
+    }
+    const CityGenerationResult result = GenerateCityPipeline(settings, terrain);
 
-    const std::string seedPrefix = "city_" + std::to_string(settings.Seed);
+    std::string seedPrefix = "city_" + std::to_string(settings.Seed);
+    if (settings.RaceCircuit && settings.Track.Count && !terrain)
+    {
+        // Keep earlier meshes intact when two sketches share a preset and seed.
+        auto hash = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, settings.Plan);
+        for (const auto& road : result.Roads.Segments)
+        {
+            if (!road.Circuit)
+                continue;
+            const auto& point = result.Roads.Nodes[road.StartNode].Position;
+            hash = Hashing::Fnv1a64Value(hash, point.x);
+            hash = Hashing::Fnv1a64Value(hash, point.y);
+        }
+        seedPrefix += "_track_" + std::to_string(hash);
+    }
     std::error_code ec;
     std::filesystem::create_directories(outputAssetDir, ec);
 

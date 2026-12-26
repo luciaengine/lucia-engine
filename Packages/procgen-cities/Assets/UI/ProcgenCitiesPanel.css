@@ -20,6 +20,9 @@
     min-width: 0;
     gap: 8px;
 }
+.city-track-tools {
+    margin-top: 6px;
+}
 .city-plan-host {
     flex-shrink: 0;
     margin-top: 6px;
@@ -36,6 +39,8 @@
     --city-park: #439565;
     --city-road: #708191;
     --city-circuit: #68d6cb;
+    --city-handle: #ffbf5d;
+    --city-outline: #101923;
 }
 .procgen-cities-subtitle {
     padding: 6px;

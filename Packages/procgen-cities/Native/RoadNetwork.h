@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::ProcgenCities
@@ -69,8 +70,15 @@ RoadGraph GenerateRoadNetwork(
     std::uint32_t seed,
     const TerrainQuery& terrain = {});
 
-void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style = CircuitStyle::Downtown,
-                    CityPlan plan = CityPlan::Downtown);
+// Edit in world XZ. The saved spline scales with the course size.
+TrackSpline EditableTrack(const CitySettings& settings);
+TrackSpline FitTrackStroke(const std::vector<Mathematics::Vector2>& stroke, const CitySettings& settings);
+std::vector<Mathematics::Vector2> SampleTrack(const TrackSpline& spline, std::size_t count);
+std::string_view CheckTrack(const TrackSpline& spline, const CitySettings& settings);
+void SmoothTrack(TrackSpline& spline);
+bool SplitTrackBend(TrackSpline& spline, std::size_t index, float t);
+
+void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings);
 
 // Splits crossing segments and snaps/merges close nodes within snapRadius.
 void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius);

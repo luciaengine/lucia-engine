@@ -552,8 +552,27 @@ enum class VergeLayer : std::uint8_t
 
 constexpr std::size_t kVergeLayers = static_cast<std::size_t>(VergeLayer::Count);
 
+// Incoming and outgoing control vectors are relative to the anchor. A zero count
+// keeps the original generator path, including its exact finish and feeder locations.
+struct TrackKnot
+{
+    Mathematics::Vector2 Position{}, Incoming{}, Outgoing{};
+    bool operator==(const TrackKnot&) const = default;
+};
+
+struct TrackSpline
+{
+    std::array<TrackKnot, 32> Knots{};
+    std::size_t Count = 0;
+    float ReferenceRadius = 0;
+    bool AutoTangents = false;
+
+    bool operator==(const TrackSpline&) const = default;
+};
+
 struct CitySettings
 {
+    TrackSpline Track;
     std::uint32_t Seed = 2026u;
     CityPlan Plan = CityPlan::Downtown;
     RoadSurface Surface = RoadSurface::Asphalt;

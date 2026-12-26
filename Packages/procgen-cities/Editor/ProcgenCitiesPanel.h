@@ -56,6 +56,7 @@ private:
     void BuildVergeSection(UIElement& fields);
     void RefreshMetrics();
     void RefreshBrush();
+    void RefreshTrackTools();
     void SetStatus(const std::string& message);
     void BeginEdit(const std::string& label);
     void CommitEdit();

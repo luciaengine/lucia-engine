@@ -280,7 +280,7 @@ CityGenerationResult GenerateCityPipeline(
             node.Elevation = 0.0f;
         if (settings.RaceCircuit)
         {
-            AddRaceCircuit(result.Roads, settings.Roads.WorldRadius, settings.Circuit, settings.Plan);
+            AddRaceCircuit(result.Roads, settings);
             if (settings.Circuit == CircuitStyle::CityCircuit)
                 AddStreetFronts(result, settings);
         }
