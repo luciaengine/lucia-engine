@@ -29,7 +29,9 @@ enum class MeshPartTag : std::uint8_t
     Window = 1,
     Door = 2,
     Slab = 3,
-    Roof = 4
+    Roof = 4,
+    Reveal,
+    Mullion
 };
 
 struct FacadeBay

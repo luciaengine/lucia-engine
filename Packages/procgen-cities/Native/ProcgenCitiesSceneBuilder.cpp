@@ -1,17 +1,22 @@
 #include "ProcgenCitiesSceneBuilder.h"
 
+#include "CityTextures.h"
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/MaterialAsset.h"
+#include "Assets/LodAssetSettings.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Mathematics/Quaternion.h"
+#include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/PhysicsBody.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Scene/PrefabAuthoring.h"
 
@@ -31,7 +36,7 @@ namespace GameEngine::ProcgenCities
 namespace
 {
 
-constexpr float kRoadThickness = 0.15f;
+constexpr float kRoadThickness = 0.015f;
 constexpr float kParkHeight = 0.12f;
 
 Components::Name MakeName(const std::string& text)
@@ -52,12 +57,18 @@ bool WriteTextFile(const std::filesystem::path& path, const std::string& text)
     return out.good();
 }
 
-std::string MakePbrMaterialJson(const std::string& name, float r, float g, float b, float roughness, float metallic)
+std::string MakePbrMaterialJson(const std::string& name, float r, float g, float b, float roughness, float metallic,
+                                const std::string& texture = {}, const GUID& textureId = {})
 {
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR(name);
     doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
     doc.properties["roughness"] = roughness;
     doc.properties["metallic"] = metallic;
+    if (!texture.empty())
+    {
+        doc.texturePaths["albedoMap"] = texture;
+        doc.textures["albedoMap"] = textureId.IsNull() ? texture : textureId.ToString();
+    }
     return SerializeMaterialDocument(doc).dump(2) + "\n";
 }
 
@@ -143,12 +154,27 @@ ECS::EntityHandle SpawnModelOrPrefab(ECS::World& world,
 
     const ECS::EntityHandle entity = CreateGroupEntity(world, parent, label, order, transform);
     Components::MeshRenderer mr{};
-    mr.modelAssetGuid.Set(assetGuid);
+    if (Engine::Renderer::PrimitiveGenerator::IsPrimitive(assetGuid))
+        mr = Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(
+            EngineCore::GetInstance().GetRenderServices(), assetGuid, materialOverride);
+    else
+        mr.modelAssetGuid.Set(assetGuid);
     if (!materialOverride.IsNull())
         mr.materialAssetGuid.Set(materialOverride);
     world.AddComponentImmediate<Components::MeshRenderer>(entity, mr);
     world.AddComponentImmediate<Components::LocalBounds>(entity, fallbackBounds);
     return entity;
+}
+
+void AddStaticBox(ECS::World& world, ECS::EntityHandle entity, const Mathematics::Vector3& halfExtents)
+{
+    Components::PhysicsBody body{};
+    body.motionType = Physics::MotionType::Static;
+    Components::PhysicsCollider collider{};
+    collider.layer = Physics::Layers::Static;
+    world.AddComponentImmediate(entity, body);
+    world.AddComponentImmediate(entity, collider);
+    world.AddComponentImmediate(entity, Components::BoxColliderShape{halfExtents.x, halfExtents.y, halfExtents.z});
 }
 
 struct ObjWriter
@@ -173,23 +199,23 @@ struct ObjWriter
                  const Mathematics::Vector3& n,
                  float u0, float v0, float u1, float v1)
     {
-        // Convert Lucia LH coordinates to standard RH OBJ (mirror Z and flip triangle winding).
+        // The project OBJ loader preserves coordinates and UVs as written.
         const std::uint32_t base = VertexCount + 1u;
         const Mathematics::Vector3 pts[4] = {p0, p1, p2, p3};
         const float us[4] = {u0, u1, u1, u0};
         const float vs[4] = {v0, v0, v1, v1};
         for (int i = 0; i < 4; ++i)
         {
-            Vertices << "v " << pts[i].x << " " << pts[i].y << " " << -pts[i].z << "\n";
+            Vertices << "v " << pts[i].x << " " << pts[i].y << " " << pts[i].z << "\n";
             Uvs << "vt " << us[i] << " " << (1.0f - vs[i]) << "\n";
-            Normals << "vn " << n.x << " " << n.y << " " << -n.z << "\n";
+            Normals << "vn " << n.x << " " << n.y << " " << n.z << "\n";
         }
         Faces << "f " << base << "/" << base << "/" << base << " "
-              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << " "
-              << (base + 1u) << "/" << (base + 1u) << "/" << (base + 1u) << "\n";
-        Faces << "f " << base << "/" << base << "/" << base << " "
-              << (base + 3u) << "/" << (base + 3u) << "/" << (base + 3u) << " "
+              << (base + 1u) << "/" << (base + 1u) << "/" << (base + 1u) << " "
               << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << "\n";
+        Faces << "f " << base << "/" << base << "/" << base << " "
+              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << " "
+              << (base + 3u) << "/" << (base + 3u) << "/" << (base + 3u) << "\n";
         VertexCount += 4u;
     }
 
@@ -249,18 +275,25 @@ std::string BuildRoadNetworkObj(
                                      static_cast<float>(lanesPerSide * 2) * lanes.LaneWidth);
         const float halfW = width * 0.5f;
 
-        const Mathematics::Vector3 aL(a.Position.x - right.x * halfW, a.Elevation + kRoadThickness, a.Position.y - right.y * halfW);
-        const Mathematics::Vector3 aR(a.Position.x + right.x * halfW, a.Elevation + kRoadThickness, a.Position.y + right.y * halfW);
-        const Mathematics::Vector3 bR(b.Position.x + right.x * halfW, b.Elevation + kRoadThickness, b.Position.y + right.y * halfW);
-        const Mathematics::Vector3 bL(b.Position.x - right.x * halfW, b.Elevation + kRoadThickness, b.Position.y - right.y * halfW);
+        const auto startRight = seg.Circuit ? a.CircuitRight : right;
+        const auto endRight = seg.Circuit ? b.CircuitRight : right;
+        // Extend ordinary ribbons under the adjoining cross street to close wedge gaps.
+        const float overlap = seg.Circuit ? 0.0f : std::min(halfW * 0.4f, length * 0.25f);
+        const auto start = a.Position - dir * overlap;
+        const auto end = b.Position + dir * overlap;
+        const float lift = kRoadThickness + (seg.Circuit ? 0.006f : seg.Tier == RoadTier::Highway ? 0.003f : 0.0f);
+        const Mathematics::Vector3 aL(start.x - startRight.x * halfW, a.Elevation + lift, start.y - startRight.y * halfW);
+        const Mathematics::Vector3 aR(start.x + startRight.x * halfW, a.Elevation + lift, start.y + startRight.y * halfW);
+        const Mathematics::Vector3 bR(end.x + endRight.x * halfW, b.Elevation + lift, end.y + endRight.y * halfW);
+        const Mathematics::Vector3 bL(end.x - endRight.x * halfW, b.Elevation + lift, end.y - endRight.y * halfW);
 
         ExpandBounds(outMin, outMax, aL);
         ExpandBounds(outMin, outMax, aR);
         ExpandBounds(outMin, outMax, bR);
         ExpandBounds(outMin, outMax, bL);
 
-        writer.AddQuad(aL, aR, bR, bL, Mathematics::Vector3(0.0f, 1.0f, 0.0f),
-                       0.0f, 0.0f, 1.0f, length / std::max(1.0f, width));
+        writer.AddQuad(aR, aL, bL, bR, Mathematics::Vector3(0.0f, 1.0f, 0.0f),
+                       0.0f, 0.0f, 1.0f, std::max(1.0f, std::round(length / 6.0f)));
     }
 
     return writer.Finish("CityRoads", "city_road");
@@ -270,7 +303,8 @@ std::string BuildBuildingObj(
     const GeneratedBuilding& building,
     const Mathematics::Vector2& pivotXZ,
     Mathematics::Vector3& outMin,
-    Mathematics::Vector3& outMax)
+    Mathematics::Vector3& outMax,
+    bool useAtlas)
 {
     outMin = Mathematics::Vector3(std::numeric_limits<float>::max(),
                                   std::numeric_limits<float>::max(),
@@ -288,22 +322,47 @@ std::string BuildBuildingObj(
     {
         const Mathematics::Vector3 local(pos.x - pivotXZ.x, pos.y, pos.z - pivotXZ.y);
         ExpandBounds(outMin, outMax, local);
-        ss << "v " << local.x << " " << local.y << " " << -local.z << "\n";
+        ss << "v " << local.x << " " << local.y << " " << local.z << "\n";
     }
-    for (const Mathematics::Vector3& pos : building.Mesh.Positions)
+    // Each facade quad is two independent triangles in bottom-left, top-left, top-right order.
+    static constexpr int kU[] = {0, 0, 1, 0, 1, 1};
+    static constexpr int kV[] = {1, 0, 0, 1, 0, 1};
+    for (std::size_t i = 0; i < building.Mesh.Positions.size(); ++i)
     {
-        const Mathematics::Vector3 local(pos.x - pivotXZ.x, pos.y, pos.z - pivotXZ.y);
-        ss << "vt " << (local.x * 0.2f) << " " << (1.0f - local.y * 0.2f) << "\n";
+        if (!useAtlas)
+        {
+            const auto& p = building.Mesh.Positions[i];
+            ss << "vt " << (p.x - pivotXZ.x) * 0.2f << " " << 1.0f - p.y * 0.2f << "\n";
+            continue;
+        }
+        int tile = 0;
+        switch (building.Mesh.TriangleTags[i / 3])
+        {
+        case MeshPartTag::Reveal: tile = 1; break;
+        case MeshPartTag::Mullion: tile = 2; break;
+        case MeshPartTag::Door: tile = 3; break;
+        case MeshPartTag::Window: tile = 4 + static_cast<int>((building.Id + i / 6) % 4); break;
+        default: break;
+        }
+        if (tile == 0)
+        {
+            const auto finish = building.Mesh.TriangleTags[i / 3] == MeshPartTag::Roof ? 0u : building.Id % 4;
+            ss << "vt " << (finish % 2 + 0.5f) / 8.0f << " " << (finish / 2 + 0.5f) / 4.0f << "\n";
+            continue;
+        }
+        const float u = (tile % 4 + 0.05f + 0.9f * kU[i % 6]) / 4.0f;
+        const float v = (tile / 4 + 0.05f + 0.9f * kV[i % 6]) / 2.0f;
+        ss << "vt " << u << " " << v << "\n";
     }
     for (const Mathematics::Vector3& n : building.Mesh.Normals)
     {
-        ss << "vn " << n.x << " " << n.y << " " << -n.z << "\n";
+        ss << "vn " << n.x << " " << n.y << " " << n.z << "\n";
     }
     for (std::size_t i = 0; i + 2 < building.Mesh.Indices.size(); i += 3)
     {
         const std::uint32_t a = building.Mesh.Indices[i] + 1u;
-        const std::uint32_t b = building.Mesh.Indices[i + 2] + 1u;
-        const std::uint32_t c = building.Mesh.Indices[i + 1] + 1u;
+        const std::uint32_t b = building.Mesh.Indices[i + 1] + 1u;
+        const std::uint32_t c = building.Mesh.Indices[i + 2] + 1u;
         ss << "f " << a << "/" << a << "/" << a << " "
            << b << "/" << b << "/" << b << " "
            << c << "/" << c << "/" << c << "\n";
@@ -333,16 +392,36 @@ CitySceneSpawnReport SpawnCityInWorld(
     std::error_code ec;
     std::filesystem::create_directories(outputAssetDir, ec);
 
-    // 1. Write default materials and road mesh before registering in one batch.
+    // Register the atlas before serializing its material so the binding uses the project GUID.
+    const auto facade = outputAssetDir / "city_facades.png";
+    const auto asphalt = outputAssetDir / "city_asphalt.png";
+    if (!WriteFacadeAtlas(facade) || !WriteRoadSurface(asphalt))
+    {
+        report.Summary = "Could not write city textures. Check the generated asset folder.";
+        return report;
+    }
+    report.WrittenFiles = {facade, asphalt};
+    if (registerAssets)
+        registerAssets(report.WrittenFiles);
+    const GUID facadeId = registry ? registry->GetAssetGUID(facade) : GUID::Null();
+    const GUID asphaltId = registry ? registry->GetAssetGUID(asphalt) : GUID::Null();
+    if (registry && (facadeId.IsNull() || asphaltId.IsNull()))
+    {
+        report.Summary = "City texture import failed. Check the asset log before generating again.";
+        return report;
+    }
+    const auto groundMatPath = outputAssetDir / "city_ground.material";
+    if (WriteTextFile(groundMatPath, MakePbrMaterialJson("City Ground", 0.22f, 0.27f, 0.25f, 0.95f, 0.0f)))
+        report.WrittenFiles.push_back(groundMatPath);
     const auto roadMatPath = outputAssetDir / "city_road.material";
     const auto commMatPath = outputAssetDir / "city_commercial.material";
     const auto resMatPath = outputAssetDir / "city_residential.material";
     const auto parkMatPath = outputAssetDir / "city_park.material";
-    if (WriteTextFile(roadMatPath, MakePbrMaterialJson("City Road", 0.18f, 0.19f, 0.21f, 0.85f, 0.0f)))
+    if (WriteTextFile(roadMatPath, MakePbrMaterialJson("City Road", 1.0f, 1.0f, 1.0f, 0.85f, 0.0f, asphalt.filename().string(), asphaltId)))
         report.WrittenFiles.push_back(roadMatPath);
-    if (WriteTextFile(commMatPath, MakePbrMaterialJson("City Commercial", 0.49f, 0.54f, 0.60f, 0.45f, 0.15f)))
+    if (WriteTextFile(commMatPath, MakePbrMaterialJson("City Commercial", 0.49f, 0.54f, 0.60f, 0.45f, 0.15f, facade.filename().string(), facadeId)))
         report.WrittenFiles.push_back(commMatPath);
-    if (WriteTextFile(resMatPath, MakePbrMaterialJson("City Residential", 0.79f, 0.70f, 0.61f, 0.78f, 0.0f)))
+    if (WriteTextFile(resMatPath, MakePbrMaterialJson("City Residential", 0.79f, 0.70f, 0.61f, 0.78f, 0.0f, facade.filename().string(), facadeId)))
         report.WrittenFiles.push_back(resMatPath);
     if (WriteTextFile(parkMatPath, MakePbrMaterialJson("City Park", 0.29f, 0.48f, 0.30f, 0.90f, 0.0f)))
         report.WrittenFiles.push_back(parkMatPath);
@@ -412,7 +491,7 @@ CitySceneSpawnReport SpawnCityInWorld(
         {
             Mathematics::Vector3 bMin{}, bMax{};
             pb.ObjPath = outputAssetDir / (seedPrefix + "_bldg_" + std::to_string(building.Id) + ".obj");
-            if (!building.Mesh.IsValid() || !WriteTextFile(pb.ObjPath, BuildBuildingObj(building, pb.PivotXZ, bMin, bMax)))
+            if (!building.Mesh.IsValid() || !WriteTextFile(pb.ObjPath, BuildBuildingObj(building, pb.PivotXZ, bMin, bMax, overrides.BuildingMaterialAsset.IsNull())))
                 continue;
             report.WrittenFiles.push_back(pb.ObjPath);
             pb.Bounds = MakeBounds(bMin, bMax);
@@ -422,6 +501,19 @@ CitySceneSpawnReport SpawnCityInWorld(
 
     if (registerAssets && !report.WrittenFiles.empty())
         registerAssets(report.WrittenFiles);
+
+    // Simplifying the narrow window reveals can collapse the wall across an opening.
+    // Preserve explicit import choices when regenerating a building.
+    if (registry)
+    {
+        for (const auto& building : pendingBuildings)
+        {
+            if (building.Replaced || !LodAssetSettings::Load(*registry, building.ObjPath).UseGlobal)
+                continue;
+            registry->SetMetaValue(building.ObjPath, LodAssetSettings::kGenerateKey, "0");
+            registry->SetMetaValue(building.ObjPath, LodAssetSettings::kUseGlobalKey, "0");
+        }
+    }
 
     const GUID roadMatGuid = !overrides.RoadMaterialAsset.IsNull()
                                  ? overrides.RoadMaterialAsset
@@ -442,6 +534,19 @@ CitySceneSpawnReport SpawnCityInWorld(
 
     if (report.RoadSegmentsBuilt > 0)
     {
+        if (!terrain)
+        {
+            // One continuous static deck avoids wheel impacts at ribbon boundaries.
+            const float size = 2.0f * (std::max({std::abs(roadMin.x), std::abs(roadMin.z),
+                                                  std::abs(roadMax.x), std::abs(roadMax.z)}) + 10.0f);
+            const auto deck = Components::Transform::FromTRS(
+                Mathematics::WorldPosition::FromVector3({0.0f, -0.5f, 0.0f}),
+                Mathematics::Quaternion::Identity(), {size, 1.0f, size});
+            const auto ground = SpawnModelOrPrefab(world, registry, roadsGroup, "Driving Surface", 1,
+                Engine::Renderer::PrimitiveGenerator::CubeGuid(), ResolveOrDeriveGuid(registry, groundMatPath),
+                deck, MakeBounds({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}));
+            AddStaticBox(world, ground, {0.5f, 0.5f, 0.5f});
+        }
         const GUID roadMeshGuid = ResolveOrDeriveGuid(registry, roadsObjPath);
         Components::Transform xf{};
         SpawnModelOrPrefab(world, registry, roadsGroup, "City_Roads", 0, roadMeshGuid, roadMatGuid,
@@ -471,8 +576,15 @@ CitySceneSpawnReport SpawnCityInWorld(
                 pos, Mathematics::Quaternion::Identity(), Mathematics::Vector3(1.0f, 1.0f, 1.0f));
             const GUID meshGuid = ResolveOrDeriveGuid(registry, pb.ObjPath);
             const GUID matGuid = (pb.Building->Zone == ZoneType::Commercial) ? commMatGuid : resMatGuid;
-            SpawnModelOrPrefab(world, registry, buildingsGroup, label, buildingOrder++,
-                               meshGuid, matGuid, xf, pb.Bounds);
+            const auto entity = SpawnModelOrPrefab(world, registry, buildingsGroup, label, buildingOrder++,
+                                                   meshGuid, matGuid, xf, pb.Bounds);
+            const auto& footprint = pb.Building->Floors.front().Footprint;
+            const float halfHeight = pb.Building->TotalHeight * 0.5f;
+            const auto box = Components::Transform::FromTRS(
+                Mathematics::WorldPosition::FromVector3({0.0f, halfHeight, 0.0f}),
+                Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, -pb.YawRad), {1.0f, 1.0f, 1.0f});
+            AddStaticBox(world, CreateGroupEntity(world, entity, "Building Collision", 0, box),
+                         {footprint.HalfWidth, halfHeight, footprint.HalfDepth});
         }
         ++report.BuildingsSpawned;
     }
@@ -482,24 +594,27 @@ CitySceneSpawnReport SpawnCityInWorld(
     {
         if (block.Zone != ZoneType::Park || block.InsetBoundary.empty())
             continue;
-        float minX = block.InsetBoundary[0].x;
-        float maxX = minX;
-        float minZ = block.InsetBoundary[0].y;
-        float maxZ = minZ;
-        for (const auto& p : block.InsetBoundary)
+        // A square inside the nearest boundary edge leaves the carriageway clear on angled blocks.
+        float clearance = std::numeric_limits<float>::max();
+        auto start = block.InsetBoundary.back();
+        for (const auto& end : block.InsetBoundary)
         {
-            minX = std::min(minX, p.x);
-            maxX = std::max(maxX, p.x);
-            minZ = std::min(minZ, p.y);
-            maxZ = std::max(maxZ, p.y);
+            const auto edge = end - start;
+            const float lengthSquared = Dot2(edge, edge);
+            const float t = lengthSquared > 0.0f
+                                ? std::clamp(Dot2(block.Centroid - start, edge) / lengthSquared, 0.0f, 1.0f)
+                                : 0.0f;
+            clearance = std::min(clearance, Length2(block.Centroid - (start + edge * t)));
+            start = end;
         }
-        const float sizeX = std::max(2.0f, maxX - minX);
-        const float sizeZ = std::max(2.0f, maxZ - minZ);
+        const float size = clearance * 1.4f;
+        if (size < 0.5f)
+            continue;
         const Components::Transform parkXf = Components::Transform::FromTRS(
             Mathematics::WorldPosition::FromVector3(
                 Mathematics::Vector3(block.Centroid.x, kParkHeight * 0.5f, block.Centroid.y)),
             Mathematics::Quaternion::Identity(),
-            Mathematics::Vector3(sizeX, kParkHeight, sizeZ));
+            Mathematics::Vector3(size, kParkHeight, size));
         Components::LocalBounds unitBounds{};
         unitBounds.Box.halfExtents = Mathematics::Vector3(0.5f, 0.5f, 0.5f);
         SpawnModelOrPrefab(world, registry, parksGroup,

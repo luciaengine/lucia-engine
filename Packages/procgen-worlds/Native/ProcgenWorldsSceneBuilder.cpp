@@ -7,6 +7,7 @@
 #include "Components/Name.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
@@ -212,7 +213,11 @@ ECS::EntityHandle SpawnModelOrPrefab(ECS::World& world,
 
     const ECS::EntityHandle entity = CreateGroupEntity(world, parent, label, order, transform);
     Components::MeshRenderer mr{};
-    mr.modelAssetGuid.Set(assetGuid);
+    if (Engine::Renderer::PrimitiveGenerator::IsPrimitive(assetGuid))
+        mr = Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(
+            EngineCore::GetInstance().GetRenderServices(), assetGuid, materialOverride);
+    else
+        mr.modelAssetGuid.Set(assetGuid);
     if (!materialOverride.IsNull())
         mr.materialAssetGuid.Set(materialOverride);
     world.AddComponentImmediate<Components::MeshRenderer>(entity, mr);
@@ -324,7 +329,7 @@ WorldSceneSpawnReport SpawnWorldMapInWorld(
             const float px = -worldSize * 0.5f + static_cast<float>(x) * cellW;
             const float py = sampleHeight(x, y);
             ExpandBounds(tMin, tMax, {px, py, pz});
-            obj << "v " << px << " " << py << " " << -pz << "\n";
+            obj << "v " << px << " " << py << " " << pz << "\n";
         }
     }
     for (std::uint32_t y = 0; y < h; ++y)
@@ -333,7 +338,7 @@ WorldSceneSpawnReport SpawnWorldMapInWorld(
         for (std::uint32_t x = 0; x < w; ++x)
         {
             const float u = static_cast<float>(x) / static_cast<float>(std::max(1u, w - 1u));
-            obj << "vt " << u << " " << (1.0f - v) << "\n";
+            obj << "vt " << u << " " << v << "\n";
         }
     }
     for (std::uint32_t y = 0; y < h; ++y)
@@ -350,7 +355,7 @@ WorldSceneSpawnReport SpawnWorldMapInWorld(
                 n = n / len;
             else
                 n = {0.0f, 1.0f, 0.0f};
-            obj << "vn " << n.x << " " << n.y << " " << -n.z << "\n";
+            obj << "vn " << n.x << " " << n.y << " " << n.z << "\n";
         }
     }
     int triCount = 0;
@@ -363,11 +368,11 @@ WorldSceneSpawnReport SpawnWorldMapInWorld(
             const std::uint32_t i01 = i00 + w;
             const std::uint32_t i11 = i01 + 1u;
             obj << "f " << i00 << "/" << i00 << "/" << i00 << " "
-                << i10 << "/" << i10 << "/" << i10 << " "
+                << i01 << "/" << i01 << "/" << i01 << " "
                 << i11 << "/" << i11 << "/" << i11 << "\n";
             obj << "f " << i00 << "/" << i00 << "/" << i00 << " "
                 << i11 << "/" << i11 << "/" << i11 << " "
-                << i01 << "/" << i01 << "/" << i01 << "\n";
+                << i10 << "/" << i10 << "/" << i10 << "\n";
             triCount += 2;
         }
     }
@@ -551,36 +556,59 @@ WorldSceneSpawnReport SpawnPlanetInWorld(
                               std::numeric_limits<float>::lowest(),
                               std::numeric_limits<float>::lowest());
 
+    std::vector<Mathematics::Vector2> uv;
+    uv.reserve(planet.Directions.size());
     for (std::size_t i = 0; i < planet.Directions.size(); ++i)
     {
-        const Mathematics::Vector3& d = planet.Directions[i];
+        const auto& d = planet.Directions[i];
         const float r = radius + (planet.Radii[i] - 1.0f) * relief;
-        const Mathematics::Vector3 pos(d.x * r, d.y * r, d.z * r);
+        const auto pos = d * r;
         ExpandBounds(pMin, pMax, pos);
-        const float u = std::atan2(d.z, d.x) / (2.0f * std::numbers::pi_v<float>) + 0.5f;
-        const float v = 0.5f - std::asin(std::clamp(d.y, -1.0f, 1.0f)) / std::numbers::pi_v<float>;
-        obj << "v " << pos.x << " " << pos.y << " " << -pos.z << "\n";
-        obj << "vt " << u << " " << (1.0f - v) << "\n";
-        obj << "vn " << d.x << " " << d.y << " " << -d.z << "\n";
+        uv.emplace_back(std::atan2(d.z, d.x) / (2.0f * std::numbers::pi_v<float>) + 0.5f,
+                        0.5f - std::asin(std::clamp(d.y, -1.0f, 1.0f)) / std::numbers::pi_v<float>);
+        obj << "v " << pos.x << " " << pos.y << " " << pos.z << "\n";
+        obj << "vn " << d.x << " " << d.y << " " << d.z << "\n";
     }
+
+    // The biome texture already includes water. A separate water material gets disjoint
+    // triangles sharing the land boundary, never a second sphere at the same depth.
+    const bool splitWater = !overrides.WaterMaterialAsset.IsNull() || !overrides.LandMaterialAsset.IsNull();
+    std::ostringstream landFaces;
+    std::ostringstream waterFaces;
+    std::uint32_t nextUv = 1;
     for (const PlanetTriangle& tri : planet.Triangles)
     {
-        const std::uint32_t a = tri.A + 1u;
-        const std::uint32_t b = tri.C + 1u;
-        const std::uint32_t c = tri.B + 1u;
-        obj << "f " << a << "/" << a << "/" << a << " "
-            << b << "/" << b << "/" << b << " "
-            << c << "/" << c << "/" << c << "\n";
+        const auto center = (planet.Directions[tri.A] + planet.Directions[tri.B] + planet.Directions[tri.C])
+                                .NormalizeOr(planet.Directions[tri.A]);
+        const bool water = splitWater && SamplePlanetDirection(center, settings.Planet, planet.ResolvedSeaLevel).Biome == PlanetBiome::Ocean;
+        auto& faces = water ? waterFaces : landFaces;
+        const float low = std::min({uv[tri.A].x, uv[tri.B].x, uv[tri.C].x});
+        const float high = std::max({uv[tri.A].x, uv[tri.B].x, uv[tri.C].x});
+        faces << "f";
+        for (const auto index : {tri.A, tri.B, tri.C})
+        {
+            // Unwrap each seam triangle locally before interpolation.
+            float u = uv[index].x;
+            if (high - low > 0.5f && u < 0.5f)
+                u += 1.0f;
+            obj << "vt " << u << " " << uv[index].y << "\n";
+            faces << " " << index + 1 << "/" << nextUv++ << "/" << index + 1;
+        }
+        faces << "\n";
     }
     report.VertexCount = static_cast<int>(planet.Directions.size());
     report.TriangleCount = static_cast<int>(planet.Triangles.size());
 
     const auto planetObjPath = outputAssetDir / (seedPrefix + ".obj");
-    if (WriteTextFile(planetObjPath, obj.str()))
-        report.WrittenFiles.push_back(planetObjPath);
-
+    const auto waterObjPath = outputAssetDir / (seedPrefix + "_ocean.obj");
     const auto oceanMatPath = outputAssetDir / "world_ocean.material";
-    if (WriteTextFile(oceanMatPath, MakePbrMaterialJson("World Ocean", 0.12f, 0.36f, 0.55f, 0.15f, 0.0f)))
+    const bool hasLand = landFaces.tellp() > 0;
+    const bool hasWater = waterFaces.tellp() > 0;
+    if (hasLand && WriteTextFile(planetObjPath, obj.str() + landFaces.str()))
+        report.WrittenFiles.push_back(planetObjPath);
+    if (hasWater && WriteTextFile(waterObjPath, obj.str() + waterFaces.str()))
+        report.WrittenFiles.push_back(waterObjPath);
+    if (hasWater && WriteTextFile(oceanMatPath, MakePbrMaterialJson("World Ocean", 0.12f, 0.36f, 0.55f, 0.15f, 0.0f)))
         report.WrittenFiles.push_back(oceanMatPath);
 
     if (registerAssets && !report.WrittenFiles.empty())
@@ -597,27 +625,24 @@ WorldSceneSpawnReport SpawnPlanetInWorld(
     const GUID landMatGuid = !overrides.LandMaterialAsset.IsNull()
                                  ? overrides.LandMaterialAsset
                                  : ResolveOrDeriveGuid(registry, planetMatPath);
-    const GUID oceanMatGuid = !overrides.WaterMaterialAsset.IsNull()
-                                  ? overrides.WaterMaterialAsset
-                                  : ResolveOrDeriveGuid(registry, oceanMatPath);
-
     report.RootEntity = CreateGroupEntity(world, {}, "Procgen Planet", 0, rootTransform);
-    SpawnModelOrPrefab(world, registry, report.RootEntity, "Planet_Surface", 0,
-                       ResolveOrDeriveGuid(registry, planetObjPath), landMatGuid,
-                       Components::Transform{}, MakeBounds(pMin, pMax));
-
-    const float oceanDiameter = radius * 2.0f;
-    const auto oceanXf = Components::Transform::FromTRS(
-        Mathematics::WorldPosition::FromVector3(Mathematics::Vector3(0.0f, 0.0f, 0.0f)),
-        Mathematics::Quaternion::Identity(),
-        Mathematics::Vector3(oceanDiameter, oceanDiameter, oceanDiameter));
-    SpawnModelOrPrefab(world, registry, report.RootEntity, "Planet_Ocean", 1,
-                       Engine::Renderer::PrimitiveGenerator::SphereGuid(), oceanMatGuid,
-                       oceanXf, Components::LocalBounds{{{}, {0.5f, 0.5f, 0.5f}}});
+    const auto center = Mathematics::WorldPosition::FromVector3({0.0f, -pMin.y + 0.5f, 0.0f});
+    const auto surface = Components::Transform::FromTRS(center, Mathematics::Quaternion::Identity(), {1.0f, 1.0f, 1.0f});
+    if (hasLand)
+        SpawnModelOrPrefab(world, registry, report.RootEntity, "Planet_Surface", 0,
+                           ResolveOrDeriveGuid(registry, planetObjPath), landMatGuid, surface, MakeBounds(pMin, pMax));
+    if (hasWater)
+    {
+        const GUID oceanMatGuid = !overrides.WaterMaterialAsset.IsNull()
+                                      ? overrides.WaterMaterialAsset
+                                      : ResolveOrDeriveGuid(registry, oceanMatPath);
+        SpawnModelOrPrefab(world, registry, report.RootEntity, "Planet_Ocean", 1,
+                           ResolveOrDeriveGuid(registry, waterObjPath), oceanMatGuid, surface, MakeBounds(pMin, pMax));
+    }
 
     if (!overrides.LandmarkAsset.IsNull())
     {
-        const ECS::EntityHandle landmarksGroup = CreateGroupEntity(world, report.RootEntity, "Landmarks", 2);
+        const ECS::EntityHandle landmarksGroup = CreateGroupEntity(world, report.RootEntity, "Landmarks", 2, surface);
         const Mathematics::Vector3 repScale(overrides.ReplacementScale,
                                             overrides.ReplacementScale,
                                             overrides.ReplacementScale);

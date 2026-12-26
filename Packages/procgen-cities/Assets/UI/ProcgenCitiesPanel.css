@@ -10,20 +10,26 @@
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     flex-shrink: 0;
     gap: 6px;
 }
-.procgen-cities-title {
-    flex-grow: 1;
-    flex-shrink: 1;
-    min-width: 110px;
-    color: var(--ui_color_text_bright);
-    font-size: 14px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+.procgen-cities-content {
+    flex-direction: column;
+    flex-shrink: 0;
+    min-width: 0;
+    gap: 8px;
+}
+.procgen-cities-sample {
+    height: 164px;
+    flex-shrink: 0;
+    background-image: url("procgen-cities:UI/cities-sample.png");
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
 }
 .procgen-cities-subtitle {
+    padding: 6px;
     flex-shrink: 0;
     color: var(--ui_color_text_secondary);
     font-size: 12px;
@@ -40,15 +46,20 @@
     background-color: var(--ui_color_bg_grid);
 }
 .procgen-cities-status {
+    flex-shrink: 0;
     color: var(--ui_color_text_bright);
     font-size: 12px;
     white-space: normal;
 }
 .procgen-cities-metric-line {
+    flex-shrink: 0;
+    white-space: normal;
     color: var(--ui_color_text_primary);
     font-size: 12px;
 }
 .procgen-cities-metric-summary {
+    flex-shrink: 0;
+    white-space: normal;
     color: var(--ui_color_accent_blue);
     font-size: 12px;
 }

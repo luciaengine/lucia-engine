@@ -1,21 +1,27 @@
 <UIElement class="procgen-cities-root">
   <UIElement class="procgen-cities-header">
-    <Label id="ProcgenCitiesTitle" class="procgen-cities-title" text="Procgen Cities" />
-    <Button id="ProcgenCitiesGenerateButton" class="small primary" text="Generate in Scene" tooltip="Create 3D roads, buildings, and parks in the active scene" />
-    <Button id="ProcgenCitiesClearButton" class="small secondary" text="Clear" tooltip="Remove the last generated city from the scene" />
-    <Button id="ProcgenCitiesResetButton" class="small secondary" text="Reset" tooltip="Restore default procedural city parameters" />
+    <Button id="ProcgenCitiesGenerateButton" class="small primary" text="Generate City" tooltip="Create 3D roads, buildings, and parks in the active scene" />
+    <Button id="ProcgenCitiesClearButton" class="small secondary" text="Remove Last" tooltip="Remove the last generated city from the scene" />
   </UIElement>
-  <Label id="ProcgenCitiesSubtitle" class="procgen-cities-subtitle" text="Generate 3D roads, buildings, and parks into the active scene. Assign Models, Prefabs, or Materials below to replace generated objects." />
-  <UIElement class="procgen-cities-metrics-card">
-    <Label id="ProcgenCitiesStatus" class="procgen-cities-status" text="Click Generate in Scene to create a 3D city." />
-    <Label id="ProcgenCitiesMetricsRoads" class="procgen-cities-metric-line" text="Roads: 0 segments, 0 intersections" />
-    <Label id="ProcgenCitiesMetricsBlocks" class="procgen-cities-metric-line" text="Urban: 0 blocks, 0 lots, 0 buildings" />
-    <Label id="ProcgenCitiesMetricsLanes" class="procgen-cities-metric-line" text="Lanes: 0 lanes, 0 connectors, 0 crosswalks" />
-    <Label id="ProcgenCitiesMetricsGeometry" class="procgen-cities-metric-summary" text="Grid &amp; Assembly: 0 quads, 0 modules" />
-  </UIElement>
+  <Label id="ProcgenCitiesStatus" class="procgen-cities-status" text="Generate City adds roads, buildings and parks to the scene." />
   <UIElement class="procgen-cities-scroll-host">
     <ScrollView id="ProcgenCitiesScroll" class="inspector-scrollview">
-      <UIElement id="ProcgenCitiesFields" class="procgen-cities-fields inspector-panel" />
+      <UIElement id="ProcgenCitiesContent" class="procgen-cities-content">
+        <Foldout title="Sample · Downtown" expanded="true">
+          <UIElement class="procgen-cities-sample" tooltip="Illustration of the sample settings. Changes appear in the statistics below." />
+          <Label id="ProcgenCitiesSubtitle" class="procgen-cities-subtitle" text="Drive the outer circuit or turn into downtown at four junctions. Adjust Radial Blend to curve the streets." />
+          <Button id="ProcgenCitiesResetButton" class="small secondary" text="Restore Sample Settings" tooltip="Restore the original generator settings. Keep object overrides and the current scene." />
+        </Foldout>
+        <Foldout title="Current statistics" expanded="false">
+          <UIElement class="procgen-cities-metrics-card">
+            <Label id="ProcgenCitiesMetricsRoads" class="procgen-cities-metric-line" text="Roads: 0 segments, 0 intersections" />
+            <Label id="ProcgenCitiesMetricsBlocks" class="procgen-cities-metric-line" text="Urban: 0 blocks, 0 lots, 0 buildings" />
+            <Label id="ProcgenCitiesMetricsLanes" class="procgen-cities-metric-line" text="Lanes: 0 lanes, 0 connectors, 0 crosswalks" />
+            <Label id="ProcgenCitiesMetricsGeometry" class="procgen-cities-metric-summary" text="Grid &amp; Assembly: 0 quads, 0 modules" />
+          </UIElement>
+        </Foldout>
+        <UIElement id="ProcgenCitiesFields" class="procgen-cities-fields inspector-panel" />
+      </UIElement>
     </ScrollView>
   </UIElement>
 </UIElement>

@@ -87,7 +87,7 @@ WorldSceneSpawnReport ExecuteWorldSpawn(WorldSpawnKind kind,
     if (!world)
         return {};
     auto& am = EngineCore::GetInstance().GetAssetManager();
-    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "ProcgenWorlds";
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Procedural" / "ProcgenWorlds";
     const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
         Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
     };
@@ -286,7 +286,7 @@ ProcgenWorldsPanel::~ProcgenWorldsPanel()
 void ProcgenWorldsPanel::OnLayoutBound()
 {
     MountScrollContent(FindById<ScrollView>("ProcgenWorldsScroll"_sid).Get(),
-                       FindById<UIElement>("ProcgenWorldsFields"_sid).Get());
+                       FindById<UIElement>("ProcgenWorldsContent"_sid).Get());
 
     if (auto* terrainButton = FindById<Button>("ProcgenWorldsGenerateTerrainButton"_sid).Get())
         terrainButton->SetOnClick([this](UIEvent&) { GenerateInScene(WorldSpawnKind::WorldMapTerrain); });
@@ -302,7 +302,7 @@ void ProcgenWorldsPanel::OnLayoutBound()
         resetButton->SetOnClick([this](UIEvent&) {
             ProcgenWorldsSettings defaults;
             defaults.Sanitize();
-            ApplyImmediateEdit("Reset Procgen Worlds Defaults", defaults);
+            ApplyImmediateEdit("Restore Island and Ice Planet Settings", defaults);
             PostSafeAction([alive = m_Alive, this] {
                 if (alive && *alive)
                     RebuildControls();
@@ -489,9 +489,9 @@ void ProcgenWorldsPanel::RebuildControls()
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
 
-    BuildSceneOutputSection(*fields);
     BuildWorldMapSection(*fields);
     BuildPlanetSection(*fields);
+    BuildSceneOutputSection(*fields);
     BuildBorderSection(*fields);
     BuildLabelSection(*fields);
     RefreshMetrics();
@@ -672,7 +672,7 @@ void ProcgenWorldsPanel::AddUIntSlider(UIElement& body,
 void ProcgenWorldsPanel::BuildWorldMapSection(UIElement& fields)
 {
     UIElement& body = AddSection(fields, "World Map Generation");
-    AddHintLine(body, "Seeded fBM continents with radial falloff, climate biomes, Voronoi regions, and downhill rivers.");
+    AddHintLine(body, "Change the seed for a new coastline or adjust the number of rivers and regions.");
 
     AddUIntSlider(body, "Seed", m_Settings->WorldMap.Seed, 1u, 9999u,
                   &m_Settings->WorldMap.Seed, "Deterministic world map noise and Voronoi seed.");
@@ -716,7 +716,7 @@ void ProcgenWorldsPanel::BuildWorldMapSection(UIElement& fields)
 void ProcgenWorldsPanel::BuildPlanetSection(UIElement& fields)
 {
     UIElement& body = AddSection(fields, "Procedural Planets");
-    AddHintLine(body, "Seamless 3D spherical noise over a subdivided icosphere with zero polar seam distortion.");
+    AddHintLine(body, "Set the ocean coverage and ice caps. Increase subdivisions for a smoother horizon.");
 
     AddUIntSlider(body, "Seed", m_Settings->Planet.Seed, 1u, 9999u,
                   &m_Settings->Planet.Seed, "Deterministic 3D spherical noise seed.");
