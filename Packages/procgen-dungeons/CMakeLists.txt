@@ -8,7 +8,8 @@ set(PROCGEN_DUNGEONS_NATIVE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/GraphChainDecomposition.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/RoomConfigSpace.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/RectilinearPartition.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenDungeons.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenDungeons.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenDungeonsSceneBuilder.cpp")
 
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_ProcgenDungeons

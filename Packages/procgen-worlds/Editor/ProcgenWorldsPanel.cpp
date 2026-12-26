@@ -1,5 +1,11 @@
 #include "ProcgenWorldsPanel.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
+#include "Components/HierarchyQueries.h"
+#include "Core/Engine.h"
+#include "ECS/World.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
@@ -10,6 +16,7 @@
 #include "UI/InspectorSection.h"
 #include "UI/StyleProperties.h"
 #include "UndoRedo/History/EditChangeKind.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <array>
@@ -71,6 +78,37 @@ void AddHintLine(UIElement& parent, const std::string& text)
     parent.AddChild(std::move(label));
 }
 
+WorldSceneSpawnReport ExecuteWorldSpawn(WorldSpawnKind kind,
+                                        const ProcgenWorldsSettings& settings,
+                                        const WorldSceneOverrides& overrides,
+                                        const Components::Transform& rootTransform)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+        return {};
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "ProcgenWorlds";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const WorldSceneSpawnReport report =
+        (kind == WorldSpawnKind::SphericalPlanet)
+            ? SpawnPlanetInWorld(*world, settings, overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform)
+            : SpawnWorldMapInWorld(*world, settings, overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    if (report.RootEntity.IsValid())
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    return report;
+}
+
+void DestroyWorldRoot(ECS::World* world, ECS::EntityHandle root)
+{
+    if (!world || !root.IsValid() || !world->IsValid(root))
+        return;
+    Components::DestroySubtree(*world, root);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+}
+
 } // namespace
 
 struct ProcgenWorldsPanel::SettingsSnapshotState
@@ -114,12 +152,127 @@ struct ProcgenWorldsPanel::SettingsSnapshotState
     }
 };
 
+struct ProcgenWorldsPanel::GenerateWorldCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    ProcgenWorldsPanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    WorldSpawnKind OldKind = WorldSpawnKind::WorldMapTerrain;
+    ProcgenWorldsSettings OldSettings{};
+    WorldSceneOverrides OldOverrides{};
+    bool HadOld = false;
+    WorldSpawnKind NewKind = WorldSpawnKind::WorldMapTerrain;
+    ProcgenWorldsSettings NewSettings{};
+    WorldSceneOverrides NewOverrides{};
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override
+    {
+        return (NewKind == WorldSpawnKind::SphericalPlanet)
+                   ? "Generate Procgen Planet"
+                   : "Generate Procgen World Terrain";
+    }
+    std::string GetDescription() const override { return GetName(); }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyWorldRoot(world, OldRoot);
+        const WorldSceneSpawnReport report = ExecuteWorldSpawn(NewKind, NewSettings, NewOverrides, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = SpawnedRoot;
+            Panel->m_LastGeneratedKind = NewKind;
+            Panel->m_LastGeneratedSettings = NewSettings;
+            Panel->m_LastGeneratedOverrides = NewOverrides;
+            Panel->m_HasLastGeneratedSnapshot = SpawnedRoot.IsValid();
+            Panel->SetStatus(report.Summary);
+        }
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyWorldRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld)
+        {
+            const WorldSceneSpawnReport report = ExecuteWorldSpawn(OldKind, OldSettings, OldOverrides, RootTransform);
+            OldRoot = report.RootEntity;
+            if (Alive.lock() && Panel)
+            {
+                Panel->m_LastGeneratedRoot = OldRoot;
+                Panel->m_LastGeneratedKind = OldKind;
+                Panel->m_LastGeneratedSettings = OldSettings;
+                Panel->m_LastGeneratedOverrides = OldOverrides;
+                Panel->m_HasLastGeneratedSnapshot = OldRoot.IsValid();
+                Panel->SetStatus("Restored previous generated world.");
+            }
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Removed generated world.");
+        }
+    }
+};
+
+struct ProcgenWorldsPanel::ClearWorldCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    ProcgenWorldsPanel* Panel = nullptr;
+    ECS::EntityHandle TargetRoot{};
+    Components::Transform RootTransform{};
+    WorldSpawnKind SavedKind = WorldSpawnKind::WorldMapTerrain;
+    ProcgenWorldsSettings SavedSettings{};
+    WorldSceneOverrides SavedOverrides{};
+    bool CanRegenerate = false;
+
+    const char* GetName() const override { return "Clear Procgen World"; }
+    std::string GetDescription() const override { return "Clear Procgen World"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyWorldRoot(world, TargetRoot);
+        TargetRoot = {};
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Cleared generated world from scene.");
+        }
+    }
+
+    void Undo() override
+    {
+        if (!CanRegenerate)
+            return;
+        const WorldSceneSpawnReport report = ExecuteWorldSpawn(SavedKind, SavedSettings, SavedOverrides, RootTransform);
+        TargetRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = TargetRoot;
+            Panel->m_LastGeneratedKind = SavedKind;
+            Panel->m_LastGeneratedSettings = SavedSettings;
+            Panel->m_LastGeneratedOverrides = SavedOverrides;
+            Panel->m_HasLastGeneratedSnapshot = TargetRoot.IsValid();
+            Panel->SetStatus("Restored cleared world.");
+        }
+    }
+};
+
 ProcgenWorldsPanel::ProcgenWorldsPanel()
     : AssetBoundDockPanel("Procgen Worlds", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
       m_Settings(std::make_shared<ProcgenWorldsSettings>()),
       m_Alive(std::make_shared<bool>(true))
 {
     m_Settings->Sanitize();
+    m_Overrides.Sanitize();
 }
 
 ProcgenWorldsPanel::~ProcgenWorldsPanel()
@@ -134,6 +287,15 @@ void ProcgenWorldsPanel::OnLayoutBound()
 {
     MountScrollContent(FindById<ScrollView>("ProcgenWorldsScroll"_sid).Get(),
                        FindById<UIElement>("ProcgenWorldsFields"_sid).Get());
+
+    if (auto* terrainButton = FindById<Button>("ProcgenWorldsGenerateTerrainButton"_sid).Get())
+        terrainButton->SetOnClick([this](UIEvent&) { GenerateInScene(WorldSpawnKind::WorldMapTerrain); });
+
+    if (auto* planetButton = FindById<Button>("ProcgenWorldsGeneratePlanetButton"_sid).Get())
+        planetButton->SetOnClick([this](UIEvent&) { GenerateInScene(WorldSpawnKind::SphericalPlanet); });
+
+    if (auto* clearButton = FindById<Button>("ProcgenWorldsClearButton"_sid).Get())
+        clearButton->SetOnClick([this](UIEvent&) { ClearGenerated(); });
 
     if (auto* resetButton = FindById<Button>("ProcgenWorldsResetButton"_sid).Get())
     {
@@ -154,6 +316,79 @@ void ProcgenWorldsPanel::OnLayoutBound()
 void ProcgenWorldsPanel::OnLayoutReconciled()
 {
     OnLayoutBound();
+}
+
+void ProcgenWorldsPanel::SetStatus(const std::string& message)
+{
+    if (auto* statusLabel = FindById<Label>("ProcgenWorldsStatus"_sid).Get())
+        statusLabel->SetText(message);
+}
+
+void ProcgenWorldsPanel::GenerateInScene(WorldSpawnKind kind)
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (m_Overrides.ReplacePrevious && m_LastGeneratedRoot.IsValid() && world->IsValid(m_LastGeneratedRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_LastGeneratedRoot;
+        hadOld = m_HasLastGeneratedSnapshot;
+    }
+
+    auto cmd = std::make_unique<GenerateWorldCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldKind = m_LastGeneratedKind;
+    cmd->OldSettings = m_LastGeneratedSettings;
+    cmd->OldOverrides = m_LastGeneratedOverrides;
+    cmd->HadOld = hadOld;
+    cmd->NewKind = kind;
+    cmd->NewSettings = *m_Settings;
+    cmd->NewOverrides = m_Overrides;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void ProcgenWorldsPanel::ClearGenerated()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+    {
+        SetStatus("No generated world to clear.");
+        return;
+    }
+
+    auto cmd = std::make_unique<ClearWorldCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->TargetRoot = m_LastGeneratedRoot;
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        cmd->RootTransform = *existingXf;
+    cmd->SavedKind = m_LastGeneratedKind;
+    cmd->SavedSettings = m_LastGeneratedSettings;
+    cmd->SavedOverrides = m_LastGeneratedOverrides;
+    cmd->CanRegenerate = m_HasLastGeneratedSnapshot;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void ProcgenWorldsPanel::BeginEdit(const std::string& label)
@@ -254,11 +489,81 @@ void ProcgenWorldsPanel::RebuildControls()
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
 
+    BuildSceneOutputSection(*fields);
     BuildWorldMapSection(*fields);
     BuildPlanetSection(*fields);
     BuildBorderSection(*fields);
     BuildLabelSection(*fields);
     RefreshMetrics();
+}
+
+void ProcgenWorldsPanel::BuildSceneOutputSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Scene Output & Object Overrides");
+    AddHintLine(body, "Leave slots empty to generate procedural biome-textured meshes. Assign Models, Prefabs, or Materials to replace landmarks, props, or surfaces.");
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous World", "Replace the last generated world or planet in place instead of spawning another root.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ReplacePrevious = enabled; });
+    }
+
+    auto worldSizeRow = InspectorDrag::AddFloatSliderRow(
+        &body, "World Size (m)", m_Overrides.WorldSizeMeters, 20.0f, 300.0f,
+        [this](float v) { m_Overrides.WorldSizeMeters = v; },
+        [this](float v) { m_Overrides.WorldSizeMeters = v; m_Overrides.Sanitize(); },
+        "Horizontal span of the generated terrain map.");
+    InspectorDrag::SetupLabelDragSlider(worldSizeRow.Label, worldSizeRow.Slider, nullptr, nullptr, m_Overrides.WorldSizeMeters);
+
+    auto elevRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Elevation Height (m)", m_Overrides.ElevationScaleMeters, 4.0f, 80.0f,
+        [this](float v) { m_Overrides.ElevationScaleMeters = v; },
+        [this](float v) { m_Overrides.ElevationScaleMeters = v; m_Overrides.Sanitize(); },
+        "Maximum terrain elevation height above zero.");
+    InspectorDrag::SetupLabelDragSlider(elevRow.Label, elevRow.Slider, nullptr, nullptr, m_Overrides.ElevationScaleMeters);
+
+    auto radiusRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Planet Radius (m)", m_Overrides.PlanetRadiusMeters, 4.0f, 100.0f,
+        [this](float v) { m_Overrides.PlanetRadiusMeters = v; },
+        [this](float v) { m_Overrides.PlanetRadiusMeters = v; m_Overrides.Sanitize(); },
+        "Base radius of the generated spherical planet.");
+    InspectorDrag::SetupLabelDragSlider(radiusRow.Label, radiusRow.Slider, nullptr, nullptr, m_Overrides.PlanetRadiusMeters);
+
+    auto propCountRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Prop Count", static_cast<float>(m_Overrides.PropScatterCount), 0.0f, 200.0f,
+        [this](float v) { m_Overrides.PropScatterCount = static_cast<int>(v + 0.5f); },
+        [this](float v) { m_Overrides.PropScatterCount = static_cast<int>(v + 0.5f); m_Overrides.Sanitize(); },
+        "Maximum biome prop instances scattered across terrain land cells.");
+    InspectorDrag::SetupLabelDragSlider(propCountRow.Label, propCountRow.Slider, nullptr, nullptr, static_cast<float>(m_Overrides.PropScatterCount));
+
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const std::vector<AssetType> objectTypes = {AssetType::Model, AssetType::Prefab};
+    const std::vector<AssetType> materialTypes = {AssetType::Material};
+
+    InspectorUI::AddAssetFieldRow(&body, "Region Landmark", m_Overrides.LandmarkAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.LandmarkAsset = g; },
+                                  nullptr, "Optional Model or Prefab placed at each land region center.");
+    InspectorUI::AddAssetFieldRow(&body, "Biome Prop", m_Overrides.BiomePropAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.BiomePropAsset = g; },
+                                  nullptr, "Optional Model or Prefab scattered across land cells.");
+    InspectorUI::AddAssetFieldRow(&body, "Land Material", m_Overrides.LandMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.LandMaterialAsset = g; },
+                                  nullptr, "Optional Material override replacing the biome-textured land surface.");
+    InspectorUI::AddAssetFieldRow(&body, "Water Material", m_Overrides.WaterMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.WaterMaterialAsset = g; },
+                                  nullptr, "Optional Material override replacing the ocean surface.");
+
+    auto scaleRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Replacement Scale", m_Overrides.ReplacementScale, 0.1f, 5.0f,
+        [this](float v) { m_Overrides.ReplacementScale = v; },
+        [this](float v) { m_Overrides.ReplacementScale = v; m_Overrides.Sanitize(); },
+        "Uniform scale multiplier applied to replacement Models and Prefabs.");
+    InspectorDrag::SetupLabelDragSlider(scaleRow.Label, scaleRow.Slider, nullptr, nullptr, m_Overrides.ReplacementScale);
 }
 
 void ProcgenWorldsPanel::AddFloatSlider(UIElement& body,

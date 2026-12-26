@@ -1,6 +1,8 @@
 #pragma once
 
+#include "ECS/ECS.h"
 #include "ProcgenWorlds.h"
+#include "ProcgenWorldsSceneBuilder.h"
 
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "UI/AssetBoundDockPanel.h"
@@ -34,15 +36,22 @@ public:
     void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
 
     const ProcgenWorldsSettings& GetSettings() const { return *m_Settings; }
+    const WorldSceneOverrides& GetOverrides() const { return m_Overrides; }
     const ProcgenSummaryMetrics& GetLastMetrics() const { return m_LastMetrics; }
+
+    void GenerateInScene(WorldSpawnKind kind);
+    void ClearGenerated();
 
 private:
     struct SettingsSnapshotState;
+    struct GenerateWorldCommand;
+    struct ClearWorldCommand;
 
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void RebuildControls();
     void RefreshMetrics();
+    void SetStatus(const std::string& message);
     void BeginEdit(const std::string& label);
     void CommitEdit();
     void ApplyImmediateEdit(const std::string& label, const ProcgenWorldsSettings& nextSettings);
@@ -67,14 +76,21 @@ private:
                        std::uint32_t high,
                        std::uint32_t* memberPtr,
                        const char* tooltip);
+    void BuildSceneOutputSection(UIElement& fields);
     void BuildWorldMapSection(UIElement& fields);
     void BuildPlanetSection(UIElement& fields);
     void BuildBorderSection(UIElement& fields);
     void BuildLabelSection(UIElement& fields);
 
     std::shared_ptr<ProcgenWorldsSettings> m_Settings;
+    WorldSceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     ProcgenSummaryMetrics m_LastMetrics;
+    ECS::EntityHandle m_LastGeneratedRoot{};
+    WorldSpawnKind m_LastGeneratedKind = WorldSpawnKind::WorldMapTerrain;
+    ProcgenWorldsSettings m_LastGeneratedSettings{};
+    WorldSceneOverrides m_LastGeneratedOverrides{};
+    bool m_HasLastGeneratedSnapshot = false;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 };

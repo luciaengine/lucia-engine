@@ -1,5 +1,11 @@
 #include "ProcgenCitiesPanel.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
+#include "Components/HierarchyQueries.h"
+#include "Core/Engine.h"
+#include "ECS/World.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
@@ -9,6 +15,7 @@
 #include "UI/Controls/Toggle.h"
 #include "UI/InspectorSection.h"
 #include "UndoRedo/History/EditChangeKind.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <cstring>
@@ -54,6 +61,34 @@ void AddHintLine(UIElement& parent, const std::string& text)
     label->AddClass("procgen-cities-note");
     label->SetText(text);
     parent.AddChild(std::move(label));
+}
+
+CitySceneSpawnReport ExecuteCitySpawn(const CitySettings& settings,
+                                      const CitySceneOverrides& overrides,
+                                      const Components::Transform& rootTransform)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+        return {};
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "ProcgenCities";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const CitySceneSpawnReport report = SpawnCityInWorld(
+        *world, settings, overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    if (report.RootEntity.IsValid())
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    return report;
+}
+
+void DestroyCityRoot(ECS::World* world, ECS::EntityHandle root)
+{
+    if (!world || !root.IsValid() || !world->IsValid(root))
+        return;
+    Components::DestroySubtree(*world, root);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
 }
 
 } // namespace
@@ -103,12 +138,116 @@ struct ProcgenCitiesPanel::SettingsSnapshotState
     }
 };
 
+struct ProcgenCitiesPanel::GenerateCityCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    ProcgenCitiesPanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    CitySettings OldSettings{};
+    CitySceneOverrides OldOverrides{};
+    bool HadOld = false;
+    CitySettings NewSettings{};
+    CitySceneOverrides NewOverrides{};
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override { return "Generate Procgen City"; }
+    std::string GetDescription() const override { return "Generate Procgen City"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyCityRoot(world, OldRoot);
+        const CitySceneSpawnReport report = ExecuteCitySpawn(NewSettings, NewOverrides, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = SpawnedRoot;
+            Panel->m_LastGeneratedSettings = NewSettings;
+            Panel->m_LastGeneratedOverrides = NewOverrides;
+            Panel->m_HasLastGeneratedSnapshot = SpawnedRoot.IsValid();
+            Panel->SetStatus(report.Summary);
+        }
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyCityRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld)
+        {
+            const CitySceneSpawnReport report = ExecuteCitySpawn(OldSettings, OldOverrides, RootTransform);
+            OldRoot = report.RootEntity;
+            if (Alive.lock() && Panel)
+            {
+                Panel->m_LastGeneratedRoot = OldRoot;
+                Panel->m_LastGeneratedSettings = OldSettings;
+                Panel->m_LastGeneratedOverrides = OldOverrides;
+                Panel->m_HasLastGeneratedSnapshot = OldRoot.IsValid();
+                Panel->SetStatus("Restored previous city.");
+            }
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Removed generated city.");
+        }
+    }
+};
+
+struct ProcgenCitiesPanel::ClearCityCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    ProcgenCitiesPanel* Panel = nullptr;
+    ECS::EntityHandle TargetRoot{};
+    Components::Transform RootTransform{};
+    CitySettings SavedSettings{};
+    CitySceneOverrides SavedOverrides{};
+    bool CanRegenerate = false;
+
+    const char* GetName() const override { return "Clear Procgen City"; }
+    std::string GetDescription() const override { return "Clear Procgen City"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyCityRoot(world, TargetRoot);
+        TargetRoot = {};
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Cleared generated city from scene.");
+        }
+    }
+
+    void Undo() override
+    {
+        if (!CanRegenerate)
+            return;
+        const CitySceneSpawnReport report = ExecuteCitySpawn(SavedSettings, SavedOverrides, RootTransform);
+        TargetRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = TargetRoot;
+            Panel->m_LastGeneratedSettings = SavedSettings;
+            Panel->m_LastGeneratedOverrides = SavedOverrides;
+            Panel->m_HasLastGeneratedSnapshot = TargetRoot.IsValid();
+            Panel->SetStatus("Restored cleared city.");
+        }
+    }
+};
+
 ProcgenCitiesPanel::ProcgenCitiesPanel()
     : AssetBoundDockPanel("Procgen Cities", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
       m_Settings(std::make_shared<CitySettings>()),
       m_Alive(std::make_shared<bool>(true))
 {
     m_Settings->Sanitize();
+    m_Overrides.Sanitize();
 }
 
 ProcgenCitiesPanel::~ProcgenCitiesPanel()
@@ -125,12 +264,11 @@ void ProcgenCitiesPanel::OnLayoutBound()
         FindById<ScrollView>("ProcgenCitiesScroll"_sid).Get(),
         FindById<UIElement>("ProcgenCitiesFields"_sid).Get());
 
-    if (auto* regenButton = FindById<Button>("ProcgenCitiesRegenerateButton"_sid).Get())
-    {
-        regenButton->SetOnClick([this](UIEvent&) {
-            RefreshMetrics();
-        });
-    }
+    if (auto* generateButton = FindById<Button>("ProcgenCitiesGenerateButton"_sid).Get())
+        generateButton->SetOnClick([this](UIEvent&) { GenerateInScene(); });
+
+    if (auto* clearButton = FindById<Button>("ProcgenCitiesClearButton"_sid).Get())
+        clearButton->SetOnClick([this](UIEvent&) { ClearGenerated(); });
 
     if (auto* resetButton = FindById<Button>("ProcgenCitiesResetButton"_sid).Get())
     {
@@ -151,6 +289,76 @@ void ProcgenCitiesPanel::OnLayoutBound()
 void ProcgenCitiesPanel::OnLayoutReconciled()
 {
     OnLayoutBound();
+}
+
+void ProcgenCitiesPanel::SetStatus(const std::string& message)
+{
+    if (auto* statusLabel = FindById<Label>("ProcgenCitiesStatus"_sid).Get())
+        statusLabel->SetText(message);
+}
+
+void ProcgenCitiesPanel::GenerateInScene()
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (m_Overrides.ReplacePrevious && m_LastGeneratedRoot.IsValid() && world->IsValid(m_LastGeneratedRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_LastGeneratedRoot;
+        hadOld = m_HasLastGeneratedSnapshot;
+    }
+
+    auto cmd = std::make_unique<GenerateCityCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldSettings = m_LastGeneratedSettings;
+    cmd->OldOverrides = m_LastGeneratedOverrides;
+    cmd->HadOld = hadOld;
+    cmd->NewSettings = *m_Settings;
+    cmd->NewOverrides = m_Overrides;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void ProcgenCitiesPanel::ClearGenerated()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+    {
+        SetStatus("No generated city to clear.");
+        return;
+    }
+
+    auto cmd = std::make_unique<ClearCityCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->TargetRoot = m_LastGeneratedRoot;
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        cmd->RootTransform = *existingXf;
+    cmd->SavedSettings = m_LastGeneratedSettings;
+    cmd->SavedOverrides = m_LastGeneratedOverrides;
+    cmd->CanRegenerate = m_HasLastGeneratedSnapshot;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void ProcgenCitiesPanel::BeginEdit(const std::string& label)
@@ -315,6 +523,7 @@ void ProcgenCitiesPanel::RebuildControls()
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
 
+    BuildSceneOutputSection(*fields);
     BuildRoadSection(*fields);
     BuildBlockLotSection(*fields);
     BuildLaneSection(*fields);
@@ -322,6 +531,58 @@ void ProcgenCitiesPanel::RebuildControls()
     BuildQuadGridSection(*fields);
     BuildModularSection(*fields);
     RefreshMetrics();
+}
+
+void ProcgenCitiesPanel::BuildSceneOutputSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Scene Output & Object Overrides");
+    AddHintLine(body, "Leave slots empty to generate procedural 3D meshes. Assign any Model, Prefab, or Material to replace generated objects.");
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous City", "Replace the last generated city in place instead of spawning another root.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ReplacePrevious = enabled; });
+    }
+
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const std::vector<AssetType> objectTypes = {AssetType::Model, AssetType::Prefab};
+    const std::vector<AssetType> materialTypes = {AssetType::Material};
+
+    InspectorUI::AddAssetFieldRow(&body, "Commercial Building", m_Overrides.CommercialBuildingAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.CommercialBuildingAsset = g; },
+                                  nullptr, "Model or Prefab used in place of generated commercial buildings.");
+    InspectorUI::AddAssetFieldRow(&body, "Residential Building", m_Overrides.ResidentialBuildingAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.ResidentialBuildingAsset = g; },
+                                  nullptr, "Model or Prefab used in place of generated residential buildings.");
+    InspectorUI::AddAssetFieldRow(&body, "Park Prop", m_Overrides.ParkPropAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.ParkPropAsset = g; },
+                                  nullptr, "Optional Model or Prefab placed at the center of each park block.");
+    InspectorUI::AddAssetFieldRow(&body, "Road Material", m_Overrides.RoadMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.RoadMaterialAsset = g; },
+                                  nullptr, "Optional Material override for the generated road network.");
+    InspectorUI::AddAssetFieldRow(&body, "Building Material", m_Overrides.BuildingMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.BuildingMaterialAsset = g; },
+                                  nullptr, "Optional Material override applied to generated buildings.");
+
+    auto scaleRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Replacement Scale", m_Overrides.ReplacementScale, 0.1f, 5.0f,
+        [this](float v) { m_Overrides.ReplacementScale = v; },
+        [this](float v) { m_Overrides.ReplacementScale = v; m_Overrides.Sanitize(); },
+        "Uniform scale multiplier applied to replacement Models and Prefabs.");
+    InspectorDrag::SetupLabelDragSlider(scaleRow.Label, scaleRow.Slider, nullptr, nullptr, m_Overrides.ReplacementScale);
+
+    auto maxBldgRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Max Buildings", static_cast<float>(m_Overrides.MaxBuildings), 10.0f, 200.0f,
+        [this](float v) { m_Overrides.MaxBuildings = static_cast<int>(v + 0.5f); },
+        [this](float v) { m_Overrides.MaxBuildings = static_cast<int>(v + 0.5f); m_Overrides.Sanitize(); },
+        "Maximum number of buildings spawned into the scene.");
+    InspectorDrag::SetupLabelDragSlider(maxBldgRow.Label, maxBldgRow.Slider, nullptr, nullptr, static_cast<float>(m_Overrides.MaxBuildings));
 }
 
 void ProcgenCitiesPanel::BuildRoadSection(UIElement& fields)

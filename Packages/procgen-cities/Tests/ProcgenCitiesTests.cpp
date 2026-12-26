@@ -1,6 +1,15 @@
 #include "ProcgenCitiesPipeline.h"
+#include "ProcgenCitiesSceneBuilder.h"
+
+#include "Components/Rendering/MeshRenderer.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
+#include <filesystem>
 
 #include <algorithm>
 #include <cmath>
@@ -423,6 +432,68 @@ TEST(ProcgenCitiesTests, FullPipelineAndInvalidParameterSanitization)
     EXPECT_GT(result.Metrics.QuadGridFaces, 0u);
     EXPECT_GT(result.Metrics.ModularPieces, 0u);
     EXPECT_TRUE(std::isfinite(result.Metrics.QuadMeanAngleErrorDeg));
+}
+
+TEST(ProcgenCitiesTests, SpawnCityInWorldCreatesRoadsBuildingsAndParks)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-cities-spawn"));
+    ECS::World world;
+    CitySettings settings;
+    settings.Seed = 4242u;
+    settings.Roads.WorldRadius = 110.0f;
+    CitySceneOverrides overrides;
+    overrides.MaxBuildings = 20;
+
+    std::size_t registeredCount = 0;
+    const CitySceneSpawnReport report = SpawnCityInWorld(
+        world, settings, overrides, temp.Path(),
+        [&](const std::vector<std::filesystem::path>& files) { registeredCount = files.size(); },
+        nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_GT(report.RoadSegmentsBuilt, 0);
+    EXPECT_GT(report.BuildingsSpawned, 0);
+    EXPECT_EQ(report.ReplacedBuildingsSpawned, 0);
+    EXPECT_GT(registeredCount, 0u);
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_4242_roads.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_road.material"));
+    EXPECT_FALSE(report.Summary.empty());
+}
+
+TEST(ProcgenCitiesTests, SpawnCityInWorldAppliesCommercialAndResidentialObjectOverrides)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-cities-overrides"));
+    ECS::World world;
+    CitySettings settings;
+    settings.Seed = 4242u;
+    settings.Roads.WorldRadius = 110.0f;
+
+    const GUID commercialGuid = GUID::Generate();
+    const GUID residentialGuid = GUID::Generate();
+    CitySceneOverrides overrides;
+    overrides.CommercialBuildingAsset = commercialGuid;
+    overrides.ResidentialBuildingAsset = residentialGuid;
+    overrides.MaxBuildings = 15;
+
+    const CitySceneSpawnReport report = SpawnCityInWorld(
+        world, settings, overrides, temp.Path(), nullptr, nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_GT(report.BuildingsSpawned, 0);
+    EXPECT_EQ(report.ReplacedBuildingsSpawned, report.BuildingsSpawned);
+
+    int overrideMatches = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>>().Each(
+        [&](ECS::EntityHandle, const Components::MeshRenderer& mr) {
+            const GUID g = mr.modelAssetGuid.ToGuid();
+            if (g == commercialGuid || g == residentialGuid)
+                ++overrideMatches;
+        });
+    EXPECT_EQ(overrideMatches, report.BuildingsSpawned);
+
+    // No per-building OBJ files should be generated when both zones are overridden.
+    for (const auto& file : report.WrittenFiles)
+        EXPECT_EQ(file.filename().string().find("_bldg_"), std::string::npos);
 }
 
 } // namespace

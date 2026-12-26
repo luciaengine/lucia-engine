@@ -1,6 +1,8 @@
 #pragma once
 
+#include "ECS/ECS.h"
 #include "ProcgenCitiesPipeline.h"
+#include "ProcgenCitiesSceneBuilder.h"
 
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "UI/AssetBoundDockPanel.h"
@@ -33,15 +35,22 @@ public:
     void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
 
     const CitySettings& GetSettings() const { return *m_Settings; }
+    const CitySceneOverrides& GetOverrides() const { return m_Overrides; }
     const CityMetrics& GetLastMetrics() const { return m_LastMetrics; }
+
+    void GenerateInScene();
+    void ClearGenerated();
 
 private:
     struct SettingsSnapshotState;
+    struct GenerateCityCommand;
+    struct ClearCityCommand;
 
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void RebuildControls();
     void RefreshMetrics();
+    void SetStatus(const std::string& message);
     void BeginEdit(const std::string& label);
     void CommitEdit();
     void ApplyImmediateEdit(const std::string& label, const CitySettings& nextSettings);
@@ -61,6 +70,7 @@ private:
         int high,
         int* memberPtr,
         const char* tooltip);
+    void BuildSceneOutputSection(UIElement& fields);
     void BuildRoadSection(UIElement& fields);
     void BuildBlockLotSection(UIElement& fields);
     void BuildLaneSection(UIElement& fields);
@@ -69,8 +79,13 @@ private:
     void BuildModularSection(UIElement& fields);
 
     std::shared_ptr<CitySettings> m_Settings;
+    CitySceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     CityMetrics m_LastMetrics;
+    ECS::EntityHandle m_LastGeneratedRoot{};
+    CitySettings m_LastGeneratedSettings{};
+    CitySceneOverrides m_LastGeneratedOverrides{};
+    bool m_HasLastGeneratedSnapshot = false;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 };
