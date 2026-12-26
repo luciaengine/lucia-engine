@@ -305,7 +305,7 @@ void PackageManagerPanel::SetActionStatus(const std::string& text, bool isError)
 void PackageManagerPanel::SetActionStatusAndRefresh(const std::string& text, bool isError)
 {
     SetActionStatus(text, isError);
-    PostAction([this]() { RefreshList(); });
+    PostSafeAction([this]() { RefreshList(); });
 }
 
 void PackageManagerPanel::RunAction(const std::function<bool(std::string& outError)>& action,
@@ -317,7 +317,7 @@ void PackageManagerPanel::RunAction(const std::function<bool(std::string& outErr
     else if (!successText.empty())
         SetActionStatus(successText, false);
     // Defer the rebuild — the click handler runs inside a row being torn down.
-    PostAction([this]() { RefreshList(); });
+    PostSafeAction([this]() { RefreshList(); });
 }
 
 void PackageManagerPanel::OnAddClicked(const std::string& input, PackageImportMode mode)
@@ -325,7 +325,7 @@ void PackageManagerPanel::OnAddClicked(const std::string& input, PackageImportMo
     if (input.empty())
     {
         SetActionStatus("Type a package path or a git URL (git+https://host/repo.git#ref).", true);
-        PostAction([this]() { RefreshList(); });
+        PostSafeAction([this]() { RefreshList(); });
         return;
     }
     if (mode != PackageImportMode::Package)
@@ -912,7 +912,7 @@ void PackageManagerPanel::BuildDetailActions(UIElement& detail, const PackageMan
             if (!confirming)
             {
                 m_ConfirmRemovePackage = name;
-                PostAction([this]() { RefreshList(); });
+                PostSafeAction([this]() { RefreshList(); });
                 return;
             }
             m_ConfirmRemovePackage.clear();
