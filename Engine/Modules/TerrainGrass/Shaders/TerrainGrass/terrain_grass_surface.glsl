@@ -803,7 +803,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     float viewFacing = abs(dot(normalize(sIn.normalWS), normalize(sIn.viewDirWS)));
     float fresnelTips = pow(clamp(1.0 - viewFacing, 0.0, 1.0), 2.2);
-    vec3 lodColor = mix(groundedEnd, tip, smoothstep(0.08, 0.92, fresnelTips));
+    bool distantMeadow = (tp.GrassEnabled & 64u) != 0u;
+    vec3 lodColor = distantMeadow ? tip : mix(groundedEnd, tip, smoothstep(0.08, 0.92, fresnelTips));
     col = mix(col, lodColor, smoothstep(0.15, 0.85, farLod) * 0.85);
     // Hue jitter, at two granularities from ONE authored amount: per-clump moves whole tufts
     // apart, per-blade breaks up the inside of one. Both rotate about the achromatic axis, so they
@@ -862,8 +863,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float groundedRise = GrassBladeGroundedRise(bladeRise, groundingStrength);
     col = mix(wetGroundedEnd, col, groundedRise);
 
-    float terrainFade = smoothstep(0.28, 0.92, farLod);
-    col = mix(col, wetTerrainColor, terrainFade * 0.92);
+    // Resolve sparse blades onto the distant canopy instead of exposing dark soil through it.
+    // Fade stem shadows as the placement thins. Keep the fitted LOD as a lower
+    // bound when the available blade pool is smaller than the authored field.
+    float fieldDistance = length(sIn.viewVectorWS) / max(tp.GrassRange, 1.0);
+    float meadowFade = smoothstep(0.12, mix(0.44, 0.68, clumpRand), fieldDistance);
+    float terrainFade = distantMeadow ? max(meadowFade, farLod) : smoothstep(0.28, 0.92, farLod);
+    vec3 distantColor = mix(wetGroundedEnd, tip * brightness * leafWetAlbedo, 0.88);
+    col = mix(col, distantMeadow ? distantColor : wetTerrainColor, terrainFade * 0.92);
 
     // The blade's OWN normal, turned to face the viewer. Blades are drawn two-sided, so half of
     // them present the face whose normal points away; shading that face on its unflipped normal
@@ -900,6 +907,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Settling here also gives the blade its dark-root, bright-tip structure out of geometry rather
     // than out of a second shade ramp.
     float farSettle = smoothstep(0.0, kGrassNormalSettleRange, farLod);
+    if (distantMeadow)
+        farSettle = max(farSettle, terrainFade);
     float normalSettle = max(farSettle, 1.0 - smoothstep(0.0, kGrassNormalSettleBladeRange, t));
     // How much of the blade's own normal survives here: its form strength, faded out by the settle.
     // Folding the two into one weight is an algebraic identity, not an approximation —
@@ -934,6 +943,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // contact line rather than as shadow.
     o.baseColor = col;
     o.lightVisibility = canopyOcclusion * GrassBladeContactShade(contactRise, farSettle);
+    if (distantMeadow)
+        o.lightVisibility = mix(o.lightVisibility, 1.0 - 0.30 * tp.GrassCanopyOcclusion * vGrassFoot.x, terrainFade);
 #if defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
     GrassLeafLight leaf = GrassBladeLeafLight(o.baseColor, backlightColor, tp.GrassTranslucency, t);
     o.baseColor = leaf.Albedo;
