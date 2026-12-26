@@ -76,7 +76,14 @@ void main()
     float filterRadius = max(vShape.x, 0.45);
     float tone = 1.0;
 
-    if (kind > 2.5)
+    if (kind > 3.5)
+    {
+        float angle = atan(vCoord.y, vCoord.x) + vEffect.z;
+        float edge = 0.83 + 0.09 * sin(3.0 * angle) + 0.06 * cos(5.0 * angle);
+        alpha = (1.0 - smoothstep(0.13, edge, length(vCoord))) * vShape.z;
+        tone = 0.82 + 0.15 * vEffect.w;
+    }
+    else if (kind > 2.5)
     {
         float r = length(vCoord);
         float a = atan(vCoord.y, vCoord.x) + vEffect.z;

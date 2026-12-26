@@ -25,4 +25,10 @@ The system considers up to 32 receivers within 48 m of a camera and builds up to
 
 Fully frozen shallow water stops waves and rejects splashes. Ocean waves flatten visually. The effect leaves physics collision shapes unchanged. Add gameplay colliders separately for walkable ice.
 
+### Windblown powder
+
+Add a **Wind Volume** and enable **Is Global** for scene-wide wind. Try a horizontal direction, speed of 7 m/s, turbulence of 0.8 and gust frequency of 0.5 Hz. Set **Starting depth** to 0.18 m and **Snowfall** to 0 to see loose snow drift across exposed surfaces and fall from the outer branches. Set turbulence to 0 for steady wind without branch releases.
+
+The effect uses the surface height map for drifting powder. Up to four branch releases animate at once. They briefly thin the snow mesh and scatter clumps and grains. This is a visual effect and does not transfer snow mass to the ground.
+
 The simulation runs in memory. Changing **Starting depth** resets the snow depth and prints. Disabling the effect, reducing weight to zero, switching the controlling volume or reopening a scene starts a fresh simulation.

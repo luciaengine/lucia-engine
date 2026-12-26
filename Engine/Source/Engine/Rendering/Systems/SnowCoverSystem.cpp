@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <vector>
+#include <cmath>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -164,6 +165,27 @@ void SnowCoverSystem::Update(ECS::World& world, float32)
         auto mesh = BuildSnowCover(*source, pose->Basis, !mr);
         if (mesh.Indices.empty())
             continue;
+        if (!mr)
+        {
+            // Cache a spread of actual exposed branch positions for gusts.
+            cap.Canopy = true;
+            for (size_t i = 0; i < cap.Branches.size(); ++i)
+            {
+                float best = -1;
+                for (size_t j = 0; j < 9; ++j)
+                {
+                    const size_t sample = 9*i+j;
+                    const auto& v = mesh.Vertices[sample * mesh.Vertices.size() / (9 * cap.Branches.size())];
+                    const auto p = pose->Basis.Transform({v.Position[0], v.Position[1], v.Position[2]});
+                    const float reach = p.x*p.x + p.z*p.z;
+                    if (reach > best)
+                    {
+                        cap.Branches[i] = p;
+                        best = reach;
+                    }
+                }
+            }
+        }
         if (!materials.Registry().Find(material))
         {
             auto doc = MaterialDocument::CreateDefaultPBR("Snow cover");
@@ -192,12 +214,77 @@ void SnowCoverSystem::Update(ECS::World& world, float32)
         world.AddComponentImmediate(cap.Child, renderer);
     }
     caps.EraseIf([&](const ECS::EntityHandle&, Cap& cap)
-                 {
+    {
         if (cap.Seen)
             return false;
         release(cap);
-        return true; });
+        return true;
+    });
+    if (active && (m_Services->HasActiveWeatherWind(id) || m_Gusts.Find(id)))
+    {
+        auto& gusts = m_Gusts.GetOrInsert(id);
+        const float now = m_Services->GetShaderAnimationTimeSeconds();
+        for (auto& event : gusts.Releases)
+        {
+            if (event.w == 0)
+                continue;
+            event.w += now - gusts.LastTime;
+            if (event.w >= 3.4f || event.w < 1)
+                event = {};
+        }
+        // The narrowest crest lasts 230 ms. Probe at 10 Hz while particles
+        // continue moving at render rate, and skip queries when all slots are busy.
+        const bool probe = std::floor(now * 10) != std::floor(gusts.LastTime * 10) &&
+                           m_Services->HasActiveWeatherWind(id);
+        gusts.LastTime = now;
+        for (auto& [host, cap] : caps)
+        {
+            if (!probe || std::none_of(gusts.Releases.begin(), gusts.Releases.end(),
+                                       [](const auto& event) { return event.w == 0; }))
+                break;
+            if (!cap.Canopy || !ownsChild(cap))
+                continue;
+            const auto* pose = world.GetComponent<Components::WorldTransform>(host);
+            if (!pose)
+                continue;
+            const auto& position = pose->Position;
+            const auto index = static_cast<uint64>(std::floor(now)) * 7u + host.Bits();
+            const auto& point = cap.Branches[index % cap.Branches.size()];
+            const float x = static_cast<float>(position.X + point.x);
+            const float y = static_cast<float>(position.Y + point.y);
+            const float z = static_cast<float>(position.Z + point.z);
+            const auto wind = WindVolumeResolver::ResolveAt(world, x, y, z);
+            if (wind.GustFrequency <= 0 || wind.Turbulence <= 0)
+                continue;
+            // Phase the gust front along the wind direction and stagger the
+            // individual branches within it. Release once per passing crest.
+            const float speed = std::hypot(wind.VelocityX, wind.VelocityZ);
+            if (speed * (1 + wind.Turbulence) < 4.0f || speed < 0.1f)
+                continue;
+            const float travel = static_cast<float>((position.X * wind.VelocityX + position.Z * wind.VelocityZ) /
+                                                   (speed * std::max(1.0f, wind.GustScale)));
+            const float cycle = now * std::min(wind.GustFrequency, 1.0f) - travel +
+                                static_cast<float>((host.Bits() * 2654435761u) & 255u) / 512.0f;
+            const auto crest = static_cast<int64>(std::floor(cycle));
+            if (crest == cap.LastGust || cycle - std::floor(cycle) > 0.23f)
+                continue;
+            for (auto& event : gusts.Releases)
+            {
+                if (event.w != 0)
+                    continue;
+                event = {x, y, z, 1};
+                cap.LastGust = crest;
+                break;
+            }
+        }
+        auto updated = *weather;
+        updated.Snow.Releases = gusts.Releases;
+        m_Services->SetWorldWeatherWind(id, updated);
+    }
     if (!active)
+    {
+        m_Gusts.Erase(id);
         m_Caps.Erase(id);
+    }
 }
 } // namespace GameEngine::Engine::Renderer

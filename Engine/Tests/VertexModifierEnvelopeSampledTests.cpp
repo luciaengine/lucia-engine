@@ -53,6 +53,7 @@ const fs::path kRepoRoot = fs::path(GE_RENDERER_REPO_ROOT);
 
 // The modifiers this file samples, relative to the repository root.
 const char* const kProcThreeTreeWind = "Packages/procthreetree/Assets/Shaders/VertexModifiers/procthreetree_wind.glsl";
+const char* const kSnowCover = "Engine/Modules/Rendering/Shaders/VertexModifiers/snow_cover.glsl";
 const char* const kFoliageWind = "Engine/Modules/Rendering/Shaders/VertexModifiers/foliage_wind.glsl";
 
 std::string ReadText(const fs::path& path)
@@ -439,7 +440,50 @@ TEST(VertexModifierEnvelopeSampled, EveryShippedDeclarationHasASampler)
                 declaring.insert(relative);
         }
     }
-    EXPECT_EQ(declaring, (std::set<std::string>{kProcThreeTreeWind, kFoliageWind}));
+    EXPECT_EQ(declaring, (std::set<std::string>{kProcThreeTreeWind, kFoliageWind, kSnowCover}));
+}
+
+TEST(VertexModifierEnvelopeSampled, SnowMeltAndBranchReleaseStayInsideTheDeclaredEnvelope)
+{
+    const std::string modifier = ReadText(kRepoRoot / kSnowCover);
+    const auto declared = ReadDeclaration(modifier, kSnowCover);
+    ASSERT_TRUE(declared.Usable()) << declared.Refusal;
+    const std::string prologue = R"(#version 450
+layout(local_size_x = 64) in;
+#include "Includes/instance_sector.glsl"
+#define HAS_COLOR
+struct InstanceData { mat4 modelMatrix; ivec3 sector; };
+struct SnowLight { vec4 uSnowCover; vec4 uSnowOptics; vec4 uSnowReleases[4]; };
+SnowLight Light;
+vec2 aUV0;
+vec4 aColor;
+)";
+    const std::string sampler = R"(
+layout(std430, set=0, binding=0) buffer SampledBound { uint maxRatioBits; uint sampleCount; };
+void main()
+{
+    uvec3 id = gl_GlobalInvocationID;
+    Light.uSnowCover = vec4(float(id.x) * 0.01, 0, 0, 0);
+    Light.uSnowOptics = vec4(0, 0, 0, 1);
+    for (int i=0; i<4; ++i)
+        Light.uSnowReleases[i] = vec4(0);
+    Light.uSnowReleases[0].w = float(id.y) * 0.125;
+    aUV0 = vec2(float(id.z) * 0.05 - 0.4, float(id.z % 2u));
+    aColor = vec4(float(id.z) / 16.0, float(id.y) / 32.0, 1, 1);
+    InstanceData inst = InstanceData(mat4(1), ivec3(0));
+    vec3 position = vec3(0.1, 0.0, 0.0);
+    vec3 delta = ModifyVertex(position, inst) - position;
+    atomicMax(maxRatioBits, floatBitsToUint(length(delta)));
+    atomicAdd(sampleCount, 1u);
+}
+)";
+    const SampledBound sampled = RunSampler({"snow_cover_sampled_bound",
+        kRepoRoot / "Engine" / "Modules" / "Rendering" / "Shaders", prologue + modifier + sampler, 1, 32, 17});
+    if (!sampled.SkipReason.empty())
+        GTEST_SKIP() << sampled.SkipReason;
+    ASSERT_EQ(sampled.Samples, 64u * 32u * 17u);
+    EXPECT_GT(sampled.MaxRatio, 0.5f);
+    EXPECT_LE(sampled.MaxRatio, declared.Meters);
 }
 
 TEST(VertexModifierEnvelopeSampled, ProcThreeTreeWindStaysInsideItsDeclaredEnvelope)
