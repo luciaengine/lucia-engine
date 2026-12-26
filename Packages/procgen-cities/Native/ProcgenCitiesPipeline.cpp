@@ -90,10 +90,58 @@ CitySettings CircuitSample(CircuitStyle style)
     return settings;
 }
 
+namespace
+{
+// Keep the original freehand anchors in meters. The regular editor solver builds the handles.
+CitySettings DrawingExample(CityPlan plan)
+{
+    static const Mathematics::Vector2 city[] = {
+        {204.37002563f, -6.000002861f}, {189.30218506f, 62.407730103f},
+        {146.60896301f, 117.31854248f}, {83.792198181f, 148.57545471f},
+        {11.793624878f, 154.02818298f}, {-60.269760132f, 137.83349609f},
+        {-126.20830536f, 104.38031006f}, {-177.08808899f, 55.230514526f},
+        {-197.32977295f, -5.9999985695f}, {-177.08808899f, -67.230506897f},
+        {-126.20830536f, -116.3802948f}, {-60.269744873f, -149.83349609f},
+        {11.793640137f, -166.02819824f}, {83.792198181f, -160.57546997f},
+        {146.60894775f, -129.31854248f}, {189.30218506f, -74.407737732f},
+    };
+    static const Mathematics::Vector2 course[] = {
+        {579.69683838f, -82.833106995f}, {526.61981201f, 109.42205811f},
+        {405.8480835f, 265.39599609f}, {228.75198364f, 334.34738159f},
+        {54.362285614f, 104.16201782f}, {-192.00788879f, 308.48919678f},
+        {-386.53921509f, 256.3727417f}, {-526.01037598f, 126.15072632f},
+        {-587.01452637f, -60.421676636f}, {-553.16558838f, -227.79675293f},
+        {-418.96166992f, -297.89785767f}, {-227.47666931f, -272.13165283f},
+        {-53.936721802f, -100.69570923f}, {195.03149414f, -235.05126953f},
+        {395.3727417f, -262.88238525f}, {540.49499512f, -229.09619141f},
+    };
+    const bool district = plan == CityPlan::DrawnCity || plan == CityPlan::EditedCity;
+    auto settings = LoadCityPlan(district ? CityPlan::Downtown : CityPlan::Parkland);
+    settings.Plan = plan;
+    auto& curve = settings.Track;
+    curve.ReferenceRadius = settings.Roads.WorldRadius;
+    const auto& anchors = district ? city : course;
+    curve.Count = std::size(anchors);
+    for (std::size_t i = 0; i < curve.Count; ++i)
+        curve.Knots[i].Position = anchors[i];
+    if (plan == CityPlan::EditedCity)
+        curve.Knots[0].Position = {232.87060547f, -12.785855293f};
+    SmoothTrack(curve);
+    if (plan == CityPlan::RidgePass)
+    {
+        settings.Terrain = TrackTerrain::Hills;
+        settings.BankDegrees = 6.0f;
+    }
+    return settings;
+}
+} // namespace
+
 CitySettings LoadCityPlan(CityPlan plan)
 {
     if (plan >= CityPlan::Count)
         return DowntownSample();
+    if (plan >= CityPlan::DrawnCity)
+        return DrawingExample(plan);
     const auto index = static_cast<std::size_t>(plan);
     const auto& preset = kCityPresets[index];
     auto settings = CircuitSample(preset.Circuit);
@@ -265,22 +313,24 @@ CityGenerationResult GenerateCityPipeline(
     settings.Sanitize();
 
     CityGenerationResult result;
-    if (!settings.TrackOnly() || terrain)
-        result.Roads = GenerateRoadNetwork(settings.Roads, settings.Seed, terrain);
+    // Circuit plans keep their authored footprint. Grade the loop after laying out the district.
+    const TerrainQuery district = settings.RaceCircuit ? TerrainQuery{} : terrain;
+    if (!settings.TrackOnly())
+        result.Roads = GenerateRoadNetwork(settings.Roads, settings.Seed, district);
     // A wide boulevard must reserve its actual carriageway before packing lots.
     settings.Lots.HighwayHalfWidth = std::max(settings.Lots.HighwayHalfWidth,
         settings.Lanes.LaneWidth * settings.Lanes.HighwayLanesPerDirection - settings.Lots.SetbackFront + 0.5f);
     settings.Lots.LocalHalfWidth = std::max(settings.Lots.LocalHalfWidth,
         settings.Lanes.LaneWidth * settings.Lanes.LocalLanesPerDirection - settings.Lots.SetbackFront + 0.5f);
-    result.BlocksAndLots = GenerateBlocksAndLots(result.Roads, settings.Lots, settings.Seed, terrain);
-    // The analytical height field guides zoning only. Standalone buildings sit at grade.
-    if (!terrain)
+    result.BlocksAndLots = GenerateBlocksAndLots(result.Roads, settings.Lots, settings.Seed, district);
+    if (!district)
     {
+        const auto center = terrain && !settings.TrackOnly() ? terrain({0, 0}).Height : 0.0f;
         for (auto& node : result.Roads.Nodes)
-            node.Elevation = 0.0f;
+            node.Elevation = center;
         if (settings.RaceCircuit)
         {
-            AddRaceCircuit(result.Roads, settings);
+            AddRaceCircuit(result.Roads, settings, terrain);
             if (settings.Circuit == CircuitStyle::CityCircuit)
                 AddStreetFronts(result, settings);
         }

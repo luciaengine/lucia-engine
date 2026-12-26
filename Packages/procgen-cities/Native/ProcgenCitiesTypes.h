@@ -537,6 +537,10 @@ enum class CityPlan : std::uint8_t
     Civic,
     WestEnd,
     Greenbelt,
+    DrawnCity,
+    EditedCity,
+    DrawnTrack,
+    RidgePass,
     Count
 };
 
@@ -570,8 +574,15 @@ struct TrackSpline
     bool operator==(const TrackSpline&) const = default;
 };
 
+enum class TrackTerrain : std::uint8_t { Flat, Scene, Hills };
+
 struct CitySettings
 {
+    TrackTerrain Terrain = TrackTerrain::Flat;
+    float BankDegrees = 0.0f;
+    float GradePercent = 6.0f;
+    float TunnelDepth = 9.0f;
+    float CutFalloff = 10.0f;
     TrackSpline Track;
     std::uint32_t Seed = 2026u;
     CityPlan Plan = CityPlan::Downtown;
@@ -602,6 +613,10 @@ struct CitySettings
             Plan = CityPlan::Downtown;
         if (Surface >= RoadSurface::Count)
             Surface = RoadSurface::Asphalt;
+        BankDegrees = ClampFinite(BankDegrees, 0.0f, 12.0f, 0.0f);
+        GradePercent = ClampFinite(GradePercent, 1.0f, 12.0f, 6.0f);
+        TunnelDepth = ClampFinite(TunnelDepth, 0.0f, 30.0f, 9.0f);
+        CutFalloff = ClampFinite(CutFalloff, 3.0f, 30.0f, 10.0f);
         Wear = ClampFinite(Wear, 0.0f, 1.0f, 0.35f);
         VergeOffset = ClampFinite(VergeOffset, 0.0f, 20.0f, 0.0f);
         for (auto& density : Coverage)

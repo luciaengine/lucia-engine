@@ -903,7 +903,119 @@ std::string_view CheckTrack(const TrackSpline& spline, const CitySettings& setti
     return {};
 }
 
-void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings)
+float RidgeHeight(const Point& p)
+{
+    const float ridge = (p.x + 185.0f + 32.0f * std::sin(p.y * 0.01f)) / 37.0f;
+    return 7.0f * std::sin(p.x * 0.009f) + 4.0f * std::sin(p.y * 0.016f) +
+           25.0f * std::exp(-ridge * ridge);
+}
+
+namespace
+{
+// Work in arc order, never array order across the seam. The lower envelope
+// of admissible uphill grades cuts through ridges instead of cresting them.
+void GradeCircuit(RoadGraph& graph, std::uint32_t first, const CitySettings& settings, const TerrainQuery& terrain)
+{
+    const auto count = graph.Nodes.size() - first;
+    if (count < 4)
+        return;
+    auto node = [&](std::size_t i) -> RoadNode& { return graph.Nodes[first + i % count]; };
+    std::vector<float> grade(count), bank(count), lengths(count), weight(count, 1.0f);
+    const float maxSlope = settings.GradePercent / 100;
+    const float maxBank = std::tan(settings.BankDegrees * kDegToRad);
+    const auto center = first ? graph.Nodes.front().Elevation : 0.0f;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto& current = node(i);
+        const auto incoming = current.Position - node(i + count - 1).Position;
+        const auto outgoing = node(i + 1).Position - current.Position;
+        lengths[i] = Length2(outgoing);
+        const float turn = 2 * Cross2(incoming, outgoing) /
+            std::max(0.001f, Length2(incoming) * lengths[i] * Length2(incoming + outgoing));
+        bank[i] = maxBank * std::clamp(turn * 85.0f, -1.0f, 1.0f);
+        const float height = terrain ? QueryTerrainSafe(terrain, current.Position).Height :
+            settings.Terrain == TrackTerrain::Hills ? RidgeHeight(current.Position) : 0.0f;
+        current.CutDepth = height;
+        grade[i] = height;
+        if (first)
+        {
+            // Reserve a level apron at the four feeder intersections.
+            const auto quarter = count / 4;
+            const auto step = std::min(i % quarter, quarter - i % quarter);
+            const float u = Math::Clamp01((step * lengths[i] - 12) / 80);
+            weight[i] = u * u * (3 - 2 * u);
+            const float limit = maxSlope * std::max(0.0f, Length2(current.Position) - settings.Roads.WorldRadius);
+            grade[i] = std::clamp(height, center - limit, center + limit);
+        }
+    }
+    for (std::size_t j = 0; j < 2 * count; ++j)
+    {
+        const auto i = j % count;
+        const auto next = (i + 1) % count;
+        grade[next] = std::min(grade[next], grade[i] + maxSlope * lengths[i]);
+    }
+    for (std::size_t j = 2 * count; j > 0; --j)
+    {
+        const auto i = (j - 1) % count;
+        grade[i] = std::min(grade[i], grade[(i + 1) % count] + maxSlope * lengths[i]);
+    }
+    // Smooth both the vertical curves and the transitions into banked corners.
+    std::vector<float> buffer(count);
+    auto smooth = [&](std::vector<float>& values) {
+        for (std::size_t i = 0; i < count; ++i)
+            buffer[i] = (values[(i + count - 1) % count] + 2 * values[i] + values[(i + 1) % count]) * 0.25f;
+        values.swap(buffer);
+    };
+    for (int pass = 0; pass < 60; ++pass)
+    {
+        smooth(grade);
+        if (pass < 18)
+            smooth(bank);
+    }
+    // A flat intersection can otherwise introduce a steeper climb than the road
+    // it joins. Scale each approach pair about its common level, preserving both
+    // the apron and the smooth crest between them.
+    if (first)
+    {
+        const auto quarter = count / 4;
+        for (std::size_t i = 0; i < count; ++i)
+            grade[i] = (grade[i] - center) * weight[i];
+        for (std::size_t begin = 0; begin < count; begin += quarter)
+        {
+            float scale = 1.0f;
+            float previous = 0;
+            for (std::size_t i = begin; i < begin + quarter; ++i)
+            {
+                const float slope = (grade[(i + 1) % count] - grade[i]) / std::max(lengths[i], 0.01f);
+                scale = std::min(scale, maxSlope / std::max(0.001f, std::abs(slope)));
+                // Limit vertical acceleration over the crest at race pace.
+                scale = std::min(scale, 0.0015f * lengths[i] / std::max(0.0001f, std::abs(slope - previous)));
+                previous = slope;
+            }
+            for (std::size_t i = begin; i < begin + quarter; ++i)
+                grade[i] = center + grade[i] * scale;
+        }
+    }
+    const auto start = graph.Segments.size() - count;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto& current = node(i);
+        current.Elevation = grade[i];
+        current.CrossSlope = bank[i] * weight[i];
+        current.CutDepth -= current.Elevation;
+    }
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        // Require continuous cover. A lone deep sample is an open cut.
+        const float depth = std::max(7.5f, settings.TunnelDepth);
+        graph.Segments[start + i].Tunnel = settings.TunnelDepth > 0 && weight[i] == 1 &&
+            node(i).CutDepth >= depth && node(i + 1).CutDepth >= depth &&
+            (node(i + count - 1).CutDepth >= depth || node(i + 2).CutDepth >= depth);
+    }
+}
+} // namespace
+
+void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings, const TerrainQuery& terrain)
 {
     const auto points = settings.Track.Count ? SampleTrack(EditableTrack(settings), settings.TrackOnly() ? 448 : 256) :
                         CoursePoints(settings.Roads.WorldRadius, settings.Circuit, settings.Plan);
@@ -936,6 +1048,8 @@ void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings)
         AddSegment(graph, first + i, next, RoadTier::Highway);
         graph.Segments.back().Circuit = true;
     }
+    if (terrain || settings.Terrain == TrackTerrain::Hills || settings.BankDegrees > 0)
+        GradeCircuit(graph, first, settings, terrain);
     RebuildAdjacency(graph);
 }
 

@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,9 @@ class World;
 namespace GameEngine::ProcgenCities
 {
 
+struct CourseTerrainSnapshot;
+TerrainQuery OriginalCourseTerrain(const std::shared_ptr<const CourseTerrainSnapshot>& snapshot);
+
 // User-configurable object/material replacements and spawn options for creating a 3D city in the active scene.
 struct CitySceneOverrides
 {
@@ -36,6 +40,8 @@ struct CitySceneOverrides
     float ReplacementScale = 1.0f;
     int MaxBuildings = 160;
     bool ReplacePrevious = true;
+    // Keep the uncut surface for in-place generation and undo. Never sample the cut as a new hill.
+    std::shared_ptr<const CourseTerrainSnapshot> OriginalTerrain;
 
     bool operator==(const CitySceneOverrides&) const = default;
     void Sanitize();
@@ -44,6 +50,7 @@ struct CitySceneOverrides
 struct CitySceneSpawnReport
 {
     ECS::EntityHandle RootEntity{};
+    std::shared_ptr<const CourseTerrainSnapshot> OriginalTerrain;
     int RoadSegmentsBuilt = 0;
     int BuildingsSpawned = 0;
     int ReplacedBuildingsSpawned = 0;

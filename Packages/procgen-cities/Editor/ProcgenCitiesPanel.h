@@ -52,6 +52,7 @@ private:
     void OnLayoutReconciled() override;
     void ApplyPreset(CityPlan plan);
     void RebuildControls();
+    void BuildTerrainSection(UIElement& fields);
     void BuildSurfaceSection(UIElement& fields);
     void BuildVergeSection(UIElement& fields);
     void RefreshMetrics();

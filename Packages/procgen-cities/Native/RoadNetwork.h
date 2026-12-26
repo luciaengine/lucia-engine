@@ -15,6 +15,8 @@ struct RoadNode
     std::uint32_t Id = 0;
     Mathematics::Vector2 Position;
     float Elevation = 0.0f;
+    float CrossSlope = 0.0f; // Rise per meter toward CircuitRight.
+    float CutDepth = 0.0f;
     bool IsIntersection = false;
     std::vector<std::uint32_t> SegmentIds;
     Mathematics::Vector2 CircuitRight{0.0f, 0.0f};
@@ -28,6 +30,7 @@ struct RoadSegment
     RoadTier Tier = RoadTier::Local;
     bool OneWay = false;
     bool Circuit = false;
+    bool Tunnel = false;
 };
 
 struct RoadGraph
@@ -78,7 +81,8 @@ std::string_view CheckTrack(const TrackSpline& spline, const CitySettings& setti
 void SmoothTrack(TrackSpline& spline);
 bool SplitTrackBend(TrackSpline& spline, std::size_t index, float t);
 
-void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings);
+float RidgeHeight(const Mathematics::Vector2& position);
+void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings, const TerrainQuery& terrain = {});
 
 // Splits crossing segments and snaps/merges close nodes within snapRadius.
 void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius);

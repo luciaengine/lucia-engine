@@ -113,3 +113,19 @@
 .city-preset-Greenbelt {
     background-image: url("procgen-cities:UI/Presets/Greenbelt.png");
 }
+
+.city-preset-DrawnCity {
+    background-image: url("procgen-cities:UI/Presets/DrawnCity.png");
+}
+
+.city-preset-EditedCity {
+    background-image: url("procgen-cities:UI/Presets/EditedCity.png");
+}
+
+.city-preset-DrawnTrack {
+    background-image: url("procgen-cities:UI/Presets/DrawnTrack.png");
+}
+
+.city-preset-RidgePass {
+    background-image: url("procgen-cities:UI/Presets/RidgePass.png");
+}

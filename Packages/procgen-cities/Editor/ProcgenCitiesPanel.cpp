@@ -88,7 +88,7 @@ public:
     {
         if (m_Plan != Settings->Plan || !Settings->RaceCircuit)
         {
-            m_Mode = Mode::View;
+            m_Mode = Settings->RaceCircuit && Settings->Plan >= CityPlan::DrawnCity ? Mode::Edit : Mode::View;
             m_Selected = 0;
         }
         m_Plan = Settings->Plan;
@@ -372,7 +372,9 @@ private:
             const bool ghost = m_Mode == Mode::Draw || !m_Preview.empty();
             const auto weight = road.Circuit && m_Mode != Mode::View ? 2.5f * ctx.ContentScale :
                                 std::max(ctx.ContentScale, size * scale);
-            line(a, b, weight, road.Circuit && !ghost ? circuit : roads);
+            const bool tunnel = road.Tunnel && !ghost;
+            line(a, b, tunnel ? 5 * ctx.ContentScale : weight,
+                 tunnel ? color("--city-handle"_sid) : road.Circuit && !ghost ? circuit : roads);
             if (road.Circuit && sample++ == 32)
             {
                 const auto normal = PerpLeft(NormalizeOr2(b - a, {1, 0})) * (7.0f * ctx.ContentScale);
@@ -558,6 +560,7 @@ struct ProcgenCitiesPanel::GenerateCityCommand final : public Editor::IEditorCom
     {
         ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
         const CitySceneSpawnReport report = ExecuteCitySpawn(NewSettings, NewOverrides, RootTransform);
+        NewOverrides.OriginalTerrain = report.OriginalTerrain;
         SpawnedRoot = report.RootEntity;
         if (!SpawnedRoot.IsValid())
         {
@@ -573,6 +576,8 @@ struct ProcgenCitiesPanel::GenerateCityCommand final : public Editor::IEditorCom
             Panel->m_LastGeneratedSettings = NewSettings;
             Panel->m_LastGeneratedOverrides = NewOverrides;
             Panel->m_HasLastGeneratedSnapshot = SpawnedRoot.IsValid();
+            if (NewOverrides.OriginalTerrain)
+                Panel->RefreshMetrics();
             Panel->SetStatus(report.Summary);
         }
     }
@@ -765,7 +770,7 @@ void ProcgenCitiesPanel::OnLayoutBound()
     trackButton("TrackRemove"_sid, [](CityPlanView& map) { map.RemovePoint(); });
     trackButton("TrackReset"_sid, [this](CityPlanView& map) {
         auto next = *m_Settings;
-        next.Track = {};
+        next.Track = LoadCityPlan(next.Plan).Track;
         map.SetMode(Mode::View);
         ApplyImmediateEdit("Reset track shape", next);
     });
@@ -861,6 +866,8 @@ void ProcgenCitiesPanel::GenerateInScene()
     cmd->HadOld = hadOld;
     cmd->NewSettings = *m_Settings;
     cmd->NewOverrides = m_Overrides;
+    if (hadOld && m_Settings->Terrain == TrackTerrain::Scene)
+        cmd->NewOverrides.OriginalTerrain = m_LastGeneratedOverrides.OriginalTerrain;
 
     if (m_Undo)
         m_Undo->Execute(std::move(cmd));
@@ -1055,7 +1062,7 @@ void ProcgenCitiesPanel::RefreshTrackTools()
     if (auto* remove = FindById<Button>("TrackRemove"_sid).Get())
         remove->SetEnabled(map->CanRemove());
     if (auto* reset = FindById<Button>("TrackReset"_sid).Get())
-        reset->SetEnabled(m_Settings->Track.Count != 0);
+        reset->SetEnabled(m_Settings->Track != LoadCityPlan(m_Settings->Plan).Track);
     if (auto* help = FindById<Label>("CityPlanHelp"_sid).Get())
     {
         if (draw)
@@ -1072,17 +1079,28 @@ void ProcgenCitiesPanel::RefreshTrackTools()
 
 void ProcgenCitiesPanel::RefreshMetrics()
 {
-    auto preview = GenerateCityPipeline(*m_Settings);
+    const bool terrain = m_Settings->RaceCircuit && m_Settings->Terrain == TrackTerrain::Scene;
+    const auto heights = terrain && m_Overrides.ReplacePrevious && m_LastGeneratedRoot.IsValid()
+        ? OriginalCourseTerrain(m_LastGeneratedOverrides.OriginalTerrain) : TerrainQuery{};
+    auto preview = GenerateCityPipeline(*m_Settings, heights);
     m_LastMetrics = preview.Metrics;
     const auto count = std::min(m_LastMetrics.Buildings, static_cast<std::size_t>(m_Overrides.MaxBuildings));
     float tallest = 0.0f;
     for (std::size_t i = 0; i < count; ++i)
         tallest = std::max(tallest, preview.Buildings[i].TotalHeight);
     float distance = 0.0f;
+    float covered = 0.0f;
     for (const auto& road : preview.Roads.Segments)
     {
         if (road.Circuit)
-            distance += Distance2(preview.Roads.Nodes[road.StartNode].Position, preview.Roads.Nodes[road.EndNode].Position);
+        {
+            const auto& a = preview.Roads.Nodes[road.StartNode];
+            const auto& b = preview.Roads.Nodes[road.EndNode];
+            const float length = std::hypot(Distance2(a.Position, b.Position), a.Elevation - b.Elevation);
+            distance += length;
+            if (road.Tunnel)
+                covered += length;
+        }
     }
     if (auto* dropdown = FindById<Dropdown>("CityPreset"_sid).Get())
         dropdown->SetSelectedIndexWithoutNotify(static_cast<int>(m_Settings->Plan));
@@ -1103,7 +1121,8 @@ void ProcgenCitiesPanel::RefreshMetrics()
         if (trackOnly)
             stats->SetText(length + " lap  ·  " +
                            FormatFixed(std::max(9.0f, 2.0f * m_Settings->Lanes.HighwayLanesPerDirection *
-                                             m_Settings->Lanes.LaneWidth), 1) + " m wide  ·  Closed circuit");
+                                             m_Settings->Lanes.LaneWidth), 1) + " m wide  ·  " +
+                           (covered > 0 ? FormatFixed(covered, 0) + " m in tunnels" : "Closed circuit"));
         else
             stats->SetText((distance > 0.0f ? length + "  ·  " : "") + std::to_string(m_LastMetrics.ResidentialBlocks) + " residential  ·  " +
                        std::to_string(m_LastMetrics.CommercialBlocks) + " commercial  ·  " +
@@ -1112,6 +1131,8 @@ void ProcgenCitiesPanel::RefreshMetrics()
     }
     if (!error.empty())
         SetStatus(std::string(error));
+    else if (terrain && !heights)
+        SetStatus("Generate to sample scene terrain and preview tunnel locations.");
     else if (trackOnly)
     {
         const std::string plan = kCityPresets[static_cast<std::size_t>(m_Settings->Plan)].Label;
@@ -1177,12 +1198,15 @@ void ProcgenCitiesPanel::RebuildControls()
                        &m_Settings->Lanes.LaneWidth, "Width of each lane. The circuit has a minimum width of 9 meters.");
         AddIntSlider(body, "Lanes Per Side", m_Settings->Lanes.HighwayLanesPerDirection, 1, 3,
                      &m_Settings->Lanes.HighwayLanesPerDirection, "Expand the running surface on both sides.");
+        BuildTerrainSection(*fields);
         BuildSurfaceSection(*fields);
         BuildVergeSection(*fields);
         RefreshMetrics();
         return;
     }
     BuildRoadSection(*fields);
+    if (m_Settings->RaceCircuit)
+        BuildTerrainSection(*fields);
     BuildSurfaceSection(*fields);
     if (m_Settings->RaceCircuit)
         BuildVergeSection(*fields);
@@ -1193,6 +1217,46 @@ void ProcgenCitiesPanel::RebuildControls()
     BuildQuadGridSection(*fields);
     BuildModularSection(*fields);
     RefreshMetrics();
+}
+
+void ProcgenCitiesPanel::BuildTerrainSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Terrain and banking");
+    std::vector<Dropdown::Option> options;
+    for (const auto* name : {"Flat", "Scene terrain", "Hills"})
+    {
+        Dropdown::Option option{};
+        option.value = name;
+        option.label = name;
+        options.push_back(std::move(option));
+    }
+    auto* source = InspectorUI::AddDropdownRow(&body, "Terrain", options, static_cast<int>(m_Settings->Terrain),
+                                              "Use a flat base, grade the loaded terrain, or build a hillside course.");
+    source->SetId("CourseTerrain");
+    source->SetMode(Dropdown::Mode::Ui);
+    source->SetOnValueChanged([this, source](const std::string&) {
+        CitySettings next = *m_Settings;
+        next.Terrain = static_cast<TrackTerrain>(source->GetSelectedIndex());
+        ApplyImmediateEdit("Change course terrain", next);
+        PostSafeAction([alive = m_Alive, this] {
+            if (*alive)
+                RebuildControls();
+        });
+    });
+    AddFloatSlider(body, "Bank (degrees)", m_Settings->BankDegrees, 0, 12, &m_Settings->BankDegrees,
+                   "Raise the outside edge of each corner. Straights and intersections stay level across the road.");
+    if (m_Settings->Terrain == TrackTerrain::Flat)
+        return;
+    if (m_Settings->Terrain == TrackTerrain::Scene)
+        AddHintLine(body, "Generate samples the loaded terrain and adds a removable road cut. Keep the loop inside the terrain.");
+    else
+        AddHintLine(body, "Gold sections of the loop pass through tunnels.");
+    AddFloatSlider(body, "Max Grade (%)", m_Settings->GradePercent, 1, 12, &m_Settings->GradePercent,
+                   "Limit climbs and descents. Lower grades cut deeper into hills.");
+    AddFloatSlider(body, "Cut Falloff (m)", m_Settings->CutFalloff, 3, 30, &m_Settings->CutFalloff,
+                   "Distance to blend the road bed into the hillside.");
+    AddFloatSlider(body, "Tunnel Depth (m)", m_Settings->TunnelDepth, 0, 30, &m_Settings->TunnelDepth,
+                   "Cover deep cuts with tunnels. Zero leaves all cuts open. The minimum cover depth is 7.5 meters.");
 }
 
 void ProcgenCitiesPanel::BuildSurfaceSection(UIElement& fields)

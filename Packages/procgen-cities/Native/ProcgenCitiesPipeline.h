@@ -43,6 +43,10 @@ inline constexpr std::array kCityPresets{
     CityPreset{"Civic", "Civic Center", "Office blocks on a formal axis", CircuitStyle::Downtown, RoadSurface::Concrete},
     CityPreset{"WestEnd", "West End", "Large residential blocks and winding roads", CircuitStyle::Downtown, RoadSurface::Asphalt},
     CityPreset{"Greenbelt", "Greenbelt", "A leafy district with extra park space", CircuitStyle::Downtown, RoadSurface::Pavers},
+    CityPreset{"DrawnCity", "Drawn City", "Freehand loop with four city entrances", CircuitStyle::Downtown, RoadSurface::Asphalt},
+    CityPreset{"EditedCity", "Edited City", "The same loop with a wider east bend", CircuitStyle::Downtown, RoadSurface::Asphalt},
+    CityPreset{"DrawnTrack", "Drawn Track", "A long course with two sweeping bends", CircuitStyle::RaceTrack, RoadSurface::Race},
+    CityPreset{"RidgePass", "Ridge Pass", "Banked corners, hillside cuts and tunnels", CircuitStyle::RaceTrack, RoadSurface::Race},
 };
 static_assert(kCityPresets.size() == static_cast<std::size_t>(CityPlan::Count));
 

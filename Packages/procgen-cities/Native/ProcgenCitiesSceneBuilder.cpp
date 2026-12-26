@@ -20,6 +20,13 @@
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Scene/PrefabAuthoring.h"
+#include "Components/Spline/SplineComponent.h"
+#include "Components/Terrain/TerrainModifierEffects.h"
+#include "Components/Terrain/TerrainModifierVolume.h"
+#include "SplineECS/SplineService.h"
+#include "Terrain/Heightfield.h"
+#include "TerrainECS/SurfaceHeightQuery.h"
+#include "TerrainECS/TerrainRoutePolyline.h"
 #include "Types/Fnv1a.h"
 
 #include <clipper2/clipper.h>
@@ -38,6 +45,29 @@
 
 namespace GameEngine::ProcgenCities
 {
+struct CourseTerrainSnapshot
+{
+    ECS::EntityHandle Terrain;
+    Mathematics::WorldPosition Origin;
+    Mathematics::Vector3 Forward;
+    Terrain::HeightfieldData Field;
+    float Radius = 0;
+
+    float Height(Mathematics::Vector2 p) const
+    {
+        if (std::abs(p.x) > Radius || std::abs(p.y) > Radius)
+            return std::numeric_limits<float>::quiet_NaN();
+        return Field.SampleBilinear(0.5f + p.x / (2 * Radius), 0.5f + p.y / (2 * Radius));
+    }
+};
+
+TerrainQuery OriginalCourseTerrain(const std::shared_ptr<const CourseTerrainSnapshot>& snapshot)
+{
+    if (!snapshot)
+        return {};
+    return [snapshot](Mathematics::Vector2 p) { return TerrainSample{snapshot->Height(p), 0}; };
+}
+
 namespace
 {
 
@@ -69,6 +99,12 @@ std::string MakePbrMaterialJson(const std::string& name, float r, float g, float
     doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
     doc.properties["roughness"] = roughness;
     doc.properties["metallic"] = metallic;
+    if (name == "reflectors")
+    {
+        doc.properties["emissive"] = std::vector<float>{r, g, b};
+        doc.properties["emissionLuminance"] = 230.0f;
+        doc.properties["emissiveExposureWeight"] = 0.0f;
+    }
     if (!texture.empty())
     {
         doc.texturePaths["albedoMap"] = texture;
@@ -260,8 +296,13 @@ struct StreetMesh
     std::filesystem::path Model;
     std::filesystem::path Material;
 
+    std::function<float(Mathematics::Vector2)> Height;
+
     void Face(Mathematics::Vector3 a, Mathematics::Vector3 b, Mathematics::Vector3 c, Mathematics::Vector3 d)
     {
+        if (Height)
+            for (auto* point : {&a, &b, &c, &d})
+                point->y += Height({point->x, point->z});
         for (const auto& point : {a, b, c, d})
             ExpandBounds(Min, Max, point);
         const auto normal = Mathematics::Vector3::Cross(b - a, c - a).NormalizeOr({0, 1, 0});
@@ -280,6 +321,12 @@ struct StreetMesh
     // use a single tip and underside instead of exporting two strips of separate quads.
     void PineTier(Mathematics::Vector2 center, float bottom, float top, float radius)
     {
+        if (Height)
+        {
+            const float ground = Height(center);
+            bottom += ground;
+            top += ground;
+        }
         constexpr std::uint32_t kSides = 6;
         const auto first = Writer.VertexCount + 1;
         auto vertex = [&](float dx, float dz, float height, Mathematics::Vector3 normal) {
@@ -337,6 +384,291 @@ float RoadHalfWidth(RoadTier tier, const LaneGraphParams& lanes)
         (highway ? lanes.HighwayLanesPerDirection : lanes.LocalLanesPerDirection));
 }
 
+// The same section is used by pavement, collision, earthworks and the terrain modifier.
+struct CourseSurface
+{
+    using Point = Mathematics::Vector2;
+    const RoadGraph& Graph;
+    const CitySettings& Settings;
+    float Half;
+    float District;
+    TerrainECS::RoutePolyline Bed;
+    std::vector<const RoadSegment*> Loop;
+    std::vector<const RoadSegment*> Approaches;
+
+    CourseSurface(const RoadGraph& graph, const CitySettings& settings)
+        : Graph(graph), Settings(settings), Half(RoadHalfWidth(RoadTier::Highway, settings.Lanes)),
+          District(settings.TrackOnly() || graph.Nodes.empty() ? 0.0f : graph.Nodes.front().Elevation)
+    {
+        std::vector<TerrainECS::RouteStation> stations;
+        for (const auto& road : graph.Segments)
+        {
+            if (!road.Circuit)
+            {
+                if (LengthSquared2(graph.Nodes[road.EndNode].CircuitRight) > 0)
+                    Approaches.push_back(&road);
+                continue;
+            }
+            const auto& a = graph.Nodes[road.StartNode];
+            Loop.push_back(&road);
+            stations.push_back({a.Position.x, a.Position.y, a.Elevation - std::abs(a.CrossSlope) * (Half + 2) - 0.55f,
+                                Half + 3.0f});
+        }
+        if (!stations.empty())
+        {
+            stations.push_back(stations.front());
+            TerrainECS::BuildRoutePolyline(std::move(stations), settings.CutFalloff, Bed);
+        }
+    }
+
+    float Pavement(Point point) const
+    {
+        float nearest = (Half + 25) * (Half + 25);
+        float y = District;
+        for (const auto* road : Loop)
+        {
+            const auto& a = Graph.Nodes[road->StartNode];
+            const auto& b = Graph.Nodes[road->EndNode];
+            const auto edge = b.Position - a.Position;
+            const float t = Math::Clamp01(Dot2(point - a.Position, edge) / std::max(0.001f, LengthSquared2(edge)));
+            const auto offset = point - (a.Position + edge * t);
+            const float d = LengthSquared2(offset);
+            if (d >= nearest)
+                continue;
+            nearest = d;
+            const auto normal = Mathematics::Lerp(a.CircuitRight, b.CircuitRight, t);
+            y = std::lerp(a.Elevation, b.Elevation, t) + Dot2(offset, normal) * std::lerp(a.CrossSlope, b.CrossSlope, t);
+        }
+        return y;
+    }
+
+    float Ground(Point p, float natural) const
+    {
+        const auto sample = TerrainECS::ClosestStationXZ(Bed, p.x, p.y);
+        const float u = Math::Clamp01(-sample.DistanceFromEdge() / Settings.CutFalloff);
+        const float ground = std::lerp(sample.Height, natural, u * u * (3 - 2 * u));
+        if (Settings.TrackOnly())
+            return ground;
+        float clearance = Length2(p) - Settings.Roads.WorldRadius;
+        for (const auto* road : Approaches)
+        {
+            const auto a = Graph.Nodes[road->StartNode].Position;
+            const auto line = Graph.Nodes[road->EndNode].Position - a;
+            const float t = Math::Clamp01(Dot2(p - a, line) / std::max(LengthSquared2(line), 0.001f));
+            clearance = std::min(clearance, Length2(p - a - line * t) - Half - 2);
+        }
+        const float fade = Math::Clamp01(clearance / 8);
+        return std::lerp(District - 0.08f, ground, fade);
+    }
+};
+
+void BuildCourseGround(const CourseSurface& surface, StreetMesh& earth)
+{
+    float minX, minZ, maxX, maxZ;
+    TerrainECS::RoutePolylineBoundsXZ(surface.Bed, 85, minX, minZ, maxX, maxZ);
+    float radius = 0;
+    for (const auto& node : surface.Graph.Nodes)
+        radius = std::max(radius, Length2(node.Position));
+    const float step = std::max(3.0f, std::max(maxX - minX, maxZ - minZ) / 448);
+    auto point = [&](float x, float z) {
+        const float y = surface.Settings.Terrain == TrackTerrain::Hills ? RidgeHeight({x, z}) : 0.0f;
+        const float fade = Math::Clamp01((std::hypot(x, z) - radius - 25.0f) / 34.0f);
+        return Mathematics::Vector3(x, std::lerp(surface.Ground({x, z}, y), -1.0f, fade), z);
+    };
+    // Continue the low ground all the way to the surrounding foothills.
+    const float limit = radius + 100;
+    for (float z = -limit; z < limit; z += step)
+    {
+        auto a = point(-limit, z);
+        auto b = point(-limit, z + step);
+        for (float x = -limit; x < limit; x += step)
+        {
+            const auto c = point(x + step, z + step);
+            const auto d = point(x + step, z);
+            earth.Face(a, b, c, d);
+            a = d;
+            b = c;
+        }
+    }
+}
+
+void BuildCourseSections(const CourseSurface& surface, StreetMesh& shoulders, StreetMesh& lining,
+                         StreetMesh& cover, StreetMesh& reflectors)
+{
+    const auto& loop = surface.Loop;
+    const float half = surface.Half;
+    for (std::size_t i = 0; i < loop.size(); ++i)
+    {
+        const auto& road = *loop[i];
+        const auto& a = surface.Graph.Nodes[road.StartNode];
+        const auto& b = surface.Graph.Nodes[road.EndNode];
+        auto section = [](const RoadNode& n, float side, float lift) {
+            const auto p = n.Position + n.CircuitRight * side;
+            return Mathematics::Vector3(p.x, n.Elevation + side * n.CrossSlope + lift, p.y);
+        };
+        auto skin = [&](StreetMesh& mesh, float x, float y, float u, float v) {
+            const auto p = section(a, x, y), q = section(b, x, y);
+            const auto r = section(b, u, v), s = section(a, u, v);
+            mesh.Face(p, q, r, s);
+            mesh.Face(s, r, q, p);
+        };
+        for (float side : {-1.0f, 1.0f})
+        {
+            const float edge = side * (half + 1.7f);
+            skin(shoulders, side * half, 0, edge, 0);
+            skin(shoulders, edge, 0, side * (half + 3.0f), -1.0f - half * 0.45f);
+        }
+        if (!road.Tunnel)
+            continue;
+
+        // A cut-and-cover tunnel restores the ridge above the excavated road bed.
+        const bool entrance = !loop[(i + loop.size() - 1) % loop.size()]->Tunnel;
+        const bool exit = !loop[(i + 1) % loop.size()]->Tunnel;
+        const float span = half + 2.0f;
+        for (float side : {-1.0f, 1.0f})
+        {
+            const float wall = span * side;
+            skin(lining, wall, -1.2f, wall, 5.3f);
+            skin(reflectors, wall - side * 0.025f, 1.25f, wall - side * 0.025f, 1.42f);
+            if (i % 2 == 0)
+                skin(reflectors, side * (half - 0.4f), 5.24f, side * (half + 0.15f), 5.24f);
+            const float outside = side * (span + surface.Settings.CutFalloff + 2.0f);
+            const auto lower = [&](const RoadNode& n) {
+                return section(n, outside, -outside * n.CrossSlope - 3.0f);
+            };
+            const auto p = section(a, wall, 6), q = section(b, wall, 6);
+            cover.Face(p, lower(a), lower(b), q);
+            cover.Face(q, lower(b), lower(a), p);
+            // Close each portal against the embankment, including the downhill side.
+            auto wing = [&](const RoadNode& n) {
+                const auto top = section(n, wall, 6);
+                const auto base = section(n, wall, -2);
+                const auto end = section(n, outside, -6);
+                lining.Face(top, lower(n), end, base);
+                lining.Face(base, end, lower(n), top);
+            };
+            if (entrance)
+                wing(a);
+            if (exit)
+                wing(b);
+        }
+        for (int step = 0; step < 12; ++step)
+        {
+            auto arch = [&](int k) {
+                const float t = k / 6.0f - 1.0f;
+                return Mathematics::Vector2(t * span, 5.3f + 1.6f * (1 - t * t));
+            };
+            const auto p = arch(step), q = arch(step + 1);
+            skin(lining, p.x, p.y, q.x, q.y);
+            auto top = [&](const RoadNode& n, Mathematics::Vector2 v) {
+                const float f = v.x / span;
+                return section(n, v.x, v.y + 0.7f + std::max(0.0f, n.CutDepth - 7.6f) * (1 - f * f));
+            };
+            cover.Face(top(a, p), top(b, p), top(b, q), top(a, q));
+            auto portal = [&](const RoadNode& n) {
+                const auto l = section(n, p.x, p.y), r = section(n, q.x, q.y);
+                lining.Face(l, r, top(n, q), top(n, p));
+                lining.Face(r, l, top(n, p), top(n, q));
+            };
+            if (entrance)
+                portal(a);
+            if (exit)
+                portal(b);
+        }
+    }
+}
+
+Components::Transform RoadFrame(const RoadNode& a, const RoadNode& b, float offset)
+{
+    const auto delta = b.Position - a.Position;
+    const auto mid = (a.Position + b.Position) * 0.5f;
+    const float bank = (a.CrossSlope + b.CrossSlope) * 0.5f;
+    using Q = Mathematics::Quaternion;
+    const auto rotation = Q::FromAxisAngle({0, 1, 0}, std::atan2(delta.x, delta.y)) *
+                          Q::FromAxisAngle({1, 0, 0}, -std::atan2(b.Elevation - a.Elevation, Length2(delta))) *
+                          Q::FromAxisAngle({0, 0, 1}, std::atan(bank));
+    const auto center = Mathematics::Vector3(mid.x, (a.Elevation + b.Elevation) * 0.5f, mid.y) +
+                        rotation.Rotate({0, offset, 0});
+    return Components::Transform::FromTRS(Mathematics::WorldPosition::FromVector3(center), rotation, {1, 1, 1});
+}
+
+void AddCourseCut(ECS::World& world, ECS::EntityHandle parent, const CourseSurface& surface)
+{
+    auto& service = SplineECS::SplineService::Get();
+    const auto handle = service.CreateSpline(Spline::SplineType::Linear, true);
+    auto* spline = service.GetSplineData(handle);
+    const auto& stations = surface.Bed.Stations;
+    for (std::size_t i = 0; i + 1 < stations.size(); ++i)
+    {
+        const auto& s = stations[i];
+        spline->AddPoint({s.X, s.Y, s.Z}, s.HalfWidth);
+    }
+    service.RebuildCache(handle);
+    const auto entity = CreateGroupEntity(world, parent, "Road cut", 8);
+    Components::SplineComponent path{};
+    path.SplineDataIndex = handle.Index();
+    path.SplineDataGeneration = handle.Generation();
+    world.AddComponentImmediate(entity, path);
+    Components::TerrainModifierVolume volume{};
+    volume.Shape = Components::TerrainVolumeShape::SplinePath;
+    volume.Falloff = surface.Settings.CutFalloff;
+    volume.Priority = 1100;
+    world.AddComponentImmediate(entity, volume);
+    world.AddComponentImmediate(entity, Components::TerrainFlattenEffect{});
+    if (!surface.Settings.TrackOnly())
+    {
+        const auto district = CreateGroupEntity(world, parent, "District grading", 9,
+            Components::Transform::FromTRS(Mathematics::WorldPosition::FromVector3({0, surface.District - 0.08f, 0}),
+                                           Mathematics::Quaternion::Identity(), {1, 1, 1}));
+        volume.Shape = Components::TerrainVolumeShape::Circle;
+        volume.Radius = surface.Settings.Roads.WorldRadius;
+        volume.Falloff = 8;
+        volume.Priority = 1090;
+        world.AddComponentImmediate(district, volume);
+        world.AddComponentImmediate(district, Components::TerrainFlattenEffect{});
+        volume.Shape = Components::TerrainVolumeShape::Rectangle;
+        volume.RectHalfX = surface.Half + 2;
+        for (const auto* road : surface.Approaches)
+        {
+            const auto& a = surface.Graph.Nodes[road->StartNode];
+            const auto& b = surface.Graph.Nodes[road->EndNode];
+            volume.RectHalfZ = Distance2(a.Position, b.Position) * 0.5f;
+            const auto feeder = CreateGroupEntity(world, district, "Approach grade", 0,
+                RoadFrame(a, b, -surface.District));
+            world.AddComponentImmediate(feeder, volume);
+            world.AddComponentImmediate(feeder, Components::TerrainFlattenEffect{});
+        }
+    }
+}
+
+void AddCourseColliders(ECS::World& world, ECS::EntityHandle parent, const CourseSurface& surface)
+{
+    const auto group = CreateGroupEntity(world, parent, "Driving surface", 1);
+    Physics::PhysicsMaterial asphalt{};
+    asphalt.friction = 1.0f;
+    int order = 0;
+    for (const auto* road : surface.Approaches)
+    {
+        const auto& a = surface.Graph.Nodes[road->StartNode];
+        const auto& b = surface.Graph.Nodes[road->EndNode];
+        AddStaticBox(world, CreateGroupEntity(world, group, "Approach", order++, RoadFrame(a, b, -0.18f)),
+                     {surface.Half, 0.18f, Distance2(a.Position, b.Position) * 0.5f}, asphalt);
+    }
+    for (const auto* road : surface.Loop)
+    {
+        const auto& a = surface.Graph.Nodes[road->StartNode];
+        const auto& b = surface.Graph.Nodes[road->EndNode];
+        const float rise = b.Elevation - a.Elevation;
+        const float length = Distance2(a.Position, b.Position);
+        const auto transform = RoadFrame(a, b, -0.18f);
+        const float width = surface.Half + 1.5f;
+        const float overlap = width * Length2(a.CircuitRight - b.CircuitRight) * 0.65f + 0.06f;
+        AddStaticBox(world, CreateGroupEntity(world, group, "Road section", order++, transform),
+                     {width, 0.18f, std::hypot(length, rise) * 0.5f + overlap}, asphalt);
+    }
+}
+
+
 namespace Clip = Clipper2Lib;
 constexpr double kUnits = 1000.0; // Integer millimeters for pavement booleans.
 
@@ -363,8 +695,9 @@ bool FillSurface(StreetMesh& mesh, const Clip::Paths64& paths, float elevation)
         for (int corner = 0; corner < 3; ++corner)
         {
             const auto v = PlanPoint(face[reverse ? 2 - corner : corner]);
-            ExpandBounds(mesh.Min, mesh.Max, {v.x, elevation, v.y});
-            writer.Vertices << "v " << v.x << " " << elevation << " " << v.y << "\n";
+            const float height = elevation + (mesh.Height ? mesh.Height(v) : 0.0f);
+            ExpandBounds(mesh.Min, mesh.Max, {v.x, height, v.y});
+            writer.Vertices << "v " << v.x << " " << height << " " << v.y << "\n";
             writer.Uvs << "vt " << v.x * 0.25f << " " << v.y * 0.25f << "\n";
             writer.Normals << "vn 0 1 0\n";
             ++writer.VertexCount;
@@ -698,7 +1031,7 @@ void BuildCircuitDetails(const CityGenerationResult& city, const CitySettings& s
                 arrow(2.38f);
             }
 
-            if (settings.Circuit == CircuitStyle::RaceTrack && side > 0.0f && index >= 14 && index < 43)
+            if (!segment.Tunnel && settings.Circuit == CircuitStyle::RaceTrack && side > 0.0f && index >= 14 && index < 43)
             {
                 auto section = [&](StreetMesh& mesh, float d1, float y1, float d2, float y2) {
                     const auto p = lift(outerA + a.CircuitRight * d1, y1);
@@ -796,7 +1129,7 @@ void BuildCircuitDetails(const CityGenerationResult& city, const CitySettings& s
         }
 
         // Place the timing gantry away from the four junctions.
-        if (index == 32)
+        if (index == 32 && !segment.Tunnel)
         {
             const auto right = PerpRight(tangent);
             const auto leftPost = a.Position - right * (half + 1.35f);
@@ -883,7 +1216,7 @@ std::string BuildRoadNetworkObj(
     Mathematics::Vector3& outMax)
 {
     if (!roads.Segments.empty() && std::all_of(roads.Nodes.begin(), roads.Nodes.end(),
-                                               [](const RoadNode& node) { return node.Elevation == 0.0f; }))
+                                               [](const RoadNode& node) { return node.Elevation == 0.0f && node.CrossSlope == 0.0f; }))
     {
         StreetMesh surface;
         if (BuildPavement(roads, lanes, surface, nullptr, nullptr, 0.0f))
@@ -936,17 +1269,17 @@ std::string BuildRoadNetworkObj(
         const auto start = a.Position - dir * overlap;
         const auto end = b.Position + dir * overlap;
         const float lift = kRoadThickness + (seg.Circuit ? 0.006f : seg.Tier == RoadTier::Highway ? 0.003f : 0.0f);
-        const Mathematics::Vector3 aL(start.x - startRight.x * halfW, a.Elevation + lift, start.y - startRight.y * halfW);
-        const Mathematics::Vector3 aR(start.x + startRight.x * halfW, a.Elevation + lift, start.y + startRight.y * halfW);
-        const Mathematics::Vector3 bR(end.x + endRight.x * halfW, b.Elevation + lift, end.y + endRight.y * halfW);
-        const Mathematics::Vector3 bL(end.x - endRight.x * halfW, b.Elevation + lift, end.y - endRight.y * halfW);
+        const Mathematics::Vector3 aL(start.x - startRight.x * halfW, a.Elevation + lift - halfW * a.CrossSlope, start.y - startRight.y * halfW);
+        const Mathematics::Vector3 aR(start.x + startRight.x * halfW, a.Elevation + lift + halfW * a.CrossSlope, start.y + startRight.y * halfW);
+        const Mathematics::Vector3 bR(end.x + endRight.x * halfW, b.Elevation + lift + halfW * b.CrossSlope, end.y + endRight.y * halfW);
+        const Mathematics::Vector3 bL(end.x - endRight.x * halfW, b.Elevation + lift - halfW * b.CrossSlope, end.y - endRight.y * halfW);
 
         ExpandBounds(outMin, outMax, aL);
         ExpandBounds(outMin, outMax, aR);
         ExpandBounds(outMin, outMax, bR);
         ExpandBounds(outMin, outMax, bL);
 
-        writer.AddQuad(aR, aL, bL, bR, Mathematics::Vector3(0.0f, 1.0f, 0.0f),
+        writer.AddQuad(aR, aL, bL, bR, Mathematics::Vector3::Cross(aL - aR, bR - aR).NormalizeOr({0, 1, 0}),
                        0.0f, 0.0f, 1.0f, std::max(1.0f, std::round(length / 6.0f)));
     }
 
@@ -1040,7 +1373,7 @@ CitySceneSpawnReport SpawnCityInWorld(
     overrides.Sanitize();
 
     CitySceneSpawnReport report{};
-    if (settings.RaceCircuit && settings.Track.Count && !terrain)
+    if (settings.RaceCircuit && settings.Track.Count)
     {
         const auto error = CheckTrack(EditableTrack(settings), settings);
         if (!error.empty())
@@ -1049,10 +1382,99 @@ CitySceneSpawnReport SpawnCityInWorld(
             return report;
         }
     }
-    const CityGenerationResult result = GenerateCityPipeline(settings, terrain);
+    const bool scene = settings.RaceCircuit && settings.Terrain == TrackTerrain::Scene && !terrain;
+    const bool graded = settings.RaceCircuit &&
+        (terrain || settings.Terrain != TrackTerrain::Flat || settings.BankDegrees > 0);
+    TerrainQuery heights = terrain;
+    bool missing = false;
+
+    if (scene)
+    {
+        const auto origin = rootTransform.GetPosition();
+        const auto source = TerrainECS::FindSurfaceHeightTerrain(world, origin);
+        const auto query = TerrainECS::SurfaceHeightQueryOf(source);
+        if (!query.IsValid() || query.IsSpherical() || !SplineECS::SplineService::TryGet())
+        {
+            report.Summary = "Place the course origin on a loaded planar terrain or choose Hills.";
+            return report;
+        }
+        const auto rotation = rootTransform.GetRotation();
+        if ((rootTransform.GetScale() - Mathematics::Vector3(1, 1, 1)).Length() > 0.001f ||
+            rotation.Rotate({0, 1, 0}).y < 0.99999f)
+        {
+            report.Summary = "Use an upright, unscaled course root for terrain grading.";
+            return report;
+        }
+        RoadGraph layout;
+        AddRaceCircuit(layout, settings);
+        float radius = 0.0f;
+        for (const auto& node : layout.Nodes)
+            radius = std::max({radius, std::abs(node.Position.x), std::abs(node.Position.y)});
+        // Leave enough margin for shoulder falloff and scenery. Bound the snapshot even
+        // for very large sketches. It belongs to the undo command, never the scene.
+        radius = std::ceil((radius + 80.0f) / 64) * 64;
+        const auto forward = rotation.Rotate({0, 0, 1});
+        auto previous = overrides.OriginalTerrain;
+        if (previous && (previous->Terrain != source.Entity || previous->Origin != origin ||
+                         (previous->Forward - forward).Length() > 0.00001f))
+            previous.reset();
+        if (previous && previous->Radius >= radius)
+            report.OriginalTerrain = previous;
+        else
+        {
+            auto snapshot = std::make_shared<CourseTerrainSnapshot>();
+            snapshot->Terrain = source.Entity;
+            snapshot->Origin = origin;
+            snapshot->Forward = forward;
+            snapshot->Radius = radius;
+            const auto cells = static_cast<uint32>(std::min(1024.0f, radius));
+            snapshot->Field.Resize(cells + 1, cells + 1);
+            for (uint32 z = 0; z <= cells; ++z)
+            {
+                for (uint32 x = 0; x <= cells; ++x)
+                {
+                    const Mathematics::Vector2 p(x * (2 * radius / cells) - radius, z * (2 * radius / cells) - radius);
+                    float y = previous ? previous->Height(p) : std::numeric_limits<float>::quiet_NaN();
+                    if (!std::isfinite(y))
+                    {
+                        TerrainECS::SurfaceHeightSample sample{};
+                        if (query.SampleHeight(origin + rotation.Rotate({p.x, 0, p.y}),
+                                               TerrainECS::SurfaceHeightPolicy::RequireFinest, sample))
+                            y = static_cast<float>(sample.Height - origin.Y);
+                    }
+                    snapshot->Field.SetSample(x, z, y);
+                }
+            }
+            report.OriginalTerrain = snapshot;
+        }
+        heights = [&, snapshot = report.OriginalTerrain](Mathematics::Vector2 p) {
+            const float height = snapshot->Height(p);
+            if (!std::isfinite(height))
+            {
+                missing = true;
+                return TerrainSample{};
+            }
+            return TerrainSample{height, 0};
+        };
+    }
+    const CityGenerationResult result = GenerateCityPipeline(settings, heights);
+    if (missing)
+    {
+        report.Summary = "Course outside loaded terrain. Reduce Course Size or load the full area.";
+        return report;
+    }
+    const CourseSurface course(result.Roads, settings);
+    const float district = course.District;
+    auto pavementHeight = [&](Mathematics::Vector2 p) { return course.Pavement(p); };
+    auto groundHeight = [&](Mathematics::Vector2 p) {
+        if (!graded)
+            return 0.0f;
+        const float y = heights ? heights(p).Height : settings.Terrain == TrackTerrain::Hills ? RidgeHeight(p) : 0.0f;
+        return course.Ground(p, y);
+    };
 
     std::string seedPrefix = "city_" + std::to_string(settings.Seed);
-    if (settings.RaceCircuit && settings.Track.Count && !terrain)
+    if (settings.RaceCircuit && (settings.Track.Count || graded))
     {
         // Keep earlier meshes intact when two sketches share a preset and seed.
         auto hash = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, settings.Plan);
@@ -1063,6 +1485,21 @@ CitySceneSpawnReport SpawnCityInWorld(
             const auto& point = result.Roads.Nodes[road.StartNode].Position;
             hash = Hashing::Fnv1a64Value(hash, point.x);
             hash = Hashing::Fnv1a64Value(hash, point.y);
+            if (graded)
+            {
+                const auto& node = result.Roads.Nodes[road.StartNode];
+                hash = Hashing::Fnv1a64Value(hash, node.Elevation);
+                hash = Hashing::Fnv1a64Value(hash, node.CrossSlope);
+                hash = Hashing::Fnv1a64Value(hash, node.CutDepth);
+                hash = Hashing::Fnv1a64Value(hash, road.Tunnel);
+            }
+        }
+        if (graded)
+        {
+            hash = Hashing::Fnv1a64Value(hash, settings.CutFalloff);
+            hash = Hashing::Fnv1a64Value(hash, settings.Terrain);
+            hash = Hashing::Fnv1a64Value(hash, settings.Lanes.LaneWidth);
+            hash = Hashing::Fnv1a64Value(hash, settings.Lanes.HighwayLanesPerDirection);
         }
         seedPrefix += "_track_" + std::to_string(hash);
     }
@@ -1111,17 +1548,47 @@ CitySceneSpawnReport SpawnCityInWorld(
 
     Trackside verge;
     StreetMesh paving, trunks, trees, markings, curbs, steel, ridges, wheat;
+    StreetMesh shoulders, lining, cover, reflectors, earth;
+    if (graded)
+    {
+        for (auto* mesh : {&paving, &markings, &curbs, &steel})
+            mesh->Height = pavementHeight;
+        for (auto* mesh : {&trees, &trunks, &verge.Stones, &verge.Grass, &verge.Leaves, &wheat})
+            mesh->Height = groundHeight;
+    }
     std::vector<std::pair<Mathematics::Vector2, Mathematics::Vector2>> rails;
     Mathematics::Vector3 roadMin{}, roadMax{};
     const auto roadsObjPath = outputAssetDir / (seedPrefix + "_roads.obj");
     if (!result.Roads.Segments.empty())
     {
         std::string roadObj;
-        if (terrain)
+        if ((terrain && !settings.RaceCircuit) || (graded && settings.TrackOnly()))
+        {
             roadObj = BuildRoadNetworkObj(result.Roads, settings.Lanes, roadMin, roadMax);
+            if (graded)
+            {
+                for (const auto* road : course.Loop)
+                {
+                    const auto& a = result.Roads.Nodes[road->StartNode];
+                    const auto& b = result.Roads.Nodes[road->EndNode];
+                    for (float side : {-1.0f, 1.0f})
+                    {
+                        const auto point = [&](const RoadNode& n, float inset) {
+                            const auto p = n.Position + n.CircuitRight * (side * (course.Half - inset));
+                            return Mathematics::Vector3(p.x, 0.046f, p.y);
+                        };
+                        const float l = side > 0 ? 0.38f : 0.2f;
+                        const float r = 0.58f - l;
+                        markings.Face(point(a, r), point(a, l), point(b, l), point(b, r));
+                    }
+                }
+            }
+        }
         else
         {
             StreetMesh surface;
+            if (graded)
+                surface.Height = pavementHeight;
             const float pavement = settings.Circuit == CircuitStyle::Forest ||
                                     settings.Circuit == CircuitStyle::Countryside ? 0.45f : 1.65f;
             if (!BuildPavement(result.Roads, settings.Lanes, surface, &paving, &markings, pavement))
@@ -1141,7 +1608,7 @@ CitySceneSpawnReport SpawnCityInWorld(
         }
     }
 
-    if (!terrain)
+    if (!terrain || graded)
     {
         BuildStreetDetails(result, settings, overrides.ParkPropAsset.IsNull(), paving, trunks, trees);
         if (settings.RaceCircuit)
@@ -1150,7 +1617,14 @@ CitySceneSpawnReport SpawnCityInWorld(
             float radius = 0;
             for (const auto& node : result.Roads.Nodes)
                 radius = std::max(radius, Length2(node.Position));
-            BuildBackdrop(ridges, radius);
+            if (graded)
+            {
+                BuildCourseSections(course, shoulders, lining, cover, reflectors);
+                if (!heights)
+                    BuildCourseGround(course, earth);
+            }
+            if (!heights)
+                BuildBackdrop(ridges, radius);
         }
         auto writeDetail = [&](StreetMesh& mesh, const std::string& name, float r, float g, float b) {
             if (!mesh.Writer.VertexCount)
@@ -1165,6 +1639,11 @@ CitySceneSpawnReport SpawnCityInWorld(
             return true;
         };
         if (!writeDetail(markings, "markings", 0.92f, 0.92f, 0.86f) ||
+            !writeDetail(earth, "landscape", 0.24f, 0.39f, 0.19f) ||
+            !writeDetail(cover, "ridge", 0.29f, 0.38f, 0.18f) ||
+            !writeDetail(shoulders, "shoulders", 0.32f, 0.32f, 0.3f) ||
+            !writeDetail(lining, "tunnels", 0.46f, 0.46f, 0.43f) ||
+            !writeDetail(reflectors, "reflectors", 1.0f, 0.79f, 0.33f) ||
             !writeDetail(curbs, "curbs", 0.92f, 0.07f, 0.025f) ||
             !writeDetail(ridges, "foothills", 0.14f, 0.23f, 0.21f) ||
             !writeDetail(steel, "steel", 0.12f, 0.15f, 0.18f) ||
@@ -1277,13 +1756,19 @@ CitySceneSpawnReport SpawnCityInWorld(
 
     if (report.RoadSegmentsBuilt > 0)
     {
-        if (!terrain)
+        if (graded)
+        {
+            AddCourseColliders(world, roadsGroup, course);
+            if (scene)
+                AddCourseCut(world, roadsGroup, course);
+        }
+        if (!terrain && (!graded || !settings.TrackOnly()))
         {
             // One continuous static deck avoids wheel impacts at ribbon boundaries.
-            const float size = 2.0f * (std::max({std::abs(roadMin.x), std::abs(roadMin.z),
+            const float size = graded ? settings.Roads.WorldRadius * 1.5f : 2.0f * (std::max({std::abs(roadMin.x), std::abs(roadMin.z),
                                                   std::abs(roadMax.x), std::abs(roadMax.z)}) + 95.0f);
             const auto deck = Components::Transform::FromTRS(
-                Mathematics::WorldPosition::FromVector3({0.0f, -0.5f, 0.0f}),
+                Mathematics::WorldPosition::FromVector3({0.0f, district - 0.5f, 0.0f}),
                 Mathematics::Quaternion::Identity(), {size, 1.0f, size});
             const auto ground = SpawnModelOrPrefab(world, registry, roadsGroup, "Driving Surface", 1,
                 Engine::Renderer::PrimitiveGenerator::CubeGuid(), ResolveOrDeriveGuid(registry, groundMatPath),
@@ -1305,6 +1790,11 @@ CitySceneSpawnReport SpawnCityInWorld(
             SpawnModelOrPrefab(world, registry, parent, label, order, ResolveOrDeriveGuid(registry, mesh.Model),
                                ResolveOrDeriveGuid(registry, mesh.Material), {}, MakeBounds(mesh.Min, mesh.Max));
     };
+    spawnDetail(earth, "Graded landscape", parksGroup, -3);
+    spawnDetail(cover, "Tunnel cover", roadsGroup, 10);
+    spawnDetail(lining, "Tunnel portals and lining", roadsGroup, 11);
+    spawnDetail(shoulders, "Road shoulders", roadsGroup, 12);
+    spawnDetail(reflectors, "Tunnel reflectors", roadsGroup, 13);
     spawnDetail(markings, "Road markings", roadsGroup, 3);
     spawnDetail(curbs, "Circuit curbs", roadsGroup, 4);
     spawnDetail(ridges, "Foothills", parksGroup, -1);
@@ -1314,7 +1804,7 @@ CitySceneSpawnReport SpawnCityInWorld(
     spawnDetail(wheat, "Harvest fields", parksGroup, -2);
     spawnDetail(trees, "Tree canopies", parksGroup, 1);
 
-    if (settings.RaceCircuit && !terrain)
+    if (settings.RaceCircuit)
     {
         const auto group = CreateGroupEntity(world, report.RootEntity, "Trackside", 3);
         spawnDetail(verge.Stones, "Stones", group, 0);
@@ -1330,7 +1820,7 @@ CitySceneSpawnReport SpawnCityInWorld(
             for (const auto& item : verge.Replacements[i])
             {
                 const auto xf = Components::Transform::FromTRS(
-                    Mathematics::WorldPosition::FromVector3({item.Position.x, 0, item.Position.y}),
+                    Mathematics::WorldPosition::FromVector3({item.Position.x, groundHeight(item.Position), item.Position.y}),
                     Mathematics::Quaternion::FromAxisAngle({0, 1, 0}, item.Yaw),
                     {item.Scale, item.Scale, item.Scale});
                 SpawnModelOrPrefab(world, registry, layer, kNames[i], order++, overrides.VergeAssets[i], {}, xf,
@@ -1347,11 +1837,15 @@ CitySceneSpawnReport SpawnCityInWorld(
         {
             const auto delta = b - a;
             const auto mid = (a + b) * 0.5f;
+            const float ay = graded ? pavementHeight(a) : 0;
+            const float by = graded ? pavementHeight(b) : 0;
+            const auto rotation = Mathematics::Quaternion::FromAxisAngle({0, 1, 0}, std::atan2(delta.x, delta.y)) *
+                                  Mathematics::Quaternion::FromAxisAngle({1, 0, 0}, -std::atan2(by - ay, Length2(delta)));
             const auto transform = Components::Transform::FromTRS(
-                Mathematics::WorldPosition::FromVector3({mid.x, 0.43f, mid.y}),
-                Mathematics::Quaternion::FromAxisAngle({0, 1, 0}, std::atan2(delta.x, delta.y)), {1, 1, 1});
+                Mathematics::WorldPosition::FromVector3({mid.x, 0.43f + (ay + by) * 0.5f, mid.y}),
+                rotation, {1, 1, 1});
             AddStaticBox(world, CreateGroupEntity(world, barriers, "Guardrail", order++, transform),
-                         {0.09f, 0.43f, Length2(delta) * 0.5f + 0.02f});
+                         {0.09f, 0.43f, std::hypot(Length2(delta), by - ay) * 0.5f + 0.02f});
         }
     }
 
@@ -1361,7 +1855,7 @@ CitySceneSpawnReport SpawnCityInWorld(
         const std::string zoneName = std::string(ZoneTypeLabel(pb.Building->Zone));
         const std::string label = "Building_" + zoneName + "_" + std::to_string(pb.Building->Id);
         const auto pos = Mathematics::WorldPosition::FromVector3(
-            Mathematics::Vector3(pb.PivotXZ.x, 0.0f, pb.PivotXZ.y));
+            Mathematics::Vector3(pb.PivotXZ.x, district, pb.PivotXZ.y));
         if (pb.Replaced)
         {
             const Components::Transform xf = Components::Transform::FromTRS(
@@ -1401,7 +1895,7 @@ CitySceneSpawnReport SpawnCityInWorld(
             continue;
         const Components::Transform parkXf = Components::Transform::FromTRS(
             Mathematics::WorldPosition::FromVector3(
-                Mathematics::Vector3(block.Centroid.x, kParkHeight * 0.5f, block.Centroid.y)),
+                Mathematics::Vector3(block.Centroid.x, district + kParkHeight * 0.5f, block.Centroid.y)),
             Mathematics::Quaternion::Identity(),
             Mathematics::Vector3(size, kParkHeight, size));
         Components::LocalBounds unitBounds{};
@@ -1415,7 +1909,7 @@ CitySceneSpawnReport SpawnCityInWorld(
         {
             const Components::Transform propXf = Components::Transform::FromTRS(
                 Mathematics::WorldPosition::FromVector3(
-                    Mathematics::Vector3(block.Centroid.x, kParkHeight, block.Centroid.y)),
+                    Mathematics::Vector3(block.Centroid.x, district + kParkHeight, block.Centroid.y)),
                 Mathematics::Quaternion::Identity(),
                 Mathematics::Vector3(overrides.ReplacementScale, overrides.ReplacementScale, overrides.ReplacementScale));
             SpawnModelOrPrefab(world, registry, parksGroup,
@@ -1425,7 +1919,12 @@ CitySceneSpawnReport SpawnCityInWorld(
         ++report.ParksSpawned;
     }
 
-    if (settings.TrackOnly())
+    if (graded)
+    {
+        const auto spans = std::count_if(course.Loop.begin(), course.Loop.end(), [](const auto* road) { return road->Tunnel; });
+        report.Summary = spans ? "Created a graded circuit with tunnels." : "Created a graded circuit.";
+    }
+    else if (settings.TrackOnly())
         report.Summary = "Created a closed course with a timing gantry, markers and safety barriers.";
     else
         report.Summary = "Created city: " + std::to_string(report.RoadSegmentsBuilt) + " roads, " +
