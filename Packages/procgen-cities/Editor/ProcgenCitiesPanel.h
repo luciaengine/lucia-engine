@@ -9,6 +9,7 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace GameEngine
@@ -38,6 +39,7 @@ public:
     const CitySceneOverrides& GetOverrides() const { return m_Overrides; }
     const CityMetrics& GetLastMetrics() const { return m_LastMetrics; }
 
+    static void OpenPreset(CityPlan plan);
     void GenerateInScene();
     void ClearGenerated();
 
@@ -48,8 +50,14 @@ private:
 
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
+    void ApplyPreset(CityPlan plan);
     void RebuildControls();
+    void BuildTerrainSection(UIElement& fields);
+    void BuildSurfaceSection(UIElement& fields);
+    void BuildVergeSection(UIElement& fields);
     void RefreshMetrics();
+    void RefreshBrush();
+    void RefreshTrackTools();
     void SetStatus(const std::string& message);
     void BeginEdit(const std::string& label);
     void CommitEdit();
@@ -82,6 +90,7 @@ private:
     CitySceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     CityMetrics m_LastMetrics;
+    std::optional<ZoneType> m_Brush = ZoneType::Residential;
     ECS::EntityHandle m_LastGeneratedRoot{};
     CitySettings m_LastGeneratedSettings{};
     CitySceneOverrides m_LastGeneratedOverrides{};

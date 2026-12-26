@@ -1,3 +1,4 @@
+#include "CityTextures.h"
 #include "ProcgenCitiesPipeline.h"
 #include "ProcgenCitiesSceneBuilder.h"
 
@@ -16,11 +17,13 @@
 
 #include <gtest/gtest.h>
 #include <filesystem>
+#include <fstream>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
+#include <sstream>
 #include <vector>
 
 namespace GameEngine::ProcgenCities
@@ -76,6 +79,45 @@ RoadGraph MakeCrossroadGraph(bool includeDiagonalCrossing)
 
     SnapAndSplitIntersections(graph, 2.0f);
     return graph;
+}
+
+TEST(ProcgenCitiesTests, CrossroadHasOneContinuousSurfaceThroughJunction)
+{
+    Mathematics::Vector3 low{}, high{};
+    std::istringstream input(BuildRoadNetworkObj(MakeCrossroadGraph(false), {}, low, high));
+    EXPECT_FLOAT_EQ(low.y, high.y);
+    std::vector<Mathematics::Vector2> vertices;
+    float area = 0.0f;
+    std::string line;
+    while (std::getline(input, line))
+    {
+        std::istringstream row(line);
+        std::string token;
+        row >> token;
+        if (token == "v")
+        {
+            Mathematics::Vector3 point;
+            row >> point.x >> point.y >> point.z;
+            vertices.emplace_back(point.x, point.z);
+        }
+        else if (token == "f")
+        {
+            Mathematics::Vector2 triangle[3];
+            for (auto& vertex : triangle)
+            {
+                row >> token;
+                const auto index = std::stoul(token) - 1;
+                ASSERT_LT(index, vertices.size());
+                vertex = vertices[index];
+            }
+            const float twiceArea = Cross2(triangle[2] - triangle[0], triangle[1] - triangle[0]);
+            ASSERT_GT(twiceArea, 0.0f);
+            area += twiceArea * 0.5f;
+        }
+    }
+    // Two perpendicular streets, minus their shared rectangle, plus round ends and corner fillets.
+    const float expected = 80.0f * (12.8f + 6.4f) - 12.8f * 6.4f + 3.141593f * (6.4f * 6.4f + 3.2f * 3.2f);
+    EXPECT_NEAR(area, expected, 10.0f);
 }
 
 TEST(ProcgenCitiesTests, TensorFieldProducesOrthogonalUnitAxes)
@@ -493,8 +535,68 @@ TEST(ProcgenCitiesTests, DowntownSampleSpawnsAPopulatedDistrict)
     const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
     ASSERT_TRUE(report.RootEntity.IsValid());
     EXPECT_GT(report.RoadSegmentsBuilt, 0);
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_sidewalks.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_trees.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_stones.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_leaves.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_grass.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_road.material"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_markings.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_curbs.obj"));
     EXPECT_GE(report.BuildingsSpawned, 40);
     EXPECT_EQ(static_cast<std::size_t>(report.BuildingsSpawned), city.Buildings.size());
+}
+
+TEST(ProcgenCitiesTests, ZoningOneBlockPreservesNeighborsAndRoads)
+{
+    auto settings = DowntownSample();
+    const auto original = GenerateCityPipeline(settings);
+    ASSERT_FALSE(original.BlocksAndLots.Lots.empty());
+    const auto& first = original.BlocksAndLots.Lots.front();
+    auto& plan = settings.Lots;
+    plan.PinCount = 1;
+    plan.Pins[0] = {first.Footprint.Center.x, first.Footprint.Center.y, ZoneType::Park};
+    const auto park = GenerateCityPipeline(settings);
+    EXPECT_EQ(park.Metrics.ParkBlocks, original.Metrics.ParkBlocks + 1);
+    EXPECT_EQ(park.Metrics.RoadSegments, original.Metrics.RoadSegments);
+    EXPECT_LT(park.Metrics.Buildings, original.Metrics.Buildings);
+    for (const auto& lot : park.BlocksAndLots.Lots)
+    {
+        ASSERT_NE(lot.BlockId, first.BlockId);
+        ASSERT_LT(lot.Id, original.BlocksAndLots.Lots.size());
+        const auto& before = original.BlocksAndLots.Lots[lot.Id];
+        EXPECT_EQ(before.Zone, lot.Zone);
+        EXPECT_FLOAT_EQ(before.Footprint.Center.x, lot.Footprint.Center.x);
+        EXPECT_FLOAT_EQ(before.Footprint.Center.y, lot.Footprint.Center.y);
+    }
+    plan.Pins[0].Zone = first.Zone == ZoneType::Commercial ? ZoneType::Residential : ZoneType::Commercial;
+    const auto changed = GenerateCityPipeline(settings);
+    ASSERT_EQ(changed.Metrics.Buildings, original.Metrics.Buildings);
+    EXPECT_EQ(changed.Buildings.front().Zone, plan.Pins[0].Zone);
+    EXPECT_EQ(changed.BlocksAndLots.Blocks[first.BlockId].Zone, plan.Pins[0].Zone);
+    plan.PinCount = 0;
+    EXPECT_EQ(GenerateCityPipeline(settings).Buildings.front().Zone, first.Zone);
+}
+
+TEST(ProcgenCitiesTests, SamplePlansHaveDistinctSkylinesAndGenerateWithoutTruncation)
+{
+    for (const auto& settings : {GardenSample(), HighRiseSample()})
+    {
+        const auto city = GenerateCityPipeline(settings);
+        ASSERT_TRUE(city.Roads.ValidateConnectivity());
+        EXPECT_TRUE(VerifyLotsOverlapFree(city.BlocksAndLots.Lots, 0.0f));
+        ASSERT_GT(city.Buildings.size(), 10u);
+        if (settings.RaceCircuit)
+            EXPECT_GT(city.Metrics.CommercialBlocks, city.Metrics.ParkBlocks);
+        else
+            EXPECT_GT(city.Metrics.ParkBlocks, city.Metrics.CommercialBlocks);
+        const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-plan"));
+        ECS::World world;
+        const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid()) << report.Summary;
+        EXPECT_EQ(static_cast<std::size_t>(report.BuildingsSpawned), city.Buildings.size());
+        EXPECT_EQ(std::filesystem::exists(temp.Path() / "city_2026_curbs.obj"), settings.RaceCircuit);
+    }
 }
 
 class CityDrivingTest : public testing::Test
@@ -503,7 +605,7 @@ class CityDrivingTest : public testing::Test
     {
         Physics::PhysicsWorldSettings settings{};
         settings.numThreads = 1;
-        settings.maxBodies = 1024;
+        settings.maxBodies = 2048; // Two rails and a banked deck for each of 448 sections.
         settings.maxBodyPairs = 1024;
         settings.maxContactConstraints = 1024;
         PhysicsECS::PhysicsWorldService::Initialize(settings, nullptr);
@@ -515,14 +617,256 @@ class CityDrivingTest : public testing::Test
     }
 };
 
-TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
+TEST(ProcgenCitiesTests, CatalogHasTwentyUniquePopulatedPlans)
+{
+    ASSERT_EQ(static_cast<std::size_t>(CityPlan::DrawnCity), 20u);
+    std::set<std::string> keys;
+    std::set<std::uint32_t> seeds;
+    for (std::size_t i = 0; i < kCityPresets.size(); ++i)
+    {
+        const auto plan = static_cast<CityPlan>(i);
+        const auto settings = LoadCityPlan(plan);
+        SCOPED_TRACE(kCityPresets[i].Key);
+        EXPECT_TRUE(keys.insert(kCityPresets[i].Key).second);
+        if (plan < CityPlan::DrawnCity)
+            EXPECT_TRUE(seeds.insert(settings.Seed).second);
+        EXPECT_EQ(settings.Plan, plan);
+        EXPECT_EQ(settings.Circuit, kCityPresets[i].Circuit);
+        if (!settings.RaceCircuit)
+        {
+            const auto city = GenerateCityPipeline(settings);
+            EXPECT_GT(city.Buildings.size(), 10u);
+            EXPECT_LE(city.Buildings.size(), 160u);
+            EXPECT_TRUE(city.Roads.ValidateConnectivity());
+            EXPECT_TRUE(VerifyLotsOverlapFree(city.BlocksAndLots.Lots, 0.0f));
+        }
+    }
+}
+
+TEST(ProcgenCitiesTests, SurfaceTilesRepeatDeterministicallyAndRespondToWear)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-road"));
+    std::set<std::string> tiles;
+    auto tile = [&](RoadSurface type, float wear) {
+        const auto path = temp.Path() / "road.png";
+        EXPECT_TRUE(WriteRoadSurface(path, type, wear, 784u));
+        std::ifstream input(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input), {});
+    };
+    for (std::size_t i = 0; i < kRoadSurfaceNames.size(); ++i)
+        EXPECT_TRUE(tiles.insert(tile(static_cast<RoadSurface>(i), 0.5f)).second);
+    EXPECT_TRUE(tiles.contains(tile(RoadSurface::Asphalt, 0.5f)));
+    EXPECT_FALSE(tiles.contains(tile(RoadSurface::Asphalt, 0.9f)));
+}
+
+TEST(ProcgenCitiesTests, ReplacementLayersKeepTheirSitesAndClearTheCityRoads)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-verge"));
+    CitySceneOverrides overrides;
+    for (auto& asset : overrides.VergeAssets)
+        asset = GUID::Generate();
+    auto settings = LoadCityPlan(CityPlan::Downtown);
+    settings.Coverage.fill(0.65f);
+    const auto city = GenerateCityPipeline(settings);
+    auto sites = [&] {
+        ECS::World world;
+        const auto report = SpawnCityInWorld(world, settings, overrides, temp.Path(), {}, nullptr);
+        EXPECT_TRUE(report.RootEntity.IsValid());
+        std::array<std::set<std::pair<float, float>>, kVergeLayers> result;
+        world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::Transform>>().Each(
+            [&](ECS::EntityHandle, const Components::MeshRenderer& mr, const Components::Transform& xf) {
+                for (std::size_t i = 0; i < result.size(); ++i)
+                {
+                    if (mr.modelAssetGuid.ToGuid() != overrides.VergeAssets[i])
+                        continue;
+                    const Mathematics::Vector2 p(static_cast<float>(xf.Position.X), static_cast<float>(xf.Position.Z));
+                    result[i].emplace(p.x, p.y);
+                    for (const auto& road : city.Roads.Segments)
+                    {
+                        const auto a = city.Roads.Nodes[road.StartNode].Position;
+                        const auto edge = city.Roads.Nodes[road.EndNode].Position - a;
+                        const auto closest = a + edge * Math::Clamp01(Dot2(p - a, edge) / LengthSquared2(edge));
+                        const float half = road.Tier == RoadTier::Highway ?
+                            settings.Lanes.HighwayLanesPerDirection * settings.Lanes.LaneWidth :
+                            settings.Lanes.LocalLanesPerDirection * settings.Lanes.LaneWidth;
+                        EXPECT_GT(Distance2(p, closest), half + 3.7f);
+                    }
+                }
+            });
+        return result;
+    };
+    const auto before = sites();
+    for (const auto& layer : before)
+        EXPECT_FALSE(layer.empty());
+    overrides.VergeAssets[1] = GUID::Generate();
+    settings.Coverage[3] = 0;
+    const auto after = sites();
+    EXPECT_TRUE(after[3].empty());
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(before[i], after[i]);
+}
+
+std::vector<Mathematics::Vector2> DrawOval()
+{
+    std::vector<Mathematics::Vector2> stroke;
+    for (int i = 0; i < 80; ++i)
+    {
+        const float angle = -i * 0.078539816f;
+        stroke.emplace_back(260 * std::cos(angle), 158 * std::sin(angle) + 22 * std::sin(angle * 2));
+    }
+    return stroke;
+}
+
+TEST(ProcgenCitiesTests, TerrainQueryPreservesClosedCourseInsteadOfGrowingCityStreets)
+{
+    const auto settings = LoadCityPlan(CityPlan::Parkland);
+    const auto plan = GenerateCityPipeline(settings, [](const Mathematics::Vector2& p) {
+        return TerrainSample{12.0f + p.x * 0.02f, 0.02f};
+    });
+    ASSERT_EQ(plan.Roads.Segments.size(), 448u);
+    for (const auto& road : plan.Roads.Segments)
+    {
+        ASSERT_TRUE(road.Circuit);
+        const auto& node = plan.Roads.Nodes[road.StartNode];
+        EXPECT_NEAR(node.Elevation, 12.0f + node.Position.x * 0.02f, 0.3f);
+    }
+}
+
+TEST(ProcgenCitiesTests, RidgePassKeepsGradesContinuousAndLimitsTunnelsToDeepCuts)
+{
+    auto settings = LoadCityPlan(CityPlan::RidgePass);
+    const auto road = GenerateCityPipeline(settings).Roads;
+    ASSERT_EQ(road.Segments.size(), 448u);
+    int covered = 0;
+    float peakBank = 0;
+    for (const auto& segment : road.Segments)
+    {
+        const auto& a = road.Nodes[segment.StartNode];
+        const auto& b = road.Nodes[segment.EndNode];
+        EXPECT_LE(std::abs(b.Elevation - a.Elevation), 0.061f * Distance2(a.Position, b.Position));
+        EXPECT_LE(std::abs(b.CrossSlope - a.CrossSlope), 0.04f);
+        peakBank = std::max(peakBank, std::abs(a.CrossSlope));
+        if (segment.Tunnel)
+        {
+            ++covered;
+            EXPECT_GE(std::min(a.CutDepth, b.CutDepth), settings.TunnelDepth);
+        }
+    }
+    EXPECT_GT(peakBank, 0.07f);
+    EXPECT_LT(peakBank, 0.106f);
+    EXPECT_GT(covered, 2);
+    EXPECT_LT(covered, 100);
+    settings.TunnelDepth = 0;
+    settings.BankDegrees = 0;
+    const auto open = GenerateCityPipeline(settings).Roads;
+    for (const auto& segment : open.Segments)
+    {
+        EXPECT_FALSE(segment.Tunnel);
+        EXPECT_EQ(open.Nodes[segment.StartNode].CrossSlope, 0);
+    }
+}
+
+TEST(ProcgenCitiesTests, AllCircuitPresetsCanBeEditedAndSubdivided)
+{
+    for (std::size_t i = 0; i < kCityPresets.size(); ++i)
+    {
+        const auto settings = LoadCityPlan(static_cast<CityPlan>(i));
+        if (!settings.RaceCircuit)
+            continue;
+        SCOPED_TRACE(kCityPresets[i].Key);
+        auto curve = EditableTrack(settings);
+        EXPECT_EQ(CheckTrack(curve, settings), "");
+        ASSERT_TRUE(SplitTrackBend(curve, 0, 0.5f));
+        EXPECT_EQ(CheckTrack(curve, settings), "");
+    }
+}
+
+TEST(ProcgenCitiesTests, EditedSplineDrivesRoadsAndCanResetToTheOriginalPlan)
+{
+    auto settings = LoadCityPlan(CityPlan::Parkland);
+    const auto original = GenerateCityPipeline(settings);
+    settings.Track = EditableTrack(settings);
+    ASSERT_GT(settings.Track.Count, 3u);
+    settings.Track.Knots[0].Position.x -= 24;
+    ASSERT_TRUE(CheckTrack(settings.Track, settings).empty());
+    const auto edited = GenerateCityPipeline(settings);
+    ASSERT_EQ(edited.Roads.Nodes.size(), original.Roads.Nodes.size());
+    EXPECT_NEAR(edited.Roads.Nodes[0].Position.x, original.Roads.Nodes[0].Position.x - 24, 0.1f);
+    settings.Roads.WorldRadius *= 0.8f;
+    const auto resized = GenerateCityPipeline(settings);
+    EXPECT_NEAR(resized.Roads.Nodes[0].Position.x, edited.Roads.Nodes[0].Position.x * 0.8f, 0.1f);
+    settings.Roads.WorldRadius = settings.Track.ReferenceRadius;
+    settings.Track = {};
+    EXPECT_EQ(GenerateCityPipeline(settings).Roads.Nodes[0].Position, original.Roads.Nodes[0].Position);
+}
+
+TEST_F(CityDrivingTest, DrawnVariantsKeepTheirOwnRoadMeshes)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-drawn"));
+    ECS::World world;
+    PhysicsECS::RegisterPhysicsWorldHooks(world);
+    auto settings = LoadCityPlan(CityPlan::RaceTrack);
+    settings.Track = FitTrackStroke(DrawOval(), settings);
+    for (float scale : {1.0f, 1.1f, 1.0f})
+    {
+        settings.Roads.WorldRadius = settings.Track.ReferenceRadius * scale;
+        ASSERT_TRUE(SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr).RootEntity.IsValid());
+    }
+    int roads = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(temp.Path()))
+        if (entry.path().filename().string().ends_with("_roads.obj"))
+            ++roads;
+    EXPECT_EQ(roads, 2);
+}
+
+TEST(ProcgenCitiesTests, FreehandLoopClosesAndSplittingTheSeamKeepsItsShape)
+{
+    auto settings = LoadCityPlan(CityPlan::RaceTrack);
+    auto curve = FitTrackStroke(DrawOval(), settings);
+    ASSERT_TRUE(CheckTrack(curve, settings).empty());
+    const auto points = SampleTrack(curve, 448);
+    ASSERT_EQ(points.size(), 448u);
+    EXPECT_GT(PolygonSignedArea(points), 0);
+    ASSERT_TRUE(SplitTrackBend(curve, curve.Count - 1, 0.35f));
+    const auto split = SampleTrack(curve, points.size());
+    ASSERT_EQ(points.size(), split.size());
+    for (std::size_t i = 0; i < points.size(); ++i)
+        EXPECT_LT(Distance2(points[i], split[i]), 0.06f);
+    EXPECT_FALSE(CheckTrack(FitTrackStroke({{0, 0}, {2, 0}}, settings), settings).empty());
+    auto crossed = DrawOval();
+    for (auto& p : crossed)
+        p.y *= p.x / 110.0f;
+    EXPECT_FALSE(CheckTrack(FitTrackStroke(crossed, settings), settings).empty());
+    curve.Knots[0].Position.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(CheckTrack(curve, settings).empty());
+}
+
+class CircuitDrivingTest : public CityDrivingTest, public testing::WithParamInterface<CityPlan>
+{
+};
+
+INSTANTIATE_TEST_SUITE_P(GeneratedTracks, CircuitDrivingTest,
+    testing::Values(CityPlan::Downtown, CityPlan::HighRise, CityPlan::CityCircuit,
+                    CityPlan::Midtown, CityPlan::RaceTrack, CityPlan::Parkland,
+                    CityPlan::Airfield, CityPlan::Valley, CityPlan::Endurance,
+                    CityPlan::Countryside, CityPlan::Forest, CityPlan::Quarry,
+                    CityPlan::Orchard, CityPlan::PineRun, CityPlan::DrawnCity, CityPlan::EditedCity,
+                    CityPlan::DrawnTrack, CityPlan::RidgePass),
+    [](const auto& info) { return kCityPresets[static_cast<std::size_t>(info.param)].Key; });
+
+void DriveFlyingLap(const CitySettings& settings)
 {
     const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-lap"));
     ECS::World world;
     PhysicsECS::RegisterPhysicsWorldHooks(world);
-    const auto settings = DowntownSample();
     const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
     ASSERT_TRUE(report.RootEntity.IsValid());
+    if (settings.Plan == CityPlan::PineRun)
+    {
+        const auto canopy = temp.Path() / ("city_" + std::to_string(settings.Seed) + "_trees.obj");
+        ASSERT_TRUE(std::filesystem::exists(canopy));
+        EXPECT_LT(std::filesystem::file_size(canopy), 32u * 1024u * 1024u);
+    }
     Engine::Renderer::TransformHierarchySystem hierarchy;
     hierarchy.Update(world, 0.016f);
     world.SwapLifecycleEvents();
@@ -530,10 +874,18 @@ TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
     init.Update(world, 0.016f);
 
     std::vector<Mathematics::Vector2> route;
+    std::vector<float> elevations;
     const auto city = GenerateCityPipeline(settings);
+    ASSERT_TRUE(city.Roads.ValidateConnectivity());
+    ASSERT_TRUE(VerifyLotsOverlapFree(city.BlocksAndLots.Lots, 0.0f));
+    EXPECT_EQ(city.Buildings.empty(), settings.TrackOnly());
+    EXPECT_EQ(static_cast<std::size_t>(report.BuildingsSpawned), city.Buildings.size());
     for (const auto& segment : city.Roads.Segments)
         if (segment.Circuit)
+        {
             route.push_back(city.Roads.Nodes[segment.StartNode].Position);
+            elevations.push_back(city.Roads.Nodes[segment.StartNode].Elevation);
+        }
     ASSERT_GT(route.size(), 3u);
 
     auto& physics = PhysicsECS::PhysicsWorldService::Get();
@@ -543,17 +895,22 @@ TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
     body.shape = physics.CreateShape(box);
     body.mass = 1200.0f;
     body.allowSleep = false;
-    body.position = {route[0].x, 1.0, route[0].y};
+    body.position = {route[0].x, elevations[0] + 1.0, route[0].y};
     const auto start = route[1] - route[0];
     body.rotation = Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(start.x, start.y));
     Physics::VehicleSettings car;
     car.chassisBody = physics.CreateBody(body);
+    // Low chassis and short, damped suspension keep the inside tires loaded in fast bends.
     for (float z : {1.3f, -1.3f})
     {
         for (float x : {-0.85f, 0.85f})
         {
             Physics::WheelSettings wheel;
-            wheel.position = {x, -0.1f, z};
+            wheel.position = {x, 0.18f, z};
+            wheel.suspensionMinLength = 0.15f;
+            wheel.suspensionMaxLength = 0.35f;
+            wheel.suspensionFrequency = 2.8f;
+            wheel.suspensionDamping = 0.85f;
             wheel.maxSteerAngleRadians = z > 0.0f ? 0.55f : 0.0f;
             car.wheels.push_back(wheel);
         }
@@ -565,29 +922,188 @@ TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
     const auto vehicle = physics.CreateVehicle(car);
     ASSERT_TRUE(vehicle.IsValid());
 
-    // Follow the course using only steering and throttle. Never reset the chassis during the lap.
+    // Limit corner speed by lateral acceleration, then work backward from each bend
+    // using v² = u² + 2as. Include the finish seam when planning the braking points.
+    const auto count = route.size();
+    constexpr float kCornerAcceleration = 8.2f; // m/s²
+    constexpr float kBrakingDeceleration = 4.2f;
+    std::vector<float> limits(count, 36.0f);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const auto incoming = route[i] - route[(i + count - 1) % count];
+        const auto outgoing = route[(i + 1) % count] - route[i];
+        ASSERT_GT(Length2(outgoing), 0.0f);
+        const float curvature = 2.0f * std::abs(Cross2(incoming, outgoing)) /
+            (Length2(incoming) * Length2(outgoing) * Length2(incoming + outgoing));
+        // A crest reduces available tire load. Plan for the vertical curvature
+        // over the same three points as the horizontal bend.
+        const float uphill = (elevations[i] - elevations[(i + count - 1) % count]) / Length2(incoming);
+        const float downhill = (elevations[(i + 1) % count] - elevations[i]) / Length2(outgoing);
+        const float crest = std::max(0.0f, uphill - downhill) * 2 / (Length2(incoming) + Length2(outgoing));
+        const float demand = curvature + kCornerAcceleration / 9.81f * crest;
+        if (demand > 0.0f)
+            limits[i] = std::min(limits[i], std::sqrt(kCornerAcceleration / demand));
+    }
+    for (std::size_t step = 2 * count; step > 0; --step)
+    {
+        const auto i = (step - 1) % count;
+        const auto next = step % count;
+        limits[i] = std::min(limits[i], std::sqrt(limits[next] * limits[next] +
+            2.0f * kBrakingDeceleration * Length2(route[next] - route[i])));
+    }
+
+    // Only driver inputs move the car. Cross the start line at speed for a flying lap.
     std::size_t progress = 0;
-    for (int tick = 0; tick < 12000 && progress < route.size(); ++tick)
+    float steer = 0.0f;
+    float flyingSpeedSum = 0.0f;
+    float flyingPeak = 0.0f;
+    int flyingTicks = 0;
+    for (int tick = 0; tick < 27000 && progress < 2 * count; ++tick)
     {
         const auto pose = physics.GetBodyTransform(car.chassisBody);
         const Mathematics::Vector2 position(static_cast<float>(pose.position.X), static_cast<float>(pose.position.Z));
-        const auto next = route[(progress + 1) % route.size()];
-        const auto current = route[progress];
-        const auto edge = next - current;
-        const float fraction = Dot2(position - current, edge) / Dot2(edge, edge);
-        const auto closest = current + edge * Math::Clamp01(fraction);
-        ASSERT_LT(Length2(position - closest), 5.0f) << "segment " << progress << " tick " << tick;
+        const auto index = progress % count;
+        const auto next = (index + 1) % count;
+        const auto edge = route[next] - route[index];
+        const float fraction = Dot2(position - route[index], edge) / Dot2(edge, edge);
+        const auto closest = route[index] + edge * Math::Clamp01(fraction);
+        const auto velocity = physics.GetLinearVelocity(car.chassisBody);
+        const float speed = velocity.Length();
         const auto forward = pose.rotation.Rotate({0.0f, 0.0f, 1.0f});
-        const auto target = route[(progress + 3) % route.size()] - position;
-        const float steering = (target.y * forward.x - target.x * forward.z) / Length2(target);
-        const float speed = physics.GetLinearVelocity(car.chassisBody).Length();
-        const float throttle = Math::Clamp01((12.0f - speed) * 0.5f);
-        physics.SetVehicleInput(vehicle, {throttle, std::clamp(steering * 1.5f, -1.0f, 1.0f), 0.0f, 0.0f});
+
+        // Aim a constant time ahead even where the samples are unevenly spaced.
+        float ahead = std::max(7.0f, speed * 0.55f);
+        auto target = closest;
+        auto waypoint = next;
+        for (std::size_t visited = 0; visited < count; ++visited)
+        {
+            const auto delta = route[waypoint] - target;
+            const float length = Length2(delta);
+            if (length > ahead)
+            {
+                target = target + delta * (ahead / length);
+                break;
+            }
+            ahead -= length;
+            target = route[waypoint];
+            waypoint = (waypoint + 1) % count;
+        }
+        const auto aim = target - position;
+        const float steering = (aim.y * forward.x - aim.x * forward.z) / Length2(aim);
+        const float desiredSteer = std::clamp(steering * 1.3f, -1.0f, 1.0f);
+        steer += std::clamp(desiredSteer - steer, -0.025f, 0.025f);
+        const float error = std::lerp(limits[index], limits[next], Math::Clamp01(fraction)) - speed;
+        const float throttle = Math::Clamp01(0.35f + error * 0.45f);
+        const float brake = Math::Clamp01((-error - 0.78f) * 0.28f);
+
+        ASSERT_LT(Length2(position - closest), 1.5f) << "segment " << progress << " tick " << tick;
+        if (tick >= 60) // Allow one second for the initial drop onto the suspension.
+        {
+            for (unsigned wheel = 0; wheel < 4; ++wheel)
+                ASSERT_TRUE(physics.GetWheelState(vehicle, wheel).hasContact) << wheel << " at tick " << tick;
+            // Measure bounce relative to the grade below the car.
+            const float climb = (elevations[next] - elevations[index]) * speed / Length2(edge);
+            ASSERT_LT(std::abs(velocity.y - climb), 0.25f) << tick;
+            ASSERT_LT(std::abs(physics.GetAngularVelocity(car.chassisBody).y), 0.6f) << tick;
+        }
+        if (progress >= count)
+        {
+            ASSERT_GT(speed, 19.0f) << tick;
+            flyingSpeedSum += speed;
+            flyingPeak = std::max(flyingPeak, speed);
+            ++flyingTicks;
+        }
+        physics.SetVehicleInput(vehicle, {throttle, steer, brake, 0.0f});
         physics.Step(1.0f / 60.0f, 1);
         if (fraction >= 1.0f)
             ++progress;
     }
-    EXPECT_EQ(progress, route.size());
+    ASSERT_EQ(progress, 2 * count);
+    ASSERT_GT(flyingTicks, 0);
+    EXPECT_GT(flyingSpeedSum / static_cast<float>(flyingTicks), 25.0f); // Average above 90 km/h.
+    EXPECT_GT(flyingPeak, 30.0f);
+}
+
+TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
+{
+    DriveFlyingLap(LoadCityPlan(GetParam()));
+}
+
+TEST_F(CityDrivingTest, GradedCityLevelsAllFourApproachesAndCarriesAFlyingLap)
+{
+    auto settings = LoadCityPlan(CityPlan::DrawnCity);
+    settings.Terrain = TrackTerrain::Hills;
+    settings.BankDegrees = 5;
+    const auto graph = GenerateCityPipeline(settings).Roads;
+    int junctions = 0;
+    for (const auto& road : graph.Segments)
+    {
+        if (!road.Circuit)
+            continue;
+        const auto& a = graph.Nodes[road.StartNode];
+        const auto& b = graph.Nodes[road.EndNode];
+        EXPECT_LE(std::abs(a.Elevation - b.Elevation), Distance2(a.Position, b.Position) * 0.061f);
+        if (a.SegmentIds.size() > 2)
+        {
+            EXPECT_FLOAT_EQ(a.CrossSlope, 0);
+            EXPECT_FLOAT_EQ(a.Elevation, graph.Nodes.front().Elevation);
+            ++junctions;
+        }
+    }
+    ASSERT_EQ(junctions, 4);
+    DriveFlyingLap(settings);
+}
+
+TEST(ProcgenCitiesTests, SceneTerrainNeedsGroundBeforeWritingAssets)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-missing-ground"));
+    ECS::World world;
+    auto settings = LoadCityPlan(CityPlan::RidgePass);
+    settings.Terrain = TrackTerrain::Scene;
+    const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
+    EXPECT_FALSE(report.RootEntity.IsValid());
+    EXPECT_TRUE(report.WrittenFiles.empty());
+    EXPECT_NE(report.Summary.find("terrain"), std::string::npos);
+}
+
+TEST_F(CityDrivingTest, FreehandLoopSupportsFlyingLaps)
+{
+    auto settings = LoadCityPlan(CityPlan::RaceTrack);
+    settings.Track = FitTrackStroke(DrawOval(), settings);
+    ASSERT_GT(settings.Track.Count, 0u);
+    DriveFlyingLap(settings);
+}
+
+TEST_F(CityDrivingTest, PullingOutAFreehandCityCornerKeepsTheBendFast)
+{
+    auto settings = LoadCityPlan(CityPlan::Downtown);
+    auto stroke = DrawOval();
+    for (auto& point : stroke)
+        point.x *= 0.82f;
+    settings.Track = FitTrackStroke(stroke, settings);
+    auto& corner = settings.Track.Knots[0].Position;
+    corner = corner + Mathematics::Vector2(29, -7);
+    SmoothTrack(settings.Track);
+    ASSERT_EQ(CheckTrack(settings.Track, settings), "");
+    DriveFlyingLap(settings);
+}
+
+TEST_F(CityDrivingTest, EditedCityCircuitSupportsFlyingLaps)
+{
+    auto settings = LoadCityPlan(CityPlan::Downtown);
+    settings.Track = EditableTrack(settings);
+    settings.Track.Knots[0].Position.x += 8;
+    SmoothTrack(settings.Track);
+    DriveFlyingLap(settings);
+}
+
+TEST_F(CityDrivingTest, AdjustedBezierHandleSupportsFlyingLaps)
+{
+    auto settings = LoadCityPlan(CityPlan::Parkland);
+    settings.Track = EditableTrack(settings);
+    settings.Track.Knots[0].Outgoing.y = 5;
+    settings.Track.Knots[0].Incoming.y = -2.4f;
+    DriveFlyingLap(settings);
 }
 
 TEST_F(CityDrivingTest, CircuitClosesWithClearWheelPathsAndFourCityConnections)
@@ -667,7 +1183,7 @@ TEST(ProcgenCitiesTests, SpawnCityInWorldCreatesRoadsBuildingsAndParks)
     EXPECT_EQ(report.ReplacedBuildingsSpawned, 0);
     EXPECT_GT(registeredCount, 0u);
     EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_4242_roads.obj"));
-    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_road.material"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "city_4242_road.material"));
     EXPECT_FALSE(report.Summary.empty());
 }
 

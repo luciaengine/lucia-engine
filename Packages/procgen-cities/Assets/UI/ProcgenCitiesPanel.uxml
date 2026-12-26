@@ -1,16 +1,34 @@
 <UIElement class="procgen-cities-root">
   <UIElement class="procgen-cities-header">
-    <Button id="ProcgenCitiesGenerateButton" class="small primary" text="Generate City" tooltip="Create 3D roads, buildings, and parks in the active scene" />
+    <Button id="ProcgenCitiesGenerateButton" class="small primary" text="Generate City" tooltip="Build the current plan in the active scene" />
     <Button id="ProcgenCitiesClearButton" class="small secondary" text="Remove Last" tooltip="Remove the last generated city from the scene" />
   </UIElement>
   <Label id="ProcgenCitiesStatus" class="procgen-cities-status" text="Generate City adds roads, buildings and parks to the scene." />
   <UIElement class="procgen-cities-scroll-host">
     <ScrollView id="ProcgenCitiesScroll" class="inspector-scrollview">
       <UIElement id="ProcgenCitiesContent" class="procgen-cities-content">
-        <Foldout class="rp-foldout" title="Sample · Downtown" expanded="true">
-          <UIElement class="procgen-cities-sample" tooltip="Illustration of the sample settings. Changes appear in the statistics below." />
-          <Label id="ProcgenCitiesSubtitle" class="procgen-cities-subtitle" text="Drive the outer circuit or turn into downtown at four junctions. Adjust Radial Blend to curve the streets." />
-          <Button id="ProcgenCitiesResetButton" class="small secondary" text="Restore Sample Settings" tooltip="Restore the original generator settings. Keep object overrides and the current scene." />
+        <Foldout class="rp-foldout" title="City and track plans" expanded="true">
+          <UIElement class="procgen-cities-header city-plan-row">
+            <Dropdown id="CityPreset" class="inspector-dropdown city-preset" tooltip="Preview a plan. Generate to apply it to the scene." />
+            <Button id="ProcgenCitiesResetButton" class="small secondary" text="Reset" tooltip="Restore this plan and reset zoning. Keep asset replacements." />
+          </UIElement>
+          <UIElement id="TrackTools" class="procgen-cities-header city-plan-row">
+            <Button id="TrackEdit" class="small secondary" text="Edit points" tooltip="Drag spline anchors and tangent handles. Click again to leave editing." />
+            <Button id="TrackDraw" class="small secondary" text="Draw 2D" tooltip="Draw a new circuit in a single stroke. Click again to cancel." />
+            <Button id="TrackRemove" class="small secondary" text="Remove point" tooltip="Remove the selected anchor. Keep at least four points." />
+            <Button id="TrackSmooth" class="small secondary" text="Smooth" tooltip="Align all tangent handles automatically as points move." />
+            <Button id="TrackReset" class="small secondary" text="Reset shape" tooltip="Restore only the original route, keeping road and scenery settings." />
+          </UIElement>
+          <UIElement id="CityPlanHost" class="city-plan-host city-plan-row" />
+          <Label id="CityPlanStats" class="procgen-cities-metric-line" />
+          <Label id="CityPlanHelp" class="procgen-cities-subtitle" text="Choose a zone and click a block. Auto restores its original zoning." />
+          <UIElement id="CityBrushes" class="procgen-cities-header">
+            <Button id="CityHomes" class="small secondary" text="Homes" tooltip="Blue blocks · Residential buildings" />
+            <Button id="CityOffices" class="small secondary" text="Offices" tooltip="Amber blocks · Commercial buildings" />
+            <Button id="CityPark" class="small secondary" text="Park" tooltip="Green blocks · Trees and walking paths" />
+            <Button id="CityAuto" class="small secondary" text="Auto" tooltip="Let the generator zone a block" />
+            <Button id="CityClearZones" class="small secondary" text="Clear zones" tooltip="Remove all custom zoning and keep your street settings" />
+          </UIElement>
         </Foldout>
         <Foldout class="rp-foldout" title="Current statistics" expanded="false">
           <UIElement class="procgen-cities-metrics-card">

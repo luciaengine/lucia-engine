@@ -16,6 +16,7 @@ struct CityBlock
     std::vector<Mathematics::Vector2> InsetBoundary; // Set back by road half-widths (CCW)
     Mathematics::Vector2 Centroid;
     float Area = 0.0f;
+    bool ZonedByUser = false;
     ZoneType Zone = ZoneType::Residential;
 };
 

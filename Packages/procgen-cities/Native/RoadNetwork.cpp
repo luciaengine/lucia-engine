@@ -1,11 +1,14 @@
 #include "RoadNetwork.h"
 
+#include "Mathematics/BezierCurve.h"
 #include "Types/FlatMap.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numeric>
+#include <span>
 #include <utility>
 
 namespace GameEngine::ProcgenCities
@@ -482,23 +485,547 @@ void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius)
     PruneIsolatedNodes(graph);
 }
 
-void AddRaceCircuit(RoadGraph& graph, float worldRadius)
+namespace
 {
-    if (graph.Nodes.empty())
-        return;
+using Point = Mathematics::Vector2;
 
-    // Join the four outermost streets to a closed course outside the buildable district.
-    constexpr std::uint32_t kSamples = 256;
-    const auto first = static_cast<std::uint32_t>(graph.Nodes.size());
+struct Bend
+{
+    Point Out, In, End;
+};
+
+// Each lap starts on the pit straight. The last endpoint also starts the first curve.
+std::span<const Bend> CourseBends(CityPlan plan)
+{
+    static const Bend kParkland[] = {
+        {{-140, -160}, {-20, -160}, {100, -160}},
+        {{167, -160}, {151, -94}, {218, -94}},
+        {{310, -94}, {404, -80}, {404, 45}},
+        {{404, 135}, {300, 184}, {224, 142}},
+        {{170, 112}, {206, 36}, {128, 36}},
+        {{51, 36}, {90, 128}, {12, 128}},
+        {{-70, 128}, {-86, 42}, {-185, 42}},
+        {{-297, 42}, {-402, 78}, {-402, -49}},
+        {{-402, -122}, {-346, -160}, {-260, -160}},
+    };
+    static const Bend kAirfield[] = {
+        {{-75, -238}, {20, -238}, {115, -238}},
+        {{239, -238}, {275, -118}, {181, -74}},
+        {{117, -44}, {8, -87}, {8, 7}},
+        {{8, 97}, {138, 67}, {210, 89}},
+        {{329, 125}, {287, 278}, {164, 258}},
+        {{92, 246}, {69, 179}, {10, 180}},
+        {{-58, 181}, {-62, 246}, {-123, 234}},
+        {{-188, 221}, {-164, 130}, {-219, 101}},
+        {{-274, 72}, {-340, 91}, {-340, 2}},
+        {{-340, -86}, {-236, -48}, {-236, -126}},
+        {{-236, -186}, {-226, -238}, {-145, -238}},
+    };
+    static const Bend kValley[] = {
+        {{-114, -225}, {-5, -225}, {104, -225}},
+        {{175, -225}, {180, -200}, {203, -128}},
+        {{233, -34}, {253, 26}, {283, 120}},
+        {{316, 224}, {260, 266}, {155, 240}},
+        {{69, 219}, {-61, 195}, {-150, 161}},
+        {{-252, 122}, {-208, 8}, {-120, 12}},
+        {{-35, 16}, {7, 93}, {76, 45}},
+        {{143, -2}, {99, -89}, {20, -89}},
+        {{-74, -89}, {-139, -13}, {-219, -13}},
+        {{-359, -13}, {-395, -225}, {-223, -225}},
+    };
+    static const Bend kQuarry[] = {
+        {{-120, -150}, {40, -150}, {175, -150}},
+        {{349, -150}, {337, 56}, {200, 56}},
+        {{100, 56}, {135, -34}, {29, -34}},
+        {{-61, -34}, {-19, 153}, {-153, 153}},
+        {{-238, 153}, {-364, 37}, {-364, -49}},
+        {{-364, -110}, {-311, -150}, {-235, -150}},
+    };
+    static const Bend kOrchard[] = {
+        {{-58, -160}, {80, -160}, {180, -160}},
+        {{304, -160}, {300, -25}, {220, 16}},
+        {{138, 58}, {118, 184}, {22, 184}},
+        {{-74, 184}, {-70, 104}, {-180, 104}},
+        {{-336, 104}, {-327, -160}, {-164, -160}},
+    };
+    static const Bend kPineRun[] = {
+        {{-63, -310}, {3, -310}, {112, -310}},
+        {{265, -310}, {265, -93}, {121, -93}},
+        {{-33, -93}, {-12, 58}, {85, 58}},
+        {{187, 58}, {230, 84}, {230, 166}},
+        {{230, 294}, {16, 326}, {-62, 219}},
+        {{-119, 141}, {-266, 166}, {-266, 37}},
+        {{-266, -45}, {-133, -52}, {-133, -127}},
+        {{-133, -191}, {-237, -175}, {-237, -240}},
+        {{-237, -280}, {-205, -310}, {-155, -310}},
+    };
+    static const Bend kEndurance[] = {
+        {{-160, -204}, {178, -204}, {322, -204}},
+        {{489, -204}, {491, -6}, {351, -6}},
+        {{264, -6}, {245, -102}, {148, -102}},
+        {{13, -102}, {20, 82}, {150, 82}},
+        {{246, 82}, {360, 61}, {360, 164}},
+        {{360, 270}, {141, 268}, {37, 206}},
+        {{-72, 141}, {-164, 257}, {-286, 257}},
+        {{-448, 257}, {-481, 60}, {-300, 47}},
+        {{-203, 40}, {-120, 62}, {-120, -17}},
+        {{-120, -138}, {-430, -33}, {-430, -138}},
+        {{-430, -175}, {-404, -204}, {-345, -204}},
+    };
+    switch (plan)
+    {
+    case CityPlan::Parkland: return kParkland;
+    case CityPlan::Airfield: return kAirfield;
+    case CityPlan::Valley: return kValley;
+    case CityPlan::Quarry: return kQuarry;
+    case CityPlan::Orchard: return kOrchard;
+    case CityPlan::PineRun: return kPineRun;
+    case CityPlan::Endurance: return kEndurance;
+    default: return {};
+    }
+}
+
+// Duplicate the endpoint only in the length table. The road graph closes the last edge itself.
+std::vector<Point> ResampleLoop(std::span<const Point> path, std::size_t count)
+{
+    if (path.size() < 3 || count == 0)
+        return {};
+    std::vector<float> distances(path.size() + 1);
+    for (std::size_t i = 0; i < path.size(); ++i)
+        distances[i + 1] = distances[i] + Distance2(path[i], path[(i + 1) % path.size()]);
+    if (!std::isfinite(distances.back()) || distances.back() < 1.0f)
+        return {};
+    std::vector<Point> points;
+    points.reserve(count);
+    std::size_t next = 1;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const float distance = distances.back() * (static_cast<float>(i) / static_cast<float>(count));
+        while (next < path.size() && distances[next] <= distance)
+            ++next;
+        const float t = (distance - distances[next - 1]) / (distances[next] - distances[next - 1]);
+        points.push_back(Mathematics::Lerp(path[next - 1], path[next % path.size()], t));
+    }
+    return points;
+}
+
+TrackSpline SmoothLoop(std::span<const Point> points, float radius)
+{
+    TrackSpline spline;
+    if (points.size() < 4 || points.size() > spline.Knots.size())
+        return spline;
+    spline.Count = points.size();
+    spline.ReferenceRadius = radius;
+    for (std::size_t i = 0; i < spline.Count; ++i)
+        spline.Knots[i].Position = points[i];
+    SmoothTrack(spline);
+    return spline;
+}
+
+void ScaleSpline(TrackSpline& spline, float scale)
+{
+    for (std::size_t i = 0; i < spline.Count; ++i)
+    {
+        auto& knot = spline.Knots[i];
+        knot.Position = knot.Position * scale;
+        knot.Incoming = knot.Incoming * scale;
+        knot.Outgoing = knot.Outgoing * scale;
+    }
+}
+
+std::vector<Point> CoursePoints(float worldRadius, CircuitStyle style, CityPlan plan)
+{
+    std::vector<Point> points;
+    const auto bends = CourseBends(plan);
+    if (!bends.empty())
+    {
+        std::vector<Point> curve;
+        Point start = bends.back().End;
+        curve.reserve(96 * bends.size() + 1);
+        for (const auto& bend : bends)
+        {
+            Math::SubdivideCubicBezier(start, bend.Out, bend.In, bend.End, curve, 96);
+            curve.pop_back();
+            start = bend.End;
+        }
+        points = ResampleLoop(curve, 448);
+        for (auto& point : points)
+            point = point * (worldRadius / 140.0f);
+        return points;
+    }
+
+    constexpr int kSamples = 256;
     const float radius = worldRadius + 40.0f;
-    for (std::uint32_t i = 0; i < kSamples; ++i)
+    for (int i = 0; i < kSamples; ++i)
     {
         const float angle = 360.0f * kDegToRad * static_cast<float>(i) / kSamples;
         const Mathematics::Vector2 direction(std::cos(angle), std::sin(angle));
-        const float bend = 0.10f * std::sin(3 * angle) + 0.06f * std::sin(5 * angle);
-        const auto id = AddNode(graph, direction * (radius * (1.0f + bend)), {});
+        float bend = 0.0f;
+        switch (style)
+        {
+        case CircuitStyle::RaceTrack:
+            bend = 0.205f * std::cos(2 * angle) + 0.042f * std::cos(4 * angle) + 0.05f * std::sin(3 * angle);
+            break;
+        case CircuitStyle::CityCircuit:
+            bend = 0.105f * std::cos(4 * angle + 0.6f) + 0.035f * std::sin(2 * angle);
+            break;
+        case CircuitStyle::Countryside:
+            bend = 0.16f * std::sin(2 * angle) + 0.065f * std::cos(4 * angle) + 0.032f * std::sin(5 * angle);
+            break;
+        case CircuitStyle::Forest:
+            bend = 0.14f * std::sin(3 * angle) - 0.065f * std::cos(6 * angle);
+            break;
+        case CircuitStyle::Midtown:
+            bend = 0.13f * std::cos(2 * angle) + 0.065f * std::sin(4 * angle);
+            break;
+        case CircuitStyle::Downtown:
+            bend = 0.10f * std::sin(3 * angle) + 0.06f * std::sin(5 * angle);
+            break;
+        }
+        points.push_back(direction * (radius * (1.0f + bend)));
+    }
+    return points;
+}
+} // namespace
+
+void SmoothTrack(TrackSpline& spline)
+{
+    if (spline.Count < 4 || spline.Count > spline.Knots.size())
+        return;
+    spline.AutoTangents = true;
+    for (auto& knot : spline.Knots)
+        knot.Outgoing = {};
+    // Solve the periodic cubic equations for equal second derivatives at the joins.
+    // The diagonally dominant system halves its worst residual with each pass.
+    for (std::size_t pass = 0; pass < 18; ++pass)
+    {
+        for (std::size_t i = 0; i < spline.Count; ++i)
+        {
+            const auto next = (i + 1) % spline.Count;
+            const auto prev = (i + spline.Count - 1) % spline.Count;
+            const auto tangent = (spline.Knots[next].Position - spline.Knots[prev].Position - spline.Knots[prev].Outgoing -
+                                  spline.Knots[next].Outgoing) * 0.25f;
+            spline.Knots[i].Incoming = tangent * -1.0f;
+            spline.Knots[i].Outgoing = tangent;
+        }
+    }
+
+    // A point pulled away from its neighbors can pinch a bend. At the start
+    // of a cubic the radius is 3|handle|³ / (2|handle × second control|).
+    // Lengthen both handles together to keep the direction and anchor fixed.
+    // Aim for 22 m/s at 8 m/s² lateral acceleration, limiting overshoot.
+    constexpr float targetRadius = 60.0f;
+    std::array<float, std::tuple_size_v<decltype(spline.Knots)>> scales{};
+    for (std::size_t i = 0; i < spline.Count; ++i)
+    {
+        const auto& knot = spline.Knots[i];
+        const auto& next = spline.Knots[(i + 1) % spline.Count];
+        const auto handle = knot.Outgoing;
+        const float length = Length2(handle);
+        scales[i] = 1.0f;
+        if (length < 0.01f)
+            continue;
+        const auto second = next.Position + next.Incoming - knot.Position;
+        const float curvature = 2 * std::abs(Cross2(handle, second)) / (3 * length * length * length);
+        scales[i] = std::clamp(std::sqrt(targetRadius * curvature), 1.0f, 1.45f);
+    }
+    for (std::size_t i = 0; i < spline.Count; ++i)
+    {
+        auto& knot = spline.Knots[i];
+        // Give the longer handle room so the tightest turn does not just shift down the span.
+        const float neighbor = std::max(scales[(i + 1) % spline.Count], scales[(i + spline.Count - 1) % spline.Count]);
+        const float scale = scales[i] - 0.45f * std::max(0.0f, neighbor - scales[i]);
+        knot.Outgoing = knot.Outgoing * scale;
+        knot.Incoming = knot.Outgoing * -1.0f;
+    }
+}
+
+TrackSpline EditableTrack(const CitySettings& settings)
+{
+    const float radius = settings.Roads.WorldRadius;
+    if (settings.Track.Count)
+    {
+        auto spline = settings.Track;
+        if (spline.Count > spline.Knots.size() || !(spline.ReferenceRadius > 0))
+            return {};
+        ScaleSpline(spline, radius / spline.ReferenceRadius);
+        spline.ReferenceRadius = radius;
+        return spline;
+    }
+
+    const auto bends = CourseBends(settings.Plan);
+    if (!bends.empty())
+    {
+        TrackSpline spline;
+        spline.Count = bends.size();
+        spline.ReferenceRadius = radius;
+        for (std::size_t i = 0; i < bends.size(); ++i)
+        {
+            const auto& prev = bends[(i + bends.size() - 1) % bends.size()];
+            spline.Knots[i] = {prev.End, prev.In - prev.End, bends[i].Out - prev.End};
+        }
+        ScaleSpline(spline, radius / 140.0f);
+        return spline;
+    }
+    const auto path = CoursePoints(radius, settings.Circuit, settings.Plan);
+    // Include each original arterial junction among the editable anchors.
+    std::array<Point, 16> anchors;
+    for (std::size_t i = 0; i < anchors.size(); ++i)
+        anchors[i] = path[i * path.size() / anchors.size()];
+    return SmoothLoop(anchors, radius);
+}
+
+std::vector<Point> SampleTrack(const TrackSpline& spline, std::size_t count)
+{
+    if (spline.Count < 4 || spline.Count > spline.Knots.size())
+        return {};
+    std::vector<Point> path;
+    path.reserve(96 * spline.Count + 1);
+    for (std::size_t i = 0; i < spline.Count; ++i)
+    {
+        const auto& a = spline.Knots[i];
+        const auto& b = spline.Knots[(i + 1) % spline.Count];
+        Math::SubdivideCubicBezier(a.Position, a.Position + a.Outgoing, b.Position + b.Incoming, b.Position, path, 96);
+        path.pop_back();
+    }
+    return ResampleLoop(path, count);
+}
+
+TrackSpline FitTrackStroke(const std::vector<Point>& stroke, const CitySettings& settings)
+{
+    if (stroke.size() < 6)
+        return {};
+    float length = 0;
+    for (std::size_t i = 1; i < stroke.size(); ++i)
+        length += Distance2(stroke[i - 1], stroke[i]);
+    if (length < 120 || Distance2(stroke.front(), stroke.back()) > length * 0.24f)
+        return {};
+
+    // Uniform spacing makes the fit independent of pen speed. Filter across the seam too.
+    auto points = ResampleLoop(stroke, 16);
+    if (points.empty())
+        return {};
+    if (PolygonSignedArea(points) < 0)
+        std::reverse(points.begin() + 1, points.end());
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const auto original = points;
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const auto prev = original[(i + points.size() - 1) % points.size()];
+            const auto next = original[(i + 1) % points.size()];
+            points[i] = original[i] * 0.6f + (prev + next) * 0.2f;
+        }
+    }
+
+    auto spline = SmoothLoop(points, settings.Roads.WorldRadius);
+    if (!settings.TrackOnly())
+    {
+        // Preserve the sketch proportions while leaving space for the existing district.
+        if (!PointInPolygon(points, {0, 0}))
+            return spline;
+        float nearest = std::numeric_limits<float>::max();
+        for (const auto& point : SampleTrack(spline, 256))
+            nearest = std::min(nearest, Length2(point));
+        const float room = settings.Roads.WorldRadius + 2 * settings.Lanes.HighwayLanesPerDirection *
+                           settings.Lanes.LaneWidth + 6.0f;
+        if (nearest < room / 4.0f)
+            return spline;
+        ScaleSpline(spline, std::max(1.0f, room / nearest));
+    }
+    return spline;
+}
+
+bool SplitTrackBend(TrackSpline& spline, std::size_t index, float t)
+{
+    if (spline.Count < 4 || spline.Count >= spline.Knots.size() || index >= spline.Count ||
+        !(t > 0.0f && t < 1.0f))
+        return false;
+    auto& a = spline.Knots[index];
+    auto& b = spline.Knots[(index + 1) % spline.Count];
+    // De Casteljau subdivision preserves both sides of the original bend.
+    const auto p = a.Position + a.Outgoing;
+    const auto q = b.Position + b.Incoming;
+    const auto left = Mathematics::Lerp(a.Position, p, t);
+    const auto middle = Mathematics::Lerp(p, q, t);
+    const auto right = Mathematics::Lerp(q, b.Position, t);
+    const auto in = Mathematics::Lerp(left, middle, t);
+    const auto out = Mathematics::Lerp(middle, right, t);
+    const auto point = Mathematics::Lerp(in, out, t);
+    a.Outgoing = left - a.Position;
+    b.Incoming = right - b.Position;
+    auto begin = spline.Knots.begin();
+    std::move_backward(begin + index + 1, begin + spline.Count, begin + spline.Count + 1);
+    spline.Knots[index + 1] = {point, in - point, out - point};
+    spline.AutoTangents = false;
+    ++spline.Count;
+    return true;
+}
+
+std::string_view CheckTrack(const TrackSpline& spline, const CitySettings& settings)
+{
+    const auto path = SampleTrack(spline, settings.TrackOnly() ? 448 : 256);
+    if (path.empty())
+        return "Draw a longer loop and finish near the start.";
+    if (PolygonSignedArea(path) <= 0 || (!settings.TrackOnly() && !PointInPolygon(path, {0, 0})))
+        return settings.TrackOnly() ? "Draw one loop without crossing the road." :
+               "Draw one loop around the city without crossing the road.";
+    const float half = std::max(4.5f, settings.Lanes.LaneWidth * settings.Lanes.HighwayLanesPerDirection);
+    const float gap = 2 * (half + 2.5f);
+    const auto count = path.size();
+    std::vector<float> lengths(count + 1);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const auto& point = path[i];
+        const auto a = point - path[(i + count - 1) % count];
+        const auto b = path[(i + 1) % count] - point;
+        const float chord = Length2(a + b);
+        if (Length2(b) < 0.4f || chord < 0.4f || Dot2(a, b) <= 0 ||
+            2 * std::abs(Cross2(a, b)) * std::max(18.0f, half + 8.0f) > Length2(a) * Length2(b) * chord)
+            return "Bend too tight. Spread the points or lengthen the handles.";
+        if (!settings.TrackOnly() && Length2(point) < settings.Roads.WorldRadius + half + 2.0f)
+            return "Keep the loop outside the district.";
+        lengths[i + 1] = lengths[i] + Length2(b);
+    }
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        for (std::size_t j = i + 2; j < count; ++j)
+        {
+            const float arc = lengths[j] - lengths[i];
+            if (std::min(arc, lengths.back() - arc) < gap * 1.6f)
+                continue;
+            const auto edge = path[(j + 1) % count] - path[j];
+            const float t = std::clamp(Dot2(path[i] - path[j], edge) / LengthSquared2(edge), 0.0f, 1.0f);
+            if (DistanceSquared2(path[i], path[j] + edge * t) < gap * gap)
+                return "Roads overlap. Separate the bends and avoid crossings.";
+        }
+    }
+    return {};
+}
+
+float RidgeHeight(const Point& p)
+{
+    const float ridge = (p.x + 185.0f + 32.0f * std::sin(p.y * 0.01f)) / 37.0f;
+    return 7.0f * std::sin(p.x * 0.009f) + 4.0f * std::sin(p.y * 0.016f) +
+           25.0f * std::exp(-ridge * ridge);
+}
+
+namespace
+{
+// Work in arc order, never array order across the seam. The lower envelope
+// of admissible uphill grades cuts through ridges instead of cresting them.
+void GradeCircuit(RoadGraph& graph, std::uint32_t first, const CitySettings& settings, const TerrainQuery& terrain)
+{
+    const auto count = graph.Nodes.size() - first;
+    if (count < 4)
+        return;
+    auto node = [&](std::size_t i) -> RoadNode& { return graph.Nodes[first + i % count]; };
+    std::vector<float> grade(count), bank(count), lengths(count), weight(count, 1.0f);
+    const float maxSlope = settings.GradePercent / 100;
+    const float maxBank = std::tan(settings.BankDegrees * kDegToRad);
+    const auto center = first ? graph.Nodes.front().Elevation : 0.0f;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto& current = node(i);
+        const auto incoming = current.Position - node(i + count - 1).Position;
+        const auto outgoing = node(i + 1).Position - current.Position;
+        lengths[i] = Length2(outgoing);
+        const float turn = 2 * Cross2(incoming, outgoing) /
+            std::max(0.001f, Length2(incoming) * lengths[i] * Length2(incoming + outgoing));
+        bank[i] = maxBank * std::clamp(turn * 85.0f, -1.0f, 1.0f);
+        const float height = terrain ? QueryTerrainSafe(terrain, current.Position).Height :
+            settings.Terrain == TrackTerrain::Hills ? RidgeHeight(current.Position) : 0.0f;
+        current.CutDepth = height;
+        grade[i] = height;
+        if (first)
+        {
+            // Reserve a level apron at the four feeder intersections.
+            const auto quarter = count / 4;
+            const auto step = std::min(i % quarter, quarter - i % quarter);
+            const float u = Math::Clamp01((step * lengths[i] - 12) / 80);
+            weight[i] = u * u * (3 - 2 * u);
+            const float limit = maxSlope * std::max(0.0f, Length2(current.Position) - settings.Roads.WorldRadius);
+            grade[i] = std::clamp(height, center - limit, center + limit);
+        }
+    }
+    for (std::size_t j = 0; j < 2 * count; ++j)
+    {
+        const auto i = j % count;
+        const auto next = (i + 1) % count;
+        grade[next] = std::min(grade[next], grade[i] + maxSlope * lengths[i]);
+    }
+    for (std::size_t j = 2 * count; j > 0; --j)
+    {
+        const auto i = (j - 1) % count;
+        grade[i] = std::min(grade[i], grade[(i + 1) % count] + maxSlope * lengths[i]);
+    }
+    // Smooth both the vertical curves and the transitions into banked corners.
+    std::vector<float> buffer(count);
+    auto smooth = [&](std::vector<float>& values) {
+        for (std::size_t i = 0; i < count; ++i)
+            buffer[i] = (values[(i + count - 1) % count] + 2 * values[i] + values[(i + 1) % count]) * 0.25f;
+        values.swap(buffer);
+    };
+    for (int pass = 0; pass < 60; ++pass)
+    {
+        smooth(grade);
+        if (pass < 18)
+            smooth(bank);
+    }
+    // A flat intersection can otherwise introduce a steeper climb than the road
+    // it joins. Scale each approach pair about its common level, preserving both
+    // the apron and the smooth crest between them.
+    if (first)
+    {
+        const auto quarter = count / 4;
+        for (std::size_t i = 0; i < count; ++i)
+            grade[i] = (grade[i] - center) * weight[i];
+        for (std::size_t begin = 0; begin < count; begin += quarter)
+        {
+            float scale = 1.0f;
+            float previous = 0;
+            for (std::size_t i = begin; i < begin + quarter; ++i)
+            {
+                const float slope = (grade[(i + 1) % count] - grade[i]) / std::max(lengths[i], 0.01f);
+                scale = std::min(scale, maxSlope / std::max(0.001f, std::abs(slope)));
+                // Limit vertical acceleration over the crest at race pace.
+                scale = std::min(scale, 0.0015f * lengths[i] / std::max(0.0001f, std::abs(slope - previous)));
+                previous = slope;
+            }
+            for (std::size_t i = begin; i < begin + quarter; ++i)
+                grade[i] = center + grade[i] * scale;
+        }
+    }
+    const auto start = graph.Segments.size() - count;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto& current = node(i);
+        current.Elevation = grade[i];
+        current.CrossSlope = bank[i] * weight[i];
+        current.CutDepth -= current.Elevation;
+    }
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        // Require continuous cover. A lone deep sample is an open cut.
+        const float depth = std::max(7.5f, settings.TunnelDepth);
+        graph.Segments[start + i].Tunnel = settings.TunnelDepth > 0 && weight[i] == 1 &&
+            node(i).CutDepth >= depth && node(i + 1).CutDepth >= depth &&
+            (node(i + count - 1).CutDepth >= depth || node(i + 2).CutDepth >= depth);
+    }
+}
+} // namespace
+
+void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings, const TerrainQuery& terrain)
+{
+    const auto points = settings.Track.Count ? SampleTrack(EditableTrack(settings), settings.TrackOnly() ? 448 : 256) :
+                        CoursePoints(settings.Roads.WorldRadius, settings.Circuit, settings.Plan);
+    const auto count = static_cast<std::uint32_t>(points.size());
+    const auto first = static_cast<std::uint32_t>(graph.Nodes.size());
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const auto id = AddNode(graph, points[i], {});
         graph.Nodes[id].Elevation = 0.0f;
-        if (i % (kSamples / 4) == 0)
+        if (first > 0 && i % (count / 4) == 0)
         {
             std::uint32_t nearest = 0;
             for (std::uint32_t j = 1; j < first; ++j)
@@ -511,16 +1038,18 @@ void AddRaceCircuit(RoadGraph& graph, float worldRadius)
         }
     }
 
-    for (std::uint32_t i = 0; i < kSamples; ++i)
+    for (std::uint32_t i = 0; i < count; ++i)
     {
-        const auto prev = first + (i + kSamples - 1) % kSamples;
-        const auto next = first + (i + 1) % kSamples;
+        const auto prev = first + (i + count - 1) % count;
+        const auto next = first + (i + 1) % count;
         // A shared cross section keeps both edges watertight through turns and the finish seam.
         graph.Nodes[first + i].CircuitRight = PerpRight(NormalizeOr2(
             graph.Nodes[next].Position - graph.Nodes[prev].Position, {1.0f, 0.0f}));
         AddSegment(graph, first + i, next, RoadTier::Highway);
         graph.Segments.back().Circuit = true;
     }
+    if (terrain || settings.Terrain == TrackTerrain::Hills || settings.BankDegrees > 0)
+        GradeCircuit(graph, first, settings, terrain);
     RebuildAdjacency(graph);
 }
 
@@ -588,6 +1117,19 @@ RoadGraph GenerateRoadNetwork(
         }
     }
 
+    // Bend whole corridors together before resolving crossings. Keep terrain streamlines
+    // on their sampled grades and taper the displacement near the perimeter.
+    if (!terrain && params.StreetBend > 0.0f)
+    {
+        for (auto& node : graph.Nodes)
+        {
+            const auto local = node.Position / params.WorldRadius;
+            const float amplitude = params.StreetBend * params.WorldRadius * 0.105f *
+                                    std::max(0.0f, 1.0f - LengthSquared2(local));
+            node.Position.x += amplitude * std::sin(5.2f * local.y + 0.4f);
+            node.Position.y += amplitude * std::sin(4.4f * local.x - 0.7f);
+        }
+    }
     SnapAndSplitIntersections(graph, params.SnapRadius);
     return graph;
 }

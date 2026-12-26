@@ -122,6 +122,24 @@ public:
     }
 };
 
+// Packages can contribute plans to the shared Preset Library without depending on its editor module.
+struct EditorPresetFolder
+{
+    struct Item
+    {
+        std::string Key;
+        std::string Label;
+        std::string Description;
+        std::string PictureClass;
+        std::filesystem::path Thumbnail;
+        std::function<void()> Open;
+    };
+    std::string Path;
+    std::string Label;
+    std::string AssetSourceAlias;
+    std::vector<Item> Items;
+};
+
 /// Process-wide thread-safe registry of Assets panel virtual libraries.
 class EditorAssetsVirtualLibraryRegistry
 {
@@ -136,6 +154,10 @@ public:
     std::shared_ptr<IEditorAssetsVirtualLibrary> FindByUri(std::string_view uri) const;
     bool IsVirtualUri(std::string_view uri) const;
 
+    using PresetFolder = std::shared_ptr<const EditorPresetFolder>;
+    ScopedSubscription RegisterPresetFolder(EditorPresetFolder folder);
+    std::vector<PresetFolder> GetPresetFolders() const;
+
     /// Subscribes to library registration/unregistration changes.
     ScopedSubscription SubscribeChanged(std::function<void()> callback);
 
@@ -146,6 +168,7 @@ private:
     mutable std::mutex m_Mutex;
     std::shared_ptr<int> m_Keepalive = std::make_shared<int>(0);
     std::vector<std::shared_ptr<IEditorAssetsVirtualLibrary>> m_Libraries;
+    std::vector<PresetFolder> m_PresetFolders;
     uint64_t m_NextSubId = 1;
     std::vector<std::pair<uint64_t, std::function<void()>>> m_Subscribers;
 };

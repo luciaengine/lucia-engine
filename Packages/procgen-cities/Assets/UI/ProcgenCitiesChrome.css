@@ -5,3 +5,127 @@
     background-position: center;
     background-image-tint: var(--ui_color_icon);
 }
+
+.city-preset-Road0 {
+    background-image: url("procgen-cities:UI/Presets/Road0.png");
+}
+
+.city-preset-Road1 {
+    background-image: url("procgen-cities:UI/Presets/Road1.png");
+}
+
+.city-preset-Road2 {
+    background-image: url("procgen-cities:UI/Presets/Road2.png");
+}
+
+.city-preset-Road3 {
+    background-image: url("procgen-cities:UI/Presets/Road3.png");
+}
+
+.city-preset-Road4 {
+    background-image: url("procgen-cities:UI/Presets/Road4.png");
+}
+
+.city-preset-Road5 {
+    background-image: url("procgen-cities:UI/Presets/Road5.png");
+}
+
+.city-preset-Road6 {
+    background-image: url("procgen-cities:UI/Presets/Road6.png");
+}
+
+.city-preset-Downtown {
+    background-image: url("procgen-cities:UI/Presets/Downtown.png");
+}
+
+.city-preset-HighRise {
+    background-image: url("procgen-cities:UI/Presets/HighRise.png");
+}
+
+.city-preset-CityCircuit {
+    background-image: url("procgen-cities:UI/Presets/CityCircuit.png");
+}
+
+.city-preset-Midtown {
+    background-image: url("procgen-cities:UI/Presets/Midtown.png");
+}
+
+.city-preset-RaceTrack {
+    background-image: url("procgen-cities:UI/Presets/RaceTrack.png");
+}
+
+.city-preset-Parkland {
+    background-image: url("procgen-cities:UI/Presets/Parkland.png");
+}
+
+.city-preset-Airfield {
+    background-image: url("procgen-cities:UI/Presets/Airfield.png");
+}
+
+.city-preset-Valley {
+    background-image: url("procgen-cities:UI/Presets/Valley.png");
+}
+
+.city-preset-Endurance {
+    background-image: url("procgen-cities:UI/Presets/Endurance.png");
+}
+
+.city-preset-Countryside {
+    background-image: url("procgen-cities:UI/Presets/Countryside.png");
+}
+
+.city-preset-Forest {
+    background-image: url("procgen-cities:UI/Presets/Forest.png");
+}
+
+.city-preset-Quarry {
+    background-image: url("procgen-cities:UI/Presets/Quarry.png");
+}
+
+.city-preset-Orchard {
+    background-image: url("procgen-cities:UI/Presets/Orchard.png");
+}
+
+.city-preset-PineRun {
+    background-image: url("procgen-cities:UI/Presets/PineRun.png");
+}
+
+.city-preset-Garden {
+    background-image: url("procgen-cities:UI/Presets/Garden.png");
+}
+
+.city-preset-OldTown {
+    background-image: url("procgen-cities:UI/Presets/OldTown.png");
+}
+
+.city-preset-Market {
+    background-image: url("procgen-cities:UI/Presets/Market.png");
+}
+
+.city-preset-Civic {
+    background-image: url("procgen-cities:UI/Presets/Civic.png");
+}
+
+.city-preset-WestEnd {
+    background-image: url("procgen-cities:UI/Presets/WestEnd.png");
+}
+
+.city-preset-Greenbelt {
+    background-image: url("procgen-cities:UI/Presets/Greenbelt.png");
+}
+
+.city-preset-DrawnCity {
+    background-image: url("procgen-cities:UI/Presets/DrawnCity.png");
+}
+
+.city-preset-EditedCity {
+    background-image: url("procgen-cities:UI/Presets/EditedCity.png");
+}
+
+.city-preset-DrawnTrack {
+    background-image: url("procgen-cities:UI/Presets/DrawnTrack.png");
+}
+
+.city-preset-RidgePass {
+    background-image: url("procgen-cities:UI/Presets/RidgePass.png");
+}

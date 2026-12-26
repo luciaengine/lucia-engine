@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::ProcgenCities
@@ -14,6 +15,8 @@ struct RoadNode
     std::uint32_t Id = 0;
     Mathematics::Vector2 Position;
     float Elevation = 0.0f;
+    float CrossSlope = 0.0f; // Rise per meter toward CircuitRight.
+    float CutDepth = 0.0f;
     bool IsIntersection = false;
     std::vector<std::uint32_t> SegmentIds;
     Mathematics::Vector2 CircuitRight{0.0f, 0.0f};
@@ -27,6 +30,7 @@ struct RoadSegment
     RoadTier Tier = RoadTier::Local;
     bool OneWay = false;
     bool Circuit = false;
+    bool Tunnel = false;
 };
 
 struct RoadGraph
@@ -69,7 +73,16 @@ RoadGraph GenerateRoadNetwork(
     std::uint32_t seed,
     const TerrainQuery& terrain = {});
 
-void AddRaceCircuit(RoadGraph& graph, float worldRadius);
+// Edit in world XZ. The saved spline scales with the course size.
+TrackSpline EditableTrack(const CitySettings& settings);
+TrackSpline FitTrackStroke(const std::vector<Mathematics::Vector2>& stroke, const CitySettings& settings);
+std::vector<Mathematics::Vector2> SampleTrack(const TrackSpline& spline, std::size_t count);
+std::string_view CheckTrack(const TrackSpline& spline, const CitySettings& settings);
+void SmoothTrack(TrackSpline& spline);
+bool SplitTrackBend(TrackSpline& spline, std::size_t index, float t);
+
+float RidgeHeight(const Mathematics::Vector2& position);
+void AddRaceCircuit(RoadGraph& graph, const CitySettings& settings, const TerrainQuery& terrain = {});
 
 // Splits crossing segments and snaps/merges close nodes within snapRadius.
 void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius);
