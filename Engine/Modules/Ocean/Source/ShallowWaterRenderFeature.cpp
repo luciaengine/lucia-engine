@@ -194,7 +194,7 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
                                                   std::span<const ShallowWaterSnapshot> bodies,
                                                   std::span<const ShallowWaterInteractor> interactors,
                                                   const ShallowWaterLightingState& lighting,
-                                                  float deltaSeconds)
+                                                  float deltaSeconds, JobSystem::WorkStealingThreadPool* pool)
 {
     std::lock_guard lock(m_Mutex);
     m_Services = &services;
@@ -321,7 +321,7 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
                 if (contactR > 0.06f)
                     state.Spray.Trail(li.Lx, li.Lz, contactR, li.Vx, li.Vz, li.Vy, state.Sim.Time());
             }
-            state.Sim.StepTick(kTick);
+            state.Sim.StepTick(kTick, pool);
             state.Spray.Step(kTick, state.Sim, primaryLocalPos, primaryRadius, state.HasPrimaryBody);
             state.Accumulator -= kTick;
             ++ticks;
@@ -331,7 +331,7 @@ void ShallowWaterRenderFeature::SyncShallowWaters(Engine::Renderer::RenderServic
 
         if (state.PackedRevision != state.Sim.Revision())
         {
-            state.Sim.PackHalfFloatRGBA(state.PendingRgba16f);
+            state.Sim.PackHalfFloatRGBA(state.PendingRgba16f, pool);
             state.PackedRevision = state.Sim.Revision();
         }
     }

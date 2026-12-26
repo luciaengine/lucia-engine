@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <vector>
 
+namespace JobSystem { class WorkStealingThreadPool; }
+
 namespace GameEngine::Ocean
 {
 
@@ -93,7 +95,7 @@ public:
     // Advances fixed 60 Hz ticks (two substeps per tick). Returns number of ticks stepped.
     uint32_t Step(float deltaSeconds);
     // Steps exactly one 60 Hz tick (two substeps). Used by fixed-step tests and synchronized spray stepping.
-    void StepTick(float dt = kTickSeconds);
+    void StepTick(float dt = kTickSeconds, JobSystem::WorkStealingThreadPool* pool = nullptr);
 
     // Samples combined height (limited wave + crest lip + ambient swells) in local meters.
     float SampleLocal(float localX, float localZ) const;
@@ -102,7 +104,8 @@ public:
     // Samples combined height and local world slope (dh/dx, dh/dz) for buoyancy queries.
     void SampleHeightAndSlopeLocal(float localX, float localZ, float& outHeight, float& outDx, float& outDz) const;
     // Packs (height, foam, dh/dx, dh/dz) as IEEE 754 binary16 RGBA texels.
-    void PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f) const;
+    void PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f,
+                           JobSystem::WorkStealingThreadPool* pool = nullptr) const;
 
     bool IsImpactExpired(uint64_t id) const;
     float PeakEnergy() const { return m_PeakEnergy; }
@@ -112,10 +115,10 @@ public:
     static float LimitedHeight(float h);
 
 private:
-    void AdvanceSubstep();
+    void AdvanceSubstep(JobSystem::WorkStealingThreadPool* pool);
     void BreakCrest(const ShallowWaterImpact& impact);
     float DisplayHeightAtCell(size_t index) const;
-    void UpdateQuiescence();
+    void UpdateQuiescence(JobSystem::WorkStealingThreadPool* pool);
 
     ShallowWaterSimDesc m_Desc{};
     uint32_t m_Stride = 0u;

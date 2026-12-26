@@ -4,6 +4,7 @@
 
 #include "Ocean/ShallowWaterSimulation.h"
 
+#include "JobSystem/ParallelAlgorithms.h"
 #include "Mathematics/HalfFloat.h"
 
 #include <algorithm>
@@ -215,7 +216,7 @@ void ShallowWaterSimulation::MoveBody(float localX, float localZ, float radius,
     }
 }
 
-void ShallowWaterSimulation::AdvanceSubstep()
+void ShallowWaterSimulation::AdvanceSubstep(JobSystem::WorkStealingThreadPool* pool)
 {
     const size_t stride = m_Stride;
     const float* now = m_Now.data();
@@ -223,9 +224,11 @@ void ShallowWaterSimulation::AdvanceSubstep()
     const float* ret = m_Retention.data();
     const float k = m_K;
     constexpr float kInvSix = 1.0f / 6.0f;
-    for (size_t z = 1u; z < stride - 1u; ++z)
+    // Each row reads the same immutable field and only writes its own previous heights.
+    // Join before exchanging fields so the next substep sees every neighboring row.
+    JobSystem::ParallelFor(pool, stride - 2u, [=](size_t rowIndex)
     {
-        const size_t row = z * stride;
+        const size_t row = (rowIndex + 1u) * stride;
         const size_t end = row + stride - 1u;
         for (size_t i = row + 1u; i < end; ++i)
         {
@@ -237,7 +240,7 @@ void ShallowWaterSimulation::AdvanceSubstep()
             const float velocity = h - last[i];
             last[i] = h + ret[i] * (velocity + k * laplace);
         }
-    }
+    }, {.Helpers = 7});
     m_Now.swap(m_Last);
 }
 
@@ -335,31 +338,47 @@ void ShallowWaterSimulation::BreakCrest(const ShallowWaterImpact& a)
         m_HasCrest = true;
 }
 
-void ShallowWaterSimulation::UpdateQuiescence()
+void ShallowWaterSimulation::UpdateQuiescence(JobSystem::WorkStealingThreadPool* pool)
 {
-    float peakEnergy = 0.0f;
-    float peakFoam = 0.0f;
-    const size_t cells = m_Now.size();
-    for (size_t i = 0u; i < cells; ++i)
+    struct Peaks { float Energy; float Foam; };
+    std::array<Peaks, kShallowWaterMaxResolution> rows;
+    const float* now = m_Now.data();
+    const float* last = m_Last.data();
+    const float* foam = m_Foam.data();
+    const size_t stride = m_Stride;
+    JobSystem::ParallelFor(pool, stride, [=, &rows](size_t row)
     {
-        peakEnergy = std::max(peakEnergy, std::max(std::abs(m_Now[i]), std::abs(m_Now[i] - m_Last[i])));
-        peakFoam = std::max(peakFoam, m_Foam[i]);
+        Peaks peak{};
+        const size_t end = (row + 1u) * stride;
+        for (size_t i = row * stride; i < end; ++i)
+        {
+            peak.Energy = std::max(peak.Energy, std::max(std::abs(now[i]), std::abs(now[i] - last[i])));
+            peak.Foam = std::max(peak.Foam, foam[i]);
+        }
+        rows[row] = peak;
+    }, {.Helpers = 7});
+    m_PeakEnergy = 0.0f;
+    m_PeakFoam = 0.0f;
+    for (size_t row = 0; row < stride; ++row)
+    {
+        m_PeakEnergy = std::max(m_PeakEnergy, rows[row].Energy);
+        m_PeakFoam = std::max(m_PeakFoam, rows[row].Foam);
     }
-    m_PeakEnergy = peakEnergy;
-    m_PeakFoam = peakFoam;
-    m_Quiescent = m_Impacts.empty() && peakEnergy < kQuiescenceEpsilon && peakFoam < kQuiescenceEpsilon;
+    m_Quiescent = m_Impacts.empty() && m_PeakEnergy < kQuiescenceEpsilon && m_PeakFoam < kQuiescenceEpsilon;
 }
 
-void ShallowWaterSimulation::StepTick(float dt)
+void ShallowWaterSimulation::StepTick(float dt, JobSystem::WorkStealingThreadPool* pool)
 {
     if (!IsConfigured())
         return;
     m_Time += dt;
+    if (m_Stride < 129u)
+        pool = nullptr;
     if (m_Quiescent)
         return;
 
-    AdvanceSubstep();
-    AdvanceSubstep();
+    AdvanceSubstep(pool);
+    AdvanceSubstep(pool);
 
     for (float& f : m_Foam)
         f *= m_Desc.FoamDecay;
@@ -390,7 +409,7 @@ void ShallowWaterSimulation::StepTick(float dt)
     }
     m_Impacts.resize(alive);
 
-    UpdateQuiescence();
+    UpdateQuiescence(pool);
     ++m_Revision;
 }
 
@@ -507,7 +526,8 @@ void ShallowWaterSimulation::SampleHeightAndSlopeLocal(float localX, float local
     outDz = (SampleLocal(localX, localZ + epsZ) - SampleLocal(localX, localZ - epsZ)) / (2.0f * epsZ);
 }
 
-void ShallowWaterSimulation::PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f) const
+void ShallowWaterSimulation::PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f,
+                                                JobSystem::WorkStealingThreadPool* pool) const
 {
     if (!IsConfigured())
     {
@@ -528,7 +548,7 @@ void ShallowWaterSimulation::PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f
         return LimitedHeight(now[idx]) + (crest ? crest[idx] : 0.0f);
     };
 
-    for (uint32_t j = 0u; j < m_Stride; ++j)
+    JobSystem::ParallelFor(m_Stride < 129u ? nullptr : pool, m_Stride, [=, this](size_t j)
     {
         const size_t row = static_cast<size_t>(j) * m_Stride;
         const bool borderZ = (j == 0u || j == m_Segments);
@@ -552,7 +572,7 @@ void ShallowWaterSimulation::PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f
             dst[out + 2u] = Mathematics::FloatToHalf(dx);
             dst[out + 3u] = Mathematics::FloatToHalf(dz);
         }
-    }
+    }, {.Helpers = 7});
 }
 
 } // namespace GameEngine::Ocean

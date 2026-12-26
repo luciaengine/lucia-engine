@@ -264,7 +264,7 @@ void ShallowWaterSystem::Update(ECS::World& world, float32 deltaTime)
         lighting.SkyZenith = {0.16f * skyScale, 0.29f * skyScale, 0.48f * skyScale};
     }
 
-    feature->SyncShallowWaters(*m_Services, world.GetWorldId(), bodies, interactors, lighting, dt);
+    feature->SyncShallowWaters(*m_Services, world.GetWorldId(), bodies, interactors, lighting, dt, world.GetJobSystem());
 }
 
 } // namespace GameEngine::Ocean

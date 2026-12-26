@@ -8,6 +8,7 @@
 #include "Engine/Rendering/PlanarReflectionMath.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/HalfFloat.h"
 #include "Mathematics/WorldPosition.h"
 #include "Ocean/ShallowWaterRenderFeature.h"
@@ -70,6 +71,29 @@ TEST(ShallowWaterSimulationTests, LaplacianPropagatesSymmetricallyAndLimitsDispl
 
     EXPECT_LT(ShallowWaterSimulation::LimitedHeight(10.0f), 0.36f);
     EXPECT_GT(ShallowWaterSimulation::LimitedHeight(-10.0f), -0.36f);
+}
+
+TEST(ShallowWaterSimulationTests, ParallelPondMatchesSerialWavesFoamAndPackedNormals)
+{
+    JobSystem::WorkStealingThreadPool pool(3);
+    ShallowWaterSimDesc desc{};
+    desc.Resolution = 257;
+    ShallowWaterSimulation serial;
+    ASSERT_TRUE(serial.Configure(desc));
+    serial.Impact(0.5f, -0.5f, 1.0f, 0.1f, 0.7f);
+    ShallowWaterSimulation parallel = serial;
+    std::vector<uint16_t> expected;
+    std::vector<uint16_t> actual;
+    for (int tick = 0; tick < 24; ++tick)
+    {
+        serial.StepTick();
+        parallel.StepTick(ShallowWaterSimulation::kTickSeconds, &pool);
+        ASSERT_EQ(serial.PeakFoam(), parallel.PeakFoam());
+        ASSERT_EQ(serial.PeakEnergy(), parallel.PeakEnergy());
+        serial.PackHalfFloatRGBA(expected);
+        parallel.PackHalfFloatRGBA(actual, &pool);
+        ASSERT_EQ(expected, actual) << tick;
+    }
 }
 
 TEST(ShallowWaterSimulationTests, ImpactProducesBreakingCrestFoamAndHalfFloatPack)

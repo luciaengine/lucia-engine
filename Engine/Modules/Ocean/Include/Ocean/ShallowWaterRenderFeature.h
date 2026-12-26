@@ -98,7 +98,7 @@ public:
                            std::span<const ShallowWaterSnapshot> bodies,
                            std::span<const ShallowWaterInteractor> interactors,
                            const ShallowWaterLightingState& lighting,
-                           float deltaSeconds);
+                           float deltaSeconds, JobSystem::WorkStealingThreadPool* pool = nullptr);
     void ClearWorld(uint64_t worldId);
     bool HasShallowWatersInWorld(uint64_t worldId) const;
     bool IsPlanarReflectionView(::GameEngine::Rendering::ViewId viewId) const;
