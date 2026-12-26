@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Rain on Paint",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "surfaceShader": "Surfaces/rain_wet_object.glsl",
+  "properties": {
+    "surfaceColor": [
+      0.075,
+      0.18,
+      0.23
+    ],
+    "surfaceRoughness": 0.34,
+    "surfaceMetallic": 0,
+    "rainIntensity": 0.66,
+    "rainSpeed": 1,
+    "runoffDensity": 0.43,
+    "runoffStrength": 0.65,
+    "dryingTime": 3,
+    "waterDropSizeOffset": 0,
+    "waterRippleStrength": 0.1,
+    "waterRippleSize": 0.1,
+    "enableClearCoat": true,
+    "enableCoatNormal": true
+  }
+}

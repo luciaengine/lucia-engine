@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 3,
+  "materialName": "After Rain Paving",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/puddle_ground.glsl",
+  "properties": {
+    "groundColor": [
+      0.2,
+      0.18,
+      0.15
+    ],
+    "groundRoughness": 0.9,
+    "puddleCoverage": 0.48,
+    "puddleScale": 3.8,
+    "edgeSoftness": 0.15,
+    "wetDarkening": 0.64,
+    "waterRoughness": 0.032,
+    "grainStrength": 0.34,
+    "useMaskTexture": false,
+    "rainIntensity": 0,
+    "rainSpeed": 1,
+    "rippleStrength": 0,
+    "waterDropSizeOffset": 0.0,
+    "waterNormalStrength": 0.007
+  },
+  "textures": {
+    "puddleMask": ""
+  }
+}

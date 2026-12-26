@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Wet Steel",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "surfaceShader": "Surfaces/rain_wet_object.glsl",
+  "properties": {
+    "surfaceColor": [
+      0.34,
+      0.38,
+      0.42
+    ],
+    "surfaceRoughness": 0.24,
+    "surfaceMetallic": 0.92,
+    "rainIntensity": 0.95,
+    "rainSpeed": 1.35,
+    "runoffDensity": 0.76,
+    "runoffStrength": 0.87,
+    "dryingTime": 1.6,
+    "waterDropSizeOffset": 0.18,
+    "waterRippleStrength": 0.1,
+    "waterRippleSize": 0.1,
+    "enableClearCoat": true,
+    "enableCoatNormal": true
+  }
+}

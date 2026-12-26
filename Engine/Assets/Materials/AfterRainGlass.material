@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 3,
+  "materialName": "After Rain Glass",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": true,
+  "surfaceShader": "Surfaces/rain_window.glsl",
+  "properties": {
+    "glassTint": [
+      0.91,
+      0.97,
+      1
+    ],
+    "rainIntensity": 0.19,
+    "rainSpeed": 0.22,
+    "dropNormalStrength": 0.31,
+    "enableTransmission": true,
+    "enableTransmissionThick": false,
+    "transmissionWeight": 1,
+    "staticDropStrength": 0.58,
+    "frostEdgeWidth": 0.085,
+    "waterDropSizeOffset": 0.08,
+    "waterRippleStrength": 0.015,
+    "waterRippleSize": 0.1,
+    "dryingTime": 10
+  }
+}

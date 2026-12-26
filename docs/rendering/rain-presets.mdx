@@ -1,0 +1,19 @@
+---
+title: Rain presets
+description: Mix falling rain, surface drops, puddles and runoff in a scene.
+---
+
+Add **Rain & Water** to a global **Post Process Volume**. Choose a **Rain Preset** to set intensity, water drop size, falling rain size offset and ripple speed. Choose a **Drop Preset** to set the size and sharpness of beads on exposed surfaces. Each choice fills in editable values and leaves **Lens Rain** alone. Undo restores the previous group of values.
+
+For a matching scene, assign materials from the editor's `Materials` folder. Each column works independently.
+
+| Rain preset | Drop preset | Ground | Window | Object |
+| --- | --- | --- | --- | --- |
+| Fine Drizzle | Fine Mist | DampPaving | MistGlass | DampStone |
+| Steady Rain | Round Beads | ScatteredPuddles | RainWindow | RainPaint |
+| Downpour | Heavy Drops | FloodedPaving | RunoffGlass | WetSteel |
+| After Rain | Round Beads | AfterRainPaving | AfterRainGlass | DampStone |
+
+Use paving on a flat mesh. Add **Planar Reflection** at the same height to reflect scene objects. Use window materials on a thin pane. Wet object materials add beads and downward trails to exposed faces.
+
+**After Rain** stops falling rain. Switch to **AfterRainPaving** to stop impact rings on the ground too. Materials have their own impact and runoff controls. If a **Weather Manager** drives the scene, changing its condition can override rain intensity and change how much standing water remains.

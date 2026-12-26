@@ -7,6 +7,7 @@
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include <algorithm>
+#include <vector>
 
 namespace GameEngine
 {
@@ -23,6 +24,54 @@ void RegisterRainSettingsEffectInspector()
         const auto e = ctx.Entity;
         auto* n = ctx.ChangeNotifications;
         auto* undo = ctx.Undo;
+        // Apply only the selected group. Keep lens effects and the volume's enabled state independent.
+        const auto presets = [&](const char* label, const char* tooltip, const std::vector<Dropdown::Option>& options,
+                                 auto apply)
+        {
+            auto* row = InspectorUI::AddDropdownRow(ctx.Parent, label, options, 0, tooltip);
+            row->SetOnValueChanged([w, e, n, undo, label, apply](const std::string& value)
+            {
+                if (value.empty())
+                    return;
+                CommitComponentWithUndo<Rain>(w, e, n, undo, label, [apply, value](Rain& target)
+                {
+                    apply(target, value);
+                });
+                if (n)
+                {
+                    Editor::EditorChangeNotifications::ComponentChangedEvent event{};
+                    event.world = w;
+                    event.entity = e;
+                    event.componentType = ECS::GetComponentTypeId<Rain>();
+                    event.kind = Editor::EditorChangeNotifications::ChangeKind::InspectorRebuild;
+                    n->NotifyComponentChanged(event);
+                }
+            });
+        };
+        presets("Rain Preset", "Set falling rain, drop scale and ripple speed. Lens and surface beads stay independent.",
+            {{"Apply preset…", ""}, {"Fine Drizzle", "drizzle"}, {"Steady Rain", "steady"},
+             {"Downpour", "heavy"}, {"After Rain", "after"}},
+            [](Rain& target, const std::string& value)
+            {
+                const auto set = [&](float intensity, float scale, float offset, float speed)
+                {
+                    target.RainIntensity = intensity;
+                    target.WaterDropSize = scale;
+                    target.FallingRainSizeOffset = offset;
+                    target.WaterRippleSpeed = speed;
+                };
+                if (value == "drizzle") set(0.23f, 0.65f, -0.22f, 0.55f);
+                if (value == "steady") set(0.56f, 1.0f, 0.0f, 1.0f);
+                if (value == "heavy") set(0.94f, 1.28f, 0.24f, 1.38f);
+                if (value == "after") set(0.0f, 1.0f, 0.0f, 0.24f);
+            });
+        presets("Drop Preset", "Set bead size and sharpness on exposed wet surfaces.",
+            {{"Apply preset…", ""}, {"Fine Mist", "mist"}, {"Round Beads", "beads"}, {"Heavy Drops", "drops"}},
+            [](Rain& target, const std::string& value)
+            {
+                target.SurfaceDropSize = value == "mist" ? 0.55f : value == "beads" ? 1.25f : 2.45f;
+                target.SurfaceDropSharpness = value == "mist" ? 0.32f : value == "beads" ? 0.76f : 0.88f;
+            });
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Rain", rain->RainIntensity, w, e, n, undo,
             "Change Rain",
             [](Rain& u, float v) { u.RainIntensity = Math::Clamp01(v); },
