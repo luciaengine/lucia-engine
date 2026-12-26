@@ -28,4 +28,5 @@
 @import "theme/asset-type-icons.css";
 @import "panels/ScriptErrorsPanel.css";
 @import "panels/MissingAssetsPanel.css";
+@import "panels/SpriteFramesEditorPanel.css";
 @import "theme/download-pill.css";

@@ -3,6 +3,7 @@
 #include "Image/Decode.h"
 #include "Image/Encode.h"
 #include "Panels/SpriteFramesEditorPanel.h"
+#include "Types/StringId.h"
 
 #include <filesystem>
 #include <fstream>
@@ -181,4 +182,45 @@ TEST_F(SpriteFramesEditorPanelTest, PackFolderBuildsTrimmedAtlasAndAnimation)
         EXPECT_EQ(frame.TextureGuid, atlasGuid);
         EXPECT_TRUE(frame.HasPivot);
     }
+}
+
+TEST_F(SpriteFramesEditorPanelTest, LayoutHierarchyUsesStyledWorkspaceAndFrameStripRow)
+{
+    const auto sheetPath = m_Dir / "strip_sheet.png";
+    std::vector<uint8_t> rgba(32u * 16u * 4u, 0u);
+    FillRect(rgba, 32, 0, 0, 16, 16, 255, 0, 0, 255);
+    FillRect(rgba, 32, 16, 0, 16, 16, 0, 255, 0, 255);
+    ASSERT_TRUE(Image::WritePngFile(sheetPath, rgba, 32, 16));
+
+    SpriteFramesEditorPanel panel;
+    EXPECT_TRUE(panel.HasClass("sprite-frames-panel"));
+
+    UIElement* toolbar = panel.FindById("SpriteFramesToolbar"_sid);
+    ASSERT_NE(toolbar, nullptr);
+    EXPECT_TRUE(toolbar->HasClass("sprite-frames-toolbar"));
+
+    UIElement* strip = panel.FindById("SpriteFramesFrameStrip"_sid);
+    ASSERT_NE(strip, nullptr);
+    EXPECT_TRUE(strip->HasClass("sprite-frames-strip"));
+
+    ASSERT_NE(panel.FindById("SpriteFramesSliceRow1"_sid), nullptr);
+    ASSERT_NE(panel.FindById("SpriteFramesSliceRow2"_sid), nullptr);
+    ASSERT_NE(panel.FindById("SpriteFramesSliceRow3"_sid), nullptr);
+    ASSERT_NE(panel.FindById("SpriteFramesPivotPresetsRow"_sid), nullptr);
+    ASSERT_NE(panel.FindById("SpriteFramesPackOutRow"_sid), nullptr);
+    ASSERT_NE(panel.FindById("SpriteFramesPackOptsRow"_sid), nullptr);
+
+    Sprite2D::GridSliceOptions opts{};
+    opts.CellWidthPx = 16;
+    opts.CellHeightPx = 16;
+    opts.SkipFullyTransparent = true;
+    ASSERT_TRUE(panel.SliceCurrentSheetGrid(sheetPath, GUID::Generate(), opts, "strip", 10.0f, true));
+
+    UIElement* frame0 = panel.FindById("SpriteFrameBtn_0"_sid);
+    UIElement* frame1 = panel.FindById("SpriteFrameBtn_1"_sid);
+    ASSERT_NE(frame0, nullptr);
+    ASSERT_NE(frame1, nullptr);
+    ASSERT_NE(frame0->GetParent(), nullptr);
+    EXPECT_TRUE(frame0->GetParent()->HasClass("sprite-frames-strip-content"));
+    EXPECT_EQ(frame0->GetParent(), frame1->GetParent());
 }

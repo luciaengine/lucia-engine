@@ -52,7 +52,7 @@ std::unique_ptr<Label> MakeSectionLabel(const std::string& text)
 {
     auto label = std::make_unique<Label>();
     label->SetText(text);
-    label->AddClass("section-label");
+    label->AddClass("sprite-frames-section-title");
     return label;
 }
 
@@ -60,6 +60,7 @@ std::unique_ptr<Label> MakeCaption(const std::string& text)
 {
     auto label = std::make_unique<Label>();
     label->SetText(text);
+    label->AddClass("sprite-frames-caption");
     return label;
 }
 
@@ -69,6 +70,8 @@ std::unique_ptr<Button> MakeButton(const std::string& id, const std::string& tex
     button->SetId(id);
     button->SetText(text);
     button->AddClass("small");
+    button->AddClass("secondary");
+    button->AddClass("sprite-frames-action-btn");
     return button;
 }
 
@@ -77,8 +80,25 @@ std::unique_ptr<UIElement> MakeRow(const std::string& id = {})
     auto row = std::make_unique<UIElement>();
     if (!id.empty())
         row->SetId(id);
-    row->AddClass("row");
+    row->AddClass("sprite-frames-row");
     return row;
+}
+
+std::unique_ptr<UIElement> MakePair(const std::string& caption, std::unique_ptr<UIElement> field)
+{
+    auto pair = std::make_unique<UIElement>();
+    pair->AddClass("sprite-frames-pair");
+    pair->AddChild(MakeCaption(caption));
+    pair->AddChild(std::move(field));
+    return pair;
+}
+
+std::unique_ptr<UIElement> MakeSection(const std::string& title)
+{
+    auto section = std::make_unique<UIElement>();
+    section->AddClass("sprite-frames-section");
+    section->AddChild(MakeSectionLabel(title));
+    return section;
 }
 
 bool ReadBinaryFile(const std::filesystem::path& path, std::vector<uint8_t>& outBytes)
@@ -351,15 +371,18 @@ SpriteFramesEditorPanel::SpriteFramesEditorPanel()
     : DockPanel("Sprite Frames"), m_Frames(GUID::Null(), {})
 {
     SetId("SpriteFramesEditor");
+    AddClass("sprite-frames-panel");
     BuildLayout();
 }
 
 void SpriteFramesEditorPanel::BuildLayout()
 {
     auto toolbar = MakeRow("SpriteFramesToolbar");
+    toolbar->AddClass("sprite-frames-toolbar");
 
     auto animDrop = std::make_unique<Dropdown>();
     animDrop->SetId("SpriteFramesAnimDropdown");
+    animDrop->AddClass("sprite-frames-anim-dropdown");
     animDrop->RegisterEventHandler(kEventValueChanged, [this](UIEvent& e)
     {
         if (m_SyncingUi)
@@ -382,9 +405,9 @@ void SpriteFramesEditorPanel::BuildLayout()
     m_PlayButton = playBtn.get();
     toolbar->AddChild(std::move(playBtn));
 
-    toolbar->AddChild(MakeCaption("FPS"));
     auto fpsField = std::make_unique<FloatField>();
     fpsField->SetId("SpriteFramesFpsField");
+    fpsField->AddClass("sprite-frames-num-field");
     fpsField->SetValueWithoutNotify(m_Fps);
     fpsField->RegisterEventHandler(kEventValueChanged, [this](UIEvent& e)
     {
@@ -395,10 +418,11 @@ void SpriteFramesEditorPanel::BuildLayout()
             ApplyAnimationDurationFps(*anim, m_Fps);
     });
     m_FpsField = fpsField.get();
-    toolbar->AddChild(std::move(fpsField));
+    toolbar->AddChild(MakePair("FPS", std::move(fpsField)));
 
     auto loopCb = std::make_unique<Checkbox>();
     loopCb->SetId("SpriteFramesLoopCheckbox");
+    loopCb->AddClass("sprite-frames-checkbox");
     loopCb->SetText("Loop");
     loopCb->SetChecked(true);
     loopCb->RegisterEventHandler(kEventValueChanged, [this](UIEvent& e)
@@ -411,23 +435,37 @@ void SpriteFramesEditorPanel::BuildLayout()
     m_LoopCheckbox = loopCb.get();
     toolbar->AddChild(std::move(loopCb));
 
+    auto spacer = std::make_unique<UIElement>();
+    spacer->AddClass("sprite-frames-toolbar-spacer");
+    toolbar->AddChild(std::move(spacer));
+
     auto saveBtn = MakeButton("SpriteFramesSaveButton", "Save");
     saveBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { Save(); });
     toolbar->AddChild(std::move(saveBtn));
 
     AddChild(std::move(toolbar));
 
+    auto body = std::make_unique<UIElement>();
+    body->AddClass("sprite-frames-body");
+
+    auto controlsScroll = std::make_unique<ScrollView>();
+    controlsScroll->AddClass("sprite-frames-controls-scroll");
+    auto controls = std::make_unique<UIElement>();
+    controls->AddClass("sprite-frames-controls");
+
     // Slicer section
-    AddChild(MakeSectionLabel("Sheet Slicer"));
+    auto slicerSection = MakeSection("Sheet Slicer");
     auto sliceRow1 = MakeRow("SpriteFramesSliceRow1");
     sliceRow1->AddChild(MakeCaption("Sheet"));
     auto sheetPath = std::make_unique<TextField>();
     sheetPath->SetId("SpriteFramesSheetPathField");
+    sheetPath->AddClass("sprite-frames-path-field");
     m_SheetPathField = sheetPath.get();
     sliceRow1->AddChild(std::move(sheetPath));
 
     auto modeDrop = std::make_unique<Dropdown>();
     modeDrop->SetId("SpriteFramesSliceMode");
+    modeDrop->AddClass("sprite-frames-mode-dropdown");
     modeDrop->SetOptions({{"grid", "Grid"}, {"auto", "Auto-Alpha"}}, 0);
     m_SliceModeDropdown = modeDrop.get();
     sliceRow1->AddChild(std::move(modeDrop));
@@ -435,37 +473,43 @@ void SpriteFramesEditorPanel::BuildLayout()
     auto sliceBtn = MakeButton("SpriteFramesSliceButton", "Slice Sheet");
     sliceBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { SliceFromUi(); });
     sliceRow1->AddChild(std::move(sliceBtn));
-    AddChild(std::move(sliceRow1));
+    slicerSection->AddChild(std::move(sliceRow1));
 
-    auto sliceRow2 = MakeRow("SpriteFramesSliceRow2");
-    auto addInt = [&](const char* id, const char* label, int32_t initial, IntField*& outPtr)
+    auto addInt = [](UIElement& row, const char* id, const char* label, int32_t initial, IntField*& outPtr)
     {
-        sliceRow2->AddChild(MakeCaption(label));
         auto f = std::make_unique<IntField>();
         f->SetId(id);
+        f->AddClass("sprite-frames-num-field");
         f->SetValueWithoutNotify(initial);
         outPtr = f.get();
-        sliceRow2->AddChild(std::move(f));
+        row.AddChild(MakePair(label, std::move(f)));
     };
-    addInt("SpriteFramesCellW", "Cell W", 16, m_CellWidthField);
-    addInt("SpriteFramesCellH", "Cell H", 16, m_CellHeightField);
-    addInt("SpriteFramesMargin", "Margin", 0, m_MarginField);
-    addInt("SpriteFramesSpacing", "Spacing", 0, m_SpacingField);
-    addInt("SpriteFramesAlphaThresh", "Alpha", 1, m_AlphaThresholdField);
-    addInt("SpriteFramesMergeDist", "Merge", 0, m_MergeDistanceField);
+
+    auto sliceRow2 = MakeRow("SpriteFramesSliceRow2");
+    addInt(*sliceRow2, "SpriteFramesCellW", "Cell W", 16, m_CellWidthField);
+    addInt(*sliceRow2, "SpriteFramesCellH", "Cell H", 16, m_CellHeightField);
+    addInt(*sliceRow2, "SpriteFramesMargin", "Margin", 0, m_MarginField);
+    addInt(*sliceRow2, "SpriteFramesSpacing", "Spacing", 0, m_SpacingField);
+    slicerSection->AddChild(std::move(sliceRow2));
+
+    auto sliceRow3 = MakeRow("SpriteFramesSliceRow3");
+    addInt(*sliceRow3, "SpriteFramesAlphaThresh", "Alpha", 1, m_AlphaThresholdField);
+    addInt(*sliceRow3, "SpriteFramesMergeDist", "Merge", 0, m_MergeDistanceField);
     auto trimSlice = std::make_unique<Checkbox>();
     trimSlice->SetId("SpriteFramesTrimOnSlice");
+    trimSlice->AddClass("sprite-frames-checkbox");
     trimSlice->SetText("Trim");
     m_TrimOnSliceCheckbox = trimSlice.get();
-    sliceRow2->AddChild(std::move(trimSlice));
-    AddChild(std::move(sliceRow2));
+    sliceRow3->AddChild(std::move(trimSlice));
+    slicerSection->AddChild(std::move(sliceRow3));
+    controls->AddChild(std::move(slicerSection));
 
     // Pivot inspector
-    AddChild(MakeSectionLabel("Pivot"));
+    auto pivotSection = MakeSection("Pivot");
     auto pivotRow = MakeRow("SpriteFramesPivotRow");
-    pivotRow->AddChild(MakeCaption("X"));
     auto px = std::make_unique<FloatField>();
     px->SetId("SpriteFramesPivotX");
+    px->AddClass("sprite-frames-num-field");
     px->SetValueWithoutNotify(0.5f);
     px->RegisterEventHandler(kEventValueChanged, [this](UIEvent& e)
     {
@@ -473,11 +517,11 @@ void SpriteFramesEditorPanel::BuildLayout()
             ApplyPivotToSelectedFrame(e.Value, m_PivotYField ? m_PivotYField->GetValue() : 0.5f);
     });
     m_PivotXField = px.get();
-    pivotRow->AddChild(std::move(px));
+    pivotRow->AddChild(MakePair("X", std::move(px)));
 
-    pivotRow->AddChild(MakeCaption("Y"));
     auto py = std::make_unique<FloatField>();
     py->SetId("SpriteFramesPivotY");
+    py->AddClass("sprite-frames-num-field");
     py->SetValueWithoutNotify(0.5f);
     py->RegisterEventHandler(kEventValueChanged, [this](UIEvent& e)
     {
@@ -485,19 +529,21 @@ void SpriteFramesEditorPanel::BuildLayout()
             ApplyPivotToSelectedFrame(m_PivotXField ? m_PivotXField->GetValue() : 0.5f, e.Value);
     });
     m_PivotYField = py.get();
-    pivotRow->AddChild(std::move(py));
+    pivotRow->AddChild(MakePair("Y", std::move(py)));
+    pivotSection->AddChild(std::move(pivotRow));
 
+    auto pivotPresetsRow = MakeRow("SpriteFramesPivotPresetsRow");
     auto centerBtn = MakeButton("SpriteFramesPivotCenter", "Center");
     centerBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { ApplyPivotToSelectedFrame(0.5f, 0.5f); });
-    pivotRow->AddChild(std::move(centerBtn));
+    pivotPresetsRow->AddChild(std::move(centerBtn));
 
     auto feetBtn = MakeButton("SpriteFramesPivotBottom", "Bottom");
     feetBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { ApplyPivotToSelectedFrame(0.5f, 0.0f); });
-    pivotRow->AddChild(std::move(feetBtn));
+    pivotPresetsRow->AddChild(std::move(feetBtn));
 
     auto topLeftBtn = MakeButton("SpriteFramesPivotTopLeft", "Top-Left");
     topLeftBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { ApplyPivotToSelectedFrame(0.0f, 1.0f); });
-    pivotRow->AddChild(std::move(topLeftBtn));
+    pivotPresetsRow->AddChild(std::move(topLeftBtn));
 
     auto applyAllBtn = MakeButton("SpriteFramesPivotApplyAll", "Apply All");
     applyAllBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&)
@@ -505,59 +551,65 @@ void SpriteFramesEditorPanel::BuildLayout()
         ApplyPivotToSelectedAnimation(m_PivotXField ? m_PivotXField->GetValue() : 0.5f,
                                       m_PivotYField ? m_PivotYField->GetValue() : 0.5f);
     });
-    pivotRow->AddChild(std::move(applyAllBtn));
-    AddChild(std::move(pivotRow));
+    pivotPresetsRow->AddChild(std::move(applyAllBtn));
+    pivotSection->AddChild(std::move(pivotPresetsRow));
+    controls->AddChild(std::move(pivotSection));
 
     // Atlas packer section
-    AddChild(MakeSectionLabel("Atlas Packer"));
+    auto packSection = MakeSection("Atlas Packer");
     auto packRow = MakeRow("SpriteFramesPackRow");
     packRow->AddChild(MakeCaption("Folder"));
     auto packIn = std::make_unique<TextField>();
     packIn->SetId("SpriteFramesPackInputDir");
+    packIn->AddClass("sprite-frames-path-field");
     m_PackInputDirField = packIn.get();
     packRow->AddChild(std::move(packIn));
+    packSection->AddChild(std::move(packRow));
 
-    packRow->AddChild(MakeCaption("Output PNG"));
+    auto packOutRow = MakeRow("SpriteFramesPackOutRow");
+    packOutRow->AddChild(MakeCaption("Output PNG"));
     auto packOut = std::make_unique<TextField>();
     packOut->SetId("SpriteFramesPackOutputPng");
+    packOut->AddClass("sprite-frames-path-field");
     m_PackOutputPngField = packOut.get();
-    packRow->AddChild(std::move(packOut));
+    packOutRow->AddChild(std::move(packOut));
+    packSection->AddChild(std::move(packOutRow));
 
-    packRow->AddChild(MakeCaption("Pad"));
-    auto padF = std::make_unique<IntField>();
-    padF->SetId("SpriteFramesPackPadding");
-    padF->SetValueWithoutNotify(2);
-    m_PackPaddingField = padF.get();
-    packRow->AddChild(std::move(padF));
-
-    packRow->AddChild(MakeCaption("Extrude"));
-    auto extF = std::make_unique<IntField>();
-    extF->SetId("SpriteFramesPackExtrude");
-    extF->SetValueWithoutNotify(1);
-    m_PackExtrudeField = extF.get();
-    packRow->AddChild(std::move(extF));
+    auto packOptsRow = MakeRow("SpriteFramesPackOptsRow");
+    addInt(*packOptsRow, "SpriteFramesPackPadding", "Pad", 2, m_PackPaddingField);
+    addInt(*packOptsRow, "SpriteFramesPackExtrude", "Extrude", 1, m_PackExtrudeField);
 
     auto trimPack = std::make_unique<Checkbox>();
     trimPack->SetId("SpriteFramesPackTrim");
+    trimPack->AddClass("sprite-frames-checkbox");
     trimPack->SetText("Trim");
     trimPack->SetChecked(true);
     m_PackTrimCheckbox = trimPack.get();
-    packRow->AddChild(std::move(trimPack));
+    packOptsRow->AddChild(std::move(trimPack));
 
     auto pow2Pack = std::make_unique<Checkbox>();
     pow2Pack->SetId("SpriteFramesPackPow2");
+    pow2Pack->AddClass("sprite-frames-checkbox");
     pow2Pack->SetText("POT");
     pow2Pack->SetChecked(true);
     m_PackPow2Checkbox = pow2Pack.get();
-    packRow->AddChild(std::move(pow2Pack));
+    packOptsRow->AddChild(std::move(pow2Pack));
 
     auto packBtn = MakeButton("SpriteFramesPackButton", "Pack Folder");
     packBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { PackFromUi(); });
-    packRow->AddChild(std::move(packBtn));
-    AddChild(std::move(packRow));
+    packOptsRow->AddChild(std::move(packBtn));
+    packSection->AddChild(std::move(packOptsRow));
+    controls->AddChild(std::move(packSection));
+
+    controlsScroll->AddContent(std::move(controls));
+    body->AddChild(std::move(controlsScroll));
 
     // Canvas & frame strip
+    auto stage = std::make_unique<UIElement>();
+    stage->AddClass("sprite-frames-stage");
+
     auto canvas = std::make_unique<SpriteFramesAtlasCanvas>();
+    canvas->AddClass("sprite-frames-canvas");
     canvas->SetOnFrameSelected([this](size_t index) { SelectFrame(index); });
     canvas->SetOnPivotEdited([this](size_t index, float32 pxVal, float32 pyVal)
     {
@@ -565,15 +617,24 @@ void SpriteFramesEditorPanel::BuildLayout()
         ApplyPivotToSelectedFrame(pxVal, pyVal);
     });
     m_Canvas = canvas.get();
-    AddChild(std::move(canvas));
+    stage->AddChild(std::move(canvas));
 
     auto strip = std::make_unique<ScrollView>();
     strip->SetId("SpriteFramesFrameStrip");
+    strip->AddClass("sprite-frames-strip");
+    auto stripRow = std::make_unique<UIElement>();
+    stripRow->AddClass("sprite-frames-strip-content");
+    m_FrameStripRow = stripRow.get();
+    strip->AddContent(std::move(stripRow));
     m_FrameStrip = strip.get();
-    AddChild(std::move(strip));
+    stage->AddChild(std::move(strip));
+
+    body->AddChild(std::move(stage));
+    AddChild(std::move(body));
 
     auto status = std::make_unique<Label>();
     status->SetId("SpriteFramesStatusLabel");
+    status->AddClass("sprite-frames-status");
     status->SetText("Ready.");
     m_StatusLabel = status.get();
     AddChild(std::move(status));
@@ -975,9 +1036,10 @@ void SpriteFramesEditorPanel::RefreshAnimationDropdown()
 
 void SpriteFramesEditorPanel::RefreshFrameStrip()
 {
-    if (!m_FrameStrip)
+    UIElement* target = m_FrameStripRow ? m_FrameStripRow : static_cast<UIElement*>(m_FrameStrip);
+    if (!target)
         return;
-    m_FrameStrip->RemoveAllChildren();
+    target->RemoveAllChildren();
     const auto* anim = m_Frames.FindAnimation(m_SelectedAnimation);
     if (!anim)
         return;
@@ -986,7 +1048,7 @@ void SpriteFramesEditorPanel::RefreshFrameStrip()
         auto btn = MakeButton("SpriteFrameBtn_" + std::to_string(i),
                               anim->Frames[i].Name.empty() ? std::to_string(i) : anim->Frames[i].Name);
         btn->RegisterEventHandler(kEventButtonClick, [this, i](UIEvent&) { SelectFrame(i); });
-        m_FrameStrip->AddChild(std::move(btn));
+        target->AddChild(std::move(btn));
     }
 }
 

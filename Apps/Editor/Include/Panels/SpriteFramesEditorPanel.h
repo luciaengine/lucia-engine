@@ -185,6 +185,7 @@ private:
     Checkbox* m_PackPow2Checkbox = nullptr;
     SpriteFramesAtlasCanvas* m_Canvas = nullptr;
     ScrollView* m_FrameStrip = nullptr;
+    UIElement* m_FrameStripRow = nullptr;
     Label* m_StatusLabel = nullptr;
 };
 
