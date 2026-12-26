@@ -2153,12 +2153,6 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/raster-studio/Editor
         KIND editor
         PREBUILT_SUBDIR Binaries/Editor)
-    ge_add_engine_package_module(GePkgModule_PaintStudioEditor
-        PACKAGE paint-studio
-        MODULE_NAME PaintStudio.Editor
-        SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/paint-studio/Editor
-        KIND editor
-        PREBUILT_SUBDIR Binaries/Editor)
     if(BUILD_TESTING)
         add_test(NAME RasterStudioBundle
             COMMAND "${CMAKE_COMMAND}" "-DEDITOR_EXECUTABLE_DIR=$<TARGET_FILE_DIR:Editor>"
