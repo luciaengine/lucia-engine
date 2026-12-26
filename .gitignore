@@ -3,8 +3,6 @@
 # Build directories
 build/
 dist/
-!Packages/raster-studio/Assets/WebApp/dist/
-!Packages/raster-studio/Assets/WebApp/dist/**
 Releases/
 bin/
 lib/

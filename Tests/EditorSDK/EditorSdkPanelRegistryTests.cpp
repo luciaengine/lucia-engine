@@ -464,11 +464,11 @@ TEST(EditorPanelRegistry, BundledWebAppPanelFactoryRoundTripsOptionsAndReturnsNu
 
     registry.SetBundledWebAppPanelFactory(nullptr);
     ed::BundledWebAppPanelOptions options;
-    options.Title = "Raster Studio";
-    options.TabIconClass = "dock-raster-studio-icon";
-    options.AppDirectory = std::filesystem::path("Packages/raster-studio/Assets/WebApp");
+    options.Title = "Sample Web Panel";
+    options.TabIconClass = "dock-sample-web-icon";
+    options.AppDirectory = std::filesystem::path("Packages/sample-web/Assets/WebApp");
     options.AllowedSaveExtensions = {".png", ".psd"};
-    options.SaveModalIdPrefix = "raster-studio";
+    options.SaveModalIdPrefix = "sample-web";
     EXPECT_EQ(registry.CreateBundledWebAppPanel(options), nullptr);
 
     ed::BundledWebAppPanelOptions captured;
@@ -481,7 +481,7 @@ TEST(EditorPanelRegistry, BundledWebAppPanelFactoryRoundTripsOptionsAndReturnsNu
     ASSERT_NE(created, nullptr);
     auto* dockPanel = dynamic_cast<GameEngine::DockPanel*>(created.get());
     ASSERT_NE(dockPanel, nullptr);
-    EXPECT_EQ(dockPanel->GetTitle(), "Raster Studio");
+    EXPECT_EQ(dockPanel->GetTitle(), "Sample Web Panel");
     EXPECT_EQ(captured.Title, options.Title);
     EXPECT_EQ(captured.TabIconClass, options.TabIconClass);
     EXPECT_EQ(captured.AppDirectory, options.AppDirectory);
