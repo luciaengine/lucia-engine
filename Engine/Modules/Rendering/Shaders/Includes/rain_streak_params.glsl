@@ -43,7 +43,7 @@ layout(push_constant) uniform RainStreakPC
     float dofApertureMeters;
     float dofMaxRadiusPx;
     float dofEnabled;
-    float _pad0;
+    float waterRippleSpeed;
     float _pad1;
     float _pad2;
     float _pad3;

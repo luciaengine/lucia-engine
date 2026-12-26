@@ -12,6 +12,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RainWaterGrid.h"
 #include "Engine/Rendering/WorldDistanceField.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Matrix4x4.h"
@@ -392,16 +393,41 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
 
         const bool hasLakes = lakeFeature && lakeFeature->HasLakesInWorld(d.View.worldId);
         const bool hasShallow = shallowFeature && shallowFeature->HasShallowWatersInWorld(d.View.worldId);
-        if (!hasLakes && !hasShallow)
+        auto* pools = rs.GetFeature<WaterRippleFeature>();
+        const bool hasPools = pools && pools->HasPoolsInWorld(d.View.worldId);
+        if (!hasLakes && !hasShallow && !hasPools)
             return;
 
-        if (!preSurfaceDepth.IsValid() && d.ViewDepth.IsValid())
+        using Engine::Renderer::RainWaterGrid;
+        RainWaterGrid* rain = nullptr;
+        const auto& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+        if (pp.RainSettingsActive && pp.RainIntensity > 0.0f)
+        {
+            if (const auto* camera = rs.Views().FindCameraData(d.View.cameraId))
+                rain = d.Frame.AllocatePassData<RainWaterGrid>(camera->Eye.X, camera->Eye.Z);
+        }
+
+        if ((hasLakes || hasShallow) && !preSurfaceDepth.IsValid() && d.ViewDepth.IsValid())
             preSurfaceDepth = SurfaceSceneDepth(d);
-        const RenderGraph::RGTexture refrSrc = RefractionSource(d);
+        const auto refrSrc = (hasLakes || hasShallow) ? RefractionSource(d) : RenderGraph::RGTexture{};
         if (hasLakes)
-            lakeFeature->DeclareLakesRenderRG(d, refrSrc, preSurfaceDepth);
+            lakeFeature->DeclareLakesRenderRG(d, refrSrc, preSurfaceDepth, rain);
         if (hasShallow)
-            shallowFeature->DeclareShallowWaterRenderRG(d, refrSrc, preSurfaceDepth);
+            shallowFeature->DeclareShallowWaterRenderRG(d, refrSrc, preSurfaceDepth, rain);
+        if (rain)
+        {
+            if (hasPools)
+                pools->ApplyRainContacts(d.View.worldId, *rain);
+            if (std::any_of(rain->Hits.begin(), rain->Hits.end(), [](const auto& hit) { return hit.ShoreDistance > 0; }))
+            {
+                const auto data = d.Frame.AllocUpload<RainWaterGrid::Contacts>();
+                if (data.Valid())
+                {
+                    *data.Ptr = rain->Hits;
+                    d.PublishBuffer(RainWaterGrid::Binding, {data.Buffer, data.Offset, sizeof(rain->Hits), {}});
+                }
+            }
+        }
     };
 
     // Initialize creates the FFT, the simulation cascades and the caustics texture. A world

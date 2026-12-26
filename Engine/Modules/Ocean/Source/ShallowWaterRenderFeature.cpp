@@ -1,4 +1,5 @@
 #include "Ocean/ShallowWaterRenderFeature.h"
+#include "Engine/Rendering/RainWaterGrid.h"
 
 #include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
@@ -839,7 +840,8 @@ bool ShallowWaterRenderFeature::DeclareWaveFieldUploadLocked(Rendering::RenderGr
 
 void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pipeline::ViewDeclare& d,
                                                             Rendering::RenderGraph::RGTexture refractionSource,
-                                                            Rendering::RenderGraph::RGTexture sceneDepthRG)
+                                                            Rendering::RenderGraph::RGTexture sceneDepthRG,
+                                                            Engine::Renderer::RainWaterGrid* rain)
 {
     using namespace Rendering;
     auto* device = d.Services.GetDevice();
@@ -982,6 +984,30 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
             item.ParamsOff = paramsAlloc.Offset;
             item.SurfaceVertexCount = divs * divs * 6u;
 
+            if (rain)
+            {
+                const auto& snap = state.Snapshot;
+                const float hx = params.ExtentsSin.x;
+                const float hz = params.ExtentsSin.y;
+                for (size_t i = 0; i < rain->Centers.size(); ++i)
+                {
+                    const auto& p = rain->Centers[i];
+                    float x, z;
+                    if (!InsideFootprint(snap, p.x, p.y, x, z))
+                        continue;
+                    const float edge = snap.Settings.Shape == Components::ShallowWaterShape::Rectangle
+                        ? std::max(std::abs(x / hx), std::abs(z / hz)) : std::hypot(x / hx, z / hz);
+                    const float fade = 1.0f - Math::SmoothStep(1.0f - 2.5f * std::max(0.02f, params.ExtentsSin.w),
+                                                               1.0f, edge);
+                    float height, dx, dz;
+                    state.Sim.SampleHeightAndSlopeLocal(x, z, height, dx, dz);
+                    for (const auto& swell : params.Swells)
+                        height += swell.w * params.GridShapeTime.w *
+                                  std::sin(x * swell.x + z * swell.y + params.GridShapeTime.z * swell.z);
+                    rain->Hits[i].SetSurface(snap.Center.y + height * params.Layers1.x * fade,
+                        (1.0f - edge) * std::min(hx, hz), fade * (1.0f - params.Winter.w));
+                }
+            }
             if (params.Winter.w < 0.95f && state.Snapshot.Settings.Spray > 0.001f && state.Spray.HasVisibleGeometry())
             {
                 const auto sheets = state.Spray.SheetVertices();

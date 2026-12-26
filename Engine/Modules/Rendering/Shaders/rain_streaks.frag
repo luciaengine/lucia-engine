@@ -111,11 +111,14 @@ void main()
         float a = atan(y, x);
         float wave = r + 0.011 * cos(a * 5.0) + 0.007 * sin(a * 9.0);
         float soft = 1.0 / (1.0 + 0.18 * blurPx);
-        float crest = Bell((wave - 0.82) * 24.0 * soft);
-        float trough = Bell((wave - 0.72) * 15.0 * soft);
+        float footprint = max(length(across), length(alongFlight));
+        float bandwidth = max(0.042 / soft, footprint * 0.65);
+        float crest = Bell((wave - 0.82) / bandwidth);
+        float trough = Bell((wave - 0.72) / max(0.065, bandwidth));
         float inner = Bell((wave - 0.46) * 18.0 * soft);
         float ringAlpha = (crest + 0.59 * trough + 0.26 * inner) * (0.77 + 0.23 * cos(2.0 * a + 0.8));
-        tone = 1.0 - 0.55 * trough;
+        tone = 0.60 - 0.48 * trough;
+        ringAlpha *= min(1.0, 0.09 / bandwidth) * min(1.5, sqrt(vEffect.w));
         alpha = clamp(ringAlpha, 0.0, 1.0) * vShape.z * soft * smoothstep(0.0, 0.15, vEffect.z);
     }
     else if (kind > 0.5)
@@ -198,6 +201,18 @@ void main()
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
     vec3 radiance = ComputeDropRadiance(toEye) * tone;
 
+    if (kind > 1.5 && kind < 2.5)
+    {
+        // Refract the reflected scene across the advancing wave front.
+        vec2 gradient = vCoord.x * across + vCoord.y * alongFlight;
+        vec2 direction = gradient * inversesqrt(max(dot(gradient, gradient), 1e-8));
+        float bend = clamp((length(vCoord) - 0.77) * 12.0, -1.0, 1.0);
+        vec2 offset = direction * (bend * min(3.0, vShape.y * 1.6)) / vec2(textureSize(uSceneColor, 0));
+        vec3 reflected = textureLod(uSceneColor, clamp(uv + offset, vec2(0.0), vec2(1.0)), 0.0).rgb;
+        float coverage = min(0.85, alpha);
+        oColor = vec4((reflected * (0.94 + 0.22 * bend) + radiance) * coverage, coverage);
+        return;
+    }
     if (kind < 0.5)
     {
         float lens = (1.0 - smoothstep(1.0, 3.5, vShape.w)) *

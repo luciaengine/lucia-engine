@@ -26,6 +26,7 @@
 namespace GameEngine::Engine::Renderer
 {
 class RenderServices;
+struct RainWaterGrid;
 namespace Pipeline
 {
 struct ViewDeclare;
@@ -118,7 +119,8 @@ public:
                                 const Rendering::PipelineFormatKey* grabSourceFormats);
     void DeclareShallowWaterRenderRG(Engine::Renderer::Pipeline::ViewDeclare& d,
                                      Rendering::RenderGraph::RGTexture refractionSource,
-                                     Rendering::RenderGraph::RGTexture sceneDepthRG);
+                                     Rendering::RenderGraph::RGTexture sceneDepthRG,
+                                     Engine::Renderer::RainWaterGrid* rain = nullptr);
 
     OceanPlanarReflection& GetPlanarReflection() { return m_PlanarReflection; }
     const OceanPlanarReflection& GetPlanarReflection() const { return m_PlanarReflection; }

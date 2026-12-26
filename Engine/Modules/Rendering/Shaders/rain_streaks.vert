@@ -16,6 +16,20 @@ layout(location = 3) flat out vec4 vEffect; // x = blurPx, y = kind (0=streak, 1
 layout(location = 4) noperspective out float vFragViewDist;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 
+// RainWaterGrid::Contact, one entry per primary trajectory.
+struct RainWaterContact
+{
+    float height;
+    float shore;
+    float size;
+    float strength;
+    float probability;
+};
+layout(set = 0, binding = 8, std430) readonly buffer RainWaterContacts
+{
+    RainWaterContact waterHits[];
+};
+
 // relative: a position relative to the render origin.
 vec4 Project(vec3 relative)
 {
@@ -227,6 +241,13 @@ void main()
     }
     // Keep the first four trajectories stable as intensity changes. Extra
     // groups pair their first drop with a jet at the end of the same flight.
+    // Insert the water ring beside the primary pair without renumbering
+    // the seeds of any fine drops as water enters or leaves the view.
+    bool ring = pc.waterRippleSpeed > 0.0 && subQuad == 5;
+    if (ring)
+        subQuad = 0;
+    else if (pc.waterRippleSpeed > 0.0 && subQuad > 5)
+        --subQuad;
     bool fine = subQuad >= 5;
     int groupIndex = max(subQuad - 5, 0) / 6;
     int slot = max(subQuad - 5, 0) % 6;
@@ -239,7 +260,7 @@ void main()
     // The following flight starts high above the impact after this interval.
     float exposure = clamp(pc.shutterSeconds, 0.0, 0.05);
     bool contact = layer == 0 && !splash && impact.secondsSinceImpact < exposure;
-    float cycle = impact.cycle + ((splash || contact) ? 0.0 : 1.0);
+    float cycle = impact.cycle + ((ring || splash || contact) ? 0.0 : 1.0);
     float density = clamp((pc.rainIntensity - 0.60) / 0.34, 0.0, 1.0);
     float weight = fine ? clamp(density * 6.0 - float(groupIndex), 0.0, 1.0) : 1.0;
     if (layer >= 1)
@@ -251,7 +272,25 @@ void main()
     }
     float height = max(pc.fallHeight, 0.01);
     float landingHeight;
-    if (!GE_RainSurfaceHeight(impact.center, landingHeight))
+    bool mesh = GE_RainSurfaceHeight(impact.center, landingHeight);
+    RainWaterContact water = RainWaterContact(0.0, 0.0, 1.0, 1.0, 1.0);
+    if (pc.waterRippleSpeed >= 0.0)
+        water = waterHits[gl_InstanceIndex];
+    bool wet = water.shore > 0.0 && (!mesh || water.height >= landingHeight - 0.001);
+    if (wet)
+    {
+        landingHeight = water.height;
+        if (ring || splash)
+        {
+            if (fine || water.size <= 0.0 || water.strength <= 0.0 ||
+                GE_RainHash(id + cycle + 157.3) >= water.probability)
+                return;
+            weight *= water.strength;
+        }
+    }
+    else if (ring)
+        return;
+    else if (!mesh)
         landingHeight = pc.groundHeight;
     vec3 landing = vec3(impact.center.x, landingHeight + 0.002, impact.center.y);
     float fallDistance = pc.groundHeight + height - landing.y;
@@ -274,12 +313,34 @@ void main()
     // throw up less water. Keep their size constant throughout the flight.
     float caliber = fine ? mix(0.24, 0.65, GE_RainHash(layerSeed + cycle + 9.6)) : 1.0;
     float diameterFactor = caliber * GE_RainDiameterFactor(layerSeed, cycle);
+    float impactSize = dropScale * diameterFactor * (wet ? water.size : 1.0);
+    if (ring)
+    {
+        float age = impact.secondsSinceImpact;
+        float life = 0.50 * sqrt(impactSize);
+        float radius = age * (0.32 + 0.08 * impactSize) * pc.waterRippleSpeed;
+        if (age >= life || radius >= water.shore || radius <= 0.001)
+            return;
+        vec2 plane = vec2(corner.x, corner.y * 2.0 - 1.0);
+        vec3 base = landing - origin;
+        vec4 clip = Project(base + vec3(plane.x, 0.004, plane.y) * (radius / 0.82));
+        if (clip.w <= 0.025)
+            return;
+        float fade = (1.0 - smoothstep(0.0, life, age)) * (1.0 - smoothstep(0.70, 1.0, radius / water.shore));
+        vCoord = plane;
+        vPositionRel = base;
+        vShape = vec4(radius, impactSize, weight * fade * pc.opacity, Project(base).w);
+        vEffect = vec4(ComputeDefocusPx(clip.w, focalPixels), 2.0, age / life, impactSize);
+        vFragViewDist = clip.w;
+        gl_Position = clip;
+        return;
+    }
     vec3 tip, tail;
     float visibility;
     if (splash)
     {
         float age = impact.secondsSinceImpact;
-        float size = dropScale * diameterFactor;
+        float size = impactSize;
         float lifetime = 0.155 * sqrt(size);
         if (age < 0.0 || age >= lifetime)
             return;

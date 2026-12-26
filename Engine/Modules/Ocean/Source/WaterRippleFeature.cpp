@@ -1,4 +1,5 @@
 #include "Ocean/WaterRippleFeature.h"
+#include "Engine/Rendering/RainWaterGrid.h"
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
@@ -81,6 +82,7 @@ void WaterRippleFeature::SyncPools(Engine::Renderer::RenderServices& services, u
         state.InteractionHeightBand =
             std::isfinite(snap.InteractionHeightBand) ? std::max(0.05f, snap.InteractionHeightBand) : 1.0f;
         state.RenderStandaloneSurface = snap.RenderStandaloneSurface;
+        state.Rain = snap.Rain;
 
         const uint64_t digest = HashPoolDesc(snap.Desc);
         bool dirty = false;
@@ -136,6 +138,36 @@ bool WaterRippleFeature::InjectSplash(uint64_t worldId, float worldX, float worl
         }
     }
     return any;
+}
+
+void WaterRippleFeature::ApplyRainContacts(uint64_t worldId, Engine::Renderer::RainWaterGrid& grid) const
+{
+    std::lock_guard lock(m_Mutex);
+    for (const auto& [key, state] : m_Pools)
+    {
+        if (key.WorldId != worldId || !state.Sim.IsConfigured())
+            continue;
+        const auto& lo = state.Sim.Desc().BoundsMinXZ;
+        const auto& hi = state.Sim.Desc().BoundsMaxXZ;
+        // The primary clock averages 0.875 cycles per second at 0.95 speed.
+        const float cells = (hi.x - lo.x) * (hi.y - lo.y) / (grid.CellSize * grid.CellSize);
+        const float probability = Math::Clamp01(state.Rain.Rate / std::max(0.001f, cells * 0.875f * 0.95f));
+        for (size_t i = 0; i < grid.Centers.size(); ++i)
+        {
+            const auto& p = grid.Centers[i];
+            const float shore = std::min({p.x - lo.x, hi.x - p.x, p.y - lo.y, hi.y - p.y});
+            if (shore <= 0.0f)
+                continue;
+            auto& hit = grid.Hits[i];
+            if (state.RenderStandaloneSurface)
+                hit.SetSurface(state.WaterY + state.Sim.SampleHeightWorld(p.x, p.y), shore);
+            if (hit.ShoreDistance <= 0.0f || std::abs(hit.Height - state.WaterY) > state.InteractionHeightBand)
+                continue;
+            hit.Probability = probability;
+            hit.Size = std::clamp(state.Rain.Radius / 0.16f, 0.0f, 2.0f);
+            hit.Strength *= std::clamp(state.Rain.Strength / 0.035f, 0.0f, 2.0f);
+        }
+    }
 }
 
 bool WaterRippleFeature::InjectPoolSplash(uint64_t worldId, uint64_t poolEntityBits,

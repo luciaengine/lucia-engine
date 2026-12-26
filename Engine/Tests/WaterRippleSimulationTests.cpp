@@ -11,6 +11,7 @@
 #include "ECS/SystemScheduling.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RainWaterGrid.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
@@ -276,6 +277,65 @@ TEST(WaterRippleSystemTests, AutoSplashPhysicsBodiesAndCharactersInjectRipplesWi
     *world.GetComponentForWrite<Components::WorldTransform>(hero) = heroXf;
     system.Update(world, 1.0f / 60.0f);
     EXPECT_GT(std::abs(feature->SampleHeightWorld(world.GetWorldId(), poolEntity.Bits(), 2.0f, 0.0f)), 1e-3f);
+}
+
+TEST(WaterRippleSystemTests, RainContactsRespectPoolControlsAndKeepTheHighestWater)
+{
+    using Engine::Renderer::RainWaterGrid;
+    Engine::Renderer::RenderServices services;
+    WaterRippleFeature feature;
+    WaterRipplePoolSnapshot pool{};
+    pool.EntityBits = 42;
+    pool.Desc.BoundsMinXZ = {-2, -2};
+    pool.Desc.BoundsMaxXZ = {2, 2};
+    pool.WaterY = 3.0f;
+    pool.Rain = {0, 0.24f, 0.07f};
+    feature.SyncPools(services, 7, {&pool, 1}, {}, 0.0f);
+    RainWaterGrid grid(0, 0);
+    constexpr size_t center = grid.Side * grid.Radius + grid.Radius;
+    EXPECT_NEAR(grid.Centers[center].x, 0.09f, 1e-6f);
+    EXPECT_NEAR(grid.Centers[center].y, 0.09f, 1e-6f);
+    feature.ApplyRainContacts(7, grid);
+    EXPECT_FLOAT_EQ(grid.Hits[center].Height, 3.0f);
+    EXPECT_FLOAT_EQ(grid.Hits[center].Probability, 0.0f);
+    EXPECT_FLOAT_EQ(grid.Hits.front().ShoreDistance, 0.0f);
+    pool.Rain.Rate = 120.0f;
+    feature.SyncPools(services, 7, {&pool, 1}, {}, 0.0f);
+    RainWaterGrid enabled(0, 0);
+    enabled.Hits[center + 1].SetSurface(6.0f, 1.0f);
+    feature.ApplyRainContacts(7, enabled);
+    EXPECT_FLOAT_EQ(enabled.Hits[center].Probability, 1.0f);
+    EXPECT_NEAR(enabled.Hits[center].Size, 1.5f, 1e-6f);
+    EXPECT_FLOAT_EQ(enabled.Hits[center].Strength, 2.0f);
+    EXPECT_FLOAT_EQ(enabled.Hits[center + 1].Height, 6.0f);
+    EXPECT_FLOAT_EQ(enabled.Hits[center + 1].Strength, 1.0f);
+}
+
+TEST(WaterRippleSystemTests, VisibleStreaksDoNotAlsoSpawnRandomPoolImpacts)
+{
+    Engine::Renderer::RenderServices services;
+    ECS::World world;
+    WaterRippleSystem system(&services);
+    Components::WeatherManager storm{};
+    storm.Rain = 1.0f;
+    world.Create(storm);
+    Components::WaterRipplePool pool{};
+    pool.RainDropRate = 60.0f;
+    const auto pond = world.Create(pool, Components::WorldTransform{});
+    Engine::Renderer::PostProcessSettings rain{};
+    rain.RainSettingsActive = 1;
+    rain.RainIntensity = 1.0f;
+    const auto id = world.GetWorldId();
+    services.SetWorldPostProcessSettings(id, rain);
+    system.Update(world, 1.0f / 30.0f);
+    auto* feature = services.GetFeature<WaterRippleFeature>();
+    ASSERT_NE(feature, nullptr);
+    const auto revision = feature->GetRevision(id, pond.GetHandle().Bits());
+    for (int step = 0; step < 12; ++step)
+        system.Update(world, 1.0f / 30.0f);
+    EXPECT_EQ(feature->GetRevision(id, pond.GetHandle().Bits()), revision);
+    EXPECT_TRUE(feature->InjectPoolSplash(id, pond.GetHandle().Bits(), 0, 0, 0.3f, 0.1f));
+    EXPECT_GT(feature->GetRevision(id, pond.GetHandle().Bits()), revision);
 }
 
 TEST(WaterRippleSystemTests, WeatherRainInjectsRipplesAndRainShelterSuppressesCoveredPools)

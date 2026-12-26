@@ -112,6 +112,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
             snap.NormalStrength = pool.NormalStrength;
             snap.InteractionHeightBand = pool.InteractionHeightBand;
             snap.RenderStandaloneSurface = pool.RenderStandaloneSurface;
+            snap.Rain = {pool.ReactToRain ? pool.RainDropRate : 0.0f, pool.RainSplashRadius, pool.RainSplashStrength};
             pools.push_back(snap);
             seenPools.Insert(entity.Bits());
 
@@ -278,7 +279,9 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
     const float rippleSpeed = std::clamp(pp.WaterRippleSpeed, 0.0f, 4.0f);
     const float dropSizeScale = std::clamp(pp.WaterDropSize, 0.25f, 2.0f);
 
-    if (anyRainReactive && deltaTime > 0.0f && rippleSpeed > 0.0f)
+    // Visual rain supplies its own timed contacts. Keep the simulation-only
+    // weather path for worlds without the falling rain effect.
+    if (!pp.RainSettingsActive && anyRainReactive && deltaTime > 0.0f && rippleSpeed > 0.0f)
     {
         float rainIntensity = 0.0f;
         if (const ECS::EntityHandle mgrEntity = Engine::WeatherSystem::FindManager(world); mgrEntity.IsValid())

@@ -6,6 +6,7 @@
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RainWaterGrid.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/WeatherContactField.h"
 #include "Logger/Logger.h"
@@ -60,7 +61,7 @@ struct RainStreakPushConstants
     float dofApertureMeters = 0.0f;
     float dofMaxRadiusPx = 0.0f;
     float dofEnabled = 0.0f;
-    float pad0 = 0.0f;
+    float waterRippleSpeed = -1.0f;
     float pad1 = 0.0f;
     float pad2 = 0.0f;
     float pad3 = 0.0f;
@@ -172,7 +173,9 @@ bool RainStreaksNode::EnsurePipeline(IDevice& device)
         {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},   // ge_irradianceCube
         {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},          // EnvData
         {7u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},          // ExposureHistory
+        {8u, DescriptorType::StorageBuffer, 1u, kShaderStageVertex},            // RainWaterContacts
     };
+    m_Set0Layout.bindings[8].storageReadOnly = true;
     m_Set0Layout.bindings[4].storageReadOnly = true;
     m_Set0Layout.bindings[7].storageReadOnly = true;
     m_Set0Layout.bindings[5].imageDim = 4; // samplerCube
@@ -436,10 +439,17 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
             });
     }
 
-    constexpr float kRainCellSize = 0.60f;
-    const int32_t camCellX = static_cast<int32_t>(std::floor(camera->Eye.X / kRainCellSize));
-    const int32_t camCellZ = static_cast<int32_t>(std::floor(camera->Eye.Z / kRainCellSize));
-    constexpr int32_t kCellRadius = 22;
+    auto water = d.ResolveBuffer(RainWaterGrid::Binding);
+    const bool waterContacts = water.IsValid() && streakRainIntensity > 0.0f;
+    if (!waterContacts)
+    {
+        // Keep the vertex binding valid even on views without water.
+        const auto empty = d.Frame.AllocUpload<RainWaterGrid::Contact>();
+        if (!empty.Valid())
+            return;
+        *empty.Ptr = {};
+        water = {empty.Buffer, empty.Offset, sizeof(*empty.Ptr), {}};
+    }
     const float dt = (m_DeltaTimeSeconds > 0.0001f && m_DeltaTimeSeconds < 0.25f)
                          ? m_DeltaTimeSeconds
                          : (1.0f / 60.0f);
@@ -454,10 +464,12 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     pc.shutterSeconds = 0.024f;
     pc.opacity = 0.72f;
     pc.fadeDistance = 28.0f;
-    pc.cellMinX = camCellX - kCellRadius;
-    pc.cellMinZ = camCellZ - kCellRadius;
-    pc.cellCountX = kCellRadius * 2 + 1;
-    pc.cellCountZ = kCellRadius * 2 + 1;
+    pc.cellMinX = RainWaterGrid::FirstCell(camera->Eye.X);
+    pc.cellMinZ = RainWaterGrid::FirstCell(camera->Eye.Z);
+    pc.cellCountX = RainWaterGrid::Side;
+    pc.cellCountZ = RainWaterGrid::Side;
+    if (waterContacts)
+        pc.waterRippleSpeed = std::clamp(pp.WaterRippleSpeed, 0.0f, 4.0f);
     pc.waterDropSize = pp.WaterDropSize;
     pc.fallingRainSizeOffset = pp.FallingRainSizeOffset;
     if (pp.IsDofActive())
@@ -506,7 +518,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
-             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing, kicked,
+             exposure, water, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing, kicked,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -527,6 +539,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                 dev->UpdateBufferBinding(ds, 6u, envDataBuf, 0u, ImageBasedLightingFeature::kEnvDataBytes);
                 dev->UpdateStorageBufferBinding(ds, 7u, exposure.Buffer, exposure.Offset, exposure.Size);
 
+                dev->UpdateStorageBufferBinding(ds, 8u, water.Buffer, water.Offset, water.Size);
                 cl->SetPipeline(pipe);
                 cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
                 cl->SetScissor(0, 0, static_cast<int32_t>(vpW), static_cast<int32_t>(vpH));
@@ -540,7 +553,8 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     constexpr uint32_t groupQuads = 6u;
                     const float density = Math::Clamp01((pc.rainIntensity - 0.60f) / 0.34f);
                     const auto groups = static_cast<uint32_t>(std::ceil(density * 6.0f));
-                    cl->Draw(6u * (baseQuads + groupQuads * groups), instanceCount);
+                    const uint32_t rings = pc.waterRippleSpeed > 0.0f ? 1u : 0u;
+                    cl->Draw(6u * (baseQuads + groupQuads * groups + rings), instanceCount);
                 }
                 if (blowing)
                 {

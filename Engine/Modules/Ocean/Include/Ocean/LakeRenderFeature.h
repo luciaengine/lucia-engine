@@ -23,6 +23,7 @@
 namespace GameEngine::Engine::Renderer
 {
 class RenderServices;
+struct RainWaterGrid;
 namespace Pipeline
 {
 struct ViewDeclare;
@@ -120,7 +121,8 @@ public:
     /// Post-world step: grabs scene color, uploads surface atlas, and draws active lakes.
     void DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDeclare& d,
                               Rendering::RenderGraph::RGTexture refractionSource,
-                              Rendering::RenderGraph::RGTexture sceneDepthRG);
+                              Rendering::RenderGraph::RGTexture sceneDepthRG,
+                              Engine::Renderer::RainWaterGrid* rain = nullptr);
 
     OceanPlanarReflection& GetPlanarReflection() { return m_PlanarReflection; }
     const OceanPlanarReflection& GetPlanarReflection() const { return m_PlanarReflection; }

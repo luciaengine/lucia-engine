@@ -19,6 +19,7 @@
 namespace GameEngine::Engine::Renderer
 {
 class RenderServices;
+struct RainWaterGrid;
 namespace Pipeline
 {
 struct ViewDeclare;
@@ -28,6 +29,13 @@ struct ViewDeclare;
 namespace GameEngine::Ocean
 {
 
+struct PoolRainResponse
+{
+    float Rate = 8.0f;
+    float Radius = 0.16f;
+    float Strength = 0.035f;
+};
+
 struct WaterRipplePoolSnapshot
 {
     uint64_t EntityBits = 0u;
@@ -36,6 +44,7 @@ struct WaterRipplePoolSnapshot
     float NormalStrength = 2.0f;
     float InteractionHeightBand = 1.0f;
     bool RenderStandaloneSurface = true;
+    PoolRainResponse Rain{};
 };
 
 struct WaterRippleImpulse
@@ -88,6 +97,7 @@ public:
     uint64_t GetRevision(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPool(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPoolsInWorld(uint64_t worldId) const;
+    void ApplyRainContacts(uint64_t worldId, Engine::Renderer::RainWaterGrid& grid) const;
 
     bool DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                          uint64_t poolEntityBits, WaterRippleGpuBinding& outBinding);
@@ -120,6 +130,7 @@ private:
         float NormalStrength = 2.0f;
         float InteractionHeightBand = 1.0f;
         bool RenderStandaloneSurface = true;
+        PoolRainResponse Rain{};
         uint64_t ConfigDigest = 0u;
         uint64_t Revision = 0u;
         uint64_t UploadedRevision = 0u;

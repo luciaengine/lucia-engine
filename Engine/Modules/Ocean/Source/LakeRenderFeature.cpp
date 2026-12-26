@@ -1,4 +1,5 @@
 #include "Ocean/LakeRenderFeature.h"
+#include "Engine/Rendering/RainWaterGrid.h"
 
 #include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
@@ -832,7 +833,8 @@ bool LakeRenderFeature::DeclareSharedTexturesRG(Rendering::RenderGraph::RGFrame&
 
 void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDeclare& d,
                                              Rendering::RenderGraph::RGTexture refractionSource,
-                                             Rendering::RenderGraph::RGTexture sceneDepthRG)
+                                             Rendering::RenderGraph::RGTexture sceneDepthRG,
+                                             Engine::Renderer::RainWaterGrid* rain)
 {
     using namespace Rendering;
     auto* device = d.Services.GetDevice();
@@ -968,6 +970,23 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         const bool usePlanar = mirrorReady && snap.Surface.PlanarReflections && planarRG.IsValid() && sameElevation;
         FillLakeParamsGPU(snap, lighting, usePlanar, hasSunShadows, hasHeightFog, rippleBinding,
                           *static_cast<LakeParamsGPU*>(alloc.Ptr));
+        if (rain)
+        {
+            const auto& params = *static_cast<const LakeParamsGPU*>(alloc.Ptr);
+            for (size_t i = 0; i < rain->Centers.size(); ++i)
+            {
+                const auto& p = rain->Centers[i];
+                float x, z, fade, shore;
+                if (!EvaluateFootprintAtWorldXZ(snap, p.x, p.y, x, z, fade, shore))
+                    continue;
+                float height = EvaluateLakeSwellHeight(x, z, lighting.TimeSeconds, params.GridShapeWind.w,
+                                                       params.GridShapeWind.z, params.TimeClarity.z, fade);
+                if (snap.Surface.WhirlpoolEnabled)
+                    height += fade * EvaluateLakeWhirlpoolDrop(std::hypot(x - params.WhirlpoolPose.x,
+                        z - params.WhirlpoolPose.y), params.WhirlpoolPose.z, params.WhirlpoolPose.w, params.WhirlpoolCtrl.y);
+                rain->Hits[i].SetSurface(snap.Center.y + height, shore, fade);
+            }
+        }
         const uint32_t divs = std::clamp(snap.Surface.GridDivisions, 16u, 192u);
         drawItems.push_back({alloc.Buffer, alloc.Offset, divs * divs * 6u,
                              hasLakeRipple ? rippleBinding.Texture : fallbackRG});
