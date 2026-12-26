@@ -19,14 +19,16 @@ if(BUILD_EDITOR)
         PREBUILT_SUBDIR Binaries/Editor
         EXTRA_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Native")
     target_sources(GePkgModule_ProcgenWorldsEditor PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorlds.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorlds.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorldsSceneBuilder.cpp")
 endif()
 
 if(BUILD_TESTING)
     find_package(GTest REQUIRED)
     add_executable(ProcgenWorldsTests
         Tests/ProcgenWorldsTests.cpp
-        Native/ProcgenWorlds.cpp)
+        Native/ProcgenWorlds.cpp
+        Native/ProcgenWorldsSceneBuilder.cpp)
     set_target_properties(ProcgenWorldsTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

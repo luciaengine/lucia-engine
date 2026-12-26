@@ -1,10 +1,19 @@
 #include "ProcgenWorlds.h"
+#include "ProcgenWorldsSceneBuilder.h"
+
+#include "Components/Rendering/MeshRenderer.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <vector>
 
@@ -347,6 +356,79 @@ TEST(ProcgenWorldsTests, SanitizeHandlesNaNAndInfParametersSafely)
     EXPECT_TRUE(std::isfinite(settings.BorderSdf.MaxDistance));
     EXPECT_TRUE(std::isfinite(settings.Labels.MinBorderMargin));
     EXPECT_TRUE(std::isfinite(settings.Labels.MaxCurvature));
+}
+
+TEST(ProcgenWorldsTests, SpawnWorldMapInWorldCreatesTerrainOceanAndLandmarks)
+{
+    const TestUtils::ScopedTempDir temp(
+        TestUtils::MakeUniqueTempDirectory("procgen-worlds-terrain"));
+    ECS::World world;
+    ProcgenWorldsSettings settings;
+    settings.WorldMap.Seed = 1337u;
+    settings.WorldMap.Width = 32u;
+    settings.WorldMap.Height = 20u;
+    WorldSceneOverrides overrides;
+    overrides.BiomePropAsset = GUID::Generate();
+    overrides.PropScatterCount = 8;
+
+    std::size_t registeredCount = 0;
+    const WorldSceneSpawnReport report = SpawnWorldMapInWorld(
+        world, settings, overrides, temp.Path(),
+        [&](const std::vector<std::filesystem::path>& files) { registeredCount += files.size(); },
+        nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_EQ(report.Kind, WorldSpawnKind::WorldMapTerrain);
+    EXPECT_EQ(report.VertexCount, 32 * 20);
+    EXPECT_GT(report.TriangleCount, 0);
+    EXPECT_GT(report.LandmarksSpawned, 0);
+    EXPECT_GT(report.PropsSpawned, 0);
+    EXPECT_GT(registeredCount, 0u);
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "world_1337_terrain.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "world_1337_biomes.tga"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "world_1337_terrain.material"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "world_ocean.material"));
+}
+
+TEST(ProcgenWorldsTests, SpawnPlanetInWorldCreatesPlanetAndAppliesOverrides)
+{
+    const TestUtils::ScopedTempDir temp(
+        TestUtils::MakeUniqueTempDirectory("procgen-worlds-planet"));
+    ECS::World world;
+    ProcgenWorldsSettings settings;
+    settings.Planet.Seed = 2027u;
+    settings.Planet.Subdivisions = 2;
+
+    const GUID landmarkGuid = GUID::Generate();
+    const GUID landMatGuid = GUID::Generate();
+    const GUID waterMatGuid = GUID::Generate();
+    WorldSceneOverrides overrides;
+    overrides.LandmarkAsset = landmarkGuid;
+    overrides.LandMaterialAsset = landMatGuid;
+    overrides.WaterMaterialAsset = waterMatGuid;
+
+    const WorldSceneSpawnReport report = SpawnPlanetInWorld(
+        world, settings, overrides, temp.Path(), nullptr, nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_EQ(report.Kind, WorldSpawnKind::SphericalPlanet);
+    EXPECT_GT(report.VertexCount, 0);
+    EXPECT_GT(report.TriangleCount, 0);
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "planet_2027.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / "planet_2027_biomes.tga"));
+
+    bool sawLandMat = false;
+    bool sawWaterMat = false;
+    int landmarkMatches = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>>().Each(
+        [&](ECS::EntityHandle, const Components::MeshRenderer& mr) {
+            if (mr.materialAssetGuid.ToGuid() == landMatGuid) sawLandMat = true;
+            if (mr.materialAssetGuid.ToGuid() == waterMatGuid) sawWaterMat = true;
+            if (mr.modelAssetGuid.ToGuid() == landmarkGuid) ++landmarkMatches;
+        });
+    EXPECT_TRUE(sawLandMat);
+    EXPECT_TRUE(sawWaterMat);
+    EXPECT_EQ(landmarkMatches, report.LandmarksSpawned);
 }
 
 } // namespace
