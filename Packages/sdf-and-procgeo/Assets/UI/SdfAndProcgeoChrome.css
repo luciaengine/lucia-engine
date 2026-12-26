@@ -1,7 +1,6 @@
-.sdf-and-procgeo-tab-icon {
+/* Editor-chrome classes contributed by the sdf-and-procgeo package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.sdf-and-procgeo-inspector-icon {
     background-image: url("sdf-and-procgeo:UI/sdf-and-procgeo-icon.svg");
-    background-size: 16px 16px;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_color_icon);
 }

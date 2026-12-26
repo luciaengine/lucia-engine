@@ -1,4 +1,10 @@
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "FluidPhysicsComponent.h"
+#include "FluidPhysicsSceneSchema.h"
 #include "PluginAPI/EnginePlugin.h"
+
+#include <type_traits>
 
 namespace GameEngine::FluidPhysics
 {
@@ -16,6 +22,21 @@ public:
             "0.1.0",
             true};
         return kDescriptor;
+    }
+
+    void RegisterEngineComponents() override
+    {
+        ECS::ComponentRegistry::RegisterComponent<Components::FluidPhysics>("FluidPhysics");
+        static_assert(std::is_trivially_copyable_v<Components::FluidPhysics>,
+                      "FluidPhysics default-bytes creator requires a trivially copyable component");
+        const Components::FluidPhysics defaults{};
+        ECS::ComponentFactory::RegisterDefaultBytes(
+            ECS::GetComponentTypeId<Components::FluidPhysics>(), &defaults, sizeof(defaults), /*addable=*/true);
+    }
+
+    void RegisterSceneSchemas() override
+    {
+        RegisterFluidPhysicsSceneSchemas();
     }
 };
 

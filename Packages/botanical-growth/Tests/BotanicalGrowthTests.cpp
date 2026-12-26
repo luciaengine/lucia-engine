@@ -1,4 +1,13 @@
 #include "BotanicalGrowth.h"
+#include "BotanicalGrowthComponent.h"
+#include "BotanicalGrowthSceneSchema.h"
+
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
 
@@ -439,6 +448,81 @@ TEST(BotanicalGrowthTests, AggregateMetrics_AllStagesValid)
         EXPECT_TRUE(std::isfinite(metrics.PrimaryValue));
         EXPECT_TRUE(std::isfinite(metrics.SecondaryValue));
     }
+}
+
+TEST(BotanicalGrowthTests, ComponentRegistrationFactoryAndSceneSchemaRoundTrip)
+{
+    ECS::ComponentRegistry::RegisterComponent<Components::BotanicalGrowth>("BotanicalGrowth");
+    const Components::BotanicalGrowth defaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(
+        ECS::GetComponentTypeId<Components::BotanicalGrowth>(),
+        &defaults,
+        sizeof(defaults),
+        /*addable=*/true);
+    RegisterBotanicalGrowthSceneSchemas();
+
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::BotanicalGrowth>();
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    std::vector<std::uint8_t> defaultBytes;
+    ASSERT_TRUE(ECS::ComponentFactory::GetDefaultBytes(typeId, defaultBytes));
+    EXPECT_EQ(defaultBytes.size(), sizeof(Components::BotanicalGrowth));
+    const auto addableTypes = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(addableTypes.begin(), addableTypes.end(), typeId), addableTypes.end());
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Components::BotanicalGrowth>(entity));
+
+    Components::BotanicalGrowth edited{};
+    edited.Stage = BotanicalStage::BarkSculpt;
+    edited.Growth.PreviewAge = 0.72f;
+    edited.Growth.SmoothStep = false;
+    edited.Morph.WoodDuration = 0.42f;
+    edited.Trellis.AttractionWeight = 1.15f;
+    edited.Collar.TrunkRadius = 0.75f;
+    edited.Bark.Seed = 7777u;
+    edited.Bark.RibTwist = -0.6f;
+    edited.Differential.GrowthRate = 0.08f;
+    world.AddComponentImmediate(entity, edited);
+
+    const auto* stored = world.GetComponent<Components::BotanicalGrowth>(entity);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(*stored, edited);
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("BotanicalGrowth");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle loaded = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t dot = line.find('.');
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view prop(line.data() + dot + 1u, eq - dot - 1u);
+        const std::string_view val(line.data() + eq + 3u, line.size() - eq - 3u);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, loaded, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* roundTripped = world.GetComponent<Components::BotanicalGrowth>(loaded);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_EQ(roundTripped->Stage, edited.Stage);
+    EXPECT_FLOAT_EQ(roundTripped->Growth.PreviewAge, edited.Growth.PreviewAge);
+    EXPECT_EQ(roundTripped->Growth.SmoothStep, edited.Growth.SmoothStep);
+    EXPECT_FLOAT_EQ(roundTripped->Morph.WoodDuration, edited.Morph.WoodDuration);
+    EXPECT_FLOAT_EQ(roundTripped->Trellis.AttractionWeight, edited.Trellis.AttractionWeight);
+    EXPECT_FLOAT_EQ(roundTripped->Collar.TrunkRadius, edited.Collar.TrunkRadius);
+    EXPECT_EQ(roundTripped->Bark.Seed, edited.Bark.Seed);
+    EXPECT_FLOAT_EQ(roundTripped->Bark.RibTwist, edited.Bark.RibTwist);
+    EXPECT_FLOAT_EQ(roundTripped->Differential.GrowthRate, edited.Differential.GrowthRate);
 }
 
 } // namespace

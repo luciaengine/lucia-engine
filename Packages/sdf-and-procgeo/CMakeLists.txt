@@ -32,7 +32,8 @@ if(BUILD_TESTING)
     find_package(GTest REQUIRED)
     add_executable(SdfAndProcgeoTests
         Tests/SdfAndProcgeoTests.cpp
-        ${SDF_AND_PROCGEO_CORE_SOURCES})
+        ${SDF_AND_PROCGEO_CORE_SOURCES}
+        Native/SdfAndProcgeoSceneSchema.cpp)
     set_target_properties(SdfAndProcgeoTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

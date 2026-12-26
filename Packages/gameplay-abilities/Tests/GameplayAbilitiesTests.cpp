@@ -1,5 +1,16 @@
 #include "AbilityGraph.h"
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "GameplayAbilities.h"
+#include "GameplayAbilitiesComponent.h"
+#include "GameplayAbilitiesSceneSchema.h"
+#include "Scene/SceneSchemaRegistry.h"
+
+#include <algorithm>
+#include <cstring>
 
 #include <gtest/gtest.h>
 
@@ -351,6 +362,73 @@ TEST(AbilityGraphVm, ExecutesCompiledGraphAgainstAbilitySystem)
     EXPECT_TRUE(lowMana.Succeeded);
     EXPECT_EQ(lowMana.EffectsApplied, 0u);
     EXPECT_FLOAT_EQ(asc.Attributes.GetCurrentValue("Health"), healthBefore);
+}
+
+TEST(GameplayAbilitiesComponentTests, RegistryFactoryWorldAndSchemaRoundTrip)
+{
+    using Comp = Components::GameplayAbilities;
+    RegisterGameplayAbilitiesSceneSchemas();
+    const Comp defaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(
+        ECS::GetComponentTypeId<Comp>(), &defaults, sizeof(defaults), /*addable=*/true);
+
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Comp>();
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    EXPECT_EQ(ECS::ComponentFactory::GetDefaultByteSize(typeId), sizeof(Comp));
+    const auto registered = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(registered.begin(), registered.end(), typeId), registered.end());
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Comp>(entity));
+
+    Comp* comp = world.GetComponentForWrite<Comp>(entity);
+    ASSERT_NE(comp, nullptr);
+    comp->Preset = Components::GameplayAbilitiesPreset::Ranger;
+    comp->GraphFloatConversionMode = Components::GameplayAbilitiesFloatToIntMode::Round;
+    comp->AutoExecuteSampleGraph = true;
+    comp->MaxHealthOverride = 220.0f;
+    comp->MaxManaOverride = 90.0f;
+    comp->MaxStaminaOverride = 160.0f;
+    comp->BaseArmorOverride = 25.0f;
+    std::strncpy(comp->InitialTags, "State.Ready, Role.Ranger", sizeof(comp->InitialTags) - 1u);
+    std::strncpy(comp->AbilityLoadoutId, "loadout.ranger.default", sizeof(comp->AbilityLoadoutId) - 1u);
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("GameplayAbilities");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    EXPECT_FALSE(lines.empty());
+
+    const ECS::EntityHandle restored = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view fullKey(line.data(), eq);
+        const std::size_t dot = fullKey.find('.');
+        ASSERT_NE(dot, std::string_view::npos);
+        const std::string_view prop = fullKey.substr(dot + 1);
+        const std::string_view val(line.data() + eq + 3, line.size() - eq - 3);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, restored, readCtx, prop, val, &err)) << line << ": " << err;
+    }
+
+    const Comp* loaded = world.GetComponent<Comp>(restored);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->Preset, Components::GameplayAbilitiesPreset::Ranger);
+    EXPECT_EQ(loaded->GraphFloatConversionMode, Components::GameplayAbilitiesFloatToIntMode::Round);
+    EXPECT_TRUE(loaded->AutoExecuteSampleGraph);
+    EXPECT_FLOAT_EQ(loaded->MaxHealthOverride, 220.0f);
+    EXPECT_FLOAT_EQ(loaded->MaxManaOverride, 90.0f);
+    EXPECT_FLOAT_EQ(loaded->MaxStaminaOverride, 160.0f);
+    EXPECT_FLOAT_EQ(loaded->BaseArmorOverride, 25.0f);
+    EXPECT_STREQ(loaded->InitialTags, "State.Ready, Role.Ranger");
+    EXPECT_STREQ(loaded->AbilityLoadoutId, "loadout.ranger.default");
 }
 
 } // namespace

@@ -1,4 +1,10 @@
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "HydrologyRiversComponent.h"
+#include "HydrologyRiversSceneSchema.h"
 #include "PluginAPI/EnginePlugin.h"
+
+#include <type_traits>
 
 namespace GameEngine::HydrologyRivers
 {
@@ -16,6 +22,24 @@ public:
             "0.1.0",
             true};
         return kDescriptor;
+    }
+
+    void RegisterEngineComponents() override
+    {
+        ECS::ComponentRegistry::RegisterComponent<Components::HydrologyRiver>("HydrologyRiver");
+        static_assert(std::is_trivially_copyable_v<Components::HydrologyRiver>,
+                      "HydrologyRiver default-bytes creator requires a trivially copyable component");
+        const Components::HydrologyRiver defaults{};
+        ECS::ComponentFactory::RegisterDefaultBytes(
+            ECS::GetComponentTypeId<Components::HydrologyRiver>(),
+            &defaults,
+            sizeof(defaults),
+            /*addable=*/true);
+    }
+
+    void RegisterSceneSchemas() override
+    {
+        RegisterHydrologyRiversSceneSchemas();
     }
 };
 

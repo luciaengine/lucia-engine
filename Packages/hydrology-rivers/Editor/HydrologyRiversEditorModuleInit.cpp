@@ -1,46 +1,64 @@
-#include "HydrologyRiversPanel.h"
+#include "HydrologyRiversComponent.h"
+#include "HydrologyRiversInspector.h"
 
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::HydrologyRivers
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeHydrologyRiversPanel()
+constexpr const char* kAssetSourceAlias = "hydrology-rivers";
+constexpr const char* kChromeStyleAssetPath = "UI/HydrologyRiversChrome.css";
+
+class HydrologyRiversEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<HydrologyRiversPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor kDescriptor{
+            "com.lucia.hydrology-rivers.editor",
+            "Hydrology & Rivers Editor",
+            "0.1.0",
+            true};
+        return kDescriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::HydrologyRiver>(
+            [](const InspectorContext& ctx) { BuildHydrologyRiversInspector(ctx); });
+    }
+};
+
+HydrologyRiversEditorPlugin& GetPlugin()
+{
+    static HydrologyRiversEditorPlugin plugin;
+    return plugin;
 }
 
 struct HydrologyRiversEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     HydrologyRiversEditorRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {HydrologyRiversPanel::kAssetSourceAlias, HydrologyRiversPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = HydrologyRiversPanel::kPanelId;
-        panel.Title = "Hydrology & Rivers";
-        panel.TabIconClass = HydrologyRiversPanel::kTabIconClass;
-        panel.AssetSourceAlias = HydrologyRiversPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = HydrologyRiversPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = HydrologyRiversPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeHydrologyRiversPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Hydrology River";
+        traits.InspectorCategory = "Environment";
+        traits.InspectorIconClass = "hydrology-rivers-inspector-icon";
+        traits.InspectorTooltip =
+            "Priority-flood drainage, lake water balance, vector river networks, confined meander migration, and valley carving.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::HydrologyRiver>(),
+            std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Hydrology & Rivers",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(HydrologyRiversPanel::kPanelId); }
-        });
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

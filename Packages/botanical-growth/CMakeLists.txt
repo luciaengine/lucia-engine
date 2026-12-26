@@ -25,7 +25,8 @@ if(BUILD_TESTING)
     find_package(GTest REQUIRED)
     add_executable(BotanicalGrowthTests
         Tests/BotanicalGrowthTests.cpp
-        Native/BotanicalGrowth.cpp)
+        Native/BotanicalGrowth.cpp
+        Native/BotanicalGrowthSceneSchema.cpp)
     set_target_properties(BotanicalGrowthTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

@@ -1,11 +1,23 @@
+#include "ActiveRagdollComponent.h"
+#include "ActiveRagdollSceneSchema.h"
 #include "BalanceRecovery.h"
 #include "FallBracing.h"
 #include "ProceduralGait.h"
 
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "Scene/SceneIOContext.h"
+#include "Scene/SceneSchemaRegistry.h"
+
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <string>
+#include <vector>
 
 namespace GameEngine::ActiveRagdoll
 {
@@ -328,6 +340,74 @@ TEST(FallBracingTests, RelaxesToZeroWhenInactive)
     EXPECT_FLOAT_EQ(relaxed.TotalBrakingForce.Length(), 0.0f);
     EXPECT_NEAR(relaxed.LeftArm.HandOpenBlend, 0.0f, 1.0e-3f);
     EXPECT_NEAR(relaxed.RightArm.HandOpenBlend, 0.0f, 1.0e-3f);
+}
+
+TEST(ActiveRagdollComponentTests, ComponentRegistrationFactoryAndSceneSchemaRoundTrip)
+{
+    ECS::ComponentRegistry::RegisterComponent<Components::ActiveRagdoll>("ActiveRagdoll");
+    const Components::ActiveRagdoll defaults{};
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::ActiveRagdoll>();
+    ECS::ComponentFactory::RegisterDefaultBytes(typeId, &defaults, sizeof(defaults), /*addable=*/true);
+    RegisterActiveRagdollSceneSchemas();
+
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    const auto addable = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(addable.begin(), addable.end(), typeId), addable.end());
+
+    ECS::World world(nullptr);
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Components::ActiveRagdoll>(entity));
+
+    Components::ActiveRagdoll modified = *world.GetComponent<Components::ActiveRagdoll>(entity);
+    modified.Enabled = false;
+    modified.RigMode = Components::ActiveRagdollRigMode::Quadruped;
+    modified.PreviewImpulse = Components::ActiveRagdollImpulsePreset::WallStumble;
+    modified.StepHeight = 0.27f;
+    modified.MassKg = 92.5f;
+    modified.MaxBrakingForce = 610.0f;
+    world.AddComponentImmediate(entity, modified);
+
+    const auto* stored = world.GetComponent<Components::ActiveRagdoll>(entity);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_FALSE(stored->Enabled);
+    EXPECT_EQ(stored->RigMode, Components::ActiveRagdollRigMode::Quadruped);
+    EXPECT_EQ(stored->PreviewImpulse, Components::ActiveRagdollImpulsePreset::WallStumble);
+    EXPECT_FLOAT_EQ(stored->StepHeight, 0.27f);
+    EXPECT_FLOAT_EQ(stored->MassKg, 92.5f);
+    EXPECT_FLOAT_EQ(stored->MaxBrakingForce, 610.0f);
+
+    const Scene::ISceneComponentSchema* schema = Scene::SceneSchemaRegistry::Find("ActiveRagdoll");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    const Scene::SceneWriteContext writeCtx = Scene::SceneWriteContext::WithoutWorld();
+    schema->Serialize(world, entity, writeCtx, lines);
+    EXPECT_FALSE(lines.empty());
+
+    const ECS::EntityHandle reloaded = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    std::string error;
+    for (const std::string& line : lines)
+    {
+        const std::size_t dot = line.find('.');
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string prop = line.substr(dot + 1u, eq - (dot + 1u));
+        const std::string val = line.substr(eq + 3u);
+        EXPECT_TRUE(schema->ApplyProperty(world, reloaded, readCtx, prop, val, &error)) << line << ": " << error;
+    }
+
+    const auto* roundTripped = world.GetComponent<Components::ActiveRagdoll>(reloaded);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_FALSE(roundTripped->Enabled);
+    EXPECT_EQ(roundTripped->RigMode, Components::ActiveRagdollRigMode::Quadruped);
+    EXPECT_EQ(roundTripped->PreviewImpulse, Components::ActiveRagdollImpulsePreset::WallStumble);
+    EXPECT_FLOAT_EQ(roundTripped->StepHeight, 0.27f);
+    EXPECT_FLOAT_EQ(roundTripped->MassKg, 92.5f);
+    EXPECT_FLOAT_EQ(roundTripped->MaxBrakingForce, 610.0f);
 }
 
 } // namespace

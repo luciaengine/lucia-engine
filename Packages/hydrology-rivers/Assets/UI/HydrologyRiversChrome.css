@@ -1,7 +1,6 @@
-.hydrology-rivers-tab-icon {
+/* Editor-chrome classes contributed by the hydrology-rivers package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.hydrology-rivers-inspector-icon {
     background-image: url("hydrology-rivers:UI/hydrology-rivers-icon.svg");
-    background-size: 16px 16px;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_color_icon);
 }

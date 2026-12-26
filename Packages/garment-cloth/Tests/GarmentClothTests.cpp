@@ -1,8 +1,19 @@
 #include "GarmentCloth.h"
+#include "GarmentClothComponent.h"
+#include "GarmentClothSceneSchema.h"
+
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "Scene/SceneIOContext.h"
+#include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -269,4 +280,82 @@ TEST(GarmentClothTests, GarmentSessionBuildsAndStepsAllPresetsCleanly)
         EXPECT_TRUE(AllVectorsFinite(session.GetDeformedPositions()));
         EXPECT_TRUE(AllVectorsFinite(session.GetDeformedNormals()));
     }
+}
+
+TEST(GarmentClothComponentTests, ComponentRegistrationFactoryAndSceneSchemaRoundTrip)
+{
+    namespace ECS = GameEngine::ECS;
+    namespace Scene = GameEngine::Scene;
+    namespace Components = GameEngine::Components;
+
+    ECS::ComponentRegistry::RegisterComponent<Components::GarmentCloth>("GarmentCloth");
+    const Components::GarmentCloth defaults{};
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::GarmentCloth>();
+    ECS::ComponentFactory::RegisterDefaultBytes(typeId, &defaults, sizeof(defaults), /*addable=*/true);
+    RegisterGarmentClothSceneSchemas();
+
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    const auto addable = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(addable.begin(), addable.end(), typeId), addable.end());
+
+    ECS::World world(nullptr);
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Components::GarmentCloth>(entity));
+
+    Components::GarmentCloth modified = *world.GetComponent<Components::GarmentCloth>(entity);
+    modified.Enabled = false;
+    modified.Preset = Components::GarmentClothPreset::TunicCape;
+    modified.HandleCount = 32u;
+    modified.VbdIterations = 12u;
+    modified.StretchStiffness = 1100.0f;
+    modified.IncludeDartSeams = false;
+    modified.EnableHandProbe = false;
+    modified.HandProbeStrength = 0.45f;
+    world.AddComponentImmediate(entity, modified);
+
+    const auto* stored = world.GetComponent<Components::GarmentCloth>(entity);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_FALSE(stored->Enabled);
+    EXPECT_EQ(stored->Preset, Components::GarmentClothPreset::TunicCape);
+    EXPECT_EQ(stored->HandleCount, 32u);
+    EXPECT_EQ(stored->VbdIterations, 12u);
+    EXPECT_FLOAT_EQ(stored->StretchStiffness, 1100.0f);
+    EXPECT_FALSE(stored->IncludeDartSeams);
+    EXPECT_FALSE(stored->EnableHandProbe);
+    EXPECT_FLOAT_EQ(stored->HandProbeStrength, 0.45f);
+
+    const Scene::ISceneComponentSchema* schema = Scene::SceneSchemaRegistry::Find("GarmentCloth");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    const Scene::SceneWriteContext writeCtx = Scene::SceneWriteContext::WithoutWorld();
+    schema->Serialize(world, entity, writeCtx, lines);
+    EXPECT_FALSE(lines.empty());
+
+    const ECS::EntityHandle reloaded = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    std::string error;
+    for (const std::string& line : lines)
+    {
+        const std::size_t dot = line.find('.');
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string prop = line.substr(dot + 1u, eq - (dot + 1u));
+        const std::string val = line.substr(eq + 3u);
+        EXPECT_TRUE(schema->ApplyProperty(world, reloaded, readCtx, prop, val, &error)) << line << ": " << error;
+    }
+
+    const auto* roundTripped = world.GetComponent<Components::GarmentCloth>(reloaded);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_FALSE(roundTripped->Enabled);
+    EXPECT_EQ(roundTripped->Preset, Components::GarmentClothPreset::TunicCape);
+    EXPECT_EQ(roundTripped->HandleCount, 32u);
+    EXPECT_EQ(roundTripped->VbdIterations, 12u);
+    EXPECT_FLOAT_EQ(roundTripped->StretchStiffness, 1100.0f);
+    EXPECT_FALSE(roundTripped->IncludeDartSeams);
+    EXPECT_FALSE(roundTripped->EnableHandProbe);
+    EXPECT_FLOAT_EQ(roundTripped->HandProbeStrength, 0.45f);
 }

@@ -1,7 +1,6 @@
-.gameplay-abilities-tab-icon {
+/* Editor-chrome classes contributed by the gameplay-abilities package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.gameplay-abilities-inspector-icon {
     background-image: url("gameplay-abilities:UI/gameplay-abilities-icon.svg");
-    background-size: 16px 16px;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_color_icon);
 }

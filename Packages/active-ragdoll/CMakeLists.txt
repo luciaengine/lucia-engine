@@ -28,6 +28,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         find_package(GTest REQUIRED)
         add_executable(ActiveRagdollTests
             Tests/ActiveRagdollTests.cpp
+            Native/ActiveRagdollSceneSchema.cpp
             Native/ProceduralGait.cpp
             Native/BalanceRecovery.cpp
             Native/FallBracing.cpp)

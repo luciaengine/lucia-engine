@@ -1,46 +1,62 @@
-#include "StylizedRenderingPanel.h"
-
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
+#include "StylizedRenderingComponent.h"
+#include "StylizedRenderingInspector.h"
 
 namespace GameEngine::StylizedRendering
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeStylizedRenderingPanel()
+constexpr const char* kAssetSourceAlias = "stylized-rendering";
+constexpr const char* kChromeStyleAssetPath = "UI/StylizedRenderingChrome.css";
+
+class StylizedRenderingEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<StylizedRenderingPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor kDescriptor{
+            "com.lucia.stylized-rendering.editor",
+            "Stylized Rendering Editor",
+            "0.1.0",
+            true};
+        return kDescriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::StylizedRendering>(
+            [](const InspectorContext& ctx) { BuildStylizedRenderingInspector(ctx); });
+    }
+};
+
+StylizedRenderingEditorPlugin& GetPlugin()
+{
+    static StylizedRenderingEditorPlugin s_Plugin;
+    return s_Plugin;
 }
 
 struct StylizedRenderingEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     StylizedRenderingEditorRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {StylizedRenderingPanel::kAssetSourceAlias, StylizedRenderingPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = StylizedRenderingPanel::kPanelId;
-        panel.Title = "Stylized Rendering";
-        panel.TabIconClass = StylizedRenderingPanel::kTabIconClass;
-        panel.AssetSourceAlias = StylizedRenderingPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = StylizedRenderingPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = StylizedRenderingPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeStylizedRenderingPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Stylized Rendering";
+        traits.InspectorCategory = "Rendering";
+        traits.InspectorIconClass = "stylized-rendering-inspector-icon";
+        traits.InspectorTooltip = "Contour pixel-art scaling, perceptual downsampling, gradient upscaling, toon ramp, and retro palette settings.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::StylizedRendering>(), std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Stylized Rendering",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(StylizedRenderingPanel::kPanelId); }
-        });
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

@@ -1,52 +1,65 @@
-#include "ActiveRagdollPanel.h"
+#include "ActiveRagdollComponent.h"
+#include "ActiveRagdollInspector.h"
 
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "ECS/ECS.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::ActiveRagdoll
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeActiveRagdollPanel()
+constexpr const char* kAssetSourceAlias = "active-ragdoll";
+constexpr const char* kChromeStyleAssetPath = "UI/ActiveRagdollChrome.css";
+
+class ActiveRagdollEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<ActiveRagdollPanel>();
+  public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor descriptor{
+            "com.lucia.active-ragdoll.editor",
+            "Active Ragdoll Editor",
+            "0.1.0",
+            true,
+        };
+        return descriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::ActiveRagdoll>(
+            [](const InspectorContext& ctx) { BuildActiveRagdollInspector(ctx); });
+    }
+};
+
+ActiveRagdollEditorPlugin& GetPlugin()
+{
+    static ActiveRagdollEditorPlugin plugin;
+    return plugin;
 }
 
 struct ActiveRagdollEditorModuleRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     ActiveRagdollEditorModuleRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {ActiveRagdollPanel::kAssetSourceAlias, ActiveRagdollPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = ActiveRagdollPanel::kPanelId;
-        panel.Title = "Active Ragdoll";
-        panel.TabIconClass = ActiveRagdollPanel::kTabIconClass;
-        panel.AssetSourceAlias = ActiveRagdollPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = ActiveRagdollPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = ActiveRagdollPanel::kStyleAssetPath;
-        panel.DefaultDockAnchorPanelId = "Inspector";
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeActiveRagdollPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Active Ragdoll";
+        traits.InspectorCategory = "Physics";
+        traits.InspectorIconClass = "active-ragdoll-inspector-icon";
+        traits.InspectorTooltip =
+            "Procedural multi-limb gait planning, capture-point balance recovery, and protective fall bracing.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::ActiveRagdoll>(), std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Active Ragdoll",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(ActiveRagdollPanel::kPanelId); }
-        });
-    }
-
-    ~ActiveRagdollEditorModuleRegistrar()
-    {
-        MenuSubscription.Reset();
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

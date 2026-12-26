@@ -1,14 +1,6 @@
-/* Tab and menu icon styling for the Fluid Physics package panel. */
-.fluid-physics-tab-icon {
-    background-image: url("fluid-physics:Icons/fluid-physics.svg");
-    background-size: 16px 16px;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_icon_tint_default);
-    background-color: transparent;
-    border-width: 0;
-}
+/* Editor-chrome classes contributed by the fluid-physics package.
+   Strict single-selector rules per editor UI guidelines. */
 
-.fluid-physics-tab-icon:hover {
-    background-image-tint: var(--ui_icon_tint_hover);
+.fluid-physics-inspector-icon {
+    background-image: url("fluid-physics:Icons/fluid-physics.svg");
 }

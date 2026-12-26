@@ -25,7 +25,8 @@ if(BUILD_TESTING)
     find_package(GTest REQUIRED)
     add_executable(LlmNpcsTests
         Tests/LlmNpcsTests.cpp
-        Native/LlmNpc.cpp)
+        Native/LlmNpc.cpp
+        Native/LlmNpcSceneSchema.cpp)
     set_target_properties(LlmNpcsTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

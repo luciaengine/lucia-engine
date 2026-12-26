@@ -1,4 +1,10 @@
+#include "BotanicalGrowthComponent.h"
+#include "BotanicalGrowthSceneSchema.h"
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
 #include "PluginAPI/EnginePlugin.h"
+
+#include <type_traits>
 
 namespace GameEngine::BotanicalGrowth
 {
@@ -16,6 +22,24 @@ public:
             "0.1.0",
             true};
         return kDescriptor;
+    }
+
+    void RegisterEngineComponents() override
+    {
+        ECS::ComponentRegistry::RegisterComponent<Components::BotanicalGrowth>("BotanicalGrowth");
+        static_assert(std::is_trivially_copyable_v<Components::BotanicalGrowth>,
+                      "BotanicalGrowth default-bytes creator requires a trivially copyable component");
+        const Components::BotanicalGrowth defaults{};
+        ECS::ComponentFactory::RegisterDefaultBytes(
+            ECS::GetComponentTypeId<Components::BotanicalGrowth>(),
+            &defaults,
+            sizeof(defaults),
+            /*addable=*/true);
+    }
+
+    void RegisterSceneSchemas() override
+    {
+        RegisterBotanicalGrowthSceneSchemas();
     }
 };
 

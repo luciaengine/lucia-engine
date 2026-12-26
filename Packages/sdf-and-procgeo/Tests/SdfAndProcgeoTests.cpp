@@ -2,7 +2,16 @@
 #include "OrganismGrowth.h"
 #include "RoadJunction.h"
 #include "RockFormation.h"
+#include "SdfAndProcgeoComponent.h"
+#include "SdfAndProcgeoSceneSchema.h"
 #include "SdfScene.h"
+
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
 
@@ -369,6 +378,83 @@ TEST(OrganismGrowthTest, AllArchetypesAreGroundedWithValidBoundsAndNormals)
         EXPECT_GT(res.Diagnostics.Bounds.Size().x, 0.25f) << OrganismArchetypeLabel(archetypes[i]);
         EXPECT_LE(res.Diagnostics.MaxObservedGrammarDepth, settings.MaxGrammarDepth);
     }
+}
+
+TEST(SdfProceduralGeometryComponentTest, RegistrationFactoryAndSceneSchemaRoundTrip)
+{
+    ECS::ComponentRegistry::RegisterComponent<Components::SdfProceduralGeometry>("SdfProceduralGeometry");
+    const Components::SdfProceduralGeometry defaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(
+        ECS::GetComponentTypeId<Components::SdfProceduralGeometry>(),
+        &defaults,
+        sizeof(defaults),
+        /*addable=*/true);
+    RegisterSdfAndProcgeoSceneSchemas();
+
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::SdfProceduralGeometry>();
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    std::vector<std::uint8_t> defaultBytes;
+    ASSERT_TRUE(ECS::ComponentFactory::GetDefaultBytes(typeId, defaultBytes));
+    EXPECT_EQ(defaultBytes.size(), sizeof(Components::SdfProceduralGeometry));
+    const auto addableTypes = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(addableTypes.begin(), addableTypes.end(), typeId), addableTypes.end());
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Components::SdfProceduralGeometry>(entity));
+
+    Components::SdfProceduralGeometry edited{};
+    edited.Mode = SdfAndProcgeoMode::RoadJunction;
+    edited.Sdf.SmoothBlendK = 0.45f;
+    edited.Sdf.Scale = 1.4f;
+    edited.Rock.Stone = StoneType::Sandstone;
+    edited.Rock.BaseRadius = 1.9f;
+    edited.Road.ArmCount = 5u;
+    edited.Road.Asymmetric = true;
+    edited.Branch.TrunkLength = 2.2f;
+    edited.Organism.Archetype = OrganismArchetype::Hexapod;
+    edited.Organism.GlobalScale = 1.3f;
+    world.AddComponentImmediate(entity, edited);
+
+    const auto* stored = world.GetComponent<Components::SdfProceduralGeometry>(entity);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(*stored, edited);
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("SdfProceduralGeometry");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle loaded = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t dot = line.find('.');
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view prop(line.data() + dot + 1u, eq - dot - 1u);
+        const std::string_view val(line.data() + eq + 3u, line.size() - eq - 3u);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, loaded, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* roundTripped = world.GetComponent<Components::SdfProceduralGeometry>(loaded);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_EQ(roundTripped->Mode, edited.Mode);
+    EXPECT_FLOAT_EQ(roundTripped->Sdf.SmoothBlendK, edited.Sdf.SmoothBlendK);
+    EXPECT_FLOAT_EQ(roundTripped->Sdf.Scale, edited.Sdf.Scale);
+    EXPECT_EQ(roundTripped->Rock.Stone, edited.Rock.Stone);
+    EXPECT_FLOAT_EQ(roundTripped->Rock.BaseRadius, edited.Rock.BaseRadius);
+    EXPECT_EQ(roundTripped->Road.ArmCount, edited.Road.ArmCount);
+    EXPECT_EQ(roundTripped->Road.Asymmetric, edited.Road.Asymmetric);
+    EXPECT_FLOAT_EQ(roundTripped->Branch.TrunkLength, edited.Branch.TrunkLength);
+    EXPECT_EQ(roundTripped->Organism.Archetype, edited.Organism.Archetype);
+    EXPECT_FLOAT_EQ(roundTripped->Organism.GlobalScale, edited.Organism.GlobalScale);
 }
 
 } // namespace

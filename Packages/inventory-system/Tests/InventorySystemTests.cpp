@@ -1,4 +1,13 @@
 #include "InventorySystem.h"
+#include "InventorySystemComponent.h"
+#include "InventorySystemSceneSchema.h"
+
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "Scene/SceneIOContext.h"
+#include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
 
@@ -581,6 +590,72 @@ TEST(InventorySystemTests, WorkbenchSnapshotRoundTripPreservesGridEquipmentAndSe
     EXPECT_NE(restoredGrid.FindItem(kitId), nullptr);
     ASSERT_NE(restoredSlots.GetEquipped("optic"), nullptr);
     EXPECT_EQ(restoredSlots.GetEquipped("optic")->PrototypeId, "optical-module");
+}
+
+TEST(InventorySystemTests, ComponentFactoryAndSceneSchemaRoundTrip)
+{
+    RegisterInventorySystemSceneSchemas();
+    const Components::InventorySystem defaults{};
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::InventorySystem>();
+    ECS::ComponentFactory::RegisterDefaultBytes(typeId, &defaults, sizeof(defaults), /*addable=*/true);
+
+    ASSERT_NE(ECS::ComponentRegistry::GetComponentInfo(typeId), nullptr);
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    EXPECT_EQ(ECS::ComponentFactory::GetDefaultByteSize(typeId), sizeof(Components::InventorySystem));
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("InventorySystem");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_EQ(schema->GetOwnedComponentType(), typeId);
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(schema->IsPresent(world, entity));
+
+    auto* comp = world.GetComponentForWrite<Components::InventorySystem>(entity);
+    ASSERT_NE(comp, nullptr);
+    comp->GridWidth = 12;
+    comp->GridHeight = 7;
+    comp->MaxWeight = 42.5f;
+    comp->MaxStackOverride = 16;
+    comp->AllowRotation = false;
+    comp->HasOpticSlot = false;
+    CopyFixedString(comp->DefaultPrototypeId, "alloy-plate");
+    CopyFixedString(comp->TagFilter, "supply");
+    CopyFixedString(comp->ContainerLabel, "Cargo Crate");
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle loadedEntity = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::size_t dot = line.find('.');
+        ASSERT_NE(dot, std::string::npos);
+        const std::string_view prop = std::string_view(line).substr(dot + 1, eq - (dot + 1));
+        const std::string_view val = std::string_view(line).substr(eq + 3);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, loadedEntity, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* loaded = world.GetComponent<Components::InventorySystem>(loadedEntity);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->GridWidth, 12);
+    EXPECT_EQ(loaded->GridHeight, 7);
+    EXPECT_FLOAT_EQ(loaded->MaxWeight, 42.5f);
+    EXPECT_EQ(loaded->MaxStackOverride, 16);
+    EXPECT_FALSE(loaded->AllowRotation);
+    EXPECT_FALSE(loaded->HasOpticSlot);
+    EXPECT_EQ(ReadFixedString(loaded->DefaultPrototypeId, sizeof(loaded->DefaultPrototypeId)), "alloy-plate");
+    EXPECT_EQ(ReadFixedString(loaded->TagFilter, sizeof(loaded->TagFilter)), "supply");
+    EXPECT_EQ(ReadFixedString(loaded->ContainerLabel, sizeof(loaded->ContainerLabel)), "Cargo Crate");
+
+    EXPECT_TRUE(schema->Remove(world, loadedEntity));
+    EXPECT_FALSE(schema->IsPresent(world, loadedEntity));
 }
 
 } // namespace

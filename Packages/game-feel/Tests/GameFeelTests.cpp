@@ -1,9 +1,21 @@
 #include "GameFeel.h"
+#include "GameFeelComponent.h"
+#include "GameFeelSceneSchema.h"
+
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "Scene/SceneIOContext.h"
+#include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace GameEngine::GameFeel
 {
@@ -302,6 +314,75 @@ TEST(GameFeelPresets, AllPresetsAreDistinctAndProduceResponsiveJuice)
     EXPECT_NEAR(resetOut.ShakeTrauma, 0.0f, 1e-5f);
     EXPECT_NEAR(resetOut.FlashIntensity, 0.0f, 1e-5f);
     EXPECT_NEAR(resetOut.VisualVolume, 1.0f, 1e-5f);
+}
+
+TEST(GameFeelComponent, ComponentFactoryAndSceneSchemaRoundTrip)
+{
+    RegisterGameFeelSceneSchemas();
+    const Components::GameFeel defaults{};
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::GameFeel>();
+    ECS::ComponentFactory::RegisterDefaultBytes(typeId, &defaults, sizeof(defaults), /*addable=*/true);
+
+    ASSERT_NE(ECS::ComponentRegistry::GetComponentInfo(typeId), nullptr);
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    EXPECT_EQ(ECS::ComponentFactory::GetDefaultByteSize(typeId), sizeof(Components::GameFeel));
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("GameFeel");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_EQ(schema->GetOwnedComponentType(), typeId);
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(schema->IsPresent(world, entity));
+
+    auto* comp = world.GetComponentForWrite<Components::GameFeel>(entity);
+    ASSERT_NE(comp, nullptr);
+    ApplySettings(*comp, MakePresetSettings(GameFeelPreset::HeavyBrawler));
+    comp->HitstopPolicy = HitstopStackPolicy::Replace;
+    comp->FlashDurationMs = 150.0f;
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle loadedEntity = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::size_t dot = line.find('.');
+        ASSERT_NE(dot, std::string::npos);
+        const std::string_view prop = std::string_view(line).substr(dot + 1, eq - (dot + 1));
+        const std::string_view val = std::string_view(line).substr(eq + 3);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, loadedEntity, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* loaded = world.GetComponent<Components::GameFeel>(loadedEntity);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->Preset, GameFeelPreset::HeavyBrawler);
+    EXPECT_EQ(loaded->HitstopPolicy, HitstopStackPolicy::Replace);
+    EXPECT_FLOAT_EQ(loaded->HitstopMs, comp->HitstopMs);
+    EXPECT_FLOAT_EQ(loaded->HitstopRecoveryMs, comp->HitstopRecoveryMs);
+    EXPECT_FLOAT_EQ(loaded->HitstopTimeScale, comp->HitstopTimeScale);
+    EXPECT_FLOAT_EQ(loaded->CoyoteMs, comp->CoyoteMs);
+    EXPECT_FLOAT_EQ(loaded->BufferMs, comp->BufferMs);
+    EXPECT_FLOAT_EQ(loaded->SpringStiffness, comp->SpringStiffness);
+    EXPECT_FLOAT_EQ(loaded->SpringDamping, comp->SpringDamping);
+    EXPECT_FLOAT_EQ(loaded->MinScale, comp->MinScale);
+    EXPECT_FLOAT_EQ(loaded->MaxScale, comp->MaxScale);
+    EXPECT_FLOAT_EQ(loaded->ShakeTrauma, comp->ShakeTrauma);
+    EXPECT_FLOAT_EQ(loaded->ShakeAmplitude, comp->ShakeAmplitude);
+    EXPECT_FLOAT_EQ(loaded->ShakeDecayPerSecond, comp->ShakeDecayPerSecond);
+    EXPECT_FLOAT_EQ(loaded->ShakeFrequencyHz, comp->ShakeFrequencyHz);
+    EXPECT_FLOAT_EQ(loaded->RecoilStiffness, comp->RecoilStiffness);
+    EXPECT_FLOAT_EQ(loaded->RecoilDamping, comp->RecoilDamping);
+    EXPECT_FLOAT_EQ(loaded->FlashDurationMs, 150.0f);
+
+    EXPECT_TRUE(schema->Remove(world, loadedEntity));
+    EXPECT_FALSE(schema->IsPresent(world, loadedEntity));
 }
 
 } // namespace

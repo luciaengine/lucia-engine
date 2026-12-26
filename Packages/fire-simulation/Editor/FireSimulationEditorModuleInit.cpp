@@ -1,18 +1,20 @@
-#include "FireSimulationPanel.h"
+#include "FireSimulationComponent.h"
+#include "FireSimulationInspector.h"
 
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "ECS/ECS.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
 #include "PluginAPI/EnginePlugin.h"
-#include "Types/ScopedSubscription.h"
-#include "UI/UIManagerRef.h"
-
-#include <memory>
 
 namespace GameEngine::FireSimulationEditor
 {
 namespace
 {
+
+constexpr const char* kAssetAlias = "fire-simulation";
+constexpr const char* kChromeStyleAssetPath = "UI/FireSimulationChrome.css";
 
 class FireSimulationEditorPlugin final : public Editor::IEditorPlugin
 {
@@ -28,54 +30,36 @@ public:
         return descriptor;
     }
 
-    void SetPanel(UIElement::WeakRef<FireSimulationPanel> panel)
+    void RegisterInspectors() override
     {
-        m_Panel = std::move(panel);
+        InspectorRegistry::Get().RegisterComponentInspector<Components::FireSimulation>(
+            [](const InspectorContext& ctx) { BuildFireSimulationInspector(ctx); });
     }
-
-    UIElement::WeakRef<FireSimulationPanel> GetPanel() const { return m_Panel; }
-
-private:
-    UIElement::WeakRef<FireSimulationPanel> m_Panel;
 };
 
-FireSimulationEditorPlugin s_EditorPlugin;
+FireSimulationEditorPlugin& GetPlugin()
+{
+    static FireSimulationEditorPlugin plugin;
+    return plugin;
+}
 
 struct FireSimulationEditorModuleRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     FireSimulationEditorModuleRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {FireSimulationPanel::kAssetAlias, "UI/FireSimulationChrome.css"});
+            {kAssetAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = FireSimulationPanel::kPanelId;
-        panel.Title = "Fire Simulation";
-        panel.TabIconClass = "fire-simulation-tab-icon";
-        panel.AssetSourceAlias = FireSimulationPanel::kAssetAlias;
-        panel.LayoutAssetPath = FireSimulationPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = FireSimulationPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = []() {
-            auto created = std::make_unique<FireSimulationPanel>();
-            s_EditorPlugin.SetPanel(UIElement::MakeWeakRef(created.get()));
-            return created;
-        };
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
-        Editor::EditorPluginRegistry::Get().RegisterPlugin(s_EditorPlugin);
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Fire Simulation";
+        traits.InspectorCategory = "Rendering";
+        traits.InspectorIconClass = "fire-simulation-inspector-icon";
+        traits.InspectorTooltip =
+            "60 Hz double-buffered cellular fire spread and volumetric blackbody flame rendering.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::FireSimulation>(), std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Fire Simulation",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(FireSimulationPanel::kPanelId); }
-        });
-    }
-
-    ~FireSimulationEditorModuleRegistrar()
-    {
-        MenuSubscription.Reset();
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

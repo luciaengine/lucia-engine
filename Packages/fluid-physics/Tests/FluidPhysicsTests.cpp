@@ -1,5 +1,13 @@
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "FlipGridSolver.h"
+#include "FluidPhysicsComponent.h"
+#include "FluidPhysicsSceneSchema.h"
 #include "GranularSoilDeposition.h"
+#include "Scene/SceneSchemaRegistry.h"
 #include "SphFluidSolver.h"
 #include "StiffRodSolver.h"
 
@@ -520,6 +528,73 @@ TEST(StiffRodSolverTests, TwistConstraintRestoresTwistedSegmentTowardRest)
     }
 
     EXPECT_LT(solver.ComputeDiagnostics().MaxBendTwistError, initialErr * 0.25f);
+}
+
+// -----------------------------------------------------------------------------
+// ECS Component & Scene Schema Tests
+// -----------------------------------------------------------------------------
+
+TEST(FluidPhysicsComponentTests, RegistryFactoryWorldAndSchemaRoundTrip)
+{
+    using Comp = Components::FluidPhysics;
+    RegisterFluidPhysicsSceneSchemas();
+    const Comp defaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(
+        ECS::GetComponentTypeId<Comp>(), &defaults, sizeof(defaults), /*addable=*/true);
+
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Comp>();
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    EXPECT_EQ(ECS::ComponentFactory::GetDefaultByteSize(typeId), sizeof(Comp));
+    const auto registered = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(registered.begin(), registered.end(), typeId), registered.end());
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Comp>(entity));
+
+    Comp* comp = world.GetComponentForWrite<Comp>(entity);
+    ASSERT_NE(comp, nullptr);
+    comp->Mode = Components::FluidPhysicsMode::Soil;
+    comp->SphSmoothingRadius = 0.31f;
+    comp->FlipRatio = 0.72f;
+    comp->SoilAngleOfReposeDeg = 42.5f;
+    comp->SoilSourceX = 7;
+    comp->SoilSourceZ = 14;
+    comp->RodAngularDamping = 0.09f;
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("FluidPhysics");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    EXPECT_FALSE(lines.empty());
+
+    const ECS::EntityHandle restored = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view fullKey(line.data(), eq);
+        const std::size_t dot = fullKey.find('.');
+        ASSERT_NE(dot, std::string_view::npos);
+        const std::string_view prop = fullKey.substr(dot + 1);
+        const std::string_view val(line.data() + eq + 3, line.size() - eq - 3);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, restored, readCtx, prop, val, &err)) << line << ": " << err;
+    }
+
+    const Comp* loaded = world.GetComponent<Comp>(restored);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->Mode, Components::FluidPhysicsMode::Soil);
+    EXPECT_FLOAT_EQ(loaded->SphSmoothingRadius, 0.31f);
+    EXPECT_FLOAT_EQ(loaded->FlipRatio, 0.72f);
+    EXPECT_FLOAT_EQ(loaded->SoilAngleOfReposeDeg, 42.5f);
+    EXPECT_EQ(loaded->SoilSourceX, 7);
+    EXPECT_EQ(loaded->SoilSourceZ, 14);
+    EXPECT_FLOAT_EQ(loaded->RodAngularDamping, 0.09f);
 }
 
 } // namespace

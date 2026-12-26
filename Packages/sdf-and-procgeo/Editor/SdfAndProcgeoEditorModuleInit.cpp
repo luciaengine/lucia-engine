@@ -1,46 +1,64 @@
-#include "SdfAndProcgeoPanel.h"
+#include "SdfAndProcgeoComponent.h"
+#include "SdfAndProcgeoInspector.h"
 
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::SdfAndProcgeo
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeSdfAndProcgeoPanel()
+constexpr const char* kAssetSourceAlias = "sdf-and-procgeo";
+constexpr const char* kChromeStyleAssetPath = "UI/SdfAndProcgeoChrome.css";
+
+class SdfAndProcgeoEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<SdfAndProcgeoPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor kDescriptor{
+            "com.lucia.sdf-and-procgeo.editor",
+            "SDF & Procedural Geometry Editor",
+            "0.1.0",
+            true};
+        return kDescriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::SdfProceduralGeometry>(
+            [](const InspectorContext& ctx) { BuildSdfAndProcgeoInspector(ctx); });
+    }
+};
+
+SdfAndProcgeoEditorPlugin& GetPlugin()
+{
+    static SdfAndProcgeoEditorPlugin plugin;
+    return plugin;
 }
 
 struct SdfAndProcgeoEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     SdfAndProcgeoEditorRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {SdfAndProcgeoPanel::kAssetSourceAlias, SdfAndProcgeoPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = SdfAndProcgeoPanel::kPanelId;
-        panel.Title = "SDF & ProcGeo";
-        panel.TabIconClass = SdfAndProcgeoPanel::kTabIconClass;
-        panel.AssetSourceAlias = SdfAndProcgeoPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = SdfAndProcgeoPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = SdfAndProcgeoPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeSdfAndProcgeoPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "SDF & Procedural Geometry";
+        traits.InspectorCategory = "Procedural";
+        traits.InspectorIconClass = "sdf-and-procgeo-inspector-icon";
+        traits.InspectorTooltip =
+            "Flat CSG bytecode raymarching, watertight rock formations, Bezier road junctions, branching SDF growth, and genome-driven organisms.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::SdfProceduralGeometry>(),
+            std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/SDF & ProcGeo",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(SdfAndProcgeoPanel::kPanelId); }
-        });
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

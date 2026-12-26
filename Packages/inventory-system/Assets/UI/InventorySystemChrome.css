@@ -1,7 +1,3 @@
-.inventory-system-tab-icon {
+.inventory-system-inspector-icon {
     background-image: url("inventory-system:UI/inventory-system-icon.svg");
-    background-size: 16px 16px;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_color_icon);
 }

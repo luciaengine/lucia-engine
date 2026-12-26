@@ -27,7 +27,8 @@ if(BUILD_TESTING)
     add_executable(HydrologyRiversTests
         Tests/HydrologyRiversTests.cpp
         Native/HydrologySolver.cpp
-        Native/VectorRiverNetwork.cpp)
+        Native/VectorRiverNetwork.cpp
+        Native/HydrologyRiversSceneSchema.cpp)
     set_target_properties(HydrologyRiversTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

@@ -1,14 +1,4 @@
-/* Dock tab and menu icon style for Active Ragdoll panel. */
-.active-ragdoll-tab-icon {
+/* Inspector component icon for Active Ragdoll. */
+.active-ragdoll-inspector-icon {
 	background-image: url("active-ragdoll:Editor/Icons/active-ragdoll.svg");
-	background-size: 16px 16px;
-	background-repeat: no-repeat;
-	background-position: center;
-	background-image-tint: var(--ui_icon_tint_standard);
-	background-color: transparent;
-	border-width: 0;
-}
-
-.active-ragdoll-tab-icon:hover {
-	background-image-tint: var(--ui_icon_tint_hover);
 }

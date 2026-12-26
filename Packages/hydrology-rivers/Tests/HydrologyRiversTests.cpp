@@ -1,5 +1,14 @@
+#include "HydrologyRiversComponent.h"
+#include "HydrologyRiversSceneSchema.h"
 #include "HydrologySolver.h"
 #include "VectorRiverNetwork.h"
+
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
 
@@ -516,6 +525,77 @@ TEST(HydrologyRiversTests, SanitizationHandlesExtremeAndNonFiniteInputs)
     MigrateRiverMeanders(network, riverParams);
     const Heightfield carved = CarveRiverValleys(field, network, riverParams);
     ASSERT_TRUE(carved.IsValid());
+}
+
+TEST(HydrologyRiversTests, ComponentRegistrationFactoryAndSceneSchemaRoundTrip)
+{
+    ECS::ComponentRegistry::RegisterComponent<Components::HydrologyRiver>("HydrologyRiver");
+    const Components::HydrologyRiver defaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(
+        ECS::GetComponentTypeId<Components::HydrologyRiver>(),
+        &defaults,
+        sizeof(defaults),
+        /*addable=*/true);
+    RegisterHydrologyRiversSceneSchemas();
+
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::HydrologyRiver>();
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    std::vector<std::uint8_t> defaultBytes;
+    ASSERT_TRUE(ECS::ComponentFactory::GetDefaultBytes(typeId, defaultBytes));
+    EXPECT_EQ(defaultBytes.size(), sizeof(Components::HydrologyRiver));
+    const auto addableTypes = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(addableTypes.begin(), addableTypes.end(), typeId), addableTypes.end());
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Components::HydrologyRiver>(entity));
+
+    Components::HydrologyRiver edited{};
+    edited.Preset = BasinPreset::TwinLakes;
+    edited.Profile = ValleyProfile::Terraced;
+    edited.AnnualRunoff = 1.75f;
+    edited.AnnualEvaporation = 0.65f;
+    edited.StreamThresholdArea = 2400.0f;
+    edited.MeanderIterations = 12u;
+    edited.CarveDepth = 9.5f;
+    world.AddComponentImmediate(entity, edited);
+
+    const auto* stored = world.GetComponent<Components::HydrologyRiver>(entity);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(*stored, edited);
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("HydrologyRiver");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle loaded = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t dot = line.find('.');
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view prop(line.data() + dot + 1u, eq - dot - 1u);
+        const std::string_view val(line.data() + eq + 3u, line.size() - eq - 3u);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, loaded, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* roundTripped = world.GetComponent<Components::HydrologyRiver>(loaded);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_EQ(roundTripped->Preset, edited.Preset);
+    EXPECT_EQ(roundTripped->Profile, edited.Profile);
+    EXPECT_FLOAT_EQ(roundTripped->AnnualRunoff, edited.AnnualRunoff);
+    EXPECT_FLOAT_EQ(roundTripped->AnnualEvaporation, edited.AnnualEvaporation);
+    EXPECT_FLOAT_EQ(roundTripped->StreamThresholdArea, edited.StreamThresholdArea);
+    EXPECT_EQ(roundTripped->MeanderIterations, edited.MeanderIterations);
+    EXPECT_FLOAT_EQ(roundTripped->CarveDepth, edited.CarveDepth);
 }
 
 } // namespace

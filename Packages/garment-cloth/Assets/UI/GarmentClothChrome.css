@@ -1,7 +1,4 @@
-.garment-cloth-tab-icon {
-    background-image: url("garment-cloth:UI/garment-cloth-icon.svg");
-    background-size: 16px 16px;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_color_icon);
+/* Inspector component icon for Garment Cloth. */
+.garment-cloth-inspector-icon {
+	background-image: url("garment-cloth:UI/garment-cloth-icon.svg");
 }

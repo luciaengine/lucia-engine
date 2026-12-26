@@ -1,46 +1,64 @@
-#include "BotanicalGrowthPanel.h"
+#include "BotanicalGrowthComponent.h"
+#include "BotanicalGrowthInspector.h"
 
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::BotanicalGrowth
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeBotanicalGrowthPanel()
+constexpr const char* kAssetSourceAlias = "botanical-growth";
+constexpr const char* kChromeStyleAssetPath = "UI/BotanicalGrowthChrome.css";
+
+class BotanicalGrowthEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<BotanicalGrowthPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor kDescriptor{
+            "com.lucia.botanical-growth.editor",
+            "Botanical Growth Editor",
+            "0.1.0",
+            true};
+        return kDescriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::BotanicalGrowth>(
+            [](const InspectorContext& ctx) { BuildBotanicalGrowthInspector(ctx); });
+    }
+};
+
+BotanicalGrowthEditorPlugin& GetPlugin()
+{
+    static BotanicalGrowthEditorPlugin plugin;
+    return plugin;
 }
 
 struct BotanicalGrowthEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     BotanicalGrowthEditorRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {BotanicalGrowthPanel::kAssetSourceAlias, BotanicalGrowthPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = BotanicalGrowthPanel::kPanelId;
-        panel.Title = "Botanical Growth";
-        panel.TabIconClass = BotanicalGrowthPanel::kTabIconClass;
-        panel.AssetSourceAlias = BotanicalGrowthPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = BotanicalGrowthPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = BotanicalGrowthPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeBotanicalGrowthPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Botanical Growth";
+        traits.InspectorCategory = "Environment";
+        traits.InspectorIconClass = "botanical-growth-inspector-icon";
+        traits.InspectorTooltip =
+            "Growth birth times, causal morph rigs, trellis climbing, Hermite collar welding, analytic bark sculpting, and differential growth sheets.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::BotanicalGrowth>(),
+            std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Botanical Growth",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(BotanicalGrowthPanel::kPanelId); }
-        });
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

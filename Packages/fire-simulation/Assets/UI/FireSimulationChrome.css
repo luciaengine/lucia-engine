@@ -1,7 +1,4 @@
-.fire-simulation-tab-icon {
-    background-image: url("fire-simulation:UI/fire-simulation-icon.svg");
-    background-size: contain;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_color_icon);
+/* Inspector component icon for Fire Simulation. */
+.fire-simulation-inspector-icon {
+	background-image: url("fire-simulation:UI/fire-simulation-icon.svg");
 }

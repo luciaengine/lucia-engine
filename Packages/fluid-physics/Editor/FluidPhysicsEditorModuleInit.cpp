@@ -1,53 +1,66 @@
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "FluidPhysicsPanel.h"
-#include "Types/ScopedSubscription.h"
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "FluidPhysicsComponent.h"
+#include "FluidPhysicsInspector.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
 
-#include <memory>
-
+namespace GameEngine::FluidPhysics
+{
 namespace
 {
 
-std::unique_ptr<GameEngine::UIElement> MakeFluidPhysicsPanel()
+constexpr const char* kAssetSourceAlias = "fluid-physics";
+constexpr const char* kChromeStyleAssetPath = "UI/FluidPhysicsPanelChrome.css";
+
+class FluidPhysicsEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<GameEngine::FluidPhysics::FluidPhysicsPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor kDescriptor{
+            "com.lucia.fluid-physics.editor",
+            "Fluid Physics Editor",
+            "0.1.0",
+            true};
+        return kDescriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::FluidPhysics>(
+            [](const InspectorContext& ctx) { BuildFluidPhysicsInspector(ctx); });
+    }
+};
+
+FluidPhysicsEditorPlugin& GetPlugin()
+{
+    static FluidPhysicsEditorPlugin s_Plugin;
+    return s_Plugin;
 }
 
 struct FluidPhysicsEditorModuleRegistrar
 {
-    GameEngine::ScopedSubscription MenuSubscription;
-
     FluidPhysicsEditorModuleRegistrar()
     {
-        using GameEngine::FluidPhysics::FluidPhysicsPanel;
-        GameEngine::Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {FluidPhysicsPanel::kAssetSourceAlias, FluidPhysicsPanel::kChromeStyleAssetPath});
+        Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        GameEngine::Editor::EditorPanelDescriptor panel;
-        panel.PanelId = FluidPhysicsPanel::kPanelId;
-        panel.Title = "Fluid Physics";
-        panel.TabIconClass = FluidPhysicsPanel::kTabIconClass;
-        panel.AssetSourceAlias = FluidPhysicsPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = FluidPhysicsPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = FluidPhysicsPanel::kStyleAssetPath;
-        panel.DefaultDockAnchorPanelId = "SceneView";
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeFluidPhysicsPanel;
-        GameEngine::Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Fluid Physics";
+        traits.InspectorCategory = "Physics";
+        traits.InspectorIconClass = "fluid-physics-inspector-icon";
+        traits.InspectorTooltip = "SPH liquid, FLIP/PIC grid, granular soil deposition, and stiff rod solver settings.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::FluidPhysics>(), std::move(traits));
 
-        MenuSubscription = GameEngine::Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Fluid Physics",
-            0,
-            [] { GameEngine::Editor::EditorPanelRegistry::Get().OpenPanel(FluidPhysicsPanel::kPanelId); }
-        });
-    }
-
-    ~FluidPhysicsEditorModuleRegistrar()
-    {
-        MenuSubscription.Reset();
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 
 FluidPhysicsEditorModuleRegistrar s_FluidPhysicsEditorModuleRegistrar;
 
 } // namespace
+} // namespace GameEngine::FluidPhysics

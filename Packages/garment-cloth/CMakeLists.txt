@@ -25,6 +25,7 @@ if(BUILD_TESTING)
     find_package(GTest REQUIRED)
     add_executable(GarmentClothTests
         Tests/GarmentClothTests.cpp
+        Native/GarmentClothSceneSchema.cpp
         Native/GarmentCloth.cpp)
     set_target_properties(GarmentClothTests PROPERTIES
         UNITY_BUILD OFF

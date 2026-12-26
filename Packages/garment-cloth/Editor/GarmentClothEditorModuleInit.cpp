@@ -1,46 +1,65 @@
-#include "GarmentClothPanel.h"
+#include "GarmentClothComponent.h"
+#include "GarmentClothInspector.h"
 
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "ECS/ECS.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::GarmentCloth
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeGarmentClothPanel()
+constexpr const char* kAssetSourceAlias = "garment-cloth";
+constexpr const char* kChromeStyleAssetPath = "UI/GarmentClothChrome.css";
+
+class GarmentClothEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<GarmentClothPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor descriptor{
+            "com.lucia.garment-cloth.editor",
+            "Garment Cloth Editor",
+            "0.1.0",
+            true,
+        };
+        return descriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::GarmentCloth>(
+            [](const InspectorContext& ctx) { BuildGarmentClothInspector(ctx); });
+    }
+};
+
+GarmentClothEditorPlugin& GetPlugin()
+{
+    static GarmentClothEditorPlugin plugin;
+    return plugin;
 }
 
 struct GarmentClothEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     GarmentClothEditorRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {GarmentClothPanel::kAssetSourceAlias, GarmentClothPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = GarmentClothPanel::kPanelId;
-        panel.Title = "Garment Cloth";
-        panel.TabIconClass = GarmentClothPanel::kTabIconClass;
-        panel.AssetSourceAlias = GarmentClothPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = GarmentClothPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = GarmentClothPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeGarmentClothPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Garment Cloth";
+        traits.InspectorCategory = "Physics";
+        traits.InspectorIconClass = "garment-cloth-inspector-icon";
+        traits.InspectorTooltip =
+            "Automatic cloth rig building, proxy mesh skinning, hand-cloth probes, and constrained Delaunay sewing patterns.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::GarmentCloth>(), std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Garment Cloth",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(GarmentClothPanel::kPanelId); }
-        });
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

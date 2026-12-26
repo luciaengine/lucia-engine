@@ -1,46 +1,61 @@
-#include "InventorySystemPanel.h"
-
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "InspectorRegistry.h"
+#include "InventorySystemComponent.h"
+#include "InventorySystemInspector.h"
+#include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::InventorySystem
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeInventorySystemPanel()
+constexpr const char* kAssetSourceAlias = "inventory-system";
+constexpr const char* kChromeStyleAssetPath = "UI/InventorySystemChrome.css";
+
+class InventorySystemEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<InventorySystemPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor kDescriptor{
+            "com.lucia.inventory-system.editor",
+            "Inventory System Editor",
+            "0.1.0",
+            true};
+        return kDescriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::InventorySystem>(
+            &BuildInventorySystemInspector);
+    }
+};
+
+InventorySystemEditorPlugin& GetPlugin()
+{
+    static InventorySystemEditorPlugin plugin;
+    return plugin;
 }
 
 struct InventorySystemEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     InventorySystemEditorRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {InventorySystemPanel::kAssetSourceAlias, InventorySystemPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = InventorySystemPanel::kPanelId;
-        panel.Title = "Inventory System";
-        panel.TabIconClass = InventorySystemPanel::kTabIconClass;
-        panel.AssetSourceAlias = InventorySystemPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = InventorySystemPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = InventorySystemPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeInventorySystemPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Inventory System";
+        traits.InspectorCategory = "Gameplay";
+        traits.InspectorIconClass = "inventory-system-inspector-icon";
+        traits.InspectorTooltip = "Constraint-based 2D grid inventory, weight limits, stack rules, and typed equipment slots.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::InventorySystem>(), std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Inventory System",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(InventorySystemPanel::kPanelId); }
-        });
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

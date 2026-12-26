@@ -40,7 +40,8 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
         find_package(GTest REQUIRED)
         add_executable(FireSimulationTests
-            Tests/FireSimulationTests.cpp)
+            Tests/FireSimulationTests.cpp
+            Native/FireSimulationSceneSchema.cpp)
         set_target_properties(FireSimulationTests PROPERTIES
             UNITY_BUILD OFF
             CXX_STANDARD 20

@@ -26,7 +26,8 @@ if(BUILD_TESTING)
     find_package(GTest REQUIRED)
     add_executable(InventorySystemTests
         Tests/InventorySystemTests.cpp
-        Native/InventorySystem.cpp)
+        Native/InventorySystem.cpp
+        Native/InventorySystemSceneSchema.cpp)
     set_target_properties(InventorySystemTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

@@ -1,4 +1,11 @@
+#include "FireSimulationComponent.h"
+#include "FireSimulationSceneSchema.h"
+
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
 #include "PluginAPI/EnginePlugin.h"
+
+#include <type_traits>
 
 namespace GameEngine::FireSimulation
 {
@@ -17,6 +24,21 @@ public:
             true
         };
         return descriptor;
+    }
+
+    void RegisterEngineComponents() override
+    {
+        ECS::ComponentRegistry::RegisterComponent<Components::FireSimulation>("FireSimulation");
+        static_assert(std::is_trivially_copyable_v<Components::FireSimulation>,
+                      "FireSimulation default-bytes creator requires a trivially copyable component");
+        const Components::FireSimulation defaults{};
+        ECS::ComponentFactory::RegisterDefaultBytes(
+            ECS::GetComponentTypeId<Components::FireSimulation>(), &defaults, sizeof(defaults), /*addable=*/true);
+    }
+
+    void RegisterSceneSchemas() override
+    {
+        RegisterFireSimulationSceneSchemas();
     }
 };
 

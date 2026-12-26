@@ -1,4 +1,12 @@
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "Scene/SceneSchemaRegistry.h"
 #include "StylizedRendering.h"
+#include "StylizedRenderingComponent.h"
+#include "StylizedRenderingSceneSchema.h"
 
 #include <gtest/gtest.h>
 
@@ -473,6 +481,79 @@ TEST(StylizedRenderingTests, ProcessImageComputesAccurateMetrics)
     EXPECT_EQ(metrics.PaletteEntries, 16u);
     EXPECT_TRUE(std::isfinite(metrics.InputLocalContrast));
     EXPECT_TRUE(std::isfinite(metrics.OutputLocalContrast));
+}
+
+TEST(StylizedRenderingComponentTests, RegistryFactoryWorldAndSchemaRoundTrip)
+{
+    using Comp = Components::StylizedRendering;
+    RegisterStylizedRenderingSceneSchemas();
+    const Comp defaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(
+        ECS::GetComponentTypeId<Comp>(), &defaults, sizeof(defaults), /*addable=*/true);
+
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Comp>();
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    EXPECT_EQ(ECS::ComponentFactory::GetDefaultByteSize(typeId), sizeof(Comp));
+    const auto registered = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(registered.begin(), registered.end(), typeId), registered.end());
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Comp>(entity));
+
+    Comp* comp = world.GetComponentForWrite<Comp>(entity);
+    ASSERT_NE(comp, nullptr);
+    comp->Mode = Components::StylizedRenderingMode::RetroPalette;
+    comp->ContourScaleFactor = 4.0f;
+    comp->DownsampleClampToUnit = false;
+    comp->UpscaleEnableSharpening = false;
+    comp->ToonBands = 6;
+    comp->ToonShadowTint[0] = 0.1f;
+    comp->ToonShadowTint[1] = 0.2f;
+    comp->ToonShadowTint[2] = 0.3f;
+    comp->ToonShadowTint[3] = 1.0f;
+    comp->PalettePreset = Components::StylizedPalettePreset::WarmSunset;
+    comp->PaletteDitherStrength = 0.6f;
+    comp->PalettePreserveAlpha = false;
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("StylizedRendering");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    EXPECT_FALSE(lines.empty());
+
+    const ECS::EntityHandle restored = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view fullKey(line.data(), eq);
+        const std::size_t dot = fullKey.find('.');
+        ASSERT_NE(dot, std::string_view::npos);
+        const std::string_view prop = fullKey.substr(dot + 1);
+        const std::string_view val(line.data() + eq + 3, line.size() - eq - 3);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, restored, readCtx, prop, val, &err)) << line << ": " << err;
+    }
+
+    const Comp* loaded = world.GetComponent<Comp>(restored);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->Mode, Components::StylizedRenderingMode::RetroPalette);
+    EXPECT_FLOAT_EQ(loaded->ContourScaleFactor, 4.0f);
+    EXPECT_FALSE(loaded->DownsampleClampToUnit);
+    EXPECT_FALSE(loaded->UpscaleEnableSharpening);
+    EXPECT_EQ(loaded->ToonBands, 6);
+    EXPECT_FLOAT_EQ(loaded->ToonShadowTint[0], 0.1f);
+    EXPECT_FLOAT_EQ(loaded->ToonShadowTint[1], 0.2f);
+    EXPECT_FLOAT_EQ(loaded->ToonShadowTint[2], 0.3f);
+    EXPECT_FLOAT_EQ(loaded->ToonShadowTint[3], 1.0f);
+    EXPECT_EQ(loaded->PalettePreset, Components::StylizedPalettePreset::WarmSunset);
+    EXPECT_FLOAT_EQ(loaded->PaletteDitherStrength, 0.6f);
+    EXPECT_FALSE(loaded->PalettePreserveAlpha);
 }
 
 } // namespace

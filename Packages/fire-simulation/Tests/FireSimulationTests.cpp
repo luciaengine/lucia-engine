@@ -1,11 +1,22 @@
+#include "FireSimulationComponent.h"
+#include "FireSimulationSceneSchema.h"
 #include "FireSpreadGrid.h"
 #include "VolumetricFireParams.h"
 
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "Scene/SceneIOContext.h"
+#include "Scene/SceneSchemaRegistry.h"
+
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <string>
 #include <vector>
 
 using GameEngine::ColorLinear;
@@ -339,4 +350,82 @@ TEST(FireSimulationTests, VolumetricBlackbodyAndRayIntegrationAreFiniteAndNonNeg
     EXPECT_GE(hitSample.Transmittance, 0.0f);
     EXPECT_LT(hitSample.Transmittance, 1.0f);
     EXPECT_GE(hitSample.PeakTemperatureKelvin, params.MinKelvin);
+}
+
+TEST(FireSimulationComponentTests, ComponentRegistrationFactoryAndSceneSchemaRoundTrip)
+{
+    namespace ECS = GameEngine::ECS;
+    namespace Scene = GameEngine::Scene;
+    namespace Components = GameEngine::Components;
+
+    ECS::ComponentRegistry::RegisterComponent<Components::FireSimulation>("FireSimulation");
+    const Components::FireSimulation defaults{};
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::FireSimulation>();
+    ECS::ComponentFactory::RegisterDefaultBytes(typeId, &defaults, sizeof(defaults), /*addable=*/true);
+    GameEngine::FireSimulation::RegisterFireSimulationSceneSchemas();
+
+    EXPECT_TRUE(ECS::ComponentFactory::Has(typeId));
+    const auto addable = ECS::ComponentFactory::RegisteredTypes();
+    EXPECT_NE(std::find(addable.begin(), addable.end(), typeId), addable.end());
+
+    ECS::World world(nullptr);
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    ASSERT_TRUE(world.HasComponent<Components::FireSimulation>(entity));
+
+    Components::FireSimulation modified = *world.GetComponent<Components::FireSimulation>(entity);
+    modified.Enabled = false;
+    modified.Preset = Components::FireSimulationPreset::WindDrivenSpread;
+    modified.WindX = 5.0f;
+    modified.WindZ = 0.8f;
+    modified.GridWidth = 64u;
+    modified.RaySteps = 48u;
+    modified.EmissionIntensity = 4.4f;
+    modified.Seed = 4242u;
+    world.AddComponentImmediate(entity, modified);
+
+    const auto* stored = world.GetComponent<Components::FireSimulation>(entity);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_FALSE(stored->Enabled);
+    EXPECT_EQ(stored->Preset, Components::FireSimulationPreset::WindDrivenSpread);
+    EXPECT_FLOAT_EQ(stored->WindX, 5.0f);
+    EXPECT_FLOAT_EQ(stored->WindZ, 0.8f);
+    EXPECT_EQ(stored->GridWidth, 64u);
+    EXPECT_EQ(stored->RaySteps, 48u);
+    EXPECT_FLOAT_EQ(stored->EmissionIntensity, 4.4f);
+    EXPECT_EQ(stored->Seed, 4242u);
+
+    const Scene::ISceneComponentSchema* schema = Scene::SceneSchemaRegistry::Find("FireSimulation");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_TRUE(schema->IsPresent(world, entity));
+
+    std::vector<std::string> lines;
+    const Scene::SceneWriteContext writeCtx = Scene::SceneWriteContext::WithoutWorld();
+    schema->Serialize(world, entity, writeCtx, lines);
+    EXPECT_FALSE(lines.empty());
+
+    const ECS::EntityHandle reloaded = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    std::string error;
+    for (const std::string& line : lines)
+    {
+        const std::size_t dot = line.find('.');
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string prop = line.substr(dot + 1u, eq - (dot + 1u));
+        const std::string val = line.substr(eq + 3u);
+        EXPECT_TRUE(schema->ApplyProperty(world, reloaded, readCtx, prop, val, &error)) << line << ": " << error;
+    }
+
+    const auto* roundTripped = world.GetComponent<Components::FireSimulation>(reloaded);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_FALSE(roundTripped->Enabled);
+    EXPECT_EQ(roundTripped->Preset, Components::FireSimulationPreset::WindDrivenSpread);
+    EXPECT_FLOAT_EQ(roundTripped->WindX, 5.0f);
+    EXPECT_FLOAT_EQ(roundTripped->WindZ, 0.8f);
+    EXPECT_EQ(roundTripped->GridWidth, 64u);
+    EXPECT_EQ(roundTripped->RaySteps, 48u);
+    EXPECT_FLOAT_EQ(roundTripped->EmissionIntensity, 4.4f);
+    EXPECT_EQ(roundTripped->Seed, 4242u);
 }

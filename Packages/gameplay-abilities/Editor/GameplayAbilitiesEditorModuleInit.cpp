@@ -1,46 +1,62 @@
-#include "GameplayAbilitiesPanel.h"
-
-#include "Editor/Registries/EditorMenuRegistry.h"
+#include "ECS/Component/ComponentRegistry.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
-#include "Types/ScopedSubscription.h"
-
-#include <memory>
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "GameplayAbilitiesComponent.h"
+#include "GameplayAbilitiesInspector.h"
+#include "InspectorRegistry.h"
+#include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::GameplayAbilities
 {
 namespace
 {
 
-std::unique_ptr<UIElement> MakeGameplayAbilitiesPanel()
+constexpr const char* kAssetSourceAlias = "gameplay-abilities";
+constexpr const char* kChromeStyleAssetPath = "UI/GameplayAbilitiesChrome.css";
+
+class GameplayAbilitiesEditorPlugin final : public Editor::IEditorPlugin
 {
-    return std::make_unique<GameplayAbilitiesPanel>();
+public:
+    const Plugins::PluginDescriptor& GetDescriptor() const override
+    {
+        static const Plugins::PluginDescriptor kDescriptor{
+            "com.lucia.gameplay-abilities.editor",
+            "Gameplay Abilities Editor",
+            "0.1.0",
+            true};
+        return kDescriptor;
+    }
+
+    void RegisterInspectors() override
+    {
+        InspectorRegistry::Get().RegisterComponentInspector<Components::GameplayAbilities>(
+            [](const InspectorContext& ctx) { BuildGameplayAbilitiesInspector(ctx); });
+    }
+};
+
+GameplayAbilitiesEditorPlugin& GetPlugin()
+{
+    static GameplayAbilitiesEditorPlugin s_Plugin;
+    return s_Plugin;
 }
 
 struct GameplayAbilitiesEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
-
     GameplayAbilitiesEditorRegistrar()
     {
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {GameplayAbilitiesPanel::kAssetSourceAlias, GameplayAbilitiesPanel::kChromeStyleAssetPath});
+            {kAssetSourceAlias, kChromeStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = GameplayAbilitiesPanel::kPanelId;
-        panel.Title = "Gameplay Abilities";
-        panel.TabIconClass = GameplayAbilitiesPanel::kTabIconClass;
-        panel.AssetSourceAlias = GameplayAbilitiesPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = GameplayAbilitiesPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = GameplayAbilitiesPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeGameplayAbilitiesPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
+        Editor::EditorComponentTraits traits;
+        traits.DisplayName = "Gameplay Abilities";
+        traits.InspectorCategory = "Gameplay";
+        traits.InspectorIconClass = "gameplay-abilities-inspector-icon";
+        traits.InspectorTooltip = "Hierarchical gameplay tags, attribute overrides, presets, and ability graph settings.";
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::GameplayAbilities>(), std::move(traits));
 
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Gameplay Abilities",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(GameplayAbilitiesPanel::kPanelId); }
-        });
+        Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }
 };
 

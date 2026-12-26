@@ -25,7 +25,8 @@ if(BUILD_TESTING)
     find_package(GTest REQUIRED)
     add_executable(StylizedRenderingTests
         Tests/StylizedRenderingTests.cpp
-        Native/StylizedRendering.cpp)
+        Native/StylizedRendering.cpp
+        Native/StylizedRenderingSceneSchema.cpp)
     set_target_properties(StylizedRenderingTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

@@ -1,7 +1,6 @@
-.botanical-growth-tab-icon {
+/* Editor-chrome classes contributed by the botanical-growth package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.botanical-growth-inspector-icon {
     background-image: url("botanical-growth:UI/botanical-growth-icon.svg");
-    background-size: 16px 16px;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image-tint: var(--ui_color_icon);
 }
