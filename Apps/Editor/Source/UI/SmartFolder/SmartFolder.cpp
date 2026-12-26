@@ -5,6 +5,19 @@
 
 namespace GameEngine {
 
+const char* SmartFolder::VirtualDropError() const
+{
+    if (!DirectoryScope.empty())
+        return "Use a project-wide Smart Folder to include presets.";
+    for (const auto& filter : Filters)
+    {
+        if (filter.FilterType == SmartFolderFilter::Type::Tag &&
+            filter.Value.find_first_not_of(" \t\r\n") != std::string::npos)
+            return nullptr;
+    }
+    return "Add a Tag filter to this Smart Folder to drop items here.";
+}
+
 std::string GenerateSmartFolderId()
 {
     // Generate a simple UUID-like identifier

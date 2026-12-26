@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "Assets/AssetNameTruncation.h"
+#include "UI/SmartFolder/SmartFolder.h"
 #include "Assets/AssetsDataProviders.h"
 #include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 
@@ -80,6 +81,16 @@ TEST_F(AssetsVirtualLibraryTest, VirtualFoldersMatchAscendingListOrderAtEveryDep
     ASSERT_NE(materials, 0u);
     EXPECT_STREQ(tree.GetLabel(tree.GetChildId(root, 0)), "Materials");
     EXPECT_STREQ(tree.GetLabel(tree.GetChildId(materials, 0)), "Bark");
+}
+
+TEST_F(AssetsVirtualLibraryTest, PresetDropsRequireProjectWideTagFilters)
+{
+    SmartFolder folder;
+    EXPECT_TRUE(folder.VirtualDropError());
+    folder.Filters.push_back({SmartFolderFilter::Type::Tag, "Red"});
+    EXPECT_FALSE(folder.VirtualDropError());
+    folder.DirectoryScope = "Assets/Models";
+    EXPECT_TRUE(folder.VirtualDropError());
 }
 
 TEST_F(AssetsVirtualLibraryTest, RegistryLifecycleAndUriLookup)

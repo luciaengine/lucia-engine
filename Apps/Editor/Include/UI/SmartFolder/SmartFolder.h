@@ -40,6 +40,9 @@ struct SmartFolder {
     FilterCombineMode CombineMode = FilterCombineMode::Or;
     bool IsGlobal = false;                       ///< true = stored globally, false = per-project
 
+    // Null when a preset drop can assign tags within this folder's search scope.
+    const char* VirtualDropError() const;
+
     bool operator==(const SmartFolder& other) const {
         return Id == other.Id;
     }

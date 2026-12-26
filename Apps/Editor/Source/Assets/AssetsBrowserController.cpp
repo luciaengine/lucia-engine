@@ -1234,17 +1234,8 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
                 const SmartFolder* sf = m_SmartFolderController ? m_SmartFolderController->GetManager().GetById(sfId) : nullptr;
                 if (!sf)
                     return {false, "Smart Folder unavailable."};
-                bool hasTagFilter = false;
-                for (const auto& f : sf->Filters)
-                {
-                    if (f.FilterType == SmartFolderFilter::Type::Tag && !f.Value.empty())
-                    {
-                        hasTagFilter = true;
-                        break;
-                    }
-                }
-                if (!hasTagFilter)
-                    return {false, "Add a Tag filter to this Smart Folder to drop items here."};
+                if (const char* error = sf->VirtualDropError())
+                    return {false, error};
                 return {true, ""};
             }
             return CanDropOnFolder(req, ResolveTreeDropFolder(req));
@@ -1254,7 +1245,7 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             {
                 const std::string sfId = m_TreeProvider->GetSmartFolderId(req.hit.TargetId);
                 const SmartFolder* sf = m_SmartFolderController ? m_SmartFolderController->GetManager().GetById(sfId) : nullptr;
-                if (!sf)
+                if (!sf || sf->VirtualDropError())
                     return;
                 bool applied = false;
                 for (const auto& f : sf->Filters)
