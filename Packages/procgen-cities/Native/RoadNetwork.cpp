@@ -482,6 +482,48 @@ void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius)
     PruneIsolatedNodes(graph);
 }
 
+void AddRaceCircuit(RoadGraph& graph, float worldRadius)
+{
+    if (graph.Nodes.empty())
+        return;
+
+    // Join the four outermost streets to a closed course outside the buildable district.
+    constexpr std::uint32_t kSamples = 256;
+    const auto first = static_cast<std::uint32_t>(graph.Nodes.size());
+    const float radius = worldRadius + 40.0f;
+    for (std::uint32_t i = 0; i < kSamples; ++i)
+    {
+        const float angle = 360.0f * kDegToRad * static_cast<float>(i) / kSamples;
+        const Mathematics::Vector2 direction(std::cos(angle), std::sin(angle));
+        const float bend = 0.10f * std::sin(3 * angle) + 0.06f * std::sin(5 * angle);
+        const auto id = AddNode(graph, direction * (radius * (1.0f + bend)), {});
+        graph.Nodes[id].Elevation = 0.0f;
+        if (i % (kSamples / 4) == 0)
+        {
+            std::uint32_t nearest = 0;
+            for (std::uint32_t j = 1; j < first; ++j)
+            {
+                if (Length2(graph.Nodes[j].Position - graph.Nodes[id].Position) <
+                    Length2(graph.Nodes[nearest].Position - graph.Nodes[id].Position))
+                    nearest = j;
+            }
+            AddSegment(graph, nearest, id, RoadTier::Highway);
+        }
+    }
+
+    for (std::uint32_t i = 0; i < kSamples; ++i)
+    {
+        const auto prev = first + (i + kSamples - 1) % kSamples;
+        const auto next = first + (i + 1) % kSamples;
+        // A shared cross section keeps both edges watertight through turns and the finish seam.
+        graph.Nodes[first + i].CircuitRight = PerpRight(NormalizeOr2(
+            graph.Nodes[next].Position - graph.Nodes[prev].Position, {1.0f, 0.0f}));
+        AddSegment(graph, first + i, next, RoadTier::Highway);
+        graph.Segments.back().Circuit = true;
+    }
+    RebuildAdjacency(graph);
+}
+
 RoadGraph GenerateRoadNetwork(
     const RoadFieldParams& rawParams,
     std::uint32_t seed,

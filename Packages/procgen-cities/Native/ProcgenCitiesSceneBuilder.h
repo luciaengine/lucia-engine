@@ -65,7 +65,8 @@ std::string BuildBuildingObj(
     const GeneratedBuilding& building,
     const Mathematics::Vector2& pivotXZ,
     Mathematics::Vector3& outMin,
-    Mathematics::Vector3& outMax);
+    Mathematics::Vector3& outMax,
+    bool useAtlas = true);
 
 // Generates a 3D city hierarchy (Roads, Buildings, Parks) inside world, writing procedural OBJ/material
 // assets under outputAssetDir and replacing any category that has a valid Model/Prefab/Material override.

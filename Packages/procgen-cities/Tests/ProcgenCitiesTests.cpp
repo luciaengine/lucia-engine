@@ -6,6 +6,12 @@
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
+#include "Mathematics/Interpolation.h"
+#include "Physics/PhysicsWorld.h"
+#include "PhysicsECS/PhysicsWorldService.h"
+#include "PhysicsECS/Systems/PhysicsInitSystem.h"
+#include "PhysicsECS/Systems/PhysicsWorldHooks.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -432,6 +438,211 @@ TEST(ProcgenCitiesTests, FullPipelineAndInvalidParameterSanitization)
     EXPECT_GT(result.Metrics.QuadGridFaces, 0u);
     EXPECT_GT(result.Metrics.ModularPieces, 0u);
     EXPECT_TRUE(std::isfinite(result.Metrics.QuadMeanAngleErrorDeg));
+}
+
+TEST(ProcgenCitiesTests, EveryWindowHasARecessedRoom)
+{
+    BuildingLot lot;
+    lot.Footprint.HalfWidth = 7.0f;
+    lot.Footprint.HalfDepth = 5.0f;
+    const auto building = GenerateBuilding(lot, {}, 123u);
+    std::size_t windows = 0;
+    for (const auto& floor : building.Floors)
+    {
+        const auto corners = floor.Footprint.GetCorners();
+        for (const auto& bay : floor.Bays)
+        {
+            if (bay.Kind != FacadeOpeningKind::Window)
+                continue;
+            ++windows;
+            const auto start = corners[bay.WallIndex];
+            const auto edge = corners[(bay.WallIndex + 1) % 4] - start;
+            const auto along = edge / Length2(edge);
+            const auto inward = PerpLeft(along);
+            const float bottom = floor.BaseElevation + bay.SillHeight;
+            int backTriangles = 0;
+            for (std::size_t i = 0; i < building.Mesh.TriangleTags.size(); ++i)
+            {
+                if (building.Mesh.TriangleTags[i] != MeshPartTag::Window)
+                    continue;
+                const auto& p = building.Mesh.Positions[building.Mesh.Indices[i * 3]];
+                const auto delta = Mathematics::Vector2(p.x, p.z) - start;
+                if (std::abs(p.y - bottom) < 0.001f &&
+                    std::abs(Dot2(delta, along) - bay.OffsetAlongWall) < 0.001f &&
+                    Dot2(delta, inward) > 0.05f && Dot2(delta, inward) < 1.5f)
+                    ++backTriangles;
+            }
+            ASSERT_EQ(backTriangles, 2);
+        }
+    }
+    EXPECT_GT(windows, 0u);
+}
+
+TEST(ProcgenCitiesTests, DowntownSampleSpawnsAPopulatedDistrict)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-downtown"));
+    ECS::World world;
+    const CitySettings settings = DowntownSample();
+    const auto city = GenerateCityPipeline(settings);
+    for (const auto& node : city.Roads.Nodes)
+        ASSERT_FLOAT_EQ(node.Elevation, 0.0f);
+    EXPECT_GT(city.Metrics.ResidentialBlocks, 0u);
+    EXPECT_GT(city.Metrics.CommercialBlocks, 0u);
+    EXPECT_TRUE(VerifyLotsOverlapFree(city.BlocksAndLots.Lots, 0.0f));
+
+    const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_GT(report.RoadSegmentsBuilt, 0);
+    EXPECT_GE(report.BuildingsSpawned, 40);
+    EXPECT_EQ(static_cast<std::size_t>(report.BuildingsSpawned), city.Buildings.size());
+}
+
+class CityDrivingTest : public testing::Test
+{
+    void SetUp() override
+    {
+        Physics::PhysicsWorldSettings settings{};
+        settings.numThreads = 1;
+        settings.maxBodies = 1024;
+        settings.maxBodyPairs = 1024;
+        settings.maxContactConstraints = 1024;
+        PhysicsECS::PhysicsWorldService::Initialize(settings, nullptr);
+    }
+
+    void TearDown() override
+    {
+        PhysicsECS::PhysicsWorldService::Shutdown();
+    }
+};
+
+TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-lap"));
+    ECS::World world;
+    PhysicsECS::RegisterPhysicsWorldHooks(world);
+    const auto settings = DowntownSample();
+    const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    Engine::Renderer::TransformHierarchySystem hierarchy;
+    hierarchy.Update(world, 0.016f);
+    world.SwapLifecycleEvents();
+    PhysicsECS::PhysicsInitSystem init;
+    init.Update(world, 0.016f);
+
+    std::vector<Mathematics::Vector2> route;
+    const auto city = GenerateCityPipeline(settings);
+    for (const auto& segment : city.Roads.Segments)
+        if (segment.Circuit)
+            route.push_back(city.Roads.Nodes[segment.StartNode].Position);
+    ASSERT_GT(route.size(), 3u);
+
+    auto& physics = PhysicsECS::PhysicsWorldService::Get();
+    Physics::BoxShapeDef box;
+    box.halfExtents = {0.9f, 0.3f, 2.0f};
+    Physics::BodySettings body;
+    body.shape = physics.CreateShape(box);
+    body.mass = 1200.0f;
+    body.allowSleep = false;
+    body.position = {route[0].x, 1.0, route[0].y};
+    const auto start = route[1] - route[0];
+    body.rotation = Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(start.x, start.y));
+    Physics::VehicleSettings car;
+    car.chassisBody = physics.CreateBody(body);
+    for (float z : {1.3f, -1.3f})
+    {
+        for (float x : {-0.85f, 0.85f})
+        {
+            Physics::WheelSettings wheel;
+            wheel.position = {x, -0.1f, z};
+            wheel.maxSteerAngleRadians = z > 0.0f ? 0.55f : 0.0f;
+            car.wheels.push_back(wheel);
+        }
+    }
+    Physics::VehicleDifferentialSettings rear;
+    rear.leftWheel = 2;
+    rear.rightWheel = 3;
+    car.differentials.push_back(rear);
+    const auto vehicle = physics.CreateVehicle(car);
+    ASSERT_TRUE(vehicle.IsValid());
+
+    // Follow the course using only steering and throttle. Never reset the chassis during the lap.
+    std::size_t progress = 0;
+    for (int tick = 0; tick < 12000 && progress < route.size(); ++tick)
+    {
+        const auto pose = physics.GetBodyTransform(car.chassisBody);
+        const Mathematics::Vector2 position(static_cast<float>(pose.position.X), static_cast<float>(pose.position.Z));
+        const auto next = route[(progress + 1) % route.size()];
+        const auto current = route[progress];
+        const auto edge = next - current;
+        const float fraction = Dot2(position - current, edge) / Dot2(edge, edge);
+        const auto closest = current + edge * Math::Clamp01(fraction);
+        ASSERT_LT(Length2(position - closest), 5.0f) << "segment " << progress << " tick " << tick;
+        const auto forward = pose.rotation.Rotate({0.0f, 0.0f, 1.0f});
+        const auto target = route[(progress + 3) % route.size()] - position;
+        const float steering = (target.y * forward.x - target.x * forward.z) / Length2(target);
+        const float speed = physics.GetLinearVelocity(car.chassisBody).Length();
+        const float throttle = Math::Clamp01((12.0f - speed) * 0.5f);
+        physics.SetVehicleInput(vehicle, {throttle, std::clamp(steering * 1.5f, -1.0f, 1.0f), 0.0f, 0.0f});
+        physics.Step(1.0f / 60.0f, 1);
+        if (fraction >= 1.0f)
+            ++progress;
+    }
+    EXPECT_EQ(progress, route.size());
+}
+
+TEST_F(CityDrivingTest, CircuitClosesWithClearWheelPathsAndFourCityConnections)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-circuit"));
+    ECS::World world;
+    PhysicsECS::RegisterPhysicsWorldHooks(world);
+    auto settings = DowntownSample();
+    const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    Engine::Renderer::TransformHierarchySystem hierarchy;
+    hierarchy.Update(world, 0.016f);
+    world.SwapLifecycleEvents();
+    PhysicsECS::PhysicsInitSystem init;
+    init.Update(world, 0.016f);
+
+    const auto city = GenerateCityPipeline(settings);
+    ASSERT_TRUE(city.Roads.ValidateConnectivity());
+    const RoadSegment* first = nullptr;
+    const RoadSegment* previous = nullptr;
+    int junctions = 0;
+    float distance = 0.0f;
+    for (const auto& segment : city.Roads.Segments)
+    {
+        if (!segment.Circuit)
+            continue;
+        if (!first)
+            first = &segment;
+        if (previous)
+            ASSERT_EQ(previous->EndNode, segment.StartNode);
+        previous = &segment;
+        const auto& a = city.Roads.Nodes[segment.StartNode];
+        const auto& b = city.Roads.Nodes[segment.EndNode];
+        junctions += a.IsIntersection ? 1 : 0;
+        distance += Length2(b.Position - a.Position);
+        for (float lateral : {-5.0f, 0.0f, 5.0f})
+        {
+            const auto point = a.Position + a.CircuitRight * lateral;
+            Physics::RayCastQuery ray{};
+            ray.origin = Physics::WorldPosition{point.x, 50.0, point.y};
+            ray.direction = Physics::Vector3(0.0f, -1.0f, 0.0f);
+            ray.maxDistance = 51.0f;
+            Physics::RayCastResult hit{};
+            ASSERT_TRUE(PhysicsECS::PhysicsWorldService::Get().RayCast(ray, hit)) << a.Id;
+            ASSERT_NEAR(hit.hitPoint.Y, 0.0, 0.001) << a.Id;
+        }
+    }
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(previous->EndNode, first->StartNode);
+    EXPECT_EQ(junctions, 4);
+    EXPECT_GT(distance, 900.0f);
+    settings.RaceCircuit = false;
+    const auto streets = GenerateCityPipeline(settings);
+    for (const auto& segment : streets.Roads.Segments)
+        EXPECT_FALSE(segment.Circuit);
 }
 
 TEST(ProcgenCitiesTests, SpawnCityInWorldCreatesRoadsBuildingsAndParks)

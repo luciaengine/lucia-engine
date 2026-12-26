@@ -51,6 +51,12 @@ Mathematics::Vector3 ToWorld(const Mathematics::Vector2& p, float y)
     return Mathematics::Vector3(p.x, y, p.y);
 }
 
+void AppendPanel(BuildingMesh& mesh, const Mathematics::Vector2& left, const Mathematics::Vector2& right,
+                 float bottom, float top, MeshPartTag tag)
+{
+    AppendQuad(mesh, ToWorld(left, bottom), ToWorld(left, top), ToWorld(right, top), ToWorld(right, bottom), tag);
+}
+
 RoofType ChooseRoofType(ZoneType zone, const BuildingGrammarParams& params, DeterministicRng& rng)
 {
     if (!params.EnableRoofVariety || zone == ZoneType::Commercial)
@@ -219,12 +225,6 @@ GeneratedBuilding GenerateBuilding(
             // Corners are ordered CCW relative to (AxisU, AxisV), so outward normal is right of tangent.
             const Mathematics::Vector2 outward = PerpRight(tangent);
 
-            const Mathematics::Vector3 bl = ToWorld(a2, floor.BaseElevation);
-            const Mathematics::Vector3 br = ToWorld(b2, floor.BaseElevation);
-            const Mathematics::Vector3 tr = ToWorld(b2, floor.BaseElevation + floor.Height);
-            const Mathematics::Vector3 tl = ToWorld(a2, floor.BaseElevation + floor.Height);
-            AppendQuad(building.Mesh, bl, tl, tr, br, MeshPartTag::Wall);
-
             const int bayCount = std::max(1, static_cast<int>(std::floor(wallLen / params.BayWidth)));
             const float actualBayWidth = wallLen / static_cast<float>(bayCount);
             const int doorBay = (f == 0 && w == 0) ? (bayCount / 2) : -1;
@@ -232,7 +232,7 @@ GeneratedBuilding GenerateBuilding(
             for (int b = 0; b < bayCount; ++b)
             {
                 const float margin = actualBayWidth * params.WindowMarginRatio;
-                const float openingWidth = std::max(0.5f, actualBayWidth - margin * 2.0f);
+                const float openingWidth = actualBayWidth - margin * 2.0f;
                 const float offset = static_cast<float>(b) * actualBayWidth + margin;
 
                 FacadeBay bay;
@@ -254,19 +254,38 @@ GeneratedBuilding GenerateBuilding(
                     bay.OpeningHeight = floor.Height * 0.52f;
                 }
 
-                // Emit slightly proud opening panel quad for clean facade readability.
-                const float nudge = 0.03f;
-                const Mathematics::Vector2 pStart = a2 + tangent * bay.OffsetAlongWall + outward * nudge;
-                const Mathematics::Vector2 pEnd = a2 + tangent * (bay.OffsetAlongWall + bay.Width) + outward * nudge;
-                const float y0 = floor.BaseElevation + bay.SillHeight;
-                const float y1 = y0 + bay.OpeningHeight;
-                AppendQuad(
-                    building.Mesh,
-                    ToWorld(pStart, y0),
-                    ToWorld(pStart, y1),
-                    ToWorld(pEnd, y1),
-                    ToWorld(pEnd, y0),
-                    bay.Kind == FacadeOpeningKind::Door ? MeshPartTag::Door : MeshPartTag::Window);
+                const float base = floor.BaseElevation;
+                const float top = base + floor.Height;
+                const float bottom = base + bay.SillHeight;
+                const float head = bottom + bay.OpeningHeight;
+                const auto left = a2 + tangent * offset;
+                const auto right = left + tangent * openingWidth;
+                const auto bayStart = a2 + tangent * (actualBayWidth * b);
+                const auto bayEnd = a2 + tangent * (actualBayWidth * (b + 1));
+                auto& mesh = building.Mesh;
+                AppendPanel(mesh, bayStart, left, base, top, MeshPartTag::Wall);
+                AppendPanel(mesh, right, bayEnd, base, top, MeshPartTag::Wall);
+                AppendPanel(mesh, left, right, head, top, MeshPartTag::Wall);
+                if (bay.Kind == FacadeOpeningKind::Door)
+                    AppendPanel(mesh, left, right, bottom, head, MeshPartTag::Door);
+                else
+                {
+                    AppendPanel(mesh, left, right, base, bottom, MeshPartTag::Wall);
+                    // Keep the recess inside the corner pier so perpendicular rooms never overlap.
+                    const auto depth = outward * std::min(1.2f, margin * 0.95f);
+                    const auto backLeft = left - depth;
+                    const auto backRight = right - depth;
+                    AppendPanel(mesh, backLeft, backRight, bottom, head, MeshPartTag::Window);
+                    AppendPanel(mesh, left, backLeft, bottom, head, MeshPartTag::Reveal);
+                    AppendPanel(mesh, backRight, right, bottom, head, MeshPartTag::Reveal);
+                    AppendQuad(mesh, ToWorld(left, bottom), ToWorld(backLeft, bottom),
+                               ToWorld(backRight, bottom), ToWorld(right, bottom), MeshPartTag::Reveal);
+                    AppendQuad(mesh, ToWorld(right, head), ToWorld(backRight, head),
+                               ToWorld(backLeft, head), ToWorld(left, head), MeshPartTag::Reveal);
+                    const auto middle = (left + right) * 0.5f;
+                    AppendPanel(mesh, middle - tangent * 0.035f, middle + tangent * 0.035f,
+                                bottom, head, MeshPartTag::Mullion);
+                }
 
                 floor.Bays.push_back(bay);
             }

@@ -7,6 +7,7 @@
 #include "Components/Name.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
@@ -143,7 +144,11 @@ ECS::EntityHandle SpawnModelOrPrefab(ECS::World& world,
 
     const ECS::EntityHandle entity = CreateGroupEntity(world, parent, label, order, transform);
     Components::MeshRenderer mr{};
-    mr.modelAssetGuid.Set(assetGuid);
+    if (Engine::Renderer::PrimitiveGenerator::IsPrimitive(assetGuid))
+        mr = Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(
+            EngineCore::GetInstance().GetRenderServices(), assetGuid, materialOverride);
+    else
+        mr.modelAssetGuid.Set(assetGuid);
     if (!materialOverride.IsNull())
         mr.materialAssetGuid.Set(materialOverride);
     world.AddComponentImmediate<Components::MeshRenderer>(entity, mr);
@@ -182,9 +187,9 @@ struct ObjWriter
         for (int i = 0; i < 4; ++i)
         {
             ExpandBounds(minPt, maxPt, pts[i]);
-            Vertices << "v " << pts[i].x << " " << pts[i].y << " " << -pts[i].z << "\n";
+            Vertices << "v " << pts[i].x << " " << pts[i].y << " " << pts[i].z << "\n";
             Uvs << "vt " << us[i] << " " << (1.0f - vs[i]) << "\n";
-            Normals << "vn " << n.x << " " << n.y << " " << -n.z << "\n";
+            Normals << "vn " << n.x << " " << n.y << " " << n.z << "\n";
         }
         Faces << "f " << base << "/" << base << "/" << base << " "
               << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << " "
@@ -202,13 +207,13 @@ struct ObjWriter
                 {0.0f, 1.0f, 0.0f}, minPt, maxPt);
         AddQuad({minX, minY, maxZ}, {maxX, minY, maxZ}, {maxX, minY, minZ}, {minX, minY, minZ},
                 {0.0f, -1.0f, 0.0f}, minPt, maxPt);
-        AddQuad({minX, minY, maxZ}, {minX, maxY, maxZ}, {maxX, maxY, minZ}, {minX, minY, minZ},
+        AddQuad({minX, minY, minZ}, {minX, maxY, minZ}, {minX, maxY, maxZ}, {minX, minY, maxZ},
                 {-1.0f, 0.0f, 0.0f}, minPt, maxPt);
-        AddQuad({maxX, minY, minZ}, {maxX, maxY, minZ}, {maxX, maxY, maxZ}, {maxX, minY, maxZ},
+        AddQuad({maxX, minY, maxZ}, {maxX, maxY, maxZ}, {maxX, maxY, minZ}, {maxX, minY, minZ},
                 {1.0f, 0.0f, 0.0f}, minPt, maxPt);
-        AddQuad({minX, minY, minZ}, {minX, maxY, minZ}, {maxX, maxY, minZ}, {minX, minY, minZ},
+        AddQuad({maxX, minY, minZ}, {maxX, maxY, minZ}, {minX, maxY, minZ}, {minX, minY, minZ},
                 {0.0f, 0.0f, -1.0f}, minPt, maxPt);
-        AddQuad({maxX, minY, maxZ}, {maxX, maxY, maxZ}, {minX, maxY, maxZ}, {minX, minY, maxZ},
+        AddQuad({minX, minY, maxZ}, {minX, maxY, maxZ}, {maxX, maxY, maxZ}, {maxX, minY, maxZ},
                 {0.0f, 0.0f, 1.0f}, minPt, maxPt);
     }
 
@@ -335,15 +340,15 @@ DungeonSceneSpawnReport SpawnDungeonInWorld(
     const auto doorMatPath = outputAssetDir / "dungeon_door.material";
     const auto startMatPath = outputAssetDir / "dungeon_start.material";
     const auto endMatPath = outputAssetDir / "dungeon_end.material";
-    if (WriteTextFile(floorMatPath, MakePbrMaterialJson("Dungeon Floor", 0.36f, 0.37f, 0.40f, 0.85f, 0.0f)))
+    if (WriteTextFile(floorMatPath, MakePbrMaterialJson("Dungeon Floor", 0.25f, 0.52f, 0.54f, 0.85f, 0.0f)))
         report.WrittenFiles.push_back(floorMatPath);
-    if (WriteTextFile(wallMatPath, MakePbrMaterialJson("Dungeon Wall", 0.23f, 0.24f, 0.28f, 0.90f, 0.0f)))
+    if (WriteTextFile(wallMatPath, MakePbrMaterialJson("Dungeon Wall", 0.09f, 0.16f, 0.23f, 0.90f, 0.0f)))
         report.WrittenFiles.push_back(wallMatPath);
     if (WriteTextFile(doorMatPath, MakePbrMaterialJson("Dungeon Door", 0.48f, 0.34f, 0.22f, 0.70f, 0.0f)))
         report.WrittenFiles.push_back(doorMatPath);
     if (WriteTextFile(startMatPath, MakePbrMaterialJson("Dungeon Start", 0.22f, 0.71f, 0.42f, 0.50f, 0.0f)))
         report.WrittenFiles.push_back(startMatPath);
-    if (WriteTextFile(endMatPath, MakePbrMaterialJson("Dungeon End", 0.90f, 0.71f, 0.23f, 0.35f, 0.4f)))
+    if (WriteTextFile(endMatPath, MakePbrMaterialJson("Dungeon End", 0.94f, 0.12f, 0.08f, 0.35f, 0.4f)))
         report.WrittenFiles.push_back(endMatPath);
 
     std::vector<IntPoint> walkableCells;
@@ -384,8 +389,8 @@ DungeonSceneSpawnReport SpawnDungeonInWorld(
         {
             const Mathematics::Vector3 c = cellToWorld(p.X, p.Y);
             const float hw = tile * 0.5f;
-            writer.AddQuad({c.x - hw, 0.0f, c.z - hw}, {c.x + hw, 0.0f, c.z - hw},
-                           {c.x + hw, 0.0f, c.z + hw}, {c.x - hw, 0.0f, c.z + hw},
+            writer.AddQuad({c.x - hw, 0.02f, c.z - hw}, {c.x + hw, 0.02f, c.z - hw},
+                           {c.x + hw, 0.02f, c.z + hw}, {c.x - hw, 0.02f, c.z + hw},
                            {0.0f, 1.0f, 0.0f}, floorMin, floorMax);
             writer.AddQuad({c.x - hw, -kFloorThickness, c.z + hw}, {c.x + hw, -kFloorThickness, c.z + hw},
                            {c.x + hw, -kFloorThickness, c.z - hw}, {c.x - hw, -kFloorThickness, c.z - hw},

@@ -71,7 +71,7 @@ CitySceneSpawnReport ExecuteCitySpawn(const CitySettings& settings,
     if (!world)
         return {};
     auto& am = EngineCore::GetInstance().GetAssetManager();
-    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "ProcgenCities";
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Procedural" / "ProcgenCities";
     const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
         Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
     };
@@ -157,10 +157,16 @@ struct ProcgenCitiesPanel::GenerateCityCommand final : public Editor::IEditorCom
     void Do() override
     {
         ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
-        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
-            DestroyCityRoot(world, OldRoot);
         const CitySceneSpawnReport report = ExecuteCitySpawn(NewSettings, NewOverrides, RootTransform);
         SpawnedRoot = report.RootEntity;
+        if (!SpawnedRoot.IsValid())
+        {
+            if (Alive.lock() && Panel)
+                Panel->SetStatus(report.Summary);
+            return;
+        }
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyCityRoot(world, OldRoot);
         if (Alive.lock() && Panel)
         {
             Panel->m_LastGeneratedRoot = SpawnedRoot;
@@ -174,6 +180,8 @@ struct ProcgenCitiesPanel::GenerateCityCommand final : public Editor::IEditorCom
     void Undo() override
     {
         ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (!SpawnedRoot.IsValid())
+            return;
         DestroyCityRoot(world, SpawnedRoot);
         SpawnedRoot = {};
         if (HadOld)
@@ -243,7 +251,7 @@ struct ProcgenCitiesPanel::ClearCityCommand final : public Editor::IEditorComman
 
 ProcgenCitiesPanel::ProcgenCitiesPanel()
     : AssetBoundDockPanel("Procgen Cities", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
-      m_Settings(std::make_shared<CitySettings>()),
+      m_Settings(std::make_shared<CitySettings>(DowntownSample())),
       m_Alive(std::make_shared<bool>(true))
 {
     m_Settings->Sanitize();
@@ -262,7 +270,7 @@ void ProcgenCitiesPanel::OnLayoutBound()
 {
     MountScrollContent(
         FindById<ScrollView>("ProcgenCitiesScroll"_sid).Get(),
-        FindById<UIElement>("ProcgenCitiesFields"_sid).Get());
+        FindById<UIElement>("ProcgenCitiesContent"_sid).Get());
 
     if (auto* generateButton = FindById<Button>("ProcgenCitiesGenerateButton"_sid).Get())
         generateButton->SetOnClick([this](UIEvent&) { GenerateInScene(); });
@@ -273,9 +281,9 @@ void ProcgenCitiesPanel::OnLayoutBound()
     if (auto* resetButton = FindById<Button>("ProcgenCitiesResetButton"_sid).Get())
     {
         resetButton->SetOnClick([this](UIEvent&) {
-            CitySettings defaults;
+            CitySettings defaults = DowntownSample();
             defaults.Sanitize();
-            ApplyImmediateEdit("Reset Procgen Cities Defaults", defaults);
+            ApplyImmediateEdit("Restore Downtown Settings", defaults);
             PostSafeAction([alive = m_Alive, this] {
                 if (alive && *alive)
                     RebuildControls();
@@ -480,6 +488,11 @@ void ProcgenCitiesPanel::RefreshMetrics()
     const CityGenerationResult preview = GenerateCityPipeline(*m_Settings);
     m_LastMetrics = preview.Metrics;
 
+    if (!m_LastMetrics.Buildings)
+        SetStatus("No buildings fit. Reduce lot width or setbacks, or restore the sample.");
+    else
+        SetStatus(std::to_string(m_LastMetrics.Buildings) + " buildings planned. Generate City to update the scene.");
+
     if (auto* roadsLabel = FindById<Label>("ProcgenCitiesMetricsRoads"_sid).Get())
     {
         roadsLabel->SetText(
@@ -523,11 +536,11 @@ void ProcgenCitiesPanel::RebuildControls()
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
 
-    BuildSceneOutputSection(*fields);
     BuildRoadSection(*fields);
     BuildBlockLotSection(*fields);
-    BuildLaneSection(*fields);
     BuildBuildingSection(*fields);
+    BuildSceneOutputSection(*fields);
+    BuildLaneSection(*fields);
     BuildQuadGridSection(*fields);
     BuildModularSection(*fields);
     RefreshMetrics();
@@ -587,9 +600,21 @@ void ProcgenCitiesPanel::BuildSceneOutputSection(UIElement& fields)
 
 void ProcgenCitiesPanel::BuildRoadSection(UIElement& fields)
 {
-    UIElement& body = AddSection(fields, "Road Tensor Network");
-    AddHintLine(body, "Blended grid and radial tensor field streamlines with intersection snapping and terrain avoidance.");
+    UIElement& body = AddSection(fields, "Street Layout");
+    AddHintLine(body, "Increase Radial Blend to bend the grid around the city center.");
 
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Race Circuit", "Connect four streets to a closed course around the city.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Settings->RaceCircuit))
+        {
+            toggle->SetOnValueChanged([this](bool enabled) {
+                CitySettings next = *m_Settings;
+                next.RaceCircuit = enabled;
+                ApplyImmediateEdit("Toggle Race Circuit", next);
+            });
+        }
+    }
     AddFloatSlider(body, "World Radius", m_Settings->Roads.WorldRadius, 40.0f, 220.0f,
                    &m_Settings->Roads.WorldRadius, "Outer radius for street growth and density falloff.");
     AddFloatSlider(body, "Grid Angle", m_Settings->Roads.GridAngleDegrees, -90.0f, 90.0f,
@@ -608,8 +633,8 @@ void ProcgenCitiesPanel::BuildRoadSection(UIElement& fields)
 
 void ProcgenCitiesPanel::BuildBlockLotSection(UIElement& fields)
 {
-    UIElement& body = AddSection(fields, "Blocks & Lot Filling");
-    AddHintLine(body, "Traces planar interior cycles, insets street widths, assigns zones, and packs non-overlapping footprints.");
+    UIElement& body = AddSection(fields, "Blocks and Lots");
+    AddHintLine(body, "Lots need enough frontage for a building and both side setbacks.");
 
     AddFloatSlider(body, "Front Setback", m_Settings->Lots.SetbackFront, 0.0f, 8.0f,
                    &m_Settings->Lots.SetbackFront, "Setback distance from the inset street edge.");
@@ -651,7 +676,7 @@ void ProcgenCitiesPanel::BuildLaneSection(UIElement& fields)
 void ProcgenCitiesPanel::BuildBuildingSection(UIElement& fields)
 {
     UIElement& body = AddSection(fields, "Building Grammar");
-    AddHintLine(body, "Clean-room podium/shaft/crown setbacks, facade bay subdivision, and flat/gabled/hipped roofs.");
+    AddHintLine(body, "Set floor heights, window spacing and roof shapes. Each window has a recessed room.");
 
     AddFloatSlider(body, "Floor Height", m_Settings->Buildings.FloorHeight, 2.4f, 5.0f,
                    &m_Settings->Buildings.FloorHeight, "Story height for upper shaft and crown floors.");

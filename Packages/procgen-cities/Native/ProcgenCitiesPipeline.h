@@ -13,6 +13,8 @@
 namespace GameEngine::ProcgenCities
 {
 
+CitySettings DowntownSample();
+
 struct CityGenerationResult
 {
     RoadGraph Roads;

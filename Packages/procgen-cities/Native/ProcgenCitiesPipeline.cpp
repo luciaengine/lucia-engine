@@ -3,6 +3,28 @@
 namespace GameEngine::ProcgenCities
 {
 
+CitySettings DowntownSample()
+{
+    CitySettings settings;
+    settings.RaceCircuit = true;
+    settings.Roads.WorldRadius = 110.0f;
+    settings.Roads.StepSize = 17.0f;
+    settings.Roads.HighwaySpacing = 56.0f;
+    settings.Roads.LocalSpacing = 28.0f;
+    settings.Roads.RadialBlend = 0.4f;
+    settings.Roads.SnapRadius = 4.0f;
+    settings.Roads.MaxHighwayNodes = 500;
+    settings.Roads.MaxLocalNodes = 1200;
+    settings.Lots.MinLotWidth = 5.0f;
+    settings.Lots.MinLotDepth = 5.0f;
+    settings.Lots.MaxLotWidth = 10.0f;
+    settings.Lots.MaxLotDepth = 10.0f;
+    settings.Buildings.PodiumSetback = 0.3f;
+    settings.Buildings.CrownSetback = 0.5f;
+    settings.Buildings.BayWidth = 2.4f;
+    return settings;
+}
+
 CityGenerationResult GenerateCityPipeline(
     const CitySettings& rawSettings,
     const TerrainQuery& terrain)
@@ -13,6 +35,14 @@ CityGenerationResult GenerateCityPipeline(
     CityGenerationResult result;
     result.Roads = GenerateRoadNetwork(settings.Roads, settings.Seed, terrain);
     result.BlocksAndLots = GenerateBlocksAndLots(result.Roads, settings.Lots, settings.Seed, terrain);
+    // The analytical height field guides zoning only. Standalone buildings sit at grade.
+    if (!terrain)
+    {
+        for (auto& node : result.Roads.Nodes)
+            node.Elevation = 0.0f;
+        if (settings.RaceCircuit)
+            AddRaceCircuit(result.Roads, settings.Roads.WorldRadius);
+    }
     result.Lanes = GenerateLaneGraph(result.Roads, settings.Lanes);
     result.Buildings = GenerateBuildingsForLots(result.BlocksAndLots.Lots, settings.Buildings, settings.Seed);
     result.QuadGrid = GenerateIrregularQuadGrid(settings.QuadGrid, settings.Seed);
