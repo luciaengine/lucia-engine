@@ -709,6 +709,35 @@ void SmoothTrack(TrackSpline& spline)
             spline.Knots[i].Outgoing = tangent;
         }
     }
+
+    // A point pulled away from its neighbors can pinch a bend. At the start
+    // of a cubic the radius is 3|handle|³ / (2|handle × second control|).
+    // Lengthen both handles together to keep the direction and anchor fixed.
+    // Aim for 22 m/s at 8 m/s² lateral acceleration, limiting overshoot.
+    constexpr float targetRadius = 60.0f;
+    std::array<float, std::tuple_size_v<decltype(spline.Knots)>> scales{};
+    for (std::size_t i = 0; i < spline.Count; ++i)
+    {
+        const auto& knot = spline.Knots[i];
+        const auto& next = spline.Knots[(i + 1) % spline.Count];
+        const auto handle = knot.Outgoing;
+        const float length = Length2(handle);
+        scales[i] = 1.0f;
+        if (length < 0.01f)
+            continue;
+        const auto second = next.Position + next.Incoming - knot.Position;
+        const float curvature = 2 * std::abs(Cross2(handle, second)) / (3 * length * length * length);
+        scales[i] = std::clamp(std::sqrt(targetRadius * curvature), 1.0f, 1.45f);
+    }
+    for (std::size_t i = 0; i < spline.Count; ++i)
+    {
+        auto& knot = spline.Knots[i];
+        // Give the longer handle room so the tightest turn does not just shift down the span.
+        const float neighbor = std::max(scales[(i + 1) % spline.Count], scales[(i + spline.Count - 1) % spline.Count]);
+        const float scale = scales[i] - 0.45f * std::max(0.0f, neighbor - scales[i]);
+        knot.Outgoing = knot.Outgoing * scale;
+        knot.Incoming = knot.Outgoing * -1.0f;
+    }
 }
 
 TrackSpline EditableTrack(const CitySettings& settings)

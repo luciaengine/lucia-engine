@@ -974,6 +974,20 @@ TEST_F(CityDrivingTest, FreehandLoopSupportsFlyingLaps)
     DriveFlyingLap(settings);
 }
 
+TEST_F(CityDrivingTest, PullingOutAFreehandCityCornerKeepsTheBendFast)
+{
+    auto settings = LoadCityPlan(CityPlan::Downtown);
+    auto stroke = DrawOval();
+    for (auto& point : stroke)
+        point.x *= 0.82f;
+    settings.Track = FitTrackStroke(stroke, settings);
+    auto& corner = settings.Track.Knots[0].Position;
+    corner = corner + Mathematics::Vector2(29, -7);
+    SmoothTrack(settings.Track);
+    ASSERT_EQ(CheckTrack(settings.Track, settings), "");
+    DriveFlyingLap(settings);
+}
+
 TEST_F(CityDrivingTest, EditedCityCircuitSupportsFlyingLaps)
 {
     auto settings = LoadCityPlan(CityPlan::Downtown);
