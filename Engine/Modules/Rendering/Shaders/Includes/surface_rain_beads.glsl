@@ -16,7 +16,7 @@ struct GE_SurfaceBeadField
 };
 
 // Evaluate one spherical-cap bead layer with relative-frame footprint AA and organic wobble.
-GE_SurfaceBeadField GE_EvalSurfaceBeadTier(vec2 p, float footprint, vec2 cellsPerMeter,
+GE_SurfaceBeadField GE_EvalSurfaceBeadTier(vec2 p, float footprint, bool pinned,
                                             float salt, float intensity, float dropSize,
                                             vec2 downDir2D, float tiltFactor,
                                             float minR, float maxR, float weight)
@@ -36,7 +36,7 @@ GE_SurfaceBeadField GE_EvalSurfaceBeadTier(vec2 p, float footprint, vec2 cellsPe
 
     vec2 down = length(downDir2D) > 1e-4 ? normalize(downDir2D) : vec2(0.0, -1.0);
     vec2 perp = vec2(-down.y, down.x);
-    float stretch = mix(1.0, 1.26, clamp(tiltFactor, 0.0, 1.0));
+    float tilt = clamp(tiltFactor, 0.0, 1.0);
 
     vec2 cell = floor(p);
     for (int y = -1; y <= 1; ++y)
@@ -50,14 +50,20 @@ GE_SurfaceBeadField GE_EvalSurfaceBeadTier(vec2 p, float footprint, vec2 cellsPe
         float h0 = GE_RainHash(id + salt);
         float h1 = GE_RainHash(id + salt + 17.0);
         float h2 = GE_RainHash(id + salt + 31.0);
-        vec2 center = 0.22 + 0.56 * vec2(h0, h1);
-        float baseR = mix(minR, maxR, h2) * dropSize;
+        // Full-cell jitter allows clusters and empty patches across cell boundaries.
+        vec2 center = pinned ? vec2(h0, h1) : 0.22 + 0.56 * vec2(h0, h1);
+        float baseR = mix(minR, maxR, pinned ? h2 * h2 : h2) * dropSize;
         float filteredR = max(baseR, footprint * 0.45);
         float conservation = clamp((baseR * baseR) / max(filteredR * filteredR, 1e-5), 0.0, 1.0);
 
         vec2 delta = p - id - center;
-        // Project into (perp, down) frame for natural gravity elongation on sloped leaves/walls.
+        // Small drops stay round. Gravity gathers water at the bottom of larger
+        // pinned drops, leaving a narrower, slightly skewed neck above.
+        float sag = pinned ? tilt * smoothstep(0.25, 1.0, h2 * h2) : 0.0;
+        float stretch = pinned ? 1.0 + sag * (0.25 + 0.56 * h1) : 1.0 + 0.26 * tilt;
         vec2 local = vec2(dot(delta, perp), dot(delta, down) / stretch);
+        float taper = 1.0 + sag * 0.30 * clamp(local.y / filteredR, -1.0, 1.0);
+        local.x = (local.x + sag * (h0 - 0.5) * 0.5 * local.y) / taper;
         float dRaw = length(local) / max(filteredR, 1e-4);
         if (dRaw >= 1.32)
             continue;
@@ -75,7 +81,7 @@ GE_SurfaceBeadField GE_EvalSurfaceBeadTier(vec2 p, float footprint, vec2 cellsPe
         float domeZ = sqrt(max(1.0 - r2, 0.08));
         // Steep spherical-cap normal gradient in world surface coordinates.
         vec2 slopeLocal = (local / max(filteredR * wobble * domeZ, 1e-4));
-        vec2 slope = (perp * slopeLocal.x + down * (slopeLocal.y / stretch)) * cov;
+        vec2 slope = (perp * (slopeLocal.x / taper) + down * (slopeLocal.y / stretch)) * cov;
 
         // Outer contact shadow / dark meniscus ring right around d = 1.0.
         float rim = smoothstep(0.76, 0.98, d) * (1.0 - smoothstep(0.98, 1.22, d)) * fade * conservation * weight;
@@ -85,6 +91,9 @@ GE_SurfaceBeadField GE_EvalSurfaceBeadTier(vec2 p, float footprint, vec2 cellsPe
 
         tier.normalSlope += slope * 0.68;
         tier.coverage = max(tier.coverage, cov);
+        // A uniform dark outline makes a bead read as a hole in the surface.
+        if (pinned)
+            rim *= 0.12 + 0.52 * smoothstep(-0.65, 0.95, local.y / filteredR);
         tier.contactShadow = max(tier.contactShadow, rim);
         tier.internalCaustic = max(tier.internalCaustic, caustic);
     }
@@ -98,7 +107,7 @@ GE_SurfaceBeadField GE_SurfaceRainBeadsRich(vec2 surfaceCoord, vec2 relSurfaceCo
                                             float tiltFactor, float intensity, float dropSize)
 {
     // Compute pixel footprint in uniform control flow for WGSL / Tint conformance.
-    float fp1 = max(length(dFdx(relSurfaceCoord * 14.0)), length(dFdy(relSurfaceCoord * 14.0)));
+    float pixel = max(length(dFdx(relSurfaceCoord)), length(dFdy(relSurfaceCoord)));
     GE_SurfaceBeadField outField;
     outField.normalSlope = vec2(0.0);
     outField.coverage = 0.0;
@@ -107,22 +116,15 @@ GE_SurfaceBeadField GE_SurfaceRainBeadsRich(vec2 surfaceCoord, vec2 relSurfaceCo
     if (intensity <= 0.001)
         return outField;
 
-    // Tier 1: Hero pooled domes (~14 cells/m)
-    vec2 p1 = surfaceCoord * 14.0;
-    GE_SurfaceBeadField t1 = GE_EvalSurfaceBeadTier(p1, fp1, vec2(14.0), 19.0, intensity * 0.85, dropSize,
-                                                    downDir2D, tiltFactor, 0.14, 0.27, 1.0);
-
-    // Tier 2: Medium crisp beads (~31 cells/m)
-    vec2 p2 = surfaceCoord * 31.0;
-    float fp2 = fp1 * (31.0 / 14.0);
-    GE_SurfaceBeadField t2 = GE_EvalSurfaceBeadTier(p2, fp2, vec2(31.0), 53.0, intensity, dropSize,
-                                                    downDir2D, tiltFactor * 0.6, 0.11, 0.22, 0.85);
-
-    // Tier 3: Fine micro-mist beads (~64 cells/m)
-    vec2 p3 = surfaceCoord * 64.0;
-    float fp3 = fp1 * (64.0 / 14.0);
-    GE_SurfaceBeadField t3 = GE_EvalSurfaceBeadTier(p3, fp3, vec2(64.0), 107.0, clamp(intensity * 1.15, 0.0, 1.0), dropSize,
-                                                    downDir2D, 0.0, 0.09, 0.18, 0.65);
+    // Radii are in cell units. At unit scale the three diameter ranges are
+    // 1.6–6 mm, 0.6–2.6 mm and 0.25–1.2 mm. Favor small drops in each band.
+    float scale = clamp(dropSize, 0.35, 1.55);
+    GE_SurfaceBeadField t1 = GE_EvalSurfaceBeadTier(surfaceCoord * 53.0, pixel * 53.0, true,
+        19.0, intensity * 0.39, scale, downDir2D, tiltFactor, 0.0424, 0.159, 1.0);
+    GE_SurfaceBeadField t2 = GE_EvalSurfaceBeadTier(surfaceCoord * 127.0, pixel * 127.0, true,
+        53.0, intensity * 0.68, scale, downDir2D, tiltFactor * 0.32, 0.0381, 0.1651, 0.85);
+    GE_SurfaceBeadField t3 = GE_EvalSurfaceBeadTier(surfaceCoord * 269.0, pixel * 269.0, true,
+        107.0, intensity * 0.87, scale, downDir2D, 0.0, 0.033625, 0.1614, 0.65);
 
     outField.normalSlope = t1.normalSlope + t2.normalSlope * 0.78 + t3.normalSlope * 0.55;
     outField.coverage = clamp(max(t1.coverage, max(t2.coverage, t3.coverage)), 0.0, 1.0);
@@ -137,7 +139,7 @@ vec3 GE_SurfaceRainBeads(vec2 worldSurface, vec2 cellsPerMeter, float salt, floa
     vec2 p = worldSurface * cellsPerMeter;
     float footprint = max(length(dFdx(p)), length(dFdy(p)));
     GE_SurfaceBeadField tier = GE_EvalSurfaceBeadTier(
-        p, footprint, cellsPerMeter, salt, intensity, dropSize, vec2(0.0, -1.0), 0.2, 0.13, 0.24, 1.0);
+        p, footprint, false, salt, intensity, dropSize, vec2(0.0, -1.0), 0.2, 0.13, 0.24, 1.0);
     return vec3(tier.normalSlope, tier.coverage);
 }
 #endif

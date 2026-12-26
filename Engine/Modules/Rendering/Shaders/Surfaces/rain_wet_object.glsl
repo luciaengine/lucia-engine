@@ -51,7 +51,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         vec2 id = vec2(lane, float(layer) * 31.0);
         float seed = GE_RainHash(id + 13.0);
         float center = (lane + 0.12 + seed * 0.76) * spacing;
-        float width = max(mix(0.0025, 0.009, GE_RainHash(id + 27.0)) * dropSize, pixelWidth);
+        float radius = mix(0.0008, 0.0032, GE_RainHash(id + 27.0)) * dropSize;
+        float width = max(radius, pixelWidth);
         float across = (horizontal - center) / width;
         float column = exp(-across * across);
         if (column < 0.001)
@@ -69,7 +70,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             float length = mix(0.12, 0.65, GE_RainHash(beadId + motion.cycle + 5.0));
             float trail = smoothstep(-0.015, 0.025, aboveHead) *
                           (1.0 - smoothstep(length * 0.4, length, aboveHead));
-            float bead = exp(-pow(aboveHead / (0.035 * dropSize), 2.0));
+            float headOffset = aboveHead / max(2.4 * radius, pixelWidth);
+            float bead = exp(-headOffset * headOffset);
             if (trail == 0.0 && bead < 0.001)
                 continue;
             // Points above the moving head were wetted earlier. Their trace
@@ -83,7 +85,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             // the substrate. The bead has a rounded head and a raised meniscus.
             film += (dryingColumn * trail * remaining + column * bead) * enabled;
             waterSlope += vec2(across * (dryingColumn * trail * remaining * 0.6 + column * bead),
-                               (aboveHead / (0.035 * dropSize)) * column * bead) * enabled;
+                               headOffset * column * bead) * enabled;
         }
     }
     float moisture = side * clamp(Props.rainIntensity * weather.w, 0.0, 1.0) * Props.runoffStrength;
@@ -100,10 +102,17 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 relBeadUV = top ? sIn.positionRelWS.xz : relSurface;
     float beadWetness = mix(weather.w, damp, Light.uClimate.w) * smoothstep(-0.2, 0.0, n.y + 0.1);
     vec2 downDir2D = top ? vec2(0.25, -0.96) : vec2(0.0, -1.0);
+    // Keep falling streak size independent from the surface bead preset.
+    float surfaceSize = Light.uRainElevation.z > 0.0 ? Light.uRainElevation.z : 1.0;
+    float beadScale = pow(dropSize * surfaceSize, 0.28);
+    // Uneven adhesion and freshly swept paths break up otherwise uniform coverage.
+    float retention = smoothstep(0.12, 0.75, GE_PuddleNoise(beadUV * 7.3));
+    beadWetness *= mix(0.36, 1.0, retention) * (1.0 - film);
     GE_SurfaceBeadField beads = GE_SurfaceRainBeadsRich(
-        beadUV, relBeadUV, downDir2D, side, Props.rainIntensity * beadWetness, dropSize);
+        beadUV, relBeadUV, downDir2D, side, Props.rainIntensity * beadWetness, beadScale);
     o.baseColor *= 1.0 - beads.contactShadow * 0.28;
-    o.baseColor *= 1.0 + beads.internalCaustic * 0.34;
+    float sharpness = clamp(Light.uRainElevation.w - 1.0, 0.0, 1.0);
+    o.baseColor *= 1.0 + beads.internalCaustic * mix(0.35, 0.92, sharpness);
     film = max(film, beads.coverage);
     slope += beads.normalSlope;
     float puddleMask = smoothstep(0.15, 0.7, damp) * smoothstep(0.5, 0.85, n.y);
@@ -122,10 +131,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.clearCoatIor = 1.333;
     o.clearCoatRoughness = mix(0.06, 0.015, beads.coverage);
     o.coatNormalWS = waterNormal;
-    o.coatDarkening = 0.15;
+    o.coatDarkening = mix(0.15, 0.035, beads.coverage);
 #ifdef GE_CLEARCOAT_ENABLED
     o.roughness = mix(o.roughness, o.roughness * 0.75, wet);
-#ifndef GE_COAT_NORMAL_ENABLED
+#ifdef GE_COAT_NORMAL_ENABLED
+    // Approximate the shift in the reflected environment seen through a curved water layer.
+    o.normalWS = normalize(mix(n, waterNormal, o.metallic * beads.coverage * mix(0.18, 0.48, sharpness)));
+#else
     o.normalWS = waterNormal;
 #endif
 #else
