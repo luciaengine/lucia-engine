@@ -8,12 +8,12 @@
   <UIElement class="procgen-worlds-scroll-host">
     <ScrollView id="ProcgenWorldsScroll" class="inspector-scrollview">
       <UIElement id="ProcgenWorldsContent" class="procgen-worlds-content">
-        <Foldout title="Sample · Island and Ice Planet" expanded="true">
+        <Foldout class="rp-foldout" title="Sample · Island and Ice Planet" expanded="true">
           <UIElement class="procgen-worlds-sample" tooltip="Illustration of the sample settings. Changes appear in the statistics below." />
           <Label id="ProcgenWorldsSubtitle" class="procgen-worlds-subtitle" text="Raise the sea level to shrink the island. Adjust polar ice to change the planet." />
           <Button id="ProcgenWorldsResetButton" class="small secondary" text="Restore Sample Settings" tooltip="Restore the original generator settings. Keep object overrides and the current scene." />
         </Foldout>
-        <Foldout title="Current statistics" expanded="false">
+        <Foldout class="rp-foldout" title="Current statistics" expanded="false">
           <UIElement class="procgen-worlds-metrics-card">
             <Label id="ProcgenWorldsMetricsWorld" class="procgen-worlds-metric-line" text="World Map: 0.0% ocean | 0 biomes | 0 regions | 0 rivers" />
             <Label id="ProcgenWorldsMetricsPlanet" class="procgen-worlds-metric-line" text="Planet: 0 verts | 0.0% ocean | 0.0% ice | seam delta 0.0000" />

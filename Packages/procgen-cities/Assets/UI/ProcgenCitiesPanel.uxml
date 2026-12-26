@@ -7,12 +7,12 @@
   <UIElement class="procgen-cities-scroll-host">
     <ScrollView id="ProcgenCitiesScroll" class="inspector-scrollview">
       <UIElement id="ProcgenCitiesContent" class="procgen-cities-content">
-        <Foldout title="Sample · Downtown" expanded="true">
+        <Foldout class="rp-foldout" title="Sample · Downtown" expanded="true">
           <UIElement class="procgen-cities-sample" tooltip="Illustration of the sample settings. Changes appear in the statistics below." />
           <Label id="ProcgenCitiesSubtitle" class="procgen-cities-subtitle" text="Drive the outer circuit or turn into downtown at four junctions. Adjust Radial Blend to curve the streets." />
           <Button id="ProcgenCitiesResetButton" class="small secondary" text="Restore Sample Settings" tooltip="Restore the original generator settings. Keep object overrides and the current scene." />
         </Foldout>
-        <Foldout title="Current statistics" expanded="false">
+        <Foldout class="rp-foldout" title="Current statistics" expanded="false">
           <UIElement class="procgen-cities-metrics-card">
             <Label id="ProcgenCitiesMetricsRoads" class="procgen-cities-metric-line" text="Roads: 0 segments, 0 intersections" />
             <Label id="ProcgenCitiesMetricsBlocks" class="procgen-cities-metric-line" text="Urban: 0 blocks, 0 lots, 0 buildings" />

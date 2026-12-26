@@ -7,12 +7,12 @@
   <UIElement class="procgen-scroll-host">
     <ScrollView id="ProcgenScroll" class="inspector-scrollview">
       <UIElement id="ProcgenContent" class="procgen-content">
-        <Foldout title="Sample · The Vault" expanded="true">
+        <Foldout class="rp-foldout" title="Sample · The Vault" expanded="true">
           <UIElement class="procgen-sample" tooltip="Illustration of the sample settings. Changes appear in the statistics below." />
           <Label id="ProcgenSubtitle" class="procgen-subtitle" text="Follow the rooms from the green entrance to the red exit. Try Cavern for a different layout." />
           <Button id="ProcgenResetButton" class="small secondary" text="Restore Sample Settings" tooltip="Restore the original generator settings. Keep object overrides and the current scene." />
         </Foldout>
-        <Foldout title="Current statistics" expanded="false">
+        <Foldout class="rp-foldout" title="Current statistics" expanded="false">
           <UIElement class="procgen-metrics-card">
             <Label id="ProcgenMetricsDungeon" class="procgen-metric-line" text="Dungeon: --" />
             <Label id="ProcgenMetricsSolvers" class="procgen-metric-line" text="WFC: -- | Markov: --" />
