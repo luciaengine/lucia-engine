@@ -73,7 +73,7 @@ DungeonSceneSpawnReport ExecuteDungeonSpawn(const ProcgenDungeonsSettings& setti
     if (!world)
         return {};
     auto& am = EngineCore::GetInstance().GetAssetManager();
-    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "ProcgenDungeons";
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Procedural" / "ProcgenDungeons";
     const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
         Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
     };
@@ -259,7 +259,7 @@ ProcgenDungeonsPanel::~ProcgenDungeonsPanel()
 void ProcgenDungeonsPanel::OnLayoutBound()
 {
     MountScrollContent(FindById<ScrollView>("ProcgenScroll"_sid).Get(),
-                       FindById<UIElement>("ProcgenFields"_sid).Get());
+                       FindById<UIElement>("ProcgenContent"_sid).Get());
 
     if (auto* generateButton = FindById<Button>("ProcgenGenerateButton"_sid).Get())
         generateButton->SetOnClick([this](UIEvent&) { GenerateInScene(); });
@@ -272,7 +272,7 @@ void ProcgenDungeonsPanel::OnLayoutBound()
         resetButton->SetOnClick([this](UIEvent&) {
             ProcgenDungeonsSettings defaults;
             defaults.Sanitize();
-            ApplyImmediateEdit("Reset Procgen Dungeons Defaults", defaults);
+            ApplyImmediateEdit("Restore The Vault Settings", defaults);
             PostSafeAction([alive = m_Alive, this] {
                 if (alive && *alive)
                     RebuildControls();
@@ -466,8 +466,8 @@ void ProcgenDungeonsPanel::RebuildControls()
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
 
-    BuildSceneOutputSection(*fields);
     BuildDungeonSection(*fields);
+    BuildSceneOutputSection(*fields);
     BuildSolverSection(*fields);
     BuildPreviewSection(*fields);
     RefreshMetrics();
@@ -543,7 +543,7 @@ void ProcgenDungeonsPanel::BuildSceneOutputSection(UIElement& fields)
 void ProcgenDungeonsPanel::BuildDungeonSection(UIElement& fields)
 {
     UIElement& body = AddSection(fields, "Dungeon Generator");
-    AddHintLine(body, "Clean-room BSP rooms, Poisson + Delaunay/MST + A* corridors, and cellular-automata caverns with guaranteed connectivity.");
+    AddHintLine(body, "Choose a room layout or a cavern. Increase Loop Ratio for more routes between rooms.");
 
     const std::vector<Dropdown::Option> modeOptions = {
         {"0", std::string(DungeonModeLabel(DungeonMode::BspRooms))},

@@ -16,6 +16,7 @@ struct RoadNode
     float Elevation = 0.0f;
     bool IsIntersection = false;
     std::vector<std::uint32_t> SegmentIds;
+    Mathematics::Vector2 CircuitRight{0.0f, 0.0f};
 };
 
 struct RoadSegment
@@ -25,6 +26,7 @@ struct RoadSegment
     std::uint32_t EndNode = 0;
     RoadTier Tier = RoadTier::Local;
     bool OneWay = false;
+    bool Circuit = false;
 };
 
 struct RoadGraph
@@ -66,6 +68,8 @@ RoadGraph GenerateRoadNetwork(
     const RoadFieldParams& params,
     std::uint32_t seed,
     const TerrainQuery& terrain = {});
+
+void AddRaceCircuit(RoadGraph& graph, float worldRadius);
 
 // Splits crossing segments and snaps/merges close nodes within snapRadius.
 void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius);

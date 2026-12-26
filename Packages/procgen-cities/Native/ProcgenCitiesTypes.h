@@ -493,6 +493,7 @@ struct ModularAssemblyParams
 struct CitySettings
 {
     std::uint32_t Seed = 2026u;
+    bool RaceCircuit = false;
     RoadFieldParams Roads;
     BlockLotParams Lots;
     LaneGraphParams Lanes;

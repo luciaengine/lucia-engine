@@ -5,6 +5,7 @@ set(PROCGEN_CITIES_CORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/BlockLotFiller.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/LaneGraph.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/BuildingGrammar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/CityTextures.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/IrregularQuadGrid.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/ModularAssembly.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenCitiesPipeline.cpp"
