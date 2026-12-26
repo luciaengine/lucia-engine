@@ -247,11 +247,41 @@ struct SnowVolume
             }
     }
 
+    static constexpr float threshold = 1.18f;
+
+    // Opposite occupied corners on a voxel face would put four triangles on
+    // one edge. Join the pair through the better-supported empty corner and
+    // revisit its neighbors. Each sample can cross the threshold only once.
+    void ResolveDiagonals()
+    {
+        const int stride[] = {1, Width, Width * Height};
+        std::vector<int> pending;
+        for (int i = 0; i < static_cast<int>(Field.size()); ++i)
+            if (Field[i].Weight >= threshold)
+                pending.push_back(i);
+        while (!pending.empty())
+        {
+            const int i = pending.back();
+            pending.pop_back();
+            for (int d = 0; d < 3; ++d)
+                for (int a : {-stride[d], stride[d]})
+                    for (int b : {-stride[(d + 1) % 3], stride[(d + 1) % 3]})
+                    {
+                        if (Field[i + a].Weight >= threshold || Field[i + b].Weight >= threshold || Field[i + a + b].Weight < threshold)
+                            continue;
+                        const int fill = Field[i + a].Weight > Field[i + b].Weight ? i + a : i + b;
+                        const auto& opposite = Field[i + a + b];
+                        Field[fill].Weight = threshold + 0.02f;
+                        Field[fill].Moment = (Field[i].Moment + opposite.Moment) * (Field[fill].Weight / (Field[i].Weight + opposite.Weight));
+                        pending.push_back(fill);
+                    }
+        }
+    }
+
     void Extract(CoverBuilder& cover) const
     {
         // Surface nets: share one vertex per intersected cell. An edge that
         // changes sign connects the four surrounding cells in cyclic order.
-        constexpr float threshold = 1.18f;
         const int stride[] = {1, Width, Width * Height};
         const int offset[] = {0, 1, Width, Width + 1, stride[2], stride[2] + 1, stride[2] + Width, stride[2] + Width + 1};
         std::vector<uint32> ids(Field.size());
@@ -389,6 +419,7 @@ Mesh BuildSnowCover(const Mesh& source, const Mathematics::Matrix3x3& basis, boo
             }
     }
     volume.Accumulate(foliage);
+    volume.ResolveDiagonals();
     volume.Extract(cover);
     cover.Smooth();
     if (foliage && cover.Result.Vertices.size() < 120000)
