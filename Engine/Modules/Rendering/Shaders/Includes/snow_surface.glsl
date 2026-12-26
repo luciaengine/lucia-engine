@@ -1,6 +1,7 @@
 #ifndef GE_SNOW_SURFACE
 #define GE_SNOW_SURFACE
 #include "snow_relief.glsl"
+#include "snow_crystal.glsl"
 #include "water_weather.glsl"
 
 // Each seed grows a curved blade with paired ribs and finer needles.
@@ -50,11 +51,20 @@ float GE_SnowFrost(vec2 uv, float growth)
     float mist = warp.x * 0.48 + GE_SnowNoise(uv * 24.0) * 0.32 + GE_SnowNoise(uv * 105.0) * 0.2;
     vec2 q = mat2(2.9, 1.4, -1.05, 2.18) * uv + 0.19 * warp + 5.8;
     float crystal = GE_FrostFern(q) + 0.74 * GE_FrostFern(mat2(1.7,-1.2,1.2,1.7) * q + 0.4);
+    // Sparse independent nuclei leave pockets of clear glass between clusters.
+    vec2 lattice = mat2(8.7, 3.5, -2.6, 6.5) * uv + 0.28 * warp;
+    vec2 cell = floor(lattice);
+    float seed = GE_SnowHash(cell + 48.0);
+    vec2 jitter = vec2(GE_SnowHash(cell), GE_SnowHash(cell + 17.0)) - 0.5;
+    float radius = 0.09 + 0.32 * seed * seed;
+    vec2 offset = (fract(lattice) - 0.5 - jitter * (0.96 - radius * 2.0)) / radius;
+    float star = GE_SnowCrystal(offset, seed * 5.0, seed, 0.038);
+    crystal += star * smoothstep(0.23, 0.57, mist);
     float front = growth * 0.53 + 0.29 * (mist - 0.5) + 0.075 * crystal;
     float layer = 1.0 - smoothstep(front - 0.10, front + 0.025, edge);
     float grain = GE_SnowNoise(uv * 430.0);
     return smoothstep(0.0, 0.09, growth) * layer
-         * clamp(0.07 + 0.62 * mist + 0.94 * crystal + 0.2 * grain, 0.0, 1.0);
+         * clamp(0.13 + 0.67 * mist + 0.94 * crystal + 0.2 * grain, 0.0, 1.0);
 }
 
 void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float dist, out float sparkle)
@@ -80,6 +90,9 @@ void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float 
     float facing = smoothstep(0.26, 0.81, o.normalWS.y);
 #ifdef GE_SURFACE_ALPHA_TO_COVERAGE
     facing = max(facing, 0.62);
+#endif
+#ifdef GE_SNOW_FOLIAGE
+    facing *= smoothstep(0.47, 0.91, GE_SnowNoise(world.xz * 4.3 + world.y)) * 0.52;
 #endif
     float exposure = 1.0;
     if (Light.uRainFootprint.z > Light.uRainFootprint.x)

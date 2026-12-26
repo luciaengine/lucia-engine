@@ -1,6 +1,7 @@
 #include "ECSModules/Rendering/Systems/RegisterRenderingSystems.h"
 #include "ECS/SystemScheduling.h"
 #include "Engine/Weather/WeatherSystem.h"
+#include "ECSModules/Rendering/Systems/SnowCoverSystem.h"
 
 #include "ECSModules/Rendering/Systems/GamepadCameraControllerSystem.h"
 #include "ECSModules/Rendering/Systems/AnimationEventCollectorSystem.h"
@@ -215,6 +216,8 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
         {kHierarchyLate, kMorph, kHlodSelect, kMeshImpostor, kNativePostSimulation, kFarPlacement, "ParticleSimulation",
          "Trail3D", kSurfaceAging, "SurfaceBlendBridge", kSkyEnv, OptionalDependency(kClusterPrepare)},
         renderServices, particles);
+
+    schedule.Add<SnowCoverSystem>("SnowCover", SystemPhase::Extraction, 7, {kExtract}, renderServices);
 
     // Material mip streaming orders its steps by the instance rows that extraction wrote this frame.
     schedule.Add<MaterialMipDemandSystem>("MaterialMipDemand", SystemPhase::Extraction, 7, {kExtract}, renderServices);

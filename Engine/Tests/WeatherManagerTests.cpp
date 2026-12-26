@@ -1,3 +1,4 @@
+#include "Engine/Weather/SnowGeometry.h"
 #include "Engine/Weather/Snowpack.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "PhysicsECS/Components/CharacterController.h"
@@ -478,4 +479,37 @@ TEST(GlobalSnow, TracksFollowGroundedStrideAndResetOnDisable)
     EXPECT_EQ(extraction.Extract(world, 0.1f, volume.GetHandle()).Cover.x, 0);
     volume.GetForWrite<Components::SnowEffect>()->Enabled = true;
     EXPECT_EQ(extraction.Extract(world, 0.1f, volume.GetHandle()).Optics.z, 0);
+}
+
+TEST(GlobalSnow, CapsRaiseTheProfileAndDoNotCrossAirBetweenLedges)
+{
+    Mesh source;
+    for (float x : {0.0f, 2.0f})
+    {
+        const auto start = static_cast<uint32>(source.Vertices.size());
+        for (const auto& v : {Vertex{{x, 0, 0}}, Vertex{{x+1, 0, 0}}, Vertex{{x+1, 0.2f, 1}}, Vertex{{x, 0.2f, 1}}})
+            source.Vertices.push_back(v);
+        for (uint32 i : {0u, 2u, 1u, 0u, 3u, 2u})
+            source.Indices.push_back(start + i);
+    }
+    const auto cap = Engine::BuildSnowCover(source, Mathematics::Matrix3x3::Identity(), false);
+    ASSERT_FALSE(cap.Indices.empty());
+    EXPECT_GT(cap.MaxBounds[1], 0.3f);
+    for (const auto& v : cap.Vertices)
+        EXPECT_TRUE(v.Position[0] <= 1.15f || v.Position[0] >= 1.85f);
+    for (auto index : cap.Indices)
+        ASSERT_LT(index, cap.Vertices.size());
+    const auto canopy = Engine::BuildSnowCover(source, Mathematics::Matrix3x3::Identity(), true);
+    ASSERT_FALSE(canopy.Indices.empty());
+    EXPECT_GT(canopy.MaxBounds[1], 0.2f);
+    EXPECT_LT(canopy.MinBounds[1], 0);
+    // Each connected shelf produces one closed surface (two sphere topologies).
+    EXPECT_EQ(canopy.Indices.size() / 3 + 8, 2 * canopy.Vertices.size());
+    EXPECT_EQ(canopy.Color0.size(), 4 * canopy.Vertices.size());
+    for (auto index : canopy.Indices)
+        ASSERT_LT(index, canopy.Vertices.size());
+    for (auto& vertex : source.Vertices)
+        vertex.Position[1] = 3.0f * vertex.Position[2];
+    EXPECT_TRUE(Engine::BuildSnowCover(source, Mathematics::Matrix3x3::Identity(), false).Indices.empty());
+    EXPECT_TRUE(Engine::BuildSnowCover({}, Mathematics::Matrix3x3::Identity(), false).Indices.empty());
 }

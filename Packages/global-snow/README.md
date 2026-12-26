@@ -19,7 +19,9 @@ Alternatively, drag one prefab from the Global Snow & Ice package into the scene
 
 ## Coverage
 
-Planar CBT terrain gains geometric height. Fine tread detail depends on terrain vertex density. Other opaque Standard PBR surfaces receive a shaded snow layer on upward-facing areas. Use rain shelters to keep covered areas dry. A pane needs transmission for frost. Custom and unlit shaders may need their own weather response.
+Planar CBT terrain gains geometric height. Fine tread detail depends on terrain vertex density. Nearby generated trees and opaque imported meshes gain temporary snow geometry above 1.2 cm of accumulation. Snow follows the mesh in world space. Upper foliage intercepts more snow and steep rock faces shed it. The geometry is visual only, uses the resting mesh, and does not change collision or save into the scene.
+
+The system considers up to 32 receivers within 48 m of a camera and builds up to two covers per frame. Skinned models, flat planes, and meshes spanning 32 m or more use only their material response. Other opaque Standard PBR surfaces receive a shaded snow layer on upward-facing areas. Use rain shelters to keep covered areas dry. A pane needs transmission for frost. Custom and unlit shaders may need their own weather response.
 
 Fully frozen shallow water stops waves and rejects splashes. Ocean waves flatten visually. The effect leaves physics collision shapes unchanged. Add gameplay colliders separately for walkable ice.
 

@@ -219,6 +219,8 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/OceanDepthCacheBaker.cpp
 	Source/Engine/Rendering/WindVolumeResolver.cpp
     Source/Engine/Weather/Snowpack.cpp
+    Source/Engine/Weather/SnowGeometry.cpp
+    Source/Engine/Rendering/Systems/SnowCoverSystem.cpp
 	Source/Engine/Rendering/ShaderGraphMaterial.cpp
 	Source/Engine/Rendering/MaterialShaderPackageBuilder.cpp
 	Source/Engine/Rendering/ProjectMaterialPrewarmService.cpp

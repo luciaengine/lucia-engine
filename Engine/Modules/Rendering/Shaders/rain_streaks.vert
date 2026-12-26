@@ -84,7 +84,7 @@ void main()
         const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
         vCoord = quad[gl_VertexIndex % 6];
         vShape = vec4(pixels, 0.0, coverage * fade * min(1.0, radius*radius/(pixels*pixels)), clip.w);
-        vEffect = vec4(blur, 3.0, phase + t * (seed - 0.5), 1.0);
+        vEffect = vec4(blur, 3.0, phase + t * (seed - 0.5), seed);
         vFragViewDist = clip.w;
         clip.xy += vCoord * (2.0 * pixels / dims) * clip.w;
         gl_Position = clip;
