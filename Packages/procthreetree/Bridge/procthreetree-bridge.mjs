@@ -806,9 +806,15 @@ function extractGeometry(geo, isFoliage) {
     geo.computeVertexNormals()
     normals.set(geo.attributes.normal.array)
   }
-  const uvs = geo.attributes.uv
-    ? new Float32Array(geo.attributes.uv.array)
-    : new Float32Array(count * 2)
+  const uv = geo.attributes.uv
+  const uvs = uv && !uv.normalized ? new Float32Array(uv.array) : new Float32Array(count * 2)
+  // Hanging plants store atlas coordinates as normalized unsigned shorts.
+  if (uv?.normalized) {
+    for (let i = 0; i < count; i++) {
+      uvs[i * 2] = uv.getX(i)
+      uvs[i * 2 + 1] = uv.getY(i)
+    }
+  }
 
   // Pack UV1 and extraParams so native GLSL shaders match upstream attributes cleanly:
   // Wood: uv1 = joint.xy, extraParams = (joint.z, youngSkin, rootPin, 0)

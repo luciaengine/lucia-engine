@@ -123,6 +123,8 @@ test('describes a tree from English text using local BERT-Tiny model', () => {
 test('climbing vines start at the foot and respond to height and spread', () => {
   const grow = options => bridge.generateHangingPlant({ height: 6, seed: 42, climb: 4, ...options })
   const tall = grow({})
+  assert.ok(tall.foliage.uvs.every(v => v >= 0 && v <= 1))
+  assert.ok(tall.foliage.uvs.some(v => v > 0 && v < 1))
   assert.ok(tall.bounds.min[1] < 0.3)
   assert.ok(tall.bounds.max[1] > grow({ climb: 1 }).bounds.max[1] + 1)
   assert.notDeepEqual(tall.bounds, grow({ spread: 0.3 }).bounds)
