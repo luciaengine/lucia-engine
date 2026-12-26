@@ -32,7 +32,7 @@ struct StylizedRenderingEditorRegistrar
         panel.AssetSourceAlias = StylizedRenderingPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = StylizedRenderingPanel::kLayoutAssetPath;
         panel.StyleAssetPath = StylizedRenderingPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeStylizedRenderingPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

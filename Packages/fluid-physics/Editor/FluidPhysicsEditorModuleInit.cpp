@@ -31,7 +31,7 @@ struct FluidPhysicsEditorModuleRegistrar
         panel.LayoutAssetPath = FluidPhysicsPanel::kLayoutAssetPath;
         panel.StyleAssetPath = FluidPhysicsPanel::kStyleAssetPath;
         panel.DefaultDockAnchorPanelId = "SceneView";
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeFluidPhysicsPanel;
         GameEngine::Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

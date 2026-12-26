@@ -33,7 +33,7 @@ struct ActiveRagdollEditorModuleRegistrar
         panel.LayoutAssetPath = ActiveRagdollPanel::kLayoutAssetPath;
         panel.StyleAssetPath = ActiveRagdollPanel::kStyleAssetPath;
         panel.DefaultDockAnchorPanelId = "Inspector";
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeActiveRagdollPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

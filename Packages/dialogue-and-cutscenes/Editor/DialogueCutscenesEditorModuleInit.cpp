@@ -32,7 +32,7 @@ struct DialogueCutscenesEditorRegistrar
         panel.AssetSourceAlias = DialogueCutscenesPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = DialogueCutscenesPanel::kLayoutAssetPath;
         panel.StyleAssetPath = DialogueCutscenesPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeDialogueCutscenesPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

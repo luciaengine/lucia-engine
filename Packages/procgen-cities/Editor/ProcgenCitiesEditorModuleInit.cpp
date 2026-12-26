@@ -32,7 +32,7 @@ struct ProcgenCitiesEditorRegistrar
         panel.AssetSourceAlias = ProcgenCitiesPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = ProcgenCitiesPanel::kLayoutAssetPath;
         panel.StyleAssetPath = ProcgenCitiesPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeProcgenCitiesPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

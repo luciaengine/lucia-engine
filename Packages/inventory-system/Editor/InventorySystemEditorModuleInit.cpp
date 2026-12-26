@@ -32,7 +32,7 @@ struct InventorySystemEditorRegistrar
         panel.AssetSourceAlias = InventorySystemPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = InventorySystemPanel::kLayoutAssetPath;
         panel.StyleAssetPath = InventorySystemPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeInventorySystemPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

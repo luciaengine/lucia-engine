@@ -32,7 +32,7 @@ struct VoxelWorldEditorRegistrar
         panel.AssetSourceAlias = VoxelWorldPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = VoxelWorldPanel::kLayoutAssetPath;
         panel.StyleAssetPath = VoxelWorldPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeVoxelWorldPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

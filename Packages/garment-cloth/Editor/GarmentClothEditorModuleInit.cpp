@@ -32,7 +32,7 @@ struct GarmentClothEditorRegistrar
         panel.AssetSourceAlias = GarmentClothPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = GarmentClothPanel::kLayoutAssetPath;
         panel.StyleAssetPath = GarmentClothPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeGarmentClothPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

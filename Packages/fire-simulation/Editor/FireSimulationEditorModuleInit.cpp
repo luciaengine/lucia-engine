@@ -57,7 +57,7 @@ struct FireSimulationEditorModuleRegistrar
         panel.AssetSourceAlias = FireSimulationPanel::kAssetAlias;
         panel.LayoutAssetPath = FireSimulationPanel::kLayoutAssetPath;
         panel.StyleAssetPath = FireSimulationPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = []() {
             auto created = std::make_unique<FireSimulationPanel>();
             s_EditorPlugin.SetPanel(UIElement::MakeWeakRef(created.get()));

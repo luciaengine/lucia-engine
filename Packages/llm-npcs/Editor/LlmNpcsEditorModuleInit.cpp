@@ -32,7 +32,7 @@ struct LlmNpcsEditorRegistrar
         panel.AssetSourceAlias = LlmNpcsPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = LlmNpcsPanel::kLayoutAssetPath;
         panel.StyleAssetPath = LlmNpcsPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeLlmNpcsPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

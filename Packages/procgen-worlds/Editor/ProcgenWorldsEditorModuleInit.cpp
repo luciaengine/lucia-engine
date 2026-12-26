@@ -32,7 +32,7 @@ struct ProcgenWorldsEditorRegistrar
         panel.AssetSourceAlias = ProcgenWorldsPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = ProcgenWorldsPanel::kLayoutAssetPath;
         panel.StyleAssetPath = ProcgenWorldsPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeProcgenWorldsPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

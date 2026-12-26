@@ -32,7 +32,7 @@ struct BotanicalGrowthEditorRegistrar
         panel.AssetSourceAlias = BotanicalGrowthPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = BotanicalGrowthPanel::kLayoutAssetPath;
         panel.StyleAssetPath = BotanicalGrowthPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeBotanicalGrowthPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

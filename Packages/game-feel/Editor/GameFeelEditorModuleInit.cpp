@@ -32,7 +32,7 @@ struct GameFeelEditorRegistrar
         panel.AssetSourceAlias = GameFeelPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = GameFeelPanel::kLayoutAssetPath;
         panel.StyleAssetPath = GameFeelPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeGameFeelPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

@@ -32,7 +32,7 @@ struct GameplayAbilitiesEditorRegistrar
         panel.AssetSourceAlias = GameplayAbilitiesPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = GameplayAbilitiesPanel::kLayoutAssetPath;
         panel.StyleAssetPath = GameplayAbilitiesPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeGameplayAbilitiesPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

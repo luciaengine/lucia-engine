@@ -32,7 +32,7 @@ struct SdfAndProcgeoEditorRegistrar
         panel.AssetSourceAlias = SdfAndProcgeoPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = SdfAndProcgeoPanel::kLayoutAssetPath;
         panel.StyleAssetPath = SdfAndProcgeoPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeSdfAndProcgeoPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

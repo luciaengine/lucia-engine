@@ -32,7 +32,7 @@ struct HydrologyRiversEditorRegistrar
         panel.AssetSourceAlias = HydrologyRiversPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = HydrologyRiversPanel::kLayoutAssetPath;
         panel.StyleAssetPath = HydrologyRiversPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeHydrologyRiversPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 

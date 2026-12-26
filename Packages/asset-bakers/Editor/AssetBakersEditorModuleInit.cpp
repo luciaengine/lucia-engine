@@ -32,7 +32,7 @@ struct AssetBakersEditorRegistrar
         panel.AssetSourceAlias = AssetBakersPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = AssetBakersPanel::kLayoutAssetPath;
         panel.StyleAssetPath = AssetBakersPanel::kStyleAssetPath;
-        panel.ShowOnTopToolbarByDefault = true;
+        panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeAssetBakersPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 
