@@ -66,7 +66,7 @@ kShaderPortNotices = {
                                     "Engine/Modules/Rendering/Shaders/Water/*"),
     "Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE": (
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_*",),
-    "Packages/fidelityfx-dof/LICENSE.txt": ("Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_*.comp",),
+    "Packages/depth-of-field/LICENSE.txt": ("Packages/depth-of-field/Assets/Shaders/ffx_dof_*.comp",),
     "ThirdParty/BendScreenSpaceShadows/LICENSE.txt": (
         "Engine/Modules/Rendering/Shaders/ScreenSpaceShadows/screen_space_shadow.comp",),
     "ThirdParty/FidelityFX-Denoiser/LICENSE.txt": (

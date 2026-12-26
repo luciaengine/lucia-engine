@@ -146,7 +146,7 @@ _ge_notice_copy(
     "${GE_NOTICES_DEST}/fbtBlend/UPDATE-NOTES.md")
 
 _ge_notice_copy(
-    "${GE_SOURCE_DIR}/Packages/fidelityfx-dof/LICENSE.txt"
+    "${GE_SOURCE_DIR}/Packages/depth-of-field/LICENSE.txt"
     "${GE_NOTICES_DEST}/AMD-FidelityFX-DoF/LICENSE.txt")
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/film-simulation/LICENSE.txt"

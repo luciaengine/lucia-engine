@@ -58,7 +58,7 @@ bool FidelityFXDofNode::Initialize(std::string nodeId, std::string nodeJson,
                                    std::string* outError)
 {
     m_Id = std::move(nodeId);
-    m_RequiredPackage = "fidelityfx-dof";
+    m_RequiredPackage = "depth-of-field";
     try
     {
         const auto j = nlohmann::json::parse(nodeJson);
@@ -77,6 +77,8 @@ bool FidelityFXDofNode::Initialize(std::string nodeId, std::string nodeJson,
         read("output", m_OutputKey);
         read("exposureBuffer", m_ExposureBufferKey);
         read("requiresPackage", m_RequiredPackage);
+        if (m_RequiredPackage == "fidelityfx-dof")
+            m_RequiredPackage = "depth-of-field";
         if (m_RequiredPackage.empty())
         {
             if (outError) *outError = "FidelityFXDepthOfField requiresPackage must not be empty";

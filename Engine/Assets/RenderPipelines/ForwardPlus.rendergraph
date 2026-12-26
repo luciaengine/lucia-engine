@@ -1867,7 +1867,7 @@
       "depth": "View.DepthResolved",
       "exposureBuffer": "ExposureHistory",
       "output": "HDRPhysicalDoF",
-      "requiresPackage": "fidelityfx-dof",
+      "requiresPackage": "depth-of-field",
       "type": "FidelityFXDepthOfField"
     },
     {

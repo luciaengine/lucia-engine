@@ -131,7 +131,7 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
                                     "fs": "volumetric_clouds_composite.frag"},
     "volumetric_clouds_shadow": {"cs": "volumetric_clouds_shadow.comp"},
     "volumetric_clouds_panorama": {"cs": "volumetric_clouds_panorama.comp"},
-    # FidelityFX depth of field (Packages/fidelityfx-dof): requested by
+    # Depth of field (Packages/depth-of-field): requested by
     # FidelityFXDofNode, active only when the package is mounted. The node
     # degrades to passthrough with one warning per missing stage, so a cook
     # failure here costs the effect, not the graph.

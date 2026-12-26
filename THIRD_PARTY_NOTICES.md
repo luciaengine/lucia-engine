@@ -351,7 +351,7 @@ the upstream license is staged at `Compositor.app/Contents/Resources/Upstream-LI
 
 ## AMD FidelityFX (Depth of Field, Lens, and Denoiser)
 
-- **Depth of Field (`Packages/fidelityfx-dof/`):** Derived from AMD FidelityFX SDK under the MIT License. See [`Packages/fidelityfx-dof/LICENSE.txt`](Packages/fidelityfx-dof/LICENSE.txt).
+- **Depth of Field (`Packages/depth-of-field/`):** Compute implementation adapted from AMD FidelityFX Depth of Field under the MIT License. See [`Packages/depth-of-field/LICENSE.txt`](Packages/depth-of-field/LICENSE.txt).
 - **Lens / Film Grain (`Packages/film-simulation/`):** Derived from AMD FidelityFX SDK under the MIT License. See [`Packages/film-simulation/LICENSE.txt`](Packages/film-simulation/LICENSE.txt).
 - **Denoiser (`ThirdParty/FidelityFX-Denoiser/`):** MIT License. See [`ThirdParty/FidelityFX-Denoiser/LICENSE.txt`](ThirdParty/FidelityFX-Denoiser/LICENSE.txt).
 

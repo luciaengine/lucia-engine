@@ -1,0 +1,9 @@
+{
+  "name": "depth-of-field",
+  "version": "1.1.4",
+  "displayName": "Depth of Field",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Blur scene geometry in front of and behind the camera focus distance with configurable focal length, aperture blades, anamorphic bokeh, and focus debug view.",
+  "assets": "Assets/"
+}

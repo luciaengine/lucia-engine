@@ -2409,7 +2409,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
         .DisplayName = "Depth of Field",
         .Description = "Physical depth of field: focus distance and f-number come from the Camera",
         .IconPath = "Icons/PostFX/DepthOfField.svg",
-        .RequiredPackage = "fidelityfx-dof",
+        .RequiredPackage = "depth-of-field",
         .FieldIO = kDepthOfFieldIO,
         .SettingsFields = kDepthOfFieldSettings,
         .Gates = kDepthOfFieldGates,

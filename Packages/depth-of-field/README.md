@@ -1,7 +1,7 @@
-# FidelityFX Depth of Field package
+# Depth of Field package
 
-This package contains GameEngine's compute implementation of the AMD
-FidelityFX Depth of Field 1.1 pipeline: half-resolution CoC-aware reduction,
+This package contains Lucia Engine's own compute implementation adapted from the
+AMD FidelityFX Depth of Field 1.1 technique: half-resolution CoC-aware reduction,
 tile classification and dilation, separate near/far ring gathers, foreground
 hole filling, and full-resolution composition.
 

@@ -1789,7 +1789,7 @@ if(EMSCRIPTEN)
 		# at best.
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/chromatic-aberration@/Packages/chromatic-aberration"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/film-simulation@/Packages/film-simulation"
-		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/fidelityfx-dof@/Packages/fidelityfx-dof"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/depth-of-field@/Packages/depth-of-field"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/package.json@/Packages/procthreetree/package.json"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Editor@/Packages/procthreetree/Assets/Editor"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders@/Packages/procthreetree/Assets/Shaders"
