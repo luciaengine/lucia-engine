@@ -916,7 +916,12 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     o.roughness = clamp(mix(openRoughness, texturedFoam ? inputs.Look.Bubbles.z : 0.5, foam), 0.0, 1.0);
     o.opacity   = 1.0;
     o.ao        = 1.0;
-    // The standard environment lobe covers only foam and paint. The open water publishes its own
+#ifdef GE_SCENE_WEATHER
+    // Frozen patches occlude the liquid body and its reflections through the same coverage as foam.
+    if (!inputs.Underwater)
+        albedoCoverage = mix(albedoCoverage, 1.0, Light.uSnowCover.w);
+#endif
+    // The standard environment lobe covers foam, paint and ice. The open water publishes its own
     // reflection weight and emitted reflection, so the environment term and SSR replace all of it.
     o.environmentSpecularCoverage = albedoCoverage;
     float openWater = 1.0 - albedoCoverage;
@@ -950,10 +955,6 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
         vec3 ice = GE_IceColor(sIn.positionWS.xz, Light.uSnowCover.x * Light.uSnowOptics.w * frozen, powder);
         o.baseColor = mix(o.baseColor, ice, frozen);
         o.normalWS = normalize(mix(o.normalWS, vec3(0,1,0), frozen));
-        o.emissive *= 1.0 - frozen;
-        o.environmentReflectionWeight *= 1.0 - frozen;
-        o.emittedReflection *= 1.0 - frozen;
-        o.environmentSpecularCoverage = mix(o.environmentSpecularCoverage, 1.0, frozen);
         o.roughness = mix(o.roughness, mix(0.23,0.78,powder), frozen);
     }
 #endif
