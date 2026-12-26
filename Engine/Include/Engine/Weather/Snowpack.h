@@ -16,6 +16,7 @@ struct alignas(16) SnowGPU
     Mathematics::Vector4 Cover{}; // depth, snowfall, frost, ice
     Mathematics::Vector4 Optics{}; // diameter, glitter, number of prints, volume weight
     std::array<Mathematics::Vector4, 24> Prints{}; // world XYZ, integer heading bin + compression in meters
+    std::array<Mathematics::Vector4, 4> Releases{}; // branch XYZ, age in seconds plus one (zero if idle)
 };
 
 class Snowpack

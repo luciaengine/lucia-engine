@@ -1,3 +1,4 @@
+#include "Engine/Weather/SnowGeometry.h"
 #include "Engine/Weather/RainShelter.h"
 
 #include "Assets/ModelAsset.h"
@@ -679,6 +680,9 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
     world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle entity, const Components::MeshRenderer& renderer, const Components::WorldTransform& pose)
         {
+            // A deposited snow cap cannot shelter the surface that supports it.
+            if (renderer.materialAssetGuid.ToGuid() == SnowCoverMaterial())
+                return;
             bool pendingModel = false;
             if (auto mesh = FindRainMesh(renderer, registry, assets, pendingModel))
                 sources.push_back({entity.Bits(), std::move(mesh), pose.ToMatrix4x4(pose.GetPosition() - Mathematics::WorldPosition{})});

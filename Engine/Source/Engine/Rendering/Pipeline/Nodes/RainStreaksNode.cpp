@@ -30,6 +30,14 @@ using namespace ::GameEngine::Rendering;
 
 namespace
 {
+bool HasBlowingSnow(const WeatherWindGPU* weather, bool wind)
+{
+    if (!weather || weather->Snow.Cover.x * weather->Snow.Optics.w <= 0.012f)
+        return false;
+    const auto& releases = weather->Snow.Releases;
+    return wind || std::any_of(releases.begin(), releases.end(), [](const auto& event) { return event.w > 0; });
+}
+
 struct RainStreakPushConstants
 {
     float shaderAnimationTime = 0.0f;
@@ -280,7 +288,8 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
     const auto* weather = ahead.Services.FindWorldWeatherWind(ahead.View.worldId);
     const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
-    const bool drawStreaks = drawSnow || streakRainIntensity > 0.0f;
+    const bool blowing = HasBlowingSnow(weather, ahead.Services.HasActiveWeatherWind(ahead.View.worldId));
+    const bool drawStreaks = drawSnow || blowing || streakRainIntensity > 0.0f;
     if (!drawStreaks && !hasWeatherContacts)
         return;
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
@@ -329,7 +338,8 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
     const auto* weather = rs.FindWorldWeatherWind(d.View.worldId);
     const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
-    const bool drawStreaks = drawSnow || streakRainIntensity > 0.0f;
+    const bool blowing = HasBlowingSnow(weather, rs.HasActiveWeatherWind(d.View.worldId));
+    const bool drawStreaks = drawSnow || blowing || streakRainIntensity > 0.0f;
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
     {
@@ -488,7 +498,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
-             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow,
+             exposure, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -516,6 +526,13 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                 if (pc.rainIntensity > 0.0f)
                 {
                     cl->SetPushConstants(pc);
+                    cl->Draw(36u, instanceCount);
+                }
+                if (blowing)
+                {
+                    auto powder = pc;
+                    powder.rainIntensity = -2.0f;
+                    cl->SetPushConstants(powder);
                     cl->Draw(36u, instanceCount);
                 }
                 if (drawSnow)

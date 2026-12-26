@@ -34,6 +34,93 @@ float ComputeDefocusPx(float viewDepth, float focalPixels)
     return blurWorld * focalPixels / max(viewDepth, 0.025);
 }
 
+// The first 128 instances carry up to four simultaneous branch releases.
+// Remaining grid cells entrain loose grains on exposed, snow-covered surfaces.
+void BlowingSnow(vec2 id, int subQuad)
+{
+    bool branch = gl_InstanceIndex < 128;
+    vec2 key = id + float(subQuad) * vec2(37.1, 21.3);
+    vec3 point;
+    float age;
+    float alpha;
+    float radius;
+    float t = pc.shaderAnimationTime;
+    float depth = RainLights.uSnowCover.x * RainLights.uSnowOptics.w;
+    if (branch)
+    {
+        vec4 event = RainLights.uSnowReleases[gl_InstanceIndex / 32];
+        if (event.w < 1.0)
+            return;
+        point = event.xyz;
+        // Anchor emission to the branch, independent of camera cell changes.
+        key = vec2(gl_InstanceIndex, subQuad) + floor(point.xz * 11.0);
+        age = event.w - 1.0 - 0.19 * GE_RainHash(key + 5.0);
+    }
+    else
+    {
+        vec2 xz = (id + vec2(GE_RainHash(key), GE_RainHash(key + 3.0))) * GE_RAIN_CELL_SIZE;
+        float surface;
+        if (!GE_RainSurfaceHeight(xz, surface))
+            return;
+        point = vec3(xz.x, surface + 0.035, xz.y);
+        age = 1.55 * fract(t / 1.55 + GE_RainHash(key + 9.0));
+    }
+    if (age < 0.0 || age > 2.1)
+        return;
+
+    GE_ResolvedWind wind = GE_ResolveWeatherWind(point, GE_DefaultWind());
+    float speed = length(wind.velocity.xz);
+    vec2 along = wind.velocity.xz / max(speed, 0.001);
+    vec2 side = vec2(-along.y, along.x);
+    float phase = GE_RainHash(key + 17.0) * 6.2831853;
+    float seed = GE_RainHash(key + 7.0);
+    float gust = cos(6.2831853 * (wind.frequency * t - dot(along, point.xz) / max(wind.gustScale, 1.0)));
+    float drift = min(speed, 12.0);
+    if (branch)
+    {
+        bool clump = seed > 0.89;
+        float scatter = 0.09 + age * (0.25 + 0.65 * seed);
+        point.xz += vec2(cos(phase), sin(phase)) * scatter
+                  + along * drift * (clump ? 0.11 : 0.34) * age * age;
+        point.y += 0.13 * cos(phase * 2.0) - (clump ? 4.9 : 1.8 + seed) * age * age;
+        radius = clump ? mix(0.022, 0.055, GE_RainHash(key + 16.0)) : 0.006 + 0.016 * seed;
+        alpha = (clump ? 0.96 : 0.85) * smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.75, 2.1, age));
+    }
+    else
+    {
+        float lift = smoothstep(1.2, 6.5, speed * (1.0 + wind.turbulence * gust));
+        if (lift < 0.01)
+            return;
+        float arc = sin(2.02683 * age);
+        point.xz += along * drift * (0.25 + 0.23 * seed) * (age - 0.78)
+                  + side * (0.14 * sin(phase + age * 4.1) + 0.08 * wind.turbulence * arc);
+        point.y += arc * (0.08 + 0.88 * seed * seed) * (0.55 + 0.45 * lift);
+        radius = 0.003 + 0.008 * GE_RainHash(key + 2.1);
+        alpha = 0.91 * lift * arc;
+    }
+    vPositionRel = point - GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    float d = length(vPositionRel - ViewParams.ge_cameraPosRel.xyz);
+    if (d >= 11.8 || GE_RainSheltered(point))
+        return;
+    vec4 clip = Project(vPositionRel);
+    if (clip.w < 0.12)
+        return;
+    vec2 dims = vec2(textureSize(uSceneColor, 0));
+    float focal = 0.5 * dims.y * abs(ViewParams.ge_proj[1][1]);
+    float blur = ComputeDefocusPx(clip.w, focal);
+    float px = radius * focal / clip.w;
+    float size = clamp(px + blur, 0.75, 22.0);
+    alpha *= smoothstep(0.012, 0.065, depth) * smoothstep(0.12, 0.75, d)
+           * (1.0 - smoothstep(8.0, 11.8, d)) * min(1.0, px * px / (size * size));
+    const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+    vCoord = quad[gl_VertexIndex % 6];
+    vShape = vec4(size, 0.0, alpha, clip.w);
+    vEffect = vec4(blur, 4.0, phase + age * 3.7, seed);
+    vFragViewDist = clip.w;
+    clip.xy += vCoord * (2.0 * size / dims) * clip.w;
+    gl_Position = clip;
+}
+
 void main()
 {
     vCoord = vec2(0.0);
@@ -48,6 +135,11 @@ void main()
     vec2 id = vec2(pc.cellMinX + gl_InstanceIndex % columns,
                    pc.cellMinZ + gl_InstanceIndex / columns);
     int subQuad = gl_VertexIndex / 6;
+    if (pc.rainIntensity < -1.5)
+    {
+        BlowingSnow(id, subQuad);
+        return;
+    }
     if (pc.rainIntensity < 0.0)
     {
         // Six independent trajectories per cell. Wrap vertically in world space, outside the visible band.
@@ -64,9 +156,14 @@ void main()
         vec2 xz = (id + vec2(GE_RainHash(key + 1.0), GE_RainHash(key + 3.0))) * GE_RAIN_CELL_SIZE;
         vec3 point = vec3(xz.x, camera.y + relativeY, xz.y);
         vec2 wind = GE_ResolveWeatherWind(point, GE_DefaultWind()).velocity.xz;
+        // Restart downwind travel behind a short fade so the flake never
+        // swims upstream when its flutter reverses.
+        float driftPhase = fract(phase * 0.159155 + 0.32 * t);
+        float windMix = smoothstep(0.1, 1.5, length(wind));
+        coverage *= mix(1.0, smoothstep(0.0, 0.09, min(driftPhase, 1.0 - driftPhase)), windMix);
         point.xz += 0.27 * vec2(sin(t * 1.1 + phase), cos(t * 1.31 + phase))
                   + 0.08 * vec2(cos(phase + t * 2.7),sin(phase + t * 2.1))
-                  - clamp(wind,vec2(-4.0),vec2(4.0)) * (0.57 * sin(phase - t * speed * 0.35));
+                  + clamp(wind,vec2(-6.0),vec2(6.0)) * (driftPhase - 0.5) * 1.45;
         float d = length(point - camera);
         if (d > 11.8 || GE_RainSheltered(point))
             return;
@@ -84,7 +181,7 @@ void main()
         const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
         vCoord = quad[gl_VertexIndex % 6];
         vShape = vec4(pixels, 0.0, coverage * fade * min(1.0, radius*radius/(pixels*pixels)), clip.w);
-        vEffect = vec4(blur, 3.0, phase + t * (seed - 0.5), 1.0);
+        vEffect = vec4(blur, 3.0, phase + t * (seed - 0.5), seed);
         vFragViewDist = clip.w;
         clip.xy += vCoord * (2.0 * pixels / dims) * clip.w;
         gl_Position = clip;

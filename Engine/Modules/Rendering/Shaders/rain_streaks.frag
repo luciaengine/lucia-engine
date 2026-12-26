@@ -1,5 +1,6 @@
 #version 450
 #include "Includes/rain_streak_params.glsl"
+#include "Includes/snow_crystal.glsl"
 layout(location = 0) noperspective in vec2 vCoord;
 layout(location = 1) flat in vec4 vShape;  // x = radiusPx, y = streakPx, z = opacity, w = viewDist
 // Relative to the render origin, the frame of ge_cameraPosRel and of the LightBuffer's posRange.
@@ -75,7 +76,14 @@ void main()
     float filterRadius = max(vShape.x, 0.45);
     float tone = 1.0;
 
-    if (kind > 2.5)
+    if (kind > 3.5)
+    {
+        float angle = atan(vCoord.y, vCoord.x) + vEffect.z;
+        float edge = 0.83 + 0.09 * sin(3.0 * angle) + 0.06 * cos(5.0 * angle);
+        alpha = (1.0 - smoothstep(0.13, edge, length(vCoord))) * vShape.z;
+        tone = 0.82 + 0.15 * vEffect.w;
+    }
+    else if (kind > 2.5)
     {
         float r = length(vCoord);
         float a = atan(vCoord.y, vCoord.x) + vEffect.z;
@@ -83,6 +91,12 @@ void main()
         float arms = smoothstep(2.0, 6.0, vShape.x) / (1.0 + blurPx);
         float falloff = mix(1.0, 0.48 + 0.5 * spokes, arms);
         alpha = (1.0 - smoothstep(0.15, falloff, r)) * vShape.z;
+        if (vShape.x > 5.0)
+        {
+            float detail = smoothstep(5.0, 14.0, vShape.x) / (1.0 + blurPx);
+            float ice = GE_SnowCrystal(vCoord, vEffect.z, vEffect.w, 1.0 / vShape.x);
+            alpha = mix(alpha, ice * vShape.z, detail);
+        }
         tone = 0.62 + 0.22 * cos(vEffect.z * 2.0);
     }
     else if (kind > 1.5)
