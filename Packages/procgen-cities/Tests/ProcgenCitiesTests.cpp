@@ -515,7 +515,7 @@ class CityDrivingTest : public testing::Test
     }
 };
 
-TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
+TEST_F(CityDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
 {
     const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-lap"));
     ECS::World world;
@@ -548,12 +548,17 @@ TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
     body.rotation = Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, std::atan2(start.x, start.y));
     Physics::VehicleSettings car;
     car.chassisBody = physics.CreateBody(body);
+    // Low chassis and short, damped suspension keep the inside tires loaded in fast bends.
     for (float z : {1.3f, -1.3f})
     {
         for (float x : {-0.85f, 0.85f})
         {
             Physics::WheelSettings wheel;
-            wheel.position = {x, -0.1f, z};
+            wheel.position = {x, 0.18f, z};
+            wheel.suspensionMinLength = 0.15f;
+            wheel.suspensionMaxLength = 0.35f;
+            wheel.suspensionFrequency = 2.8f;
+            wheel.suspensionDamping = 0.85f;
             wheel.maxSteerAngleRadians = z > 0.0f ? 0.55f : 0.0f;
             car.wheels.push_back(wheel);
         }
@@ -565,29 +570,98 @@ TEST_F(CityDrivingTest, FourWheelVehicleCompletesDowntownLap)
     const auto vehicle = physics.CreateVehicle(car);
     ASSERT_TRUE(vehicle.IsValid());
 
-    // Follow the course using only steering and throttle. Never reset the chassis during the lap.
+    // Limit corner speed by lateral acceleration, then work backward from each bend
+    // using v² = u² + 2as. Include the finish seam when planning the braking points.
+    const auto count = route.size();
+    constexpr float kCornerAcceleration = 8.2f; // m/s²
+    constexpr float kBrakingDeceleration = 4.2f;
+    std::vector<float> limits(count, 36.0f);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const auto incoming = route[i] - route[(i + count - 1) % count];
+        const auto outgoing = route[(i + 1) % count] - route[i];
+        ASSERT_GT(Length2(outgoing), 0.0f);
+        const float curvature = 2.0f * std::abs(Cross2(incoming, outgoing)) /
+            (Length2(incoming) * Length2(outgoing) * Length2(incoming + outgoing));
+        if (curvature > 0.0f)
+            limits[i] = std::min(limits[i], std::sqrt(kCornerAcceleration / curvature));
+    }
+    for (std::size_t step = 2 * count; step > 0; --step)
+    {
+        const auto i = (step - 1) % count;
+        const auto next = step % count;
+        limits[i] = std::min(limits[i], std::sqrt(limits[next] * limits[next] +
+            2.0f * kBrakingDeceleration * Length2(route[next] - route[i])));
+    }
+
+    // Only driver inputs move the car. Cross the start line at speed for a flying lap.
     std::size_t progress = 0;
-    for (int tick = 0; tick < 12000 && progress < route.size(); ++tick)
+    float steer = 0.0f;
+    float flyingSpeedSum = 0.0f;
+    float flyingPeak = 0.0f;
+    int flyingTicks = 0;
+    for (int tick = 0; tick < 7200 && progress < 2 * count; ++tick)
     {
         const auto pose = physics.GetBodyTransform(car.chassisBody);
         const Mathematics::Vector2 position(static_cast<float>(pose.position.X), static_cast<float>(pose.position.Z));
-        const auto next = route[(progress + 1) % route.size()];
-        const auto current = route[progress];
-        const auto edge = next - current;
-        const float fraction = Dot2(position - current, edge) / Dot2(edge, edge);
-        const auto closest = current + edge * Math::Clamp01(fraction);
-        ASSERT_LT(Length2(position - closest), 5.0f) << "segment " << progress << " tick " << tick;
+        const auto index = progress % count;
+        const auto next = (index + 1) % count;
+        const auto edge = route[next] - route[index];
+        const float fraction = Dot2(position - route[index], edge) / Dot2(edge, edge);
+        const auto closest = route[index] + edge * Math::Clamp01(fraction);
+        const auto velocity = physics.GetLinearVelocity(car.chassisBody);
+        const float speed = velocity.Length();
         const auto forward = pose.rotation.Rotate({0.0f, 0.0f, 1.0f});
-        const auto target = route[(progress + 3) % route.size()] - position;
-        const float steering = (target.y * forward.x - target.x * forward.z) / Length2(target);
-        const float speed = physics.GetLinearVelocity(car.chassisBody).Length();
-        const float throttle = Math::Clamp01((12.0f - speed) * 0.5f);
-        physics.SetVehicleInput(vehicle, {throttle, std::clamp(steering * 1.5f, -1.0f, 1.0f), 0.0f, 0.0f});
+
+        // Aim a constant time ahead even where the samples are unevenly spaced.
+        float ahead = std::max(7.0f, speed * 0.55f);
+        auto target = closest;
+        auto waypoint = next;
+        for (std::size_t visited = 0; visited < count; ++visited)
+        {
+            const auto delta = route[waypoint] - target;
+            const float length = Length2(delta);
+            if (length > ahead)
+            {
+                target = target + delta * (ahead / length);
+                break;
+            }
+            ahead -= length;
+            target = route[waypoint];
+            waypoint = (waypoint + 1) % count;
+        }
+        const auto aim = target - position;
+        const float steering = (aim.y * forward.x - aim.x * forward.z) / Length2(aim);
+        const float desiredSteer = std::clamp(steering * 1.3f, -1.0f, 1.0f);
+        steer += std::clamp(desiredSteer - steer, -0.025f, 0.025f);
+        const float error = std::lerp(limits[index], limits[next], Math::Clamp01(fraction)) - speed;
+        const float throttle = Math::Clamp01(0.35f + error * 0.45f);
+        const float brake = Math::Clamp01((-error - 0.78f) * 0.28f);
+
+        ASSERT_LT(Length2(position - closest), 1.5f) << "segment " << progress << " tick " << tick;
+        if (tick >= 60) // Allow one second for the initial drop onto the suspension.
+        {
+            for (unsigned wheel = 0; wheel < 4; ++wheel)
+                ASSERT_TRUE(physics.GetWheelState(vehicle, wheel).hasContact) << wheel << " at tick " << tick;
+            ASSERT_LT(std::abs(velocity.y), 0.25f) << tick;
+            ASSERT_LT(std::abs(physics.GetAngularVelocity(car.chassisBody).y), 0.6f) << tick;
+        }
+        if (progress >= count)
+        {
+            ASSERT_GT(speed, 19.0f) << tick;
+            flyingSpeedSum += speed;
+            flyingPeak = std::max(flyingPeak, speed);
+            ++flyingTicks;
+        }
+        physics.SetVehicleInput(vehicle, {throttle, steer, brake, 0.0f});
         physics.Step(1.0f / 60.0f, 1);
         if (fraction >= 1.0f)
             ++progress;
     }
-    EXPECT_EQ(progress, route.size());
+    ASSERT_EQ(progress, 2 * count);
+    ASSERT_GT(flyingTicks, 0);
+    EXPECT_GT(flyingSpeedSum / static_cast<float>(flyingTicks), 25.0f); // Average above 90 km/h.
+    EXPECT_GT(flyingPeak, 30.0f);
 }
 
 TEST_F(CityDrivingTest, CircuitClosesWithClearWheelPathsAndFourCityConnections)

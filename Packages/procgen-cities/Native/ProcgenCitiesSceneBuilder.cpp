@@ -167,10 +167,12 @@ ECS::EntityHandle SpawnModelOrPrefab(ECS::World& world,
     return entity;
 }
 
-void AddStaticBox(ECS::World& world, ECS::EntityHandle entity, const Mathematics::Vector3& halfExtents)
+void AddStaticBox(ECS::World& world, ECS::EntityHandle entity, const Mathematics::Vector3& halfExtents,
+                  const Physics::PhysicsMaterial& material = {})
 {
     Components::PhysicsBody body{};
     body.motionType = Physics::MotionType::Static;
+    body.material = material;
     Components::PhysicsCollider collider{};
     collider.layer = Physics::Layers::Static;
     world.AddComponentImmediate(entity, body);
@@ -546,7 +548,11 @@ CitySceneSpawnReport SpawnCityInWorld(
             const auto ground = SpawnModelOrPrefab(world, registry, roadsGroup, "Driving Surface", 1,
                 Engine::Renderer::PrimitiveGenerator::CubeGuid(), ResolveOrDeriveGuid(registry, groundMatPath),
                 deck, MakeBounds({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}));
-            AddStaticBox(world, ground, {0.5f, 0.5f, 0.5f});
+            // Use dry asphalt grip across the continuous circuit deck, including junctions.
+            Physics::PhysicsMaterial surface{};
+            if (settings.RaceCircuit)
+                surface.friction = 1.0f;
+            AddStaticBox(world, ground, {0.5f, 0.5f, 0.5f}, surface);
         }
         const GUID roadMeshGuid = ResolveOrDeriveGuid(registry, roadsObjPath);
         Components::Transform xf{};
