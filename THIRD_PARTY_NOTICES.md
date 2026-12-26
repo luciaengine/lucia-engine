@@ -316,8 +316,8 @@ See the [MIT license and copyright notice](Licenses/AllWeatherJS.txt) and
 
 Lucia Engine vendors the procedural tree, plant, grass, hanging-plant, rock, forest-planning,
 and local English tree-prompt modules from
-[SamG-Coder/ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree/tree/39400a2620d0b6c8db4d5d06a0174115b97958e3)
-(`v2.26.0`) under `Packages/procthreetree/upstream/` with native Lucia UI, ECS runtime,
+[SamG-Coder/ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree/tree/1f01a078431417b9f16c0e23292354a81f133fa9)
+(`v2.27.0`) under `Packages/procthreetree/upstream/` with native Lucia UI, ECS runtime,
 GLSL shaders, and asset export. See [`Packages/procthreetree/UPSTREAM.md`](Packages/procthreetree/UPSTREAM.md)
 for sync instructions.
 
@@ -326,7 +326,7 @@ for sync instructions.
 - **Embedded English tree-prompt model (`english.bin`):** Fine-tuned modification of Google's BERT-Tiny (`google/bert_uncased_L-2_H-128_A-2`), Apache License 2.0. See [`Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt`](Packages/procthreetree/Licenses/BERT-Tiny-Apache-2.0.txt) and [`Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md`](Packages/procthreetree/Licenses/BERT-Tiny-NOTICE.md).
 - **Field study reference data (`src/studies/`):** CC BY 4.0 datasets documented in [`Packages/procthreetree/Licenses/Studies-NOTICE.md`](Packages/procthreetree/Licenses/Studies-NOTICE.md).
 - **Bundled Three.js math/geometry library (`Assets/Runtime/procthreetree.bundle.js`):** Copyright (c) 2010-2026 three.js authors, MIT License. See [`Packages/procthreetree/Licenses/ThreeJS-MIT.txt`](Packages/procthreetree/Licenses/ThreeJS-MIT.txt).
-- **Matsynth ([xirtus/Matsynth](https://github.com/xirtus/Matsynth), commit `93e0d5363bc72dc871d7b28cd8d11668e48aa22f`, `Packages/procthreetree/Rust/`):** Procedural PBR material synthesizer and reactive ground simulation applied under the Mozilla Public License 2.0 (file-scope copyleft, isolated inside `Packages/procthreetree/Rust/matsynth/` and `Packages/procthreetree/Rust/matsynth-ffi/`). See [`Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt`](Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt) and [`Packages/procthreetree/Licenses/Matsynth-NOTICE.txt`](Packages/procthreetree/Licenses/Matsynth-NOTICE.txt).
+- **Matsynth ([xirtus/Matsynth](https://github.com/xirtus/Matsynth), commit `43de6b6ff9ce85756360b4a750c2d28e41ec39f0`, `Packages/procthreetree/Rust/`):** Procedural PBR material synthesizer and reactive ground simulation applied under the Mozilla Public License 2.0 (file-scope copyleft, isolated inside `Packages/procthreetree/Rust/matsynth/` and `Packages/procthreetree/Rust/matsynth-ffi/`). See [`Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt`](Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt) and [`Packages/procthreetree/Licenses/Matsynth-NOTICE.txt`](Packages/procthreetree/Licenses/Matsynth-NOTICE.txt).
 
 ## Water Shader Lab (`dxu/water-shader-lab`)
 

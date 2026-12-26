@@ -1,4 +1,5 @@
 import { leafCoverage } from './leaf-opacity.js'
+import { outlineNear, outlineRows, outlineTurns } from './impostor-outline.js'
 const encodeNormal = `vec2 oct(vec3 n){
  n/=dot(abs(n),vec3(1));
  if(n.z<0.)n.xy=(1.-abs(n.yx))*mix(vec2(-1),vec2(1),step(vec2(0),n.xy));
@@ -120,6 +121,10 @@ export const viewVertex =
   common +
   `
 uniform vec3 center;
+#ifdef TG_OUTLINE
+attribute vec3 strip;
+uniform highp sampler2D outline;
+#endif
 #include <fog_pars_vertex>
 void main(){
  tint=vec3(1.);
@@ -168,7 +173,19 @@ void main(){
  detail=smoothstep(.055,.115,fraction);
  #endif
  float zoom=isOrthographic?1.:inversesqrt(max(.5,1.-extent*extent/dot(eyeCenter,eyeCenter)));
- point=basis(towardEye)*vec3(position.xy*zoom/radius,0.);
+ vec2 card=position.xy*zoom/radius;
+ #ifdef TG_OUTLINE
+ // Leave out the empty space beside the trunk and around the crown.
+ float closeness=isOrthographic?0.:extent/length(localEye);
+ if(closeness<${outlineNear}&&abs(towardEye.y)<.9999){
+  int turn=int(fract(atan(towardEye.x,towardEye.z)/6.28318530718)*${outlineTurns}.);
+  int row=int((asin(towardEye.y)/3.14159265359+.5)*${outlineRows}.);
+  vec4 edge=texelFetch(outline,ivec2(turn*TG_OUTLINE+int(strip.x+.5),row),0);
+  // Neighbours overlap by a fraction of a pixel, so no crack opens between them.
+  card=edge.y>edge.x?vec2(strip.y>.5?edge.y:edge.x,strip.z>.5?edge.w+.0005:edge.z-.0005):vec2(0.);
+ }
+ #endif
+ point=basis(towardEye)*vec3(card,0.);
  #ifdef PLANT_CARD
  #ifdef FLOATING_CARD
  // Use the pole capture in the local water plane, never a camera-facing quad.

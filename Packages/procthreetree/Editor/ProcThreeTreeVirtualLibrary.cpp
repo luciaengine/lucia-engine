@@ -505,6 +505,7 @@ std::vector<Editor::VirtualLibraryFolder> ProcThreeTreeVirtualLibrary::GetFolder
         {"materials/rock", "Rock & Cliff", {}},
         {"materials/ground", "Ground & Litter", {}},
         {"materials/masonry", "Masonry & Paving", {}},
+        {"materials/snow", "Snow & Ice", {}},
     }};
     Editor::VirtualLibraryFolder plants{"objects/plants", "Trees & Plants", {
         {"objects/plants/tree", "Trees", {}},
@@ -549,6 +550,7 @@ std::vector<Editor::VirtualLibraryItem> ProcThreeTreeVirtualLibrary::ListItems(
             out.push_back({"presetlib://materials/rock", "Rock & Cliff", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://materials/ground", "Ground & Litter", "Folder", {}, {}, {}, std::nullopt, true});
             out.push_back({"presetlib://materials/masonry", "Masonry & Paving", "Folder", {}, {}, {}, std::nullopt, true});
+            out.push_back({"presetlib://materials/snow", "Snow & Ice", "Folder", {}, {}, {}, std::nullopt, true});
             return out;
         }
         if (folderPath == "objects")

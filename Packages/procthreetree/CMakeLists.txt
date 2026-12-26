@@ -115,6 +115,7 @@ if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
             "${_matsynth_cargo_target_dir}/release/${CMAKE_STATIC_LIBRARY_PREFIX}matsynth_ffi${CMAKE_STATIC_LIBRARY_SUFFIX}")
         file(GLOB_RECURSE _matsynth_rust_sources CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/src/*.rs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/src/shaders/*.wgsl"
             "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/presets/*.preset"
             "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth/fits/*.calib"
             "${CMAKE_CURRENT_SOURCE_DIR}/Rust/matsynth-ffi/src/*.rs")

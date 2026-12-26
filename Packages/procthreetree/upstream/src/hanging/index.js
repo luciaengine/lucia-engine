@@ -19,6 +19,7 @@ function texture(data, width, height, name, color = false) {
 // Grows hanging and climbing plants over painted discs on any surface.
 //
 // options.area: [x, y, z, nx, ny, nz, radius] discs on the surface
+// options.roots: the same form, for vines that climb by themselves from these points
 // options.plants: [{ name, amount, colour }], see hangingPlants
 // surface: a createSurface() result, or a Float32Array of world-space triangles
 // ground(x, z): the height at which strands stop

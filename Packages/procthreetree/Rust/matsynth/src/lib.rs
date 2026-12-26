@@ -30,6 +30,7 @@ pub mod object;
 pub mod rng;
 pub mod relief_proof;
 pub mod rock;
+pub mod snow;
 pub mod solid;
 pub mod tomb;
 pub mod stack;

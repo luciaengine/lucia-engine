@@ -167,6 +167,14 @@
         <Label class="ptt-field-label" text="Wall height (m)" />
         <FloatField id="ptt-hang-height" class="ptt-grow" />
       </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Climb (m, 0 = hang)" />
+        <FloatField id="ptt-hang-climb" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Climb spread (m)" />
+        <FloatField id="ptt-hang-spread" class="ptt-grow" />
+      </UIElement>
       <UIElement class="ptt-row">
         <Button id="ptt-hang-spawn" class="ptt-action-btn" text="Spawn Hanging Plant in Scene" />
         <Button id="ptt-hang-export" class="ptt-action-btn" text="Bake hanging plant to Assets/TreeGen" />

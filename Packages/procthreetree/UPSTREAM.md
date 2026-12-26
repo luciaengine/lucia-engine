@@ -8,8 +8,8 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 ## Pinned Upstreams
 
 - **JS upstream repository:** `https://github.com/SamG-Coder/ProcThreeTree`
-- **Upstream version:** `2.26.0`
-- **Pinned commit:** `39400a2620d0b6c8db4d5d06a0174115b97958e3`
+- **Upstream version:** `2.27.0`
+- **Pinned commit:** `1f01a078431417b9f16c0e23292354a81f133fa9`
 - **Native upstream repository:** `https://github.com/SamG-Coder/treegen-native`
 - **Pinned native commit:** `6c5558c16d0b433b8cc844e9d5cb91a649b3ac57`
 - **Code licenses:** MIT (`Licenses/LICENSE.txt`, `Licenses/ProcThreeTree.txt`, `Licenses/TreeGenNative-MIT.txt`, `Licenses/TreeGenNative.txt`)
@@ -17,8 +17,14 @@ This package uses a hybrid dual-backend architecture combining two MIT-licensed 
 - **Field study reference data:** CC BY 4.0 (`Licenses/Studies-NOTICE.md`)
 - **Bundled Three.js math/geometry library:** MIT (`Licenses/ThreeJS-MIT.txt`)
 - **Matsynth procedural PBR materials repository:** `https://github.com/xirtus/Matsynth`
-- **Pinned Matsynth commit:** `93e0d5363bc72dc871d7b28cd8d11668e48aa22f` (2026-12-25)
+- **Pinned Matsynth commit:** `43de6b6ff9ce85756360b4a750c2d28e41ec39f0` (2026-12-25)
 - **Matsynth license:** MPL-2.0 file-scope copyleft isolated under `Rust/matsynth/` and `Rust/matsynth-ffi/` (`Licenses/Matsynth-MPL-2.0.txt`, `Licenses/Matsynth-NOTICE.txt`)
+
+## Lucia integration
+
+A hanging plant recipe with a positive `climb` grows from the foot of the wall. Set `spread` in meters to control its width. A missing or zero climb keeps the original hanging behavior. The bridge also accepts explicit upstream `roots` and `area` arrays. The studio uses its existing wall plane for both live and exported plants.
+
+The five Snow & Ice presets sample the upstream CPU snow model on a repeating half-meter tile. The bake stores albedo, tangent normals, roughness, occlusion and height. View-dependent glints and light transport require a renderer that evaluates the snow model at runtime. The bundled shader is included for source parity.
 
 ## Verbatim Synced Files
 

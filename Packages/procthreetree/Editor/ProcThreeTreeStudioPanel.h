@@ -123,6 +123,8 @@ private:
     WeakRef<Dropdown> m_HangSpecies;
     WeakRef<FloatField> m_HangWidth;
     WeakRef<FloatField> m_HangHeight;
+    WeakRef<FloatField> m_HangClimb;
+    WeakRef<FloatField> m_HangSpread;
 
     WeakRef<Dropdown> m_ShaderPreset;
     WeakRef<TextArea> m_ShaderJson;

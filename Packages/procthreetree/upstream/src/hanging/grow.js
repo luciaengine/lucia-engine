@@ -1,5 +1,6 @@
 import { random } from '../random.js'
 import { hangingPlant, hangingSettings, hangingArea } from './plants.js'
+import { growClimb, stemPath } from './climb.js'
 import { tileUV, rgb } from './texture.js'
 
 const { min, max, abs, sin, cos, sqrt, hypot, floor, ceil, round, PI } = Math
@@ -24,7 +25,7 @@ function cells(size) {
   const key = (x, y, z) => x * 73856093 + y * 19349663 + z * 83492791
   const at = (p) => p.map((v) => floor(v / size))
   return {
-    count: (p) => map.get(key(...at(p)))?.length ?? 0,
+    count: (p) => map.get(key(floor(p[0] / size), floor(p[1] / size), floor(p[2] / size)))?.length ?? 0,
     push(p, item = p) {
       const k = key(...at(p))
       if (map.has(k)) map.get(k).push(item)
@@ -104,6 +105,10 @@ const flowerCost = { bracts: 99, petals: 96, trumpet: 19, cup: 9, pinwheel: 45 }
 // Grows the plants chosen in options over options.area, a list of painted discs. A planting
 // that reaches the limit is grown again with fewer shoots, so that it still fills its area.
 export function growHanging(options, surface, ground) {
+  if (options.roots?.length) {
+    const { area, stems } = growClimb(options, surface, ground)
+    options = { ...options, area: [...(options.area ?? []), ...area], stems }
+  }
   const first = attempt(options, surface, ground, 1)
   if (!first || first.reached > 0.8) return first
   return { ...attempt(options, surface, ground, 1 / sqrt(max(0.02, first.reached))), thinned: true }
@@ -111,7 +116,7 @@ export function growHanging(options, surface, ground) {
 
 function attempt(options, surface, ground = () => -Infinity, sparse) {
   const settings = hangingSettings(options),
-    dabs = hangingArea(options.area)
+    dabs = hangingArea(options.area ?? [])
   const { style, length, density, size: scale, flowers, uneven, seed, plants } = settings
   const rng = random(seed * 7919 + 17),
     jitter = (k = 1) => (rng() - 0.5) * 2 * k
@@ -330,8 +335,10 @@ function attempt(options, surface, ground = () => -Infinity, sparse) {
     }
   }
   if (!leaves.length) return null
-  return { ...build({ leaves, blooms, shoots, plants, rng, typical }), sites: sites.length, reached: used / sites.length }
+  return { ...build({ leaves, blooms, shoots, plants, rng, typical, stems: options.stems ?? [] }), sites: sites.length, reached: used / sites.length }
 }
+
+const kinds = (plants) => plants.map((p) => hangingPlant.get(p.name))
 
 function writer() {
   const data = { position: [], normal: [], uv: [], color: [], wind: [], hang: [], index: [] }
@@ -363,7 +370,7 @@ function writer() {
   }
 }
 
-function build({ leaves, blooms, shoots, plants, rng, typical }) {
+function build({ leaves, blooms, shoots, plants, rng, typical, stems }) {
   const w = writer(),
     n = plants.length
   // Leaves behind others receive less light. Count what covers each one from outside and above.
@@ -459,6 +466,28 @@ function build({ leaves, blooms, shoots, plants, rng, typical }) {
       (i) => [clamp(s.swing[min(2 * i, s.swing.length - 1)] / 4), s.phase],
     )
   }
+  // Old wood of climbing vines, greener towards the tips.
+  const woody = kinds(plants).find((k) => k.habit !== 'hang') ?? kinds(plants)[0]
+  for (const s of stems) {
+    const { path, radii } = stemPath(s)
+    const wood = tone('#6a543e', 0.7),
+      green = tone(woody.bark, 0.7)
+    let i = 0
+    tube(
+      path,
+      (t) => radii[round(t * (path.length - 1))],
+      {
+        row: plants.findIndex((p) => p.name === woody.name),
+        at: (p) => {
+          const k = i++ / ((s.radius > 0.005 ? 7 : 5) * path.length),
+            g = light(p, s.normals[0])
+          return wood.map((v, c) => mix(v, green[c], clamp(k * 1.3 - 0.5 + 0.2 * s.depth)) * g)
+        },
+      },
+      s.radius > 0.005 ? 6 : 4,
+      () => [0, 0],
+    )
+  }
   for (const l of leaves) {
     if (!l.first || !hasStalk(l.kind, l.size)) continue
     const c = tone(l.kind.bark, 0.85 * light(l.p, l.out))
@@ -550,7 +579,16 @@ function build({ leaves, blooms, shoots, plants, rng, typical }) {
   }
 
   const { position, normal, uv, color, wind, hang, index } = w.data
-  const bytes = (list) => Uint8Array.from(list, (v) => round(255 * clamp(v)))
+  // Typed array callbacks are several times slower than a plain loop.
+  const pack = (out, list, by) => {
+    for (let i = 0; i < list.length; i++) out[i] = round(by * max(0, min(1, list[i])))
+    return out
+  }
+  const snap = (list, by) => {
+    const out = new Float32Array(list.length)
+    for (let i = 0; i < list.length; i++) out[i] = round(list[i] * by) / by + 0
+    return out
+  }
   const four = new Uint8Array(w.count * 4),
     swingBytes = new Uint8Array(w.count * 4)
   for (let i = 0; i < w.count; i++) {
@@ -561,11 +599,11 @@ function build({ leaves, blooms, shoots, plants, rng, typical }) {
   }
   return {
     // An eighth of a millimetre. Rounded values pack well in a saved scene.
-    position: Float32Array.from(position, (v) => round(v * 8192) / 8192 + 0),
-    normal: Float32Array.from(normal, (v) => round(v * 128) / 128 + 0),
-    uv: Uint16Array.from(uv, (v) => round(65535 * clamp(v))),
+    position: snap(position, 8192),
+    normal: snap(normal, 128),
+    uv: pack(new Uint16Array(uv.length), uv, 65535),
     color: four,
-    wind: bytes(wind),
+    wind: pack(new Uint8Array(wind.length), wind, 255),
     hang: swingBytes,
     index: w.count > 65535 ? new Uint32Array(index) : new Uint16Array(index),
     leaves: leaves.length,

@@ -257,6 +257,8 @@ void ProcThreeTreeStudioPanel::BindControls()
     m_HangSpecies = FindById<Dropdown>("ptt-hang-species"_sid);
     m_HangWidth = FindById<FloatField>("ptt-hang-width"_sid);
     m_HangHeight = FindById<FloatField>("ptt-hang-height"_sid);
+    m_HangClimb = FindById<FloatField>("ptt-hang-climb"_sid);
+    m_HangSpread = FindById<FloatField>("ptt-hang-spread"_sid);
 
     m_ShaderPreset = FindById<Dropdown>("ptt-shader-preset"_sid);
     m_ShaderJson = FindById<TextArea>("ptt-shader-json"_sid);
@@ -352,6 +354,7 @@ void ProcThreeTreeStudioPanel::BindControls()
             {"rock", "Rock & Cliff"},
             {"ground", "Ground & Litter"},
             {"masonry", "Masonry & Paving"},
+            {"snow", "Snow & Ice"},
         };
         dd->SetOptions(catOpts, 0);
         dd->SetOnValueChanged([this](const std::string&) { RefreshMaterials(); });
@@ -644,6 +647,8 @@ void ProcThreeTreeStudioPanel::BindControls()
     if (auto* f = m_GrassSeed.Get()) f->SetValueWithoutNotify(42);
     if (auto* f = m_HangWidth.Get()) f->SetValueWithoutNotify(4.0f);
     if (auto* f = m_HangHeight.Get()) f->SetValueWithoutNotify(3.0f);
+    if (auto* f = m_HangClimb.Get()) f->SetValueWithoutNotify(0.0f);
+    if (auto* f = m_HangSpread.Get()) f->SetValueWithoutNotify(1.2f);
 
     if (auto* btn = FindById<Button>("ptt-grass-spawn"_sid).Get())
     {
@@ -689,9 +694,24 @@ void ProcThreeTreeStudioPanel::BindControls()
             SetStatus(summary.Message);
         });
     }
+    const auto hangingRecipe = [this]() {
+        const int idx = m_HangSpecies.Get() ? m_HangSpecies.Get()->GetSelectedIndex() : 0;
+        const std::string sp = (idx >= 0 && static_cast<size_t>(idx) < m_Meta.HangingPlants.size())
+                                   ? m_Meta.HangingPlants[idx]
+                                   : "English Ivy";
+        nlohmann::json cfg;
+        cfg["asset"] = "hangingPlant";
+        cfg["species"] = sp;
+        cfg["width"] = m_HangWidth.Get() ? m_HangWidth.Get()->GetValue() : 4.0f;
+        cfg["height"] = m_HangHeight.Get() ? m_HangHeight.Get()->GetValue() : 3.0f;
+        cfg["climb"] = m_HangClimb.Get() ? m_HangClimb.Get()->GetValue() : 0.0f;
+        cfg["spread"] = m_HangSpread.Get() ? m_HangSpread.Get()->GetValue() : 1.2f;
+        cfg["seed"] = 42;
+        return std::pair{sp, cfg.dump()};
+    };
     if (auto* btn = FindById<Button>("ptt-hang-spawn"_sid).Get())
     {
-        btn->SetOnClick([this](UIEvent&) {
+        btn->SetOnClick([this, hangingRecipe](UIEvent&) {
             const auto sel = GetLastActiveSelection();
             ECS::World* world = ResolveActiveWorld(sel);
             if (!world)
@@ -699,18 +719,9 @@ void ProcThreeTreeStudioPanel::BindControls()
                 SetStatus("No active scene world.");
                 return;
             }
-            const int idx = m_HangSpecies.Get() ? m_HangSpecies.Get()->GetSelectedIndex() : 0;
-            const std::string sp = (idx >= 0 && static_cast<size_t>(idx) < m_Meta.HangingPlants.size())
-                                       ? m_Meta.HangingPlants[idx]
-                                       : "English Ivy";
-            nlohmann::json cfg;
-            cfg["asset"] = "hangingPlant";
-            cfg["species"] = sp;
-            cfg["width"] = m_HangWidth.Get() ? m_HangWidth.Get()->GetValue() : 4.0f;
-            cfg["height"] = m_HangHeight.Get() ? m_HangHeight.Get()->GetValue() : 3.0f;
-            cfg["seed"] = 42;
+            const auto [sp, recipe] = hangingRecipe();
             auto cmd = std::make_unique<CreateProcThreeTreeCommand>(
-                world, ECS::EntityHandle{}, 0, sp, cfg.dump(),
+                world, ECS::EntityHandle{}, 0, sp, recipe,
                 MakeSpawnCallbacks(world));
             if (sel.Undo) sel.Undo->Execute(std::move(cmd));
             else cmd->Do();
@@ -719,16 +730,9 @@ void ProcThreeTreeStudioPanel::BindControls()
     }
     if (auto* btn = FindById<Button>("ptt-hang-export"_sid).Get())
     {
-        btn->SetOnClick([this](UIEvent&) {
-            const int idx = m_HangSpecies.Get() ? m_HangSpecies.Get()->GetSelectedIndex() : 0;
-            const std::string sp = (idx >= 0 && static_cast<size_t>(idx) < m_Meta.HangingPlants.size())
-                                       ? m_Meta.HangingPlants[idx]
-                                       : "English Ivy";
-            nlohmann::json cfg;
-            cfg["species"] = sp;
-            cfg["width"] = m_HangWidth.Get() ? m_HangWidth.Get()->GetValue() : 4.0f;
-            cfg["height"] = m_HangHeight.Get() ? m_HangHeight.Get()->GetValue() : 3.0f;
-            const auto summary = ProcThreeTreeAssetExporter::BakeHangingPlant(ResolveProjectAssetsDir(), sp, cfg.dump());
+        btn->SetOnClick([this, hangingRecipe](UIEvent&) {
+            const auto [sp, recipe] = hangingRecipe();
+            const auto summary = ProcThreeTreeAssetExporter::BakeHangingPlant(ResolveProjectAssetsDir(), sp, recipe);
             SetStatus(summary.Message);
         });
     }
@@ -2122,7 +2126,7 @@ void ProcThreeTreeStudioPanel::RefreshMaterials()
     std::string catFilter;
     if (auto* dd = m_MatCategory.Get())
     {
-        static constexpr const char* kCats[] = {"", "core", "bark", "rock", "ground", "masonry"};
+        static constexpr const char* kCats[] = {"", "core", "bark", "rock", "ground", "masonry", "snow"};
         const int idx = dd->GetSelectedIndex();
         if (idx >= 0 && static_cast<size_t>(idx) < std::size(kCats))
             catFilter = kCats[idx];

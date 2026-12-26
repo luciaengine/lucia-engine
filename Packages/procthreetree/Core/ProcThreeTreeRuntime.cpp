@@ -783,7 +783,9 @@ bool TryBuildSpecialInspectorDescriptor(std::string_view recipeJson,
         sec.Id = "hangingPlant";
         sec.Title = "Hanging Plant";
         addSlider("width", "Wall Width", j.value("width", 4.0), 0.5, 16.0, 0.25, "m");
-        addSlider("height", "Wall Height", j.value("height", 3.0), 0.5, 12.0, 0.25, "m");
+        addSlider("height", "Wall Height", j.value("height", 3.0), 0.5, 15.0, 0.25, "m");
+        addSlider("climb", "Climb Height", j.value("climb", 0.0), 0.0, 15.0, 0.5, "m");
+        addSlider("spread", "Climb Spread", j.value("spread", 1.2), 0.3, 6.0, 0.1, "m");
         addSlider("amount", "Amount", j.value("amount", 1.0), 0.2, 4.0, 0.1, "");
         addSlider("radius", "Spread Radius", j.value("radius", 1.2), 0.2, 6.0, 0.1, "m");
         addSlider("seed", "Seed", j.value("seed", 42.0), 0.0, 999999.0, 1.0, "");

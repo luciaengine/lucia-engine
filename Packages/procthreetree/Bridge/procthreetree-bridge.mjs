@@ -1169,7 +1169,7 @@ let cachedPredict = null
 
 const bridge = {
   getVersion() {
-    return upstreamPkg.version || '2.26.0'
+    return upstreamPkg.version || '2.27.0'
   },
 
   getCatalogMeta() {
@@ -1273,9 +1273,14 @@ const bridge = {
       -halfW, 0, 0, halfW, height, 0, -halfW, height, 0,
     ])
     const surface = createSurface(tris)
+    const climb = Number(cfg.climb ?? 0)
+    const roots = cfg.roots ?? (climb > 0 ? [[0, 0.01, 0, 0, 0, 1, 1]] : [])
     const options = {
       seed: cfg.seed ?? 42,
-      area: [[0, height * 0.85, 0, 0, 0, 1, Number(cfg.radius ?? 1.2)]],
+      roots,
+      climb: climb > 0 ? Math.min(15, Math.max(0.5, climb)) : 3,
+      spread: Math.min(6, Math.max(0.3, Number(cfg.spread ?? 1.2))),
+      area: cfg.area ?? (roots.length ? [] : [[0, height * 0.85, 0, 0, 0, 1, Number(cfg.radius ?? 1.2)]]),
       plants: [
         {
           name: cfg.species || 'English Ivy',

@@ -111,12 +111,15 @@ export const hangingLimits = {
   size: [0.5, 2],
   flowers: [0, 2],
   uneven: [0, 1],
+  climb: [0.5, 15],
+  spread: [0.3, 6],
   seed: [0, 999999],
   brush: [0.05, 5],
 }
-export const hangingDefaults = { style: 'Automatic', length: 1.2, density: 1, size: 1, flowers: 1, uneven: 0.6, seed: 1 }
+export const hangingDefaults = { style: 'Automatic', length: 1.2, density: 1, size: 1, flowers: 1, uneven: 0.6, climb: 3, spread: 1.2, seed: 1 }
 export const maxHangingPlants = 6
 export const maxHangingDabs = 1500
+export const maxHangingRoots = 24
 
 const invalid = () => {
   throw Error('Invalid hanging plants.')
@@ -148,8 +151,9 @@ export function hangingSettings(value = {}) {
 }
 
 // A painted area is a list of [x, y, z, nx, ny, nz, radius] discs on the surface.
-export function hangingArea(value) {
-  if (!Array.isArray(value) || !value.length || value.length > maxHangingDabs) invalid()
+// Roots of climbing vines have the same form. Their radius is not used.
+export function hangingArea(value, roots = false) {
+  if (!Array.isArray(value) || value.length > (roots ? maxHangingRoots : maxHangingDabs)) invalid()
   return Array.from(value, (dab) => {
     if (!Array.isArray(dab) || dab.length !== 7) invalid()
     dab.forEach((v, i) => between(v, i < 3 ? [-32768, 32768] : i < 6 ? [-1.001, 1.001] : hangingLimits.brush))
@@ -159,4 +163,10 @@ export function hangingArea(value) {
 }
 
 // The settings and the area of a planting, as saved in a scene.
-export const readHanging = (value) => ({ ...hangingSettings(value), area: hangingArea(value?.area) })
+export function readHanging(value) {
+  const settings = hangingSettings(value),
+    roots = hangingArea(value.roots ?? [], true),
+    area = hangingArea(value.area ?? [])
+  if (!roots.length && !area.length) invalid()
+  return { ...settings, area, ...(roots.length && { roots }) }
+}

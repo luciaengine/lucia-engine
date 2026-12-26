@@ -57,7 +57,7 @@ function loadBridge() {
 const bridge = loadBridge()
 
 test('reports upstream version and full catalog >= 2237 models', () => {
-  assert.equal(bridge.getVersion(), '2.26.0')
+  assert.equal(bridge.getVersion(), '2.27.0')
   const meta = bridge.getCatalogMeta()
   assert.ok(meta.total >= 2237, `expected >= 2237 catalog items, got ${meta.total}`)
   assert.ok(meta.kinds.includes('tree'))
@@ -118,6 +118,16 @@ test('describes a tree from English text using local BERT-Tiny model', () => {
   assert.equal(res.recipe.seed, 42)
   assert.ok(Math.abs(res.recipe.height - 12) < 0.5, `expected height ~12, got ${res.recipe.height}`)
   assert.equal(res.recipe.barkType, 'paper')
+})
+
+test('climbing vines start at the foot and respond to height and spread', () => {
+  const grow = options => bridge.generateHangingPlant({ height: 6, seed: 42, climb: 4, ...options })
+  const tall = grow({})
+  assert.ok(tall.bounds.min[1] < 0.3)
+  assert.ok(tall.bounds.max[1] > grow({ climb: 1 }).bounds.max[1] + 1)
+  assert.notDeepEqual(tall.bounds, grow({ spread: 0.3 }).bounds)
+  assert.deepEqual(tall.bounds, grow({}).bounds)
+  assert.deepEqual(grow({ climb: 0 }).bounds, grow({ climb: undefined }).bounds)
 })
 
 test('generates hanging plants, grass tiles, forest plans, shader presets, and exports', () => {

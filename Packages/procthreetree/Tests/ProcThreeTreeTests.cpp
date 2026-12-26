@@ -58,7 +58,7 @@ TEST_F(ProcThreeTreeTest, LoadsBundleAndReportsFullCatalog)
     std::string err;
     const std::string version = ProcThreeTreeRuntime::Get().GetVersion(err);
     ASSERT_TRUE(err.empty()) << err;
-    EXPECT_EQ(version, "2.26.0");
+    EXPECT_EQ(version, "2.27.0");
 
     CatalogMeta meta{};
     ASSERT_TRUE(ProcThreeTreeRuntime::Get().GetCatalogMeta(meta, err)) << err;
@@ -551,6 +551,17 @@ TEST_F(ProcThreeTreeTest, GenerateAssetSupportsLiveGrassTileAndHangingPlant)
         hangDesc, err)) << err;
     EXPECT_EQ(hangDesc.Kind, "hangingPlant");
     ASSERT_FALSE(hangDesc.Tabs.empty());
+    ASSERT_FALSE(hangDesc.Tabs.front().Sections.empty());
+    const auto& fields = hangDesc.Tabs.front().Sections.front().Fields;
+    EXPECT_TRUE(std::any_of(fields.begin(), fields.end(), [](const auto& f) { return f.Key == "climb" && f.NumberValue == 0.0; }));
+    EXPECT_TRUE(std::any_of(fields.begin(), fields.end(), [](const auto& f) { return f.Key == "spread"; }));
+
+    GeneratedAsset vine{};
+    ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
+        R"({"asset":"hangingPlant","species":"English Ivy","height":6,"climb":4,"spread":1.2,"seed":42})",
+        opts, vine, err)) << err;
+    EXPECT_GT(vine.Bounds.halfExtents.y, 1.5f);
+    EXPECT_TRUE(vine.LeafMaps.HasData());
 }
 
 TEST_F(ProcThreeTreeTest, UnlitShaderPresetSetsMaterialUnlitParam)
@@ -1720,7 +1731,7 @@ TEST(ProcThreeTreeMatsynthTest, PresetsAvailable)
 {
     ASSERT_TRUE(IsMatsynthAvailable());
     const auto& presets = ListMatsynthPresets();
-    EXPECT_GE(presets.size(), 124u);
+    EXPECT_GE(presets.size(), 129u);
 
     size_t coreCount = 0;
     bool foundBarkPreset = false;
@@ -1741,6 +1752,28 @@ TEST(ProcThreeTreeMatsynthTest, PresetsAvailable)
     EXPECT_TRUE(foundBarkPreset);
     EXPECT_TRUE(foundRockPreset);
     EXPECT_TRUE(FindMatsynthPreset("bark").has_value());
+}
+
+TEST(ProcThreeTreeMatsynthTest, SnowAndIceBakeRepeatableMaps)
+{
+    for (const char* name : {"snow_powder", "snow_groomed", "snow_windpack", "snow_slush", "ice"})
+    {
+        SCOPED_TRACE(name);
+        const auto info = FindMatsynthPreset(name);
+        ASSERT_TRUE(info.has_value());
+        EXPECT_EQ(info->Category, "snow");
+        MatsynthMaterialResult first{}, repeat{}, other{};
+        std::string err;
+        ASSERT_TRUE(GenerateMatsynthMaterial(name, 128u, 7u, first, err)) << err;
+        ASSERT_TRUE(first.Maps.HasData());
+        ASSERT_EQ(first.HeightU16.size(), 128u * 128u);
+        ASSERT_TRUE(GenerateMatsynthMaterial(name, 128u, 7u, repeat, err)) << err;
+        ASSERT_TRUE(GenerateMatsynthMaterial(name, 128u, 9u, other, err)) << err;
+        EXPECT_EQ(first.HeightU16, repeat.HeightU16);
+        EXPECT_EQ(first.Maps.Normal.Mips.front().Data, repeat.Maps.Normal.Mips.front().Data);
+        EXPECT_TRUE(first.HeightU16 != other.HeightU16 ||
+                    first.Maps.Albedo.Mips.front().Data != other.Maps.Albedo.Mips.front().Data);
+    }
 }
 
 TEST(ProcThreeTreeMatsynthTest, CoreAndPresetSynthesis)

@@ -4,6 +4,8 @@
 //
 // Panic-safe C ABI wrapper around xirtus/Matsynth (MPL-2.0).
 
+mod snow_tile;
+
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -68,7 +70,7 @@ fn title_case_slug(slug: &str) -> String {
 }
 
 fn build_preset_catalog() -> Vec<PresetEntry> {
-    let mut entries = Vec::with_capacity(4 + 120);
+    let mut entries = Vec::with_capacity(4 + 120 + snow_tile::PRESETS.len());
     let core: [(&str, &str, &str); 4] = [
         ("forest_floor", "Forest Floor (Core)", "Calibrated procedural forest floor with litter, soil, and twigs."),
         ("bark", "Bark (Core)", "Calibrated procedural tree bark grown by trunk expansion."),
@@ -107,6 +109,15 @@ fn build_preset_catalog() -> Vec<PresetEntry> {
             display_name,
             category: cat,
             description,
+            is_core: false,
+        });
+    }
+    for (name, _) in snow_tile::PRESETS {
+        entries.push(PresetEntry {
+            name: CString::new(name).unwrap(),
+            display_name: CString::new(title_case_slug(name)).unwrap(),
+            category: CString::new("snow").unwrap(),
+            description: CString::new("Tileable snow or ice with grain and roughness filtered at bake resolution.").unwrap(),
             is_core: false,
         });
     }
@@ -167,10 +178,10 @@ pub struct MatsynthSurfaceHandle {
     surface: Surface,
 }
 
-fn pack_material(mat: &Material, out: &mut MatsynthMaterialOut) {
+fn pack_material(mat: &Material, baked_normals: Option<Vec<[f32; 3]>>, out: &mut MatsynthMaterialOut) {
     let n = mat.n;
     let count = n * n;
-    let normals = mat.normals();
+    let normals = baked_normals.unwrap_or_else(|| mat.normals());
     let ao = mat.ao();
     let h_norm = mat.height.normalized();
 
@@ -319,7 +330,11 @@ pub extern "C" fn matsynth_generate(
             return 0u8;
         };
         let n = size.clamp(16, 4096) as usize;
-        let mat = if let Some(m) = matsynth::grow(&name_str, n, seed) {
+        let mut normals = None;
+        let mat = if let Some((m, baked)) = snow_tile::bake(&name_str, n, seed) {
+            normals = Some(baked);
+            m
+        } else if let Some(m) = matsynth::grow(&name_str, n, seed) {
             m
         } else if let Some(mut preset) = matsynth::presets::get(&name_str) {
             *preset.seed() = seed;
@@ -330,7 +345,7 @@ pub extern "C" fn matsynth_generate(
         };
         // SAFETY: out is non-null and exclusively borrowed for this call.
         unsafe {
-            pack_material(&mat, &mut *out);
+            pack_material(&mat, normals, &mut *out);
         }
         1u8
     }));
@@ -377,7 +392,9 @@ pub extern "C" fn matsynth_surface_create(
         let surface = if let Some(mut preset) = matsynth::presets::get(&name_str) {
             *preset.seed() = seed;
             Surface::from_preset(&preset, n)
-        } else if let Some(mat) = matsynth::grow(&name_str, n, seed) {
+        } else if let Some(mat) = matsynth::grow(&name_str, n, seed)
+            .or_else(|| snow_tile::bake(&name_str, n, seed).map(|(mat, _)| mat))
+        {
             Surface::from_material(mat, vec![Top::Soil; n * n])
         } else {
             set_last_error(format!("matsynth_surface_create: unknown preset '{name_str}'"));
@@ -602,7 +619,7 @@ pub extern "C" fn matsynth_surface_bake(
         let mat = h.surface.material();
         // SAFETY: out_material is non-null.
         unsafe {
-            pack_material(&mat, &mut *out_material);
+            pack_material(&mat, None, &mut *out_material);
         }
         if !out_dirty_rects.is_null() && !out_dirty_count.is_null() && !rects.is_empty() {
             let packed: Vec<MatsynthDirtyRect> = rects

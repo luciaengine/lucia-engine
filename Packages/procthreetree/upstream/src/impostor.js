@@ -6,6 +6,7 @@ export {
   diagnosticViews,
 } from './impostor-settings.js'
 import * as T from 'three'
+import { measureOutline, outlineBox, outlineStrips, outlineTable } from './impostor-outline.js'
 import { bc3ByteLength, decodeBC3, encodeBC3 } from './bc3.js'
 import { captureVertex, captureFragment, resolveFragment, viewVertex, viewFragment } from './shaders.js'
 
@@ -237,10 +238,19 @@ export function bakeImpostor(renderer, tree, options = {}) {
   let result
   try {
     job.draw(job.views)
-    return (result = job.finish())
+    result = job.finish()
+    if (!options.plantViews)
+      result.outline = measureOutline(...[0, 1].map((i) => readAtlas(renderer, result, i)), result)
+    return result
   } finally {
     job.release(!!result)
   }
+}
+
+function readAtlas(renderer, { target, size }, index) {
+  const data = new Uint8Array(size * size * 4)
+  renderer.readRenderTargetPixels(target, 0, 0, size, size, data, undefined, index)
+  return data
 }
 
 // Restore all renderer state before yielding. A cancelled or failed bake frees
@@ -258,10 +268,54 @@ export async function bakeImpostorAsync(renderer, tree, options = {}) {
       if (done < job.views) await new Promise((resolve) => requestAnimationFrame(resolve))
     }
     options.signal?.throwIfAborted()
-    return (result = job.finish())
+    const atlas = job.finish()
+    if (!options.plantViews) {
+      const pixels = [0, 1].map((i) => {
+        const data = new Uint8Array(atlas.size * atlas.size * 4)
+        const { target, size } = atlas
+        return renderer.readRenderTargetPixelsAsync(target, 0, 0, size, size, data, undefined, i)
+      })
+      atlas.outline = measureOutline(...(await Promise.all(pixels)), atlas)
+      options.signal?.throwIfAborted()
+    }
+    return (result = atlas)
   } finally {
     job.release(!!result)
   }
+}
+
+// Strips never share corners, because the vertex shader fits each one by itself.
+// Their positions still span the whole card for picking and bounds.
+function stripGeometry(radius, strips) {
+  const geometry = new T.BufferGeometry()
+  const position = [],
+    strip = [],
+    index = []
+  for (let i = 0; i < strips; i++) {
+    for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      position.push((2 * x - 1) * radius, (((i + y) / strips) * 2 - 1) * radius, 0)
+      strip.push(i, x, y)
+    }
+    const a = 4 * i
+    index.push(a, a + 1, a + 3, a, a + 3, a + 2)
+  }
+  geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
+  geometry.setAttribute('strip', new T.Float32BufferAttribute(strip, 3))
+  geometry.setIndex(index)
+  return geometry
+}
+function outlineOf(atlas, strips) {
+  // Garden cards cover few pixels, and lily pads lie flat on the water.
+  if (!strips || !atlas.outline || atlas.plantCard) return null
+  if (!atlas.outlines) {
+    const { grid, tile, system = 'depth', settings } = atlas
+    const captures = []
+    for (let j = 0; j < grid; j++)
+      for (let i = 0; i < grid; i++) captures.push(captureDirection(i, j, grid, system, settings))
+    const fitted = outlineTable(atlas.outline, captures, { system, grid, tile, yaw: settings?.yaw })
+    atlas.outlines = { [outlineStrips]: fitted, 1: outlineBox(fitted) }
+  }
+  return atlas.outlines[strips] ?? null
 }
 
 // The same textures serve every placement. Transforms may use different scale factors along each axis.
@@ -274,10 +328,13 @@ export function createImpostor(
     receiveShadow = false,
     adaptive = false,
     debug = 'lit',
+    // 8 strips for one tree, 1 fitted box for many. 0 keeps the square card.
+    strips = matrices ? 1 : outlineStrips,
   } = {},
 ) {
   const { center, radius, target, grid, tile } = atlas
-  const geometry = new T.PlaneGeometry(2 * radius, 2 * radius)
+  const table = outlineOf(atlas, strips)
+  const geometry = table ? stripGeometry(radius, strips) : new T.PlaneGeometry(2 * radius, 2 * radius)
   geometry.boundingSphere = new T.Sphere(center.clone(), radius * 1.08)
   geometry.boundingBox = geometry.boundingSphere.getBoundingBox(new T.Box3())
   const { defines, uniforms } = displayParameters(atlas.system ?? 'depth', atlas.settings, {
@@ -287,6 +344,12 @@ export function createImpostor(
     receiveShadow,
   })
   if (atlas.leafMask) defines.TG_LEAF_MASK = 1
+  let outline
+  if (table) {
+    defines.TG_OUTLINE = strips
+    outline = new T.DataTexture(table.data, table.width, table.height, T.RGBAFormat, T.FloatType)
+    outline.needsUpdate = true
+  }
   const material = new T.ShaderMaterial({
     lights: true,
     toneMapped: !atlas.unlit,
@@ -303,6 +366,7 @@ export function createImpostor(
       radius: { value: radius },
       grid: { value: grid },
       tile: { value: tile },
+      ...(table && { outline: { value: outline } }),
     },
     vertexShader: viewVertex,
     fragmentShader: viewFragment,
@@ -347,6 +411,7 @@ export function createImpostor(
       { fast, adaptive, debug: view, receiveShadow: mesh.receiveShadow },
     )
     if (atlas.leafMask) next.defines.TG_LEAF_MASK = 1
+    if (table) next.defines.TG_OUTLINE = strips
     if (JSON.stringify(material.defines) !== JSON.stringify(next.defines)) {
       material.defines = next.defines
       mesh.customDepthMaterial.defines = { ...next.defines, DEPTH_ONLY: 1 }
@@ -357,6 +422,7 @@ export function createImpostor(
   const release = mesh.dispose?.bind(mesh)
   mesh.dispose = () => {
     geometry.dispose()
+    outline?.dispose()
     material.dispose()
     mesh.customDepthMaterial.dispose()
     release?.()
@@ -447,6 +513,11 @@ export function loadAtlas(metadata, colour, surface, { renderer } = {}) {
     colour = decodeBC3(colour, info.size, info.size)
     colourFormat = 'rgba8'
   }
+  const outline = measureOutline(
+    colourFormat === 'bc3' ? decodeBC3(colour, info.size, info.size) : colour,
+    surface,
+    info,
+  )
   const textures = [
     atlasTexture(colour, info.size, colourFormat === 'bc3'),
     atlasTexture(surface, info.size),
@@ -459,6 +530,7 @@ export function loadAtlas(metadata, colour, surface, { renderer } = {}) {
     target: { textures },
     center: new T.Vector3().fromArray(metadata.center),
     radius: metadata.radius,
+    outline,
     unlit: !!metadata.recipe?.shader?.output?.unlit,
     dispose: () => textures.forEach((t) => t.dispose()),
   }
