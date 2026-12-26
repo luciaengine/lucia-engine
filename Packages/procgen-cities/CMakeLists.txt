@@ -50,3 +50,13 @@ if(BUILD_TESTING)
     add_dependencies(ProcgenCitiesTests StageTestAssets)
     add_test(NAME ProcgenCitiesTests COMMAND $<TARGET_FILE:ProcgenCitiesTests>)
 endif()
+
+# Use the engine's polygon library to form one continuous pavement through junctions.
+if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE) OR BUILD_TESTING)
+    find_package(Clipper2 CONFIG REQUIRED)
+    foreach(target IN ITEMS GePkgModule_ProcgenCities GePkgModule_ProcgenCitiesEditor ProcgenCitiesTests)
+        if(TARGET ${target})
+            target_link_libraries(${target} PRIVATE Clipper2::Clipper2)
+        endif()
+    endforeach()
+endif()

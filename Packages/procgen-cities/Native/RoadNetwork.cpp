@@ -482,10 +482,8 @@ void SnapAndSplitIntersections(RoadGraph& graph, float snapRadius)
     PruneIsolatedNodes(graph);
 }
 
-void AddRaceCircuit(RoadGraph& graph, float worldRadius)
+void AddRaceCircuit(RoadGraph& graph, float worldRadius, CircuitStyle style)
 {
-    if (graph.Nodes.empty())
-        return;
 
     // Join the four outermost streets to a closed course outside the buildable district.
     constexpr std::uint32_t kSamples = 256;
@@ -495,10 +493,28 @@ void AddRaceCircuit(RoadGraph& graph, float worldRadius)
     {
         const float angle = 360.0f * kDegToRad * static_cast<float>(i) / kSamples;
         const Mathematics::Vector2 direction(std::cos(angle), std::sin(angle));
-        const float bend = 0.10f * std::sin(3 * angle) + 0.06f * std::sin(5 * angle);
+        float bend = 0.0f;
+        switch (style)
+        {
+        case CircuitStyle::RaceTrack:
+            bend = 0.205f * std::cos(2 * angle) + 0.042f * std::cos(4 * angle) + 0.05f * std::sin(3 * angle);
+            break;
+        case CircuitStyle::CityCircuit:
+            bend = 0.105f * std::cos(4 * angle + 0.6f) + 0.035f * std::sin(2 * angle);
+            break;
+        case CircuitStyle::Countryside:
+            bend = 0.16f * std::sin(2 * angle) + 0.065f * std::cos(4 * angle) + 0.032f * std::sin(5 * angle);
+            break;
+        case CircuitStyle::Forest:
+            bend = 0.14f * std::sin(3 * angle) - 0.065f * std::cos(6 * angle);
+            break;
+        case CircuitStyle::Downtown:
+            bend = 0.10f * std::sin(3 * angle) + 0.06f * std::sin(5 * angle);
+            break;
+        }
         const auto id = AddNode(graph, direction * (radius * (1.0f + bend)), {});
         graph.Nodes[id].Elevation = 0.0f;
-        if (i % (kSamples / 4) == 0)
+        if (first > 0 && i % (kSamples / 4) == 0)
         {
             std::uint32_t nearest = 0;
             for (std::uint32_t j = 1; j < first; ++j)
@@ -588,6 +604,19 @@ RoadGraph GenerateRoadNetwork(
         }
     }
 
+    // Bend whole corridors together before resolving crossings. Keep terrain streamlines
+    // on their sampled grades and taper the displacement near the perimeter.
+    if (!terrain && params.StreetBend > 0.0f)
+    {
+        for (auto& node : graph.Nodes)
+        {
+            const auto local = node.Position / params.WorldRadius;
+            const float amplitude = params.StreetBend * params.WorldRadius * 0.105f *
+                                    std::max(0.0f, 1.0f - LengthSquared2(local));
+            node.Position.x += amplitude * std::sin(5.2f * local.y + 0.4f);
+            node.Position.y += amplitude * std::sin(4.4f * local.x - 0.7f);
+        }
+    }
     SnapAndSplitIntersections(graph, params.SnapRadius);
     return graph;
 }

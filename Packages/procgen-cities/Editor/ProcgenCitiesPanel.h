@@ -9,6 +9,7 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace GameEngine
@@ -50,6 +51,7 @@ private:
     void OnLayoutReconciled() override;
     void RebuildControls();
     void RefreshMetrics();
+    void RefreshBrush();
     void SetStatus(const std::string& message);
     void BeginEdit(const std::string& label);
     void CommitEdit();
@@ -82,6 +84,7 @@ private:
     CitySceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     CityMetrics m_LastMetrics;
+    std::optional<ZoneType> m_Brush = ZoneType::Residential;
     ECS::EntityHandle m_LastGeneratedRoot{};
     CitySettings m_LastGeneratedSettings{};
     CitySceneOverrides m_LastGeneratedOverrides{};

@@ -14,6 +14,9 @@ namespace GameEngine::ProcgenCities
 {
 
 CitySettings DowntownSample();
+CitySettings HighRiseSample();
+CitySettings GardenSample();
+CitySettings CircuitSample(CircuitStyle style);
 
 struct CityGenerationResult
 {

@@ -14,11 +14,14 @@
 #include "UI/Controls/ScrollView.h"
 #include "UI/Controls/Toggle.h"
 #include "UI/InspectorSection.h"
+#include "UI/ResolvedStyle.h"
+#include "UI/UIPrimitive.h"
 #include "UndoRedo/History/EditChangeKind.h"
 #include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -30,6 +33,113 @@ namespace
 
 static_assert(std::is_trivially_copyable_v<CitySettings>,
               "CitySettings snapshots rely on trivial byte-copying for undo/redo.");
+
+class CityPlanView final : public UIElement
+{
+public:
+    using Point = Mathematics::Vector2;
+    std::function<void(const CityBlock&, Point)> Paint;
+
+    void SetPlan(CityGenerationResult& plan, std::size_t limit)
+    {
+        m_Roads = std::move(plan.Roads);
+        m_Blocks = std::move(plan.BlocksAndLots.Blocks);
+        m_Lots = std::move(plan.BlocksAndLots.Lots);
+        m_Lots.resize(std::min(limit, m_Lots.size()));
+        m_Extent = 1.0f;
+        for (const auto& node : m_Roads.Nodes)
+            m_Extent = std::max({m_Extent, std::abs(node.Position.x), std::abs(node.Position.y)});
+        MarkDirty(VisualDirty);
+    }
+
+private:
+    RoadGraph m_Roads;
+    std::vector<CityBlock> m_Blocks;
+    std::vector<BuildingLot> m_Lots;
+    float m_Extent = 1.0f;
+
+    float Scale() const
+    {
+        return 0.46f * std::min(GetLayoutWidth(), GetLayoutHeight()) / m_Extent;
+    }
+
+    void OnEvent(UIEvent& event) override
+    {
+        if (event.Id != kEventMouseDown || event.Button != 0 || !Paint || Scale() <= 0.0f)
+            return;
+        event.Stop();
+        const Point point((event.X - GetLayoutX() - GetLayoutWidth() * 0.5f) / Scale(),
+                          (GetLayoutY() + GetLayoutHeight() * 0.5f - event.Y) / Scale());
+        for (const auto& block : m_Blocks)
+        {
+            if (PointInPolygon(block.OuterBoundary, point))
+            {
+                Paint(block, point);
+                return;
+            }
+        }
+    }
+
+    void OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const ResolvedStyle& style,
+                              float x, float y, float width, float height) override
+    {
+        if (ctx.OffThread)
+        {
+            if (ctx.EscalateFlag)
+                *ctx.EscalateFlag = true;
+            return;
+        }
+        auto color = [&](StringId name) {
+            return UI::PackFromARGB(style.GetCustomColor(name).value_or(style.Visual.Color));
+        };
+        const auto homes = color("--city-homes"_sid);
+        const auto offices = color("--city-offices"_sid);
+        const auto park = color("--city-park"_sid);
+        const auto roads = color("--city-road"_sid);
+        const auto circuit = color("--city-circuit"_sid);
+        const auto bright = UI::PackFromARGB(style.Visual.Color);
+        const float scale = Scale() * ctx.ContentScale;
+        const Point origin(x + width * 0.5f, y + height * 0.5f);
+        auto project = [&](Point p) { return origin + Point(p.x, -p.y) * scale; };
+        auto line = [&](Point a, Point b, float weight, std::uint32_t tint) {
+            ctx.Emit(UI::MakeLine(a.x, a.y, b.x, b.y, weight, tint));
+        };
+        for (const auto& block : m_Blocks)
+        {
+            const auto tint = block.Zone == ZoneType::Commercial ? offices :
+                              block.Zone == ZoneType::Park ? park : homes;
+            const auto center = project(block.Centroid);
+            auto a = project(block.InsetBoundary.back());
+            for (const auto& vertex : block.InsetBoundary)
+            {
+                const auto b = project(vertex);
+                ctx.Emit(UI::MakeTriangle(a.x, a.y, b.x, b.y, center.x, center.y, tint));
+                if (block.ZonedByUser)
+                    line(a, b, 1.5f * ctx.ContentScale, bright);
+                a = b;
+            }
+        }
+        std::size_t sample = 0;
+        for (const auto& road : m_Roads.Segments)
+        {
+            const auto a = project(m_Roads.Nodes[road.StartNode].Position);
+            const auto b = project(m_Roads.Nodes[road.EndNode].Position);
+            const float size = road.Tier == RoadTier::Highway ? 4.0f : 1.8f;
+            line(a, b, std::max(ctx.ContentScale, size * scale), road.Circuit ? circuit : roads);
+            if (road.Circuit && sample++ == 32)
+            {
+                const auto normal = PerpLeft(NormalizeOr2(b - a, {1, 0})) * (7.0f * ctx.ContentScale);
+                line(a - normal, a + normal, 3.0f * ctx.ContentScale, bright);
+            }
+        }
+        for (const auto& lot : m_Lots)
+        {
+            const auto& box = lot.Footprint;
+            line(project(box.Center - box.AxisU * (box.HalfWidth * 0.65f)),
+                 project(box.Center + box.AxisU * (box.HalfWidth * 0.65f)), box.HalfDepth * scale, bright);
+        }
+    }
+};
 
 void MountScrollContent(ScrollView* scroll, UIElement* content)
 {
@@ -278,18 +388,76 @@ void ProcgenCitiesPanel::OnLayoutBound()
     if (auto* clearButton = FindById<Button>("ProcgenCitiesClearButton"_sid).Get())
         clearButton->SetOnClick([this](UIEvent&) { ClearGenerated(); });
 
-    if (auto* resetButton = FindById<Button>("ProcgenCitiesResetButton"_sid).Get())
+    if (auto* host = FindById<UIElement>("CityPlanHost"_sid).Get())
     {
-        resetButton->SetOnClick([this](UIEvent&) {
-            CitySettings defaults = DowntownSample();
-            defaults.Sanitize();
-            ApplyImmediateEdit("Restore Downtown Settings", defaults);
-            PostSafeAction([alive = m_Alive, this] {
-                if (alive && *alive)
-                    RebuildControls();
+        host->RemoveAllChildren();
+        auto map = std::make_unique<CityPlanView>();
+        map->SetId("CityPlan");
+        map->AddClass("city-plan");
+        map->Paint = [this](const CityBlock& block, Mathematics::Vector2 point) {
+            CitySettings next = *m_Settings;
+            auto& lots = next.Lots;
+            const auto begin = lots.Pins.begin();
+            const auto end = begin + lots.PinCount;
+            const auto keep = std::remove_if(begin, end, [&](const ZonePin& pin) {
+                return PointInPolygon(block.OuterBoundary, {pin.X, pin.Z});
             });
-        });
+            std::fill(keep, end, ZonePin{});
+            lots.PinCount = static_cast<std::size_t>(keep - begin);
+            if (m_Brush)
+            {
+                if (lots.PinCount == lots.Pins.size())
+                {
+                    SetStatus("Zone limit reached. Use Auto to release a block.");
+                    return;
+                }
+                lots.Pins[lots.PinCount++] = {point.x, point.y, *m_Brush};
+            }
+            ApplyImmediateEdit("Zone city block", next);
+        };
+        host->AddChild(std::move(map));
     }
+
+    auto brush = [this](StringId id, std::optional<ZoneType> zone) {
+        if (auto* button = FindById<Button>(id).Get())
+        {
+            button->SetOnClick([this, zone](UIEvent&) {
+                m_Brush = zone;
+                RefreshBrush();
+            });
+        }
+    };
+    brush("CityHomes"_sid, ZoneType::Residential);
+    brush("CityOffices"_sid, ZoneType::Commercial);
+    brush("CityPark"_sid, ZoneType::Park);
+    brush("CityAuto"_sid, std::nullopt);
+    RefreshBrush();
+
+    if (auto* clear = FindById<Button>("CityClearZones"_sid).Get())
+        clear->SetOnClick([this](UIEvent&) {
+            CitySettings next = *m_Settings;
+            next.Lots.Pins = {};
+            next.Lots.PinCount = 0;
+            ApplyImmediateEdit("Clear zoning overrides", next);
+        });
+
+    auto preset = [this](StringId id, CitySettings settings) {
+        if (auto* button = FindById<Button>(id).Get())
+            button->SetOnClick([this, settings](UIEvent&) {
+                ApplyImmediateEdit("Load city plan", settings);
+                PostSafeAction([alive = m_Alive, this] {
+                    if (alive && *alive)
+                        RebuildControls();
+                });
+            });
+    };
+    preset("ProcgenCitiesResetButton"_sid, DowntownSample());
+    preset("CityBoulevard"_sid, HighRiseSample());
+    preset("CityGarden"_sid, GardenSample());
+    preset("CityRaceTrack"_sid, CircuitSample(CircuitStyle::RaceTrack));
+    preset("CityCircuit"_sid, CircuitSample(CircuitStyle::CityCircuit));
+    preset("CityCountry"_sid, CircuitSample(CircuitStyle::Countryside));
+    preset("CityForest"_sid, CircuitSample(CircuitStyle::Forest));
 
     RebuildControls();
 }
@@ -483,15 +651,77 @@ void ProcgenCitiesPanel::AddIntSlider(
     InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, static_cast<float>(current));
 }
 
+void ProcgenCitiesPanel::RefreshBrush()
+{
+    auto select = [this](StringId id, std::optional<ZoneType> zone) {
+        if (auto* button = FindById<Button>(id).Get())
+        {
+            button->RemoveClass(zone == m_Brush ? "secondary" : "primary");
+            button->AddClass(zone == m_Brush ? "primary" : "secondary");
+        }
+    };
+    select("CityHomes"_sid, ZoneType::Residential);
+    select("CityOffices"_sid, ZoneType::Commercial);
+    select("CityPark"_sid, ZoneType::Park);
+    select("CityAuto"_sid, std::nullopt);
+}
+
 void ProcgenCitiesPanel::RefreshMetrics()
 {
-    const CityGenerationResult preview = GenerateCityPipeline(*m_Settings);
+    auto preview = GenerateCityPipeline(*m_Settings);
     m_LastMetrics = preview.Metrics;
-
-    if (!m_LastMetrics.Buildings)
-        SetStatus("No buildings fit. Reduce lot width or setbacks, or restore the sample.");
+    const auto count = std::min(m_LastMetrics.Buildings, static_cast<std::size_t>(m_Overrides.MaxBuildings));
+    float tallest = 0.0f;
+    for (std::size_t i = 0; i < count; ++i)
+        tallest = std::max(tallest, preview.Buildings[i].TotalHeight);
+    float distance = 0.0f;
+    for (const auto& road : preview.Roads.Segments)
+    {
+        if (road.Circuit)
+            distance += Distance2(preview.Roads.Nodes[road.StartNode].Position, preview.Roads.Nodes[road.EndNode].Position);
+    }
+    const auto style = m_Settings->Circuit;
+    const bool trackOnly = m_Settings->TrackOnly();
+    const std::string length = FormatFixed(distance / 1000.0f, 2) + " km";
+    if (auto* generate = FindById<Button>("ProcgenCitiesGenerateButton"_sid).Get())
+        generate->SetText(trackOnly ? "Generate Track" : "Generate City");
+    if (auto* brushes = FindById<UIElement>("CityBrushes"_sid).Get())
+    {
+        if (trackOnly)
+            brushes->AddClass("city-plan-hidden");
+        else
+            brushes->RemoveClass("city-plan-hidden");
+    }
+    if (auto* help = FindById<Label>("CityPlanHelp"_sid).Get())
+        help->SetText(trackOnly ? "Adjust the course below. The white mark shows the starting line." :
+                      "Choose a zone and click a block. Auto restores its original zoning.");
+    if (auto* map = FindById<CityPlanView>("CityPlan"_sid).Get())
+        map->SetPlan(preview, count);
+    if (auto* stats = FindById<Label>("CityPlanStats"_sid).Get())
+    {
+        if (trackOnly)
+            stats->SetText(length + " lap  ·  " +
+                           FormatFixed(std::max(9.0f, 2.0f * m_Settings->Lanes.HighwayLanesPerDirection *
+                                             m_Settings->Lanes.LaneWidth), 1) + " m wide  ·  Closed circuit");
+        else
+            stats->SetText((distance > 0.0f ? length + "  ·  " : "") + std::to_string(m_LastMetrics.ResidentialBlocks) + " residential  ·  " +
+                       std::to_string(m_LastMetrics.CommercialBlocks) + " commercial  ·  " +
+                       std::to_string(m_LastMetrics.ParkBlocks) + " parks  ·  " +
+                       FormatFixed(tallest, 0) + " m tallest");
+    }
+    if (trackOnly)
+    {
+        const std::string plan = style == CircuitStyle::Forest ? "Forest" :
+                                 style == CircuitStyle::Countryside ? "Countryside" : "Race Track";
+        SetStatus(plan + "  ·  " + length + " lap. Generate Track to update the scene.");
+    }
+    else if (!count)
+        SetStatus("No buildings fit. Try smaller lots or zone more blocks for homes.");
+    else if (count < m_LastMetrics.Buildings)
+        SetStatus(std::to_string(count) + " of " + std::to_string(m_LastMetrics.Buildings) +
+                  " buildings shown. Raise Max Buildings in Scene Output to include more.");
     else
-        SetStatus(std::to_string(m_LastMetrics.Buildings) + " buildings planned. Generate City to update the scene.");
+        SetStatus(std::to_string(count) + " buildings planned. Generate City to update the scene.");
 
     if (auto* roadsLabel = FindById<Label>("ProcgenCitiesMetricsRoads"_sid).Get())
     {
@@ -536,6 +766,20 @@ void ProcgenCitiesPanel::RebuildControls()
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
 
+    if (m_Settings->TrackOnly())
+    {
+        UIElement& body = AddSection(*fields, "Course layout");
+        AddFloatSlider(body, "Course Size", m_Settings->Roads.WorldRadius, 120.0f, 220.0f,
+                       &m_Settings->Roads.WorldRadius, "Increase the length and radius of the course.");
+        AddFloatSlider(body, "Tree Coverage", m_Settings->TreeCoverage, 0.0f, 1.0f,
+                       &m_Settings->TreeCoverage, "Density of roadside groves.");
+        AddFloatSlider(body, "Lane Width", m_Settings->Lanes.LaneWidth, 2.4f, 5.0f,
+                       &m_Settings->Lanes.LaneWidth, "Width of each lane. The circuit has a minimum width of 9 meters.");
+        AddIntSlider(body, "Lanes Per Side", m_Settings->Lanes.HighwayLanesPerDirection, 1, 3,
+                     &m_Settings->Lanes.HighwayLanesPerDirection, "Expand the running surface on both sides.");
+        RefreshMetrics();
+        return;
+    }
     BuildRoadSection(*fields);
     BuildBlockLotSection(*fields);
     BuildBuildingSection(*fields);
@@ -593,7 +837,7 @@ void ProcgenCitiesPanel::BuildSceneOutputSection(UIElement& fields)
     auto maxBldgRow = InspectorDrag::AddFloatSliderRow(
         &body, "Max Buildings", static_cast<float>(m_Overrides.MaxBuildings), 10.0f, 200.0f,
         [this](float v) { m_Overrides.MaxBuildings = static_cast<int>(v + 0.5f); },
-        [this](float v) { m_Overrides.MaxBuildings = static_cast<int>(v + 0.5f); m_Overrides.Sanitize(); },
+        [this](float v) { m_Overrides.MaxBuildings = static_cast<int>(v + 0.5f); m_Overrides.Sanitize(); RefreshMetrics(); },
         "Maximum number of buildings spawned into the scene.");
     InspectorDrag::SetupLabelDragSlider(maxBldgRow.Label, maxBldgRow.Slider, nullptr, nullptr, static_cast<float>(m_Overrides.MaxBuildings));
 }
@@ -601,7 +845,7 @@ void ProcgenCitiesPanel::BuildSceneOutputSection(UIElement& fields)
 void ProcgenCitiesPanel::BuildRoadSection(UIElement& fields)
 {
     UIElement& body = AddSection(fields, "Street Layout");
-    AddHintLine(body, "Increase Radial Blend to bend the grid around the city center.");
+    AddHintLine(body, "Street Bend curves the grid. Radial Blend turns roads toward the center.");
 
     if (UIElement* row = InspectorUI::AddRow(&body))
     {
@@ -615,6 +859,10 @@ void ProcgenCitiesPanel::BuildRoadSection(UIElement& fields)
             });
         }
     }
+    AddFloatSlider(body, "Street Bend", m_Settings->Roads.StreetBend, 0.0f, 1.0f,
+                   &m_Settings->Roads.StreetBend, "Curve street corridors together through the center of the city.");
+    AddFloatSlider(body, "Track Trees", m_Settings->TreeCoverage, 0.0f, 1.0f,
+                   &m_Settings->TreeCoverage, "Tree cover on the approaches and alongside the race circuit.");
     AddFloatSlider(body, "World Radius", m_Settings->Roads.WorldRadius, 40.0f, 220.0f,
                    &m_Settings->Roads.WorldRadius, "Outer radius for street growth and density falloff.");
     AddFloatSlider(body, "Grid Angle", m_Settings->Roads.GridAngleDegrees, -90.0f, 90.0f,
@@ -644,6 +892,8 @@ void ProcgenCitiesPanel::BuildBlockLotSection(UIElement& fields)
                    &m_Settings->Lots.MinLotWidth, "Minimum frontage width of a packed parcel.");
     AddFloatSlider(body, "Max Lot Width", m_Settings->Lots.MaxLotWidth, 8.0f, 36.0f,
                    &m_Settings->Lots.MaxLotWidth, "Maximum frontage width of a packed parcel.");
+    AddFloatSlider(body, "Park Threshold", m_Settings->Lots.ParkAreaThreshold, 40.0f, 900.0f,
+                   &m_Settings->Lots.ParkAreaThreshold, "Automatically reserve smaller blocks as parks, in square meters.");
     AddFloatSlider(body, "Commercial Ratio", m_Settings->Lots.CommercialRadiusRatio, 0.1f, 1.0f,
                    &m_Settings->Lots.CommercialRadiusRatio, "Normalized radius assigned to commercial zoning.");
 }

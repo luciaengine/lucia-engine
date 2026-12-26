@@ -5,6 +5,7 @@
 #include "Types/Color.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -334,6 +335,7 @@ struct RoadFieldParams
 {
     float WorldRadius = 120.0f;
     float GridAngleDegrees = 12.0f;
+    float StreetBend = 0.0f;
     float RadialBlend = 0.35f;
     float HighwaySpacing = 48.0f;
     float LocalSpacing = 22.0f;
@@ -349,6 +351,7 @@ struct RoadFieldParams
     {
         WorldRadius = ClampFinite(WorldRadius, 30.0f, 500.0f, 120.0f);
         GridAngleDegrees = ClampFinite(GridAngleDegrees, -180.0f, 180.0f, 12.0f);
+        StreetBend = ClampFinite(StreetBend, 0.0f, 1.0f, 0.0f);
         RadialBlend = ClampFinite(RadialBlend, 0.0f, 1.0f, 0.35f);
         HighwaySpacing = ClampFinite(HighwaySpacing, 20.0f, 160.0f, 48.0f);
         LocalSpacing = ClampFinite(LocalSpacing, 10.0f, 80.0f, 22.0f);
@@ -359,6 +362,15 @@ struct RoadFieldParams
         MaxHighwayNodes = std::clamp(MaxHighwayNodes, 8, 1200);
         MaxLocalNodes = std::clamp(MaxLocalNodes, 0, 2400);
     }
+};
+
+// World-space pins survive street edits without accidentally following renumbered blocks.
+struct ZonePin
+{
+    float X = 0.0f;
+    float Z = 0.0f;
+    ZoneType Zone = ZoneType::Residential;
+    bool operator==(const ZonePin&) const = default;
 };
 
 struct BlockLotParams
@@ -372,6 +384,8 @@ struct BlockLotParams
     float MaxLotWidth = 18.0f;
     float MinLotDepth = 8.0f;
     float MaxLotDepth = 16.0f;
+    std::array<ZonePin, 256> Pins{};
+    std::size_t PinCount = 0;
     float ParkAreaThreshold = 260.0f;
     float CommercialRadiusRatio = 0.42f;
 
@@ -387,6 +401,7 @@ struct BlockLotParams
         MaxLotWidth = ClampFinite(MaxLotWidth, MinLotWidth, 80.0f, 18.0f);
         MinLotDepth = ClampFinite(MinLotDepth, 3.0f, 40.0f, 8.0f);
         MaxLotDepth = ClampFinite(MaxLotDepth, MinLotDepth, 80.0f, 16.0f);
+        PinCount = std::min(PinCount, Pins.size());
         ParkAreaThreshold = ClampFinite(ParkAreaThreshold, 40.0f, 2000.0f, 260.0f);
         CommercialRadiusRatio = ClampFinite(CommercialRadiusRatio, 0.05f, 1.0f, 0.42f);
     }
@@ -490,10 +505,27 @@ struct ModularAssemblyParams
 };
 
 // Trivially copyable settings bundle for fast byte-snapshot Undo/Redo integration.
+enum class CircuitStyle : std::uint8_t
+{
+    Downtown,
+    RaceTrack,
+    CityCircuit,
+    Countryside,
+    Forest
+};
+
 struct CitySettings
 {
     std::uint32_t Seed = 2026u;
     bool RaceCircuit = false;
+    CircuitStyle Circuit = CircuitStyle::Downtown;
+
+    bool TrackOnly() const
+    {
+        return RaceCircuit && Circuit != CircuitStyle::Downtown && Circuit != CircuitStyle::CityCircuit;
+    }
+
+    float TreeCoverage = 0.65f;
     RoadFieldParams Roads;
     BlockLotParams Lots;
     LaneGraphParams Lanes;
@@ -504,6 +536,7 @@ struct CitySettings
     bool operator==(const CitySettings&) const = default;
     void Sanitize()
     {
+        TreeCoverage = ClampFinite(TreeCoverage, 0.0f, 1.0f, 0.65f);
         Roads.Sanitize();
         Lots.Sanitize();
         Lanes.Sanitize();

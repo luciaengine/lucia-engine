@@ -20,13 +20,22 @@
     min-width: 0;
     gap: 8px;
 }
-.procgen-cities-sample {
-    height: 164px;
+.city-plan-host {
     flex-shrink: 0;
-    background-image: url("procgen-cities:UI/cities-sample.png");
-    background-size: contain;
-    background-position: center;
-    background-repeat: no-repeat;
+    margin-top: 6px;
+    margin-bottom: 6px;
+    background-color: #15202a;
+    border-radius: 6px;
+}
+.city-plan {
+    height: 304px;
+    flex-shrink: 0;
+    color: #e2edf4;
+    --city-homes: #417bad;
+    --city-offices: #c58b42;
+    --city-park: #439565;
+    --city-road: #708191;
+    --city-circuit: #68d6cb;
 }
 .procgen-cities-subtitle {
     padding: 6px;
@@ -81,4 +90,10 @@
     color: var(--ui_color_text_dim);
     font-size: 12px;
     white-space: normal;
+}
+.city-track-presets {
+    margin-top: 5px;
+}
+.city-plan-hidden {
+    display: none;
 }

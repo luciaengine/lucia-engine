@@ -32,7 +32,7 @@ struct CitySceneOverrides
     GUID RoadMaterialAsset;
     GUID BuildingMaterialAsset;
     float ReplacementScale = 1.0f;
-    int MaxBuildings = 80;
+    int MaxBuildings = 160;
     bool ReplacePrevious = true;
 
     bool operator==(const CitySceneOverrides&) const = default;

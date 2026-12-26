@@ -21,6 +21,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <sstream>
 #include <vector>
 
 namespace GameEngine::ProcgenCities
@@ -76,6 +77,45 @@ RoadGraph MakeCrossroadGraph(bool includeDiagonalCrossing)
 
     SnapAndSplitIntersections(graph, 2.0f);
     return graph;
+}
+
+TEST(ProcgenCitiesTests, CrossroadHasOneContinuousSurfaceThroughJunction)
+{
+    Mathematics::Vector3 low{}, high{};
+    std::istringstream input(BuildRoadNetworkObj(MakeCrossroadGraph(false), {}, low, high));
+    EXPECT_FLOAT_EQ(low.y, high.y);
+    std::vector<Mathematics::Vector2> vertices;
+    float area = 0.0f;
+    std::string line;
+    while (std::getline(input, line))
+    {
+        std::istringstream row(line);
+        std::string token;
+        row >> token;
+        if (token == "v")
+        {
+            Mathematics::Vector3 point;
+            row >> point.x >> point.y >> point.z;
+            vertices.emplace_back(point.x, point.z);
+        }
+        else if (token == "f")
+        {
+            Mathematics::Vector2 triangle[3];
+            for (auto& vertex : triangle)
+            {
+                row >> token;
+                const auto index = std::stoul(token) - 1;
+                ASSERT_LT(index, vertices.size());
+                vertex = vertices[index];
+            }
+            const float twiceArea = Cross2(triangle[2] - triangle[0], triangle[1] - triangle[0]);
+            ASSERT_GT(twiceArea, 0.0f);
+            area += twiceArea * 0.5f;
+        }
+    }
+    // Two perpendicular streets, minus their shared rectangle, plus round ends and corner fillets.
+    const float expected = 80.0f * (12.8f + 6.4f) - 12.8f * 6.4f + 3.141593f * (6.4f * 6.4f + 3.2f * 3.2f);
+    EXPECT_NEAR(area, expected, 10.0f);
 }
 
 TEST(ProcgenCitiesTests, TensorFieldProducesOrthogonalUnitAxes)
@@ -493,8 +533,64 @@ TEST(ProcgenCitiesTests, DowntownSampleSpawnsAPopulatedDistrict)
     const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
     ASSERT_TRUE(report.RootEntity.IsValid());
     EXPECT_GT(report.RoadSegmentsBuilt, 0);
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_sidewalks.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_trees.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_markings.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "city_2026_curbs.obj"));
     EXPECT_GE(report.BuildingsSpawned, 40);
     EXPECT_EQ(static_cast<std::size_t>(report.BuildingsSpawned), city.Buildings.size());
+}
+
+TEST(ProcgenCitiesTests, ZoningOneBlockPreservesNeighborsAndRoads)
+{
+    auto settings = DowntownSample();
+    const auto original = GenerateCityPipeline(settings);
+    ASSERT_FALSE(original.BlocksAndLots.Lots.empty());
+    const auto& first = original.BlocksAndLots.Lots.front();
+    auto& plan = settings.Lots;
+    plan.PinCount = 1;
+    plan.Pins[0] = {first.Footprint.Center.x, first.Footprint.Center.y, ZoneType::Park};
+    const auto park = GenerateCityPipeline(settings);
+    EXPECT_EQ(park.Metrics.ParkBlocks, original.Metrics.ParkBlocks + 1);
+    EXPECT_EQ(park.Metrics.RoadSegments, original.Metrics.RoadSegments);
+    EXPECT_LT(park.Metrics.Buildings, original.Metrics.Buildings);
+    for (const auto& lot : park.BlocksAndLots.Lots)
+    {
+        ASSERT_NE(lot.BlockId, first.BlockId);
+        ASSERT_LT(lot.Id, original.BlocksAndLots.Lots.size());
+        const auto& before = original.BlocksAndLots.Lots[lot.Id];
+        EXPECT_EQ(before.Zone, lot.Zone);
+        EXPECT_FLOAT_EQ(before.Footprint.Center.x, lot.Footprint.Center.x);
+        EXPECT_FLOAT_EQ(before.Footprint.Center.y, lot.Footprint.Center.y);
+    }
+    plan.Pins[0].Zone = first.Zone == ZoneType::Commercial ? ZoneType::Residential : ZoneType::Commercial;
+    const auto changed = GenerateCityPipeline(settings);
+    ASSERT_EQ(changed.Metrics.Buildings, original.Metrics.Buildings);
+    EXPECT_EQ(changed.Buildings.front().Zone, plan.Pins[0].Zone);
+    EXPECT_EQ(changed.BlocksAndLots.Blocks[first.BlockId].Zone, plan.Pins[0].Zone);
+    plan.PinCount = 0;
+    EXPECT_EQ(GenerateCityPipeline(settings).Buildings.front().Zone, first.Zone);
+}
+
+TEST(ProcgenCitiesTests, SamplePlansHaveDistinctSkylinesAndGenerateWithoutTruncation)
+{
+    for (const auto& settings : {GardenSample(), HighRiseSample()})
+    {
+        const auto city = GenerateCityPipeline(settings);
+        ASSERT_TRUE(city.Roads.ValidateConnectivity());
+        EXPECT_TRUE(VerifyLotsOverlapFree(city.BlocksAndLots.Lots, 0.0f));
+        ASSERT_GT(city.Buildings.size(), 10u);
+        if (settings.RaceCircuit)
+            EXPECT_GT(city.Metrics.CommercialBlocks, city.Metrics.ParkBlocks);
+        else
+            EXPECT_GT(city.Metrics.ParkBlocks, city.Metrics.CommercialBlocks);
+        const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-plan"));
+        ECS::World world;
+        const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid()) << report.Summary;
+        EXPECT_EQ(static_cast<std::size_t>(report.BuildingsSpawned), city.Buildings.size());
+        EXPECT_EQ(std::filesystem::exists(temp.Path() / "city_2026_curbs.obj"), settings.RaceCircuit);
+    }
 }
 
 class CityDrivingTest : public testing::Test
@@ -515,12 +611,20 @@ class CityDrivingTest : public testing::Test
     }
 };
 
-TEST_F(CityDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
+class CircuitDrivingTest : public CityDrivingTest, public testing::WithParamInterface<CircuitStyle>
+{
+};
+
+INSTANTIATE_TEST_SUITE_P(GeneratedTracks, CircuitDrivingTest,
+    testing::Values(CircuitStyle::Downtown, CircuitStyle::RaceTrack, CircuitStyle::CityCircuit,
+                    CircuitStyle::Countryside, CircuitStyle::Forest));
+
+TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
 {
     const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-lap"));
     ECS::World world;
     PhysicsECS::RegisterPhysicsWorldHooks(world);
-    const auto settings = DowntownSample();
+    const auto settings = CircuitSample(GetParam());
     const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
     ASSERT_TRUE(report.RootEntity.IsValid());
     Engine::Renderer::TransformHierarchySystem hierarchy;
@@ -531,6 +635,10 @@ TEST_F(CityDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
 
     std::vector<Mathematics::Vector2> route;
     const auto city = GenerateCityPipeline(settings);
+    ASSERT_TRUE(city.Roads.ValidateConnectivity());
+    ASSERT_TRUE(VerifyLotsOverlapFree(city.BlocksAndLots.Lots, 0.0f));
+    EXPECT_EQ(city.Buildings.empty(), settings.TrackOnly());
+    EXPECT_EQ(static_cast<std::size_t>(report.BuildingsSpawned), city.Buildings.size());
     for (const auto& segment : city.Roads.Segments)
         if (segment.Circuit)
             route.push_back(city.Roads.Nodes[segment.StartNode].Position);

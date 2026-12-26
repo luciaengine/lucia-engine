@@ -1,4 +1,5 @@
 #include "CityTextures.h"
+#include "ProcgenCitiesTypes.h"
 
 #include "Image/Encode.h"
 
@@ -68,15 +69,14 @@ bool WriteFacadeAtlas(const std::filesystem::path& path)
 
 bool WriteRoadSurface(const std::filesystem::path& path)
 {
+    DeterministicRng rng(493u);
     constexpr int kSize = 256;
     std::vector<std::uint8_t> pixels(kSize * kSize * 4, 255);
     for (int y = 0; y < kSize; ++y)
     {
         for (int x = 0; x < kSize; ++x)
         {
-            const bool edge = (x >= 6 && x <= 9) || (x >= 246 && x <= 249);
-            const bool dash = x >= 126 && x <= 129 && y < 112;
-            const auto shade = static_cast<std::uint8_t>(edge || dash ? 229 : 65 + ((x * 31 + y * 17) % 6));
+            const auto shade = static_cast<std::uint8_t>(66 + rng.NextU32() % 14);
             std::fill_n(pixels.data() + (y * kSize + x) * 4, 3, shade);
         }
     }

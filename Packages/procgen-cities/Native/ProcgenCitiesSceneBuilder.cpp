@@ -21,6 +21,8 @@
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Scene/PrefabAuthoring.h"
 
+#include <clipper2/clipper.h>
+#include <clipper2/clipper.triangulation.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -29,6 +31,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <unordered_map>
 
@@ -229,6 +232,499 @@ struct ObjWriter
     }
 };
 
+float ParkSize(const CityBlock& block)
+{
+    if (!PointInPolygon(block.InsetBoundary, block.Centroid))
+        return 0.0f;
+    float clearance = std::numeric_limits<float>::max();
+    auto start = block.InsetBoundary.back();
+    for (const auto& end : block.InsetBoundary)
+    {
+        const auto edge = end - start;
+        const float lengthSquared = Dot2(edge, edge);
+        const float t = lengthSquared > 0.0f ? Math::Clamp01(Dot2(block.Centroid - start, edge) / lengthSquared) : 0.0f;
+        clearance = std::min(clearance, Length2(block.Centroid - (start + edge * t)));
+        start = end;
+    }
+    return clearance * 1.4f;
+}
+
+// Batch street furniture by finish. Decorative meshes never interrupt the driving collider.
+struct StreetMesh
+{
+    ObjWriter Writer;
+    static constexpr float kLimit = std::numeric_limits<float>::max();
+    Mathematics::Vector3 Min{kLimit, kLimit, kLimit};
+    Mathematics::Vector3 Max{-kLimit, -kLimit, -kLimit};
+    std::filesystem::path Model;
+    std::filesystem::path Material;
+
+    void Face(Mathematics::Vector3 a, Mathematics::Vector3 b, Mathematics::Vector3 c, Mathematics::Vector3 d)
+    {
+        for (const auto& point : {a, b, c, d})
+            ExpandBounds(Min, Max, point);
+        const auto normal = Mathematics::Vector3::Cross(b - a, c - a).NormalizeOr({0, 1, 0});
+        Writer.AddQuad(a, b, c, d, normal, 0, 0, 1, 1);
+    }
+
+    void Strip(Mathematics::Vector2 a, Mathematics::Vector2 b, Mathematics::Vector2 offset, float y)
+    {
+        const auto c = b + offset;
+        const auto d = a + offset;
+        Face({a.x, y, a.y}, {d.x, y, d.y}, {c.x, y, c.y}, {b.x, y, b.y});
+
+    }
+
+    void Ring(Mathematics::Vector2 center, float bottom, float top, float lower, float upper)
+    {
+        auto point = [center](int side, float height, float radius) {
+            const float angle = static_cast<float>(side % 8) * (std::numbers::pi_v<float> / 4.0f);
+            return Mathematics::Vector3(center.x + radius * std::cos(angle), height, center.y + radius * std::sin(angle));
+        };
+        for (int i = 0; i < 8; ++i)
+            Face(point(i, bottom, lower), point(i, top, upper), point(i + 1, top, upper), point(i + 1, bottom, lower));
+    }
+};
+
+float RoadHalfWidth(RoadTier tier, const LaneGraphParams& lanes)
+{
+    const bool highway = tier == RoadTier::Highway;
+    return std::max(highway ? 4.5f : 2.75f, lanes.LaneWidth *
+        (highway ? lanes.HighwayLanesPerDirection : lanes.LocalLanesPerDirection));
+}
+
+namespace Clip = Clipper2Lib;
+constexpr double kUnits = 1000.0; // Integer millimeters for pavement booleans.
+
+Clip::Paths64 Offset(const Clip::Paths64& paths, double meters)
+{
+    return Clip::InflatePaths(paths, meters * kUnits, Clip::JoinType::Round, Clip::EndType::Polygon, 2.0, 35.0);
+}
+
+Mathematics::Vector2 PlanPoint(const Clip::Point64& point)
+{
+    return {static_cast<float>(point.x / kUnits), static_cast<float>(point.y / kUnits)};
+}
+
+bool FillSurface(StreetMesh& mesh, const Clip::Paths64& paths, float elevation)
+{
+    Clip::Paths64 faces;
+    if (Clip::Triangulate(paths, faces) != Clip::TriangulateResult::success)
+        return false;
+    auto& writer = mesh.Writer;
+    for (const auto& face : faces)
+    {
+        const auto first = writer.VertexCount + 1;
+        const bool reverse = Clip::IsPositive(face);
+        for (int corner = 0; corner < 3; ++corner)
+        {
+            const auto v = PlanPoint(face[reverse ? 2 - corner : corner]);
+            ExpandBounds(mesh.Min, mesh.Max, {v.x, elevation, v.y});
+            writer.Vertices << "v " << v.x << " " << elevation << " " << v.y << "\n";
+            writer.Uvs << "vt " << v.x * 0.25f << " " << v.y * 0.25f << "\n";
+            writer.Normals << "vn 0 1 0\n";
+            ++writer.VertexCount;
+        }
+        writer.Faces << "f";
+        for (auto index = first; index < first + 3; ++index)
+            writer.Faces << " " << index << "/" << index << "/" << index;
+        writer.Faces << "\n";
+    }
+    return true;
+}
+
+bool BuildPavement(const RoadGraph& graph, const LaneGraphParams& lanes, StreetMesh& asphalt,
+                   StreetMesh* sidewalks, StreetMesh* markings, float sidewalkWidth)
+{
+    // Round end caps include cul-de-sacs. Closing the union rounds the reentrant corners
+    // of T, four-way and oblique junctions without overlapping ribbons at different heights.
+    Clip::Paths64 streets;
+    for (auto tier : {RoadTier::Highway, RoadTier::Local})
+    {
+        Clip::Paths64 lines;
+        for (const auto& segment : graph.Segments)
+        {
+            if (segment.Tier != tier || segment.StartNode >= graph.Nodes.size() || segment.EndNode >= graph.Nodes.size())
+                continue;
+            const auto a = graph.Nodes[segment.StartNode].Position;
+            const auto b = graph.Nodes[segment.EndNode].Position;
+            lines.push_back({Clip::Point64(a.x * kUnits, a.y * kUnits), Clip::Point64(b.x * kUnits, b.y * kUnits)});
+        }
+        const auto ribbons = Clip::InflatePaths(lines, RoadHalfWidth(tier, lanes) * kUnits,
+                                                Clip::JoinType::Round, Clip::EndType::Round, 2.0, 28.0);
+        streets.insert(streets.end(), ribbons.begin(), ribbons.end());
+    }
+    constexpr auto fill = Clip::FillRule::NonZero;
+    const auto joined = Clip::Union(streets, fill);
+    const auto outline = Clip::Union(Clip::SimplifyPaths(Offset(Offset(joined, 2.0), -2.0), 18.0), fill);
+    if (!FillSurface(asphalt, outline, kRoadThickness))
+        return false;
+    if (sidewalks && sidewalkWidth > 0.05f)
+    {
+        const auto outside = Offset(outline, sidewalkWidth);
+        if (!FillSurface(*sidewalks, Clip::Difference(outside, outline, fill), 0.09f))
+            return false;
+        for (const auto& loop : outline)
+        {
+            auto a = PlanPoint(loop.back());
+            for (const auto& vertex : loop)
+            {
+                const auto b = PlanPoint(vertex);
+                sidewalks->Face({b.x, 0, b.y}, {b.x, 0.09f, b.y}, {a.x, 0.09f, a.y}, {a.x, 0, a.y});
+                a = b;
+            }
+        }
+    }
+    if (markings)
+    {
+        const auto stripe = Clip::Difference(Offset(outline, -0.24), Offset(outline, -0.41), fill);
+        if (!FillSurface(*markings, stripe, 0.029f))
+            return false;
+    }
+    return true;
+}
+
+void PaintApproaches(const CityGenerationResult& city, const LaneGraphParams& lanes,
+                     StreetMesh& paint, StreetMesh& steel)
+{
+    const auto& graph = city.Roads;
+    std::vector<float> clearance(graph.Nodes.size());
+    for (const auto& node : graph.Nodes)
+    {
+        if (!node.IsIntersection)
+            continue;
+        for (auto id : node.SegmentIds)
+            clearance[node.Id] = std::max(clearance[node.Id], RoadHalfWidth(graph.Segments[id].Tier, lanes) + 1.0f);
+    }
+    for (const auto& segment : graph.Segments)
+    {
+        if (segment.Circuit)
+            continue;
+        const auto& a = graph.Nodes[segment.StartNode];
+        const auto& b = graph.Nodes[segment.EndNode];
+        const float length = Distance2(a.Position, b.Position);
+        if (length < 0.1f)
+            continue;
+        const auto along = (b.Position - a.Position) / length;
+        const auto across = PerpLeft(along);
+        const float half = RoadHalfWidth(segment.Tier, lanes);
+        const float from = clearance[a.Id];
+        const float to = length - clearance[b.Id];
+        if (to <= from)
+            continue;
+        const float crossing = lanes.CrosswalkWidth;
+        const bool room = to - from > crossing * 2.0f + 1.5f;
+        const float start = from + (room && a.IsIntersection ? crossing + 0.6f : 0.0f);
+        const float end = to - (room && b.IsIntersection ? crossing + 0.6f : 0.0f);
+        const int tracks = segment.Tier == RoadTier::Highway ? lanes.HighwayLanesPerDirection : lanes.LocalLanesPerDirection;
+        for (int lane = 1 - tracks; lane < tracks; ++lane)
+        {
+            const auto base = a.Position + across * (lanes.LaneWidth * lane - 0.065f);
+            for (float distance = start; distance + 0.65f < end; distance += 5.0f)
+                paint.Strip(base + along * distance, base + along * std::min(distance + 2.2f, end), across * 0.13f, 0.028f);
+        }
+        if (!room)
+            continue;
+        for (bool reverse : {false, true})
+        {
+            const auto& node = reverse ? b : a;
+            if (!node.IsIntersection || Length2(node.CircuitRight) > 0.0f)
+                continue;
+            const float edge = reverse ? to - crossing : from;
+            for (float lateral = -half + 0.65f; lateral + 0.4f < half - 0.45f; lateral += 0.85f)
+            {
+                const auto origin = a.Position + along * edge + across * lateral;
+                paint.Strip(origin, origin + along * crossing, across * 0.4f, 0.032f);
+            }
+            // Stagger lamps on the sidewalk beyond the crossing, outside the turning envelope.
+            if (segment.Tier == RoadTier::Highway)
+            {
+                const auto curb = across * (reverse ? -1.0f : 1.0f);
+                const auto pole = a.Position + along * (edge + crossing * 0.5f) + curb * (half + 0.55f);
+                steel.Ring(pole, 0, 0.55f, 0.16f, 0.12f);
+                steel.Ring(pole, 0.55f, 5.2f, 0.085f, 0.055f);
+                const auto bulb = pole - curb * 1.0f;
+                steel.Face({pole.x, 5.2f, pole.y}, {bulb.x, 5.42f, bulb.y},
+                           {bulb.x, 5.33f, bulb.y}, {pole.x, 5.11f, pole.y});
+                steel.Face({pole.x, 5.11f, pole.y}, {bulb.x, 5.33f, bulb.y},
+                           {bulb.x, 5.42f, bulb.y}, {pole.x, 5.2f, pole.y});
+                steel.Ring(bulb, 5.28f, 5.42f, 0.3f, 0.12f);
+                paint.Ring(bulb, 5.19f, 5.28f, 0.05f, 0.28f);
+            }
+            const float stop = reverse ? edge - 0.48f : edge + crossing + 0.24f;
+            const auto base = a.Position + along * stop + across * (reverse == lanes.RightHandTraffic ? -half + 0.5f : 0.0f);
+            paint.Strip(base, base + along * 0.24f, across * (half - 0.5f), 0.032f);
+        }
+    }
+}
+
+void BuildBackdrop(StreetMesh& ridges, float radius)
+{
+    // Layers beyond the run-off give low cameras a horizon even on a flat standalone deck.
+    constexpr int kSectors = 128;
+    auto vertex = [radius](int index, int ring) {
+        const float angle = (index % kSectors) * (2.0f * std::numbers::pi_v<float> / kSectors);
+        const float phase = angle * 5 + ring * 0.7f;
+        const float ridge = 0.56f + 0.21f * std::sin(phase) + 0.11f * std::cos(angle * 13 + ring) +
+                            0.07f * std::sin(29 * angle + ring);
+        const float distance = (radius + 40.0f) * 1.16f + 42.0f + ring * 24.0f + ridge * 14.0f;
+        const float height = ring == 0 ? -0.5f : ridge * (ring == 3 ? 33.0f : ring * 17.0f);
+        return Mathematics::Vector3(std::cos(angle) * distance, height, std::sin(angle) * distance);
+    };
+    for (int ring = 0; ring < 6; ++ring)
+    {
+        for (int i = 0; i < kSectors; ++i)
+            ridges.Face(vertex(i, ring), vertex(i + 1, ring), vertex(i + 1, ring + 1), vertex(i, ring + 1));
+    }
+}
+
+void PlantTree(StreetMesh& trunks, StreetMesh& trees, Mathematics::Vector2 base, float radius, float crown)
+{
+    trunks.Ring(base, 0.0f, crown + 0.4f, 0.16f, 0.10f);
+    trees.Ring(base, crown, crown + radius * 0.55f, 0.1f, radius);
+    trees.Ring(base, crown + radius * 0.55f, crown + radius * 1.42f, radius, radius * 0.79f);
+    trees.Ring(base, crown + radius * 1.42f, crown + radius * 1.95f, radius * 0.79f, 0.01f);
+}
+
+void BuildCircuitDetails(const RoadGraph& graph, const CitySettings& settings, StreetMesh& white,
+                         StreetMesh& red, StreetMesh& steel, StreetMesh& trunks, StreetMesh& trees,
+                         StreetMesh& wheat, std::vector<std::pair<Mathematics::Vector2, Mathematics::Vector2>>& rails)
+{
+    using Point = Mathematics::Vector2;
+    const float half = RoadHalfWidth(RoadTier::Highway, settings.Lanes);
+    auto lift = [](Point p, float y) { return Mathematics::Vector3(p.x, y, p.y); };
+    auto wall = [&](StreetMesh& mesh, Point a, Point b, float bottom, float top) {
+        mesh.Face(lift(a, bottom), lift(a, top), lift(b, top), lift(b, bottom));
+        mesh.Face(lift(b, bottom), lift(b, top), lift(a, top), lift(a, bottom));
+    };
+
+    // Leave room around each feeder street, including oblique approaches.
+    auto clear = [&](Point p, float gap, bool includeCircuit) {
+        for (const auto& road : graph.Segments)
+        {
+            if (road.Circuit && !includeCircuit)
+                continue;
+            const auto start = graph.Nodes[road.StartNode].Position;
+            const auto edge = graph.Nodes[road.EndNode].Position - start;
+            const float lengthSquared = LengthSquared2(edge);
+            if (lengthSquared < 0.001f)
+                continue;
+            const auto foot = start + edge * Math::Clamp01(Dot2(p - start, edge) / lengthSquared);
+            if (Distance2(p, foot) < RoadHalfWidth(road.Tier, settings.Lanes) + gap)
+                return false;
+        }
+        return true;
+    };
+    DeterministicRng rng(settings.Seed ^ 0x7C225u);
+    const bool forest = settings.Circuit == CircuitStyle::Forest;
+    const bool rural = forest || settings.Circuit == CircuitStyle::Countryside;
+    std::size_t index = 0;
+    for (const auto& segment : graph.Segments)
+    {
+        if (!segment.Circuit)
+            continue;
+        const auto& a = graph.Nodes[segment.StartNode];
+        const auto& b = graph.Nodes[segment.EndNode];
+        const auto tangent = NormalizeOr2(b.Position - a.Position, {0, 1});
+        const float turn = Cross2(a.CircuitRight, b.CircuitRight);
+        for (float side : {-1.0f, 1.0f})
+        {
+            const auto outerA = a.Position + a.CircuitRight * (side * half);
+            const auto outerB = b.Position + b.CircuitRight * (side * half);
+            if (!clear(outerA, 2.5f, false) || !clear(outerB, 2.5f, false))
+                continue;
+            const auto railA = outerA + a.CircuitRight * (side * 1.42f);
+            const auto railB = outerB + b.CircuitRight * (side * 1.42f);
+            // Shared section endpoints keep the curb continuous through changes in radius.
+            const auto mid = (outerA + outerB) * 0.5f;
+            const auto innerA = outerA + a.CircuitRight * (side * 0.87f);
+            const auto innerB = outerB + b.CircuitRight * (side * 0.87f);
+            const auto innerMid = (innerA + innerB) * 0.5f;
+            auto stripe = [&](StreetMesh& mesh, Point p, Point q, Point r, Point s) {
+                if (side > 0.0f)
+                    mesh.Face(lift(p, 0.105f), lift(q, 0.105f), lift(r, 0.105f), lift(s, 0.105f));
+                else
+                    mesh.Face(lift(s, 0.105f), lift(r, 0.105f), lift(q, 0.105f), lift(p, 0.105f));
+            };
+            if (!rural && std::abs(turn) > 0.019f)
+            {
+                stripe(red, outerA, mid, innerMid, innerA);
+                stripe(white, mid, outerB, innerB, innerMid);
+            }
+            rails.emplace_back(railA, railB);
+            auto& barrier = rural ? trunks : steel;
+            barrier.Ring(railA, 0.0f, 0.87f, 0.085f, 0.085f);
+            wall(barrier, railA, railB, 0.25f, 0.49f);
+            wall(barrier, railA, railB, 0.57f, 0.83f);
+
+            if (turn * side > 0.042f && index % 3 == 0)
+            {
+                // The arrow points toward the inside of the upcoming turn.
+                const auto base = railA - a.CircuitRight * (side * 0.08f);
+                steel.Ring(railA, 0.8f, 1.65f, 0.055f, 0.055f);
+                wall(red, railA - tangent * 0.8f, railA + tangent * 0.8f, 1.2f, 2.5f);
+                const auto tail = base - tangent * 0.47f;
+                const auto head = base + tangent * 0.48f;
+                auto arrow = [&](float y) {
+                    const auto p = lift(tail, y);
+                    const auto q = lift(tail + tangent * 0.48f, y);
+                    const auto r = lift(head, 1.85f);
+                    const auto t = lift(head - tangent * 0.48f, 1.85f);
+                    white.Face(p, q, r, t);
+                    white.Face(t, r, q, p);
+                };
+                arrow(1.32f);
+                arrow(2.38f);
+            }
+
+            if (settings.Circuit == CircuitStyle::RaceTrack && side > 0.0f && index >= 14 && index < 43)
+            {
+                auto section = [&](StreetMesh& mesh, float d1, float y1, float d2, float y2) {
+                    const auto p = lift(outerA + a.CircuitRight * d1, y1);
+                    const auto q = lift(outerB + b.CircuitRight * d1, y1);
+                    const auto r = lift(outerB + b.CircuitRight * d2, y2);
+                    const auto s = lift(outerA + a.CircuitRight * d2, y2);
+                    mesh.Face(p, q, r, s);
+                    mesh.Face(s, r, q, p);
+                };
+                section(steel, 6, 0, 6, 1.4f);
+                for (int step = 0; step < 10; ++step)
+                {
+                    const float height = 1.4f + step * 0.46f;
+                    auto& seats = index % 7 == 0 ? steel : ((index / 7 + step / 3) % 2 == 0 ? red : white);
+                    section(seats, 6 + step, height, 7 + step, height);
+                    section(seats, 7 + step, height, 7 + step, height + 0.46f);
+                }
+                section(steel, 16, 0, 16, 6);
+                if (index % 2 == 0)
+                    steel.Ring(outerA + a.CircuitRight * 15, 5.4f, 9.0f, 0.14f, 0.14f);
+                section(steel, 5, 10, 17, 8.6f);
+                section(red, 5, 9.55f, 5, 10);
+                continue;
+            }
+
+            if (settings.Circuit == CircuitStyle::Countryside)
+            {
+                const auto fenceA = outerA + a.CircuitRight * (side * 6.5f);
+                const auto fenceB = outerB + b.CircuitRight * (side * 6.5f);
+                trunks.Ring(fenceA, 0, 1.38f, 0.1f, 0.08f);
+                wall(trunks, fenceA, fenceB, 0.5f, 0.65f);
+                wall(trunks, fenceA, fenceB, 1.02f, 1.17f);
+                if (side < 0 && index % 18 < 12)
+                {
+                    const auto fieldA = fenceA - a.CircuitRight * 2.0f;
+                    const auto fieldB = fenceB - b.CircuitRight * 2.0f;
+                    stripe(wheat, fieldA, fieldB, fieldB - b.CircuitRight * 21, fieldA - a.CircuitRight * 21);
+                    if (index % 4 == 0)
+                    {
+                        const auto bale = fieldA - a.CircuitRight * 9.0f;
+                        wheat.Ring(bale, 0, 1.8f, 1.35f, 1.26f);
+                        wheat.Ring(bale, 1.8f, 1.9f, 1.26f, 0.02f);
+                        trunks.Ring(bale, 0.7f, 0.8f, 1.36f, 1.36f);
+                    }
+                    continue;
+                }
+            }
+
+            // Break the tree line into groves and leave sight lines to the city.
+            for (int row = 0; row < (side > 0.0f || forest ? 5 : 2); ++row)
+            {
+                const float grove = 0.65f + 0.3f * std::sin(0.15f * index + row * 0.7f);
+                if ((!forest && index % 2 != 0) || rng.NextFloat01() > settings.TreeCoverage * (forest ? 0.86f : grove))
+                    continue;
+                const auto base = outerA + a.CircuitRight * (side * (6.0f + row * 7.5f + rng.Range(-1, 1))) +
+                                  tangent * rng.Range(-2.2f, 2.2f);
+                if ((settings.TrackOnly() || Length2(base) > settings.Roads.WorldRadius) && clear(base, 4.0f, true))
+                {
+                    const float radius = rng.Range(1.4f, 3.8f);
+                    if (forest)
+                    {
+                        const float height = rng.Range(8.0f, 17.0f);
+                        trunks.Ring(base, 0, height * 0.68f, 0.24f, 0.1f);
+                        for (int tier = 0; tier < 3; ++tier)
+                        {
+                            const float bottom = height * (0.18f + tier * 0.2f);
+                            trees.Ring(base, bottom, bottom + height * 0.42f, radius * (1.0f - tier * 0.2f), 0.01f);
+                        }
+                    }
+                    else
+                        PlantTree(trunks, trees, base, radius, rng.Range(1.6f, 3.6f));
+                }
+            }
+        }
+
+        // Place the timing gantry away from the four junctions.
+        if (index == 32)
+        {
+            const auto right = PerpRight(tangent);
+            const auto leftPost = a.Position - right * (half + 1.35f);
+            const auto rightPost = a.Position + right * (half + 1.35f);
+            for (const auto& post : {leftPost, rightPost})
+                steel.Ring(post, 0.0f, 6.4f, 0.24f, 0.18f);
+            wall(steel, leftPost, rightPost, 5.2f, 6.5f);
+            const float cell = (half - 0.45f) / 12.0f;
+            for (int i = -12; i < 12; ++i)
+            {
+                const auto p = a.Position + right * (cell * i);
+                const auto q = p + right * cell;
+                for (int row = 0; row < 2; ++row)
+                {
+                    auto& tile = (i + row) % 2 == 0 ? white : steel;
+                    const auto offset = tangent * (cell * row);
+                    tile.Strip(p + offset, q + offset, tangent * cell, 0.041f);
+                    if ((i + row) % 2 == 0)
+                        wall(white, p - tangent * 0.06f, q - tangent * 0.06f, 5.32f + row * 0.52f, 5.84f + row * 0.52f);
+                }
+            }
+        }
+        if (!rural && index >= 21 && index < 32 && index % 2 == 1)
+        {
+            const auto right = PerpRight(tangent);
+            for (float lane : {-1.0f, 1.0f})
+            {
+                const auto p = a.Position + right * (lane * half * 0.43f - 1.25f) + tangent * lane;
+                const auto q = p + right * 2.5f;
+                white.Strip(p, q, tangent * 0.16f, 0.04f);
+                for (const auto& edge : {p, q})
+                    white.Strip(edge - tangent * 1.1f, edge, right * -0.13f, 0.04f);
+            }
+        }
+        ++index;
+    }
+}
+
+void BuildStreetDetails(const CityGenerationResult& city, const CitySettings& settings, bool plantParks,
+                        StreetMesh& paving, StreetMesh& trunks, StreetMesh& trees)
+{
+    for (const auto& block : city.BlocksAndLots.Blocks)
+    {
+        if (block.Zone != ZoneType::Park)
+            continue;
+        const float size = ParkSize(block);
+        if (size < 4.0f)
+            continue;
+        const auto center = block.Centroid;
+        const float half = size * 0.5f;
+        paving.Strip(center + Mathematics::Vector2(-half, -0.5f), center + Mathematics::Vector2(half, -0.5f),
+                     {0, 1}, kParkHeight + 0.012f);
+        paving.Strip(center + Mathematics::Vector2(0.5f, -half), center + Mathematics::Vector2(0.5f, half),
+                     {-1, 0}, kParkHeight + 0.018f);
+        if (!plantParks)
+            continue;
+        DeterministicRng rng(settings.Seed ^ block.Id);
+        for (float x : {-0.25f, 0.25f})
+        {
+            for (float z : {-0.25f, 0.25f})
+            {
+                const auto base = center + Mathematics::Vector2(x, z) * size;
+                const float radius = std::min(2.3f, size * 0.19f) * rng.Range(0.72f, 1.0f);
+                const float crown = 1.9f + rng.Range(0.1f, 0.8f);
+                PlantTree(trunks, trees, base, radius, crown);
+            }
+        }
+    }
+}
+
 } // namespace
 
 void CitySceneOverrides::Sanitize()
@@ -243,6 +739,18 @@ std::string BuildRoadNetworkObj(
     Mathematics::Vector3& outMin,
     Mathematics::Vector3& outMax)
 {
+    if (!roads.Segments.empty() && std::all_of(roads.Nodes.begin(), roads.Nodes.end(),
+                                               [](const RoadNode& node) { return node.Elevation == 0.0f; }))
+    {
+        StreetMesh surface;
+        if (BuildPavement(roads, lanes, surface, nullptr, nullptr, 0.0f))
+        {
+            outMin = surface.Min;
+            outMax = surface.Max;
+            return surface.Writer.Finish("CityRoads", "city_road");
+        }
+    }
+
     outMin = Mathematics::Vector3(std::numeric_limits<float>::max(),
                                   std::numeric_limits<float>::max(),
                                   std::numeric_limits<float>::max());
@@ -413,8 +921,8 @@ CitySceneSpawnReport SpawnCityInWorld(
         report.Summary = "City texture import failed. Check the asset log before generating again.";
         return report;
     }
-    const auto groundMatPath = outputAssetDir / "city_ground.material";
-    if (WriteTextFile(groundMatPath, MakePbrMaterialJson("City Ground", 0.22f, 0.27f, 0.25f, 0.95f, 0.0f)))
+    const auto groundMatPath = outputAssetDir / (seedPrefix + "_ground.material");
+    if (WriteTextFile(groundMatPath, MakePbrMaterialJson("City Ground", 0.19f, 0.31f, 0.16f, 0.95f, 0.0f)))
         report.WrittenFiles.push_back(groundMatPath);
     const auto roadMatPath = outputAssetDir / "city_road.material";
     const auto commMatPath = outputAssetDir / "city_commercial.material";
@@ -429,15 +937,67 @@ CitySceneSpawnReport SpawnCityInWorld(
     if (WriteTextFile(parkMatPath, MakePbrMaterialJson("City Park", 0.29f, 0.48f, 0.30f, 0.90f, 0.0f)))
         report.WrittenFiles.push_back(parkMatPath);
 
+    StreetMesh paving, trunks, trees, markings, curbs, steel, ridges, wheat;
+    std::vector<std::pair<Mathematics::Vector2, Mathematics::Vector2>> rails;
     Mathematics::Vector3 roadMin{}, roadMax{};
     const auto roadsObjPath = outputAssetDir / (seedPrefix + "_roads.obj");
     if (!result.Roads.Segments.empty())
     {
-        const std::string roadObj = BuildRoadNetworkObj(result.Roads, settings.Lanes, roadMin, roadMax);
+        std::string roadObj;
+        if (terrain)
+            roadObj = BuildRoadNetworkObj(result.Roads, settings.Lanes, roadMin, roadMax);
+        else
+        {
+            StreetMesh surface;
+            const float pavement = settings.Circuit == CircuitStyle::Forest ||
+                                    settings.Circuit == CircuitStyle::Countryside ? 0.45f : 1.65f;
+            if (!BuildPavement(result.Roads, settings.Lanes, surface, &paving, &markings, pavement))
+            {
+                report.Summary = "Could not mesh the street plan. Adjust spacing or the snap radius.";
+                return report;
+            }
+            roadMin = surface.Min;
+            roadMax = surface.Max;
+            roadObj = surface.Writer.Finish("CityRoads", "city_road");
+            PaintApproaches(result, settings.Lanes, markings, steel);
+        }
         if (WriteTextFile(roadsObjPath, roadObj))
         {
             report.WrittenFiles.push_back(roadsObjPath);
             report.RoadSegmentsBuilt = static_cast<int>(result.Roads.Segments.size());
+        }
+    }
+
+    if (!terrain)
+    {
+        BuildStreetDetails(result, settings, overrides.ParkPropAsset.IsNull(), paving, trunks, trees);
+        if (settings.RaceCircuit)
+            BuildCircuitDetails(result.Roads, settings, markings, curbs, steel, trunks, trees, wheat, rails);
+        if (settings.RaceCircuit)
+            BuildBackdrop(ridges, settings.Roads.WorldRadius);
+        auto writeDetail = [&](StreetMesh& mesh, const std::string& name, float r, float g, float b) {
+            if (!mesh.Writer.VertexCount)
+                return true;
+            mesh.Model = outputAssetDir / (seedPrefix + "_" + name + ".obj");
+            mesh.Material = outputAssetDir / (seedPrefix + "_" + name + ".material");
+            if (!WriteTextFile(mesh.Model, mesh.Writer.Finish(name, "city_" + name)) ||
+                !WriteTextFile(mesh.Material, MakePbrMaterialJson(name, r, g, b, 0.88f, 0.0f)))
+                return false;
+            report.WrittenFiles.push_back(mesh.Model);
+            report.WrittenFiles.push_back(mesh.Material);
+            return true;
+        };
+        if (!writeDetail(markings, "markings", 0.92f, 0.92f, 0.86f) ||
+            !writeDetail(curbs, "curbs", 0.92f, 0.07f, 0.025f) ||
+            !writeDetail(ridges, "foothills", 0.14f, 0.23f, 0.21f) ||
+            !writeDetail(steel, "steel", 0.12f, 0.15f, 0.18f) ||
+            !writeDetail(paving, "sidewalks", 0.54f, 0.53f, 0.49f) ||
+            !writeDetail(trunks, "trunks", 0.24f, 0.13f, 0.07f) ||
+            !writeDetail(wheat, "harvest", 0.8f, 0.55f, 0.16f) ||
+            !writeDetail(trees, "trees", 0.09f, settings.Circuit == CircuitStyle::Forest ? 0.23f : 0.36f, 0.15f))
+        {
+            report.Summary = "Could not write streetscape assets.";
+            return report;
         }
     }
 
@@ -541,7 +1101,7 @@ CitySceneSpawnReport SpawnCityInWorld(
         {
             // One continuous static deck avoids wheel impacts at ribbon boundaries.
             const float size = 2.0f * (std::max({std::abs(roadMin.x), std::abs(roadMin.z),
-                                                  std::abs(roadMax.x), std::abs(roadMax.z)}) + 10.0f);
+                                                  std::abs(roadMax.x), std::abs(roadMax.z)}) + 95.0f);
             const auto deck = Components::Transform::FromTRS(
                 Mathematics::WorldPosition::FromVector3({0.0f, -0.5f, 0.0f}),
                 Mathematics::Quaternion::Identity(), {size, 1.0f, size});
@@ -558,6 +1118,36 @@ CitySceneSpawnReport SpawnCityInWorld(
         Components::Transform xf{};
         SpawnModelOrPrefab(world, registry, roadsGroup, "City_Roads", 0, roadMeshGuid, roadMatGuid,
                            xf, MakeBounds(roadMin, roadMax));
+    }
+
+    auto spawnDetail = [&](const StreetMesh& mesh, const char* label, ECS::EntityHandle parent, int order) {
+        if (!mesh.Model.empty())
+            SpawnModelOrPrefab(world, registry, parent, label, order, ResolveOrDeriveGuid(registry, mesh.Model),
+                               ResolveOrDeriveGuid(registry, mesh.Material), {}, MakeBounds(mesh.Min, mesh.Max));
+    };
+    spawnDetail(markings, "Road markings", roadsGroup, 3);
+    spawnDetail(curbs, "Circuit curbs", roadsGroup, 4);
+    spawnDetail(ridges, "Foothills", parksGroup, -1);
+    spawnDetail(steel, "Rails and streetlights", roadsGroup, 5);
+    spawnDetail(paving, "Sidewalks and paths", roadsGroup, 2);
+    spawnDetail(trunks, "Tree trunks", parksGroup, 0);
+    spawnDetail(wheat, "Harvest fields", parksGroup, -2);
+    spawnDetail(trees, "Tree canopies", parksGroup, 1);
+
+    if (!rails.empty())
+    {
+        const auto barriers = CreateGroupEntity(world, roadsGroup, "Safety barrier collision", 6);
+        int order = 0;
+        for (const auto& [a, b] : rails)
+        {
+            const auto delta = b - a;
+            const auto mid = (a + b) * 0.5f;
+            const auto transform = Components::Transform::FromTRS(
+                Mathematics::WorldPosition::FromVector3({mid.x, 0.43f, mid.y}),
+                Mathematics::Quaternion::FromAxisAngle({0, 1, 0}, std::atan2(delta.x, delta.y)), {1, 1, 1});
+            AddStaticBox(world, CreateGroupEntity(world, barriers, "Guardrail", order++, transform),
+                         {0.09f, 0.43f, Length2(delta) * 0.5f + 0.02f});
+        }
     }
 
     int32_t buildingOrder = 0;
@@ -596,25 +1186,12 @@ CitySceneSpawnReport SpawnCityInWorld(
         ++report.BuildingsSpawned;
     }
 
-    int32_t parkOrder = 0;
+    int32_t parkOrder = 2;
     for (const CityBlock& block : result.BlocksAndLots.Blocks)
     {
         if (block.Zone != ZoneType::Park || block.InsetBoundary.empty())
             continue;
-        // A square inside the nearest boundary edge leaves the carriageway clear on angled blocks.
-        float clearance = std::numeric_limits<float>::max();
-        auto start = block.InsetBoundary.back();
-        for (const auto& end : block.InsetBoundary)
-        {
-            const auto edge = end - start;
-            const float lengthSquared = Dot2(edge, edge);
-            const float t = lengthSquared > 0.0f
-                                ? Math::Clamp01(Dot2(block.Centroid - start, edge) / lengthSquared)
-                                : 0.0f;
-            clearance = std::min(clearance, Length2(block.Centroid - (start + edge * t)));
-            start = end;
-        }
-        const float size = clearance * 1.4f;
+        const float size = ParkSize(block);
         if (size < 0.5f)
             continue;
         const Components::Transform parkXf = Components::Transform::FromTRS(
@@ -643,7 +1220,10 @@ CitySceneSpawnReport SpawnCityInWorld(
         ++report.ParksSpawned;
     }
 
-    report.Summary = "Created city: " + std::to_string(report.RoadSegmentsBuilt) + " roads, " +
+    if (settings.TrackOnly())
+        report.Summary = "Created a closed course with a timing gantry, markers and safety barriers.";
+    else
+        report.Summary = "Created city: " + std::to_string(report.RoadSegmentsBuilt) + " roads, " +
                      std::to_string(report.BuildingsSpawned) + " buildings (" +
                      std::to_string(report.ReplacedBuildingsSpawned) + " replaced), " +
                      std::to_string(report.ParksSpawned) + " parks.";

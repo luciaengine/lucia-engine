@@ -153,6 +153,7 @@ BlockLotResult GenerateBlocksAndLots(
     const float worldRadius = ComputeMaxRadius(roadGraph);
     DeterministicRng rng(seed ^ 0x51A7BEEFull);
 
+    std::uint32_t nextLotId = 0;
     for (std::uint32_t start = 0; start < halfEdges.size(); ++start)
     {
         if (visited[start])
@@ -213,9 +214,23 @@ BlockLotResult GenerateBlocksAndLots(
         else
             block.Zone = ZoneType::Residential;
 
-        // Pack oriented building footprints along each street-facing edge of the inset block.
-        if (block.Zone != ZoneType::Park)
+        const bool naturalPark = block.Zone == ZoneType::Park;
+        for (std::size_t i = 0; i < params.PinCount && !nearWater; ++i)
         {
+            const ZonePin& pin = params.Pins[i];
+            if (PointInPolygon(block.OuterBoundary, {pin.X, pin.Z}))
+            {
+                block.Zone = pin.Zone;
+                block.ZonedByUser = true;
+            }
+        }
+
+        // Preserve the original random stream and lot IDs in every other block.
+        // A newly buildable park gets its own sequence and reserved ID range.
+        if (!naturalPark || block.Zone != ZoneType::Park)
+        {
+            DeterministicRng parkRng(seed ^ block.Id);
+            auto& lotRng = naturalPark ? parkRng : rng;
             std::vector<OrientedBox2D> blockBoxes;
             const std::size_t edgeCount = block.InsetBoundary.size();
             for (std::size_t e = 0; e < edgeCount; ++e)
@@ -235,12 +250,12 @@ BlockLotResult GenerateBlocksAndLots(
                 while (cursor + params.MinLotWidth + params.SetbackSide <= edgeLen)
                 {
                     const float remaining = edgeLen - cursor - params.SetbackSide;
-                    const float targetW = rng.Range(params.MinLotWidth, params.MaxLotWidth);
+                    const float targetW = lotRng.Range(params.MinLotWidth, params.MaxLotWidth);
                     const float lotWidth = std::min(targetW, remaining);
                     if (lotWidth < params.MinLotWidth)
                         break;
 
-                    const float targetD = rng.Range(params.MinLotDepth, params.MaxLotDepth);
+                    const float targetD = lotRng.Range(params.MinLotDepth, params.MaxLotDepth);
                     // Try progressively shallower depths if the block tapers behind the edge.
                     bool placed = false;
                     for (float depthScale : {1.0f, 0.8f, 0.65f, 0.5f})
@@ -274,13 +289,16 @@ BlockLotResult GenerateBlocksAndLots(
 
                         blockBoxes.push_back(box);
                         BuildingLot lot;
-                        lot.Id = static_cast<std::uint32_t>(output.Lots.size());
+                        lot.Id = naturalPark
+                            ? 0x80000000u | (block.Id << 16u) | static_cast<std::uint32_t>(blockBoxes.size() - 1)
+                            : nextLotId++;
                         lot.BlockId = block.Id;
                         lot.Zone = block.Zone;
                         lot.Footprint = box;
                         lot.FrontagePoint = p0 + tangent * (cursor + box.HalfWidth);
                         lot.FrontageAngleRadians = frontageAngle;
-                        output.Lots.push_back(lot);
+                        if (block.Zone != ZoneType::Park)
+                            output.Lots.push_back(lot);
                         placed = true;
                         break;
                     }
