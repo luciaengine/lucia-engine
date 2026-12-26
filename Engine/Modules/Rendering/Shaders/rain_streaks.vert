@@ -225,15 +225,24 @@ void main()
         gl_Position = clip;
         return;
     }
-    bool splash = (subQuad == 1);
-    bool ring = (subQuad == 5);
-    int layer = (subQuad >= 2 && subQuad <= 4) ? (subQuad - 1) : 0;
+    // Keep the first four trajectories stable as intensity changes. Extra
+    // groups pair their first drop with a jet at the end of the same flight.
+    bool fine = subQuad >= 5;
+    int groupIndex = max(subQuad - 5, 0) / 6;
+    int slot = max(subQuad - 5, 0) % 6;
+    bool splash = subQuad == 1 || (fine && slot == 5);
+    int layer = fine ? 4 + groupIndex * 5 + (splash ? 0 : slot) : max(subQuad - 1, 0);
     vec2 layerSeed = id + vec2(float(layer) * 13.7, float(layer) * 29.3);
     GE_RainImpact impact = GE_SampleRainImpact(layerSeed, pc.shaderAnimationTime, pc.rainSpeed);
+    float cycle = impact.cycle + (splash ? 0.0 : 1.0);
+    float density = clamp((pc.rainIntensity - 0.60) / 0.34, 0.0, 1.0);
+    float weight = fine ? clamp(density * 6.0 - float(groupIndex), 0.0, 1.0) : 1.0;
     if (layer >= 1)
     {
-        vec2 subJitter = vec2(GE_RainHash(layerSeed + 3.1), GE_RainHash(layerSeed + 17.9));
-        impact.center = (id + 0.10 + 0.80 * subJitter) * GE_RAIN_CELL_SIZE;
+        vec2 key = layerSeed + (fine ? cycle * vec2(5.3, 9.1) : vec2(0.0));
+        vec2 subJitter = vec2(GE_RainHash(key + 3.1), GE_RainHash(key + 17.9));
+        float margin = fine ? 0.0 : 0.10;
+        impact.center = (id + margin + (1.0 - 2.0 * margin) * subJitter) * GE_RAIN_CELL_SIZE;
     }
     float height = max(pc.fallHeight, 0.01);
     float exposure = clamp(pc.shutterSeconds, 0.0, 0.05);
@@ -244,7 +253,6 @@ void main()
     float fallDistance = pc.groundHeight + height - landing.y;
     if (fallDistance <= 0.0)
         return;
-    float cycle = impact.cycle + ((splash || ring) ? 0.0 : 1.0);
     vec4 weather = GE_WaterWeather(landing, pc.shaderAnimationTime);
     if (GE_RainActive(layerSeed, cycle, pc.rainIntensity * weather.w) == 0.0)
         return;
@@ -258,25 +266,21 @@ void main()
                                     vec2(-1, 0), vec2(1, 1), vec2(-1, 1));
     vec2 corner = corners[gl_VertexIndex % 6];
 
-    // Sub-quad 5 (expanding water rings) is intentionally skipped here because this pass has
-    // no surface-wetness/puddle mask; puddle_ground.glsl and rain_wet_object.glsl emit
-    // puddle-masked expanding rings strictly on wet water pools, while sub-quad 1 renders
-    // small impact splashes on all exposed surfaces.
-    if (ring)
-        return;
-
+    // Small drops have shorter trails, drift farther in the wind and
+    // throw up less water. Keep their size constant throughout the flight.
+    float caliber = fine ? mix(0.24, 0.65, GE_RainHash(layerSeed + cycle + 9.6)) : 1.0;
     vec3 tip, tail;
     float visibility;
     if (splash)
     {
         float age = impact.secondsSinceImpact;
-        float lifetime = 0.165;
+        float lifetime = 0.165 * sqrt(caliber);
         if (age < 0.0 || age >= lifetime)
             return;
         float phase = clamp(age / lifetime, 0.0, 1.0);
         if (GE_RainSheltered(landing + vec3(0.0, 0.02, 0.0)))
             return;
-        float size = (0.72 + 0.45 * GE_RainHash(layerSeed + cycle)) * dropScale;
+        float size = (0.72 + 0.45 * GE_RainHash(layerSeed + cycle)) * dropScale * caliber * mix(1.0, 0.52, density);
         float crownH = (0.042 + sin(3.14159265 * phase) * 0.115) * size;
         float crownW = (0.055 + 0.145 * phase) * size;
         vec3 baseRel = landing - origin;
@@ -292,7 +296,7 @@ void main()
                      (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
         float blurPx = ComputeDefocusPx(baseClip.w, focalPixels);
         vCoord = vec2(corner.x, corner.y * 2.0 - 1.0);
-        vShape = vec4(crownW, crownH, clamp(pc.opacity, 0.0, 1.0) * 0.42 * fade * (1.0 - phase), baseClip.w);
+        vShape = vec4(crownW, crownH, clamp(pc.opacity, 0.0, 1.0) * 0.42 * weight * fade * (1.0 - phase), baseClip.w);
         vPositionRel = baseRel;
         vEffect = vec4(blurPx, 1.0, phase, 1.0);
         vFragViewDist = clip.w;
@@ -301,6 +305,13 @@ void main()
     }
 
     float fallSpeed = max(fallDistance * 0.55, 8.5) * mix(0.82, 1.28, GE_RainHash(layerSeed + 73.1));
+    if (fine)
+    {
+        // Stagger the tops of the fine spray and fade through them. Match
+        // motion blur and wind drift to the actual time between impacts.
+        fallDistance *= mix(0.52, 1.0, GE_RainHash(layerSeed + cycle + 2.4));
+        fallSpeed = fallDistance * impact.rate;
+    }
     vec3 velocity = vec3(weather.x * 0.75, -fallSpeed, weather.z * 0.75);
     float travelTime = fallDistance / max(fallSpeed, 0.001);
     float remaining = (1.0 - impact.phase) * travelTime;
@@ -309,6 +320,9 @@ void main()
     if (GE_RainSheltered(tip))
         return;
     visibility = smoothstep(0.0, max(exposure / max(travelTime, 0.001), 0.001), impact.phase);
+
+    if (fine)
+        visibility *= smoothstep(0.0, 0.12, impact.phase);
 
     // The impact cells are world space; the streak is drawn relative to the render origin.
     vec3 tipRel = tip - origin;
@@ -334,7 +348,7 @@ void main()
     vec2 side = vec2(-axis.y, axis.x);
     float diameterScale = dropScale * mix(1.0, 2.5, clamp(dropScale - 1.0, 0.0, 1.0));
     float diameter = clamp(pc.dropDiameter, 0.0005, 0.006) *
-                     diameterScale * mix(0.7, 1.3, GE_RainHash(layerSeed + cycle));
+                     diameterScale * caliber * mix(0.7, 1.3, GE_RainHash(layerSeed + cycle));
     float radius = diameter * abs(ViewParams.ge_proj[1][1]) * screen.y * 0.25 / tipClip.w;
 
     // Optical Depth-of-Field defocus (mirrors AllWeatherJS precipitation.js).
@@ -360,8 +374,10 @@ void main()
     float fade = smoothstep(0.03, 0.18, distanceToCamera) *
                  (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
     float dropOpacity = mix(0.65, 1.0, GE_RainHash(layerSeed + cycle + 5.1));
+    if (fine)
+        dropOpacity *= 1.65;
     vCoord = vec2(corner.x * rasterRadius, along);
-    vShape = vec4(defocusedRadius, drawnStreak, clamp(pc.opacity, 0.0, 1.0) * dropOpacity * fade * visibility, tipClip.w);
+    vShape = vec4(defocusedRadius, drawnStreak, clamp(pc.opacity, 0.0, 1.0) * dropOpacity * weight * fade * visibility, tipClip.w);
     vPositionRel = tipRel;
     vEffect = vec4(blurPx, 0.0, 0.0, clamp(energyScale, 0.15, 2.0));
     vFragViewDist = tipClip.w;

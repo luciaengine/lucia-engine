@@ -24,6 +24,7 @@ struct GE_RainImpact
     float phase;
     float cycle;
     float secondsSinceImpact;
+    float rate;
 };
 GE_RainImpact GE_SampleRainImpact(vec2 id, float seconds, float speed)
 {
@@ -35,6 +36,7 @@ GE_RainImpact GE_SampleRainImpact(vec2 id, float seconds, float speed)
     impact.phase = fract(clock);
     impact.cycle = floor(clock);
     impact.secondsSinceImpact = impact.phase / rate;
+    impact.rate = rate;
     return impact;
 }
 float GE_RainActive(vec2 id, float cycle, float intensity)

@@ -68,15 +68,19 @@ vec4 PuddleRain(vec2 world, vec2 worldRel, float seconds, float dropSize, float 
             GE_WaterWeather(vec3(center.x, groundY, center.y), seconds).w);
         vec2 delta = world - center;
         float d = length(delta);
-        float radius = age * 0.48 * dropSize;
+        // Break up overlapping wave fronts for large storm drops. The
+        // wavelength stays fixed for each impact as the crest spreads.
+        float storm = smoothstep(1.0, 1.28, dropSize) * smoothstep(0.6, 0.94, Props.rainIntensity);
+        float waveScale = dropSize * mix(1.0, 0.36 + 0.36 * GE_RainHash(id + cycle), storm);
+        float radius = age * 0.48 * waveScale;
         float fade = (1.0 - age) * (1.0 - age) * smoothstep(0.0, 0.045, age) * impactEnabled;
-        float width = max(0.018 * dropSize, pixelWidth * 1.25);
+        float width = max(0.018 * waveScale, pixelWidth * 1.25);
         float ring = exp(-pow((d - radius) / width, 2.0));
-        float second = exp(-pow((d - radius + 0.065 * dropSize) / width, 2.0)) * 0.45;
+        float second = exp(-pow((d - radius + 0.065 * waveScale) / width, 2.0)) * 0.45;
         rings += (ring + second) * fade;
-        float waveWidth = max(0.04 * dropSize, pixelWidth * 1.5);
+        float waveWidth = max(0.04 * waveScale, pixelWidth * 1.5);
         float q = (d - radius) / waveWidth;
-        float q2 = (d - radius + 0.09 * dropSize) / waveWidth;
+        float q2 = (d - radius + 0.09 * waveScale) / waveWidth;
         float wave = -q * exp(-q * q) - q2 * exp(-q2 * q2) * 0.45;
         slope += delta / max(d, 0.001) * wave * fade;
         // Dry-ground marks fade continuously over 120 ms. Keep their energy

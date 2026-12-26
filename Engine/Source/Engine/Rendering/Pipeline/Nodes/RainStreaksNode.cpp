@@ -528,7 +528,13 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                 if (pc.rainIntensity > 0.0f)
                 {
                     cl->SetPushConstants(pc);
-                    cl->Draw(36u, instanceCount);
+                    // Four drops and one splash per cell. Each downpour group adds
+                    // five fine drops and a splash for the first of those drops.
+                    constexpr uint32_t baseQuads = 5u;
+                    constexpr uint32_t groupQuads = 6u;
+                    const float density = Math::Clamp01((pc.rainIntensity - 0.60f) / 0.34f);
+                    const auto groups = static_cast<uint32_t>(std::ceil(density * 6.0f));
+                    cl->Draw(6u * (baseQuads + groupQuads * groups), instanceCount);
                 }
                 if (blowing)
                 {
