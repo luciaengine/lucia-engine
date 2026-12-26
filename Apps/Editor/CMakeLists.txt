@@ -2155,12 +2155,6 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/raster-studio/Editor
         KIND editor
         PREBUILT_SUBDIR Binaries/Editor)
-    ge_add_engine_package_module(GePkgModule_BitmapperyStudioEditor
-        PACKAGE bitmappery-studio
-        MODULE_NAME BitmapperyStudio.Editor
-        SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/bitmappery-studio/Editor
-        KIND editor
-        PREBUILT_SUBDIR Binaries/Editor)
     ge_add_engine_package_module(GePkgModule_PaintStudioEditor
         PACKAGE paint-studio
         MODULE_NAME PaintStudio.Editor

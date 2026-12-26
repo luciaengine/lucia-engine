@@ -361,15 +361,6 @@ and MI-GAN MIT — are downloaded into the user cache only when requested by the
 [`Packages/raster-studio/Licenses/miniPaint-MIT.txt`](Packages/raster-studio/Licenses/miniPaint-MIT.txt),
 and [`Packages/raster-studio/UPSTREAM.md`](Packages/raster-studio/UPSTREAM.md).
 
-### Layer Studio (`bitmappery-studio` package)
-
-The `bitmappery-studio` package (`Packages/bitmappery-studio/`) bundles a prebuilt offline build of
-[igorski/bitmappery](https://github.com/igorski/bitmappery) (commit
-`e613113c48a6ec37e61fc369df2d0781acffe406`), copyright Igor Zinken, under the MIT License. See
-[`Licenses/bitmappery-MIT.txt`](Licenses/bitmappery-MIT.txt),
-[`Packages/bitmappery-studio/Licenses/bitmappery-MIT.txt`](Packages/bitmappery-studio/Licenses/bitmappery-MIT.txt),
-and [`Packages/bitmappery-studio/UPSTREAM.md`](Packages/bitmappery-studio/UPSTREAM.md).
-
 ### Paint Studio (`paint-studio` package)
 
 The `paint-studio` package (`Packages/paint-studio/`) bundles a prebuilt offline build of

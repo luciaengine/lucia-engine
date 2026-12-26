@@ -1,1 +1,0 @@
-import{Et as e,at as t,on as n,rt as r}from"./index-BoT3gl8y.js";var i=(i,a,o)=>{let s=e(a.activeSelection),c=r(a.activeSelection,o),l=()=>{i.commit(`setActiveSelection`,c),t(i)};l(),n(`selection_${a.name}_scale_${o}`,{undo(){i.commit(`setActiveSelection`,s),t(i)},redo(){l()}})};export{i as t};

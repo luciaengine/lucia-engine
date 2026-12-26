@@ -2618,14 +2618,12 @@ constexpr CreativeWorkspace kCreativeWorkspaces[] = {
     {"lighttable", "LightTable", "LightTable", "WebErrorLabel"},
     {"openpencil", "OpenPencil", Editor::kOpenPencilPackageOptions.front().PanelId, "WebErrorLabel"},
     {"raster-studio", "Raster Studio", "RasterStudio", "WebErrorLabel"},
-    {"bitmappery-studio", "Layer Studio", "BitmapperyStudio", "WebErrorLabel"},
     {"paint-studio", "Paint Studio", "PaintStudio", "WebErrorLabel"},
 };
 
 bool IsBundledWebWorkspace(std::string_view id)
 {
-    return id == "openpencil" || id == "raster-studio" || id == "bitmappery-studio" ||
-           id == "paint-studio";
+    return id == "openpencil" || id == "raster-studio" || id == "paint-studio";
 }
 
 const CreativeWorkspace* FindCreativeWorkspace(const json& request)
