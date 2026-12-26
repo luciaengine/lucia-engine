@@ -174,9 +174,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     film = max(film, beads.coverage);
     slope += beads.normalSlope;
     float puddleMask = smoothstep(0.15, 0.7, damp) * smoothstep(0.5, 0.85, n.y);
-    vec2 impactRipples = GE_SurfaceRainRipples(
-        p.xz, sIn.positionRelWS.xz, waterTime, Props.rainIntensity * weather.w * puddleMask,
-        1.0 / max(Props.waterRippleSize * dropSize, 0.06));
+    vec2 impactRipples = GE_SurfaceRainRipples(p, sIn.positionRelWS, sIn.viewVectorWS, Props.rainIntensity * step(0.001, puddleMask),
+        dropSize * Props.waterRippleSize * 10.0, Props.rainSpeed * Light.uWeatherWindCount.z,
+        vec4(-1e30, -1e30, 1e30, 1e30)).xy;
     if (puddleMask > 0.001 && Props.rainIntensity * weather.w > 0.001)
     {
         slope += impactRipples * Props.waterRippleStrength * 2.2 * puddleMask;

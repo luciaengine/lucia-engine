@@ -156,10 +156,13 @@ TEST(RelativePositionReaderContract, AGrassBladeReadsItsGroundInTheRelativeFrame
 // while keeping puddle layout fields anchored in world space across floating-origin sector rebases.
 TEST(RelativePositionReaderContract, RainAndPuddleSurfacesDifferentiateInTheRelativeFrame)
 {
+    ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Includes/surface_rain_ripples.glsl",
+                                  {"dFdx(world)", "dFdy(world)"},
+                                  {"dFdx(worldRel)", "dFdy(worldRel)", "GE_PrimaryRainImpact(id, Light.uTimeParams.x)"});
     ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Surfaces/puddle_ground.glsl",
                                   {"dFdx(world)", "dFdy(world)", "PuddleField(world /",
                                    "PuddleField(sIn.positionRelWS"},
-                                  {"dFdx(worldRel)", "dFdy(worldRel)",
+                                  {"GE_SurfaceRainRipples(sIn.positionWS, sIn.positionRelWS",
                                    "PuddleField(worldPos /", "GE_WaterRippleNormal(worldRel"});
     ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Surfaces/rain_wet_object.glsl",
                                   {"fwidth(horizontal)", "GE_WaterRippleNormal(worldSurface"},

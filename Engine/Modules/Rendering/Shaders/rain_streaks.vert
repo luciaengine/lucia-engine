@@ -233,8 +233,13 @@ void main()
     bool splash = subQuad == 1 || (fine && slot == 5);
     int layer = fine ? 4 + groupIndex * 5 + (splash ? 0 : slot) : max(subQuad - 1, 0);
     vec2 layerSeed = id + vec2(float(layer) * 13.7, float(layer) * 29.3);
-    GE_RainImpact impact = GE_SampleRainImpact(layerSeed, pc.shaderAnimationTime, pc.rainSpeed);
-    float cycle = impact.cycle + (splash ? 0.0 : 1.0);
+    GE_RainImpact impact = layer == 0 ? GE_PrimaryRainImpact(id, pc.shaderAnimationTime) :
+                                        GE_SampleRainImpact(layerSeed, pc.shaderAnimationTime, pc.rainSpeed);
+    // Finish the exposed part of the incoming streak on the contact frame.
+    // The following flight starts high above the impact after this interval.
+    float exposure = clamp(pc.shutterSeconds, 0.0, 0.05);
+    bool contact = layer == 0 && !splash && impact.secondsSinceImpact < exposure;
+    float cycle = impact.cycle + ((splash || contact) ? 0.0 : 1.0);
     float density = clamp((pc.rainIntensity - 0.60) / 0.34, 0.0, 1.0);
     float weight = fine ? clamp(density * 6.0 - float(groupIndex), 0.0, 1.0) : 1.0;
     if (layer >= 1)
@@ -245,7 +250,6 @@ void main()
         impact.center = (id + margin + (1.0 - 2.0 * margin) * subJitter) * GE_RAIN_CELL_SIZE;
     }
     float height = max(pc.fallHeight, 0.01);
-    float exposure = clamp(pc.shutterSeconds, 0.0, 0.05);
     float landingHeight;
     if (!GE_RainSurfaceHeight(impact.center, landingHeight))
         landingHeight = pc.groundHeight;
@@ -269,20 +273,22 @@ void main()
     // Small drops have shorter trails, drift farther in the wind and
     // throw up less water. Keep their size constant throughout the flight.
     float caliber = fine ? mix(0.24, 0.65, GE_RainHash(layerSeed + cycle + 9.6)) : 1.0;
+    float diameterFactor = caliber * GE_RainDiameterFactor(layerSeed, cycle);
     vec3 tip, tail;
     float visibility;
     if (splash)
     {
         float age = impact.secondsSinceImpact;
-        float lifetime = 0.165 * sqrt(caliber);
+        float size = dropScale * diameterFactor;
+        float lifetime = 0.155 * sqrt(size);
         if (age < 0.0 || age >= lifetime)
             return;
         float phase = clamp(age / lifetime, 0.0, 1.0);
         if (GE_RainSheltered(landing + vec3(0.0, 0.02, 0.0)))
             return;
-        float size = (0.72 + 0.45 * GE_RainHash(layerSeed + cycle)) * dropScale * caliber * mix(1.0, 0.52, density);
-        float crownH = (0.042 + sin(3.14159265 * phase) * 0.115) * size;
-        float crownW = (0.055 + 0.145 * phase) * size;
+        // A bead in free flight reaches g * lifetime^2 / 8 at its apex.
+        float crownH = 1.35 * lifetime * lifetime;
+        float crownW = 0.076 * size;
         vec3 baseRel = landing - origin;
         vec4 baseClip = Project(baseRel);
         if (baseClip.w <= max(ViewParams.ge_viewRanges.x, 0.025))
@@ -295,10 +301,11 @@ void main()
         float fade = smoothstep(0.02, 0.14, distanceToCamera) *
                      (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
         float blurPx = ComputeDefocusPx(baseClip.w, focalPixels);
-        vCoord = vec2(corner.x, corner.y * 2.0 - 1.0);
-        vShape = vec4(crownW, crownH, clamp(pc.opacity, 0.0, 1.0) * 0.42 * weight * fade * (1.0 - phase), baseClip.w);
+        vCoord = corner;
+        float opacity = clamp(pc.opacity, 0.0, 1.0) * 0.94 * weight * fade;
+        vShape = vec4(crownW, crownH, opacity * (1.0 - smoothstep(0.65, 1.0, phase)), baseClip.w);
         vPositionRel = baseRel;
-        vEffect = vec4(blurPx, 1.0, phase, 1.0);
+        vEffect = vec4(blurPx, 1.0, phase, GE_RainHash(layerSeed + cycle + 12.7));
         vFragViewDist = clip.w;
         gl_Position = clip;
         return;
@@ -314,12 +321,14 @@ void main()
     }
     vec3 velocity = vec3(weather.x * 0.75, -fallSpeed, weather.z * 0.75);
     float travelTime = fallDistance / max(fallSpeed, 0.001);
-    float remaining = (1.0 - impact.phase) * travelTime;
+    float remaining = contact ? 0.0 : (1.0 - impact.phase) * travelTime;
     tip = landing - velocity * remaining;
-    tail = tip - velocity * min(exposure * lengthScale, impact.phase * travelTime);
+    float trailTime = contact ? exposure - impact.secondsSinceImpact : min(exposure, impact.phase * travelTime);
+    tail = tip - velocity * (trailTime * lengthScale);
     if (GE_RainSheltered(tip))
         return;
-    visibility = smoothstep(0.0, max(exposure / max(travelTime, 0.001), 0.001), impact.phase);
+    visibility = contact ? trailTime / max(exposure, 0.001) :
+                 smoothstep(0.0, max(exposure / max(travelTime, 0.001), 0.001), impact.phase);
 
     if (fine)
         visibility *= smoothstep(0.0, 0.12, impact.phase);
@@ -348,7 +357,7 @@ void main()
     vec2 side = vec2(-axis.y, axis.x);
     float diameterScale = dropScale * mix(1.0, 2.5, clamp(dropScale - 1.0, 0.0, 1.0));
     float diameter = clamp(pc.dropDiameter, 0.0005, 0.006) *
-                     diameterScale * caliber * mix(0.7, 1.3, GE_RainHash(layerSeed + cycle));
+                     diameterScale * diameterFactor;
     float radius = diameter * abs(ViewParams.ge_proj[1][1]) * screen.y * 0.25 / tipClip.w;
 
     // Optical Depth-of-Field defocus (mirrors AllWeatherJS precipitation.js).

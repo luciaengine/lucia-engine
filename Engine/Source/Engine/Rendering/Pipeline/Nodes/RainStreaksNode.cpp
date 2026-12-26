@@ -316,7 +316,9 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     WeatherContactFrameBuffers wcBuffers{};
     if (auto* wc = rs.GetFeature<WeatherContactFeature>(); wc && wc->HasWorldData(d.View.worldId))
     {
-        const RenderGraph::RGTexture depthTex = d.ResolveTexture(m_DepthRef);
+        // The streak pass owns rain impacts. Omit the independent random
+        // depth splashes while retaining contact wetness and ledge drips.
+        const auto depthTex = pp.RainSettingsActive ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthRef);
         const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
         if (device && camera)
         {

@@ -120,20 +120,32 @@ void main()
     }
     else if (kind > 0.5)
     {
-        // Multi-jet ballistic splash crown (AllWeatherJS splash particleMap formula).
-        float x = vCoord.x;
-        float y = vCoord.y;
-        float soft = 1.0 / (1.0 + 0.2 * blurPx);
-        float jets = 0.0;
-        for (int n = -2; n <= 2; ++n)
+        // Short expanding crown followed by detached beads. All heights
+        // and horizontal offsets vanish at contact. Each bead has its own
+        // launch speed and returns to the surface under gravity.
+        float age = vEffect.z;
+        float seed = vEffect.w;
+        vec2 pixel = max(vec2(length(across), length(alongFlight)), vec2(0.001));
+        vec2 width = max(vec2(0.028, 0.065), pixel * 0.60);
+        float radius = 0.035 + 0.52 * age;
+        float lip = 0.34 * sin(3.14159 * min(age * 2.3, 1.0));
+        vec2 rim = vec2(abs(vCoord.x) - radius, max(vCoord.y - lip, 0.0));
+        float crown = Bell(rim.x / (width.x + 0.035)) * Bell(rim.y / width.y) *
+                      (1.0 - smoothstep(0.18, 0.44, age));
+        float beads = 0.0;
+        for (int n = 0; n < 6; ++n)
         {
-            float fn = float(n);
-            float h = 0.46 + 0.35 * sin(8.9 * fn + 4.0);
-            float ridge = fn * (0.18 + 0.09 * y);
-            jets += Bell((x - ridge) * 16.0 * soft) * (Bell((y - h) * 9.0 * soft) + 0.73 * Bell((y - h + 0.42) * 3.0 * soft));
+            float k = float(n);
+            float launch = fract(seed * (k + 1.0) + k * 0.618);
+            float duration = 0.55 + 0.45 * launch;
+            float drift = (mod(k, 2.0) * 2.0 - 1.0) * (0.22 + 0.72 * fract(launch * 3.7 + k * 0.31));
+            vec2 bead = vec2(drift * age, 3.63 * age * (duration - age));
+            vec2 d = (vCoord - bead) / width;
+            beads += exp(-dot(d, d)) * (1.0 - smoothstep(duration - 0.08, duration, age));
         }
-        jets += 0.5 * Bell(x * 2.0 * soft) * Bell((y + 0.7) * 5.5 * soft);
-        alpha = clamp(jets, 0.0, 1.0) * vShape.z * mix(1.0, 0.65, smoothstep(1.0, 8.0, blurPx));
+        float resolve = min(1.0, 0.045 / width.x) * min(1.0, 0.10 / width.y);
+        alpha = min(crown + beads * resolve, 1.0) * vShape.z / (1.0 + 0.2 * blurPx);
+        tone = 2.1;
     }
     else
     {
@@ -175,9 +187,9 @@ void main()
     // spheres or the underside of canopies.
     if (depth > 0.000001)
     {
-        float testDist = kind > 1.5 ? vFragViewDist : vShape.w;
-        float lo = kind > 1.5 ? -0.025 : 0.0;
-        float hi = kind > 1.5 ? 0.055 : 0.12;
+        float testDist = kind > 0.5 ? vFragViewDist : vShape.w;
+        float lo = kind > 1.5 ? -0.025 : (kind > 0.5 ? -0.003 : 0.0);
+        float hi = kind > 1.5 ? 0.055 : (kind > 0.5 ? 0.012 : 0.12);
         alpha *= smoothstep(lo, hi, sceneDistance - testDist);
     }
     if (alpha < 0.002)

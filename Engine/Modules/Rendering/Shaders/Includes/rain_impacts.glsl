@@ -39,6 +39,16 @@ GE_RainImpact GE_SampleRainImpact(vec2 id, float seconds, float speed)
     impact.rate = rate;
     return impact;
 }
+// Only layer zero leaves a ring. Its incoming streak targets the next
+// cycle, then both the crown and the surface read the just-landed cycle.
+GE_RainImpact GE_PrimaryRainImpact(vec2 id, float seconds)
+{
+    return GE_SampleRainImpact(id, seconds, 0.95);
+}
+float GE_RainDiameterFactor(vec2 seed, float cycle)
+{
+    return mix(0.7, 1.3, GE_RainHash(seed + cycle));
+}
 float GE_RainActive(vec2 id, float cycle, float intensity)
 {
     return intensity > 0.0 ? step(GE_RainHash(id + cycle + 41.0), intensity) : 0.0;
