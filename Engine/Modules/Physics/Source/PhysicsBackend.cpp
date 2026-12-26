@@ -53,9 +53,11 @@ bool IsPhysicsBackendAvailable(PhysicsBackend backend)
 
 PhysicsBackend DefaultPhysicsBackend()
 {
+    if (IsPhysicsBackendAvailable(PhysicsBackend::Jolt))
+        return PhysicsBackend::Jolt;
     if (IsPhysicsBackendAvailable(PhysicsBackend::Box3D))
         return PhysicsBackend::Box3D;
-    if (IsPhysicsBackendAvailable(PhysicsBackend::Box2D) && !IsPhysicsBackendAvailable(PhysicsBackend::Jolt))
+    if (IsPhysicsBackendAvailable(PhysicsBackend::Box2D))
         return PhysicsBackend::Box2D;
     return PhysicsBackend::Jolt;
 }

@@ -14,7 +14,7 @@ Alternatively, drag one prefab from the Global Snow & Ice package into the scene
 
 1. Set **Starting depth** to 0, **Depth limit** to 0.2 m, **Fall rate** to 10 mm/s, **Snowfall** to 1 and **Temperature** to −5 °C. Watch the first 20 seconds of snowfall. Use low directional light and move the camera close to see crystal glints.
 2. Use a Standard PBR window with transmission enabled and UVs spanning one pane. Set **Window frost** to 1. The frost grows from the UV edges. For a pond, use **Shallow Water**, set **Water ice** to 1 and **Freeze time** to 12 seconds. At −5 °C the window frosts in about five seconds and the pond freezes in twelve.
-3. Set **Snowfall** to 0 to see tracks last. Select the Jolt physics backend for character support. Walk a grounded **Character Controller** across the snow in Play mode. Every 52 cm of travel leaves an alternating boot impression. The latest 24 prints are shared across characters. New snow fills them in.
+3. Set **Snowfall** to 0 to see tracks last. Character controllers require Jolt, the default 3D backend. If the project overrides it, check **Project Settings → Physics → Physics Backend**. Walk a grounded **Character Controller** across the snow in Play mode. Every 52 cm of travel leaves an alternating boot impression. The latest 24 prints are shared across characters. New snow fills them in.
 4. To thaw the same scene, raise **Temperature** to +5 °C on that volume. **Thaw rate** controls snow loss in mm/s at that temperature. A warmer setting speeds it up. Leave the effect enabled during thaw.
 
 ## Coverage
