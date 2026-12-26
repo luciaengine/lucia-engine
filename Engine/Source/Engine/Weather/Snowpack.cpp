@@ -3,8 +3,7 @@
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
 #include "Engine/Weather/RainShelter.h"
-#include "ECS/Query.h"
-#include "ECS/World.h"
+#include "ECS/ECSTemplates.h"
 #include "Mathematics/Interpolation.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include <algorithm>
