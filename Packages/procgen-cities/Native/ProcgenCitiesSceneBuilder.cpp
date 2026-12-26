@@ -275,6 +275,49 @@ struct StreetMesh
 
     }
 
+    // A forest contains thousands of tiers. Share the rim between adjacent faces and
+    // use a single tip and underside instead of exporting two strips of separate quads.
+    void PineTier(Mathematics::Vector2 center, float bottom, float top, float radius)
+    {
+        constexpr std::uint32_t kSides = 6;
+        const auto first = Writer.VertexCount + 1;
+        auto vertex = [&](float dx, float dz, float height, Mathematics::Vector3 normal) {
+            const Mathematics::Vector3 p(center.x + dx, height, center.y + dz);
+            ExpandBounds(Min, Max, p);
+            Writer.Vertices << "v " << p.x << " " << p.y << " " << p.z << "\n";
+            Writer.Normals << "vn " << normal.x << " " << normal.y << " " << normal.z << "\n";
+            Writer.Uvs << "vt 0 0\n";
+            ++Writer.VertexCount;
+        };
+        for (std::uint32_t i = 0; i < kSides; ++i)
+        {
+            const float angle = i * (2 * std::numbers::pi_v<float> / kSides);
+            const float x = std::cos(angle), z = std::sin(angle);
+            const Mathematics::Vector3 normal(x, radius / (top - bottom), z);
+            vertex(radius * x, radius * z, bottom, normal.NormalizeOr({0, 1, 0}));
+        }
+        const auto tip = first + kSides;
+        const auto underside = tip + 1;
+        vertex(0, 0, top, {0, 1, 0});
+        vertex(0, 0, bottom - radius * 0.14f, {0, -1, 0});
+        auto corner = [&](std::uint32_t v, std::uint32_t normal) {
+            Writer.Faces << " " << v << "/" << v << "/" << normal;
+        };
+        for (std::uint32_t i = 0; i < kSides; ++i)
+        {
+            const auto a = first + i, b = first + (i + 1) % kSides;
+            Writer.Faces << "f";
+            corner(a, a);
+            corner(tip, tip);
+            corner(b, b);
+            Writer.Faces << "\nf";
+            corner(a, underside);
+            corner(b, underside);
+            corner(underside, underside);
+            Writer.Faces << "\n";
+        }
+    }
+
     void Ring(Mathematics::Vector2 center, float bottom, float top, float lower, float upper)
     {
         auto point = [center](int side, float height, float radius) {
@@ -742,8 +785,7 @@ void BuildCircuitDetails(const CityGenerationResult& city, const CitySettings& s
                             const float bottom = height * 0.12f + tier * step;
                             const float span = radius * (1.0f - 0.72f * tier / tiers);
                             const auto center = base + Point(rng.Range(-0.2f, 0.2f), rng.Range(-0.2f, 0.2f));
-                            trees.Ring(center, bottom, bottom + 0.26f * step, span * 0.6f, span);
-                            trees.Ring(center, bottom + 0.26f * step, bottom + 2.1f * step, span, 0.01f);
+                            trees.PineTier(center, bottom, bottom + 2.1f * step, span);
                         }
                     }
                     else

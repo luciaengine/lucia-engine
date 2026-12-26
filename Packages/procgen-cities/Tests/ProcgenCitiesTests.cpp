@@ -725,6 +725,12 @@ TEST_P(CircuitDrivingTest, FourWheelVehicleCompletesFlyingLapAtRacePace)
     const auto settings = LoadCityPlan(GetParam());
     const auto report = SpawnCityInWorld(world, settings, {}, temp.Path(), {}, nullptr);
     ASSERT_TRUE(report.RootEntity.IsValid());
+    if (GetParam() == CityPlan::PineRun)
+    {
+        const auto canopy = temp.Path() / ("city_" + std::to_string(settings.Seed) + "_trees.obj");
+        ASSERT_TRUE(std::filesystem::exists(canopy));
+        EXPECT_LT(std::filesystem::file_size(canopy), 32u * 1024u * 1024u);
+    }
     Engine::Renderer::TransformHierarchySystem hierarchy;
     hierarchy.Update(world, 0.016f);
     world.SwapLifecycleEvents();
