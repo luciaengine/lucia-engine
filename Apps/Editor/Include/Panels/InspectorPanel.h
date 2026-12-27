@@ -375,7 +375,7 @@ private:
     void AddEntityTagLabel(const std::string& name, size_t ordinal);
     void MountEntityTagsRow(UIElement& parent);
     void RefreshEntityTagsRow(bool force = false);
-    void MountHeaderTrailingSlot(UIElement& headerContainer);
+    UIElement& MountHeaderTrailingSlot(UIElement& headerContainer);
     /// Minimal top header (title + arrows) mounted on m_TopRoot for non-entity / empty states
     /// so the inspector header strip is always present.
     void BuildSimpleTopHeader(const std::string& titleText,

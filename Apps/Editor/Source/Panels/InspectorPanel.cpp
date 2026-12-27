@@ -2418,12 +2418,13 @@ void InspectorPanel::RecordInspectorHistory(InspectorSelectionHistoryEntry entry
     }
 }
 
-void InspectorPanel::MountHeaderTrailingSlot(UIElement& headerContainer)
+UIElement& InspectorPanel::MountHeaderTrailingSlot(UIElement& headerContainer)
 {
     std::unique_ptr<UIElement> slot = Editor::ControlLayoutLoader::Load(kHeaderTrailingLayoutAssetPath,
                                                                         kHeaderTrailingRequiredIds);
     if (!slot)
-        return;
+        return headerContainer;
+    UIElement& controls = *slot;
     m_HistoryButtonsRow = slot->FindById("inspector-header-history"_sid);
     m_HistoryBackButton = dynamic_cast<Button*>(slot->FindById("inspector-history-back"_sid));
     m_HistoryForwardButton = dynamic_cast<Button*>(slot->FindById("inspector-history-forward"_sid));
@@ -2443,6 +2444,7 @@ void InspectorPanel::MountHeaderTrailingSlot(UIElement& headerContainer)
     // The name mark writes the badge, so it runs here, after the badge exists.
     if (&headerContainer == m_EntityNameHeader && m_EntityNameField && m_World)
         UpdateEntityNameOverrideMark(headerContainer, *m_EntityNameField, *m_World, m_Entity);
+    return controls;
 }
 
 namespace
@@ -2686,11 +2688,11 @@ void InspectorPanel::SyncInspectorHistoryButtonState()
     const bool canFwd =
         hasHistory && !m_Locked && m_InspectorHistoryIndex + 1 < m_InspectorSelectionHistory.size();
 
-    // Hide with Visibility (not Display::None) so the row stays in flow and the
-    // header height doesn't shift when locking/unlocking.
+    // Reserve the arrows while locked, but give their space to the title before there is any history.
     const bool showChrome = !m_Locked;
     if (m_HistoryButtonsRow)
     {
+        UI::Layout::SetElementHidden(*m_HistoryButtonsRow, !hasHistory);
         m_HistoryButtonsRow->Style().Set(Style::Visibility, showChrome);
     }
     if (m_HistoryBackButton)
@@ -3824,6 +3826,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     // Create header container with entity name and toggle
     auto headerContainer = std::make_unique<UIElement>();
     headerContainer->AddClass("inspector-header-container");
+    headerContainer->AddClass("inspector-entity-header");
 
     {
         double iconPrefStored = 20.0;
@@ -3880,6 +3883,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
         auto headerField = std::make_unique<InspectorEntityNameField>(
             nameContext, [this] { RefreshTrackedComponentSignature(); });
         auto* headerFieldRaw = headerField.get();
+        headerField->AddClass("inspector-entity-title");
         headerContainer->AddChild(std::move(headerField));
         if (!isMultiEdit)
         {
@@ -3891,13 +3895,13 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     {
         auto header = std::make_unique<Label>();
         header->AddClass("inspector-header");
+        header->AddClass("inspector-entity-title");
         header->SetText(std::format("{} (+{} more)", Editor::EntityDisplayName(*m_World, entity),
                                     m_Entities.size() - 1));
         headerContainer->AddChild(std::move(header));
     }
-    // The badge and the selection history arrows, between the name and the toggle. The mount also sets
-    // the name's override mark on the badge.
-    MountHeaderTrailingSlot(*headerContainer);
+    // The badge, history and toggle wrap together below the name in narrow panels.
+    UIElement& controls = MountHeaderTrailingSlot(*headerContainer);
 
     // Toggle control for enable/disable: the entity's own state.
     ECS::Entity entityObj(m_World, entity);
@@ -3921,7 +3925,7 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
             entities.push_back(entity);
         Editor::CommitEntityEnabledToggle(*m_World, m_Undo, m_ChangeNotifications, entities, enabled); });
 
-    headerContainer->AddChild(std::move(toggle));
+    controls.AddChild(std::move(toggle));
 
     // Under the header: why an entity that is switched on does not run.
     auto reasonLine = std::make_unique<Label>();

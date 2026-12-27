@@ -36,6 +36,7 @@ private:
     UIElement* m_Field = nullptr;
     std::function<std::optional<float>()> m_WidthToShowEveryShortForm;
     bool m_Stacked = false;
+    bool m_SeparateAxes = false;
 };
 
 } // namespace GameEngine
