@@ -1,5 +1,6 @@
 #include "Assets/ClusterLOD/MeshletCompression.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Octahedral.h"
 
 #include <algorithm>
@@ -60,7 +61,7 @@ uint32 QuantizeUnorm(float value, uint32 bitWidth)
     if (bitWidth == 0u)
         return 0u;
     const uint32 maxQ = MaxQuantizedValue(bitWidth);
-    const float clamped = std::clamp(value, 0.0f, 1.0f);
+    const float clamped = Math::Clamp01(value);
     return static_cast<uint32>(std::round(clamped * static_cast<float>(maxQ)));
 }
 

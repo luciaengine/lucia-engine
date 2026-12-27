@@ -6,6 +6,7 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/ResolvedPathTracingSettings.h"
 #include "Engine/Rendering/ResolvedShadowSettings.h"
+#include "Mathematics/Interpolation.h"
 #include "Types/Types.h"
 
 #include <algorithm>
@@ -163,7 +164,7 @@ struct DeviceRenderBudget
         }
         else
         {
-            const float rainScale = std::clamp(RainIntensityScale, 0.0f, 1.0f);
+            const float rainScale = Math::Clamp01(RainIntensityScale);
             pp.RainIntensity *= rainScale;
             if (!LensRainAllowed)
                 pp.LensRainIntensity = 0.0f;

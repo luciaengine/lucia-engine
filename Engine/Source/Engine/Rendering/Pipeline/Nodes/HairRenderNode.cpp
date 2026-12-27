@@ -11,6 +11,7 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Interpolation.h"
 
 #include <nlohmann/json.hpp>
 
@@ -87,7 +88,7 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
     if (const WeatherWindGPU* wind = d.Services.FindWorldWeatherWind(d.View.worldId))
     {
         if (wind->Climate.w > 0.5f)
-            weatherWetness = std::clamp(wind->Climate.y, 0.0f, 1.0f);
+            weatherWetness = Math::Clamp01(wind->Climate.y);
     }
 
     // Synthesize persistent GPU buffers on first encounter if an ECS HairStrandGroom is present and no manual groom is set.
@@ -115,7 +116,7 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
                     groom.Absorption.x, groom.Absorption.y, groom.Absorption.z, groom.LongitudinalRoughness);
                 mat.AzimuthalTiltIorScatter = Mathematics::Vector4(
                     groom.AzimuthalRoughness, groom.CuticleTiltRadians, 1.55f, 0.35f);
-                mat.WetnessParams.x = std::clamp(groom.Wetness, 0.0f, 1.0f);
+                mat.WetnessParams.x = Math::Clamp01(groom.Wetness);
                 materials.push_back(mat);
                 materialFollowsWeather.push_back(groom.FollowWeatherWetness ? 1u : 0u);
 

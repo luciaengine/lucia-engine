@@ -10,6 +10,7 @@
 #include "Input/GamepadCodes.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
@@ -73,14 +74,14 @@ Vector2 ApplyRadialDeadzone(float x, float y, float deadzone, float exponent)
         return {};
     const float clamped = std::min(magnitude, 1.0f);
     const float normalized = (clamped - deadzone) / (1.0f - deadzone);
-    const float scaled = std::pow(std::clamp(normalized, 0.0f, 1.0f), exponent);
+    const float scaled = std::pow(Math::Clamp01(normalized), exponent);
     const float invMag = 1.0f / magnitude;
     return Vector2(x * invMag * scaled, y * invMag * scaled);
 }
 
 float ApplyTriggerDeadzone(float value, float deadzone)
 {
-    value = std::clamp(SanitizeAxis(value), 0.0f, 1.0f);
+    value = Math::Clamp01(SanitizeAxis(value));
     if (value <= deadzone)
         return 0.0f;
     return (value - deadzone) / (1.0f - deadzone);

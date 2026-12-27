@@ -9,6 +9,7 @@
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "Mathematics/Interpolation.h"
 #include "UI/Controls/EnumField.h"
 
 #include <algorithm>
@@ -174,7 +175,7 @@ void RegisterTrail3DInspector()
             AddComponentFloatRowWithDrag<Trail>(
                 ctx.Parent, "Start Alpha", trail->StartColor.a, w, e, n, undo,
                 "Change Trail3D Start Alpha",
-                [](Trail& t, float v) { t.StartColor.a = std::clamp(v, 0.0f, 1.0f); },
+                [](Trail& t, float v) { t.StartColor.a = Math::Clamp01(v); },
                 1.0f, "Opacity at the head (newest end) of the ribbon (0..1).", {}, 0.0f, 1.0f);
 
             InspectorUI::AddComponentColorRow<Trail>(
@@ -193,7 +194,7 @@ void RegisterTrail3DInspector()
             AddComponentFloatRowWithDrag<Trail>(
                 ctx.Parent, "End Alpha", trail->EndColor.a, w, e, n, undo,
                 "Change Trail3D End Alpha",
-                [](Trail& t, float v) { t.EndColor.a = std::clamp(v, 0.0f, 1.0f); },
+                [](Trail& t, float v) { t.EndColor.a = Math::Clamp01(v); },
                 0.0f, "Opacity at the tail (oldest end) of the ribbon (0..1).", {}, 0.0f, 1.0f);
 
             AssetManager* assetManager = EngineCore::GetInstance().TryGetAssetManager();

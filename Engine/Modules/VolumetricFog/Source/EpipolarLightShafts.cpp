@@ -1,5 +1,6 @@
 #include "VolumetricFog/EpipolarLightShafts.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector4.h"
 
 #include <algorithm>
@@ -105,8 +106,8 @@ bool IntersectRayExitUnitViewport(
     if (tExit <= 1.0e-6f)
         return false;
     outExitUv = Mathematics::Vector2(
-        std::clamp(origin.x + dir.x * tExit, 0.0f, 1.0f),
-        std::clamp(origin.y + dir.y * tExit, 0.0f, 1.0f));
+        Math::Clamp01(origin.x + dir.x * tExit),
+        Math::Clamp01(origin.y + dir.y * tExit));
     return true;
 }
 
@@ -380,8 +381,8 @@ Mathematics::Vector2 ViewportPerimeterPoint(float perimeterT)
 
 float ViewportPointToPerimeter(const Mathematics::Vector2& borderUv)
 {
-    const float x = std::clamp(borderUv.x, 0.0f, 1.0f);
-    const float y = std::clamp(borderUv.y, 0.0f, 1.0f);
+    const float x = Math::Clamp01(borderUv.x);
+    const float y = Math::Clamp01(borderUv.y);
 
     const float dBottom = y;
     const float dRight = 1.0f - x;
@@ -451,11 +452,11 @@ std::vector<EpipolarSlice> BuildEpipolarSlices(
                 continue;
 
             slice.startUv = Mathematics::Vector2(
-                std::clamp(projection.lightUv.x + unitDir.x * clampedEnter, 0.0f, 1.0f),
-                std::clamp(projection.lightUv.y + unitDir.y * clampedEnter, 0.0f, 1.0f));
+                Math::Clamp01(projection.lightUv.x + unitDir.x * clampedEnter),
+                Math::Clamp01(projection.lightUv.y + unitDir.y * clampedEnter));
             slice.endUv = Mathematics::Vector2(
-                std::clamp(projection.lightUv.x + unitDir.x * tExit, 0.0f, 1.0f),
-                std::clamp(projection.lightUv.y + unitDir.y * tExit, 0.0f, 1.0f));
+                Math::Clamp01(projection.lightUv.x + unitDir.x * tExit),
+                Math::Clamp01(projection.lightUv.y + unitDir.y * tExit));
             const Mathematics::Vector2 clippedDelta = slice.endUv - slice.startUv;
             slice.length = clippedDelta.Length();
             if (slice.length > kEpsilon)
@@ -486,7 +487,7 @@ bool MapUvToEpipolarSlice(
     if (!std::isfinite(uv.x) || !std::isfinite(uv.y))
         return false;
 
-    const Mathematics::Vector2 clampedUv(std::clamp(uv.x, 0.0f, 1.0f), std::clamp(uv.y, 0.0f, 1.0f));
+    const Mathematics::Vector2 clampedUv(Math::Clamp01(uv.x), Math::Clamp01(uv.y));
     const Mathematics::Vector2 delta = clampedUv - projection.lightUv;
     const float dist = delta.Length();
 
@@ -520,7 +521,7 @@ bool MapUvToEpipolarSlice(
     }
 
     const float along = Mathematics::Vector2::Dot(clampedUv - slice.startUv, slice.direction);
-    outSampleCoord = std::clamp(along / slice.length, 0.0f, 1.0f);
+    outSampleCoord = Math::Clamp01(along / slice.length);
     return true;
 }
 
@@ -610,7 +611,7 @@ EpipolarRaymarchResult RaymarchSliceBruteForce(
     }
 
     result.inScattering = SanitizeRadiance(inScattering);
-    result.transmittance = std::clamp(transmittance, 0.0f, 1.0f);
+    result.transmittance = Math::Clamp01(transmittance);
     return result;
 }
 
@@ -650,7 +651,7 @@ EpipolarRaymarchResult RaymarchSliceWithSkipTree(
     TraverseSkipTreeNode(ctx, tree.levelCount - 1u, 0u, static_cast<uint32_t>(samples.size()));
 
     result.inScattering = SanitizeRadiance(ctx.inScattering);
-    result.transmittance = std::clamp(ctx.transmittance, 0.0f, 1.0f);
+    result.transmittance = Math::Clamp01(ctx.transmittance);
     result.stats = ctx.stats;
     return result;
 }
@@ -683,13 +684,13 @@ Mathematics::Vector3 UpsampleEpipolarPixel(
     const float sFloorF = std::floor(sliceCoord);
     const int s0 = WrapSliceIndex(static_cast<int>(sFloorF), sliceCount);
     const int s1 = WrapSliceIndex(s0 + 1, sliceCount);
-    const float sf = std::clamp(sliceCoord - sFloorF, 0.0f, 1.0f);
+    const float sf = Math::Clamp01(sliceCoord - sFloorF);
 
     const float scaledT = sampleCoord * static_cast<float>(std::max(sampleCount - 1, 0));
     const float tFloorF = std::floor(scaledT);
     const int t0 = std::clamp(static_cast<int>(tFloorF), 0, sampleCount - 1);
     const int t1 = std::clamp(t0 + 1, 0, sampleCount - 1);
-    const float tf = std::clamp(scaledT - tFloorF, 0.0f, 1.0f);
+    const float tf = Math::Clamp01(scaledT - tFloorF);
 
     const int sIndices[2] = {s0, s1};
     const int tIndices[2] = {t0, t1};

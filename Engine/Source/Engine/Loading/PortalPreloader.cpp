@@ -1,4 +1,5 @@
 #include "Engine/Loading/PortalPreloader.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -17,8 +18,8 @@ constexpr float kMinRadiusEpsilon = 1e-3f;
 float ComputePriorityScore(const PortalDescriptor& descriptor, float distance, float facingDot)
 {
     const float safeRadius = std::max(descriptor.PreloadRadius, kMinRadiusEpsilon);
-    const float distanceFactor = 1.0f - std::clamp(distance / safeRadius, 0.0f, 1.0f);
-    const float facingFactor = std::clamp(0.5f * (facingDot + 1.0f), 0.0f, 1.0f);
+    const float distanceFactor = 1.0f - Math::Clamp01(distance / safeRadius);
+    const float facingFactor = Math::Clamp01(0.5f * (facingDot + 1.0f));
     const float baseWeight = std::max(0.0f, descriptor.BasePriority);
     return baseWeight * (0.25f + 0.55f * distanceFactor + 0.20f * facingFactor);
 }

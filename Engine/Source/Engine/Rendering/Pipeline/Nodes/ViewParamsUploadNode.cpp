@@ -11,6 +11,7 @@
 
 #include "Core/Time.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Common/Math.h"
 #include "Rendering/Core/ViewParamsLayout.h"
 #include "Rendering/Passes/TonemapPass.h"
@@ -232,7 +233,7 @@ bool ViewParamsUploadNode::Build(RenderGraph::RGFrame& frame, RenderServices& se
     }
 
     // Encode single-bounce factor so a zero-initialized ViewParamsUBO preserves physical multi-bounce AO.
-    ubo.ge_skyLight[1] = 1.0f - std::clamp(post.AOMultiBounce, 0.0f, 1.0f);
+    ubo.ge_skyLight[1] = 1.0f - Math::Clamp01(post.AOMultiBounce);
 
     out = ubo;
     return true;

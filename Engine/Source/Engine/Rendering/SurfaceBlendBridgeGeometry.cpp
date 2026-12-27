@@ -1,5 +1,7 @@
 #include "Engine/Rendering/SurfaceBlendBridgeGeometry.h"
 
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector3.h"
 
 #include <nlohmann/json.hpp>
@@ -45,7 +47,7 @@ inline float Dot(const Vec3& a, const Vec3& b)
 
 inline float SmoothStep(float e0, float e1, float x)
 {
-    const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
+    const float t = Math::Clamp01((x - e0) / std::max(e1 - e0, 1e-6f));
     return t * t * (3.0f - 2.0f * t);
 }
 
@@ -95,7 +97,6 @@ float ValueNoise3D(float x, float y, float z, uint32_t seed)
     fy = fy * fy * (3.0f - 2.0f * fy);
     fz = fz * fz * (3.0f - 2.0f * fz);
 
-    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
     const float c000 = HashGrid3(ix, iy, iz, seed);
     const float c100 = HashGrid3(ix + 1, iy, iz, seed);
     const float c010 = HashGrid3(ix, iy + 1, iz, seed);
@@ -105,11 +106,11 @@ float ValueNoise3D(float x, float y, float z, uint32_t seed)
     const float c011 = HashGrid3(ix, iy + 1, iz + 1, seed);
     const float c111 = HashGrid3(ix + 1, iy + 1, iz + 1, seed);
 
-    const float c00 = lerp(c000, c100, fx);
-    const float c10 = lerp(c010, c110, fx);
-    const float c01 = lerp(c001, c101, fx);
-    const float c11 = lerp(c011, c111, fx);
-    return lerp(lerp(c00, c10, fy), lerp(c01, c11, fy), fz);
+    const float c00 = Math::Lerp(c000, c100, fx);
+    const float c10 = Math::Lerp(c010, c110, fx);
+    const float c01 = Math::Lerp(c001, c101, fx);
+    const float c11 = Math::Lerp(c011, c111, fx);
+    return Math::Lerp(Math::Lerp(c00, c10, fy), Math::Lerp(c01, c11, fy), fz);
 }
 
 float FbmNoise3D(float x, float y, float z, uint32_t seed, int octaves = 3)
@@ -132,7 +133,7 @@ float RidgedNoise3D(float x, float y, float z, uint32_t seed)
 {
     const float n0 = 1.0f - std::abs(2.0f * ValueNoise3D(x, y, z, seed) - 1.0f);
     const float n1 = 1.0f - std::abs(2.0f * ValueNoise3D(x * 2.13f, y * 2.13f, z * 2.13f, seed + 131u) - 1.0f);
-    return std::clamp(0.65f * n0 * n0 + 0.35f * n1 * n1, 0.0f, 1.0f);
+    return Math::Clamp01(0.65f * n0 * n0 + 0.35f * n1 * n1);
 }
 
 struct ContourBin
@@ -192,7 +193,7 @@ void FillMissingContourBins(std::vector<ContourBin>& bins, float fallbackRadius,
                 const float vPrev = getVal(bins[static_cast<size_t>(WrapIndex(i - prev, n))]);
                 const float vNext = getVal(bins[static_cast<size_t>(WrapIndex(i + next, n))]);
                 const float t = static_cast<float>(prev) / static_cast<float>(prev + next);
-                setVal(bins[static_cast<size_t>(i)], vPrev + (vNext - vPrev) * t);
+                setVal(bins[static_cast<size_t>(i)], Math::Lerp(vPrev, vNext, t));
             }
             else if (prev >= 0)
             {
@@ -279,7 +280,7 @@ void SmoothContourBins(std::vector<ContourBin>& bins, int passes)
             dst.BaseRadius = tmpBase[static_cast<size_t>(i)];
             dst.TopRadius = std::min(tmpTop[static_cast<size_t>(i)], dst.BaseRadius);
             dst.MaxContourRise = tmpRise[static_cast<size_t>(i)];
-            dst.ContactWeight = std::clamp(tmpContact[static_cast<size_t>(i)], 0.0f, 1.0f);
+            dst.ContactWeight = Math::Clamp01(tmpContact[static_cast<size_t>(i)]);
             dst.MeshNormal = tmpNorm[static_cast<size_t>(i)];
         }
     }
@@ -557,7 +558,7 @@ SurfaceBlendBridgeResult GenerateSurfaceBlendBridgeMesh(const SurfaceBlendBridge
         for (int s = 1; s < steps; ++s)
         {
             const float t = static_cast<float>(s) / static_cast<float>(steps);
-            const Vec3 p = pa + (pb - pa) * t;
+            const Vec3 p = Mathematics::Lerp(pa, pb, t);
             const Vec3 n = NormalizeSafe(na * (1.0f - t) + nb * t);
             recordContourPoint(p, n, triMaxRise, isBase, isTop);
         }
@@ -608,7 +609,7 @@ SurfaceBlendBridgeResult GenerateSurfaceBlendBridgeMesh(const SurfaceBlendBridge
                 if ((fa <= 0.0f && fb >= 0.0f) || (fa >= 0.0f && fb <= 0.0f))
                 {
                     const float denom = fb - fa;
-                    const float t = (std::abs(denom) > 1e-6f) ? std::clamp(-fa / denom, 0.0f, 1.0f) : 0.5f;
+                    const float t = (std::abs(denom) > 1e-6f) ? Math::Clamp01(-fa / denom) : 0.5f;
                     const Vec3 hp = pts[a] + (pts[b] - pts[a]) * t;
                     const Vec3 hn = NormalizeSafe(nms[a] * (1.0f - t) + nms[b] * t);
                     bool duplicate = false;

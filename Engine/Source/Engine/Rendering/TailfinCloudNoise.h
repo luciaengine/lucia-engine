@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <vector>
 
+#include <glm/common.hpp>
+
 namespace GameEngine::Engine::Renderer
 {
 
@@ -257,14 +259,8 @@ inline TailfinCloudMotion ComputeTailfinCloudMotion(float overcastMix,
                                                     float windSpeedZ,
                                                     double seconds)
 {
-    auto smoothstep = [](double edge0, double edge1, double x) -> double
-    {
-        const double t = std::clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-        return t * t * (3.0 - 2.0 * t);
-    };
-
-    const double deck = smoothstep(0.25, 0.9, static_cast<double>(overcastMix));
-    const double convection = smoothstep(0.22, 0.58, static_cast<double>(stormDarkening));
+    const double deck = glm::smoothstep(0.25, 0.9, static_cast<double>(overcastMix));
+    const double convection = glm::smoothstep(0.22, 0.58, static_cast<double>(stormDarkening));
     const double shapeTime = seconds * 0.25;
     const double liftBase = 129.0 + 94.0 * convection;
     const double lift = liftBase + (24.0 - liftBase) * deck;

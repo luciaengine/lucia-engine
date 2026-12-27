@@ -1,4 +1,5 @@
 #include "Engine/Rendering/RadianceCascades.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -388,7 +389,7 @@ RadianceIntervalSample SanitizeRadianceInterval(const RadianceIntervalSample& sa
     }
     else
     {
-        out.Transmittance = std::clamp(sample.Transmittance, 0.0f, 1.0f);
+        out.Transmittance = Math::Clamp01(sample.Transmittance);
     }
     return out;
 }
@@ -564,7 +565,7 @@ RadianceIntervalSample TraceAnalyticInterval2D(const AnalyticScene2D& scene, con
             hits.push_back(HitRecord{
                 hitT,
                 occluder.Emission,
-                std::isfinite(occluder.Opacity) ? std::clamp(occluder.Opacity, 0.0f, 1.0f) : 1.0f,
+                std::isfinite(occluder.Opacity) ? Math::Clamp01(occluder.Opacity) : 1.0f,
             });
         }
     }
@@ -616,7 +617,7 @@ RadianceIntervalSample TraceAnalyticInterval3D(const AnalyticScene3D& scene, con
             hits.push_back(HitRecord{
                 hitT,
                 occluder.Emission,
-                std::isfinite(occluder.Opacity) ? std::clamp(occluder.Opacity, 0.0f, 1.0f) : 1.0f,
+                std::isfinite(occluder.Opacity) ? Math::Clamp01(occluder.Opacity) : 1.0f,
             });
         }
     }

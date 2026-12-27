@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainECS/TerrainDisplacementBuffer.h"
+#include "Mathematics/Geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -326,9 +327,9 @@ Mathematics::Vector3 TerrainDisplacementBuffer::SampleRingBilinear(
     const Mathematics::Vector3 d01 = GetTexel(ringIndex, ring.OriginTexelX + x0, ring.OriginTexelZ + z1);
     const Mathematics::Vector3 d11 = GetTexel(ringIndex, ring.OriginTexelX + x1, ring.OriginTexelZ + z1);
 
-    const Mathematics::Vector3 row0 = d00 + (d10 - d00) * tx;
-    const Mathematics::Vector3 row1 = d01 + (d11 - d01) * tx;
-    return row0 + (row1 - row0) * tz;
+    const Mathematics::Vector3 row0 = Mathematics::Lerp(d00, d10, tx);
+    const Mathematics::Vector3 row1 = Mathematics::Lerp(d01, d11, tx);
+    return Mathematics::Lerp(row0, row1, tz);
 }
 
 uint32 TerrainDisplacementBuffer::GlobalTexelToSlotIndex(uint32 ringIndex,

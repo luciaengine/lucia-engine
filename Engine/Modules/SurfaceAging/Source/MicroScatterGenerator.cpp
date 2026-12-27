@@ -3,6 +3,7 @@
 #include "LevelDesign/RubbleGenerator.h"
 #include "Mathematics/Interpolation.h"
 #include "SurfaceAging/SurfaceMaskEvaluator.h"
+#include "GeometryUtils.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -18,24 +19,6 @@ namespace
 
 using Mathematics::Quaternion;
 using Mathematics::Vector3;
-
-Vector3 SafeUnit(const Vector3& v, const Vector3& fallback)
-{
-    const float32 lenSq = v.LengthSquared();
-    return std::isfinite(lenSq) && lenSq > 1.0e-12f ? v / std::sqrt(lenSq) : fallback;
-}
-
-Vector3 TransformPoint(const Mathematics::Matrix4x4& m, const Vector3& p)
-{
-    const glm::vec4 r = m.GetGLM() * glm::vec4(p.x, p.y, p.z, 1.0f);
-    return Vector3(r.x, r.y, r.z);
-}
-
-Vector3 TransformDirection(const Mathematics::Matrix4x4& m, const Vector3& d)
-{
-    const glm::vec3 r = glm::mat3(m.GetGLM()) * glm::vec3(d.x, d.y, d.z);
-    return SafeUnit(Vector3(r.x, r.y, r.z), Vector3(0.0f, 1.0f, 0.0f));
-}
 
 Quaternion AlignUpToNormal(const Vector3& normal, float32 yawRadians, float32 alignWeight)
 {
@@ -372,9 +355,9 @@ std::vector<MicroScatterInstance> GenerateMeshMicroScatter(
             const Vertex& v0 = sourceMesh.Vertices[i0];
             const Vertex& v1 = sourceMesh.Vertices[i1];
             const Vertex& v2 = sourceMesh.Vertices[i2];
-            const Vector3 p0 = TransformPoint(localToWorld, Vector3(v0.Position[0], v0.Position[1], v0.Position[2]));
-            const Vector3 p1 = TransformPoint(localToWorld, Vector3(v1.Position[0], v1.Position[1], v1.Position[2]));
-            const Vector3 p2 = TransformPoint(localToWorld, Vector3(v2.Position[0], v2.Position[1], v2.Position[2]));
+            const Vector3 p0 = localToWorld.TransformPoint(Vector3(v0.Position[0], v0.Position[1], v0.Position[2]));
+            const Vector3 p1 = localToWorld.TransformPoint(Vector3(v1.Position[0], v1.Position[1], v1.Position[2]));
+            const Vector3 p2 = localToWorld.TransformPoint(Vector3(v2.Position[0], v2.Position[1], v2.Position[2]));
             totalArea += 0.5f * Vector3::Cross(p1 - p0, p2 - p0).Length();
         }
         cdf[t] = totalArea;
@@ -422,7 +405,7 @@ std::vector<MicroScatterInstance> GenerateMeshMicroScatter(
                     v0.Normal[1] * b0 + v1.Normal[1] * b1 + v2.Normal[1] * b2,
                     v0.Normal[2] * b0 + v1.Normal[2] * b1 + v2.Normal[2] * b2),
             Vector3(0.0f, 1.0f, 0.0f));
-        const Vector3 worldPos = TransformPoint(localToWorld, localPos);
+        const Vector3 worldPos = localToWorld.TransformPoint(localPos);
         const Vector3 worldNormal = TransformDirection(localToWorld, localNormal);
 
         if (!PassesSlopeFilter(worldNormal, config.Orientation.UpDirection, ms.MinSlopeDeg, ms.MaxSlopeDeg))

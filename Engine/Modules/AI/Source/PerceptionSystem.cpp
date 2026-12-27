@@ -1,4 +1,5 @@
 #include "AI/PerceptionSystem.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,7 +72,7 @@ float32 PerceptionSystem::EvaluateSight(const PerceptionAgent& agent,
     }
 
     const float32 sightRange = agent.Config.SightRange;
-    const float32 visibility = std::clamp(target.Visibility, 0.0f, 1.0f);
+    const float32 visibility = Math::Clamp01(target.Visibility);
     if (sightRange <= kEpsilon || visibility <= 0.0f)
     {
         return 0.0f;
@@ -113,8 +114,8 @@ float32 PerceptionSystem::EvaluateSight(const PerceptionAgent& agent,
         return 0.0f;
     }
 
-    const float32 distanceFactor = 1.0f - 0.5f * std::clamp(dist / sightRange, 0.0f, 1.0f);
-    return std::clamp(angleFactor * distanceFactor * visibility, 0.0f, 1.0f);
+    const float32 distanceFactor = 1.0f - 0.5f * Math::Clamp01(dist / sightRange);
+    return Math::Clamp01(angleFactor * distanceFactor * visibility);
 }
 
 float32 PerceptionSystem::EvaluateSound(const PerceptionAgent& agent,
@@ -144,13 +145,13 @@ float32 PerceptionSystem::EvaluateSound(const PerceptionAgent& agent,
     }
 
     const float32 dist = std::sqrt(distSq);
-    const float32 normalizedDist = std::clamp(dist / stimulus.Radius, 0.0f, 1.0f);
+    const float32 normalizedDist = Math::Clamp01(dist / stimulus.Radius);
     const float32 attenuation = (1.0f - normalizedDist) * (1.0f - normalizedDist);
 
     float32 transmission = 1.0f;
     if (dampingCallback)
     {
-        transmission = std::clamp(dampingCallback(stimulus.Position, agent.Position), 0.0f, 1.0f);
+        transmission = Math::Clamp01(dampingCallback(stimulus.Position, agent.Position));
     }
 
     return std::max(0.0f, stimulus.Loudness * attenuation * agent.Config.HearingSensitivity * transmission);
@@ -210,7 +211,7 @@ void PerceptionSystem::Update(std::span<const PerceptionAgent> agents,
         {
             state.TimeSinceLastStimulus = 0.0f;
             const float32 sightGain = bestSightStrength * std::max(agent.Config.SightGainRate, 0.0f) * safeDt;
-            state.Awareness = std::clamp(state.Awareness + sightGain + bestSoundStrength, 0.0f, 1.0f);
+            state.Awareness = Math::Clamp01(state.Awareness + sightGain + bestSoundStrength);
 
             if (bestSightStrength >= bestSoundStrength)
             {

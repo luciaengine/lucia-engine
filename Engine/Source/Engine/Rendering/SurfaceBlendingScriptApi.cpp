@@ -8,6 +8,7 @@
 #include "ECSModules/Rendering/Systems/SurfaceBlendBridgeSystem.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -109,7 +110,7 @@ void SetSurfaceBlendSplitPosition(float splitPosition)
     if (auto* feature = FindFeature())
     {
         auto settings = feature->GetProjectSettings();
-        settings.SplitPosition = std::clamp(splitPosition, 0.0f, 1.0f);
+        settings.SplitPosition = Math::Clamp01(splitPosition);
         feature->SetProjectSettings(settings);
     }
 }
@@ -121,7 +122,7 @@ void SetSurfaceBlendPresetParams(int32_t preset, float radiusMeters, float softn
     {
         auto settings = feature->GetProjectSettings();
         settings.PresetRadiusMeters[static_cast<size_t>(idx)] = std::clamp(radiusMeters, 0.01f, 4.0f);
-        settings.PresetSoftness[static_cast<size_t>(idx)] = std::clamp(softness, 0.0f, 1.0f);
+        settings.PresetSoftness[static_cast<size_t>(idx)] = Math::Clamp01(softness);
         feature->SetProjectSettings(settings);
     }
 }
@@ -131,7 +132,7 @@ void SetSurfaceBlendNoiseParams(float amplitude, float scale, bool worldSpace, b
     if (auto* feature = FindFeature())
     {
         auto settings = feature->GetProjectSettings();
-        settings.NoiseAmplitude = std::clamp(amplitude, 0.0f, 1.0f);
+        settings.NoiseAmplitude = Math::Clamp01(amplitude);
         settings.NoiseScale = std::clamp(scale, 0.1f, 50.0f);
         settings.UseWorldSpaceNoise = worldSpace;
         settings.DitheredBlend = dithered;

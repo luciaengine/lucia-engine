@@ -1,4 +1,5 @@
 #include "Sprite2D/SpriteMesh2D.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <array>
@@ -21,7 +22,7 @@ float32 PointToSegmentDistance(const Mathematics::Vector2& p,
     const float32 lenSq = abX * abX + abY * abY;
     float32 t = 0.0f;
     if (lenSq > 1e-8f)
-        t = std::clamp(((p.x - a.x) * abX + (p.y - a.y) * abY) / lenSq, 0.0f, 1.0f);
+        t = Math::Clamp01(((p.x - a.x) * abX + (p.y - a.y) * abY) / lenSq);
     const float32 cX = a.x + abX * t;
     const float32 cY = a.y + abY * t;
     const float32 dx = p.x - cX;

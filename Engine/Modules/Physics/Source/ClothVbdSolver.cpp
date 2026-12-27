@@ -1,4 +1,6 @@
 #include "Physics/ClothVbdSolver.h"
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <array>
@@ -154,7 +156,7 @@ void ClosestPointOnTriangle(const Vector3& p,
         outU = 0.0f;
         outV = 1.0f - w;
         outW = w;
-        outClosest = b + (c - b) * w;
+        outClosest = Mathematics::Lerp(b, c, w);
         return;
     }
 
@@ -195,7 +197,7 @@ void ClosestPointsBetweenSegments(const Vector3& p1,
     else if (a <= kEpsilon)
     {
         s = 0.0f;
-        t = std::clamp(f / e, 0.0f, 1.0f);
+        t = Math::Clamp01(f / e);
     }
     else
     {
@@ -203,14 +205,14 @@ void ClosestPointsBetweenSegments(const Vector3& p1,
         if (e <= kEpsilon)
         {
             t = 0.0f;
-            s = std::clamp(-c / a, 0.0f, 1.0f);
+            s = Math::Clamp01(-c / a);
         }
         else
         {
             const float32 b = Vector3::Dot(d1, d2);
             const float32 denom = a * e - b * b;
             if (std::abs(denom) > 1.0e-12f)
-                s = std::clamp((b * f - c * e) / denom, 0.0f, 1.0f);
+                s = Math::Clamp01((b * f - c * e) / denom);
             else
                 s = 0.0f;
 
@@ -218,12 +220,12 @@ void ClosestPointsBetweenSegments(const Vector3& p1,
             if (t < 0.0f)
             {
                 t = 0.0f;
-                s = std::clamp(-c / a, 0.0f, 1.0f);
+                s = Math::Clamp01(-c / a);
             }
             else if (t > 1.0f)
             {
                 t = 1.0f;
-                s = std::clamp((b - c) / a, 0.0f, 1.0f);
+                s = Math::Clamp01((b - c) / a);
             }
         }
     }

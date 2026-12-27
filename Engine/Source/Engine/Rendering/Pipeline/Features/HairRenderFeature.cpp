@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Geometry.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
@@ -183,7 +184,7 @@ void HairRenderFeature::SetViewGroom(
     groom.MaterialFollowsWeather.reserve(materials.size());
     for (size_t i = 0; i < materials.size(); ++i)
     {
-        groom.BaseMaterialWetness.push_back(std::clamp(materials[i].WetnessParams.x, 0.0f, 1.0f));
+        groom.BaseMaterialWetness.push_back(Math::Clamp01(materials[i].WetnessParams.x));
         groom.MaterialFollowsWeather.push_back(
             i < materialFollowsWeather.size() ? materialFollowsWeather[i] : 0u);
     }
@@ -208,7 +209,7 @@ void HairRenderFeature::SetViewGroom(
 
 void HairRenderFeature::UpdateViewWeatherWetness(ViewId viewId, float weatherWetness)
 {
-    const float clampedWeather = std::clamp(weatherWetness, 0.0f, 1.0f);
+    const float clampedWeather = Math::Clamp01(weatherWetness);
     std::scoped_lock lock(m_GroomMutex);
     HairGroomBuffers* groom = m_ViewGrooms.Find(static_cast<uint64_t>(viewId));
     if (!groom)
@@ -400,7 +401,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
     const uint64_t tileSegmentsBytes =
         static_cast<uint64_t>(tileCount) * static_cast<uint64_t>(HairTileBinConfig::kMaxStrandsPerTile) *
         sizeof(uint32_t);
-    const uint64_t tileOverflowBytes = sizeof(uint32_t);
+    constexpr uint64_t kTileOverflowBytes = sizeof(uint32_t);
     const uint32_t binGroups = (inputs.StrandCount + 63u) / 64u;
 
     const auto makeTileBuffer = [&](const char* name, uint64_t bytes)
@@ -414,7 +415,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
     };
     const RenderGraph::RGBuffer tileCountsRg = makeTileBuffer("Hair.TileCounts", tileCountsBytes);
     const RenderGraph::RGBuffer tileSegmentsRg = makeTileBuffer("Hair.TileSegments", tileSegmentsBytes);
-    const RenderGraph::RGBuffer tileOverflowRg = makeTileBuffer("Hair.TileOverflow", tileOverflowBytes);
+    const RenderGraph::RGBuffer tileOverflowRg = makeTileBuffer("Hair.TileOverflow", kTileOverflowBytes);
     if (!tileCountsRg.IsValid() || !tileSegmentsRg.IsValid() || !tileOverflowRg.IsValid())
         return {};
 
@@ -425,12 +426,12 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
             builder.Write(tileCountsRg, RenderGraph::RGBufferWrite::CopyDst);
             builder.Write(tileOverflowRg, RenderGraph::RGBufferWrite::CopyDst);
         },
-        [tileCountsRg, tileOverflowRg, tileCountsBytes, tileOverflowBytes](RenderGraph::RGContext& ctx)
+        [tileCountsRg, tileOverflowRg, tileCountsBytes](RenderGraph::RGContext& ctx)
         {
             if (!ctx.Cmd)
                 return;
             ctx.Cmd->FillBuffer(ctx.GetBuffer(tileCountsRg), 0u, tileCountsBytes, 0u);
-            ctx.Cmd->FillBuffer(ctx.GetBuffer(tileOverflowRg), 0u, tileOverflowBytes, 0u);
+            ctx.Cmd->FillBuffer(ctx.GetBuffer(tileOverflowRg), 0u, kTileOverflowBytes, 0u);
         });
 
     frame.AddComputePass(
@@ -446,7 +447,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
             builder.Write(tileOverflowRg, RenderGraph::RGBufferWrite::Storage);
         },
         [this, headersBuf, headersBytes, verticesBuf, verticesBytes, materialsBuf, materialsBytes,
-         tileCountsRg, tileCountsBytes, tileSegmentsRg, tileSegmentsBytes, tileOverflowRg, tileOverflowBytes,
+         tileCountsRg, tileCountsBytes, tileSegmentsRg, tileSegmentsBytes, tileOverflowRg,
          paramsBuf, paramsOffset, binGroups](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
@@ -469,7 +470,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
             wd.AddStorageBuffer("uMaterials", ctx.GetBuffer(materialsBuf), 0u, materialsBytes);
             wd.AddStorageBuffer("uTileCounts", ctx.GetBuffer(tileCountsRg), 0u, tileCountsBytes);
             wd.AddStorageBuffer("uTileSegments", ctx.GetBuffer(tileSegmentsRg), 0u, tileSegmentsBytes);
-            wd.AddStorageBuffer("uTileOverflow", ctx.GetBuffer(tileOverflowRg), 0u, tileOverflowBytes);
+            wd.AddStorageBuffer("uTileOverflow", ctx.GetBuffer(tileOverflowRg), 0u, kTileOverflowBytes);
             wd.Flush();
 
             const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);

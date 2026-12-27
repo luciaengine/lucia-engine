@@ -2,6 +2,7 @@
 // Clean-room implementation inspired by https://blueprintbin.com/ground-deformation (MIT).
 
 #include "TerrainECS/GroundDeformationBuffer.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +43,7 @@ float32 SanitizeClamped(float32 value, float32 minVal, float32 maxVal, float32 f
 
 float32 SmoothStep01(float32 t)
 {
-    const float32 c = std::clamp(t, 0.0f, 1.0f);
+    const float32 c = Math::Clamp01(t);
     return c * c * (3.0f - 2.0f * c);
 }
 
@@ -216,7 +217,7 @@ GroundDeformationTexel GroundDeformationBuffer::SanitizeTexel(const GroundDeform
     GroundDeformationTexel out{};
     out.Depth = IsFinite(value.Depth) ? std::clamp(value.Depth, -m_Config.MaxDepth, 0.0f) : 0.0f;
     out.Rim = IsFinite(value.Rim) ? std::clamp(value.Rim, 0.0f, m_Config.MaxRimHeight) : 0.0f;
-    out.Compaction = IsFinite(value.Compaction) ? std::clamp(value.Compaction, 0.0f, 1.0f) : 0.0f;
+    out.Compaction = IsFinite(value.Compaction) ? Math::Clamp01(value.Compaction) : 0.0f;
     out.RecoveryRate = SanitizeNonNegative(value.RecoveryRate, 0.0f);
     return out;
 }
@@ -465,7 +466,7 @@ GroundDeformationStampResult GroundDeformationBuffer::ApplyStamp(
                 GroundDeformationTexel& texel = m_Texels[GlobalTexelToSlotIndex(gx, gz)];
                 const float32 existingDepthMag = -texel.Depth;
                 const float32 resistance =
-                    1.0f - std::clamp(texel.Compaction, 0.0f, 1.0f) * m_Config.CompactionResistance;
+                    1.0f - Math::Clamp01(texel.Compaction) * m_Config.CompactionResistance;
 
                 float32 newDepthMag = existingDepthMag;
                 if (additive)
@@ -494,7 +495,7 @@ GroundDeformationStampResult GroundDeformationBuffer::ApplyStamp(
                 displacedDepthSum += static_cast<float64>(actualDisplaced + crushedRim);
 
                 const float32 nextCompaction =
-                    std::clamp(std::max(texel.Compaction, safeCompaction * eval.ImprintWeight), 0.0f, 1.0f);
+                    Math::Clamp01(std::max(texel.Compaction, safeCompaction * eval.ImprintWeight));
                 const bool compactionChanged = (nextCompaction != texel.Compaction);
                 texel.Compaction = nextCompaction;
 
@@ -607,7 +608,7 @@ GroundDeformationStampResult GroundDeformationBuffer::StampWheelTrack(const Whee
             eval.SignedDistance = sd;
             if (sd < 0.0f)
             {
-                const float32 u = std::clamp(proj.Distance / stamp.HalfWidth, 0.0f, 1.0f);
+                const float32 u = Math::Clamp01(proj.Distance / stamp.HalfWidth);
                 // Flat central tread with smooth tire-shoulder taper.
                 const float32 crossProfile = SmoothStep01((1.0f - u) / 0.35f);
                 float32 treadMod = 1.0f;
@@ -734,7 +735,7 @@ GroundDeformationStampResult GroundDeformationBuffer::StampSphereDrag(const Sphe
                     std::sqrt(std::max(0.0f, r * r - proj.Distance * proj.Distance));
                 const float32 indent = std::max(0.0f, chordY - sphereOffset);
                 eval.DesiredDepth = indent;
-                eval.ImprintWeight = std::clamp(indent / penetration, 0.0f, 1.0f);
+                eval.ImprintWeight = Math::Clamp01(indent / penetration);
             }
             return eval;
         });
@@ -771,7 +772,7 @@ GroundDeformationStampResult GroundDeformationBuffer::StampImpactCrater(const Im
             eval.SignedDistance = sd;
             if (sd < 0.0f)
             {
-                const float32 normDist = std::clamp(dist / stamp.Radius, 0.0f, 1.0f);
+                const float32 normDist = Math::Clamp01(dist / stamp.Radius);
                 const float32 bowl = 1.0f - normDist * normDist;
                 eval.DesiredDepth = stamp.Depth * bowl;
                 eval.ImprintWeight = bowl;
@@ -858,9 +859,9 @@ float32 GroundDeformationBuffer::SampleTotalHeightClamped(float64 worldX, float6
     const float32 h01 = m_Texels[GlobalTexelToSlotIndex(m_OriginTexelX + x0, m_OriginTexelZ + z1)].TotalHeight();
     const float32 h11 = m_Texels[GlobalTexelToSlotIndex(m_OriginTexelX + x1, m_OriginTexelZ + z1)].TotalHeight();
 
-    const float32 row0 = h00 + (h10 - h00) * tx;
-    const float32 row1 = h01 + (h11 - h01) * tx;
-    return row0 + (row1 - row0) * tz;
+    const float32 row0 = Math::Lerp(h00, h10, tx);
+    const float32 row1 = Math::Lerp(h01, h11, tx);
+    return Math::Lerp(row0, row1, tz);
 }
 
 GroundDeformationSample GroundDeformationBuffer::Sample(const Mathematics::Vector2& worldXZ,
@@ -896,9 +897,9 @@ GroundDeformationSample GroundDeformationBuffer::Sample(const Mathematics::Vecto
 
     const auto bilerp = [tx, tz](float32 v00, float32 v10, float32 v01, float32 v11) -> float32
     {
-        const float32 row0 = v00 + (v10 - v00) * tx;
-        const float32 row1 = v01 + (v11 - v01) * tx;
-        return row0 + (row1 - row0) * tz;
+        const float32 row0 = Math::Lerp(v00, v10, tx);
+        const float32 row1 = Math::Lerp(v01, v11, tx);
+        return Math::Lerp(row0, row1, tz);
     };
 
     sample.Depth = bilerp(t00.Depth, t10.Depth, t01.Depth, t11.Depth);

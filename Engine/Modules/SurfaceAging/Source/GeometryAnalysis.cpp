@@ -1,6 +1,7 @@
 #include "SurfaceAging/GeometryAnalysis.h"
 
 #include "SurfaceAging/SurfaceMaskEvaluator.h"
+#include "GeometryUtils.h"
 #include "LevelDesign/PolyMesh.h"
 #include "Mathematics/Interpolation.h"
 #include "Types/FlatMap.h"
@@ -27,12 +28,6 @@ struct QuantizedKey
 
     auto operator<=>(const QuantizedKey&) const = default;
 };
-
-Vector3 SafeUnit(const Vector3& v, const Vector3& fallback)
-{
-    const float32 lenSq = v.LengthSquared();
-    return std::isfinite(lenSq) && lenSq > 1.0e-12f ? v / std::sqrt(lenSq) : fallback;
-}
 
 /// Computes multi-scale Laplacian mean curvature on welded vertices over `radiusMeters`.
 /// Positive values indicate convex crests/edges; negative values indicate concave valleys/crevices.

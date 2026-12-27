@@ -7,6 +7,7 @@
 
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Mathematics/Interpolation.h"
 #include "UI/Controls/EnumField.h"
 
 #include <algorithm>
@@ -67,7 +68,7 @@ void RegisterAmbientOcclusionEffectInspector()
 
         AddComponentFloatRowWithDrag<AmbientOcclusion>(ctx.Parent, "Multi-Bounce Strength",
             effect->MultiBounceStrength, w, e, n, undo, "Change Ambient Occlusion Multi-Bounce Strength",
-            [](AmbientOcclusion& u, float v) { u.MultiBounceStrength = std::clamp(v, 0.0f, 1.0f); },
+            [](AmbientOcclusion& u, float v) { u.MultiBounceStrength = Math::Clamp01(v); },
             1.0f, "Blend from single-bounce scalar occlusion (0) to full diffuse-albedo multi-bounce recovery (1).",
             {}, 0.0f, 1.0f);
 

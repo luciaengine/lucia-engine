@@ -8,6 +8,7 @@
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Rect.h"
 #include "Mathematics/Types.h"
 #include "SceneView/SceneViewport/SceneViewCameraGesture.h"
@@ -649,7 +650,7 @@ float SceneViewport::AdvanceDollySpeedMultiplier(float deltaY, float elapsedSeco
                                   kDollyBoostDelaySeconds + kDollyBoostRampSeconds);
     m_DollyIdleSeconds = 0.0f;
     const float rampElapsed = std::max(m_DollyHoldSeconds - kDollyBoostDelaySeconds, 0.0f);
-    const float t = std::clamp(rampElapsed / kDollyBoostRampSeconds, 0.0f, 1.0f);
+    const float t = Math::Clamp01(rampElapsed / kDollyBoostRampSeconds);
     return 1.0f + (kDollyBoostMaxMultiplier - 1.0f) * t;
 }
 
@@ -713,8 +714,8 @@ bool SceneViewport::Tick(float deltaSeconds, Input::InputSystem* input, bool con
         m_ShiftHoldSeconds = 0.0f;
     const float baseFast = settings.GetFastMoveMultiplier();
     const float maxFast = std::max(baseFast, kShiftBoostMaxMultiplier);
-    const float shiftT = std::clamp(m_ShiftHoldSeconds / kShiftBoostRampSeconds, 0.0f, 1.0f);
-    const float keyboardSpeedMultiplier = keyboardFast ? (baseFast + (maxFast - baseFast) * shiftT) : 1.0f;
+    const float shiftT = Math::Clamp01(m_ShiftHoldSeconds / kShiftBoostRampSeconds);
+    const float keyboardSpeedMultiplier = keyboardFast ? Math::Lerp(baseFast, maxFast, shiftT) : 1.0f;
     const float speedMultiplier = gamepad.HasCameraMotion ? gamepad.SpeedMultiplier : keyboardSpeedMultiplier;
 
     // The size is set before the camera update, so frustum culling uses this frame's layout size.

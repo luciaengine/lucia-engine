@@ -1302,8 +1302,8 @@ GrassPlacementPlan TerrainGrassRenderFeature::ResolvePlan(
     params.FarRadius = summary.MaxRange;
     if (const auto* budget = rs.GetDeviceRenderBudget())
     {
-        params.NearDensity *= std::clamp(budget->GrassDensityScale, 0.0f, 1.0f);
-        params.FarRadius *= std::clamp(budget->GrassDistanceScale, 0.0f, 1.0f);
+        params.NearDensity *= Math::Clamp01(budget->GrassDensityScale);
+        params.FarRadius *= Math::Clamp01(budget->GrassDistanceScale);
     }
     // The flattest authored curve spends the most of the budget far from the camera, so planning
     // against it keeps the fit an upper bound when terrains disagree.

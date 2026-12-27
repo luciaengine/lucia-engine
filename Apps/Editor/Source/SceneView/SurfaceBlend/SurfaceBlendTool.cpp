@@ -15,6 +15,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewToolStripRegistry.h"
 #include "SceneView/SceneViewTools.h"
@@ -497,7 +498,7 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
         {
             splitSlider->SetTooltip("Move the horizontal ON/OFF comparison divider.");
             auto onSplit = [mutateSettings](float v) {
-                mutateSettings([v](auto& s) { s.SplitPosition = std::clamp(v, 0.0f, 1.0f); }, false);
+                mutateSettings([v](auto& s) { s.SplitPosition = Math::Clamp01(v); }, false);
             };
             splitSlider->SetOnValueChanging(onSplit);
             splitSlider->SetOnValueChanged(onSplit);
@@ -529,7 +530,7 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
             auto updateSoft = [state, mutateSettings, softnessValue](float v, bool persist) {
                 const int idx = std::clamp(state->TunePresetIndex, 1, 4);
                 mutateSettings(
-                    [idx, v](auto& s) { s.PresetSoftness[static_cast<size_t>(idx)] = std::clamp(v, 0.0f, 1.0f); },
+                    [idx, v](auto& s) { s.PresetSoftness[static_cast<size_t>(idx)] = Math::Clamp01(v); },
                     persist);
                 if (softnessValue)
                     softnessValue->SetText(std::format("{:.2f}", v));
@@ -541,7 +542,7 @@ void UpdateSurfaceBlendToolbar(UIElement& toolbar, SceneViewController& view)
         {
             noiseAmpSlider->SetTooltip("Organic noise breakup amplitude along blended seams.");
             auto updateAmp = [mutateSettings, noiseAmpValue](float v, bool persist) {
-                mutateSettings([v](auto& s) { s.NoiseAmplitude = std::clamp(v, 0.0f, 1.0f); }, persist);
+                mutateSettings([v](auto& s) { s.NoiseAmplitude = Math::Clamp01(v); }, persist);
                 if (noiseAmpValue)
                     noiseAmpValue->SetText(std::format("{:.2f}", v));
             };

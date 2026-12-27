@@ -6,6 +6,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Weather/RainShelter.h"
+#include "Mathematics/Interpolation.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -55,7 +56,7 @@ RainFrame::RainFrame(ECS::World& world, Engine::Renderer::RenderServices& servic
         return;
 
     const auto* weather = services.FindWorldWeatherWind(id);
-    const float amount = std::clamp(pp.RainIntensity, 0.0f, 1.0f) *
+    const float amount = Math::Clamp01(pp.RainIntensity) *
                          (weather && weather->Climate.w > 0.5f ? weather->Climate.x : 1.0f);
     if (amount <= 0)
         return;
