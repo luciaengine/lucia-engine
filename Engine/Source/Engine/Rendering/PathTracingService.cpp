@@ -53,6 +53,20 @@ namespace
 // The camera segment applies height fog at composition. Reflections still
 // integrate it along the path. Keep the standalone emitter sampler unchanged
 // because it also uses the mesh-only specialization to schedule paired rays.
+// Color and shadow bits for all views, followed by the Scene View pair.
+constexpr uint32_t TraceVisibility(uint32_t flags)
+{
+    return (Rendering::InstanceInColorPass(flags, false) ? 1u : 0u) |
+           (Rendering::InstanceInShadowPass(flags, false) ? 2u : 0u) |
+           (Rendering::InstanceInColorPass(flags, true) ? 4u : 0u) |
+           (Rendering::InstanceInShadowPass(flags, true) ? 8u : 0u);
+}
+
+static_assert(TraceVisibility(0) == 5u);
+static_assert(TraceVisibility(Rendering::kInstanceFlagCastsShadows) == 15u);
+static_assert(TraceVisibility(Rendering::kInstanceFlagCastsShadows | Rendering::kInstanceFlagEditorHidden) == 3u);
+static_assert(TraceVisibility(Rendering::kInstanceFlagCastsShadows | Rendering::kInstanceFlagShadowsOnly) == 10u);
+
 struct MeshOnlyStages
 {
     bool Primary;
@@ -126,8 +140,9 @@ struct alignas(16) TraceParamsUBO
     Mathematics::Vector3 Ambient{};
     uint32_t NonAmbientCount{};
     Mathematics::Vector4 TransmissionBounds{};
+    PathTracingWaveParams Waves{};
 };
-static_assert(sizeof(TraceParamsUBO) == 464, "Must match PathTraceParams in path_trace_core.glsl");
+static_assert(sizeof(TraceParamsUBO) == 464 + 41 * 16, "Must match PathTraceParams in path_trace_core.glsl");
 
 struct alignas(16) DenoiseParamsUBO
 {
@@ -355,6 +370,8 @@ struct PtDispatchArgs
     Rendering::BufferHandle MatParamsBuf{};
     uint64_t MatParamsOffset = 0;
     uint64_t MatParamsSize = 0;
+    Rendering::RenderGraph::RGTexture Displacement{}, Combined{};
+    Rendering::SamplerHandle DisplacementSampler{}, CombinedSampler{};
     Rendering::TextureHandle SkyCube{};
     Rendering::SamplerHandle SkySampler{};
     Rendering::TextureHandle FallbackBlack{};
@@ -463,6 +480,10 @@ bool BindPtCommonResources(Rendering::IDevice* dev,
     wd.AddStorageBuffer("PTMaterialFlagsBuffer", a.MatFlagBuf, a.MatFlagOffset, a.MatFlagBytes);
     wd.AddCombinedImageSampler("uSourceHdr", srcTex, a.PointSampler);
     wd.AddStorageBuffer("uExposure", a.Exposure.Buffer, a.Exposure.Offset, a.Exposure.Size);
+    wd.AddCombinedImageSampler("uPtDisplacement", a.Displacement.IsValid() ? ctx.GetTexture(a.Displacement) : a.VmFallbackArray,
+                               a.DisplacementSampler.IsValid() ? a.DisplacementSampler : a.PointSampler);
+    wd.AddCombinedImageSampler("uPtCombined", a.Combined.IsValid() ? ctx.GetTexture(a.Combined) : a.VmFallbackArray,
+                               a.CombinedSampler.IsValid() ? a.CombinedSampler : a.PointSampler);
     wd.AddCombinedImageSampler("uSkyIrradiance", a.SkyCube, a.SkySampler);
     wd.AddStorageBuffer("PTEnvCdfBuffer", a.EnvCdfBuf, 0, a.EnvCdfBytes);
     wd.AddCombinedImageSampler("uSceneDepth", depthTex, a.PointSampler);
@@ -952,6 +973,7 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
             tri.E1AndPad[0] = e1.x;
             tri.E1AndPad[1] = e1.y;
             tri.E1AndPad[2] = e1.z;
+            tri.E1AndPad[3] = Rendering::InstanceInColorPass(inst.flags, true) ? 0.0f : 1.0f;
             tri.E2AndPad[0] = e2.x;
             tri.E2AndPad[1] = e2.y;
             tri.E2AndPad[2] = e2.z;
@@ -1258,7 +1280,6 @@ void PathTracingService::SetOutdoorOverride(const PathTracingOutdoorDesc* outdoo
     {
         m_HasOutdoorOverride = true;
         m_OutdoorOverride = *outdoorDesc;
-        m_OutdoorActive = outdoorDesc->HasTerrain || outdoorDesc->HasWater;
     }
     else
     {
@@ -1310,7 +1331,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
     bool hasSkinnedInstances = false;
     for (const Rendering::GPUInstance& inst : instances)
     {
-        if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) == 0u && inst.skinPaletteOffset != 0u)
+        if (inst.skinPaletteOffset != 0u)
         {
             hasSkinnedInstances = true;
             break;
@@ -1376,7 +1397,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         for (uint32_t i = 0; i < instances.size(); ++i)
         {
             const Rendering::GPUInstance& inst = instances[i];
-            if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u || inst.skinPaletteOffset != 0u)
+            if (inst.skinPaletteOffset != 0u)
                 continue;
             const Material* mat = materials->FindMaterialByGpuIndex(inst.materialIndex);
             if (!mat || !MaterialDeformsVertices(*mat))
@@ -1780,7 +1801,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             for (uint32_t r = 0; r < 3; ++r)
                 for (uint32_t c = 0; c < 4; ++c)
                     dst.Transform[r * 4 + c] = elements[c * 4 + r];
-            dst.CustomIndexAndMask = (instanceIdx & 0x00FFFFFFu) | (0xFFu << 24);
+            dst.CustomIndexAndMask = (instanceIdx & 0x00FFFFFFu) | (TraceVisibility(inst.flags) << 24);
             const uint32_t flags = ResolveTlasInstanceFlags(materials, inst.materialIndex);
             allOpaque &= (flags & Rendering::kTlasInstanceFlagForceOpaque) != 0u;
             dst.SbtOffsetAndFlags = (flags & 0xFFu) << 24;
@@ -1808,8 +1829,6 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         for (uint32_t i = 0; i < instances.size(); ++i)
         {
             const Rendering::GPUInstance& inst = instances[i];
-            if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u)
-                continue;
             if (inst.skinPaletteOffset != 0u || deformInstanceOverride[i] != 0u)
                 continue;
             const uint64_t blasAddress = m_SceneAS->GetBlasAddress(inst.meshIndex);
@@ -1823,8 +1842,6 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             if (row.InstanceIndex >= instances.size() || row.BlasAddress == 0)
                 continue;
             const Rendering::GPUInstance& inst = instances[row.InstanceIndex];
-            if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u)
-                continue;
             pushInstance(row.InstanceIndex, inst, row.BlasAddress);
         }
 
@@ -1833,8 +1850,6 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             if (row.InstanceIndex >= instances.size() || row.BlasAddress == 0)
                 continue;
             const Rendering::GPUInstance& inst = instances[row.InstanceIndex];
-            if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u)
-                continue;
             pushInstance(row.InstanceIndex, inst, row.BlasAddress);
         }
 
@@ -2014,12 +2029,13 @@ bool PathTracingService::ReplacesOpaqueColor(const Rendering::RenderGraph::RGFra
     return view && view->OpaqueColorReplacement.IsFor(frame);
 }
 
-bool PathTracingService::CanDeclarePass() const
+bool PathTracingService::CanDeclarePass(const PathTracingOutdoorDesc& outdoor) const
 {
+    const auto& scene = m_HasOutdoorOverride ? m_OutdoorOverride : outdoor;
     return m_Device && m_Backend && m_SceneAS && m_GpuScene && m_TlasSlot.IsValid() && m_TlasContentValid &&
            m_Backend->IsTlasBuilt(m_TlasSlot) && m_Backend->GetTlasDeviceAddress(m_TlasSlot) != 0 &&
-           (m_LastInstanceCount > 0 || m_OutdoorActive) && m_TracePipeline.IsValid() && m_TraceMeta != nullptr &&
-           m_PointSampler.IsValid();
+           (m_LastInstanceCount > 0 || scene.HasTerrain || scene.HasWater) &&
+           m_TracePipeline.IsValid() && m_TraceMeta != nullptr && m_PointSampler.IsValid();
 }
 
 Rendering::ComputePipelineId PathTracingService::MaterialPipeline(Rendering::ComputePipelineId full, bool meshOnly) const
@@ -2222,9 +2238,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
     const PathTracingOutdoorDesc effectiveOutdoor =
         m_HasOutdoorOverride ? m_OutdoorOverride : (outdoorDesc ? *outdoorDesc : PathTracingOutdoorDesc{});
-    m_OutdoorActive = effectiveOutdoor.HasTerrain || effectiveOutdoor.HasWater;
-
-    if (!CanDeclarePass() || !sourceHdr.IsValid() || !outputHdr.IsValid() || !exposure.IsValid())
+    if (!CanDeclarePass(effectiveOutdoor) || !sourceHdr.IsValid() || !outputHdr.IsValid() || !exposure.IsValid())
         return sourceHdr;
 
     const auto& srcDesc = frame.Graph().ResourceDesc(sourceHdr.Id);
@@ -2487,9 +2501,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                    (settings.WavefrontSorting ? 32u : 0u) |
                                    (settings.Accumulate ? 64u : 0u);
 
+    const auto* traceView = services.Views().FindViewDesc(viewId);
+    const bool dropHidden = traceView && traceView->DropsEditorHidden();
     uint64_t sceneHash = 14695981039346656037ull;
+    sceneHash = FnvMix(sceneHash, &dropHidden, sizeof(dropHidden));
     sceneHash = FnvMix(sceneHash, &worldId, sizeof(worldId));
     sceneHash = FnvMix(sceneHash, &skyCube.id, sizeof(skyCube.id));
+    // A sky rebake can replace the content of the same cube.
+    const uint64_t iblDigest = ibl ? ibl->GetLastBakedDigest() : 0ull;
+    sceneHash = FnvMix(sceneHash, &iblDigest, sizeof(iblDigest));
     sceneHash = FnvMix(sceneHash, &m_LastInstanceCount, sizeof(m_LastInstanceCount));
     sceneHash = FnvMix(sceneHash, packedLights, static_cast<size_t>(lightCount) * sizeof(PathTraceLightGPU));
     sceneHash = FnvMix(sceneHash, &maxBounces, sizeof(maxBounces));
@@ -2502,6 +2522,25 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     sceneHash = FnvMix(sceneHash, &effectiveOutdoor.HasWater, sizeof(effectiveOutdoor.HasWater));
     sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterY, sizeof(effectiveOutdoor.WaterY));
 
+    if (effectiveOutdoor.HasTerrain)
+    {
+        const auto& t = effectiveOutdoor;
+        const Mathematics::Vector4 bounds(t.TerrainCornerX, t.TerrainCornerZ, t.TerrainSizeX, t.TerrainSizeZ);
+        const Mathematics::Vector4 height(t.TerrainOriginY, t.TerrainHeightScale, t.TerrainMinY, t.TerrainMaxY);
+        const std::array maps{t.TerrainHeightBindless, t.TerrainNormalBindless, t.TerrainColorBindless,
+                              t.TerrainHeightNormalized ? 1u : 0u};
+        sceneHash = FnvMix(sceneHash, &bounds, sizeof(bounds));
+        sceneHash = FnvMix(sceneHash, &height, sizeof(height));
+        sceneHash = FnvMix(sceneHash, maps.data(), sizeof(maps));
+    }
+    if (effectiveOutdoor.HasWater)
+    {
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterIor, sizeof(effectiveOutdoor.WaterIor));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterRoughness, sizeof(effectiveOutdoor.WaterRoughness));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterScatter, sizeof(effectiveOutdoor.WaterScatter));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterAbsorption, sizeof(effectiveOutdoor.WaterAbsorption));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.Waves, sizeof(effectiveOutdoor.Waves));
+    }
     uint64_t cameraHash = 14695981039346656037ull;
     cameraHash = FnvMix(cameraHash, invViewM.Data(), sizeof(float) * 16u);
     cameraHash = FnvMix(cameraHash, unjitteredProj.Data(), sizeof(float) * 16u);
@@ -2510,8 +2549,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     // A view starting or resizing loses screen history only. Surface lighting belongs
     // to the world, and even a newly allocated camera must see scene edits.
     const uint64_t materialEpoch = Material::GetGlobalContentEpoch();
-    uint64_t lightingHash = FnvMix(sceneHash, &materialEpoch, sizeof(materialEpoch));
-    lightingHash = FnvMix(lightingHash, &activeInstanceHash, sizeof(activeInstanceHash));
+    sceneHash = FnvMix(sceneHash, &materialEpoch, sizeof(materialEpoch));
+    uint64_t lightingHash = FnvMix(sceneHash, &activeInstanceHash, sizeof(activeInstanceHash));
     sceneHash = FnvMix(sceneHash, &width, sizeof(width));
     sceneHash = FnvMix(sceneHash, &height, sizeof(height));
     const bool instancesChanged = (activeInstanceHash != vb->LastInstanceHash);
@@ -2587,7 +2626,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         frame.ImportExternalBuffer("PathTracing.RadianceCache", m_RadianceCacheBuf, m_RadianceCacheBytes);
 
     const uint64_t iblBakeCount = ibl ? ibl->GetBakeCount() : 0ull;
-    const uint64_t iblDigest = ibl ? ibl->GetLastBakedDigest() : 0ull;
     const uint64_t cubeKey = skyCube.id;
     const bool buildEnvCdf = hasSkyCube && m_EnvCdfPipeline.IsValid() && m_EnvCdfMeta != nullptr &&
                              (!m_EnvCdfValid || iblBakeCount != m_LastEnvCdfBakeCount ||
@@ -2638,7 +2676,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         m_CacheDecayMeta != nullptr;
     const bool useRestirGi = settings.RestirGi && vb->GiReservoirBuf[0].IsValid() && vb->GiReservoirBuf[1].IsValid();
     const bool useCheckerboard = settings.CheckerboardTracing;
-    const bool hasSceneDepth = settings.HybridGBufferPrimary && sceneDepth.IsValid();
+    // Hybrid reconstruction reads the pre-water G-buffer. A checkerboard pixel must
+    // not borrow a seabed hit or a sky miss where a procedural surface can intervene.
+    const bool hasSceneDepth = settings.HybridGBufferPrimary && !effectiveOutdoor.HasWater &&
+                               !effectiveOutdoor.HasTerrain && sceneDepth.IsValid();
     const bool hasMotionVectors = settings.HybridGBufferPrimary && motionVectors.IsValid();
     const bool hasNormalRoughness = settings.HybridGBufferPrimary && normalRoughness.IsValid();
     auto& tsrFeature = services.EnsureFeature<TemporalSuperResolutionFeature>();
@@ -2796,7 +2837,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                    (resolveCoverage ? 4096u : 0u) |
                    (compactColor ? 8192u : 0u) | (vb->PrevCompactColor ? 16384u : 0u) |
                    (pairEmitter ? 32768u : 0u) | (foldBox ? 65536u : 0u) |
-                   (useTsrUpscale ? 131072u : 0u);
+                   (useTsrUpscale ? 131072u : 0u) | (dropHidden ? 262144u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? services.Textures().DefaultFlatNormalBindlessIndex() + 1u : 0u;
@@ -2807,7 +2848,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.PrevDims[2] = width;
     ubo.PrevDims[3] = height;
     // The primary segment already integrated water extinction and scattering.
-    const bool applyAirFog = hasHeightFog && !(effectiveOutdoor.HasWater && eye.y < effectiveOutdoor.WaterY);
+    const bool submerged = effectiveOutdoor.Waves.Shape.x > 0.0f
+                               ? effectiveOutdoor.CameraSubmerged
+                               : eye.y < effectiveOutdoor.WaterY;
+    const bool applyAirFog = hasHeightFog && !(effectiveOutdoor.HasWater && submerged);
     ubo.CameraPosRel = Mathematics::Vector4(invViewRelM[3][0], invViewRelM[3][1], invViewRelM[3][2],
                                             applyAirFog ? 1.0f : 0.0f);
     ubo.TerrainBoundsXZ = Mathematics::Vector4(effectiveOutdoor.TerrainCornerX, effectiveOutdoor.TerrainCornerZ,
@@ -2828,6 +2872,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                             effectiveOutdoor.WaterScatter.z, effectiveOutdoor.WaterAbsorption);
     ubo.WaterWaveParams = Mathematics::Vector4(effectiveOutdoor.WaterTime, effectiveOutdoor.WaterWaveAmplitude,
                                                effectiveOutdoor.WaterWaveFreq, effectiveOutdoor.WaterFoamStrength);
+    ubo.Waves = effectiveOutdoor.Waves;
     *traceUb.Ptr = ubo;
 
     if (m_CacheDecayPipeline.IsValid() && m_CacheDecayMeta != nullptr && m_RadianceCacheBuf.IsValid() &&
@@ -2989,6 +3034,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     commonArgs.MatParamsBuf = matParams.Buffer;
     commonArgs.MatParamsOffset = matParams.Offset;
     commonArgs.MatParamsSize = matParams.Size;
+    commonArgs.Displacement = effectiveOutdoor.Displacement;
+    commonArgs.DisplacementSampler = effectiveOutdoor.DisplacementSampler;
+    commonArgs.Combined = effectiveOutdoor.Combined;
+    commonArgs.CombinedSampler = effectiveOutdoor.CombinedSampler;
     commonArgs.SkyCube = skyCube;
     commonArgs.SkySampler = skySampler;
     commonArgs.FallbackBlack = fallbackBlack;
@@ -3079,6 +3128,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             p.Read(skyBackdrop, RG::RGTextureRead::Sampled);
         if (exposure.Graph.IsValid())
             p.Read(exposure.Graph, RG::RGBufferRead::Storage);
+        if (commonArgs.Displacement.IsValid())
+            p.Read(commonArgs.Displacement, RG::RGTextureRead::Sampled);
+        if (commonArgs.Combined.IsValid())
+            p.Read(commonArgs.Combined, RG::RGTextureRead::Sampled);
         if (skyIrradianceRG.IsValid())
             p.Read(skyIrradianceRG, RG::RGTextureRead::Sampled);
         p.Read(envCdfRG, RG::RGBufferRead::Storage);

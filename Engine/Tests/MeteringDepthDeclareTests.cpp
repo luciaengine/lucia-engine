@@ -8,7 +8,9 @@
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ComicOutlineNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
@@ -116,6 +118,8 @@ struct MeteringDepthFixture
     // Each frame emits one forward draw that writes its own depth in the world pass, as opaque grass does
     // by default: the prepass depth then lacks it.
     bool ColourPassDepthWriter = false;
+    bool ComicOutline = false;
+    Rendering::ViewPurpose Purpose = Rendering::ViewPurpose::Game;
 
     // `validation` creates the device with the validation layer and descriptor sets rather than
     // descriptor buffers, for a test that checks what the frame binds: the layer tracks the writes
@@ -163,7 +167,7 @@ struct MeteringDepthFixture
         camera.cameraPos.y = 50.0f;
         const CameraId cam = Rs->Views().AllocateCamera("MeteringDepthCam");
         Rs->Views().SetCameraData(cam, ::GameEngine::Tests::TestCameraWithEye(camera), {0.5f, 600.0f});
-        View = Rs->Views().AllocateView("MeteringDepthView", cam);
+        View = Rs->Views().AllocateView("MeteringDepthView", cam, Purpose);
         Rs->Views().SetViewRenderLayerMask(View, GameEngine::Rendering::RenderLayerMask::Default());
         Rendering::ViewClearConfig clear{};
         clear.clearColor = true;
@@ -171,6 +175,7 @@ struct MeteringDepthFixture
         Rs->Views().SetViewTargets(View, 0, 0, 0, clear);
 
         PostProcessSettings pp{};
+        pp.ComicOutlineIntensity = ComicOutline ? 1.0f : 0.0f;
         pp.AutoExposureActive = true;
         pp.AutoExposureMeter = static_cast<int32>(meter);
         pp.VolumetricFogIntensity = fog ? 1.0f : 0.0f;
@@ -199,6 +204,10 @@ struct MeteringDepthFixture
         EXPECT_TRUE(Registry.Register(
             "VolumetricFog", [] { return std::make_unique<Nodes::VolumetricFogNode>(); }, true));
         EXPECT_TRUE(Registry.Register(
+            "ViewParamsUpload", [] { return std::make_unique<Nodes::ViewParamsUploadNode>(); }, true));
+        EXPECT_TRUE(Registry.Register(
+            "ComicOutline", [] { return std::make_unique<Nodes::ComicOutlineNode>(); }, true));
+        EXPECT_TRUE(Registry.Register(
             "AutoExposure", [] { return std::make_unique<Nodes::AutoExposureNode>(); }, true));
         EXPECT_TRUE(Registry.Register(
             "WorldRender", [] { return std::make_unique<Nodes::WorldRenderNode>(); }, true));
@@ -225,6 +234,8 @@ struct MeteringDepthFixture
         bp.resources.push_back(
             {"SceneColor",
              R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource"]})"});
+        if (ComicOutline)
+            bp.passes.push_back(Step("ViewParams", "ViewParamsUpload", R"({"id":"ViewParams","type":"ViewParamsUpload"})"));
         bp.passes.push_back(Step("DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"));
         if (withWorld)
             bp.passes.push_back(Step("World", "WorldRender", R"({"id":"World","type":"WorldRender"})"));
@@ -238,6 +249,9 @@ struct MeteringDepthFixture
             bp.passes.push_back(Step("Fog", "VolumetricFog", R"({"id":"Fog","type":"VolumetricFog","output":"SceneColor"})"));
         bp.passes.push_back(
             Step("AutoExposure", "AutoExposure", R"({"id":"AutoExposure","type":"AutoExposure","input":"SceneColor"})"));
+        if (ComicOutline)
+            bp.passes.push_back(Step("ComicOutline", "ComicOutline",
+                                     R"({"id":"ComicOutline","type":"ComicOutline","input":"SceneColor","output":"Ink","hdrInput":true})"));
         bp.outputs.push_back({"FinalColor", "View.Resolve"});
         return bp;
     }
@@ -253,6 +267,7 @@ struct MeteringDepthFixture
 
 struct MeteringDepthFrame
 {
+    std::vector<std::string> OutlineDepthReads;
     std::vector<std::string> MeterDepthReads; // depth-like textures the histogram pass samples
     std::vector<std::string> FogDepthReads;   // depth-like textures the fog passes sample
     uint32_t PostOceanResolves = 0;           // passes that write the post-ocean depth
@@ -312,6 +327,8 @@ MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstan
             afterColourPassWriters.insert(a.Pass);
         const bool sampled = a.Access == RenderGraph::RGAccess::Sampled ||
                              a.Access == RenderGraph::RGAccess::SampledCompute;
+        if (sampled && isDepth && pass.find("ComicOutline") != std::string::npos)
+            out.OutlineDepthReads.push_back(res);
         if (pass.find("Ocean.Underwater.View") != std::string::npos && pass.find(".Composite") != std::string::npos)
         {
             out.CompositeDeclared = true;
@@ -402,6 +419,24 @@ TEST(RenderPipelineDeclareTests, AutoExposureMetersThePostOceanDepthWhenTheWater
     EXPECT_EQ(r.PostOceanResolves, 1u);
     EXPECT_TRUE(OnlyPostOcean(r.MeterDepthReads));
     f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, ComicOutlineSamplesTheVisibleSurfaceWithAndWithoutOcean)
+{
+    for (const bool ocean : {false, true})
+    {
+        MeteringDepthFixture f;
+        f.ComicOutline = true;
+        if (!f.Up(ocean ? 150.0f : 0.0f, /*fog=*/false))
+            GTEST_SKIP() << "No Vulkan device available";
+        const MeteringDepthFrame r = DeclareMeteringDepthFrame(f, ocean, /*withFog=*/false);
+        EXPECT_EQ(r.SurfaceDrawn, ocean);
+        EXPECT_EQ(r.PostOceanResolves, ocean ? 1u : 0u);
+        EXPECT_FALSE(r.OutlineDepthReads.empty());
+        EXPECT_EQ(OnlyViewDepth(r.OutlineDepthReads), !ocean);
+        EXPECT_FALSE(OnlyPostOcean(r.OutlineDepthReads));
+        f.Down();
+    }
 }
 
 // Water and fog: both read the one resolve the ocean step owns; nothing resolves the depth twice.
@@ -604,6 +639,7 @@ struct PausedOceanSetup
     bool UnderwaterLook = false;
     bool LiveFromBoot = false;
     bool DepthResolveStep = true;
+    bool EditorScene = false;
 };
 
 // The GUID of the surface material of the view's world pass keywords.
@@ -686,6 +722,8 @@ std::optional<PausedOceanBuilds> RunPausedOceanView(const PausedOceanSetup& setu
     SceneLoadTracker tracker;
     // The fixture's own device: no earlier test has built the ocean's pipelines on it.
     MeteringDepthFixture f;
+    if (setup.EditorScene)
+        f.Purpose = Rendering::ViewPurpose::EditorScene;
     if (!f.Up(setup.WaterCenterZ, false, Components::ExposureMeter::Picture, false, true))
         return std::nullopt;
     f.Device->ResetValidationStats();
@@ -878,7 +916,16 @@ TEST(RenderPipelineDeclareTests, APausedViewIsNotReadyToShowUntilItsOceanSurface
     EXPECT_TRUE(builds->ReadyAfterPublish) << "held after the publish: " << builds->StatusAfterPublish;
 }
 
-// The live draw registers the surface material with its base compile inline: the frame that
+TEST(RenderPipelineDeclareTests, SceneViewCompilesNewOceanMaterialsOnAWorker)
+{
+    const auto builds = RunPausedOceanView({.EngineUp = true, .LiveFromBoot = true, .EditorScene = true});
+    if (!builds)
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(builds->SurfaceRegistered);
+    EXPECT_TRUE(builds->SurfaceCompileOnWorker);
+}
+
+// The live game draw registers the surface material with its base compile inline: the frame that
 // registers it has its pipeline, so a live view never draws a frame without water.
 TEST(RenderPipelineDeclareTests, ALiveViewCompilesTheOceanSurfaceMaterialInTheFrameThatRegistersIt)
 {

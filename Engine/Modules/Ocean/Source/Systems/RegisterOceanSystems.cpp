@@ -50,7 +50,8 @@ void RegisterOceanPipelineNodes(Engine::Renderer::Pipeline::RenderPipelineNodeRe
     registry.RegisterNode<OceanRenderNode>(
         "OceanRender", /*perView*/ true,
         Engine::Renderer::Pipeline::RenderPipelineNodeResourceFields{
-            .StaticPublishNames = {Engine::Renderer::Pipeline::Names::View::DepthResolvedPostOcean}});
+            .StaticPublishNames = {Engine::Renderer::Pipeline::Names::View::DepthResolvedPostOcean,
+                                   Engine::Renderer::Pipeline::Names::View::DepthBeforeWater}});
 }
 
 } // namespace GameEngine::Ocean

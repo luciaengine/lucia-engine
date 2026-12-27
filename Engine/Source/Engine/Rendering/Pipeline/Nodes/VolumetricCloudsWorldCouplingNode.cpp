@@ -458,6 +458,8 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
             cl->Dispatch(panoGroupsX, panoGroupsY, 1u);
         });
 
+    // Reflections use the current view's animated field even between environment captures.
+    d.PublishTexture(Names::Res::CloudPanorama, panoTex);
     if (IsEligibleIblView(d.View))
     {
         if (SkyEnvironmentSource* skySrc = EnsureSkyEnvironmentSource(rs, device))

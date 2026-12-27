@@ -49765,7 +49765,7 @@ TEST(RenderPipelineDeclareTests, TerminalDiffuseRaysPreserveEmittersAndSkyWeight
     const auto helper = shader.find("bool WfFinishTerminalRay(");
     ASSERT_NE(helper, std::string::npos);
     const auto body = shader.substr(helper, shader.find("#endif", helper) - helper);
-    EXPECT_NE(body.find("gl_RayFlagsOpaqueEXT, 0xFFu, ro, kWfBounceTMin, rd, 10000.0"), std::string::npos);
+    EXPECT_NE(body.find("gl_RayFlagsOpaqueEXT, PtColorMask(), ro, kWfBounceTMin, rd, 10000.0"), std::string::npos);
     EXPECT_NE(body.find("WfDiffuseSky(rd, roughness, delta, pdf, throughput)"), std::string::npos);
     EXPECT_NE(body.find("ge_ptMaterials[row].uParams[19]"), std::string::npos);
     EXPECT_NE(body.find("return emission.w == 0.0 || all(equal(emission.rgb, vec3(0.0)));"), std::string::npos);
@@ -50439,7 +50439,11 @@ TEST(RenderPipelineDeclareTests, WavefrontCoverageKeepsEveryTapAndTheFirstCovere
 TEST(RenderPipelineDeclareTests, OpaqueMotionResolveKeepsCutoutVisibilityForTheGeneralPipeline)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    const auto shadow = core.find("bool TraceShadowRay(");
+    const auto shadow = core.find("bool PtTraceVisibility(");
+    EXPECT_NE(core.find("PtTraceVisibility(origin, dir, maxDist, PtColorMask() << 1u)"), std::string::npos);
+    const auto coverage = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_coverage.glsl");
+    EXPECT_NE(coverage.find("PtTraceVisibility(origin, dir, limit, PtColorMask())"), std::string::npos);
+    EXPECT_NE(coverage.find("PtTraceVisibility(origin, dir, 10000.0, PtColorMask())"), std::string::npos);
     const auto fast = core.find("if (kPtOpaqueVisibility != 0u)", shadow);
     const auto opaque = core.find("gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT", fast);
     const auto fallback = core.find("else", opaque);
@@ -51519,7 +51523,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
             for (int iter = 0; iter < 16 && executed < 2; ++iter)
             {
                 ptService.SetExtraInstances(extraInst);
-                ptService.SetOutdoorOverride(&outdoor);
                 rs.Materials().BeginFrame();
                 rs.Materials().FinalizeFrameBuffers();
                 rs.GetGPUScene()->BeginFrame();
@@ -51530,8 +51533,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                 ptService.Schedule(frame, 200u + static_cast<uint64_t>(enableFog ? 10 : 0), &rs.Materials());
 
                 std::shared_ptr<RGReadbackTicket> ticket;
-                if (ptService.CanDeclarePass())
+                if (ptService.CanDeclarePass(outdoor))
                 {
+                    if (extraInst.empty())
+                        EXPECT_FALSE(ptService.CanDeclarePass()) << "the previous view must not enable an empty view";
                     TextureDesc hdrDesc = ColorTargetDesc();
                     hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                     hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
@@ -51646,6 +51651,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         const auto submergedFog = renderScenario(openWater, {}, true);
         const auto submergedSingle = renderScenario(openWater, {}, false, false);
 
+        // A broad crest lifts the surface above the eye at y=6 even though mean water is below it.
+        auto crest = openWater;
+        crest.WaterY = 5.0f;
+        crest.Waves.Shape = Mathematics::Vector4(3.0f, 1.0f, 0.0f, 0.0f);
+        crest.Waves.Counts[0] = 1u;
+        crest.Waves.Waves[0] = Mathematics::Vector4(1.0f, 0.0f, 3.0f, 1000.0f);
+        crest.Waves.Waves[1] = Mathematics::Vector4(0.0f, 1.0f, 1.5707963f, 0.0f);
+        const auto belowCrest = renderScenario(crest, {}, false);
+        const auto belowCrestSingle = renderScenario(crest, {}, false, false);
+
         // 3. Terrain + Forest extra instance + HeightFog
         const ViewReadbackResult forestClearImg = renderScenario(terrainOnly, {forestInst}, false);
         const ViewReadbackResult forestFogImg = renderScenario(terrainOnly, {forestInst}, true);
@@ -51671,7 +51686,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         ASSERT_EQ(forestClearImg.width, 64u);
         ASSERT_EQ(forestFogImg.width, 64u);
 
-        for (const auto* image : {&submerged, &submergedSingle})
+        for (const auto* image : {&submerged, &submergedSingle, &belowCrest, &belowCrestSingle})
         {
             ASSERT_EQ(image->width, 64u);
             const auto deep = readPixel(*image, 32u, 44u);
@@ -51692,7 +51707,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         EXPECT_GT(fPx[1], fPx[0]); // green foliage hit in TLAS from SetExtraInstances
         EXPECT_GT(fogPx[0], tPx[0] + 0.01f); // warm red-tinted height fog in-scattering over distant terrain
 
-        ptService.SetOutdoorOverride(nullptr);
         ptService.SetExtraInstances({});
     }
     device->Shutdown();

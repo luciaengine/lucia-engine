@@ -118,10 +118,6 @@ void main()
         vec3 sigmaA = -log(attenC) / attenD;
         throughput *= exp(-sigmaA * (inWaterMedium ? hs.HitT : min(hs.HitT, hs.AbsorptionLimit)));
     }
-    if (bIsWater)
-        inWaterMedium = (dot(rd, hs.GeomN) < 0.0) ? !inWaterMedium : inWaterMedium;
-    else if (hs.TransWeight <= 0.01)
-        inWaterMedium = false;
 
     if (bounce == 1u)
     {
@@ -209,8 +205,8 @@ void main()
 
     if (needNext)
     {
-        if (bIsWater && dot(rd, hs.GeomN) < 0.0)
-            inWaterMedium = true;
+        if (bIsWater)
+            inWaterMedium = PtLeavesHitInWater(hs.FrontFace, hs.GeomN, rd);
         uint nextFlags = (sampleTookPrimarySpec ? kWfRayPrimarySpec : 0u) |
                          (prevWasDelta ? kWfRayPrevWasDelta : 0u) |
                          (inWaterMedium ? kWfRayInWater : 0u);

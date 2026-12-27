@@ -95,7 +95,7 @@ struct ComicOutlineParamsGPU
     float DistanceThinning;
     int32_t HdrInput;
     int32_t HasAnchor;
-    int32_t Pad0;
+    int32_t CompareSceneDepth;
     int32_t Pad1;
     int32_t Pad2;
 };
@@ -397,12 +397,14 @@ bool ComicOutlineNode::EnsurePipelines(IDevice& device)
             {5u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ViewParams
             {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ComicOutlineParams
             {7u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},        // ExposureHistory
+            {8u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uSceneDepth
         };
         set0.bindings[0].imageFilterableFloat = true;
         set0.bindings[1].imageFilterableFloat = false;
         set0.bindings[2].imageFilterableFloat = false;
         set0.bindings[3].imageFilterableFloat = false;
         set0.bindings[4].imageFilterableFloat = false;
+        set0.bindings[8].imageFilterableFloat = false;
         set0.debugName = "ComicOutline.Set0";
         ApplyMetaImageShapeToLayout(outlinePkg.meta, set0);
         m_OutlineSet0Desc = {};
@@ -536,7 +538,21 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
 
     IDevice* device = d.Services.GetDevice();
     const auto viewParams = d.ResolveBuffer(Names::Res::ViewParams);
-    const RenderGraph::RGTexture depthResolved = d.ResolveTexture(m_DepthKey);
+    // The ocean draws after the scene depth copy. Reuse its resolve when available, keeping
+    // the earlier copy to distinguish covered geometry from the visible surface.
+    RenderGraph::RGTexture sceneDepth = d.ResolveTexture(m_DepthKey);
+    RenderGraph::RGTexture depthResolved = sceneDepth;
+    if (m_DepthKey == Names::View::DepthResolved)
+    {
+        const auto postOcean = d.FindPublishedViewTexture(d.View.id, Names::View::DepthResolvedPostOcean);
+        const auto beforeWater = d.FindPublishedViewTexture(d.View.id, Names::View::DepthBeforeWater);
+        if (beforeWater.IsValid() && postOcean.IsValid())
+        {
+            sceneDepth = beforeWater;
+            depthResolved = postOcean;
+        }
+    }
+    const auto sceneDepthRead = sceneDepth.IsValid() ? sceneDepth : depthResolved;
     if (!device || !viewParams.IsValid() || !depthResolved.IsValid() || !EnsurePipelines(*device))
     {
         if (m_OutputKey != m_InputKey)
@@ -803,8 +819,9 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             d.PublishTexture(m_OutputKey, source);
         return;
     }
-    FillComicOutlineParams(pp, m_HdrInput, hasAnchor,
-                           *static_cast<ComicOutlineParamsGPU*>(paramsAlloc.Ptr));
+    auto& params = *static_cast<ComicOutlineParamsGPU*>(paramsAlloc.Ptr);
+    FillComicOutlineParams(pp, m_HdrInput, hasAnchor, params);
+    params.CompareSceneDepth = sceneDepthRead.Id != depthResolved.Id ? 1 : 0;
 
     RenderGraph::RGTexture outTex = source;
     if (m_OutputKey != m_InputKey)
@@ -832,6 +849,8 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             p.UsePipeline(outlinePipeId);
             p.Read(source, RenderGraph::RGTextureRead::Sampled);
             p.Read(depthResolved, RenderGraph::RGTextureRead::Sampled);
+            if (sceneDepthRead.Id != depthResolved.Id)
+                p.Read(sceneDepthRead, RenderGraph::RGTextureRead::Sampled);
             p.Read(normalRead, RenderGraph::RGTextureRead::Sampled);
             p.Read(anchorRead, RenderGraph::RGTextureRead::Sampled);
             p.Read(maskRead, RenderGraph::RGTextureRead::Sampled);
@@ -842,7 +861,7 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             ops.Store = RenderGraph::RGStoreOp::Store;
             p.AttachColor(0u, outTex, ops);
         },
-        [source, depthResolved, normalRead, anchorRead, maskRead, viewParams,
+        [source, depthResolved, sceneDepthRead, normalRead, anchorRead, maskRead, viewParams,
          paramsBuf = paramsAlloc.Buffer, paramsOff = paramsAlloc.Offset,
          exposureBuf, exposureOff, exposureSize,
          linearClamp, pointClamp, vpW, vpH, outlinePipeId, outlineSetDesc](RenderGraph::RGContext& ctx)
@@ -856,10 +875,11 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
                 return;
             const auto sColor = ctx.GetTexture(source);
             const auto sDepth = ctx.GetTexture(depthResolved);
+            const auto sSceneDepth = ctx.GetTexture(sceneDepthRead);
             const auto sNorm = ctx.GetTexture(normalRead);
             const auto sAnchor = ctx.GetTexture(anchorRead);
             const auto sMask = ctx.GetTexture(maskRead);
-            if (!sColor.IsValid() || !sDepth.IsValid() || !sNorm.IsValid() ||
+            if (!sColor.IsValid() || !sDepth.IsValid() || !sSceneDepth.IsValid() || !sNorm.IsValid() ||
                 !sAnchor.IsValid() || !sMask.IsValid() || !exposureBuf.IsValid())
             {
                 return;
@@ -875,6 +895,7 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             dev->UpdateBufferBinding(ds, 5u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
             dev->UpdateBufferBinding(ds, 6u, paramsBuf, paramsOff, sizeof(ComicOutlineParamsGPU));
             dev->UpdateStorageBufferBinding(ds, 7u, exposureBuf, exposureOff, exposureSize);
+            dev->UpdateCombinedImageSamplerBinding(ds, 8u, sSceneDepth, pointClamp);
             cl->SetPipeline(pipe);
             cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
             cl->SetScissor(0, 0, vpW, vpH);

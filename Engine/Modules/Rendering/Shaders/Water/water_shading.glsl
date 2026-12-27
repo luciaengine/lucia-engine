@@ -659,6 +659,14 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     float environmentReflection = 0.0;
     vec4 reflectionEmission =
         WaterEmittedReflection(planarRadiance, planarWeight, proceduralSky, environmentShare, environmentReflection);
+#ifdef GE_WATER_CLOUD_REFLECTION
+    // Keep opaque mirror coverage in front. The cloud field supplies premultiplied inscatter
+    // and leaves its transmitted fraction to the procedural sky and the environment.
+    bool capturedClouds;
+    vec4 clouds = GE_WATER_CLOUD_REFLECTION(R, capturedClouds);
+    WaterCompositeClouds(clouds, capturedClouds, proceduralSky, planarWeight, environmentShare,
+                         reflectionEmission, environmentReflection);
+#endif
     vec3 emittedSky = reflectionEmission.rgb;
     float emittedSkyWeight = reflectionEmission.a;
 

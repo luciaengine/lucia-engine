@@ -34,7 +34,7 @@ vec3 WfDiffuseSky(vec3 rd, float prevLobeRoughness, bool prevWasDelta, float pre
 bool WfFinishTerminalRay(vec3 ro, vec3 rd, float roughness, bool delta, float pdf, vec3 throughput, inout vec3 radiance)
 {
     rayQueryEXT terminal;
-    rayQueryInitializeEXT(terminal, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, ro, kWfBounceTMin, rd, 10000.0);
+    rayQueryInitializeEXT(terminal, uTlas, gl_RayFlagsOpaqueEXT, PtColorMask(), ro, kWfBounceTMin, rd, 10000.0);
     rayQueryProceedEXT(terminal);
     if (rayQueryGetIntersectionTypeEXT(terminal, true) == gl_RayQueryCommittedIntersectionNoneEXT)
     {
@@ -122,10 +122,6 @@ void main()
         vec3 sigmaA = -log(attenC) / attenD;
         throughput *= exp(-sigmaA * (inWaterMedium ? hs.HitT : min(hs.HitT, hs.AbsorptionLimit)));
     }
-    if (bIsWater)
-        inWaterMedium = (dot(rd, hs.GeomN) < 0.0) ? !inWaterMedium : inWaterMedium;
-    else if (hs.TransWeight <= 0.01)
-        inWaterMedium = false;
 
     if (bounce == 1u && WfNeedsBounceGuide())
     {
@@ -248,8 +244,8 @@ void main()
 #endif
         if (needNext)
         {
-            if (bIsWater && dot(rd, hs.GeomN) < 0.0)
-                inWaterMedium = true;
+            if (bIsWater)
+                inWaterMedium = PtLeavesHitInWater(hs.FrontFace, hs.GeomN, rd);
             uint nextFlags = (sampleTookPrimarySpec ? kWfRayPrimarySpec : 0u) |
                              (prevWasDelta ? kWfRayPrevWasDelta : 0u) |
                              (inWaterMedium ? kWfRayInWater : 0u);

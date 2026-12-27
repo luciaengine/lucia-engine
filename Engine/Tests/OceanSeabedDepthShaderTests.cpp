@@ -194,6 +194,7 @@ TEST(OceanSeabedDepthShaderLayout, ReflectedTypesAndOffsetsMatchUploadedParamete
         offsetof(OceanParamsGPU, FoamDebugMode),
         offsetof(OceanParamsGPU, WaveMaskAvailable),
         offsetof(OceanParamsGPU, LocalFFTAvailable),
+        offsetof(OceanParamsGPU, CloudPanoramaMode),
     };
     std::vector<uint32_t> declaredUnsigned;
     for (const auto& member : block->Members)

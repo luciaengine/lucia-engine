@@ -72,6 +72,7 @@ public:
     // kOceanSurfacePassKeywords pick the material registration.
     bool BuildForwardCommand(Engine::Renderer::ForwardEmitContext& ctx,
                              ::GameEngine::Rendering::MaterialKeyword passKeywords,
+                             ::GameEngine::Rendering::RenderGraph::RGTexture cloudPanorama,
                              Engine::Renderer::DrawCommand& outCommand,
                              std::span<const ::GameEngine::Rendering::RenderGraph::RGTexture>*
                                  outSampledCascades = nullptr);

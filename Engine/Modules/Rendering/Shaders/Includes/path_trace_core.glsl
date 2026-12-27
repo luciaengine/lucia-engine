@@ -49,7 +49,7 @@ struct GE_PTLight
 struct GE_PTEmissiveTri
 {
     vec4 V0AndArea;         // xyz = v0WS, w = triangle world area
-    vec4 E1AndPad;          // xyz = v1WS - v0WS, w = 0
+    vec4 E1AndPad;          // xyz = v1WS - v0WS, w = editor hidden
     vec4 E2AndPad;          // xyz = v2WS - v0WS, w = 0
     vec4 EmissiveAndCdf;    // rgb = scene-linear emissive radiance, w = cumulative CDF in (0, 1]
 };
@@ -81,6 +81,10 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec3 uAmbient;
     uint uNonAmbientCount;
     vec4 uTransmissionBounds; // world center and radius, zero when empty, negative when unbounded
+    vec4 uWaveShape;
+    uvec4 uWaveCounts;
+    vec4 uWaves[32];
+    vec4 uWaveLayers[7];
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer
@@ -1087,6 +1091,12 @@ bool TestAlphaCutoutCandidate(rayQueryEXT rq)
     return alpha >= cutoff;
 }
 
+// Match TraceVisibility in PathTracingService.
+uint PtColorMask()
+{
+    return (uFlags.z & 262144u) != 0u ? 4u : 1u;
+}
+
 uint SelectEmissiveTriIndex(float u, uint triCount)
 {
     // For short distributions, read the same four thresholds in every lane.
@@ -1135,7 +1145,7 @@ vec3 EvalBounceSky(vec3 dir, float lobeRoughness)
     return sky * max(0.05, uScalarParams.x);
 }
 
-bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
+bool PtTraceVisibility(vec3 origin, vec3 dir, float maxDist, uint visibilityMask)
 {
     if (maxDist <= 0.004)
         return false;
@@ -1145,13 +1155,13 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
         if (kPtOpaqueVisibility != 0u)
         {
             rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                                  0xFFu, origin, 0.002, dir, maxDist);
+                                  visibilityMask, origin, 0.002, dir, maxDist);
             rayQueryProceedEXT(srq);
         }
         else
         {
             rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
-                                  0xFFu, origin, 0.002, dir, maxDist);
+                                  visibilityMask, origin, 0.002, dir, maxDist);
             while (rayQueryProceedEXT(srq))
             {
                 if (rayQueryGetIntersectionTypeEXT(srq, false) == gl_RayQueryCandidateIntersectionTriangleEXT)
@@ -1165,6 +1175,11 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
             return true;
     }
     return kPtMeshOnly == 0u && PtOccludedByOutdoor(origin, dir, maxDist);
+}
+
+bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
+{
+    return PtTraceVisibility(origin, dir, maxDist, PtColorMask() << 1u);
 }
 
 // The visibility ray starts off the receiver. Aim from there so a grazing
@@ -1290,7 +1305,7 @@ bool RunSubsurfaceWalk(vec3 entryPos, vec3 entryGeomN, vec3 inNormal, vec3 sssCo
     {
         float d = -log(max(1e-5, Rand01(rng))) / sigmaT;
         rayQueryEXT wrq;
-        rayQueryInitializeEXT(wrq, uTlas, 0u, 0xFFu, walkRo, 0.002, walkRd, min(d, 50.0));
+        rayQueryInitializeEXT(wrq, uTlas, 0u, PtColorMask(), walkRo, 0.002, walkRd, min(d, 50.0));
         while (rayQueryProceedEXT(wrq))
         {
             if (rayQueryGetIntersectionTypeEXT(wrq, false) == gl_RayQueryCandidateIntersectionTriangleEXT)
@@ -1429,6 +1444,8 @@ float PtEmitterSample(uint triIdx, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf,
     areaLum = 0.0;
     pdfNee = 0.0;
     GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
+    if (tri.E1AndPad.w != 0.0 && PtColorMask() == 4u)
+        return 0.0;
     float su0 = sqrt(clamp(surfUv.x, 0.0, 1.0));
     float uB = 1.0 - su0;
     float vB = clamp(surfUv.y, 0.0, 1.0) * su0;
@@ -2925,7 +2942,7 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
     hs.GeomN = (dot(hitN, -rd) >= 0.0) ? normalize(hitN) : -normalize(hitN);
     hs.V = -rd;
     hs.HitT = hitT;
-    hs.FrontFace = (rd.y <= 0.0);
+    hs.FrontFace = isWater && uWaveShape.x > 0.0 ? dot(rd, hitN) <= 0.0 : rd.y <= 0.0;
     hs.Emissive = vec3(0.0);
     hs.EmissivePeak = 0.0;
     hs.AoFactor = 1.0;
@@ -2974,7 +2991,7 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
     return hs;
 }
 
-// Unified closest-hit across TLAS triangles, CBT heightfield terrain, and Ocean water plane.
+// Unified closest-hit across TLAS triangles, CBT heightfield terrain, and displaced water.
 bool PtTraceClosestHitInternal(vec3 ro, vec3 rd, float tMin, float tMax,
                                bool primaryHit, bool diffuseBounce, float mipBias,
                                out GE_HitSurface outHs, out bool outIsWater)
@@ -2986,10 +3003,10 @@ bool PtTraceClosestHitInternal(vec3 ro, vec3 rd, float tMin, float tMax,
     if (uDims.z > 0u)
     {
 #ifdef GE_PT_OPAQUE_GEOMETRY
-        rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, ro, tMin, rd, tMax);
+        rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, PtColorMask(), ro, tMin, rd, tMax);
         rayQueryProceedEXT(rq);
 #else
-        rayQueryInitializeEXT(rq, uTlas, 0u, 0xFFu, ro, tMin, rd, tMax);
+        rayQueryInitializeEXT(rq, uTlas, 0u, PtColorMask(), ro, tMin, rd, tMax);
         while (rayQueryProceedEXT(rq))
         {
             if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT)

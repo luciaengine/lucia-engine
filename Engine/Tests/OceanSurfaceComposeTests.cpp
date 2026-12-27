@@ -124,6 +124,8 @@ TEST_F(OceanSurfaceCompose, NativeProfileVariantCompiles)
     EXPECT_FALSE(built.composedVertexSource.empty());
     EXPECT_FALSE(built.composedFragmentSource.empty());
     EXPECT_TRUE(FragmentCallsFunction(built, "WaterShade")) << "the sea must shade through WaterShade";
+    EXPECT_TRUE(FragmentCallsFunction(built, "OceanCloudReflection"));
+    EXPECT_TRUE(BindsByName(built, "uOceanCloudPanoramaTex"));
     EXPECT_TRUE(BindsByName(built, "OceanParamsBuffer")) << "the sea's inputs come from its own parameters";
 }
 

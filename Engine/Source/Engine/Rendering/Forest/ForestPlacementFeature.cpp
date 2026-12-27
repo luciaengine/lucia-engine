@@ -21,6 +21,7 @@
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
+#include "Rendering/Core/GPUInstanceDepthClass.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/HashUtils.h"
 
@@ -1368,7 +1369,7 @@ void ForestPlacementFeature::CollectPathTracingNearInstances(
                 inst.normalMatrixCol2 = Mathematics::Vector4(-isn, 0.0f, ic, 0.0f);
                 inst.meshIndex = p.gpuMeshIndex;
                 inst.materialIndex = p.gpuMaterialIndex;
-                inst.flags = 0u;
+                inst.flags = Rendering::kInstanceFlagCastsShadows;
                 inst.lodBias = 0.0f;
                 inst.boundingCenter = p.boundsCenter;
                 inst.boundingRadius = p.boundsRadius * s;

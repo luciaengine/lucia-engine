@@ -6,7 +6,7 @@ const float kPtSkyDistance = 10001.0; // Beyond the secondary ray limit of 10000
 
 bool PtSubmerged()
 {
-    return uWaterPlane.w > 0.5 && uCameraPos.y < uWaterPlane.x;
+    return uWaterPlane.w > 0.5 && PtWaterDistance(uCameraPos.xyz) < 0.0;
 }
 
 bool PtSegmentLighting()
@@ -87,14 +87,15 @@ void PtIntegrateSegment(vec3 ro, vec3 rd, float distanceM, uint pxIdx,
     vec3 scatter;
     vec3 transmission;
     // PtTraceClosestHit splits every segment at the water plane, including exits.
-    if (uWaterPlane.w > 0.5 && ro.y + 0.5 * distanceM * rd.y < uWaterPlane.x)
+    if (uWaterPlane.w > 0.5 && PtWaterDistance(ro + 0.5 * distanceM * rd) < 0.0)
     {
         vec3 tint = clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99));
         vec3 extinction = -log(tint) * clamp(uWaterScatter.w, 1e-4, 10.0);
         transmission = exp(-extinction * distanceM);
         // Limit the midpoint to the visible portion of a long underwater segment.
         float meanFreePath = 3.0 / max(1e-5, dot(extinction, vec3(1.0)));
-        float depth = max(0.0, uWaterPlane.x - ro.y - rd.y * min(distanceM * 0.5, meanFreePath));
+        vec3 samplePoint = ro + rd * min(distanceM * 0.5, meanFreePath);
+        float depth = max(0.0, PtWaterHeight(samplePoint.xz) - samplePoint.y);
         scatter = PtWaterSource(rd, depth, extinction) * (1.0 - transmission);
     }
     else if (reflected && uCameraPosRel.w > 0.5 && HeightFogParams.intensity > 1e-5)

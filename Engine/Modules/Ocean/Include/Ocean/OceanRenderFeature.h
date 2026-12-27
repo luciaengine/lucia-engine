@@ -117,6 +117,7 @@ public:
                                     ::GameEngine::Rendering::ViewId viewId,
                                     uint32 frameIndex,
                                     Rendering::MaterialKeyword passKeywords,
+                                    ::GameEngine::Rendering::RenderGraph::RGTexture cloudPanorama,
                                     Engine::Renderer::DrawCommand& outCommand,
                                     std::span<const Rendering::RenderGraph::RGTexture>*
                                         outSampledCascades = nullptr);
@@ -142,6 +143,10 @@ public:
 
     // ---- FFT wave simulation (the reference parity) ----
     bool IsFFTReady() const { return m_FFTReady; }
+    bool IsFFTReadyForFrame(uint32 frameIndex) const
+    {
+        return IsFFTReady() && m_LastFFTDispatchFrame == frameIndex;
+    }
     OceanFFT& GetFFT() { return m_FFT; }
     bool IsLocalFFTReady(uint32 streamIndex) const
     {

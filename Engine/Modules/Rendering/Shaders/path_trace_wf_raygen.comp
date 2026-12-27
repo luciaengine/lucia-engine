@@ -253,8 +253,6 @@ void main()
             if (primaryHit)
             {
                 PtPreparePrimarySampling(primaryHs);
-                if (primaryIsWater)
-                    inWaterMedium = (rd.y < 0.0);
                 PtIntegrateSegment(ro, rd, primaryHs.HitT, pxIdx, true, false,
                                    throughput, sampleDiff, sampleSpec);
                 gHitPos = primaryHs.HitPos;
@@ -680,14 +678,12 @@ void main()
 
         if (needNextBounce)
         {
-            if (primaryIsWater && dot(rd, primaryHs.GeomN) < 0.0)
-                inWaterMedium = true;
-            else if (primaryHs.TransWeight > 0.01 || primaryHs.HasSss)
+            if (primaryIsWater)
+                inWaterMedium = PtLeavesHitInWater(primaryHs.FrontFace, primaryHs.GeomN, rd);
+            if (primaryIsWater || primaryHs.TransWeight > 0.01 || primaryHs.HasSss)
                 nextQueue = kWfQueueDelta;
             else
                 nextQueue = sampleTookPrimarySpec ? kWfQueueGlossy : kWfQueueDiffuse;
-            if (primaryIsWater)
-                nextQueue = kWfQueueDelta;
 
             // Grazing receivers depend heavily on indirect light. Reuse the
             // primary direction draw (sample zero, dimension 3). Complement

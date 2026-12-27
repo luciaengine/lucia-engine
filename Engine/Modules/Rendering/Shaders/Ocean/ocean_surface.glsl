@@ -2,6 +2,23 @@
 // sea's inputs and defines the hooks over its own textures, then shades through Water/water_shading.glsl.
 
 #include "Ocean/ocean_common.glsl"
+// The upper hemisphere uses the same azimuth and elevation as the cloud panorama producer.
+// Wrap longitude and clamp latitude to texel centers so the zenith cannot bleed into the horizon.
+layout(set = 2, binding = 32) uniform texture2D uOceanCloudPanoramaTex;
+vec4 OceanCloudReflection(vec3 direction, out bool captured)
+{
+    captured = uCloudPanoramaMode == 2u;
+    if (uCloudPanoramaMode == 0u || direction.y <= 0.0)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    float z = abs(direction.x) + abs(direction.z) > 1e-6 ? direction.z : 1e-6;
+    float u = atan(direction.x, z) / 6.28318530718 + 0.5;
+    float v = 1.0 - asin(clamp(direction.y, 0.0, 1.0)) / 1.57079632679;
+    float halfRow = 0.5 / float(textureSize(sampler2D(uOceanCloudPanoramaTex, uOceanRepeatSampler), 0).y);
+    return textureLod(sampler2D(uOceanCloudPanoramaTex, uOceanRepeatSampler),
+                      vec2(u, clamp(v, halfRow, 1.0 - halfRow)), 0.0);
+}
+
+#define GE_WATER_CLOUD_REFLECTION OceanCloudReflection
 #include "Water/water_shading.glsl"
 #include "Ocean/ocean_surface_material.glsl"
 #include "Includes/masked_bilinear.glsl"

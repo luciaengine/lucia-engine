@@ -409,7 +409,8 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
                         "nearField",
                         "nearLight",
                         "farField",
-                        "farLight"}});
+                        "farLight"},
+            .StaticPublishNames = {Names::Res::CloudPanorama}});
 
     (void)registry.RegisterNode<ColorGradeParamsUploadNode>(
         "ColorGradeParamsUpload",
