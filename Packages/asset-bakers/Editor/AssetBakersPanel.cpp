@@ -5,7 +5,7 @@
 #include "Assets/ModelAsset.h"
 #include "Components/HierarchyQueries.h"
 #include "Core/Engine.h"
-#include "ECS/World.h"
+#include "ECS/ECSTemplates.h"
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
