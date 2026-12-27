@@ -25,6 +25,12 @@ const char* MenuCommandIcon(std::string_view path)
         return EditorIcons::kClose;
     if (path == "Tools/Lighting Bake")
         return EditorIcons::kLight;
+    if (path == "Tools/Three.js/Run Demo")
+        return EditorIcons::kPlay;
+    if (path == "Tools/Three.js/Stop Session")
+        return "editor:Icons/stop.svg";
+    if (path == "Tools/Three.js/Toggle Path Tracing")
+        return "editor:Icons/SettingsRendering.svg";
     return EditorIcons::kScript;
 }
 
@@ -47,6 +53,12 @@ EditorMenuBarBuilder::EditorMenuBarBuilder(INativeToolbar& toolbar, ResolveIconT
     : m_Toolbar(toolbar)
     , m_ResolveIconTint(resolveIconTint)
 {
+}
+
+void EditorMenuBarBuilder::RegisterPanelIcon(const std::string& title, const std::string& path, std::string_view url)
+{
+    if (!title.empty() && !path.empty())
+        m_PanelIcons.InsertOrAssign(title, PanelIcon{path, m_ResolveIconTint ? m_ResolveIconTint(url) : 0});
 }
 
 void EditorMenuBarBuilder::Build(std::span<const EditorMenuPathItem> items, FillEditMenu fillEdit,
@@ -99,8 +111,8 @@ void EditorMenuBarBuilder::AddPathItem(const EditorMenuPathItem& item)
         else
         {
             parentMenuId = m_Toolbar.AddSubMenu(parentMenuId, title);
-            const uint32_t tint = m_ResolveIconTint ? m_ResolveIconTint(EditorIcons::kFolder) : 0;
-            m_Toolbar.SetSubMenuIcon(parentMenuId, EditorIcons::kFolder, tint);
+            const char* icon = prefix == "Tools/Three.js" ? "editor:Icons/computer.svg" : EditorIcons::kFolder;
+            m_Toolbar.SetSubMenuIcon(parentMenuId, icon, m_ResolveIconTint ? m_ResolveIconTint(icon) : 0);
         }
         m_MenuIds.InsertOrAssign(prefix, parentMenuId);
     }
@@ -114,6 +126,17 @@ void EditorMenuBarBuilder::AddPathItem(const EditorMenuPathItem& item)
         title += item.Shortcut;
     }
     m_Toolbar.AddItem(parentMenuId, title, item.CommandId);
+    if (segments.front() == "Tools" || (segments.size() > 2 && segments[0] == kWindowMenu && segments[1] == "Tools"))
+    {
+        std::string_view panelTitle = segments.back();
+        if (panelTitle.ends_with("..."))
+            panelTitle.remove_suffix(3);
+        if (const auto* panel = m_PanelIcons.Find(std::string(panelTitle)))
+        {
+            m_Toolbar.SetItemIcon(item.CommandId, panel->Path, panel->Tint);
+            return;
+        }
+    }
     const char* icon = MenuCommandIcon(item.Path);
     m_Toolbar.SetItemIcon(item.CommandId, icon, m_ResolveIconTint ? m_ResolveIconTint(icon) : 0);
 }

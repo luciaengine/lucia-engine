@@ -91,6 +91,41 @@ TEST(EditorMenuBarBuilderTests, WindowComesAfterTheContributedMenus)
     EXPECT_EQ(toolbar.Items[2].Title, "Profiler");
 }
 
+TEST(EditorMenuBarBuilderTests, SessionCommandsHaveDistinctActionIcons)
+{
+    RecordingToolbar toolbar;
+    const std::array<EditorMenuPathItem, 3> commands{{
+        {"Tools/Three.js/Run Demo", 1, ""},
+        {"Tools/Three.js/Stop Session", 2, ""},
+        {"Tools/Three.js/Toggle Path Tracing", 3, ""},
+    }};
+    EditorMenuBarBuilder(toolbar).Build(commands, [](uint32_t) {}, [](uint32_t) { return 0u; });
+    ASSERT_EQ(toolbar.Icons.size(), 3u);
+    EXPECT_EQ(toolbar.Icons[0].Title, "editor:Icons/play.svg");
+    EXPECT_EQ(toolbar.Icons[1].Title, "editor:Icons/stop.svg");
+    EXPECT_EQ(toolbar.Icons[2].Title, "editor:Icons/SettingsRendering.svg");
+}
+
+TEST(EditorMenuBarBuilderTests, ContributedPanelCommandsReuseMountedIconsWithoutChangingTheShortcut)
+{
+    RecordingToolbar toolbar;
+    const std::array<EditorMenuPathItem, 3> commands{{
+        {"Tools/New Panel...", 10, "Ctrl+J"},
+        {"Window/Tools/New Panel", 11, ""},
+        {"Tools/Unknown", 12, ""},
+    }};
+    EditorMenuBarBuilder builder(toolbar, [](std::string_view url) { return url == "pkg:icon.svg" ? 9u : 0u; });
+    builder.RegisterPanelIcon("New Panel", "mounted/icon.svg", "pkg:icon.svg");
+    builder.Build(commands, [](uint32_t) {}, [](uint32_t) { return 0u; });
+    ASSERT_EQ(toolbar.Items.size(), 3u);
+    EXPECT_EQ(toolbar.Items.front().Title, "New Panel...\tCtrl+J");
+    ASSERT_EQ(toolbar.Icons.size(), 3u);
+    EXPECT_EQ(toolbar.Icons.front().Title, "mounted/icon.svg");
+    EXPECT_EQ(toolbar.Icons.front().ParentMenuId, 9u);
+    EXPECT_EQ(toolbar.Icons[1].Title, "editor:Icons/log.svg");
+    EXPECT_EQ(toolbar.Icons.back().Title, "mounted/icon.svg");
+}
+
 TEST(EditorMenuBarBuilderTests, FileCommandsGetTheirActionIcons)
 {
     RecordingToolbar toolbar;

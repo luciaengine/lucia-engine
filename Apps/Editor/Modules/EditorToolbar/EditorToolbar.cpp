@@ -297,9 +297,25 @@ void EditorToolbar::Build(EditorApplication* app)
 
     const std::vector<EditorMenuPathItem> items = CollectContributedMenuItems();
     EditorMenuBarBuilder builder(*m_Toolbar, ResolveMenuIconTint);
+    const auto panels = m_PanelManager ? m_PanelManager->GetPanelMenuEntries()
+                                       : std::vector<EditorPanelManager::PanelMenuEntry>{};
+    for (const auto& panel : panels)
+        builder.RegisterPanelIcon(panel.title, panel.iconPath, panel.iconUrl);
     builder.Build(
         items, [this, app](uint32_t editMenu) { FillEditMenu(app, editMenu); },
-        [this](uint32_t windowMenu) { return FillWindowMenu(windowMenu); });
+        [this, &panels](uint32_t windowMenu)
+        {
+            constexpr std::size_t limit = kWindowPanelCommandLast - kWindowPanelCommandFirst + 1;
+            for (std::size_t i = 0; i < std::min(panels.size(), limit); ++i)
+            {
+                const auto& entry = panels[i];
+                const uint32_t commandId = kWindowPanelCommandFirst + static_cast<uint32_t>(i);
+                AddItem(windowMenu, entry.title, commandId);
+                m_Toolbar->SetItemIcon(commandId, entry.iconPath, ResolveMenuIconTint(entry.iconUrl));
+                m_WindowPanelCommands.emplace(commandId, entry.panelId);
+            }
+            return FillWindowMenu(windowMenu);
+        });
 #if defined(GE_ENABLE_EDITOR_UPDATES)
     Editor::EditorUpdatesMac::AddMenuItem();
 #endif
@@ -316,23 +332,9 @@ void EditorToolbar::FillEditMenu(EditorApplication* app, uint32_t editMenu)
     SetItemIcon(kCmdEditRedo, EditorIcons::kReset);
 }
 
-// Window: every editor panel, then the Layout submenu.
+// Window commands following the live panel list.
 uint32_t EditorToolbar::FillWindowMenu(uint32_t windowMenu)
 {
-    if (m_PanelManager)
-    {
-        const auto panelEntries = m_PanelManager->GetPanelMenuEntries();
-        const std::size_t panelLimit = static_cast<std::size_t>(
-            kWindowPanelCommandLast - kWindowPanelCommandFirst + 1);
-        for (std::size_t i = 0; i < std::min(panelEntries.size(), panelLimit); ++i)
-        {
-            const auto& entry = panelEntries[i];
-            const uint32_t commandId = kWindowPanelCommandFirst + static_cast<uint32_t>(i);
-            AddItem(windowMenu, entry.title, commandId);
-            m_Toolbar->SetItemIcon(commandId, entry.iconPath, ResolveMenuIconTint(entry.iconUrl));
-            m_WindowPanelCommands.emplace(commandId, entry.panelId);
-        }
-    }
 #if defined(__APPLE__)
     m_Toolbar->AddSeparator(windowMenu);
     AddItem(windowMenu, LuciaToolbarMenuTitle(m_LuciaToolbarVisible), kCmdWindowToggleLuciaToolbar);
