@@ -106,11 +106,5 @@ namespace GameEngine
         {
             return {};
         }
-
-        Event<bool>& InterfaceColoredIconsChanged()
-        {
-            static Event<bool> changed;
-            return changed;
-        }
     } // namespace Editor
 }
