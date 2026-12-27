@@ -1,0 +1,91 @@
+.intertidal-root {
+    flex-direction: row;
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
+    background-color: var(--ui_color_bg_panel);
+}
+.intertidal-viewport-pane {
+    flex-direction: column;
+    flex-grow: 1;
+    flex-basis: 0px;
+    min-width: 240px;
+    min-height: 200px;
+    background-color: #0b141c;
+    position: relative;
+}
+.intertidal-viewport {
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
+    background-image: engine("intertidal_viewport");
+    background-size: cover;
+    background-position: center;
+}
+.intertidal-hud {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    background-color: var(--ui_color_bg_grid);
+    border-top-width: 1px;
+    border-top-color: var(--ui_color_border_subtle);
+    flex-shrink: 0;
+    gap: 8px;
+}
+.intertidal-status {
+    color: var(--ui_color_text_bright);
+    font-size: 11px;
+}
+.intertidal-hint {
+    color: var(--ui_color_text_dim);
+    font-size: 11px;
+}
+.intertidal-controls-pane {
+    flex-direction: column;
+    width: 320px;
+    flex-shrink: 0;
+    min-height: 0;
+    padding: 10px;
+    gap: 8px;
+    border-left-width: 1px;
+    border-left-color: var(--ui_color_border_subtle);
+    background-color: var(--ui_color_bg_panel);
+}
+.intertidal-header {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    gap: 8px;
+}
+.intertidal-title {
+    flex-grow: 1;
+    color: var(--ui_color_text_bright);
+    font-size: 14px;
+}
+.intertidal-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    gap: 6px;
+}
+.intertidal-choice-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.intertidal-scroll-host {
+    flex-direction: column;
+    flex-grow: 1;
+    flex-basis: 0px;
+    min-width: 0;
+    min-height: 0;
+}
+.intertidal-fields {
+    flex-direction: column;
+    justify-content: flex-start;
+    min-width: 0;
+    padding-right: 6px;
+    gap: 6px;
+}

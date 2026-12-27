@@ -309,6 +309,9 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Licenses/WaterShaderLab-MIT.txt"
     "${GE_NOTICES_DEST}/WaterShaderLab/LICENSE.txt")
 _ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/intertidal/Licenses/Intertidal-MIT.txt"
+    "${GE_NOTICES_DEST}/Intertidal/LICENSE.txt")
+_ge_notice_copy(
     "${GE_SOURCE_DIR}/Licenses/SierraWater-MIT.txt"
     "${GE_NOTICES_DEST}/SierraWater/LICENSE.txt")
 _ge_notice_copy(

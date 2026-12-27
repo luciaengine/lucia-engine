@@ -1,0 +1,149 @@
+#pragma once
+
+#include "IntertidalSettings.h"
+
+#include <cstdint>
+#include <type_traits>
+
+namespace GameEngine::Components
+{
+
+struct IntertidalWater
+{
+    bool Enabled = true;
+    bool RenderInSceneView = true;
+    bool Paused = false;
+    bool DayCycle = false;
+
+    Intertidal::IntertidalSolver Solver = Intertidal::IntertidalSolver::Adaptive;
+    Intertidal::IntertidalQuality Quality = Intertidal::IntertidalQuality::Medium;
+    Intertidal::IntertidalViewMode ViewMode = Intertidal::IntertidalViewMode::Beauty;
+
+    float SplitRatio = 0.36f;
+    float PlaybackSpeed = 1.0f;
+    float ResolutionScale = 0.0f; // 0 = auto pace
+
+    // Water look (sRGB 0..1 matching upstream #1a8d9a default).
+    float WaterColorR = 0x1a / 255.0f;
+    float WaterColorG = 0x8d / 255.0f;
+    float WaterColorB = 0x9a / 255.0f;
+    float WaterClarity = 1.0f;
+    float WaterRipples = 1.0f;
+    float WaterReflections = 1.0f;
+
+    // Light.
+    float LightDirectionDeg = -25.8f;
+    float LightHeightDeg = 51.3f;
+    float LightSun = 1.0f;
+    float LightSky = 1.0f;
+
+    // Liquid motion.
+    float MotionWaves = 1.0f;
+    float MotionApic = 1.0f;
+    float MotionStiffness = 5.0f;
+    float MotionViscosity = 3.0f;
+
+    // Whitewater emission.
+    float EmissionAmount = 1.0f;
+    float EmissionOpenSea = 1.0f;
+    float EmissionShear = 1.0f;
+    float EmissionSpeed = 1.0f;
+
+    // Foam (sRGB 0..1 matching upstream #e2e9ee default).
+    float FoamColorR = 0xe2 / 255.0f;
+    float FoamColorG = 0xe9 / 255.0f;
+    float FoamColorB = 0xee / 255.0f;
+    float FoamCoverage = 1.0f;
+    float FoamSize = 1.0f;
+    float FoamBubbles = 1.0f;
+    float FoamCohesion = 1.0f;
+    float FoamLifetime = 1.0f;
+    float FoamSpread = 1.0f;
+
+    // Bubbles.
+    float BubblesBrightness = 1.0f;
+    float BubblesRise = 1.0f;
+    float BubblesLifetime = 1.0f;
+
+    // Spray.
+    float SprayAmount = 1.0f;
+    float SpraySize = 1.0f;
+    float SprayDrag = 1.0f;
+
+    Intertidal::IntertidalSettings ToSettings() const noexcept
+    {
+        Intertidal::IntertidalSettings s{};
+        s.WaterColor = {WaterColorR, WaterColorG, WaterColorB};
+        s.WaterClarity = WaterClarity;
+        s.WaterRipples = WaterRipples;
+        s.WaterReflections = WaterReflections;
+        s.LightDirectionDeg = LightDirectionDeg;
+        s.LightHeightDeg = LightHeightDeg;
+        s.LightSun = LightSun;
+        s.LightSky = LightSky;
+        s.MotionWaves = MotionWaves;
+        s.MotionApic = MotionApic;
+        s.MotionStiffness = MotionStiffness;
+        s.MotionViscosity = MotionViscosity;
+        s.EmissionAmount = EmissionAmount;
+        s.EmissionOpenSea = EmissionOpenSea;
+        s.EmissionShear = EmissionShear;
+        s.EmissionSpeed = EmissionSpeed;
+        s.FoamColor = {FoamColorR, FoamColorG, FoamColorB};
+        s.FoamCoverage = FoamCoverage;
+        s.FoamSize = FoamSize;
+        s.FoamBubbles = FoamBubbles;
+        s.FoamCohesion = FoamCohesion;
+        s.FoamLifetime = FoamLifetime;
+        s.FoamSpread = FoamSpread;
+        s.BubblesBrightness = BubblesBrightness;
+        s.BubblesRise = BubblesRise;
+        s.BubblesLifetime = BubblesLifetime;
+        s.SprayAmount = SprayAmount;
+        s.SpraySize = SpraySize;
+        s.SprayDrag = SprayDrag;
+        return s;
+    }
+
+    void ApplySettings(const Intertidal::IntertidalSettings& s) noexcept
+    {
+        WaterColorR = s.WaterColor.x;
+        WaterColorG = s.WaterColor.y;
+        WaterColorB = s.WaterColor.z;
+        WaterClarity = s.WaterClarity;
+        WaterRipples = s.WaterRipples;
+        WaterReflections = s.WaterReflections;
+        LightDirectionDeg = s.LightDirectionDeg;
+        LightHeightDeg = s.LightHeightDeg;
+        LightSun = s.LightSun;
+        LightSky = s.LightSky;
+        MotionWaves = s.MotionWaves;
+        MotionApic = s.MotionApic;
+        MotionStiffness = s.MotionStiffness;
+        MotionViscosity = s.MotionViscosity;
+        EmissionAmount = s.EmissionAmount;
+        EmissionOpenSea = s.EmissionOpenSea;
+        EmissionShear = s.EmissionShear;
+        EmissionSpeed = s.EmissionSpeed;
+        FoamColorR = s.FoamColor.x;
+        FoamColorG = s.FoamColor.y;
+        FoamColorB = s.FoamColor.z;
+        FoamCoverage = s.FoamCoverage;
+        FoamSize = s.FoamSize;
+        FoamBubbles = s.FoamBubbles;
+        FoamCohesion = s.FoamCohesion;
+        FoamLifetime = s.FoamLifetime;
+        FoamSpread = s.FoamSpread;
+        BubblesBrightness = s.BubblesBrightness;
+        BubblesRise = s.BubblesRise;
+        BubblesLifetime = s.BubblesLifetime;
+        SprayAmount = s.SprayAmount;
+        SpraySize = s.SpraySize;
+        SprayDrag = s.SprayDrag;
+    }
+};
+
+static_assert(std::is_trivially_copyable_v<IntertidalWater>,
+              "IntertidalWater must remain trivially copyable for ECS default bytes");
+
+} // namespace GameEngine::Components

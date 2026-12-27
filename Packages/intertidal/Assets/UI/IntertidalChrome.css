@@ -1,0 +1,9 @@
+/* Editor-chrome classes contributed by the intertidal package. */
+
+.intertidal-tab-icon {
+    background-image: url("intertidal:UI/intertidal-icon.svg");
+}
+
+.intertidal-inspector-icon {
+    background-image: url("intertidal:UI/intertidal-icon.svg");
+}

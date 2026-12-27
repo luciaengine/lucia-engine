@@ -1,0 +1,52 @@
+[scene name="IntertidalDemo" version=1]
+; Standalone Intertidal Water demo scene.
+; Independent of Lucia's built-in Ocean and shallow-water systems.
+; Open "Tools -> Intertidal Water" in the Editor for the full interactive studio panel.
+
+[entity id="e_cam"]
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 45
+Camera.nearZ = 0.1
+Camera.farZ = 1000
+Camera.visibleLayers = all
+Camera.volumeLayers = all
+Name.value = "Main Camera"
+Transform.position = (0, 1.0, -3.2)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="e_sun"]
+Light.enabled = true
+Light.type = 0
+Light.color = (1, 1, 1)
+Light.intensity = 3
+Light.castsLight = true
+Light.castsShadows = true
+Light.cascadeCount = 4
+Name.value = "Sun"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0.51504, 0, 0, 0.85717)
+Transform.scale = (1, 1, 1)
+
+[entity id="e_sky"]
+SkyEnvironment.enabled = true
+SkyEnvironment.TimeOfDayHours = 12
+SkyEnvironment.Latitude = 0
+Name.value = "Sky Environment"
+
+[entity id="e_intertidal"]
+Name.value = "Intertidal Water"
+Transform.position = (0, 1.0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.5, 1.5, 1.5)
+IntertidalWater.enabled = true
+IntertidalWater.renderInSceneView = true
+IntertidalWater.paused = false
+IntertidalWater.dayCycle = false
+IntertidalWater.solver = 0
+IntertidalWater.quality = 2
+IntertidalWater.viewMode = 0
+IntertidalWater.splitRatio = 0.36
+IntertidalWater.playbackSpeed = 1.0
+IntertidalWater.resolutionScale = 0.0

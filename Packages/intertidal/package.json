@@ -1,0 +1,26 @@
+{
+  "name": "intertidal",
+  "version": "0.1.0",
+  "displayName": "Intertidal Water",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Standalone real-time breaking-wave water simulation with adaptive PIC/APIC and SPH liquid solvers, spray, foam, bubbles, ray-marched surface reconstruction, and basalt inlet rock SDF baked on WebGPU. Runs all 81 MIT-licensed Intertidal WGSL shaders natively and independently of Lucia's built-in water systems.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "Intertidal",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "Intertidal.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

@@ -343,6 +343,19 @@ The procedural hash functions used in `shallow_water_surface.frag` originate fro
 [`Licenses/WaterShaderLab-MIT.txt`](Licenses/WaterShaderLab-MIT.txt) for both verbatim
 license notices.
 
+## Intertidal (`jeantimex/Intertidal`)
+
+The standalone `Packages/intertidal/` package vendors the 81 WGSL simulation and rendering shaders
+verbatim under `Packages/intertidal/Assets/Shaders/` and ports the TypeScript orchestration
+modules (`settings.ts`, `waves.ts`, `camera.ts`, `pace.ts`, `gpu.ts`, `rock.ts`, `sim.ts`,
+`renderer.ts`) to native C++20 on `wgpu-native`. Originating from
+[jeantimex/Intertidal](https://github.com/jeantimex/Intertidal) (commit
+`4d6bd709b1a7a2be33e7452308049f58536fdccc`) under the MIT License
+(`Copyright (c) 2026 Yong Su (jeantimex)`). See
+[`Packages/intertidal/Licenses/Intertidal-MIT.txt`](Packages/intertidal/Licenses/Intertidal-MIT.txt)
+for the verbatim license notice and [`Packages/intertidal/UPSTREAM.md`](Packages/intertidal/UPSTREAM.md)
+for sync instructions.
+
 ## Compositor
 
 Lucia Engine's macOS creative workspace optionally builds and bundles
