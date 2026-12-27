@@ -5,6 +5,7 @@
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
 
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
@@ -12,6 +13,7 @@
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Types/Fnv1a.h"
 
 #include <nlohmann/json.hpp>
 
@@ -75,15 +77,8 @@ uint16_t FloatToHalf(float value)
     return static_cast<uint16_t>(sign | hExp | (hMant & 0x03FFu));
 }
 
-// Build calibrated default FP16 weights for the multi-scale 2-layer residual network.
-// Neutral-hue relighting (zero global orange/yellow tint):
-//   - Multi-scale contact shadows / cavity AO from 48px quarter-res context (inCh 8)
-//   - True blood-red subsurface scattering ONLY across shadow terminators (inCh 10..12)
-//   - View-angle Fresnel peach-fuzz rim sheen (inCh 13)
-//   - Dual-lobe wet/oil micro-specular highlights (inCh 14)
-//   - Edge-preserving 3x3 high-pass micro-detail (pores, brows, stubble)
-// Can be overridden at runtime with any trained 5184-byte weight file via
-// GE_NEURAL_LOOK_WEIGHTS=<path>.
+// The two-layer network uses 2,592 half-precision weights. GE_NEURAL_LOOK_WEIGHTS can supply
+// a binary weight file in the same layout.
 std::vector<uint16_t> BuildDefaultWeights()
 {
     std::vector<float> w(kWeightHalfCount, 0.0f);
@@ -182,7 +177,11 @@ std::vector<uint16_t> BuildDefaultWeights()
 
 bool NeuralLookNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
 {
-    m_Id = std::move(nodeId);
+    m_WeightsName = "NeuralLook.Weights." + nodeId;
+    m_LoadAttempted = false;
+    m_FrameWeights = {};
+    m_Context.reset();
+    m_Effect.reset();
     if (nodeJson.empty())
         return true;
 
@@ -209,10 +208,49 @@ bool NeuralLookNode::Initialize(std::string nodeId, std::string nodeJson, std::s
     return true;
 }
 
-void NeuralLookNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& /*ctx*/)
+void NeuralLookNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx)
 {
-    if (auto* device = instance.GetRenderServices().GetDevice())
-        LoadResources(device);
+    m_FrameWeights = {};
+    if (std::ranges::none_of(ctx.Views, [&](const ViewDesc& view)
+        { return ctx.Services.GetEffectivePostProcessSettings(view.id, view.worldId).IsNeuralLookActive(); }))
+        return;
+
+    LoadResources(instance.GetRenderServices().GetDevice());
+    if (!m_Effect)
+        return;
+
+    BufferDesc desc{};
+    desc.size = kWeightBytes;
+    desc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    desc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    desc.debugName = "NeuralLook.Weights";
+    const auto weights = ctx.Frame.ImportPersistentBuffer(m_WeightsName.c_str(), desc);
+    if (!weights.IsValid())
+        return;
+
+    if (ctx.Frame.PersistentBufferContentKey(weights) != m_WeightsKey)
+    {
+        const auto upload = ctx.Frame.AllocUpload(kWeightBytes, 16u);
+        if (!upload.Valid())
+            return;
+        std::memcpy(upload.Ptr, m_Weights.data(), kWeightBytes);
+        ctx.Frame.AddPass(
+            "NeuralLook.UploadWeights", PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& pass)
+            {
+                pass.Write(weights, RenderGraph::RGBufferWrite::CopyDst);
+                pass.CommitsContentKey(weights);
+            },
+            [weights, upload, key = m_WeightsKey](RenderGraph::RGContext& graph)
+            {
+                if (!graph.Cmd)
+                    return;
+                graph.Cmd->CopyBuffer(upload.Buffer, graph.GetBuffer(weights), kWeightBytes, upload.Offset, 0);
+                graph.CommitContentKey(weights, key);
+            });
+    }
+    m_FrameWeights = weights;
+    m_WeightsFrame.Stamp(ctx.Frame);
 }
 
 void NeuralLookNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
@@ -225,10 +263,10 @@ void NeuralLookNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     if (!settings.IsNeuralLookActive())
         return;
     LoadResources(device);
-    if (m_ContextPipeline.IsValid())
-        device->RequestComputePipeline(m_ContextPipeline);
-    if (m_Ready && m_Pipeline.IsValid())
-        device->RequestComputePipeline(m_Pipeline);
+    if (m_Context)
+        device->RequestComputePipeline(m_Context->Pipeline);
+    if (m_Effect)
+        device->RequestComputePipeline(m_Effect->Pipeline);
 }
 
 void NeuralLookNode::LoadResources(IDevice* device)
@@ -241,20 +279,20 @@ void NeuralLookNode::LoadResources(IDevice* device)
     const bool wantFp16 = device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
                           !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
 
-    auto loadCompute = [&](const char* pkgPath, const char* debugName, ComputePipelineId& outPipe,
-                           std::unique_ptr<ShaderMeta>& outMeta, DescriptorSetLayoutDesc& outLayout) -> bool
+    auto loadCompute = [&](const char* pkgPath, const char* debugName) -> std::shared_ptr<const Kernel>
     {
         ShaderPackage pkg{};
         std::string error;
         if (!LoadShaderPkg(pkgPath, device->PreferredShaderSource(), pkg, &error))
         {
             LOG_WARNING("NeuralLookNode: failed to load {}: {}", pkgPath, error);
-            return false;
+            return {};
         }
         const auto cs = pkg.stageBytes.find("cs");
         if (cs == pkg.stageBytes.end() || cs->second.empty())
-            return false;
-        outMeta = std::make_unique<ShaderMeta>(std::move(pkg.meta));
+            return {};
+        auto kernel = std::make_shared<Kernel>();
+        kernel->Meta = std::move(pkg.meta);
         ComputePipelineDesc desc{};
         desc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(cs->second));
         desc.DebugName = debugName;
@@ -267,32 +305,26 @@ void NeuralLookNode::LoadResources(IDevice* device)
                 if (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture)
                     binding.imageFilterableFloat = true;
             }
-            outLayout = layout;
+            kernel->Set0Layout = layout;
         };
-        if (!MaterialHelper::ApplyShaderMetaToComputeDesc(*device, *outMeta, desc, MaterialBuilder::MergeMode::Auto,
+        if (!MaterialHelper::ApplyShaderMetaToComputeDesc(*device, kernel->Meta, desc, MaterialBuilder::MergeMode::Auto,
                                                           {true, 128}, patchLayout, &error))
         {
             LOG_WARNING("NeuralLookNode: layout build failed for {}: {}", pkgPath, error);
-            outMeta.reset();
-            return false;
+            return {};
         }
-        outPipe = device->InternComputePipeline(std::move(desc));
-        return outPipe.IsValid();
+        kernel->Pipeline = device->InternComputePipeline(std::move(desc));
+        return kernel->Pipeline.IsValid() ? kernel : nullptr;
     };
 
-    // Quarter-res bilateral context pass (optional graceful degradation if missing)
-    loadCompute("Shaders/neural_look_context.shaderpkg", "NeuralLook.Context", m_ContextPipeline, m_ContextMeta,
-                m_ContextSet0Layout);
-
-    if (wantFp16 && loadCompute("Shaders/neural_look_coopmat.shaderpkg", "NeuralLook.FP16", m_Pipeline, m_Meta,
-                                m_Set0Layout))
-    {
-        m_UsingWmma = true;
-    }
-    else if (!loadCompute("Shaders/neural_look.shaderpkg", "NeuralLook.FP32", m_Pipeline, m_Meta, m_Set0Layout))
-    {
+    m_Context = loadCompute("Shaders/neural_look_context.shaderpkg", "NeuralLook.Context");
+    if (wantFp16)
+        m_Effect = loadCompute("Shaders/neural_look_coopmat.shaderpkg", "NeuralLook.FP16");
+    const bool usingWmma = m_Effect != nullptr;
+    if (!m_Effect)
+        m_Effect = loadCompute("Shaders/neural_look.shaderpkg", "NeuralLook.FP32");
+    if (!m_Effect)
         return;
-    }
 
     std::vector<uint16_t> weights;
     bool loadedCustom = false;
@@ -319,36 +351,11 @@ void NeuralLookNode::LoadResources(IDevice* device)
     if (!loadedCustom)
         weights = BuildDefaultWeights();
 
-    BufferDesc bufDesc{};
-    bufDesc.size = kWeightBytes;
-    bufDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
-    bufDesc.memoryUsage = BufferMemoryUsage::UploadDeviceLocalPreferred;
-    bufDesc.debugName = "NeuralLook.Weights";
-    m_WeightsBuffer = device->CreateBuffer(bufDesc);
-    if (!m_WeightsBuffer.IsValid())
-        return;
-    void* mapped = device->MapBuffer(m_WeightsBuffer);
-    if (!mapped)
-    {
-        device->DestroyBuffer(m_WeightsBuffer);
-        m_WeightsBuffer = {};
-        return;
-    }
-    std::memcpy(mapped, weights.data(), kWeightBytes);
-    device->FlushMappedRange(m_WeightsBuffer, 0, kWeightBytes);
-    device->UnmapBuffer(m_WeightsBuffer);
-
-    m_PointSampler = device->CreateSampler(SamplerDesc::PointClamp("NeuralLook.PointClamp"));
-    m_LinearSampler = device->CreateSampler(SamplerDesc::MaterialLinearClamp("NeuralLook.LinearClamp"));
-    m_Ready = m_Pipeline.IsValid() && m_WeightsBuffer.IsValid() && m_PointSampler.IsValid() &&
-              m_LinearSampler.IsValid();
-    if (m_Ready)
-    {
-        Logger::Log::Info("NeuralLookNode: initialized ({}, {} weights, context={})",
-                          m_UsingWmma ? "Packed-FP16 16x8" : "FP32 16x8",
-                          loadedCustom ? "custom" : "built-in",
-                          m_ContextPipeline.IsValid() ? "quarter-res" : "off");
-    }
+    m_Weights = std::move(weights);
+    m_WeightsKey = std::max<uint64_t>(1, Hashing::Fnv1a64(m_Weights.data(), kWeightBytes));
+    Logger::Log::Info("NeuralLookNode: initialized ({}, {} weights, context={})",
+                      usingWmma ? "Packed-FP16 16x8" : "FP32 16x8",
+                      loadedCustom ? "custom" : "built-in", m_Context ? "quarter-res" : "off");
 }
 
 void NeuralLookNode::DeclareForView(ViewDeclare& d)
@@ -360,7 +367,16 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
     const PostProcessSettings settings =
         d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
     const RenderGraph::RGTexture output = d.ResolveTexture(m_OutputKey);
-    if (!settings.IsNeuralLookActive() || !m_Ready || !output.IsValid())
+    if (!settings.IsNeuralLookActive() || !m_Effect || !output.IsValid() || !m_FrameWeights.IsValid() ||
+        !m_WeightsFrame.IsFor(d.Frame))
+    {
+        d.PublishTexture(m_OutputKey, source);
+        return;
+    }
+    const auto weights = m_FrameWeights;
+    const auto pointSampler = d.Services.Textures().GetSampler(SamplerPreset::PointClamp);
+    const auto linearSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
+    if (!pointSampler.IsValid() || !linearSampler.IsValid())
     {
         d.PublishTexture(m_OutputKey, source);
         return;
@@ -421,7 +437,7 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
     RenderGraph::RGTexture contextTex{};
     bool hasContext = false;
 
-    if (m_ContextPipeline.IsValid() && m_ContextMeta)
+    if (m_Context)
     {
         const uint32_t ctxW = std::max(1u, (width + 3u) / 4u);
         const uint32_t ctxH = std::max(1u, (height + 3u) / 4u);
@@ -455,7 +471,7 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
                 d.PassName("NeuralLook.Context").c_str(), PassPhase::kPostProcess,
                 [&](RenderGraph::RGPassBuilder& p)
                 {
-                    p.UsePipeline(m_ContextPipeline);
+                    p.UsePipeline(m_Context->Pipeline);
                     p.Read(source, RenderGraph::RGTextureRead::Sampled);
                     p.Read(depth, RenderGraph::RGTextureRead::Sampled);
                     if (normalRoughness.IsValid())
@@ -463,31 +479,32 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
                     p.Write(contextTex, RenderGraph::RGTextureWrite::Storage);
                 },
-                [this, source, depth, normalInput, contextTex, exposure, ctxUpload, gx, gy](RenderGraph::RGContext& ctx)
+                [kernel = m_Context, source, depth, normalInput, contextTex, exposure, ctxUpload, gx, gy,
+                 pointSampler, linearSampler](RenderGraph::RGContext& ctx)
                 {
                     IDevice* dev = ctx.GetDevice();
                     CommandList* cl = ctx.Cmd;
                     if (!dev || !cl)
                         return;
                     DescriptorSetDesc dsDesc{};
-                    dsDesc.layout = m_ContextSet0Layout;
+                    dsDesc.layout = kernel->Set0Layout;
                     dsDesc.transient = true;
                     dsDesc.debugName = "NeuralLook.Context.Set0";
                     const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
                     if (!ds.IsValid())
                         return;
 
-                    NamedDescriptorWriter wd(dev, ds, *m_ContextMeta, 0u);
+                    NamedDescriptorWriter wd(dev, ds, kernel->Meta, 0u);
                     wd.AddUniformBuffer("NeuralLookContextParams", ctxUpload.Buffer, ctxUpload.Offset,
                                         sizeof(NeuralLookContextParamsUBO));
-                    wd.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(source), m_LinearSampler);
-                    wd.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), m_PointSampler);
-                    wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalInput), m_PointSampler);
+                    wd.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(source), linearSampler);
+                    wd.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), pointSampler);
+                    wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalInput), pointSampler);
                     wd.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
                     wd.Flush();
-                    Detail::BindStorageImageByName(dev, ds, *m_ContextMeta, "uContextOut", ctx.GetTexture(contextTex));
+                    Detail::BindStorageImageByName(dev, ds, kernel->Meta, "uContextOut", ctx.GetTexture(contextTex));
 
-                    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_ContextPipeline);
+                    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(kernel->Pipeline);
                     if (!pipe.IsValid())
                         return;
                     cl->SetPipeline(pipe);
@@ -533,7 +550,8 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
         d.PassName("NeuralLook").c_str(), PassPhase::kPostProcess,
         [&](RenderGraph::RGPassBuilder& p)
         {
-            p.UsePipeline(m_Pipeline);
+            p.UsePipeline(m_Effect->Pipeline);
+            p.Read(weights, RenderGraph::RGBufferRead::Storage);
             p.Read(source, RenderGraph::RGTextureRead::Sampled);
             p.Read(depth, RenderGraph::RGTextureRead::Sampled);
             if (normalRoughness.IsValid())
@@ -543,32 +561,33 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
             p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             p.Write(output, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, source, depth, normalInput, contextInput, output, exposure, upload, groups](RenderGraph::RGContext& ctx)
+        [kernel = m_Effect, source, depth, normalInput, contextInput, output, exposure, upload, groups,
+         weights, pointSampler, linearSampler](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
             if (!dev || !cl)
                 return;
             DescriptorSetDesc dsDesc{};
-            dsDesc.layout = m_Set0Layout;
+            dsDesc.layout = kernel->Set0Layout;
             dsDesc.transient = true;
             dsDesc.debugName = "NeuralLook.Set0";
             const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
             if (!ds.IsValid())
                 return;
 
-            NamedDescriptorWriter wd(dev, ds, *m_Meta, 0u);
+            NamedDescriptorWriter wd(dev, ds, kernel->Meta, 0u);
             wd.AddUniformBuffer("NeuralLookParams", upload.Buffer, upload.Offset, sizeof(NeuralLookParamsUBO));
-            wd.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(source), m_PointSampler);
-            wd.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), m_PointSampler);
-            wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalInput), m_PointSampler);
+            wd.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(source), pointSampler);
+            wd.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), pointSampler);
+            wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalInput), pointSampler);
             wd.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
-            wd.AddStorageBuffer("NeuralWeights", m_WeightsBuffer, 0, kWeightBytes);
-            wd.AddCombinedImageSampler("uContext", ctx.GetTexture(contextInput), m_LinearSampler);
+            wd.AddStorageBuffer("NeuralWeights", ctx.GetBuffer(weights), 0, kWeightBytes);
+            wd.AddCombinedImageSampler("uContext", ctx.GetTexture(contextInput), linearSampler);
             wd.Flush();
-            Detail::BindStorageImageByName(dev, ds, *m_Meta, "uOutput", ctx.GetTexture(output));
+            Detail::BindStorageImageByName(dev, ds, kernel->Meta, "uOutput", ctx.GetTexture(output));
 
-            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_Pipeline);
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(kernel->Pipeline);
             if (!pipe.IsValid())
                 return;
             cl->SetPipeline(pipe);
