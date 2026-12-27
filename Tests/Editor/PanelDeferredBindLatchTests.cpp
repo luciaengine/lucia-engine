@@ -36,9 +36,14 @@
 #include "UI/UiDispatcher.h"
 #include "UI/UIManager.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -49,6 +54,33 @@ using GameEngine::UIDemoPanel;
 using GameEngine::UILayoutAccess;
 using GameEngine::UIManager;
 using GameEngine::WebPanel;
+
+namespace GameEngine
+{
+struct WebPanelTestAccess
+{
+    struct DelayedFetch
+    {
+        std::promise<void> Started;
+        std::promise<void> Resume;
+        bool Cancelled = false;
+    };
+
+    static JobSystem::TaskHandle Start(WebPanel& panel, const std::string& origin,
+                                       const std::shared_ptr<DelayedFetch>& state)
+    {
+        return panel.SubmitFaviconFetch(origin, [state](const std::atomic<bool>& cancel) {
+            state->Started.set_value();
+            if (state->Resume.get_future().wait_for(std::chrono::seconds(10)) != std::future_status::ready)
+                throw std::runtime_error("Timed out waiting for the UI thread");
+            state->Cancelled = cancel.load(std::memory_order_acquire);
+            return WebPanel::Favicon{1, 1, {255, 0, 0, 255}};
+        });
+    }
+};
+} // namespace GameEngine
+
+using GameEngine::WebPanelTestAccess;
 
 namespace
 {
@@ -196,6 +228,75 @@ class PanelDeferredBindLatchTests : public ::testing::Test
     }
 };
 } // namespace
+
+TEST_F(PanelDeferredBindLatchTests, ClosingPanelCancelsRunningFaviconFetch)
+{
+    auto state = std::make_shared<WebPanelTestAccess::DelayedFetch>();
+    ManagedWebPanel fixture;
+    auto task = WebPanelTestAccess::Start(*fixture.Panel, "https://close.invalid", state);
+    ASSERT_TRUE(task.IsValid());
+    ASSERT_EQ(state->Started.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    fixture.Manager.SetRoot(nullptr);
+    state->Resume.set_value();
+    task.Wait();
+    ASSERT_TRUE(task.IsCompleted());
+    EXPECT_TRUE(state->Cancelled);
+    EXPECT_EQ(fixture.Manager.GetDispatcher()->PendingCount(), 0u);
+}
+
+TEST_F(PanelDeferredBindLatchTests, FaviconFetchFollowsWindowChange)
+{
+    UIManager original(nullptr);
+    UIManager destination(nullptr);
+    original.SetRoot(std::make_unique<GameEngine::UIElement>());
+    auto panel = std::make_unique<WebPanel>();
+    auto* moving = panel.get();
+    original.GetRootElement()->AddChild(std::move(panel));
+
+    auto state = std::make_shared<WebPanelTestAccess::DelayedFetch>();
+    const std::string origin = "https://move-" + std::to_string(moving->GetInstanceId()) + ".invalid";
+    auto task = WebPanelTestAccess::Start(*moving, origin, state);
+    ASSERT_TRUE(task.IsValid());
+    ASSERT_EQ(state->Started.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    destination.SetRoot(original.GetRootElement()->TakeChild(moving));
+    ASSERT_EQ(moving->GetOwnerManager(), &destination);
+    state->Resume.set_value();
+    task.Wait();
+    ASSERT_TRUE(task.IsCompleted());
+    EXPECT_FALSE(state->Cancelled);
+    EXPECT_EQ(original.GetDispatcher()->PendingCount(), 0u);
+    EXPECT_EQ(destination.GetDispatcher()->PendingCount(), 1u);
+    destination.DrainDeferredActionsOnce();
+    auto retry = std::make_shared<WebPanelTestAccess::DelayedFetch>();
+    retry->Resume.set_value();
+    EXPECT_FALSE(WebPanelTestAccess::Start(*moving, origin, retry).IsValid()) << "the live panel caches its icon";
+}
+
+TEST_F(PanelDeferredBindLatchTests, ClosingPanelDiscardsQueuedFavicon)
+{
+    auto state = std::make_shared<WebPanelTestAccess::DelayedFetch>();
+    ManagedWebPanel fixture;
+    const std::string origin = "https://queued-" + std::to_string(fixture.Panel->GetInstanceId()) + ".invalid";
+    state->Resume.set_value();
+    auto task = WebPanelTestAccess::Start(*fixture.Panel, origin, state);
+    ASSERT_TRUE(task.IsValid());
+    task.Wait();
+    ASSERT_TRUE(task.IsCompleted());
+    ASSERT_EQ(fixture.Manager.GetDispatcher()->PendingCount(), 1u);
+    fixture.Manager.SetRoot(nullptr);
+    fixture.Manager.DrainDeferredActionsOnce();
+
+    ManagedWebPanel reopened;
+    auto retry = std::make_shared<WebPanelTestAccess::DelayedFetch>();
+    retry->Resume.set_value();
+    auto next = WebPanelTestAccess::Start(*reopened.Panel, origin, retry);
+    ASSERT_TRUE(next.IsValid()) << "the closed panel published its pending icon";
+    next.Wait();
+    ASSERT_TRUE(next.IsCompleted());
+    reopened.Manager.DrainDeferredActionsOnce();
+}
 
 TEST_F(PanelDeferredBindLatchTests, SettledPassesScheduleNoFurtherBinds)
 {

@@ -1,7 +1,6 @@
-#include "UI/ControlLayoutLoader.h"
 #include "Panels/WebPanel.h"
 
-#include <nlohmann/json.hpp>
+#include "UI/ControlLayoutLoader.h"
 #include "Panels/SaveSceneChangesModal.h"
 #include "Panels/SaveSceneAsModal.h"
 
@@ -15,8 +14,9 @@
 #include "Engine/Rendering/TextureMipUpload.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Image/Decode.h"
+#include "JobSystem/JobChannel.h"
 #include "Platform/HttpClient.h"
-#include "UI/UiDispatcher.h"
+#include "UI/UiPostHandle.h"
 #include "UI/ForegroundOverlayBounds.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/Assets/UILayoutAsset.h"
@@ -31,21 +31,22 @@
 #include "Platform/WebView.h"
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
+#include "Types/FlatMap.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstring>
-#include <mutex>
 #include <regex>
 #include <string>
 #include <string_view>
-#include <thread>
-#include <unordered_map>
 #include <utility>
 #include <sstream>
 #include <filesystem>
+
+#include <nlohmann/json.hpp>
 
 namespace
 {
@@ -518,16 +519,6 @@ bool IsLuciaDocsHost(std::string_view url)
     return HostLower(url) == "luciaengine.com";
 }
 
-struct CachedFavicon
-{
-    bool Valid = false;
-    uint32_t Width = 0;
-    uint32_t Height = 0;
-    std::vector<uint8_t> Rgba;
-};
-
-std::mutex g_FaviconCacheMutex;
-std::unordered_map<std::string, CachedFavicon> g_FaviconCache;
 std::atomic<uint64_t> g_FaviconTextureSeq{1};
 
 uint16_t ReadU16LE(const uint8_t* p)
@@ -1703,85 +1694,105 @@ void WebPanel::RequestFaviconForTab(size_t tabIndex, const std::string& url)
     ClearTabFavicon(tab);
     tab.faviconOrigin = origin;
 
+    SubmitFaviconFetch(origin, [origin, pageURL = url](const std::atomic<bool>& cancel) {
+        return FetchFavicon(pageURL, origin, cancel);
+    });
+}
+
+WebPanel::Favicon WebPanel::FetchFavicon(const std::string& pageURL, const std::string& origin,
+                                         const std::atomic<bool>& cancel)
+{
+    constexpr size_t kMaxPageBytes = 64u * 1024u;
+    constexpr size_t kMaxIconBytes = 512u * 1024u;
+    constexpr auto kRequestTimeout = std::chrono::seconds(4);
+    std::vector<std::string> candidates;
+    HttpClient::GetOptions htmlOpts{};
+    htmlOpts.MaxResponseBytes = kMaxPageBytes;
+    htmlOpts.Timeout = kRequestTimeout;
+    htmlOpts.Cancellation = &cancel;
+    const HttpClient::HttpResponse htmlResp = HttpClient::Get(pageURL, {}, htmlOpts);
+    if (htmlResp.success && htmlResp.statusCode >= 200 && htmlResp.statusCode < 300)
+        candidates = ExtractFaviconURLsFromHtml(htmlResp.body, pageURL);
+    for (const char* fallback : {"/favicon.ico", "/apple-touch-icon.png", "/favicon.png"})
     {
-        std::lock_guard<std::mutex> lock(g_FaviconCacheMutex);
-        const auto it = g_FaviconCache.find(origin);
-        if (it != g_FaviconCache.end())
+        const std::string fallbackUrl = origin + fallback;
+        if (std::find(candidates.begin(), candidates.end(), fallbackUrl) == candidates.end())
+            candidates.push_back(fallbackUrl);
+    }
+
+    Favicon fetched{};
+    HttpClient::GetOptions iconOpts{};
+    iconOpts.MaxResponseBytes = kMaxIconBytes;
+    iconOpts.Timeout = kRequestTimeout;
+    iconOpts.Cancellation = &cancel;
+    for (const std::string& candidate : candidates)
+    {
+        if (cancel.load(std::memory_order_acquire))
+            return {};
+        const HttpClient::HttpResponse iconResp = HttpClient::Get(candidate, {}, iconOpts);
+        if (!iconResp.success || iconResp.statusCode < 200 || iconResp.statusCode >= 300 || iconResp.body.empty())
+            continue;
+        const std::span<const uint8_t> bytes(
+            reinterpret_cast<const uint8_t*>(iconResp.body.data()), iconResp.body.size());
+        if (DecodeFaviconRgba(bytes, candidate, fetched.Width, fetched.Height, fetched.Rgba))
+            return fetched;
+    }
+
+    return {};
+}
+
+void WebPanel::BindMatchingFavicons(const std::string& origin, const Favicon& icon)
+{
+    if (icon.Rgba.empty())
+        return;
+    for (size_t i = 0; i < m_Tabs.size(); ++i)
+    {
+        if (m_Tabs[i].faviconOrigin == origin && !m_Tabs[i].faviconTexture.IsValid())
+            BindTabFavicon(i, origin, icon.Width, icon.Height, icon.Rgba);
+    }
+}
+
+JobSystem::TaskHandle WebPanel::SubmitFaviconFetch(const std::string& origin,
+                                                  std::function<Favicon(const std::atomic<bool>&)> fetch)
+{
+    // Only the UI thread reads or publishes cache entries. Empty pixels cache a failed lookup.
+    static FlatMap<std::string, Favicon> s_Cache;
+    if (const auto* cached = s_Cache.Find(origin))
+    {
+        BindMatchingFavicons(origin, *cached);
+        return {};
+    }
+
+    auto* jobs = EngineCore::GetInstance().FindJobSystem();
+    if (!jobs || jobs->IsInlineMode() || !HttpClient::IsAvailable() || !GetOwnerManager())
+        return {};
+
+    // Share a bounded blocking channel across windows. The last panel releases it before pool shutdown.
+    if (!m_FaviconChannel)
+    {
+        constexpr uint32_t kMaxConcurrentFetches = 2;
+        static std::weak_ptr<JobSystem::JobChannel> s_SharedChannel;
+        m_FaviconChannel = s_SharedChannel.lock();
+        if (!m_FaviconChannel)
         {
-            if (it->second.Valid)
-                BindTabFavicon(tabIndex, origin, it->second.Width, it->second.Height, it->second.Rgba);
-            return;
+            m_FaviconChannel = std::make_shared<JobSystem::JobChannel>(
+                *jobs, JobSystem::JobChannelDesc{.Name = "Web favicons", .MaxRunning = kMaxConcurrentFetches});
+            s_SharedChannel = m_FaviconChannel;
         }
     }
 
-    if (!HttpClient::IsAvailable())
-        return;
-    UIManager* manager = GetOwnerManager();
-    auto* dispatcher = manager ? manager->GetDispatcher() : nullptr;
-    if (!dispatcher)
-        return;
-
-    const std::shared_ptr<std::atomic<bool>> cancel = m_FaviconCancel;
-    const std::string pageURL = url;
-    std::thread([this, dispatcher, cancel, origin, pageURL]() {
+    return m_FaviconChannel->Submit([panel = MakeWeakRef(this), post = GetPostHandle(),
+                                     cancel = m_FaviconCancel, origin, fetch = std::move(fetch)] {
         if (cancel->load(std::memory_order_acquire))
             return;
-
-        std::vector<std::string> candidates;
-        HttpClient::GetOptions htmlOpts{};
-        htmlOpts.MaxResponseBytes = 64u * 1024u;
-        htmlOpts.Timeout = std::chrono::seconds(4);
-        htmlOpts.Cancellation = cancel.get();
-        const HttpClient::HttpResponse htmlResp = HttpClient::Get(pageURL, {}, htmlOpts);
-        if (htmlResp.success && htmlResp.statusCode >= 200 && htmlResp.statusCode < 300)
-            candidates = ExtractFaviconURLsFromHtml(htmlResp.body, pageURL);
-        for (const char* fallback : {"/favicon.ico", "/apple-touch-icon.png", "/favicon.png"})
-        {
-            const std::string fallbackUrl = origin + fallback;
-            if (std::find(candidates.begin(), candidates.end(), fallbackUrl) == candidates.end())
-                candidates.push_back(fallbackUrl);
-        }
-
-        CachedFavicon fetched{};
-        HttpClient::GetOptions iconOpts{};
-        iconOpts.MaxResponseBytes = 512u * 1024u;
-        iconOpts.Timeout = std::chrono::seconds(4);
-        iconOpts.Cancellation = cancel.get();
-        for (const std::string& candidate : candidates)
-        {
-            if (cancel->load(std::memory_order_acquire))
-                return;
-            const HttpClient::HttpResponse iconResp = HttpClient::Get(candidate, {}, iconOpts);
-            if (!iconResp.success || iconResp.statusCode < 200 || iconResp.statusCode >= 300 || iconResp.body.empty())
-                continue;
-            const std::span<const uint8_t> bytes(
-                reinterpret_cast<const uint8_t*>(iconResp.body.data()), iconResp.body.size());
-            if (DecodeFaviconRgba(bytes, candidate, fetched.Width, fetched.Height, fetched.Rgba))
-            {
-                fetched.Valid = true;
-                break;
-            }
-        }
-
+        auto fetched = fetch(*cancel);
         if (cancel->load(std::memory_order_acquire))
             return;
-        {
-            std::lock_guard<std::mutex> lock(g_FaviconCacheMutex);
-            g_FaviconCache[origin] = fetched;
-        }
-        if (!fetched.Valid)
-            return;
-
-        dispatcher->Post([this, cancel, origin, fetched = std::move(fetched)]() {
-            if (cancel->load(std::memory_order_acquire))
-                return;
-            for (size_t i = 0; i < m_Tabs.size(); ++i)
-            {
-                if (m_Tabs[i].faviconOrigin == origin)
-                    BindTabFavicon(i, origin, fetched.Width, fetched.Height, fetched.Rgba);
-            }
+        post.Post([panel, cancel, origin, fetched = std::move(fetched)]() mutable {
+            if (auto* owner = panel.Get(); owner && !cancel->load(std::memory_order_acquire))
+                owner->BindMatchingFavicons(origin, s_Cache.InsertOrAssign(origin, std::move(fetched)));
         });
-    }).detach();
+    });
 }
 
 void WebPanel::CloseTab(size_t index)
