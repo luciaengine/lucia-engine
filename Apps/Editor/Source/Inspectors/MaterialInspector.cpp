@@ -67,6 +67,7 @@
 #include "UI/StyleProperties.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "Types/NearestName.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
@@ -1118,8 +1119,11 @@ static void AddHeightMapRows(UIElement* content, const MaterialDocument& doc,
             {{"0", "Off"}, {"1", "Curved"}, {"2", "UV Edges"}, {"3", "Curved + UV Edges"}}, silhouetteMode,
             Editor::MaterialRows::kReliefSilhouetteTooltip);
         silhouetteDD->SetOnValueChanged([root, mat, openPicker, undo, inlineEmbed, openAsset](const std::string& value) {
+            const auto mode = ParseUnsigned(value);
+            if (!mode || *mode > 3)
+                return;
             MaterialDocument d = mat->GetDocument();
-            d.properties["reliefSilhouette"] = static_cast<float>(std::clamp(std::stoi(value), 0, 3));
+            d.properties["reliefSilhouette"] = static_cast<float>(*mode);
             SaveAsOneUndoStep(root, mat, d, "Material reliefSilhouette", {}, openPicker, undo, inlineEmbed, openAsset);
         });
         // While the relief is refused the depth and silhouette controls do nothing, until the fix the warning states.
