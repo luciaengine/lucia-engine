@@ -6,19 +6,25 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Git branch, tag, or commit SHA to build
+        description: Git branch, tag, or commit SHA to build (blank uses the selected workflow revision)
         type: string
-        default: main
+        required: false
+      target:
+        description: Build Windows x64 alone or all desktop depots
+        type: choice
+        options:
+          - windows-x64
+          - all
+        default: windows-x64
       steam_branch:
         description: Steam branch to set live (leave as staging for testing)
         type: choice
         options:
           - staging
           - beta
-          - default
         default: staging
       upload_to_steam:
-        description: Upload staged depots to Steamworks via steamcmd
+        description: All targets only. Upload staged depots to Steamworks via steamcmd
         type: boolean
         default: false
 permissions:
@@ -33,9 +39,14 @@ jobs:
       sha: ${{ steps.pick.outputs.sha }}
       short_sha: ${{ steps.pick.outputs.short_sha }}
     steps:
+      - name: Require desktop verification for Steam uploads
+        if: inputs.upload_to_steam && inputs.target == 'all' && vars.STEAM_WINDOWS_SMOKE_RUNNER == ''
+        run: |
+          echo "::error::Configure STEAM_WINDOWS_SMOKE_RUNNER or disable the Steam upload."
+          exit 1
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - name: Resolve build commit
         id: pick
@@ -68,37 +79,64 @@ jobs:
       - name: Install Standalone Three.js dependencies
         working-directory: Apps/WebLibrary/ts
         run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=15000 --fetch-retry-maxtimeout=60000
+      - name: Test Steam packaging tools
+        run: python3 -B Tools/Steam/test_steam_tools.py
       - name: Prepare private .NET 10 runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           python3 Tools/Steam/prepare_dotnet_runtime.py --platform win-x64 --output D:/lucia-dotnet-win
+      - name: Install the Rust toolchain when the image lacks one
+        shell: pwsh
+        run: |
+          $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+          if (-not $cargo) {
+            Invoke-WebRequest -Uri 'https://win.rustup.rs/x86_64' -OutFile "$env:RUNNER_TEMP\rustup-init.exe"
+            & "$env:RUNNER_TEMP\rustup-init.exe" -y --profile minimal --default-toolchain stable
+            $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+          }
+          if ($cargo) {
+            Split-Path $cargo.Source | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            "CARGO_BIN_DIR=$(Split-Path $cargo.Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host "cargo: $($cargo.Source)"
+            # The sculta port's cmake process inherits neither PATH nor
+            # GITHUB_ENV, so the directory travels in a file under the shared
+            # downloads root (VcpkgPin.cmake resolves the same root).
+            $downloads = if ($env:VCPKG_DOWNLOADS) { $env:VCPKG_DOWNLOADS } else { "$env:LOCALAPPDATA\vcpkg\downloads" }
+            New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+            Set-Content -Path "$downloads\cargo-bin-dir.txt" -Value (Split-Path $cargo.Source) -Encoding utf8 -NoNewline
+          }
+
+      # The vcpkg binary cache, keyed like the Linux job's. Vcpkg reads
+      # VCPKG_DEFAULT_BINARY_CACHE as the "default" source the presets enable;
+      # the runner context exists in steps, not in job env, so the path lives
+      # here and in the steps that run vcpkg.
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: D:/lucia-vcpkg-binaries
-          key: windows-vs2026-vcpkg-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
-          restore-keys: windows-vs2026-vcpkg-v1-
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: windows-archives-${{ runner.os }}-${{ runner.arch }}-
       - name: Configure Release (Steam)
         shell: pwsh
         env:
           VCPKG_MAX_CONCURRENCY: '4'
-          VCPKG_BINARY_SOURCES: 'files,D:/lucia-vcpkg-binaries,readwrite'
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          New-Item -ItemType Directory -Force D:/lucia-vcpkg-binaries | Out-Null
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
           cmake --preset vs2026-x64-local -B D:/lucia-steam-release `
-            -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_TOOLS=ON `
+            -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON `
             -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF `
             -DGE_EDITOR_DOTNET_ROOT=D:/lucia-dotnet-win
       - name: Save vcpkg binary cache
-        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: success() && steps.vcpkg-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: D:/lucia-vcpkg-binaries
+          path: ${{ runner.temp }}\vcpkg-archives
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build Release
         shell: pwsh
@@ -113,7 +151,14 @@ jobs:
           New-Item -ItemType Directory "$raw/Apps" -Force | Out-Null
           Copy-Item "$bin/Apps/Editor", "$bin/Apps/Player" "$raw/Apps" -Recurse
           if (Test-Path "$bin/Tools") { Copy-Item "$bin/Tools" "$raw/Tools" -Recurse }
-          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md "$raw/"
+          Copy-Item LICENSE "$raw/"
+          python3 -B Tools/Steam/stage_windows_notices.py "$raw"
+          @"
+          Lucia Engine Windows x64 · ${{ needs.prepare.outputs.sha }}
+          Start Apps/Editor/Editor.exe with a Vulkan-capable graphics driver.
+          For game exports install the .NET 10 SDK, CMake and Visual Studio 2026
+          with Desktop development with C++ and the Windows SDK.
+          "@ | Set-Content "$raw/README.txt"
           "RAW_DIR=$raw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Check Windows signing configuration
         id: signing
@@ -198,8 +243,76 @@ jobs:
           path: D:/lucia-steam-stage/content/windows-x64
           if-no-files-found: error
           retention-days: 7
+      - name: Keep the hosted test loader separate from the depot
+        if: vars.STEAM_WINDOWS_SMOKE_RUNNER == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-loader
+          path: |
+            D:/lucia-steam-release/vcpkg_installed/x64-windows/bin/vulkan-1.dll
+            D:/lucia-steam-release/vcpkg_installed/x64-windows/share/vulkan-loader/copyright
+          retention-days: 1
+
+  windows-smoke:
+    needs: [prepare, windows]
+    runs-on: ${{ vars.STEAM_WINDOWS_SMOKE_RUNNER || 'windows-2025-vs2026' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: Tools/Steam
+      - uses: actions/setup-dotnet@v4
+        if: vars.STEAM_WINDOWS_SMOKE_RUNNER == ''
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: steam-depot-windows-x64
+          path: ${{ runner.temp }}/steam-windows
+      - uses: actions/download-artifact@v4
+        if: vars.STEAM_WINDOWS_SMOKE_RUNNER == ''
+        with:
+          name: windows-test-loader
+          path: ${{ runner.temp }}/test-loader
+      - name: Prepare software Vulkan on the disposable hosted VM
+        if: vars.STEAM_WINDOWS_SMOKE_RUNNER == ''
+        shell: pwsh
+        run: |
+          $archive = "$env:RUNNER_TEMP\mesa.7z"
+          $mesa = "$env:RUNNER_TEMP\mesa"
+          Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') {
+            throw 'Unexpected Mesa archive digest'
+          }
+          7z x $archive "-o$mesa" 'x64/*' -y
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = (Resolve-Path "$mesa\x64\lvp_icd.x86_64.json").Path
+          "VK_DRIVER_FILES=$driver" >> $env:GITHUB_ENV
+          "VK_ICD_FILENAMES=$driver" >> $env:GITHUB_ENV
+          "$mesa\x64" >> $env:GITHUB_PATH
+          "$env:RUNNER_TEMP\test-loader\bin" >> $env:GITHUB_PATH
+          "LP_NUM_THREADS=2" >> $env:GITHUB_ENV
+          "GE_VK_USE_DESCRIPTOR_BUFFER=0" >> $env:GITHUB_ENV
+          # Elevated Windows loaders can ignore environment overrides.
+          reg.exe add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v $driver /t REG_DWORD /d 0 /f /reg:64
+      - name: Save a scene, export a Release game and run it
+        shell: pwsh
+        env:
+          GE_AUDIO_OUTPUT: silent
+        run: |
+          python -B Tools/Steam/smoke_packaged_editor.py "$env:RUNNER_TEMP/steam-windows" --frame-output "$env:RUNNER_TEMP/player.png"
+      - name: Retain the exported game frame
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-game-frame
+          path: ${{ runner.temp }}/player.png
+          if-no-files-found: error
+          retention-days: 7
 
   linux:
+    if: inputs.target == 'all'
     needs: prepare
     runs-on: ubuntu-24.04
     container: mcr.microsoft.com/dotnet/sdk:10.0
@@ -290,6 +403,7 @@ jobs:
           retention-days: 7
 
   macos:
+    if: inputs.target == 'all'
     needs: prepare
     strategy:
       fail-fast: false
@@ -405,8 +519,8 @@ jobs:
           retention-days: 7
 
   publish-steam:
-    needs: [prepare, windows, linux, macos]
-    if: ${{ inputs.upload_to_steam }}
+    needs: [prepare, windows, windows-smoke, linux, macos]
+    if: ${{ inputs.upload_to_steam && inputs.target == 'all' && vars.STEAM_WINDOWS_SMOKE_RUNNER != '' && needs.windows-smoke.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

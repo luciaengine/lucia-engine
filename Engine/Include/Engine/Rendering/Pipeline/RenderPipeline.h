@@ -378,7 +378,25 @@ class RenderPipelineInstance
     PipelineBufferBindingRG MaterializeBuffer(Rendering::RenderGraph::RGFrame& frame,
                                               Rendering::ViewId viewId, std::string_view name,
                                               uint32_t renderWidth, uint32_t renderHeight);
-    struct KeptBufferDescription;
+    // The evaluated description of a blueprint buffer in one scope (PipelineFrameResources::Key), kept
+    // across frames. A size of 0 means that the buffer does not materialize. An expression size is
+    // evaluated again when the render extent changes.
+    struct KeptBufferDescription
+    {
+        Rendering::BufferDesc Desc{};
+        bool ZeroOnCreate = false;
+        bool PerFrameCopies = false;
+        bool SizeFollowsRenderSize = false;
+        uint32_t RenderWidth = 0;
+        uint32_t RenderHeight = 0;
+        std::string PoolName;
+
+        // True when the description is valid at this render extent.
+        bool IsCurrentFor(uint32_t renderWidth, uint32_t renderHeight) const
+        {
+            return !SizeFollowsRenderSize || (RenderWidth == renderWidth && RenderHeight == renderHeight);
+        }
+    };
     struct ResourceDescription;
     KeptBufferDescription DescribeBuffer(const ResourceDescription& resource, Rendering::ViewId viewId,
                                          std::string_view name, uint32_t renderWidth, uint32_t renderHeight) const;
