@@ -1135,11 +1135,11 @@ constexpr FloatPreset kOceanMaxScalePresets[] = {
 };
 
 constexpr FloatPreset kOceanPlanarReflectionScalePresets[] = {
-    {1.0f, "1x"},
-    {0.75f, "0.75x"},
-    {0.5f, "0.5x"},
-    {0.25f, "0.25x"},
-    {0.125f, "0.125x"},
+    {1.0f, "Full (1x)"},
+    {0.75f, "Three quarters (0.75x)"},
+    {0.5f, "Half (0.5x)"},
+    {0.25f, "Quarter (0.25x)"},
+    {0.125f, "Eighth (0.125x)"},
 };
 
 std::span<const UIntPreset> ComponentUIntPresetsForField(ECS::ComponentTypeId componentTypeId,
