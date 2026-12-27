@@ -448,7 +448,8 @@ class MetalDevice : public IDevice
     uint32_t GetFramesInFlight() const override { return kFramesInFlight; }
     void SetVsync(bool vsync) override;
     bool IsVsyncEnabled() const override { return m_Desc.vsync; }
-    HdrOutputState GetHdrOutputState() const override { return m_HdrState; }
+    HdrOutputState GetHdrOutputState() const override;
+    HdrOutputMode GetActiveHdrOutputMode() const override;
     bool SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata = nullptr,
                           HdrSwapchainBitDepth bitDepth = HdrSwapchainBitDepth::Bit10) override;
     uint32_t GetFrameIndex() const override { return m_FrameIndex.load(std::memory_order_relaxed); }
@@ -744,7 +745,6 @@ class MetalDevice : public IDevice
     MetalSubmitQueue m_TransferSubmitQueue;
     std::atomic<bool> m_SubmissionFailed{false};
     std::unique_ptr<MetalQueryPool> m_QueryPool;
-    HdrOutputState m_HdrState{};
     // The DeviceDesc HDR request, pending until the first window target is
     // activated (empty for an SDR launch and once applied).
     std::optional<MetalHdrOutputRequest> m_StartupHdrRequest;

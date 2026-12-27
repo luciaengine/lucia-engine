@@ -7,6 +7,8 @@
 
 #include "PlayerHdrOptions.h"
 
+#include "Engine/Hosting/RuntimeHost.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdlib>
@@ -183,6 +185,30 @@ TEST(PlayerHdrOptions, UnrecognizedBitDepthKeepsTheLayerBelow)
     const PlayerHdrOptions options = Resolve({}, environment, kProjectDefaults);
     EXPECT_EQ(options.BitDepth, HdrSwapchainBitDepth::Bit10);
     EXPECT_STREQ(options.BitDepthSource, "game.config");
+}
+
+TEST(PlayerHdrOptions, OnlyTheSelectedDisplayReceivesTheSavedRequest)
+{
+    GameEngine::RuntimeHostDesc desc;
+    desc.HdrMode = HdrOutputMode::ScRGB;
+    desc.HdrTargetDisplay = 2;
+    EXPECT_EQ(desc.HdrModeForMonitor(2, false), HdrOutputMode::Off);
+    desc.HdrEnabled = true;
+    EXPECT_EQ(desc.HdrModeForMonitor(2, false), HdrOutputMode::ScRGB);
+    EXPECT_EQ(desc.HdrModeForMonitor(0, true), HdrOutputMode::Off);
+    EXPECT_EQ(desc.HdrModeForMonitor(2, false), HdrOutputMode::ScRGB);
+    desc.HdrTargetDisplay = -2;
+    EXPECT_EQ(desc.HdrModeForMonitor(2, false), HdrOutputMode::Off);
+    EXPECT_EQ(desc.HdrModeForMonitor(1, true), HdrOutputMode::ScRGB);
+    desc.HdrTargetDisplay = -1;
+    EXPECT_EQ(desc.HdrModeForMonitor(2, false), HdrOutputMode::ScRGB);
+    EXPECT_EQ(desc.HdrModeForMonitor(-1, false), HdrOutputMode::Off);
+}
+
+TEST(PlayerHdrOptions, EnablingAProjectWithModeOffUsesAuto)
+{
+    PlayerHdrProjectSettings project{true, HdrOutputMode::Off};
+    EXPECT_EQ(Resolve({}, {}, project).Mode, HdrOutputMode::Auto);
 }
 
 // --- Runtime toggle ---------------------------------------------------------

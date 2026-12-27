@@ -42,6 +42,14 @@ struct MonitorInfo
     std::vector<std::string> diagnosticHints;
 };
 
+// The saved display filters an HDR request. Only the presentation backend knows which modes work.
+inline bool IsHdrTargetMonitor(int targetDisplay, int monitorIndex, bool primary)
+{
+    if (monitorIndex < 0)
+        return false;
+    return targetDisplay == -1 || (targetDisplay == -2 && primary) || targetDisplay == monitorIndex;
+}
+
 // Monitor/display query utilities (requires GLFW to be initialized)
 
 // Returns the usable work area of the primary monitor (excluding taskbar/dock/menu bar).

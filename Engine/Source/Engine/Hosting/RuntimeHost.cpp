@@ -211,6 +211,62 @@ WindowInputRouterConfig::PlaySurface RuntimeHost::HudPlaySurface() const
     return surface;
 }
 
+void RuntimeHost::ToggleHdrOutput()
+{
+    if (!m_Window)
+        return;
+    m_Desc.HdrEnabled = !m_Desc.HdrEnabled;
+    m_RetryOutputAt = {};
+    m_HdrRefreshPending = true;
+}
+
+void RuntimeHost::RefreshWindowOutput(Rendering::IDevice& device)
+{
+    int width = 0, height = 0;
+    m_Window->GetFramebufferSize(width, height);
+    if (width <= 0 || height <= 0)
+        return;
+
+    if (std::chrono::steady_clock::now() < m_RetryOutputAt)
+        return;
+    const int monitor = m_Window->GetActiveMonitorIndex();
+    bool primary = false;
+    float displayPeak = 0.0f;
+    for (const auto& display : Platform::EnumerateMonitors())
+    {
+        if (display.index == monitor)
+        {
+            primary = display.primary;
+            displayPeak = display.maxLuminance;
+            break;
+        }
+    }
+    device.SetHdrDisplayPeakNits(displayPeak);
+    const auto request = m_Desc.HdrModeForMonitor(monitor, primary);
+    const auto previous = device.GetHdrOutputState();
+    const auto previousRequest = previous.enabled ? previous.requestedMode : Rendering::HdrOutputMode::Off;
+    // A move can change surface formats at the same framebuffer size, even if the request is unchanged.
+    const bool applied = request != previousRequest
+        ? device.SetHdrOutputMode(request, &m_Desc.HdrMetadata, m_Desc.HdrBitDepth)
+        : !m_MonitorChanged || m_RenderCtx->RecreateWindowTargetSwapchain(static_cast<uint32>(width),
+                                                                          static_cast<uint32>(height));
+    if (!applied)
+    {
+        // A surface may be temporarily unavailable while the compositor settles. Keep the pending request.
+        m_RetryOutputAt = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        Logger::Log::Warning("Runtime: retrying HDR switch to {} for monitor {} after a display change",
+                             Rendering::HdrOutputModeToString(request), monitor);
+        return;
+    }
+    m_HdrRefreshPending = false;
+    m_MonitorChanged = false;
+    m_RetryOutputAt = {};
+    Logger::Log::Info("Runtime: monitor {} HDR requested={} active={} swapchain={}", monitor,
+                      Rendering::HdrOutputModeToString(request),
+                      Rendering::HdrOutputModeToString(device.GetActiveHdrOutputMode()),
+                      Rendering::ToString(device.GetSwapchainTextureFormat()));
+}
+
 void RuntimeHost::RecreateSwapchain(int width, int height)
 {
     // A minimized window reports zero, which no swapchain can take.
@@ -239,7 +295,8 @@ Rendering::DeviceDesc RuntimeHost::MakeDeviceDesc() const
     desc.allowFaultInjectionFromEnvironment = m_Desc.AllowFaultInjectionFromEnvironment;
     desc.applicationName = m_Desc.Title;
     desc.vsync = m_Desc.VSync;
-    desc.hdrEnabled = !m_Application.GetConfig().Offscreen && m_Desc.HdrEnabled;
+    // Device creation can precede the window. Wait for its actual monitor before enabling pinned HDR.
+    desc.hdrEnabled = desc.enableSwapchain && m_Desc.HdrEnabled && m_Desc.HdrTargetDisplay == -1;
     desc.hdrMode = m_Desc.HdrMode;
     desc.hdrSwapchainBitDepth = m_Desc.HdrBitDepth;
     desc.hdrTargetDisplay = m_Desc.HdrTargetDisplay;
@@ -302,11 +359,10 @@ bool RuntimeHost::InitRendering()
     }
     if (m_Window)
     {
-        // A new monitor can change the swapchain's format and color space at the same size.
+        m_HdrRefreshPending = m_Desc.HdrEnabled;
         m_Window->SetMonitorChangedHandler([this](int) {
-            int width = 0, height = 0;
-            m_Window->GetFramebufferSize(width, height);
-            RecreateSwapchain(width, height);
+            m_MonitorChanged = true;
+            m_RetryOutputAt = {};
         });
         // The swapchain follows the framebuffer. A Vulkan surface may report the resize at acquire
         // or at present, or not until later, and a browser canvas never does; until then the host
@@ -487,6 +543,8 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
     // Activate the window's swapchain target and begin the frame.
     if (!m_RenderCtx->ActivateWindowTarget())
         return RuntimeFrameResult::WindowTargetNotActive;
+    if (m_HdrRefreshPending || m_MonitorChanged)
+        RefreshWindowOutput(*device);
     if (!device->BeginFrame())
         return RuntimeFrameResult::DeviceSkippedFrame;
 

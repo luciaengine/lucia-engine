@@ -137,6 +137,8 @@ PlayerHdrOptions ResolvePlayerHdrOptions(int argc,
     // Layers are applied lowest priority first, so a later one overwrites an
     // earlier one and the command line ends up governing.
     HdrRequest request{project.Enabled, project.Mode};
+    if (request.Enabled)
+        ApplyEnabled(request, true);
     options.BitDepth = project.BitDepth;
 
     if (environment.Mode)

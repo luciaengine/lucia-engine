@@ -8,11 +8,13 @@
 #include "Engine/Rendering/LodProjectSettings.h"
 #include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Platform/Display.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
 #include "UI/UIScaleSettings.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -58,7 +60,7 @@ struct RuntimeHostDesc
     Rendering::HdrOutputMode HdrMode = Rendering::HdrOutputMode::HDR10_PQ;
     /// The bit depth of an HDR swapchain.
     Rendering::HdrSwapchainBitDepth HdrBitDepth = Rendering::HdrSwapchainBitDepth::Bit10;
-    /// The display the HDR output targets; -1 is the window's own monitor.
+    /// -1 follows the window, -2 allows only the primary display, otherwise a monitor index.
     int HdrTargetDisplay = -1;
     /// The mastering metadata an HDR swapchain reports to the display.
     Rendering::HdrStaticMetadata HdrMetadata{};
@@ -80,6 +82,14 @@ struct RuntimeHostDesc
     /// (Rendering::DeviceDesc::allowFaultInjectionFromEnvironment). Tests set it; the Player
     /// never does, so an exported game ignores the variables.
     bool AllowFaultInjectionFromEnvironment = false;
+
+    /// The request on this monitor. Moving away never clears the saved preference.
+    Rendering::HdrOutputMode HdrModeForMonitor(int index, bool primary) const
+    {
+        if (!HdrEnabled || !Platform::IsHdrTargetMonitor(HdrTargetDisplay, index, primary))
+            return Rendering::HdrOutputMode::Off;
+        return HdrMode == Rendering::HdrOutputMode::Off ? Rendering::HdrOutputMode::Auto : HdrMode;
+    }
 };
 
 /// The two points where a RuntimeHost hands control back to its owner during a frame.
@@ -168,6 +178,8 @@ public:
     /// the reason the host skipped the frame. Headless: does nothing and returns NoRenderDevice. Each call
     /// ends the HostViews frame: a skipped frame drops its recorded views.
     RuntimeFrameResult Render(float deltaTime);
+    /// Toggle the requested state, preserving the preferred mode and target across monitor changes.
+    void ToggleHdrOutput();
     /// Waits for the device, then releases the frame stream, the view, the HUD, the rendering
     /// loop, the render device and the window. Readbacks the owner still holds must be read or
     /// dropped before it: they cannot resolve after it.
@@ -204,7 +216,9 @@ private:
     // frame finalizes its canvas image.
     void RenderFrameRG(Engine::Renderer::RenderServices& rs, Rendering::IDevice& device,
                        uint32_t w, uint32_t h, const ColorLinear& clear, bool composited, float deltaTime);
-    // Recreates the window's swapchain at a positive framebuffer size (the monitor-changed handler).
+    // Reconcile changes to the request and monitor on the active target before acquiring an image.
+    void RefreshWindowOutput(Rendering::IDevice& device);
+    // Recreates the window's swapchain at a positive framebuffer size.
     void RecreateSwapchain(int width, int height);
     // Recreates it only when the framebuffer size differs from the swapchain's (the
     // framebuffer-size handler).
@@ -219,6 +233,10 @@ private:
 
     std::unique_ptr<Platform::Window> m_Window;
     std::unique_ptr<Engine::Renderer::RenderDeviceContext> m_RenderCtx;
+
+    bool m_HdrRefreshPending = false;
+    bool m_MonitorChanged = false;
+    std::chrono::steady_clock::time_point m_RetryOutputAt{};
 
     // Camera / view state
     Rendering::CameraId m_CameraId{0};

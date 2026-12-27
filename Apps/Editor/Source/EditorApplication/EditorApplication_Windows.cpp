@@ -157,7 +157,7 @@ void EditorApplication::AttachDeferredNativeToolWindows()
             }
             else
             {
-                ApplyUiRuntimeConfig(win->ui.get());
+                m_HdrOutput->ConfigureWindowUi(*win, win->window ? win->window->GetActiveMonitorIndex() : -1);
             }
         }
         m_Windows.emplace_back(std::move(win));
@@ -432,7 +432,7 @@ void EditorApplication::UndockToFloatingWindow(const std::string& panelId)
     {
         // Match main-window runtime configuration so torn-out windows render the
         // same geometry/text pipeline (instancing/correctness toggles, etc.).
-        ApplyUiRuntimeConfig(ctx->ui.get());
+        m_HdrOutput->ConfigureWindowUi(*ctx, ctx->window ? ctx->window->GetActiveMonitorIndex() : -1);
         ConfigureEditorUiFonts(ctx->ui.get(), &am, m_AssetsDirectory);
         Editor::PrefetchEditorFontOptions(ctx->ui.get());
     }

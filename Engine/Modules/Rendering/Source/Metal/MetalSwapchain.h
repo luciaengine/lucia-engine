@@ -6,6 +6,8 @@
 #include <QuartzCore/QuartzCore.hpp>
 #include <dispatch/dispatch.h>
 
+#include <chrono>
+
 namespace GameEngine
 {
 namespace Rendering
@@ -32,9 +34,8 @@ class MetalSwapchain
     bool Resize(MetalDevice& device, uint32_t width, uint32_t height);
     // CAMetalLayer.displaySyncEnabled is live-settable; no swapchain rebuild.
     void SetDisplaySync(bool enabled);
-    // scRGB EDR output: fp16 drawables in extended linear sRGB. SDR restores
-    // BGRA8. Caller drains GPU work first (the slot format changes).
-    void SetScRGBOutput(MetalDevice& device, bool enabled);
+    void ApplyHdrOutput(MetalDevice& device, HdrOutputMode mode, const HdrStaticMetadata* metadata,
+                        HdrSwapchainBitDepth bitDepth);
     void* GetWindow() const { return m_GlfwWindow; }
 
     // Acquires the next drawable and repoints the current slot's texture.
@@ -60,6 +61,10 @@ class MetalSwapchain
 
   private:
     friend class MetalDevice;
+    void SetScRGBOutput(MetalDevice& device, bool enabled);
+    HdrOutputState m_HdrState{};
+    std::chrono::steady_clock::time_point m_NextHeadroomCheck{};
+
     NS::SharedPtr<MTL::CommandQueue> m_PresentQueue;
     NS::SharedPtr<MTL::Event> m_PresentEvent;
     uint64_t m_PresentValue = 0;

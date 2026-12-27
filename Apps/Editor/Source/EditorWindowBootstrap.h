@@ -20,10 +20,6 @@ class UIManager;
 // Saved "renderer.graphicsApi" preference (auto|vulkan|metal).
 Rendering::GraphicsAPI LoadPreferredGraphicsApi();
 
-// One config point every editor window's UIManager passes through (JobSystem
-// wiring + HDR UI paper-white/black-lift derivation + fast-path policy).
-void ApplyUiRuntimeConfig(GameEngine::UIManager* ui);
-
 // Apply a WindowDescriptor's role/capabilities/title to a window context.
 void ApplyWindowDescriptor(EditorApplication::EditorWindowContext& ctx,
                            const EditorApplication::WindowDescriptor& desc,

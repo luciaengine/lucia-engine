@@ -328,6 +328,26 @@ TEST_F(RuntimeHostFrame, FocusOnShowFalseReachesTheWindow)
         << "RuntimeHostDesc::FocusOnShow = false did not reach the window";
 }
 
+TEST_F(RuntimeHostFrame, FirstHdrToggleEnablesTheSavedModeEvenWhenTheDisplayFallsBackToSdr)
+{
+    ASSERT_EQ(m_Host->LoadRenderPipeline(), Engine::Renderer::PipelineResolveFailure::None);
+    ASSERT_TRUE(PrepareWorld());
+    ASSERT_TRUE(RenderAFrame());
+    auto& device = *m_Host->GetRenderDeviceContext()->GetDevice();
+    EXPECT_FALSE(device.GetHdrOutputState().enabled);
+
+    m_Host->ToggleHdrOutput();
+    ASSERT_TRUE(RenderAFrame());
+    const auto request = device.GetHdrOutputState();
+    EXPECT_TRUE(request.enabled);
+    EXPECT_EQ(request.requestedMode, Rendering::HdrOutputMode::HDR10_PQ);
+
+    m_Host->ToggleHdrOutput();
+    ASSERT_TRUE(RenderAFrame());
+    EXPECT_FALSE(device.GetHdrOutputState().enabled);
+    EXPECT_EQ(device.GetActiveHdrOutputMode(), Rendering::HdrOutputMode::Off);
+}
+
 class OffscreenRuntimeFrame : public RuntimeHostFrame
 {
 protected:

@@ -703,35 +703,25 @@ MTL::CommandQueue* MetalDevice::GetQueue(QueueType queue) const
     }
 }
 
+HdrOutputState MetalDevice::GetHdrOutputState() const
+{
+    const MetalSwapchain* swapchain = GetSwapchain(m_ActiveWindowTarget);
+    return swapchain ? swapchain->m_HdrState : HdrOutputState{};
+}
+
+HdrOutputMode MetalDevice::GetActiveHdrOutputMode() const
+{
+    const MetalSwapchain* swapchain = GetSwapchain(m_ActiveWindowTarget);
+    return swapchain ? swapchain->m_HdrState.activeMode : HdrOutputMode::Off;
+}
+
 bool MetalDevice::SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata,
                                    HdrSwapchainBitDepth bitDepth)
 {
     MetalSwapchain* swapchain = GetSwapchain(m_ActiveWindowTarget);
-
-    MetalEdrHeadroom headroom{};
-    if (swapchain != nullptr)
-    {
-        MetalLayerBridge::GetWindowEdrHeadroom(swapchain->GetWindow(), headroom.current, headroom.potential);
-    }
-    // GE_METAL_FORCE_EDR=1 lets the EDR path run on SDR displays for
-    // verification (output simply clips at headroom 1.0).
-    static const bool kForceEdr = Platform::EnvironmentSwitchEnabled("GE_METAL_FORCE_EDR", false);
-    headroom.forced = kForceEdr;
-
-    m_HdrState = ResolveMetalHdrOutputState(m_HdrState, mode, metadata, bitDepth, headroom);
-    const HdrOutputMode resolved = m_HdrState.activeMode;
-
-    if (swapchain != nullptr)
-    {
-        // The slot texture format changes; drain in-flight work first.
-        WaitForIdle();
-        swapchain->SetScRGBOutput(*this, resolved == HdrOutputMode::ScRGB);
-        m_HdrState.display.swapchainFormat = GetSwapchainTextureFormat();
-        m_HdrState.display.swapchainBitDepth = m_HdrState.swapchainBitDepth;
-    }
-    Logger::Log::Info("MetalDevice: HDR output requested={} resolved={} headroom current={:.2f} potential={:.2f}",
-                      HdrOutputModeToString(mode), HdrOutputModeToString(resolved), headroom.current,
-                      headroom.potential);
+    if (!swapchain)
+        return false;
+    swapchain->ApplyHdrOutput(*this, mode, metadata, bitDepth);
     return true;
 }
 

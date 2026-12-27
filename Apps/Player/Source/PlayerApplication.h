@@ -111,8 +111,6 @@ private:
     void RegisterManagedSystemBridge();
     void PollRuntimeDisplayControls();
     void ApplyPointerLock();
-    bool ToggleRuntimeHdrOutput();
-    bool ApplyRuntimeHdrOutput(Rendering::HdrOutputMode mode);
 #if GE_PLAYER_MOVIE_RECORDER
     void DeclareMovieFrame(RuntimeFrameReadback& readback);
     // Drains the readbacks that resolved and finishes the file. Call with the device idle.
@@ -144,8 +142,6 @@ private:
     // True when C# GameSystems must tick each frame (NativeAOT library staged, or
     // CoreCLR with a loadable script assembly). See PlayerNeedsManagedSystemBridge.
     bool m_TickManagedSystems = false;
-    Rendering::HdrOutputMode m_RuntimeHdrRequestedMode = Rendering::HdrOutputMode::Auto;
-    Rendering::HdrSwapchainBitDepth m_RuntimeHdrBitDepth = Rendering::HdrSwapchainBitDepth::Bit10;
     bool m_AllowRuntimeHdrToggle = false;
     // --quit-after: the run exits once this many frames have run; 0 runs until asked to
     // quit. A movie capture counts written movie frames instead (m_MovieFrameLimit).

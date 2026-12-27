@@ -35,6 +35,9 @@ struct MetalHdrOutputRequest
 /// keeps the device's default HDR state.
 std::optional<MetalHdrOutputRequest> MetalStartupHdrRequest(const DeviceDesc& desc);
 
+/// Refresh the luminance limits without changing the layer format or the saved request.
+void UpdateMetalEdrHeadroom(HdrOutputState& state, const MetalEdrHeadroom& headroom);
+
 /// The HDR state a Metal device holds after an HDR output request, given the
 /// EDR headroom of the active window's screen. A null metadata keeps the
 /// metadata of the previous state. The swapchain format fields of the display
