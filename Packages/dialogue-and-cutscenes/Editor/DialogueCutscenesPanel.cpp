@@ -1,5 +1,12 @@
 #include "DialogueCutscenesPanel.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
+#include "Components/HierarchyQueries.h"
+#include "Core/Engine.h"
+#include "ECS/World.h"
+#include "Editor/Registries/EditorSceneCommands.h"
+#include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
 #include "UI/Controls/Button.h"
@@ -8,6 +15,7 @@
 #include "UI/Controls/Toggle.h"
 #include "UI/InspectorSection.h"
 #include "UndoRedo/History/EditChangeKind.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -165,6 +173,38 @@ std::unique_ptr<Button> MakeButton(const std::string& text,
     return button;
 }
 
+DialogueStageSpawnReport ExecuteStageSpawn(const std::string& entryNode,
+                                           const std::string& speakerName,
+                                           const DialogueStageOverrides& overrides,
+                                           const Components::Transform& rootTransform)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+        return {};
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "DialogueAndCutscenes";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const auto cues = MakeDemoLineCues();
+    const auto salient = MakeDemoSalientCandidates();
+    const DialogueStageSpawnReport report = SpawnDialogueStageInWorld(
+        *world, kDemoScript, entryNode, speakerName, cues, salient,
+        overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    if (report.RootEntity.IsValid())
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    return report;
+}
+
+void DestroyStageRoot(ECS::World* world, ECS::EntityHandle root)
+{
+    if (!world || !root.IsValid() || !world->IsValid(root))
+        return;
+    Components::DestroySubtree(*world, root);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+}
+
 } // namespace
 
 struct DialogueCutscenesPanel::ControlSnapshotState
@@ -206,11 +246,123 @@ struct DialogueCutscenesPanel::ControlSnapshotState
     }
 };
 
+struct DialogueCutscenesPanel::SpawnDialogueStageCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    DialogueCutscenesPanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    DialogueStageOverrides OldOverrides{};
+    bool HadOld = false;
+    DialogueStageOverrides NewOverrides{};
+    std::string EntryNode = "arrival";
+    std::string SpeakerName = "Dispatch";
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override { return "Spawn Dialogue Stage"; }
+    std::string GetDescription() const override { return "Spawn Dialogue Stage"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyStageRoot(world, OldRoot);
+        const DialogueStageSpawnReport report = ExecuteStageSpawn(EntryNode, SpeakerName, NewOverrides, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_StageRoot = report.RootEntity;
+            Panel->m_StageCamera = report.CameraEntity;
+            Panel->m_StageLight = report.KeyLightEntity;
+            Panel->m_LastSpawnedOverrides = NewOverrides;
+            Panel->m_HasStageSnapshot = report.RootEntity.IsValid();
+            Panel->SetSceneStatus(report.Summary);
+        }
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyStageRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld)
+        {
+            const DialogueStageSpawnReport report = ExecuteStageSpawn(EntryNode, SpeakerName, OldOverrides, RootTransform);
+            OldRoot = report.RootEntity;
+            if (Alive.lock() && Panel)
+            {
+                Panel->m_StageRoot = report.RootEntity;
+                Panel->m_StageCamera = report.CameraEntity;
+                Panel->m_StageLight = report.KeyLightEntity;
+                Panel->m_LastSpawnedOverrides = OldOverrides;
+                Panel->m_HasStageSnapshot = report.RootEntity.IsValid();
+                Panel->SetSceneStatus("Restored previous dialogue stage.");
+            }
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_StageRoot = {};
+            Panel->m_StageCamera = {};
+            Panel->m_StageLight = {};
+            Panel->m_HasStageSnapshot = false;
+            Panel->SetSceneStatus("Removed dialogue stage from scene.");
+        }
+    }
+};
+
+struct DialogueCutscenesPanel::ClearDialogueStageCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    DialogueCutscenesPanel* Panel = nullptr;
+    ECS::EntityHandle TargetRoot{};
+    Components::Transform RootTransform{};
+    DialogueStageOverrides SavedOverrides{};
+    std::string EntryNode = "arrival";
+    std::string SpeakerName = "Dispatch";
+    bool CanRegenerate = false;
+
+    const char* GetName() const override { return "Clear Dialogue Stage"; }
+    std::string GetDescription() const override { return "Clear Dialogue Stage"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyStageRoot(world, TargetRoot);
+        TargetRoot = {};
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_StageRoot = {};
+            Panel->m_StageCamera = {};
+            Panel->m_StageLight = {};
+            Panel->m_HasStageSnapshot = false;
+            Panel->SetSceneStatus("Cleared dialogue stage from scene.");
+        }
+    }
+
+    void Undo() override
+    {
+        if (!CanRegenerate)
+            return;
+        const DialogueStageSpawnReport report = ExecuteStageSpawn(EntryNode, SpeakerName, SavedOverrides, RootTransform);
+        TargetRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_StageRoot = report.RootEntity;
+            Panel->m_StageCamera = report.CameraEntity;
+            Panel->m_StageLight = report.KeyLightEntity;
+            Panel->m_LastSpawnedOverrides = SavedOverrides;
+            Panel->m_HasStageSnapshot = report.RootEntity.IsValid();
+            Panel->SetSceneStatus("Restored cleared dialogue stage.");
+        }
+    }
+};
+
 DialogueCutscenesPanel::DialogueCutscenesPanel()
     : AssetBoundDockPanel("Dialogue & Cutscenes", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
       m_ControlState(std::make_shared<DemoControlState>()),
       m_Alive(std::make_shared<bool>(true))
 {
+    m_StageOverrides.Sanitize();
     LoadDemoContent();
 }
 
@@ -224,12 +376,18 @@ void DialogueCutscenesPanel::LoadDemoContent()
 {
     std::vector<DialogueParseError> errors;
     m_Vm.LoadScript(kDemoScript, errors);
+    m_Vm.SetCommandCallback([this](const DialogueCommandEvent& ev) {
+        if (ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld())
+            ApplyDialogueCueToStage(*world, m_StageCamera, m_StageLight, ev.Name, ev.Payload);
+    });
     m_Vm.Start("arrival");
     SyncControlStateFromVm();
 
     m_Sequencer.SetOnActivate([this](const ActiveCueSnapshot& cue) {
         m_LastCueNotice = "Activated cue #" + std::to_string(cue.Handle.Value) + " (" +
             cue.CueType + ": " + cue.Payload + ")";
+        if (ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld())
+            ApplyDialogueCueToStage(*world, m_StageCamera, m_StageLight, cue.CueType, cue.Payload);
     });
     m_Sequencer.SetOnComplete([this](const ActiveCueSnapshot& cue) {
         m_LastCueNotice = "Completed cue #" + std::to_string(cue.Handle.Value) + " (" +
@@ -266,6 +424,92 @@ void DialogueCutscenesPanel::ResetAllDemos()
     m_LastSalientResult = {};
     ResetCueDemo();
     ScheduleRebuild();
+}
+
+void DialogueCutscenesPanel::SetSceneStatus(const std::string& message)
+{
+    if (auto* label = FindById<Label>("DialogueSceneStatus"_sid).Get())
+        label->SetText(message);
+}
+
+void DialogueCutscenesPanel::SaveDialogueAssets()
+{
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "DialogueAndCutscenes";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const auto cues = MakeDemoLineCues();
+    const auto salient = MakeDemoSalientCandidates();
+    const auto written = ExportDialogueAssets(kDemoScript, cues, salient, "relay_four", outDir, registerAssets);
+    if (written.empty())
+        SetSceneStatus("Failed to save dialogue assets.");
+    else
+        SetSceneStatus("Saved " + std::to_string(written.size()) + " assets under Assets/Generated/DialogueAndCutscenes/.");
+}
+
+void DialogueCutscenesPanel::SpawnStageInScene()
+{
+    m_StageOverrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetSceneStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (m_StageOverrides.ReplacePrevious && m_StageRoot.IsValid() && world->IsValid(m_StageRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_StageRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_StageRoot;
+        hadOld = m_HasStageSnapshot;
+    }
+
+    auto cmd = std::make_unique<SpawnDialogueStageCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldOverrides = m_LastSpawnedOverrides;
+    cmd->HadOld = hadOld;
+    cmd->NewOverrides = m_StageOverrides;
+    cmd->EntryNode = m_Vm.GetCurrentNode().empty() ? "arrival" : m_Vm.GetCurrentNode();
+    cmd->SpeakerName = m_Vm.HasCurrentLine() && !m_Vm.GetCurrentLine().Speaker.empty()
+        ? m_Vm.GetCurrentLine().Speaker
+        : "Dispatch";
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void DialogueCutscenesPanel::ClearStage()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_StageRoot.IsValid() || !world->IsValid(m_StageRoot))
+    {
+        SetSceneStatus("No dialogue stage to clear.");
+        return;
+    }
+
+    auto cmd = std::make_unique<ClearDialogueStageCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->TargetRoot = m_StageRoot;
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_StageRoot))
+        cmd->RootTransform = *existingXf;
+    cmd->SavedOverrides = m_LastSpawnedOverrides;
+    cmd->CanRegenerate = m_HasStageSnapshot;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void DialogueCutscenesPanel::SyncControlStateToVm()
@@ -322,12 +566,17 @@ void DialogueCutscenesPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("DialogueScroll"_sid).Get(),
                        FindById<UIElement>("DialogueFields"_sid).Get());
 
+    if (auto* spawnBtn = FindById<Button>("DialogueSpawnStageButton"_sid).Get())
+        spawnBtn->SetOnClick([this](UIEvent&) { SpawnStageInScene(); });
+
+    if (auto* saveBtn = FindById<Button>("DialogueSaveAssetsButton"_sid).Get())
+        saveBtn->SetOnClick([this](UIEvent&) { SaveDialogueAssets(); });
+
+    if (auto* clearBtn = FindById<Button>("DialogueClearStageButton"_sid).Get())
+        clearBtn->SetOnClick([this](UIEvent&) { ClearStage(); });
+
     if (auto* resetAll = FindById<Button>("DialogueResetAllButton"_sid).Get())
-    {
-        resetAll->SetOnClick([this](UIEvent&) {
-            ResetAllDemos();
-        });
-    }
+        resetAll->SetOnClick([this](UIEvent&) { ResetAllDemos(); });
 
     RebuildControls();
 }
@@ -379,12 +628,50 @@ void DialogueCutscenesPanel::RebuildControls()
     if (!fields)
         return;
 
+    InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
+    BuildStageSection(*fields);
     BuildDialogueSection(*fields);
     BuildVariablesSection(*fields);
     BuildSequencerSection(*fields);
     BuildSalientSection(*fields);
     RefreshSummaryLabels();
+}
+
+void DialogueCutscenesPanel::BuildStageSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Scene Stage & Replacements");
+    AddHintLine(body, "Assign Models, Prefabs, or Materials to replace the speaker, listener, or stage floor. Dialogue commands and cutscene cues drive the live camera and key light.");
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous", "Replace the last spawned dialogue stage instead of spawning a second one.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_StageOverrides.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_StageOverrides.ReplacePrevious = enabled; });
+    }
+
+    auto scaleRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Stage Scale", m_StageOverrides.StageScale, 0.25f, 4.0f,
+        [this](float v) { m_StageOverrides.StageScale = v; },
+        [this](float v) { m_StageOverrides.StageScale = v; m_StageOverrides.Sanitize(); },
+        "Uniform scale multiplier for the spawned stage layout.");
+    InspectorDrag::SetupLabelDragSlider(scaleRow.Label, scaleRow.Slider, nullptr, nullptr, m_StageOverrides.StageScale);
+
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const std::vector<AssetType> objectTypes = {AssetType::Model, AssetType::Prefab};
+
+    InspectorUI::AddAssetFieldRow(&body, "Speaker Asset", m_StageOverrides.SpeakerAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_StageOverrides.SpeakerAsset = g; },
+                                  nullptr, "Optional Model or Prefab replacing the speaker actor.");
+    InspectorUI::AddAssetFieldRow(&body, "Listener Asset", m_StageOverrides.ListenerAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_StageOverrides.ListenerAsset = g; },
+                                  nullptr, "Optional Model or Prefab replacing the listener actor.");
+    InspectorUI::AddAssetFieldRow(&body, "Stage Material", m_StageOverrides.StageMaterialAsset,
+                                  {AssetType::Material}, registry,
+                                  [this](const GUID& g) { m_StageOverrides.StageMaterialAsset = g; },
+                                  nullptr, "Optional Material override for the stage platform.");
 }
 
 void DialogueCutscenesPanel::BuildDialogueSection(UIElement& fields)

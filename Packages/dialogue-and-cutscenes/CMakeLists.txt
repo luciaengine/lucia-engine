@@ -20,7 +20,8 @@ if(BUILD_EDITOR)
     target_sources(GePkgModule_DialogueAndCutscenesEditor PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/DialogueVm.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/CutsceneSequencer.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Native/SalientSelector.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/SalientSelector.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/DialogueSceneBuilder.cpp")
 endif()
 
 if(BUILD_TESTING)
@@ -29,7 +30,8 @@ if(BUILD_TESTING)
         Tests/DialogueAndCutscenesTests.cpp
         Native/DialogueVm.cpp
         Native/CutsceneSequencer.cpp
-        Native/SalientSelector.cpp)
+        Native/SalientSelector.cpp
+        Native/DialogueSceneBuilder.cpp)
     set_target_properties(DialogueAndCutscenesTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

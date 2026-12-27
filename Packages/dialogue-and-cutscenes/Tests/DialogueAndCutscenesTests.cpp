@@ -1,8 +1,21 @@
 #include "CutsceneSequencer.h"
+#include "DialogueComponent.h"
+#include "DialogueSceneBuilder.h"
 #include "DialogueVm.h"
 #include "SalientSelector.h"
 
+#include "Components/Rendering/Camera.h"
+#include "Components/Rendering/Light.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
+
 #include <gtest/gtest.h>
+
+#include <filesystem>
 
 #include <string>
 #include <vector>
@@ -612,4 +625,70 @@ TEST(SalientSelectorTest, SeededRandomTieBreakIsDeterministicForSameSeed)
     {
         EXPECT_EQ(s1.Commit(vars).Id, s2.Commit(vars).Id);
     }
+}
+
+TEST(DialogueSceneBuilderTest, ExportsAssetsSpawnsStageWithOverridesAndAppliesLiveCues)
+{
+    using GameEngine::GUID;
+    namespace Components = GameEngine::Components;
+    namespace ECS = GameEngine::ECS;
+    namespace TestUtils = GameEngine::TestUtils;
+    using namespace GameEngine::DialogueAndCutscenes;
+
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("dialogue_stage"));
+    ECS::World world;
+
+    const std::string script =
+        "=== arrival ===\n"
+        "Dispatch: Hello from the stage.\n"
+        "end\n";
+    const std::vector<CueDefinition> cues = {
+        CueDefinition{"camera", "dolly_to_console", 0.0f, "", 1.0f},
+        CueDefinition{"vfx", "amber_beacon", 0.0f, "", 0.5f},
+    };
+    const std::vector<SalientCandidate> salient = {
+        SalientCandidate{"greet", "Greeting", "Hello!", 1, {}},
+    };
+
+    DialogueStageOverrides overrides;
+    const GUID speakerGuid = GUID::Derive(GUID::Null(), "test:speaker-model");
+    const GUID matGuid = GUID::Derive(GUID::Null(), "test:stage-mat");
+    overrides.SpeakerAsset = speakerGuid;
+    overrides.StageMaterialAsset = matGuid;
+
+    const DialogueStageSpawnReport report = SpawnDialogueStageInWorld(
+        world, script, "arrival", "Dispatch", cues, salient, overrides, temp.Path(), {}, nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    ASSERT_TRUE(report.SpeakerEntity.IsValid());
+    ASSERT_TRUE(report.CameraEntity.IsValid());
+    ASSERT_TRUE(report.KeyLightEntity.IsValid());
+    EXPECT_TRUE(std::filesystem::exists(report.ScriptPath));
+    EXPECT_TRUE(std::filesystem::exists(report.CuesPath));
+    EXPECT_TRUE(std::filesystem::exists(report.SalientPath));
+
+    std::string reloaded;
+    ASSERT_TRUE(LoadDialogueScriptFromFile(report.ScriptPath, reloaded));
+    DialogueVm vm;
+    std::vector<DialogueParseError> errors;
+    EXPECT_TRUE(vm.LoadScript(reloaded, errors));
+    EXPECT_TRUE(errors.empty());
+
+    const auto* actor = world.GetComponent<Components::DialogueActor>(report.SpeakerEntity);
+    ASSERT_NE(actor, nullptr);
+    EXPECT_EQ(std::string(ReadFixedString(actor->EntryNode, sizeof(actor->EntryNode))), "arrival");
+
+    const auto* speakerMr = world.GetComponent<Components::MeshRenderer>(report.SpeakerEntity);
+    ASSERT_NE(speakerMr, nullptr);
+    EXPECT_EQ(speakerMr->modelAssetGuid.ToGuid(), speakerGuid);
+
+    EXPECT_TRUE(ApplyDialogueCueToStage(world, report.CameraEntity, report.KeyLightEntity, "camera", "dolly_to_console"));
+    const auto* cam = world.GetComponent<Components::Camera>(report.CameraEntity);
+    ASSERT_NE(cam, nullptr);
+    EXPECT_FLOAT_EQ(cam->FovY, 38.0f);
+
+    EXPECT_TRUE(ApplyDialogueCueToStage(world, report.CameraEntity, report.KeyLightEntity, "vfx", "amber_beacon"));
+    const auto* light = world.GetComponent<Components::Light>(report.KeyLightEntity);
+    ASSERT_NE(light, nullptr);
+    EXPECT_FLOAT_EQ(light->Intensity, 20.0f);
 }

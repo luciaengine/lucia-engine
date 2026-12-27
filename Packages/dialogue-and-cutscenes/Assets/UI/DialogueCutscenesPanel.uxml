@@ -3,7 +3,13 @@
     <Label id="DialogueTitle" class="dialogue-title" text="Dialogue &amp; Cutscenes" />
     <Button id="DialogueResetAllButton" class="small secondary" text="Reset All" tooltip="Reset dialogue VM, cutscene cues, and salient view counts" />
   </UIElement>
-  <Label id="DialogueSubtitle" class="dialogue-subtitle" text="Branching dialogue VM, timed cutscene cue sequencer, and condition-filtered salient content selector." />
+  <Label id="DialogueSubtitle" class="dialogue-subtitle" text="Export dialogue scripts and cues, spawn a live cutscene stage with DialogueActor, Camera, and Light, and drive it from the panel." />
+  <UIElement class="dialogue-button-row">
+    <Button id="DialogueSpawnStageButton" class="small primary" text="Spawn Stage in Scene" tooltip="Export dialogue/cue/salient assets and spawn a live DialogueActor stage with camera and light" />
+    <Button id="DialogueSaveAssetsButton" class="small secondary" text="Save Assets" tooltip="Save the dialogue script, cues JSON, and salient JSON under Assets/Generated/DialogueAndCutscenes" />
+    <Button id="DialogueClearStageButton" class="small secondary" text="Clear Stage" tooltip="Remove the last spawned dialogue stage from the scene" />
+  </UIElement>
+  <Label id="DialogueSceneStatus" class="dialogue-scene-status" text="Click Spawn Stage in Scene to create a live DialogueActor stage." />
   <UIElement class="dialogue-summary-card">
     <Label id="DialogueStatusNode" class="dialogue-summary-line" text="Node: intro (visits: 1)" />
     <Label id="DialogueStatusCues" class="dialogue-summary-line" text="Cues: 0 live | 0 completed | 0 cancelled" />
