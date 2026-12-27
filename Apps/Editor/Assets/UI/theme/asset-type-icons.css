@@ -85,6 +85,17 @@
 
 .asset-type-icon.icon-preset-graph {
 	background-image: url("editor:Icons/GameLogicGraph.svg");
+	background-image-tint: #FFFFFF;
+}
+
+.asset-type-icon.icon-preset-procedural-graph {
+	background-image: url("editor:Icons/ProceduralGraph.svg");
+	background-image-tint: #FFFFFF;
+}
+
+.asset-type-icon.icon-preset-anim-graph {
+	background-image: url("editor:Icons/AnimationGraph.svg");
+	background-image-tint: #FFFFFF;
 }
 
 .asset-type-icon.icon-state-tree {

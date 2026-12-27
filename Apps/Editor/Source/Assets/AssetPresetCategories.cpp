@@ -3,13 +3,15 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <fstream>
+#include <mutex>
 #include <string_view>
 #include <unordered_map>
 
 namespace GameEngine {
 namespace {
 
-constexpr std::array<const char*, 7> kAllPresetIconClasses = {
+constexpr std::array<const char*, 9> kAllPresetIconClasses = {
     "icon-preset",
     "icon-preset-grass",
     "icon-preset-ocean",
@@ -17,6 +19,8 @@ constexpr std::array<const char*, 7> kAllPresetIconClasses = {
     "icon-preset-day-cycle",
     "icon-preset-particles",
     "icon-preset-graph",
+    "icon-preset-procedural-graph",
+    "icon-preset-anim-graph",
 };
 
 struct KnownCategorySpec
@@ -261,8 +265,95 @@ bool TryClassifyPresetPath(const std::filesystem::path& path,
     return false;
 }
 
+std::string PeekGraphKindIconClass(const std::filesystem::path& path)
+{
+    struct CachedGraphIcon
+    {
+        std::uintmax_t fileSize = 0;
+        std::filesystem::file_time_type mtime{};
+        std::string iconClass;
+    };
+
+    static std::mutex s_CacheMutex;
+    static std::unordered_map<std::string, CachedGraphIcon> s_Cache;
+
+    std::error_code ec;
+    const auto status = std::filesystem::status(path, ec);
+    if (ec || !std::filesystem::is_regular_file(status))
+        return "icon-preset-graph";
+
+    const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
+    if (ec)
+        return "icon-preset-graph";
+    const auto mtime = std::filesystem::last_write_time(path, ec);
+    if (ec)
+        return "icon-preset-graph";
+
+    const std::string key = path.string();
+    {
+        std::lock_guard lock(s_CacheMutex);
+        if (const auto it = s_Cache.find(key);
+            it != s_Cache.end() && it->second.fileSize == fileSize && it->second.mtime == mtime)
+        {
+            return it->second.iconClass;
+        }
+    }
+
+    std::string iconClass = "icon-preset-graph";
+    std::ifstream in(path, std::ios::binary);
+    if (in)
+    {
+        std::string prefix(2048, '\0');
+        in.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
+        prefix.resize(static_cast<size_t>(in.gcount()));
+
+        const size_t keyPos = prefix.find("\"kind\"");
+        if (keyPos != std::string::npos)
+        {
+            size_t pos = keyPos + 6;
+            while (pos < prefix.size() && std::isspace(static_cast<unsigned char>(prefix[pos])))
+                ++pos;
+            if (pos < prefix.size() && prefix[pos] == ':')
+            {
+                ++pos;
+                while (pos < prefix.size() && std::isspace(static_cast<unsigned char>(prefix[pos])))
+                    ++pos;
+                if (pos < prefix.size() && prefix[pos] == '"')
+                {
+                    ++pos;
+                    const size_t endPos = prefix.find('"', pos);
+                    if (endPos != std::string::npos)
+                    {
+                        const std::string_view kind(prefix.data() + pos, endPos - pos);
+                        if (kind == "procedural_geometry")
+                            iconClass = "icon-preset-procedural-graph";
+                        else if (kind == "animation")
+                            iconClass = "icon-preset-anim-graph";
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        std::lock_guard lock(s_CacheMutex);
+        s_Cache[key] = CachedGraphIcon{fileSize, mtime, iconClass};
+    }
+    return iconClass;
+}
+
 std::string PresetIconClassForPath(const std::filesystem::path& path)
 {
+    const std::string virtualPath = NormalizePresetVirtualPath(path);
+    if (virtualPath.rfind("preset://", 0) != 0)
+    {
+        const std::string ext = ToLowerAscii(path.extension().string());
+        if (ext == ".animgraph")
+            return "icon-preset-anim-graph";
+        if (ext == ".graph")
+            return PeekGraphKindIconClass(path);
+    }
+
     std::string categoryId;
     std::string label;
     std::string iconClass;

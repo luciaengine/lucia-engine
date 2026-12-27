@@ -149,8 +149,23 @@
 	background-size: contain;
 	background-position: center;
 	background-repeat: no-repeat;
-	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+	background-image-tint: #FFFFFF;
+}
+
+.grid-cell.icon-preset-procedural-graph .thumb {
+	background-image: url("editor:Icons/ProceduralGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: #FFFFFF;
+}
+
+.grid-cell.icon-preset-anim-graph .thumb {
+	background-image: url("editor:Icons/AnimationGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: #FFFFFF;
 }
 
 .grid-cell .thumb {
@@ -684,6 +699,7 @@
 /* Scene hierarchy: game logic graph controller entity */
 .entity-icon.hierarchy-entity-game-logic {
 	background-image: url("editor:Icons/GameLogicGraph.svg");
+	background-image-saturation: 1.0;
 }
 
 /* Scene hierarchy: procedural graph scatter entity (colored SVG icon) */
@@ -1211,8 +1227,23 @@ ListView {
 	background-size: contain;
 	background-position: center;
 	background-repeat: no-repeat;
-	background-image-tint: rgba(170, 170, 170, 1.0);
-	background-image-tint: var(--ui_asset_icon_tint, var(--asset-folder-icon-default, rgba(170, 170, 170, 1.0)));
+	background-image-tint: #FFFFFF;
+}
+
+.list-item.icon-preset-procedural-graph .list-item-icon {
+	background-image: url("editor:Icons/ProceduralGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: #FFFFFF;
+}
+
+.list-item.icon-preset-anim-graph .list-item-icon {
+	background-image: url("editor:Icons/AnimationGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: #FFFFFF;
 }
 
 .list-item:hover,
@@ -1407,7 +1438,7 @@ ListView {
 
 .tree .tree-item.icon-preset-graph .tree-folder-icon {
 	background-image: url("editor:Icons/GameLogicGraph.svg");
-	background-image-tint: rgba(255, 255, 255, 0.92);
+	background-image-tint: #FFFFFF;
 }
 
 /* Title without background icon (when using separate icon element) */

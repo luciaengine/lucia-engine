@@ -137,7 +137,51 @@ TEST(AssetPresetCategoriesTests, AssetSearchProviderMapsPresetTypesToPresetIcons
     EXPECT_EQ(AssetSearchProvider::GetIconClassForType(AssetType::DayCycleProfile), "icon-preset-day-cycle");
     EXPECT_EQ(AssetSearchProvider::GetIconClassForType(AssetType::ParticleStack), "icon-preset-particles");
     EXPECT_EQ(AssetSearchProvider::GetIconClassForType(AssetType::Graph), "icon-preset-graph");
-    EXPECT_EQ(AssetSearchProvider::GetIconClassForType(AssetType::AnimationGraph), "icon-preset-graph");
+    EXPECT_EQ(AssetSearchProvider::GetIconClassForType(AssetType::AnimationGraph), "icon-preset-anim-graph");
+}
+
+TEST(AssetPresetCategoriesTests, GraphFilesResolveDistinctIconClassesByKind)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("AssetPresetCategories_GraphKinds"));
+    const fs::path root = temp.Path();
+
+    const auto writeFile = [&](const char* relPath, const char* content) {
+        const fs::path fullPath = root / relPath;
+        fs::create_directories(fullPath.parent_path());
+        std::ofstream out(fullPath, std::ios::binary);
+        out << content;
+        return fullPath;
+    };
+
+    const fs::path gameLogic = writeFile("Graphs/Logic.graph", "{\n  \"kind\": \"game_logic\"\n}\n");
+    const fs::path procedural = writeFile("Graphs/Scatter.graph", "{\n  \"version\": 1,\n  \"kind\": \"procedural_geometry\"\n}\n");
+    const fs::path animation = writeFile("Graphs/Locomotion.animgraph", "{\n  \"kind\": \"animation\"\n}\n");
+    const fs::path emptyGraph = writeFile("Graphs/Empty.graph", "{}\n");
+
+    EXPECT_EQ(PresetIconClassForPath(gameLogic), "icon-preset-graph");
+    EXPECT_EQ(PresetIconClassForPath(procedural), "icon-preset-procedural-graph");
+    EXPECT_EQ(PresetIconClassForPath(animation), "icon-preset-anim-graph");
+    EXPECT_EQ(PresetIconClassForPath(emptyGraph), "icon-preset-graph");
+
+    const auto allClasses = AllPresetIconClasses();
+    const auto hasClass = [&](std::string_view target) {
+        for (const char* cls : allClasses)
+        {
+            if (target == cls)
+                return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(hasClass("icon-preset-graph"));
+    EXPECT_TRUE(hasClass("icon-preset-procedural-graph"));
+    EXPECT_TRUE(hasClass("icon-preset-anim-graph"));
+
+    // All graph kinds remain grouped under the single "graph" preset category in the sidebar tree.
+    const auto categories = DiscoverPresetCategories(root);
+    ASSERT_EQ(categories.size(), 1u);
+    EXPECT_EQ(categories[0].Id, "graph");
+    EXPECT_EQ(categories[0].IconClass, "icon-preset-graph");
+    EXPECT_EQ(categories[0].Files.size(), 4u);
 }
 
 } // namespace

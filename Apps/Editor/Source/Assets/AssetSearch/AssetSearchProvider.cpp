@@ -231,8 +231,9 @@ std::string AssetSearchProvider::GetIconClassForType(AssetType type)
     case AssetType::UILayout:       return "icon-unknown";
     case AssetType::UIStyle:        return "icon-unknown";
     case AssetType::Graph:
-    case AssetType::AnimationGraph:
         return "icon-preset-graph";
+    case AssetType::AnimationGraph:
+        return "icon-preset-anim-graph";
     case AssetType::AiStateTree:
         return "icon-state-tree";
     case AssetType::XML:            return "icon-unknown";
