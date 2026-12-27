@@ -57207,3 +57207,20 @@ TEST(RenderPipelineDeclareTests, PathTracingGuidePackBindsWavefrontStateForMirro
     EXPECT_NEAR(prevVirtPos.y, 2.0f, 1e-5f);
     EXPECT_NEAR(prevVirtPos.z, -3.0f, 1e-5f);
 }
+
+TEST(RenderPipelineDeclareTests, PathTracingActiveForWorldGateFollowsSettingsAndReadiness)
+{
+    Engine::Renderer::RenderServices services;
+    EXPECT_FALSE(services.IsPathTracingActiveForWorld(1u));
+
+    Engine::Renderer::ResolvedPathTracingSettings pt{};
+    pt.Enabled = true;
+    services.SetWorldPathTracingSettings(1u, pt);
+    // Without a ready TLAS/PathTracingService, the gate remains false so raster GI stays active.
+    EXPECT_FALSE(services.IsPathTracingActiveForWorld(1u));
+    EXPECT_FALSE(services.IsPathTracingActiveForWorld(2u));
+
+    pt.Enabled = false;
+    services.SetWorldPathTracingSettings(1u, pt);
+    EXPECT_FALSE(services.IsPathTracingActiveForWorld(1u));
+}

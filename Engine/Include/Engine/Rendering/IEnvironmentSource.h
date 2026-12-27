@@ -22,6 +22,7 @@ class IDevice;
 namespace Engine::Renderer
 {
 class ImageBasedLightingFeature;
+class RenderServices;
 
 /// The three-color ambient gradient tint (scene-linear RGB). White is the identity.
 struct EnvironmentAmbientGradientTint
@@ -90,6 +91,7 @@ struct EnvironmentBakeContext
     GameEngine::Rendering::RenderGraph::RGFrame* Frame = nullptr;
     GameEngine::Rendering::IDevice* Device = nullptr;
     ImageBasedLightingFeature* Feature = nullptr;
+    RenderServices* Services = nullptr;
     float DeltaTimeSeconds = 0.0f;
 };
 

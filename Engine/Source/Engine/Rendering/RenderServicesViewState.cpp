@@ -9,6 +9,7 @@
 // per-view override from the registry with a world fallback, and the device
 // writer WriteViewLightBuffer.
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/PathTracingService.h"
 #include "Mathematics/Interpolation.h"
 #include "Types/ColorUtils.h"
 #include "Core/CpuProfiler.h"
@@ -427,6 +428,12 @@ const ResolvedPathTracingSettings& RenderServices::GetWorldPathTracingSettings(u
     if (const auto* found = m_WorldPathTracingSettings.Find(worldId))
         return *found;
     return kDefaultPathTracingSettings;
+}
+
+bool RenderServices::IsPathTracingActiveForWorld(uint64 worldId) const
+{
+    const ResolvedPathTracingSettings& pt = GetWorldPathTracingSettings(worldId);
+    return pt.Enabled && m_PathTracing && m_PathTracing->CanDeclarePass();
 }
 
 void RenderServices::SetDeviceRenderBudget(const DeviceRenderBudget& budget)

@@ -4165,7 +4165,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
     // Publish only after the native resolve succeeded. During scene rebuilds, missing
     // geometry or fallback frames, the original raster color is still required.
-    if (useWavefront && runDenoise && settings.Accumulate && hasSceneDepth && !useSubRes &&
+    if (useWavefront && runDenoise && hasSceneDepth &&
         !useCheckerboard && !settings.RasterAlbedoReuse && m_BuiltTlasOpaque && !m_TlasBuildExecuted &&
         m_ExtraInstances.empty() && m_LastInstanceCount != 0u && m_LastInstanceCount == m_GpuScene->GetInstances().size())
         vb->OpaqueColorReplacement.Stamp(frame);

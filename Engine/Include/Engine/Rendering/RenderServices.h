@@ -1741,6 +1741,7 @@ class RenderServices
     // Submit and read resolved native path-tracing overrides per world.
     void SetWorldPathTracingSettings(uint64 worldId, const ResolvedPathTracingSettings& settings);
     const ResolvedPathTracingSettings& GetWorldPathTracingSettings(uint64 worldId) const;
+    bool IsPathTracingActiveForWorld(uint64 worldId) const;
 
     // Non-destructive device-tier render budget applied to post-process, fog, clouds, rain,
     // shadows, path tracing, ocean, grass, and ambient occlusion.

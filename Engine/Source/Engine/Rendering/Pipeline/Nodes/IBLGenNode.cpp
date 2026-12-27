@@ -168,6 +168,7 @@ void IBLGenNode::Declare(RenderPipelineInstance& /*instance*/, const PipelineDec
     bakeCtx.Frame = &ctx.Frame;
     bakeCtx.Device = device;
     bakeCtx.Feature = &feature;
+    bakeCtx.Services = &ctx.Services;
     bakeCtx.DeltaTimeSeconds = ctx.DeltaTimeSeconds;
     if (auto* source = feature.GetEnvironmentSource())
         source->ScheduleBake(bakeCtx);

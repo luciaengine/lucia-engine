@@ -112,8 +112,10 @@ Rendering::WorldPassViewState ReadWorldPassViewState(Engine::Renderer::RenderSer
     // converged volume lights this view's world.
     if (HasKeyword(passKeywords, Rendering::MaterialKeyword::IBL))
     {
+        const bool ptActive = services.IsPathTracingActiveForWorld(view.worldId);
         auto* ddgi = services.GetFeature<Engine::Renderer::DDGIProbeFeature>();
-        state.DDGI = ddgi && ddgi->HasConvergedVolume() && ddgi->GetActiveVolume().WorldId == view.worldId;
+        state.DDGI = !ptActive && ddgi && ddgi->HasConvergedVolume() &&
+                     ddgi->GetActiveVolume().WorldId == view.worldId;
         state.SkyLight = DecideViewSkyLightKeyword(services, view, passKeywords);
     }
     // The Parallax steps debug view, per view. The variant cache keeps it off every material that
