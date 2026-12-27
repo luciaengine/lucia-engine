@@ -3,6 +3,7 @@
 #include "Engine/Rendering/SceneReflectionProbeEnvironmentSource.h"
 #include "Engine/Rendering/IEnvironmentSource.h" // complete type for the owned m_Source unique_ptr
 #include "Engine/Rendering/RenderOrigin.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector4.h"
@@ -483,6 +484,9 @@ void ImageBasedLightingFeature::ScheduleLocalProbeBakes(const EnvironmentBakeCon
     ImageBasedLightingFeature* chosen = nullptr;
     SceneReflectionProbeEnvironmentSource* winner = nullptr;
     for (auto& [worldId, world] : m_LocalProbeWorlds)
+    {
+        if (ctx.Services && ctx.Services->IsPathTracingActiveForWorld(worldId))
+            continue;
         for (auto& capture : world->captures)
         {
             if (!capture) continue;
@@ -495,6 +499,7 @@ void ImageBasedLightingFeature::ScheduleLocalProbeBakes(const EnvironmentBakeCon
                 source->GetProbe().SourceKey < winner->GetProbe().SourceKey))
             { chosen = capture.get(); winner = source; }
         }
+    }
     if (!chosen || !chosen->Initialize(ctx.Device)) return;
     auto localCtx = ctx;
     localCtx.Feature = chosen;

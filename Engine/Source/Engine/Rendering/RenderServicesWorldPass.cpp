@@ -3312,7 +3312,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                        sliceCascadeIndex, prepassDepth, prepassDepthSampler, &frame,
                        reuseIndexedDepth, hasDepthPrepass, depthReadOnly,
                        colorOnly = targets.ExtraColorCount == 0u && !letterbox.active && !flipViewportY &&
-                           targets.Color.IsValid() && frame.Graph().ResourceDesc(targets.Color.Id).SampleCount == 1u,
+                           targets.Color.IsValid(),
                        replayProducer = vfr.IndexedReplayProducer, replayPrepass = vfr.IndexedReplayPrepass,
                        replayCamera = vfr.IndexedReplayCamera,
                        replayContinuations = vfr.IndexedReplayContinuations,

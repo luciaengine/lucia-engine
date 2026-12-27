@@ -3270,6 +3270,8 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
         ReleaseHardwareLane();
         return;
     }
+    if (services.IsPathTracingActiveForWorld(m_Volume.WorldId))
+        return;
 
     // M7 lane selection: hardware ray-query when the device supports it and
     // a build-time-visible env var doesn't force the software lane for A/B

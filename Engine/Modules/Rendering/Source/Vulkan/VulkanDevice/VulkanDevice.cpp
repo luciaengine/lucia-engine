@@ -5,6 +5,7 @@
 
 #include "VulkanDevice.h"
 #include "VulkanSwapchainFormat.h"
+#include "Rendering/Core/TemporalDenoisedUpscaler.h"
 #include "Rendering/Core/TemporalUpscaler.h"
 #ifdef GE_HAS_NGX
 #include "../DLSS/VulkanDlss.h"
